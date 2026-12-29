@@ -79,10 +79,16 @@ describe("pane and term", () => {
 
 	it("tell a program DevHub did not start by its label, and give it no pane of DevHub's", () => {
 		expect(
-			paneCaller(tellCaller(undefined, THIS_MACHINE, "claude-desktop"), {
-				tty: "/dev/pts/9",
-				stdin: "text",
-			}),
+			paneCaller(
+				tellCaller(
+					{ origin: undefined, machine: THIS_MACHINE },
+					"claude-desktop",
+				),
+				{
+					tty: "/dev/pts/9",
+					stdin: "text",
+				},
+			),
 		).toEqual({
 			actor: { kind: "external", label: "claude-desktop" },
 			machine: THIS_MACHINE,

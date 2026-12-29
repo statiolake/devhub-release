@@ -46,17 +46,25 @@ const vim = (text: string) => makeVim(text, { entries: [del] });
 
 describe("parseGlobal", () => {
   it("the argument", () => {
-    expect(parseGlobal("/x/d")).toEqual({ pattern: "x", command: "d" });
-    expect(parseGlobal("!a\\!b!s/a/b/")).toEqual({
+    expect(parseGlobal("/x/d")).toMatchObject({ pattern: "x", command: "d" });
+    expect(parseGlobal("!a\\!b!s/a/b/")).toMatchObject({
       pattern: "a!b",
       command: "s/a/b/",
     });
-    expect(parseGlobal("/x/")).toEqual({ pattern: "x", command: "p" });
+    expect(parseGlobal("/x/")).toMatchObject({ pattern: "x", command: "p" });
     expect(parseGlobal("x")).toBeUndefined();
   });
 });
 
 describe(":g :v", () => {
+  it("a line joined to the one before is not visited after", () => {
+    const joins = (text: string) => makeVim(text);
+    joins("|a1\na2\na3\na4\nb").keys(":g/a/j<CR>").is("a1 a2\n|a3 a4\nb");
+    joins("|a1\na2\na3\na4\nb")
+      .keys(":g/a/normal J<CR>")
+      .is("a1 a2\na3| a4\nb");
+  });
+
   it("u goes back to where it was typed", () => {
     vim("xa\nb\nxc\nd|e").keys(":g/x/d<CR>u").is("xa\nb\nxc\nd|e");
   });
@@ -71,8 +79,11 @@ describe(":g :v", () => {
     v.is("|a1\nb\na2\nc");
   });
 
-  it("after it the cursor is on the first non-blank of the line it was left on", () => {
-    vim("|a1\n  b\na2\n  c").keys(":g/a/d<CR>").is("  b\n  |c");
+  it("leaves the cursor where the last command did, and :s nothing to repeat", () => {
+    makeVim("|x\n  ab a").keys(":g/a/normal $x<CR>").is("x\n  ab| ");
+    const v = makeVim("|xa").keys(":g/a/y<CR>:&&<CR>").is("|xa");
+    expect(v.engine.lastFailed).toBe(true);
+    makeVim("|a1\n  b\na2\n  c").keys(":g/a/d<CR>").is("  b\n  |c");
     vim("|x\n  a\t").keys(":g/a/s/a/b/<CR>").is("x\n  |b\t");
   });
 
@@ -97,13 +108,13 @@ describe(":g :v", () => {
   it("errors, the last search, a failing command stops it", () => {
     const v = vim("|a\nb\na");
     v.keys(":g<CR>");
-    expect(v.engine.message?.text).toBe("E35: 以前の検索パターンがありません");
+    expect(v.engine.message?.text).toBe("以前の検索パターンがありません");
     v.keys(":gx<CR>");
     expect(v.engine.lastFailed).toBe(true);
     v.keys(":g/(/d<CR>");
-    expect(v.engine.message?.text).toMatch(/^E383/u);
+    expect(v.engine.message?.code).toBe("E383");
     v.keys(":g/a/s/q/z/<CR>");
-    expect(v.engine.message?.text).toBe("E486: 見つかりません: q");
+    expect(v.engine.message?.text).toBe("見つかりません: q");
     v.keys("n").is("|a\nb\na");
   });
 

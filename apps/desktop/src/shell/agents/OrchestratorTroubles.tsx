@@ -9,11 +9,14 @@
  * every instruction is.
  */
 
+import { RUNG_WORDS } from "../../model/row.js";
 import { taskMark } from "../../model/orchestrationIds";
-import { OUTSIDE_ACTOR, OUTSIDE_RAISER } from "../../model/screening.js";
+import { OUTSIDE_RAISER } from "../../model/screening.js";
 import type { ReactNode } from "react";
 import type { TroubleWire } from "../../ipc/orchestratorBoard";
+import { withoutStop } from "../../model/cutText";
 import {
+  CLOSES_BY_ITSELF,
   TROUBLE_BUTTONS,
   troubleButtons,
   RAN_OUT,
@@ -24,11 +27,14 @@ import { Fold } from "../components/Fold";
 import { shellBridge } from "../window/bridge";
 import { ReportCard, type SpecialAction } from "./OrchestratorReport";
 import type { ReportPlace } from "./OrchestratorReport";
+import { QuestionBody } from "./QuestionReport";
+import type { ThreadPlaces } from "./orchestratorRichText";
+import type { LinkTarget } from "../../ipc/links";
 
 /** Who raised it, as an escalation's 起票者 says it. */
 const TROUBLE_RAISERS: Readonly<Record<TroubleWire["origin"], string>> = {
-  member: "メンバー",
-  leader: "リーダー",
+  member: RUNG_WORDS.member,
+  leader: RUNG_WORDS.leader,
   devhub: "DevHub（自分の失敗）",
 };
 
@@ -50,10 +56,10 @@ function TroubleCause({ report }: { readonly report: TroubleWire }) {
         : TROUBLE_RAISERS[report.origin]}
       {report.seen === undefined
         ? null
-        : " · 知らせは止めてあります（原因がなくなれば、ひとりでに閉じます）"}
+        : ` · 知らせは止めてあります（${withoutStop(CLOSES_BY_ITSELF)}）`}
       {(report.revised ?? []).map(
         (one) =>
-          ` · 改訂 ${one.by === "person" ? "マスター" : one.by === "leader" ? "リーダー" : one.by === OUTSIDE_ACTOR ? OUTSIDE_RAISER : (one.name ?? "エージェント")} ${dateTime(one.at)}`,
+          ` · 改訂 ${one.by === "person" ? RUNG_WORDS.master : one.by === "leader" ? RUNG_WORDS.leader : one.by === "outside" ? OUTSIDE_RAISER : (one.name ?? "エージェント")} ${dateTime(one.at)}`,
       )}
     </p>
   );
@@ -63,17 +69,23 @@ export function Troubles({
   reports,
   now,
   place,
-  body,
+  places,
+  linkTarget,
   children,
 }: {
   readonly reports: readonly TroubleWire[];
   readonly now: number;
   readonly place: ReportPlace;
-  /** A report's body, drawn as an escalation's is. */
-  readonly body: (markdown: string) => ReactNode;
+  readonly places: ThreadPlaces;
+  /** Where a report's links open: its task's Workspace. */
+  readonly linkTarget: LinkTarget | undefined;
   /** What follows each, as an escalation's composer follows it. */
   readonly children?: (report: TroubleWire) => ReactNode;
 }) {
+  // As an escalation's.
+  const body = (markdown: string) => (
+    <QuestionBody markdown={markdown} places={places} linkTarget={linkTarget} />
+  );
   return (
     <>
       {reports.map((report) => (

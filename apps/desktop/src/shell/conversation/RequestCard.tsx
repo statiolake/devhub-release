@@ -75,7 +75,7 @@ import { placeShortcuts, submitKeys } from "../../editor/page/personKeymap";
 import {
   answerDigit,
   answerKind,
-  Answers,
+  AnswerRow,
   answersByRole,
 } from "../components/shell/Answers";
 import { onceQuiet, usePressGuard } from "../window/byItself";
@@ -269,6 +269,13 @@ function Subject({ request }: { readonly request: PendingRequest }) {
   }
 }
 
+/** How a card's request is answered, by its form as by its choices. */
+export interface Answering {
+  /** An answer is on its way: another is not taken. */
+  readonly busy: boolean;
+  readonly send: (answer: RequestAnswer) => void;
+}
+
 /**
  * The card's answers in one row, numbered in order: the submit of its form
  * first, when it has one (`submit`, the form's element id and the word on
@@ -293,9 +300,7 @@ function Choices({
     | { readonly form: string; readonly label: string }
     | undefined;
   readonly choices: readonly RequestChoice[];
-  readonly busy: boolean;
-  readonly send: (answer: RequestAnswer) => void;
-}) {
+} & Answering) {
   const [writing, setWriting] = useState<RequestChoice | undefined>(undefined);
   const [text, setText] = useState("");
   /** Opened by the person, whose keys it then has; brought back, it has none. */
@@ -335,7 +340,7 @@ function Choices({
           onChange={(event) => setText(event.target.value)}
           {...keys}
         />
-        <Answers
+        <AnswerRow
           className="conversation-request-choices"
           by={{
             cancel: (
@@ -382,7 +387,7 @@ function Choices({
   const digitOf = (index: number): number | undefined =>
     answerDigit(from - 1 + index);
   // Each answer by its role, ordered by the one place that orders answers
-  // (`Answers`): the one that goes on last, a refusal directly before it,
+  // (`AnswerRow`): the one that goes on last, a refusal directly before it,
   // the other choices before those in the Agent's order. The digit that
   // answers each is its place in the Agent's order, whatever its place in
   // the row.
@@ -439,7 +444,7 @@ function Choices({
     first,
   );
   return (
-    <Answers
+    <AnswerRow
       className="conversation-request-choices"
       by={{
         ...buttons,
@@ -453,8 +458,7 @@ function Choices({
 function formOf(
   request: PendingRequest,
   id: string,
-  busy: boolean,
-  send: (answer: RequestAnswer) => void,
+  answering: Answering,
 ): { readonly element: ReactNode; readonly submit: string } | undefined {
   const { subject } = request;
   switch (subject.kind) {
@@ -465,8 +469,7 @@ function formOf(
             id={id}
             requestId={request.id}
             questions={subject.questions}
-            busy={busy}
-            send={send}
+            {...answering}
           />
         ),
         submit: "回答を送信",
@@ -474,12 +477,7 @@ function formOf(
     case "elicitation":
       return {
         element: (
-          <ElicitationForm
-            id={id}
-            fields={subject.fields}
-            busy={busy}
-            send={send}
-          />
+          <ElicitationForm id={id} fields={subject.fields} {...answering} />
         ),
         submit: "承認",
       };
@@ -514,7 +512,7 @@ export function RequestCard({ request }: { readonly request: PendingRequest }) {
       .finally(() => setBusy(false));
   };
   const formId = useId();
-  const form = formOf(request, formId, busy, send);
+  const form = formOf(request, formId, { busy, send });
   const guard = usePressGuard();
   useLayoutEffect(() => {
     const card = ref.current;

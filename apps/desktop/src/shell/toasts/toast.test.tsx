@@ -31,12 +31,13 @@ import {
   type ConditionNotice,
   type BoardNotice,
 } from "../../main/shell/noticeBoard";
-import { COPY_DETAIL_LABEL } from "../../model/noticeWords";
 import type { OpenModal } from "../../ipc/modals";
 import { seedModel } from "../model/model.fixture";
 import { keptClear } from "./clearPlaces";
 import { ToastsApp } from "./ToastsApp";
 import { GENERAL } from "../../model/configTables/general";
+import { shellBridgeOf } from "../bridge.testKit.js";
+import { COPY_DETAIL_LABEL } from "../../model/notice";
 
 /** How long a toast stays up without the setting. */
 const HIDE_AFTER_SECONDS = GENERAL.keys.notice_seconds.default;
@@ -62,7 +63,7 @@ function mount(
   });
   options.before?.(board);
 
-  window.devhub = {
+  window.devhub = shellBridgeOf({
     notices: {
       onNotices: (listener: (toasts: readonly ToastWire[]) => void) => {
         listening += 1;
@@ -90,7 +91,7 @@ function mount(
       },
     },
     writeClipboard,
-  } as unknown as typeof window.devhub;
+  });
   seedModel({ arrangement: undefined, modals: [], size: SIZE });
 
   render(<ToastsApp />);

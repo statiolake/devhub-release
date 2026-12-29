@@ -13,7 +13,6 @@ import { exCommandLine } from "../core/actions/cmdline";
 import { oneNormalCommand } from "../core/insert/keys";
 import type { KeyedEntry } from "../core/keymapTables";
 import { searchBackward, searchForward } from "../core/motions/search";
-import type { ParserState } from "../core/parser";
 import type { DirectoryEntry } from "../../model/directoryEntry";
 import { noGitLines } from "../core/gitLines";
 import {
@@ -22,16 +21,15 @@ import {
   whoRuns,
   type CommandDeclaration,
   type Completions,
+  type CommandOutput,
   type LineAnswer,
   type LineRunner,
   noCompletions,
 } from "../../model/commandLine";
 import { boundPageCommandId } from "../../model/pagePlaces";
 import { commandLineTable } from "../../model/commandLineEntries";
-import type { FileTreeCommandId } from "../../model/fileTreeCommands";
 import { pushHistory } from "../../model/lineHistory";
-import { endIncsearch, type HighlightHost } from "../core/actions/highlight";
-import type { CmdlineEnv, CmdlineKind } from "../core/cmdline";
+import { endIncsearch } from "../core/actions/highlight";
 import {
   candidatesAt,
   type CompletionKind,
@@ -62,7 +60,13 @@ import {
 } from "../core/languageFeatures";
 import type { Registry } from "../core/registry";
 import { searchHistory } from "../core/search";
-import { primaryOf, isTyping, isVisual, type Key } from "../core/types";
+import {
+  type BufferId,
+  primaryOf,
+  isTyping,
+  isVisual,
+  type Key,
+} from "../core/types";
 import { isPlainChar } from "../../model/vimKeys";
 import { languageFacts } from "../monaco/languageConfig";
 import { listBuffers } from "../session/buffers";
@@ -70,9 +74,8 @@ import {
   bufferName,
   currentWindowIfAny,
   namedInCommand,
-  type BufferNumber,
   type UnsavedLoss,
-  type Session,
+  type WindowId,
 } from "../session/model";
 import type {
   LineContext,
@@ -81,21 +84,27 @@ import type {
   OpenLine,
 } from "./CommandLine";
 import { commandTyped } from "./commandHistory";
-import type { UnsavedAsk } from "./bufferFiles";
+import type { BufferFiles } from "./bufferFiles";
 import type { EditorPagePorts } from "./controller";
-import type { Chrome } from "./pageChrome";
+import type { Chrome, PageChromeTarget } from "./pageChrome";
 import type { Mounted } from "./editorWindows";
 import type { PageSurface } from "./extensionPage/surface";
 import { feedbackOf, type RanFrom } from "./feedback";
-import type { CommandAgain, EngineMessage } from "../core/engineCore";
+import {
+  type CommandAgain,
+  type EngineMessage,
+  errorOf,
+} from "../core/engineCore";
 import { editorCommands } from "./lineCompletion";
 import { LINE_EDITOR } from "./lineEditor";
 import { lineLayer } from "./lineLayer";
 import { previewLineSearch, scrollBack } from "./lineSearch";
-import type { CommandOutput } from "./messages";
 import { errorNotice } from "./notices";
-import type { Notice } from "../../model/notice";
-import { isSearchLine } from "../core/cmdline";
+import { type CmdlineKind, isSearchLine } from "../core/cmdline";
+import type { EditorController } from "./controller";
+import type { PageFloat } from "./pageFloat";
+import type { HeldTyping } from "./heldTyping";
+import type { PageHosts } from "./hosts";
 
 /** A close by the keys, given again. */
 const CLOSE_AGAIN: CommandAgain = { line: "q", forced: "q!" };
@@ -108,8 +117,21 @@ const OPENS = {
 } as const satisfies Record<CmdlineKind, KeyedEntry>;
 
 /** What the command line needs of its Editor (`EditorController.lineTarget`). */
-export interface LineOwnerTarget {
-  readonly session: Session;
+export interface LineOwnerTarget
+  extends Pick<
+    EditorController,
+    | "session"
+    | "current"
+    | "run"
+    | "commandFailed"
+    | "act"
+    | "focus"
+    | "owns"
+    | "cmdlineEnv"
+    | "lineServices"
+    | "treeCommand"
+    | "report"
+  > {
   readonly registry: Registry;
   /** The Editor's registers, settings and feature state. */
   readonly shared: SharedServices;
@@ -123,43 +145,30 @@ export interface LineOwnerTarget {
   /** The extensions' ex commands by name: the extension each runs. */
   readonly extensionCommands: ReadonlyMap<string, string>;
   readonly document: Document;
-  /** The current window; it throws where there is none on screen. */
-  current(): Mounted;
   currentMounted(): Mounted | undefined;
-  /** Run `f` as one engine call of `m`'s. */
-  run<T>(m: Mounted, f: () => T): T;
-  commandFailed(failure: unknown): void;
-  /** Do what `entry` does in the current window, whatever keys the person has for it: not typed, so a file being read never holds it. */
-  act(entry: KeyedEntry): void;
   /** Whether a line of `kind` waits: for the current window's file, still being read, or what was typed at it before. */
-  lineWaits(kind: CmdlineKind, line: string): boolean;
+  readonly lineWaits: HeldTyping["lineWaits"];
   /** `line`, typed into the command `into`, given once what it waits for is there. */
-  holdLine(into: ParserState, line: string): void;
+  readonly holdLine: HeldTyping["holdLine"];
   /** The command line was left without being run. */
   lineLeft(): void;
   /** The window whose engine asks a question, which has the keys. */
   asking(): Mounted | undefined;
   /** The window whose engine waits for the shell or a result. */
   shellWaiting(): Mounted | undefined;
-  focus(): void;
-  /** Whether `node` is this Editor's. */
-  owns(node: Node): boolean;
-  nameOf(buffer: BufferNumber): string;
+  readonly nameOf: EditorController["nameOf"];
   /** `buffer` written to its file, as `:w` in it: whether it was; why not is said. */
-  save(buffer: BufferNumber): Promise<boolean>;
-  highlightHost(m: Mounted): HighlightHost;
-  cmdlineEnv(): CmdlineEnv;
-  lineServices(): SharedServices;
+  save(buffer: BufferId): Promise<boolean>;
+  readonly highlightHost: PageChromeTarget["highlightHost"];
   /** The hosts' language servers by name (`:lsp`'s words). */
-  serverNames(): readonly string[];
-  /** The file tree's command, run: why it did not, or nothing. */
-  treeCommand(id: FileTreeCommandId): string | undefined;
+  readonly serverNames: PageHosts["serverNames"];
   /** A command's output buffer, shown from outside a command. */
-  showOutput(output: CommandOutput, about: BufferNumber): void;
-  sayAtCursor(m: Mounted, text: string): void;
-  report(notice: Notice): void;
+  showOutput(output: CommandOutput, about: BufferId): void;
+  readonly sayAtCursor: PageFloat["sayAtCursor"];
   /** The unsaved-changes question about `buffer` (`BufferFiles.askUnsaved`). */
-  askUnsaved(buffer: BufferNumber, ask: UnsavedAsk): void;
+  readonly askUnsaved: BufferFiles["askUnsaved"];
+  /** `window` is the current one from now on, its place given the keyboard. */
+  goTo(window: WindowId): void;
   reportRaw(what: string, failure: unknown): void;
   /** Only the line changed: the page's chrome drawn again. */
   redraw(): void;
@@ -177,15 +186,19 @@ const LINE_KINDS: Readonly<Record<CompletionKind, string>> = {
   encoding: "enum",
 };
 
+/** A command line that failed, and why. */
+interface FailedLine {
+  readonly text: string;
+  readonly reason: string;
+}
+
 export class LineOwner implements LineTarget {
   /** What the command running came from: its error is said there (`feedback.ts`). */
   private origin: RanFrom = "keys";
   /** The command line running, as typed. */
   private originLine = "";
   /** A command line that failed: opened again with it, and why (`handleLine`). */
-  private failedLine:
-    | { readonly text: string; readonly reason: string }
-    | undefined;
+  private failedLine: FailedLine | undefined;
   private lineNote: LineNote | undefined;
   private lineText: string | undefined;
   private lineSerial = 0;
@@ -406,10 +419,7 @@ export class LineOwner implements LineTarget {
       this.reopenLine(":", { text: line, reason: answer.reason });
       return;
     }
-    this.editor.showOutput(
-      { command: answer.command, text: answer.text },
-      this.editor.current().buffer,
-    );
+    this.editor.showOutput(answer, this.editor.current().buffer);
   }
 
   /** The current window is the file tree's: a line opened there is over the tree. */
@@ -496,10 +506,7 @@ export class LineOwner implements LineTarget {
    * (`docs/editor.md` "Feedback"). Only from normal mode: a line that left
    * the window in another mode is not typed again.
    */
-  private reopenLine(
-    kind: CmdlineKind,
-    failed: { readonly text: string; readonly reason: string },
-  ): void {
+  private reopenLine(kind: CmdlineKind, failed: FailedLine): void {
     const m = this.editor.currentMounted();
     if (m === undefined || m.engine.mode !== "normal") return;
     this.editor.run(m, () => {
@@ -532,7 +539,7 @@ export class LineOwner implements LineTarget {
       this.askUnsaved(error.unsaved, error.again ?? CLOSE_AGAIN, m);
       return;
     }
-    const said = feedbackOf(error.text, this.origin);
+    const said = feedbackOf(errorOf(error), this.origin);
     switch (said.kind) {
       case "none":
         return;
@@ -552,12 +559,14 @@ export class LineOwner implements LineTarget {
    * holds (`BufferFiles.askUnsaved`), with the buttons
    * 保存して{verb} / 破棄して{verb}. To save writes that buffer, whichever is
    * the current one, and once it is written gives the command again; of
-   * several (`:qa`) the next is asked about then.
+   * several (`:qa`) the next is asked about then. The command was given in
+   * `m`'s window, and is again, wherever the question was answered: in the
+   * window the person has gone to it would drop another buffer's changes.
    */
-  private askUnsaved(
+  askUnsaved(
     { buffer, by }: UnsavedLoss,
     again: CommandAgain,
-    m: Mounted,
+    m: Pick<Mounted, "window" | "buffer">,
   ): void {
     const verb = by === "reopen" ? "開き直す" : "閉じる";
     this.editor.askUnsaved(buffer, {
@@ -567,6 +576,7 @@ export class LineOwner implements LineTarget {
         {
           label: `保存して${verb}`,
           run: () => {
+            this.editor.goTo(m.window);
             void this.editor.save(buffer).then((saved) => {
               // The command was for that window: moved on from, it is not
               // given to another.
@@ -578,6 +588,7 @@ export class LineOwner implements LineTarget {
         {
           label: `破棄して${verb}`,
           run: () => {
+            this.editor.goTo(m.window);
             this.runLine(again.forced);
           },
         },

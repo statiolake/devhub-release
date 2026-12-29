@@ -3,28 +3,19 @@
  *
  * An Agent that has said something the person has not read is worth an
  * interruption, and the interruption has to be visible from across a desk and
- * from outside the app. DevHub used to draw it: a `position: fixed` element
- * over the whole App Shell page, breathing a thick blue edge into the window's
- * inset. That worked for exactly as long as the page was the window.
- *
- * It was not, while each workbench was a view of its own painted above the
- * window's document: a glow drawn in the page was behind every workbench,
- * hidden precisely when there was an editor on screen. The window is one
- * document again now (`docs/decisions/window.md`), but the signal stays where
- * that moved it: it is also seen from outside the app, which no glow was.
+ * from outside the app, which nothing drawn in the page is.
  *
  * So the signal is on the window, as the one standing mark every other
  * application uses:
  *
  * - **A Dock badge** while anything is waiting. It is visible whether or not
  *   DevHub is the front application and whether or not its window is on
- *   screen at all — which the DOM glow never was. On Linux it is the launcher
+ *   screen at all. On Linux it is the launcher
  *   count (`app.setBadgeCount`), where the desktop shows one.
  *
- * Nothing moves or flashes. A critical Dock bounce while the window was not
- * focused used to go with the badge; the person found it too noisy for an
- * Agent that has simply finished, and it is gone. There is no Linux urgency
- * hint (`flashFrame`) either, for the same reason. The event itself — a
+ * Nothing moves or flashes: neither a critical Dock bounce nor Linux's urgency
+ * hint (`flashFrame`), which are too noisy for an Agent that has simply
+ * finished. The event itself — a
  * notification and a sound — is `agentNotifications.ts` for the person's own
  * Agents and `escalationNotifications.ts` for what the orchestrator asks.
  *

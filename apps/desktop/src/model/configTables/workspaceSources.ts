@@ -11,7 +11,7 @@ import {
   type TableValues,
   type ValueRefusal,
 } from "./declare.js";
-import { deepestOf, DEPTHS, SOURCE_KEYS } from "./sourceKeys.js";
+import { SOURCE_KEYS } from "./sourceKeys.js";
 import { documentOf, readValue, requireTable, wrongIn } from "./fileValues.js";
 import { idsDiffer } from "./names.js";
 
@@ -58,11 +58,15 @@ export type WorkspaceSource = FilesystemSource | CommandSource | DateSource;
 
 export type WorkspaceKind = FilesystemSource["kinds"][number];
 
+/** The deepest level a filesystem source looks at: its shallowest, where it says none. */
+export function deepestOf(source: FilesystemSource): number {
+  return source.max_depth ?? source.min_depth;
+}
+
 /** Why the values each key of `source` takes are refused together. */
 function sourceRefusal(source: WorkspaceSource): ValueRefusal | undefined {
   if (source.type === "filesystem") {
-    const deepest = deepestOf(source);
-    return deepest < source.min_depth || deepest > DEPTHS.most
+    return deepestOf(source) < source.min_depth
       ? { code: "invalid_workspace_depth", at: ["max_depth"] }
       : undefined;
   }

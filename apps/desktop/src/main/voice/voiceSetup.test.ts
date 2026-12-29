@@ -122,7 +122,7 @@ describe("voice input, off by default", () => {
 		await expect(setup.setUp()).resolves.toBe(true);
 		expect(asked).toEqual([
 			{
-				model: "small",
+				id: "small",
 				label: "Whisper small",
 				file: "ggml-small.bin",
 				size: "466 MiB",
@@ -178,7 +178,7 @@ describe("enable", () => {
 	it("answers what the person is asked, and does nothing, until they have agreed to a download", async () => {
 		const { setup, writes, downloads } = harness();
 		await expect(setup.enable("small", false)).resolves.toMatchObject({
-			asks: { model: "small", host: "huggingface.co" },
+			asks: { id: "small", host: "huggingface.co" },
 		});
 		expect(writes).toEqual([]);
 		expect(downloads).toEqual([]);
@@ -253,6 +253,28 @@ describe("the download", () => {
 		expect(state(setup)).toEqual({ kind: "absent" });
 	});
 
+	it("is not started twice when it is turned on again while it runs", async () => {
+		const { setup, downloads } = harness();
+		await setup.enable("small", true);
+		await setup.enable("small", true);
+		expect(downloads).toHaveLength(1);
+		expect(downloads[0]!.options.signal.aborted).toBe(false);
+	});
+
+	it("turned on while it is being stopped, begins once that is over", async () => {
+		const { setup, downloads, removed, edit } = harness();
+		await setup.enable("small", true);
+		edit({ enabled: false, model: "small" });
+		await setup.enable("small", true);
+		expect(removed).toEqual(["ggml-small.bin"]);
+		expect(downloads).toHaveLength(2);
+		expect(downloads[1]!.options.signal.aborted).toBe(false);
+		expect(state(setup)).toMatchObject({ kind: "downloading" });
+		downloads[1]!.resolve();
+		await setup.settled();
+		expect(state(setup)).toEqual({ kind: "ready" });
+	});
+
 	it("stops when the file is edited to turn voice input off", async () => {
 		const { setup, downloads, edit } = harness();
 		await setup.enable("small", true);
@@ -300,7 +322,7 @@ describe("turning it off, and the models", () => {
 		const { setup, asked } = harness({ model: "large-v3-turbo" });
 		await setup.setUp();
 		expect(asked[0]).toMatchObject({
-			model: "large-v3-turbo",
+			id: "large-v3-turbo",
 			size: "547 MiB",
 		});
 	});

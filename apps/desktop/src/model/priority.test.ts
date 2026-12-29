@@ -31,29 +31,29 @@ describe("task priority", () => {
 
   it("refuses a taken value, naming free ones between its neighbours", () => {
     const tasks = [open(taskId(1), 10), open(taskId(2), 5), open(taskId(3), 4)];
-    expect(() => resolvePriority(tasks, 9, { value: 5 })).toThrow(
-      /%2's.*8 \(just above %2\) or 4\.5 \(just below\)/u,
+    expect(() => resolvePriority(tasks, taskId(9), { value: 5 })).toThrow(
+      /%2 のもの.*8 \(%2 のすぐ上\) か 4\.5 \(すぐ下\)/u,
     );
     // Its own value is not taken from itself.
-    expect(resolvePriority(tasks, 2, { value: 5 })).toBe(5);
-    expect(() => resolvePriority(tasks, 9, { value: Number.NaN })).toThrow(
-      /finite/u,
-    );
+    expect(resolvePriority(tasks, taskId(2), { value: 5 })).toBe(5);
+    expect(() =>
+      resolvePriority(tasks, taskId(9), { value: Number.NaN }),
+    ).toThrow(/有限の数/u);
   });
 
   it("picks a value just before / after an open task", () => {
     const tasks = [open(taskId(1), 10), open(taskId(2), 5), open(taskId(3), 4)];
-    expect(resolvePriority(tasks, 9, { before: taskId(1) })).toBe(11);
-    expect(resolvePriority(tasks, 9, { after: taskId(3) })).toBe(3);
-    expect(resolvePriority(tasks, 9, { before: taskId(3) })).toBe(4.5);
+    expect(resolvePriority(tasks, taskId(9), { before: taskId(1) })).toBe(11);
+    expect(resolvePriority(tasks, taskId(9), { after: taskId(3) })).toBe(3);
+    expect(resolvePriority(tasks, taskId(9), { before: taskId(3) })).toBe(4.5);
     // Moving 3 above 2: 2's neighbour above is 1.
-    expect(resolvePriority(tasks, 3, { before: taskId(2) })).toBe(8);
-    expect(() => resolvePriority(tasks, 3, { before: taskId(3) })).toThrow(
-      /itself/u,
-    );
-    expect(() => resolvePriority(tasks, 3, { before: taskId(99) })).toThrow(
-      /not an open task/u,
-    );
+    expect(resolvePriority(tasks, taskId(3), { before: taskId(2) })).toBe(8);
+    expect(() =>
+      resolvePriority(tasks, taskId(3), { before: taskId(3) }),
+    ).toThrow(/自分自身/u);
+    expect(() =>
+      resolvePriority(tasks, taskId(3), { before: taskId(99) }),
+    ).toThrow(/開いているタスクではない/u);
   });
 });
 

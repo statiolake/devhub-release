@@ -95,7 +95,7 @@ export class ConversationFake {
 				id,
 				parent: null,
 				tool: "Bash",
-				title: `Bash: ${command}`,
+				title: { verb: "Bash", target: `${command}` },
 				input: { command },
 				target: { text: command, as: "command" },
 				status: "succeeded",

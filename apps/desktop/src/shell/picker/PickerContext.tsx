@@ -8,27 +8,18 @@
  * sheet draws none of them, and no appearance: the monospace family a
  * reviewed message is set in is the document's (`installMonoFont` in
  * `main.tsx`), not this context's. See
- * `PickerBridge` in `ipc/contract.ts` and `preload/picker.ts`.
+ * `PickerBridge` in `ipc/contract.ts` and `preload/shell.ts`.
  *
  * The modal *set* is not here. It is subscribed to as `PickerApp`'s module is
  * evaluated, because main publishes it from the page's `did-finish-load` —
- * before any React effect has run, which is why the first modal of a session
- * used to be pushed to nobody at all.
+ * before any React effect has run, so the first modal of a session would be
+ * pushed to nobody.
  */
 
 import { endsPicker } from "../../ipc/workspaceOpening";
-import type { PendingId } from "../../model/conversation";
 import type { ConfirmationId } from "../../model/intents";
-import type { PastSession, PreviewLine } from "../../model/pastSession";
-import type { GitHubLogin } from "../../model/github";
-import type { SshConfigHost } from "../../model/sshConfig";
+import type { GitHubItem } from "../../model/github";
 import type { RequestedLocation } from "../../model/location";
-import type {
-  SessionId,
-  AgentId,
-  WorkspaceId,
-  AgentProfileId,
-} from "../../model/ids";
 import {
   createContext,
   useCallback,
@@ -40,23 +31,21 @@ import {
   type ReactNode,
 } from "react";
 import type {
+  PageIntent,
   AgentProfilesWire,
-  AppIntentWire,
   AppLoadState,
   AppOutcomeWire,
 } from "../../ipc/appShell";
-import type { ResumeElsewhere, WorktreeAnswer } from "../../ipc/picker";
+import type { PickerBridge } from "../../ipc/contract";
+import type { WindowCalls } from "../model/windowCalls";
 import type {
   AssignmentBranchWire,
-  BranchListWire,
-  IssueAssignment,
   IssueFolderRequest,
   FoundClones,
   FoundFolders,
-  OriginFetchWire,
   WorkspacePickerCandidate,
   WorkspacePickerEvent,
-  AgentLaunch,
+  AgentToStart,
 } from "../../ipc/workspaceOpening";
 import type { AgentActionWire } from "../../ipc/agentActions";
 import { shellBridge } from "../window/bridge";
@@ -65,25 +54,38 @@ import {
   useModel,
   type PendingConfirmation,
 } from "../model/documentModel";
+import type { OriginFetch } from "../../model/worktrees";
 
-export interface PickerValue {
+/** The page's requests a sheet makes as they are: each throws main's reason. */
+type SheetRequests = Pick<
+  PickerBridge,
+  | "listSelectionBranches"
+  | "openBranchWorkspace"
+  | "listSshHosts"
+  | "createProject"
+  | "cloneProject"
+  | "projectDefaultDirectory"
+  | "githubLogin"
+  | "assignIssue"
+  | "missingAgentClis"
+  | "listAgentSessions"
+  | "previewAgentSession"
+  | "resumeSessionElsewhere"
+  | "runAgentAction"
+  | "confirmInjection"
+  | "cancelInjection"
+  | "answerWorktreeClose"
+>;
+
+export interface PickerValue
+  extends SheetRequests,
+    Pick<WindowCalls, "reportFailure"> {
   readonly state: AppLoadState;
-  readonly dispatch: (
-    intent: AppIntentWire,
-  ) => Promise<AppOutcomeWire | undefined>;
-  readonly reportFailure: (error: unknown) => void;
+  /** As the window's, but a confirmation is held here (`pendingConfirmation`). */
+  readonly dispatch: WindowCalls["dispatch"];
   readonly agentProfiles: AgentProfilesWire;
 
-  readonly pickerCandidates: readonly WorkspacePickerCandidate[];
-  readonly pickerBusy: boolean;
-  /** How many sources the last picker run asked; undefined before the first. */
-  readonly pickerSourceCount: number | undefined;
-  /** How many folders the last run found and had no room for. */
-  readonly pickerLeftOut: number;
-  /** Which sources did not answer the last run, why, and what to do. */
-  readonly pickerUnanswered: string | undefined;
-  readonly startWorkspacePicker: (query?: string) => Promise<void>;
-  readonly cancelWorkspacePicker: () => Promise<void>;
+  readonly workspaceSearch: WorkspaceSearch;
   /**
    * Open the folder a picker row named — making it first when the row said it
    * is not there yet, which only a date source's row ever does.
@@ -91,63 +93,29 @@ export interface PickerValue {
   readonly selectWorkspacePicker: (
     path: string,
     create: boolean,
-    withAgent?: AgentLaunch,
+    withAgent?: AgentToStart,
   ) => Promise<AppOutcomeWire | undefined>;
   /** The system's own dialog for a folder; absent where it cannot be shown. */
   readonly chooseWorkspaceFolder:
     | (() => Promise<string | undefined>)
     | undefined;
-  /** The selection's repository's branches, for the workspace picker's branch rows. */
-  readonly listSelectionBranches: () => Promise<BranchListWire | undefined>;
-  /**
-   * A branch row taken: its worktree opened, or made for it and opened.
-   * `create`: the New Branch row, a branch started when it is nowhere yet;
-   * `listed`: the folder the row had it checked out in.
-   */
-  readonly openBranchWorkspace: (
-    place: RequestedLocation,
-    branch: string,
-    create: boolean,
-    withAgent?: AgentLaunch,
-    listed?: string,
-  ) => Promise<AppOutcomeWire>;
-  /** The machines `~/.ssh/config` names, read fresh when the picker opens. */
-  readonly listSshHosts: () => Promise<readonly SshConfigHost[]>;
   /** Open a folder on another machine as a Workspace. */
   readonly openSshWorkspace: (
     host: string,
     path: string,
-    withAgent?: AgentLaunch,
+    withAgent?: AgentToStart,
   ) => Promise<AppOutcomeWire | undefined>;
-  /** Make a folder and open it. Throws what to do about it when it cannot. */
-  readonly createProject: (
-    path: string,
-    withAgent?: AgentLaunch,
-  ) => Promise<AppOutcomeWire>;
-  /** Clone into `parentDirectory` and open what git made. Throws git's reason. */
-  readonly cloneProject: (
-    url: string,
-    parentDirectory: string,
-    withAgent?: AgentLaunch,
-  ) => Promise<AppOutcomeWire>;
-  readonly projectDefaultDirectory: () => Promise<string>;
   /** Where a clone could go: the parents of everything the sources find. */
   readonly cloneParentDirectories: (
     signal?: AbortSignal,
   ) => Promise<FoundFolders>;
-  /**
-   * Which GitHub account this machine is signed in as, so a bare repository
-   * name means what `gh repo clone` would mean by it. Answers with the reason
-   * rather than throwing when it cannot say.
-   */
-  readonly githubLogin: () => Promise<GitHubLogin>;
   /**
    * The four steps of assigning an Issue. Each throws what to do about it when
    * it fails, because each is answered by re-asking the question that led to
    * it — which is the wizard's rule, not a special case for these.
    */
   readonly findIssueRepositories: (
-    issueUrl: string,
+    item: GitHubItem,
     /**
      * Stops the lookup in main, and the `gh` or `git` it started with it.
      *
@@ -164,7 +132,7 @@ export interface PickerValue {
     signal?: AbortSignal,
   ) => Promise<string>;
   readonly assignmentBranch: (
-    url: string,
+    item: GitHubItem,
     place: RequestedLocation,
     signal?: AbortSignal,
   ) => Promise<AssignmentBranchWire>;
@@ -175,69 +143,16 @@ export interface PickerValue {
   readonly fetchForAssignment: (
     place: RequestedLocation,
     signal?: AbortSignal,
-  ) => Promise<OriginFetchWire>;
+  ) => Promise<OriginFetch>;
   /** The folder first, made or found and not opened; see `IssueFolderRequest`. */
   readonly prepareIssueFolder: (
     request: IssueFolderRequest,
     /** The step was left. It goes on, and main says how it ended. */
     signal?: AbortSignal,
   ) => Promise<RequestedLocation>;
-  readonly assignIssue: (request: IssueAssignment) => Promise<AppOutcomeWire>;
-  /** The profiles whose command is not on this machine, by id: why, and how to get it. */
-  readonly missingAgentClis: () => Promise<Readonly<Record<string, string>>>;
-  /**
-   * The earlier sessions of a profile's CLI that ran in `place`, newest
-   * first. Throws the reason they cannot be listed.
-   */
-  readonly listAgentSessions: (
-    place: RequestedLocation,
-    profileId: AgentProfileId,
-  ) => Promise<readonly PastSession[]>;
-  /** The last exchanges of one of them. Throws the reason it cannot read them. */
-  readonly previewAgentSession: (
-    place: RequestedLocation,
-    profileId: AgentProfileId,
-    session: SessionId,
-    cwd: string,
-  ) => Promise<readonly PreviewLine[]>;
-  /** An earlier session of another worktree, gone on with in that worktree. */
-  readonly resumeSessionElsewhere: (
-    request: ResumeElsewhere,
-  ) => Promise<AppOutcomeWire>;
 
   /** The ways of starting an agent on an Issue, as Settings lists them. */
   readonly agentActions: () => Promise<readonly AgentActionWire[]>;
-  /** Say one of them to a running agent. Queued, not sent. */
-  readonly runAgentAction: (
-    agentId: AgentId,
-    actionId: string,
-  ) => Promise<AppOutcomeWire>;
-  /**
-   * The wording, as the person settled on it. Confirming does not send it.
-   *
-   * What it removes is the queue's reason for refusing; when the text actually
-   * goes is still the idle gate's decision, and may already have been reached.
-   */
-  readonly confirmInjection: (
-    agentId: AgentId,
-    injectionId: PendingId,
-    text: string,
-  ) => Promise<AppOutcomeWire>;
-  /** Drop a queued message without sending it. The agent keeps running. */
-  readonly cancelInjection: (
-    agentId: AgentId,
-    injectionId: PendingId,
-  ) => Promise<AppOutcomeWire>;
-  /**
-   * Answer the three-way question about a worktree main is closing.
-   *
-   * The page answers a question main asked. It does not decide `--force`, and
-   * it does not carry out either answer itself. Throws git's reason.
-   */
-  readonly answerWorktreeClose: (
-    workspaceId: WorkspaceId,
-    answer: WorktreeAnswer,
-  ) => Promise<AppOutcomeWire>;
 
   readonly pendingConfirmation: PendingConfirmation | null;
   /**
@@ -250,8 +165,9 @@ export interface PickerValue {
    * available" — what a failed Restart Session answered a second time). What
    * went wrong goes to the page's root like every other failure; asking
    * again is doing the thing again, which asks afresh.
+   *
+   * `save`: with the unsaved files written first.
    */
-  /** The answer that goes on; `save`: with the unsaved files written first. */
   readonly confirmPending: (save?: boolean) => Promise<void>;
   readonly dismissCloseConfirmation: () => void;
   /** Take on a confirmation main raised, as if it had been raised here. */
@@ -313,7 +229,7 @@ export function PickerProvider({
     [snapshot],
   );
   const dispatch = useCallback(
-    (intent: AppIntentWire) => model.dispatch(intent, setPendingConfirmation),
+    (intent: PageIntent) => model.dispatch(intent, setPendingConfirmation),
     [model],
   );
   /** What an act came to, once the state it left is the page's. */
@@ -352,12 +268,8 @@ export function PickerProvider({
       confirmationBusyRef.current = true;
       const confirmationId = pendingConfirmation.confirmationId;
       try {
-        // One answer per purpose, and every purpose has one. There used to be a
-        // guard above this that cleared the confirmation and reported *success*
-        // when an `agent_close` had no Agent id — so main's one-shot confirmation
-        // was stranded, the Agent was not closed, and the sheet closed as
-        // though it had been. The purpose carries its subject now, and there is
-        // no such state left to guard.
+        // One answer per purpose, and every purpose has one: it carries its
+        // subject, so there is no confirmation that cannot be answered.
         await dispatch(
           confirmIntent(pendingConfirmation.purpose.kind, confirmationId, save),
         );
@@ -388,13 +300,7 @@ export function PickerProvider({
       reportFailure,
       agentProfiles,
 
-      pickerCandidates: picker.candidates,
-      pickerBusy: picker.busy,
-      pickerSourceCount: picker.sourceCount,
-      pickerLeftOut: picker.leftOut,
-      pickerUnanswered: picker.unanswered,
-      startWorkspacePicker: picker.start,
-      cancelWorkspacePicker: picker.cancel,
+      workspaceSearch: picker,
       selectWorkspacePicker: async (path, create, withAgent) =>
         applyOpening(
           await bridge.selectWorkspacePicker(path, create, withAgent),
@@ -428,19 +334,19 @@ export function PickerProvider({
         return bridge.cloneParentDirectories();
       },
       githubLogin: () => bridge.githubLogin(),
-      findIssueRepositories: (issueUrl, signal) => {
+      findIssueRepositories: (item, signal) => {
         // Main keeps one lookup and cancels it by name of being the one that is
         // running, so there is nothing to pass and nothing to match up.
         signal?.addEventListener("abort", leaveLookup);
-        return bridge.findIssueRepositories(issueUrl);
+        return bridge.findIssueRepositories(item);
       },
       cloneRepository: (url, parentDirectory, signal) => {
         signal?.addEventListener("abort", leaveAct);
         return bridge.cloneRepository(url, parentDirectory);
       },
-      assignmentBranch: (url, place, signal) => {
+      assignmentBranch: (item, place, signal) => {
         signal?.addEventListener("abort", leaveLookup);
-        return bridge.assignmentBranch(url, place);
+        return bridge.assignmentBranch(item, place);
       },
       fetchForAssignment: (place, signal) => {
         signal?.addEventListener("abort", leaveLookup);
@@ -506,14 +412,21 @@ export function PickerProvider({
   );
 }
 
-interface WorkspacePickerRun {
+/** The search for folders to open, and what its last run found. */
+export interface WorkspaceSearch {
   readonly candidates: readonly WorkspacePickerCandidate[];
   readonly busy: boolean;
+  /** How many sources the last run asked; undefined before the first. */
   readonly sourceCount: number | undefined;
+  /** How many folders the last run found and had no room for. */
   readonly leftOut: number;
+  /** Which sources did not answer the last run, why, and what to do. */
   readonly unanswered: string | undefined;
   readonly start: (query?: string) => Promise<void>;
   readonly cancel: () => Promise<void>;
+}
+
+interface WorkspacePickerRun extends WorkspaceSearch {
   /** A Workspace was opened, so whatever was being searched for is found. */
   readonly settle: () => void;
 }
@@ -673,7 +586,7 @@ function confirmIntent(
   purpose: PendingConfirmation["purpose"]["kind"],
   confirmationId: ConfirmationId,
   save: boolean,
-): AppIntentWire {
+): PageIntent {
   switch (purpose) {
     case "agent_close":
       return { type: "confirm_close_agent", confirmationId };

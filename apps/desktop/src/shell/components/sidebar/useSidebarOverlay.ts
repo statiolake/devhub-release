@@ -53,7 +53,7 @@
 
 import { isWithin, staysIn } from "../../window/focusAt";
 import { useOutsidePress } from "../../window/outsidePress";
-import type { Point } from "../../../model/geometry";
+import { type Point, samePoint } from "../../../model/geometry";
 import { previewLayout, sidebarPointer } from "../../window/arrangement";
 import { hideTooltip } from "../../tooltip/tooltipState";
 import { motionMs } from "../../motion";
@@ -101,7 +101,7 @@ export type OverlayPhase =
  *   the next pixel it moves.
  */
 type Suppression =
-  | { readonly until: "move"; readonly x: number; readonly y: number }
+  | (Point & { readonly until: "move" })
   | { readonly until: "leave" };
 
 /**
@@ -345,7 +345,7 @@ export function useSidebarOverlay(
       const held = suppression.current;
       if (held !== undefined) {
         if (held.until === "leave") return;
-        if (held.x === at.x && held.y === at.y) return;
+        if (samePoint(held, at)) return;
         suppression.current = undefined;
       }
       if (phaseRef.current === "closed" || phaseRef.current === "closing") {

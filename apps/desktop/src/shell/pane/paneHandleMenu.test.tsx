@@ -6,13 +6,12 @@ import { nextMoment } from "../../model/waiting.testKit";
 import { anAgentId, aPageId } from "../../model/ids.testKit";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ShellBridge } from "../../ipc/contract";
 import {
   groupAgentItem,
   type RowMenuItem,
 } from "../components/sidebar/rowMenu";
 import { PaneHandle } from "./PaneHandle";
-import { fakeOf } from "../../model/fake.testKit";
+import { shellBridgeOf } from "../bridge.testKit.js";
 
 afterEach(() => {
   cleanup();
@@ -45,7 +44,7 @@ describe("the pane handle's menu", () => {
     const failed = vi.fn();
     const showContextMenu = vi.fn(() => Promise.resolve("group"));
     const chooseGrouping = vi.fn(() => Promise.reject(refusal));
-    window.devhub = fakeOf<ShellBridge>("ShellBridge", {
+    window.devhub = shellBridgeOf({
       showContextMenu,
       chooseGrouping,
     });
@@ -67,7 +66,7 @@ describe("the pane handle's menu", () => {
 
   it("is none on a page with nothing to ask", () => {
     const showContextMenu = vi.fn();
-    window.devhub = fakeOf<ShellBridge>("ShellBridge", { showContextMenu });
+    window.devhub = shellBridgeOf({ showContextMenu });
     fireEvent.contextMenu(handle());
     expect(showContextMenu).not.toHaveBeenCalled();
   });

@@ -73,8 +73,9 @@ type Response struct {
 	// open only: the file opened over this command's own terminal, so the
 	// command waits for it to be closed (its marker to go) as --wait does.
 	Waiting bool `json:"waiting,omitempty"`
-	// The one field of the line that comes before the answer while DevHub is
-	// still starting (protocol.ts's ControlHeld): the request is held.
+	// Set on a line that comes before the answer (protocol.ts's ControlHeld):
+	// the request waits for what Message says, or, with none, for DevHub to
+	// start.
 	Held bool `json:"held,omitempty"`
 	// ping only: DevHub is there, but still starting.
 	Starting bool `json:"starting,omitempty"`
@@ -125,10 +126,10 @@ type Session struct {
 	socketPath string
 	connection net.Conn
 	reader     *bufio.Reader
-	// Held is called when DevHub, still starting, holds the request until it
-	// has started. Nil waits without a word: a program reads what a
+	// Held is called when the request waits, with what for: "" is DevHub's
+	// start. Nil waits without a word: a program reads what a
 	// clipboard tool says, on either stream, and nobody the end of a --wait.
-	Held func()
+	Held func(why string)
 }
 
 // Dial connects to the control socket.
@@ -174,18 +175,24 @@ func (s *Session) Ask(request Request) (Response, error) {
 		}
 		var response Response
 		if err := json.Unmarshal(answer, &response); err != nil {
-			return Response{}, fmt.Errorf("DevHub answered something that is not a response: %w", err)
+			return Response{}, unread(err)
 		}
 		if !response.Held {
 			return response, nil
 		}
 		if s.Held != nil {
-			s.Held()
+			s.Held(response.Message)
 		}
 	}
 }
 
 // errClosedUnanswered: the connection ended before the app answered on it.
+// unread is an answer of DevHub's that this command cannot read, and why:
+// the two are of different builds.
+func unread(why error) error {
+	return fmt.Errorf("DevHub の答えを読めませんでした (%w)。この devhub と動いている DevHub の版が違うのかもしれません。DevHub を開き直してから、もう一度実行してください。", why)
+}
+
 var errClosedUnanswered = errors.New("DevHub が答えずに接続を閉じました。もう一度やり直してください。")
 
 // AskAgain sends a request once more after an answer that asked for
@@ -200,15 +207,19 @@ func (s *Session) AskAgain(request Request) (Response, error) {
 	return s.Ask(request)
 }
 
-// LivenessTimeout bounds a ping: an app that cannot answer one in this long
-// is treated as not there.
+// LivenessTimeout bounds a ping: an app that does not answer one in this long
+// is Silent.
 const LivenessTimeout = 2 * time.Second
 
 // Presence is what a ping finds behind the socket.
 type Presence int
 
 const (
+	// Nobody is a connection that is not taken.
 	Nobody Presence = iota
+	// Silent is one that is taken and not answered: the host's sshd with
+	// DevHub gone, or a DevHub that cannot answer just now.
+	Silent
 	// Starting is a DevHub that takes requests and holds them until it has
 	// started. No file is open in it for a --wait begun before.
 	Starting
@@ -226,11 +237,11 @@ func Ping(socketPath string, timeout time.Duration) Presence {
 	defer connection.Close()
 	_ = connection.SetDeadline(time.Now().Add(timeout))
 	if err := say(connection, Request{Kind: RequestPing}); err != nil {
-		return Nobody
+		return Silent
 	}
 	line, err := bufio.NewReader(connection).ReadBytes('\n')
 	if err != nil {
-		return Nobody
+		return Silent
 	}
 	var answer Response
 	if json.Unmarshal(line, &answer) == nil && answer.Starting {

@@ -26,9 +26,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { type HeldKey, parsePrivateKey } from "./sshKeys.js";
-import { SecretResolver } from "../resolver.js";
 import type { DevhubRef } from "../../../model/secretRef.js";
-import { OpSource } from "../sources/op.js";
 import {
 	createConnection,
 	createServer,
@@ -46,6 +44,7 @@ import {
 } from "./sshAgent.js";
 import { WireReader, WireWriter } from "./sshWire.js";
 import { hostKey, newKeyText } from "./sshKeys.testKit.js";
+import { resolverWith } from "../resolver.testKit.js";
 
 /** Test values: no secret. */
 export const VALUE = "value-for-tests-only";
@@ -141,7 +140,7 @@ export function setup(
 			},
 		},
 	);
-	const resolver = new SecretResolver({
+	const resolver = resolverWith({
 		store: {
 			label: "file",
 			get: (ref: DevhubRef) => {
@@ -152,14 +151,6 @@ export function setup(
 			has: (ref: DevhubRef) => Promise.resolve(ref.uri in values),
 		},
 		rememberUntilQuit: () => options.rememberUntilQuit ?? [],
-		op: new OpSource({
-			program: () =>
-				Promise.resolve({
-					kind: "unavailable",
-					configured: "op",
-					lookup: { kind: "path", directories: [] },
-				}),
-		}),
 	});
 	const book = new LoginBook(join(directory, "logins.json"));
 	book.add(
@@ -189,8 +180,7 @@ export function setup(
 			? options.answer(question)
 			: (options.answer ?? "1"),
 	);
-	const fake: Fake = {
-		ssh: undefined as unknown as SshSecrets,
+	const fake: Omit<Fake, "ssh"> = {
 		register,
 		questions,
 		resolved,
@@ -220,7 +210,7 @@ export function setup(
 		toggle: (grant) => `toggle ${grant}`,
 		agent: (agentId) =>
 			agentId === "agent-1"
-				? { name: "agent-1", workspaceId: aWorkspaceId("w1") }
+				? { agentId, agentName: "agent-1", workspaceId: aWorkspaceId("w1") }
 				: undefined,
 		upstream: () => fake.upstream,
 		launchVariable: (name) => fake.variables[name],
@@ -261,8 +251,7 @@ export function setup(
 		...(options.remembers === true ? { passphrases } : {}),
 	});
 	made.push(ssh);
-	(fake as { ssh: SshSecrets }).ssh = ssh;
-	return fake;
+	return Object.assign(fake, { ssh });
 }
 
 export const AGENT: AskpassCaller = {
@@ -303,7 +292,10 @@ export function framed(message: Buffer): Buffer {
 }
 
 /** Each whole message that arrives on `socket`. */
-function onMessages(socket: Socket, heard: (message: Buffer) => void): void {
+export function onMessages(
+	socket: Socket,
+	heard: (message: Buffer) => void,
+): void {
 	let buffered = Buffer.alloc(0);
 	socket.on("data", (chunk: Buffer) => {
 		buffered = Buffer.concat([buffered, chunk]);
@@ -497,3 +489,7 @@ export function tidyAfterEach(): void {
 		for (const one of servers.splice(0)) one.close();
 	});
 }
+
+/** The socket the ssh of Agent `id` is given. */
+export const socketOf = (fake: Pick<Fake, "ssh">, id = "agent-1"): string =>
+	fake.ssh.agentEnvironment(anAgentId(id))["SSH_AUTH_SOCK"]!;

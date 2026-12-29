@@ -18,8 +18,8 @@ import {
   releaseOrchestratorMemory,
 } from "./orchestratorMemory";
 
-import { draftKey } from "../../model/draft";
 import { draftHere, picturesAttached, wordsWritten } from "../draftBook";
+import { questionWire, taskWire } from "./task.fixture";
 
 afterEach(() => forgetOrchestratorMemory());
 
@@ -53,16 +53,16 @@ function used(id: TaskId): void {
     [answer(id), "答え"],
     [instruction(id), "これも"],
   ] as const) {
-    wordsWritten(draftKey(of), words);
+    wordsWritten(of, words);
     picturesAttached(of, [picture]);
   }
 }
 
 const task = (id: number): TaskWire =>
-  ({
-    id,
-    escalations: [{ id: id + 1000 } as EscalationWire],
-  }) as unknown as TaskWire;
+  taskWire({
+    id: taskId(id),
+    escalations: [questionWire({ id: escalationId(id + 1000) })],
+  });
 
 const sizes = () => ({
   scroll: memory.scroll.size,
@@ -127,10 +127,11 @@ describe("the pane's memory of finished work", () => {
     expect(
       releaseOrchestratorMemory({
         revision: 2,
-        tasks: [{ id: 1, escalations: [] } as unknown as TaskWire],
+        tasks: [taskWire({ id: taskId(1) })],
       }),
     ).toEqual([]);
     expect(draftHere(answer(1))).toEqual({
+      at: answer(1),
       words: "答え",
       pictures: [picture],
     });

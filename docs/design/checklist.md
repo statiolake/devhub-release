@@ -17,8 +17,10 @@ Paths are under `apps/desktop/src/`.
 - **Tokens.** `--inset-toolbar-height` is still declared
   (`shell/styles/tokens.css`) beside `--titlebar-height`, for the Task
   Manager's bar.
-- **Status bar.** An extension's page cannot register items of its own.
-- **Browser.** A web page's upper corners, under the toolbar's line, are
+- **Status bar.** An Editor window registers no branch, and its problems stand
+  on the left with the mode. An extension's page cannot register items of its own.
+- **Browser.** Its tabs have no icon and no count for those that leave, and
+  the new-tab button is in the toolbar. A web page's upper corners, under the toolbar's line, are
   rounded with its lower ones, where a ground flush to its container is
   square on its other sides: Electron's `View.setBorderRadius` rounds all
   four (`main/browser/tabViews.ts`, rule g). The toolbar's line follows

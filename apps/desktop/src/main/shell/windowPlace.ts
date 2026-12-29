@@ -15,12 +15,15 @@ import { clamp } from "../../model/clamp.js";
 import { sameRect } from "../../model/geometry.js";
 import { electron } from "../electron.js";
 
+/** What a window can fill of its display. */
+export const WINDOW_FILLS = ["nothing", "area", "screen"] as const;
+
 export interface PlacedWindow {
 	/** Its rectangle while it fills nothing, which it goes back to. */
 	readonly bounds: Electron.Rectangle;
 	/** What windows may cover of the display it was on. */
 	readonly area: Electron.Rectangle;
-	readonly fills: "nothing" | "area" | "screen";
+	readonly fills: (typeof WINDOW_FILLS)[number];
 }
 
 /** What says that a window moved, or began or ceased to fill its display. */

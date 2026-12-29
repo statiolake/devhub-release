@@ -10,32 +10,22 @@ import { nextMoment } from "../../../model/waiting.testKit";
 import { bareSnapshot } from "../../snapshot.fixture";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { ChordKeysWire } from "../../../ipc/window";
-import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
 import { modelCommitted } from "../../model/model.fixture";
-import { Sidebar } from "./Sidebar";
 import { workspaceRow, scratchWorkspace } from "../../../ipc/appShell.testKit";
-import { fakeOf } from "../../../model/fake.testKit";
+import { sidebarBridge, sidebarValue, SidebarOf } from "./mount.testKit.js";
+import { rootedAt } from "../../../ipc/appShell.testKit.js";
 
 // The document's Model hears the prefix once, for every test of the file.
 let pushKeys: ((keys: ChordKeysWire | undefined) => void) | undefined;
 
-window.devhub = {
-  openModal: vi.fn(() => Promise.resolve("")),
-  focusSurface: vi.fn(() => Promise.resolve()),
-  onFocusSidebar: () => () => undefined,
-  onSidebarArea: () => () => undefined,
-  onPromptCaches: () => () => undefined,
+window.devhub = sidebarBridge({
   onChordKeys: (listener: (keys: ChordKeysWire | undefined) => void) => {
     pushKeys = listener;
     return () => undefined;
   },
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
-} as unknown as typeof window.devhub;
+});
 
 const PREFIX: ChordKeysWire = {
   keys: "⌘Q",
@@ -52,9 +42,7 @@ afterEach(async () => {
 function workspace(n: number) {
   const name = `ws${String(n).padStart(2, "0")}`;
   return workspaceRow(`w-${name}`, name, {
-    root: `/home/example/${name}`,
-    displayRoot: `~/${name}`,
-    key: `/home/example/${name}`,
+    ...rootedAt(`/home/example/${name}`, `~/${name}`),
   });
 }
 
@@ -65,22 +53,8 @@ function mount(count: number) {
       ...Array.from({ length: count }, (_u, i) => workspace(i + 1)),
     ],
   });
-  const context = fakeOf<SidebarValue>("SidebarValue", {
-    dispatch: vi.fn().mockResolvedValue(undefined),
-    openLink: vi.fn(),
-    closeWorkspace: vi.fn(),
-    reportFailure: vi.fn(),
-    agentProfiles: { availability: "available", profiles: [] },
-    usageLimits: { clis: [] },
-    repositoryStatus: { workspaces: [] },
-    appearance: undefined,
-    board: undefined,
-  });
-  return render(
-    <SidebarContext.Provider value={context}>
-      <Sidebar snapshot={snapshot} />
-    </SidebarContext.Provider>,
-  );
+  const context = sidebarValue();
+  return render(<SidebarOf value={context} snapshot={snapshot} />);
 }
 
 /** The digits are said after a pause on the prefix: none long here, without the tokens. */

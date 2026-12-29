@@ -9,9 +9,9 @@
  * a value where this one says all that is wrong with a file at once.
  */
 
-import { keyUnder } from "../keyUnder.js";
+import { Place } from "../place.js";
 import { isRecord } from "../record.js";
-import type { JsonValue } from "../jsonValue.js";
+import type { JsonObject, JsonValue } from "../jsonValue.js";
 import { joined } from "../japaneseSpacing.js";
 
 /** One reason a manifest is refused, at a JSON path (`parts.ui.node`). */
@@ -25,20 +25,19 @@ export interface ManifestProblem {
 /** What reading found wrong, in the order it was read. */
 export class Findings {
   readonly problems: ManifestProblem[] = [];
+  readonly #refused: Place[] = [];
   /** Keys that nothing reads any more (`retired`): no reason to refuse. */
   readonly unread: ManifestProblem[] = [];
 
   /** Whether something at `path` or under it was refused: what is left of it says nothing of what it lacks. */
-  refused(path: string): boolean {
-    return this.problems.some(
-      ({ path: at }) =>
-        at.startsWith(path) && /^(?:$|[.[])/u.test(at.slice(path.length)),
-    );
+  refused(path: Place): boolean {
+    return this.#refused.some((one) => one.isIn(path));
   }
 
-  refuse(path: string, message: string, api?: number): void {
+  refuse(path: Place, message: string, api?: number): void {
+    this.#refused.push(path);
     this.problems.push({
-      path,
+      path: path.toString(),
       message,
       ...(api === undefined ? {} : { api }),
     });
@@ -50,7 +49,7 @@ export interface Shape<T> {
    * `value` read; `undefined` when nothing of it could be. Where `found` was
    * told a problem, what is given lacks what was refused (`Partly`).
    */
-  read(value: unknown, path: string, found: Findings): T | undefined;
+  read(value: unknown, path: Place, found: Findings): T | undefined;
 }
 
 export type ShapeOf<S> = S extends Shape<infer T> ? T : never;
@@ -82,11 +81,14 @@ export function text(
   };
 }
 
+/** Why a value is refused: it is not `what` it is to be, or was in the list already. */
+export const mustBe = (what: string): string => joined(what, "にしてください");
+export const saidTwice = (value: string): string =>
+  `"${value}" が重複しています`;
+
 /** Text that `pattern` takes; `what` names it. */
 export function textLike(pattern: RegExp, what: string): Shape<string> {
-  return text((one) =>
-    pattern.test(one) ? undefined : joined(what, "にしてください"),
-  );
+  return text((one) => (pattern.test(one) ? undefined : mustBe(what)));
 }
 
 /** Text of a type of its own: what `is` it, and why another text is not. */
@@ -112,8 +114,7 @@ export function oneOf<W extends string>(
   return {
     read(value, path, found) {
       const word = words.find((one) => one === value);
-      if (word === undefined)
-        found.refuse(path, joined(what, "にしてください"));
+      if (word === undefined) found.refuse(path, mustBe(what));
       return word;
     },
   };
@@ -122,7 +123,7 @@ export function oneOf<W extends string>(
 export const flag: Shape<boolean> = {
   read(value, path, found) {
     if (typeof value === "boolean") return value;
-    found.refuse(path, "true か false にしてください");
+    found.refuse(path, mustBe("true か false"));
     return undefined;
   },
 };
@@ -135,15 +136,15 @@ export const mark: Shape<true> = {
 /** An object of JSON, whose strings `why` may refuse. */
 export function json(
   why: (text: string) => string | undefined,
-): Shape<{ readonly [key: string]: JsonValue }> {
+): Shape<JsonObject> {
   const each = (
     value: unknown,
-    path: string,
+    path: Place,
     found: Findings,
   ): JsonValue | undefined => {
     if (Array.isArray(value))
       return value.flatMap(
-        (one, index) => each(one, `${path}[${String(index)}]`, found) ?? [],
+        (one, index) => each(one, path.item(index), found) ?? [],
       );
     if (isRecord(value))
       return entries(value as Record<string, unknown>, path, found);
@@ -158,12 +159,12 @@ export function json(
   };
   const entries = (
     value: Record<string, unknown>,
-    path: string,
+    path: Place,
     found: Findings,
-  ): { [key: string]: JsonValue } => {
+  ): JsonObject => {
     const out: { [key: string]: JsonValue } = {};
     for (const [key, one] of Object.entries(value)) {
-      const read = each(one, keyUnder(path, key), found);
+      const read = each(one, path.at(key), found);
       if (read !== undefined) out[key] = read;
     }
     return out;
@@ -188,10 +189,10 @@ export function texts<T extends string>(one: Shape<T>): Shape<readonly T[]> {
       }
       const out: T[] = [];
       value.forEach((item, index) => {
-        const at = `${path}[${String(index)}]`;
+        const at = path.item(index);
         const read = one.read(item, at, found);
         if (read === undefined) return;
-        if (out.includes(read)) found.refuse(at, `"${read}" が重複しています`);
+        if (out.includes(read)) found.refuse(at, saidTwice(read));
         else out.push(read);
       });
       return out;
@@ -214,7 +215,7 @@ export function listOf<T extends object>(
         (item, index) =>
           // One that is refused keeps its place, so that the next is named by
           // its own (`Partly`: with a problem, anything may be missing).
-          one.read(item, `${path}[${String(index)}]`, found) ?? ({} as T),
+          one.read(item, path.item(index), found) ?? ({} as T),
       );
     },
   };
@@ -224,7 +225,7 @@ export function listOf<T extends object>(
 
 function objectAt(
   value: unknown,
-  path: string,
+  path: Place,
   found: Findings,
 ): Record<string, unknown> | undefined {
   if (isRecord(value)) return value as Record<string, unknown>;
@@ -301,12 +302,12 @@ export function record<const F extends Fields>(
       for (const key of Object.keys(object))
         if (!Object.hasOwn(fields, key))
           found.refuse(
-            keyUnder(path, key),
+            path.at(key),
             `ここに置けるキーではありません（置けるキー: ${keys.join(", ")}）`,
           );
       const out: Record<string, unknown> = {};
       for (const [key, field] of Object.entries(fields)) {
-        const at = keyUnder(path, key);
+        const at = path.at(key);
         const own = Object.hasOwn(object, key) ? object[key] : undefined;
         const put = (read: unknown): void => {
           if (read !== undefined) out[key] = read;
@@ -320,7 +321,7 @@ export function record<const F extends Fields>(
         else if ("gone" in field) found.refuse(at, field.gone);
         else if ("retired" in field)
           found.unread.push({
-            path: at,
+            path: at.toString(),
             message:
               "もう読まれないキーです。使うのに支障はありません（拡張機能の作者がマニフェストから消せます）",
           });
@@ -344,7 +345,7 @@ export function byName<T>(
       if (object === undefined) return undefined;
       const out: Record<string, T> = {};
       for (const [name, item] of Object.entries(object)) {
-        const at = keyUnder(path, spelled(name));
+        const at = path.at(spelled(name));
         const refused = why(name);
         if (refused !== undefined) {
           found.refuse(at, refused);
@@ -379,7 +380,7 @@ export function where<T>(
 /** What `shape` reads, made into what DevHub holds; `undefined` where it cannot be, which `make` says. */
 export function made<T, U>(
   shape: Shape<T>,
-  make: (read: Partly<T>, path: string, found: Findings) => U | undefined,
+  make: (read: Partly<T>, path: Place, found: Findings) => U | undefined,
 ): Shape<U> {
   return {
     read(value, path, found) {

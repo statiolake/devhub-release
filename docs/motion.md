@@ -283,7 +283,7 @@ tool call, an answer, a request — comes in from below, and the transcript
 following it is shown moving, not jumping. Two motions, one per cause, each
 with a deliberate curve:
 
-- **The entry appears**: `conversation-rise-in`, the arrival every DevHub
+- **The entry appears**: `mac-arrive`, the arrival every DevHub
   card and notice makes — it fades in from nothing while rising
   `--motion-rise` and growing from `--motion-scale-in`, on `--ease-enter`
   over `--motion-slow` (240 ms). An arrival decelerates: it is fastest when

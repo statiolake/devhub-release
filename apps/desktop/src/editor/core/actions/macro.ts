@@ -14,10 +14,11 @@
 
 import { keysOfText, textOfKeys } from "../keys";
 import { valueText, textValue } from "../registers";
-import { vimError } from "../../../model/vimErrors";
+import { vimError, uncoded } from "../../../model/vimErrors";
 import { failureText } from "../../../model/failure";
-import type { ChangeContext } from "../context";
+import type { ChangeContext, RegisterValue } from "../context";
 import { onEachLine } from "../eachLine";
+import { linesIn, linesSelected, mergeSharing } from "../lineSpans";
 import { defineAction, defineState } from "../registry";
 import type { Key } from "../types";
 
@@ -39,57 +40,69 @@ export const lastRecorded = defineState<string | undefined>({
 const RECORDABLE = /^[a-zA-Z0-9"]$/u;
 
 /**
- * Run register `name` `count` times. False (and the command failed) where
- * the register is empty or invalid, or a command in it failed: the rest of
- * the count does not run.
+ * What `@{char}` and `:@{char}` run: the register (`@` is the one last run)
+ * and its text, noted as the one last run. Nothing, and the reason said,
+ * where there is none to run.
  */
-function run(ctx: ChangeContext, name: string, count: number): boolean {
-  if (name === ":") {
-    const line = ctx.registers.get(":");
-    if (line === undefined) {
-      ctx.error(vimError.noLastCommand);
-      return false;
-    }
-    const text = line.values.flat().join("\n");
-    // The first repetition that fails stops the count.
-    return ctx.oneUndoStep(() => {
-      for (let i = 0; i < count; i++) if (!ctx.runEx(text)) return false;
-      return true;
-    });
+export function registerToRun(
+  ctx: ChangeContext,
+  char: string,
+): { readonly name: string; readonly value: RegisterValue } | undefined {
+  const name = char === "@" ? ctx.get(lastExecuted) : char;
+  if (name === undefined) {
+    ctx.error(vimError.noLastRegister);
+    return undefined;
   }
   if (!ctx.registers.isRunnable(name)) {
     ctx.error(vimError.registerName(name));
-    return false;
+    return undefined;
   }
   const value = ctx.registers.get(name);
   if (value === undefined) {
-    ctx.error(vimError.emptyRegister(name));
-    return false;
+    ctx.error(
+      name === ":" ? vimError.noLastCommand : vimError.emptyRegister(name),
+    );
+    return undefined;
   }
-  let keys: Key[];
-  try {
-    keys = keysOfText(valueText(value));
-  } catch (e) {
-    ctx.error(failureText(e));
-    return false;
-  }
-  return ctx.oneUndoStep(() => {
-    for (let i = 0; i < count; i++) {
-      if (!ctx.feedKeys(keys, { oneUndoStep: true })) {
-        ctx.fail();
-        return false;
-      }
-    }
-    return true;
-  });
+  ctx.set(lastExecuted, name);
+  return { name, value };
 }
 
-/** `@{char}`: `@` is the register last run, anything else a register. */
-function resolve(ctx: ChangeContext, char: string): string | undefined {
-  if (char !== "@") return char;
-  const last = ctx.get(lastExecuted);
-  if (last === undefined) ctx.error(vimError.noLastRegister);
-  return last;
+/**
+ * How register `char` runs `count` times, as one undo step, stopping at the
+ * first command that fails. The run is false, and the command failed, then.
+ */
+function macroOf(
+  ctx: ChangeContext,
+  char: string,
+  count: number,
+): (() => boolean) | undefined {
+  const found = registerToRun(ctx, char);
+  if (found === undefined) return undefined;
+  let once: () => boolean;
+  if (found.name === ":") {
+    const line = found.value.values.flat().join("\n");
+    once = () => ctx.runEx(line);
+  } else {
+    let keys: readonly Key[];
+    try {
+      keys = keysOfText(valueText(found.value));
+    } catch (e) {
+      ctx.error(uncoded(failureText(e)));
+      return undefined;
+    }
+    once = () => ctx.feedKeys(keys, { oneUndoStep: true });
+  }
+  return () =>
+    ctx.oneUndoStep(() => {
+      for (let i = 0; i < count; i++) {
+        if (!once()) {
+          ctx.fail();
+          return false;
+        }
+      }
+      return true;
+    });
 }
 
 export const record = defineAction({
@@ -97,7 +110,7 @@ export const record = defineAction({
   title: "マクロの記録を始める / やめる",
   english: "Record Macro / Stop Recording",
   keys: ["q"],
-  modes: ["normal"],
+  modes: ["normal", "visual"],
   chars: ({ recording }) => (recording ? 0 : 1),
   run(ctx) {
     const register = ctx.recording;
@@ -125,10 +138,7 @@ export const execute = defineAction({
   modes: ["normal"],
   chars: 1,
   run(ctx, count) {
-    const name = resolve(ctx, ctx.chars[0]);
-    if (name === undefined) return;
-    ctx.set(lastExecuted, name);
-    run(ctx, name, count);
+    macroOf(ctx, ctx.chars[0], count)?.();
   },
 });
 
@@ -144,8 +154,7 @@ export const executeLastRecorded = defineAction({
       ctx.error(vimError.noRecordedRegister);
       return;
     }
-    ctx.set(lastExecuted, name);
-    run(ctx, name, count);
+    macroOf(ctx, name, count)?.();
   },
 });
 
@@ -157,20 +166,10 @@ export const executeVisual = defineAction({
   modes: ["visual"],
   chars: 1,
   run(ctx, count) {
-    const name = resolve(ctx, ctx.chars[0]);
-    if (name === undefined) return;
-    ctx.set(lastExecuted, name);
-    const lines = new Set<number>();
-    for (const c of ctx.cursors.cursors) {
-      const a = c.anchor.lineNumber;
-      const h = c.head.lineNumber;
-      for (let l = Math.min(a, h); l <= Math.max(a, h); l++) lines.add(l);
-    }
+    const run = macroOf(ctx, ctx.chars[0], count);
+    if (run === undefined) return;
+    const lines = linesIn(mergeSharing(ctx.cursors.cursors.map(linesSelected)));
     ctx.enterMode("normal");
-    onEachLine(
-      ctx,
-      [...lines].sort((a, b) => a - b),
-      () => run(ctx, name, count),
-    );
+    onEachLine(ctx, lines, run);
   },
 });

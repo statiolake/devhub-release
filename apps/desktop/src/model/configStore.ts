@@ -8,27 +8,35 @@ import { isMissing } from "./isMissing.js";
 import { resetTakes, withDefault, type ResetRows } from "./settingsReset.js";
 import { readFile } from "node:fs/promises";
 import { parseConfigText, type Config, defaultConfig } from "./config.js";
-import { ConfigError, type ConfigDiagnostic } from "./configError.js";
+import {
+  ConfigError,
+  type ConfigDiagnostic,
+  isProblemAt,
+} from "./configError.js";
 import type { ConfigPaths } from "./configPaths.js";
-import { type LeftOut, readConfig } from "./configReading.js";
+import {
+  type ConfigReading,
+  type LeftOut,
+  readConfig,
+} from "./configReading.js";
+import { ONLY_THOSE_WRITTEN } from "./configTables/agentProfiles.js";
 import { CONFIG_SCHEMA_VERSION } from "./configTables/index.js";
 import { changedText } from "./configWriting.js";
 import { failureText, plainReason } from "./failure.js";
 import { isLink, writePersonFile, LINK_LEFT_ALONE } from "./personFile.js";
 import { activeProfile } from "./profile.js";
 import { Refusal } from "./refusal.js";
-import { samePath, spelled, type TomlPath } from "./tomlPath.js";
+import { spelled, type TomlPath } from "./tomlPath.js";
+import { utf8Of, withoutMark } from "./utf8.js";
 
 function decodeUtf8(bytes: Buffer): string {
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    throw new ConfigError({ code: "invalid_utf8" });
-  }
+  const text = utf8Of(bytes);
+  if (text === undefined) throw new ConfigError({ code: "invalid_utf8" });
+  return withoutMark(text);
 }
 
 /**
- * The identity of a file's exact bytes. A save carries the revision it was
+ * The identity of the settings' text (`ConfigStore.readToWrite`). A save carries the revision it was
  * started from, so an edit made in another window (or in an editor) is a
  * refusal rather than a silent overwrite.
  */
@@ -38,27 +46,51 @@ export function contentRevision(bytes: Buffer | string): ContentRevision {
   return sha256Hex(bytes);
 }
 
-export interface LoadedConfig {
-  readonly config: Config;
+/**
+ * A file read (`readConfig`), at a revision of it: its problems belong to
+ * this revision, and stand while these bytes do. None: the file is used whole.
+ */
+export interface LoadedConfig extends ConfigReading {
   readonly revision: ContentRevision;
-  /**
-   * The entries of the file `config` leaves out, each with its key and why
-   * (`readConfig`); empty: the file is used whole. They belong to this
-   * revision: they stand while these bytes do.
-   */
-  readonly problems: readonly ConfigDiagnostic[];
 }
 
 type ReloadOutcome =
   | { readonly kind: "unchanged"; readonly revision: ContentRevision }
   | { readonly kind: "changed"; readonly loaded: LoadedConfig };
 
-/** The file not read or not written, with the system's reason where it is one the person can act on. */
-function ioError(error: unknown): ConfigError {
+/** The file not read: the system's reason, where it is one the person can act on. */
+function notRead(error: unknown): ConfigError {
   const said = failureText(error);
   const plain = plainReason(said);
   return new ConfigError(
     { code: "io", ...(plain === said ? {} : { hint: plain }) },
+    { cause: error },
+  );
+}
+
+/** Whether `error`, met reading the settings (`notRead`, `notSaved`), is that there is no file. */
+export function isNoSettingsFile(error: unknown): boolean {
+  return error instanceof ConfigError && isMissing(error.cause);
+}
+
+/** A write of `file` that failed as it was read or written: why, and what the person does. */
+function notSaved(
+  file: string,
+  act: "read" | "write",
+  error: unknown,
+): ConfigError {
+  const [failed, check] =
+    act === "read"
+      ? ["読み込めませんでした", "ファイルを読めるか"]
+      : [
+          "書き込めませんでした",
+          "ファイルとそのフォルダに書き込めるか、空き容量があるか",
+        ];
+  return new ConfigError(
+    {
+      code: "io",
+      hint: `${file} を${failed}（${plainReason(failureText(error))}）。ファイルは元のままです。${check}を確かめてから、もう一度行ってください。`,
+    },
     { cause: error },
   );
 }
@@ -70,10 +102,7 @@ function placesAt(
 ): readonly TomlPath[] {
   return paths.flatMap((path) => {
     const deletes = leftOut
-      .filter(
-        ({ problem }) =>
-          problem.path !== undefined && samePath(problem.path, path),
-      )
+      .filter(({ problem }) => isProblemAt(problem, path))
       .flatMap((one) => one.deletes);
     if (deletes.length === 0)
       throw new Error(
@@ -91,7 +120,7 @@ const firstFile =
   (): string => `# DevHub の設定。ここに書いたキーだけが効き、書いていないキーは既定のまま。
 # 設定ウインドウで変えたものもここに入る（コメントと並びはそのまま残る）。
 # キーの一覧と既定の値: ターミナルで ${activeProfile().cliCommandName} --tell skill --config
-# [[agent_profiles]] は書くと既定の一覧の代わりになるので、残すものは既定のものも書く。
+# [[agent_profiles]] は${ONLY_THOSE_WRITTEN}
 version = ${String(CONFIG_SCHEMA_VERSION)}
 `;
 
@@ -131,15 +160,7 @@ export class ConfigStore {
     try {
       text = await this.read();
     } catch (error) {
-      if (
-        !(
-          error instanceof ConfigError &&
-          error.code === "io" &&
-          isMissing(error.cause)
-        )
-      ) {
-        throw error;
-      }
+      if (!isNoSettingsFile(error)) throw error;
       // A link whose target is not there (a dotfiles folder not mounted
       // yet) is a file that cannot be read now, not a first launch: writing
       // the defaults would put a file in the link's place for good.
@@ -232,7 +253,7 @@ export class ConfigStore {
     change: (written: Config) => Config,
     leftOut: Parameters<typeof changedText>[2],
   ): Promise<LoadedConfig> {
-    const text = await this.read();
+    const text = await this.readToWrite();
     const actual = contentRevision(text);
     if (actual !== expectedRevision) {
       throw new ConfigError({ code: "conflict" });
@@ -298,12 +319,26 @@ export class ConfigStore {
     });
   }
 
-  /** The file as text. A missing file is the `ENOENT` io error. */
+  /**
+   * The file as text, without an editor's byte order mark: what a revision is
+   * of. A missing file is the `ENOENT` io error.
+   */
   private async read(): Promise<string> {
     try {
       return decodeUtf8(await readFile(this.paths.file));
     } catch (error) {
-      throw error instanceof ConfigError ? error : ioError(error);
+      throw error instanceof ConfigError ? error : notRead(error);
+    }
+  }
+
+  /** The file as text (`read`), to be written over: a failure is that of the write. */
+  async readToWrite(): Promise<string> {
+    try {
+      return await this.read();
+    } catch (error) {
+      throw error instanceof ConfigError && error.code === "io"
+        ? notSaved(this.paths.file, "read", error.cause)
+        : error;
     }
   }
 
@@ -325,7 +360,7 @@ export class ConfigStore {
     expectedRevision?: ContentRevision,
   ): Promise<void> {
     if (expectedRevision !== undefined) {
-      const actual = contentRevision(await readFile(this.paths.file));
+      const actual = contentRevision(await this.readToWrite());
       if (actual !== expectedRevision) {
         throw new ConfigError({ code: "conflict" });
       }
@@ -334,11 +369,7 @@ export class ConfigStore {
       await writePersonFile(this.paths.file, text);
     } catch (error) {
       if (error instanceof Refusal) throw error;
-      const code = (error as NodeJS.ErrnoException).code;
-      throw new ConfigError({
-        code: "io",
-        hint: `${this.paths.file} に書き込めませんでした${code === undefined ? "" : `（${code}）`}。ファイルは元のままです。ファイルとそのフォルダに書き込めるか、空き容量があるかを確かめてから、もう一度行ってください。`,
-      });
+      throw notSaved(this.paths.file, "write", error);
     }
   }
 }

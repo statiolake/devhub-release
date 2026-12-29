@@ -12,12 +12,18 @@
  * to disagree about what is acceptable.
  */
 
+import { joined } from "../model/japaneseSpacing";
+import { checkValue, describeSchema, type NumberSchema } from "../model/schema";
+import { SETTINGS_FILE_NAME } from "../model/workspaceSettings";
+import { IconButton } from "../shell/components/IconButton";
+import { hasTypedWords } from "../model/listFilter";
+import type { ConfigDiagnostic } from "../model/configError";
 import { numberTyped } from "../model/numberTyped";
 import { entersBy } from "../shell/components/shell/entersBy";
 import { leavesBy } from "../shell/components/shell/leavesBy";
 import { FieldError } from "../shell/components/FieldError";
 import { CHEVRON_SIGN, PLUS_SIGN } from "../shell/components/signs";
-import { failureWords } from "../shell/failure";
+import { failureWords, reportUnhandled } from "../shell/failure";
 import type { ResetRows } from "../model/settingsReset";
 import {
   createContext,
@@ -94,8 +100,6 @@ export const rowName = (heading: string, label: string) =>
 
 /** The heading of the group a row is in. */
 const GroupHeading = createContext("");
-
-const folded = (text: string) => text.normalize("NFKC").toLowerCase();
 
 /** Told of a row drawn, by the row; what it returns, of its going. */
 const RowDrawn = createContext<() => () => void>(() => () => undefined);
@@ -190,22 +194,12 @@ export function FoundPlace({
 function useSearched(...texts: readonly ReactNode[]): boolean {
   const { needle } = useContext(SettingsSearch);
   const drawn = useContext(RowDrawn);
-  const has = hasWords(needle, ...texts);
+  const has = hasTypedWords(
+    needle,
+    ...texts.filter((one) => typeof one === "string"),
+  );
   useLayoutEffect(() => (has ? drawn() : undefined), [has, drawn]);
   return has;
-}
-
-/** Whether a row has every word looked for in its group, its name or its help. */
-export function hasWords(
-  needle: string,
-  ...texts: readonly ReactNode[]
-): boolean {
-  const text = folded(
-    texts.filter((one) => typeof one === "string").join("\n"),
-  );
-  return folded(needle)
-    .split(/\s+/u)
-    .every((word) => text.includes(word));
 }
 
 // ------------------------------------------------------------------ groups
@@ -379,7 +373,7 @@ export function Row({
   const row = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!here) return;
-    row.current?.scrollIntoView?.({ block: "center" });
+    row.current?.scrollIntoView({ block: "center" });
     row.current
       ?.querySelector<HTMLElement>(
         ".sf-value :is(input, select, textarea, button):not(:disabled)",
@@ -448,21 +442,38 @@ export function FailureNote({
 
 /**
  * What a press of the page asks for: `attempt` it, and its `failure` stands
- * where it was asked for until the next one (`clear`, or another press).
+ * where it was asked for until the next one (`clear`, or another press). One
+ * that fails after that, or once its place is gone, is said by the window
+ * (`reportUnhandled`): it stands under nothing it was not asked of.
  */
 export function useAttempt() {
   const [failure, setFailure] = useState<string>();
+  /** Which press the place stands for now. */
+  const now = useRef(0);
   const clear = useCallback(() => {
+    now.current += 1;
     setFailure(undefined);
   }, []);
-  const attempt = useCallback(
-    <T,>(work: Promise<T>, done?: (value: T) => void) => {
-      setFailure(undefined);
-      work.then(done).catch((error: unknown) => {
-        setFailure(failureWords(error));
-      });
+  useEffect(
+    () => () => {
+      now.current += 1;
     },
     [],
+  );
+  const attempt = useCallback(
+    <T,>(work: Promise<T>, done?: (value: T) => void): Promise<void> => {
+      clear();
+      const mine = now.current;
+      return work
+        .then((value) => {
+          if (now.current === mine) done?.(value);
+        })
+        .catch((error: unknown) => {
+          if (now.current === mine) setFailure(failureWords(error));
+          else reportUnhandled(error);
+        });
+    },
+    [clear],
   );
   return { failure, attempt, clear };
 }
@@ -729,9 +740,7 @@ export function TextArea({
 export function NumberField({
   label,
   value,
-  min = Number.MIN_SAFE_INTEGER,
-  max = Number.MAX_SAFE_INTEGER,
-  integer,
+  schema,
   unit,
   mono,
   disabled,
@@ -740,24 +749,19 @@ export function NumberField({
 }: {
   readonly label: string;
   readonly value: number;
-  readonly min?: number;
-  readonly max?: number;
-  readonly integer?: boolean;
+  /** What it takes: its bounds, and whether it is whole. */
+  readonly schema: NumberSchema;
   readonly unit?: string;
   readonly mono?: boolean;
   readonly disabled?: boolean;
-  /** Why the text typed is not a value; absent: that it is not a number of the range. */
+  /** Why the text typed is not a value; absent: that it is not what `schema` takes. */
   readonly problem?: (typed: string) => string | undefined;
   readonly onCommit: (next: number) => void;
 }) {
-  const outOfRange = (typed: string): string | undefined => {
-    const next = numberTyped(typed);
-    if (!(Number.isFinite(next) && next >= min && next <= max))
-      return `${label} は ${String(min)} から ${String(max)} までの数です。`;
-    return integer === true && !Number.isInteger(next)
-      ? `${label} は整数です。`
+  const notTaken = (typed: string): string | undefined =>
+    "error" in checkValue(schema, numberTyped(typed))
+      ? joined(label, "は", describeSchema(schema), "です。")
       : undefined;
-  };
   return (
     <TextField
       label={label}
@@ -765,9 +769,9 @@ export function NumberField({
       narrow
       mono={mono}
       disabled={disabled}
-      validate={problem ?? outOfRange}
+      validate={problem ?? notTaken}
       onCommit={(next) => {
-        onCommit(Number(next.trim()));
+        onCommit(numberTyped(next));
       }}
       trailing={unit ? <span className="mac-caption">{unit}</span> : undefined}
     />
@@ -946,31 +950,27 @@ export function EntryList<T>({
               />
             ))}
             {ordered ? (
-              <button
-                type="button"
-                className="mac-icon-button"
-                aria-label={`${fields[0]!.label(entry, index)} を上に移動`}
+              <IconButton
+                label={`${fields[0]!.label(entry, index)} を上に移動`}
                 disabled={index === 0 || isAdded}
-                onClick={() => {
+                onPress={() => {
                   const places = [...values.keys()];
                   places.splice(index - 1, 2, index, index - 1);
                   rearrange(places);
                 }}
               >
                 <ChevronUpGlyph />
-              </button>
+              </IconButton>
             ) : null}
-            <button
-              type="button"
-              className="mac-icon-button"
-              aria-label={removeLabel(entry, index)}
-              onClick={() => {
+            <IconButton
+              label={removeLabel(entry, index)}
+              onPress={() => {
                 if (isAdded) setAdding(undefined);
                 else rearrange([...values.keys()].filter((at) => at !== index));
               }}
             >
               <MinusGlyph />
-            </button>
+            </IconButton>
           </div>
         );
       })}
@@ -1106,12 +1106,7 @@ const TO_DEFAULTS = "デフォルトに戻す";
 const RESET_SETTINGS = "devhub:reset-settings";
 
 /** What the person is told before an answer that takes something out of the file. */
-export interface Loss {
-  /** The permissions that then allow more: a line each, what it is and what it becomes. */
-  readonly loosens?: readonly string[];
-  /** What they wrote that goes, in lines. */
-  readonly goes?: readonly string[];
-}
+export type Loss = Pick<ConfigDiagnostic, "loosens" | "goes">;
 
 /** Whether there is anything to say, and so to ask. */
 export function losesAnything({ loosens = [], goes = [] }: Loss): boolean {
@@ -1128,7 +1123,7 @@ export function LossNote({ loosens = [], goes = [] }: Loss) {
           lines: loosens,
         },
         {
-          says: "settings.toml に書いた次の内容は、なくなります。",
+          says: `${SETTINGS_FILE_NAME} に書いた次の内容は、なくなります。`,
           lines: goes,
         },
       ].map(({ says, lines }) =>
@@ -1235,7 +1230,7 @@ export function ResetLink({
         className="mac-button"
         data-kind="quiet"
         data-size="small"
-        aria-label={`「${page.name}」の設定をデフォルトに戻す`}
+        aria-label={`「${page.name}」の設定を${TO_DEFAULTS}`}
         onClick={() => {
           setAsking([...page.settings.keys()]);
         }}

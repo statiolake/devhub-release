@@ -12,11 +12,7 @@ import {
 	type AgentProfileId,
 } from "../../model/ids.js";
 import { abbreviateHome } from "../../model/location.js";
-import type {
-	IntentOutcome,
-	WorktreeDisposition,
-	UserIntent,
-} from "../../model/intents.js";
+import type { WorktreeDisposition, UserIntent } from "../../model/intents.js";
 import type { HomeOf } from "./snapshotWire.js";
 import type { PersonsAct } from "../questions/personsAct.js";
 import { closingFolder, worktreeRemoval } from "../../model/worktrees.js";
@@ -25,6 +21,8 @@ import { pagesClosed } from "./lifecycle.js";
 import type { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import { shellWindow } from "./shellWindow.js";
 import type { WorktreeAnswer } from "../../ipc/picker.js";
+import type { Operations } from "./operations.js";
+import type { Projection } from "./projection.js";
 
 export interface CloseQuestionsPorts {
 	/** The model as it is when asked. */
@@ -35,10 +33,10 @@ export interface CloseQuestionsPorts {
 		"of" | "checkoutLooked"
 	>;
 	readonly homeOf: HomeOf;
-	readonly dispatch: (intent: UserIntent) => Promise<IntentOutcome>;
+	readonly dispatch: Operations["dispatch"];
 	readonly profiles: () => Pick<AgentProfiles, "toSwitchTo">;
 	/** What a page is told of an intent that has ended. */
-	readonly outcomeOf: (settled: IntentOutcome) => AppOutcomeWire;
+	readonly outcomeOf: Projection["outcomeOf"];
 }
 
 /** Closing or restarting something, as a control that draws no question asks for it. */
@@ -153,8 +151,8 @@ export class CloseQuestions {
 	 * Neither answer removes anything *now*. The folder question is the first
 	 * of a close's questions, and a close does nothing destructive until every
 	 * question it has is answered — so the answer travels with the close and
-	 * the removal happens as its `worktree` step, after the workbench has been
-	 * asked about unsaved work and agreed to go.
+	 * the removal happens as its `worktree` step, after the question about
+	 * unsaved work is answered.
 	 */
 	async answerWorktreeClose(
 		workspaceId: WorkspaceId,

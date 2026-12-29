@@ -284,6 +284,14 @@ describe("the verb cards", () => {
     expect(named.filter((words) => !isVerb(words))).toEqual([]);
   });
 
+  it("are the only commands an injected text names", () => {
+    const named = Object.values(INJECTED_TEXTS).flatMap((one) =>
+      commandsIn(one.text, false),
+    );
+    expect(named.length).toBeGreaterThan(40);
+    expect(named.filter((words) => !isVerb(words))).toEqual([]);
+  });
+
   it("are the only commands a refused line is sent to", () => {
     const refusals = PINNED_LINES.map((line) =>
       parseTellArguments(shellWords(line)),
@@ -318,7 +326,7 @@ describe("the kind cards", () => {
     // adds to its first button, chosen by what it is about — never a kind
     // named.
     expect(charterKinds()).toMatch(
-      /^\*\*エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い \(言葉とボタン\) で、答えはリーダーに届く \(DevHub の規則がその先まで済ませるボタンを言葉なしで押しただけの答え — 「完了」・「上限回復まで待つ」・「閉じて開き直す」・「できない」・「断る」 — は届かない\)。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ\*\*/u,
+      /^\*\*エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い \(言葉とボタン\) で、答えはリーダーに届く \(メンバーの問いへのただの承認や選択はそのままメンバーに届き、DevHub の規則がその先まで済ませるボタンを言葉なしで押しただけの答え — 「完了」・「上限回復まで待つ」・「閉じて開き直す」・「できない」・「断る」 — は届かない\)。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ\*\*/u,
     );
     expect(charterKinds()).toContain(askHow());
     expect(charterKinds()).toContain("種類を名前で選ぶことはない");

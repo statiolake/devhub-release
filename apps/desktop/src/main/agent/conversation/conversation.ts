@@ -208,8 +208,8 @@
  * never let go: the CLI it meant to stop is still there.
  */
 
+import { standing } from "../../standing.js";
 import { earliest } from "../../../model/clockTime.js";
-import { hasItWork } from "../../../model/goal.js";
 import type { LiveRequest } from "../../../model/tokenRequest.js";
 import type { Clock } from "../../../model/clock.js";
 import type { SessionId } from "../../../model/ids.js";
@@ -229,7 +229,6 @@ import { HeldQueue, type OwnWords } from "./heldQueue.js";
 import { type Keeper, type KeeperPorts } from "./keeper.js";
 import { IdleWatch, type IdleState } from "./idleWatch.js";
 import { LinkLoss } from "./linkLoss.js";
-import { Turnstile } from "./turnstile.js";
 import {
 	type ProtocolAdapter,
 	type AskedCommand,
@@ -238,7 +237,7 @@ import {
 } from "./protocolAdapter.js";
 import { HostLinkFailure, hostHasGone } from "./hostFailure.js";
 import type { SentRecord } from "./hostLink.js";
-import { type Reason, reasonIn } from "../../../model/refusal.js";
+import { type Reason, reasonIn, Refusal } from "../../../model/refusal.js";
 import {
 	standsHeld,
 	underReview,
@@ -257,7 +256,7 @@ import {
 	newPendingId,
 	type McpSignIn,
 	type SettingName,
-	type SentOrigin,
+	type MessageWords,
 	turnOf,
 	isUp,
 	WAITING,
@@ -269,7 +268,7 @@ import { OldJournal } from "./oldJournal.js";
 import { TranscriptFold } from "../../../model/transcriptFold.js";
 import { CancellationToken } from "../../terminal/ports.js";
 import { type HeldKeeping, ENDED_WRITE } from "./heldMessages.js";
-import type { RestartOptions } from "./handle.js";
+import type { SubmitOutcome, RestartOptions } from "./handle.js";
 import { nextOfDevhubs } from "./heldRecord.js";
 import {
 	ASIDE_NOTHING_YET,
@@ -296,9 +295,10 @@ import {
 } from "./reading.js";
 import { ConversationStopped, ConversationRefused } from "./failures.js";
 import { refusedCommand } from "./refusedCommand.js";
-import type { GoalRequest } from "../../../model/goal.js";
+import { hasItWork, type GoalRequest } from "../../../model/goal.js";
 import {
 	type OwnLine,
+	isOwnLine,
 	ownLineFor,
 	ownLineOf,
 	ownLineText,
@@ -310,13 +310,16 @@ import {
 	canStop,
 	turnRuns,
 	endedFailed,
+	waitsForGoodTurn,
 } from "../../../model/conversationReadings.js";
 import { type HostOver, overOf } from "./hostOver.js";
 import {
+	awaitsAnswer,
 	withAside,
 	asideLeft,
 	type Aside,
 	type AsideOutcome,
+	ASK_IT_AGAIN,
 } from "../../../model/aside.js";
 import { randomUUID } from "node:crypto";
 import { Silence } from "./silence.js";
@@ -324,6 +327,7 @@ import type {
 	ConversationSnapshot,
 	ConversationEventListener,
 } from "../../../ipc/conversation.js";
+import { oneAtATime } from "../../../model/inTurn.js";
 
 /**
  * What the sleep mark is to the transcript: the CLI that ran its calls has
@@ -436,7 +440,7 @@ export class AgentConversation {
 	 * the CLI has it (`resumeSession`).
 	 */
 	#resuming = false;
-	readonly #turnstile = new Turnstile();
+	readonly #turnstile = oneAtATime();
 
 	#cancel = new CancellationToken();
 	#following: Promise<void> | undefined;
@@ -521,10 +525,17 @@ export class AgentConversation {
 		};
 		this.#limits = new LimitResumer(keeping, () => settings().limitResume, {
 			orchestrators,
-			over: this.#changed,
+			over: () => {
+				this.#changed();
+				this.#loops.look();
+			},
 		});
 		this.#afterStop = new AfterStop(keeping);
-		this.#loops = new LoopKeeper(keeping, () => settings().loop);
+		this.#loops = new LoopKeeper(
+			keeping,
+			() => settings().loop,
+			() => this.#limits.loopWaits,
+		);
 		this.#goals = new GoalKeeper(keeping, () => settings().goal, judge);
 		this.#idling = new IdleWatch(keeping, {
 			settings: () => settings().sleep,
@@ -556,14 +567,18 @@ export class AgentConversation {
 			show: (pending) => this.#apply({ type: "pending", pending }),
 			clear: (message) => this.#clearForHeld(message),
 			write: (message) =>
-				this.#writeWords(message.text, message.images, originOf(message)),
+				this.#writeWords({
+					text: message.text,
+					images: message.images,
+					origin: originOf(message),
+				}),
 			count: () => this.#written,
 			look: () => this.#flushHeld(),
 			clock: this.#clock,
 			clearForOwn: () => this.#free(),
 			writeOwn: async ({ origin }, { text, own }) => {
 				if (own !== undefined) await this.#ownLine(own);
-				return this.#writeWords(text, [], origin);
+				return this.#writeWords({ text, images: [], origin });
 			},
 		});
 		this.#asides = new AsideQueue({
@@ -689,10 +704,7 @@ export class AgentConversation {
 		};
 	}
 
-	#releaseReading(): {
-		readonly releaseFailure?: Reason;
-		readonly asleep?: true;
-	} {
+	#releaseReading(): Pick<ConversationReading, "releaseFailure" | "asleep"> {
 		const said = [this.#idling.failure, this.#leftRunning].filter(
 			(each) => each !== undefined,
 		);
@@ -912,14 +924,18 @@ export class AgentConversation {
 	 * written, or once it waits for the Agent. One whose write failed is the
 	 * caller's to say, so it is not left held: this rejects with the reason.
 	 */
-	async submit(text: string, images: readonly SentImage[]): Promise<void> {
+	async submit(
+		text: string,
+		images: readonly SentImage[],
+	): Promise<SubmitOutcome> {
 		const id = newPendingId();
 		await this.send({ id, text, images });
 		// Its write, if it goes now, was queued as it was held (`#flushHeld`).
 		await this.#serial(() => Promise.resolve());
 		const message = this.#transcript.pending.find((each) => each.id === id);
-		const failure = message && heldFailure(message);
-		if (failure === undefined) return;
+		if (message === undefined) return "written";
+		const failure = heldFailure(message);
+		if (failure === undefined) return "waits";
 		await this.#held.drop(id);
 		throw new ConversationRefused(failure);
 	}
@@ -981,9 +997,10 @@ export class AgentConversation {
 		this.#limits.look();
 	}
 
-	/** The compaction and sleep settings may have changed. */
-	reconsiderSleep(): void {
+	/** The settings may have changed: what goes by them while nothing happens is judged again. */
+	settingsChanged(): void {
 		this.#idling.reconsider();
+		this.#limits.look();
 	}
 
 	/**
@@ -1062,10 +1079,7 @@ export class AgentConversation {
 			restoring: this.#restoring(),
 			idle: this.#idleNow(),
 			written: this.#written,
-			watched:
-				this.#cli.up &&
-				this.#crashed === undefined &&
-				!this.#cancel.isCancelled,
+			watched: this.#cli.up && this.#goesOn(),
 		};
 	}
 
@@ -1132,14 +1146,17 @@ export class AgentConversation {
 		await this.#wake();
 		return this.#serial(async () => {
 			if (tried()) return;
-			this.#refuseIfBusy();
-			this.#held.refuseNow(id);
-			if (!isUp(this.#transcript.state)) {
-				throw new ConversationRefused(
-					"エージェントはまだメッセージを受け取れません。準備ができたら送られます。",
-				);
-			}
-			const refused = await this.#refusedNow();
+			const refuseNow = (): void => {
+				this.#refuseIfOver();
+				this.#refuseIfBusy();
+				this.#held.refuseNow(id);
+				if (!isUp(this.#transcript.state)) {
+					throw new ConversationRefused(
+						"エージェントはまだメッセージを受け取れません。準備ができたら送られます。",
+					);
+				}
+			};
+			const refused = standing(refuseNow).after(await this.#refusedNow());
 			if (refused !== undefined)
 				throw new ConversationRefused(
 					`まだ送っていません: ${refused}。メッセージはここに残っていて、送れるようになると自動で送ります。`,
@@ -1176,11 +1193,12 @@ export class AgentConversation {
 
 	/** What the CLI prints is read as it comes: neither lost, stopped by a failure, nor over. */
 	#followed(): boolean {
-		return (
-			this.#crashed === undefined &&
-			!this.#cancel.isCancelled &&
-			this.#lost.failure === undefined
-		);
+		return this.#goesOn() && this.#lost.failure === undefined;
+	}
+
+	/** Neither stopped by a failure nor over. */
+	#goesOn(): boolean {
+		return this.#crashed === undefined && !this.#cancel.isCancelled;
 	}
 
 	/** The journal is not read yet as far as it was on attaching. */
@@ -1251,7 +1269,7 @@ export class AgentConversation {
 			!this.#current() ||
 			this.#transcript.unasked ||
 			this.#transcript.state.phase === "broken" ||
-			(message.devhub !== undefined && endedFailed(this.#transcript))
+			waitsForGoodTurn(message, endedFailed(this.#transcript))
 		)
 			return false;
 		return !this.#cli.up || this.#idleNow();
@@ -1302,6 +1320,9 @@ export class AgentConversation {
 					this.#askAgain.arm(this.#clock.now() + MAY_WRITE_AGAIN_MS);
 					return;
 				}
+				// Asking took a while: the conversation may have been stopped, or
+				// another come before it.
+				if (this.#heldToGo() !== next) return this.#flushHeld();
 				if (held !== undefined) return this.#held.write(held);
 				await this.#held.writeOwn(own);
 				// Not written after all: what is behind it goes.
@@ -1401,12 +1422,7 @@ export class AgentConversation {
 			// Taken before the restart, which ends the stop.
 			goOn = limitLifted === true ? this.#limits.lifted() : undefined;
 			if (this.#crashed !== undefined) throw this.#crashed;
-			if (this.#cancel.isCancelled) {
-				const { state } = this.#transcript;
-				throw new ConversationStopped(
-					`DevHub がこの会話を追うのをやめたため、再び始めた CLI を追えません${state.phase === "broken" ? `: ${state.failure.detail}` : "。"}`,
-				);
-			}
+			this.#refuseIfOver();
 			if (this.#cli.stopped || this.#cli.start !== undefined)
 				return this.#wakeNow();
 			this.#refuseIfUnread();
@@ -1419,6 +1435,15 @@ export class AgentConversation {
 			await this.#afterStop.goOn(stopped, () =>
 				this.#serial(() => Promise.resolve()),
 			);
+	}
+
+	/** Refused once DevHub no longer follows it: nothing would hear what the CLI came to. */
+	#refuseIfOver(): void {
+		if (!this.#cancel.isCancelled) return;
+		const { state } = this.#transcript;
+		throw new ConversationStopped(
+			`DevHub がこの会話を追うのをやめたため、CLI のこの先を追えません${state.phase === "broken" ? `: ${state.failure.detail}` : "。"}`,
+		);
 	}
 
 	#restart() {
@@ -1438,6 +1463,7 @@ export class AgentConversation {
 		plan: RewindPlan,
 		awaited: string,
 	): Promise<{ readonly over: Promise<void> }> {
+		this.#refuseIfOver();
 		const settled = new Promise<void>((done, failed) => {
 			this.#rewind = {
 				begun: false,
@@ -1700,9 +1726,7 @@ export class AgentConversation {
 					this.#replay = [...(await this.#host.sentLog())];
 					// What was written to the CLI: a line of DevHub's own neither
 					// greeted it nor followed the answers it was owed.
-					const toCli = this.#replay.filter(
-						(each) => ownLineOf(each.line) === undefined,
-					);
+					const toCli = this.#replay.filter((each) => !isOwnLine(each.line));
 					this.#answeredUpTo = Math.max(
 						-1,
 						...toCli.map((each) => each.afterOffset),
@@ -1817,6 +1841,9 @@ export class AgentConversation {
 				this.#lostWith(error);
 				return;
 			}
+			// Let go of while it waited for its host, which never started: the
+			// wait ends refused (`AgentStarts.close`), and that is no failure.
+			if (this.#cancel.isCancelled && error instanceof Refusal) return;
 			if (refusedLine(error)) {
 				this.#cancel.cancel();
 				this.#apply({
@@ -1890,15 +1917,9 @@ export class AgentConversation {
 	}
 
 	/** Inside the turnstile only: write a message, and what it is sending as, unless the CLI took it at once. */
-	async #writeWords(
-		text: string,
-		images: readonly SentImage[],
-		origin: SentOrigin,
-	): Promise<string | undefined> {
+	async #writeWords(words: MessageWords): Promise<string | undefined> {
 		const before = new Set(this.#transcript.sending.map(({ id }) => id));
-		await this.#write(
-			this.#adapter.encode({ kind: "send", text, images, origin }),
-		);
+		await this.#write(this.#adapter.encode({ kind: "send", ...words }));
 		return this.#transcript.sending.find(({ id }) => !before.has(id))?.id;
 	}
 
@@ -1975,7 +1996,7 @@ export class AgentConversation {
 			const { session, state } = this.#transcript;
 			if (state.phase === "connecting")
 				throw new ConversationRefused(
-					"エージェントに接続しています。つながってから、もう一度聞いてください。",
+					`エージェントに接続しています。つながってから、${ASK_IT_AGAIN}`,
 				);
 			if (session.aside === undefined)
 				throw new ConversationRefused(ASIDE_UNSUPPORTED);
@@ -2004,7 +2025,7 @@ export class AgentConversation {
 		if (this.#stopped) return;
 		await this.#serial(async () => {
 			const now = this.#transcript.asides.find((each) => each.id === id);
-			if (now !== undefined && now.outcome === undefined) {
+			if (now !== undefined && awaitsAnswer(now)) {
 				const over = { ...now, outcome };
 				try {
 					await this.#ownLine({ type: "devhub_aside", aside: over });
@@ -2118,6 +2139,6 @@ export class AgentConversation {
 
 	/** Runs `work` after everything already queued, and before anything queued later. */
 	#serial<T>(work: () => Promise<T>): Promise<T> {
-		return this.#turnstile.run(work);
+		return this.#turnstile(work);
 	}
 }

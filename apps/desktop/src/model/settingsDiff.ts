@@ -16,7 +16,7 @@
  * Pure.
  */
 
-import { sharedEnds } from "./lineDiff.js";
+import { mergeDiff } from "./lineDiff.js";
 import { parseTomlValue } from "./tomlSource.js";
 import { entryName } from "./tomlPath.js";
 import {
@@ -57,17 +57,24 @@ function elementNames(
  * and the order of each array of tables whose elements are named: a named
  * element's key does not say where it stands.
  */
-function flattened(document: Record<string, TomlValue>): {
+function flattened(
+  document: TomlValue,
+  at = "",
+): {
   readonly leaves: Map<string, TomlValue>;
   readonly orders: Map<string, readonly string[]>;
+  /** The tables and lists that have something in them. */
+  readonly holders: ReadonlySet<string>;
 } {
   const leaves = new Map<string, TomlValue>();
   const orders = new Map<string, readonly string[]>();
+  const holders = new Set<string>();
   const walk = (prefix: string, value: TomlValue): void => {
     if (isTable(value)) {
       const entries = Object.entries(value);
       // An empty table is a thing the file says: a leaf.
-      if (entries.length === 0 && prefix !== "") leaves.set(prefix, value);
+      if (entries.length > 0) holders.add(prefix);
+      else if (prefix !== "") leaves.set(prefix, value);
       for (const [key, item] of entries)
         walk(
           prefix === "" ? renderKey(key) : `${prefix}.${renderKey(key)}`,
@@ -78,6 +85,7 @@ function flattened(document: Record<string, TomlValue>): {
     if (isTableList(value)) {
       const elements = value as readonly Record<string, TomlValue>[];
       const names = elementNames(elements);
+      holders.add(prefix);
       if (names.some((name, index) => name !== String(index)))
         orders.set(prefix, names);
       elements.forEach((element, index) => {
@@ -89,17 +97,14 @@ function flattened(document: Record<string, TomlValue>): {
     }
     leaves.set(prefix, value);
   };
-  walk("", document);
-  return { leaves, orders };
+  walk(at, document);
+  return { leaves, orders, holders };
 }
 
 /** What is at `path` of a document, in lines: each key in it and its value, as TOML spells them. */
 export function contentLines(path: string, value: TomlValue): string[] {
-  const { leaves } = flattened({ "": value });
-  return [...leaves].map(
-    // The one key it was given is `""`, which `path` stands for.
-    ([key, item]) => `${path}${key.slice(2)} = ${renderValue(item)}`,
-  );
+  const { leaves } = flattened(value, path);
+  return [...leaves].map(([key, item]) => `${key} = ${renderValue(item)}`);
 }
 
 /** What a diff says when the documents differ and no key's line shows it. */
@@ -109,20 +114,13 @@ function shown(value: TomlValue | undefined): string | undefined {
   return value === undefined ? undefined : renderValue(value);
 }
 
-/** Whether a leaf of `leaves` is a key, or an element, of the table or list `key`. */
-function hasUnder(leaves: ReadonlyMap<string, TomlValue>, key: string) {
-  return [...leaves.keys()].some(
-    (one) => one.startsWith(`${key}.`) || one.startsWith(`${key}[`),
-  );
-}
-
 /** The keys whose values differ between two documents, in the order the documents name them. */
 export function documentChanges(
   before: Record<string, TomlValue>,
   after: Record<string, TomlValue>,
 ): SettingChange[] {
-  const { leaves: was, orders: wasOrders } = flattened(before);
-  const { leaves: is, orders: isOrders } = flattened(after);
+  const { leaves: was, orders: wasOrders, holders: held } = flattened(before);
+  const { leaves: is, orders: isOrders, holders: holds } = flattened(after);
   const changes: SettingChange[] = [];
   for (const key of new Set([...was.keys(), ...is.keys()])) {
     const from = shown(was.get(key));
@@ -130,8 +128,8 @@ export function documentChanges(
     if (from === to) continue;
     // An empty table or list that has something, or that had: its keys say it.
     if (
-      (to === undefined && hasUnder(is, key)) ||
-      (from === undefined && hasUnder(was, key))
+      (to === undefined && holds.has(key)) ||
+      (from === undefined && held.has(key))
     )
       continue;
     changes.push({
@@ -204,20 +202,16 @@ export function changeLine(change: SettingChange): string {
 
 /**
  * What `after` changes of `before`, two texts of a program (`commands.ts`),
- * by line: the lines between what the two begin and end with alike, the old
- * ones marked `-`, the new ones `+`. A text not there is no lines.
+ * by line (`mergeDiff`), the old ones marked `-`, the new ones `+`. A text not
+ * there is no lines; how its lines end is no change of a program.
  */
 export function programChanges(
   before: string | undefined,
   after: string | undefined,
 ): string[] {
-  const was = before === undefined ? [] : before.split("\n");
-  const is = after === undefined ? [] : after.split("\n");
-  const { head, tail } = sharedEnds(was, is);
-  return [
-    ...was.slice(head, was.length - tail).map((line) => `- ${line}`),
-    ...is.slice(head, is.length - tail).map((line) => `+ ${line}`),
-  ];
+  return mergeDiff(before ?? "", after ?? "").flatMap(({ kind, text }) =>
+    kind === "same" ? [] : [`${kind === "removed" ? "-" : "+"} ${text}`],
+  );
 }
 
 /**

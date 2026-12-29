@@ -1,6 +1,7 @@
 import {
 	aCompactionEntry,
 	aPendingMessage,
+	aTurnEndEntry,
 } from "../../../model/conversation.testKit.js";
 import { aUsage, aPromptCache } from "../../../model/usage.testKit.js";
 import { describe, expect, it } from "vitest";
@@ -9,6 +10,7 @@ import {
 	entryId,
 	type Transcript,
 	type TranscriptEntry,
+	pendingId,
 } from "../../../model/conversation.js";
 import {
 	MIN_REMAINING_MS,
@@ -137,7 +139,7 @@ describe("sleepPlan", () => {
 				idle(warm, {
 					pending: [
 						aPendingMessage({
-							id: "held:1" as never,
+							id: pendingId("held:1"),
 							text: "hi",
 							state: { kind: "waiting" },
 						}),
@@ -147,6 +149,25 @@ describe("sleepPlan", () => {
 				BUSY,
 			),
 		).toBeUndefined();
+	});
+
+	it("compacts nothing while it stands stopped at a usage limit, though nothing goes on with it by itself", () => {
+		const stopped = idle(warm, {
+			entries: [
+				aTurnEndEntry({
+					id: entryId("t1"),
+					outcome: "failed",
+					stopped: { kind: "limit", resetsAt: undefined },
+				}),
+			],
+			limitResume: undefined,
+		});
+		expect(sleepPlan(stopped, ON, RESTFUL)).toEqual({
+			at: warm - 60_000,
+			expiresAt: warm,
+			compact: false,
+			sleep: true,
+		});
 	});
 
 	it("never sleeps at 0, its cache's end included, and still compacts", () => {

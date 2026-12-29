@@ -234,27 +234,10 @@
   gap: var(--space-1);
 }
 
-/* What the person types before answering (a password): the one field
-   (`.mac-field`) under its name, the whole width, and the checkbox that
-   keeps what was typed under it. */
-.toast-input {
+/* What the person types beside the answers (`.masked-input`, fields.css). */
+.notice > .masked-input {
   grid-area: input;
-  display: grid;
-  gap: var(--space-1);
   min-width: 0;
-  margin-top: var(--space-2);
-  font-size: var(--text-small);
-}
-
-.toast-input-label {
-  color: var(--secondary);
-}
-
-.toast-input-remember {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--secondary);
 }
 
 /* The actions are the one button (`.mac-button`), default ones: a notice

@@ -25,23 +25,23 @@ const DEVHUB_LINES = {
 	devhub_over: "gone",
 } as const;
 
-type DevhubLine = keyof typeof DEVHUB_LINES;
-type LineKind = (typeof DEVHUB_LINES)[DevhubLine];
+type DevhubLineType = keyof typeof DEVHUB_LINES;
+type LineKind = (typeof DEVHUB_LINES)[DevhubLineType];
 
 /** The types of the lines of one kind. */
 type LineOf<K extends LineKind> = {
-	[T in DevhubLine]: (typeof DEVHUB_LINES)[T] extends K ? T : never;
-}[DevhubLine];
+	[T in DevhubLineType]: (typeof DEVHUB_LINES)[T] extends K ? T : never;
+}[DevhubLineType];
 
 const HEAD = '{"type":"';
 
 /** How a line of `type` begins, whatever it holds. */
-export function lineStart(type: DevhubLine): string {
+export function lineStart(type: DevhubLineType): string {
 	return `${HEAD}${type}"`;
 }
 
 /** `said` as its line. */
-export function devhubLine<L extends { readonly type: DevhubLine }>({
+export function devhubLine<L extends { readonly type: DevhubLineType }>({
 	type,
 	...facts
 }: L): string {
@@ -56,7 +56,7 @@ export function lineTypeOf<K extends LineKind>(
 	if (!line.startsWith(HEAD)) return undefined;
 	const type = line.slice(HEAD.length, line.indexOf('"', HEAD.length));
 	return Object.hasOwn(DEVHUB_LINES, type) &&
-		DEVHUB_LINES[type as DevhubLine] === kind
+		DEVHUB_LINES[type as DevhubLineType] === kind
 		? (type as LineOf<K>)
 		: undefined;
 }

@@ -5,10 +5,9 @@
 identifier, the oldest macOS it runs on, and the version, URL and
 sha256 of every binary the app build bundles (`fetch-binaries.mjs`). The app
 reads it from `APP_ROOT/product.json` (`src/main/product.ts`): in a checkout that is this file as it is; the
-packaged app gets it with two fields only a build can state, written by
+packaged app gets it with the one field only a build can state, written by
 `scripts/package-nightly.py` through `packaged_product()`:
 
-    version   DevHub's version (`apps/desktop/package.json`)
     commit    the DevHub commit the bundle was built from
 
 A source run states no commit, and `devhub --version` says so.
@@ -105,8 +104,8 @@ def devhub_version() -> str:
 
 
 def packaged_product() -> dict[str, object]:
-	"""The packaged app's product.json: the static file, the version and the commit."""
-	return {**PRODUCT, "version": devhub_version(), "commit": devhub_commit()}
+	"""The packaged app's product.json: the static file and the commit."""
+	return {**PRODUCT, "commit": devhub_commit()}
 
 
 def main() -> int:

@@ -138,7 +138,7 @@ describe("what a page asks in the quick pick", () => {
 describe("an Editor's windows", () => {
 	it("are windows, each with a buffer and where its file is", () => {
 		const { tellEditorWindows } = EDITOR_CALLS;
-		const one = { id: "1", label: "a.ts", buffer: 1 };
+		const one = { id: 1, label: "a.ts", buffer: 1 };
 		const all = [
 			one,
 			{ ...one, modified: true, file: { on: "toolchain", path: "/w/a.ts" } },
@@ -149,7 +149,7 @@ describe("an Editor's windows", () => {
 			tellEditorWindows,
 			[one],
 			[[undefined]],
-			[[{ ...one, id: 1 }]],
+			[[{ ...one, id: "1" }]],
 			[[{ ...one, modified: false }]],
 			[[{ ...one, file: { on: "machine", path: "s3cret" } }]],
 			[[{ ...one, file: { on: "s3cret", path: "/w/a.ts" } }]],
@@ -158,7 +158,7 @@ describe("an Editor's windows", () => {
 
 	it("are what an ask is answered with, or why not", () => {
 		const { answerEditorPane } = EDITOR_CALLS;
-		for (const answer of [{ window: "2" }, { done: true }, { error: "no" }])
+		for (const answer of [{ window: 2 }, { done: true }, { error: "no" }])
 			expect(answerEditorPane.heard([4, answer])).toEqual([4, answer]);
 		refuses(answerEditorPane, [undefined, { done: true }], [4, {}], [4]);
 	});

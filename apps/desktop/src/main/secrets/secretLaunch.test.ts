@@ -28,14 +28,16 @@ import {
 	makeScratchDir,
 	removeScratchDir,
 } from "../../model/scratch.testKit.js";
-import { shellQuote } from "../../model/shellQuote.js";
 import { SecretRefused } from "./resolver.js";
+import { SWEEP_MINUTES } from "../../model/profileSecrets.js";
+import { AGENT_PROFILES } from "../../model/configTables/agentProfiles.js";
+import { LIVE_DIRECTORY } from "../runtime/machineHome.js";
 import { SecretValue } from "./secretValue.js";
+import { shellQuote } from "../../model/shellQuote.js";
 import { SECRETS_PAGE, type SecretRef } from "../../model/secretRef.js";
 import {
 	placeSecret,
 	profileProcess,
-	SWEEP_MINUTES,
 	withSecretReader,
 	type ProcessProfile,
 } from "./secretLaunch.js";
@@ -270,6 +272,32 @@ describe("a profile as its program's environment", () => {
 		expect(existsSync(join(home, ".devhub"))).toBe(false);
 	});
 
+	it("leaves none of a start's secrets on the machine when one of them cannot be placed", async () => {
+		const home = join(scratch, "home");
+		// A folder where the second one's file would be.
+		mkdirSync(join(home, ".devhub", "secrets", "slot.B_KEY"), {
+			recursive: true,
+			mode: 0o700,
+		});
+		chmodSync(join(home, ".devhub", "secrets"), 0o700);
+		await expect(
+			profileProcess(
+				profile({
+					secretEnv: new Map([
+						["A_KEY", "devhub://work/a-key"],
+						["B_KEY", "devhub://work/b-key"],
+					]),
+				}),
+				() => hostAt(home),
+				"slot",
+				resolver(() => secret()),
+			),
+		).rejects.toThrow("slot.B_KEY");
+		expect(readdirSync(join(home, ".devhub", "secrets"))).toEqual([
+			"slot.B_KEY",
+		]);
+	});
+
 	it("refuses secrets before DevHub can resolve them", async () => {
 		await expect(
 			profileProcess(
@@ -400,6 +428,12 @@ describe("a secret placed for a launch", () => {
 		expect(readdirSync(join(home, ".devhub", "secrets"))).toEqual([]);
 	});
 
+	it("is where `secret_env` says it is", () => {
+		expect(AGENT_PROFILES.entry.keys.secret_env.means).toContain(
+			`~/${LIVE_DIRECTORY.secrets}（`,
+		);
+	});
+
 	it(`sweeps a delivery left for more than ${String(SWEEP_MINUTES)} minutes, and keeps a fresh one`, async () => {
 		const home = join(scratch, "home");
 		const secrets = join(home, ".devhub", "secrets");
@@ -474,7 +508,7 @@ describe("a secret placed for a launch", () => {
 		chmodSync(join(home, ".devhub"), 0o700);
 		chmodSync(join(home, ".devhub", "secrets"), 0o700);
 		await expect(placeSecret(hostAt(home), FILE, secret())).rejects.toThrow(
-			`${join(home, ".devhub", "secrets", FILE)} はディレクトリです`,
+			`${join(home, ".devhub", "secrets", FILE)} はフォルダです`,
 		);
 	});
 

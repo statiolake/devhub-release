@@ -5,6 +5,7 @@
  * `AgentBilling` wires them.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import {
@@ -52,7 +53,7 @@ beforeEach(() => {
 	dir = realpathSync(mkdtempSync(join(tmpdir(), "devhub-moved-")));
 	work = join(dir, "work");
 	mkdirSync(work);
-	vi.spyOn(console, "log").mockImplementation(() => undefined);
+	hushed("log");
 });
 afterEach(() => {
 	installSessionFolders(undefined);
@@ -111,7 +112,10 @@ function moved() {
 		},
 	]);
 	expect(
-		billing.claudeLaunchEnv(AGENT, anAgentProfileId("a"), SESSION),
+		billing.claudeLaunchEnv(
+			{ agentId: AGENT, profile: anAgentProfileId("a") },
+			SESSION,
+		),
 	).toEqual({
 		CLAUDE_CONFIG_DIR: join(dir, "b"),
 	});
@@ -124,8 +128,7 @@ describe("the session of an Agent moved to another account and closed", () => {
 	it("is drawn as it went on there", async () => {
 		moved().close();
 		const drawn = await sessionHistory(
-			localRuntime(),
-			profileOf("a"),
+			{ runtime: localRuntime(), profile: profileOf("a") },
 			work,
 			SESSION,
 		);
@@ -136,19 +139,25 @@ describe("the session of an Agent moved to another account and closed", () => {
 		moved().close();
 		rmSync(fileIn("a"));
 		expect(
-			await sessionPresent(localRuntime(), profileOf("a"), work, SESSION),
+			await sessionPresent(
+				{ runtime: localRuntime(), profile: profileOf("a") },
+				work,
+				SESSION,
+			),
 		).toBe(true);
 	});
 
 	it("is listed once, and previewed, as it went on there", async () => {
 		moved().close();
-		const listed = await listPastSessions(localRuntime(), profileOf("a"), work);
+		const listed = await listPastSessions(
+			{ runtime: localRuntime(), profile: profileOf("a") },
+			work,
+		);
 		expect(listed.map((one) => [one.id, one.updatedAt, one.account])).toEqual([
 			[SESSION, Date.parse("2026-01-01T00:02:00.000Z"), "b"],
 		]);
 		const last = await previewPastSession(
-			localRuntime(),
-			profileOf("a"),
+			{ runtime: localRuntime(), profile: profileOf("a") },
 			SESSION,
 			work,
 		);
@@ -161,8 +170,7 @@ describe("the session of an Agent moved to another account and closed", () => {
 		const again = join(dir, "again");
 		mkdirSync(again);
 		await carryClaudeSession(
-			localRuntime(),
-			profileOf("a"),
+			{ runtime: localRuntime(), profile: profileOf("a") },
 			work,
 			again,
 			SESSION,
@@ -179,7 +187,10 @@ describe("the session of an Agent moved to another account and closed", () => {
 		]);
 		const reopened = agentId("550e8400-e29b-41d4-a716-4466554400a1");
 		expect(
-			billing.claudeLaunchEnv(reopened, anAgentProfileId("a"), SESSION),
+			billing.claudeLaunchEnv(
+				{ agentId: reopened, profile: anAgentProfileId("a") },
+				SESSION,
+			),
 		).toEqual({
 			CLAUDE_CONFIG_DIR: join(dir, "a"),
 		});
@@ -193,8 +204,7 @@ describe("an open Agent moved to another account", () => {
 		const hosts = new AgentHosts(
 			fakeOf<AgentHostsOptions>("AgentHostsOptions", {
 				machineRuntime: () => localRuntime(),
-				claudeAccountEnv: (id, profile) =>
-					billing.claudeAccountEnv(id, profile),
+				claudeAccountEnv: (agent) => billing.claudeAccountEnv(agent),
 			}),
 		);
 		const { env } = await hosts.commandBeside(

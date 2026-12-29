@@ -1,3 +1,6 @@
+import { readPressed } from "./chords.testKit.js";
+import { aKeyInput } from "../../model/vimKeys.testKit.js";
+import type { KeyInput } from "../../model/vimKeys.js";
 import { aKeybindingSpec } from "../../model/keybindings.testKit.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import { KeyRouter, type RoutedKey } from "./keyRouter.js";
@@ -7,9 +10,9 @@ import {
 	describeKeys,
 	MainKeymap,
 	type KeybindingSpec,
-	type Region,
+	type KeyRegion,
 } from "../../model/keybindings.js";
-import { isModifierEvent, readKey } from "../../model/vimKeys.js";
+import { isModifierEvent } from "../../model/vimKeys.js";
 
 /**
  * A key as main's layer reads it, from the character and the physical key
@@ -19,31 +22,17 @@ import { isModifierEvent, readKey } from "../../model/vimKeys.js";
 function press(
 	key: string,
 	code: string,
-	modifiers: {
-		readonly command?: boolean;
-		readonly shift?: boolean;
-		readonly option?: boolean;
-		readonly control?: boolean;
+	modifiers: Partial<Omit<KeyInput, "key" | "code">> & {
 		readonly isAutoRepeat?: boolean;
 	} = {},
-	region: Region | undefined = "shell",
+	region: KeyRegion | undefined = "shell",
 ): RoutedKey {
-	const read = readKey(
-		{
-			key,
-			code,
-			ctrlKey: modifiers.control ?? false,
-			altKey: modifiers.option ?? false,
-			metaKey: modifiers.command ?? false,
-			shiftKey: modifiers.shift ?? false,
-		},
-		false,
-		{ base: () => undefined },
-	);
+	const { isAutoRepeat = false, ...held } = modifiers;
+	const read = readPressed(aKeyInput({ key, code, ...held }));
 	return {
 		key: read.kind === "key" ? read.key : undefined,
 		modifier: isModifierEvent({ key, code }),
-		isAutoRepeat: modifiers.isAutoRepeat ?? false,
+		isAutoRepeat,
 		region,
 	};
 }
@@ -58,7 +47,7 @@ function stroke(
 	return press(character ?? digit ?? code, code, modifiers);
 }
 
-const commandQ = stroke("KeyQ", { command: true });
+const commandQ = stroke("KeyQ", { metaKey: true });
 
 const IGNORED: ArmingListener = {
 	armed: () => undefined,
@@ -114,7 +103,7 @@ describe("the Command-Q sequences", () => {
 					aKeybindingSpec({ in: ["global"], keys: "<D-q><D-y>x" }),
 					aKeybindingSpec({ in: ["global"], keys: "<D-q>3" }),
 				],
-				[commandQ, stroke("KeyY", { command: true })],
+				[commandQ, stroke("KeyY", { metaKey: true })],
 			),
 		).toEqual([all.filter((digit) => digit !== 3), []]);
 	});
@@ -130,15 +119,15 @@ describe("the Command-Q sequences", () => {
 
 	it("leaves every other key alone while nothing is armed", () => {
 		for (const key of [
-			stroke("KeyW", { command: true }),
-			stroke("KeyN", { command: true }),
-			stroke("Digit1", { command: true }),
-			stroke("KeyK", { control: true }),
+			stroke("KeyW", { metaKey: true }),
+			stroke("KeyN", { metaKey: true }),
+			stroke("Digit1", { metaKey: true }),
+			stroke("KeyK", { ctrlKey: true }),
 			stroke("KeyA"),
 			// The sequences' second keys: without the prefix they are ordinary.
 			stroke("KeyZ"),
 			stroke("Digit3"),
-			press("P", "KeyP", { shift: true }),
+			press("P", "KeyP", { shiftKey: true }),
 		]) {
 			expect(router.route(key), key.key).toEqual({ kind: "pass" });
 		}
@@ -170,7 +159,7 @@ describe("the Command-Q sequences", () => {
 			}),
 		];
 		const overridden = new KeyRouter(new MainKeymap(specs, "mac"), IGNORED);
-		overridden.route(stroke("KeyQ", { control: true }));
+		overridden.route(stroke("KeyQ", { ctrlKey: true }));
 		expect(ran(overridden.route(stroke("KeyS")))).toEqual({
 			kind: "run",
 			command: "open_settings",
@@ -223,7 +212,7 @@ describe("the Command-Q sequences", () => {
 		]);
 		router.route(inTerminal(commandQ));
 		const same = router.route(
-			inTerminal(press("V", "KeyV", { shift: true }, "terminal")),
+			inTerminal(press("V", "KeyV", { shiftKey: true }, "terminal")),
 		);
 		expect(same.kind === "run" && same.binding.args).toEqual([
 			"split",
@@ -247,40 +236,42 @@ describe("a modifier pressed after the prefix", () => {
 
 	function sequence(modifierCode: string, second: RoutedKey) {
 		router.route(commandQ);
-		const held = router.route(press("Shift", modifierCode, { shift: true }));
+		const held = router.route(press("Shift", modifierCode, { shiftKey: true }));
 		return { held, then: ran(router.route(second)) };
 	}
 
 	it("keeps the sequence armed for Shift+R and Shift+W", () => {
-		expect(sequence("ShiftLeft", press("R", "KeyR", { shift: true }))).toEqual({
+		expect(
+			sequence("ShiftLeft", press("R", "KeyR", { shiftKey: true })),
+		).toEqual({
 			held: { kind: "pass" },
 			then: { kind: "run", command: "restart_agent" },
 		});
-		expect(sequence("ShiftRight", press("W", "KeyW", { shift: true }))).toEqual(
-			{
-				held: { kind: "pass" },
-				then: { kind: "run", command: "close_workspace" },
-			},
-		);
+		expect(
+			sequence("ShiftRight", press("W", "KeyW", { shiftKey: true })),
+		).toEqual({
+			held: { kind: "pass" },
+			then: { kind: "run", command: "close_workspace" },
+		});
 	});
 
 	it("keeps it armed for Shift+, which is Settings", () => {
-		expect(sequence("ShiftLeft", press("<", "Comma", { shift: true }))).toEqual(
-			{
-				held: { kind: "pass" },
-				then: { kind: "run", command: "open_settings" },
-			},
-		);
+		expect(
+			sequence("ShiftLeft", press("<", "Comma", { shiftKey: true })),
+		).toEqual({
+			held: { kind: "pass" },
+			then: { kind: "run", command: "open_settings" },
+		});
 	});
 
 	it("keeps it armed for the Command sequences", () => {
-		expect(sequence("MetaLeft", press("r", "KeyR", { command: true }))).toEqual(
+		expect(sequence("MetaLeft", press("r", "KeyR", { metaKey: true }))).toEqual(
 			{
 				held: { kind: "pass" },
 				then: { kind: "run", command: "refresh_repositories" },
 			},
 		);
-		expect(sequence("MetaLeft", press("j", "KeyJ", { command: true }))).toEqual(
+		expect(sequence("MetaLeft", press("j", "KeyJ", { metaKey: true }))).toEqual(
 			{
 				held: { kind: "pass" },
 				then: { kind: "run", command: "toggle_workspace_agent" },
@@ -302,7 +293,9 @@ describe("a modifier pressed after the prefix", () => {
 	});
 
 	it("leaves a bare modifier alone when nothing is armed", () => {
-		expect(router.route(press("Shift", "ShiftLeft", { shift: true }))).toEqual({
+		expect(
+			router.route(press("Shift", "ShiftLeft", { shiftKey: true })),
+		).toEqual({
 			kind: "pass",
 		});
 	});
@@ -320,10 +313,10 @@ describe("a sequence on a US and a JIS keyboard", () => {
 		router = new KeyRouter(defaults(), IGNORED);
 	});
 
-	function second(key: string, code: string, shift = true) {
+	function second(key: string, code: string, shiftKey = true) {
 		router.route(commandQ);
-		router.route(press("Shift", "ShiftLeft", { shift }));
-		return ran(router.route(press(key, code, { shift })));
+		router.route(press("Shift", "ShiftLeft", { shiftKey }));
+		return ran(router.route(press(key, code, { shiftKey })));
 	}
 
 	const layouts: readonly {
@@ -410,7 +403,7 @@ describe("the arming, as the router reports it", () => {
 			disarmed: () => said.push(""),
 		});
 		longer.route(commandQ);
-		longer.route(stroke("KeyY", { command: true }));
+		longer.route(stroke("KeyY", { metaKey: true }));
 		longer.route(stroke("KeyX"));
 		expect(said).toEqual(["⌘Q", "⌘Q ⌘Y", ""]);
 	});
@@ -427,7 +420,7 @@ describe("the arming, as the router reports it", () => {
 
 	it("does not end the sequence on a bare modifier", () => {
 		router.route(commandQ);
-		router.route(press("Shift", "ShiftLeft", { shift: true }));
+		router.route(press("Shift", "ShiftLeft", { shiftKey: true }));
 		expect(heard).toEqual(["armed"]);
 	});
 
@@ -480,12 +473,12 @@ describe("an extension's page and command as bound commands (decision 13)", () =
 			IGNORED,
 		);
 		router.route(commandQ);
-		expect(ran(router.route(stroke("KeyY", { command: true })))).toEqual({
+		expect(ran(router.route(stroke("KeyY", { metaKey: true })))).toEqual({
 			kind: "run",
 			command: "show_page:me/pager",
 		});
 		router.route(commandQ);
-		const decision = router.route(press("Y", "KeyY", { shift: true }));
+		const decision = router.route(press("Y", "KeyY", { shiftKey: true }));
 		expect(decision.kind === "run" && decision.binding.args).toEqual(["now"]);
 	});
 

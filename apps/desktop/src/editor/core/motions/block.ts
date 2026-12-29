@@ -8,16 +8,13 @@
 
 import type { MotionContext, MotionResult } from "../context";
 import { defineMotion } from "../registry";
-import { findSentence, TextWalk } from "../textWalk";
+import { type At, findSentence, TextWalk } from "../textWalk";
 import { firstNonBlankIndex, lastGraphemeStart } from "../text";
-import type { Cursor, Pos } from "../types";
-import { charwise } from "../types";
+import { type Cursor, type Pos, charwise } from "../types";
 
-interface Paragraph {
-  readonly line: number;
+interface Paragraph extends Readonly<At> {
   /** Ended on the last character of the last line: the motion includes it. */
   readonly inclusive: boolean;
-  readonly col: number;
 }
 
 /**

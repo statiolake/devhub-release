@@ -25,15 +25,16 @@ import type {
 	PageKindPort,
 	PageEntry,
 } from "./ports.js";
-import type { ContainerTerminalWindow } from "../shell/containers.js";
 import type { TerminalNames } from "./terminalNames.js";
 import type { TerminalPlaces } from "./terminalPlaces.js";
 import type { MachineId } from "../../model/machineId.js";
+import type { Containers } from "../shell/workspaceContainers.js";
+import type { PaneServicePorts } from "./paneService.js";
 
 /** What the terminal kind needs of the app. */
 export interface TerminalPagesHost {
 	/** The PTY server of the Workspace's machine. */
-	ptys(workspaceId: WorkspaceId): Promise<PtyServer>;
+	readonly ptys: PaneServicePorts["ptys"];
 	/** The Workspace's machine, by its id. */
 	machine(workspaceId: WorkspaceId): MachineId;
 	/** The Workspace's folder on its machine: where a terminal starts. */
@@ -53,10 +54,7 @@ export interface TerminalPagesHost {
 	 * mounts it): what to run on the machine to be in it. Rejects, in
 	 * words, where the Workspace has no container.
 	 */
-	containerShell(
-		workspaceId: WorkspaceId,
-		folder: string | undefined,
-	): Promise<ContainerTerminalWindow>;
+	readonly containerShell: Containers["containerShell"];
 }
 
 /**
@@ -75,7 +73,7 @@ export function shellIn(context: PaneContext): NewTerminal {
 }
 
 /** A terminal's context: its own. A container's shell has no folder the machine can read. */
-function contextOf(page: PageEntry): PaneContext {
+function contextOf(page: PageEntry<"terminal">): PaneContext {
 	const program = page.program;
 	if (program === undefined) return {};
 	return program.container === true
@@ -93,10 +91,8 @@ export function ptyProgram(pty: PtyInfo): PaneProgram {
 		title: pty.title,
 		cwd: pty.cwd,
 		tty: pty.tty,
-		dead: pty.exited !== undefined,
-		exitStatus: pty.exited?.status,
-		exitSignal: pty.exited?.signal,
 		running: pty.front?.running,
+		...(pty.exited === undefined ? {} : { ended: pty.exited }),
 		...(pty.front?.stopped === undefined ? {} : { stopped: pty.front.stopped }),
 		...(pty.context === "container" ? { container: true as const } : {}),
 	};
@@ -118,12 +114,14 @@ export function programStops(
 	};
 }
 
-export function terminalPages(host: TerminalPagesHost): PageKindPort {
+export function terminalPages(
+	host: TerminalPagesHost,
+): PageKindPort<"terminal"> {
 	/**
 	 * Where `page` is now: `places` hears of each folder it goes to, and a
 	 * reading is of when it was read.
 	 */
-	const placeOf = (page: PageEntry): PaneContext =>
+	const placeOf = (page: PageEntry<"terminal">): PaneContext =>
 		host.places.of(paneOfPage(page.id)) ?? contextOf(page);
 	const make = async (
 		workspaceId: WorkspaceId,
@@ -140,10 +138,10 @@ export function terminalPages(host: TerminalPagesHost): PageKindPort {
 			shell === undefined
 				? asked
 				: {
-						command: shell.argv,
+						command: shell.command,
 						env: shell.env,
 						keep: asked.keep,
-						title: asked.title ?? shell.name,
+						title: asked.title ?? shell.title,
 					};
 		const [file, ...args] = terminal.command;
 		const spec: PtySpec = {
@@ -185,7 +183,7 @@ export function terminalPages(host: TerminalPagesHost): PageKindPort {
 			const ptys = all.filter((pty) => isTerminalOf(pty, workspaceId));
 			if (ptys.length > 0) host.watch(workspaceId);
 			const pages = ptys.map(
-				(pty): PageEntry => ({
+				(pty): PageEntry<"terminal"> => ({
 					id: pty.id,
 					label: host.names.label(pty.id, pty),
 					program: ptyProgram(pty),

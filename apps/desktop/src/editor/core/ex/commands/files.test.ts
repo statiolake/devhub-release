@@ -49,7 +49,8 @@ describe(":w", () => {
     const s = store(false);
     const v = vim("a|bc", { session: s }).keys(":w<CR>");
     expect(v.engine.message).toEqual({
-      text: "E32: ファイル名がありません",
+      text: "ファイル名がありません",
+      code: "E32",
       error: true,
     });
     expect(writes(s)).toEqual([]);
@@ -58,7 +59,7 @@ describe(":w", () => {
   it("a readonly buffer needs !: E45", () => {
     const s = store(true, (now) => updateBuffer(now, 1, { readOnly: true }));
     const v = vim("a|bc", { session: s }).keys(":w<CR>");
-    expect(v.engine.message?.text).toMatch(/^E45: /u);
+    expect(v.engine.message?.code).toBe("E45");
     expect(writes(s)).toEqual([]);
     v.keys(":w!<CR>");
     expect(writes(s)).toEqual([
@@ -114,7 +115,7 @@ describe(":w {file}, :w >>, :[range]w", () => {
     const v = vim("a|bc\nd", { session: s });
     for (const line of ["w b.txt", "w! b.txt", "w! >> b.txt", "1w! b.txt"]) {
       v.keys(`:${line}<CR>`);
-      expect(v.engine.message?.text).toMatch(/^E139: /u);
+      expect(v.engine.message?.code).toBe("E139");
     }
     expect(effects(s)).toEqual([]);
   });
@@ -127,7 +128,7 @@ describe(":w {file}, :w >>, :[range]w", () => {
     expect(effects(s)).toMatchObject([{ path: "/work/b.txt" }]);
     const u = store(false, listed);
     const v = vim("a|bc", { session: u }).keys(":w b.txt<CR>");
-    expect(v.engine.message?.text).toMatch(/^E139: /u);
+    expect(v.engine.message?.code).toBe("E139");
     expect(effects(u)).toEqual([]);
   });
 
@@ -138,7 +139,7 @@ describe(":w {file}, :w >>, :[range]w", () => {
       { path: "/work/part", spans: [{ start: 2, end: 3 }] },
     ]);
     v.keys(":1w<CR>");
-    expect(v.engine.message?.text).toMatch(/^E140: /u);
+    expect(v.engine.message?.code).toBe("E140");
     v.keys(":1w!<CR>");
     expect(effects(s)).toHaveLength(2);
     expect(effects(s)[1]).toMatchObject({
@@ -177,9 +178,9 @@ describe(":w {file}, :w >>, :[range]w", () => {
       { path: "/work/n" },
     ]);
     v.keys(":w ++enc=sjis x<CR>");
-    expect(v.engine.message?.text).toMatch(/^E474: /u);
+    expect(v.engine.message?.code).toBe("E474");
     const u = vim("a|bc", { session: store(false) }).keys(":w %<CR>");
-    expect(u.engine.message?.text).toMatch(/^E499: /u);
+    expect(u.engine.message?.code).toBe("E499");
   });
 
   it(":up writes a modified buffer only; :wa every modified one", () => {
@@ -206,7 +207,21 @@ describe(":w {file}, :w >>, :[range]w", () => {
   it(":wa says E141 for a modified untitled buffer", () => {
     const s = store(false, (now) => setModified(now, 1, true));
     const v = vim("a|bc", { session: s }).keys(":wa<CR>");
-    expect(v.engine.message?.text).toMatch(/^E141: /u);
+    expect(v.engine.message?.code).toBe("E141");
+  });
+});
+
+describe(":wa over several buffers that cannot be written", () => {
+  it("says each of them", () => {
+    const s = store(false, (now) => {
+      const { session } = addBuffer(now, machineFile("/work/b.txt"));
+      const held = updateBuffer(session, 2, { readOnly: true });
+      return setModified(setModified(held, 1, true), 2, true);
+    });
+    const v = vim("a|bc", { session: s }).keys(":wa<CR>");
+    expect(v.engine.message?.text).toMatch(
+      /^バッファ 1 .*。".*b\.txt" は読み取り専用/u,
+    );
   });
 });
 
@@ -233,9 +248,9 @@ describe(":sav", () => {
         openPath(now, { file: machineFile("b.txt"), split: "below" }).session,
     );
     const v = vim("a|bc", { session: s }).keys(":sav<CR>");
-    expect(v.engine.message?.text).toMatch(/^E471: /u);
+    expect(v.engine.message?.code).toBe("E471");
     v.keys(":sav b.txt<CR>");
-    expect(v.engine.message?.text).toMatch(/^E139: /u);
+    expect(v.engine.message?.code).toBe("E139");
     expect(effects(s).filter((e) => e.type === "writeFile")).toEqual([]);
   });
 });
@@ -272,28 +287,28 @@ describe(":e, :ene", () => {
   it(":e re-edits: reloadBuffer; E37 when modified, :e! anyway; E32 untitled", () => {
     const s = store(true, (now) => setModified(now, 1, true));
     const v = vim("a|bc", { session: s }).keys(":e<CR>");
-    expect(v.engine.message?.text).toMatch(/^E37: /u);
+    expect(v.engine.message?.code).toBe("E37");
     v.keys(":e!<CR>:e! %<CR>");
     expect(effects(s)).toEqual([
       { type: "reloadBuffer", buffer: 1 },
       { type: "reloadBuffer", buffer: 1 },
     ]);
     const u = vim("a|bc", { session: store(false) }).keys(":e<CR>");
-    expect(u.engine.message?.text).toMatch(/^E32: /u);
+    expect(u.engine.message?.code).toBe("E32");
   });
 
   it(":reopen {encoding} reads it again in that encoding; E474 for one not in the list; E37 when modified", () => {
     const s = store(true, (now) => setModified(now, 1, true));
     const v = vim("a|bc", { session: s }).keys(":reopen shift_jis<CR>");
-    expect(v.engine.message?.text).toMatch(/^E37: /u);
+    expect(v.engine.message?.code).toBe("E37");
     v.keys(":reopen sjis<CR>");
-    expect(v.engine.message?.text).toMatch(/^E474: /u);
+    expect(v.engine.message?.code).toBe("E474");
     v.keys(":reopen! euc-jp<CR>");
     expect(effects(s)).toEqual([
       { type: "reloadBuffer", buffer: 1, encoding: "euc-jp" },
     ]);
     const u = vim("a|bc", { session: store(false) }).keys(":reopen utf-8<CR>");
-    expect(u.engine.message?.text).toMatch(/^E32: /u);
+    expect(u.engine.message?.code).toBe("E32");
   });
 
   it(":ene shows a new empty buffer", () => {
@@ -396,7 +411,7 @@ describe("container files", () => {
     const s = inContainer();
     const v = vim("a|bc", { session: s }).keys(":e container:etc/hosts<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: コンテナ内のファイルは絶対パスで指定します: container:etc/hosts",
+      "コンテナ内のファイルは絶対パスで指定します: container:etc/hosts",
     );
     v.keys(":w<CR>:w %<CR>:e! %<CR>");
     expect(effects(s)).toEqual([
@@ -421,23 +436,23 @@ describe("container files", () => {
     ]);
     v.keys(":1w! %<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: コンテナ内のファイルは :w で全体を書き込みます",
+      "コンテナ内のファイルは :w で全体を書き込みます",
     );
     v.keys(":r<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: :r はマシン上のファイルを受け付けます。container:/etc/hosts ではありません",
+      ":r はマシン上のファイルを受け付けます。container:/etc/hosts ではありません",
     );
     v.keys(":r container:/etc/passwd<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: :r はマシン上のファイルを受け付けます。container:/etc/passwd ではありません",
+      ":r はマシン上のファイルを受け付けます。container:/etc/passwd ではありません",
     );
     v.keys(":sav container:/tmp/x<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: :sav はマシン上のファイルを受け付けます。container:/tmp/x ではありません",
+      ":sav はマシン上のファイルを受け付けます。container:/tmp/x ではありません",
     );
     const u = vim("a|bc", { session: store() }).keys(":w container:/x<CR>");
     expect(u.engine.message?.text).toBe(
-      "E: :w はマシン上のファイルを受け付けます。container:/x ではありません",
+      ":w はマシン上のファイルを受け付けます。container:/x ではありません",
     );
     expect(effects(s)).toHaveLength(1);
   });

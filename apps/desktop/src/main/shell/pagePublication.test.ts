@@ -13,7 +13,6 @@ import { defaultConfig } from "../../model/config.js";
 import { Workspace } from "../../model/workspace.js";
 import { workspaceId } from "../../model/ids.js";
 import { workspaceLocation } from "../../model/location.js";
-import { pageOfKind } from "../../model/pageKinds.js";
 import { putInNewTab } from "../../model/layoutTree.js";
 import type { WorkspaceLayout } from "../../model/layoutShape.js";
 import type { LayoutState, WorkspaceTree } from "../../model/windowLayout.js";
@@ -153,6 +152,24 @@ describe("the arrangement", () => {
 		expect(held.state?.keyboard).toBe("sidebar");
 	});
 
+	it("has an Editor seen only in the tab on screen, its page kept for any", () => {
+		const { model, workspaces, held, pages, show } = world();
+		const [workspace] = workspaces;
+		show(workspace!);
+		expect(pages.editorSeen(workspace!.id)).toBe(true);
+		model.setTerminalLayout(
+			workspace!.id,
+			putInNewTab(
+				model.terminalLayout(workspace!.id),
+				{ id: aPageId("p2"), of: "group" },
+				true,
+			),
+		);
+		pages.publishLayoutState();
+		expect(pages.editorSeen(workspace!.id)).toBe(false);
+		expect(held.editors).toContain(workspace!.id);
+	});
+
 	it("is told to nobody, and moves nothing, once the window is gone", () => {
 		const { workspaces, held, facts, browsers, ptyHost, ...rest } = world();
 		facts.gone = true;
@@ -221,15 +238,19 @@ describe("the tabs that broadcast", () => {
 
 describe("the pages Agents operate", () => {
 	/** The snapshot with an Agent at work on the first Workspace's tab `tab`. */
-	const operated = (snapshot: AppSnapshotWire, id: string, tab: string) => ({
+	const operated = (snapshot: AppSnapshotWire, id: string, tab: number) => ({
 		...snapshot,
 		workspaces: snapshot.workspaces.map((one) =>
 			one.id === id
 				? {
 						...one,
-						touches: {
-							[pageOfKind("browser", tab)]: anAgentId("agent-1"),
-						},
+						touches: [
+							{
+								of: "browser" as const,
+								page: aBrowserTabId(tab),
+								agentId: anAgentId("agent-1"),
+							},
+						],
 					}
 				: one,
 		),
@@ -242,10 +263,10 @@ describe("the pages Agents operate", () => {
 		const before = browsers.operationsChanged.mock.calls.length;
 		pages.publishLayoutState();
 		expect(browsers.operationsChanged).toHaveBeenCalledTimes(before);
-		pages.publishLayoutState(operated(snapshot(), id, "1"));
-		pages.publishLayoutState(operated(snapshot(), id, "1"));
+		pages.publishLayoutState(operated(snapshot(), id, 1));
+		pages.publishLayoutState(operated(snapshot(), id, 1));
 		expect(browsers.operationsChanged).toHaveBeenCalledTimes(before + 1);
-		pages.publishLayoutState(operated(snapshot(), id, "2"));
+		pages.publishLayoutState(operated(snapshot(), id, 2));
 		expect(browsers.operationsChanged).toHaveBeenCalledTimes(before + 2);
 		// What is drawn over a page follows the screen at every push.
 		expect(browsers.screenChanged).toHaveBeenCalledTimes(5);

@@ -21,11 +21,12 @@
  * drawn again.
  */
 
-import { OverWindows } from "../OverWindows";
+import type { FloatPorts } from "../Float";
+import type { FilePlace } from "../../../model/editorFileAt";
+import type { BufferId } from "../../core/types";
+import { InWindow, OverWindows } from "../OverWindows";
 import { markdownActions } from "../markdownActions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FileRange } from "../../../ipc/conversation";
-import type { EmbedFileWire } from "../../../ipc/embeds";
 import {
   AgentCwdProvider,
   ConversationActionsProvider,
@@ -43,8 +44,8 @@ import type { FindHears } from "../../../shell/find/engine";
 import { useFind } from "../../../shell/find/useFind";
 import { Lingers } from "../../../shell/motion";
 import "../../../shell/conversation/conversation.css";
-import type { BufferNumber, WindowId } from "../../session/model";
-import type { EditorController } from "../controller";
+import type { WindowId } from "../../session/model";
+import type { EditorController, EditorPagePorts } from "../controller";
 import { Unread } from "../UnreadWindows";
 import type {
   PreviewWindowsModel,
@@ -53,30 +54,25 @@ import type {
 } from "./preview";
 import { SETTLED_MS } from "../../../model/hand";
 import { isAbsoluteOrBelowHome } from "../../../model/homePath";
+import type { EditorBridge } from "../../../ipc/contract";
 
 /** How long the text rests before it is drawn again. */
 export const PREVIEW_DEBOUNCE_MS = SETTLED_MS;
 
 /** What the preview asks of the page's main. */
-export interface PreviewWindowPorts {
-  readonly writeClipboard: (text: string) => Promise<void>;
-  /** A link out, as one clicked in this Workspace's Editor (`openEditorLink`). */
-  readonly openLink: (url: string) => Promise<void>;
+export interface PreviewWindowPorts
+  extends FloatPorts,
+    Pick<EditorPagePorts, "openLink">,
+    Pick<ConversationActions, "readEmbedFile" | "embedSignature"> {
   /** Which of `paths` name a file on the Workspace's machine, relative to `cwd`. */
-  readonly resolvePaths: (
-    cwd: string,
-    paths: readonly string[],
-  ) => Promise<readonly (string | null)[]>;
-  readonly readEmbedFile: (path: string) => Promise<EmbedFileWire | null>;
-  readonly embedSignature: (path: string) => Promise<string | null>;
-  readonly reportFailure: (error: unknown) => void;
+  readonly resolvePaths: EditorBridge["resolveEditorPaths"];
 }
 
 function previewActions(
   ports: PreviewWindowPorts,
   preview: PreviewWindowsModel,
   /** The preview buffer the window shows. */
-  shown: BufferNumber,
+  shown: BufferId,
 ): ConversationActions {
   return {
     ...markdownActions(ports, "プレビュー"),
@@ -93,15 +89,13 @@ function previewActions(
     },
     readEmbedFile: ports.readEmbedFile,
     embedSignature: ports.embedSignature,
-    openFile: (path: string, range: FileRange | undefined) => {
+    openFile: (path: string, range: FilePlace | undefined) => {
       preview.open(
         shown,
         path,
         range === undefined
           ? undefined
-          : range.kind === "line"
-            ? { lineNumber: range.line, column: range.column }
-            : { lineNumber: range.from, column: 1 },
+          : { lineNumber: range.line, column: range.column },
       );
       return Promise.resolve();
     },
@@ -159,7 +153,7 @@ function PreviewView({
   readonly preview: PreviewWindowsModel;
   /** The window it is drawn in, and the preview buffer that window shows. */
   readonly window: WindowId;
-  readonly buffer: BufferNumber;
+  readonly buffer: BufferId;
   readonly source: PreviewSource | undefined;
   readonly ports: PreviewWindowPorts;
   /** Its window is the current one: what is found is found in it. */
@@ -236,9 +230,8 @@ function PreviewView({
     <div className="devhub-editor-preview" ref={scroller}>
       {source === undefined ? (
         <div className="devhub-editor-preview-empty">
-          プレビューする Markdown
-          バッファがありません。このタブページのウインドウで Markdown
-          ファイルを開いてください。
+          プレビューする Markdown バッファがありません。このタブページのペーンで
+          Markdown ファイルを開いてください。
         </div>
       ) : (
         <ConversationActionsProvider value={actions}>
@@ -319,11 +312,7 @@ export function PreviewWindows({
     <OverWindows controller={controller}>
       {(m) =>
         preview.isPreview(m.buffer) ? (
-          <div
-            onPointerDown={() => {
-              controller.goToWindowOf(m.window);
-            }}
-          >
+          <InWindow controller={controller} window={m.window}>
             <PreviewPane
               controller={controller}
               preview={preview}
@@ -333,7 +322,7 @@ export function PreviewWindows({
               ports={ports}
               current={controller.session.current === m.window}
             />
-          </div>
+          </InWindow>
         ) : null
       }
     </OverWindows>

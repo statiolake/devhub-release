@@ -6,19 +6,16 @@
  * was typed at it goes with it then, and is said to be when it did not come.
  */
 
+import type { InputTarget } from "../monaco/input";
 import type { ParserState } from "../core/parser";
 import { oneNormalCommand } from "../core/insert/keys";
 import type { CmdlineKind } from "../core/cmdline";
 import { droppedKeys } from "../core/engine";
 import type { InsertLogItem } from "../core/repeat";
-import { isTyping, type Key } from "../core/types";
+import { type BufferId } from "../core/types";
 import { UnreadReader, type UnreadKeys } from "../core/unread";
-import {
-  currentWindowIfAny,
-  type BufferNumber,
-  type Session,
-} from "../session/model";
-import type { Mounted } from "./editorWindows";
+import { currentWindowIfAny } from "../session/model";
+import type { EditorController } from "./controller";
 
 /**
  * One thing typed at a file being read: a key, an IME's commit, or a line
@@ -34,24 +31,19 @@ type HeldInput =
     };
 
 /** What the held typing needs of the controller (`EditorController.heldTarget`). */
-export interface HeldTypingTarget {
-  readonly session: Session;
-  beingRead(buffer: BufferNumber): boolean;
+export interface HeldTypingTarget
+  extends Pick<
+      EditorController,
+      "session" | "beingRead" | "current" | "run" | "say"
+    >,
+    Pick<InputTarget, "handleKey" | "handleCommit"> {
   /** Whether buffer `buffer`'s file was not opened: no text of its is to come. */
-  notOpened(buffer: BufferNumber): boolean;
-  /** The current window; it throws where there is none on screen. */
-  current(): Mounted;
+  notOpened(buffer: BufferId): boolean;
   /** Whether a command line is open over the current window: the keys are its. */
   lineOpen(): boolean;
-  /** Run `f` as one engine call of `m`'s. */
-  run<T>(m: Mounted, f: () => T): T;
   /** Run `f`, which changes a model outside the engines. */
   outside<T>(f: () => T): T;
-  /** A key, a commit or a line, as it is typed at the page. */
-  handleKey(key: Key): void;
-  handleCommit(text: string): void;
   handleLine(line: string): void;
-  say(text: string): void;
 }
 
 export class HeldTyping {
@@ -174,7 +166,7 @@ export class HeldTyping {
     // Monaco types a commit in insert mode before it is heard here; one
     // held came while the window's input took nothing.
     const m = this.editor.current();
-    if (isTyping(m.engine.mode) && !m.engine.awaitsChar)
+    if (m.engine.typesText)
       this.editor.outside(() => m.view.insert.type(input.commit));
     this.editor.handleCommit(input.commit);
   }

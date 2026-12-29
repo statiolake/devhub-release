@@ -8,19 +8,12 @@
  */
 
 import type { ApiCredit } from "../../model/tokenUsage.js";
-import type { KeyState } from "../../model/apiKey.js";
 import type { ApiUsageLineWire } from "../../ipc/usageLimits.js";
-import { apiBar } from "./apiBar.js";
-import type { ApiKeySource } from "./apiKeySource.js";
+import { apiBar, type ApiFacts } from "./apiBar.js";
 import { apiAllowance } from "./apiSpend.js";
 
-export interface ApiLineFacts {
-	/** `[claude] api_switch`: off, there is no API part at all. */
-	readonly apiSwitch: boolean;
-	/** What is known of the API key (`KeyProbe`): undefined, none named, or nothing yet. */
-	readonly key: KeyState | undefined;
-	/** The first of `[claude] api_keys`: undefined, none listed. */
-	readonly apiKey: ApiKeySource | undefined;
+/** What the ladder is climbed on, its allowance by what decides it. */
+export interface ApiLineFacts extends Omit<ApiFacts, "allowance"> {
 	readonly limitUsd: number;
 	readonly credit: ApiCredit;
 }
@@ -30,9 +23,7 @@ export function apiUsageLine(
 ): ApiUsageLineWire | undefined {
 	const { credit, limitUsd } = facts;
 	const bar = apiBar({
-		enabled: facts.apiSwitch,
-		source: facts.apiKey,
-		key: facts.key,
+		...facts,
 		allowance: apiAllowance(limitUsd, credit),
 	});
 	switch (bar?.kind) {

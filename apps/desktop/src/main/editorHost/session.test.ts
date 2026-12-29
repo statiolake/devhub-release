@@ -23,8 +23,8 @@ describe("the Editor's sessions", () => {
 	});
 
 	const file = () => join(dir, "editor-sessions.json");
-	const A = sessionKey(THIS_MACHINE, "/work/a");
-	const B = sessionKey(machineOfHost("host"), "/work/a");
+	const A = sessionKey({ machine: THIS_MACHINE, root: "/work/a" });
+	const B = sessionKey({ machine: machineOfHost("host"), root: "/work/a" });
 
 	it("keeps one session per Workspace folder and machine, written once things settle", async () => {
 		const sessions = new EditorSessions(dir, 100);
@@ -39,7 +39,9 @@ describe("the Editor's sessions", () => {
 		const again = new EditorSessions(dir);
 		expect(again.get(A)).toBe("two");
 		expect(again.get(B)).toBe("other");
-		expect(again.get(sessionKey(THIS_MACHINE, "/work/b"))).toBeUndefined();
+		expect(
+			again.get(sessionKey({ machine: THIS_MACHINE, root: "/work/b" })),
+		).toBeUndefined();
 	});
 
 	it("leaves the file tree's place an older DevHub kept: the layout tree has it now", () => {

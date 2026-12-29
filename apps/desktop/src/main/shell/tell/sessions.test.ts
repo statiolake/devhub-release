@@ -1,6 +1,10 @@
 /** Past sessions as the command line goes on with them (`tell/sessions.ts`). */
 
-import { aWorkspaceId, anAgentProfileId } from "../../../model/ids.testKit.js";
+import {
+	aWorkspaceId,
+	anAgentProfileId,
+	aSessionId,
+} from "../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { workspaceId, sessionId } from "../../../model/ids.js";
 import { scratchModel } from "../../../model/workspaces.testKit.js";
@@ -59,9 +63,7 @@ describe("a session gone on with from the command line", () => {
 			await sessions.resumeSession(
 				aWorkspaceId(String(scratch.id)),
 				anAgentProfileId("claude"),
-				{
-					id: "s1",
-				} as never,
+				{ id: aSessionId("s1"), title: "", resumableHere: true },
 			),
 		).toBe(scratch.id);
 		expect(did).toEqual([`resume s1 at ${scratch.root}`]);
@@ -71,12 +73,9 @@ describe("a session gone on with from the command line", () => {
 		const { did, sessions } = world();
 		expect(
 			await sessions.resumeSessionIn(
-				"/projects/app",
-				THIS_MACHINE,
+				{ machine: THIS_MACHINE, root: "/projects/app" },
 				anAgentProfileId("claude"),
-				{
-					id: "s1",
-				} as never,
+				{ id: aSessionId("s1"), title: "", resumableHere: true },
 			),
 		).toBe(OPENED);
 		expect(did).toEqual([

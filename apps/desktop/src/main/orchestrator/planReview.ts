@@ -14,8 +14,10 @@
  * off; one that came due while off goes when it turns on.
  */
 
+import { isMember } from "../../model/taskAgents.js";
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
+import { conditionOn } from "../../model/condition.js";
 import { nextAfter } from "../../model/clockTime.js";
-import type { AgentId } from "../../model/ids.js";
 import {
 	taskMark,
 	gateMark,
@@ -24,26 +26,29 @@ import {
 } from "../../model/orchestrationIds.js";
 import { timeLength } from "../../model/amounts.js";
 import {
-	linkNamesItem,
-	parseGitHubItemUrl,
+	type GitHubItemId,
 	type KnownItem,
+	itemId,
 } from "../../model/github.js";
-import type { Agent } from "../../model/agent.js";
 import { TASK_STATE_WORDS, type TaskStateKind } from "../../model/taskState.js";
 import {
 	gateRef,
-	refId,
 	refWords,
 	deadlineRisk,
 	type DeadlineRisk,
 	type Gate,
+	edgeJson,
 } from "../../model/plan.js";
-import { subjectKey } from "../../model/subject.js";
 import type { StateEvent } from "./events.js";
 import type { TaskStore } from "./taskStore.js";
 import { clockAt } from "./eventWords.js";
-import { staleReasons, type StaleReason } from "./staleness.js";
-import { awaitedWords, GATE_OVERDUE } from "../../model/gateTerms.js";
+import { staleItems } from "./staleness.js";
+import {
+	awaitedWords,
+	GATE_CAME,
+	GATE_NOT_YET,
+	GATE_OVERDUE,
+} from "../../model/gateTerms.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import { readByKey, type InvariantReading } from "./invariant.js";
 import {
@@ -52,6 +57,7 @@ import {
 } from "../../model/orchestratorModes.js";
 import type { OrchestratorModeControl } from "./mode.js";
 import type { TaskPlan } from "./taskPlan.js";
+import { cardItemsOf } from "../../model/tasks.js";
 import type { TaskCards } from "./taskCards.js";
 import type { TaskStates } from "./taskStates.js";
 import type { EventDispatcher } from "./eventDispatcher.js";
@@ -110,7 +116,8 @@ export interface OverdueGate {
 	readonly detail: string;
 }
 
-export interface PlanReviewPorts {
+export interface PlanReviewPorts
+	extends Pick<OrchestratorLoop, "now" | "leader" | "agents"> {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log" | "workspacePull">;
 	readonly store: Pick<
@@ -123,24 +130,19 @@ export interface PlanReviewPorts {
 		| "setReviewedAt"
 		| "tasks"
 	>;
-	readonly now: () => number;
 	readonly mode: OrchestratorModeControl;
 	readonly tasks: TaskPlan;
 	readonly cards: TaskCards;
 	readonly states: TaskStates;
-	/** The orchestrator, while it is there. */
-	readonly leader: () => AgentId | undefined;
-	/** The agents the invariant was last read with. */
-	readonly agents: () => readonly Agent[];
 	readonly events: EventDispatcher;
 	/** What the invariant last read. */
 	readonly reading: () => InvariantReading;
 }
 
-/** Since when an open task may be stale, and why. */
+/** Since when an open task may be stale, and the items it may be for. */
 interface Staleness {
 	readonly since: number;
-	readonly reasons: readonly StaleReason[];
+	readonly items: readonly KnownItem[];
 }
 
 /**
@@ -237,7 +239,7 @@ export class PlanReview {
 					},
 				]),
 			),
-			edges: JSON.stringify(this.ports.store.edges()),
+			edges: JSON.stringify(this.ports.store.edges().map(edgeJson)),
 			// Met gates are deleted: their records on the file.
 			met: new Set(
 				this.ports.store
@@ -303,17 +305,15 @@ export class PlanReview {
 	 */
 	#tasksWaitedOn({ by, conditions }: Gate): readonly TaskId[] {
 		const items = conditions.flatMap((one) =>
-			one.kind === "changed" ? (parseGitHubItemUrl(one.item) ?? []) : [],
+			one.kind === "changed" ? [itemId(one.item)] : [],
 		);
 		return this.ports.store
 			.tasks()
 			.filter(
 				(task) =>
 					(by.kind === "task" && by.task === task.id) ||
-					(by.kind === "agent" && task.member === by.agentId) ||
-					[task.issue ?? [], task.pulls]
-						.flat()
-						.some((url) => items.some((item) => linkNamesItem(url, item))),
+					(by.kind === "agent" && isMember(task, by.agentId)) ||
+					cardItemsOf(task).some((item) => items.includes(itemId(item))),
 			)
 			.map((task) => task.id);
 	}
@@ -340,7 +340,7 @@ export class PlanReview {
 		const stalledRoots = plan.stalledRoots(now);
 		const overdue: OverdueGate[] = [];
 		for (const root of stalledRoots) {
-			const gate = plan.gate(refId(root.ref))!;
+			const gate = plan.gate(root.ref.id)!;
 			// A gate DevHub cannot check is asked by gate.check, past its
 			// time too: only a mechanical one is overdue.
 			if (plan.checkEvery(gate.id) !== undefined) continue;
@@ -381,15 +381,15 @@ export class PlanReview {
 			needs.push({
 				type: "gate.check",
 				conditions: due.map((gate, at) => ({
-					subject: subjectKey({ kind: "gate", id: gate.id }),
-					kind: "gate_check",
-					marks: `slot ${String(
+					...conditionOn(
+						{ kind: "gate", id: gate.id },
+						"gate_check",
 						Math.floor((now - dueAt(gate)) / plan.checkEvery(gate.id)!),
-					)}`,
+					),
 					text: lines[at]!,
 				})),
 				since: Math.min(...due.map(dueAt)),
-				text: `各ゲートが満たされたか確かめ、task gate pass G --note "…" か task gate wait G --note "…" で答えてください。`,
+				text: `各ゲートが満たされたか確かめ、${GATE_CAME} か ${GATE_NOT_YET} で答えてください。`,
 			});
 		}
 		return needs;
@@ -429,7 +429,7 @@ export class PlanReview {
 	/**
 	 * Every linked item's state DevHub has read, by URL key.
 	 */
-	#linkItems(): ReadonlyMap<string, KnownItem> {
+	#linkItems(): ReadonlyMap<GitHubItemId, KnownItem> {
 		return readByKey(
 			[...this.ports.reading().items.values()].map((one) => one.item),
 			this.ports.agents(),
@@ -437,17 +437,15 @@ export class PlanReview {
 		);
 	}
 
-	#observeStaleWith(items: ReadonlyMap<string, KnownItem>): void {
+	#observeStaleWith(items: ReadonlyMap<GitHubItemId, KnownItem>): void {
 		const now = this.ports.now();
 		const next = new Map<TaskId, Staleness>();
 		for (const task of this.ports.store.tasks()) {
-			// Its lane set: its links and what the relations reach.
-			const laneSet = this.ports.cards.cardsOf(task).tree.cards;
-			const reasons = staleReasons(laneSet, (key) => items.get(key));
-			if (reasons.length === 0) continue;
+			const closed = staleItems(cardItemsOf(task), (key) => items.get(key));
+			if (closed.length === 0) continue;
 			next.set(task.id, {
 				since: this.#stale.get(task.id)?.since ?? now,
-				reasons,
+				items: closed,
 			});
 		}
 		this.#stale = next;
@@ -530,10 +528,7 @@ export class PlanReview {
 export function orderInversions(
 	order: readonly TaskId[],
 	states: ReadonlyMap<TaskId, TaskStateKind>,
-	overdue: readonly {
-		readonly id: GateId;
-		readonly blocks: readonly TaskId[];
-	}[],
+	overdue: readonly Pick<OverdueGate, "id" | "blocks">[],
 ): readonly string[] {
 	const gatesOf = (id: TaskId) =>
 		overdue.filter((gate) => gate.blocks.includes(id));

@@ -510,11 +510,15 @@ def isolated_environment(state: Path, base_environment: dict[str, str] | None = 
 	)
 
 
+# What starts a DevHub: its words, and all of its environment.
+LaunchCommand = tuple[list[str], dict[str, str]]
+
+
 def launch_command(
 	executable: Path,
 	state: Path,
 	base_environment: dict[str, str] | None = None,
-) -> tuple[list[str], dict[str, str]]:
+) -> LaunchCommand:
 	"""How to start the app so that it owns nothing a live DevHub owns.
 
 	Its user-data directory (and the control socket inside it) is named on the
@@ -534,7 +538,7 @@ def bundle_launch_command(
 	executable: Path,
 	state: Path,
 	base_environment: dict[str, str] | None = None,
-) -> tuple[list[str], dict[str, str]]:
+) -> LaunchCommand:
 	"""`launch_command` for a Mac's bundle, which keeps HOME: macOS finds the
 	login keychain by it (`model/profile.ts`). What DevHub keeps is not there
 	all the same: each place it has is moved by name."""
@@ -548,7 +552,7 @@ def source_launch_command(
 	state: Path,
 	electron_args: list[str] | None = None,
 	base_environment: dict[str, str] | None = None,
-) -> tuple[list[str], dict[str, str]]:
+) -> LaunchCommand:
 	"""How to start a source run so that it owns nothing a live DevHub owns.
 
 	`dev.sh` derives the user-data directory from the profile and HOME, both of
@@ -702,7 +706,8 @@ def run_and_probe(
 		refuse(outlives(app, settle))
 		print(f"    and the app was still running {settle:.0f}s later")
 		return 0
-	except SmokeFailed as failed:
+	# A command the app never answers is an app that hangs, with its log to read.
+	except (SmokeFailed, subprocess.TimeoutExpired) as failed:
 		raise SmokeFailed(f"{failed}\n{log_tail(log_path)}") from None
 	finally:
 		# A stalled app cannot run its own SIGTERM handler — that needs the very

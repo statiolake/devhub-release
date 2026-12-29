@@ -24,7 +24,7 @@
    the item's one word does not say. */
 .orchestrator-github-card {
   width: max-content;
-  max-width: 320px;
+  max-width: var(--words-width);
   padding: var(--space-1) var(--space-2);
   font-size: var(--text-caption);
   line-height: var(--leading-tight);

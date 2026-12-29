@@ -23,6 +23,8 @@
  * `find_in_page_next`, `find_in_page_previous`), heard by `useFind`.
  */
 
+import { edgesOverlap } from "../../model/geometry";
+import { IconButton } from "../components/IconButton";
 import { grouped } from "../../model/amounts";
 import { leavesBy } from "../components/shell/leavesBy";
 import { ownBox } from "../cssZoom";
@@ -47,8 +49,10 @@ import { useKeysHere } from "../model/keysByLine";
 import type { FindEngine, StartFind } from "./engine";
 import { lastSearch, searchedFor } from "./lastSearch";
 import "./find.css";
-import { named } from "../components/named";
 
+const SEARCH = "検索";
+const PREVIOUS = "前の一致";
+const NEXT = "次の一致";
 const WHOLE_WORD = "単語単位で検索";
 
 export interface FindBarHandle {
@@ -83,11 +87,12 @@ function clearOf(bar: HTMLElement, at: DOMRect): number {
   const match = ownBox(bar, at);
   const left = within.left + bar.offsetLeft;
   const top = within.top + bar.offsetTop;
-  const covered =
-    match.bottom > top &&
-    match.top < top + bar.offsetHeight &&
-    match.right > left &&
-    match.left < left + bar.offsetWidth;
+  const covered = edgesOverlap(match, {
+    left,
+    top,
+    right: left + bar.offsetWidth,
+    bottom: top + bar.offsetHeight,
+  });
   if (!covered) return 0;
   const gap = Number.parseFloat(getComputedStyle(bar).paddingTop) || 0;
   const down = match.bottom + gap - top;
@@ -214,8 +219,8 @@ export const FindBar = forwardRef<
           ref={field}
           type="text"
           className="mac-field find-bar-field"
-          aria-label="検索"
-          placeholder="検索"
+          aria-label={SEARCH}
+          placeholder={SEARCH}
           spellCheck={false}
           value={query}
           onChange={(event) => {
@@ -231,60 +236,52 @@ export const FindBar = forwardRef<
         >
           {countText(searched, status)}
         </span>
-        <button
-          type="button"
-          className="mac-icon-button find-bar-switch"
-          data-size="small"
-          {...named("大文字と小文字を区別")}
-          aria-pressed={caseSensitive}
-          onClick={toggle("caseSensitive")}
+        <IconButton
+          small
+          className="find-bar-switch"
+          label="大文字と小文字を区別"
+          pressed={caseSensitive}
+          onPress={toggle("caseSensitive")}
         >
           Aa
-        </button>
-        <button
-          type="button"
-          className="mac-icon-button find-bar-switch"
-          data-size="small"
-          aria-label={WHOLE_WORD}
-          title={noWord ?? WHOLE_WORD}
-          aria-pressed={word && noWord === undefined}
+        </IconButton>
+        <IconButton
+          small
+          className="find-bar-switch"
+          label={WHOLE_WORD}
+          tip={noWord ?? WHOLE_WORD}
+          pressed={word && noWord === undefined}
           disabled={noWord !== undefined}
-          onClick={toggle("word")}
+          onPress={toggle("word")}
         >
           <span className="find-bar-word">ab</span>
-        </button>
-        <button
-          type="button"
-          className="mac-icon-button"
-          data-size="small"
-          aria-label="前の一致"
-          title={keyed("前の一致", ["⇧↩", "⇧F3"], "find_in_page_previous")}
+        </IconButton>
+        <IconButton
+          small
+          label={PREVIOUS}
+          tip={keyed(PREVIOUS, ["⇧↩", "⇧F3"], "find_in_page_previous")}
           disabled={none}
-          onClick={() => step(-1)}
+          onPress={() => step(-1)}
         >
           <ArrowUpIcon />
-        </button>
-        <button
-          type="button"
-          className="mac-icon-button"
-          data-size="small"
-          aria-label="次の一致"
-          title={keyed("次の一致", ["↩", "F3"], "find_in_page_next")}
+        </IconButton>
+        <IconButton
+          small
+          label={NEXT}
+          tip={keyed(NEXT, ["↩", "F3"], "find_in_page_next")}
           disabled={none}
-          onClick={() => step(1)}
+          onPress={() => step(1)}
         >
           <ArrowDownIcon />
-        </button>
-        <button
-          type="button"
-          className="mac-icon-button"
-          data-size="small"
-          aria-label="閉じる"
-          title={`閉じる（${displayKeys("⎋")}）`}
-          onClick={onClose}
+        </IconButton>
+        <IconButton
+          small
+          label="閉じる"
+          tip={`閉じる（${displayKeys("⎋")}）`}
+          onPress={onClose}
         >
           <CloseIcon />
-        </button>
+        </IconButton>
       </div>
       <div className="find-bar-scope">{scope.name}</div>
     </div>

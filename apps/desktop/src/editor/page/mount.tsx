@@ -19,6 +19,8 @@
  * not the Editor's.
  */
 
+import { uncoded } from "../../model/vimErrors";
+import type { WindowId } from "../../model/editorIds";
 import { ownBuffer } from "../session/ownBuffers";
 import { machineFile } from "../../model/workspaceFile";
 import { markPage } from "../../shell/pageMarks";
@@ -28,9 +30,10 @@ import type { EditorBridge } from "../../ipc/contract";
 import type { EditorPaneAskWire, EditorThemeWire } from "../../ipc/editor";
 import type { InsertPrimitives } from "../core/view";
 import { listenInput, type InputTarget } from "../monaco/input";
-import { Chrome, type StatusPageCard } from "./Chrome";
+import { Chrome, type DrawStatusPage } from "./Chrome";
 import { floatSlot } from "../../shell/window/floats";
 import { declarePageNotices } from "../../shell/pageNotices/registry";
+import { copiesWords } from "../../shell/selection";
 import { FLOAT_INPUT } from "./Float";
 import { EditorController } from "./controller";
 import { subscribeEditorTheme, wornEditorTheme } from "../monaco/theme";
@@ -68,6 +71,7 @@ import { registerLineOpener } from "./lineLayer";
 import { onExtensionHostEnd } from "./hosts";
 import "./editor.css";
 import { failureWords } from "../../shell/failure";
+import { TEXT_FILES } from "../../model/figures";
 
 /** What the document's CSP refused, as it was refused. */
 const cspViolations: string[] = [];
@@ -103,12 +107,12 @@ export interface EditorMountOptions {
    * The key of a window's page: what its status items (`Chrome`) and its
    * page notices (`declarePageNotices`) are registered under.
    */
-  readonly statusKey: (window: number) => string;
+  readonly statusKey: (window: WindowId) => string;
   /** A server's extension's page as the card over its word (`Chrome`). */
-  readonly pageCard?: StatusPageCard;
+  readonly pageCard?: DrawStatusPage;
   /** Hear the slots of this Workspace's Editor windows (`watchSlots`). */
   readonly slots: (
-    listener: (window: number, element: HTMLElement | undefined) => void,
+    listener: (window: WindowId, element: HTMLElement | undefined) => void,
   ) => () => void;
 }
 
@@ -221,10 +225,8 @@ export async function mountEditor(
       commandLineEntries: () =>
         bridge.commandLineNow().then((now) => now.entries),
       runCommandLine: (line) => bridge.runCommandLine(line),
-      setRunSetting: (key, value, language) =>
-        bridge.setEditorSetting(key, value, language),
-      persistSetting: (key, value, language) =>
-        bridge.persistEditorSetting(key, value, language),
+      setRunSetting: (...setting) => bridge.setEditorSetting(...setting),
+      persistSetting: (...setting) => bridge.persistEditorSetting(...setting),
       listDirectory: (path) => bridge.listEditorDirectory(path),
       readFile: (file, decoding, large) =>
         readsHeld === undefined
@@ -239,7 +241,7 @@ export async function mountEditor(
       followGit: (follow) => {
         bridge.followEditorGit(follow);
       },
-      readGitBase: (path) => bridge.readEditorGitBase(path),
+      readGitBase: (path, decoding) => bridge.readEditorGitBase(path, decoding),
       tellModified: (names) => {
         bridge.tellEditorModified(names);
       },
@@ -404,12 +406,13 @@ export async function mountEditor(
   bridge.onEditorToggleMarkdownPreview(() => {
     preview.toggle();
   });
-  const offFind = followOwnFind(controller, preview);
+  const offFind = followOwnFind(controller);
   // `open_in_builtin_browser` / `open_in_system_browser`: the current
   // window's file, when it is an HTML file on the Workspace's machine
   // (`model/fileOpeners.ts`); main refuses one on another machine.
-  const NOT_HTML =
-    "E: HTML ファイルではありません: ブラウザで開けるのは .html / .htm のファイルです";
+  const NOT_HTML = uncoded(
+    `HTML ファイルではありません: ブラウザで開けるのは ${TEXT_FILES.html.join(" / ")} のファイルです`,
+  );
   bridge.onEditorOpenInBrowser((where) => {
     const s = controller.session;
     const win = currentWindowIfAny(s);
@@ -437,7 +440,7 @@ export async function mountEditor(
   });
   // An extension's info or log, from the command line.
   bridge.onEditorShowExtension((show) => {
-    void controller.showExtension(show.extension, show.what);
+    void controller.showExtension(show.repository, show.what);
   });
   // Quitting, or this page about to be discarded: what is not sent yet
   // goes now (the page gets no pagehide), and where each window is.
@@ -497,13 +500,13 @@ export async function mountEditor(
       if (ask.kind === "open") {
         const window = controller.openWindowFor({
           ...(ask.buffer === undefined ? {} : { buffer: ask.buffer }),
-          ...(ask.from === undefined ? {} : { from: Number(ask.from) }),
+          ...(ask.from === undefined ? {} : { from: ask.from }),
           ...(ask.file === undefined ? {} : { file: ask.file }),
         });
         controller.places.report();
-        bridge.answerEditorPane(ask.id, { window: String(window) });
+        bridge.answerEditorPane(ask.id, { window });
       } else if (ask.kind === "save") {
-        const left = await controller.saveFor(ask.windows?.map(Number));
+        const left = await controller.saveFor(ask.windows);
         controller.places.report();
         bridge.answerEditorPane(
           ask.id,
@@ -514,7 +517,7 @@ export async function mountEditor(
               },
         );
       } else {
-        controller.closeWindowsFor(ask.windows.map(Number), ask.force);
+        controller.closeWindowsFor(ask.windows, ask.force);
         controller.places.report();
         bridge.answerEditorPane(ask.id, { done: true });
       }
@@ -567,14 +570,12 @@ export async function mountEditor(
     controller.target.handleKey(key);
     preview.search();
   };
+  /** Whether text given to the page is the engine's: nothing over the text has the keys. */
+  const takesCommits = () =>
+    !tree.focused && !pickers.open && !controller.diskDiff.shown;
   const target: InputTarget = {
-    get mode() {
-      return controller.target.mode;
-    },
-    get awaitsChar() {
-      return pickers.open || tree.focused
-        ? false
-        : controller.target.awaitsChar;
+    get typesText() {
+      return takesCommits() && controller.target.typesText;
     },
     handleKey: (key) => {
       // A question (`:s///c`) or a shell command waits: the key is its,
@@ -603,8 +604,7 @@ export async function mountEditor(
       toEngine(key);
     },
     handleCommit: (text) => {
-      if (!tree.focused && !pickers.open && !controller.diskDiff.shown)
-        controller.target.handleCommit(text);
+      if (takesCommits()) controller.target.handleCommit(text);
     },
   };
   // What is heard on the page and on each window's frame: the keys, the
@@ -621,9 +621,11 @@ export async function mountEditor(
       optionIsMeta: () => false,
       // A picker's, the find bar's and a float's fields take their own keys, pastes and
       // drops. (The command line is not in the page: `lineLayer.ts`.)
-      // A drop on the file tree is the tree's (`fileTree/tree.ts`).
+      // A drop on the file tree is the tree's (`fileTree/tree.ts`). Words
+      // selected on the page (a preview's) are copied by the page itself.
       passThrough: (event) =>
         (event.type === "drop" && overTree(event.target)) ||
+        copiesWords(event) ||
         keysAreItsOwn(event.target) ||
         (event.target instanceof HTMLElement &&
           (event.target.closest(".picker, .find-bar") !== null ||

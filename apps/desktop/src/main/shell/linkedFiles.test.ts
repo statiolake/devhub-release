@@ -114,8 +114,7 @@ function world(ports: Partial<LinkedFilesPorts> = {}) {
 		},
 		isOrchestratorAgent: (id) => id === LEAD,
 		orchestrator: () => ({
-			orchestratorAgentId: undefined,
-			leaderTurns: { isFork: () => false },
+			leaderTurns: { leads: () => false },
 		}),
 		offerFile: async (workspaceId, path, line) => {
 			offered.push({ workspaceId, path, line });
@@ -140,7 +139,6 @@ function world(ports: Partial<LinkedFilesPorts> = {}) {
 	};
 }
 
-/** What a refusal says to the person. */
 /** What the person is told of it. */
 const said = async (asked: Promise<unknown>): Promise<string> =>
 	asked.then(
@@ -324,8 +322,7 @@ describe("where a relative path of a conversation is looked for", () => {
 	it("for the Orchestrator's Agent, the folders of the Agents it manages too", () => {
 		const { files, model, beside, addAgent } = world({
 			orchestrator: () => ({
-				orchestratorAgentId: AGENT,
-				leaderTurns: { isFork: () => false },
+				leaderTurns: { leads: (id) => id === AGENT },
 			}),
 		});
 		addAgent(beside.id, LEAD);

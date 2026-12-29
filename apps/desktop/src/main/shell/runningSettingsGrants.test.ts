@@ -13,15 +13,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CONFIG_SCHEMA_VERSION } from "../../model/configTables/index.js";
-import type { Config } from "../../model/config.js";
-import type { ConfigDiagnostic } from "../../model/configError.js";
-import type { PendingChange } from "../../model/pendingChange.js";
 import {
 	makeScratchDir,
 	removeScratchDir,
 } from "../../model/scratch.testKit.js";
-import { RunningSettings } from "./runningSettings.js";
-import { settingsIn } from "./runningSettings.testKit.js";
+import { heard, settingsIn } from "./runningSettings.testKit.js";
 
 const VERSION = `version = ${String(CONFIG_SCHEMA_VERSION)}\n`;
 /** The level `[terminal] agent_access` was before: a string, not read now. */
@@ -49,22 +45,6 @@ function write(text: string): void {
 
 const opened = () => settingsIn(directory);
 
-function heard(settings: RunningSettings): {
-	readonly accepted: Config[];
-	readonly leftOut: (readonly ConfigDiagnostic[])[];
-	readonly pending: (PendingChange | undefined)[];
-} {
-	const accepted: Config[] = [];
-	const leftOut: (readonly ConfigDiagnostic[])[] = [];
-	const pending: (PendingChange | undefined)[] = [];
-	settings.subscribe({
-		accepted: (config) => accepted.push(config),
-		leftOut: (entries) => leftOut.push(entries),
-		pending: (change) => pending.push(change),
-	});
-	return { accepted, leftOut, pending };
-}
-
 describe("a key of default grants the file has and DevHub cannot read", () => {
 	it("gives nothing at launch, and the notice says so and how to write it", async () => {
 		write(UNREADABLE);
@@ -90,7 +70,7 @@ describe("a key of default grants the file has and DevHub cannot read", () => {
 	it("is asked about when an edit outside DevHub makes it so, as the grants going, and gives nothing once accepted", async () => {
 		write(ALL);
 		const settings = await opened();
-		const { accepted, leftOut, pending } = heard(settings);
+		const { accepted, leftOutEntries, pending } = heard(settings);
 		write(UNREADABLE);
 		await settings.check();
 		// Not applied yet, as no edit made outside DevHub is.
@@ -106,8 +86,10 @@ describe("a key of default grants the file has and DevHub cannot read", () => {
 		]);
 		expect(await settings.acceptPending(pending[0]?.revision ?? "")).toBe(true);
 		expect(settings.config.terminal.agent_access).toEqual([]);
-		expect(leftOut).toHaveLength(1);
-		expect(leftOut[0]?.[0]?.hint).toContain("既定として何も許可しません");
+		expect(leftOutEntries).toHaveLength(1);
+		expect(leftOutEntries[0]?.[0]?.hint).toContain(
+			"既定として何も許可しません",
+		);
 	});
 
 	it("is asked about from the default too: a file that had no key never keeps the default by adding one that cannot be read", async () => {
@@ -127,14 +109,14 @@ describe("a key of default grants the file has and DevHub cannot read", () => {
 	it("is taken unasked when the settings stay none, and still said", async () => {
 		write(NONE);
 		const settings = await opened();
-		const { accepted, leftOut, pending } = heard(settings);
+		const { accepted, leftOutEntries, pending } = heard(settings);
 		write(UNREADABLE);
 		await settings.check();
 		expect(pending).toEqual([]);
 		expect(accepted).toHaveLength(1);
 		expect(settings.config.terminal.agent_access).toEqual([]);
-		expect(leftOut).toHaveLength(1);
-		expect(leftOut[0]?.map((one) => one.path)).toEqual([
+		expect(leftOutEntries).toHaveLength(1);
+		expect(leftOutEntries[0]?.map((one) => one.path)).toEqual([
 			["terminal", "agent_access"],
 		]);
 	});

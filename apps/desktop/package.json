@@ -11,6 +11,7 @@
     "build:extension-host": "node scripts/build-extension-host.mjs",
     "build:sandboxed-pages": "node scripts/build-sandboxed-pages.mjs",
     "build:frame-parts": "node scripts/build-frame-parts.mjs",
+    "book": "DEVHUB_BOOK=write vitest run src/designBook",
     "build:shell": "vite build",
     "build:native": "node scripts/build-native.mjs",
     "build:binaries": "node scripts/fetch-binaries.mjs",

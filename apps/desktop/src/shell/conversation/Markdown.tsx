@@ -44,8 +44,8 @@ import "katex/dist/katex.min.css";
 import { CodeBlock } from "./CodeBlock";
 import { FencePreview } from "./Preview";
 import { FileEmbed, InlineImage, isLocalSource } from "./FileEmbed";
-import { Picture } from "./Picture";
-import { holdsItsBytes, RemotePicture, RemotePictures } from "./RemotePicture";
+import { InLinkContext, OpenPicture } from "./OpenPicture";
+import { RemotePictures } from "./RemotePicture";
 import { previewKindOfFence } from "./previewKinds";
 import { useConversationActions } from "./ConversationContext";
 import { settledBounds } from "./markdownBlocks";
@@ -102,8 +102,8 @@ export function ExternalLink({
   readonly href: string | undefined;
   readonly children?: ReactNode;
 }) {
-  const { openLink, glanceLink, reportFailure, showContextMenu, copyText } =
-    useConversationActions();
+  const actions = useConversationActions();
+  const { openLink, glanceLink, reportFailure, copyText } = actions;
   const file = href === undefined ? undefined : pathOfHref(href);
   // A file: a link only once it is found, as a path in the prose is.
   if (file !== undefined)
@@ -111,11 +111,7 @@ export function ExternalLink({
   const menu =
     href === undefined
       ? undefined
-      : linkMenuHandlers(
-          () => urlMenu(href, { openLink, copyText }),
-          showContextMenu,
-          reportFailure,
-        );
+      : linkMenuHandlers(() => urlMenu(href, { openLink, copyText }), actions);
   return (
     <a
       href={href}
@@ -265,20 +261,18 @@ function componentsFor(settled: boolean, depth: number): Components {
         return <InlineImage path={path} alt={alt ?? ""} fallback={link} />;
       }
       if (typeof src !== "string") return null;
-      // Its size is not known until it is decoded, so it is drawn in a box of
-      // a fixed shape (`Picture.tsx`); one from the web, once asked for.
-      return holdsItsBytes(src) ? (
-        <Picture src={src} alt={alt ?? ""} boxed />
-      ) : (
-        <RemotePicture src={src} alt={alt ?? ""} />
-      );
+      return <OpenPicture src={src} alt={alt ?? ""} />;
     },
     a({ href, children }) {
       // A place inside DevHub (`model/devhubLink.ts`): a chip that goes
       // there, never a link out.
       if (href !== undefined && isDevhubLink(href))
         return <DevhubLink href={href}>{children}</DevhubLink>;
-      return <ExternalLink href={href}>{children}</ExternalLink>;
+      return (
+        <InLinkContext.Provider value>
+          <ExternalLink href={href}>{children}</ExternalLink>
+        </InLinkContext.Provider>
+      );
     },
     table({ node, children }) {
       // Wide tables scroll inside their own box rather than widening the

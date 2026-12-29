@@ -12,7 +12,7 @@
  *   the `additionalTextEdits` applied with the item. Monaco filters and
  *   sorts them as the prefix is typed, and asks again for an incomplete
  *   list. Monaco's cancel is `$/cancelRequest`. A server's error is said
- *   (`E: <server>: <message>`); the menu shows none. Keys are never held
+ *   (`<server>: <message>`); the menu shows none. Keys are never held
  *   for it: typing goes on and refilters.
  * - **Resolve.** The focused item is resolved by the server that offered
  *   it (`completionResolve`, `completionItem/resolve`, when it provides
@@ -37,8 +37,11 @@
  */
 
 import { rangeInLine } from "../../model/rangeInLine";
-import type { Notice } from "../../model/notice";
-import { askServers, type ServerFailures } from "./serverFailures";
+import {
+  type ServersAsked,
+  askServers,
+  type ServerFailures,
+} from "./serverFailures";
 import type { CompletionItem } from "../../model/languageRequests";
 import type {
   AcceptedItem,
@@ -54,6 +57,7 @@ import {
   suggestInternals,
   type FocusedSuggestion,
 } from "../monaco/load";
+import type { EditorController } from "./controller";
 
 /** LSP's kind names (`CompletionItem.kind`, lower case) as Monaco's. */
 const KINDS: ReadonlyMap<string, monaco.languages.CompletionItemKind> = new Map(
@@ -172,12 +176,12 @@ function suggestionOf(
  * servers of the buffer the model is (none: it offers nothing), `failures`
  * says a server's error.
  */
-export function registerCompletion(options: {
-  features(model: monaco.editor.ITextModel): LanguageFeatures | undefined;
-  failures: ServerFailures;
-  /** The languages it answers for; default: every one. */
-  language?: string;
-}): monaco.IDisposable {
+export function registerCompletion(
+  options: ServersAsked & {
+    /** The languages it answers for; default: every one. */
+    readonly language?: string;
+  },
+): monaco.IDisposable {
   return monaco.languages.registerCompletionItemProvider(
     options.language ?? "*",
     {
@@ -373,10 +377,9 @@ function editOf(edit: monaco.editor.ISingleEditOperation): TextEdit {
 }
 
 /** What late edits are applied by. */
-export interface LateEditsTarget {
+export interface LateEditsTarget extends Pick<EditorController, "report"> {
   /** The edits to the item's buffer, as a server's edit: the failure in words, or `undefined`. */
   apply(edits: Awaited<LateEdits["edits"]>): Promise<string | undefined>;
-  report(notice: Notice): void;
 }
 
 /**

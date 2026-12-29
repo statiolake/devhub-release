@@ -41,8 +41,10 @@ export function taskMenuHandlers(
               : [item("delete_task_and_worktree", true)]),
           ],
           at,
-          (request) => bridge.showContextMenu(request),
-          reportFailure,
+          {
+            showContextMenu: (request) => bridge.showContextMenu(request),
+            reportFailure,
+          },
         );
       })
       .catch(reportFailure);

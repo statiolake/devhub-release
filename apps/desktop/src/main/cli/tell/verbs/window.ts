@@ -3,7 +3,6 @@
  * it, and a notification.
  */
 
-import type { Agent } from "../../../../model/agent.js";
 import type { TellCall, VerbTable } from "../call.js";
 import type { TellAnswer, TellPorts } from "../ports.js";
 import { Refusal } from "../../../../model/refusal.js";
@@ -80,6 +79,16 @@ function runCommand(ports: Ports, id: string): TellAnswer {
 	};
 }
 
+/** What `named` finds, or its refusal. */
+function refusedOr<T>(named: () => T): T | Refusal {
+	try {
+		return named();
+	} catch (error) {
+		if (error instanceof Refusal) return error;
+		throw error;
+	}
+}
+
 async function focus(
 	ports: Ports,
 	call: TellCall,
@@ -92,20 +101,18 @@ async function focus(
 			data: { orchestrator: true },
 		};
 	}
-	let agent: Agent | undefined;
-	try {
-		agent = call.agent(target);
-	} catch {
-		agent = undefined;
-	}
-	if (agent) {
+	const agent = refusedOr(() => call.agent(target));
+	if (!(agent instanceof Refusal)) {
 		await ports.focusAgent(agent.id);
 		return {
 			message: `${agent.name} を選択しました。`,
 			data: { agentId: agent.id },
 		};
 	}
-	const workspace = call.workspace(target);
+	const workspace = refusedOr(() => call.workspace(target));
+	// Neither: why it is no agent (several of the name, a task nobody works on now) is said too.
+	if (workspace instanceof Refusal)
+		throw new Refusal(`${agent.message}\n${workspace.message}`);
 	await ports.focusWorkspace(workspace.id);
 	return {
 		message: `${workspace.name} を選択しました。`,

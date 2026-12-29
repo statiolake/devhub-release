@@ -6,6 +6,7 @@
  * what is tested is the parsing and every way the process can fail.
  */
 
+import { failureOf } from "../../model/failure.testKit.js";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,17 +39,6 @@ function helper(body: string): string {
 	return path;
 }
 
-async function failureOf(promise: Promise<unknown>): Promise<NamedFailure> {
-	const failure = await promise.then(
-		() => undefined,
-		(error: unknown) => error,
-	);
-	if (!(failure instanceof NamedFailure)) {
-		throw new Error(`expected a NamedFailure, got ${String(failure)}`);
-	}
-	return failure;
-}
-
 describe("the input source helper", () => {
 	it("reads a switch, and a source that was ASCII-capable already", async () => {
 		const switched = new InputSourceHelper(
@@ -72,14 +62,14 @@ describe("the input source helper", () => {
 		const port = new InputSourceHelper(
 			helper(`    ascii) printf 'error\\tno ASCII-capable source\\n' ;;`),
 		);
-		const failure = await failureOf(port.selectAscii());
+		const failure = await failureOf(port.selectAscii(), NamedFailure);
 		expect(failure.wire.code).toBe("input_source_unavailable");
 		expect(failure.wire.detail).toBe("no ASCII-capable source");
 	});
 
 	it("fails every request when the helper is not there", async () => {
 		const port = new InputSourceHelper(join(directory, "missing"));
-		const first = await failureOf(port.selectAscii());
+		const first = await failureOf(port.selectAscii(), NamedFailure);
 		expect(first.wire.code).toBe("input_source_unavailable");
 		expect(first.wire.detail).toContain("could not be started");
 		await expect(port.selectAscii()).rejects.toBe(first);
@@ -87,7 +77,7 @@ describe("the input source helper", () => {
 
 	it("fails the request in flight, and every later one, when the helper stops", async () => {
 		const port = new InputSourceHelper(helper(`    ascii) exit 3 ;;`));
-		const failure = await failureOf(port.selectAscii());
+		const failure = await failureOf(port.selectAscii(), NamedFailure);
 		expect(failure.wire.code).toBe("input_source_unavailable");
 		expect(failure.wire.detail).toContain("exit code 3");
 		await expect(port.selectAscii()).rejects.toBe(failure);
@@ -107,7 +97,7 @@ describe("the port chords switch", () => {
 		);
 		expect(port).toBeInstanceOf(InputSourceHelper);
 		if (port === undefined) throw new Error("no port on macOS");
-		const failure = await failureOf(port.selectAscii());
+		const failure = await failureOf(port.selectAscii(), NamedFailure);
 		expect(failure.wire.code).toBe("input_source_unavailable");
 		expect(failure.wire.detail).toContain("devhub-input-source");
 	});

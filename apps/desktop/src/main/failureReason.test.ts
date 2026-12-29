@@ -1,5 +1,6 @@
 /** Why something failed, inside a sentence that is kept (`failureReason.ts`). */
 
+import { hushed } from "../model/console.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_ERROR_SUMMARY } from "../model/failureCatalogue.js";
 import { Refusal } from "../model/refusal.js";
@@ -13,7 +14,7 @@ describe("the reason of a failure in a sentence that is kept", () => {
 		vi.spyOn(console, "warn").mockImplementation((line: string) => {
 			logged.push(line);
 		});
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 	});
 	afterEach(() => {
 		vi.restoreAllMocks();

@@ -13,7 +13,7 @@
  */
 
 import { jsonIn } from "../../model/jsonValue.js";
-import type { MachineId } from "../../model/machineId.js";
+import type { MachineFolder } from "../../model/machineId.js";
 import type { FileSaid } from "../storage/fileSaid.js";
 import { join } from "node:path";
 import { KeptFile } from "../storage/keptFile.js";
@@ -24,7 +24,10 @@ import {
 	recordForm,
 	refuseNewer,
 } from "../storage/jsonFile.js";
-import { EDITOR_SESSION_VERSION } from "../../model/editorSessionFile.js";
+import {
+	EDITOR_SESSION_VERSION,
+	storedMoved,
+} from "../../model/editorSessionFile.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
 
 /** How long the file waits after a change: the page sends on every cursor move. */
@@ -33,12 +36,12 @@ export const SESSION_SAVE_DEBOUNCE_MS = 1_000;
 const SESSIONS = recordForm(1, "sessions");
 
 /**
- * Which session a Workspace has: its folder, on its machine. The spelling is
+ * Which session a Workspace has: its folder's, on its machine. The spelling is
  * the files' own (`folderKey` is what DevHub compares places by): the
  * directory of its unsaved text is named by a hash of it (`hotExit.ts`), so
  * another one would lose what is kept there.
  */
-export function sessionKey(machine: MachineId, root: string): string {
+export function sessionKey({ machine, root }: MachineFolder): string {
 	return `${machine}\n${root}`;
 }
 
@@ -73,6 +76,14 @@ export class EditorSessions {
 		if (sessions[key] === session) return;
 		sessions[key] = session;
 		this.sessions.changed();
+	}
+
+	/** The Workspace's folder went from one place to another: its session goes along, unless there is one there. */
+	move(from: MachineFolder, to: MachineFolder): void {
+		const session = this.get(sessionKey(from));
+		const key = sessionKey(to);
+		if (session !== undefined && this.get(key) === undefined)
+			this.set(key, storedMoved(session, from.root, to.root));
 	}
 
 	/** Write what is pending now (quitting). */

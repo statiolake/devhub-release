@@ -57,21 +57,17 @@ describe("a question of DevHub's own ssh", () => {
 
 	it("is not asked again by itself once the person refused, until they say to ask again", async () => {
 		const fake = setup({ answer: "deny" });
-		const heard: (readonly string[])[] = [];
-		fake.ssh.onDeclined(() => heard.push(fake.ssh.declined()));
 		const opening = fake.ssh.opening("build", () => true);
 		await refusal(fake.ssh.askpass(PROMPT, own()));
-		expect(fake.ssh.declined()).toEqual(["build"]);
-		expect(opening.unasked()).toBe(false);
-		expect(await refusal(fake.ssh.askpass(PROMPT, own()))).toContain(
-			"「もう一度尋ねる」",
-		);
+		// It goes without the answer, which its Workspaces say with the button.
 		expect(opening.unasked()).toBe(true);
+		expect(await refusal(fake.ssh.askpass(PROMPT, own()))).toContain(
+			"「接続する」",
+		);
 		expect(fake.questions).toHaveLength(1);
 		fake.ssh.askAgain("build");
 		await refusal(fake.ssh.askpass(PROMPT, own()));
 		expect(fake.questions).toHaveLength(2);
-		expect(heard).toEqual([["build"], [], ["build"]]);
 		opening.end();
 	});
 

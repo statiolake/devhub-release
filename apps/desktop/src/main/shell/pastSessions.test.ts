@@ -90,14 +90,13 @@ describe("the sessions of a folder", () => {
 		]);
 		expect(asked).toEqual([{ place, profileId: "claude" }]);
 		expect(list).toHaveBeenCalledExactlyOnceWith(
-			RUNTIME,
-			{ kind: "claude" },
+			{ runtime: RUNTIME, profile: { kind: "claude" } },
 			"/srv/app",
 			"here",
 			CONTEXT,
 		);
 		await past.listed(place, anAgentProfileId("claude"), "everywhere");
-		expect(list.mock.lastCall?.[3]).toBe("everywhere");
+		expect(list.mock.lastCall?.[2]).toBe("everywhere");
 	});
 
 	it("say whether one is kept, and what was last said in it", async () => {
@@ -105,8 +104,7 @@ describe("the sessions of a folder", () => {
 		present.mockResolvedValue(true);
 		expect(
 			await past.kept(
-				"/srv/app",
-				machineOfHost("example.com"),
+				{ machine: machineOfHost("example.com"), root: "/srv/app" },
 				anAgentProfileId("codex"),
 				sessionId("s1"),
 			),
@@ -125,8 +123,7 @@ describe("the sessions of a folder", () => {
 			"/projects/app/deep",
 		);
 		expect(look).toHaveBeenCalledExactlyOnceWith(
-			RUNTIME,
-			{ kind: "claude" },
+			{ runtime: RUNTIME, profile: { kind: "claude" } },
 			"s1",
 			"/projects/app/deep",
 		);
@@ -137,13 +134,13 @@ describe("the sessions of a Workspace", () => {
 	it("are every CLI's that keeps any, newest first, the ones that go on there alone", async () => {
 		const { past, workspace, asked } = world();
 		list.mockImplementation(
-			async (_runtime: unknown, profile: { kind: string }) =>
+			async ({ profile }: { profile: { kind: string } }) =>
 				profile.kind === "claude"
 					? [
 							session(sessionId("old"), { updatedAt: 1, branch: "fix" }),
 							session(sessionId("elsewhere"), { resumableHere: false }),
 							session(sessionId("worktree"), {
-								worktree: { root: "/projects/app.worktrees/x" },
+								worktree: { path: "/projects/app.worktrees/x" },
 							} as Partial<PastSession>),
 						]
 					: [
@@ -195,7 +192,7 @@ describe("the sessions of a Workspace", () => {
 	it("say of a CLI that could not be asked why, beside the others'", async () => {
 		const { past, workspace } = world();
 		list.mockImplementation(
-			async (_runtime: unknown, profile: { kind: string }) => {
+			async ({ profile }: { profile: { kind: string } }) => {
 				if (profile.kind === "codex")
 					throw new Refusal(
 						"codex is not installed",

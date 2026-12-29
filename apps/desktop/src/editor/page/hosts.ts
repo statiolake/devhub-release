@@ -31,29 +31,18 @@
  * the ports; `languageFeatures.ts` makes the core's port of it.
  */
 
-import { isWhole } from "../../model/jsonValue";
+import type { Pos } from "../../../../../packages/extension-api/devhub";
+import { isWhole } from "../../model/wholeNumber";
 import type { Eol } from "../../model/eol";
-import {
-  EXTENSION_HOST_PORT_MESSAGE,
-  type HostTrace,
-  rolesText,
-} from "../../ipc/extensionHost";
-import type { TextBuffer } from "../core/buffer";
-import { linesOf } from "../core/buffer";
-import type { Disposable } from "../core/buffer";
-import type { Notice } from "../../model/notice";
-import { sortDiagnostics } from "../../model/languageRequests";
-import type {
-  FeatureAnswer,
-  Diagnostic,
-  Feature,
-  RequestAt,
-  RequestFeature,
-  TriggeredFeature,
-} from "../../model/languageRequests";
+import { type TextBuffer, type Disposable } from "../core/buffer";
+import { endOfText } from "../core/cursors";
 import { FEATURE_WORDS, type PendingAnswer } from "../core/languageFeatures";
 import { sameFile, type FileRef } from "../../model/workspaceFile";
 import {
+  type DocOpen,
+  EXTENSION_HOST_PORT_MESSAGE,
+  type HostTrace,
+  rolesText,
   describePeer,
   LSP_SERVERS_TIMEOUT_MS,
   RpcPeer,
@@ -69,7 +58,6 @@ import {
   type LspServers,
   type LspShowDocument,
   type LspTraceLevel,
-  type LspTraceStream,
   type RpcChannel,
   PAGE_REQUEST_TIMEOUT_MS,
 } from "../../ipc/extensionHost";
@@ -83,12 +71,19 @@ import {
   workspaceFirst,
   type HostConnection,
 } from "./hostStanding";
-import type { FileDiagnostics } from "../core/context";
+import {
+  sortDiagnostics,
+  type FeatureAnswer,
+  type Diagnostic,
+  type Feature,
+  type RequestAt,
+  type RequestFeature,
+  type TriggeredFeature,
+  type FileDiagnostics,
+} from "../../model/languageRequests";
+import type { LspTraceStore } from "./lspTrace/store";
+import type { EditorController } from "./controller";
 
-/**
- * A page's `MessagePort` as a channel. Chromium says a port's end with its
- * `close` event, when the other end is closed or its process is gone.
- */
 /**
  * Each end of an extension host's port for the region `instance`, as the
  * preload posts it to the document, marked with whose it is: every
@@ -114,6 +109,10 @@ export function onExtensionHostEnd(
   });
 }
 
+/**
+ * A page's `MessagePort` as a channel. Chromium says a port's end with its
+ * `close` event, when the other end is closed or its process is gone.
+ */
 export function channelOfMessagePort(port: MessagePort): RpcChannel {
   return {
     post: (message) => {
@@ -184,7 +183,7 @@ export interface PageHostsOptions {
    * A host that will not say its servers (`serversUnsaid`): said to the
    * person whole, the peer's own words as `technical`.
    */
-  report(notice: Notice): void;
+  readonly report: EditorController["report"];
   /** Servers, states, what is provided or diagnosed changed: draw again. */
   changed(): void;
   /** Milliseconds a request may wait at most (the core's deadlines are shorter). */
@@ -197,7 +196,7 @@ export interface PageHostsOptions {
    * The LSP trace: what host `host` recorded since the last
    * (`lsp/trace/entries`), and each new end, whose record is read again.
    */
-  traceEntries?(host: string, streams: readonly LspTraceStream[]): void;
+  readonly traceEntries?: LspTraceStore["entries"];
   traceConnected?(host: string): void;
   /**
    * Buffer `doc` changed, now at `version` (`editor.onDidChange`):
@@ -289,15 +288,7 @@ export class PageHosts {
     this.#generations.set(key, end.generation);
     const old = this.#connections.get(key);
     if (old !== undefined) this.#drop(old);
-    const name = describePeer(
-      end.peer.kind === "ui"
-        ? { kind: "ui" }
-        : {
-            kind: "host",
-            workspace: undefined,
-            roles: end.peer.roles,
-          },
-    );
+    const name = describePeer(end.peer);
     const rpc = new RpcPeer(channel, {
       name,
       anomaly: (text) => this.#options.anomaly(text),
@@ -307,6 +298,8 @@ export class PageHosts {
       key,
       generation: end.generation,
       ui,
+      toolchain:
+        end.peer.kind === "host" && end.peer.roles.includes("toolchain"),
       rpc,
       servers: undefined,
       problems: [],
@@ -460,6 +453,20 @@ export class PageHosts {
       const id = connection.open.get(doc);
       if (id !== undefined) connection.rpc.notify("doc/save", { doc: id });
     }
+  }
+
+  /** What the hosts have of buffer `doc`, if it is sent: its text (`asFileText`), the version they count it at and its language. */
+  sent(
+    doc: number,
+  ): Pick<DocOpen, "text" | "version" | "language"> | undefined {
+    const tracked = this.#tracked.get(doc);
+    return (
+      tracked && {
+        text: tracked.doc.source.getValue(),
+        version: tracked.version,
+        language: tracked.doc.language,
+      }
+    );
   }
 
   /** The version the hosts have of buffer `doc`, if it is sent. */
@@ -700,11 +707,8 @@ export class PageHosts {
 
   // ---- inside -----------------------------------------------------------------------
 
-  #providers(
-    doc: number,
-    feature: Feature,
-  ): { connection: Connection; server: string; id: number }[] {
-    const found: { connection: Connection; server: string; id: number }[] = [];
+  #providers(doc: number, feature: Feature): Provider[] {
+    const found: Provider[] = [];
     for (const connection of workspaceFirst(this.#connections)) {
       const id = connection.open.get(doc);
       if (connection.rpc.closed || id === undefined) continue;
@@ -774,7 +778,7 @@ export class PageHosts {
   #changed(
     tracked: Tracked,
     changes: readonly DocTextChange[],
-    before?: { readonly lineNumber: number; readonly column: number },
+    before?: Pos,
   ): void {
     tracked.version += 1;
     this.#options.documentChanged?.(
@@ -905,14 +909,13 @@ function withheldFrom(connection: Connection, doc: HostDocument): string[] {
     .map((server) => server.name);
 }
 
-/** The position after the last character of `text`. */
-function endOf(text: string): {
-  readonly lineNumber: number;
-  readonly column: number;
-} {
-  const lines = linesOf(text);
-  return {
-    lineNumber: lines.length,
-    column: (lines[lines.length - 1]?.length ?? 0) + 1,
-  };
+/** A server that provides a feature for a document, and the document's number there. */
+interface Provider {
+  readonly connection: Connection;
+  readonly server: string;
+  readonly id: number;
 }
+
+/** The position after the last character of `text`. */
+const endOf = (text: string): Pos =>
+  endOfText(text, { lineNumber: 1, column: 1 });

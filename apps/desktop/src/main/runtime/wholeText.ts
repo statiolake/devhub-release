@@ -7,6 +7,7 @@
  * Each refusal names the file and says what to do next.
  */
 
+import { IS_A_FOLDER } from "../../model/failure.js";
 import { withoutStop } from "../../model/cutText.js";
 import { Buffer } from "node:buffer";
 import { Refusal } from "../../model/refusal.js";
@@ -22,7 +23,7 @@ import {
 
 /** What a path that is no file with a text to read or write is, as the end of a sentence. */
 export const NOT_A_FILE = {
-	directory: "フォルダです",
+	directory: IS_A_FOLDER,
 	special: "通常のファイルではありません（デバイスやパイプなど）",
 } as const;
 
@@ -66,7 +67,7 @@ export function unread(
 			return because(NOT_A_FILE[found.kind]);
 		case "large":
 			return because(
-				`大きすぎるため読みませんでした（${String(found.size)} バイト。読むのは ${String(atMost)} バイトまでです）`,
+				`大きすぎるため読みませんでした（${String(found.bytes)} バイト。読むのは ${String(atMost)} バイトまでです）`,
 			);
 		case "changing":
 			return because(

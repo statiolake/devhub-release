@@ -1,12 +1,11 @@
 /** Claude's tool calls and what each gave back. */
 
+import { PNG_START } from "../../../../model/conversation.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	assistantLine,
 	entry,
 	inTurn,
-	json,
-	SESSION,
 	stillGoesOn,
 	stream,
 	toolResult,
@@ -25,9 +24,11 @@ describe("tool calls", () => {
 				toolUse("toolu_1", "Read", { file_path: "src/x.ts" }),
 			]),
 		);
-		adapter.received(toolResult("toolu_1", "File does not exist.", true));
+		adapter.received(
+			toolResult("toolu_1", "File does not exist.", { isError: true }),
+		);
 		expect(entry(adapter, "tool:toolu_1")).toMatchObject({
-			title: "Read: src/x.ts",
+			title: { verb: "Read", target: "src/x.ts" },
 			status: "failed",
 			output: [{ kind: "text", text: "File does not exist." }],
 		});
@@ -167,36 +168,6 @@ describe("the advisor's call", () => {
 });
 
 describe("what a tool gave back", () => {
-	/** A tool_result for `toolUseId`, with its content as the CLI gives it and the tool's own account. */
-	function resultOf(
-		toolUseId: string,
-		content: unknown,
-		{
-			isError = false,
-			toolUseResult,
-		}: { isError?: boolean; toolUseResult?: unknown } = {},
-	): string {
-		return json({
-			type: "user",
-			message: {
-				role: "user",
-				content: [
-					{
-						type: "tool_result",
-						tool_use_id: toolUseId,
-						content,
-						is_error: isError,
-					},
-				],
-			},
-			parent_tool_use_id: null,
-			session_id: SESSION,
-			...(toolUseResult === undefined
-				? {}
-				: { tool_use_result: toolUseResult }),
-		});
-	}
-
 	function called(name: string, input: Record<string, unknown>): ClaudeAdapter {
 		const adapter = inTurn();
 		adapter.received(assistantLine("msg_t", [toolUse("toolu_t", name, input)]));
@@ -206,8 +177,6 @@ describe("what a tool gave back", () => {
 	function output(adapter: ClaudeAdapter): ToolEntry["output"] {
 		return (entry(adapter, "tool:toolu_t") as ToolEntry).output;
 	}
-
-	const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk";
 
 	const change = (adapter: ClaudeAdapter) =>
 		(entry(adapter, "tool:toolu_t") as ToolEntry).change;
@@ -225,8 +194,8 @@ describe("what a tool gave back", () => {
 			},
 		]);
 		adapter.received(
-			resultOf("toolu_t", "The file has been updated.", {
-				toolUseResult: {
+			toolResult("toolu_t", "The file has been updated.", {
+				account: {
 					filePath: "/home/testuser/project/src/x.ts",
 					oldString: "const a = 1;",
 					newString: "const a = 2;",
@@ -260,7 +229,7 @@ describe("what a tool gave back", () => {
 			old_string: "a\nb",
 			new_string: "c",
 		});
-		edit.received(resultOf("toolu_t", "The file has been updated."));
+		edit.received(toolResult("toolu_t", "The file has been updated."));
 		expect(change(edit)).toEqual([
 			{ path: "src/x.ts", unifiedDiff: "@@\n-a\n-b\n+c" },
 		]);
@@ -271,7 +240,7 @@ describe("what a tool gave back", () => {
 				{ old_string: "two", new_string: "2" },
 			],
 		});
-		multi.received(resultOf("toolu_t", "Applied 2 edits."));
+		multi.received(toolResult("toolu_t", "Applied 2 edits."));
 		expect(change(multi)).toEqual([
 			{ path: "src/y.ts", unifiedDiff: "@@\n-one\n+1\n@@\n-two\n+2" },
 		]);
@@ -280,8 +249,8 @@ describe("what a tool gave back", () => {
 			content: "# Notes\nhi",
 		});
 		write.received(
-			resultOf("toolu_t", "File created.", {
-				toolUseResult: {
+			toolResult("toolu_t", "File created.", {
+				account: {
 					type: "create",
 					filePath: "notes.md",
 					content: "# Notes\nhi",
@@ -340,7 +309,7 @@ describe("what a tool gave back", () => {
 			new_string:
 				"  const shifted = doubled + 1;\n  // Never below zero.\n  return Math.max(0, shifted);",
 		});
-		edit.received(resultOf("toolu_t", "The file has been updated."));
+		edit.received(toolResult("toolu_t", "The file has been updated."));
 		expect(change(edit)).toEqual([
 			{
 				path: "src/core/core1.ts",
@@ -357,9 +326,9 @@ describe("what a tool gave back", () => {
 			new_string: "b",
 		});
 		adapter.received(
-			resultOf("toolu_t", "String to replace not found in file.", {
+			toolResult("toolu_t", "String to replace not found in file.", {
 				isError: true,
-				toolUseResult: "Error: String to replace not found in file.",
+				account: "Error: String to replace not found in file.",
 			}),
 		);
 		expect(output(adapter)).toEqual([
@@ -374,8 +343,8 @@ describe("what a tool gave back", () => {
 	it("is a command's output with stderr apart, and whether it was interrupted", () => {
 		const adapter = called("Bash", { command: "make" });
 		adapter.received(
-			resultOf("toolu_t", "built\nwarning: old", {
-				toolUseResult: {
+			toolResult("toolu_t", "built\nwarning: old", {
+				account: {
 					stdout: "built",
 					stderr: "warning: old",
 					interrupted: true,
@@ -397,9 +366,9 @@ describe("what a tool gave back", () => {
 	it("is a failed command's exit code and output, read from the words the CLI gives the model", () => {
 		const adapter = called("Bash", { command: "npm test" });
 		adapter.received(
-			resultOf("toolu_t", "Exit code 2\n1 test failed", {
+			toolResult("toolu_t", "Exit code 2\n1 test failed", {
 				isError: true,
-				toolUseResult: "Error: Exit code 2\n1 test failed",
+				account: "Error: Exit code 2\n1 test failed",
 			}),
 		);
 		expect(output(adapter)).toEqual([
@@ -417,11 +386,11 @@ describe("what a tool gave back", () => {
 	it("is output too large for the conversation, as the CLI's note of where it saved it and the start it kept", () => {
 		const adapter = called("Bash", { command: "cat big.log" });
 		adapter.received(
-			resultOf(
+			toolResult(
 				"toolu_t",
 				"<persisted-output>\nOutput too large (60KB). Full output saved to: /home/testuser/.claude/out/abc.txt\n\nPreview (first 2KB):\nline 1\nline 2\n</persisted-output>",
 				{
-					toolUseResult: {
+					account: {
 						stdout: "line 1\nline 2\n…",
 						stderr: "",
 						interrupted: false,
@@ -444,17 +413,21 @@ describe("what a tool gave back", () => {
 	it("keeps an image and a tool reference in the order the tool gave them, beside its words", () => {
 		const adapter = called("mcp__browser__screenshot", { tabId: 1 });
 		adapter.received(
-			resultOf(
+			toolResult(
 				"toolu_t",
 				[
 					{ type: "text", text: "Captured the page." },
 					{
 						type: "image",
-						source: { type: "base64", media_type: "image/png", data: PNG },
+						source: {
+							type: "base64",
+							media_type: "image/png",
+							data: PNG_START,
+						},
 					},
 					{ type: "tool_reference", tool_name: "mcp__browser__click" },
 				],
-				{ toolUseResult: [{ type: "text", text: "Captured the page." }] },
+				{ account: [{ type: "text", text: "Captured the page." }] },
 			),
 		);
 		expect(output(adapter)).toEqual([
@@ -463,7 +436,7 @@ describe("what a tool gave back", () => {
 				kind: "image",
 				image: {
 					mediaType: "image/png",
-					source: { kind: "data", base64: PNG },
+					source: { kind: "data", base64: PNG_START },
 					label: "image",
 				},
 			},
@@ -477,7 +450,7 @@ describe("what a tool gave back", () => {
 	it("says once that a tool result held a block DevHub does not know, never dropping it in silence", () => {
 		const adapter = called("Read", { file_path: "a.bin" });
 		adapter.received(
-			resultOf("toolu_t", [
+			toolResult("toolu_t", [
 				{ type: "text", text: "read" },
 				{ type: "hologram", data: "…" },
 			]),
@@ -497,9 +470,9 @@ describe("what a tool gave back", () => {
 	it("reads a result whose own account is the error's words as no launch, not as a mismatch", () => {
 		const adapter = called("Agent", { description: "look", prompt: "look" });
 		adapter.received(
-			resultOf("toolu_t", "User rejected the call.", {
+			toolResult("toolu_t", "User rejected the call.", {
 				isError: true,
-				toolUseResult: "User rejected the call.",
+				account: "User rejected the call.",
 			}),
 		);
 		expect(entry(adapter, "tool:toolu_t")).toMatchObject({
@@ -557,7 +530,7 @@ describe("a TodoWrite call", () => {
 			]),
 		);
 		expect(entry(adapter, "tool:toolu_todo")).toMatchObject({
-			title: "TodoWrite: 3 件中 1 件完了",
+			title: { verb: "TodoWrite", target: "3 件中 1 件完了" },
 			plan: [
 				{ text: "Read the code", status: "completed" },
 				{ text: "Fixing the bug", status: "in_progress" },

@@ -29,30 +29,26 @@ describe("session-meta.json", () => {
 		expect(index.records).toEqual([]);
 		expect(existsSync(path)).toBe(false);
 		expect(
-			index.remember(
-				"claude",
-				sessionId("c-1"),
-				{ parent: "orch" },
-				{
-					name: "Fixer",
-					named: true,
-				},
-			),
+			index.remember({
+				kind: "claude",
+				session: sessionId("c-1"),
+				meta: { parent: "orch" },
+				name: "Fixer",
+				named: true,
+			}),
 		).toBe(true);
 		expect(
-			index.remember(
-				"claude",
-				sessionId("c-1"),
-				{ parent: "orch" },
-				{
-					name: "Fixer",
-					named: true,
-				},
-			),
+			index.remember({
+				kind: "claude",
+				session: sessionId("c-1"),
+				meta: { parent: "orch" },
+				name: "Fixer",
+				named: true,
+			}),
 		).toBe(false);
 		expect(existsSync(`${path}.tmp`)).toBe(false);
 		const again = SessionMetaFile.load(path, () => 200).index;
-		expect(again.of("claude", sessionId("c-1"))).toEqual({
+		expect(again.of({ cli: "claude", session: sessionId("c-1") })).toEqual({
 			kind: "claude",
 			session: "c-1",
 			meta: { parent: "orch" },
@@ -60,9 +56,11 @@ describe("session-meta.json", () => {
 			named: true,
 			at: 100,
 		});
-		expect(again.of("codex", sessionId("c-1"))).toBeUndefined();
+		expect(
+			again.of({ cli: "codex", session: sessionId("c-1") }),
+		).toBeUndefined();
 		// Its metadata gone, the name a person gave stands.
-		again.remember("claude", sessionId("c-1"), {});
+		again.remember({ kind: "claude", session: sessionId("c-1"), meta: {} });
 		expect(SessionMetaFile.load(path).index.records).toEqual([
 			{
 				kind: "claude",
@@ -76,8 +74,10 @@ describe("session-meta.json", () => {
 	});
 
 	it("leaves out what does not read, keeps the file as it was, and says it once", () => {
-		SessionMetaFile.load(path).index.remember("claude", sessionId("c-1"), {
-			k: "v",
+		SessionMetaFile.load(path).index.remember({
+			kind: "claude",
+			session: sessionId("c-1"),
+			meta: { k: "v" },
 		});
 		const document = JSON.parse(readFileSync(path, "utf8")) as {
 			sessions: unknown[];
@@ -86,7 +86,9 @@ describe("session-meta.json", () => {
 		writeFileSync(path, JSON.stringify(document));
 		const { index, refused, mended } = SessionMetaFile.load(path);
 		expect(refused).toBeUndefined();
-		expect(index.of("claude", sessionId("c-1"))?.meta).toEqual({ k: "v" });
+		expect(
+			index.of({ cli: "claude", session: sessionId("c-1") })?.meta,
+		).toEqual({ k: "v" });
 		expect(mended?.file).toBe(`${path}.corrupt`);
 		expect(mended?.mends).toHaveLength(1);
 		expect(readFileSync(`${path}.corrupt`, "utf8")).toBe(
@@ -97,8 +99,10 @@ describe("session-meta.json", () => {
 	});
 
 	it("moves a file that does not read aside and starts empty", () => {
-		SessionMetaFile.load(path).index.remember("claude", sessionId("c-1"), {
-			k: "v",
+		SessionMetaFile.load(path).index.remember({
+			kind: "claude",
+			session: sessionId("c-1"),
+			meta: { k: "v" },
 		});
 		writeFileSync(path, "{ not json");
 		const { index, refused } = SessionMetaFile.load(path);

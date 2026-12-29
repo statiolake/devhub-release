@@ -2,9 +2,10 @@
  * A change of the terminal socket: every machine's DevHub sessions move from
  * the socket being left to the new one, and that socket becomes DevHub's.
  *
- * A move closes every DevHub session on the socket being left: the PTYs
- * there end with it (a process cannot move to another server). The new
- * socket's server and PTY session are made when a PTY is next spawned.
+ * A move ends every PTY of this DevHub's on the socket being left (a process
+ * cannot move to another server). Another DevHub's there, a second Mac's on
+ * the same host, goes on. The new socket's server and PTY session are made
+ * when a PTY is next spawned.
  */
 
 import { type MachineId } from "../../model/machineId.js";
@@ -12,29 +13,27 @@ import {
 	CancellationToken,
 	socketName,
 	type SocketName,
-	type TerminalOwnedSessions,
 	type SessionKeeping,
 } from "../terminal/ports.js";
 
 /** As much of one machine's tmux adapter as a socket change uses. */
 export type SocketTransition = Pick<
 	SessionKeeping,
-	"beginTransition" | "transitionCloseOwnedSession"
-> & {
-	transitionInspectOwnedSessions(
-		...asked: Parameters<SessionKeeping["transitionInspectOwnedSessions"]>
-	): Promise<Pick<TerminalOwnedSessions, "sessions">>;
-};
+	"beginTransition" | "transitionEndOwn"
+>;
 
 export interface SocketChangeWorld {
 	/** The socket DevHub's sessions are on now. */
 	readonly current: string;
 	/** Let go of the clients kept on the socket being left. */
 	letGo(): void;
-	/** Every machine with sessions to move. */
+	/** Every machine a Workspace is on: its sessions are to be moved. */
 	machines(): readonly MachineId[];
 	runtimeFor(machine: MachineId): Promise<SocketTransition>;
-	/** Make `next` DevHub's socket, and save it. */
+	/**
+	 * Make `next` DevHub's socket, and save it, with the machines that were not
+	 * asked: the next sweep of each ends what is on the socket left.
+	 */
 	adopt(next: SocketName): Promise<void>;
 }
 
@@ -60,10 +59,7 @@ export async function changeSocket(
 		const runtime = await world.runtimeFor(machine);
 		const release = await runtime.beginTransition();
 		try {
-			const owned = await runtime.transitionInspectOwnedSessions(old, cancel);
-			for (const record of owned.sessions) {
-				await runtime.transitionCloseOwnedSession(old, record, cancel);
-			}
+			await runtime.transitionEndOwn(old, cancel);
 		} finally {
 			release();
 		}

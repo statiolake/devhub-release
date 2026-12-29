@@ -28,6 +28,7 @@ import {
 	TmuxTerminalRuntime,
 	type TmuxTerminalRuntimeOptions,
 } from "./tmux.js";
+import { throwRejected } from "../../model/failure.js";
 import { dirname, join } from "node:path";
 import { remoteCliBinDirectory, remotePaneToolsDirectory } from "./launcher.js";
 import { remoteProfileTag } from "../runtime/profileTag.js";
@@ -37,6 +38,7 @@ import type { SocketName } from "./ports.js";
 import { themePublicationIfInstalled } from "../shell/themePublication.js";
 import { devhubProduct } from "../product.js";
 import { isThisMachine } from "../../model/machineId.js";
+import type { DevhubCommands } from "../shell/devhubCommands.js";
 
 /** What one adapter takes that is the same for every machine, and what each is made of. */
 export interface TerminalRuntimesOptions
@@ -44,6 +46,8 @@ export interface TerminalRuntimesOptions
 		TmuxTerminalRuntimeOptions,
 		"effectiveSocketName" | "owner" | "named" | "reportAnomaly"
 	> {
+	/** The machine an adapter is on (`runtimeById`). */
+	readonly runtime: (machine: MachineId) => Runtime;
 	/**
 	 * The settings DevHub runs on, asked as each machine's adapter is built:
 	 * `[runtimes] tmux_args` as it is then, the shell and the history as each
@@ -69,7 +73,7 @@ export interface TerminalRuntimesOptions
 	 * whose command could not be put there still gets its terminals, and the
 	 * failure is reported by whoever installs it (`terminalLauncherFor`).
 	 */
-	readonly installDevhubCommand: (host: Runtime) => Promise<void>;
+	readonly installDevhubCommand: DevhubCommands["installDevhubCommand"];
 }
 
 export class TerminalRuntimes {
@@ -89,16 +93,16 @@ export class TerminalRuntimes {
 	 * The adapter for one machine, built if this is the first time it is asked
 	 * for.
 	 */
-	async for(host: Runtime): Promise<TmuxTerminalRuntime> {
-		const existing = this.#adapters.get(host.id);
+	async for(machine: MachineId): Promise<TmuxTerminalRuntime> {
+		const existing = this.#adapters.get(machine);
 		if (existing) return existing;
-		const built = this.#build(host);
-		this.#adapters.set(host.id, built);
+		const built = this.#build(this.#options.runtime(machine));
+		this.#adapters.set(machine, built);
 		// A machine that could not be reached must not leave a rejected promise
 		// in the cache: every later attach would be answered with the failure of
 		// the first one, and a host that came back would never be tried again.
 		built.catch(() => {
-			if (this.#adapters.get(host.id) === built) this.#adapters.delete(host.id);
+			if (this.#adapters.get(machine) === built) this.#adapters.delete(machine);
 		});
 		return built;
 	}
@@ -146,7 +150,7 @@ export class TerminalRuntimes {
 		this.publishSettings().catch((failure: unknown) => {
 			this.#options.reportAnomaly?.(
 				failure,
-				"Telling the open terminals how much history to keep",
+				"開いているターミナルへの、履歴の長さの反映",
 			);
 		});
 	}
@@ -160,10 +164,7 @@ export class TerminalRuntimes {
 		const results = await Promise.allSettled(
 			(await this.live()).map((adapter) => adapter.publishSettings()),
 		);
-		const failed = results.find(
-			(result): result is PromiseRejectedResult => result.status === "rejected",
-		);
-		if (failed) throw failed.reason;
+		throwRejected(results);
 	}
 
 	/**

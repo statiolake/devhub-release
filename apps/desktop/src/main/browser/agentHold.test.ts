@@ -3,41 +3,43 @@ import { anAgentId, aBrowserTabId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { applyHolds, heldPageCount, keepAppAwakeWith } from "./agentHold.js";
 import type { BrowserTab } from "./types.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 /** A tab `clients` Agents operate (one or none), and what was done to it. */
 function tab(id: BrowserTabId, clients: number) {
 	const done = { throttled: true };
-	const one = {
+	const page = fakeOf<BrowserTab>("BrowserTab", {
 		id,
-		clients,
-		done,
 		contents: {
 			isDestroyed: () => false,
 			setBackgroundThrottling: (on: boolean) => {
 				done.throttled = on;
 			},
 		},
-	};
-	return one;
+	});
+	return { clients, done, page };
 }
-const asTabs = (tabs: ReturnType<typeof tab>[]) =>
-	tabs as unknown as BrowserTab[];
+type Tab = ReturnType<typeof tab>;
 /** The operated ones of `tabs`, as the model says them: each with `clients`, by "agent". */
-const operated = (tabs: readonly BrowserTab[]) =>
+const operated = (tabs: readonly Tab[]) =>
 	new Map(
 		tabs
-			.filter((one) => (one as unknown as { clients: number }).clients > 0)
-			.map((one) => [one, anAgentId("agent")]),
+			.filter((one) => one.clients > 0)
+			.map((one) => [one.page, anAgentId("agent")]),
 	);
 /** `applyHolds` as the browser calls it: the operated tabs held. */
-const hold = (tabs: readonly BrowserTab[], gone: readonly BrowserTab[] = []) =>
-	applyHolds(tabs, operated(tabs), gone);
+const hold = (tabs: readonly Tab[], gone: readonly Tab[] = []) =>
+	applyHolds(
+		tabs.map((one) => one.page),
+		operated(tabs),
+		gone.map((one) => one.page),
+	);
 
 describe("a page an Agent works on", () => {
 	it("is unthrottled while held, and throttled again when the hold ends", () => {
 		const driven = tab(aBrowserTabId(1), 1);
 		const own = tab(aBrowserTabId(2), 0);
-		const tabs = asTabs([driven, own]);
+		const tabs = [driven, own];
 		hold(tabs);
 		expect(driven.done).toEqual({ throttled: false });
 		expect(own.done).toEqual({ throttled: true });
@@ -62,14 +64,14 @@ describe("a page an Agent works on", () => {
 		try {
 			const a = tab(aBrowserTabId(1), 1);
 			const b = tab(aBrowserTabId(2), 1);
-			hold(asTabs([a]));
-			hold(asTabs([b]));
+			hold([a]);
+			hold([b]);
 			expect(started).toEqual([1]);
 			a.clients = 0;
-			hold(asTabs([a]));
+			hold([a]);
 			expect(stopped).toEqual([]);
 			// A closed tab is let go.
-			hold(asTabs([]), asTabs([b]));
+			hold([], [b]);
 			expect(stopped).toEqual([1]);
 			expect(heldPageCount()).toBe(0);
 		} finally {

@@ -3,6 +3,7 @@
  * reads them (`docs/orchestrator.md`, "The person's answer, and the leader's").
  */
 
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { answerReader, siftPrompt } from "../../model/answerSifting.js";
 import { reasonOf } from "../../model/failure.js";
 import type { EscalationId } from "../../model/orchestrationIds.js";
@@ -14,7 +15,7 @@ import type { MemberWords } from "./memberWords.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { TaskStore } from "./taskStore.js";
 
-export interface AnswerSiftingPorts {
+export interface AnswerSiftingPorts extends Pick<OrchestratorLoop, "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log" | "screener">;
 	readonly store: Pick<
@@ -27,7 +28,6 @@ export interface AnswerSiftingPorts {
 		| "transaction"
 	>;
 	readonly memberWords: MemberWords;
-	readonly observe: () => void;
 }
 
 export class AnswerSifting {
@@ -89,7 +89,10 @@ export class AnswerSifting {
 			this.ports.memberWords.words(
 				task.id,
 				"person",
-				answeredWords(answer.escalation, answer.title, answer.answers),
+				answeredWords(
+					{ id: answer.escalation, title: answer.title },
+					answer.answers,
+				),
 				answer.answers.flatMap((one) => one.pictures ?? []),
 			);
 		});

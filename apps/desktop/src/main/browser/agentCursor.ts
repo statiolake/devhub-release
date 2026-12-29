@@ -33,22 +33,27 @@
  * when the person moves the mouse over the page.
  */
 
+import { TYPING_METHODS } from "./keys.js";
+import type { AxNode } from "./snapshot.js";
+import { lineTo, NAME_CHARS } from "../../model/cutText.js";
+import { FAST_MOTION_MS } from "../../model/hand.js";
 import { sameJson } from "../../model/jsonValue.js";
 import { failureStack } from "../../model/failure.js";
-import {
-	boxOf,
-	type DomNodeRef,
-	type Point as PagePoint,
-} from "./pagePoint.js";
-import type { BrowserTab } from "./types.js";
+import { boxOf, type DomNodeRef } from "./pagePoint.js";
+import { type BrowserTab, zoomOf } from "./types.js";
 import type { CursorState } from "../../ipc/pageOverlay.js";
-import type { LayoutRect, Point } from "../../model/geometry.js";
+import {
+	type LayoutRect,
+	type Point,
+	samePoint,
+} from "../../model/geometry.js";
+import { oneAtATime } from "../../model/inTurn.js";
 
 /** What one Agent command says about where it looks or acts, a place in the page's own pixels. */
 export type CursorGesture =
-	| (PagePoint & { readonly kind: "point" })
-	| (PagePoint & { readonly kind: "press" })
-	| (PagePoint & { readonly kind: "scroll" })
+	| (Point & { readonly kind: "point" })
+	| (Point & { readonly kind: "press" })
+	| (Point & { readonly kind: "scroll" })
 	| { readonly kind: "type" }
 	| { readonly kind: "target"; readonly node: DomNodeRef }
 	| { readonly kind: "look" };
@@ -58,7 +63,7 @@ export function gestureOf(
 	method: string,
 	params: Readonly<Record<string, unknown>>,
 ): CursorGesture | undefined {
-	const at = (): PagePoint | undefined => {
+	const at = (): Point | undefined => {
 		const x = params["x"];
 		const y = params["y"];
 		return typeof x === "number" && typeof y === "number"
@@ -72,6 +77,7 @@ export function gestureOf(
 		if (typeof object === "string") return { objectId: object };
 		return undefined;
 	};
+	if (TYPING_METHODS.has(method)) return { kind: "type" };
 	switch (method) {
 		case "Input.dispatchMouseEvent": {
 			const point = at();
@@ -81,10 +87,6 @@ export function gestureOf(
 			if (type === "mouseWheel") return { kind: "scroll", ...point };
 			return { kind: "point", ...point };
 		}
-		case "Input.insertText":
-		case "Input.dispatchKeyEvent":
-		case "Input.imeSetComposition":
-			return { kind: "type" };
 		case "DOM.focus":
 		case "DOM.scrollIntoViewIfNeeded":
 		case "DOM.getContentQuads":
@@ -109,8 +111,8 @@ export function toPane(quad: readonly number[], zoom: number): LayoutRect {
 	return boxOf(quad.map((v) => v * zoom));
 }
 
-/** The shortest glide (`--motion-fast`) and the longest. */
-export const GLIDE_MIN_MS = 120;
+/** The shortest glide and the longest. */
+export const GLIDE_MIN_MS = FAST_MOTION_MS;
 export const GLIDE_MAX_MS = 300;
 /** Closer than this is a nudge: drawn at once, nothing to watch. */
 const NUDGE_PX = 8;
@@ -184,19 +186,17 @@ export class AgentCursor {
 	 * arrives where the last one ends).
 	 */
 	private gliding:
-		| {
-				readonly n: number;
-				readonly ms: number;
+		| (Glide & {
 				readonly arrived: Promise<void>;
 				readonly arrive: () => void;
 				readonly late: ReturnType<typeof setTimeout>;
-		  }
+		  })
 		| undefined;
 	/** The number of the last glide. */
 	private glides = 0;
 	private readonly unsubscribe = new Map<BrowserTab, () => void>();
 	/** The gestures heard, drawn in turn (`watch`). */
-	private gestures: Promise<void> = Promise.resolve();
+	private readonly gestures = oneAtATime();
 	private readonly driving: (tab: BrowserTab) => boolean;
 	private readonly output: (state: CursorState, glide: Glide) => void;
 
@@ -231,15 +231,14 @@ export class AgentCursor {
 				// One after another, in the order they were sent: each may ask
 				// the page about an element first, and a press drawn before
 				// the element it presses (its box, its label) would miss it.
-				const drawn = this.gestures
-					.then(() => this.gesture(tab, gesture))
-					.catch((error: unknown) => {
+				const drawn = this.gestures(() => this.gesture(tab, gesture)).catch(
+					(error: unknown) => {
 						console.warn(
 							"[devhub] browser: the Agent's cursor:",
 							failureStack(error),
 						);
-					});
-				this.gestures = drawn;
+					},
+				);
 				// An input goes once the cursor is where it acts.
 				return waitsForCursor(gesture) ? drawn : undefined;
 			}),
@@ -331,7 +330,7 @@ export class AgentCursor {
 		// Back on screen where it was last, if it went (the Agent paused, the
 		// person moved over the page): from there it glides to what is next.
 		this.sync();
-		const zoom = tab.zoom ?? 1;
+		const zoom = zoomOf(tab);
 		switch (gesture.kind) {
 			case "point":
 			case "scroll":
@@ -475,7 +474,7 @@ export class AgentCursor {
 				quads: number[][];
 			};
 			const quad = quads[0];
-			return quad === undefined ? undefined : toPane(quad, tab.zoom ?? 1);
+			return quad === undefined ? undefined : toPane(quad, zoomOf(tab));
 		} catch {
 			return undefined;
 		}
@@ -490,11 +489,11 @@ export class AgentCursor {
 					fetchRelatives: false,
 				},
 			)) as {
-				nodes: { role?: { value?: string }; name?: { value?: string } }[];
+				nodes: AxNode[];
 			};
 			const one = nodes.at(-1);
-			const role = one?.role?.value ?? "";
-			const name = (one?.name?.value ?? "").trim().slice(0, 40);
+			const role = String(one?.role?.value ?? "");
+			const name = lineTo(String(one?.name?.value ?? ""), NAME_CHARS);
 			return name.length === 0 ? role : `${role} "${name}"`;
 		} catch {
 			return "";
@@ -517,9 +516,7 @@ export class AgentCursor {
 	private render(state: CursorState): Promise<void> {
 		const before = this.state;
 		this.state = state;
-		const moved =
-			before.cursor?.x !== state.cursor?.x ||
-			before.cursor?.y !== state.cursor?.y;
+		const moved = !samePoint(before.cursor, state.cursor);
 		const ms =
 			state.shown && before.shown && moved
 				? glideMs(before.cursor, state.cursor)

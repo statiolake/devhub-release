@@ -5,7 +5,7 @@
  */
 
 import { aWorkspaceId } from "../../model/ids.testKit.js";
-import { anUntrustedFolder } from "../../model/trust.testKit.js";
+import { loneFolder, anUntrustedFolder } from "../../model/trust.testKit.js";
 import type { MachineId } from "../../model/machineId.js";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -13,14 +13,15 @@ import {
 	scratchModel,
 } from "../../model/workspaces.testKit.js";
 import type { FolderTrust } from "../trust/folderTrust.js";
-import type { Runtime } from "../runtime/runtime.js";
 import type { SitePermissions } from "../browser/browserFile.js";
 import type { UntrustedFolder } from "../../model/trust.js";
 import type { WorkspaceSettings } from "../extensionHosts/workspaceSettings.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import { aMachine } from "../runtime/runtime.testKit.js";
 
-const runtime = fakeOf<Runtime>("Runtime", {
+const runtime = aMachine({
+	id: THIS_MACHINE,
 	names: {},
 	home: async () => "/home/user",
 	realpath: async (path: string) => (path === "/link" ? "/work" : path),
@@ -31,9 +32,6 @@ const runtime = fakeOf<Runtime>("Runtime", {
 		{ name: "a", directory: true },
 		{ name: "notes.txt", directory: false },
 	],
-	ptyPlan: undefined,
-	deepestExisting: undefined,
-	linkAt: () => Promise.resolve(undefined),
 });
 vi.mock("../runtime/registry.js", async (original) => ({
 	...(await original<typeof import("../runtime/registry.js")>()),
@@ -42,12 +40,7 @@ vi.mock("../runtime/registry.js", async (original) => ({
 
 const { trustSettings } = await import("./trustSettings.js");
 
-const UNIT = {
-	kind: "folder",
-	machine: THIS_MACHINE,
-	path: "/home/user/app",
-	reason: "not-a-repository",
-} as const;
+const UNIT = loneFolder("/home/user/app");
 
 function world() {
 	const model = scratchModel();
@@ -97,7 +90,7 @@ function world() {
 			list: () => [
 				{
 					machine: THIS_MACHINE,
-					folder: "/home/user/app",
+					root: "/home/user/app",
 					programs: ["hooks/x"],
 				},
 			],
@@ -191,6 +184,6 @@ describe("the folder picked there", () => {
 	it("is trusted on the machine it is on", async () => {
 		const { settings, trusted } = world();
 		await settings.trustParent(THIS_MACHINE, "/work");
-		expect(trusted).toEqual([[runtime, "local", "/work"]]);
+		expect(trusted).toEqual([[runtime, "/work"]]);
 	});
 });

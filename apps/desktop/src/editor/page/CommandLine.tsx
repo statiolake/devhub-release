@@ -46,12 +46,11 @@ import {
 import { commandLineTable } from "../../model/commandLineEntries";
 import type { CmdlineKind } from "../core/cmdline";
 import type { Key } from "../core/types";
-import type { BoundCommands, SharedServices } from "../core/services";
 import { subscribeEditorTheme, wornEditorTheme } from "../monaco/theme";
 import type { LineCompleter } from "./lineFeatures";
 import { lineCompleter } from "./lineCompletion";
 import { commandTyped } from "./commandHistory";
-import { LineEditor } from "./lineEditor";
+import { LineEditor, type LineEditorOptions } from "./lineEditor";
 import { lineLayer } from "./lineLayer";
 import "./editor.css";
 import { failureWords } from "../../shell/failure";
@@ -100,15 +99,15 @@ export interface LineNote {
 }
 
 /** What the line is opened with: all that differs between where it is opened. */
-export interface LineContext {
+export interface LineContext
+  extends Pick<LineEditorOptions, "history" | "commands">,
+    Required<Pick<LineEditorOptions, "shared">> {
   /** What it runs in, decided by what had the keys; none: the Editor's commands are refused, with why. */
   readonly target: LineTarget | undefined;
   /** DevHub's commands, those that would do nothing now disabled (main's `commandLineEntries`). */
   readonly entries: () => Promise<readonly CommandDeclaration[]>;
   /** The Editor's commands (`editorCommands`), named even where there is no Editor. */
   readonly editorCommands: readonly CommandDeclaration[];
-  /** The lines of this kind typed before, oldest first (`:`: `commandHistory`). */
-  readonly history: readonly string[];
   /**
    * With no target, the line typed, and who runs it once DevHub's commands
    * have come (`entries`): it closes at once, and a refusal, from here or
@@ -117,10 +116,6 @@ export interface LineContext {
   readonly runDevHub?: (typed: string, runner: Promise<LineRunner>) => void;
   /** Closed without running; `refocus`: the keys go back (none: they went elsewhere). */
   readonly cancel: (refocus: boolean) => void;
-  /** DevHub's commands for the line's own bindings. */
-  readonly commands: BoundCommands;
-  /** The registers and settings it shares: the Editor's, or the document's. */
-  readonly shared: SharedServices;
 }
 
 /**

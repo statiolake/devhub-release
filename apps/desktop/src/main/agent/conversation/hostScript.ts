@@ -21,7 +21,8 @@
  * # The state directory contract
  *
  * One directory per Agent (`hostCommand.ts` says where). DevHub makes it
- * before the launch and removes it when the Agent is closed; the host only
+ * before the launch, its login's alone (`Runtime.makePrivateDirectory`), and
+ * removes it when the Agent is closed; the host only
  * ever creates files in it.
  *
  * - `out`    the CLI's stdout, appended to, never truncated. The journal.
@@ -279,7 +280,6 @@ command exec 2>"$D/${HOST_FILE.stderr}" 2>>"$D/${HOST_FILE.stderr}" || exit 70
 say() { printf '${HOST_NAME}: %s\\n' "$*" >&2; }
 ended() { printf '%s\\n' "$1" >"$D/${HOST_FILE.exit}.new" && mv -f "$D/${HOST_FILE.exit}.new" "$D/${HOST_FILE.exit}" && rm -f "$D/${HOST_FILE.replacing}"; }
 refuse() { say "$1"; ended ${HOST_FAILED}; exit 70; }
-chmod 700 "$D" || refuse "cannot make $D its login's own (0700)"
 if [ -f "$D/${HOST_FILE.replacing}" ]; then
   # In the place of a host that could not start its CLI again: what the
   # system named as that host's and still runs is stopped first, so that no
@@ -520,6 +520,10 @@ export const WRITE_EXIT = {
 /** The state directory `$D` is there; without it a script says so and does nothing. */
 const STATE_THERE = `[ -d "$D" ] || { echo "there is no host state at $D" >&2; exit ${WRITE_EXIT.stateMissing}; }`;
 
+/** A line of `file` that a write was cut short in (a full disk) ended, so that what is appended next is a line of its own. */
+const lineEnded = (file: string) =>
+	`if [ -s "$D/${file}" ] && [ -n "$(tail -c 1 "$D/${file}")" ]; then printf '\\n' >>"$D/${file}" || exit 1; fi`;
+
 /**
  * One line into the CLI, and into `in.log`. `$1` is the state directory; stdin
  * is `<offset>@<ms> <line>`, all of which goes to `in.log` and only the line to the
@@ -555,6 +559,7 @@ if gone; then
   echo "the host in $D has ended, so nothing is reading its input" >&2; exit ${WRITE_EXIT.hostGone}
 fi
 IFS= read -r x || { echo "the write to $D carried no line" >&2; exit 2; }
+${lineEnded(HOST_FILE.sent)}
 printf '%s\\n' "$x" >>"$D/${HOST_FILE.sent}" || exit 1
 printf '%s\\n' "\${x#* }" >"$D/${HOST_FILE.input}"
 `;
@@ -569,6 +574,7 @@ umask 077
 D=$1
 ${STATE_THERE}
 IFS= read -r x || { echo "the line to keep in $D did not come whole" >&2; exit 2; }
+${lineEnded(HOST_FILE.sent)}
 printf '%s\\n' "$x" >>"$D/${HOST_FILE.sent}"
 `;
 
@@ -798,7 +804,7 @@ if [ "\${2-}" != again ]; then
   esac
 fi
 [ -f "$D/${HOST_FILE.pid}" ] || [ -f "$D/${HOST_FILE.exit}" ] || echo ${HOST_FAILED} >"$D/${HOST_FILE.exit}" || exit 1
-if [ -s "$D/${HOST_FILE.out}" ] && [ -n "$(tail -c 1 "$D/${HOST_FILE.out}")" ]; then printf '\\n' >>"$D/${HOST_FILE.out}" || exit 1; fi
+${lineEnded(HOST_FILE.out)}
 cat >>"$D/${HOST_FILE.out}"
 `;
 

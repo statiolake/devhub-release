@@ -272,7 +272,10 @@ function read(more: Partial<Transcript>): string {
     ...yes("cut", stoppedAt(t)?.kind === "cut"),
     ...yes("credit", stoppedAt(t)?.kind === "credit"),
     ...yes("続ける", goesOnFrom(t)),
-    ...yes(`loop:${String(loopHeldBy(t))}`, loopHeldBy(t)),
+    ...yes(
+      `loop:${String(loopHeldBy(t, undefined))}`,
+      loopHeldBy(t, undefined),
+    ),
     ...yes("upkeep", isMaintenanceTurn(t)),
     ...yes("group", isGroupTurn(t)),
     ...yes("rewinds", rewindTargets(t).size > 0),
@@ -298,8 +301,7 @@ const EXPECTED: Readonly<Record<string, string>> = {
   "background, completed": "background takes last:completed rewinds",
   "background, failed":
     "error takes last:failed turnStop:failed 続ける rewinds",
-  "background, limit":
-    "error takes last:failed limitStop 続ける loop:limit rewinds",
+  "background, limit": "error takes last:failed limitStop 続ける rewinds",
   waits: "waiting takes last:completed loop:message",
   open: "waiting takes last:completed loop:message",
   goes: "working takes last:completed loop:message",
@@ -327,18 +329,15 @@ const EXPECTED: Readonly<Record<string, string>> = {
   "failed, goes": "working takes last:failed loop:message",
   "failed, next turn": "working last:failed loop:turn",
   "failed, changing": "working last:failed 続ける loop:turn upkeep",
-  limit: "error takes last:failed limitStop 続ける loop:limit rewinds",
+  limit: "error takes last:failed limitStop 続ける rewinds",
   "limit on a turn that ended well":
-    "idle takes last:completed limitStop loop:limit rewinds",
-  "limit, scheduled":
-    "error takes last:failed limitStop 続ける loop:limit rewinds",
-  "limit, unscheduled":
-    "error takes last:failed limitStop 続ける loop:limit rewinds",
+    "idle takes last:completed limitStop rewinds",
+  "limit, scheduled": "error takes last:failed limitStop 続ける rewinds",
+  "limit, unscheduled": "error takes last:failed limitStop 続ける rewinds",
   "limit, said since": "error takes last:failed turnStop:failed 続ける rewinds",
   "limit, waits": "waiting takes last:failed 続ける loop:message",
   "limit, stands": "waiting takes last:failed 続ける loop:message",
-  "limit, DevHub's waits":
-    "error takes last:failed limitStop 続ける loop:limit rewinds",
+  "limit, DevHub's waits": "error takes last:failed limitStop 続ける rewinds",
   "limit, next turn": "working last:failed loop:turn",
   cut: "idle takes last:interrupted cut 続ける rewinds",
   "cut, waits": "waiting takes last:interrupted cut 続ける loop:message",

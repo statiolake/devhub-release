@@ -6,7 +6,9 @@
 import {
   LineSign,
   CLOSE_SIGN,
+  FOLDER_SIGN,
   HISTORY_SIGN,
+  PENCIL_SIGN,
   PLUS_SIGN,
 } from "../components/signs";
 import type { BrowserContainer } from "../../model/browserContainer";
@@ -54,11 +56,7 @@ const Mask = () => (
 );
 
 /** A folder's local files' container: the folder, not a mask. */
-const Folder = () => (
-  <LineSign>
-    <path d="M2.5 4.5a1 1 0 0 1 1-1h2.8l1.4 1.5h4.8a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1Z" />
-  </LineSign>
-);
+const Folder = () => <LineSign>{FOLDER_SIGN}</LineSign>;
 
 /** The glyph of a tab's container that is not the full session. */
 export function ContainerGlyph({
@@ -78,11 +76,7 @@ export const Pick = () => (
 );
 
 /** A few words written with an answer. */
-export const Pencil = () => (
-  <LineSign>
-    <path d="M3 13l.8-3.2 7-7 2.4 2.4-7 7zM9.4 4.2l2.4 2.4" />
-  </LineSign>
-);
+export const Pencil = () => <LineSign>{PENCIL_SIGN}</LineSign>;
 
 export const Give = () => (
   <LineSign>

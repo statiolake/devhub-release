@@ -13,6 +13,7 @@
  *   its digest (`deliver.ts`).
  */
 
+import { leadsOut } from "../../model/pathWithin.js";
 import {
 	chmodSync,
 	lstatSync,
@@ -36,6 +37,7 @@ import {
 	tarRecords,
 	type TarFile,
 	fileMode,
+	runs,
 } from "../tar.js";
 
 /** One entry of an archive, its path relative and normalised. */
@@ -51,13 +53,14 @@ export type ArchiveEntry =
 	  };
 
 /** Far past any language server; a bomb stops here. */
-const MAX_UNPACKED = 2 * 1024 * 1024 * 1024;
+const MAX_UNPACKED_GIB = 2;
+const MAX_UNPACKED = MAX_UNPACKED_GIB * 1024 ** 3;
 
 function safeLink(path: string, target: string): string {
 	if (target.startsWith("/"))
 		throw new Error(`the link "${path}" points at the absolute path ${target}`);
 	const resolved = posix.normalize(posix.join(posix.dirname(path), target));
-	if (resolved === ".." || resolved.startsWith("../"))
+	if (leadsOut(resolved))
 		throw new Error(`the link "${path}" points out of the package (${target})`);
 	return target;
 }
@@ -177,7 +180,10 @@ export function readZip(zip: Uint8Array): ArchiveEntry[] {
 				`the entry "${name}" is compressed by method ${String(method)}, which DevHub does not read`,
 			);
 		total += bytes.length;
-		if (total > MAX_UNPACKED) throw new Error("it unpacks to more than 2 GiB");
+		if (total > MAX_UNPACKED)
+			throw new Error(
+				`it unpacks to more than ${String(MAX_UNPACKED_GIB)} GiB`,
+			);
 		const unixMode = external >>> 16;
 		if ((unixMode & 0o170000) === 0o120000) {
 			entries.push({
@@ -190,7 +196,7 @@ export function readZip(zip: Uint8Array): ArchiveEntry[] {
 				kind: "file",
 				path,
 				bytes,
-				executable: (unixMode & 0o111) !== 0,
+				executable: runs(unixMode),
 			});
 		}
 	}
@@ -337,7 +343,7 @@ export function treeTar(directory: string): Uint8Array {
 			} else if (stat.isFile()) {
 				const bytes = new Uint8Array(readFileSync(full));
 				if (Object.keys(records).length > 0) parts.push(...paxHeader(records));
-				parts.push(...tarFile(shortName, bytes, (stat.mode & 0o111) !== 0));
+				parts.push(...tarFile(shortName, bytes, runs(stat.mode)));
 			} else {
 				throw new Error(`${full} is not a file, a directory or a link`);
 			}
@@ -355,5 +361,5 @@ export function gzip(bytes: Uint8Array): Uint8Array {
 
 /** Make a file executable (a package's bin). */
 export function makeExecutable(path: string): void {
-	chmodSync(path, 0o755);
+	chmodSync(path, fileMode(true));
 }

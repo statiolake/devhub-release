@@ -15,14 +15,10 @@
 import { OverWindows } from "./OverWindows";
 import { readingWords } from "./files";
 import { Waiting } from "../../shell/components/shell/SurfaceState";
-import {
-  bufferName,
-  bufferOf,
-  type BufferNumber,
-  type WindowId,
-} from "../session/model";
+import { bufferName, bufferOf } from "../session/model";
 import type { EditorController } from "./controller";
 import { Unopened } from "./Unopened";
+import type { ShownBuffer } from "./editorWindows";
 
 export function UnreadWindows({
   controller,
@@ -49,12 +45,7 @@ export function Unread({
   controller,
   window,
   buffer,
-}: {
-  readonly controller: EditorController;
-  /** The window that says it, whose keys a press on the button gives back. */
-  readonly window: WindowId;
-  readonly buffer: BufferNumber;
-}) {
+}: ShownBuffer & { readonly controller: EditorController }) {
   const unopened = controller.unopened(buffer);
   if (unopened === undefined && !controller.beingRead(buffer)) return null;
   const { session } = controller;
@@ -64,6 +55,7 @@ export function Unread({
         <Unopened
           file={unopened}
           then={() => {
+            // The keys are back with the window that says it.
             controller.goToWindowOf(window);
           }}
         />

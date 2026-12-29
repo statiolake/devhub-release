@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { overflowsAcross } from "../scrollRoom";
 
 /**
  * How many of a row's parts leave it, so that what stays fits: one more for
@@ -23,8 +24,7 @@ export function useDropped(
   useLayoutEffect(() => {
     const own = drawn.current();
     if (!own) return;
-    if (own.scrollWidth > own.clientWidth && dropped < most)
-      setDropped(dropped + 1);
+    if (overflowsAcross(own) && dropped < most) setDropped(dropped + 1);
   }, [dropped, most, measured]);
   return dropped;
 }

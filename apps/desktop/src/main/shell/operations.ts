@@ -7,6 +7,7 @@
  * this knows which notice that was.
  */
 
+import { STATE_FILE } from "../../model/stateFile.js";
 import { randomUUID } from "node:crypto";
 import type { AppCoordinator, Effect } from "../../model/coordinator.js";
 import {
@@ -355,6 +356,7 @@ export class Operations {
 							console.error(`[devhub] effect ${effect.kind} failed`);
 							this.#ports.notices.sayFailure(INNER_WORK, {
 								key,
+								kind: "effect",
 							})(error);
 						},
 					);
@@ -382,7 +384,7 @@ export class Operations {
 				// closed ("write the state"): a change after that is one the quit
 				// does not keep. Said as the loss it may be, not as routine.
 				console.warn(
-					"[devhub] quit: the model moved after DevHub closed its pages; that change is not written to state.json",
+					`[devhub] quit: the model moved after DevHub closed its pages; that change is not written to ${STATE_FILE}`,
 				);
 			else if (event.kind === "effect")
 				console.log(

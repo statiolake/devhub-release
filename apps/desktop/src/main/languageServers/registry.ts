@@ -14,7 +14,12 @@
  * reason (`PackageRefused`), naming the package, the source and the target.
  */
 
-import { endedAs } from "../../model/endedWords.js";
+import { LAST_LINES } from "../../model/restartBudget.js";
+import { HOST_CONFIGURATION_TIMEOUT_MS } from "../../ipc/extensionHost.js";
+import { MINUTE_MS } from "../../model/clock.js";
+import { leadsOut } from "../../model/pathWithin.js";
+import type { PackageLockEntry } from "./lock.js";
+import { endedAs, type ProgramEnded } from "../../model/endedWords.js";
 import { childEnvironmentMade } from "../shell/loginEnvironment.js";
 import { runToEnd, type ProgramRun } from "../terminal/programRun.js";
 import { isRecord, isStringList } from "../../model/record.js";
@@ -30,6 +35,8 @@ import {
 	anyHolds,
 } from "./target.js";
 import { type Reason, Refusal } from "../../model/refusal.js";
+import { isPartName, isNamesOnly } from "../../model/pathNames.js";
+import { saidBy } from "../process/lineProcess.js";
 
 const FILE_UNNAMED = "のファイルの名前が、パッケージの一覧に書かれていません。";
 
@@ -57,16 +64,22 @@ export interface RegistrySource {
 
 /**
  * How long installing one package may take, by pip, npm or the place's `go`.
- * The host waits 10 minutes for its servers (`host/configuration`), so one
- * that takes longer is said before that.
+ * The host waits for its servers only so long, so one that takes longer is
+ * said before that.
  */
-export const SERVER_INSTALL_TIMEOUT_MS = 9 * 60_000;
+export const SERVER_INSTALL_TIMEOUT_MS =
+	HOST_CONFIGURATION_TIMEOUT_MS - MINUTE_MS;
 
-/** An installer, run to its end: what it printed, its errors last. */
+/** An installer that ran to its end: how, and what it printed, its errors last. */
+interface InstallerEnd extends Pick<ProgramEnded, "code"> {
+	readonly output: string;
+}
+
+/** An installer, run to its end. */
 export async function runInstaller(
 	run: Pick<ProgramRun, "file" | "args"> &
 		Required<Pick<ProgramRun, "name" | "cwd" | "env">>,
-): Promise<{ code: number | null; output: string }> {
+): Promise<InstallerEnd> {
 	const { code, stdout, stderr } = await runToEnd({
 		...run,
 		env: { ...(await childEnvironmentMade()), ...run.env },
@@ -89,7 +102,7 @@ export function withinPackage(
 	name: string,
 	path: string,
 ): string {
-	if (path === ".." || path.startsWith("../") || path.startsWith("/"))
+	if (leadsOut(path))
 		throw new PackageRefused(
 			`${packageName} の実行ファイル ${name} がパッケージの外にあります (${path})`,
 		);
@@ -132,10 +145,10 @@ export function parsePurl(id: string): Purl {
 		.split("/")
 		.map((part) => decodeURIComponent(part));
 	const name = path.pop() ?? "";
-	const subpath = (match[5] ?? "")
+	// Decoded first: an encoded `..` is one too.
+	const subpath = decodeURIComponent(match[5] ?? "")
 		.split("/")
-		.filter((part) => part !== "" && part !== "." && part !== "..")
-		.map((part) => decodeURIComponent(part))
+		.filter(isPartName)
 		.join("/");
 	return {
 		type: match[1] ?? "",
@@ -199,10 +212,8 @@ export interface PlannedDownload {
 }
 
 /** What installing a package for one target means. */
-export interface PlannedPackage {
-	readonly package: string;
-	readonly version: string;
-	readonly source: string;
+export interface PlannedPackage
+	extends Pick<PackageLockEntry, "package" | "version" | "source"> {
 	readonly target: string;
 	/**
 	 * Bin name → mason's bin expression, interpolated: `exec:libexec/bin/x`,
@@ -346,6 +357,12 @@ function recipe(
 	const resolved = version ?? purl.version;
 	const said = `${spec.name} ${resolved} (${source.id.replace(/@.*$/u, "")}) for ${target}`;
 	const named = `${spec.name} ${resolved} `;
+	// Both name folders of the install's.
+	if (!isNamesOnly(spec.name) || !isNamesOnly(resolved))
+		throw cannotInstall(
+			`${said}: its name or version leads out of the folder of the packages`,
+			`${named}は、名前かバージョンがパッケージのフォルダの外を指すため、インストールできません。`,
+		);
 	if (
 		source.supported_platforms !== undefined &&
 		!anyHolds(source.supported_platforms, place)
@@ -541,12 +558,12 @@ function libcNote(place: PlaceTarget): Reason {
 export function installFailed(
 	program: "npm" | "pip",
 	specs: readonly string[],
-	{ code, output }: { readonly code: number | null; readonly output: string },
+	{ code, output }: InstallerEnd,
 ): Refusal {
 	const asked = `${program} install ${specs.join(" ")}`;
-	const last = output.trim().split("\n").slice(-5).join(" / ");
+	const last = output.trim().split("\n").slice(-LAST_LINES).join(" / ");
 	return new Refusal(
 		`${asked} failed (${endedAs({ code })}): ${last}`,
-		`${asked} に失敗しました（${program}: ${last}）。`,
+		`${asked} に失敗しました${saidBy(program, last)}。`,
 	);
 }

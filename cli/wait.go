@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -19,6 +20,13 @@ const WaitPoll = 250 * time.Millisecond
 // a closed editor is still seen within WaitPoll, and a DevHub that went away
 // within two seconds plus a ping.
 const WaitPingEvery = 8
+
+// WaitSilence is how long DevHub may leave the pings unanswered before the
+// wait is over. A connection it does not take is a DevHub that is gone; one
+// that is taken and stays silent is as well a DevHub that is busy, or whose
+// computer sleeps or is off the network for a moment, and the file is still
+// open in it: `git commit` must not give up what the person is writing.
+const WaitSilence = time.Minute
 
 func randomHex(bytes int) string {
 	buffer := make([]byte, bytes)
@@ -52,35 +60,51 @@ func RemoveMarker(marker string) { _ = os.RemoveAll(filepath.Dir(marker)) }
 
 // WaitWorld is what WaitForClose looks at, so tests can drive it.
 type WaitWorld struct {
-	MarkerExists  func() bool
-	DevhubAnswers func() bool
-	SocketPath    string
-	Pause         func(time.Duration)
+	MarkerExists func() bool
+	// What a ping finds (Ping).
+	Devhub     func() Presence
+	SocketPath string
+	Pause      func(time.Duration)
+	Now        func() time.Time
 }
 
 // MarkerWorld is the real one.
 func MarkerWorld(marker, socketPath string) WaitWorld {
 	return WaitWorld{
+		// One that cannot be looked at is not one that is gone.
 		MarkerExists: func() bool {
 			_, err := os.Stat(marker)
-			return err == nil
+			return !errors.Is(err, fs.ErrNotExist)
 		},
-		// A DevHub that is starting is another run than the one that opened the
-		// file: that one is gone.
-		DevhubAnswers: func() bool { return Ping(socketPath, LivenessTimeout) == Running },
-		SocketPath:    socketPath,
-		Pause:         time.Sleep,
+		Devhub:     func() Presence { return Ping(socketPath, LivenessTimeout) },
+		SocketPath: socketPath,
+		Pause:      time.Sleep,
+		Now:        time.Now,
 	}
 }
 
 // WaitForClose returns once the marker is gone, and fails if DevHub stops
 // answering first: nobody is left to close the file.
 func WaitForClose(world WaitWorld) error {
+	answered := world.Now()
 	for look := 0; ; look++ {
 		if !world.MarkerExists() {
 			return nil
 		}
-		if look%WaitPingEvery == 0 && !world.DevhubAnswers() {
+		gone := false
+		if look%WaitPingEvery == 0 {
+			switch world.Devhub() {
+			case Running:
+				answered = world.Now()
+			case Silent:
+				gone = world.Now().Sub(answered) >= WaitSilence
+			// A DevHub that is starting is another run than the one that opened
+			// the file: that one is gone.
+			case Nobody, Starting:
+				gone = true
+			}
+		}
+		if gone {
 			return errors.New(notListening(world.SocketPath) + "ファイルが開いたまま止まったので、ファイルは閉じられず、閉じることでの保存もされていません。")
 		}
 		world.Pause(WaitPoll)

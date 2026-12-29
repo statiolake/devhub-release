@@ -14,6 +14,7 @@
  * a release (`releaseTooltip`), and arriving here keeps it up.
  */
 
+import { IconButton } from "../components/IconButton";
 import { overflows } from "../scrollRoom";
 import { onResize } from "../onResize";
 import { UsageBar } from "../components/UsageBar";
@@ -41,6 +42,7 @@ import { Glyph } from "../components/sidebar/icons";
 import { StatusPicture } from "../components/StatusMark";
 import { useCopy } from "../components/shell/copying";
 import type { TooltipFactLine, TooltipMeterLine } from "./lines";
+import { COPY_PATH } from "../../model/fileTreeCommands";
 import { RETRY_LABEL } from "../../model/noticeWords";
 import { REGISTER_SECRET } from "../../model/secretRef";
 import { resetsIn, resetTime } from "../resetTime";
@@ -336,21 +338,22 @@ function withCopy(
 function CopyPath({ path }: { readonly path: string }) {
   const [copied, say] = useCopy(raised);
   return (
-    <button
-      type="button"
-      className="mac-icon-button tooltip-copy"
-      data-size="small"
+    <IconButton
+      small
+      className="tooltip-copy"
+      label={COPY_PATH}
+      tip={null}
       // Out of the tab order: the box is out of the accessibility tree and
       // never holds the keyboard.
       tabIndex={-1}
       data-copied={copied || undefined}
-      onClick={(event) => {
+      onPress={(event) => {
         event.preventDefault();
         say(shellBridge().writeClipboard(path));
       }}
     >
       <Glyph name={copied ? "copied" : "copy"} />
-    </button>
+    </IconButton>
   );
 }
 
@@ -427,10 +430,13 @@ function MeterLine({
   );
 }
 
+interface MeterAct {
+  readonly label: string;
+  readonly run: () => Promise<void>;
+}
+
 /** The button after a meter's words: what the person does about the API part's key. */
-function meterAct(
-  line: TooltipMeterLine,
-): { readonly label: string; readonly run: () => Promise<void> } | undefined {
+function meterAct(line: TooltipMeterLine): MeterAct | undefined {
   const { register, readAgain } = line;
   if (register !== undefined)
     return {
@@ -445,7 +451,7 @@ function meterAct(
 function resetWords(resetsAt: number | undefined, now: number): string {
   if (resetsAt === undefined) return "リセット時刻の報告なし";
   const at = resetTime(resetsAt, now);
-  return resetsAt <= now
+  return hasReset({ resetsAt }, now)
     ? `${at} にリセット · 以降の報告なし`
     : `リセットまで${resetsIn(resetsAt, now)} · ${at}`;
 }

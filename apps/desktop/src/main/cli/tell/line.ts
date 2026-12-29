@@ -15,6 +15,7 @@ import {
 	givenTwice,
 	takeArgs,
 	type GivenArguments,
+	type Value,
 	type Problem,
 } from "../../../model/commandLine.js";
 import { STDIN_TEXT } from "../../../model/argumentWords.js";
@@ -29,8 +30,11 @@ import {
 	type TellSignature,
 	type Unsaid,
 } from "../../../model/tellArguments.js";
+import { ownTakes } from "../../../model/verbCards.js";
 import { typed } from "../../../model/verbForms.js";
+import type { TellCommand } from "./command.js";
 import { Refusal } from "../../../model/refusal.js";
+import { TUI_BY_KIND, PROFILE_CHOSEN_BY } from "../../../model/agentProfile.js";
 
 export const MEMO_GONE = "はなくなりました (タスクにメモはありません)。";
 
@@ -113,11 +117,28 @@ function camel(name: string): string {
 }
 
 /** The field an argument fills. */
-export function argumentField(argument: {
-	readonly name: string;
-	readonly key?: string;
-}): string {
+export function argumentField(
+	argument: Pick<TellFlag, "name" | "key">,
+): string {
 	return argument.key ?? camel(argument.name);
+}
+
+/** Those of `fields` that `command` has, each as the flag that fills it is typed. */
+export function givenFlags<C extends TellCommand>(
+	command: C,
+	fields: readonly (keyof C & string)[],
+): readonly string[] {
+	const flags = ownTakes(command.verb).flags ?? [];
+	return fields
+		.filter((field) => command[field] !== undefined)
+		.map((field) => {
+			const flag = flags.find((one) => argumentField(one) === field);
+			if (flag === undefined)
+				throw new Error(
+					`DevHub bug: no flag of ${command.verb} fills ${field}`,
+				);
+			return `--${flag.name}`;
+		});
 }
 
 export class TellLine<const S extends TellSignature = TellSignature> {
@@ -298,7 +319,7 @@ function optionWords(problem: Problem, words: readonly string[]): string {
  */
 function splitDateTime(
 	given: GivenArguments,
-	extra: { readonly text: string; readonly start: number },
+	extra: Value,
 ): string | undefined {
 	if (!/^\d{1,2}:\d{2}/u.test(extra.text)) return undefined;
 	const values = [
@@ -316,9 +337,13 @@ function splitDateTime(
 
 // --- options no verb takes ----------------------------------------------------
 
+/** How a profile is named, and where they are read. */
+export const NAME_THE_PROFILE =
+	"--profile で指定してください (devhub --tell profile list)。";
+
 /** Where `--tier` and `--purpose` went: the starter names the profile. */
 function profileChosen(flag: string): string {
-	return `${flag} はなくなりました。プロファイルは、得手不得手とプランの残りで選んで --profile で指定してください (devhub --tell profile list)。`;
+	return `${flag} はなくなりました。プロファイルは、${PROFILE_CHOSEN_BY}で選んで ${NAME_THE_PROFILE}`;
 }
 
 /** Flags DevHub no longer takes, each refused with where its job went. */
@@ -343,7 +368,7 @@ export const RETIRED_FLAGS: Readonly<Record<string, () => string>> = {
  * profile as a terminal. Nothing chooses it, so the flag is not taken.
  */
 function presentationChosen(flag: "--gui" | "--tui"): string {
-	return `${flag} はなくなりました。GUI か TUI かは DevHub がプロファイルの種類で決めます (GUI のある種類は GUI、custom だけが TUI)。${flag} を外して、同じコマンドをもう一度実行してください。`;
+	return `${flag} はなくなりました。GUI か TUI かは DevHub がプロファイルの種類で決めます (GUI のある種類は GUI、${TUI_BY_KIND})。${flag} を外して、同じコマンドをもう一度実行してください。`;
 }
 
 /**

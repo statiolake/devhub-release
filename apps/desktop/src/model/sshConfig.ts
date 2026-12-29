@@ -21,6 +21,8 @@
  * is testable without one.
  */
 
+import type { Mutable } from "./mutable.js";
+
 /**
  * A machine `~/.ssh/config` names, as the picker is told it.
  *
@@ -120,7 +122,7 @@ export function parseSshConfig(text: string): SshConfigContents {
   const includes: SshConfigInclude[] = [];
   // The rows the current `Host` block opened, so a later `HostName` in the
   // same block can be attached to all of them.
-  let open: { alias: string; hostName?: string; user?: string }[] = [];
+  let open: Mutable<SshConfigHost>[] = [];
 
   for (const line of text.split(/\r?\n/)) {
     const parsed = keywordOf(line);

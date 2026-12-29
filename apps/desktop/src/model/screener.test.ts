@@ -8,7 +8,9 @@ import {
 } from "./ruleCards.js";
 import { screenerPrompt, screenerReplyOf } from "./screener.js";
 import { cardFactsLine, stepFactsLine } from "./escalationBrief.js";
+import { STEPLESS_CRITERION } from "./ruleCards.js";
 import { bothRead } from "./refusal.js";
+import { anEscalation } from "./taskMoment.testKit.js";
 
 /** The facts of a task with no steps, Issue or pull request, as every prompt is given some. */
 const NO_STEPS = stepFactsLine(taskId(1), { kind: "none" });
@@ -57,12 +59,11 @@ describe("the screener's reply", () => {
   });
 
   it("puts DevHub's pre-checks to it under its heading, one line each; none, no heading", () => {
-    const one = {
+    const one = anEscalation({
       kind: "question",
       title: "PR 123 をマージしてよいか",
       question: { markdown: "CI が通った", at: 0 },
-      links: [],
-    } as unknown as Parameters<typeof screenerPrompt>[0];
+    });
     const prompt = screenerPrompt(one, 0, FACTS, [
       "題に「PR 123」とかいてありますが、これは自分自身の PR 123 をさしていませんか？",
     ]);
@@ -73,12 +74,11 @@ describe("the screener's reply", () => {
   });
 
   it("says the task's step facts in every case, and criterion 4 only where they say a step is pending", () => {
-    const one = {
+    const one = anEscalation({
       kind: "question",
       title: "レビューを公開してよいか",
       question: { markdown: "公開してよいか", at: 0 },
-      links: [],
-    } as unknown as Parameters<typeof screenerPrompt>[0];
+    });
     const prompt = screenerPrompt(one, 0, FACTS);
     expect(prompt).toContain(NO_STEPS);
     expect(prompt).toContain(
@@ -87,13 +87,20 @@ describe("the screener's reply", () => {
     expect(prompt).not.toContain("あるときだけ下の事前確認に出る");
   });
 
+  it("names criterion 4 as its list numbers it", () => {
+    expect(
+      screenerPrompt(anEscalation({ kind: "question" }), 0, FACTS),
+    ).toContain(
+      `\n${STEPLESS_CRITERION.replace("基準 ", "")}. ${SCREENER_CRITERIA.stepless.ja}`,
+    );
+  });
+
   it("sends back an unidentifiable subject before anything goes up", () => {
-    const one = {
+    const one = anEscalation({
       kind: "question",
       title: "#123 を本番に出してよいか",
       question: { markdown: "出してよいですか", at: 0 },
-      links: [],
-    } as unknown as Parameters<typeof screenerPrompt>[0];
+    });
     const prompt = screenerPrompt(one, 0, FACTS);
     expect(prompt).toContain(`${SCREENER_ORDER.ja}。`);
     // The order is said after the criteria and before the verdicts.
@@ -107,7 +114,7 @@ describe("the screener's reply", () => {
 
   // Leave to file an Issue was sent back for want of that Issue's URL.
   it("asks a URL of what exists only: what is to be made is identified by what it will be", () => {
-    const one = {
+    const one = anEscalation({
       kind: "question",
       title: "検索が遅い件の Issue を起票してよいか",
       question: {
@@ -115,8 +122,7 @@ describe("the screener's reply", () => {
           "example/app に「検索が 3 秒かかる」という題で起票したい。中身は計測の結果。",
         at: 0,
       },
-      links: [],
-    } as unknown as Parameters<typeof screenerPrompt>[0];
+    });
     const prompt = screenerPrompt(one, 0, FACTS);
     expect(prompt).toContain(SUBJECT_IDENTIFIED.ja);
     expect(prompt).toContain(SEND_BACK_ASKS.ja);
@@ -129,19 +135,16 @@ describe("the screener's reply", () => {
   });
 
   it("checks a request to mute an event for a notice merely misread first", () => {
-    const mute = {
+    const mute = anEscalation({
       kind: "suppress_event",
       title: "CI の通知を止めたい",
       question: { markdown: "CI がとても長い", at: 0 },
-      links: [],
       suppress: { event: "ci_failing", subject: "" },
-    } as unknown as Parameters<typeof screenerPrompt>[0];
+    });
     expect(screenerPrompt(mute, 0, FACTS)).toContain(
       "通知を止める許しの問いは、まず通知の読み違いでないかを確かめる",
     );
-    const plain = { ...mute, suppress: undefined } as unknown as Parameters<
-      typeof screenerPrompt
-    >[0];
+    const plain = anEscalation({ ...mute, suppress: undefined });
     expect(screenerPrompt(plain, 0, FACTS)).not.toContain(
       "通知を止める許しの問いは",
     );
@@ -149,7 +152,7 @@ describe("the screener's reply", () => {
 
   it("asks for the summary in the same reply as the verdict", () => {
     const prompt = screenerPrompt(
-      {
+      anEscalation({
         kind: "question",
         title: "本番 DB を移行するか",
         question: {
@@ -157,8 +160,7 @@ describe("the screener's reply", () => {
           options: ["今夜", "来週"],
           at: 0,
         },
-        links: [],
-      } as unknown as Parameters<typeof screenerPrompt>[0],
+      }),
       0,
       FACTS,
     );
@@ -201,12 +203,11 @@ describe("the screener's reply", () => {
 
   it("sends back an earlier question with additions appended, for one rewritten ask", () => {
     const prompt = screenerPrompt(
-      {
+      anEscalation({
         kind: "question",
         title: "本番 DB を移行するか",
         question: { markdown: "今夜か来週か\n\n## 追記\n\nCI も通った", at: 0 },
-        links: [],
-      } as unknown as Parameters<typeof screenerPrompt>[0],
+      }),
       0,
       FACTS,
     );
@@ -218,12 +219,11 @@ describe("the screener's reply", () => {
 
   it("may suggest options for a question without buttons, never as a send-back", () => {
     const prompt = screenerPrompt(
-      {
+      anEscalation({
         kind: "question",
         title: "本番 DB を今夜移行するか",
         question: { markdown: "今夜か来週か", at: 0 },
-        links: [],
-      } as unknown as Parameters<typeof screenerPrompt>[0],
+      }),
       0,
       FACTS,
     );

@@ -17,13 +17,12 @@ import { sameList } from "./sameList.js";
 import { domainRefusal, agentRefusal } from "./requestRefusals.js";
 import type { RootUnreadable } from "./close.js";
 import type { MachineId } from "./machineId.js";
-import type { SessionId, AgentId, AgentProfileId, WorkspaceId } from "./ids.js";
+import type { AgentId, WorkspaceId } from "./ids.js";
 import {
   agentRestart,
   closingInterruptsNothing,
   interruptsNothing,
   type Agent,
-  type AgentReconciliation,
 } from "./agent.js";
 import { DomainError, DomainErrorCode } from "./domainError.js";
 import {
@@ -33,21 +32,16 @@ import {
   requestedAtPath,
 } from "./location.js";
 import { Workspace, isWorkspaceAvailable } from "./workspace.js";
-import type { AgentFailureCode } from "./agentFailure.js";
 import type { AgentProfile } from "./agentProfile.js";
-import type { AgentStatus } from "./agentStatus.js";
 import { isClosing } from "./close.js";
 import { obstacleSaid } from "./resumeObstacle.js";
 import {
   closeInspectionProjection,
   asksBeforeClose,
   type CloseInspectionInputs,
-  type ResourceInspection,
 } from "./closeInspection.js";
 import { agentFailureSummary } from "./agentFailureWords.js";
 import { closeFailureLabel } from "./closeFailureWords.js";
-import type { AppError } from "./appError.js";
-import type { StartModel } from "./agentModel.js";
 import {
   errorWireAt,
   failureText,
@@ -66,7 +60,6 @@ import {
   StaleCompletion,
   requestedLocation,
   requestedPath,
-  type AgentLaunchResult,
   type AgentCloseResult,
   type AppReadiness,
   type ConfirmationId,
@@ -75,6 +68,7 @@ import {
   type IntentOutcome,
   type OperationId,
   type OperationToken,
+  type PortRefusal,
   type ProviderEvent,
   type RequestedPath,
   type RequestedWorkspaceLocation,
@@ -91,7 +85,8 @@ import {
   type Operation,
 } from "./operationLedger.js";
 import type { WorktreeWanted } from "./worktrees.js";
-import { bothRead, type Reason } from "./refusal.js";
+import { bothRead } from "./refusal.js";
+import { isAbsolutePath } from "./pathNames.js";
 
 /** What the coordinator asks an adapter to do. It never does it itself. */
 export type Effect =
@@ -119,21 +114,24 @@ export type Effect =
       /** Its opening, if it is under way: to be ended, whatever it comes to. */
       readonly resolving: OperationToken | undefined;
     }
+  /**
+   * The folder of a Workspace is `to` now, the person having said where it
+   * went (`locate_workspace`): what is kept for it by its folder goes along.
+   */
   | {
+      readonly kind: "workspace_moved";
+      readonly from: WorkspaceLocation;
+      readonly to: WorkspaceLocation;
+    }
+  /**
+   * The profile's command for this Agent, with what its start has over it:
+   * its session is spelled the way the profile's CLI is told, after its
+   * arguments (`AgentProfiles.forLaunch`).
+   */
+  | ({
       readonly kind: "resolve_agent_profile";
       readonly token: OperationToken;
-      readonly workspaceId: WorkspaceId;
-      readonly profileId: AgentProfileId;
-      /** Appended to the resolved profile's arguments, for this Agent only. */
-      readonly extraArgs: readonly string[];
-      /**
-       * The session this Agent resumes, if it resumes one. Main spells it the
-       * way the profile's CLI is told, after `extraArgs`.
-       */
-      readonly resume: SessionId | undefined;
-      /** The model over the profile's own, if the start names one (`agentModel.ts`). */
-      readonly model?: StartModel;
-    }
+    } & Pick<Launch, "workspaceId" | "profileId" | "ask">)
   | {
       readonly kind: "launch_agent";
       readonly token: OperationToken;
@@ -141,13 +139,11 @@ export type Effect =
       readonly agentId: AgentId;
       readonly profile: AgentProfile;
     }
-  | {
+  /** With what the close does with its folder: what goes with it is read too. */
+  | ({
       readonly kind: "inspect_workspace";
       readonly token: OperationToken;
-      readonly workspaceId: WorkspaceId;
-      /** What the close does with its folder: what goes with it is read too. */
-      readonly worktree: WorktreeDisposition;
-    }
+    } & CloseRequest)
   | {
       /** Also of what is left of an Agent the model no longer has. */
       readonly kind: "close_agent";
@@ -177,17 +173,24 @@ export type Effect =
       readonly token: OperationToken;
       readonly agentId: AgentId;
     }
-  | {
+  /**
+   * With what whoever closes it was told: the commits no branch has that go
+   * with it, and what its Editor had unsaved.
+   */
+  | ({
       readonly kind: "close_workspace";
       readonly token: OperationToken;
-      readonly workspaceId: WorkspaceId;
-      readonly worktree: WorktreeDisposition;
-      /** The commits no branch has that whoever closes it was told go with it. */
-      readonly looseCommits: ResourceInspection;
       /** Write the Editor's unsaved files before anything is stopped. */
       readonly save: boolean;
-    }
+    } & CloseRequest &
+      Pick<CloseInspectionInputs, "looseCommits" | "unsavedEditors">)
   | { readonly kind: "persist_state"; readonly token: OperationToken };
+
+/** What a provider says of one kind. */
+type EventOf<Type extends ProviderEvent["type"]> = Extract<
+  ProviderEvent,
+  { type: Type }
+>;
 
 /** The effect of one kind: what whoever carries it out is handed, whole. */
 export type EffectOf<Kind extends Effect["kind"]> = Extract<
@@ -226,18 +229,17 @@ function confirmationOf(
 }
 
 /** What is done once the person says yes (`AppCoordinator.ask`). */
-type Question =
+type ConfirmedAct =
   | {
       readonly kind: "agent";
       readonly agentId: AgentId;
       readonly act: AgentEffect;
     }
-  | (Extract<ConfirmationOutcomePurpose, { kind: "workspace_close" }> & {
-      readonly workspaceId: WorkspaceId;
-    });
+  | (Extract<ConfirmationOutcomePurpose, { kind: "workspace_close" }> &
+      CloseRequest);
 
 /** A question the person has been asked and has not answered. */
-type OpenQuestion = Question & {
+type OpenQuestion = ConfirmedAct & {
   readonly confirmationId: ConfirmationId;
 };
 
@@ -301,6 +303,12 @@ export interface Mint {
   agentId(): AgentId;
   confirmationId(): ConfirmationId;
 }
+
+/** What a change that went through comes to. */
+type ChangeOutcome = Extract<IntentOutcome, { kind: "noop" | "updated" }>;
+
+/** The rounds that read Agents again: one, or all of them. */
+export type AgentRoundKind = "reconcile_agent" | "reconcile_agents";
 
 export class AppCoordinator {
   /** What was emitted since the last `take`, oldest first. */
@@ -613,11 +621,7 @@ export class AppCoordinator {
         return this.unsavedOutcome(beforeRevision);
       }
       case "terminal_labels_set": {
-        this.model.setTerminalLabels(
-          intent.workspaceId,
-          intent.labels,
-          intent.looks,
-        );
+        this.model.setTerminalLabels(intent.workspaceId, intent);
         // Not persisted: the facts are the PTY server's, read again after a
         // launch, so a change is a snapshot and never a save.
         return this.unsavedOutcome(beforeRevision);
@@ -646,7 +650,7 @@ export class AppCoordinator {
   private transitionOutcome(
     beforeRevision: number,
     id: OperationId,
-  ): Extract<IntentOutcome, { kind: "noop" | "updated" }> {
+  ): ChangeOutcome {
     const outcome = this.unsavedOutcome(beforeRevision);
     if (outcome.kind === "updated") this.queuePersist(id);
     return outcome;
@@ -656,9 +660,7 @@ export class AppCoordinator {
    * The outcome of a change that is not written down: how far something on
    * its way is, what is read again after a start, what lasts a turn.
    */
-  private unsavedOutcome(
-    beforeRevision: number,
-  ): Extract<IntentOutcome, { kind: "noop" | "updated" }> {
+  private unsavedOutcome(beforeRevision: number): ChangeOutcome {
     const snapshot = this.snapshot();
     if (snapshot.revision === beforeRevision) {
       return { kind: "noop", snapshot };
@@ -758,7 +760,7 @@ export class AppCoordinator {
     const { location, worktree } = intent;
     const place =
       (location.kind === "ssh" || worktree !== undefined) &&
-      location.path.startsWith("/")
+      isAbsolutePath(location.path)
         ? workspaceLocation(location)
         : undefined;
     const there =
@@ -990,9 +992,7 @@ export class AppCoordinator {
       token,
       workspaceId,
       profileId,
-      extraArgs: ask.extraArgs,
-      resume: ask.resume,
-      ...(ask.model === undefined ? {} : { model: ask.model }),
+      ask,
     });
     return this.deferred(id);
   }
@@ -1031,7 +1031,7 @@ export class AppCoordinator {
    * One open question per subject: a newer one about the same Agent or
    * Workspace replaces the one before it.
    */
-  private ask(question: Question): IntentOutcome {
+  private ask(question: ConfirmedAct): IntentOutcome {
     const confirmationId = this.mint.confirmationId();
     this.confirmations = this.confirmations.filter((open) =>
       question.kind === "agent"
@@ -1102,6 +1102,9 @@ export class AppCoordinator {
       case "close":
         return this.startAgentClose(agent, id);
       case "restart":
+        // Asked again: it may have begun to close, or lost its host, while
+        // the question was on screen.
+        this.restartable(agent, act.profile);
         return this.startAgentRestart(agent, id, act.profile);
     }
   }
@@ -1337,29 +1340,17 @@ export class AppCoordinator {
   private applyProviderEvent(event: ProviderEvent): IntentOutcome {
     switch (event.type) {
       case "workspace_path_resolved":
-        return this.completeWorkspacePath(event.token, event.location);
+        return this.completeWorkspacePath(event);
       case "workspace_path_unresolved":
         return this.completeWorkspacePathUnresolved(event);
       case "workspace_inspection_completed":
-        return this.completeWorkspaceInspection(
-          event.token,
-          event.workspaceId,
-          event.inspection,
-        );
+        return this.completeWorkspaceInspection(event);
       case "agent_close_completed":
-        return this.completeAgentClose(
-          event.token,
-          event.agentId,
-          event.result,
-        );
+        return this.completeAgentClose(event);
       case "agent_restart_completed":
-        return this.completeAgentRestart(event.token, event.agentId);
+        return this.completeAgentRestart(event);
       case "workspace_close_completed":
-        return this.completeWorkspaceClose(
-          event.token,
-          event.workspaceId,
-          event.result,
-        );
+        return this.completeWorkspaceClose(event);
       case "profile_resolution_completed":
         return event.result.kind === "resolved"
           ? this.completeProfileResolved(
@@ -1370,34 +1361,29 @@ export class AppCoordinator {
           : this.completeProfileUnresolved(
               event.token,
               event.workspaceId,
-              event.result.code,
-              event.result.reason,
+              event.result,
             );
       case "agent_launch_completed":
-        return this.completeAgentLaunch(
-          event.token,
-          event.agentId,
-          event.result,
-        );
+        return this.completeAgentLaunch(event);
       case "agents_reconciled":
-        return this.completeAgentsReconcile(event.token, event.reconciliation);
+        return this.completeAgentsReconcile(event);
       case "agent_status_changed":
-        return this.reconcileAgent(event.token, event.agentId, event.status);
+        return this.reconcileAgent(event);
       case "agent_exited":
-        return this.handleAgentExited(event.token, event.agentId);
+        return this.handleAgentExited(event);
       case "state_persisted":
         return this.completePersist(event.token);
       case "state_persistence_failed":
-        return this.completePersistFailed(event.token, event.reason);
+        return this.completePersistFailed(event);
       case "operation_failed":
-        return this.completeOperationFailed(event.token, event.failure);
+        return this.completeOperationFailed(event);
     }
   }
 
-  private completeAgentRestart(
-    token: OperationToken,
-    agentId: AgentId,
-  ): IntentOutcome {
+  private completeAgentRestart({
+    token,
+    agentId,
+  }: EventOf<"agent_restart_completed">): IntentOutcome {
     const { switched } = this.operations.take(
       token,
       "restart_agent",
@@ -1413,25 +1399,27 @@ export class AppCoordinator {
     return { kind: "noop", snapshot };
   }
 
-  private completeOperationFailed(
-    token: OperationToken,
-    failure: AppError,
-  ): IntentOutcome {
+  private completeOperationFailed({
+    token,
+    failure,
+  }: EventOf<"operation_failed">): IntentOutcome {
     this.operations.end(token);
     throw new NamedFailure(failure);
   }
 
-  private completeWorkspacePath(
-    token: OperationToken,
-    location: WorkspaceLocation,
-  ): IntentOutcome {
+  private completeWorkspacePath({
+    token,
+    location,
+  }: EventOf<"workspace_path_resolved">): IntentOutcome {
     const { of } = this.operations.take(token, "resolve_workspace_path");
     switch (of.kind) {
       case "row":
         return this.rowOpened(token, of.workspaceId, location);
       case "relocation": {
         const { workspaceId } = of;
+        const { location: from } = this.workspaceNamed(workspaceId);
         this.model.relocateWorkspace(workspaceId, location);
+        this.emitEffect({ kind: "workspace_moved", from, to: location });
         this.model.selectContext({ kind: "workspace", workspaceId });
         return this.changed(token);
       }
@@ -1463,10 +1451,7 @@ export class AppCoordinator {
     token,
     failure: wire,
     reason,
-  }: Extract<
-    ProviderEvent,
-    { type: "workspace_path_unresolved" }
-  >): IntentOutcome {
+  }: EventOf<"workspace_path_unresolved">): IntentOutcome {
     const { of } = this.operations.take(token, "resolve_workspace_path");
     const failure = new NamedFailure(wire);
     if (of.kind !== "row") throw failure;
@@ -1582,10 +1567,12 @@ export class AppCoordinator {
       if (profile.kind !== made.profile.kind) {
         this.refuseLaunch(
           agentId,
-          "agent_profile_unavailable",
-          bothRead(
-            `「${profile.displayName}」はこのエージェントを作ったときと別の CLI のプロファイルになっています。閉じて、新しいエージェントを作ってください。`,
-          ),
+          {
+            code: "agent_profile_unavailable",
+            reason: bothRead(
+              `「${profile.displayName}」はこのエージェントを作ったときと別の CLI のプロファイルになっています。閉じて、新しいエージェントを作ってください。`,
+            ),
+          },
           id,
         );
       }
@@ -1610,15 +1597,14 @@ export class AppCoordinator {
   private completeProfileUnresolved(
     token: OperationToken,
     workspaceId: WorkspaceId,
-    code: AgentFailureCode,
-    reason: Reason,
+    refusal: PortRefusal,
   ): never {
     const { agentId, launch } = this.takeResolution(token, workspaceId);
     if (this.model.agent(agentId) !== undefined)
-      this.refuseLaunch(agentId, code, reason, token.operationId);
+      this.refuseLaunch(agentId, refusal, token.operationId);
     // Closed meanwhile: nobody waits for it.
     if (launch === undefined) throw new StaleCompletion(token.operationId);
-    throw agentRefusal(code, reason);
+    throw agentRefusal(refusal);
   }
 
   /** The launch `token` asked for the profile of. */
@@ -1639,20 +1625,16 @@ export class AppCoordinator {
    */
   private refuseLaunch(
     agentId: AgentId,
-    code: AgentFailureCode,
-    reason: Reason | undefined,
+    refusal: PortRefusal,
     id: OperationId,
-    /** What it was refused for the want of (`AppError.secret`). */
-    secret?: string,
   ): never {
     if (this.model.agent(agentId)?.ask?.stays === true) {
       // Not with `secret`: it is this Agent that goes on once that is
       // registered, never the request made again.
-      const error = agentRefusal(code, reason);
-      this.model.agentLaunchFailed(agentId, {
-        code,
-        ...(reason === undefined ? {} : { reason }),
-      });
+      const { code, reason } = refusal;
+      const failure = { code, ...(reason === undefined ? {} : { reason }) };
+      const error = agentRefusal(failure);
+      this.model.agentLaunchFailed(agentId, failure);
       this.emit({ kind: "snapshot", snapshot: this.snapshot() });
       // It is kept from here, as an Agent that has started is.
       this.queuePersist(id);
@@ -1664,14 +1646,14 @@ export class AppCoordinator {
     if (workspace !== undefined) this.forgetUnopened(workspace.id);
     this.emit({ kind: "snapshot", snapshot: this.snapshot() });
     this.closeAgent(agentId, id);
-    throw agentRefusal(code, reason, secret);
+    throw agentRefusal(refusal);
   }
 
-  private completeAgentLaunch(
-    token: OperationToken,
-    agentId: AgentId,
-    result: AgentLaunchResult,
-  ): IntentOutcome {
+  private completeAgentLaunch({
+    token,
+    agentId,
+    result,
+  }: EventOf<"agent_launch_completed">): IntentOutcome {
     this.operations.take(
       token,
       "launch_agent",
@@ -1694,16 +1676,15 @@ export class AppCoordinator {
       this.closeAgent(agentId, id);
       throw new StaleCompletion(id);
     }
-    if (result.kind === "failed")
-      this.refuseLaunch(agentId, result.code, result.reason, id, result.secret);
+    if (result.kind === "failed") this.refuseLaunch(agentId, result, id);
     this.model.agentLaunched(agentId, result.profile);
     return { ...this.changed(token), agentId };
   }
 
-  private completeAgentsReconcile(
-    token: OperationToken,
-    reconciliation: AgentReconciliation,
-  ): IntentOutcome {
+  private completeAgentsReconcile({
+    token,
+    reconciliation,
+  }: EventOf<"agents_reconciled">): IntentOutcome {
     this.takeRound(token, "reconcile_agents");
     for (const { agentId } of reconciliation.observations)
       this.agentNamed(agentId);
@@ -1716,11 +1697,11 @@ export class AppCoordinator {
     return this.settled([...canceledCloses, token], beforeRevision);
   }
 
-  private completeWorkspaceInspection(
-    token: OperationToken,
-    workspaceId: WorkspaceId,
-    inspection: CloseInspectionInputs,
-  ): IntentOutcome {
+  private completeWorkspaceInspection({
+    token,
+    workspaceId,
+    inspection,
+  }: EventOf<"workspace_inspection_completed">): IntentOutcome {
     const { request } = this.operations.take(
       token,
       "inspect_workspace",
@@ -1757,17 +1738,15 @@ export class AppCoordinator {
     id: OperationId,
     save = false,
   ): IntentOutcome {
-    this.workspaceNamed(request.workspaceId);
+    // Asked again: it may have become Scratch, or the Orchestrator's, while it
+    // was inspected or the question was on screen.
+    const refused = this.model.closeRefusal(request.workspaceId);
+    if (refused !== undefined) throw domainRefusal(refused);
     const token = this.operations.begin(
       { kind: "close_workspace", workspaceId: request.workspaceId },
       id,
     );
-    try {
-      this.model.beginWorkspaceClose(request.workspaceId);
-    } catch (raw) {
-      this.operations.end(token);
-      throw refusal(raw);
-    }
+    this.model.beginWorkspaceClose(request.workspaceId);
     this.dropWorkspaceQuestions(request.workspaceId);
     this.supersedeRounds();
     this.emit({ kind: "snapshot", snapshot: this.snapshot() });
@@ -1777,6 +1756,7 @@ export class AppCoordinator {
       workspaceId: request.workspaceId,
       worktree: request.worktree,
       looseCommits: told.looseCommits,
+      unsavedEditors: told.unsavedEditors,
       save,
     });
     return this.deferred(id);
@@ -1786,11 +1766,11 @@ export class AppCoordinator {
    * The close ended. Either the Agent goes, or its row says what stopped it
    * and the request is refused with what the port said.
    */
-  private completeAgentClose(
-    token: OperationToken,
-    agentId: AgentId,
-    result: AgentCloseResult,
-  ): IntentOutcome {
+  private completeAgentClose({
+    token,
+    agentId,
+    result,
+  }: EventOf<"agent_close_completed">): IntentOutcome {
     const naturalExit = this.exitedCloses.get(token.generation);
     if (naturalExit !== undefined) {
       if (naturalExit !== agentId || this.model.workspaceForAgent(agentId)) {
@@ -1805,7 +1785,7 @@ export class AppCoordinator {
     );
     const outcome = this.agentCloseEnded(token, agentId, result);
     if (result.kind === "failed") {
-      throw agentRefusal(result.code, result.reason);
+      throw agentRefusal(result);
     }
     return outcome;
   }
@@ -1841,11 +1821,11 @@ export class AppCoordinator {
    * save that fails puts it back and says so rather than losing a row that is
    * still in the file.
    */
-  private completeWorkspaceClose(
-    token: OperationToken,
-    workspaceId: WorkspaceId,
-    result: WorkspaceCloseResult,
-  ): IntentOutcome {
+  private completeWorkspaceClose({
+    token,
+    workspaceId,
+    result,
+  }: EventOf<"workspace_close_completed">): IntentOutcome {
     this.operations.take(
       token,
       "close_workspace",
@@ -1892,10 +1872,10 @@ export class AppCoordinator {
    * the steps that did run: they are idempotent, and the next attempt repeats
    * them.
    */
-  private completePersistFailed(
-    token: OperationToken,
-    reason: string,
-  ): IntentOutcome {
+  private completePersistFailed({
+    token,
+    reason,
+  }: EventOf<"state_persistence_failed">): IntentOutcome {
     const { closed } = this.operations.take(token, "persist_state");
     if (closed !== undefined) {
       this.model.rollbackWorkspaceClose(closed);
@@ -1912,21 +1892,21 @@ export class AppCoordinator {
     return { kind: "persistence_degraded", snapshot: this.snapshot() };
   }
 
-  private reconcileAgent(
-    token: OperationToken,
-    agentId: AgentId,
-    status: AgentStatus,
-  ): IntentOutcome {
+  private reconcileAgent({
+    token,
+    agentId,
+    status,
+  }: EventOf<"agent_status_changed">): IntentOutcome {
     this.takeRound(token, "reconcile_agent", (one) => one.agentId === agentId);
     const beforeRevision = this.model.snapshot().revision;
     this.model.setAgentStatus(agentId, status);
     return this.settled([token], beforeRevision);
   }
 
-  private handleAgentExited(
-    token: OperationToken,
-    agentId: AgentId,
-  ): IntentOutcome {
+  private handleAgentExited({
+    token,
+    agentId,
+  }: EventOf<"agent_exited">): IntentOutcome {
     this.takeRound(token, "reconcile_agent", (one) => one.agentId === agentId);
     const canceledCloses = this.cancelAgentCloseAfterExit(agentId);
     const removed = this.model.workspaceForAgent(agentId) !== undefined;
@@ -1966,7 +1946,7 @@ export class AppCoordinator {
    * `take`, of a round. One something newer superseded is stale however long
    * ago that was: rounds are begun for as long as DevHub runs.
    */
-  private takeRound<K extends "reconcile_agent" | "reconcile_agents">(
+  private takeRound<K extends AgentRoundKind>(
     token: OperationToken,
     kind: K,
     is?: (round: Extract<Operation, { kind: K }>) => boolean,
@@ -2011,7 +1991,7 @@ export class AppCoordinator {
   private settled(
     ended: readonly OperationToken[],
     beforeRevision: number,
-  ): Extract<IntentOutcome, { kind: "noop" | "updated" }> {
+  ): ChangeOutcome {
     const snapshot = this.snapshot();
     const changed = snapshot.revision !== beforeRevision;
     if (changed) this.emit({ kind: "snapshot", snapshot });

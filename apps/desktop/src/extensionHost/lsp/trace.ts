@@ -33,6 +33,7 @@
  *   the record, and a message that is not JSON-RPC, carry their `anomaly`.
  */
 
+import { baseName } from "../../model/pathNames.js";
 import { withoutQuery } from "../../model/urlText.js";
 import { asRecord, isRecord, listIn } from "../../model/record.js";
 import { firstSaid, cutTo } from "../../model/cutText.js";
@@ -66,11 +67,16 @@ import {
   WorkspaceSymbolRequest,
 } from "vscode-languageserver-protocol/node";
 import { failureText } from "../../model/failure.js";
-import { setCapped } from "./capped.js";
-import { CANCEL_REQUEST, LSP_GONE, PROGRESS } from "./connection.js";
+import { setCapped } from "../../model/setCapped.js";
+import { CANCEL_REQUEST } from "../../ipc/extensionBroker.js";
+import { LSP_GONE, PROGRESS } from "./connection.js";
 import { messageTypeOf, severityOf } from "./convert.js";
 import { serverKey } from "./roots.js";
-import { REDACTED, scrubSecrets } from "../../model/secretShapes.js";
+import {
+  fieldNamesSecret,
+  REDACTED,
+  scrubSecrets,
+} from "../../model/secretShapes.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import {
   LSP_TRACE_ENTRIES as TRACE_ENTRIES,
@@ -80,6 +86,7 @@ import {
   type LspTraceStream,
   type LspDirection,
   type LspTraceSource,
+  type TraceStreams,
 } from "../../ipc/extensionHost.js";
 import { fnv1a } from "../../model/fnv1a.js";
 
@@ -104,23 +111,6 @@ export const ALWAYS_RECORDED: ReadonlySet<string> = new Set([
 
 // ---- redaction -------------------------------------------------------------------
 
-/** A key whose name ends so (lower case, separators dropped) holds a secret. */
-const SECRET_KEY_ENDINGS = [
-  "token",
-  "secret",
-  "password",
-  "passwd",
-  "passphrase",
-  "authorization",
-  "credential",
-  "credentials",
-  "cookie",
-  "apikey",
-  "privatekey",
-  "devicecode",
-  "usercode",
-] as const;
-
 /** LSP's own progress tokens: ids the protocol names, not secrets. */
 const PROTOCOL_TOKENS: ReadonlySet<string> = new Set([
   "token",
@@ -136,9 +126,7 @@ export function keyHolds(key: string): "secret" | "environment" | undefined {
   const name = key.toLowerCase().replace(/[^a-z0-9]/gu, "");
   if (ENVIRONMENT_KEYS.has(name)) return "environment";
   if (PROTOCOL_TOKENS.has(name)) return undefined;
-  return SECRET_KEY_ENDINGS.some((ending) => name.endsWith(ending))
-    ? "secret"
-    : undefined;
+  return fieldNamesSecret(name) ? "secret" : undefined;
 }
 
 /**
@@ -253,7 +241,10 @@ function keep(value: unknown, keeping: Keeping, depth = 0): JsonValue {
       for (const [key, item] of Object.entries(value)) {
         if (item === undefined) continue;
         const holds = keyHolds(key);
-        if (holds === "secret") out[key] = item === null ? null : REDACTED;
+        if (holds === "secret")
+          // Nothing, and yes or no, are no secret (`requiresAuth: true`).
+          out[key] =
+            item === null || typeof item === "boolean" ? item : REDACTED;
         else if (holds === "environment")
           out[key] = isRecord(item)
             ? Object.fromEntries(Object.keys(item).map((k) => [k, REDACTED]))
@@ -287,11 +278,11 @@ const jsonOf = (value: unknown): string => JSON.stringify(redact(value).value);
 function baseOf(uri: unknown): string | undefined {
   if (typeof uri !== "string") return undefined;
   const path = withoutQuery(uri);
-  const name = path.slice(path.lastIndexOf("/") + 1);
+  const name = baseName(path);
   try {
-    return decodeURIComponent(name) || path;
+    return decodeURIComponent(name);
   } catch {
-    return name || path;
+    return name;
   }
 }
 
@@ -895,10 +886,7 @@ export class TraceRing implements TraceSink {
 /** Where what is added goes: a page's port, as the client knows it. */
 export interface TraceWatcher {
   readonly closed: boolean;
-  notify(
-    method: "lsp/trace/entries",
-    params: { streams: LspTraceStream[] },
-  ): void;
+  notify(method: "lsp/trace/entries", params: TraceStreams): void;
 }
 
 /** `entries` of `ring`'s record, as a page is told them. */

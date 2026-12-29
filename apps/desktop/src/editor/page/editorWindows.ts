@@ -18,6 +18,7 @@
  * How an engine is wired to the page is the controller's (`engine`).
  */
 
+import type { BufferId } from "../core/types";
 import { isSeen } from "../../shell/window/focusAt";
 import type { Size } from "../../model/geometry";
 import type { MonospaceFont } from "../../model/fontFamily";
@@ -26,29 +27,28 @@ import type { EditorSettingKey } from "../../model/editorSettings";
 import type { EditorThemeWire } from "../../ipc/editor";
 import { hasKeys } from "../../shell/window/paneKeys";
 import { REDUCED_MOTION } from "../../shell/reducedMotion";
-import type { Engine } from "../core/engine";
-import type { ExecutorServices } from "../core/services";
+import type { MadeEngine } from "../core/createEngine";
 import type { OptionStore } from "../core/optionStore";
 import { EngineBuffer } from "../monaco/buffer";
 import { editorFloats, monaco } from "../monaco/load";
 import { editorOptions, fontOptions, windowOptions } from "../monaco/options";
 import { THEME_NAME } from "../monaco/theme";
 import { MonacoView } from "../monaco/view";
-import {
-  bufferOf,
-  type BufferNumber,
-  type Session,
-  type WindowId,
-} from "../session/model";
-import type { BufferTexts } from "./bufferTexts";
+import { bufferOf, type Session, type WindowId } from "../session/model";
 import { shownName } from "./frames";
 import { addPathLine, writePathLine } from "./pathLine";
 import { keepRestoredScroll, type WindowViews } from "./windowViews";
+import type { EditorController } from "./controller";
+import { hasNoArea, sameSize } from "../../model/geometry";
+
+/** A window, and the buffer it shows. */
+export interface ShownBuffer {
+  readonly window: WindowId;
+  readonly buffer: BufferId;
+}
 
 /** A window with its editor and engine: its place drawn, or current (`reconcile`). */
-export interface Mounted {
-  readonly window: WindowId;
-  readonly buffer: BufferNumber;
+export interface Mounted extends MadeEngine, ShownBuffer {
   readonly gen: number;
   /** The window as drawn: its editor's host, moved into its place's slot. */
   readonly frame: HTMLDivElement;
@@ -57,28 +57,35 @@ export interface Mounted {
   readonly floats: HTMLElement;
   readonly editor: monaco.editor.IStandaloneCodeEditor;
   readonly view: MonacoView;
-  readonly engine: Engine;
-  readonly services: ExecutorServices;
   readonly lines: EngineBuffer;
   readonly model: monaco.editor.ITextModel;
   readonly disposables: monaco.IDisposable[];
 }
 
+/** Whether `m` shows what its window shows in `session`: that buffer, and the text it has now (`Loaded.gen`). */
+export function showsStill(
+  m: Mounted,
+  session: Session,
+  texts: EditorController["texts"]["models"],
+): boolean {
+  return (
+    session.windows.get(m.window)?.buffer === m.buffer &&
+    texts.get(m.buffer)?.gen === m.gen
+  );
+}
+
 /** What a window's engine is made with, and what goes with it. */
-export type EngineParts = Pick<Mounted, "engine" | "services" | "disposables">;
+export type EngineParts = MadeEngine & Pick<Mounted, "disposables">;
 
 /** A window's editor, for the engine made on it. */
 export type WindowEditor = Omit<Mounted, keyof EngineParts>;
 
 /** What the windows need of the controller (`EditorController.windowsTarget`). */
-export interface EditorWindowsTarget {
-  readonly session: Session;
-  readonly texts: BufferTexts;
+export interface EditorWindowsTarget
+  extends Pick<EditorController, "session" | "texts" | "keysElsewhere"> {
   readonly options: OptionStore;
   /** A command is running: the engines on the call stack still use their editors. */
   readonly running: boolean;
-  /** Whether something beside the windows has the keys (the file tree, a picker). */
-  keysElsewhere(): boolean;
   /** The engine of `on`'s window; `now` is the window once it is there. */
   engine(on: WindowEditor, now: () => Mounted | undefined): EngineParts;
   /** `m` is there now. */
@@ -118,7 +125,7 @@ export class EditorWindows {
     this.reducedMotion = motion?.matches ?? false;
     motion?.addEventListener("change", (e) => {
       this.reducedMotion = e.matches;
-      for (const m of this.there.values()) this.applyOptions(m);
+      this.applyEveryOptions();
     });
     this.slotSizes = new ResizeObserver(() => {
       this.layout();
@@ -212,13 +219,7 @@ export class EditorWindows {
       (id) => this.slots.has(id) || id === s.current,
     );
     for (const [id, m] of [...this.there]) {
-      const win = s.windows.get(id);
-      const loaded = win && this.editor.texts.models.get(win.buffer);
-      const same =
-        win !== undefined &&
-        win.buffer === m.buffer &&
-        loaded !== undefined &&
-        loaded.gen === m.gen;
+      const same = showsStill(m, s, this.editor.texts.models);
       if (same && wanted.includes(id)) continue;
       if (same && !closed.has(id)) this.views.keep(m);
       if (this.editor.running) {
@@ -326,7 +327,7 @@ export class EditorWindows {
   }
 
   /** The window's options (`core/options/window.ts`) to its editor, when they changed. */
-  applyOptions(m: Mounted): void {
+  private applyOptions(m: Mounted): void {
     const get = (name: EditorSettingKey) =>
       this.editor.options.get(name, m.lines, m.window);
     const options = windowOptions(get, this.reducedMotion);
@@ -338,14 +339,16 @@ export class EditorWindows {
     m.view.setInvisibles(marks);
   }
 
+  /** `applyOptions` for every window: what the options say may have changed for any. */
+  applyEveryOptions(): void {
+    for (const m of this.there.values()) this.applyOptions(m);
+  }
+
   /** Each window's frame in its place, and its editor as large as its room there. */
   layout(): void {
     for (const m of this.there.values()) {
-      const { width, height } = this.placeFrame(m.window, m.frame);
-      const now = m.editor.getLayoutInfo();
-      if (now.width !== width || now.height !== height) {
-        m.editor.layout({ width, height });
-      }
+      const size = this.placeFrame(m.window, m.frame);
+      if (!sameSize(m.editor.getLayoutInfo(), size)) m.editor.layout(size);
     }
   }
 
@@ -370,7 +373,7 @@ export class EditorWindows {
       width: host?.clientWidth ?? 0,
       height: host?.clientHeight ?? 0,
     };
-    if (size.width > 0 && size.height > 0) this.lastSize = size;
+    if (!hasNoArea(size)) this.lastSize = size;
     return size;
   }
 

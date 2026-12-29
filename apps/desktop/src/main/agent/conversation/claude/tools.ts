@@ -18,8 +18,10 @@ import type {
 	CallTarget,
 	PlanStep,
 	RequestNote,
+	CallTitle,
 } from "../../../../model/conversation.js";
 import { firstLine, mcpToolTitle, titled, toolTitle } from "../toolTitle.js";
+import { countedWords } from "../../../../model/amounts.js";
 
 /** The tool whose permission request is a set of questions for the person. */
 export const ASK_USER_QUESTION = "AskUserQuestion";
@@ -27,8 +29,24 @@ export const ASK_USER_QUESTION = "AskUserQuestion";
 /** The tool that puts a plan before the person, whose request is agreed to or sent back. */
 export const EXIT_PLAN_MODE = "ExitPlanMode";
 
+/** The tool that sets the Agent's plan of steps. */
+export const TODO_WRITE = "TodoWrite";
+
+/** The tools of those schedules: the second is offered with the variable set too, so it is refused by name. */
+export const SCHEDULE_TOOLS = ["CronCreate", "ScheduleWakeup"] as const;
+
+/** The tool that runs a command. */
+export const BASH_TOOL = "Bash";
+
+/** The tool that starts a subagent, and the name it had. */
+export const AGENT_TOOL = "Agent";
+const TASK_TOOL = "Task";
+
 /** The tools that start a subagent. */
-export const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(["Task", "Agent"]);
+export const SUBAGENT_TOOLS: ReadonlySet<string> = new Set([
+	TASK_TOOL,
+	AGENT_TOOL,
+]);
 
 export interface ToolInputShape {
 	/** The key holding the target; the input must have it as text. */
@@ -73,7 +91,7 @@ function promptsAllowed(input: JsonObject): RequestNote | false {
 
 /** The tools a request is read of, and what each acts on. */
 export const SHAPES: Readonly<Record<string, ToolInputShape>> = {
-	Bash: {
+	[BASH_TOOL]: {
 		target: "command",
 		as: "command",
 		keys: [
@@ -120,7 +138,7 @@ export const SHAPES: Readonly<Record<string, ToolInputShape>> = {
 		notes: (input) => [
 			Array.isArray(input.edits) &&
 				input.edits.length > 1 && {
-					text: `変更 ${String(input.edits.length)} 件`,
+					text: countedWords("変更", input.edits.length),
 				},
 		],
 	},
@@ -191,7 +209,7 @@ export const SHAPES: Readonly<Record<string, ToolInputShape>> = {
 		heading: () => "ファイルの内容を検索",
 		notes: (input) => [within(input)],
 	},
-	ExitPlanMode: {
+	[EXIT_PLAN_MODE]: {
 		target: "plan",
 		as: "document",
 		keys: ["planFilePath", "allowedPrompts"],
@@ -225,8 +243,8 @@ export const SHAPES: Readonly<Record<string, ToolInputShape>> = {
 const TITLES: Readonly<
 	Record<string, (input: JsonObject) => string | undefined>
 > = {
-	Task: field("description"),
-	Agent: field("description"),
+	[TASK_TOOL]: field("description"),
+	[AGENT_TOOL]: field("description"),
 	SendMessage: (input) => {
 		const to = firstLine(input.to) ?? firstLine(input.recipient);
 		const summary = firstLine(input.summary);
@@ -252,14 +270,14 @@ const TITLES: Readonly<
 				: `${id} → ${status}`;
 	},
 	ToolSearch: field("query"),
-	AskUserQuestion: (input) =>
+	[ASK_USER_QUESTION]: (input) =>
 		Array.isArray(input.questions) && isJsonObject(input.questions[0])
 			? firstLine(input.questions[0].question)
 			: undefined,
 	// Tools whose title is their name: they take nothing that says more.
 	ListAgents: () => undefined,
-	ExitPlanMode: () => undefined,
-	TodoWrite: (input) => {
+	[EXIT_PLAN_MODE]: () => undefined,
+	[TODO_WRITE]: (input) => {
 		const plan = todoPlan(input);
 		return plan === undefined
 			? undefined
@@ -274,15 +292,15 @@ const TITLES: Readonly<
  * question, and says so. ExitPlanMode is the plan put before the person.
  */
 const SPOKEN: Readonly<Record<string, string>> = {
-	AskUserQuestion: "質問",
-	ExitPlanMode: "計画",
+	[ASK_USER_QUESTION]: "質問",
+	[EXIT_PLAN_MODE]: "計画",
 };
 
 /**
  * A call's title. An MCP tool's name is `mcp__server__tool`, and one this does
  * not know is titled as any CLI's (`toolTitle`).
  */
-export function claudeToolTitle(name: string, input: JsonObject): string {
+export function claudeToolTitle(name: string, input: JsonObject): CallTitle {
 	const mcp = /^mcp__(.+?)__(.+)$/u.exec(name);
 	if (mcp !== null) return mcpToolTitle(mcp[1]!, mcp[2]!, input);
 	const shown = Object.hasOwn(SPOKEN, name) ? SPOKEN[name]! : name;

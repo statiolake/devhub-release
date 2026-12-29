@@ -7,7 +7,15 @@
  * waits to be delivered, so there is no pending count.
  */
 
-import { QUIET } from "./quietBridge.testKit";
+// @vitest-environment jsdom
+
+/**
+ * The run mode in the window's status bar: the three modes side by side,
+ * the one in force filled, one press to change it; why the mode is as it
+ * is (saving by itself, the nightly switch) is the set's tooltip. Nothing
+ * waits to be delivered, so there is no pending count.
+ */
+
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -17,7 +25,6 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../ipc/appShell";
 import {
   EMPTY_BOARD,
   type OrchestratorBoardWire,
@@ -30,18 +37,15 @@ import { resetStatus, StatusPage } from "../statusBar/registry";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { agentsValue } from "./agents.fixture";
+import { boardBridge } from "./quietBridge.testKit.js";
+import { bareSnapshot } from "../snapshot.fixture.js";
+import { openAt } from "../../ipc/appShell.testKit.js";
 
 const runCommandLine = vi.fn(() => Promise.resolve(null));
-window.devhub = {
-  ...QUIET,
-  saveDraft: () => Promise.resolve(true),
-  getDraftPictures: () => Promise.resolve([]),
-  addDraftPicture: () => Promise.resolve(null),
-  dropDraftPicture: () => Promise.resolve(),
+window.devhub = boardBridge({
   openLink: vi.fn(() => Promise.resolve()),
   runCommandLine,
-  conversation: { resolvePaths: () => Promise.resolve([]) },
-} as unknown as typeof window.devhub;
+});
 
 forgetOrchestratorMemory();
 afterEach(() => {
@@ -72,18 +76,9 @@ function mount(
         })}
       >
         <OrchestratorBoard
-          snapshot={
-            {
-              workspaces: [
-                {
-                  id: "o",
-                  label: "orchestrator",
-                  root: "/o",
-                  agents: [{ id: "orch" }],
-                },
-              ],
-            } as unknown as AppSnapshotWire
-          }
+          snapshot={bareSnapshot({
+            workspaces: [openAt("o", "/o", "orch")],
+          })}
         />
       </AgentsValueProvider>
     </StatusPage.Provider>,
@@ -134,16 +129,25 @@ describe("the run mode's status item", () => {
     const resetsAt = Date.UTC(2026, 10, 5, 8, 0, 0);
     const board = {
       mode: "saving",
-      autoSaving: { cli: "claude", window: "5-hour", threshold: 80, resetsAt },
+      autoSaving: {
+        cli: "claude",
+        window: "5-hour",
+        durationMinutes: 300,
+        threshold: 80,
+        resetsAt,
+      },
     } as const;
     mount(board, {
       clis: [
-        { cli: "codex", windows: [{ window: "5-hour", usedPercent: 7 }] },
+        {
+          cli: "codex",
+          windows: [{ window: "5-hour", durationMinutes: 300, usedPercent: 7 }],
+        },
         {
           cli: "claude",
           windows: [
-            { window: "7-day", usedPercent: 12 },
-            { window: "5-hour", usedPercent: 82.4 },
+            { window: "7-day", durationMinutes: 10080, usedPercent: 12 },
+            { window: "5-hour", durationMinutes: 300, usedPercent: 82.4 },
           ],
         },
       ],

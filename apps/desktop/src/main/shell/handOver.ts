@@ -8,21 +8,22 @@
 import type { AppModel } from "../../model/appModel.js";
 import { type AgentId, type WorkspaceId } from "../../model/ids.js";
 import { namedFailure } from "../../model/failure.js";
-import type { IntentOutcome, UserIntent } from "../../model/intents.js";
+import type { IntentOutcome } from "../../model/intents.js";
 import { Refusal } from "../../model/refusal.js";
 import { agentUnmanageable } from "../../model/rowOffers.js";
 import { terminalAgentRefusal } from "../../model/turns.js";
 import type { LateServices } from "./lateServices.js";
 import type { Notices } from "./notices.js";
 import type { RepositoryStatusWatcher } from "./repositoryStatus.js";
+import type { Operations } from "./operations.js";
 
 export interface HandOverPorts {
 	readonly model: () => AppModel;
 	readonly services: Pick<LateServices, "orchestrator">;
 	readonly repositories: () => Pick<RepositoryStatusWatcher, "of">;
-	readonly dispatch: (intent: UserIntent) => Promise<IntentOutcome>;
+	readonly dispatch: Operations["dispatch"];
 	/** An Agent as the person knows it. */
-	readonly agentCalled: (agentId: AgentId) => string;
+	readonly agentCalled: AppModel["agentCalled"];
 	readonly notices: Pick<Notices, "sayFailure">;
 }
 

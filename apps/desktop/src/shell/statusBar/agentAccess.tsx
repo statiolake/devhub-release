@@ -52,14 +52,13 @@ import {
   type HeldGrants,
   type TerminalGrant,
 } from "../../model/grants";
-import { pagesTouched } from "../../model/pageKinds";
 import { CheckMenu } from "../components/CheckMenu";
 import { useModel } from "../model/documentModel";
 import { PageKindGlyph } from "../pane/PaneHandle";
 import { shellBridge } from "../window/bridge";
 import { raise } from "../failure";
 import { runCommandLine } from "../window/runCommandLine";
-import type { StatusItem, StatusChoice } from "./registry";
+import type { StatusItem } from "./registry";
 
 /** The hover of a grants item: what `whom` may do, where that was set, and how long a change made here lasts. */
 function grantsTip<G extends Grant>(
@@ -77,8 +76,8 @@ function grantsTip<G extends Grant>(
  * the checks of the groups that have a grant among `offered`.
  */
 function grantsItem<G extends Grant>(
-  item: Required<StatusChoice> & {
-    readonly order: number;
+  item: Pick<StatusItem, "id" | "order" | "tooltip"> & {
+    readonly label: string;
     readonly of: "browser" | "terminal";
     readonly held: HeldGrants<G>;
     readonly offered: readonly G[];
@@ -236,9 +235,10 @@ export function useAgentGrantsItems(
       workspaceId: workspace.id,
       name: agent.name,
       grants: agent.grants,
-      using: pagesTouched(workspace.touches, "browser").some(
-        ([, toucher]) => toucher === agentId,
-      ),
+      using:
+        workspace.touches?.some(
+          (one) => one.of === "browser" && one.agentId === agentId,
+        ) === true,
     };
   });
   if (found === undefined || found.grants === undefined) return [];

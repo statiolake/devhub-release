@@ -39,6 +39,7 @@
  *   by another `go` differs.
  */
 
+import type { PackageBin } from "./packages.js";
 import { PROBE_LIMITS } from "../runtime/remoteScript.js";
 import { endedAs, endedWords } from "../../model/endedWords.js";
 import { machineScript } from "../runtime/machineScript.js";
@@ -66,6 +67,7 @@ import {
 } from "./registry.js";
 import { bothRead, reasonIn, Refusal } from "../../model/refusal.js";
 import { linesJoined } from "../../model/cutText.js";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
 export type GolangPlan = Extract<PackagePlan, { kind: "golang" }>;
 
@@ -76,8 +78,7 @@ export type GoPlace = Pick<
 >;
 
 /** A bin of a golang package: a file at the package's top, run as itself. */
-export interface GolangBin {
-	readonly path: string;
+export interface GolangBin extends PackageBin {
 	readonly node: false;
 }
 
@@ -143,7 +144,7 @@ export function goModules(said: string): LockedArtifact[] {
 /** The place's `go`, by absolute path, or why there is none. */
 export async function findGo(place: GoPlace): Promise<string> {
 	const resolved = await programOn(place, "go");
-	if (resolved.kind === "absolute_path" && resolved.value.startsWith("/"))
+	if (resolved.kind === "absolute_path" && isAbsolutePath(resolved.value))
 		return resolved.value;
 	const { message, shown } = reasonIn(
 		resolved.kind === "unavailable"
@@ -197,6 +198,9 @@ function failureOf(stderr: Buffer): string {
 	return withoutLinks(linesJoined(programSaid(stderr.toString("utf8"))));
 }
 
+/** How long looking at, moving or removing a build's files on the place may take. */
+const FILES_MS = 60_000;
+
 /** The installed package's manifest, when the place has it. */
 export async function builtManifest(
 	place: GoPlace,
@@ -208,7 +212,7 @@ export async function builtManifest(
 			'if [ -f "$1" ]; then cat -- "$1" || exit 1; fi; exit 0',
 			[posix.join(directory, manifest)],
 		),
-		deadline: OperationDeadline.in(60_000),
+		deadline: OperationDeadline.in(FILES_MS),
 		cancel: new CancellationToken(),
 		limits: PROBE_LIMITS,
 	});
@@ -345,13 +349,19 @@ export async function goFinish(
 	const result = await place.exec({
 		argv: machineScript(
 			[
-				'cat > "$1/$3" || exit 1',
+				'cat > "$1/$3" && [ "$(($(wc -c < "$1/$3")))" -eq "$5" ] || exit 1',
 				'rm -rf -- "$2" && mkdir -p -- "$4" && mv -- "$1" "$2" || exit 1',
 			].join("\n"),
-			[built.staging, directory, manifest, posix.dirname(directory)],
+			[
+				built.staging,
+				directory,
+				manifest,
+				posix.dirname(directory),
+				String(Buffer.byteLength(text)),
+			],
 		),
 		stdin: new TextEncoder().encode(text),
-		deadline: OperationDeadline.in(60_000),
+		deadline: OperationDeadline.in(FILES_MS),
 		cancel: new CancellationToken(),
 		limits: PROBE_LIMITS,
 	});
@@ -367,7 +377,7 @@ export async function goDiscard(place: GoPlace, built: GoBuilt): Promise<void> {
 	await place
 		.exec({
 			argv: machineScript('rm -rf -- "$1"', [built.staging]),
-			deadline: OperationDeadline.in(60_000),
+			deadline: OperationDeadline.in(FILES_MS),
 			cancel: new CancellationToken(),
 			limits: PROBE_LIMITS,
 		})

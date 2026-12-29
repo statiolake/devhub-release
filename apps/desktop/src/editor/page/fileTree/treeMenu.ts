@@ -11,40 +11,60 @@ import {
   type FileTreeCommandId,
 } from "../../../model/fileTreeCommands";
 import { menuLabel } from "../menuKeys";
-import { placeBindings } from "../personKeymap";
-import { pageCommandName } from "../../../model/pagePlaces";
+import { placeSequences } from "../personKeymap";
+
+/** An item, and what choosing it does. */
+export interface TreeMenuItem {
+  readonly item: ContextMenuItem;
+  readonly act:
+    | { readonly kind: "command"; readonly id: FileTreeCommandId }
+    | {
+        readonly kind: "entry";
+        readonly repository: string;
+        readonly entry: string;
+      };
+}
 
 /** The menu's items on a row: the commands `applies` says can act on it, then the extensions' entries for it. */
 export function treeMenuItems(
   offered: readonly FileTreeCommandsWire[],
   folder: boolean,
   applies: (id: FileTreeCommandId) => boolean,
-): readonly ContextMenuItem[] {
-  const extensions = offered.flatMap((one) =>
-    one.entries
+): readonly TreeMenuItem[] {
+  const extensions = offered.flatMap(({ repository, entries }) =>
+    entries
       .filter((entry) => fileTreeEntryHolds(entry, folder))
-      .map((entry) => ({
-        id: `ext\u0000${one.repository}\u0000${entry.id}`,
-        label: entry.title,
-      })),
+      .map((entry) => ({ repository, entry })),
   );
-  const bindings = placeBindings("files");
+  const labels = setApart(
+    extensions.map(({ repository, entry }) => ({
+      id: `${repository} ${entry.id}`,
+      label: entry.title,
+    })),
+  );
   const items = FILE_TREE_COMMANDS.map(
-    ({ id, title, group }, i): ContextMenuItem => {
-      const name = pageCommandName("files", id);
+    ({ id, title, group }, i): TreeMenuItem => {
       const before = FILE_TREE_COMMANDS[i - 1];
       return {
-        id,
-        ...menuLabel(
-          title,
-          bindings.filter((one) => one.command === name).map((one) => one.keys),
-        ),
-        ...(before !== undefined && before.group !== group
-          ? { separatorBefore: true as const }
-          : {}),
-        ...(applies(id) ? {} : { enabled: false as const }),
+        item: {
+          id,
+          ...menuLabel(title, placeSequences("files", id)),
+          ...(before !== undefined && before.group !== group
+            ? { separatorBefore: true as const }
+            : {}),
+          ...(applies(id) ? {} : { enabled: false as const }),
+        },
+        act: { kind: "command", id },
       };
     },
   );
-  return [...items, ...setApart(extensions)];
+  return [
+    ...items,
+    ...extensions.map(
+      ({ repository, entry }, i): TreeMenuItem => ({
+        item: labels[i]!,
+        act: { kind: "entry", repository, entry: entry.id },
+      }),
+    ),
+  ];
 }

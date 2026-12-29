@@ -6,7 +6,7 @@
  *
  * Alike and not of these: a pane's place in its tab, counted in cells
  * (`CellRect`, `model/layoutPlaces.ts`), how deep something is cut from each
- * side (`Edges`, `shell/window/paneScene.ts`), and what Chromium's debugger
+ * side (`Cuts`, `shell/window/paneScene.ts`), and what Chromium's debugger
  * says of an element, in the web page's own pixels
  * (`main/browser/pagePoint.ts`).
  */
@@ -21,6 +21,25 @@ export interface Size {
   readonly height: number;
 }
 
+/** A terminal's size, in cells. */
+export interface GridSize {
+  readonly cols: number;
+  readonly rows: number;
+}
+
+export function sameGrid(a: GridSize, b: GridSize): boolean {
+  return a.cols === b.cols && a.rows === b.rows;
+}
+
+/** Whether two points are one; two that are nowhere are too. */
+export function samePoint(a: Point | undefined, b: Point | undefined): boolean {
+  return a?.x === b?.x && a?.y === b?.y;
+}
+
+export function sameSize(a: Size, b: Size): boolean {
+  return a.width === b.width && a.height === b.height;
+}
+
 /** A place by its corner and its size: how one is laid. */
 export interface LayoutRect extends Point, Size {}
 
@@ -32,8 +51,11 @@ export interface Edges {
   readonly left: number;
 }
 
+/** Where a box's top left corner is put, as CSS says it. */
+export type Corner = Pick<Edges, "left" | "top">;
+
 /** Where an element's box is, in whole pixels: what main lays something over. */
-export function wholeRect(box: Size & Pick<Edges, "left" | "top">): LayoutRect {
+export function wholeRect(box: Size & Corner): LayoutRect {
   return {
     x: Math.round(box.left),
     y: Math.round(box.top),
@@ -47,7 +69,7 @@ export function wholeOf({ width, height }: Size): LayoutRect {
   return { x: 0, y: 0, width, height };
 }
 
-/** Whether `box` has no area: an element not laid out measures so, and is nowhere. */
+/** Whether `box` has no area: an element not laid out measures so, and is nowhere; a picture that says so has no size of its own. */
 export function hasNoArea({ width, height }: Size): boolean {
   return width <= 0 || height <= 0;
 }
@@ -75,22 +97,27 @@ export function sameRect(
   one: LayoutRect | undefined,
   other: LayoutRect,
 ): boolean {
+  return one !== undefined && samePoint(one, other) && sameSize(one, other);
+}
+
+export function sameEdges(a: Edges, b: Edges): boolean {
   return (
-    one !== undefined &&
-    one.x === other.x &&
-    one.y === other.y &&
-    one.width === other.width &&
-    one.height === other.height
+    a.left === b.left &&
+    a.top === b.top &&
+    a.right === b.right &&
+    a.bottom === b.bottom
   );
 }
 
 /** Whether two boxes share any area. */
 export function boxesOverlap(a: LayoutRect, b: LayoutRect): boolean {
+  return edgesOverlap(edgesOf(a), edgesOf(b));
+}
+
+/** The same of two boxes known by their edges. */
+export function edgesOverlap(a: Edges, b: Edges): boolean {
   return (
-    a.x < b.x + b.width &&
-    b.x < a.x + a.width &&
-    a.y < b.y + b.height &&
-    b.y < a.y + a.height
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
   );
 }
 

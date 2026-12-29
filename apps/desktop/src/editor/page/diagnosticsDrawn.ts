@@ -4,35 +4,27 @@
  * decorations, and each window's signs and virtual text.
  */
 
-import { primaryOf } from "../core/types";
+import { type BufferId, primaryOf } from "../core/types";
 import type { EditorSettingKey } from "../../model/editorSettings";
 import type { TextBuffer } from "../core/buffer";
 import type { Diagnostic } from "../../model/languageRequests";
 import type { OptionStore } from "../core/optionStore";
 import type { DiagnosticDrawing } from "../core/options/diagnosticopt";
 import { MonacoBuffer } from "../monaco/buffer";
-import {
-  machinePath,
-  type BufferNumber,
-  type Session,
-  type WindowId,
-} from "../session/model";
-import type { BufferTexts } from "./bufferTexts";
+import { machinePath, type WindowId } from "../session/model";
 import type { ExtensionDiagnostics } from "./diagnostics";
-import type { EditorWindows, Mounted } from "./editorWindows";
-import type { ExtensionEditor } from "./extensionEditor";
-import type { PageHosts } from "./hosts";
+import type { Mounted } from "./editorWindows";
 import { DecorationSync, MarkerSync, WindowDiagnostics } from "./markers";
+import type { EditorController } from "./controller";
 
 /** What this needs of the controller (`EditorController.diagnosticsTarget`). */
-export interface DiagnosticsDrawnTarget {
-  readonly session: Session;
+export interface DiagnosticsDrawnTarget
+  extends Pick<
+    EditorController,
+    "session" | "texts" | "windows" | "hosts" | "extensionEditor"
+  > {
   readonly options: OptionStore;
-  readonly texts: BufferTexts;
-  readonly windows: EditorWindows;
-  readonly hosts: PageHosts;
   readonly extensions: ExtensionDiagnostics;
-  readonly extensionEditor: ExtensionEditor;
 }
 
 export class DiagnosticsDrawn {
@@ -42,12 +34,12 @@ export class DiagnosticsDrawn {
 
   constructor(private readonly editor: DiagnosticsDrawnTarget) {}
 
-  private pathOf(buffer: BufferNumber): string | undefined {
+  private pathOf(buffer: BufferId): string | undefined {
     return machinePath(this.editor.session.buffers.get(buffer));
   }
 
   /** A buffer's diagnostics: its servers' joined with the extensions' of its file. */
-  of(buffer: BufferNumber): readonly Diagnostic[] {
+  of(buffer: BufferId): readonly Diagnostic[] {
     return this.editor.extensions.join(
       this.editor.hosts.diagnostics(buffer),
       this.pathOf(buffer),

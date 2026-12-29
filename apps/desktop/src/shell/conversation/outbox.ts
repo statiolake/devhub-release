@@ -25,8 +25,9 @@
  * own values are never drawn over: they are the session's to change.
  */
 
-import { WAITING } from "../../model/conversation";
+import type { ConversationSnapshot } from "../../ipc/conversation";
 import {
+  WAITING,
   newPendingId,
   type HeldReceipt,
   type SentImage,
@@ -39,12 +40,12 @@ import { clearOf, standingOf } from "../../model/conversationStanding";
 import type { DraftLeft } from "../../model/draft";
 
 /** What a page draws of a conversation: which of its attachments', and how far that is folded. */
-export interface Drawn {
-  readonly transcript: Transcript;
-  /** Counts the page's attachments: each starts from a snapshot of its own. */
+export interface Drawn extends ConversationSnapshot {
+  /**
+   * Counts the page's attachments: each starts from a snapshot of its own,
+   * and revisions, one engine's, are compared within one only.
+   */
   readonly attachment: number;
-  /** Revisions are one engine's: they are compared within an attachment only. */
-  readonly revision: number;
 }
 
 /** What is drawn of it: a message, or a control that is Busy. */

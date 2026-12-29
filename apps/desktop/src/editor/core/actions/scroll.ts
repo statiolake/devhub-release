@@ -22,7 +22,8 @@
  */
 
 import { clamp } from "../../../model/clamp";
-import { lineEnd } from "../buffer";
+import { halfPage } from "../../../model/halfPage";
+import { lineEnd, lineWithin } from "../buffer";
 import { clampPos } from "../cursors";
 import type {
   ChangeContext,
@@ -35,7 +36,7 @@ import { defineAction, defineState } from "../registry";
 import { startOfLine } from "../options/startofline";
 import { scrolloff } from "../options/window";
 import { primaryOf, isVisual, type Cursor, type Pos } from "../types";
-import { cursorRows, rowOf, type ScrollPlace } from "../view";
+import { cursorRows, rowOf, type ScrollPlace, type ViewLines } from "../view";
 import { firstNonBlankOf } from "../targets";
 
 /** `CTRL-D` / `CTRL-U`'s amount: the last count given, 0 for half a window. */
@@ -45,11 +46,7 @@ export const scrollAmount = defineState<number>({
   init: () => 0,
 });
 
-function window(ctx: CommandContext): {
-  first: number;
-  last: number;
-  total: number;
-} {
+function window(ctx: CommandContext): ViewLines & { readonly total: number } {
   return { ...ctx.view.visibleViewLines(), total: ctx.view.viewLineCount() };
 }
 
@@ -142,11 +139,11 @@ export const scrollUp = defineAction({
 });
 
 /** The amount `CTRL-D` and `CTRL-U` move: a count sets it for the next ones too. */
-function halfPage(ctx: ChangeContext): number {
+function scrolledBy(ctx: ChangeContext): number {
   if (ctx.count !== undefined) ctx.set(scrollAmount, ctx.count);
   const set = ctx.get(scrollAmount);
   // half the window's height, also with the end of the file on screen
-  return set > 0 ? set : Math.max(Math.floor(ctx.view.windowRows() / 2), 1);
+  return set > 0 ? set : halfPage(ctx.view.windowRows());
 }
 
 /** Every cursor `rows` view lines down (negative: up), within the file. */
@@ -170,7 +167,7 @@ export const scrollHalfDown = defineAction({
       ctx.fail();
       return;
     }
-    const amount = halfPage(ctx);
+    const amount = scrolledBy(ctx);
     const by = Math.min(amount, total - last);
     if (by > 0) ctx.view.scrollByViewLines(by);
     moveAll(ctx, amount, total);
@@ -190,7 +187,7 @@ export const scrollHalfUp = defineAction({
       ctx.fail();
       return;
     }
-    const amount = halfPage(ctx);
+    const amount = scrolledBy(ctx);
     const by = Math.min(amount, first - 1);
     if (by > 0) ctx.view.scrollByViewLines(-by);
     moveAll(ctx, -amount, total);
@@ -231,7 +228,7 @@ function scrollLine(
   const primary = ctx.cursors.cursors[index];
   let line = primary.head.lineNumber;
   if (ctx.count !== undefined) {
-    line = Math.min(ctx.count, ctx.buffer.getLineCount());
+    line = lineWithin(ctx.buffer, ctx.count);
     const x = firstNonBlank ? "nonBlank" : primary.wantX;
     ctx.placeCursors([placeOnLine(ctx, primary, line, x)], 0);
   } else if (firstNonBlank) {

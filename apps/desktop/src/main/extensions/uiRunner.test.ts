@@ -4,9 +4,9 @@
  * The runner itself, in Electron, is `test/extensionHost/`'s.
  */
 
+import type { EventPort } from "../../ipc/eventPort.js";
 import { describe, expect, it } from "vitest";
 import type { UiPartStart } from "../../extensionUiRunner/protocol.js";
-import type { MeshPort } from "../extensionHosts/hosts.js";
 import { UiRunner, type RunnerPage } from "./uiRunner.js";
 
 const START: UiPartStart = {
@@ -16,7 +16,7 @@ const START: UiPartStart = {
 	format: "module",
 	hangMs: 10_000,
 };
-const PORT = {} as MeshPort;
+const PORT = {} as EventPort;
 
 function fakePages(loaded: () => Promise<void> = () => Promise.resolve()) {
 	const pages: {
@@ -26,21 +26,20 @@ function fakePages(loaded: () => Promise<void> = () => Promise.resolve()) {
 	}[] = [];
 	const open = (): RunnerPage => {
 		let gone: (reason: string) => void = () => undefined;
-		const entry = {
+		const entry: (typeof pages)[number] = {
 			ran: 0,
-			gone: (reason: string) => gone(reason),
-			page: undefined as unknown as RunnerPage,
-		};
-		entry.page = {
-			loaded: loaded(),
-			run: () => {
-				entry.ran += 1;
+			gone: (reason) => gone(reason),
+			page: {
+				loaded: loaded(),
+				run: () => {
+					entry.ran += 1;
+				},
+				endAll: () => undefined,
+				onGone: (listener) => {
+					gone = listener;
+				},
+				close: () => undefined,
 			},
-			endAll: () => undefined,
-			onGone: (listener) => {
-				gone = listener;
-			},
-			close: () => undefined,
 		};
 		pages.push(entry);
 		return entry.page;

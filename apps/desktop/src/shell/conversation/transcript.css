@@ -48,11 +48,6 @@
   flex-direction: column;
 }
 
-/* The find bar, under the pane's header. */
-.conversation-surface .find-bar {
-  top: calc(2 * var(--inset) + var(--control-height-small));
-}
-
 .conversation-body[hidden] {
   display: none;
 }
@@ -107,18 +102,16 @@
   /* A disclosure opens to its height, which is `auto` (below). */
   interpolate-size: allow-keywords;
   max-width: var(--column-width);
-  /* It starts under the line the page's status bar and the pane's handle
-     share, and scrolls beneath both. */
-  padding: calc(2 * var(--inset) + var(--control-height-small)) var(--gutter)
-    var(--space-2);
+  /* It starts under the pane's handle's line, and scrolls beneath it. */
+  padding: var(--handle-line) var(--gutter) var(--space-2);
   margin: 0 auto;
 }
 
 /* The transcript is text to read and quote: it is selectable
    (`conversation-selectable`, granted in `tokens.css` and let through by the
-   page's selection guard). Only the controls in it are not, and a wait: its
-   words are DevHub's, in no copy of the conversation. */
-.conversation-selectable :is(button, select, .mac-wait, .mac-wait *) {
+   page's selection guard). A wait in it is not: its words are
+   DevHub's, in no copy of the conversation. */
+.conversation-selectable .mac-wait {
   user-select: none;
 }
 
@@ -302,7 +295,7 @@
 }
 
 .conversation-transcript[data-settled] > .conversation-activity {
-  animation: conversation-rise-in var(--motion-slow) var(--ease-enter);
+  animation: mac-arrive var(--motion-slow) var(--ease-enter);
 }
 
 .conversation-activity[data-leaving] {
@@ -342,7 +335,7 @@
    disclosure's own height — never anything while it streams.
 
    Three arrivals, by what arrives:
-   - `conversation-rise-in`: content — an entry, a card, a queued message.
+   - `mac-arrive`: content — an entry, a card, a queued message.
      It rises `--motion-rise`, grows from `--motion-scale-in` and fades in.
    - `picker-popover-in`: a popover, grown from the edge it opens from.
    - `mac-pop-in`: a small control that pops into being (the way
@@ -350,18 +343,11 @@
 
    New entries rise in, but only those `useFreshEntries` marks: output that
    arrived, not a transcript being loaded or redrawn. */
-@keyframes conversation-rise-in {
-  from {
-    opacity: 0;
-    transform: translateY(var(--motion-rise)) scale(var(--motion-scale-in));
-  }
-}
-
 /* An entry grows from the side it stands on: the person's from the right,
    everything else from the left. */
 .conversation-entry[data-fresh] {
   transform-origin: 0 100%;
-  animation: conversation-rise-in var(--motion-slow) var(--ease-enter);
+  animation: mac-arrive var(--motion-slow) var(--ease-enter);
 }
 
 .conversation-entry[data-fresh]:is([data-kind="user"], [data-kind="answer"]),

@@ -1,3 +1,4 @@
+import { hushed } from "../../../model/console.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VERB_CARDS, type CardedVerb } from "../../../model/verbCards.js";
 import { resetLifecycleForTests, shutdown } from "../../shell/lifecycle.js";
@@ -64,7 +65,7 @@ describe("who may run what", () => {
 	}, 60_000);
 
 	it("while DevHub quits, is only to read", async () => {
-		vi.spyOn(console, "log").mockImplementation(() => undefined);
+		hushed("log");
 		// DevHub held in its shutdown's first step (`shell/lifecycle.ts`).
 		void shutdown(
 			{

@@ -22,6 +22,7 @@ import {
 } from "../../model/notificationHistory";
 import { NotificationHistory } from "./NotificationHistory";
 import { readSheet } from "../../../test/sheet";
+import { shellBridgeOf } from "../bridge.testKit.js";
 
 afterEach(cleanup);
 
@@ -114,7 +115,7 @@ describe("the notification history", () => {
   it("has one control of its own, clear all, and none when there is nothing to clear", () => {
     const onDismiss = vi.fn();
     const runCommandLine = vi.fn(async () => null);
-    window.devhub = { runCommandLine };
+    window.devhub = shellBridgeOf({ runCommandLine });
     render(<NotificationHistory rows={ROWS} onDismiss={onDismiss} />);
     fireEvent.click(screen.getByRole("button", { name: "すべて消す" }));
     // Its command, and the history put away.

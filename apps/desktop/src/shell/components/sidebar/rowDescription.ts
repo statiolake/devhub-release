@@ -1,3 +1,4 @@
+import { isClosing } from "../../../model/close";
 import type { WorkspaceId } from "../../../model/ids";
 import type { WorkspaceRepository } from "../../../model/workspaceRepository";
 import { taskMark } from "../../../model/orchestrationIds";
@@ -47,7 +48,7 @@ import {
   type TaskStateKind,
 } from "../../../model/taskState";
 import { isGitHubPage } from "../../githubPage";
-import { LOOP_SENTENCE } from "../../../model/agentLoop";
+import { LOOP_SENTENCE, LOOP_WORD } from "../../../model/agentLoop";
 import {
   ASLEEP_SENTENCE,
   ASLEEP_WORD,
@@ -59,7 +60,6 @@ import {
   agentStatus,
   TROUBLE_STOPPED_WORD,
   troubleStopped,
-  unreadShows,
 } from "../StatusMark";
 import { agentFailureLabel } from "../../../model/agentFailureWords";
 import { launchNote } from "../../../model/agentLaunchWords";
@@ -68,7 +68,7 @@ import {
   closeFailureLabel,
 } from "../../../model/closeFailureWords";
 import { isHomePath } from "../../../model/homePath";
-import { agentWord } from "./status";
+import { agentWord, withUnread } from "./status";
 
 /**
  * The mark an Agent's row wears for its task's state: the hourglass for one
@@ -109,9 +109,8 @@ const NEEDS_ACTION_WORDS: Readonly<Record<NeedsActionKind, string>> = {
  * list into the sentence a reader hears — `spoken` where a fact has words of
  * its own, the fact itself where the fact *is* the words. `tooltipLines` turns
  * the same list into the lines the tooltip page draws, each behind the same
- * mark the row would have drawn. Neither is composed twice, which is how a row
- * used to end up naming its Issue to one reader and not the other with nobody
- * able to tell.
+ * mark the row would have drawn. Neither is composed twice, so a row never
+ * names its Issue to one reader and not the other.
  *
  * The composition rule is the row's own facts, in the order a person asks for
  * them: what it is, where it is, what it is a checkout of, what it is on, what
@@ -162,17 +161,16 @@ export function tooltipLines(facts: readonly RowFact[]): TooltipLine[] {
 /**
  * Which silhouette a Workspace wears: a folder, or a folder somewhere else.
  *
- * Two, where there were four. A repository and a worktree of one used to have
- * marks of their own, and the column paid for it twice: three silhouettes that
- * have to be told apart at thirteen pixels are three silhouettes a person has
- * to *learn*, and what they bought was a distinction — this checkout is a
- * worktree — that changes nothing about what the row is or what you can do to
- * it. Every Workspace is a folder you have open. Which kind of checkout it is
+ * Two, and none of its own for a repository or a worktree of one: silhouettes
+ * that have to be told apart at thirteen pixels are silhouettes a person has
+ * to *learn*, for a distinction — this checkout is a worktree — that changes
+ * nothing about what the row is or what you can do to it. Every Workspace is
+ * a folder you have open. Which kind of checkout it is
  * is in the row's facts, where it is a word rather than a shape — a line in
  * the row's tooltip behind the `worktree` and `repository` marks, which are
  * drawn there and nowhere on the row.
  *
- * The one distinction that survives is *where*: a folder on another machine is
+ * The one distinction it makes is *where*: a folder on another machine is
  * a different thing to open, a different thing to close and a different place
  * for an Agent to run, and it is the fact a person needs before any other. It
  * is also the only one this column can carry, being the only mark the rail
@@ -578,7 +576,7 @@ export function agentAsleep(agent: AgentWire): boolean {
  */
 export function agentNote(agent: AgentWire): string | undefined {
   const { close } = agent;
-  if (close.kind === "running") return CLOSING_WORD;
+  if (isClosing(agent)) return CLOSING_WORD;
   if (close.kind === "failed") return closeDiagnosticLabel(close.diagnostic);
   if (agent.failure) return agentFailureLabel(agent.failure);
   if (agent.launch?.kind === "under_way") return launchNote(agent.launch.step);
@@ -608,13 +606,33 @@ function openingFact(state: WorkspaceWire["state"]): RowFact | undefined {
   }
 }
 
+/** Who pays for it, where that is not the plan it was started on: the row's tags, in words. */
+function payingFacts(agent: AgentWire): (RowFact | undefined)[] {
+  return [
+    agent.billing === "api"
+      ? {
+          text:
+            agent.billingVia === "profile"
+              ? "API 課金: プロファイルが CLI に API キーを渡している"
+              : "API 課金: Claude のサブスクリプションが使用上限に達している",
+          style: "muted",
+        }
+      : undefined,
+    agent.account === undefined
+      ? undefined
+      : {
+          text: `Claude アカウント「${agent.account}」で実行中: 起動時のアカウントが上限に達した`,
+          style: "muted",
+        },
+  ];
+}
+
 export function agentRowFacts(
   agent: AgentWire,
   /** The Workspace this Agent is in, for the fact that says which. */
-  owner?: { readonly label: string; readonly icon: GlyphName },
+  owner?: Pick<RowFact, "icon" | "text">,
 ): RowFact[] {
   const note = agentNote(agent);
-  const unread = unreadShows(agent.drawn.status, agent.drawn.unread);
   return said([
     { text: agent.name, style: "name" },
     // What it is doing, in its own colour — the one coloured thing anywhere in
@@ -625,11 +643,12 @@ export function agentRowFacts(
     agent.launch !== undefined
       ? undefined
       : {
-          status: agentStatus(agent.drawn.status, agent.drawn.unread),
-          text: agentWord(agent.drawn.status, agent.drawn.unread),
-          spoken: unread
-            ? `${agentStatusWord(agent.drawn.status)} エージェント、未読`
-            : `${agentStatusWord(agent.drawn.status)} エージェント`,
+          status: agentStatus(agent.drawn),
+          text: agentWord(agent.drawn),
+          spoken: withUnread(
+            `${agentStatusWord(agent.drawn.status)} エージェント`,
+            agent.drawn,
+          ),
         },
     // What it says it is doing, in its own words.
     agent.activity === undefined
@@ -641,14 +660,11 @@ export function agentRowFacts(
       : agentAsleep(agent)
         ? { text: ASLEEP_WORD, style: "muted" }
         : undefined,
-    agent.loop !== undefined
-      ? { text: "繰り返し中", style: "muted" }
-      : undefined,
+    agent.loop !== undefined ? { text: LOOP_WORD, style: "muted" } : undefined,
+    ...payingFacts(agent),
     // Why it may not be doing what its status says.
     note === undefined ? undefined : { text: note, style: "note" },
-    owner === undefined
-      ? undefined
-      : { icon: owner.icon, text: owner.label, style: "muted" },
+    owner === undefined ? undefined : { ...owner, style: "muted" },
   ]);
 }
 
@@ -668,17 +684,23 @@ export function agentTooltipFacts(
   /** The model it was given over its profile's own (`chosenModel`). */
   model?: string,
 ): RowFact[] {
+  // A close that failed is said with what the row's × does about it (below).
+  const note = agent.close.kind === "failed" ? undefined : agentNote(agent);
   return said([
     {
-      status: agentStatus(agent.drawn.status, agent.drawn.unread),
+      status: agentStatus(agent.drawn),
       text: agent.name,
     },
+    // Why it may not be doing what its mark says: faded out on a full row,
+    // and nowhere else on the rail.
+    note === undefined ? undefined : { text: note, style: "note" },
     agent.activity !== undefined
       ? { text: agent.activity, style: "muted" }
       : undefined,
     model === undefined
       ? undefined
       : { text: `モデル: ${model}`, style: "muted" },
+    ...payingFacts(agent),
     agent.managed === true
       ? {
           icon: "orchestrator",

@@ -1,4 +1,4 @@
-import type { EventPort } from "../../ipc/eventPort.js";
+import type { EventPort, PortPair } from "../../ipc/eventPort.js";
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 import { LocalRuntime } from "../runtime/local.js";
@@ -9,7 +9,6 @@ import {
 	exitStatus,
 	runToolchain,
 	toolchainTargetFor,
-	type PortPair,
 } from "./toolchainRun.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
@@ -42,7 +41,9 @@ function connection() {
 	const fake: ToolchainConnection = {
 		send: (frame) => {
 			frames.push(frame as Record<string, string>);
+			return true;
 		},
+		drained: () => Promise.resolve(),
 		onInput: (listener) => {
 			input = listener;
 		},
@@ -138,7 +139,9 @@ describe("devhub toolchain, app side", () => {
 	it("reads a signal as 128 plus its number", () => {
 		expect(exitStatus(null, "SIGKILL")).toBe(137);
 		expect(exitStatus(0, null)).toBe(0);
-		expect(() => exitStatus(null, null)).toThrow(/without an exit status/u);
+		expect(() => exitStatus(null, null)).toThrow(
+			/終了ステータスが分かりません/u,
+		);
 	});
 });
 

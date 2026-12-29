@@ -11,6 +11,7 @@
  * main adds, and one the projection (`main/shell/snapshotWire.ts`) says in another way.
  */
 
+import type { TerminalFont } from "../model/fontFamily.js";
 import type { PageId } from "../model/pageId.js";
 import type { ExtensionTaskEntries } from "../model/taskCommands.js";
 import type { QuestionInput } from "../model/questionInput.js";
@@ -43,11 +44,13 @@ import type {
 	AgentSnapshot as ModelAgent,
 	AppSnapshot as ModelSnapshot,
 	WorkspaceSnapshot as ModelWorkspace,
+	PageTouches,
 } from "../model/appModel.js";
 import type { PromptCache } from "../model/usage.js";
 import type { MachineSilence } from "../model/machineSilence.js";
 import { type AgentId, type WorkspaceId } from "../model/ids.js";
 import type { TitleBarMode } from "../model/configTables/appearance.js";
+import type { MacOptionIsMeta } from "../model/configTables/terminal.js";
 import { AGENT_NAME_RULE, isAgentName } from "../model/agentName.js";
 import type { AgentFailure } from "../model/agentFailure.js";
 import type { AgentLaunch } from "../model/agentLaunch.js";
@@ -77,6 +80,7 @@ import {
 	smartButtonsSpot,
 } from "../model/smartButtons.js";
 import type { TerminalActivity } from "../model/terminalActivity.js";
+import type { KeysByLine } from "../model/keybindings.js";
 
 export interface AgentProfileWire
 	extends Sent<
@@ -119,7 +123,7 @@ export const AGENT_FAILURE_FIELDS = {
 	code: true,
 	reason: { message: true, shown: true },
 	retryable: true,
-	signIn: { state: true, host: true, url: true },
+	signIn: { kind: true, host: true, url: true },
 } as const satisfies SentFields<AgentFailure>;
 export type AgentFailureStateWire = Sent<
 	AgentFailure,
@@ -210,11 +214,9 @@ export interface AgentWire extends Sent<ModelAgent, typeof AGENT_FIELDS> {
 /**
  * No colour scheme here: the shell chrome takes its colours from the colour
  * theme DevHub wears, so "light or dark" is already answered by the theme the
- * person chose. This carried a `colorScheme` that was the constant `"light"`
- * however the app was actually painted — a field the page could read, believe
- * and be wrong about.
+ * person chose.
  */
-export interface AppAppearanceWire {
+export interface AppAppearanceWire extends TerminalFont {
 	/**
 	 * Which chrome this window was built with.
 	 *
@@ -228,10 +230,6 @@ export interface AppAppearanceWire {
 	 * like".
 	 */
 	readonly titleBar: TitleBarMode;
-	readonly terminalFontFamily: string;
-	/** `[appearance] terminal_font_size`, unzoomed: the zoom is `terminalZoom`. */
-	readonly terminalFontSize: number;
-	readonly terminalLineHeight: number;
 	/**
 	 * The Agent panes' zoom, as a page zoom factor (`1.5` is 150 %): DevHub's
 	 * own state, never the settings file's (`model/terminalZoom.ts`). The
@@ -246,11 +244,11 @@ export interface AppAppearanceWire {
 	readonly terminalMargin: number;
 	readonly terminalTheme: TerminalThemeWire;
 	/**
-	 * `[terminal] mac_option_is_meta`: `false`, `true` or `"left"`. It rides
+	 * `[terminal] mac_option_is_meta`. It rides
 	 * with the appearance because it is read by the same surfaces at the same
 	 * moments — when a terminal is built, and live whenever settings change.
 	 */
-	readonly terminalMacOptionIsMeta: boolean | "left";
+	readonly terminalMacOptionIsMeta: MacOptionIsMeta;
 }
 /** What the Orchestrator screen's left pane shows: a view, or a page over it. */
 const ORCHESTRATOR_PLACE_FIELDS = {
@@ -400,8 +398,6 @@ export const pageIntent = kinds("type", {
 	},
 });
 export type PageIntent = Taken<typeof pageIntent>;
-/** The same as a page spells it, its ids plain text. */
-export type AppIntentWire = PageIntent;
 
 export interface AppSnapshotWire
 	extends Sent<
@@ -448,7 +444,7 @@ export interface AppSnapshotWire
 	 * Main's, added to the model's snapshot (`projected`); absent: not said
 	 * yet, and a hint is its name alone.
 	 */
-	readonly keysByLine?: Readonly<Record<string, readonly string[]>>;
+	readonly keysByLine?: KeysByLine;
 	/**
 	 * Which settings DevHub runs on: the revision of the file as it was last
 	 * accepted. What a page read that follows from the settings is read again
@@ -729,7 +725,7 @@ export interface WorkspaceWire
 	 * (`pageOfKind`): the Agent's id. The tab and the panes showing one
 	 * wear that Agent's colour. Absent while there is none.
 	 */
-	readonly touches?: Readonly<Record<string, AgentId>>;
+	readonly touches?: PageTouches;
 	/**
 	 * What the Workspace's own terminals are doing, in an Agent's terms:
 	 * `working` while a command runs in any of its tmux panes, and `unread`
@@ -795,7 +791,7 @@ export const PROJECTION_CALLS = family("projection", {
 export const INTENT_CALLS = family(
 	"intent",
 	{
-		dispatch: call<(intent: AppIntentWire) => AppOutcomeWire>({
+		dispatch: call<(intent: PageIntent) => AppOutcomeWire>({
 			afterSaid: true,
 			heard: takes(["intent", pageIntent]),
 		}),
@@ -805,7 +801,7 @@ export const INTENT_CALLS = family(
 
 /** The same of a phone's page: what it asks for moves no keyboard. */
 export const PHONE_INTENT_CALLS = family("phoneIntent", {
-	dispatch: call<(intent: AppIntentWire) => AppOutcomeWire>({
+	dispatch: call<(intent: PageIntent) => AppOutcomeWire>({
 		heard: takes(["intent", pageIntent]),
 		phone: "acts",
 	}),

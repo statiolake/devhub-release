@@ -58,6 +58,16 @@ it("says that it began from the one before", () => {
 	expect(said?.summary).toContain("ひとつ前の記録で起動しました");
 });
 
+it("says that it began from the one before where the state was gone, with no file to put back", () => {
+	const said = stateUnread(
+		load({ origin: "backup", recoveryReason: "missing" }),
+		STATE,
+	);
+	expect(said?.summary).toContain("記録がなかったため、ひとつ前の記録で");
+	expect(said?.detail).not.toContain("元に戻すには");
+	expect(said?.actions).toBeUndefined();
+});
+
 it("says what of a file did not read, once each, and where the file is kept", () => {
 	const file = `${STATE}.corrupt`;
 	const width = {

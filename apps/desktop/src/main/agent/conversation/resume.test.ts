@@ -82,8 +82,7 @@ describe("listing a Workspace's sessions", () => {
 		await touch(join(project, "empty.jsonl"), 3_000);
 
 		const sessions = await listPastSessions(
-			fakeRuntime(dir),
-			CLAUDE,
+			{ runtime: fakeRuntime(dir), profile: CLAUDE },
 			"/work/my.project",
 		);
 		expect(sessions).toEqual([
@@ -140,9 +139,12 @@ describe("listing a Workspace's sessions", () => {
 		await touch(join(project, "s1.jsonl"), 2_000);
 		await touch(join(project, "s2.jsonl"), 1_000);
 		expect(
-			(await listPastSessions(fakeRuntime(dir), CLAUDE, "/work/told")).map(
-				({ title }) => title,
-			),
+			(
+				await listPastSessions(
+					{ runtime: fakeRuntime(dir), profile: CLAUDE },
+					"/work/told",
+				)
+			).map(({ title }) => title),
 		).toEqual([expect.stringMatching(/^Fix the build/u), "/review 42"]);
 	});
 
@@ -172,8 +174,7 @@ describe("listing a Workspace's sessions", () => {
 		await touch(join(other, "o1.jsonl"), 2_000);
 
 		const everywhere = await listPastSessions(
-			fakeRuntime(dir),
-			CLAUDE,
+			{ runtime: fakeRuntime(dir), profile: CLAUDE },
 			"/work/mine",
 			"everywhere",
 		);
@@ -194,9 +195,12 @@ describe("listing a Workspace's sessions", () => {
 			},
 		]);
 		expect(
-			(await listPastSessions(fakeRuntime(dir), CLAUDE, "/work/mine")).map(
-				(each) => each.id,
-			),
+			(
+				await listPastSessions(
+					{ runtime: fakeRuntime(dir), profile: CLAUDE },
+					"/work/mine",
+				)
+			).map((each) => each.id),
 		).toEqual(["m1"]);
 	});
 
@@ -244,7 +248,10 @@ describe("listing a Workspace's sessions", () => {
 		}
 
 		const titles = (
-			await listPastSessions(fakeRuntime(dir), CLAUDE, "/work/titles")
+			await listPastSessions(
+				{ runtime: fakeRuntime(dir), profile: CLAUDE },
+				"/work/titles",
+			)
 		).map((each) => [each.id, each.title]);
 		expect(titles).toEqual([
 			["bare", "The first prompt"],
@@ -255,7 +262,10 @@ describe("listing a Workspace's sessions", () => {
 
 	it("has none for a directory Claude never ran in", async () => {
 		expect(
-			await listPastSessions(fakeRuntime(dir), CLAUDE, "/work/elsewhere"),
+			await listPastSessions(
+				{ runtime: fakeRuntime(dir), profile: CLAUDE },
+				"/work/elsewhere",
+			),
 		).toEqual([]);
 	});
 
@@ -285,8 +295,10 @@ done
 		);
 		await chmod(codex, 0o755);
 		const sessions = await listPastSessions(
-			fakeRuntime(dir),
-			{ ...CODEX, command: codex, args: ["-c", "a=b"] },
+			{
+				runtime: fakeRuntime(dir),
+				profile: { ...CODEX, command: codex, args: ["-c", "a=b"] },
+			},
 			"/work/project",
 		);
 		expect(sessions).toEqual([
@@ -328,7 +340,9 @@ done
 			exec: () => Promise.reject(new Refusal("terminal runtime timed out")),
 		} as Runtime;
 		expect(
-			await drawnAs(listPastSessions(runtime, CODEX, "/work/project")),
+			await drawnAs(
+				listPastSessions({ runtime, profile: CODEX }, "/work/project"),
+			),
 		).toMatchObject({
 			code: "sessions_unreadable",
 			detail:
@@ -345,7 +359,9 @@ done
 				),
 		} as Runtime;
 		expect(
-			await drawnAs(listPastSessions(runtime, CLAUDE, "/work/project")),
+			await drawnAs(
+				listPastSessions({ runtime, profile: CLAUDE }, "/work/project"),
+			),
 		).toMatchObject({
 			code: "sessions_unreadable",
 			detail: expect.stringContaining(
@@ -356,8 +372,10 @@ done
 
 	const codexListing = (stdout: string, stderr = "") =>
 		listPastSessions(
-			programSaying(fakeRuntime(dir), stdout, stderr),
-			CODEX,
+			{
+				runtime: programSaying(fakeRuntime(dir), stdout, stderr),
+				profile: CODEX,
+			},
 			"/work/project",
 		);
 
@@ -421,8 +439,7 @@ describe("a session's preview", () => {
 			`${filler}\n${await readFile(FIXTURE, "utf8")}`,
 		);
 		const preview = await previewPastSession(
-			fakeRuntime(dir),
-			CLAUDE,
+			{ runtime: fakeRuntime(dir), profile: CLAUDE },
 			SESSION,
 			"/work/project",
 		);
@@ -450,8 +467,7 @@ describe("a session's preview", () => {
 		);
 		expect(
 			await previewPastSession(
-				fakeRuntime(dir),
-				CODEX,
+				{ runtime: fakeRuntime(dir), profile: CODEX },
 				sessionId("t-1"),
 				"/work/project",
 			),
@@ -464,7 +480,11 @@ describe("a session's preview", () => {
 	it("says it could not read the session's end, as its own failure, when the file is not there", async () => {
 		expect(
 			await drawnAs(
-				previewPastSession(fakeRuntime(dir), CLAUDE, SESSION, "/work/project"),
+				previewPastSession(
+					{ runtime: fakeRuntime(dir), profile: CLAUDE },
+					SESSION,
+					"/work/project",
+				),
 			),
 		).toMatchObject({
 			code: "sessions_unreadable",
@@ -514,7 +534,10 @@ esac
 	afterEach(() => rm(dir, { recursive: true, force: true }));
 
 	it("lists those of the folder, newest first", async () => {
-		const listed = await listPastSessions(fakeRuntime(dir), opencode, dir);
+		const listed = await listPastSessions(
+			{ runtime: fakeRuntime(dir), profile: opencode },
+			dir,
+		);
 		expect(listed.map((one) => one.id)).toEqual(["ses_new", "ses_old"]);
 	});
 
@@ -524,16 +547,28 @@ esac
 			stat: () => Promise.resolve("directory"),
 		};
 		expect(
-			await previewPastSession(runtime, opencode, sessionId("ses_new"), dir),
+			await previewPastSession(
+				{ runtime, profile: opencode },
+				sessionId("ses_new"),
+				dir,
+			),
 		).toEqual([
 			{ role: "person", text: "hello" },
 			{ role: "agent", text: "hi" },
 		]);
 		expect(
-			await sessionPresent(runtime, opencode, dir, sessionId("ses_old")),
+			await sessionPresent(
+				{ runtime, profile: opencode },
+				dir,
+				sessionId("ses_old"),
+			),
 		).toBe(true);
 		expect(
-			await sessionPresent(runtime, opencode, dir, sessionId("ses_gone")),
+			await sessionPresent(
+				{ runtime, profile: opencode },
+				dir,
+				sessionId("ses_gone"),
+			),
 		).toBe(false);
 	});
 });
@@ -586,20 +621,19 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 		await claudeSession("/work/widget_bare", "bare", "Bare", 1_000);
 
 		const sessions = await listPastSessions(
-			fakeRuntime(dir),
-			CLAUDE,
+			{ runtime: fakeRuntime(dir), profile: CLAUDE },
 			"/work/widget",
 			"here",
 			{ repository: REPOSITORY },
 		);
 
 		expect(sessions.map((one) => [one.id, one.worktree])).toEqual([
-			["kept", { root: "/work/widget_gone", branch: "old", present: false }],
+			["kept", { path: "/work/widget_gone", branch: "old", present: false }],
 			[
 				"lost",
-				{ root: "/work/widget_lost", branch: "deleted", present: false },
+				{ path: "/work/widget_lost", branch: "deleted", present: false },
 			],
-			["bare", { root: "/work/widget_bare", present: false }],
+			["bare", { path: "/work/widget_bare", present: false }],
 		]);
 	});
 
@@ -613,8 +647,7 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 		await claudeSession("/work/other", "other", "Other", 500, "main");
 
 		const sessions = await listPastSessions(
-			fakeRuntime(dir),
-			CLAUDE,
+			{ runtime: fakeRuntime(dir), profile: CLAUDE },
 			"/work/widget",
 			"here",
 			{
@@ -629,9 +662,9 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 		);
 
 		expect(sessions.map((one) => [one.id, one.worktree])).toEqual([
-			["named", { root: "/work/named", branch: "old", present: false }],
-			["inner", { root: "/work/named", branch: "old", present: false }],
-			["dropped", { root: "/work/dropped", branch: "deleted", present: false }],
+			["named", { path: "/work/named", branch: "old", present: false }],
+			["inner", { path: "/work/named", branch: "old", present: false }],
+			["dropped", { path: "/work/dropped", branch: "deleted", present: false }],
 		]);
 	});
 
@@ -652,16 +685,14 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 		};
 		expect(
 			await claudeSessionPresent(
-				runtime,
-				CLAUDE,
+				{ runtime, profile: CLAUDE },
 				"/work/widget_gone",
 				sessionId("gone"),
 			),
 		).toBe(true);
 		expect(
 			await claudeSessionPresent(
-				runtime,
-				CLAUDE,
+				{ runtime, profile: CLAUDE },
 				"/work/widget_gone",
 				sessionId("x"),
 			),
@@ -681,13 +712,24 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 					() => "absent" as const,
 				),
 		};
-		const listed = await listPastSessions(runtime, CLAUDE, "/work/widget");
+		const listed = await listPastSessions(
+			{ runtime, profile: CLAUDE },
+			"/work/widget",
+		);
 		expect(listed.map((one) => one.id)).not.toContain("s0");
 		expect(
-			await sessionPresent(runtime, CLAUDE, "/work/widget", sessionId("s0")),
+			await sessionPresent(
+				{ runtime, profile: CLAUDE },
+				"/work/widget",
+				sessionId("s0"),
+			),
 		).toBe(true);
 		expect(
-			await sessionPresent(runtime, CLAUDE, "/work/widget", sessionId("never")),
+			await sessionPresent(
+				{ runtime, profile: CLAUDE },
+				"/work/widget",
+				sessionId("never"),
+			),
 		).toBe(false);
 		// Codex: a rollout named for the thread, live or archived.
 		const day = join(dir, ".codex", "sessions", "2026", "01", "02");
@@ -703,13 +745,25 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 			"{}\n",
 		);
 		expect(
-			await sessionPresent(runtime, CODEX, "/work/widget", sessionId("t-live")),
+			await sessionPresent(
+				{ runtime, profile: CODEX },
+				"/work/widget",
+				sessionId("t-live"),
+			),
 		).toBe(true);
 		expect(
-			await sessionPresent(runtime, CODEX, "/work/widget", sessionId("t-old")),
+			await sessionPresent(
+				{ runtime, profile: CODEX },
+				"/work/widget",
+				sessionId("t-old"),
+			),
 		).toBe(true);
 		expect(
-			await sessionPresent(runtime, CODEX, "/work/widget", sessionId("t-gone")),
+			await sessionPresent(
+				{ runtime, profile: CODEX },
+				"/work/widget",
+				sessionId("t-gone"),
+			),
 		).toBe(false);
 		// A thread id Codex makes (a UUIDv7) names the day it started: only
 		// that day's folder, the days beside it and the archive are listed.
@@ -731,16 +785,18 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 			join(local, `rollout-2024-11-28T04-47-30-${v7}.jsonl`),
 			"{}\n",
 		);
-		expect(await sessionPresent(runtime, CODEX, "/work/widget", v7)).toBe(true);
+		expect(
+			await sessionPresent({ runtime, profile: CODEX }, "/work/widget", v7),
+		).toBe(true);
 		// Elsewhere in the tree is not where Codex writes it: not looked for.
 		const stray = sessionId("01936f2a-1c00-7abc-8def-0123456789ac");
 		await writeFile(
 			join(day, `rollout-2026-01-02T03-04-05-${stray}.jsonl`),
 			"{}\n",
 		);
-		expect(await sessionPresent(runtime, CODEX, "/work/widget", stray)).toBe(
-			false,
-		);
+		expect(
+			await sessionPresent({ runtime, profile: CODEX }, "/work/widget", stray),
+		).toBe(false);
 	});
 
 	it("lists Claude's sessions of every worktree, a removed one's included, each saying which, and named by their Agents", async () => {
@@ -752,8 +808,7 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 		await claudeSession("/work/unrelated", "far", "Far", 5_000);
 
 		const sessions = await listPastSessions(
-			fakeRuntime(dir),
-			CLAUDE,
+			{ runtime: fakeRuntime(dir), profile: CLAUDE },
 			"/work/widget",
 			"here",
 			{
@@ -776,7 +831,7 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 				cwd: "/work/widget_gone",
 				branch: "old",
 				resumableHere: false,
-				worktree: { root: "/work/widget_gone", branch: "old", present: false },
+				worktree: { path: "/work/widget_gone", branch: "old", present: false },
 			},
 			{
 				id: "topic",
@@ -787,7 +842,7 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 				resumableHere: false,
 				// The branch checked out there now, over the one the CLI recorded.
 				worktree: {
-					root: "/work/widget_topic",
+					path: "/work/widget_topic",
 					branch: "topic",
 					present: true,
 				},
@@ -844,8 +899,7 @@ done
 		await chmod(codex, 0o755);
 
 		const sessions = await listPastSessions(
-			fakeRuntime(dir),
-			{ ...CODEX, command: codex },
+			{ runtime: fakeRuntime(dir), profile: { ...CODEX, command: codex } },
 			"/work/widget",
 			"here",
 			{ repository: REPOSITORY },
@@ -854,11 +908,11 @@ done
 			sessions.map((each) => [each.id, each.resumableHere, each.worktree]),
 		).toEqual([
 			["t-here", true, undefined],
-			["t-gone", false, { root: "/work/widget_gone", present: false }],
+			["t-gone", false, { path: "/work/widget_gone", present: false }],
 			[
 				"t-topic",
 				false,
-				{ root: "/work/widget_topic", branch: "topic", present: true },
+				{ path: "/work/widget_topic", branch: "topic", present: true },
 			],
 		]);
 		const asked = (await readFile(requests, "utf8"))
@@ -884,7 +938,14 @@ done
 				'{"records":[{"imported_thread_id":"a"},{"imported_thread_id":"b"},{"title":"x"}]}',
 			),
 		]).toEqual(["a", "b"]);
-		expect((await codexImportedThreads(fakeRuntime(dir), CODEX)).size).toBe(0);
+		expect(
+			(
+				await codexImportedThreads({
+					runtime: fakeRuntime(dir),
+					profile: CODEX,
+				})
+			).size,
+		).toBe(0);
 	});
 
 	it("keeps every directory's sessions when asked for all of them, saying which ran in a worktree", () => {
@@ -904,10 +965,8 @@ done
 					session(sessionId("b"), "/work/widget_topic"),
 					session(sessionId("c"), "/work/far"),
 				],
-				"/work/widget",
-				REPOSITORY,
-				"everywhere",
-			).map((each) => [each.id, each.worktree?.root]),
+				{ cwd: "/work/widget", scope: "everywhere", repository: REPOSITORY },
+			).map((each) => [each.id, each.worktree?.path]),
 		).toEqual([
 			["a", undefined],
 			["b", "/work/widget_topic"],
@@ -922,8 +981,7 @@ done
 			{ recursive: true },
 		);
 		await carryClaudeSession(
-			fakeRuntime(dir),
-			CLAUDE,
+			{ runtime: fakeRuntime(dir), profile: CLAUDE },
 			"/work/widget_gone",
 			"/work/widget_topic",
 			sessionId("s1"),
@@ -932,16 +990,14 @@ done
 		expect(await readdir(moved)).toEqual(["s1", "s1.jsonl"].sort());
 		// Already there: nothing is done again.
 		await carryClaudeSession(
-			fakeRuntime(dir),
-			CLAUDE,
+			{ runtime: fakeRuntime(dir), profile: CLAUDE },
 			"/work/widget_gone",
 			"/work/widget_topic",
 			sessionId("s1"),
 		);
 		await expect(
 			carryClaudeSession(
-				fakeRuntime(dir),
-				CLAUDE,
+				{ runtime: fakeRuntime(dir), profile: CLAUDE },
 				"/work/widget_gone",
 				"/work/widget",
 				sessionId("missing"),

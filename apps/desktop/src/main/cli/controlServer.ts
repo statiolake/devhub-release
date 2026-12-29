@@ -31,13 +31,10 @@ import { failureAnswer, failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
 import { handedOut } from "../secrets/handedOut.js";
 import { TasksOff } from "../orchestrator/taskStore.js";
-import { injected } from "../../model/injectedTexts.js";
+import { withTroubleLine } from "../../model/injectedTexts.js";
 import {
 	parseControlRequest,
 	parseToolchainInput,
-	type ControlOpenRequest,
-	type ControlActivateRequest,
-	type OpenAnswer,
 	type ClipboardData,
 	type ControlHeld,
 	type ControlRequest,
@@ -47,8 +44,10 @@ import {
 import type { DevhubStart, StartWaiter } from "./devhubStart.js";
 import { MAX_TOTAL } from "../orchestrator/attachments.js";
 import { answerJson } from "./tell/answerJson.js";
-import type { TellCommand } from "./tell/command.js";
 import { tellFromWords } from "./tell/request.js";
+import type { CliTell } from "../shell/tell/cliTell.js";
+import type { CliRequests } from "../shell/cliRequests.js";
+import type { CliOpens } from "../shell/cliOpens.js";
 
 const MIB = 1024 * 1024;
 
@@ -68,7 +67,12 @@ const MAX_REQUEST_BYTES = (Math.ceil((MAX_TOTAL * 4) / 3 / MIB) + 2) * MIB;
  * started.
  */
 export interface ToolchainConnection {
-	send(frame: { readonly stdout: string } | { readonly stderr: string }): void;
+	/** False: the command has not taken what it was sent yet (`drained`). */
+	send(
+		frame: Extract<ToolchainFrame, { stdout: string } | { stderr: string }>,
+	): boolean;
+	/** Once the command has taken what it was sent, or is gone. */
+	drained(): Promise<void>;
 	/**
 	 * Ask the command for its stdin: its bytes, then `null` once. Nothing of it
 	 * is sent before, so a program that is not there yet has nothing kept for
@@ -79,62 +83,51 @@ export interface ToolchainConnection {
 	onClose(listener: () => void): void;
 }
 
+/** The command that asks, to one whose answer may have to wait. */
+export interface AskingCommand extends StartWaiter {
+	/** It waits from now on, for what `why` says; undefined: for the start. */
+	readonly held: (why?: string) => void;
+}
+
 /**
  * What answers each request. `machine` is the one the request came from, by
  * the socket it came to (`hostRoads.ts`): the paths in it are that machine's.
  */
 export interface ControlHandlers {
 	/** Bring DevHub to the front, and change nothing else. */
-	activate(
-		request: ControlActivateRequest,
-		machine: MachineId,
-	): Promise<OpenAnswer>;
+	readonly activate: CliOpens["activate"];
 	/** A folder or a file. Answers with the text the CLI prints. */
-	open(request: ControlOpenRequest, machine: MachineId): Promise<OpenAnswer>;
+	readonly open: CliOpens["open"];
 	/**
 	 * A `--wait` ended: its editor was closed. Answers with the text the CLI
 	 * would print if anyone were reading it.
 	 */
 	waitEnded(waitMarkerPath: string, machine: MachineId): Promise<string>;
-	/** `devhub --agent`; `gone` and `connection` as for `tell`. */
-	addAgent(
-		request: Extract<ControlRequest, { kind: "add-agent" }>,
-		machine: MachineId,
-		gone: AbortSignal,
-		connection: Socket | undefined,
-	): Promise<string>;
+	/** `devhub --agent`; `asker` and `connection` as for `tell`. */
+	readonly addAgent: CliRequests["addAgent"];
 	version(): Promise<string>;
 	/** One reading of the app's own cost, as JSON. */
 	metrics(): Promise<string>;
 	/** `devhub clipboard copy`: put `text` on this Mac's clipboard. */
-	clipboardWrite(text: string): Promise<void>;
+	readonly clipboardWrite: CliRequests["clipboardWrite"];
 	/** `devhub clipboard paste`: this Mac's clipboard, or a refusal (thrown). */
-	clipboardRead(machine: MachineId): Promise<string>;
+	readonly clipboardRead: CliRequests["clipboardRead"];
 	/**
 	 * `devhub toolchain -- <cmd>`: run it and stream it through
 	 * `connection`; answers with the exit status, or throws the sentence the
 	 * command prints.
 	 */
-	toolchain(
-		request: Extract<ControlRequest, { kind: "toolchain" }>,
-		connection: ToolchainConnection,
-		machine: MachineId,
-	): Promise<number>;
+	readonly toolchain: CliRequests["toolchain"];
 	/**
-	 * `devhub --tell`: see `tell/service.ts`. `gone` aborts when the asking
-	 * command goes away before it is answered — interrupted, killed, its
-	 * connection closed: what waits on its behalf (a `browser ask`) is
-	 * withdrawn then. `connection` is the command's, for who runs it
+	 * `devhub --tell`: see `tell/service.ts`. `asker` is the asking
+	 * command: its `gone` aborts when it goes away before it is answered —
+	 * interrupted, killed, its connection closed: what waits on its behalf (a
+	 * `browser ask`) is withdrawn then. `connection` is the command's, for who runs it
 	 * (`whoConnected.ts`).
 	 */
-	tell(
-		command: TellCommand,
-		origin: string | undefined,
-		machine: MachineId,
-		as?: string | undefined,
-		gone?: AbortSignal,
-		connection?: Socket,
-	): Promise<{ readonly message: string; readonly data: unknown }>;
+	readonly tell: CliTell["tell"];
+	/** The task of whoever asks, for a refusal to name: undefined where none is known. */
+	readonly taskOf: CliTell["taskOf"];
 }
 
 export interface ControlServer {
@@ -143,12 +136,21 @@ export interface ControlServer {
 }
 
 /**
+ * How a connection to a socket with nobody behind it fails: none there, one a
+ * run that ended left (the command's `Dial` takes the same two for a DevHub
+ * that does not run, `cli/socket.go`), or a file that is no socket.
+ */
+const DIAL_NOBODY: readonly string[] = ["ENOENT", "ECONNREFUSED", "ENOTSOCK"];
+
+/**
  * Take the socket path over, or refuse.
  *
  * A socket file left behind by a crash answers nothing; a socket file with a
  * live DevHub behind it means two mains share one user-data directory, which
  * is the state the single-instance claim exists to prevent. The first is
- * cleared, the second is a startup failure and says so.
+ * cleared, the second is a startup failure and says so. Which it is is said by
+ * the refusal alone (`DIAL_NOBODY`): one that fails otherwise (a DevHub too busy
+ * to take a connection) is not nobody.
  */
 async function claimSocketPath(socketPath: string): Promise<void> {
 	privateDirectory(dirname(socketPath));
@@ -158,14 +160,14 @@ async function claimSocketPath(socketPath: string): Promise<void> {
 			probe.destroy();
 			resolve(true);
 		});
-		probe.once("error", () => {
+		probe.once("error", (error: NodeJS.ErrnoException) => {
 			probe.destroy();
-			resolve(false);
+			resolve(!DIAL_NOBODY.includes(error.code ?? ""));
 		});
 	});
 	if (alive) {
 		throw new Refusal(
-			`別の DevHub がすでに動いています (${socketPath} で応答しました)。1 つのデータフォルダを 2 つの DevHub で使うことはできないので、起動しませんでした。動いているほうを使うか、それを終了してから開いてください。`,
+			`別の DevHub がすでに動いています (${socketPath} を使っています)。1 つのデータフォルダを 2 つの DevHub で使うことはできないので、起動しませんでした。動いているほうを使うか、それを終了してから開いてください。`,
 		);
 	}
 	try {
@@ -245,11 +247,15 @@ function serve(
 	closeListeners.push(() => {
 		gone.abort();
 	});
-	const waiter: StartWaiter = {
+	const waiter: AskingCommand = {
 		gone: gone.signal,
-		held: () => {
+		held: (message) => {
 			if (closed) return;
-			socket.write(`${JSON.stringify({ held: true } satisfies ControlHeld)}\n`);
+			const line: ControlHeld = {
+				held: true,
+				...(message === undefined ? {} : { message }),
+			};
+			socket.write(`${JSON.stringify(line)}\n`);
 		},
 	};
 
@@ -365,11 +371,24 @@ function serveToolchain(
 	let over = false;
 	/** What takes the command's stdin, once it was asked for. */
 	let input: ((bytes: Uint8Array | null) => void) | undefined;
-	const write = (frame: ToolchainFrame) => {
-		if (!over) socket.write(`${JSON.stringify(frame)}\n`);
-	};
+	const write = (frame: ToolchainFrame): boolean =>
+		over || socket.write(`${JSON.stringify(frame)}\n`);
 	const connection: ToolchainConnection = {
 		send: write,
+		drained: () =>
+			new Promise((resolve) => {
+				if (over || waiter.gone.aborted || !socket.writableNeedDrain) {
+					resolve();
+					return;
+				}
+				const taken = () => {
+					socket.off("drain", taken);
+					waiter.gone.removeEventListener("abort", taken);
+					resolve();
+				};
+				socket.once("drain", taken);
+				waiter.gone.addEventListener("abort", taken, { once: true });
+			}),
 		onInput: (listener) => {
 			input = listener;
 			write({ stdin: true });
@@ -476,7 +495,7 @@ async function answerParsed(
 	request: ControlRequest,
 	machine: MachineId,
 	start: DevhubStart<ControlHandlers>,
-	waiter: StartWaiter,
+	waiter: AskingCommand,
 	connection?: Socket,
 ): Promise<ControlResponse> {
 	// Answered here rather than by a handler, and that is the point: what
@@ -494,9 +513,12 @@ async function answerParsed(
 		const handlers = await start.ended(waiter);
 		switch (request.kind) {
 			case "activate":
-				return { ok: true, ...(await handlers.activate(request, machine)) };
+				return {
+					ok: true,
+					...(await handlers.activate(request, machine, waiter)),
+				};
 			case "open":
-				return { ok: true, ...(await handlers.open(request, machine)) };
+				return { ok: true, ...(await handlers.open(request, machine, waiter)) };
 			case "wait-ended":
 				return {
 					ok: true,
@@ -508,7 +530,7 @@ async function answerParsed(
 					message: await handlers.addAgent(
 						request,
 						machine,
-						waiter.gone,
+						waiter,
 						connection,
 					),
 				};
@@ -549,7 +571,7 @@ async function answerTell(
 	request: Extract<ControlRequest, { kind: "tell" }>,
 	machine: MachineId,
 	start: DevhubStart<ControlHandlers>,
-	waiter: StartWaiter,
+	waiter: AskingCommand,
 	connection: Socket | undefined,
 ): Promise<ControlResponse> {
 	// The words as typed: nothing left out is filled from the session's
@@ -562,9 +584,17 @@ async function answerTell(
 		request.files,
 		request.tty,
 	);
+	const from = { origin: request.origin, machine };
+	// A refusal of the words waits for no start: before it, no task is known.
+	const refused = async (message: string) =>
+		withTroubleLine(
+			message,
+			"断り",
+			await start.made?.taskOf(from, connection),
+		);
 	switch (words.kind) {
 		case "invalid":
-			return { ok: false, message: refusalWords(words.message), usage: true };
+			return { ok: false, message: await refused(words.message), usage: true };
 		case "help":
 			return { ok: true, message: words.usage };
 		case "needs-stdin":
@@ -586,10 +616,9 @@ async function answerTell(
 				const handlers = await start.ended(waiter);
 				const answer = await handlers.tell(
 					words.command,
-					request.origin,
-					machine,
+					from,
 					words.as,
-					waiter.gone,
+					waiter,
 					connection,
 				);
 				return {
@@ -605,18 +634,9 @@ async function answerTell(
 					message:
 						error instanceof TasksOff
 							? failureSaid(error)
-							: refusalWords(failureSaid(error)),
+							: await refused(failureSaid(error)),
 					json: words.json,
 				};
 			}
 	}
-}
-
-/**
- * A refusal of `devhub --tell`, as it is printed: its words, then the one
- * line on 困りごと (`trouble_line`) — a refusal that leaves the agent
- * nothing it can do is a 困りごと.
- */
-export function refusalWords(message: string): string {
-	return `${message}\n${injected("trouble_line", { WHAT: "断り" })}`;
 }

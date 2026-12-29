@@ -88,6 +88,14 @@ export interface SilentWorkspace
 }
 
 /**
+ * What is shown is of `at`: no news came since. The time stays with what it
+ * is the time of where the line breaks.
+ */
+export function shownAsOf(at: number, now: number): string {
+  return `${clockTime(at, now)}\u00a0時点の表示`;
+}
+
+/**
  * The one line that says it, wherever it is said: what is under way, and of
  * when what is shown is. Undefined: its machine answers.
  */
@@ -101,7 +109,6 @@ export function silenceLine(
   const waits = silenceWaitsOnPerson(silence);
   const doing = `${DOING[silence.doing](host)}${waits ? "" : "…"}`;
   if (silence.since === undefined) return doing;
-  // The time stays with what it is the time of where the line breaks.
-  const shown = `${clockTime(silence.since, now)}\u00a0時点の表示`;
+  const shown = shownAsOf(silence.since, now);
   return waits ? `${doing}。${shown}` : `${doing} ${shown}`;
 }

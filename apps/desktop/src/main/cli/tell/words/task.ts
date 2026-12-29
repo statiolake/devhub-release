@@ -2,13 +2,14 @@
  * A task in an answer.
  */
 
+import type { Members } from "../../../orchestrator/members.js";
 import { DONE_YES } from "../../../../model/escalationKinds.js";
 import { lineTo } from "../../../../model/cutText.js";
 import { stateIn } from "../../../../model/projectWorkflow.js";
 import { standingOn } from "../../../../ipc/boardReading.js";
-import { taskMark, type TaskId } from "../../../../model/orchestrationIds.js";
+import { taskMark } from "../../../../model/orchestrationIds.js";
 import type { DoneMode } from "../../../../model/configTables/workflows.js";
-import { shortId } from "../../../../model/idNames.js";
+import { shortId, agentMark } from "../../../../model/idNames.js";
 import { cardClassOf } from "../../../../model/cardTree.js";
 import { gitHubItemUrl } from "../../../../model/github.js";
 import {
@@ -19,15 +20,18 @@ import {
 } from "../../../../model/raised.js";
 import { agoWords, dateTime } from "../../../../model/clockTime.js";
 import { TASK_MEMBER } from "../../../../model/taskMember.js";
-import { workflowStepWords } from "../../../../model/wait.js";
+import { STEP_UNDECIDED, workflowStepWords } from "../../../../model/wait.js";
 import { taskStateWords, trustWaitWords } from "../../../../model/taskState.js";
+import { stoppedSaid } from "../../../../model/stoppedAgent.js";
 import { waitJudgedWords } from "../../../../model/waitVerdict.js";
 
 import type { TaskWire } from "../../../../ipc/orchestratorBoard.js";
 import { type Plan, taskRef } from "../../../../model/plan.js";
-import type { AgentOfTask } from "../../../../model/taskPresence.js";
 import type { Task } from "../../../../model/tasks.js";
-import { memberInTheWay } from "../../../../model/taskAgents.js";
+import {
+	memberInTheWay,
+	ONE_AGENT_PER_TASK,
+} from "../../../../model/taskAgents.js";
 import { leftoverLine } from "../../../../model/tasks.js";
 import { planLines } from "./plan.js";
 
@@ -48,7 +52,7 @@ export function agentsLine(task: TaskWire): string {
 	const line = task.agents
 		.map(
 			(one) =>
-				`${one.agentId === task.memberAgentId ? `${TASK_MEMBER} ` : ""}${one.name} (${shortId(one.agentId)}, ${one.live ? (one.status ?? "open") : one.resumable ? "停止、再開可" : "stopped"})`,
+				`${one.agentId === task.memberAgentId ? `${TASK_MEMBER} ` : ""}${one.name} (${shortId(one.agentId)}, ${one.live ? (one.status ?? "open") : stoppedSaid(one.name, one).brief})`,
 		)
 		.join(", ");
 	return task.memberAgentId === undefined
@@ -68,7 +72,7 @@ export function stepWords({
 }: Pick<NonNullable<TaskWire["workflow"]>, "reading" | "unread">): string {
 	return reading.kind === "matched"
 		? reading.state.name
-		: `ステップ未確定（${workflowStepWords(reading, unread, "message")}）`;
+		: `${STEP_UNDECIDED}（${workflowStepWords(reading, unread, "message")}）`;
 }
 
 /** The step a task is in, what is done there, and where it can go while in none, a line each. */
@@ -130,7 +134,7 @@ export function taskDetailLines(task: TaskWire, now: number): string[] {
 		...(task.waitVerdict === undefined
 			? []
 			: [
-					`${waitJudgedWords(task.waitVerdict, dateTime)} (agent=${shortId(task.waitVerdict.agentId)})`,
+					`${waitJudgedWords(task.waitVerdict, dateTime)} (${agentMark(task.waitVerdict.agentId)})`,
 				]),
 	];
 }
@@ -162,18 +166,14 @@ export function raisedLines(task: TaskWire, now: number): string[] {
  * Refused, with the way on to the one there.
  */
 export function memberProblem(
-	members: {
-		agentsOf(task: Task): readonly AgentOfTask[];
-		/** A start of an agent for it is in flight. */
-		starting(id: TaskId): boolean;
-	},
+	members: Pick<Members, "agentsOf" | "starting">,
 	task: Task,
 	name: string | undefined,
 	missing: string[],
 ): void {
 	if (members.starting(task.id)) {
 		missing.push(
-			`${taskMark(task.id)} のエージェントをいま始めているところです。1 つのタスクのエージェントは 1 体なので、2 体目は始めません。始まったら task show ${String(task.id)} で見られます`,
+			`${taskMark(task.id)} のエージェントをいま始めているところです。${ONE_AGENT_PER_TASK}なので、2 体目は始めません。始まったら task show ${String(task.id)} で見られます`,
 		);
 		return;
 	}
@@ -202,7 +202,6 @@ const OTHERS_UNTOUCHED =
 /**
  * What a close's or a held cleanup's put-away covers, where its steps are
  * not carried to the answer: only what is still the task's.
- *
  */
 export const CLEANUP_SCOPE = `このタスクに付いているエージェントは止め、このタスクだけのワークスペースの worktree は消しました (なければ何もしていません)。${OTHERS_UNTOUCHED}`;
 
@@ -229,17 +228,6 @@ export function waitingWords(plan: Plan, task: Task): string {
 	const pending = plan.pending(taskRef(task.id));
 	if (pending.length === 0) return "";
 	return `\n${taskMark(task.id)} は、計画でその前にある ${pending.map((one) => plan.words(one)).join(", ")} が未了のまま進みます。順序がもう要らなければ計画を直してください (task gate remove <g>、task after ${String(task.id)} <node> --remove)。`;
-}
-
-/** `waitingWords` with the answer to a start as it is typed: one given past the slots and carried out now is not said again. */
-export function waitSaid(
-	ports: { orchestrator: { tasks: { plan(): Plan } } },
-	call: { readonly background: boolean },
-	task: Task | undefined,
-): string {
-	return task === undefined || call.background
-		? ""
-		: waitingWords(ports.orchestrator.tasks.plan(), task);
 }
 
 /**

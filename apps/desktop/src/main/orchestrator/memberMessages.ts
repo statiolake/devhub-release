@@ -22,15 +22,13 @@
  * text is the person's to replace by name (`model/injectedTexts.ts`).
  */
 
+import type { Escalation } from "../../model/escalations.js";
+import type { WorkflowState } from "../../model/configTables/workflows.js";
 import { pickedAnswer } from "../../model/leaderMemory.js";
-import type {
-	EscalationId,
-	TaskId,
-	TitledTask,
-} from "../../model/orchestrationIds.js";
+import type { TaskId, TitledTask } from "../../model/orchestrationIds.js";
 import type { PersonWords } from "../../model/escalations.js";
 import { cliFacts } from "../../model/cliFacts.js";
-import { injected } from "../../model/injectedTexts.js";
+import { injected, withTroubleLine } from "../../model/injectedTexts.js";
 import { RUNG_WORDS } from "../../model/row.js";
 
 export const MASTER = RUNG_WORDS.master;
@@ -66,25 +64,29 @@ export function leaderTo(
 
 /**
  * DevHub's own notice `text`, as it goes: after 「システム: 」, then the one
- * line on 困りごと; for event `mute` of task `mute.task` (one `escalation new
- * --event` takes), how to ask the master to mute it.
+ * line on 困りごと, on `task`, the member's own; for event `mute` (one
+ * `escalation new --event` takes), how to ask the master to mute it.
  */
 export function systemNotice(
 	text: string,
-	mute?: { readonly task: TaskId; readonly kind: string },
+	task: TaskId,
+	mute?: string,
 ): string {
-	return [
-		`${injected("system_prefix")}${text}`,
-		...(mute === undefined
-			? []
-			: [
-					injected("suppress_line", {
-						TASK: String(mute.task),
-						KIND: mute.kind,
-					}),
-				]),
-		injected("trouble_line", { WHAT: "通知" }),
-	].join("\n");
+	return withTroubleLine(
+		[
+			`${injected("system_prefix")}${text}`,
+			...(mute === undefined
+				? []
+				: [
+						injected("suppress_line", {
+							TASK: String(task),
+							KIND: mute,
+						}),
+					]),
+		].join("\n"),
+		"通知",
+		task,
+	);
 }
 
 /**
@@ -126,30 +128,21 @@ export const HEARSAY_FORMS: readonly RegExp[] = [
 ];
 
 /** Said as the person starts talking with the agent directly. */
-export function directEnterMessage(): string {
-	return systemNotice(injected("direct_enter"));
+export function directEnterMessage(task: TaskId): string {
+	return systemNotice(injected("direct_enter"), task);
 }
 
 /** Said as the person leaves direct talk. */
-export function directLeaveMessage(): string {
-	return systemNotice(injected("direct_leave"));
+export function directLeaveMessage(task: TaskId): string {
+	return systemNotice(injected("direct_leave"), task);
 }
 
-/** The leader's decision on the member's question (`escalation answer`). */
-export function decidedMessage(
-	speaker: MemberSpeaker,
-	id: EscalationId,
-	title: string,
-	words: string,
-	reason: string,
-): string {
-	return spokenBy(speaker, decidedWords(id, title, words, reason));
-}
+/** An escalation, as its member is told of it. */
+type AskedOfMember = Pick<Escalation, "id" | "title">;
 
-/** `decidedMessage`'s words, without the speaker: a leader's instruction. */
+/** The leader's decision on the member's question (`escalation answer`), without the speaker: a leader's instruction. */
 export function decidedWords(
-	id: EscalationId,
-	title: string,
+	{ id, title }: AskedOfMember,
 	words: string,
 	reason: string,
 ): string {
@@ -163,8 +156,7 @@ export function decidedWords(
 
 /** The master's answer to the member's own escalation, which no leader reads: the master's instruction. */
 export function answeredWords(
-	id: EscalationId,
-	title: string,
+	{ id, title }: AskedOfMember,
 	answers: readonly PersonWords[],
 ): string {
 	return injected("answered", {
@@ -181,8 +173,7 @@ export function answeredWords(
  * DevHub's notice (`systemNotice`, via the task's words from DevHub).
  */
 export function returnedWords(
-	id: EscalationId,
-	title: string,
+	{ id, title }: AskedOfMember,
 	why: string,
 ): string {
 	return injected("sent_back", { ID: String(id), TITLE: title, WHY: why });
@@ -195,10 +186,7 @@ export function returnedWords(
  */
 export function noProgressFact(
 	task: TitledTask,
-	workflow?: {
-		readonly name: string;
-		readonly instruction?: string | undefined;
-	},
+	workflow?: Pick<WorkflowState, "name" | "instruction">,
 ): string {
 	return injected("no_progress", {
 		TASK: String(task.id),
@@ -233,6 +221,7 @@ export function eventMessage(
 				EVENT: fact,
 			}),
 		].join("\n"),
-		kind === undefined ? undefined : { task: task.id, kind },
+		task.id,
+		kind,
 	);
 }

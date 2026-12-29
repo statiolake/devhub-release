@@ -125,10 +125,7 @@ describe("motion", () => {
    */
   it("places nothing by a property the arrival and the leaving animate", () => {
     /** The look something leaves in, and a picture that never leaves. */
-    const RESTING = [
-      /:not\((?::popover-open|\[open\])\)$/,
-      /\.agent-row::(?:before|after)$/,
-    ];
+    const RESTING = [/:not\((?::popover-open|\[open\])\)$/];
     const offending = sheets.flatMap(({ path, css }) => {
       let still = css;
       for (const match of [...css.matchAll(/@keyframes\s+[\w-]+\s*\{/g)])

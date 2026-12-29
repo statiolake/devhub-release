@@ -13,7 +13,7 @@ import {
 	type JsonObject,
 	type JsonValue,
 } from "../../../model/jsonValue.js";
-import type { CallTarget } from "../../../model/conversation.js";
+import type { CallTarget, CallTitle } from "../../../model/conversation.js";
 
 /** The arguments that most often say what a call does, most telling first. */
 const TELLING = [
@@ -31,7 +31,7 @@ const TELLING = [
 	"text",
 ];
 
-export function toolTitle(name: string, input: JsonObject): string {
+export function toolTitle(name: string, input: JsonObject): CallTitle {
 	return titled(
 		name,
 		TELLING.map((key) => firstLine(input[key])).find(
@@ -48,12 +48,12 @@ export function mcpToolTitle(
 	server: string,
 	tool: string,
 	input: JsonObject,
-): string {
+): CallTitle {
 	return toolTitle(`${server} · ${tool}`, input);
 }
 
-export function titled(name: string, what: string | undefined): string {
-	return what === undefined ? name : `${name}: ${what}`;
+export function titled(name: string, what: string | undefined): CallTitle {
+	return what === undefined ? { target: name } : { verb: name, target: what };
 }
 
 /** The arguments by which a tool is given its file or folder. */

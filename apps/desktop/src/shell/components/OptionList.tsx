@@ -17,8 +17,8 @@
  * second line on each instead.
  */
 
-import { isAlone } from "../../model/keyPress";
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { leavesBy } from "./shell/leavesBy";
 import { placeCommandOf } from "../../editor/page/personKeymap";
 import { movedTo } from "../../model/picker";
 import { ListRow, rowsPerPage, rowId, useCurrentInSight } from "./ListRow";
@@ -65,9 +65,8 @@ export function optionKeyMove(
     case "pageUp":
       return movedTo(at, count, -page());
   }
-  const plain = isAlone(event);
-  return ends && plain && (event.key === "Home" || event.key === "End")
-    ? stepTo(event.key, at, count)
+  return ends && (event.key === "Home" || event.key === "End")
+    ? stepTo(event, at, count)
     : undefined;
 }
 
@@ -94,6 +93,50 @@ export function optionKey(
     (does === "choose" || does === "complete")
     ? { kind: "take" }
     : undefined;
+}
+
+/**
+ * The list what is typed at the caret of a message opens (a command, a
+ * mention), and its keys: `offers` for `text`, the first highlighted until a
+ * key moves it, none while an input method composes, nor for the very text it
+ * was put away over with Escape. `take` puts the chosen one in the field.
+ */
+export function useOffers<T>({
+  text,
+  offers,
+  composing,
+  take,
+}: {
+  readonly text: string;
+  readonly offers: readonly T[];
+  readonly composing: boolean;
+  readonly take: (offer: T) => void;
+}): {
+  readonly offered: readonly T[];
+  readonly highlighted: number;
+  /** Whether the key was the list's, which then took it. */
+  readonly onKey: (event: KeyboardEvent) => boolean;
+} {
+  const [moved, setMoved] = useState({ text, to: 0 });
+  const [dismissed, setDismissed] = useState<string | undefined>(undefined);
+  const offered = composing || dismissed === text ? [] : offers;
+  const highlighted = Math.min(
+    moved.text === text ? moved.to : 0,
+    offered.length - 1,
+  );
+  const onKey = (event: KeyboardEvent): boolean => {
+    const key = optionKey(event, highlighted, offered.length);
+    if (key !== undefined) {
+      event.preventDefault();
+      if (key.kind === "move") setMoved({ text, to: key.to });
+      else take(offered[highlighted]!);
+      return true;
+    }
+    if (offered.length === 0 || !leavesBy(event)) return false;
+    setDismissed(text);
+    return true;
+  };
+  return { offered, highlighted, onKey };
 }
 
 export function OptionList({

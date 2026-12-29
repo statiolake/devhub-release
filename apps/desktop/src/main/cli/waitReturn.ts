@@ -25,7 +25,7 @@
  * # When it is popped
  *
  * When the CLI's wait ends, and only then. The CLI already owns the question
- * "is this wait over?" — it polls the marker (see `wait.ts`) — so it tells the
+ * "is this wait over?" — it polls the marker (`cli/wait.go`) — so it tells the
  * app rather than the app growing a second watcher that could answer the same
  * question differently. A wait that ends because DevHub itself went away pops
  * nothing, because there is no app left to pop in.

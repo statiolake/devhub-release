@@ -1,7 +1,7 @@
 /** A program the settings name (`[tools]`, a profile's `command`), as DevHub found it on the machine it runs on, or did not. */
 
 import type { MachineNames } from "./machineName.js";
-import type { ProgramLookup } from "./missingProgram.js";
+import type { NotFoundProgram } from "./missingProgram.js";
 
 /**
  * A configured program that is not there. How it was looked for travels with it because
@@ -9,11 +9,8 @@ import type { ProgramLookup } from "./missingProgram.js";
  * missing executable: it names neither the tool nor the search that failed, so
  * a person cannot tell a typo from a PATH that never reached their Homebrew.
  */
-export interface MissingProgram {
+export interface MissingProgram extends NotFoundProgram {
   readonly kind: "unavailable";
-  /** The configured value, verbatim: a command name or a path. */
-  readonly configured: string;
-  readonly lookup: ProgramLookup;
   /** The machine the search ran on (`Runtime.names`). Absent for this Mac. */
   readonly machine?: MachineNames;
 }
@@ -28,7 +25,7 @@ export type ConfiguredProgram =
 export interface ResolvedPrograms {
   readonly shell: ConfiguredProgram;
   readonly git: ConfiguredProgram;
-  /** The 1Password CLI: optional, so not in `SettingsRuntimeHealthWire` (`ipc/settings.ts`). */
+  /** The 1Password CLI: optional. */
   readonly op: ConfiguredProgram;
   readonly tmux: ConfiguredProgram;
 }

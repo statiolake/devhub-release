@@ -15,6 +15,7 @@
  * conversation, is run so.
  */
 
+import { lastSaid } from "../../model/restartBudget.js";
 import { stderrEnd } from "../../model/programSaid.js";
 import { limitLength } from "../../model/amounts.js";
 import type { ProgramRan } from "../../model/endedWords.js";
@@ -59,7 +60,7 @@ export function runOneShot(run: OneShotRun): Promise<ProgramRan> {
 				child.stdout?.destroy();
 				child.stderr?.destroy();
 				settle(() => {
-					reject(new Error(`${why.message}${tail()}`));
+					reject(new Error(`${why.message}${lastSaid(stderr)}`));
 				});
 			}, KILL_GRACE_MS);
 		};
@@ -68,10 +69,6 @@ export function runOneShot(run: OneShotRun): Promise<ProgramRan> {
 			settled = true;
 			clearTimeout(deadline);
 			outcome();
-		};
-		const tail = () => {
-			const said = stderr.trim();
-			return said === "" ? "" : `: ${said}`;
 		};
 		const deadline = setTimeout(() => {
 			stop(
@@ -105,7 +102,7 @@ export function runOneShot(run: OneShotRun): Promise<ProgramRan> {
 		child.on("close", (code, signal) => {
 			settle(() => {
 				if (failed !== undefined) {
-					reject(new Error(`${failed.message}${tail()}`));
+					reject(new Error(`${failed.message}${lastSaid(stderr)}`));
 					return;
 				}
 				resolve({ stdout, stderr, code, signal });

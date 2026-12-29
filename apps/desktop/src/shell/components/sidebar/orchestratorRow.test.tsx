@@ -27,18 +27,9 @@ import {
   scratchWorkspace,
 } from "../../../ipc/appShell.testKit";
 import { mount } from "./mount.testKit";
+import { sidebarBridge } from "./mount.testKit.js";
 
-window.devhub = {
-  openModal: vi.fn(() => Promise.resolve("")),
-  focusSurface: vi.fn(() => Promise.resolve()),
-  onFocusSidebar: () => () => undefined,
-  onSidebarArea: () => () => undefined,
-  onPromptCaches: () => () => undefined,
-  onChordKeys: () => () => undefined,
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
-} as unknown as typeof window.devhub;
+window.devhub = sidebarBridge();
 
 afterEach(() => {
   cleanup();
@@ -47,13 +38,10 @@ afterEach(() => {
 
 function snapshot(orchestrator: boolean): AppSnapshotWire {
   return bareSnapshot({
-    ...(orchestrator ? { orchestratorAgentId: "orch" } : {}),
+    ...(orchestrator ? { orchestratorAgentId: anAgentId("orch") } : {}),
     workspaces: [
       scratchWorkspace({
-        agents: [
-          agentRow("orch", SCRATCH_ID),
-          agentRow("worker", SCRATCH_ID),
-        ] as never,
+        agents: [agentRow("orch", SCRATCH_ID), agentRow("worker", SCRATCH_ID)],
       }),
     ],
   });

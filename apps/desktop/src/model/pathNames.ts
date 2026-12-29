@@ -72,13 +72,24 @@ export function normalisePath(root: string, path: string): string {
   return tidyPath(wholePath(root, path));
 }
 
-/** `path` from `/`, a relative one being `root`'s, its `.` and `..` left as they are. */
+/** `path` from `/`, a relative one being `root`'s, its `.` and `..` left as they are: after a link, where a `..` leads is the file system's to say. */
 export const wholePath = (root: string, path: string): string =>
-  path.startsWith("/") ? path : `${root}/${path}`;
+  path.startsWith("/") ? path : joinPath(root, path);
 
-/** Whether `path` is a path from `/`: a NUL is in none. */
+/** Whether `path` is a path from `/`, as a machine's file or folder is named: a NUL is in none. What must not be one asks `staysInside` or `leadsOut` (`pathWithin.ts`). */
 export const isAbsolutePath = (path: string): boolean =>
   path.startsWith("/") && !path.includes("\0");
+
+/** Whether a part of a path, between two `/`, is a name: not empty, `.` or `..`. */
+export const isPartName = (part: string): boolean =>
+  part !== "" && part !== "." && part !== "..";
+
+/** Whether every part of `path` is a name: put after a folder, it is that many folders below it. */
+export const isNamesOnly = (path: string): boolean =>
+  path.split("/").every(isPartName);
+
+/** Whether a part of `path` is `..`; a name that only holds two dots (`a..b`) is none. */
+export const goesUp = (path: string): boolean => path.split("/").includes("..");
 
 /** The same of a path from `/`, whether or not it says so. */
 export function tidyPath(path: string): string {
@@ -104,4 +115,14 @@ export function climbsAboveRoot(path: string): boolean {
 /** A folder as it is compared: without the slashes at its end. */
 export function stripSlashes(path: string): string {
   return path.replace(/(?<=.)\/+$/su, "");
+}
+
+/** Whether a program is said by its path, as `execvp` reads it; else by a name, looked for on `PATH`. */
+export function isByPath(program: string): boolean {
+  return program.includes("/");
+}
+
+/** The folders a `PATH` names, in its order: an empty one, the current folder to some shells, is none of them. */
+export function pathFolders(path: string | undefined): readonly string[] {
+  return (path ?? "").split(":").filter((folder) => folder !== "");
 }

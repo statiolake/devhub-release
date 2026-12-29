@@ -4,7 +4,6 @@
  */
 
 import { listed } from "./cutText.js";
-import type { AgentProfileId } from "./ids.js";
 import type { AgentProfile } from "./agentProfile.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "./agentProfile.js";
 import type { Config } from "./config.js";
@@ -37,7 +36,7 @@ export function launchProfile(
 /** That no profile has `id`; `known`: those there are, for whoever typed it. */
 export function noSuchProfileWords(
   id: string,
-  known?: readonly { readonly id: AgentProfileId }[],
+  known?: readonly Pick<ConfiguredAgentProfile, "id">[],
 ): string {
   const those =
     known === undefined
@@ -79,7 +78,7 @@ export function switchChoices(
 
 /** The configured profiles, by name, in a sentence. */
 export function profileNames(
-  known: readonly { readonly id: AgentProfileId }[],
+  known: readonly Pick<ConfiguredAgentProfile, "id">[],
 ): string {
   return listed(known.map((one) => one.id));
 }

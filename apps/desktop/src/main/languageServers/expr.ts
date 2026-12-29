@@ -59,7 +59,9 @@ function applyFilter(
 		}
 		case "strip_suffix": {
 			const suffix = literal(argument) ?? refuse();
-			return value.endsWith(suffix) ? value.slice(0, -suffix.length) : value;
+			return value.endsWith(suffix)
+				? value.slice(0, value.length - suffix.length)
+				: value;
 		}
 		case "take_if":
 		case "take_if_not": {

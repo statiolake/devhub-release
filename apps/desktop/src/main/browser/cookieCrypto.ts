@@ -24,6 +24,7 @@
  */
 
 import { createDecipheriv, createHash, pbkdf2Sync } from "node:crypto";
+import { utf8Of } from "../../model/utf8.js";
 
 export const MAC_ITERATIONS = 1003;
 export const LINUX_ITERATIONS = 1;
@@ -57,7 +58,6 @@ export type Decrypted =
 
 const IV = Buffer.alloc(16, " ");
 const HASH_PREFIX_FROM = 24;
-const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 /** One stored cookie value, decrypted with the first key that opens it. */
 export function decryptCookieValue(
@@ -109,11 +109,9 @@ function decryptWith(
 		if (plain === undefined) continue;
 		const text = unwrap(plain);
 		if (text === undefined) continue;
-		try {
-			return { ok: true, value: utf8.decode(text) };
-		} catch {
-			// Not text: this key is not the one; the next is tried.
-		}
+		// Not text: this key is not the one; the next is tried.
+		const value = utf8Of(text);
+		if (value !== undefined) return { ok: true, value };
 	}
 	return { ok: false, failure: "wrong-key" };
 }

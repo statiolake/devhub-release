@@ -25,7 +25,7 @@ process.
                                     turned on
       Resources/app/                what Electron loads (`APP_ROOT`)
         package.json                "main": "out/bundle/main.js"
-        product.json                apps/desktop/product.json + version, commit
+        product.json                apps/desktop/product.json + commit
         out/  dist/                 apps/desktop's build, minus its tests
         node_modules/               what `out/` imports, resolved by Node from
                                     apps/desktop and copied as real files —
@@ -88,6 +88,7 @@ from built_app import (  # noqa: E402
 	tool_programs,
 	version_problem,
 )
+from made_folder import emptied  # noqa: E402
 from product_metadata import (  # noqa: E402
 	DESKTOP_DIR,
 	REPO_ROOT,
@@ -289,10 +290,13 @@ def directory_size(root: Path) -> int:
 	return sum(p.stat().st_size for p in root.rglob("*") if p.is_file() and not p.is_symlink())
 
 
+# What `assemble_app_directory` puts in a `Resources/app`.
+APP_DIRECTORY = frozenset({"out", "dist", "package.json", "product.json", "node_modules"})
+
+
 def assemble_app_directory(resources: Path, platform: str) -> None:
 	"""`Resources/app`: the build, its metadata, and its dependencies."""
-	shutil.rmtree(resources, ignore_errors=True)
-	resources.mkdir(parents=True)
+	emptied(resources, APP_DIRECTORY)
 
 	step("DevHub's own code")
 	copy_tree(DESKTOP_DIR / "out", resources / "out", ignore=ignore_tests)

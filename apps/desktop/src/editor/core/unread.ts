@@ -12,7 +12,7 @@
  * after that is text until `<Esc>`, a `:q` too.
  */
 
-import type { CmdlineKind } from "./cmdline";
+import type { CmdlineState, CmdlineKind } from "./cmdline";
 import { ESCAPE_KEYS, keyChar } from "./keys";
 import {
   awaitedLine,
@@ -160,7 +160,7 @@ export class UnreadReader {
 
   /** Whether all that `keys` type is apart from the text, the lines among them included. */
   private all(keys: readonly Key[], noremap: boolean): boolean {
-    let line: { readonly kind: CmdlineKind; readonly text: string } | undefined;
+    let line: Pick<CmdlineState, "kind" | "text"> | undefined;
     let apart = true;
     let whole = true;
     for (const key of keys) {

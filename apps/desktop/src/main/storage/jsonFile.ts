@@ -30,6 +30,7 @@
  * (`coalescedFile.ts`).
  */
 
+import { detailOf, NEWER_WROTE, StateError } from "../../model/stateReading.js";
 import { readFile } from "node:fs/promises";
 import {
 	appendFileSync,
@@ -53,7 +54,7 @@ import {
 	PRIVATE_FOLDER,
 	sweepStaged,
 } from "../../model/atomicFile.js";
-import { isMissing } from "../../model/isMissing.js";
+import { isMissing, isTaken } from "../../model/isMissing.js";
 import { Refusal } from "../../model/refusal.js";
 import { failureText, plainReason } from "../../model/failure.js";
 import {
@@ -84,7 +85,16 @@ export interface JsonRead<T> {
  */
 export type LeaveOut = (record: string, why: string) => void;
 
-/** What `read` makes of each of `entries`; one it refuses (`JsonShapeRefused`) is left out, called `named`. */
+/** A record left out of what was read (`LeaveOut`): what a person calls it, and why it does not read. */
+export interface RecordLeftOut {
+	readonly record: string;
+	readonly why: string;
+}
+
+/**
+ * What `read` makes of each of `entries`; one it refuses (`JsonShapeRefused`, or
+ * a declared shape's `StateError`) is left out, called `named`.
+ */
 export function eachRead<E, T>(
 	entries: Iterable<E>,
 	leaveOut: LeaveOut,
@@ -96,8 +106,9 @@ export function eachRead<E, T>(
 		try {
 			all.push(read(entry));
 		} catch (error: unknown) {
-			if (!(error instanceof JsonShapeRefused)) throw error;
-			leaveOut(named(entry), error.message);
+			if (!(error instanceof JsonShapeRefused || error instanceof StateError))
+				throw error;
+			leaveOut(named(entry), detailOf(error));
 		}
 	return all;
 }
@@ -115,7 +126,7 @@ export class JsonNewer extends Refusal {
 	constructor(version: number, known: number) {
 		super(
 			`it is of version ${String(version)}, a newer DevHub's: this one reads up to ${String(known)}`,
-			"この DevHub より新しい DevHub が書いたものです",
+			`${NEWER_WROTE}ものです`,
 		);
 		this.name = "JsonNewer";
 	}
@@ -156,10 +167,10 @@ function unreadWords(error: unknown): string {
  */
 export type WhenUnread =
 	| string
-	| { readonly refuse: (unread: Unread) => Error };
+	| { readonly refuse: (unread: UnreadFile) => Error };
 
 /** Why a file does not read, and what to do about it: `why` and `todo` in the program's words, the others in the person's. */
-export interface Unread {
+export interface UnreadFile {
 	/** It is a newer DevHub's, and nothing is wrong with it. */
 	readonly newer: boolean;
 	readonly why: string;
@@ -238,7 +249,7 @@ export function goneOnWithout(
 /** DevHub goes on without these records of the file at `path`, which is kept as it was beside it. */
 export function goneOnWithoutSome(
 	path: string,
-	left: readonly { readonly record: string; readonly why: string }[],
+	left: readonly RecordLeftOut[],
 ): FileSaid {
 	return saidWithoutSome(path, left, keepAside(path));
 }
@@ -246,7 +257,7 @@ export function goneOnWithoutSome(
 /** The same, of a file whose copy as it was is at `copy`. */
 export function saidWithoutSome(
 	path: string,
-	left: readonly { readonly record: string; readonly why: string }[],
+	left: readonly RecordLeftOut[],
 	copy: string,
 ): FileSaid {
 	const whys = left.map(({ record, why }) => `${record}: ${why}`);
@@ -259,21 +270,23 @@ export function saidWithoutSome(
 	);
 }
 
+/** What the name of a file set aside because it did not read ends with, after a dot. */
+export const CORRUPT = "corrupt";
+
 /** The name of the copy of `path` set aside after `earlier` others. */
-function asideName(path: string, as: string, earlier: number): string {
+export function asideName(path: string, as = CORRUPT, earlier = 0): string {
 	return `${path}.${as}${earlier === 0 ? "" : `.${String(earlier)}`}`;
 }
 
 /** An empty private file at the first name `keepAside` has free, for a copy that cannot be a link. */
 export function freeAside(path: string): string {
 	for (let suffix = 0; ; suffix += 1) {
-		const aside = asideName(path, "corrupt", suffix);
+		const aside = asideName(path, CORRUPT, suffix);
 		try {
 			closeSync(openSync(aside, "wx", PRIVATE_FILE));
 			return aside;
 		} catch (error: unknown) {
-			if ((error as NodeJS.ErrnoException | undefined)?.code !== "EEXIST")
-				throw error;
+			if (!isTaken(error)) throw error;
 		}
 	}
 }
@@ -298,7 +311,7 @@ function decoded<T>(
 	unread: WhenUnread,
 ): JsonRead<T> {
 	try {
-		const left: { readonly record: string; readonly why: string }[] = [];
+		const left: RecordLeftOut[] = [];
 		const value = decode(JSON.parse(text), (record, why) => {
 			left.push({ record, why });
 		});
@@ -341,14 +354,13 @@ export function setAside(path: string, as?: string): string {
  * start set aside, the only copy of what was in it then. The next write puts a
  * new file at `path`. It is made private, as the file written in its place is.
  */
-export function keepAside(path: string, as = "corrupt"): string {
+export function keepAside(path: string, as = CORRUPT): string {
 	for (let suffix = 0; suffix < 1000; suffix += 1) {
 		const aside = asideName(path, as, suffix);
 		try {
 			linkSync(path, aside);
 		} catch (error: unknown) {
-			if ((error as NodeJS.ErrnoException | undefined)?.code !== "EEXIST")
-				throw error;
+			if (!isTaken(error)) throw error;
 			// Kept there already, and nothing written at `path` since.
 			if (statSync(aside).ino === statSync(path).ino) return aside;
 			continue;

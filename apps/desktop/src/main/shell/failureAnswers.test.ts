@@ -4,6 +4,7 @@
  * before its folder.
  */
 
+import { anOutcome } from "./operations.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentFailure } from "../../model/agentFailure.js";
 import { agentId, workspaceId } from "../../model/ids.js";
@@ -69,7 +70,10 @@ function world({
 		openings: { again },
 		closeQuestions: { closeAgent: vi.fn(), restartAgent },
 		closes: { restartAgent: restartUnasked },
-		dispatch: async (intent) => dispatched.push(intent),
+		dispatch: async (intent) => {
+			dispatched.push(intent);
+			return anOutcome;
+		},
 		dispatchOwn: (intent) => dispatched.push(intent),
 		session: async () => undefined,
 		terminals: {} as CliTerminals,
@@ -161,7 +165,7 @@ describe("a stopped member tried again", () => {
 			[
 				{
 					code: "machine_sign_in",
-					signIn: { state: "waiting", host: "example.com" },
+					signIn: { kind: "waiting", host: "example.com" },
 				},
 				/サインインを待っている/u,
 			],

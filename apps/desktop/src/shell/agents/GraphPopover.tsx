@@ -4,13 +4,21 @@
  * `GateDetails.tsx`).
  */
 
+import { IconButton } from "../components/IconButton";
+import { displayKeys, withKeys } from "../../model/keyNotation";
 import { isNowhere } from "../window/focusAt";
 import { onResize } from "../onResize";
 import { ownBox } from "../cssZoom";
-import { isChord } from "../../model/keyPress";
+import { isAlone } from "../../model/keyPress";
 import { escalationRef } from "../../model/raised";
 import { placeCommandOf, placeKeys } from "../../editor/page/personKeymap";
-import type { Edges, Size, Point } from "../../model/geometry";
+import {
+  type Corner,
+  type Edges,
+  type Size,
+  type Point,
+  boxesOverlap,
+} from "../../model/geometry";
 import {
   type GraphNode,
   NODE_HEIGHT,
@@ -28,8 +36,10 @@ import {
 import { leavesBy } from "../components/shell/leavesBy";
 import { BackButton } from "./BackButton";
 import { shownBox } from "./revealNode";
+import { holdsItsOwnWords } from "../typesText";
 import { useOutsidePress } from "../window/outsidePress";
 import { isImeComposing } from "../../model/ime";
+import { scrollLine } from "../conversation/pageKeys";
 import { raisesKeyboard } from "../window/keyboard";
 import { Glyph } from "../components/sidebar/icons";
 import { SVG_NS } from "../conversation/diagramSvg";
@@ -38,8 +48,13 @@ import { barsOf } from "../scrollRoom";
 /** Each popover's scroll, by history entry and node (`GraphPopover`). */
 const popoverScroll = new Map<string, number>();
 
+const CLOSE_DETAILS = "詳細を閉じる";
+
 /** A popover's width: wide enough to read a question's body, within the pane. */
 const POPOVER_WIDTH = 600;
+
+/** Between a node and its popover. */
+const GAP = 10;
 
 /**
  * Its least height: in an area lower than this it fills the area. Not so in
@@ -61,8 +76,7 @@ function placeBeside(
   size: Size,
   view: Edges,
   scale = 1,
-): { readonly left: number; readonly top: number } {
-  const GAP = 10;
+): Corner {
   const clampX = (x: number) =>
     Math.max(view.left, Math.min(x, view.right - size.width));
   const clampY = (y: number) =>
@@ -78,17 +92,11 @@ function placeBeside(
     { left: nx, top: ny + nodeH + GAP },
     { left: nx, top: ny - GAP - size.height },
   ].map((one) => ({ left: clampX(one.left), top: clampY(one.top) }));
-  const hits = (
-    one: { readonly left: number; readonly top: number },
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-  ) =>
-    one.left < x + w &&
-    one.left + size.width > x &&
-    one.top < y + h &&
-    one.top + size.height > y;
+  const hits = (one: Corner, x: number, y: number, w: number, h: number) =>
+    boxesOverlap(
+      { x: one.left, y: one.top, width: size.width, height: size.height },
+      { x, y, width: w, height: h },
+    );
   // Points along every line, as drawn: a line is in the way where one is.
   const points: Point[] = [];
   for (const edge of graph.edges) {
@@ -101,7 +109,7 @@ function placeBeside(
       points.push({ x: point.x * scale, y: point.y * scale });
     }
   }
-  let best: { left: number; top: number } | undefined;
+  let best: Corner | undefined;
   let bestScore = Infinity;
   for (const one of candidates) {
     if (hits(one, nx, ny, nodeW, nodeH)) continue;
@@ -122,32 +130,23 @@ function placeBeside(
   return best ?? candidates[0]!;
 }
 
-/** How far each key scrolls: a line or so, and most of what is shown. */
-const SCROLLS: Readonly<Record<string, (shown: number) => number>> = {
-  ArrowDown: () => 40,
-  ArrowUp: () => -40,
-  PageDown: (shown) => shown * 0.85,
-  PageUp: (shown) => shown * -0.85,
-};
-
 /**
- * Whether the key scrolled `box`: pressed in its field with nothing written
- * there, where it moves no caret. The field has the keys from the start, and
- * what was raised is read above it.
+ * Whether the key is an arrow that scrolls what is read (`scrollLine`):
+ * pressed in the popover's field with nothing written there, where it moves
+ * no caret. The field has the keys from the start, and what was raised is read
+ * above it. Its page keys are every message field's (`pageKeys.ts`).
  */
-function scrolls(event: KeyboardEvent, box: HTMLElement): boolean {
-  const by = SCROLLS[event.key];
+function scrolls(event: KeyboardEvent): boolean {
   if (
-    by === undefined ||
+    (event.key !== "ArrowDown" && event.key !== "ArrowUp") ||
     event.defaultPrevented ||
     isImeComposing(event.nativeEvent) ||
-    event.shiftKey ||
-    isChord(event) ||
+    !isAlone(event) ||
     !(event.target instanceof HTMLTextAreaElement) ||
     event.target.value !== ""
   )
     return false;
-  box.scrollTop += by(box.clientHeight);
+  scrollLine(event.target, event.key === "ArrowUp");
   return true;
 }
 
@@ -237,18 +236,18 @@ export function GraphPopover({
     )
       enter(box.current);
   });
-  const [place, setPlace] = useState<{
-    readonly left: number;
-    readonly top: number;
-    readonly width: number;
-    readonly maxHeight: number;
-    readonly height: number | undefined;
-    /** The area is lower than its least height: it fills the area. */
-    readonly full: boolean;
-    /** It leaves no diagram beside it to press, which closes it elsewhere. */
-    readonly covers: boolean;
-  }>({
-    left: node.x + NODE_WIDTH + 10,
+  const [place, setPlace] = useState<
+    Corner & {
+      readonly width: number;
+      readonly maxHeight: number;
+      readonly height: number | undefined;
+      /** The area is lower than its least height: it fills the area. */
+      readonly full: boolean;
+      /** It leaves no diagram beside it to press, which closes it elsewhere. */
+      readonly covers: boolean;
+    }
+  >({
+    left: node.x + NODE_WIDTH + GAP,
     top: node.y,
     width: POPOVER_WIDTH,
     maxHeight: 440,
@@ -280,10 +279,13 @@ export function GraphPopover({
       if (placed.current && (shown.width <= 16 || shown.height <= 16)) return;
       placed.current = true;
       const origin = ownBox(canvas);
-      // What the counts bar covers is not shown: the popover goes below it.
-      const foot = shownBox(pane).top;
-      // The area left to it, edge to edge: what the pane shows under the bar,
-      // without its scrollbar.
+      // The popover goes below the pane's handle's line, which holds the inset
+      // over it (`--handle-line`, the diagram's scroll padding).
+      const foot =
+        shownBox(pane).top +
+        (Number.parseFloat(getComputedStyle(pane).scrollPaddingTop) || 0);
+      // The area left to it, edge to edge: what the pane shows under that
+      // line, without its scrollbar.
       const gutter = barsOf(pane);
       const area = {
         left: shown.left - origin.left,
@@ -295,7 +297,7 @@ export function GraphPopover({
       const view = {
         left: area.left + 8,
         right: area.right - 8,
-        top: area.top + 8,
+        top: area.top,
         bottom: area.bottom - 8,
       };
       // Lower than its least height: it fills the area instead, a panel of
@@ -404,7 +406,9 @@ export function GraphPopover({
         if (event.relatedTarget !== null) held.current = false;
       }}
       onKeyDown={(event) => {
-        if (leavesBy(event)) onClose(true);
+        // Words that would go with the popover (a password's) keep it.
+        if (!holdsItsOwnWords(event.target as Element) && leavesBy(event))
+          onClose(true);
         else if (
           back !== undefined &&
           placeCommandOf("popover", event.nativeEvent) === "back"
@@ -412,7 +416,7 @@ export function GraphPopover({
           event.preventDefault();
           event.stopPropagation();
           back.go();
-        } else if (box.current !== null && scrolls(event, box.current)) {
+        } else if (scrolls(event)) {
           event.preventDefault();
         }
       }}
@@ -430,18 +434,17 @@ export function GraphPopover({
       {/* Last, so that opening gives the keys to what it holds; the sheet
           stands it at the top corner. */}
       {place.covers ? (
-        <button
-          type="button"
-          className="mac-icon-button orchestrator-popover-close"
-          data-size="small"
-          aria-label="詳細を閉じる"
-          title="詳細を閉じる（Esc）"
-          onClick={() => {
+        <IconButton
+          small
+          className="orchestrator-popover-close"
+          label={CLOSE_DETAILS}
+          tip={withKeys(CLOSE_DETAILS, displayKeys("⎋"))}
+          onPress={() => {
             onClose(true);
           }}
         >
           <Glyph name="close" />
-        </button>
+        </IconButton>
       ) : null}
     </div>
   );

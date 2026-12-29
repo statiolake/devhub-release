@@ -51,7 +51,7 @@ describe("agent list and agent manage", () => {
 		);
 		const fromBox = await service.run(
 			{ verb: "agent-list", workspace: "/src/app" },
-			tellCaller(undefined, machineOfHost("box")),
+			tellCaller({ origin: undefined, machine: machineOfHost("box") }),
 		);
 		expect(fromBox.message).toBe("動いているエージェントはありません。");
 		const fromHere = await service.run(
@@ -67,7 +67,7 @@ describe("agent list and agent manage", () => {
 		await expect(
 			service.run(
 				{ verb: "agent-list", workspace: "/src/app" },
-				tellCaller(undefined, machineOfHost("elsewhere")),
+				tellCaller({ origin: undefined, machine: machineOfHost("elsewhere") }),
 			),
 		).rejects.toThrow(
 			/elsewhere で \/src\/app を開いているワークスペースはありません。これは開いているものに対して働くので、先に開くか \(devhub --tell workspace open \/src\/app\)/,
@@ -605,7 +605,7 @@ describe("agent rename and agent meta", () => {
 				coordinator,
 			),
 		).rejects.toThrow(
-			/parent は、エージェントを始めたエージェントの id として DevHub が自分で付けます/u,
+			/parent は始めたエージェントの id で、DevHub だけが付けるものです/u,
 		);
 		for (const [line, message] of [
 			[

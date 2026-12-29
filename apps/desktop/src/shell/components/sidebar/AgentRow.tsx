@@ -1,5 +1,6 @@
 /** An Agent's row, wherever the Sidebar lists one. */
 
+import { IconButton } from "../IconButton";
 import { memo } from "react";
 import type { AgentWire, WorkspaceWire } from "../../../ipc/appShell";
 import type {
@@ -7,7 +8,7 @@ import type {
   TaskWire,
 } from "../../../ipc/orchestratorBoard";
 import { agentTask } from "../../../ipc/boardReading";
-import { CUT_SENTENCE, CUT_WORD } from "../../../model/stoppedAgent";
+import { CUT_WORD } from "../../../model/stoppedAgent";
 import { usePromptCache } from "../../sidebar/SidebarContext";
 import { Glyph, type GlyphName } from "./icons";
 import { DIRECT_TALK_STATE } from "../../../model/directTalk";
@@ -79,7 +80,7 @@ export const AgentRowItem = memo(function AgentRowItem({
   const silent = silenceFact(workspace);
   const agentFacts = [
     ...agentRowFacts(agent, {
-      label: workspace.label,
+      text: workspace.label,
       icon: identity.glyph,
     }),
     ...(silent === undefined ? [] : [silent]),
@@ -101,7 +102,7 @@ export const AgentRowItem = memo(function AgentRowItem({
       data-current={keyed ? "" : undefined}
     >
       <div
-        className={`mac-list-row sidebar-row agent-row${unreadShows(agent.drawn.status, agent.drawn.unread) ? " is-unread" : ""}${agent.managed === true && !underOrchestrator ? " is-managed" : ""}`}
+        className={`mac-list-row sidebar-row agent-row${unreadShows(agent.drawn) ? " is-unread" : ""}${agent.managed === true && !underOrchestrator ? " is-managed" : ""}`}
         data-close={agent.close.kind}
         // The one fact, for the rail — where the words are off and
         // the pointer is the only way to ask which Agent this is.
@@ -157,10 +158,7 @@ export const AgentRowItem = memo(function AgentRowItem({
             // stopped in the middle of a turn, which has a word, stands out.
             // The tooltip says it.
             data-asleep={
-              agentAsleep(agent) &&
-              !unreadShows(agent.drawn.status, agent.drawn.unread)
-                ? ""
-                : undefined
+              agentAsleep(agent) && !unreadShows(agent.drawn) ? "" : undefined
             }
           >
             <StatusMark {...mark} />
@@ -184,24 +182,10 @@ export const AgentRowItem = memo(function AgentRowItem({
               <span className="row-run">
                 <span className="mac-list-title row-label">{agent.name}</span>
                 {agent.billing === "api" ? (
-                  <span
-                    className="row-model billing-tag"
-                    title={
-                      agent.billingVia === "profile"
-                        ? "API 課金: プロファイルが CLI に API キーを渡している"
-                        : "API 課金: Claude のサブスクリプションが使用上限に達している"
-                    }
-                  >
-                    API
-                  </span>
+                  <span className="row-model billing-tag">API</span>
                 ) : null}
                 {agent.account === undefined ? null : (
-                  <span
-                    className="row-model billing-tag"
-                    title={`Claude アカウント「${agent.account}」で実行中: 起動時のアカウントが上限に達した`}
-                  >
-                    {agent.account}
-                  </span>
+                  <span className="row-model billing-tag">{agent.account}</span>
                 )}
                 {/* After the tags above: which account is paying matters
                     more than the model. */}
@@ -209,9 +193,7 @@ export const AgentRowItem = memo(function AgentRowItem({
                   <span className="row-model">{model}</span>
                 )}
                 {agent.turnCut === true ? (
-                  <span className="row-model cut-tag" title={CUT_SENTENCE}>
-                    {CUT_WORD}
-                  </span>
+                  <span className="row-model cut-tag">{CUT_WORD}</span>
                 ) : null}
               </span>
               {agent.activity ? (
@@ -226,17 +208,17 @@ export const AgentRowItem = memo(function AgentRowItem({
             task={task}
           />
           {isClosing(agent) ? null : (
-            <button
-              className="mac-icon-button row-action-button agent-row-action"
-              data-size="small"
-              type="button"
-              aria-label={`「${agent.name}」を閉じる`}
-              onClick={() =>
+            <IconButton
+              small
+              className="row-action-button agent-row-action"
+              label={`「${agent.name}」を閉じる`}
+              tip={null}
+              onPress={() =>
                 dispatch({ type: "request_close_agent", agentId: agent.id })
               }
             >
               <Glyph name="close" />
-            </button>
+            </IconButton>
           )}
         </div>
       </div>

@@ -23,6 +23,7 @@ import {
 } from "./pageDialogs.js";
 import { LOAD_ABORTED, type BrowserTab } from "./types.js";
 import { Refusal } from "../../model/refusal.js";
+import type { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
 
 /** What a browser needs of the host for a page's dialogs. */
 export interface PageDialogPorts {
@@ -40,7 +41,7 @@ export interface PageDialogPorts {
 
 export interface HeldDialogsPorts extends PageDialogPorts {
 	/** The Agent whose page a tab's is now, by id (`WorkspaceBrowserImpl.agentOf`). */
-	agentOf(tab: BrowserTab): AgentId | undefined;
+	readonly agentOf: WorkspaceBrowserImpl["agentOf"];
 	readonly audit: AuditLog;
 	/** A dialog came or went: the pane draws it. */
 	changed(): void;
@@ -269,7 +270,7 @@ export class HeldDialogs {
 	private hold(
 		tab: BrowserTab,
 		fields: Omit<PageDialog, "id" | "agentId">,
-		settle: (accept: boolean, text: string | undefined) => void,
+		settle: OpenDialog["settle"],
 	): void {
 		const agentId =
 			fields.type === "resend" ? undefined : this.ports.agentOf(tab);

@@ -23,7 +23,18 @@ import {
 import { sendOf } from "../../../../model/sendLedger.js";
 
 /** DevHub's id for a user message it writes: whom for, then its own count (`devhub-person-3`). */
-export const USER_MESSAGE_ID = new RegExp("^devhub-([a-z-]+)-(\\d+)$");
+const messageId = (origin: SentOrigin, count: number): string =>
+	`devhub-${origin}-${String(count)}`;
+
+/** What a message's id says, as app-server hands it back; undefined: none DevHub wrote (`messageId`). */
+export function readMessageId(
+	id: string | null | undefined,
+): { readonly origin: SentOrigin; readonly count: number } | undefined {
+	const match = /^devhub-([a-z-]+)-(\d+)$/u.exec(id ?? "");
+	return match === null
+		? undefined
+		: { origin: sentOrigin(match[1]), count: Number(match[2]) };
+}
 
 /** An image DevHub wrote: from its bytes, so it is read back as them. */
 function ownImage(url: string): SentImage {
@@ -65,27 +76,28 @@ export class CodexSentMessages {
 
 	/** The id of a message about to be written, which says whom DevHub wrote it for. */
 	id(origin: SentOrigin): string {
-		const id = `devhub-${origin}-${this.next}`;
+		const id = messageId(origin, this.next);
 		this.next += 1;
 		return id;
 	}
 
 	/** `call` wrote a message; false when it is none of DevHub's naming. */
 	wrote(call: string, params: TurnStartParams | TurnSteerParams): boolean {
-		const match = USER_MESSAGE_ID.exec(params.clientUserMessageId ?? "");
-		if (match === null) return false;
-		this.next = Math.max(this.next, Number(match[2]) + 1);
+		const id = params.clientUserMessageId;
+		const own = readMessageId(id);
+		if (id == null || own === undefined) return false;
+		this.next = Math.max(this.next, own.count + 1);
 		// Sending until its item comes back, or its turn ends.
 		this.sending.set(call, {
 			thread: params.threadId,
 			turn: undefined,
 			message: {
-				id: match[0],
+				id,
 				text: inputText(params.input),
 				images: params.input.flatMap((input) =>
 					input.type === "image" && "url" in input ? [ownImage(input.url)] : [],
 				),
-				origin: sentOrigin(match[1]),
+				origin: own.origin,
 			},
 		});
 		this.tellSending();

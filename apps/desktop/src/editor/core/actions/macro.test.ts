@@ -146,3 +146,9 @@ describe("visual @", () => {
     vim("|ab").keys("qqfzq").keys("V@q").is("|ab");
   });
 });
+
+it("m and q are visual mode's too: the mark set, the recording ended there", () => {
+  const v = vim("|abc").keys("vlmx").isMode("visual");
+  v.keys("<Esc>0`x").is("a|bc");
+  vim("|abc").keys("qavq<Esc>@ad").is("|bc");
+});

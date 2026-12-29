@@ -1,5 +1,6 @@
+import type { WorkspaceRepository } from "./workspaceRepository.js";
 import { issueFromBranch, type GitHubItem } from "./github.js";
-import { baseName, joinPath, parentPath } from "./pathNames.js";
+import { baseName, joinPath, parentPath, isPartName } from "./pathNames.js";
 
 /**
  * Where the worktree for a piece of work goes.
@@ -23,6 +24,10 @@ import { baseName, joinPath, parentPath } from "./pathNames.js";
  * which branch (`ensureWorktree`), whatever its folder is called — including
  * the `{repo}_{branch}` folders earlier versions of DevHub made.
  */
+
+/** Why the work on `branch` cannot begin: neither this machine nor a remote of the clone has it. `listed`: it had, when `branch` was picked. */
+export const branchNowhere = (branch: string, listed = false): string =>
+  `${branch} はこのマシンにも、このクローンのどのリモートにも${listed ? "もう" : ""}ありません。`;
 
 /** The work a worktree is for: an Issue, or a pull request. */
 export type WorkItem = Pick<GitHubItem, "kind" | "number">;
@@ -143,7 +148,8 @@ export function worktreeFolderLabel(work: WorkItem, branch: string): string {
 /**
  * Whether git takes `name` for a branch to make: its own rule
  * (`git check-ref-format --branch`), asked before a branch of that name is
- * offered.
+ * offered. The characters it refuses are git's list, whatever DevHub takes
+ * for a line of text (`hasControlCharacter`).
  */
 export function canNameBranch(name: string): boolean {
   return (
@@ -176,7 +182,7 @@ export function worktreeNameProblem(name: string): string | undefined {
     return `--worktree-name ${JSON.stringify(name)} has spaces around it`;
   if (name.includes("/") || name.includes("\\"))
     return `--worktree-name ${JSON.stringify(name)} is one folder name, beside the clone: no / in it`;
-  if (name === "." || name === ".." || name.startsWith("-"))
+  if (!isPartName(name) || name.startsWith("-"))
     return `--worktree-name ${JSON.stringify(name)} is not a folder name to make`;
   return undefined;
 }
@@ -316,10 +322,7 @@ export function possibleClonesOf(folder: string): readonly WorktreeOfClone[] {
 }
 
 /** The checkouts git names for a folder: the repository's main one, and the folder's own. */
-interface Checkouts {
-  readonly mainWorktree?: string;
-  readonly worktree?: string;
-}
+type Checkouts = Pick<WorkspaceRepository, "mainWorktree" | "worktree">;
 
 /**
  * The main checkout the checkout of `repository` is a worktree of; undefined:
@@ -408,3 +411,13 @@ export function dashed(text: string): string {
 export function mainCheckout(commonDir: string): string | undefined {
   return baseName(commonDir) === ".git" ? parentPath(commonDir) : undefined;
 }
+
+/** The common git directory of the linked worktree whose own is `gitDir` (`<common>/worktrees/<name>`); undefined: it is no linked worktree's. */
+export function commonDirOf(gitDir: string): string | undefined {
+  const records = parentPath(gitDir);
+  return baseName(records) === "worktrees" ? parentPath(records) : undefined;
+}
+
+/** How the person deletes a worktree DevHub left where it is. */
+export const DELETE_A_KEPT_WORKTREE =
+  "不要なら、開いてからもう一度閉じると、確認のうえで削除できます。";

@@ -1,11 +1,15 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { sameJson } from "../../model/jsonValue.js";
-import { type AgentId } from "../../model/ids.js";
+import type { AgentId } from "../../model/ids.js";
 import {
+	limitRows,
 	movedQuietly,
 	waitsForMember,
+	type LimitRow,
 	type OneOffKind,
 	lastRungFailed,
 	mutedStands,
+	rowsOfKind,
 } from "../../model/row.js";
 import type { Reason } from "../../model/refusal.js";
 import { raisedRef } from "../../model/raised.js";
@@ -17,6 +21,7 @@ import {
 	type RowKind,
 	sameCondition,
 	isAmong,
+	type MarksOf,
 } from "../../model/condition.js";
 import type { Task } from "../../model/tasks.js";
 import {
@@ -37,17 +42,22 @@ import {
 	startFailedText,
 	lastLimit,
 } from "../../model/row.js";
-import { subjectKey, taskSubject } from "../../model/subject.js";
+import {
+	taskSubject,
+	sameSubject,
+	type Subject,
+	isTask,
+} from "../../model/subject.js";
 import { raisedFor } from "../../model/forMaster.js";
 import type { TaskStore } from "./taskStore.js";
 import { InvariantWatch } from "./invariantWatch.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { TaskTelling } from "./taskTelling.js";
 
-/** The marks of a start that failed while an open Agent held its task. */
-const BESIDE_MEMBER = "beside a member";
+/** What a task's leader is told once, the time it happened its marks. */
+type TaskOneOff = "direct_talk" | "report_withdrawn" | "card_held";
 
-export interface LedgerPorts {
+export interface LedgerPorts extends Pick<OrchestratorLoop, "now" | "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log">;
 	readonly store: Pick<
@@ -58,8 +68,6 @@ export interface LedgerPorts {
 	readonly telling: Pick<TaskTelling, "leaderDue">;
 	/** Whether an open Agent holds the open task (`holderOpen`). */
 	readonly held: (id: TaskId) => boolean;
-	readonly now: () => number;
-	readonly observe: () => void;
 }
 
 /**
@@ -73,17 +81,17 @@ export class Ledger {
 	 * A one-off notice on task `id` (`direct_talk`): given to
 	 * the leader once, at the loop's next pass.
 	 */
-	noticeOnce(id: TaskId, kind: RowKind, text: string): void {
+	noticeOnce(id: TaskId, kind: TaskOneOff, text: string): void {
 		this.recordOnce(id, kind, text);
 		this.ports.observe();
 	}
 
 	/** `noticeOnce`'s row, written: from within a pass, which says it. */
-	recordOnce(id: TaskId, kind: RowKind, text: string): void {
+	recordOnce(id: TaskId, kind: TaskOneOff, text: string): void {
 		const at = this.ports.now();
 		this.#setTaskRows(id, undefined, (rows) => [
 			...rows.filter((one) => !(one.kind === kind && !told(one))),
-			{ ...taskCondition(kind, id, String(at)), text, at },
+			{ ...taskCondition(kind, id, at), text, at },
 		]);
 		this.ports.host.log(`[notice] ${taskMark(id)}: ${kind} recorded`);
 	}
@@ -145,7 +153,7 @@ export class Ledger {
 			...taskCondition(
 				"start_failed",
 				id,
-				this.ports.held(id) ? BESIDE_MEMBER : "failing",
+				this.ports.held(id) ? "beside a member" : "failing",
 			),
 			...startFailedText(verb, (was?.count ?? 0) + 1, reason),
 		}));
@@ -154,7 +162,7 @@ export class Ledger {
 	/** An open Agent holds task `id`: a start that failed with nobody there is over. */
 	startAnswered(id: TaskId): void {
 		this.#setRow(taskSubject(id), "start_failed", (was) =>
-			was?.marks === BESIDE_MEMBER ? was : undefined,
+			was?.marks === "beside a member" ? was : undefined,
 		);
 	}
 
@@ -169,37 +177,34 @@ export class Ledger {
 	}
 
 	/** The stops of task `id`'s members at a usage limit (`usage_limit`), one row each: since `at`, until `until`. */
-	limits(id: TaskId): readonly Row[] {
-		return rowsOf(this.ports.store.rows(), id).filter(
-			(one) => one.kind === "usage_limit",
-		);
+	limits(id: TaskId): readonly LimitRow[] {
+		return limitRows(rowsOf(this.ports.store.rows(), id));
 	}
 
 	/** Of task `id`'s `limits`, the one that ends last: what the task waits on. One with no reset known ends after any that has one. */
-	limitOf(id: TaskId): Row | undefined {
+	limitOf(id: TaskId): LimitRow | undefined {
 		return lastLimit(this.limits(id));
 	}
 
 	/** Task `id`'s `limits`, as `change` makes them. */
 	setLimits(
 		id: TaskId,
-		change: (rows: readonly Row[]) => readonly Row[],
+		change: (rows: readonly LimitRow[]) => readonly Row[],
 	): void {
-		const subject = taskSubject(id);
 		this.ports.store.setRows(
-			(one) => one.subject === subject && one.kind === "usage_limit",
-			change,
+			(one) => isTask(one.subject, id) && one.kind === "usage_limit",
+			(rows) => change(limitRows(rows)),
 		);
 	}
 
 	/** The one row of `kind` about `subject`, as `change` makes it; undefined: gone. */
 	#setRow(
-		subject: string,
+		subject: Subject,
 		kind: RowKind,
 		change: (was: Row | undefined) => Row | undefined,
 	): void {
 		this.ports.store.setRows(
-			(one) => one.subject === subject && one.kind === kind,
+			(one) => sameSubject(one.subject, subject) && one.kind === kind,
 			([was]) => {
 				const now = change(was);
 				return now === undefined ? [] : [now];
@@ -213,16 +218,15 @@ export class Ledger {
 		writer: KindRule["writer"],
 		change: (rows: readonly Row[]) => readonly Row[],
 	): void {
-		const subject = taskSubject(id);
 		this.ports.store.setRows(
-			(one) => one.subject === subject && ROW_RULES[one.kind].writer === writer,
+			(one) => isTask(one.subject, id) && ROW_RULES[one.kind].writer === writer,
 			change,
 		);
 	}
 
 	/** The ledger's rows of `kind`, about whatever subject. */
-	rows(kind: RowKind): readonly Row[] {
-		return this.ports.store.rows().filter((one) => one.kind === kind);
+	rows<K extends RowKind>(kind: K): readonly Row<K>[] {
+		return rowsOfKind(this.ports.store.rows(), kind);
 	}
 
 	/**
@@ -231,18 +235,24 @@ export class Ledger {
 	 * what it read are returned, for the caller to say (`LeaderLines.say`): under
 	 * their limit. Nothing waits to go anywhere else.
 	 */
-	reconcile(
-		kind: RowKind,
+	reconcile<K extends RowKind>(
+		kind: K,
 		holding: readonly Finding[],
 		notRead: NotRead,
-	): readonly Row[] {
-		const select = (one: Row) => one.kind === kind;
-		const before = this.ports.store.rows().filter(select);
-		const rows = rowsNow(before, holding, notRead, this.ports.now());
-		this.ports.store.setRows(select, () => rows);
-		return this.ports.telling.leaderDue(
-			rows.filter((one) => !notRead(one)),
-			ROW_RULES[kind].via,
+	): readonly Row<K>[] {
+		const rows = rowsNow(
+			this.ports.store.rows().filter((one) => one.kind === kind),
+			holding,
+			notRead,
+			this.ports.now(),
+		);
+		this.setRows(kind, () => rows);
+		return rowsOfKind(
+			this.ports.telling.leaderDue(
+				rows.filter((one) => !notRead(one)),
+				ROW_RULES[kind].via,
+			),
+			kind,
 		);
 	}
 
@@ -278,13 +288,12 @@ export class Ledger {
 
 	/** The row of each of `given` told on rung `to` now, saying its text, to `by`; by a turn that `failed`, told to nobody. */
 	markTold(
-		given: readonly { readonly condition: Condition; readonly text: string }[],
+		given: readonly Finding[],
 		to: Addressee,
 		by: RungTaker | undefined,
 		failed = false,
 	): void {
-		const of = (row: Row) =>
-			given.find((each) => sameCondition(each.condition, row));
+		const of = (row: Row) => given.find((each) => sameCondition(each, row));
 		this.ports.store.setRows(
 			(one) => of(one) !== undefined,
 			(rows) =>
@@ -299,12 +308,11 @@ export class Ledger {
 	 * start was let go): that rung taken off, told again later.
 	 */
 	notReached(id: TaskId, since: number): void {
-		const subject = taskSubject(id);
 		this.ports.store.setRows(
 			(one) => {
 				const last = one.rungs?.at(-1);
 				return (
-					one.subject === subject && last?.to === "member" && last.at >= since
+					isTask(one.subject, id) && last?.to === "member" && last.at >= since
 				);
 			},
 			(rows) => rows.map((one) => withRungs(one, one.rungs!.slice(0, -1))),
@@ -324,9 +332,10 @@ export class Ledger {
 	}
 
 	/** The wait it must not make that agent `agentId` was told of (`waitFound`), until it is over. */
-	waitTold(agentId: AgentId): Row | undefined {
-		const subject = subjectKey({ kind: "agent", id: agentId });
-		return this.rows("illegal_wait").find((one) => one.subject === subject);
+	waitTold(agentId: AgentId): Row<"illegal_wait"> | undefined {
+		return this.rows("illegal_wait").find(
+			({ subject }) => subject.kind === "agent" && subject.id === agentId,
+		);
 	}
 
 	/**
@@ -341,6 +350,7 @@ export class Ledger {
 	waitFound(
 		agentId: AgentId,
 		found: {
+			/** The digest of the agent's last words and calls. */
 			readonly marks: string;
 			readonly text: string;
 			/** Since when it waits. */
@@ -367,16 +377,16 @@ export class Ledger {
 	/** Agent `agentId` no longer waits as it must not: found so again, it is told afresh. */
 	waitOver(agentId: AgentId): void {
 		this.#setRow(
-			subjectKey({ kind: "agent", id: agentId }),
+			{ kind: "agent", id: agentId },
 			"illegal_wait",
 			() => undefined,
 		);
 	}
 
 	/** A one-off for the main leader about no task (`withOneOffs`): a row, until it is said. */
-	addOneOff(kind: OneOffKind, words: readonly string[]): void {
+	addOneOff<K extends OneOffKind>(kind: K, each: readonly MarksOf[K][]): void {
 		this.setRows(kind, (rows) =>
-			withOneOffs(rows, kind, words, this.ports.now()),
+			withOneOffs(rows, kind, each, this.ports.now()),
 		);
 	}
 

@@ -34,10 +34,13 @@ import type { PhoneAsk } from "./modals.js";
 import type { WorkspacePickerEvent } from "./workspaceOpening.js";
 import { fromBase64, toBase64 } from "../model/base64.js";
 import type { LineAnswer } from "../model/commandLine.js";
-import type { Transcript, TranscriptEntry } from "../model/conversation.js";
+import type { TranscriptEntry } from "../model/conversation.js";
 import type { AgentId } from "../model/ids.js";
 import { call, family } from "./calls.js";
-import type { ConversationEventBatch } from "./conversation.js";
+import type {
+	ConversationEventBatch,
+	ConversationAttachment,
+} from "./conversation.js";
 import {
 	agent,
 	flag,
@@ -252,15 +255,12 @@ export type WebAttachmentWire =
 	 * The conversation anew: the page has none of it, or DevHub cannot go on
 	 * from what it has.
 	 */
-	| {
+	| ({
 			readonly kind: "anew";
-			readonly run: string;
-			readonly revision: number;
-			/** Its entries are the last ones, when there are `earlier` ones. */
-			readonly transcript: Transcript;
-			readonly draft: string;
+			/** The entries before its transcript's, which is the conversation's end then. */
 			readonly earlier?: EarlierWire;
-	  };
+	  } & ConversationHeldWire &
+			Omit<ConversationAttachment, "partial">);
 
 /** The entries before the ones an `anew` answer brought, as of the same event: in parts, for `PHONE_PAGE_CALLS.earlier`. */
 export interface EarlierWire {

@@ -18,22 +18,28 @@
  * Pure: the question and the reading of its reply.
  */
 
+import { muteWords } from "./escalationKinds.js";
 import { onlyWordOf } from "./replyWord.js";
 import {
   SCREENER_VERDICTS,
   isScreenerVerdict,
   type Escalation,
-  type ScreenerVerdict,
+  type ScreenerJudgement,
 } from "./escalations.js";
 import {
   SCREENER_CARDS,
   SCREENER_CRITERIA,
   SCREENER_ORDER,
+  STEPLESS_CRITERION,
 } from "./ruleCards.js";
-import { STEP_FACTS_NAME, concernsBlock } from "./escalationBrief.js";
+import {
+  STEP_FACTS_NAME,
+  concernsBlock,
+  NO_STEP_ASKED_FOR,
+} from "./escalationBrief.js";
 import { RUNG_WORDS } from "./row.js";
 import { bothRead, type Reason } from "./refusal.js";
-import { saidLines } from "./cutText.js";
+import { cutTo, saidLines } from "./cutText.js";
 
 /** What an escalation's raiser recommends, said on a line of its own. */
 export const recommendedWords = (what: string): string => `推奨: ${what}`;
@@ -75,7 +81,7 @@ export function screenerPrompt(
   const { selfContained, worth, toMaster, stepless } = SCREENER_CRITERIA;
   const about =
     escalation.suppress !== undefined
-      ? `イベント ${escalation.suppress.event}${escalation.suppress.subject === "" ? "" : ` (${escalation.suppress.subject})`} の通知を止める許し`
+      ? `イベント ${muteWords(escalation.suppress)} の通知を止める許し`
       : "問い";
   const options = escalation.question.options ?? [];
   const returns = escalation.returns ?? [];
@@ -92,7 +98,7 @@ export function screenerPrompt(
     `1. ${selfContained.ja}。`,
     `2. ${worth.ja}。`,
     `3. ${toMaster.ja}。`,
-    `4. ${stepless.ja}。基準 4 を当てはめるのは、下の「${STEP_FACTS_NAME}」がそう言うとき (承認待ちの工程があるとき) だけ。ほかのときに --step を付けて上げ直すよう求めてはいけない。`,
+    `4. ${stepless.ja}。${STEPLESS_CRITERION} を当てはめるのは、下の「${STEP_FACTS_NAME}」がそう言うとき (承認待ちの工程があるとき) だけ。ほかのときに ${NO_STEP_ASKED_FOR}。`,
     "",
     `${SCREENER_ORDER.ja}。`,
     "",
@@ -158,13 +164,11 @@ export function screenerPrompt(
 
 /** The screener's reply, read: its verdict, reason and summary, or why it does not read. */
 export type ScreenerReply =
-  | {
+  | (Pick<ScreenerJudgement, "verdict" | "reason"> & {
       readonly kind: "verdict";
-      readonly verdict: ScreenerVerdict;
-      readonly reason: string;
       /** The escalation, summarised for the main leader (`Escalation.summary`). */
       readonly summary: string;
-    }
+    })
   | { readonly kind: "unreadable"; readonly reason: Reason };
 
 /**
@@ -186,7 +190,7 @@ export function screenerReplyOf(reply: string): ScreenerReply {
     return {
       kind: "unreadable",
       reason: {
-        message: `スクリーナーの答えの 1 行目が判定 (${SCREENER_VERDICTS.join(" / ")}) でない: ${JSON.stringify(first.slice(0, 80))}`,
+        message: `スクリーナーの答えの 1 行目が判定 (${SCREENER_VERDICTS.join(" / ")}) でない: ${JSON.stringify(cutTo(first, 80))}`,
         shown: "スクリーナーの答えに判定がありませんでした",
       },
     };
@@ -224,9 +228,6 @@ function summaryHead(line: string): string | undefined {
   const match = /^(?:#+\s*)?[*_]*要約[*_]*\s*[:：][*_]*\s*(.*)$/u.exec(line);
   return match === null ? undefined : (match[1] ?? "").trim();
 }
-
-/** Who released an escalation the screener sent straight to the master (`Screening.released`). */
-export const SCREENER_BY = "screener";
 
 /**
  * The release note of an escalation the screener sent straight to the

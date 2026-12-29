@@ -11,6 +11,7 @@
  */
 
 import { HELD_MS } from "../model/hand";
+import type { Point } from "../model/geometry";
 
 export const LONG_PRESS_MS = HELD_MS;
 /** How far a finger may wander and still be holding still, in CSS pixels. */
@@ -19,17 +20,15 @@ export const LONG_PRESS_SLOP = 10;
 /** Listen on `doc` for long presses; the returned function stops. */
 export function installLongPress(doc: Document): () => void {
   let press:
-    | {
+    | (Point & {
         readonly pointer: number;
         readonly target: EventTarget;
-        readonly x: number;
-        readonly y: number;
         timer: ReturnType<typeof setTimeout> | undefined;
         /** The press raised its menu (ours or the browser's). */
         menu: boolean;
         /** And something took it: the tap that ends it is no tap. */
         taken: boolean;
-      }
+      })
     | undefined;
   let swallowClick = false;
 

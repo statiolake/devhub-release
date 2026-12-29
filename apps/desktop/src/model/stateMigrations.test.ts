@@ -5,8 +5,6 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { codex, addRunningAgent } from "./agents.testKit.js";
 import { AppModel } from "./appModel.js";
 import { AgentProfile } from "./agentProfile.js";
-import { Workspace } from "./workspace.js";
-import { workspaceLocation } from "./location.js";
 import { applySnapshot, hydrateModel } from "./stateProjection.js";
 import {
   freshState,
@@ -26,7 +24,9 @@ import {
   AG_B,
   populatedModel,
   stateFromSnapshot,
+  freshDocument,
 } from "./state.testKit.js";
+import { localWorkspace } from "./workspaces.testKit.js";
 
 /**
  * A close is never resumed, so a close is never in the file.
@@ -355,10 +355,7 @@ describe("an earlier DevHub's file", () => {
   });
 
   it("reads a version-10 file that still names Global as nothing selected", async () => {
-    const document = JSON.parse(JSON.stringify(freshState())) as Record<
-      string,
-      unknown
-    >;
+    const document = freshDocument();
     document["navigation"] = { context: { kind: "global" } };
     await writeFile(path, JSON.stringify(document), { mode: 0o600 });
     const load = await new JsonStateStore(path).loadState();
@@ -632,10 +629,7 @@ describe("the order a person put the rows in, across a restart", () => {
   it("opens a file with places nothing reads, and says the terminal's is retired and any other unknown", async () => {
     const directory = makeScratchDir("state");
     const path = join(directory, "state.json");
-    const document = JSON.parse(JSON.stringify(freshState())) as Record<
-      string,
-      unknown
-    >;
+    const document = freshDocument();
     document["smart_buttons"] = {
       tui: { right: 30, bottom: 40 },
       gui: { right: 5, bottom: 6 },
@@ -661,10 +655,7 @@ describe("the order a person put the rows in, across a restart", () => {
     ]) {
       const directory = makeScratchDir("state");
       const path = join(directory, "state.json");
-      const document = JSON.parse(JSON.stringify(freshState())) as Record<
-        string,
-        unknown
-      >;
+      const document = freshDocument();
       document["smart_buttons"] = smartButtons;
       await writeFile(path, JSON.stringify(document), { mode: 0o600 });
       const load = await new JsonStateStore(path).loadState();
@@ -677,18 +668,8 @@ describe("the order a person put the rows in, across a restart", () => {
 
   it("carries an arrangement from the model to the file and back", () => {
     const model = new AppModel(today());
-    model.addWorkspace(
-      new Workspace(
-        WS_A,
-        workspaceLocation({ kind: "local", path: "/srv/api" }),
-      ),
-    );
-    model.addWorkspace(
-      new Workspace(
-        WS_B,
-        workspaceLocation({ kind: "local", path: "/srv/web" }),
-      ),
-    );
+    model.addWorkspace(localWorkspace("/srv/api", WS_A));
+    model.addWorkspace(localWorkspace("/srv/web", WS_B));
     model.setWorkspaceOrder([WS_B, WS_A]);
 
     const state = stateFromSnapshot(model.snapshot());
@@ -701,12 +682,7 @@ describe("the order a person put the rows in, across a restart", () => {
     // pruning here would make closing one workspace a way of forgetting where
     // its neighbours went.
     const model = new AppModel(today());
-    model.addWorkspace(
-      new Workspace(
-        WS_A,
-        workspaceLocation({ kind: "local", path: "/srv/api" }),
-      ),
-    );
+    model.addWorkspace(localWorkspace("/srv/api", WS_A));
     model.setWorkspaceOrder([WS_B, WS_A]);
     const state = stateFromSnapshot(model.snapshot());
     expect(state.sidebar.order).toEqual([WS_B, WS_A]);
@@ -725,12 +701,7 @@ describe("the order a person put the rows in, across a restart", () => {
     // Agents need no key of their own: the array *is* the order, so arranging
     // them is moving them in it, and the file already says what that is.
     const model = new AppModel(today());
-    model.addWorkspace(
-      new Workspace(
-        WS_A,
-        workspaceLocation({ kind: "local", path: "/srv/api" }),
-      ),
-    );
+    model.addWorkspace(localWorkspace("/srv/api", WS_A));
     addRunningAgent(model, WS_A, AG_A, codex);
     addRunningAgent(model, WS_A, AG_B, codex);
     model.setAgentOrder(WS_A, [AG_B, AG_A]);

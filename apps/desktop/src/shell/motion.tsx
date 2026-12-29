@@ -11,6 +11,7 @@
  * and nothing is animated.
  */
 
+import { cubicBezier } from "./window/paneMotion";
 import { rootProperty } from "./cssZoom";
 import {
   cloneElement,
@@ -85,6 +86,14 @@ export function motionEase(name: Curve): string {
   return value === "" ? "linear" : value;
 }
 
+/** A curve token as what script draws a move by, frame by frame. */
+export function motionCurve(name: Curve): (t: number) => number {
+  const points = /^cubic-bezier\((.+)\)$/u.exec(motionEase(name))?.[1];
+  if (points === undefined) return (t) => t;
+  const [x1, y1, x2, y2] = points.split(",").map(Number);
+  return cubicBezier(x1, y1, x2, y2);
+}
+
 function number(name: string, fallback: number): number {
   const n = Number.parseFloat(rootProperty(name));
   return Number.isFinite(n) ? n : fallback;
@@ -109,7 +118,7 @@ export function arrive(
   options: {
     readonly scale?: Scale;
     readonly rises?: boolean;
-    readonly delay?: number;
+    readonly delayMs?: number;
   } = {},
 ): Animation | undefined {
   const ms = runsFor(element, "--motion-base");
@@ -131,7 +140,7 @@ export function arrive(
     {
       duration: ms,
       easing: motionEase("--ease-enter"),
-      delay: options.delay ?? 0,
+      delay: options.delayMs ?? 0,
       fill: "backwards",
     },
   );

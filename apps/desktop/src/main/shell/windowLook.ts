@@ -11,14 +11,14 @@ import {
 	type AppAppearanceWire,
 	APPEARANCE_CALLS,
 } from "../../ipc/appShell.js";
-import { errorWireAt, withDetail, failureText } from "../../model/failure.js";
+import { failureText } from "../../model/failure.js";
 import { appearanceWire } from "./snapshotWire.js";
 import { shellWindow } from "./shellWindow.js";
 import { shellThemeIfInstalled } from "./shellTheme.js";
 import { themePublicationIfInstalled } from "./themePublication.js";
 import { ThemePreview } from "./themePreview.js";
 import { publishedThemeOf } from "../../model/publishedTheme.js";
-import { noticeOf, type Notices, noticeAbout } from "./notices.js";
+import { type Notices, noticeAbout } from "./notices.js";
 import type { Config } from "../../model/config.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { EditorHost } from "../editorHost/editorHost.js";
@@ -122,12 +122,7 @@ export class WindowLook {
 		}
 		void this.themePreview.open().catch((error: unknown) => {
 			this.#ports.notices.answer(
-				noticeOf(
-					withDetail(
-						errorWireAt("color_theme_unavailable"),
-						failureText(error),
-					),
-				),
+				noticeAbout("color_theme_unavailable", failureText(error)),
 			);
 		});
 	}

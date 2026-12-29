@@ -1,4 +1,6 @@
-import type { PtyExit } from "../ptyServer.js"; /**
+import type { ProgramEnded } from "../../../model/endedWords.js";
+
+/**
  * The names both halves of the tmux PTY server agree on: the session every
  * PTY is a window of, the window option that carries DevHub's id for it,
  * the words the session's hooks say a PTY's end and its bell with, and how
@@ -9,8 +11,19 @@ import type { PtyExit } from "../ptyServer.js"; /**
 
 /** The one session every PTY behind the PTY server is a window of. */
 export const PTY_SESSION = "devhub-pty";
-/** That session as a command's target (`-t`): exactly its name, and its current window. */
-export const PTY_SESSION_TARGET = `=${PTY_SESSION}:`;
+/**
+ * A session as a command's target (`-t`): exactly the one of that name. A
+ * bare name is, where no session has it, any that begins with it.
+ */
+export function sessionTarget(name: string): string {
+	return `=${name}`;
+}
+/** The same, for a command that takes a window or a pane: its current one. */
+export function currentWindowTarget(name: string): string {
+	return `${sessionTarget(name)}:`;
+}
+/** The PTYs' session as such a target. */
+export const PTY_SESSION_TARGET = currentWindowTarget(PTY_SESSION);
 /** A PTY as it is named to a person: its window of the PTY session. */
 export function ptyName(id: string): string {
 	return `${PTY_SESSION}:${id}`;
@@ -52,11 +65,11 @@ function signalName(said: string): string {
 	return name === undefined ? said : `SIG${name}`;
 }
 
-/** `PTY_END`'s answers, read. */
-export function ptyEnd(status = "", signal = ""): PtyExit {
+/** `PTY_END`'s answers, read: neither known, both `null`. */
+export function ptyEnd(status = "", signal = ""): ProgramEnded {
 	return {
-		...(status === "" ? {} : { status: Number(status) }),
-		...(signal === "" ? {} : { signal: signalName(signal) }),
+		code: status === "" ? null : Number(status),
+		signal: signal === "" ? null : signalName(signal),
 	};
 }
 

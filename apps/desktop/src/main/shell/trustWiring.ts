@@ -21,6 +21,7 @@ import { STATE_FILES } from "../storage/recordFiles.js";
 import { ownFolders } from "../trust/ownFolders.js";
 import { activeProfile } from "../../model/profile.js";
 import { findGit } from "./programs.js";
+import type { childEnvironment } from "./loginEnvironment.js";
 
 /** What the folders' trust is made of. */
 export interface FolderTrustParts {
@@ -28,7 +29,7 @@ export interface FolderTrustParts {
 	readonly stateFolder: string;
 	readonly settings: SettingsReader;
 	/** The environment programs start with, the login shell's once it is read. */
-	readonly launchEnvironment: () => Readonly<Record<string, string>>;
+	readonly launchEnvironment: typeof childEnvironment;
 	/** Where the person is asked. */
 	readonly questions: Questions;
 	readonly notices: Notices;
@@ -74,15 +75,15 @@ export function wireFolderTrust(parts: FolderTrustParts): FolderTrust {
 				// Elsewhere than the profile's when it is run on a folder of its own.
 				stateFolder,
 			]),
-			identify: async (runtime, _machine, root) =>
+			identify: async (runtime, root) =>
 				readFolderIdentity(await gitOn(runtime), root),
-			workTree: async (runtime, _machine, directory) =>
+			workTree: async (runtime, directory) =>
 				readWorkTree(await gitOn(runtime), directory),
-			probe: (runtime, machine) =>
-				machineProbe(runtime, machine, {
+			probe: (runtime) =>
+				machineProbe(runtime, {
 					searchPath: launchEnvironment()["PATH"] ?? "",
-					fetchJson: async (url) => {
-						const response = await electron.net.fetch(url);
+					fetchJson: async (url, signal) => {
+						const response = await electron.net.fetch(url, { signal });
 						if (!response.ok)
 							throw new Error(`${url} answered ${String(response.status)}`);
 						return (await response.json()) as unknown;

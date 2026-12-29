@@ -7,16 +7,13 @@
 
 import { describe, expect, it } from "vitest";
 import { AcpAdapter } from "./adapter.js";
+import { aSend } from "../commands.testKit.js";
+import { acpAdapter } from "./adapter.testKit.js";
 
 const CWD = "/home/user/project";
 
 function cursor(): AcpAdapter {
-	return new AcpAdapter({
-		clientVersion: "0.1.0",
-		cwd: CWD,
-		resumeSessionId: undefined,
-		kind: "cursor",
-	});
+	return acpAdapter("cursor", { cwd: CWD });
 }
 
 /** What DevHub wrote, handed back through `sent` as the host does. */
@@ -28,7 +25,7 @@ function written(target: AcpAdapter, lines: readonly string[]) {
 function parse(
 	lines: readonly string[],
 ): { id?: number; method?: string; params?: unknown; result?: unknown }[] {
-	return lines.map((line) => JSON.parse(line) as never);
+	return lines.map((line) => JSON.parse(line));
 }
 
 /** Greet the adapter and bring it to a ready session. */
@@ -125,17 +122,7 @@ describe("Cursor over ACP", () => {
 
 	it("cancels a running turn with session/cancel", () => {
 		const target = ready();
-		const [prompt] = parse(
-			written(
-				target,
-				target.encode({
-					kind: "send",
-					text: "sleep",
-					images: [],
-					origin: { kind: "person" },
-				} as never),
-			),
-		);
+		const [prompt] = parse(written(target, target.encode(aSend("sleep"))));
 		expect(prompt).toMatchObject({ method: "session/prompt" });
 		const [cancel] = parse(
 			written(target, target.encode({ kind: "interrupt" })),

@@ -3,10 +3,12 @@
  * them (`GraphLines.tsx`), and the popover of the one that is open.
  */
 
+import type { GraphPop } from "./useGraphPopover";
+import type { TaskPlacePresses } from "./TaskAgents";
+import type { NodeText } from "../../model/plan";
 import { clamp } from "../../model/clamp";
 import { coarsePointer } from "../coarsePointer";
 import { onResize } from "../onResize";
-import type { AgentId, WorkspaceId } from "../../model/ids";
 import {
   memo,
   useCallback,
@@ -15,15 +17,12 @@ import {
   useRef,
   useState,
 } from "react";
-import type {
-  OrchestratorBoardWire,
-  TaskWire,
-} from "../../ipc/orchestratorBoard";
+import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
 import type { AppSnapshotWire } from "../../ipc/appShell";
 import { NODE_HEIGHT, NODE_WIDTH, planGraph, RIPPLE_MS } from "./planGraph";
 import { useAgentsPart } from "./AgentsContext";
 import { useGraphPriorityDrag } from "./graphPriorityDrag";
-import { commandTitle, type CommandId } from "../../model/commands";
+import { commandTitle, type MayRun } from "../../model/commands";
 import { nameWithKeys } from "../../model/keybindings";
 import { useKeysByLine } from "../model/keysByLine";
 import { shellBridge } from "../window/bridge";
@@ -31,19 +30,20 @@ import { runCommandLine } from "../window/runCommandLine";
 import { Empty } from "../components/shell/SurfaceState";
 import { useGlide } from "../glide";
 import { LingeringList, Lingers, useLingeringOne } from "../motion";
+import { answerSubject } from "./orchestratorMemory";
 import { openQuestions } from "./taskQuestion";
 import { GraphLines, type GraphLinesHandle } from "./GraphLines";
 import { PlanNode } from "./PlanNode";
 import { GraphPopover } from "./GraphPopover";
 import { GateDetails } from "./GateDetails";
-import { TaskPopoverBody } from "./TaskPopover";
+import { TaskPopoverBody, type TaskOpens } from "./TaskPopover";
 
 /**
  * The delay that puts a node's ripple in step with the page's clock, taken
  * once when it starts awaiting an answer (its ripple starts then), so every
  * node awaiting one ripples together, whenever it began.
  */
-function rippleDelay(delays: Map<string, string>, ref: string): string {
+function rippleDelay(delays: Map<NodeText, string>, ref: NodeText): string {
   let delay = delays.get(ref);
   if (delay === undefined) {
     delay = `${String(-Math.round(performance.now() % RIPPLE_MS))}ms`;
@@ -69,40 +69,26 @@ export const PlanGraphView = memo(function PlanGraphView({
   onOpenTask,
   workspaces,
   pop,
-  onPop,
+  openPop,
   backTo,
-  onBackPop,
-  onClosePop,
-  onClosePopAnswered,
+  backPop,
+  closePop,
+  closePopAnswered,
   entry,
   mayRun,
-}: {
-  /** Whether a command may be run here; absent: every one (`isPhoneCommand` on the phone). */
-  readonly mayRun?: (command: CommandId) => boolean;
-  readonly board: OrchestratorBoardWire;
-  readonly now: number;
-  /** A popover's agent pill: jump to it (a deliberate move). */
-  readonly onFocusAgent: (agentId: AgentId) => void;
-  /** A task popover's Terminal: go to that Workspace's terminal. */
-  readonly onFocusWorkspace: (workspaceId: WorkspaceId) => void;
-  /** A task shown whole: its page, pushed over the diagram. */
-  readonly onOpenTask: (task: TaskWire) => void;
-  /** For a question's body: where its relative paths and pictures are. */
-  readonly workspaces: AppSnapshotWire["workspaces"];
-  /** The node whose popover is open over the diagram: one at a time. */
-  readonly pop: string | undefined;
-  /** Open a node's popover: the entry's state, not a place (`placeView`). */
-  readonly onPop: (ref: string, follow?: boolean) => void;
-  /** The node the popover was moved from, for its Back. */
-  readonly backTo: string | undefined;
-  readonly onBackPop: () => void;
-  /** Its own close (Esc, a click outside, the node again). */
-  readonly onClosePop: () => void;
-  /** An answer sent from a popover: closed, as Esc does. */
-  readonly onClosePopAnswered: () => void;
-  /** The history entry on screen: the popover's scroll is kept per entry. */
-  readonly entry: number | undefined;
-}) {
+}: TaskPlacePresses &
+  GraphPop & {
+    /** Whether a command may be run here; absent: every one (`isPhoneCommand` on the phone). */
+    readonly mayRun?: MayRun;
+    readonly board: OrchestratorBoardWire;
+    readonly now: number;
+    /** A task shown whole: its page, pushed over the diagram. */
+    readonly onOpenTask: TaskOpens["onOpenTask"];
+    /** For a question's body: where its relative paths and pictures are. */
+    readonly workspaces: AppSnapshotWire["workspaces"];
+    /** The history entry on screen: the popover's scroll is kept per entry. */
+    readonly entry: number | undefined;
+  }) {
   const graph = useMemo(() => planGraph(board), [board]);
   // On a touch device the diagram is drawn to fit the pane's width (never
   // under `MIN_FIT`, where its words stop being readable and it scrolls
@@ -116,10 +102,8 @@ export const PlanGraphView = memo(function PlanGraphView({
     graph.nodes,
     canvas,
     fit,
-    (task, anchor, before) => {
-      void shellBridge()
-        .moveOrchestratorTask(task, anchor, before)
-        .catch(reportFailure);
+    (task, place) => {
+      void shellBridge().moveOrchestratorTask(task, place).catch(reportFailure);
     },
   );
   const drop = priority.preview?.drop;
@@ -140,12 +124,12 @@ export const PlanGraphView = memo(function PlanGraphView({
   }, [graph.width]);
   // A link inside a popover moves it, and remembers where from.
   const follow = useCallback(
-    (ref: string) => {
-      onPop(ref, true);
+    (ref: NodeText) => {
+      openPop(ref, true);
     },
-    [onPop],
+    [openPop],
   );
-  const ripples = useRef(new Map<string, string>());
+  const ripples = useRef(new Map<NodeText, string>());
   const lines = useRef<GraphLinesHandle>(null);
   const tasks = useMemo(
     () => new Map(board.tasks.map((one) => [one.id, one])),
@@ -214,8 +198,8 @@ export const PlanGraphView = memo(function PlanGraphView({
             const answer = node.state === "answer";
             if (!answer) ripples.current.delete(node.ref);
             const toggle = () => {
-              if (pop === node.ref) onClosePop();
-              else onPop(node.ref);
+              if (pop === node.ref) closePop();
+              else openPop(node.ref);
             };
             return (
               <PlanNode
@@ -245,7 +229,8 @@ export const PlanGraphView = memo(function PlanGraphView({
             aria-hidden="true"
             style={{
               left: drop.anchor.x,
-              top: drop.anchor.y + (drop.before ? -7 : NODE_HEIGHT + 7),
+              top:
+                drop.anchor.y + ("before" in drop.place ? -7 : NODE_HEIGHT + 7),
               width: NODE_WIDTH,
             }}
           />
@@ -256,9 +241,10 @@ export const PlanGraphView = memo(function PlanGraphView({
               key={popNode.ref}
               node={popNode}
               question={
-                popNode.state === "answer" && popTask !== undefined
-                  ? openQuestions(popTask)[0]
-                  : undefined
+                // The one its body answers (`TaskPopoverBody`).
+                popTask === undefined
+                  ? undefined
+                  : answerSubject(popTask, openQuestions(popTask)[0])?.question
               }
               graph={graph}
               fit={fit}
@@ -268,11 +254,11 @@ export const PlanGraphView = memo(function PlanGraphView({
                   ? undefined
                   : {
                       to: nodesByRef.get(backTo),
-                      go: onBackPop,
+                      go: backPop,
                     }
               }
               onClose={(focusNode) => {
-                onClosePop();
+                closePop();
                 if (focusNode)
                   document
                     .querySelector<HTMLElement>(`[data-ref="${popNode.ref}"]`)
@@ -291,8 +277,8 @@ export const PlanGraphView = memo(function PlanGraphView({
                   task={popTask}
                   now={now}
                   workspaces={workspaces}
-                  root={board.start.root}
-                  onAnswered={onClosePopAnswered}
+                  orchestratorFolder={board.start.root}
+                  onAnswered={closePopAnswered}
                   onFocusAgent={onFocusAgent}
                   onFocusWorkspace={onFocusWorkspace}
                   onOpenTask={onOpenTask}

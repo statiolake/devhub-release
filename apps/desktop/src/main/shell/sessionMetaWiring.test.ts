@@ -4,6 +4,7 @@
  * kept and when is `sessionMetaKeeper.test.ts`'s.
  */
 
+import { anOutcome } from "./operations.testKit.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { writeFileSync } from "node:fs";
@@ -21,7 +22,7 @@ import { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
 import { toDomainProfile } from "./domainProfile.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
-import { wireSessionMeta } from "./sessionMetaWiring.js";
+import { wireSessionMeta, type SessionMetaParts } from "./sessionMetaWiring.js";
 
 const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
 
@@ -33,9 +34,7 @@ afterEach(() => {
 	removeScratchDir(stateFolder);
 });
 
-function world(
-	dispatch: (intent: UserIntent) => Promise<unknown> = async () => undefined,
-) {
+function world(dispatch: SessionMetaParts["dispatch"] = async () => anOutcome) {
 	const model = scratchModel();
 	const profile = {
 		id: anAgentProfileId("claude"),
@@ -72,7 +71,8 @@ describe("the metadata of the sessions", () => {
 		expect(said).toEqual([]);
 		const next = world();
 		expect(
-			next.keeper.index.of("claude", sessionId("session-1"))?.meta,
+			next.keeper.index.of({ cli: "claude", session: sessionId("session-1") })
+				?.meta,
 		).toEqual({
 			role: "reviewer",
 		});
@@ -89,19 +89,20 @@ describe("the metadata of the sessions", () => {
 
 describe("what a session was known by", () => {
 	/** The Agent gone on with a session of all three; each intent as `answer` answers it. */
-	async function givenBack(answer: (intent: UserIntent) => Promise<unknown>) {
+	async function givenBack(answer: SessionMetaParts["dispatch"]) {
 		const tried: UserIntent[] = [];
 		const { model, said, keeper } = world((intent) => {
 			tried.push(intent);
 			return answer(intent);
 		});
-		keeper.index.remember(
-			"claude",
-			sessionId("session-1"),
-			{ role: "a" },
-			{ name: "review", named: true },
-			true,
-		);
+		keeper.index.remember({
+			kind: "claude",
+			session: sessionId("session-1"),
+			meta: { role: "a" },
+			name: "review",
+			named: true,
+			managed: true,
+		});
 		keeper.resumedIn(model.agent(AGENT)!, sessionId("session-1"));
 		// After the save: each is an intent of its own.
 		expect(tried).toEqual([]);
@@ -110,7 +111,7 @@ describe("what a session was known by", () => {
 	}
 
 	it("is given back to the Agent, each after the save", async () => {
-		const { tried, said } = await givenBack(async () => undefined);
+		const { tried, said } = await givenBack(async () => anOutcome);
 		expect(tried).toEqual([
 			{ type: "rename_agent", agentId: AGENT, name: "review" },
 			{ type: "set_agent_managed", agentId: AGENT, managed: true },
@@ -122,6 +123,7 @@ describe("what a session was known by", () => {
 	it("is said where it could not be, and the rest is given back all the same", async () => {
 		const { tried, said } = await givenBack(async (intent) => {
 			if (intent.type !== "set_agent_meta") throw new Error("refused");
+			return anOutcome;
 		});
 		expect(tried).toHaveLength(3);
 		expect(said.map((one) => [one.summary, one.technical])).toEqual([

@@ -11,8 +11,10 @@ describe("going on with a session of another worktree", () => {
 	const request = (session: string) => ({
 		place: { kind: "local", path: "/work/app" },
 		profileId: "codex",
-		session,
-		worktree: { root: "/work/app-2", present: true },
+		session: {
+			id: session,
+			worktree: { path: "/work/app-2", present: true },
+		},
 	});
 
 	it("is heard for a session's id", () => {

@@ -24,7 +24,8 @@
  * failure stands beside it, until a later look succeeds.
  */
 
-import { gitHubItemKey } from "../../model/github.js";
+import type { Mutable } from "../../model/mutable.js";
+import { itemId, repositoryName } from "../../model/github.js";
 import {
 	branchStatusOf,
 	GRAPHQL_FLOOR_MS,
@@ -34,11 +35,16 @@ import {
 	type BranchReference,
 	type BranchStatus,
 } from "./github.js";
-import { credentialsMissing, type GitHubTokenResult } from "./ghCli.js";
+import { credentialsMissing } from "./ghCli.js";
 import type { GitHubUnavailable } from "./githubHttp.js";
-import { type GitHubItemKeeper, type ItemAsker } from "./githubItemKeeper.js";
+import {
+	type DatedPart,
+	type GitHubItemKeeper,
+	type ItemAsker,
+} from "./githubItemKeeper.js";
 import { REPOSITORY_FOCUS_REFRESH_MIN_INTERVAL_MS } from "../runtime/cadence.js";
 import { HOUR_MS } from "../../model/clock.js";
+import type { GitHubSourcePorts } from "../orchestrator/githubItems.js";
 
 /** How old an answer may be for whoever needs it, and whether somebody does. */
 export interface ReadingTrust {
@@ -85,12 +91,10 @@ export interface BranchKnown {
 	readonly asOf?: number;
 }
 
-interface HeadReading {
+interface HeadReading extends Mutable<Pick<BranchKnown, "failure" | "asking">> {
 	readonly reference: BranchReference;
 	/** What it is about, by the last look that could say, and when that was. */
-	about?: { readonly said: BranchAbout; readonly at: number };
-	failure?: GitHubUnavailable;
-	asking: boolean;
+	about?: DatedPart<BranchAbout>;
 	/** The last look that ended: when it began (ms since the epoch), and which it was. */
 	looked?: { readonly at: number; readonly look: number };
 	/** The look under way; settles when it ends, and never rejects. */
@@ -104,7 +108,7 @@ interface Asked {
 }
 
 export interface BranchReadingsPorts {
-	readonly token: () => Promise<GitHubTokenResult>;
+	readonly token: GitHubSourcePorts["token"];
 	/** Where what is known of an item is kept. */
 	readonly items: GitHubItemKeeper;
 	/** What is known of some branch changed. */
@@ -124,11 +128,9 @@ export interface BranchReadingsPorts {
  * tracking `feature/128-…` — are two questions.
  */
 export function branchKey(reference: BranchReference): string {
-	const issueIn =
-		reference.issueIn === undefined
-			? ""
-			: `${reference.issueIn.owner}/${reference.issueIn.repository}#`;
-	return `${reference.owner}/${reference.repository}@${reference.headOwner}:${reference.remoteBranch}#${issueIn}${String(reference.issueNumber ?? "")}`;
+	const { issue } = reference;
+	const issueIn = issue?.in === undefined ? "" : `${repositoryName(issue.in)}#`;
+	return `${repositoryName(reference)}@${reference.headOwner}:${reference.remoteBranch}#${issueIn}${String(issue?.number ?? "")}`;
 }
 
 export class BranchReadings {
@@ -145,9 +147,7 @@ export class BranchReadings {
 				branch.about?.said.issue,
 				branch.about?.said.pullRequest,
 			]);
-			if (
-				about.some((one) => one !== undefined && keys.has(gitHubItemKey(one)))
-			)
+			if (about.some((one) => one !== undefined && keys.has(itemId(one))))
 				ports.changed();
 		});
 	}

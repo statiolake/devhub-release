@@ -7,7 +7,7 @@
  * surface). This side hands it what it resolves against: the Workspace's
  * repository and the clones DevHub knows (`IssuePlace`), and what was
  * written before the text (`IssueEvidenceProvider`: the entries before it in
- * a conversation, `issueHistory.ts`; the document around it in Markdown,
+ * a conversation, `issueHistory.tsx`; the document around it in Markdown,
  * `IssueDocument`).
  *
  * Which of the two it is — a pull request or an Issue, numbered alike — is
@@ -23,6 +23,7 @@
  * already knows the title of — the Workspace's own Issue and pull request.
  */
 
+import { isOneOf } from "../../model/oneOf";
 import type { WorkspaceRepository } from "../../model/workspaceRepository";
 import {
   createContext,
@@ -33,9 +34,10 @@ import {
 } from "react";
 import {
   sameRepositoryName,
-  type GitHubItemKind,
+  type KnownItem,
   issueName,
   type IssueReference,
+  GITHUB_ITEM_KINDS,
 } from "../../model/github";
 import {
   issueMentions,
@@ -49,13 +51,11 @@ import {
 import { useConversationActions } from "./ConversationContext";
 import { useItemKind } from "./itemKinds";
 import { ItemLink } from "../agents/ItemRow";
+import { itemGlyph } from "../components/itemGlyph";
 import { linkMenuHandlers, urlMenu } from "./linkMenu";
 
 /** What DevHub already knows of a number: its title, and which of the two it is. */
-export interface KnownNumber {
-  readonly title: string;
-  readonly kind: GitHubItemKind;
-}
+export type KnownNumber = Pick<KnownItem, "title" | "kind">;
 
 /** What a reference here is resolved against, and the items already known. */
 export interface IssuePlace extends IssueContext {
@@ -191,8 +191,8 @@ export function IssueLink({
   readonly children: ReactNode;
 }) {
   const place = useContext(IssuePlaceContext);
-  const { openLink, reportFailure, showContextMenu, copyText } =
-    useConversationActions();
+  const actions = useConversationActions();
+  const { openLink, reportFailure, copyText } = actions;
   const known =
     target !== undefined &&
     place.current !== undefined &&
@@ -204,7 +204,7 @@ export function IssueLink({
     target === undefined || known !== undefined ? undefined : target,
   );
   const kind =
-    known?.kind ?? (read === "issue" || read === "pull" ? read : undefined);
+    known?.kind ?? (isOneOf(GITHUB_ITEM_KINDS, read) ? read : undefined);
   const url =
     target === undefined
       ? undefined
@@ -212,8 +212,7 @@ export function IssueLink({
   if (target === undefined || url === undefined) return <>{children}</>;
   const menu = linkMenuHandlers(
     () => urlMenu(url, { openLink, copyText }),
-    showContextMenu,
-    reportFailure,
+    actions,
   );
   // The one item link. Its state is not known here (nothing is asked of
   // GitHub but which of the two it is), so its glyph is the quiet one; none
@@ -221,13 +220,7 @@ export function IssueLink({
   return (
     <ItemLink
       url={url}
-      glyph={
-        kind === "pull"
-          ? "pullRequest"
-          : kind === "issue"
-            ? "issueOpen"
-            : undefined
-      }
+      glyph={kind === undefined ? undefined : itemGlyph({ ...target, kind })}
       read={false}
       number={children}
       title={known?.title}

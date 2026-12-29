@@ -45,7 +45,7 @@ describe("* # g* g#", () => {
     vim("|foo x foo y foo").keys("#n").is("foo x |foo y foo");
     const e = vim("|").keys("*");
     expect(e.engine.lastFailed).toBe(true);
-    expect(e.engine.message?.text).toMatch(/^E348/u);
+    expect(e.engine.message?.code).toBe("E348");
     const h = vim("|foo x foo").keys("*");
     expect(h.services?.state.get(searchHistory, h.buffer.id)).toHaveLength(1);
   });
@@ -106,6 +106,12 @@ describe("gd gD", () => {
     vim("int y;\n\n{\n  int y;\n  x = |y;\n}")
       .keys("gd")
       .is("int y;\n\n{\n  int |y;\n  x = y;\n}");
+  });
+
+  it("leave out comment lines, and fail on the declaration's own line", () => {
+    vim("// foo\nfoo\nbar |foo").keys("gD").is("// foo\n|foo\nbar foo");
+    const v = vim("foo |foo").keys("gD").is("foo |foo");
+    expect(v.engine.lastFailed).toBe(true);
   });
 
   it("fail on a non-keyword, and with N cursors use the primary's word", () => {

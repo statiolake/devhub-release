@@ -5,12 +5,13 @@
  */
 
 import { graphemes } from "../../model/graphemes";
-import { lineEnd } from "./buffer";
+import { lineEnd, lineWithin } from "./buffer";
+import { clampPos } from "./cursors";
 import type { MotionResult, OperatorTarget, TypedRange } from "./context";
 import type { EngineCore } from "./engineCore";
 import type { Command, Forced, Target } from "./parser";
 import type { MotionEntry } from "./registry";
-import { shownAsOne } from "./closedFold";
+import { lineStep, shownAsOne } from "./closedFold";
 import {
   afterGrapheme,
   blockBetween,
@@ -18,9 +19,11 @@ import {
   cellSpan,
   lastCovered,
   motionTarget,
+  selectionStart,
   selectionTarget,
   startOf,
   charRange,
+  firstNonBlankOf,
 } from "./targets";
 import { nextGrapheme, vcolOf } from "./text";
 import {
@@ -31,7 +34,6 @@ import {
   rangeStart,
   rangeEnd,
 } from "./types";
-import type { ExecutorServices } from "./services";
 import { Run } from "./run";
 
 export function normaliseResult(result: Pos | MotionResult): MotionResult {
@@ -63,12 +65,14 @@ export function isAbsolute(
  */
 function overFolds(
   core: EngineCore,
-  { startLine, endLine }: Extract<TypedRange, { type: "line" }>,
+  { lines: { start, end } }: Extract<TypedRange, { type: "line" }>,
 ): TypedRange {
   return {
     type: "line",
-    startLine: shownAsOne(core.view, core.buffer, startLine).startLine,
-    endLine: shownAsOne(core.view, core.buffer, endLine).endLine,
+    lines: {
+      start: shownAsOne(core.view, core.buffer, start).start,
+      end: shownAsOne(core.view, core.buffer, end).end,
+    },
   };
 }
 
@@ -76,9 +80,8 @@ function overFolds(
 export function targetsOf(
   command: Extract<Command, { kind: "operator" }>,
   run: Run,
-  core: EngineCore,
-  services: ExecutorServices,
 ): OperatorTarget[] {
+  const { core, services } = run;
   const target: Target = command.target;
   const set = core.cursors;
   const count = command.count ?? 1;
@@ -105,9 +108,7 @@ export function targetsOf(
       set.cursors.forEach((c, i) =>
         push(selectionTarget(core.buffer, c, mode, tabSize), i, {
           visual: true,
-          ...(mode === "visualBlock"
-            ? {}
-            : { start: order(c.anchor, c.head)[0] }),
+          start: selectionStart(core.buffer, c, mode, tabSize),
         }),
       );
       break;
@@ -122,11 +123,14 @@ export function targetsOf(
       break;
     case "line":
       set.cursors.forEach((c, i) => {
-        let last = c.head.lineNumber;
-        for (let n = 1; n < count && last < core.buffer.getLineCount(); n++)
-          last = shownAsOne(core.view, core.buffer, last).endLine + 1;
-        push({ type: "line", startLine: c.head.lineNumber, endLine: last }, i, {
-          start: c.head,
+        const startLine = c.head.lineNumber;
+        // As far down as `j` goes, and no command where it cannot (`2dd` on the last line).
+        const endLine =
+          count === 1 ? startLine : lineStep(run, startLine, count - 1);
+        if (endLine === undefined) return;
+        push({ type: "line", lines: { start: startLine, end: endLine } }, i, {
+          // The cursor goes to the last line's first non-blank, as `_` does.
+          start: order(c.head, firstNonBlankOf(core.buffer, endLine))[0],
           doubled: true,
         });
       });
@@ -250,12 +254,9 @@ function amountTarget(
   amount: Extract<Target, { kind: "amount" }>,
   tabSize: number,
 ): TypedRange {
-  const last = Math.min(
-    head.lineNumber + amount.lines,
-    core.buffer.getLineCount(),
-  );
+  const last = lineWithin(core.buffer, head.lineNumber + amount.lines);
   if (amount.mode === "visualLine") {
-    return { type: "line", startLine: head.lineNumber, endLine: last };
+    return { type: "line", lines: { start: head.lineNumber, end: last } };
   }
   if (amount.mode === "visualBlock") {
     const left = vcolOf(
@@ -265,8 +266,7 @@ function amountTarget(
     );
     return blockOfCells(
       core.buffer,
-      head.lineNumber,
-      last,
+      { start: head.lineNumber, end: last },
       left,
       left + amount.columns,
       tabSize,
@@ -285,11 +285,8 @@ function amountTarget(
     }
     end = { lineNumber: head.lineNumber, column: at + 1 };
   } else {
-    const max = core.buffer.getLineMaxColumn(last);
-    end = {
-      lineNumber: last,
-      column: Math.min(amount.columns, Math.max(1, max - 1)),
-    };
+    const column = Math.max(1, amount.columns);
+    end = clampPos(core.buffer, { lineNumber: last, column }, "normal");
   }
   return selectionTarget(
     core.buffer,
@@ -312,17 +309,19 @@ function forceObject(
       ? found
       : {
           type: "line",
-          startLine: found.range.startLineNumber,
-          endLine: found.range.endLineNumber,
+          lines: {
+            start: found.range.startLineNumber,
+            end: found.range.endLineNumber,
+          },
         };
   }
   const start: Pos =
     found.type === "line"
-      ? { lineNumber: found.startLine, column: 1 }
+      ? { lineNumber: found.lines.start, column: 1 }
       : rangeStart(found.range);
   const end: Pos =
     found.type === "line"
-      ? afterGrapheme(core.buffer, lineEnd(core.buffer, found.endLine))
+      ? afterGrapheme(core.buffer, lineEnd(core.buffer, found.lines.end))
       : rangeEnd(found.range);
   if (forced === "<C-v>")
     return blockBetween(

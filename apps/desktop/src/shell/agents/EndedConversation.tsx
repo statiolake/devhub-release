@@ -9,11 +9,12 @@
  * read without the CLI is said, never drawn as an empty conversation.
  */
 
-import { whileAsked } from "../useReading";
+import { AskButton } from "../components/AskButton";
+import { type ReadingOf, whileAsked } from "../useReading";
+import type { EndedConversationWire } from "../../ipc/orchestrator";
 import { leavesBy } from "../components/shell/leavesBy";
-import { busyMarks } from "../components/busyMarks";
 import { NEW_AGENT_LABEL } from "../../model/agentProfile";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { TaskAgentWire } from "../../ipc/orchestratorBoard";
 import { TranscriptFold } from "../../model/transcriptFold";
 import type { Transcript } from "../../model/conversation";
@@ -23,7 +24,6 @@ import {
   UnreadConversation,
 } from "../conversation/ConversationSurface";
 import { EndedBar, endedActions } from "../conversation/ended";
-import { BusyGlyph } from "../components/BusyGlyph";
 import { shellBridge } from "../window/bridge";
 import { useAgentsPart } from "./AgentsContext";
 import { BackButton } from "./BackButton";
@@ -38,23 +38,24 @@ import { Waiting } from "../components/shell/SurfaceState";
 /** No Workspace to resolve a bare `#12` against: the Agent has ended. */
 const NO_ISSUES = issuePlaceOf(undefined, []);
 
+/** Its reading, or that it has none to show, as main says. */
 type Read =
-  | { readonly kind: "reading" }
-  | { readonly kind: "read"; readonly transcript: Transcript }
-  /** It has none to show, as main says. */
-  | { readonly kind: "unreadable"; readonly reason: string }
-  /** The reading itself failed: another may not. */
-  | { readonly kind: "failed"; readonly reason: string };
+  | ReadingOf<Transcript>
+  | Extract<EndedConversationWire, { readonly kind: "unreadable" }>;
+
+/** An ended agent's conversation being read. */
+export interface EndedOver {
+  readonly agent: TaskAgentWire;
+  /** What it is over, by name: the diagram, or a task's page. */
+  readonly under: string;
+}
 
 export function EndedConversation({
   agent,
   under,
   onClose,
   onResumed,
-}: {
-  readonly agent: TaskAgentWire;
-  /** What it is over, by name: the diagram, or a task's page. */
-  readonly under: string;
+}: EndedOver & {
   /** Back to it (Escape, the back button). */
   readonly onClose: () => void;
   /** Resumed: main shows the running Agent. */
@@ -74,37 +75,26 @@ export function EndedConversation({
         }
         const fold = new TranscriptFold();
         for (const event of wire.events) fold.apply(event);
-        setRead({ kind: "read", transcript: fold.snapshot() });
+        setRead({ kind: "read", answer: fold.snapshot() });
       },
       {
-        draw: (reason) => {
-          setRead({ kind: "failed", reason });
+        draw: (failure) => {
+          setRead({
+            kind: "failed",
+            failure,
+            again: () => {
+              setAttempt((n) => n + 1);
+            },
+          });
         },
       },
     );
   }, [agent.agentId, attempt]);
 
-  const [resuming, setResuming] = useState(false);
-  const busy = useRef(false);
-  const resume = () => {
-    if (busy.current) return;
-    busy.current = true;
-    setResuming(true);
-    shellBridge()
-      .resumeAgent(agent.agentId)
-      .then(
-        (running) => {
-          // Refused (undefined): main said why, and this stays.
-          if (running !== undefined) onResumed();
-        },
-        (error: unknown) => {
-          reportFailure(error);
-        },
-      )
-      .finally(() => {
-        busy.current = false;
-        setResuming(false);
-      });
+  const resume = async () => {
+    const running = await shellBridge().resumeAgent(agent.agentId);
+    // Refused (undefined): main said why, and this stays.
+    if (running !== undefined) onResumed();
   };
 
   const name = agent.name;
@@ -118,15 +108,9 @@ export function EndedConversation({
     <EndedBar words={stoppedSaid(name, agent).sentence}>
       {resumeOffered(agent) ? (
         // What is in the way may be gone by now: the press asks again.
-        <button
-          type="button"
-          className="mac-button"
-          data-kind="primary"
-          {...busyMarks(resuming)}
-          onClick={resume}
-        >
-          <BusyGlyph>再開</BusyGlyph>
-        </button>
+        <AskButton data-kind="primary" ask={resume} failed={reportFailure}>
+          再開
+        </AskButton>
       ) : workspaceId === undefined ? null : (
         <button
           type="button"
@@ -159,7 +143,7 @@ export function EndedConversation({
       </header>
       {read.kind === "read" ? (
         <ConversationSurface
-          transcript={read.transcript}
+          transcript={read.answer}
           actions={actions}
           hidden={false}
           label={name}
@@ -172,12 +156,7 @@ export function EndedConversation({
           {read.kind === "reading" ? (
             <Waiting label={READING_CONVERSATION} />
           ) : read.kind === "failed" ? (
-            <UnreadConversation
-              reason={read.reason}
-              again={() => {
-                setAttempt((n) => n + 1);
-              }}
-            />
+            <UnreadConversation unread={read} />
           ) : (
             <p className="ended-conversation-note">{read.reason}</p>
           )}

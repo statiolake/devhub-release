@@ -12,7 +12,12 @@ import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useGlide } from "./glide";
 import { motionMs } from "./motion";
-import { shedMotion, wearMotion } from "./motion.testKit";
+import {
+  lessMotion,
+  shedMotion,
+  wearMotion,
+  anAnimation,
+} from "./motion.testKit";
 
 /** How often the layout was read: a commit that moves nothing reads none. */
 let reads = 0;
@@ -42,17 +47,8 @@ beforeEach(() => {
     options?: KeyframeAnimationOptions,
   ) {
     animations.push({ key: this.dataset["key"] ?? "", frames, options });
-    return {
-      cancel() {},
-      onfinish: null,
-      currentTime: 0,
-      addEventListener() {},
-    } as unknown as Animation;
+    return anAnimation();
   } as HTMLElement["animate"];
-  window.matchMedia = ((query: string) => ({
-    matches: false,
-    media: query,
-  })) as unknown as typeof window.matchMedia;
   wearMotion();
 });
 
@@ -148,10 +144,7 @@ describe("useGlide", () => {
   });
 
   it("moves nothing under Reduce Motion: what arrives only fades in, at once", () => {
-    window.matchMedia = ((query: string) => ({
-      matches: true,
-      media: query,
-    })) as unknown as typeof window.matchMedia;
+    lessMotion();
     wearMotion();
     const view = render(<Board items={["a", "b"]} />);
     view.rerender(<Board items={["b", "a", "c"]} />);

@@ -23,6 +23,7 @@ import { CreateAgentButton, RowSelect, WorkspaceGlyph } from "./rowParts";
 import { useRowContext } from "./rowContext";
 import { isClosing } from "../../../model/close";
 import { ORCHESTRATOR_NAME } from "../../../model/windowTitles";
+import { countedWords } from "../../../model/amounts";
 
 /**
  * The Orchestrator row, above Scratch: the board, and the agent that
@@ -104,7 +105,7 @@ export function OrchestratorRow({
       ),
     // The mode, always: off at every launch, so its absence would hide it.
     `モード: ${modeWords(board.mode).label}${board.autoSaving === undefined ? "" : "（自動: 使用量が Saving のしきい値を超過）"}`,
-    ...(total > 0 ? [`配下 ${String(total)} 件`] : []),
+    ...(total > 0 ? [countedWords("配下", total)] : []),
     // Every delivery is a fork of the leader, on its own model; the gate
     // checker and members on their purposes' profiles.
     "リーダー: 配信ごとにフォークし、Orchestrator のモデルで実行",
@@ -125,7 +126,7 @@ export function OrchestratorRow({
       {...(hasGroup ? pointerHandlers : {})}
     >
       <div
-        className={`mac-list-row sidebar-row orchestrator-row${agent !== undefined && unreadShows(agent.drawn.status, agent.drawn.unread) ? " is-unread" : ""}`}
+        className={`mac-list-row sidebar-row orchestrator-row${agent !== undefined && unreadShows(agent.drawn) ? " is-unread" : ""}`}
         data-tooltip-lines={JSON.stringify(
           tooltipLines(facts.map((text) => ({ text }))),
         )}

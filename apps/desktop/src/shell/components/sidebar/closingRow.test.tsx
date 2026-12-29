@@ -14,30 +14,13 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshotWire, CloseWire } from "../../../ipc/appShell";
-import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
-import { Sidebar } from "./Sidebar";
 import { motionMs } from "../../motion";
 import { shedMotion, wearMotion } from "../../motion.testKit";
-import {
-  workspaceRow,
-  SCRATCH_ID,
-  scratchWorkspace,
-} from "../../../ipc/appShell.testKit";
-import { fakeOf } from "../../../model/fake.testKit";
+import { workspaceRow, scratchWorkspace } from "../../../ipc/appShell.testKit";
+import { sidebarBridge, sidebarValue, SidebarOf } from "./mount.testKit.js";
+import { aWorkspaceId } from "../../../model/ids.testKit.js";
 
-window.devhub = {
-  openModal: vi.fn(() => Promise.resolve("")),
-  onFocusSidebar: () => () => undefined,
-  // The Sidebar asks main for its tooltips now rather than drawing them
-  // (`RowTooltip.tsx`), so every render of it reaches these three.
-  onSidebarArea: () => () => undefined,
-  onPromptCaches: () => () => undefined,
-  onChordKeys: () => () => undefined,
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
-} as unknown as typeof window.devhub;
+window.devhub = sidebarBridge();
 
 afterEach(() => {
   cleanup();
@@ -66,40 +49,20 @@ const EMPTY: AppSnapshotWire = bareSnapshot({ revision: 2 });
 // A worktree, so the row offers the destructive control that a closing row
 // most needs to withdraw.
 const WORKTREE: WorkspaceRepositories = {
-  scratchWorkspaceId: SCRATCH_ID,
   workspaces: [
-    scratchWorkspace(),
     {
-      workspaceId: "w-1",
+      workspaceId: aWorkspaceId("w-1"),
       mainWorktree: "/projects/widget-main",
       worktree: "/projects/widget",
     },
   ],
-} as unknown as WorkspaceRepositories;
+};
 
 function mount(snapshot: AppSnapshotWire) {
-  const value = fakeOf<SidebarValue>("SidebarValue", {
-    dispatch: vi.fn().mockResolvedValue(undefined),
-    openLink: vi.fn(),
-    closeWorkspace: vi.fn(),
-    reportFailure: vi.fn(),
-    agentProfiles: { availability: "available", profiles: [] },
-    usageLimits: { clis: [] },
-    repositoryStatus: WORKTREE,
-    appearance: undefined,
-    board: undefined,
-  });
-  const view = render(
-    <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshot} />
-    </SidebarContext.Provider>,
-  );
+  const value = sidebarValue({ repositoryStatus: WORKTREE });
+  const view = render(<SidebarOf value={value} snapshot={snapshot} />);
   const rerender = (next: AppSnapshotWire) => {
-    view.rerender(
-      <SidebarContext.Provider value={value}>
-        <Sidebar snapshot={next} />
-      </SidebarContext.Provider>,
-    );
+    view.rerender(<SidebarOf value={value} snapshot={next} />);
   };
   return { rerender };
 }

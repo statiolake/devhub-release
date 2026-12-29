@@ -24,10 +24,7 @@ function at(line: number, text = TEXT): string {
 function folds(v: ReturnType<typeof vim>): string {
   return v.view.folding
     .regions()
-    .map(
-      (r) =>
-        `${String(r.startLine)}-${String(r.endLine)}${r.collapsed ? "c" : ""}`,
-    )
+    .map((r) => `${String(r.start)}-${String(r.end)}${r.collapsed ? "c" : ""}`)
     .join(" ");
 }
 
@@ -84,7 +81,7 @@ describe("zc zo za", () => {
   it("a line outside any fold fails with E490", () => {
     const v = vim(at(9));
     v.keys("zc");
-    expect(v.engine.message?.text).toMatch(/E490/u);
+    expect(v.engine.message?.code).toBe("E490");
     expect(folds(v)).toBe("1-7 2-4 6-7");
   });
 });

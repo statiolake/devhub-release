@@ -7,6 +7,8 @@
  * A checked row stays, as in every menu of DevHub's.
  */
 
+import { MEMBERS } from "../shell/accessibility/roleKeys";
+
 export function installMenus(document: Document): () => void {
   const onToggle = (event: Event): void => {
     const menu = event.target;
@@ -17,9 +19,7 @@ export function installMenus(document: Document): () => void {
     )
       return;
     menu
-      .querySelector<HTMLElement>(
-        ':is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]):not(:disabled)',
-      )
+      .querySelector<HTMLElement>(`:is(${MEMBERS.menu}):not(:disabled)`)
       ?.focus();
   };
   const onClick = (event: MouseEvent): void => {

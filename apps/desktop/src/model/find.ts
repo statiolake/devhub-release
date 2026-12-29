@@ -15,6 +15,17 @@ export interface FindOptions {
   readonly word: boolean;
 }
 
+/** What is searched for: the words of the find bar's field, and its switches. */
+export interface Search extends FindOptions {
+  readonly query: string;
+}
+
+export const NOTHING_SEARCHED: Search = {
+  query: "",
+  caseSensitive: false,
+  word: false,
+};
+
 /** What a search found so far. */
 export interface FindStatus {
   /** How many matches are found: all of them once `complete`. */

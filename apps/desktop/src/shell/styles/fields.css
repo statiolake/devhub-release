@@ -277,3 +277,20 @@
 .mac-word {
   white-space: nowrap;
 }
+
+/* What is typed masked beside a question's answers (`MaskedInput.tsx`): the
+   one field under a small caption, the whole width, and the checkbox that
+   keeps it. */
+.masked-input {
+  display: grid;
+  margin-top: var(--space-2);
+  color: var(--secondary);
+  font-size: var(--text-small);
+  gap: var(--space-1);
+}
+
+.masked-input-remember {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}

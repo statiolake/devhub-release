@@ -9,26 +9,22 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { OptionList, optionKey, type Option } from "./OptionList";
+import { fakeOf } from "../../model/fake.testKit";
 
-beforeAll(() => {
-  // jsdom lays nothing out: the highlighted option is kept in sight as in
-  // the window.
-  Element.prototype.scrollIntoView ??= () => undefined;
-});
 afterEach(cleanup);
 
 /** A key pressed in a field that names no list. */
 const key = (name: string, held: KeyboardEventInit = {}) =>
-  ({
+  fakeOf<ReactKeyboardEvent>("KeyboardEvent", {
     currentTarget: document.createElement("input"),
     nativeEvent: new KeyboardEvent("keydown", {
       key: name,
       code: /^[a-z]$/u.test(name) ? `Key${name.toUpperCase()}` : name,
       ...held,
     }),
-  }) as unknown as ReactKeyboardEvent;
+  });
 
 describe("what a key does to the list", () => {
   it("moves with the arrows and wraps at the ends", () => {

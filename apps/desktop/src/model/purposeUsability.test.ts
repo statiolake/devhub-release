@@ -9,13 +9,24 @@ import {
 } from "./purposeUsability.js";
 import { extraUsageRemaining, extraUsageRemains } from "./usage.js";
 
-const base = { provider: "claude", threshold: 90, now: 1_000 };
+const base: Pick<UsabilityFacts, "provider" | "threshold" | "now"> = {
+  provider: "claude",
+  threshold: 90,
+  now: 1_000,
+};
 
 describe("whether a purpose's profile is usable now", () => {
   it("skips a provider near its limit until the window resets", () => {
     const near = {
       ...base,
-      windows: [{ window: "5-hour", usedPercent: 93, resetsAt: 5_000 }],
+      windows: [
+        {
+          window: "5-hour",
+          durationMinutes: 300,
+          usedPercent: 93,
+          resetsAt: 5_000,
+        },
+      ],
     };
     expect(unusableFrom(near)).toEqual({
       provider: "claude",
@@ -26,12 +37,22 @@ describe("whether a purpose's profile is usable now", () => {
     expect(
       unusableFrom({
         ...base,
-        windows: [{ window: "5-hour", usedPercent: 50, resetsAt: 5_000 }],
+        windows: [
+          {
+            window: "5-hour",
+            durationMinutes: 300,
+            usedPercent: 50,
+            resetsAt: 5_000,
+          },
+        ],
       }),
     ).toBeUndefined();
     // No utilization given: only a hard limit counts.
     expect(
-      unusableFrom({ ...base, windows: [{ window: "5-hour" }] }),
+      unusableFrom({
+        ...base,
+        windows: [{ window: "5-hour", durationMinutes: 300 }],
+      }),
     ).toBeUndefined();
   });
 
@@ -47,7 +68,14 @@ describe("whether a purpose's profile is usable now", () => {
   it("counts Claude usable via API while its fallback is on, thresholds kept otherwise", () => {
     const exhausted = {
       ...base,
-      windows: [{ window: "5-hour", usedPercent: 100, resetsAt: 5_000 }],
+      windows: [
+        {
+          window: "5-hour",
+          durationMinutes: 300,
+          usedPercent: 100,
+          resetsAt: 5_000,
+        },
+      ],
       limitStops: [3_000],
     };
     expect(unusableFrom(exhausted)?.reason.message).toBe("5-hour 100%");
@@ -137,7 +165,14 @@ describe("whether a purpose's profile is usable now", () => {
 describe("Claude's extra usage", () => {
   const full = {
     ...base,
-    windows: [{ window: "5-hour", usedPercent: 100, resetsAt: 5_000 }],
+    windows: [
+      {
+        window: "5-hour",
+        durationMinutes: 300,
+        usedPercent: 100,
+        resetsAt: 5_000,
+      },
+    ],
   };
   const extra = (enabled: boolean, used: number, monthlyLimit?: number) => ({
     enabled,
@@ -189,7 +224,14 @@ describe("Claude's extra usage", () => {
 describe("subscriptions before pay-per-use", () => {
   const claudeOut: UsabilityFacts = {
     ...base,
-    windows: [{ window: "5-hour", usedPercent: 100, resetsAt: 9_000 }],
+    windows: [
+      {
+        window: "5-hour",
+        durationMinutes: 300,
+        usedPercent: 100,
+        resetsAt: 9_000,
+      },
+    ],
   };
   const codexOut: UsabilityFacts = {
     ...base,

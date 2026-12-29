@@ -4,6 +4,7 @@ import {
   nearestHolding,
   pathBelow,
   pathMoved,
+  staysInside,
 } from "./pathWithin.js";
 
 describe("isWithin", () => {
@@ -67,5 +68,20 @@ describe("nearestHolding", () => {
       { id: 2, root: "/a" },
     ];
     expect(nearestHolding("/a/b", folders, (one) => one.root)?.id).toBe(1);
+  });
+});
+
+describe("staysInside", () => {
+  it.each([
+    ["js/a.js", true],
+    ["./js/a..b.js", true],
+    ["", false],
+    ["/a.js", false],
+    ["//host/a.js", false],
+    ["js/../../a.js", false],
+    ["js\\..\\a.js", false],
+    ["js/a.js\0", false],
+  ])("%j: %s", (path, answer) => {
+    expect(staysInside(path)).toBe(answer);
   });
 });

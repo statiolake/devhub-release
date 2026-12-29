@@ -1,13 +1,25 @@
 import { isOneOf } from "./oneOf.js";
 import { ASIDES_NAME } from "./aside.js";
+import { joined } from "./japaneseSpacing.js";
 import type { VerbCaller } from "./verbCards.js";
 
 /** Two grants another one's words name. */
 const TYPE_LABEL = "文字を打つ";
 const RUN_LABEL = "確かめずに実行する";
-/** What a question on the side costs, wherever it is allowed. */
-/** Whose word each login or secret typed into a page is, whatever was granted. */
-export const EACH_FILL = "入力のたびにマスターが承認する";
+/** Of whose secrets an approval is remembered: what the person wrote in their settings, and nothing else. */
+const REMEMBERED_OF =
+  "マスターが設定の [secrets] remember_until_quit に書いた出どころのもの";
+/** Whose word each login or secret typed into a page is, whatever was granted (`Credentials.approve`). */
+export const EACH_FILL = `入力のたびにマスターが承認する。例外は${REMEMBERED_OF}だけで、同じエージェントが同じ項目を同じオリジンに入れる承認を、長くても DevHub を終えるまで覚える`;
+/** Whose word each secret handed to a command is, whatever was granted (`Credentials.approveProgram`). */
+export const EACH_HANDED = `渡すたびにマスターが承認する。例外は渡す参照がすべて、${REMEMBERED_OF}のときだけで、同じエージェントが同じ参照を同じマシンとフォルダの同じコマンド（引数まで）に渡す承認を、長くても DevHub を終えるまで覚える`;
+/** Whose word each use of ssh is, whatever was granted (`Credentials.approveSsh`). */
+export const EACH_SSH =
+  "使うたびにマスターが承認するか入力する。例外は鍵での署名で、マスターがその質問で「DevHub を終えるまで」を選んだときだけ、同じエージェントが同じ鍵で同じホストに接続する承認を、長くても DevHub を終えるまで覚える";
+
+/** What an Agent refused for want of a grant does (`grantRefusal`), as it is told beforehand. */
+export const ASK_AS_REFUSED =
+  "断りの言葉のとおりマスターに一度、メンバーならエスカレーションで頼み、繰り返さず";
 
 /** What a terminal takes that is typed: none of it without `type`. */
 export const ALL_TYPING = "文字もキーもコマンドも";
@@ -18,6 +30,7 @@ export const OWN_SCREENS_READ = "自分で開いたペーンと任されたペ�
 export const LEADER_ASKS =
   "リーダーが自分のメンバーに聞くのに、この許可はいらない";
 
+/** What a question on the side costs, wherever it is allowed. */
 export const ASK_COST =
   "答えるたびに相手の会話全体を読み直し、相手のプランか API キーを使う";
 
@@ -117,9 +130,18 @@ export const ASK_COST =
  */
 
 import { AGENT_DOWNLOADS } from "./browserFiles.js";
+import type { grantToggleName } from "./commands.js";
 
 /** The name of the browser session that keeps the person's sign-ins. */
 export const FULL_SESSION_LABEL = "Full Session";
+
+/** Where the files an Agent sends unasked come from (`send_files`). */
+export const SENT_FROM = "ワークスペースのフォルダの中からだけ";
+/** The sites `receive_files` does not reach. */
+export const NOT_RECEIVED_FROM = "マスターがいつも拒否すると決めたサイトは除く";
+
+/** What never reaches the one who asked for a secret to be used; `whom` is that one. */
+export const valueUnseen = (whom: string): string => `値は${whom}に渡らない`;
 
 /** The browsers an Agent brings of its own, none of which it uses for DevHub's. */
 export const OWN_BROWSERS = "Playwright・puppeteer・ヘッドレスブラウザ";
@@ -127,10 +149,12 @@ export const OWN_BROWSERS = "Playwright・puppeteer・ヘッドレスブラウ�
 /** What an Agent does not do for want of a browser: it has DevHub's. */
 export const NO_OWN_BROWSER = `${OWN_BROWSERS}を入れたり使ったり、自前のブラウザを起動するスクリプトを書いたりしない`;
 
+/** The grants that each give a kind of container (`inReach`). */
+const CONTAINER_GRANTS = ["full_session", "private"] as const;
+
 /** The grants, in the order the popup offers them. */
 export const BROWSER_GRANTS = [
-  "full_session",
-  "private",
+  ...CONTAINER_GRANTS,
   "send_files",
   "receive_files",
   "fill_logins",
@@ -248,42 +272,39 @@ const WORDS: Readonly<
     english: "Send Files Without Confirming",
     short: "送信",
     hint: "ページに送るファイルを、あなたが確かめずに送る。送れるのはワークスペースのフォルダの中のファイルだけ。外すと毎回あなたが確かめる。",
-    reach:
-      "ページに送るファイルはマスターが確かめずに送られる（ワークスペースのフォルダの中からだけ）",
+    reach: `ページに送るファイルはマスターが確かめずに送られる（${SENT_FROM}）`,
   },
   receive_files: {
     group: "browser",
     label: "ファイルを確かめずに受け取る",
     english: "Receive Files Without Confirming",
     short: "受信",
-    hint: `ページからのダウンロードを、あなたに聞かずにワークスペースの ${AGENT_DOWNLOADS} に保存する。保存したことは通知とログに残る。外すと毎回あなたが許可する。`,
-    reach: `ページからのダウンロードはマスターに聞かずにワークスペースの ${AGENT_DOWNLOADS} に保存される（マスターがいつも拒否すると決めたサイトは除く）`,
+    hint: `ページからのダウンロードを、あなたに聞かずにワークスペースの ${AGENT_DOWNLOADS} に保存する。保存したことは通知とログに残る。外すと、あなたが許可するまで保存しない（いつも許可するか拒否すると決めたサイトは聞かない）。`,
+    reach: `ページからのダウンロードはマスターに聞かずにワークスペースの ${AGENT_DOWNLOADS} に保存される（${NOT_RECEIVED_FROM}）`,
   },
   fill_logins: {
     group: "browser",
     label: "ログイン情報を入力する",
     english: "Fill Logins",
     short: "ログイン",
-    hint: "ページのログインフォームに、DevHub が登録済みのログイン情報（ID とパスワード）を入力するよう頼める。入力のたびにあなたが承認する（Touch ID か、ダイアログのボタン）。エージェントには値は渡らない。",
-    reach: `ページのログインフォームへのログイン情報の入力を頼める（browser logins、fill-login、fill-secret。${EACH_FILL}。値はあなたには渡らない）`,
+    hint: `ページのログインフォームに、DevHub が登録済みのログイン情報（ID とパスワード）を入力するよう頼める。入力のたびにあなたが承認する（Touch ID か、ダイアログのボタン）。設定の [secrets] remember_until_quit に書いた出どころのものだけは、同じエージェント・項目・オリジンへの承認を、長くても DevHub を終えるまで覚える。${valueUnseen("エージェント")}。`,
+    reach: `ページのログインフォームへのログイン情報の入力を頼める（browser logins、fill-login、fill-secret。${EACH_FILL}。${valueUnseen("エージェント")}）`,
   },
   secrets_for_programs: {
     group: "programs",
     label: "コマンドにシークレットを渡す",
     english: "Pass Secrets to Commands",
     short: "シークレット",
-    hint: "エージェントが実行するコマンドに、エージェントに使わせると決めたシークレットを環境変数か標準入力で渡すよう頼める。渡すたびにあなたが承認する（Touch ID か、会話のカードのボタン）。コマンドの出力はマスクしてエージェントに返す。",
-    reach:
-      "実行するコマンドに [secrets] for_agents のシークレットを環境変数か標準入力で渡すよう頼める（secrets exec。渡すたびにマスターが承認し、出力はマスクされて返る）",
+    hint: "エージェントが実行するコマンドに、エージェントに使わせると決めたシークレットを環境変数か標準入力で渡すよう頼める。渡すたびにあなたが承認する（Touch ID か、会話のカードのボタン）。渡す参照がすべて設定の [secrets] remember_until_quit に書いた出どころのものなら、同じエージェント・参照・コマンド（引数まで）・マシン・フォルダの承認を、長くても DevHub を終えるまで覚える。コマンドの出力はマスクしてエージェントに返す。",
+    reach: `実行するコマンドに [secrets] for_agents のシークレットを環境変数か標準入力で渡すよう頼める（secrets exec。${EACH_HANDED}。出力はマスクされて返る）`,
   },
   ssh: {
     group: "programs",
     label: "SSH を使う",
     english: "Use SSH",
     short: "SSH",
-    hint: "エージェントの ssh（ssh 経由の git も）が、DevHub の鍵（[[ssh.keys]]）やあなたの ssh-agent（1Password など）の鍵での署名、パスワードやパスフレーズ、新しいホストの鍵の確認を DevHub に頼める。使うたびに、エージェントの会話のカードであなたが承認するか入力する。外すと、エージェントの ssh には何も渡さない。",
-    reach:
-      "ssh（ssh 経由の git も）が、DevHub の鍵やマスターの ssh-agent の鍵での署名、パスワード、パスフレーズ、新しいホスト鍵の確認を DevHub に頼める（使うたびにマスターが承認するか入力する）",
+    hint: "エージェントの ssh（ssh 経由の git も）が、DevHub の鍵（[[ssh.keys]]）やあなたの ssh-agent（1Password など）の鍵での署名、パスワードやパスフレーズ、新しいホストの鍵の確認を DevHub に頼める。使うたびに、エージェントの会話のカードであなたが承認するか入力する。鍵での署名だけは、そのカードで「DevHub を終えるまで」を選べば、同じエージェント・鍵・ホストの承認を、長くても DevHub を終えるまで覚える。外すと、エージェントの ssh には何も渡さない。",
+    reach: `ssh（ssh 経由の git も）が、DevHub の鍵やマスターの ssh-agent の鍵での署名、パスワード、パスフレーズ、新しいホスト鍵の確認を DevHub に頼める（${EACH_SSH}）`,
   },
   ask_agents: {
     group: "agents",
@@ -304,7 +325,7 @@ const WORDS: Readonly<
     group: "terminal",
     label: TYPE_LABEL,
     short: "入力",
-    hint: `ターミナルにエージェントが文字を打てる。実行するもの（Enter、制御キー、コマンド）は毎回あなたに確かめる。外すと何も書き込めない（${ALL_TYPING}。「${RUN_LABEL}」が付いていても）。`,
+    hint: `ターミナルにエージェントが文字を打てる。実行するもの（Enter、制御キー、コマンド）は、エージェントが自分で開いたペーンと、あなたが任せたペーンのほかでは毎回あなたに確かめる。外すと何も書き込めない（${ALL_TYPING}。「${RUN_LABEL}」が付いていても）。`,
     reach:
       "文字を打てる。実行するもの（Return、制御キー、コマンド）はまずマスターに確かめる（マスターが任せたペーンでは確かめない）",
   },
@@ -317,6 +338,13 @@ const WORDS: Readonly<
       "実行するもの（Return、制御キー、コマンド）もマスターに確かめずに打てる",
   },
 };
+
+/**
+ * The status bar's item with a holder's checks, as the person is told it: an
+ * Agent's, whose mark is the browser's, and a terminal's.
+ */
+export const AGENT_GRANTS_ITEM = "許可の項目";
+export const TERMINAL_GRANTS_ITEM = "ターミナルの項目";
 
 /** One grant with its words. */
 export interface GrantEntry<G extends Grant = Grant> extends GrantWords {
@@ -350,16 +378,8 @@ export function grantReach(grant: Grant): string {
   return WORDS[grant].reach;
 }
 
-export function isTerminalGrant(value: unknown): value is TerminalGrant {
-  return typeof value === "string" && isOneOf(TERMINAL_GRANTS, value);
-}
-
 export function isBrowserGrant(value: unknown): value is BrowserGrant {
   return typeof value === "string" && isOneOf(BROWSER_GRANTS, value);
-}
-
-export function isProgramGrant(value: unknown): value is ProgramGrant {
-  return typeof value === "string" && isOneOf(PROGRAM_GRANTS, value);
 }
 
 /** What a holder of grants holds, and which of them are the person's word on it. */
@@ -407,6 +427,10 @@ export function defaultGrants(
   return grantsOf<AgentGrant>([...browser, ...programs, ...ssh, ...asks]);
 }
 
+export function isTerminalGrant(grant: Grant): grant is TerminalGrant {
+  return isOneOf(TERMINAL_GRANTS, grant);
+}
+
 export function isAgentGrant(value: unknown): value is AgentGrant {
   return typeof value === "string" && isOneOf(AGENT_GRANTS, value);
 }
@@ -430,7 +454,7 @@ export function withGrant<G extends Grant>(
 
 /** Whether the Agent may act in the browser at all: a container of some kind is its. */
 export function usesBrowser(grants: readonly AgentGrant[]): boolean {
-  return grants.includes("full_session") || grants.includes("private");
+  return CONTAINER_GRANTS.some((grant) => grants.includes(grant));
 }
 
 /**
@@ -442,9 +466,8 @@ export function narrowed(
   before: readonly AgentGrant[],
   after: readonly AgentGrant[],
 ): boolean {
-  return (
-    (before.includes("full_session") && !after.includes("full_session")) ||
-    (before.includes("private") && !after.includes("private"))
+  return CONTAINER_GRANTS.some(
+    (grant) => before.includes(grant) && !after.includes(grant),
   );
 }
 
@@ -462,6 +485,9 @@ export function grantsSummary(grants: readonly Grant[]): {
     ? { text: "許可なし" }
     : { text: "許可", count: grants.length };
 }
+
+/** What `pane list` puts before a terminal's grants (`grantsWord`). */
+export const ACCESS_COLUMN = "許可";
 
 /**
  * The grants in a line of a listing an Agent reads (`pane list`), each by
@@ -539,26 +565,37 @@ export function grantRefusal(of: MissingGrant): string {
   return `${of.lacking}。${of.scope}決めるのはマスターだけです。繰り返さず、${of.noOther}マスターに一度こう頼み、許可されてから続けてください: 「${of.words}」頼めないとき（タスクのメンバーはエスカレーションで頼む）は、${of.without}を報告に書いてください。${of.besides ?? ""}`;
 }
 
+/** The item told apart from the bar's others: its mark is the browser's. */
+const ITEM_BY_ITS_MARK = `${AGENT_GRANTS_ITEM}（ブラウザの印の項目）`;
+
+/** Where the person gives the Agent called `whose` a grant: 「あなた」, 「そのエージェント」. */
+export const whereGranted = (whose: string): string =>
+  `${whose}のペーンのステータスバーの${ITEM_BY_ITS_MARK}`;
+
 /**
  * The words that ask the person to check one of `grants` for Agent
- * `agent`: `allow` is what it is let do, and the item is where the group
- * of the first is in the status bar.
+ * `agent`: `allow` is what it is let do.
  */
 function agentGrantWords(
   agent: string,
-  allow: string,
   grants: readonly [AgentGrant, ...AgentGrant[]],
-  toggle: (grant: AgentGrant) => string,
+  toggle: typeof grantToggleName,
+  allow = `${WORDS[grants[0]].label}こと`,
 ): string {
-  const item =
-    WORDS[grants[0]].group === "browser"
-      ? "ブラウザの項目"
-      : "許可の項目（ブラウザの印の項目）";
   const labels = labelsOf(grants);
-  return `${agent} に${allow}を許可してください: ${agent} のペーンを選び、ステータスバー右の${item}で${labels}にチェックを付けます（コマンドラインの「${toggle(grants[0])}」でも）。`;
+  return `${joined(`${agent} に`, allow)}を許可してください: ${agent} のペーンを選び、ステータスバー右の${ITEM_BY_ITS_MARK}で${labels}にチェックを付けます（コマンドラインの「${toggle(grants[0])}」でも）。`;
 }
 
-const PER_AGENT = "許可はエージェントごとで、";
+/** What an Agent's grants are set for. */
+export const PER_AGENT = "許可はエージェントごとで、";
+
+/** What a grant of asking for a secret leaves the person: `each` (`EACH_FILL`, `EACH_HANDED`, `EACH_SSH`). */
+const stillApproved = (each: string): string => `許可されても、${each}。`;
+
+/** Which grant an Agent's refusal is for want of, up to what was not done. */
+function lacks(agent: string, grant: AgentGrant): string {
+  return `このエージェント（${agent}）には「${WORDS[grant].label}」の許可がないため、`;
+}
 
 /**
  * The refusal of `browser logins`, `fill-login` and `fill-secret` for want
@@ -566,20 +603,15 @@ const PER_AGENT = "許可はエージェントごとで、";
  */
 export function fillLoginsRefusal(
   agent: string,
-  toggle: (grant: AgentGrant) => string,
+  toggle: typeof grantToggleName,
 ): string {
   return grantRefusal({
-    lacking: `このエージェント（${agent}）には「${WORDS.fill_logins.label}」の許可がないため、ログイン情報を入力しませんでした`,
+    lacking: `${lacks(agent, "fill_logins")}ログイン情報を入力しませんでした`,
     scope: PER_AGENT,
     noOther: "ほかのブラウザで代わりにログインしようとせず、",
-    words: agentGrantWords(
-      agent,
-      "ログイン情報の入力",
-      ["fill_logins"],
-      toggle,
-    ),
+    words: agentGrantWords(agent, ["fill_logins"], toggle),
     without: goesOn("ログインせずに"),
-    besides: "許可されても、入力のたびにマスターの承認が要ります。",
+    besides: stillApproved(EACH_FILL),
   });
 }
 
@@ -594,20 +626,15 @@ export const SECRET_NOT_HANDED = "渡しませんでした（何も実行して�
 export function secretsForProgramsRefusal(
   agent: string,
   what: string,
-  toggle: (grant: AgentGrant) => string,
+  toggle: typeof grantToggleName,
 ): string {
   return grantRefusal({
-    lacking: `このエージェント（${agent}）には「${WORDS.secrets_for_programs.label}」の許可がないため、${what} を${SECRET_NOT_HANDED}`,
+    lacking: `${lacks(agent, "secrets_for_programs")}${what} を${SECRET_NOT_HANDED}`,
     scope: PER_AGENT,
     noOther: "値を別の方法で手に入れようとせず、",
-    words: agentGrantWords(
-      agent,
-      "コマンドへシークレットを渡すこと",
-      ["secrets_for_programs"],
-      toggle,
-    ),
+    words: agentGrantWords(agent, ["secrets_for_programs"], toggle),
     without: goesOn("シークレットを使わずに"),
-    besides: "許可されても、渡すたびにマスターの承認が要ります。",
+    besides: stillApproved(EACH_HANDED),
   });
 }
 
@@ -619,15 +646,15 @@ export function secretsForProgramsRefusal(
 export function sshRefusal(
   agent: string,
   what: string,
-  toggle: (grant: AgentGrant) => string,
+  toggle: typeof grantToggleName,
 ): string {
   return grantRefusal({
-    lacking: `このエージェント（${agent}）には「${WORDS.ssh.label}」の許可がないため、${what}には応じませんでした（ssh には何も渡していません）`,
+    lacking: `${lacks(agent, "ssh")}${what}には応じませんでした（ssh には何も渡していません）`,
     scope: PER_AGENT,
     noOther: "別の鍵やエージェントのソケットを探して代わりに使おうとせず、",
-    words: agentGrantWords(agent, "SSH を使うこと", ["ssh"], toggle),
+    words: agentGrantWords(agent, ["ssh"], toggle),
     without: goesOn("SSH を使わずに"),
-    besides: "許可されても、使うたびにマスターが承認するか入力します。",
+    besides: stillApproved(EACH_SSH),
   });
 }
 
@@ -652,23 +679,21 @@ export function mayAskAside(
 export function askAgentsRefusal(
   agent: string,
   other: string,
-  toggle: (grant: AgentGrant) => string,
+  toggle: typeof grantToggleName,
 ): string {
   return grantRefusal({
-    lacking: `このエージェント（${agent}）には「${WORDS.ask_agents.label}」の許可がないため、${other} には何も聞いていません（許可なしで聞けるのは、リーダーが自分のメンバーに聞くときだけです）`,
+    lacking: `${lacks(agent, "ask_agents")}${other} には何も聞いていません（許可なしで聞けるのは、リーダーが自分のメンバーに聞くときだけです）`,
     scope: PER_AGENT,
     noOther: "",
-    words: agentGrantWords(
-      agent,
-      "ほかのエージェントに横で聞くこと",
-      ["ask_agents"],
-      toggle,
-    ),
+    words: agentGrantWords(agent, ["ask_agents"], toggle),
     without: "聞かずに進められることを進め、確かめられなかったこと",
     besides:
       "許可がなくても、会話は agent read で読め、本人には agent send で聞けます。",
   });
 }
+
+/** How `SSH_GRANT_OFF_COMMENT` begins, which the skill quotes to the Agent. */
+export const SSH_GRANT_OFF_SAYS = `DevHub: this Agent has no "${WORDS.ssh.short}" grant`;
 
 /**
  * What a key is listed as to an Agent without `ssh`: ssh prints a key's
@@ -677,8 +702,7 @@ export function askAgentsRefusal(
  * lets a refusal be read. ASCII: ssh escapes anything else it prints
  * outside a UTF-8 locale.
  */
-export const SSH_GRANT_OFF_COMMENT =
-  'DevHub: this Agent has no "SSH" grant, so DevHub signs nothing for it. Ask the person once to check "SSH を使う" in this Agent\'s permissions (status bar), then run it again. Do not retry or look for another key or agent socket';
+export const SSH_GRANT_OFF_COMMENT = `${SSH_GRANT_OFF_SAYS}, so DevHub signs nothing for it. Ask the person once to check "${WORDS.ssh.label}" in this Agent's permissions (status bar), then run it again. Do not retry or look for another key or agent socket`;
 
 /**
  * The refusal an Agent gets for want of `needed` in the browser (or of any
@@ -689,7 +713,7 @@ export const SSH_GRANT_OFF_COMMENT =
 export function browserRefusal(
   agent: string,
   needed: BrowserGrant | undefined,
-  toggle: (grant: AgentGrant) => string,
+  toggle: typeof grantToggleName,
 ): string {
   const asked: readonly [BrowserGrant, ...BrowserGrant[]] =
     needed === undefined ? ["private", "full_session"] : [needed];
@@ -700,9 +724,9 @@ export function browserRefusal(
     noOther: `自前のブラウザ（${OWN_BROWSERS}）に切り替えず、`,
     words: agentGrantWords(
       agent,
-      `DevHub のブラウザの${labels}`,
       asked,
       toggle,
+      `DevHub のブラウザの${labels}`,
     ),
     without:
       "ブラウザなしで進められることを進め、ブラウザでできなかったこと（スクリーンショットなど）",

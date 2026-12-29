@@ -19,7 +19,7 @@ export function cookieSiteRows(
   passwordHosts: Iterable<string> = [],
   replaced: Iterable<ReplacedLogin> = [],
 ): readonly CookieSiteRow[] {
-  const counts = new Map<string, { cookies: number; passwords: number }>();
+  const counts = new Map<string, Record<ImportKind, number>>();
   const count = (host: string, kind: ImportKind) => {
     const site = siteOf(host);
     const row = counts.get(site) ?? { cookies: 0, passwords: 0 };

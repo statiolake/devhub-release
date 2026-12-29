@@ -39,8 +39,7 @@ export class AppearanceMode {
 	 * Called once, from `bootstrapShell`, before the settings' appearance is
 	 * applied and before any window exists. Until it is, nothing reaches
 	 * Electron: `appearance.mode` is remembered and Electron goes on reporting
-	 * the OS, which is how `mode = "dark"` once left a light OS's DevHub light
-	 * (the call lived in the VS Code app fence and went with it).
+	 * the OS.
 	 */
 	ownNativeTheme(nativeTheme: { themeSource: ThemeSource }): void {
 		this.own((value) => {
@@ -69,8 +68,8 @@ export class AppearanceMode {
 	 * Called with `appearance.mode` when the config is first read and again
 	 * every time it is saved, so a change takes effect without a restart:
 	 * assigning `themeSource` makes Electron fire `nativeTheme`'s `updated`
-	 * event, and that is what carries the new appearance into each workbench and
-	 * back out to the shell's chrome.
+	 * event, and that is what carries the new appearance to every page and to the
+	 * shell's chrome.
 	 */
 	apply(mode: Mode): void {
 		this.mode = mode;

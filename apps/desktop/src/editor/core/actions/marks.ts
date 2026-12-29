@@ -12,9 +12,8 @@
  * `gi` (`actions/insertEntry.ts`).
  */
 
-import { lineEnd } from "../buffer";
-import { MARKS } from "../marks";
-import { primaryOf, isTyping, isVisual } from "../types";
+import { spanHas, type LineSpan } from "../lineSpans";
+import { KEPT_MARKS, MARKS } from "../marks";
 import type { CommandContext, HookContext, TypedRange } from "../context";
 import {
   clampPos,
@@ -23,13 +22,17 @@ import {
   inOrder,
   type Gravity,
 } from "../cursors";
-import { changeList } from "../jumps";
+import { type BufferPlace, changeList } from "../jumps";
 import { defineAction, defineHook, defineState } from "../registry";
 import { lastCovered, startOf } from "../targets";
-import type { Lines } from "../buffer";
-import { lastGraphemeStart } from "../text";
-import type { BufferId, Pos, Range, TextEdit } from "../types";
+import { lineEnd, type Lines } from "../buffer";
 import {
+  primaryOf,
+  isTyping,
+  isVisual,
+  type Pos,
+  type Range,
+  type TextEdit,
   comparePos,
   isEmptyRange,
   order,
@@ -44,14 +47,8 @@ export const marks = defineState<ReadonlyMap<string, Pos>>({
   init: () => new Map(),
 });
 
-/** An uppercase mark: a position in a buffer, which need not be the current one. */
-export interface UppercaseMark {
-  readonly buffer: BufferId;
-  readonly pos: Pos;
-}
-
-/** The uppercase marks, by letter. */
-export const fileMarks = defineState<ReadonlyMap<string, UppercaseMark>>({
+/** The uppercase marks, by letter: each in a buffer that need not be the current one. */
+export const fileMarks = defineState<ReadonlyMap<string, BufferPlace>>({
   id: "marks.file",
   scope: "engine",
   init: () => new Map(),
@@ -59,8 +56,6 @@ export const fileMarks = defineState<ReadonlyMap<string, UppercaseMark>>({
 
 const LOWER = /^[a-z]$/u;
 const UPPER = /^[A-Z]$/u;
-/** Those only edits and mode changes set; `.` is the change list's newest (`jumps.ts`). */
-const KEPT = new Set([".", "^"]);
 
 /** The name a mark char is stored under (`` ` `` is `'`), or `undefined` for a char that is no mark. */
 export function markName(char: string): string | undefined {
@@ -85,7 +80,7 @@ export function putMark(
     ctx.set(fileMarks, new Map(ctx.get(fileMarks)).set(name, mark));
     return true;
   }
-  if (KEPT.has(name)) return false;
+  if (KEPT_MARKS.has(name)) return false;
   ctx.set(marks, withMark(ctx.get(marks), name, pos));
   return true;
 }
@@ -94,7 +89,7 @@ export function putMark(
 export function markAt(
   ctx: Pick<CommandContext, "buffer" | "get">,
   name: string,
-): UppercaseMark | undefined {
+): BufferPlace | undefined {
   if (isFileMark(name)) return ctx.get(fileMarks).get(name);
   const pos =
     (name === "."
@@ -117,6 +112,7 @@ export const setMark = defineAction({
   title: "マークを付ける",
   english: "Set Mark",
   keys: ["m"],
+  modes: ["normal", "visual"],
   chars: 1,
   run(ctx) {
     const { head } = primaryOf(ctx.cursors);
@@ -126,8 +122,8 @@ export const setMark = defineAction({
 
 // ---- the hooks ------------------------------------------------------------------
 
-/** The whole lines a change deleted, first and last: what was on them (a mark) goes. */
-export function deletedLines(edit: TextEdit): [number, number] | undefined {
+/** The whole lines a change deleted: what was on them (a mark) goes. */
+export function deletedLines(edit: TextEdit): LineSpan | undefined {
   const { range, text } = edit;
   if (
     text === "" &&
@@ -135,7 +131,7 @@ export function deletedLines(edit: TextEdit): [number, number] | undefined {
     range.endColumn === 1 &&
     range.endLineNumber > range.startLineNumber
   )
-    return [range.startLineNumber, range.endLineNumber - 1];
+    return { start: range.startLineNumber, end: range.endLineNumber - 1 };
   return undefined;
 }
 
@@ -148,8 +144,7 @@ function mapMark(
   if (deletable) {
     for (const edit of edits) {
       const gone = deletedLines(edit);
-      if (gone && pos.lineNumber >= gone[0] && pos.lineNumber <= gone[1])
-        return undefined;
+      if (gone && spanHas(gone, pos.lineNumber)) return undefined;
     }
   }
   const mapped = mapPos(pos, edits, gravity);
@@ -159,28 +154,6 @@ function mapMark(
 /** Whether an edit puts whole lines in below the line it is at the end of. */
 const opensBelow = ({ range, text }: TextEdit): boolean =>
   text.startsWith("\n") && isEmptyRange(range) && range.startColumn > 1;
-
-/**
- * The lines a command says its edits changed, where they are only a part of
- * each (`:help '[`: `>` changes a line, not its indent). Taken by the edits'
- * hook.
- */
-const changedLines = defineState<
-  { readonly first: number; readonly last: number } | undefined
->({
-  id: "marks.changedLines",
-  scope: "buffer",
-  init: () => undefined,
-});
-
-/** This command's edits, which change no line's number, are of the lines `first`..`last` whole. */
-export function changesLines(
-  ctx: Pick<CommandContext, "set">,
-  first: number,
-  last: number,
-): void {
-  ctx.set(changedLines, { first, last });
-}
 
 /** Where the text an edit put in starts: lines put below a line are not its line end. */
 export function ownStart(edit: TextEdit, after: Range): Pos {
@@ -219,20 +192,15 @@ export const followEdits = defineHook({
       const ends = after.map((r, i) =>
         lastCharacter(ctx.buffer, starts[i], rangeEnd(r)),
       );
-      // typing in insert mode is many changes: `[` stays where the insert began
+      // Typing in insert mode is many changes: `[` stays where the insert
+      // began, and `]` is where typing goes on, after the last character.
       const typing = isTyping(ctx.mode);
       if (!typing || !next.has("[")) next.set("[", first(starts));
-      next.set("]", last(ends));
-      const lines = ctx.get(changedLines);
-      if (lines !== undefined) {
-        ctx.set(changedLines, undefined);
-        next.set("[", { lineNumber: lines.first, column: 1 });
-        next.set("]", endOfLine(ctx.buffer, lines.last));
-      }
+      next.set("]", last(typing ? after.map(rangeEnd) : ends));
     }
     ctx.set(marks, next);
 
-    const files = new Map<string, UppercaseMark>();
+    const files = new Map<string, BufferPlace>();
     for (const [name, mark] of ctx.get(fileMarks)) {
       if (mark.buffer !== ctx.buffer.id) {
         files.set(name, mark);
@@ -246,8 +214,9 @@ export const followEdits = defineHook({
 });
 
 /**
- * `'[` and `']` for a command that changes no text but sets them (a yank,
- * `:help '[`): the first and the last character of the targets.
+ * `'[` and `']` of a command that says itself what it was about
+ * (`ChangeContext.markChanged`, `:help '[`): the first and the last
+ * character of `targets`, as they are after it.
  */
 export function setChangeMarks(
   ctx: Pick<CommandContext, "buffer" | "get" | "set">,
@@ -255,7 +224,7 @@ export function setChangeMarks(
 ): void {
   if (targets.length === 0) return;
   const endOf = (t: TypedRange): Pos => {
-    if (t.type === "line") return endOfLine(ctx.buffer, t.endLine);
+    if (t.type === "line") return endOfLine(ctx.buffer, t.lines.end);
     const range = t.type === "char" ? t.range : t.ranges[t.ranges.length - 1];
     return lastCharacter(ctx.buffer, rangeStart(range), rangeEnd(range));
   };
@@ -286,13 +255,14 @@ export const recordJump = defineHook({
   },
 });
 
-/** `[` is where the text an insert types starts. */
+/** `[` is where the text an insert types starts, or the line it opened. */
 export const recordInsert = defineHook({
   id: "marks.recordInsert",
   on: "insertStart",
-  run(ctx) {
+  run(ctx, { opened }) {
     const { head } = primaryOf(ctx.cursors);
-    ctx.set(marks, withMark(ctx.get(marks), "[", head));
+    const from = opened ? { ...head, column: 1 } : head;
+    ctx.set(marks, withMark(ctx.get(marks), "[", from));
   },
 });
 
@@ -312,11 +282,7 @@ export const recordMode = defineHook({
       let end = clampPos(ctx.buffer, to, "visual");
       if (event.from === "visualLine") {
         start = { lineNumber: start.lineNumber, column: 1 };
-        const text = ctx.buffer.getLineContent(end.lineNumber);
-        end = {
-          lineNumber: end.lineNumber,
-          column: lastGraphemeStart(text) + 1,
-        };
+        end = endOfLine(ctx.buffer, end.lineNumber);
       }
       ctx.set(marks, withMark(withMark(ctx.get(marks), "<", start), ">", end));
     }

@@ -19,18 +19,20 @@
  *   through main.
  */
 
+import type { ProgramEnded } from "../../model/endedWords.js";
+import type { PageId } from "../../model/pageId.js";
+import type { GridSize } from "../../model/geometry.js";
 import type { PtyId } from "../../model/ptyId.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
-import type { PageId } from "../../model/pageId.js";
 import type { PageFacts } from "../../model/pageLabel.js";
-import type { LayoutNode } from "../../model/layoutShape.js";
+import type { LayoutTab } from "../../model/layoutShape.js";
 import type {
 	AgentSessionCommand,
 	CancellationToken,
 } from "../terminal/ports.js";
 import type { ContainerTerminal } from "../terminal/containerTerminal.js";
 import type { Key } from "../../model/vimKeys.js";
-import type { TextRange } from "../../model/paneCommands.js";
+import type { TextRange, PaneSignal } from "../../model/paneCommands.js";
 
 /** Whose a PTY is: what DevHub's model accounts for it by. */
 export type PtyOwner =
@@ -57,7 +59,7 @@ export interface PtySpec {
 	/** Variables for the login shell, where there is no `command` (which has its own). */
 	readonly env?: Readonly<Record<string, string>>;
 	/** Cells; absent, the server's default (80 × 24) until a view sizes it. */
-	readonly size?: PtySize;
+	readonly size?: GridSize;
 	/**
 	 * Keep it after its program ends, its screen and how it ended readable
 	 * (`PtyInfo.exited`) until it is killed. Without, it goes with its
@@ -80,21 +82,10 @@ export interface PtySpec {
 	readonly context?: ContainerTerminal;
 }
 
-export interface PtySize {
-	readonly cols: number;
-	readonly rows: number;
-}
-
 /** A PTY watched: its picture now, and the end of the watching. */
 export interface PtyWatch {
 	readonly snapshot: PtySnapshot;
 	dispose(): void;
-}
-
-/** How a PTY's program ended. */
-export interface PtyExit {
-	readonly status?: number;
-	readonly signal?: string;
 }
 
 /**
@@ -102,16 +93,14 @@ export interface PtyExit {
  * (a `ws-` session's window, `docs/decisions/layout.md`, step 3): one tab
  * of the terminal it came from, in order, and that tab's tree.
  */
-export interface AdoptedTab {
+export interface AdoptedTab
+	extends Pick<LayoutTab, "focused" | "zoomed" | "root"> {
 	/** Which terminal it came from: tabs of one group are one Workspace's. */
 	readonly group: string;
 	/** Its tab's place among the group's, from 0. */
 	readonly order: number;
 	/** That tab was the one on screen. */
 	readonly active: boolean;
-	readonly focused: PageId;
-	readonly zoomed?: PageId;
-	readonly root: LayoutNode;
 }
 
 /** What runs in front of a terminal, in its container where it is one's. */
@@ -149,15 +138,14 @@ export function isTerminalOf<
 }
 
 /** A PTY as the server has it. */
-export interface PtyInfo extends PageFacts {
+export interface PtyInfo extends PageFacts, GridSize {
 	readonly id: PtyId;
 	/** Whose it is, by kind (`PtyOwner`). */
 	readonly kind: PtyOwner["kind"];
 	/** Undefined: what the server wrote of it names none. */
 	readonly workspaceId: WorkspaceId | undefined;
-	readonly pid: number;
-	readonly cols: number;
-	readonly rows: number;
+	/** The process its program runs as; absent once that has ended (one kept after it), or where the server names none. */
+	readonly pid?: number;
 	/**
 	 * When its program last wrote, to the second; undefined when the server
 	 * did not say, which a reader must take as "it may have".
@@ -181,7 +169,7 @@ export interface PtyInfo extends PageFacts {
 	 */
 	readonly front?: PtyFront;
 	/** Present once its program has ended (one kept after it, or a terminal's that ended at once). */
-	readonly exited?: PtyExit;
+	readonly exited?: ProgramEnded;
 	/**
 	 * A terminal started as the person's shell: that shell's name
 	 * (`zsh`).
@@ -237,7 +225,7 @@ export type PtyInput =
  * A PTY's whole state as bytes a fresh engine is fed to show it exactly: its
  * history, its screen, the cursor and the modes its program set.
  */
-export interface PtySnapshot extends PtySize {
+export interface PtySnapshot extends GridSize {
 	readonly vt: Uint8Array;
 	readonly alternate: boolean;
 	/** Lines of history in `vt`, above the screen: all the PTY has. */
@@ -247,8 +235,6 @@ export interface PtySnapshot extends PtySize {
 	/** Its title, program in front and folder, read with the screen. */
 	readonly facts: PageFacts;
 }
-
-export type PtySignal = "INT" | "TERM" | "HUP" | "KILL";
 
 export interface PtyServer {
 	/**
@@ -275,12 +261,12 @@ export interface PtyServer {
 	): Promise<readonly PtyInfo[]>;
 	/** The server's processes and every PTY of this DevHub's, in one look. */
 	processes(cancel?: CancellationToken): Promise<PtyProcesses>;
-	resize(id: PtyId, size: PtySize, cancel?: CancellationToken): Promise<void>;
+	resize(id: PtyId, size: GridSize, cancel?: CancellationToken): Promise<void>;
 	input(id: PtyId, input: PtyInput, cancel?: CancellationToken): Promise<void>;
 	/** To its foreground process group. */
 	signal(
 		id: PtyId,
-		signal: PtySignal,
+		signal: PaneSignal,
 		cancel?: CancellationToken,
 	): Promise<void>;
 	/**
@@ -301,20 +287,9 @@ export interface PtyServer {
 	): Promise<PtyText>;
 }
 
-/** The process `pty`'s program runs as; undefined once it has ended (one kept after it), or where the server names none. */
-export function programPid({
-	pid,
-	exited,
-}: {
-	readonly pid: number;
-	readonly exited?: unknown;
-}): number | undefined {
-	return pid > 0 && exited === undefined ? pid : undefined;
-}
-
 export type PtyEvent =
 	| { readonly kind: "output"; readonly id: PtyId; readonly bytes: Uint8Array }
-	| { readonly kind: "exited"; readonly id: PtyId; readonly exit: PtyExit }
+	| { readonly kind: "exited"; readonly id: PtyId; readonly exit: ProgramEnded }
 	/** Its title, the program in front or its folder changed: all three, now. */
 	| {
 			readonly kind: "changed";
@@ -352,5 +327,5 @@ export interface PtyStream {
 	 */
 	input(id: PtyId, input: PtyInput): Promise<void>;
 	/** Settles once the PTY has its new size (and its program was told). */
-	resize(id: PtyId, size: PtySize): Promise<void>;
+	resize(id: PtyId, size: GridSize): Promise<void>;
 }

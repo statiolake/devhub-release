@@ -45,8 +45,11 @@
  * Pure.
  */
 
+import { findUrls } from "./urlText.js";
+import type { TextSpan } from "./textParts.js";
+import type { WorkspaceRepository } from "./workspaceRepository.js";
 import { WIDE_PUNCTUATION } from "./japaneseText.js";
-import { isWhole } from "./jsonValue.js";
+import { isWhole } from "./wholeNumber.js";
 import {
   OWNER_PATTERN,
   REPOSITORY_PATTERN,
@@ -85,11 +88,9 @@ export type WrittenRepository =
   | undefined;
 
 /** An Issue or pull request as a text names it, and the characters it covers. */
-export interface IssueMention {
+export interface IssueMention extends TextSpan {
   readonly repository: WrittenRepository;
   readonly number: number;
-  readonly start: number;
-  readonly end: number;
   /** A github.com URL of it: evidence, and no reference to draw. */
   readonly url: boolean;
 }
@@ -124,10 +125,9 @@ export function issueMentions(text: string): readonly IssueMention[] {
         mentions.push(...issueReferencesInWord(word, match.index));
       continue;
     }
-    // The sentence's punctuation after a URL is not the URL's.
-    const url = word.slice(scheme).replace(/[.:!]+$/u, "");
-    const item = parseGitHubItemUrl(url);
-    if (item === undefined) continue;
+    const url = findUrls(word.slice(scheme))[0]?.text;
+    const item = url === undefined ? undefined : parseGitHubItemUrl(url);
+    if (url === undefined || item === undefined) continue;
     mentions.push({
       repository: { owner: item.owner, repository: item.repository },
       number: item.number,
@@ -153,10 +153,10 @@ export interface IssueContext {
  * repository status reads them. One fact, read here; no disk is searched.
  */
 export function knownRepositories(
-  rows: readonly {
-    readonly repositoryUrl?: string;
-    readonly issueRepository?: RepositoryReference;
-  }[],
+  rows: readonly Pick<
+    WorkspaceRepository,
+    "repositoryUrl" | "issueRepository"
+  >[],
 ): readonly RepositoryReference[] {
   const known: RepositoryReference[] = [];
   const add = (one: RepositoryReference | undefined) => {

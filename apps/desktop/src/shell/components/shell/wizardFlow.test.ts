@@ -11,7 +11,7 @@
  *    wizard entirely.
  */
 
-import type { PickerChoice } from "./Picker";
+import type { PickerChoice, PickerItem } from "./Picker";
 import { describe, expect, it, vi } from "vitest";
 import { Refusal } from "../../../model/refusal";
 import {
@@ -30,8 +30,14 @@ const EMPTY: Omit<WizardPrompt, "title"> = {
   emptyNoItems: "",
 };
 
-function answer(id: string): PickerChoice {
-  return { id, split: false, alternate: false, query: "" };
+function answer<I extends PickerItem>(id: string): PickerChoice<I> {
+  // What these flows are asked is never read off the row.
+  return {
+    row: { id, label: id } as I,
+    split: false,
+    alternate: false,
+    query: "",
+  };
 }
 
 /**

@@ -23,6 +23,7 @@
  * host started for the surfaces to attach to again.
  */
 
+import { sameJson } from "../../model/jsonValue.js";
 import type { DocumentTarget } from "../shell/documentOutbox.js";
 import { HELPERS } from "../process/helpers.js";
 import { Listeners } from "../../model/listeners.js";
@@ -32,9 +33,9 @@ import {
 	TERMINAL_CALLS,
 	TERMINAL_PORT_CHANNEL,
 	TerminalFailure,
-	type ExitReason,
 	type AttachmentId,
 } from "../../ipc/terminal.js";
+import type { ViewEnd } from "../../ipc/terminalControl.js";
 import { electron } from "../electron.js";
 import {
 	helperEntry,
@@ -75,10 +76,9 @@ export const electronPtyHostLauncher: PtyHostLauncher = utilityProcess(
 export interface PtyHostClientOptions {
 	readonly launch: PtyHostLauncher;
 	/** A new pair of entangled ports; Electron's `MessageChannelMain` in DevHub. */
-	readonly channel?: () => {
-		port1: Electron.MessagePortMain;
-		port2: Electron.MessagePortMain;
-	};
+	readonly channel?: () => Pick<Electron.MessageChannelMain, "port1" | "port2">;
+	/** A terminal is drawn: each host's first. */
+	readonly drawn?: () => void;
 	readonly log?: (line: string) => void;
 	readonly now?: () => number;
 }
@@ -101,7 +101,7 @@ export class PtyHostClient implements HostedPtys {
 	/** Every client the host of this generation was asked to start and has not ended. */
 	readonly #clients = new Set<AttachmentId>();
 	readonly #ended = new Listeners<
-		(id: AttachmentId, reason: ExitReason) => void
+		(id: AttachmentId, reason: ViewEnd) => void
 	>();
 	/** The machines watched in the host of this generation (`watchMachine`). */
 	readonly #watching = new Set<string>();
@@ -173,8 +173,7 @@ export class PtyHostClient implements HostedPtys {
 	 * the whole of it, said again to a host started later.
 	 */
 	setBroadcast(sets: readonly BroadcastSet[]): void {
-		const said = JSON.stringify(sets);
-		if (said === JSON.stringify(this.#broadcast)) return;
+		if (sameJson(sets, this.#broadcast)) return;
 		this.#broadcast = sets;
 		// With no host there is no view to type in: it is said when one starts.
 		this.#host.running?.postMessage({ type: "broadcast", sets });
@@ -198,9 +197,7 @@ export class PtyHostClient implements HostedPtys {
 	}
 
 	/** A client the host held has ended, as the host said or because it did. */
-	onEnded(
-		listener: (id: AttachmentId, reason: ExitReason) => void,
-	): () => void {
+	onEnded(listener: (id: AttachmentId, reason: ViewEnd) => void): () => void {
 		return this.#ended.add(listener);
 	}
 
@@ -245,6 +242,9 @@ export class PtyHostClient implements HostedPtys {
 				pending?.resolve();
 				return;
 			}
+			case "drawn":
+				this.#options.drawn?.();
+				return;
 			case "open-failed": {
 				const pending = this.#pending.get(message.rid);
 				this.#pending.delete(message.rid);
@@ -360,9 +360,9 @@ export class PtyHostClient implements HostedPtys {
 		});
 	}
 
-	stop(id: AttachmentId, reason: ExitReason): void {
+	stop(id: AttachmentId): void {
 		if (!this.#clients.has(id)) return;
-		this.#host.running?.postMessage({ type: "stop", id, reason });
+		this.#host.running?.postMessage({ type: "stop", id });
 	}
 
 	/** The page went away: its port, and with it its clients in the host. */

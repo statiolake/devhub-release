@@ -94,15 +94,14 @@ export function memberConversations(
 		},
 		// Settled when the agent's CLI took the words, with the write's
 		// receipt (or never will).
-		deliver: (agentId, text, pictures, origin = "event", noLonger) =>
+		deliver: (agentId, message, noLonger) =>
 			new Promise<WordsOutcome>((settle, failed) => {
 				const { adapter } = services.agents;
 
 				const held = adapter.queueInjection({
-					agentId: agentId,
-					text,
-					origin,
-					pictures,
+					...message,
+					agentId,
+					origin: message.origin ?? "event",
 					settled: settle,
 				});
 				// Those being written by then arrive, and are said to have.

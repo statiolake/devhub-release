@@ -34,6 +34,7 @@ import {
   StaleCompletion,
   operationId,
   requestedLocation,
+  requestedPath,
   type IntentOutcome,
   type OperationToken,
   type ProviderEvent,
@@ -45,6 +46,25 @@ import { pageIntent } from "../ipc/appShell.js";
 import type { WorktreeWanted } from "./worktrees.js";
 import { bothRead } from "./refusal.js";
 import { THIS_MACHINE, machineOfHost } from "./machineId.js";
+
+/** The person's Codex, started in the first Workspace. */
+const createsCodex = (
+  driver: Driver,
+  how: Partial<Extract<UserIntent, { type: "create_agent" }>> = {},
+) =>
+  driver.dispatch({
+    type: "create_agent",
+    workspaceId: WS_A,
+    profileId: agentProfileId("codex"),
+    ...how,
+  });
+
+/** A window with one folder open: WS_A. */
+function inProject(): Driver {
+  const driver = new Driver();
+  driver.openFolder("/dev/project");
+  return driver;
+}
 
 const WS_A = workspaceId("550e8400-e29b-41d4-a716-446655440000");
 const AG_A = agentId("550e8400-e29b-41d4-a716-4466554400a0");
@@ -187,6 +207,9 @@ function errorCode(
   return undefined;
 }
 
+const rows = (driver: Driver) =>
+  driver.coordinator.snapshot().workspaces.slice(1);
+
 describe("dispatch", () => {
   it("answers a pure transition immediately and persists it", () => {
     const driver = new Driver();
@@ -253,8 +276,7 @@ describe("opening a folder", () => {
   });
 
   it("draws and saves that the person opened a folder that was open and selected already", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     const pinned = () =>
       driver.coordinator.snapshot().workspaces.find((one) => one.id === WS_A)
         ?.pinned;
@@ -325,8 +347,7 @@ describe("opening a folder", () => {
    * pull anybody off what they were in), `Cmd+Q F` stopped arriving anywhere.
    */
   it("selects a folder it has just added, as it selects one that was open", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     expect(driver.coordinator.snapshot().selection.context).toEqual({
       kind: "workspace",
       workspaceId: WS_A,
@@ -334,8 +355,7 @@ describe("opening a folder", () => {
   });
 
   it("selects the existing workspace when the same folder is opened again", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     driver.dispatch({
       type: "select_context",
       context: {
@@ -400,8 +420,7 @@ describe("explicit destinations, for Back and Forward", () => {
   });
 
   it("records one that was open already, opened on purpose again", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     select(driver, scratch(driver));
     openExplicitly(driver, "/dev/project");
     select(driver, scratch(driver));
@@ -409,15 +428,13 @@ describe("explicit destinations, for Back and Forward", () => {
   });
 
   it("records nothing for an open that did not say so", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     select(driver, scratch(driver));
     expect(driver.coordinator.snapshot().history.canGoBack).toBe(false);
   });
 
   it("records a selection that says it is explicit, and not one passing through", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     select(driver, scratch(driver));
     // Passing through (`Cmd+Q N`/`P`): no entry, so nowhere behind Scratch.
     select(driver, PROJECT);
@@ -513,8 +530,6 @@ describe("a Workspace on another machine, from the ask until it is open", () => 
     path: "/srv/api",
   });
   const WS_B = workspaceId("550e8400-e29b-41d4-a716-4466554400b1");
-  const rows = (driver: Driver) =>
-    driver.coordinator.snapshot().workspaces.slice(1);
   const asked = (
     driver: Driver,
     more: Partial<Extract<UserIntent, { type: "open_folder" }>> = {},
@@ -697,8 +712,6 @@ describe("a Workspace whose worktree is made first", () => {
     work: { kind: "branch" },
     branch: "topic",
   };
-  const rows = (driver: Driver) =>
-    driver.coordinator.snapshot().workspaces.slice(1);
   const asked = (
     driver: Driver,
     worktree = TOPIC,
@@ -845,6 +858,34 @@ describe("tokens", () => {
     ).toBe("stale");
   });
 
+  it("says where a Workspace's folder went, once the person located it", () => {
+    const driver = new Driver();
+    driver.dispatch({
+      type: "open_folder",
+      location: requestedLocation({ kind: "local", path: "/dev/project" }),
+    });
+    driver.settle();
+    const id = driver.coordinator
+      .snapshot()
+      .workspaces.find(({ location }) => location.path === "/dev/project")!.id;
+    driver.dispatch({
+      type: "workspace_root_unreadable",
+      workspaceId: id,
+      reason: "root_missing",
+    });
+    driver.dispatch({
+      type: "locate_workspace",
+      workspaceId: id,
+      path: requestedPath("/dev/moved"),
+    });
+    for (const effect of driver.drainEffects()) driver.answer(effect);
+    expect(driver.drainEffects()).toContainEqual({
+      kind: "workspace_moved",
+      from: workspaceLocation({ kind: "local", path: "/dev/project" }),
+      to: workspaceLocation({ kind: "local", path: "/dev/moved" }),
+    });
+  });
+
   it("rejects a completion for an operation nobody started", () => {
     const driver = new Driver();
     expect(
@@ -883,8 +924,7 @@ function atTheFirstStep(): {
   driver: Driver;
   effect: Extract<Effect, { kind: "close_workspace" }>;
 } {
-  const driver = new Driver();
-  driver.openFolder("/dev/project");
+  const driver = inProject();
   driver.dispatch(closeIntent());
   const inspect = driver.drainEffects()[0];
   if (inspect.kind !== "inspect_workspace") throw new Error("unexpected");
@@ -896,8 +936,7 @@ function atTheFirstStep(): {
 
 describe("closing a workspace", () => {
   it("only lets go of the person's reference while the orchestrator holds it too", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     const model = driver.coordinator.model;
     const held = model.workspace(WS_A)!;
     held.setManaged(true);
@@ -918,8 +957,7 @@ describe("closing a workspace", () => {
   it("closes a Workspace both hold when the close is not the person's in the window", () => {
     // `devhub --tell workspace close` and the orchestrator's auto-close
     // close it, as they always have: they are not the person letting go.
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     const held = driver.coordinator.model.workspace(WS_A)!;
     held.setManaged(true);
     held.setPinned(true);
@@ -929,8 +967,7 @@ describe("closing a workspace", () => {
   });
 
   it("closes without a confirmation when nothing is busy", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     driver.dispatch(closeIntent());
     driver.settle();
     expect(driver.coordinator.snapshot().workspaces).toHaveLength(1);
@@ -939,8 +976,7 @@ describe("closing a workspace", () => {
   it("asks everything before it does anything", () => {
     // The whole of rule one. Between the request and the answer there is
     // exactly one effect — the question — and no step has run.
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     driver.dispatch(closeIntent());
     expect(driver.drainEffects().map((effect) => effect.kind)).toEqual([
       "inspect_workspace",
@@ -963,8 +999,7 @@ describe("closing a workspace", () => {
   it("carries the answer about the folder into the close", () => {
     // The folder question is asked before the close is requested, so what
     // reaches the environment is the decision, not a question to raise.
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     driver.dispatch(closeIntent("remove-anyway"));
     driver.answer(driver.drainEffects()[0]);
     const effect = driver.drainEffects()[0];
@@ -974,8 +1009,7 @@ describe("closing a workspace", () => {
   });
 
   it("asks about commits no branch has before a clean worktree goes, and carries what the answer was given to", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     driver.dispatch(closeIntent("remove"));
     const inspect = driver.drainEffects()[0];
     if (inspect.kind !== "inspect_workspace") throw new Error("unexpected");
@@ -1001,8 +1035,7 @@ describe("closing a workspace", () => {
   });
 
   it("asks for confirmation when a resource is busy, then closes on confirm", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     driver.dispatch(closeIntent());
 
     const inspect = driver.drainEffects()[0];
@@ -1030,14 +1063,39 @@ describe("closing a workspace", () => {
     expect(driver.coordinator.snapshot().workspaces).toHaveLength(1);
   });
 
+  it("refuses a confirmed close, stopping nothing, once the Workspace is the Orchestrator's", () => {
+    const driver = inProject();
+    driver.dispatch(closeIntent());
+    const inspect = driver.drainEffects()[0];
+    if (inspect?.kind !== "inspect_workspace") throw new Error("unexpected");
+    driver.accept({
+      type: "workspace_inspection_completed",
+      token: inspect.token,
+      workspaceId: WS_A,
+      inspection: {
+        ...CLEAN_INSPECTION,
+        unsavedEditors: unsavedEditors(["main.ts"]),
+      },
+    });
+    const { root } = driver.coordinator.model.workspace(WS_A)!;
+    driver.dispatch({ type: "orchestrator_root_resolved", root });
+    driver.drainEffects();
+    expect(() =>
+      driver.dispatch({
+        type: "confirm_close_workspace",
+        confirmationId: CONFIRM,
+      }),
+    ).toThrow(NamedFailure);
+    expect(driver.drainEffects()).toEqual([]);
+  });
+
   for (const worktree of ["remove", "remove-anyway"] as const) {
     it(`asks about unsaved editors before a "${worktree}" close touches the worktree`, () => {
       // A clean worktree is removed without a question of its own, and a
       // dirty one has had its three-way sheet answered; either way, the
       // unsaved editors are still asked about, and nothing — the worktree
       // above all — is acted on until that is answered.
-      const driver = new Driver();
-      driver.openFolder("/dev/project");
+      const driver = inProject();
       driver.dispatch(closeIntent(worktree));
       const inspect = driver.drainEffects()[0];
       if (inspect.kind !== "inspect_workspace") throw new Error("unexpected");
@@ -1067,8 +1125,7 @@ describe("closing a workspace", () => {
 
   for (const worktree of ["keep", "remove", "remove-anyway"] as const) {
     it(`tells the question that the close will "${worktree}" the worktree`, () => {
-      const driver = new Driver();
-      driver.openFolder("/dev/project");
+      const driver = inProject();
       driver.dispatch(closeIntent(worktree));
       const inspect = driver.drainEffects()[0];
       if (inspect.kind !== "inspect_workspace") throw new Error("unexpected");
@@ -1092,8 +1149,7 @@ describe("closing a workspace", () => {
   }
 
   it("says a close is under way from the request until it is decided or done", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     expect(driver.coordinator.closeUnderway(WS_A)).toBe(false);
     driver.dispatch(closeIntent());
     // Being inspected.
@@ -1118,8 +1174,7 @@ describe("closing a workspace", () => {
   });
 
   it("changes nothing when the question is left unanswered", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     driver.dispatch(closeIntent());
     const inspect = driver.drainEffects()[0];
     if (inspect.kind !== "inspect_workspace") throw new Error("unexpected");
@@ -1141,13 +1196,8 @@ describe("closing a workspace", () => {
     // What the inspection reports is `agentsInspection`'s answer, and idle
     // Agents are not a reason to ask anything. Nothing is asked, and the
     // close takes them with it.
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-    });
+    const driver = inProject();
+    createsCodex(driver);
     driver.settle();
     expect(driver.coordinator.snapshot().workspaces[1].agents).toHaveLength(1);
 
@@ -1160,13 +1210,8 @@ describe("closing a workspace", () => {
     // The Agents step reports success because its session is already gone —
     // which is the state it was trying to reach. The row, and the Agent on
     // it, go with the close: "already gone" is not a reason to stop.
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-    });
+    const driver = inProject();
+    createsCodex(driver);
     driver.settle();
     driver.dispatch(closeIntent());
     driver.answer(driver.drainEffects()[0]);
@@ -1282,13 +1327,8 @@ describe("closing a workspace", () => {
 
 describe("launching an agent", () => {
   it("resolves the profile, launches, and selects the Agent", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-    });
+    const driver = inProject();
+    createsCodex(driver);
     driver.settle();
     const snapshot = driver.coordinator.snapshot();
     expect(snapshot.workspaces[1].agents.map((agent) => agent.id)).toEqual([
@@ -1300,14 +1340,8 @@ describe("launching an agent", () => {
   });
 
   it("has the Agent from the ask, under the name its start gave it", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-      name: "API 500 investigation",
-    });
+    const driver = inProject();
+    createsCodex(driver, { name: "API 500 investigation" });
     driver.answer(driver.drainEffects()[0]);
     // Its launch has not been answered, and its row and its pane are there.
     const agent = driver.coordinator.snapshot().workspaces[1].agents[0];
@@ -1319,15 +1353,8 @@ describe("launching an agent", () => {
   });
 
   it("adds an Agent with its own pairs from its first moment", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-      focus: "none",
-      meta: { purpose: "delivery" },
-    });
+    const driver = inProject();
+    createsCodex(driver, { focus: "none", meta: { purpose: "delivery" } });
     driver.answer(driver.drainEffects()[0]);
     driver.answer(driver.drainEffects()[0]);
     const workspace = driver.coordinator.snapshot().workspaces[1];
@@ -1338,14 +1365,8 @@ describe("launching an agent", () => {
 
   /** An Agent asked for in WS_A, up to its launch. */
   function launching(focus?: "none") {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-      ...(focus === undefined ? {} : { focus }),
-    });
+    const driver = inProject();
+    createsCodex(driver, { ...(focus === undefined ? {} : { focus }) });
     driver.answer(driver.drainEffects()[0]);
     const launch = driver.drainEffects()[0];
     if (launch?.kind !== "launch_agent") throw new Error("unexpected");
@@ -1456,8 +1477,7 @@ describe("launching an agent", () => {
   });
 
   it("launches one an earlier run left, with what it was asked for with", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     const ask = {
       extraArgs: ["--verbose"],
       resume: sessionId("a-session"),
@@ -1478,12 +1498,14 @@ describe("launching an agent", () => {
     expect(
       driver.dispatch({ type: "retry_agent_launch", agentId: AG_A }).kind,
     ).toBe("deferred");
+    // Tried in this run, it is under way: how that ends is this run's to say.
+    expect(agent()?.failure).toBeUndefined();
     const resolve = driver.drainEffects()[0];
     expect(resolve).toMatchObject({
       kind: "resolve_agent_profile",
       workspaceId: WS_A,
       profileId: "codex",
-      ...ask,
+      ask,
     });
     driver.answer(resolve);
     driver.settle();
@@ -1541,6 +1563,34 @@ describe("launching an agent", () => {
     expect(agent()?.launch).toEqual({ kind: "failed" });
   });
 
+  it("is the person's own no: told to whoever asked, and for nobody to draw", () => {
+    const failure = {
+      code: "declined" as const,
+      reason: bothRead("/src/api を信頼しなかったため、始めませんでした。"),
+    };
+    for (const kept of [true, false]) {
+      const { driver, launch, agent } = launching("none");
+      if (kept) driver.coordinator.launchAnswered(AG_A);
+      let refusal: unknown;
+      try {
+        driver.accept({
+          type: "agent_launch_completed",
+          token: launch.token,
+          agentId: AG_A,
+          result: { kind: "failed", ...failure },
+        });
+      } catch (error) {
+        refusal = error;
+      }
+      expect(errorWire(refusal)).toMatchObject({
+        code: "request_refused",
+        detail: failure.reason.shown,
+        reported: true,
+      });
+      expect(agent()?.failure).toEqual(kept ? failure : undefined);
+    }
+  });
+
   it("leaves no Agent of a launch a program asked for, and ends what there is of it", () => {
     const { driver, launch } = launching("none");
     expect(
@@ -1567,13 +1617,8 @@ const REPORTED = withDetail(
 
 describe("an operation a port could not carry out", () => {
   it("reaches whoever asked in the words it was drawn in at its subject", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-    });
+    const driver = inProject();
+    createsCodex(driver);
     const resolve = driver.drainEffects()[0];
     if (resolve?.kind !== "resolve_agent_profile")
       throw new Error("unexpected");
@@ -1596,13 +1641,8 @@ describe("a refusal the coordinator throws", () => {
   // Whoever catches the throw decides where it is drawn. Emitting it as well
   // was a second route: main drew the event and the catch drew the throw.
   it("is not also emitted as an error event", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-    });
+    const driver = inProject();
+    createsCodex(driver);
     const resolve = driver.drainEffects()[0];
     if (resolve?.kind !== "resolve_agent_profile")
       throw new Error("unexpected");
@@ -1627,13 +1667,8 @@ describe("a refusal the coordinator throws", () => {
 
 describe("a profile that could not be resolved", () => {
   it("refuses that launch as the profile's failure and leaves the workspace open to the next", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-    });
+    const driver = inProject();
+    createsCodex(driver);
     const resolve = driver.drainEffects()[0];
     if (resolve?.kind !== "resolve_agent_profile")
       throw new Error("unexpected");
@@ -1658,23 +1693,14 @@ describe("a profile that could not be resolved", () => {
       detail: "codex was not found in /usr/bin:/bin.",
     });
     expect(driver.coordinator.model.workspace(WS_A)?.canCreateAgent).toBe(true);
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-    });
+    createsCodex(driver);
     expect(driver.drainEffects()[0]?.kind).toBe("resolve_agent_profile");
     // A model chosen for the launch goes to main with the profile, which
     // puts it in the snapshot's arguments (`agentModel.ts`).
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-      model: { name: "haiku", chosen: true },
-    });
+    createsCodex(driver, { model: { name: "haiku", chosen: true } });
     const chosen = driver.drainEffects()[0];
     if (chosen?.kind !== "resolve_agent_profile") throw new Error("unexpected");
-    expect(chosen.model).toEqual({ name: "haiku", chosen: true });
+    expect(chosen.ask.model).toEqual({ name: "haiku", chosen: true });
   });
 });
 
@@ -1684,13 +1710,8 @@ describe("restarting an Agent's session", () => {
     status: "idle" | "working" | "background" | "waiting" | "error" | "unknown",
     failure?: AgentFailureCode,
   ): { driver: Driver; asked: () => IntentOutcome } {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-    });
+    const driver = inProject();
+    createsCodex(driver);
     driver.settle();
     driver.coordinator.model.setAgentStatus(
       AG_A,
@@ -1721,6 +1742,22 @@ describe("restarting an Agent's session", () => {
       }),
     ).toMatchObject({ kind: "noop" });
     expect(driver.coordinator.model.agent(AG_A)?.close.kind).toBe("idle");
+    expect(driver.drainEffects()).toEqual([]);
+  });
+
+  it("refuses a confirmed restart of an Agent that cannot be restarted any more", () => {
+    const { driver, asked } = restarting("working");
+    expect(asked()).toMatchObject({ kind: "confirmation_required" });
+    driver.coordinator.model.setAgentStatus(AG_A, "error", {
+      code: "conversation_protocol_mismatch",
+      reason: bothRead("said"),
+    });
+    expect(() =>
+      driver.dispatch({
+        type: "confirm_restart_agent",
+        confirmationId: CONFIRM,
+      }),
+    ).toThrow(NamedFailure);
     expect(driver.drainEffects()).toEqual([]);
   });
 
@@ -1889,8 +1926,7 @@ describe("restarting an Agent's session", () => {
   });
 
   it("asks first for an Agent that runs the person's own command, whose state is never known, and restarts it", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     const mine = AgentProfile.create(
       agentProfileId("mine"),
       "Mine",
@@ -1953,8 +1989,7 @@ describe("a launch the Agent port refused", () => {
     driver: Driver;
     next: Effect[];
   } {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     driver.dispatch({
       type: "create_agent",
       workspaceId: WS_A,
@@ -2014,13 +2049,8 @@ describe("stopping an agent", () => {
   function withAgent(
     status: "idle" | "working" | "background" | "unknown",
   ): Driver {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-    });
+    const driver = inProject();
+    createsCodex(driver);
     driver.settle();
     if (status !== "unknown") {
       driver.dispatch({ type: "reconcile_agents", machine: THIS_MACHINE });
@@ -2100,13 +2130,8 @@ describe("stopping an agent", () => {
   });
 
   it("confirms, stops, and removes the agent", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-    });
+    const driver = inProject();
+    createsCodex(driver);
     driver.settle();
 
     const required = driver.dispatch({
@@ -2121,13 +2146,8 @@ describe("stopping an agent", () => {
   });
 
   it("keeps an Agent whose close failed, to be closed again, and refuses it in the port's own words", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-    });
+    const driver = inProject();
+    createsCodex(driver);
     driver.settle();
     driver.dispatch({ type: "request_close_agent", agentId: AG_A });
     driver.dispatch({ type: "confirm_close_agent", confirmationId: CONFIRM });
@@ -2190,13 +2210,8 @@ describe("stopping an agent", () => {
 
 describe("an Agent that went while its launch was under way", () => {
   it("is closed once it has started, and a close that fails says why in the port's own words", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-    });
+    const driver = inProject();
+    createsCodex(driver);
     driver.answer(driver.drainEffects()[0]);
     const launch = driver.drainEffects()[0];
     driver.coordinator.model.agentExited(AG_A);
@@ -2358,13 +2373,8 @@ describe("closing again after a close that failed", () => {
 
 describe("reconciling agents", () => {
   function withAgent(): Driver {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-    });
+    const driver = inProject();
+    createsCodex(driver);
     driver.settle();
     return driver;
   }
@@ -2586,8 +2596,7 @@ describe("Scratch, today's daily folder", () => {
   });
 
   it("answers a new window with no folder by selecting Scratch", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     driver.dispatch({ type: "new_window" });
     expect(driver.coordinator.snapshot().selection.context).toEqual({
       kind: "workspace",
@@ -2808,8 +2817,7 @@ describe("where a close lands", () => {
 
 describe("a launch that resumes a session", () => {
   it("asks main for the profile with the session to resume, by id alone", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     driver.dispatch({
       type: "create_agent",
       workspaceId: WS_A,
@@ -2819,8 +2827,8 @@ describe("a launch that resumes a session", () => {
     const resolve = driver.drainEffects()[0];
     if (resolve?.kind !== "resolve_agent_profile")
       throw new Error("unexpected");
-    expect(resolve.extraArgs).toEqual([]);
-    expect(resolve.resume).toBe("session-1");
+    expect(resolve.ask.extraArgs).toEqual([]);
+    expect(resolve.ask.resume).toBe("session-1");
   });
 
   it("takes the session a past-session row names off the wire", () => {
@@ -2884,26 +2892,15 @@ describe("making things from the command line, without going there", () => {
   });
 
   it("starts an agent without selecting it, while the window's start selects", () => {
-    const driver = new Driver();
-    driver.openFolder("/dev/project");
+    const driver = inProject();
     const before = selected(driver);
-    driver.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-      focus: "none",
-    });
+    createsCodex(driver, { focus: "none" });
     driver.settle();
     expect(driver.coordinator.snapshot().workspaces[1].agents).toHaveLength(1);
     expect(selected(driver)).toEqual(before);
     // The window's own start goes to the Agent it made.
-    const window = new Driver();
-    window.openFolder("/dev/project");
-    window.dispatch({
-      type: "create_agent",
-      workspaceId: WS_A,
-      profileId: agentProfileId("codex"),
-    });
+    const window = inProject();
+    createsCodex(window);
     window.settle();
     expect(selected(window).context.kind).toBe("agent");
   });

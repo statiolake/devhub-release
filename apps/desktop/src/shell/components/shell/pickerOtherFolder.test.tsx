@@ -19,12 +19,10 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PickerValue } from "../../picker/PickerContext";
 import { PickerContext } from "../../picker/PickerContext";
 import { WorkspacePicker } from "./WorkspacePicker";
-import { fakeOf } from "../../../model/fake.testKit";
+import { aPickerValue } from "../../picker/pickerValue.testKit";
 
-Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
 function mount(chosenFolder: string | null = "/elsewhere/thing") {
@@ -32,23 +30,9 @@ function mount(chosenFolder: string | null = "/elsewhere/thing") {
     .fn()
     .mockResolvedValue(chosenFolder ?? undefined);
   const selectWorkspacePicker = vi.fn().mockResolvedValue(undefined);
-  const value = fakeOf<PickerValue>("PickerValue", {
-    pickerCandidates: [],
-    pickerBusy: false,
-    pickerSourceCount: 1,
-    startWorkspacePicker: vi.fn().mockResolvedValue(undefined),
-    listSelectionBranches: vi.fn().mockResolvedValue(undefined),
-    cancelWorkspacePicker: vi.fn().mockResolvedValue(undefined),
+  const value = aPickerValue({
     selectWorkspacePicker,
     chooseWorkspaceFolder,
-    listSshHosts: vi.fn().mockResolvedValue([]),
-    openSshWorkspace: vi.fn(),
-    reportFailure: vi.fn(),
-    state: undefined,
-    agentProfiles: undefined,
-    pickerLeftOut: undefined,
-    pickerUnanswered: undefined,
-    pendingConfirmation: undefined,
   });
   render(
     <PickerContext.Provider value={value}>

@@ -23,7 +23,7 @@ import type {
 	UserInputRequest,
 } from "./decode.js";
 import type { CodexFileChange } from "./items.js";
-import type { RequestReply, RequestCard } from "../openRequests.js";
+import type { RequestReply, RequestAsRead } from "../openRequests.js";
 import { givenTo } from "../../../../model/questionAnswer.js";
 import {
 	elicitationChoices,
@@ -34,7 +34,6 @@ import {
 import {
 	answerTo,
 	type AnswerEntry,
-	type EntryId,
 	type PendingRequest,
 	type Question,
 	type RequestAnswer,
@@ -51,7 +50,7 @@ interface FormReply {
 	readonly answered: ((result: JsonValue) => AnswerEntry) | undefined;
 }
 
-export interface CodexRequestCard extends RequestCard {
+export interface CodexRequestCard extends RequestAsRead {
 	readonly answered: FormReply["answered"];
 }
 
@@ -228,7 +227,7 @@ export function permissionsCard(
 export function codexQuestionsCard(
 	request: UserInputRequest,
 	/** The entry the person's answers are drawn as, and what it hangs under. */
-	answer: { readonly id: EntryId; readonly parent: EntryId | null },
+	answer: Pick<AnswerEntry, "id" | "parent">,
 ): CodexRequestCard {
 	const questions = request.questions.map(
 		(question): Question => ({

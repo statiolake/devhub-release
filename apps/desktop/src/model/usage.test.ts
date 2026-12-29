@@ -1,7 +1,7 @@
 /** The plan's windows, in words. */
 
 import { describe, it, expect } from "vitest";
-import { withRateLimits, usageWindow } from "./usage.js";
+import { withRateLimits, usageWindow, usageWindowWords } from "./usage.js";
 
 describe("rate-limit windows", () => {
   it("replace a window of the same name and keep one a report leaves out", () => {
@@ -29,5 +29,13 @@ describe("rate-limit windows", () => {
     expect(usageWindow(90).window).toBe("90-minute");
     expect(usageWindow(10080, "Opus").window).toBe("7-day Opus");
     expect(usageWindow("primary").window).toBe("primary");
+  });
+
+  it("are read to the person by their length and what they count", () => {
+    expect(usageWindowWords(usageWindow(300))).toBe("5 時間枠");
+    expect(usageWindowWords(usageWindow(90))).toBe("90 分枠");
+    expect(usageWindowWords(usageWindow(30 * 1440))).toBe("30 日枠");
+    expect(usageWindowWords(usageWindow(10080, "Opus"))).toBe("週間枠（Opus）");
+    expect(usageWindowWords(usageWindow("primary"))).toBe("primary");
   });
 });

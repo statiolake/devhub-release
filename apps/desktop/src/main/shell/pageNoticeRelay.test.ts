@@ -6,11 +6,13 @@
  * its part declares it again as it withdrew it.
  */
 
+import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import { aPageNoticeSaidWire } from "../../ipc/pageNotices.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import type {
 	PageNoticePressWire,
 	PageNoticeSaidWire,
+	PageAbout,
 } from "../../ipc/pageNotices.js";
 import { NoticeBoard } from "./noticeBoard.js";
 import {
@@ -18,8 +20,8 @@ import {
 	SHOW_PAGE_LABEL,
 	type PageNoticeDocument,
 } from "./pageNoticeRelay.js";
-import { COPY_DETAIL_LABEL } from "../../model/noticeWords.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { COPY_DETAIL_LABEL } from "../../model/notice.js";
 
 function setUp() {
 	const copied: string[] = [];
@@ -34,7 +36,7 @@ function setUp() {
 		},
 	});
 	const pressed: PageNoticePressWire[] = [];
-	const revealed: string[] = [];
+	const revealed: (PageAbout | undefined)[] = [];
 	const inView = new Set<string>();
 	const document: PageNoticeDocument = {
 		id: 7,
@@ -46,9 +48,9 @@ function setUp() {
 			board.standing(source, notices);
 		},
 		inView: (page) => inView.has(page),
-		name: (_document, page) => `名前(${page})`,
-		reveal: (_document, page) => {
-			revealed.push(page);
+		name: ({ page }) => `名前(${page})`,
+		reveal: (about) => {
+			revealed.push(about);
 		},
 	});
 	return { board, relay, document, pressed, revealed, copied, inView };
@@ -56,6 +58,12 @@ function setUp() {
 
 const billing: PageNoticeSaidWire = aPageNoticeSaidWire({
 	page: "page:w:agent:a",
+	about: {
+		kind: "page",
+		workspaceId: aWorkspaceId("w"),
+		of: "agent",
+		page: anAgentId("a"),
+	},
 	key: "api-billing",
 	level: "info",
 	summary: "API キーで実行中",
@@ -100,7 +108,7 @@ describe("a page's notices on DevHub's board", () => {
 		]);
 		board.act(toast!.id, 0);
 		board.act(toast!.id, 1);
-		expect(revealed).toEqual(["page:w:agent:a"]);
+		expect(revealed).toEqual([billing.about]);
 		expect(pressed).toEqual([
 			{ page: "page:w:agent:a", key: "api-billing", press: 0 },
 		]);

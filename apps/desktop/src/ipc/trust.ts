@@ -7,7 +7,7 @@
 
 import type { WorkspaceId } from "../model/ids.js";
 import type { KeptPermission } from "../model/sitePermissions.js";
-import { type MachineId } from "../model/machineId.js";
+import type { MachineFolder, MachineId } from "../model/machineId.js";
 import type {
 	CheckedTrust,
 	TrustEntry,
@@ -63,9 +63,7 @@ export interface SiteDecisionWire extends KeptPermission {
 }
 
 /** A folder whose repository names programs DevHub's git does not use, for want of trust. */
-export interface GitFolderWire {
-	readonly machine: MachineId;
-	readonly folder: string;
+export interface GitFolderWire extends MachineFolder {
 	/** What names them: a key of git's configuration, or a hook. One at least. */
 	readonly programs: readonly string[];
 }

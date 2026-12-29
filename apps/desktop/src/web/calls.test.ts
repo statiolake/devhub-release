@@ -1,3 +1,4 @@
+import { wrong } from "../model/fake.testKit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ANOTHER_BUILD,
@@ -47,7 +48,7 @@ const ask = (
   asked: PhoneCall,
   args: readonly unknown[],
   to?: CallTo,
-): Promise<unknown> => calls.call(asked, args as never, to);
+): Promise<unknown> => calls.call(asked, wrong(args), to);
 
 /** Calls, with DevHub's answers in the order they are given; the last goes on. */
 function fixture(...answers: Answer[]) {

@@ -37,7 +37,7 @@ export interface TellActs extends AnsweredCloses {
 	/** Put a workspace under the orchestrator's management (`AppModel.setWorkspaceManaged`). */
 	manageWorkspace(workspaceId: WorkspaceId): Promise<void>;
 	/** What is old of the Workspace's branch, Issue and pull request, read again. */
-	lookAtWorkspace(workspaceId: WorkspaceId): Promise<void>;
+	readonly lookAtWorkspace: RepositoryStatusWatcher["looked"];
 	/** Set (or, with undefined, remove) one of an agent's own pairs. */
 	setAgentMeta(
 		agentId: AgentId,

@@ -22,8 +22,9 @@ export interface TableModel {
   readonly sort: TableNode["sort"];
   /** Sorts by a column: ascending, and descending when it is the sorted one already. */
   sortBy(column: string): void;
-  /** Sorts by a column in a direction; `undefined` goes back to the given order. */
+  /** Sorts by a column in a direction. */
   setSort(column: string, direction: Direction): void;
+  /** Back to the given order. */
   clearSort(): void;
   render(): TableNode;
 }

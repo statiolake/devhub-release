@@ -10,6 +10,7 @@
  * under the item.
  */
 
+import { named } from "../shell/components/named";
 import {
   useEffect,
   useRef,
@@ -120,7 +121,7 @@ function Handle({
       ref={ref}
       type="button"
       className="web-status-handle"
-      aria-label={`ステータス（${String(count)} 項目）`}
+      {...named(`ステータス（${String(count)} 項目）`)}
       aria-haspopup="dialog"
       onClick={open}
     >
@@ -139,9 +140,7 @@ function SheetItem({ item }: { readonly item: StatusItem }) {
         <StatusGlyph item={item} place="web-status" />
         <Segmented
           label={item.tooltip}
-          options={item.choices.options}
-          chosen={item.choices.chosen}
-          onChoose={item.choices.choose}
+          {...item.choices}
           className="web-status-choices"
         />
       </div>

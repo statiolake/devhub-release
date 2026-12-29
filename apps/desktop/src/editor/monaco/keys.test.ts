@@ -62,6 +62,15 @@ describe("a keydown as a Key", () => {
     expect(read(ev("s", { metaKey: true }))).toBe("<D-s>");
   });
 
+  it("a Command or Control chord is on its key's letter where the layout has no ASCII there", () => {
+    expect(read(ev("т", { code: "KeyN", ctrlKey: true }))).toBe("<C-n>");
+    expect(read(ev("й", { code: "KeyQ", metaKey: true }))).toBe("<D-q>");
+    expect(read(ev("Т", { code: "KeyN", ctrlKey: true, shiftKey: true }))).toBe(
+      "<C-S-n>",
+    );
+    expect(read(ev("т", { code: "KeyN" }))).toBe("т");
+  });
+
   it("Option is Meta only when it is said to be, from the physical key", () => {
     expect(read(ev("∑", { code: "KeyW", altKey: true }), true)).toBe("<M-w>");
     expect(read(ev("∑", { code: "KeyW", altKey: true }), false)).toBe("∑");

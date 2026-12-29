@@ -7,29 +7,36 @@ import type { Entry, KeylessEntry } from "./registry";
 import { OFF_MAC, type Platform } from "../../model/keyNotation";
 import type { KeymapMode } from "./parser";
 
+/** The entries a line or a menu runs by name. */
+export type NamedEntryKind = "action" | "alias";
+
+/** An entry by its kind and id, which name one at most. */
+export interface EntryRef {
+  readonly kind: string;
+  readonly id: string;
+}
+
+/** One a line or a menu runs. */
+export interface NamedEntryRef extends EntryRef {
+  readonly kind: NamedEntryKind;
+}
+
 /**
  * An entry's one name: what a binding gives as its command, what the
  * command line runs an action by, and what a clash of keys is said with.
  */
-export function entryName(entry: {
-  readonly kind: string;
-  readonly id: string;
-}): string {
+export function entryName(entry: EntryRef): string {
   return `${entry.kind}:${entry.id}`;
 }
 
 /** The action or alias a text starts with the name of (`entryName`), and what comes after it. */
-export function readActionName(text: string):
-  | {
-      readonly kind: "action" | "alias";
-      readonly id: string;
-      readonly rest: string;
-    }
-  | undefined {
+export function readActionName(
+  text: string,
+): (NamedEntryRef & { readonly rest: string }) | undefined {
   const m = /^(action|alias):([A-Za-z0-9_]+)(.*)$/su.exec(text);
   return m === null
     ? undefined
-    : { kind: m[1] as "action" | "alias", id: m[2], rest: m[3] };
+    : { kind: m[1] as NamedEntryKind, id: m[2], rest: m[3] };
 }
 
 /**

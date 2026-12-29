@@ -10,12 +10,11 @@ import { Refusal } from "../../model/refusal.js";
 export class CardGoneError extends Refusal {
 	constructor(
 		readonly url: string,
-		message: string,
+		/** What GitHub said with it, when it said anything. */
+		said?: string,
 	) {
-		super(
-			message,
-			`GitHub に ${url} がありません。消えたか、DevHub の使うトークンでは読めません。`,
-		);
+		const gone = `GitHub に ${url} がありません。消えたか、DevHub の使うトークンでは読めません。`;
+		super(said === undefined ? gone : `${gone} (${said})`, gone);
 		this.name = "CardGoneError";
 	}
 }

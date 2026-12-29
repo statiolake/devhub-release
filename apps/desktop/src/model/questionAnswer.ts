@@ -8,26 +8,26 @@
  * that the question was not answered.
  */
 
-import type { Question, RequestAnswer } from "./conversation.js";
-
-/** What is given to one question: its options picked, by label, and words of one's own. */
-export interface QuestionPick {
-  readonly options: readonly string[];
-  readonly words: string | undefined;
-}
+import type {
+  Question,
+  QuestionAnswer,
+  RequestAnswer,
+} from "./conversation.js";
 
 export type QuestionAnswers = Extract<RequestAnswer, { kind: "answers" }>;
 
-/** Why a pick is no answer: words where only options are taken, or more than one answer where one is. */
+/** Why what is given is no answer: words where only options are taken, or more than one answer where one is. */
 export type PickProblem = "words" | "several";
 
 /**
- * The answer `picks` (by question id) make, or what is wrong with the first
+ * The answer `picks` (what is chosen and written, by question id) make, or what is wrong with the first
  * pick that makes none. `note` is kept with each question answered.
  */
 export function questionsAnswer(
   questions: readonly Question[],
-  picks: Readonly<Record<string, QuestionPick | undefined>>,
+  picks: Readonly<
+    Record<string, Pick<QuestionAnswer, "chosen" | "written"> | undefined>
+  >,
   note?: string,
 ):
   | {
@@ -40,11 +40,11 @@ export function questionsAnswer(
   const unanswered: Question[] = [];
   for (const question of questions) {
     const pick = picks[question.id];
-    const words = pick?.words?.trim() ?? "";
+    const words = pick?.written?.trim() ?? "";
     if (words !== "" && !question.allowsOther)
       return { question, problem: "words" };
     const given = [
-      ...new Set(pick?.options ?? []),
+      ...new Set(pick?.chosen ?? []),
       ...(words === "" ? [] : [words]),
     ];
     if (given.length === 0) {

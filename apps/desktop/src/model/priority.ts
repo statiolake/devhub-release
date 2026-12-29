@@ -8,18 +8,23 @@
 
 import { taskMark, type TaskId } from "./orchestrationIds.js";
 import { Refusal } from "./refusal.js";
+import type { Task } from "./tasks.js";
 
 /** An open task as priority reads it. */
-export interface Prioritized {
-  readonly id: TaskId;
-  readonly priority?: number;
-}
+export type Prioritized = Pick<Task, "id" | "priority">;
 
-/** Where a priority goes: a value, or just ahead of / behind an open task. */
-export type PriorityPlace =
-  | { readonly value: number }
+/** Just ahead of an open task, or just behind it. */
+export type BesideTask =
   | { readonly before: TaskId }
   | { readonly after: TaskId };
+
+/** Where a priority goes: a value, or a place beside an open task. */
+export type PriorityPlace = { readonly value: number } | BesideTask;
+
+/** The task `place` is beside. */
+export function besideWhom(place: BesideTask): TaskId {
+  return "before" in place ? place.before : place.after;
+}
 
 /** A refusal about priority, said to the caller as it is. */
 export class PriorityError extends Refusal {}
@@ -73,7 +78,7 @@ export function defaultPriority(tasks: readonly Prioritized[]): number {
 
 function openValues(
   tasks: readonly Prioritized[],
-  except: number | undefined,
+  except: TaskId | undefined,
 ): number[] {
   return tasks
     .filter((one) => one.id !== except && one.priority !== undefined)
@@ -88,7 +93,7 @@ function between(low: number | undefined, high: number | undefined): number {
   const mid = (low + high) / 2;
   if (!(mid > low && mid < high))
     throw new PriorityError(
-      `there is no number left between ${priorityWords(low)} and ${priorityWords(high)}: give one of them another priority first.`,
+      `${priorityWords(low)} と ${priorityWords(high)} の間に入る数がもうありません。先にどちらかの優先度を変えてください。`,
     );
   // A round one when the gap allows it: easier to read and type.
   return high - low > 2 ? Math.round(mid) : mid;
@@ -102,7 +107,7 @@ function between(low: number | undefined, high: number | undefined): number {
  */
 export function resolvePriority(
   tasks: readonly Prioritized[],
-  id: number | undefined,
+  id: TaskId | undefined,
   place: PriorityPlace,
 ): number {
   const others = openValues(tasks, id).sort((a, b) => a - b);
@@ -110,7 +115,7 @@ export function resolvePriority(
     const value = place.value;
     if (!Number.isFinite(value))
       throw new PriorityError(
-        `a priority is a finite number, not ${String(value)}.`,
+        `優先度は有限の数です (${String(value)} は使えません)。`,
       );
     const holder = tasks.find((one) => one.id !== id && one.priority === value);
     if (holder !== undefined) {
@@ -118,20 +123,20 @@ export function resolvePriority(
       const above = between(value, others[at + 1]);
       const below = between(others[at - 1], value);
       throw new PriorityError(
-        `priority ${priorityWords(value)} is ${taskMark(holder.id)}'s: priorities are unique among open tasks. Free next to it: ${priorityWords(above)} (just above ${taskMark(holder.id)}) or ${priorityWords(below)} (just below), or 'task new … --priority-before ${String(holder.id)}' / 'task new … --priority-after ${String(holder.id)}'.`,
+        `優先度 ${priorityWords(value)} は ${taskMark(holder.id)} のものです。開いているタスクの優先度は重ねられません。空いているのは ${priorityWords(above)} (${taskMark(holder.id)} のすぐ上) か ${priorityWords(below)} (すぐ下) です。'task new … --priority-before ${String(holder.id)}' か 'task new … --priority-after ${String(holder.id)}' でも置けます。`,
       );
     }
     return value;
   }
-  const anchorId = "before" in place ? place.before : place.after;
+  const anchorId = besideWhom(place);
   if (anchorId === id)
     throw new PriorityError(
-      `${taskMark(anchorId)} cannot be placed next to itself.`,
+      `${taskMark(anchorId)} を自分自身の隣には置けません。ほかの開いているタスクを指定してください。`,
     );
   const anchor = tasks.find((one) => one.id === anchorId);
   if (anchor === undefined || anchor.priority === undefined)
     throw new PriorityError(
-      `${taskMark(anchorId)} is not an open task: there is no place next to it.`,
+      `${taskMark(anchorId)} は開いているタスクではないため、その隣には置けません。開いているタスクは task plan で確かめてください。`,
     );
   const value = anchor.priority;
   const at = others.indexOf(value);

@@ -15,9 +15,34 @@ export function shortId(id: string): string {
   return id.slice(0, SHORT_ID);
 }
 
+/** What has a name and an id, in an answer to who ran a command: both, the id whole, for a command takes either. */
+export function nameAndId(name: string, id: string): string {
+  return `${name} (${id})`;
+}
+
+/** What an Agent is called where its name may not be known: its name, else its id said short. */
+export function nameOrId(name: string | undefined, id: string): string {
+  return name ?? shortId(id);
+}
+
+/** Its name, its id said short after it: `Sora (1a2b3c4d)`. */
+export function nameAndShortId(name: string, id: string): string {
+  return `${name} (${shortId(id)})`;
+}
+
+/** `agent=1a2b3c4d`, and `(its name)` after it where given: an Agent as the log and what an Agent reads name it. */
+export function agentMark(id: string, name?: string): string {
+  return `agent=${shortId(id)}${name === undefined ? "" : ` (${name})`}`;
+}
+
+/** Whether `text` is spelled as an Agent's id is: one path segment, whatever its length. */
+export function isIdSpelled(text: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9-]*$/u.test(text);
+}
+
 /** Whether `text` can be an Agent's id, or the first characters of one. */
 export function isIdOrPrefix(text: string): boolean {
-  return text.length >= ID_PREFIX_MIN && /^[A-Za-z0-9-]{1,64}$/u.test(text);
+  return text.length >= ID_PREFIX_MIN && text.length <= 64 && isIdSpelled(text);
 }
 
 /**

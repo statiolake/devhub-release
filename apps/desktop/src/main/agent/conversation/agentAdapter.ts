@@ -5,14 +5,12 @@
  */
 
 import type { AsideOutcome } from "../../../model/aside.js";
-import type { AsideFork, ForkPorts } from "./aside.js";
+import type { AsideFork, SessionForkPorts } from "./aside.js";
 import { claudeAside } from "./claude/asideFork.js";
-import {
-	claudeStarted,
-	type AcpStartModes,
-} from "../../../model/cliDefaults.js";
+import { claudeStarted } from "../../../model/cliDefaults.js";
 import type {
 	AgentProfile,
+	AcpKind,
 	GuiAgentKind,
 } from "../../../model/agentProfile.js";
 import { AcpAdapter, type AcpAdapterOptions } from "./acp/adapter.js";
@@ -23,8 +21,6 @@ import type { ProtocolAdapter } from "./protocolAdapter.js";
 import { codexStructuredArgs } from "./codex/sessionArgs.js";
 import { resumedSession } from "./sessionArgs.js";
 import type { SessionRuns } from "../../../model/conversation.js";
-
-type AcpKind = Exclude<GuiAgentKind, "claude" | "codex">;
 
 /** Each CLI's, with what its adapter alone asks. */
 export type AdapterSpec =
@@ -50,12 +46,11 @@ export type AdapterSpec =
 export function adapterSpec(
 	kind: GuiAgentKind,
 	profile: Pick<AgentProfile, "args" | "bare">,
-	context: {
-		readonly bootId: string;
-		readonly cwd: string;
-		readonly clientVersion: string;
-		readonly startModes: AcpStartModes;
-	},
+	context: Pick<Extract<AdapterSpec, { kind: "claude" }>, "bootId"> &
+		Pick<
+			Extract<AdapterSpec, { kind: AcpKind }>,
+			"cwd" | "clientVersion" | "startModes"
+		>,
 ): AdapterSpec {
 	const { bootId, cwd, clientVersion, startModes } = context;
 	switch (kind) {
@@ -81,7 +76,7 @@ export function adapterSpec(
 				kind,
 				cwd,
 				clientVersion,
-				resumeSessionId: resumedSession(kind, profile.args),
+				resumeSessionId: resumedSession({ kind, args: profile.args }),
 				startModes,
 			};
 	}
@@ -129,7 +124,7 @@ export function adapterOf(
 export function forkedAside(
 	kind: GuiAgentKind,
 	request: AsideFork,
-	ports: ForkPorts,
+	ports: SessionForkPorts,
 ): Promise<AsideOutcome> {
 	if (kind === "claude") return claudeAside(request, ports);
 	throw new Error(

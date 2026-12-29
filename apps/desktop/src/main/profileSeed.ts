@@ -17,12 +17,9 @@
  */
 
 import { PRIVATE_FOLDER } from "../model/atomicFile.js";
-import { SETTINGS_FILE_NAME } from "../model/workspaceSettings.js";
 import { copyFileSync, existsSync, lstatSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
-import { retiredConfigFiles } from "../model/configPaths.js";
+import { configPathsIn, retiredConfigFiles } from "../model/configPaths.js";
 import type { ProfileLocations } from "../model/profile.js";
-import { USER_SETTINGS } from "../model/workspaceSettings.js";
 
 export type SeedOutcome =
 	/** The default profile: its settings are the ones being copied *from*. */
@@ -50,7 +47,7 @@ export type SeedOutcome =
  */
 function hasSettings(directory: string): boolean {
 	try {
-		lstatSync(join(directory, SETTINGS_FILE_NAME));
+		lstatSync(configPathsIn(directory).file);
 		return true;
 	} catch {
 		return false;
@@ -73,22 +70,20 @@ export function seedProfileSettings(
 	if (hasSettings(locations.configDirectory)) {
 		return { kind: "already-configured" };
 	}
-	const from = join(defaultLocations.configDirectory, SETTINGS_FILE_NAME);
-	if (!existsSync(from)) {
+	const from = configPathsIn(defaultLocations.configDirectory);
+	if (!existsSync(from.file)) {
 		return { kind: "nothing-to-copy" };
 	}
-	const to = join(locations.configDirectory, SETTINGS_FILE_NAME);
+	const to = configPathsIn(locations.configDirectory);
 	mkdirSync(locations.configDirectory, {
 		recursive: true,
 		mode: PRIVATE_FOLDER,
 	});
 	const notRead = retiredConfigFiles(locations.configDirectory);
-	copyFileSync(from, to);
-	const editorSettings = join(defaultLocations.configDirectory, USER_SETTINGS);
-	if (existsSync(editorSettings))
-		copyFileSync(
-			editorSettings,
-			join(locations.configDirectory, USER_SETTINGS),
-		);
-	return { kind: "copied", from, to, notRead };
+	if (existsSync(from.editorSettings))
+		copyFileSync(from.editorSettings, to.editorSettings);
+	// Last: it is what says the profile has its settings (`hasSettings`), so a
+	// copy that failed half way is made again by the next launch.
+	copyFileSync(from.file, to.file);
+	return { kind: "copied", from: from.file, to: to.file, notRead };
 }

@@ -13,7 +13,7 @@ import { paletteVariables, isPaletteColor } from "../../model/palette";
 import { contrast, paintedOn, oklchOf } from "../../model/themes/color";
 import { builtinThemes, shellPaletteOfTheme } from "../../model/themes/theme";
 import { isTestSupport } from "../../model/testSupport.testKit";
-import { readSheet } from "../../../test/sheet";
+import { readSheet, stylesheets } from "../../../test/sheet";
 
 const SRC = join(__dirname, "..", "..");
 const read = (path: string) => readSheet(join(SRC, path));
@@ -297,6 +297,8 @@ function violations(css: string): string[] {
       !SIGNALS.some((name) => value.includes(name))
     )
       out.push(`${property}: ${value.trim()} (a duration)`);
+    if (property === "font" && /[0-9]px\b/u.test(value))
+      out.push(`${property}: ${value.trim()} (a type size)`);
     if (!GUARDED.test(property)) continue;
     for (const [, n] of value.matchAll(/(-?[0-9.]+)px\b/gu))
       if (![0, 1, 2].includes(Math.abs(Number(n))))
@@ -318,6 +320,31 @@ describe("a migrated family keeps to the tokens", () => {
     it(`${file} names no colour, size, spacing, radius or duration of its own`, () => {
       expect(violations(read(file))).toEqual([]);
     });
+
+  // A width more than one surface has is a role (`docs/design-language.md`,
+  // "Widths"): a sheet that writes the same length for one says the role
+  // again, and does not follow it.
+  it("no sheet writes a shared width out", () => {
+    const shared = ["words", "notice", "list", "float", "picker"].map(
+      (name) => new RegExp(`--${name}-width: (\\d+px);`, "u").exec(TOKENS)![1]!,
+    );
+    const wrong: string[] = [];
+    for (const file of stylesheets(SRC)) {
+      const css = readSheet(file).replace(/\/\*[\s\S]*?\*\//gu, "");
+      // What a `clamp()` keeps is a least, one component's own.
+      for (const [, property, value] of css.matchAll(
+        /[;{]\s*((?:max-)?width)\s*:\s*([^;{}]+)/gu,
+      ))
+        if (
+          value!
+            .replace(/clamp\(.*$/su, "")
+            .split(/[\s(),]+/u)
+            .some((part) => shared.includes(part))
+        )
+          wrong.push(`${file}: ${property!}: ${value!.trim()}`);
+    }
+    expect(wrong).toEqual([]);
+  });
 
   // A corner is one of the four (`docs/design-language.md`, "Shape"): in
   // every sheet of the app, migrated or not, and in a style written in
@@ -646,10 +673,10 @@ function trackingFaults(css: string): string[] {
  * from is one; the focus mark (its line and how far off it stands) and
  * a filled button's ink under the pointer and pressed are one each; and so are
  * a conversation's column and its bubble, where and how wide what hangs from
- * the top of the window is, the accent's line, how a moving part moves, and
- * what a box that grows takes of the window.
+ * the top of the window is, the accent's line, how a moving part moves, how
+ * long a refusal shakes, and what a box that grows takes of the window.
  */
-const TOKEN_BOUND = 176;
+const TOKEN_BOUND = 179;
 
 describe("the language stays small", () => {
   // In a sheet other than the primitives': no dashed line, no border wider
@@ -959,5 +986,120 @@ describe("rounded shapes never touch (`docs/design-language.md`, Shape)", () => 
     expect(EDITOR).not.toMatch(/devhub-editor-cmdline\[data-preview\]/u);
     expect(EDITOR).not.toMatch(/devhub-editor-cmdline-about/u);
     expect(read("editor/page/CommandLine.tsx")).not.toMatch(/data-preview/u);
+  });
+});
+
+/**
+ * How a part looks has one source, the app's own sheets
+ * (`docs/design-language.md`, "The book"): the design book imports them and
+ * shows the components as they draw themselves (`src/designBook/`). What it
+ * writes itself is what a figure stands in.
+ */
+describe("the design book says no look of its own", () => {
+  const BOOK = join(SRC, "../../../docs/design/book");
+  const plain = (css: string) => css.replace(/\/\*.*?\*\//gsu, "");
+  const own = (name: string) => readFileSync(join(BOOK, name), "utf8");
+  const pages = readdirSync(BOOK).filter((name) => name.endsWith(".html"));
+  const COLOUR = /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|okl(?:ch|ab))a?\(/iu;
+  const rules = [
+    ...plain(own("book.css")).matchAll(/([^{};]+)\{([^{}]*)\}/gu),
+  ].map(([, head, body]) => ({
+    head: head!.replace(/\s+/gu, " ").trim(),
+    said: body!
+      .split(";")
+      .map((one) => one.trim())
+      .filter((one) => one !== ""),
+  }));
+
+  it("has no sheet but its own page's and what `pnpm book` writes", () => {
+    expect(
+      readdirSync(BOOK).filter((name) => name.endsWith(".css")),
+      "a second sheet of parts or tokens: import the app's in book.css",
+    ).toEqual(["book.css", "drawn.css"]);
+    for (const name of pages)
+      expect(
+        [...own(name).matchAll(/<link[^>]*href="([^"]+)"/gu)].map(
+          ([, href]) => href,
+        ),
+        name,
+      ).toEqual(["book.css", "drawn.css"]);
+  });
+
+  it("imports sheets that are there: a page opened from disk says nothing of one that is not", () => {
+    const imports = [...own("book.css").matchAll(/@import "([^"]+)"/gu)];
+    expect(imports.length).toBeGreaterThan(0);
+    expect(
+      imports
+        .map(([, path]) => path!)
+        .filter((path) => !existsSync(join(BOOK, path))),
+    ).toEqual([]);
+  });
+
+  it("writes a colour only for what is not the interface: a terminal's, the syntax's, a web page's, do and don't", () => {
+    const written = rules.flatMap(({ head, said }) =>
+      said
+        .filter((one) => COLOUR.test(one))
+        .filter((one) => !/^--(?:t-\w+|s-\w+|do|dont):/u.test(one))
+        .filter(() => !head.startsWith(".page-mock"))
+        .map((one) => `book.css ${head} { ${one} }`),
+    );
+    for (const name of pages) {
+      const page = own(name);
+      const styled = [
+        ...page.matchAll(/style="([^"]*)"|<style>(.*?)<\/style>/gsu),
+      ];
+      for (const [, inline, sheet] of styled)
+        if (COLOUR.test(inline ?? sheet!))
+          written.push(`${name} ${(inline ?? sheet!).trim()}`);
+    }
+    expect(written, "a colour is a token of the app's tokens.css").toEqual([]);
+  });
+
+  it("gives a token of the app's no value of its own", () => {
+    const theirs = new Set(
+      [...TOKENS.matchAll(/^\s*(--[\w-]+):/gmu)].map(([, name]) => name),
+    );
+    const again = rules.flatMap(({ head, said }) =>
+      said
+        .map((one) => one.split(":")[0]!)
+        // The ground a part stands on is for the surface to say.
+        .filter((name) => theirs.has(name) && name !== "--ground")
+        .map((name) => `${head} { ${name} }`),
+    );
+    expect(again).toEqual([]);
+  });
+
+  it("only places a part of the app's: how one looks is said in its sheet", () => {
+    const theirs = new Set(
+      stylesheets(SRC).flatMap((path) =>
+        [
+          ...plain(readFileSync(path, "utf8")).matchAll(/\.([a-z][\w-]*)/giu),
+        ].map(([, name]) => name!),
+      ),
+    );
+    const PLACES =
+      /^(?:position|inset|top|right|bottom|left|(?:min-|max-)?(?:width|height)|margin|padding|flex|display|gap|overflow|transform|animation|z-index|contain|isolation|align|justify)(?:-[a-z-]+)?:/u;
+    // A frame between two states, and the selected row Monaco's own script
+    // colours with the token named.
+    const HELD = [
+      "opacity: 0.6",
+      "background: var(--vscode-editorSuggestWidget-selectedBackground)",
+    ];
+    const dressed = rules
+      // A "don't" is the part with what is wrong put on it.
+      .filter(({ head }) => !head.includes("[data-wrong"))
+      .filter(({ head }) =>
+        [
+          ...head
+            .replace(/:not\([^()]*\)/gu, "")
+            .matchAll(/\.([a-z][\w-]*)/giu),
+        ].some(([, name]) => theirs.has(name!)),
+      )
+      .flatMap(({ head, said }) =>
+        said
+          .filter((one) => !PLACES.test(one) && !HELD.includes(one))
+          .map((one) => `${head} { ${one} }`),
+      );
+    expect(dressed).toEqual([]);
   });
 });

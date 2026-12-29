@@ -1,11 +1,18 @@
+import { marksText } from "../../model/condition.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
-import { knownItem } from "../../model/github.testKit.js";
-import { linkKey, type KnownItem } from "../../model/github.js";
+import { itemAt, knownItem } from "../../model/github.testKit.js";
+import { type KnownItem, itemId, linkId } from "../../model/github.js";
 import type { BlockedByWrite } from "./githubWrites.js";
 import { describe, expect, it } from "vitest";
 import { bothRead } from "../../model/refusal.js";
 import { taskRef } from "../../model/plan.js";
-import { readBack, ORCH, world, issueAt } from "./orchestratorWorld.testKit.js";
+import {
+	readBack,
+	ORCH,
+	world,
+	issueAt,
+	toldTo,
+} from "./orchestratorWorld.testKit.js";
 
 describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 	const A = "https://github.com/acme/app/issues/1";
@@ -32,7 +39,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 				writes.push([...changes]);
 				return Promise.resolve(
 					changes.flatMap((one, at) =>
-						refuse.has(one.blocker)
+						refuse.has(itemId(one.blocker))
 							? [{ at, reason: bothRead("no permission") }]
 							: [],
 					),
@@ -44,8 +51,8 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 	it("imports GitHub dependencies after the blocker is explicitly linked", async () => {
 		const gh = fakeGitHub();
 		const run = world({ items: [], writeBlockedBy: gh.writeBlockedBy });
-		const a = run.service.tasks.newTask({ title: "A", issue: A });
-		const b = run.service.tasks.newTask({ title: "B", issue: B });
+		const a = run.service.tasks.newTask({ title: "A", issue: itemAt(A) });
+		const b = run.service.tasks.newTask({ title: "B", issue: itemAt(B) });
 		run.invariant.items = [
 			read(A, 1, [knownItem(B), knownItem(C, { title: "lib を直す" })]),
 			read(B, 2, []),
@@ -58,7 +65,10 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		expect(
 			run.to.some((one) => one.agent === ORCH && one.text.includes(C)),
 		).toBe(true);
-		const made = run.service.tasks.newTask({ title: "lib を直す", issue: C });
+		const made = run.service.tasks.newTask({
+			title: "lib を直す",
+			issue: itemAt(C),
+		});
 		run.service.githubPolled();
 		await nextMoment();
 		const tasks = run.service.board.taskWires();
@@ -84,8 +94,8 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 	it("writes DevHub's edge to GitHub; a removal crosses only once both had it; no ping-pong", async () => {
 		const gh = fakeGitHub();
 		const run = world({ items: [], writeBlockedBy: gh.writeBlockedBy });
-		const a = run.service.tasks.newTask({ title: "A", issue: A });
-		const b = run.service.tasks.newTask({ title: "B", issue: B });
+		const a = run.service.tasks.newTask({ title: "A", issue: itemAt(A) });
+		const b = run.service.tasks.newTask({ title: "B", issue: itemAt(B) });
 		run.store.addEdges(
 			[{ from: taskRef(b.id), to: taskRef(a.id) }],
 			run.clock.now(),
@@ -95,7 +105,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		run.service.githubPolled();
 		await loopTurn();
 		expect(gh.writes).toEqual([
-			[{ kind: "add", blocked: A.toLowerCase(), blocker: B.toLowerCase() }],
+			[{ kind: "add", blocked: itemAt(A), blocker: itemAt(B) }],
 		]);
 		// GitHub not read back yet: its old answer changes nothing, however
 		// many readings give it (settling until the write shows).
@@ -127,9 +137,9 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 	it("holds its writes to GitHub while off, and writes on the turn-on; GitHub's side is taken in while off", async () => {
 		const gh = fakeGitHub();
 		const run = world({ items: [], writeBlockedBy: gh.writeBlockedBy });
-		const a = run.service.tasks.newTask({ title: "A", issue: A });
-		const b = run.service.tasks.newTask({ title: "B", issue: B });
-		const c = run.service.tasks.newTask({ title: "C", issue: C });
+		const a = run.service.tasks.newTask({ title: "A", issue: itemAt(A) });
+		const b = run.service.tasks.newTask({ title: "B", issue: itemAt(B) });
+		const c = run.service.tasks.newTask({ title: "C", issue: itemAt(C) });
 		run.service.modes.setMode("off");
 		run.store.addEdges(
 			[{ from: taskRef(b.id), to: taskRef(a.id) }],
@@ -155,7 +165,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		run.service.githubPolled();
 		await loopTurn();
 		expect(gh.writes).toEqual([
-			[{ kind: "add", blocked: A.toLowerCase(), blocker: B.toLowerCase() }],
+			[{ kind: "add", blocked: itemAt(A), blocker: itemAt(B) }],
 		]);
 		// Unpinned, another pair waits for the turn-on.
 		run.service.tasks.setPinned(a.id, false);
@@ -175,16 +185,16 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		run.service.githubPolled();
 		await loopTurn();
 		expect(gh.writes).toEqual([
-			[{ kind: "add", blocked: A.toLowerCase(), blocker: B.toLowerCase() }],
-			[{ kind: "add", blocked: C.toLowerCase(), blocker: A.toLowerCase() }],
+			[{ kind: "add", blocked: itemAt(A), blocker: itemAt(B) }],
+			[{ kind: "add", blocked: itemAt(C), blocker: itemAt(A) }],
 		]);
 	});
 
 	it("takes a pair off GitHub when DevHub takes the edge off; a refused write is DevHub's own failure on the アプリ内通知, never told to an agent nor an escalation; 「再試行」 tries it again", async () => {
 		const gh = fakeGitHub();
 		const run = world({ items: [], writeBlockedBy: gh.writeBlockedBy });
-		const a = run.service.tasks.newTask({ title: "A", issue: A });
-		const b = run.service.tasks.newTask({ title: "B", issue: B });
+		const a = run.service.tasks.newTask({ title: "A", issue: itemAt(A) });
+		const b = run.service.tasks.newTask({ title: "B", issue: itemAt(B) });
 		run.invariant.items = [read(A, 1, [knownItem(B)]), read(B, 2, [])];
 		run.later(1_000);
 		run.service.githubPolled();
@@ -200,7 +210,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		run.service.githubPolled();
 		await loopTurn();
 		expect(gh.writes).toEqual([
-			[{ kind: "remove", blocked: A.toLowerCase(), blocker: B.toLowerCase() }],
+			[{ kind: "remove", blocked: itemAt(A), blocker: itemAt(B) }],
 		]);
 		const told = () =>
 			run.to.filter((one) => one.text.includes("消せませんでした")).length;
@@ -236,8 +246,8 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 	it("says an untracked blocker once, though DevHub's own write to its Issue is read back in between, or GitHub gives its blockers short once", async () => {
 		const gh = fakeGitHub();
 		const run = world({ items: [], writeBlockedBy: gh.writeBlockedBy });
-		const a = run.service.tasks.newTask({ title: "A", issue: A });
-		const b = run.service.tasks.newTask({ title: "B", issue: B });
+		const a = run.service.tasks.newTask({ title: "A", issue: itemAt(A) });
+		const b = run.service.tasks.newTask({ title: "B", issue: itemAt(B) });
 		const outside = knownItem(C, { title: "lib" });
 		const inside = knownItem(B, { title: "B" });
 		const poll = async () => {
@@ -285,8 +295,8 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 	it("keeps what GitHub refused said while its Issue's blockers are not read", async () => {
 		const gh = fakeGitHub();
 		const run = world({ items: [], writeBlockedBy: gh.writeBlockedBy });
-		const a = run.service.tasks.newTask({ title: "A", issue: A });
-		const b = run.service.tasks.newTask({ title: "B", issue: B });
+		const a = run.service.tasks.newTask({ title: "A", issue: itemAt(A) });
+		const b = run.service.tasks.newTask({ title: "B", issue: itemAt(B) });
 		run.store.addEdges(
 			[{ from: taskRef(b.id), to: taskRef(a.id) }],
 			run.clock.now(),
@@ -315,11 +325,11 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 	it("does not make a blocker's task again once it was dropped, while GitHub keeps the pair", async () => {
 		const gh = fakeGitHub();
 		const run = world({ items: [], writeBlockedBy: gh.writeBlockedBy });
-		run.service.tasks.newTask({ title: "A", issue: A });
+		run.service.tasks.newTask({ title: "A", issue: itemAt(A) });
 		run.invariant.items = [read(A, 1, [knownItem(C, { title: "lib" })])];
 		run.later(1_000);
 		run.service.githubPolled();
-		const made = run.service.tasks.newTask({ title: "C", issue: C });
+		const made = run.service.tasks.newTask({ title: "C", issue: itemAt(C) });
 		run.service.githubPolled();
 		run.service.endings.dropTask(made.id);
 		run.service.githubPolled();
@@ -341,12 +351,14 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 				run.invariant.items = [read(A, 1, [])];
 			},
 		});
-		run.service.tasks.newTask({ title: "A", issue: A });
+		run.service.tasks.newTask({ title: "A", issue: itemAt(A) });
 		run.invariant.items = [read(A, 1, [knownItem(C, { title: "lib" })])];
 		run.service.githubPolled();
 		const rows = () =>
 			run.store.rows().filter((one) => one.kind === "dependency_sync");
-		expect(rows()).toMatchObject([{ subject: `item ${linkKey(A)}` }]);
+		expect(rows()).toMatchObject([
+			{ subject: { kind: "item", key: linkId(A) } },
+		]);
 		expect(new Set(reads)).toEqual(new Set([A]));
 		await loopTurn();
 		await loopTurn();
@@ -356,7 +368,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 
 	it("lets an untracked blocker's row go once no Issue is read with blockers any more: no blockers is not unread", async () => {
 		const run = world({ items: [] });
-		run.service.tasks.newTask({ title: "A", issue: A });
+		run.service.tasks.newTask({ title: "A", issue: itemAt(A) });
 		const blocked = [read(A, 1, [knownItem(C, { title: "lib" })])];
 		run.invariant.items = blocked;
 		run.later(1_000);
@@ -366,9 +378,8 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 			run.store
 				.rows()
 				.filter((one) => one.kind === "dependency_sync")
-				.map((one) => one.marks);
-		const told = () =>
-			run.to.filter((one) => one.agent === ORCH && one.text.includes(C)).length;
+				.map(marksText);
+		const told = () => toldTo(run, ORCH, C).length;
 		expect(rows()).toEqual([expect.stringContaining(`untracked blocker`)]);
 		expect(told()).toBe(1);
 		// GitHub read, no Issue in it: nothing blocks anything.
@@ -394,8 +405,8 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 			writeBlockedBy: gh.writeBlockedBy,
 			blockedByProblem: problem,
 		});
-		const a = first.service.tasks.newTask({ title: "A", issue: A });
-		const b = first.service.tasks.newTask({ title: "B", issue: B });
+		const a = first.service.tasks.newTask({ title: "A", issue: itemAt(A) });
+		const b = first.service.tasks.newTask({ title: "B", issue: itemAt(B) });
 		first.store.addEdges(
 			[{ from: taskRef(b.id), to: taskRef(a.id) }],
 			first.clock.now(),
@@ -410,7 +421,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		first.service.githubPolled();
 		await loopTurn();
 		const told = (run: ReturnType<typeof world>) =>
-			run.to.filter((one) => one.agent === ORCH).map((one) => one.text);
+			toldTo(run, ORCH).map((one) => one.text);
 		// A refused write is DevHub's own failure, on the アプリ内通知: never
 		// told to the leader, standing as long as it holds.
 		const said = (run: ReturnType<typeof world>) => ({

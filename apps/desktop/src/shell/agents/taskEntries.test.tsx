@@ -22,6 +22,8 @@ import {
   runTaskCommand,
   toGraph,
 } from "./orchestratorBoard.testKit";
+import { openPopover } from "./orchestratorBoard.testKit";
+import { openAt } from "../../ipc/appShell.testKit";
 
 describe("a task's entries", () => {
   const REVIEW: AppSnapshotWire["taskCommands"] = [
@@ -55,7 +57,7 @@ describe("a task's entries", () => {
       ],
     }),
   });
-  const workspaces = [{ id: "w1", label: "app", agents: [{ id: "m1" }] }];
+  const workspaces = [openAt("w1", "/w/app", "m1")];
 
   it("offers an extension's entry in the row of the task's quick replies, and runs it by a click or its key", () => {
     runTaskCommand.mockClear();
@@ -63,9 +65,7 @@ describe("a task's entries", () => {
     mount(withAgent(aWorkspaceId("w1")), workspaces, REVIEW);
     toGraph();
     fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="2"]')!);
-    const popover = document.querySelector<HTMLElement>(
-      ".orchestrator-graph-popover",
-    )!;
+    const popover = openPopover()!;
     const buttons = [
       ...popover.querySelectorAll<HTMLElement>(
         ".orchestrator-popover-foot .orchestrator-options [data-task-entry]",

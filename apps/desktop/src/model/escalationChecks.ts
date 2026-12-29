@@ -6,7 +6,6 @@
 
 import { isNumbered } from "./orchestrationIds.js";
 import { isStringList } from "./record.js";
-import { hasControlCharacter } from "./controlCharacters.js";
 import { isWebAddress } from "./outsideLinks.js";
 import {
   notALink,
@@ -15,6 +14,7 @@ import {
   parseDevhubLink,
 } from "./devhubLink.js";
 import { Refusal } from "./refusal.js";
+import { lineProblem, textLength, tooLongWords } from "./textLimits.js";
 
 /** Limits, checked at every door (the CLI, the socket, the page, the file). */
 export const TITLE_LIMIT = 200;
@@ -36,14 +36,13 @@ export function refuse(message: string): never {
 
 // --- checking ---------------------------------------------------------------
 
-function within(what: string, length: number, limit: number): void {
-  if (length > limit)
-    refuse(`${what}は ${String(limit)} 文字までにしてください。`);
+function within(what: string, text: string, limit: number): void {
+  if (textLength(text) > limit) refuse(tooLongWords(what, limit));
 }
 
 function oneLineWithin(what: string, text: string, limit: number): void {
-  within(what, [...text].length, limit);
-  if (hasControlCharacter(text)) refuse(`${what}は 1 行にしてください。`);
+  const problem = lineProblem(what, text, limit);
+  if (problem !== undefined) refuse(problem);
 }
 
 /** The id of a stored record, called `where`. */
@@ -63,8 +62,8 @@ export function checkTitle(title: string, what = "エスカレーション"): st
 
 export function checkMarkdown(markdown: string, what = "本文"): string {
   if (markdown.trim().length === 0) refuse(`${what}が空です。書いてください。`);
-  within(what, markdown.length, MARKDOWN_LIMIT);
-  return markdown.replace(/\s+$/u, "");
+  within(what, markdown, MARKDOWN_LIMIT);
+  return markdown.trimEnd();
 }
 
 export function checkOptions(
@@ -120,13 +119,15 @@ function checkLinkLabel(label: string): string {
 export function checkNote(note: string | undefined): string | undefined {
   const trimmed = (note ?? "").trim();
   if (trimmed === "") return undefined;
-  within("メモ", trimmed.length, NOTE_LIMIT);
+  within("メモ", trimmed, NOTE_LIMIT);
   return trimmed;
 }
 
 /** An escalation's links, and the labels of those that have one. */
 export interface LabelledLinks {
+  /** Issues, pull requests, documents: `https://` or `devhub:` links. */
   readonly links: readonly string[];
+  /** What a link is, in a line (`--link URL=LABEL`), by the link as stored. */
   readonly linkLabels?: Readonly<Record<string, string>>;
 }
 

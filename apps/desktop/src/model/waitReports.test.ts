@@ -14,7 +14,7 @@ import {
   taskMoment,
   type Said,
 } from "./taskMoment.testKit.js";
-import { causeOf, isStep, waitMarks, type Due, type Wait } from "./wait.js";
+import { causeOf, isStep, type Due, type Wait, waitKey } from "./wait.js";
 import { CAUSES, STEPS } from "./wait.testKit.js";
 import {
   causeReport,
@@ -142,7 +142,7 @@ describe("a task's own report", () => {
       { now },
     );
 
-  it.each(OWN.map((on) => [waitMarks(on), on] as const))(
+  it.each(OWN.map((on) => [waitKey(on), on] as const))(
     "%s: says why, what was tried and what the person can do, no internal name in it",
     (_marks, on) => {
       const { title, markdown } = report(on);
@@ -285,7 +285,7 @@ describe("the one report on a cause", () => {
             {
               profile: "main",
               unusable: {
-                provider: "example",
+                provider: "claude",
                 reason: bothRead("使用上限"),
                 until: now + 3_600_000,
               },
@@ -295,6 +295,6 @@ describe("the one report on a cause", () => {
       },
     );
     expect(markdown).toContain("13:00 に使えるようになる見込み");
-    expect(markdown).toContain("- main（example）: 使用上限、13:00 まで");
+    expect(markdown).toContain("- main（claude）: 使用上限、13:00 まで");
   });
 });

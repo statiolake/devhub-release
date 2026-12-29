@@ -37,19 +37,26 @@
  * chosen.
  */
 
+import { SECURITY } from "../secrets/secretStore.js";
+import { siteHost } from "../../model/browserAddress.js";
 import { joined } from "../../model/japaneseSpacing.js";
 import { grouped } from "../../model/amounts.js";
 import { siteAt } from "./documentGuard.js";
 import { saysMore } from "../../model/refusal.js";
-import { cookieUrl, SAME_SITE, type SameSite } from "./cookieShapes.js";
+import {
+	cookiePath,
+	cookieUrl,
+	SAME_SITE,
+	type SameSite,
+} from "./cookieShapes.js";
 import { LOGINS_NAMESPACE } from "../../model/configTables/credentials.js";
 import {
 	broughtWords,
-	type CookieSiteRow,
 	FULL_MODE_NOTE,
 	type ImportChoice,
 	PASSWORD_NOTE,
 	type PasswordsKeptOut,
+	IMPORT_KIND_LABELS,
 } from "../../model/cookieSites.js";
 import { cookieSiteRows } from "../../model/cookieSiteRows.js";
 import { isWebUrl } from "../../model/outsideLinks.js";
@@ -70,9 +77,11 @@ import {
 	type ChromiumProfile,
 	type CookieStore,
 	type ImportPlatform,
+	type ProfilesFound,
 	type StoredCookie,
 	type StoredLogin,
 	safeStorageOf,
+	CHROMIUM_BROWSERS,
 } from "./chromiumStore.js";
 import {
 	decryptCookieValue,
@@ -82,23 +91,19 @@ import {
 import type { ObtainedKeys } from "./cookieKeys.js";
 import { because, type Wording } from "../../model/notice.js";
 import { devhubSource } from "../../model/secretRef.js";
+import type { ModalShows } from "../../ipc/modals.js";
+
+/** What became of passwords that were not kept, after what they are. */
+const NOT_KEPT = "DevHub のログイン情報に保存できませんでした。";
 
 const QUIT_THE_BROWSER = "ブラウザを終了してから、もう一度実行してください。";
 
 /** What the site sheet shows. */
-export interface ImportSheet {
-	/** The browser and profile read: `Microsoft Edge（仕事）`. */
-	readonly source: string;
-	readonly rows: readonly CookieSiteRow[];
-	/** How many saved passwords DevHub has already, the same: in no row. */
-	readonly same: number;
-	/** The saved passwords, where none can be brought in: in no row. */
-	readonly keptOut: PasswordsKeptOut | undefined;
-}
+export type ImportSheet = Omit<ModalShows<"cookie-import">, "importId">;
 
 export interface CookieImportPorts {
 	readonly platform: ImportPlatform;
-	profiles(): Promise<readonly ChromiumProfile[]>;
+	profiles(): Promise<ProfilesFound>;
 	/**
 	 * The profile chosen, or undefined when the person cancelled. `keyNote`:
 	 * what the operating system will ask before a value is read.
@@ -149,15 +154,13 @@ export function keyNote(
 		),
 	].join("か");
 	return platform === "darwin"
-		? `このあと、macOS がキーチェーンの${keys}を使ってよいか尋ねます（DevHub はこの鍵を /usr/bin/security で読むので、尋ねる画面には security と出て、ログインのパスワードを求められることがあります）。ブラウザが Cookie とパスワードを暗号化している鍵なので、許可してください。拒否すると何も取り込みません。`
+		? `このあと、macOS がキーチェーンの${keys}を使ってよいか尋ねます（DevHub はこの鍵を ${SECURITY} で読むので、尋ねる画面には security と出て、ログインのパスワードを求められることがあります）。ブラウザが Cookie とパスワードを暗号化している鍵なので、許可してください。拒否すると何も取り込みません。`
 		: `このあと、鍵リング（GNOME Keyring や KWallet）が${keys}を読む許可やロックの解除を尋ねることがあります。`;
 }
 
 /** A saved password that can become a login entry, still encrypted. */
-interface Candidate {
-	readonly origin: string;
+interface Candidate extends LoginName {
 	readonly site: string;
-	readonly user: string;
 	readonly encrypted: Uint8Array;
 }
 
@@ -219,6 +222,9 @@ export function loginCandidates(stores: readonly (readonly StoredLogin[])[]): {
 	return { candidates, leftOut: { notWeb, noUser, noPassword } };
 }
 
+/** The browsers it reads, as the person knows them. */
+const BROWSERS_READ = CHROMIUM_BROWSERS.map((one) => one.label);
+
 export async function importFromBrowser(
 	ports: CookieImportPorts,
 ): Promise<void> {
@@ -226,22 +232,27 @@ export async function importFromBrowser(
 	// What was to come in, for what a failure says: both until the person has chosen.
 	let what = kindsWords(true, true);
 	// What was being done, for what a failure says to do.
-	let doing = "Chrome と Edge のプロファイルを探せませんでした。";
+	let doing = `${BROWSERS_READ.join(" と ")} のプロファイルを探せませんでした。`;
 	try {
-		const profiles = await ports.profiles();
+		const { profiles, unread: unlisted } = await ports.profiles();
 		if (profiles.length === 0) {
+			if (unlisted[0] !== undefined) throw unlisted[0].failure;
 			ports.say({
 				level: "error",
-				summary:
-					"Google Chrome と Microsoft Edge のプロファイルが見つかりませんでした。",
-				detail:
-					"このマシンで Chrome か Edge を一度起動してから、もう一度実行してください。",
+				summary: `${BROWSERS_READ.join(" と ")} のプロファイルが見つかりませんでした。`,
+				detail: `このマシンで ${BROWSERS_READ.join(" か ")} を一度起動してから、もう一度実行してください。`,
 			});
 			return;
 		}
 		const from = await ports.chooseProfile(
 			profiles,
-			keyNote(profiles, ports.platform),
+			[
+				keyNote(profiles, ports.platform),
+				...unlisted.map(
+					({ browser, failure }) =>
+						`${browser.label} のプロファイルは読めなかったため、ここにはありません: ${failureText(failure)}`,
+				),
+			].join("\n"),
 		);
 		if (from === undefined) return;
 		profile = from;
@@ -274,7 +285,7 @@ export async function importFromBrowser(
 				.filter(({ standing }) => standing.kind === kind)
 				.map(({ login }) => new URL(login.origin).hostname);
 		const same = hosts("same").length;
-		const rows = cookieSiteRows(
+		const sites = cookieSiteRows(
 			store.cookies.map((cookie) => cookie.hostKey),
 			hosts("new"),
 			planned.flatMap(({ login, standing }) =>
@@ -293,11 +304,11 @@ export async function importFromBrowser(
 			unread === undefined
 				? undefined
 				: { count: candidates.length, reason: bothRead(unread) };
-		if (rows.length === 0 && keptOut !== undefined) {
+		if (sites.length === 0 && keptOut !== undefined) {
 			what = kindsWords(false, true);
 			throw new Refusal(keptOut.reason.shown);
 		}
-		if (rows.length === 0) {
+		if (sites.length === 0) {
 			ports.say({
 				level: "info",
 				summary: `${source} に新しく取り込むものはありません。`,
@@ -306,7 +317,7 @@ export async function importFromBrowser(
 			return;
 		}
 		doing = "取り込むサイトの選択を表示できませんでした。";
-		const choice = await ports.chooseSites({ source, rows, same, keptOut });
+		const choice = await ports.chooseSites({ source, sites, same, keptOut });
 		if (choice === undefined) return;
 		const cookieSites = new Set(choice.cookies);
 		const passwordSites = new Set(choice.passwords);
@@ -332,7 +343,7 @@ export async function importFromBrowser(
 		let passwords: PasswordTally | undefined;
 		let notSaved: PasswordsKeptOut | undefined = keptOut;
 		if (passwordsChosen) {
-			doing = "パスワードを DevHub のログイン情報に保存できませんでした。";
+			doing = `パスワードを ${NOT_KEPT}`;
 			const chosen: ChosenLogin[] = [];
 			const kept: LoginName[] = [];
 			for (const { login, standing } of planned) {
@@ -384,7 +395,10 @@ function whyNot(error: unknown, doing: string): Reason {
 
 /** The kinds an import brings in, in words: `Cookie とパスワード`. */
 function kindsWords(cookies: boolean, passwords: boolean): string {
-	return [cookies ? "Cookie " : undefined, passwords ? "パスワード" : undefined]
+	return [
+		cookies ? `${IMPORT_KIND_LABELS.cookies} ` : undefined,
+		passwords ? IMPORT_KIND_LABELS.passwords : undefined,
+	]
 		.filter((word) => word !== undefined)
 		.join("と");
 }
@@ -551,7 +565,7 @@ export function setDetails(
 ): Electron.CookiesSetDetails {
 	const domainCookie = cookie.hostKey.startsWith(".");
 	const sameSite = STORED_SAME_SITE[cookie.sameSite];
-	const path = cookie.path.startsWith("/") ? cookie.path : "/";
+	const path = cookiePath(cookie.path);
 	return {
 		url: cookieUrl(cookie.secure, cookie.hostKey, path),
 		name: cookie.name,
@@ -567,9 +581,7 @@ export function setDetails(
 
 /** The logins by name, for a sentence: `alice（console.example.test）`. */
 const named = (logins: readonly LoginName[]) =>
-	logins
-		.map(({ origin, user }) => `${user}（${new URL(origin).host}）`)
-		.join("、");
+	logins.map(({ origin, user }) => `${user}（${siteHost(origin)}）`).join("、");
 
 const sameWords = (n: number) =>
 	`保存されたパスワードのうち ${grouped(n)} 件は、DevHub にあるものと同じです。`;
@@ -687,7 +699,7 @@ export function resultNotice(
 			? undefined
 			: undecryptedWords("パスワード", passwords.undecrypted, keyringProblem),
 		passwords !== undefined && passwords.failed > 0
-			? `パスワード ${grouped(passwords.failed)} 件は DevHub のログイン情報に保存できませんでした。`
+			? `パスワード ${grouped(passwords.failed)} 件は ${NOT_KEPT}`
 			: undefined,
 	].filter((problem) => problem !== undefined);
 	const technical = [

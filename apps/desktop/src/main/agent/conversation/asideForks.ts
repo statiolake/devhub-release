@@ -11,13 +11,15 @@
  * the same answers.
  */
 
-import { ASK_IT_AGAIN } from "../../../model/aside.js";
+import { stoppedBeforeAnswer } from "../../../model/aside.js";
+import type { ProtocolCall } from "./protocolAdapter.js";
 import type { AsideOutcome } from "../../../model/aside.js";
 import { asideFailed, ASIDE_EMPTY, ASK_IN_THE_CONVERSATION } from "./aside.js";
 import {
 	asideRequestId,
 	asideRequestOf,
 	type AsideStep,
+	type AnsweredStep,
 } from "./asideRequest.js";
 
 export interface AsideForksPorts {
@@ -34,12 +36,6 @@ export interface OpenAside {
 	answer: string;
 }
 
-/** A request, as the CLI's protocol has it. */
-export interface AsideCall {
-	readonly method: string;
-	readonly params: unknown;
-}
-
 export abstract class AsideForks<Ask> {
 	readonly #open = new Map<string, OpenAside>();
 	/** Whose each fork is, those let go of too: a late word of one is still not the conversation's. */
@@ -53,17 +49,14 @@ export abstract class AsideForks<Ask> {
 	protected abstract readonly agent: string;
 	/** What every request of the protocol has beside its id. */
 	protected abstract readonly envelope: Readonly<Record<string, unknown>>;
-	protected abstract forkCall(ask: Ask): AsideCall;
-	protected abstract turnCall(ask: Ask, fork: string): AsideCall;
+	protected abstract forkCall(ask: Ask): ProtocolCall;
+	protected abstract turnCall(ask: Ask, fork: string): ProtocolCall;
 	/** How a fork is let go of; undefined: the CLI has no way. */
-	protected abstract leaveCall(fork: string): AsideCall | undefined;
+	protected abstract leaveCall(fork: string): ProtocolCall | undefined;
 	/** The fork's name in the reply to `forkCall`. Throws `ProtocolMismatch`. */
 	protected abstract forkIn(result: unknown): string;
 	/** Why there is no answer, where the CLI refused the fork or its turn, with `said`. */
-	protected abstract refused(
-		step: Exclude<AsideStep, "leave">,
-		said: string,
-	): string;
+	protected abstract refused(step: AnsweredStep, said: string): string;
 	/** The CLI replied to `turnCall`: the turn's end, for one that says it there. Throws `ProtocolMismatch`. */
 	protected turnReplied(_question: string, _result: unknown): void {}
 
@@ -132,7 +125,7 @@ export abstract class AsideForks<Ask> {
 			open.fork = undefined;
 			this.over(question, {
 				kind: "failed",
-				reason: `答えが届く前に ${this.agent} が止まりました。${ASK_IT_AGAIN}`,
+				reason: stoppedBeforeAnswer(this.agent),
 			});
 		}
 		this.#forks.clear();
@@ -204,7 +197,7 @@ export abstract class AsideForks<Ask> {
 		this.#call(question, "turn", this.turnCall(ask, fork));
 	}
 
-	#call(question: string, step: AsideStep, call: AsideCall): void {
+	#call(question: string, step: AsideStep, call: ProtocolCall): void {
 		this.to.write(
 			JSON.stringify({
 				...this.envelope,

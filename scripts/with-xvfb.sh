@@ -38,15 +38,10 @@ while [ $# -gt 0 ]; do
 done
 [ $# -gt 0 ] || { echo "usage: with-xvfb.sh [--screen WxHxD] [--] command [args...]" >&2; exit 2; }
 
-# Every descriptor this script inherited beyond 0-2 is closed before anything
-# is started (255 is bash's own, close-on-exec, for reading this script).
-for fd in /dev/fd/*; do
-	fd="${fd##*/}"
-	case "$fd" in 0 | 1 | 2 | 255) continue ;; esac
-	eval "exec $fd>&-" 2>/dev/null
-done
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$root/scripts/own-descriptors.sh"
 
-kit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/apps/desktop/src/main/ownedProcess.testKit.ts"
+kit="$root/apps/desktop/src/main/ownedProcess.testKit.ts"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/with-xvfb-XXXXXX")"
 xvfb=""
 child=""

@@ -26,17 +26,20 @@ import {
   type NamedItem,
   repositoryName,
 } from "../../model/github";
-import { itemGlyph, itemLinkMark } from "../components/itemGlyph";
+import {
+  itemGlyph,
+  itemLinkMark,
+  type ItemLinkMark,
+} from "../components/itemGlyph";
 import type { TaskPullWire } from "../../ipc/orchestratorBoard";
 import { raisedMark, ciMutedWords } from "../../model/raised";
-import type { KeyboardEventHandler, MouseEventHandler, ReactNode } from "react";
-import { Glyph, type GlyphName } from "../components/sidebar/icons";
+import type { ReactNode } from "react";
+import type { MenuHandlers } from "../conversation/linkMenu";
+import { Glyph } from "../components/sidebar/icons";
 import { checksBadge } from "../components/sidebar/rowDescription";
 
-export interface ItemRowMenu {
+export interface ItemRowMenu extends Partial<MenuHandlers> {
   readonly open?: () => void;
-  readonly onContextMenu?: MouseEventHandler<HTMLElement>;
-  readonly onKeyDown?: KeyboardEventHandler<HTMLElement>;
 }
 
 function Row({
@@ -266,7 +269,7 @@ export function ItemLink({
   says,
   menu,
   children,
-}: {
+}: Pick<ItemLinkMark, "read"> & {
   /**
    * What the item says after its title: an Issue's lanes and assignees, a
    * pull request's base.
@@ -276,8 +279,7 @@ export function ItemLink({
   readonly says?: string;
   readonly url: string;
   /** None while which of the two it is is not known (`issueLinks.tsx`). */
-  readonly glyph: GlyphName | undefined;
-  readonly read: boolean;
+  readonly glyph: ItemLinkMark["glyph"] | undefined;
   /** As the line names it: `#12`, `repo#12`, or the words written there. */
   readonly number: ReactNode;
   readonly title: string | undefined;

@@ -34,11 +34,14 @@ function editor(text: string, at: readonly number[], other = "") {
     state: new StateStore(),
   };
   const buffer = new StringBuffer(text);
+  const views: FakeView[] = [];
   const make = (b: StringBuffer, line: number) => {
     const pos = { lineNumber: line, column: 1 };
+    const view = new FakeView(b);
+    views.push(view);
     return createEngine({
       buffer: b,
-      view: new FakeView(b),
+      view,
       registry,
       shared,
       cursors: { cursors: [{ head: pos, anchor: pos }], primary: 0 },
@@ -49,6 +52,8 @@ function editor(text: string, at: readonly number[], other = "") {
   return {
     buffer,
     engines,
+    /** Of `engines`, then `other`'s. */
+    views,
     other: make(otherBuffer, 1),
     otherBuffer,
     shared,
@@ -86,6 +91,25 @@ describe("two windows on one buffer", () => {
     keys(engines[1], "Onew<Esc>");
     expect(shared.state.get(jumpList, 1).entries[0].pos.lineNumber).toBe(4);
   });
+
+  it.each([
+    ["a line put above", "2G", "ggOnew<Esc>", [3, 1]],
+    ["a line above gone", "3G", "ggdd", [2, 1]],
+    ["text put before it on its line", "2G$", "2G0ihello <Esc>", [2, 11]],
+    ["text before it on its line gone", "2G$", "2G0dw", [2, 2]],
+    ["its line and those after it gone", "3G", "2GdG", [1, 3]],
+    ["the change undone", "3G", "ggddu", [3, 1]],
+  ])(
+    "the other window's cursor stays on its text, drawn there: %s",
+    (_, there, change, [line, column]) => {
+      const { engines, views } = editor("a a\nbb bb\nc c\nd", [1, 1]);
+      keys(engines[0], there);
+      keys(engines[1], change);
+      const head = { lineNumber: line, column };
+      expect(engines[0].cursors.cursors[0].head).toEqual(head);
+      expect(views[0].shown?.set.cursors[0].head).toEqual(head);
+    },
+  );
 
   it("an insert's start is the inserting engine's (i_CTRL-U at N cursors)", () => {
     const { buffer, engines } = editor("ab\ncd\nef", [1, 3]);

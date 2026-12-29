@@ -2,14 +2,10 @@
  * `:lsp`: the hosts are a fake the test answers.
  */
 
+import type { FileDiagnostics } from "../../../../model/languageRequests";
 import { loopTurn } from "../../../../model/waiting.testKit";
 import { describe, expect, it } from "vitest";
-import type {
-  FileDiagnostics,
-  LspHost,
-  LspInfoView,
-  LspServerRow,
-} from "../../context";
+import type { LspHost, LspInfoView, LspServerRow } from "../../context";
 import { lspInfoText } from "../../lspInfo";
 import { vim, type Vim } from "../../vim.testKit";
 import { lsp, lspWords } from "./lsp";
@@ -196,7 +192,7 @@ describe(":lsp", () => {
     expect(host.asked).toEqual(["trace undefined", "trace pyright"]);
     v.keys(":lsp log<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: :lsp log: info、add、restart、stop、trace、format のいずれでもありません",
+      ":lsp log: info、add、restart、stop、trace、format のいずれでもありません",
     );
   });
 
@@ -223,14 +219,14 @@ describe(":lsp", () => {
     v.keys(":lsp stop x<CR>");
     await loopTurn();
     expect(v.engine.message).toMatchObject({
-      text: "E: DevHub: no server is named x here",
+      text: "DevHub: no server is named x here",
       error: true,
     });
     v.keys(":lsp enable<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: :lsp enable: info、add、restart、stop、trace、format のいずれでもありません",
+      ":lsp enable: info、add、restart、stop、trace、format のいずれでもありません",
     );
     v.keys(":lsp info x<CR>");
-    expect(v.engine.message?.text).toBe("E488: 余分な文字があります");
+    expect(v.engine.message?.text).toBe("余分な文字があります");
   });
 });

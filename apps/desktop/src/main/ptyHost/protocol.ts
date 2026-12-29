@@ -9,17 +9,14 @@
  * `TerminalResult`.
  */
 
+import { isOneOf } from "../../model/oneOf.js";
 import type { PtyId } from "../../model/ptyId.js";
 import { type HostedOpen } from "../terminal/attachments.js";
-import type {
-	ExitReason,
-	TerminalResult,
-	AttachmentId,
-} from "../../ipc/terminal.js";
+import type { TerminalResult, AttachmentId } from "../../ipc/terminal.js";
 import type { OwnSshNews } from "../terminal/ownSsh.js";
 import type { PtyLaunch } from "../terminal/pty.js";
 import type { KeyTraceEntry } from "../../model/keyTrace.js";
-import type { ControlToPage } from "../../ipc/terminalControl.js";
+import type { ControlToPage, ViewEnd } from "../../ipc/terminalControl.js";
 import type { PtyEvent } from "../pty/ptyServer.js";
 
 /** One view to start: the ledger's, its page by the number it has here. */
@@ -43,11 +40,7 @@ export type ToPtyHost =
 	| { readonly type: "page"; readonly page: number; readonly viewLabel: string }
 	| { readonly type: "page-gone"; readonly page: number }
 	| { readonly type: "open"; readonly rid: number; readonly spec: ViewOpenSpec }
-	| {
-			readonly type: "stop";
-			readonly id: AttachmentId;
-			readonly reason: ExitReason;
-	  }
+	| { readonly type: "stop"; readonly id: AttachmentId }
 	/**
 	 * Keep a machine's PTY stream open for main and tell it what the PTYs
 	 * do (`pty-event`): main's layout takes a pane out the moment its
@@ -80,12 +73,24 @@ export interface BroadcastSet {
  * wrote or was added — and, once, that the stream is up (`watching`): from
  * then on nothing changes on the machine's PTYs without a word here.
  */
-export type MachinePtyEvent =
-	| Extract<
-			PtyEvent,
-			{ readonly kind: "exited" | "changed" | "bell" | "wrote" | "placed" }
-	  >
-	| { readonly kind: "watching" };
+export type MachinePtyEvent = ToldPtyEvent | { readonly kind: "watching" };
+
+const TOLD_EVENTS = [
+	"exited",
+	"changed",
+	"bell",
+	"wrote",
+	"placed",
+] as const satisfies readonly PtyEvent["kind"][];
+type ToldPtyEvent = Extract<
+	PtyEvent,
+	{ readonly kind: (typeof TOLD_EVENTS)[number] }
+>;
+
+/** Whether main hears `event` of a machine's PTY. */
+export function isToldEvent(event: PtyEvent): event is ToldPtyEvent {
+	return isOneOf(TOLD_EVENTS, event.kind);
+}
 
 export type FromPtyHost =
 	| {
@@ -94,6 +99,8 @@ export type FromPtyHost =
 			readonly entries: readonly KeyTraceEntry[];
 	  }
 	| { readonly type: "opened"; readonly rid: number }
+	/** A page has drawn a terminal: said once, at the host's first. */
+	| { readonly type: "drawn" }
 	| {
 			readonly type: "open-failed";
 			readonly rid: number;
@@ -102,7 +109,7 @@ export type FromPtyHost =
 	| {
 			readonly type: "ended";
 			readonly id: AttachmentId;
-			readonly reason: ExitReason;
+			readonly reason: ViewEnd;
 	  }
 	| {
 			readonly type: "pty-event";

@@ -120,7 +120,7 @@ describe("]d [d ]D [D", () => {
     const none = setup(text, undefined);
     none.v.keys("]d");
     expect(none.v.engine.message?.text).toBe(
-      "E: rust の言語サーバーはどれも診断を提供していません",
+      "rust の言語サーバーはどれも診断を提供していません",
     );
     const empty = setup(text, []);
     empty.v.keys("]d");
@@ -174,7 +174,7 @@ describe("gd", () => {
     const none = setup("a|b", undefined);
     none.v.keys("gd");
     expect(none.v.engine.message?.text).toBe(
-      "E: rust の言語サーバーはどれも診断を提供していません",
+      "rust の言語サーバーはどれも診断を提供していません",
     );
   });
 });

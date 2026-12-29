@@ -18,6 +18,7 @@ import {
   commandWord,
 } from "./conversation.js";
 import { goalArgsOf, goalRequestOf, type GoalRequest } from "./goal.js";
+import { ASIDES_NAME } from "./aside.js";
 
 const ASIDE_COMMAND = "btw";
 
@@ -29,7 +30,7 @@ export const OWN_COMMANDS: readonly SlashCommand[] = [
   {
     trigger: "/",
     name: ASIDE_COMMAND,
-    description: "横の質問: 作業を止めず、会話に残さずに、この会話について聞く",
+    description: `${ASIDES_NAME}: 作業を止めず、会話に残さずに、この会話について聞く`,
     argumentHint: "[質問]",
     route: "aside",
   },
@@ -77,7 +78,10 @@ export function composerLineOf(
   const aside = slashArgs(text, ASIDE_COMMAND);
   if (aside !== undefined) {
     if (withImages)
-      return { kind: "refused", reason: "横の質問には画像を付けられません。" };
+      return {
+        kind: "refused",
+        reason: `${ASIDES_NAME}には画像を付けられません。`,
+      };
     const question = aside.trim();
     return { kind: "aside", question: question === "" ? undefined : question };
   }

@@ -5,24 +5,25 @@
  */
 
 import type { BrowserTabId } from "../../model/browserTabId";
-import type { PageHostAction } from "../../ipc/pageHost";
 import {
   NOTHING_FOUND,
   type FindOptions,
   type FindStatus,
+  NOTHING_SEARCHED,
 } from "../../model/find";
 import type { FindEngine } from "../find/engine";
+import type { BrowserPaneProps } from "./BrowserPage";
 
 export class BrowserFind implements FindEngine {
   readonly #tab: BrowserTabId;
-  readonly #act: (action: PageHostAction) => void;
+  readonly #act: BrowserPaneProps["act"];
   readonly #changed: () => void;
   #query = "";
   #found: FindStatus | undefined;
 
   constructor(
     tab: BrowserTabId,
-    act: (action: PageHostAction) => void,
+    act: BrowserPaneProps["act"],
     changed: () => void,
   ) {
     this.#tab = tab;
@@ -52,6 +53,6 @@ export class BrowserFind implements FindEngine {
   }
 
   dispose(): void {
-    this.setQuery("", { caseSensitive: false, word: false });
+    this.setQuery(NOTHING_SEARCHED.query, NOTHING_SEARCHED);
   }
 }

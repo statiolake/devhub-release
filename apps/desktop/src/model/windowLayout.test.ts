@@ -1,5 +1,5 @@
 import type { WorkspaceId } from "./ids.js";
-import { aPageId, aWorkspaceId } from "./ids.testKit.js";
+import { aPageId, aWorkspaceId, aBrowserTabId } from "./ids.testKit.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
@@ -67,7 +67,7 @@ const kinds = (children: ReturnType<typeof windowRegions>) =>
 
 describe("the rectangle the editor is laid into", () => {
   it("is the content area minus the sidebar, the bar and the status bar", () => {
-    expect(surfaceRect(WINDOW, state())).toEqual({
+    expect(surfaceRect({ windowSize: WINDOW, state: state() })).toEqual({
       x: 248,
       y: 32,
       width: 1192,
@@ -76,17 +76,20 @@ describe("the rectangle the editor is laid into", () => {
   });
 
   it("gives the height back, down to the status bar, when there is no bar of DevHub's own", () => {
-    const rect = surfaceRect(WINDOW, state({ titleBar: "hidden" }));
+    const rect = surfaceRect({
+      windowSize: WINDOW,
+      state: state({ titleBar: "hidden" }),
+    });
     expect(rect.y).toBe(0);
     expect(rect.height).toBe(900 - STATUS_BAR_HEIGHT);
   });
 
   it("follows the sidebar's width without anything measuring it", () => {
-    const wide = surfaceRect(WINDOW, state());
-    const wider = surfaceRect(
-      WINDOW,
-      state({ sidebar: { width: 400, collapsed: false } }),
-    );
+    const wide = surfaceRect({ windowSize: WINDOW, state: state() });
+    const wider = surfaceRect({
+      windowSize: WINDOW,
+      state: state({ sidebar: { width: 400, collapsed: false } }),
+    });
     expect(wide.x).toBe(248);
     expect(wider.x).toBe(400);
     expect(wide.width - wider.width).toBe(152);
@@ -197,7 +200,7 @@ describe("the child list", () => {
           {
             editorKey: "/a",
             workspaceId: W,
-            layout: single({ id: aPageId("e1"), of: "editor", page: "1" }),
+            layout: single({ id: aPageId("e1"), of: "editor", page: 1 }),
           },
         ],
         editors: [W],
@@ -274,7 +277,7 @@ describe("the Agents region", () => {
 
 describe("the Sidebar and the Agents as children of their own", () => {
   it("gives the Sidebar the leading column under the bar", () => {
-    expect(sidebarRect(WINDOW, state())).toEqual({
+    expect(sidebarRect({ windowSize: WINDOW, state: state() })).toEqual({
       x: 0,
       y: 32,
       width: 248,
@@ -293,7 +296,9 @@ describe("the Sidebar and the Agents as children of their own", () => {
    * Sidebar's rectangle and the Sidebar starts under it.
    */
   it("leaves the traffic lights' band to the window's own page", () => {
-    expect(sidebarRect(WINDOW, state({ titleBar: "hidden" }))).toEqual({
+    expect(
+      sidebarRect({ windowSize: WINDOW, state: state({ titleBar: "hidden" }) }),
+    ).toEqual({
       x: 0,
       y: 32,
       width: 248,
@@ -321,7 +326,12 @@ describe("the Sidebar and the Agents as children of their own", () => {
   });
 
   it("gives the Agents the whole content area when one covers it", () => {
-    expect(surfaceRect(WINDOW, state({ surface: { kind: "agent" } }))).toEqual({
+    expect(
+      surfaceRect({
+        windowSize: WINDOW,
+        state: state({ surface: { kind: "agent" } }),
+      }),
+    ).toEqual({
       x: 248,
       y: 32,
       width: 1192,
@@ -504,10 +514,16 @@ describe("the title bar and the traffic lights", () => {
   });
 
   it("starts the content area and the Sidebar under the bar, with no line between: one chrome", () => {
-    expect(surfaceRect(WINDOW, state()).y).toBe(bar);
-    expect(sidebarRect(WINDOW, state()).y).toBe(bar);
-    expect(sidebarRect(WINDOW, state({ titleBar: "hidden" })).y).toBe(bar);
-    expect(surfaceRect(WINDOW, state({ titleBar: "hidden" })).y).toBe(0);
+    expect(surfaceRect({ windowSize: WINDOW, state: state() }).y).toBe(bar);
+    expect(sidebarRect({ windowSize: WINDOW, state: state() }).y).toBe(bar);
+    expect(
+      sidebarRect({ windowSize: WINDOW, state: state({ titleBar: "hidden" }) })
+        .y,
+    ).toBe(bar);
+    expect(
+      surfaceRect({ windowSize: WINDOW, state: state({ titleBar: "hidden" }) })
+        .y,
+    ).toBe(0);
   });
 });
 
@@ -523,7 +539,7 @@ describe("a Workspace whose pages are discarded", () => {
     ),
     aPageId("t1"),
     "down",
-    { id: aPageId("b1"), of: "browser", page: "1" },
+    { id: aPageId("b1"), of: "browser", page: aBrowserTabId(1) },
     { focus: false },
   );
   const of = (
@@ -612,7 +628,7 @@ describe("a Workspace's Editor at its tree's place", () => {
     single({ id: aPageId("t1"), of: "terminal" }),
     aPageId("t1"),
     "right",
-    { id: aPageId("e1"), of: "editor", page: "1" },
+    { id: aPageId("e1"), of: "editor", page: 1 },
     { focus: true },
   );
   const withEditor = (more: Partial<LayoutInput> = {}): LayoutInput =>
@@ -635,7 +651,7 @@ describe("a Workspace's Editor at its tree's place", () => {
         kind: "page",
         workspaceId: W,
         of: "editor",
-        page: "1",
+        page: 1,
         pane: "e1",
       },
       rect: treePanes(layout, tree.rect)[0]!.panes.get(aPageId("e1")),
@@ -665,7 +681,7 @@ describe("a Workspace's Editor at its tree's place", () => {
       kind: "page",
       workspaceId: W,
       of: "editor",
-      page: "1",
+      page: 1,
       pane: "e1",
     });
   });
@@ -688,7 +704,9 @@ describe("the editor area's terminal page", () => {
     ]);
     // Hidden ones are sized too, so coming back is a move, not a reflow.
     for (const child of terminals) {
-      expect(child.rect).toEqual(surfaceRect(WINDOW, state()));
+      expect(child.rect).toEqual(
+        surfaceRect({ windowSize: WINDOW, state: state() }),
+      );
     }
     expect(keyboardChild(showing())).toEqual({
       kind: "tree",
@@ -753,7 +771,7 @@ describe("the floating Sidebar", () => {
    * it moves but its trailing edge.
    */
   it("widens the Sidebar's view from the rail's own edge: expanded width, shadow", () => {
-    expect(sidebarRect(WINDOW, floating())).toEqual({
+    expect(sidebarRect({ windowSize: WINDOW, state: floating() })).toEqual({
       x: 0,
       y: 32,
       width: 248 + shadow,
@@ -763,13 +781,20 @@ describe("the floating Sidebar", () => {
 
   it("moves nothing in the content area: it is laid out from the rail", () => {
     const rail = state({ sidebar: { width: 248, collapsed: true } });
-    expect(surfaceRect(WINDOW, floating())).toEqual(surfaceRect(WINDOW, rail));
+    expect(surfaceRect({ windowSize: WINDOW, state: floating() })).toEqual(
+      surfaceRect({ windowSize: WINDOW, state: rail }),
+    );
     const board = { kind: "agent" } as const;
-    expect(surfaceRect(WINDOW, floating({ surface: board }))).toEqual(
-      surfaceRect(
-        WINDOW,
-        state({ sidebar: { width: 248, collapsed: true }, surface: board }),
-      ),
+    expect(
+      surfaceRect({ windowSize: WINDOW, state: floating({ surface: board }) }),
+    ).toEqual(
+      surfaceRect({
+        windowSize: WINDOW,
+        state: state({
+          sidebar: { width: 248, collapsed: true },
+          surface: board,
+        }),
+      }),
     );
   });
 
@@ -810,18 +835,22 @@ describe("the floating Sidebar", () => {
       sidebar: { width: 248, collapsed: false, overlay: true },
     });
     const docked = state({ sidebar: { width: 248, collapsed: false } });
-    expect(surfaceRect(WINDOW, landing)).toEqual(surfaceRect(WINDOW, docked));
-    expect(surfaceRect(WINDOW, landing).x).toBe(248);
-    expect(sidebarRect(WINDOW, landing).width).toBe(248 + shadow);
-    expect(sidebarRect(WINDOW, docked).width).toBe(248);
+    expect(surfaceRect({ windowSize: WINDOW, state: landing })).toEqual(
+      surfaceRect({ windowSize: WINDOW, state: docked }),
+    );
+    expect(surfaceRect({ windowSize: WINDOW, state: landing }).x).toBe(248);
+    expect(sidebarRect({ windowSize: WINDOW, state: landing }).width).toBe(
+      248 + shadow,
+    );
+    expect(sidebarRect({ windowSize: WINDOW, state: docked }).width).toBe(248);
   });
 
   it("is the rail's own rectangle, grown", () => {
-    const rail = sidebarRect(
-      WINDOW,
-      state({ sidebar: { width: 248, collapsed: true } }),
-    );
-    const card = sidebarRect(WINDOW, floating());
+    const rail = sidebarRect({
+      windowSize: WINDOW,
+      state: state({ sidebar: { width: 248, collapsed: true } }),
+    });
+    const card = sidebarRect({ windowSize: WINDOW, state: floating() });
     expect({ x: card.x, y: card.y, height: card.height }).toEqual({
       x: rail.x,
       y: rail.y,
@@ -840,7 +869,11 @@ describe("the floating Sidebar", () => {
       size: { width: 200, height: 60 },
     };
     const holds = (x: number, y: number, raised = tooltip) =>
-      sidebarOverlayHolds({ x, y }, WINDOW, floating(), raised);
+      sidebarOverlayHolds(
+        { x, y },
+        { windowSize: WINDOW, state: floating() },
+        raised,
+      );
     expect(holds(10, 300)).toBe(true);
     expect(holds(247, 300)).toBe(true);
     // The shadow's room is not the card.
@@ -852,8 +885,7 @@ describe("the floating Sidebar", () => {
     expect(
       sidebarOverlayHolds(
         { x: box.x + 5, y: box.y + 5 },
-        WINDOW,
-        floating(),
+        { windowSize: WINDOW, state: floating() },
         undefined,
       ),
     ).toBe(false);
@@ -864,7 +896,9 @@ describe("the floating Sidebar", () => {
 
   it("is never wider than the window", () => {
     const narrow = { width: 200, height: 600 };
-    expect(sidebarRect(narrow, floating()).width).toBe(200);
+    expect(sidebarRect({ windowSize: narrow, state: floating() }).width).toBe(
+      200,
+    );
   });
 });
 
@@ -882,7 +916,7 @@ describe("a tooltip beside the Sidebar, never over its rows", () => {
   };
   const placed = (sidebar: LayoutState["sidebar"], size = WINDOW) => {
     const at = state({ sidebar });
-    const edge = sidebarTrailingEdge(size, at);
+    const edge = sidebarTrailingEdge({ windowSize: size, state: at });
     return { rect: tooltipRect(size, mark, edge), edge };
   };
 
@@ -916,10 +950,10 @@ describe("a tooltip beside the Sidebar, never over its rows", () => {
         anchor: { x: 12, y: 100, width: 16, height: 26 },
         size: { width: 240, height: 64 },
       },
-      sidebarTrailingEdge(
-        WINDOW,
-        state({ sidebar: { width: 248, collapsed: true } }),
-      ),
+      sidebarTrailingEdge({
+        windowSize: WINDOW,
+        state: state({ sidebar: { width: 248, collapsed: true } }),
+      }),
     );
     expect(glyph.x).toBe(40 + 6);
   });
@@ -938,7 +972,11 @@ describe("a tooltip beside the Sidebar, never over its rows", () => {
       ...mark,
       anchor: { ...mark.anchor, y: 880 },
     };
-    const rect = tooltipRect(WINDOW, low, sidebarTrailingEdge(WINDOW, state()));
+    const rect = tooltipRect(
+      WINDOW,
+      low,
+      sidebarTrailingEdge({ windowSize: WINDOW, state: state() }),
+    );
     expect(rect.y).toBe(900 - 64 - 4);
   });
 });
@@ -955,14 +993,14 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
   );
   const tabbed = newTab(
     base,
-    { id: aPageId("p1"), of: "browser", page: "b" },
+    { id: aPageId("p1"), of: "browser", page: aBrowserTabId(1) },
     false,
   );
   const layout = split(
     tabbed,
     aPageId("t1"),
     "down",
-    { id: aPageId("p2"), of: "browser", page: "b" },
+    { id: aPageId("p2"), of: "browser", page: aBrowserTabId(1) },
     { focus: false },
   );
   const withTree = (
@@ -986,19 +1024,25 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
     const shown = pages(children);
     // One region per page: the browser's once, at its live place.
     expect(shown.map((one) => one.identity)).toEqual([
-      { kind: "page", workspaceId: "wa", of: "browser", page: "b", pane: "p2" },
+      {
+        kind: "page",
+        workspaceId: "wa",
+        of: "browser",
+        page: aBrowserTabId(1),
+        pane: "p2",
+      },
       {
         kind: "page",
         workspaceId: "wa",
         of: "terminal",
-        page: "t1",
+        page: aPageId("t1"),
         pane: "t1",
       },
       {
         kind: "page",
         workspaceId: "wa",
         of: "terminal",
-        page: "t2",
+        page: aPageId("t2"),
         pane: "t2",
       },
     ]);
@@ -1116,7 +1160,7 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
       kind: "page",
       workspaceId: "wa",
       of: "terminal",
-      page: "t1",
+      page: aPageId("t1"),
       pane: "t1",
     });
     // Two panes of the tab on screen show the browser: the one given it
@@ -1125,7 +1169,7 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
       layout,
       aPageId("t2"),
       "down",
-      { id: aPageId("p3"), of: "browser", page: "b" },
+      { id: aPageId("p3"), of: "browser", page: aBrowserTabId(1) },
       { focus: false },
     );
     const atPlaceholder = focus(twice, aPageId("p2"));
@@ -1145,7 +1189,7 @@ describe("the status bar", () => {
   });
   const size = { width: 1200, height: 800 };
   const layout = split(
-    single({ id: aPageId("a"), of: "editor", page: "1" }),
+    single({ id: aPageId("a"), of: "editor", page: 1 }),
     aPageId("a"),
     "right",
     { id: aPageId("t"), of: "terminal" },
@@ -1164,8 +1208,8 @@ describe("the status bar", () => {
       { kind: "agent" },
       { kind: "none" },
     ] as const) {
-      const content = surfaceRect(size, state(surface));
-      const bar = statusBarRect(size, state(surface));
+      const content = surfaceRect({ windowSize: size, state: state(surface) });
+      const bar = statusBarRect({ windowSize: size, state: state(surface) });
       expect(bar).toEqual({
         x: content.x,
         y: size.height - STATUS_BAR_HEIGHT - PANE_INSET / 2,
@@ -1193,7 +1237,10 @@ describe("the status bar", () => {
   });
 
   it("lays every pane's card to end the gap above the bar: 32 from the window's edge", () => {
-    const rect = surfaceRect(size, state({ kind: "editor", editorKey: "k" }));
+    const rect = surfaceRect({
+      windowSize: size,
+      state: state({ kind: "editor", editorKey: "k" }),
+    });
     const panes = treePanes(layout, rect)[0]!.panes;
     for (const one of panes.values())
       expect(size.height - (one.y + one.height)).toBe(

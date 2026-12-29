@@ -5,6 +5,7 @@
  * (`docs/page-notices.md`).
  */
 
+import { anAgentId } from "../../model/ids.testKit";
 import { describe, expect, it, vi } from "vitest";
 import {
   apiAskNotice,
@@ -33,7 +34,7 @@ describe("the 5-hour limit's question", () => {
     const notice = apiAskNotice(
       {
         resetsAt: Date.UTC(2026, 10, 21, 15, 0),
-        agents: ["a", "b", "c"],
+        agents: [anAgentId("a"), anAgentId("b"), anAgentId("c")],
       },
       answer,
       vi.fn(),
@@ -51,7 +52,7 @@ describe("the 5-hour limit's question", () => {
   it("offers to register the key where there is none, in place of 「API で続ける」", () => {
     const register = vi.fn();
     const notice = apiAskNotice(
-      { agents: ["a"], noKey: { register: DEFAULT_API_KEY } },
+      { agents: [anAgentId("a")], noKey: { register: DEFAULT_API_KEY } },
       vi.fn(),
       register,
       vi.fn(),
@@ -68,7 +69,10 @@ describe("the 5-hour limit's question", () => {
   it("says why a key could not be read, and offers to read it once more", () => {
     const readAgain = vi.fn();
     const notice = apiAskNotice(
-      { agents: ["a"], noKey: { hint: "1Password を確かめてください" } },
+      {
+        agents: [anAgentId("a")],
+        noKey: { hint: "1Password を確かめてください" },
+      },
       vi.fn(),
       vi.fn(),
       readAgain,

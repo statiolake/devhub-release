@@ -19,7 +19,7 @@ import { defineMotion } from "../registry";
 import { charClassAt, isBlank, lastGraphemeStart } from "../text";
 import { dec, inc, type At } from "../textWalk";
 import type { Lines } from "../buffer";
-import type { Cursor, Pos } from "../types";
+import type { Cursor, Pos, Charwise } from "../types";
 
 /** Vim's cursor in a buffer: `col` is a 0-based offset and may be the line's end (Vim's NUL). */
 class Walker implements At {
@@ -162,18 +162,20 @@ function result(
   from: Pos,
   w: Walker,
   ok: boolean,
-  type: "exclusive" | "inclusive",
+  type: Charwise,
   operatorGoesOn: boolean,
 ): Pos | MotionResult | undefined {
   let pos = w.pos;
   const moved =
     pos.lineNumber !== from.lineNumber || pos.column !== from.column;
-  if (!ok && !moved) return undefined;
+  const goesOn = ctx.operator !== undefined && operatorGoesOn;
+  // An operator has what there is, though it be nothing (`cw` on an empty last line inserts).
+  if (!ok && !moved && !goesOn) return undefined;
   if (type === "inclusive" && w.col > 0 && w.col >= w.text.length) {
     // not on the line's end: an inclusive motion ends on a character (`adjust_cursor`)
     pos = { lineNumber: w.line, column: lastGraphemeStart(w.text) + 1 };
   }
-  if (!ok && !(ctx.operator && operatorGoesOn)) {
+  if (!ok && !goesOn) {
     return { pos, type, partial: true };
   }
   return { pos, type };

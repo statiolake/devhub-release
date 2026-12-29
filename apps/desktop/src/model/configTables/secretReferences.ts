@@ -10,12 +10,15 @@ import {
   holdsReference,
   namedRefProblem,
   secretSourceProblem,
+  DEFAULT_REF_FORM,
+  DEVHUB_SOURCE_FORM,
+  OP_SOURCE_FORM,
 } from "../secretRef.js";
 import type { ValueRefusal } from "./declare.js";
 import { spelled, type TomlPath } from "../tomlPath.js";
 
 /** What a list of sources is a list of, after its type. */
-export const SOURCES = "of sources (devhub://<名前空間> か op://<保管庫>)";
+export const SOURCES = `of sources (${DEVHUB_SOURCE_FORM} か ${OP_SOURCE_FORM})`;
 
 /**
  * Why `value` is not a secret reference in a field that takes one, `path`
@@ -31,7 +34,7 @@ function referenceRefusal(
   if (problem === undefined) return undefined;
   const before = holdsReference(value)
     ? ""
-    : `以前の形（保存先の名前だけ）で書いたものなら、コマンドラインの「${MIGRATE_SECRETS}」が保存先の項目を ${DEFAULT_NAMESPACE} の名前空間（devhub://${DEFAULT_NAMESPACE}/<名前>）に移し、この設定を参照に書き換えます。`;
+    : `以前の形（保存先の名前だけ）で書いたものなら、コマンドラインの「${MIGRATE_SECRETS}」が保存先の項目を ${DEFAULT_NAMESPACE} の名前空間（${DEFAULT_REF_FORM}）に移し、この設定を参照に書き換えます。`;
   return {
     code: "invalid_secret_reference",
     hint: `${spelled(path)} はシークレットの参照を取ります: ${problem}${before}`,

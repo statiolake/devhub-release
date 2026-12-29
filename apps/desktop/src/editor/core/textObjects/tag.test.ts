@@ -71,4 +71,9 @@ describe("tag objects", () => {
     check("<a>f|oo</a>\n<b>b‖ar</b>", "dat", "|\n‖");
     check("<a>[f]oo</a>\n<b>[b]ar</b>", "it", "<a>[fo‖o]</a>\n<b>[ba|r]</b>");
   });
+
+  it("a full-width space is part of the tag's name", () => {
+    check("<a\u3000b>f|oo</a>", "dit", "<a\u3000b>f|oo</a>");
+    check("<a\tb>f|oo</a>", "dit", "<a\tb>|</a>");
+  });
 });

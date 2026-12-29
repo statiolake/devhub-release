@@ -33,7 +33,8 @@ class PartProcess {
   readonly #port: MessagePort;
   readonly #worker: Worker;
   readonly #timer: ReturnType<typeof setInterval>;
-  #answered = Date.now();
+  /** By the clock that stops while the machine sleeps: a Worker cannot answer then. */
+  #answered = performance.now();
   /** Set once the broker asked it to stop: what ends it if its `deactivate` does not. */
   #stopping: ReturnType<typeof setTimeout> | undefined;
   #ended = false;
@@ -51,7 +52,7 @@ class PartProcess {
           this.#port.postMessage(data.data);
           return;
         case "pong":
-          this.#answered = Date.now();
+          this.#answered = performance.now();
           return;
         case "stopped":
           this.end(undefined);
@@ -84,7 +85,7 @@ class PartProcess {
     this.#port.addEventListener("close", () => this.end(undefined));
     this.#timer = setInterval(
       () => {
-        if (Date.now() - this.#answered > start.hangMs) {
+        if (performance.now() - this.#answered > start.hangMs) {
           this.end(
             `was terminated: it did not answer for ${limitLength(start.hangMs, "en")}`,
           );
@@ -113,7 +114,7 @@ class PartProcess {
     }
     if (reason !== undefined && this.#stopping === undefined) {
       const params: PartExitedParams = {
-        extension: this.#start.repository,
+        repository: this.#start.repository,
         role: "ui",
         code: null,
         signal: null,

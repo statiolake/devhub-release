@@ -36,6 +36,23 @@ import { SshRuntime } from "./ssh.js";
 import { type ToolDelivery } from "./toolDelivery.js";
 import { machineOfHost } from "../../model/machineId.js";
 
+/** The profile of a DevHub with none of its tools. */
+function installProfile(
+	given: Partial<Parameters<typeof setRuntimeProfile>[0]> = {},
+) {
+	return setRuntimeProfile({
+		userDataDirectory: userDataDirectory,
+		home: homedir(),
+		tmux: NO_TMUX,
+		bash: NO_BASH,
+		devhub: NO_DEVHUB,
+		rg: NO_RG,
+		node: NO_NODE,
+		ssh: NO_SSH,
+		...given,
+	});
+}
+
 /**
  * A tmux nobody asks for.
  *
@@ -92,16 +109,7 @@ const NO_DEVHUB: ToolDelivery = {
 let userDataDirectory: string;
 
 function setProfile(): void {
-	setRuntimeProfile({
-		userDataDirectory,
-		home: homedir(),
-		tmux: NO_TMUX,
-		bash: NO_BASH,
-		devhub: NO_DEVHUB,
-		rg: NO_RG,
-		node: NO_NODE,
-		ssh: NO_SSH,
-	});
+	installProfile();
 }
 
 beforeAll(async () => {
@@ -168,31 +176,11 @@ describe("runtimeFor", () => {
 				workspaceLocation({ kind: "ssh", host: "build-box", path: "/srv/a" }),
 			),
 		).toThrow(/before the runtime profile was set/u);
-		setRuntimeProfile({
-			userDataDirectory,
-			home: homedir(),
-			tmux: NO_TMUX,
-			bash: NO_BASH,
-			devhub: NO_DEVHUB,
-			rg: NO_RG,
-			node: NO_NODE,
-			ssh: NO_SSH,
-		});
+		installProfile();
 	});
 
 	it("refuses to be told twice, because a socket that moved is unreachable", () => {
-		expect(() =>
-			setRuntimeProfile({
-				userDataDirectory,
-				home: homedir(),
-				tmux: NO_TMUX,
-				bash: NO_BASH,
-				devhub: NO_DEVHUB,
-				rg: NO_RG,
-				node: NO_NODE,
-				ssh: NO_SSH,
-			}),
-		).toThrow(/already been set/u);
+		expect(() => installProfile()).toThrow(/already been set/u);
 	});
 
 	it("runs a Workspace's git where its folder is", () => {

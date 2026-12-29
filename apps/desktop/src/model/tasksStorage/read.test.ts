@@ -1,3 +1,5 @@
+import { edgeJson } from "../plan.js";
+import { taskSubject } from "../subject.js";
 import { readTasksFile } from "./read.js";
 import { EMPTY_TASKS } from "../tasksFile.js";
 import { taskId } from "../orchestrationIds.js";
@@ -39,9 +41,9 @@ describe("the file as it is written (`tasksJson`)", () => {
       tasks: [createTask(taskId(1), { title: "one" }, 0)],
       rows: [
         {
-          subject: "task 1",
+          subject: taskSubject(taskId(1)),
           kind: "start_member" as const,
-          marks: "",
+          marks: null,
           text: "担当がいません",
           at: 5,
         },
@@ -51,7 +53,9 @@ describe("the file as it is written (`tasksJson`)", () => {
       string,
       unknown
     >;
-    expect(written["standings"]).toEqual(file.rows);
+    expect(written["standings"]).toEqual([
+      { ...file.rows[0], subject: "task 1", marks: "none" },
+    ]);
     expect(written).not.toHaveProperty("rows");
     expect(tasksFromJson(written)).toEqual(file);
   });
@@ -68,7 +72,7 @@ describe("the file as it is written (`tasksJson`)", () => {
     expect(written.tasks[0]).toMatchObject({ primary: "w1" });
     expect(written.tasks[0]).not.toHaveProperty("member");
     expect(tasksFromJson(written).tasks[0]!.member).toBe("w1");
-    const line = archiveLine(closedTask(task, { how: "完了" }, 20));
+    const line = archiveLine(closedTask(task, { what: "完了" }, 20));
     expect(JSON.parse(line)).toMatchObject({ record: { primary: "w1" } });
     expect([...readArchive(line).records.values()]).toMatchObject([
       { kind: "task", was: { member: "w1" } },
@@ -240,12 +244,12 @@ describe("the closed tasks an older DevHub kept in the file", () => {
       99,
     );
     expect(file.tasks.map((one) => one.id)).toEqual([2]);
-    expect(file.edges).toEqual([{ from: "g1", to: "t2" }]);
+    expect(file.edges.map(edgeJson)).toEqual([{ from: "g1", to: "t2" }]);
     expect(file.nextTask).toBe(4);
     expect(file.escalations[0]?.withdrawn).toBeDefined();
     expect(ended).toMatchObject([
-      { id: 1, how: "完了", at: 5, why: "済み", record: closed },
-      { id: 3, how: "完了", at: 99 },
+      { id: 1, what: "完了", at: 5, why: "済み", record: closed },
+      { id: 3, what: "完了", at: 99 },
     ]);
     expect(ended[0]!.was).toMatchObject({ id: 1 });
     expect(from).toBe(TASKS_FILE_VERSION);

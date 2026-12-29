@@ -1,3 +1,4 @@
+import { itemAt } from "../../model/github.testKit.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { TROUBLE_SCREENING_TAG } from "../../model/orchestratorEvents.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
@@ -14,25 +15,23 @@ import {
 	issue,
 	ISSUE_URL,
 	raisedNow,
+	taskWithMember,
+	aReport,
+	agentIn,
 } from "./orchestratorWorld.testKit.js";
+import { taskWireOf } from "./boardWire.testKit.js";
 
 describe("never swallowed: a DevHub bug is the person's, as a rule-based escalation", () => {
 	it("a separate trouble's task waits on the master: 回答待ち on the board, its header and the Sidebar's count, as a blocking one's task is; moved, the task it left is not", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "A" });
 		/** The state the board says of task `id`. */
 		const state = (id: number) =>
 			run.service.board.wire().tasks.find((each) => each.id === id)?.state.kind;
 		// An agent's report that lets the work go on: on a task of its own.
-		const beside = run.service.troubles.fileTrouble({
-			taskId: task.id,
-			blocking: false,
-			title: "通知が二重に届く",
-			markdown: "壊れた",
-			origin: "member",
-			raisedBy: WORKER,
-		});
+		const beside = run.service.troubles.fileTrouble(
+			aReport(task.id, { blocking: false, title: "通知が二重に届く" }),
+		);
 		expect(run.store.task(beside.taskId)?.tracking).toBe(true);
 		// The leader's review of an agent's report is a turn on it (確認中);
 		// that turn over, the report waits on the master.
@@ -41,14 +40,9 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		expect(state(task.id)).not.toBe("answer");
 		// A blocking one holds the task it is on; moved (trouble separate, by
 		// anyone), its new task waits on the master and the task it left does not.
-		const slot = run.service.troubles.fileTrouble({
-			taskId: task.id,
-			blocking: true,
-			title: "worktree を作れない",
-			markdown: "壊れた",
-			origin: "member",
-			raisedBy: WORKER,
-		});
+		const slot = run.service.troubles.fileTrouble(
+			aReport(task.id, { title: "worktree を作れない" }),
+		);
 		run.routerDone();
 		// The member's run on what it was told meanwhile (no_progress) ends.
 		await loopTurn();
@@ -99,18 +93,13 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			});
 			const task = run.service.tasks.newTask({
 				title: "A",
-				...(issueUrl === undefined ? {} : { issue: issueUrl }),
+				...(issueUrl === undefined ? {} : { issue: itemAt(issueUrl) }),
 			});
 			of = task.id;
 			run.service.tasks.bindTask(task.id, WORKER);
-			const trouble = run.service.troubles.fileTrouble({
-				taskId: task.id,
-				blocking: true,
-				title: "worktree を作れない",
-				markdown: "壊れた",
-				origin: "member",
-				raisedBy: WORKER,
-			});
+			const trouble = run.service.troubles.fileTrouble(
+				aReport(task.id, { title: "worktree を作れない" }),
+			);
 			run.routerDone();
 			await loopTurn();
 			expect(said.at(-1), how).toBe("answer");
@@ -126,8 +115,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 
 	it("a rule's report closed with its cause lets go what it held in the same pass: a done draft is on the board", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "A" });
 		const open = () =>
 			run.service.troubles
 				.all()
@@ -156,8 +144,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		const run = world({
 			finishTaskWork: async () => ["エージェントを止めた"],
 		});
-		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "A" });
 		const report = (title: string, blocking: boolean) =>
 			run.service.troubles.fileTrouble({
 				taskId: task.id,
@@ -201,16 +188,14 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 
 describe("an agent's 困りごと: the leader checks it before the master is alerted", () => {
 	const raised = (run: ReturnType<typeof world>) => {
-		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const report = run.service.troubles.fileTrouble({
-			taskId: task.id,
-			blocking: false,
-			title: "CI がとても長い",
-			markdown: "待っていたら不当な待ちと判定された",
-			origin: "member",
-			raisedBy: WORKER,
-		});
+		const task = taskWithMember(run, { title: "A" });
+		const report = run.service.troubles.fileTrouble(
+			aReport(task.id, {
+				blocking: false,
+				title: "CI がとても長い",
+				markdown: "待っていたら不当な待ちと判定された",
+			}),
+		);
 		return { task, report };
 	};
 
@@ -265,8 +250,7 @@ describe("an agent's 困りごと: the leader checks it before the master is ale
 
 	it("one DevHub raised is refused while its cause holds, saying what stands and how it ends; taken off once that is over", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "止まる" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "止まる" });
 		run.status(WORKER, "working");
 		run.status(WORKER, "idle");
 		await nextMoment();
@@ -304,9 +288,7 @@ describe("an agent's 困りごと: the leader checks it before the master is ale
 			reason: "もう済んだ",
 		});
 		// What its task's history says of it.
-		expect(
-			run.service.board.taskWire(run.store.task(task.id)!).pastTroubles,
-		).toMatchObject([
+		expect(taskWireOf(run, task.id).pastTroubles).toMatchObject([
 			{
 				id: report.id,
 				title: "誰も解消できなかった",
@@ -344,12 +326,8 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 				},
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "黙る" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const agent = run.agents.find((one) => one.id === WORKER) as {
-			silentSince?: number;
-			sending?: boolean;
-		};
+		taskWithMember(run, { title: "黙る" });
+		const agent = agentIn(run, WORKER);
 		agent.silentSince = run.clock.now();
 		agent.sending = true;
 		run.status(WORKER, "working");
@@ -385,11 +363,11 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 		const now = run.service.troubles
 			.all()
 			.find((one) => one.id === raised!.id)!;
-		expect(now.markdown).toContain(
+		expect(now.reading).toContain(
 			"なぜうまくいかなかったか（短い問いの見立て）",
 		);
-		expect(now.markdown).toContain("確かめた事実ではありません");
-		expect(now.markdown).toContain(
+		expect(now.reading).toContain("確かめた事実ではありません");
+		expect(now.reading).toContain(
 			"> メンバーの CLI が DevHub の書き込みを読めていないようです。",
 		);
 		expect(run.logs.some((line) => line.includes("its reading added"))).toBe(
@@ -485,9 +463,7 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 		);
 		expect(report()).toBeDefined();
 		await loopTurn();
-		const agent = run.agents.find((one) => one.id === WORKER) as {
-			silentSince?: number;
-		};
+		const agent = agentIn(run, WORKER);
 		delete agent.silentSince;
 		answer("説明");
 		await loopTurn();
@@ -528,9 +504,7 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 				reason: "読めている",
 			});
 		expect(resolve).toThrow(/原因がまだ続いています/u);
-		const agent = run.agents.find((one) => one.id === WORKER) as {
-			silentSince?: number;
-		};
+		const agent = agentIn(run, WORKER);
 		delete agent.silentSince;
 		resolve();
 		expect(run.service.troubles.trouble(raised.id)?.handled?.how).toBe(
@@ -576,14 +550,13 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "t" });
-		run.service.troubles.fileTrouble({
-			taskId: task.id,
-			blocking: false,
-			title: "CLI が変",
-			markdown: "body",
-			origin: "member",
-			raisedBy: WORKER,
-		});
+		run.service.troubles.fileTrouble(
+			aReport(task.id, {
+				blocking: false,
+				title: "CLI が変",
+				markdown: "body",
+			}),
+		);
 		await loopTurn();
 		expect(asked).toEqual([]);
 	});
@@ -646,6 +619,29 @@ describe("an agent's report is checked by quick_text against the open ones befor
 		const made = await run.service.troubles.raiseTrouble(report("二つめ"));
 		expect(made.kind).toBe("raised");
 		expect(run.service.troubles.all().filter(troubleOpen)).toHaveLength(2);
+	});
+
+	it("whose task closed while it was checked is filed apart from it", async () => {
+		let closing: () => void = () => undefined;
+		const { run, report } = raising(() => {
+			closing();
+			return Promise.resolve("NONE");
+		});
+		run.service.troubles.fileTrouble(report("一つめ"));
+		const task = run.service.tasks.newTask({ title: "移行" });
+		closing = () => {
+			run.store.close(task.id, { what: "外す" }, 1);
+		};
+		const made = await run.service.troubles.raiseTrouble({
+			...report("二つめ"),
+			taskId: task.id,
+			blocking: true,
+		});
+		expect(made).toMatchObject({
+			kind: "raised",
+			apartFrom: { id: task.id },
+			report: { blocking: false },
+		});
 	});
 
 	it("a check that fails or answers nothing readable files it all the same, and DevHub says so once per cause", async () => {

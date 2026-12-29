@@ -5,6 +5,7 @@
  * and diagnostics joined, and a list buffer appended to and closed.
  */
 
+import type { BufferId } from "../core/types";
 import { machineFile } from "../../model/workspaceFile";
 import { oneWindow } from "../core/tree.testKit";
 import { describe, expect, it } from "vitest";
@@ -13,7 +14,6 @@ import { appendList } from "../session/buffers";
 import {
   currentWindow,
   ok,
-  type BufferNumber,
   type Session,
   type SessionStep,
 } from "../session/model";
@@ -33,11 +33,11 @@ function world() {
   };
   apply(openPath(session, { file: machineFile("src/a.rs") }));
   const a = currentWindow(session).buffer;
-  const texts = new Map<BufferNumber, string>([[a, "fn a() {}\n"]]);
-  const versions = new Map<BufferNumber, number>([[a, 4]]);
+  const texts = new Map<BufferId, string>([[a, "fn a() {}\n"]]);
+  const versions = new Map<BufferId, number>([[a, 4]]);
   const applied: WorkspaceEdit[] = [];
-  const appended: [BufferNumber, string][] = [];
-  const bufferSettings: [BufferNumber, string, unknown][] = [];
+  const appended: [BufferId, string][] = [];
+  const bufferSettings: [BufferId, string, unknown][] = [];
   let changed = 0;
   let refusal: string | undefined;
   const diagnostics = new ExtensionDiagnostics(() => (changed += 1));
@@ -45,12 +45,18 @@ function world() {
     get session() {
       return session;
     },
-    apply,
-    text: (buffer) => {
-      const text = texts.get(buffer);
-      return text === undefined ? undefined : { text, languageId: "rust" };
+    apply: (step) => {
+      apply(step);
+      return Promise.resolve();
     },
-    version: (buffer) => versions.get(buffer),
+    sent: (buffer) => {
+      const text = texts.get(buffer);
+      const version = versions.get(buffer);
+      return text === undefined || version === undefined
+        ? undefined
+        : { text, version, language: "rust" };
+    },
+    finalLineEnd: () => true,
     applyEdit: (edit) => {
       applied.push(edit);
       return Promise.resolve(refusal);
@@ -85,7 +91,7 @@ function world() {
 }
 
 /** The list buffer titled `title`. */
-function listNamed(session: Session, title: string): BufferNumber {
+function listNamed(session: Session, title: string): BufferId {
   const entry = [...session.buffers.values()].find(
     (one) => one.list?.title === title,
   );
@@ -114,6 +120,7 @@ describe("an extension's editor on the page", () => {
     expect(editor.read("/work/src/a.rs")).toEqual({
       text: "fn a() {}\n",
       version: 4,
+      finalLineEnd: true,
     });
     expect(editor.read("/work/src/b.rs")).toBeNull();
   });
@@ -128,10 +135,10 @@ describe("an extension's editor on the page", () => {
     ]);
     expect(() => {
       w.editor.setBufferSetting("/work/src/b.rs", "copilot.enabled", true);
-    }).toThrow("E: /work/src/b.rs is not open in the Editor");
+    }).toThrow("/work/src/b.rs is not open in the Editor");
     expect(() => {
       w.editor.setBufferSetting("/work/src/a.rs", "copilot.nope", true);
-    }).toThrow("E: copilot.nope has no buffer value");
+    }).toThrow("copilot.nope has no buffer value");
   });
 
   it("edits at the version through the edit applier, refused in its words, and refuses a file with no buffer", async () => {
@@ -142,11 +149,11 @@ describe("an extension's editor on the page", () => {
       [{ file: { on: "machine", path: "/work/src/a.rs" }, version: 4, edits }],
     ]);
     await expect(w.editor.edit("/work/src/b.rs", edits, 1)).rejects.toThrow(
-      "E: /work/src/b.rs is not open in the Editor",
+      "/work/src/b.rs is not open in the Editor",
     );
-    w.refuse("E: 編集の作成後に変更されました");
+    w.refuse("編集の作成後に変更されました");
     await expect(w.editor.edit("/work/src/a.rs", edits, 3)).rejects.toThrow(
-      "E: 編集の作成後に変更されました",
+      "編集の作成後に変更されました",
     );
   });
 

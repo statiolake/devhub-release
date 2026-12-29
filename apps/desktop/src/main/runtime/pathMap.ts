@@ -34,7 +34,7 @@
 
 import type { ContainerMount } from "./dockerJson.js";
 import { pathBelow } from "../../model/pathWithin.js";
-import { joinPath, tidyPath } from "../../model/pathNames.js";
+import { joinPath, tidyPath, isAbsolutePath } from "../../model/pathNames.js";
 
 /**
  * The table between a Workspace's machine and its toolchain.
@@ -69,7 +69,7 @@ export const IDENTITY_PATH_MAP: PathMap = Object.freeze({
 
 /** An absolute path without `.`, `..`, doubled or trailing slashes; else `undefined`. */
 function normalised(path: string): string | undefined {
-	if (!path.startsWith("/")) return undefined;
+	if (!isAbsolutePath(path)) return undefined;
 	return tidyPath(path);
 }
 
@@ -80,13 +80,19 @@ function joined(base: string, rest: string): string {
 	return rest === "" ? base : joinPath(base, rest);
 }
 
+/** The mount a path is on, and the rest of the path below it. */
+interface MountHolding {
+	readonly mount: ContainerMount;
+	readonly rest: string;
+}
+
 /** The mount whose `pick`ed side holds `path` most deeply, and the rest of the path. */
 function deepest(
 	mounts: readonly ContainerMount[],
 	path: string,
 	pick: (mount: ContainerMount) => string,
-): { readonly mount: ContainerMount; readonly rest: string } | undefined {
-	let best: { mount: ContainerMount; rest: string } | undefined;
+): MountHolding | undefined {
+	let best: MountHolding | undefined;
 	for (const mount of mounts) {
 		const rest = pathBelow(path, pick(mount));
 		if (rest === undefined) continue;

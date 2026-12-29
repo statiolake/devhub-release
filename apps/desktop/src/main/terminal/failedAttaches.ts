@@ -14,6 +14,12 @@ import { failureStack } from "../../model/failure.js";
 import type { MachineId } from "../../model/machineId.js";
 import { refusalSettled } from "./ports.js";
 
+/** A surface whose attach is worth trying again, and its page. */
+interface DueSurface<Page> {
+	readonly surfaceKey: string;
+	readonly page: Page;
+}
+
 export class FailedAttaches<Page> {
 	readonly #failed = new Map<
 		string,
@@ -48,10 +54,8 @@ export class FailedAttaches<Page> {
 	}
 
 	/** `machine` connected: the surfaces to tell, each with its page. */
-	connected(
-		machine: MachineId,
-	): readonly { readonly surfaceKey: string; readonly page: Page }[] {
-		const due: { surfaceKey: string; page: Page }[] = [];
+	connected(machine: MachineId): readonly DueSurface<Page>[] {
+		const due: DueSurface<Page>[] = [];
 		for (const [surfaceKey, surface] of this.#failed) {
 			if (surface.machine !== machine) continue;
 			this.#failed.delete(surfaceKey);

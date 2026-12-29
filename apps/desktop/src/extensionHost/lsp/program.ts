@@ -6,8 +6,13 @@
 
 import { isRunnable } from "../../main/runtime/runnable.js";
 import { delimiter, join } from "node:path";
+import {
+  isAbsolutePath,
+  isByPath,
+  pathFolders,
+} from "../../model/pathNames.js";
 
-export type ResolvedProgram =
+export type ServerProgram =
   | { readonly kind: "found"; readonly path: string }
   | { readonly kind: "missing"; readonly searched: readonly string[] };
 
@@ -16,17 +21,15 @@ export type ResolvedProgram =
  * wherever the server starts, a repository's folder.
  */
 function absoluteFolders(env: NodeJS.ProcessEnv): string[] {
-  return (env["PATH"] ?? "")
-    .split(delimiter)
-    .filter((dir) => dir.startsWith("/"));
+  return pathFolders(env["PATH"]).filter(isAbsolutePath);
 }
 
 /** A program by name on `PATH`, or a path as it is. */
 export function resolveProgram(
   name: string,
   env: NodeJS.ProcessEnv,
-): ResolvedProgram {
-  if (name.includes("/")) return { kind: "found", path: name };
+): ServerProgram {
+  if (isByPath(name)) return { kind: "found", path: name };
   const searched = absoluteFolders(env);
   for (const dir of searched) {
     const path = join(dir, name);

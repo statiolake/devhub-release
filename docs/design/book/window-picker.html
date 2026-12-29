@@ -4,9 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>A picker over the window — DevHub design book</title>
-    <link rel="stylesheet" href="tokens.css" />
-    <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="book.css" />
+    <link rel="stylesheet" href="drawn.css" />
+    <script src="drawn.js"></script>
     <script src="book.js"></script>
   </head>
   <body data-full>
@@ -35,20 +35,18 @@
             split("row", [pane(term("logs"), { grow: 1.2, handle: { at: "rest", shared: true } }), pane(placeholder("pnpm dev"), { placeholder: true })]),
           ]),
         ]),
-        over: `<div class="dh-overlay"><div class="dh dh-float dh-picker" data-height="modal">
-          <div class="dh-picker-input">${icon("search")}<span>tab<span class="dh-text-caret"></span></span><em>6</em></div>
-          <div class="dh-list">
-            <div class="dh-list-heading">コマンド</div>
-            ${row({ glyph: "plus", label: '新しい<span class="dh-match">タブ</span>', detail: 'New <span class="dh-match">Tab</span>', accessory: kbd("⌘Q", "C"), state: "current" })}
-            ${row({ glyph: "right", label: '次の<span class="dh-match">タブ</span>へ', detail: 'Next <span class="dh-match">Tab</span>' })}
-            ${row({ glyph: "close", label: '<span class="dh-match">タブ</span>を閉じる', detail: 'Close <span class="dh-match">Tab</span>' })}
-            ${row({ glyph: "key", label: '<span class="dh-match">タブ</span>の名前を変える', detail: 'Rename <span class="dh-match">Tab</span>' })}
-            <div class="dh-list-heading">開いているもの</div>
-            ${row({ glyph: "agent", label: 'Rewrite the <span class="dh-match">tab</span> strip', detail: "devhub · Agent · working", accessory: DH.spinner })}
-            ${row({ glyph: "code", label: '<span class="dh-match">tab</span>Strip.css', detail: "このタブに表示中です · Already shown in this tab", state: "disabled" })}
-          </div>
-          <div class="dh-picker-foot"><span>${kbd("↵")} 開く</span><span>${kbd("⌥", "↵")} 横に開く</span><span>${kbd("esc")} 閉じる</span></div>
-        </div></div>`,
+        over: `<div class="book-over">${DH.picker({
+          query: "tab",
+          items: [
+            { glyph: "plus", label: "新しいタブ", detail: "New Tab", keys: ["⌘Q", "C"] },
+            { glyph: "right", label: "次のタブへ", detail: "Next Tab" },
+            { glyph: "close", label: "タブを閉じる", detail: "Close Tab" },
+            { glyph: "code", label: "タブの名前を変える", detail: "Rename Tab" },
+            { glyph: "agent", label: "Rewrite the tab strip", detail: "devhub · Agent", status: "working" },
+            { glyph: "code", label: "tabStrip.css", unavailable: "このタブに表示中です" },
+          ],
+          note: "↵ 開く · ⌥↵ 横に開く · esc 閉じる",
+        })}</div>`,
       });
     </script>
   </body>

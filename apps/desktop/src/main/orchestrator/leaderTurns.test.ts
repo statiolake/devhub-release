@@ -1,6 +1,7 @@
+import { taskSubject } from "../../model/subject.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
-import { escalationsShown } from "./boardWire.testKit.js";
-import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
+import { escalationsShown, taskWireOf } from "./boardWire.testKit.js";
+import { anAgentId } from "../../model/ids.testKit.js";
 import type { AgentId } from "../../model/ids.js";
 import { FORK_CAP, SAVING_FORK_CAP } from "../../model/orchestratorModes.js";
 import { FAILED_HOLD_MS, FORK_TURN_WAIT_MS } from "./forks.js";
@@ -29,11 +30,15 @@ import {
 	retries,
 	world,
 	REC,
-	BODY,
 	H,
 	MIN,
 	forkWorld,
 	asks,
+	toldTo,
+	taskWithMember,
+	aRaise,
+	aReport,
+	aWorldAgent,
 } from "./orchestratorWorld.testKit.js";
 
 /** The heading over the master's words in the main leader's copy of an answer. */
@@ -96,10 +101,7 @@ describe("DevHub's version", () => {
 		writeFileSync(path, JSON.stringify(raw));
 		const store = TaskStore.load(dir).store;
 		const run = world({ store });
-		const told = run.to.filter(
-			(one) =>
-				one.agent === ORCH && one.text.includes("タスクのリンクを直しました"),
-		);
+		const told = toldTo(run, ORCH, "タスクのリンクを直しました");
 		expect(told).toHaveLength(1);
 		expect(told[0]!.text).toContain(
 			"- %1「A」: acme/app#1 のまま。%2 に acme/app#2",
@@ -133,17 +135,15 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			running: SAVING_FORK_CAP,
 			cap: SAVING_FORK_CAP,
 		});
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const one = run.service.escalations.raise({
-			origin: "member",
-			kind: "question",
-			recommendation: { ...REC, reversible: false },
-			taskId: task.id,
-			title: "本番の移行を実行してよいか",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		const task = taskWithMember(run, { title: "移行" });
+		const one = run.service.escalations.raise(
+			aRaise(task.id, {
+				origin: "member",
+				recommendation: { ...REC, reversible: false },
+				title: "本番の移行を実行してよいか",
+				agentId: WORKER,
+			}),
+		);
 		// The loop screens it on its next pass, at full's cap.
 		run.service.observe();
 		await loopTurn();
@@ -153,9 +153,8 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 
 	it("tells the main leader each answer of the master's in one message: the escalation's summary, then the words verbatim under their own heading — never when it carries the answer itself", async () => {
 		const { run, started, ends } = forkWorld();
-		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const toRouter = () => run.to.filter((one) => one.agent === ORCH);
+		const task = taskWithMember(run, { title: "A" });
+		const toRouter = () => toldTo(run, ORCH);
 		const told = (id: number) =>
 			toRouter().filter(
 				(one) =>
@@ -165,22 +164,16 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			);
 		// One message: the question is never read without its answer.
 		// In words, to a fork: the main leader is told who handles it.
-		const words = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "q1",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		const words = run.service.escalations.raise(
+			aRaise(task.id, { title: "q1", agentId: WORKER }),
+		);
 		await run.service.answers.give(words.id, "B 案にして");
 		await loopTurn();
 		expect(started.length).toBeGreaterThan(0);
 		expect(told(words.id).map((one) => [one.text, one.origin])).toEqual([
 			[
 				expect.stringContaining("答えは別のリーダーの番が受けて動きます"),
-				"event",
+				undefined,
 			],
 		]);
 		expect(told(words.id)[0]!.text).toMatch(
@@ -213,17 +206,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		// No fork took it: the main leader carries the answer (its delivery),
 		// so it has it there, once — no copy besides, now or on a later pass.
 		const plain = world();
-		const other = plain.service.tasks.newTask({ title: "B" });
-		plain.service.tasks.bindTask(other.id, WORKER);
-		const own = plain.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: other.id,
-			title: "q3",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		const other = taskWithMember(plain, { title: "B" });
+		const own = plain.service.escalations.raise(
+			aRaise(other.id, { title: "q3", agentId: WORKER }),
+		);
 		await plain.service.answers.give(own.id, "C 案にして");
 		await loopTurn();
 		// The leader's memory that DevHub's first message carries keeps the
@@ -247,12 +233,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		// the words, as DevHub's (an event, the port's default origin,
 		// so none is given) — once.
 		expect(
-			plain.to
-				.filter(
-					(one) =>
-						one.agent === ORCH && one.text.includes(answeredNext(own.id)),
-				)
-				.map((one) => ({ ...one, text: withoutMemory(one.text) })),
+			toldTo(plain, ORCH, answeredNext(own.id)).map((one) => ({
+				...one,
+				text: withoutMemory(one.text),
+			})),
 		).toEqual([{ agent: ORCH, text: answeredNext(own.id) }]);
 		expect(plain.store.escalation(own.id)?.leaderTold).toBeDefined();
 		expect(plain.store.escalation(own.id)?.leaderCopy).toBeUndefined();
@@ -268,17 +252,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 
 	it("sends the main leader an answer's copy once: the answer said again to another leader turn after a restart sends no second copy", async () => {
 		const { run, started } = forkWorld();
-		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const one = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "q",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		const task = taskWithMember(run, { title: "A" });
+		const one = run.service.escalations.raise(
+			aRaise(task.id, { title: "q", agentId: WORKER }),
+		);
 		await run.service.answers.give(one.id, "B 案にして");
 		await loopTurn();
 		expect(started.length).toBeGreaterThan(0);
@@ -320,17 +297,15 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				return Promise.resolve("x");
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const first = run.service.escalations.raise({
-			origin: "member",
-			kind: "question",
-			recommendation: { ...REC, reversible: false },
-			taskId: task.id,
-			title: "今夜移行するか",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		const task = taskWithMember(run, { title: "移行" });
+		const first = run.service.escalations.raise(
+			aRaise(task.id, {
+				origin: "member",
+				recommendation: { ...REC, reversible: false },
+				title: "今夜移行するか",
+				agentId: WORKER,
+			}),
+		);
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.service.observe();
 			await nextMoment();
@@ -353,7 +328,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			run.to.some(
 				(one) =>
 					one.agent === ORCH &&
-					one.origin === "event" &&
+					one.origin === undefined &&
 					one.text.includes(
 						"■ エスカレーションの要約 (スクリーナーが作成)\n本番 DB の移行を今夜するか。選択肢: 今夜 / 来週",
 					) &&
@@ -365,17 +340,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		// One the screener never read (the leader's own): never dropped — the
 		// escalation's title and body, saying why.
 		run.routerDone();
-		const later = run.service.tasks.newTask({ title: "告知" });
-		run.service.tasks.bindTask(later.id, OTHER);
-		const second = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: later.id,
-			title: "来週に延ばすか",
-			markdown: BODY,
-			agentId: OTHER,
-		});
+		const later = taskWithMember(run, { title: "告知" }, OTHER);
+		const second = run.service.escalations.raise(
+			aRaise(later.id, { title: "来週に延ばすか", agentId: OTHER }),
+		);
 		await run.service.answers.give(second.id, "延ばさない");
 		run.service.observe();
 		await nextMoment();
@@ -402,14 +370,9 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 	it("keeps the main leader's copy of an answer owed on the escalation until it goes: a restart delivers it once, with the screener's summary kept in the tasks file", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		const one = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "今夜移行するか",
-			markdown: BODY,
-		});
+		const one = run.service.escalations.raise(
+			aRaise(task.id, { title: "今夜移行するか" }),
+		);
 		run.store.setScreener(
 			one.id,
 			{ at: run.clock.now(), verdict: "master", reason: "本番への作用" },
@@ -457,14 +420,9 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 	it("delivers an owed copy with no screener's summary with the escalation's own title and body, saying why", async () => {
 		const run = world({ purposes: {} });
 		const task = run.service.tasks.newTask({ title: "移行" });
-		const one = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "今夜移行するか",
-			markdown: BODY,
-		});
+		const one = run.service.escalations.raise(
+			aRaise(task.id, { title: "今夜移行するか" }),
+		);
 		// The screener failed on it: no summary.
 		run.store.setScreener(one.id, {
 			at: run.clock.now(),
@@ -573,8 +531,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 	it("a plan review queued while on does not start once the mode is off: it goes with the turn-on", async () => {
 		const { run, started, ends, firsts } = forkWorld();
 		run.status(ORCH, "working");
-		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		taskWithMember(run, { title: "A" });
 		run.status(WORKER, "working");
 		for (const name of ["a", "b", "c", "d", "e"])
 			run.service.events.dispatch({ type: `custom.${name}`, text: name });
@@ -655,9 +612,9 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			text: "メンバーを付けるか",
 			conditions: [
 				{
-					subject: `task ${String(pinned.id)}`,
+					subject: taskSubject(pinned.id),
 					kind: "start_member",
-					marks: "none",
+					marks: null,
 					text: "メンバーを付けるか",
 				},
 			],
@@ -760,21 +717,20 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			{ to: "leader", failed: true },
 		]);
 		// Said where the task is, as held: no line of it names a next try.
-		const wire = () => run.service.board.taskWire(run.store.task(task.id)!);
+		const wire = () => taskWireOf(run, task.id);
 		expect(wire()).toMatchObject({
 			state: { kind: "waiting", on: { kind: "off" } },
 			retry: { act: "leader_turn", held: true },
 		});
 		// The same while the task waits on the person for something else (the
 		// leader's look at the report, silent too, over).
-		run.service.troubles.fileTrouble({
-			taskId: task.id,
-			blocking: true,
-			title: "CLI が変",
-			markdown: "body",
-			origin: "member",
-			raisedBy: OTHER,
-		});
+		run.service.troubles.fileTrouble(
+			aReport(task.id, {
+				title: "CLI が変",
+				markdown: "body",
+				raisedBy: OTHER,
+			}),
+		);
 		for (let minute = 0; minute < 12; minute += 1) run.later(61_000);
 		expect(wire()).toMatchObject({
 			state: { kind: "answer" },
@@ -914,8 +870,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 					? new Promise<boolean>(() => undefined)
 					: undefined,
 		});
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		run.service.directTalk.setDirectTalk(WORKER, true);
 		run.service.directTalk.setDirectTalk(WORKER, false);
 		await nextMoment();
@@ -959,14 +914,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			let failed = 0;
 			let ready = false;
 			const listed = (id: AgentId) => {
-				run.agents.push({
-					id,
-					name: "fork",
-					workspaceId: aWorkspaceId("w"),
-					status: "idle",
-					close: "idle",
-					presentation: "gui",
-				});
+				run.agents.push(aWorldAgent(id));
 			};
 			const run: ReturnType<typeof world> = world({
 				managed: true,
@@ -992,8 +940,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			});
 			ready = true;
 			for (const id of started) listed(id);
-			const task = run.service.tasks.newTask({ title: "話し終えた" });
-			run.service.tasks.bindTask(task.id, WORKER);
+			taskWithMember(run, { title: "話し終えた" });
 			run.status(WORKER, "working");
 			await loopTurn();
 			if (!hold) {
@@ -1057,7 +1004,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			}
 			const told = [
 				...firsts.slice(failed),
-				...run.to.filter((one) => one.agent === ORCH).map((one) => one.text),
+				...toldTo(run, ORCH).map((one) => one.text),
 			].filter((text) => text.includes("direct_talk"));
 			expect(told.length, run.logs.join("\n")).toBeGreaterThan(0);
 		},
@@ -1074,14 +1021,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 					start: () => {
 						const id = anAgentId(`f${String(started.length)}${"0".repeat(30)}`);
 						started.push(id);
-						run.agents.push({
-							id,
-							name: "fork",
-							workspaceId: aWorkspaceId("w"),
-							status: "idle",
-							close: "idle",
-							presentation: "gui",
-						});
+						run.agents.push(aWorldAgent(id));
 						return Promise.resolve(id);
 					},
 					finished: () => Promise.resolve({ over: false, text: undefined }),

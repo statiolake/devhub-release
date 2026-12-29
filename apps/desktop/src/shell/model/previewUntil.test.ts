@@ -11,10 +11,11 @@ import { aWorkspaceId } from "../../model/ids.testKit";
 import type { WorkspaceId } from "../../model/ids";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WindowArrangementWire } from "../../ipc/window";
-import type { AppSnapshotWire } from "../../ipc/appShell";
 import { previewed } from "../window/arrangement";
 import { contextOf, DocumentModel } from "./documentModel";
 import { fakeOf } from "../../model/fake.testKit";
+import { bareSnapshot } from "../snapshot.fixture";
+import { anArrangement } from "../../ipc/window.testKit";
 
 /** The document's next frame, when the test says. */
 let frame: (() => void) | undefined;
@@ -31,9 +32,7 @@ beforeEach(() => {
 });
 
 const arrangement = (width: number) =>
-  ({
-    state: { sidebar: { width, collapsed: false } },
-  }) as unknown as WindowArrangementWire;
+  anArrangement({ state: { sidebar: { width, collapsed: false } } });
 
 function connected() {
   let push: (value: WindowArrangementWire) => void = () => undefined;
@@ -107,24 +106,24 @@ describe("a Workspace the person has just chosen", () => {
     context: { kind: "workspace", workspaceId: aWorkspaceId("B") },
   } as const;
   const snapshot = (revision: number, workspaceId: WorkspaceId) =>
-    ({
+    bareSnapshot({
       revision,
       selection: { context: { kind: "workspace", workspaceId } },
-    }) as unknown as AppSnapshotWire;
+    });
   const showing = (editorKey: string) =>
-    ({
-      state: { sidebar: {}, surface: { kind: "editor", editorKey } },
+    anArrangement({
+      state: { surface: { kind: "editor", editorKey } },
       trees: [
-        { workspaceId: "A", editorKey: "a" },
-        { workspaceId: "B", editorKey: "b" },
+        { workspaceId: aWorkspaceId("A"), editorKey: "a" },
+        { workspaceId: aWorkspaceId("B"), editorKey: "b" },
       ],
-    }) as unknown as WindowArrangementWire;
+    });
 
   function world(asked: Promise<unknown>) {
     const raised = vi.fn();
     const model = new DocumentModel(
       fakeOf<ConstructorParameters<typeof DocumentModel>[0]>("ShellBridge", {
-        dispatch: () => asked as never,
+        dispatch: () => asked,
         raiseFailure: raised,
       }),
     );

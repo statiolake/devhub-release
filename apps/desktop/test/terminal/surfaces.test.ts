@@ -25,42 +25,17 @@ import type { AttachmentManager } from "../../src/main/terminal/attachments";
 import { portFailure } from "../../src/main/terminal/ports";
 import { bothRead } from "../../src/model/refusal";
 import { APP_ERROR_SUMMARY } from "../../src/model/failureCatalogue";
+import { fakeOf } from "../../src/model/fake.testKit";
+import type { Answers } from "../../src/model/fake.testKit";
 
-/** Every destructive thing the runtime can be asked to do. */
-function spyRuntime() {
-  return {
-    closeWorkspace: vi.fn((_target: unknown) => Promise.resolve()),
-    closeOwnedSession: vi.fn((_target: unknown) => Promise.resolve()),
-    closeAgent: vi.fn((_target: unknown) => Promise.resolve()),
-  };
-}
-
-/** Only the part of the attachment table `TerminalSurfaces` touches here. */
-function spyAttachments() {
-  return {
-    detachAll: vi.fn(),
-    detachTarget: vi.fn(),
-    detach: vi.fn(),
-    detachView: vi.fn(),
-    count: 0,
-  };
-}
-
-function surfacesWith(
-  runtime: ReturnType<typeof spyRuntime>,
-  attachments: ReturnType<typeof spyAttachments>,
-): TerminalSurfaces {
-  return new TerminalSurfaces({
-    runtimeFor: (machine) => {
-      // One adapter per machine, and these targets are all on this one. A
-      // second machine asked for here would be a test whose target and whose
-      // adapter had drifted apart, which is the mistake the lookup exists to
-      // make impossible.
-      expect(machine).toBe("local");
-      return Promise.resolve(runtime as unknown as TmuxTerminalRuntime);
-    },
-    attachments: attachments as unknown as AttachmentManager,
+/** The surfaces over `attachments`, and the way they reach a machine's runtime. */
+function surfacesWith(attachments: Answers<AttachmentManager>) {
+  const runtimeFor = vi.fn<() => Promise<TmuxTerminalRuntime>>();
+  const surfaces = new TerminalSurfaces({
+    runtimeFor,
+    attachments: fakeOf<AttachmentManager>("AttachmentManager", attachments),
   });
+  return { surfaces, runtimeFor };
 }
 
 describe("letting go of a terminal", () => {
@@ -69,25 +44,23 @@ describe("letting go of a terminal", () => {
     // (`shell/lifecycle.ts`, the terminal service's `dispose`) calls exactly this, and
     // if it could reach the runtime, quitting DevHub would end the sessions
     // that are the entire reason the runtime exists.
-    const runtime = spyRuntime();
-    const attachments = spyAttachments();
+    const detachAll = vi.fn();
+    const { surfaces, runtimeFor } = surfacesWith({ detachAll });
 
-    surfacesWith(runtime, attachments).detachAll();
+    surfaces.detachAll();
 
-    expect(attachments.detachAll).toHaveBeenCalledOnce();
-    expect(runtime.closeWorkspace).not.toHaveBeenCalled();
-    expect(runtime.closeOwnedSession).not.toHaveBeenCalled();
-    expect(runtime.closeAgent).not.toHaveBeenCalled();
+    expect(detachAll).toHaveBeenCalledOnce();
+    expect(runtimeFor).not.toHaveBeenCalled();
   });
 
   it("lets go of one page's surfaces without ending anything", () => {
-    const runtime = spyRuntime();
-    const attachments = spyAttachments();
+    const detachView = vi.fn();
+    const { surfaces, runtimeFor } = surfacesWith({ detachView });
 
-    surfacesWith(runtime, attachments).detachView("overlay");
+    surfaces.detachView("overlay");
 
-    expect(attachments.detachView).toHaveBeenCalledWith("overlay");
-    expect(runtime.closeWorkspace).not.toHaveBeenCalled();
+    expect(detachView).toHaveBeenCalledWith("overlay");
+    expect(runtimeFor).not.toHaveBeenCalled();
   });
 });
 

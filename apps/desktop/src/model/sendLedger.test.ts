@@ -7,7 +7,8 @@ import { sessionId } from "./ids.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TranscriptFold, TranscriptInvariantError } from "./transcriptFold.js";
 import { entryId, type ConversationEvent } from "./conversation.js";
-import { SendLedger, sendAccountOf, type SendAccount } from "./sendLedger.js";
+import { SendLedger } from "./sendLedger.js";
+import { ledgerProblems } from "./sendLedger.testKit.js";
 
 const ready: ConversationEvent = {
   type: "state",
@@ -45,11 +46,6 @@ function folded(events: readonly ConversationEvent[]): TranscriptFold {
   return fold;
 }
 
-const plain = (account: SendAccount) => ({
-  ...account,
-  taken: [...account.taken].sort(),
-});
-
 /**
  * After every event of `events`: the fold's account is the transcript's
  * read whole.
@@ -59,9 +55,7 @@ function agreesThroughout(events: readonly ConversationEvent[]): void {
   fold.account();
   events.forEach((event, at) => {
     fold.apply(event);
-    expect(plain(fold.account()), `after event ${String(at)}`).toEqual(
-      plain(sendAccountOf(fold.current)),
-    );
+    expect(ledgerProblems(fold), `after event ${String(at)}`).toEqual([]);
   });
 }
 
@@ -170,7 +164,7 @@ describe("the account of the messages DevHub wrote", () => {
     ]);
     const again = new TranscriptFold(fold.snapshot());
     again.apply(ended("t2", ["s2"]));
-    expect(plain(again.account())).toEqual(plain(sendAccountOf(again.current)));
+    expect(ledgerProblems(again)).toEqual([]);
   });
 });
 
@@ -206,7 +200,7 @@ describe("a refusal on the ledger's word", () => {
     ]);
     expect(fold.takeLedgerBreaks()).toEqual([]);
     // The rebuilt ledger is the transcript's account, and refuses on its word.
-    expect(plain(fold.account())).toEqual(plain(sendAccountOf(fold.current)));
+    expect(ledgerProblems(fold)).toEqual([]);
     expect(() => fold.apply(ended("t1", ["s1"]))).toThrow(
       TranscriptInvariantError,
     );

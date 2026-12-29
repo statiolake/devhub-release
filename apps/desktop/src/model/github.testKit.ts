@@ -1,6 +1,7 @@
 /** Issues and pull requests for tests: a URL, and what the test says of it. */
 
 import {
+  type GitHubItem,
   parseGitHubItemUrl,
   type Checks,
   type KnownItem,
@@ -58,3 +59,10 @@ export const aChecks = (over: Partial<Checks> = {}): Checks => ({
   pending: 0,
   ...over,
 });
+
+/** The Issue or pull request `url` is a page of, as a test names one. */
+export function itemAt(url: string): GitHubItem {
+  const item = parseGitHubItemUrl(url);
+  if (item === undefined) throw new Error(`not an item's URL: ${url}`);
+  return item;
+}

@@ -3,10 +3,11 @@
  * an Editor sends it, as main writes it and as an Editor starts from it.
  */
 
-import { isTextEncoding, type TextEncoding } from "../model/textEncoding.js";
+import type { Pos } from "../../../../packages/extension-api/devhub.js";
+import { type DecodedText } from "../model/textEncoding.js";
 import type { WrittenKind } from "../model/editorSessionFile.js";
 import type { FileRef } from "../model/workspaceFile.js";
-import { workspaceFile } from "./editorFiles.js";
+import { workspaceFile, encoding } from "./editorFiles.js";
 import {
 	by,
 	count,
@@ -25,20 +26,16 @@ import {
  * its text, which buffer it was (its number, a file's path or untitled),
  * the hash of the disk version it was read at and its cursors.
  */
-export interface EditorHotExitBufferWire {
+export interface EditorHotExitBufferWire
+	extends Omit<DecodedText, "ambiguous"> {
 	readonly number: number;
 	readonly kind: WrittenKind;
 	/** A `file`'s, and no untitled one's. */
 	readonly file?: FileRef;
-	/** Without the BOM; line ends as the buffer has them. */
-	readonly text: string;
 	/** The hash the buffer was read or last written at; `null`: not on disk then. */
 	readonly base: string | null;
-	readonly bom: boolean;
-	/** The encoding it is written in (`editor.encoding`). */
-	readonly encoding: TextEncoding;
 	/** The primary cursor's place, a fallback for a buffer the session does not show. */
-	readonly cursor: { readonly lineNumber: number; readonly column: number };
+	readonly cursor: Pos;
 }
 
 /**
@@ -54,7 +51,7 @@ const kept = {
 	number: count,
 	base: nullable(text),
 	bom: flag,
-	encoding: by(isTextEncoding, "an encoding"),
+	encoding,
 	cursor: record({ lineNumber: count, column: count }),
 };
 /** A modified buffer, with `of` it: a file's, or an untitled one, which names none. */

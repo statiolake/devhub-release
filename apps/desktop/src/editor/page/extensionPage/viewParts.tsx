@@ -16,7 +16,7 @@
  * `viewKeys.ts`); its `/` and `?` line is `ViewLine` here, under the view.
  */
 
-import { keysBack } from "../../../shell/window/focusAt";
+import { isLaidOut, keysBack } from "../../../shell/window/focusAt";
 import { ownBox } from "../../../shell/cssZoom";
 import {
   useEffect,
@@ -495,7 +495,8 @@ export function ComposerView({
         (now.submit.key !== undefined && read.key === now.submit.key);
       if (submit) {
         event.preventDefault();
-        page.endComment(region, "submit");
+        // Held down, it is one submit: a comment is posted once.
+        if (!event.repeat) page.endComment(region, "submit");
       } else if (now.cancel.key !== undefined && read.key === now.cancel.key) {
         event.preventDefault();
         page.endComment(region, "cancel");
@@ -559,7 +560,7 @@ export function ComposerView({
  * frame, and only in sight): a detached or hidden element takes no focus.
  */
 export function focusWhenPlaced(element: HTMLElement, tries = 40): void {
-  if (element.isConnected && element.getClientRects().length > 0) {
+  if (isLaidOut(element)) {
     element.focus();
   } else if (tries > 0) {
     setTimeout(() => {

@@ -8,12 +8,13 @@
 import { lessMotion } from "../motion.testKit";
 import { HandFrames } from "../frames.testKit";
 import { needs } from "../../model/needs.testKit";
-import { anAgentId } from "../../model/ids.testKit";
+import { anAgentId, anAgentProfileId } from "../../model/ids.testKit";
 import { gateId, taskId } from "../../model/orchestrationIds";
 import {
   regrouped,
   tasksIn,
   aPlanNodeWire,
+  aTaskAgentWire,
 } from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
 import { join } from "node:path";
@@ -45,10 +46,12 @@ import {
   moveOrchestratorTask,
   openFull,
   toGraph,
+  gateButton,
 } from "./orchestratorBoard.testKit";
 import { PLAN } from "./orchestratorPlan.testKit";
 import { readSheet } from "../../../test/sheet";
 import { THIS_MACHINE } from "../../model/machineId";
+import { openPopover } from "./orchestratorBoard.testKit";
 
 /** A press on the item in the bar. */
 function pressBarItem(id: string): void {
@@ -71,9 +74,7 @@ describe("the グラフ tab", () => {
       count: 1,
     });
     pressBarItem("orchestrator.answer");
-    const first = screen.getByRole("button", {
-      name: /%1 本番マイグレーションの実行承認/u,
-    });
+    const first = gateButton();
     expect(first).toHaveFocus();
     // The only one: pressed again, the same node.
     pressBarItem("orchestrator.answer");
@@ -165,9 +166,7 @@ describe("the グラフ tab", () => {
           run: { running: [], limit: 5, order: [1].map(taskId) },
         },
       });
-      const node = screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認/u,
-      });
+      const node = gateButton();
       pressBarItem("orchestrator.answer");
       // The keys at once; the scroll not yet: it glides.
       expect(node).toHaveFocus();
@@ -230,9 +229,7 @@ describe("the グラフ tab", () => {
           run: { running: [], limit: 5, order: [1].map(taskId) },
         },
       });
-      const node = screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認/u,
-      });
+      const node = gateButton();
       fireEvent.click(
         screen.getByRole("button", { name: "↓ さらに 1 件が回答待ち" }),
       );
@@ -406,20 +403,17 @@ describe("the グラフ tab", () => {
     { timeout: 90_000, ...needs(lacksLayout) },
     async () => {
       lessMotion();
-      const agent = (id: string, status: "working" | "idle") => ({
-        agentId: id,
-        name: `member ${id}`,
-        profileId: "claude",
-        machine: THIS_MACHINE,
-        folder: "/w",
-        sessions: [],
-        startedAt: 0,
-        workedAt: 0,
-        seenAt: 0,
-        live: true,
-        status,
-        resumable: false,
-      });
+      const agent = (id: string, status: "working" | "idle") =>
+        aTaskAgentWire({
+          agentId: anAgentId(id),
+          name: `member ${id}`,
+          profileId: anAgentProfileId("claude"),
+          machine: THIS_MACHINE,
+          folder: "/w",
+          live: true,
+          status,
+          resumable: false,
+        });
       mount({
         ...BOARD,
         tasks: regrouped(BOARD, {
@@ -428,7 +422,7 @@ describe("the グラフ tab", () => {
               id: taskId(2),
               title: "ログインの 500 を直す",
               state: "processing",
-              agents: [agent("a2", "working")] as never,
+              agents: [agent("a2", "working")],
             }),
             taskWire({
               id: taskId(3),
@@ -843,9 +837,21 @@ describe("the グラフ tab", () => {
     expect(moveOrchestratorTask).not.toHaveBeenCalled();
 
     fireEvent.keyDown(root, { altKey: true, key: "ArrowUp" });
-    expect(moveOrchestratorTask).toHaveBeenCalledExactlyOnceWith(2, 1, true);
+    expect(moveOrchestratorTask).toHaveBeenCalledExactlyOnceWith(2, {
+      before: 1,
+    });
     fireEvent.click(root);
     expect(root).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("opens a gate once for a key held down", () => {
+    mount(PLAN);
+    toGraph();
+    const gate = screen.getByRole("button", { name: /^ゲート 1 /u });
+    fireEvent.keyDown(gate, { key: "Enter" });
+    fireEvent.keyDown(gate, { key: "Enter", repeat: true });
+    // Held down, it is one press.
+    expect(gate).toHaveAttribute("aria-expanded", "true");
   });
 
   it("draws out a node's lines in and out while it is pointed at or focused", () => {
@@ -880,7 +886,7 @@ describe("the グラフ tab", () => {
 describe("the plan's two rules for a node and its popover", () => {
   const popoverOf = (node: HTMLElement): HTMLElement => {
     fireEvent.click(node);
-    return document.querySelector<HTMLElement>(".orchestrator-graph-popover")!;
+    return openPopover()!;
   };
   const shut = (popover: HTMLElement) => {
     fireEvent.keyDown(popover, { key: "Escape" });

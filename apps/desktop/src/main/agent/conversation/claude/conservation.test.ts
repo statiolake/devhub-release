@@ -1,6 +1,12 @@
 import { type RecordedLine } from "../recorded.testKit.js";
 import { seeded } from "../../../../model/random.testKit.js";
-import { SESSION, echo, init, result } from "./adapter.testKit.js";
+import {
+	SESSION,
+	echo,
+	init,
+	result,
+	controlAnswer,
+} from "./adapter.testKit.js";
 import { sessionId } from "../../../../model/ids.js";
 import { entryId } from "../../../../model/conversation.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -11,11 +17,12 @@ import {
 	conservationProblems,
 	sendAccount,
 	PageFold,
-	ledgerProblems,
 } from "../conservation.testKit.js";
 import { ClaudeAdapter } from "./adapter.js";
 import { SendLedger } from "../../../../model/sendLedger.js";
 import { noticeAccount } from "../noticeAccount.testKit.js";
+import { aSend } from "../commands.testKit.js";
+import { ledgerProblems } from "../../../../model/sendLedger.testKit.js";
 
 const json = (value: unknown) => JSON.stringify(value);
 
@@ -71,16 +78,7 @@ class Walk {
 		const { request_id } = JSON.parse(greeting.line) as {
 			request_id: string;
 		};
-		this.received(
-			json({
-				type: "control_response",
-				response: {
-					subtype: "success",
-					request_id,
-					response: { commands: [], models: [] },
-				},
-			}),
-		);
+		this.received(controlAnswer(request_id, { commands: [], models: [] }));
 		this.received(INIT);
 	}
 
@@ -103,19 +101,11 @@ function step(walk: Walk, random: () => number): void {
 		list[Math.floor(random() * list.length)]!;
 	if (pick < 0.25) {
 		const injected = random() < 0.5;
-		walk.perform({
-			kind: "send",
-			text: at(TEXTS),
-			images: [],
-			origin: injected ? "injection" : "person",
-		});
+		walk.perform(
+			aSend(at(TEXTS), { origin: injected ? "injection" : "person" }),
+		);
 	} else if (pick < 0.3) {
-		walk.perform({
-			kind: "send",
-			text: at(COMMANDS),
-			images: [],
-			origin: "person",
-		});
+		walk.perform(aSend(at(COMMANDS)));
 	} else if (pick < 0.5) {
 		walk.received(echo(at(TEXTS), walk.uuid()));
 	} else if (pick < 0.7) {
@@ -186,8 +176,7 @@ describe("the messages written to Claude", () => {
 
 	it("drops the words passed over when a later message is taken, but not a command written before it", () => {
 		const walk = new Walk();
-		const send = (text: string) =>
-			walk.perform({ kind: "send", text, images: [], origin: "person" });
+		const send = (text: string) => walk.perform(aSend(text));
 		send("go on");
 		send("/cost");
 		send("look");
@@ -223,23 +212,23 @@ describe("the messages written to Claude", () => {
 
 	it("names what a restart, a rewind and a resume drop", () => {
 		const walk = new Walk();
-		walk.perform({ kind: "send", text: "go on", images: [], origin: "person" });
+		walk.perform(aSend("go on"));
 		walk.startedAgain(RESTART_MARK);
 		expect(walk.adapter.transcript.dropped).toEqual([
 			{ send: "sent:1", reason: "cli_gone" },
 		]);
-		walk.perform({ kind: "send", text: "look", images: [], origin: "person" });
+		walk.perform(aSend("look"));
 		const uuid = walk.uuid();
 		walk.received(echo("look", uuid));
 		walk.received(RESULT);
-		walk.perform({ kind: "send", text: "go on", images: [], origin: "person" });
+		walk.perform(aSend("go on"));
 		// Rewound to before "look": it goes with its entry; "go on" was never taken.
 		walk.startedAgain(rewindMark(entryId(`user:${uuid}`), false));
 		expect(walk.adapter.transcript.dropped.slice(1)).toEqual([
 			{ send: "sent:3", reason: "cli_gone" },
 			{ send: "sent:2", reason: "left" },
 		]);
-		walk.perform({ kind: "send", text: "look", images: [], origin: "person" });
+		walk.perform(aSend("look"));
 		walk.startedAgain(resumeMark(sessionId("other")));
 		expect(walk.adapter.transcript.dropped.at(-1)).toEqual({
 			send: "sent:4",
@@ -250,9 +239,9 @@ describe("the messages written to Claude", () => {
 
 	it("are answered by the turn that took them; one never taken by no turn's end, until a turn takes it", () => {
 		const walk = new Walk();
-		walk.perform({ kind: "send", text: "go on", images: [], origin: "person" });
+		walk.perform(aSend("go on"));
 		walk.received(echo("go on", walk.uuid()));
-		walk.perform({ kind: "send", text: "look", images: [], origin: "person" });
+		walk.perform(aSend("look"));
 		walk.received(RESULT);
 		const ends = () =>
 			walk.adapter.transcript.entries.flatMap((entry) =>
@@ -272,8 +261,7 @@ describe("the messages written to Claude", () => {
 });
 
 describe("whether Claude has a turn open", () => {
-	const send = (walk: Walk, text: string) =>
-		walk.perform({ kind: "send", text, images: [], origin: "person" });
+	const send = (walk: Walk, text: string) => walk.perform(aSend(text));
 	const open = (walk: Walk) => walk.adapter.transcript.turnOpen;
 	const rewindable = (walk: Walk) =>
 		walk.adapter.transcript.entries.find(
@@ -414,8 +402,7 @@ describe("whether Claude has a turn open", () => {
 describe("Claude echoing one message twice, under one uuid", () => {
 	it("takes the first, skips the second with a warning and a log, and goes on", () => {
 		const walk = new Walk();
-		const send = (text: string) =>
-			walk.perform({ kind: "send", text, images: [], origin: "person" });
+		const send = (text: string) => walk.perform(aSend(text));
 		send("go on");
 		send("go on");
 		const uuid = walk.uuid();
@@ -471,7 +458,7 @@ describe("a message DevHub injects", () => {
 	it("is named by the adapter, sending, taken, answered and passed over, and a replay names it the same", () => {
 		const walk = new Walk();
 		const injected = (text: string) =>
-			walk.perform({ kind: "send", text, images: [], origin: "injection" });
+			walk.perform(aSend(text, { origin: "injection" }));
 		injected("go on");
 		expect(JSON.parse(walk.lines.at(-1)!.line)).toMatchObject({
 			devhub_origin: "injection",
@@ -486,7 +473,7 @@ describe("a message DevHub injects", () => {
 			),
 		).toEqual(["sent:1"]);
 		walk.received(RESULT);
-		walk.perform({ kind: "send", text: "look", images: [], origin: "person" });
+		walk.perform(aSend("look"));
 		injected("go on");
 		quietly(() => walk.received(echo("go on", walk.uuid())));
 		walk.received(RESULT);
@@ -508,7 +495,7 @@ describe("a message DevHub injects", () => {
 		const walk = new Walk();
 		const ids = new Set<string>();
 		const write = (text: string) => {
-			walk.perform({ kind: "send", text, images: [], origin: "injection" });
+			walk.perform(aSend(text, { origin: "injection" }));
 			const id = walk.adapter.transcript.sending.at(-1)?.id;
 			expect(id).toBeDefined();
 			expect(ids.has(id!), id).toBe(false);
@@ -533,7 +520,7 @@ describe("the account of what DevHub wrote, broken in the fold", () => {
 		const walk = new Walk();
 		const breakOnce = () =>
 			vi.spyOn(SendLedger.prototype, "isEntered").mockReturnValueOnce(false);
-		walk.perform({ kind: "send", text: "go on", images: [], origin: "person" });
+		walk.perform(aSend("go on"));
 		// A ledger that loses count once: the message it holds is no entry.
 		const lost = breakOnce();
 		onTestFinished(() => lost.mockRestore());
@@ -557,7 +544,7 @@ describe("the account of what DevHub wrote, broken in the fold", () => {
 		const fold = walk.adapter.fold;
 		expect(fold.account().ends.map((end) => end.answers)).toEqual([["sent:1"]]);
 		// A second break is said again, not once per kind.
-		walk.perform({ kind: "send", text: "look", images: [], origin: "person" });
+		walk.perform(aSend("look"));
 		const again = breakOnce();
 		const second = quietly(() => walk.received(echo("look", walk.uuid())));
 		again.mockRestore();

@@ -16,6 +16,7 @@
  *   (`deliverExtension`).
  */
 
+import type { ExtensionServiceOptions } from "./service.js";
 import type { MachineId } from "../../model/machineId.js";
 import { readFileSync } from "node:fs";
 import type {
@@ -23,18 +24,12 @@ import type {
 	BrokerExtension,
 } from "../../ipc/extensionBroker.js";
 import { parseHostGrants } from "../../model/extensions/capabilities.js";
-import type { Config } from "../../model/config.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 import { deliverExtension } from "./deliver.js";
 import { installedExtensions, keptAsset } from "./installed.js";
-import type { ExtensionLock } from "./lock.js";
 
-export interface RunningExtensionsOptions {
-	/** `<userData>/extensions`. */
-	readonly root: string;
-	/** Read when asked for: one that cannot be read is said then (`installedExtensions`). */
-	readonly lock: () => ExtensionLock;
-	readonly config: () => Config["extensions"];
+export interface RunningExtensionsOptions
+	extends Pick<ExtensionServiceOptions, "root" | "lock" | "config"> {
 	/** This Mac's runtime id: a part there runs from the unpacked directory. */
 	readonly localId: MachineId;
 	readonly log: (line: string) => void;

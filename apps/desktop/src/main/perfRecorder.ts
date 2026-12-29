@@ -32,7 +32,7 @@ export function startMainPerf(): void {
 	ticking = setInterval(() => {
 		const now = Date.now();
 		const lag = now - last - LAG_TICK_MS;
-		if (lag >= KEPT_LAG_MS) lags.add({ at: last + LAG_TICK_MS, lag });
+		if (lag >= KEPT_LAG_MS) lags.add({ at: last + LAG_TICK_MS, lagMs: lag });
 		last = now;
 	}, LAG_TICK_MS);
 	ticking.unref?.();

@@ -5,6 +5,7 @@
  */
 
 import { asRecord } from "../../model/record.js";
+import { machineScript } from "../runtime/machineScript.js";
 
 /**
  * A container terminal as it was made: all that is needed to ask the
@@ -82,10 +83,7 @@ export function containerTerminalArgv(
 		"-w",
 		folder,
 		terminal.containerId,
-		"/bin/sh",
-		"-c",
-		CONTAINER_SHELL_SCRIPT,
-		"devhub-container-shell",
+		...machineScript(CONTAINER_SHELL_SCRIPT, [], "devhub-container-shell"),
 	];
 }
 
@@ -135,10 +133,10 @@ export function containerJobsArgv(
 		"exec",
 		...asUser(terminal),
 		terminal.containerId,
-		"/bin/sh",
-		"-c",
-		CONTAINER_JOBS_SCRIPT,
-		"devhub-container-jobs",
-		terminal.mark,
+		...machineScript(
+			CONTAINER_JOBS_SCRIPT,
+			[terminal.mark],
+			"devhub-container-jobs",
+		),
 	];
 }

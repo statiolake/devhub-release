@@ -5,22 +5,28 @@
  * nothing.
  */
 
-import { sameLogin, type IssueReference } from "../../model/github.js";
-import { gitHubRefused } from "../shell/githubHttp.js";
-import { asRecord, recordsIn, listIn } from "../../model/record.js";
-import { PROJECT_SCOPE_FIX } from "../../model/projectStatus.js";
-import { holdOn } from "../../model/githubBudget.js";
-import { parseProjectRef } from "../../model/projectRef.js";
 import {
 	type GitHubItem,
-	issueName,
-	type ItemState,
+	type GitHubItemId,
 	type KnownItem,
-	linkKey,
-	parseGitHubItemUrl,
 	type PullState,
 	type PullSummary,
+	distinctItems,
+	gitHubItemUrl,
+	issueName,
+	itemId,
+	parseGitHubItemUrl,
+	sameLogin,
+	type ItemSummary,
 } from "../../model/github.js";
+import { gitHubRefused } from "../shell/githubHttp.js";
+import { asRecord, recordsIn, listIn } from "../../model/record.js";
+import {
+	CARD_ACCESS_WORDS,
+	PROJECT_SCOPE,
+	PROJECT_SCOPE_FIX,
+} from "../../model/projectStatus.js";
+import type { ProjectSeen } from "../../model/github.js";
 import {
 	type GraphQlError,
 	saysRateLimit,
@@ -30,7 +36,7 @@ import {
 import {
 	GitHubUnavailable,
 	limitReached,
-	gitHubBudgets,
+	heldUntil,
 } from "../shell/githubHttp.js";
 import {
 	boardsOf,
@@ -59,15 +65,13 @@ export interface LaneOption {
  * One answer of a pull request's details, asked by its node id: how it stood
  * then and its own part (`KnownItem.pull`).
  */
-export interface PullReading {
-	readonly nodeId: string;
+export interface PullReading extends Pick<ItemSummary, "nodeId" | "state"> {
 	/** Which pull request it is, by the URL it gave. */
 	readonly item: GitHubItem;
-	readonly state: ItemState;
 	readonly pull: PullState;
 	/**
 	 * Where its review threads go on past the page read (more than
-	 * `ITEMS_PER_PAGE`): what `pull` says of them (`conversations`,
+	 * `GITHUB_PAGE`): what `pull` says of them (`conversations`,
 	 * `awaiting`, `commentMarkers`) is not whole. A reading so is a miss
 	 * (`KnownItems.detailsOf`), and a read on demand pages through the rest
 	 * (`readNow`).
@@ -85,10 +89,10 @@ export interface GitHubReading {
 		/** How many the whole search has, by GitHub's count. */
 		readonly count?: number;
 	};
-	/** The linked items read by URL, by the URL asked (as asked). */
-	readonly linked: ReadonlyMap<string, KnownItem>;
-	/** The registered Projects looked at: their titles. */
-	readonly titles: ReadonlyMap<string, string>;
+	/** The linked items read, by the id each was asked under (GitHub may give it another name). */
+	readonly linked: ReadonlyMap<GitHubItemId, KnownItem>;
+	/** The registered Projects looked at, by the ref each was asked by. */
+	readonly projects: ReadonlyMap<string, ProjectSeen>;
 	/** And their lanes, the Status field's options (absent: no such field). */
 	readonly lanes: ReadonlyMap<string, readonly LaneOption[]>;
 	readonly pulls: ReadonlyMap<string, PullReading>;
@@ -113,23 +117,8 @@ export function githubRefused(
 	limited: boolean,
 ): Error {
 	const words = said.join("; ");
-	if (limited)
-		return limitReached(
-			words,
-			holdOn(gitHubBudgets().graphql, Date.now())?.until,
-		);
+	if (limited) return limitReached(words, heldUntil("graphql"));
 	return new Refusal(words, gitHubRefused(words));
-}
-
-/** An Issue's URL as REST names it, or a refusal to write by anything else. */
-export function issueOfUrl(url: string): IssueReference {
-	const item = parseGitHubItemUrl(url);
-	if (item?.kind !== "issue")
-		throw new Refusal(
-			`Not a GitHub Issue: ${url}`,
-			`${url} は GitHub の Issue ではありません。`,
-		);
-	return item;
 }
 
 export function str(value: unknown): string | undefined {
@@ -193,9 +182,11 @@ function linksOf(
 	const urls = [
 		...field(closing).map((one) => str(one["url"])),
 		...[...connected].flatMap(([url, on]) => (on ? [url] : [])),
-	].flatMap((url) => (url === undefined ? [] : [url]));
+	];
 	return {
-		related: [...new Set(urls.map(linkKey))],
+		related: distinctItems(
+			urls.flatMap((url) => parseGitHubItemUrl(url ?? "") ?? []),
+		),
 		...(missing.length === 0
 			? {}
 			: {
@@ -415,18 +406,18 @@ export function parseThreadsPage(
 }
 
 /** What a missing `read:project` scope is fixed with. */
-export const MISSING_SCOPE_FIX = `${PROJECT_SCOPE_FIX} (Projects need the read:project scope)`;
+export const MISSING_SCOPE_FIX = `${PROJECT_SCOPE_FIX}（Project を読むには ${PROJECT_SCOPE} のスコープが必要です）`;
 
 /** What the request asked, by the names its answer's fields carry. */
 export interface AskedNames {
 	/** The registered Projects looked at (`p0` is the first). */
 	readonly boards: readonly string[];
-	/** The linked items' URLs (`l0` is the first). */
-	readonly linked: readonly string[];
+	/** The linked items (`l0` is the first). */
+	readonly linked: readonly GitHubItem[];
 }
 
 /**
- * One of GitHub's complaints, saying where it is from: the Project its
+ * One of GitHub's complaints in its own words, after where it is from: the Project its
  * `path` names (`p0`), the search, a linked item (`l0`), the pull request
  * details, or the whole request.
  */
@@ -438,13 +429,13 @@ export function problemOf(error: GraphQlError, asked: AskedNames): string {
 		board !== undefined
 			? `Project ${board}`
 			: link !== undefined
-				? `linked item ${link}`
+				? `リンクした項目 ${gitHubItemUrl(link)}`
 				: head === "search"
-					? "searching"
+					? "検索"
 					: head === "pulls"
-						? "pull request details"
+						? "プルリクエストの詳細"
 						: undefined;
-	const message = error.message ?? error.type ?? "an error without a message";
+	const message = error.message ?? error.type ?? "エラー（説明なし）";
 	return [
 		where === undefined ? `GitHub: ${message}` : `${where}: ${message}`,
 		...(saysScopeMissing(error) ? [MISSING_SCOPE_FIX] : []),
@@ -467,25 +458,25 @@ export function parseReading(
 	if (data === undefined || viewer === undefined)
 		throw problems.length > 0
 			? githubRefused(problems, limited)
-			: new Refusal(
-					"GitHub answered without data.",
-					"GitHub からの応答に中身がありませんでした。",
-				);
+			: new Refusal("GitHub からの応答に中身がありませんでした。");
 	const found = asRecord(data["search"]);
 	if (asked.search && found === undefined)
 		throw problems.length > 0
 			? githubRefused(problems, limited)
-			: new Refusal(
-					"GitHub answered without the search's result.",
-					"GitHub からの応答に検索の結果がありませんでした。",
-				);
-	const titles = new Map<string, string>();
+			: new Refusal("GitHub からの応答に検索の結果がありませんでした。");
+	const projects = new Map<string, ProjectSeen>();
 	const lanes = new Map<string, readonly LaneOption[]>();
 	for (const [index, board] of asked.boards.entries()) {
 		const at = boardAlias(index);
 		const project = asRecord(asRecord(data[at])?.["projectV2"]);
 		if (project !== undefined) {
-			titles.set(board, str(project["title"]) ?? board);
+			const title = str(project["title"]);
+			const url = str(project["url"]);
+			projects.set(board, {
+				ref: board,
+				...(title === undefined ? {} : { title }),
+				...(url === undefined ? {} : { url }),
+			});
 			const options = asRecord(project["field"])?.["options"];
 			if (Array.isArray(options))
 				lanes.set(
@@ -503,13 +494,13 @@ export function parseReading(
 		// Project the token cannot see, is answered as nothing at all.
 		if (!errors.some((one) => one.path === undefined || one.path[0] === at))
 			problems.push(
-				`Project ${board}: GitHub answered no such Project (no owner ${JSON.stringify(parseProjectRef(board)?.owner ?? board)}, or no Project ${String(parseProjectRef(board)?.number ?? "")} this token can read)`,
+				`Project ${board}: GitHub に見つかりません。番号が違うか、トークンでこの Project を読めません。設定の Project と、${CARD_ACCESS_WORDS}を確かめてください`,
 			);
 	}
-	const linked = new Map<string, KnownItem>();
-	for (const [index, url] of asked.linked.entries()) {
+	const linked = new Map<GitHubItemId, KnownItem>();
+	for (const [index, one] of asked.linked.entries()) {
 		const item = parseItem(asRecord(data[linkedAlias(index)]), viewer);
-		if (item !== undefined) linked.set(url, item);
+		if (item !== undefined) linked.set(itemId(one), item);
 	}
 	let search: GitHubReading["search"];
 	if (asked.search) {
@@ -534,7 +525,7 @@ export function parseReading(
 		viewer,
 		...(search === undefined ? {} : { search }),
 		linked,
-		titles,
+		projects,
 		lanes,
 		pulls,
 		problems,

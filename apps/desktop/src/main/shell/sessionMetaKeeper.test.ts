@@ -132,10 +132,14 @@ describe("SessionMetaKeeper", () => {
 		made.sweep();
 		made.sessionNamed(agents[0]!, sessionId("c-1"));
 		made.sessionNamed(agents[1]!, sessionId("c-2"));
-		expect(made.index.of("claude", sessionId("c-1"))).toMatchObject({
+		expect(
+			made.index.of({ cli: "claude", session: sessionId("c-1") }),
+		).toMatchObject({
 			model: "haiku",
 		});
-		expect(made.index.of("claude", sessionId("c-2"))).toBeUndefined();
+		expect(
+			made.index.of({ cli: "claude", session: sessionId("c-2") }),
+		).toBeUndefined();
 		expect(made.known("claude").get(aSessionId("c-1"))).toMatchObject({
 			model: "haiku",
 		});
@@ -144,7 +148,10 @@ describe("SessionMetaKeeper", () => {
 		agents = [];
 		made.sweep();
 		expect(
-			SessionMetaFile.load(path).index.of("claude", sessionId("c-1")),
+			SessionMetaFile.load(path).index.of({
+				cli: "claude",
+				session: sessionId("c-1"),
+			}),
 		).toMatchObject({
 			model: "haiku",
 		});
@@ -186,7 +193,10 @@ describe("SessionMetaKeeper", () => {
 		});
 		// And after a restart of DevHub.
 		expect(
-			SessionMetaFile.load(path).index.of("claude", sessionId("c-1")),
+			SessionMetaFile.load(path).index.of({
+				cli: "claude",
+				session: sessionId("c-1"),
+			}),
 		).toMatchObject({
 			meta: { parent: "orch", state: "done" },
 			name: "Fixer",
@@ -199,7 +209,9 @@ describe("SessionMetaKeeper", () => {
 		set([agent(anAgentId("a1"), {}, { managed: true })]);
 		kept.sweep();
 		named(anAgentId("a1"), sessionId("c-1"));
-		expect(kept.index.of("claude", sessionId("c-1"))?.managed).toBe(true);
+		expect(
+			kept.index.of({ cli: "claude", session: sessionId("c-1") })?.managed,
+		).toBe(true);
 		expect(kept.known("claude").get(aSessionId("c-1"))?.managed).toBe(true);
 		set([agent(anAgentId("a2"), {}, { args: ["--resume", "c-1"] })]);
 		kept.sweep();
@@ -276,7 +288,9 @@ describe("SessionMetaKeeper", () => {
 		expect(kept.index.records).toEqual([]);
 		// Its CLI names it: written down then, with what it has now.
 		expect(named(anAgentId("a1"), sessionId("c-1"))).toBe(true);
-		expect(kept.index.of("claude", sessionId("c-1"))).toMatchObject({
+		expect(
+			kept.index.of({ cli: "claude", session: sessionId("c-1") }),
+		).toMatchObject({
 			meta: { parent: "orch", state: "working" },
 			managed: true,
 		});
@@ -286,7 +300,9 @@ describe("SessionMetaKeeper", () => {
 		// `/resume` to another session: that one is its session from now on.
 		expect(named(anAgentId("a1"), sessionId("c-2"))).toBe(true);
 		expect(session(anAgentId("a1"))).toBe("c-2");
-		expect(kept.index.of("claude", sessionId("c-2"))).toMatchObject({
+		expect(
+			kept.index.of({ cli: "claude", session: sessionId("c-2") }),
+		).toMatchObject({
 			meta: { parent: "orch", state: "working" },
 		});
 	});
@@ -312,14 +328,16 @@ describe("SessionMetaKeeper", () => {
 		await expect(
 			kept.set("claude", sessionId("c-old"), "role", undefined),
 		).resolves.toEqual({});
-		expect(kept.index.of("claude", sessionId("c-old"))).toBeUndefined();
+		expect(
+			kept.index.of({ cli: "claude", session: sessionId("c-old") }),
+		).toBeUndefined();
 		await expect(
 			kept.set("claude", sessionId("c-old"), "1bad", "x"),
 		).rejects.toThrow(/メタデータのキーにできません/);
 		await expect(
 			kept.set("claude", sessionId("c-live"), "k", "v"),
 		).rejects.toThrow(/agent live's, running now: use 'agent meta live'/);
-		await expect(kept.set("shell", sessionId("s"), "k", "v")).rejects.toThrow(
+		await expect(kept.set("custom", sessionId("s"), "k", "v")).rejects.toThrow(
 			/no metadata/,
 		);
 	});
@@ -333,7 +351,8 @@ describe("SessionMetaKeeper", () => {
 		]);
 		kept.sweep();
 		named(anAgentId("a2"), sessionId("c-2"));
-		const of = (session: string) => kept.index.of("claude", sessionId(session));
+		const of = (session: string) =>
+			kept.index.of({ cli: "claude", session: sessionId(session) });
 		expect(of("c-1")).toMatchObject({ name: "review", named: true });
 		expect(of("c-2")).toBeUndefined();
 		set([
@@ -372,7 +391,7 @@ describe("SessionMetaKeeper", () => {
 		expect(renamed).toEqual([["a3", "review"]]);
 		expect(restored).toEqual([["a3", {}]]);
 		const name = (session: string) =>
-			kept.index.of("claude", sessionId(session))?.name;
+			kept.index.of({ cli: "claude", session: sessionId(session) })?.name;
 		expect([name("c-1"), name("c-2")]).toEqual(["review", "review"]);
 		// `/resume` in one a person named: its own name goes with the session.
 		named(anAgentId("a4"), sessionId("c-9"));
@@ -396,7 +415,9 @@ describe("SessionMetaKeeper", () => {
 		kept.resumedIn(other, sessionId("c-1"));
 		expect(renamed.at(0)).toEqual(["a2", "review"]);
 		expect(restored.at(0)).toEqual(["a2", { role: "x" }]);
-		expect(kept.index.of("claude", sessionId("c-1"))).toMatchObject({
+		expect(
+			kept.index.of({ cli: "claude", session: sessionId("c-1") }),
+		).toMatchObject({
 			meta: { role: "x" },
 			name: "review",
 		});
@@ -414,7 +435,9 @@ describe("SessionMetaKeeper", () => {
 		named(anAgentId("a2"), sessionId("c-2"));
 		named(anAgentId("a2"), sessionId("c-1"));
 		expect(restored).toEqual([["a2", { role: "x" }]]);
-		expect(kept.index.of("claude", sessionId("c-1"))).toMatchObject({
+		expect(
+			kept.index.of({ cli: "claude", session: sessionId("c-1") }),
+		).toMatchObject({
 			meta: { role: "x" },
 			name: "mine",
 		});

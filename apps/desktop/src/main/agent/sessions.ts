@@ -23,14 +23,14 @@ import {
 	type AgentId,
 	type WorkspaceId,
 } from "../../model/ids.js";
-import type { MachineId } from "../../model/machineId.js";
+import type { MachineId, AgentOnMachine } from "../../model/machineId.js";
 import {
 	CancellationToken,
 	type AgentSessionCommand,
 	type AgentTerminalTarget,
 } from "../terminal/ports.js";
 import type { PtyServer, PtySpec } from "../pty/ptyServer.js";
-import { programPid } from "../pty/ptyServer.js";
+import { isTerminal } from "../pty/ptyServer.js";
 
 /** One Agent, as the runtime needs to see it to start it. */
 export interface AgentLaunchSpec extends AgentTerminalTarget {
@@ -156,7 +156,7 @@ export class AgentSessions {
 		// its program ended is not an Agent's and is not taken for a live one;
 		// nor is a Workspace terminal's.
 		return ptys
-			.filter((one) => one.kind !== "terminal" && one.exited === undefined)
+			.filter((one) => !isTerminal(one) && one.exited === undefined)
 			.flatMap((one) => {
 				const agentId = agentIdWritten(one.id);
 				return agentId === undefined
@@ -177,15 +177,14 @@ export class AgentSessions {
 
 	/** The pid of the process an Agent's PTY runs: its command, and so its CLI's. */
 	async panePid(
-		machine: MachineId,
-		agentId: AgentId,
+		at: AgentOnMachine,
 		cancel = new CancellationToken(),
 	): Promise<number> {
-		const ptys = await (await this.#serverFor(machine)).list(cancel);
-		const pty = ptys.find((one) => one.id === agentId);
-		const pid = pty && programPid(pty);
+		const ptys = await (await this.#serverFor(at.machine)).list(cancel);
+		const pty = ptys.find((one) => one.id === at.agentId);
+		const pid = pty?.pid;
 		if (pid === undefined)
-			throw new Error(`Agent ${agentId} has no program running`);
+			throw new Error(`Agent ${at.agentId} has no program running`);
 		return pid;
 	}
 
@@ -195,11 +194,10 @@ export class AgentSessions {
 	 * DevHub's to end throws, because it must stay intact.
 	 */
 	async terminate(
-		machine: MachineId,
-		agentId: AgentId,
+		at: AgentOnMachine,
 		cancel = new CancellationToken(),
 	): Promise<void> {
-		await (await this.#serverFor(machine)).kill(agentId, cancel);
+		await (await this.#serverFor(at.machine)).kill(at.agentId, cancel);
 	}
 }
 

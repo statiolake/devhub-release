@@ -17,6 +17,8 @@
  * until it is handed to main, once; nothing main sends has a value.
  */
 
+import { hasTypedWords } from "../model/listFilter";
+import { AskButton } from "../shell/components/AskButton";
 import { SSH_PASSPHRASE } from "../model/secretUse";
 import { leavesBy } from "../shell/components/shell/leavesBy";
 import { KeyGlyph } from "./glyphs";
@@ -43,7 +45,7 @@ import {
   DEFAULT_NAMESPACE,
   REGISTER_SECRET,
 } from "../model/secretRef";
-import { Answers } from "../shell/components/shell/Answers";
+import { AnswerRow } from "../shell/components/shell/Answers";
 import { Dialog } from "../shell/components/shell/Dialog";
 import type { Readout } from "../model/appError";
 import { failureLine } from "../model/failure";
@@ -64,6 +66,8 @@ import { recordedTime } from "../model/clockTime";
 
 const KEY_FILE = "鍵のファイル";
 
+const KIND = "種類";
+const SITE = "サイト";
 const USER_ID = "ユーザー ID";
 
 const HOST_NAME = "ホスト名";
@@ -98,7 +102,7 @@ function groupOf(row: SecretRowWire): string {
   return row.stored ? KIND_NAMES[row.kind] : SECRET_LISTS[0]!;
 }
 
-function searchable(row: SecretRowWire): string {
+function searchable(row: SecretRowWire): readonly string[] {
   return [
     row.title,
     row.note ?? "",
@@ -108,9 +112,7 @@ function searchable(row: SecretRowWire): string {
       ? []
       : [row.login.user, ...row.login.origins, ...row.login.hints]),
     ...(row.keyFiles ?? []).map((one) => one.file),
-  ]
-    .join("\n")
-    .toLowerCase();
+  ];
 }
 
 /** When it was last used; none where there is nothing to say. */
@@ -260,8 +262,7 @@ function SecretField({
           aria-label={label}
           autoComplete="off"
           spellCheck={false}
-          disabled={busy}
-          readOnly={severalLines}
+          readOnly={busy || severalLines}
           placeholder={severalLines ? "複数行の値を貼り付け済み" : undefined}
           onPaste={(event) => {
             const text = event.clipboardData.getData("text/plain");
@@ -325,25 +326,33 @@ function FormField({
   );
 }
 
+/** What a form a secret is written in is handed. */
+interface SecretFormProps {
+  /** Where its value is kept, in words. */
+  readonly store: string;
+  /** Hand it to main; refused, it rejects with why. */
+  readonly onSave: (request: SecretSaveWire) => Promise<void>;
+}
+
 /**
  * Hand what is in the field to main, once: cleared when main has it, left to
  * be corrected when it was refused, with why.
  */
-function useHandOver(onSave: (request: SecretSaveWire) => Promise<void>) {
+function useHandOver(onSave: SecretFormProps["onSave"]) {
   const typed = useRef<Typed>(undefined);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
   const handOver = (request: (value: string) => SecretSaveWire) => {
     const field = typed.current;
-    if (busy || field === undefined) return;
+    if (busy || field === undefined) return Promise.resolve();
     const value = field.read();
     if (value.trim() === "") {
       setFailure("値を入力してください。");
-      return;
+      return Promise.resolve();
     }
     setBusy(true);
     setFailure(undefined);
-    onSave(request(value))
+    return onSave(request(value))
       .then(
         () => {
           field.clear();
@@ -384,18 +393,17 @@ function SecretInspector({
   onMakeAt,
 }: {
   readonly row: SecretRowWire;
-  readonly store: string;
+  readonly store: SecretFormProps["store"];
   /** Something sent the person here to register this one. */
   readonly asked: boolean;
-  readonly onSave: (request: SecretSaveWire) => Promise<void>;
+  readonly onSave: SecretFormProps["onSave"];
   readonly onRemove: () => void;
   readonly onDismiss: () => void;
   readonly onMakeAt: () => void;
 }) {
   const { typed, busy, failure, handOver } = useHandOver(onSave);
-  const save = () => {
+  const save = () =>
     handOver((value) => ({ kind: "row", ref: row.ref, value }));
-  };
   const what = VALUE_NAMES[row.kind];
   const act = row.stored ? "入れ替え" : "登録";
   const field = row.stored ? `新しい${what}` : what;
@@ -416,7 +424,7 @@ function SecretInspector({
         {row.login === undefined ? null : (
           <>
             {places === undefined || places.sites.length === 0 ? null : (
-              <Row label="サイト">
+              <Row label={SITE}>
                 <Facts>{places.sites}</Facts>
               </Row>
             )}
@@ -482,13 +490,13 @@ function SecretInspector({
               typed={typed}
               focus={asked}
               busy={busy}
-              onEnter={save}
+              onEnter={() => void save()}
             />
           </Row>
         </Group>
       ) : null}
       <FailureNote reason={failure} />
-      <Answers
+      <AnswerRow
         by={{
           // It asks before anything goes: the question's answer is the one
           // that destroys.
@@ -514,17 +522,15 @@ function SecretInspector({
           ) : undefined,
           default:
             row.fixed === undefined ? (
-              <button
-                type="button"
-                className="mac-button"
+              <AskButton
                 // Something is missing until it is registered; a value that
                 // is there is replaced only when the person wants to.
                 data-kind={row.stored ? undefined : "primary"}
-                disabled={busy}
-                onClick={save}
+                busy={busy}
+                ask={save}
               >
                 {act}
-              </button>
+              </AskButton>
             ) : undefined,
         }}
       />
@@ -536,7 +542,7 @@ function SecretInspector({
 
 const NEW_KINDS = [
   ["key", "API キーなど、設定ファイルで使う値"],
-  ["site", "ウェブサイトのログイン"],
+  ["site", "Web サイトのログイン"],
   ["ssh", "SSH のログイン"],
   ["passphrase", SSH_PASSPHRASE],
 ] as const;
@@ -558,9 +564,7 @@ function NewSecret({
   store,
   onSave,
   onDone,
-}: {
-  readonly store: string;
-  readonly onSave: (request: SecretSaveWire) => Promise<void>;
+}: SecretFormProps & {
   readonly onDone: () => void;
 }) {
   const [kind, setKind] = useState<NewKind>("key");
@@ -575,7 +579,7 @@ function NewSecret({
     () => false,
   );
   const { typed, busy, failure, handOver } = useHandOver(onSave);
-  const save = () => {
+  const save = () =>
     handOver((value) => {
       switch (kind) {
         case "key":
@@ -595,7 +599,6 @@ function NewSecret({
           };
       }
     });
-  };
   const field =
     VALUE_NAMES[kind === "key" || kind === "passphrase" ? kind : "login"];
   return (
@@ -604,9 +607,9 @@ function NewSecret({
         heading="新しいシークレット"
         note={`${NEW_NOTES[kind]}${keptWords(store, kind === "key")}`}
       >
-        <Row label="種類">
+        <Row label={KIND}>
           <Popup
-            label="種類"
+            label={KIND}
             value={kind}
             options={NEW_KINDS}
             onChange={(next) => {
@@ -636,9 +639,9 @@ function NewSecret({
           </Row>
         ) : (
           <>
-            <Row label={kind === "ssh" ? HOST_NAME : "サイト"}>
+            <Row label={kind === "ssh" ? HOST_NAME : SITE}>
               <FormField
-                label={kind === "ssh" ? HOST_NAME : "サイト"}
+                label={kind === "ssh" ? HOST_NAME : SITE}
                 value={site}
                 placeholder={
                   kind === "ssh"
@@ -672,12 +675,12 @@ function NewSecret({
             typed={typed}
             focus={false}
             busy={busy}
-            onEnter={save}
+            onEnter={() => void save()}
           />
         </Row>
       </Group>
       <FailureNote reason={failure} />
-      <Answers
+      <AnswerRow
         by={{
           cancel: (
             <button
@@ -690,15 +693,9 @@ function NewSecret({
             </button>
           ),
           default: (
-            <button
-              type="button"
-              className="mac-button"
-              data-kind="primary"
-              disabled={busy}
-              onClick={save}
-            >
+            <AskButton data-kind="primary" busy={busy} ask={save}>
               登録
-            </button>
+            </AskButton>
           ),
         }}
       />
@@ -723,11 +720,11 @@ export function SecretsSection({
   const seen = useRef<number>(undefined);
   const leave = useLeave();
 
-  const needle = query.trim().toLowerCase();
   const all = list?.rows ?? [];
   const shown = SECRET_LISTS.flatMap((group) =>
     all.filter(
-      (row) => groupOf(row) === group && searchable(row).includes(needle),
+      (row) =>
+        groupOf(row) === group && hasTypedWords(query, ...searchable(row)),
     ),
   );
   const { selected, form, select, selectFirst } = useSelection(
@@ -847,6 +844,7 @@ export function SecretsSection({
           what: "シークレット",
           query,
           onQuery: (next) => {
+            clear();
             setQuery(next);
             selectFirst();
           },

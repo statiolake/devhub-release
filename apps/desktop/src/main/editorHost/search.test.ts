@@ -40,6 +40,7 @@ import {
 	FAKE_ENVIRONMENT,
 } from "../runtime/sshRuntime.testKit.js";
 import { bothRead } from "../../model/refusal.js";
+import { shellProgram } from "../../model/scratch.testKit.js";
 
 withFakeSsh();
 
@@ -409,10 +410,7 @@ describe("the search with a scripted rg", () => {
 	/** A script that is the `rg` the runtime delivers: its path. */
 	async function rg(script: string): Promise<string> {
 		const folder = await mkdtemp(join(tools, "t-"));
-		await writeFile(join(folder, "rg"), `#!/bin/sh\n${script}\n`, {
-			mode: 0o755,
-		});
-		return join(folder, "rg");
+		return shellProgram(join(folder, "rg"), script);
 	}
 
 	const scripted = (path: string): Runtime =>

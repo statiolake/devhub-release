@@ -3,8 +3,7 @@
  *
  * Two globals, because Settings does two unrelated things. Everything it is
  * *for* is `window.devhubSettings`, families no other page may ask
- * (`ipc/settings.ts`): read the config, save it against the revision it was
- * drafted from, reload, re-resolve the runtimes, reach the two diagnostics
+ * (`ipc/settings.ts`): read the config, ask for a change of it, reload, re-resolve the runtimes, reach the two diagnostics
  * affordances. `window.devhub` carries only what every DevHub page has — the
  * palette this window wears, a crash of the page told to main
  * (`PageBoundary`), a failure's 「詳細をコピー」 (`writeClipboard`), and a

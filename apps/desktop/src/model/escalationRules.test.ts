@@ -1,10 +1,9 @@
+import { requestId } from "./conversation.js";
+import { taskSubject } from "./subject.js";
+import { linkId } from "./github.js";
 import type { RaisedBy } from "./screening.js";
 import { anAgentId } from "./ids.testKit.js";
-import {
-  credentialQuestionMarks,
-  readCredentialQuestionMarks,
-  type ConditionKind,
-} from "./condition.js";
+import { taskCondition, type Condition } from "./condition.js";
 import {
   taskId,
   troubleId,
@@ -43,7 +42,7 @@ import {
   reraiseRequest,
   withdrawInFile,
 } from "./escalationRules.js";
-import { type TasksFile } from "./tasksFile.js";
+import type { TasksFile } from "./tasksFile.js";
 import { tasksFromJson, tasksJson } from "./tasksStorage/current/file.js";
 import { editTask } from "./tasks.js";
 import { fileWith } from "./tasks.testKit.js";
@@ -170,7 +169,8 @@ describe("raising one", () => {
 describe("where an approval's pull request was as it was shown", () => {
   const { screening: _screening, ...request } = ask(taskId(1));
   void _screening;
-  const first = { pull: PULL, head: "a", own: "b" };
+  const pull = linkId(PULL);
+  const first = { pull, head: "a", own: "b" };
 
   it("is kept from its first showing, and read back", () => {
     const drafted = raiseEscalation(fileWith(1), request, 10);
@@ -194,7 +194,7 @@ describe("where an approval's pull request was as it was shown", () => {
     };
     expect(
       promoteDraft(held, escalationId(1), 40, {
-        pull: PULL,
+        pull,
         head: "c",
         own: "c",
       }).escalation.shownHeads,
@@ -204,7 +204,7 @@ describe("where an approval's pull request was as it was shown", () => {
   it("has the member's own filled in once, on its task's pending ones, when git answers after it was shown", () => {
     const drafted = raiseEscalation(fileWith(2), request, 10);
     const shown = promoteDraft(drafted.file, escalationId(1), 20, {
-      pull: PULL,
+      pull,
       head: "a",
     }).file;
     expect(fillOwnHead(shown, taskId(2), "b")).toBe(shown);
@@ -274,32 +274,39 @@ describe("drafts on a task", () => {
 });
 
 describe("DevHub's raise beside the task's escalations (no tracking task for a taken slot)", () => {
-  const devhub = (marks: string, kind: ConditionKind = "permission") => ({
+  const devhub = (agent: string) => ({
     taskId: taskId(1),
-    condition: { subject: "task 1", kind, marks },
-    title: `DevHub ${marks}`,
+    condition: taskCondition("permission", taskId(1), {
+      agentId: anAgentId(agent),
+      request: requestId("r1"),
+    }),
+    title: `DevHub ${agent}`,
     markdown: "確認を待っている",
   });
 
   it("is raised on the task it is given, beside whatever is shown or screened there; nothing while one stands for its condition; a task not open is a DevHub bug, thrown", () => {
-    const free = raiseByDevhub(fileWith(1), devhub("agent=a1"), taskId(1), 20);
+    const free = raiseByDevhub(fileWith(1), devhub("a1"), taskId(1), 20);
     expect(free.raised.kind).toBe("raised");
     expect(free.raised.escalation).toMatchObject({
       id: 1,
       taskId: 1,
       kind: "question",
       origin: "devhub",
-      condition: { subject: "task 1", kind: "permission", marks: "agent=a1" },
+      condition: {
+        subject: { kind: "task", id: 1 },
+        kind: "permission",
+        marks: { agentId: "a1" },
+      },
     });
     expect(free.raised.escalation.question.options).toBeUndefined();
     expect(
-      raiseByDevhub(free.file, devhub("agent=a1"), taskId(1), 21).raised.kind,
+      raiseByDevhub(free.file, devhub("a1"), taskId(1), 21).raised.kind,
     ).toBe("stands");
     for (const shown of [
       raise(fileWith(1), leaderAsk(taskId(1))).file,
       raise(fileWith(1), ask(taskId(1))).file,
     ]) {
-      const beside = raiseByDevhub(shown, devhub("agent=a1"), taskId(1), 20);
+      const beside = raiseByDevhub(shown, devhub("a1"), taskId(1), 20);
       expect(beside.raised.kind).toBe("raised");
       expect(beside.raised.escalation.taskId).toBe(1);
       expect(beside.file.escalations.filter(isPending)).toHaveLength(2);
@@ -311,12 +318,7 @@ describe("DevHub's raise beside the task's escalations (no tracking task for a t
 
   it("a withdrawal takes only the one withdrawn: DevHub's beside it stands", () => {
     const shown = raise(fileWith(1), leaderAsk(taskId(1)));
-    const beside = raiseByDevhub(
-      shown.file,
-      devhub("agent=a1"),
-      taskId(1),
-      20,
-    ).file;
+    const beside = raiseByDevhub(shown.file, devhub("a1"), taskId(1), 20).file;
     const kept = withdrawInFile(beside, escalationId(1), "取り下げ", 30);
     expect(kept.escalation.withdrawn).toEqual({ at: 30, note: "取り下げ" });
     expect(
@@ -374,7 +376,7 @@ describe("raising one again (escalation reraise)", () => {
     // In screening: not amended in place, raised again once withdrawn.
     expect(() =>
       editDraft(first.file, escalationId(1), anAgentId("w"), { title: "x" }),
-    ).toThrow(/screening: 審査中[^]*escalation new/u);
+    ).toThrow(/screening: 代理判断待ち[^]*escalation new/u);
     // Another's (the leader in its screening turn): never rewritten, sent
     // back to its raiser to fix and raise anew.
     expect(() =>
@@ -382,7 +384,7 @@ describe("raising one again (escalation reraise)", () => {
         title: "x",
       }),
     ).toThrow(
-      /ほかの者 \(w\) が上げたもの[^]*リーダーはマスターの代理で、メンバーのエスカレーションの文面を直しません[^]*escalation screen 1 answer --text[^]*escalation new/u,
+      /ほかの者 \(w\) が上げたもの[^]*リーダーはメンバーのエスカレーションの文面を直しません[^]*escalation screen 1 answer --text[^]*escalation new/u,
     );
     // Withdrawn: reraise as it was, or a new one for changed words; never edit.
     const back = withdrawInFile(
@@ -688,9 +690,9 @@ describe("the two slots: what a raise does beside what the task holds", () => {
             {
               taskId: taskId(1),
               condition: {
-                subject: "task 1",
+                subject: taskSubject(taskId(1)),
                 kind: "permission",
-                marks: "x",
+                marks: { agentId: anAgentId("x"), request: requestId("r1") },
               },
               title: "DevHub",
               markdown: "確認を待っている",
@@ -740,13 +742,13 @@ describe("the two slots: what a raise does beside what the task holds", () => {
       {
         taskId: taskId(1),
         condition: {
-          subject: "task 1",
+          subject: taskSubject(taskId(1)),
           kind: "credential_question",
-          marks: credentialQuestionMarks({
+          marks: {
             agentId: anAgentId("a1"),
             question: "q3",
             since: 5,
-          }),
+          },
         },
         title: "シークレットの確認",
         markdown: "待っている",
@@ -756,7 +758,7 @@ describe("the two slots: what a raise does beside what the task holds", () => {
       20,
     ).raised.escalation;
     expect(raised.kind).toBe("credential_question");
-    expect(readCredentialQuestionMarks(raised.condition!.marks)).toEqual({
+    expect(raised.condition!.marks).toEqual({
       agentId: "a1",
       question: "q3",
       since: 5,
@@ -776,12 +778,18 @@ describe("the two slots: what a raise does beside what the task holds", () => {
 });
 
 describe("the person's answer to a CLI's prompt", () => {
-  const asked = (marks: string, kind: ConditionKind = "permission") =>
+  const ask = (request: string) => ({
+    agentId: anAgentId("a1"),
+    request: requestId(request),
+  });
+  const asked = (
+    condition: Condition = taskCondition("permission", taskId(1), ask("r1")),
+  ) =>
     raiseByDevhub(
       fileWith(1),
       {
         taskId: taskId(1),
-        condition: { subject: "task 1", kind, marks },
+        condition,
         title: "許可の確認",
         markdown: "ツールを実行してよいか",
         options: ["許可", "拒否"],
@@ -791,11 +799,11 @@ describe("the person's answer to a CLI's prompt", () => {
     ).raised.escalation;
 
   it("is the latest they gave to that very prompt, never one a leader's turn gave, nor one still open", () => {
-    const early = answerEscalation(asked("a1 r1"), "拒否", 30, "拒否");
-    const late = answerEscalation(asked("a1 r1"), "許可", 40, "許可");
-    expect(promptAnswered([late, early], "a1 r1")).toBe(late);
-    expect(promptAnswered([late, early], "a1 r2")).toBeUndefined();
-    expect(promptAnswered([asked("a1 r1")], "a1 r1")).toBeUndefined();
+    const early = answerEscalation(asked(), "拒否", 30, "拒否");
+    const late = answerEscalation(asked(), "許可", 40, "許可");
+    expect(promptAnswered([late, early], ask("r1"))).toBe(late);
+    expect(promptAnswered([late, early], ask("r2"))).toBeUndefined();
+    expect(promptAnswered([asked()], ask("r1"))).toBeUndefined();
     const byTurn: Escalation = {
       ...late,
       answer: {
@@ -803,10 +811,14 @@ describe("the person's answer to a CLI's prompt", () => {
         by: { agentId: anAgentId("a9"), reason: "前の答えのとおり" },
       },
     };
-    expect(promptAnswered([byTurn], "a1 r1")).toBeUndefined();
-    expect(promptAnswered([byTurn, early], "a1 r1")).toBe(early);
-    const other = answerEscalation(asked("a1 r1", "usage_limit"), "許可", 50);
-    expect(promptAnswered([other], "a1 r1")).toBeUndefined();
+    expect(promptAnswered([byTurn], ask("r1"))).toBeUndefined();
+    expect(promptAnswered([byTurn, early], ask("r1"))).toBe(early);
+    const other = answerEscalation(
+      asked(taskCondition("question", taskId(1), ask("r1"))),
+      "許可",
+      50,
+    );
+    expect(promptAnswered([other], ask("r1"))).toBeUndefined();
   });
 
   it("is a choice of the CLI's by its button or in its very words; other words are to be read", () => {

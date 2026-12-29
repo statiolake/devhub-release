@@ -27,7 +27,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HostTool, ToolDelivery, ToolTarball } from "./toolDelivery.js";
 import { type Reason, Refusal } from "../../model/refusal.js";
-import { appLacks, appLacksFor, appCopy } from "./appPrograms.js";
+import { appLacks, appLacksFor, appCopy, buildStep } from "./appPrograms.js";
 
 export class BundledToolDelivery implements ToolDelivery {
 	readonly tool: HostTool;
@@ -58,8 +58,7 @@ export class BundledToolDelivery implements ToolDelivery {
 				? appLacks(
 						tool,
 						`${sumsPath} is not there, so no machine can be given a '${tool}' ` +
-							"command. It is produced by `pnpm --filter @devhub/desktop build` " +
-							"(the build:devhub-cli step).",
+							`command. It is produced by ${buildStep("build:devhub-cli")}.`,
 					)
 				: undefined;
 		this.version = text === undefined ? "" : sha256Hex(text, 12);

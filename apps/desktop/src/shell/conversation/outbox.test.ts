@@ -9,7 +9,6 @@ import { isGoing } from "../../model/conversation";
 import { describe, expect, it, vi } from "vitest";
 import { applyEvent } from "../../model/transcriptFold";
 import type {
-  ConversationEvent,
   HeldReceipt,
   PendingMessage,
   SentMessage,
@@ -17,11 +16,8 @@ import type {
 } from "../../model/conversation";
 import { Outbox } from "./outbox";
 import { entryEvent, foldedTranscript, user } from "./transcripts.fixture";
-
-const RUNNING: ConversationEvent = {
-  type: "state",
-  state: { phase: "ready", turn: "running" },
-};
+import { RUNNING } from "../../model/conversation.testKit.js";
+import { pendingId } from "../../model/conversation.js";
 
 function outbox() {
   const asks: {
@@ -89,7 +85,7 @@ describe("a message sent from the page", () => {
     expect(words(box.over(at(foldedTranscript([RUNNING]), 1)))).toEqual([
       ["one", false],
     ]);
-    const other = held({ ...asks[0]!.message, id: "held:x" as never }, false);
+    const other = held({ ...asks[0]!.message, id: pendingId("held:x") }, false);
     expect(words(box.over(at(foldedTranscript([pending(other)]), 1)))).toEqual([
       ["one", false],
       ["one", false],
@@ -276,7 +272,7 @@ describe("what is done to a message drawn before DevHub holds it", () => {
     await second;
     expect(act).toHaveBeenCalledOnce();
     // One the conversation has held all along is done to at once.
-    await box.held("held:other" as never, act);
+    await box.held(pendingId("held:other"), act);
     expect(act).toHaveBeenCalledTimes(2);
   });
 });

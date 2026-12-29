@@ -38,29 +38,32 @@
  * value.
  */
 
+import type { TellAnswer } from "../cli/tell/ports.js";
 import { answerPart, resultPart } from "../cli/answerPart.js";
-import type { AgentId } from "../../model/ids.js";
 import type { SecretOutcome } from "../browser/audit.js";
 import type { OutputStream } from "../terminal/childRun.js";
 import { endedWords, type ProgramRan } from "../../model/endedWords.js";
 import { failureText } from "../../model/failure.js";
+import { MASK_FORM } from "../../model/redactions.js";
 import {
 	SECRET_NOT_HANDED,
 	secretsForProgramsRefusal,
-	type AgentGrant,
 } from "../../model/grants.js";
-import { type SecretRef, holdsReference } from "../../model/secretRef.js";
+import {
+	type SecretRef,
+	holdsReference,
+	ARGV_SEEN,
+} from "../../model/secretRef.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { handedOut } from "./handedOut.js";
-import { handOut } from "./handOut.js";
+import { handOut, type HandOutPorts } from "./handOut.js";
 import {
 	CredentialRefused,
 	programWords,
 	viaWords,
 	type ApprovedVia,
-	type Credentials,
 	type ProgramRequest,
 	type AskedVariable,
 	approvedBy,
@@ -68,7 +71,7 @@ import {
 import {
 	freshSlot,
 	dropSecrets,
-	placeSecret,
+	placeSecrets,
 	withSecretReader,
 	type SecretLocations,
 } from "./secretLaunch.js";
@@ -90,12 +93,7 @@ export interface ExecAsk
 	readonly stdin?: string;
 }
 
-export interface ExecPorts {
-	readonly credentials: Credentials;
-	/** The Agent's grants now (`BrowserAgents.grants`). */
-	grants(agentId: AgentId): readonly AgentGrant[];
-	/** How the person checks a grant, as the command line labels it. */
-	toggle(grant: AgentGrant): string;
+export interface ExecPorts extends HandOutPorts {
 	/** The machine the caller runs on. */
 	readonly runtime: Pick<Runtime, "exec" | "names">;
 }
@@ -116,7 +114,7 @@ export function argvReference(argv: readonly string[]): string | undefined {
 
 /** What an Agent reads when a word of its argv holds a reference. */
 export function argvReferenceRefusal(word: string): string {
-	return `コマンドの引数 ${JSON.stringify(word)} にシークレットの参照があるため、実行しませんでした。DevHub は引数の中の参照を値に置き換えません: 引数はマシンのどのプロセスからも見える (ps) ため、シークレットは引数には入れません。値は --env <VAR>=<参照> で環境変数として、または --stdin <参照> で標準入力として渡し、プログラムにはそこから読ませてください (curl なら、ヘッダーの行全体を保存した参照を --stdin で渡し -H @- で読む)。引数でしか受け取れないプログラムには、secrets exec では渡せません。`;
+	return `コマンドの引数 ${JSON.stringify(word)} にシークレットの参照があるため、実行しませんでした。DevHub は引数の中の参照を値に置き換えません: ${ARGV_SEEN} ため、シークレットは引数には入れません。値は --env <VAR>=<参照> で環境変数として、または --stdin <参照> で標準入力として渡し、プログラムにはそこから読ませてください (curl なら、ヘッダーの行全体を保存した参照を --stdin で渡し -H @- で読む)。引数でしか受け取れないプログラムには、secrets exec では渡せません。`;
 }
 
 /**
@@ -176,7 +174,7 @@ export async function execWithSecrets(
 			return { request, via: await credentials.approveProgram(request) };
 		},
 		refused,
-		give: async ({ request, via }) => {
+		give: async ({ request, via }, still) => {
 			const value = (ref: SecretRef) =>
 				credentials.resolveRef(
 					ref,
@@ -189,6 +187,7 @@ export async function execWithSecrets(
 				for (const one of request.env)
 					values.push({ name: one.name, value: await value(one.ref) });
 				if (request.stdin !== undefined) stdin = await value(request.stdin);
+				still();
 			} catch (failure: unknown) {
 				refused(failure);
 				throw failure;
@@ -222,18 +221,20 @@ async function run(
 	values: readonly GivenVariable[],
 	stdin: SecretValue | undefined,
 ): Promise<Omit<ExecOutcome, "command" | "directory" | "via">> {
-	const slot = freshSlot();
-	const locations: Record<string, string> = {};
+	let locations: SecretLocations = {};
 	const cancel = new CancellationToken();
 	const stop = () => {
 		cancel.cancel();
 	};
 	request.gone?.addEventListener("abort", stop, { once: true });
 	try {
-		for (const { name, value } of values)
-			locations[name] = await placeSecret(runtime, `${slot}.${name}`, value);
+		locations = await placeSecrets(
+			runtime,
+			freshSlot(),
+			values.map(({ name, value }) => [name, value] as const),
+		);
 		const result = await runtime.exec({
-			argv: withSecretReader(request.argv, locations as SecretLocations),
+			argv: withSecretReader(request.argv, locations),
 			cwd: request.cwd,
 			stdin:
 				stdin === undefined
@@ -275,10 +276,7 @@ async function run(
  * The answer an Agent reads: what ran, how it was approved, how it ended,
  * and its output. Masked by `TellService.run` on its way out.
  */
-export function execAnswer(outcome: ExecOutcome): {
-	readonly message: string;
-	readonly data: Record<string, unknown>;
-} {
+export function execAnswer(outcome: ExecOutcome): TellAnswer {
 	const section = (name: string, text: string) =>
 		text === ""
 			? answerPart(name, `(なし)`)
@@ -286,7 +284,7 @@ export function execAnswer(outcome: ExecOutcome): {
 	return {
 		message: [
 			resultPart(
-				`${outcome.command} を ${outcome.directory} でシークレットを渡して実行しました (${viaWords(outcome.via)})。${endedWords(outcome)} で終了しました。出力の中のシークレットの値は ●●●● (n 文字) に置き換えています。`,
+				`${outcome.command} を ${outcome.directory} でシークレットを渡して実行しました (${viaWords(outcome.via)})。${endedWords(outcome)} で終了しました。出力の中のシークレットの値は ${MASK_FORM} に置き換えています。`,
 			),
 			section("stdout", outcome.stdout),
 			section("stderr", outcome.stderr),

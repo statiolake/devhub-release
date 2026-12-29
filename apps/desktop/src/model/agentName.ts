@@ -1,3 +1,5 @@
+import type { AgentProfile } from "./agentProfile.js";
+import { textLength } from "./textLimits.js";
 import { DomainErrorCode, invalid } from "./domainError.js";
 
 /** How many characters a name may have: an Agent's, or its profile's. */
@@ -10,7 +12,7 @@ export type AgentNameProblem = "blank" | "long" | "nul";
 export function agentNameProblem(name: string): AgentNameProblem | undefined {
   if (name.trim() === "") return "blank";
   if (name.includes("\0")) return "nul";
-  return [...name].length > AGENT_NAME_MAX ? "long" : undefined;
+  return textLength(name) > AGENT_NAME_MAX ? "long" : undefined;
 }
 
 /** What the person is told of a name that cannot be an Agent's. */
@@ -29,7 +31,7 @@ export function isAgentName(name: string): boolean {
 
 /** What DevHub calls an Agent nobody named (`Agent.name`). */
 export function devhubLabel(
-  profile: { readonly displayName: string },
+  profile: Pick<AgentProfile, "displayName">,
   ordinal: number,
 ): string {
   return ordinal === 1

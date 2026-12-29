@@ -14,7 +14,11 @@
  */
 
 import { putClipboardText } from "./clipboardText.js";
-import { namedFailureAt } from "../../model/failure.js";
+import {
+	namedFailureAt,
+	NamedFailure,
+	failureText,
+} from "../../model/failure.js";
 import { raised } from "../../model/raised.js";
 import { taskId } from "../../model/orchestrationIds.js";
 import { quotedUrl } from "../../model/outsideLinks.js";
@@ -39,21 +43,15 @@ import {
 	type LinkNavigationPorts,
 } from "../../ipc/devhubLinkNavigation.js";
 import { type AgentId, type SessionId } from "../../model/ids.js";
-import { NamedFailure, failureText } from "../../model/failure.js";
-import type { BrowserOpener } from "../../model/fileOpeners.js";
-import {
-	type ItemKindWire,
-	LINK_CALLS,
-	type LinkTarget,
-} from "../../ipc/links.js";
-import { COPIED_SHOWN_MS } from "../../model/noticeWords.js";
+import { type ItemKindWire, LINK_CALLS } from "../../ipc/links.js";
+import { COPIED_LABEL, COPIED_SHOWN_MS } from "../../model/noticeWords.js";
 import { onlyNamed } from "../../model/idNames.js";
 import { aliasedAgent, closedAgentLink } from "../../model/recentlyClosed.js";
-import { heldToken, readGitHubToken } from "./ghCli.js";
+import { tokenOf, readGitHubToken } from "./ghCli.js";
 import { readItemKinds } from "./github.js";
 
 import type { AppModel } from "../../model/appModel.js";
-import { goTo, type UserIntent } from "../../model/intents.js";
+import { goTo } from "../../model/intents.js";
 import { type AppSnapshotWire, pageIntent } from "../../ipc/appShell.js";
 import type { BesidesModel } from "../../model/stateRecord.js";
 import { answerCalls, type PageAnswers } from "../pageIpc.js";
@@ -63,6 +61,10 @@ import type { LinkedFiles } from "./linkedFiles.js";
 import type { Notices } from "./notices.js";
 import type { OrchestratorHome } from "./orchestratorHome.js";
 import type { RecentlyClosed } from "./recentlyClosed.js";
+import type { Operations } from "./operations.js";
+import type { childEnvironment } from "./loginEnvironment.js";
+import type { OpenSessions } from "./openSessions.js";
+import type { PagesShown } from "./pagesShown.js";
 
 /**
  * Copy Link's notice: a condition, so it is the quiet kind and one
@@ -83,6 +85,7 @@ export interface DevhubLinksPorts {
 	/** The Orchestrator, whose tasks and escalations a link can name. */
 	readonly orchestrator: () => Pick<OrchestratorService, "closed"> & {
 		readonly board: Pick<BoardWire, "wire">;
+		readonly tasks: Pick<OrchestratorService["tasks"], "agentNow">;
 	};
 	readonly notices: Pick<Notices, "report" | "resolve">;
 	/** What is kept over a restart: the ids an Agent had, and what was closed. */
@@ -91,10 +94,10 @@ export interface DevhubLinksPorts {
 		"agent_aliases" | "recently_closed"
 	>;
 	/** An intent, answered once everything it started has ended. */
-	readonly dispatch: (intent: UserIntent) => Promise<unknown>;
+	readonly dispatch: Operations["dispatch"];
 	readonly openLinkedFile: LinkedFiles["openLinkedFile"];
 	/** The session an Agent's CLI is running now. */
-	readonly sessionNow: (agentId: AgentId) => Promise<SessionId | undefined>;
+	readonly sessionNow: OpenSessions["now"];
 	readonly reopenEntry: RecentlyClosed["reopenEntry"];
 	/** Put DevHub in front of whatever the person was looking at. */
 	readonly bringToFront: () => void;
@@ -144,7 +147,7 @@ export class DevhubLinks {
 		this.#ports.notices.resolve(LINK_COPIED_CONDITION);
 		this.#ports.notices.report({
 			key: LINK_COPIED_CONDITION,
-			summary: `コピーしました: ${text}`,
+			summary: `${COPIED_LABEL}: ${text}`,
 			level: "info",
 		});
 		this.#linkCopiedTimer = setTimeout(() => {
@@ -234,11 +237,11 @@ export class DevhubLinks {
 	/**
 	 * `devhub:agent/<id>` naming no open Agent.
 	 *
-	 * An Agent reopened since the link was written came back under a new id
-	 * (`agent_aliases`): that one is selected. One that is closed and on
+	 * An Agent resumed or reopened since the link was written came back under a
+	 * new id (`TaskAgent.ranAs`, `agent_aliases`): that one is selected. One that is closed and on
 	 * Recently Closed is reopened at once, resuming its session — what the
 	 * link asks for, and undone by closing it again — through the same
-	 * reopen `Cmd+Q Shift+T` makes (`reopenEntry`), which says what it could
+	 * reopen `Cmd+Q Cmd+Shift+T` makes (`reopenEntry`), which says what it could
 	 * not bring back; then it is selected. One closed with its Workspace
 	 * brings the Workspace back, which is undoing that close. One that cannot
 	 * be resumed, or that DevHub no longer remembers, is said to be gone.
@@ -255,6 +258,11 @@ export class DevhubLinks {
 			await this.#followLink(link, () => navigateLink(open.target, ports));
 			return true;
 		};
+		// A task's Agent resumed since: its task keeps the ids it had.
+		if (
+			await selectIfOpen(this.#ports.orchestrator().tasks.agentNow(link.agent))
+		)
+			return;
 		const decided = closedAgentLink(link.agent, {
 			aliases: this.#ports.state().agent_aliases,
 			stack: this.#ports.state().recently_closed,
@@ -302,20 +310,12 @@ export interface LinkCallParts {
 	readonly links: DevhubLinks;
 	readonly files: LinkedFiles;
 	/** A web page or another scheme's link, opened as one clicked in `target`. */
-	readonly openLink: (
-		url: string,
-		target: LinkTarget | undefined,
-		where: BrowserOpener | undefined,
-	) => Promise<void>;
-	readonly openFileInBrowser: (
-		path: string,
-		where: BrowserOpener,
-		target: LinkTarget,
-	) => Promise<void>;
+	readonly openLink: PagesShown["openLink"];
+	readonly openFileInBrowser: PagesShown["openFileInBrowser"];
 	/** A file the Orchestrator wrote of, by its path. */
 	readonly openOrchestratorFile: OrchestratorHome["openFile"];
 	readonly orchestrator: () => Pick<OrchestratorService, "closed">;
-	readonly launchEnvironment: () => Readonly<Record<string, string>>;
+	readonly launchEnvironment: typeof childEnvironment;
 }
 
 /** Answers `LINK_CALLS`. */
@@ -348,7 +348,7 @@ export function answerLinkCalls(ipc: PageAnswers, parts: LinkCallParts): void {
 			const credentials = await readGitHubToken(parts.launchEnvironment());
 			if (credentials.kind === "unauthenticated")
 				return items.map((): ItemKindWire => "unknown");
-			return readItemKinds(items, heldToken(credentials));
+			return readItemKinds(items, tokenOf(credentials));
 		},
 		copyDevhubLink: (link, markdown) =>
 			parts.links.copyDevhubLink(link, markdown),

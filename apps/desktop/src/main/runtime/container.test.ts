@@ -10,8 +10,9 @@
  * a live Engine 29.9.3 and is written into the script's sentences.
  */
 
+import { failureOf } from "../../model/failure.testKit.js";
 import { fakeRuntime, withFakeSsh } from "./sshRuntime.testKit.js";
-import { anExecResult } from "./runtime.testKit.js";
+import { anExecResult, anExec } from "./runtime.testKit.js";
 import { noDelivery } from "./toolDelivery.testKit.js";
 import { spawnSync } from "node:child_process";
 import {
@@ -29,7 +30,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { containerAttachment } from "../../model/container.js";
 import type { ContainerRef } from "../../../../../packages/extension-api/devhub.js";
-import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, PortFailure } from "../terminal/ports.js";
 import {
 	ContainerToolchains,
@@ -70,24 +70,16 @@ function run(
 	argv: readonly string[],
 	extra: { cwd?: string; stdin?: Uint8Array } = {},
 ) {
-	return toolchain.exec({
-		argv,
-		cwd: extra.cwd,
-		stdin: extra.stdin,
-		deadline: OperationDeadline.in(10_000),
-		cancel: new CancellationToken(),
-		limits: {
-			stdoutBytes: 64 * 1024,
-			stderrBytes: 8 * 1024,
-			overflow: { kind: "truncate" },
-		},
-	});
-}
-
-async function failureOf(promise: Promise<unknown>): Promise<unknown> {
-	return promise.then(
-		() => undefined,
-		(caught: unknown) => caught,
+	return toolchain.exec(
+		anExec(argv, {
+			cwd: extra.cwd,
+			stdin: extra.stdin,
+			limits: {
+				stdoutBytes: 64 * 1024,
+				stderrBytes: 8 * 1024,
+				overflow: { kind: "truncate" },
+			},
+		}),
 	);
 }
 
@@ -387,11 +379,15 @@ for (const machineCase of MACHINES) {
 			const toolchain = await open();
 			await writeFile(join(state, `stopped-${ID}`), "");
 			toolchain.resumed();
+			const started: string[] = [];
+			toolchains.onStarted((one) => started.push(one.containerId));
 			// A poll's command comes first after the wake, then the person.
 			const command = failureOf(run(toolchain, ["/bin/sh", "-c", "true"]));
 			expect(await open()).toBe(toolchain);
 			expect(String(await command)).toMatch(/exited/u);
 			expect(await log()).toContain(`start ${ID}`);
+			// Remembered as one DevHub started, for `shutdownAction`.
+			expect(started).toEqual([ID]);
 			expect((await run(toolchain, ["/bin/sh", "-c", "true"])).code).toBe(0);
 		});
 

@@ -24,6 +24,7 @@ import { CODEX_SESSION_WORDS } from "./codex/sessionArgs.js";
 import { OPENCODE_SESSION_WORDS } from "./opencode/launch.js";
 import { listsSessions } from "./sessionReading.js";
 import {
+	endsWithAfter,
 	sessionNamed,
 	sessionPicks,
 	type SessionWords,
@@ -49,6 +50,9 @@ export function resumeArgs(
 	return [wordsOf(kind).resume, session];
 }
 
+/** A CLI's arguments, of the kind that reads them. */
+export type CliArguments = Pick<AgentProfile, "kind" | "args">;
+
 /**
  * The CLI's argv for a session: `args` with every argument that picks a
  * session taken out, and `session` — the arguments that pick this one
@@ -60,22 +64,16 @@ export function resumeArgs(
  * `--continue`) never carries two for the CLI to choose between.
  */
 export function withSession(
-	kind: AgentProfile["kind"],
-	args: readonly string[],
+	cli: CliArguments,
 	session: readonly string[],
 ): readonly string[] {
-	return [...sessionPicks(wordsOf(kind), args).rest, ...session];
+	return [...sessionPicks(wordsOf(cli.kind), cli.args).rest, ...session];
 }
 
 /** What `args` end by resuming, as they say it: a profile's own may name no session's id. */
-export function resumedWord(
-	kind: AgentProfile["kind"],
-	args: readonly string[],
-): string | undefined {
-	if (!listsSessions(kind)) return undefined;
-	const session = args.at(-1);
-	if (args.length < 2 || session === undefined) return undefined;
-	return args.at(-2) === WORDS[kind].resume ? session : undefined;
+export function resumedWord(cli: CliArguments): string | undefined {
+	if (!listsSessions(cli.kind)) return undefined;
+	return endsWithAfter(cli.args, WORDS[cli.kind].resume);
 }
 
 /**
@@ -83,11 +81,8 @@ export function resumedWord(
  * GUI launch whose arguments name something that is no id is refused where it
  * starts (`AgentStarts`), so nothing here says it again.
  */
-export function resumedSession(
-	kind: AgentProfile["kind"],
-	args: readonly string[],
-): SessionId | undefined {
-	return asSessionId(resumedWord(kind, args));
+export function resumedSession(cli: CliArguments): SessionId | undefined {
+	return asSessionId(resumedWord(cli));
 }
 
 /**
@@ -95,9 +90,6 @@ export function resumedSession(
  * or forked, with a rewind's cut after it or not. `resumedSession` is of a
  * launch that ends by resuming.
  */
-export function pickedSession(
-	kind: AgentProfile["kind"],
-	args: readonly string[],
-): SessionId | undefined {
-	return sessionNamed(wordsOf(kind), args);
+export function pickedSession(cli: CliArguments): SessionId | undefined {
+	return sessionNamed(wordsOf(cli.kind), cli.args);
 }

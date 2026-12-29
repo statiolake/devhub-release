@@ -44,8 +44,7 @@
  *   they are on screen *now* (`same`, the model's `samePlace`), not as
  *   they were recorded: an entry that is the place on screen is never a
  *   step. A Workspace recorded before its first pane was laid out is the
- *   tab it shows now; it was once a second entry that Back landed on with
- *   nothing moving. A press that arrives
+ *   tab it shows now. A press that arrives
  *   where the window already was is a fault the model throws, not a
  *   silent nothing.
  * - **It is bounded.** The oldest entries fall off the front; a history

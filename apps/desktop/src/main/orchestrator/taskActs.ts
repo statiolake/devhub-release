@@ -1,4 +1,4 @@
-import type { AgentId } from "../../model/ids.js";
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { type TaskStates } from "./taskStates.js";
 import { actStands } from "../../model/taskMoment.js";
 import type { Agent } from "../../model/agent.js";
@@ -20,7 +20,8 @@ import type { TaskStore } from "./taskStore.js";
 import type { Reason } from "../../model/refusal.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 
-export interface TaskActsPorts {
+export interface TaskActsPorts
+	extends Pick<OrchestratorLoop, "now" | "leader" | "schedule" | "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log" | "sessionsRead">;
 	readonly store: Pick<
@@ -28,11 +29,7 @@ export interface TaskActsPorts {
 		"requireTask" | "setFailures" | "task" | "tasks"
 	>;
 	readonly network: NetworkWatch;
-	readonly now: () => number;
-	readonly orchestratorAgentId: () => AgentId | undefined;
 	readonly states: () => TaskStates;
-	readonly schedule: (now: number) => void;
-	readonly observe: () => void;
 }
 
 /**
@@ -108,7 +105,7 @@ export class TaskActs {
 			failed === undefined ||
 			failed.at < this.#ableSince ||
 			this.ports.now() >= failed.next ||
-			(act === "words" && this.ports.orchestratorAgentId() !== undefined)
+			(act === "words" && this.ports.leader() !== undefined)
 		);
 	}
 

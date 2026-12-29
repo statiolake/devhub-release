@@ -11,7 +11,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { shippedSources } from "../../model/sourceImports.testKit.js";
+import {
+	shippedSources,
+	withoutComments,
+} from "../../model/sourceImports.testKit.js";
 
 /** Every source file of the app, tests aside, its comments left out. */
 const sources = () =>
@@ -19,13 +22,6 @@ const sources = () =>
 		path,
 		code: withoutComments(text),
 	}));
-
-/** The code without its comments, which may name anything they like. */
-function withoutComments(text: string): string {
-	return text
-		.replace(/\/\*[\s\S]*?\*\//g, "")
-		.replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
-}
 
 /** The files `pattern` occurs in, outside `allowed`. */
 function offenders(pattern: RegExp, allowed: readonly string[]): string[] {
@@ -82,7 +78,7 @@ describe("the settings file", () => {
 		// The file's name, as code: a path built from it is a second reader in
 		// the making. A message says the name, and never reads the file.
 		expect(
-			offenders(/join\([^;]*\bSETTINGS_FILE_NAME\b/, [
+			offenders(/join\((?:[^;()]|\([^()]*\))*\bSETTINGS_FILE_NAME\b/, [
 				...MODEL,
 				"main/profileSeed.ts",
 			]),

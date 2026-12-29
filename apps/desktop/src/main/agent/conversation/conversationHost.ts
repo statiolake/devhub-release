@@ -5,6 +5,7 @@
  * (`openedLater`).
  */
 
+import type { SpawnArgs } from "../../terminal/cleanSpawn.js";
 import {
 	type AgentSessionCommand,
 	CancellationToken,
@@ -16,7 +17,6 @@ import {
 	engineStartFailure,
 } from "./hostFailure.js";
 import type {
-	HostArgv,
 	HostLink,
 	JournalLine,
 	SentRecord,
@@ -68,7 +68,7 @@ export const FRESH_HOST_WHY =
 	"the environment the CLI is to start in is not the running host's: the Agent was switched to another profile or account, or the host was started by an earlier DevHub, whose environment (its PATH among it) is not this one's";
 
 /** What the host runs while the CLI sleeps: reads nothing, waits to be stopped. */
-const SLEEPER: HostArgv = { file: "sleep", args: ["2147483647"] };
+const SLEEPER: SpawnArgs = { file: "sleep", args: ["2147483647"] };
 
 /** The host's operations that are the link's as they are. */
 const AS_THE_LINK = [
@@ -163,7 +163,7 @@ export function hostOn(
 		}
 	};
 	const startAgain = async (
-		argv: HostArgv,
+		argv: SpawnArgs,
 		mark: readonly string[],
 		/** The same with the CLI's variables and secrets, which only a host in its place reads. */
 		whole: () => AgentSessionCommand | Promise<AgentSessionCommand>,

@@ -16,6 +16,8 @@
  *   the listed buffers by name; the encodings (`model/textEncoding.ts`).
  */
 
+import { baseName } from "../../model/pathNames";
+import type { BufferId } from "../../model/editorIds";
 import { byCodeUnit } from "../../model/nameOrder";
 import type { LineCompletion } from "../../model/commandLine";
 import type { DirectoryEntry } from "../../model/directoryEntry";
@@ -72,8 +74,6 @@ export interface CmdlineCandidate
   /** What replaces the typed word in the line. */
   readonly text: string;
   readonly kind: CompletionKind;
-  /** The part of `label` the typed word matches, as `[from, to)`. */
-  readonly match?: readonly [number, number];
 }
 
 /** What completion reads. */
@@ -84,7 +84,7 @@ export interface CompletionSource {
   /** A setting's value in effect here and where it comes from (absent: not known). */
   resolve?(name: string): SettingInEffect;
   /** The buffers `:b` can name, in number order. */
-  buffers(): readonly { readonly number: number; readonly name: string }[];
+  buffers(): readonly { readonly number: BufferId; readonly name: string }[];
   readonly names: NameEnv;
   /** A directory's entries, or `undefined` when they are not known (yet). */
   listing(directory: string): readonly DirectoryEntry[] | undefined;
@@ -164,16 +164,6 @@ export function completionSite(
 const byText = (a: CmdlineCandidate, b: CmdlineCandidate): number =>
   byCodeUnit(a.text, b.text);
 
-/** `[from, to)` where `needle` is in `label`, ignoring case. */
-function matchOf(
-  label: string,
-  needle: string,
-): readonly [number, number] | undefined {
-  if (needle === "") return undefined;
-  const at = label.toLowerCase().indexOf(needle.toLowerCase());
-  return at < 0 ? undefined : [at, at + needle.length];
-}
-
 function commandCandidates(
   typed: string,
   registry: Registry,
@@ -193,7 +183,6 @@ function commandCandidates(
       ...(entry.abbreviation !== undefined && entry.abbreviation !== name
         ? { detail: entry.abbreviation }
         : {}),
-      match: matchOf(name, typed),
     });
   }
   return out.sort(byText);
@@ -224,7 +213,6 @@ function optionCandidates(
         ...(now === undefined ? {} : { detail: shown(now.value) }),
         signature: entry.key,
         description: settingMarkdown(entry, now),
-        match: matchOf(entry.key, typed),
       };
     })
     .sort(byText);
@@ -255,7 +243,6 @@ function fileCandidates(
       text,
       label,
       kind: directory ? ("directory" as const) : ("file" as const),
-      match: matchOf(label, target.prefix),
     };
   });
 }
@@ -272,7 +259,6 @@ function extensionCandidates(
       text: word,
       label: word,
       kind: "extension" as const,
-      match: matchOf(word, site.typed),
     }));
 }
 
@@ -284,7 +270,7 @@ function bufferCandidates(
   const found: { candidate: CmdlineCandidate; rank: number }[] = [];
   for (const { number, name } of source.buffers()) {
     const lower = name.toLowerCase();
-    const base = lower.slice(lower.lastIndexOf("/") + 1);
+    const base = baseName(lower);
     const rank = lower.startsWith(needle)
       ? 0
       : base.startsWith(needle)
@@ -300,7 +286,6 @@ function bufferCandidates(
         label: name,
         kind: "buffer",
         detail: String(number),
-        match: matchOf(name, needle),
       },
     });
   }
@@ -315,7 +300,6 @@ function encodingCandidates(typed: string): readonly CmdlineCandidate[] {
       label: one.id,
       kind: "encoding" as const,
       detail: one.label,
-      match: matchOf(one.id, typed),
     }),
   );
 }

@@ -34,27 +34,30 @@
  *   (`session/ownBuffers.ts`).
  */
 
+import type { OpenWay } from "../../session/open";
 import type { EditorListingWire } from "../../../ipc/editorFiles";
 import { byName, byCodeUnit } from "../../../model/nameOrder";
-import { beginsRowKey, countOf, countTyped, rowStep } from "../rowKeys";
+import {
+  beginsRowKey,
+  countOf,
+  countTyped,
+  rowStep,
+  type FoldingRow,
+  type TypedKeys,
+} from "../rowKeys";
 import type { Key } from "../../core/types";
 import {
+  type LastSearch,
   matchingLines,
-  regexError,
+  typedCount,
   type TypedCount,
   isSearchable,
+  type CasedPattern,
 } from "../../core/search";
 
-import type { OpenWay } from "../../session/open";
 import { isBelow, pathMoved } from "../../../model/pathWithin";
 import { joinPath, parentPath } from "../../../model/pathNames";
 import type { DirectoryEntry } from "../../../model/directoryEntry";
-
-/** What was typed toward a longer key: a count, and the keys after it. */
-interface TypedKeys {
-  readonly count: string;
-  readonly pending: readonly Key[];
-}
 
 const NOTHING_TYPED: TypedKeys = { count: "", pending: [] };
 
@@ -75,45 +78,27 @@ export interface TreeState {
 }
 
 /** A search of the rows' names (`/` `?`), as it was typed and read. */
-export interface TreeSearch {
-  /** A regular expression, as the Editor's search takes it. */
-  readonly pattern: string;
-  /** `?`: `n` goes up. */
-  readonly backwards: boolean;
-  /** The Editor's `editor.ignore_case` and `editor.smart_case` read for this pattern. */
-  readonly matchCase: boolean;
+export interface TreeSearch
+  extends CasedPattern,
+    Pick<LastSearch, "backwards"> {
   /** `editor.wrap_scan`: round the ends. */
   readonly wrap: boolean;
 }
 
-export interface FileTreeRow {
+/** An entry's row: `depth` 0 for the root's entries, a directory's `parent`. */
+export interface FileTreeRow extends FoldingRow {
   readonly path: string;
   readonly name: string;
-  /** 0 for the root's entries. */
-  readonly depth: number;
-  readonly directory: boolean;
-  readonly expanded: boolean;
   /** An expanded directory still being listed, or one that could not be. */
-  readonly status?: "loading" | "failed";
-  /** Why it could not be listed. */
-  readonly reason?: string;
+  readonly listing?: Exclude<TreeListing, { readonly kind: "entries" }>;
 }
-
-/**
- * Where a file chosen in the tree opens, as nvim-tree's `api.node.open`
- * has it: `edit` (`<CR>` `o` `l`, a click) in the Editor window last
- * used, which switches the buffer it shows, as `:e` does; `vsplit`
- * (`<C-v>`) in a new window right of it, `split` (`<C-x>`) below it (Neovim's
- * `splitright` and `splitbelow` set).
- */
-export type TreeOpenWay = OpenWay;
 
 /** What a key asks the page to do. */
 export type TreeEffect =
   /** List these directories (again). */
   | { readonly type: "list"; readonly directories: readonly string[] }
-  /** Open the file `path` the way the key asks (`TreeOpenWay`). */
-  | { readonly type: "open"; readonly path: string; readonly way: TreeOpenWay }
+  /** Open the file `path` the way the key asks (`OpenWay`). */
+  | { readonly type: "open"; readonly path: string; readonly way: OpenWay }
   /** Open the search line (`/`, or `?` upwards). */
   | { readonly type: "search"; readonly backwards: boolean }
   /** Scroll the view by this many rows (down when positive), with the cursor. */
@@ -190,23 +175,21 @@ export function treeRows(state: TreeState): FileTreeRow[] {
     if (listing?.kind !== "entries") return;
     for (const entry of listing.entries) {
       const path = joinPath(directory, entry.name);
-      const expanded = entry.directory && state.expanded.has(path);
-      const own = expanded ? state.listings.get(path) : undefined;
+      const open = entry.directory && state.expanded.has(path);
+      const listing = open
+        ? (state.listings.get(path) ?? { kind: "loading" as const })
+        : undefined;
       rows.push({
         path,
         name: entry.name,
         depth,
-        directory: entry.directory,
-        expanded,
-        ...(own === undefined || own.kind === "loading"
-          ? expanded
-            ? { status: "loading" as const }
-            : {}
-          : own.kind === "failed"
-            ? { status: "failed" as const, reason: own.reason }
-            : {}),
+        parent: entry.directory,
+        open,
+        ...(listing === undefined || listing.kind === "entries"
+          ? {}
+          : { listing }),
       });
-      if (expanded) walk(path, depth + 1);
+      if (open) walk(path, depth + 1);
     }
   };
   walk(state.root, 0);
@@ -239,7 +222,7 @@ export function shownDirectories(state: TreeState): string[] {
   return [
     state.root,
     ...treeRows(state)
-      .filter((row) => row.expanded)
+      .filter((row) => row.open)
       .map((row) => row.path),
   ];
 }
@@ -254,8 +237,7 @@ function rowsFound(
       getLineCount: () => rows.length,
       getLineContent: (line) => rows[line - 1]?.name ?? "",
     },
-    search.pattern,
-    search.matchCase,
+    search,
   ).map((line) => line - 1);
 }
 
@@ -292,15 +274,13 @@ export function rowSearchCount(
   search: TreeSearch,
   at: number,
 ): TypedCount | undefined {
-  if (search.pattern === "") return undefined;
-  const reason = regexError(search.pattern);
-  if (reason !== undefined) return { kind: "invalid", reason };
-  const found = rowsFound(rows, search);
-  return {
-    kind: "count",
-    index: found.filter((one) => one <= at).length,
-    total: found.length,
-  };
+  return typedCount(search.pattern, () => {
+    const found = rowsFound(rows, search);
+    return {
+      index: found.filter((one) => one <= at).length,
+      total: found.length,
+    };
+  });
 }
 
 /**
@@ -316,7 +296,7 @@ export function dropFolder(state: TreeState, path: string | undefined): string {
 function folderAt(state: TreeState, path: string): string | undefined {
   const row = treeRows(state).find((one) => one.path === path);
   if (row === undefined) return undefined;
-  return row.directory ? row.path : parentPath(row.path);
+  return row.parent ? row.path : parentPath(row.path);
 }
 
 const step = (
@@ -330,12 +310,12 @@ const beep = (state: TreeState): TreeStep => ({
 });
 
 /** The keys that open in a new window, and the way each does. */
-const OPEN_WAYS: Readonly<Partial<Record<Key, TreeOpenWay>>> = {
+const OPEN_WAYS: Readonly<Partial<Record<Key, OpenWay>>> = {
   "<C-v>": "right",
   "<C-x>": "below",
 };
 
-function open(s: TreeState, path: string, way: TreeOpenWay): TreeStep {
+function open(s: TreeState, path: string, way: OpenWay): TreeStep {
   return step(s, [{ type: "open", path, way }]);
 }
 
@@ -408,17 +388,7 @@ export function treeKey(state: TreeState, key: Key, halfPage = 1): TreeStep {
   const rows = treeRows(s);
   const index = cursorIndex(s, rows);
   const row = index >= 0 ? rows[index] : undefined;
-  const moved = rowStep(
-    pending,
-    count,
-    rows.map(({ depth, directory, expanded }) => ({
-      depth,
-      parent: directory,
-      open: expanded,
-    })),
-    index,
-    halfPage,
-  );
+  const moved = rowStep(pending, count, rows, index, halfPage);
   if (moved?.kind === "to") {
     const { to, by } = moved;
     return step(
@@ -449,8 +419,8 @@ export function treeKey(state: TreeState, key: Key, halfPage = 1): TreeStep {
     case "<C-v>":
     case "<C-x>":
       if (row === undefined) return beep(s);
-      return row.directory
-        ? row.expanded
+      return row.parent
+        ? row.open
           ? step(collapse({ ...s, cursor: row.path }, row.path))
           : expand({ ...s, cursor: row.path }, row.path)
         : open(s, row.path, OPEN_WAYS[key] ?? "edit");

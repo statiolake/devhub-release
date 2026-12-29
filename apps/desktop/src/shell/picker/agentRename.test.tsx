@@ -33,10 +33,6 @@ import {
   updated,
 } from "./sheet.fixture";
 
-// jsdom implements no layout, so it has no `scrollIntoView`. Keeping the
-// selected row visible is the picker's job and not this file's subject.
-Element.prototype.scrollIntoView = vi.fn();
-
 function snapshotWith(control: "idle" | "running" | "gone") {
   return snapshotOf(
     control === "gone" ? [] : [agentWire({ close: { kind: control } })],

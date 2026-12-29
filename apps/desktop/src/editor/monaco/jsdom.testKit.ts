@@ -1,3 +1,4 @@
+import { drawsNothing, everyCanvas } from "../../shell/grid/canvas.testKit";
 /**
  * What jsdom lacks and a Monaco editor reads, made, for a test that runs
  * Monaco under jsdom (`buffer.test.ts`, `view.test.ts`): an editor draws on
@@ -6,16 +7,15 @@
  * `matchMedia` — every jsdom file is given by `test/sharedPage.ts`.)
  */
 export function monacoUnderJsdom(): void {
-  // A canvas that draws nothing (Monaco's overview ruler, its pixel ratio).
-  const noop = (): unknown => canvas;
-  const canvas: object = new Proxy(noop, { get: () => noop });
-  HTMLCanvasElement.prototype.getContext = (() => canvas) as never;
+  // Monaco's overview ruler, its pixel ratio.
+  everyCanvas(drawsNothing(CHARACTER));
   // Every character on one row, as wide as Monaco takes one it could not
   // measure: no line wraps, and a column has a place of its own.
   Range.prototype.getClientRects = function (this: Range) {
     const from = charactersBefore(this.startContainer) + this.startOffset;
     const to = charactersBefore(this.endContainer) + this.endOffset;
-    return [new DOMRect(from * CHARACTER, 0, (to - from) * CHARACTER)] as never;
+    const rects = [new DOMRect(from * CHARACTER, 0, (to - from) * CHARACTER)];
+    return Object.assign(rects, { item: (index: number) => rects[index]! });
   };
 }
 

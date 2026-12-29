@@ -5,6 +5,12 @@ import { isRecord } from "../../record.js";
 /** A record of a stored file, in whatever form it was written. */
 export type Stored = Record<string, unknown>;
 
+/** A tasks file as it is to be, before it is read, with a line for the log per thing changed (`ToldTasks`, once it is). */
+export interface ToldStored {
+  readonly value: Stored;
+  readonly said: readonly string[];
+}
+
 /**
  * `value` with each record of its list `key` through `turned` (undefined:
  * taken out). No such list, and what is no record in it, stay as they are.

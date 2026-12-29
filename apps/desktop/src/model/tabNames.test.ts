@@ -5,10 +5,16 @@ import { describe, expect, it } from "vitest";
 import type { LayoutTab } from "./layoutShape.js";
 import { tabName, toldApart } from "./tabNames.js";
 
-const pane = (id: string) =>
-  ({ kind: "pane", id, of: "terminal" }) as unknown as LayoutTab["root"];
-const tab = (over: Partial<LayoutTab> = {}): LayoutTab =>
-  ({ root: pane("r1"), focused: "r1", ...over }) as LayoutTab;
+const pane = (id: string): LayoutTab["root"] => ({
+  kind: "pane",
+  id: aPageId(id),
+  of: "terminal",
+});
+const tab = (over: Partial<LayoutTab> = {}): LayoutTab => ({
+  root: pane("r1"),
+  focused: aPageId("r1"),
+  ...over,
+});
 
 describe("what a tab is called", () => {
   it("is the name the person gave, whatever its panes are called", () => {

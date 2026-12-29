@@ -5,16 +5,13 @@
  * the controller. A terminal is never managed (`turnReadable`).
  */
 import type { Agent } from "./agent.js";
-import type { AgentId, SessionId } from "./ids.js";
+import type { AgentId } from "./ids.js";
 import { turnReadable } from "./turns.js";
+import type { TaskAgent } from "./taskAgents.js";
 import { recordTakes } from "./taskPresence.js";
 
-/** An open task's agent record (`TaskAgent`): who, and the sessions it ran. */
-export interface WorkRecord {
-  readonly agentId: AgentId;
-  /** Oldest first. */
-  readonly sessions: readonly SessionId[];
-}
+/** What of an open task's agent record says whose work it is: who, and the sessions it ran. */
+export type WorkRecord = Pick<TaskAgent, "agentId" | "sessions">;
 
 /** The agent records of the open tasks `tasks`. */
 export function openWorkRecords(
@@ -22,6 +19,9 @@ export function openWorkRecords(
 ): WorkRecord[] {
   return tasks.flatMap((task) => task.agents);
 }
+
+/** How an Agent is a task's: a record names it, or it goes on with the session a record resumes. */
+type WorkTie = "bound" | "continues";
 
 /**
  * How `agent` is an open task's, by the one rule (`recordTakes`): `bound`
@@ -32,8 +32,8 @@ export function workTie(
   agent: Agent,
   records: readonly WorkRecord[],
   open: ReadonlySet<AgentId>,
-): "bound" | "continues" | undefined {
-  let tie: "bound" | "continues" | undefined;
+): WorkTie | undefined {
+  let tie: WorkTie | undefined;
   for (const record of records) {
     const takes = recordTakes(record, agent, (id) => open.has(id));
     if (takes === "named") return "bound";

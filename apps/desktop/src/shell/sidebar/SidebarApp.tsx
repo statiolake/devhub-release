@@ -24,7 +24,7 @@
  *   the keys is usually a native view this document cannot focus).
  * - **draws no failure it raised.** What goes wrong here is handed to main and
  *   drawn on the `toasts` view, over whatever is on screen. See
- *   `main/shell/publishAudience.ts`.
+ *   `main/shell/notices.ts`.
  *
  *
  * # `window.innerWidth` is not the window

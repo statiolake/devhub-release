@@ -22,6 +22,8 @@
  * and the fields' `i` are the lists' and the forms'.
  */
 
+import type { TableRow } from "../../../../../../packages/extension-api/std/pages/table";
+import { hasTypedWords } from "../../../model/listFilter";
 import { clamp } from "../../../model/clamp";
 import { ringPlace } from "../../../model/ringPlace";
 import type { PickRow } from "../../../model/pickRow";
@@ -37,10 +39,13 @@ import {
   rowStep,
   type KeyRow,
   type FoldingRow,
+  type TypedKeys,
 } from "../rowKeys";
 import { activation } from "./activation";
 import { sideBySide } from "./diffModel";
 import { parseKeys } from "../../core/keys";
+import type { Key } from "../../core/types";
+import { VIEW_HELP_KEY } from "../../core/view/mode";
 import { draftOf, rendered, said, typed, unsaid, type Draft } from "./draft";
 import {
   EMPTY_FORM,
@@ -74,14 +79,10 @@ import type {
   ListNode,
   ListRow,
   PageNode,
-  TableNode,
   ToolbarNode,
   ToolbarItem,
   Composer,
 } from "../../../../../../packages/extension-api/devhub";
-
-/** A key in the Editor's notation (`j`, `<C-d>`, `<S-Tab>`). */
-export type PageKey = string;
 
 /** A region: one of the part's top-level nodes, by its id or its place. */
 export function regionKey(node: PageNode, index: number): string {
@@ -137,7 +138,8 @@ export interface ComposerState extends Pick<Composer, "id" | "value"> {
   readonly draft: Draft;
 }
 
-export interface ExtensionPageState {
+/** `count`, `pending`: toward a longer key (`g`, `z`, an action's `]c`). */
+export interface ExtensionPageState extends TypedKeys {
   readonly regions: readonly PageNode[];
   /** The region with the keys. */
   readonly region: string | undefined;
@@ -150,10 +152,6 @@ export interface ExtensionPageState {
   readonly tables: ReadonlyMap<string, TableState>;
   /** The focused item of each toolbar and `empty` region's buttons. */
   readonly strips: ReadonlyMap<string, number>;
-  /** A count being typed. */
-  readonly count: string;
-  /** Keys typed toward a longer one (`g`, `z`, an action's `]c`). */
-  readonly pending: readonly PageKey[];
   /** The filter's field has the keys (`/`). */
   readonly filtering: boolean;
   /** Rows a half page moves (`<C-d>`), from what the view shows. */
@@ -174,7 +172,7 @@ export type PageEffect =
   /** A question in the quick pick (a row's menu, `g?`, a select's options). */
   | { readonly type: "ask"; readonly question: QuickPickQuestion }
   /** A key for a code or diff view's read-only Vim (`viewKeys.ts`). */
-  | { readonly type: "view"; readonly region: string; readonly key: PageKey }
+  | { readonly type: "view"; readonly region: string; readonly key: Key }
   /** Into a web frame: it takes the keys until `<Esc><Esc>`. */
   | { readonly type: "frame"; readonly region: string };
 
@@ -189,11 +187,15 @@ export interface Choice extends PickRow {
   readonly effect?: PageEffect;
 }
 
-export interface PageStep {
-  readonly state: ExtensionPageState;
+/** What came of a key beside the new state of the page, or of its table or form. */
+export interface StepOutcome {
   readonly effects: readonly PageEffect[];
   /** The key did nothing: the Editor's bell. */
   readonly beep?: true;
+}
+
+export interface PageStep extends StepOutcome {
+  readonly state: ExtensionPageState;
 }
 
 /** A list row as drawn: its depth, whether it has children and is open. */
@@ -345,12 +347,7 @@ function isOpen(list: ListState, row: ListRow): boolean {
 }
 
 function matches(row: ListRow, filter: string): boolean {
-  if (filter === "") return true;
-  const needle = filter.toLowerCase();
-  return (
-    row.label.toLowerCase().includes(needle) ||
-    (row.description?.toLowerCase().includes(needle) ?? false)
-  );
+  return hasTypedWords(filter, row.label, row.description);
 }
 
 /**
@@ -519,7 +516,7 @@ export function focusedRegion(state: ExtensionPageState): Leaf | undefined {
 }
 
 /** The keys an `Action` is typed as (`]c` is `]` then `c`, `<S-F10>` one). */
-export function actionKeys(key: string): PageKey[] {
+export function actionKeys(key: string): Key[] {
   // The Editor's notation, as the typed keys are named: `<Space>` is `" "`.
   // A spelling that is no key is no keys, so the action is refused and said.
   try {
@@ -556,8 +553,6 @@ export function actionKeyAllowed(key: string): boolean {
   const first = actionKeys(key)[0];
   return first !== undefined && first !== "<Esc>";
 }
-
-type TableRow = TableNode["rows"][number];
 
 /** A key a part gave one of its actions, and what it does (`effect` is none while its button is disabled). */
 interface DeclaredKey extends Required<Pick<Action, "name" | "key" | "label">> {
@@ -648,9 +643,13 @@ export function refusedActions(state: ExtensionPageState): string[] {
   return [...new Set(refused.map(({ name, key }) => `${name}（${key}）`))];
 }
 
+// Rows of one label are one line of the help (`helpOf`).
+const BETWEEN_REGIONS = "領域間を移動";
+const BETWEEN_BUTTONS = "ボタン間を移動";
+
 const REGION_KEYS = [
-  { act: "next", keys: ["<Tab>"], label: "次の領域" },
-  { act: "previous", keys: ["<S-Tab>"], label: "次の領域" },
+  { act: "next", keys: ["<Tab>"], label: BETWEEN_REGIONS },
+  { act: "previous", keys: ["<S-Tab>"], label: BETWEEN_REGIONS },
 ] as const satisfies readonly KeyRow[];
 
 const FRAME_KEYS: readonly KeyRow[] = [
@@ -658,8 +657,8 @@ const FRAME_KEYS: readonly KeyRow[] = [
 ];
 
 const STRIP_KEYS = [
-  { act: "previous", keys: ["h", "<Left>"], label: "ボタン間を移動" },
-  { act: "next", keys: ["l", "<Right>"], label: "ボタン間を移動" },
+  { act: "previous", keys: ["h", "<Left>"], label: BETWEEN_BUTTONS },
+  { act: "next", keys: ["l", "<Right>"], label: BETWEEN_BUTTONS },
   { act: "press", keys: ["<CR>", "<Space>", "o"], label: "押す" },
 ] as const satisfies readonly KeyRow[];
 
@@ -694,7 +693,7 @@ function helpOf(rows: readonly KeyRow[]): Choice[] {
 }
 
 /** One key, with the page having the keys. */
-export function pageKey(state: ExtensionPageState, key: PageKey): PageStep {
+export function pageKey(state: ExtensionPageState, key: Key): PageStep {
   const pending = [...state.pending, key];
   const s: ExtensionPageState = { ...state, pending: [] };
   const region = focusedRegion(s);
@@ -743,7 +742,7 @@ export function pageKey(state: ExtensionPageState, key: PageKey): PageStep {
     const next = keys[ringPlace(at + by, keys.length)];
     return step({ ...c, region: next });
   }
-  if (pending.join("") === "g?") {
+  if (pending.join("") === VIEW_HELP_KEY) {
     return step(c, [{ type: "ask", question: helpQuestion(c) }]);
   }
   // From inside the page a web frame is entered by `<CR>` (or a click), not
@@ -785,7 +784,7 @@ export function pageKey(state: ExtensionPageState, key: PageKey): PageStep {
 function viewKey(
   state: ExtensionPageState,
   region: string,
-  key: PageKey,
+  key: Key,
 ): PageStep {
   return step(state, [{ type: "view", region, key }]);
 }
@@ -852,9 +851,11 @@ export function helpQuestion(
   /** A focused view's own keys (`viewKeys.ts`): its actions, then read-only Vim's. */
   view?: readonly Choice[],
 ): QuickPickQuestion {
-  if (view !== undefined) {
-    return { question: "キー", choices: [...view, ...helpOf(REGION_KEYS)] };
-  }
+  const asked = (choices: readonly Choice[]): QuickPickQuestion => ({
+    question: "キー",
+    choices,
+  });
+  if (view !== undefined) return asked([...view, ...helpOf(REGION_KEYS)]);
   const own: Choice[] = bindings(state).map((one) => ({
     label: one.label,
     detail: one.key,
@@ -865,14 +866,14 @@ export function helpQuestion(
     ...((kind === undefined ? undefined : KEYS_IN[kind]) ?? []),
     ...REGION_KEYS,
   ]);
-  return { question: "キー", choices: [...own, ...builtin] };
+  return asked([...own, ...builtin]);
 }
 
 function stripKey(
   state: ExtensionPageState,
   key: string,
   node: ToolbarNode | EmptyNode,
-  pending: readonly PageKey[],
+  pending: readonly Key[],
 ): PageStep {
   const items = stripItems(node);
   const at = stripAt(state, key);
@@ -899,7 +900,7 @@ function listKey(
   state: ExtensionPageState,
   key: string,
   node: ListNode,
-  pending: readonly PageKey[],
+  pending: readonly Key[],
   count: number | undefined,
 ): PageStep {
   const list = listIn(state, key);
@@ -1175,6 +1176,9 @@ export function typeIntoComposer(
   return { ...state, composers };
 }
 
+/** How the writing of a comment ends. */
+export type ComposerEnd = "submit" | "cancel";
+
 /**
  * A comment submitted (its text told first, as on leaving it) or cancelled:
  * a text given up is no change to tell.
@@ -1182,7 +1186,7 @@ export function typeIntoComposer(
 export function endComposer(
   state: ExtensionPageState,
   region: string,
-  how: "submit" | "cancel",
+  how: ComposerEnd,
 ): PageStep {
   const node = nodeOf(state, region);
   const written = state.composers.get(region);

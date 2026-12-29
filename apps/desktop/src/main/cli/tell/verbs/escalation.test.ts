@@ -2,6 +2,11 @@
  * `devhub --tell escalation …`.
  */
 
+import { requestId } from "../../../../model/conversation.js";
+import { DEVHUB_SUBJECT } from "../../../../model/subject.js";
+import { taskSubject } from "../../../../model/subject.js";
+import { itemAt } from "../../../../model/github.testKit.js";
+import { linkId } from "../../../../model/github.js";
 import { nextMoment } from "../../../../model/waiting.testKit.js";
 import { anAgentId } from "../../../../model/ids.testKit.js";
 import { escalationId, taskId } from "../../../../model/orchestrationIds.js";
@@ -27,18 +32,18 @@ describe("escalations", () => {
 		const PR = "https://github.com/acme/app/pull/42";
 		const fresh = ports.service.tasks.newTask({
 			title: "移行",
-			issue: "https://github.com/acme/app/issues/1",
+			issue: itemAt("https://github.com/acme/app/issues/1"),
 		});
-		const task = ports.store.syncPulls(fresh.id, [PR], fresh.updatedAt);
+		const task = ports.store.syncPulls(fresh.id, [itemAt(PR)], fresh.updatedAt);
 		ports.service.tasks.bindTask(task.id, anAgentId("aaaa1111-0000"));
 		// What it mutes stands on the task: its pull request's CI failing.
 		ports.store.setRows(
 			() => false,
 			() => [
 				{
-					subject: `task ${String(task.id)}`,
+					subject: taskSubject(task.id),
 					kind: "ci_failing",
-					marks: `${PR}@abc1234`,
+					marks: { card: linkId(PR), head: "abc1234" },
 					text: "CI が失敗しています",
 					at: 1,
 				},
@@ -65,7 +70,7 @@ describe("escalations", () => {
 		);
 		expect(made.data).toMatchObject({
 			kind: "suppress_event",
-			suppress: { event: "ci_failing", subject: PR },
+			suppress: { event: "ci_failing", subject: linkId(PR) },
 		});
 	});
 
@@ -75,9 +80,9 @@ describe("escalations", () => {
 			{
 				// A CLI's permission prompt of an agent no task has.
 				condition: {
-					subject: "devhub",
+					subject: DEVHUB_SUBJECT,
 					kind: "permission",
-					marks: "agent=w9 request=r1",
+					marks: { agentId: anAgentId("w9"), request: requestId("r1") },
 				},
 				title: "権限の確認: W9 が rm を",
 				markdown: "- rm -rf build",
@@ -251,7 +256,7 @@ describe("escalations", () => {
 				),
 			});
 		// No question on a done task.
-		ports.store.close(taskId(1), { how: "完了" }, Date.now());
+		ports.store.close(taskId(1), { what: "完了" }, Date.now());
 		await expect(
 			viaSocket(
 				service,

@@ -15,15 +15,16 @@
  */
 
 import type { AvailableTheme } from "../../model/themes/theme.js";
-import type { ThemePreviewRowWire } from "../../ipc/modals.js";
+import type { DetailedRow } from "../../model/pickRow.js";
 import { failureText } from "../../model/failure.js";
 import type { ShellTheme } from "./shellTheme.js";
+import { LIGHT_DARK } from "../../model/configTables/appearance.js";
 
 export interface ThemePreviewOptions {
 	readonly theme: () => ShellTheme | undefined;
 	/** Show the list; the index chosen, or -1. */
 	readonly choose: (
-		rows: readonly ThemePreviewRowWire[],
+		rows: readonly DetailedRow[],
 		current: number,
 	) => Promise<number>;
 	readonly report: (problem: string) => void;
@@ -32,21 +33,20 @@ export interface ThemePreviewOptions {
 function originWords(theme: AvailableTheme): string {
 	switch (theme.origin) {
 		case "custom":
-			return "Yours";
+			return "自分のテーマ";
 		case "devhub":
 			return "DevHub";
 		case "builtin":
-			return "Built in";
+			return "組み込み";
 	}
 }
 
 export function themePreviewRows(
 	available: readonly AvailableTheme[],
-): ThemePreviewRowWire[] {
+): DetailedRow[] {
 	return available.map((theme) => ({
-		name: theme.name,
 		label: theme.name,
-		detail: `${theme.kind === "dark" ? "Dark" : "Light"} · ${originWords(theme)}`,
+		detail: `${LIGHT_DARK[theme.kind]} · ${originWords(theme)}`,
 	}));
 }
 
@@ -68,7 +68,7 @@ export class ThemePreview {
 		const worn = theme.wornName();
 		const current = Math.max(
 			0,
-			rows.findIndex((row) => row.name === worn),
+			rows.findIndex((row) => row.label === worn),
 		);
 		this.#open = true;
 		let chosen: number;
@@ -79,13 +79,7 @@ export class ThemePreview {
 		}
 		const row = rows[chosen];
 		try {
-			if (row) {
-				theme.wearTemporarily(row.name, "session");
-			} else if (before) {
-				theme.wearTemporarily(before.name, "session");
-			} else {
-				theme.wearTemporarily(undefined, "session");
-			}
+			theme.wearTemporarily(row?.label ?? before?.name, "session");
 		} catch (error) {
 			this.options.report(failureText(error));
 		}

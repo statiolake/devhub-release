@@ -5,7 +5,7 @@
  * taken for another's.
  */
 
-import { isWhole } from "./jsonValue.js";
+import { isWhole } from "./wholeNumber.js";
 import type { Brand } from "./brand.js";
 
 export type TaskId = Brand<number, "TaskId">;
@@ -15,11 +15,6 @@ export type GateId = Brand<number, "GateId">;
 
 /** The task something is about, or 0: it is about none (a trouble of DevHub's own). */
 export type TaskIdOrNone = TaskId | 0;
-
-/** The task, where there is one. */
-export function taskIdOf(id: TaskIdOrNone): TaskId | undefined {
-  return id === 0 ? undefined : id;
-}
 
 /** Whether a number is one of a row: they count from 1. */
 export function isNumbered(raw: unknown): raw is number {
@@ -47,6 +42,10 @@ export const gateId = (raw: number): GateId => numbered(raw, "a gate");
 /** `%12`: task `id` as an agent, the command line, the log and the person read it. */
 export const taskMark = (id: TaskIdOrNone): string => `%${String(id)}`;
 
+/** What `--task` is given in a command shown to an Agent: its task's number, or where to put one while none is known. */
+export const taskTyped = (id: TaskId | undefined): string =>
+  id === undefined ? "<タスク>" : String(id);
+
 /** A task, as a line names it. */
 export interface TitledTask {
   readonly id: TaskId;
@@ -56,6 +55,10 @@ export interface TitledTask {
 /** `%12「title」`: a task by its number and its title. */
 export const taskTag = (task: TitledTask): string =>
   `${taskMark(task.id)}「${task.title}」`;
+
+/** `%12 title`: the same where the title stands beside the number, a label's own words. */
+export const taskLabel = (task: TitledTask): string =>
+  `${taskMark(task.id)} ${task.title}`;
 
 /** `gate=3`: gate `id`, for the same readers. */
 export const gateMark = (id: GateId): string => `gate=${String(id)}`;

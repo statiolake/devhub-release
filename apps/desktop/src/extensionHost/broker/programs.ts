@@ -14,7 +14,7 @@ import { workspaceIdWritten, type WorkspaceId } from "../../model/ids.js";
 import { refused } from "../../ipc/extensionHost.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import {
-  isContainerKey,
+  isOnMachine,
   type PartPlace,
 } from "../../model/extensions/capabilities.js";
 import {
@@ -39,7 +39,7 @@ interface StartIn {
 }
 
 const inContainer = (place: PartPlace): boolean =>
-  place.kind === "remote" && isContainerKey(place.hostKey);
+  place.kind === "remote" && place.container === true;
 
 /** Whether `start` is in the place `caller` runs in. */
 async function inOwnPlace(
@@ -57,7 +57,7 @@ async function inOwnPlace(
   const workspace = workspaceIdWritten(start.workspace);
   if (workspace === undefined) return false;
   const { machine } = await broker.workspace(workspace);
-  return machine.kind === "ssh" && machine.host === place.hostKey;
+  return isOnMachine(place, machine);
 }
 
 /**

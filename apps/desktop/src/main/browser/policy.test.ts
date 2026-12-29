@@ -13,6 +13,7 @@ import {
 	PolicyRefusal,
 } from "./policy.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { attachedPage } from "./debugger.testKit.js";
 
 vi.mock("../electron.js", () => ({ electron: {} }));
 
@@ -185,19 +186,10 @@ describe("what an Agent may send a page", () => {
 	it("refuses through the one client every road uses, before Chromium hears of it", async () => {
 		const sent: string[] = [];
 		const mux = new DebuggerMux(
-			{
-				debugger: {
-					attach: () => undefined,
-					detach: () => undefined,
-					isAttached: () => true,
-					sendCommand: async (method: string) => {
-						sent.push(method);
-						return {};
-					},
-					on: () => undefined,
-				},
-				isDestroyed: () => false,
-			},
+			attachedPage(async (method: string) => {
+				sent.push(method);
+				return {};
+			}),
 			unusedPage,
 		);
 		const client = mux.open(() => undefined);
@@ -225,19 +217,10 @@ describe("what an Agent may send a page", () => {
 	it("holds an Agent's command until the cursor has arrived, and stops it if switched off meanwhile", async () => {
 		const sent: string[] = [];
 		const mux = new DebuggerMux(
-			{
-				debugger: {
-					attach: () => undefined,
-					detach: () => undefined,
-					isAttached: () => true,
-					sendCommand: async (method: string) => {
-						sent.push(method);
-						return {};
-					},
-					on: () => undefined,
-				},
-				isDestroyed: () => false,
-			},
+			attachedPage(async (method: string) => {
+				sent.push(method);
+				return {};
+			}),
 			unusedPage,
 		);
 		let arrive: () => void = () => undefined;
@@ -286,43 +269,33 @@ describe("what an Agent may send a page", () => {
 		let nothingThere = false;
 		const sent: { method: string; params: Record<string, unknown> }[] = [];
 		const mux = new DebuggerMux(
-			{
-				debugger: {
-					attach: () => undefined,
-					detach: () => undefined,
-					isAttached: () => true,
-					sendCommand: async (method: string, params?: unknown) => {
-						sent.push({
-							method,
-							params: (params ?? {}) as Record<string, unknown>,
-						});
-						if (method === "Page.getLayoutMetrics")
-							return {
-								cssVisualViewport: {
-									clientWidth: 800,
-									clientHeight: 600,
-									pageX: 0,
-									pageY: 0,
-									offsetX: 0,
-									offsetY: 0,
-								},
-							};
-						if (method === "Page.getFrameTree")
-							return { frameTree: { frame: { id: "top" } } };
-						if (method === "DOM.describeNode") return { node: {} };
-						if (method === "DOM.getNodeForLocation") {
-							if (nothingThere)
-								throw new Error("No node found at given location");
-							return { backendNodeId: 7, frameId: "top" };
-						}
-						if (method === "DOM.resolveNode")
-							return { object: { objectId: `node-${String(sent.length)}` } };
-						return {};
-					},
-					on: () => undefined,
-				},
-				isDestroyed: () => false,
-			},
+			attachedPage(async (method: string, params?: unknown) => {
+				sent.push({
+					method,
+					params: (params ?? {}) as Record<string, unknown>,
+				});
+				if (method === "Page.getLayoutMetrics")
+					return {
+						cssVisualViewport: {
+							clientWidth: 800,
+							clientHeight: 600,
+							pageX: 0,
+							pageY: 0,
+							offsetX: 0,
+							offsetY: 0,
+						},
+					};
+				if (method === "Page.getFrameTree")
+					return { frameTree: { frame: { id: "top" } } };
+				if (method === "DOM.describeNode") return { node: {} };
+				if (method === "DOM.getNodeForLocation") {
+					if (nothingThere) throw new Error("No node found at given location");
+					return { backendNodeId: 7, frameId: "top" };
+				}
+				if (method === "DOM.resolveNode")
+					return { object: { objectId: `node-${String(sent.length)}` } };
+				return {};
+			}),
 			unusedPage,
 		);
 		const client = mux.open(() => undefined);
@@ -435,20 +408,11 @@ describe("what an Agent may send a page", () => {
 
 	it("refuses a command whose page closed as it was handled by one name, however Electron said it", async () => {
 		const mux = new DebuggerMux(
-			{
-				debugger: {
-					attach: () => undefined,
-					detach: () => undefined,
-					isAttached: () => true,
-					sendCommand: async (method: string) => {
-						if (method === "Runtime.evaluate")
-							throw new Error("target closed while handling command");
-						return {};
-					},
-					on: () => undefined,
-				},
-				isDestroyed: () => false,
-			},
+			attachedPage(async (method: string) => {
+				if (method === "Runtime.evaluate")
+					throw new Error("target closed while handling command");
+				return {};
+			}),
 			unusedPage,
 		);
 		const client = mux.open(() => undefined);
@@ -469,42 +433,36 @@ describe("what an Agent may send a page", () => {
 			) => void = () => undefined;
 			const sent: string[] = [];
 			const mux = new DebuggerMux(
-				{
-					debugger: {
-						attach: () => undefined,
-						detach: () => undefined,
-						isAttached: () => true,
-						sendCommand: async (method: string) => {
-							sent.push(method);
-							if (method === "Runtime.enable" && sent.length === 1) {
-								raise("Runtime.executionContextCreated", {
-									context: { id: 1 },
-								});
-								raise("Runtime.executionContextCreated", {
-									context: { id: 2 },
-								});
-								raise("Runtime.executionContextDestroyed", {
-									executionContextId: 2,
-								});
-							}
-							return {};
-						},
-						on: (event: string, listener: unknown) => {
-							if (event === "message") {
-								raise = (method, params) =>
-									(
-										listener as (
-											e: unknown,
-											m: string,
-											p: Record<string, unknown>,
-											s: string,
-										) => void
-									)(undefined, method, params, "");
-							}
-						},
+				attachedPage(
+					async (method: string) => {
+						sent.push(method);
+						if (method === "Runtime.enable" && sent.length === 1) {
+							raise("Runtime.executionContextCreated", {
+								context: { id: 1 },
+							});
+							raise("Runtime.executionContextCreated", {
+								context: { id: 2 },
+							});
+							raise("Runtime.executionContextDestroyed", {
+								executionContextId: 2,
+							});
+						}
+						return {};
 					},
-					isDestroyed: () => false,
-				},
+					(event: string, listener: unknown) => {
+						if (event === "message") {
+							raise = (method, params) =>
+								(
+									listener as (
+										e: unknown,
+										m: string,
+										p: Record<string, unknown>,
+										s: string,
+									) => void
+								)(undefined, method, params, "");
+						}
+					},
+				),
 				unusedPage,
 			);
 			const first: unknown[] = [];

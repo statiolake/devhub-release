@@ -34,6 +34,7 @@
  * Each fails where it finds no fold at all.
  */
 
+import { spanHas } from "../lineSpans";
 import { clampPos } from "../cursors";
 import { vimError } from "../../../model/vimErrors";
 import type { ChangeContext } from "../context";
@@ -43,14 +44,12 @@ import type { FoldRegion } from "../view";
 
 /** The regions containing `line`, outermost first. */
 function chainAt(regions: readonly FoldRegion[], line: number): FoldRegion[] {
-  return regions.filter((r) => r.startLine <= line && line <= r.endLine);
+  return regions.filter((r) => spanHas(r, line));
 }
 
 /** Every region inside `of` (itself included). */
 function within(regions: readonly FoldRegion[], of: FoldRegion): FoldRegion[] {
-  return regions.filter(
-    (r) => r.startLine >= of.startLine && r.endLine <= of.endLine,
-  );
+  return regions.filter((r) => r.start >= of.start && r.end <= of.end);
 }
 
 /** The regions a closed region hides lines of: those that start inside another, collapsed one. */
@@ -59,8 +58,8 @@ function hiddenStarts(regions: readonly FoldRegion[]): Set<number> {
   for (const q of regions) {
     if (!q.collapsed) continue;
     for (const r of regions) {
-      if (r.startLine > q.startLine && r.startLine <= q.endLine) {
-        hidden.add(r.startLine);
+      if (r.start > q.start && r.start <= q.end) {
+        hidden.add(r.start);
       }
     }
   }
@@ -81,7 +80,7 @@ function setFolds(ctx: ChangeContext, collapsed: boolean, pick: Pick): void {
     const chain = chainAt(regions, cursor.head.lineNumber);
     if (chain.length === 0) continue;
     found = true;
-    for (const r of pick(chain, regions)) starts.add(r.startLine);
+    for (const r of pick(chain, regions)) starts.add(r.start);
   }
   if (!found) {
     ctx.error(vimError.noFold);
@@ -100,12 +99,12 @@ function keepCursorsShown(ctx: ChangeContext): void {
   ctx.cursors.cursors.forEach((cursor, index) => {
     const line = cursor.head.lineNumber;
     const hiding = regions.find(
-      (r) => r.collapsed && r.startLine < line && line <= r.endLine,
+      (r) => r.collapsed && r.start < line && line <= r.end,
     );
     if (!hiding) return;
     const head = clampPos(
       ctx.buffer,
-      { lineNumber: hiding.startLine, column: cursor.head.column },
+      { lineNumber: hiding.start, column: cursor.head.column },
       "normal",
     );
     ctx.placeCursor(index, {
@@ -234,7 +233,7 @@ export const foldOpenEverything = defineAction({
   modes: ["normal", "visual"],
   run(ctx) {
     const regions = ctx.view.folding.regions();
-    const closed = regions.filter((r) => r.collapsed).map((r) => r.startLine);
+    const closed = regions.filter((r) => r.collapsed).map((r) => r.start);
     if (closed.length > 0) ctx.view.folding.setCollapsed(closed, false);
   },
 });
@@ -247,7 +246,7 @@ export const foldCloseEverything = defineAction({
   modes: ["normal", "visual"],
   run(ctx) {
     const regions = ctx.view.folding.regions();
-    const open = regions.filter((r) => !r.collapsed).map((r) => r.startLine);
+    const open = regions.filter((r) => !r.collapsed).map((r) => r.start);
     if (open.length > 0) ctx.view.folding.setCollapsed(open, true);
     keepCursorsShown(ctx);
   },
@@ -286,7 +285,7 @@ function foldMotion(
 /** The regions a jump visits: a closed one is one fold, whatever is in it. */
 function visited(regions: readonly FoldRegion[]): FoldRegion[] {
   const hidden = hiddenStarts(regions);
-  return regions.filter((r) => !hidden.has(r.startLine));
+  return regions.filter((r) => !hidden.has(r.start));
 }
 
 /** The innermost open fold `line` is in, of those `also` takes. */
@@ -304,7 +303,7 @@ export const foldNext = foldMotion(
   "zj",
   (regions, from) =>
     visited(regions)
-      .map((r) => r.startLine)
+      .map((r) => r.start)
       .filter((line) => line > from)
       .sort((a, b) => a - b)[0],
 );
@@ -314,21 +313,20 @@ export const foldPrevious = foldMotion(
   "zk",
   (regions, from) => {
     const before = visited(regions)
-      .filter((r) => r.endLine < from)
-      .sort((a, b) => b.endLine - a.endLine || b.startLine - a.startLine)[0];
-    return before?.collapsed === true ? before.startLine : before?.endLine;
+      .filter((r) => r.end < from)
+      .sort((a, b) => b.end - a.end || b.start - a.start)[0];
+    return before?.collapsed === true ? before.start : before?.end;
   },
 );
 
 export const foldStart = foldMotion(
   "foldStart",
   "[z",
-  (regions, from) =>
-    openAt(regions, from, (r) => r.startLine < from)?.startLine,
+  (regions, from) => openAt(regions, from, (r) => r.start < from)?.start,
 );
 
 export const foldEnd = foldMotion(
   "foldEnd",
   "]z",
-  (regions, from) => openAt(regions, from, (r) => r.endLine > from)?.endLine,
+  (regions, from) => openAt(regions, from, (r) => r.end > from)?.end,
 );

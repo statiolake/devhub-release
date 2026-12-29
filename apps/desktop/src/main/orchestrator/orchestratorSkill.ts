@@ -23,8 +23,17 @@
  * an orchestrator DevHub did not start (Claude Desktop).
  */
 
-import { withoutFlag } from "../../model/cliDefaults.js";
+import { RELOAD_LABEL } from "../../model/pendingChange.js";
+import { SETTINGS_SECTION_NAMES } from "../../model/settingsSections.js";
+import { ORCHESTRATOR_NAME } from "../../model/windowTitles.js";
+import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
+import { EVENT_PLACEHOLDER } from "../../model/orchestratorEvents.js";
+import {
+	APPEND_SYSTEM_PROMPT_FILE,
+	withoutFlag,
+} from "../../model/cliDefaults.js";
 import type { MachineSkill } from "../runtime/runtime.js";
+import { NOT_A_FILE } from "../runtime/wholeText.js";
 import { sha256Hex } from "../../model/sha256.js";
 import { ORCHESTRATOR } from "../../model/configTables/orchestrator.js";
 import {
@@ -41,8 +50,12 @@ import {
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
-import { skillFileIn, skillsArgument } from "../../model/skillFile.js";
+import { dirname, join } from "node:path";
+import {
+	skillFileIn,
+	skillsArgumentFor,
+	ORCHESTRATOR_SKILL_NAME,
+} from "../../model/skillFile.js";
 import type { AgentProfile } from "../../model/agentProfile.js";
 import { failureText } from "../../model/failure.js";
 import { devhubSkillPaths, type SkillAnswer } from "../agent/devhubSkill.js";
@@ -56,8 +69,7 @@ import { ownDirectory } from "../../model/profile.js";
 import { charterFor, type CharterRole } from "./orchestratorCharter.js";
 import { unreadReason } from "../failureReason.js";
 import { Refusal } from "../../model/refusal.js";
-
-export const ORCHESTRATOR_SKILL_NAME = "devhub-orchestrator";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
 export interface OrchestratorSkill extends MachineSkill {
 	/** Whose charter the session gets (`charterFor`). Absent: the `fork` role's. */
@@ -107,8 +119,6 @@ export type OrchestratorLaunchSkill = OrchestratorSkill & {
 	readonly charterDirectory: string;
 };
 
-export const APPEND_SYSTEM_PROMPT_FILE = "--append-system-prompt-file";
-
 /** The most of a profile's own prompt file DevHub puts before the charter. */
 const PROMPT_FILE_BYTES = 1024 * 1024;
 
@@ -152,9 +162,9 @@ function ownPromptFile(args: readonly string[]): {
 export function withOrchestratorSkill<
 	T extends Pick<AgentProfile, "kind" | "args">,
 >(profile: T, skill: OrchestratorLaunchSkill | undefined): T {
-	if (skill === undefined || profile.kind !== "claude") return profile;
-	const flag = skillsArgument(skill.root);
-	if (profile.args.includes(flag)) return profile;
+	if (skill === undefined) return profile;
+	const flag = skillsArgumentFor(profile, skill.root);
+	if (flag === undefined) return profile;
 	const charter = charterFor(
 		skill.role ?? "fork",
 		skill.cli,
@@ -165,9 +175,8 @@ export function withOrchestratorSkill<
 	if (own.path !== undefined) {
 		// Read here, by DevHub: a relative path would be DevHub's working
 		// directory's, not the Agent's that Claude reads it from.
-		if (!isAbsolute(own.path)) {
+		if (!isAbsolutePath(own.path)) {
 			throw new Refusal(
-				`the profile's ${APPEND_SYSTEM_PROMPT_FILE} ${own.path} is not an absolute path, and the orchestrator's charter goes in the same file: give the file's whole path`,
 				`プロファイルの ${APPEND_SYSTEM_PROMPT_FILE} の ${own.path} は絶対パスではありません。Orchestrator の指示も同じファイルに入れて渡すため、絶対パスで指定してください。`,
 			);
 		}
@@ -182,8 +191,7 @@ export function withOrchestratorSkill<
 				const found = fstatSync(fd);
 				if (!found.isFile())
 					throw new Refusal(
-						"it is not a regular file",
-						"通常のファイルではありません",
+						NOT_A_FILE[found.isDirectory() ? "directory" : "special"],
 					);
 				// Read to one byte past the limit, and no more: that byte is
 				// what says a file is over it.
@@ -203,7 +211,6 @@ export function withOrchestratorSkill<
 				}
 				if (length > PROMPT_FILE_BYTES)
 					throw new Refusal(
-						`it is over the ${String(PROMPT_FILE_BYTES)} bytes DevHub takes`,
 						`DevHub が受け取れる大きさ (${String(PROMPT_FILE_BYTES)} バイト) を超えています`,
 					);
 				theirs = buffer.toString("utf8", 0, length);
@@ -211,9 +218,11 @@ export function withOrchestratorSkill<
 				closeSync(fd);
 			}
 		} catch (failure: unknown) {
+			const unread = (why: string) =>
+				`プロファイルの ${APPEND_SYSTEM_PROMPT_FILE} の ${own.path} を読めませんでした: ${why}`;
 			throw new Refusal(
-				`the profile's ${APPEND_SYSTEM_PROMPT_FILE} ${own.path} could not be read, and the orchestrator's charter goes in the same file: ${failureText(failure)}`,
-				`プロファイルの ${APPEND_SYSTEM_PROMPT_FILE} の ${own.path} を読めませんでした: ${unreadReason(failure, own.path)}`,
+				unread(failureText(failure)),
+				unread(unreadReason(failure, own.path)),
 				{ cause: failure },
 			);
 		}
@@ -362,13 +371,13 @@ fork やサブエージェントへの指示、ゲートの仕組み。これら
 1. ヒアリング: 上の「書くこと」を 2〜3 問ずつ、具体例を添えて聞く。推測で埋めない。
 2. 下書きをマスターに見せ、直してもらってから書く。
 3. 置き場所 (root は \`devhub --tell orchestrator status\`、既定 \`${ORCHESTRATOR.keys.root.default}\`):
-   - Claude: \`<root>/.claude/skills/<name>/SKILL.md\` (frontmatter の \`name\` と \`description\`)。
-   - Codex: 同じ SKILL.md と、\`<root>/AGENTS.md\` に「/<name> か $<name> で始まったら .claude/skills/<name>/SKILL.md を読む」。
-4. **settings.toml は書かない** (マスターのファイル)。必要なら次の行を示して、自分で入れてもらう
-   (Settings ▸ General ▸ Orchestrator でも可)。反映は、マスターが \`devhub --tell orchestrator restart\` を実行したとき。
+   - Claude: \`${skillFileIn("<root>", "<name>")}\` (frontmatter の \`name\` と \`description\`)。
+   - Codex: 同じ SKILL.md と、\`<root>/AGENTS.md\` に「/<name> か $<name> で始まったら ${skillFileIn(".", "<name>")} を読む」。
+4. **${SETTINGS_FILE_NAME} は書かない** (マスターのファイル)。必要なら次の行を示して、自分で入れてもらう
+   (設定ウインドウの「${SETTINGS_SECTION_NAMES.General}」の ${ORCHESTRATOR_NAME} でも可)。ファイルなら、マスターが DevHub の通知で「${RELOAD_LABEL}」を押すと、次の配信から使われる。
 
        [orchestrator]
-       event_prompt = "/make-progress {EVENT}"
+       event_prompt = "/make-progress ${EVENT_PLACEHOLDER}"
 
    スキルは Context に一度だけ展開されることがあるので、毎回読み直す前提を置かず、SKILL.md は短く保つ。
 5. 改訂の依頼には、同じ手順で差分だけ直す。

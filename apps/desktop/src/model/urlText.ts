@@ -36,6 +36,7 @@
  *
  * Pure.
  */
+import type { TextSpan } from "./textParts.js";
 import { hasLetter } from "./letters.js";
 
 /** A URL, or a link's target, without its query and fragment. */
@@ -43,10 +44,8 @@ export function withoutQuery(url: string): string {
   return url.replace(/[?#].*$/su, "");
 }
 
-/** A URL in a text: its characters `[start, end)`, as written and as opened. */
-export interface UrlSpan {
-  readonly start: number;
-  readonly end: number;
+/** A URL in a text, as written and as opened. */
+export interface UrlSpan extends TextSpan {
   /** As written. */
   readonly text: string;
   /** What it opens: `text`, or `http://` and it for a `www.` one. */

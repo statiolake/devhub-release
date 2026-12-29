@@ -6,7 +6,7 @@
  *
  * - **Asked by typing.** A character or IME commit a person typed in
  *   insert mode, with one cursor, a server providing `inlineCompletion`:
- *   `request()`; the page asks once typing has stopped for 75 ms, and a
+ *   `request()`; the page asks once typing has stopped a moment, and a
  *   new request supersedes the last (its `$/cancelRequest`). A macro,
  *   `:normal` and `.` ask nothing.
  * - **The keys.** `<Tab>` accepts it (`insert/basic.ts`); on the Mac

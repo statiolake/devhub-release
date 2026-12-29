@@ -20,7 +20,9 @@ describe("what is named", () => {
 		expect(openWorkspace(model, aWorkspaceId(String(scratch.id)))).toBe(
 			scratch,
 		);
-		expect(openWorkspaceAt(model, scratch.root, THIS_MACHINE)).toBe(scratch);
+		expect(
+			openWorkspaceAt(model, { machine: THIS_MACHINE, root: scratch.root }),
+		).toBe(scratch);
 		expect(rootsOn(model, THIS_MACHINE)).toEqual([scratch.root]);
 	});
 
@@ -32,7 +34,10 @@ describe("what is named", () => {
 		}) as { readonly host: string };
 		expect(rootsOn(model, machineOfHost(host))).toEqual([]);
 		expect(() =>
-			openWorkspaceAt(model, scratch.root, machineOfHost(host)),
+			openWorkspaceAt(model, {
+				machine: machineOfHost(host),
+				root: scratch.root,
+			}),
 		).toThrow("をルートとするワークスペースはありません");
 	});
 

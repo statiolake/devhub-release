@@ -4,23 +4,22 @@
  * the Editor (the session, the shell, the language, DevHub's commands).
  */
 
+import type { EditorFailure } from "../../model/vimErrors";
+import type { WindowId } from "../../model/editorIds";
 import type { GitLines } from "./gitLines";
-import type { ShellHost, LspHost, HookEvent, StateRef } from "./context";
+import type {
+  ShellHost,
+  LspHost,
+  HookEvent,
+  StateRef,
+  ChangeContext,
+  InsertContext,
+} from "./context";
 import type { ContentChange } from "./buffer";
 import { EngineShared, type EngineCore } from "./engineCore";
 import type { PendingAnswer } from "./pending";
 import { OptionStore } from "./optionStore";
-import type {
-  SignaturePopup,
-  CompletionMenu,
-  Floats,
-  PickerPort,
-  Prompts,
-  InlineSuggestions,
-  LanguageFeatures,
-  Languages,
-  WorkspaceEdits,
-} from "./languageFeatures";
+import type { Languages } from "./languageFeatures";
 import { RegisterStore } from "./registers";
 import type { Registry } from "./registry";
 import type { BufferId } from "./types";
@@ -74,6 +73,8 @@ export class EditorHub {
   fallback: (buffer: BufferId) => EngineCore | undefined = () => undefined;
   private readonly heard = new WeakSet<ContentChange>();
   private readonly running: EngineCore[] = [];
+  /** The engines whose carried cursors are not drawn yet. */
+  private readonly carried = new Set<EngineCore>();
   private readonly hearers = new WeakMap<EngineCore, (e: HookEvent) => void>();
 
   /** `core`'s hooks hear what is dispatched to it. */
@@ -88,26 +89,45 @@ export class EditorHub {
       return f();
     } finally {
       this.running.pop();
+      if (this.running.length === 0) this.showCarried();
     }
   }
 
   /**
-   * A change `told` heard on its buffer: dispatched once (every engine on the
-   * buffer is told the same `ContentChange`).
+   * A change `told` heard on its buffer (every engine on the buffer is told
+   * the same `ContentChange`): dispatched once, and the cursors of each
+   * engine that did not make it carried through it. They are drawn once the
+   * command that is running is done.
    */
   changed(told: EngineCore, change: ContentChange): void {
-    if (this.heard.has(change)) return;
-    this.heard.add(change);
+    const maker = this.makerOf(told);
+    if (!this.heard.has(change)) {
+      this.heard.add(change);
+      (this.hearers.get(maker) ?? this.hearers.get(told))?.({
+        type: "bufferChange",
+        changes: change.changes.map((c) => ({ range: c.range, text: c.text })),
+      });
+    }
+    if (maker === told) return;
+    told.carryCursors(change.changes);
+    this.carried.add(told);
+    if (this.running.length === 0) this.showCarried();
+  }
+
+  private showCarried(): void {
+    const carried = [...this.carried];
+    this.carried.clear();
+    for (const core of carried) core.showCarried();
+  }
+
+  /** The engine a change on `told`'s buffer is of. */
+  private makerOf(told: EngineCore): EngineCore {
     const id = told.buffer.id;
     let core: EngineCore | undefined;
     for (let i = this.running.length - 1; i >= 0 && !core; i--) {
       if (this.running[i].buffer.id === id) core = this.running[i];
     }
-    core ??= this.fallback(id) ?? told;
-    (this.hearers.get(core) ?? this.hearers.get(told))?.({
-      type: "bufferChange",
-      changes: change.changes.map((c) => ({ range: c.range, text: c.text })),
-    });
+    return core ?? this.fallback(id) ?? told;
   }
 }
 
@@ -125,31 +145,39 @@ export interface BoundCommands {
 /** What the executor works with besides the engine's state. */
 export interface ExecutorServices {
   readonly registry: Registry;
-  /** DevHub's commands, when the engine is in DevHub's page. */
+  /** DevHub's commands, for the person's bindings; without them one fails. */
   readonly commands?: BoundCommands;
   readonly registers: RegisterStore;
   readonly options: OptionStore;
   readonly state: StateStore;
   readonly hub: EditorHub;
   /** The session's window this engine is (its window options); 0 without one. */
-  readonly window: number;
-  /** The editor's session (`ChangeContext.session`), when the engine has one. */
+  readonly window: WindowId;
+  /** The editor's session (`ChangeContext.session`); without one, reading it throws. */
   readonly session?: SessionHost;
-  /** The shell (`ExContext.shell`), when the engine has one. */
+  /** The shell (`ExContext.shell`); without one, reading it throws. */
   readonly shell?: ShellHost;
-  /** What git says of the buffer's lines (`CommandContext.gitLines`), when the engine is told. */
+  /** What git says of the buffer's lines (`CommandContext.gitLines`); without it, that git does not follow the file. */
   readonly gitLines?: GitLines;
-  /** The Workspace's language servers (`ExContext.lsp`), when the engine has them. */
+  /** The Workspace's language servers (`ExContext.lsp`); without them, reading it throws. */
   readonly lsp?: LspHost;
-  /** Where the rest of an ex line goes after a window change (`CreateEngine.elsewhere`). */
+  /**
+   * After a command changed the current window, where the rest of fed keys
+   * and of an ex line go (the page: the new current window's engine,
+   * mounted for it); without it they stay in this engine.
+   */
   readonly elsewhere?: () => ServicesHandoff;
-  /** The language ports (`CreateEngine.languages` and the rest), when the engine has them. */
+  /** The buffer's language facts and servers, the window's ghost text and menu. */
   readonly language?: LanguagePorts;
-  /** The buffer is never changed (`CreateEngine.readOnly`). */
+  /**
+   * The buffer is never changed, session or not: a page's `codeView` or
+   * `diffView` (`core/view/mode.ts`). Every change is refused with
+   * E21, as for the session's read-only buffers.
+   */
   readonly readOnly?: boolean;
-  /** The command line's history (`CreateEngine.commandHistory`); none: empty. */
+  /** The command line's history, the window's: what `:<Up>` in fed keys reads; none: empty. */
   readonly commandHistory?: () => readonly string[];
-  /** DevHub's lines (`CreateEngine.devhub`); none: every line is the Editor's. */
+  /** DevHub's lines; none: every line is the Editor's. */
   readonly devhub?: DevHubLines;
 }
 
@@ -167,33 +195,31 @@ export interface DevHubLines {
 
 /**
  * What an engine is given of its buffer's language (
- * `languageFeatures.ts`): each has an empty default.
+ * `languageFeatures.ts`), as its commands are. Each has an empty default: no
+ * servers, nothing shown, the edits refused, and a question an error.
  */
-export interface LanguagePorts {
+export interface LanguagePorts
+  extends Partial<
+    Pick<
+      InsertContext & Pick<ChangeContext, "edits">,
+      | "features"
+      | "floats"
+      | "pickers"
+      | "prompts"
+      | "edits"
+      | "inline"
+      | "menu"
+      | "signature"
+    >
+  > {
   /** The facts of a language by id (`CommandContext.language`); default: the id alone. */
   readonly languages?: Languages;
-  /** The buffer's language servers (`CommandContext.features`); default: none. */
-  readonly features?: LanguageFeatures;
-  /** The page's float (`CommandContext.floats`); default: none shown. */
-  readonly floats?: Floats;
-  /** The page's pickers (`CommandContext.pickers`); default: none. */
-  readonly pickers?: PickerPort;
-  /** DevHub's quick pick (`CommandContext.prompts`); default: none (asking is an error). */
-  readonly prompts?: Prompts;
-  /** The page's edit applier (`ChangeContext.edits`); default: refused. */
-  readonly edits?: WorkspaceEdits;
-  /** The window's ghost text (`InsertContext.inline`); default: never shown. */
-  readonly inline?: InlineSuggestions;
-  /** The window's completion menu (`InsertContext.menu`); default: never visible. */
-  readonly menu?: CompletionMenu;
-  /** The window's signature help (`InsertContext.signature`); default: never shown. */
-  readonly signature?: SignaturePopup;
 }
 
 /** The new current window's engine and services, or why the rest cannot run (`Handoff`). */
 export type ServicesHandoff =
   | { readonly core: EngineCore; readonly services: ExecutorServices }
-  | { readonly error: string }
+  | EditorFailure
   | undefined;
 
 /** What the engines of one editor share (`CreateEngine.shared`). */

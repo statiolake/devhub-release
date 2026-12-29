@@ -7,9 +7,11 @@
  * why not.
  */
 
+import type { AgentSnapshot } from "./appModel.js";
 import type { AgentId, WorkspaceId } from "./ids.js";
 import type { OwnPlaces } from "./sidebarOrder.js";
-import { isFollowedKind, type AgentPresentation } from "./agentProfile.js";
+import type { Workspace } from "./workspace.js";
+import { isFollowedKind } from "./agentProfile.js";
 import type { Agent } from "./agent.js";
 import { turnReadable } from "./turns.js";
 
@@ -37,11 +39,8 @@ export type WorkspaceRowCommand =
 
 export function workspaceOffers(
   command: WorkspaceRowCommand,
-  workspace: {
-    readonly id: WorkspaceId;
-    readonly managed?: boolean | undefined;
-    readonly container?: unknown;
-  },
+  workspace: Pick<Workspace, "id"> &
+    Partial<Pick<Workspace, "managed" | "container">>,
   places: OwnPlaces,
 ): boolean {
   if (!ordinaryWorkspace(workspace.id, places)) return false;
@@ -61,7 +60,7 @@ export function workspaceOffers(
 
 /** Why the Agent is never the Orchestrator's to manage; undefined: it can be. */
 export function agentUnmanageable(
-  agent: { readonly id: AgentId; readonly presentation: AgentPresentation },
+  agent: Pick<AgentSnapshot, "id" | "presentation">,
   orchestratorAgentId: AgentId | undefined,
 ): "orchestrator" | "terminal" | undefined {
   if (agent.id === orchestratorAgentId) return "orchestrator";
@@ -70,12 +69,10 @@ export function agentUnmanageable(
 
 export function agentOffers(
   command: "toggle_workspace_managed" | "open_cli_in_terminal",
-  agent: {
-    readonly id: AgentId;
-    readonly presentation: AgentPresentation;
-    readonly managed?: boolean | undefined;
-    readonly profile: Pick<Agent["profile"], "kind">;
-  },
+  agent: Pick<Agent, "id" | "presentation"> &
+    Partial<Pick<Agent, "managed">> & {
+      readonly profile: Pick<Agent["profile"], "kind">;
+    },
   orchestratorAgentId: AgentId | undefined,
 ): boolean {
   switch (command) {

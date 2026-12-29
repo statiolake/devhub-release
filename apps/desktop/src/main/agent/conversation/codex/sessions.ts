@@ -8,10 +8,7 @@
 import { PROBE_LIMITS } from "../../../runtime/remoteScript.js";
 import { newestFirst } from "../../../../model/pastSession.js";
 import { asRecord } from "../../../../model/record.js";
-import type {
-	PastSession,
-	SessionScope,
-} from "../../../../model/pastSession.js";
+import type { PastSession } from "../../../../model/pastSession.js";
 import { SESSIONS_READ } from "../../../../model/verbCards.js";
 import { machineScript } from "../../../runtime/machineScript.js";
 import { codexRolloutOf, codexThreadFolders } from "./sessionFiles.js";
@@ -19,10 +16,11 @@ import type { SessionId } from "../../../../model/ids.js";
 import { readText } from "../../../runtime/wholeText.js";
 import {
 	type SessionProfile,
-	type RepositoryWorktrees,
+	type SessionsAsked,
 	askMachine,
 	clippedLine,
 	mustAnswer,
+	type ProfileOnMachine,
 } from "../sessionReading.js";
 import type { Runtime } from "../../../runtime/runtime.js";
 import type { ThreadSourceKind } from "./protocol/v2/ThreadSourceKind.js";
@@ -68,11 +66,11 @@ exit 1
 
 /** The rollout Codex keeps of thread `session`, live or archived; undefined when there is none. */
 export async function codexRollout(
-	runtime: Runtime,
-	profile: SessionProfile,
+	at: ProfileOnMachine,
 	session: SessionId,
 ): Promise<string | undefined> {
-	const home = await codexHome(runtime, profile);
+	const { runtime } = at;
+	const home = await codexHome(runtime, at.profile);
 	const what = `DevHub は ${home} で Codex のスレッド ${session} を探せませんでした`;
 	const answer = await askMachine(
 		runtime,
@@ -116,13 +114,12 @@ const CODEX_IMPORT_LEDGER = "external_agent_session_imports.json";
  * to refuse the list.
  */
 export async function codexImportedThreads(
-	runtime: Runtime,
-	profile: SessionProfile,
+	at: ProfileOnMachine,
 ): Promise<ReadonlySet<string>> {
 	try {
 		const text = await readText(
-			runtime,
-			`${await codexHome(runtime, profile)}/${CODEX_IMPORT_LEDGER}`,
+			at.runtime,
+			`${await codexHome(at.runtime, at.profile)}/${CODEX_IMPORT_LEDGER}`,
 			8 * 1024 * 1024,
 		);
 		return text === undefined ? new Set() : importedThreadIds(text);
@@ -144,24 +141,19 @@ export function importedThreadIds(text: string): ReadonlySet<string> {
 	return ids;
 }
 
+/**
+ * The newest threads of those asked for. A repository's removed worktrees are
+ * looked for among the newest threads of every directory.
+ */
 export async function listCodexSessions(
-	runtime: Runtime,
-	profile: SessionProfile,
-	asked: {
-		readonly cwd: string;
-		readonly scope: SessionScope;
+	at: ProfileOnMachine,
+	asked: SessionsAsked & {
 		/** Only threads of these sources; absent, Codex's own default (the interactive ones). */
 		readonly sourceKinds: readonly ThreadSourceKind[] | undefined;
 		readonly limit?: number;
-		/**
-		 * The repository the directory is a checkout of: `here` then lists
-		 * every checkout's threads, and looks through the newest threads of
-		 * every directory for those of its worktrees that have been removed.
-		 */
-		readonly repository?: RepositoryWorktrees;
 	},
 ): Promise<readonly PastSession[]> {
-	const imported = await codexImportedThreads(runtime, profile);
+	const imported = await codexImportedThreads(at);
 	// Left out by the server where it can be, before its limit is applied —
 	// it takes up to a hundred — and by this side always.
 	const excluded =
@@ -188,7 +180,7 @@ export async function listCodexSessions(
 				: { sourceKinds: [...asked.sourceKinds] }),
 		} satisfies ThreadListParams,
 	});
-	const [here, everywhere] = await askAppServer(runtime, profile, {
+	const [here, everywhere] = await askAppServer(at, {
 		questions: [
 			list({
 				...(asked.scope === "here" ? { cwd: cwds } : {}),

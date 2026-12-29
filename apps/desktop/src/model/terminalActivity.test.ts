@@ -38,7 +38,7 @@ describe("a Workspace's terminals", () => {
     const panes = new TerminalPanes();
     const vim = { ...pane(A, false), program: "vim" };
     expect(panes.observe([vim, pane(B, false)], NONE)).toBe(true);
-    expect(panes.programs).toEqual([{ terminal: A, program: "vim" }]);
+    expect(panes.programs).toEqual([{ id: A, program: "vim" }]);
     expect(panes.activity).toEqual(TERMINALS_IDLE);
     expect(panes.observe([vim, pane(B, false)], NONE)).toBe(false);
     expect(panes.observe([pane(A, false), pane(B, false)], NONE)).toBe(true);

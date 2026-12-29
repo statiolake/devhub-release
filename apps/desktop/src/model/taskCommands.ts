@@ -6,11 +6,14 @@
  * the entry that runs, on the same task.
  */
 
+import type { Task } from "./tasks.js";
 import { type GitHubItem, gitHubItemUrl, repositoryName } from "./github.js";
 import type { TaskCommandContext } from "../../../../packages/extension-api/devhub.js";
-import type { TaskId } from "./orchestrationIds.js";
 import type { WorkspaceId } from "./ids.js";
-import type { TaskEntryManifest } from "./extensions/manifest.js";
+import type {
+  TaskEntryManifest,
+  ExtensionEntries,
+} from "./extensions/manifest.js";
 
 /** An entry offered on a task: its extension's, run with `context`. */
 export interface TaskCommandOffer {
@@ -23,11 +26,7 @@ export interface TaskCommandOffer {
  * worked in (`workspaceOfTask`), and its Issue and pull requests.
  */
 export function taskCommandContext(
-  task: {
-    readonly id: TaskId;
-    readonly issue?: GitHubItem | undefined;
-    readonly pulls?: readonly GitHubItem[] | undefined;
-  },
+  task: Pick<Task, "id" | "issue"> & Partial<Pick<Task, "pulls">>,
   workspace: WorkspaceId | undefined,
 ): TaskCommandContext {
   const item = (one: GitHubItem) => ({
@@ -79,7 +78,4 @@ export function taskCommandOffers(
 }
 
 /** One enabled extension's task entries, as the shell offers them. */
-export interface ExtensionTaskEntries {
-  readonly repository: string;
-  readonly entries: readonly TaskEntryManifest[];
-}
+export type ExtensionTaskEntries = ExtensionEntries<TaskEntryManifest>;

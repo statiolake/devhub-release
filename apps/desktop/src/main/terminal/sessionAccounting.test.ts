@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import { heldAgentIds } from "../../model/snapshotKeys.js";
 import type { OwnedSessionRecord } from "./ports.js";
 import {
+	strayCommands,
+	strayName,
 	sweepAccounting,
 	type SweepAccounting,
 	sweepPlan,
@@ -166,5 +168,43 @@ describe("whose sessions a sweep may close", () => {
 		expect(plan.strays.map((one) => one.record.sessionName)).toEqual([
 			`ag-${AGENT_TWO}`,
 		]);
+	});
+});
+
+describe("a PTY", () => {
+	const pty = (
+		terminal: boolean,
+		workspaceId: typeof WORKSPACE_TWO | undefined,
+	) =>
+		({
+			kind: "pty",
+			ptyId: AGENT_TWO,
+			terminal,
+			workspaceId,
+			sessionName: "devhub-pty",
+		}) as const;
+
+	it("that is a terminal is its Workspace's, and goes with it", () => {
+		const accounted = accounting([WORKSPACE_ONE], [AGENT_ONE]);
+		const left = pty(true, WORKSPACE_TWO);
+		expect(
+			unaccountedSessions(
+				[left, pty(true, WORKSPACE_ONE), pty(true, undefined)],
+				accounted,
+			),
+		).toEqual([left]);
+		// An Agent's is accounted for by its Agent, whose Workspace is there.
+		expect(unaccountedSessions([pty(false, WORKSPACE_ONE)], accounted)).toEqual(
+			[pty(false, WORKSPACE_ONE)],
+		);
+	});
+
+	it("left running is named, looked at and ended as its window, never as the session of all", () => {
+		const record = pty(true, WORKSPACE_TWO);
+		expect(strayName(record)).toBe(`devhub-pty:${AGENT_TWO}`);
+		const [look, end] = strayCommands(record);
+		expect(look.at(-1)).toContain(AGENT_TWO);
+		expect(end[0]).toBe("kill-window");
+		expect(end.at(-1)).toContain(AGENT_TWO);
 	});
 });

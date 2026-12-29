@@ -58,7 +58,7 @@ export const PANE_CALLS = family("panes", {
 	 */
 	onKeyRefused: push<KeyRefusedAt>(),
 	/**
-	 * A border dragged: the split at `path` of tab `tab` (0-based) shared out
+	 * A border dragged: the split at `path` of tab `tab` shared out
 	 * as `sizes`, each child's pixels (`model/layoutTree.ts`, `divide`). A
 	 * failure rejects.
 	 */

@@ -4,6 +4,7 @@
  * the host. Whether DevHub counts the host as connected is `SshRuntime`'s.
  */
 
+import { isProcessGone } from "../../model/isMissing.js";
 import { later } from "../../model/later.js";
 import type { MachineId } from "../../model/machineId.js";
 import { statSync } from "node:fs";
@@ -29,7 +30,7 @@ function endProcess(pid: number): void {
 	try {
 		process.kill(pid, "SIGKILL");
 	} catch (failure: unknown) {
-		if ((failure as NodeJS.ErrnoException).code !== "ESRCH") throw failure;
+		if (!isProcessGone(failure)) throw failure;
 	}
 }
 

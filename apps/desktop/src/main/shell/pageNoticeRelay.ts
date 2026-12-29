@@ -28,52 +28,61 @@
  * (`onPageNoticePress`), and runs what the page gave last.
  */
 
+import type { HostedPage } from "../ptyHost/client.js";
 import type {
+	PageAbout,
 	PageNoticePressWire,
 	PageNoticeSaidWire,
 } from "../../ipc/pageNotices.js";
 import type { BoardAction, FactNotice } from "./noticeBoard.js";
+import type { Notices } from "./notices.js";
+import type { PageNoticesPorts } from "./pageNotices.js";
 
 /** The button that brings a notice's page in front. */
 export const SHOW_PAGE_LABEL = "そのページを表示";
 
 /** The document that tells its page notices (the window's; one per reload). */
-export interface PageNoticeDocument {
-	readonly id: number;
-	isDestroyed(): boolean;
+export interface PageNoticeDocument
+	extends Pick<HostedPage, "id" | "isDestroyed"> {
 	/** A press, back to the document (`PAGE_NOTICE_CALLS.onPageNoticePress`). */
 	press(press: PageNoticePressWire): void;
 }
 
-export interface PageNoticeRelayPorts<D extends PageNoticeDocument> {
+export interface PageNoticeRelayPorts {
 	/** One document's notices, whole (`noticeBoard.ts`, rule 11). */
-	readonly standing: (source: string, notices: readonly FactNotice[]) => void;
+	readonly standing: Notices["standing"];
 	/** The page's name, as the person knows it; throws for a page there is none of. */
-	readonly name: (document: D, page: string) => string;
+	readonly name: (notice: PageNoticeSaidWire) => string;
 	/** Whether the page is on screen in the window now. */
-	readonly inView: (page: string) => boolean;
+	readonly inView: PageNoticesPorts["inView"];
 	/** Bring the page in front, with the keys. */
-	readonly reveal: (document: D, page: string) => Promise<void> | void;
+	readonly reveal: (about: PageAbout | undefined) => Promise<void> | void;
 }
 
 function sourceOf(document: { readonly id: number }): string {
 	return `page-notice:${String(document.id)}`;
 }
 
-export class PageNoticeRelay<D extends PageNoticeDocument> {
+export class PageNoticeRelay {
 	/** Each document's notices, as it last told them. */
 	readonly #told = new Map<
 		number,
-		{ readonly document: D; readonly notices: readonly PageNoticeSaidWire[] }
+		{
+			readonly document: PageNoticeDocument;
+			readonly notices: readonly PageNoticeSaidWire[];
+		}
 	>();
-	readonly #ports: PageNoticeRelayPorts<D>;
+	readonly #ports: PageNoticeRelayPorts;
 
-	constructor(ports: PageNoticeRelayPorts<D>) {
+	constructor(ports: PageNoticeRelayPorts) {
 		this.#ports = ports;
 	}
 
 	/** `document`'s whole set now (`PAGE_NOTICE_CALLS`). */
-	told(document: D, notices: readonly PageNoticeSaidWire[]): void {
+	told(
+		document: PageNoticeDocument,
+		notices: readonly PageNoticeSaidWire[],
+	): void {
 		const ids = new Set(notices.map(({ page, key }) => `${page}\u0000${key}`));
 		if (ids.size !== notices.length)
 			throw new Error("two page notices of one page share a key");
@@ -98,7 +107,10 @@ export class PageNoticeRelay<D extends PageNoticeDocument> {
 	 * One that cannot be said (it is of no page) leaves the rest as they are;
 	 * its failure is thrown once they are said.
 	 */
-	#say(document: D, notices: readonly PageNoticeSaidWire[]): void {
+	#say(
+		document: PageNoticeDocument,
+		notices: readonly PageNoticeSaidWire[],
+	): void {
 		const said: FactNotice[] = [];
 		let failed: unknown;
 		for (const notice of notices)
@@ -111,14 +123,15 @@ export class PageNoticeRelay<D extends PageNoticeDocument> {
 		if (failed !== undefined) throw failed;
 	}
 
-	#fact(document: D, notice: PageNoticeSaidWire): FactNotice {
+	#fact(document: PageNoticeDocument, notice: PageNoticeSaidWire): FactNotice {
 		const { page, key, detail, technical, level } = notice;
 		return {
 			key: `${sourceOf(document)}:${page}:${key}`,
+			kind: "page-notice",
 			level,
 			detail,
 			technical,
-			summary: `${this.#ports.name(document, page)}: ${notice.summary}`,
+			summary: `${this.#ports.name(notice)}: ${notice.summary}`,
 			actions: this.#actions(document, notice),
 			...(notice.closable
 				? {
@@ -131,14 +144,17 @@ export class PageNoticeRelay<D extends PageNoticeDocument> {
 		};
 	}
 
-	#actions(document: D, notice: PageNoticeSaidWire): BoardAction[] {
+	#actions(
+		document: PageNoticeDocument,
+		notice: PageNoticeSaidWire,
+	): BoardAction[] {
 		return [
 			...(this.#ports.inView(notice.page)
 				? []
 				: [
 						{
 							label: SHOW_PAGE_LABEL,
-							run: () => this.#ports.reveal(document, notice.page),
+							run: () => this.#ports.reveal(notice.about),
 						},
 					]),
 			...notice.actions.map((button, index) => ({
@@ -153,7 +169,7 @@ export class PageNoticeRelay<D extends PageNoticeDocument> {
 	#press(
 		document: PageNoticeDocument,
 		notice: PageNoticeSaidWire,
-		press: number | "close",
+		press: PageNoticePressWire["press"],
 	): void {
 		if (document.isDestroyed())
 			throw new Error(`the page ${notice.page} is gone`);

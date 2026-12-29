@@ -46,7 +46,10 @@ describe("the hand-over and terminal agents", () => {
 			model: () => model,
 			dispatch: (intent) => {
 				dispatched.push(intent);
-				return Promise.resolve({ kind: "applied" } as never);
+				return Promise.resolve({
+					kind: "updated" as const,
+					snapshot: model.snapshot(),
+				});
 			},
 			services: orchestrated({ handedOver }),
 			agentCalled: (id) => id,

@@ -125,7 +125,8 @@ describe("CTRL-^", () => {
     const v = vim("a‖bc", { session: s });
     v.keys("<C-^>");
     expect(v.engine.message).toEqual({
-      text: "E23: 直前のファイルがありません",
+      text: "直前のファイルがありません",
+      code: "E23",
       error: true,
     });
     expect(shown(s)).toBe(1);
@@ -138,7 +139,8 @@ describe("CTRL-^", () => {
     expect(shown(s)).toBe(3);
     v.keys("9<C-^>");
     expect(v.engine.message).toEqual({
-      text: "E86: バッファ 9 はありません",
+      text: "バッファ 9 はありません",
+      code: "E86",
       error: true,
     });
     expect(shown(s)).toBe(3);

@@ -48,7 +48,7 @@ export function fixtureReport(by: "agent" | "model" = "agent"): TokenReport {
 			session: sessionId("s"),
 			subagent: "abc123",
 		},
-		{ readTo: 1, mtimeMs: NOW, label: "Survey the parser", ...sub },
+		{ readTo: 1, mtimeMs: NOW, subagentLabel: "Survey the parser", ...sub },
 		() => false,
 	);
 	const codex = codexUsage(fixture("codex-rollout.jsonl"), {});
@@ -64,7 +64,7 @@ export function fixtureReport(by: "agent" | "model" = "agent"): TokenReport {
 	);
 	return buildTokenReport({
 		records: store.requests(0, NOW),
-		ownerOf: (_machine, cli) =>
+		ownerOf: ({ cli }) =>
 			cli === "claude"
 				? {
 						agentId: anAgentId("a1"),

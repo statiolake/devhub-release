@@ -7,6 +7,7 @@
 import { useMemo } from "react";
 import type { DraftPart } from "../../model/draft";
 import { useKeptDraft } from "../draftReport";
+import { useSameShape } from "../useSameShape";
 import { useConversationActions } from "./ConversationContext";
 
 /** `useKeptDraft` for `part` of the conversation this is drawn in. */
@@ -16,10 +17,7 @@ export function usePartDraft(
   bring: (kept: string, instead: boolean) => void,
 ): ReturnType<typeof useKeptDraft> {
   const { draft, reportFailure } = useConversationActions();
-  const key = JSON.stringify(part);
-  const place = useMemo(
-    () => draft(JSON.parse(key) as DraftPart),
-    [key, draft],
-  );
+  const same = useSameShape(part);
+  const place = useMemo(() => draft(same), [same, draft]);
   return useKeptDraft(place, words, bring, reportFailure);
 }

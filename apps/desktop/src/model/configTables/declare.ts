@@ -206,15 +206,19 @@ export interface Section {
   readonly note?: string;
 }
 
+/** A section whose values may be refused together, each of them taken alone. */
+interface RuledSection extends Section {
+  /** Why: a rule between keys of the table, or between entries. */
+  rule?(values: never, path: TomlPath): ValueRefusal | undefined;
+}
+
 /** The keys of a table, in the order they are written. */
-export interface TableKeys extends Section {
+export interface TableKeys extends RuledSection {
   readonly keys: Readonly<Record<string, DeclaredKey | RefusedKey>>;
   /** The table may be left out: the values have none then, and its rule asks nothing of it. */
   readonly optional?: true;
   /** What is said of a key that is none of `keys`; undefined, or absent: that DevHub does not know it. */
   stray?(key: string): ValueRefusal | undefined;
-  /** Why values each key takes are refused together: a rule between keys of the table. */
-  rule?(values: never, path: TomlPath): ValueRefusal | undefined;
 }
 
 /** What is said for an Agent of a key that is more than one value, in one entry instead of one for each of its parts. */
@@ -225,23 +229,21 @@ export interface SaidOfKey {
 }
 
 /** A table whose keys are names the person gives (`env`, `[themes.<name>]`), each of them what `each` is. */
-export interface NamedKeys extends Section, SaidOfKey {
+export interface NamedKeys extends RuledSection, SaidOfKey {
   readonly each: DeclaredKey;
   /** Why a name is refused. */
   named?(name: string): ValueRefusal | undefined;
-  rule?(values: never, path: TomlPath): ValueRefusal | undefined;
   /** The values leave the table out where nothing is in it. */
   readonly unsaid?: Readonly<Record<string, never>>;
 }
 
 /** A list of things (`[[ssh.keys]]`), each of them what `entry` is. */
-export interface Entries extends Section {
+export interface Entries extends RuledSection {
   readonly entry: TableKeys | OwnValue<unknown>;
   /** What there is without the key; absent: nothing. */
   readonly default?: readonly unknown[];
   /** The list cannot be left out: an empty one means something, and is written. */
   readonly required?: true;
-  rule?(values: never, path: TomlPath): ValueRefusal | undefined;
 }
 
 /** A value whose keys hang on what it says, with a reader of its own. Unset without the key. */
@@ -321,6 +323,14 @@ export type TableValues<T extends TableKeys> = {
 } & {
   readonly [K in KeysOf<T["keys"], true>]?: ValuesOf<T["keys"][K]>;
 };
+
+/** `table`, its values refused together by `rule`, which reads them as `table` declares them. */
+export function ruled<const T extends TableKeys>(
+  table: T,
+  rule: (values: TableValues<T>, path: TomlPath) => ValueRefusal | undefined,
+): T & { readonly rule: typeof rule } {
+  return { ...table, rule };
+}
 
 /** The path of a key in the file: its tables' names, then its own. */
 export type KeyPath = readonly string[];

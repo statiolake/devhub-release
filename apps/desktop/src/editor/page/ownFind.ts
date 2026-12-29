@@ -3,11 +3,13 @@
  * (`shell/find/finds.ts`): in a window of text `find_in_page` is its `/`,
  * the next and the previous match its `n` and `N`, whatever keys the person
  * has for them. So the `:` line and the key help name the keys that find
- * here, and choosing the command there does it. A Markdown preview has the
- * find bar and the file tree its own filter: neither is this.
+ * here, and choosing the command there does it. A window that draws no text
+ * has nothing for it: a Markdown preview has the find bar, the file tree its
+ * own search and the LSP trace its filters.
  */
 
-import { ownBuffer } from "../session/ownBuffers";
+import { isDrawnKind } from "../../model/editorSessionFile";
+import { bufferOf } from "../session/model";
 import { isTyping } from "../core/types";
 import { registerFind } from "../../shell/find/finds";
 import type { FindAct } from "../../ipc/window";
@@ -18,7 +20,6 @@ import {
 } from "../core/motions/search";
 import type { KeyedEntry } from "../core/keymapTables";
 import type { EditorController } from "./controller";
-import type { PreviewWindowsModel } from "./markdownPreview/preview";
 import { onPersonBindings, personGeneration } from "./personKeymap";
 
 /** What each is here, and does whatever keys the person has for it. */
@@ -40,7 +41,6 @@ export function followOwnFind(
     | "subscribe"
     | "diskDiff"
   >,
-  preview: Pick<PreviewWindowsModel, "current">,
 ): () => void {
   let told: { readonly host: HTMLElement; readonly keys: number } | undefined;
   let end: () => void = () => undefined;
@@ -48,8 +48,7 @@ export function followOwnFind(
     const current = controller.windows.current;
     const host =
       current === undefined ||
-      preview.current ||
-      current.buffer === ownBuffer(controller.session, "files")
+      isDrawnKind(bufferOf(controller.session, current.buffer).kind)
         ? undefined
         : current.host;
     const keys = personGeneration();

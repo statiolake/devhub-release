@@ -4,6 +4,7 @@
  * client's, nor another page's.
  */
 
+import { WHY_NOT_WAITING } from "../secrets/credentials.js";
 import { SECRET_QUESTION_CALLS } from "../../ipc/secretQuestions.js";
 import { Refusal } from "../../model/refusal.js";
 import { answerCalls, type PageAnswers } from "../pageIpc.js";
@@ -38,7 +39,7 @@ export function answerSecretCalls(
 			answerCredentialQuestion: (id, answer) => {
 				if (!questions.answer(id, answer))
 					throw new Refusal(
-						"この質問はもう出ていません (すでに答えたか、頼んだコマンドが終わって取り下げられました)。",
+						`この質問はもう出ていません (${WHY_NOT_WAITING})。`,
 					);
 			},
 			// The button of a surface that is missing a secret, in the window's

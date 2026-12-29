@@ -7,6 +7,7 @@
  * it, and joined by what arrives while it stands.
  */
 
+import { anNpxPackage } from "../../model/mcpIdentity.testKit";
 import { anAgentId } from "../../model/ids.testKit";
 import type { AgentId } from "../../model/ids";
 import "@testing-library/jest-dom/vitest";
@@ -16,6 +17,7 @@ import type { TrustItem } from "../../model/trust";
 import type { TrustReviewWire } from "../../ipc/trust";
 import { TrustReview } from "./TrustReview";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId";
+import { loneFolder } from "../../model/trust.testKit";
 
 afterEach(cleanup);
 
@@ -52,12 +54,7 @@ const repository: TrustItem = {
 const folder: TrustItem = {
   kind: "unit",
   key: FOLDER,
-  unit: {
-    kind: "folder",
-    machine: THIS_MACHINE,
-    path: "/Users/me/work/notes",
-    reason: "not-a-repository",
-  },
+  unit: loneFolder("/Users/me/work/notes"),
   folder: "/Users/me/work/notes",
   realFolder: "/Users/me/work/notes",
   ancestors: ["/Users/me/work", "/Users/me", "/Users"],
@@ -66,6 +63,7 @@ const folder: TrustItem = {
 const server: TrustItem = {
   kind: "mcp-server",
   key: SERVER,
+  identityKey: "k",
   machine: machineOfHost("box"),
   folder: "/srv/tool",
   server: {
@@ -76,19 +74,10 @@ const server: TrustItem = {
       command: "npx",
       args: ["-y", "@acme/docs", { hidden: true, hash: "h" }],
       env: [{ name: "API_KEY", value: { hidden: true, hash: "h2" } }],
-      package: {
-        launcher: "npx",
-        ecosystem: "npm",
-        spec: "@acme/docs",
-        name: "@acme/docs",
-        pinned: false,
-        resolved: {
-          kind: "resolved",
-          version: "1.2.0",
-          digest: "sha512-AbCdEfGhIjKlMnOp",
-          from: "npm view",
-        },
-      },
+      package: anNpxPackage("@acme/docs", {
+        version: "1.2.0",
+        digest: "sha512-AbCdEfGhIjKlMnOp",
+      }),
     },
   },
   was: {
@@ -96,19 +85,10 @@ const server: TrustItem = {
     command: "npx",
     args: ["-y", "@acme/docs", { hidden: true, hash: "h" }],
     env: [{ name: "API_KEY", value: { hidden: true, hash: "h1" } }],
-    package: {
-      launcher: "npx",
-      ecosystem: "npm",
-      spec: "@acme/docs",
-      name: "@acme/docs",
-      pinned: false,
-      resolved: {
-        kind: "resolved",
-        version: "1.1.0",
-        digest: "sha512-ZyXwVuTsRqPo",
-        from: "npm view",
-      },
-    },
+    package: anNpxPackage("@acme/docs", {
+      version: "1.1.0",
+      digest: "sha512-ZyXwVuTsRqPo",
+    }),
   },
   required: false,
 };
@@ -142,11 +122,11 @@ describe("the trust question", () => {
     expect(facts(repo!)).toMatchObject({
       依頼元: "ReviewerWriter",
       マシン: "このマシン",
-      "Git ディレクトリ": "/Users/me/work/app/.git",
+      "Git のフォルダ": "/Users/me/work/app/.git",
       開くフォルダ: "/Users/me/work/app-review",
     });
     expect(facts(repo!)["範囲"]).toContain("フックを含む");
-    expect(mcp).toHaveAccessibleName("box（SSH） の MCP サーバー docs");
+    expect(mcp).toHaveAccessibleName("SSH: box の MCP サーバー docs");
     expect(facts(mcp!)).toMatchObject({
       実行: "npx -y @acme/docs ‹hidden›",
       変更あり: "前に信頼したときと違うところ: 解決先、環境",

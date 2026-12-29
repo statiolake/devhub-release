@@ -31,11 +31,14 @@ interface Asking<Thing, Answer> {
   readonly now?: () => number;
 }
 
+/** What is known of a thing, and since when. */
+interface Known<Answer> {
+  readonly answer: Answer;
+  readonly at: number;
+}
+
 export class AskedInBatches<Thing, Answer> {
-  readonly #known = new Map<
-    string,
-    { readonly answer: Answer; readonly at: number }
-  >();
+  readonly #known = new Map<string, Known<Answer>>();
   readonly #queued = new Map<string, Thing>();
   readonly #asking = new Set<string>();
   readonly #listeners = new KeyedListeners<string, () => void>();
@@ -46,14 +49,12 @@ export class AskedInBatches<Thing, Answer> {
   }
 
   /** What is known of `key`, and since when; nothing until it is answered. */
-  known(
-    key: string,
-  ): { readonly answer: Answer; readonly at: number } | undefined {
+  known(key: string): Known<Answer> | undefined {
     return this.#known.get(key);
   }
 
   /** Everything known, by key. */
-  all(): Iterable<readonly [string, { readonly answer: Answer }]> {
+  all(): Iterable<readonly [string, Pick<Known<Answer>, "answer">]> {
     return this.#known;
   }
 

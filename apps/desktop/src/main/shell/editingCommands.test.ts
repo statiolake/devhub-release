@@ -8,9 +8,10 @@
  * come back as nothing.
  */
 
-import { region, aKeyStroke } from "./chords.testKit.js";
+import { region } from "./chords.testKit.js";
 import { describe, expect, it, vi } from "vitest";
-import type { KeyStroke } from "./chords.js";
+import { aKeyInput } from "../../model/vimKeys.testKit.js";
+import type { KeyInput } from "../../model/vimKeys.js";
 import type { KeySurface } from "./keySurface.js";
 
 // Only for the scheme constant `shellPageProtocol.ts` exports; nothing in this
@@ -24,11 +25,11 @@ const { editingCommandFor, EDITING_COMMAND_GROUPS } = await import(
 const SETTINGS: KeySurface = { url: "devhub-app://shell/settings.html" };
 const PAGE: KeySurface = { url: "https://example.com/" };
 
-function stroke(key: string, modifiers: Partial<KeyStroke> = {}): KeyStroke {
-	return aKeyStroke({
+function stroke(key: string, modifiers: Partial<KeyInput> = {}): KeyInput {
+	return aKeyInput({
 		key,
 		code: `Key${key.toUpperCase()}`,
-		command: true,
+		metaKey: true,
 		...modifiers,
 	});
 }
@@ -44,14 +45,14 @@ describe("the editing keys on DevHub's own chrome", () => {
 	it("tell Cmd+Z and Cmd+Shift+Z apart", () => {
 		expect(editingCommandFor(SETTINGS, stroke("z"))?.role).toBe("undo");
 		expect(
-			editingCommandFor(SETTINGS, stroke("z", { shift: true }))?.role,
+			editingCommandFor(SETTINGS, stroke("z", { shiftKey: true }))?.role,
 		).toBe("redo");
 	});
 
 	it("do not care which case the key arrives in", () => {
 		// macOS reports the shifted character, so Cmd+Shift+Z arrives as "Z".
 		expect(
-			editingCommandFor(SETTINGS, stroke("Z", { shift: true }))?.role,
+			editingCommandFor(SETTINGS, stroke("Z", { shiftKey: true }))?.role,
 		).toBe("redo");
 	});
 
@@ -91,7 +92,7 @@ describe("the keys DevHub does not claim", () => {
 			expect(editingCommandFor(EDITOR, stroke(key))).toBeUndefined();
 		}
 		expect(
-			editingCommandFor(EDITOR, stroke("z", { shift: true })),
+			editingCommandFor(EDITOR, stroke("z", { shiftKey: true })),
 		).toBeUndefined();
 		expect(editingCommandFor(EDITOR, stroke("v"))?.role).toBe("paste");
 	});
@@ -114,20 +115,20 @@ describe("the keys DevHub does not claim", () => {
 		expect(
 			editingCommandFor(
 				SETTINGS,
-				stroke("a", { command: false, control: true }),
+				stroke("a", { metaKey: false, ctrlKey: true }),
 			),
 		).toBeUndefined();
 		expect(
-			editingCommandFor(SETTINGS, stroke("a", { option: true })),
+			editingCommandFor(SETTINGS, stroke("a", { altKey: true })),
 		).toBeUndefined();
 		expect(
-			editingCommandFor(SETTINGS, stroke("a", { command: false })),
+			editingCommandFor(SETTINGS, stroke("a", { metaKey: false })),
 		).toBeUndefined();
 	});
 
 	it("passes a plain key straight through", () => {
 		expect(
-			editingCommandFor(SETTINGS, stroke("ArrowLeft", { command: false })),
+			editingCommandFor(SETTINGS, stroke("ArrowLeft", { metaKey: false })),
 		).toBeUndefined();
 		// Cmd+Left is the terminal pane's, and it is not on this list.
 		expect(editingCommandFor(SETTINGS, stroke("ArrowLeft"))).toBeUndefined();

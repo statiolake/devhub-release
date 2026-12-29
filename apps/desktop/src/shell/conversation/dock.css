@@ -51,7 +51,7 @@
   padding: var(--space-2) var(--space-3);
   margin: 0 0 var(--space-2);
   border-radius: var(--radius-medium);
-  animation: conversation-rise-in var(--motion-base) var(--ease-enter);
+  animation: mac-arrive var(--motion-base) var(--ease-enter);
   background: var(--wash);
   font-size: var(--text-caption);
   gap: var(--space-1);
@@ -188,7 +188,7 @@
   flex-direction: column;
   align-items: flex-end;
   transform-origin: 100% 100%;
-  animation: conversation-rise-in var(--motion-slow) var(--ease-enter);
+  animation: mac-arrive var(--motion-slow) var(--ease-enter);
 }
 
 .conversation-pending-label {

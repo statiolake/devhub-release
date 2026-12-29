@@ -7,6 +7,7 @@
  * (here the same program's core in this process), and is in its log.
  */
 
+import type { EventPort } from "../../ipc/eventPort.js";
 import { git } from "../../model/git.testKit.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { aBrokerExtension } from "../../ipc/extensionBroker.testKit.js";
@@ -35,7 +36,7 @@ import { channelOfPort, RpcPeer } from "../../ipc/extensionHost.js";
 import { EXTENSION_API_VERSION } from "../../model/extensions/apiMembers.js";
 import { parseManifest } from "../../model/extensions/manifestCheck.js";
 import { deliverHostScript } from "../extensionHosts/delivery.js";
-import { ExtensionHosts, type MeshPort } from "../extensionHosts/hosts.js";
+import { ExtensionHosts } from "../extensionHosts/hosts.js";
 import {
 	realHosts,
 	type RealHosts,
@@ -244,7 +245,7 @@ function run(
 			broker.attach(peer, rpc, place),
 		);
 	/** The runner's Worker for the ui part (the runner's), here in this process. */
-	const runUi = (repository: string, port: MeshPort): Promise<void> => {
+	const runUi = (repository: string, port: EventPort): Promise<void> => {
 		const rpc = new RpcPeer(channelOfPort(port), {
 			name: "the broker",
 			anomaly: () => undefined,
@@ -254,7 +255,7 @@ function run(
 			context = new PartContext(init, {
 				call: (member, args, subscription) =>
 					rpc.request("ext/call", {
-						extension: repository,
+						repository,
 						role: "ui",
 						member,
 						args,
@@ -262,21 +263,21 @@ function run(
 					}),
 				notify: (member, args) =>
 					rpc.notify("ext/notify", {
-						extension: repository,
+						repository,
 						role: "ui",
 						member,
 						args,
 					}),
 				unsubscribe: (subscription) =>
 					rpc.notify("ext/unsubscribe", {
-						extension: repository,
+						repository,
 						role: "ui",
 						subscription,
 					}),
 				callPart: (to, method, args) =>
 					rpc.request(
 						"part/call",
-						{ extension: repository, from: "ui", to, method, args },
+						{ repository, from: "ui", to, method, args },
 						60_000,
 					),
 			});

@@ -13,7 +13,7 @@ import {
 	conversationActivity,
 	conversationStatus,
 	lastEnd,
-	contextKey,
+	modelContext,
 	isGroupTurn,
 	isMaintenanceTurn,
 	permissionAsk,
@@ -31,11 +31,9 @@ import {
 } from "../../../model/conversation.js";
 import type { LimitResumer } from "./limitResume.js";
 import type { PromptCache } from "../../../model/usage.js";
+import type { AgentFailureCode } from "../../../model/agentFailure.js";
 import type {
-	AgentFailure,
-	AgentFailureCode,
-} from "../../../model/agentFailure.js";
-import type {
+	AgentObservation,
 	AgentRoundReading,
 	AgentStanding,
 	AgentStop,
@@ -52,11 +50,11 @@ import {
 	type Reason,
 } from "../../../model/refusal.js";
 
-export interface ConversationObservation
-	extends Omit<AgentRoundReading, "injection"> {
-	readonly status: AgentStatus;
-	readonly failure: AgentFailure | undefined;
-}
+/** What one conversation says of its Agent's round (`AgentObservation`). */
+export type ConversationObservation = Omit<
+	AgentObservation,
+	"agentId" | "injection"
+>;
 
 /**
  * Whether, and how, a conversation stands stopped by a failure
@@ -292,7 +290,7 @@ export function observeConversation(
 		// the words (`asleep`), never the words.
 		activity: conversationActivity(transcript),
 		...(reading.asleep === true ? { asleep: true as const } : {}),
-		contextKey: contextKey(transcript),
+		modelContext: modelContext(transcript),
 		...contextOf(transcript.usage),
 		...(() => {
 			const runs = sessionRuns(transcript.session);
@@ -383,8 +381,6 @@ export interface ConversationFacts {
 	readonly unasked: boolean;
 	/** When the Agent's loop comes next by itself (`LoopKeeper.comesAt`); undefined while none does. */
 	readonly loopAt: number | undefined;
-	/** When DevHub goes on with it after the usage limit it stopped at (`limitResume.ts`); undefined while it stands at none. */
-	readonly limitResumeAt: number | undefined;
 	/**
 	 * The journal has been read as far as it was on attaching: the rest of
 	 * the facts are of the Agent now, not of a past the replay passes through.
@@ -415,7 +411,7 @@ export function conversationFacts(
 	keeps: EngineKeeps,
 ): ConversationFacts {
 	const { transcript } = reading;
-	const { entries, goal, limitResume, session, state } = transcript;
+	const { entries, goal, session, state } = transcript;
 	return {
 		...keeps,
 		observation: observeConversation(reading),
@@ -434,8 +430,6 @@ export function conversationFacts(
 			session.goals?.by === "cli" &&
 			session.goals.pause,
 		unasked: transcript.unasked,
-		limitResumeAt:
-			limitResume?.kind === "scheduled" ? limitResume.at : undefined,
 	};
 }
 
@@ -456,9 +450,7 @@ export const FIRST_FACTS: ConversationFacts = conversationFacts(
  * `written` after its lines — the revision a reader waits for the facts to
  * reach before it reads the turn off them.
  */
-export interface WriteReceipt {
-	readonly written: number;
-}
+export type WriteReceipt = Pick<ConversationFacts, "written">;
 
 export interface ConversationReading {
 	readonly transcript: Transcript;

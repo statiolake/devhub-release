@@ -980,6 +980,14 @@ forget <repo>`); `forget` lets go. `approved` (capabilities
   it) **and** starts programs (`node.exec`, or the `terminal` capability). A
   part that only reads the folder and draws starts anywhere, as does one that
   starts programs and is given nothing of the folder, and every `ui` part.
+  A path of `node.fs` is in the folder when its text is, when its real place
+  is, or when any link it passes stands in the folder, wherever that leads:
+  the machine or container the part would run in is asked, by the rule a
+  program is judged by (`main/trust/programPlaces.ts`). One of which that
+  cannot be told counts as in the folder, and main's log says why. What the path itself names is what is asked about: a
+  link somewhere below a granted folder is not looked for. It is asked at each
+  start, again once the extension is delivered: a link that changes while the
+  part runs is judged at its next start.
   Main answers the broker's `ext/deliver` with why it does not start, which
   the person sees in 未信頼 beside the servers that wait, not as a failure
   of the extension; a part or page that calls it gets those words as the
@@ -1180,7 +1188,8 @@ commit of the public mirror), its `exports` `.` → `devhub.d.ts` and `./std/*` 
   answer, storage, `pick`'s values, LSP params. A function across parts
   does not compile.
 - **Positions are DevHub's**: one-based lines and UTF-16 columns,
-  Monaco's `IPosition`/`IRange` (`Pos`, `Range`); `std/lsp` converts LSP's.
+  Monaco's `IPosition`/`IRange` (`Pos`, `Range`). LSP's are zero-based, and
+  cross as they are.
 - **A page's own members**: `ctx.frames.serve(dir)` (a part's served
   directory, the `FrameSource` a `frame` node names; no capability: the
   frame is an origin of its own with no network), the `Page` members
@@ -1455,7 +1464,7 @@ status | undefined)` (`ServerStatus { text, tone?: "info" | "warning" |
   (`docs/design-language.md`, "Status bar"). `serving: false` withholds
   the server's features from the page (`lsp/provides` with none) while it
   is running: signed out, the page asks no ghost text rather than say
-  `E: copilot: Not authenticated` at each key.
+  `copilot: Not authenticated` at each key.
 - **A click on a server's word**: a part's server may name one of its
   extension's `command.palette` ids as `statusCommand` (Copilot's
   `"statusCommand": "dashboard"`); main gives it to the host as a binding
@@ -1528,7 +1537,9 @@ status | undefined)` (`ServerStatus { text, tone?: "info" | "warning" |
   1 MiB; a write is staged and renamed, one at a time per file; a file that
   cannot be read is an error naming its path, never an empty store.
   Setting `undefined` (on the wire `null`) removes a key, so a stored `null`
-  reads back as absent. `forget` does not touch it. A `workspace.storage`
+  reads back as absent. `forget` does not touch it. A Workspace whose folder
+  the person says went elsewhere (Locate…) takes its keys along; one the
+  new place had already stays under the old place. A `workspace.storage`
   call for another Workspace needs `workspaces`, as every Workspace member.
 - **`devhub --tell extensions list | update | forget <owner/repo>`**
   (`main/cli/tell`): `list` is the settings window's status as lines
@@ -1648,15 +1659,18 @@ Workspace's Editor page the rest over its port (`editor/*` in
   tell the counter `edit` is checked against; `ui.active` says `0` for a buffer the hosts do not have
   (Monaco's large-file mode). `documents` lists the file buffers the hosts
   have (read, not large); `modified` is the buffer's.
-- **`read`**: the buffer's text and version; with no buffer of it, or no
+- **`read`**: the buffer's text and version as the hosts have them
+  (`PageHosts.sent`: every line ended, so an edit's positions and the changes
+  told are of the same text), and `finalLineEnd`, whether `:w` would end the
+  last line (`BufferFiles.finalLineEnd`); with no buffer of it, or no
   Editor page, main reads the machine's file as the Editor would open it
   (`workspace.editor.read` in `main/extensions/services.ts`,
   `EditorFiles.read`), `version` absent, where the
   file really is, by the same answer that let it be read. The text is the whole file's
-  or none: one past `MAX_FILE_BYTES`, binary or in no encoding the
+  (`finalLineEnd` says whether it ends in a line end) or none: one past `MAX_FILE_BYTES`, binary or in no encoding the
   Editor reads rejects, with why.
 - **`edit`**: refused with no Editor page, and for a file with no buffer the
-  hosts have (`E: … is not open in the Editor`). Everything else is the edit
+  hosts have (`… is not open in the Editor`). Everything else is the edit
   applier's to refuse, in its words, as for a language server's edit: a
   buffer that cannot be changed, another version (both are named), a range
   out of the text, an overlap; then it is one undo step, the reload path's.
@@ -1727,7 +1741,6 @@ standard library, in `packages/extension-api/`:
 | `std/watch`  | file watching: `fs.watch` where it works, else a poll at the place's cadence, settled, and `HEAD` and refs watched for git                                                                                                                                                                   | `machine`, `toolchain`                                   |
 | `std/pages`  | page models: `list` and `tree` (sections, grouping, folders folded to one row as `src/main`, selection kept across renders), `table` (columns, sort), `form` (fields, validation, dirty state), built as the component trees of [The page](#the-page)                                        | all                                                      |
 | `std/docker` | a docker and Compose client over `std/exec`: `ps`, `inspect`, `logs -f`, start/stop/rm, `compose` by project and service, parsed from `--format json`. Its parsing is the pure module main's `container.ts` uses, one fact in one place                                                      | `machine`, `toolchain`                                   |
-| `std/lsp`    | helpers for a part's own declared servers over `languages`: typed requests and notifications, `workspace/executeCommand`, a status tracker, LSP and DevHub positions                                                                                                                         | all                                                      |
 | `std/log`    | levelled logging into the extension's log buffer, with the broker's redaction                                                                                                                                                                                                                | all                                                      |
 
 `packages/extension-api/std/{exec,watch,log}/index.ts`,
@@ -2239,7 +2252,7 @@ refused, naming the fix.
   the view, which has no pickers).
   **Changing** entries keep their keys and shape (an operator still takes
   its motion, `r` its character, `cs` stays beside `c`) and only say
-  `E21: Cannot make changes, 'modifiable' is off`, leaving visual mode; a
+  `E21: 読み取り専用のため変更できません`, leaving visual mode; a
   changing alias (`x s S C D X <Del>`, visual `u U ~`, `<D-v>`) becomes
   such an action, never a re-fed key. **Dropped**, a beep: folds, windows,
   buffers, tabs, the language servers, macros, `:`, `<D-s>`, the pickers,
@@ -2332,7 +2345,7 @@ engine in a read-only view mode (`core/view/mode.ts`, an engine made with
   `m{a-z}` `'` `` ` `` and the jump list, `<Esc>`.
 - **Not bound**: every command that changes text. Their keys are free for
   the page's actions on that view; one no action takes says
-  `E21: Cannot make changes, 'modifiable' is off`, as Vim does.
+  `E21: 読み取り専用のため変更できません`, as Vim does.
 - **The page's actions** bind keys through the page's keymap, checked by
   the registry against the view mode's keys: free keys only, unless the
   action names a view key it overrides (`overrides: ["e"]`), which `g?`

@@ -20,18 +20,21 @@
 
 import { type AgentId } from "../../model/ids.js";
 import type { ClaudeConfig } from "../../model/configTables/claude.js";
-import { secretRef } from "../../model/secretRef.js";
+import { type SecretRef, secretRef } from "../../model/secretRef.js";
 import { CREDIT_RECHECK_MS } from "../../model/tokenPrices.js";
-import type { ApiKeySource } from "./apiKeySource.js";
-import { HOUR_MS } from "../../model/clock.js";
+import { timeLength } from "../../model/amounts.js";
+import type { KeyProbe } from "./apiKeySource.js";
 
 export interface ApiKeyPoolOptions {
 	readonly claude: () => Pick<ClaudeConfig, "api_keys">;
 	/** Whether a key can be read from the source now (`KeyProbe`); absent: it can. */
-	readonly readable?: (source: ApiKeySource) => boolean;
+	readonly readable?: KeyProbe["readable"];
 	readonly now: () => number;
 	readonly log: (line: string) => void;
 }
+
+/** Whether another key of the pool is left once one is out of credit. */
+export type KeyLeft = "next" | "none";
 
 export class ApiKeyPool {
 	readonly #options: ApiKeyPoolOptions;
@@ -57,7 +60,7 @@ export class ApiKeyPool {
 		return true;
 	}
 
-	#source(label: string): ApiKeySource {
+	#source(label: string): SecretRef {
 		return secretRef(label);
 	}
 
@@ -76,7 +79,7 @@ export class ApiKeyPool {
 	 * first that has credit, whose state says why; with no pool the one key.
 	 * Undefined: none named, or none left.
 	 */
-	source(): ApiKeySource | undefined {
+	source(): SecretRef | undefined {
 		const keys = this.#options.claude().api_keys;
 		const label = this.pooled
 			? (this.currentLabel() ?? keys.find((one) => !this.#isOut(one)))
@@ -91,12 +94,12 @@ export class ApiKeyPool {
 	 * whose turn it stopped should be restarted on it), else `none`. Without a
 	 * pool: `none`.
 	 */
-	refused(agentId: AgentId, label: string | undefined): "next" | "none" {
+	refused(agentId: AgentId, label: string | undefined): KeyLeft {
 		if (!this.pooled) return "none";
 		if (label !== undefined && !this.#isOut(label)) {
 			this.#refused.set(label, this.#options.now());
 			this.#options.log(
-				`[api-keys] ${label} refused for want of credit: out for ${String(CREDIT_RECHECK_MS / HOUR_MS)} h`,
+				`[api-keys] ${label} refused for want of credit: out for ${timeLength(CREDIT_RECHECK_MS, { language: "en" })}`,
 			);
 		}
 		const next = this.currentLabel();

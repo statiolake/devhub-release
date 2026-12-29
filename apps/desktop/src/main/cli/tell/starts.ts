@@ -10,7 +10,9 @@ import { taskMark } from "../../../model/orchestrationIds.js";
 import { openAgents } from "./agents.js";
 import type { TellPorts, TellAnswer } from "./ports.js";
 import { type StartCommand, TellCall } from "./call.js";
+import type { TellCaller } from "./caller.js";
 import { STARTED_BY_KEY, UNMANAGED_IS_THE_PERSONS } from "./words/agent.js";
+import { waitingWords } from "./words/task.js";
 import {
 	contextWords,
 	type SessionContext,
@@ -20,6 +22,7 @@ import type { Task } from "../../../model/tasks.js";
 import { parseGitHubItemUrl } from "../../../model/github.js";
 import { PARENT_KEY } from "../../../model/ownSessions.js";
 import type { AgentMeta, AgentMetaPair } from "../../../model/agentMeta.js";
+import { failureText, reasonOf } from "../../../model/failure.js";
 import { Refusal } from "../../../model/refusal.js";
 import { startRefusal } from "../../orchestrator/invariant.js";
 import type { StartHow } from "../../pane/paneCall.js";
@@ -33,14 +36,17 @@ type Ports = Pick<TellPorts, "orchestrator" | "setAgentMeta" | "workspaces">;
  * out.
  */
 export function refuseSecondAgent(
-	ports: Ports,
+	ports: Pick<TellPorts, "taskStore" | "workspaces">,
 	links: readonly (string | undefined)[],
 	missing: string[],
 ): void {
 	const agents = openAgents(ports);
 	for (const link of links) {
 		const item = link === undefined ? undefined : parseGitHubItemUrl(link);
-		const refusal = item === undefined ? undefined : startRefusal(agents, item);
+		const refusal =
+			item === undefined
+				? undefined
+				: startRefusal(agents, ports.taskStore.presentItem(item));
 		if (refusal !== undefined && !missing.includes(refusal))
 			missing.push(refusal);
 	}
@@ -125,22 +131,44 @@ function startedBy(call: TellCall): string | undefined {
 		: `${call.caller?.agentId ?? "?"} ${contextWords(at.context, at)}`;
 }
 
+/** Puts the agent a start made on its task, by `onto`; closed again where the task does not take it. */
+type BindStarted = <B>(agentId: AgentId, onto: () => B) => Promise<B>;
+
 /**
  * Run a start of an agent for `task` (none: one whose task is found once
  * the agent is there) inside `Members.beginStart`: the agent
  * it makes is never read untasked before the start binds it.
  */
 export async function starting<T>(
-	ports: Ports,
+	ports: Pick<TellPorts, "closeAgent" | "orchestrator" | "workspaces">,
 	task: Task | undefined,
-	start: (context: SessionContext | undefined) => Promise<T>,
+	start: (context: SessionContext | undefined, bind: BindStarted) => Promise<T>,
 ): Promise<T> {
+	const before = new Set(openAgents(ports).map((one) => one.id));
+	/** The start took its time, and the task may be over or have its member by now: the one made for it goes again, said with why. */
+	const bind: BindStarted = async (agentId, onto) => {
+		try {
+			return onto();
+		} catch (failure: unknown) {
+			const why = reasonOf(failure);
+			if (before.has(agentId)) throw failure;
+			const left = await ports.closeAgent(agentId).then(
+				() => "始めたエージェントは閉じました。",
+				(error: unknown) =>
+					`始めたエージェント ${agentId} は閉じられず、残っています (${failureText(error)})。agent stop で止めてください。`,
+			);
+			throw new Refusal(`${why.message} ${left}`, `${why.shown} ${left}`);
+		}
+	};
 	const end = ports.orchestrator.members.beginStart(task?.id);
 	try {
 		// What its session is for, said by the start that makes it: the
 		// one fact its launch reads (`DEVHUB_CONTEXT`), whatever else is
 		// starting at the same time.
-		return await start(task === undefined ? undefined : memberContext(task));
+		return await start(
+			task === undefined ? undefined : memberContext(task),
+			bind,
+		);
 	} finally {
 		end();
 	}
@@ -153,6 +181,25 @@ export async function starting<T>(
  */
 export function background(call: TellCall, task: Task | undefined): boolean {
 	return task !== undefined && !call.background;
+}
+
+/** `waitingWords` with the answer to a start as it is typed: one given past the slots and carried out now is not said again. */
+export function waitSaid(
+	ports: Ports,
+	call: TellCall,
+	task: Task | undefined,
+): string {
+	return task !== undefined && background(call, task)
+		? waitingWords(ports.orchestrator.tasks.plan(), task)
+		: "";
+}
+
+/**
+ * The caller of a command that has its answer: the asking command is gone,
+ * as one that got its answer is, and that takes nothing back.
+ */
+function answered({ asker: _asker, ...caller }: TellCaller): TellCaller {
+	return caller;
 }
 
 /**
@@ -171,7 +218,7 @@ export function startInBackground(
 	ports.orchestrator.memberWords.runBackground(task.id, {
 		command,
 		...(prepared === undefined ? {} : { prepared }),
-		...(call.caller === undefined ? {} : { caller: call.caller }),
+		...(call.caller === undefined ? {} : { caller: answered(call.caller) }),
 		...(by === undefined ? {} : { startedBy: by }),
 		asker: call.asker(),
 	});

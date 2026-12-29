@@ -19,7 +19,9 @@ import {
 	type ConversationEvent,
 	type Transcript,
 	type TranscriptEntry,
+	callTitleText,
 } from "../../../../model/conversation.js";
+import { aSend } from "../commands.testKit.js";
 
 export const MAIN = sessionId("00000000-0000-7000-8000-00000000000a");
 export const CHILD = "00000000-0000-7000-8000-00000000000b";
@@ -154,7 +156,7 @@ export function outline(
 					.join(" | ")}`;
 				break;
 			case "tool":
-				line = `tool ${entry.tool} "${entry.title}" ${entry.status}${
+				line = `tool ${entry.tool} "${callTitleText(entry.title)}" ${entry.status}${
 					entry.change !== undefined
 						? ` -> ${entry.change.map((file) => file.path).join(",")}`
 						: entry.output === undefined
@@ -225,7 +227,7 @@ export const wireTurn = (id: string, status: string) => ({
 /** A thread past one whole turn, "go", with both approvals accepted. */
 export function oneTurn(): Harness {
 	const harness = ready();
-	harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+	harness.command(aSend("go"));
 	for (const line of fixture("turn.handwritten.ndjson")) {
 		for (const event of harness.receive(line).events) {
 			if (event.type === "request-opened") {
@@ -239,3 +241,19 @@ export function oneTurn(): Harness {
 	}
 	return harness;
 }
+
+/** A turn as the App Server writes it, under way and with nothing in it: a test names what its case is about. */
+export const aCodexTurn = (
+	id: string,
+	over: Readonly<Record<string, unknown>> = {},
+) => ({
+	id,
+	items: [],
+	itemsView: "full",
+	status: "inProgress",
+	error: null,
+	startedAt: null,
+	completedAt: null,
+	durationMs: null,
+	...over,
+});

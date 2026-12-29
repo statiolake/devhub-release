@@ -8,35 +8,36 @@ import { openAgent } from "../agents.js";
 import type {
 	PendingRequest,
 	Question,
+	QuestionAnswer,
 	RequestAnswer,
 	RequestSubject,
 	QuestionOption,
 	RequestId,
 } from "../../../../model/conversation.js";
-import { isPermission } from "../../../../model/conversationReadings.js";
+import {
+	isPermission,
+	questionHeading,
+} from "../../../../model/conversationReadings.js";
 import type { AnswerPart } from "../command.js";
-import type { TellCaller } from "../caller.js";
+import { NO_AGENT, type TellCaller } from "../caller.js";
 import type { TellPorts } from "../ports.js";
 import { clip } from "./conversation.js";
-import {
-	questionsAnswer,
-	type QuestionPick,
-} from "../../../../model/questionAnswer.js";
+import { questionsAnswer } from "../../../../model/questionAnswer.js";
 import { Refusal } from "../../../../model/refusal.js";
+import { nameAndId } from "../../../../model/idNames.js";
+import {
+	PERMISSION_ASKED,
+	ANSWERED_IN_DEVHUB,
+} from "../../../../model/requestChoices.js";
 
 /** What kind of request it is, in words. */
-export function requestKind(asked: {
-	readonly kind: RequestSubject["kind"];
-}): string {
-	if (isPermission(asked)) return "許可の確認";
+export function requestKind(asked: Pick<RequestView, "kind">): string {
+	if (isPermission(asked)) return PERMISSION_ASKED;
 	return asked.kind === "question" ? "質問" : "MCP サーバーの依頼";
 }
 
 /** A request as a line names it: `質問 req-1`. */
-export function requestName(request: {
-	readonly id: RequestId;
-	readonly kind: RequestSubject["kind"];
-}): string {
+export function requestName(request: Pick<RequestView, "id" | "kind">): string {
 	return `${requestKind(request)} ${request.id}`;
 }
 
@@ -72,7 +73,7 @@ export function requestView(request: PendingRequest): RequestView {
 			answerable: false,
 			text:
 				subject.kind === "elicitation"
-					? `${request.id}  ${requestKind(subject)} (${subject.server}): ${clip(what)}\n  (DevHub で答えるもの)`
+					? `${request.id}  ${requestKind(subject)} (${subject.server}): ${clip(what)}\n  (${ANSWERED_IN_DEVHUB})`
 					: `${request.id}  ${requestKind(subject)}: ${clip(what)}\n  choices: ${numberedChoices(request.choices).join("  ")}\n  (マスターが答えるもの: そのエスカレーションに答えがあれば、リーダーが --option <n> で渡します)`,
 		};
 	}
@@ -97,7 +98,7 @@ export function requestView(request: PendingRequest): RequestView {
 		text: [
 			`${request.id}  ${requestKind(subject)}${questions.length > 1 ? ` (${String(questions.length)} 件、1 回でまとめて答える。--q のない質問は未回答として伝わる)` : ""}`,
 			...questions.flatMap((question) => [
-				`  --q ${String(question.index)}  ${question.header}: ${question.text}  [${question.multiSelect ? "multiSelect: --option を複数" : "答えは 1 つ"}${question.allowsOther ? "、または --text" : ""}]`,
+				`  --q ${String(question.index)}  ${questionHeading(question)}: ${question.text}  [${question.multiSelect ? "multiSelect: --option を複数" : "答えは 1 つ"}${question.allowsOther ? "、または --text" : ""}]`,
 				...question.options.map(
 					(option) => `    ${optionLine(option.n, option)}`,
 				),
@@ -124,7 +125,7 @@ export function partsOfLoose(
 ): readonly AnswerPart[] {
 	if (text !== undefined && questions.length > 1)
 		throw new Refusal(
-			`この依頼には質問が ${String(questions.length)} 個あり、--text がどの質問への言葉か分かりません。質問ごとに --q <質問の番号> を置き、そのあとに --option か --text を付けてください (質問: ${questions.map((one, index) => `${String(index + 1)}. ${one.header}`).join(", ")})。何も答えていません。`,
+			`この依頼には質問が ${String(questions.length)} 個あり、--text がどの質問への言葉か分かりません。質問ごとに --q <質問の番号> を置き、そのあとに --option か --text を付けてください (質問: ${questions.map((one, index) => `${String(index + 1)}. ${questionHeading(one)}`).join(", ")})。何も答えていません。`,
 		);
 	const total = questions.reduce((sum, each) => sum + each.options.length, 0);
 	if (options.some((n) => n < 1 || n > total))
@@ -152,7 +153,7 @@ export function partsOfLoose(
 
 /** A question of a request as a line names it: its number (`--q`) and its header. */
 function named(questions: readonly Question[], question: Question): string {
-	return `質問 ${String(questions.indexOf(question) + 1)} ("${question.header}")`;
+	return `質問 ${String(questions.indexOf(question) + 1)} ("${questionHeading(question)}")`;
 }
 
 /**
@@ -178,7 +179,7 @@ export function questionAnswer(
 			`--q ${given} はこの依頼の質問ではありません。質問は ${questions.map((one) => named(questions, one)).join(", ")} です。`,
 		);
 	};
-	const picks: Record<string, QuestionPick> = {};
+	const picks: Record<string, Pick<QuestionAnswer, "chosen" | "written">> = {};
 	for (const part of parts) {
 		const question = find(part.question);
 		if (picks[question.id] !== undefined)
@@ -191,8 +192,8 @@ export function questionAnswer(
 				`${named(questions, question)} の選択肢は ${String(question.options.length)} 個で、${String(bad)} はありません。`,
 			);
 		picks[question.id] = {
-			options: part.options.map((n) => question.options[n - 1]!.label),
-			words: part.text,
+			chosen: part.options.map((n) => question.options[n - 1]!.label),
+			written: part.text,
 		};
 	}
 	const made = questionsAnswer(questions, picks, note);
@@ -234,13 +235,13 @@ export function tellerName(
 			? undefined
 			: openAgent(ports, caller.agentId);
 	return agent !== undefined
-		? `${agent.name} (${agent.id})`
-		: (caller?.agentId ?? "エージェント外のターミナル");
+		? nameAndId(agent.name, agent.id)
+		: (caller?.agentId ?? NO_AGENT);
 }
 
 /** What `--option <n>` picks from: each choice by its number. */
 export function numberedChoices(
 	choices: readonly { readonly label: string }[],
 ): readonly string[] {
-	return choices.map((one, index) => `${String(index + 1)}. ${one.label}`);
+	return choices.map(({ label }, index) => optionLine(index + 1, { label }));
 }

@@ -33,6 +33,9 @@ const DENIED_WITHOUT_WORDS = "DevHub で拒否されました。";
 /** A declined AskUserQuestion's message when the person gave no reason. */
 const DECLINED_WITHOUT_WORDS = "DevHub でこれらの質問への回答を断られました。";
 
+/** The choice that takes the CLI's suggestion `index`, by its place among them. */
+const suggestionChoice = (index: number) => `suggestion:${String(index)}`;
+
 /** What a permission request's card offers; one that asks questions, only to decline them. */
 export function permissionChoices(
 	line: Extract<ClaudeLine, { type: "can_use_tool" }>,
@@ -44,7 +47,7 @@ export function permissionChoices(
 				{ id: ALLOW, ...(plan ? PLAN_AGREED : ALLOW_ONCE) },
 				...line.suggestions.map(
 					(suggestion, index): RequestChoice => ({
-						id: `suggestion:${index}`,
+						id: suggestionChoice(index),
 						label: suggestionLabel(suggestion),
 						tone: "allow",
 						takesText: false,
@@ -92,8 +95,9 @@ export function permissionReply(
 		choice: (id, text): JsonObject => {
 			if (id === ALLOW) return { behavior: "allow", updatedInput: input };
 			if (id !== DENIAL.id) {
-				const suggestion =
-					line.suggestions[Number(id.slice("suggestion:".length))]!;
+				const suggestion = line.suggestions.find(
+					(_, index) => suggestionChoice(index) === id,
+				)!;
 				return {
 					behavior: "allow",
 					updatedInput: input,

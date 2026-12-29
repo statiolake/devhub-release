@@ -23,15 +23,12 @@ import { dirname, join, resolve } from "node:path";
 import {
   GIT_DIRECTORIES,
   type NodeFlags,
+  type PlaceDirectories,
   placeWord,
 } from "../../model/extensions/manifest.js";
 import { outermost } from "../../model/pathWithin.js";
 
-export interface PartPaths {
-  /** The extension's unpacked directory in the part's place. */
-  readonly extension: string;
-  /** The Workspace's folder in the part's place. */
-  readonly root: string;
+export interface PartPaths extends PlaceDirectories {
   /** The directory of the host program (`host.js`). */
   readonly hostProgram: string;
   /** What `${git}` grants: `gitReadPaths(root)`. */

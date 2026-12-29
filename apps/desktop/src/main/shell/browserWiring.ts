@@ -85,7 +85,7 @@ export function wireBrowsers(parts: BrowserParts): BrowserHost {
 		},
 		showTab: (workspaceId, tab, focus) => {
 			pagesShown
-				.pageInPane(workspaceId, "browser", String(tab), focus)
+				.pageInPane(workspaceId, "browser", tab, focus)
 				.catch((failure: unknown) => {
 					// The tab closed before its turn came (a link's tab whose
 					// page went to another app, `handOut`): nothing is left to
@@ -101,7 +101,7 @@ export function wireBrowsers(parts: BrowserParts): BrowserHost {
 		},
 		showBeside: (workspaceId, tab, agentId) => {
 			pagesShown
-				.browserShownBeside(workspaceId, String(tab), agentId)
+				.browserShownBeside(workspaceId, tab, agentId)
 				.catch(notices.sayFailure(SHOWING_A_BROWSER_TAB));
 		},
 		tabsChanged: (workspaceId) => panes.browserTabsChanged(workspaceId),
@@ -114,7 +114,7 @@ export function wireBrowsers(parts: BrowserParts): BrowserHost {
 				type: "page_touched",
 				workspaceId: workspaceId,
 				of: "browser",
-				page: String(tab),
+				page: tab,
 				agentId: agentId,
 			});
 		},
@@ -126,7 +126,7 @@ export function wireBrowsers(parts: BrowserParts): BrowserHost {
 			});
 		},
 		operator: (workspaceId, tab) =>
-			coordinator.model.toucherOf(workspaceId, "browser", String(tab)),
+			coordinator.model.toucherOf(workspaceId, "browser", tab),
 		defaultGrants: () =>
 			defaultGrants(
 				settings.config.browser.agent_access,

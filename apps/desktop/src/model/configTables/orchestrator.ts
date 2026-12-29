@@ -7,22 +7,25 @@
  * (`settings/OrchestratorGroup.tsx`), or is set in the file.
  */
 
+import { ORCHESTRATOR_SKILL_NAME } from "../skillFile.js";
+import { SETTINGS_FILE_NAME } from "../workspaceSettings.js";
 import { APPROVE_YES } from "../escalationKinds.js";
 import { MAX_RUNNING_LABEL } from "../taskState.js";
 import { firstTwice } from "../twice.js";
 import { retiredWord } from "../retiredWords.js";
-import { CLAUDE_EFFORTS } from "../cliDefaults.js";
+import { CLAUDE_EFFORTS, CLAUDE_FLAGS } from "../cliDefaults.js";
 import { isSlug } from "../ids.js";
 import { isHomeOrAbsolutePath, HOME_OR_ABSOLUTE_WORDS } from "../homePath.js";
-import { secretRuleSentence } from "../profileSecrets.js";
+import { keysNotWritten } from "../profileSecrets.js";
 import { injectedTextProblem } from "../injectedTexts.js";
 import {
   DEFAULT_ORCHESTRATOR_PERMISSIONS,
-  IRREVERSIBLE_WORDS,
   permissionProblem,
 } from "../orchestratorPermissions.js";
+import { IRREVERSIBLE_WORDS } from "../irreversibleActs.js";
 import { clockMinutes } from "../autoOff.js";
 import {
+  EVENT_JSON_PLACEHOLDER,
   EVENT_PLACEHOLDER,
   eventPatternProblem,
   isTimerName,
@@ -40,6 +43,7 @@ import {
   SAVING_MAX_RUNNING,
 } from "../orchestratorModes.js";
 import {
+  ruled,
   setting,
   type ConfigSetting,
   type ConfigTable,
@@ -55,7 +59,7 @@ import {
   secretVariables,
   variables,
 } from "./names.js";
-import { WORKFLOWS, type ProjectWorkflows } from "./workflows.js";
+import { STEP_IS_USED, WORKFLOWS } from "./workflows.js";
 
 const TOLD_AT_ITS_START = "対応が必要なことは、始まったときに一度だけ伝えます";
 
@@ -110,8 +114,13 @@ function retiredSaid(patterns: readonly string[]): string | undefined {
 const TEXT = { type: "string" } as const;
 const TEXTS = { type: "list", of: TEXT } as const;
 
-const LEADER_FORKS =
-  "リーダーのターンは（メンバーのエスカレーションへのリーダーの代理判断も）すべて、`orchestrator.model` と `orchestrator.effort` で動くリーダーのフォークです。そのモデルを使うなら、そちらに書いてください。";
+/** What takes a delivery, and on what model; `fork_deliveries` decides which. */
+const LEADER_TURNS =
+  "リーダーのターンは（メンバーのエスカレーションへのリーダーの代理判断も）、リーダーのフォークか、`orchestrator.fork_deliveries` がオフならリーダー自身のもので、どちらも `orchestrator.model` と `orchestrator.effort` で動きます。モデルを変えるなら、そちらに書いてください。";
+
+/** Where a lane a card is moved to is written: a state's `entry` alone (`WorkflowMoves.enterWorkflow`). */
+const LANE_IS_ENTRYS =
+  "DevHub がカードを移すのは、タスクをワークフローの状態に入れるときだけです。移す先のレーンは、その状態の `entry` の `lane` に書いてください（`docs/orchestrator.md` の「Workflows」）。";
 
 /** How a member's profile is chosen: by the leader, at each start. */
 const MEMBER_PROFILE_CHOSEN =
@@ -152,7 +161,7 @@ export const PROFILE_LIST = {
 
 export const ORCHESTRATOR = {
   name: "orchestrator",
-  note: "Orchestrator の動き方（その憲章）は DevHub のもの。ルート自身のスキル（make-progress など）が足すのはチームの知識だけ（チームのレーンや列の扱いなど）で、イベントの扱い、エスカレーション、ゲート、配送を言い直さない。書き方は /devhub-orchestrator スキルを見る。",
+  note: `Orchestrator の動き方（その憲章）は DevHub のもの。ルート自身のスキル（make-progress など）が足すのはチームの知識だけ（チームのレーンや列の扱いなど）で、イベントの扱い、エスカレーション、ゲート、配送を言い直さない。書き方は /${ORCHESTRATOR_SKILL_NAME} スキルを見る。`,
   rule: oneSourceEach,
   docs: "docs/orchestrator.md#settings-orchestrator",
   keys: {
@@ -194,17 +203,15 @@ export const ORCHESTRATOR = {
       { type: "enum", values: CLAUDE_EFFORTS as readonly string[] },
       {
         refused: REFUSED.code,
-        means:
-          "Orchestrator のセッションの effort（--effort）。なし: agents.claude.effort。",
+        means: `Orchestrator のセッションの effort（${CLAUDE_FLAGS.effort}）。なし: agents.claude.effort。`,
         example: "high",
         row: { label: "Effort", name: "Orchestrator の Effort" },
       },
     ),
     init_prompt: setting(TEXT, {
       ...PROMPT,
-      means:
-        "最初の配送の文言（{EVENT} と {EVENT_JSON} は event_prompt と同じ）。",
-      example: "/start-orchestrating {EVENT}",
+      means: `最初の配送の文言（${EVENT_PLACEHOLDER} と ${EVENT_JSON_PLACEHOLDER} は event_prompt と同じ）。`,
+      example: `/start-orchestrating ${EVENT_PLACEHOLDER}`,
       row: {
         label: "開始メッセージ",
         name: "Orchestrator の開始メッセージ",
@@ -232,15 +239,15 @@ export const ORCHESTRATOR = {
       default: EVENT_PLACEHOLDER,
       ...PROMPT,
       means: "イベントを届けるたびの文言。スキルを呼んでもよい。",
-      example: "/make-progress {EVENT}",
+      example: `/make-progress ${EVENT_PLACEHOLDER}`,
       row: {
         label: "イベントメッセージ",
         name: "Orchestrator のイベントメッセージ",
-        help: "{EVENT} はイベントの行に、{EVENT_JSON} はその JSON に置き換わる。",
+        help: `${EVENT_PLACEHOLDER} はイベントの行に、${EVENT_JSON_PLACEHOLDER} はその JSON に置き換わる。`,
       },
     }),
     env: variables({
-      means: `すべての Orchestrator のセッションの環境。プロファイルと同じ規則でキーは書かない: ${secretRuleSentence()} 値のあるものは保存せず、ファイルにそれがある間は Orchestrator のセッションを始めず、そう通知し続ける。`,
+      means: `すべての Orchestrator のセッションの環境。プロファイルと同じ規則で${keysNotWritten()}、ファイルにそれがある間は Orchestrator のセッションを始めず、そう通知し続ける。`,
       example: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "256000" },
     }),
     secret_env: secretVariables(
@@ -351,7 +358,7 @@ export const ORCHESTRATOR = {
         example: 3,
         row: {
           label: MAX_RUNNING_LABEL,
-          name: "Orchestrator の実行中のタスク",
+          name: `Orchestrator の${MAX_RUNNING_LABEL}`,
           help: `Full での上限。Saving と Off では ${String(SAVING_MAX_RUNNING)}。`,
           emptyAtDefault: true,
           mono: true,
@@ -380,7 +387,7 @@ export const ORCHESTRATOR = {
         // No key but a purpose, and every purpose: another is an error here.
         ...({
           quick_text: purpose({
-            means: `短い文の手順: 開いているエスカレーションが ${String(LISTED_WITHOUT_NARROWING)} つより多いとき、言葉での答えが関わるものを、答えが行ったあとに選ぶ（なし: すべて並べる）。${timeLength(WAIT_CHECK_MS)}の待ちの確かめのために、メンバーの長い番を判断する（なし: 確かめない）。DevHub が自分で上げた困りごとを、人に知らせる前に読み、なぜうまくいかなかったかを報告に足す（なし: 足さずに知らせる）。bare = true のプロファイルなら CLI の一発の実行（claude -p、codex exec）、そうでなければ新しい GUI セッション。`,
+            means: `短い文の手順: 開いているエスカレーションが ${String(LISTED_WITHOUT_NARROWING)} つより多いとき、言葉での答えが関わるものを、答えが行ったあとに選ぶ（なし: すべて並べる）。${timeLength(WAIT_CHECK_MS)}の待ちの確かめのために、メンバーの長い番を判断する（なし: 確かめない）。DevHub が自分で上げた困りごとを、人に知らせる前に読み、なぜうまくいかなかったかを報告に足す（なし: 足さずに知らせる）。エージェントの困りごとを上げる前に、もう開いているものと同じかを見る（なし: 確かめずに上げる）。タスクがワークフローのどの状態にあるかを、いくつも当てはまるときに選ぶ。リーダーの番の最後の言葉に、マスター宛てのものがあるかを読む。マスターの答えから、リーダーの記憶に残すことを読む（なし: 足さない）。DevHub が見る目標の達成を確かめる（なし: その目標は始められない）。bare = true のプロファイルなら CLI の一発の実行（claude -p、codex exec）、そうでなければ新しい GUI セッション。`,
             row: {
               label: purposeRow("quick_text"),
               name: "Orchestrator の quick_text プロファイル",
@@ -409,7 +416,7 @@ export const ORCHESTRATOR = {
             },
           }),
         } satisfies Readonly<Record<Purpose, ConfigSetting>>),
-        handler: { removed: LEADER_FORKS },
+        handler: { removed: LEADER_TURNS },
         chore: { removed: MEMBER_PROFILE_CHOSEN },
         research: { removed: MEMBER_PROFILE_CHOSEN },
         solver: { removed: MEMBER_PROFILE_CHOSEN },
@@ -427,18 +434,55 @@ export const ORCHESTRATOR = {
         example: 85,
       },
     ),
-    github: {
-      header: "[orchestrator.github]",
-      note: `レーンや担当者は Project のワークフローを通してだけ意味を持つ: DevHub はどちらにも自前の規則を持たない（ほかの人が担当する開いた Issue も、状態がそう言わない限り作業する。事実 issue.assigned_to_me、issue.assigned、issue.assignees がそれを言う）。作業がゲートを待つレーンは work = "waiting" の状態、マスターがカードを置いておくレーンは work = "paused"。状態は重なってはならない（完全に当てはまるものが複数あれば選択であって、先勝ちではない）:\n\n\`\`\`toml\n[orchestrator.github]\nprojects = ["my-org/7"]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "work"\nwork = "active"\nprimary_entry_point = true\nentry = { assign_to_me = true }\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Blocked", not = true },\n  { fact = "issue.lane", equals = "Parked", not = true },\n]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "blocked"\nwork = "waiting"\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Blocked" },\n]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "parked"\nwork = "paused"\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Parked" },\n]\n\n# 割り当ての意味はワークフローが言う (組み込みで読むものはない):\n# ここでは自分に割り当てられていない開いた Issue は、誰も促さずに 待機 (担当が他の人) として待つ。\n[[orchestrator.github.workflows."my-org/7"]]\nname = "担当が他の人"\nwork = "paused"\nmute = ["ci_failing", "review_comments"]  # ほかの人のものの間は、失敗した CI と未解決のレビュースレッドを知らせない\nwhen = [{ fact = "issue.state", equals = "open" }, { fact = "issue.assigned_to_me", equals = false }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "done"\ndone = "auto"\nwhen = [{ fact = "issue.state", equals = "closed" }, { fact = "cards.all_closed", equals = true }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "closed, pull request open"\nwork = "paused"\nwhen = [{ fact = "issue.state", equals = "closed" }, { fact = "cards.all_closed", equals = false }]\n\`\`\`\n\nマスターの許しがなければ入れない状態は approval = "<step>" でそう言う（例: approval = "merge" の "merge" の状態）: その工程についてのメンバーのエスカレーション（工程を名指す --step）に、そのときのタスクの前提で「${APPROVE_YES}」と答えられてはじめて入る。留まるのは止めず、出ると許しを使い切る。マスターの許しがなければ出られない状態は exit_approval = "<step>" でそう言う（approval と同じく求めて記録する）。どちらかの守りを工程なしで越える GitHub での移動 — エージェントによるものかマスターによるものか DevHub には見分けられない — は書き戻さない: 移動ごとに 1 度、メンバー（戻すか工程を求める）、リーダー、マスターに伝え、その間はどの状態でもないものとして数える。ほかの状態は { fact = "approved", contains = "<step>", not = true } で工程がまだ進んでいないことを言う — 1 つのレーンに前とあとの 2 つの状態。工程はどれかの状態の approval でなければならない。そこでタスクをどう完了するかは、状態の done が言う。事実 cards.all_closed は、タスクの Issue とそのすべての PR が閉じたかマージ済みと読めたら true。Issue がどのワークフローにもない（default_workflow もない）タスクにワークフローはない: 作業は自由で task done もできる。`,
-      rule: ({
-        projects,
-        workflows = {},
-        default_workflow,
-      }: {
-        readonly projects: readonly string[];
-        readonly workflows?: ProjectWorkflows;
-        readonly default_workflow?: string;
-      }): ValueRefusal | undefined => {
+    github: ruled(
+      {
+        header: "[orchestrator.github]",
+        note: `レーンや担当者は Project のワークフローを通してだけ意味を持つ: DevHub はどちらにも自前の規則を持たない（ほかの人が担当する開いた Issue も、状態がそう言わない限り作業する。事実 issue.assigned_to_me、issue.assigned、issue.assignees がそれを言う）。作業がゲートを待つレーンは work = "waiting" の状態、マスターがカードを置いておくレーンは work = "paused"。状態は重なってはならない（完全に当てはまるものが複数あれば選択であって、先勝ちではない）:\n\n\`\`\`toml\n[orchestrator.github]\nprojects = ["my-org/7"]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "work"\nwork = "active"\nprimary_entry_point = true\nentry = { assign_to_me = true }\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Blocked", not = true },\n  { fact = "issue.lane", equals = "Parked", not = true },\n]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "blocked"\nwork = "waiting"\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Blocked" },\n]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "parked"\nwork = "paused"\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Parked" },\n]\n\n# 割り当ての意味はワークフローが言う (組み込みで読むものはない):\n# ここでは自分に割り当てられていない開いた Issue は、誰も促さずに 待機 (担当が他の人) として待つ。\n[[orchestrator.github.workflows."my-org/7"]]\nname = "担当が他の人"\nwork = "paused"\nmute = ["ci_failing", "review_comments"]  # ほかの人のものの間は、失敗した CI と未解決のレビュースレッドを知らせない\nwhen = [{ fact = "issue.state", equals = "open" }, { fact = "issue.assigned_to_me", equals = false }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "done"\ndone = "auto"\nwhen = [{ fact = "issue.state", equals = "closed" }, { fact = "cards.all_closed", equals = true }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "closed, pull request open"\nwork = "paused"\nwhen = [{ fact = "issue.state", equals = "closed" }, { fact = "cards.all_closed", equals = false }]\n\`\`\`\n\nマスターの許しがなければ入れない状態は approval = "<step>" でそう言う（例: approval = "merge" の "merge" の状態）: その工程についてのメンバーのエスカレーション（工程を名指す --step）に、そのときのタスクの前提で「${APPROVE_YES}」と答えられてはじめて入る（${STEP_IS_USED}）。マスターの許しがなければ出られない状態は exit_approval = "<step>" でそう言う（approval と同じく求めて記録する）。どちらかの守りを工程なしで越える GitHub での移動 — エージェントによるものかマスターによるものか DevHub には見分けられない — は書き戻さない: 移動ごとに 1 度、メンバー（戻すか工程を求める）、リーダー、マスターに伝え、その間はどの状態でもないものとして数える。ほかの状態は { fact = "approved", contains = "<step>", not = true } で工程がまだ進んでいないことを言う — 1 つのレーンに前とあとの 2 つの状態。工程はどれかの状態の approval でなければならない。そこでタスクをどう完了するかは、状態の done が言う。事実 cards.all_closed は、タスクの Issue とそのすべての PR が閉じたかマージ済みと読めたら true。Issue がどのワークフローにもない（default_workflow もない）タスクにワークフローはない: 作業は自由で task done もできる。`,
+        keys: {
+          projects: setting(TEXTS, {
+            default: [],
+            takes: "Projects のボード OWNER/NUMBER（my-org/7）の並び",
+            rule: (projects) =>
+              projects.some(projectRefProblem) ? REFUSED : undefined,
+            means:
+              "開いていてマスターに割り当てられた項目が対象になる Projects（v2）のボード。任意: なければ対象は空で、タスクが結びつけた項目（とその PR の詳細）はそれでも読む。",
+            example: ["my-org/7"],
+            row: {
+              label: "GitHub Projects",
+              name: "Orchestrator の GitHub Projects",
+              help: "DevHub は読み込むだけ。",
+              placeholder: "my-org/7",
+              mono: true,
+            },
+          }),
+          interval: setting(TEXT, {
+            default: "90s",
+            ...interval(30),
+            means: "GitHub を読む基本の間隔。延びることはあっても縮まない。",
+            example: "3m",
+            row: {
+              label: "GitHub の取得間隔",
+              name: "Orchestrator の GitHub の取得間隔",
+              emptyAtDefault: true,
+              mono: true,
+            },
+          }),
+          workflows: WORKFLOWS,
+          default_workflow: setting(TEXT, {
+            typeNote: '"OWNER/NUMBER"（workflows のどれか）',
+            means:
+              "制御する Issue がワークフローのあるどの Project にもないタスクのワークフロー。なし: そうしたタスクにワークフローはなく、作業は自由。",
+            example: "my-org/7",
+          }),
+          blocking_lanes: { moved: lanesMoved("waiting") },
+          blocked_lanes: { moved: lanesMoved("waiting") },
+          quiet_lanes: { moved: lanesMoved("paused") },
+          in_progress_lanes: {
+            removed: LANE_IS_ENTRYS,
+          },
+        },
+      },
+      ({ projects, workflows = {}, default_workflow }) => {
         const boards = Object.keys(workflows);
         for (const [index, board] of boards.entries()) {
           const at = ["workflows", board];
@@ -446,7 +490,7 @@ export const ORCHESTRATOR = {
             return {
               ...REFUSED,
               at,
-              hint: `${board} のワークフローがあるのに、orchestrator.github.projects に ${board} がありません。projects に加えるか、settings.toml からそのワークフローを消してください。`,
+              hint: `${board} のワークフローがあるのに、orchestrator.github.projects に ${board} がありません。projects に加えるか、${SETTINGS_FILE_NAME} からそのワークフローを消してください。`,
             };
           const twice = boards
             .slice(0, index)
@@ -467,65 +511,44 @@ export const ORCHESTRATOR = {
               hint: 'default_workflow は [[orchestrator.github.workflows."OWNER/N"]] のどれか（その OWNER/N）を指します: ワークフローのある Project にない Issue のタスクが使うワークフローです。',
             };
       },
-      keys: {
-        projects: setting(TEXTS, {
-          default: [],
-          takes: "Projects のボード OWNER/NUMBER（my-org/7）の並び",
-          rule: (projects) =>
-            projects.some(projectRefProblem) ? REFUSED : undefined,
-          means:
-            "開いていてマスターに割り当てられた項目が対象になる Projects（v2）のボード。任意: なければ対象は空で、タスクが結びつけた項目（とその PR の詳細）はそれでも読む。",
-          example: ["my-org/7"],
-          row: {
-            label: "GitHub Projects",
-            name: "Orchestrator の GitHub Projects",
-            help: "DevHub は読み込むだけ。",
-            placeholder: "my-org/7",
-            mono: true,
-          },
-        }),
-        interval: setting(TEXT, {
-          default: "90s",
-          ...interval(30),
-          means: "GitHub を読む基本の間隔。延びることはあっても縮まない。",
-          example: "3m",
-          row: {
-            label: "GitHub の取得間隔",
-            name: "Orchestrator の GitHub の取得間隔",
-            emptyAtDefault: true,
-            mono: true,
-          },
-        }),
-        workflows: WORKFLOWS,
-        default_workflow: setting(TEXT, {
-          typeNote: '"OWNER/NUMBER"（workflows のどれか）',
-          means:
-            "制御する Issue がワークフローのあるどの Project にもないタスクのワークフロー。なし: そうしたタスクにワークフローはなく、作業は自由。",
-          example: "my-org/7",
-        }),
-        blocking_lanes: { moved: lanesMoved("waiting") },
-        blocked_lanes: { moved: lanesMoved("waiting") },
-        quiet_lanes: { moved: lanesMoved("paused") },
-        in_progress_lanes: {
-          removed:
-            "DevHub はもうカードを動かさないので、カードを移す先のレーンはありません（レーンは GitHub で変えます）。",
-        },
-      },
-    },
+    ),
     /**
      * A guard against forgetting: at every hour on the hour of the window a
      * mode that is not off goes off, the way the person switching it does, so
      * turned back on at 21:30 it goes off again at 22:00 (`autoOffDue`).
      */
-    auto_off: {
-      header: "[orchestrator.auto_off]",
-      rule: ({
-        from,
-        until,
-      }: {
-        readonly from: string;
-        readonly until: string;
-      }): ValueRefusal | undefined =>
+    auto_off: ruled(
+      {
+        header: "[orchestrator.auto_off]",
+        keys: {
+          enabled: setting(
+            { type: "boolean" },
+            {
+              default: false,
+              example: true,
+              row: {
+                label: "夜間の自動オフ",
+                help: "時間帯の中の毎正時に Off にする。自動で戻すことはない。",
+              },
+            },
+          ),
+          from: setting(TEXT, {
+            default: "20:00",
+            ...HOUR,
+            means: "時間帯の始まり。",
+            example: "22:00",
+            row: { ...NIGHT, name: "夜間の自動オフ from" },
+          }),
+          until: setting(TEXT, {
+            default: "05:00",
+            ...HOUR,
+            means: "時間帯の終わり。from より早ければ、日をまたぐ。",
+            example: "06:00",
+            row: { ...NIGHT, name: "夜間の自動オフ until" },
+          }),
+        },
+      },
+      ({ from, until }) =>
         clockMinutes(from) === clockMinutes(until)
           ? {
               ...REFUSED,
@@ -533,34 +556,7 @@ export const ORCHESTRATOR = {
               hint: "オフの開始と終了は同じ時刻にできません（日をまたいでもかまいません）。",
             }
           : undefined,
-      keys: {
-        enabled: setting(
-          { type: "boolean" },
-          {
-            default: false,
-            example: true,
-            row: {
-              label: "夜間の自動オフ",
-              help: "時間帯の中の毎正時に Off にする。自動で戻すことはない。",
-            },
-          },
-        ),
-        from: setting(TEXT, {
-          default: "20:00",
-          ...HOUR,
-          means: "時間帯の始まり。",
-          example: "22:00",
-          row: { ...NIGHT, name: "夜間の自動オフ from" },
-        }),
-        until: setting(TEXT, {
-          default: "05:00",
-          ...HOUR,
-          means: "時間帯の終わり。from より早ければ、日をまたぐ。",
-          example: "06:00",
-          row: { ...NIGHT, name: "夜間の自動オフ until" },
-        }),
-      },
-    },
+    ),
     timers: {
       header: "[[orchestrator.timers]]",
       note: "timer.elapsed で Orchestrator を起こすタイマー。",
@@ -599,8 +595,7 @@ export const ORCHESTRATOR = {
     blocking_lanes: { moved: lanesMoved("waiting") },
     blocked_lanes: { moved: lanesMoved("waiting") },
     in_progress_lane: {
-      removed:
-        "DevHub はもうカードを動かしません（レーンは GitHub で変えます）。",
+      removed: LANE_IS_ENTRYS,
     },
     saving_interval: {
       removed:
@@ -608,10 +603,10 @@ export const ORCHESTRATOR = {
     },
     delivery_interval: {
       removed:
-        "Saving はもう配信をまとめません。Full と同じく各イベントをすぐ、それぞれのリーダーターンに配信し、リーダーターンとタスクの同時実行数と催促を減らして節約します。",
+        "Saving はもう配信をまとめません。Full と同じく各イベントをすぐ、それぞれのリーダーターンに配信し、リーダーターンとタスクの同時実行数を減らして節約します。",
     },
     state_resend: {
-      removed: `時間が来ても何も再送しなくなりました（再送はトークンを使います）。状態は始まったときに一度だけ伝え、誰も対応しなければ一度だけ再試行してから、エスカレーションとしてあなたに上げます。計画のレビューは ${timeLength(PLAN_REVIEW_EVERY_MS)}ごとです。`,
+      removed: `時間が来ても何も再送しなくなりました（再送はトークンを使います）。${TOLD_AT_ITS_START}。それでも続くものは、メンバー、リーダー、あなたの順に一度ずつ伝え、あなたには困りごととして出します。計画のレビューは ${timeLength(PLAN_REVIEW_EVERY_MS)}ごとです。`,
     },
     wait_reminder_interval: {
       removed: `待ちの催促はなくなりました。計画で待っているタスクは、その前のものが満たされると DevHub が扱い、誰も担当していなければリーダーにメンバーを求めます（\`task.notice\`）。${TOLD_AT_ITS_START}。`,
@@ -623,7 +618,7 @@ export const ORCHESTRATOR = {
         "使用量で Orchestrator を起こすことはなくなりました。Saving には `orchestrator.saving_threshold` で自動的に切り替わり、各枠の使用量はサイドバーで見られます。",
     },
     review_interval: {
-      removed: `今の状態を一覧するレビューはなくなりました。状態は始まったときに一度だけ伝え、計画のレビュー（\`timer.review_plan\`）は ${timeLength(PLAN_REVIEW_EVERY_MS)}ごとです。`,
+      removed: `今の状態を一覧するレビューはなくなりました。${TOLD_AT_ITS_START}。計画のレビュー（\`timer.review_plan\`）は ${timeLength(PLAN_REVIEW_EVERY_MS)}ごとです。`,
     },
     profile: {
       removed:
@@ -632,8 +627,7 @@ export const ORCHESTRATOR = {
     tiers: { moved: purposesMoved() },
     tier_limit_percent: { moved: purposesMoved() },
     delivery: {
-      removed:
-        "配信はいつもリーダーのセッションのフォークになりました（リーダーの Context、憲章、種類を共有します）。フォークは `orchestrator.model` と `orchestrator.effort` で動きます。",
+      removed: LEADER_TURNS,
     },
     presentation: {
       removed:

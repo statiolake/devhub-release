@@ -34,8 +34,8 @@
  * - **Antigravity**: `agy usage --json`, the CLI's documented quota command
  *   (1.5.22 and later), read whole once it has ended with exit code 0. Sent
  *   nothing, its stdin closed; no conversation is started and no model
- *   called. An `agy` older than 1.6.1 by its `agentInfo.version` is not
- *   started with `usage` at all (`ANTIGRAVITY_USAGE_SINCE` says why).
+ *   called. An `agy` older than `ANTIGRAVITY_USAGE_SINCE` (which says why) by its
+ *   `agentInfo.version` is not started with `usage` at all.
  *
  * A sign-in with no plan limits (an API key, Bedrock) is an answer, said in
  * the Sidebar as a state. A CLI whose command is not on this machine is not
@@ -153,6 +153,7 @@ import {
 	LOG_AGAIN_MS,
 	type UsageNote,
 	type UsageProblem,
+	type UsageLimits,
 } from "./usageLimits.js";
 import { type Reason, reasonIn, Refusal } from "../../model/refusal.js";
 
@@ -306,7 +307,7 @@ export interface UsageReadersDeps {
 	 * When a live GUI Agent of the CLI last moved the readout (epoch ms, by
 	 * `now`); absent: this reader never skips for Agents.
 	 */
-	readonly agentReadAt?: (cli: LimitedCli) => number | undefined;
+	readonly agentReadAt?: UsageLimits["agentReadAt"];
 	/** Whether nobody can be looking (`pollCadence.ts`, `nobodyLooking`). */
 	readonly quiet: () => boolean;
 	readonly wait?: (ms: number, signal: AbortSignal) => Promise<void>;

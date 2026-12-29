@@ -108,7 +108,6 @@ export async function fileInside(
 	return isWithin(real, root) ? real : undefined;
 }
 
-/** The content types a local page's files are served with, by extension. */
 /**
  * The bytes of the file `url` names, when it is inside `root` (a real path)
  * as it is opened: the path resolved, the file opened once, and the opened

@@ -27,6 +27,7 @@ import {
 } from "../../../../packages/extension-api/std/exec/index.js";
 import { runtimeUnavailable } from "../../src/model/runtimeMissing";
 import { pidRunning } from "../../src/main/ownedProcess.testKit.js";
+import { partContext } from "./context.testKit.js";
 
 function part(
   role: "machine" | "toolchain" | "ui",
@@ -35,14 +36,7 @@ function part(
   },
   hostExec?: ExtensionContext["host"]["exec"],
 ): ExtensionContext {
-  return {
-    place: { role },
-    workspace:
-      role === "ui"
-        ? undefined
-        : { info: { id: "w", label: "w", folder: "/", machine } },
-    host: { exec: hostExec },
-  } as unknown as ExtensionContext;
+  return partContext(role, { machine }, hostExec);
 }
 
 const machine = part("machine");
@@ -244,15 +238,10 @@ describe("std/exec in a machine part", () => {
   });
 
   it("names a toolchain part's container, as its Runtime does", async () => {
-    const toolchain = {
-      place: { role: "toolchain" },
-      workspace: {
-        info: {
-          machine: { kind: "ssh", host: "build-box" },
-          container: { by: "name", name: "api" },
-        },
-      },
-    } as unknown as ExtensionContext;
+    const toolchain = partContext("toolchain", {
+      machine: { kind: "ssh", host: "build-box" },
+      container: { by: "name", name: "api" },
+    });
     await expect(
       exec(toolchain, ["nope-xyz"], { env: { PATH: "/a" } }),
     ).rejects.toThrow(

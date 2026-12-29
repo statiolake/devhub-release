@@ -30,11 +30,3 @@ export function parseProjectRef(ref: string): ProjectReference | undefined {
   const number = Number(match[2]);
   return number > 0 ? { owner: match[1]!, number } : undefined;
 }
-
-/** A board's page on GitHub: `https://github.com/orgs/OWNER/projects/N`. */
-export function projectUrl(ref: string): string | undefined {
-  const parsed = parseProjectRef(ref);
-  return parsed === undefined
-    ? undefined
-    : `https://github.com/orgs/${parsed.owner}/projects/${String(parsed.number)}`;
-}

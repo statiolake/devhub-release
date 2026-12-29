@@ -4,10 +4,10 @@
  * the person.
  */
 
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { noPurposeProfile } from "../../model/orchestratorPurposes.js";
-import { pullKeysOf, controllingIssue } from "../../model/cardTree.js";
 import { raiserOf } from "../../model/screening.js";
-import { readRaised, escalationRef } from "../../model/raised.js";
+import { escalationRef } from "../../model/raised.js";
 import {
 	taskMark,
 	type TaskId,
@@ -21,6 +21,7 @@ import {
 	escalationState,
 	type Escalation,
 	isScreened,
+	awaitsScreener,
 } from "../../model/escalations.js";
 import type { Task } from "../../model/tasks.js";
 import {
@@ -31,14 +32,13 @@ import {
 	screeningConcerns,
 } from "../../model/escalationBrief.js";
 import {
-	SCREENER_BY,
 	SCREENER_RELEASE_NOTE,
 	SCREENER_FAILED_NOTE,
 	screenerPrompt,
 	screenerReplyOf,
 	type ScreenerReply,
 } from "../../model/screener.js";
-import { conditionOf } from "../../model/row.js";
+import { conditionOf, rowsOfKind } from "../../model/row.js";
 import { NetworkWatch } from "./networkWatch.js";
 import { screenerLine } from "../../model/ruleCards.js";
 import type { TaskStore } from "./taskStore.js";
@@ -54,7 +54,8 @@ import type { TaskActs } from "./taskActs.js";
 import type { Ledger } from "./ledger.js";
 import type { TaskTelling } from "./taskTelling.js";
 
-export interface ScreeningPorts {
+export interface ScreeningPorts
+	extends Pick<OrchestratorLoop, "now" | "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
@@ -70,7 +71,6 @@ export interface ScreeningPorts {
 		| "withdraw"
 	>;
 	readonly network: NetworkWatch;
-	readonly now: () => number;
 	readonly cards: TaskCards;
 	readonly escalations: Escalations;
 	readonly modes: ModeSwitch;
@@ -78,7 +78,6 @@ export interface ScreeningPorts {
 	readonly ledger: Ledger;
 	readonly telling: TaskTelling;
 	readonly events: EventDispatcher;
-	readonly observe: () => void;
 }
 
 /** Each escalation waiting for screening, given to the screener, then to the leader. */
@@ -87,24 +86,26 @@ export class ScreeningRounds {
 
 	/**
 	 * The loop's `screen`: task `task`'s escalation waiting for screening
-	 * (its `screening` notice, `model/notices.ts`) sent to the leader's
+	 * (its `screening` notice, `model/taskMoment.ts`) sent to the leader's
 	 * screening turn now, and counted as given once it went (with no
 	 * orchestrator running it did not: the loop sends it again). A retry
 	 * says it is the second time; a turn after that is not given — the
 	 * notice is exhausted and DevHub raises it (`TaskTelling.raiseExhausted`).
 	 */
 	screenNow(task: Task): void {
-		const [due] = this.ports.telling.leaderDue(
-			this.ports.ledger.taskRows(task.id),
+		const [due] = rowsOfKind(
+			this.ports.telling.leaderDue(
+				this.ports.ledger.taskRows(task.id),
+				"screening",
+			),
 			"screening",
 		);
 		if (due === undefined) return;
-		const id = readRaised(due.marks, "escalation")?.id;
-		const one = id === undefined ? undefined : this.ports.store.escalation(id);
+		const one = this.ports.store.escalation(due.marks);
 		// The notice is read off the escalations this same pass.
 		if (one === undefined || !isScreened(one)) {
 			this.ports.acts.actFailed(task.id, "screening", {
-				message: `代理判断待ちの通知 ${due.marks} が、代理判断待ちのエスカレーションを指していない`,
+				message: `代理判断待ちの通知 ${escalationRef(due.marks)} が、代理判断待ちのエスカレーションを指していない`,
 				shown: "代理判断を待つはずのエスカレーションが見つからない",
 			});
 			return;
@@ -156,7 +157,7 @@ export class ScreeningRounds {
 				title: one.title,
 				body: one.question.markdown,
 				links: one.links,
-				ownPulls: task === undefined ? [] : pullKeysOf(task),
+				ownPulls: task?.pulls ?? [],
 			}),
 		];
 	}
@@ -170,14 +171,7 @@ export class ScreeningRounds {
 		const task = this.ports.store.task(taskId);
 		return [
 			this.#stepFacts(taskId),
-			...(task === undefined
-				? []
-				: [
-						cardFactsLine(taskId, {
-							issue: controllingIssue(task),
-							pulls: pullKeysOf(task),
-						}),
-					]),
+			...(task === undefined ? [] : [cardFactsLine(taskId, task)]),
 		];
 	}
 
@@ -201,11 +195,7 @@ export class ScreeningRounds {
 			if (steps.length === 0) return { kind: "none" };
 			if (workflow.reading.kind === "notRead")
 				return { kind: "unknown", steps };
-			const pending = pendingSteps(
-				workflow.states,
-				workflow.reading,
-				workflow.approved,
-			);
+			const pending = pendingSteps(workflow);
 			return pending.length === 0
 				? { kind: "proceeded" }
 				: { kind: "pending", pending };
@@ -225,11 +215,10 @@ export class ScreeningRounds {
 	 */
 	runScreeners(): void {
 		for (const one of this.ports.store.escalations()) {
-			if (!isScreened(one)) continue;
+			if (!awaitsScreener(one) || this.#screenerRunning.has(one.id)) continue;
 			const on = this.ports.store.task(one.taskId);
 			if (on === undefined || this.ports.modes.holds(on)) continue;
-			if (one.screener !== undefined || this.#screenerRunning.has(one.id))
-				continue;
+
 			if (!this.ports.acts.actDue(on, "screening")) continue;
 			this.#screenerRunning.add(one.id);
 			const prompt = screenerPrompt(
@@ -302,7 +291,7 @@ export class ScreeningRounds {
 	#screened(id: EscalationId, reply: ScreenerReply): void {
 		const store = this.ports.store;
 		const one = store.escalation(id);
-		if (one === undefined || !isScreened(one) || one.screener !== undefined) {
+		if (one === undefined || !awaitsScreener(one)) {
 			this.ports.host.log(
 				`[screener] ${escalationRef(id)}: no longer waiting for the screener (${one === undefined ? "gone" : escalationState(one)}): its verdict is not used`,
 			);
@@ -314,7 +303,7 @@ export class ScreeningRounds {
 		const leaders = one.origin === "leader";
 		if (reply.kind === "unreadable") {
 			store.setScreener(id, { at, verdict: "failed", reason: reply.reason });
-			if (leaders) store.release(id, SCREENER_BY, SCREENER_FAILED_NOTE, at);
+			if (leaders) store.release(id, "screener", SCREENER_FAILED_NOTE, at);
 			this.ports.host.log(
 				`[screener] ${escalationRef(id)} (${taskMark(one.taskId)}): failed, ${leaders ? "the leader's own, to the board" : "to the leader's screening"}: ${reply.reason.message}`,
 			);
@@ -324,10 +313,7 @@ export class ScreeningRounds {
 		const sendBack = (why: string, note: string) => {
 			const done = store.withdraw(id, note, at).escalation;
 			// Its words go to the raiser (`Escalations.tellRaiser`): DevHub's notice.
-			this.ports.escalations.tellRaiser(
-				done,
-				returnedWords(id, done.title, why),
-			);
+			this.ports.escalations.tellRaiser(done, returnedWords(done, why));
 		};
 		switch (verdict) {
 			case "return":
@@ -350,7 +336,7 @@ export class ScreeningRounds {
 				store.setScreener(id, { at, verdict, reason }, summary);
 				// Its reason is the screener's verdict's (`screener.reason`):
 				// the release names whose it was, not the reason again.
-				store.release(id, SCREENER_BY, SCREENER_RELEASE_NOTE, at);
+				store.release(id, "screener", SCREENER_RELEASE_NOTE, at);
 				break;
 		}
 		this.ports.host.log(

@@ -41,6 +41,7 @@
  * said, never answered as one made.
  */
 
+import type { Point } from "../../model/geometry.js";
 import { failureStack } from "../../model/failure.js";
 import { MODIFIER_BITS } from "./keys.js";
 import {
@@ -49,7 +50,6 @@ import {
 	nodeAt,
 	UNSEEN_FRAME,
 	type PageSender,
-	type Point,
 	letGo,
 } from "./pagePoint.js";
 import { Refusal } from "../../model/refusal.js";

@@ -6,6 +6,8 @@
  * Pure: on the tasks file, handed `now`.
  */
 
+import { headOf } from "./cutText.js";
+import { type GitHubItem, sameItem } from "./github.js";
 import { hasWords } from "./hasWords.js";
 import {
   gateMark,
@@ -16,6 +18,7 @@ import {
 import type { TasksFile } from "./tasksFile.js";
 import { cutGate, planOf, withEdges, touched, gateIn } from "./tasksPlan.js";
 import {
+  BY_TAKES,
   GATE_CONDITIONS_MAX,
   GateTermError,
   type GateTerm,
@@ -34,6 +37,7 @@ import {
   type Gate,
 } from "./plan.js";
 import { type Task } from "./tasks.js";
+import { type SpelledVerb } from "./verbCards.js";
 
 /** That saying a gate still waits takes what was looked at. */
 export const GATE_WAIT_NOTE =
@@ -44,12 +48,11 @@ export const GATE_NOTE_LIMIT = 500;
 
 /** `note` as a gate keeps it. */
 export function gateNote(note: string): string {
-  return note.trim().slice(0, GATE_NOTE_LIMIT);
+  return headOf(note.trim(), GATE_NOTE_LIMIT);
 }
 
 /** A gate as `task gate new` asks for one. */
-export interface NewGate
-  extends Pick<Gate, "conditions" | "note" | "expectMs" | "expectAt"> {
+export interface NewGate extends Pick<Gate, "conditions" | "note" | "expect"> {
   readonly by: Satisfier | undefined;
   /** The nodes it holds (at least one). */
   readonly before: readonly NodeRef[];
@@ -59,7 +62,7 @@ export interface NewGate
 /** Refused: a gate that waits for nothing, or for more than it may; `verb`: what asks for it. */
 export function conditionsChecked(
   until: readonly GateTerm[],
-  verb: "task gate new" | "task gate edit",
+  verb: SpelledVerb,
 ): void {
   if (until.length === 0)
     throw new GateTermError(
@@ -90,7 +93,7 @@ function clockChecked(
 ): void {
   if (by.kind === "clock" && !timesOnly(conditions))
     throw new GateTermError(
-      `--by clock は時刻だけのゲート用です。${which}には時刻でない条件があります。満たす者を同じコマンドの --by で指定してください (agent=<id>、%<t>、DevHub の外の誰か)。何も変えていません。`,
+      `--by clock は時刻だけのゲート用です。${which}には時刻でない条件があります。満たす者を同じコマンドの --by で指定してください: ${BY_TAKES}。何も変えていません。`,
     );
 }
 
@@ -107,7 +110,7 @@ function conditionsEdited(
   return until.map((one) => {
     if (one.kind !== "changed") return one;
     const kept = was.find(
-      (old) => old.kind === "changed" && old.item === one.item,
+      (old) => old.kind === "changed" && sameItem(old.item, one.item),
     );
     return kept?.kind === "changed" && kept.since !== undefined
       ? { ...one, since: kept.since }
@@ -154,12 +157,12 @@ export function refuseGates(
 
 /** A refusal of the gate rule, in words: what failed, how to meet it, what else to do. */
 function gateRuleWords(id: GateId, why: string): string {
-  return `${gateMark(id)} は付けられません: ${why}。ゲートを付けられるのは、${GATEABLE}だけです。条件は external:、time:、changed: と --expect です。そうでなければ待たずにタスクの作業を続けるか、要るものをメンバーにエスカレーションで上げさせてください (マスターのものはスクリーナーを通ってマスターに出ます)。何も変えていません。`;
+  return `${gateMark(id)} は付けられません: ${why}。ゲートを付けられるのは、${GATEABLE}だけです。条件は ${KINDS_SAID} と --expect です。そうでなければ待たずにタスクの作業を続けるか、要るものをメンバーにエスカレーションで上げさせてください (マスターのものはスクリーナーを通ってマスターに出ます)。何も変えていません。`;
 }
 
 /** What `task gate edit` changes of a gate; what is absent stays. */
 export interface GateEdit
-  extends Partial<Pick<Gate, "by" | "note" | "expectMs" | "expectAt">> {
+  extends Partial<Pick<Gate, "by" | "note" | "expect">> {
   readonly until?: readonly GateTerm[];
 }
 
@@ -189,7 +192,7 @@ export function gateMade(
     request.by ?? (timesOnly(conditions) ? { kind: "clock" } : undefined);
   if (by === undefined)
     throw new GateTermError(
-      "ゲートには満たす者を付けてください: --by agent=<id>、--by %<t>、DevHub の外の誰か (--by 'upstream maintainer'。マスターではありません。マスターにはエスカレーションで聞きます)。動かす者がいないと、作業はいつまでも待ちます。",
+      `ゲートには満たす者を付けてください。--by に付けるのは ${BY_TAKES}。マスターではありません (マスターにはエスカレーションで聞きます)。動かす者がいないと、作業はいつまでも待ちます。`,
     );
   clockChecked(by, conditions, "このゲート");
   if (by.kind === "task") requireTask(by.task);
@@ -199,8 +202,7 @@ export function gateMade(
     conditions,
     by,
     ...(hasWords(request.note) ? { note: gateNote(request.note) } : {}),
-    ...(request.expectMs === undefined ? {} : { expectMs: request.expectMs }),
-    ...(request.expectAt === undefined ? {} : { expectAt: request.expectAt }),
+    ...(request.expect === undefined ? {} : { expect: request.expect }),
     createdAt: now,
   };
   const next = withEdges(
@@ -223,13 +225,15 @@ export function gateMade(
 export function gateComparedWith(
   file: TasksFile,
   id: GateId,
-  item: string,
+  item: GitHubItem,
   since: ItemChange,
 ): TasksFile {
   const gate = gateIn(file, id);
   if (gate === undefined) return file;
   const conditions = gate.conditions.map((one) =>
-    one.kind === "changed" && one.item === item ? { ...one, since } : one,
+    one.kind === "changed" && sameItem(one.item, item)
+      ? { ...one, since }
+      : one,
   );
   return {
     ...file,
@@ -268,7 +272,7 @@ export function gateEdited(
       ? gate.conditions
       : conditionsEdited(gate.conditions, edit.until);
   clockChecked(by, conditions, `編集後の ${gateMark(id)} `);
-  const { expectMs: _ms, expectAt: _at, checked: _checked, ...rest } = gate;
+  const { checked: _checked, ...rest } = gate;
   const next: Gate = {
     ...rest,
     ...(edit.until === undefined && gate.checked !== undefined
@@ -277,15 +281,7 @@ export function gateEdited(
     by,
     conditions,
     ...(edit.until === undefined ? {} : { conditionsAt: now }),
-    ...(edit.expectMs === undefined && edit.expectAt === undefined
-      ? {
-          ...(gate.expectMs === undefined ? {} : { expectMs: gate.expectMs }),
-          ...(gate.expectAt === undefined ? {} : { expectAt: gate.expectAt }),
-        }
-      : {
-          ...(edit.expectMs === undefined ? {} : { expectMs: edit.expectMs }),
-          ...(edit.expectAt === undefined ? {} : { expectAt: edit.expectAt }),
-        }),
+    ...(edit.expect === undefined ? {} : { expect: edit.expect }),
     ...(edit.note === undefined ? {} : { note: gateNote(edit.note) }),
   };
   const edited = withGate(file, next);

@@ -147,29 +147,29 @@ describe("the windows main reads of a kept session", () => {
     expect(kept).toEqual(windowsTold(must(parseSession(raw, "/work"))));
     expect(kept).toEqual([
       {
-        id: "1",
+        id: 1,
         label: "src/a.ts",
         buffer: 1,
         file: machineFile("/work/src/a.ts"),
       },
       {
-        id: "2",
+        id: 2,
         label: "[コンテナ] /usr/lib/b.rs",
         buffer: 2,
         file: { on: "toolchain", path: "/usr/lib/b.rs" },
       },
       {
-        id: "3",
+        id: 3,
         label: "src/a.ts",
         buffer: 1,
         file: machineFile("/work/src/a.ts"),
       },
-      { id: "9", label: "ファイルツリー", buffer: 8, files: true },
+      { id: 9, label: "ファイルツリー", buffer: 8, files: true },
     ]);
     // What hot exit keeps is modified when the page starts again.
     expect(
       keptWindows(raw, "/work", new Set([2])).filter((one) => one.modified),
-    ).toEqual([expect.objectContaining({ id: "2" })]);
+    ).toEqual([expect.objectContaining({ id: 2 })]);
   });
 
   it("are those the page restores and no other", () => {
@@ -180,7 +180,7 @@ describe("the windows main reads of a kept session", () => {
     const raw = JSON.stringify(stored);
     const restored = [...must(parseSession(raw, "/work")).windows.keys()];
     expect(keptWindows(raw, "/work", new Set()).map((one) => one.id)).toEqual(
-      restored.map(String),
+      restored,
     );
     expect(restored).not.toContain(1);
     expect(keptWindows("nonsense", "/work", new Set())).toEqual([]);

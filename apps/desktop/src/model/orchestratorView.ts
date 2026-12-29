@@ -20,14 +20,14 @@
  */
 import { isRecord } from "./record.js";
 import { type TaskId, isNumbered, taskId } from "./orchestrationIds.js";
-import { isNodeRef } from "./plan.js";
+import { isNodeText, type NodeText } from "./plan.js";
 
 export type OrchestratorView =
   /**
    * The グラフ tab: the plan drawn as a diagram, with a node's popover open
    * over it (`popover`: its ref, `t12` or `g3`) or none.
    */
-  | { readonly kind: "graph"; readonly popover?: string }
+  | { readonly kind: "graph"; readonly popover?: NodeText }
   /** A task's full page, over the diagram (開く, a `devhub:` link). */
   | { readonly kind: "task"; readonly id: TaskId };
 
@@ -36,7 +36,7 @@ export const GRAPH_VIEW: OrchestratorView = { kind: "graph" };
 /** The ref of the node whose popover is open over the diagram. */
 export function popoverOf(
   view: OrchestratorView | undefined,
-): string | undefined {
+): NodeText | undefined {
   return view?.kind === "graph" ? view.popover : undefined;
 }
 
@@ -58,9 +58,7 @@ export function sameOrchestratorView(
  * tabs) is its own parent.
  */
 export function parentView(view: OrchestratorView): OrchestratorView {
-  if (view.kind === "graph")
-    return view.popover === undefined ? view : GRAPH_VIEW;
-  return view.kind === "task" ? GRAPH_VIEW : view;
+  return view.kind === "task" ? GRAPH_VIEW : placeView(view);
 }
 
 /**
@@ -72,9 +70,7 @@ export function samePage(
   left: OrchestratorView,
   right: OrchestratorView,
 ): boolean {
-  return left.kind === "graph"
-    ? right.kind === "graph"
-    : sameOrchestratorView(left, right);
+  return sameOrchestratorView(placeView(left), placeView(right));
 }
 
 /**
@@ -93,7 +89,7 @@ export function placeView(view: OrchestratorView): OrchestratorView {
 }
 
 /** A node's popover over the diagram, as a view. */
-export function popoverView(ref: string | undefined): OrchestratorView {
+export function popoverView(ref: NodeText | undefined): OrchestratorView {
   return ref === undefined ? GRAPH_VIEW : { kind: "graph", popover: ref };
 }
 
@@ -105,7 +101,7 @@ export function orchestratorPlace(
   const view = value as Record<string, unknown>;
   switch (view["kind"]) {
     case "graph":
-      return typeof view["popover"] === "string" && isNodeRef(view["popover"])
+      return typeof view["popover"] === "string" && isNodeText(view["popover"])
         ? { kind: "graph", popover: view["popover"] }
         : GRAPH_VIEW;
     case "task":

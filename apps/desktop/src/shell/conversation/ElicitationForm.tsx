@@ -2,13 +2,14 @@
  * The form of a request that asks for fields to be filled in.
  */
 
+import { FieldError } from "../components/FieldError";
 import {
   formContent,
   type FormField,
   type FormValues,
   initialValues,
 } from "../../model/elicitationForm";
-import type { RequestAnswer } from "../../model/conversation";
+import type { Answering } from "./RequestCard";
 import { useId, useState } from "react";
 import { OptionRow } from "./QuestionOptions";
 
@@ -25,13 +26,11 @@ export function ElicitationForm({
 }: {
   readonly id: string;
   readonly fields: readonly FormField[];
-  readonly busy: boolean;
-  readonly send: (answer: RequestAnswer) => void;
-}) {
+} & Answering) {
   const [values, setValues] = useState<FormValues>(() => initialValues(fields));
-  const [problems, setProblems] = useState<Readonly<Record<string, string>>>(
-    {},
-  );
+  /** The person has tried to accept: what is wrong is said, for as long as it is. */
+  const [tried, setTried] = useState(false);
+  const { problems } = formContent(fields, values);
   const set = (key: string, value: string | readonly string[]) =>
     setValues((before) => ({ ...before, [key]: value }));
   return (
@@ -42,9 +41,9 @@ export function ElicitationForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (busy) return;
-        const found = formContent(fields, values).problems;
-        setProblems(found);
-        if (Object.keys(found).length === 0) send({ kind: "answers", values });
+        setTried(true);
+        if (Object.keys(problems).length === 0)
+          send({ kind: "answers", values });
       }}
     >
       {fields.map((field) => (
@@ -52,7 +51,7 @@ export function ElicitationForm({
           key={field.key}
           field={field}
           value={values[field.key]!}
-          problem={problems[field.key]}
+          problem={tried ? problems[field.key] : undefined}
           set={(value) => set(field.key, value)}
         />
       ))}
@@ -82,9 +81,7 @@ function FieldControl({
         </p>
       )}
       {problem === undefined ? null : (
-        <p className="mac-field-note" data-tone="error" id={`${id}-problem`}>
-          {problem}
-        </p>
+        <FieldError id={`${id}-problem`}>{problem}</FieldError>
       )}
     </>
   );
@@ -172,9 +169,17 @@ function FieldControl({
         id={id}
         className="mac-field conversation-form-input"
         type={inputType(input)}
-        step={input.kind === "number" && !input.integer ? "any" : undefined}
-        min={input.kind === "number" ? input.minimum : undefined}
-        max={input.kind === "number" ? input.maximum : undefined}
+        // A number is typed as text: a number field reads what is no number as
+        // empty, which would be left out of the answer without a word.
+        inputMode={
+          input.kind === "number" &&
+          input.minimum !== undefined &&
+          input.minimum >= 0
+            ? input.integer
+              ? "numeric"
+              : "decimal"
+            : undefined
+        }
         value={value}
         aria-invalid={problem === undefined ? undefined : true}
         aria-describedby={describedBy}
@@ -188,7 +193,7 @@ function FieldControl({
 function inputType(
   input: Extract<FormField["input"], { kind: "text" | "number" }>,
 ): string {
-  if (input.kind === "number") return "number";
+  if (input.kind === "number") return "text";
   switch (input.format) {
     case "email":
       return "email";

@@ -8,33 +8,28 @@
  * change made otherwise is counted (`outsideChanges`), and none may be.
  */
 
-import { primaryOf, oneCaret, placesOf } from "../core/types";
+import { type BufferId, primaryOf, oneCaret, placesOf } from "../core/types";
 import { filetypeBinding, languageForPath } from "../monaco/languageConfig";
-import { MonacoBuffer } from "../monaco/buffer";
+import { MonacoBuffer, setAutoIndents } from "../monaco/buffer";
 import { monaco } from "../monaco/load";
+import { clampPos } from "../core/cursors";
 import type { OptionStore } from "../core/optionStore";
 import { cursorsThrough, outsideEdit, reload } from "../core/reload";
 import type { CursorPlaces, TextEdit } from "../core/types";
-import {
-  bufferOf,
-  type BufferEntry,
-  type BufferNumber,
-  type Session,
-  type WindowId,
-} from "../session/model";
+import { bufferOf, type BufferEntry, type WindowId } from "../session/model";
 import type { Mounted } from "./editorWindows";
 import { loadingFile } from "./files";
 import { Loaded } from "./loaded";
+import type { EditorController } from "./controller";
+import type { EditorPersistence } from "./editorPersistence";
 
 /** What the texts need of the controller (`EditorController.textsTarget`). */
-export interface BufferTextsTarget {
-  readonly session: Session;
+export interface BufferTextsTarget
+  extends Pick<EditorController, "session" | "run"> {
   readonly options: OptionStore;
   readonly mounted: ReadonlyMap<WindowId, Mounted>;
   /** A text kept for buffer `number` is still to come back over its file's (`EditorPersistence.keeps`). */
-  keeps(number: BufferNumber): boolean;
-  /** Run `f` as one engine call of `m`'s. */
-  run<T>(m: Mounted, f: () => T): T;
+  readonly keeps: EditorPersistence["keeps"];
 }
 
 /** The language of a file, by its name; plain text without one. */
@@ -43,7 +38,7 @@ function languageFor(entry: BufferEntry): string {
 }
 
 export class BufferTexts {
-  private readonly loaded = new Map<BufferNumber, Loaded>();
+  private readonly loaded = new Map<BufferId, Loaded>();
   private generation = 0;
   /** Models no buffer has any more, until the engines have let go of them (`disposeLeft`). */
   private readonly left: monaco.editor.ITextModel[] = [];
@@ -62,7 +57,7 @@ export class BufferTexts {
   }
 
   /** The loaded buffers. */
-  get models(): ReadonlyMap<BufferNumber, Loaded> {
+  get models(): ReadonlyMap<BufferId, Loaded> {
     return this.loaded;
   }
 
@@ -77,7 +72,7 @@ export class BufferTexts {
   }
 
   /** Buffer `number`'s model: a file's is empty until main has read it, a list's has its own text (`ListContent`). */
-  load(number: BufferNumber): Loaded {
+  load(number: BufferId): Loaded {
     if (this.loaded.has(number))
       throw new Error(
         `editor page: buffer ${String(number)} is loaded already`,
@@ -96,7 +91,7 @@ export class BufferTexts {
   }
 
   /** Buffer `number` has no text any more; its model goes at `disposeLeft`. */
-  unload(number: BufferNumber): void {
+  unload(number: BufferId): void {
     const old = this.loaded.get(number);
     if (old === undefined) return;
     this.left.push(old.model);
@@ -113,7 +108,7 @@ export class BufferTexts {
    * file name's), the startup options, the count of outside changes.
    */
   private newModel(
-    number: BufferNumber,
+    number: BufferId,
     text: string,
     entry: BufferEntry,
     language = languageFor(entry),
@@ -188,6 +183,9 @@ export class BufferTexts {
     const undoTo = on[0]
       ? (before.get(on[0]) as CursorPlaces)
       : oneCaret(origin);
+    // Not the person's typing: the indent an Enter just made stays, the
+    // cursor being on it.
+    setAutoIndents(loaded.model, []);
     this.changing(() => {
       change(
         on[0]?.lines ?? new MonacoBuffer(loaded.number, loaded.model),
@@ -219,7 +217,7 @@ export class BufferTexts {
    * A language server's edits to a buffer (`EditTarget.edit`): one undo
    * step (`outsideEdit`), every window's cursors on it carried through.
    */
-  edit(buffer: BufferNumber, batches: readonly (readonly TextEdit[])[]): void {
+  edit(buffer: BufferId, batches: readonly (readonly TextEdit[])[]): void {
     const loaded = this.loaded.get(buffer);
     if (!loaded)
       throw new Error(`editor page: buffer ${String(buffer)} is not loaded`);
@@ -241,27 +239,18 @@ export class BufferTexts {
    * and not modified; each window's cursors stay on their lines, as far as
    * the text reaches.
    */
-  replaceListText(buffer: BufferNumber): void {
+  replaceListText(buffer: BufferId): void {
     const text = this.editor.session.buffers.get(buffer)?.list?.text;
     const loaded = this.loaded.get(buffer);
     if (text === undefined || !loaded) return;
     const model = loaded.model;
     if (model.getValue() === text) return;
-    const on = this.windowsOn(loaded);
-    const before = new Map(on.map((m) => [m, placesOf(m.engine.cursors)]));
-    this.changing(() => {
+    const before = this.changeText(loaded, () => {
       model.applyEdits([{ range: model.getFullModelRange(), text }]);
     });
     loaded.saved();
-    const last = model.getLineCount();
-    for (const m of on) {
-      const was = before.get(m)!;
-      const head = primaryOf(was).head;
-      const lineNumber = Math.min(head.lineNumber, last);
-      const at = {
-        lineNumber,
-        column: Math.min(head.column, model.getLineMaxColumn(lineNumber)),
-      };
+    for (const [m, was] of before) {
+      const at = clampPos(model, primaryOf(was).head, "insert");
       // After the effects are carried out: not a command inside another.
       queueMicrotask(() => {
         if (this.editor.mounted.get(m.window) !== m) return;
@@ -278,7 +267,7 @@ export class BufferTexts {
    * modified; when it follows, each window whose cursor was on the last
    * line goes to the new last line.
    */
-  appendToList(buffer: BufferNumber, text: string, follow: boolean): void {
+  appendToList(buffer: BufferId, text: string, follow: boolean): void {
     const loaded = this.loaded.get(buffer);
     if (!loaded || text === "") return;
     const model = loaded.model;

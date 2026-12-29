@@ -20,6 +20,14 @@ import {
 import { LspTraceStore, type TraceHosts, type TraceStream } from "./store";
 import { jsonLines, transcript, versionsOf } from "./transcript";
 
+/** The rows with every kind shown and nothing searched for, but for what is `given`. */
+function rowsOf(
+  trace: Parameters<typeof traceRows>[0],
+  given: Partial<Parameters<typeof traceRows>[1]> = {},
+) {
+  return traceRows(trace, { kinds: ALL_KINDS, text: "", doc: "", ...given });
+}
+
 const T0 = 1_700_000_000_000;
 
 function entry(
@@ -136,19 +144,15 @@ function byKey(streams: readonly TraceStream[]): Map<string, TraceRow> {
 describe("the rows", () => {
   it("filter by kind, text and document, and pair a request with its answer and its cancellation", () => {
     const stream = goplsStream();
-    const all = traceRows([stream], { kinds: ALL_KINDS, text: "", doc: "" });
+    const all = rowsOf([stream]);
     expect(all).toHaveLength(9);
     expect(
-      traceRows([stream], {
-        kinds: new Set(["request"]),
-        text: "",
-        doc: "main.go",
-      }).map((row) => row.entry.method),
+      rowsOf([stream], { kinds: new Set(["request"]), doc: "main.go" }).map(
+        (row) => row.entry.method,
+      ),
     ).toEqual(["textDocument/completion", "textDocument/definition"]);
     expect(
-      traceRows([stream], { kinds: ALL_KINDS, text: "PANIC", doc: "" }).map(
-        (row) => row.entry.seq,
-      ),
+      rowsOf([stream], { text: "PANIC" }).map((row) => row.entry.seq),
     ).toEqual([8]);
     const pairs = tracePairs([stream]);
     const key = (seq: number) => `${stream.key}#${String(seq)}`;
@@ -198,7 +202,7 @@ describe("the rows", () => {
 describe("the transcript", () => {
   it("is a header and a line per message, the expanded ones' payloads under them", () => {
     const stream = goplsStream();
-    const rows = traceRows([stream], { kinds: ALL_KINDS, text: "", doc: "" });
+    const rows = rowsOf([stream]);
     const text = transcript(
       rows,
       [stream],
@@ -252,11 +256,7 @@ describe("the transcript", () => {
         }),
       ],
     };
-    const rows = traceRows([one, other], {
-      kinds: new Set(["notification"]),
-      text: "",
-      doc: "",
-    });
+    const rows = rowsOf([one, other], { kinds: new Set(["notification"]) });
     const text = transcript(rows, [one, other], new Set(), {}, T0);
     expect(text).toContain("# server: copilot");
     expect(text).toContain("# DevHub ?, Electron ?");
@@ -329,7 +329,7 @@ describe("the transcript", () => {
         }),
       ],
     };
-    const rows = traceRows([stream], { kinds: ALL_KINDS, text: "", doc: "" });
+    const rows = rowsOf([stream]);
     expect(transcript(rows, [stream], new Set(), {}, T0 + 30_000)).toBe(
       [
         "# DevHub LSP trace",
@@ -353,28 +353,16 @@ describe("the transcript", () => {
     );
     // A server never started, or not answered yet, says so.
     const bare: TraceStream = { ...stream, init: undefined };
-    expect(
-      transcript(
-        traceRows([bare], { kinds: ALL_KINDS, text: "", doc: "" }),
-        [bare],
-        new Set(),
-        {},
-        T0,
-      ),
-    ).toContain("# capabilities: (not started)");
+    expect(transcript(rowsOf([bare]), [bare], new Set(), {}, T0)).toContain(
+      "# capabilities: (not started)",
+    );
     const asking = {
       ...stream,
       init: { ...stream.init!, capabilities: undefined },
     };
-    expect(
-      transcript(
-        traceRows([asking], { kinds: ALL_KINDS, text: "", doc: "" }),
-        [asking],
-        new Set(),
-        {},
-        T0,
-      ),
-    ).toContain("# capabilities: (no initialize answer yet)");
+    expect(transcript(rowsOf([asking]), [asking], new Set(), {}, T0)).toContain(
+      "# capabilities: (no initialize answer yet)",
+    );
   });
 
   it("reads DevHub's and Electron's versions from the user agent", () => {

@@ -57,6 +57,9 @@ export type ClipboardShimTarget =
 			readonly controlSocket: string;
 	  };
 
+const X_DISPLAY = ' && [ -n "${DISPLAY-}" ]';
+const WAYLAND = ' && [ -n "${WAYLAND_DISPLAY-}" ]';
+
 /**
  * What a real tool needs to reach a clipboard at all: an X tool a display,
  * a Wayland one a compositor. Without it, one further down the PATH is no
@@ -65,10 +68,10 @@ export type ClipboardShimTarget =
 const DISPLAY_NEEDED: Readonly<Record<ClipboardTool, string>> = {
 	pbcopy: "",
 	pbpaste: "",
-	xclip: ' && [ -n "${DISPLAY-}" ]',
-	xsel: ' && [ -n "${DISPLAY-}" ]',
-	"wl-copy": ' && [ -n "${WAYLAND_DISPLAY-}" ]',
-	"wl-paste": ' && [ -n "${WAYLAND_DISPLAY-}" ]',
+	xclip: X_DISPLAY,
+	xsel: X_DISPLAY,
+	"wl-copy": WAYLAND,
+	"wl-paste": WAYLAND,
 };
 
 /** Set while a script runs a real tool, so that tool's own lookup stops. */

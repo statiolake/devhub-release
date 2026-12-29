@@ -22,6 +22,7 @@ import { measureFont } from "./grid/painter";
 import { terminalFontStack } from "./terminal/theme";
 import { isTestSupport } from "../model/testSupport.testKit";
 import { readSheet } from "../../test/sheet";
+import { shellBridgeOf } from "./bridge.testKit.js";
 
 // Vitest runs from the package root, and the stylesheets are files, not
 // modules a test can import.
@@ -54,7 +55,7 @@ const leading = () =>
 /** A page's bridge with the appearance on it, pushed by hand. */
 function stubBridge(initial: AppAppearanceWire) {
   const listeners = new Set<(next: AppAppearanceWire) => void>();
-  window.devhub = {
+  window.devhub = shellBridgeOf({
     onAppearance: (listener: (next: AppAppearanceWire) => void) => {
       listeners.add(listener);
       queueMicrotask(() => {
@@ -62,7 +63,7 @@ function stubBridge(initial: AppAppearanceWire) {
       });
       return () => listeners.delete(listener);
     },
-  };
+  });
   return {
     push: (next: AppAppearanceWire) => {
       for (const listener of listeners) listener(next);

@@ -7,12 +7,12 @@
  */
 
 import { taskId } from "../../model/orchestrationIds";
-import type { Fork } from "../../model/forkWait";
+import type { Fork, QueuedFork, WorkingFork } from "../../model/forkWait";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
 import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Standing } from "../../model/conversationStanding";
-import { EMPTY_BOARD, type TaskWire } from "../../ipc/orchestratorBoard";
+import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
 import {
   childAgent,
   childRow,
@@ -22,6 +22,8 @@ import {
   type ShownAgent,
   type ShownWork,
 } from "./childAgents";
+import { shellBridgeOf } from "../bridge.testKit.js";
+import { taskWire } from "./task.fixture.js";
 
 afterEach(() => {
   delete window.devhub;
@@ -45,21 +47,31 @@ function agent(over: Partial<ShownAgent> = {}): ShownAgent {
     drawn: { status: "working", unread: undefined },
     standing: { at: "turn" },
     launch: undefined,
+    failure: undefined,
     failed: false,
     ...over,
   };
 }
 
-function delivery(over: Partial<Fork> = {}): Fork {
-  return {
-    key: "fork-1",
-    label: "%7 の対応",
-    state: "queued",
-    tasks: [taskId(7)],
-    queuedAt: 1_000,
-    ...over,
-  };
-}
+const DELIVERY = {
+  key: "fork-1",
+  label: "%7 の対応",
+  tasks: [taskId(7)],
+  queuedAt: 1_000,
+};
+const queued = (over: Partial<QueuedFork> = {}): QueuedFork => ({
+  ...DELIVERY,
+  state: "queued",
+  held: { kind: "starting" },
+  ...over,
+});
+const working = (over: Partial<WorkingFork> = {}): WorkingFork => ({
+  ...DELIVERY,
+  state: "working",
+  agentId: anAgentId("agent-2"),
+  startedAt: 2_000,
+  ...over,
+});
 
 const child = (of: ShownAgent) =>
   childAgent(of, () => null, { current: undefined });
@@ -73,21 +85,8 @@ describe("what is shown in a conversation", () => {
   const board = {
     ...EMPTY_BOARD,
     orchestratorAgentId: LEADER,
-    tasks: [
-      {
-        id: 7,
-        title: "Fix the parser",
-        escalations: [],
-      } as unknown as TaskWire,
-    ],
-    forks: [
-      delivery({
-        agentId: anAgentId("agent-2"),
-        state: "working",
-        activity: "Read a.ts",
-      }),
-      delivery({ key: "fork-2" }),
-    ],
+    tasks: [taskWire({ id: taskId(7), title: "Fix the parser" })],
+    forks: [working({ activity: "Read a.ts" }), queued({ key: "fork-2" })],
   };
 
   it("is its Agents, each with the delivery it handles, and the deliveries none of them does", () => {
@@ -152,9 +151,7 @@ describe("an Agent as a subagent", () => {
     expect(
       child(
         agent({
-          credentialQuestions: [] as unknown as NonNullable<
-            ShownAgent["credentialQuestions"]
-          >,
+          credentialQuestions: [],
         }),
       ).asking,
     ).toBe(true);
@@ -167,7 +164,7 @@ describe("its line among the background tasks", () => {
 
   it("opens it, says what it is doing, and stops its turn", async () => {
     const interrupt = vi.fn(() => Promise.resolve());
-    window.devhub = { conversation: { interrupt } } as never;
+    window.devhub = shellBridgeOf({ conversation: { interrupt } });
     const row = line(agent());
     expect(row).toMatchObject({
       title: "!12 の対応",
@@ -178,7 +175,7 @@ describe("its line among the background tasks", () => {
     });
     await row.stop!.run();
     expect(interrupt).toHaveBeenCalledWith("agent-2");
-    const works = delivery({ state: "working", activity: "Read a.ts" });
+    const works = working({ activity: "Read a.ts" });
     expect(line(agent(), works).kind).toBe("Read a.ts");
     expect(
       line(agent({ drawn: { status: "waiting", unread: undefined } }), works)
@@ -223,13 +220,19 @@ describe("its line among the background tasks", () => {
   it("of one whose delivery failed says why, and has what can be done in place of Stop", async () => {
     const routeOrchestratorFork = vi.fn(() => Promise.resolve());
     const dropOrchestratorFork = vi.fn(() => Promise.resolve());
-    window.devhub = { routeOrchestratorFork, dropOrchestratorFork } as never;
+    window.devhub = shellBridgeOf({
+      routeOrchestratorFork,
+      dropOrchestratorFork,
+    });
     const row = line(
       agent({ drawn: { status: "idle", unread: undefined }, failed: true }),
-      delivery({
+      {
+        ...DELIVERY,
         state: "failed",
+        startedAt: 2_000,
+        endedAt: 3_000,
         failure: { message: "its agent failed", shown: "失敗しました" },
-      }),
+      },
     );
     expect(row).toMatchObject({
       phase: "failed",
@@ -251,7 +254,7 @@ describe("its line among the background tasks", () => {
 describe("a delivery's line, with no Agent to open", () => {
   it("that waits says for what, since when, and can be dropped", () => {
     const row = deliveryRow(
-      delivery({ held: { kind: "slots_taken", running: 2, cap: 2 } }),
+      queued({ held: { kind: "slots_taken", running: 2, cap: 2 } }),
       LEADER,
     );
     expect(row).toMatchObject({
@@ -265,15 +268,16 @@ describe("a delivery's line, with no Agent to open", () => {
   });
 
   it("that the main leader carries itself is stopped by its own Stop, and says so", () => {
-    const own = deliveryRow(
-      delivery({ state: "working", agentId: LEADER }),
-      LEADER,
-    ).stop!.stoppable;
+    const own = deliveryRow(working({ agentId: LEADER }), LEADER).stop!
+      .stoppable;
     expect(own).toEqual({
       reason: expect.stringContaining("メインリーダー自身") as string,
     });
     // One whose Agent is still being started is not the leader's.
-    const starts = deliveryRow(delivery({ state: "starting" }), LEADER);
+    const starts = deliveryRow(
+      { ...DELIVERY, state: "starting", startedAt: 2_000 },
+      LEADER,
+    );
     expect(starts.kind).toBe("開始中");
     expect(starts.stop!.stoppable).not.toEqual(own);
   });
@@ -328,7 +332,7 @@ describe("drawing them", () => {
         agents: [
           {
             agent: its,
-            fork: delivery({ state: "working", activity: "Read a.ts" }),
+            fork: working({ activity: "Read a.ts" }),
           },
         ],
         deliveries: [],

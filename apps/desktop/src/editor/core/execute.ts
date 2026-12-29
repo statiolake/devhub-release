@@ -21,7 +21,7 @@
  * one undo step, the cursors after.
  */
 
-import { lineEnd } from "./buffer";
+import { uncoded } from "../../model/vimErrors";
 import { UNRESOLVED } from "./change";
 import type { ChangeContext, MotionResult } from "./context";
 import { clampPos } from "./cursors";
@@ -41,6 +41,7 @@ import {
   type BufferId,
   type Cursor,
   type Pos,
+  type WantX,
 } from "./types";
 import { jumpToBuffer } from "../session/buffers";
 import type { ExecutorServices } from "./services";
@@ -81,7 +82,7 @@ function runMotion(
       continue;
     }
     if (leavesBuffer(result, core)) {
-      return jumpToOtherBuffer(entry, result, run, core);
+      return jumpToOtherBuffer(entry, result, run);
     }
     if (result.partial !== true) succeeded = true;
     const head = clampPos(core.buffer, result.pos, core.mode);
@@ -94,7 +95,7 @@ function runMotion(
           : core.view.xOf(head));
     moved[i] = { head, anchor: visual ? cursor.anchor : head, wantX };
   }
-  if (deferred.size > 0) return deferMotion(entry, deferred, run, core);
+  if (deferred.size > 0) return deferMotion(entry, deferred, run);
   if (run.failed || moved.every((m) => m === undefined))
     return { failed: true };
   const primary = primaryOf(set);
@@ -123,8 +124,8 @@ function jumpToOtherBuffer(
   entry: MotionEntry,
   result: MotionResult,
   run: Run,
-  core: EngineCore,
 ): Outcome {
+  const { core } = run;
   const buffer = result.buffer as BufferId;
   if (!isAbsolute(entry, run.count) || isVisual(core.mode)) {
     throw new Error(
@@ -154,8 +155,8 @@ function deferMotion(
   entry: MotionEntry,
   deferred: ReadonlyMap<number, PendingAnswer<JumpLocation>>,
   run: Run,
-  core: EngineCore,
 ): Outcome {
+  const { core } = run;
   const primary = core.cursors.primary;
   const chosen = deferred.get(primary) ?? [...deferred.values()][0];
   for (const one of deferred.values()) if (one !== chosen) one.cancel();
@@ -200,8 +201,8 @@ function runVisualTextObject(
     let last: Pos;
     if (range.type === "line") {
       linewise = true;
-      first = { lineNumber: range.startLine, column: 1 };
-      last = lineEnd(core.buffer, range.endLine);
+      first = { lineNumber: range.lines.start, column: 1 };
+      last = { lineNumber: range.lines.end, column: 1 };
     } else {
       first = rangeStart(range.range);
       last = lastCovered(core.buffer, first, rangeEnd(range.range));
@@ -209,14 +210,14 @@ function runVisualTextObject(
     return {
       anchor: backward ? last : first,
       head: backward ? first : last,
-      wantX: UNRESOLVED as number | "eol",
+      wantX: UNRESOLVED as WantX,
     };
   });
   if (run.failed || cursors.every((c) => c === undefined))
     return { failed: true };
-  // A linewise object makes the mode linewise, a charwise one charwise
-  // (`Viw`, as Vim's current_word and current_block set 'v').
-  if (linewise && core.mode === "visual") core.setMode("visualLine");
+  // A linewise object makes the mode linewise, from a block too; a charwise
+  // one makes a linewise mode charwise (`Viw`), and keeps a block.
+  if (linewise && core.mode !== "visualLine") core.setMode("visualLine");
   else if (!linewise && core.mode === "visualLine") core.setMode("visual");
   core.setCursors(
     resolveWantX(core, {
@@ -235,7 +236,7 @@ function runOperator(
   const entry = services.registry.operator(command.id);
   const run = new Run(core, services, { command });
   run.modeBy = command.id;
-  const targets = mergeTargets(targetsOf(command, run, core, services));
+  const targets = mergeTargets(targetsOf(command, run));
   if (targets.length === 0 || run.failed) {
     if (isVisual(core.mode)) core.setMode("done", command.id);
     return { failed: true };
@@ -250,7 +251,7 @@ function runOperator(
   }
   const record =
     command.target.kind === "selection" ? amountOf(core, command) : undefined;
-  finish(run, core);
+  finish(run);
   return {
     failed: run.failed,
     repeatable: entry.repeatable ?? true,
@@ -266,7 +267,7 @@ function runAction(
   const entry = services.registry.action(command.id);
   const run = new Run(core, services, { command });
   entry.run(run, command.count ?? 1);
-  finish(run, core);
+  finish(run);
   return { failed: run.failed, repeatable: entry.repeatable ?? false };
 }
 
@@ -283,7 +284,7 @@ function runInsert(
   if (!run.change.touched && isTyping(core.mode)) {
     core.takeInsertCursors();
   }
-  finish(run, core);
+  finish(run);
   return { failed: run.failed };
 }
 
@@ -329,7 +330,7 @@ function runFeed(
 ): Outcome {
   const run = new Run(core, services, { command });
   feedParts(run, command.parts, services);
-  finish(run, core);
+  finish(run);
   return { failed: run.failed };
 }
 
@@ -349,7 +350,9 @@ function feedParts(
     const commands = services.commands;
     if (commands === undefined) {
       ctx.error(
-        `E: ${part.command} は DevHub のコマンドです。ここでは実行できません`,
+        uncoded(
+          `${part.command} は DevHub のコマンドです。ここでは実行できません`,
+        ),
       );
       return;
     }

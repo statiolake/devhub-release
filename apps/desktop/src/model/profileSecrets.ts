@@ -3,13 +3,14 @@
  * person, and how the Settings window is kept from seeing them.
  */
 
-import type { AgentProfileId } from "./ids.js";
+import { SETTINGS_FILE_NAME } from "./workspaceSettings.js";
 import { joined } from "./japaneseSpacing.js";
 import {
+  type AgentProfile,
   type AgentProfileKind,
   ORCHESTRATOR_LAUNCH_ID,
 } from "./agentProfile.js";
-import { SECRETS_PAGE } from "./secretRef.js";
+import { SECRETS_PAGE, DEFAULT_REF_FORM } from "./secretRef.js";
 import type { ProgramWords } from "./configSecrets.js";
 
 /**
@@ -147,17 +148,14 @@ export function secretArguments(args: readonly string[]): SecretArgument[] {
  * argument that gives one. Both belong in DevHub's secret store, named by a
  * reference in the profile's `secret_env`.
  */
-export function plaintextSecrets(profile: {
-  readonly env: Iterable<readonly [string, string]>;
-  readonly args: readonly string[];
-}): {
+export function plaintextSecrets({ env, args }: ProgramWords): {
   readonly variables: string[];
   readonly arguments: readonly SecretArgument[];
 } {
-  const variables = [...profile.env]
+  const variables = Object.entries(env)
     .filter(([name, value]) => value !== "" && isSecretVariableName(name))
     .map(([name]) => name);
-  return { variables, arguments: secretArguments(profile.args) };
+  return { variables, arguments: secretArguments(args) };
 }
 
 /** What gives each of those keys, as the person is told: `env OPENAI_API_KEY`, `引数 --api-key`. */
@@ -169,6 +167,10 @@ export function plaintextNames(
     ...found.arguments.map((each) => `引数 ${each.flag}`),
   ];
 }
+
+/** What a table of variables says of a key in it: not to be written there, and never saved. */
+export const keysNotWritten = (): string =>
+  `キーは書かない: ${secretRuleSentence()} 値のあるものは保存せず`;
 
 /**
  * The rule (`SECRET_VARIABLE_NAMES`, `SECRET_ARGUMENT_FLAGS`) as the person
@@ -190,10 +192,10 @@ export function secretRuleSentence(): string {
  * env`, which has no `secrets` of its own).
  */
 export function plaintextSecretsProblem(
-  owner: { readonly id: AgentProfileId; readonly displayName: string },
-  profile: Parameters<typeof plaintextSecrets>[0],
+  owner: Pick<AgentProfile, "id" | "displayName">,
+  words: ProgramWords,
 ): string | undefined {
-  const found = plaintextSecrets(profile);
+  const found = plaintextSecrets(words);
   const named = plaintextNames(found);
   if (named.length === 0) return undefined;
   const where =
@@ -204,7 +206,7 @@ export function plaintextSecretsProblem(
     owner.id === ORCHESTRATOR_LAUNCH_ID
       ? "Orchestrator のセッション"
       : `プロファイル ${owner.displayName} `;
-  return `${joined(where, "が")}キーを平文で渡している（${named.join(", ")}）ため、DevHub は${what}を始めませんでした。平文のキーは設定ファイルにも起動のコマンドラインにも残ります。キーは${SECRETS_PAGE}で devhub://local/<名前> として登録し、settings.toml で、${joined(where, "の")} env から secret_env に移して参照で書いてください: secret_env = { GITHUB_TOKEN = "devhub://local/github-token" }。引数で渡しているキーは、その CLI が読む変数で secret_env に書きます。${secretRuleSentence()}`;
+  return `${joined(where, "が")}キーを平文で渡している（${named.join(", ")}）ため、DevHub は${what}を始めませんでした。平文のキーは設定ファイルにも起動のコマンドラインにも残ります。キーは${SECRETS_PAGE}で ${DEFAULT_REF_FORM} として登録し、${SETTINGS_FILE_NAME} で、${joined(where, "の")} env から secret_env に移して参照で書いてください: secret_env = { GITHUB_TOKEN = "devhub://local/github-token" }。引数で渡しているキーは、その CLI が読む変数で secret_env に書きます。${secretRuleSentence()}`;
 }
 
 /**
@@ -213,16 +215,12 @@ export function plaintextSecretsProblem(
  * unchanged, it is the file's value again (`unmaskPlaintext`); anything else
  * in its place is a key the save would add, and is refused.
  */
-export const PLAINTEXT_KEPT = "（settings.toml に書いたまま）";
+export const PLAINTEXT_KEPT = `（${SETTINGS_FILE_NAME} に書いたまま）`;
 
-/** `env` and `args` with each plain-text key replaced by `PLAINTEXT_KEPT`. */
-export function maskPlaintext(
-  env: Readonly<Record<string, string>>,
-  args: readonly string[],
-): ProgramWords {
+/** A program's words with each plain-text key replaced by `PLAINTEXT_KEPT`. */
+export function maskPlaintext({ env, args }: ProgramWords): ProgramWords {
   const masked = { ...env };
-  for (const name of plaintextSecrets({ env: Object.entries(env), args })
-    .variables)
+  for (const name of plaintextSecrets({ env, args }).variables)
     masked[name] = PLAINTEXT_KEPT;
   const out = [...args];
   for (const each of secretArguments(args)) {
@@ -242,8 +240,7 @@ export function maskPlaintext(
  * refuses (`validateConfig`).
  */
 export function unmaskPlaintext(
-  env: Readonly<Record<string, string>>,
-  args: readonly string[],
+  { env, args }: ProgramWords,
   written: ProgramWords | undefined,
 ): ProgramWords {
   const restored = { ...env };
@@ -270,3 +267,6 @@ export function unmaskPlaintext(
   }
   return { env: restored, args: out };
 }
+
+/** How many minutes old a file a secret is delivered in is before a placement sweeps it (`main/secrets/secretLaunch.ts`): no start waits this long. */
+export const SWEEP_MINUTES = 10;

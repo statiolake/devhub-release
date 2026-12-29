@@ -7,6 +7,7 @@
  * Pure, and a page's to import.
  */
 
+import { othersWords } from "./cutText.js";
 import type { Wording } from "./notice.js";
 import { baseName } from "./pathNames.js";
 
@@ -107,12 +108,12 @@ export function pendingWords(
   const cut = !whole && !pendingFits(diff);
   const lines = cut ? diff.slice(0, PENDING_LINES_SHOWN) : diff;
   return {
-    summary: `${name} が DevHub の外で変更されました。再読み込みしますか?`,
+    summary: `${name} が DevHub の外で変更されました。${RELOAD_LABEL}しますか?`,
     detail: [
       ...lines,
       ...(cut
         ? [
-            `ほか ${String(diff.length - lines.length)} 行。「${SHOW_ALL_LABEL}」ですべて確かめてから再読み込みできます。`,
+            `${othersWords(diff.length - lines.length, "行")}。「${SHOW_ALL_LABEL}」ですべて確かめてから${RELOAD_LABEL}できます。`,
           ]
         : []),
       `「${RELOAD_LABEL}」を押すまで、DevHub はこれまでの内容で動作します。`,

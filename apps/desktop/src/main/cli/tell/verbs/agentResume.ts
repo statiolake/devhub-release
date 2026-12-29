@@ -11,6 +11,7 @@ import { agentClosing } from "../../../pane/paneRights.js";
 import type { Plan } from "../../../../model/plan.js";
 import { Refusal } from "../../../../model/refusal.js";
 import { type CommandOf, type VerbTable, TellCall } from "../call.js";
+import { givenFlags } from "../line.js";
 import { permitOver } from "../othersAgents.js";
 import type { TellPorts, TellAnswer } from "../ports.js";
 import {
@@ -29,8 +30,14 @@ import {
 	pickedWords,
 	PROMPT_WHEN_READY,
 	sendLine,
+	onModel,
 } from "../words/agent.js";
-import { matchSession, noSuchSession, rootOf } from "../words/session.js";
+import {
+	matchSession,
+	noSuchSession,
+	rootOf,
+	sessionListOf,
+} from "../words/session.js";
 import { waitingWords } from "../words/task.js";
 import { pastSessions, sessionsWhere } from "./session.js";
 
@@ -59,6 +66,7 @@ function resumedBy(
 		guiOnly: call.callerIsOrchestratorSide(),
 		manages: call.callerIsOrchestratorSide(),
 		record: startRecord(ports, call, "resumed"),
+		held: call.caller?.asker?.held,
 		mayEnd: (agent) => permitOver(ports, call, [agent], agentClosing, "ends"),
 	};
 }
@@ -91,16 +99,16 @@ export async function agentResume(
 		if (
 			found.kind === "stopped" &&
 			prompt !== undefined &&
-			background(call, found.task)
+			background(call, found.target.task)
 		) {
 			const { message, data } = startInBackground(
 				ports,
 				call,
-				found.task,
+				found.target.task,
 				command,
 			);
 			return {
-				message: `${message}${waitingWords(ports.orchestrator.tasks.plan(), found.task)}`,
+				message: `${message}${waitingWords(ports.orchestrator.tasks.plan(), found.target.task)}`,
 				data,
 			};
 		}
@@ -124,7 +132,10 @@ export async function agentResume(
 	// Told what it was resumed with, once it is ready; one that ran already is
 	// told nothing.
 	if (resumed.kind === "resumed" && prompt !== undefined)
-		ports.queueText(resumed.agentId, call.bySpeaker(prompt, resumed.agentId));
+		ports.queueText({
+			agentId: resumed.agentId,
+			text: call.bySpeaker(prompt, resumed.agentId),
+		});
 	return resumedAnswer(resumed, command, ports.orchestrator.tasks.plan());
 }
 
@@ -135,10 +146,19 @@ function resumedAnswer(
 	plan: Plan,
 ): TellAnswer {
 	if (resumed.kind === "running") return runningAlready(resumed, command);
-	const { agentId, session, profile, model, dropped, root, name, was } =
-		resumed;
+	const {
+		agentId,
+		session,
+		profile,
+		model,
+		dropped,
+		root,
+		name,
+		managed,
+		was,
+	} = resumed;
 	const meta = session.meta ?? {};
-	const goesOn = `エージェント ${agentId} (${profile}${model === undefined ? "" : `、モデル ${model}`}) が ${root} で ${JSON.stringify(sessionListed(session))} (${session.id}) を続けます${Object.keys(meta).length === 0 ? "" : ` (${metaWords(meta) ?? ""})`}。${dropped === undefined ? "" : `セッションが動いていたモデル ${dropped} は引き継がず、プロファイル ${profile} のモデル${model === undefined ? "" : ` ${model} `}で動きます。`}`;
+	const goesOn = `エージェント ${agentId} (${profile}${onModel(model)}) が ${root} で ${JSON.stringify(sessionListed(session))} (${session.id}) を続けます${Object.keys(meta).length === 0 ? "" : ` (${metaWords(meta) ?? ""})`}。${dropped === undefined ? "" : `セッションが動いていたモデル ${dropped} は引き継がず、プロファイル ${profile} のモデル${model === undefined ? "" : ` ${model} `}で動きます。`}`;
 	const data = {
 		agentId,
 		session: session.id,
@@ -147,7 +167,7 @@ function resumedAnswer(
 		root,
 		name: name ?? null,
 		meta,
-		managed: session.managed === true,
+		managed,
 		model: model ?? null,
 		...(dropped === undefined ? {} : { dropped }),
 	};
@@ -169,12 +189,7 @@ function runningAlready(
 		task === undefined
 			? ""
 			: `${pickedWords(task.pick, "は開いている")}${taskMark(task.task.id)} の`;
-	const unused = [
-		command.prompt === undefined ? undefined : "--prompt",
-		command.name === undefined ? undefined : "--name",
-		command.profile === undefined ? undefined : "--profile",
-		command.model === undefined ? undefined : "--model",
-	].filter((flag) => flag !== undefined);
+	const unused = givenFlags(command, ["prompt", "name", "profile", "model"]);
 	return {
 		message: `${of}エージェント ${agent.name} (${handle}) は起動中で、再開するものはない。${unused.length === 0 ? "" : `付けた ${unused.join("、")} は使わず、何も伝えていない。`}話しかけるには ${sendLine(handle)} を使う。プロファイルを替えるには devhub --tell agent restart ${handle} --profile <プロファイル> (同じ会話のまま、同じ CLI のプロファイルに切り替わる: devhub --tell profile list)。モデルを替えるには devhub --tell agent stop ${handle} で止めてから、devhub --tell agent resume ${handle} --model <モデル> で再開する。`,
 		data: {
@@ -228,7 +243,7 @@ async function sessionToResume(
 			? noSuchSession(
 					command.session,
 					[named, everywhere],
-					`devhub --tell session list --workspace ${named}`,
+					sessionListOf(named),
 				)
 			: noSuchSession(
 					command.session,

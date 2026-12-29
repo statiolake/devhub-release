@@ -21,17 +21,16 @@
  *   keeps it with the replacement and flags for `:&` `&` `\&`.
  */
 
-import { lineEnd } from "../../buffer";
-import { primaryOf, range, rangeEnd, rangeStart } from "../../types";
 import {
   fromEnds,
   type LineSpan,
   mergeSharing,
   spanHas,
+  allLines,
 } from "../../lineSpans";
 import { LineReader, mayDelimit } from "../../../../model/lineHead";
-import { vimError } from "../../../../model/vimErrors";
-import type { Lines } from "../../buffer";
+import { vimError, uncoded } from "../../../../model/vimErrors";
+import { lineEnd, linesOf, type Lines } from "../../buffer";
 import { type HighlightHost, shownLines } from "../../actions/highlight";
 import type {
   CommandContext,
@@ -47,13 +46,22 @@ import {
   JoinedLines,
   lastSearch,
   mayCrossLines,
+  patternShown,
   pastCharacter,
-  matchCaseFor,
+  casedFor,
   regexError,
+  type Pattern,
   takePattern,
   compiled,
+  type CasedPattern,
 } from "../../search";
-import type { TextEdit } from "../../types";
+import {
+  primaryOf,
+  range,
+  rangeEnd,
+  rangeStart,
+  type TextEdit,
+} from "../../types";
 import { exSpans, parseExLine, resolveCommand } from "../dispatch";
 import {
   lastSubstitute,
@@ -62,13 +70,15 @@ import {
   type SubstituteFlags,
 } from "../lastSubstitute";
 import { firstNonBlankOf } from "../../targets";
-import { controlsShown } from "../../text";
+import { controlsShown, lowerOf, upperOf } from "../../text";
 
 // ---- parsing the argument --------------------------------------------------------
 
 export interface ParsedSubstitute {
   /** `undefined`: `:s [flags] [count]` repeats the last one. */
   readonly pattern?: string;
+  /** The pattern as typed (`LineReader.pattern`). */
+  readonly typed?: string;
   readonly replacement?: string;
   readonly flags: string;
   readonly count?: number;
@@ -78,7 +88,7 @@ export interface ParsedSubstitute {
   readonly trailing?: string;
 }
 
-const FLAG_TAIL = /^\s*(&?[cegiInp#lr]*)\s*(\d*)\s*/u;
+const FLAG_TAIL = /^[ \t]*(&?[cegiInp#lr]*)[ \t]*(\d*)[ \t]*/u;
 
 /** `/{pattern}/{string}/[flags] [count]` with any non-alphanumeric delimiter. */
 export function parseSubstitute(args: string): ParsedSubstitute {
@@ -94,8 +104,9 @@ export function parseSubstitute(args: string): ParsedSubstitute {
     };
   }
   const r = new LineReader(args, 1);
-  const { text: pattern, closed } = r.delimited(d);
-  if (!closed) return { pattern, replacement: "", flags: "", upTo: "pattern" };
+  const { text: pattern, typed, closed } = r.pattern(d);
+  if (!closed)
+    return { pattern, typed, replacement: "", flags: "", upTo: "pattern" };
   const { text: replacement, closed: whole } = r.delimited(d);
   const upTo = whole ? "flags" : "replacement";
   const rest = args.slice(r.i);
@@ -103,6 +114,7 @@ export function parseSubstitute(args: string): ParsedSubstitute {
   const trailing = rest.slice(m[0].length);
   return {
     pattern,
+    typed,
     replacement,
     flags: m[1],
     count: m[2] === "" ? undefined : Number(m[2]),
@@ -165,10 +177,13 @@ function readFlags(
 
 // ---- the replacement string ------------------------------------------------------
 
+/** What a case escape (`\u`, `\U`, …) does to what follows it. */
+type CaseChange = "u" | "U" | "l" | "L" | "E";
+
 type Part =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "group"; readonly n: number; readonly digits: string }
-  | { readonly kind: "case"; readonly op: "u" | "U" | "l" | "L" | "E" };
+  | { readonly kind: "case"; readonly op: CaseChange };
 
 /** A replacement string read into its parts. */
 export function parseReplacement(replacement: string): Part[] {
@@ -212,7 +227,7 @@ export function parseReplacement(replacement: string): Part[] {
         flush();
         parts.push({
           kind: "case",
-          op: (next === "e" ? "E" : next) as "u" | "U" | "l" | "L" | "E",
+          op: (next === "e" ? "E" : next) as CaseChange,
         });
       } else text += next;
       continue;
@@ -235,10 +250,10 @@ export function expandReplacement(
     for (const ch of s) {
       let c = ch;
       if (once !== undefined) {
-        c = once === "u" ? c.toUpperCase() : c.toLowerCase();
+        c = once === "u" ? upperOf(c) : lowerOf(c);
         once = undefined;
       } else if (mode !== undefined) {
-        c = mode === "U" ? c.toUpperCase() : c.toLowerCase();
+        c = mode === "U" ? upperOf(c) : lowerOf(c);
       }
       out += c;
     }
@@ -283,26 +298,28 @@ export interface SubstituteMatch {
 /**
  * The matches `:s` replaces in `spans`: each starts on a line of a span; with
  * `all` every one of the line, else the first (the next line is the one after
- * where it ends). `pattern` must compile.
+ * where it ends). `search`'s pattern must compile.
  */
 export function substituteMatches(
   lines: Lines,
   spans: readonly LineSpan[],
-  pattern: string,
-  matchCase: boolean,
+  search: CasedPattern,
   all: boolean,
 ): SubstituteMatch[] {
   // The lines searched: the spans', or for a pattern that may cross a line
   // break (and look behind or past one) the whole buffer.
   if (spans.length === 0) return [];
-  const crosses = mayCrossLines(pattern);
   const text = new JoinedLines(
     lines,
-    crosses ? 1 : Math.min(...spans.map((span) => span.start)),
-    crosses ? lines.getLineCount() : Math.max(...spans.map((span) => span.end)),
+    mayCrossLines(search.pattern)
+      ? allLines(lines)
+      : {
+          start: Math.min(...spans.map((span) => span.start)),
+          end: Math.max(...spans.map((span) => span.end)),
+        },
   );
   const { value } = text;
-  const regex = compiled(pattern, matchCase);
+  const regex = compiled(search);
   const out: SubstituteMatch[] = [];
   let consumed = 0;
   for (const span of spans) {
@@ -313,14 +330,16 @@ export function substituteMatches(
       const m = regex.exec(value);
       if (!m || m.index > stop) break;
       const end = m.index + m[0].length;
-      out.push({
-        range: range(text.pos(m.index), text.pos(end)),
-        groups: [...m],
-      });
+      // An empty match right after a match is none (`aa`, `:s/a*/x/g`: one).
+      if (out.length === 0 || end > consumed || m.index > consumed)
+        out.push({
+          range: range(text.pos(m.index), text.pos(end)),
+          groups: [...m],
+        });
       consumed = end;
       if (!all) {
         const next = text.lineAt(end) + 1;
-        if (next > text.last) break;
+        if (next > text.span.end) break;
         from = text.startOf(next);
         continue;
       }
@@ -332,7 +351,7 @@ export function substituteMatches(
       // the end of a line is not searched again (after a match, as Vim's)
       const l = text.lineAt(next);
       if (next === text.endOf(l) && next !== text.startOf(l)) {
-        if (l + 1 > text.last) break;
+        if (l + 1 > text.span.end) break;
         next = text.startOf(l + 1);
       }
       from = next;
@@ -344,13 +363,14 @@ export function substituteMatches(
 // ---- running it ---------------------------------------------------------------------
 
 interface Wanted extends LastSubstitute {
+  readonly replacement: string;
   readonly count: number | undefined;
 }
 
 /** The text of the lines the last group of edits touched, after them, and where it starts. */
 function lastLines(
   ctx: ExContext,
-  edits: readonly { range: Range; text: string }[],
+  edits: readonly TextEdit[],
 ): { first: number; lines: string[] } {
   let from = edits.length - 1;
   let startLine = edits[from].range.startLineNumber;
@@ -369,24 +389,13 @@ function lastLines(
   }
   let text = "";
   let at: Pos = { lineNumber: startLine, column: 1 };
-  const lineText = (l: number) => ctx.buffer.getLineContent(l);
-  const sliceTo = (to: Pos): string => {
-    if (at.lineNumber === to.lineNumber) {
-      return lineText(at.lineNumber).slice(at.column - 1, to.column - 1);
-    }
-    let s = lineText(at.lineNumber).slice(at.column - 1);
-    for (let l = at.lineNumber + 1; l < to.lineNumber; l++) {
-      s += `\n${lineText(l)}`;
-    }
-    return `${s}\n${lineText(to.lineNumber).slice(0, to.column - 1)}`;
-  };
+  const textTo = (to: Pos) => ctx.buffer.getValueInRange(range(at, to));
   for (const e of group) {
-    text += sliceTo(rangeStart(e.range));
-    text += e.text;
+    text += textTo(rangeStart(e.range)) + e.text;
     at = rangeEnd(e.range);
   }
-  text += sliceTo(lineEnd(ctx.buffer, endLine));
-  return { first: startLine + delta, lines: text.split("\n") };
+  text += textTo(lineEnd(ctx.buffer, endLine));
+  return { first: startLine + delta, lines: linesOf(text) };
 }
 
 /** How many were replaced, told past 'report' (2). */
@@ -397,20 +406,19 @@ function sayReplaced(ctx: ExContext, places: number, lines: number): void {
     );
 }
 
-/** Whether `:s` matches case: its `i` or `I`, else as a search for its pattern does. */
-function matchesCase(
+/** `wanted` as `:s` runs it: its case by its `i` or `I`, else as a search for it has. */
+function casedBy(
   ctx: Pick<ExContext, "option">,
   flags: SubstituteFlags,
-  wanted: { readonly pattern: string; readonly noSmartcase?: boolean },
-): boolean {
+  wanted: Pattern,
+): CasedPattern {
   return flags.ignoreCase === undefined
-    ? matchCaseFor(ctx, wanted)
-    : !flags.ignoreCase;
+    ? casedFor(ctx, wanted)
+    : { pattern: wanted.pattern, matchCase: !flags.ignoreCase };
 }
 
 function run(ctx: ExContext, command: ExCommand, wanted: Wanted): void {
-  const { pattern, replacement, flags } = wanted;
-  const matchCase = matchesCase(ctx, flags, wanted);
+  const { replacement, flags } = wanted;
   let spans = exSpans(ctx, command, ".");
   if (wanted.count !== undefined) {
     const last = ctx.buffer.getLineCount();
@@ -420,13 +428,12 @@ function run(ctx: ExContext, command: ExCommand, wanted: Wanted): void {
   const matches = substituteMatches(
     ctx.buffer,
     spans,
-    pattern,
-    matchCase,
+    casedBy(ctx, flags, wanted),
     flags.all,
   );
   const lineCount = new Set(matches.map((m) => m.range.startLineNumber)).size;
   if (matches.length === 0) {
-    if (flags.error) ctx.error(vimError.notFound(pattern));
+    if (flags.error) ctx.error(vimError.notFound(patternShown(wanted)));
     return;
   }
   if (flags.count) {
@@ -442,6 +449,7 @@ function run(ctx: ExContext, command: ExCommand, wanted: Wanted): void {
   }
   const edits = replacements(parts, matches);
   const refs = edits.map((e) => ctx.edit(e.range, e.text));
+  ctx.markChanged(spans.map((lines) => ({ type: "line", lines })));
   // each cursor goes to the last substituted line of its span (of the
   // range, when one was typed: wherever the cursor was)
   const explicit = command.spans !== undefined;
@@ -473,10 +481,15 @@ function run(ctx: ExContext, command: ExCommand, wanted: Wanted): void {
 // ---- the c flag: a question for each match ---------------------------------------------
 
 /** A match still to ask about: its range now, and the line it started on before any edit. */
-interface Asked {
-  readonly range: Range;
-  readonly groups: readonly (string | undefined)[];
+interface Asked extends SubstituteMatch {
   readonly line: number;
+}
+
+/** A confirmed `:s` under way: what replaces a match, those left to ask about (the first is asked now), and what the answers so far did. */
+interface Confirming {
+  readonly parts: readonly Part[];
+  readonly left: readonly Asked[];
+  readonly answered: Answered;
 }
 
 /** What the answers so far did. */
@@ -526,15 +539,11 @@ function confirmEach(
     groups: m.groups,
     line: m.range.startLineNumber,
   }));
-  askAbout(ctx, parts, left, answered);
+  askAbout(ctx, { parts, left, answered });
 }
 
-function askAbout(
-  ctx: ExContext,
-  parts: readonly Part[],
-  left: readonly Asked[],
-  answered: Answered,
-): void {
+function askAbout(ctx: ExContext, now: Confirming): void {
+  const { parts, left } = now;
   const here = left[0];
   const at = rangeStart(here.range);
   // the match's start in the coordinates after this command's edits
@@ -547,41 +556,43 @@ function askAbout(
       answers: ANSWERS,
     },
     (next, key) => {
-      answer(next, key, parts, left, answered);
+      answer(next, key, now);
     },
   );
   if (!asked) {
     ctx.error(
-      "E: c フラグは入力による回答を求めます: 送り込まれたキーや `.`、別の質問の待機中には使えません",
+      uncoded(
+        "c フラグは入力による回答を求めます: 送り込まれたキーや `.`、別の質問の待機中には使えません",
+      ),
     );
   }
 }
 
-function answer(
-  ctx: ExContext,
-  key: string,
-  parts: readonly Part[],
-  left: readonly Asked[],
-  answered: Answered,
-): void {
+function answer(ctx: ExContext, key: string, confirming: Confirming): void {
+  const { left, answered } = confirming;
   switch (key) {
     case "<C-e>":
     case "<C-y>":
       ctx.view.scrollByViewLines(key === "<C-e>" ? 1 : -1);
-      askAbout(ctx, parts, left, answered);
+      askAbout(ctx, confirming);
       return;
     case "n":
-      if (left.length > 1) askAbout(ctx, parts, left.slice(1), answered);
+      if (left.length > 1)
+        askAbout(ctx, { ...confirming, left: left.slice(1) });
       else done(ctx, answered);
       return;
     case "y":
     case "l":
     case "a": {
       const count = key === "a" ? left.length : 1;
-      const now = replace(ctx, parts, left.slice(0, count), answered);
+      const now = replace(ctx, confirming, count);
       const rest = left.slice(count);
       if (key === "y" && rest.length > 0) {
-        askAbout(ctx, parts, mapAsked(rest, now.edits), now.answered);
+        askAbout(ctx, {
+          ...confirming,
+          left: mapAsked(rest, now.edits),
+          answered: now.answered,
+        });
       } else {
         done(ctx, now.answered);
       }
@@ -592,13 +603,13 @@ function answer(
   }
 }
 
-/** Replace `which` (in the coordinates before this command's edits). */
+/** Replace the first `count` left (in the coordinates before this command's edits). */
 function replace(
   ctx: ExContext,
-  parts: readonly Part[],
-  which: readonly Asked[],
-  answered: Answered,
+  { parts, left, answered }: Confirming,
+  count: number,
 ): { edits: TextEdit[]; answered: Answered } {
+  const which = left.slice(0, count);
   const edits = replacements(parts, which);
   for (const e of edits) ctx.edit(e.range, e.text);
   const last = edits[edits.length - 1];
@@ -661,24 +672,29 @@ function substitute(
     (how.forceKeep && !parsed.flags.startsWith("&") ? "&" : "") + parsed.flags,
     previous?.flags,
   );
-  if (parsed.pattern === undefined && previous === undefined) {
+  const replacement =
+    parsed.pattern === undefined
+      ? previous?.replacement
+      : (parsed.replacement ?? "");
+  if (replacement === undefined) {
     ctx.error(vimError.noPreviousSubstitute);
     return;
   }
   // The last search's, with its case; else the one typed, or the last `:s`'s.
   const checked = takePattern(
     ctx,
-    parsed.pattern ??
-      (typed.searchPattern || how.forceSearch ? undefined : previous),
+    parsed.pattern !== undefined
+      ? { pattern: parsed.pattern, typed: parsed.typed }
+      : typed.searchPattern || how.forceSearch
+        ? undefined
+        : previous,
   );
   const taken = ctx.get(lastSearch);
-  const wanted: LastSubstitute = {
+  const wanted = {
     pattern: taken?.pattern ?? "",
+    typed: taken?.typed,
     noSmartcase: taken?.noSmartcase === true,
-    replacement:
-      parsed.pattern === undefined
-        ? (previous?.replacement ?? "")
-        : (parsed.replacement ?? ""),
+    replacement,
     flags: typed.flags,
   };
   if (taken !== undefined) ctx.set(lastSubstitute, wanted);
@@ -694,9 +710,11 @@ export const substituteCommand = defineEx({
   title: "パターンに一致する部分を置き換える",
   english: "Replace what matches a pattern",
   abbreviation: "s",
+  bang: "argument",
   range: true,
   bar: true,
   args: "raw",
+  text: true,
   run(ctx, command) {
     substitute(ctx, command, { forceKeep: false, forceSearch: false });
   },
@@ -710,6 +728,7 @@ export const substituteAgain = defineEx({
   range: true,
   bar: true,
   args: "raw",
+  text: true,
   run(ctx, command) {
     substitute(ctx, command, { forceKeep: false, forceSearch: false });
   },
@@ -723,6 +742,7 @@ export const substituteAgainKeep = defineEx({
   range: true,
   bar: true,
   args: "raw",
+  text: true,
   run(ctx, command) {
     substitute(ctx, command, { forceKeep: true, forceSearch: false });
   },
@@ -736,6 +756,7 @@ export const substituteSearch = defineEx({
   range: true,
   bar: true,
   args: "raw",
+  text: true,
   run(ctx, command) {
     substitute(ctx, command, { forceKeep: false, forceSearch: true });
   },
@@ -792,12 +813,10 @@ export function previewSubstitute(
   if (parsed.pattern === undefined || parsed.pattern === "") return [];
   if (regexError(parsed.pattern) !== undefined) return [];
   const { flags } = readFlags(parsed.flags, undefined);
-  const matchCase = matchesCase(host, flags, { pattern: parsed.pattern });
   return substituteMatches(
     host.buffer,
     spans,
-    parsed.pattern,
-    matchCase,
+    casedBy(host, flags, { pattern: parsed.pattern }),
     flags.all,
   ).map((m) => m.range);
 }
@@ -829,7 +848,9 @@ export function substituteLinePreview(
   ctx: CommandContext,
   line: string,
   registry: Registry,
-): { readonly spans: readonly LineSpan[]; readonly args: string } | undefined {
+):
+  | (Pick<ExCommand, "args"> & { readonly spans: readonly LineSpan[] })
+  | undefined {
   const parsed = parseExLine(line, registry).at(-1);
   if (parsed?.entry?.name !== "substitute" || parsed.error !== undefined) {
     return undefined;

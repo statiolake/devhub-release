@@ -41,7 +41,7 @@ import type {
   FrameNode,
   Json,
 } from "../../../../../../packages/extension-api/devhub";
-import type { ExtensionPage } from "./surface";
+import type { NodeViewProps } from "./surface";
 import { usePageNotices } from "../../../shell/pageNotices/registry";
 import {
   frameFocused,
@@ -85,10 +85,7 @@ export function FrameView({
   region,
   node,
   current,
-}: {
-  readonly page: ExtensionPage;
-  readonly region: string;
-  readonly node: FrameNode;
+}: Omit<NodeViewProps<FrameNode>, "focused"> & {
   /** Its region is the page's current one: the keys the page is given are its. */
   readonly current: boolean;
 }) {

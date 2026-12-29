@@ -92,8 +92,8 @@ export class MonacoFolding implements Folding {
     const out: FoldRegion[] = [];
     for (let i = 0; i < regions.length; i++) {
       out.push({
-        startLine: regions.getStartLineNumber(i),
-        endLine: regions.getEndLineNumber(i),
+        start: regions.getStartLineNumber(i),
+        end: regions.getEndLineNumber(i),
         collapsed: regions.isCollapsed(i),
       });
     }

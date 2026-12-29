@@ -1,3 +1,5 @@
+import { entryId } from "../../model/conversation.js";
+import { taskSubject } from "../../model/subject.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { Escalation } from "../../model/escalations.js";
@@ -26,13 +28,17 @@ describe("what leaves main of what the store keeps", () => {
 			...read,
 			answer: { markdown: "A", at: 2, option: "A", accepted: true },
 			summary: "for the leader",
-			condition: { subject: "task 1", kind: "usage_limit", marks: "agent=a" },
+			condition: {
+				subject: taskSubject(taskId(1)),
+				kind: "usage_limit",
+				marks: { agentId: anAgentId("a"), cli: "claude", entry: entryId("e1") },
+			},
 		};
 		expect(escalationWire(kept)).toEqual({
 			...read,
 			answer: { markdown: "A", at: 2, option: "A" },
 			state: "answered",
-			subject: "usage_limit agent=a",
+			subject: "usage_limit agent=a cli=claude entry=e1",
 		});
 		// An Agent goes on with the answer: a command says that the
 		// recommendation was taken, on the escalation and on its task.

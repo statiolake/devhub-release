@@ -23,24 +23,26 @@
  * read here.
  */
 
+import { FILES_NAME } from "./editorSession.js";
+import { saysErrno } from "./errnoSaid.js";
 import { isRecord } from "./record.js";
 import { joined } from "./japaneseSpacing.js";
 import { posix } from "node:path";
 import {
   PRIVACY_PANE_NAMES,
-  PRIVACY_SETTINGS,
+  privacyPath,
   type PrivacyPane,
 } from "./privacyPanes.js";
 import { isWithin, pathBelow } from "./pathWithin.js";
 import { abbreviateHome } from "./location.js";
 import type { Wording } from "./notice.js";
-import { tidyPath } from "./pathNames.js";
+import { tidyPath, isAbsolutePath } from "./pathNames.js";
 import { causesOf } from "./causesOf.js";
 
 /** What DevHub was doing for the person when it was refused, by name. */
 export const PRIVACY_FEATURES = {
   editor: "エディタ",
-  file_tree: "ファイルツリー",
+  file_tree: FILES_NAME,
   drop: "ファイルのドロップ",
   workspace_picker: "ワークスペースの検索",
   browser_file: "内蔵ブラウザ",
@@ -49,25 +51,27 @@ export const PRIVACY_FEATURES = {
 
 export type PrivacyFeature = keyof typeof PRIVACY_FEATURES;
 
+/** What turns a place on in System Settings. */
+interface PrivacySwitch {
+  readonly pane: PrivacyPane;
+  /** The switch to turn on in the pane: its name there, for Files and Folders. */
+  readonly toggle?: string;
+}
+
 /** A place macOS refused DevHub, as the notice says it. */
-export interface PrivacyRefusal {
+export interface PrivacyRefusal extends PrivacySwitch {
   /** The guarded place's own folder: one notice per place (its key). */
   readonly place: string;
   /** The place, as the person knows it (「ダウンロード」フォルダ). */
   readonly name: string;
   /** `place` with the home folder as `~`. */
   readonly shown: string;
-  readonly pane: PrivacyPane;
-  /** The switch to turn on in the pane: its name there, for Files and Folders. */
-  readonly toggle?: string;
 }
 
-interface GuardedPlace {
+interface GuardedPlace extends PrivacySwitch {
   /** Under the home folder. */
   readonly under: string;
   readonly name?: string;
-  readonly pane: PrivacyPane;
-  readonly toggle?: string;
 }
 
 /** The places under the home folder macOS guards, and the switch for each. */
@@ -134,15 +138,11 @@ const VOLUMES = "/Volumes";
  */
 export function isOperationNotPermitted(failure: unknown): boolean {
   for (const at of causesOf(failure)) {
-    if (typeof at === "string") return at.includes("Operation not permitted");
+    if (typeof at === "string") return saysErrno(at, "EPERM");
     if (!isRecord(at)) return false;
     const { code, message } = at as { code?: unknown; message?: unknown };
     if (code === "EPERM") return true;
-    if (
-      typeof message === "string" &&
-      message.includes("Operation not permitted")
-    )
-      return true;
+    if (typeof message === "string" && saysErrno(message, "EPERM")) return true;
   }
   return false;
 }
@@ -162,7 +162,7 @@ export function guardedPlace(
   path: string,
   home: string,
 ): PrivacyRefusal | undefined {
-  if (!posix.isAbsolute(path) || !posix.isAbsolute(home)) return undefined;
+  if (!isAbsolutePath(path) || !isAbsolutePath(home)) return undefined;
   const at = tidyPath(path);
   const homeAt = tidyPath(home);
   for (const one of GUARDED_IN_HOME) {
@@ -228,11 +228,11 @@ export function privacyNoticeWords(
     refusal.name === refusal.shown
       ? refusal.shown
       : `${refusal.name}（${refusal.shown}）`;
-  const pane = PRIVACY_PANE_NAMES[refusal.pane];
+  const pane = privacyPath(PRIVACY_PANE_NAMES[refusal.pane]);
   const how =
     refusal.pane === "files_and_folders"
-      ? `${PRIVACY_SETTINGS} ▸ ${pane} で、DevHub の「${refusal.toggle ?? refusal.name}」をオンにしてください。`
-      : `${PRIVACY_SETTINGS} ▸ ${pane} で DevHub をオンにしてください。変更を反映するには DevHub の再起動が必要なことがあります。`;
+      ? `${pane} で、DevHub の「${refusal.toggle ?? refusal.name}」をオンにしてください。`
+      : `${pane} で DevHub をオンにしてください。変更を反映するには DevHub の再起動が必要なことがあります。`;
   return {
     summary: joined(
       `${PRIVACY_FEATURES[feature]}が`,

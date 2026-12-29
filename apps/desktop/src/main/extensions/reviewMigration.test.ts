@@ -15,6 +15,7 @@ import {
 	type ReviewMigrationPorts,
 } from "./reviewMigration.js";
 import { ExtensionStorage, workspaceKey } from "./storage.js";
+import type { JsonValue } from "../../model/jsonValue.js";
 
 const REPO = "statiolake/review-relay";
 const BLOB = "0123456789abcdef0123456789abcdef01234567";
@@ -231,17 +232,20 @@ describe("review.json converted at startup", () => {
 		const first = ports();
 		const local = workspaceKey({ kind: "local" }, "/w");
 		const converted = convertReviewEntry("local\n/w", entry);
+		// As the storage has it once it is written.
+		const kept = (value: unknown) =>
+			JSON.parse(JSON.stringify(value)) as JsonValue;
 		await first.storage.set(
 			REPO,
 			local,
 			REVIEW_IMPORT_KEY,
-			converted.marks as never,
+			kept(converted.marks),
 		);
 		await first.storage.set(
 			REPO,
 			local,
 			REVIEW_STATE_KEY,
-			converted.state as never,
+			kept(converted.state),
 		);
 		await convertReviewFile(first.ports);
 		expect(first.said).toEqual([]);

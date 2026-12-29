@@ -18,7 +18,6 @@ import {
   isOpen,
   RPC_ERRORS,
   RpcError,
-  type HostConfiguration,
   type HostLogLevel,
   type LspServerStatus,
   type RpcPeer,
@@ -26,13 +25,12 @@ import {
 import { rpcErrorOf } from "./convert.js";
 import type { PartHookSet, PartLink } from "./partHooks.js";
 import type { LanguageServer } from "./server.js";
+import type { Ready as ClientReady } from "./client.js";
 
 /** How long a part's server's start waits for the broker's port. */
 const BROKER_WAIT_MS = 30_000;
 
-interface Ready {
-  readonly configuration: HostConfiguration;
-}
+type Ready = Readonly<Pick<ClientReady, "configuration">>;
 
 /** What it needs of the client. */
 export interface PartServersClient {
@@ -43,6 +41,11 @@ export interface PartServersClient {
   /** A part said something else of `server`; `serving`: whether it serves changed. */
   statusChanged(server: string, serving: boolean): void;
   readonly log: (level: HostLogLevel, text: string) => void;
+}
+
+/** Whether a server serves, by what its part says of it: so unless the part says it does not. */
+export function isServing(status: LspServerStatus | null | undefined): boolean {
+  return status?.serving ?? true;
 }
 
 export class PartServers {
@@ -87,7 +90,7 @@ export class PartServers {
     rpc.handle("lsp/part/request", async (message) => {
       const server = this.#partServer(
         await this.#client.ready,
-        message.extension,
+        message.repository,
         message.server,
       );
       try {
@@ -102,24 +105,25 @@ export class PartServers {
     rpc.on("lsp/part/notify", (message) => {
       void this.#client.ready.then((ready) => {
         try {
-          this.#partServer(ready, message.extension, message.server).partNotify(
-            message.method,
-            message.params,
-          );
+          this.#partServer(
+            ready,
+            message.repository,
+            message.server,
+          ).partNotify(message.method, message.params);
         } catch (failure: unknown) {
           this.#client.log(
             "warn",
-            `${message.extension}'s ${message.method} to ${message.server} was not sent: ${failureText(failure)}`,
+            `${message.repository}'s ${message.method} to ${message.server} was not sent: ${failureText(failure)}`,
           );
         }
       });
     });
     rpc.on("lsp/part/hooks", (hooks) => {
       void this.#client.ready.then((ready) => {
-        if (!this.#declares(ready, hooks.extension, hooks.server)) {
+        if (!this.#declares(ready, hooks.repository, hooks.server)) {
           this.#client.log(
             "warn",
-            `the broker hooked ${hooks.server} for ${hooks.extension}, which declares no such server here`,
+            `the broker hooked ${hooks.server} for ${hooks.repository}, which declares no such server here`,
           );
           return;
         }
@@ -140,26 +144,23 @@ export class PartServers {
     if (sameJson(before ?? null, status)) return;
     if (status === null) this.#partStatus.delete(server);
     else this.#partStatus.set(server, status);
-    this.#client.statusChanged(
-      server,
-      (before?.serving ?? true) !== (status?.serving ?? true),
-    );
+    this.#client.statusChanged(server, isServing(before) !== isServing(status));
   }
 
-  /** Whether `name` is a server of `extension`'s parts here (not the settings', not another's). */
-  #declares(ready: Ready, extension: string, name: string): boolean {
+  /** Whether `name` is a server of `repository`'s parts here (not the settings', not another's). */
+  #declares(ready: Ready, repository: string, name: string): boolean {
     const config = ready.configuration.servers.find((one) => one.name === name);
     return (
-      config?.source.kind === "part" && config.source.extension === extension
+      config?.source.kind === "part" && config.source.repository === repository
     );
   }
 
-  /** `extension`'s running server `name`, for its parts; refused otherwise. */
-  #partServer(ready: Ready, extension: string, name: string): LanguageServer {
-    if (!this.#declares(ready, extension, name))
+  /** `repository`'s running server `name`, for its parts; refused otherwise. */
+  #partServer(ready: Ready, repository: string, name: string): LanguageServer {
+    if (!this.#declares(ready, repository, name))
       throw new RpcError({
         code: RPC_ERRORS.invalidParams,
-        message: `${extension} declares no server ${name} here`,
+        message: `${repository} declares no server ${name} here`,
       });
     const instances = this.#client.instances(name);
     const running = instances.filter((one) => one.state === "running");
@@ -180,7 +181,7 @@ export class PartServers {
   /** A part's server's way to its parts, through the broker. */
   link(config: HostedServer): PartLink | undefined {
     if (config.source.kind !== "part") return undefined;
-    const extension = config.source.extension;
+    const repository = config.source.repository;
     const server = config.name;
     const broker = (): RpcPeer => {
       const rpc = this.#broker;
@@ -191,7 +192,7 @@ export class PartServers {
       hooks: () => this.#partHooks.get(server),
       notification: (method, params) => {
         this.#broker?.notify("lsp/part/notification", {
-          extension,
+          repository,
           server,
           method,
           params: params as JsonValue,
@@ -199,14 +200,14 @@ export class PartServers {
       },
       request: async (method, params) =>
         broker().request("lsp/part/asked", {
-          extension,
+          repository,
           server,
           method,
           params: params as JsonValue,
         }),
       hook: async (hook, method, value) =>
         broker().request("lsp/part/hook", {
-          extension,
+          repository,
           server,
           method,
           params: value as JsonValue,
@@ -215,7 +216,7 @@ export class PartServers {
       launch: async (launch) =>
         (await this.#brokerSoon(server)).request(
           "lsp/part/launch",
-          { extension, server, launch },
+          { repository, server, launch },
           PART_START_MS,
         ),
     };

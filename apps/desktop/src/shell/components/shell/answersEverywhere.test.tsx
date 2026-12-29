@@ -2,7 +2,7 @@
 
 /**
  * No surface lays out its own answers (`docs/design-language.md`, "The order
- * of answers"): each one that asks draws its row with `Answers`, by role.
+ * of answers"): each one that asks draws its row with `AnswerRow`, by role.
  * The source of each is checked for it, and the surfaces that take their
  * answers as data are drawn and their order read.
  */
@@ -58,8 +58,8 @@ describe("the order of answers, everywhere DevHub asks", () => {
   for (const [file, row] of ASKING)
     it(`${file} draws its answers with the one row`, () => {
       const text = source(file);
-      expect(text).toMatch(/<Answers\b/u);
-      // Its row's class is on `Answers`, never on an element of its own.
+      expect(text).toMatch(/<AnswerRow\b/u);
+      // Its row's class is on `AnswerRow`, never on an element of its own.
       if (row !== undefined)
         expect(text).not.toMatch(
           new RegExp(
@@ -69,7 +69,7 @@ describe("the order of answers, everywhere DevHub asks", () => {
         );
     });
 
-  it("only `Answers` draws the row's own class", () => {
+  it("only `AnswerRow` draws the row's own class", () => {
     for (const [file] of ASKING)
       expect(source(file), file).not.toContain('"mac-answers');
   });

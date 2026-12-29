@@ -18,6 +18,8 @@
  * DevHub, and no command line can make it for them.
  */
 
+import type { AgentStart } from "../../../model/paneCommands.js";
+import type { LabelledLinks } from "../../../model/escalationChecks.js";
 import type { NewPlannedTask } from "../../orchestrator/taskStore.js";
 import type { TaskEdit } from "../../../model/tasks.js";
 import type { DevhubSkillName } from "../../agent/devhubSkill.js";
@@ -44,17 +46,20 @@ import {
 	helpEntry,
 	type DecoyName,
 	PROXY_ANSWER,
+	PROXY_RELEASE,
+	MEMBER_WORDS,
+	BOARD_IS_THE_MASTERS,
 } from "../../../model/ruleCards.js";
-import type { NodeRef } from "../../../model/plan.js";
+import type { ExpectationFields, NodeRef } from "../../../model/plan.js";
 import type {
 	TokenGrouping,
 	TokenView,
 } from "../../../model/tokenGroupings.js";
 import type { TokenSince } from "./tokens.js";
-import { TellLine, type ByName, MEMO_GONE } from "./line.js";
+import { TellLine, type ByName, MEMO_GONE, valueWanted } from "./line.js";
 import { LINES, type DeclaredVerb } from "./lines.js";
 import { Refusal } from "../../../model/refusal.js";
-import { TEXT_RULE } from "../../../model/tellArguments.js";
+import { TEXT_RULE, type AttachedPath } from "../../../model/tellArguments.js";
 import {
 	DEFAULT_READ_LAST,
 	DEFAULT_SESSIONS_LIMIT,
@@ -72,9 +77,11 @@ import {
 import { asksForHelp, isHelpWord } from "../../../model/argumentWords.js";
 import { signatureText } from "../../../model/commandLine.js";
 import { PANE_DECLARATIONS } from "../../../model/paneCommands.js";
-import type { AskedVariable } from "../../secrets/credentials.js";
+import type { ExecAsk } from "../../secrets/exec.js";
 import type { AgentMetaPair } from "../../../model/agentMeta.js";
 import type { Login } from "../../../model/login.js";
+import { grantLabel, PER_AGENT } from "../../../model/grants.js";
+import { OUTSIDE_LABEL } from "./caller.js";
 
 /** The answer to one question of a request: `--q <question> --option <n>... --text <t>`. */
 export interface AnswerPart {
@@ -90,30 +97,26 @@ export interface AnswerPart {
  * command sends it: `file`).
  */
 export type TellAttachment =
-	| { readonly kind: "path"; readonly path: string; readonly caption?: string }
-	| {
+	| AttachedPath
+	| (Omit<AttachedPath, "kind"> & {
 			readonly kind: "file";
-			readonly path: string;
 			readonly base64: string;
-			readonly caption?: string;
-	  };
+	  });
 
 /** One of an Agent's or a session's key/value pairs set, or unset. */
 export type MetaChange =
 	| ({ readonly op: "set" } & AgentMetaPair)
 	| { readonly op: "unset"; readonly key: string };
 
-/** The flags an agent starts with, new or on an earlier session. */
-interface StartFlags {
-	readonly profile?: string;
-	readonly name?: string;
+/**
+ * The flags an agent starts with, new or on an earlier session. `model`: over
+ * the profile's own (`model/agentModel.ts`); absent, on an earlier session: the
+ * one it ran on (`session-meta.json`).
+ */
+export interface StartFlags
+	extends Pick<AgentStart, "profile" | "name" | "model"> {
 	/** Its first message (`-`: stdin). */
 	readonly prompt?: string;
-	/**
-	 * `--model`: the model over the profile's own (`model/agentModel.ts`).
-	 * Absent, on an earlier session: the one it ran on (`session-meta.json`).
-	 */
-	readonly model?: string;
 }
 
 /** Those of an agent that is new: what it is bound to and works in from the start. */
@@ -136,6 +139,18 @@ interface StartedFlags extends StartFlags {
 	readonly worktreeName?: string;
 }
 
+/** What a wait is for, and how long at most. */
+interface WaitFlags {
+	readonly until: AgentWaitUntil;
+	readonly timeoutSeconds: number;
+}
+
+/** A secret by its reference, and its value where one is piped in (filled by `request.ts`). */
+interface PipedSecret {
+	readonly ref: string;
+	readonly value?: string;
+}
+
 /** The flags of a report's body. */
 interface ReportFlags {
 	/** `--agent`: the task's agent the report is from, and the answer for. */
@@ -149,20 +164,18 @@ interface ReportFlags {
 	readonly noVisualAppropriate?: true;
 }
 
-/** The links a new report carries. */
-interface LinkFlags {
-	readonly links: readonly string[];
-	/** `--link URL=LABEL`: what each link is, in a line, by its URL as given. */
-	readonly linkLabels?: Readonly<Record<string, string>>;
-}
+/** The lines the pane declarations read (`model/paneCommands.ts`). */
+export const PANE_VERBS = ["pane", "pane-read", "term", "term-read"] as const;
+export type PaneVerb = (typeof PANE_VERBS)[number];
+
+/** The lines that place a task in the plan. */
+export type TaskOrderVerb = "task-after" | "task-before";
 
 /** A gate's flags. */
-interface GateFlags {
+interface GateFlags extends ExpectationFields {
 	/** `--by`, as given (`agent=` is resolved by the service). */
 	readonly by?: string;
 	readonly note?: string;
-	readonly expectMs?: number;
-	readonly expectAt?: number;
 }
 
 /**
@@ -338,13 +351,8 @@ type MadeCommand =
 			 */
 			readonly questions?: readonly AnswerPart[];
 	  }
-	| {
-			readonly verb: "agent-wait";
-			readonly agent: string;
-			readonly until: AgentWaitUntil;
-			readonly timeoutSeconds: number;
-	  }
-	| {
+	| ({ readonly verb: "agent-wait"; readonly agent: string } & WaitFlags)
+	| ({
 			/**
 			 * `agent wait --any|--all [<a>...]`: several Agents at once. `any`
 			 * answers the first with something the caller has not read
@@ -355,10 +363,8 @@ type MadeCommand =
 			/** Empty: every Agent but the caller (of `workspace`, when given). */
 			readonly agents: readonly string[];
 			readonly workspace?: string;
-			readonly until: AgentWaitUntil;
-			readonly timeoutSeconds: number;
-	  }
-	| {
+	  } & WaitFlags)
+	| ({
 			/**
 			 * A session's own key/value pairs, kept once its agent is stopped or
 			 * closed: list, set one, or unset one, as `agent meta` does.
@@ -367,10 +373,7 @@ type MadeCommand =
 			readonly session: string;
 			readonly workspace?: string;
 			readonly profile?: string;
-			readonly op: "list" | "set" | "unset";
-			readonly key?: string;
-			readonly value?: string;
-	  }
+	  } & (MetaChange | { readonly op: "list" }))
 	| ({
 			/**
 			 * One of them, gone on with in a new GUI Agent — or the latest agent
@@ -391,8 +394,8 @@ type MadeCommand =
 	 * and key bindings read; `-read` for the lines that only read (`pane
 	 * list`, `pane asks`, `term capture`, `term wait`).
 	 */
-	| {
-			readonly verb: "pane" | "pane-read" | "term" | "term-read";
+	| ({
+			readonly verb: PaneVerb;
 			readonly words: readonly string[];
 			/** What a `-` in the words read from stdin (`term type|paste <p> -`). */
 			readonly stdin?: string;
@@ -401,9 +404,7 @@ type MadeCommand =
 			 * terminal it is, is `self`.
 			 */
 			readonly tty?: string;
-			/** Where the asking `devhub` ran: a new terminal's folder, unless `--cwd` says. */
-			readonly cwd?: string;
-	  }
+	  } & RanIn)
 	/**
 	 * Each CLI's plan limits, as the Sidebar has them: never a read of its
 	 * own. `--json` after the verb, as well as before it.
@@ -418,43 +419,31 @@ type MadeCommand =
 	 * the store and the settings of before references to them. None prints
 	 * a value.
 	 */
-	| {
-			readonly verb: "secrets-set";
-			readonly ref: string;
-			readonly value?: string;
-	  }
+	| ({ readonly verb: "secrets-set" } & PipedSecret)
 	/**
 	 * DevHub's login entries (`main/secrets/logins.ts`): the record (origins,
 	 * user id, hints) and, for `add` and `edit --password`, the password,
 	 * read from what is piped in (`value`, filled by `request.ts`) into the
 	 * store at `ref`. None prints a password.
 	 */
-	| (Login & {
-			readonly verb: "secrets-logins-add";
-			readonly ref: string;
-			readonly value?: string;
-	  })
-	| (Partial<Login> & {
+	| ({ readonly verb: "secrets-logins-add" } & Login & PipedSecret)
+	| ({
 			readonly verb: "secrets-logins-edit";
-			readonly ref: string;
 			/** The password is replaced by what is piped in. */
 			readonly password: boolean;
-			readonly value?: string;
-	  })
+	  } & Partial<Login> &
+			PipedSecret)
 	/**
 	 * A program run with secrets of `[secrets] for_agents`
 	 * (`main/secrets/exec.ts`): each `--env VAR=<reference>` as a variable,
 	 * `--stdin <reference>` on its stdin, never in its argv. Approved by the
 	 * person each time; an Agent needs `secrets_for_programs` to ask.
 	 */
-	| {
-			readonly verb: "secrets-exec";
-			readonly env: readonly AskedVariable[];
-			readonly stdin?: string;
-			readonly argv: readonly string[];
-			/** Where the asking `devhub` ran: the program's directory. */
-			readonly cwd?: string;
-	  }
+	| ({ readonly verb: "secrets-exec" } & Pick<
+			ExecAsk,
+			"env" | "stdin" | "argv"
+	  > &
+			RanIn)
 	/**
 	 * ssh's askpass (`SSH_ASKPASS`, `main/secrets/ssh/sshSecrets.ts`): the
 	 * prompt ssh asked, answered with the password or passphrase on stdout
@@ -552,7 +541,7 @@ type MadeCommand =
 			readonly title: string;
 			readonly body: string;
 	  } & ReportFlags &
-			LinkFlags)
+			LabelledLinks)
 	| {
 			/**
 			 * A named wrong turn (`model/decoys.ts`): answered with guidance,
@@ -602,7 +591,7 @@ type MadeCommand =
 	  }
 	| {
 			/** `task after T A,B`: T after them; `before`: they after T. */
-			readonly verb: "task-after" | "task-before";
+			readonly verb: TaskOrderVerb;
 			readonly id: TaskId;
 			readonly refs: readonly NodeRef[];
 			readonly remove?: true;
@@ -662,7 +651,7 @@ type MadeCommand =
 			readonly title?: string;
 			readonly body: string;
 	  } & ReportFlags &
-			LinkFlags)
+			LabelledLinks)
 	| {
 			readonly verb: "task-workflow-enter";
 			readonly id: TaskId;
@@ -702,7 +691,11 @@ type MadeCommand =
 /** The verbs of the Workspace's browser (`model/browserVerbCards.ts`). */
 export type BrowserVerb = Extract<DeclaredVerb, `browser-${string}`>;
 
-/** Where a `browser` command ran: its relative paths, and its script's. */
+/**
+ * Where the asking `devhub` ran: what a `browser` command's relative paths
+ * are from, a new terminal's folder unless `--cwd` says, and the directory
+ * of a program run with secrets.
+ */
 type RanIn = { readonly cwd?: string };
 
 /** The verbs whose command is what their card says they take. */
@@ -752,8 +745,8 @@ const BROWSER_USAGE = `browser (ワークスペースのブラウザ。横のブ
     browser take-screenshot --full-page        # PNG に保存される: そのファイルを読む
 ${helpOf("browser")}
   --tab N はタブの番号 (tabs list の、0 から)。なければ自分の今のタブ。
-  マスターがこのエージェントに DevHub のブラウザ (Full Session かプライベート) を
-  許可していない間は断る (許可はエージェントごとで、[browser] agent_access がなければ
+  マスターがこのエージェントに DevHub のブラウザ (${grantLabel("full_session")} か${grantLabel("private")}) を
+  許可していない間は断る (${PER_AGENT}[browser] agent_access がなければ
   何もない)。そのときはマスターに一度許可を頼み、繰り返さず、
   自分のブラウザを代わりに使わない。マスターが操作を引き取っている間も断る。`;
 
@@ -785,7 +778,7 @@ export const TELL_USAGE = `devhub --tell — 動いている DevHub に、ウイ
 usage: devhub --tell [--json] [--as <name>] <subcommand> [arguments]
 
 ${helpEntry("  --json", "答えをテキストではなく JSON で出す (スクリプトとエージェント向け)")}
-${helpEntry("  --as <name>", 'DevHub が起動していない呼び出し元 (Claude Desktop、スクリプト) の名前。agent wait --any で何を読んだかをこの名前で記録し、マスターに聞くときもこの名前で呼ぶ。付けなければそうした呼び出し元はすべて 1 つの "external"。DevHub の中では断る (呼び出し元はそのエージェント)')}
+${helpEntry("  --as <name>", `DevHub が起動していない呼び出し元 (Claude Desktop、スクリプト) の名前。agent wait --any で何を読んだかをこの名前で記録し、マスターに聞くときもこの名前で呼ぶ。付けなければそうした呼び出し元はすべて 1 つの "${OUTSIDE_LABEL}"。DevHub の中では断る (呼び出し元はそのエージェント)`)}
 ${helpEntry("  --help, -h", "この説明。コマンドに付ければそのコマンドの、名詞だけ (task、escalation、…) に付ければその名詞のコマンドの説明だけ (-- より前ならどこに置いてもよい)")}
 ${helpEntry("  --<flag> <文>|-", TEXT_RULE)}
 ${helpEntry("  --", "これより後の語はすべて位置引数として読む (- で始まる語など)。これより前で、どのコマンドも取らないオプションは位置引数として読まずに断る")}
@@ -849,14 +842,18 @@ export type TellParse =
 	  }
 	| { readonly kind: "invalid"; readonly message: string };
 
-/** An `--as` label: a letter or digit, then up to 63 of [A-Za-z0-9_.@-]. */
-const CALLER_LABEL = /^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$/u;
+/** An `--as` label: a letter or digit, then up to so many of [A-Za-z0-9_.@-]. */
+const CALLER_LABEL_MORE = 63;
+const CALLER_LABEL = new RegExp(
+	`^[A-Za-z0-9][A-Za-z0-9_.@-]{0,${String(CALLER_LABEL_MORE)}}$`,
+	"u",
+);
 
 /** Why `label` cannot be an `--as` label; undefined when it can. */
 export function callerLabelProblem(label: string): string | undefined {
 	return CALLER_LABEL.test(label)
 		? undefined
-		: `--as には名前を渡してください: 英数字 1 つに、英数字・'_'・'.'・'@'・'-' が 63 個まで。${JSON.stringify(label)} は使えません。`;
+		: `--as には名前を渡してください: 英数字 1 つに、英数字・'_'・'.'・'@'・'-' が ${String(CALLER_LABEL_MORE)} 個まで。${JSON.stringify(label)} は使えません。`;
 }
 
 // --- the verbs, by their cards ------------------------------------------------
@@ -873,9 +870,9 @@ const GONE: Readonly<Record<string, string>> = {
 		"escalation",
 		["return", "release"],
 		(verb) =>
-			`${verb} はなくなりました。リーダーの代理判断の番は escalation screen ID ${PROXY_ANSWER} で代理回答し、回答してはいけない部類だけ escalation screen ID release --reason "<理由>" で上げてください。`,
+			`${verb} はなくなりました。リーダーの代理判断の番は escalation screen ID ${PROXY_ANSWER} で代理回答し、回答してはいけない部類だけ escalation screen ID ${PROXY_RELEASE} で上げてください。`,
 	),
-	"escalation answer": `escalation answer はなくなりました。リーダーの代理判断の番は escalation screen ID ${PROXY_ANSWER} でメンバーのエスカレーションに代理回答します。ボードに出たものに答えるのはマスターだけです。通知には答えず、対応してください。`,
+	"escalation answer": `escalation answer はなくなりました。リーダーの代理判断の番は escalation screen ID ${PROXY_ANSWER} でメンバーのエスカレーションに代理回答します。${BOARD_IS_THE_MASTERS}通知には答えず、対応してください。`,
 	"escalation resolve":
 		"escalation resolve はなくなりました。開いている問いは答えか escalation withdraw で終わります。まだマスターが要る問いは新しいエスカレーションにしてください (escalation new --task T …)。",
 	...goneFrom(
@@ -884,8 +881,7 @@ const GONE: Readonly<Record<string, string>> = {
 		(verb) =>
 			`${verb} はなくなりました。エスカレーションは 1 つの問いとその答えです。続きは同じタスクの新しいもの (escalation new --task T …)、もう成り立たないものは取り下げ (escalation withdraw ID)、待ちは計画 (task after / task gate new)、リンクはタスク (task link) でしてください。`,
 	),
-	"trouble resolve":
-		'trouble resolve はなくなりました。確かめて閉じるなら trouble screen N answer --text "<メンバーへの言葉>" --reason "<何がどうだったか>" を使ってください (メンバーへの言葉も一緒に届くので、agent send は要りません)。',
+	"trouble resolve": `trouble resolve はなくなりました。確かめて閉じるなら trouble screen N answer ${MEMBER_WORDS} --reason "<何がどうだったか>" を使ってください (メンバーへの言葉も一緒に届くので、agent send は要りません)。`,
 	"trouble pass":
 		'trouble pass はなくなりました。マスターに上げるなら trouble screen N release --reason "<確かめたこと>" を使ってください。',
 	bug: `bug はなくなり、trouble (困りごと) になりました。${formOf("trouble-new")} で上げ、開いているものは trouble list で見てください。`,
@@ -1070,8 +1066,7 @@ export function parseTellArguments(argv: readonly string[]): TellParse {
 			}
 			if (args[0] === "--as" || args[0]?.startsWith("--as=") === true) {
 				const value = args[0] === "--as" ? args[1] : args[0].slice(5);
-				if (value === undefined)
-					throw new Refusal("--as に値を渡してください。");
+				if (value === undefined) throw new Refusal(valueWanted("--as"));
 				const problem = callerLabelProblem(value);
 				if (problem !== undefined) throw new Refusal(problem);
 				as = value;

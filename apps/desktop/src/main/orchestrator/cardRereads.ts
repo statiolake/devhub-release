@@ -1,18 +1,25 @@
-import { type Reread } from "../../model/taskMoment.js";
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
+import { subjectKey } from "../../model/subject.js";
+import type { Reread } from "../../model/taskMoment.js";
 import {
 	taskMark,
 	type TaskId,
 	type GateId,
 } from "../../model/orchestrationIds.js";
-import { linkKey } from "../../model/github.js";
+import {
+	type GitHubItem,
+	type GitHubItemId,
+	gitHubItemUrl,
+	itemId,
+} from "../../model/github.js";
 import { reasonOf } from "../../model/failure.js";
+import { notReadFromGitHub } from "../../model/wait.js";
 import { conditionKey, nextRung, type Row } from "../../model/row.js";
 import { NetworkWatch } from "./networkWatch.js";
-import { parseSubject } from "../../model/subject.js";
 import type { TaskStore } from "./taskStore.js";
 import { type Reason, reasonIn } from "../../model/refusal.js";
-import { cardUrl } from "./taskCards.js";
-import { gateItems } from "./cardReads.js";
+import { cardItem } from "./taskCards.js";
+import { gateItems, type CardRead } from "./cardReads.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import { sweptSince } from "../../model/passTimes.js";
 import type { TaskCards } from "./taskCards.js";
@@ -40,8 +47,8 @@ interface Telling {
 	readonly what: string;
 	/** Its cards, as `readCards` takes them. */
 	readonly cards:
-		| { readonly tasks: readonly TaskId[] }
-		| { readonly links: readonly string[]; readonly linksOnly: true };
+		| Required<Pick<CardRead, "tasks">>
+		| Required<Pick<CardRead, "links" | "linksOnly">>;
 	/** A read of them already begun that serves as well: whether all were read. */
 	readonly recent?: Promise<boolean> | undefined;
 	/** Whether cards that could not be read may be asked for again now. */
@@ -55,7 +62,8 @@ interface Telling {
 	readonly over: (read: boolean) => void;
 }
 
-export interface CardRereadsPorts {
+export interface CardRereadsPorts
+	extends Pick<OrchestratorLoop, "now" | "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
@@ -68,9 +76,7 @@ export interface CardRereadsPorts {
 	readonly cardReads: CardReads;
 	/** The tasks a gate past its time holds. */
 	readonly overdueBlocks: (gate: GateId) => readonly TaskId[] | undefined;
-	readonly now: () => number;
 	readonly githubPolled: () => void;
-	readonly observe: () => void;
 }
 
 /**
@@ -98,15 +104,15 @@ export class CardRereads {
 			about,
 			// A row gone and back since is another telling.
 			key: String(row.at),
-			what: `${row.kind} (${row.subject})`,
+			what: `${row.kind} (${subjectKey(row.subject)})`,
 			cards: { links, linksOnly: true },
-			due: () => links.every((url) => this.ports.cardReads.due(url)),
+			due: () => links.every((item) => this.ports.cardReads.due(item)),
 			failed: (why, cards) => {
 				for (const one of cards.length > 0
 					? cards
-					: links.map((url) => ({ url, reason: why, gone: undefined })))
+					: links.map((item) => ({ item, reason: why, gone: undefined })))
 					this.ports.cardReads.cardUnread(
-						one.url,
+						one.item,
 						one.reason,
 						one.gone === true,
 					);
@@ -128,24 +134,22 @@ export class CardRereads {
 	 * it holds where a workflow is read off them (a task in a quiet one is not
 	 * held). None for an agent's row, nor for one about DevHub itself.
 	 */
-	#cardsUnder(row: Row): readonly string[] {
-		const subject = parseSubject(row.subject);
-		if (subject?.kind === "item") {
-			return [cardUrl(this.ports.cards.cardFacts(), subject.key)];
+	#cardsUnder(row: Row): readonly GitHubItem[] {
+		const { subject } = row;
+		if (subject.kind === "item") {
+			return [cardItem(this.ports.cards.cardFacts(), subject.key) ?? []].flat();
 		}
 		const gate =
-			subject?.kind === "gate" ? this.ports.store.gate(subject.id) : undefined;
+			subject.kind === "gate" ? this.ports.store.gate(subject.id) : undefined;
 		if (gate === undefined) return [];
 		const held =
 			this.ports.host.settings().github.workflows === undefined
 				? undefined
 				: this.ports.overdueBlocks(gate.id);
-		return this.ports.cardReads
-			.freshCards({
-				links: gateItems(gate),
-				tasks: held ?? [],
-			})
-			.map(([, url]) => url);
+		return this.ports.cardReads.freshCards({
+			links: gateItems(gate),
+			tasks: held ?? [],
+		});
 	}
 
 	/**
@@ -184,13 +188,13 @@ export class CardRereads {
 					this.ports.acts.actFailed(
 						id,
 						"read",
-						reasonIn(why, (words) => `GitHub から読めない: ${words}`),
+						reasonIn(why, notReadFromGitHub),
 						{
 							// Every one of them not there for this token: that card's
 							// failure; else GitHub's, which may answer the next time.
 							card:
 								cards.length > 0 && cards.every((one) => one.gone === true)
-									? linkKey(cards[0]!.url)
+									? itemId(cards[0]!.item)
 									: undefined,
 						},
 					);
@@ -283,10 +287,12 @@ export class CardRereads {
 					failed(
 						{
 							message: unreadable
-								.map((one) => `${one.url}: ${one.reason.message}`)
+								.map(
+									(one) => `${gitHubItemUrl(one.item)}: ${one.reason.message}`,
+								)
 								.join("; "),
 							shown: unreadable
-								.map((one) => `${one.url}: ${one.reason.shown}`)
+								.map((one) => `${gitHubItemUrl(one.item)}: ${one.reason.shown}`)
 								.join("\n"),
 						},
 						unreadable,
@@ -325,10 +331,7 @@ export class CardRereads {
 	 * about them may rest on (`freshBefore`). Its outcome: true when every
 	 * card was read.
 	 */
-	noteFresh(
-		tasks: readonly TaskId[],
-		done: Promise<readonly { readonly url: string }[]>,
-	): void {
+	noteFresh(tasks: readonly TaskId[], done: Promise<readonly unknown[]>): void {
 		const outcome = done.then(
 			(unreadable) => unreadable.length === 0,
 			() => false,
@@ -350,12 +353,12 @@ export class CardRereads {
 	#observedAt = 0;
 
 	/** The cards a line about no task waits for, not read again yet (`freshRow`), by key. */
-	awaitedCards(): ReadonlySet<string> {
+	awaitedCards(): ReadonlySet<GitHubItemId> {
 		return new Set(
 			[...this.#fresh.values()].flatMap((one) =>
 				one.state === "read" || !("links" in one.cards)
 					? []
-					: one.cards.links.map(linkKey),
+					: one.cards.links.map(itemId),
 			),
 		);
 	}

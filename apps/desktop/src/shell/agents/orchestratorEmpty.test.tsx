@@ -18,6 +18,7 @@ import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
 import { AgentsValueProvider } from "./AgentsContext";
 import { agentsValue } from "./agents.fixture";
 import { OrchestratorStart } from "./OrchestratorStart";
+import { shellBridgeOf } from "../bridge.testKit.js";
 
 let settle: (() => void) | undefined;
 const runCommandLine = vi.fn(
@@ -28,7 +29,7 @@ const runCommandLine = vi.fn(
       };
     }),
 );
-window.devhub = { runCommandLine } as unknown as typeof window.devhub;
+window.devhub = shellBridgeOf({ runCommandLine });
 
 afterEach(() => {
   cleanup();

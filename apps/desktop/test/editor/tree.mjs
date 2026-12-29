@@ -50,7 +50,11 @@ export async function answerTheTree(ipcMain, mainOut) {
     /** What it told the person it did by a rule of its own. */
     told: [],
     layout: undefined,
-    labels: {},
+    said: { labels: new Map(), looks: new Map() },
+    /** What each pane is called, by its id. */
+    get labels() {
+      return Object.fromEntries(state.said.labels);
+    },
     revision: 0,
     page: undefined,
   };
@@ -96,8 +100,9 @@ export async function answerTheTree(ipcMain, mainOut) {
         publish();
       },
       ended: () => undefined,
-      setLabels: (_workspaceId, labels) => {
-        state.labels = Object.fromEntries(labels);
+      labels: () => state.said,
+      setLabels: (_workspaceId, said) => {
+        state.said = said;
         publish();
       },
       notAnew: (failure) => state.anomalies.push(String(failure)),
@@ -184,6 +189,8 @@ export async function answerTheTree(ipcMain, mainOut) {
       reset: () => undefined,
     },
     showPage: () => Promise.resolve(),
+    // No Agent is started here.
+    free: () => Promise.resolve(),
     // ⌘⇧T, which opens a closed page again, is not this test's.
     closed: () => undefined,
     questions,

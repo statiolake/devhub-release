@@ -1,5 +1,7 @@
+import { taskId } from "./orchestrationIds.js";
+import { linkId } from "./github.js";
 import { mutes } from "./escalationKinds.js";
-import { cardMarks, type RowKind } from "./condition.js";
+import { type RowKind, taskCondition, type Condition } from "./condition.js";
 import { describe, expect, it } from "vitest";
 import {
   OK_REPLY,
@@ -17,8 +19,16 @@ describe("an escalation's answers, by role", () => {
     recommendation?: { readonly option?: string },
   ) => ({
     kind,
-    question: options === undefined ? {} : { options },
-    ...(recommendation === undefined ? {} : { recommendation }),
+    question: {
+      markdown: "Which?",
+      at: 0,
+      ...(options === undefined ? {} : { options }),
+    },
+    ...(recommendation === undefined
+      ? {}
+      : {
+          recommendation: { text: "Go", reversible: true, ...recommendation },
+        }),
   });
 
   it("names the answer that approves, for the kinds that ask a yes of their own", () => {
@@ -78,30 +88,24 @@ describe("an escalation's answers, by role", () => {
 });
 
 describe("a mute of one card", () => {
-  const PR = "https://github.com/acme/app/pull/1";
+  const PR = linkId("https://github.com/acme/app/pull/1");
   const mute = (event: RowKind) => ({ event, subject: PR });
 
   it("holds each event about that card, whatever its marks add, and no other card's", () => {
-    for (const marks of [
-      cardMarks(PR),
-      cardMarks(PR, { at: "abc1234" }),
-      cardMarks(PR, { with: "https://github.com/acme/app/issues/2" }),
-    ]) {
-      expect(
-        mutes(mute("pr_under_closed_issue"), {
-          kind: "pr_under_closed_issue",
-          marks,
-        }),
-      ).toBe(true);
-      expect(mutes(mute("conflict"), { kind: "ci_failing", marks })).toBe(
-        false,
-      );
-    }
-    expect(
-      mutes(mute("ci_failing"), {
-        kind: "ci_failing",
-        marks: `${PR}0@abc1234`,
-      }),
-    ).toBe(false);
+    const under = (card: string): Condition<"pr_under_closed_issue"> =>
+      taskCondition("pr_under_closed_issue", taskId(1), {
+        card: linkId(card),
+        issue: linkId("https://github.com/acme/app/issues/2"),
+      });
+    const failing = (card: string, head?: string): Condition<"ci_failing"> =>
+      taskCondition("ci_failing", taskId(1), {
+        card: linkId(card),
+        ...(head === undefined ? {} : { head }),
+      });
+    expect(mutes(mute("pr_under_closed_issue"), under(PR))).toBe(true);
+    expect(mutes(mute("ci_failing"), failing(PR))).toBe(true);
+    expect(mutes(mute("ci_failing"), failing(PR, "abc1234"))).toBe(true);
+    expect(mutes(mute("conflict"), failing(PR))).toBe(false);
+    expect(mutes(mute("ci_failing"), failing(`${PR}0`, "abc1234"))).toBe(false);
   });
 });

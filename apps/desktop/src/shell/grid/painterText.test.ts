@@ -8,6 +8,7 @@ import {
   type FontSpec,
 } from "./painter";
 import { initialGridState } from "./state";
+import { fakeOf } from "../../model/fake.testKit";
 
 const sizeOf = (font: unknown) =>
   Number.parseFloat(/([\d.]+)px/.exec(String(font))?.[1] ?? "0");
@@ -58,12 +59,12 @@ function recordingCanvas(advances: Readonly<Record<string, number>> = {}) {
       return true;
     },
   });
-  const canvas = {
+  const canvas = fakeOf<HTMLCanvasElement>("HTMLCanvasElement", {
     width: 0,
     height: 0,
     style: {} as Record<string, string>,
     getContext: () => ctx,
-  } as unknown as HTMLCanvasElement;
+  });
   return { canvas, calls, state };
 }
 
@@ -102,7 +103,7 @@ function paint(
 }
 
 // jsdom draws nothing: the cell is measured from the size (`measureFont`).
-HTMLCanvasElement.prototype.getContext = (() => null) as never;
+HTMLCanvasElement.prototype.getContext = () => null;
 
 const FONT: FontSpec = { family: "monospace", size: 13, lineHeight: 1 };
 

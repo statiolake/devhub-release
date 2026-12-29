@@ -160,7 +160,8 @@ the speech model, below.
     (`docker run --privileged --rm tonistiigi/binfmt --install all`, once).
     darwin-arm64 is a Mac's only, and a Linux build carries none.
   - **On CI** each target has a runner of its own architecture, so each is
-    built natively there, and handed to the jobs that build the app
+    built natively there: the Linux ones in jobs of their own, handed to the
+    job that builds the app, and the Mac's in that job
     (`docs/ci.md`); a macOS runner has no Docker. Each being its runner's own
     target, OpenSSH is built for all three: that is the check that it still
     compiles on Linux and starts on an old CPU.

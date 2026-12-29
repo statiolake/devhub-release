@@ -19,12 +19,12 @@ import {
 } from "../../../model/scratch.testKit.js";
 import { LocalRuntime } from "../../runtime/local.js";
 import { WRITTEN } from "../../storage/written.testKit.js";
-import { AcpAdapter } from "./acp/adapter.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import { CodexAdapter } from "./codex/adapter.js";
 import { FakeHost } from "./fakeHost.testKit.js";
 import { HostLink } from "./hostLink.js";
 import { conversationWith } from "./ports.testKit.js";
+import { acpAdapter } from "./acp/adapter.testKit.js";
 
 const cwd = "/home/user/project";
 const ADAPTERS = {
@@ -36,20 +36,8 @@ const ADAPTERS = {
 			resumeThreadId: undefined,
 			developerInstructions: () => undefined,
 		}),
-	opencode: () =>
-		new AcpAdapter({
-			clientVersion: "0.1.0",
-			cwd,
-			resumeSessionId: undefined,
-			kind: "opencode",
-		}),
-	acp: () =>
-		new AcpAdapter({
-			clientVersion: "0.1.0",
-			cwd,
-			resumeSessionId: undefined,
-			kind: "acp",
-		}),
+	opencode: () => acpAdapter("opencode", { cwd }),
+	acp: () => acpAdapter("acp", { cwd }),
 };
 
 const KEPT = readdirSync(WRITTEN, { recursive: true, encoding: "utf8" })

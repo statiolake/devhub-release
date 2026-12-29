@@ -161,14 +161,23 @@ export function paletteVariables(
   ];
 }
 
+/** The custom property of one of the Editor's colours for code. */
+const codeProperty = (name: CodeColor) => `--code-${name}` as const;
+
 /** The Editor's colours for code, as custom properties (`--code-<name>`). */
 export function codeVariables(
   palette: ShellPalette,
 ): ReadonlyArray<readonly [string, string]> {
   return CODE_COLORS.map(
-    (name) => [`--code-${name}`, palette.code[name]] as const,
+    (name) => [codeProperty(name), palette.code[name]] as const,
   );
 }
+
+/**
+ * What a page's root says once a palette is on it: the window has no material
+ * to show through the chrome, which the styles keyed on this paint instead.
+ */
+export const NO_MATERIAL = ["data-window-material", "none"] as const;
 
 /**
  * The palette as a stylesheet, for a page that has not run any script yet.
@@ -189,7 +198,7 @@ export function paletteStyleSheet(palette: ShellPalette): string {
  */
 export const APPEARANCE_PROPERTIES: readonly string[] = [
   ...Object.keys(ROLE_PROPERTIES.shared),
-  ...CODE_COLORS.map((name) => `--code-${name}`),
+  ...CODE_COLORS.map(codeProperty),
   "--font-mono",
   "--code-size",
   "--leading-code",

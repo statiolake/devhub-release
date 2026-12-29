@@ -12,11 +12,12 @@
  * really is before anything is put in it.
  */
 
+import { isTaken } from "../../model/isMissing.js";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { DEVHUB_FOLDER } from "../../model/devhubFolder.js";
-import { FILE_LAYERS } from "../../model/workspaceSettings.js";
-import { isWithin } from "../../model/pathWithin.js";
+import { REPOSITORY_LAYERS } from "../../model/workspaceSettings.js";
+import { isWithin, pathFrom } from "../../model/pathWithin.js";
 import { Refusal } from "../../model/refusal.js";
 import { whereReally } from "../whereReally.js";
 
@@ -27,10 +28,9 @@ export const DEVHUB_FOLDER_IGNORE = `${DEVHUB_FOLDER}/.gitignore`;
  * The files in the folder that are the repository's, by name in it: the
  * settings layers kept there (`owner: "repository"`).
  */
-export const DEVHUB_FOLDER_KEPT: readonly string[] = FILE_LAYERS.filter(
-	(layer) =>
-		layer.owner === "repository" && isWithin(layer.fileName, DEVHUB_FOLDER),
-).map((layer) => layer.fileName.slice(DEVHUB_FOLDER.length + 1));
+export const DEVHUB_FOLDER_KEPT: readonly string[] = REPOSITORY_LAYERS.filter(
+	(layer) => isWithin(layer.fileName, DEVHUB_FOLDER),
+).map((layer) => pathFrom(layer.fileName, DEVHUB_FOLDER));
 
 /** What `DEVHUB_FOLDER_IGNORE` says: everything but `DEVHUB_FOLDER_KEPT`. */
 export function devhubFolderIgnoreText(): string {
@@ -62,7 +62,7 @@ export function prepareDevhubFolder(root: string, folder: string): string {
 				{ flag: "wx" },
 			);
 		} catch (error: unknown) {
-			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			if (!isTaken(error)) throw error;
 		}
 	}
 	return made;

@@ -6,19 +6,26 @@
 
 import { withoutEscapes } from "../../../../model/terminalEscapes.js";
 import { isRecord } from "../../../../model/record.js";
-import type { UserBlock } from "./decode.js";
+import type { UserBlock, TeamSignal } from "./decode.js";
 import { taskEvent } from "./taskEvents.js";
 
 /** What each task notification of a text opens with. */
 export const TASK_NOTIFICATION_TAG = "<task-notification>";
 
+const OPENS_WITH_ONE = new RegExp(
+	`^\\s*(?:<system-reminder>[\\s\\S]*?)?${TASK_NOTIFICATION_TAG}`,
+	"u",
+);
+
 /** Whether a text is task notifications: it opens with one, bare or in a system reminder. */
 export function isTaskNotificationText(text: string): boolean {
-	return /^\s*(?:<system-reminder>[\s\S]*?)?<task-notification>/u.test(text);
+	return OPENS_WITH_ONE.test(text);
 }
 
-const TASK_NOTIFICATION =
-	/<task-notification>([\s\S]*?)<\/task-notification>/gu;
+const TASK_NOTIFICATION = new RegExp(
+	`${TASK_NOTIFICATION_TAG}([\\s\\S]*?)</task-notification>`,
+	"gu",
+);
 
 /**
  * A text the CLI put in the conversation. One made of `<task-notification>`
@@ -118,9 +125,7 @@ function teammateMessages(text: string): UserBlock[] {
 	});
 }
 
-function teamSignal(
-	words: string,
-): { readonly type: string; readonly failure: string | undefined } | undefined {
+function teamSignal(words: string): TeamSignal | undefined {
 	if (!words.startsWith("{")) return undefined;
 	const firstLine = words.split("\n", 1)[0]!;
 	let value: unknown;

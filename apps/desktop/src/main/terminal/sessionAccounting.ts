@@ -5,8 +5,13 @@
  * `main/shell/sessionSweep.ts`.
  */
 
+import type { Agent } from "../../model/agent.js";
+import type { Workspace } from "../../model/workspace.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import { sessionTarget } from "../pty/tmux/names.js";
+import { ptyWindowTarget } from "./ptyWindows.js";
 import type { MarkedSession, OwnedSessionRecord, StateNames } from "./ports.js";
+import { isOurs } from "./owner.js";
 
 /** What the model still accounts for, read fresh for every sweep. */
 export interface SweepAccounting extends StateNames {
@@ -24,10 +29,9 @@ export interface SweepAccounting extends StateNames {
  * host files are kept as they are.
  */
 export function sweepAccounting(
-	workspaces: Iterable<{
-		readonly id: WorkspaceId;
-		readonly agents: Iterable<{ readonly id: AgentId }>;
-	}>,
+	workspaces: Iterable<
+		Pick<Workspace, "id"> & { readonly agents: Iterable<Pick<Agent, "id">> }
+	>,
 	held: Iterable<AgentId>,
 	whole: boolean,
 ): SweepAccounting {
@@ -63,8 +67,33 @@ export function isAccounted(
 		case "pty-session":
 			return true;
 		case "pty":
-			return accounted.agents.has(session.ptyId);
+			if (!session.terminal) return accounted.agents.has(session.ptyId);
+			// One that says no Workspace is not known to be done.
+			return (
+				session.workspaceId === undefined ||
+				accounted.workspaces.has(session.workspaceId)
+			);
 	}
+}
+
+/** What a session left running is called: a PTY by its window, in the session every DevHub's PTYs share. */
+export const strayName = (record: OwnedSessionRecord): string =>
+	record.kind === "pty"
+		? `${record.sessionName}:${record.ptyId}`
+		: record.sessionName;
+
+/** How a person looks at one, and ends that one and no other. */
+export function strayCommands(
+	record: OwnedSessionRecord,
+): readonly [look: readonly string[], end: readonly string[]] {
+	const [end, target] =
+		record.kind === "pty"
+			? ["kill-window", ptyWindowTarget(record.ptyId)]
+			: ["kill-session", sessionTarget(record.sessionName)];
+	return [
+		["attach-session", "-t", target],
+		[end, "-t", target],
+	];
 }
 
 /** What one sweep does with one machine's marked sessions. */
@@ -102,7 +131,7 @@ export function sweepPlan(
 		const named = isAccounted(session.record, accounted);
 		if (session.owner === owner) {
 			if (!named) (accounted.whole ? close : unsure).push(session.record);
-		} else if (session.owner === undefined && named) {
+		} else if (isOurs(session.owner, owner, named)) {
 			adopt.push(session.record);
 		} else if (!named) {
 			strays.push(session);

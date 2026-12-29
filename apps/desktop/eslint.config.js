@@ -3,11 +3,16 @@ import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
+/** The tests, and what is made for them. */
+const TESTS = [
+  "**/*.{test,testKit,suite,fixture}.{ts,tsx}",
+  "test/**/*.{ts,tsx}",
+];
+
 export default tseslint.config(
   {
-    // Build output. The VS Code submodule is not linted at all: DevHub
-    // consumes it. Nor are the vendored Codex protocol types: they are
-    // upstream's generated code, kept diffable against upstream.
+    // Build output, and the vendored Codex protocol types: upstream's
+    // generated code, kept diffable against upstream.
     ignores: ["dist", "out", "src/main/agent/conversation/codex/protocol"],
   },
   eslint.configs.recommended,
@@ -42,7 +47,7 @@ export default tseslint.config(
     // An act taken only as its question is put up holds none of the keys
     // typed while something was waited for: the question would take them.
     files: ["src/main/**/*.ts"],
-    ignores: ["**/*.test.ts"],
+    ignores: TESTS,
     rules: {
       "no-restricted-syntax": [
         "error",
@@ -53,6 +58,62 @@ export default tseslint.config(
           selector,
           message:
             "Take the person's act first, before anything is waited for (`const act = questions.act();` at the top of what answers the key or the press), and hand it to the question (docs/window-and-pages.md).",
+        })),
+      ],
+    },
+  },
+  {
+    // The Editor's registry takes every export of these files
+    // (`editor/core/builtins.ts`) and refuses what is no entry, state or
+    // function as it is made: no Editor opens then, and the types say nothing.
+    // What a call makes is told by the registry's test alone.
+    files: [
+      "motions",
+      "operators",
+      "textObjects",
+      "actions",
+      "insert",
+      "ex/commands",
+      "options",
+    ].map((folder) => `src/editor/core/${folder}/*.ts`),
+    ignores: TESTS,
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...[
+          "ExportNamedDeclaration > VariableDeclaration > VariableDeclarator:not([init.type=/^(Arrow)?FunctionExpression$/]):not([init.callee.type='Identifier'][init.type='CallExpression'])",
+          "ExportNamedDeclaration > TSEnumDeclaration",
+          "ExportNamedDeclaration[exportKind='value'] > ExportSpecifier[exportKind='value']",
+          "ExportAllDeclaration[exportKind='value']",
+          "ExportDefaultDeclaration",
+        ].map((selector) => ({
+          selector,
+          message:
+            "A file of the Editor's registry exports its entries (`define…`), state (`defineState`) and functions alone: anything else stops every Editor from opening. Put this in a module of its own beside the folders (`editor/core/brackets.ts`), or leave it unexported.",
+        })),
+        {
+          selector: "Program:not(:has(ExportNamedDeclaration))",
+          message:
+            "A file of the Editor's registry exports at least one entry (`define…`): a helper's module goes beside the folders.",
+        },
+      ],
+    },
+  },
+  {
+    // A fake cast to the type it stands for goes on answering what the real
+    // thing no longer does, and lacks what it has come to do: the test holds
+    // and says nothing.
+    files: TESTS,
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...[
+          "TSAsExpression[typeAnnotation.type='TSNeverKeyword']",
+          "TSAsExpression > TSAsExpression[typeAnnotation.type='TSUnknownKeyword']",
+        ].map((selector) => ({
+          selector,
+          message:
+            'Make it from its type: what the thing\'s own kit makes, or `fakeOf<Type>(…)` (src/model/fake.testKit.ts); a private member is `it["name"]`, and a value that is wrong on purpose `wrong(…)`. Where none can be, disable this on the line and say why.',
         })),
       ],
     },
@@ -79,12 +140,6 @@ export default tseslint.config(
             },
       ),
     },
-  },
-  {
-    // The ambient declarations VS Code's own sources are compiled against are
-    // reached the only way ambient globals can be: by reference.
-    files: ["**/*.d.ts"],
-    rules: { "@typescript-eslint/triple-slash-reference": "off" },
   },
   {
     // Build scripts are ES modules run by Node, so Node's globals — `URL`

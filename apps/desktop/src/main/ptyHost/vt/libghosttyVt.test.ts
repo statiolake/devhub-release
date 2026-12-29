@@ -370,16 +370,6 @@ describe("libghostty-vt binding: links and wraps", () => {
 		p.dispose();
 	});
 
-	it("reads a row's cells without taking them from the next frame", () => {
-		const p = pane(6, 2);
-		p.write(enc("aあb"));
-		p.read();
-		p.write(enc("c"));
-		expect(p.rowCells(0)).toEqual(["a", "あ", "", "b", "c", " "]);
-		expect(p.read().dirty.map((row) => row.y)).toEqual([0]);
-		p.dispose();
-	});
-
 	it("names every style again on a whole read", () => {
 		const p = pane(6, 2);
 		p.write(enc("\u001b[31mred\u001b[0m"));

@@ -20,12 +20,14 @@
  * Pure.
  */
 
+import type { GitHubItemId } from "./github.js";
 import { clamp } from "./clamp.js";
 import { withoutStop } from "./cutText.js";
 import { MINUTE_MS } from "./clock.js";
 import { passedOn, SWEEP_INTERVAL_MS } from "./passTimes.js";
 import { clockTime } from "./clockTime.js";
 import type { Reason, ReasonReader } from "./refusal.js";
+import { failedInARow } from "./amounts.js";
 
 export const IT_TAKES_WORDS =
   "入力を受け付けるか（サインイン、使用上限、固まっていないか）を確かめてください。";
@@ -64,7 +66,7 @@ export interface FailedAct {
    * `read`: the card, by its key, that GitHub answers is not there for this
    * token (`CardGoneError`); absent: GitHub gave no answer.
    */
-  readonly card?: string;
+  readonly card?: GitHubItemId;
 }
 
 /** A failure as its task says it: on its page, its node, in `task show`, in its report. */
@@ -129,7 +131,7 @@ export interface FailureOf {
   /** Something else carries it on, then. */
   readonly next?: number | undefined;
   /** `FailedAct.card`. */
-  readonly card?: string | undefined;
+  readonly card?: GitHubItemId | undefined;
   /** False: the network was away, or just back: kept, not counted. */
   readonly counted?: boolean;
 }
@@ -256,7 +258,7 @@ export function retryWords(
   now: number,
   reader: ReasonReader,
 ): string {
-  const what = `${ACT_WORDS[one.act]}が${one.tries === 0 ? "、ネットワークが切れていたあいだにできませんでした" : ` ${String(one.tries)} 回続けて失敗しました`}`;
+  const what = `${ACT_WORDS[one.act]}が${one.tries === 0 ? "、ネットワークが切れていたあいだにできませんでした" : ` ${failedInARow(one.tries)}`}`;
   const why = one.reason[reader].replaceAll("\n", " ");
   return one.held === true
     ? `${what}。${HELD_UNTIL_ON}: ${withoutStop(why)}。${LEADER_CAN}`

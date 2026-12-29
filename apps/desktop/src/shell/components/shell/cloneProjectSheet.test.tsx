@@ -18,13 +18,11 @@ import type { GitHubLogin } from "../../../model/github";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PickerValue } from "../../picker/PickerContext";
 import { PickerContext } from "../../picker/PickerContext";
 import { SheetLeave } from "../../picker/sheetLeave";
 import { CloneProjectSheet } from "./ProjectSheets";
-import { fakeOf } from "../../../model/fake.testKit";
+import { aPickerValue } from "../../picker/pickerValue.testKit";
 
-Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
 const SIGNED_IN: GitHubLogin = { kind: "login", login: "octocat" };
@@ -36,7 +34,7 @@ function mount(
   unanswered?: string,
 ) {
   const cloneProject = vi.fn().mockResolvedValue(undefined);
-  const value = fakeOf<PickerValue>("PickerValue", {
+  const value = aPickerValue({
     cloneProject,
     cloneParentDirectories: vi.fn().mockResolvedValue({
       folders: ["/projects"],
@@ -46,15 +44,6 @@ function mount(
           : { message: "for an Agent", shown: unanswered },
     }),
     githubLogin: vi.fn().mockResolvedValue(login),
-    reportFailure: vi.fn(),
-    state: undefined,
-    agentProfiles: undefined,
-    pickerCandidates: undefined,
-    pickerBusy: undefined,
-    pickerSourceCount: undefined,
-    pickerLeftOut: undefined,
-    pickerUnanswered: undefined,
-    pendingConfirmation: undefined,
   });
   render(
     <PickerContext.Provider value={value}>

@@ -1,3 +1,6 @@
+import { isAlone } from "../../../model/keyPress";
+import { nameWithKeys } from "../../../model/keybindings";
+import { IconButton } from "../IconButton";
 import { goTo } from "../../../model/intents";
 import { staysIn } from "../../window/focusAt";
 import { leavesBy } from "../shell/leavesBy";
@@ -27,12 +30,13 @@ import {
   sidebarWorkspaces,
 } from "../../../model/sidebarOrder";
 import { EMPTY_BOARD } from "../../../ipc/orchestratorBoard";
-import type { CommandId } from "../../../model/commands";
+import type { MayRun } from "../../../model/commands";
 import { useSidebar, useSidebarDispatch } from "../../sidebar/SidebarContext";
 import { UsageLimits } from "./UsageLimits";
 import { shellBridge } from "../../window/bridge";
 import { runCommandLine } from "../../window/runCommandLine";
 import { useContextOf, useModel } from "../../model/documentModel";
+import { useKeysHere } from "../../model/keysByLine";
 import { Divider } from "../Divider";
 import { Glyph } from "./icons";
 import { RowTooltip } from "./RowTooltip";
@@ -61,6 +65,7 @@ import { AgentRowItem } from "./AgentRow";
 import {
   ClosingGhostRow,
   WorkspaceRow,
+  type RowPlace,
   type RowSelection,
 } from "./WorkspaceRow";
 import { OrchestratorRow } from "./OrchestratorRow";
@@ -76,7 +81,7 @@ export interface SidebarProps {
    * phone's runs its own few (`model/phoneCommands.ts`). Absent: every one,
    * as the window does.
    */
-  readonly mayRun?: (command: CommandId) => boolean;
+  readonly mayRun?: MayRun;
 }
 
 /** `workspace`'s part of the selection, `context`; `keyed`, the column's. */
@@ -134,6 +139,7 @@ function SidebarResizeHandle({
         onCommit(clampSidebarWidth(width + by));
       }}
       onKeyDown={(event) => {
+        if (!isAlone(event)) return;
         if (event.key === "Home") {
           event.preventDefault();
           onCommit(SIDEBAR_MIN_WIDTH);
@@ -165,6 +171,7 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
   const [keyed, setKeyed] = useState(false);
   const dispatchIntent = useSidebarDispatch();
   const sidebar = useSidebar();
+  const keys = useKeysHere();
   const {
     dispatch,
     agentProfiles,
@@ -439,10 +446,7 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
   const workspaceRow = (
     workspace: WorkspaceWire,
     key: string,
-    place: {
-      readonly side?: "orchestrator" | "own" | undefined;
-      readonly chordDigit?: number | undefined;
-    },
+    place: RowPlace,
   ) => (
     <WorkspaceRow
       key={key}
@@ -598,11 +602,14 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
                   open a workspace you have, or take an Issue and let DevHub make
                   one. */}
                 <span className="sidebar-section-actions">
-                  <button
-                    className="mac-icon-button"
-                    type="button"
-                    aria-label={ASSIGN_AN_ISSUE}
-                    onClick={() => {
+                  <IconButton
+                    label={ASSIGN_AN_ISSUE}
+                    tip={nameWithKeys(
+                      ASSIGN_AN_ISSUE,
+                      ["open_issue_picker"],
+                      keys,
+                    )}
+                    onPress={() => {
                       runCommandLine("open_issue_picker");
                     }}
                   >
@@ -611,17 +618,20 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
                     Workspace row shows is GitHub reporting on an Issue that
                     exists, which this button's is not. */}
                     <Glyph name="openIssue" />
-                  </button>
-                  <button
-                    className="mac-icon-button"
-                    type="button"
-                    aria-label="ワークスペースピッカーを開く"
-                    onClick={() => {
+                  </IconButton>
+                  <IconButton
+                    label="ワークスペースピッカーを開く"
+                    tip={nameWithKeys(
+                      "ワークスペースピッカーを開く",
+                      ["add_workspace"],
+                      keys,
+                    )}
+                    onPress={() => {
                       runCommandLine("add_workspace");
                     }}
                   >
                     <Glyph name="plus" />
-                  </button>
+                  </IconButton>
                 </span>
               </div>
             </li>

@@ -3,7 +3,7 @@
  */
 
 import { gateUrls } from "../../model/gateTerms";
-import { refWords, type NodeRef } from "../../model/plan";
+import { refWords, type NodeText, parseNodeRef } from "../../model/plan";
 import { gitHubItemUrl } from "../../model/github";
 import type { GraphNode } from "./planGraph";
 import { Titled } from "./orchestratorTitles";
@@ -14,21 +14,18 @@ import { LinkChip, LinkedWords, useItemMenus } from "./OrchestratorLinks";
 import { ItemRowsView } from "./ItemRow";
 import { gateWords } from "./planGraph";
 
+interface NodeLinksProps {
+  readonly refs: readonly NodeText[];
+  readonly nodes: ReadonlyMap<NodeText, GraphNode>;
+  readonly now: number;
+  readonly onMove: (ref: NodeText) => void;
+}
+
 /**
  * A node named in a popover (a gate's or a task's before and after): a
  * button that moves the popover to it when it is drawn, else its name.
  */
-function NodeLinks({
-  refs,
-  nodes,
-  onMove,
-  now,
-}: {
-  readonly refs: readonly NodeRef[];
-  readonly nodes: ReadonlyMap<string, GraphNode>;
-  readonly now: number;
-  readonly onMove: (ref: string) => void;
-}) {
+function NodeLinks({ refs, nodes, onMove, now }: NodeLinksProps) {
   return (
     <ul className="orchestrator-popover-nodes">
       {refs.map((ref) => {
@@ -37,7 +34,9 @@ function NodeLinks({
           <li key={ref}>
             {node === undefined ? (
               <span>
-                <span className="orchestrator-card-id">{refWords(ref)}</span>{" "}
+                <span className="orchestrator-card-id">
+                  {refWords(parseNodeRef(ref)!)}
+                </span>{" "}
                 （完了）
               </span>
             ) : (
@@ -71,6 +70,20 @@ function NodeLinks({
   );
 }
 
+/** What stands before a gate, or after it, under its `name`; nothing for none. */
+function GateNodes({
+  name,
+  ...links
+}: NodeLinksProps & { readonly name: string }) {
+  if (links.refs.length === 0) return null;
+  return (
+    <section aria-label={name}>
+      <span className="orchestrator-popover-sub">{name}</span>
+      <NodeLinks {...links} />
+    </section>
+  );
+}
+
 /**
  * A gate in full: its note, every condition uncut (`full`: a node's label
  * and a line cut a long `external:`), who satisfies it, when,
@@ -83,9 +96,9 @@ export function GateDetails({
   onMove,
 }: {
   readonly gate: GateWire | undefined;
-  readonly nodes: ReadonlyMap<string, GraphNode>;
+  readonly nodes: ReadonlyMap<NodeText, GraphNode>;
   readonly now: number;
-  readonly onMove: (ref: string) => void;
+  readonly onMove: (ref: NodeText) => void;
 }) {
   const menuFor = useItemMenus();
   if (gate === undefined) return null;
@@ -136,28 +149,12 @@ export function GateDetails({
           {checkWords(gate.check, now, "whole")}
         </p>
       )}
-      {gate.after.length === 0 ? null : (
-        <section aria-label="この後">
-          <span className="orchestrator-popover-sub">この後</span>
-          <NodeLinks
-            refs={gate.after}
-            nodes={nodes}
-            now={now}
-            onMove={onMove}
-          />
-        </section>
-      )}
-      {gate.before.length === 0 ? null : (
-        <section aria-label="待機対象">
-          <span className="orchestrator-popover-sub">待機対象</span>
-          <NodeLinks
-            refs={gate.before}
-            nodes={nodes}
-            now={now}
-            onMove={onMove}
-          />
-        </section>
-      )}
+      <GateNodes name="この後" refs={gate.after} {...{ nodes, now, onMove }} />
+      <GateNodes
+        name="待機対象"
+        refs={gate.before}
+        {...{ nodes, now, onMove }}
+      />
       <ItemRowsView
         issues={rows.filter((one) => one.kind === "issue")}
         pulls={rows.filter((one) => one.kind === "pull")}

@@ -37,10 +37,10 @@
  * closing the tab closes every pane of it.
  */
 
+import { leavesBy } from "../components/shell/leavesBy";
 import type { BrowserTabId } from "../../model/browserTabId";
 import type { PageId } from "../../model/pageId";
 import { CANNOT_DO_LABEL } from "../../model/noticeWords";
-import type { WorkspaceId } from "../../model/ids";
 import { isBlankTab } from "../../model/browserAddress";
 import type { FindHears } from "../find/engine";
 import { Empty, Failure } from "../components/shell/SurfaceState";
@@ -59,13 +59,18 @@ import type {
   PageHostAction,
   PageHostWire,
 } from "../../ipc/pageHost";
-import type { PageProblem } from "../../model/browserStates";
+import { pageGoneWords, type PageProblem } from "../../model/browserStates";
 import { shellBridge } from "../window/bridge";
 import { runCommandLine } from "../window/runCommandLine";
 import { useWaitSaid } from "../motion";
 import { usePageHost } from "./pageHostBridge";
 import { documentModel } from "../model/documentModel";
-import { findable, type BrowserCommandId } from "../../model/browserCommands";
+import {
+  findable,
+  type BrowserCommandId,
+  pageToCome,
+  shownTab,
+} from "../../model/browserCommands";
 import { BrowserTabs } from "./BrowserTabs";
 import { Comments } from "./BrowserComments";
 import {
@@ -98,7 +103,7 @@ export function BrowserPage({
   /** Its pane has the keys in the tree on screen. */
   readonly focused: boolean;
   /** Where its page is seen: the slot its view is laid to (`slots.ts`). */
-  readonly slot: (element: HTMLElement | null) => void;
+  readonly slot: BrowserPaneProps["slot"];
 }) {
   const { bridge } = usePageHost();
   const [side, setSide] = useState<PageHostWire | undefined>(undefined);
@@ -125,27 +130,30 @@ export function BrowserPage({
   const front = side?.browser.activeTab;
   // What is done in this pane is done to its tab: it is the browser's tab
   // in front first.
+  const comeForward = useCallback(() => {
+    if (front !== tab) send({ kind: "select-tab", id: tab });
+  }, [send, front, tab]);
   const act = useCallback(
     (action: PageHostAction) => {
-      if (front !== tab) send({ kind: "select-tab", id: tab });
+      comeForward();
       send(action);
     },
-    [send, front, tab],
+    [send, comeForward],
   );
   // A browser pane's command (`BrowserCommandId`), as its key runs it: on
   // the tab in front, which this pane's is made first. A refusal is said.
   const run = useCallback(
     (command: PaneCommand) => {
-      if (front !== tab) send({ kind: "select-tab", id: tab });
+      comeForward();
       runCommandLine(command);
     },
-    [send, front, tab],
+    [comeForward],
   );
   // The keys coming to its pane: its tab in front. Said as the keys come,
   // never kept so: a tab brought to the front elsewhere (a link opened in a
   // new tab, an Agent's) is in front before its pane has the keys, and a
   // pane that put its own back then undid it (`docs/browser.md`).
-  const known = side?.browser.tabs.some((one) => one.id === tab) === true;
+  const known = side !== undefined && shownTab(side.browser, tab) !== undefined;
   const frontNow = useRef(front);
   frontNow.current = front;
   useEffect(() => {
@@ -178,6 +186,21 @@ export function BrowserPage({
   );
 }
 
+/** What the pane of one browser tab is handed, and its parts with it. */
+export interface BrowserPaneProps extends PageHostWire {
+  readonly tab: BrowserTabId;
+  readonly focused: boolean;
+  readonly act: (action: PageHostAction) => void;
+  /** What names its tab itself: the tab in front stays. */
+  readonly send: BrowserPaneProps["act"];
+  /** Run a browser pane's command on this pane's tab (`BrowserCommandId`). */
+  readonly run: (command: PaneCommand) => void;
+  /** Show another of the browser's tabs in this view. */
+  readonly show: (tab: BrowserTabId) => void;
+  /** Where its page is seen (`slots.ts`). */
+  readonly slot: (element: HTMLElement | null) => void;
+}
+
 /** A tab's pane as drawn, apart from the bridge. */
 function BrowserPane({
   workspaceId,
@@ -189,22 +212,8 @@ function BrowserPane({
   run,
   show,
   slot,
-}: {
-  readonly workspaceId: WorkspaceId;
-  readonly browser: BrowserChromeWire;
-  readonly tab: BrowserTabId;
-  readonly focused: boolean;
-  readonly act: (action: PageHostAction) => void;
-  /** What names its tab itself: the tab in front stays. */
-  readonly send: (action: PageHostAction) => void;
-  /** Run a browser pane's command on this pane's tab (`BrowserCommandId`). */
-  readonly run: (command: PaneCommand) => void;
-  /** Show another of the browser's tabs in this view. */
-  readonly show: (tab: BrowserTabId) => void;
-  /** Where its page is seen (`slots.ts`). */
-  readonly slot: (element: HTMLElement | null) => void;
-}) {
-  const own = browser.tabs.find((one) => one.id === tab);
+}: BrowserPaneProps) {
+  const own = shownTab(browser, tab);
   const pane = useRef<HTMLDivElement>(null);
   const searchable = own !== undefined && findable(own);
   const toPage = useCallback(() => {
@@ -232,7 +241,7 @@ function BrowserPane({
   if (own === undefined)
     // Its tab is opening again (kept from the last run), or closing.
     return <div className="browser-pane" data-state="off" />;
-  const state = browserState(browser);
+  const state = browserState(browser, own);
   const inFront = browser.activeTab === tab;
   // Only while there is what it answers: handed back by the keys, or the
   // ask gone, the field goes too.
@@ -285,6 +294,7 @@ function BrowserPane({
             act={act}
             close={() => {
               setWriting(undefined);
+              toPage();
             }}
           />
         )}
@@ -297,7 +307,7 @@ function BrowserPane({
           main lays over the page (`pageOverlay/`). */}
       <PageSlot
         slot={slot}
-        awaited={own.unloaded === true || own.awaited === true}
+        awaited={pageToCome(own)}
         over={
           inFront && browser.prompt !== undefined ? (
             <BrowserQuestion
@@ -337,7 +347,7 @@ function PageSlot({
   over,
   children,
 }: {
-  readonly slot: (element: HTMLElement | null) => void;
+  readonly slot: BrowserPaneProps["slot"];
   /** Its page has not come yet: no keys go to it until it has (`browserPlaces.ts`). */
   readonly awaited: boolean;
   /**
@@ -434,7 +444,7 @@ function Notes({
 }
 
 /** What the person answers with words of their own: the browser handed back, or the ask declined. */
-type WordsAnswer = "hand-back" | "decline";
+type WordsAnswer = Extract<PageHostAction["kind"], "hand-back" | "decline">;
 
 const WORDS_FIELD: Readonly<Record<WordsAnswer, string>> = {
   "hand-back": "エージェントに伝えること（操作の結果、返す理由など）",
@@ -448,13 +458,17 @@ function WordsForm({
   close,
 }: {
   readonly answer: WordsAnswer;
-  readonly act: (action: PageHostAction) => void;
+  readonly act: BrowserPaneProps["act"];
   readonly close: () => void;
 }) {
   const [words, setWords] = useState("");
   return (
     <form
       className="browser-note browser-note-form"
+      onKeyDown={(event) => {
+        // Words are kept nowhere else: with some, it is キャンセル that drops them.
+        if (words === "" && leavesBy(event)) close();
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         act({ kind: answer, words });
@@ -527,7 +541,7 @@ function PageProblem({
   return problem.kind === "crashed" ? (
     <Failure
       summary="このページはクラッシュしました。"
-      detail={`レンダラーが終了し（${problem.reason}）、表示できるものが残っていません。再読み込みすると再び開始します。`}
+      detail={`ページのレンダラーが${pageGoneWords(problem.reason)}ため、表示できるものが残っていません。再読み込みすると再び開始します。`}
       actions={{ primary: reload }}
     />
   ) : (

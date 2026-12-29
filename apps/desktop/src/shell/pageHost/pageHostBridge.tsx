@@ -21,10 +21,9 @@ export function PageHostProvider({
   instance,
   bridge,
   children,
-}: {
-  readonly instance: number;
+}: Pick<PageHostRegion, "instance"> & {
   /** A test's stand-in; the window's bridge for `instance` otherwise. */
-  readonly bridge?: PageHostBridge;
+  readonly bridge?: PageHostRegion["bridge"];
   readonly children: ReactNode;
 }) {
   const value = useMemo(

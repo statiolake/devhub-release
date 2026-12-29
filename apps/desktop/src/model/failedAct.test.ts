@@ -1,3 +1,4 @@
+import { linkId } from "./github.js";
 import { describe, expect, it } from "vitest";
 import {
   ACT_WORDS,
@@ -256,7 +257,7 @@ describe("the failed acts read back", () => {
       bothRead("502"),
       start,
       {
-        card: "example/app#7",
+        card: linkId("example/app#7"),
       },
     );
     expect(failedActsFrom(JSON.parse(JSON.stringify(failed)))).toEqual({

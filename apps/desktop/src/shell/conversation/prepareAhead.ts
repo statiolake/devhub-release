@@ -18,18 +18,20 @@
  * most.
  */
 
+import { ANSWERS_KEPT } from "./render/answersKept";
+import { HELD_MS } from "../../model/hand";
 import { whenIdle } from "../whenIdle";
 import { PERSON_ACTS } from "../personActs";
 
 /** How long nothing has happened before anything is made ready. */
-export const PREPARE_QUIET_MS = 500;
+export const PREPARE_QUIET_MS = HELD_MS;
 
 /**
  * How many answers are formatted ahead at most, of every conversation
  * together: half of what the render service keeps, so what is on view stays
  * kept.
  */
-export const AHEAD_TREES = 1000;
+export const AHEAD_TREES = ANSWERS_KEPT / 2;
 
 /** A conversation, as it is made ready. */
 export interface AheadConversation {

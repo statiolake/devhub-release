@@ -23,6 +23,7 @@
 
 import { machineScript, whyFailed } from "../runtime/machineScript.js";
 import { NamedFailure, failureText } from "../../model/failure.js";
+import type { TrustFolderReason } from "../../model/trust.js";
 import {
 	GIT_LIMITS,
 	gitEnvironment,
@@ -30,46 +31,47 @@ import {
 	runGit,
 	searchedToRoot,
 	type GitCommand,
+	type GitIn,
 } from "../shell/git.js";
 import {
 	notAsAsked,
 	readWorkTreeAnswer,
+	type WorkTreePlace,
 	WORK_TREE_ARGUMENTS,
 } from "../shell/folderInGit.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 
 /** A repository's checkout: what git answers of its place. */
-interface RepositoryTree {
+interface RepositoryTree extends Pick<WorkTreePlace, "commonDir" | "toplevel"> {
 	readonly kind: "repository";
-	readonly commonDir: string;
-	readonly toplevel: string;
 }
 
 /** The folder is in no repository, or git could not be asked. */
 type NoRepository = {
 	readonly kind: "none";
-	readonly reason: "not-a-repository" | "git-unavailable";
+	readonly reason: Exclude<TrustFolderReason, "untracked">;
 };
 
 export type FolderIdentity =
-	| (RepositoryTree & {
-			readonly gitDir: string;
-			/** The folder is a worktree's top (`--show-prefix` is empty). */
-			readonly top: boolean;
-			/** `HEAD` has the folder: always true at the top. */
-			readonly tracked: boolean;
-	  })
+	| (RepositoryTree &
+			Pick<WorkTreePlace, "gitDir"> & {
+				/** The folder is a worktree's top (`--show-prefix` is empty). */
+				readonly top: boolean;
+				/** `HEAD` has the folder: always true at the top. */
+				readonly tracked: boolean;
+			})
 	| NoRepository;
 
 /**
- * Git as trust asks it: messages in `C` (matched by `searchedToRoot`), and a search that
+ * Git as trust asks it about `folder`: messages in `C` (matched by `searchedToRoot`), and a search that
  * crosses file systems, so a folder on a mount under a repository is in it,
  * as its git sees it when a person runs it there.
  */
-function trustGit(command: GitCommand): GitCommand {
+function trustGit(command: GitCommand, folder: string): GitIn {
 	return {
 		...command,
+		folder,
 		addedEnvironment: {
 			...command.addedEnvironment,
 			LC_ALL: "C",
@@ -147,23 +149,24 @@ async function pointsBack(
  * Where `folder` is in git, once its git directory points back at it;
  * undefined: in no repository. Every other failure throws.
  */
-async function locate(
-	git: GitCommand,
-	folder: string,
-): Promise<WorkTreePlace | undefined> {
+async function locate(git: GitIn): Promise<WorkTreePlace | undefined> {
 	let output: string;
 	try {
-		output = await runGit(git, WORK_TREE_ARGUMENTS, { cwd: folder });
+		output = await runGit(git, WORK_TREE_ARGUMENTS, { cwd: git.folder });
 	} catch (error: unknown) {
 		if (searchedToRoot(error)) return undefined;
 		throw error;
 	}
-	const place = placeFrom(output, git.runtime, folder);
-	await pointsBack(git, place.gitDir, place.commonDir, place.toplevel, folder);
+	const place = placeFrom(output, git.runtime, git.folder);
+	await pointsBack(
+		git,
+		place.gitDir,
+		place.commonDir,
+		place.toplevel,
+		git.folder,
+	);
 	return place;
 }
-
-type WorkTreePlace = NonNullable<ReturnType<typeof readWorkTreeAnswer>>;
 
 /** git's answer, or the refusal to read another shape. Exported for its tests. */
 export function placeFrom(
@@ -185,8 +188,8 @@ export async function readFolderIdentity(
 	folder: string,
 ): Promise<FolderIdentity> {
 	if (command === undefined) return { kind: "none", reason: "git-unavailable" };
-	const git = trustGit(command);
-	const place = await locate(git, folder);
+	const git = trustGit(command, folder);
+	const place = await locate(git);
 	if (place === undefined) return { kind: "none", reason: "not-a-repository" };
 	const { commonDir, gitDir, toplevel } = place;
 	const top = place.prefix === "";
@@ -196,18 +199,15 @@ export async function readFolderIdentity(
 		gitDir,
 		toplevel,
 		top,
-		tracked: top || (await trackedInHead(git, folder)),
+		tracked: top || (await trackedInHead(git)),
 	};
 }
 
 /** Whether `HEAD` has `folder`. */
-async function trackedInHead(
-	git: GitCommand,
-	folder: string,
-): Promise<boolean> {
+async function trackedInHead(git: GitIn): Promise<boolean> {
 	try {
 		const kind = await runGit(git, ["cat-file", "-t", "HEAD:./"], {
-			cwd: folder,
+			cwd: git.folder,
 		});
 		return kind.trim() === "tree";
 	} catch (error: unknown) {
@@ -237,7 +237,7 @@ export async function readWorkTree(
 	directory: string,
 ): Promise<WorkTree> {
 	if (command === undefined) return { kind: "none", reason: "git-unavailable" };
-	const place = await locate(trustGit(command), directory);
+	const place = await locate(trustGit(command, directory));
 	return place === undefined
 		? { kind: "none", reason: "not-a-repository" }
 		: {

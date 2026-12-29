@@ -37,7 +37,6 @@ export async function buildExtensionHost(outDir) {
     bundle: true,
     platform: "node",
     format: "cjs",
-    // Electron 44's Node is 24.23; the delivered one is 24.22.
     target: NODE_TARGET,
     logLevel: "warning",
     legalComments: "none",

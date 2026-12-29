@@ -44,6 +44,9 @@ describe("gc", () => {
   it("a language with only a block comment wraps each line", () => {
     vim("|a\nb", "css").keys("gcj").is("|/* a */\n/* b */");
     vim("|/* a */\n/*b*/", "css").keys("gcj").is("|a\nb");
+    // Blanks are spaces and tabs: text after the closer is no part of it.
+    vim("|/* a */ \t", "css").keys("gcc").is("|a");
+    vim("|/* a */\u3000", "css").keys("gcc").is("|/* /* a */\u3000 */");
     vim("  |<p>", "markdown").keys("gcc").is("  |<!-- <p> -->");
   });
 

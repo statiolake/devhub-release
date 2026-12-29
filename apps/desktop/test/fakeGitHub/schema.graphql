@@ -103,6 +103,7 @@ type ProjectV2 {
   id: ID!
   number: Int
   title: String
+  url: URI
   owner: RepositoryOwner
   field(name: String!): ProjectV2FieldConfiguration
 }

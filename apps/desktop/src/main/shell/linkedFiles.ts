@@ -10,6 +10,7 @@
  * here by the others who look one up.
  */
 
+import type { FilePlace } from "../../model/editorFileAt.js";
 import { paneOfAgent } from "../pane/ports.js";
 import type { OpenSplit } from "../../ipc/editor.js";
 import {
@@ -20,10 +21,7 @@ import {
 import { rootsOn } from "./openNamed.js";
 import type { ResolvedPath } from "../cli/canonical.js";
 import { checkLinkedFile, requireFile } from "./fileGone.js";
-import type { FileSelection } from "../cli/fileSelection.js";
 import { workspaceRootFor } from "../cli/resolve.js";
-import type { FileRange } from "../../ipc/conversation.js";
-import { fileSelection } from "../agent/conversation/pathLinks.js";
 import { routeAgentOpen } from "../cli/route.js";
 import { type AgentId, type WorkspaceId } from "../../model/ids.js";
 import { Refusal } from "../../model/refusal.js";
@@ -32,10 +30,12 @@ import type { AppModel } from "../../model/appModel.js";
 import type { TreeLayout } from "../pane/treeLayout.js";
 import type { CliOpens } from "./cliOpens.js";
 import type { LeaderTurns } from "../orchestrator/leaderTurns.js";
-import type { OrchestratorService } from "../orchestrator/orchestratorService.js";
 import { AgentNotOpen, WorkspaceNotOpen } from "../../model/notOpen.js";
 import { machineCalled } from "../../model/machineName.js";
 import type { SourceLocation } from "../../model/configError.js";
+import type { ExtensionHosts } from "../extensionHosts/hosts.js";
+import type { AgentHosts } from "./agentHosts.js";
+import type { OrchestratorHome } from "./orchestratorHome.js";
 
 export interface LinkedFilesPorts {
 	/** The model as it is when asked. */
@@ -45,18 +45,13 @@ export interface LinkedFilesPorts {
 	/** Where a file goes once it is known which: the one way it is put in an Editor. */
 	readonly cliOpens: Pick<CliOpens, "openRouted" | "handToEditor">;
 	/** The machine an open Agent runs on. */
-	readonly machineOfAgent: (agentId: AgentId) => MachineId | undefined;
-	readonly isOrchestratorAgent: (agentId: AgentId) => boolean;
-	readonly orchestrator: () => Pick<
-		OrchestratorService,
-		"orchestratorAgentId"
-	> & { readonly leaderTurns: Pick<LeaderTurns, "isFork"> };
+	readonly machineOfAgent: AgentHosts["machineOfAgent"];
+	readonly isOrchestratorAgent: OrchestratorHome["isOrchestratorAgent"];
+	readonly orchestrator: () => {
+		readonly leaderTurns: Pick<LeaderTurns, "leads">;
+	};
 	/** A file offered to the extension that holds file links: whether it took it. */
-	readonly offerFile: (
-		workspaceId: WorkspaceId,
-		path: string,
-		line: number | undefined,
-	) => Promise<boolean>;
+	readonly offerFile: ExtensionHosts["offerFile"];
 	/** Show a Workspace's Editor, at its pane, for the person. */
 	readonly showWorkspacePage: (
 		workspaceId: WorkspaceId,
@@ -86,7 +81,7 @@ export class LinkedFiles {
 	async openFromConversation(
 		agentId: AgentId,
 		path: string,
-		selection: FileSelection | undefined,
+		selection: FilePlace | undefined,
 		over = false,
 	): Promise<void> {
 		const machine = this.agentMachine(agentId);
@@ -175,14 +170,14 @@ export class LinkedFiles {
 	/**
 	 * A `devhub:file` link, clicked (`model/devhubLink.ts`): the file, on the
 	 * machine of the Workspace the page found holding it, opened in that
-	 * Workspace's workbench the way \`devhub <file>\` opens one — an explicit
+	 * Workspace's Editor the way `devhub <file>` opens one — an explicit
 	 * move, so the Workspace is a place in Back and Forward at once. The
 	 * Workspace must hold it: a link cannot open a file anywhere else.
 	 */
 	async openLinkedFile(
 		workspaceId: WorkspaceId,
 		path: string,
-		range: FileRange | undefined,
+		range: FilePlace | undefined,
 	): Promise<void> {
 		const { workspace, target } = await this.#linkedIn(workspaceId, path);
 		if (
@@ -202,17 +197,13 @@ export class LinkedFiles {
 			!this.#ports.isOrchestratorAgent(context.agentId) &&
 			this.#ports.model().workspaceForAgent(context.agentId)?.id ===
 				workspace.id &&
-			(await this.#ports.offerFile(
-				workspace.id,
-				target.path,
-				fileSelection(range)?.line,
-			))
+			(await this.#ports.offerFile(workspace.id, target.path, range?.line))
 		)
 			return;
 		await this.#ports.cliOpens.openRouted(
 			{ kind: "workspace", workspace, reason: "containing" },
 			target,
-			fileSelection(range),
+			range,
 			undefined,
 			this.#ports.model().selection,
 			"explicit",
@@ -235,11 +226,7 @@ export class LinkedFiles {
 				folders.push(folder);
 		};
 		add(own?.root);
-		const orchestrator = this.#ports.orchestrator();
-		if (
-			agentId === orchestrator.orchestratorAgentId ||
-			orchestrator.leaderTurns.isFork(agentId)
-		) {
+		if (this.#ports.orchestrator().leaderTurns.leads(agentId)) {
 			const machine = this.agentMachine(agentId);
 			for (const workspace of model.workspaces)
 				if (

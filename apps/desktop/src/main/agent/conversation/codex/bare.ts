@@ -3,6 +3,7 @@
  * and its one-shot mode.
  */
 
+import { CODEX_KEYS } from "../../../../model/cliDefaults.js";
 import { isRecord } from "../../../../model/record.js";
 import { type SessionId, asSessionId } from "../../../../model/ids.js";
 import {
@@ -12,8 +13,7 @@ import {
 	type OneShotReply,
 } from "../bare.js";
 import type { JsonValue } from "./protocol/serde_json/JsonValue.js";
-import type { AskForApproval } from "./protocol/v2/AskForApproval.js";
-import type { SandboxMode } from "./protocol/v2/SandboxMode.js";
+import type { ThreadStartParams } from "./protocol/v2/ThreadStartParams.js";
 
 /**
  * Codex's features that each bring the model a tool, turned off by name
@@ -36,12 +36,14 @@ const CODEX_TOOL_FEATURES = [
 ] as const;
 
 /** What a bare thread is opened with, on top of what every thread is. */
-export interface CodexBareThread {
-	readonly baseInstructions: string;
-	readonly approvalPolicy: AskForApproval;
-	readonly sandbox: SandboxMode;
-	readonly config: { readonly [key: string]: JsonValue };
-}
+export type CodexBareThread = {
+	readonly [K in
+		| "baseInstructions"
+		| "approvalPolicy"
+		| "sandbox"]: NonNullable<ThreadStartParams[K]>;
+} & {
+	readonly config: Readonly<Record<string, JsonValue>>;
+};
 
 /**
  * `thread/start` (and `thread/resume`, `thread/fork`) parameters of a bare
@@ -95,7 +97,7 @@ export const CODEX_ONE_SHOT: OneShotCli = {
 			"--json",
 			"--sandbox",
 			bare.sandbox,
-			...override("approval_policy", bare.approvalPolicy as JsonValue),
+			...override(CODEX_KEYS.approval, bare.approvalPolicy as JsonValue),
 			...override("model_instructions_file", instructionsFile),
 			...Object.entries(bare.config).flatMap(([key, value]) =>
 				override(key, value),
@@ -117,9 +119,8 @@ function reply(read: OneShotRead): OneShotReply {
 	let lastError: string | undefined;
 	for (const event of read.messages) {
 		const message = (value: unknown) =>
-			isRecord(value) &&
-			typeof (value as Record<string, unknown>)["message"] === "string"
-				? ((value as Record<string, unknown>)["message"] as string)
+			isRecord(value) && typeof value["message"] === "string"
+				? value["message"]
 				: undefined;
 		switch (event["type"]) {
 			case "thread.started":
@@ -129,10 +130,10 @@ function reply(read: OneShotRead): OneShotReply {
 				const item = event["item"];
 				if (
 					isRecord(item) &&
-					(item as Record<string, unknown>)["type"] === "agent_message" &&
-					typeof (item as Record<string, unknown>)["text"] === "string"
+					item["type"] === "agent_message" &&
+					typeof item["text"] === "string"
 				)
-					text = (item as Record<string, unknown>)["text"] as string;
+					text = item["text"];
 				break;
 			}
 			case "turn.completed":

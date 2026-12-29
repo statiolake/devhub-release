@@ -1,3 +1,4 @@
+import { OWNER } from "../terminal/tmux.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../model/workspace.js";
 import type { Agent } from "../../model/agent.js";
@@ -6,6 +7,7 @@ import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
 import { AgentStarts } from "./agentStarts.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import type { AgentHosts } from "./agentHosts.js";
+import { aMachine } from "../runtime/runtime.testKit.js";
 
 const WORKSPACE = workspaceId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
 const AGENT = agentId("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
@@ -31,17 +33,15 @@ function starting(
 	const removeTree = vi.fn(() => Promise.resolve());
 	const starts = new AgentStarts(
 		{
+			owner: OWNER,
 			model: () =>
 				fakeOf("AppModel", {
 					agent: () => agent,
 					workspace: () => fakeOf<Workspace>("Workspace", { machine: "local" }),
 				}),
 			machineRuntime: () =>
-				fakeOf("Runtime", {
+				aMachine({
 					removeTree,
-					ptyPlan: undefined,
-					deepestExisting: undefined,
-					linkAt: () => Promise.resolve(undefined),
 				}),
 			report: () => {},
 		},
@@ -94,7 +94,10 @@ describe("an Agent's launch", () => {
 
 		made();
 		await vi.waitFor(() =>
-			expect(sessions.terminate).toHaveBeenCalledWith("local", AGENT),
+			expect(sessions.terminate).toHaveBeenCalledWith({
+				machine: "local",
+				agentId: AGENT,
+			}),
 		);
 		expect(await starts.close(AGENT)).toBe(false);
 	});
@@ -144,6 +147,9 @@ describe("an Agent's launch", () => {
 		await vi.waitFor(() =>
 			expect(closed.removeTree).toHaveBeenCalledWith("/home/user/state/agent"),
 		);
-		expect(closed.sessions.terminate).toHaveBeenCalledWith("local", AGENT);
+		expect(closed.sessions.terminate).toHaveBeenCalledWith({
+			machine: "local",
+			agentId: AGENT,
+		});
 	});
 });

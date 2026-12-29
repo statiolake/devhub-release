@@ -7,12 +7,11 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KeyboardPlacementWire } from "../../ipc/window";
-import {
-  installPageKeyboard,
-  registerRegion,
-  resetKeyboardForTests,
-} from "../window/keyboard";
+import { registerRegion, resetKeyboardForTests } from "../window/keyboard";
 import { installFinds, registerFind, type PageFind } from "./finds";
+import { pageKeyboard } from "../window/keyboard.testKit.js";
+import { aPageId } from "../../model/ids.testKit.js";
+import { terminalPane } from "../conversation/windowPane.testKit.js";
 
 let place: (placement: KeyboardPlacementWire) => void;
 let press: (act: "open" | "next" | "previous") => void;
@@ -22,20 +21,15 @@ let ends: (() => void)[] = [];
 function page(id: string): HTMLElement {
   const element = document.createElement("div");
   document.body.append(element);
-  ends.push(
-    registerRegion(
-      { kind: "page", workspaceId: "w", of: "terminal", page: id } as never,
-      element,
-    ),
-  );
+  ends.push(registerRegion(terminalPane(aPageId(id)), element));
   return element;
 }
 
 const on = (id: string, sequence: number) =>
   place({
-    identity: { kind: "page", workspaceId: "w", of: "terminal", page: id },
+    identity: terminalPane(aPageId(id)),
     sequence,
-  } as never);
+  });
 
 function find(element: HTMLElement, open = false): PageFind {
   return { element: () => element, open, act: vi.fn() };
@@ -44,16 +38,11 @@ function find(element: HTMLElement, open = false): PageFind {
 beforeEach(() => {
   findHere.mockClear();
   ends = [
-    installPageKeyboard({
+    pageKeyboard({
       onPlaceKeyboard: (listener) => {
         place = listener;
         return () => undefined;
       },
-      onBrowserPageFocus: () => () => undefined,
-      documentTookKeys: () => undefined,
-      contentFocused: () => undefined,
-      keyboardLanded: () => undefined,
-      keyboardChecked: () => undefined,
     }),
     installFinds({
       onFindInPage: (listener) => {
@@ -100,7 +89,7 @@ describe("the finds", () => {
     const a = find(page("a"));
     ends.push(registerFind(a));
     on("a", 1);
-    place({ identity: { kind: "picker" }, sequence: 2 } as never);
+    place({ identity: { kind: "picker" }, sequence: 2 });
     expect(findHere).toHaveBeenLastCalledWith("closed");
     press("open");
     expect(a.act).toHaveBeenCalledWith("open");
@@ -113,17 +102,7 @@ describe("the finds", () => {
     // A child's find is known before its pane's region is.
     ends.push(registerFind(find(element)));
     expect(findHere).toHaveBeenLastCalledWith("none");
-    ends.push(
-      registerRegion(
-        {
-          kind: "page",
-          workspaceId: "w",
-          of: "terminal",
-          page: "late",
-        } as never,
-        element,
-      ),
-    );
+    ends.push(registerRegion(terminalPane(aPageId("late")), element));
     expect(findHere).toHaveBeenLastCalledWith("closed");
   });
 });

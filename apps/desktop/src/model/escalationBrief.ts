@@ -16,11 +16,15 @@
  * Pure: no DOM, no Node.
  */
 
+import type { Task } from "./tasks.js";
 import { blankText } from "./blankText.js";
-import { parseGitHubItemUrl } from "./github.js";
+import { type GitHubItem, gitHubItemUrl } from "./github.js";
 import { withoutCode } from "./markdownCode.js";
 import { taskMark, type TaskId } from "./orchestrationIds.js";
 import type { PendingStep } from "./projectWorkflow.js";
+import { raisedForAStep, STEPLESS_CRITERION } from "./ruleCards.js";
+import { textParts } from "./textParts.js";
+import { findUrls } from "./urlText.js";
 
 /**
  * Words that point at something outside the brief — an earlier question,
@@ -29,6 +33,9 @@ import type { PendingStep } from "./projectWorkflow.js";
  */
 const OUTSIDE_REFERENCES =
   /前回|先ほど|先程|さっき|例の件|上記の?(?:タスク|件|エスカレーション|質問)|(?:以前|前|過去)の(?:質問|エスカレーション|回答)|この前の|\bas (?:discussed|mentioned) (?:before|earlier|previously)\b|\b(?:previous|earlier|last) (?:escalation|question)\b/giu;
+
+/** A link's or a picture's target in Markdown, with one pair of brackets in it at most. */
+const LINK_TARGET = /\]\(((?:[^()\s]|\([^()\s]*\))*)\)/gu;
 
 /** `markdown` without what is no prose: its code and its display math. */
 function prose(markdown: string): string {
@@ -47,11 +54,13 @@ interface NumberReference {
 }
 
 function numberReferences(text: string): NumberReference[] {
-  const plain = prose(text)
+  const linked = prose(text)
     // A URL or a link's target is a full reference, not a bare one.
-    .replace(/\]\([^)\s]*\)/gu, "]")
-    .replace(/<?\b(?:https?|devhub):[^\s>)]+>?/gu, " ")
+    .replace(LINK_TARGET, "]")
     .replace(/&#\d+;/gu, " ");
+  const plain = textParts(linked, findUrls(linked))
+    .map((part) => (typeof part === "string" ? part : " "))
+    .join("");
   const found: NumberReference[] = [];
   for (const match of plain.matchAll(
     /\b(PR|Pull Request|pull request|Issue|issue|プルリク(?:エスト)?)\s*#?\s*(\d+)\b(?!\s*[件つ])|(?<![\w/&#])#(\d+)\b/gu,
@@ -88,16 +97,16 @@ export function bareReferences(
 
 /** The URLs a body carries: raw, in `<…>`, or as a link's target. */
 export function urlsIn(markdown: string): readonly string[] {
-  return [...markdown.matchAll(/\b(?:https?|devhub):[^\s<>)\]]+/gu)].map(
-    (match) => match[0],
+  // Apart from what is written right after it (`](url)|`, `](url),[`).
+  return findUrls(markdown.replace(LINK_TARGET, "] $1 ")).map(
+    (one) => one.href,
   );
 }
 
 /** The words that point outside the escalation, in its title and body. */
-function outsideReferences(request: {
-  readonly title: string;
-  readonly body: string;
-}): string[] {
+function outsideReferences(
+  request: Pick<ScreenedReport, "title" | "body">,
+): string[] {
   return [
     ...new Set(
       [
@@ -113,8 +122,8 @@ export interface ScreenedReport {
   readonly title: string;
   readonly body: string;
   readonly links: readonly string[];
-  /** Its task's own pull requests, by key (`pullKeysOf`). */
-  readonly ownPulls: readonly string[];
+  /** Its task's own pull requests. */
+  readonly ownPulls: readonly GitHubItem[];
 }
 
 /** The heading the pre-checks are put to a screener under. */
@@ -146,7 +155,13 @@ export type StepFacts =
 /** What `stepFactsLine` is headed with, for whoever screens to refer to it by. */
 export const STEP_FACTS_NAME = "このタスクの工程";
 
-const STEP_FACTS_HEAD = `${STEP_FACTS_NAME} (DevHub が読んだ事実):`;
+/** The head of a line of facts called `name`: whose reading they are. */
+const factsHead = (name: string) => `${name} (DevHub が読んだ事実):`;
+
+const STEP_FACTS_HEAD = factsHead(STEP_FACTS_NAME);
+
+/** What whoever screens is told while no step of the task waits for an approval. */
+export const NO_STEP_ASKED_FOR = "--step を付けて上げ直すよう求めてはいけない";
 
 /**
  * The step facts of task `task`, said to whoever screens its escalation —
@@ -158,8 +173,7 @@ const STEP_FACTS_HEAD = `${STEP_FACTS_NAME} (DevHub が読んだ事実):`;
  */
 export function stepFactsLine(task: TaskId, facts: StepFacts): string {
   const name = taskMark(task);
-  const never =
-    "--step を付けて上げ直すよう求めてはいけない (基準 4 はこのエスカレーションには当てはまらない)";
+  const never = `${NO_STEP_ASKED_FOR} (${STEPLESS_CRITERION} はこのエスカレーションには当てはまらない)`;
   switch (facts.kind) {
     case "none":
       return `${STEP_FACTS_HEAD} ${name} は工程 (承認の段) のないタスクです。このタスクのエスカレーションには --step を付けられない (付けると断られる) ので、${never}。`;
@@ -168,7 +182,7 @@ export function stepFactsLine(task: TaskId, facts: StepFacts): string {
     case "unknown":
       return facts.steps.length === 0
         ? `${STEP_FACTS_HEAD} ${name} の工程はまだ読めていません (Issue をまだ読めていない)。承認待ちの工程があるとは分からないので、${never}。`
-        : `${STEP_FACTS_HEAD} ${name} のワークフローの工程は ${facts.steps.map((one) => `「${one}」`).join("、")} ですが、どれが承認待ちかはまだ読めていません。本文がそのどれかの工程が守る動きをしてよいかを聞いているときだけ基準 4 を当てはめ、ほかのときは --step を付けて上げ直すよう求めてはいけない。`;
+        : `${STEP_FACTS_HEAD} ${name} のワークフローの工程は ${facts.steps.map((one) => `「${one}」`).join("、")} ですが、どれが承認待ちかはまだ読めていません。本文がそのどれかの工程が守る動きをしてよいかを聞いているときだけ${STEPLESS_CRITERION} を当てはめ、ほかのときは ${NO_STEP_ASKED_FOR}。`;
     case "pending": {
       const steps = facts.pending
         .map(
@@ -176,7 +190,7 @@ export function stepFactsLine(task: TaskId, facts: StepFacts): string {
             `「${one.step}」(${one.gates === "enter" ? `状態「${one.state}」に入る` : `今の状態「${one.state}」から出る`})`,
         )
         .join("、");
-      return `${STEP_FACTS_HEAD} ${name} のワークフローには、まだマスターの承認がない工程があります: ${steps}。--step のない問いがそのどれかの動きをしてよいかを聞いているなら、答えても工程の承認は記録されません: escalation new --task ${String(task)} --step <工程> … で上げ直すよう差し戻す (基準 4)。そうでない問いには --step を求めない。`;
+      return `${STEP_FACTS_HEAD} ${name} のワークフローには、まだマスターの承認がない工程があります: ${steps}。--step のない問いがそのどれかの動きをしてよいかを聞いているなら、答えても工程の承認は記録されません: ${raisedForAStep(String(task))}よう差し戻す (${STEPLESS_CRITERION})。そうでない問いには --step を求めない。`;
     }
   }
 }
@@ -193,20 +207,17 @@ export const CARD_FACTS_NAME = "このタスクの Issue と PR";
  */
 export function cardFactsLine(
   task: TaskId,
-  cards: {
-    readonly issue: string | undefined;
-    readonly pulls: readonly string[];
-  },
+  cards: Pick<Task, "issue" | "pulls">,
 ): string {
   const issue =
     cards.issue === undefined
       ? "Issue はありません"
-      : `Issue は ${cards.issue}`;
+      : `Issue は ${gitHubItemUrl(cards.issue)}`;
   const pulls =
     cards.pulls.length === 0
       ? "PR はまだありません"
-      : `PR は ${cards.pulls.join("、")}`;
-  return `${CARD_FACTS_NAME} (DevHub が読んだ事実): ${taskMark(task)} の ${issue}。${pulls}。ないものの URL は上げた本人にも書けないので、求めてはいけない。`;
+      : `PR は ${cards.pulls.map(gitHubItemUrl).join("、")}`;
+  return `${factsHead(CARD_FACTS_NAME)} ${taskMark(task)} の ${issue}。${pulls}。ないものの URL は上げた本人にも書けないので、求めてはいけない。`;
 }
 
 /**
@@ -217,12 +228,7 @@ export function cardFactsLine(
  * request by number alone is the commonest slip.
  */
 export function screeningConcerns(report: ScreenedReport): readonly string[] {
-  const own = new Set(
-    report.ownPulls.flatMap((key) => {
-      const item = parseGitHubItemUrl(key);
-      return item === undefined ? [] : [String(item.number)];
-    }),
-  );
+  const own = new Set(report.ownPulls.map(({ number }) => String(number)));
   const lines: string[] = [];
   for (const one of numberReferences(report.title))
     lines.push(

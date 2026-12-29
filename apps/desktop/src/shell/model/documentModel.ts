@@ -26,15 +26,15 @@
  * frame.
  */
 
-import type { ConfirmationId } from "../../model/intents";
+import type { ModalShows } from "../../ipc/modals";
+import { useSame } from "../useSame";
 import { GITHUB_IDLE } from "../../model/githubHealth";
 import { Listeners } from "../../model/listeners";
 import { useCallback, useRef, useSyncExternalStore } from "react";
 import type {
-  AppIntentWire,
+  PageIntent,
   AppOutcomeWire,
   AppSnapshotWire,
-  ConfirmationPurposeWire,
   ContextWire,
   OrchestratorPlaceWire,
   OrchestratorViewStateWire,
@@ -151,10 +151,7 @@ export interface Model extends PushedParts {
 export type DocumentPart = keyof Model;
 
 /** What a dispatch came back asking to have confirmed. */
-export interface PendingConfirmation {
-  readonly confirmationId: ConfirmationId;
-  readonly purpose: ConfirmationPurposeWire;
-}
+export type PendingConfirmation = ModalShows<"close-confirmation">;
 
 function windowSize(): Size {
   return { width: window.innerWidth, height: window.innerHeight };
@@ -164,6 +161,11 @@ interface Listener {
   readonly parts: ReadonlySet<DocumentPart>;
   readonly heard: () => void;
 }
+
+/** A part of the preview; `null` for a part ends it. */
+export type LayoutPreviewChange = {
+  readonly [K in keyof LayoutPreview]?: LayoutPreview[K] | null;
+};
 
 export class DocumentModel {
   #model: Model;
@@ -217,7 +219,7 @@ export class DocumentModel {
    * and answered. A refusal is raised.
    */
   readonly dispatch = async (
-    intent: AppIntentWire,
+    intent: PageIntent,
     confirm: (confirmation: PendingConfirmation) => void = this.#askMain,
   ): Promise<AppOutcomeWire | undefined> => {
     // Asked first, then drawn: main starts on it while the document draws.
@@ -247,7 +249,7 @@ export class DocumentModel {
    * answer (`Call.afterSaid`, `ipc/calls.ts`), wherever it went. So is what the
    * Orchestrator's pane is told to show.
    */
-  foresee(intent: AppIntentWire, asked: Promise<unknown>): void {
+  foresee(intent: PageIntent, asked: Promise<unknown>): void {
     this.#foreseeView(intent, asked);
     if (intent.type !== "select_context" || intent.context.kind !== "workspace")
       return;
@@ -270,7 +272,7 @@ export class DocumentModel {
   /** The Orchestrator's diagram as it was last said, its popover with it: what leaving a task's page comes back to. */
   #under: OrchestratorPlaceWire = GRAPH_VIEW;
 
-  #foreseeView(intent: AppIntentWire, asked: Promise<unknown>): void {
+  #foreseeView(intent: PageIntent, asked: Promise<unknown>): void {
     const { preview, snapshot } = this.#model;
     // The page's own address says it (the phone), and has moved already.
     if (preview.here?.view !== undefined) return;
@@ -304,9 +306,7 @@ export class DocumentModel {
   };
 
   /** What the document says now changes; `null` for a part ends it. */
-  preview(change: {
-    readonly [K in keyof LayoutPreview]?: LayoutPreview[K] | null;
-  }): void {
+  preview(change: LayoutPreviewChange): void {
     const next: Record<string, unknown> = { ...this.#model.preview };
     for (const [key, value] of Object.entries(change))
       if (value === null || value === undefined || value === false)
@@ -488,12 +488,10 @@ export function useModel<T>(
   const held = useRef<
     { model: Model; select: (model: Model) => T; view: T } | undefined
   >(undefined);
-  const key = parts.join();
+  const same = useSame(parts, (some) => some.join());
   const subscribe = useCallback(
-    (heard: () => void) =>
-      model.subscribe(key.split(",") as DocumentPart[], heard),
-    // `key` stands for `parts`, whose identity is the caller's.
-    [model, key],
+    (heard: () => void) => model.subscribe(same, heard),
+    [model, same],
   );
   const view = () => {
     const now = model.get();

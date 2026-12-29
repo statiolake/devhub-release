@@ -1,9 +1,13 @@
+import { coded } from "../../model/vimErrors";
 import { describe, expect, it } from "vitest";
 import {
   appendText,
   completeNames,
   completionTarget,
+  type CompletionTarget,
+  escapeName,
   expandFileName,
+  namesTyped,
   insertLines,
   rangeText,
   resolveFileName,
@@ -17,15 +21,28 @@ const env: NameEnv = {
   alternate: "/ws/README.md",
   ofBuffer: (n) => (n === 3 ? "/ws/three.txt" : undefined),
 };
-const path = (arg: string, e: NameEnv = env) => resolveFileName(arg, e);
+/** The path of the machine's file `arg` names, or the error. */
+const path = (arg: string, e: NameEnv = env) => {
+  const file = resolveFileName(arg, e);
+  if ("error" in file) return file;
+  expect(file.on).toBe("machine");
+  return { text: file.path };
+};
+
+/** What a typed name completes, which must be something. */
+function found(target: ReturnType<typeof completionTarget>): CompletionTarget {
+  if (target === undefined || "error" in target)
+    throw new Error(target?.error.words ?? "nothing is completed");
+  return target;
+}
 
 describe("file names", () => {
   it("are relative to the Workspace's folder", () => {
     expect(path("README.md")).toEqual({ text: "/ws/README.md" });
     expect(path("./src/../b.ts")).toEqual({ text: "/ws/b.ts" });
     expect(path("../other/c.ts")).toEqual({ text: "/other/c.ts" });
-    expect(path("  src/a.ts ")).toEqual({ text: "/ws/src/a.ts" });
-    expect(path("")).toEqual({ error: "E32: ファイル名がありません" });
+    expect(path("src/a.ts")).toEqual({ text: "/ws/src/a.ts" });
+    expect(path("")).toEqual({ error: coded("E32", "ファイル名がありません") });
   });
 
   it("/ is absolute and ~ the machine's home", () => {
@@ -35,7 +52,7 @@ describe("file names", () => {
     expect(path("~x/y")).toEqual({ text: "/ws/~x/y" });
     expect(path("a~b")).toEqual({ text: "/ws/a~b" });
     expect(path("~/x", { root: "/ws" })).toMatchObject({
-      error: expect.stringMatching(/^E474/u) as string,
+      error: { code: "E474" },
     });
   });
 
@@ -64,16 +81,16 @@ describe("file names", () => {
     expect(path("#")).toEqual({ text: "/ws/README.md" });
     expect(path("#3:r.bak")).toEqual({ text: "/ws/three.bak" });
     expect(path("#9")).toMatchObject({
-      error: expect.stringMatching(/^E194/u) as string,
+      error: { code: "E194" },
     });
     expect(path("#", { root: "/ws" })).toMatchObject({
-      error: expect.stringMatching(/^E194/u) as string,
+      error: { code: "E194" },
     });
   });
 
   it("no current file is E499", () => {
     expect(path("%:h/x", { root: "/ws" })).toMatchObject({
-      error: expect.stringMatching(/^E499/u) as string,
+      error: { code: "E499" },
     });
   });
 
@@ -83,6 +100,16 @@ describe("file names", () => {
     expect(path("my\\ notes.md")).toEqual({ text: "/ws/my notes.md" });
     expect(path("my notes.md")).toEqual({ text: "/ws/my notes.md" });
     expect(path("a*b")).toEqual({ text: "/ws/a*b" });
+  });
+
+  it("a name completed is the file it was made of, whatever is in it", () => {
+    for (const name of ["a b", "100%", "#1", "a\\b", "a\\ b", "a\tb"])
+      expect(path(escapeName(name))).toEqual({ text: `/ws/${name}` });
+  });
+
+  it("names typed one after another are parted by the blanks not escaped", () => {
+    expect(namesTyped(" a\\ b  c\\\\ d ")).toEqual(["a\\ b", "c\\\\", "d"]);
+    expect(namesTyped(" ")).toEqual([]);
   });
 });
 
@@ -164,9 +191,7 @@ describe("completing the typed directory", () => {
       typedDirectory: "src/",
       prefix: "ma",
     });
-    expect(completeNames({ ...(target as object) } as never, entries)).toEqual([
-      "src/main.ts",
-    ]);
+    expect(completeNames(found(target), entries)).toEqual(["src/main.ts"]);
     expect(completionTarget("~/", env)).toMatchObject({
       directory: "/Users/me",
     });
@@ -174,14 +199,14 @@ describe("completing the typed directory", () => {
   });
 
   it("puts / after directories, hides dotfiles unless asked, escapes blanks", () => {
-    const all = completionTarget("", env) as never;
+    const all = found(completionTarget("", env));
     expect(completeNames(all, entries)).toEqual([
       "README.md",
       "main.ts",
       "my\\ notes",
       "src/",
     ]);
-    const dot = completionTarget(".", env) as never;
+    const dot = found(completionTarget(".", env));
     expect(completeNames(dot, entries)).toEqual([".git/"]);
   });
 });

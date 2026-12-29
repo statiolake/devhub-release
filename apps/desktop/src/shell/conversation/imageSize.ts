@@ -14,23 +14,19 @@
  * then drawn in a box of a fixed shape instead.
  */
 
+import { type Size, hasNoArea } from "../../model/geometry";
+import { dataUrlOf } from "../../model/bytes";
 import { bytesSay, pictureKindOf, textHead } from "../../model/pictures";
 import { svgSays } from "./svgSays";
 import { fromBase64 } from "../../model/base64";
 
-export interface PictureSize {
-  readonly width: number;
-  readonly height: number;
-}
-
 /** The largest side any header is believed about; a bigger one is a lie. */
 const MAX_SIDE = 1 << 16;
 
-function sized(width: number, height: number): PictureSize | undefined {
+function sized(width: number, height: number): Size | undefined {
   return Number.isFinite(width) &&
     Number.isFinite(height) &&
-    width > 0 &&
-    height > 0 &&
+    !hasNoArea({ width, height }) &&
     width <= MAX_SIDE &&
     height <= MAX_SIDE
     ? { width, height }
@@ -47,20 +43,20 @@ const u32be = (b: Uint8Array, at: number) =>
 const i32le = (b: Uint8Array, at: number) =>
   b[at]! | (b[at + 1]! << 8) | (b[at + 2]! << 16) | (b[at + 3]! << 24);
 
-function pngSize(b: Uint8Array): PictureSize | undefined {
+function pngSize(b: Uint8Array): Size | undefined {
   if (b.length < 24 || !bytesSay(b, "IHDR", 12)) {
     return undefined;
   }
   return sized(u32be(b, 16), u32be(b, 20));
 }
 
-function gifSize(b: Uint8Array): PictureSize | undefined {
+function gifSize(b: Uint8Array): Size | undefined {
   if (b.length < 10) return undefined;
   return sized(u16le(b, 6), u16le(b, 8));
 }
 
 /** The first start-of-frame marker's size, walking the segments to it. */
-function jpegSize(b: Uint8Array): PictureSize | undefined {
+function jpegSize(b: Uint8Array): Size | undefined {
   let at = 2;
   while (at + 9 < b.length) {
     if (b[at] !== 0xff) return undefined;
@@ -88,7 +84,7 @@ function jpegSize(b: Uint8Array): PictureSize | undefined {
   return undefined;
 }
 
-function webpSize(b: Uint8Array): PictureSize | undefined {
+function webpSize(b: Uint8Array): Size | undefined {
   if (b.length < 30) return undefined;
   if (bytesSay(b, "VP8 ", 12)) {
     return sized(u16le(b, 26) & 0x3fff, u16le(b, 28) & 0x3fff);
@@ -103,14 +99,14 @@ function webpSize(b: Uint8Array): PictureSize | undefined {
   return undefined;
 }
 
-function bmpSize(b: Uint8Array): PictureSize | undefined {
+function bmpSize(b: Uint8Array): Size | undefined {
   if (b.length < 26) return undefined;
   return sized(Math.abs(i32le(b, 18)), Math.abs(i32le(b, 22)));
 }
 
 /** Where each kind (`PICTURE_KINDS`) says its size; an AVIF's is not read. */
 const SIZE_IN: Readonly<
-  Record<string, (bytes: Uint8Array) => PictureSize | undefined>
+  Record<string, (bytes: Uint8Array) => Size | undefined>
 > = {
   "image/png": pngSize,
   "image/gif": gifSize,
@@ -121,7 +117,7 @@ const SIZE_IN: Readonly<
 };
 
 /** A picture's size from its bytes, when its header says it. */
-export function pictureSizeOfBytes(bytes: Uint8Array): PictureSize | undefined {
+export function pictureSizeOfBytes(bytes: Uint8Array): Size | undefined {
   const kind = pictureKindOf(bytes);
   return kind === undefined ? undefined : SIZE_IN[kind.mediaType]?.(bytes);
 }
@@ -131,7 +127,7 @@ export function pictureSizeOfBytes(bytes: Uint8Array): PictureSize | undefined {
  * are lengths, else its `viewBox` at the 300px an `<img>` gives a picture
  * that names only its shape.
  */
-export function svgSize(text: string): PictureSize | undefined {
+export function svgSize(text: string): Size | undefined {
   const tag = /<svg\b[^>]*>/iu.exec(text)?.[0];
   if (tag === undefined) return undefined;
   const attribute = (name: string) =>
@@ -148,19 +144,18 @@ export function svgSize(text: string): PictureSize | undefined {
  * JPEG's frame can follow a large EXIF block, so its whole is read.
  */
 function headerBytes(url: string): Uint8Array | undefined {
-  const comma = url.indexOf(",");
-  if (!url.startsWith("data:") || comma < 0) return undefined;
-  const meta = url.slice(5, comma);
-  const body = url.slice(comma + 1);
-  if (!meta.endsWith(";base64")) {
+  const data = dataUrlOf(url);
+  if (data === undefined) return undefined;
+  const { mediaType, body } = data;
+  if (!data.base64) {
     try {
       return new TextEncoder().encode(decodeURIComponent(body.slice(0, 8192)));
     } catch {
       return undefined;
     }
   }
-  const jpeg = meta.startsWith("image/jpeg") || meta.startsWith("image/jpg");
-  const take = jpeg ? body : body.slice(0, 64);
+  const jpeg = mediaType === "image/jpeg" || mediaType === "image/jpg";
+  const take = jpeg ? body : body.slice(0, 8192);
   try {
     return fromBase64(take.slice(0, take.length - (take.length % 4)));
   } catch {
@@ -169,7 +164,7 @@ function headerBytes(url: string): Uint8Array | undefined {
 }
 
 /** A `data:` URL's picture size, when its header says it; any other URL's is not known. */
-export function pictureSizeOfUrl(url: string): PictureSize | undefined {
+export function pictureSizeOfUrl(url: string): Size | undefined {
   const bytes = headerBytes(url);
   return bytes === undefined ? undefined : pictureSizeOfBytes(bytes);
 }

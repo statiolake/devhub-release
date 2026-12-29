@@ -4,9 +4,12 @@
  * goes.
  */
 
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
+import type { AnsweredEscalation } from "../../model/escalationRules.js";
+import { subjectKey } from "../../model/subject.js";
+import { marksText } from "../../model/condition.js";
 import { profilesFor } from "../../model/orchestratorPurposes.js";
 import { shortCommit } from "../../model/github.js";
-import { type AgentId } from "../../model/ids.js";
 import type { Ledger } from "./ledger.js";
 import { taskMark, type EscalationId } from "../../model/orchestrationIds.js";
 import { escalationRef } from "../../model/raised.js";
@@ -16,6 +19,9 @@ import { answeredWords, decidedWords } from "./memberMessages.js";
 import { reasonOf } from "../../model/failure.js";
 import type { PictureUpload } from "../../ipc/orchestrator.js";
 import { EscalationError } from "../../model/escalationChecks.js";
+import { DONE_YES, SUPPRESS_YES } from "../../model/escalationKinds.js";
+import type { Task, AnswerDelivery } from "../../model/tasks.js";
+import type { TaskStore } from "./taskStore.js";
 import {
 	escalationState,
 	leaderTurnAnswerRefusal,
@@ -26,27 +32,27 @@ import {
 	picturesUnread,
 	wordsBesidePictures,
 	type Escalation,
-} from "../../model/escalations.js";
-import { DONE_YES, SUPPRESS_YES } from "../../model/escalationKinds.js";
-import type { Task, AnswerDelivery } from "../../model/tasks.js";
-import type { TaskStore, AnsweredEscalation } from "./taskStore.js";
-import {
+	type EscalationAnsweredBy,
 	LISTED_WITHOUT_NARROWING,
 	pressedOf,
 	type OtherEscalation,
 } from "../../model/escalations.js";
 import { passedWords, relatedMessage } from "./eventWords.js";
-import { checkPlacedPictures, placedPictures } from "./memberWords.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { TaskCards } from "./taskCards.js";
 import type { MemberStops } from "./memberStops.js";
 import type { LeaderTurns } from "./leaderTurns.js";
-import type { MemberWords } from "./memberWords.js";
+import {
+	checkPlacedPictures,
+	placedPictures,
+	type MemberWords,
+} from "./memberWords.js";
 import type { LeaderMemory } from "./leaderMemoryKeeper.js";
 import type { CliAsks, PressedChoice } from "./cliAsks.js";
 import type { Escalations } from "./escalations.js";
 import type { AnswerCopies } from "./answerCopies.js";
 import { answersEscalation } from "./events.js";
+import { PERMISSION_ASKED } from "../../model/requestChoices.js";
 
 /** Why a task closed on the master's 「完了」 on its `done`. */
 const CLOSE_BY_MASTER = `マスターの「${DONE_YES}」`;
@@ -55,12 +61,13 @@ const CLOSE_BY_MASTER = `マスターの「${DONE_YES}」`;
 const optionOf = ({ answer }: Escalation) =>
 	answer?.option === undefined ? {} : { option: answer.option };
 
-export interface AnswersPorts {
+export interface AnswersPorts
+	extends Pick<OrchestratorLoop, "now" | "leader" | "observe"> {
 	readonly ledger: Ledger;
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
-		"log" | "relatedEscalations" | "settings" | "acknowledged"
+		"log" | "relatedEscalations" | "settings"
 	>;
 	readonly store: Pick<
 		TaskStore,
@@ -75,20 +82,22 @@ export interface AnswersPorts {
 		| "task"
 		| "transaction"
 	>;
-	readonly now: () => number;
 	readonly cards: TaskCards;
 	readonly memory: LeaderMemory;
 	readonly cliAsks: CliAsks;
 	readonly escalations: Escalations;
 	readonly copies: AnswerCopies;
 	readonly leaderTurns: LeaderTurns;
-	/** The main leader, when there is one. */
-	readonly leader: () => AgentId | undefined;
 	readonly reviews: PlanReview;
 	readonly stops: MemberStops;
 	readonly memberWords: MemberWords;
 	readonly endings: TaskEndings;
-	readonly observe: () => void;
+}
+
+/** The words of an answer, and the open escalations it may touch. */
+interface RelatedToPick {
+	readonly text: string;
+	readonly candidates: readonly OtherEscalation[];
 }
 
 /** The person's answer, and the leader's in their place: closed, recorded and on its way in one step. */
@@ -172,10 +181,7 @@ export class Answers {
 			readonly words: string;
 		};
 		/** The related ones are to be picked and sent after it. */
-		readonly narrow?: {
-			readonly text: string;
-			readonly candidates: readonly OtherEscalation[];
-		};
+		readonly narrow?: RelatedToPick;
 	} {
 		const { escalation: answered, outcome } = this.#answerIn(
 			id,
@@ -263,7 +269,7 @@ export class Answers {
 						option: prompt.pressed.choice.label,
 					},
 				],
-				`メンバーの権限の確認への答えです。DevHub がもうエージェントの CLI に渡しました。渡す必要はありません。`,
+				`メンバーの${PERMISSION_ASKED}への答えです。DevHub がもうエージェントの CLI に渡しました。渡す必要はありません。`,
 			);
 			return { escalation: answered, observe: true, prompt };
 		}
@@ -327,9 +333,7 @@ export class Answers {
 			this.ports.memberWords.words(
 				task.id,
 				"person",
-				answeredWords(answered.id, answered.title, [
-					{ text: "", option: pressed.trim() },
-				]),
+				answeredWords(answered, [{ text: "", option: pressed.trim() }]),
 			);
 			this.ports.host.log(
 				`[devhub] ${escalationRef(answered.id)} answered by the person with 「${pressed}」 alone: for the member (${taskMark(task.id)}'s instruction)`,
@@ -422,7 +426,7 @@ export class Answers {
 			...(answered.condition === undefined
 				? []
 				: [
-						`${answered.condition.kind} ${answered.condition.subject} ${answered.condition.marks}`,
+						`${answered.condition.kind} ${subjectKey(answered.condition.subject)} ${marksText(answered.condition)}`,
 					]),
 		].join("、");
 		if (this.ports.leader() === undefined) {
@@ -508,13 +512,7 @@ export class Answers {
 				`${escalationRef(id)} は取り下げられた (${withdrawn.note ?? "取り下げ"}): 答えは送っていない。まだ要るなら、タスクで指示する。`,
 			);
 		if (asked === undefined) return this.#closedAlready(id);
-		return this.ports.store.answer(
-			id,
-			markdown,
-			this.ports.now(),
-			undefined,
-			choice,
-		);
+		return this.ports.store.answer(id, markdown, this.ports.now(), choice);
 	}
 
 	/**
@@ -532,16 +530,14 @@ export class Answers {
 	async answerFor(
 		id: EscalationId,
 		markdown: string,
-		by: {
-			readonly agentId: AgentId;
-			readonly reason: string;
+		by: Omit<EscalationAnsweredBy, "undo"> & {
 			/** The leader's words for the member (`--text`). */
 			readonly text?: string;
 		},
-	): Promise<AnsweredEscalation> {
+	): Promise<AnsweredEscalation & { readonly told: boolean }> {
 		const asked = this.ports.store.escalation(id);
 		// Closed and gone: an answer late or twice changes nothing.
-		if (asked === undefined) return this.#closedAlready(id);
+		if (asked === undefined) return { ...this.#closedAlready(id), told: false };
 		this.ports.escalations.checkNotTyping(id);
 		const refusal = leaderTurnAnswerRefusal(asked);
 		if (refusal !== undefined) throw new EscalationError(refusal);
@@ -560,38 +556,39 @@ export class Answers {
 			id,
 			markdown,
 			this.ports.now(),
+			undefined,
 			{
 				agentId: by.agentId,
 				reason: by.reason.trim(),
 				...(undo === undefined ? {} : { undo }),
 			},
 		);
-		if (outcome.kind === "unchanged") return { escalation: answered, outcome };
+		if (outcome.kind === "unchanged")
+			return { escalation: answered, outcome, told: false };
 		// The leader's answer is its words to the task's member: the task's
 		// instruction, sent by the loop (`Task.instruction`) — its `--text`,
 		// or, for a member's report it decided, the decision. A rule kind
 		// answered with no words tells the member nothing.
 		const words = by.text?.trim();
 		const taskId = answered.taskId;
-		if (this.ports.store.requireTask(taskId).tracking === true) {
-			// On a tracking task: no member to tell.
-		} else if (words !== undefined && words !== "")
-			this.ports.memberWords.words(taskId, "leader", words);
-		else if (answered.agentId !== undefined && answered.agentId !== by.agentId)
-			this.ports.memberWords.words(
-				taskId,
-				"leader",
-				decidedWords(
-					id,
-					answered.title,
-					outcome.kind === "accepted"
-						? (asked.recommendation?.text ?? markdown)
-						: markdown,
-					by.reason.trim(),
-				),
-			);
+		const said =
+			this.ports.store.requireTask(taskId).tracking === true
+				? undefined // On a tracking task: no member to tell.
+				: words !== undefined && words !== ""
+					? words
+					: answered.agentId !== undefined && answered.agentId !== by.agentId
+						? decidedWords(
+								answered,
+								outcome.kind === "accepted"
+									? (asked.recommendation?.text ?? markdown)
+									: markdown,
+								by.reason.trim(),
+							)
+						: undefined;
+		if (said !== undefined)
+			this.ports.memberWords.words(taskId, "leader", said);
 		this.ports.observe();
-		return { escalation: answered, outcome };
+		return { escalation: answered, outcome, told: said !== undefined };
 	}
 
 	/**
@@ -631,13 +628,7 @@ export class Answers {
 	 */
 	async #sendRelated(
 		answered: Escalation,
-		{
-			text,
-			candidates,
-		}: {
-			readonly text: string;
-			readonly candidates: readonly OtherEscalation[];
-		},
+		{ text, candidates }: RelatedToPick,
 	): Promise<void> {
 		const picked = await this.ports.host
 			.relatedEscalations(
@@ -659,14 +650,8 @@ export class Answers {
 		if (related.length === 0) return;
 		const message = relatedMessage(answered.id, related);
 		if (this.ports.leaderTurns.forks.followUp(answered.id, message)) return;
-		if (router !== undefined) this.ports.memory.deliver(router, message);
-	}
-
-	/** The orchestrator has read escalation `id` (`escalation show`). */
-	acknowledge(id: EscalationId): void {
-		const orchestrator = this.ports.leader();
-		if (orchestrator !== undefined)
-			this.ports.host.acknowledged(orchestrator, id);
+		if (router !== undefined)
+			this.ports.memory.deliver(router, { text: message });
 	}
 
 	/**

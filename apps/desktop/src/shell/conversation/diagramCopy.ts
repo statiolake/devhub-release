@@ -12,10 +12,11 @@
  * page's own clipboard is gated on the view having the focus.
  */
 
+import { dataUrlOf } from "../../model/bytes";
+import type { Size } from "../../model/geometry";
 import { screenDensity } from "../cssZoom";
 import { namedFailure } from "../../model/failure";
 import { svgDataUrl } from "./diagramSvg";
-import type { SvgSize } from "./svgSays";
 import { Refusal } from "../../model/refusal";
 import { fromBase64 } from "../../model/base64";
 
@@ -25,7 +26,7 @@ export const PNG_MARGIN = 16;
 
 /** The scale a picture of `size` is rasterised at. */
 export function rasterScale(
-  size: SvgSize,
+  size: Size,
   pixelRatio: number,
   margin: number = PNG_MARGIN,
 ): number {
@@ -40,7 +41,7 @@ export function rasterScale(
  */
 export async function svgToPng(
   svg: string,
-  size: SvgSize,
+  size: Size,
   background: string | undefined,
   pixelRatio: number = screenDensity(),
   margin: number = PNG_MARGIN,
@@ -57,9 +58,7 @@ export async function svgToPng(
 }
 
 /** How a picture is painted, in the canvas's pixels. */
-interface Painted {
-  readonly width: number;
-  readonly height: number;
+interface Painted extends Size {
   /** Room around it. */
   readonly room: number;
   /** What is under it (none: transparent). */
@@ -116,14 +115,15 @@ export async function pngOfPicture(
  * own, is painted as sharp as a diagram is.
  */
 export async function pngOf(url: string): Promise<Uint8Array> {
-  const comma = url.indexOf(",");
-  if (url.startsWith("data:image/png;base64,")) {
-    return fromBase64(url.slice(comma + 1));
+  const data = dataUrlOf(url);
+  if (data?.base64 === true && data.mediaType === "image/png") {
+    return fromBase64(data.body);
   }
   return pngOfPicture(url, ({ naturalWidth: width, naturalHeight: height }) => {
-    const scale = url.startsWith("data:image/svg+xml")
-      ? rasterScale({ width, height }, screenDensity(), 0)
-      : 1;
+    const scale =
+      data?.mediaType === "image/svg+xml"
+        ? rasterScale({ width, height }, screenDensity(), 0)
+        : 1;
     return {
       width: width * scale,
       height: height * scale,

@@ -2,11 +2,7 @@ import { aWebSessionId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import type { ConversationEventBatch } from "../../ipc/conversation.js";
 import { CALL_KEPT_MS, type WebAttachmentWire } from "../../ipc/webWire.js";
-import type {
-	ConversationEvent,
-	Transcript,
-	TranscriptEntry,
-} from "../../model/conversation.js";
+import type { TranscriptEntry } from "../../model/conversation.js";
 import { END_ENTRIES } from "../../model/conversationEnd.js";
 import type { AgentId } from "../../model/ids.js";
 import type { EngineToPage, PageToEngine } from "../agentEngine/protocol.js";
@@ -15,16 +11,20 @@ import {
 	type WebConversationClient,
 	WebConversations,
 } from "./webConversations.js";
+import { entryId } from "../../model/conversation.js";
+import { anAssistantEntry, delta } from "../../model/conversation.testKit.js";
+import { EMPTY_TRANSCRIPT } from "../../model/conversation.js";
 
 const A1 = "A1" as AgentId;
-const event = (text: string) =>
-	({ type: "text-delta", text }) as unknown as ConversationEvent;
-const answers = (count: number) =>
-	Array.from({ length: count }, (_, index) => ({
-		kind: "assistant",
-		id: `a${String(index)}`,
-		parent: null,
-	})) as unknown as TranscriptEntry[];
+const event = (text: string) => delta("a0", 0, text);
+/** `count` entries, each of the text `markdown`. */
+const answers = (count: number, markdown = "ok") =>
+	Array.from({ length: count }, (_, index) =>
+		anAssistantEntry({
+			id: entryId(`a${String(index)}`),
+			blocks: [{ kind: "text", markdown }],
+		}),
+	);
 
 /** The conversations over a stand-in for the engine: as `ConversationEngine` answers a page's port. */
 function fixture(entries: readonly TranscriptEntry[] = answers(2)) {
@@ -59,7 +59,7 @@ function fixture(entries: readonly TranscriptEntry[] = answers(2)) {
 								? {
 										type: "attached",
 										rid,
-										transcript: { entries } as unknown as Transcript,
+										transcript: { ...EMPTY_TRANSCRIPT, entries },
 										revision,
 									}
 								: { type: "still-followed", rid, followed },
@@ -247,10 +247,7 @@ describe("a conversation no pane shows", () => {
 describe("a long conversation", () => {
 	/** The end and `count` entries before it, of which a part holds four: up to `END_ENTRIES` it is sent whole. */
 	const large = (count: number) =>
-		answers(END_ENTRIES + count).map((entry) => ({
-			...entry,
-			text: "x".repeat(60 * 1024),
-		})) as unknown as TranscriptEntry[];
+		answers(END_ENTRIES + count, "x".repeat(60 * 1024));
 
 	/** Every part, in the order of the conversation. */
 	const partsOf = (
@@ -277,12 +274,11 @@ describe("a long conversation", () => {
 
 	it("sends an entry larger than a part by itself", async () => {
 		const [first, second, ...rest] = large(END_ENTRIES + 2);
-		const huge = { ...second!, text: "x".repeat(1024 * 1024) };
-		const { conversations, page } = fixture([
-			first!,
-			huge as unknown as TranscriptEntry,
-			...rest,
-		]);
+		const huge = anAssistantEntry({
+			id: second!.id,
+			blocks: [{ kind: "text", markdown: "x".repeat(1024 * 1024) }],
+		});
+		const { conversations, page } = fixture([first!, huge, ...rest]);
 		const answer = await opened(conversations, page().client);
 		const sizes = partsOf(conversations, answer).map((part) => part?.length);
 		expect(sizes.slice(0, 3)).toEqual([1, 1, 4]);

@@ -11,7 +11,7 @@ import { builtinRegistry } from "../core/builtins";
 import { parseExLine } from "../core/ex/parse";
 import { vim } from "../core/vim.testKit";
 import { complete, readHead, readLine } from "../../model/commandLine";
-import type { Address } from "../../model/lineHead";
+import type { LineAddress } from "../../model/lineHead";
 import {
   commandLineEntries,
   commandLineTable,
@@ -25,7 +25,7 @@ const table = commandLineTable(
 );
 
 /** The addresses as Vim would write them, one blank between two. */
-const written = (one: Address): string => {
+const written = (one: LineAddress): string => {
   const { base } = one;
   const text = {
     current: () => ".",
@@ -88,8 +88,8 @@ describe("a line's range and name", () => {
   it.each(["3.d", "3,*d", "%%d", "delx", "'", "\\x"])(
     "%s is no command in either",
     (line) => {
-      expect(parseExLine(line, registry)[0].error).toMatch(
-        /^E(?:492|14|10): /u,
+      expect(parseExLine(line, registry)[0].error?.code).toMatch(
+        /^E(?:492|14|10)$/u,
       );
       expect(readHead(table, line).command).toBeUndefined();
       expect(readLine(table, line).kind).toBe("refused");

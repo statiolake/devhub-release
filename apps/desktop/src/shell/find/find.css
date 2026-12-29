@@ -1,9 +1,9 @@
 /* The one find bar (`FindBar.tsx`): a float (`mac-float`) at the top right of
-   what it searches, holding a field and its small icon buttons. */
+   what it searches, under the pane's handle's line, holding a field and its small icon buttons. */
 .find-bar {
   position: absolute;
   z-index: var(--z-chrome);
-  top: var(--gutter);
+  top: var(--handle-line);
   right: var(--gutter);
   display: flex;
   max-width: calc(100% - 2 * var(--gutter));

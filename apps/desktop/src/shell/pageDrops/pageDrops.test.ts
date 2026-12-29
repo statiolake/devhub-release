@@ -8,7 +8,7 @@
  */
 
 import { nextMoment } from "../../model/waiting.testKit";
-import { aWorkspaceId } from "../../model/ids.testKit";
+import { aWorkspaceId, anAgentId } from "../../model/ids.testKit";
 import { fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DropPlacementWire } from "../../ipc/pageDrops";
@@ -68,10 +68,13 @@ function page(
     insert: (text) => typed.push(text),
     ...(attach === undefined ? {} : { attach }),
   });
-  unhost = connectPageNotices({
-    tellPageNotices: () => undefined,
-    onPageNoticePress: () => () => undefined,
-  });
+  unhost = connectPageNotices(
+    {
+      tellPageNotices: () => undefined,
+      onPageNoticePress: () => () => undefined,
+    },
+    () => undefined,
+  );
   return { element, field, typed };
 }
 
@@ -149,15 +152,14 @@ describe("the router", () => {
     expect(pageNotices("page:w1:editor:3")).toEqual([
       expect.objectContaining({
         key: "page-drop",
-        summary: "開けません",
-        detail: "/w/a.txt",
+        summary: "ドロップしたものを受け取れませんでした。",
+        detail: "開けません /w/a.txt",
       }),
     ]);
   });
 
   it("says a bug plainly, never its own words", async () => {
     const { field } = page("page:w1:group:g");
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     declarePageDrop("page:w1:group:g", {
       files: {
         over: () => ({ effect: "copy" }),
@@ -166,14 +168,10 @@ describe("the router", () => {
     });
     fireEvent.drop(field, { dataTransfer: rowDrag("/w/a.txt") });
     await nextMoment();
-    expect(pageNotices("page:w1:group:g")[0]?.summary).toBe(
-      "ドロップしたものを受け取れませんでした",
-    );
-    expect(JSON.stringify(pageNotices("page:w1:group:g"))).not.toContain(
-      "x is undefined",
-    );
-    expect(logged).toHaveBeenCalled();
-    logged.mockRestore();
+    const [said] = pageNotices("page:w1:group:g");
+    expect(said?.summary).toBe("ドロップしたものを受け取れませんでした。");
+    expect(said?.detail).not.toContain("x is undefined");
+    expect(said?.technical).toContain("x is undefined");
   });
 });
 
@@ -182,7 +180,7 @@ describe("a page over a page", () => {
     by: "row",
     workspaceId: aWorkspaceId("w1"),
     of: "agent",
-    page: "a1",
+    page: anAgentId("a1"),
   };
   /** What a Sidebar row's drag carries: which page it is cannot be read. */
   const carried = () => ({ types: [DRAGGED_PAGE_TYPE], dropEffect: "none" });

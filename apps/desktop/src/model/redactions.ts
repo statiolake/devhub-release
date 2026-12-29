@@ -31,10 +31,15 @@ import { hexText } from "./hexText.js";
 /** The shortest value that is masked. */
 export const MIN_MASKED = 4;
 
+const maskFor = (length: string): string => `●●●● (${length} 文字)`;
+
 /** What a value of `length` characters is shown as. */
 export function maskOf(length: number): string {
-  return `●●●● (${String(length)} 文字)`;
+  return maskFor(String(length));
 }
+
+/** The same as a sentence describes it, of any length. */
+export const MASK_FORM = maskFor("n");
 
 /** The forms of `value` that are matched, each with what replaces it. */
 function formsOf(value: string): string[] {

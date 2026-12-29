@@ -8,7 +8,9 @@ import {
 	type TranscriptEntry,
 	saidIn,
 	isOwnEntry,
+	isRunning,
 	type EntryId,
+	callTitleText,
 } from "../../model/conversation.js";
 import { isTopMessage, type TurnWords, turnAfter } from "../../model/turns.js";
 
@@ -26,7 +28,7 @@ export function forkActivity(
 		const entry = entries[at]!;
 		if (!isOwnEntry(entry)) continue;
 		if (entry.kind === "tool")
-			return entry.status === "running" ? cut(entry.title) : undefined;
+			return isRunning(entry) ? cut(callTitleText(entry.title)) : undefined;
 		if (entry.kind === "assistant") {
 			const line = saidLines(saidIn(entry)).at(-1);
 			if (line !== undefined) return cut(line);

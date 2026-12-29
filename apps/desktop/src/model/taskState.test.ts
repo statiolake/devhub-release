@@ -116,10 +116,14 @@ describe("a task's state", () => {
   it("carries what acts next on a 放置 task, and says once it is overdue that it is reported", () => {
     const event = aRow("no_progress", "leader");
     const on = { kind: "tell", rung: "leader", event: "no_progress" } as const;
-    expect(stateOf({ event })).toEqual({ kind: "neglected", on });
+    expect(stateOf({ event })).toEqual({
+      kind: "neglected",
+      on,
+      overdue: false,
+    });
     const overdue = stateOf({
       event,
-      stood: { on: "stood tell no_progress leader", ms: stepRule(on).limit },
+      stood: { on: "stood tell no_progress leader", ms: stepRule(on).limitMs },
     });
     expect(overdue).toEqual({ kind: "neglected", on, overdue: true });
     expect(taskStateWords(overdue)).toBe(

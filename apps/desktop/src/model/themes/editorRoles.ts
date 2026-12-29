@@ -251,7 +251,7 @@ export function editorRoles(theme: ThemeColours): EditorRoles {
   const rule = (
     scope: readonly string[],
     foreground: string,
-    fontStyle?: "italic" | "bold",
+    fontStyle?: TokenColor["fontStyle"],
   ): TokenColor => ({
     scope,
     foreground,

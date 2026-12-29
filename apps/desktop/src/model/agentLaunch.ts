@@ -25,17 +25,21 @@ export type AgentLaunch = Making<{
   readonly blank?: true;
 }>;
 
-/**
- * What an Agent was asked for with, over its profile: what each try of its
- * launch is made from, with the profile as the settings have it then. The
- * Agent has it until it has started (`Agent.ask`).
- */
-export interface AgentAsk {
+/** What a start has over its profile. */
+export interface OverProfile {
   /** Arguments after the profile's own. */
   readonly extraArgs: readonly string[];
   /** The session it goes on with. */
   readonly resume?: SessionId;
   readonly model?: StartModel;
+}
+
+/**
+ * What an Agent was asked for with, over its profile: what each try of its
+ * launch is made from, with the profile as the settings have it then. The
+ * Agent has it until it has started (`Agent.ask`).
+ */
+export interface AgentAsk extends OverProfile {
   /**
    * A launch that failed leaves the Agent, saying why, for the person to try
    * again or close: they asked for it, or whoever did has gone on without

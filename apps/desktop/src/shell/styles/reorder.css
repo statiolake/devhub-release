@@ -91,8 +91,8 @@
   bottom: -1px;
 }
 
-/* An Agent's words start a connector column further in than its Workspace's,
-   so its line does too — written in the same terms the connector is, in
+/* An Agent's words start an indent further in than its Workspace's, so its
+   line does too — written in the same terms the indent is, in
    `tokens.css`, because a second copy of the number is how they come apart. */
 .agent-tree [data-drop-before="true"]::after,
 .agent-tree [data-drop-after="true"]::after {

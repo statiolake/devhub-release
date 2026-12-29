@@ -15,14 +15,12 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PickerValue } from "../../picker/PickerContext";
 import { PickerContext } from "../../picker/PickerContext";
 import type { BranchListWire } from "../../../ipc/workspaceOpening";
 import { WorkspacePicker } from "./WorkspacePicker";
 import { branchItems, newBranchItem } from "./workspacePickerRows";
-import { fakeOf } from "../../../model/fake.testKit";
+import { aPickerValue } from "../../picker/pickerValue.testKit";
 
-Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
 const PLACE = { kind: "local", path: "/projects/widget" } as const;
@@ -55,27 +53,17 @@ const LIST: BranchListWire = {
   ],
 };
 
-function mount(list: BranchListWire | undefined = LIST) {
+function mount(
+  list: BranchListWire | undefined = LIST,
+  listSelectionBranches = vi.fn().mockResolvedValue(list),
+  listSshHosts = vi.fn().mockResolvedValue([]),
+) {
   const openBranchWorkspace = vi.fn().mockResolvedValue(undefined);
   const onDismiss = vi.fn();
-  const value = fakeOf<PickerValue>("PickerValue", {
-    pickerCandidates: [],
-    pickerBusy: false,
-    pickerSourceCount: 1,
-    startWorkspacePicker: vi.fn().mockResolvedValue(undefined),
-    cancelWorkspacePicker: vi.fn().mockResolvedValue(undefined),
-    selectWorkspacePicker: vi.fn(),
-    chooseWorkspaceFolder: vi.fn(),
-    listSshHosts: vi.fn().mockResolvedValue([]),
-    openSshWorkspace: vi.fn(),
-    listSelectionBranches: vi.fn().mockResolvedValue(list),
+  const value = aPickerValue({
+    listSshHosts,
+    listSelectionBranches,
     openBranchWorkspace,
-    reportFailure: vi.fn(),
-    state: undefined,
-    agentProfiles: undefined,
-    pickerLeftOut: undefined,
-    pickerUnanswered: undefined,
-    pendingConfirmation: undefined,
   });
   render(
     <PickerContext.Provider value={value}>
@@ -97,8 +85,8 @@ describe("the workspace picker's branches", () => {
     expect(items.every((item) => item.id.startsWith("devhub:branch:"))).toBe(
       true,
     );
-    expect(items.map((item) => item.searchText)).toEqual(
-      LIST.branches.map((branch) => branch.name),
+    expect(items.map((item) => item.names)).toEqual(
+      LIST.branches.map((branch) => [branch.name]),
     );
     expect(branchItems(undefined, NOW)).toEqual([]);
   });
@@ -221,6 +209,18 @@ describe("the workspace picker's branches", () => {
         undefined,
       );
     });
+  });
+
+  it("says which of its rows are missing because they could not be read", async () => {
+    mount(
+      undefined,
+      vi.fn().mockRejectedValue(new Error("git is away")),
+      vi.fn().mockRejectedValue(new Error("config is shut")),
+    );
+    await screen.findByText(/ブランチを読めませんでした/u);
+    expect(
+      screen.getByText(/SSH の設定を読めませんでした/u),
+    ).toBeInTheDocument();
   });
 
   it("is a sheet of folders when the selection is in no repository", async () => {

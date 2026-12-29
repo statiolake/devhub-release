@@ -23,8 +23,9 @@ import {
   aTrouble,
   taskMoment,
   type Said,
+  SCREENED,
 } from "./taskMoment.testKit.js";
-import { isStep, stepRule, waitMarks, type Wait } from "./wait.js";
+import { isStep, stepRule, type Wait, waitKey } from "./wait.js";
 
 /** `act` failed `tries` times in a row, tried again in five minutes. */
 const failure = (act: TaskAct, tries: number): FailedAct =>
@@ -36,12 +37,12 @@ const failure = (act: TaskAct, tries: number): FailedAct =>
     next: 360_000,
   });
 
-const draft = anEscalation({ draft: { by: "a1", at: 0 } } as never);
-const screening = anEscalation({ screening: { by: "a1" } } as never);
+const draft = anEscalation({ draft: {} });
+const screening = anEscalation({ screening: {} });
 const leaders = anEscalation({
-  screening: { by: "a1" },
-  screener: {},
-} as never);
+  screening: {},
+  screener: SCREENED,
+});
 const answer = {
   escalation: escalationId(3),
   at: 0,
@@ -115,10 +116,10 @@ describe("what a task nobody works on waits on next", () => {
       // for its whole bound, it is overdue, whatever it is.
       const late = isStep(on)
         ? nextOf(now, {
-            stood: { on: waitMarks(on), ms: stepRule(on).limit },
+            stood: { on: waitKey(on), ms: stepRule(on).limitMs },
           })
         : undefined;
-      if (late?.overdue !== true || waitMarks(late.on) !== waitMarks(on))
+      if (late?.overdue !== true || waitKey(late.on) !== waitKey(on))
         rests.push(now);
     }
     expect(rests).toEqual([]);
@@ -254,7 +255,11 @@ describe("what a task nobody works on waits on next", () => {
   it("is told to be before the person already, only where nothing else acts", () => {
     const troubles = [
       aTrouble(
-        { subject: taskSubject(taskId(1)), kind: "unseen_words", marks: "m" },
+        {
+          subject: taskSubject(taskId(1)),
+          kind: "unseen_words",
+          marks: "failed",
+        },
         { id: troubleId(7), taskId: taskId(2) },
       ),
     ];

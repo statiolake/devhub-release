@@ -1,3 +1,4 @@
+import type { GuiAgentKind } from "../../model/agentProfile.js";
 import { git } from "../../model/git.testKit.js";
 import { execFileSync } from "node:child_process";
 import {
@@ -13,7 +14,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LocalRuntime } from "../runtime/local.js";
 import { codeAbove, runsInOpencodeConfig } from "./codeAbove.js";
-import { discoverMcpServers, type GuiCli } from "./mcpServers.js";
+import { discoverMcpServers } from "./mcpServers.js";
 import { lookAtProject } from "./projectFiles.js";
 
 /** On this disk: `<base>/home/work/top/own`, where the Agent starts in `own`. */
@@ -26,7 +27,7 @@ describe("codeAbove", () => {
 		writeFileSync(at(path), text);
 	};
 	const from = async (
-		cli: GuiCli,
+		cli: GuiAgentKind,
 		toplevel?: string,
 		env: Readonly<Record<string, string>> = {},
 	) =>

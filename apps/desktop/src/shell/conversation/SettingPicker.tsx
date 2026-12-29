@@ -32,7 +32,6 @@
  * other profiles.
  */
 
-import { leavesBy } from "../components/shell/leavesBy";
 import { busyMarks } from "../components/busyMarks";
 import { MAKE_DEFAULT_LABEL } from "../../model/configTables/agents";
 import { isAlone } from "../../model/keyPress";
@@ -68,6 +67,7 @@ import {
   walks,
 } from "../components/ListRow";
 import { optionKeyMove } from "../components/OptionList";
+import type { ComposerProps } from "./Composer";
 
 /** What a picker chooses: one of the session's settings, or the profile. */
 export type PickerName = SettingName | "profile";
@@ -255,7 +255,7 @@ export function SettingPicker({
   readonly disabled: boolean;
   /** The change asked for last and not made yet. */
   readonly ask: SessionAsk | undefined;
-  readonly askSession: (asking: Promise<void>) => void;
+  readonly askSession: ComposerProps["askSession"];
   readonly pickerRef: RefObject<SettingPickerHandle | null>;
   readonly offer: DefaultOffer | undefined;
 }) {
@@ -392,11 +392,12 @@ export function ChoosableSetting({
     ) {
       event.preventDefault();
       choose(rows[at]!);
-    } else if (!plain) {
-      return;
-    } else if (leavesBy(event)) {
+    } else if (placeCommandOf("picker", event.nativeEvent) === "cancel") {
+      // This list's, and nothing's behind it: the conversation's Ctrl+C.
+      event.preventDefault();
+      event.stopPropagation();
       close();
-    } else if (event.key === "Tab") {
+    } else if (plain && event.key === "Tab") {
       close();
     }
   };

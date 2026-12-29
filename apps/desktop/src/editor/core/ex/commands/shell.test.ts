@@ -3,6 +3,7 @@
  * the test answers by hand.
  */
 
+import { coded } from "../../../../model/vimErrors";
 import type {
   ShellOutcome,
   ShellRequest,
@@ -104,7 +105,7 @@ describe("expansion", () => {
       cmd: "echo ! \\%",
     });
     expect(expandShellBang("!", undefined)).toEqual({
-      error: "E34: 以前のシェルコマンドがありません",
+      error: coded("E34", "以前のシェルコマンドがありません"),
     });
   });
 
@@ -201,9 +202,9 @@ describe(":machine", () => {
     expect(sh.started[0].requests).toEqual([{ command: "ls" }]);
     sh.answer("");
     v.keys(":machine d<CR>");
-    expect(said(v)).toBe("E: :machine はシェルコマンドだけを受け付けます");
+    expect(said(v)).toBe(":machine はシェルコマンドだけを受け付けます");
     v.keys(":machine<CR>");
-    expect(said(v)).toBe("E471: 引数が必要です");
+    expect(said(v)).toBe("引数が必要です");
     expect(sh.started).toHaveLength(1);
   });
 
@@ -262,9 +263,9 @@ describe(":!cmd", () => {
   it("E34 without a previous command, E471 without one", () => {
     const { v, sh } = shellVim("|a");
     v.keys(":!!<CR>");
-    expect(said(v)).toBe("E34: 以前のシェルコマンドがありません");
+    expect(said(v)).toBe("以前のシェルコマンドがありません");
     v.keys(":!<CR>");
-    expect(said(v)).toBe("E471: 引数が必要です");
+    expect(said(v)).toBe("引数が必要です");
     expect(sh.started).toHaveLength(0);
   });
 
@@ -401,11 +402,21 @@ describe(":w !cmd", () => {
   });
 
   it(":w! file is no pipe", () => {
-    expect(writeShellCommand({ bang: true, args: "!x" } as never)).toBe(
-      undefined,
-    );
-    expect(readShellCommand({ bang: false, args: "file" } as never)).toBe(
-      undefined,
-    );
+    expect(
+      writeShellCommand({
+        name: "w",
+        bang: true,
+        args: "!x",
+        spans: undefined,
+      }),
+    ).toBe(undefined);
+    expect(
+      readShellCommand({
+        name: "r",
+        bang: false,
+        args: "file",
+        spans: undefined,
+      }),
+    ).toBe(undefined);
   });
 });

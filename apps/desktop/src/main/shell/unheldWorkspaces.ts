@@ -21,7 +21,7 @@
  * Editor and the buffers it keeps over a restart, its browser tabs (shown or kept), its page host
  * and the window's region instances for it, comments and pins decorate a
  * Workspace and go with it. It is closed once it has stayed unheld for
- * `UNHELD_CLOSE_DELAY_MS` (read again then: an agent being started in it
+ * `WORKSPACE_CLOSE_DELAY_MS` (read again then: an agent being started in it
  * keeps it), its folder kept, as a worktree always is unless someone asks
  * for it to be removed. A close refused is said, and not tried again while
  * it stays unheld.
@@ -34,6 +34,7 @@
  * which only unpins it) reaches it.
  */
 
+import type { WorkspaceSnapshot } from "../../model/appModel.js";
 import { limitLength } from "../../model/amounts.js";
 import type { Clock } from "../../model/clock.js";
 import { ArmedTimers } from "./armedTimers.js";
@@ -41,13 +42,15 @@ import type { WorkspaceId } from "../../model/ids.js";
 import { reasonOf } from "../../model/failure.js";
 import { type Reason, reasonIn } from "../../model/refusal.js";
 
-export const UNHELD_CLOSE_DELAY_MS = 60_000;
+/**
+ * How long a Workspace whose reason to be open has gone stays so before
+ * DevHub closes it, whichever of its closers does (this one, or the done
+ * sweep of `main/orchestrator/autoClose.ts`).
+ */
+export const WORKSPACE_CLOSE_DELAY_MS = 60_000;
 
 /** One to close, by what a line calls it. */
-export interface UnheldWorkspace {
-	readonly id: WorkspaceId;
-	readonly label: string;
-}
+export type UnheldWorkspace = Pick<WorkspaceSnapshot, "id" | "label">;
 
 export interface UnheldClosePorts {
 	/** The Workspaces nothing holds now (`unheldWorkspaces`), none closing. */
@@ -68,7 +71,7 @@ export class UnheldCloser {
 
 	constructor(
 		private readonly ports: UnheldClosePorts,
-		private readonly delayMs = UNHELD_CLOSE_DELAY_MS,
+		private readonly delayMs = WORKSPACE_CLOSE_DELAY_MS,
 	) {
 		this.#armed = new ArmedTimers(
 			(run) => this.ports.after(this.delayMs, run),

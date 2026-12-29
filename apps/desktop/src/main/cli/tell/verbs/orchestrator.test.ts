@@ -2,8 +2,14 @@
  * `devhub --tell orchestrator …`.
  */
 
+import { conditionSaid } from "../../../../model/condition.js";
+import { linkId } from "../../../../model/github.js";
 import { nextMoment } from "../../../../model/waiting.testKit.js";
-import { pullState, knownItem } from "../../../../model/github.testKit.js";
+import {
+	itemAt,
+	pullState,
+	knownItem,
+} from "../../../../model/github.testKit.js";
 import {
 	taskId,
 	type TaskId,
@@ -25,6 +31,7 @@ import {
 	ORCHESTRATOR,
 	orchestrated,
 } from "../service.testKit.js";
+import { aRaise } from "../../../orchestrator/orchestratorWorld.testKit.js";
 
 describe("the Orchestrator row from the command line", () => {
 	it("says the same members' count in orchestrator status as in task plan: one count, run_background's", async () => {
@@ -80,6 +87,7 @@ describe("the Orchestrator row from the command line", () => {
 				as(taskId(3), "残る", {
 					kind: "neglected",
 					on: { kind: "pass" },
+					overdue: false,
 				}),
 				as(taskId(4), "待つ", { kind: "waiting", on: { kind: "off" } }),
 			],
@@ -197,9 +205,9 @@ describe("the Orchestrator row from the command line", () => {
 		};
 		const made = ports.service.tasks.newTask({
 			title: "設定画面のレビュー対応",
-			issue: "https://github.com/acme/app/issues/8",
+			issue: itemAt("https://github.com/acme/app/issues/8"),
 		});
-		const task = ports.store.syncPulls(made.id, [PR], made.updatedAt);
+		const task = ports.store.syncPulls(made.id, [itemAt(PR)], made.updatedAt);
 		ports.service.tasks.bindTask(task.id, worker.id);
 		// Its agent idle past the grace a task gets once it can move.
 		ports.clock.jump(10 * 60_000);
@@ -230,15 +238,11 @@ describe("the Orchestrator row from the command line", () => {
 			agents: [{ id: worker.id, status: "idle" }],
 		});
 		// What its member must hear is the task's rows to it, not a leader line.
-		expect(
-			rowsOf(ports.store.rows(), task.id).map(
-				(one) => `${one.kind} ${one.marks}`,
-			),
-		).toEqual([
+		expect(rowsOf(ports.store.rows(), task.id).map(conditionSaid)).toEqual([
 			expect.stringMatching(/^ci_failing /u),
 			expect.stringMatching(/^review_comments /u),
 			// The review's verdict is its own event (changes requested).
-			`changes_requested ${PR}`,
+			`changes_requested ${linkId(PR)}`,
 		]);
 		const byAgent = await viaSocket(
 			service,
@@ -352,14 +356,13 @@ describe("the Orchestrator row from the command line", () => {
 		ports.delivered = [];
 		await viaSocket(service, ["orchestrator", "pause"], undefined);
 		ports.service.tasks.newTask({ title: "仕事" });
-		ports.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: { text: "推奨どおり", reversible: true },
-			taskId: taskId(1),
-			title: "one",
-			markdown: "x",
-		});
+		ports.service.escalations.raise(
+			aRaise(taskId(1), {
+				recommendation: { text: "推奨どおり", reversible: true },
+				title: "one",
+				markdown: "x",
+			}),
+		);
 		// Shown at the next pass (no raiser to wait for).
 		ports.service.observe();
 		await ports.service.answers.give(escalationId(1), "a");
@@ -409,14 +412,13 @@ describe("the Orchestrator row from the command line", () => {
 	it("lists recent events with what came of them, as lines or as data", async () => {
 		const { service, ports } = orchestrated();
 		ports.service.tasks.newTask({ title: "仕事" });
-		ports.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: { text: "推奨どおり", reversible: true },
-			taskId: taskId(1),
-			title: "決めて",
-			markdown: "A?",
-		});
+		ports.service.escalations.raise(
+			aRaise(taskId(1), {
+				recommendation: { text: "推奨どおり", reversible: true },
+				title: "決めて",
+				markdown: "A?",
+			}),
+		);
 		// Shown at the next pass (no raiser to wait for).
 		ports.service.observe();
 		await ports.service.answers.give(escalationId(1), "A");
@@ -495,7 +497,7 @@ describe("the Orchestrator row from the command line", () => {
 				.rows()
 				.filter((row) => row.kind === "emitted")
 				.map((row) => row.marks),
-		).toEqual(["custom.deploy staging OK"]);
+		).toEqual([{ type: "custom.deploy", text: "staging OK" }]);
 		await viaSocket(service, ["orchestrator", "resume"], undefined);
 		expect(ports.delivered.map(([, text]) => text)).toEqual([line]);
 		// Said once: the row is gone, and a later pass says nothing more.

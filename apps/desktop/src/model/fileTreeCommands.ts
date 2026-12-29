@@ -7,8 +7,10 @@
  * by main (what it does), so the two cannot differ.
  */
 
+import { CLIPBOARD_WORDS } from "./clipboardWords.js";
 import { fileManager } from "./machineName.js";
 import type { DefaultKeys } from "./keybindings.js";
+import type { PageCommand } from "./pagePlaces.js";
 import { OFF_MAC, hostPlatform } from "./keyNotation.js";
 import { isWithin } from "./pathWithin.js";
 import { baseName, parentPath } from "./pathNames.js";
@@ -19,20 +21,12 @@ export const COPY_PATH = "パスをコピー";
 /**
  * A file tree command: its id, its words in the menu and on the command
  * line (`files:<id>`, with its English), and DevHub's default keys in
- * `files`.
+ * `files` (none: the menu and the person's own binding only).
  */
-export interface FileTreeCommand {
-  readonly id: FileTreeCommandId;
+export interface FileTreeCommand extends PageCommand<FileTreeCommandId> {
   /** Its group in the menu, a line between two. */
   readonly group: number;
-  readonly title: string;
   readonly english: string;
-  /**
-   * Its default keys (`DefaultKeys`): Vim notation alone is keys in the
-   * `files` place on every platform; a row names its platforms with `on`.
-   * None: the menu and the person's own binding only.
-   */
-  readonly keys: readonly DefaultKeys[];
 }
 
 export const FILE_TREE_COMMAND_IDS = [
@@ -59,6 +53,10 @@ const mac = (keys: string): DefaultKeys => ({
   on: ["mac"],
 });
 
+/** What making a file and a folder are called, on the menu and on the dialog that asks the name. */
+export const NEW_FILE = "新しいファイル";
+export const NEW_FOLDER = "新しいフォルダ";
+
 /** What putting a file in the trash is called, on the menu and on the button that does it. */
 export const TRASH = { title: "ゴミ箱に入れる", english: "Move to Trash" };
 
@@ -76,35 +74,35 @@ export const FILE_TREE_COMMANDS: readonly FileTreeCommand[] = [
   {
     id: "newFile",
     group: 1,
-    title: "新しいファイル",
+    title: NEW_FILE,
     english: "New File",
     keys: ["a"],
   },
   {
     id: "newFolder",
     group: 1,
-    title: "新しいフォルダ",
+    title: NEW_FOLDER,
     english: "New Folder",
     keys: ["A"],
   },
   {
     id: "cut",
     group: 2,
-    title: "切り取り",
+    title: CLIPBOARD_WORDS.cut,
     english: "Cut",
     keys: [mac("<D-x>"), "x"],
   },
   {
     id: "copy",
     group: 2,
-    title: "コピー",
+    title: CLIPBOARD_WORDS.copy,
     english: "Copy",
     keys: [mac("<D-c>"), "c"],
   },
   {
     id: "paste",
     group: 2,
-    title: "貼り付け",
+    title: CLIPBOARD_WORDS.paste,
     english: "Paste",
     keys: [mac("<D-v>"), "p"],
   },
@@ -202,7 +200,7 @@ export function transferPlan(
 /** What each way a file goes to another folder is called. */
 export const TRANSFER_WORDS: Readonly<Record<TransferWay, string>> = {
   move: "移動",
-  copy: "コピー",
+  copy: CLIPBOARD_WORDS.copy,
 };
 
 /** Why a folder does not go into itself. */

@@ -6,14 +6,18 @@
  * read is absent. In the text, absent could as well mean there is none, and an
  * item has no address. So wherever an item stands in an answer, `url` is its
  * page and `unread` names what DevHub has not read of it.
+ *
+ * A 放置 task's state (`TaskState`) says `overdue` only where it is.
  */
 
+import { isOneOf } from "../../../model/oneOf.js";
 import { isRecord } from "../../../model/record.js";
 import {
 	type GitHubItem,
 	gitHubItemUrl,
 	type KnownItem,
 	type PullState,
+	GITHUB_ITEM_KINDS,
 } from "../../../model/github.js";
 
 /** What a field that is not there says: there is none of it, or it is not read. */
@@ -71,10 +75,17 @@ export function answerJson(data: unknown): unknown {
 	const written = Object.fromEntries(
 		Object.entries(data).map(([name, value]) => [name, answerJson(value)]),
 	);
+	if (data["kind"] === "neglected" && data["overdue"] === false) {
+		const { overdue: _overdue, ...state } = written;
+		return state;
+	}
 	if (!isItem(data)) return written;
 	const unread = unreadOf(data);
+	const { related } = data as Partial<KnownItem>;
 	return {
 		...written,
+		// Which items they are, and nothing read of them.
+		...(related === undefined ? {} : { related: related.map(gitHubItemUrl) }),
 		url: gitHubItemUrl(data),
 		...(unread.length === 0 ? {} : { unread }),
 	};
@@ -89,7 +100,7 @@ function isItem(data: Fields): data is Fields & GitHubItem {
 		typeof data["owner"] === "string" &&
 		typeof data["repository"] === "string" &&
 		typeof data["number"] === "number" &&
-		(data["kind"] === "issue" || data["kind"] === "pull")
+		isOneOf(GITHUB_ITEM_KINDS, data["kind"])
 	);
 }
 

@@ -60,8 +60,14 @@ export const CHROMIUM_BROWSERS: readonly ChromiumBrowser[] = [
 	},
 ];
 
-/** The platforms an import reads from. */
-export type ImportPlatform = "darwin" | "linux";
+/** The platforms an import reads from, as the person knows them. */
+const IMPORT_PLATFORMS = { darwin: "macOS", linux: "Linux" } as const;
+
+export type ImportPlatform = keyof typeof IMPORT_PLATFORMS;
+
+/** Those platforms, in a sentence. */
+export const IMPORT_PLATFORM_NAMES =
+	Object.values(IMPORT_PLATFORMS).join(" と ");
 
 /** What the browser's key is kept as: the Keychain's service, the keyring's label. */
 export function safeStorageOf(
@@ -74,7 +80,7 @@ export function safeStorageOf(
 export function isImportPlatform(
 	platform: NodeJS.Platform,
 ): platform is ImportPlatform {
-	return platform === "darwin" || platform === "linux";
+	return Object.hasOwn(IMPORT_PLATFORMS, platform);
 }
 
 /** One profile of one browser that has a cookie store or a password store. */
@@ -95,6 +101,15 @@ export interface ChromiumProfile {
 	readonly logins: readonly string[];
 }
 
+/** What `chromiumProfiles` found, and the browsers whose profiles did not read. */
+export interface ProfilesFound {
+	readonly profiles: readonly ChromiumProfile[];
+	readonly unread: readonly {
+		readonly browser: ChromiumBrowser;
+		readonly failure: unknown;
+	}[];
+}
+
 /** A browser's profiles folder on this platform. */
 export function browserDirectory(
 	browser: ChromiumBrowser,
@@ -112,30 +127,35 @@ export function browserDirectory(
 /**
  * Every profile of Chrome and Edge with a cookie store or a password
  * store, from each browser's `Local State`. A browser that is not here (no `Local State`)
- * has none; one whose `Local State` cannot be read as one is a failure.
+ * has none; one whose `Local State` cannot be read as one is `unread`, and
+ * keeps the other's from nobody.
  */
 export async function chromiumProfiles(
 	platform: ImportPlatform,
 	home: string,
 	environment: Readonly<Record<string, string | undefined>>,
-): Promise<readonly ChromiumProfile[]> {
-	const found: ChromiumProfile[] = [];
+): Promise<ProfilesFound> {
+	const profiles: ChromiumProfile[] = [];
+	const unread: ProfilesFound["unread"][number][] = [];
 	for (const browser of CHROMIUM_BROWSERS) {
 		const root = browserDirectory(browser, platform, home, environment);
 		const localState = join(root, "Local State");
-		let text: string;
+		let listed: ReturnType<typeof profilesOfLocalState>;
 		try {
-			text = await readFile(localState, "utf8");
+			listed = profilesOfLocalState(
+				await readFile(localState, "utf8"),
+				localState,
+			);
 		} catch (error) {
-			if (isMissing(error)) continue;
-			throw error;
+			if (!isMissing(error)) unread.push({ browser, failure: error });
+			continue;
 		}
-		for (const profile of profilesOfLocalState(text, localState)) {
+		for (const profile of listed) {
 			const folder = join(root, profile.directory);
 			const cookies = await cookieStoreOf(folder);
 			const logins = await loginStoresOf(folder);
 			if (cookies === undefined && logins.length === 0) continue;
-			found.push({
+			profiles.push({
 				browser,
 				...profile,
 				...(cookies === undefined ? {} : { cookies }),
@@ -143,7 +163,7 @@ export async function chromiumProfiles(
 			});
 		}
 	}
-	return found;
+	return { profiles, unread };
 }
 
 /** `Local State`'s `profile.info_cache`: each profile's folder and names. */
@@ -349,7 +369,7 @@ function readOpened(database: ReturnType<OpenDatabase>): CookieStore {
 	const sameSite = pick("samesite");
 	const partition = pick("top_frame_site_key");
 	const rows = query(
-		`SELECT host_key, name, value, encrypted_value, path, expires_utc, ${secure} AS secure, ${httpOnly} AS http_only, ${persistent ?? "1"} AS persistent, ${sameSite ?? "-1"} AS same_site, ${partition ?? "''"} AS partition_key FROM cookies`,
+		`SELECT ${required.join(", ")}, ${secure} AS secure, ${httpOnly} AS http_only, ${persistent ?? "1"} AS persistent, ${sameSite ?? "-1"} AS same_site, ${partition ?? "''"} AS partition_key FROM cookies`,
 	);
 	return {
 		metaVersion,
@@ -394,30 +414,33 @@ export function readLoginStore(
 	return readCopy(file, open, readLogins);
 }
 
+/** The columns a saved password is read from. */
+const LOGIN_COLUMNS = [
+	"origin_url",
+	"signon_realm",
+	"username_value",
+	"password_value",
+] as const;
+
 function readLogins(database: ReturnType<OpenDatabase>): StoredLogin[] {
 	const query = queryOf(database);
 	const columns = columnsOf(query, "logins");
-	const missing = [
-		"origin_url",
-		"signon_realm",
-		"username_value",
-		"password_value",
-	].filter((name) => !columns.has(name));
+	const missing = LOGIN_COLUMNS.filter((name) => !columns.has(name));
 	if (missing.length > 0) {
 		throw wrongShape("パスワードのデータベース", missing);
 	}
 	const never = columns.has("blacklisted_by_user")
 		? " WHERE blacklisted_by_user = 0"
 		: "";
-	return query(
-		`SELECT origin_url, signon_realm, username_value, password_value FROM logins${never}`,
-	).map((row) => ({
-		signonRealm: String(row.signon_realm ?? ""),
-		originUrl: String(row.origin_url ?? ""),
-		username: String(row.username_value ?? ""),
-		encrypted:
-			row.password_value instanceof Uint8Array
-				? row.password_value
-				: new Uint8Array(),
-	}));
+	return query(`SELECT ${LOGIN_COLUMNS.join(", ")} FROM logins${never}`).map(
+		(row) => ({
+			signonRealm: String(row.signon_realm ?? ""),
+			originUrl: String(row.origin_url ?? ""),
+			username: String(row.username_value ?? ""),
+			encrypted:
+				row.password_value instanceof Uint8Array
+					? row.password_value
+					: new Uint8Array(),
+		}),
+	);
 }

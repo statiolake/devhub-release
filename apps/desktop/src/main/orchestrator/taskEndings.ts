@@ -1,3 +1,7 @@
+import { quoted } from "../../model/markdownQuote.js";
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
+import { gitHubItemUrl } from "../../model/github.js";
+import type { EscalationAsked } from "./escalations.js";
 import { agentTurnDone } from "../../model/agentStatus.js";
 import { agentOfTask } from "../../model/taskAgents.js";
 import { sha256Hex } from "../../model/sha256.js";
@@ -12,12 +16,15 @@ import { shortId } from "../../model/idNames.js";
 import { type AgentId } from "../../model/ids.js";
 import { escalationRef } from "../../model/raised.js";
 import type { Agent } from "../../model/agent.js";
-import type { VisualRule } from "../../model/escalationVisuals.js";
 import { turnReadable } from "../../model/turns.js";
 import { failureText, reasonOf } from "../../model/failure.js";
 import type { DoneMode } from "../../model/configTables/workflows.js";
 import { doneUnasked, stateIn } from "../../model/projectWorkflow.js";
-import { EscalationError, TITLE_LIMIT } from "../../model/escalationChecks.js";
+import {
+	EscalationError,
+	TITLE_LIMIT,
+	type LabelledLinks,
+} from "../../model/escalationChecks.js";
 import { kindOptions, DONE_YES } from "../../model/escalationKinds.js";
 import { escalatedOn, type Escalation } from "../../model/escalations.js";
 import {
@@ -36,7 +43,12 @@ import { agentsTaken } from "../../model/taskPresence.js";
 import { judge, loopCondition } from "../../model/loop.js";
 import { type TaskMoment, isEnding } from "../../model/taskMoment.js";
 import { PlanError } from "../../model/plan.js";
-import { troubleOpen, holdsNothing } from "../../model/troubles.js";
+import { STEP_UNDECIDED } from "../../model/wait.js";
+import {
+	type TroubleFiling,
+	troubleOpen,
+	holdsNothing,
+} from "../../model/troubles.js";
 import type { TaskStore } from "./taskStore.js";
 import type { Ledger } from "./ledger.js";
 import { reasonIn, Refusal } from "../../model/refusal.js";
@@ -54,6 +66,7 @@ import type { MemberStops } from "./memberStops.js";
 import type { Escalations } from "./escalations.js";
 import type { EventDispatcher } from "./eventDispatcher.js";
 import { stoppedOn } from "../../model/memberState.js";
+import type { ForkPool } from "./forks.js";
 
 const STILL_RUNNING = "動いているものがある (メンバーの作業か起動)";
 
@@ -91,7 +104,13 @@ class CleanupFailed extends EscalationError {}
  */
 class CleanupHeld extends PlanError {}
 
-export interface TaskEndingsPorts {
+/** Whether `error` stopped a cleanup and is kept on its task already, held or failed: nothing is lost of it. */
+function isKept(error: unknown): boolean {
+	return error instanceof CleanupHeld || error instanceof CleanupFailed;
+}
+
+export interface TaskEndingsPorts
+	extends Pick<OrchestratorLoop, "now" | "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
@@ -110,7 +129,6 @@ export interface TaskEndingsPorts {
 		| "troublesOf"
 	>;
 	readonly ledger: Pick<Ledger, "leftoversGone">;
-	readonly now: () => number;
 	readonly cards: TaskCards;
 	readonly cardReads: CardReads;
 	readonly acts: TaskActs;
@@ -119,19 +137,14 @@ export interface TaskEndingsPorts {
 	readonly members: Members;
 	readonly stops: MemberStops;
 	readonly escalations: Escalations;
-	/** Read everything again. */
-	readonly observe: () => void;
 	readonly events: EventDispatcher;
 	readonly runs: MemberRuns;
 	/** Task `id` has left the store: what waits for the leader about it goes (`ForkPool.taskLeft`). */
-	readonly taskLeft: (id: TaskId) => void;
+	readonly taskLeft: ForkPool["taskLeft"];
 }
 
 /** Why a task ends, and what is said with it. */
-interface Decided {
-	readonly why: string;
-	readonly note?: string;
-}
+type Decided = Pick<CleanupHold, "why" | "note">;
 
 /**
  * A task's end (`docs/orchestrator.md`, "Completion"): what still keeps it
@@ -160,7 +173,7 @@ export class TaskEndings {
 			];
 		if (read.reading.kind !== "matched")
 			return [
-				`${read.project} の工程が未確定 (ステップ未確定: ${this.ports.cardReads.undecidedWords(task, read.reading)})`,
+				`${read.project} の工程が未確定 (${STEP_UNDECIDED}: ${this.ports.cardReads.undecidedWords(task, read.reading)})`,
 			];
 		if (read.reading.state.done !== "auto")
 			return [
@@ -212,6 +225,17 @@ export class TaskEndings {
 	}
 
 	/**
+	 * Task `id`, where an agent may still come to it: refused once it is closed,
+	 * or ended (`ending`), when its agents are stopped and one more would be left
+	 * running for nobody.
+	 */
+	taking(id: TaskId): Task {
+		const task = this.ports.store.requireTask(id);
+		if (this.ending(task)) throw cleaningUp(taskMark(id));
+		return task;
+	}
+
+	/**
 	 * A cleanup held at work left behind (`Conditions`), off the task's own
 	 * record (`Task.cleanupHold`), read again from its worktrees
 	 * (`#readHeld`): not off the ledger, whose row an ended task's pass no
@@ -222,7 +246,7 @@ export class TaskEndings {
 			reads: (condition) => {
 				const task = this.ports.store.openTaskOf(condition);
 				const hold = task === undefined ? undefined : cleanupHeld(task);
-				return hold !== undefined && cleanupMarks(hold) === condition.marks;
+				return hold !== undefined && cleanupDigest(hold) === condition.marks;
 			},
 		},
 	};
@@ -302,10 +326,11 @@ export class TaskEndings {
 				event: { type: "task.finish_failed", task: task.id, why: why.message },
 			});
 			this.ports.acts.actFailed(task.id, "cleanup", why);
-			throw new CleanupFailed(
-				`${tag} はまだ${what}にしていない: ${why.message}`,
-				`${tag} はまだ${what}にしていない: ${why.shown}`,
+			const { message, shown } = reasonIn(
+				why,
+				(said) => `${tag} はまだ${what}にしていない: ${said}`,
 			);
+			throw new CleanupFailed(message, shown);
 		}
 		for (const step of steps)
 			this.ports.host.log(`[task.cleanup] ${tag}: ${step}`);
@@ -459,11 +484,11 @@ export class TaskEndings {
 				left === undefined ||
 				still === undefined ||
 				this.#cleaning.has(id) ||
-				cleanupMarks(still) !== cleanupMarks(hold)
+				cleanupDigest(still) !== cleanupDigest(hold)
 			)
 				return;
 			const read: CleanupHold = { ...still, leftovers: left };
-			if (cleanupMarks(read) === cleanupMarks(hold)) return;
+			if (cleanupDigest(read) === cleanupDigest(hold)) return;
 			this.ports.host.log(
 				left.length === 0
 					? `[task.cleanup] ${tag}: worktree に残っていた作業がなくなった: 決まっていた${hold.what}にする`
@@ -566,8 +591,7 @@ export class TaskEndings {
 			this.#cleaning.delete(id);
 			// Held: the leader's notice and the board's 後片付け待ち read now.
 			// Failed: when it is run again, and the report on it (`StalledTasks.step`).
-			if (error instanceof CleanupHeld || error instanceof CleanupFailed)
-				this.ports.observe();
+			if (isKept(error)) this.ports.observe();
 			throw error;
 		}
 		// With its leaving, in one go: no pass finds it open and not cleaning.
@@ -576,7 +600,7 @@ export class TaskEndings {
 		if (store.task(id) === undefined) return { steps };
 		const closed = store.close(
 			id,
-			{ how: what, note: decided.note },
+			{ what, note: decided.note },
 			this.ports.now(),
 		);
 		// What waits for the leader about one dropped goes with it, before
@@ -597,8 +621,7 @@ export class TaskEndings {
 	 */
 	#unattended(taskId: TaskId, what: string, work: Promise<unknown>): void {
 		void work.catch((error: unknown) => {
-			if (error instanceof CleanupFailed || error instanceof CleanupHeld)
-				return;
+			if (isKept(error)) return;
 			this.ports.acts.actFailed(
 				taskId,
 				"cleanup",
@@ -711,23 +734,17 @@ export class TaskEndings {
 	 */
 	async finishTask(
 		id: TaskId,
-		report: {
-			readonly title?: string;
-			readonly markdown: string;
-			readonly links?: readonly string[];
-			readonly linkLabels?: Readonly<Record<string, string>>;
-			/** The agent that ran `task done`: the contact, when it is one of the task's. */
-			readonly agentId?: AgentId;
-			/**
-			 * `--agent`: the task's agent the done is from and the answer is
-			 * for, named. Absent: the caller when it is one of the task's,
-			 * else the agent the task names (`pickAgent`), its member.
-			 */
-			readonly contact?: AgentId;
-			readonly raisedBy?: AgentId;
-			/** The report's rule on a visual (`raise`): held to only where it raises one. */
-			readonly visual?: VisualRule;
-		},
+		report: Pick<EscalationAsked, "markdown" | "raisedBy" | "visual"> &
+			Partial<Pick<EscalationAsked, "title"> & LabelledLinks> & {
+				/** The agent that ran `task done`: the contact, when it is one of the task's. */
+				readonly agentId?: AgentId;
+				/**
+				 * `--agent`: the task's agent the done is from and the answer is
+				 * for, named. Absent: the caller when it is one of the task's,
+				 * else the agent the task names (`pickAgent`), its member.
+				 */
+				readonly contact?: AgentId;
+			},
 	): Promise<
 		| {
 				readonly closed: ClosedTask;
@@ -766,7 +783,7 @@ export class TaskEndings {
 			if (closed === undefined) return { already: "done" };
 			return { closed, unconfirmed };
 		}
-		const member = task.agents.some((one) => one.agentId === report.agentId);
+		const member = agentOfTask(task, report.agentId) !== undefined;
 		// The contact: named, else the member that ran it, else the task's
 		// member — the agent the task names. Never asked for: the leader
 		// declaring its member's work done answers for that member.
@@ -781,7 +798,7 @@ export class TaskEndings {
 			markdown:
 				note === undefined
 					? report.markdown
-					: `> ${note}\n\n${report.markdown}`,
+					: `${quoted(note)}\n\n${report.markdown}`,
 			links: report.links ?? [],
 			...(report.linkLabels === undefined
 				? {}
@@ -825,7 +842,7 @@ export class TaskEndings {
 	async #closeUnconfirmed(
 		task: Task,
 		where: Unconfirmed,
-		report: { readonly markdown: string; readonly raisedBy?: AgentId },
+		report: Pick<TroubleFiling, "markdown" | "raisedBy">,
 	): Promise<ClosedTask | undefined> {
 		const tag = taskTag(task);
 		const by = report.raisedBy;
@@ -968,18 +985,14 @@ export class TaskEndings {
 	 */
 	async deleteTaskByPerson(
 		id: TaskId,
-		how: {
+		how: Pick<CleanupHold, "worktrees"> & {
 			readonly keepWorktrees: boolean;
 			readonly discard: boolean;
-			readonly worktrees?: readonly TaskWorktree[];
 		},
 	): Promise<readonly string[]> {
 		const task = this.ports.store.requireTask(id);
 		const name = taskTag(task);
-		if (this.#cleaning.has(id))
-			throw new PlanError(
-				`${name} は後片付けの途中です。終わってからもう一度試してください。`,
-			);
+		if (this.#cleaning.has(id)) throw cleaningUp(name);
 		if (this.ports.members.starting(id))
 			throw new PlanError(
 				`${name} のエージェントを起動しているところです。起動が終わってからもう一度試してください。`,
@@ -1011,7 +1024,7 @@ export class TaskEndings {
 		this.ports.events.turn({
 			type: "task.notice",
 			task: { id, title: task.title },
-			text: `マスターが ${name} を削除しました (${how.keepWorktrees ? "worktree は残した" : "worktree も削除"})。${steps.length === 0 ? "" : `後片付け: ${steps.join("、")}。`}このタスクの作業はもう進めないでください。${task.issue === undefined ? "" : `Issue ${task.issue} がまだ自分に割り当てられていれば、追跡されていない Issue として報告されますが、マスターが削除したタスクなので、頼まれない限り追跡し直さないでください。`}`,
+			text: `マスターが ${name} を削除しました (${how.keepWorktrees ? "worktree は残した" : "worktree も削除"})。${steps.length === 0 ? "" : `後片付け: ${steps.join("、")}。`}このタスクの作業はもう進めないでください。${task.issue === undefined ? "" : `Issue ${gitHubItemUrl(task.issue)} がまだ自分に割り当てられていれば、追跡されていない Issue として報告されますが、マスターが削除したタスクなので、頼まれない限り追跡し直さないでください。`}`,
 			conditions: [],
 			left: true,
 		});
@@ -1071,7 +1084,7 @@ export function digestOf(text: string): string {
  * (`cleanup_leftovers`): what was decided and what is left — other
  * leftovers are another hold.
  */
-export function cleanupMarks(hold: CleanupHold): string {
+export function cleanupDigest(hold: CleanupHold): string {
 	return digestOf(
 		`${hold.what}\n${hold.leftovers.map(leftoverLine).join("\n")}`,
 	);

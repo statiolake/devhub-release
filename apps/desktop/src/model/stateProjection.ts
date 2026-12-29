@@ -3,6 +3,7 @@
  * (`applySnapshot`).
  */
 
+import { readLayout, layoutWritten } from "./layoutRead.js";
 import {
   AppModel,
   type AppSnapshot,
@@ -220,11 +221,10 @@ export function hydrateModel(
     model.setWorkspaceOrder(state.sidebar.order.map(parseWorkspaceId));
     model.restoreTerminalLayouts(
       new Map(
-        state.workspaces.flatMap((record) =>
-          record.terminal_layout === undefined
-            ? []
-            : [[record.workspace_id, record.terminal_layout]],
-        ),
+        state.workspaces.flatMap((record) => {
+          const layout = readLayout(record.terminal_layout);
+          return layout === undefined ? [] : [[record.workspace_id, layout]];
+        }),
       ),
     );
     model.setTerminalZoomPercent(state.terminal.zoom_percent);
@@ -286,7 +286,7 @@ function projected(live: AppSnapshot) {
         : { container: containerAttachmentRecord(workspace.container) }),
       ...(workspace.terminalLayout === undefined
         ? {}
-        : { terminal_layout: workspace.terminalLayout }),
+        : { terminal_layout: layoutWritten(workspace.terminalLayout) }),
       lifecycle: lifecycleRecord(workspace),
       agents: workspace.agents.map((agent) => ({
         agent_id: agent.id,
@@ -379,7 +379,7 @@ function askRecord({ extraArgs, resume, model }: AgentAsk): AgentAskRecord {
 function passing(ask: AgentAsk): boolean {
   return (
     !ask.stays ||
-    plaintextSecrets({ env: [], args: ask.extraArgs }).arguments.length > 0
+    plaintextSecrets({ env: {}, args: ask.extraArgs }).arguments.length > 0
   );
 }
 

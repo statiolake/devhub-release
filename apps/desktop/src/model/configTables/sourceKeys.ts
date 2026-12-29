@@ -7,6 +7,7 @@
 
 import { isArgument } from "../agentProfile.js";
 import { isHomeOrAbsolutePath } from "../homePath.js";
+import { describeSchema } from "../schema.js";
 import { setting, type TableKeys } from "./declare.js";
 import { ID_NOTE, idRefusal } from "./names.js";
 
@@ -14,6 +15,14 @@ import { ID_NOTE, idRefusal } from "./names.js";
 export function isExcludeName(name: string): boolean {
   return name.length > 0 && !/[\0/\\*?[\]{}]/u.test(name);
 }
+
+/** A level under its folder that a filesystem source looks at. */
+const DEPTH = {
+  type: "number",
+  integer: true,
+  minimum: 0,
+  maximum: 16,
+} as const;
 
 /** Every key a source may have, whatever its type. */
 export const SOURCE_KEYS = {
@@ -64,23 +73,19 @@ export const SOURCE_KEYS = {
       },
     },
   ),
-  min_depth: setting(
-    { type: "number" },
-    {
-      default: 0,
-      means: "並べる最も浅い階層。",
-      example: 1,
-      row: { label: "深さ", name: "最小の深さ" },
-    },
-  ),
-  max_depth: setting(
-    { type: "number" },
-    {
-      means: "探す最も深い階層。",
-      example: 3,
-      row: { label: "深さ", name: "最大の深さ" },
-    },
-  ),
+  min_depth: setting(DEPTH, {
+    default: 0,
+    refused: "invalid_workspace_depth",
+    means: "並べる最も浅い階層。",
+    example: 1,
+    row: { label: "深さ", name: "最小の深さ" },
+  }),
+  max_depth: setting(DEPTH, {
+    refused: "invalid_workspace_depth",
+    means: "探す最も深い階層。",
+    example: 3,
+    row: { label: "深さ", name: "最大の深さ" },
+  }),
   kinds: setting(
     {
       type: "list",
@@ -171,17 +176,6 @@ export const SOURCE_KEYS = {
   ),
 } as const satisfies TableKeys["keys"];
 
-/** The levels under its folder a filesystem source looks at. */
-export const DEPTHS = { least: 0, most: 16 } as const;
-
-/** The deepest level a filesystem source looks at: its shallowest, where it says none. */
-export function deepestOf(source: {
-  readonly min_depth: number;
-  readonly max_depth?: number;
-}): number {
-  return source.max_depth ?? source.min_depth;
-}
-
-export const WORKSPACE_DEPTH_RULE = `最大の深さは最小の深さ以上、${String(DEPTHS.most)} 以下にしてください。`;
+export const WORKSPACE_DEPTH_RULE = `深さは ${describeSchema(DEPTH)}で、最大の深さは最小の深さ以上にしてください。`;
 
 export const WORKSPACE_TIMEOUT_RULE = `タイムアウトは ${String(SOURCE_KEYS.timeout_ms.schema.minimum)} から ${String(SOURCE_KEYS.timeout_ms.schema.maximum)} ミリ秒の間です。`;

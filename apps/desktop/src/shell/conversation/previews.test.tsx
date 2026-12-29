@@ -183,6 +183,11 @@ describe("a Marp deck", () => {
       screen.getByRole("img", { name: "スライド 2 / 2" }),
     ).toBeInTheDocument();
     const stage = screen.getByRole("group", { name: "スライド 2 / 2" });
+    // With ⌘ the arrow is not the deck's.
+    fireEvent.keyDown(stage, { key: "ArrowLeft", metaKey: true });
+    expect(
+      screen.getByRole("img", { name: "スライド 2 / 2" }),
+    ).toBeInTheDocument();
     fireEvent.keyDown(stage, { key: "ArrowLeft" });
     expect(
       screen.getByRole("img", { name: "スライド 1 / 2" }),

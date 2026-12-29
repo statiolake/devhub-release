@@ -12,15 +12,14 @@
  * column could not be turned back from it.
  */
 
+import type { SourceLocation } from "../../model/configError";
 import { readFileName, writtenFile } from "../../model/editorSession";
 import type { FileRef } from "../../model/workspaceFile";
 
 /** Where a line of a result list goes. */
-export interface ListedPlace {
+export interface ListedPlace extends SourceLocation {
   /** A grep's path is relative to the Workspace's folder, as the list shows it. */
   readonly file: FileRef;
-  readonly line: number;
-  readonly column: number;
 }
 
 /** The line for `place`; `text` is put on one line. */

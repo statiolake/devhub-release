@@ -17,36 +17,25 @@
  * branch.
  */
 
+import { tooltipLinesOf } from "../../tooltip/lines.testKit";
 import { aWorkspaceId } from "../../../model/ids.testKit";
 import type { WorkspaceWire } from "../../../ipc/appShell";
 import { bareSnapshot } from "../../snapshot.fixture";
-import type { WorkspaceRepositories } from "../../../model/workspaceRepository";
 import { knownItem, pullState } from "../../../model/github.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
-import { Sidebar } from "./Sidebar";
 import {
   agentRow,
   workspaceRow,
   scratchWorkspace,
 } from "../../../ipc/appShell.testKit";
-import { fakeOf } from "../../../model/fake.testKit";
+import { sidebarBridge, sidebarValue, SidebarOf } from "./mount.testKit.js";
+import { sshHost } from "../../../model/location.js";
+import { rootedAt } from "../../../ipc/appShell.testKit.js";
+import type { WorkspaceRepository } from "../../../model/workspaceRepository.js";
 
-window.devhub = {
-  openModal: vi.fn(() => Promise.resolve("")),
-  onFocusSidebar: () => () => undefined,
-  // The Sidebar asks main for its tooltips now rather than drawing them
-  // (`RowTooltip.tsx`), so every render of it reaches these three.
-  onSidebarArea: () => () => undefined,
-  onPromptCaches: () => () => undefined,
-  onChordKeys: () => () => undefined,
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
-} as unknown as typeof window.devhub;
+window.devhub = sidebarBridge();
 
 afterEach(() => {
   cleanup();
@@ -55,39 +44,27 @@ afterEach(() => {
 
 function mount(
   workspace: WorkspaceWire,
-  repository?: Record<string, unknown>,
+  repository?: WorkspaceRepository,
   agentProfiles: Record<string, unknown> = {
     availability: "available",
     profiles: [{ id: "codex", displayName: "Codex" }],
   },
 ) {
-  const value = fakeOf<SidebarValue>("SidebarValue", {
-    dispatch: vi.fn().mockResolvedValue(undefined),
-    openLink: vi.fn(),
-    closeWorkspace: vi.fn(),
-    reportFailure: vi.fn(),
+  const value = sidebarValue({
     agentProfiles,
-    usageLimits: { clis: [] },
     repositoryStatus: {
       workspaces: repository ? [repository] : [],
-    } as unknown as WorkspaceRepositories,
-    appearance: undefined,
-    board: undefined,
+    },
   });
   const snapshot = bareSnapshot({
     workspaces: [scratchWorkspace(), workspace],
   });
-  render(
-    <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshot} />
-    </SidebarContext.Provider>,
-  );
+  render(<SidebarOf value={value} snapshot={snapshot} />);
 }
 
 const REMOTE = workspaceRow("w-1", "api", {
-  location: { kind: "ssh", host: "build.example.com" },
-  root: "/srv/api",
-  displayRoot: "/srv/api",
+  location: { kind: "ssh", host: sshHost("build.example.com") },
+  ...rootedAt("/srv/api"),
   key: "ssh://build.example.com/srv/api",
 });
 
@@ -145,7 +122,7 @@ describe("a Workspace row whose folder is on another machine", () => {
     // because a row with a branch and no machine cannot be told from a local
     // one.
     mount(REMOTE, {
-      workspaceId: "w-1",
+      workspaceId: aWorkspaceId("w-1"),
       branch: "feature/128-tidy",
     });
     expect(
@@ -156,7 +133,7 @@ describe("a Workspace row whose folder is on another machine", () => {
 
   it("draws the Issue and the pull request the branch is about", () => {
     mount(REMOTE, {
-      workspaceId: "w-1",
+      workspaceId: aWorkspaceId("w-1"),
       branch: "feature/128-tidy",
       issue: knownItem("https://github.com/example/widget/issues/128", {
         title: "Tidy the widget",
@@ -221,11 +198,8 @@ describe("a Workspace row whose folder is on another machine", () => {
 
   it("says the path and the machine in the row's own facts", () => {
     mount(REMOTE);
-    const lines = JSON.parse(
-      document
-        .querySelector("[data-tree-item-id='workspace:w-1']")
-        ?.closest("[data-tooltip-lines]")
-        ?.getAttribute("data-tooltip-lines") ?? "[]",
+    const lines = tooltipLinesOf(
+      document.querySelector("[data-tree-item-id='workspace:w-1']"),
     ) as { icon?: string; text: string }[];
     // The machine is a subdued qualifier on the heading, not a line.
     expect(lines[0]).toEqual({
@@ -243,7 +217,7 @@ describe("a Workspace row whose folder is on another machine", () => {
 
   it("says that its machine does not answer in the branch's place, and of when the row is", () => {
     const repository = {
-      workspaceId: "w-1",
+      workspaceId: aWorkspaceId("w-1"),
       branch: "topic",
       unborn: false,
     };
@@ -290,7 +264,7 @@ describe("a Workspace row whose folder is on another machine", () => {
   it("says at once, without the branch, that its machine waits on the person", () => {
     mount(
       { ...REMOTE, silence: { since: Date.now(), doing: "person" } },
-      { workspaceId: "w-1", branch: "topic", unborn: false },
+      { workspaceId: aWorkspaceId("w-1"), branch: "topic", unborn: false },
     );
     const row = document.querySelector(".workspace-row:not(.is-scratch)")!;
     expect(row.querySelector(".row-note")).toHaveTextContent("入力が必要");

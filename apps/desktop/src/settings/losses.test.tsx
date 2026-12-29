@@ -15,12 +15,11 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { Config } from "../model/config";
 import { SettingsApp } from "./SettingsApp";
 import { fakeMain, testConfig } from "./settings.testKit";
 
-Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
 type Main = ReturnType<typeof fakeMain>;

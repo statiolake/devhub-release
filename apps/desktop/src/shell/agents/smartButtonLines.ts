@@ -43,7 +43,7 @@ export function smartButtonLines(
   );
 }
 
-interface Presence {
+interface LinePresence {
   readonly line: SmartButtonLine;
   readonly exiting: boolean;
   /** Appeared while the panel was showing: plays its enter animation. */
@@ -58,7 +58,7 @@ const lineId = (line: SmartButtonLine) => line.action.id;
  */
 export function usePresence(
   lines: readonly SmartButtonLine[],
-): readonly Presence[] {
+): readonly LinePresence[] {
   // Lines there from the first render: they were not "coming", so no enter.
   const initial = useRef<Set<string>>(new Set(lines.map(lineId)));
   const drawn = useLingering(lines, lineId);

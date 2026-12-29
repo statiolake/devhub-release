@@ -19,7 +19,7 @@ describe(":set", () => {
     v.keys(":set editor.text_width 20<CR>");
     expect(said(v)).toBe("editor.text_width = 20（このバッファ）");
     v.keys(":set editor.wrap false<CR>");
-    expect(said(v)).toBe("editor.wrap = false（このウインドウ）");
+    expect(said(v)).toBe("editor.wrap = false（このペーン）");
     v.keys(":set editor.ignore_case true<CR>");
     expect(said(v)).toBe("editor.ignore_case = true（この実行のあいだ）");
     expect(v.option("editor.ignore_case")).toBe(true);
@@ -55,25 +55,25 @@ describe(":set", () => {
   it("refuses a scope the setting does not admit, naming the ones it does", () => {
     const v = vim("|a");
     v.keys(":setwindow editor.ignore_case true<CR>");
-    expect(said(v)).toMatch(/^E: key: editor\.ignore_case は /u);
+    expect(said(v)).toMatch(/^key: editor\.ignore_case は /u);
     v.keys(":setbuffer editor.line_ending dos<CR>");
     expect(said(v)).toBe(
-      "E: editor.line_ending はファイルから読んだままの値で、表示するだけです。設定はできません",
+      "editor.line_ending はファイルから読んだままの値で、表示するだけです。設定はできません",
     );
   });
 
   it("checks a value by the setting's schema", () => {
     const v = vim("|a");
     v.keys(":set editor.tab_width 0<CR>");
-    expect(said(v)).toBe("E: value: 0 は 1 以上の整数ではありません");
+    expect(said(v)).toBe("value: 0 は 1 以上の整数ではありません");
     v.keys(":set editor.ignore_case yes<CR>");
-    expect(said(v)).toBe("E: value: yes は true か false ではありません");
+    expect(said(v)).toBe("value: yes は true か false ではありません");
     v.keys(":set editor.number_formats foo<CR>");
     expect(said(v)).toBe(
-      'E: value: "foo" は "bin"、"hex"、"alpha" のカンマ区切りではありません: "foo" はありません',
+      'value: "foo" は "bin"、"hex"、"alpha" のカンマ区切りではありません: "foo" はありません',
     );
     v.keys(":set nonsense 1<CR>");
-    expect(said(v)).toMatch(/^E: key: nonsense は "editor\./u);
+    expect(said(v)).toMatch(/^key: nonsense は "editor\./u);
   });
 
   it("has none of Vim's option forms", () => {
@@ -88,7 +88,7 @@ describe(":set", () => {
       ":set ts 4",
     ]) {
       v.keys(`${line}<CR>`);
-      expect(said(v)).toMatch(/^E/u);
+      expect(v.engine.message?.error).toBe(true);
     }
     expect(v.option("editor.ignore_case")).toBe(false);
   });
@@ -129,7 +129,7 @@ describe(":set", () => {
       store.persist("editor.text_width", 5, "global", v.buffer),
     ).rejects.toThrow(/ここには設定ファイルがないため、書き込めません/u);
     v.keys(":setbuffer editor.text_width 5 --persist<CR>");
-    expect(said(v)).toMatch(/^E: .* --persist というフラグはありません/u);
+    expect(said(v)).toMatch(/^.* --persist というフラグはありません/u);
   });
 
   it("help lists the signatures", () => {
@@ -326,9 +326,9 @@ describe(":setlanguage and the language scope", () => {
   it("refuses a setting that admits no language scope", () => {
     const v = vim("|a");
     v.keys(":setlanguage editor.ignore_case true<CR>");
-    expect(said(v)).toMatch(/^E: key: editor\.ignore_case は /u);
+    expect(said(v)).toMatch(/^key: editor\.ignore_case は /u);
     v.keys(":setlanguage editor.wrap false<CR>");
-    expect(said(v)).toMatch(/^E: key: editor\.wrap は /u);
+    expect(said(v)).toMatch(/^key: editor\.wrap は /u);
   });
 
   it("--persist writes the language's value, and the global one without a language", async () => {

@@ -770,8 +770,7 @@ describe("a runtime built without a tmux to deliver", () => {
 		return new SshRuntime({
 			host: "build-box.example.com",
 			controlDirectory: control,
-			sshPath: join(bin, "ssh"),
-			sshVersion: FAKE_SSH_VERSION,
+			ssh: { path: join(bin, "ssh"), version: FAKE_SSH_VERSION },
 			localEnvironment: FAKE_ENVIRONMENT,
 		});
 	}

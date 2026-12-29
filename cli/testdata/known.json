@@ -16,7 +16,7 @@
     },
     {
       "bytes": 10485761,
-      "said": "10 MB"
+      "said": "10.1 MB"
     },
     {
       "bytes": 13107200,
@@ -24,7 +24,7 @@
     },
     {
       "bytes": 1023,
-      "said": "0 MB"
+      "said": "0.1 MB"
     }
   ],
   "clipboardTools": [
@@ -38,7 +38,7 @@
   "thisMachine": "local",
   "hub": {
     "command": "__hub",
-    "protocol": "devhub-hub 1",
+    "protocol": "devhub-hub 2",
     "frames": {
       "start": 1,
       "stdin": 2,
@@ -48,7 +48,8 @@
       "stdout": 11,
       "stderr": 12,
       "exit": 13,
-      "failed": 14
+      "failed": 14,
+      "taken": 15
     },
     "starts": [
       {
@@ -73,6 +74,29 @@
         "code": null,
         "signal": "SIGKILL"
       }
+    ],
+    "signals": [
+      "SIGHUP",
+      "SIGINT",
+      "SIGQUIT",
+      "SIGILL",
+      "SIGTRAP",
+      "SIGABRT",
+      "SIGBUS",
+      "SIGFPE",
+      "SIGKILL",
+      "SIGUSR1",
+      "SIGSEGV",
+      "SIGUSR2",
+      "SIGPIPE",
+      "SIGALRM",
+      "SIGTERM",
+      "SIGXCPU",
+      "SIGXFSZ",
+      "SIGVTALRM",
+      "SIGPROF",
+      "SIGIO",
+      "SIGSYS"
     ]
   },
   "peerCommand": "__peer"

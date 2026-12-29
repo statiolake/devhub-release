@@ -47,11 +47,11 @@ COMMANDS: dict[str, tuple[list[str], str | None]] = {
 	"help": (["--tell", "help"], None),
 	"board": (["--tell", "board"], None),
 	"usage": (["--tell", "usage"], None),
-	"workspaces": (["--tell", "workspaces"], None),
-	"json": (["--tell", "--json", "workspaces"], None),
+	"workspaces": (["--tell", "workspace", "list"], None),
+	"json": (["--tell", "--json", "workspace", "list"], None),
 	# The text is asked for, then sent: two requests. The agent is not there,
 	# so it ends refused — after the round trip that is being timed.
-	"tell-stdin": (["--tell", "agent", "send", "no-such-agent", "-"], "bench\n"),
+	"tell-stdin": (["--tell", "agent", "send", "no-such-agent", "--text", "-"], "bench\n"),
 	"stdin": (["-"], "bench\n"),
 	"open": ([], None),  # the file is --file's
 }

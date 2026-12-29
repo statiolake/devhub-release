@@ -9,14 +9,16 @@
  * on the focused row (as a list's); a row's `actions` bind their keys.
  */
 
+import type { TableRow } from "../../../../../../packages/extension-api/std/pages/table";
 import { inTableOrder } from "../../../../../../packages/extension-api/std/pages/tableOrder";
+import { clamp } from "../../../model/clamp";
 import { actOf, focusKept, rowMove, type KeyRow } from "../rowKeys";
 import type { TableNode } from "../../../../../../packages/extension-api/devhub";
 import { activation } from "./activation";
-import type { PageEffect, PageKey } from "./model";
+import type { Key } from "../../core/types";
+import type { StepOutcome, PageEffect } from "./model";
 
 type Sort = NonNullable<TableNode["sort"]>;
-type Row = TableNode["rows"][number];
 
 export interface TableState {
   readonly focus: string | undefined;
@@ -35,13 +37,13 @@ export const EMPTY_TABLE: TableState = {
 };
 
 /** Where the row that has the table's focus is among its `rows` in the order shown; -1: none of them. */
-export const focusedRowAt = (rows: readonly Row[], table: TableState): number =>
-  rows.findIndex((row) => row.id === table.focus);
+export const focusedRowAt = (
+  rows: readonly TableRow[],
+  table: TableState,
+): number => rows.findIndex((row) => row.id === table.focus);
 
-export interface TableStep {
+export interface TableStep extends StepOutcome {
   readonly table: TableState;
-  readonly effects: readonly PageEffect[];
-  readonly beep?: true;
 }
 
 const done = (
@@ -55,7 +57,10 @@ const beep = (table: TableState): TableStep => ({
 });
 
 /** The rows in the order shown: sorted by the sort, ties as the part gave them. */
-export function sortedRows(node: TableNode, table: TableState): readonly Row[] {
+export function sortedRows(
+  node: TableNode,
+  table: TableState,
+): readonly TableRow[] {
   const sort = table.sort;
   return sort === undefined ? node.rows : inTableOrder(node.rows, sort);
 }
@@ -77,7 +82,7 @@ export function diffTable(
       sort !== undefined && node.columns.some((c) => c.id === sort.column)
         ? sort
         : undefined,
-    column: Math.min(was.column, Math.max(0, node.columns.length - 1)),
+    column: clamp(was.column, 0, Math.max(0, node.columns.length - 1)),
   };
   const shown = sortedRows(node, next);
   const stood =
@@ -122,7 +127,7 @@ export const TABLE_KEYS = [
 export function tableKey(
   node: TableNode,
   table: TableState,
-  pending: readonly PageKey[],
+  pending: readonly Key[],
   count: number | undefined,
   halfPage: number,
 ): TableStep {

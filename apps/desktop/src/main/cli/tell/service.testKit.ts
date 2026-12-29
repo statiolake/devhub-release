@@ -5,6 +5,8 @@
  * of the service and of each verb (`verbs/`).
  */
 
+import type { MemberResume } from "../../orchestrator/memberWords.js";
+import type { SubmitOutcome } from "../../agent/conversation/handle.js";
 import { anExecResult } from "../../runtime/runtime.testKit.js";
 import { HandClock } from "../../../model/clock.testKit.js";
 import { aGroupWire } from "../../../ipc/group.testKit.js";
@@ -24,7 +26,10 @@ import {
 	type GitHubStanding,
 	GITHUB_IDLE,
 } from "../../../model/githubHealth.js";
-import type { ChildAnswer, ChildRequest } from "../../shell/childAgents.js";
+import type {
+	ChildAnswer,
+	ChildAgentRequest,
+} from "../../shell/childAgents.js";
 import {
 	agentProfileId,
 	sessionId,
@@ -115,10 +120,14 @@ import {
 } from "../../../model/sidebarOrder.js";
 import type { ExecRequest, Runtime } from "../../runtime/runtime.js";
 import { CHECKOUT_ARGUMENTS } from "../../shell/folderInGit.js";
-import type { GitCommand } from "../../shell/git.js";
+import { type GitCommand, gitIn } from "../../shell/git.js";
 import { readCheckout } from "../../shell/gitReadings.js";
 import { leaveToClose } from "../../shell/answeredCloses.js";
-import { type MachineId, THIS_MACHINE } from "../../../model/machineId.js";
+import {
+	type MachineFolder,
+	type MachineId,
+	THIS_MACHINE,
+} from "../../../model/machineId.js";
 
 /** A body that stands on its own as far as the command line checks. */
 export const BRIEF =
@@ -305,7 +314,9 @@ export class FakeConversation implements TellConversation {
 	}
 	submit(text: string) {
 		this.submitted.push(text);
-		return Promise.resolve();
+		return Promise.resolve<SubmitOutcome>(
+			this.state === "idle" ? "written" : "waits",
+		);
 	}
 	interrupt() {
 		this.interrupted += 1;
@@ -354,6 +365,7 @@ export class FakeConversation implements TellConversation {
 					Date.now(),
 				),
 				due: false,
+				limit: undefined,
 			};
 		if (request.action === "stop") this.standing = undefined;
 		return Promise.resolve();
@@ -383,7 +395,7 @@ export class FakePorts implements TellPorts {
 			aGroupWire({ workspaceId, left: 2, budget: 2, unread: false }),
 	};
 	/** The children asked for (`agent child`), and what each answers. */
-	childrenAsked: ChildRequest[] = [];
+	childrenAsked: ChildAgentRequest[] = [];
 	childAnswer: Promise<ChildAnswer> = Promise.resolve({
 		name: "child",
 		outcome: { kind: "answered", text: "done" },
@@ -488,8 +500,8 @@ export class FakePorts implements TellPorts {
 			cards: this.cards,
 		}),
 		store: this.store,
-		workspaceAt: (machine, folder) =>
-			this.spaces.find((one) => one.machine === machine && one.root === folder)
+		workspaceAt: ({ machine, root }) =>
+			this.spaces.find((one) => one.machine === machine && one.root === root)
 				?.id,
 		agents: () =>
 			this.spaces.flatMap((space) =>
@@ -497,7 +509,8 @@ export class FakePorts implements TellPorts {
 			),
 		workspaceLabel: (id) => spaceName(this.spaces, id),
 		workspaceToken: (id) => spaceName(this.spaces, id),
-		readCard: async (url) => {
+		readCard: async (item) => {
+			const url = gitHubItemUrl(item);
 			await this.readCard(url);
 			const known = [...this.cards, ...(this.items ?? [])].some(
 				(one) => gitHubItemUrl(one) === url,
@@ -515,7 +528,7 @@ export class FakePorts implements TellPorts {
 					: { projects: ["acme/7"], workflows: this.workflows }),
 			},
 		}),
-		deliver: (agentId, text) => {
+		deliver: (agentId, { text }) => {
 			this.delivered.push([agentId, text]);
 			return { kind: "written", written: 0 };
 		},
@@ -730,7 +743,7 @@ export class FakePorts implements TellPorts {
 	checkoutAsked: string[] = [];
 	/** git's answer for a folder no Workspace has open, by its path. */
 	folderCheckouts = new Map<string, CheckoutAnswer>();
-	checkoutAt(root: string): Promise<CheckoutAnswer> {
+	checkoutAt({ root }: MachineFolder): Promise<CheckoutAnswer> {
 		this.checkoutAsked.push(root);
 		return Promise.resolve(
 			this.folderCheckouts.get(root) ?? { kind: "not", why: "no-repository" },
@@ -746,7 +759,7 @@ export class FakePorts implements TellPorts {
 					kind: "unknown",
 					reason: `no workspace ${workspaceId} is open`,
 				})
-			: readCheckout(gitOf(space), space.root);
+			: readCheckout(gitIn(gitOf(space), space.root));
 	}
 	/** What a look at a Workspace finds, by its id. */
 	found: Record<string, Partial<SaidWorkspace>> = {};
@@ -790,12 +803,12 @@ export class FakePorts implements TellPorts {
 		this.calls.push(`rename ${agentId} ${name}`);
 		return Promise.resolve();
 	}
-	queueText(agentId: AgentId, text: string) {
+	queueText({ agentId, text }: MemberResume) {
 		this.queued.push([agentId, text]);
 	}
 	prepares: string[] = [];
 	prepareIssue(request: IssueAssignRequest) {
-		this.prepares.push(request.url);
+		this.prepares.push(gitHubItemUrl(request.item));
 		return Promise.resolve({
 			place: { kind: "local" as const, path: "/work/issue" },
 			origin: undefined,
@@ -883,7 +896,17 @@ export class FakePorts implements TellPorts {
 		agents: string[];
 		what: string;
 	}[] = [];
+	/** Each wait for a Workspace's panes: what for, and by whom. */
+	readonly panesWaited: Parameters<TellPorts["panes"]["free"]>[] = [];
+	/** Set: such a wait is given up, with this. */
+	waitRefused: Refusal | undefined;
 	readonly panes: TellPorts["panes"] = {
+		free: (...asked) => {
+			this.panesWaited.push(asked);
+			return this.waitRefused === undefined
+				? Promise.resolve()
+				: Promise.reject(this.waitRefused);
+		},
 		permitOverAgents: (caller, agents, what) => {
 			this.overAsked.push({
 				by: caller.actor,
@@ -1009,8 +1032,7 @@ export class FakePorts implements TellPorts {
 	/** Listings of folders by `${scope} ${folder} ${profile}`. */
 	pastIn = new Map<string, readonly PastSession[]>();
 	pastSessionsIn(
-		folder: string,
-		machine: MachineId,
+		{ machine, root: folder }: MachineFolder,
 		profileId: string,
 		scope: "here" | "everywhere",
 	) {
@@ -1020,8 +1042,7 @@ export class FakePorts implements TellPorts {
 		);
 	}
 	resumeSessionIn(
-		folder: string,
-		machine: MachineId,
+		{ machine, root: folder }: MachineFolder,
 		profileId: string,
 		session: PastSession,
 		model?: StartModel,
@@ -1030,11 +1051,11 @@ export class FakePorts implements TellPorts {
 		this.contexts.push(context);
 		const worktree = session.worktree;
 		this.calls.push(
-			`resume-in ${machine}:${folder} ${profileId} ${session.id}${worktree === undefined ? "" : ` worktree ${worktree.root}${worktree.present ? "" : " (gone)"}`}${startModel(model)}`,
+			`resume-in ${machine}:${folder} ${profileId} ${session.id}${worktree === undefined ? "" : ` worktree ${worktree.path}${worktree.present ? "" : " (gone)"}`}${startModel(model)}`,
 		);
 		// As the app does: the folder (or worktree) opens as an unselected
 		// workspace in the Sidebar, with the new agent in it.
-		const root = worktree?.root ?? folder;
+		const root = worktree?.path ?? folder;
 		if (!this.spaces.some((one) => one.root === root))
 			this.spaces = [
 				...this.spaces,
@@ -1062,8 +1083,7 @@ export class FakePorts implements TellPorts {
 		return undefined;
 	}
 	sessionPresent(
-		folder: string,
-		machine: MachineId,
+		{ machine, root: folder }: MachineFolder,
 		profileId: string,
 		session: string,
 	) {
@@ -1111,7 +1131,7 @@ export class FakePorts implements TellPorts {
 	}
 	/** The worktrees DevHub removed, by folder: the clone each was of. */
 	removed = new Map<string, string>();
-	removedWorktree(folder: string) {
+	removedWorktree({ root: folder }: MachineFolder) {
 		const clone = this.removed.get(folder);
 		return clone === undefined ? undefined : { clone, worktree: folder };
 	}
@@ -1336,7 +1356,7 @@ export const PAST: Record<string, PastSession[]> = {
 			cwd: "/src/app-13-api",
 			branch: "13-api",
 			resumableHere: false,
-			worktree: { root: "/src/app-13-api", branch: "13-api", present: false },
+			worktree: { path: "/src/app-13-api", branch: "13-api", present: false },
 		},
 		{
 			id: sessionId("c3cc-0003"),
@@ -1390,9 +1410,12 @@ export function startModel(model: StartModel | undefined): string {
 	return ` model ${model.name}${model.chosen ? " (chosen)" : " (carried on)"}`;
 }
 
-export const outside = tellCaller(undefined, THIS_MACHINE);
+export const outside = tellCaller({ origin: undefined, machine: THIS_MACHINE });
 
-export const desktop = tellCaller(undefined, THIS_MACHINE, "claude-desktop");
+export const desktop = tellCaller(
+	{ origin: undefined, machine: THIS_MACHINE },
+	"claude-desktop",
+);
 
 export const ORCHESTRATOR = anAgentId("bbbb2222-0000");
 
@@ -1476,8 +1499,7 @@ export class LivePorts extends FakePorts {
 		return assigned;
 	}
 	override async resumeSessionIn(
-		folder: string,
-		machine: MachineId,
+		folder: MachineFolder,
 		profileId: string,
 		session: PastSession,
 		model?: StartModel,
@@ -1485,7 +1507,6 @@ export class LivePorts extends FakePorts {
 	) {
 		const id = await super.resumeSessionIn(
 			folder,
-			machine,
 			profileId,
 			session,
 			model,

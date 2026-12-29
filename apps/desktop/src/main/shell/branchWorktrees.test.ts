@@ -8,6 +8,7 @@
  * the rules being tested are git's.
  */
 
+import type { WorktreeOnBranch } from "../../model/worktrees.js";
 import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -19,7 +20,7 @@ import {
 	parseWorktrees,
 } from "./gitReadings.js";
 import { ensureWorktree, wantedWorktree } from "./gitCheckouts.js";
-import { runGit, type GitCommand } from "./git.js";
+import { runGit, type GitCommand, gitIn } from "./git.js";
 import {
 	command,
 	TRUSTING,
@@ -28,11 +29,7 @@ import {
 	parent,
 	repository,
 } from "./gitRepository.testKit.js";
-import {
-	repositoryWorktrees,
-	sessionWorktree,
-	type SessionWorktreeTarget,
-} from "./sessionWorktree.js";
+import { repositoryWorktrees, sessionWorktree } from "./sessionWorktree.js";
 
 /** A git that is left as it starts to make a worktree. */
 const leftWhileAdding = (git: GitCommand) => {
@@ -61,7 +58,7 @@ const BRANCH = { kind: "branch" } as const;
 const resumeFolder = async (
 	git: GitCommand,
 	clone: string,
-	worktree: SessionWorktreeTarget,
+	worktree: WorktreeOnBranch,
 ) => (await wantedWorktree(git, sessionWorktree(clone, worktree))).path;
 
 /** A commit on `branch` (made from `main`), dated `seconds` after the epoch. */
@@ -94,13 +91,12 @@ describe("the branches the workspace picker offers", () => {
 		await commitOn("old-work", 1_000_000_000);
 		await commitOn("feature/128-new", 2_000_000_000);
 		const worktree = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			BRANCH,
 			"feature/128-new",
 		);
 
-		const branches = await listBranchCandidates(command, repository);
+		const branches = await listBranchCandidates(gitIn(command, repository));
 		const names = branches.map((branch) => branch.name);
 		expect(names[0]).toBe("feature/128-new");
 		expect(names.at(-1)).toBe("old-work");
@@ -126,7 +122,7 @@ describe("the branches the workspace picker offers", () => {
 			cwd: repository,
 		});
 		await runGit(command, ["switch", "--detach"], { cwd: repository });
-		const branches = await listBranchCandidates(command, repository);
+		const branches = await listBranchCandidates(gitIn(command, repository));
 		expect(branches.map((branch) => branch.name).sort()).toEqual([
 			"alice/review",
 			"main",
@@ -176,8 +172,8 @@ describe("a worktree somebody is shown the making of", () => {
 		const said: string[] = [];
 		await originWith("topic");
 		await Promise.all([
-			ensureWorktree(command, repository, CREATE, "first"),
-			ensureWorktree(command, repository, CREATE, "second", {
+			ensureWorktree(gitIn(command, repository), CREATE, "first"),
+			ensureWorktree(gitIn(command, repository), CREATE, "second", {
 				says: (step) => said.push(step),
 			}),
 		]);
@@ -190,17 +186,22 @@ describe("a worktree somebody is shown the making of", () => {
 	it("left before its turn is not made", async () => {
 		await originWith("topic");
 		const cancel = new CancellationToken();
-		const first = ensureWorktree(command, repository, CREATE, "first");
-		const second = ensureWorktree(command, repository, CREATE, "second", {
-			cancel,
-			says: () => {
-				cancel.cancel();
+		const first = ensureWorktree(gitIn(command, repository), CREATE, "first");
+		const second = ensureWorktree(
+			gitIn(command, repository),
+			CREATE,
+			"second",
+			{
+				cancel,
+				says: () => {
+					cancel.cancel();
+				},
 			},
-		});
+		);
 		await expect(second).rejects.toMatchObject({ code: "cancelled" });
 		await first;
 		// A turn after it, so that whatever it would have done is done.
-		await ensureWorktree(command, repository, CREATE, "third");
+		await ensureWorktree(gitIn(command, repository), CREATE, "third");
 		expect(await branches()).not.toContain("second");
 		expect(await worktrees()).not.toContain(join(parent, "widget_second"));
 	});
@@ -214,9 +215,9 @@ describe("a worktree somebody is shown the making of", () => {
 		] as const) {
 			const { git: leaving, cancel } = leftWhileAdding(command);
 			await expect(
-				ensureWorktree(leaving, repository, CREATE, name, { cancel }),
+				ensureWorktree(gitIn(leaving, repository), CREATE, name, { cancel }),
 			).rejects.toMatchObject({ code: "cancelled" });
-			await ensureWorktree(command, repository, CREATE, `after-${name}`);
+			await ensureWorktree(gitIn(command, repository), CREATE, `after-${name}`);
 			expect(await worktrees()).not.toContain(join(parent, `widget_${name}`));
 			expect((await branches()).includes(name)).toBe(stays);
 		}
@@ -236,12 +237,12 @@ describe("a worktree somebody is shown the making of", () => {
 		});
 		const left: string[] = [];
 		await expect(
-			ensureWorktree(leaving, repository, CREATE, "kept", {
+			ensureWorktree(gitIn(leaving, repository), CREATE, "kept", {
 				cancel,
 				stays: (path, reason) => left.push(path, reason),
 			}),
 		).rejects.toMatchObject({ code: "cancelled" });
-		await ensureWorktree(command, repository, CREATE, "after-kept");
+		await ensureWorktree(gitIn(command, repository), CREATE, "after-kept");
 		const kept = join(parent, "widget_kept");
 		expect(left).toEqual([kept, expect.stringContaining(kept)]);
 		expect(await worktrees()).toContain(kept);
@@ -251,27 +252,26 @@ describe("a worktree somebody is shown the making of", () => {
 
 describe("a worktree for a branch picked by name", () => {
 	it("is the folder it is checked out in already", async () => {
-		expect(await ensureWorktree(command, repository, BRANCH, "main")).toBe(
-			repository,
-		);
+		expect(
+			await ensureWorktree(gitIn(command, repository), BRANCH, "main"),
+		).toBe(repository);
 	});
 
 	it("goes beside the repository, named for the branch, or for the Issue it carries", async () => {
 		await commitOn("release/2.0", 1_000_000_000);
 		await commitOn("feature/128-x", 1_000_000_000);
 		expect(
-			await ensureWorktree(command, repository, BRANCH, "release/2.0"),
+			await ensureWorktree(gitIn(command, repository), BRANCH, "release/2.0"),
 		).toBe(join(parent, "widget_release-2.0"));
 		expect(
-			await ensureWorktree(command, repository, BRANCH, "feature/128-x"),
+			await ensureWorktree(gitIn(command, repository), BRANCH, "feature/128-x"),
 		).toBe(join(parent, "widget_128"));
 	});
 
 	it("checks a remote-only branch out as a local branch that tracks it", async () => {
 		await originWith("alice/review");
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			BRANCH,
 			"alice/review",
 		);
@@ -289,7 +289,7 @@ describe("a worktree for a branch picked by name", () => {
 
 	it("is refused for a branch that is nowhere, rather than starting one", async () => {
 		await expect(
-			ensureWorktree(command, repository, BRANCH, "never-was"),
+			ensureWorktree(gitIn(command, repository), BRANCH, "never-was"),
 		).rejects.toThrow(
 			/never-was はこのマシンにも、このクローンのどのリモートにももうありません/u,
 		);
@@ -299,8 +299,12 @@ describe("a worktree for a branch picked by name", () => {
 describe("a session of another worktree, gone on with there", () => {
 	it("knows the repository's checkouts and where DevHub's worktrees of it go", async () => {
 		await commitOn("topic", 1_000_000_000);
-		const topic = await ensureWorktree(command, repository, BRANCH, "topic");
-		expect(await repositoryWorktrees(command, topic)).toEqual({
+		const topic = await ensureWorktree(
+			gitIn(command, repository),
+			BRANCH,
+			"topic",
+		);
+		expect(await repositoryWorktrees(gitIn(command, topic))).toEqual({
 			worktrees: [
 				{ path: repository, branch: "main" },
 				{ path: topic, branch: "topic" },
@@ -311,20 +315,23 @@ describe("a session of another worktree, gone on with there", () => {
 		// What DevHub removed from this clone is asked by its main worktree;
 		// one that is a worktree again is git's to say.
 		const asked: string[] = [];
-		const withRemoved = await repositoryWorktrees(command, topic, (clone) => {
-			asked.push(clone);
-			return [
-				{ path: join(parent, "named"), branch: "old" },
-				{ path: topic, branch: "topic" },
-			];
-		});
+		const withRemoved = await repositoryWorktrees(
+			gitIn(command, topic),
+			(clone) => {
+				asked.push(clone);
+				return [
+					{ path: join(parent, "named"), branch: "old" },
+					{ path: topic, branch: "topic" },
+				];
+			},
+		);
 		expect(asked).toEqual([repository]);
 		expect(withRemoved?.removed).toEqual([
 			{ path: join(parent, "named"), branch: "old" },
 		]);
 		const plain = join(parent, "plain");
 		await mkdir(plain);
-		expect(await repositoryWorktrees(command, plain)).toBeUndefined();
+		expect(await repositoryWorktrees(gitIn(command, plain))).toBeUndefined();
 	});
 
 	it("is refused with git's reason when git fails for anything but there being no repository, never read as none", async () => {
@@ -337,7 +344,7 @@ describe("a session of another worktree, gone on with there", () => {
 			{ mode: 0o755 },
 		);
 		await expect(
-			repositoryWorktrees({ ...command, git: refusing }, repository),
+			repositoryWorktrees(gitIn({ ...command, git: refusing }, repository)),
 		).rejects.toThrow(
 			/.* があるリポジトリのワークツリーを読み取れなかったため、ほかのワークツリーのセッションを一覧できません: fatal: unable to access '.*\/\.git\/config': Permission denied/u,
 		);
@@ -345,9 +352,13 @@ describe("a session of another worktree, gone on with there", () => {
 
 	it("is its own folder while that is there", async () => {
 		await commitOn("topic", 1_000_000_000);
-		const topic = await ensureWorktree(command, repository, BRANCH, "topic");
+		const topic = await ensureWorktree(
+			gitIn(command, repository),
+			BRANCH,
+			"topic",
+		);
 		expect(
-			await resumeFolder(command, repository, { root: topic, branch: "topic" }),
+			await resumeFolder(command, repository, { path: topic, branch: "topic" }),
 		).toBe(topic);
 	});
 
@@ -360,7 +371,7 @@ describe("a session of another worktree, gone on with there", () => {
 		await runGit(command, ["worktree", "remove", ran], { cwd: repository });
 
 		expect(
-			await resumeFolder(command, repository, { root: ran, branch: "topic" }),
+			await resumeFolder(command, repository, { path: ran, branch: "topic" }),
 		).toBe(ran);
 		expect(
 			(
@@ -380,7 +391,7 @@ describe("a session of another worktree, gone on with there", () => {
 		});
 		expect(
 			await resumeFolder(command, repository, {
-				root: join(parent, "widget_gone"),
+				path: join(parent, "widget_gone"),
 				branch: "other",
 			}),
 		).toBe(ran);
@@ -389,7 +400,7 @@ describe("a session of another worktree, gone on with there", () => {
 		await writeFile(join(parent, "widget_gone"), "a file in the way\n");
 		expect(
 			await resumeFolder(command, repository, {
-				root: join(parent, "widget_gone"),
+				path: join(parent, "widget_gone"),
 				branch: "topic",
 			}),
 		).toBe(join(parent, "widget_topic"));
@@ -397,7 +408,7 @@ describe("a session of another worktree, gone on with there", () => {
 
 	it("makes a worktree whose session recorded no branch again, on a new branch named for its folder cut from the default branch", async () => {
 		const made = await resumeFolder(command, repository, {
-			root: join(parent, "widget_x"),
+			path: join(parent, "widget_x"),
 		});
 		expect(made).toBe(join(parent, "widget_x"));
 		expect(
@@ -425,7 +436,7 @@ describe("a session of another worktree, gone on with there", () => {
 		await runGit(command, ["branch", "-D", "topic"], { cwd: repository });
 
 		const made = await resumeFolder(command, repository, {
-			root: ran,
+			path: ran,
 			branch: "topic",
 		});
 		expect(made).toBe(ran);

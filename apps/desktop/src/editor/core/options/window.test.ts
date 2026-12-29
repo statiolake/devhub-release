@@ -66,9 +66,7 @@ describe("window settings", () => {
     const v = vim("|a").keys(
       ":set editor.wrap false | set editor.line_numbers false | set editor.relative_line_numbers true | set editor.show_whitespace true | set editor.cursor_line true | set editor.scroll_off 3<CR>",
     );
-    expect(v.engine.message?.text).toBe(
-      "editor.scroll_off = 3（このウインドウ）",
-    );
+    expect(v.engine.message?.text).toBe("editor.scroll_off = 3（このペーン）");
     expect(
       [
         "editor.wrap",

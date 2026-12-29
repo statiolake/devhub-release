@@ -39,6 +39,7 @@ import {
 import { clipboardPng } from "./clipboardImage.js";
 import { Refusal } from "../../model/refusal.js";
 import { inTemporaryFolder } from "../temporaryFolder.js";
+import { PAGE_CONFINES } from "../pageConfines.js";
 
 /** What the printed document is allowed: its own styles and data: images, nothing else. */
 export const PRINT_CSP =
@@ -62,10 +63,7 @@ export function printWindowOptions(
 		paintWhenInitiallyHidden: true,
 		webPreferences: {
 			javascript: false,
-			sandbox: true,
-			contextIsolation: true,
-			nodeIntegration: false,
-			webSecurity: true,
+			...PAGE_CONFINES,
 			images: true,
 			spellcheck: false,
 			// In memory: no cookie, cache or storage of it outlives the print.

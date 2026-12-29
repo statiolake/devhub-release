@@ -22,7 +22,7 @@ import type { InsertContext, Placement } from "../context";
 import { positionAtWantX, wantedX } from "../change";
 import { wraps } from "../options/whichwrap";
 import { defineInsertAction } from "../registry";
-import { type Cursor, type Pos, posEquals } from "../types";
+import { type Cursor, type Pos, type WantX, posEquals } from "../types";
 import {
   wordBackward,
   wordBackwardBig,
@@ -65,7 +65,7 @@ const right: Mover = (ctx, { head }) => {
 };
 
 /** The cursor's x: where it is now (insert mode types, so curswant is where the caret is). */
-function xOf(ctx: InsertContext, cursor: Cursor): number | "eol" {
+function xOf(ctx: InsertContext, cursor: Cursor): WantX {
   return cursor.wantX === "eol" ? "eol" : ctx.view.xOf(cursor.head);
 }
 

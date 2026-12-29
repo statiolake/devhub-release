@@ -9,22 +9,23 @@
 
 import { fileUncheckable } from "../../model/requestRefusals.js";
 import { posix } from "node:path";
-import { canonicalise, type ResolvedPath } from "../cli/canonical.js";
-import type { CanonicalMachine as CanonicalMachine } from "../cli/canonical.js";
-import { type FileKind } from "../runtime/runtime.js";
+import {
+	canonicalise,
+	type CanonicalMachine,
+	deepestExisting,
+	type ResolvedPath,
+} from "../cli/canonical.js";
 import { machinePrefix, type MachineNames } from "../../model/machineName.js";
 import {
-	failureText,
+	errorWords,
 	fileNotFound,
 	folderNotFile,
-	NamedFailure,
 } from "../../model/failure.js";
 import { pathBelow, isBelow } from "../../model/pathWithin.js";
-import { stripSlashes } from "../../model/pathNames.js";
+import { selfAndAncestors, stripSlashes } from "../../model/pathNames.js";
 
 /** As much of a machine as the answer needs. */
-export interface GoneMachine {
-	readonly stat: (path: string) => Promise<FileKind>;
+export interface GoneMachine extends CanonicalMachine {
 	readonly names: MachineNames;
 }
 
@@ -44,12 +45,13 @@ export async function notThereDetail(
 	const roots = [...new Set(options.roots.map(stripSlashes))];
 	// The deepest folder above it that is there, and the first one under it
 	// that is not.
-	let missing = path;
-	let above = posix.dirname(path);
-	while (above !== missing && (await machine.stat(above)) === "absent") {
-		missing = above;
-		above = posix.dirname(above);
-	}
+	const folders = selfAndAncestors(posix.dirname(path));
+	const found = await deepestExisting(machine, folders);
+	const at = found?.index ?? folders.length - 1;
+	const above = folders[at]!;
+	// A link to nothing is no folder.
+	const missing =
+		found === undefined || "link" in found ? above : (folders[at - 1] ?? path);
 	const lines = [
 		`${options.base === undefined ? "" : `${options.base} を起点に、`}${machinePrefix(machine.names)}${path} を探しました。`,
 	];
@@ -92,16 +94,9 @@ export async function requireFile(
 	path: string,
 	options: Parameters<typeof notThereDetail>[2],
 ): Promise<void> {
-	if (!target.exists)
+	if (target.kind === "absent")
 		throw fileNotFound(path, await notThereDetail(machine, path, options));
-	if (target.isDirectory) throw folderNotFile(target.path);
-}
-
-/** A failure's words, for a message: its own detail or message. */
-export function errorWords(error: unknown): string {
-	if (error instanceof NamedFailure)
-		return error.wire.detail ?? error.wire.summary;
-	return failureText(error);
+	if (target.kind === "directory") throw folderNotFile(target.path);
 }
 
 /**

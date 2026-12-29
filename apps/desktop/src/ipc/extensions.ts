@@ -6,6 +6,7 @@
  * Nothing is installed, allowed or updated but by a press here.
  */
 
+import type { ExtensionNeed } from "../model/extensionStanding.js";
 import type {
 	ExtensionAsk,
 	ExtensionStatus,
@@ -21,13 +22,18 @@ import {
 	takes,
 	text,
 } from "./takes.js";
+import type { ExtensionRelease } from "../model/extensions/manifest.js";
 
 /** A tag just installed: what it asks for, before the person allows it. */
-export interface ExtensionInstalledWire {
-	readonly repository: string;
-	readonly tag: string;
+export interface ExtensionInstalledWire extends ExtensionRelease {
 	readonly title: string;
 	readonly asks: readonly ExtensionAsk[];
+}
+
+interface VersionPress {
+	readonly tag: string;
+	/** Newer than the settings name: they name it once it is allowed. */
+	readonly newer?: boolean;
 }
 
 /** What the person presses on one extension; `tag` is the version they were shown. */
@@ -35,18 +41,9 @@ export type ExtensionPress =
 	/** As the settings name it: installed where it is not, and allowed. */
 	| { readonly kind: "match"; readonly tag: string }
 	/** Fetched, verified, locked and unpacked; it runs only once allowed. */
-	| {
-			readonly kind: "install";
-			readonly tag: string;
-			/** Newer than the settings name: they name it once it is allowed. */
-			readonly newer?: boolean;
-	  }
+	| ({ readonly kind: "install" } & VersionPress)
 	/** Allowed what it asks for. */
-	| {
-			readonly kind: "allow";
-			readonly tag: string;
-			readonly newer?: boolean;
-	  }
+	| ({ readonly kind: "allow" } & VersionPress)
 	/** A part that failed past the restart rule is started afresh. */
 	| { readonly kind: "restart" };
 
@@ -56,6 +53,9 @@ export interface PressOf {
 	readonly press: ExtensionPress;
 }
 
+/** What a press does, one after another. */
+export type ExtensionStep = ExtensionNeed | "restart";
+
 /** How far a press is. */
 export type ExtensionPressedWire = { readonly press: ExtensionPress } & (
 	| {
@@ -64,15 +64,14 @@ export type ExtensionPressedWire = { readonly press: ExtensionPress } & (
 	  }
 	| {
 			readonly stands: "working";
-			readonly step: "install" | "allow" | "restart";
+			readonly step: ExtensionStep;
 	  }
 	| { readonly stands: "failed"; readonly reason: string }
 	/** Installed by it, and waits to be allowed what it asks for. */
-	| {
-			readonly stands: "asks";
-			readonly title: string;
-			readonly asks: readonly ExtensionAsk[];
-	  }
+	| ({ readonly stands: "asks" } & Pick<
+			ExtensionInstalledWire,
+			"title" | "asks"
+	  >)
 );
 
 /** Whether a press is not over: it waits for the ones before it, or works. */

@@ -11,22 +11,20 @@
 
 import type { MachineId } from "./machineId.js";
 import type { WorkspaceCloseRollback } from "./appModel.js";
-import type { AgentMeta } from "./agentMeta.js";
 import type { AgentAsk } from "./agentLaunch.js";
-import type { AgentId, AgentProfileId, WorkspaceId } from "./ids.js";
-import type { AgentSpot } from "./agent.js";
+import type { AgentId, WorkspaceId } from "./ids.js";
 import { namedFailureAt } from "./failure.js";
 import {
+  type UserIntent,
   operationToken,
   sameToken,
   StaleCompletion,
   type NavigationReason,
   type OperationId,
   type OperationToken,
-  type WorktreeDisposition,
 } from "./intents.js";
 import { InvariantViolation } from "./invariant.js";
-import type { PanePlace } from "./layoutTree.js";
+import { setCapped } from "./setCapped.js";
 
 /** How many operations that are over are remembered as such. */
 const REMEMBERED = 1024;
@@ -42,30 +40,24 @@ export interface OpenAsk {
 }
 
 /** What an Agent that is not made yet is made with (`create_agent`). */
-export interface Launch {
-  readonly workspaceId: WorkspaceId;
-  readonly profileId: AgentProfileId;
+export interface Launch
+  extends Pick<
+    Extract<UserIntent, { type: "create_agent" }>,
+    "workspaceId" | "profileId" | "name" | "meta" | "place" | "at"
+  > {
   readonly ask: AgentAsk;
-  /** The name it is started with, as a person's (`Agent.named`). */
-  readonly name: string | undefined;
-  /** Its own pairs from its first moment (`create_agent`'s `meta`). */
-  readonly meta: AgentMeta | undefined;
   /** Asked for with `focus: "none"`: it is not selected. */
   readonly unfocused: boolean;
-  /** Where its pane goes, where whoever asked said (`create_agent`'s `place`). */
-  readonly place: PanePlace | undefined;
-  /** Where it was before it was closed (`create_agent`'s `at`). */
-  readonly at: AgentSpot | undefined;
 }
 
 /**
  * A close that is still asking its questions. The answer to the folder
  * question was given before the close was asked for.
  */
-export interface CloseRequest {
-  readonly workspaceId: WorkspaceId;
-  readonly worktree: WorktreeDisposition;
-}
+export type CloseRequest = Pick<
+  Extract<UserIntent, { type: "request_close_workspace" }>,
+  "workspaceId" | "worktree"
+>;
 
 /** An operation of `Kind` that is about one Agent and needs nothing else. */
 type OfAgent<Kind> = Kind extends string
@@ -136,13 +128,7 @@ export class Remembered<K, V> {
   private readonly entries = new Map<K, V>();
 
   set(key: K, value: V): void {
-    this.entries.delete(key);
-    this.entries.set(key, value);
-    if (this.entries.size <= REMEMBERED) return;
-    for (const oldest of this.entries.keys()) {
-      this.entries.delete(oldest);
-      return;
-    }
+    setCapped(this.entries, key, value, REMEMBERED);
   }
 
   get(key: K): V | undefined {

@@ -5,7 +5,13 @@
  * the wheel scrolls the view's history, or a full-screen program's text.
  */
 
-import type { MouseButton, MouseInput } from "../../../ipc/terminalControl";
+import { sameCell } from "../../../model/terminalSelection";
+import type {
+  MouseButton,
+  ButtonAct,
+  MouseDeed,
+  MouseInput,
+} from "../../../ipc/terminalControl";
 import { WheelLines } from "../../grid/wheelLines";
 import { isNotch } from "../../grid/wheelPixels";
 import type { TerminalDisplay } from "./display";
@@ -47,7 +53,7 @@ export class TerminalMouse {
         moved: boolean;
       }
     | undefined;
-  #motionCell: string | undefined;
+  #motionCell: Cell | undefined;
   // Over a program that scrolls itself, in steps (`WheelLines`: a tick
   // is at least one, no pixel lost), by its own redraws.
   readonly #wheelLines = new WheelLines();
@@ -100,17 +106,15 @@ export class TerminalMouse {
   #tell(
     event: MouseEvent,
     at: Cell,
-    did:
-      | { action: "press" | "release"; button: MouseButton }
-      | { action: "move"; button: MouseButton | undefined }
-      | { action: "wheel-up" | "wheel-down"; times: number; ctrl: boolean },
+    did: MouseDeed,
+    ctrl = event.ctrlKey,
   ): void {
     const input: MouseInput = {
       x: at.x,
       y: at.y,
       shift: event.shiftKey,
       alt: event.altKey,
-      ctrl: event.ctrlKey,
+      ctrl,
       ...did,
     };
     this.#port.send({ kind: "mouse", input });
@@ -122,7 +126,7 @@ export class TerminalMouse {
     const display = this.#display;
     const marks = this.#marks;
     const at = display.cellAt(event);
-    if (at.x === drag.last.x && at.y === drag.last.y) return;
+    if (sameCell(at, drag.last)) return;
     const from = drag.last;
     drag.last = at;
     if (!drag.moved) {
@@ -159,7 +163,7 @@ export class TerminalMouse {
     const s = this.#marks.selection;
     if (s === undefined) return;
     // A click on its own selects nothing.
-    if (s.unit === "cell" && s.anchor.x === s.head.x && s.anchor.y === s.head.y)
+    if (s.unit === "cell" && sameCell(s.anchor, s.head))
       this.#marks.select(undefined);
   };
 
@@ -213,7 +217,7 @@ export class TerminalMouse {
   };
 
   /** The middle or right button; the side ones are Back and Forward, never a program's. */
-  #other(event: MouseEvent, at: Cell, action: "press" | "release"): void {
+  #other(event: MouseEvent, at: Cell, action: ButtonAct): void {
     const { button } = event;
     if (button !== 1 && button !== 2) return;
     if (button === 1 ? this.#taken() : this.rightIsPrograms(event))
@@ -232,9 +236,9 @@ export class TerminalMouse {
     }
     this.#links.setHover({ ...at, plain: commandHeld(event) });
     if (!this.#taken()) return;
-    const key = `${String(at.x)}:${String(at.y)}`;
-    if (key === this.#motionCell) return;
-    this.#motionCell = key;
+    if (this.#motionCell !== undefined && sameCell(at, this.#motionCell))
+      return;
+    this.#motionCell = at;
     this.#tell(event, at, { action: "move", button: held(event.buttons) });
   };
 
@@ -271,12 +275,16 @@ export class TerminalMouse {
     // At most a screen's worth for one event: a flick is many events.
     const times = Math.min(Math.abs(steps), Math.ceil(page));
     if (times > 0)
-      this.#tell(event, at, {
-        action: steps < 0 ? "wheel-up" : "wheel-down",
-        times,
+      this.#tell(
+        event,
+        at,
+        {
+          action: steps < 0 ? "wheel-up" : "wheel-down",
+          times,
+        },
         // A trackpad's pinch is a wheel with Ctrl nobody holds.
-        ctrl: event.ctrlKey && isNotch(event),
-      });
+        event.ctrlKey && isNotch(event),
+      );
   };
 
   /** What is heard on the window goes; the rest goes with the cells. */

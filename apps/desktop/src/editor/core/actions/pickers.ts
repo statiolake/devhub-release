@@ -14,6 +14,7 @@
  * `<C-S-s>`.
  */
 
+import { uncoded } from "../../../model/vimErrors";
 import type { ChangeContext } from "../context";
 import type { PickerKind } from "../languageFeatures";
 import { offMac, onMac } from "../entryKeys";
@@ -34,7 +35,8 @@ const opener = (
     keys: [onMac(mac), offMac(pc)],
     apart: true,
     run(ctx: ChangeContext) {
-      if (!ctx.pickers.open(kind)) ctx.error("E: ここではピッカーを開けません");
+      if (!ctx.pickers.open(kind))
+        ctx.error(uncoded("ここではピッカーを開けません"));
     },
   });
 

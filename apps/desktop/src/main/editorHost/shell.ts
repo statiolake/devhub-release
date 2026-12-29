@@ -26,13 +26,15 @@
 
 import { megabytes } from "../../model/amounts.js";
 import { machineScript } from "../runtime/machineScript.js";
-import { failureText } from "../../model/failure.js";
+import { failureAnswer, reasonOf, saysItself } from "../../model/failure.js";
+import { Refusal } from "../../model/refusal.js";
 import type { ShellOutcome, ShellRequest } from "../../model/shellRequest.js";
 import { shellPathVariable } from "../../model/shellPaths.js";
 import type { Runtime, ToolchainRuntime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { HOUR_MS } from "../../model/clock.js";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
 /** The most output of one command that is read: 16 MiB. */
 export const OUTPUT_LIMIT = 16 * 1024 * 1024;
@@ -64,20 +66,24 @@ export interface ShellTargets {
 	toolchain(): Promise<ToolchainRuntime>;
 }
 
-/** The names `%` stands for in `request`'s command, the machine's absolute ones as `target` names them. */
 /** `path` as the toolchain has it; refused where it does not. */
 function inToolchain(target: ToolchainRuntime, path: string): string {
 	const mapped = target.paths.toToolchain(path);
-	if (mapped === undefined) throw new Error(`${path} is not in the container`);
+	if (mapped === undefined)
+		throw new Refusal(
+			`${path} is not in the container`,
+			`${path} はコンテナの中から見えません`,
+		);
 	return mapped;
 }
 
+/** The names `%` stands for in `request`'s command, the machine's absolute ones as `target` names them. */
 function pathsIn(
 	target: ToolchainRuntime,
 	request: ShellRequest,
 ): readonly string[] {
 	return (request.paths ?? []).map((path) => {
-		if (!path.startsWith("/")) return path;
+		if (!isAbsolutePath(path)) return path;
 		return inToolchain(target, path);
 	});
 }
@@ -112,8 +118,9 @@ export async function runShellRequests(
 						overflow: {
 							kind: "fail",
 							failure: () =>
-								new Error(
+								new Refusal(
 									`the command printed more than ${megabytes(OUTPUT_LIMIT)}`,
+									`コマンドの出力が ${megabytes(OUTPUT_LIMIT)} を超えたため、止めました`,
 								),
 						},
 					},
@@ -128,15 +135,17 @@ export async function runShellRequests(
 		return { results };
 	} catch (error) {
 		if (cancel.isCancelled) return { error: "Interrupted" };
+		// The person has this line and nothing else: what DevHub did not expect
+		// says what happened in it too.
 		return {
-			error: `E: ${failureText(error)}`,
+			error: `${saysItself(error) ? reasonOf(error).shown : failureAnswer(error)}`,
 		};
 	}
 }
 
-/** The commands running for each page, to cancel them (`cancelShell`, page gone). */
+/** The commands running for each page, by their ids there, to cancel them (`cancelShell`, page gone). */
 export class ShellJobs {
-	private readonly jobs = new Map<string, CancellationToken>();
+	private readonly jobs = new Map<number, Map<number, CancellationToken>>();
 
 	async run(
 		page: number,
@@ -145,31 +154,28 @@ export class ShellJobs {
 		root: string,
 		requests: readonly ShellRequest[],
 	): Promise<ShellOutcome> {
-		const key = `${page}:${id}`;
 		const token = new CancellationToken();
-		this.jobs.set(key, token);
+		const its = this.jobs.get(page) ?? new Map<number, CancellationToken>();
+		this.jobs.set(page, its.set(id, token));
 		try {
 			return await runShellRequests(targets, root, requests, token);
 		} finally {
-			this.jobs.delete(key);
+			its.delete(id);
+			if (its.size === 0) this.jobs.delete(page);
 		}
 	}
 
 	cancel(page: number, id: number): void {
-		this.jobs.get(`${page}:${id}`)?.cancel();
+		this.jobs.get(page)?.get(id)?.cancel();
 	}
 
 	/** Whether a page has a command running (`:!`, `:make`): not one to discard. */
 	busy(page: number): boolean {
-		for (const key of this.jobs.keys())
-			if (key.startsWith(`${page}:`)) return true;
-		return false;
+		return this.jobs.has(page);
 	}
 
 	/** The page went away: everything it started stops. */
 	cancelPage(page: number): void {
-		for (const [key, token] of this.jobs) {
-			if (key.startsWith(`${page}:`)) token.cancel();
-		}
+		for (const token of this.jobs.get(page)?.values() ?? []) token.cancel();
 	}
 }

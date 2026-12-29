@@ -5,16 +5,17 @@
  * (`sayStartingState`).
  */
 
+import { STATE_FILE } from "../../model/stateFile.js";
 import type { PreviousExit } from "../../ipc/settings.js";
 import { ownDirectory } from "../../model/profile.js";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AppModel } from "../../model/appModel.js";
 import type { Config } from "../../model/config.js";
-import { errorWireAt, withDetail } from "../../model/failure.js";
 import {
 	startState,
 	type SnapshotKeyReport,
+	type StateStarted,
 } from "../../model/snapshotKeys.js";
 import { hydrateModel } from "../../model/stateProjection.js";
 import { StateError, type Mend } from "../../model/stateReading.js";
@@ -32,7 +33,7 @@ import {
 import { keepAside } from "../storage/jsonFile.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
 import { JsonStateStore, type StateLoad } from "../storage/stateStore.js";
-import { noticeOf, type Notices } from "./notices.js";
+import { noticeAbout, type Notices } from "./notices.js";
 import { scratchDay } from "./scratchDay.js";
 import { toDomainProfile } from "./domainProfile.js";
 import type { SecretsWiring } from "./secretsWiring.js";
@@ -55,16 +56,14 @@ export interface StartingState extends StateLoad {
 	readonly scratchFailure: string | undefined;
 }
 
-/** This run began from the last state saved (`LoadMetadata.setAside`). */
-export const stateWhole = (start: StateLoad): boolean =>
-	start.metadata.setAside.length === 0;
-
 export async function startingState(
 	userDataPath: string,
 	config: Pick<Config, "agent_profiles" | "scratch">,
+	/** Whether a DevHub ran on this data folder before (`DevhubOwner.before`). */
+	ranBefore = false,
 ): Promise<StartingState> {
 	const stateStore = new JsonStateStore(
-		join(ownDirectory(userDataPath), "state.json"),
+		join(ownDirectory(userDataPath), STATE_FILE),
 		config.agent_profiles.map((profile) => toDomainProfile(profile)),
 	);
 	// Scratch is today's folder, worked out now rather than read from the file:
@@ -74,12 +73,11 @@ export async function startingState(
 	let load: StateLoad;
 	let sessionMeta: SessionMetaLoad;
 	let previousExit: PreviousExit;
-	let started: {
-		readonly report: SnapshotKeyReport;
-		readonly projected: AppModel;
-	};
+	let started: StateStarted<AppModel>;
 	try {
 		load = await stateStore.loadState();
+		if (ranBefore && load.metadata.origin === "fresh")
+			load = { ...load, metadata: { ...load.metadata, gone: true } };
 		// Before the first write of the state, which is without the names.
 		const metaPath = join(dirname(stateStore.path), STATE_FILES.sessionMeta);
 		sessionMeta = SessionMetaFile.load(metaPath, Date.now, load.sessionNames);
@@ -176,11 +174,7 @@ export function sayStartingState(
 	])
 		if (notice !== undefined) notices.report(notice);
 	if (start.scratchFailure !== undefined) {
-		notices.report(
-			noticeOf(
-				withDetail(errorWireAt("workspace_unavailable"), start.scratchFailure),
-			),
-		);
+		notices.report(noticeAbout("workspace_unavailable", start.scratchFailure));
 	}
 	// What moving the file forward changed without the person, and the keys
 	// moved out of it, in one notice; each Agent held for a key it could not

@@ -24,6 +24,7 @@
  * is better than both waiting for a GPU they share badly.
  */
 
+import { INSTALL_AGAIN } from "../runtime/appPrograms.js";
 import { clamp } from "../../model/clamp.js";
 import { endTo } from "../../model/cutText.js";
 import { oneAtATime } from "../../model/inTurn.js";
@@ -37,9 +38,13 @@ import { basename, join } from "node:path";
 
 import { programSaid } from "../../model/programSaid.js";
 import { VOICE_SAMPLE_RATE } from "../../ipc/voice.js";
-import type { VoiceLanguage } from "../../model/voiceInput.js";
+import {
+	ACCURATE_VOICE_MODEL,
+	DEFAULT_VOICE_MODEL,
+	type VoiceLanguage,
+} from "../../model/voiceInput.js";
 import { joinSpoken } from "../../model/spokenText.js";
-import type { Transcriber } from "./dictationStream.js";
+import type { TranscribeOptions, Transcriber } from "./dictationStream.js";
 import { Refusal } from "../../model/refusal.js";
 import { failureText, plainReason } from "../../model/failure.js";
 import { SPEECH_PROGRAMS, speechDirectories } from "../shell/appRoot.js";
@@ -73,10 +78,8 @@ export interface WhisperPrograms {
 }
 
 /** The programs and the model one dictation runs with. */
-export interface WhisperInstall {
-	readonly binary: string;
+export interface WhisperInstall extends Omit<WhisperPrograms, "directory"> {
 	readonly model: string;
-	readonly server?: string;
 }
 
 /** The first candidate that holds the program. */
@@ -236,7 +239,7 @@ function tail(text: string): string {
 
 const VOICE_SETTINGS = settingsPath("General", SETTINGS_HEADINGS.voice);
 
-const SMALLER_MODEL = `${VOICE_SETTINGS} のモデルが large-v3-turbo なら、small に変えてください。`;
+const SMALLER_MODEL = `${VOICE_SETTINGS} のモデルが ${ACCURATE_VOICE_MODEL} なら、${DEFAULT_VOICE_MODEL} に変えてください。`;
 
 /** The recogniser, a program of the app's own, did not start. */
 export function recogniserNotStarted(
@@ -245,7 +248,7 @@ export function recogniserNotStarted(
 ): Refusal {
 	return new Refusal(
 		`${binary} could not be started: ${failureText(error)}`,
-		`音声認識のプログラムを起動できませんでした（${plainReason(error.code ?? failureText(error))}）。もう一度試しても同じなら、DevHub を入れ直してください。`,
+		`音声認識のプログラムを起動できませんでした（${plainReason(error.code ?? failureText(error))}）。もう一度試しても同じなら、${INSTALL_AGAIN}`,
 		{ cause: error },
 	);
 }
@@ -293,13 +296,16 @@ function after(said: string): string {
 	return said.trim() === "" ? "." : `: ${tail(said)}`;
 }
 
+/** How long loading the model may take, the first time. */
+const MODEL_LOAD_MS = 50_000;
+
 /**
- * A recording of `seconds` seconds is given this long before it is given up
- * on: a minute for loading the model the first time, and then far more than
- * the fraction of real time Whisper takes on Apple Silicon.
+ * A recording of `seconds` seconds is given this long by a recogniser that
+ * has its model before it is given up on: far more than the fraction of real
+ * time Whisper takes on Apple Silicon.
  */
 export function transcriptionDeadlineMs(seconds: number): number {
-	return 60_000 + seconds * 2_000;
+	return 10_000 + seconds * 2_000;
 }
 
 export class Whisper implements Transcriber {
@@ -311,7 +317,7 @@ export class Whisper implements Transcriber {
 	/** The words in `pcm` (see `ipc/voice.ts`), after any recording before it. */
 	transcribe(
 		pcm: Uint8Array,
-		{ language }: { readonly language: VoiceLanguage },
+		{ language }: Pick<TranscribeOptions, "language">,
 	): Promise<string> {
 		return this.inTurn(() => this.run(pcm, language));
 	}
@@ -329,7 +335,7 @@ export class Whisper implements Transcriber {
 					language,
 					threads: availableParallelism(),
 				}),
-				transcriptionDeadlineMs(pcmSeconds(pcm)),
+				MODEL_LOAD_MS + transcriptionDeadlineMs(pcmSeconds(pcm)),
 			);
 			return cleanTranscript(await readFile(`${outputBase}.txt`, "utf8"));
 		});

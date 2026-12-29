@@ -19,6 +19,7 @@ import {
   type RefObject,
 } from "react";
 import { type SlashCommand, commandWord } from "../../model/conversation";
+import { withoutPunctuation } from "../../model/cutText";
 import { mayStandAt, nameTokens } from "./commandCompletion";
 
 export interface TextSegment {
@@ -26,8 +27,6 @@ export interface TextSegment {
   /** Whether this run is a recognised command or skill name. */
   readonly skill: boolean;
 }
-
-const TRAILING = /[.,;:!?)\]}"'`]+$/u;
 
 /** Every command by `trigger + name`, to look a typed word up. */
 export type SkillWords = ReadonlyMap<string, SlashCommand>;
@@ -55,7 +54,7 @@ export function tokenizeSkills(
     const { start } = token;
     let word = text.slice(start, token.end);
     if (!words.has(word)) {
-      word = word.replace(TRAILING, "");
+      word = withoutPunctuation(word);
       if (!words.has(word)) continue;
     }
     if (!mayStandAt(words.get(word)!, token)) continue;

@@ -64,11 +64,15 @@ describe("the Editor's notices", () => {
     expect(ran).toEqual(["overwrite"]);
   });
 
-  it("an error as a notice: its words without the code, the rest of its lines the detail", () => {
-    expect(errorNotice("E32: ファイル名がありません")).toEqual({
+  it("an error as a notice: its first line, the rest of its lines the detail", () => {
+    expect(errorNotice("ファイル名がありません")).toEqual({
       summary: "ファイル名がありません",
     });
-    expect(errorNotice("E: one\ntwo")).toEqual({
+    expect(errorNotice("one\ntwo")).toEqual({
+      summary: "one",
+      detail: "two",
+    });
+    expect(errorNotice("\none\ntwo")).toEqual({
       summary: "one",
       detail: "two",
     });

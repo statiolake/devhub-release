@@ -40,6 +40,7 @@ import {
 } from "./files.js";
 import { FAKE_SSH } from "../runtime/fakeSsh.fixture.js";
 import {
+	fakeSsh,
 	sockets,
 	fakeRuntime,
 	withFakeSsh,
@@ -76,6 +77,7 @@ for (const [name, local, make] of runtimes) {
 				pollMs: 50,
 				onChange: (change) => changes.push(change),
 				onListing: (change) => listings.push(change),
+				trash: "no Trash there",
 			});
 		};
 		afterEach(async () => {
@@ -245,7 +247,7 @@ for (const [name, local, make] of runtimes) {
 			expect(refused).toEqual({
 				kind: "failed",
 				reason:
-					"Shift_JIS で書けない文字「😀」（U+1F600、1 行 4 列）があるため書き込みません",
+					"Shift_JIS で書けない文字「😀」（U+1F600、1 行目、4 列目）があるため書き込みません",
 			});
 			expect(await readFile(path)).toEqual(bytes);
 		});
@@ -651,7 +653,7 @@ for (const [name, local, make] of runtimes) {
 				paths: [join(dir, "a.txt")],
 			});
 			expect(result.done).toEqual([]);
-			expect(result.failed[0]?.reason).toContain("ゴミ箱に入れられません");
+			expect(result.failed[0]?.reason).toBe("no Trash there");
 			expect(await readFile(join(dir, "a.txt"), "utf8")).toBe("");
 			const trashed: string[] = [];
 			const withTrash = new EditorFiles(() => Promise.resolve(make()), {
@@ -923,7 +925,7 @@ describe("a connection cut in the middle of a save", () => {
 		await writeFile(ssh, command, { mode: 0o700 });
 		return fakeRuntime({
 			controlDirectory: join(sockets, ended ? "e" : "d"),
-			sshPath: ssh,
+			ssh: fakeSsh(ssh),
 			localEnvironment: { ...FAKE_ENVIRONMENT, TMPDIR: dir },
 		});
 	};

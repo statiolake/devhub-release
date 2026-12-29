@@ -7,9 +7,9 @@ import { cellMetrics } from "./painter";
 const SCP_12 = { ascent: 11, descent: 4, advance: 7.2 };
 
 const TERMINAL = terminalCellFont({
-  terminalFontFamily: "'Source Code Pro', 'Hiragino Sans W3'",
-  terminalFontSize: 12,
-  terminalLineHeight: 1.1,
+  family: "'Source Code Pro', 'Hiragino Sans W3'",
+  size: 12,
+  lineHeight: 1.1,
 });
 
 describe("cell metrics", () => {
@@ -43,7 +43,7 @@ describe("cell metrics", () => {
 describe("the cell font", () => {
   it("is thickened when the appearance says", () => {
     expect(TERMINAL.thicken).toBeUndefined();
-    const thick = terminalCellFont({ terminalFontThicken: true });
+    const thick = terminalCellFont(undefined, true);
     expect(thick.thicken).toBe(true);
   });
 

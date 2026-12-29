@@ -45,6 +45,7 @@ import { REPOSITORY_STATUS_CALLS } from "./repositoryStatus.js";
 import { ROW_CALLS } from "./rows.js";
 import { SLIDE_CALLS } from "./slides.js";
 import { USAGE_LIMIT_CALLS } from "./usageLimits.js";
+import { WEB_PICTURE_CALLS } from "./webPicture.js";
 import { PHONE_PAGE_CALLS, PHONE_STREAM_CALLS } from "./webWire.js";
 import { WORKSPACE_OPENING_CALLS } from "./workspaceOpening.js";
 
@@ -69,6 +70,7 @@ export const PHONE_FAMILIES = [
 	ROW_CALLS,
 	SLIDE_CALLS,
 	USAGE_LIMIT_CALLS,
+	WEB_PICTURE_CALLS,
 	WORKSPACE_OPENING_CALLS,
 ] as const satisfies readonly Family<
 	Readonly<Record<string, unknown>>,

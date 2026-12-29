@@ -4,21 +4,19 @@
  * pace, with the engine's own words told by the test.
  */
 
+/**
+ * What a GUI Agent's conversation says is the Agent's status at once, however
+ * long the machine's rounds wait: the real wiring, engine client, rounds and
+ * pace, with the engine's own words told by the test.
+ */
+
 import { until } from "../../model/waiting.testKit.js";
 import { aPtySpec } from "../pty/ptyServer.testKit.js";
 import { afterEach, describe, it } from "vitest";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import { AppModel } from "../../model/appModel.js";
 import { agentId, workspaceId } from "../../model/ids.js";
-import { Workspace } from "../../model/workspace.js";
-import { workspaceLocation } from "../../model/location.js";
 import { EMPTY_TRANSCRIPT } from "../../model/conversation.js";
-import { fakeOf } from "../../model/fake.testKit.js";
-import { NO_GOAL_JUDGE } from "../agent/conversation/ports.testKit.js";
-import {
-	AGENTS_OFF,
-	memoryRecords,
-} from "../agent/conversation/limitResume.testKit.js";
 import {
 	observeConversation,
 	type ConversationFacts,
@@ -26,11 +24,12 @@ import {
 import { engineOn } from "../agentEngine/inMain.testKit.js";
 import type { FromEngine } from "../agentEngine/protocol.js";
 import { FakePtyServer } from "../pty/fakePtyServer.testKit.js";
-import type { Runtime } from "../runtime/runtime.js";
 import { AgentReconcilers } from "./agentReconciler.js";
-import { wireAgents } from "./agentWiring.js";
 import { PollCadence } from "./pollCadence.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import { wireAgentsWith } from "./agentWiring.testKit.js";
+import { localWorkspace } from "../../model/workspaces.testKit.js";
+import { aMachine } from "../runtime/runtime.testKit.js";
 
 const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000f1");
 const AGENT = agentId("00000000-0000-4000-8000-0000000000f2");
@@ -59,7 +58,6 @@ function facts(status: "idle" | "working"): ConversationFacts {
 		carries: [],
 		goalGoesOnReopened: false,
 		loopAt: undefined,
-		limitResumeAt: undefined,
 	};
 }
 
@@ -70,12 +68,7 @@ afterEach(() => {
 
 /** One Agent on a machine asked every `intervalMs`, with DevHub out of sight. */
 async function outOfSight(intervalMs: number) {
-	const model = new AppModel(
-		new Workspace(
-			WORKSPACE,
-			workspaceLocation({ kind: "local", path: "/srv/api" }),
-		),
-	);
+	const model = new AppModel(localWorkspace("/srv/api", WORKSPACE));
 	addRunningAgent(model, WORKSPACE, AGENT, claude);
 	const server = new FakePtyServer();
 	await server.spawn(
@@ -107,36 +100,18 @@ async function outOfSight(intervalMs: number) {
 	);
 	const pace = new PollCadence();
 	pace.set({ focused: false, visible: false });
-	const { adapter } = wireAgents({
+	const { adapter } = wireAgentsWith({
 		ptys: () => Promise.resolve(server),
 		model: () => model,
 		machineRuntime: () =>
-			fakeOf<Runtime>("Runtime", {
+			aMachine({
 				names: {},
 				home: () => Promise.resolve("/home/user"),
-				ptyPlan: undefined,
-				deepestExisting: undefined,
-				linkAt: () => Promise.resolve(undefined),
 			}),
 		report: () => undefined,
-		clientVersion: "0.0.0-test",
-		profileTag: "0123456789ab",
-		settings: AGENTS_OFF,
-		heldMessages: memoryRecords(),
-		goalJudge: NO_GOAL_JUDGE,
 		engine,
 		observed: (observation) => {
 			model.reconcileAgents({ observations: [observation], exited: [] });
-		},
-		folderTrust: {
-			check: () =>
-				Promise.resolve({
-					servers: [],
-					leftOut: [],
-					programsOff: [],
-					keepOut: [],
-					projectRoot: "/",
-				}),
 		},
 	});
 	const loops = new AgentReconcilers({

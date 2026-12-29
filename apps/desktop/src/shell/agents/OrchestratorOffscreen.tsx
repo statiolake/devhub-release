@@ -1,8 +1,11 @@
 import { sameJson } from "../../model/jsonValue";
 import { hasNoArea } from "../../model/geometry";
 import { ownBox } from "../cssZoom";
+import { onResize } from "../onResize";
 import { useEffect, useState, type RefObject } from "react";
-import { offscreen, type Offscreen, type EdgeSide } from "./offscreen";
+import type { Edges } from "../../model/geometry";
+import { TASK_STATE_DISPLAY_WORDS } from "../../model/taskState";
+import { offscreen, type Offscreen } from "./offscreen";
 import { revealNode, shownBox } from "./revealNode";
 
 /**
@@ -11,39 +14,28 @@ import { revealNode, shownBox } from "./revealNode";
  * (`revealNode`: the keys on it, the diagram glides to it, it beats once).
  */
 
-const SIDES: readonly { readonly side: EdgeSide; readonly arrow: string }[] = [
-  { side: "top", arrow: "↑" },
-  { side: "left", arrow: "←" },
-  { side: "right", arrow: "→" },
-  { side: "bottom", arrow: "↓" },
-];
+const SIDES: readonly { readonly side: keyof Edges; readonly arrow: string }[] =
+  [
+    { side: "top", arrow: "↑" },
+    { side: "left", arrow: "←" },
+    { side: "right", arrow: "→" },
+    { side: "bottom", arrow: "↓" },
+  ];
 
-const NONE: Offscreen = { counts: {}, nearest: {}, top: 0 };
+const NONE: Offscreen = { counts: {}, nearest: {} };
 
 function measure(pane: HTMLElement): Offscreen {
   // A pane not laid out shows nothing to count by.
   if (hasNoArea(pane.getBoundingClientRect())) return NONE;
   const shown = shownBox(pane);
-  return {
-    ...offscreen(
-      shown,
-      [
-        ...pane.querySelectorAll<HTMLElement>(
-          '.orchestrator-node[data-state="answer"]',
-        ),
-      ].map((node) => ({
-        ref: node.dataset["ref"] ?? "",
-        ...rectOf(node),
-      })),
-    ),
-    // Where the top one goes: under the bar.
-    top: 8,
-  };
-}
-
-function rectOf(node: HTMLElement) {
-  const { left, top, right, bottom } = ownBox(node);
-  return { left, top, right, bottom };
+  return offscreen(
+    shown,
+    [
+      ...pane.querySelectorAll<HTMLElement>(
+        '.orchestrator-node[data-state="answer"]',
+      ),
+    ].map((node) => ({ ref: node.dataset["ref"] ?? "", ...ownBox(node) })),
+  );
 }
 
 export function OffscreenAnswers({
@@ -66,16 +58,10 @@ export function OffscreenAnswers({
     };
     read();
     pane.addEventListener("scroll", read, { passive: true });
-    // Absent only where there is no layout either (the test page).
-    const watch =
-      typeof ResizeObserver === "undefined"
-        ? undefined
-        : new ResizeObserver(read);
-    watch?.observe(pane);
-    for (const child of pane.children) watch?.observe(child);
+    const unwatch = onResize([pane, ...pane.children], read);
     return () => {
       pane.removeEventListener("scroll", read);
-      watch?.disconnect();
+      unwatch();
     };
   });
   if (hidden) return null;
@@ -90,7 +76,6 @@ export function OffscreenAnswers({
             type="button"
             className="orchestrator-offscreen"
             data-side={side}
-            style={side === "top" ? { top: found.top } : undefined}
             onClick={() => {
               const pane = graph.current;
               const node = pane?.querySelector<HTMLElement>(
@@ -99,7 +84,7 @@ export function OffscreenAnswers({
               if (pane && node) revealNode(pane, node);
             }}
           >
-            {arrow} さらに {count} 件が回答待ち
+            {arrow} さらに {count} 件が{TASK_STATE_DISPLAY_WORDS.answer}
           </button>
         );
       })}

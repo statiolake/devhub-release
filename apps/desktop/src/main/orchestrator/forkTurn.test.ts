@@ -1,67 +1,78 @@
 import { describe, expect, it } from "vitest";
 import { forkTurnOf } from "./forkTurn.js";
-import { said } from "./forks.testKit.js";
+import {
+	agentSaid,
+	theySaid,
+	turnOver,
+	aCommandEntry,
+} from "../../model/conversation.testKit.js";
+import { entryId } from "../../model/conversation.js";
 
 describe("a fork's turn, from its conversation", () => {
-	const user = (text: string) =>
-		({ kind: "user", id: text, parent: null, text, images: [] }) as never;
-	const ended = { kind: "turn-end", id: "end" } as never;
+	const ended = turnOver();
 
 	it("is over only once a turn ended after its last message, and says only what came after it", () => {
 		// The router's conversation it was forked from, then its delivery.
-		const history = [user("前の依頼"), said("ルーターの返事"), ended];
+		const history = [theySaid("前の依頼"), agentSaid("ルーターの返事"), ended];
 		expect(forkTurnOf([])).toEqual({ over: false, text: undefined });
 		// Its delivery typed, nothing more: not over, nothing said — never
 		// the router's last words.
-		expect(forkTurnOf([...history, user("/make-progress …")])).toEqual({
+		expect(forkTurnOf([...history, theySaid("/make-progress …")])).toEqual({
 			over: false,
 			text: undefined,
-			asked: "/make-progress …",
+			asked: "u:/make-progress …",
 		});
 		expect(
-			forkTurnOf([...history, user("/make-progress …"), said("見ている")]),
+			forkTurnOf([
+				...history,
+				theySaid("/make-progress …"),
+				agentSaid("見ている"),
+			]),
 		).toEqual({
 			over: false,
 			text: "見ている",
-			asked: "/make-progress …",
+			asked: "u:/make-progress …",
 			did: "[assistant] 見ている",
 		});
 		expect(
 			forkTurnOf([
 				...history,
-				user("/make-progress …"),
-				said("送り返した"),
+				theySaid("/make-progress …"),
+				agentSaid("送り返した"),
 				ended,
 			]),
 		).toEqual({
 			over: true,
+			outcome: "completed",
 			text: "送り返した",
-			asked: "/make-progress …",
+			asked: "u:/make-progress …",
 			// What it did on its delivery (its account, kept on the rung it
 			// took) — never the router's past.
 			did: "[assistant] 送り返した",
 		});
-		expect(forkTurnOf([...history, user("/make-progress …"), ended])).toEqual({
+		expect(
+			forkTurnOf([...history, theySaid("/make-progress …"), ended]),
+		).toEqual({
 			over: true,
+			outcome: "completed",
 			text: undefined,
-			asked: "/make-progress …",
+			asked: "u:/make-progress …",
 		});
 		// The delivery recorded as the command line it invokes.
-		const command = {
-			kind: "command",
-			id: "c",
-			parent: null,
+		const command = aCommandEntry({
+			id: entryId("c"),
 			line: "/make-progress …",
-			output: undefined,
-			failed: false,
-		} as never;
+		});
 		expect(forkTurnOf([...history, command])).toEqual({
 			over: false,
 			text: undefined,
 			asked: "c",
 		});
-		expect(forkTurnOf([...history, command, said("判定した"), ended])).toEqual({
+		expect(
+			forkTurnOf([...history, command, agentSaid("判定した"), ended]),
+		).toEqual({
 			over: true,
+			outcome: "completed",
 			text: "判定した",
 			asked: "c",
 			did: "[assistant] 判定した",

@@ -1,10 +1,11 @@
+import { aNode } from "../../model/ids.testKit.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
-import { escalationsShown } from "./boardWire.testKit.js";
-import { gitHubUrlKey } from "../../model/github.js";
-import { knownItem, pullState } from "../../model/github.testKit.js";
+import { escalationsShown, taskWireOf } from "./boardWire.testKit.js";
+import { linkId } from "../../model/github.js";
+import { itemAt, knownItem, pullState } from "../../model/github.testKit.js";
 import { agentTask } from "../../ipc/boardReading.js";
 import { taskStateWords } from "../../model/taskState.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	assignmentWorkflows,
 	noticesOf,
@@ -23,7 +24,12 @@ import {
 	BODY,
 	H,
 	MIN,
+	taskWithMember,
+	toldTo,
+	agentIn,
+	issueTask,
 } from "./orchestratorWorld.testKit.js";
+import { aPermissionAsk } from "../../model/conversation.testKit.js";
 
 describe("the invariant", () => {
 	it("notifies the leader once about an assigned Issue until it is tracked", async () => {
@@ -41,10 +47,62 @@ describe("the invariant", () => {
 					event.type === "devhub.untracked_issues" ? [event.text] : [],
 				);
 		expect(notices()).toEqual([expect.stringContaining(ISSUE_URL)]);
-		run.service.tasks.newTask({ title: "API整理", issue: ISSUE_URL });
+		issueTask(run);
 		run.later(61_000);
 		await nextMoment();
 		expect(notices()).toHaveLength(1);
+	});
+
+	it("follows an Issue GitHub gives another name: its task is found by both, and two tasks on it are both kept and said once", async () => {
+		const OLD = "https://github.com/acme/old/issues/123";
+		const run = world({ items: [] });
+		const lines = (type: string) =>
+			run.service.events
+				.recent(100)
+				.flatMap(({ event }) =>
+					event.type === type && "text" in event ? [event.text] : [],
+				);
+		const one = run.service.tasks.newTask({
+			title: "旧名",
+			issue: itemAt(OLD),
+		});
+		// Before GitHub answered for the old name, it is another item.
+		const two = run.service.tasks.newTask({
+			title: "新名",
+			issue: itemAt(ISSUE_URL),
+		});
+		run.invariant.items = [issue()];
+		run.invariant.renamed.set(linkId(OLD), itemAt(ISSUE_URL));
+		run.service.githubPolled();
+		await nextMoment();
+		expect(run.store.tasks().map((task) => [task.id, task.issue])).toEqual([
+			[one.id, itemAt(ISSUE_URL)],
+			[two.id, itemAt(ISSUE_URL)],
+		]);
+		expect(lines("devhub.links_changed")).toEqual([
+			expect.stringContaining("acme/old#123 は GitHub で acme/app#123"),
+		]);
+		expect(lines("devhub.shared_issue")).toEqual([
+			expect.stringContaining(
+				`${ISSUE_URL}: %${String(one.id)} 「旧名」、%${String(two.id)} 「新名」`,
+			),
+		]);
+		expect(() =>
+			run.service.tasks.newTask({ title: "また", issue: itemAt(OLD) }),
+		).toThrow(new RegExp(`はもう %${String(one.id)} 「旧名」 のものです`, "u"));
+		run.later(61_000);
+		await nextMoment();
+		expect(lines("devhub.shared_issue")).toHaveLength(1);
+	});
+
+	it("tells an Agent started on an Issue the name GitHub gives it now, and only that one", () => {
+		const OLD = "https://github.com/acme/old/issues/123";
+		const agentItemRenamed = vi.fn();
+		const run = world({ items: [], ports: { agentItemRenamed } });
+		Object.assign(agentIn(run, WORKER), { meta: { issue: OLD } });
+		run.invariant.renamed.set(linkId(OLD), itemAt(ISSUE_URL));
+		run.service.githubPolled();
+		expect(agentItemRenamed.mock.calls).toEqual([[WORKER, ISSUE_URL]]);
 	});
 
 	it("after a restart, nothing is said twice: an assigned Issue still untracked is not brought up again", async () => {
@@ -86,9 +144,9 @@ describe("the invariant", () => {
 	it("does not make a task for an item a task's lane set already covers (a pull request under its Issue)", () => {
 		const PR = "https://github.com/acme/app/pull/5";
 		const run = world({ items: [] });
-		run.service.tasks.newTask({ title: "API整理", issue: ISSUE_URL });
+		issueTask(run);
 		run.invariant.items = [
-			issue({ related: [PR] }),
+			issue({ related: [itemAt(PR)] }),
 			knownItem(PR, {
 				title: "fix",
 				assignedToMe: true,
@@ -103,12 +161,16 @@ describe("the invariant", () => {
 		const PR = "https://github.com/acme/app/pull/5";
 		const run = world({ items: [] });
 		run.invariant.items = [
-			issue({ assignedToMe: false, assignees: ["carol"], related: [PR] }),
+			issue({
+				assignedToMe: false,
+				assignees: ["carol"],
+				related: [itemAt(PR)],
+			}),
 			knownItem(PR, {
 				title: "fix",
 				assignedToMe: true,
 				boards: [{ ref: "acme/7", lane: "Todo" }],
-				related: [ISSUE_URL],
+				related: [itemAt(ISSUE_URL)],
 			}),
 		];
 		run.later(61_000);
@@ -119,10 +181,7 @@ describe("the invariant", () => {
 		const run = world({ items: [], workflows: assignmentWorkflows });
 		run.invariant.items = [issue()];
 		run.later(61_000);
-		const task = run.service.tasks.newTask({
-			title: "API整理",
-			issue: ISSUE_URL,
-		});
+		const task = issueTask(run);
 		run.invariant.items = [
 			issue({ assignedToMe: false, assignees: ["carol"] }),
 		];
@@ -130,7 +189,7 @@ describe("the invariant", () => {
 		run.later(61_000);
 		run.later(61_000);
 		expect(run.store.tasks().map((one) => one.id)).toEqual([task!.id]);
-		const wire = run.service.board.taskWire(run.store.task(task!.id)!);
+		const wire = taskWireOf(run, task!.id);
 		expect(wire.cardsHold).toBe("担当が他の人");
 		expect(taskStateWords(wire.state)).toBe("待機 (担当が他の人)");
 		expect(wire.workflow).toMatchObject({
@@ -167,12 +226,9 @@ describe("the invariant", () => {
 					items: [issue({ assignedToMe: false, assignees })],
 					...(workflows === undefined ? {} : { workflows }),
 				});
-				const task = run.service.tasks.newTask({
-					title: "API整理",
-					issue: ISSUE_URL,
-				});
+				const task = issueTask(run);
 				run.service.observe();
-				const wire = run.service.board.taskWire(run.store.task(task.id)!);
+				const wire = taskWireOf(run, task.id);
 				expect(wire.cardsHold).toBeUndefined();
 				expect(wire.state.kind).not.toBe("waiting");
 				expect(wire.issue?.state).toBe("open");
@@ -206,13 +262,10 @@ describe("the invariant", () => {
 			workflows: mineOnly,
 			items: [issue({ assignedToMe: false, assignees: ["carol"] })],
 		});
-		const task = run.service.tasks.newTask({
-			title: "API整理",
-			issue: ISSUE_URL,
-		});
+		const task = issueTask(run);
 		run.later(61_000);
 		run.later(61_000);
-		const wire = run.service.board.taskWire(run.store.task(task.id)!);
+		const wire = taskWireOf(run, task.id);
 		expect(wire.workflow).toMatchObject({ reading: { kind: "unmatched" } });
 		expect(wire.cardsHold).toBeUndefined();
 		expect(noticesOf(run, task.id).map((one) => one.kind)).toContain(
@@ -227,11 +280,7 @@ describe("the invariant", () => {
 			const run = world();
 			run.service.modes.setMode(mode);
 			await nextMoment();
-			withPulls(
-				run,
-				run.service.tasks.newTask({ title: "API整理", issue: ISSUE1 }),
-				[PR],
-			);
+			withPulls(run, issueTask(run, ISSUE1), [PR]);
 			run.invariant.items = [
 				issueAt(ISSUE1),
 				knownItem(PR, {
@@ -263,8 +312,7 @@ describe("the invariant", () => {
 		expect(run.service.board.wire().agentStates[WORKER]).toEqual({
 			needsAction: "agent_untasked",
 		});
-		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "A" });
 		run.service.observe();
 		// Bound and idle: the loop nagged it (a member's run on its way).
 		expect(run.service.board.wire().agentStates[WORKER]).toEqual({
@@ -359,7 +407,7 @@ describe("the invariant", () => {
 				run.service.gates.newGate({
 					conditions: [{ kind: "external", what }],
 					by: { kind: "party", name: "human: Bob" },
-					before: ["t1"],
+					before: [aNode("t1")],
 				});
 			const first = gate("Bob の承認");
 			gate("法務の OK");
@@ -406,7 +454,7 @@ describe("the invariant", () => {
 			const gate = run.service.gates.newGate({
 				conditions: [{ kind: "external", what: "Bob の承認" }],
 				by: { kind: "party", name: "human: Bob" },
-				before: ["t1"],
+				before: [aNode("t1")],
 			});
 			const due = run.service.board
 				.wire()
@@ -419,7 +467,7 @@ describe("the invariant", () => {
 				on.store.rows().filter((one) => one.kind === "gate_check");
 			const before = rows(run);
 			expect(before).toMatchObject([
-				{ subject: "gate 1", rungs: [{ to: "leader" }] },
+				{ subject: { kind: "gate", id: 1 }, rungs: [{ to: "leader" }] },
 			]);
 			const again = world({
 				items: [ISSUE_9_ELSEWHERE],
@@ -438,14 +486,11 @@ describe("the invariant", () => {
 
 	it("reads a task's whole state in one status call", async () => {
 		const run = world({ items: [issue()] });
-		const task = run.service.tasks.newTask({
-			title: "API整理",
-			issue: ISSUE_URL,
-		});
+		const task = issueTask(run);
 		expect(run.service.board.status({ task: task.id })).toMatchObject({
 			subject: "task",
 			task: { id: task.id, title: "API整理" },
-			items: [{ key: gitHubUrlKey(ISSUE_URL), item: { state: "open" } }],
+			items: [{ item: { number: 123, state: "open" } }],
 		});
 		expect(run.service.board.status({ item: "acme/app#123" })).toMatchObject({
 			subject: "item",
@@ -459,11 +504,7 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 	/** Task %1 on ISSUE1 with pull request #42, its member WORKER idle. */
 	const setup = (options: Parameters<typeof world>[0] = {}) => {
 		const run = world({ items: [], ...options });
-		const task = withPulls(
-			run,
-			run.service.tasks.newTask({ title: "API整理", issue: ISSUE1 }),
-			[PR],
-		);
+		const task = withPulls(run, issueTask(run, ISSUE1), [PR]);
 		const cards = (checks: "passing" | "failing") => {
 			run.invariant.items = [
 				issueAt(ISSUE1, { title: "API整理" }),
@@ -482,11 +523,7 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 		run.status(WORKER, "idle");
 		// The main leader's first turn (its init) over.
 		run.routerDone();
-		const ci = () =>
-			run.to.filter(
-				(one) =>
-					one.agent === WORKER && one.text.includes("CI が失敗しています"),
-			);
+		const ci = () => toldTo(run, WORKER, "CI が失敗しています");
 		return { run, task, failing, ci };
 	};
 
@@ -605,17 +642,8 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 		run.service.directTalk.setDirectTalk(WORKER, true);
 		const at = run.sent.length;
 		failing();
-		const agent = run.agents.find((one) => one.id === WORKER) as {
-			permission?: unknown;
-		};
-		agent.permission = {
-			request: "r1",
-			what: "コマンド: rm -rf build",
-			choices: [
-				{ id: "allow", label: "Allow once", tone: "allow", takesText: false },
-				{ id: "deny", label: "Deny", tone: "deny", takesText: true },
-			],
-		};
+		const agent = agentIn(run, WORKER);
+		agent.permission = aPermissionAsk({ what: "コマンド: rm -rf build" });
 		run.status(WORKER, "waiting");
 		const prompts = () =>
 			escalationsShown(run.service).filter(

@@ -5,7 +5,13 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { WorkflowAgent, WorkflowRun } from "../../model/conversation";
 import { WorkflowCard } from "./WorkflowCard";
@@ -70,6 +76,19 @@ describe("a workflow's card", () => {
     );
   });
 
+  it("folds a phase once its agents are done, though the page opened it, and leaves one the person opened", () => {
+    const done = RUN.agents.map((one) => ({ ...one, state: "done" as const }));
+    const { container, rerender } = render(<WorkflowCard run={RUN} />);
+    const [draft, pick] = container.querySelectorAll("details");
+    // The browser says every opening, the page's own too.
+    fireEvent(draft!, new Event("toggle"));
+    pick!.open = true;
+    fireEvent(pick!, new Event("toggle"));
+    rerender(<WorkflowCard run={{ ...RUN, agents: done }} />);
+    expect(draft).not.toHaveAttribute("open");
+    expect(pick).toHaveAttribute("open");
+  });
+
   it("counts each phase's agents, and opens a phase with work going or failed", () => {
     const { container } = render(<WorkflowCard run={RUN} />);
     const [draft, pick] = container.querySelectorAll(
@@ -83,6 +102,22 @@ describe("a workflow's card", () => {
     expect(
       within(pick as HTMLElement).getByText("待機中 1"),
     ).toBeInTheDocument();
+  });
+
+  it("marks a phase passed over whole as skipped, not done", () => {
+    const agents = [
+      agent(1, 1, "done"),
+      agent(2, 1, "skipped"),
+      agent(3, 2, "skipped"),
+    ];
+    const { container } = render(<WorkflowCard run={{ ...RUN, agents }} />);
+    expect(
+      [
+        ...container.querySelectorAll(
+          ".conversation-workflow-phase-summary > .mac-status",
+        ),
+      ].map((one) => one.getAttribute("data-status")),
+    ).toEqual(["done", "interrupted"]);
   });
 
   it("says that how it ended is not known, and counts no time, once its CLI ended with it running", () => {

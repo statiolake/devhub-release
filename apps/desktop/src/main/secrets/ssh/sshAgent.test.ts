@@ -1,7 +1,7 @@
 import { until } from "../../../model/waiting.testKit.js";
 import { anAgentId } from "../../../model/ids.testKit.js";
 import { mkdtempSync, writeFileSync } from "node:fs";
-import { createConnection, createServer, type Server } from "node:net";
+import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -22,8 +22,14 @@ import {
 import { verifySignature, type HeldKey } from "./sshKeys.js";
 import { WireReader, WireWriter } from "./sshWire.js";
 import { namesOfHostKey } from "./knownHosts.js";
-import { loginData, framed, session } from "./sshSecrets.testKit.js";
+import {
+	loginData,
+	framed,
+	session,
+	onMessages,
+} from "./sshSecrets.testKit.js";
 import { newKey } from "./sshKeys.testKit.js";
+import { socketAnswers } from "../../../model/scratch.testKit.js";
 
 const servers: Server[] = [];
 const agents: SshAgent[] = [];
@@ -162,18 +168,7 @@ function setup(
 }
 
 const listening = (path: string) =>
-	until(
-		`something listens at ${path}`,
-		() =>
-			new Promise<boolean>((resolve) => {
-				const socket = createConnection(path);
-				socket.once("connect", () => {
-					socket.destroy();
-					resolve(true);
-				});
-				socket.once("error", () => resolve(false));
-			}),
-	);
+	until(`something listens at ${path}`, () => socketAnswers(path));
 
 describe("DevHub's ssh-agent", () => {
 	it("lists DevHub's keys and signs with them, for the socket's owner", async () => {
@@ -378,27 +373,18 @@ describe("DevHub's ssh-agent", () => {
 		const upstreamPath = join(directory, "chosen agent.sock");
 		const seen: number[] = [];
 		const upstream = createServer((socket) => {
-			let buffered = Buffer.alloc(0);
-			socket.on("data", (chunk: Buffer) => {
-				buffered = Buffer.concat([buffered, chunk]);
-				while (
-					buffered.length >= 4 &&
-					buffered.length >= 4 + buffered.readUInt32BE(0)
-				) {
-					const length = buffered.readUInt32BE(0);
-					seen.push(buffered[4]!);
-					buffered = buffered.subarray(4 + length);
-					socket.write(
-						framed(
-							seen.at(-1) === SIGN_REQUEST
-								? new WireWriter()
-										.byte(SIGN_RESPONSE)
-										.string(Buffer.from("sig"))
-										.bytes()
-								: Buffer.from([6]),
-						),
-					);
-				}
+			onMessages(socket, (message) => {
+				seen.push(message[0]!);
+				socket.write(
+					framed(
+						seen.at(-1) === SIGN_REQUEST
+							? new WireWriter()
+									.byte(SIGN_RESPONSE)
+									.string(Buffer.from("sig"))
+									.bytes()
+							: Buffer.from([6]),
+					),
+				);
 			});
 		});
 		servers.push(upstream);
@@ -455,41 +441,31 @@ describe("DevHub's ssh-agent", () => {
 		const theirs = newKey("theirs");
 		const upstreamPath = join(directory, "upstream.sock");
 		const upstream = createServer((socket) => {
-			let buffered = Buffer.alloc(0);
-			socket.on("data", (chunk: Buffer) => {
-				buffered = Buffer.concat([buffered, chunk]);
-				while (
-					buffered.length >= 4 &&
-					buffered.length >= 4 + buffered.readUInt32BE(0)
-				) {
-					const length = buffered.readUInt32BE(0);
-					const message = buffered.subarray(4, 4 + length);
-					buffered = buffered.subarray(4 + length);
-					if (message[0] === REQUEST_IDENTITIES)
-						socket.write(
-							framed(
-								new WireWriter()
-									.byte(IDENTITIES_ANSWER)
-									.uint32(1)
-									.string(theirs.blob)
-									.string("theirs")
-									.bytes(),
-							),
-						);
-					else if (message[0] === SIGN_REQUEST) {
-						const reader = new WireReader(message.subarray(1));
-						reader.string();
-						const data = reader.string();
-						socket.write(
-							framed(
-								new WireWriter()
-									.byte(SIGN_RESPONSE)
-									.string(theirs.sign(data, 0))
-									.bytes(),
-							),
-						);
-					} else socket.write(framed(Buffer.from([AGENT_FAILURE])));
-				}
+			onMessages(socket, (message) => {
+				if (message[0] === REQUEST_IDENTITIES)
+					socket.write(
+						framed(
+							new WireWriter()
+								.byte(IDENTITIES_ANSWER)
+								.uint32(1)
+								.string(theirs.blob)
+								.string("theirs")
+								.bytes(),
+						),
+					);
+				else if (message[0] === SIGN_REQUEST) {
+					const reader = new WireReader(message.subarray(1));
+					reader.string();
+					const data = reader.string();
+					socket.write(
+						framed(
+							new WireWriter()
+								.byte(SIGN_RESPONSE)
+								.string(theirs.sign(data, 0))
+								.bytes(),
+						),
+					);
+				} else socket.write(framed(Buffer.from([AGENT_FAILURE])));
 			});
 		});
 		servers.push(upstream);

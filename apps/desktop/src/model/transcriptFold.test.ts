@@ -11,6 +11,7 @@ import {
   entryId,
   type ConversationEvent,
   type Transcript,
+  requestId,
 } from "./conversation.js";
 import {
   READY,
@@ -152,7 +153,7 @@ describe("a TranscriptFold", () => {
       tool("u1", "running"),
       assistant("child", false, "a1"),
       { type: "rewound", from: entryId("a1") },
-      { type: "request-closed", request: "r" as never },
+      { type: "request-closed", request: requestId("r") },
     ];
     for (const event of refusals) {
       expect(() => fold.apply(event)).toThrow(TranscriptInvariantError);

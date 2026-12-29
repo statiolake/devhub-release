@@ -66,11 +66,7 @@ export function withEntryAt<T>(
  * the four sets that are actually legal cannot express the illegal one at all,
  * which is the difference between validating a mistake and not offering it.
  */
-export type MatchChoice =
-  | "directory"
-  | "git_repository"
-  | "git_worktree"
-  | "git_both";
+export type MatchChoice = WorkspaceKind | "git_both";
 
 export const MATCH_CHOICES: readonly (readonly [MatchChoice, string])[] = [
   ["directory", "すべてのフォルダ"],

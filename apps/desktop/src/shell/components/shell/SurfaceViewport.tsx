@@ -8,7 +8,9 @@
  * here" would be an empty room.
  */
 
+import { isClosing } from "../../../model/close";
 import { CLOSE_WORKSPACE } from "../../../model/closing";
+import { APP_ERROR_SUMMARY } from "../../../model/failureCatalogue";
 import { boardAlone } from "../../../model/navigationContext";
 import { selectedWorkspace } from "../../../model/sidebarOrder";
 import { RETRY_LABEL, CONNECT_LABEL } from "../../../model/noticeWords";
@@ -41,7 +43,7 @@ import { isWorkspaceAvailable } from "../../../model/workspace";
 /** Where the workbench is drawn now, from the window's layout as drawn. */
 function useWorkbenchArea(): LayoutRect | undefined {
   return useWindowLayout(({ size, state }) =>
-    state === undefined ? undefined : surfaceRect(size, state),
+    state === undefined ? undefined : surfaceRect({ windowSize: size, state }),
   );
 }
 
@@ -84,16 +86,16 @@ export function Unavailable({
   onClose,
 }: {
   readonly workspace: WorkspaceWire | undefined;
-  readonly actions: React.ComponentProps<typeof Failure>["actions"];
+  readonly actions: SurfaceAnswers | undefined;
   /** Main's one close. Not an intent: see `closeWorkspace` in the client. */
   readonly onClose: () => void;
 }) {
   if (!workspace) {
-    return <Failure summary="選択していた項目はもう使えません。" />;
+    return <Failure summary={APP_ERROR_SUMMARY.unknown_context} />;
   }
   const state = workspace.state;
   const close = workspace.close;
-  if (close.kind === "running") {
+  if (isClosing(workspace)) {
     return <Waiting label={`ワークスペースを${CLOSING_WORD}`} />;
   }
   if (state.kind === "under_way") {
@@ -118,8 +120,8 @@ export function Unavailable({
     );
   }
   // Two facts, not one: a folder that has gone missing and a close that
-  // stopped are independent, and either used to overwrite the other. The
-  // close is the newer news, so it is what the pane leads with.
+  // stopped are independent. The close is the newer news, so it is what the
+  // pane leads with.
   const closeFailed = close.kind === "failed";
   const detail =
     close.kind === "failed"
@@ -136,11 +138,8 @@ export function Unavailable({
       }
       detail={detail}
       /**
-       * A failed close is answered where it is read. It used to say "retry
-       * close from the Sidebar" and offer nothing: the pane a person was
-       * looking at stated a problem, named a control somewhere else, and could
-       * not be put away — which is what a workspace nobody could close looked
-       * like from the inside.
+       * A failed close is answered where it is read: the pane a person is
+       * looking at offers the close again itself.
        */
       actions={
         closeFailed

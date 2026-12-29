@@ -10,8 +10,8 @@
  * their words are `model/resumeObstacle.ts`'s.
  */
 
-import type { TellWorkspace } from "../cli/tell/ports.js";
-import type { FileKind } from "../runtime/runtime.js";
+import type { pathKindOn } from "../shell/tellOpen.js";
+import type { TellWorkspace, TellPorts } from "../cli/tell/ports.js";
 
 import {
 	type FolderObstacle,
@@ -26,19 +26,17 @@ import {
 	type WorktreeOfClone,
 } from "../../model/worktrees.js";
 import { folderKey, workspaceAt } from "../../model/location.js";
-import type { MachineId } from "../../model/machineId.js";
+import type { AgentProfile } from "../../model/agentProfile.js";
+import type { MachineFolder } from "../../model/machineId.js";
 
 export interface ResumeFoldersPorts {
-	workspaces(): readonly TellWorkspace[];
+	readonly workspaces: TellPorts["workspaces"];
 	/** The configured profiles, by what they are called. */
-	profiles(): readonly { readonly id: string; readonly displayName: string }[];
+	profiles(): readonly Pick<AgentProfile, "id" | "displayName">[];
 	/** What is at `path` on `machine` now. */
-	pathKind(path: string, machine: MachineId): Promise<FileKind>;
+	readonly pathKind: typeof pathKindOn;
 	/** The worktree DevHub removed that `folder` was, or was in (`model/removedWorktrees.ts`). */
-	removedWorktree(
-		folder: string,
-		machine: MachineId,
-	): WorktreeOfClone | undefined;
+	removedWorktree(folder: MachineFolder): WorktreeOfClone | undefined;
 }
 
 export class ResumeFolders {
@@ -48,9 +46,9 @@ export class ResumeFolders {
 		this.#ports = ports;
 	}
 
-	/** The open workspace whose folder is `folder` on `machine`, if one is. */
-	openAt(folder: string, machine: MachineId): TellWorkspace | undefined {
-		return workspaceAt(this.#ports.workspaces(), machine, folder);
+	/** The open workspace on this folder, if one is. */
+	openAt(folder: MachineFolder): TellWorkspace | undefined {
+		return workspaceAt(this.#ports.workspaces(), folder);
 	}
 
 	/**
@@ -59,31 +57,28 @@ export class ResumeFolders {
 	 * folder: open workspaces' repositories, and folders beside it that are
 	 * there and named like one.
 	 */
-	async clonesFor(
-		folder: string,
-		machine: MachineId,
-	): Promise<readonly WorktreeOfClone[]> {
-		const removed = this.#ports.removedWorktree(folder, machine);
+	async clonesFor(folder: MachineFolder): Promise<readonly WorktreeOfClone[]> {
+		const removed = this.#ports.removedWorktree(folder);
 		if (removed !== undefined) return [removed];
-		const found = this.#openClones(folder, machine);
-		for (const { clone, worktree } of possibleClonesOf(folder)) {
+		const found = this.#openClones(folder);
+		for (const { clone, worktree } of possibleClonesOf(folder.root)) {
 			if (found.has(clone)) continue;
-			if ((await this.#ports.pathKind(clone, machine)) === "directory")
+			if ((await this.#ports.pathKind(clone, folder.machine)) === "directory")
 				found.set(clone, worktree);
 		}
 		return [...found].map(([clone, worktree]) => ({ clone, worktree }));
 	}
 
 	/**
-	 * The open workspaces' repositories `folder` would be a worktree of, by
+	 * The open workspaces' repositories the folder would be a worktree of, by
 	 * clone, with the worktree's folder: held in memory, nothing asked.
 	 */
-	#openClones(folder: string, machine: MachineId): Map<string, string> {
+	#openClones({ machine, root }: MachineFolder): Map<string, string> {
 		const found = new Map<string, string>();
 		for (const workspace of this.#ports.workspaces()) {
 			if (workspace.scratch || workspace.machine !== machine) continue;
 			const clone = workspace.repository?.mainWorktree ?? workspace.root;
-			const worktree = worktreeFolderOf(clone, folder);
+			const worktree = worktreeFolderOf(clone, root);
 			if (worktree !== undefined) found.set(stripSlashes(clone), worktree);
 		}
 		return found;
@@ -113,21 +108,21 @@ export class ResumeFolders {
 		if (profile === undefined)
 			return { kind: "profile_gone", profile: run.profileId };
 		const root = stripSlashes(run.folder);
+		const place = { machine, root };
 		if (agent.sessionGone === session)
 			return { kind: "session_gone", cli: profile.displayName, folder: root };
 		const gone = agent.folderGone;
 		if (
 			gone === undefined ||
 			folderKey(machine, gone.folder) !== folderKey(machine, root) ||
-			this.openAt(root, machine) !== undefined
+			this.openAt(place) !== undefined
 		)
 			return undefined;
 		if (gone.kind === "folder_file") return { ...gone, folder: root };
-		if (this.#ports.removedWorktree(root, machine) !== undefined)
-			return undefined;
+		if (this.#ports.removedWorktree(place) !== undefined) return undefined;
 		const clones = new Set([
 			...gone.clones.map(stripSlashes),
-			...this.#openClones(root, machine).keys(),
+			...this.#openClones(place).keys(),
 		]);
 		return clones.size === 1
 			? undefined
@@ -135,22 +130,23 @@ export class ResumeFolders {
 	}
 
 	/**
-	 * What `folder` is on `machine` for a stopped task agent to go on in,
+	 * What `folder` is for a stopped task agent to go on in,
 	 * asked of the filesystem once, when it stops (`TaskAgent.folderGone`):
 	 * a file, or gone with no one clone to make it again; undefined when it
 	 * serves (open, there, or made again from the one clone). The checks of
 	 * the resume (`cli/tell/verbs/agentResume.ts`, `workPlace`), without `--workspace`.
 	 */
 	async folderObstacle(
-		folder: string,
-		machine: MachineId,
+		folder: MachineFolder,
 	): Promise<FolderObstacle | undefined> {
-		const root = stripSlashes(folder);
-		if (this.openAt(root, machine) !== undefined) return undefined;
+		const { machine } = folder;
+		const root = stripSlashes(folder.root);
+		const place = { machine, root };
+		if (this.openAt(place) !== undefined) return undefined;
 		const kind = await this.#ports.pathKind(root, machine);
 		if (kind === "directory") return undefined;
 		if (kind === "file") return { kind: "folder_file", folder: root };
-		const clones = await this.clonesFor(root, machine);
+		const clones = await this.clonesFor(place);
 		return clones.length === 1
 			? undefined
 			: {

@@ -132,8 +132,6 @@ function client(): TaskManagerApi & {
 }
 
 beforeEach(() => {
-  // A document with no layout has none.
-  Element.prototype.scrollIntoView = vi.fn();
   vi.useFakeTimers({ shouldAdvanceTime: true });
 });
 afterEach(() => {

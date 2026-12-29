@@ -30,16 +30,18 @@
 import {
 	TERMINAL_PROTOCOL_VERSION,
 	TerminalFailure,
-	type ExitReason,
 	type TerminalAttachReceipt,
 	type TerminalSize,
 	newAttachmentId,
 	type AttachedView,
 	type AttachmentId,
+	sameView,
 } from "../../ipc/terminal.js";
+import type { ViewEnd } from "../../ipc/terminalControl.js";
 import type { PtyLaunch, PtyPlan } from "./pty.js";
 import type { PtyViewSpec } from "../ptyHost/protocol.js";
 import { CancellationToken, sameTarget, type TerminalTarget } from "./ports.js";
+import type { AttachedClient } from "./tmuxClient.js";
 
 /**
  * Who owns an attachment: one terminal surface inside one page.
@@ -68,24 +70,7 @@ export interface AttachContext extends AttachSurfaceRequest {
 	 * The machine's stream to run if the host has none: a tmux client of
 	 * the PTY session, as an attach argv (`-C` is put in here).
 	 */
-	readonly file: string;
-	readonly args: readonly string[];
-	/** The stream's working directory: the launch home, never a workspace. */
-	readonly cwd: string;
-	/**
-	 * The environment this client runs in, whole.
-	 *
-	 * Composed by the adapter of the machine the client runs on
-	 * (`TmuxTerminalRuntime.streamClient`), from that machine's own environment.
-	 * A tmux DevHub shipped to a host also needs the terminfo
-	 * database that travelled with it, and that belongs to the executable, so it
-	 * arrives with the executable in the same answer.
-	 *
-	 * Required, because "the environment this runs in" has no sensible default:
-	 * the one the ledger could have supplied names a different machine's
-	 * directories.
-	 */
-	readonly environment: Readonly<Record<string, string>>;
+	readonly client: AttachedClient;
 	/**
 	 * What this client's machine would run on this machine to start it
 	 * (`Runtime.ptyPlan`): on this Mac the attach itself, for a host its
@@ -170,31 +155,29 @@ export interface HostedPtys {
 	 */
 	readonly available: boolean;
 	open(spec: HostedOpen): Promise<number>;
-	stop(id: AttachmentId, reason: ExitReason): void;
+	stop(id: AttachmentId): void;
 }
 
 export interface AttachmentManagerOptions {
 	readonly randomBytes: (count: number) => Uint8Array;
 	/**
-	 * A client ended on its own (`eof`): its PTY closed without DevHub
-	 * stopping it — the session it showed ended (its last shell exited, it
+	 * A client ended on its own (any `ViewEnd` but `detached`): its PTY closed
+	 * without DevHub stopping it — the session it showed ended (its last shell exited, it
 	 * was killed), or the person detached from it with tmux's own keys.
 	 * Everything DevHub ends itself — a detach, a replacement, a closed view,
 	 * a close, a socket move, quit — stops the client first, as `detached`,
 	 * and is not told here.
 	 */
-	readonly onEndedByItself?: (ended: {
-		readonly surfaceKey: string;
-		readonly target: TerminalTarget;
-	}) => void;
+	readonly onEndedByItself?: (
+		ended: Pick<AttachSurfaceRequest, "surfaceKey" | "target">,
+	) => void;
 	/** Where clients run; absent (a test of the ledger alone): every attach is refused. */
 	readonly hosted?: HostedPtys;
 }
 
-interface InFlightAttach {
+interface InFlightAttach
+	extends Pick<AttachSurfaceRequest, "viewLabel" | "target"> {
 	readonly ownerKey: string;
-	readonly viewLabel: string;
-	readonly target: TerminalTarget;
 	readonly cancel: CancellationToken;
 }
 
@@ -215,7 +198,7 @@ class HostedEntry {
 		readonly targetGeneration: number,
 		private readonly host: HostedPtys,
 		private readonly plan: PtyPlan,
-		private readonly gone: (entry: HostedEntry, reason: ExitReason) => void,
+		private readonly gone: (entry: HostedEntry, reason: ViewEnd) => void,
 	) {}
 
 	get isEnded(): boolean {
@@ -223,15 +206,15 @@ class HostedEntry {
 	}
 
 	/** DevHub ends it: the host is told, and the ledger lets go at once. */
-	stop(reason: ExitReason = "detached"): void {
+	stop(): void {
 		if (this.#stopped) return;
 		this.#stopped = true;
-		if (!this.#ended) this.host.stop(this.id, reason);
-		this.gone(this, reason);
+		if (!this.#ended) this.host.stop(this.id);
+		this.gone(this, "detached");
 	}
 
 	/** The host says it has ended (or the host itself has). */
-	ended(reason: ExitReason): void {
+	ended(reason: ViewEnd): void {
 		if (this.#ended) return;
 		this.#ended = true;
 		this.plan.ended();
@@ -247,7 +230,7 @@ export class AttachmentManager {
 	private readonly hostedClients = new Map<AttachmentId, HostedEntry>();
 	private readonly inFlight = new Map<number, InFlightAttach>();
 	private nextAttachKey = 1;
-	private readonly randomBytes: (count: number) => Uint8Array;
+	private readonly randomBytes: AttachmentManagerOptions["randomBytes"];
 	private readonly onEndedByItself: AttachmentManagerOptions["onEndedByItself"];
 	private readonly hosted: HostedPtys | undefined;
 	private generation: number;
@@ -325,26 +308,24 @@ export class AttachmentManager {
 	 */
 	private replaceSurface(surfaceKey: string): void {
 		for (const existing of [...this.attachments.values()]) {
-			if (existing.surfaceKey === surfaceKey) existing.stop("detached");
+			if (existing.surfaceKey === surfaceKey) existing.stop();
 		}
 	}
 
-	private launchOf(context: AttachContext): PtyLaunch {
+	private launchOf({ client, size }: AttachContext): PtyLaunch {
 		return {
-			file: context.file,
-			args: controlArgv(context.args),
+			...client,
+			args: controlArgv(client.args),
 			pipes: true,
-			cwd: context.cwd,
-			...context.size,
-			env: { ...context.environment },
+			...size,
 		};
 	}
 
-	private finished(entry: HostedEntry, reason: ExitReason): void {
+	private finished(entry: HostedEntry, reason: ViewEnd): void {
 		if (this.attachments.get(entry.id) === entry) {
 			this.attachments.delete(entry.id);
 		}
-		if (reason === "eof")
+		if (reason !== "detached")
 			this.onEndedByItself?.({
 				surfaceKey: entry.surfaceKey,
 				target: entry.target,
@@ -401,14 +382,14 @@ export class AttachmentManager {
 				pool: context.pool,
 			});
 		} catch (failure: unknown) {
-			entry.ended("childExited");
+			entry.ended("detached");
 			this.hostedClients.delete(id);
 			throw failure instanceof TerminalFailure
 				? failure
 				: new TerminalFailure("pty_unavailable", { cause: failure });
 		}
 		if (!this.isCurrent(permit)) {
-			entry.stop("detached");
+			entry.stop();
 			throw new TerminalFailure("stale_target");
 		}
 		if (entry.isEnded || this.attachments.get(id) !== entry) {
@@ -425,7 +406,7 @@ export class AttachmentManager {
 	}
 
 	/** A hosted client ended, as the pty host says (or because it did). */
-	hostedEnded(id: AttachmentId, reason: ExitReason): void {
+	hostedEnded(id: AttachmentId, reason: ViewEnd): void {
 		const entry = this.hostedClients.get(id);
 		if (entry === undefined) return;
 		this.hostedClients.delete(id);
@@ -441,14 +422,10 @@ export class AttachmentManager {
 	detach(identity: RequestIdentity): void {
 		const existing = this.attachments.get(identity.attachmentId);
 		if (!existing) return;
-		if (
-			existing.surfaceKey !== identity.surfaceKey ||
-			existing.viewLabel !== identity.viewLabel ||
-			existing.targetGeneration !== identity.targetGeneration
-		) {
+		if (!sameView(existing, identity)) {
 			throw new TerminalFailure("wrong_attachment");
 		}
-		existing.stop("detached");
+		existing.stop();
 	}
 
 	/**
@@ -461,27 +438,14 @@ export class AttachmentManager {
 			if (inFlight.viewLabel === viewLabel) inFlight.cancel.cancel();
 		}
 		for (const attachment of [...this.attachments.values()]) {
-			if (attachment.viewLabel === viewLabel) attachment.stop("detached");
-		}
-	}
-
-	/**
-	 * Every client of one terminal goes, before its session is closed. The
-	 * session itself is the runtime's to kill, never this module's.
-	 */
-	detachTarget(target: TerminalTarget): void {
-		for (const inFlight of this.inFlight.values()) {
-			if (sameTarget(inFlight.target, target)) inFlight.cancel.cancel();
-		}
-		for (const attachment of [...this.attachments.values()]) {
-			if (sameTarget(attachment.target, target)) attachment.stop("detached");
+			if (attachment.viewLabel === viewLabel) attachment.stop();
 		}
 	}
 
 	detachAll(): void {
 		for (const inFlight of this.inFlight.values()) inFlight.cancel.cancel();
 		for (const attachment of [...this.attachments.values()]) {
-			attachment.stop("detached");
+			attachment.stop();
 		}
 	}
 

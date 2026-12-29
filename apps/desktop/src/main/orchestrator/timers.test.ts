@@ -1,5 +1,4 @@
 import { HandClock } from "../../model/clock.testKit.js";
-import { anAgentId } from "../../model/ids.testKit.js";
 import { dispatcherIn } from "./events.fixture.js";
 import { describe, expect, it } from "vitest";
 import type { OrchestratorConfig } from "../../model/configTables/orchestrator.js";
@@ -58,16 +57,8 @@ describe("the orchestrator's timers", () => {
 		const sent: string[] = [];
 		const dispatcher = dispatcherIn({
 			mode: "saving",
-			orchestrator: () => anAgentId("orch"),
-			settings: () => ({
-				event_prompt: "{EVENT}",
-				init_prompt: undefined,
-				permissions: [],
-				events: ["*"],
-			}),
 			deliver: (_agent, text) => {
 				sent.push(text);
-				return {};
 			},
 		});
 		const timers = new OrchestratorTimers({
@@ -99,7 +90,6 @@ describe("the orchestrator's timers", () => {
 		const sent: string[] = [];
 		const dispatcher = dispatcherIn({
 			mode: "off",
-			orchestrator: () => anAgentId("orch"),
 			settings: () => ({
 				event_prompt: "{EVENT}",
 				init_prompt: undefined,
@@ -108,7 +98,6 @@ describe("the orchestrator's timers", () => {
 			}),
 			deliver: (_agent, text) => {
 				sent.push(text);
-				return {};
 			},
 		});
 		const timers = new OrchestratorTimers({

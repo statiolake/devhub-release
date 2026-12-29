@@ -4,6 +4,7 @@
  * the failures' store and the phone's one stack of notices).
  */
 
+import { draftIn, type DraftFor } from "../model/draft.js";
 import { anAgentId } from "../model/ids.testKit";
 import { taskId } from "../model/orchestrationIds";
 import {
@@ -103,7 +104,7 @@ describe("a page that is behind", () => {
     expect(bar()).toBe("devhub");
     link({ kind: "behind", since: NOON });
     const wait = screen.getByRole("status");
-    expect(wait.textContent).toBe("DevHub に接続中… 12:34 時点の表示");
+    expect(wait.textContent).toBe("DevHub に接続中… 12:34\u00a0時点の表示");
     // The one wait's own threshold (`wait.css`); the subtitle goes by the same.
     expect(wait.hasAttribute("data-at-once")).toBe(false);
     expect(screen.getByText("devhub").hasAttribute("data-waited")).toBe(true);
@@ -206,29 +207,33 @@ describe("words not sent", () => {
     expect(holdsUnsentWords(document)).toBe(false);
     document.querySelector("textarea")!.value = "途中";
     expect(holdsUnsentWords(document)).toBe(true);
+    // A secret's field is no draft's: what is typed there is there alone.
+    document.body.innerHTML = '<input type="password">';
+    document.querySelector("input")!.value = "typed-for-tests-only";
+    expect(holdsUnsentWords(document)).toBe(true);
     document.body.innerHTML = "";
     picturesHere.set("p-1", "上限");
     expect(holdsUnsentWords(document)).toBe(true);
     picturesHere.clear();
     expect(holdsUnsentWords(document)).toBe(false);
-    wordsWritten(draftKey({ kind: "instruction", task: taskId(7) }), "見て");
+    wordsWritten({ kind: "instruction", task: taskId(7) }, "見て");
     expect(holdsUnsentWords(document)).toBe(true);
   });
 
   it("are not those DevHub has as that very draft, whatever their field shows", () => {
     const [mine, others] = ["A1", "A2"].map((agentId) =>
-      draftKey({ kind: "agent", agentId: anAgentId(agentId) }),
-    ) as [string, string];
+      draftIn(anAgentId(agentId)),
+    ) as [DraftFor, DraftFor];
     document.body.innerHTML = "<textarea data-draft></textarea>";
     document.querySelector("textarea")!.value = "途中";
     wordsWritten(mine, "途中");
     // Another Agent's.
-    keptDrafts.set(others, "途中");
+    keptDrafts.set(draftKey(others), "途中");
     expect(holdsUnsentWords(document)).toBe(true);
     // Typed on since it was told.
-    keptDrafts.set(mine, "途");
+    keptDrafts.set(draftKey(mine), "途");
     expect(holdsUnsentWords(document)).toBe(true);
-    keptDrafts.set(mine, "途中");
+    keptDrafts.set(draftKey(mine), "途中");
     expect(holdsUnsentWords(document)).toBe(false);
     document.body.append(
       Object.assign(document.createElement("textarea"), { value: "別の欄" }),

@@ -16,11 +16,15 @@
 
 import type { AgentSessionCommand } from "../../../terminal/ports.js";
 import { machineScript } from "../../../runtime/machineScript.js";
+import {
+	AGENT_SSH_VARIABLES,
+	ASKPASS_FORCED,
+} from "../../../secrets/ssh/agentVariables.js";
 
 /** `$1`: Codex; the rest: its arguments. The ssh variables only where they are DevHub's (`SshSecrets.agentEnvironment`). */
 export const COMMAND_ENVIRONMENT_SCRIPT = `cli=$1; shift
 names=$(env | sed -n 's/^\\(DEVHUB_[A-Z0-9_]*\\)=.*/\\1/p')
-[ "\${SSH_ASKPASS_REQUIRE-}" = force ] && names="$names SSH_AUTH_SOCK SSH_ASKPASS SSH_ASKPASS_REQUIRE"
+[ "\${SSH_ASKPASS_REQUIRE-}" = ${ASKPASS_FORCED} ] && names="$names ${AGENT_SSH_VARIABLES.join(" ")}"
 for name in $names; do
   eval "[ \\"\\\${$name+set}\\" = set ]" || continue
   value=$(eval "printf '%s' \\"\\$$name\\"" | sed 's/["\\\\]/\\\\&/g')

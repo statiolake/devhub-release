@@ -46,27 +46,32 @@
  *   charged to them).
  */
 
-import { NO_VALUES } from "../../model/settingLayers.js";
+import type { PartServerSource } from "./servers.js";
+import type { HelperProcess } from "../process/supervised.js";
+import type { RegisteredCommand } from "../../model/registeredCommand.js";
+import type { EventPort, PortPair } from "../../ipc/eventPort.js";
 import { WORKSPACE_SIDES } from "../../model/workspaceFile.js";
-import { extensionOf } from "../../ipc/extensionBroker.js";
 import { limitLength } from "../../model/amounts.js";
 import type { WorkspaceId } from "../../model/ids.js";
-import type { EventPort } from "../../ipc/eventPort.js";
 import { hostScriptDigest } from "./delivery.js";
-import { type ProgramEnded, endedWords } from "../../model/endedWords.js";
+import { type ProgramEnded, programEnded } from "../../model/endedWords.js";
 import { inTurn, type Turns } from "../../model/inTurn.js";
 import { PART_START_MS } from "../../ipc/extensionCommands.js";
 import type {
 	CommandContext,
 	PartRole,
 } from "../../../../../packages/extension-api/devhub.js";
-import type { JsonValue } from "../../model/jsonValue.js";
-import type { SettingValue, LayerValues } from "../../model/settingLayers.js";
+import {
+	NO_VALUES,
+	type SettingGiven,
+	type LayerValues,
+} from "../../model/settingLayers.js";
 import { readPaneLine } from "../extensions/paneLine.js";
 import {
 	describePeer,
 	channelOfPort,
 	HOST_LINK_PORTS,
+	partOf,
 	roleFlag,
 	RpcPeer,
 	type ExtensionHostEndWire,
@@ -78,16 +83,15 @@ import {
 	type RpcMethods,
 	type UiHostConnect,
 	rolesText,
+	UI_HOST_LABEL,
 } from "../../ipc/extensionHost.js";
-import type {
-	BrokerConfig,
-	ExtensionInfoWire,
-	HostPlaceWire,
-	MainServiceParams,
-	PartFile,
-	PartInit,
-	RegisteredCommandWire,
-	FilesSide,
+import {
+	extensionOf,
+	type BrokerConfig,
+	type ExtensionInfoWire,
+	type HostPlaceWire,
+	type MainServiceParams,
+	type PartInit,
 } from "../../ipc/extensionBroker.js";
 import { failureText } from "../../model/failure.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
@@ -115,25 +119,20 @@ import {
 	type PartPlace,
 } from "../../model/extensions/capabilities.js";
 import { runsFolderCode } from "../../model/extensions/manifest.js";
+import { grantedPlaces } from "../trust/programPlaces.js";
 import { failureReason } from "../failureReason.js";
+import type { ExtensionWorkspaces } from "../shell/extensionWorkspaces.js";
+import type { ExtensionServices } from "../extensions/services.js";
+import type { UiRunner } from "../extensions/uiRunner.js";
+import type { Mutable } from "../../model/mutable.js";
 
 const UI_HOST_GONE = "the UI host that asked has gone";
 
-/** One end of a mesh port: Electron's `MessagePortMain`, or a test's. */
-export type MeshPort = EventPort;
-
-export interface MeshChannel {
-	readonly port1: MeshPort;
-	readonly port2: MeshPort;
-}
-
 /** The UI host's process, as main uses it (`electron.ts`). */
-export interface UiHostProcess {
+export interface UiHostProcess
+	extends Pick<HelperProcess<unknown, unknown>, "onExit" | "kill"> {
 	/** Hand it a port (transferred), and who is at the other end. */
-	connect(message: UiHostConnect, port: MeshPort): void;
-	/** Once, when it is gone. */
-	onExit(listener: (code: number) => void): void;
-	kill(): void;
+	connect(message: UiHostConnect, port: EventPort): void;
 	/** The end of what it has written on stderr. */
 	lastStderr(): string;
 }
@@ -151,34 +150,23 @@ export interface WorkspacePlaces {
 /**
  * What the broker asks main about extensions (
  * `main/extensions/running.ts`): main answers on the UI host's control
- * port, and carries none of the parts' messages.
+ * port, and carries none of the parts' messages. Its `config` is what may
+ * run, sent to the broker at each UI host start and change; `deliver` gives
+ * an extension's directory on a place, delivered there if need be.
  */
-export interface HostsExtensions {
-	/** What may run, sent to the broker at each UI host start and change. */
-	config(): BrokerConfig;
-	/** The extension's directory on `place`, delivered there if need be. */
-	deliver(repository: string, place: ToolchainRuntime): Promise<string>;
+export interface HostsExtensions extends PartServerSource {
 	/**
 	 * Start a `ui` part in the UI part runner (`uiRunner.ts`) with
 	 * `port`, its end of its port to the broker; settles once the runner has
 	 * it (main then connects the other end to the UI host as that part).
 	 */
-	runUi(repository: string, port: MeshPort): Promise<void>;
+	runUi(repository: string, port: EventPort): Promise<void>;
 	/** A member main answers the broker (`ext/service`; `extensions/services.ts`). */
-	service(
-		params: MainServiceParams,
-		/** Where the part that asks runs; `undefined`: no host of its Workspace has it. */
-		place: PartPlace | undefined,
-	): Promise<JsonValue>;
+	readonly service: ExtensionServices["call"];
 	/** Which of `files` a part of `role` reaches in the Editor, named in the other place (`ext/files`; `extensions/partFiles.ts`). */
-	files(
-		workspace: WorkspaceId,
-		role: PartRole,
-		files: readonly string[],
-		to: FilesSide,
-	): Promise<readonly PartFile[]>;
+	readonly files: ExtensionServices["files"];
 	/** The UI host went: every `ui` part's Worker ends with its port. */
-	uiHostGone(reason: string): void;
+	readonly uiHostGone: UiRunner["endAll"];
 }
 
 export interface ExtensionHostsPorts
@@ -186,11 +174,11 @@ export interface ExtensionHostsPorts
 		HostSettingsPorts {
 	readonly extensions: HostsExtensions;
 	/** A new pair of ports: Electron's `MessageChannelMain`. */
-	channel(): MeshChannel;
+	channel(): PortPair;
 	launchUiHost(): UiHostProcess;
-	places(workspace: WorkspaceId): Promise<WorkspacePlaces>;
+	readonly places: ExtensionWorkspaces["places"];
 	/** A Workspace's Agents and the one beside it, as text that differs when they do (`agents.onDidChange`). */
-	agents(workspace: WorkspaceId): string;
+	readonly agents: ExtensionWorkspaces["agentsReading"];
 	/** The host program's path on `place`, delivered there if need be. */
 	hostProgram(place: ToolchainRuntime): Promise<string>;
 	/**
@@ -211,18 +199,14 @@ export interface ExtensionHostsPorts
 	 * run-time value (`null`: dropped), global or that language's, as
 	 * `:setglobal` and `:setlanguage` set it; throws why not.
 	 */
-	setRunSetting?(
-		key: string,
-		value: SettingValue | null,
-		language: string | null,
-	): void;
+	setRunSetting?(...setting: SettingGiven): void;
 	now(): number;
 	/** A line for main's log. */
 	log(line: string): void;
 	/**
 	 * A failure the person must see that no page is there to show: a part
 	 * that did not come back, a host `down` while its Workspace's Editor page
-	 * is not open.
+	 * is not open, the UI host `down`.
 	 */
 	failed(workspace: WorkspaceId | undefined, message: string): void;
 	/** `INACTIVE_STOP_MS` unless a test says otherwise. */
@@ -261,7 +245,7 @@ export const INACTIVE_STOP_MS = 5 * 60_000;
 /** What main tells a Workspace's Editor page. */
 export interface PageEnds {
 	/** One of the page's ends of the mesh (`ExtensionHostEndWire`). */
-	deliver(end: ExtensionHostEndWire, port: MeshPort): void;
+	deliver(end: ExtensionHostEndWire, port: EventPort): void;
 	/** One of its hosts' state, each time it changes. */
 	state(state: ExtensionHostStateWire): void;
 }
@@ -277,14 +261,14 @@ interface Run {
 	readonly cancel: CancellationToken;
 	control: RpcPeer | undefined;
 	/** The page's end of this run, kept unstarted until a page attaches. */
-	pageEnd: { end: ExtensionHostEndWire; port: MeshPort } | undefined;
+	pageEnd: { end: ExtensionHostEndWire; port: EventPort } | undefined;
 	/** DevHub ended it: its ending is nobody's news. */
 	stopping: boolean;
 }
 
-interface Supervised extends ServedHost {
-	state: ExtensionHostStateWire["state"];
-	message: string | undefined;
+interface Supervised
+	extends ServedHost,
+		Mutable<Pick<ExtensionHostStateWire, "state" | "message">> {
 	readonly budget: RestartBudget;
 }
 
@@ -690,13 +674,12 @@ export class ExtensionHosts {
 			process.kill();
 			this.#uiGone(ui, message);
 			this.#uiDown(ui, message);
-			this.#ports.failed(undefined, message);
 		};
 		const control = this.#ports.channel();
 		ui.control = this.#controlPeer(
 			ui,
 			control.port1,
-			"UI ホスト",
+			UI_HOST_LABEL,
 			async () => {
 				return {
 					folder: null,
@@ -739,7 +722,7 @@ export class ExtensionHosts {
 				this.#ports.now(),
 				process.lastStderr(),
 			);
-			const message = `UI ホストが${endedWords({ code, signal: null })} で終了しました${rest}`;
+			const message = `${programEnded(UI_HOST_LABEL, { code, signal: null })}${rest}`;
 			this.#uiGone(ui, message);
 			if (!again) {
 				this.#uiDown(ui, message);
@@ -820,7 +803,7 @@ export class ExtensionHosts {
 	 */
 	async runCommand(
 		workspace: WorkspaceId,
-		extension: string,
+		repository: string,
 		id: string,
 		context?: CommandContext,
 		args: readonly string[] = [],
@@ -830,7 +813,7 @@ export class ExtensionHosts {
 			"command/run",
 			{
 				workspace,
-				extension,
+				repository,
 				id,
 				...(args.length === 0 ? {} : { args }),
 				...(context === undefined ? {} : { context }),
@@ -840,17 +823,17 @@ export class ExtensionHosts {
 	}
 
 	/**
-	 * The commands `extension`'s part registers for `workspace`, with their
+	 * The commands `repository`'s part registers for `workspace`, with their
 	 * titles (`command/list`); none before the first host was ever started.
 	 */
 	async listCommands(
 		workspace: WorkspaceId,
-		extension: string,
-	): Promise<readonly RegisteredCommandWire[]> {
+		repository: string,
+	): Promise<readonly RegisteredCommand[]> {
 		if (this.#ui === undefined) return [];
 		const { commands } = await this.#uiControl().request(
 			"command/list",
-			{ workspace, extension },
+			{ workspace, repository },
 			COMMAND_LIST_MS,
 		);
 		return commands;
@@ -981,19 +964,23 @@ export class ExtensionHosts {
 	}
 
 	/**
-	 * Send a host its servers once they are built again (`building`).
-	 * False when they were not sent: the host is gone, or the trust they were
-	 * built under (`trust`) has changed since.
+	 * Send a host its servers once they are built again (`building`, begun
+	 * just now). False when they were not sent: the host is gone, or the trust
+	 * they were built under has changed since, whose own pass sends them
+	 * (`trustChanged`). Built before some that were sent already, they are
+	 * not sent over those: the host stands on newer ones.
 	 */
 	async #serversAgain(
 		control: RpcPeer,
 		host: Supervised,
 		building: ReturnType<HostServers["of"]>,
-		trust?: number,
 	): Promise<boolean> {
+		const { trust } = this.#servers;
+		const build = ++this.#builds;
 		const named = await building;
-		if (control.closed) return false;
-		if (trust !== undefined && trust !== this.#servers.trust) return false;
+		if (control.closed || trust !== this.#servers.trust) return false;
+		if ((this.#serversSent.get(control) ?? 0) > build) return true;
+		this.#serversSent.set(control, build);
 		control.notify("host/servers", this.#servers.given(host, named));
 		return true;
 	}
@@ -1052,11 +1039,11 @@ export class ExtensionHosts {
 			return this.#settings.treeFor(ui, workspace ?? undefined);
 		});
 		control.on("broker/partsChanged", () => this.#ports.partsChanged?.());
-		control.handle("broker/setSetting", ({ key, value, language }) => {
+		control.handle("broker/setSetting", ({ setting }) => {
 			const set = this.#ports.setRunSetting;
 			if (set === undefined)
 				throw new Error("settings are not set for this run here");
-			set(key, value, language);
+			set(...setting);
 			return null;
 		});
 		control.handle("part/runUi", async ({ repository }) => {
@@ -1075,7 +1062,7 @@ export class ExtensionHosts {
 			}
 			// The runner has its end: the broker's is that part's identity.
 			process.connect(
-				{ type: "connect", peer: { kind: "uiPart", extension: repository } },
+				{ type: "connect", peer: { kind: "uiPart", repository } },
 				channel.port1,
 			);
 			return null;
@@ -1107,10 +1094,7 @@ export class ExtensionHosts {
 				);
 			}
 			const folder = places.info.folder;
-			const root =
-				host.place.id === places.machine.id
-					? folder
-					: host.place.paths.toToolchain(folder);
+			const root = host.place.paths.toToolchain(folder);
 			if (root === undefined) {
 				throw new Error(
 					`${folder} is not mounted in the toolchain${machineWhere(host.place.names)}, so a toolchain part has no folder there`,
@@ -1120,20 +1104,39 @@ export class ExtensionHosts {
 			const part = extension?.manifest.parts[role];
 			if (extension === undefined || part === undefined)
 				throw new Error(`${repository} has no ${role} part that may run`);
-			const byTrust = runsFolderCode(part, root);
-			const untrusted = byTrust
-				? (await this.#ports.whyUntrusted(workspace))?.reason.shown
-				: undefined;
-			if (untrusted !== undefined) {
-				const { title } = extension.manifest;
+			const { title } = extension.manifest;
+			const placesOf = async (paths: readonly string[]) => {
+				try {
+					return await grantedPlaces(host.place, root, paths);
+				} catch (failure: unknown) {
+					this.#ports.log(
+						`where ${paths.join(", ")} are${machineWhere(host.place.names)} cannot be told, so ${partOf(role, repository)} counts as given the Workspace's folder: ${failureText(failure)}`,
+					);
+					return undefined;
+				}
+			};
+			const judged = async (): Promise<
+				{ readonly byTrust: boolean } | { readonly untrusted: string }
+			> => {
+				const byTrust = await runsFolderCode(part, root, placesOf);
+				const why = byTrust
+					? (await this.#ports.whyUntrusted(workspace))?.reason.shown
+					: undefined;
+				if (why === undefined) return { byTrust };
 				this.#ports.waitsForTrust(workspace, { extensions: [title] });
-				return { untrusted: `拡張機能 ${title} は、${untrusted}` };
-			}
+				return { untrusted: `拡張機能 ${title} は、${why}` };
+			};
+			const before = await judged();
+			if ("untrusted" in before) return before;
 			const directory = await extensions.deliver(repository, host.place);
+			// A delivery to a host takes as long as its link: asked again, where
+			// its paths are too.
+			const after = await judged();
+			if ("untrusted" in after) return after;
 			return {
 				directory,
 				root,
-				byTrust,
+				byTrust: after.byTrust,
 				workspace: { ...places.info, folder: root },
 			};
 		});
@@ -1174,6 +1177,8 @@ export class ExtensionHosts {
 		ui.message = message;
 		this.#ports.log(message);
 		this.#tellPages(stateOf(ui));
+		// Every Workspace's, so no one page is where it is shown.
+		this.#ports.failed(undefined, message);
 	}
 
 	#connectPageToUi(record: WorkspaceRecord): void {
@@ -1475,7 +1480,7 @@ export class ExtensionHosts {
 			return;
 		}
 		const { again, rest } = host.budget.died(this.#ports.now(), ending.stderr);
-		const message = `${machinePrefix(place.names)}${name}が${endedWords(ending)} で終了しました${rest}`;
+		const message = `${machinePrefix(place.names)}${programEnded(name, ending)}${rest}`;
 		this.#ports.log(message);
 		if (again) this.#start(record, host);
 		else this.#setState(record, host, "down", message);
@@ -1502,16 +1507,13 @@ export class ExtensionHosts {
 			folder: host.folder,
 			...servers,
 			workspaceSettings,
-			mounts:
-				host.place.paths.mounts === undefined
-					? null
-					: host.place.paths.mounts.map(({ type, source, destination }) => ({
-							type,
-							source,
-							destination,
-						})),
+			mounts: host.place.paths.mounts ?? null,
 		};
 	}
+
+	/** How often servers were built for a host, and the latest of them each was sent (`#serversAgain`). */
+	#builds = 0;
+	readonly #serversSent = new WeakMap<RpcPeer, number>();
 
 	/** The last each host is told of its settings and servers (`#next`), by its control port. */
 	readonly #settingsTold: Turns<RpcPeer> = new Map();
@@ -1531,14 +1533,11 @@ export class ExtensionHosts {
 	async trustChanged(): Promise<void> {
 		const trust = this.#servers.trustChanged();
 		const ui = this.#ui;
-		const uiControl = ui?.control;
-		if (uiControl !== undefined && !uiControl.closed)
-			uiControl.notify("broker/trustChanged", null);
-		if (ui !== undefined && uiControl !== undefined && !uiControl.closed)
+		const uiControl = openControl(ui);
+		uiControl?.notify("broker/trustChanged", null);
+		if (ui !== undefined && uiControl !== undefined)
 			try {
-				if (
-					await this.#serversAgain(uiControl, ui, this.#servers.ofUi(ui), trust)
-				)
+				if (await this.#serversAgain(uiControl, ui, this.#servers.ofUi(ui)))
 					uiControl.notify("host/recheck", null);
 			} catch (failure: unknown) {
 				this.#notBuilt(
@@ -1557,7 +1556,6 @@ export class ExtensionHosts {
 							control,
 							host,
 							this.#serversOf(record, host),
-							trust,
 						)
 					)
 						control.notify("host/recheck", null);
@@ -1575,7 +1573,7 @@ export class ExtensionHosts {
 	/** Main's end of a host's control port: its hello, its log, its configuration. */
 	#controlPeer(
 		host: Supervised,
-		port: MeshPort,
+		port: EventPort,
 		name: string,
 		configuration: () => HostConfiguration | Promise<HostConfiguration>,
 		program: (
@@ -1652,7 +1650,6 @@ export class ExtensionHosts {
 	}
 }
 
-/** A Workspace whose places could not be had, as its page shows it. */
 /** The Workspace's host that runs `role`'s parts, once its hosts are placed. */
 function hostServing(
 	{ hosts }: WorkspaceRecord,
@@ -1661,6 +1658,7 @@ function hostServing(
 	return hosts?.find(({ roles }) => roles.includes(role));
 }
 
+/** A Workspace whose places could not be had, as its page shows it. */
 function placingState(message: string): ExtensionHostStateWire {
 	return { roles: WORKSPACE_SIDES, state: "disconnected", message };
 }

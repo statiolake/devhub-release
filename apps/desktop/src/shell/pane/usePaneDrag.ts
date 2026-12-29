@@ -22,17 +22,27 @@
 
 import type { WorkspaceId } from "../../model/ids";
 import type { PageId } from "../../model/pageId";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import type { PointerEvent as ReactPointerEvent } from "react";
-import { copiesOnDrop } from "../../model/droppedPaths";
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import {
+  copiesOnDrop,
+  copyKeyName,
+  type CopyKeys,
+} from "../../model/droppedPaths";
 import { hostPlatform } from "../../model/keyNotation";
 import {
   paneShown,
   paneIdsOf,
   tabIndexOf,
   type WorkspaceLayout,
+  onTabOnScreen,
 } from "../../model/layoutShape";
-import { pageHeld } from "../../model/pageKinds";
+import { pageHeld, kindPage } from "../../model/pageKinds";
 import { unitOf } from "../../model/layoutTree";
 import type { LayoutRect, Point } from "../../model/geometry";
 import { motionMs } from "../motion";
@@ -61,16 +71,15 @@ import {
   sameDrop,
   tabDropAt,
   tabDropWords,
+  type PaneDragSource,
   type PaneDrop,
 } from "./paneDrop";
-import { tabName } from "../../model/tabNames";
+import { tabNumber, tabName } from "../../model/tabNames";
 import { MEANT_MS } from "../../model/hand";
+import type { PaneHandleProps } from "./PaneHandle";
 
 /** How long a tab is under a dragged pane before it is shown, where motion is off. */
 const DWELL_MS = MEANT_MS;
-
-/** What is dragged: a pane by its grip, or a whole tab out of the strip. */
-type PaneDragSource = { readonly pane: PageId } | { readonly tab: number };
 
 export interface PaneDrag {
   /** The panes in the air: they dim in place. */
@@ -78,9 +87,8 @@ export interface PaneDrag {
   readonly drop: PaneDrop | undefined;
 }
 
-interface Flight {
+interface Flight extends Pick<PaneDrag, "panes"> {
   readonly source: PaneDragSource;
-  readonly panes: ReadonlySet<PageId>;
   readonly name: string;
   /** The tab dragged was the one on screen: it is shown again if it goes nowhere. */
   readonly back: boolean;
@@ -103,12 +111,7 @@ export interface PaneDragPorts {
   readonly labels: Readonly<Record<PageId, string>> | undefined;
   /** The tree's own element, which holds the strip. */
   root(): HTMLElement | null;
-  act(words: readonly string[]): void;
-}
-
-/** The modifier's name on this machine, as the words beside the pointer say it. */
-function modifierName(): string {
-  return hostPlatform() === "mac" ? "Option" : "Ctrl";
+  readonly act: PaneHandleProps["act"];
 }
 
 /** The page drawn in a pane now; none where its page is drawn in another. */
@@ -146,7 +149,7 @@ export function usePaneDrag(ports: PaneDragPorts): {
             timer: setTimeout(
               () => {
                 dwell.current = undefined;
-                now.current.act(["tab", String(tab + 1)]);
+                now.current.act(["tab", String(tabNumber(tab))]);
               },
               motionMs("--motion-slower") || DWELL_MS,
             ),
@@ -160,7 +163,7 @@ export function usePaneDrag(ports: PaneDragPorts): {
       // The strip is a tab's own to be put elsewhere in.
       if (layout === undefined || !("pane" in source)) return undefined;
       const own = tabIndexOf(layout, source.pane);
-      const strip = tabDropAt(root(), x, y);
+      const strip = tabDropAt(root(), { x, y });
       dwellOn(
         strip !== undefined &&
           strip !== "new-tab" &&
@@ -204,7 +207,7 @@ export function usePaneDrag(ports: PaneDragPorts): {
     if (page === undefined) leavePage();
     at.drop = drop;
     const hint = isPane
-      ? { hint: `${modifierName()} を押すと入れ替え` }
+      ? { hint: `${copyKeyName(hostPlatform())} を押すと入れ替え` }
       : undefined;
     const words: DragWords =
       page === undefined
@@ -247,7 +250,7 @@ export function usePaneDrag(ports: PaneDragPorts): {
       const was = flight.current;
       flight.current = undefined;
       if (!put && was?.back === true && "tab" in was.source)
-        now.current.act(["tab", String(was.source.tab + 1)]);
+        now.current.act(["tab", String(tabNumber(was.source.tab))]);
       dwellOn(undefined);
       leavePage();
       clearDrag();
@@ -277,7 +280,7 @@ export function usePaneDrag(ports: PaneDragPorts): {
         ? tabDropWords(source.tab, drop)
         : paneDropWords(source.pane, drop, {
             tab: layout.active,
-            own: tabIndexOf(layout, source.pane) === layout.active,
+            own: onTabOnScreen(layout, source.pane),
           });
     if (words !== undefined) act(words);
     return words !== undefined;
@@ -312,8 +315,7 @@ export function usePaneDrag(ports: PaneDragPorts): {
             : {
                 by: "pane" in source ? "pane" : "tab",
                 workspaceId,
-                of: page.of,
-                page: pageHeld(page),
+                ...kindPage(page.of, pageHeld(page)),
               },
         x,
         y,
@@ -333,8 +335,7 @@ export function usePaneDrag(ports: PaneDragPorts): {
       event.preventDefault();
       const at = takeUp({ pane }, event.clientX, event.clientY);
       if (at === undefined) return;
-      const holds = (keys: { altKey: boolean; ctrlKey: boolean }) =>
-        copiesOnDrop(hostPlatform(), keys);
+      const holds = (keys: CopyKeys) => copiesOnDrop(hostPlatform(), keys);
       const key = (pressed: KeyboardEvent) => {
         if (at.swaps === holds(pressed)) return;
         at.swaps = holds(pressed);
@@ -383,7 +384,7 @@ export function usePaneDrag(ports: PaneDragPorts): {
         const under = [tab + 1, tab - 1].find(
           (one) => layout.tabs[one] !== undefined,
         );
-        if (under !== undefined) act(["tab", String(under + 1)]);
+        if (under !== undefined) act(["tab", String(tabNumber(under))]);
       }
       up.x = at.x;
       up.y = at.y;

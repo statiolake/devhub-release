@@ -1,4 +1,4 @@
-/** An interval as a person writes one: `90s`, `5m`, `1h30m`. */
+/** An interval as a person writes one: `90s`, `5m`, `1h30m`, `1.5h`. */
 
 import { DAY_MS, HOUR_MS, MINUTE_MS } from "./clock.js";
 import { InvariantViolation } from "./invariant.js";
@@ -12,19 +12,24 @@ export const UNIT_MS = {
   d: DAY_MS,
 } as const;
 
+/** One part of an interval: a number and its unit. */
+const PART = `(\\d+(?:\\.\\d+)?)(${Object.keys(UNIT_MS).join("|")})`;
+const WHOLE = new RegExp(`^(?:${PART})+$`, "u");
+const PARTS = new RegExp(PART, "gu");
+
 /**
- * `90s`, `5m`, `1h30m`, `2h` as milliseconds; undefined when it is none of
+ * `90s`, `5m`, `1h30m`, `1.5h` as whole milliseconds; undefined when it is none of
  * those. Bare numbers are refused: a unit is what makes `5` mean something.
  */
 export function parseInterval(text: string): number | undefined {
   const trimmed = text.trim();
-  if (!/^(\d+(ms|s|m|h|d))+$/u.test(trimmed)) return undefined;
+  if (!WHOLE.test(trimmed)) return undefined;
   let total = 0;
-  for (const match of trimmed.matchAll(/(\d+)(ms|s|m|h|d)/gu)) {
+  for (const match of trimmed.matchAll(PARTS)) {
     const value = Number(match[1]);
     total += value * UNIT_MS[match[2] as keyof typeof UNIT_MS];
   }
-  return total;
+  return Math.round(total);
 }
 
 /** The milliseconds of an interval the settings hold: their declaration refused any other text. */

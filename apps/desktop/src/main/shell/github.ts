@@ -6,10 +6,12 @@
  * a title and a pull request's state, and this runs every minute.
  */
 
+import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
+import type { BranchKnown } from "./branchReadings.js";
 import {
+	type BranchIssue,
 	type GitHubItemKind,
 	type IssueReference,
-	type RepositoryReference,
 	issueName,
 	type GitHubItem,
 	type ItemBoards,
@@ -19,9 +21,15 @@ import {
 	type KnownItem,
 	repositoryName,
 	sameLogin,
+	type RepositoryReference,
 } from "../../model/github.js";
 import { GitHubUnavailable, isNotThere } from "./githubHttp.js";
-import type { ItemAsker, ItemKnown, ItemLearned } from "./githubItemKeeper.js";
+import type {
+	ItemAsker,
+	ItemKnown,
+	ItemLearned,
+	AskedPart,
+} from "./githubItemKeeper.js";
 import {
 	BOARDS,
 	boardsOf,
@@ -58,10 +66,7 @@ import {
  * fork. They are the same for everybody not working in a fork, and nothing
  * downstream of here branches on which case it is.
  */
-export interface BranchReference {
-	/** Where Issues and pull requests are numbered: `upstream`, or `origin`. */
-	readonly owner: string;
-	readonly repository: string;
+export interface BranchReference extends RepositoryReference {
 	/** Who owns the branch — the fork, when the work is being done in one. */
 	readonly headOwner: string;
 	/** The short name, as git reports it: `feature/128-wip`, not a `refs/` path. */
@@ -79,14 +84,11 @@ export interface BranchReference {
 	 * first time anybody pushes it.
 	 */
 	readonly remoteBranch: string;
-	/** The Issue the branch names, by DevHub's convention, when it names one. */
-	readonly issueNumber?: number;
 	/**
-	 * Where that Issue is numbered when the branch names its repository — a
-	 * tracker's (`owner/repo#128`, `issueFromBranch`). Absent: `owner` and
-	 * `repository`, like the pull request.
+	 * The Issue the branch names, when it names one: numbered in `owner` and
+	 * `repository`, like the pull request, unless it says where itself.
 	 */
-	readonly issueIn?: RepositoryReference;
+	readonly issue?: BranchIssue;
 }
 
 /**
@@ -95,10 +97,7 @@ export interface BranchReference {
  * has already landed" is the single most useful thing a row can say about a
  * branch nobody has deleted yet.
  */
-export interface BranchStatus {
-	readonly issue?: KnownItem;
-	readonly pullRequest?: KnownItem;
-}
+export type BranchStatus = Pick<WorkspaceRepository, "issue" | "pullRequest">;
 
 /**
  * Which items a branch is about: what a look at it finds out. How each of them
@@ -118,7 +117,7 @@ export interface BranchAbout {
 export function branchStatusOf(
 	{ issue, pullRequest }: BranchAbout,
 	items: Pick<ItemAsker, "now">,
-): { readonly status: BranchStatus; readonly asOf: number } | undefined {
+): Required<Pick<BranchKnown, "status" | "asOf">> | undefined {
 	const issueNow = issue === undefined ? {} : items.now(issue);
 	const pullNow = pullRequest === undefined ? {} : items.now(pullRequest);
 	const issueKnown = issue && knownNow(issue, issueNow);
@@ -223,10 +222,8 @@ interface RestIssue {
  * name would have to go and ask a second question to find out which case it
  * has.
  */
-export interface PullRequestHead {
+export interface PullRequestHead extends RepositoryReference {
 	readonly branch: string;
-	readonly owner: string;
-	readonly repository: string;
 	/** Absent when GitHub did not say. */
 	readonly state?: ItemState;
 }
@@ -267,9 +264,8 @@ function chosenPullRequest(
 
 /** Something REST showed that GraphQL knows more of. */
 interface Seen {
-	/** Its node id, which GraphQL is asked by. */
-	readonly id: string;
 	readonly item: GitHubItem;
+	/** Its `nodeId` is what GraphQL is asked by. */
 	readonly summary: ItemSummary;
 	/** What identifies the state REST showed it in: another, and it moved. */
 	readonly stamp: string;
@@ -370,7 +366,7 @@ export async function* readBranchStatuses(
 					),
 		),
 	);
-	const isDue = (seen: Seen | undefined, part: "pull" | "boards") =>
+	const isDue = (seen: Seen | undefined, part: AskedPart) =>
 		seen !== undefined &&
 		items.isDue(seen.item, part, { stamp: seen.stamp, trustedMs, now });
 	const pulls = new Map<string, Seen>();
@@ -385,8 +381,9 @@ export async function* readBranchStatuses(
 		const { pull, issue } = look;
 		const pullDue = isDue(pull, "pull");
 		const issueDue = isDue(issue, "boards");
-		if (pull !== undefined && pullDue) pulls.set(pull.id, pull);
-		if (issue !== undefined && issueDue) issues.set(issue.id, issue);
+		if (pull !== undefined && pullDue) pulls.set(pull.summary.nodeId, pull);
+		if (issue !== undefined && issueDue)
+			issues.set(issue.summary.nodeId, issue);
 		if (pullDue || issueDue) waiting.push(look);
 		else answered.push(answerOf(look, new Map(), items));
 	}
@@ -471,7 +468,6 @@ async function seenPull(
 			)),
 		);
 	return {
-		id: chosen.node_id,
 		item: itemAt(chosen.html_url, where),
 		summary: restSummaryOf(chosen)!,
 		stamp: stamps.join("|"),
@@ -496,13 +492,9 @@ async function seenIssue(
 	token: string,
 	rest: GitHubRest,
 ): Promise<SeenBranch["issue"]> {
-	if (reference.issueNumber === undefined) return undefined;
-	const { owner, repository } = reference.issueIn ?? reference;
-	const where = issueName({
-		owner,
-		repository,
-		number: reference.issueNumber,
-	});
+	if (reference.issue === undefined) return undefined;
+	const { number, in: { owner, repository } = reference } = reference.issue;
+	const where = issueName({ owner, repository, number });
 	const missing = () =>
 		new GitHubUnavailable(
 			{
@@ -514,7 +506,7 @@ async function seenIssue(
 	let answer;
 	try {
 		answer = await rest.get(
-			itemPath("issues", { owner, repository, number: reference.issueNumber }),
+			itemPath("issues", { owner, repository, number }),
 			token,
 		);
 	} catch (error: unknown) {
@@ -533,7 +525,6 @@ async function seenIssue(
 	)
 		throw missing();
 	return {
-		id: String(body.node_id),
 		item: itemAt(body.html_url, where),
 		summary,
 		stamp: answer.stamp,
@@ -555,8 +546,8 @@ function answerOf(
 		...(pull === undefined ? {} : { pullRequest: pull.item }),
 	};
 	const failure =
-		(pull === undefined ? undefined : refused.get(pull.id)) ??
-		(issue === undefined ? undefined : refused.get(issue.id));
+		(pull === undefined ? undefined : refused.get(pull.summary.nodeId)) ??
+		(issue === undefined ? undefined : refused.get(issue.summary.nodeId));
 	return {
 		reference,
 		...(branchStatusOf(about, items) === undefined ? {} : { about }),
@@ -640,7 +631,7 @@ async function askNodes(
 		}>(
 			{
 				query: `query($ids:[ID!]!){ nodes(ids:$ids){ ${selection} } }`,
-				variables: { ids: some.map((seen) => seen.id) },
+				variables: { ids: some.map((seen) => seen.summary.nodeId) },
 			},
 			token,
 		);
@@ -684,7 +675,7 @@ async function readDetails(
 			});
 		} catch (error: unknown) {
 			if (!(error instanceof GitHubUnavailable)) throw error;
-			refused.set(pull.id, error);
+			refused.set(pull.summary.nodeId, error);
 		}
 	}
 	items.learn(learned);
@@ -715,13 +706,13 @@ async function readLanes(
 	const learned: ItemLearned[] = [];
 	for (const [issue, answer] of answers) {
 		if (answer instanceof GitHubUnavailable) {
-			refused.set(issue.id, answer);
+			refused.set(issue.summary.nodeId, answer);
 			continue;
 		}
 		const errors = answer?.errors ?? [];
 		if (errors.some(saysScopeMissing)) projectScopeMissingAt = now;
 		else if (errors.some(saysRateLimit)) {
-			refused.set(issue.id, graphQlRefusal(errors));
+			refused.set(issue.summary.nodeId, graphQlRefusal(errors));
 			continue;
 		}
 		// What came beside a complaint is not known to be all of it.

@@ -2,7 +2,7 @@ import { command as git } from "../shell/gitRepository.testKit.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
 import type { AgentId } from "../../model/ids.js";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
-import { knownItem } from "../../model/github.testKit.js";
+import { itemAt, knownItem } from "../../model/github.testKit.js";
 import type { KnownItem } from "../../model/github.js";
 import type { TaskId } from "../../model/orchestrationIds.js";
 import { FORK_CAP } from "../../model/orchestratorModes.js";
@@ -12,7 +12,7 @@ import { TaskStore } from "./taskStore.js";
 import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { runGit } from "../shell/git.js";
+import { runGit, gitIn } from "../shell/git.js";
 import { disposeWorktreeFolder } from "../shell/worktreeFolder.js";
 import { checkTaskWorktrees } from "./taskWorktrees.js";
 import { worktreeRemoval } from "../../model/worktrees.js";
@@ -22,11 +22,7 @@ import {
 	tasksFromJson,
 	tasksJson,
 } from "../../model/tasksStorage/current/file.js";
-import {
-	escalationState,
-	isDraft,
-	isPending,
-} from "../../model/escalations.js";
+import { isDraft, isPending } from "../../model/escalations.js";
 import { LeftoverWork } from "./taskEndings.js";
 import { RETRY_AFTER_MS } from "../../model/failedAct.js";
 import { troubleOpen } from "../../model/troubles.js";
@@ -46,10 +42,15 @@ import {
 	issue,
 	issueAt,
 	REC,
-	BODY,
 	REVIEW_BODY,
+	taskWithMember,
+	aRaise,
+	aWorldAgent,
+	closeIn,
+	stateOf,
 } from "./orchestratorWorld.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import { taskWireOf } from "./boardWire.testKit.js";
 
 describe("the person deletes a task (「タスクを削除」, 「タスクとワークツリーを削除」)", () => {
 	it("keeps the worktrees the person kept over a cleanup held at what is left", async () => {
@@ -197,7 +198,7 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 		const run = world({ items: theirs() });
 		const task = run.service.tasks.newTask({
 			title: "誰かの",
-			issue: ISSUE_URL,
+			issue: itemAt(ISSUE_URL),
 		});
 		run.clock.jump(24 * 60 * 60_000);
 		run.service.observe();
@@ -216,7 +217,7 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 		});
 		const task = run.service.tasks.newTask({
 			title: "誰かの",
-			issue: ISSUE_URL,
+			issue: itemAt(ISSUE_URL),
 		});
 		run.service.observe();
 		// Any leader's to drop, a fork too, cards or not.
@@ -246,7 +247,7 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 		});
 		const task = run.service.tasks.newTask({
 			title: "誰かの",
-			issue: ISSUE_URL,
+			issue: itemAt(ISSUE_URL),
 		});
 		run.service.observe();
 		await expect(run.service.endings.dropTask(task.id)).rejects.toThrow();
@@ -262,7 +263,7 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 				failed: { act: "cleanup", tries: 1, next: now + RETRY_AFTER_MS[0]! },
 			},
 		});
-		expect(run.service.board.taskWire(run.store.task(task.id)!).retry).toEqual(
+		expect(taskWireOf(run, task.id).retry).toEqual(
 			run.store.task(task.id)!.failedActs![0],
 		);
 		await retries(run, 1, 1);
@@ -305,7 +306,7 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 		});
 		const mine = run.service.tasks.newTask({
 			title: "自分の",
-			issue: "https://github.com/acme/app/issues/124",
+			issue: itemAt("https://github.com/acme/app/issues/124"),
 		});
 		run.invariant.items = [
 			...theirs(),
@@ -314,11 +315,10 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 			}),
 		];
 		run.service.observe();
-		const worked = run.service.tasks.newTask({
+		const worked = taskWithMember(run, {
 			title: "着手済み",
-			issue: ISSUE_URL,
+			issue: itemAt(ISSUE_URL),
 		});
-		run.service.tasks.bindTask(worked.id, WORKER);
 		run.status(WORKER, "working");
 		await expect(run.service.endings.dropTask(worked.id)).rejects.toThrow(
 			/動いているものがある/u,
@@ -344,18 +344,15 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 				return task.agentIds.map((one) => `エージェント ${one} を止めた`);
 			},
 		});
-		const old = run.service.tasks.newTask({ title: "調査" });
-		run.service.tasks.bindTask(old.id, WORKER);
-		const next = run.service.tasks.newTask({ title: "修正" });
-		run.service.tasks.bindTask(next.id, WORKER);
+		const old = taskWithMember(run, { title: "調査" });
+		const next = taskWithMember(run, { title: "修正" });
 		const dropped = await run.service.endings.dropTask(old.id);
 		expect(put).toEqual([[]]);
-		expect(dropped).toMatchObject({ steps: [], closed: { how: "外す" } });
+		expect(dropped).toMatchObject({ steps: [], closed: { what: "外す" } });
 		expect(run.store.task(next.id)?.agents.map((one) => one.agentId)).toEqual([
 			WORKER,
 		]);
-		const other = run.service.tasks.newTask({ title: "別" });
-		run.service.tasks.bindTask(other.id, WORKER);
+		const other = taskWithMember(run, { title: "別" });
 		expect(await run.service.endings.dropTask(other.id)).toMatchObject({
 			steps: [`エージェント ${WORKER} を止めた`],
 		});
@@ -407,8 +404,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 				? {}
 				: { readLeftovers: () => Promise.resolve(read()) }),
 		});
-		const task = run.service.tasks.newTask({ title: "移行", issue: URL });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行", issue: itemAt(URL) });
 		run.service.observe();
 		/** The member's `task done`: its `done` escalation. */
 		const report = async () =>
@@ -755,17 +751,15 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		).rejects.toThrow(/動いているものがある/u);
 		// The leader asks the person while the member works: the notice
 		// waits for that answer, its draft shown once the member stops.
-		const asked = run.raiseDraft({
-			origin: "leader",
-			kind: "question",
-			// Its own buttons (escalation new --option).
-			options: ["すすめてよい", "直してほしい"],
-			recommendation: { ...REC, option: "すすめてよい" },
-			taskId: task.id,
-			agentId: WORKER,
-			title: "未 push の REPORT.md を捨ててよいか",
-			markdown: BODY,
-		});
+		const asked = run.raiseDraft(
+			aRaise(task.id, {
+				// Its own buttons (escalation new --option).
+				options: ["すすめてよい", "直してほしい"],
+				recommendation: { ...REC, option: "すすめてよい" },
+				agentId: WORKER,
+				title: "未 push の REPORT.md を捨ててよいか",
+			}),
+		);
 		run.status(WORKER, "idle");
 		await nextMoment();
 		run.service.observe();
@@ -773,9 +767,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		run.routerDone();
 		await nextMoment();
 		const whileAsked = told();
-		expect(escalationState(run.service.escalations.byId(asked.id)!)).toBe(
-			"open",
-		);
+		expect(stateOf(run, asked)).toBe("open");
 		run.later(61_000);
 		await nextMoment();
 		run.routerDone();
@@ -841,7 +833,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 			origin: "devhub",
 			blocking: true,
 			condition: {
-				subject: `task ${String(task.id)}`,
+				subject: { kind: "task", id: task.id },
 				kind: "cleanup_leftovers",
 			},
 		});
@@ -1002,8 +994,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 				);
 				for (const [root, left] of read)
 					await disposeWorktreeFolder(
-						git,
-						repository,
+						gitIn(git, repository),
 						root,
 						worktreeRemoval(left) === "remove-anyway",
 					);
@@ -1150,11 +1141,9 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 					finish = done;
 				}),
 		});
-		const busy = run.service.tasks.newTask({ title: "動いている" });
-		run.service.tasks.bindTask(busy.id, OTHER);
+		taskWithMember(run, { title: "動いている" }, OTHER);
 		run.status(OTHER, "working");
-		const task = run.service.tasks.newTask({ title: "定時", ephemeral: true });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "定時", ephemeral: true });
 		run.later(10 * 60_000);
 		await nextMoment();
 		const queued = run.logs.length;
@@ -1197,7 +1186,7 @@ describe('done = "auto": DevHub closes the task by rule where the state says (do
 		issueState: "open" | "closed",
 		prState: "open" | "merged" | undefined,
 	): KnownItem[] => [
-		issue({ state: issueState, related: [PR] }),
+		issue({ state: issueState, related: [itemAt(PR)] }),
 		...(prState === undefined
 			? []
 			: [knownItem(PR, { state: prState, assignedToMe: true })]),
@@ -1221,12 +1210,13 @@ describe('done = "auto": DevHub closes the task by rule where the state says (do
 			},
 			workflows: { "acme/7": [work, ...states] },
 		});
-		const task = run.service.tasks.newTask({ title: "移行", issue: ISSUE_URL });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, {
+			title: "移行",
+			issue: itemAt(ISSUE_URL),
+		});
 		withPulls(run, run.store.task(task.id)!, [PR]);
 		run.service.observe();
-		const workflow = () =>
-			run.service.board.taskWire(run.store.task(task.id)!).workflow;
+		const workflow = () => taskWireOf(run, task.id).workflow;
 		const pass = async (
 			issueState: "open" | "closed",
 			pr?: "open" | "merged",
@@ -1330,14 +1320,12 @@ describe("a done task holds nothing (docs/orchestrator.md, 「Completion」)", (
 			const agent = anAgentId(
 				`${String(i).padStart(8, "0")}-1111-4000-8000-000000000000`,
 			);
-			run.agents.push({
-				id: anAgentId(agent),
-				name: `m${String(i)}`,
-				workspaceId: aWorkspaceId(`w${String(i)}`),
-				status: "idle",
-				close: "idle",
-				presentation: "gui",
-			});
+			run.agents.push(
+				aWorldAgent(anAgentId(agent), {
+					name: `m${String(i)}`,
+					workspaceId: aWorkspaceId(`w${String(i)}`),
+				}),
+			);
 			const task = run.service.tasks.newTask({ title: `t${String(i)}` });
 			run.service.tasks.bindTask(task.id, anAgentId(agent));
 			await run.inTurn(() => undefined, anAgentId(agent));
@@ -1372,10 +1360,7 @@ describe("a done task holds nothing (docs/orchestrator.md, 「Completion」)", (
 			await nextMoment();
 			expect(run.store.task(task.id)).toBeUndefined();
 			run.routerDone();
-			run.agents.splice(
-				run.agents.findIndex((one) => one.id === agent),
-				1,
-			);
+			closeIn(run, agent);
 			run.later(1_000);
 			await nextMoment();
 		}

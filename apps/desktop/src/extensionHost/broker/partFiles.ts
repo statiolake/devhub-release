@@ -15,6 +15,7 @@ import { refused } from "../../ipc/extensionHost.js";
 import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
 import type { PartFile, FilesSide } from "../../ipc/extensionBroker.js";
 import type { Caller } from "../../ipc/extensionAccess.js";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
 /**
  * How long an answer about a file coming out is kept. A buffer's changes and
@@ -56,7 +57,7 @@ export class PartFiles {
   ): Promise<string> {
     // A relative name would be read against the session's root on the page
     // and against another directory on the disk.
-    if (!file.startsWith("/"))
+    if (!isAbsolutePath(file))
       throw refused(`${file} is not an absolute path: name a file whole`);
     const [found] = await this.#ports.ask(
       workspace,

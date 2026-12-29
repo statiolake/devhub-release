@@ -15,6 +15,9 @@
  * program writes.
  */
 
+import type { Search } from "../../model/find.js";
+import { SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
+import { type GridSize, sameGrid } from "../../model/geometry.js";
 import type { PtyId } from "../../model/ptyId.js";
 import {
 	BELOW_ROWS,
@@ -34,20 +37,19 @@ import type {
 	PtyInput,
 	PtySnapshot,
 	PtyStream,
-	PtySize,
 } from "../pty/ptyServer.js";
 import {
 	selectedText,
 	type Rows,
 	type Selection,
 } from "../../model/terminalSelection.js";
-import { PtyFind, type Timers } from "./ptyFind.js";
+import { PtyFind } from "./ptyFind.js";
 import { viewPlace, keptRow } from "./keptPlace.js";
 import { hostKeyTrace } from "./keyTrace.js";
 import { mouseReport } from "./mouseReport.js";
 import type { LibGhosttyVt, VtPane } from "./vt/libghosttyVt.js";
 
-export interface PtyViewOptions extends PtySize {
+export interface PtyViewOptions extends GridSize {
 	readonly stream: PtyStream;
 	readonly id: PtyId;
 	/**
@@ -60,7 +62,7 @@ export interface PtyViewOptions extends PtySize {
 	readonly post: (message: ControlToPage) => void;
 	readonly ended: (reason: ViewEnd) => void;
 	readonly frameMs?: number;
-	readonly timers?: Timers;
+	readonly clock?: Clock;
 }
 
 /**
@@ -74,13 +76,10 @@ const UNSAID_MODES = [9, 1004, 1007] as const;
 const MAX_UNACKED = 4;
 /** How long it is waited for: past it the page has lost count. */
 const ACK_STALL_MS = 1000;
-const NODE_TIMERS = {
-	set: (fn: () => void, ms: number): unknown => setTimeout(fn, ms),
-	clear: (handle: unknown) => clearTimeout(handle as NodeJS.Timeout),
-};
 
 export class PtyView {
 	readonly #o: PtyViewOptions;
+	readonly #clock: Clock;
 	#engine: VtPane | undefined;
 	/** The history `#engine` was opened to keep, which it has for its life. */
 	#keeps = 0;
@@ -93,8 +92,9 @@ export class PtyView {
 	#clipboard: { dispose(): void } | undefined;
 	/** Which watch is current: an older one's events are dropped. */
 	#generation = 0;
-	#cols: number;
-	#rows: number;
+	/** The size its page draws it at. */
+	#size: GridSize;
+
 	/** A size is on its way to the PTY (`#sized`). */
 	#sizing = false;
 	#visible = true;
@@ -102,8 +102,8 @@ export class PtyView {
 	#focused = false;
 	#seq = 0;
 	#acked = 0;
-	#ackStall: unknown;
-	#flushTimer: unknown;
+	#ackStall: (() => void) | undefined;
+	#flushTimer: (() => void) | undefined;
 	#dirty = false;
 	#all = true;
 	/** The cursor and the modes the last frame said: a frame can be that alone. */
@@ -121,8 +121,9 @@ export class PtyView {
 
 	constructor(options: PtyViewOptions) {
 		this.#o = options;
-		this.#cols = options.cols;
-		this.#rows = options.rows;
+		this.#clock = options.clock ?? SYSTEM_CLOCK;
+		this.#size = { cols: options.cols, rows: options.rows };
+
 		this.#clipboard = options.stream.subscribe((event) => {
 			if (event.kind === "clipboard" && this.#visible && !this.#ended)
 				this.#o.post({ kind: "clipboard", text: event.text });
@@ -135,8 +136,7 @@ export class PtyView {
 		if (snapshot === undefined || this.#ended) return;
 		// The view's size is the PTY's from now on; a snapshot at another
 		// size is read again once tmux has reflowed it.
-		if (snapshot.cols !== this.#cols || snapshot.rows !== this.#rows)
-			await this.#sized();
+		if (!sameGrid(snapshot, this.#size)) await this.#sized();
 	}
 
 	/** Watch again from a fresh snapshot: the engine starts over from it. */
@@ -221,15 +221,13 @@ export class PtyView {
 		if (this.#sizing) return;
 		this.#sizing = true;
 		try {
-			let cols: number;
-			let rows: number;
+			let size: GridSize;
 			do {
-				cols = this.#cols;
-				rows = this.#rows;
-				await this.#o.stream.resize(this.#o.id, { cols, rows });
+				size = this.#size;
+				await this.#o.stream.resize(this.#o.id, size);
 				if (this.#ended) return;
 				await this.#resync();
-			} while (!this.#ended && (cols !== this.#cols || rows !== this.#rows));
+			} while (!this.#ended && !sameGrid(size, this.#size));
 		} finally {
 			this.#sizing = false;
 		}
@@ -248,8 +246,8 @@ export class PtyView {
 				return;
 			case "exited":
 				// How it ended is said of a PTY that stays after its program
-				// (`PtyExit`): its last screen is read, with what had not come.
-				if (event.exit.status !== undefined || event.exit.signal !== undefined)
+				// (`event.exit`): its last screen is read, with what had not come.
+				if (event.exit.code !== null || event.exit.signal !== null)
 					void this.#resync();
 				else this.#end("exited");
 				return;
@@ -308,9 +306,9 @@ export class PtyView {
 				this.#typed({ kind: "paste", text: message.text });
 				return;
 			case "resize":
-				if (message.cols === this.#cols && message.rows === this.#rows) return;
-				this.#cols = message.cols;
-				this.#rows = message.rows;
+				if (sameGrid(message, this.#size)) return;
+				this.#size = { cols: message.cols, rows: message.rows };
+
 				void this.#sized();
 				return;
 			case "wheel":
@@ -480,15 +478,11 @@ export class PtyView {
 		if (text !== "") this.#o.post({ kind: "clipboard", text });
 	}
 
-	#finds({
-		query,
-		caseSensitive,
-		word,
-	}: Extract<PageToControl, { readonly kind: "find" }>): void {
+	#finds(search: Search): void {
 		const before = this.#find;
 		before?.end();
 		this.#find = undefined;
-		if (query === "") return;
+		if (search.query === "") return;
 		const engine = this.#engine;
 		this.#find = new PtyFind(
 			{
@@ -498,11 +492,10 @@ export class PtyView {
 				scroll: (lines) => {
 					this.#scroll(lines);
 				},
-				timers: this.#timers(),
+				clock: this.#clock,
 				now: () => performance.now(),
 			},
-			query,
-			{ caseSensitive, word },
+			search,
 			before?.origin ??
 				(engine === undefined
 					? Number.MAX_SAFE_INTEGER
@@ -532,8 +525,7 @@ export class PtyView {
 	}
 
 	#clearFlushTimer(): void {
-		if (this.#flushTimer === undefined) return;
-		this.#timers().clear(this.#flushTimer);
+		this.#flushTimer?.();
 		this.#flushTimer = undefined;
 	}
 
@@ -544,21 +536,16 @@ export class PtyView {
 
 	#postLayout(): void {
 		if (!this.#visible || this.#ended) return;
-		const cols = this.#engine?.cols ?? this.#cols;
-		const rows = this.#engine?.rows ?? this.#rows;
+		const { cols, rows } = this.#engine ?? this.#size;
 		this.#o.post({ kind: "layout", cols, rows });
-	}
-
-	#timers(): NonNullable<PtyViewOptions["timers"]> {
-		return this.#o.timers ?? NODE_TIMERS;
 	}
 
 	#schedule(): void {
 		if (this.#flushTimer !== undefined || this.#ended) return;
-		this.#flushTimer = this.#timers().set(() => {
+		this.#flushTimer = this.#clock.after(this.#o.frameMs ?? 4, () => {
 			this.#flushTimer = undefined;
 			this.#flush();
-		}, this.#o.frameMs ?? 4);
+		});
 	}
 
 	#flush(): void {
@@ -581,7 +568,8 @@ export class PtyView {
 		// not change under the view.
 		const back = engine.viewport.back;
 		const below =
-			back > 0 && (this.#all || (this.#dirty && back < this.#rows + BELOW_ROWS))
+			back > 0 &&
+			(this.#all || (this.#dirty && back < this.#size.rows + BELOW_ROWS))
 				? engine.rowsBelow(BELOW_ROWS)
 				: undefined;
 		const read = engine.read(this.#all || below !== undefined);
@@ -621,7 +609,7 @@ export class PtyView {
 	#awaitAck(): void {
 		if (this.#ackStall !== undefined || this.#ended) return;
 		const waitingFor = this.#seq;
-		this.#ackStall = this.#timers().set(() => {
+		this.#ackStall = this.#clock.after(ACK_STALL_MS, () => {
 			this.#ackStall = undefined;
 			if (this.#ended || this.#acked >= waitingFor) return;
 			hostKeyTrace.add(
@@ -630,12 +618,11 @@ export class PtyView {
 			);
 			this.#acked = this.#seq;
 			this.#schedule();
-		}, ACK_STALL_MS);
+		});
 	}
 
 	#clearAckStall(): void {
-		if (this.#ackStall === undefined) return;
-		this.#timers().clear(this.#ackStall);
+		this.#ackStall?.();
 		this.#ackStall = undefined;
 	}
 

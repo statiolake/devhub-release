@@ -10,6 +10,7 @@
  * nothing.
  */
 
+import { savesTexts } from "../runtime/textFile.testKit.js";
 import {
 	fakeRuntime,
 	withFakeSsh,
@@ -25,22 +26,16 @@ import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
 import { Workspace } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
 import { makeSocketDir } from "../../model/scratch.testKit.js";
-import { NO_GOAL_JUDGE } from "../agent/conversation/ports.testKit.js";
-import {
-	memoryRecords,
-	AGENTS_OFF,
-} from "../agent/conversation/limitResume.testKit.js";
-import type { Runtime } from "../runtime/runtime.js";
 import { SshRuntime } from "../runtime/ssh.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, PortFailure } from "../terminal/ports.js";
 import { FakePtyServer } from "../pty/fakePtyServer.testKit.js";
 import type { PtyServer } from "../pty/ptyServer.js";
-import { engineOn } from "../agentEngine/inMain.testKit.js";
-import { wireAgents } from "./agentWiring.js";
 import { bothRead } from "../../model/refusal.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { until } from "../../model/waiting.testKit.js";
+import { aMachine, anExec } from "../runtime/runtime.testKit.js";
+import { wireAgentsWith, trusts } from "./agentWiring.testKit.js";
 
 const HOST = "tailnet-box";
 const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000f1");
@@ -93,16 +88,12 @@ function wired() {
 	const server: PtyServer = new FakePtyServer();
 	server.spawn = async (_spec, cancel = new CancellationToken()) => {
 		const made = await machine
-			.exec({
-				argv: ["/bin/echo", "made"],
-				deadline: OperationDeadline.in(500),
-				cancel,
-				limits: {
-					stdoutBytes: 4096,
-					stderrBytes: 4096,
-					overflow: { kind: "truncate" },
-				},
-			})
+			.exec(
+				anExec(["/bin/echo", "made"], {
+					deadline: OperationDeadline.in(500),
+					cancel,
+				}),
+			)
 			.catch((failure: unknown) => {
 				givenUp.push(failure);
 				throw failure;
@@ -110,40 +101,22 @@ function wired() {
 		sessionsMade.push(made.stdout.toString("utf8").trim());
 	};
 	const machineRuntime = () =>
-		fakeOf<Runtime>("Runtime", {
+		aMachine({
 			id: machine.id,
 			home: () => Promise.resolve("/home/testuser"),
-			makeDirectory: () => Promise.resolve(),
+			saveFile: savesTexts(() => undefined),
+			makePrivateDirectory: () => Promise.resolve(),
 			claudeShell: () => Promise.resolve({}),
 			names: { host: HOST },
-			ptyPlan: undefined,
-			deepestExisting: undefined,
-			linkAt: () => Promise.resolve(undefined),
 		});
-	const wiring = wireAgents({
+	const wiring = wireAgentsWith({
 		ptys: () => Promise.resolve(server),
 		model: () => model,
 		machineRuntime,
 		report: (message) => {
 			throw new Error(`nothing ends in these tests: ${message}`);
 		},
-		observed: () => undefined,
-		clientVersion: "0.0.0-test",
-		profileTag: "0123456789ab",
-		settings: AGENTS_OFF,
-		heldMessages: memoryRecords(),
-		goalJudge: NO_GOAL_JUDGE,
-		engine: engineOn(machineRuntime),
-		folderTrust: {
-			check: () =>
-				Promise.resolve({
-					servers: [],
-					leftOut: [],
-					programsOff: [],
-					keepOut: [],
-					projectRoot: "/srv/api",
-				}),
-		},
+		folderTrust: trusts("/srv/api"),
 		signInOf: () => machine.tailscaleSignIn(),
 	});
 	const { adapter } = wiring;
@@ -204,7 +177,7 @@ describe("an Agent opened on a machine waiting for its Tailscale sign-in", () =>
 		expect(failure).toMatchObject({
 			code: "machine_sign_in",
 			signIn: {
-				state: "waiting",
+				kind: "waiting",
 				host: HOST,
 				url: "https://login.tailscale.com/a/fake1",
 			},

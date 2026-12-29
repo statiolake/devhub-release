@@ -8,7 +8,8 @@ import { type Reason, Refusal } from "../../model/refusal.js";
 import { readFile } from "node:fs/promises";
 import { sha256Hex } from "../../model/sha256.js";
 
-const INSTALL_AGAIN = "DevHub を入れ直してください。";
+/** What the person does about it. */
+export const INSTALL_AGAIN = "DevHub を入れ直してください。";
 
 /** The app has no `tool`; `message` says where it should be and what builds it. */
 export function appLacks(tool: string, message: string): Reason {
@@ -18,9 +19,13 @@ export function appLacks(tool: string, message: string): Reason {
 	};
 }
 
+/** `step` of the app build, as it is typed in a checkout. */
+export const buildStep = (
+	step: "build:binaries" | "build:devhub-cli" | "build:extension-host",
+): string => `\`pnpm --filter @devhub/desktop ${step}\``;
+
 /** Where a tool of the app's own comes from. */
-export const BUILT_WITH =
-	"A packaged DevHub carries one; in a checkout, `pnpm --filter @devhub/desktop build:binaries` builds it.";
+export const BUILT_WITH = `A packaged DevHub carries one; in a checkout, ${buildStep("build:binaries")} builds it.`;
 
 /** The app has no `tool`, which the build puts at `path`. `use`: what runs it, and never one from the PATH. */
 export function appLacksBuilt(tool: string, path: string, use = ""): Reason {

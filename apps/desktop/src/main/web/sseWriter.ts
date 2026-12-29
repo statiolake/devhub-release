@@ -44,7 +44,11 @@ export class SseWriter {
 	readonly #sink: SseSink;
 	readonly #options: SseWriterOptions;
 	/** What waits while congested, in order; a key is at most once. */
-	#waiting: { readonly key: string | undefined; readonly frame: string }[] = [];
+	#waiting: {
+		readonly key: string | undefined;
+		readonly frame: string;
+		readonly bytes: number;
+	}[] = [];
 	#waitingBytes = 0;
 	#draining = false;
 	#stuck: ReturnType<typeof setTimeout> | undefined;
@@ -78,12 +82,13 @@ export class SseWriter {
 		if (key !== undefined) {
 			const index = this.#waiting.findIndex((one) => one.key === key);
 			if (index >= 0) {
-				this.#waitingBytes -= this.#waiting[index]!.frame.length;
+				this.#waitingBytes -= this.#waiting[index]!.bytes;
 				this.#waiting.splice(index, 1);
 			}
 		}
-		this.#waiting.push({ key, frame });
-		this.#waitingBytes += frame.length;
+		const bytes = Buffer.byteLength(frame);
+		this.#waiting.push({ key, frame, bytes });
+		this.#waitingBytes += bytes;
 		if (key === undefined && this.#waitingBytes > this.#options.cap)
 			this.#close(
 				`${String(this.#waitingBytes)} bytes waited for a socket that would not take them, and the next was a conversation's step, which is never dropped`,
@@ -127,7 +132,7 @@ export class SseWriter {
 			this.#sink.writableLength <= this.#options.cap
 		) {
 			const next = this.#waiting.shift()!;
-			this.#waitingBytes -= next.frame.length;
+			this.#waitingBytes -= next.bytes;
 			this.#sink.write(next.frame);
 		}
 		if (this.#congested()) this.#congest();

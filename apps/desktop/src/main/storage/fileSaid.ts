@@ -9,6 +9,7 @@
  */
 
 import { basename, join } from "node:path";
+import { NEWER_WROTE } from "../../model/stateReading.js";
 import type { UnreadRecord } from "../../model/tasksFile.js";
 import {
 	failureText,
@@ -47,6 +48,14 @@ export function unreadFile(
 	return {
 		summary: recordUnread(path, why),
 		detail: `元のファイルは ${aside} に移し、${lost}。DevHub はこのまま使えます。`,
+	};
+}
+
+/** The file at `path` is not there, though what it was kept with is. `lost`: what goes on without it. */
+export function goneFile(path: string, lost: string): FileSaid {
+	return {
+		summary: `DevHub の記録 ${basename(path)} が見つかりませんでした。`,
+		detail: `${lost}。DevHub はこのまま使えます。`,
 	};
 }
 
@@ -105,7 +114,7 @@ export function unreadSaid(
 	return (
 		said && {
 			...said,
-			detail: `${said.detail}読めなかったものが使っていたかもしれないので、タスクの添付ファイルのフォルダと、終わった作業の Workspace や worktree は、片付けずに残しています。写しを確かめて、もう要らなければ「${LET_GO_UNREAD}」を押してください。押すまで、起動のたびにここでお知らせします。`,
+			detail: `${said.detail}読めなかったものが使っていたかもしれないので、タスクの添付ファイルのフォルダと、終わった作業のワークスペースやワークツリーは、片付けずに残しています。写しを確かめて、もう要らなければ「${LET_GO_UNREAD}」を押してください。押すまで、起動のたびにここでお知らせします。`,
 		}
 	);
 }
@@ -116,7 +125,7 @@ const leftThere = (path: string): string =>
 
 /** That a newer DevHub wrote the record at `path`. */
 export function recordNewer(path: string): string {
-	return `DevHub の記録 ${basename(path)} は、この DevHub より新しい DevHub が書いたものなので読めません。`;
+	return `DevHub の記録 ${basename(path)} は、${NEWER_WROTE}ものなので読めません。`;
 }
 
 /** What brings back what a newer DevHub wrote. */

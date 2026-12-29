@@ -58,13 +58,20 @@
  * is one machine per id, so one stream of facts about it.
  */
 
+import type { AgentSignIn } from "../../model/agentFailure.js";
 import { programSaid } from "../../model/programSaid.js";
 import type { MachineId } from "../../model/machineId.js";
+import { signInUnfinished } from "./sshFailures.js";
 import { Listeners } from "../../model/listeners.js";
 import { failureStack } from "../../model/failure.js";
 import type { Reason } from "../../model/refusal.js";
-import { LINK, linkOf, withoutLinks } from "../../model/withoutLinks.js";
-import { saidLines } from "../../model/cutText.js";
+import {
+	LINK,
+	linkOf,
+	TAILSCALE_DOMAIN,
+	withoutLinks,
+} from "../../model/withoutLinks.js";
+import { headOf, tailOf, saidLines } from "../../model/cutText.js";
 
 const ENDED_SILENTLY = "the connection ended without a word";
 
@@ -85,10 +92,7 @@ export interface TailscaleCheck {
  * a new prompt seconds later, every time.
  */
 export type TailscaleSignIn =
-	| {
-			readonly kind: "waiting";
-			readonly host: string;
-			readonly url?: string;
+	| (Extract<AgentSignIn, { kind: "waiting" }> & {
 			readonly said: string;
 			/**
 			 * How long the connection waits, when not for as long as
@@ -97,12 +101,8 @@ export type TailscaleSignIn =
 			 * timeout in authentication.
 			 */
 			readonly withinSeconds?: number;
-	  }
-	| {
-			readonly kind: "failed";
-			readonly host: string;
-			readonly reason: string;
-	  };
+	  })
+	| (Extract<AgentSignIn, { kind: "failed" }> & { readonly reason: string });
 
 /** Why a machine's sign-in did not finish, for a row and a page that say it. */
 export function signInReason(
@@ -110,7 +110,7 @@ export function signInReason(
 ): Reason {
 	return {
 		message: `The Tailscale sign-in for ${signIn.host} did not finish (${withoutLinks(signIn.reason)}).`,
-		shown: `${signIn.host} の Tailscale へのサインインが完了しませんでした。`,
+		shown: signInUnfinished(signIn.host),
 	};
 }
 
@@ -145,7 +145,7 @@ export function readTailscaleCheck(text: string): TailscaleCheck | undefined {
 			.find((block) => firstHttpsUrl(block.join("\n")) !== undefined) ??
 		checks.at(-1);
 	if (check === undefined) return undefined;
-	const said = check.join("\n").slice(0, SAID_LIMIT);
+	const said = headOf(check.join("\n"), SAID_LIMIT);
 	const words = check.join("\n");
 	// Tailscale's own sign-in link, the last one in the banner; else a link
 	// on its domain; else the first link (a self-hosted server's).
@@ -211,7 +211,7 @@ function sameOrigin(one: string, other: string): boolean {
  * How many characters of stderr are kept and read (16 Ki characters, not
  * bytes): banners are short, and ssh's last words are at the end.
  */
-const KEPT_CHARS = 16 * 1024;
+export const KEPT_CHARS = 16 * 1024;
 
 /** A banner line that says the check has been passed. */
 const ACCEPTED =
@@ -368,13 +368,13 @@ function namesControlServer(block: readonly string[]): boolean {
 /** Whether `url` is on Tailscale's own domain. */
 export function isTailscaleHost(url: string): boolean {
 	const host = new URL(url).hostname.toLowerCase();
-	return host === "tailscale.com" || host.endsWith(".tailscale.com");
+	return host === TAILSCALE_DOMAIN || host.endsWith(`.${TAILSCALE_DOMAIN}`);
 }
 
 /** Tailscale's sign-in link, not any page of its: `login.…`, or `/a/…`. */
 function isSignInUrl(url: string): boolean {
 	return (
-		new URL(url).hostname.toLowerCase() === "login.tailscale.com" ||
+		new URL(url).hostname.toLowerCase() === `login.${TAILSCALE_DOMAIN}` ||
 		isSignInPath(url)
 	);
 }
@@ -557,7 +557,7 @@ export function tailscaleRefusal(
 		...(last !== undefined && !lastBanner.includes(last) ? [last] : []),
 	];
 	if (end.length === 0) return ENDED_SILENTLY;
-	return programSaid(end.map(unbanner).join(" ")).slice(-SAID_LIMIT);
+	return tailOf(programSaid(end.map(unbanner).join(" ")), SAID_LIMIT);
 }
 
 /**

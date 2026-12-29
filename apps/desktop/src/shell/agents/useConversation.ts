@@ -23,7 +23,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Unread } from "../conversation/ConversationSurface";
+import type { Unread } from "../useReading";
 import { shellBridge } from "../window/bridge";
 import { useRenderService } from "../conversation/render/useRendered";
 import { keptEntry } from "../conversation/followScroll";
@@ -123,15 +123,16 @@ export function useConversation(
     if (!ended) setAttachments((count) => count + 1);
   }
   const [failed, setFailed] = useState<
-    { readonly attachment: number; readonly reason: string } | undefined
+    (Pick<Unread, "failure"> & { readonly attachment: number }) | undefined
   >(undefined);
-  const reason = failed?.attachment === attachments ? failed.reason : undefined;
+  const failure =
+    failed?.attachment === attachments ? failed.failure : undefined;
   const unread = useMemo(
     (): Unread | undefined =>
-      reason === undefined
+      failure === undefined
         ? undefined
-        : { reason, again: () => setAttachments((count) => count + 1) },
-    [reason],
+        : { failure, again: () => setAttachments((count) => count + 1) },
+    [failure],
   );
   const hiddenRef = useRef(hidden);
   const publishRef = useRef<() => void>(() => undefined);
@@ -267,7 +268,7 @@ export function useConversation(
       .catch((error: unknown) => {
         // Said in the conversation's place, where it was waited for.
         if (attached)
-          setFailed({ attachment: attachments, reason: failureWords(error) });
+          setFailed({ attachment: attachments, failure: failureWords(error) });
       });
     return () => {
       attached = false;

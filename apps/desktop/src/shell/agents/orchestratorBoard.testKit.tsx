@@ -4,7 +4,12 @@
  * after each. Importing it installs them.
  */
 
-import { QUIET } from "./quietBridge.testKit";
+/**
+ * The Orchestrator's board in a test: `window.devhub` with every call it makes
+ * to watch, a board to show, the ways to mount it, and what a test puts back
+ * after each. Importing it installs them.
+ */
+
 import { machineWith } from "../conversation/pathLinks.testKit";
 import { fakeResizeObserver } from "../resizing.testKit";
 import { aTaskAgentWire } from "../../ipc/orchestratorBoard.testKit";
@@ -44,6 +49,13 @@ import { askingTask, questionWire, taskWire } from "./task.fixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { shedMotion } from "../motion.testKit";
 import { agentsValue, mainHasSaid } from "./agents.fixture";
+import { boardBridge } from "./quietBridge.testKit.js";
+import { bareSnapshot } from "../snapshot.fixture.js";
+import type {
+  WorkspaceWire,
+  OrchestratorViewStateWire,
+} from "../../ipc/appShell.js";
+import type { ShellBridge } from "../../ipc/contract.js";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
 
@@ -60,9 +72,13 @@ export function cardsOf(
   };
 }
 
-export const answerEscalation = vi.fn(() => Promise.resolve());
+export const answerEscalation = vi.fn<ShellBridge["answerEscalation"]>(() =>
+  Promise.resolve(),
+);
 
-export const sendOrchestratorInstruction = vi.fn(() => Promise.resolve());
+export const sendOrchestratorInstruction = vi.fn<
+  ShellBridge["sendOrchestratorInstruction"]
+>(() => Promise.resolve());
 
 /** The files an escalation's thread may draw, by absolute path. */
 export const FILES: Record<string, Uint8Array> = {
@@ -96,7 +112,7 @@ export const showContextMenu = vi.fn(
 
 export const moveOrchestratorTask = vi.fn(() => Promise.resolve());
 
-export const resumeAgent = vi.fn((_agentId: string) =>
+export const resumeAgent = vi.fn<ShellBridge["resumeAgent"]>(() =>
   Promise.resolve("resumed-agent"),
 );
 
@@ -110,12 +126,7 @@ export const runTaskCommand = vi.fn(() => Promise.resolve());
 
 export const endDirectTalk = vi.fn((_agentId: string) => Promise.resolve());
 
-window.devhub = {
-  ...QUIET,
-  saveDraft: () => Promise.resolve(true),
-  getDraftPictures: () => Promise.resolve([]),
-  addDraftPicture: () => Promise.resolve(null),
-  dropDraftPicture: () => Promise.resolve(),
+window.devhub = boardBridge({
   endDirectTalk,
   showContextMenu,
   copyText,
@@ -124,18 +135,14 @@ window.devhub = {
   runTaskCommand,
   answerEscalation,
   sendOrchestratorInstruction,
-  previewLayout: vi.fn(() => Promise.resolve()),
-  setOrchestratorPaused: vi.fn(() => Promise.resolve()),
   openLink,
   resumeAgent,
   readEndedConversation: () =>
     Promise.resolve({ kind: "events" as const, events: [] }),
   moveOrchestratorTask,
-  conversation: { resolvePaths: () => Promise.resolve([]) },
   resolveEscalationPaths,
   readEscalationEmbed,
-  escalationEmbedSignature: () => Promise.resolve(null),
-} as unknown as typeof window.devhub;
+});
 
 /** What says a pane was laid out at another size. */
 export const observers = fakeResizeObserver();
@@ -163,6 +170,22 @@ export function boardSection(): HTMLElement {
 }
 
 export const NOW = Date.now();
+
+/**
+ * The button of the gate task %1 waits at (`PLAN`); with `standing`, only as
+ * long as it says that it stands so.
+ */
+export const gateButton = (standing?: "回答待ち") =>
+  screen.getByRole("button", {
+    name:
+      standing === undefined
+        ? /%1 本番マイグレーションの実行承認/u
+        : /%1 本番マイグレーションの実行承認: 回答待ち/u,
+  });
+
+/** The popover a row, a chip or a task of the board opens, or `null`. */
+export const openPopover = () =>
+  document.querySelector<HTMLElement>(".orchestrator-graph-popover");
 
 /** Where a Workspace of these tests is: this Mac. */
 export const LOCAL = { kind: "local" } as const;
@@ -271,12 +294,12 @@ export function barItem(id: string): StatusItem {
 
 export function mount(
   board: OrchestratorBoardWire = BOARD,
-  workspaces: readonly unknown[] = [],
+  workspaces: readonly WorkspaceWire[] = [],
   taskCommands?: AppSnapshotWire["taskCommands"],
   mayRun?: ComponentProps<typeof OrchestratorBoard>["mayRun"],
 ) {
   const dispatch = vi.fn().mockResolvedValue(undefined);
-  const view = (state?: object) => (
+  const view = (state?: OrchestratorViewStateWire) => (
     <StatusPage value={BAR_PAGE}>
       <AgentsValueProvider
         value={agentsValue({
@@ -287,13 +310,11 @@ export function mount(
         })}
       >
         <OrchestratorBoard
-          snapshot={
-            {
-              workspaces,
-              taskCommands,
-              orchestratorView: state,
-            } as unknown as AppSnapshotWire
-          }
+          snapshot={bareSnapshot({
+            workspaces,
+            taskCommands,
+            orchestratorView: state,
+          })}
           {...(mayRun === undefined ? {} : { mayRun })}
         />
       </AgentsValueProvider>
@@ -312,10 +333,7 @@ export function mount(
  * `orchestratorView` and `historyEntry` are set by the test as the model
  * would set them, and every intent the pane sends is recorded.
  */
-export function mountWithModel(
-  board: OrchestratorBoardWire = BOARD,
-  orchestrator?: { readonly id: string; readonly root: string },
-) {
+export function mountWithModel(board: OrchestratorBoardWire = BOARD) {
   const dispatch = vi.fn().mockResolvedValue(undefined);
   let state: NonNullable<AppSnapshotWire["orchestratorView"]> = {
     view: { kind: "graph" },
@@ -327,24 +345,11 @@ export function mountWithModel(
       value={agentsValue({ board, dispatch, reportFailure: vi.fn() })}
     >
       <OrchestratorBoard
-        snapshot={
-          {
-            workspaces:
-              orchestrator === undefined
-                ? []
-                : [
-                    {
-                      ...orchestrator,
-                      label: "Orchestrator",
-                      location: LOCAL,
-                      agents: [],
-                    },
-                  ],
-            orchestratorWorkspaceId: orchestrator?.id,
-            orchestratorView: state,
-            historyEntry: entry,
-          } as unknown as AppSnapshotWire
-        }
+        snapshot={bareSnapshot({
+          workspaces: [],
+          orchestratorView: state,
+          historyEntry: entry,
+        })}
       />
     </AgentsValueProvider>
   );
@@ -400,13 +405,13 @@ export function mountWithModel(
  */
 export function mountScreen(
   board: OrchestratorBoardWire = BOARD,
-  workspaces: readonly unknown[] = [],
+  workspaces: readonly WorkspaceWire[] = [],
 ) {
   const dispatch = vi.fn().mockResolvedValue(undefined);
   // One, as the page's own is (`useRaiseFailure`).
   const reportFailure = vi.fn();
   /** Where main holds the pane, shown or not. */
-  let state: object | undefined;
+  let state: OrchestratorViewStateWire | undefined;
   const view = (shown: boolean, now: OrchestratorBoardWire) => (
     <AgentsValueProvider
       value={agentsValue({
@@ -418,12 +423,10 @@ export function mountScreen(
     >
       {shown ? (
         <OrchestratorBoard
-          snapshot={
-            {
-              workspaces,
-              orchestratorView: state,
-            } as unknown as AppSnapshotWire
-          }
+          snapshot={bareSnapshot({
+            workspaces,
+            orchestratorView: state,
+          })}
         />
       ) : null}
     </AgentsValueProvider>

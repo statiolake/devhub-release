@@ -54,6 +54,27 @@ export type ImageSource =
   | { readonly kind: "url"; readonly url: string }
   | { readonly kind: "file"; readonly path: string };
 
+/** An image a CLI gave by its own bytes. */
+export const imageOfBytes = (mediaType: string, base64: string): ImageRef => ({
+  mediaType,
+  source: { kind: "data", base64 },
+  label: "image",
+});
+
+/** An image a CLI named by where it is: called that. */
+export const imageAtUrl = (url: string): ImageRef => ({
+  mediaType: "image/*",
+  source: { kind: "url", url },
+  label: url,
+});
+
+/** An image a CLI named by its file on the Agent's machine: called that. */
+export const imageAtPath = (path: string): ImageRef => ({
+  mediaType: "image/*",
+  source: { kind: "file", path },
+  label: path,
+});
+
 /**
  * An image on its way to an Agent: its own bytes, never a place they are at.
  * The page's machine is not the Agent's, so nothing else would reach it.
@@ -106,6 +127,12 @@ export type TranscriptEntry =
   | NoticeEntry
   | CompactionEntry
   | TurnEndEntry;
+
+/** Whether `entry` is a message to the Agent: words, or a command line. */
+export const isMessage = (
+  entry: TranscriptEntry,
+): entry is UserEntry | CommandEntry =>
+  entry.kind === "user" || entry.kind === "command";
 
 /**
  * Who had DevHub queue a message for an Agent (`main/agent/conversation/heldRecord.ts`):
@@ -191,10 +218,14 @@ export function userOrigin(
   return sent ?? (past ? "person" : "other");
 }
 
-export interface UserEntry {
-  readonly kind: "user";
+/** Which entry of the transcript it is, and the call it is under: a subagent's, whose own context can be compacted too (Codex). */
+interface EntryPlace {
   readonly id: EntryId;
   readonly parent: EntryId | null;
+}
+
+export interface UserEntry extends EntryPlace {
+  readonly kind: "user";
   readonly text: string;
   readonly images: readonly ImageRef[];
   /**
@@ -229,10 +260,8 @@ export interface UserEntry {
  * from what its CLI records of the answer, so a replay and a resumed session
  * draw it from the same record the live answer came from.
  */
-export interface AnswerEntry {
+export interface AnswerEntry extends EntryPlace {
   readonly kind: "answer";
-  readonly id: EntryId;
-  readonly parent: EntryId | null;
   /** One per question, in the order they were asked. */
   readonly answers: readonly QuestionAnswer[];
 }
@@ -330,10 +359,8 @@ export interface CommandEntry {
   readonly send?: string;
 }
 
-export interface AssistantEntry {
+export interface AssistantEntry extends EntryPlace {
   readonly kind: "assistant";
-  readonly id: EntryId;
-  readonly parent: EntryId | null;
   readonly blocks: readonly AssistantBlock[];
   /** Deltas land only while this is true. */
   readonly streaming: boolean;
@@ -411,13 +438,20 @@ export function ranInBackground(
   return entry.background !== undefined || entry.target?.background === true;
 }
 
-export interface ToolEntry {
+/** What a call is called: the tool's word (`Edit`), if one stands before it, and what the call is of (`src/x.ts`). */
+export interface CallTitle {
+  readonly verb?: string | undefined;
+  readonly target: string;
+}
+
+/** A call's title in one line: `Bash: npm test`, `Edit: src/x.ts`. */
+export const callTitleText = ({ verb, target }: CallTitle): string =>
+  verb === undefined ? target : `${verb}: ${target}`;
+
+export interface ToolEntry extends EntryPlace {
   readonly kind: "tool";
-  readonly id: EntryId;
-  readonly parent: EntryId | null;
   readonly tool: string;
-  /** The Agent's own words for the call: `Bash: npm test`, `Edit: src/x.ts`. */
-  readonly title: string;
+  readonly title: CallTitle;
   /** As the CLI has it, to be shown whole; what DevHub reads of it is `target` and the fields below. */
   readonly input: JsonValue;
   readonly target?: CallTarget | undefined;
@@ -511,6 +545,16 @@ export interface WorkflowPhase {
   readonly title: string;
 }
 
+/** In the order a phase's counts are said. */
+export const WORKFLOW_AGENT_STATES = [
+  "running",
+  "queued",
+  "done",
+  "failed",
+  "skipped",
+  "unknown",
+] as const;
+
 export interface WorkflowAgent {
   readonly index: number;
   readonly label: string;
@@ -519,13 +563,7 @@ export interface WorkflowAgent {
    * `queued`: waiting for a slot; `skipped`: the script passed it over;
    * `unknown`: it was queued or running when the CLI that ran it ended.
    */
-  readonly state:
-    | "queued"
-    | "running"
-    | "done"
-    | "failed"
-    | "skipped"
-    | "unknown";
+  readonly state: (typeof WORKFLOW_AGENT_STATES)[number];
   /** Claude's own id of it (a subagent's), never one of DevHub's Agents'. */
   readonly subagentId: string | undefined;
   readonly model: string | undefined;
@@ -701,10 +739,8 @@ export interface ForegroundTask {
 /** How grave what a notice of the conversation says is; a notice of DevHub's own has `NoticeLevel`. */
 export type EntryLevel = "info" | "warning" | "error";
 
-export interface NoticeEntry {
+export interface NoticeEntry extends EntryPlace {
   readonly kind: "notice";
-  readonly id: EntryId;
-  readonly parent: EntryId | null;
   readonly level: EntryLevel;
   /** A sentence for the person, one of `NOTICE_WORDS` (`noticeWords.ts`). */
   readonly text: string;
@@ -733,11 +769,8 @@ export interface NoticeEntry {
  * The CLI compacted the conversation here: what came before is, to the
  * model, a summary of it from now on.
  */
-export interface CompactionEntry {
+export interface CompactionEntry extends EntryPlace {
   readonly kind: "compaction";
-  readonly id: EntryId;
-  /** A subagent's own context can be compacted too (Codex). */
-  readonly parent: EntryId | null;
   /** `manual` (the person asked) or `auto`, as the CLI says. */
   readonly trigger: string | undefined;
   /** How many tokens the conversation held before. */
@@ -785,6 +818,9 @@ export type AssistantBlock =
   | { readonly kind: "thinking"; readonly text: string }
   | { readonly kind: "plan"; readonly steps: readonly PlanStep[] };
 
+/** The blocks that are words, which stream. */
+export type ProseKind = Exclude<AssistantBlock["kind"], "plan">;
+
 export interface PlanStep {
   readonly text: string;
   readonly status: "pending" | "in_progress" | "completed";
@@ -826,6 +862,17 @@ export type ToolOutputPart =
       readonly preview: string;
     };
 
+/** What is said of output the CLI saved (`persisted`): its own sentence, and the file's path where the sentence does not name it. */
+export function persistedNote({
+  note,
+  path,
+}: Extract<ToolOutputPart, { kind: "persisted" }>): {
+  readonly note: string;
+  readonly path?: string;
+} {
+  return path === undefined || note.includes(path) ? { note } : { note, path };
+}
+
 export interface FileDiff {
   readonly path: string;
   readonly unifiedDiff: string;
@@ -858,7 +905,7 @@ export interface PendingRequest {
  * person decides on the sentence, the exact act, and what else changes what
  * allowing it means.
  */
-interface RequestWords {
+export interface RequestWords {
   /** What the act is for, a sentence: the Agent's own, or what the tool does. */
   readonly heading?: string;
   readonly notes?: readonly RequestNote[];
@@ -884,7 +931,9 @@ export interface ElicitationAsked {
 }
 
 export type RequestSubject =
-  | (Pick<ToolEntry, "tool" | "title" | "input"> & {
+  | (Pick<ToolEntry, "tool" | "input"> & {
+      /** What the call is called, as the person is asked about it. */
+      readonly title: string;
       readonly kind: "tool";
       /** Absent: the adapter knows no more of the call than its input, which is shown whole. */
       readonly target?: CallTarget;
@@ -1005,12 +1054,11 @@ export function modelSettings(
     /** What the CLI lists; undefined until it has listed them. */
     readonly choices: AgentSetting["choices"] | undefined;
   },
-  effort: {
-    readonly current: string | undefined;
+  effort: Pick<AgentSetting, "current"> & {
     /** What the model in use takes; undefined: not known. */
     readonly choices: AgentSetting["choices"] | undefined;
   },
-): Pick<SessionFacts, "model" | "effort"> {
+): Pick<SessionFacts, (typeof RUNS_ON)[number]> {
   const { inUse, choice, choices } = model;
   const own = choices !== undefined && choice === undefined ? inUse : undefined;
   return {
@@ -1033,8 +1081,11 @@ export function modelSettings(
   };
 }
 
+/** What a session runs on: the two of its settings a launch names. */
+export const RUNS_ON = ["model", "effort"] as const;
+
 /** The settings a session offers choices for, as `SessionFacts` names them, in the order they are drawn. */
-export const SETTING_NAMES = ["model", "effort", "mode"] as const;
+export const SETTING_NAMES = [...RUNS_ON, "mode"] as const;
 
 export type SettingName = (typeof SETTING_NAMES)[number];
 
@@ -1329,15 +1380,16 @@ export type ConversationState =
    */
   | {
       readonly phase: "ready";
-      readonly turn: "none" | "running" | "rewinding";
+      readonly turn: ConversationTurn;
     }
   /** Takes no more input. The Transcript up to here stays readable. */
   | { readonly phase: "broken"; readonly failure: ConversationFailure };
 
+/** Whether a CLI that is there runs a turn, or is being brought to its session's state. */
+export type ConversationTurn = "none" | "running" | "rewinding";
+
 /** The turn of a CLI that is there; undefined while none is. */
-export function turnOf(
-  state: ConversationState,
-): "none" | "running" | "rewinding" | undefined {
+export function turnOf(state: ConversationState): ConversationTurn | undefined {
   return state.phase === "ready" ? state.turn : undefined;
 }
 
@@ -1535,6 +1587,9 @@ export interface SendingMessage {
   readonly images: readonly SentImage[];
   readonly origin: SentOrigin;
 }
+
+/** The words of a message, and whose they are, before it is sent. */
+export type MessageWords = Omit<SendingMessage, "id">;
 
 export type PendingId = Brand<string, "PendingId">;
 
@@ -1892,6 +1947,19 @@ export const UNREAD_TRANSCRIPT: Transcript = {
 
 export function entryParent(entry: TranscriptEntry): EntryId | null {
   return entry.kind === "turn-end" ? null : entry.parent;
+}
+
+/** The ids `gone` and those of every entry under one of them (`entries`, in transcript order): an entry goes with its parent. */
+export function withThoseUnder(
+  gone: Iterable<EntryId>,
+  entries: readonly TranscriptEntry[],
+): ReadonlySet<EntryId> {
+  const all = new Set(gone);
+  for (const entry of entries) {
+    const parent = entryParent(entry);
+    if (parent !== null && all.has(parent)) all.add(entry.id);
+  }
+  return all;
 }
 
 /**

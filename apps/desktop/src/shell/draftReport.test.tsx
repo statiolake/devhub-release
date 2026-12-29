@@ -4,12 +4,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { DRAFT_REPORT_MS, useDraftReport } from "./draftReport";
 import { draftOf } from "../model/draft";
-import { draftsHere, forgetDrafts, wordsWritten } from "./draftBook";
+import {
+  draftsHere,
+  forgetDrafts,
+  wordsWritten,
+  writtenKey,
+} from "./draftBook";
 
 /**
  * One draft written in a window's field and on a phone, main between them
  * (`Drafts.set`), each message on its way until the test lets it arrive.
  */
+const DRAFT = { kind: "field", name: "the draft" } as const;
+
 function twoWriters() {
   let main = "old";
   let hear: (words: string) => void = () => {};
@@ -35,7 +42,7 @@ function twoWriters() {
   };
   const field = renderHook(() => {
     const [text, setText] = useState("old");
-    useDraftReport("the draft", text, "old", save, fail, {
+    useDraftReport(DRAFT, text, "old", save, fail, {
       heard,
       take: (words) => {
         setText(words);
@@ -138,9 +145,10 @@ describe("the page's book of drafts", () => {
     cleanup();
     forgetDrafts();
   });
-  const KEY = "the draft";
   const here = () =>
-    Object.fromEntries(draftsHere().map(([k, d]) => [k, d.words]));
+    Object.fromEntries(
+      draftsHere().map((one) => [writtenKey(one.at), one.words]),
+    );
   const never = () => new Promise<never>(() => undefined);
   const fail = (error: unknown) => {
     throw error;
@@ -148,32 +156,32 @@ describe("the page's book of drafts", () => {
 
   it("has a field's words as they are typed, before main is told or answers, and as the field goes", () => {
     const field = renderHook(
-      ({ words }) => useDraftReport(KEY, words, "", never, fail),
+      ({ words }) => useDraftReport(DRAFT, words, "", never, fail),
       { initialProps: { words: "" } },
     );
     field.rerender({ words: "a" });
     field.rerender({ words: "ab" });
-    expect(here()).toEqual({ [KEY]: "ab" });
+    expect(here()).toEqual({ [DRAFT.name]: "ab" });
     field.unmount();
-    expect(here()).toEqual({ [KEY]: "ab" });
+    expect(here()).toEqual({ [DRAFT.name]: "ab" });
   });
 
   it("keeps what it has of a draft that a field is only now drawn for", () => {
-    wordsWritten(KEY, "the phone's own");
+    wordsWritten(DRAFT, "the phone's own");
     renderHook(() =>
-      useDraftReport(KEY, "", undefined, never, fail, undefined, {
+      useDraftReport(DRAFT, "", undefined, never, fail, undefined, {
         begin: never,
         bring: () => undefined,
       }),
     );
-    expect(here()).toEqual({ [KEY]: "the phone's own" });
+    expect(here()).toEqual({ [DRAFT.name]: "the phone's own" });
   });
 
   it("has what was typed before main said what there was apart, then after it, though the field went", async () => {
     let answer: (kept: string) => void = () => undefined;
     const field = renderHook(
       ({ words }) =>
-        useDraftReport(KEY, words, undefined, never, fail, undefined, {
+        useDraftReport(DRAFT, words, undefined, never, fail, undefined, {
           begin: () => new Promise((had) => (answer = had)),
           bring: () => undefined,
         }),
@@ -181,10 +189,10 @@ describe("the page's book of drafts", () => {
     );
     field.rerender({ words: "typed" });
     expect(Object.values(here())).toEqual(["typed"]);
-    expect(here()).not.toHaveProperty([KEY]);
+    expect(here()).not.toHaveProperty([DRAFT.name]);
     field.unmount();
     answer("kept");
     await Promise.resolve();
-    expect(here()).toEqual({ [KEY]: "kept\n\ntyped" });
+    expect(here()).toEqual({ [DRAFT.name]: "kept\n\ntyped" });
   });
 });

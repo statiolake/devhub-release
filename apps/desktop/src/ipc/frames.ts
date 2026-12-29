@@ -25,7 +25,7 @@
  * purity rule.
  */
 
-import { isWhole } from "../model/jsonValue.js";
+import { isWhole } from "../model/wholeNumber.js";
 import { joinBytes } from "../model/joinBytes.js";
 import { isRecord } from "../model/record.js";
 import { failureText } from "../model/failure.js";

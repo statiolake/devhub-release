@@ -20,13 +20,34 @@ from its themes. WCAG AA is a test, not a preference.
 
 It is written once:
 
-| What                                                                                 | Where                                                                                                |
-| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| The tokens                                                                           | `apps/desktop/src/shell/styles/tokens.css`, which the book reads too (`docs/design/book/tokens.css`) |
-| The theme's anchors the tokens are written over                                      | `model/themes/theme.ts` `shellPaletteOfTheme` → `model/palette.ts` `paletteVariables`                |
-| The primitives every surface composes                                                | `apps/desktop/src/shell/styles/macos.css` (the book's: `docs/design/book/components.css`)            |
-| The Editor's view colours that are not UI (caret, matches, a diff's grounds, syntax) | `model/themes/monacoTheme.ts`, `editorRoles.ts` (`docs/themes.md`)                                   |
-| Motion                                                                               | `docs/motion.md` (the rules), `docs/pane-motion.md` (panes); section 11 lists every change           |
+| What                                                                                 | Where                                                                                      |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| The tokens                                                                           | `apps/desktop/src/shell/styles/tokens.css`                                                 |
+| The theme's anchors the tokens are written over                                      | `model/themes/theme.ts` `shellPaletteOfTheme` → `model/palette.ts` `paletteVariables`      |
+| The primitives every surface composes                                                | `apps/desktop/src/shell/styles/macos.css`; the book shows them (The book, below)           |
+| The Editor's view colours that are not UI (caret, matches, a diff's grounds, syntax) | `model/themes/monacoTheme.ts`, `editorRoles.ts` (`docs/themes.md`)                         |
+| Motion                                                                               | `docs/motion.md` (the rules), `docs/pane-motion.md` (panes); section 11 lists every change |
+
+### The book
+
+How a part looks has one source: the component and the sheets the app loads.
+The book draws no part a second time.
+
+- **Its pages wear the app's sheets**, imported by relative path in
+  `docs/design/book/book.css`, so a token or a rule changed in the app is
+  changed in the book with nothing done.
+- **Its parts are the app's components as they draw themselves**, kept in
+  `docs/design/book/drawn.js` because a page opened from disk runs no React.
+  A page asks for one by what it says of it (`DH.button({ … })`);
+  `apps/desktop/src/designBook/` draws each and fails when a kept one is no
+  longer what the app draws. `pnpm book` in `apps/desktop` writes them anew,
+  and `drawn.css` with them: the themes' colours, and the app's own rules for
+  a pointer or the keys, held still.
+- **What is the book's own** is what a figure stands in: the page's frame, the
+  captions, where a part is placed, the text in a terminal or a buffer, a
+  stand-in web page, and what a "don't" puts on a part to make it wrong
+  (`[data-wrong]`). `shell/styles/designLanguage.test.ts` holds that it names
+  no colour of the interface and dresses no part.
 
 No surface writes a colour, a type size, a spacing, a radius, a height, a
 line or a duration of its own, and no surface restates a state.
@@ -207,8 +228,7 @@ panes in several tabs).
     strip into a page) does not either. The gap is also the divider's grab,
     so a press puts an open handle away and nothing asks for one again until
     the pointer has let go and left the corners. The same for every kind of pane, an
-    extension's page and its web frame included; no page has to make room
-    for it to stay usable.
+    extension's page and its web frame included.
   - **Where to find it**: while the pointer is in a pane (over its card, a
     web page included, or in its corner of the gap), the handle's grip is
     by the card's top right corner, where the open handle has it: 12 wide, `--secondary`, in and out by `--motion-fast`. It
@@ -229,10 +249,19 @@ panes in several tabs).
   - **What it covers**: the handle lies wholly over the card and leaves the
     gap and the card's own inset clear. At rest the mark lies over the last 3 columns (5, 7) of a terminal's first lines, which show through it at 1.9:1 (light)
     and 2.1:1 (dark): visible, not comfortable to read, so this corner never
-    holds essential content, and a row of controls along a page's top ends
-    before it. The open handle covers the last 8 columns (18 with a stack,
+    holds essential content. The open handle covers the last 8 columns (18 with a stack,
     20 at most) as a menu does: only because it was asked for, and only
     while the pointer is on it.
+  - **The page's corner**: the grip is in it and asks for the handle, so a
+    button there could not be pressed. What a page has in its top right
+    corner makes room in one of two ways, each one token:
+    - **a row across the page's top** (tabs inside a page, a toolbar, a
+      group's members, the header of a subagent that fills the pane) ends
+      before the handle at its widest: `--handle-room` at its end, at most
+      half of a narrow page;
+    - **anything else** (a column's first header, the find bar, a sheet or a
+      popover over the page, text that scrolls) starts under the handle's
+      line: `--handle-line` from the page's top. It keeps its whole width.
   - **The mark's contrast**: glyph on its ground over the card 16.3:1
     (light) and 8.9:1 (dark); over a terminal's text at its darkest 8.6:1
     and 4.2:1; over a white web page in the dark theme 3.1:1 (the accent
@@ -370,7 +399,7 @@ its new-tab button as everywhere.
 - A refused key (close, split, move) says nothing in words: the tab's lock
   is pointed at for a moment. Its 20 square takes `--wash-strong`, the
   glyph `--primary` and a nudge of 2px left and right, in over
-  `--motion-fast`, out over `--motion-fast`, 480ms in all; under reduced
+  `--motion-fast`, out over `--motion-fast`, `--motion-refused` in all; under reduced
   motion the ground and ink only. A typed command or the CLI still gets
   the refusal as text where it was typed. The rule: a key refused because
   of a state that is shown points at the mark that shows that state.
@@ -730,7 +759,7 @@ holds.
   `normal`, which would take the taller ascent of the fallback face and
   move every row that holds a Japanese word (`lineHeight.test.ts`).
 - **The space between scripts is the engine's.** `text-autospace` is on at
-  the root of every window, so 「Workspace を開く」 is spaced the same
+  the root of every window, so 「Issue をアサイン」 is spaced the same
   whether or not its author typed the space; it is off in the code role, in
   paths and addresses, and in a field while it is typed in
   (`textSpacing.test.ts`). The words themselves are written with the
@@ -1399,7 +1428,7 @@ What each of the app's sheets is:
 | `ChordHelp` (every key)                                                                 | Picker source, in groups                           | None                                                              |
 | `RecentlyClosed`                                                                        | Picker source                                      | The page as it was, where DevHub still holds it; otherwise none   |
 | `ThemePicker`                                                                           | Picker source                                      | None: the window itself takes the theme under the current row     |
-| `AgentActions`                                                                          | Picker source                                      | The text the action sends                                         |
+| `AgentActionsSheet`                                                                     | Picker source                                      | The text the action sends                                         |
 | `IssueAssignmentPicker`                                                                 | Picker source                                      | The Issue: its state, title and body                              |
 | A select's menu in Settings (`settings/controls.tsx`, the picker's `anchor` form)       | Float: the menu under its control                  | None                                                              |
 | `AgentRename`                                                                           | Dialog with one field                              |                                                                   |
@@ -1422,7 +1451,7 @@ Editor's has the option list instead (below).
   to its content, none widened for one place.
 - **The kind**: a 16 square (`--radius-small`, the kind's colour as its
   wash) clear of the row's edges, holding a 12 glyph in the kind's own colour (the colour the buffer
-  gives what the kind names: `monacoTheme.ts` `KIND_SCOPES`), in the 16
+  gives what the kind names: `monacoTheme.ts` `KIND_TOKENS`), in the 16
   column.
 - **The label** in the code role: what accepting it inserts, matched
   characters emphasised.
@@ -1656,7 +1685,7 @@ follows.
   disclosure or a link; nothing while it is held down.
 - **A row that refuses says so** (`refuses`), and its role follows from that
   (`answerRole`), never from where it stands among the rows.
-- **The order is made in one place** (`Answers`, by each answer's role),
+- **The order is made in one place** (`AnswerRow`, by each answer's role),
   never by a sheet: a card's answers are in the order they are read out.
 - **A row never leaves its surface.** When the answers do not fit side by
   side they stand in a column at the surface's width: the default on top,
@@ -1753,6 +1782,10 @@ follows.
 - **Badge**: a pill 16 tall, `--text-caption` semibold, on `--wash-strong`;
   one that asks is on the accent.
 - **Keycap**: 20 tall, `--radius-small`, on `--wash`, `--text-caption`.
+- **What an icon-only button is called** is its accessible name and its
+  tooltip, the two from one helper (`named` in `shell/components/named.ts`),
+  so none is without a tooltip. Two places have none of their own: a button
+  in a row of the Sidebar, whose row's tooltip says it, and one in a tooltip.
 - **Where a key is told.** A control's face carries its name and nothing
   else: no keycap, no `kbd`, no "(d)" inside or beside a button, an icon
   button, a tab or a chip. A card's answers are the one exception. A key is told in exactly these places: the
@@ -2496,11 +2529,11 @@ change in the language has.
 
 **Conversation**
 
-| Change                       | What moves                                                                             | Time, curve                                 | RM              | Today                                                                          |
-| ---------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------- | --------------- | ------------------------------------------------------------------------------ |
-| A message arrives            | It rises in at the transcript's end; the transcript follows it                         | `--motion-slow`, `--ease-enter`; follow 167 | Fade; no follow | Has (`conversation.css` `conversation-rise-in`, `conversation/followGlide.ts`) |
-| A tool row opens, closes     | Its own block grows from the row (what is under the click moves, nothing above it)     | `--motion-slow`, `--ease-standard`          | At once         | Has (the disclosure, `docs/motion.md` rule 4's exception)                      |
-| The composer grows by a line | The composer takes its new height at once (it is typing); the transcript above follows | follow 167                                  | At once         | Has for the follow (`followGlide.ts`)                                          |
+| Change                       | What moves                                                                             | Time, curve                                 | RM              | Today                                                            |
+| ---------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------- | --------------- | ---------------------------------------------------------------- |
+| A message arrives            | It rises in at the transcript's end; the transcript follows it                         | `--motion-slow`, `--ease-enter`; follow 167 | Fade; no follow | Has (`arriving.css` `mac-arrive`, `conversation/followGlide.ts`) |
+| A tool row opens, closes     | Its own block grows from the row (what is under the click moves, nothing above it)     | `--motion-slow`, `--ease-standard`          | At once         | Has (the disclosure, `docs/motion.md` rule 4's exception)        |
+| The composer grows by a line | The composer takes its new height at once (it is typing); the transcript above follows | follow 167                                  | At once         | Has for the follow (`followGlide.ts`)                            |
 
 ## 12. Response
 
@@ -2583,7 +2616,7 @@ middle of the area its content will fill or, beside other words, as a line.
   picker's, from the empty list to beside the count), it does not start
   again (`since`).
 
-A control that was pressed is not a wait: it is Busy (section 5) from the
+**A control that was pressed** is not a wait: it is Busy (section 5) from the
 next frame, by rule 1.
 
 | What is waited for                     | Until `--wait-after`                                                | After                                                                               |

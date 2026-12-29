@@ -50,12 +50,18 @@ describe("a launch and Claude accounts", () => {
 		]);
 		expect(billing.claudeAccounts.isOut("claude")).toBe(true);
 
-		billing.claudeLaunchEnv(AGENT, anAgentProfileId("claude"), undefined);
+		billing.claudeLaunchEnv(
+			{ agentId: AGENT, profile: anAgentProfileId("claude") },
+			undefined,
+		);
 		finish();
 
-		expect(billing.claudeAccount(AGENT, anAgentProfileId("claude"))).toBe(
-			"claude-b",
-		);
+		expect(
+			billing.claudeAccount({
+				agentId: AGENT,
+				profile: anAgentProfileId("claude"),
+			}),
+		).toBe("claude-b");
 		billing.observeBilling(
 			aClaudeRound({ agent: model.agent(AGENT)!, machine: THIS_MACHINE }),
 		);

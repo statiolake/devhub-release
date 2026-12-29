@@ -48,3 +48,6 @@ export interface UsageRecord extends UsageEvent {
   /** Paid for by DevHub's API key. */
   readonly api?: true;
 }
+
+/** Which session of which CLI, where. */
+export type SessionKey = Pick<UsageRecord, "machine" | "cli" | "session">;

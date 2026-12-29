@@ -18,6 +18,7 @@
  */
 
 import {
+	imageAt,
 	imageReferences,
 	type ImageReference,
 } from "../../model/escalationVisuals.js";
@@ -38,7 +39,7 @@ import {
 	statSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 import { namesFile } from "../../model/outsideLinks.js";
 
@@ -47,6 +48,7 @@ import { isWithin } from "../../model/pathWithin.js";
 import { expandHome } from "../../model/homePath.js";
 import { embedType } from "../agent/conversation/embedFiles.js";
 import { MAX_FILE, MAX_TOTAL } from "./attachments.js";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
 export class EscalationFileError extends Refusal {
 	override readonly name = "EscalationFileError";
@@ -108,25 +110,25 @@ export function importEscalationFiles(
 		// A deck, a diagram's source: embedded in place, and no picture.
 		if (embedType(path)?.startsWith("image/") === false) continue;
 		const full = expandHome(path, home);
-		const absolute = isAbsolute(full)
+		const absolute = isAbsolutePath(full)
 			? full
 			: place.baseDir === undefined
 				? undefined
 				: resolve(place.baseDir, full);
 		if (absolute === undefined)
 			throw new EscalationFileError(
-				`${path} is relative, and the escalation names no workspace or agent it is relative to: give an absolute path.`,
+				`${path} は相対パスですが、どこからの相対かが分かりません (このエスカレーションにはワークスペースもエージェントもありません)。絶対パスで指定してください。`,
 			);
 		const real = realOrUndefined(absolute);
 		if (real === undefined)
 			throw new EscalationFileError(
-				`${path} is not there (${absolute}) on this machine. A file on an SSH host or in a container goes with --attach ${path} instead: the devhub command reads it where it runs.`,
+				`${path} がこのマシンにありません (${absolute})。SSH ホストやコンテナの中のファイルは、代わりに --attach ${path} を付けてください (devhub コマンドが、動いている場所で読みます)。`,
 			);
 		// Already one of an escalation's own: nothing to take.
 		if (isWithin(real, storeRoot)) continue;
 		if (!roots.some((root) => isWithin(real, root)))
 			throw new EscalationFileError(
-				`${path} is outside the open workspaces and the orchestrator's folder: it is not taken into the escalation.`,
+				`${path} は、開いているワークスペースと Orchestrator のフォルダの外にあるので、エスカレーションに取り込めません。ワークスペースの中に置いてから指定してください。`,
 			);
 		plan.push({
 			start: image.start,
@@ -145,16 +147,18 @@ export function importEscalationFiles(
 	for (const source of sources) {
 		const info = statSync(source);
 		if (!info.isFile())
-			throw new EscalationFileError(`${source} is not a file.`);
+			throw new EscalationFileError(
+				`${source} はファイルではありません。画像のファイルを指定してください。`,
+			);
 		if (info.size > maxFile)
 			throw new EscalationFileError(
-				`${source} is ${megabytes(info.size)}; an escalation takes files of at most ${megabytes(maxFile)}.`,
+				`${source} は ${megabytes(info.size)} です。エスカレーションの画像は 1 つ ${megabytes(maxFile)} までです。`,
 			);
 		total += info.size;
 	}
 	if (total > maxTotal)
 		throw new EscalationFileError(
-			`the images come to ${megabytes(total)}; an escalation takes at most ${megabytes(maxTotal)} of them.`,
+			`画像が合わせて ${megabytes(total)} あります。1 つのエスカレーションに置けるのは ${megabytes(maxTotal)} までです。`,
 		);
 
 	const kinds = new Map<string, PictureKind>();
@@ -187,8 +191,7 @@ export function importEscalationFiles(
 		const to = taken.get(one.real)!;
 		const alt = one.alt.trim() === "" ? one.shown : `${one.alt} (${one.shown})`;
 		out +=
-			markdown.slice(last, one.start) +
-			`${one.hash}![${markdownLabel(alt)}](<${to}>${one.title})`;
+			markdown.slice(last, one.start) + imageAt(one, markdownLabel(alt), to);
 		last = one.end;
 	}
 	out += markdown.slice(last);

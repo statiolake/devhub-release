@@ -5,14 +5,14 @@
  * instead. The cursor goes to the first line (`startOfLine`: the text moves
  * under its screen column, by default). `=` is a language server's range formatting when one
  * provides it (`formatting.ts`); without one each line takes the indent
- * of the line before it (a blank line is emptied).
+ * of the line with text before it (a blank line is emptied).
  */
 
 import { rangeInLine } from "../../../model/rangeInLine";
 import { isVisual, rangeStart } from "../types";
-import { spansOfLines } from "../lineSpans";
+import { linesIn, spansOfLines } from "../lineSpans";
 import type { ChangeContext, OperatorTarget } from "../context";
-import { shiftLines } from "../indents";
+import { newLineIndent, shiftLines } from "../indents";
 import { expandtab, shiftwidth, tabstop } from "../options/indent";
 import { onLine } from "../options/startofline";
 import { formatSpans } from "../formatting";
@@ -23,11 +23,7 @@ import { linesOf } from "../targets";
 
 /** The distinct lines of the targets, in order. */
 function allLines(targets: readonly OperatorTarget[]): number[] {
-  const lines = new Set<number>();
-  for (const t of targets) {
-    const [first, last] = linesOf(t);
-    for (let l = first; l <= last; l++) lines.add(l);
-  }
+  const lines = new Set(linesIn(targets.map(linesOf)));
   return [...lines].sort((a, b) => a - b);
 }
 
@@ -45,7 +41,7 @@ function shiftBlock(
   const delta = sign * ctx.option(shiftwidth) * amountOf(ctx);
   const size = ctx.option(tabstop);
   target.ranges.forEach((range, i) => {
-    const lineNumber = target.startLine + i;
+    const lineNumber = target.lines.start + i;
     const text = ctx.buffer.getLineContent(lineNumber);
     const start = range.startColumn - 1;
     // A line that ends before the block starts is left alone.
@@ -75,7 +71,7 @@ function toFirstLines(
   for (const target of targets)
     ctx.placeCursor(
       target.cursor,
-      onLine(ctx, target.cursor, linesOf(target)[0]),
+      onLine(ctx, target.cursor, linesOf(target).start),
     );
 }
 
@@ -86,6 +82,7 @@ function shift(
 ): void {
   const blocks = targets.filter((t) => t.type === "block");
   if (blocks.length > 0) {
+    ctx.markChanged(targets);
     for (const t of blocks) shiftBlock(ctx, t, sign);
     return;
   }
@@ -122,7 +119,7 @@ export const reindentOperator = defineOperator({
           const { lineNumber, x } = onLine(
             ctx,
             target.cursor,
-            linesOf(target)[0],
+            linesOf(target).start,
           );
           after.placeCursor(target.cursor, (placed) => ({
             lineNumber: placed.map({ lineNumber, column: 1 }).lineNumber,
@@ -132,16 +129,18 @@ export const reindentOperator = defineOperator({
       });
       return;
     }
-    // Every line of a run takes the indent before the run's first line;
-    // a line that is blank is emptied and does not set it.
+    ctx.markChanged(targets);
+    // Every line of a run takes the indent of the nearest line with text
+    // before the run; a line that is blank is emptied and does not set it.
     let current = "";
     let previous = 0;
     for (const lineNumber of lines) {
       if (lineNumber - 1 !== previous) {
+        let above = lineNumber - 1;
+        while (above > 0 && isBlankLine(ctx.buffer.getLineContent(above)))
+          above--;
         current =
-          lineNumber > 1
-            ? indentOf(ctx.buffer.getLineContent(lineNumber - 1))
-            : "";
+          above > 0 ? newLineIndent(ctx, ctx.buffer.getLineContent(above)) : "";
       }
       previous = lineNumber;
       const text = ctx.buffer.getLineContent(lineNumber);

@@ -13,10 +13,12 @@
  */
 
 import type { JsonObject } from "../../../../model/jsonValue.js";
-import type {
-	RequestNote,
-	RequestSubject,
-	CallTarget,
+import {
+	type RequestNote,
+	type RequestSubject,
+	type CallTarget,
+	callTitleText,
+	type RequestWords,
 } from "../../../../model/conversation.js";
 import { callTarget } from "../toolTitle.js";
 import { claudeToolTitle, SHAPES } from "./tools.js";
@@ -50,7 +52,7 @@ export function toolRequestSubject(
 	return {
 		kind: "tool",
 		tool,
-		title: claudeToolTitle(tool, input),
+		title: callTitleText(claudeToolTitle(tool, input)),
 		input,
 		...(known === undefined ? {} : { target: known.target }),
 		...asked,
@@ -66,11 +68,9 @@ function read(
 	tool: string,
 	input: JsonObject,
 ):
-	| {
-			readonly heading: string;
+	| (Required<Pick<RequestWords, "heading" | "notes">> & {
 			readonly target: CallTarget;
-			readonly notes: readonly RequestNote[];
-	  }
+	  })
 	| undefined {
 	const shape = Object.hasOwn(SHAPES, tool) ? SHAPES[tool] : undefined;
 	if (shape === undefined) return undefined;

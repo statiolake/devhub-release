@@ -4,40 +4,45 @@
  * workflow state from them. The one reading every rule uses.
  */
 
+import { offFor } from "../../model/taskMoment.js";
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
+import type { MarksOf } from "../../model/condition.js";
+import { taskCondition } from "../../model/condition.js";
 import { onlyWordOf } from "../../model/replyWord.js";
 import { profilesFor } from "../../model/orchestratorPurposes.js";
-import { withoutQuery } from "../../model/urlText.js";
-import { isWebUrl } from "../../model/outsideLinks.js";
-import { loginKey, pullStands } from "../../model/github.js";
-import { cardMarks } from "../../model/condition.js";
-import { isQuiet, stateIn } from "../../model/projectWorkflow.js";
-import { cardsStateIn, controllingIssue } from "../../model/cardTree.js";
-import { type TaskId } from "../../model/orchestrationIds.js";
 import {
-	gitHubUrlKey,
-	linkKey,
-	parseGitHubItemUrl,
-	gitHubItemKey,
-	gitHubItemUrl,
-	isItemOpen,
+	type GitHubItem,
+	type GitHubItemId,
 	type ItemState,
 	type KnownItem,
 	type NamedItem,
+	gitHubItemUrl,
+	isItemOpen,
+	itemAlone,
+	itemId,
+	itemOfId,
+	itemsById,
+	loginKey,
+	pullStands,
 } from "../../model/github.js";
+import type { TaskId } from "../../model/orchestrationIds.js";
 import type { WorkflowMoves } from "./workflowMoves.js";
 import { sameProject } from "../../model/projectRef.js";
 import {
+	isQuiet,
+	stateIn,
 	readWorkflow,
-	type StepApproval,
 	type WorkflowFacts,
 	type WorkflowPlacement,
-	type WorkflowReading,
+	type WorkflowRead,
 } from "../../model/projectWorkflow.js";
-import { type ProjectWorkflows } from "../../model/configTables/workflows.js";
+import type { WorkflowState } from "../../model/configTables/workflows.js";
 import { type Escalation, isOpen } from "../../model/escalations.js";
 import { mutes, type SuppressedEvent } from "../../model/escalationKinds.js";
 import type { Task } from "../../model/tasks.js";
 import {
+	cardsStateIn,
+	controllingIssue,
 	cardClassOf,
 	cardsStateOf,
 	cardTreeOf,
@@ -46,10 +51,8 @@ import {
 	type CardClass,
 	type CardsState,
 	type CardTree,
-	type PrUnderClosedIssue,
 } from "../../model/cardTree.js";
 import type { TaskStore } from "./taskStore.js";
-import { itemsByKey } from "./invariant.js";
 import { OrchestratorModeControl } from "./mode.js";
 import { termWords, termUrls, type GateTerm } from "../../model/gateTerms.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
@@ -57,10 +60,10 @@ import type { OrchestratorServicePorts } from "./orchestratorService.js";
 /** A task's cards as one reading gives them (`cardsOf`). */
 export interface CardsReading {
 	readonly tree: CardTree;
-	readonly classes: ReadonlyMap<string, CardClass | undefined>;
+	readonly classes: ReadonlyMap<GitHubItemId, CardClass | undefined>;
 	readonly state: CardsState;
 	/** Its open pull requests under a closed Issue. */
-	readonly orphans: readonly PrUnderClosedIssue[];
+	readonly orphans: readonly MarksOf["pr_under_closed_issue"][];
 	readonly workflow: TaskWorkflow | undefined;
 }
 
@@ -68,24 +71,19 @@ export interface CardsReading {
 export function unreadRoots({
 	tree,
 	classes,
-}: Pick<CardsReading, "tree" | "classes">): readonly string[] {
+}: Pick<CardsReading, "tree" | "classes">): readonly GitHubItemId[] {
 	return tree.roots.filter((key) => classes.get(key) === undefined);
 }
 
-export interface TaskWorkflow {
+export interface TaskWorkflow extends WorkflowRead {
 	readonly project: string;
-	readonly reading: WorkflowReading;
-	readonly facts: WorkflowFacts;
-	readonly states: ProjectWorkflows[string];
-	readonly url: string;
+	readonly issue: GitHubItem;
 	readonly signature: string;
 	readonly onProject: boolean;
 	readonly placement: WorkflowPlacement;
-	/** The task's approvals as they stand now (`approval`). */
-	readonly approved: StepApproval;
 }
 
-export interface TaskCardsPorts {
+export interface TaskCardsPorts extends Pick<OrchestratorLoop, "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
@@ -94,7 +92,12 @@ export interface TaskCardsPorts {
 	readonly store: Pick<TaskStore, "task" | "tasks">;
 	readonly mode: OrchestratorModeControl;
 	readonly moves: () => WorkflowMoves;
-	readonly observe: () => void;
+}
+
+/** One reading of the items (`TaskCards.reading`). */
+export interface ItemsReading {
+	readonly byKey: ReadonlyMap<GitHubItemId, KnownItem> | undefined;
+	readonly memo: WeakMap<object, CardsReading>;
 }
 
 /** The last reading of GitHub, and each task's cards read off it. */
@@ -130,10 +133,7 @@ export class TaskCards {
 	 * What one reading of the items gives every task's cards: the items by key, and a memo of each task's cards, made again when
 	 * the items or the lane settings change.
 	 */
-	reading(): {
-		readonly byKey: ReadonlyMap<string, KnownItem> | undefined;
-		readonly memo: WeakMap<object, CardsReading>;
-	} {
+	reading(): ItemsReading {
 		const items =
 			this.#items ??
 			(this.#onDemandFacts.length > 0 ? this.#onDemandFacts : undefined);
@@ -150,20 +150,18 @@ export class TaskCards {
 			items,
 			workflows: github.workflows,
 			projects: github.projects,
-			byKey: items === undefined ? undefined : itemsByKey(items),
+			byKey: items === undefined ? undefined : itemsById(items),
 			memo: new WeakMap(),
 		};
 		return this.#readingOf;
 	}
 
 	#readingOf:
-		| {
+		| (ItemsReading & {
 				readonly items: readonly KnownItem[] | undefined;
 				readonly workflows: unknown;
 				readonly projects: unknown;
-				readonly byKey: ReadonlyMap<string, KnownItem> | undefined;
-				readonly memo: WeakMap<object, CardsReading>;
-		  }
+		  })
 		| undefined;
 
 	/**
@@ -181,11 +179,11 @@ export class TaskCards {
 		const issue = this.controllingRead(task);
 		const workflow = this.readWorkflow(task, issue);
 		// Only the roots are judged: a pull request under an Issue has no class.
-		const classes = new Map<string, CardClass | undefined>();
+		const classes = new Map<GitHubItemId, CardClass | undefined>();
 		for (const key of tree.roots)
 			classes.set(
 				key,
-				byKey === undefined ? undefined : cardClassOf(laneItem(byKey, key)),
+				byKey === undefined ? undefined : cardClassOf(byKey.get(key)),
 			);
 		// A pull request under an Issue has no class, but an open one under a
 		// closed Issue is said (`pr_under_closed_issue`).
@@ -193,7 +191,7 @@ export class TaskCards {
 			byKey === undefined
 				? []
 				: openPrsUnderClosedIssues(tree, (key) => {
-						const item = laneItem(byKey, key);
+						const item = byKey.get(key);
 						return item?.stateAhead === true ? undefined : item?.state;
 					});
 		const cards = {
@@ -283,7 +281,6 @@ export class TaskCards {
 			// consumes it (`approvalsAfterReading`, in the pass).
 			const approved = (step: string): boolean =>
 				task?.approvals?.[step] !== undefined;
-			const url = gitHubItemUrl(issue);
 			const signature = JSON.stringify([
 				project,
 				states,
@@ -292,8 +289,8 @@ export class TaskCards {
 				task?.approvals ?? {},
 				task?.premiseRev,
 			]);
-			let reading = readWorkflow(states, facts, approved);
-			const previous = this.#workflowChoices.get(url);
+			let reading = readWorkflow({ states, facts, approved });
+			const previous = this.#workflowChoices.get(itemId(issue));
 			if (reading.kind === "ambiguous" && previous?.signature === signature) {
 				const selected = reading.candidates.find(
 					(one) => one.name === previous.name,
@@ -306,7 +303,7 @@ export class TaskCards {
 				reading,
 				facts,
 				states,
-				url,
+				issue: itemAlone(issue),
 				signature,
 				onProject: board !== undefined,
 				approved,
@@ -333,18 +330,18 @@ export class TaskCards {
 	}
 
 	/**
-	 * Each ambiguous card's reading, by its URL, as it stood when
+	 * Each ambiguous card's reading, by its id, as it stood when
 	 * `quick_text` was asked to choose (`signature`), and the step it chose
 	 * (`name`; absent: not answered yet). Asked once per reading; kept in
 	 * memory with its answer, so a restart asks again.
 	 */
 	readonly #workflowChoices = new Map<
-		string,
-		{ readonly signature: string; readonly name?: string }
+		GitHubItemId,
+		Pick<TaskWorkflow, "signature"> & { readonly name?: string }
 	>();
 
 	rememberWorkflow(workflow: TaskWorkflow, name: string): void {
-		this.#workflowChoices.set(workflow.url, {
+		this.#workflowChoices.set(itemId(workflow.issue), {
 			signature: workflow.signature,
 			name,
 		});
@@ -354,10 +351,7 @@ export class TaskCards {
 	async chooseWorkflow(
 		task: Task,
 		workflow: TaskWorkflow,
-		candidates: readonly {
-			readonly name: string;
-			readonly instruction?: string;
-		}[],
+		candidates: readonly Pick<WorkflowState, "name" | "instruction">[],
 	): Promise<string | undefined> {
 		const reply = await this.ports.host
 			.summarize(
@@ -377,17 +371,17 @@ export class TaskCards {
 
 	/** What the source knows of the items now, on-demand reads included. */
 	takeCards(): void {
-		const source = this.ports.host.invariant();
-		this.#items = source.items ?? this.#items;
-		this.#onDemandFacts = source.cards ?? this.#onDemandFacts;
+		const { items, cards } = this.ports.host.invariant();
+		this.read(items, cards ?? []);
 	}
 
 	/** Every card's facts as known now: the last reading's and those read on demand. */
-	cardFacts(): ReadonlyMap<string, KnownItem> {
+	cardFacts(): ReadonlyMap<GitHubItemId, KnownItem> {
 		this.takeCards();
-		const out = new Map(this.reading().byKey ?? []);
-		for (const [key, one] of itemsByKey(this.#onDemandFacts)) out.set(key, one);
-		return out;
+		return itemsById([
+			...this.#onDemandFacts,
+			...(this.reading().byKey?.values() ?? []),
+		]);
 	}
 
 	/**
@@ -397,7 +391,7 @@ export class TaskCards {
 	 */
 	taskPull(
 		task: Task,
-	): { readonly key: string; readonly head?: string } | undefined {
+	): { readonly key: GitHubItemId; readonly head?: string } | undefined {
 		const [key] = pullKeysOf(task);
 		if (key === undefined) return undefined;
 		const head = this.reading().byKey?.get(key)?.pull?.head;
@@ -440,13 +434,13 @@ export class TaskCards {
 	}
 
 	/**
-	 * `task`'s pull request (its URL), when it was updated since approval
+	 * `task`'s pull request, when it was updated since approval
 	 * `one` was shown and `one` still waits for the person: its head as last
 	 * read is neither it had then (`CardHeads.shownHeads`). Said on the question, and
 	 * nothing else: it holds back no answer. A head not known, the pull
 	 * request's or the member's own, says nothing.
 	 */
-	pullMoved(task: Task, one: Escalation): string | undefined {
+	pullMoved(task: Task, one: Escalation): GitHubItem | undefined {
 		const shown = one.shownHeads;
 		if (shown?.own === undefined || !isOpen(one)) return undefined;
 		const pull = this.taskPull(task);
@@ -457,7 +451,7 @@ export class TaskCards {
 			pull.head === shown.own
 		)
 			return undefined;
-		return task.pulls.find((link) => gitHubUrlKey(link) === pull.key);
+		return task.pulls.find((one) => itemId(one) === pull.key);
 	}
 
 	resolveAmbiguousWorkflows(): void {
@@ -465,23 +459,23 @@ export class TaskCards {
 		if (
 			settings.github.workflows === undefined ||
 			profilesFor(settings.purposes, "quick_text").length === 0 ||
-			this.ports.mode.mode === "off" ||
 			!this.ready()
 		)
 			return;
-		const seen = new Set<string>();
+		const seen = new Set<GitHubItemId>();
 		for (const task of this.ports.store.tasks()) {
 			const workflow = this.cardsOf(task).workflow;
 			if (workflow === undefined) continue;
-			seen.add(workflow.url);
+			seen.add(itemId(workflow.issue));
 			if (
+				offFor(task, this.ports.mode.mode === "off") ||
 				workflow.reading.kind !== "ambiguous" ||
 				this.ports.moves().entering(task.id) ||
-				this.#workflowChoices.get(workflow.url)?.signature ===
+				this.#workflowChoices.get(itemId(workflow.issue))?.signature ===
 					workflow.signature
 			)
 				continue;
-			this.#workflowChoices.set(workflow.url, {
+			this.#workflowChoices.set(itemId(workflow.issue), {
 				signature: workflow.signature,
 			});
 			void this.chooseWorkflow(
@@ -501,8 +495,8 @@ export class TaskCards {
 				this.ports.observe();
 			});
 		}
-		for (const url of this.#workflowChoices.keys())
-			if (!seen.has(url)) this.#workflowChoices.delete(url);
+		for (const key of this.#workflowChoices.keys())
+			if (!seen.has(key)) this.#workflowChoices.delete(key);
 	}
 
 	/**
@@ -512,8 +506,9 @@ export class TaskCards {
 	termUrls(condition: GateTerm): readonly string[] {
 		if (condition.kind !== "changed") return termUrls(condition);
 		const { byKey } = this.reading();
-		const read = byKey && laneItem(byKey, condition.item);
-		return [read === undefined ? condition.item : gitHubItemUrl(read)];
+		return [
+			gitHubItemUrl(byKey?.get(itemId(condition.item)) ?? condition.item),
+		];
 	}
 
 	/**
@@ -522,10 +517,8 @@ export class TaskCards {
 	 */
 	conditionItem(condition: GateTerm): { item?: NamedItem } {
 		if (!("item" in condition)) return {};
-		const item =
-			laneItem(itemsByKey(this.#items ?? []), condition.item) ??
-			parseGitHubItemUrl(condition.item);
-		return item === undefined ? {} : { item };
+		const { byKey } = this.reading();
+		return { item: byKey?.get(itemId(condition.item)) ?? condition.item };
 	}
 
 	/**
@@ -538,13 +531,12 @@ export class TaskCards {
 	}
 
 	/**
-	 * The state of the card at `url` as DevHub last read it (the polled
+	 * The state of card `key` as DevHub last read it (the polled
 	 * items, or a read on demand: `readCards`); undefined when unread.
 	 */
-	cardState(url: string): ItemState | undefined {
-		return itemsByKey([...(this.#items ?? []), ...this.#onDemandFacts]).get(
-			linkKey(url),
-		)?.state;
+	cardState(key: GitHubItemId): ItemState | undefined {
+		return itemsById([...(this.#items ?? []), ...this.#onDemandFacts]).get(key)
+			?.state;
 	}
 
 	/**
@@ -553,12 +545,9 @@ export class TaskCards {
 	 */
 	issueOf(
 		task: Task,
-		read: ReadonlyMap<string, KnownItem>,
+		read: ReadonlyMap<GitHubItemId, KnownItem>,
 	): NamedItem | undefined {
-		const key = this.cardsOf(task).tree.issue;
-		return key === undefined
-			? undefined
-			: (read.get(key) ?? parseGitHubItemUrl(task.issue ?? key));
+		return task.issue && (read.get(itemId(task.issue)) ?? task.issue);
 	}
 
 	/**
@@ -567,18 +556,17 @@ export class TaskCards {
 	 */
 	pullsOf(
 		task: Task,
-		read: ReadonlyMap<string, KnownItem>,
+		read: ReadonlyMap<GitHubItemId, KnownItem>,
 	): readonly {
 		readonly item: NamedItem;
 		readonly ciMute: SuppressedEvent | undefined;
 	}[] {
-		return pullKeysOf(task).flatMap((key) => {
-			const item = read.get(key) ?? parseGitHubItemUrl(key);
-			if (item === undefined) return [];
+		return task.pulls.map((pull) => {
+			const key = itemId(pull);
 			const ciMute = task.suppressed?.find((one) =>
-				mutes(one, { kind: "ci_failing", marks: cardMarks(key) }),
+				mutes(one, taskCondition("ci_failing", task.id, { card: key })),
 			);
-			return [{ item, ciMute }];
+			return { item: read.get(key) ?? pull, ciMute };
 		});
 	}
 
@@ -602,41 +590,12 @@ export class TaskCards {
 	}
 }
 
-/**
- * A gate's item as read. Named the short way (`owner/repo#N`) before it
- * was read, it is kept as an Issue's URL, and a pull request is read under
- * its own (`/pull/N`): either is it. It was looked up as an Issue only, so
- * a pull request named that way was never found once read, and its gate
- * held whatever lane it was in.
- */
-export function laneItem(
-	byKey: ReadonlyMap<string, KnownItem>,
-	url: string,
-): KnownItem | undefined {
-	const item = parseGitHubItemUrl(url);
-	return item === undefined
-		? undefined
-		: (byKey.get(gitHubItemKey(item)) ??
-				byKey.get(gitHubItemKey({ ...item, kind: "pull" })));
-}
-
-/** The URL of the card under `key`: as read (`laneItem`), else its key. */
-export function cardUrl(
-	byKey: ReadonlyMap<string, KnownItem>,
-	key: string,
-): string {
-	const item = laneItem(byKey, key);
-	return item === undefined ? key : gitHubItemUrl(item);
-}
-
-/** The URL a card is read by: as one of `links` names it, else its key when that is one. */
-export function urlToRead(
-	key: string,
-	links: readonly string[],
-): string | undefined {
-	const link = links.find((one) => gitHubUrlKey(one) === key);
-	if (link !== undefined) return withoutQuery(link.trim());
-	return isWebUrl(key) ? key : undefined;
+/** The card under `key`: as read, else what its key says. */
+export function cardItem(
+	byKey: ReadonlyMap<GitHubItemId, KnownItem>,
+	key: GitHubItemId,
+): GitHubItem | undefined {
+	return byKey.get(key) ?? itemOfId(key);
 }
 
 /**
@@ -647,8 +606,8 @@ export function urlToRead(
  * none is open.
  */
 function allClosed(
-	cards: readonly string[],
-	byKey: ReadonlyMap<string, KnownItem> | undefined,
+	cards: readonly GitHubItemId[],
+	byKey: ReadonlyMap<GitHubItemId, KnownItem> | undefined,
 ): boolean | undefined {
 	if (byKey === undefined) return undefined;
 	let unread = false;
@@ -658,9 +617,4 @@ function allClosed(
 		else if (isItemOpen(card.state)) return false;
 	}
 	return unread ? undefined : true;
-}
-
-/** A task's cards' URLs: its Issue, then its pull requests. */
-export function taskCardUrls(task: Pick<Task, "issue" | "pulls">): string[] {
-	return [...(task.issue === undefined ? [] : [task.issue]), ...task.pulls];
 }

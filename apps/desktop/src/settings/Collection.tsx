@@ -2,24 +2,26 @@
  * A collection, shown the way a Mac shows one: the list on the left, the
  * inspector for the selected entry on the right, and `+`/`−` under the list.
  *
- * The stacked form this replaces put every entry's whole form on one scrolling
- * page. With two sources that is merely long; with six it is a page on which
- * nothing can be found, every field is the fifth copy of a field with the same
- * label, and there is no way to say which entry you are looking at. A list and
- * an inspector answer all three at once: the list is the index, the selection
- * is the answer to "which one", and the inspector is one form rather than n.
+ * Every entry's whole form on one scrolling page would be, with six of them, a
+ * page on which nothing can be found and every field is the fifth copy of one
+ * with the same label. Here the list is the index, the selection says which
+ * entry is looked at, and the inspector is one form.
  *
  * The scaffold owns the list, the selection and the keyboard; the caller owns
  * the words, the rows of the inspector, and what `+` and `−` mean. There is one
  * of these, used by every collection, so no two can drift apart.
  */
 
+import { REMOVE_ENTRY_LABEL } from "../model/settingsSections";
+import { IconButton } from "../shell/components/IconButton";
+import { SearchField } from "./SearchField";
 import { Empty } from "../shell/components/shell/SurfaceState";
-import { Answers } from "../shell/components/shell/Answers";
+import { AnswerRow } from "../shell/components/shell/Answers";
 import { PathLabel } from "../shell/components/shell/PathLabel";
 import {
   Fragment,
   useCallback,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
@@ -35,7 +37,6 @@ import {
   ScreenHead,
 } from "./controls";
 import type { ApplyEdits } from "./SettingRow";
-import { named } from "../shell/components/named";
 
 export interface CollectionEntry {
   /** Stable within one render — the list is keyed and focused by it. */
@@ -195,7 +196,7 @@ export function Collection({
   onSelect: choose,
   addLabel,
   onAdd: add,
-  removeLabel,
+  removeLabel = REMOVE_ENTRY_LABEL,
   onRemove,
   removable = true,
   whyKept,
@@ -282,6 +283,7 @@ export function Collection({
   // The list has the keys while the focus is in it: its selected row is then
   // the current one.
   const [focused, setFocused] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
   // Another entry's form takes the place of what is being typed in this one's.
   const leave = useLeave();
   const onAdd =
@@ -305,14 +307,16 @@ export function Collection({
       <div className="sf-list-pane">
         {filter === undefined ? null : (
           <div className="sf-list-filter">
-            <input
-              type="search"
-              className="mac-field"
-              aria-label={`${filter.what}を絞り込む`}
+            <SearchField
+              label={`${filter.what}を絞り込む`}
               placeholder="絞り込み"
               value={filter.query}
-              onChange={(event) => {
-                const next = event.target.value;
+              onEnter={() => {
+                list.current
+                  ?.querySelector<HTMLElement>('[role="option"][tabindex="0"]')
+                  ?.focus();
+              }}
+              onChange={(next) => {
                 leave(() => {
                   filter.onQuery(next);
                 });
@@ -321,6 +325,7 @@ export function Collection({
           </div>
         )}
         <div
+          ref={list}
           className="sf-list"
           role="listbox"
           aria-label={label}
@@ -402,44 +407,33 @@ export function Collection({
             Mac's list controls do — not scattered at the end of a form. */}
         {onAdd && onRemove ? (
           <div className="sf-list-actions">
-            <button
-              type="button"
-              className="mac-icon-button"
-              {...named(addLabel ?? "追加")}
-              onClick={onAdd}
-            >
+            <IconButton label={addLabel ?? "追加"} onPress={onAdd}>
               <PlusGlyph />
-            </button>
-            <button
-              type="button"
-              className="mac-icon-button"
-              aria-label={removeLabel}
-              title={removable ? removeLabel : (whyKept ?? removeLabel)}
+            </IconButton>
+            <IconButton
+              label={removeLabel}
+              tip={removable ? removeLabel : (whyKept ?? removeLabel)}
               disabled={selected === undefined || !removable}
-              onClick={onRemove}
+              onPress={onRemove}
             >
               <MinusGlyph />
-            </button>
+            </IconButton>
             {moves ? (
               <>
-                <button
-                  type="button"
-                  className="mac-icon-button"
-                  {...named("上に移動")}
+                <IconButton
+                  label="上に移動"
                   disabled={moves(-1) === undefined}
-                  onClick={moves(-1)}
+                  onPress={moves(-1)}
                 >
                   <ChevronUpGlyph />
-                </button>
-                <button
-                  type="button"
-                  className="mac-icon-button"
-                  {...named("下に移動")}
+                </IconButton>
+                <IconButton
+                  label="下に移動"
                   disabled={moves(1) === undefined}
-                  onClick={moves(1)}
+                  onPress={moves(1)}
                 >
                   <ChevronDownGlyph />
-                </button>
+                </IconButton>
               </>
             ) : null}
           </div>
@@ -460,7 +454,7 @@ export function Collection({
             message={nothing.message}
           >
             {onAdd ? (
-              <Answers
+              <AnswerRow
                 className="mac-empty-actions"
                 by={{
                   alternative: another,

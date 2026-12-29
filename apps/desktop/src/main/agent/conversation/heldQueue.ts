@@ -24,7 +24,6 @@ import type { Clock } from "../../../model/clock.js";
 import {
 	heldBack,
 	standsHeld,
-	underReview,
 	waitsFor,
 	WAITING,
 	type HeldEditor,
@@ -49,7 +48,7 @@ import {
 } from "./heldMessages.js";
 import { HostLinkFailure, sendFailureShown } from "./hostFailure.js";
 import type { OwnLine } from "./ownLines.js";
-import { Turnstile } from "./turnstile.js";
+import { oneAtATime } from "../../../model/inTurn.js";
 
 /** What the held messages need of their conversation. */
 export interface HeldPorts {
@@ -191,7 +190,7 @@ export class HeldQueue {
 	/** The ids of the messages this conversation has been given, held still or not: one is held once. */
 	readonly #taken: Set<PendingId>;
 	/** The changes, one after another. */
-	readonly #changes = new Turnstile();
+	readonly #changes = oneAtATime();
 	/** What DevHub has to say by itself, in the order it came to be due. */
 	#own: readonly OwnWords[] = [];
 	/** Armed while one that was refused waits to be tried again by itself. */
@@ -223,7 +222,7 @@ export class HeldQueue {
 		first: () => void,
 		receipt: () => T,
 	): Promise<T> {
-		return this.#changes.run(async () => {
+		return this.#changes(async () => {
 			first();
 			if (!this.#taken.has(message.id)) {
 				await this.#change((pending) => withGiven(pending, message));
@@ -238,7 +237,7 @@ export class HeldQueue {
 	 * resolves. `first` is said in the same step, before it.
 	 */
 	given(message: PendingMessage, first: () => void): Promise<void> {
-		return this.#changes.run(async () => {
+		return this.#changes(async () => {
 			if (this.#taken.has(message.id)) return;
 			this.#taken.add(message.id);
 			first();
@@ -287,7 +286,7 @@ export class HeldQueue {
 
 	/** The person takes one back: it is never written, unless they put it back. */
 	remove(id: PendingId): Promise<RemovedPending> {
-		return this.#changes.run(async () => {
+		return this.#changes(async () => {
 			this.#changeable(id);
 			const pending = this.#ports.pending();
 			const at = pending.findIndex((each) => each.id === id);
@@ -319,7 +318,7 @@ export class HeldQueue {
 	 * back as well: they are done with it.
 	 */
 	withdraw(id: PendingId): Promise<boolean> {
-		return this.#changes.run(async () => {
+		return this.#changes(async () => {
 			if (this.#find(id) === undefined || this.#writing === id) return false;
 			await this.#change((pending) => pending.filter((each) => each.id !== id));
 			return true;
@@ -328,10 +327,10 @@ export class HeldQueue {
 
 	/** The person agreed to the wording of one under review, as `text`: whether it was still held. */
 	agree(id: PendingId, text: string): Promise<boolean> {
-		return this.#changes.run(async () => {
-			const found = this.#find(id);
-			if (found === undefined || !underReview(found)) return false;
-			await this.#change((pending) => withAgreed(pending, id, text));
+		return this.#changes(async () => {
+			if (withAgreed(this.#ports.pending(), id, text) === undefined)
+				return false;
+			await this.#change((pending) => withAgreed(pending, id, text) ?? pending);
 			return true;
 		});
 	}
@@ -413,7 +412,7 @@ export class HeldQueue {
 	 * be changed before its write began is left as it is.
 	 */
 	async write(id: PendingId): Promise<void> {
-		const message = await this.#changes.run(async () => {
+		const message = await this.#changes(async () => {
 			const found = this.#find(id);
 			if (found === undefined || heldBack(found) !== undefined)
 				return undefined;
@@ -554,21 +553,14 @@ export class HeldQueue {
 		this.#retry.arm(this.#ports.clock.now() + RESAY_MS);
 	}
 
-	/** `pending` with `message` in its place: before every one of its kind (`withGiven`) but those written before it was. */
+	/** `pending` with `message` back in its place: before every one of its kind but those written before it was. */
 	#withBack(
 		pending: readonly PendingMessage[],
 		message: PendingMessage,
 	): readonly PendingMessage[] {
 		const order = (each: PendingMessage) =>
 			this.#tries.get(each.id) ?? Number.POSITIVE_INFINITY;
-		const at = pending.findIndex((each) =>
-			message.devhub === undefined
-				? each.devhub !== undefined || order(each) > order(message)
-				: each.devhub !== undefined && order(each) > order(message),
-		);
-		return at === -1
-			? [...pending, message]
-			: [...pending.slice(0, at), message, ...pending.slice(at)];
+		return withGiven(pending, message, (each) => order(each) > order(message));
 	}
 
 	/** A turn ended: what was refused before may go now. */
@@ -649,7 +641,7 @@ export class HeldQueue {
 
 	/** Change them, in their order of changes. */
 	#hold(change: HeldChange): Promise<void> {
-		return this.#changes.run(() => this.#change(change));
+		return this.#changes(() => this.#change(change));
 	}
 
 	/**
@@ -679,8 +671,8 @@ export class HeldQueue {
 		const said = (each: PendingMessage): HeldState => {
 			const { id, state } = each;
 			const goes = id === next || this.#sendingNow.has(id);
-			if (state.kind === "open" || !goes)
-				return state.kind === "going" ? state.from : state;
+			if (state.kind === "open") return state;
+			if (!goes) return waitsFor(each);
 			const writing = id === this.#writing;
 			return state.kind === "going" && state.writing === writing
 				? state
@@ -701,7 +693,7 @@ export class HeldQueue {
 	async #keepSo(): Promise<void> {
 		this.#rekeep.disarm();
 		try {
-			await this.#changes.run(() => this.#keep(this.#ports.pending()));
+			await this.#changes(() => this.#keep(this.#ports.pending()));
 		} catch (error: unknown) {
 			console.error(
 				"[devhub] what became of a held message was not written down; it is tried again:",

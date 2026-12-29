@@ -15,7 +15,7 @@
  * (`submitsField`), and names its keys from it (`submitKeys`).
  */
 
-import { chordKey } from "../../model/keyPress";
+import type { BaseKeys } from "../../shell/surfaces/baseKeys";
 import { typedOf } from "../../model/keySequence";
 import { Listeners } from "../../model/listeners";
 import {
@@ -25,9 +25,10 @@ import {
   type EditorBinding,
   type EditorKeybindings,
 } from "../../model/keybindings";
-import { displayKeys, hostPlatform } from "../../model/keyNotation";
+import { displayKeys, hostPlatform, NO_KEYS } from "../../model/keyNotation";
 import {
   boundPageCommandId,
+  optionIsMeta,
   pageCommandName,
   type PageCommandIds,
   type PagePlaceName,
@@ -66,7 +67,7 @@ export function forgetPersonBindings(): void {
 }
 
 /** A page place's table now: DevHub's defaults after the person's word. */
-export function placeBindings(place: PagePlaceName): readonly Binding[] {
+function placeBindings(place: PagePlaceName): readonly Binding[] {
   if (places !== undefined) return places[place];
   return placeTable(defaultBindings(hostPlatform()), [], place);
 }
@@ -108,29 +109,14 @@ export function placeCommandOfKey<P extends PagePlaceName>(
 
 /**
  * The command of a page place whose one key a `keydown` is, or undefined:
- * the key is the page's own. Option is Meta but in a field, where it types.
- *
- * A Command or Control chord is on the key `chordKey` says.
+ * the key is the page's own.
  */
 export function placeCommandOf<P extends PagePlaceName>(
   place: P,
   event: KeyInput,
+  layout?: BaseKeys,
 ): PageCommandIds[P] | undefined {
-  const chord = (event.metaKey || event.ctrlKey) && !event.altKey;
-  const key = chord ? chordKey(event) : event.key;
-  const read = readKey(
-    key === event.key
-      ? event
-      : {
-          key,
-          code: event.code,
-          metaKey: event.metaKey,
-          ctrlKey: event.ctrlKey,
-          altKey: false,
-          shiftKey: event.shiftKey,
-        },
-    place !== "field",
-  );
+  const read = readKey(event, optionIsMeta(place), layout);
   return read.kind === "key" ? placeCommandOfKey(place, read.key) : undefined;
 }
 
@@ -142,7 +128,9 @@ export function placeKeys<P extends PagePlaceName>(
   place: P,
   id: PageCommandIds[P],
 ): string | undefined {
-  const keys = boundIn(place, id).map((keys) => displayKeys(keys.join("")));
+  const keys = placeSequences(place, id).map((keys) =>
+    displayKeys(keys.join("")),
+  );
   return keys.length === 0 ? undefined : keys.join(" / ");
 }
 
@@ -153,14 +141,15 @@ export function placeShortcuts<P extends PagePlaceName>(
 ): string | undefined {
   // The attribute has no word for a sequence of keys.
   const keys = ids
-    .flatMap((id) => boundIn(place, id))
+    .flatMap((id) => placeSequences(place, id))
     .flatMap((keys) => (keys.length === 1 ? [ariaKey(keys[0]!)] : []));
   return keys.length === 0 ? undefined : keys.join(" ");
 }
 
-function boundIn(
-  place: PagePlaceName,
-  id: string,
+/** Every key sequence a page place's command has now, the first written first. */
+export function placeSequences<P extends PagePlaceName>(
+  place: P,
+  id: PageCommandIds[P],
 ): readonly (readonly Key[])[] {
   return placeBindings(place)
     .filter((b) => b.command === pageCommandName(place, id))
@@ -169,7 +158,7 @@ function boundIn(
 
 /** The keys `field:submit` has now (`placeKeys`). */
 export function submitKeys(): string {
-  return placeKeys("field", "submit") ?? "未割り当て";
+  return placeKeys("field", "submit") ?? NO_KEYS;
 }
 
 /** Which word of main's the bindings are of: another once they changed. */

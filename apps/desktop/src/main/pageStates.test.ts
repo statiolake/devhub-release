@@ -12,6 +12,7 @@ import {
 	stateNow,
 } from "./pageStates.js";
 import { resetLifecycleForTests, shutdown } from "./shell/lifecycle.js";
+import { fakeOf } from "../model/fake.testKit.js";
 
 const STATE = { ...state<unknown>({ phone: "hears" }), channel: "test:onIt" };
 
@@ -25,7 +26,11 @@ function aPage() {
 		once: (event: string, end: () => void) => ends.set(event, end),
 		isDestroyed: () => false,
 	};
-	return { page: page as unknown as Electron.WebContents, sent, ends };
+	return {
+		page: fakeOf<Electron.WebContents>("WebContents", page),
+		sent,
+		ends,
+	};
 }
 
 function aState(first: unknown, aside?: string) {

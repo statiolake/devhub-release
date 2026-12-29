@@ -1,3 +1,7 @@
+import {
+	aPermissionAsk,
+	aQuestionAsk,
+} from "../../model/conversation.testKit.js";
 import { loopTurn } from "../../model/waiting.testKit.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
 import { describe, expect, it } from "vitest";
@@ -5,6 +9,7 @@ import type { RunningWork } from "../../model/runningWork.js";
 import { Refusal } from "../../model/refusal.js";
 import { injected } from "../../model/injectedTexts.js";
 import { SWEEP_INTERVAL_MS } from "../../model/passTimes.js";
+import { waitVerdict } from "./waitWatch.js";
 import { WAIT_CHECK_MS } from "../../model/waitVerdict.js";
 import { troubleOpen } from "../../model/troubles.js";
 import {
@@ -15,7 +20,10 @@ import {
 	failures,
 	retries,
 	world,
-	BODY,
+	taskWithMember,
+	toldTo,
+	agentIn,
+	aMemberRaise,
 } from "./orchestratorWorld.testKit.js";
 
 describe("the router running something long", () => {
@@ -121,14 +129,10 @@ describe("the watch on working members: waiting where it should not", () => {
 				},
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "A" });
 		if (options.mode !== undefined) run.service.modes.setMode(options.mode);
 		run.status(WORKER, options.status ?? "working");
-		const told = () =>
-			run.to.filter(
-				(one) => one.agent === WORKER && one.text.includes("待たずに"),
-			);
+		const told = () => toldTo(run, WORKER, "待たずに");
 		const look = async () => {
 			run.later(WAIT_CHECK_MS);
 			run.service.observe();
@@ -168,7 +172,9 @@ describe("the watch on working members: waiting where it should not", () => {
 		expect(text).toContain("バックグラウンドの作業は止めていません");
 		expect(text).toContain("escalation new");
 		// A wait that is needed is a 困りごと: the one line every notice ends with.
-		expect(text).toContain(injected("trouble_line", { WHAT: "通知" }));
+		expect(text).toContain(
+			injected("trouble_line", { WHAT: "通知", TASK: String(w.task.id) }),
+		);
 		expect(text).not.toContain("禁止");
 		// The verdict is said with the task, as task show says it, and is not kept in it.
 		const judged = w.run.store.task(w.task.id)!;
@@ -236,10 +242,7 @@ describe("the watch on working members: waiting where it should not", () => {
 			ports: { interruptTurn: () => Promise.resolve() },
 		});
 		run.status(WORKER, "working");
-		const told = () =>
-			run.to.filter(
-				(one) => one.agent === WORKER && one.text.includes("待たずに"),
-			);
+		const told = () => toldTo(run, WORKER, "待たずに");
 		const look = async () => {
 			run.later(WAIT_CHECK_MS);
 			run.service.observe();
@@ -313,10 +316,7 @@ describe("the watch on working members: waiting where it should not", () => {
 	// one interval on, stops what runs (no turn to interrupt) and tells.
 	it("an ended turn that left background work: no no_progress, judged at the watch's interval, told (no turn to interrupt, its work left running)", async () => {
 		const w = watched("BACKGROUND", { status: "background" });
-		const nagged = () =>
-			w.run.to.filter(
-				(one) => one.agent === WORKER && one.text.includes("止まっています"),
-			);
+		const nagged = () => toldTo(w.run, WORKER, "止まっています");
 		w.run.service.observe();
 		await loopTurn();
 		expect(nagged()).toEqual([]);
@@ -345,19 +345,11 @@ describe("the watch on working members: waiting where it should not", () => {
 		await loopTurn();
 		expect(w.asked).toHaveLength(1);
 		expect(w.stops).toEqual([]);
-		expect(
-			w.run.to.filter(
-				(one) => one.agent === WORKER && one.text.includes("止まっています"),
-			),
-		).toEqual([]);
+		expect(toldTo(w.run, WORKER, "止まっています")).toEqual([]);
 		// Its background work over, it is idle with nothing running: the nag's.
 		w.run.status(WORKER, "idle");
 		await loopTurn();
-		expect(
-			w.run.to.filter(
-				(one) => one.agent === WORKER && one.text.includes("止まっています"),
-			),
-		).toHaveLength(1);
+		expect(toldTo(w.run, WORKER, "止まっています")).toHaveLength(1);
 	});
 
 	it.each([
@@ -384,10 +376,7 @@ describe("the watch on working members: waiting where it should not", () => {
 	it("an ended turn whose background work a second look finds with nothing new is the nag's from then on", async () => {
 		const w = watched("PROGRESS", { status: "background" });
 		w.run.service.observe();
-		const nagged = () =>
-			w.run.to.filter(
-				(one) => one.agent === WORKER && one.text.includes("止まっています"),
-			);
+		const nagged = () => toldTo(w.run, WORKER, "止まっています");
 		await w.look();
 		await loopTurn();
 		w.run.later(1_000);
@@ -410,13 +399,8 @@ describe("the watch on working members: waiting where it should not", () => {
 
 	it("a member idle until its loop comes again is not told no_progress; once no loop comes, it is", async () => {
 		const w = watched("PROGRESS");
-		const nagged = () =>
-			w.run.to.filter(
-				(one) => one.agent === WORKER && one.text.includes("止まっています"),
-			);
-		const member = w.run.agents.find((one) => one.id === WORKER) as {
-			loopAt?: number;
-		};
+		const nagged = () => toldTo(w.run, WORKER, "止まっています");
+		const member = agentIn(w.run, WORKER);
 		member.loopAt = w.run.clock.now() + 600_000;
 		w.run.status(WORKER, "idle");
 		await loopTurn();
@@ -458,14 +442,7 @@ describe("the watch on working members: waiting where it should not", () => {
 
 	it("an escalation of its task (a draft, while its member runs) does not exempt a waiting turn", async () => {
 		const w = watched("FOREGROUND");
-		w.run.raiseDraft({
-			origin: "member",
-			kind: "question",
-			taskId: w.task.id,
-			title: "トークンが要る",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		w.run.raiseDraft(aMemberRaise(w.task.id, { title: "トークンが要る" }));
 		w.run.service.observe();
 		await w.look();
 		await loopTurn();
@@ -477,37 +454,9 @@ describe("the watch on working members: waiting where it should not", () => {
 	it("leaves a turn waiting on the person alone: a permission prompt, or its CLI's question", async () => {
 		for (const field of ["permission", "question"] as const) {
 			const w = watched("FOREGROUND");
-			const agent = w.run.agents.find((one) => one.id === WORKER) as {
-				permission?: unknown;
-				question?: unknown;
-			};
-			agent[field] =
-				field === "permission"
-					? {
-							request: "r1",
-							what: "コマンド",
-							choices: [
-								{
-									id: "allow",
-									label: "Allow once",
-									tone: "allow",
-									takesText: false,
-								},
-							],
-						}
-					: {
-							request: "q1",
-							questions: [
-								{
-									id: "方式",
-									header: "方式",
-									text: "どちらで?",
-									options: [],
-									multiSelect: false,
-									allowsOther: true,
-								},
-							],
-						};
+			const agent = agentIn(w.run, WORKER);
+			if (field === "permission") agent.permission = aPermissionAsk();
+			else agent.question = aQuestionAsk();
 			w.run.service.observe();
 			await w.look();
 			await w.look();
@@ -517,27 +466,39 @@ describe("the watch on working members: waiting where it should not", () => {
 		}
 	});
 
-	it("reads the turn again when the verdict comes back: one that ended meanwhile is not interrupted", async () => {
-		let answer: (reply: string) => void = () => undefined;
-		const w = watched(
-			() =>
-				new Promise<string>((resolve) => {
-					answer = resolve;
-				}),
-		);
-		w.run.service.observe();
-		await w.look();
-		expect(w.asked).toHaveLength(1);
-		w.run.status(WORKER, "idle");
-		answer("FOREGROUND");
-		await loopTurn();
-		await loopTurn();
-		expect(w.stops).toEqual([]);
-		expect(w.told()).toEqual([]);
-		expect(
-			w.run.service.waitChecks.verdictOf(w.run.store.task(w.task.id)!),
-		).toBeUndefined();
-	});
+	it.each<[string, (w: ReturnType<typeof watched>) => void]>([
+		["one that ended meanwhile", (w) => w.run.status(WORKER, "idle")],
+		[
+			"one the person talks to directly by now",
+			(w) => {
+				w.run.service.directTalk.setDirectTalk(WORKER, true);
+			},
+		],
+		["with the mode turned off", (w) => w.run.service.modes.setMode("off")],
+	])(
+		"reads the turn again when the verdict comes back: %s is not interrupted",
+		async (_name, meanwhile) => {
+			let answer: (reply: string) => void = () => undefined;
+			const w = watched(
+				() =>
+					new Promise<string>((resolve) => {
+						answer = resolve;
+					}),
+			);
+			w.run.service.observe();
+			await w.look();
+			expect(w.asked).toHaveLength(1);
+			meanwhile(w);
+			answer("FOREGROUND");
+			await loopTurn();
+			await loopTurn();
+			expect(w.stops).toEqual([]);
+			expect(w.told()).toEqual([]);
+			expect(
+				w.run.service.waitChecks.verdictOf(w.run.store.task(w.task.id)!),
+			).toBeUndefined();
+		},
+	);
 
 	it("a check that fails (its quick_text session failed) is made again at its time, the member going on; failing on, it is the task's report, with the session's words", async () => {
 		const w = watched(() =>
@@ -620,5 +581,13 @@ describe("the watch on working members: waiting where it should not", () => {
 		await w.look();
 		expect(w.asked).toEqual([]);
 		expect(w.told()).toEqual([]);
+	});
+});
+
+describe("the verdict a wait's check answers with", () => {
+	it("counts in whatever case", () => {
+		for (const said of ["NEEDED", "Needed.", "needed: CI"])
+			expect(waitVerdict(said)).toBe("needed");
+		expect(waitVerdict("It waits")).toBeUndefined();
 	});
 });

@@ -26,6 +26,7 @@
  * not shown.
  */
 
+import { ranAsText } from "../runtime/runtime.js";
 import { FailureOnce } from "./failureOnce.js";
 import { access, readFile } from "node:fs/promises";
 import { failureText } from "../../model/failure.js";
@@ -74,7 +75,7 @@ const output: Output = async (file, args) =>
 		timeoutMs: READING_TIMEOUT_MS,
 	});
 
-/** A reading is taken every two seconds: its failures are not said as often. */
+/** Readings follow each other closely: their failures are not said as often. */
 const failures = new FailureOnce();
 
 /** The footprints on macOS; nothing elsewhere, or when the helper fails. */
@@ -222,16 +223,11 @@ export async function takeTaskReading(
 export async function processAt(
 	pid: number,
 ): Promise<RunningProcess | undefined> {
-	const { code, signal, stdout, stderr } = await runToEnd({
+	const ran = await runToEnd({
 		file: PS,
 		args: runningArguments(pid),
 		env: psEnvironment(await childEnvironmentMade()),
 		timeoutMs: READING_TIMEOUT_MS,
 	});
-	return processRead(pid, {
-		code,
-		signal,
-		stdout: stdout.toString("utf8"),
-		stderr: stderr.toString("utf8"),
-	});
+	return processRead(pid, ranAsText(ran));
 }

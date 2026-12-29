@@ -1,17 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { TranscriptEntry } from "./conversation.js";
 import { END_ENTRIES, endBegins } from "./conversationEnd.js";
+import { entryId } from "./conversation.js";
+import { anAssistantEntry } from "./conversation.testKit.js";
 
 /** `count` answers, each with a call under it when `under`. */
 function entries(count: number, under = 0): TranscriptEntry[] {
   return Array.from({ length: count }, (_, index) => [
-    { kind: "assistant", id: `a${String(index)}`, parent: null },
-    ...Array.from({ length: under }, (_each, each) => ({
-      kind: "assistant",
-      id: `a${String(index)}.${String(each)}`,
-      parent: `a${String(index)}`,
-    })),
-  ]).flat() as unknown as TranscriptEntry[];
+    anAssistantEntry({ id: entryId(`a${String(index)}`) }),
+    ...Array.from({ length: under }, (_each, each) =>
+      anAssistantEntry({
+        id: entryId(`a${String(index)}.${String(each)}`),
+        parent: entryId(`a${String(index)}`),
+      }),
+    ),
+  ]).flat();
 }
 
 describe("the end of a conversation", () => {

@@ -15,7 +15,9 @@ import { Readable, type Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { constants, createBrotliCompress, createGzip } from "node:zlib";
 
-export type Encoding = "br" | "gzip";
+/** The encodings an answer is sent in, the best first. */
+const ENCODINGS = ["br", "gzip"] as const;
+export type Encoding = (typeof ENCODINGS)[number];
 
 /** The first of `offered` that a browser asking with `accept` takes. */
 export function encodingOf(
@@ -42,9 +44,7 @@ export function answerEncoding(
 	accept: string | undefined,
 	body: string,
 ): Encoding | undefined {
-	return body.length > WORTH_BYTES
-		? encodingOf(accept, ["br", "gzip"])
-		: undefined;
+	return body.length > WORTH_BYTES ? encodingOf(accept, ENCODINGS) : undefined;
 }
 
 /**

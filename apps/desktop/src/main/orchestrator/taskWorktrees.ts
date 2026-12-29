@@ -20,6 +20,8 @@
  * when they deleted the task with its worktrees (`TaskWorktree.looseTold`).
  */
 
+import { othersWords } from "../../model/cutText.js";
+import { branchCommand } from "../shell/gitReadings.js";
 import { LeftoverWork } from "./taskEndings.js";
 import {
 	commitsOnNoBranch,
@@ -27,28 +29,24 @@ import {
 	readBranch,
 	readChanges,
 } from "../shell/gitReadings.js";
-import { type GitCommand } from "../shell/git.js";
+import { type GitCommand, gitIn } from "../shell/git.js";
 import type { Leftover } from "../../model/tasks.js";
 import {
 	CLEAN,
-	countedWords,
 	LOOSE_COMMITS,
+	UNCOMMITTED,
+	UNPUSHED,
 } from "../../model/closeInspection.js";
 import {
-	branchCommand,
 	isRecorded,
 	readWorktreeFolder,
 	UNRECORDED,
 } from "../shell/worktreeFolder.js";
 import { looseBeyondTold, type LooseTold } from "../../model/looseCommits.js";
+import { countedWords } from "../../model/amounts.js";
 
 /** How many `git status` lines of one worktree are listed; the rest are counted. */
 export const LEFTOVER_LINES = 30;
-
-/** What a worktree's files changed, added or untracked are called. */
-export const CHANGES = "コミットしていない変更";
-/** And its branch's commits its upstream has not. */
-export const UNPUSHED = "push していないコミット";
 
 /** One worktree as read now: whether files are left in it, and what is left. */
 export interface WorktreeLeftovers {
@@ -100,22 +98,23 @@ export async function readLeftovers({
 			loose: 0,
 			left: [{ root, reason: `${UNRECORDED}（フォルダだけが残っている）` }],
 		};
-	const dirty = await readChanges(git, root);
+	const here = gitIn(git, root);
+	const dirty = await readChanges(here);
 	const branch = await readBranch(git, root);
 	const ahead = await readAhead(git, root, branch);
 	const shown = dirty.slice(0, LEFTOVER_LINES);
-	const left = shown.map((line) => ({ root, reason: line.trimEnd() }));
+	const left = shown.map(({ said }) => ({ root, reason: said }));
 	if (dirty.length > shown.length)
 		left.push({
 			root,
-			reason: `ほか ${String(dirty.length - shown.length)} 件（${CHANGES}）`,
+			reason: `${othersWords(dirty.length - shown.length)}（${UNCOMMITTED}）`,
 		});
 	if (ahead)
 		left.push({
 			root,
 			reason: `${countedWords(UNPUSHED, ahead)}${branch === undefined ? "" : `（ブランチ ${branch}。worktree を消してもブランチとコミットは残る）`}`,
 		});
-	const loose = await commitsOnNoBranch(git, root);
+	const loose = await commitsOnNoBranch(here);
 	left.push(...looseLeft(root, loose, told));
 	return {
 		root,

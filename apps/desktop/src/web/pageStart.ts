@@ -25,6 +25,7 @@ import {
   SIGN_OUT_AT,
   type CallAskWire,
   PHONE_STREAM_CALLS,
+  SCAN_ANOTHER_CODE,
   SIGN_IN_BY_CODE,
   type SignedInWire,
   STREAM_ALIVE,
@@ -142,8 +143,7 @@ export async function redeemSignInCode(
       console.warn("the sign-in could not be kept:", failureStack(error));
       return {
         kind: "signed-out",
-        message:
-          "このブラウザがページのデータを保存できないため、サインインできませんでした。プライベートブラウズを終了するか、サイトデータの保存を許可してから、DevHub で新しい QR コードを読み取ってください。",
+        message: `このブラウザがページのデータを保存できないため、サインインできませんでした。プライベートブラウズを終了するか、サイトデータの保存を許可してから、${SCAN_ANOTHER_CODE}`,
       };
     }
     return { kind: "signed-in" };

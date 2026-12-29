@@ -20,12 +20,14 @@ import type {
   Disposable,
   IndentOptions,
   TextBuffer,
+  HistoryWay,
 } from "./buffer";
 import { checkPlaces, checkRange, LINE_BREAK, linesOf } from "./buffer";
 import { compareRangesUsingEnds, rangesAfter, overlapIn } from "./cursors";
 import type { BufferId, CursorPlaces, Pos, Range, TextEdit } from "./types";
 import { comparePos, rangeEnd, rangeStart, range } from "./types";
 import { sharedEnds } from "../../model/lineDiff";
+import { isWhole } from "../../model/wholeNumber";
 
 const DEFAULT_OPTIONS: IndentOptions = {
   tabSize: 4,
@@ -38,18 +40,17 @@ interface Operation extends ContentRangeChange {
   readonly sortIndex: number;
 }
 
-interface Applied {
-  readonly inverse: readonly TextEdit[];
-  /** The event to fire, if the text changed. */
-  readonly event: ContentChange | undefined;
-  /** The edits as applied (line ends the buffer's), for a redo. */
-  readonly forward: readonly TextEdit[];
-}
-
 /** One `pushEditOperations` inside a group. */
 interface Step {
+  /** The edits as applied (line ends the buffer's), for a redo. */
   readonly forward: readonly TextEdit[];
   readonly inverse: readonly TextEdit[];
+}
+
+/** A step as it was made. */
+interface Applied extends Step {
+  /** The event to fire, if the text changed. */
+  readonly event: ContentChange | undefined;
 }
 
 interface Group {
@@ -151,7 +152,7 @@ export class StringBuffer implements TextBuffer {
   updateOptions(options: Partial<IndentOptions>): void {
     for (const name of ["tabSize", "indentSize"] as const) {
       const value = options[name];
-      if (value !== undefined && (!Number.isInteger(value) || value < 1)) {
+      if (value !== undefined && !isWhole(value, 1)) {
         throw new Error(`${name} ${String(value)} is not a positive integer`);
       }
     }
@@ -213,28 +214,32 @@ export class StringBuffer implements TextBuffer {
 
   undo(): CursorPlaces | undefined {
     this.open = false;
-    const group = this.past.pop();
-    if (!group) return undefined;
-    this.replay(
-      [...group.steps].reverse().map((step) => step.inverse),
-      "undo",
-      group.beforeAlternativeVersionId,
-    );
-    this.future.push(group);
-    return group.before;
+    const now = this.getValue();
+    for (let group = this.past.pop(); group; group = this.past.pop()) {
+      this.replay(
+        [...group.steps].reverse().map((step) => step.inverse),
+        "undo",
+        group.beforeAlternativeVersionId,
+      );
+      this.future.push(group);
+      if (this.getValue() !== now) return group.before;
+    }
+    return undefined;
   }
 
   redo(): CursorPlaces | undefined {
-    const group = this.future.pop();
-    if (!group) return undefined;
-    this.replay(
-      group.steps.map((step) => step.forward),
-      "redo",
-      group.afterAlternativeVersionId,
-    );
-    this.past.push(group);
-    this.open = false;
-    return group.after;
+    const now = this.getValue();
+    for (let group = this.future.pop(); group; group = this.future.pop()) {
+      this.replay(
+        group.steps.map((step) => step.forward),
+        "redo",
+        group.afterAlternativeVersionId,
+      );
+      this.past.push(group);
+      this.open = false;
+      if (this.getValue() !== now) return group.after;
+    }
+    return undefined;
   }
 
   onDidChangeContent(listener: (change: ContentChange) => void): Disposable {
@@ -345,7 +350,7 @@ export class StringBuffer implements TextBuffer {
   /** Undo or redo: batches of edits applied in turn, one event for all of them. */
   private replay(
     batches: readonly (readonly TextEdit[])[],
-    kind: "undo" | "redo",
+    kind: HistoryWay,
     alternativeVersionId: number,
   ): void {
     const old = this.getValue();

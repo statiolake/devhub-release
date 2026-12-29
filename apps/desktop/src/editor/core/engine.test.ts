@@ -341,6 +341,10 @@ describe("Esc cancels one thing at a time, then does nothing", () => {
 });
 
 describe("the engine loop", () => {
+  it("an IME commit a key waits for in insert mode is that key's alone", () => {
+    harness("|abc").keys("i<C-r>").commit("あ").is("|abc");
+  });
+
   it("an IME commit is a character argument, and dropped otherwise", () => {
     vim("|abc").keys("r").commit("あい").is("|あbc");
     const v = vim("|abc").keys("2d").commit("あ");

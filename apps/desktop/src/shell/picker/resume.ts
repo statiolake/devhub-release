@@ -15,6 +15,7 @@ import { createContext } from "react";
 /** How a picker stood when it closed. */
 export interface PickerStood {
   readonly query: string;
+  /** The row the person was on, by its id. */
   readonly active: string | undefined;
 }
 

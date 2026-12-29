@@ -5,6 +5,7 @@
  * is what the road calls it (`page.goto: `), before what went wrong.
  */
 
+import type { PageOperations } from "../../browserScript/protocol.js";
 import { programSaid } from "../../model/programSaid.js";
 import { Refusal } from "../../model/refusal.js";
 import { agentCommand } from "./agentAct.js";
@@ -80,10 +81,8 @@ export async function evaluate(
 }
 
 /** What a picture of a page is of, and how it is encoded. */
-export interface Picture {
-	readonly type: "png" | "jpeg";
-	/** The whole page, not only what is seen. */
-	readonly fullPage: boolean;
+export interface PagePicture
+	extends Pick<PageOperations["screenshot"]["takes"], "type" | "fullPage"> {
 	/** One element, all of it. */
 	readonly ref?: string;
 }
@@ -92,7 +91,7 @@ export interface Picture {
 export async function capture(
 	tab: BrowserTab,
 	client: MuxClient,
-	{ type, fullPage, ref }: Picture,
+	{ type, fullPage, ref }: PagePicture,
 ): Promise<string> {
 	const mayBeTaken = async (): Promise<void> => {
 		const shown = await screenshotRefusal(tab);

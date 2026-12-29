@@ -18,10 +18,9 @@
  * the drawn line's (`page/lineCompletion.ts`).
  */
 
-import { graphemes } from "../../model/graphemes";
 import { linesOf } from "./buffer";
 import { ACT_KEYS, ESCAPE_KEYS, isPlainChar } from "./keys";
-import { wordStartBefore } from "./text";
+import { nextGrapheme, previousGrapheme, wordStartBefore } from "./text";
 import type { Key } from "./types";
 
 /** What a line typed on the command line is for: `:` and the searches. */
@@ -144,18 +143,6 @@ export function cmdlineInsert(state: CmdlineState, text: string): CmdlineState {
   return text === "" ? state : edit(state, state.caret, state.caret, text);
 }
 
-/** The grapheme boundary before (or after) `caret`. */
-function graphemeStep(text: string, caret: number, dir: -1 | 1): number {
-  let before = 0;
-  for (const g of graphemes(text)) {
-    const end = g.index + g.text.length;
-    if (dir < 0 && end >= caret) return g.index < caret ? g.index : before;
-    if (dir > 0 && g.index >= caret) return end;
-    before = g.index;
-  }
-  return dir < 0 ? before : text.length;
-}
-
 function browse(
   state: CmdlineState,
   env: CmdlineEnv,
@@ -211,7 +198,7 @@ export function cmdlineKey(
   if (ESCAPE_KEYS.includes(key)) return { state, done: "cancel" };
   if (BACKSPACE.has(key)) {
     if (state.text === "") return { state, done: "cancel" };
-    const from = graphemeStep(state.text, state.caret, -1);
+    const from = previousGrapheme(state.text, state.caret);
     return { state: edit(state, from, state.caret, "") };
   }
   const filtered = FILTERED.get(key);
@@ -241,15 +228,15 @@ export function cmdlineKey(
     case "<End>":
       return caretAt(state.text.length);
     case "<Left>":
-      return caretAt(graphemeStep(state.text, state.caret, -1));
+      return caretAt(previousGrapheme(state.text, state.caret));
     case "<Right>":
-      return caretAt(graphemeStep(state.text, state.caret, 1));
+      return caretAt(nextGrapheme(state.text, state.caret));
     case "<Del>":
       return {
         state: edit(
           state,
           state.caret,
-          graphemeStep(state.text, state.caret, 1),
+          nextGrapheme(state.text, state.caret),
           "",
         ),
       };

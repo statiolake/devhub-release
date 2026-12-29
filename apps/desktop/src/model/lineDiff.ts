@@ -130,7 +130,11 @@ export function lineChanges(
   const was = a.slice(head, a.length - tail);
   const now = b.slice(head, b.length - tail);
   if (was.length === 0 && now.length === 0) return [];
-  const change = (from: number, count: number, old: readonly string[]) => ({
+  const change = (
+    from: number,
+    count: number,
+    old: readonly string[],
+  ): LineChange => ({
     start: count === 0 ? from : from + 1,
     count,
     was: old,

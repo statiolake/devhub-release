@@ -8,7 +8,8 @@ import { aDiagnostic } from "../../../../model/languageRequests.testKit";
 import { machineFile } from "../../../../model/workspaceFile";
 import { must, FakeTree, oneWindow } from "../../tree.testKit";
 import { describe, expect, it } from "vitest";
-import type { FileDiagnostics, LspHost } from "../../context";
+import type { FileDiagnostics } from "../../../../model/languageRequests";
+import type { LspHost } from "../../context";
 import { editBuffer } from "../../../session/buffers";
 import { currentBuffer } from "../../../session/model";
 import { openPath } from "../../../session/open";
@@ -92,7 +93,7 @@ describe(":diagnostics", () => {
     failing.v.keys(":diagnostics<CR>");
     await nextMoment();
     expect(failing.v.engine.message).toMatchObject({
-      text: "E: DevHub: host gone",
+      text: "DevHub: host gone",
       error: true,
     });
   });

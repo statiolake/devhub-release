@@ -1,3 +1,4 @@
+import { failureOf as failureIn } from "../../../model/failure.testKit.js";
 import { HostLinkFailure } from "./hostFailure.js";
 import { type JournalLine } from "./hostLink.js";
 /**
@@ -106,17 +107,5 @@ export async function readAll(
 	return seen;
 }
 
-export async function failureOf(
-	work: Promise<unknown>,
-): Promise<HostLinkFailure> {
-	const outcome = await work.then(
-		() => undefined,
-		(failure: unknown) => failure,
-	);
-	if (!(outcome instanceof HostLinkFailure)) {
-		throw new Error(`expected a HostLinkFailure, got ${String(outcome)}`, {
-			cause: outcome,
-		});
-	}
-	return outcome;
-}
+export const failureOf = (work: Promise<unknown>): Promise<HostLinkFailure> =>
+	failureIn(work, HostLinkFailure);

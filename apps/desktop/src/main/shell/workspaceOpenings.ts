@@ -12,6 +12,7 @@
  * somewhere else by the time it ends is told by a notice.
  */
 
+import type { Operations } from "./operations.js";
 import { domainRefusal } from "../../model/requestRefusals.js";
 import { ordinaryWorkspace } from "../../model/rowOffers.js";
 import {
@@ -29,7 +30,6 @@ import {
 import {
 	goTo,
 	type IntentOutcome,
-	type OperationId,
 	type UserIntent,
 } from "../../model/intents.js";
 import {
@@ -45,12 +45,13 @@ import { PortFailure } from "../terminal/ports.js";
 import type { KeyboardPlace } from "./keyboardPlace.js";
 import type { BoardNotice, BoardAction } from "./noticeBoard.js";
 import { noticeOf } from "./notices.js";
+import type { AppCoordinator } from "../../model/coordinator.js";
 
 /** Where an opened Workspace's row goes. */
 export type WorkspacePlacement = "automatic" | "below-selection";
 
 /** What is asked for, as `open_folder` has it. */
-type AskForWorkspace = Omit<
+export type AskForWorkspace = Omit<
 	Extract<UserIntent, { type: "open_folder" }>,
 	"type"
 >;
@@ -71,18 +72,15 @@ export interface WorkspaceOpeningsPorts {
 	 * An intent, answered once everything it started has ended; `began` is told
 	 * the operation it became before anything of it is carried out.
 	 */
-	readonly dispatch: (
-		intent: UserIntent,
-		began?: (operation: OperationId) => void,
-	) => Promise<IntentOutcome>;
+	readonly dispatch: Operations["dispatch"];
 	/** The Workspace an operation is opening that has its row (`AppCoordinator.rowOf`). */
-	readonly rowOf: (operation: OperationId) => WorkspaceId | undefined;
+	readonly rowOf: AppCoordinator["rowOf"];
 	/** What the Sidebar's order goes by, beside the model (`drawnSidebar`). */
 	readonly repositoryOf: RepositoryOf;
 	readonly directOf: DirectOf;
 	readonly keyboard: Pick<KeyboardPlace, "inSidebar">;
 	/** An intent of DevHub's own, nobody waiting for it. */
-	readonly dispatchOwn: (intent: UserIntent) => void;
+	readonly dispatchOwn: Operations["dispatchOwn"];
 	/** A Workspace's name, as its row says it. */
 	readonly labelOf: (workspaceId: WorkspaceId) => string;
 	readonly report: (notice: BoardNotice) => void;

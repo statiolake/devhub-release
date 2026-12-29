@@ -5,11 +5,11 @@
  * (`orchestrator/forks.test.ts`).
  */
 
+import { anOutcome } from "./operations.testKit.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { addRunningAgent } from "../../model/agents.testKit.js";
-import type { Config } from "../../model/config.js";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import { AgentProfile } from "../../model/agentProfile.js";
 import {
@@ -19,7 +19,7 @@ import {
 	type AgentId,
 } from "../../model/ids.js";
 import type { UserIntent } from "../../model/intents.js";
-import type { PurposePick } from "../../model/orchestratorPurposes.js";
+import type { PurposePick, Purpose } from "../../model/orchestratorPurposes.js";
 import { ownSessionMeta } from "../../model/ownSessions.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import {
@@ -33,6 +33,8 @@ import {
 	OrchestratorForks,
 	type OrchestratorForksPorts,
 } from "./orchestratorForks.js";
+import { fakeOf } from "../../model/fake.testKit.js";
+import { configWith } from "../../model/config.testKit.js";
 
 const HOME = workspaceId("550e8400-e29b-41d4-a716-4466554400d1");
 const LEADER = agentId("550e8400-e29b-41d4-a716-4466554400e1");
@@ -92,15 +94,15 @@ function world(
 	const forks: OrchestratorForks = new OrchestratorForks({
 		model: () => model,
 		config: () =>
-			({
+			configWith({
 				orchestrator: {
 					model: "opus",
 					effort: "high",
 					permissions: ["task"],
 				},
-			}) as unknown as Config,
+			}),
 		agents: () =>
-			({
+			fakeOf<ReturnType<OrchestratorForksPorts["agents"]>>("agents", {
 				conversations: {
 					of: (id: AgentId) =>
 						Promise.resolve({
@@ -119,10 +121,10 @@ function world(
 						return "send";
 					},
 				},
-			}) as unknown as ReturnType<OrchestratorForksPorts["agents"]>,
+			}),
 		askForAgent: (start, _context, tell) => {
 			asked.push(start);
-			tell(FORK);
+			tell?.(FORK);
 			knownAtLaunch.push(forks.isFork(FORK));
 			return Promise.resolve({
 				id: FORK,
@@ -135,7 +137,7 @@ function world(
 		dispatch: (intent) => {
 			dispatched.push(intent);
 			return options.renameFails === undefined
-				? Promise.resolve()
+				? Promise.resolve(anOutcome)
 				: Promise.reject(options.renameFails);
 		},
 		configuredProfile: (id) => ({ id }) as ConfiguredAgentProfile,
@@ -148,7 +150,7 @@ function world(
 		close: (id) => closed.push(id),
 	});
 	const service = forks.forService();
-	const start = (purpose?: string) =>
+	const start = (purpose?: Purpose) =>
 		service.start({
 			orchestratorId: LEADER,
 			label: "タスク 12",

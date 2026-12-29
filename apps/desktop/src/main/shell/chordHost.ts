@@ -12,6 +12,7 @@
  * nothing of commands, and what takes two parts together.
  */
 
+import { PREVIEW_NAME } from "../../model/editorSession.js";
 import { goTo } from "../../model/intents.js";
 import { type DirectOf, drawnSidebar } from "../../model/drawnOrder.js";
 import type { AppModel } from "../../model/appModel.js";
@@ -19,7 +20,6 @@ import { pageIntent } from "../../ipc/appShell.js";
 import { ORCHESTRATOR_CALLS } from "../../ipc/orchestrator.js";
 import { WINDOW_CALLS } from "../../ipc/window.js";
 import { chordHelpRows } from "../../model/chordHelp.js";
-import { type AgentId } from "../../model/ids.js";
 import { BROWSER_OPENER_LABELS } from "../../model/fileOpeners.js";
 import { ORCHESTRATOR_MODES } from "../../model/orchestratorModes.js";
 import { Refusal } from "../../model/refusal.js";
@@ -41,7 +41,7 @@ import { runNamedCommand, type ChordHost } from "./keyboard.js";
 import type { KeyboardPlace } from "./keyboardPlace.js";
 import type { LateServices } from "./lateServices.js";
 import type { MachineReach } from "./machineReach.js";
-import type { Notices } from "./notices.js";
+import { KEY_PRESSED, type Notices } from "./notices.js";
 import { openNotificationHistory } from "./notificationHistorySheet.js";
 import type { Operations } from "./operations.js";
 import type { OrchestratorHome } from "./orchestratorHome.js";
@@ -58,6 +58,7 @@ import { settingsWindowRecordsKeys } from "./settingsWindow.js";
 import type { WindowLook } from "./windowLook.js";
 import type { Containers } from "./workspaceContainers.js";
 import { ORCHESTRATOR_NAME } from "../../model/windowTitles.js";
+import type { HandOver } from "./handOver.js";
 
 /** What the commands act on. */
 export interface ChordHostParts {
@@ -93,7 +94,7 @@ export interface ChordHostParts {
 	readonly browserImport: BrowserImport;
 	readonly secrets: SecretsWiring;
 	/** An Agent handed to the Orchestrator, as its row's menu does it. */
-	readonly manageAgent: (agentId: AgentId) => void;
+	readonly manageAgent: HandOver["manageAgent"];
 }
 
 export function chordHost(parts: ChordHostParts): ChordHost {
@@ -131,7 +132,7 @@ export function chordHost(parts: ChordHostParts): ChordHost {
 		manageAgent,
 	} = parts;
 	const report = (failure: unknown) => {
-		notices.answerFailure(failure, "キー操作");
+		notices.answerFailure(failure, KEY_PRESSED);
 	};
 	const ground = (): CommandGround => {
 		const now = model();
@@ -145,6 +146,7 @@ export function chordHost(parts: ChordHostParts): ChordHost {
 			),
 			repositoryOf: repositoryStatus.repositoryOf,
 			directOf,
+			orchestrated: (id) => services.orchestrator.directTalk.orchestrated(id),
 			silent: (id) => machines.silenceOf(id).silence !== undefined,
 			recentlyClosed: saved.current.recently_closed.length,
 			browser:
@@ -202,7 +204,7 @@ export function chordHost(parts: ChordHostParts): ChordHost {
 					editors.toggleMarkdownPreview(workspaceId);
 				})
 				.catch((failure: unknown) => {
-					notices.answerFailure(failure, "Markdown プレビューの切り替え");
+					notices.answerFailure(failure, `${PREVIEW_NAME}の切り替え`);
 				});
 		},
 		"open-editor-file-in-browser": ({ workspaceId, where }) => {

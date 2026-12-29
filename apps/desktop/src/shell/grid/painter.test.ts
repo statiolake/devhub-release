@@ -50,12 +50,12 @@ describe("an icon's design box", () => {
 describe("Nerd Font icons in every pane", () => {
   it("lead every font stack of the grid, whatever the terminal font is", () => {
     for (const family of ["Menlo", '"JetBrains Mono"']) {
-      expect(fontOf({ size: 13, family } as never)).toContain(
+      expect(fontOf({ size: 13, lineHeight: 1, family })).toContain(
         `13px ${ICON_FAMILY}, `,
       );
     }
     expect(
-      fontOf({ size: 13, family: "Menlo" } as never, { bold: true } as never),
+      fontOf({ size: 13, lineHeight: 1, family: "Menlo" }, { bold: true }),
     ).toContain(`bold 13px ${ICON_FAMILY}`);
   });
 

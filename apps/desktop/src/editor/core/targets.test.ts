@@ -41,8 +41,7 @@ describe("a motion's text, for an operator", () => {
       motionTarget(lines, p(2, 2), p(1, 5), "linewise", undefined, 4),
     ).toEqual({
       type: "line",
-      startLine: 1,
-      endLine: 2,
+      lines: { start: 1, end: 2 },
     });
     // inclusive on a line end takes the line break
     expect(
@@ -70,8 +69,7 @@ describe("a motion's text, for an operator", () => {
       motionTarget(lines, p(1, 3), p(3, 1), "exclusive", undefined, 4),
     ).toEqual({
       type: "line",
-      startLine: 1,
-      endLine: 2,
+      lines: { start: 1, end: 2 },
     });
     expect(
       motionTarget(lines, p(1, 1), p(3, 1), "exclusive", undefined, 4),
@@ -102,15 +100,13 @@ describe("a motion's text, for an operator", () => {
     });
     expect(motionTarget(lines, p(1, 3), p(1, 5), "exclusive", "V", 4)).toEqual({
       type: "line",
-      startLine: 1,
-      endLine: 1,
+      lines: { start: 1, end: 1 },
     });
     expect(
       motionTarget(lines, p(1, 3), p(2, 2), "exclusive", "<C-v>", 4),
     ).toMatchObject({
       type: "block",
-      startLine: 1,
-      endLine: 2,
+      lines: { start: 1, end: 2 },
     });
   });
 });
@@ -131,7 +127,7 @@ describe("visual selections and blocks", () => {
 
   it("a block is a range per line, in screen cells", () => {
     const block = blockBetween(lines, p(1, 3), p(3, 2), 4);
-    expect(block).toMatchObject({ type: "block", startLine: 1, endLine: 3 });
+    expect(block).toMatchObject({ type: "block", lines: { start: 1, end: 3 } });
     if (block.type !== "block") throw new Error("not a block");
     // cells 2..4: "foo" on line 1, "z" past "ba" on line 2, the tab (cells 0-3) and "q" on line 3
     expect(block.ranges.map((r) => [r.startColumn, r.endColumn])).toEqual([
@@ -160,8 +156,7 @@ describe("merging targets", () => {
     endLine: number,
   ): OperatorTarget => ({
     type: "line",
-    startLine,
-    endLine,
+    lines: { start: startLine, end: endLine },
     cursor,
     start: { lineNumber: startLine, column: 1 },
   });
@@ -197,8 +192,7 @@ describe("merging targets", () => {
         });
       return {
         type: "block",
-        startLine,
-        endLine,
+        lines: { start: startLine, end: endLine },
         ranges,
         toEol: false,
         cursor,
@@ -239,10 +233,13 @@ describe("merging targets", () => {
     ]);
   });
 
-  it("throws on overlapping targets of different types", () => {
-    expect(() => mergeTargets([char(0, 1, 4), line(1, 1, 1)])).toThrow(
-      /only targets of one type merge/u,
-    );
+  it("merges what overlaps whole lines into them", () => {
+    expect(mergeTargets([char(1, 3, 6), line(0, 1, 1)])).toEqual([
+      line(0, 1, 1),
+    ]);
+    expect(mergeTargets([char(0, 1, 4), line(1, 1, 2)])).toEqual([
+      line(0, 1, 2),
+    ]);
   });
 });
 

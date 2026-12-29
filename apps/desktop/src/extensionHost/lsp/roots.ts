@@ -3,8 +3,9 @@
  * up), and the key of a server that runs at one.
  */
 
+import { isDenied } from "../../model/isMissing.js";
 import { meansAbsent } from "../../model/meansAbsent.js";
-import { isRootMarkerGlob } from "../../model/languageServerTable.js";
+import { isGlob } from "../../model/languageServerTable.js";
 import { existsSync, opendirSync, type Dir } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -12,7 +13,7 @@ import { globOf, type Glob } from "./glob.js";
 
 /**
  * The nearest ancestor of `path` holding one of `markers`, or `undefined`.
- * A glob marker (`isRootMarkerGlob`: `*.csproj`) is matched against each
+ * A glob marker (`isGlob`: `*.csproj`) is matched against each
  * directory's entries; a directory that cannot be listed holds none.
  */
 export function rootOf(
@@ -20,8 +21,8 @@ export function rootOf(
   markers: readonly string[],
 ): string | undefined {
   if (markers.length === 0) return undefined;
-  const names = markers.filter((marker) => !isRootMarkerGlob(marker));
-  const globs = markers.filter(isRootMarkerGlob).map(globOf);
+  const names = markers.filter((marker) => !isGlob(marker));
+  const globs = markers.filter(isGlob).map(globOf);
   let dir = dirname(path);
   for (;;) {
     if (names.some((marker) => existsSync(join(dir, marker)))) return dir;
@@ -63,17 +64,10 @@ function holdsMatch(dir: string, globs: readonly Glob[]): boolean {
 }
 
 function unreadable(failure: unknown): boolean {
-  const code = (failure as NodeJS.ErrnoException).code;
-  return meansAbsent(failure) || code === "EACCES" || code === "EPERM";
+  return meansAbsent(failure) || isDenied(failure);
 }
 
 /** A server's key: its name, and its root where one runs at each. */
 export function serverKey(name: string, root?: string): string {
   return root === undefined ? name : `${name}\0${root}`;
-}
-
-/** The name in a `serverKey`. */
-export function nameOfServerKey(key: string): string {
-  const end = key.indexOf("\0");
-  return end < 0 ? key : key.slice(0, end);
 }

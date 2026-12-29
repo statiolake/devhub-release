@@ -14,16 +14,11 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { argvWords, ENDING_SCRIPT, RESTART_SCRIPT } from "./hostScript.js";
 import { PROCESS_START } from "../../terminal/processTree.js";
-
-/** The gitignored scratch root; never the OS temp directory. */
-const SCRATCH_ROOT = fileURLToPath(
-	new URL("../../../../../../.spike/", import.meta.url),
-);
+import { SCRATCH_ROOT } from "./hostedAgent.testKit.js";
 
 const cleanups: (() => void)[] = [];
 

@@ -12,29 +12,23 @@ import type { AgentId } from "./ids.js";
 import type { OwnPlaces } from "./sidebarOrder.js";
 import { taskMark } from "./orchestrationIds.js";
 import { folderKey } from "./location.js";
-import type { MachineId } from "./machineId.js";
+import type { MachineFolder } from "./machineId.js";
 import { ordinaryWorkspace } from "./rowOffers.js";
 import { machineRanOn, ranIn } from "./taskAgents.js";
 import type { Task } from "./tasks.js";
 import type { Workspace } from "./workspace.js";
 
-/** A folder of a machine. */
-export interface Place {
-  readonly machine: MachineId;
-  readonly root: string;
-}
-
 /** What the rule is held against, as it is now. */
 export interface PlacesNow {
   readonly tasks: readonly Task[];
   /** The Workspace open on a folder. */
-  readonly openOn: (place: Place) => Workspace | undefined;
+  readonly openOn: (place: MachineFolder) => Workspace | undefined;
   /** DevHub's own: Scratch and the Orchestrator's. */
   readonly own: OwnPlaces;
 }
 
 /** A folder an Agent of the task was in. */
-export interface PlaceOfTask extends Place {
+export interface PlaceOfTask extends MachineFolder {
   /** The Workspace open on it now. */
   readonly workspace: Workspace | undefined;
   /** Why it is not the task's to remove; undefined: it is. */
@@ -46,7 +40,7 @@ type OfTask = Pick<Task, "id" | "agents">;
 /** Whether `place` is `task`'s own to remove, or why it stays. */
 export function placeOfTask(
   task: OfTask,
-  { machine, root }: Place,
+  { machine, root }: MachineFolder,
   now: PlacesNow,
 ): PlaceOfTask {
   const workspace = now.openOn({ machine, root });
@@ -68,10 +62,10 @@ export function placeOfTask(
  */
 export function placesOfTask(
   task: OfTask,
-  here: readonly Place[],
+  here: readonly MachineFolder[],
   now: PlacesNow,
 ): readonly PlaceOfTask[] {
-  const places = new Map<string, Place>();
+  const places = new Map<string, MachineFolder>();
   const ran = task.agents.flatMap((agent) =>
     agent.folder === undefined
       ? []
@@ -100,12 +94,11 @@ function heldByWorkspace(
 
 function heldByTask(
   { id }: OfTask,
-  { machine, root }: Place,
+  place: MachineFolder,
   { tasks }: PlacesNow,
 ): string | undefined {
   const other = tasks.find(
-    (one) =>
-      one.id !== id && one.agents.some((agent) => ranIn(agent, machine, root)),
+    (one) => one.id !== id && one.agents.some((agent) => ranIn(agent, place)),
   );
   return other === undefined
     ? undefined

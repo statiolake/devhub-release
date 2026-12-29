@@ -5,11 +5,19 @@
  * wiring, the engine, the host link and its scripts are the real ones.
  */
 
+/**
+ * A kept conversation is read from its host's files, whatever keeps programs
+ * from being started: the login shell that has not answered, a folder nobody
+ * has said is trusted. Only what starts its CLI again waits for those. The
+ * wiring, the engine, the host link and its scripts are the real ones.
+ */
+
 import {
 	claudeInit,
 	claudeMessage,
 	claudeResult,
 } from "../agent/conversation/claudeCli.testKit.js";
+import { Declined } from "../../model/refusal.js";
 import { workspaceFailure } from "../../model/failure.js";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -19,21 +27,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import { AppModel } from "../../model/appModel.js";
 import { agentId, workspaceId } from "../../model/ids.js";
-import { Workspace } from "../../model/workspace.js";
-import { workspaceLocation } from "../../model/location.js";
 import { newPendingId } from "../../model/conversation.js";
-import { NO_GOAL_JUDGE } from "../agent/conversation/ports.testKit.js";
-import {
-	AGENTS_OFF,
-	memoryRecords,
-} from "../agent/conversation/limitResume.testKit.js";
 import { agentStateDirectory } from "../agent/conversation/hostCommand.js";
 import { engineOn } from "../agentEngine/inMain.testKit.js";
 import type { PtyServer } from "../pty/ptyServer.js";
 import { LocalRuntime } from "../runtime/local.js";
 import { SYSTEM_ENVIRONMENT } from "../runtime/machineScript.js";
-import { FolderTrustRefused } from "../trust/folderTrust.js";
 import { wireAgents, type AgentWiringOptions } from "./agentWiring.js";
+import { wireAgentsWith } from "./agentWiring.testKit.js";
+import { localWorkspace } from "../../model/workspaces.testKit.js";
 
 const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000e1");
 const AGENT = agentId("00000000-0000-4000-8000-0000000000e2");
@@ -72,12 +74,7 @@ async function kept(
 	await writeFile(join(directory, "in.log"), "");
 	await writeFile(join(directory, "err"), "");
 	execFileSync("mkfifo", [join(directory, "in")]);
-	const model = new AppModel(
-		new Workspace(
-			WORKSPACE,
-			workspaceLocation({ kind: "local", path: "/srv/api" }),
-		),
-	);
+	const model = new AppModel(localWorkspace("/srv/api", WORKSPACE));
 	addRunningAgent(model, WORKSPACE, AGENT, claude);
 	const engine = engineOn(
 		() => new LocalRuntime(() => Promise.resolve(SYSTEM_ENVIRONMENT)),
@@ -85,19 +82,14 @@ async function kept(
 	over.push(() => engine.dispose());
 	const machine = new LocalRuntime();
 	machine.home = () => Promise.resolve(home);
-	const agents = wireAgents({
+	const agents = wireAgentsWith({
 		// tmux is a program too.
 		ptys: () => never<PtyServer>(),
 		model: () => model,
 		machineRuntime: () => machine,
 		report: () => undefined,
-		clientVersion: "0.0.0-test",
 		profileTag: TAG,
-		settings: AGENTS_OFF,
-		heldMessages: memoryRecords(),
-		goalJudge: NO_GOAL_JUDGE,
 		engine,
-		observed: () => undefined,
 		folderTrust: { check },
 	});
 	over.push(() => agents.conversations.registry.close(AGENT));
@@ -119,7 +111,7 @@ describe("a kept conversation", { timeout: 20_000 }, () => {
 	it.each([
 		[
 			"its folder is not trusted",
-			new FolderTrustRefused("not trusted", "フォルダーが信頼されていません。"),
+			new Declined("not trusted", "フォルダーが信頼されていません。"),
 			"フォルダーが信頼されていません。",
 		],
 		[

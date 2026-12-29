@@ -1,3 +1,6 @@
+import type { GitHubItem } from "../../../model/github.js";
+import { parseGitHubItemUrl } from "../../../model/github.js";
+import { itemAt } from "../../../model/github.testKit.js";
 /**
  * The `devhub --tell` lines DevHub writes for whoever runs them (the charter,
  * what it sends, the skills, `--help`'s sentences, a refusal's way on), read
@@ -22,7 +25,13 @@ import { hasJapanese } from "../../../model/japaneseText.js";
 import { treeOf } from "../../../model/sourceImports.testKit.js";
 import { blankText } from "../../../model/blankText.js";
 import { isOneOf } from "../../../model/oneOf.js";
-import { PROXY_ANSWER } from "../../../model/ruleCards.js";
+import {
+	DECOY_VERDICT,
+	FOR_WHY,
+	MEMBER_WORDS,
+	PROXY_ANSWER,
+	PROXY_RELEASE,
+} from "../../../model/ruleCards.js";
 import { anAgentId } from "../../../model/ids.testKit.js";
 import type { TaskId } from "../../../model/orchestrationIds.js";
 import ts from "typescript";
@@ -49,7 +58,13 @@ import { THIS_MACHINE } from "../../../model/machineId.js";
 const PUT_IN = "\u0001";
 /** The parts of a line several texts share, by the constant that says them. */
 const PARTS: ReadonlyMap<string, string> = new Map(
-	Object.entries({ PROXY_ANSWER }),
+	Object.entries({
+		DECOY_VERDICT,
+		FOR_WHY,
+		MEMBER_WORDS,
+		PROXY_ANSWER,
+		PROXY_RELEASE,
+	}),
 );
 /** What a line DevHub writes begins with where it is whole. */
 const TYPED = "devhub --tell ";
@@ -470,7 +485,7 @@ async function missingOf(command: Starting): Promise<string | undefined> {
 	};
 	const workspace = names.workspace ?? "w";
 	const pull = names.url !== undefined && /\/pull\//u.test(names.url);
-	const issue = pull ? ISSUE : names.url;
+	const issue = parseGitHubItemUrl(pull ? ISSUE : (names.url ?? ""));
 	const ports = fakeOf<TellPorts>("TellPorts", {
 		workspaces: () => [
 			{
@@ -517,8 +532,9 @@ async function missingOf(command: Starting): Promise<string | undefined> {
 				id: names.task,
 				agents: [],
 				...(issue === undefined ? {} : { issue }),
-				pulls: pull ? [names.url!] : [],
+				pulls: pull ? [itemAt(names.url!)] : [],
 			}),
+			presentItem: (item: GitHubItem) => item,
 		},
 		forks: { isFork: () => false },
 		orchestratorRow: { configuredRoot: () => undefined, start: begun },
@@ -527,7 +543,7 @@ async function missingOf(command: Starting): Promise<string | undefined> {
 		...agentStartVerbs(ports, SYSTEM_CLOCK),
 		...issueVerbs(ports, SYSTEM_CLOCK),
 		...workspaceVerbs(ports),
-		...orchestratorVerbs(ports, fakeOf("VerbTable", {})),
+		...orchestratorVerbs(ports, SYSTEM_CLOCK, fakeOf("VerbTable", {})),
 	};
 	const caller = {
 		machine: THIS_MACHINE,

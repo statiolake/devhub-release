@@ -58,7 +58,7 @@ describe("CTRL-] and gd with a server", () => {
     v.keys("<C-]>");
     features.requests[0].reject(new Error("boom"));
     await nextMoment();
-    expect(v.engine.message?.text).toBe("E: fake-ls: boom");
+    expect(v.engine.message?.text).toBe("fake-ls: boom");
     expect(v.cursors.cursors[0].head).toEqual({ lineNumber: 1, column: 3 });
   });
 
@@ -87,7 +87,7 @@ describe("CTRL-] and gd with a server", () => {
     v.keys("<C-]>");
     features.requests[0].resolve([]);
     await nextMoment();
-    expect(v.engine.message?.text).toBe("E: fake-ls: 定義が見つかりません");
+    expect(v.engine.message?.text).toBe("fake-ls: 定義が見つかりません");
   });
 });
 
@@ -96,7 +96,7 @@ describe("without a provider", () => {
     const { v, features } = setup("fo|o", []);
     v.keys("<C-]>");
     expect(v.engine.message?.text).toBe(
-      "E: rust の言語サーバーはどれも定義を提供していません",
+      "rust の言語サーバーはどれも定義を提供していません",
     );
     expect(features.requests).toHaveLength(0);
   });

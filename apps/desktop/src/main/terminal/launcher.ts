@@ -4,10 +4,10 @@
  * (`SshRuntime.terminalLauncher`).
  */
 
+import type { MachineSkill } from "../runtime/runtime.js";
 import { LIVE_DIRECTORY } from "../runtime/machineHome.js";
 import { skillFileIn } from "../../model/skillFile.js";
-import type { MachineId } from "../../model/machineId.js";
-import { devhubLine } from "../cli/devhubLine.js";
+import { type DevhubReached, devhubLine } from "../cli/devhubLine.js";
 import { remoteProfileTag } from "../runtime/profileTag.js";
 import { posix } from "node:path";
 import { shellQuote, GENERATED } from "../../model/shellQuote.js";
@@ -40,12 +40,11 @@ export const REMOTE_CLI_DIRECTORY_PREFIX = "bin";
  * the truth rather than an omission — DevHub runs on the machine the window is
  * on, and nothing over here can start it.
  */
-export function remoteCliScript(request: {
+export function remoteCliScript(
 	/** The installed `devhub` binary on that machine. */
-	readonly execPath: string;
-	readonly socketPath: string;
-	readonly machine: MachineId;
-}): string {
+	execPath: string,
+	reached: Required<Pick<DevhubReached, "controlSocket" | "machine">>,
+): string {
 	return [
 		"#!/bin/sh",
 		`${GENERATED} Written at every start: do not copy.`,
@@ -53,15 +52,11 @@ export function remoteCliScript(request: {
 		"# The paths below name one running DevHub, on the machine its window is",
 		"# on, reached over a socket forwarded onto this one. They are rewritten",
 		"# every time that DevHub starts.",
-		`if [ ! -x ${shellQuote(request.execPath)} ]; then`,
-		`\techo ${shellQuote(`devhub: ${request.execPath} is not there to run, so there is nothing here that can reach DevHub.`)} >&2`,
+		`if [ ! -x ${shellQuote(execPath)} ]; then`,
+		`\techo ${shellQuote(`devhub: ${execPath} is not there to run, so there is nothing here that can reach DevHub.`)} >&2`,
 		"\texit 1",
 		"fi",
-		devhubLine(
-			{ controlSocket: request.socketPath, machine: request.machine },
-			request.execPath,
-			'"$@"',
-		),
+		devhubLine(reached, execPath, '"$@"'),
 		"",
 	].join("\n");
 }
@@ -74,17 +69,12 @@ export interface RemoteTerminalPaths {
 	readonly socket: string;
 	/** The directory the `devhub` shim is in, and the one added to the pane PATH. */
 	readonly cliBinDirectory: string;
-	/** The shim itself. */
-	readonly cli: string;
 	/**
-	 * The `/devhub` skill's root for Agents on that machine — the directory
-	 * Claude's `--add-dir=` names; the SKILL.md is under
-	 * `.claude/skills/devhub/`. Tagged like the bin directory, because the
-	 * skill names that DevHub's `devhub` by its full path.
+	 * The `/devhub` skill for Agents on that machine, and the shim itself, the
+	 * `cli` it names by its full path. Its root is tagged like the bin
+	 * directory for that; the SKILL.md is under `.claude/skills/devhub/`.
 	 */
-	readonly skillRoot: string;
-	/** The SKILL.md itself. */
-	readonly skillFile: string;
+	readonly skill: MachineSkill;
 }
 
 /** Where all of it goes on the far machine, from its `$HOME` and the control socket's tag. */
@@ -95,18 +85,20 @@ export function remoteTerminalPaths(request: {
 	const directory = posix.join(request.home, LIVE_DIRECTORY.terminal);
 	const own = (name: string) =>
 		remoteOwnPath(request.home, name, request.controlSocketPath);
-	const skillRoot = own("skill");
+	const root = own("skill");
 	const cliBinDirectory = remoteCliBinDirectory(
 		request.home,
 		request.controlSocketPath,
 	);
 	return {
 		directory,
-		skillRoot,
-		skillFile: skillFileIn(skillRoot, "devhub"),
+		skill: {
+			root,
+			skillFile: skillFileIn(root, "devhub"),
+			cli: posix.join(cliBinDirectory, REMOTE_CLI_NAME),
+		},
 		socket: `${own("control")}.sock`,
 		cliBinDirectory,
-		cli: posix.join(cliBinDirectory, REMOTE_CLI_NAME),
 	};
 }
 

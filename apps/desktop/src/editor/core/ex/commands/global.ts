@@ -4,26 +4,34 @@
  * not), then run an ex command on each marked line in turn, the cursor on
  * it. The marks follow the commands' edits (`followGlobalLines`): a line
  * they delete, or join to the one before, is not visited. The whole line is
- * one undo step (`runEx`); a command that fails stops it. After it the
- * cursor is on the first non-blank of the line the last command left it on.
+ * one undo step (`runEx`); a command that fails stops it. The cursor stays
+ * where the last command left it.
  *
  * `:g/pat/` and `:g/pat/p` show the matching lines (there is no `:print`
- * entry; `p` is `:g`'s default). With no match `Pattern not found` is a
- * message, as Vim's. `:g` and `:v` make the pattern the last search and
+ * entry; `p` is `:g`'s default). With no match, that nothing was found is
+ * a message, not an error, as in Vim. `:g` and `:v` make the pattern the last search and
  * substitute pattern.
  */
 
-import { linesIn } from "../../lineSpans";
+import { withoutIndent } from "../../text";
+import { coded, vimError } from "../../../../model/vimErrors";
+import { spanHas, linesIn } from "../../lineSpans";
 import { lineEnd } from "../../buffer";
-import { primaryOf } from "../../types";
 import { deletedLines } from "../../actions/marks";
 import { LineReader, mayDelimit } from "../../../../model/lineHead";
 import { mapPos } from "../../cursors";
 import type { ExContext, Pos } from "../../context";
+import { primaryOf, type TextEdit } from "../../types";
 import { defineEx, defineHook, defineState } from "../../registry";
-import { compiled, joinedLines, matchCaseFor, takePattern } from "../../search";
+import {
+  compiled,
+  joinedLines,
+  casedFor,
+  patternShown,
+  takePattern,
+  type Pattern,
+} from "../../search";
 import { lastSubstitute, NO_FLAGS } from "../lastSubstitute";
-import { firstNonBlankOf } from "../../targets";
 
 /** The lines still to visit, as the positions of their ends; `undefined` when no `:g` is running. */
 const marked = defineState<readonly Pos[] | undefined>({
@@ -35,16 +43,31 @@ const marked = defineState<readonly Pos[] | undefined>({
 /** `/pat/cmd`: the pattern and the command (default `p`); `undefined` for a delimiter that is a letter or blank. */
 export function parseGlobal(
   args: string,
-): { pattern: string; command: string } | undefined {
+): (Pattern & { readonly command: string }) | undefined {
   const d = args[0];
   if (!mayDelimit(d)) return undefined;
   const r = new LineReader(args, 1);
-  const pattern = r.pattern(d);
-  const command = args.slice(r.i).trimStart();
-  return { pattern, command: command === "" ? "p" : command };
+  const { text: pattern, typed } = r.pattern(d);
+  const command = withoutIndent(args.slice(r.i));
+  return { pattern, typed, command: command === "" ? "p" : command };
 }
 
-/** The marked lines follow the edits: a deleted line goes, lines joined into one are visited once. */
+/**
+ * Whether `edit` leaves no line in place of line `lineNumber`: it deletes
+ * it, or joins it to the one before (as many of the lines after the edit's
+ * first go as it has fewer line breaks than it takes).
+ */
+function takesAway(edit: TextEdit, lineNumber: number): boolean {
+  const whole = deletedLines(edit);
+  if (whole) return spanHas(whole, lineNumber);
+  const { range, text } = edit;
+  const into = lineNumber - range.startLineNumber;
+  const wholeLines = range.startColumn === 1 && range.endColumn === 1;
+  const last = wholeLines ? range.endLineNumber - 1 : range.endLineNumber;
+  return into > 0 && lineNumber <= last && into > text.split("\n").length - 1;
+}
+
+/** The marked lines follow the edits: a line deleted or joined to the one before goes. */
 export const followGlobalLines = defineHook({
   id: "global.followLines",
   on: "bufferChange",
@@ -54,18 +77,8 @@ export const followGlobalLines = defineHook({
     const edits = event.changes;
     const next: Pos[] = [];
     for (const pos of lines) {
-      const gone = edits.some(
-        (e) =>
-          deletedLines(e) !== undefined &&
-          pos.lineNumber >= e.range.startLineNumber &&
-          pos.lineNumber <= e.range.endLineNumber - 1,
-      );
-      if (gone) continue;
-      const mapped = mapPos(pos, edits, "left");
-      if (mapped.deleted) continue;
-      const last = next[next.length - 1];
-      if (last && last.lineNumber === mapped.pos.lineNumber) continue;
-      next.push(mapped.pos);
+      if (edits.some((e) => takesAway(e, pos.lineNumber))) continue;
+      next.push(mapPos(pos, edits, "left").pos);
     }
     ctx.set(marked, next);
   },
@@ -79,28 +92,28 @@ function run(
 ): void {
   const running = ctx.get(marked) !== undefined;
   if (running && hasRange) {
-    ctx.error("E147: :global の中では範囲付きの :global を使えません");
+    ctx.error(coded("E147", ":global の中では範囲付きの :global を使えません"));
     return;
   }
   const parsed =
-    args.trim() === "" ? { pattern: "", command: "p" } : parseGlobal(args);
+    args === "" ? { pattern: "", command: "p" } : parseGlobal(args);
   if (parsed === undefined) {
-    ctx.error("E146: 正規表現は英字では区切れません");
+    ctx.error(coded("E146", "正規表現は英字では区切れません"));
     return;
   }
   const { command } = parsed;
-  const wanted = takePattern(ctx, parsed.pattern);
+  const wanted = takePattern(ctx, parsed);
   if ("error" in wanted) {
     ctx.error(wanted.error);
     return;
   }
-  const { pattern, noSmartcase } = wanted;
-  const matchCase = matchCaseFor(ctx, wanted);
+  const { pattern, typed, noSmartcase } = wanted;
   const substitute = ctx.get(lastSubstitute);
   ctx.set(lastSubstitute, {
     pattern,
+    typed,
     noSmartcase: noSmartcase === true,
-    replacement: substitute?.replacement ?? "",
+    replacement: substitute?.replacement,
     flags: substitute?.flags ?? NO_FLAGS,
   });
 
@@ -115,7 +128,7 @@ function run(
       ]
     : (ctx.command.spans ?? [{ start: 1, end: lineCount }]);
   const text = joinedLines(ctx.buffer);
-  const regex = compiled(pattern, matchCase);
+  const regex = compiled(casedFor(ctx, wanted));
   const hit = new Set<number>();
   for (const span of spans) {
     for (let l = span.start; l <= span.end; ) {
@@ -132,8 +145,8 @@ function run(
   if (lines.length === 0) {
     ctx.message(
       invert
-        ? `パターンが全ての行で見つかりました: ${pattern}`
-        : `見つかりません: ${pattern}`,
+        ? `パターンが全ての行で見つかりました: ${patternShown(wanted)}`
+        : vimError.notFound(patternShown(wanted)).words,
     );
     return;
   }
@@ -159,11 +172,6 @@ function run(
   } finally {
     ctx.set(marked, outer);
   }
-  // As Vim's: the cursor on the first non-blank of the line the commands
-  // left it on (`ctx.cursors` is where it was before them).
-  const now = ctx.cursorsNow;
-  const lineNumber = primaryOf(now).head.lineNumber;
-  ctx.placeCursors([firstNonBlankOf(ctx.buffer, lineNumber)], 0);
 }
 
 export const global = defineEx({
@@ -174,6 +182,7 @@ export const global = defineEx({
   range: true,
   bang: true,
   args: "raw",
+  text: true,
   run(ctx, command) {
     run(ctx, command.args, command.bang, command.spans !== undefined);
   },
@@ -186,6 +195,7 @@ export const vglobal = defineEx({
   abbreviation: "v",
   range: true,
   args: "raw",
+  text: true,
   run(ctx, command) {
     run(ctx, command.args, true, command.spans !== undefined);
   },

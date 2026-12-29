@@ -33,26 +33,28 @@ function extension(
 ): BrokerExtension {
 	return aBrokerExtension({
 		repository,
-		manifest: { parts, version: "0.3.0" } as unknown as ExtensionManifest,
+		manifest: fakeOf<ExtensionManifest>("ExtensionManifest", {
+			parts,
+			version: "0.3.0",
+		}),
 		approved,
 		directory: "/mac/dir",
 	});
 }
 
-const part = (id: string, command: string[]) =>
-	({
-		main: "p.js",
-		capabilities: [],
-		servers: [
-			{
-				id,
-				command,
-				languages: ["pahcer"],
-				initializationOptions: {},
-				settings: {},
-			},
-		],
-	}) as unknown as NonNullable<ExtensionManifest["parts"]["toolchain"]>;
+const part = (id: string, command: string[]) => ({
+	main: "p.js",
+	capabilities: [],
+	servers: [
+		{
+			id,
+			command,
+			languages: ["pahcer"],
+			initializationOptions: {},
+			settings: {},
+		},
+	],
+});
 
 describe("the servers a host runs", () => {
 	it("are the settings' for a toolchain host alone, a package's resolved by the packages", async () => {
@@ -75,7 +77,9 @@ describe("the servers a host runs", () => {
 				},
 			},
 		};
-		const place = { names: { host: "box" } } as never;
+		const place = fakeOf<ToolchainRuntime>("Runtime", {
+			names: { host: "box" },
+		});
 		const asked: string[] = [];
 		const packages = {
 			installed: (
@@ -136,7 +140,10 @@ describe("the servers a host runs", () => {
 				},
 			},
 		};
-		const place = { id: "box", names: { host: "box" } } as never;
+		const place = fakeOf<ToolchainRuntime>("Runtime", {
+			id: "box",
+			names: { host: "box" },
+		});
 		let finish: (wire: HostedServer) => void = () => undefined;
 		const packages = {
 			installed: () => {
@@ -155,7 +162,7 @@ describe("the servers a host runs", () => {
 				told += 1;
 			},
 			1,
-			() => new Date(2026, 0, 1, 10, 0, 0),
+			() => new Date(2026, 0, 1, 10, 0, 0).getTime(),
 		);
 		expect(first.map((one) => [one.name, one.installing])).toEqual([
 			[
@@ -194,7 +201,7 @@ describe("the servers a host runs", () => {
 									},
 								],
 							},
-						} as unknown as ExtensionManifest["parts"],
+						},
 						{ toolchain: [] },
 					),
 				],
@@ -230,7 +237,7 @@ describe("the servers a host runs", () => {
 		expect(servers).toEqual([
 			expect.objectContaining({
 				name: "ruff",
-				source: { kind: "part", extension: "o/python" },
+				source: { kind: "part", repository: "o/python" },
 				command: [
 					"/delivered/python",
 					"-I",
@@ -250,7 +257,7 @@ describe("the servers a host runs", () => {
 			{
 				server: expect.objectContaining({
 					name: "ruff",
-					source: { kind: "part", extension: "o/python" },
+					source: { kind: "part", repository: "o/python" },
 					command: ["ruff", "server", "--config=/workspaces/w/ruff.toml"],
 					languages: ["python"],
 					initOptionsSection: "ruff",
@@ -377,7 +384,7 @@ describe("the servers a host runs", () => {
 		expect(servers).toEqual([
 			{
 				name: "tool-ls",
-				source: { kind: "part", extension: "o/tools" },
+				source: { kind: "part", repository: "o/tools" },
 				command: [
 					"/home/x/.devhub-server/ext/o/tools/server/ls",
 					"/home/x/.devhub-server/ext/o/tools/../theirs/cfg",
@@ -397,7 +404,7 @@ describe("the servers a host runs", () => {
 			// Not delivered: unavailable with why, not left out.
 			{
 				name: "far",
-				source: { kind: "part", extension: "o/far" },
+				source: { kind: "part", repository: "o/far" },
 				command: ["f"],
 				languages: ["pahcer"],
 				rootMarkers: [],
@@ -418,20 +425,19 @@ describe("the servers a host runs", () => {
 
 	it("are a ui part's for the UI host: approved, ${root} and a taken name refused, said", async () => {
 		const said: string[] = [];
-		const ui = (id: string, command: string[]) =>
-			({
-				main: "ui.js",
-				capabilities: [],
-				servers: [
-					{
-						id,
-						command,
-						languages: ["*"],
-						initializationOptions: {},
-						settings: {},
-					},
-				],
-			}) as unknown as NonNullable<ExtensionManifest["parts"]["ui"]>;
+		const ui = (id: string, command: string[]) => ({
+			main: "ui.js",
+			capabilities: [],
+			servers: [
+				{
+					id,
+					command,
+					languages: ["*"],
+					initializationOptions: {},
+					settings: {},
+				},
+			],
+		});
 		let asked = 0;
 		const servers = await uiServersWire(
 			[
@@ -514,7 +520,7 @@ describe("the servers a host runs", () => {
 									statusCommand: "dashboard",
 								},
 							],
-						} as unknown as NonNullable<ExtensionManifest["parts"]["ui"]>,
+						},
 					},
 					{ ui: ["host.exec"] },
 				),
@@ -558,7 +564,7 @@ describe("the servers a host runs", () => {
 									statusPage: true,
 								},
 							],
-						} as unknown as NonNullable<ExtensionManifest["parts"]["ui"]>,
+						},
 					},
 					{ ui: ["host.exec"] },
 				),

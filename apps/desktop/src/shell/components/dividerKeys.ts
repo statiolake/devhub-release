@@ -3,20 +3,21 @@
  * one (`Divider.tsx`, and a web frame's `<dh-splitter>`).
  */
 
+import type { SplitAxis } from "../../model/layoutShape";
 import { isChord } from "../../model/keyPress";
 
 /** How far one press moves it, in pixels. */
 export const DIVIDER_STEP_PX = 16;
 
 /** Which way the line itself lies, between sides that lie along `axis`. */
-export function dividerLies(axis: "row" | "column"): "vertical" | "horizontal" {
+export function dividerLies(axis: SplitAxis): "vertical" | "horizontal" {
   return axis === "row" ? "vertical" : "horizontal";
 }
 
 /** How far `event` moves a divider whose two sides lie along `axis`; undefined: it is no key of a divider's. */
 export function dividerStep(
   event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey">,
-  axis: "row" | "column",
+  axis: SplitAxis,
 ): number | undefined {
   if (isChord(event)) return undefined;
   const [back, forth] =

@@ -23,6 +23,7 @@
  * that no source file here holds a key's header as text.
  */
 
+import { SETTINGS_FILE_NAME } from "../../../model/workspaceSettings.js";
 import {
 	createCipheriv,
 	createDecipheriv,
@@ -40,20 +41,25 @@ import { bcryptPbkdf } from "./bcryptPbkdf.js";
 import { WireReader, WireWriter } from "./sshWire.js";
 import { Refusal } from "../../../model/refusal.js";
 
-const CHECK_PASSPHRASE =
-	"settings.toml の [[ssh.keys]] の passphrase が指す値を確かめてください。";
+const CHECK_PASSPHRASE = `${SETTINGS_FILE_NAME} の [[ssh.keys]] の passphrase が指す値を確かめてください。`;
 
 /** A key's type as its blob names it. */
-export type SshKeyType =
-	| "ssh-ed25519"
-	| "ssh-rsa"
-	| "ecdsa-sha2-nistp256"
-	| "ecdsa-sha2-nistp384"
-	| "ecdsa-sha2-nistp521";
+export type SshKeyType = "ssh-ed25519" | "ssh-rsa" | EcdsaType;
 
 /** The agent protocol's sign request flags for RSA (`SSH_AGENT_RSA_SHA2_*`). */
 export const RSA_SHA2_256 = 2;
 export const RSA_SHA2_512 = 4;
+
+/** The hash each of an RSA key's signature algorithms signs. */
+const RSA_HASHES = {
+	"rsa-sha2-512": "sha512",
+	"rsa-sha2-256": "sha256",
+	"ssh-rsa": "sha1",
+} as const;
+type RsaAlgorithm = keyof typeof RSA_HASHES;
+
+const isRsaAlgorithm = (name: string): name is RsaAlgorithm =>
+	Object.hasOwn(RSA_HASHES, name);
 
 /** A key held in memory: its public blob, and a way to sign with it. */
 export interface HeldKey {
@@ -232,7 +238,7 @@ function parseOpenssh(text: string, passphrase: string | undefined): HeldKey {
 			const cipher = OPENSSH_CIPHERS[cipherName];
 			if (cipher === undefined)
 				throw new SshKeyRefused(
-					`この鍵は ${cipherName} で暗号化されていて、DevHub はその暗号を読めません (読めるのは aes128/192/256-ctr、-cbc、aes256-gcm@openssh.com)。ssh-keygen -p -Z aes256-ctr -f <鍵> で暗号を変えてから保存し直してください。`,
+					`この鍵は ${cipherName} で暗号化されていて、DevHub はその暗号を読めません (読めるのは ${Object.keys(OPENSSH_CIPHERS).join("、")})。ssh-keygen -p -Z aes256-ctr -f <鍵> で暗号を変えてから保存し直してください。`,
 				);
 			if (kdfName !== "bcrypt")
 				throw new SshKeyRefused(
@@ -418,7 +424,11 @@ function parsePem(text: string, passphrase: string | undefined): HeldKey {
 			);
 			if (type === undefined)
 				throw new SshKeyRefused(
-					`ECDSA の曲線 ${String(jwk.crv)} を SSH は使えません (使えるのは P-256、P-384、P-521)。`,
+					`ECDSA の曲線 ${String(jwk.crv)} を SSH は使えません (使えるのは ${Object.values(
+						CURVES,
+					)
+						.map((one) => one.jwk)
+						.join("、")})。`,
 				);
 			return heldKey(type, key, "");
 		}
@@ -474,15 +484,15 @@ function signWith(
 			.string(cryptoSign(null, data, key))
 			.bytes();
 	if (type === "ssh-rsa") {
-		const [name, hash] =
+		const name: RsaAlgorithm =
 			(flags & RSA_SHA2_512) !== 0
-				? ["rsa-sha2-512", "sha512"]
+				? "rsa-sha2-512"
 				: (flags & RSA_SHA2_256) !== 0
-					? ["rsa-sha2-256", "sha256"]
-					: ["ssh-rsa", "sha1"];
+					? "rsa-sha2-256"
+					: "ssh-rsa";
 		return new WireWriter()
 			.string(name)
-			.string(cryptoSign(hash, data, key))
+			.string(cryptoSign(RSA_HASHES[name], data, key))
 			.bytes();
 	}
 	const curve = CURVES[type];
@@ -547,17 +557,11 @@ export function verifySignature(
 		const type = blobType(blob);
 		if (algorithm === "ssh-ed25519" && type === "ssh-ed25519")
 			return cryptoVerify(null, data, key, raw);
-		if (type === "ssh-rsa") {
-			const hash =
-				algorithm === "rsa-sha2-512"
-					? "sha512"
-					: algorithm === "rsa-sha2-256"
-						? "sha256"
-						: algorithm === "ssh-rsa"
-							? "sha1"
-							: undefined;
-			return hash !== undefined && cryptoVerify(hash, data, key, raw);
-		}
+		if (type === "ssh-rsa")
+			return (
+				isRsaAlgorithm(algorithm) &&
+				cryptoVerify(RSA_HASHES[algorithm], data, key, raw)
+			);
 		if (isEcdsa(type) && algorithm === type) {
 			const curve = CURVES[type];
 			const parts = new WireReader(raw);

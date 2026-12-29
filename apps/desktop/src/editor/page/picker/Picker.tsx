@@ -19,7 +19,7 @@
  *   a result list (`pickers.ts`).
  */
 
-import { LISTING_FILES, isGrown } from "../../../model/picker";
+import { LISTING_FILES, isGrown, nothingTyped } from "../../../model/picker";
 import { machineFile } from "../../../model/workspaceFile";
 import {
   useCallback,
@@ -44,13 +44,9 @@ import { fileRow, cutShortNote } from "./fileRow";
 import { SymbolGlyph } from "../icons";
 import { rowExcerpt } from "./grep";
 import { itemKey, type FoundItem, type PickerSource } from "./model";
-import {
-  GREP_DEBOUNCE,
-  type OpenPicker,
-  type PickerPorts,
-  type Pickers,
-} from "./pickers";
+import { type OpenPicker, type PickerPorts, type Pickers } from "./pickers";
 import { ItemPreview, type PreviewSaid } from "./preview";
+import { positionSuffix } from "../../../model/devhubLink";
 
 export const UNSAVED_LABEL = "変更あり";
 
@@ -123,9 +119,9 @@ function rowOf(item: FoundItem): PickerItem {
         id: itemKey(item),
         label: item.name,
         ...(where === "" ? {} : { description: where }),
-        searchText: item.name,
+        names: [item.name],
         glyph: <SymbolGlyph />,
-        accessory: () => `:${String(item.line)}`,
+        accessory: () => positionSuffix(item.line, undefined),
       };
     }
     case "match": {
@@ -136,7 +132,7 @@ function rowOf(item: FoundItem): PickerItem {
       return {
         // The search found it: nothing here matches it again (`ordered`).
         ...fileRow(item.path, item),
-        accessory: () => `:${String(item.line)}`,
+        accessory: () => positionSuffix(item.line, undefined),
         detail: (
           <code className="devhub-picker-text">
             {excerpt.clipped ? "…" : ""}
@@ -275,7 +271,7 @@ function PickerPanel({
         waiting={status.loading ? WAITING[state.source] : undefined}
         capped={status.capped}
         // A grep with nothing typed has searched nothing: no news to give.
-        {...(grep && state.query.trim() === "" && !status.loading
+        {...(grep && nothingTyped(state.query) && !status.loading
           ? {}
           : {
               ...(nothing === undefined ? {} : { emptyNoMatch: nothing }),
@@ -284,7 +280,7 @@ function PickerPanel({
                 : { emptyNoItems: empty.noItems }),
             })}
         note={note}
-        {...(grep ? { onQueryChange, queryDelayMs: GREP_DEBOUNCE } : {})}
+        {...(grep ? { onQueryChange } : {})}
         onActiveChange={onActiveChange}
         onChoose={(choice) => {
           pickers.choose(choice);
@@ -295,7 +291,7 @@ function PickerPanel({
         {...(grep
           ? {
               scope: {
-                name: "検索するファイル",
+                label: "検索するファイル",
                 options: SCOPES,
                 chosen: state.ignored ? "ignored" : "tracked",
                 onChoose: (id: string) => {

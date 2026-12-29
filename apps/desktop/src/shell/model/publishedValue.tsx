@@ -23,7 +23,13 @@ import {
   type ReactNode,
 } from "react";
 
-export class ValueStore<T> {
+/** Where a published value is read, and how its changes are heard. */
+export interface PublishedSource<T> {
+  readonly get: () => T;
+  readonly subscribe: (heard: () => void) => () => void;
+}
+
+export class ValueStore<T> implements PublishedSource<T> {
   #value: T;
   readonly #listeners = new Listeners<() => void>();
 
@@ -59,7 +65,8 @@ export function usePublishedStore<T>(value: T): ValueStore<T> {
 const NO_SUBSCRIPTION = () => () => undefined;
 
 export interface PublishedContext<T> {
-  readonly Context: Context<ValueStore<T> | undefined>;
+  /** What it is read from: a provider's own store, or a source made elsewhere. */
+  readonly Context: Context<PublishedSource<T> | undefined>;
   readonly Provider: (props: {
     readonly value: T;
     readonly children: ReactNode;
@@ -72,10 +79,15 @@ export interface PublishedContext<T> {
    * provider it throws.
    */
   readonly usePart: <K extends keyof T>(key: K) => T[K];
+  /**
+   * `usePart`, or `undefined` outside a provider: for what is drawn both
+   * under one and alone (words that name a task, in a test).
+   */
+  readonly usePartIfAny: <K extends keyof T>(key: K) => T[K] | undefined;
 }
 
 export function createPublishedContext<T>(): PublishedContext<T> {
-  const Context = createContext<ValueStore<T> | undefined>(undefined);
+  const Context = createContext<PublishedSource<T> | undefined>(undefined);
   const none = () => undefined;
   function Provider({
     value,
@@ -99,5 +111,12 @@ export function createPublishedContext<T>(): PublishedContext<T> {
     if (!store) throw new Error("usePart must be used inside its provider");
     return useSyncExternalStore(store.subscribe, () => store.get()[key]);
   }
-  return { Context, Provider, useValue, usePart };
+  function usePartIfAny<K extends keyof T>(key: K): T[K] | undefined {
+    const store = useContext(Context);
+    return useSyncExternalStore(
+      store?.subscribe ?? NO_SUBSCRIPTION,
+      () => store?.get()[key],
+    );
+  }
+  return { Context, Provider, useValue, usePart, usePartIfAny };
 }

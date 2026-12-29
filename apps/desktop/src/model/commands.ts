@@ -237,7 +237,7 @@
  *   that completes nothing cancels it.
  * - **A bare modifier neither completes nor cancels.** Chromium sends a
  *   `keyDown` for Shift before it sends the shifted key, and taking that as a
- *   second stroke would break every shifted chord. See `isModifierKey`.
+ *   second stroke would break every shifted chord. See `isModifierEvent`.
  * - **A stroke is the character, so the same binding is right on every
  *   layout.** `{` is `{` whether the key that made it sits where a US keyboard
  *   puts it or where a JIS one does.
@@ -258,6 +258,8 @@
  *   completes wherever its second stroke lands (`KeyRouter.disarm`).
  */
 
+import { HAND_OVER_LABEL } from "./rowOffers.js";
+import { PREVIEW_NAME } from "./editorSession.js";
 import { BROWSER_OPENER_LABELS } from "./fileOpeners.js";
 import { RETRY_CHANGES_NOTHING } from "./refusal.js";
 import { isAgentProfileId, type AgentProfileId } from "./ids.js";
@@ -265,9 +267,12 @@ import { PRIVACY_PANE_NAMES } from "./privacyPanes.js";
 import { RECENTLY_CLOSED_LABEL } from "./recentlyClosed.js";
 import { TASK_MANAGER, TOKEN_MANAGER } from "./windowTitles.js";
 import { OWNER_PATTERN, REPOSITORY_PATTERN } from "./github.js";
-import { OFF_MAC } from "./keyNotation.js";
-import type { DefaultKeys, BindingPlace, Region } from "./keybindings.js";
-import { NOTIFICATION_HISTORY } from "./notificationHistory.js";
+import { lettersOfKeys, OFF_MAC } from "./keyNotation.js";
+import type { DefaultKeys, BindingPlace, KeyRegion } from "./keybindings.js";
+import {
+  NOTIFICATION_HISTORY,
+  NOTIFICATION_HISTORY_CLEAR,
+} from "./notificationHistory.js";
 import { SETTINGS_SECTION_NAMES } from "./settingsSections.js";
 import { DIRECT_TALK_MODE } from "./directTalk.js";
 import {
@@ -279,16 +284,23 @@ import {
   type ProgramGrant,
   type SshGrant,
   grantLabel,
+  FULL_SESSION_LABEL,
 } from "./grants.js";
 import { modeWords } from "./orchestratorModes.js";
 import {
   IMPORT_FROM_BROWSER,
   MIGRATE_SECRETS,
   REGISTER_SECRET,
+  SECRETS_PAGE,
 } from "./secretRef.js";
+import {
+  ASSIGN_AN_ISSUE,
+  RESTART_SESSION_LABEL,
+  OPEN_CLI_LABEL,
+} from "./noticeWords.js";
 
 /** Where the terminal zoom keys are the Agent panes' (`model/terminalZoom.ts`). */
-const TERMINAL_ZOOM_REGIONS: readonly Region[] = ["agents", "terminal"];
+const TERMINAL_ZOOM_REGIONS: readonly KeyRegion[] = ["agents", "terminal"];
 
 /** A browser pane: its tab's page, and its own chrome (the strip, the toolbar). */
 const BROWSER_PLACES: readonly BindingPlace[] = ["browser", "pageHost"];
@@ -330,6 +342,8 @@ export type AccessCommandId =
 
 /** Every command there is: the ids of the list below. */
 export type CommandId = (typeof LISTED)[number]["id"];
+/** Whether a command may be run on a page (`isPhoneCommand` on the phone); a page not given one runs every one. */
+export type MayRun = (command: CommandId) => boolean;
 
 /**
  * Which heading a command sits under in the command line — the prefix of
@@ -696,6 +710,7 @@ const LISTED = [
     id: "group_agent",
     title: "エージェントをグループにする…",
     english: "Group Agent With…",
+    label: "グループにする…",
     needs: "agent",
     category: "Agent",
     defaultKeys: LINE_ONLY,
@@ -705,7 +720,7 @@ const LISTED = [
     // (`docs/editor.md` "Markdown preview"). Command line only: the free
     // letters are kept for DevHub-wide moves; bind one in `[[keybindings]]`.
     id: "toggle_markdown_preview",
-    title: "エディタの Markdown プレビューを切り替える",
+    title: `エディタの ${PREVIEW_NAME}を切り替える`,
     english: "Toggle Markdown Preview",
     needs: "workspace",
     category: "View",
@@ -716,7 +731,7 @@ const LISTED = [
     // browser or the system browser (`model/fileOpeners.ts`, the same two a
     // link to one offers on its menu). Command line only, as the preview.
     id: "open_in_builtin_browser",
-    title: "エディタの HTML ファイルを内蔵ブラウザで開く",
+    title: `エディタの HTML ファイルを${BROWSER_OPENER_LABELS.builtin}`,
     english: "Open HTML File in Built-in Browser",
     needs: "workspace",
     category: "View",
@@ -724,7 +739,7 @@ const LISTED = [
   },
   {
     id: "open_in_system_browser",
-    title: "エディタの HTML ファイルをシステムブラウザで開く",
+    title: `エディタの HTML ファイルを${BROWSER_OPENER_LABELS.system}`,
     english: "Open HTML File in System Browser",
     needs: "workspace",
     category: "View",
@@ -836,9 +851,9 @@ const LISTED = [
     // The full-session container, whatever the front tab's is: the new-tab
     // button's menu. Command line only.
     id: "browser_new_full_session_tab",
-    title: "ブラウザで新しい Full Session タブを開く",
+    title: `ブラウザで新しい ${FULL_SESSION_LABEL} タブを開く`,
     english: "Browser: New Full Session Tab",
-    label: "新しい Full Session タブ",
+    label: `新しい ${FULL_SESSION_LABEL} タブ`,
     needs: "workspace",
     category: "Browser",
     defaultKeys: LINE_ONLY,
@@ -870,7 +885,7 @@ const LISTED = [
   {
     // The tab's page; `open_in_system_browser` is the Editor's file.
     id: "browser_open_in_system_browser",
-    title: "ブラウザのページをシステムブラウザで開く",
+    title: `ブラウザのページを${BROWSER_OPENER_LABELS.system}`,
     english: "Browser: Open Page in System Browser",
     label: BROWSER_OPENER_LABELS.system,
     needs: "workspace",
@@ -941,7 +956,7 @@ const LISTED = [
     id: "register_secret",
     fromTell: {
       does: "persons",
-      instead: `ターミナルからなら、値を secrets set <参照> にパイプで渡してください。エージェントは、どの参照に何のキーが要るかをマスターに伝えて、DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」での登録を頼んでください。`,
+      instead: `ターミナルからなら、値を secrets set <参照> にパイプで渡してください。エージェントは、どの参照に何のキーが要るかをマスターに伝えて、${SECRETS_PAGE}での登録を頼んでください。`,
     },
     title: REGISTER_SECRET,
     english: "Register a Secret…",
@@ -1136,7 +1151,7 @@ const LISTED = [
       instead:
         "issue assign <url> … を使ってください (アクションは issue actions)。",
     },
-    title: "Issue をアサイン…",
+    title: `${ASSIGN_AN_ISSUE}…`,
     english: "Assign Issue…",
     needs: "nothing",
     category: "Workspace",
@@ -1177,6 +1192,7 @@ const LISTED = [
     fromTell: { does: "runs" },
     title: "このエージェントを未読にする",
     english: "Mark Agent as Unread",
+    label: "未読にする",
     needs: "agent",
     category: "Agent",
     defaultKeys: ["<D-q>u"],
@@ -1200,7 +1216,7 @@ const LISTED = [
     // CLI where it stands, asked about on the same rule.
     id: "restart_agent",
     fromTell: { does: "asks", instead: "agent restart <a> を使ってください。" },
-    title: "このエージェントのセッションを再起動",
+    title: `このエージェントの${RESTART_SESSION_LABEL}`,
     english: "Restart Agent Session",
     needs: "agent",
     category: "Agent",
@@ -1211,7 +1227,7 @@ const LISTED = [
     // conversation, typed into a plain terminal and left for the person to
     // run (`main/shell/agentCliTerminal.ts`). Command line only.
     id: "open_cli_in_terminal",
-    title: "このエージェントの CLI をターミナルで開く",
+    title: `このエージェントの ${OPEN_CLI_LABEL}`,
     english: "Open Agent CLI in Terminal",
     needs: "agent",
     category: "Agent",
@@ -1271,7 +1287,7 @@ const LISTED = [
     // Nothing on one managed already: the person never takes one out. The
     // id is the one it always had, so a binding made for it keeps working.
     id: "toggle_workspace_managed",
-    title: "選択中のエージェントまたはワークスペースを Orchestrator で管理",
+    title: `選択中のエージェントまたはワークスペースを ${HAND_OVER_LABEL}`,
     english: "Manage Selected Agent or Workspace with Orchestrator",
     needs: "workspace",
     category: "Workspace",
@@ -1339,7 +1355,7 @@ const LISTED = [
   {
     // The history's すべて消す runs it. Command line only.
     id: "clear_notification_history",
-    title: "通知履歴をすべて消す",
+    title: `${NOTIFICATION_HISTORY}を${NOTIFICATION_HISTORY_CLEAR}`,
     english: "Clear Notification History",
     needs: "nothing",
     category: "DevHub",
@@ -1674,6 +1690,7 @@ const LISTED = [
     },
     title: "コマンドライン…",
     english: "Command Line…",
+    label: "コマンドライン",
     needs: "nothing",
     category: "DevHub",
     defaultKeys: ["<D-q>:"],
@@ -1787,6 +1804,20 @@ export function grantToggleName(grant: AgentGrant): string {
   return commandById(grantCommand(grant))?.title ?? grantLabel(grant);
 }
 
+/**
+ * A command's English name where it says more than its title does: a title
+ * already in English says it once.
+ */
+export function englishBeside({
+  title,
+  english,
+}: {
+  readonly title?: string;
+  readonly english?: string;
+}): string | undefined {
+  return english === title ? undefined : english;
+}
+
 /** The definition, or nothing when the id is not one DevHub has. */
 export function commandById(id: string): CommandDefinition | undefined {
   return BY_ID.get(id);
@@ -1800,6 +1831,13 @@ export function commandTitle(id: CommandId): string {
   const command = BY_ID.get(id);
   if (command === undefined) throw new Error(`no command ${id}`);
   return command.title;
+}
+
+/** The keys a command has by default, as the text of the `devhub` command says them (`Cmd+Q f`). */
+export function defaultKeysSaid(id: CommandId): string {
+  const [first] = BY_ID.get(id)?.defaultKeys ?? [];
+  if (first === undefined) throw new Error(`${id} has no default keys`);
+  return lettersOfKeys(typeof first === "string" ? first : first.keys);
 }
 
 /** What a button or a menu's item of a command is called: its `label`, else its title. */
@@ -1902,6 +1940,14 @@ export function extensionRowId(
   return action.kind === "task"
     ? `task:${repository}:${action.id}`
     : `extension_${action.kind}:${repository}`;
+}
+
+/**
+ * The row that lets an extension's approval go, by its repository: what was
+ * approved, running or not.
+ */
+export function forgetApprovalTitle(repository: string): string {
+  return `${repository} の承認を取り消す`;
 }
 
 export function isExtensionRowId(id: string): id is ExtensionRowId {

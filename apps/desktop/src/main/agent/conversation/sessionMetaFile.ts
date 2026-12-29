@@ -12,7 +12,6 @@
  */
 
 import type { FileSaid } from "../../storage/fileSaid.js";
-import type { AgentMeta } from "../../../model/agentMeta.js";
 import {
 	decodeSessionMeta,
 	encodeSessionMeta,
@@ -24,8 +23,7 @@ import {
 	SESSION_META_VERSION,
 	withNamedSessions,
 } from "../../../model/sessionMeta.js";
-import type { SessionNameKind } from "../../../model/agentProfile.js";
-import type { SessionId } from "../../../model/ids.js";
+import type { CliSession } from "../../../model/draft.js";
 import type { Mend, Mended } from "../../../model/stateReading.js";
 import {
 	JsonShapeRefused,
@@ -102,32 +100,18 @@ export class SessionMetaFile {
 		return this.#records;
 	}
 
-	of(kind: SessionNameKind, session: SessionId): SessionMetaRecord | undefined {
-		return sessionMetaOf(this.#records, kind, session);
+	of(session: CliSession): SessionMetaRecord | undefined {
+		return sessionMetaOf(this.#records, session);
 	}
 
 	/**
-	 * The session's metadata is now `meta`, under `name`
+	 * What is known of a session is now `record`
 	 * (`rememberSessionMeta`). Written at once when that changes anything;
 	 * whether it did.
 	 */
-	remember(
-		kind: SessionNameKind,
-		session: SessionId,
-		meta: AgentMeta,
-		name?: { readonly name: string; readonly named: boolean },
-		managed = false,
-		model?: string,
-	): boolean {
+	remember(record: Omit<SessionMetaRecord, "at">): boolean {
 		const next = rememberSessionMeta(this.#records, {
-			kind,
-			session,
-			meta,
-			...(managed ? { managed: true as const } : {}),
-			...(model === undefined ? {} : { model }),
-			...(name === undefined
-				? {}
-				: { name: name.name, ...(name.named ? { named: true } : {}) }),
+			...record,
 			at: this.#now(),
 		});
 		if (next === this.#records) return false;

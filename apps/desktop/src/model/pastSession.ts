@@ -3,8 +3,10 @@
  * the resume picker, the agent picker and `devhub --tell session`.
  */
 
+import type { WorktreeOnBranch } from "./worktrees.js";
+import type { AgentProfileKind } from "./agentProfile.js";
 import type { SessionMetaRecord } from "./sessionMeta.js";
-import type { AgentId, SessionId } from "./ids.js";
+import type { AgentId, SessionId, AgentProfileId } from "./ids.js";
 
 /** One earlier session, as the resume picker lists it. */
 export interface PastSession
@@ -45,17 +47,31 @@ export interface PastSession
   readonly account?: string;
 }
 
-/** The worktree a session ran in, when it is not the Workspace's own. */
-export interface SessionWorktree {
-  /** Its folder: where it is, or was. */
-  readonly root: string;
-  /** The branch checked out there, or the one the CLI last recorded. */
-  readonly branch?: string;
+/**
+ * The worktree a session ran in, when it is not the Workspace's own; its
+ * branch is the one checked out there, or the one the CLI last recorded.
+ */
+export interface SessionWorktree extends WorktreeOnBranch {
   /**
    * The folder is still one of the repository's worktrees. When it is not,
    * a resume makes it again (`shell/sessionWorktree.ts`).
    */
   readonly present: boolean;
+}
+
+/** An earlier session with a worktree of its own: what a resume there is made of. */
+export type SessionElsewhere = Pick<PastSession, "id" | "cwd"> &
+  Required<Pick<PastSession, "worktree">>;
+
+/** The session as one to go on with in another worktree, where it ran in one. */
+export function elsewhereOf({
+  id,
+  worktree,
+  cwd,
+}: PastSession): SessionElsewhere | undefined {
+  return worktree === undefined
+    ? undefined
+    : { id, worktree, ...(cwd === undefined ? {} : { cwd }) };
 }
 
 /** The branch `session` ran on: its worktree's, else the one it was last on. */
@@ -111,15 +127,26 @@ export const newestFirst = (
   b: Pick<PastSession, "updatedAt">,
 ): number => (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
 
+/** A profile whose earlier sessions could not be listed, and why. */
+export interface UnreadProfile {
+  readonly profile: AgentProfileId;
+  readonly reason: string;
+}
+
+/** What the CLI of a profile listed. */
+export interface ProfileListing<P> {
+  readonly profile: P;
+  readonly sessions: readonly PastSession[];
+}
+
 /**
  * What several profiles listed as one list, newest first. Two profiles of one
  * CLI list the same sessions: each is the first profile's that has it.
  */
-export function sessionsOfProfiles<P extends { readonly kind: string }>(
-  listings: readonly {
-    readonly profile: P;
-    readonly sessions: readonly PastSession[];
-  }[],
+export function sessionsOfProfiles<
+  P extends { readonly kind: AgentProfileKind },
+>(
+  listings: readonly ProfileListing<P>[],
 ): { readonly profile: P; readonly session: PastSession }[] {
   const offered = new Set<string>();
   return listings

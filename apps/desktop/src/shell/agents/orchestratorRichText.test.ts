@@ -2,32 +2,17 @@ import { machineWith } from "../conversation/pathLinks.testKit";
 import { aTaskAgentWire } from "../../ipc/orchestratorBoard.testKit";
 import { anAgentId } from "../../model/ids.testKit";
 import { describe, expect, it } from "vitest";
-import type { AppSnapshotWire } from "../../ipc/appShell";
 import { taskPlaces } from "./taskPlaces";
 import { workspaceHolding } from "./orchestratorRichText";
 import { taskWire } from "./task.fixture";
 import { resolveInFolders } from "../../model/foldersInTurn";
+import { openAt } from "../../ipc/appShell.testKit";
 
 const WORKSPACES = [
-  {
-    id: "w-app",
-    root: "/work/app",
-    location: { kind: "local" },
-    agents: [],
-  },
-  {
-    id: "w-wt",
-    root: "/work/app-wt-retry",
-    location: { kind: "local" },
-    agents: [{ id: "a1" }],
-  },
-  {
-    id: "w-other",
-    root: "/work/app-wt-ui",
-    location: { kind: "local" },
-    agents: [{ id: "a2" }],
-  },
-] as unknown as AppSnapshotWire["workspaces"];
+  openAt("w-app", "/work/app"),
+  openAt("w-wt", "/work/app-wt-retry", "a1"),
+  openAt("w-other", "/work/app-wt-ui", "a2"),
+];
 
 describe("a worker's text shown on the Orchestrator screen", () => {
   const task = taskWire({

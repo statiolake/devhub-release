@@ -5,6 +5,7 @@
  * over the pane) is on `ConversationActions` itself.
  */
 
+import { NAMES_NO_FILE } from "./pathLinks";
 import type { AgentId } from "../../model/ids";
 import type { ConversationApi } from "../../ipc/conversation";
 import {
@@ -74,6 +75,7 @@ type PagesOwn =
   | "writeClipboardRich"
   | "saveSlidesPdf"
   | "saveSlideImages"
+  | "readWebPicture"
   | "showContextMenu"
   | "openLink"
   | "copyText"
@@ -101,7 +103,7 @@ export function noAgentActions(
     // Nothing is written to it.
     draft: () => NO_DRAFT,
     draftPictures: NO_PICTURES,
-    resolvePaths: (_cwd, paths) => Promise.resolve(paths.map(() => null)),
+    resolvePaths: NAMES_NO_FILE,
     readEmbedFile: () => Promise.resolve(null),
     embedSignature: () => Promise.resolve(null),
   };

@@ -77,6 +77,8 @@ const fences = (shows: boolean) =>
 /** What counts as a visual (`FigureKind.shows`), and what is drawn all the same. */
 const COUNTED = `数えるのは、本文に置いた画像ファイル、${fences(true)}。${fences(false)} は描かれるが数えない`;
 
+/** When a body needs no figure. */
+const WORDS_DO = "文や表、出力の引用で足りる";
 const FILLER = "埋めるための図は、ないより悪い";
 
 /** `COUNTED`, and why Mermaid does not count. */
@@ -87,7 +89,7 @@ export const PICTURE_PLACED =
   "画像は --attach shot.png=説明 で添付し、本文の見せたい箇所に ![説明](shot.png) と、パスを付けずファイル名だけで置く (置かない添付は断られる)";
 
 /** When a body is right without a figure, and how that is said. */
-export const NO_FIGURE_CHOICE = `${FILLER} (読み解く手間だけが増える)。文や表、出力の引用で足りる問いなら、図は作らず ${NO_VISUAL_FLAG} を付ける: それも正しい選択で、マスターには「${NO_VISUAL_SHOWN}」と出る`;
+export const NO_FIGURE_CHOICE = `${FILLER} (読み解く手間だけが増える)。${WORDS_DO}問いなら、図は作らず ${NO_VISUAL_FLAG} を付ける: それも正しい選択で、マスターには「${NO_VISUAL_SHOWN}」と出る`;
 
 /** The rule, short, for the texts read before a body is written. */
-export const VISUAL_RULE = `本文には視覚資料を 1 つ以上置くか (${COUNTED})、文や表、出力の引用で足りるなら ${NO_VISUAL_FLAG} を付ける (それも正しい選択。どちらもない本文は断られる)。${FILLER}`;
+export const VISUAL_RULE = `本文には視覚資料を 1 つ以上置くか (${COUNTED})、${WORDS_DO}なら ${NO_VISUAL_FLAG} を付ける (それも正しい選択。どちらもない本文は断られる)。${FILLER}`;

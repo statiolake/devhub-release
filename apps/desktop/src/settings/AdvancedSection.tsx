@@ -2,14 +2,20 @@
  * The programs DevHub runs, what of the file it does not use, and diagnostics.
  */
 
+import { NAMED_BEFORE, SETTINGS_FILE_NAME } from "../model/workspaceSettings";
+import { type ConfigDiagnostic, isProblemAt } from "../model/configError";
+import { AskButton } from "../shell/components/AskButton";
 import { fileManager } from "../model/machineName";
 import { useState } from "react";
 import { baseName } from "../model/pathNames";
 import {
-  type SettingsDiagnosticWire,
+  type SettingsSnapshotWire,
   type SettingsRuntimeWire,
-  type SettingsSnapshot,
 } from "../ipc/settings";
+import {
+  SETTINGS_HEADINGS,
+  REMOVE_ENTRY_LABEL,
+} from "../model/settingsSections";
 import { RUNTIMES } from "../model/configTables/runtimes";
 import { Dialog } from "../shell/components/shell/Dialog";
 import { settingRows, type SettingsPartProps } from "./SettingRow";
@@ -36,12 +42,13 @@ function LeftOutRow({
   leftOut,
   onDelete,
   onReplace,
-  busy,
+  underWay,
 }: {
-  readonly leftOut: SettingsDiagnosticWire;
+  readonly leftOut: ConfigDiagnostic;
   readonly onDelete: (path: TomlPath) => void;
   readonly onReplace: (path: TomlPath) => void;
-  readonly busy: boolean;
+  /** One of the two was pressed, and main has not taken it yet. */
+  readonly underWay: boolean;
 }) {
   const [asking, setAsking] = useState(false);
   const { path, entry, deletes, now } = leftOut;
@@ -58,7 +65,7 @@ function LeftOutRow({
               onClick={() => {
                 onReplace(path);
               }}
-              disabled={busy}
+              disabled={underWay}
             >
               今の値に置き換え
             </button>
@@ -71,19 +78,21 @@ function LeftOutRow({
               if (losesAnything(leftOut)) setAsking(true);
               else onDelete(path);
             }}
-            disabled={busy}
+            disabled={underWay}
           >
-            削除
+            {REMOVE_ENTRY_LABEL}
           </button>
         </div>
       )}
       {asking && path !== undefined ? (
         <Dialog
           title={`${name} を削除しますか？`}
-          question="settings.toml から削除します。元に戻せません。"
+          question={`${SETTINGS_FILE_NAME} から削除します。元に戻せません。`}
           note={<LossNote {...leftOut} />}
           size="wide"
-          answers={{ destructive: { id: DELETE_LEFT_OUT, label: "削除" } }}
+          answers={{
+            destructive: { id: DELETE_LEFT_OUT, label: REMOVE_ENTRY_LABEL },
+          }}
           onChoose={() => {
             setAsking(false);
             onDelete(path);
@@ -110,47 +119,45 @@ export function AdvancedSection({
   onOpenLogs,
   onCopyDiagnostics,
   status,
-  busy,
+  underWay,
 }: SettingsPartProps & {
   readonly runtime: SettingsRuntimeWire;
-  readonly diagnostics: SettingsSnapshot["diagnostics"];
+  readonly diagnostics: SettingsSnapshotWire["diagnostics"];
   /** The entries of the file DevHub runs without. */
-  readonly leftOut: NonNullable<SettingsSnapshot["leftOut"]>;
+  readonly leftOut: NonNullable<SettingsSnapshotWire["leftOut"]>;
   /** The settings files by names DevHub no longer reads. */
-  readonly unreadFiles: SettingsSnapshot["unreadFiles"];
+  readonly unreadFiles: SettingsSnapshotWire["unreadFiles"];
   /** Take the one of this path out of the file. */
   readonly onDeleteLeftOut: (path: TomlPath) => void;
   /** Write the value in force in place of the one of this path. */
   readonly onReplaceLeftOut: (path: TomlPath) => void;
-  readonly onRecheck: () => void;
-  readonly onOpenLogs: () => void;
-  readonly onCopyDiagnostics: () => void;
+  readonly onRecheck: () => Promise<unknown>;
+  readonly onOpenLogs: () => Promise<unknown>;
+  readonly onCopyDiagnostics: () => Promise<unknown>;
   readonly status?: string;
-  readonly busy: boolean;
+  /** The paths of those a press of either kind has not been taken of yet. */
+  readonly underWay: readonly TomlPath[];
 }) {
   const program = settingRows(RUNTIMES, config, change);
 
   return (
     <Form reset={<ResetLink />}>
       {leftOut.length === 0 ? null : (
-        <Group heading="settings.toml で使っていない項目">
+        <Group heading={`${SETTINGS_FILE_NAME} で使っていない項目`}>
           {leftOut.map((one) => (
             <LeftOutRow
               key={one.path === undefined ? one.code : spelled(one.path)}
               leftOut={one}
               onDelete={onDeleteLeftOut}
               onReplace={onReplaceLeftOut}
-              busy={busy}
+              underWay={underWay.some((path) => isProblemAt(one, path))}
             />
           ))}
         </Group>
       )}
 
       {unreadFiles.length === 0 ? null : (
-        <Group
-          heading="読んでいない設定ファイル"
-          note="前の DevHub が使っていた名前のファイル。今も使う設定は settings.toml に書き移し、ファイルは削除する。"
-        >
+        <Group heading="読んでいない設定ファイル" note={NAMED_BEFORE.note}>
           {unreadFiles.map((path) => (
             <Row key={path} label={baseName(path)}>
               <span className="sf-fact">{path}</span>
@@ -159,7 +166,10 @@ export function AdvancedSection({
         </Group>
       )}
 
-      <Group heading="プログラム" note="名前だけなら PATH から探す。">
+      <Group
+        heading={SETTINGS_HEADINGS.programs}
+        note="名前だけなら PATH から探す。"
+      >
         {(["git", "op"] as const).map((one) =>
           program(one, {
             help: <ResolvedValue value={runtime.resolved[one]} />,
@@ -189,30 +199,11 @@ export function AdvancedSection({
         </Row>
         <Row>
           <div className="sf-actions">
-            <button
-              type="button"
-              className="mac-button"
-              onClick={onRecheck}
-              disabled={busy}
-            >
-              再確認
-            </button>
-            <button
-              type="button"
-              className="mac-button"
-              onClick={onOpenLogs}
-              disabled={busy}
-            >
+            <AskButton ask={onRecheck}>再確認</AskButton>
+            <AskButton ask={onOpenLogs}>
               {fileManager("で表示", "ログを")}
-            </button>
-            <button
-              type="button"
-              className="mac-button"
-              onClick={onCopyDiagnostics}
-              disabled={busy}
-            >
-              概要をコピー
-            </button>
+            </AskButton>
+            <AskButton ask={onCopyDiagnostics}>概要をコピー</AskButton>
             {status ? (
               <span className="mac-caption" role="status" aria-live="polite">
                 {status}

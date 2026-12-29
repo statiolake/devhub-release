@@ -15,17 +15,15 @@ import {
   lastGraphemeStart,
   withoutTrailingBlanks,
 } from "../text";
-import { isVisual, type Cursor, type Pos } from "../types";
+import { type Cursor, type Pos } from "../types";
 import { lineDelta } from "./char";
 import { firstNonBlankOf } from "../targets";
+import { lineEnd as endOf } from "../buffer";
+import { clampPos } from "../cursors";
 
 /** The line's last character, or its end in visual mode (`v$` takes the line break). */
 function endOfLine(ctx: MotionContext, lineNumber: number): Pos {
-  const text = ctx.buffer.getLineContent(lineNumber);
-  return {
-    lineNumber,
-    column: isVisual(ctx.mode) ? text.length + 1 : lastGraphemeStart(text) + 1,
-  };
+  return clampPos(ctx.buffer, endOf(ctx.buffer, lineNumber), ctx.mode);
 }
 
 /** The line moved down by `count - 1` (`$`, `g_`); `undefined` when there is no such line. */

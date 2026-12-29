@@ -12,11 +12,10 @@
 
 import { useEffect, useState } from "react";
 import type { BoardDraftFor } from "../../model/draft";
-import { failureWords } from "../failure";
 import { shellBridge } from "../window/bridge";
 import { useBoardDraft, useBoardDrafts } from "./boardDrafts";
 import { draftHere } from "../draftBook";
-import { OrchestratorSheet } from "./OrchestratorSheet";
+import { OrchestratorSheet, useSheetAnswer } from "./OrchestratorSheet";
 
 const REQUEST: BoardDraftFor = { kind: "newRequest" };
 
@@ -62,25 +61,11 @@ function RequestSheet({
   readonly onClose: () => void;
 }) {
   const [text, setText] = useState(() => draftHere(REQUEST).words);
-  const [sending, setSending] = useState(false);
-  const [failure, setFailure] = useState<string | undefined>();
   const { over } = useBoardDraft(REQUEST, text, setText);
+  const { answer, give } = useSheetAnswer(over, onClose);
   const send = () => {
     const words = text.trim();
-    if (words === "" || sending) return;
-    setSending(true);
-    setFailure(undefined);
-    onSend(words)
-      .then(() => {
-        setText("");
-        over();
-        setSending(false);
-        onClose();
-      })
-      .catch((error: unknown) => {
-        setSending(false);
-        setFailure(failureWords(error));
-      });
+    if (words !== "") give(() => onSend(words));
   };
   return (
     <OrchestratorSheet
@@ -97,11 +82,11 @@ function RequestSheet({
       onText={setText}
       answer={{
         label: "送信",
-        busy: sending,
-        disabled: text.trim() === "" || sending,
+        busy: answer.busy,
+        disabled: text.trim() === "",
         run: send,
       }}
-      failure={failure}
+      failure={answer.failure}
       onClose={onClose}
     />
   );

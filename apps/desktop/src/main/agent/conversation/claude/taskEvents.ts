@@ -24,6 +24,8 @@ import type { JsonObject, JsonValue } from "../../../../model/jsonValue.js";
 import type {
 	WorkflowAgent,
 	WorkflowPhase,
+	WorkflowRun,
+	StartedWorkState,
 } from "../../../../model/conversation.js";
 import { SoftFields } from "./fields.js";
 
@@ -33,7 +35,10 @@ export type TaskEventKind =
 	| "task_updated"
 	| "task_notification";
 
-export type BackgroundTaskEnd = "succeeded" | "failed" | "interrupted";
+export type BackgroundTaskEnd = Extract<
+	StartedWorkState,
+	"succeeded" | "failed" | "interrupted"
+>;
 
 export interface TaskEvent {
 	readonly type: "task";
@@ -55,12 +60,7 @@ export interface TaskEvent {
 	readonly isWorkflow: boolean;
 	readonly workflowName: string | undefined;
 	/** A workflow's whole list of rows, when the event carries it. */
-	readonly rows:
-		| {
-				readonly phases: readonly WorkflowPhase[];
-				readonly agents: readonly WorkflowAgent[];
-		  }
-		| undefined;
+	readonly rows: Pick<WorkflowRun, "phases" | "agents"> | undefined;
 	/** The event as the CLI wrote it, to be shown folded; nothing is read of it. */
 	readonly raw: JsonObject;
 }
@@ -207,7 +207,7 @@ export function workflowLaunch(record: JsonObject): WorkflowLaunch | undefined {
  * undefined for a run that has not ended.
  */
 export function workflowEnded(
-	task: { readonly claudeTask: string; readonly toolUseId: string },
+	task: Omit<WorkflowLaunch, "runId">,
 	record: Readonly<Record<string, unknown>>,
 ): string | undefined {
 	const { status, summary } = record;

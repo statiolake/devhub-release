@@ -7,12 +7,25 @@
 
 import { metaShown } from "../words/meta.js";
 import { NO_AGENTS_RUN } from "../../../orchestrator/taskDeletion.js";
-import { carriesMeta, pairsWords, nowManaged } from "../words/agent.js";
+import {
+	carriesMeta,
+	pairsWords,
+	nowManaged,
+	controlOf,
+	metaWords,
+	type TellAgentStatus,
+	invariantOf,
+	statusLines,
+	checkGivenMeta,
+	switchedConversation,
+	failureKey,
+	statusFor,
+} from "../words/agent.js";
 import { isPermission } from "../../../../model/conversationReadings.js";
-import { contextPercent } from "../../../../model/usage.js";
+import { contextPercent, promptCacheLeft } from "../../../../model/usage.js";
 import { openAgent } from "../agents.js";
 import { claudeModel } from "../../../../model/agentModel.js";
-import { shortId } from "../../../../model/idNames.js";
+import { shortId, nameAndId } from "../../../../model/idNames.js";
 import type { Agent } from "../../../../model/agent.js";
 import type {
 	TellPorts,
@@ -24,21 +37,10 @@ import { readableConversation } from "../conversation.js";
 import type { TellMemory } from "../memory.js";
 import type { VerbTable, TellCall } from "../call.js";
 import { iso } from "../words/time.js";
-import {
-	controlOf,
-	metaWords,
-	type TellAgentStatus,
-	invariantOf,
-	statusLines,
-	checkGivenMeta,
-	switchedConversation,
-	failureKey,
-	statusFor,
-} from "../words/agent.js";
 import { requestView } from "../words/request.js";
 import { callerKey } from "../caller.js";
 import { agentResume, type AgentResumePorts } from "./agentResume.js";
-import { permitOver } from "../othersAgents.js";
+import { permitOverAgent } from "../othersAgents.js";
 import { agentClosing } from "../../../pane/paneRights.js";
 import { unreadOutput } from "../words/conversation.js";
 import { Refusal } from "../../../../model/refusal.js";
@@ -202,10 +204,10 @@ async function manage(
 		throw new Refusal(
 			`${terminalAgentRefusal(`agent manage ${agent.name} はできません`)}何も変えていません。`,
 		);
-	await permitOver(
+	await permitOverAgent(
 		ports,
 		call,
-		[agent],
+		agent,
 		(names) =>
 			`エージェント${names}を Orchestrator の管理下に置く (リーダーが、あなたに聞かずに指示し、止め、閉じられるようになる)`,
 	);
@@ -235,6 +237,7 @@ async function statusOf(
 	const seen = memory.seen(callerKey(call.caller), agent.id);
 	const usage = conversation?.usage();
 	const cache = reading.promptCache ?? usage?.promptCache;
+	const left = cache && promptCacheLeft(cache, now);
 	const tokens = usage?.contextTokens;
 	const window = usage?.contextWindow;
 	const bound = ports.orchestrator.members.taskOf(agent.id);
@@ -300,7 +303,7 @@ async function statusOf(
 				: {
 						ttlSeconds: cache.ttlSeconds,
 						expiresAt: iso(cache.expiresAt),
-						cold: cache.expiresAt === undefined ? null : cache.expiresAt <= now,
+						cold: left === undefined ? null : left === 0,
 						hitRatio: cache.hitRatio ?? null,
 						misses: cache.misses,
 						autoCompactAt: iso(cache.autoCompactAt),
@@ -338,12 +341,12 @@ async function closeAgent(
 ): Promise<TellAnswer> {
 	const agent = call.agent(name);
 	call.notSelf(agent, notItself("stop"));
-	await permitOver(ports, call, [agent], agentClosing, "ends");
+	await permitOverAgent(ports, call, agent, agentClosing, "ends");
 	const { status } = ports.drawn(agent);
 	const stopped = await ports.closeAgent(agent.id);
 	return {
 		message: [
-			`${agent.name} (${agent.id}) を止めました${stopped.retried ? " (失敗した停止のやり直し)" : ""}`,
+			`${nameAndId(agent.name, agent.id)} を止めました${stopped.retried ? " (失敗した停止のやり直し)" : ""}`,
 			stopped.busy ? `。${status} だったので、していたことも止まりました` : "",
 			"。",
 			stopped.standing ?? "",
@@ -425,6 +428,6 @@ async function switchProfile(
 async function toRestart(ports: Ports, call: TellCall, name: string) {
 	const agent = call.agent(name);
 	call.notSelf(agent, notItself("restart"));
-	await permitOver(ports, call, [agent], restarting, "ends");
+	await permitOverAgent(ports, call, agent, restarting, "ends");
 	return { agent, status: ports.drawn(agent).status };
 }

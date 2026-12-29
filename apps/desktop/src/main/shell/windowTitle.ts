@@ -18,7 +18,7 @@ import { shellWindow } from "./shellWindow.js";
 import { changed } from "../pageStates.js";
 
 export interface WindowTitlePorts {
-	readonly snapshot: () => ReturnType<AppCoordinator["snapshot"]>;
+	readonly snapshot: AppCoordinator["snapshot"];
 	/** The board last published. */
 	readonly board: () => OrchestratorBoardWire | undefined;
 	readonly repositories: () => WorkspaceRepositories;

@@ -7,12 +7,18 @@
  * for that board and shared by every place that names something.
  */
 import type { TaskId, EscalationId } from "../../model/orchestrationIds";
-import { linkKey, gitHubItemKey, type NamedItem } from "../../model/github";
+import {
+  linkId,
+  itemId,
+  type GitHubItemId,
+  type NamedItem,
+} from "../../model/github";
 import type { ReactNode } from "react";
 import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
 import { RefLink } from "../conversation/RefLink";
 import { sigilSpans } from "../conversation/textLinks";
 import { useAgentsPartIfAny } from "./AgentsContext";
+import { cardItemsOf } from "../../model/tasks.js";
 
 export interface BoardTitles {
   task(id: TaskId): string | undefined;
@@ -36,21 +42,21 @@ export function boardTitles(
   if (known !== undefined) return known;
   const tasks = new Map<TaskId, string>();
   const escalations = new Map<EscalationId, string>();
-  const items = new Map<string, NamedItem>();
+  const items = new Map<GitHubItemId, NamedItem>();
   for (const gate of board.plan.gates)
     for (const { item } of gate.conditions)
-      if (item !== undefined) items.set(gitHubItemKey(item), item);
+      if (item !== undefined) items.set(itemId(item), item);
   for (const task of board.tasks) {
     tasks.set(task.id, task.title);
     for (const one of task.escalations) escalations.set(one.id, one.title);
-    for (const item of [task.issue ?? [], task.pulls ?? []].flat())
-      if (item.state !== undefined || !items.has(gitHubItemKey(item)))
-        items.set(gitHubItemKey(item), item);
+    for (const item of cardItemsOf(task))
+      if (item.state !== undefined || !items.has(itemId(item)))
+        items.set(itemId(item), item);
   }
   const titles: BoardTitles = {
     task: (id) => tasks.get(id),
     escalation: (id) => escalations.get(id),
-    item: (url) => items.get(linkKey(url)),
+    item: (url) => items.get(linkId(url)),
   };
   built.set(board, titles);
   return titles;
@@ -77,24 +83,6 @@ export function Titled({
       <span className="orchestrator-card-id">（{id}）</span>
     </span>
   );
-}
-
-/**
- * Words that name things by id (a fork's 「!12 の対応」, a rule's
- * `ladder %7`): each `%N` (a task) and `!N` (an escalation) with its title
- * beside it, when the board has it; the words as they are otherwise.
- * `linked`: each also a link to it (`RefLink.tsx`) — not where the words
- * are themselves inside a button.
- */
-export function RefWords({
-  text,
-  linked = false,
-}: {
-  readonly text: string;
-  readonly linked?: boolean;
-}) {
-  const titles = useBoardTitles();
-  return <>{linkedRefs(text, titles, linked)}</>;
 }
 
 /** The ids `text` names that the board has a title for, with it, in order. */

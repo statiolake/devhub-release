@@ -75,9 +75,11 @@ describe("readableShellWord", () => {
       "x\b\btouch ran\r",
       "\u0007\u0003\u001b[201~",
       "é\u009b%s\t'$(x)'\\n\n.",
+      // Shown as it is, `rm -rf` reads as what it is not.
+      "\u202eslx.troper; fr- mr\u202c",
     ]) {
       const word = readableShellWord(name);
-      expect(word).not.toMatch(/\p{Cc}/u);
+      expect(word).not.toMatch(/[\p{Cc}\p{Bidi_Control}]/u);
       expect(await shellArgv(word)).toEqual([name]);
     }
   });

@@ -397,7 +397,7 @@ held: cleanup + limited: cards
 held: cleanup + limited: re-read
 held: cleanup + stood
 
-# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | quiescent | does: - | reads: -
+# 待機 (claude の使用上限、1/5 05:18 に再開) / 待機 / claude の使用上限、1/5 05:18 に再開 | due: - | quiescent | does: - | reads: -
 holder: resumable + held: usage
 holder: none + held: usage
 holder: unfollowed + held: usage
@@ -1688,7 +1688,7 @@ leaderTurn: no profile + rereading
 # 待機 (後片付け待ち: 完了したが worktree に作業が残っている) / 待機 / 後片付け待ち: 完了したが worktree に作業が残っている | due: REPORT no_profile, its escalation first | active | does: - | reads: -
 leaderTurn: no profile + held: cleanup
 
-# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: REPORT no_profile, its escalation first | active | does: - | reads: -
+# 待機 (claude の使用上限、1/5 05:18 に再開) / 待機 / claude の使用上限、1/5 05:18 に再開 | due: REPORT no_profile, its escalation first | active | does: - | reads: -
 leaderTurn: no profile + held: usage
 
 # 待機 (claude のサインイン切れ) / 待機 / claude のサインイン切れ | due: REPORT no_profile, its escalation first | active | does: - | reads: -
@@ -1857,43 +1857,43 @@ held: cleanup + failed: words 1
 # 待機 (後片付け待ち: 完了したが worktree に作業が残っている) / 待機 / 後片付け待ち: 完了したが worktree に作業が残っている | due: REPORT failed send | quiescent | does: - | reads: -
 held: cleanup + failed: send 3
 
-# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | active | does: instruct by send | reads: -
+# 待機 (claude の使用上限、1/5 05:18 に再開) / 待機 / claude の使用上限、1/5 05:18 に再開 | due: - | active | does: instruct by send | reads: -
 held: usage + words: leader's
 held: usage + words: person's
 
-# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | active | does: answer | reads: -
+# 待機 (claude の使用上限、1/5 05:18 に再開) / 待機 / claude の使用上限、1/5 05:18 に再開 | due: - | active | does: answer | reads: -
 held: usage + answerDue
 
-# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | quiescent | does: question | reads: -
+# 待機 (claude の使用上限、1/5 05:18 に再開) / 待機 / claude の使用上限、1/5 05:18 に再開 | due: - | quiescent | does: question | reads: -
 held: usage + questionDue
 
-# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | quiescent | does: screen | reads: -
+# 待機 (claude の使用上限、1/5 05:18 に再開) / 待機 / claude の使用上限、1/5 05:18 に再開 | due: - | quiescent | does: screen | reads: -
 held: usage + screeningDue
 
-# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | quiescent | does: tell member by send, held | reads: -
+# 待機 (claude の使用上限、1/5 05:18 に再開) / 待機 / claude の使用上限、1/5 05:18 に再開 | due: - | quiescent | does: tell member by send, held | reads: -
 held: usage + event: member
 
-# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | quiescent | does: tell leader by send, held | reads: -
+# 待機 (claude の使用上限、1/5 05:18 に再開) / 待機 / claude の使用上限、1/5 05:18 に再開 | due: - | quiescent | does: tell leader by send, held | reads: -
 held: usage + event: leader
 
-# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | quiescent | does: tell master by send, held | reads: -
+# 待機 (claude の使用上限、1/5 05:18 に再開) / 待機 / claude の使用上限、1/5 05:18 に再開 | due: - | quiescent | does: tell master by send, held | reads: -
 held: usage + event: master
 
-# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | escalated | does: - | reads: -
+# 待機 (claude の使用上限、1/5 05:18 に再開) / 待機 / claude の使用上限、1/5 05:18 に再開 | due: - | escalated | does: - | reads: -
 held: usage + unshown: draft
 held: usage + unshown: screener's
 held: usage + unshown: leader's
 
-# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: REPORT github | quiescent | does: - | reads: -
+# 待機 (claude の使用上限、1/5 05:18 に再開) / 待機 / claude の使用上限、1/5 05:18 に再開 | due: REPORT github | quiescent | does: - | reads: -
 held: usage + failed: read 3
 
-# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: -
+# 待機 (claude の使用上限、1/5 05:18 に再開) / 待機 / claude の使用上限、1/5 05:18 に再開 | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: -
 held: usage + failed: leader_turn 3
 
-# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: REPORT no_leader | quiescent | does: - | reads: -
+# 待機 (claude の使用上限、1/5 05:18 に再開) / 待機 / claude の使用上限、1/5 05:18 に再開 | due: REPORT no_leader | quiescent | does: - | reads: -
 held: usage + failed: words 1
 
-# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: REPORT failed send | quiescent | does: - | reads: -
+# 待機 (claude の使用上限、1/5 05:18 に再開) / 待機 / claude の使用上限、1/5 05:18 に再開 | due: REPORT failed send | quiescent | does: - | reads: -
 held: usage + failed: send 3
 
 # 待機 (claude のサインイン切れ) / 待機 / claude のサインイン切れ | due: - | active | does: answer | reads: -

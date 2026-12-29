@@ -27,15 +27,15 @@
  * setting.
  */
 
+import type { KeyInput } from "../../model/vimKeys";
 import type { MacOptionIsMeta } from "../../model/configTables/terminal";
 
 /** Just enough of a keyboard event to decide, so the rule can be tested. */
-export interface OptionKeyEvent {
+export interface OptionKeyEvent
+  extends Pick<KeyInput, "code" | "altKey">,
+    Partial<Pick<KeyInput, "key">> {
   readonly type: string;
-  readonly code: string;
-  readonly altKey: boolean;
-  /** `KeyboardEvent.key`/`location`: a left `Alt` with no `code` counts. */
-  readonly key?: string;
+  /** With `key`: a left `Alt` with no `code` counts. */
   readonly location?: number;
 }
 

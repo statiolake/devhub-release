@@ -25,13 +25,10 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { claudeTranscript, codexTranscript } from "./adapters.fixture";
 import { draw, entry, keysOn, topLevel } from "./surface.testKit";
 
-beforeAll(() => {
-  Element.prototype.scrollIntoView = vi.fn();
-});
 afterEach(cleanup);
 
 /** A fixture of the adapters', by its path under `main/agent/conversation/`. */
@@ -78,6 +75,22 @@ function markOf(id: string): HTMLElement {
 function topLevelIds(): (string | null)[] {
   return topLevel().map((child) => child.getAttribute("data-entry-id"));
 }
+
+/** The CLI's run up to the subagent's call, which then asks for leave. */
+const ASKING_IN_SUBAGENT = [
+  ...claudeUntil('"toolu_grep","name":"Grep"'),
+  received({
+    type: "control_request",
+    request_id: "perm-s1",
+    request: {
+      subtype: "can_use_tool",
+      tool_name: "Grep",
+      input: { pattern: "applyEvent" },
+      tool_use_id: "toolu_grep",
+      permission_suggestions: [],
+    },
+  }),
+];
 
 describe("a Claude subagent (Task)", () => {
   const TASK = "tool:toolu_task";
@@ -176,21 +189,7 @@ describe("a Claude subagent (Task)", () => {
   });
 
   it("shows a permission card about the subagent's own tool call inside the subagent, and answers it", async () => {
-    const asking = [
-      ...claudeUntil('"toolu_grep","name":"Grep"'),
-      received({
-        type: "control_request",
-        request_id: "perm-s1",
-        request: {
-          subtype: "can_use_tool",
-          tool_name: "Grep",
-          input: { pattern: "applyEvent" },
-          tool_use_id: "toolu_grep",
-          permission_suggestions: [],
-        },
-      }),
-    ];
-    const { actions } = draw(claudeTranscript(asking));
+    const { actions } = draw(claudeTranscript(ASKING_IN_SUBAGENT));
     const card = within(entry("tool:toolu_grep")).getByRole("group", {
       name: "エージェントが回答を待っている",
     });
@@ -201,21 +200,7 @@ describe("a Claude subagent (Task)", () => {
   });
 
   it("opens a folded subagent to show its waiting card when asked from the waiting line", async () => {
-    const asking = [
-      ...claudeUntil('"toolu_grep","name":"Grep"'),
-      received({
-        type: "control_request",
-        request_id: "perm-s1",
-        request: {
-          subtype: "can_use_tool",
-          tool_name: "Grep",
-          input: { pattern: "applyEvent" },
-          tool_use_id: "toolu_grep",
-          permission_suggestions: [],
-        },
-      }),
-    ];
-    draw(claudeTranscript(asking));
+    draw(claudeTranscript(ASKING_IN_SUBAGENT));
     // The person folds the running subagent.
     subagentOf(TASK).open = false;
     fireEvent(subagentOf(TASK), new Event("toggle"));

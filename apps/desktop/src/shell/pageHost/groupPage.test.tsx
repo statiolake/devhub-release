@@ -15,22 +15,17 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PageHostBridge } from "../../ipc/contract";
 import type { GroupAction, GroupWire } from "../../ipc/group";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
 import type { DraftFor } from "../../model/draft";
 import { DRAFT_REPORT_MS } from "../draftReport";
+import { scrollerGeometry } from "../conversation/scrollerGeometry.testKit";
 import { GroupChatPage } from "./GroupPage";
 import { PageHostProvider } from "./pageHostBridge";
 import { fakeOf } from "../../model/fake.testKit";
 
-beforeAll(() => {
-  // jsdom lays nothing out: the log's end is scrolled to as in the window.
-  Element.prototype.scrollIntoView ??= () => undefined;
-  // Nor does it say what is drawn: all of it is.
-  Element.prototype.checkVisibility ??= () => true;
-});
 afterEach(cleanup);
 
 const GROUP: GroupWire = aGroupWire({
@@ -66,7 +61,7 @@ function port(first: GroupWire, kept = "") {
       drafts.push(words);
       return Promise.resolve(true);
     },
-  } as unknown as typeof window.devhub;
+  };
   return {
     bridge,
     acts,
@@ -119,6 +114,50 @@ describe("the group chat as a page", () => {
     });
     expect(screen.queryByLabelText("メンバーを追加")).not.toBeNull();
     expect(line()).toContain("「メンバーを追加…」で加えてから");
+  });
+
+  it("stays where its log is read as answers come, and goes to its end by the button or a message sent", async () => {
+    const full: GroupWire = {
+      ...GROUP,
+      unread: false,
+      members: [
+        {
+          agentId: anAgentId("a1"),
+          handle: "claude",
+          name: "Claude",
+          kind: "claude",
+          status: "idle",
+        },
+      ],
+    };
+    const said = (n: number) => ({
+      kind: "note" as const,
+      n,
+      at: n,
+      text: `n${String(n)}`,
+    });
+    const { bridge, push } = port(
+      { ...GROUP, unread: false, log: [said(1)] },
+      "hi",
+    );
+    render(draw(bridge, true));
+    await act(() => Promise.resolve());
+    const log = screen.getByRole("log");
+    const box = scrollerGeometry(log);
+    box.wheelTo(300);
+    const more = (n: number) =>
+      act(() => {
+        push({ ...full, log: [said(1), said(n)] });
+      });
+    more(2);
+    expect(box.top).toBe(300);
+    fireEvent.click(screen.getByRole("button", { name: "新しい出力" }));
+    expect(box.top).toBe(box.bottom());
+    expect(screen.queryByRole("button", { name: "最新" })).toBeNull();
+    box.wheelTo(300);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "hi" } });
+    fireEvent.click(screen.getByRole("button", { name: "送信" }));
+    expect(box.top).toBe(box.bottom());
   });
 
   it("follows what main pushes", async () => {
@@ -310,5 +349,51 @@ describe("the group's draft", () => {
     expect(acts.slice(1)).toEqual([
       { kind: "rename", agentId, handle: "third" },
     ]);
+  });
+
+  it("offers the handles as the composer its commands: what is typed first, put away by Escape, taken at the caret", async () => {
+    const { bridge, push } = port({ ...GROUP, unread: false });
+    render(draw(bridge, true));
+    await act(() => Promise.resolve());
+    act(() => {
+      push(JOINED);
+    });
+    const { handle } = JOINED.members[0]!;
+    const list = () => screen.queryByRole("listbox");
+    fireEvent.change(box(), { target: { value: `@${handle.slice(-2)}` } });
+    expect(list()).toHaveTextContent(`@${handle}`);
+    fireEvent.keyDown(box(), { key: "Escape" });
+    expect(list()).toBeNull();
+    // Put away, Return is the field's.
+    expect(fireEvent.keyDown(box(), { key: "Enter" })).toBe(true);
+    fireEvent.change(box(), { target: { value: `@${handle.slice(0, 2)}` } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(box()).toHaveValue(`@${handle} `);
+  });
+
+  it("takes the budget as it is left or given, not as it is typed", async () => {
+    const { bridge, acts, push } = port({ ...GROUP, unread: false });
+    render(draw(bridge, true));
+    await act(() => Promise.resolve());
+    act(() => {
+      push(JOINED);
+    });
+    const field = screen.getByLabelText("1 ラウンドに指名で始まるターン数");
+    const type = (value: string) =>
+      fireEvent.change(field, { target: { value } });
+    type("");
+    type("1");
+    type("12");
+    expect(acts).toEqual([]);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(acts).toEqual([{ kind: "budget", budget: 12 }]);
+    // Emptied and left, or given up, it is what it was.
+    type("");
+    fireEvent.blur(field);
+    type("7");
+    fireEvent.keyDown(field, { key: "Escape" });
+    fireEvent.blur(field);
+    expect(field).toHaveValue(JOINED.budget);
+    expect(acts).toHaveLength(1);
   });
 });

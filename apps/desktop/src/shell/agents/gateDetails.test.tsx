@@ -10,7 +10,12 @@ import "@testing-library/jest-dom/vitest";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
-import { mount, openLink, toGraph } from "./orchestratorBoard.testKit";
+import {
+  mount,
+  openLink,
+  toGraph,
+  gateButton,
+} from "./orchestratorBoard.testKit";
 import { PLAN } from "./orchestratorPlan.testKit";
 
 describe("the グラフ tab", () => {
@@ -247,11 +252,7 @@ describe("the グラフ tab", () => {
       within(popover).getByRole("link", { name: /app#9|acme\/app/u }),
     ).toHaveAttribute("title", "https://github.com/acme/app/pull/9");
     // One at a time: another node's replaces it.
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認/u,
-      }),
-    );
+    fireEvent.click(gateButton());
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByRole("dialog")).toHaveAccessibleName(/%1/u);
   });

@@ -7,6 +7,8 @@
  */
 
 import { posix } from "node:path";
+import { goesUp } from "../model/pathNames.ts";
+import { isWhole } from "../model/wholeNumber.ts";
 
 /** A tar is made of blocks of so many bytes. */
 export const BLOCK = 512;
@@ -32,7 +34,7 @@ export function safePath(name: string): string {
 		.normalize(name)
 		.replace(/^\.\//u, "")
 		.replace(/\/$/u, "");
-	if (normal.split("/").includes(".."))
+	if (goesUp(normal))
 		throw new Error(`"${name}" leaves the archive's directory`);
 	return normal;
 }
@@ -59,7 +61,7 @@ function paxRecords(bytes: Uint8Array): Record<string, string> {
 		const space = bytes.indexOf(0x20, at);
 		if (space === -1) break;
 		const length = Number(new TextDecoder().decode(bytes.subarray(at, space)));
-		if (!Number.isInteger(length) || length <= 0) break;
+		if (!isWhole(length, 1)) break;
 		const record = new TextDecoder().decode(
 			bytes.subarray(space + 1, at + length - 1),
 		);
@@ -124,7 +126,7 @@ export function* tarRecords(
 				(prefix === "" ? short : `${prefix}/${short}`),
 			link: pax["linkpath"] ?? longLink ?? field(header, 157, PATH_BYTES),
 			type,
-			executable: (octal(header, 100, 8) & 0o111) !== 0,
+			executable: runs(octal(header, 100, 8)),
 			body,
 		};
 		pax = {};
@@ -191,6 +193,9 @@ export function padded(bytes: Uint8Array): Uint8Array[] {
 	const rest = bytes.length % BLOCK;
 	return rest === 0 ? [bytes] : [bytes, new Uint8Array(BLOCK - rest)];
 }
+
+/** Whether a file of this mode is one that runs, for anyone. */
+export const runs = (mode: number): boolean => (mode & 0o111) !== 0;
 
 /** The mode of a file out of an archive, or in one: of what it had, only whether it runs is kept. */
 export function fileMode(executable: boolean): number {

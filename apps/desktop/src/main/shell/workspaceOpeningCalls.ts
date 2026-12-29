@@ -3,11 +3,11 @@
  * folders found, one opened, made or cloned, a branch's or an Issue's.
  */
 
-import { repositoryName } from "../../model/github.js";
+import { localRuntime, runtimeFor } from "../runtime/registry.js";
+import { gitHubItemUrl, repositoryName } from "../../model/github.js";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import type { AppOutcomeWire } from "../../ipc/appShell.js";
-import type { Pushed } from "../../ipc/calls.js";
 import {
 	type WorkspacePickerEvent,
 	WORKSPACE_OPENING_CALLS,
@@ -19,13 +19,11 @@ import { requestedLocation } from "../../model/intents.js";
 import { cancelledFailure, namedFailure } from "../../model/failure.js";
 import { type HomeOf } from "./snapshotWire.js";
 import { answerCalls, type PageAnswers } from "../pageIpc.js";
-import { runtimeFor } from "../runtime/registry.js";
-import type { Runtime } from "../runtime/runtime.js";
 import type { FolderOpens } from "./folderOpens.js";
 import { fetchOriginFirst } from "./gitCheckouts.js";
-import { type GitCommand } from "./git.js";
+import { gitIn, type GitCommandOn } from "./git.js";
 import { readGitHubLogin } from "./ghCli.js";
-import { assignableItem, type IssueAssignments } from "./issueAssignments.js";
+import type { IssueAssignments } from "./issueAssignments.js";
 import { findClones } from "./issues.js";
 import type { Notices } from "./notices.js";
 import type { Operations } from "./operations.js";
@@ -48,6 +46,8 @@ import {
 } from "./workspacePicker.js";
 import { expandHome } from "../../model/homePath.js";
 import { chosenInDialog } from "../openDialog.js";
+import type { childEnvironment } from "./loginEnvironment.js";
+import type { Pushes } from "./pushes.js";
 
 export interface WorkspaceOpeningParts {
 	readonly folders: FolderOpens;
@@ -62,12 +62,12 @@ export interface WorkspaceOpeningParts {
 	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly config: () => Config;
-	readonly launchEnvironment: () => Readonly<Record<string, string>>;
-	/** `git` on a machine; none given, this one. */
-	readonly gitCommand: (runtime?: Runtime) => Promise<GitCommand>;
+	readonly launchEnvironment: typeof childEnvironment;
+	/** `git` on a machine. */
+	readonly gitCommand: GitCommandOn;
 	readonly homeOf: HomeOf;
 	/** To every page that draws from the model. */
-	readonly tell: <T>(push: Pushed<T>, payload: NoInfer<T>) => void;
+	readonly tell: Pushes["tell"];
 }
 
 /** The system's own dialog for a folder. */
@@ -93,7 +93,7 @@ export function answerWorkspaceOpenings(
 		cloneProject({
 			url,
 			parentDirectory,
-			command: await parts.gitCommand(),
+			command: await parts.gitCommand(localRuntime()),
 		});
 
 	/** A folder opened for the page: what it draws from once that is done. */
@@ -245,16 +245,15 @@ export function answerWorkspaceOpenings(
 		},
 		// Assigning an Issue is four calls because it is four questions, and a
 		// failure has to be answerable by re-asking the one that led to it.
-		findIssueRepositories: async (issueUrl) => {
+		findIssueRepositories: async (item) => {
 			const config = parts.config();
 			// Either kind: which clones a repository has is a question about the
 			// repository, and an Issue and a pull request name theirs the same way.
-			const issue = assignableItem(issueUrl);
-			return parts.lookups.bounded(repositoryName(issue), (cancel) =>
+			return parts.lookups.bounded(repositoryName(item), (cancel) =>
 				findClones(
 					config,
 					(place) => parts.gitCommand(runtimeFor(workspaceLocation(place))),
-					issue,
+					item,
 					// Every open Workspace, with the machine it is on. A remote
 					// one used to arrive as a bare path and be read by this Mac's
 					// git, which answered about a directory of the same name here
@@ -271,17 +270,20 @@ export function answerWorkspaceOpenings(
 		// The branch this Issue or pull request already has, in this clone's
 		// terms. A refusal travels as the structured error inside the message, so
 		// the step that asked shows GitHub's own sentence and not the catch-all.
-		assignmentBranch: (url, place) =>
+		assignmentBranch: (item, place) =>
 			// The longest wait in the flow before this was bounded: a `gh`
 			// call, two GraphQL queries and up to two `git fetch`es, each of
 			// which may take the network timeout — ten minutes — while a
 			// person looks at a spinner. Bounded like every other lookup, and
 			// for the same reason: the parts' own timeouts say nothing about
 			// the sum, which is the number actually being waited out.
-			parts.lookups.bounded(`${url} のブランチ`, async (cancel) => ({
-				...(await parts.issues.branchFor(url, place, cancel)),
-				home: parts.homeOf(workspaceLocation(place)),
-			})),
+			parts.lookups.bounded(
+				`${gitHubItemUrl(item)} のブランチ`,
+				async (cancel) => ({
+					...(await parts.issues.branchFor(item, place, cancel)),
+					home: parts.homeOf(workspaceLocation(place)),
+				}),
+			),
 		// The fetch an assignment begins with: once, before the branch is asked
 		// about, and not under the lookup deadline — it is the one network step
 		// that has to finish, and it gets git's own timeout. Escape still stops
@@ -291,8 +293,10 @@ export function answerWorkspaceOpenings(
 			return await parts.lookups.run(async (cancel) => {
 				try {
 					return await fetchOriginFirst(
-						await parts.gitCommand(runtimeFor(workspaceLocation(place))),
-						place.path,
+						gitIn(
+							await parts.gitCommand(runtimeFor(workspaceLocation(place))),
+							place.path,
+						),
 						{},
 						cancel,
 					);
@@ -306,7 +310,7 @@ export function answerWorkspaceOpenings(
 		prepareIssueFolder: async (request) => {
 			return await parts.sheetActs.run(
 				{
-					failed: `${request.issueUrl} の作業フォルダを用意できませんでした。`,
+					failed: `${gitHubItemUrl(request.item)} の作業フォルダを用意できませんでした。`,
 				},
 				async (act) => {
 					const { place, workspaceId } =

@@ -1,3 +1,4 @@
+import { hushed } from "../../model/console.testKit.js";
 import {
 	mkdirSync,
 	mkdtempSync,
@@ -22,7 +23,7 @@ import {
 describe("what is followed", () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 	});
 	afterEach(() => {
 		vi.useRealTimers();

@@ -5,6 +5,7 @@
  */
 
 import { isWebUrl } from "./outsideLinks.js";
+import { isLoopbackHost } from "./webHost.js";
 
 /**
  * What was typed, as a URL: one with a scheme as it
@@ -15,10 +16,9 @@ export function personUrl(typed: string): string | undefined {
   const text = typed.trim();
   if (text.length === 0) return undefined;
   if (isWebUrl(text) || /^about:/iu.test(text)) return text;
-  if (
-    /^localhost(:\d+)?(\/|$)/iu.test(text) ||
-    /^127\.0\.0\.1(:\d+)?(\/|$)/u.test(text)
-  )
+  // A server of this machine's own rarely has a certificate.
+  const host = /^(\[[^\]]*\]|[^\s/:]+)(?::\d+)?(?:\/|$)/u.exec(text)?.[1];
+  if (host !== undefined && isLoopbackHost(host.toLowerCase()))
     return `http://${text}`;
   if (!/\s/u.test(text) && /^[^/]+\.[^/]+/u.test(text))
     return `https://${text}`;

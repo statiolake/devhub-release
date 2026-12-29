@@ -6,59 +6,34 @@
  */
 
 import type { BrowserTabId } from "../../model/browserTabId.js";
-import {
-	aWorkspaceId,
-	anAgentId,
-	aBrowserTabId,
-} from "../../model/ids.testKit.js";
+import { anAgentId, aBrowserTabId } from "../../model/ids.testKit.js";
 import { aKeptTabs } from "./browserFile.testKit.js";
-import { NO_FILES } from "./containers.testKit.js";
-import { questionsFor } from "../questions/questions.testKit.js";
-import { EventEmitter } from "node:events";
+import {
+	FakeContents,
+	openOf,
+	quietBrowser,
+	pageMadeAs,
+	fakePage,
+	aSession,
+} from "./containers.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 
-class FakeContents extends EventEmitter {
-	destroyed = false;
-	// No page until a load commits.
-	url = "";
+/** One that keeps what it was told to load. */
+class LoadingContents extends FakeContents {
 	loads: string[] = [];
 	reloads = 0;
-	constructor(readonly session: unknown) {
-		super();
-	}
-	isDestroyed = () => this.destroyed;
-	isLoadingMainFrame = () => false;
-	zoom = 1;
-	getZoomFactor = () => this.zoom;
-	setZoomFactor = (factor: number) => {
-		this.zoom = factor;
-	};
 	/** What its page's `window.open` and links with a target meet. */
 	openHandler: ((details: unknown) => unknown) | undefined;
-	setWindowOpenHandler = (handler: (details: unknown) => unknown) => {
+	override setWindowOpenHandler = (handler: (details: unknown) => unknown) => {
 		this.openHandler = handler;
 	};
-	getURL = () => this.url;
-	/** The histories it was given, its page loaded from each (Chromium's own loads it). */
-	readonly restored: unknown[] = [];
-	navigationHistory = {
-		restore: (given: unknown) => {
-			this.restored.push(given);
-			return Promise.resolve();
-		},
-	};
-	loadURL = (url: string) => {
+	override loadURL = (url: string) => {
 		this.loads.push(url);
 		return Promise.resolve();
 	};
 	reload = () => {
 		this.reloads += 1;
 	};
-	close = () => {
-		this.destroyed = true;
-	};
-	debugger = { on: () => undefined, isAttached: () => false };
-	ipc = new EventEmitter();
 }
 
 vi.mock("../electron.js", () => ({ electron: {} }));
@@ -71,7 +46,7 @@ import {
 import { linkTabAction, samePageKey } from "./tabReuse.js";
 import { pageOf } from "./types.js";
 import { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
-import { fakeOf } from "../../model/fake.testKit.js";
+import type { BrowserTab } from "./types.js";
 
 /** No file reaches a page in these tests. */
 const PR = "https://github.com/acme/app/pull/12";
@@ -232,20 +207,19 @@ describe("which tab answers a link", () => {
 });
 
 interface Attach {
-	sessions?: Map<string, unknown>;
+	sessions?: Map<string, Electron.Session>;
 	/** The tabs that came forward for the person (`cameForward`), by id. */
 	forward?: number[];
 }
 
 function browser(attach: Attach = {}) {
-	const sessions = new Map<string, unknown>([["persist:w1", { name: "full" }]]);
+	const sessions = new Map([["persist:w1", aSession()]]);
 	attach.sessions = sessions;
 	const impl: InstanceType<typeof WorkspaceBrowserImpl> =
 		new WorkspaceBrowserImpl({
-			clearSite: () => Promise.reject(new Error("not in this test")),
-			workspaceId: aWorkspaceId("w1"),
+			...quietBrowser(),
 			profile: {
-				session: sessions.get("persist:w1") as Electron.Session,
+				session: sessions.get("persist:w1")!,
 				partition: "persist:w1",
 			},
 			localProfile: () => {
@@ -253,52 +227,29 @@ function browser(attach: Attach = {}) {
 			},
 			incognitoProfile: (container) => {
 				const partition = `w1-secret-${String(container)}`;
-				const session = {
+				const session = aSession({
 					clearStorageData: () => Promise.resolve(),
 					clearCache: () => Promise.resolve(),
-				};
+				});
 				sessions.set(partition, session);
-				return { session: session as unknown as Electron.Session, partition };
-			},
-			audit: fakeOf("AuditLog", {}),
-			// Where the tabs' pages are made (`tabViews.ts`), stood in for.
+				return { session, partition };
+			}, // Where the tabs' pages are made (`tabViews.ts`), stood in for.
 			pages: {
-				make: (partition) => new FakeContents(sessions.get(partition)) as never,
+				make: (partition) =>
+					pageMadeAs(new LoadingContents(sessions.get(partition))),
 				end: (contents) => {
-					(contents as unknown as FakeContents).close();
+					fakePage({ contents }).close();
 				},
 				preferences: () => ({}),
 			},
-			targetUrl: () => undefined,
-			changed: () => undefined,
-			isOnScreen: () => true,
-			onScreen: () => false,
-			pageOnScreen: () => false,
-			overlay: () => undefined,
-			popupParent: () => undefined,
-			external: () => undefined,
-			keys: () => undefined,
-			history: () => undefined,
-			personInput: () => undefined,
-			pressing: () => undefined,
 			cameForward: (tab) => {
 				attach.forward?.push(tab.id);
-			},
-			touched: () => undefined,
-			operator: () => undefined,
-			zoomFor: () => 1,
-			zoomStep: () => undefined,
-			files: NO_FILES,
-			dialogs: { ask: () => () => undefined },
-			handover: {
-				questions: questionsFor().questions,
-				agentName: (id) => id,
 			},
 		});
 	return impl;
 }
 
-const contentsOf = (tab: { contents: unknown }) => tab.contents as FakeContents;
+const contentsOf = (tab: BrowserTab) => fakePage(tab) as LoadingContents;
 
 describe("a link in the Workspace's browser", () => {
 	it("brings forward the tab showing the page instead of opening another", async () => {
@@ -334,7 +285,7 @@ describe("a link in the Workspace's browser", () => {
 		const impl = browser();
 		const pr = await impl.openOrActivate(PR, FULL_SESSION);
 		contentsOf(pr).url = PR;
-		pr.problem = { kind: "failed" } as never;
+		pr.problem = { kind: "failed", url: PR, code: -2, error: "ERR_FAILED" };
 		await impl.openOrActivate(PR, FULL_SESSION);
 		expect(contentsOf(pr).reloads).toBe(1);
 	});
@@ -517,13 +468,7 @@ describe("where a new tab goes", () => {
 		const opener = await impl.openTab(PR, { person: true });
 		attach.forward = [];
 		const open = (disposition: string, url: string) =>
-			contentsOf(opener).openHandler!({
-				url,
-				disposition,
-				features: "",
-				frameName: "",
-				referrer: { url: PR, policy: "default" },
-			});
+			contentsOf(opener).openHandler!(openOf(disposition, url, PR));
 		expect(open("background-tab", "https://example.com/behind")).toEqual({
 			action: "deny",
 		});

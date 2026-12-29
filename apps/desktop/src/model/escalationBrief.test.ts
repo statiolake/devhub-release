@@ -1,3 +1,4 @@
+import { itemAt } from "./github.testKit.js";
 import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -20,6 +21,31 @@ const plain = {
 };
 
 describe("the pre-checks: suspicions put to the screener, never a refusal", () => {
+  it("ends a URL where the sentence goes on, so what follows is read", () => {
+    const text =
+      "https://github.com/a/b/pull/12を見て、PR 34 と https://github.com/a/b/issues/5。";
+    expect(urlsIn(text)).toEqual([
+      "https://github.com/a/b/pull/12",
+      "https://github.com/a/b/issues/5",
+    ]);
+    expect(bareReferences(text, urlsIn(text))).toEqual(["PR 34"]);
+    const link = "#12 は devhub:task/12。";
+    expect(bareReferences(link, urlsIn(link))).toEqual([]);
+  });
+
+  it("ends a link's target at its bracket, whatever is written right after", () => {
+    for (const text of [
+      "|[#7](devhub:task/7)|[#8](devhub:escalation/8)|",
+      "[#7](devhub:task/7),[#8](devhub:task/8)(済み)(done)",
+    ]) {
+      expect(urlsIn(text)).toHaveLength(2);
+      expect(bareReferences(text, urlsIn(text))).toEqual([]);
+    }
+    expect(urlsIn("[x](https://x.test/Foo_(bar)),y")).toEqual([
+      "https://x.test/Foo_(bar)",
+    ]);
+  });
+
   it("finds references by number that no URL points at", () => {
     const text =
       "PR 1234 と PR #55、Issue 7、#12、`#99`、[PR 8](https://github.com/a/b/pull/8)、https://x.test/#3";
@@ -74,7 +100,7 @@ describe("the pre-checks: suspicions put to the screener, never a refusal", () =
       ...plain,
       title: "PR 123 をマージしてよいか",
       body: "123 の CI が通った。PR 123 をマージしたい。#9 も見た。",
-      ownPulls: ["https://github.com/acme/app/pull/123"],
+      ownPulls: [itemAt("https://github.com/acme/app/pull/123")],
     });
     expect(lines[0]).toBe(
       "題に「PR 123」とかいてありますが、これは自分自身の PR 123 をさしていませんか？マスターは題を最初に読むので、何の件かが言葉で書かれているか確かめてください。",
@@ -108,7 +134,11 @@ describe("the steps not proceeded, put to whoever screens a plain question", () 
   const here = { kind: "matched" as const, state: states[0]! };
 
   it("names each step and the move it gates, and nothing once each is proceeded", () => {
-    const pending = pendingSteps(states, here, () => false);
+    const pending = pendingSteps({
+      states,
+      reading: here,
+      approved: () => false,
+    });
     expect(pending).toEqual([
       { step: "review", gates: "leave", state: "work" },
       { step: "deliverable", gates: "enter", state: "publish" },
@@ -116,22 +146,42 @@ describe("the steps not proceeded, put to whoever screens a plain question", () 
     expect(stepFactsLine(taskId(4), { kind: "pending", pending })).toMatch(
       /「review」\(今の状態「work」から出る\)、「deliverable」\(状態「publish」に入る\)[^]*escalation new --task 4 --step/u,
     );
-    expect(pendingSteps(states, here, () => true)).toEqual([]);
-    expect(pendingSteps(states, { kind: "notRead" }, () => false)).toEqual([]);
+    expect(
+      pendingSteps({ states, reading: here, approved: () => true }),
+    ).toEqual([]);
+    expect(
+      pendingSteps({
+        states,
+        reading: { kind: "notRead" },
+        approved: () => false,
+      }),
+    ).toEqual([]);
   });
 
   it("holds a move by the entry's step first, then by the exit of where it is; one not read holds the entry alone", () => {
     const none = () => false;
     const enter = { step: "deliverable", gates: "enter", state: "publish" };
-    expect(moveHeldBy(states, here, none, "publish")).toEqual(enter);
-    expect(moveHeldBy(states, { kind: "notRead" }, none, "publish")).toEqual(
-      enter,
-    );
     expect(
-      moveHeldBy(states, here, (step) => step === "deliverable", "publish"),
+      moveHeldBy({ states, reading: here, approved: none }, "publish"),
+    ).toEqual(enter);
+    expect(
+      moveHeldBy(
+        { states, reading: { kind: "notRead" }, approved: none },
+        "publish",
+      ),
+    ).toEqual(enter);
+    expect(
+      moveHeldBy(
+        { states, reading: here, approved: (step) => step === "deliverable" },
+        "publish",
+      ),
     ).toEqual({ step: "review", gates: "leave", state: "work" });
-    expect(moveHeldBy(states, here, none, "work")).toBeUndefined();
-    expect(moveHeldBy(states, here, () => true, "publish")).toBeUndefined();
+    expect(
+      moveHeldBy({ states, reading: here, approved: none }, "work"),
+    ).toBeUndefined();
+    expect(
+      moveHeldBy({ states, reading: here, approved: () => true }, "publish"),
+    ).toBeUndefined();
   });
 
   // Told nothing, the screener asked for
@@ -161,10 +211,10 @@ describe("the task's Issue and pull requests, put to whoever screens", () => {
     );
     expect(
       cardFactsLine(taskId(4), {
-        issue: "https://github.com/example/app/issues/7",
+        issue: itemAt("https://github.com/example/app/issues/7"),
         pulls: [
-          "https://github.com/example/app/pull/8",
-          "https://github.com/example/app/pull/9",
+          itemAt("https://github.com/example/app/pull/8"),
+          itemAt("https://github.com/example/app/pull/9"),
         ],
       }),
     ).toContain(

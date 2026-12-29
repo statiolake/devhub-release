@@ -5,6 +5,9 @@
  * then all that stops, each a line, then what comes back.
  */
 
+import { UNSAVED } from "./editorSession.js";
+import type { QuestionFact } from "./facts.js";
+import { interruptsNothing } from "./agent.js";
 import type { AgentStatus } from "./agentStatus.js";
 import {
   agentsComeBack,
@@ -64,10 +67,11 @@ export function closeHeading(what: string | number): string {
 }
 
 /** What it is about, as the dialog draws it (`Facts.tsx`): each that there is. */
-export function closeFacts({ lost, stops, besides = [] }: Closes): readonly {
-  readonly label: string;
-  readonly values: readonly string[];
-}[] {
+export function closeFacts({
+  lost,
+  stops,
+  besides = [],
+}: Closes): readonly QuestionFact[] {
   return [
     { label: "失われるもの", values: lost },
     { label: "止まるもの", values: stops },
@@ -146,14 +150,13 @@ function interrupted(status: AgentStatus): LossWords {
  * interrupts one (`interruptsNothing`), and its loop and its goal. Undefined:
  * nothing does.
  */
-export function agentStops(agent: {
-  readonly status: AgentStatus;
-  readonly interruptsNothing: boolean;
-  readonly ongoing: OngoingWork;
-}): LossWords | undefined {
+export function agentStops(
+  agent: Parameters<typeof interruptsNothing>[0],
+  ongoing: OngoingWork,
+): LossWords | undefined {
   const stops = [
-    agent.interruptsNothing ? undefined : interrupted(agent.status),
-    ongoingLoss(agent.ongoing),
+    interruptsNothing(agent) ? undefined : interrupted(agent.status),
+    ongoingLoss(ongoing),
   ].filter((each) => each !== undefined);
   return stops.length === 0
     ? undefined
@@ -175,9 +178,6 @@ export function unsavedLines(names: readonly string[]): readonly string[] {
 export function fewLines(lines: readonly string[]): readonly string[] {
   return fewOf(lines, UNSAVED_SHOWN, `件の${UNSAVED}`);
 }
-
-/** What is lost of a file that is not saved. */
-export const UNSAVED = "保存していない変更";
 
 /** Why a buffer without a file is not saved from the question, and how to keep it. */
 export function namelessWords(name: string): string {

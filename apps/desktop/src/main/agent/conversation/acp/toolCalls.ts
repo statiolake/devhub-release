@@ -18,6 +18,7 @@ import {
 } from "./wire.js";
 import { diffHunks } from "../../../../model/lineDiff.js";
 import {
+	type CallTitle,
 	entryId,
 	type EntryId,
 	type FileDiff,
@@ -28,6 +29,19 @@ import {
 
 /** The transcript's entry of the agent's call `callId`. */
 export const callEntry = (callId: string): EntryId => entryId(`tool/${callId}`);
+
+/**
+ * What the agent calls a call, in its own words; `Verb: target` is the form
+ * the CLIs share, taken apart here.
+ */
+export function callTitleIn(call: JsonObject): CallTitle | undefined {
+	const title = stringField(call, "title");
+	if (title === undefined) return undefined;
+	const colon = title.indexOf(": ");
+	return colon <= 0
+		? { target: title }
+		: { verb: title.slice(0, colon), target: title.slice(colon + 2) };
+}
 
 export function toolStatus(raw: string | undefined): ToolStatus | undefined {
 	switch (raw) {

@@ -7,6 +7,12 @@
 import { BROWSER_VERB_CARDS } from "../../model/browserVerbCards.js";
 import type { VerbCard } from "../../model/verbCards.js";
 import type { TellCommand } from "../cli/tell/command.js";
+import type { TellAnswer } from "../cli/tell/ports.js";
+
+/** What a verb answers: Playwright MCP's sections, and the data `--json` prints. */
+export interface DriverAnswer extends TellAnswer {
+	readonly data: Record<string, unknown>;
+}
 
 /** A command of `devhub --tell browser`, by the browser's own name of its verb. */
 type OfTheBrowser<C> = C extends {
@@ -16,7 +22,10 @@ type OfTheBrowser<C> = C extends {
 	: never;
 export type BrowserCommand = OfTheBrowser<TellCommand>;
 
-/** The command `devhub --tell` read, handed to the browser. */
+/**
+ * The command `devhub --tell` read, handed to the browser: the command line's
+ * verbs are one list, where the browser's have its name before them.
+ */
 export function toBrowser(
 	command: Extract<TellCommand, { readonly verb: `browser-${string}` }>,
 ): BrowserCommand {

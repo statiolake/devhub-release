@@ -12,6 +12,10 @@ import type { UsedOfMachine } from "./facts.js";
 import type { MachineId } from "./machineId.js";
 import type { McpIdentity, ProjectMcpServer } from "./mcpIdentity.js";
 import { isWithin } from "./pathWithin.js";
+import { placePath } from "./pathNames.js";
+
+/** What trusting a folder does to what waits for it. */
+export const STARTS_ONCE_TRUSTED = "信頼すると、すぐに起動します";
 
 /** A folder nobody has trusted yet, as the status bar says it. */
 export const UNTRUSTED_WORD = "未信頼";
@@ -44,10 +48,9 @@ export type TrustFolderReason =
  * What one trust decision is about: a repository, one folder, or everything
  * under a folder.
  */
-export type TrustUnit =
+export type TrustUnit = { readonly machine: MachineId } & (
   | {
       readonly kind: "repository";
-      readonly machine: MachineId;
       /**
        * The repository's common git directory (`git rev-parse
        * --git-common-dir`), which every worktree of it shares: what the
@@ -63,7 +66,6 @@ export type TrustUnit =
     }
   | {
       readonly kind: "folder";
-      readonly machine: MachineId;
       readonly path: string;
       readonly reason: TrustFolderReason;
     }
@@ -73,10 +75,10 @@ export type TrustUnit =
    */
   | {
       readonly kind: "parent";
-      readonly machine: MachineId;
       /** Real (symlinks resolved), absolute. */
       readonly path: string;
-    };
+    }
+);
 
 /** Where a unit is, for a person: a repository's main worktree, or the folder. */
 export function unitPath(unit: TrustUnit): string {
@@ -125,10 +127,11 @@ export function serverId(machine: MachineId, key: string): string {
 
 /**
  * Whether everything under `path` can be trusted at once: a folder by its
- * whole path, and never `/`, which would be a whole machine.
+ * whole path, settled as `realpath` gives it, and never `/`, which would be
+ * a whole machine.
  */
 export function canBeParent(path: string): boolean {
-  return path.startsWith("/") && path !== "/";
+  return path !== "/" && placePath(path) === path;
 }
 
 /** What is done in a folder once it is trusted. */
@@ -148,15 +151,12 @@ export type TrustWaits = "build" | "agent" | "editor" | "git";
 
 /** One thing the trust sheet asks about. */
 export type TrustItem =
-  | {
+  | (TrustPlace & {
       readonly kind: "unit";
       /** Identifies the checkbox: two Agents asking the same thing share one. */
       readonly key: string;
-      readonly unit: TrustUnit;
       /** The folder an Agent is starting in, or whose settings are to be read, which made this asked. */
       readonly folder: string;
-      /** That folder with its symlinks resolved: what a parent grant is matched by. */
-      readonly realFolder: string;
       /**
        * The folders a "trust everything under" can name instead, nearest
        * first: `realFolder`'s ancestors, never `/`.
@@ -164,11 +164,13 @@ export type TrustItem =
       readonly ancestors: readonly string[];
       /** What is done there once it is trusted, when who asks says it: one of each who does. */
       readonly because?: readonly TrustBecause[];
-    }
+    })
   | {
       readonly kind: "mcp-server";
       readonly key: string;
       readonly machine: MachineId;
+      /** Its identity's (`mcpIdentity.ts`): `key` is the row's (`serverId`). */
+      readonly identityKey: string;
       /** The folder an Agent is starting in. */
       readonly folder: string;
       readonly server: ProjectMcpServer;
@@ -226,8 +228,11 @@ export type TrustGrant =
     }
   | {
       readonly kind: "mcp-server";
+      /** What revoking it names (`serverId`). */
       readonly id: string;
       readonly machine: MachineId;
+      /** Its identity's (`mcpIdentity.ts`). */
+      readonly key: string;
       /** The name and file it was approved under. */
       readonly server: ProjectMcpServer;
       readonly grantedAt: string | null;
@@ -253,6 +258,14 @@ export function coveringParents(
     .sort((a, b) => unitPath(b.unit).length - unitPath(a.unit).length);
 }
 
+/** What trusting a folder trusts. */
+export interface TrustPlace {
+  /** What trusting it would trust: its repository, or itself. */
+  readonly unit: TrustUnit;
+  /** The folder with its symlinks resolved: what a parent grant is matched by. */
+  readonly realFolder: string;
+}
+
 /** What a Workspace goes without, for want of a folder's trust: one of `files`, `servers` and `extensions` at least. */
 export interface UntrustedFolder {
   readonly workspace: WorkspaceId;
@@ -265,10 +278,8 @@ export interface UntrustedFolder {
   readonly servers: readonly string[];
   /** The extensions whose part there does not start, by their titles. */
   readonly extensions: readonly string[];
-  /** What to trust for them, and the folder with its symlinks resolved; or why that cannot be told. */
-  readonly trust:
-    | { readonly unit: TrustUnit; readonly realFolder: string }
-    | { readonly unknown: string };
+  /** What to trust for them; or why that cannot be told. */
+  readonly trust: TrustPlace | { readonly unknown: string };
 }
 
 /** The machine a decision, or a question, about trust is about. */

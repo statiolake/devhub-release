@@ -24,8 +24,7 @@ export function FileAsks({
   return (
     <OverWindows controller={controller}>
       {(m) => {
-        const compared =
-          controller.diskDiff.over(m.window, m.buffer) !== undefined;
+        const compared = controller.diskDiff.over(m) !== undefined;
         // Compared with the disk, the file's answers are the comparison's
         // own; a close typed there still asks.
         const asks = controller.files

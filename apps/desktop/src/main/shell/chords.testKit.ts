@@ -2,8 +2,9 @@ import { type KeySurface } from "./keySurface.js";
 import { type DocumentRegion } from "./keySurface.js";
 /** What a command is resolved on (`CommandGround`), for tests with a model. */
 
-import type { KeyStroke } from "./chords.js";
+import { readKey, type KeyInput } from "../../model/vimKeys.js";
 import { drawnSidebar } from "../../model/drawnOrder.js";
+import type { AgentId } from "../../model/ids.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { CommandGround } from "./chords.js";
 
@@ -19,6 +20,7 @@ export function groundOf(
 	const facts = {
 		repositoryOf: () => undefined,
 		directOf: () => false,
+		orchestrated: (id: AgentId) => model.agent(id)?.managed === true,
 		silent: () => false,
 		recentlyClosed: 0,
 		browser: undefined,
@@ -32,17 +34,9 @@ export function groundOf(
 	};
 }
 
-/** A whole `KeyStroke`: a test names what its case is about. */
-export const aKeyStroke = (over: Partial<KeyStroke> = {}): KeyStroke => ({
-	key: "T",
-	code: "KeyT",
-	command: true,
-	control: false,
-	option: false,
-	shift: false,
-	isAutoRepeat: false,
-	...over,
-});
+/** A key read as main's layer reads one (`keyboard.ts` `routedKeyOf`), so a test cannot pass on a key the real path would never produce. */
+export const readPressed = (pressed: KeyInput) =>
+	readKey(pressed, false, { base: () => undefined });
 
 export function keyDown(
 	key: string,

@@ -27,6 +27,8 @@
  * page's root, like every other.
  */
 
+import { AskButton } from "../components/AskButton";
+import { useFollowScroll } from "./followScroll";
 import { MCP_LIST, MCP_RECONNECT } from "../../model/conversation";
 import { unlessSent } from "../../model/draft";
 import {
@@ -53,8 +55,7 @@ import { isWebUrl } from "../../model/outsideLinks";
 import { findUrls } from "../../model/urlText";
 import { failureWords } from "../failure";
 import { PickerProblem } from "../components/shell/PickerParts";
-
-const MCP_SERVERS = "MCP サーバー";
+import { MCP_SERVER_KIND } from "../../model/trust";
 
 export interface McpPanelActions {
   /** Ask the CLI how its MCP servers stand. */
@@ -222,7 +223,7 @@ export function McpPanel({
       <header className="picker-header">
         <div className="picker-heading">
           <h2 className="picker-title" id={headingId}>
-            {MCP_SERVERS}
+            {MCP_SERVER_KIND}
           </h2>
         </div>
         <p className="picker-question mac-caption" id={questionId}>
@@ -244,7 +245,7 @@ export function McpPanel({
           ) : (
             <OptionList
               id={listId}
-              label={MCP_SERVERS}
+              label={MCP_SERVER_KIND}
               options={options}
               highlighted={at}
               onChoose={choose}
@@ -352,25 +353,22 @@ function ServerDetail({
           </button>
         ) : null}
         {server.actions.map((action) => (
-          <button
+          <AskButton
             key={action}
-            type="button"
-            className="mac-button"
             disabled={
               working ||
               (action === "sign-in" &&
                 (running || signingInElsewhere !== undefined))
             }
-            onClick={() => {
-              const done =
-                action === "sign-in"
-                  ? actions.signIn(server.name)
-                  : actions.act(action, server.name);
-              void done.catch(reportFailure);
-            }}
+            ask={() =>
+              action === "sign-in"
+                ? actions.signIn(server.name)
+                : actions.act(action, server.name)
+            }
+            failed={reportFailure}
           >
             {ACTION_WORDS[action]}
-          </button>
+          </AskButton>
         ))}
       </div>
       {signingInElsewhere === undefined ? null : (
@@ -394,11 +392,16 @@ function SignInView({
 }) {
   const { reportFailure } = actions;
   const [line, setLine] = useState("");
-  const output = useRef<HTMLPreElement | null>(null);
-  useEffect(() => {
-    const element = output.current;
-    if (element) element.scrollTop = element.scrollHeight;
-  }, [signIn.output]);
+  // It follows what is printed as a conversation does: a line being read or
+  // copied higher up stays.
+  const output = useRef<HTMLDivElement>(null);
+  const printed = useRef<HTMLPreElement>(null);
+  useFollowScroll({
+    scroller: output,
+    content: printed,
+    hidden: false,
+    revision: signIn.output,
+  });
   const running = signIn.phase === "running";
   const { callback } = signIn;
   return (
@@ -413,27 +416,29 @@ function SignInView({
             ? `${signIn.server} にサインイン済み`
             : `${signIn.server} へのサインインに失敗`}
       </h4>
-      <pre ref={output} className="mcp-sign-in-output">
-        {textParts(
-          signIn.output,
-          findUrls(signIn.output).filter(({ text }) => isWebUrl(text)),
-        ).map((part) =>
-          typeof part === "string" ? (
-            part
-          ) : (
-            <a
-              key={part.start}
-              href={part.href}
-              onClick={(event) => {
-                event.preventDefault();
-                void actions.openLink(part.href).catch(reportFailure);
-              }}
-            >
-              {part.text}
-            </a>
-          ),
-        )}
-      </pre>
+      <div ref={output} className="mcp-sign-in-output">
+        <pre ref={printed}>
+          {textParts(
+            signIn.output,
+            findUrls(signIn.output).filter(({ text }) => isWebUrl(text)),
+          ).map((part) =>
+            typeof part === "string" ? (
+              part
+            ) : (
+              <a
+                key={part.start}
+                href={part.href}
+                onClick={(event) => {
+                  event.preventDefault();
+                  void actions.openLink(part.href).catch(reportFailure);
+                }}
+              >
+                {part.text}
+              </a>
+            ),
+          )}
+        </pre>
+      </div>
       {callback === undefined ? null : callback.kind === "forwarded" ? (
         <p className="mac-caption">
           {`サインイン中はこのマシンの localhost:${String(callback.port)} を ${callback.to} に転送し、ブラウザのリダイレクトが届くようにする。`}
@@ -472,23 +477,15 @@ function SignInView({
           <button type="submit" className="mac-button">
             送信
           </button>
-          <button
-            type="button"
-            className="mac-button"
-            onClick={() => void actions.cancelSignIn().catch(reportFailure)}
-          >
+          <AskButton ask={actions.cancelSignIn} failed={reportFailure}>
             サインインをキャンセル
-          </button>
+          </AskButton>
         </form>
       ) : (
         <div className="mcp-detail-actions">
-          <button
-            type="button"
-            className="mac-button"
-            onClick={() => void actions.dismissSignIn().catch(reportFailure)}
-          >
+          <AskButton ask={actions.dismissSignIn} failed={reportFailure}>
             了解
-          </button>
+          </AskButton>
         </div>
       )}
     </section>

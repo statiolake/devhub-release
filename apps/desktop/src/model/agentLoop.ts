@@ -10,7 +10,8 @@
  * `main/agent/conversation/loopKeeper.ts`.
  */
 
-import { slashArgs } from "./slashLine.js";
+import { isOneOf } from "./oneOf.js";
+import { slashArgs, type SlashRead } from "./slashLine.js";
 import { DAY_MS, MINUTE_MS } from "./clock.js";
 import type { SessionId } from "./ids.js";
 import { clockTime, dateTime } from "./clockTime.js";
@@ -19,8 +20,8 @@ import {
   loopOfAnother,
   NO_LOOP_FOR_AGENT,
   NO_LOOP_RUNS,
+  LOOP_STOP_LINE,
 } from "./agentLoopForAgents.js";
-import { limitStop } from "./conversationReadings.js";
 import { standingOf } from "./conversationStanding.js";
 import {
   heldFirst,
@@ -75,7 +76,20 @@ export type LoopEnd = "agent" | "runs" | "days" | "session";
 export interface ShownLoop extends AgentLoop {
   /** Its time has come and it has not gone yet: it goes once the Agent can take it. */
   readonly due: boolean;
+  /** What it waits for at a usage limit, while it is due and one is in the way. */
+  readonly limit: LoopLimit | undefined;
 }
+
+/**
+ * What a due loop waits for at a usage limit: that it has reset; that the turn it
+ * stopped was gone on with first, by DevHub at `at` or by the Orchestrator; or, where
+ * nothing says when it resets, that somebody has a word for the Agent.
+ */
+export type LoopLimit =
+  | { readonly for: "reset"; readonly at: number }
+  | { readonly for: "resume"; readonly at: number | undefined }
+  | { readonly for: "orchestrator" }
+  | { readonly for: "word" };
 
 /** `[agents] loop_max_runs` and `loop_max_days`. */
 export interface LoopCaps {
@@ -93,9 +107,11 @@ export type PersonsLoopRequest =
       /** How often it is sent; undefined: until it is stopped, or the cap. */
       readonly times: number | undefined;
     }
-  | { readonly action: "pause" }
-  | { readonly action: "resume" }
-  | { readonly action: "stop" };
+  | { readonly action: LoopControl };
+
+/** What is asked of a loop there is, by one word. */
+export const LOOP_CONTROLS = ["pause", "resume", "stop"] as const;
+export type LoopControl = (typeof LOOP_CONTROLS)[number];
 
 /** What is asked of a loop, by the person or by its own Agent. */
 export type LoopRequest =
@@ -110,9 +126,8 @@ export const LOOP_COMMAND = "loop";
 export const LOOP_SLASH: SlashCommand = {
   trigger: "/",
   name: LOOP_COMMAND,
-  description:
-    "同じ指示を間隔をあけて繰り返し送る。間隔を省くとエージェントが決める（pause・resume・stop も）",
-  argumentHint: "[10m] [--times <回数>] <指示> | pause | resume | stop",
+  description: `同じ指示を間隔をあけて繰り返し送る。間隔を省くとエージェントが決める（${LOOP_CONTROLS.join("・")} も）`,
+  argumentHint: `[10m] [--times <回数>] <指示> | ${LOOP_CONTROLS.join(" | ")}`,
   route: "loop",
 };
 
@@ -133,9 +148,7 @@ export function loopArgsOf(text: string): string | undefined {
   return slashArgs(text, LOOP_COMMAND);
 }
 
-type Read =
-  | { readonly request: PersonsLoopRequest; readonly refused?: never }
-  | { readonly refused: string; readonly request?: never };
+type Read = SlashRead<PersonsLoopRequest>;
 
 const LEADING_WORD = /^(\S+)\s*/u;
 
@@ -149,8 +162,7 @@ export function loopRequestOf(args: string): Read {
   let rest = args.trim();
   const word = rest.toLowerCase();
   if (word === "") return { refused: `指示を書いてください。${LOOP_USAGE}` };
-  if (word === "pause" || word === "resume" || word === "stop")
-    return { request: { action: word } };
+  if (isOneOf(LOOP_CONTROLS, word)) return { request: { action: word } };
   let every: number | undefined;
   let times: number | undefined;
   for (;;) {
@@ -167,7 +179,7 @@ export function loopRequestOf(args: string): Read {
       rest = rest.slice(found[0].length);
       continue;
     }
-    if (every !== undefined || !/^\d+[a-z]/iu.test(first[1]!)) break;
+    if (every !== undefined || !/^\d+(?:\.\d+)?[a-z]/iu.test(first[1]!)) break;
     every = parseInterval(first[1]!);
     if (every === undefined) return { refused: intervalRefused(first[1]!) };
     rest = rest.slice(first[0].length);
@@ -200,7 +212,7 @@ export function loopRefused(
       return `繰り返す指示が空です。${LOOP_USAGE}`;
     if (request.every !== undefined && request.every < MIN_LOOP_INTERVAL_MS)
       return `間隔は ${intervalWords(MIN_LOOP_INTERVAL_MS)} (${formatInterval(MIN_LOOP_INTERVAL_MS)}) 以上にしてください。`;
-    if (request.every !== undefined && request.every > caps.maxDays * DAY_MS)
+    if (request.every !== undefined && request.every >= caps.maxDays * DAY_MS)
       return `繰り返しは ${String(caps.maxDays)} 日で終わるので、間隔はそれより短くしてください（上限は設定の「${SETTINGS_SECTION_NAMES.Agents}」の「${AGENTS.keys.loop_max_days.row.label}」）。`;
     if (request.times !== undefined && request.times > caps.maxRuns)
       return `回数は ${String(caps.maxRuns)} 回までです（上限は設定の「${SETTINGS_SECTION_NAMES.Agents}」の「${AGENTS.keys.loop_max_runs.row.label}」）。`;
@@ -259,18 +271,17 @@ export function nextSlot(from: number, every: number, now: number): number {
 }
 
 /** Why a due loop does not go into the conversation now. */
-export type LoopHold = "limit" | "request" | "turn" | "message";
+export type LoopHold = LoopLimit | "request" | "turn" | "message";
 
 /**
  * What a due loop waits for in the conversation as it is, the longest first;
  * undefined: nothing in it is in the way.
  */
-export function loopHeldBy(transcript: Transcript): LoopHold | undefined {
-  if (
-    limitStop(transcript) !== undefined ||
-    transcript.limitResume?.kind === "scheduled"
-  )
-    return "limit";
+export function loopHeldBy(
+  transcript: Transcript,
+  limit: LoopLimit | undefined,
+): LoopHold | undefined {
+  if (limit !== undefined) return limit;
   if (transcript.requests.length > 0) return "request";
   if (heldFirst(transcript.pending)) return "message";
   switch (standingOf(transcript)) {
@@ -283,8 +294,21 @@ export function loopHeldBy(transcript: Transcript): LoopHold | undefined {
   }
 }
 
-const HOLD_WORDS: Readonly<Record<LoopHold, string>> = {
-  limit: "使用量の上限が解けて動き出したら送る",
+/** What it waits for at a usage limit, and from when it goes on, for a reader at `now`. */
+function limitWords(limit: LoopLimit, now: number): string {
+  switch (limit.for) {
+    case "reset":
+      return `使用上限が解けたら送る（${clockTime(limit.at, now)} 以降）`;
+    case "resume":
+      return `使用上限で止まった番を再開し、それが終わったら送る${limit.at === undefined ? "" : `（${clockTime(limit.at, now)} 以降）`}`;
+    case "orchestrator":
+      return "使用上限で止まった番を Orchestrator が再開し、それが終わったら送る";
+    case "word":
+      return "使用上限がいつ解けるか分からないので、メッセージを送って動き出したら送る";
+  }
+}
+
+const HOLD_WORDS: Readonly<Record<Exclude<LoopHold, LoopLimit>, string>> = {
   request: "回答を待っている",
   message: "待っているメッセージのあとに送る",
   turn: "今の番が終わったら送る",
@@ -317,9 +341,11 @@ export function loopGoesOn<L extends Pick<ShownLoop, "ended" | "paused">>(
   );
 }
 
-/** What an Agent with a loop that goes on is said to do, where its row is explained. */
-export const LOOP_SENTENCE =
-  "繰り返し中: 同じ指示を何度も送っています。会話の入力欄の上で止められます。";
+/** What an Agent with a loop that goes on is said to do, in its row. */
+export const LOOP_WORD = "繰り返し中";
+
+/** The same, where its row is explained. */
+export const LOOP_SENTENCE = `${LOOP_WORD}: 同じ指示を何度も送っています。会話の入力欄の上で止められます。`;
 
 /** `loop` while it is to go on, paused or not: not one that ended, nor none. */
 export function liveLoop<L extends { readonly ended?: unknown }>(
@@ -337,20 +363,25 @@ export function loopStatusWords(loop: ShownLoop): string {
 
 /** Why what an Agent goes on with by itself (a goal, a loop) paused when its program ended. */
 export const PROGRAM_GONE_WHY = "エージェントのプログラムが止まったため";
+/** The same when the Agent was closed. */
+export const AGENT_CLOSED_WHY = "エージェントを閉じたため";
 
-/** Why it stands as it does, where the state alone does not say; `hold`: `loopHeldBy`. */
+/** Why it stands as it does, where the state alone does not say, for a reader at `now`; `hold`: `loopHeldBy`. */
 export function loopWhy(
   loop: ShownLoop,
   hold: LoopHold | undefined,
+  now: number,
 ): string | undefined {
   if (loop.ended !== undefined) return endWords(loop, loop.ended);
   if (loop.paused === "program") return PROGRAM_GONE_WHY;
-  if (loop.paused === "closed") return "エージェントを閉じたため";
+  if (loop.paused === "closed") return AGENT_CLOSED_WHY;
   if (loop.paused !== undefined) return undefined;
   if (loop.due)
     return hold === undefined
       ? "エージェントが受け取れるようになったら送る"
-      : HOLD_WORDS[hold];
+      : typeof hold === "string"
+        ? HOLD_WORDS[hold]
+        : limitWords(hold, now);
   return loop.failure === undefined
     ? undefined
     : `前回は送れなかった: ${loop.failure}`;
@@ -365,9 +396,9 @@ export function loopFacts(loop: ShownLoop, now: number): string {
         ? `間隔はエージェントが決める (いまは ${intervalWords(loop.every)})`
         : `${intervalWords(loop.every)}ごと`;
   return [
-    ...(loop.ended !== undefined || loop.paused !== undefined || loop.due
-      ? []
-      : [`次回 ${clockTime(loop.next, now)}`]),
+    ...(loopGoesOn(loop) && !loop.due
+      ? [`次回 ${clockTime(loop.next, now)}`]
+      : []),
     rhythm,
     ...(loop.maxRuns === 1
       ? []
@@ -386,15 +417,10 @@ export function loopFacts(loop: ShownLoop, now: number): string {
 }
 
 /** The requests a loop offers as buttons, in the order they are drawn. */
-export function loopActions(
-  loop: AgentLoop,
-): readonly ("pause" | "resume" | "stop")[] {
+export function loopActions(loop: AgentLoop): readonly LoopControl[] {
   if (loop.ended !== undefined) return ["stop"];
   return [loop.paused === undefined ? "pause" : "resume", "stop"];
 }
-
-/** The line that stops an Agent's own loop. */
-export const LOOP_STOP_LINE = "devhub --tell agent loop stop";
 
 /**
  * What the Agent is sent for the run the loop now stands at (`runs`, this one

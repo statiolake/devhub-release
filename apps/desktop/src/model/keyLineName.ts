@@ -3,7 +3,8 @@
  * its keys: the keyboard screen and the key help.
  */
 
-import { COMMANDS } from "./commands.js";
+import { commandById } from "./commands.js";
+import { lineText } from "./keybindings.js";
 import { pageCommandTitle } from "./pagePlaces.js";
 import { PANE_COMMAND, paneLineTitle } from "./paneCommands.js";
 
@@ -22,11 +23,9 @@ export function keyLineName(
   command: string,
   args: readonly string[],
 ): KeyLineName {
-  const name =
-    COMMANDS.find((one) => one.id === command)?.title ??
-    pageCommandTitle(command);
+  const name = commandById(command)?.title ?? pageCommandTitle(command);
   if (name !== undefined) return { name };
-  const line = `:${[command, ...args].join(" ")}`;
+  const line = `:${lineText({ command, args })}`;
   const title = command === PANE_COMMAND ? paneLineTitle(args) : undefined;
   return title === undefined ? { name: line } : { name: title, line };
 }

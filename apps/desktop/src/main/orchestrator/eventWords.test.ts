@@ -23,12 +23,11 @@ import {
 } from "./events.testKit.js";
 
 describe("an event's line", () => {
-	const now = Date.UTC(2026, 10, 5, 3, 0);
 	it("names a task, an item and the clause it fails, no state", () => {
-		expect(eventLine(needsActionIssue(), now)).toBe(
+		expect(eventLine(needsActionIssue())).toBe(
 			"[agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない",
 		);
-		expect(eventLine(needsActionTask(), now)).toBe(
+		expect(eventLine(needsActionTask())).toBe(
 			"[gate.check] — 満たされていますか？",
 		);
 	});
@@ -39,32 +38,23 @@ describe("an event's line", () => {
 			(_, at) =>
 				`https://github.com/acme/app/issues/${String(at + 1)} 長い題名のIssue ${String(at + 1)}`,
 		);
-		const line = eventLine(
-			{
-				type: "devhub.untracked_issues",
-				text: ["担当になった未追跡の Issue。", ...issues].join("\n"),
-			},
-			now,
-		);
+		const line = eventLine({
+			type: "devhub.untracked_issues",
+			text: ["担当になった未追跡の Issue。", ...issues].join("\n"),
+		});
 		for (const one of issues) expect(line).toContain(one);
-		const script = eventLine(
-			{ type: "custom.deploy", text: "x".repeat(500) },
-			now,
-		);
+		const script = eventLine({ type: "custom.deploy", text: "x".repeat(500) });
 		expect(script.length).toBeLessThan(400);
 	});
 
 	it("says a state by its type, what a task needs the leader for is a rule kind, never a line", () => {
 		expect(
-			eventLine(
-				{
-					type: "agent.untasked",
-					agent: AGENT,
-					text: "どのタスクにも紐づいていない。…",
-					conditions: [],
-				},
-				now,
-			),
+			eventLine({
+				type: "agent.untasked",
+				agent: AGENT,
+				text: "どのタスクにも紐づいていない。…",
+				conditions: [],
+			}),
 		).toBe(
 			"[agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない。…",
 		);
@@ -86,7 +76,7 @@ describe("an event's line", () => {
 			`!12 「はい」\n${answerAbout(TASK, escalationId(12), "q")}`,
 		);
 		expect(charterFor("fork", "devhub")).toContain(
-			"同じ判断で片づくものは、代理判断待ちならその番で代理回答し",
+			"その答えで決まるものも片付ける",
 		);
 		const [request] = personMessages({
 			type: "person.new_request",
@@ -101,21 +91,18 @@ describe("an event's line", () => {
 	});
 
 	it("lists the open gates in the plan review, with their age and condition, and asks whether each is still right", () => {
-		const line = eventLine(
-			{
-				type: "timer.review_plan",
-				open: 1,
-				changed: ["%7 完了"],
-				gates: [
-					{
-						id: gateId(3),
-						age: "2日",
-						words: "#9 が変わったら, by carol, %7 の前",
-					},
-				],
-			},
-			now,
-		);
+		const line = eventLine({
+			type: "timer.review_plan",
+			open: 1,
+			changed: ["%7 完了"],
+			gates: [
+				{
+					id: gateId(3),
+					age: "2日",
+					words: "#9 が変わったら, by carol, %7 の前",
+				},
+			],
+		});
 		expect(line).toContain(
 			" / ゲート: gate=3 (2日前から; #9 が変わったら, by carol, %7 の前)",
 		);
@@ -126,41 +113,35 @@ describe("an event's line", () => {
 		);
 		expect(charter).toContain("待つ相手は正しいか");
 		expect(charter).toContain("古くなっていないか");
-		expect(charter).toContain("外すか付け替える");
+		expect(charter).toContain("誤ったゲートは task gate remove");
 		// None open: no list.
 		expect(
-			eventLine({ type: "timer.review_plan", open: 1, changed: ["x"] }, now),
+			eventLine({ type: "timer.review_plan", open: 1, changed: ["x"] }),
 		).not.toContain("ゲート:");
 	});
 
 	it("names the plan order's inversions in the plan review, asking to reorder or explain; none, no order line", () => {
-		const line = eventLine(
-			{
-				type: "timer.review_plan",
-				open: 2,
-				changed: ["x"],
-				inversions: ["%1 (待機) が %3 (処理中) より上"],
-			},
-			now,
-		);
+		const line = eventLine({
+			type: "timer.review_plan",
+			open: 2,
+			changed: ["x"],
+			inversions: ["%1 (待機) が %3 (処理中) より上"],
+		});
 		expect(line).toContain(" / 順番: %1 (待機) が %3 (処理中) より上");
 		expect(charterFor("fork", "devhub")).toContain(
 			"並べ替えるか、そのままでよい理由を書く",
 		);
 		expect(
-			eventLine({ type: "timer.review_plan", open: 1, changed: ["x"] }, now),
+			eventLine({ type: "timer.review_plan", open: 1, changed: ["x"] }),
 		).not.toContain("順番:");
 	});
 
 	it("says the plan review short: why it is due, and to read the plan itself rather than carry it", () => {
-		const line = eventLine(
-			{
-				type: "timer.review_plan",
-				open: 3,
-				changed: ["%7 完了", "マスターの行い 1 件"],
-			},
-			now,
-		);
+		const line = eventLine({
+			type: "timer.review_plan",
+			open: 3,
+			changed: ["%7 完了", "マスターの行い 1 件"],
+		});
 		expect(line).toBe(
 			"[timer.review_plan] — 計画を見直してください (開いているタスク 3 件)。最後に「計画: …」と優先度順を書く。\n前回から: %7 完了、マスターの行い 1 件",
 		);
@@ -184,7 +165,6 @@ describe("an event's line", () => {
 				],
 				"外のことを待つゲート 2 件は満たされていますか？ …",
 			),
-			now,
 		).split("\n");
 		expect(lines).toEqual([
 			"[gate.check] — 外のことを待つゲート 2 件は満たされていますか？ …",
@@ -201,21 +181,18 @@ describe("an event's line", () => {
 
 describe("the message", () => {
 	it("renders {EVENT_JSON} only when the template has it, and init_prompt for init", () => {
-		const now = 0;
 		const events: OrchestratorEvent[] = [{ type: "devhub.init" }];
 		expect(
-			eventsMessage(
-				events,
-				{ event_prompt: "e {EVENT_JSON}", init_prompt: undefined },
-				now,
-			),
+			eventsMessage(events, {
+				event_prompt: "e {EVENT_JSON}",
+				init_prompt: undefined,
+			}),
 		).toBe('e [{"type":"devhub.init"}]');
 		expect(
-			eventsMessage(
-				events,
-				{ event_prompt: "e {EVENT}", init_prompt: "i {EVENT}" },
-				now,
-			),
+			eventsMessage(events, {
+				event_prompt: "e {EVENT}",
+				init_prompt: "i {EVENT}",
+			}),
 		).toMatch(/^i \[devhub\.init\]/u);
 	});
 
@@ -225,7 +202,7 @@ describe("the message", () => {
 			event_prompt: "{EVENT}",
 			init_prompt: "i {EVENT_JSON}",
 		};
-		const json = eventsMessage([init], prompts, 0);
+		const json = eventsMessage([init], prompts);
 		expect(json).toContain(
 			'i [{"type":"devhub.init","upgraded":{"to":"1.1"}}]\n\n',
 		);
@@ -236,7 +213,6 @@ describe("the message", () => {
 		const explicit = eventsMessage(
 			[{ ...init, prompt: "start here" }],
 			prompts,
-			0,
 		);
 		expect(explicit).toMatch(/^start here\n\n/u);
 		expect(explicit).toContain(

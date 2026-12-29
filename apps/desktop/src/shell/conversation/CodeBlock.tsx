@@ -1,5 +1,6 @@
 import { memo, type ReactNode } from "react";
 import { CopyButton } from "./CopyButton";
+import type { PreviewProps } from "./Preview";
 import { HeaderName } from "./PreviewFigure";
 import { grammarFor } from "./highlight";
 import { fenceName } from "../../model/markdownCode";
@@ -24,12 +25,10 @@ export const CodeBlock = memo(function CodeBlock({
   settled,
   actions,
 }: {
-  readonly code: string;
-  readonly info: string | undefined;
   readonly settled: boolean;
   /** More buttons in the header, before the copy: a diagram's "Show diagram". */
   readonly actions?: ReactNode;
-}) {
+} & Pick<PreviewProps, "code" | "info">) {
   const grammar = settled ? grammarFor(info) : undefined;
   const lines = useColouring(code, grammar);
 

@@ -5,6 +5,7 @@
  * voice input off, and turning it off offers to delete the model.
  */
 
+import { Refusal } from "../model/refusal";
 import type { VoiceModelState, VoiceStanding } from "../model/voiceInput";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -78,7 +79,7 @@ function fakeVoice(initial: VoiceStanding): VoiceSetupApi {
         ).then(() => true as const);
       return Promise.resolve({
         asks: {
-          model: asked.id,
+          id: asked.id,
           label: asked.label,
           file: asked.file,
           size: asked.size,
@@ -117,9 +118,19 @@ describe("a DevHub with no recogniser", () => {
     expect(screen.queryByRole("button", { name: /ダウンロード/u })).toBeNull();
   });
 
-  it("lets what is on be turned off", async () => {
-    const { toggle } = await open(without(true));
+  it("lets what is on be turned off, and says why it was not", async () => {
+    const { voice, toggle } = await open(without(true));
     expect(toggle).toBeEnabled();
+    vi.mocked(voice.disable).mockRejectedValueOnce(
+      new Refusal("書き込めませんでした。"),
+    );
+    fireEvent.click(toggle);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^オフにする/u }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "書き込めませんでした。",
+    );
   });
 });
 

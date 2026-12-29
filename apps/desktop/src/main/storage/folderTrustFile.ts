@@ -18,6 +18,7 @@
  * next open, the safe direction.
  */
 
+import { momentIn } from "../../model/clockTime.js";
 import { sameJson } from "../../model/jsonValue.js";
 import { isRecord } from "../../model/record.js";
 import { namesOfMachine, isMachineId } from "../../model/machineId.js";
@@ -41,6 +42,7 @@ import {
 import { trustUnit } from "../../ipc/trust.js";
 import {
 	either,
+	exactly,
 	flag,
 	kindsOf,
 	listOf,
@@ -53,8 +55,15 @@ import {
 import { writeFileAtomic } from "../../model/atomicFile.js";
 import { identityKey, masked } from "../trust/mcpIdentity.js";
 import type { FileSaid } from "./fileSaid.js";
-import { JsonShapeRefused, readJsonFile, refuseNewer } from "./jsonFile.js";
+import {
+	eachRead,
+	JsonShapeRefused,
+	type LeaveOut,
+	readJsonFile,
+	refuseNewer,
+} from "./jsonFile.js";
 import { machineWhere } from "../../model/machineName.js";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
 const VERSION = 4;
 
@@ -69,6 +78,15 @@ function nothingRemembered(): TrustRemembered {
 	return { grants: [], salt: randomBytes(32).toString("hex") };
 }
 
+/** What came of reading the file (`readFolderTrust`). */
+export interface FolderTrustRead {
+	readonly remembered: TrustRemembered;
+	/** Why it was not read, for the person. */
+	readonly refused: FileSaid | undefined;
+	/** What an earlier version remembered and this one does not, a line each for the log. */
+	readonly dropped: readonly string[];
+}
+
 /**
  * What is remembered at `path`, nothing when there is no file yet. What an
  * earlier version remembered is dropped, one line each in `dropped` for the
@@ -77,18 +95,17 @@ function nothingRemembered(): TrustRemembered {
  * is and nothing remembered over it, and everything is asked
  * again; `refused` says so, for the caller to tell the person.
  */
-export function readFolderTrust(path: string): {
-	readonly remembered: TrustRemembered;
-	readonly refused: FileSaid | undefined;
-	readonly dropped: readonly string[];
-} {
+export function readFolderTrust(path: string): FolderTrustRead {
 	const { value, refused } = readJsonFile(
 		path,
 		decode,
 		"どのフォルダももう一度確認します",
 	);
 	const remembered = value ?? nothingRemembered();
-	if (value?.rewrite === true) writeFolderTrust(path, remembered);
+	// Without a record that did not read too: the next start has nothing of it
+	// to say again.
+	if (value !== undefined && (value.rewrite || refused !== undefined))
+		writeFolderTrust(path, remembered);
 	return {
 		remembered,
 		refused,
@@ -120,7 +137,7 @@ export function writeFolderTrust(
 				? [
 						{
 							machine: grant.machine,
-							key: grant.id.slice(serverId(grant.machine, "").length),
+							key: grant.key,
 							server: grant.server,
 							grantedAt: grant.grantedAt,
 						},
@@ -146,35 +163,52 @@ const mcpFile = kindsOf<McpFile, "kind">("kind", {
 
 const namedValues = listOf(record({ name: text, value: maybeHidden }));
 
-/** One server as the file holds it: every field its identity has is read, or it does not compile. */
+const further = {
+	also: optional(namedValues),
+	files: optional(listOf(mcpFile)),
+};
+
+/**
+ * One server as the file holds it: every field its identity has is read, or it
+ * does not compile. One with a field that is not its kind's, another kind's
+ * among them, is not read at all: it could run or connect to other than what
+ * the person is shown it was trusted as.
+ */
 const projectServer = recordOf<ProjectMcpServer>({
 	name: text,
 	file: text,
-	identity: recordOf<McpIdentity>({
-		transport: oneOf("stdio", "http"),
-		command: optional(maybeHidden),
-		args: optional(listOf(maybeHidden)),
-		cwd: optional(maybeHidden),
-		env: optional(namedValues),
-		url: optional(maybeHidden),
-		headers: optional(listOf(record({ name: text, value: hiddenValue }))),
-		package: optional(
-			recordOf<McpPackage>({
-				launcher: text,
-				ecosystem: oneOf("npm", "pypi", "docker"),
-				spec: text,
-				name: text,
-				pinned: flag,
-				resolved: kindsOf<McpResolution, "kind">("kind", {
-					resolved: { version: text, digest: text, from: text },
-					unresolved: { reason: text },
-				}),
-			}),
-		),
-		binary: optional(mcpFile),
-		also: optional(namedValues),
-		files: optional(listOf(mcpFile)),
-	}),
+	identity: kindsOf<McpIdentity, "transport">(
+		"transport",
+		{
+			stdio: {
+				command: maybeHidden,
+				args: listOf(maybeHidden),
+				cwd: optional(maybeHidden),
+				env: namedValues,
+				package: optional(
+					recordOf<McpPackage>({
+						launcher: text,
+						ecosystem: oneOf("npm", "pypi", "docker"),
+						spec: text,
+						name: text,
+						pinned: flag,
+						resolved: kindsOf<McpResolution, "kind">("kind", {
+							resolved: { version: text, digest: text, from: text },
+							unresolved: { reason: text },
+						}),
+					}),
+				),
+				binary: optional(mcpFile),
+				...further,
+			},
+			http: {
+				url: maybeHidden,
+				headers: listOf(record({ name: text, value: hiddenValue })),
+				...further,
+			},
+		},
+		exactly,
+	),
 });
 
 interface Decoded extends TrustRemembered {
@@ -184,7 +218,31 @@ interface Decoded extends TrustRemembered {
 	readonly rewrite: boolean;
 }
 
-function decode(value: unknown): Decoded {
+/** The approvals of a whole configuration in a file, each costing only itself. */
+const droppedApprovals = (
+	configs: readonly unknown[],
+	leaveOut: LeaveOut,
+): string[] =>
+	eachRead(
+		configs.entries(),
+		leaveOut,
+		([index]) => `${String(index + 1)} 番目の設定の承認`,
+		([, entry]) => droppedApproval(entry),
+	);
+
+/** The units of a file, each costing only itself. */
+const unitGrants = (
+	units: readonly unknown[],
+	leaveOut: LeaveOut,
+): TrustGrant[] =>
+	eachRead(
+		units.entries(),
+		leaveOut,
+		([index]) => `${String(index + 1)} 番目のフォルダかリポジトリの信頼`,
+		([, entry]) => unitGrant(entry),
+	);
+
+function decode(value: unknown, leaveOut: LeaveOut): Decoded {
 	if (!isRecord(value)) throw new JsonShapeRefused("it is not an object");
 	refuseNewer(value, VERSION);
 	const body = value as Record<string, unknown>;
@@ -198,10 +256,10 @@ function decode(value: unknown): Decoded {
 			throw new JsonShapeRefused("it has no units and configs lists");
 		}
 		const kept = withoutGrantedBefore(units);
-		const dropped = [...kept.dropped, ...configs.map(droppedApproval)];
+		const dropped = [...kept.dropped, ...droppedApprovals(configs, leaveOut)];
 		return {
 			...nothingRemembered(),
-			grants: kept.units.map(unitGrant),
+			grants: unitGrants(kept.units, leaveOut),
 			dropped,
 			rewrite: true,
 		};
@@ -225,13 +283,19 @@ function decode(value: unknown): Decoded {
 	const kept = withoutGrantedBefore(units);
 	const dropped = [
 		...kept.dropped,
-		...((legacyConfigs ?? []) as unknown[]).map(droppedApproval),
+		...droppedApprovals((legacyConfigs ?? []) as unknown[], leaveOut),
 	];
-	const read = (servers as unknown[]).map((entry, index) =>
-		serverGrant(entry, index, salt, version === 3),
+	const read = eachRead(
+		(servers as unknown[]).entries(),
+		leaveOut,
+		([index]) => `${String(index + 1)} 番目の MCP サーバーの信頼`,
+		([index, entry]) => serverGrant(entry, index, salt, version === 3),
 	);
 	return {
-		grants: [...kept.units.map(unitGrant), ...read.map(({ grant }) => grant)],
+		grants: [
+			...unitGrants(kept.units, leaveOut),
+			...read.map(({ grant }) => grant),
+		],
 		salt,
 		dropped,
 		rewrite:
@@ -257,7 +321,7 @@ function version1Grants(body: Record<string, unknown>): string[] {
 		if (
 			split <= 0 ||
 			!isMachineId(machine) ||
-			!path.startsWith("/") ||
+			!isAbsolutePath(path) ||
 			!isRecord(value) ||
 			!(config === undefined || typeof config === "string")
 		) {
@@ -324,7 +388,7 @@ function isString(value: unknown): value is string {
 
 function grantedAtOf(value: unknown): string | null {
 	if (value === null) return null;
-	if (isString(value) && !Number.isNaN(Date.parse(value))) return value;
+	if (isString(value) && momentIn(value) !== undefined) return value;
 	throw new JsonShapeRefused(`${JSON.stringify(value)} is not a time`);
 }
 
@@ -388,6 +452,7 @@ function serverGrant(
 			kind: "mcp-server",
 			id: serverId(machine, key),
 			machine,
+			key,
 			server: { ...server, identity },
 			grantedAt: grantedAtOf(grant["grantedAt"]),
 		},

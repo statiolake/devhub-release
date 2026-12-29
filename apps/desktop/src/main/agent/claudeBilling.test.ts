@@ -12,7 +12,7 @@ import { agentAs } from "../../model/agents.testKit.js";
 import { RESET_MARGIN_MS } from "../../model/conversationReadings.js";
 import { describe, expect, it } from "vitest";
 import { limitOver } from "../../model/conversationReadings.js";
-import { DEFAULT_API_KEY } from "../../model/secretRef.js";
+import { type SecretRef, DEFAULT_API_KEY } from "../../model/secretRef.js";
 import { KeyProbe, unreadKey } from "./apiKeySource.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
 import { Refusal } from "../../model/refusal.js";
@@ -25,15 +25,15 @@ import {
 	billingChoice,
 	type ApiBillingRecord,
 	type ApiPeriod,
-	type ApiKeySource,
 	type BillingFacts,
 	windowsAtSwitch,
 	windowsBelowSwitch,
 	SWITCH_AGAIN_MS,
 	TASKS_WAIT_MS,
 } from "./claudeBilling.js";
+import { aClaudeRound } from "./claudeBilling.testKit.js";
 
-const SOURCE: ApiKeySource = apiKeySource([DEFAULT_API_KEY])!;
+const SOURCE: SecretRef = apiKeySource([DEFAULT_API_KEY])!;
 
 /** The profile of the Agents here, on the one subscription there is. */
 const PROFILE = anAgentProfileId("claude");
@@ -107,8 +107,8 @@ function harness(
 		settings: () => ({
 			enabled: settings.enabled,
 			source,
-			apiBeforeExtraUsage: settings.before,
-			fiveHour: settings.fiveHour,
+			api_before_extra_usage: settings.before,
+			api_switch_five_hour: settings.fiveHour,
 		}),
 		keyState: () =>
 			settings.unread === null
@@ -171,22 +171,22 @@ function harness(
 		agentId = "a1",
 		/** The turn end that says its key has no credit. */
 		creditStop: EntryId | false = false,
-	) => ({
-		agent: agentAs({ id: anAgentId(agentId), name: agentId }),
-		status,
-		machine,
-		session: sessions.get(agentId),
-		unasked: false,
-		stopped: creditStop
-			? ({ kind: "credit", entry: creditStop } as const)
-			: limitStop &&
-				({
-					kind: "limit",
-					entry: entryId("t1"),
-					...limitStop,
-					over: limitOver(limitStop.resetsAt, now),
-				} as const),
-	});
+	) =>
+		aClaudeRound({
+			agent: agentAs({ id: anAgentId(agentId), name: agentId }),
+			status,
+			machine,
+			sessionId: sessions.get(agentId),
+			stopped: creditStop
+				? ({ kind: "credit", entry: creditStop } as const)
+				: limitStop &&
+					({
+						kind: "limit",
+						entry: entryId("t1"),
+						...limitStop,
+						over: limitOver(limitStop.resetsAt, now),
+					} as const),
+		});
 	return {
 		billing,
 		started,
@@ -559,7 +559,7 @@ describe("Claude's two backends", () => {
 		expect(h.billing.choice(PROFILE)).not.toBe("api");
 		h.billing.noteExhausted(h.now() + 60_000, "weekly", "");
 		expect(h.billing.choice(PROFILE)).toBe("api");
-		h.billing.startOnApi(anAgentId("a2"), PROFILE);
+		h.billing.startOnApi({ agentId: anAgentId("a2"), profile: PROFILE });
 		h.started(anAgentId("a2"));
 		expect(h.billing.onApi(anAgentId("a2"))).toBe(true);
 		h.advance(60_000 + RESET_MARGIN_MS);
@@ -570,7 +570,7 @@ describe("Claude's two backends", () => {
 		const h = harness();
 		h.billing.noteExhausted(h.now() + 60_000, "weekly", "");
 		const started = h.now();
-		h.billing.startOnApi(anAgentId("a2"), PROFILE);
+		h.billing.startOnApi({ agentId: anAgentId("a2"), profile: PROFILE });
 		h.started(anAgentId("a2"));
 		h.advance(5_000);
 		expect(
@@ -719,6 +719,7 @@ describe("the weekly switch point (api_switch_weekly_percent)", () => {
 		const opus = (usedPercent: number) => ({
 			...week(usedPercent),
 			window: "7-day Opus",
+			durationMinutes: 10080,
 			of: "Opus",
 			resetsAt: 8_000,
 		});
@@ -778,7 +779,7 @@ describe("the 5-hour limit asks (api_switch_five_hour)", () => {
 		expect(h.notices).toHaveLength(1);
 		expect(h.billing.askOf(anAgentId("a1"))).toEqual({
 			resetsAt,
-			agents: ["a1", "a2"],
+			agents: [anAgentId("a1"), anAgentId("a2")],
 		});
 		expect(h.billing.askOf(anAgentId("a2"))).toEqual(
 			h.billing.askOf(anAgentId("a1")),
@@ -1054,15 +1055,16 @@ describe("the hard monthly limit (api_monthly_limit_usd)", () => {
 		const id = anAgentId("a1");
 		h.billing.noteExhausted(h.now() + 60_000, "weekly", "");
 		// A CLI woken for a message: what any start of an Agent's CLI asks.
-		h.billing.startOnApi(id, anAgentProfileId(""));
+		h.billing.startOnApi({ agentId: id, profile: anAgentProfileId("") });
 		expect(h.started(id)).toBe(true);
 		const record = h.records.get(id);
 		h.advance(1);
-		h.billing.startOnApi(id, anAgentProfileId(""));
+		h.billing.startOnApi({ agentId: id, profile: anAgentProfileId("") });
 		expect(h.started(id)).toBe(true);
 		expect(h.records.get(id)).toEqual(record);
 		// Taken back to the subscription by the restart whose start asks the same.
-		h.settings.onStart = () => h.billing.startOnApi(id, anAgentProfileId(""));
+		h.settings.onStart = () =>
+			h.billing.startOnApi({ agentId: id, profile: anAgentProfileId("") });
 		h.settings.back = true;
 		h.billing.observe(h.agent("idle"));
 		await nextMoment();

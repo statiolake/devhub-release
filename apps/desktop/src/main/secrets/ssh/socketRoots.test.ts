@@ -54,13 +54,15 @@ it.each([
 	[
 		"an Agent's whose program has ended",
 		AGENT,
-		{ ptys: [{ id: anAgentId("a1"), pid: 20, exited: 0 }] },
+		{
+			ptys: [{ id: anAgentId("a1"), exited: { code: 0, signal: null } }],
+		},
 		none("終わっている"),
 	],
 	[
 		"an Agent's whose program's pid is not known",
 		AGENT,
-		{ ptys: [{ id: anAgentId("a1"), pid: 0 }] },
+		{ ptys: [{ id: anAgentId("a1") }] },
 		none("終わっている"),
 	],
 ])("%s", (_case, owner, running, roots) => {

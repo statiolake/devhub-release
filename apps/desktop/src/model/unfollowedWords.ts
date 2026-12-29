@@ -1,9 +1,19 @@
 /**
  * What is said of folders DevHub shows and cannot follow
  * (`main/runtime/followedFolder.ts`), in one wording wherever it is said:
- * main's notices and a language server's status. It imports nothing: the
- * extension host shares it.
+ * main's notices and a language server's status. Pure: the extension host
+ * shares it.
  */
+
+import { limitLength } from "./amounts.js";
+import { othersWords } from "./cutText.js";
+
+/**
+ * How often what is not followed is read anew: the longest pause between two
+ * tries to follow a folder, and the poll of a machine's repositories and of
+ * the Editor's files, on every machine.
+ */
+export const REREAD_EVERY_MS = 60_000;
 
 /**
  * What the person can do about `technical`, what the system said, or
@@ -26,8 +36,8 @@ export function unwatchedWords(
   count: number,
   shown = "",
 ): string {
-  const rest = count > 1 ? ` ほか ${String(count - 1)} 件のフォルダ` : "";
-  return `${first}${rest} の変更を監視できないため${shown}、約 1 分ごとに読み直しています。`;
+  const rest = count > 1 ? ` ${othersWords(count - 1, "件のフォルダ")}` : "";
+  return `${first}${rest} の変更を監視できないため${shown}、約 ${limitLength(REREAD_EVERY_MS)}ごとに読み直しています。`;
 }
 
 /** Which folders, by what of DevHub's shows them; what still works, what helps, and that it resumes. */

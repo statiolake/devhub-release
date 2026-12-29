@@ -5,12 +5,12 @@
  * the thread.
  */
 
-import type { SessionId } from "../../../../model/ids.js";
 import {
 	hasValueAfter,
 	sessionPicks,
 	type SessionWords,
 } from "../sessionWords.js";
+import type { CodexAdapterOptions } from "./adapter.js";
 import { appServerArgs } from "./argv.js";
 
 const RESUME = "resume";
@@ -21,7 +21,7 @@ const RESUME = "resume";
  * host takes it out of `app-server`'s argv, and the adapter forks the
  * thread in the handshake (`thread/fork`).
  */
-export const CODEX_FORK_ARG = "fork";
+const CODEX_FORK_ARG = "fork";
 
 export const CODEX_SESSION_WORDS: SessionWords = {
 	resume: RESUME,
@@ -35,21 +35,9 @@ export const CODEX_SESSION_WORDS: SessionWords = {
 	},
 };
 
-/** The arguments that fork Codex `thread` (`CODEX_FORK_ARG`), last in an argv. */
-export function codexForkArgs(thread: SessionId): readonly string[] {
-	return [CODEX_FORK_ARG, thread];
-}
-
-/** The thread `codexForkArgs` put at the end of `args`, if it put one there. */
-export function forkedCodexThread(args: readonly string[]): string | undefined {
-	const thread = args.at(-1);
-	if (args.length < 2 || thread === undefined) return undefined;
-	return args.at(-2) === CODEX_FORK_ARG ? thread : undefined;
-}
-
 /**
  * A Codex launch's argv in `app-server` mode, and the thread it resumes or
- * forks (`codexForkArgs`): the one place a GUI Codex argv is made from a
+ * forks (`CODEX_FORK_ARG`): the one place a GUI Codex argv is made from a
  * profile's, for the host's CLI, its restarts and a listing alike.
  *
  * The session's arguments are taken out wherever they are, not only at the
@@ -59,10 +47,11 @@ export function forkedCodexThread(args: readonly string[]): string | undefined {
  * UI resuming the thread with "app-server" as its prompt, which on a host's
  * pipe says "stdin is not a terminal" and exits.
  */
-export function codexStructuredArgs(args: readonly string[]): {
+export function codexStructuredArgs(args: readonly string[]): Pick<
+	CodexAdapterOptions,
+	"resumeThreadId" | "forkThreadId"
+> & {
 	readonly args: readonly string[];
-	readonly resumeThreadId: string | undefined;
-	readonly forkThreadId: string | undefined;
 } {
 	const { rest, picks } = sessionPicks(CODEX_SESSION_WORDS, args);
 	if (picks.length > 1)

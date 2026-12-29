@@ -19,21 +19,26 @@ import {
 import {
 	MANIFEST_FILE,
 	type ExtensionManifest,
+	type ExtensionRelease,
 } from "../../model/extensions/manifest.js";
 import type { ManifestProblem } from "../../model/extensions/shape.js";
 import { approvedFor } from "./approval.js";
 import type { ApprovedCapabilities } from "../../model/extensions/capabilities.js";
+import { unreadReason } from "../failureReason.js";
 import { extensionConflict } from "./checks.js";
 import type { ExtensionLock, LockEntry } from "./lock.js";
 
 /** `<root>/<owner>/<repo>/<tag>-<sha256>`: where a locked version is unpacked. */
 export function versionDirectory(
 	root: string,
-	repository: string,
-	tag: string,
+	release: ExtensionRelease,
 	sha256: string,
 ): string {
-	return join(root, ...repository.split("/"), `${tag}-${sha256}`);
+	return join(
+		root,
+		...release.repository.split("/"),
+		`${release.tag}-${sha256}`,
+	);
 }
 
 /** The asset kept beside the directory it was unpacked into: what is delivered. */
@@ -82,7 +87,7 @@ export function readVersion(
 	entry: LockEntry,
 ): ReadVersion | UnreadVersion {
 	const { repository, tag, sha256 } = entry;
-	const directory = versionDirectory(root, repository, tag, sha256);
+	const directory = versionDirectory(root, entry, sha256);
 	const path = join(directory, MANIFEST_FILE);
 	const subject = `${repository} ${tag}`;
 	if (!existsSync(path))
@@ -90,7 +95,17 @@ export function readVersion(
 			state: "damaged",
 			problem: `${subject}: ${path} がありません。${tag} をインストールし直してください`,
 		};
-	const read = parseManifest(readFileSync(path, "utf8"));
+	let text: string;
+	try {
+		text = readFileSync(path, "utf8");
+	} catch (failure: unknown) {
+		// One version that does not read costs only itself.
+		return {
+			state: "damaged",
+			problem: `${subject}: ${path} を読めません（${unreadReason(failure, path)}）。読めるようにするか、${tag} をインストールし直してください`,
+		};
+	}
+	const read = parseManifest(text);
 	if (read.ok)
 		return {
 			entry,

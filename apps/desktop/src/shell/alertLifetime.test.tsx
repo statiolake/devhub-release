@@ -18,17 +18,17 @@ import { bareSnapshot } from "./snapshot.fixture";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppAppearanceWire } from "../ipc/appShell";
 import type { AppError } from "../model/appError";
 import { ShellPageProvider } from "./ShellPageContext";
 import type { ShellPageBridge } from "../ipc/contract";
 import { useShellPage } from "./ShellPageContext";
 import { standing } from "../ipc/standing";
 import { fakeOf } from "../model/fake.testKit";
+import { anAppearance } from "../ipc/appShell.testKit";
 
-const SNAPSHOT = bareSnapshot({ sidebar: { width: 240 } });
+const SNAPSHOT = bareSnapshot({ sidebar: { width: 240, collapsed: false } });
 
-const APPEARANCE = {} as unknown as AppAppearanceWire;
+const APPEARANCE = anAppearance();
 
 /** What this page does with a failure of its own: hand it to main. */
 function Probe() {
@@ -75,9 +75,7 @@ describe("a failure that began on this page", () => {
 
   it("goes to main, which decides where it is drawn", async () => {
     const { client, raised } = mount();
-    (
-      client as unknown as { dispatch: ReturnType<typeof vi.fn> }
-    ).dispatch.mockRejectedValueOnce(
+    vi.mocked(client.dispatch).mockRejectedValueOnce(
       new Error("the worktree could not be removed"),
     );
 

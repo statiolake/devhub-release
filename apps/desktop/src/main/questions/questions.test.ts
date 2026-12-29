@@ -3,6 +3,7 @@
  * answered told apart from the person's no.
  */
 
+import { pageId } from "../../model/pageId.js";
 import { HandClock } from "../../model/clock.testKit.js";
 import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
@@ -134,7 +135,7 @@ describe("a question about panes", () => {
 		who: THE_PERSON,
 		act: anAct(),
 		workspaceId: aWorkspaceId("w1"),
-		about: "%1 %2",
+		about: [pageId("rpane0001"), pageId("rpane0002")],
 		what: "閉じる",
 		title: "閉じる",
 		question: "",
@@ -153,7 +154,7 @@ describe("a question about panes", () => {
 		});
 		expect(again).toEqual(["0"]);
 		expect(drawn).toHaveLength(1);
-		questions.put({ ...close, about: "%3" });
+		questions.put({ ...close, about: [pageId("rpane0003")] });
 		questions.put({ ...close, who: "fix-login", act: undefined });
 		questions.put({ ...close, who: "fix-login", act: undefined });
 		expect(questions.standing()).toHaveLength(4);
@@ -162,10 +163,22 @@ describe("a question about panes", () => {
 	it("goes with the last of them, or their Workspace", async () => {
 		const { questions } = questionsFor();
 		const { answer } = questions.put(close);
-		questions.panesLeft(aWorkspaceId("w1"), ["%1", "%2", "%3"], ["%2", "%3"]);
-		questions.panesLeft(aWorkspaceId("w2"), ["%1", "%2"], []);
+		questions.panesLeft(
+			aWorkspaceId("w1"),
+			[pageId("rpane0001"), pageId("rpane0002"), pageId("rpane0003")],
+			[pageId("rpane0002"), pageId("rpane0003")],
+		);
+		questions.panesLeft(
+			aWorkspaceId("w2"),
+			[pageId("rpane0001"), pageId("rpane0002")],
+			[],
+		);
 		expect(questions.standing()).toHaveLength(1);
-		questions.panesLeft(aWorkspaceId("w1"), ["%2", "%3"], ["%3"]);
+		questions.panesLeft(
+			aWorkspaceId("w1"),
+			[pageId("rpane0002"), pageId("rpane0003")],
+			[pageId("rpane0003")],
+		);
 		expect(await answer).toEqual({ kind: "unanswered", why: "withdrawn" });
 		questions.put(close);
 		questions.workspacesAre((id) => id === "w1");

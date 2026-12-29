@@ -1,6 +1,6 @@
 /**
  * What was closed lately, newest first — `Recently Closed…` in the command
- * palette, the list behind `Cmd+Q Shift+T`.
+ * palette, the list behind `Cmd+Q Cmd+Shift+T`.
  *
  * The rows arrive from main, built from the stack it keeps
  * (`model/recentlyClosed.ts`); the sheet only draws them and says which was
@@ -8,25 +8,25 @@
  * reopen the newest.
  */
 
+import type { ModalShows } from "../../ipc/modals";
 import { RECENTLY_CLOSED_LABEL } from "../../model/recentlyClosed";
+import { searchNames } from "../../model/fuzzy";
 import { useMemo } from "react";
-import { Picker, type PickerItem } from "../components/shell/Picker";
-import type { RecentlyClosedRowWire } from "../../ipc/modals";
+import { Picker } from "../components/shell/Picker";
 
-export interface RecentlyClosedProps {
-  readonly rows: readonly RecentlyClosedRowWire[];
+export interface RecentlyClosedProps extends ModalShows<"recently-closed"> {
   /** The index of the row chosen, or nothing when the sheet was cancelled. */
   readonly onDismiss: (chosen?: number) => void;
 }
 
 export function RecentlyClosed({ rows, onDismiss }: RecentlyClosedProps) {
   const items = useMemo(
-    (): readonly PickerItem[] =>
+    () =>
       rows.map((row, index) => ({
         id: String(index),
-        label: row.title,
-        detail: row.detail,
-        searchText: row.title,
+        index,
+        ...row,
+        names: searchNames([row.detail, row.label]),
       })),
     [rows],
   );
@@ -39,8 +39,8 @@ export function RecentlyClosed({ rows, onDismiss }: RecentlyClosedProps) {
       items={items}
       emptyNoMatch="一致する閉じた項目はありません。"
       emptyNoItems="閉じた項目はありません。"
-      onChoose={({ id }) => {
-        onDismiss(Number(id));
+      onChoose={({ row }) => {
+        onDismiss(row.index);
       }}
       onCancel={() => {
         onDismiss();

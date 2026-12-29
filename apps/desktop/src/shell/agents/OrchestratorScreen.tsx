@@ -15,10 +15,10 @@
  * `docs/orchestrator.md`.
  */
 
+import { GRAPH_VIEW } from "../../model/orchestratorView";
 import { useSameShape } from "../useSameShape";
 import { goTo } from "../../model/intents";
 import type { AgentId, WorkspaceId } from "../../model/ids";
-import { commandTitle } from "../../model/commands";
 import type { TaskId } from "../../model/orchestrationIds";
 import {
   type RefObject,
@@ -54,13 +54,13 @@ import {
   usePaneView,
   useStackHistory,
 } from "./orchestratorHistory";
-import { EndedConversation } from "./EndedConversation";
+import { type EndedOver, EndedConversation } from "./EndedConversation";
 import { releaseOrchestratorMemory } from "./orchestratorMemory";
 import { NO_TASK_COMMANDS, TaskCommands } from "./TaskEntries";
 import { openQuestions } from "./taskQuestion";
 import { LinkWorkspaces } from "./taskPlaces";
 import { Lingers } from "../motion";
-import type { CommandId } from "../../model/commands";
+import { commandTitle, type MayRun } from "../../model/commands";
 import { GRAPH, TASK } from "./BackButton";
 import { OpenEnded } from "./TaskAgents";
 import { PlanGraphView } from "./PlanGraphView";
@@ -79,7 +79,7 @@ export function OrchestratorBoard({
   mayRun,
 }: {
   /** Whether a command may be run here; absent: every one (`isPhoneCommand` on the phone). */
-  readonly mayRun?: (command: CommandId) => boolean;
+  readonly mayRun?: MayRun;
   readonly snapshot: AppSnapshotWire;
   /** False while its pane is kept but not on screen. */
   readonly shown?: boolean;
@@ -171,9 +171,6 @@ export function OrchestratorBoard({
   );
 }
 
-/** The page under a task's page and a popover: the diagram. */
-const UNDER = { kind: "graph" } as const;
-
 /**
  * The task whose page the pane is told to show, if it is still there to
  * show.
@@ -185,12 +182,6 @@ function restoredTask(
   if (told?.view.kind !== "task") return undefined;
   const { id } = told.view;
   return all.find((one) => one.id === id);
-}
-
-/** An ended agent's conversation being read, and what it is over. */
-interface EndedOver {
-  readonly agent: TaskAgentWire;
-  readonly under: string;
 }
 
 /**
@@ -208,7 +199,7 @@ function StackPage({
   mayRun,
 }: {
   /** Whether a command may be run here; absent: every one (`isPhoneCommand` on the phone). */
-  readonly mayRun?: (command: CommandId) => boolean;
+  readonly mayRun?: MayRun;
   readonly pane: RefObject<HTMLElement | null>;
   readonly snapshot: AppSnapshotWire;
   /** False while the board is kept but not on screen. */
@@ -251,7 +242,7 @@ function StackPage({
     told,
     dispatch,
     viewOf: (task) => taskView(task.id),
-    under: UNDER,
+    under: GRAPH_VIEW,
     find: (view) =>
       view.kind === "task" ? all.find((one) => one.id === view.id) : undefined,
   });
@@ -262,15 +253,14 @@ function StackPage({
     if (said?.kind === "task" && initial === undefined)
       void dispatch({
         type: "show_orchestrator_view",
-        view: UNDER,
+        view: GRAPH_VIEW,
       }).catch(() => undefined);
     // Once, on mount, against the view it mounted on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // The page's scroll, as each entry left it.
   useEntryState(snapshot.historyEntry, under);
-  const { pop, backTo, openPop, closePop, backPop, closePopAnswered } =
-    useGraphPopover(told, dispatch);
+  const popover = useGraphPopover(told, dispatch);
   // The task on the page over, as it was when it was opened; the board's
   // own copy of it is read live. It stays through a pop, so the view
   // slides out with what it showed.
@@ -349,12 +339,8 @@ function StackPage({
                 onFocusWorkspace={focusWorkspace}
                 onOpenTask={openTask}
                 workspaces={workspaces}
-                pop={reading ? undefined : pop}
-                onPop={openPop}
-                backTo={backTo}
-                onBackPop={backPop}
-                onClosePop={closePop}
-                onClosePopAnswered={closePopAnswered}
+                {...popover}
+                pop={reading ? undefined : popover.pop}
                 entry={snapshot.historyEntry}
                 mayRun={mayRun}
               />

@@ -41,38 +41,64 @@ const TOKENS: readonly {
 ];
 
 /**
- * What the name of a secret has in it. `inText`: so plainly that in running
- * text, too, what follows it after `=` or `:` is one; a longer name ends so
- * (`GITHUB_TOKEN`). The others only name one where a name is all they can be
- * (a variable, a flag, a header, a field): "session: 3" is a sentence.
+ * What the name of a secret has in it, and where it is read as one.
+ *
+ * - `text`: anywhere, so plain is it: in running text what follows it after
+ *   `=` or `:` is one. A longer name ends so (`GITHUB_TOKEN`).
+ * - `field`: also at the end of a message's field, whose names are a
+ *   protocol's or a program's own.
+ * - `name`: only where a value is given to a name (a variable, a flag, a
+ *   header): "session: 3" is a sentence, and a field `key`, `private` or
+ *   `signature` is mostly not one.
  */
-const NAMES: readonly { readonly word: string; readonly inText: boolean }[] = [
-  { word: "token", inText: true },
-  { word: "secret", inText: true },
-  { word: "password", inText: true },
-  { word: "passwd", inText: true },
-  { word: "api[_-]?key", inText: true },
-  { word: "credentials?", inText: true },
-  { word: "key", inText: false },
-  { word: "passw", inText: false },
-  { word: "pwd", inText: false },
-  { word: "auth", inText: false },
-  { word: "cookie", inText: false },
-  { word: "session", inText: false },
-  { word: "private", inText: false },
-  { word: "bearer", inText: false },
-  { word: "signature", inText: false },
+const NAMES: readonly {
+  readonly word: string;
+  readonly in: "text" | "field" | "name";
+}[] = [
+  { word: "token", in: "text" },
+  { word: "secret", in: "text" },
+  { word: "password", in: "text" },
+  { word: "passwd", in: "text" },
+  { word: "passphrase", in: "text" },
+  { word: "api[_-]?key", in: "text" },
+  { word: "credentials?", in: "text" },
+  {
+    word: "(?:access|licen[cs]e|private|secret|signing|encryption)[_-]?key",
+    in: "field",
+  },
+  { word: "auth(?:ori[sz]ation)?", in: "field" },
+  { word: "cookie", in: "field" },
+  { word: "bearer", in: "field" },
+  // What a sign-in is finished with (OAuth's device flow).
+  { word: "(?:device|user)[_-]?code", in: "field" },
+  { word: "key", in: "name" },
+  { word: "passw", in: "name" },
+  { word: "pwd", in: "field" },
+  { word: "session", in: "name" },
+  { word: "private", in: "name" },
+  { word: "signature", in: "name" },
 ];
 
-const NAMES_IN_TEXT = `(?:${NAMES.filter(({ inText }) => inText)
-  .map(({ word }) => word)
-  .join("|")})`;
+const wordsIn = (...places: readonly (typeof NAMES)[number]["in"][]) =>
+  `(?:${NAMES.filter((one) => places.includes(one.in))
+    .map(({ word }) => word)
+    .join("|")})`;
 
-const NAMES_SECRET = new RegExp(NAMES.map(({ word }) => word).join("|"), "iu");
+const NAMES_IN_TEXT = wordsIn("text");
+const NAMES_SECRET = new RegExp(wordsIn("text", "field", "name"), "iu");
+const FIELD_NAMES_SECRET = new RegExp(`${wordsIn("text", "field")}$`, "iu");
 
-/** Whether what `name` (a variable, a flag, a header, a field) is given is a secret. */
+/** Whether what `name` (a variable, a flag, a header) is given is a secret. */
 export function namesSecret(name: string): boolean {
   return NAMES_SECRET.test(name);
+}
+
+/**
+ * The same of a field of a message: one that only has such a word in it
+ * (`semanticTokens`, `tokenType`) is none.
+ */
+export function fieldNamesSecret(name: string): boolean {
+  return FIELD_NAMES_SECRET.test(name);
 }
 
 /** What a placeholder names: a variable of the environment. */

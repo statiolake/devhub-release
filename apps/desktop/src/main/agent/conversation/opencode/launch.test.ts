@@ -15,7 +15,11 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { guiAgentCli } from "../hostCommand.js";
 import { resumeArgs, resumedSession, withSession } from "../sessionArgs.js";
-import { isForkAt, OPENCODE_FORK_ARG, OPENCODE_FORK_SCRIPT } from "./launch.js";
+import {
+	isForkWord,
+	OPENCODE_FORK_ARG,
+	OPENCODE_FORK_SCRIPT,
+} from "./launch.js";
 
 const run = promisify(execFile);
 
@@ -29,17 +33,18 @@ const PROFILE = {
 describe("an OpenCode Agent's session on its command line", () => {
 	it("goes on with a session in the terminal with --session", () => {
 		const args = withSession(
-			"opencode",
-			PROFILE.args,
+			{ kind: "opencode", args: PROFILE.args },
 			resumeArgs("opencode", sessionId("ses_A1")),
 		);
 		expect(args).toEqual(["--pure", "--session", "ses_A1"]);
-		expect(resumedSession("opencode", args)).toBe("ses_A1");
+		expect(resumedSession({ kind: "opencode", args })).toBe("ses_A1");
 		// One session at a time: an older pick is taken out.
 		expect(
 			withSession(
-				"opencode",
-				["--session", "ses_A1", "--continue", "--pure"],
+				{
+					kind: "opencode",
+					args: ["--session", "ses_A1", "--continue", "--pure"],
+				},
 				resumeArgs("opencode", sessionId("ses_B2")),
 			),
 		).toEqual(["--pure", "--session", "ses_B2"]);
@@ -170,8 +175,8 @@ esac
 });
 
 it("cuts OpenCode's session only at a message's name", () => {
-	expect(isForkAt("user:msg_a1")).toBe(true);
-	expect(isForkAt("reply:msg_a1")).toBe(true);
-	expect(isForkAt("reply:$(true)")).toBe(false);
-	expect(isForkAt("msg_a1")).toBe(false);
+	expect(isForkWord("user:msg_a1")).toBe(true);
+	expect(isForkWord("reply:msg_a1")).toBe(true);
+	expect(isForkWord("reply:$(true)")).toBe(false);
+	expect(isForkWord("msg_a1")).toBe(false);
 });

@@ -1,5 +1,6 @@
+import { agentLane } from "./sidebarOrder.js";
 import { aWorkspaceId, anAgentId } from "./ids.testKit.js";
-import type { WorkspaceId } from "./ids.js";
+import type { AgentId, WorkspaceId } from "./ids.js";
 import { describe, expect, it } from "vitest";
 import {
   moveAgent,
@@ -537,40 +538,67 @@ describe("the Agents of one workspace", () => {
   const agents = [anAgentId("one"), anAgentId("two"), anAgentId("three")];
 
   it("step one place, and stop at the ends", () => {
-    expect(moveAgent(agents, anAgentId("one"), 1)).toEqual([
+    expect(moveAgent(agents, agents, anAgentId("one"), 1)).toEqual([
       "two",
       "one",
       "three",
     ]);
-    expect(moveAgent(agents, anAgentId("three"), -1)).toEqual([
+    expect(moveAgent(agents, agents, anAgentId("three"), -1)).toEqual([
       "one",
       "three",
       "two",
     ]);
-    expect(moveAgent(agents, anAgentId("one"), -1)).toBeUndefined();
-    expect(moveAgent(agents, anAgentId("three"), 1)).toBeUndefined();
-    expect(moveAgent(agents, anAgentId("nobody"), 1)).toBeUndefined();
+    expect(moveAgent(agents, agents, anAgentId("one"), -1)).toBeUndefined();
+    expect(moveAgent(agents, agents, anAgentId("three"), 1)).toBeUndefined();
+    expect(moveAgent(agents, agents, anAgentId("nobody"), 1)).toBeUndefined();
+  });
+
+  it("step over the ones drawn with them, not one that stands elsewhere", () => {
+    const [mine, orchestrators, other] = agents as [AgentId, AgentId, AgentId];
+    const workspace = {
+      id: aWorkspaceId("w"),
+      agents: [
+        { id: mine },
+        { id: orchestrators, managed: true },
+        { id: other, managed: true, direct: true },
+      ],
+    };
+    const lane = agentLane(workspace, mine, {});
+    expect(lane).toEqual([mine, other]);
+    expect(moveAgent(agents, lane, mine, 1)).toEqual([
+      orchestrators,
+      other,
+      mine,
+    ]);
+    expect(moveAgent(agents, lane, other, 1)).toBeUndefined();
+    const alone = agentLane(workspace, orchestrators, {});
+    expect(moveAgent(agents, alone, orchestrators, 1)).toBeUndefined();
+    // The Orchestrator's own Workspace is one run, but for its first agent.
+    expect(
+      agentLane(workspace, mine, {
+        orchestratorWorkspaceId: workspace.id,
+        orchestratorAgentId: other,
+      }),
+    ).toEqual([mine, orchestrators]);
   });
 
   it("drop in front of another, or at the end", () => {
-    expect(placeAgent(agents, anAgentId("three"), anAgentId("one"))).toEqual([
-      "three",
-      "one",
-      "two",
-    ]);
-    expect(placeAgent(agents, anAgentId("one"), undefined)).toEqual([
+    expect(
+      placeAgent(agents, agents, anAgentId("three"), anAgentId("one")),
+    ).toEqual(["three", "one", "two"]);
+    expect(placeAgent(agents, agents, anAgentId("one"), undefined)).toEqual([
       "two",
       "three",
       "one",
     ]);
     expect(
-      placeAgent(agents, anAgentId("one"), anAgentId("two")),
+      placeAgent(agents, agents, anAgentId("one"), anAgentId("two")),
     ).toBeUndefined();
     expect(
-      placeAgent(agents, anAgentId("one"), anAgentId("one")),
+      placeAgent(agents, agents, anAgentId("one"), anAgentId("one")),
     ).toBeUndefined();
     expect(
-      placeAgent(agents, anAgentId("one"), anAgentId("nobody")),
+      placeAgent(agents, agents, anAgentId("one"), anAgentId("nobody")),
     ).toBeUndefined();
   });
 });

@@ -186,7 +186,7 @@
    element each time, so a second one starts over), not by a sentence:
    the square takes the strong wash and the glyph the primary ink, and
    the glyph nudges 2px left and right once (the design book, "Tab
-   strip": in, the nudge over two, out — four `--motion-fast` in all). */
+   strip"), over `--motion-refused`. */
 .devhub-tab-lock {
   flex: none;
   display: grid;
@@ -222,13 +222,12 @@
 }
 
 .devhub-tab-lock[data-refused] {
-  animation: devhub-tab-lock-ground calc(var(--motion-fast) * 4)
-    var(--ease-standard);
+  animation: devhub-tab-lock-ground var(--motion-refused) var(--ease-standard);
 }
 
 .devhub-tab-lock[data-refused] svg {
   animation: mac-refused-nudge
-    calc(var(--motion-fast) * 4 * var(--motion-travel)) var(--ease-standard);
+    calc(var(--motion-refused) * var(--motion-travel)) var(--ease-standard);
 }
 
 @keyframes devhub-tab-lock-ground {

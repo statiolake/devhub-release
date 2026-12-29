@@ -1,37 +1,20 @@
 /**
  * What was made once at a cost and is drawn again: kept by what it was made
- * from, so many at most, the one unused the longest out first.
+ * from (`KeptByKey`).
  */
 
+import { KeptByKey } from "../../model/keptByKey";
 import { whileAsked } from "../useReading";
 import { useEffect, useState } from "react";
 
-export class KeptByKey<T> {
-  readonly #by = new Map<string, T>();
-
-  constructor(private readonly most: number) {}
-
-  get(key: string): T | undefined {
-    const value = this.#by.get(key);
-    if (value !== undefined) {
-      // Used again: newest.
-      this.#by.delete(key);
-      this.#by.set(key, value);
-    }
-    return value;
-  }
-
-  set(key: string, value: T): void {
-    this.#by.delete(key);
-    this.#by.set(key, value);
-    if (this.#by.size > this.most)
-      this.#by.delete(this.#by.keys().next().value!);
-  }
-
-  delete(key: string): void {
-    this.#by.delete(key);
-  }
+/** A drawing being made, and what it is once it has arrived. */
+interface KeptDrawing<T> {
+  readonly made: Promise<T>;
+  arrived?: T;
 }
+
+/** How many drawings of a library are kept, where none says otherwise. */
+const DRAWINGS_KEPT = 64;
 
 /**
  * Drawings a library makes later (Mermaid's, a chart, a deck), each made
@@ -40,9 +23,9 @@ export class KeptByKey<T> {
  * has arrived.
  */
 export class KeptDrawings<T> {
-  readonly #kept: KeptByKey<{ readonly made: Promise<T>; arrived?: T }>;
+  readonly #kept: KeptByKey<KeptDrawing<T>>;
 
-  constructor(most: number) {
+  constructor(most = DRAWINGS_KEPT) {
     this.#kept = new KeptByKey(most);
   }
 
@@ -63,7 +46,7 @@ export class KeptDrawings<T> {
   ): Promise<T> {
     const hit = this.#kept.get(key);
     if (hit !== undefined) return hit.made;
-    const entry: { readonly made: Promise<T>; arrived?: T } = { made: make() };
+    const entry: KeptDrawing<T> = { made: make() };
     this.#kept.set(key, entry);
     void entry.made.then((drawing) => {
       if (again(drawing)) this.#kept.delete(key);

@@ -68,7 +68,9 @@ Orchestrator spec's kinds, verdicts, decoys and verbs:
 `apps/desktop/src/model/ruleCards.test.ts`) stands between
 `<!-- prettier-ignore-start -->` and `<!-- prettier-ignore-end -->`, so the
 formatter leaves it as rendered; write it from the renderer, never by hand.
-The design book's pages (`docs/design/book`) are not formatted.
+The design book's pages (`docs/design/book`) are not formatted. They show the
+app's own components under its own sheets; after a component or a page changes,
+`pnpm book` in `apps/desktop` draws them anew, and a test fails until it has.
 
 A test that hands a class a part it does not have whole makes it with
 `fakeOf` (`apps/desktop/src/model/fake.testKit.ts`), never with a cast: what

@@ -79,10 +79,8 @@ export function groupColours(
 }
 
 /** A run as the fit reads it: its chip's width (0 without one) and its tabs. */
-export interface FitRun {
-  readonly key?: string;
+export interface FitRun extends InnerRun<BrowserTabId> {
   readonly chip: number;
-  readonly tabs: readonly BrowserTabId[];
 }
 
 /**

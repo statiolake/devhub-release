@@ -4,9 +4,8 @@ import { describe, expect, it } from "vitest";
 import { remoteScript } from "./remoteScript.js";
 import { fakeRuntime, withFakeSsh } from "./sshRuntime.testKit.js";
 import { Buffer } from "node:buffer";
-import { OperationDeadline } from "../terminal/command.js";
-import { CancellationToken } from "../terminal/ports.js";
 import { errnoFromMessage } from "../../model/errnoSaid.js";
+import { anExec } from "./runtime.testKit.js";
 
 withFakeSsh();
 
@@ -47,17 +46,16 @@ describe("the command line ssh delivers", () => {
 		// The whole reason `ExecRequest` has a `stdin`: argv is world-readable
 		// in `ps` on the remote as much as on this Mac.
 		const runtime = fakeRuntime();
-		const result = await runtime.exec({
-			argv: ["/bin/cat"],
-			stdin: Buffer.from("hunter2", "utf8"),
-			deadline: OperationDeadline.in(10_000),
-			cancel: new CancellationToken(),
-			limits: {
-				stdoutBytes: 1024,
-				stderrBytes: 1024,
-				overflow: { kind: "truncate" },
-			},
-		});
+		const result = await runtime.exec(
+			anExec(["/bin/cat"], {
+				stdin: Buffer.from("hunter2", "utf8"),
+				limits: {
+					stdoutBytes: 1024,
+					stderrBytes: 1024,
+					overflow: { kind: "truncate" },
+				},
+			}),
+		);
 		expect(result.stdout.toString("utf8")).toBe("hunter2");
 		expect(remoteScript({ argv: ["/bin/cat"] })).not.toContain("hunter2");
 	});

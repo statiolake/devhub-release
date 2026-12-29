@@ -11,25 +11,22 @@ import type { KeyState, KeyRemedy } from "../../model/apiKey.js";
 import { failureText } from "../../model/failure.js";
 import { RETRY_LABEL } from "../../model/noticeWords.js";
 import {
+	type SecretRef,
 	DEFAULT_API_KEY,
 	secretRef,
-	type SecretRef,
 } from "../../model/secretRef.js";
-
-/** The API key in use, as its reference. */
-export type ApiKeySource = SecretRef;
 
 /** A reference of `[claude] api_keys`; none: the list is empty. */
 export function apiKeySource(
 	apiKeys: readonly string[],
 	index = 0,
-): ApiKeySource | undefined {
+): SecretRef | undefined {
 	const text = apiKeys[index];
 	return text === undefined ? undefined : secretRef(text);
 }
 
 /** A source, in words for a message (never the key): the reference itself. */
-export function describeSource(source: ApiKeySource): string {
+export function describeSource(source: SecretRef): string {
 	return source.uri;
 }
 
@@ -41,7 +38,7 @@ export const KEY_PROBE_TTL_MS = 30_000;
  * store's probe, no prompt and no value); refused, saying why, when the store
  * could not tell.
  */
-export type KeyReadable = (source: ApiKeySource) => Promise<boolean>;
+export type KeyReadable = (source: SecretRef) => Promise<boolean>;
 
 /**
  * What is known of a key that could not be read, for `why`: said with the
@@ -87,7 +84,7 @@ export class KeyProbe {
 		private readonly changed?: () => void,
 	) {}
 
-	#of(source: ApiKeySource): Probed {
+	#of(source: SecretRef): Probed {
 		let one = this.#sources.get(source.uri);
 		if (one === undefined) {
 			one = {};
@@ -97,18 +94,18 @@ export class KeyProbe {
 	}
 
 	/** What is known of `source`; undefined: nothing yet, the first answer is still to come. */
-	state(source: ApiKeySource): KeyState | undefined {
+	state(source: SecretRef): KeyState | undefined {
 		void this.known(source);
 		return this.#of(source).last?.state;
 	}
 
 	/** Whether `source` is known to be there: the key is given only then (`claudeBilling.ts`). */
-	readable(source: ApiKeySource): boolean {
+	readable(source: SecretRef): boolean {
 		return this.state(source) === "registered";
 	}
 
 	/** What `source` is, waited for when nothing is known of it, or nothing lately enough. */
-	known(source: ApiKeySource): Promise<KeyState> {
+	known(source: SecretRef): Promise<KeyState> {
 		const { asking, last } = this.#of(source);
 		if (asking !== undefined) return asking;
 		return last !== undefined && this.now() - last.at < KEY_PROBE_TTL_MS
@@ -117,7 +114,7 @@ export class KeyProbe {
 	}
 
 	/** What `source` is now, asked anew and waited for: a key was just stored. */
-	settled(source: ApiKeySource): Promise<KeyState> {
+	settled(source: SecretRef): Promise<KeyState> {
 		const one = this.#of(source);
 		const answered = (state: KeyState) => {
 			// Asked again meanwhile, told (`learned`) or forgotten: what that
@@ -145,7 +142,7 @@ export class KeyProbe {
 	 * What reading `source` for use came to, which is more than the probe can
 	 * tell: a locked Keychain says that the item is there, and refuses its value.
 	 */
-	learned(source: ApiKeySource, state: KeyState): void {
+	learned(source: SecretRef, state: KeyState): void {
 		this.#know(this.#of(source), state);
 	}
 
@@ -170,7 +167,7 @@ export const CONSOLE_KEYS_URL = "https://platform.claude.com/settings/keys";
  * store says that none is there (`SecretResolver.readable`).
  */
 export function keyRemedy(
-	source: ApiKeySource | undefined,
+	source: SecretRef | undefined,
 	state: KeyState | undefined,
 ): KeyRemedy | undefined {
 	if (source === undefined) return { register: DEFAULT_API_KEY };

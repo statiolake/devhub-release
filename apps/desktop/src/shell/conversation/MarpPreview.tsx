@@ -15,14 +15,10 @@
  * document with a look of its own, and is copied and printed as it is shown.
  */
 
+import { IconButton } from "../components/IconButton";
+import { isAlone } from "../../model/keyPress";
 import { screenDensity } from "../cssZoom";
-import {
-  memo,
-  useMemo,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { memo, useMemo, useState, type KeyboardEvent } from "react";
 import { CodeBlock } from "./CodeBlock";
 import { useConversationActions } from "./ConversationContext";
 import { CopyButton } from "./CopyButton";
@@ -36,7 +32,6 @@ import { openLinkMenu, type LinkMenuItem } from "./linkMenu";
 import { frontMatter } from "./previewKinds";
 import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon } from "./icons";
 import { Lightbox, useEnlarged } from "./Lightbox";
-import { named } from "../components/named";
 import { UndrawnPreview } from "./UndrawnPreview";
 import { UNNAMED_DECK } from "../../ipc/slides";
 
@@ -100,11 +95,8 @@ function SlideViewer({
   code,
   info,
   toggle,
-}: {
+}: Pick<PreviewProps, "code" | "info" | "toggle"> & {
   readonly deck: MarpDeck;
-  readonly code: string;
-  readonly info: string | undefined;
-  readonly toggle: ReactNode;
 }) {
   const {
     writeClipboard,
@@ -159,31 +151,33 @@ function SlideViewer({
   const go = (step: number) =>
     setAt(Math.max(0, Math.min(count - 1, at + step)));
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-      event.preventDefault();
-      go(event.key === "ArrowLeft" ? -1 : 1);
-    }
+    // A deck has a first slide and a last, as its buttons say.
+    if (!isAlone(event)) return;
+    const step = { ArrowLeft: -1, ArrowRight: 1, Home: -count, End: count }[
+      event.key
+    ];
+    if (step === undefined) return;
+    event.preventDefault();
+    go(step);
   };
 
   const save = (
-    <button
-      type="button"
-      className="mac-icon-button conversation-copy"
-      data-size="small"
-      {...named("スライドを保存")}
+    <IconButton
+      small
+      className="conversation-copy"
+      label="スライドを保存"
       aria-haspopup="menu"
-      onClick={(event) => {
+      onPress={(event) => {
         const box = event.currentTarget.getBoundingClientRect();
         openLinkMenu(
           SAVE_MENU.map(({ id, label }) => ({ id, label, run: run[id] })),
           { x: box.left, y: box.bottom },
-          showContextMenu,
-          reportFailure,
+          { showContextMenu, reportFailure },
         );
       }}
     >
       <DownloadIcon />
-    </button>
+    </IconButton>
   );
 
   return (
@@ -256,29 +250,27 @@ function SlideBar({
 }) {
   return (
     <div className="conversation-slides-bar">
-      <button
-        type="button"
-        className="mac-icon-button conversation-copy"
-        data-size="small"
-        {...named("前のスライド")}
+      <IconButton
+        small
+        className="conversation-copy"
+        label="前のスライド"
         disabled={at === 0}
-        onClick={() => go(-1)}
+        onPress={() => go(-1)}
       >
         <ChevronLeftIcon />
-      </button>
+      </IconButton>
       <span className="conversation-slides-counter" aria-live="polite">
         {at + 1} / {count}
       </span>
-      <button
-        type="button"
-        className="mac-icon-button conversation-copy"
-        data-size="small"
-        {...named("次のスライド")}
+      <IconButton
+        small
+        className="conversation-copy"
+        label="次のスライド"
         disabled={at === count - 1}
-        onClick={() => go(1)}
+        onPress={() => go(1)}
       >
         <ChevronRightIcon />
-      </button>
+      </IconButton>
     </div>
   );
 }

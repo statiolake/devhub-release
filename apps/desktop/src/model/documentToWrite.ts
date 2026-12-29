@@ -150,19 +150,22 @@ export function documentToWrite({
   // One that does not read is the refusal of the save, said by who writes it.
   if (meaning === undefined) return document;
 
+  const meansTheSame = (other: TomlTable): boolean => {
+    const read = reads(other);
+    return read !== undefined && valuesEqual(read, meaning);
+  };
+
   // A list the person wrote stays one, where its one entry means the same.
   for (const path of lists) {
     const rest = withList(document, path);
-    const read = reads(rest);
-    if (read !== undefined && valuesEqual(read, meaning)) document = rest;
+    if (meansTheSame(rest)) document = rest;
   }
 
   /** Leave out as many of `absent` as leave the document meaning what it means. */
   const leaveOut = (absent: readonly Absent[]): void => {
     if (absent.length === 0) return;
     const rest = without(document, absent);
-    const read = reads(rest);
-    if (read !== undefined && valuesEqual(read, meaning)) {
+    if (meansTheSame(rest)) {
       document = rest;
       return;
     }

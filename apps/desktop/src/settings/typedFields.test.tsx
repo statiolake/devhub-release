@@ -6,7 +6,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { TextArea, TokenList } from "./controls";
+import { NumberField, TextArea, TokenList } from "./controls";
 
 afterEach(cleanup);
 
@@ -65,4 +65,18 @@ it("a text of several lines is not dropped by Escape, which only leaves the fiel
   // Not taken here: the window takes the keyboard out of the field.
   expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(true);
   expect(field).toHaveValue("one\ntwo");
+});
+
+it("a number a field does not take is answered with what its setting takes", () => {
+  render(
+    <NumberField
+      label="回数"
+      value={3}
+      schema={{ type: "number", integer: true, minimum: 1 }}
+      onCommit={() => undefined}
+    />,
+  );
+  const field = screen.getByLabelText("回数");
+  fireEvent.change(field, { target: { value: "0" } });
+  expect(document.body).toHaveTextContent("回数は 1 以上の整数です。");
 });

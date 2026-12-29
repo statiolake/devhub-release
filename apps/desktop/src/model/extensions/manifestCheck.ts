@@ -4,7 +4,7 @@
  * the rules between fields. Nothing of an extension is run for it.
  */
 
-import { keyUnder } from "../keyUnder.js";
+import { Place } from "../place.js";
 import type {
   Capability,
   PartRole,
@@ -17,6 +17,7 @@ import {
   type ManifestProblem,
   type Partly,
   type ShapeOf,
+  saidTwice,
 } from "./shape.js";
 
 export type ManifestResult =
@@ -57,11 +58,14 @@ type Read = Partly<ShapeOf<typeof manifest>>;
 
 type Rule = (read: Read, found: Findings) => void;
 
+const PARTS = Place.of("parts");
+const SETTINGS = Place.of("settings");
+
 /** Its parts, in the roles' order, each with its path. */
 const partsOf = (read: Read) =>
   PART_ROLES.flatMap((role) => {
     const part = read.parts?.[role];
-    return part === undefined ? [] : [{ role, part, at: `parts.${role}` }];
+    return part === undefined ? [] : [{ role, part, at: PARTS.at(role) }];
   });
 
 /** Every server of every part, with its path. */
@@ -70,7 +74,7 @@ const serversOf = (read: Read) =>
     (part.servers ?? []).map((server, index) => ({
       role,
       server,
-      at: `${at}.servers[${String(index)}]`,
+      at: at.at("servers").item(index),
     })),
   );
 
@@ -90,11 +94,11 @@ const hostReach: Rule = (read, found) => {
     for (const [capability, key, declared] of reaches) {
       if (
         capabilities.includes(capability) === declared ||
-        found.refused(`${at}.host`)
+        found.refused(at.at("host"))
       )
         continue;
       found.refuse(
-        `${at}.host.${key}`,
+        at.at("host").at(key),
         declared
           ? `"${capability}" が届く先を宣言していますが、このパートは "${capability}" を宣言していません`
           : `"${capability}" が届くのはここで宣言したものだけですが、何も宣言されていません`,
@@ -102,7 +106,7 @@ const hostReach: Rule = (read, found) => {
     }
     if (capabilities.includes("languages") && (part.servers ?? []).length === 0)
       found.refuse(
-        `${at}.capabilities`,
+        at.at("capabilities"),
         `"languages" が届くのはこのパート自身のサーバーですが、サーバーを 1 つも宣言していません`,
       );
   }
@@ -113,18 +117,18 @@ const servers: Rule = (read, found) => {
   const roleOf = new Map<string, PartRole>();
   for (const { role, server, at } of serversOf(read)) {
     if (server.version !== undefined && server.package === undefined)
-      found.refuse(`${at}.version`, "package も指定してください");
+      found.refuse(at.at("version"), "package も指定してください");
     if (
       server.command?.length === 0 &&
       server.package === undefined &&
-      !found.refused(`${at}.command`)
+      !found.refused(at.at("command"))
     )
-      found.refuse(`${at}.command`, "実行するプログラムを指定してください");
+      found.refuse(at.at("command"), "実行するプログラムを指定してください");
     if (server.id === undefined) continue;
     const other = roleOf.get(server.id);
     if (other !== undefined)
       found.refuse(
-        `parts.${role}.servers`,
+        Place.of("parts").at(role).at("servers"),
         `サーバー "${server.id}" は ${other} パートでも宣言されています`,
       );
     roleOf.set(server.id, role);
@@ -138,17 +142,17 @@ const page: Rule = (read, found) => {
   if (read.page === undefined) {
     if (draws)
       found.refuse(
-        "parts.ui.capabilities",
+        Place.of("parts").at("ui").at("capabilities"),
         `"page" を宣言していますが、マニフェストに page がありません`,
       );
   } else if (ui === undefined)
     found.refuse(
-      "page",
+      Place.of("page"),
       "ページを描くのは ui パートですが、ui パートがありません",
     );
   else if (!draws)
     found.refuse(
-      "parts.ui.capabilities",
+      Place.of("parts").at("ui").at("capabilities"),
       `ページには ui パートの 機能 "page" が必要です`,
     );
 };
@@ -159,12 +163,12 @@ const command: Rule = (read, found) => {
   if (command === undefined) return;
   if (command.ex !== undefined && read.editor !== true)
     found.refuse(
-      "command.ex",
+      Place.of("command").at("ex"),
       'ex コマンドを足せるのはエディタの拡張機能（"editor": true）だけです。command.palette を使ってください',
     );
   if (command.part !== undefined && read.parts?.[command.part] === undefined)
     found.refuse(
-      "command.part",
+      Place.of("command").at("part"),
       `${command.part} パートを指定していますが、そのパートはありません`,
     );
   const ids = new Set<string>();
@@ -174,7 +178,7 @@ const command: Rule = (read, found) => {
       if (id === undefined) return;
       if (ids.has(id))
         found.refuse(
-          `command.${list}[${String(index)}].id`,
+          Place.of("command").at(list).item(index).at("id"),
           `${id} はこのマニフェストの ${lists.map((each) => `command.${each}`).join("、")} のどれかで既にサブコマンドになっています。1 つの id が実行するサブコマンドは 1 つです`,
         );
       ids.add(id);
@@ -184,7 +188,7 @@ const command: Rule = (read, found) => {
     if (key === undefined) return;
     if (keys.has(key))
       found.refuse(
-        `command.task[${String(index)}].key`,
+        Place.of("command").at("task").item(index).at("key"),
         `${key} は既に別の command.task の項目のキーです`,
       );
     keys.add(key);
@@ -195,18 +199,17 @@ const command: Rule = (read, found) => {
 const secrets: Rule = (read, found) => {
   const slots = new Set<string>();
   read.secrets?.forEach(({ slot, part }, index) => {
-    const at = `secrets[${String(index)}]`;
+    const at = Place.of("secrets").item(index);
     const owner = part && read.parts?.[part];
     if (part !== undefined && owner === undefined)
-      found.refuse(keyUnder(at, "part"), NO_SUCH_PART);
+      found.refuse(at.at("part"), NO_SUCH_PART);
     if (owner?.capabilities?.includes("secrets") === false)
       found.refuse(
-        keyUnder(at, "part"),
+        at.at("part"),
         `${String(part)} パートは "secrets" を宣言していません`,
       );
     if (slot === undefined) return;
-    if (slots.has(slot))
-      found.refuse(keyUnder(at, "slot"), `"${slot}" が重複しています`);
+    if (slots.has(slot)) found.refuse(at.at("slot"), saidTwice(slot));
     slots.add(slot);
   });
   for (const { role, part, at } of partsOf(read))
@@ -215,7 +218,7 @@ const secrets: Rule = (read, found) => {
       read.secrets?.some((one) => one.part === role) !== true
     )
       found.refuse(
-        `${at}.capabilities`,
+        at.at("capabilities"),
         `"secrets" を宣言していますが、${role} パートを指定するスロットがありません`,
       );
 };
@@ -226,18 +229,18 @@ const serverNames: Rule = (read, found) => {
   for (const { server, at } of serversOf(read)) {
     const { enabledBy, statusCommand, statusPage } = server;
     // Its gate: one of the extension's own boolean settings.
-    if (enabledBy !== undefined && !found.refused(`settings.${enabledBy}`)) {
+    if (enabledBy !== undefined && !found.refused(SETTINGS.at(enabledBy))) {
       const gate = Object.hasOwn(settings, enabledBy)
         ? settings[enabledBy]
         : undefined;
       if (gate === undefined)
         found.refuse(
-          keyUnder(at, "enabledBy"),
+          at.at("enabledBy"),
           `${JSON.stringify(enabledBy)} を指定していますが、この拡張機能の設定ではありません`,
         );
       else if (gate.schema?.type !== "boolean")
         found.refuse(
-          keyUnder(at, "enabledBy"),
+          at.at("enabledBy"),
           `${enabledBy} を指定していますが、boolean の設定ではありません`,
         );
     }
@@ -247,19 +250,19 @@ const serverNames: Rule = (read, found) => {
       read.command?.palette?.some(({ id }) => id === statusCommand) !== true
     )
       found.refuse(
-        keyUnder(at, "statusCommand"),
+        at.at("statusCommand"),
         `${JSON.stringify(statusCommand)} を指定していますが、この拡張機能の command.palette の id ではありません`,
       );
     // Its word opens the extension's page, or runs a command: one.
     if (statusPage !== true) continue;
     if (statusCommand !== undefined)
       found.refuse(
-        keyUnder(at, "statusPage"),
+        at.at("statusPage"),
         "statusCommand と同時には指定できません。ステータスバーの語を押したときの動作はどちらか 1 つです",
       );
     if (read.page === undefined)
       found.refuse(
-        keyUnder(at, "statusPage"),
+        at.at("statusPage"),
         "この拡張機能には page がありません。ステータスバーの上に開くページを page で宣言してください",
       );
   }
@@ -273,7 +276,7 @@ const RULES = [hostReach, servers, page, command, secrets, serverNames];
  */
 export function validateManifest(value: unknown): ManifestResult {
   const found = new Findings();
-  const read = manifest.read(value, "", found);
+  const read = manifest.read(value, Place.of(""), found);
   if (read !== undefined) for (const rule of RULES) rule(read, found);
   if (read === undefined || found.problems.length > 0)
     return { ok: false, problems: found.problems };

@@ -5,7 +5,6 @@
 
 import type { MachineId } from "../../model/machineId.js";
 import type { AppModel } from "../../model/appModel.js";
-import type { UserIntent } from "../../model/intents.js";
 import { failureText, failureStack } from "../../model/failure.js";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { noteMainActivity } from "../diagnostics/eventLoopLag.js";
@@ -24,6 +23,7 @@ import {
 import { FailureOnce } from "./failureOnce.js";
 import type { TerminalWiring } from "./terminalWiring.js";
 import { agentMachines, workspacesOn } from "./workspaceMachines.js";
+import type { Operations } from "./operations.js";
 
 /** The machines' loops, which exist once their wiring does (`MachineRounds.start`). */
 interface RunningLoops {
@@ -39,9 +39,9 @@ export interface MachineRoundsPorts {
 	readonly pace: PollPace;
 	/** How long a terminal says nothing before it is idle, in seconds. */
 	readonly idleSeconds: () => number;
-	readonly dispatch: (intent: UserIntent) => Promise<unknown>;
+	readonly dispatch: Operations["dispatch"];
 	/** What a round over terminals observed, with nobody waiting on it. */
-	readonly apply: (intent: UserIntent) => void;
+	readonly apply: Operations["apply"];
 }
 
 /** The machines' loops, and the round each asks for. */
@@ -207,7 +207,7 @@ export class MachineRounds {
 		let runtime: Awaited<ReturnType<typeof wiring.runtimes.for>>;
 		let reading: readonly TerminalPty[];
 		try {
-			runtime = await wiring.runtimes.for(runtimeById(machine));
+			runtime = await wiring.runtimes.for(machine);
 			if (!runtime.adapterAvailable) return;
 			// Asked only when the machine's stream has said something since the
 			// last listing, or is not heard from: a terminal that wrote, started

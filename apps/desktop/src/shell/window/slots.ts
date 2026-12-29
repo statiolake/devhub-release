@@ -12,12 +12,18 @@
 
 import { KeyedListeners } from "../../model/listeners";
 import type { WorkspaceId } from "../../model/ids";
-import { pageKey, type PageKind, type PlacedPage } from "../../model/pageKinds";
+import {
+  kindPage,
+  pageKey,
+  type PageKind,
+  type PageName,
+  type PlacedPage,
+} from "../../model/pageKinds";
 
 /** A slot came (an element) or went (undefined). */
-export type SlotListener = (
+export type SlotListener<K extends PageKind = PageKind> = (
   workspaceId: WorkspaceId,
-  page: string,
+  page: PageName<K>,
   element: HTMLElement | undefined,
 ) => void;
 
@@ -25,13 +31,13 @@ const placed = new Map<
   string,
   PlacedPage & { readonly element: HTMLElement }
 >();
-const listeners = new KeyedListeners<PageKind, SlotListener>();
+const listeners = new KeyedListeners<PageKind, SlotListener<never>>();
 
 /** A page's slot was drawn (`element`) or went (null). */
 export function paneSlot(
   workspaceId: WorkspaceId,
   of: PageKind,
-  page: string,
+  page: PageName,
   element: HTMLElement | null,
 ): void {
   const key = pageKey(workspaceId, of, page);
@@ -39,18 +45,22 @@ export function paneSlot(
     if (!placed.delete(key)) return;
   } else {
     if (placed.get(key)?.element === element) return;
-    placed.set(key, { workspaceId, of, page, element });
+    placed.set(key, { workspaceId, ...kindPage(of, page), element });
   }
-  listeners.tell(of, workspaceId, page, element ?? undefined);
+  listeners.tell(of, workspaceId, page as never, element ?? undefined);
 }
 
 /**
  * Hear the slots of kind `of`: every one there is now at once, then each
  * that comes or goes. The result stops hearing.
  */
-export function watchSlots(of: PageKind, listener: SlotListener): () => void {
+export function watchSlots<K extends PageKind>(
+  of: K,
+  listener: SlotListener<K>,
+): () => void {
   const off = listeners.add(of, listener);
   for (const one of placed.values())
-    if (one.of === of) listener(one.workspaceId, one.page, one.element);
+    if (one.of === of)
+      listener(one.workspaceId, one.page as PageName<K>, one.element);
   return off;
 }

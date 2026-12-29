@@ -11,11 +11,13 @@
  */
 
 import { isAbsolutePath } from "../model/pathNames.js";
-import { isWhole } from "../model/jsonValue.js";
+import { isWhole } from "../model/wholeNumber.js";
+import { finiteNumber } from "../model/jsonValue.js";
 import { isOneOf } from "../model/oneOf.js";
 import { isBrowserTabId } from "../model/browserTabId.js";
 import { pendingId } from "../model/conversation.js";
 import { confirmationId } from "../model/intents.js";
+import type { Flat } from "../model/mutable.js";
 import { isRecord } from "../model/record.js";
 import { isSettingValue, type SettingValue } from "../model/settingLayers.js";
 import type { MachineId } from "../model/machineId.js";
@@ -108,9 +110,9 @@ export const flag: Take<boolean> = (given, what) => {
 };
 
 export const finite: Take<number> = (given, what) => {
-	if (typeof given !== "number" || !Number.isFinite(given))
-		throw new Malformed(what, "a number");
-	return given;
+	const number = finiteNumber(given);
+	if (number === undefined) throw new Malformed(what, "a number");
+	return number;
 };
 
 /** How many of something there are, one at least. */
@@ -280,12 +282,11 @@ type Shape = Readonly<Record<string, Take<unknown>>>;
 type Optionals<S> = {
 	[K in keyof S]: S[K] extends { readonly optional: true } ? K : never;
 }[keyof S];
-type Flat<T> = { readonly [K in keyof T]: T[K] };
 
 /** The record its fields' takes make. */
 export type RecordOf<S> = Flat<
-	{ [K in Exclude<keyof S, Optionals<S>>]: Taken<S[K]> } & {
-		[K in Optionals<S>]?: Exclude<Taken<S[K]>, undefined>;
+	{ readonly [K in Exclude<keyof S, Optionals<S>>]: Taken<S[K]> } & {
+		readonly [K in Optionals<S>]?: Exclude<Taken<S[K]>, undefined>;
 	}
 >;
 
@@ -346,16 +347,20 @@ export type KindsOf<Tag extends string, K> = {
 	[One in keyof K]: Flat<{ [T in Tag]: One } & RecordOf<K[One]>>;
 }[keyof K];
 
-/** One of several kinds of object, told apart by its `tag`. */
+/** One of several kinds of object, told apart by its `tag`; `of`: how each is read (`exactly`: with no field but its own). */
 export function kinds<
 	const Tag extends string,
 	const K extends Readonly<Record<string, Shape>>,
->(tag: Tag, each: K): Take<KindsOf<Tag, K>> {
+>(
+	tag: Tag,
+	each: K,
+	of: typeof record | typeof exactly = record,
+): Take<KindsOf<Tag, K>> {
 	const which = oneOf(...Object.keys(each));
 	const takesOf = new Map(
 		Object.entries(each).map(([kind, fields]) => [
 			kind,
-			record({ [tag]: which, ...fields }),
+			of({ [tag]: which, ...fields }),
 		]),
 	);
 	return (given, what) => {
@@ -385,8 +390,9 @@ export const kindsOf = <
 			>]-?: Take<Extract<T, Readonly<Record<Tag, One>>>[F]>;
 		};
 	},
+	of?: typeof exactly,
 ): Take<T> =>
-	kinds(tag, each as unknown as Readonly<Record<string, Shape>>) as Take<T>;
+	kinds(tag, each as unknown as Readonly<Record<string, Shape>>, of) as Take<T>;
 
 /** The words of a notice. */
 export const wording = readBy(wordingIn, "a notice's words");

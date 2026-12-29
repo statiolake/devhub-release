@@ -204,6 +204,7 @@ function projectG() {
     id: P.id,
     number: P.number,
     title: P.title,
+    url: `https://github.com/orgs/${P.owner}/projects/${String(P.number)}`,
     owner: {
       __typename: "Organization",
       id: `O_${P.owner}`,

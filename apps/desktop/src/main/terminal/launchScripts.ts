@@ -3,8 +3,8 @@
  * is made, gone as it starts, and never on tmux's own command line.
  */
 
+import type { TmuxTerminalRuntimeOptions } from "./tmux.js";
 import { whyFailed } from "../runtime/machineScript.js";
-import type { Runtime } from "../runtime/runtime.js";
 import { secretReaderLines } from "../secrets/secretLaunch.js";
 import { OperationDeadline } from "./command.js";
 import type { OneShotFile, OneShotFiles } from "./oneShotFiles.js";
@@ -92,7 +92,7 @@ function namedShellLines(shell: string): readonly string[] {
 	const word = isBelowHome(shell)
 		? `"$HOME"${shellQuote(shell.slice(1))}`
 		: shellQuote(shell);
-	const missing = `設定のシェル ${shell} がこのマシンにないため、ログインシェルを使います。`;
+	const missing = `設定のシェル ${shell} が見つからないため、ログインシェルを使います。`;
 	return [
 		`if named=$(command -v ${word}); then SHELL=$named; export SHELL`,
 		`else printf '%s\\n' ${shellQuote(missing)}; fi`,
@@ -113,16 +113,11 @@ export class LaunchScripts {
 	constructor(
 		private readonly o: {
 			readonly files: OneShotFiles;
-			/** Where `files` are, which the sweep looks in. */
-			readonly directory: string;
 			/** Whose they are (`TmuxTerminalRuntimeOptions.launchTag`). */
 			readonly tag: string;
-			/** `TmuxTerminalRuntimeOptions.shell`. */
-			readonly shell: () => string;
+			readonly shell: TmuxTerminalRuntimeOptions["shell"];
 			readonly client: TmuxClient;
 			readonly timeoutMs: number;
-			readonly host: Runtime;
-			readonly reportAnomaly: (failure: unknown, what: string) => void;
 		},
 	) {}
 
@@ -171,11 +166,12 @@ export class LaunchScripts {
 	 * reported, and the launch goes on.
 	 */
 	private async sweep(): Promise<void> {
+		const { host, directory, reportAnomaly } = this.o.files.o;
 		try {
 			const answer = await this.o.client.exec(
 				[
 					"find",
-					this.o.directory,
+					directory,
 					"-maxdepth",
 					"1",
 					"-type",
@@ -197,9 +193,9 @@ export class LaunchScripts {
 				throw new Error(whyFailed(answer));
 			}
 		} catch (failure: unknown) {
-			this.o.reportAnomaly(
+			reportAnomaly(
 				failure,
-				`${machinePrefix(this.o.host.names)}${this.o.directory} に残った起動用スクリプトの片付け`,
+				`${machinePrefix(host.names)}${directory} に残った起動用スクリプトの片付け`,
 			);
 		}
 	}

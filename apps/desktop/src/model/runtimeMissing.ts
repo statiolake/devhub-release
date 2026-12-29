@@ -3,6 +3,7 @@
  * Agent profile's, the same wherever it is said.
  */
 
+import { othersWords } from "./cutText.js";
 import type { MissingProgram } from "./configuredProgram.js";
 import { programOf } from "./agentProfile.js";
 import { machinePrefix, machineWhere } from "./machineName.js";
@@ -71,7 +72,7 @@ export function runtimeUnavailable(resolved: MissingProgram): Reason & {
   return {
     message,
     shown: `${on}PATH に ${configured} が見つかりません。`,
-    searched: [...shown, ...(more > 0 ? [`ほか ${String(more)} か所`] : [])],
+    searched: [...shown, ...(more > 0 ? [othersWords(more, "か所")] : [])],
   };
 }
 

@@ -1,36 +1,39 @@
 /** `pane list`: every pane of every tab, as a line each and as data. */
 
+import type { GrantStore } from "../../model/grantStore.js";
+import { pageText } from "../../model/pageKinds.js";
+import { tabNumber } from "../../model/tabNames.js";
 import type { PageId } from "../../model/pageId.js";
 import { isFocused, panesOfTab } from "./ports.js";
 import {
 	grantsWord,
-	type HeldGrants,
 	type TerminalGrant,
+	ACCESS_COLUMN,
 } from "../../model/grants.js";
 import { paneWhere } from "../../model/paneCommands.js";
 import { terminalAccessLine } from "../../model/terminalAccess.js";
 import type { NamedWorkspace } from "../../model/workspaceNames.js";
-import type { PaneOwners } from "./owners.js";
-import { actorKey, type PaneAnswer, type PaneCaller } from "./paneCall.js";
+import { ownerOf, ownerText, type PaneOwners, sameOwner } from "./owners.js";
+import { type PaneAnswer, type PaneCaller } from "./paneCall.js";
 import type { PaneRights } from "./paneRights.js";
-import { paneLine } from "./paneWords.js";
+import { endData, paneLine } from "./paneWords.js";
 import type { Pane } from "./ports.js";
 
 export function paneList(
 	ports: {
 		readonly owners: Pick<PaneOwners, "owner">;
 		readonly rights: Pick<PaneRights, "mayAct" | "ownerText">;
-		readonly terminalAccess: {
-			held(pane: PageId): HeldGrants<TerminalGrant>;
-			defaults(): readonly TerminalGrant[];
-		};
+		readonly terminalAccess: Pick<
+			GrantStore<TerminalGrant, PageId>,
+			"held" | "defaults"
+		>;
 	},
 	workspace: NamedWorkspace,
 	panes: readonly Pane[],
 	caller: PaneCaller,
 ): PaneAnswer {
-	const mine = actorKey(caller.actor);
-	const tabs = [...new Set(panes.map((pane) => pane.tab))].sort(
+	const mine = ownerOf(caller.actor);
+	const tabs = [...new Set(panes.map((pane) => tabNumber(pane.tab)))].sort(
 		(a, b) => a - b,
 	);
 	const described = panes.map((pane) => {
@@ -42,10 +45,10 @@ export function paneList(
 		return {
 			id: pane.id,
 			kind: pane.of,
-			page: pane.page,
+			page: pageText(pane.page),
 			label: pane.label,
-			dimmed: pane.rendering.kind === "dimmed",
-			tab: pane.tab,
+			dimmed: pane.drawnAt !== undefined,
+			tab: tabNumber(pane.tab),
 			where: paneWhere(pane, tabPanes),
 			onScreen: pane.tabActive,
 			focused: isFocused(pane),
@@ -60,11 +63,10 @@ export function paneList(
 			argv: program?.argv ?? null,
 			title: program?.title ?? null,
 			cwd: program?.cwd ?? null,
-			dead: program?.dead ?? false,
-			exitStatus: program?.exitStatus ?? null,
-			exitSignal: program?.exitSignal ?? null,
-			owner: owner ?? "person",
-			yours: owner === mine || (mine === undefined && owner === undefined),
+			dead: program?.ended !== undefined,
+			...endData(program?.ended),
+			owner: owner === undefined ? "person" : ownerText(owner),
+			yours: sameOwner(owner, mine),
 			mayAct: ports.rights.mayAct(caller, pane),
 			// What its terminal lets Agents do: a pane with a program only.
 			agentAccess: terminal?.on ?? null,
@@ -74,7 +76,7 @@ export function paneList(
 	});
 	const defaults = ports.terminalAccess.defaults();
 	const lines = [
-		`${workspace.name}: ${panes.length === 0 ? "ペーンなし (pane tab new でターミナルを始められます)" : `タブ ${String(tabs.length)} 個`}。ターミナルがエージェントに許可していることは、ターミナルごと (各行の「許可」。pane access <pane> で詳しく)。設定 (新しいターミナルと、マスターがそのターミナルで変えていない許可): ${terminalAccessLine(defaults)}`,
+		`${workspace.name}: ${panes.length === 0 ? "ペーンなし (pane tab new でターミナルを始められます)" : `タブ ${String(tabs.length)} 個`}。ターミナルがエージェントに許可していることは、ターミナルごと (各行の「${ACCESS_COLUMN}」。pane access <pane> で詳しく)。設定 (新しいターミナルと、マスターがそのターミナルで変えていない許可): ${terminalAccessLine(defaults)}`,
 	];
 	for (const tab of tabs) {
 		const inTab = described.filter((pane) => pane.tab === tab);
@@ -83,7 +85,7 @@ export function paneList(
 		);
 		for (const pane of inTab)
 			lines.push(
-				`  ${pane.id}  ${pane.where.padEnd(13)} ${pane.focused ? "*" : " "} ${paneLine(panes.find((p) => p.id === pane.id)!).padEnd(24)}${pane.fixed ? " (サイズ固定)" : ""} ${pane.cwd ?? ""}  ${pane.yours ? "あなたのもの" : ports.rights.ownerText(ports.owners.owner(pane.id))}${!pane.yours && pane.mayAct ? " (あなたに共有)" : ""}${pane.agentAccess === null ? "" : `  許可: ${grantsWord(pane.agentAccess)}`}`,
+				`  ${pane.id}  ${pane.where.padEnd(13)} ${pane.focused ? "*" : " "} ${paneLine(panes.find((p) => p.id === pane.id)!).padEnd(24)}${pane.fixed ? " (サイズ固定)" : ""} ${pane.cwd ?? ""}  ${pane.yours ? "あなたのもの" : ports.rights.ownerText(ports.owners.owner(pane.id))}${!pane.yours && pane.mayAct ? " (あなたに共有)" : ""}${pane.agentAccess === null ? "" : `  ${ACCESS_COLUMN}: ${grantsWord(pane.agentAccess)}`}`,
 			);
 	}
 	return {

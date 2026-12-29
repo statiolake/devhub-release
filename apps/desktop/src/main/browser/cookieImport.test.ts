@@ -158,14 +158,17 @@ function ports(
 		store,
 		ports: {
 			platform: "linux",
-			profiles: async () => [{ ...profile, logins: files }],
+			profiles: async () => ({
+				profiles: [{ ...profile, logins: files }],
+				unread: [],
+			}),
 			chooseProfile: async (profiles, keyNote) => {
 				keyNotes.push(keyNote);
 				return profiles[0];
 			},
 			readStore: async () => ({ metaVersion: 23, cookies }),
 			readLogins: async (file) => stores[file] ?? [],
-			chooseSites: async ({ rows }) => {
+			chooseSites: async ({ sites: rows }) => {
 				offered.push(rows);
 				const chosen = answer(rows);
 				if (chosen === undefined) return undefined;
@@ -324,11 +327,29 @@ describe("an import", () => {
 			summary: "Google Chrome（仕事） の Cookie を取り込めませんでした。",
 			detail: "キーチェーンの「Chrome Safe Storage」を読めませんでした。",
 		});
-		const none = ports([], () => undefined, { profiles: async () => [] });
+		const none = ports([], () => undefined, {
+			profiles: async () => ({ profiles: [], unread: [] }),
+		});
 		await importFromBrowser(none.ports);
 		expect(none.said[0]!.summary).toContain(
 			"プロファイルが見つかりませんでした",
 		);
+	});
+
+	it("says which browser's profiles did not read, beside the other's or alone", async () => {
+		const unread = [
+			{ browser: profile.browser, failure: new Error("not JSON") },
+		];
+		const beside = ports([], () => undefined, {
+			profiles: async () => ({ profiles: [profile], unread }),
+		});
+		await importFromBrowser(beside.ports);
+		expect(beside.keyNotes[0]).toContain("not JSON");
+		const alone = ports([], () => undefined, {
+			profiles: async () => ({ profiles: [], unread }),
+		});
+		await importFromBrowser(alone.ports);
+		expect(alone.said[0]!.summary).not.toContain("見つかりません");
 	});
 });
 
@@ -635,7 +656,7 @@ describe("saved passwords", () => {
 			);
 			await importFromBrowser(run.ports);
 			expect(sheets).toHaveLength(1);
-			expect(sheets[0]!.rows).toEqual([
+			expect(sheets[0]!.sites).toEqual([
 				{ site: "github.com", cookies: 1, passwords: 0 },
 			]);
 			expect(sheets[0]!.keptOut?.count).toBe(3);

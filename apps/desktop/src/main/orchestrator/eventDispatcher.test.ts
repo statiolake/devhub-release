@@ -1,5 +1,4 @@
 import { type AgentId } from "../../model/ids.js";
-import { anAgentId } from "../../model/ids.testKit.js";
 import { escalationId, taskId } from "../../model/orchestrationIds.js";
 import { dispatcherIn } from "./events.fixture.js";
 import { describe, expect, it } from "vitest";
@@ -185,12 +184,6 @@ describe("the dispatcher", () => {
 	it("drops events with nobody to tell", () => {
 		const dispatcher = dispatcherIn({
 			orchestrator: () => undefined,
-			settings: () => ({
-				event_prompt: "{EVENT}",
-				init_prompt: undefined,
-				permissions: [],
-				events: ["*"],
-			}),
 			deliver: () => {
 				throw new Error("nobody to tell");
 			},
@@ -399,17 +392,17 @@ describe("an agent the person hands over", () => {
 	};
 
 	it("says who and where it is, its link, what it was doing, and to adopt it", () => {
-		const [text] = personMessages(handed as never);
+		const [text] = personMessages(handed);
 		expect(text).toBe(
 			[
 				`マスターが agent=a1b2c3d4 (API fix, ws=web, branch=fix/login) をあなたの管理下に移しました。agent read a1b2c3d4 で確かめ、タスクに task bind してください。devhub:agent/${AGENT.id}`,
 				"状態: idle。最後の依頼:「ログインの 500 を直して」。",
 			].join("\n"),
 		);
-		const [bound] = personMessages({ ...handed, task: TASK } as never);
+		const [bound] = personMessages({ ...handed, task: TASK });
 		expect(bound).toContain("%7「ログイン修正」 に紐づき済み。");
 		expect(bound).toContain("合わなければ別のタスクに task bind してください");
-		expect(eventLine({ ...handed, task: TASK }, 0)).toBe(
+		expect(eventLine({ ...handed, task: TASK })).toBe(
 			"[person.manage_agent] agent=a1b2c3d4 (API fix) ws=web %7「ログイン修正」 — マスターが管理下に移しました",
 		);
 	});
@@ -447,16 +440,8 @@ describe("the router's own deliveries", () => {
 	it("end with the standing block, as every handler's message does; the person's words do not", () => {
 		const raw: string[] = [];
 		const dispatcher = dispatcherIn({
-			orchestrator: () => anAgentId("orch"),
-			settings: () => ({
-				event_prompt: "{EVENT}",
-				init_prompt: undefined,
-				permissions: [],
-				events: ["*"],
-			}),
 			deliver: (_agent, text) => {
 				raw.push(text);
-				return { kind: "written", written: 0 };
 			},
 		});
 		dispatcher.dispatch({ type: "custom.x", text: "y" });

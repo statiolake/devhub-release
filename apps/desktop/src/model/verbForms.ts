@@ -7,7 +7,7 @@
  *
  * What a signature does not say is how its arguments go together: which stand
  * for one another, which only go with another, which one of several forms has.
- * An entry says that (`Form`), naming the arguments and never spelling them.
+ * An entry says that (`VerbForm`), naming the arguments and never spelling them.
  * Pure.
  */
 
@@ -39,7 +39,7 @@ export type Part =
   | { readonly turn: number };
 
 /** What stands after the verb's words, in order. */
-export type Form = readonly Part[];
+export type VerbForm = readonly Part[];
 
 /** What must be given. Every argument in one of the groups below is one that must be, but in a `maybe`. */
 export const all = (...parts: readonly Part[]): Part => ({ all: parts });
@@ -94,7 +94,7 @@ export interface FormedVerb {
 }
 
 /** A signature as it is without a form: its positionals, then its flags, those `--help` says. */
-function plainForm({ positionals = [], flags = [] }: TellSignature): Form {
+function plainForm({ positionals = [], flags = [] }: TellSignature): VerbForm {
   return [
     ...positionals,
     ...flags.filter((one) => one.unsaid === undefined),
@@ -128,14 +128,14 @@ export function typedFlag(
 /** How `verb` is typed, by `form`; each line of it from its edge. */
 export function synopsisOf(
   verb: FormedVerb,
-  form: Form | undefined,
+  form: VerbForm | undefined,
   verbs: (name: string) => FormedVerb,
 ): string {
   const { spelled, takes } = verb;
   const argument = (
     name: string,
     needed: boolean,
-    here: { readonly shown?: string; readonly once?: true } = {},
+    here: Omit<Extract<Part, { readonly argument: string }>, "argument"> = {},
   ): string => {
     const positional = takes.positionals?.find((it) => it.name === name);
     const one = positional ?? takes.flags?.find((it) => it.name === name);
@@ -188,7 +188,7 @@ export function synopsisOf(
       return `| ${verbs(part.orVerb).spelled.split(" ").at(-1)!}`;
     return "";
   };
-  const whole = (of: FormedVerb, parts: Form): string =>
+  const whole = (of: FormedVerb, parts: VerbForm): string =>
     line([words(of.spelled), ...parts], false);
   return whole(verb, form ?? plainForm(takes));
 }

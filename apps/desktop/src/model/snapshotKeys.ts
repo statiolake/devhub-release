@@ -4,11 +4,15 @@
  * whose key could not be, held.
  */
 
-import type { AgentId } from "./ids.js";
+import { SETTINGS_FILE_NAME } from "./workspaceSettings.js";
+import { CANONICAL_UUID, type AgentId } from "./ids.js";
 import { sha256Hex } from "./sha256.js";
 import { withoutStop } from "./cutText.js";
-import { namesOfMachine } from "./machineId.js";
-import { machineIdOf, type MachineId } from "./machineId.js";
+import {
+  namesOfMachine,
+  machineIdOf,
+  type AgentOnMachine,
+} from "./machineId.js";
 import { failureText } from "./failure.js";
 import {
   plaintextSecrets,
@@ -42,7 +46,7 @@ function snapshotPlaintext(
   record: AgentStateRecord,
 ): ReturnType<typeof plaintextSecrets> {
   return plaintextSecrets({
-    env: Object.entries(record.profile_env ?? {}),
+    env: record.profile_env ?? {},
     args: record.profile_args ?? [],
   });
 }
@@ -129,18 +133,24 @@ export function snapshotArgumentSecretName(
 
 /** A reference `snapshotSecretName` or `snapshotArgumentSecretName` gives. */
 const SNAPSHOT_SECRET = new RegExp(
-  `^${devhubRef(DEFAULT_NAMESPACE, OF_AGENT).uri}-([0-9a-f-]{36})\\.(arg-)?`,
+  `^${devhubRef(DEFAULT_NAMESPACE, OF_AGENT).uri}-(${CANONICAL_UUID})\\.(arg-)?`,
   "u",
 );
 
 /** One Agent whose snapshot gave a key as plain text, in words for a notice. */
-export interface SnapshotKeyAgent {
-  readonly agentId: AgentId;
+export interface SnapshotKeyAgent extends AgentOnMachine {
   readonly name: string;
-  /** The machine its session is on: its Workspace's. */
-  readonly machine: MachineId;
   /** What gave it: `env OPENAI_API_KEY`, `引数 --api-key`. */
   readonly given: readonly string[];
+}
+
+interface MovedSnapshotKeys extends SnapshotKeyAgent {
+  readonly names: readonly string[];
+  readonly unread: readonly string[];
+}
+
+interface HeldSnapshotKeys extends SnapshotKeyAgent {
+  readonly reason: string;
 }
 
 /** What `startState` did with the keys the snapshots gave. */
@@ -150,12 +160,9 @@ export interface SnapshotKeyReport {
    * of those the ones nothing reads (`unread`: an argument no variable
    * takes, `snapshotArgumentSecretName`).
    */
-  readonly moved: readonly (SnapshotKeyAgent & {
-    readonly names: readonly string[];
-    readonly unread: readonly string[];
-  })[];
+  readonly moved: readonly MovedSnapshotKeys[];
   /** Not moved (`heldSnapshot`), with why: never the value. */
-  readonly held: readonly (SnapshotKeyAgent & { readonly reason: string })[];
+  readonly held: readonly HeldSnapshotKeys[];
 }
 
 /**
@@ -184,9 +191,8 @@ async function moveSnapshotKeys(
   state: PersistedAppState,
   keys: SnapshotKeyStore | undefined,
 ): Promise<SnapshotKeyReport> {
-  const moved: (SnapshotKeyAgent & { names: string[]; unread: string[] })[] =
-    [];
-  const held: (SnapshotKeyAgent & { reason: string })[] = [];
+  const moved: MovedSnapshotKeys[] = [];
+  const held: HeldSnapshotKeys[] = [];
   for (const workspace of state.workspaces) {
     for (const record of workspace.agents) {
       const found = snapshotPlaintext(record);
@@ -277,6 +283,12 @@ async function moveSnapshotKeys(
   return { moved, held };
 }
 
+/** What `startState` came to: the keys it moved, and the state accepted. */
+export interface StateStarted<T> {
+  readonly report: SnapshotKeyReport;
+  readonly projected: T;
+}
+
 /**
  * A run's first write of its state, `markStarting` included, with every key
  * an Agent's snapshot gives as plain text moved into the secret store first
@@ -298,7 +310,7 @@ export async function startState<T>(
   state: PersistedAppState,
   keys: SnapshotKeyStore | undefined,
   project: (state: PersistedAppState) => T | Promise<T>,
-): Promise<{ readonly report: SnapshotKeyReport; readonly projected: T }> {
+): Promise<StateStarted<T>> {
   const report = await moveSnapshotKeys(state, keys);
   const projected = await project(state);
   markStarting(state);
@@ -327,9 +339,9 @@ export function movedKeysNotice(
 export function heldKeyNotice(
   agent: SnapshotKeyReport["held"][number],
   /** Its PTY's name (`ptyName`). */
-  session: string,
+  pty: string,
 ): string {
-  return `エージェント ${agent.name} が平文で渡されていたキー（${agent.given.join("、")}）を、シークレットの保存先に移せませんでした: ${withoutStop(agent.reason)}。このためエージェントは戻さず、キーは DevHub の状態ファイルに残っています。DevHub は起動のたびにもう一度試します。動いているプログラム（${machineCalled(namesOfMachine(agent.machine), "の")} ${session}）を DevHub の掃除が終わらせることはありませんが、ターミナルのソケットを変えると終わります。ワークスペースを閉じると、このエージェントとキーの記録は破棄されます。`;
+  return `エージェント ${agent.name} が平文で渡されていたキー（${agent.given.join("、")}）を、シークレットの保存先に移せませんでした: ${withoutStop(agent.reason)}。このためエージェントは戻さず、キーは DevHub の状態ファイルに残っています。DevHub は起動のたびにもう一度試します。動いているプログラム（${machineCalled(namesOfMachine(agent.machine), "の")} ${pty}）を DevHub の掃除が終わらせることはありませんが、ターミナルのソケットを変えると終わります。ワークスペースを閉じると、このエージェントとキーの記録は破棄されます。`;
 }
 
 /** What is said when a held Agent's record goes with its Workspace. */
@@ -379,5 +391,5 @@ export function snapshotSecretsToSweep(
 
 /** The standing notice of a key `snapshotSecretsToSweep` finds `unread`. */
 export function unreadKeyNotice(name: string): string {
-  return `シークレットの保存先に ${name} が残っています。以前の DevHub がエージェントに引数で渡していたキーで、CLI がこれを読む変数が分からないため、読むものがなく、そのエージェントを再起動するとキーなしで始まります。使うなら settings.toml のプロファイルの secret_env に書いてください（secret_env = { <変数名> = "${name}" }）。使わないなら、${SECRETS_PAGE}で削除してください。`;
+  return `シークレットの保存先に ${name} が残っています。以前の DevHub がエージェントに引数で渡していたキーで、CLI がこれを読む変数が分からないため、読むものがなく、そのエージェントを再起動するとキーなしで始まります。使うなら ${SETTINGS_FILE_NAME} のプロファイルの secret_env に書いてください（secret_env = { <変数名> = "${name}" }）。使わないなら、${SECRETS_PAGE}で削除してください。`;
 }

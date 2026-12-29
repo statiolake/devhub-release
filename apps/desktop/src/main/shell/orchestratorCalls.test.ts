@@ -15,9 +15,7 @@ import {
 	EMPTY_BOARD,
 	ORCHESTRATOR_BOARD_CALLS,
 } from "../../ipc/orchestratorBoard.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
 import { agentId } from "../../model/ids.js";
-import { scratchModel } from "../../model/workspaces.testKit.js";
 import { toDomainProfile } from "./domainProfile.js";
 import { servicesWith } from "./lateServices.testKit.js";
 import type { BoardNotice } from "./noticeBoard.js";
@@ -28,6 +26,7 @@ import {
 } from "./orchestratorCalls.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { heardIpc } from "../pageIpc.testKit.js";
+import { modelWithAgent } from "../../model/state.testKit.js";
 
 const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
 
@@ -39,10 +38,7 @@ const GITHUB: GitHubStanding = { state: "active", boards: [], assigned: 3 };
 
 function world(ports: Partial<OrchestratorCallParts> = {}) {
 	const heard = heardIpc();
-	const model = scratchModel();
-	addRunningAgent(
-		model,
-		model.scratchWorkspaceId,
+	const model = modelWithAgent(
 		AGENT,
 		toDomainProfile(
 			aConfiguredAgentProfile({
@@ -150,12 +146,12 @@ describe("the board", () => {
 describe("an act on the Orchestrator", () => {
 	it("reaches it as the page gave it, and is refused before it when it names nothing", async () => {
 		const { orchestrator, ask } = world();
-		await ask(ORCHESTRATOR_CALLS.moveOrchestratorTask, 4, 7, true);
+		await ask(ORCHESTRATOR_CALLS.moveOrchestratorTask, 4, { before: 7 });
 		expect(
 			orchestrator.tasks.moveTaskFromGraph,
-		).toHaveBeenCalledExactlyOnceWith(4, 7, true);
+		).toHaveBeenCalledExactlyOnceWith(4, { before: 7 });
 		await expect(
-			ask(ORCHESTRATOR_CALLS.moveOrchestratorTask, 4, "7", true),
+			ask(ORCHESTRATOR_CALLS.moveOrchestratorTask, 4, { before: "7" }),
 		).rejects.toThrow();
 		expect(orchestrator.tasks.moveTaskFromGraph).toHaveBeenCalledTimes(1);
 

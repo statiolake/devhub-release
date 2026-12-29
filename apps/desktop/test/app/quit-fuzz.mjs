@@ -344,6 +344,7 @@ const HELD_STAGES = [
   stepTrace(START_STEPS.commands),
   stepTrace(START_STEPS.settings),
   stepTrace(START_STEPS.window),
+  stepTrace(START_STEPS.owner),
   stepTrace(START_STEPS.lastState),
   stepTrace(START_STEPS.screen),
 ];

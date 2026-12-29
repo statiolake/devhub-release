@@ -1,5 +1,5 @@
 /**
- * What was closed lately, so that `Cmd+Q Shift+T` can open it again — the
+ * What was closed lately, so that `Cmd+Q Cmd+Shift+T` can open it again — the
  * browser's Reopen Closed Tab, for Workspaces, Agents and the pages of their
  * tabs (a file, a terminal, a web page).
  *
@@ -67,7 +67,7 @@
  * the branch, and reopening makes the worktree again at the same path — where
  * the CLIs look for the Agents' sessions — the way the Workspace picker's
  * branch row and a resumed session of a gone worktree do (`sessionWorktree`).
- * Remembering only folders that survived their close made `Cmd+Q Shift+T`
+ * Remembering only folders that survived their close made `Cmd+Q Cmd+Shift+T`
  * do nothing after closing any worktree, which since the picker's branch rows
  * is most Workspaces. A detached worktree (no branch) has nothing to make
  * again and is not remembered (`closeRemembers`). A folder that is gone by the
@@ -83,16 +83,23 @@
  * the model's, because nothing on screen is drawn from it but its picker.
  */
 
+import type { WorkspaceRepository } from "./workspaceRepository.js";
+import type { CliSession } from "./draft.js";
 import { clamp } from "./clamp.js";
-import { isWhole } from "./jsonValue.js";
-import { isAgentProfileId, type SessionId, type AgentId } from "./ids.js";
+import { isWhole } from "./wholeNumber.js";
+import { type SessionId, type AgentId } from "./ids.js";
 import {
   abbreviateHome,
   locationKey,
   locationLabel,
   type RequestedLocation,
 } from "./location.js";
-import { AGENT_PROFILE_KINDS, isFollowedKind } from "./agentProfile.js";
+import { AGENT_PROFILE_KINDS } from "./agentProfile.js";
+import {
+  obstacleSaid,
+  resumableSession,
+  type ResumeObstacle,
+} from "./resumeObstacle.js";
 import { readTrail } from "./browserTrail.js";
 import { agoWords, JUST_NOW } from "./clockTime.js";
 import type { WorktreeDisposition } from "./intents.js";
@@ -113,6 +120,7 @@ import {
   tagged,
   text,
   type ReadBy,
+  profileId,
 } from "./stateReading.js";
 import { isIdOrPrefix, onlyNamed } from "./idNames.js";
 
@@ -139,7 +147,7 @@ const index = (value: unknown): number | undefined =>
   isWhole(value, 0) ? value : undefined;
 
 const closedAgent = record({
-  profile_id: checked(text, isAgentProfileId, "a profile id"),
+  profile_id: profileId,
   profile_kind: memberOf(AGENT_PROFILE_KINDS),
   display_name: storedAgentName,
   /** The name is a person's word, not DevHub's label. See `Agent.named`. */
@@ -263,9 +271,7 @@ export type ClosedEntryRecord = ReadBy<typeof closedEntry>;
  */
 export function closeRemembers(
   disposition: WorktreeDisposition,
-  repository:
-    | { readonly mainWorktree?: string; readonly branch?: string }
-    | undefined,
+  repository: Pick<WorkspaceRepository, "mainWorktree" | "branch"> | undefined,
 ):
   | { readonly remember: false }
   | { readonly remember: true; readonly worktree?: ClosedWorktreeRecord } {
@@ -344,28 +350,21 @@ export function agentEntriesOf(
   }));
 }
 
-/**
- * The session an Agent comes back as, or why it cannot come back.
- *
- * Only Claude, Codex and OpenCode keep sessions DevHub can resume; an Agent of another
- * CLI, or one whose CLI had not named its session yet, has none.
- */
-export function resumableSession(
-  agent: ClosedAgentRecord,
-): { kind: "session"; session: SessionId } | { kind: "none"; reason: string } {
-  if (!isFollowedKind(agent.profile_kind)) {
-    return {
-      kind: "none",
-      reason: `「${agent.display_name}」は ${agent.profile_kind} の CLI で動いており、再開できるセッションが残りません。`,
-    };
-  }
-  if (agent.session === undefined) {
-    return {
-      kind: "none",
-      reason: `「${agent.display_name}」は閉じた時点でセッションを始めていなかったため、再開できるセッションがありません。`,
-    };
-  }
-  return { kind: "session", session: agent.session };
+/** The session a closed Agent comes back as, or what is in the way. */
+export const closedSession = (agent: ClosedAgentRecord) =>
+  resumableSession({
+    name: agent.display_name,
+    session: agent.session,
+    kind: agent.profile_kind,
+  });
+
+/** What is in the way of the closed Agent `name`, told with its name: of a Workspace's, one says whose it is. */
+export function closedObstacleSaid(
+  name: string,
+  obstacle: ResumeObstacle,
+): string {
+  const said = obstacleSaid(obstacle);
+  return "agent" in obstacle ? said : `「${name}」: ${said}`;
 }
 
 /** One entry, said for a person: what the picker and the notices call it. `home` is its machine's. */
@@ -421,7 +420,7 @@ export function closedEntryDetail(
 export const recentlyClosed = notesOf(
   closedEntry,
   RECENTLY_CLOSED_LIMIT,
-  "最近閉じたもの",
+  RECENTLY_CLOSED_LABEL,
 );
 
 // --- links to a closed Agent -------------------------------------------------
@@ -450,8 +449,7 @@ function closedAgents(
 /** What the Agent closed last on this session of `cli` left for the one that goes on with it. */
 export function carriedInto(
   stack: readonly ClosedEntryRecord[],
-  cli: string,
-  session: SessionId,
+  { cli, session }: CliSession,
 ): readonly string[] {
   return (
     closedAgents(stack).find(
@@ -534,12 +532,10 @@ export type ClosedAgentLink =
    * It is closed and its session can be resumed: reopen `entry` (its own,
    * or its Workspace's), unless an open Agent already runs `session`.
    */
-  | {
+  | (ClosedAgentFound & {
       readonly kind: "reopen";
-      readonly entry: ClosedEntryRecord;
-      readonly agent: ClosedAgentRecord;
       readonly session: SessionId;
-    }
+    })
   /** Closed and cannot come back, or never known: said, in Japanese. */
   | { readonly kind: "gone"; readonly reason: string };
 
@@ -570,13 +566,13 @@ export function closedAgentLink(
   if (closed === undefined)
     return {
       kind: "gone",
-      reason: "このエージェントは開いておらず、最近閉じたものにもありません。",
+      reason: `このエージェントは開いておらず、${RECENTLY_CLOSED_LABEL}にもありません。`,
     };
-  const resumable = resumableSession(closed.agent);
-  if (resumable.kind === "none")
+  const resumable = closedSession(closed.agent);
+  if (resumable.obstacle !== undefined)
     return {
       kind: "gone",
-      reason: `「${closed.agent.display_name}」は閉じられていて、再開できるセッションがありません。${resumable.reason}`,
+      reason: `「${closed.agent.display_name}」は閉じられています。${obstacleSaid(resumable.obstacle)}`,
     };
   return {
     kind: "reopen",

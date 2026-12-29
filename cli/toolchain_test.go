@@ -17,18 +17,8 @@ import (
 // of it may come.
 func fakeToolchain(t *testing.T, socket string, before []string, reply func(stdin string) []string) (request func() map[string]any) {
 	t.Helper()
-	listener, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { listener.Close() })
 	seen := make(chan map[string]any, 1)
-	go func() {
-		connection, err := listener.Accept()
-		if err != nil {
-			return
-		}
-		defer connection.Close()
+	serve(t, socket, func(connection net.Conn) {
 		reader := bufio.NewReader(connection)
 		line, _ := reader.ReadBytes('\n')
 		var asked map[string]any
@@ -65,7 +55,7 @@ func fakeToolchain(t *testing.T, socket string, before []string, reply func(stdi
 			stdin.Write(decoded)
 		}
 		say(reply(stdin.String())...)
-	}()
+	})
 	return func() map[string]any { return <-seen }
 }
 

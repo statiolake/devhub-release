@@ -3,6 +3,7 @@
  * written.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import {
 	existsSync,
 	mkdirSync,
@@ -50,7 +51,7 @@ describe("an agent skill that cannot be written", () => {
 			const userData = join(dir, "user-data");
 			writeFileSync(userData, "not a folder");
 			const noted: BoardNotice[] = [];
-			vi.spyOn(console, "error").mockImplementation(() => undefined);
+			hushed("error");
 			const skills = skillsIn(userData, noted);
 			expect(await skills.devhub(THIS_MACHINE)).toBeUndefined();
 			expect(skills.orchestrator(ORCHESTRATOR)).toBeUndefined();
@@ -77,7 +78,7 @@ describe("a failure said with the operation that retries it", () => {
 			const userData = join(dir, "user-data");
 			writeFileSync(userData, "not a folder");
 			const noted: BoardNotice[] = [];
-			vi.spyOn(console, "error").mockImplementation(() => undefined);
+			hushed("error");
 			const skills = skillsIn(userData, noted);
 			expect(noted).toHaveLength(2);
 			expect(await skills.devhub(THIS_MACHINE)).toBeUndefined();

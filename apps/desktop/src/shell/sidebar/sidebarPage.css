@@ -166,34 +166,19 @@
 
 .orchestrator-lanes {
   padding: 0;
-  margin: 0;
+  margin: 0 0 2px;
   list-style: none;
 }
 
-.orchestrator-lanes {
-  margin-bottom: 2px;
-}
-
 /* The items: a column in from the Orchestrator row, their marks where an
-   Agent's stand under its Workspace. A helper is an Agent's row with no
-   connector, as a Workspace in the group has none; a Workspace keeps its
-   Agents' connector, moved in with it. */
+   Agent's stand under its Workspace. A Workspace's Agents
+   are a step further in. */
 .orchestrator-lanes .sidebar-row .row-glyph {
   margin-left: var(--sidebar-agent-indent);
 }
 
-.orchestrator-lanes > li > .agent-row::before,
-.orchestrator-lanes > li > .agent-row::after {
-  content: none;
-}
-
 .orchestrator-lanes .agent-tree .agent-row .row-glyph {
   margin-left: calc(2 * var(--sidebar-agent-indent));
-}
-
-.orchestrator-lanes .agent-tree .agent-row::before,
-.orchestrator-lanes .agent-tree .agent-row::after {
-  translate: var(--sidebar-agent-indent) 0;
 }
 
 /*

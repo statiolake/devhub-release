@@ -193,10 +193,20 @@ describe(
       });
       owners.push(owner);
       const owned = ownedSpawnArgs(
-        TMUX as string,
-        ["-L", socket, "-f", "/dev/null", "-C", "attach-session", "-t", "busy"],
-        undefined,
-        process.env,
+        {
+          file: TMUX as string,
+          args: [
+            "-L",
+            socket,
+            "-f",
+            "/dev/null",
+            "-C",
+            "attach-session",
+            "-t",
+            "busy",
+          ],
+          env: process.env,
+        },
         owner.pid,
       );
       expect(owned.args.slice(0, 2)).toEqual(["--die-with", String(owner.pid)]);
@@ -263,10 +273,7 @@ describe(
 
     it("is not started at all for an owner that is already gone", () => {
       const owned = ownedSpawnArgs(
-        "/bin/sh",
-        ["-c", "echo started"],
-        undefined,
-        process.env,
+        { file: "/bin/sh", args: ["-c", "echo started"], env: process.env },
         // Not this process's pid, so not the helper's parent.
         process.pid + 1_000_000,
       );

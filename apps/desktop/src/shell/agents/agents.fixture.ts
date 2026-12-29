@@ -9,6 +9,8 @@ import { afterEach } from "vitest";
 import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
 import { documentModel } from "../model/documentModel";
 import type { AgentsValue } from "./AgentsContext";
+import type { ConversationAgent } from "./childAgents";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
 
 /** A part as a test gives it: the real thing, or a stand-in of its shape. */
 type Parts = { readonly [K in keyof AgentsValue]?: unknown };
@@ -61,3 +63,20 @@ export function agentsValue(parts: Parts = {}): AgentsValue {
       : { dispatch: drawn(parts.dispatch as Dispatch) }),
   } as AgentsValue;
 }
+
+/** An Agent as its conversation is drawn by: Claude, started and well, unless a case says otherwise. */
+export const aConversationAgent = (
+  over: Partial<ConversationAgent> = {},
+): ConversationAgent => ({
+  id: anAgentId("agent-1"),
+  workspaceId: aWorkspaceId("workspace-1"),
+  name: "Agent 1",
+  billingVia: undefined,
+  apiAsk: undefined,
+  credentialQuestions: undefined,
+  cli: "Claude",
+  notStarted: undefined,
+  notice: undefined,
+  filesHere: false,
+  ...over,
+});

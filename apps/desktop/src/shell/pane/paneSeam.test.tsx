@@ -11,25 +11,12 @@
 import { aPageId } from "../../model/ids.testKit";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { layOutPixels } from "../../model/layoutPlaces";
 import type { LayoutTab } from "../../model/layoutShape";
 import { PaneSeam } from "./PaneSeam";
 
-beforeAll(() => {
-  // jsdom has no pointer capture; the seam only asks for it.
-  Element.prototype.setPointerCapture = vi.fn();
-  Element.prototype.releasePointerCapture = vi.fn();
-  Element.prototype.hasPointerCapture = vi.fn(() => false);
-  // Nor pointer events: one is a mouse event with a pointer's id.
-  globalThis.PointerEvent ??= class extends MouseEvent {
-    readonly pointerId: number;
-    constructor(type: string, init: PointerEventInit = {}) {
-      super(type, init);
-      this.pointerId = init.pointerId ?? 0;
-    }
-  } as unknown as typeof PointerEvent;
-});
+beforeAll(() => {});
 afterEach(cleanup);
 
 /** Two panes side by side in 1000 pixels and the seam's one. */

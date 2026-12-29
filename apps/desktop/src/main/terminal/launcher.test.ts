@@ -34,7 +34,7 @@ describe("where all of it goes on another machine", () => {
 		expect(remote.cliBinDirectory.startsWith(`${remote.directory}/`)).toBe(
 			true,
 		);
-		expect(remote.cli).toBe(`${remote.cliBinDirectory}/devhub`);
+		expect(remote.skill.cli).toBe(`${remote.cliBinDirectory}/devhub`);
 	});
 
 	/**
@@ -66,11 +66,13 @@ describe("where all of it goes on another machine", () => {
  * DevHub's own forwarded socket.
  */
 describe("the `devhub` command written on another machine", () => {
-	const script = remoteCliScript({
-		execPath: "/home/dev/.devhub-server/devhub/0123456789ab/bin/devhub",
-		socketPath: "/home/dev/.devhub/terminal/control-abcdef.sock",
-		machine: machineOfHost("build-host"),
-	});
+	const script = remoteCliScript(
+		"/home/dev/.devhub-server/devhub/0123456789ab/bin/devhub",
+		{
+			controlSocket: "/home/dev/.devhub/terminal/control-abcdef.sock",
+			machine: machineOfHost("build-host"),
+		},
+	);
 
 	it("runs the installed binary on the forwarded socket", () => {
 		expect(script).toContain(

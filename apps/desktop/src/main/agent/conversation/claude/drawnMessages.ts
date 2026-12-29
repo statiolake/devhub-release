@@ -5,6 +5,7 @@
  * one id is the n-th block that streamed (`adapter.ts`, "Streaming").
  */
 
+import { Place } from "../../../../model/place.js";
 import { changeOf, plannedSteps, spawnsOf, toolEntryId } from "./toolCalls.js";
 import type { OddLines } from "./oddLines.js";
 import {
@@ -20,17 +21,20 @@ import {
 	toolEntry,
 	entryId,
 	entryParent,
+	withThoseUnder,
 	type AssistantBlock,
 	type AssistantEntry,
 	type ConversationEvent,
 	type EntryId,
+	type ToolEntry,
 	type TranscriptEntry,
+	type ProseKind,
 } from "../../../../model/conversation.js";
 
 /** One block of a message, as far as it has come. */
 type Slot =
 	| {
-			readonly kind: "text" | "thinking";
+			readonly kind: ProseKind;
 			readonly entry: EntryId;
 			readonly block: number;
 			final: boolean;
@@ -44,11 +48,17 @@ type Slot =
 	| { readonly kind: "unsaid" }
 	| { readonly kind: "ignored" };
 
-type ProseSlot = Extract<Slot, { readonly kind: "text" | "thinking" }>;
+type ProseSlot = Extract<Slot, { readonly kind: ProseKind }>;
 
 /** Whether `slot` is words drawn: what one entry's blocks are. */
 const isProse = (slot: Slot): slot is ProseSlot =>
 	slot.kind === "text" || slot.kind === "thinking";
+
+/** Whether an entry was drawn for `slot`. */
+const isDrawn = (
+	slot: Slot,
+): slot is Extract<Slot, { readonly entry: EntryId }> =>
+	isProse(slot) || slot.kind === "tool";
 
 interface MessageState {
 	readonly id: string;
@@ -62,11 +72,28 @@ const NOTHING_GONE = { gone: [], messages: new Set<string>() } as const;
 
 /** A block of text or of thinking, as the transcript keeps it. */
 const drawnBlock = (
-	block: Extract<ContentBlock, { readonly kind: "text" | "thinking" }>,
+	block: Extract<ContentBlock, { readonly kind: ProseKind }>,
 ): AssistantBlock =>
 	block.kind === "text"
 		? { kind: "text", markdown: block.text }
 		: { kind: "thinking", text: block.text };
+
+/** What of a call's entry its input says; `spawns`: what is known of its subagent. */
+const drawnCall = (
+	{ name, input }: Extract<ContentBlock, { readonly kind: "tool_use" }>,
+	spawns: ToolEntry["spawns"],
+) => ({
+	title: claudeToolTitle(name, input),
+	input,
+	target: toolTarget(name, input),
+	spawns: spawnsOf(name, input, spawns),
+	outsideSandbox: input.dangerouslyDisableSandbox === true,
+	plan: plannedSteps(name, input),
+	change: changeOf(name, input, undefined),
+});
+
+/** What is logged of a complete message whose block is not of the kind that streamed. */
+const ANOTHER_KIND = "final block of another kind";
 
 export class DrawnMessages {
 	private readonly messages = new Map<string, MessageState>();
@@ -93,7 +120,7 @@ export class DrawnMessages {
 		/** A tool's result that came as a block of a message ends its call. */
 		private readonly toolResult: (
 			block: Extract<ContentBlock, { kind: "tool_result" }>,
-			path: string,
+			path: Place,
 		) => void,
 	) {}
 
@@ -156,14 +183,9 @@ export class DrawnMessages {
 			),
 		);
 		if (named.size === 0) return NOTHING_GONE;
-		const gone: TranscriptEntry[] = [];
-		for (const entry of this.writer.current.entries) {
-			const parent = entryParent(entry);
-			if (named.has(entry.id) || (parent !== null && named.has(parent))) {
-				named.add(entry.id);
-				gone.push(entry);
-			}
-		}
+		const { entries } = this.writer.current;
+		const going = withThoseUnder(named, entries);
+		const gone = entries.filter((entry) => going.has(entry.id));
 		if (gone.length === 0) return NOTHING_GONE;
 		this.writer.emit({
 			type: "retracted",
@@ -173,11 +195,7 @@ export class DrawnMessages {
 		const messages = new Set(
 			[...this.messages.values()].flatMap((message) =>
 				[...message.slots.values()].some(
-					(slot) =>
-						(slot.kind === "text" ||
-							slot.kind === "thinking" ||
-							slot.kind === "tool") &&
-						named.has(slot.entry),
+					(slot) => isDrawn(slot) && going.has(slot.entry),
 				)
 					? [message.id]
 					: [],
@@ -357,14 +375,8 @@ export class DrawnMessages {
 						id,
 						parent: message.parent,
 						tool: block.name,
-						title: claudeToolTitle(block.name, block.input),
-						input: block.input,
-						target: toolTarget(block.name, block.input),
 						status: "running",
-						spawns: spawnsOf(block.name, block.input, undefined),
-						outsideSandbox: block.input.dangerouslyDisableSandbox === true,
-						plan: plannedSteps(block.name, block.input),
-						change: changeOf(block.name, block.input, undefined),
+						...drawnCall(block, undefined),
 					}),
 				});
 			}
@@ -373,7 +385,7 @@ export class DrawnMessages {
 				message.slots.set(index, { kind: "ignored" });
 				return this.toolResult(
 					block,
-					`block ${String(index)} of message ${message.id}`,
+					Place.of(`block ${String(index)} of message ${message.id}`),
 				);
 			case "unused":
 				message.slots.set(index, { kind: "ignored" });
@@ -390,7 +402,7 @@ export class DrawnMessages {
 		index: number,
 		slot: Slot,
 		block: ContentBlock,
-		path: string,
+		path: Place,
 	): void {
 		switch (slot.kind) {
 			case "unsaid": {
@@ -398,7 +410,7 @@ export class DrawnMessages {
 				// complete message says it is.
 				if (block.kind !== "thinking")
 					this.odd.skipped(
-						"final block of another kind",
+						ANOTHER_KIND,
 						`${path} is a ${block.kind} where a thinking block streamed`,
 					);
 				return this.openBlock(message, index, block, true);
@@ -408,7 +420,7 @@ export class DrawnMessages {
 				// The block that streamed stays as it streamed.
 				if (block.kind !== slot.kind)
 					return this.odd.skipped(
-						"final block of another kind",
+						ANOTHER_KIND,
 						`${path} is a ${block.kind} where a ${slot.kind} block streamed`,
 					);
 				slot.final = true;
@@ -448,15 +460,9 @@ export class DrawnMessages {
 					type: "entry",
 					entry: {
 						...tool,
-						title: claudeToolTitle(block.name, block.input),
-						input: block.input,
-						target: toolTarget(block.name, block.input),
-						spawns: spawnsOf(block.name, block.input, tool.spawns),
-						outsideSandbox: block.input.dangerouslyDisableSandbox === true,
-						plan: plannedSteps(block.name, block.input),
-						// The streamed block opened with no input yet: what it
-						// changes is known only now.
-						change: changeOf(block.name, block.input, undefined),
+						// The streamed block opened with no input yet: what the call
+						// does is known only now.
+						...drawnCall(block, tool.spawns),
 					},
 				});
 			}
@@ -498,20 +504,14 @@ export class DrawnMessages {
 				index,
 				slot,
 				block,
-				`assistant.message.content[${position}]`,
+				Place.of("assistant.message.content").item(position),
 			);
 		});
 		if (line.uuid !== undefined) {
 			const drawn: EntryId[] = [];
 			for (let index = first; index < message.finals; index += 1) {
 				const slot = message.slots.get(index);
-				if (
-					slot !== undefined &&
-					(slot.kind === "text" ||
-						slot.kind === "thinking" ||
-						slot.kind === "tool")
-				)
-					drawn.push(slot.entry);
+				if (slot !== undefined && isDrawn(slot)) drawn.push(slot.entry);
 			}
 			const key = line.uuid.slice(0, RETRACTED_UUID_PREFIX);
 			this.drawnBy.set(key, [...(this.drawnBy.get(key) ?? []), ...drawn]);

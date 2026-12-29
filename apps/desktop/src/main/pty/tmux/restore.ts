@@ -199,11 +199,9 @@ function written(
  * (tmux's own line there would push the first row of it out of sight).
  */
 function ended(fields: readonly string[], height: number): string {
-	const { status, signal } = ptyEnd(
-		fields[PANE_STATE.deadStatus],
-		fields[PANE_STATE.deadSignal],
+	const how = endedWords(
+		ptyEnd(fields[PANE_STATE.deadStatus], fields[PANE_STATE.deadSignal]),
 	);
-	const how = endedWords({ code: status ?? null, signal: signal ?? null });
 	const below =
 		fields[PANE_STATE.alternate] === "1"
 			? `\x1b[${String(height)};1H\r\n`

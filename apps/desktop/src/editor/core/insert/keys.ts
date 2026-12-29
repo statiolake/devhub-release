@@ -10,6 +10,8 @@
  * - `CTRL-U` deletes what the insert typed on the cursor's line, or, with
  *   none, the line before the cursor except its indent (all of it from inside
  *   the indent), or the line break at column 1.
+ * - In replace mode `CTRL-H`, `CTRL-W` and `CTRL-U` put back what was
+ *   overwritten (`insert/replace.ts`).
  * - `CTRL-R {reg}` puts the register's text in literally (as `CTRL-R CTRL-R`:
  *   no auto-indent), one value per cursor as a put spreads them.
  * - `CTRL-T` / `CTRL-D` move the line's indent to the next / previous
@@ -26,12 +28,12 @@
  * the buffer) it fails, as Vim beeps.
  */
 
-import { lineEnd } from "../buffer";
+import { lineEnd, type Lines } from "../buffer";
 import { eachText, putAtCursors } from "../putText";
 import type { InsertContext, Key, Pos, Range } from "../context";
 import { mapPos } from "../cursors";
 import { acceptSelected } from "./completion";
-import { expandtab, shiftwidth, tabstop } from "../options/indent";
+import { shiftwidth, tabstop } from "../options/indent";
 import { defineHook, defineInsertAction, defineState } from "../registry";
 import {
   colOfVcol,
@@ -42,7 +44,7 @@ import {
   wordStartBefore,
 } from "../text";
 import { isTyping, comparePos, range, rangeStart } from "../types";
-import { indentOfCells } from "../textFormat";
+import { setIndent, stopBefore } from "../indents";
 
 const empty = (at: Pos): Range => range(at, at);
 
@@ -98,6 +100,10 @@ function deleteBefore(
   const order = cursors
     .map((c, i) => ({ head: c.head, i }))
     .sort((a, b) => comparePos(a.head, b.head));
+  if (atBufferStart(ctx)) {
+    ctx.fail();
+    return;
+  }
   let previous: Pos | undefined;
   let any = false;
   ctx.breakUndo("edit");
@@ -116,24 +122,39 @@ function deleteBefore(
   if (!any) ctx.fail();
 }
 
-/** The end of the line above `lineNumber`, for joining; undefined on line 1. */
-function lineBreakBefore(
-  ctx: InsertContext,
+/** The line break above `lineNumber`, whose removal joins the two; undefined on line 1. */
+export function lineBreakBefore(
+  buffer: Lines,
   lineNumber: number,
 ): Range | undefined {
   if (lineNumber === 1) return undefined;
-  return range(lineEnd(ctx.buffer, lineNumber - 1), {
+  return range(lineEnd(buffer, lineNumber - 1), {
     lineNumber,
     column: 1,
   });
 }
 
+/**
+ * Whether every cursor is at the buffer's start: a key that goes back does
+ * nothing there, and is not among what `.` and a count type again
+ * (`3i<BS>x` types `xxx`), as in Vim.
+ */
+export function atBufferStart(ctx: InsertContext): boolean {
+  const all = ctx.cursors.cursors.every(
+    ({ head }) => head.lineNumber === 1 && head.column === 1,
+  );
+  if (all) ctx.logAs([]);
+  return all;
+}
+
 export const deleteWordBefore = defineInsertAction({
   id: "deleteWordBefore",
   keys: ["<C-w>"],
+  modes: ["insert"],
   run(ctx) {
     deleteBefore(ctx, (head) => {
-      if (head.column === 1) return lineBreakBefore(ctx, head.lineNumber);
+      if (head.column === 1)
+        return lineBreakBefore(ctx.buffer, head.lineNumber);
       const text = ctx.buffer.getLineContent(head.lineNumber);
       const column = wordStartBefore(text, head.column - 1) + 1;
       return range({ lineNumber: head.lineNumber, column }, head);
@@ -144,10 +165,12 @@ export const deleteWordBefore = defineInsertAction({
 export const deleteLineBefore = defineInsertAction({
   id: "deleteLineBefore",
   keys: ["<C-u>"],
+  modes: ["insert"],
   run(ctx) {
     const entered = ctx.get(enteredFrom) ?? [];
     deleteBefore(ctx, (head) => {
-      if (head.column === 1) return lineBreakBefore(ctx, head.lineNumber);
+      if (head.column === 1)
+        return lineBreakBefore(ctx.buffer, head.lineNumber);
       // What was typed on this line, when the cursor is past some of it.
       const typed = entered
         .filter(
@@ -220,35 +243,20 @@ export const insertLastInserted = defineInsertAction({
 
 // ---- CTRL-T CTRL-D ------------------------------------------------------------------------
 
-/** The indent text of screen width `width`. */
+/** The indent of each cursor's line one 'shiftwidth' further in or out, to a multiple of it. */
 function shiftIndent(ctx: InsertContext, direction: 1 | -1): void {
   const sw = ctx.option(shiftwidth);
-  const ts = ctx.option(tabstop);
-  const spaces = ctx.option(expandtab);
   const done = new Map<number, { oldLength: number; newLength: number }>();
   ctx.cursors.cursors.forEach((c) => {
     const lineNumber = c.head.lineNumber;
     if (done.has(lineNumber)) return;
     const text = ctx.buffer.getLineContent(lineNumber);
     const old = indentOf(text);
-    const width = cellsOf(old, ts);
+    const width = cellsOf(old, ctx.option(tabstop));
     const next =
-      direction > 0
-        ? (Math.floor(width / sw) + 1) * sw
-        : width % sw === 0
-          ? Math.max(0, width - sw)
-          : Math.floor(width / sw) * sw;
-    const indent = indentOfCells(next, ts, spaces);
-    done.set(lineNumber, { oldLength: old.length, newLength: indent.length });
-    if (indent !== old) {
-      ctx.edit(
-        range(
-          { lineNumber, column: 1 },
-          { lineNumber, column: old.length + 1 },
-        ),
-        indent,
-      );
-    }
+      direction > 0 ? (Math.floor(width / sw) + 1) * sw : stopBefore(width, sw);
+    const { length: newLength } = setIndent(ctx, lineNumber, next);
+    done.set(lineNumber, { oldLength: old.length, newLength });
   });
   ctx.cursors.cursors.forEach((c, i) => {
     const line = done.get(c.head.lineNumber);

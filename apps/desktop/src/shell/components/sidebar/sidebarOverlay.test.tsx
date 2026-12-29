@@ -10,7 +10,6 @@
  * where the region goes (`windowLayout.test.ts`).
  */
 
-import { bareSnapshot } from "../../snapshot.fixture";
 import { readFileSync } from "node:fs";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -21,17 +20,17 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../../ipc/appShell";
-import type { LayoutPreviewChange } from "../../window/arrangement";
-import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
-import { Sidebar } from "./Sidebar";
-import { workspaceRow, scratchWorkspace } from "../../../ipc/appShell.testKit";
+import type { LayoutPreviewChange } from "../../model/documentModel";
 import { shedMotion, wearMotion } from "../../motion.testKit";
 import { motionMs } from "../../motion";
 import { CLOSE_GRACE_MS } from "./useSidebarOverlay";
 import { chromeVariables } from "../../../model/windowLayout";
-import { fakeOf } from "../../../model/fake.testKit";
+import {
+  sidebarBridge,
+  sidebarValue,
+  SidebarOf,
+  oneProject,
+} from "./mount.testKit.js";
 
 /**
  * What the Sidebar told the window's layout, what it asked about the
@@ -77,14 +76,7 @@ beforeEach(() => {
   seen.tooltips = [];
   seen.cursor = { inside: false, active: true };
   seen.asked = 0;
-  window.devhub = {
-    openModal: vi.fn(() => Promise.resolve("")),
-    focusSurface: vi.fn(() => Promise.resolve()),
-    onFocusSidebar: () => () => undefined,
-    onPromptCaches: () => () => undefined,
-    onChordKeys: () => () => undefined,
-    lookedAtWorkspace: () => Promise.resolve(),
-  } as unknown as typeof window.devhub;
+  window.devhub = sidebarBridge();
 });
 
 afterEach(() => {
@@ -94,44 +86,18 @@ afterEach(() => {
   delete window.devhub;
 });
 
-function snapshot(collapsed: boolean): AppSnapshotWire {
-  return bareSnapshot({
-    selection: {
-      context: { kind: "workspace", workspaceId: "w-1" },
-    },
-    sidebar: { width: 248, collapsed },
-    workspaces: [scratchWorkspace(), workspaceRow("w-1", "widget")],
-  });
-}
-
-const value = fakeOf<SidebarValue>("SidebarValue", {
-  dispatch: vi.fn().mockResolvedValue(undefined),
-  openLink: vi.fn(),
-  closeWorkspace: vi.fn(),
-  reportFailure: vi.fn(),
-  agentProfiles: { availability: "available", profiles: [] },
-  usageLimits: { clis: [] },
-  repositoryStatus: { workspaces: [] },
-  appearance: undefined,
-  board: undefined,
-});
+const value = sidebarValue();
 
 function mount(collapsed: boolean) {
   const view = render(
-    <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshot(collapsed)} />
-    </SidebarContext.Provider>,
+    <SidebarOf value={value} snapshot={oneProject(collapsed)} />,
   );
   const pane = () =>
     screen.getByRole("complementary", {
       name: "ワークスペースのナビゲーション",
     });
   const setCollapsed = (next: boolean) => {
-    view.rerender(
-      <SidebarContext.Provider value={value}>
-        <Sidebar snapshot={snapshot(next)} />
-      </SidebarContext.Provider>,
-    );
+    view.rerender(<SidebarOf value={value} snapshot={oneProject(next)} />);
   };
   return { pane, setCollapsed };
 }

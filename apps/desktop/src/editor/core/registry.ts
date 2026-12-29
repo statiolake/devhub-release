@@ -43,7 +43,6 @@
 import { isOneOf } from "../../model/oneOf";
 import type { ExNaming } from "../../model/commandLineEntries";
 import { isRecord } from "../../model/record";
-import { keysOfSequence } from "../../model/keySequence";
 import type { CmdlineKind } from "./cmdline";
 import type { EditorBinding } from "../../model/keybindings";
 import { namedBy } from "../../model/lineHead";
@@ -59,7 +58,6 @@ import type {
   MotionType,
   OperatorTarget,
   OptionRef,
-  OptionValue,
   StateRef,
   TextObjectContext,
   TypedRange,
@@ -73,7 +71,10 @@ import {
   type EditorSettingKey,
   type EditorSettingValue,
 } from "../../model/editorSettings";
-import type { SettingDeclaration } from "../../model/settingLayers";
+import type {
+  SettingValue,
+  SettingDeclaration,
+} from "../../model/settingLayers";
 import type { Cursor, Key, Pos } from "./types";
 import type { TextBuffer } from "./buffer";
 import {
@@ -188,17 +189,21 @@ export type ActionMode = (typeof ACTION_MODES)[number];
 export const takesActions = (mode: string): mode is ActionMode =>
   isOneOf(ACTION_MODES, mode);
 
-export interface ActionSpec extends Keyed {
+/** An entry the command line has by its name. */
+interface NamedSpec extends Keyed {
   /**
    * What it does, one line, as DevHub's commands' titles say it
-   * (`折り畳みを開く`): its entry on the command line, `action:<id>`
-   * (`docs/editor.md` "Actions on the command line").
+   * (`折り畳みを開く`): its entry on the command line, `action:<id>` or
+   * `alias:<id>` (`docs/editor.md` "Actions on the command line").
    */
   readonly title: string;
   /** The same in English (`Open Fold`): shown under it and matched as it is. */
   readonly english: string;
   /** Default: normal mode. */
   readonly modes?: readonly ActionMode[];
+}
+
+export interface ActionSpec extends NamedSpec {
   /**
    * `.` repeats it. Default false. Only in normal mode: a visual-mode change
    * that `.` repeats is an operator bound in visual mode (`.` gives it the
@@ -231,13 +236,7 @@ export interface InsertActionSpec extends Keyed {
   run(ctx: InsertContext): void;
 }
 
-export interface AliasSpec extends Keyed {
-  /** What it does, as an action's (`ActionSpec.title`): its entry on the command line, `alias:<id>`. */
-  readonly title: string;
-  /** The same in English. */
-  readonly english: string;
-  /** Default: normal mode. */
-  readonly modes?: readonly ActionMode[];
+export interface AliasSpec extends NamedSpec {
   /** The keys it stands for, as notation (`"dl"`); the count and register are kept. */
   readonly to: string;
 }
@@ -249,7 +248,8 @@ export interface ExSpec extends ExNaming {
    */
   readonly zero?: boolean;
   /** It takes `!`. */
-  readonly bang?: boolean;
+  /** `"argument"`: a `!` right after its name is no bang, it begins the argument (`:s!a!b!`). */
+  readonly bang?: boolean | "argument";
   /**
    * `:machine` may come before it (a command that runs a shell command; the
    * command itself refuses the modifier when it runs a file instead).
@@ -260,14 +260,20 @@ export interface ExSpec extends ExNaming {
   /**
    * `|` ends it and starts another command (otherwise `|` is part of its
    * argument; `\|` is a `|` in it either way). A command with no argument
-   * (`args: "none"`) always ends at `|`.
+   * (`args: "none"`) always ends at `|`. `"afterPattern"`: a `|` between
+   * the delimiters of its pattern is the pattern's (`:sort /a|b/ | w`).
    */
-  readonly bar?: boolean;
+  readonly bar?: boolean | "afterPattern";
   /**
-   * Its argument: none (E488 for one), the rest of the line as typed
+   * Its argument: none (E488 for one), the rest of the line
    * (`"raw"`, maybe empty), or the same but not empty (`"required"`, E471).
    */
   readonly args?: "none" | "raw" | "required";
+  /**
+   * Its argument is a text (keys, a replacement, a shell's line): the blanks
+   * it ends with are its own. Any other's are dropped (`ex/parse.ts`).
+   */
+  readonly text?: boolean;
   /**
    * A register name may follow the name (`:d x`, `:y a`, `:pu +`): a
    * character that is no digit (`ExCommand.register`).
@@ -299,7 +305,7 @@ export interface OptionSpec<K extends EditorSettingKey>
 }
 
 /** The Editor's own of an option whose values are `T`. */
-interface OptionParts<T extends OptionValue> {
+interface OptionParts<T extends SettingValue> {
   /**
    * A fact of the buffer (`editor.line_ending`, `editor.bom`): the
    * buffer's value is read from it (or from what the page provides,
@@ -324,7 +330,7 @@ export type InsertActionEntry = InsertActionSpec & { readonly kind: "insert" };
 export type AliasEntry = AliasSpec & { readonly kind: "alias" };
 export type ExEntry = ExSpec & { readonly kind: "ex" };
 /** The setting's declaration, and the Editor's own parts of it. */
-export type OptionEntry<T extends OptionValue = OptionValue> =
+export type OptionEntry<T extends SettingValue = SettingValue> =
   SettingDeclaration & OptionParts<T> & OptionRef<T> & { readonly default: T };
 export type HookEntry = HookSpec & { readonly kind: "hook" };
 /** An option entry of any of the three types. */
@@ -611,9 +617,9 @@ export class Registry {
     whens: readonly (When | undefined)[];
   }[] {
     return namedTables(this.defaultTables).flatMap(({ name, table }) =>
-      [...table.bindings].map(([id, list]) => ({
+      [...table.bindings.values()].map(({ keys, list }) => ({
         table: name,
-        keys: keysOfSequence(id),
+        keys,
         sources: list.map((c) => c.source),
         whens: list.map((c) => c.when),
       })),

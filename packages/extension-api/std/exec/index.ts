@@ -36,7 +36,11 @@
 
 import type { ExtensionContext } from "../../devhub.js";
 import { killGroup } from "./groupEnd.js";
-import { programMissing, type ProgramLookup } from "./missingProgram.js";
+import {
+  type NotFoundProgram,
+  programMissing,
+  type ProgramLookup,
+} from "./missingProgram.js";
 import { saidWhy } from "./saidWhy.js";
 
 export type { ProgramLookup };
@@ -88,15 +92,13 @@ export type ProgramPlace =
 /** What a program name means in the part's place, as a Runtime answers it. */
 export type ResolvedProgram =
   | { readonly kind: "absolute_path"; readonly value: string }
-  | {
+  | (NotFoundProgram & {
       readonly kind: "unavailable";
-      readonly configured: string;
-      readonly lookup: ProgramLookup;
       readonly place: ProgramPlace;
-    };
+    });
 
 /** The program is not there: its message is DevHub's sentence for it. */
-export class ProgramUnavailable extends Error {
+export class ProgramUnavailable extends Error implements NotFoundProgram {
   override readonly name = "ProgramUnavailable";
   readonly configured: string;
   readonly lookup: ProgramLookup;

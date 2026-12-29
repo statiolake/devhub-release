@@ -5,14 +5,14 @@
  * said while it is in the air, of what main answers once for the drag.
  */
 
+import { kindPage } from "../../model/pageKinds.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
-import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
+import { anAgentId, aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ShellBridge } from "../../ipc/contract";
 import type { GroupRoster } from "../../model/grouping";
 import { groupDrop } from "./groupDrop";
 import type { DraggedPage, PageOver } from "./registry";
-import { fakeOf } from "../../model/fake.testKit";
+import { shellBridgeOf } from "../bridge.testKit.js";
 
 afterEach(() => {
   delete (window as { devhub?: unknown }).devhub;
@@ -21,7 +21,7 @@ afterEach(() => {
 function world(roster: () => Promise<GroupRoster>) {
   const asked = vi.fn(roster);
   const group = vi.fn(() => Promise.resolve());
-  window.devhub = fakeOf<ShellBridge>("ShellBridge", {
+  window.devhub = shellBridgeOf({
     groupRoster: asked,
     groupAgents: group,
   });
@@ -41,7 +41,7 @@ const writer = (): DraggedPage => ({
   by: "pane",
   workspaceId: aWorkspaceId("w1"),
   of: "agent",
-  page: "w",
+  page: anAgentId("w"),
 });
 
 const NOBODY: GroupRoster = {
@@ -92,7 +92,7 @@ describe("an Agent dragged onto another", () => {
     const { asked, over } = world(() => Promise.resolve(NOBODY));
     expect(
       groupDrop(aWorkspaceId("w1"), anAgentId("r")).over(
-        over({ ...writer(), of: "terminal" }),
+        over({ ...writer(), ...kindPage("terminal", aPageId("w")) }),
       ),
     ).toBeUndefined();
     expect(

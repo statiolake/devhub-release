@@ -12,19 +12,19 @@ import {
 	orchestrated,
 	viaSocket,
 } from "../service.testKit.js";
+import { aRaise } from "../../../orchestrator/orchestratorWorld.testKit.js";
 
 it("an answered escalation, and its task, say what the person answered and that it took the recommendation", async () => {
 	const { service, ports } = orchestrated();
 	const { orchestrator } = ports;
 	const task = ports.service.tasks.newTask({ title: "移行" });
-	const raised = ports.service.escalations.raise({
-		origin: "leader",
-		kind: "question",
-		recommendation: { text: "移行を実行する", reversible: true },
-		taskId: task.id,
-		title: "移行してよいですか",
-		markdown: "本番を移行します。",
-	});
+	const raised = ports.service.escalations.raise(
+		aRaise(task.id, {
+			recommendation: { text: "移行を実行する", reversible: true },
+			title: "移行してよいですか",
+			markdown: "本番を移行します。",
+		}),
+	);
 	// The leader's turn that raised it ends: it stands before the person.
 	ports.spaces = ports.spaces.map((space) => ({
 		...space,

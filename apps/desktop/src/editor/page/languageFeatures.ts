@@ -5,6 +5,7 @@
  * hovers join the servers' in `K`.
  */
 
+import type { BufferId } from "../../model/editorIds";
 import type {
   FeatureAnswer,
   Diagnostic,
@@ -26,7 +27,7 @@ export interface DecorationHovers {
 
 export function hostLanguageFeatures(
   hosts: PageHosts,
-  buffer: number,
+  buffer: BufferId,
   /** The buffer's diagnostics: the servers' joined with the extensions' (`ExtensionDiagnostics`). */
   diagnostics: () => readonly Diagnostic[],
   hovers?: DecorationHovers,

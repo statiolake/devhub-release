@@ -1,14 +1,9 @@
 /** How late main's event loop runs, as Node samples it. */
 import { monitorEventLoopDelay } from "node:perf_hooks";
+import type { LoopLateness } from "../model/perfRecord.js";
 
 /** Each sample waits this long; what it reads beyond it is lateness. */
 const RESOLUTION_MS = 20;
-
-export interface LoopLateness {
-	readonly p50: number;
-	readonly p99: number;
-	readonly max: number;
-}
 
 /** The loop's lateness from now on (ms), sampled off the loop itself. */
 export class LoopDelay {

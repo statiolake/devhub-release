@@ -12,9 +12,7 @@
  */
 
 import { readyWhen } from "./ready";
-import { standing } from "../../src/ipc/standing";
 import { createRoot } from "react-dom/client";
-import type { ShellPageBridge } from "../../src/ipc/contract";
 import {
   chromeVariables,
   sidebarRect,
@@ -29,6 +27,7 @@ import "../../src/shell/styles/windowBackground.css";
 import "../../src/shell/styles/shell.css";
 import "../../src/shell/styles/macos.css";
 import "../../src/shell/window/document.css";
+import { titleBarBridge } from "./bridge";
 
 const chrome =
   new URLSearchParams(location.search).get("chrome") === "hidden"
@@ -37,26 +36,12 @@ const chrome =
 for (const [name, value] of chromeVariables())
   document.documentElement.style.setProperty(name, value);
 
-const snapshot = {
-  revision: 1,
-  readiness: "ready",
-  workspaces: [],
-};
-window.devhub = {
-  dispatch: async () => ({ kind: "updated", snapshot }),
-  onSnapshot: standing(snapshot),
-  onTheme: () => () => undefined,
-  onAppearance: standing({ titleBar: chrome }),
-  onWindowTitle: standing(
+window.devhub = titleBarBridge({
+  title:
     new URLSearchParams(location.search).get("title") ??
-      "index.ts — devhub — DevHub",
-  ),
-  onChordKeys: () => () => undefined,
-  onAgentProfiles: standing({ profiles: [] }),
-  onWorkspacePicker: () => () => undefined,
-  onRepositoryStatus: standing({ workspaces: [] }),
-  raiseFailure: () => undefined,
-} as unknown as ShellPageBridge;
+    "index.ts — devhub — DevHub",
+  titleBar: chrome,
+});
 
 const state: LayoutState = {
   titleBar: chrome,
@@ -99,7 +84,7 @@ function Page() {
       <Region
         child={{
           identity: { kind: "sidebar" },
-          rect: sidebarRect(size, state),
+          rect: sidebarRect({ windowSize: size, state }),
           visible: true,
         }}
       >
@@ -108,7 +93,7 @@ function Page() {
       <Region
         child={{
           identity: { kind: "agents" },
-          rect: surfaceRect(size, state),
+          rect: surfaceRect({ windowSize: size, state }),
           visible: true,
         }}
         zoom={1}

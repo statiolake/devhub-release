@@ -8,7 +8,7 @@
  * the column drew it.
  */
 
-import { isNowhere, staysIn } from "../../window/focusAt";
+import { focusIsOurs, isNowhere, staysIn } from "../../window/focusAt";
 import {
   useCallback,
   useLayoutEffect,
@@ -121,7 +121,7 @@ export function useTreeWalk(
       Boolean(previousId) &&
       treeHadFocus.current &&
       !requested &&
-      (isNowhere(active) || tree.contains(active));
+      focusIsOurs(tree);
     treeFocusId.current = target.dataset.treeItemId;
     if (activeWasRemoved || (lost && requested !== undefined)) target.focus();
   }, [context, snapshot.workspaces, groupShape, treeRef]);

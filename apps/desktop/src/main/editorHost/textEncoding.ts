@@ -27,6 +27,7 @@
  * character that cannot be written, with its line and column.
  */
 
+import { locationWords } from "../../model/amounts.js";
 import { codeLabel } from "../../model/hexText.js";
 import type { DecodedText, Decoding } from "../../model/textEncoding.js";
 import { Buffer } from "node:buffer";
@@ -38,6 +39,7 @@ import {
 	type FallbackEncoding,
 	type TextEncoding,
 } from "../../model/textEncoding.js";
+import { utf8Of } from "../../model/utf8.js";
 
 const CODECS: Readonly<Record<TextEncoding, string>> = {
 	"utf-8": "utf8",
@@ -57,7 +59,6 @@ const BOMS: readonly {
 ];
 
 const REPLACEMENT = "\uFFFD";
-const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 function bomOf(bytes: Uint8Array): TextEncoding | undefined {
 	return BOMS.find(
@@ -77,11 +78,7 @@ function strictly(
 	encoding: TextEncoding,
 ): string | undefined {
 	if (encoding === "utf-8") {
-		try {
-			return STRICT_UTF8.decode(bytes);
-		} catch {
-			return undefined;
-		}
+		return utf8Of(bytes);
 	}
 	if ((encoding === "utf-16le" || encoding === "utf-16be") && bytes.length % 2)
 		return undefined;
@@ -176,7 +173,7 @@ export function encodeText(
 			reason:
 				at === undefined
 					? `${encodingLabel(encoding)} で書けない文字があるため書き込みません`
-					: `${encodingLabel(encoding)} で書けない文字「${at.char}」（U+${codeLabel(at.char.codePointAt(0)!)}、${String(at.line)} 行 ${String(at.column)} 列）があるため書き込みません`,
+					: `${encodingLabel(encoding)} で書けない文字「${at.char}」（U+${codeLabel(at.char.codePointAt(0)!)}、${locationWords(at)}）があるため書き込みません`,
 		};
 	}
 	const mark = bom && takesBom(encoding) ? bomBytes(encoding) : [];

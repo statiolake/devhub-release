@@ -8,18 +8,15 @@ import type { Task } from "../../../../model/tasks.js";
 import { escalationTold } from "../../../orchestrator/boardWire.js";
 import { timeLength } from "../../../../model/amounts.js";
 import { escalationRef } from "../../../../model/raised.js";
-import type { RowKind } from "../../../../model/condition.js";
 import {
 	taskMark,
 	type TaskId,
 	type EscalationId,
 } from "../../../../model/orchestrationIds.js";
 import type { TellPorts, TellClock, TellAnswer } from "../ports.js";
-import type { TellMemory } from "../memory.js";
 import type { VerbTable, TellCall } from "../call.js";
 import { Refusal } from "../../../../model/refusal.js";
 import { visualRule } from "../../../../model/escalationVisuals.js";
-import { callerKey } from "../caller.js";
 import type { TellCommand, TellAttachment } from "../command.js";
 import { checkedLinks } from "./link.js";
 import {
@@ -36,7 +33,6 @@ import {
 import {
 	causeWords,
 	escalationState,
-	type Escalation,
 	isPending,
 	type PendingState,
 	closedAt,
@@ -51,6 +47,7 @@ import { taskLine } from "../words/task.js";
 import { ESCALATION_IS, screenerLine } from "../../../../model/ruleCards.js";
 import { boundAgentId } from "../taskAgents.js";
 import { baseName } from "../../../../model/pathNames.js";
+import { WORDS_TO_TASK } from "../words/raised.js";
 
 type Ports = Pick<
 	TellPorts,
@@ -65,7 +62,6 @@ type Ports = Pick<
 export function escalationVerbs(
 	ports: Ports,
 	clock: TellClock,
-	memory: TellMemory,
 ): VerbTable<
 	| "escalation-new"
 	| "escalation-show"
@@ -77,9 +73,9 @@ export function escalationVerbs(
 	| "decoy"
 > {
 	return {
-		"escalation-new": (command, call) => raise(ports, memory, call, command),
+		"escalation-new": (command, call) => raise(ports, call, command),
 		"escalation-show": (command, call) =>
-			showEscalation(ports, memory, call, command.id, command.body === true),
+			showEscalation(ports, call, command.id, command.body === true),
 		"escalation-reraise": (command, call) =>
 			reraiseEscalation(ports, call, command),
 		"escalation-list": (command) =>
@@ -126,7 +122,7 @@ export function escalationVerbs(
 					...(command.title === undefined && command.body === undefined
 						? []
 						: [
-								`下書き ${escalationRef(edited.id)}「${edited.title}」を直しました。あなたのターンが終わると出ます。`,
+								`下書き ${escalationRef(edited.id)}「${edited.title}」を直しました。あなたのターンが終わると (タスクにほかのエスカレーションが出ていなければ) 出ます。`,
 							]),
 					...(command.agent === undefined
 						? []
@@ -169,18 +165,6 @@ export function escalationVerbs(
 	};
 }
 
-export function acknowledgeEscalation(
-	ports: Ports,
-	memory: TellMemory,
-	call: TellCall,
-	one: Pick<Escalation, "id" | "answer">,
-): void {
-	memory.markAnswerSeen(callerKey(call.caller), one.id);
-	// A fork handling the answer reads it for the orchestrator.
-	if (call.who() === "leader" && one.answer !== undefined)
-		ports.orchestrator.answers.acknowledge(one.id);
-}
-
 /**
  * `escalation answer`: DevHub's leader turn (a fork) or
  * the router answers an open question for the person. Only those, and
@@ -218,9 +202,7 @@ async function answerFor(
 		message:
 			`${id} に自分で答えました: ${markdown}。理由は答えに残しました。` +
 			(undo === undefined ? "" : `取り消すには: ${undo}。`) +
-			(answered.agentId === undefined || answered.agentId === agentId
-				? "答えの残りは自分で進めてください。"
-				: `${answered.agentId} に伝えました。`),
+			(done.told ? WORDS_TO_TASK : "答えの残りは自分で進めてください。"),
 		data: escalationTold(answered),
 	};
 }
@@ -238,7 +220,6 @@ async function answerFor(
  */
 async function raise(
 	ports: Ports,
-	memory: TellMemory,
 	call: TellCall,
 	command: Extract<TellCommand, { verb: "escalation-new" }>,
 ): Promise<TellAnswer> {
@@ -272,7 +253,7 @@ async function raise(
 			? {}
 			: {
 					suppress: {
-						event: command.suppress.event as RowKind,
+						event: command.suppress.event,
 						subject: command.suppress.pr ?? "",
 					},
 				}),
@@ -299,7 +280,6 @@ async function raise(
 		...(dropped.length === 0 ? {} : { checks: dropped }),
 		visual: visualRule(command.noVisualAppropriate === true),
 	});
-	memory.markAnswerSeen(callerKey(call.caller), made.id);
 	return {
 		message: `${escalationRef(made.id)}「${made.title}」(${made.kind}) を ${taskMark(task.id)} の下書きとして上げました。${draftWords(made.id, made.origin, screenedKind(made.kind), call.caller?.agentId !== undefined)}${attachedWords(attachments)}${checksWords(made.checks)}`,
 		data: escalationTold(made),
@@ -376,7 +356,6 @@ export function attachedFiles(
 
 function showEscalation(
 	ports: Ports,
-	memory: TellMemory,
 	call: TellCall,
 	id: EscalationId,
 	bodyOnly = false,
@@ -395,7 +374,6 @@ function showEscalation(
 			message: one.question.markdown,
 			data: { markdown: one.question.markdown },
 		};
-	acknowledgeEscalation(ports, memory, call, one);
 	const told = escalationTold(one);
 	return {
 		message: [

@@ -1,13 +1,15 @@
 /** In which Workspaces the orchestrator's work is over (`doneWork.ts`). */
 
 import { describe, expect, it } from "vitest";
-import type { Agent } from "../../model/agent.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { taskId } from "../../model/orchestrationIds.js";
 import type { AgentOfTask } from "../../model/taskPresence.js";
 import type { Task } from "../../model/tasks.js";
 import { DoneWork, type DoneWorkPorts } from "./doneWork.js";
+import { fakeOf } from "../../model/fake.testKit.js";
+import { agentAs } from "../../model/agents.testKit.js";
+import { made } from "../../model/tasks.testKit.js";
 
 const WS = aWorkspaceId("ws");
 const MEMBER = anAgentId("member");
@@ -27,19 +29,15 @@ function done(
 		leader: () => undefined,
 		...over,
 	});
-	const agents =
-		status === "none"
-			? []
-			: [{ id: MEMBER, managed: true, status } as unknown as Agent];
+	const agents = status === "none" ? [] : [agentAs({ id: MEMBER, status })];
 	return (
 		work.doneOf([{ id: WS, agents }], (agent) => agent.status).length === 1
 	);
 }
 
-const task = (more: Partial<Task> = {}) =>
-	({ id: taskId(1), ...more }) as unknown as Task;
+const task = (more: Partial<Task> = {}): Task => ({ ...made(), ...more });
 const ranThere = {
-	agentsOf: () => [{ workspaceId: WS } as unknown as AgentOfTask],
+	agentsOf: () => [fakeOf<AgentOfTask>("AgentOfTask", { workspaceId: WS })],
 	taskOf: () => undefined,
 };
 

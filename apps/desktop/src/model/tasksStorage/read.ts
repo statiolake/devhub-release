@@ -11,12 +11,12 @@
  * Pure.
  */
 
+import type { ToldTasks } from "../tasksFile.js";
 import { isRecord } from "../record.js";
 import { withTasksClosed } from "../tasksSettled.js";
 import type { ClosedTask } from "../archive.js";
 import { withoutEnded } from "./archive.js";
 import { applyPrecedence } from "../forMaster.js";
-import type { TasksFile } from "../tasksFile.js";
 import { tasksFromJson } from "./current/file.js";
 import {
   retireStopEscalations,
@@ -32,9 +32,12 @@ import { type SetAside, withoutUnnumbered } from "./unnumbered.js";
 /** The files of the design before tasks: read where there is no tasks file. */
 export { convertOldFiles } from "./old/beforeTasks.js";
 
-/** What reading the tasks file came to (`readTasksFile`). */
-export interface TasksFileRead {
-  readonly file: TasksFile;
+/**
+ * What reading the tasks file came to (`readTasksFile`). `said`, for the log,
+ * says each thing converted or dropped; empty: the file is as the store wrote
+ * it, and nothing is written.
+ */
+export interface TasksFileRead extends ToldTasks {
   /** The closed tasks the file still held (`withoutEnded`): the archive's now. */
   readonly ended: readonly ClosedTask[];
   /**
@@ -50,11 +53,6 @@ export interface TasksFileRead {
   readonly archived?: (text: string) => string;
   /** The records whose number is none, left out of `file` (`withoutUnnumbered`): the store has them kept with it (`TasksFile.unread`). */
   readonly setAside: readonly SetAside[];
-  /**
-   * A line for the log per thing converted or dropped. Empty: the file is
-   * as the store wrote it, and nothing is written.
-   */
-  readonly said: readonly string[];
 }
 
 /**

@@ -103,13 +103,13 @@ export class Transition<K> {
   }
 
   /**
-   * Each pane's place `elapsed` ms in, every edge and origin on device
+   * Each pane's place `elapsedMs` ms in, every edge and origin on device
    * pixels. Once the time is up a track answers its `to`, as given.
    */
-  at(elapsed: number, dpr: number): Map<K, DrawnPlace> {
+  at(elapsedMs: number, dpr: number): Map<K, DrawnPlace> {
     const out = new Map<K, DrawnPlace>();
     for (const track of this.tracks.values())
-      out.set(track.key, placeAt(track, elapsed / this.ms, dpr));
+      out.set(track.key, placeAt(track, elapsedMs / this.ms, dpr));
     return out;
   }
 }
@@ -166,18 +166,24 @@ export interface PlanPane<K> {
   readonly top?: boolean;
 }
 
+/** What a transition starts from: what changed, and each pane as it is drawn now. */
+export interface Leaving<K> {
+  readonly change: LayoutChange;
+  readonly shown: ReadonlyMap<K, DrawnPlace>;
+}
+
 /**
  * The tracks from what is on screen to what was committed.
  * - `shown`: each pane's place in the last frame drawn (a resting one, or
  *   mid-way through a transition), the panes on screen now.
  * - `next`: the committed layout's panes at rest.
  */
-export function plan<K>(opts: {
-  readonly change: LayoutChange;
-  readonly shown: ReadonlyMap<K, DrawnPlace>;
-  readonly next: readonly PlanPane<K>[];
-  readonly zoomed?: K;
-}): Transition<K> {
+export function plan<K>(
+  opts: Leaving<K> & {
+    readonly next: readonly PlanPane<K>[];
+    readonly zoomed?: K;
+  },
+): Transition<K> {
   const { change, shown, next } = opts;
   const tracks: Track<K>[] = [];
   const nextKeys = new Set(next.map((p) => p.key));

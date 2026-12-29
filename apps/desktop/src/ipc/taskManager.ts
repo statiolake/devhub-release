@@ -1,7 +1,7 @@
 /**
  * The Task Manager window's contract with the main process.
  *
- * The page asks for a snapshot while it is visible, about every two seconds,
+ * The page asks for a snapshot while it is visible, every `REFRESH_MS` of its own,
  * and draws it; everything it can do to what it shows is one request here,
  * carried out by main through the same path the rest of DevHub uses (Stop is
  * an Agent's stop). See

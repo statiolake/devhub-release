@@ -10,6 +10,7 @@
 
 import { failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
+import { GITHUB_API } from "../shell/githubHttp.js";
 
 /** The part of `fetch` a download uses: a URL and, for an API, its headers. */
 export type PackageFetcher = (
@@ -101,7 +102,7 @@ export const PYPI_INDEX = "https://pypi.org/simple";
 
 /** GitHub's REST answer for a repository's latest release. */
 export function latestReleaseUrl(repository: string): string {
-	return `https://api.github.com/repos/${repository}/releases/latest`;
+	return `${GITHUB_API}/repos/${repository}/releases/latest`;
 }
 
 /** A GitHub release asset's URL (mason's `github.download_url_template`). */
@@ -147,7 +148,7 @@ export async function download(
 	if (bytes === undefined) {
 		throw new Refusal(
 			`DevHub could not download ${url}: HTTP ${String(response.status)}`,
-			`${url} をダウンロードできませんでした（HTTP ${String(response.status)}）。`,
+			`${url} をダウンロードできませんでした（HTTP ${String(response.status)}）。プロキシや VPN を確かめ、時間をおいてもう一度試してください。`,
 		);
 	}
 	return new Uint8Array(bytes);

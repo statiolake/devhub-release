@@ -24,6 +24,7 @@ import type {
 	ConversationEvent,
 	TranscriptEntry,
 } from "../../../../model/conversation.js";
+import { aSend } from "../commands.testKit.js";
 
 export const FIXTURES = join(
 	dirname(fileURLToPath(import.meta.url)),
@@ -127,10 +128,19 @@ export function toolUse(
 	return { type: "tool_use", id, name, input };
 }
 
+/** What a tool gave back: `content` as the model reads it, and with `account` the tool's own of it. */
 export function toolResult(
 	toolUseId: string,
-	content: string,
-	isError = false,
+	content: unknown,
+	{
+		isError = false,
+		account,
+		parent = null,
+	}: {
+		readonly isError?: boolean;
+		readonly account?: unknown;
+		readonly parent?: string | null;
+	} = {},
 ): string {
 	return json({
 		type: "user",
@@ -145,8 +155,9 @@ export function toolResult(
 				},
 			],
 		},
-		parent_tool_use_id: null,
+		parent_tool_use_id: parent,
 		session_id: SESSION,
+		...(account === undefined ? {} : { tool_use_result: account }),
 	});
 }
 
@@ -184,7 +195,7 @@ export function result(fields: Record<string, unknown> = {}): string {
 export function inTurn(): ClaudeAdapter {
 	const adapter = new ClaudeAdapter("boot");
 	adapter.received(init());
-	perform(adapter, { kind: "send", text: "go", images: [], origin: "person" });
+	perform(adapter, aSend("go"));
 	adapter.received(echo("go", "u-go"));
 	return adapter;
 }
@@ -249,3 +260,16 @@ export function resumed(name: string): ClaudeAdapter {
 	for (const line of claudeHistoryLines(SESSION, file)) adapter.received(line);
 	return adapter;
 }
+
+/** Claude's answer to the control request `request`: done, with `response`. */
+export const controlAnswer = (request: string, response?: unknown): string =>
+	json({
+		type: "control_response",
+		response: { subtype: "success", request_id: request, response },
+	});
+
+/** Gives `adapter` a line of the session's file, as DevHub reads it back. */
+export const historyOf =
+	(adapter: ClaudeAdapter) =>
+	(record: Record<string, unknown>): ReturnType<ClaudeAdapter["received"]> =>
+		adapter.received(json({ type: "devhub_history", record }));

@@ -11,7 +11,6 @@
 import { byCodeUnit } from "../../../../model/nameOrder";
 import { valueToPut } from "../../actions/put";
 import { lineWithin } from "../../buffer";
-import { primaryOf } from "../../types";
 import { parseAddress } from "../parse";
 import { keysOfText } from "../../keys";
 import {
@@ -23,29 +22,44 @@ import {
   mergeTouching,
 } from "../../lineSpans";
 import { LineReader, mayDelimit } from "../../../../model/lineHead";
-import { vimError } from "../../../../model/vimErrors";
+import {
+  vimError,
+  coded,
+  uncoded,
+  type EditorError,
+} from "../../../../model/vimErrors";
 import { failureText } from "../../../../model/failure";
-import type { ExCommand, ExContext, AfterEdits } from "../../context";
-import { joinRun } from "../../actions/join";
+import type { ExCommand, ExContext, AfterEdits, EditRef } from "../../context";
+import { joinRuns } from "../../actions/join";
 import { onEachLine } from "../../eachLine";
 import { setIndent, shiftLines } from "../../indents";
 import { expandtab, shiftwidth, tabstop } from "../../options/indent";
 import { onLine, startOfLine } from "../../options/startofline";
 import { textwidth } from "../../options/textwidth";
-import { formatSettings } from "../../options/formatoptions";
-import { indentOfCells, joinRules } from "../../textFormat";
+import { indentOfCells } from "../../textFormat";
 import { defineEx, defineExAs, type ExEntry } from "../../registry";
-import { compiled, patternOf, matchCaseFor } from "../../search";
-import { vcolOf, indentOf, withoutTrailingBlanks, isBlank } from "../../text";
-import type { Key } from "../../types";
+import { compiled, patternOf, casedFor, type Pattern } from "../../search";
+import {
+  vcolOf,
+  indentOf,
+  withoutIndent,
+  withoutTrailingBlanks,
+  isBlank,
+} from "../../text";
+import { primaryOf, type Key } from "../../types";
 import { exSpans, primarySpan, resolveCommand } from "../dispatch";
-import { editLines, firstNonBlankOf, linesBetween } from "../../targets";
+import {
+  firstNonBlankOf,
+  linesBetween,
+  insertLines,
+  replaceLines,
+} from "../../targets";
 
 /** The whole lines of `spans` as a register holds them, one value for each. */
 function linesOfSpans(ctx: ExContext, spans: readonly LineSpan[]) {
   return {
     type: "line" as const,
-    values: spans.map((s) => linesBetween(ctx.buffer, s.start, s.end)),
+    values: spans.map((s) => linesBetween(ctx.buffer, s)),
   };
 }
 
@@ -98,17 +112,15 @@ export const del = defineEx({
     const spans = exSpans(ctx, command, ".");
     ctx.registers.delete(register.name, linesOfSpans(ctx, spans));
     const groups = mergeTouching(spans);
-    for (const group of groups) editLines(ctx, group.start, group.end, []);
+    for (const group of groups) replaceLines(ctx, group, []);
     // The cursor goes to the line that is now where the lines were, at its
     // first non-blank.
     let removed = 0;
     const places = spans.map((span) => {
       const line = span.start - removed;
       removed += span.end - span.start + 1;
-      return (after: AfterEdits) => {
-        const at = Math.min(line, after.buffer.getLineCount());
-        return firstNonBlankOf(after.buffer, at);
-      };
+      return (after: AfterEdits) =>
+        firstNonBlankOf(after.buffer, lineWithin(after.buffer, line));
     });
     ctx.placeCursors(places, primarySpan(ctx, spans));
   },
@@ -129,6 +141,12 @@ export const yank = defineEx({
     if (!register) return;
     const spans = exSpans(ctx, command, ".");
     ctx.registers.yank(register.name, linesOfSpans(ctx, spans));
+    ctx.markChanged(
+      spans.map(({ start, end }) => ({
+        type: "line",
+        lines: { start, end },
+      })),
+    );
   },
 });
 
@@ -140,7 +158,8 @@ function destinations(
   entry: ExEntry,
   address: string,
 ): number[] | undefined {
-  const parsed = parseAddress(address);
+  // a wide blank after an address is nothing
+  const parsed = parseAddress(address.trimEnd());
   const range = parsed.range;
   if (parsed.error !== undefined || !range || range.addresses.length !== 1) {
     ctx.error(vimError.lineRange);
@@ -154,19 +173,25 @@ function destinations(
   return (resolved.spans ?? []).map((s) => s.end);
 }
 
-function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
-  const address = command.args.trim();
+/** The last of the lines `edit` put in, before a line of the text or after its last. */
+function lastPut(after: AfterEdits, edit: EditRef, before: boolean): number {
+  const { endLineNumber } = after.rangeOf(edit);
+  return before ? endLineNumber - 1 : endLineNumber;
+}
+
+function copyOrMove(ctx: ExContext, command: ExCommand, moves: boolean): void {
+  const address = command.args;
   if (address === "") {
     ctx.error(vimError.lineRange);
     return;
   }
   const spans = exSpans(ctx, command, ".");
-  const dests = destinations(ctx, move ? moveEntry : copyEntry, address);
+  const dests = destinations(ctx, moves ? move : copy, address);
   if (!dests) return;
   let to: number[];
   if (dests.length === spans.length) to = dests;
   else if (dests.length === 1) to = spans.map(() => dests[0]);
-  else if (spans.length === 1 && !move) to = spans.flatMap(() => dests);
+  else if (spans.length === 1 && !moves) to = spans.flatMap(() => dests);
   else {
     ctx.error(vimError.lineRange);
     return;
@@ -176,10 +201,10 @@ function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
       ? to.map((dest) => ({ span: spans[0], dest }))
       : spans.map((span, i) => ({ span, dest: to[i] }));
   const groups = mergeTouching(spans);
-  if (move) {
+  if (moves) {
     for (const { dest } of pairs) {
       if (groups.some((g) => dest >= g.start && dest < g.end)) {
-        ctx.error("E134: 行を移動する範囲の中には移動できません");
+        ctx.error(coded("E134", "行を移動する範囲の中には移動できません"));
         return;
       }
     }
@@ -187,35 +212,39 @@ function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
   const last = ctx.buffer.getLineCount();
   // The text goes before line dest+1, or after the last line.
   const inserted = pairs.map(({ span, dest }) => {
-    const noop = move && (dest === span.start - 1 || dest === span.end);
+    const noop = moves && (dest === span.start - 1 || dest === span.end);
     if (noop) return undefined;
-    return editLines(
-      ctx,
-      dest + 1,
-      dest,
-      linesBetween(ctx.buffer, span.start, span.end),
-    );
+    return insertLines(ctx, dest + 1, linesBetween(ctx.buffer, span));
   });
-  if (move) {
+  if (moves) {
+    // The lines moved are what changed, not the ones that closed up.
+    ctx.markChanged((after) =>
+      inserted.flatMap((edit, i) => {
+        if (edit === undefined) return [];
+        const { start, end } = pairs[i].span;
+        const endLine = lastPut(after, edit, pairs[i].dest < last);
+        return [
+          {
+            type: "line" as const,
+            lines: { start: endLine - (end - start), end: endLine },
+          },
+        ];
+      }),
+    );
     // Only what was moved is cut out; a span moved next to itself stays.
     const moved = pairs
       .filter((_, i) => inserted[i] !== undefined)
       .map((p) => p.span)
       .sort((a, b) => a.start - b.start);
-    for (const group of mergeTouching(moved))
-      editLines(ctx, group.start, group.end, []);
+    for (const group of mergeTouching(moved)) replaceLines(ctx, group, []);
   }
   const x = startOfLine(ctx, primaryOf(ctx.cursors));
   const places = pairs.map(({ span, dest }, i) => {
     const edit = inserted[i];
     return (after: AfterEdits) => {
-      let line: number;
-      if (edit) {
-        const range = after.rangeOf(edit);
-        line = dest < last ? range.endLineNumber - 1 : range.endLineNumber;
-      } else {
-        line = after.map({ lineNumber: span.end, column: 1 }).lineNumber;
-      }
+      const line = edit
+        ? lastPut(after, edit, dest < last)
+        : after.map({ lineNumber: span.end, column: 1 }).lineNumber;
       return { lineNumber: line, x };
     };
   });
@@ -228,7 +257,7 @@ function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
   );
 }
 
-const moveEntry: ExEntry = defineEx({
+export const move: ExEntry = defineEx({
   name: "move",
   title: "行を指定した行の下に移動する",
   english: "Move lines below the given line",
@@ -240,7 +269,7 @@ const moveEntry: ExEntry = defineEx({
   run: (ctx, command) => copyOrMove(ctx, command, true),
 });
 
-const copyEntry: ExEntry = defineEx({
+export const copy: ExEntry = defineEx({
   name: "copy",
   title: "行を指定した行の下に複製する",
   english: "Copy lines below the given line",
@@ -252,11 +281,8 @@ const copyEntry: ExEntry = defineEx({
   run: (ctx, command) => copyOrMove(ctx, command, false),
 });
 
-export const move = moveEntry;
-export const copy = copyEntry;
-
 /** `:t` is `:copy` under its other name. */
-export const copyT = defineExAs(copyEntry, "t");
+export const copyT = defineExAs(copy, "t");
 
 // ---- :j --------------------------------------------------------------------------
 
@@ -273,20 +299,25 @@ export const join = defineEx({
   run(ctx, command) {
     const spans = exSpans(ctx, command, ".");
     const last = ctx.buffer.getLineCount();
-    // A single line is joined with the next, as Vim's `:j` and `:3j`; the
-    // last line has none.
+    // A single line is joined with the next, as Vim's `:j` and `:3j`, but not
+    // one typed as a range (`:3,3j`); the last line has none.
     const runs = mergeSharing(
       spans.flatMap(({ start, end }) => {
-        const to = end === start ? end + 1 : end;
-        return to > last ? [] : [{ start, end: to }];
+        if (end > start) return [{ start, end }];
+        const alone = command.fromTo === true || end === last;
+        return alone ? [] : [{ start, end: end + 1 }];
       }),
     );
     if (runs.length === 0) {
-      ctx.fail();
+      const { wantX } = primaryOf(ctx.cursors);
+      ctx.placeCursors(
+        spans.map(({ start }) => ({ lineNumber: start, x: wantX })),
+        primarySpan(ctx, spans),
+      );
+      if (command.fromTo !== true) ctx.fail();
       return;
     }
-    const rules = joinRules(formatSettings(ctx), !command.bang);
-    for (const run of runs) joinRun(ctx, run.start, run.end, rules);
+    joinRuns(ctx, runs, !command.bang);
     let removed = 0;
     ctx.placeCursors(
       runs.map((run) => {
@@ -304,10 +335,10 @@ export const join = defineEx({
 function shift(ctx: ExContext, command: ExCommand, sign: 1 | -1): void {
   // `:>>>` shifts three times; `:> 3` is a count of lines, taken here when
   // it follows the `>`s (it is only read by the parser right after the name).
-  const match = /^([<>]*)\s*(\d+)?\s*$/u.exec(command.args);
+  const match = /^([<>]*)[ \t]*(\d+)?$/u.exec(command.args);
   const mark = sign > 0 ? ">" : "<";
   if (!match || match[1].replaceAll(mark, "") !== "") {
-    ctx.error(vimError.trailing(command.args.trim()));
+    ctx.error(vimError.trailing(command.args));
     return;
   }
   const times = 1 + match[1].length;
@@ -321,17 +352,14 @@ function shift(ctx: ExContext, command: ExCommand, sign: 1 | -1): void {
     spans = fromEnds(spans, n, ctx.buffer.getLineCount());
   }
   const delta = sign * ctx.option(shiftwidth) * times;
-  shiftLines(
-    ctx,
-    spans.flatMap(({ start, end }) =>
-      Array.from({ length: end - start + 1 }, (_, i) => start + i),
-    ),
-    delta,
-  );
-  // The cursor goes to the last line, always at its first non-blank (`>>` asks
-  // `startOfLine`; Neovim's `:>` does not).
+  const changed = shiftLines(ctx, linesIn(spans), delta);
+  // The cursor goes to the last line, at its first non-blank (`>>` asks
+  // `startOfLine`; Neovim's `:>` does not), or as it was with nothing shifted.
+  const x = changed
+    ? ("nonBlank" as const)
+    : startOfLine(ctx, primaryOf(ctx.cursors));
   ctx.placeCursors(
-    spans.map((s) => ({ lineNumber: s.end, x: "nonBlank" as const })),
+    spans.map(({ end }) => ({ lineNumber: end, x })),
     primarySpan(ctx, spans),
   );
 }
@@ -388,7 +416,7 @@ export const put = defineEx({
       const before = above ? span.end : span.end + 1;
       return {
         above: before <= last,
-        edit: editLines(ctx, before, before - 1, each[i].values[0]),
+        edit: insertLines(ctx, before, each[i].values[0]),
       };
     });
     ctx.placeCursors(
@@ -412,12 +440,13 @@ export const normal = defineEx({
   range: true,
   bang: true,
   args: "required",
+  text: true,
   run(ctx, command) {
     let keys: Key[];
     try {
       keys = keysOfText(command.args);
     } catch (e) {
-      ctx.error(failureText(e));
+      ctx.error(uncoded(failureText(e)));
       return;
     }
     // A command not finished when the keys end is left, as if <Esc> was typed.
@@ -444,9 +473,10 @@ interface SortOptions {
   readonly unique: boolean;
   readonly number: NumberKind | undefined;
   readonly useMatch: boolean;
-  readonly pattern: string | undefined;
+  readonly pattern: Pattern | undefined;
 }
 
+/** A sign alone is no number (Neovim's `n` reads it as 0): a line `a -` sorts with those without one. */
 const NUMBER_PATTERNS: Record<NumberKind, RegExp> = {
   n: /-?\d+/u,
   f: /[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/u,
@@ -458,12 +488,12 @@ const NUMBER_PATTERNS: Record<NumberKind, RegExp> = {
 const RADIX: Record<NumberKind, number> = { n: 10, f: 10, x: 16, o: 8, b: 2 };
 
 /** The flags and pattern of `:sort`'s argument, or an error. */
-function parseSortArgs(args: string): SortOptions | string {
+function parseSortArgs(args: string): SortOptions | EditorError {
   let ignoreCase = false;
   let unique = false;
   let useMatch = false;
   let number: NumberKind | undefined;
-  let pattern: string | undefined;
+  let pattern: Pattern | undefined;
   for (let i = 0; i < args.length; i++) {
     const c = args[i];
     if (isBlank(c)) continue;
@@ -479,9 +509,9 @@ function parseSortArgs(args: string): SortOptions | string {
     } else if (mayDelimit(c)) {
       // a pattern between two of `c`
       const r = new LineReader(args, i + 1);
-      const { text, closed } = r.delimited(c);
+      const { text, typed, closed } = r.pattern(c);
       if (!closed) return vimError.argument();
-      pattern = text;
+      pattern = { pattern: text, typed };
       i = r.i - 1;
     } else return vimError.argument(args.slice(i));
   }
@@ -491,11 +521,9 @@ function parseSortArgs(args: string): SortOptions | string {
 interface SortLine {
   readonly text: string;
   readonly index: number;
-  /** What it is sorted by: its text, or its number (`undefined`: it has none). */
+  /** What it is sorted by: its text (none where the pattern does not match), or its number (`undefined`: it has none). */
   readonly key: string;
   readonly value: number | undefined;
-  /** The pattern was used and it did not match. */
-  readonly unmatched: boolean;
 }
 
 export const sort = defineEx({
@@ -505,10 +533,11 @@ export const sort = defineEx({
   abbreviation: "sor",
   range: true,
   bang: true,
+  bar: "afterPattern",
   args: "raw",
   run(ctx, command) {
     const options = parseSortArgs(command.args);
-    if (typeof options === "string") {
+    if ("words" in options) {
       ctx.error(options);
       return;
     }
@@ -519,26 +548,25 @@ export const sort = defineEx({
         ctx.error(wanted.error);
         return;
       }
-      const matchCase = matchCaseFor(ctx, wanted);
-      regex = compiled(wanted.pattern, matchCase, "first");
+      regex = compiled(casedFor(ctx, wanted), "first");
     }
     const spans = exSpans(ctx, command, "%");
-    let first: number | undefined;
+    // One line is in order already: nothing is done, the cursor stays.
+    if (spans.every(({ start, end }) => start === end)) return;
     for (const span of spans) {
-      const original = linesBetween(ctx.buffer, span.start, span.end);
+      const original = linesBetween(ctx.buffer, span);
       const items: SortLine[] = original.map((text, index) => {
         let key = text;
-        let unmatched = false;
         if (regex) {
           const found = regex.exec(text);
-          if (!found) unmatched = true;
+          if (found === null) key = "";
           else
             key = options.useMatch
               ? found[0]
               : text.slice(found.index + found[0].length);
         }
         let value: number | undefined;
-        if (options.number && !unmatched) {
+        if (options.number) {
           const number = NUMBER_PATTERNS[options.number].exec(key);
           if (number) {
             const digits = number[0]
@@ -552,7 +580,7 @@ export const sort = defineEx({
             value = Number.isNaN(parsed) ? undefined : parsed;
           }
         }
-        return { text, index, key, value, unmatched };
+        return { text, index, key, value };
       });
       const fold = (s: string) => (options.ignoreCase ? s.toLowerCase() : s);
       const compare = (a: SortLine, b: SortLine): number => {
@@ -571,15 +599,8 @@ export const sort = defineEx({
         }
         return result || a.index - b.index;
       };
-      const unmatched = items.filter((i) => i.unmatched);
-      let sorted = items.filter((i) => !i.unmatched).sort(compare);
-      if (command.bang) {
-        sorted = sorted.reverse();
-        unmatched.reverse();
-      }
-      let ordered = command.bang
-        ? [...sorted, ...unmatched]
-        : [...unmatched, ...sorted];
+      let ordered = items.sort(compare);
+      if (command.bang) ordered.reverse();
       // `u`: of lines that are the same, one after another, the first.
       if (options.unique) {
         const all = ordered;
@@ -587,10 +608,9 @@ export const sort = defineEx({
           (item, i) => i === 0 || fold(item.text) !== fold(all[i - 1].text),
         );
       }
-      first ??= span.start;
       const next = ordered.map((i) => i.text);
       if (next.join("\n") === original.join("\n")) continue;
-      ctx.edit(wholeLines(ctx.buffer, span.start, span.end), next.join("\n"));
+      ctx.edit(wholeLines(ctx.buffer, span), next.join("\n"));
     }
     ctx.placeCursors(
       spans.map((span) => (after) => firstNonBlankOf(after.buffer, span.start)),
@@ -611,7 +631,7 @@ export const retab = defineEx({
   bar: true,
   args: "raw",
   run(ctx, command) {
-    const arg = command.args.trim();
+    const arg = command.args;
     const size = ctx.option(tabstop);
     let next = size;
     if (arg !== "") {
@@ -623,9 +643,12 @@ export const retab = defineEx({
       if (next === 0) next = size;
     }
     if (next !== size) {
-      // `:retab N` also sets `editor.tab_width` to N: no command can set an option yet.
+      // `:retab N` also sets `editor.tab_width` to N; a setting changes here only by `:set`.
       ctx.error(
-        "E474: 新しい editor.tab_width で :retab するには先に :set editor.tab_width が必要です",
+        coded(
+          "E474",
+          "新しい editor.tab_width で :retab するには先に :set editor.tab_width が必要です",
+        ),
       );
       return;
     }
@@ -649,9 +672,18 @@ export const retab = defineEx({
         }
         out += text.slice(from);
         if (out === text) continue;
-        ctx.edit(wholeLines(ctx.buffer, l, l), out);
+        ctx.edit(wholeLines(ctx.buffer, { start: l, end: l }), out);
       }
     }
+    // The cursors stay at their screen columns.
+    const { cursors, primary } = ctx.cursors;
+    ctx.placeCursors(
+      cursors.map(({ head, wantX }) => ({
+        lineNumber: head.lineNumber,
+        x: wantX,
+      })),
+      primary,
+    );
   },
 });
 
@@ -673,17 +705,15 @@ function align(
   command: ExCommand,
   how: "left" | "right" | "center",
 ): void {
-  const arg = command.args.trim();
+  const arg = command.args.trimEnd(); // a wide blank after a number is nothing
   if (arg !== "" && !/^\d+$/u.test(arg)) {
     ctx.error(vimError.argument(arg));
     return;
   }
   const number = arg === "" ? undefined : Number(arg);
-  let width = number ?? 0;
-  if (how !== "left" && number === undefined) {
-    width = ctx.option(textwidth);
-  }
-  if (how !== "left" && width <= 0) width = 80;
+  // As Neovim: no width, or 0, is 'textwidth', and 80 where that is 0.
+  const width = (number ?? 0) || ctx.option(textwidth) || 80;
+  const tabs = ctx.option(tabstop);
   const spans = exSpans(ctx, command, ".");
   for (const span of spans) {
     for (let l = span.start; l <= span.end; l++) {
@@ -695,11 +725,19 @@ function align(
       const cells = textCells(ctx, text);
       // a blank line stays as it is
       if (cells <= 0) continue;
-      setIndent(
-        ctx,
-        l,
-        how === "center" ? Math.floor((width - cells) / 2) : width - cells,
-      );
+      if (how === "center") {
+        setIndent(ctx, l, Math.floor((width - cells) / 2));
+        continue;
+      }
+      // A tab in the text is as wide as where it stands makes it: the widest
+      // indent the text still ends within `width` at.
+      const body = withoutTrailingBlanks(withoutIndent(text));
+      const fits = (indent: number) =>
+        vcolOf(" ".repeat(indent) + body, indent + body.length, tabs) <= width;
+      let indent = Math.max(0, width - cells);
+      while (indent > 0 && !fits(indent)) indent--;
+      while (indent > 0 && fits(indent + 1)) indent++;
+      setIndent(ctx, l, indent);
     }
   }
   // The cursors stay on their lines, at the first non-blank.

@@ -21,6 +21,7 @@ import type { ThemeKind } from "../model/themes/theme";
 import { useSyncExternalStore } from "react";
 import {
   codeVariables,
+  NO_MATERIAL,
   paletteVariables,
   type ShellPalette,
 } from "../model/palette";
@@ -29,6 +30,7 @@ import type { PAGE_CALLS } from "../ipc/page";
 import type { APPEARANCE_CALLS, AppAppearanceWire } from "../ipc/appShell";
 import { pageBridge } from "./bridge";
 import { terminalFontStack } from "./terminal/theme";
+import { terminalCellFont } from "./grid/cellFont";
 import { measureFont } from "./grid/painter";
 
 /** The page is dark: the media query of it. */
@@ -46,9 +48,7 @@ export function applyPalette(
   // variables change and the page is styled with them (`data-recoloring`,
   // `tokens.css`), and back on the frame after, when nothing differs.
   root.dataset.recoloring = "";
-  // A theme means the window has no material to show through the chrome; the
-  // rules keyed on this in `tokens.css` and `shell.css` paint it instead.
-  root.dataset.windowMaterial = "none";
+  root.setAttribute(...NO_MATERIAL);
   for (const [name, value] of [
     ...paletteVariables(palette),
     ...codeVariables(palette),
@@ -108,14 +108,7 @@ export function applyMonoFont(root: HTMLElement, family: string): void {
  * frame).
  */
 export function applyMonoLeading(root: HTMLElement, font: MonospaceFont): void {
-  const row = measureFont(
-    {
-      family: terminalFontStack(font.family),
-      size: font.size,
-      lineHeight: font.lineHeight,
-    },
-    screenDensity(),
-  );
+  const row = measureFont(terminalCellFont(font), screenDensity());
   root.style.setProperty("--code-size", `${String(font.size)}px`);
   root.style.setProperty(
     "--leading-code",

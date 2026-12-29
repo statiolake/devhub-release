@@ -12,7 +12,7 @@ import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { HandFrames } from "../frames.testKit";
 import { aSendingMessage } from "../../model/conversation.testKit";
 import type { WorkspaceRepositories } from "../../model/workspaceRepository";
-import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
+import { aConversationAgent } from "./agents.fixture";
 import type { DraftFor } from "../../model/draft";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -44,6 +44,9 @@ import {
 } from "../conversation/transcripts.fixture";
 import { ConversationPane } from "./ConversationPane";
 import { NamedFailure } from "../../model/failure";
+import { shellBridgeOf } from "../bridge.testKit.js";
+import { RUNNING } from "../../model/conversation.testKit.js";
+import { composerField } from "../conversation/surface.testKit.js";
 
 const reportFailure = vi.fn();
 vi.mock("./AgentsContext", () => {
@@ -61,11 +64,6 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-
-const RUNNING: ConversationEvent = {
-  type: "state",
-  state: { phase: "ready", turn: "running" },
-};
 const pending = (
   ...messages: readonly (readonly [SentMessage, boolean])[]
 ): ConversationEvent => ({
@@ -111,15 +109,13 @@ beforeEach(() => {
   attaches = [];
   reportFailure.mockReset();
   frames = new HandFrames();
-  // jsdom scrolls nothing, and has not the call.
-  Element.prototype.scrollIntoView = vi.fn();
   const control = (what: string) => {
     asked.push(what);
     return new Promise<void>((answer, refuse) =>
       controls.push({ answer, refuse }),
     );
   };
-  window.devhub = {
+  window.devhub = shellBridgeOf({
     conversation: {
       attach: (
         _: string,
@@ -158,7 +154,8 @@ beforeEach(() => {
     onDraftPictures: () => () => undefined,
     onDraftElsewhere: () => () => undefined,
     onSnapshot: () => () => undefined,
-  };
+    voice: undefined,
+  });
 });
 
 const attach = (transcript: Transcript, revision: number, draft = "") =>
@@ -169,10 +166,7 @@ const attach = (transcript: Transcript, revision: number, draft = "") =>
 async function pane(...events: ConversationEvent[]) {
   render(
     <ConversationPane
-      agentId={anAgentId("agent-1")}
-      workspaceId={aWorkspaceId("workspace-1")}
-      label="Agent 1"
-      cli="Claude Code"
+      agent={aConversationAgent({ cli: "Claude Code" })}
       hidden={false}
       ownsNotices
     />,
@@ -180,10 +174,7 @@ async function pane(...events: ConversationEvent[]) {
   await attach(foldedTranscript(events), 1);
 }
 
-const field = () =>
-  screen.getByRole<HTMLTextAreaElement>("textbox", {
-    name: "エージェントへのメッセージ",
-  });
+const field = () => composerField();
 const type = (text: string) =>
   fireEvent.change(field(), { target: { value: text } });
 const press = () =>

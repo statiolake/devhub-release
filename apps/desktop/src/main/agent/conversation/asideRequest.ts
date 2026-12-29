@@ -6,9 +6,12 @@
  */
 
 /** A question's fork is asked for, then its one turn, then the fork is let go of. */
-export type AsideStep = "fork" | "turn" | "leave";
+const STEPS = ["fork", "turn", "leave"] as const;
+export type AsideStep = (typeof STEPS)[number];
+/** The steps whose refusal the person is told: leaving goes on without an answer. */
+export type AnsweredStep = Exclude<AsideStep, "leave">;
 
-const REQUEST = /^aside\/(.+)\/(fork|turn|leave)$/u;
+const REQUEST = new RegExp(`^aside/(.+)/(${STEPS.join("|")})$`, "u");
 
 export function asideRequestId(question: string, step: AsideStep): string {
 	return `aside/${question}/${step}`;

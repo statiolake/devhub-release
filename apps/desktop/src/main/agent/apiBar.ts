@@ -6,15 +6,17 @@
  *
  * Two questions are asked of it, and they differ on purpose. Any rung keeps an
  * Agent from starting on the API. One that runs on it has the key already, and
- * is taken off only where it may not go on (`takesOff`): not for a key that
- * cannot be read again just now, nor for a spend that is whole in moments.
+ * is taken off only by a rung that ends its use (`apiLeave`), whatever rung
+ * stands before it: not by a key that cannot be read again just now, nor by
+ * a spend that is whole in moments.
  */
 
+import type { SecretRef } from "../../model/secretRef.js";
 import { CLAUDE } from "../../model/configTables/claude.js";
 import { NO_KEY_REGISTERED } from "../../model/apiKey.js";
 import type { KeyState, KeyRemedy } from "../../model/apiKey.js";
 import type { Reason } from "../../model/refusal.js";
-import { keyRemedy, type ApiKeySource } from "./apiKeySource.js";
+import { keyRemedy } from "./apiKeySource.js";
 import type { ApiAllowance } from "./apiSpend.js";
 
 export type ApiBar = {
@@ -49,7 +51,7 @@ export interface ApiFacts {
 	/** `[claude] api_switch`. */
 	readonly enabled: boolean;
 	/** The key that would be used; undefined: none named, or none left. */
-	readonly source: ApiKeySource | undefined;
+	readonly source: SecretRef | undefined;
 	/** What is known of it (`KeyProbe.state`); undefined: nothing yet. */
 	readonly key: KeyState | undefined;
 	readonly allowance: ApiAllowance;
@@ -57,15 +59,36 @@ export interface ApiFacts {
 
 /** What stands first between Claude and its API now; undefined: it may be used. */
 export function apiBar(facts: ApiFacts): ApiBar | undefined {
-	const { enabled, source, key, allowance } = facts;
-	if (!enabled)
-		return {
-			kind: "off",
-			why: {
-				message: "the API backend is turned off",
-				shown: `設定の「${CLAUDE.keys.api_switch.row.label}」がオフです`,
-			},
-		};
+	return rungs(facts)[0];
+}
+
+/** What takes an Agent that runs on the API off it now; undefined: it goes on. */
+export function apiLeave(facts: ApiFacts): ApiBar | undefined {
+	return rungs(facts).find(takesOff);
+}
+
+/** Every rung that stands, the first first. */
+function rungs({ enabled, source, key, allowance }: ApiFacts): ApiBar[] {
+	const off: ApiBar | undefined = enabled
+		? undefined
+		: {
+				kind: "off",
+				why: {
+					message: "the API backend is turned off",
+					shown: `設定の「${CLAUDE.keys.api_switch.row.label}」がオフです`,
+				},
+			};
+	const limit: ApiBar | undefined = allowance.allowed
+		? undefined
+		: { kind: "limit", limit: allowance.why, why: allowance.blocked };
+	return [off, keyBar(source, key), limit].filter((one) => one !== undefined);
+}
+
+/** What stands between Claude and a key; undefined: there is one. */
+function keyBar(
+	source: SecretRef | undefined,
+	key: KeyState | undefined,
+): ApiBar | undefined {
 	if (key !== "registered" || source === undefined) {
 		const remedy = keyRemedy(source, key);
 		if (remedy === undefined)
@@ -103,13 +126,11 @@ export function apiBar(facts: ApiFacts): ApiBar | undefined {
 					},
 				};
 	}
-	return allowance.allowed
-		? undefined
-		: { kind: "limit", limit: allowance.why, why: allowance.blocked };
+	return undefined;
 }
 
 /** Whether `bar` takes an Agent that runs on the API off it. */
-export function takesOff(bar: ApiBar): boolean {
+function takesOff(bar: ApiBar): boolean {
 	switch (bar.kind) {
 		case "off":
 		case "no-key":

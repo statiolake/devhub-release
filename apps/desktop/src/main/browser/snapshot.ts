@@ -1,10 +1,16 @@
 /** The page as text: Playwright's aria snapshot, and the refs it names elements by. */
 
+import { nodeOfRef, refOf } from "../../model/pageRef.js";
 import { Refusal } from "../../model/refusal.js";
 
 interface AxValue {
 	readonly value?: unknown;
 }
+/** A value of the tree that is text; none for one that is not. */
+export function axText(held: AxValue | undefined): string | undefined {
+	return typeof held?.value === "string" ? held.value : undefined;
+}
+
 export interface AxNode {
 	readonly nodeId: string;
 	readonly ignored?: boolean;
@@ -52,9 +58,8 @@ export function formatSnapshot(
 	const out: string[] = [];
 	const quote = (text: string) => JSON.stringify(text);
 	const walk = (node: AxNode, depth: number): void => {
-		const role = typeof node.role?.value === "string" ? node.role.value : "";
-		const name =
-			typeof node.name?.value === "string" ? node.name.value.trim() : "";
+		const role = axText(node.role) ?? "";
+		const name = axText(node.name)?.trim() ?? "";
 		const children = (node.childIds ?? [])
 			.map((id) => byId.get(id))
 			.filter((child): child is AxNode => child !== undefined);
@@ -95,8 +100,7 @@ export function formatSnapshot(
 			(child) =>
 				!(
 					child.role?.value === "StaticText" &&
-					typeof child.name?.value === "string" &&
-					child.name.value.trim() === name
+					axText(child.name)?.trim() === name
 				),
 		);
 		const head = `${indent}- ${role}${name.length > 0 ? ` ${quote(name)}` : ""}${props.length > 0 ? ` ${props.join(" ")}` : ""}${ref}`;
@@ -141,19 +145,14 @@ export function withoutValues(nodes: readonly AxNode[]): readonly AxNode[] {
 	});
 }
 
-/** A node as a snapshot names it to an Agent: `e123`. */
-export function refOf(node: number): string {
-	return `e${String(node)}`;
-}
-
-/** A ref's node id: `e123` is 123. */
+/** A ref's node id (`nodeOfRef`), or a refusal. */
 export function refNode(ref: string): number {
-	const match = /^e(\d+)$/u.exec(ref);
-	if (match === null)
+	const node = nodeOfRef(ref);
+	if (node === undefined)
 		throw new Refusal(
 			`${ref} は ref ではありません。ref は 'devhub --tell browser snapshot' で得る e123 のような形です。`,
 		);
-	return Number(match[1]);
+	return node;
 }
 
 /** What a field holds, as text; none where it is empty. */

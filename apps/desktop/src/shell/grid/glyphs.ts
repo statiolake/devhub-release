@@ -21,6 +21,7 @@
  * CSS pixels out — so the geometry is tested without a canvas.
  */
 
+import type { LayoutRect } from "../../model/geometry";
 import { inRanges } from "../../model/terminalCells";
 
 export type GlyphKind = "box" | "block" | "powerline" | "icon";
@@ -110,15 +111,11 @@ export function glyphKind(c: string): GlyphKind | undefined {
 
 /** A filled rectangle, a filled polygon or ellipse, or a stroked path. */
 export type GlyphShape =
-  | {
+  | (LayoutRect & {
       readonly kind: "rect";
-      readonly x: number;
-      readonly y: number;
-      readonly w: number;
-      readonly h: number;
       /** Shades (`░ ▒ ▓`) are the foreground at a fraction. */
       readonly alpha?: number;
-    }
+    })
   | {
       readonly kind: "fill" | "stroke";
       readonly path: readonly PathOp[];
@@ -134,14 +131,6 @@ export type PathOp =
   | readonly ["E", number, number, number, number, number, number]
   | readonly ["Z"];
 
-export interface CellBox {
-  /** In CSS pixels; `w` spans two cells for a wide one. */
-  readonly x: number;
-  readonly y: number;
-  readonly w: number;
-  readonly h: number;
-}
-
 /**
  * The line thickness, in device pixels: one CSS pixel at 12–13px type,
  * growing with the font, never less than a device pixel.
@@ -151,13 +140,14 @@ export function lightThickness(fontSize: number, dpr: number): number {
 }
 
 /**
- * The shapes that draw `c` in `cell`, or `undefined` when a font should.
+ * The shapes that draw `c` in `cell` (in CSS pixels, two cells wide for a wide
+ * character), or `undefined` when a font should.
  * All geometry is worked out on whole device pixels and handed back in CSS
  * pixels, so a line is never smeared across two device pixels.
  */
 export function glyphShapes(
   c: string,
-  cell: CellBox,
+  cell: LayoutRect,
   dpr: number,
   fontSize: number,
 ): GlyphShape[] | undefined {
@@ -181,15 +171,15 @@ class Grid {
   readonly out: GlyphShape[] = [];
 
   constructor(
-    cell: CellBox,
+    cell: LayoutRect,
     readonly dpr: number,
     /** A light line, device pixels. */
     readonly light: number,
   ) {
     this.x0 = Math.round(cell.x * dpr);
-    this.x1 = Math.max(this.x0 + 1, Math.round((cell.x + cell.w) * dpr));
+    this.x1 = Math.max(this.x0 + 1, Math.round((cell.x + cell.width) * dpr));
     this.y0 = Math.round(cell.y * dpr);
-    this.y1 = Math.max(this.y0 + 1, Math.round((cell.y + cell.h) * dpr));
+    this.y1 = Math.max(this.y0 + 1, Math.round((cell.y + cell.height) * dpr));
   }
 
   get width(): number {
@@ -218,8 +208,8 @@ class Grid {
       kind: "rect",
       x: left / d,
       y: top / d,
-      w: (right - left) / d,
-      h: (bottom - top) / d,
+      width: (right - left) / d,
+      height: (bottom - top) / d,
       ...(alpha < 1 ? { alpha } : {}),
     });
   }

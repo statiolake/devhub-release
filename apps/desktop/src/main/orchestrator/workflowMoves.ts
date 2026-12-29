@@ -1,3 +1,4 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { listed } from "../../model/cutText.js";
 import { sameList } from "../../model/sameList.js";
 import { sameJson } from "../../model/jsonValue.js";
@@ -7,7 +8,7 @@ import {
 	type TaskId,
 } from "../../model/orchestrationIds.js";
 import { failureText } from "../../model/failure.js";
-import { isItemOpen } from "../../model/github.js";
+import { gitHubItemUrl, isItemOpen } from "../../model/github.js";
 import { sameProject } from "../../model/projectRef.js";
 import {
 	placementWords,
@@ -36,8 +37,10 @@ import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { TaskCards } from "./taskCards.js";
 import type { CardReads } from "./cardReads.js";
 import type { Ledger } from "./ledger.js";
+import { type SpelledVerb } from "../../model/verbCards.js";
 
-export interface WorkflowMovesPorts {
+export interface WorkflowMovesPorts
+	extends Pick<OrchestratorLoop, "now" | "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
@@ -50,8 +53,6 @@ export interface WorkflowMovesPorts {
 	readonly cards: TaskCards;
 	readonly cardReads: Pick<CardReads, "readCards">;
 	readonly ledger: Pick<Ledger, "recordOnce" | "addOneOff">;
-	readonly now: () => number;
-	readonly observe: () => void;
 }
 
 /**
@@ -80,7 +81,7 @@ export class WorkflowMoves {
 		this.#workflowEntering.add(id);
 		const readAnew = () =>
 			this.ports.cardReads.readCards({
-				operation: "task workflow enter",
+				operation: "task workflow enter" satisfies SpelledVerb,
 				tasks: [id],
 				fresh: true,
 			});
@@ -114,10 +115,7 @@ export class WorkflowMoves {
 			};
 			const { task, workflow } = read();
 			const reading = workflow.reading;
-			const held =
-				name === undefined
-					? undefined
-					: moveHeldBy(workflow.states, reading, workflow.approved, name);
+			const held = name === undefined ? undefined : moveHeldBy(workflow, name);
 			if (held !== undefined) {
 				const [blocked, key, passes] =
 					held.gates === "enter"
@@ -136,7 +134,7 @@ export class WorkflowMoves {
 			// Read again, for a state chosen before does not settle it here; off
 			// the Project it stands in none.
 			const reads: WorkflowReading = workflow.onProject
-				? readWorkflow(workflow.states, workflow.facts, workflow.approved)
+				? readWorkflow(workflow)
 				: { kind: "unmatched" };
 			const candidates = workflowCandidates(workflow, reads);
 			const chosen =
@@ -162,17 +160,15 @@ export class WorkflowMoves {
 				this.ports.observe();
 				return chosen;
 			}
-			const planned = workflowEntries(
-				workflow.states,
-				workflow.facts,
-				workflow.approved,
-			).find((one) => one.name === chosen);
+			const planned = workflowEntries(workflow).find(
+				(one) => one.name === chosen,
+			);
 			if (planned === undefined)
 				throw new PlanError(
 					`"${chosen}" は当てはまる状態でも、入れる入口でもありません。`,
 				);
 			await this.ports.host.changeWorkflowPlacement(
-				workflow.url,
+				workflow.issue,
 				workflow.project,
 				{
 					entry: planned.entry,
@@ -216,13 +212,7 @@ export class WorkflowMoves {
 			!sameProject(placed.project, workflow.project)
 		)
 			return undefined;
-		const breach = workflowBreach(
-			workflow.states,
-			workflow.facts,
-			workflow.approved,
-			placed.state,
-			workflow.reading,
-		);
+		const breach = workflowBreach(workflow, placed.state);
 		return breach === undefined ? undefined : { breach, workflow, placed };
 	}
 
@@ -271,6 +261,7 @@ export class WorkflowMoves {
 		if (found === undefined) return undefined;
 		const { breach, workflow, placed } = found;
 		const reading = workflow.reading;
+		const issue = workflow.facts["issue.state"];
 		const what =
 			breach.kind === "enter"
 				? `Issue が承認なしで工程「${breach.state.name}」に移されています`
@@ -280,18 +271,13 @@ export class WorkflowMoves {
 							: "どの工程でもない状態に"
 					}移されています`;
 		return {
-			...taskCondition(
-				"workflow_unmatched",
-				task.id,
-				JSON.stringify([
-					"guard",
-					placed.state,
-					breach.kind,
-					breach.state.name,
-					workflow.placement,
-					workflow.facts["issue.state"] ?? null,
-				]),
-			),
+			...taskCondition("workflow_unmatched", task.id, {
+				from: placed.state,
+				breach: breach.kind,
+				state: breach.state.name,
+				placement: workflow.placement,
+				issue: typeof issue === "string" ? issue : null,
+			}),
 			text: `${what} (${placementWords(workflow.placement)}、承認の工程 "${breach.step}")。前に正しく読んだ工程: 「${placed.state}」(${placementWords(placed)})${workflow.facts["issue.state"] !== "open" ? "。Issue は閉じています" : ""}。誰が動かしたかを確かめ、意図でなければ GitHub で前の工程に戻し、意図なら escalation new … --step "${breach.step}" で承認を聞いてください。`,
 		};
 	}
@@ -324,8 +310,7 @@ export class WorkflowMoves {
 				injected("card_held", {
 					TASK: String(task.id),
 					STATE: state.name,
-					CARD:
-						this.ports.cards.cardsOf(task).workflow?.url ?? task.issue ?? "",
+					CARD: task.issue === undefined ? "" : gitHubItemUrl(task.issue),
 					AT: new Date(this.ports.now()).toISOString(),
 					// The workflow's rules come first:
 					// a state the master's leave guards is not the leader's to undo.

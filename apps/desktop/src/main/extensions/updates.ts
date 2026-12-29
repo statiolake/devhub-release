@@ -16,8 +16,15 @@ export type UpdateAnswer =
 	| { readonly kind: "available"; readonly tag: string }
 	| { readonly kind: "unknown"; readonly reason: string };
 
-/** The newest published release that carries the extension asset, or none. */
-export function newestTag(releasesJson: string): string | undefined {
+/**
+ * The newest published release that carries the extension asset, or none:
+ * none too where `installedTag` is listed before it (GitHub lists the newest
+ * first), as a newer prerelease is.
+ */
+export function newestTag(
+	releasesJson: string,
+	installedTag?: string,
+): string | undefined {
 	const releases = JSON.parse(releasesJson) as unknown;
 	if (!Array.isArray(releases))
 		throw new Error("GitHub did not answer with a list");
@@ -27,6 +34,7 @@ export function newestTag(releasesJson: string): string | undefined {
 		prerelease?: unknown;
 		assets?: { name?: unknown }[];
 	}[]) {
+		if (release.tag_name === installedTag) return installedTag;
 		if (release.draft === true || release.prerelease === true) continue;
 		if (typeof release.tag_name !== "string") continue;
 		if (
@@ -52,7 +60,7 @@ export async function checkUpdate(
 	}
 	let tag: string | undefined;
 	try {
-		tag = newestTag(result.stdout);
+		tag = newestTag(result.stdout, installedTag);
 	} catch (error) {
 		return { kind: "unknown", reason: failureText(error) };
 	}

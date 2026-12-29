@@ -27,7 +27,6 @@
  * asks itself when that is not the one the thread ran in.
  */
 
-import type { SessionWorktree } from "../../model/pastSession.js";
 import {
 	worktreeSiblingPrefix,
 	type WorktreeWanted,
@@ -36,7 +35,7 @@ import {
 } from "../../model/worktrees.js";
 import type { RepositoryWorktrees } from "../agent/conversation/sessionReading.js";
 import { listWorktrees, type ListedWorktree } from "./gitReadings.js";
-import { saysNoRepository, type GitCommand } from "./git.js";
+import { saysNoRepository, type GitIn } from "./git.js";
 import { workspaceFailure } from "../../model/failure.js";
 import { failureReason } from "../failureReason.js";
 import { baseName } from "../../model/pathNames.js";
@@ -49,8 +48,7 @@ import { baseName } from "../../model/pathNames.js";
  * other worktrees' missing without a word.
  */
 export async function repositoryWorktrees(
-	command: GitCommand,
-	root: string,
+	git: GitIn,
 	/**
 	 * The worktrees DevHub removed from the clone whose main worktree is
 	 * given (`model/removedWorktrees.ts`); none when nobody remembers.
@@ -59,17 +57,17 @@ export async function repositoryWorktrees(
 ): Promise<RepositoryWorktrees | undefined> {
 	let records: readonly ListedWorktree[];
 	try {
-		records = await listWorktrees(command, root);
+		records = await listWorktrees(git);
 	} catch (error: unknown) {
 		if (saysNoRepository(error)) return undefined;
 		throw workspaceFailure(
-			`${root} があるリポジトリのワークツリーを読み取れなかったため、ほかのワークツリーのセッションを一覧できません: ${failureReason(error, `the worktrees of ${root} were not read`)}`,
+			`${git.folder} があるリポジトリのワークツリーを読み取れなかったため、ほかのワークツリーのセッションを一覧できません: ${failureReason(error, `the worktrees of ${git.folder} were not read`)}`,
 		);
 	}
 	const main = records[0];
 	if (main === undefined) return undefined;
 	const real = async (path: string) =>
-		command.runtime.realpath(path).catch(() => path);
+		git.runtime.realpath(path).catch(() => path);
 	const worktrees = await Promise.all(
 		records.map(async (record) => ({
 			path: await real(record.path),
@@ -86,9 +84,6 @@ export async function repositoryWorktrees(
 	};
 }
 
-/** The worktree a listed session ran in, as `PastSession.worktree` says it. */
-export type SessionWorktreeTarget = Omit<SessionWorktree, "present">;
-
 /**
  * What a session of another worktree is gone on with in: its own folder when
  * it is still there, or its worktree made again (see the top of this file).
@@ -99,15 +94,15 @@ export type SessionWorktreeTarget = Omit<SessionWorktree, "present">;
  */
 export function sessionWorktree(
 	repository: string,
-	worktree: SessionWorktreeTarget,
+	worktree: WorktreeOnBranch,
 ): WorktreeWanted {
 	return {
 		clone: repository,
 		// Its own branch where it is, here or on a remote; else a new one
 		// from the default branch.
 		work: { kind: "branch", create: true },
-		branch: worktree.branch ?? folderBranch(worktree.root),
-		folder: worktree.root,
+		branch: worktree.branch ?? folderBranch(worktree.path),
+		folder: worktree.path,
 	};
 }
 

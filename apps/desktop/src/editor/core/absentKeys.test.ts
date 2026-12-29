@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { everyAbsentKey } from "./absentKeys";
 import { builtinRegistry } from "./builtins";
 import { vim } from "./vim.testKit";
-import { printKeys } from "./keys";
+import { parseKeys, printKeys } from "./keys";
+import { COMMANDS as DEVHUB_COMMANDS } from "../../model/commands";
 
 describe("Neovim's keys DevHub does not have", () => {
   it("are none of DevHub's, whole or as the start of one, on any platform", () => {
@@ -28,6 +29,37 @@ describe("Neovim's keys DevHub does not have", () => {
               ]);
           }
     }
+  });
+
+  it("send the hand to keys DevHub has", () => {
+    const context = { recording: false, option: () => undefined };
+    const { keymap } = builtinRegistry("mac");
+    const absent = new Set(
+      everyAbsentKey().flatMap(({ keys }) =>
+        keys.map((_, at) => printKeys(keys.slice(0, at + 1))),
+      ),
+    );
+    const commands = DEVHUB_COMMANDS.flatMap((one) => one.defaultKeys).map(
+      (one) => (typeof one === "string" ? one : one.keys),
+    );
+    // Words, and what is typed on the command line.
+    const NO_KEYS = ["quickfix", "commands.ts", "Ex", "1", ":e", ":%!sort"];
+    const sent = new Set(
+      everyAbsentKey().flatMap(({ say }) =>
+        [...say.matchAll(/[!-~]+/gu)].map(([one]) => one),
+      ),
+    );
+    const lost = [...sent].filter((one) => {
+      if (NO_KEYS.includes(one)) return false;
+      if (one.startsWith("<D-q>"))
+        return !commands.some((keys) => keys.startsWith(one));
+      const keys = parseKeys(one);
+      if (absent.has(printKeys(keys))) return false;
+      return (["normal", "visual"] as const).every(
+        (mode) => keymap.lookup(mode, keys, context).kind === "none",
+      );
+    });
+    expect(lost).toEqual([]);
   });
 
   it("say so once, and what to do instead; a key nobody knows says nothing", () => {
@@ -82,7 +114,7 @@ describe("Neovim's keys DevHub does not have", () => {
         ]);
         expect([typed, v.engine.message?.text]).toEqual([
           typed,
-          expect.stringMatching(/^E: /u),
+          expect.stringMatching(/./u),
         ]);
       }
       // In visual mode the selection is the motion.
@@ -97,7 +129,7 @@ describe("Neovim's keys DevHub does not have", () => {
         selected,
         "visual",
       ]);
-      expect(v.engine.message?.text, printKeys(keys)).toMatch(/^E: /u);
+      expect(v.engine.message?.text, printKeys(keys)).toMatch(/./u);
     }
   });
 

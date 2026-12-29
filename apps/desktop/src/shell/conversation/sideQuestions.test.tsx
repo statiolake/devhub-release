@@ -13,12 +13,12 @@ import {
   within,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Aside } from "../../model/aside";
 import type { Transcript } from "../../model/conversation";
 import { ASIDES_PANE, asideRow, quotedAside } from "./SideQuestions";
 import { WIDE_PANE_PX } from "./subagentLayout";
-import { paneWidth, draw, fakeActions } from "./surface.testKit";
+import { composerField, paneWidth, draw, fakeActions } from "./surface.testKit";
 import {
   assistant,
   opened,
@@ -74,22 +74,15 @@ describe("the questions' line under the composer", () => {
   });
 });
 
-const composer = () =>
-  screen.getByRole<HTMLTextAreaElement>("textbox", {
-    name: "エージェントへのメッセージ",
-  });
 const pane = () => screen.queryByRole("region", { name: "横の質問" });
 
 async function typed(line: string) {
-  fireEvent.change(composer(), { target: { value: line } });
+  fireEvent.change(composerField(), { target: { value: line } });
   await act(async () => {
-    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
+    fireEvent.keyDown(composerField(), { key: "Enter", ...COMMAND_HELD });
   });
 }
 
-beforeAll(() => {
-  Element.prototype.scrollIntoView = vi.fn();
-});
 afterEach(() => {
   cleanup();
 });
@@ -103,7 +96,7 @@ describe("a question on the side", () => {
     await typed("/btw which file?");
     expect(actions.askAside).toHaveBeenCalledWith("which file?");
     expect(actions.send).not.toHaveBeenCalled();
-    expect(composer()).toHaveValue("");
+    expect(composerField()).toHaveValue("");
     expect(pane()).toHaveAttribute("data-place", "beside");
     expect(within(pane()!).getByText("ツールなし")).toBeInTheDocument();
   });
@@ -119,7 +112,7 @@ describe("a question on the side", () => {
     expect(field).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "会話に戻る" }));
     expect(pane()).toBeNull();
-    expect(composer()).toBeVisible();
+    expect(composerField()).toBeVisible();
     // Its line under the composer leads back.
     expect(screen.getByText("横の質問: which file?")).toBeInTheDocument();
   });
@@ -130,7 +123,7 @@ describe("a question on the side", () => {
     await typed("/btw");
     fireEvent.click(screen.getByRole("button", { name: "メインに引用" }));
     expect(pane()).toBeNull();
-    expect(composer().value.trim()).toBe(quotedAside(ANSWERED));
+    expect(composerField().value.trim()).toBe(quotedAside(ANSWERED));
   });
 
   it("filling the pane, still says what waits for the person, which leads back", async () => {
@@ -148,7 +141,7 @@ describe("a question on the side", () => {
       screen.getByRole("button", { name: /回答待ちのリクエスト 1 件/ }),
     );
     expect(pane()).toBeNull();
-    expect(composer()).toBeVisible();
+    expect(composerField()).toBeVisible();
   });
 
   it("gives the line back when it is refused, and opens nothing", async () => {
@@ -159,7 +152,7 @@ describe("a question on the side", () => {
     };
     draw(withAsides([]), actions);
     await typed("/btw which file?");
-    expect(composer()).toHaveValue("/btw which file?");
+    expect(composerField()).toHaveValue("/btw which file?");
     expect(pane()).toBeNull();
     expect(actions.reportFailure).toHaveBeenCalled();
   });
@@ -170,7 +163,7 @@ describe("a question on the side", () => {
     draw(withAsides([ANSWERED]), actions);
     await typed("/btw");
     fireEvent.click(screen.getByRole("button", { name: "メインに引用" }));
-    expect(composer().value.trim()).toBe(quotedAside(ANSWERED));
+    expect(composerField().value.trim()).toBe(quotedAside(ANSWERED));
     expect(actions.send).not.toHaveBeenCalled();
   });
 

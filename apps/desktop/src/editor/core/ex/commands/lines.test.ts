@@ -50,7 +50,7 @@ describe(":m :t :co", () => {
   it("into itself is E134", () => {
     const v = vim("|a\nb\nc").keys(":1,3m2<CR>");
     v.is("|a\nb\nc");
-    expect(v.engine.message?.text).toContain("E134");
+    expect(v.engine.message?.code).toBe("E134");
   });
 
   it("moving next to itself changes nothing", () => {
@@ -140,7 +140,7 @@ describe(":pu", () => {
 
   it("an empty register fails", () => {
     const v = vim("|a").keys(":pu z<CR>");
-    expect(v.engine.message?.text).toContain("E353");
+    expect(v.engine.message?.code).toBe("E353");
   });
 
   it("each cursor puts below its line", () => {
@@ -164,7 +164,7 @@ describe(":normal", () => {
 
   it("an argument is needed", () => {
     const v = vim("|a").keys(":norm<CR>");
-    expect(v.engine.message?.text).toContain("E471");
+    expect(v.engine.message?.code).toBe("E471");
   });
 
   it("a failing key stops its line, and the next has its turn", () => {
@@ -204,6 +204,11 @@ describe(":sort", () => {
       .is("|c2 x\nb1 y\na3 z");
     vim("|a3\nb1\nc2").keys(":sort /\\d/ r<CR>").is("|b1\nc2\na3");
     vim("|b\nx\na").keys(":sort /[ab]/ r<CR>").is("|x\na\nb");
+    vim("|b\na").keys(":sort | s/a/x/<CR>").is("|x\nb");
+    vim("|xb1\nya0").keys(":sort /x|y/ | s/a/c/<CR>").is("|yc0\nxb1");
+    // No match sorts as nothing, like a match with nothing after it.
+    vim("|b1x\nz\nb2").keys(":sort /\\d/<CR>").is("|z\nb2\nb1x");
+    vim("|a\nx1\nb\nx2").keys(":sort! /x/<CR>").is("|x2\nx1\nb\na");
   });
 
   it("a range", () => {
@@ -216,7 +221,7 @@ describe(":sort", () => {
 
   it("a bad argument", () => {
     const v = vim("|b\na").keys(":sort q<CR>");
-    expect(v.engine.message?.text).toContain("E474");
+    expect(v.engine.message?.code).toBe("E474");
   });
 });
 
@@ -241,12 +246,36 @@ describe(":left :right :center", () => {
   it("right and center use the width", () => {
     vim("|a").keys(":ri 5<CR>").is("    |a");
     vim("|ab").keys(":ce 6<CR>").is("  |ab");
+    // 0 is no width: 'textwidth', then 80
+    vim("|ab", { options: { "editor.text_width": 6 } })
+      .keys(":ce 0<CR>")
+      .is("  |ab");
     vim("|ab", { options: { "editor.text_width": 10 } })
       .keys(":ri<CR>")
       .is("        |ab");
   });
 
+  it("right keeps a text with a tab in it within the width", () => {
+    const options = { "editor.tab_width": 8 };
+    // From 12 the tab ends at 16 and the text at 23; from 13, at 24 and 31.
+    vim("|abc\tde fghi", { options })
+      .keys(":ri 24<CR>")
+      .is("            |abc\tde fghi");
+    vim("   |a é\t-- ab --", { options })
+      .keys(":ri 30<CR>")
+      .is("            |a é\t-- ab --");
+  });
+
   it("blank lines are left alone", () => {
     vim("|a\n\nb").keys(":%ri 4<CR>").is("   |a\n\n   b");
+  });
+});
+
+describe("a wide blank after a number or an address", () => {
+  it("is nothing", () => {
+    vim("|a\nb").keys(":m$\u3000<CR>").is("b\n|a");
+    vim("|a\nb").keys(":t$\u00a0<CR>").is("a\nb\n|a");
+    vim("|a").keys(":ri 3\u3000<CR>").is("  |a");
+    vim("  |a").keys(":le \u3000<CR>").is("|a");
   });
 });

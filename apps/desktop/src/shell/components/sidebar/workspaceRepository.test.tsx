@@ -9,6 +9,7 @@
  * still known rather than instead of it.
  */
 
+import { tooltipLinesOf } from "../../tooltip/lines.testKit";
 import { aWorkspaceId } from "../../../model/ids.testKit";
 import { bareSnapshot } from "../../snapshot.fixture";
 import type { WorkspaceRepositories } from "../../../model/workspaceRepository";
@@ -18,37 +19,20 @@ import { readFileSync } from "node:fs";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  AppSnapshotWire,
-  TerminalActivityWire,
-  CloseWire,
-} from "../../../ipc/appShell";
+import type { TerminalActivityWire, CloseWire } from "../../../ipc/appShell";
 import { clockTime } from "../../../model/clockTime";
-import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
 import { agentWire } from "../../picker/sheet.fixture";
-import { Sidebar } from "./Sidebar";
 import { workspaceRow, scratchWorkspace } from "../../../ipc/appShell.testKit";
-import { fakeOf } from "../../../model/fake.testKit";
 import { readSheet } from "../../../../test/sheet";
+import { sidebarBridge, sidebarValue, SidebarOf } from "./mount.testKit.js";
+import { workspaceRoot } from "../../../model/location.js";
 
 // The Sidebar asks main to put modals on screen and listens for menu
 // commands. Both are what the component genuinely does, so the bridge is
 // present rather than mocked away — and `openModal` is watched, because
 // *whether a question is asked at all* is now part of what a row decides.
 const openModal = vi.fn(() => Promise.resolve(""));
-window.devhub = {
-  openModal,
-  onFocusSidebar: () => () => undefined,
-  // The Sidebar asks main for its tooltips now rather than drawing them
-  // (`RowTooltip.tsx`), so every render of it reaches these three.
-  onSidebarArea: () => () => undefined,
-  onPromptCaches: () => () => undefined,
-  onChordKeys: () => () => undefined,
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
-} as unknown as typeof window.devhub;
+window.devhub = sidebarBridge({ openModal });
 
 afterEach(() => {
   cleanup();
@@ -71,18 +55,14 @@ function mount(
   const closeWorkspace = vi.fn();
   const dispatch = vi.fn();
   const reportFailure = vi.fn();
-  const value = fakeOf<SidebarValue>("SidebarValue", {
+  const value = sidebarValue({
     dispatch,
     openLink,
     closeWorkspace,
     reportFailure,
-    agentProfiles: { availability: "available", profiles: [] },
     repositoryStatus,
-    usageLimits: { clis: [] },
-    appearance: undefined,
-    board: undefined,
   });
-  const snapshot = {
+  const snapshot = bareSnapshot({
     ...SNAPSHOT,
     workspaces: SNAPSHOT.workspaces.map((workspace) => ({
       ...workspace,
@@ -91,12 +71,8 @@ function mount(
         ? {}
         : { terminals }),
     })),
-  } as unknown as AppSnapshotWire;
-  render(
-    <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshot} />
-    </SidebarContext.Provider>,
-  );
+  });
+  render(<SidebarOf value={value} snapshot={snapshot} />);
   return {
     dispatch,
     openLink,
@@ -136,9 +112,7 @@ type TipLine = {
 };
 function rowTip(): TipLine[] {
   const row = document.querySelector(".workspace-row:not(.is-scratch)");
-  return JSON.parse(
-    row?.getAttribute("data-tooltip-lines") ?? "[]",
-  ) as TipLine[];
+  return tooltipLinesOf(row) as TipLine[];
 }
 /** The same lines as icon and text only, which is what a test compares. */
 function tipFacts(
@@ -284,7 +258,7 @@ describe("a workspace row", () => {
     const { openLink } = mount(WORKING_ON);
     const mark = document.querySelector(".row-issue-title") as HTMLElement;
     fireEvent.click(mark);
-    fireEvent.click(mark.querySelector("svg") as unknown as HTMLElement);
+    fireEvent.click(mark.querySelector("svg")!);
     expect(openLink).toHaveBeenCalledTimes(2);
     expect(openLink).toHaveBeenCalledWith(
       "https://github.com/example/widget/issues/128",
@@ -496,9 +470,7 @@ describe("a pull request's unresolved conversations", () => {
   it("says it in the row's own tooltip too", () => {
     withConversations(2);
     const row = document.querySelector(".workspace-row:not(.is-scratch)");
-    expect(
-      JSON.parse(row?.getAttribute("data-tooltip-lines") ?? "[]"),
-    ).toContainEqual({
+    expect(tooltipLinesOf(row)).toContainEqual({
       icon: "conversation",
       text: "未解決の会話 2 件",
       style: "muted",
@@ -652,9 +624,7 @@ describe("a pull request's CI", () => {
   it("says it in the row's own tooltip too", () => {
     withChecks(aChecks({ state: "pending", total: 3, pending: 1 }));
     const row = document.querySelector(".workspace-row:not(.is-scratch)");
-    expect(
-      JSON.parse(row?.getAttribute("data-tooltip-lines") ?? "[]"),
-    ).toContainEqual({
+    expect(tooltipLinesOf(row)).toContainEqual({
       icon: "checksPending",
       text: "CI: 実行中（3 件のチェック中 1 件）",
       style: "muted",
@@ -1326,18 +1296,17 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
 });
 
 /**
- * A hover is for what a control's look does not say. The section's + and its
- * Issue mark, a row's ×, and the status marks are what they look like, so none
- * of them reads its label back on hover; the pointer on a row's control is the
- * pointer on its row.
+ * The pointer on a row's control is the pointer on its row, whose tooltip says
+ * it: nothing in a row has one of its own. The section heading is no row: its
+ * two buttons say their names and keys as every icon-only button does.
  */
 describe("the hovers the Sidebar does not raise", () => {
-  it("reads no section action and no status mark back", () => {
+  it("says the section's actions, and reads no status mark back", () => {
     mount(WORKING_ON, { kind: "idle" }, { status: "idle", unread: "idle" });
     for (const name of ["Issue をアサイン", "ワークスペースピッカーを開く"]) {
-      expect(screen.getByRole("button", { name })).not.toHaveAttribute(
-        "data-tooltip",
-      );
+      expect(
+        screen.getByRole("button", { name }).getAttribute("title"),
+      ).toContain(name);
     }
     const marks = document.querySelectorAll(".mac-status");
     expect(marks.length).toBeGreaterThan(0);
@@ -1414,11 +1383,8 @@ describe("the hovers the Sidebar does not raise", () => {
     worktree it would remove, its terminals and an Agent whose
     stop failed. */
 function renderEverything() {
-  const value = fakeOf<SidebarValue>("SidebarValue", {
+  const value = sidebarValue({
     dispatch: vi.fn(),
-    openLink: vi.fn(),
-    closeWorkspace: vi.fn(),
-    reportFailure: vi.fn(),
     agentProfiles: { availability: "degraded", profiles: [] },
     repositoryStatus: {
       workspaces: [
@@ -1436,20 +1402,17 @@ function renderEverything() {
         },
       ],
     },
-    usageLimits: { clis: [] },
-    appearance: undefined,
-    board: undefined,
   });
-  const snapshot = {
+  const snapshot = bareSnapshot({
     ...SNAPSHOT,
     workspaces: SNAPSHOT.workspaces.map((workspace) =>
       workspace.id !== "w-1"
         ? workspace
         : {
             ...workspace,
-            root: "/Users/me/src/widget-tooltips",
+            root: workspaceRoot("/Users/me/src/widget-tooltips"),
             displayRoot: "~/src/widget-tooltips",
-            terminals: { status: "working" },
+            terminals: { status: "working" as const },
             agents: [
               agentWire({
                 name: "Claude 1",
@@ -1463,10 +1426,6 @@ function renderEverything() {
             ],
           },
     ),
-  } as unknown as AppSnapshotWire;
-  return render(
-    <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshot} />
-    </SidebarContext.Provider>,
-  );
+  });
+  return render(<SidebarOf value={value} snapshot={snapshot} />);
 }

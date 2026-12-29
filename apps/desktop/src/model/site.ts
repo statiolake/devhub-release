@@ -12,6 +12,13 @@ import { getDomain } from "tldts";
 export const ALL_A_SITE_LEFT =
   "（Cookie、保存したデータ、キャッシュ、サービスワーカー）";
 
+/** Every site of a profile, where one is named to clear its data: no host is written so. */
+export const EVERY_SITE = "*";
+
+/** A site in a sentence about its data: put before Japanese by `joined`. */
+export const siteCalled = (site: string): string =>
+  site === EVERY_SITE ? "すべてのサイト" : site;
+
 /**
  * The site of a host, or of a cookie's domain. An address, a single label
  * (`localhost`) and a public suffix itself are each their own.

@@ -2,11 +2,19 @@
 
 import { anAside } from "../../../../model/aside.testKit.js";
 import { describe, expect, it } from "vitest";
-import { fixture, MAIN, OPTIONS, outline, ready } from "./adapter.testKit.js";
+import {
+	fixture,
+	MAIN,
+	OPTIONS,
+	outline,
+	ready,
+	aCodexTurn,
+} from "./adapter.testKit.js";
 import { CodexAdapter } from "./adapter.js";
 import { RESTART_MARK } from "../journalMarks.js";
 import { applyEvent } from "../../../../model/transcriptFold.js";
 import { conversationStatus } from "../../../../model/conversationReadings.js";
+import { aSend } from "../commands.testKit.js";
 
 describe("a side question", () => {
 	const FORK = "00000000-0000-7000-8000-00000000000f";
@@ -14,7 +22,7 @@ describe("a side question", () => {
 	/** A conversation in the middle of its first turn, with `aside-1` asked. */
 	function asked() {
 		const harness = ready();
-		harness.command({ kind: "send", images: [], text: "go", origin: "person" });
+		harness.command(aSend("go"));
 		for (const line of fixture("turn.handwritten.ndjson").slice(0, 4))
 			harness.receive(line);
 		harness.transcript = applyEvent(harness.transcript, {
@@ -62,16 +70,14 @@ describe("a side question", () => {
 		method: "turn/completed",
 		params: {
 			threadId: FORK,
-			turn: {
-				id: "side",
-				items: [],
+			turn: aCodexTurn("side", {
 				itemsView: "notLoaded",
 				status,
 				error,
 				startedAt: 1790000000,
 				completedAt: 1790000001,
 				durationMs: 1000,
-			},
+			}),
 		},
 	});
 

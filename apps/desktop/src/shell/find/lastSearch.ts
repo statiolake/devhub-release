@@ -4,17 +4,7 @@
  * field, selected, and are searched once the person asks (`FindBar`).
  */
 
-import type { FindOptions } from "../../model/find";
-
-export interface Search extends FindOptions {
-  readonly query: string;
-}
-
-export const NOTHING_SEARCHED: Search = {
-  query: "",
-  caseSensitive: false,
-  word: false,
-};
+import { NOTHING_SEARCHED, type Search } from "../../model/find";
 
 let last = NOTHING_SEARCHED;
 

@@ -9,18 +9,24 @@
  * close is refused, and its end is nothing to do.
  */
 
+import type { ExtensionPageNamed } from "../../model/commandLineEntries.js";
 import type { PageKindPort } from "./ports.js";
 
 /** What the page kind needs of the app. */
 export interface ExtensionPagesHost {
-	/** The pages of the enabled extensions: each repository and its page's title. */
-	pages(): readonly { readonly id: string; readonly label: string }[];
+	/** The pages of the enabled extensions. */
+	pages(): readonly ExtensionPageNamed[];
 }
 
-export function extensionPages(host: ExtensionPagesHost): PageKindPort {
+export function extensionPages(host: ExtensionPagesHost): PageKindPort<"page"> {
 	return {
 		of: "page",
-		pages: () => Promise.resolve(host.pages()),
+		pages: () =>
+			Promise.resolve(
+				host
+					.pages()
+					.map(({ repository, title }) => ({ id: repository, label: title })),
+			),
 		closed: (_workspaceId, page) => ({ of: "page", page: page.id }),
 		refusal: () => undefined,
 		end: () => Promise.resolve(),

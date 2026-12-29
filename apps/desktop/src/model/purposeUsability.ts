@@ -8,8 +8,8 @@
  *   Task Manager's readings (Claude's 5-hour and weekly windows from
  *   `get_usage` and the stream's `rate_limit_event`; Codex's primary and
  *   secondary from `account/rateLimits/updated` and its reader);
- * - an agent of that provider stopped at a usage limit, until the resume
- *   DevHub scheduled for it (`limitResume.ts`);
+ * - an agent of that provider stopped at a usage limit, until the limit is
+ *   over (`limitOverAt`), whether or not DevHub goes on with it by itself;
  * - an agent of that provider stopped because its provider says it is not
  *   signed in (`AgentStop` `sign_in`), while it stands: a condition of the
  *   CLI as the limit is, so a member started afresh on it (「閉じて開き直す」)
@@ -35,25 +35,23 @@
  * (`paidRouteFrom`). Start problems make a profile unusable in either pass.
  */
 
+import type { AgentProfileKind } from "./agentProfile.js";
 import type { Unusable } from "./orchestratorPurposes.js";
 import { reasonIn, type Reason } from "./refusal.js";
 import {
   usageShareWords,
   usageWindowWords,
   type UsageWindow,
-  hasReset,
+  usedUpTo,
 } from "./usage.js";
 
 export interface UsabilityFacts {
-  readonly provider: string;
+  readonly provider: AgentProfileKind;
   /** Why the profile cannot be started here; undefined: it can. */
   readonly problem?: Reason;
   readonly cliNotFound?: boolean;
-  readonly windows?: readonly Pick<
-    UsageWindow,
-    "window" | "usedPercent" | "resetsAt"
-  >[];
-  /** When each agent of this provider stopped at a limit resumes. */
+  readonly windows?: readonly UsageWindow[];
+  /** When the limit of each agent of this provider stopped at one is over. */
   readonly limitStops?: readonly number[];
   /** An open agent of this provider stopped for want of a sign-in, by name; undefined: none. */
   readonly signedOut?: string;
@@ -68,9 +66,13 @@ export interface UsabilityFacts {
 }
 
 /** A pass of `pickPurposeProfile`: the plans alone, then the paid routes too. */
-export type PurposePass = "subscription" | "paid";
+export const PURPOSE_PASSES = ["subscription", "paid"] as const;
+export type PurposePass = (typeof PURPOSE_PASSES)[number];
 /** A paid route a profile is usable through, past its plan. */
 export type PaidRoute = "api" | "extra-usage";
+
+/** What stands in the way of a profile in a pass: why it cannot start, or, in the `paid` one, the paid route it can start by. */
+export type PassUsability = Unusable | { readonly route: PaidRoute };
 
 /**
  * Why the profile cannot start a session in `pass`; undefined: it can on its
@@ -80,7 +82,7 @@ export type PaidRoute = "api" | "extra-usage";
 export function purposeUsability(
   facts: UsabilityFacts,
   pass: PurposePass,
-): Unusable | { readonly route: PaidRoute } | undefined {
+): PassUsability | undefined {
   const own = unusableFrom(facts, "subscription");
   if (own === undefined || pass === "subscription") return own;
   if (facts.problem !== undefined || facts.cliNotFound === true) return own;
@@ -93,14 +95,13 @@ export function purposeUsability(
  * order; undefined: none. Extra usage does not cover a limit stop still ahead.
  */
 export function paidRouteFrom(facts: UsabilityFacts): PaidRoute | undefined {
-  const api = facts.viaApi === true;
-  const extra =
+  const extraUsageRemains =
     facts.extraUsageRemains === true &&
     unusableFrom({ ...facts, windows: [] }, "subscription") === undefined;
   return paidRouteOf({
-    api,
-    extra,
-    apiFirst: facts.apiBeforeExtraUsage !== false,
+    viaApi: facts.viaApi === true,
+    extraUsageRemains,
+    apiBeforeExtraUsage: facts.apiBeforeExtraUsage !== false,
   });
 }
 
@@ -108,14 +109,14 @@ export function paidRouteFrom(facts: UsabilityFacts): PaidRoute | undefined {
  * The paid route taken of those open: the API or the plan's extra usage,
  * the API first where the person has it so.
  */
-export function paidRouteOf(open: {
-  readonly api: boolean;
-  readonly extra: boolean;
-  readonly apiFirst: boolean;
-}): PaidRoute | undefined {
-  if (open.api && open.apiFirst) return "api";
-  if (open.extra) return "extra-usage";
-  return open.api ? "api" : undefined;
+export function paidRouteOf(
+  open: Required<
+    Pick<UsabilityFacts, "viaApi" | "extraUsageRemains" | "apiBeforeExtraUsage">
+  >,
+): PaidRoute | undefined {
+  if (open.viaApi && open.apiBeforeExtraUsage) return "api";
+  if (open.extraUsageRemains) return "extra-usage";
+  return open.viaApi ? "api" : undefined;
 }
 
 /**
@@ -149,15 +150,11 @@ export function unusableFrom(
   for (const window of paid && facts.extraUsageRemains === true
     ? []
     : (facts.windows ?? []))
-    if (
-      window.usedPercent !== undefined &&
-      window.usedPercent >= facts.threshold &&
-      !hasReset(window, now)
-    )
+    if (usedUpTo(window, facts.threshold, now))
       return {
         provider,
         reason: reasonIn(
-          { message: window.window, shown: usageWindowWords(window.window) },
+          { message: window.window, shown: usageWindowWords(window) },
           (name) => `${name} ${usageShareWords(window.usedPercent)}`,
         ),
         ...(window.resetsAt === undefined ? {} : { until: window.resetsAt }),

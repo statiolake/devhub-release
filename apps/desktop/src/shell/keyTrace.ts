@@ -7,7 +7,7 @@
 
 import { KeyTrace } from "../model/keyTrace";
 
-export const pageKeyTrace = new KeyTrace(200);
+export const pageKeyTrace = new KeyTrace();
 
 declare global {
   interface Window {

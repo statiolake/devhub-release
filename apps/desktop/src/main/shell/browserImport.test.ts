@@ -52,7 +52,7 @@ const { BrowserImport } = await import("./browserImport.js");
 
 const importing = () =>
 	new BrowserImport({
-		config: () => ({ credentials: { sources: [] } }) as never,
+		config: () => ({ credentials: { sources: [] } }),
 		questions: { act: () => anAct(), pick: async () => undefined },
 		notices: quietNotices(),
 		secrets: {} as BrowserImportPorts["secrets"],
@@ -64,7 +64,7 @@ beforeEach(() => {
 	chosen = [];
 	offered = {
 		source: "Google Chrome",
-		rows: [
+		sites: [
 			{ site: "example.com", cookies: 2, passwords: 1 },
 			{ site: "example.org", cookies: 1, passwords: 0 },
 			{

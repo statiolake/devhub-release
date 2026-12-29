@@ -4,9 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>A notice and a question — DevHub design book</title>
-    <link rel="stylesheet" href="tokens.css" />
-    <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="book.css" />
+    <link rel="stylesheet" href="drawn.css" />
+    <script src="drawn.js"></script>
     <script src="book.js"></script>
   </head>
   <body data-full>
@@ -29,10 +29,10 @@
         tabs: tabsWith(2),
         status: DH.items.conversation(),
         body: pane(conversation({ done: true, question: true, focused: true }), { alone: true }),
-        over: `<div class="dh-notices">
-          <div class="dh dh-float dh-notice" data-shape="panel"><span class="dh-severity dh-markbox" data-is="info">${icon("info")}</span><span class="dh-notice-summary">Language server restarted</span><span class="dh-hit dh-iconbtn" data-size="small">${icon("close")}</span><span class="dh-notice-detail">tsserver picked up the change to tsconfig.json.</span></div>
-          <div class="dh dh-float dh-notice" data-shape="panel"><span class="dh-severity dh-markbox" data-is="error">${icon("error")}</span><span class="dh-notice-summary">The terminal could not start</span><span class="dh-hit dh-iconbtn" data-size="small">${icon("close")}</span><span class="dh-notice-detail">zsh: permission denied: /opt/tools/bin/zsh. The Workspace’s shell is set in its settings.</span><span class="dh-notice-actions"><button class="dh-btn">Copy</button><button class="dh-btn">Open Settings</button></span></div>
-        </div>`,
+        over: `<div class="toast-stack">${
+          DH.notice({ level: "info", summary: "Language server restarted", detail: "tsserver picked up the change to tsconfig.json." }) +
+          DH.notice({ summary: "The terminal could not start", detail: "zsh: permission denied: /opt/tools/bin/zsh. The Workspace’s shell is set in its settings.", actions: ["Copy", "Open Settings"] })
+        }</div>`,
       });
     </script>
   </body>

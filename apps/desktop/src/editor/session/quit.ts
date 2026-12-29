@@ -8,6 +8,7 @@
  */
 
 import {
+  afterWrites,
   currentWindowId,
   failedUnsaved,
   ok,
@@ -18,20 +19,17 @@ import {
 } from "./model";
 import { closing } from "./windows";
 
-/** `:qa` (`force`: `:qa!`), once no write it waits for is in flight (`:wqa`). */
+/** `:qa` (`force`: `:qa!`), once no write is in flight (`:wqa`, `afterWrites`). */
 export function quitAll(
   session: Session,
   args: { readonly force?: boolean } = {},
 ): SessionStep {
-  if ([...session.buffers.values()].some((e) => e.writing === true)) {
-    return ok(session, [
-      { type: "quitAfterWrites", all: true, force: args.force === true },
-    ]);
-  }
-  const refused =
-    args.force === true
-      ? undefined
-      : closing(session, [...session.windows.keys()]);
+  const force = args.force === true;
+  if ([...session.buffers.values()].some((e) => e.writing === true))
+    return afterWrites(session, { kind: "closeAll", force });
+  const refused = force
+    ? undefined
+    : closing(session, [...session.windows.keys()]);
   if (refused !== undefined) return failedUnsaved(session, refused, "close");
   return ok(session, [
     pane(
@@ -40,7 +38,7 @@ export function quitAll(
       "--scope",
       "kind",
       "--top",
-      ...(args.force === true ? ["--force"] : []),
+      ...(force ? ["--force"] : []),
     ),
   ]);
 }

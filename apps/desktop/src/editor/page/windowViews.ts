@@ -5,15 +5,16 @@
  * window split from it, and handed to the page that replaces this one.
  */
 
+import type { BufferId } from "../core/types";
 import type { EditorStartWire, EditorViewWire } from "../../ipc/editor";
 import { monaco } from "../monaco/load";
-import type { BufferNumber, WindowId } from "../session/model";
+import type { WindowId } from "../session/model";
 import type { Mounted } from "./editorWindows";
 import type { Loaded } from "./loaded";
 
 /** A window's view state, of the buffer and the model it was on. */
 interface KeptView {
-  readonly buffer: BufferNumber;
+  readonly buffer: BufferId;
   readonly gen: number;
   readonly state: monaco.editor.ICodeEditorViewState | null;
 }
@@ -24,10 +25,7 @@ export class WindowViews {
    * Each window's view as the page this one replaces went (`start.views`):
    * taken by the window when it first mounts on the same buffer.
    */
-  private readonly restored = new Map<
-    WindowId,
-    { readonly buffer: BufferNumber; readonly state: unknown }
-  >();
+  private readonly restored = new Map<WindowId, EditorViewWire>();
 
   constructor(before: EditorStartWire["views"]) {
     for (const view of before ?? []) this.restored.set(view.window, view);
@@ -50,7 +48,7 @@ export class WindowViews {
   }
 
   /** `buffer` is gone. */
-  wiped(buffer: BufferNumber): void {
+  wiped(buffer: BufferId): void {
     for (const [window, kept] of this.kept)
       if (kept.buffer === buffer) this.kept.delete(window);
   }
@@ -85,8 +83,7 @@ export class WindowViews {
    */
   all(mounted: ReadonlyMap<WindowId, Mounted>): EditorViewWire[] {
     const views = new Map<WindowId, EditorViewWire>();
-    for (const [window, restored] of this.restored)
-      views.set(window, { window, ...restored });
+    for (const [window, restored] of this.restored) views.set(window, restored);
     for (const [window, kept] of this.kept)
       if (kept.state !== null)
         views.set(window, { window, buffer: kept.buffer, state: kept.state });

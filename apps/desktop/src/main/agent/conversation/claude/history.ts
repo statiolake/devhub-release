@@ -25,8 +25,7 @@ import {
 	readText,
 	unread,
 } from "../../../runtime/wholeText.js";
-import { jsonRecord, type SessionProfile } from "../sessionReading.js";
-import type { Runtime } from "../../../runtime/runtime.js";
+import { jsonRecord, type ProfileOnMachine } from "../sessionReading.js";
 import { claudeSessionProject } from "./sessions.js";
 import { SessionNotResumable } from "../failures.js";
 import { machinePrefix } from "../../../../model/machineName.js";
@@ -82,19 +81,20 @@ const MAX_HISTORY_BYTES = 32 * 1024 * 1024;
  * or cannot be read whole.
  */
 export async function claudeHistory(
-	runtime: Runtime,
-	profile: SessionProfile,
+	at: ProfileOnMachine,
 	root: string,
 	session: SessionId,
 ): Promise<readonly string[]> {
+	const { runtime } = at;
 	const directory = await claudeSessionProject(
-		runtime,
-		profile,
+		at,
 		await runtime.realpath(root),
 		session,
 	);
 	const path = claudeSessionFile(directory, session);
-	const found = await readSettled(runtime, path, { atMost: MAX_HISTORY_BYTES });
+	const found = await readSettled(runtime, path, {
+		atMost: MAX_HISTORY_BYTES,
+	});
 	if (found.kind === "absent")
 		throw new SessionNotResumable(
 			`${machinePrefix(runtime.names)}${root} に Claude のセッション ${session} がありません（${path} がない）。`,

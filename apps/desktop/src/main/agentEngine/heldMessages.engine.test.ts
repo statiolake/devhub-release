@@ -12,7 +12,6 @@
 
 import { loopTurn } from "../../model/waiting.testKit.js";
 import { HandClock } from "../../model/clock.testKit.js";
-import { SLEEP_OFF } from "../agent/conversation/sleepPlan.js";
 import { describe, expect, it } from "vitest";
 import {
 	newPendingId,
@@ -40,6 +39,7 @@ import { HostStreams } from "./streamedHost.testKit.js";
 import { fakeChannel, launcher } from "./engine.testKit.js";
 import { seeded } from "../../model/random.testKit.js";
 import { hostGone } from "../agent/conversation/fakeHost.testKit.js";
+import { engineClient } from "./inMain.testKit.js";
 
 const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1" as AgentId;
 const RUNS = 200;
@@ -86,16 +86,9 @@ class Run {
 		this.#engines = engines;
 		// A DevHub that ended writes nothing more to disk either.
 		const alive = (): boolean => client === this.#client;
-		const client = new EngineClient({
+		const client = engineClient({
 			launch,
 			here: launch,
-			settings: () => ({
-				limitResume: { enabled: false, message: "" },
-				sleep: SLEEP_OFF,
-				goal: { maxChecks: 30 },
-				loop: { maxRuns: 100, maxDays: 7 },
-			}),
-			log: () => undefined,
 			now: () => (this.#deaths += 600_000),
 			channel: fakeChannel,
 		});

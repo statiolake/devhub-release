@@ -29,6 +29,7 @@
 import { stat } from "node:fs/promises";
 import { electron } from "../electron.js";
 import { failureText, plainReason } from "../../model/failure.js";
+import { fileManager } from "../../model/machineName.js";
 import { Refusal } from "../../model/refusal.js";
 import { pageNavigable } from "../browser/policy.js";
 import {
@@ -87,7 +88,7 @@ export async function openWithSystem(path: string): Promise<void> {
 	if (why === "") return;
 	throw new Refusal(
 		`${path}: ${why}`,
-		`${path} を開けませんでした（${why}）。残っているか、開けるアプリがあるかをファイルマネージャーで確かめてください。`,
+		`${path} を開けませんでした（${why}）。${fileManager("で確かめてください。", "残っているか、開けるアプリがあるかを")}`,
 	);
 }
 
@@ -119,11 +120,8 @@ export function holdSession(session: Electron.Session): void {
 	const wrapRequest = (handler: RequestHandler): RequestHandler => {
 		return (contents, permission, callback, details) => {
 			if (permission === "openExternal") {
-				const asked = details as {
-					externalURL?: string;
-					requestingUrl?: string;
-					isMainFrame?: boolean;
-				};
+				const asked =
+					details as Partial<Electron.OpenExternalPermissionRequest>;
 				said({
 					kind: "refused",
 					url: asked.externalURL ?? "(no URL)",
@@ -176,13 +174,10 @@ export function holdEverySession(app: Electron.App): void {
  * Chromium launch the app, unsaid.
  */
 export function navigationLine(
-	navigation: {
-		readonly url: string;
-		readonly isMainFrame: boolean;
-		readonly isSameDocument: boolean;
-		readonly frameUrl?: string;
-		readonly initiator?: string;
-	},
+	navigation: Pick<
+		Electron.WebContentsDidStartNavigationEventParams,
+		"url" | "isMainFrame" | "isSameDocument"
+	> & { readonly frameUrl?: string; readonly initiator?: string },
 	page: string,
 	sessionHeld: boolean,
 ): string | undefined {

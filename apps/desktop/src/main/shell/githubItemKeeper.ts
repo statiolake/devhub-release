@@ -20,10 +20,11 @@
 import { sameJson } from "../../model/jsonValue.js";
 import {
 	type GitHubItem,
-	gitHubItemKey,
+	itemId,
 	type ItemBoards,
 	type ItemSummary,
 	type PullSummary,
+	type GitHubItemId,
 } from "../../model/github.js";
 import { Listeners } from "../../model/listeners.js";
 import { HOUR_MS } from "../../model/clock.js";
@@ -37,7 +38,10 @@ interface ItemParts {
 
 type PartName = keyof ItemParts;
 
-/** One part as known: what was said, and when that was asked (ms since the epoch). */
+/** What of an item is asked of GraphQL, each part when it is due (`isDue`). */
+export type AskedPart = "pull" | "boards";
+
+/** What GitHub said of something, and when that was asked (ms since the epoch). */
 export interface DatedPart<T> {
 	readonly said: T;
 	readonly at: number;
@@ -71,7 +75,7 @@ export interface ItemAsker {
 	 */
 	isDue(
 		item: GitHubItem,
-		part: "pull" | "boards",
+		part: AskedPart,
 		how: {
 			readonly stamp: string;
 			readonly trustedMs: number;
@@ -95,8 +99,8 @@ interface Kept {
 }
 
 export class GitHubItemKeeper {
-	readonly #items = new Map<string, Kept>();
-	readonly #heard = new Listeners<(keys: ReadonlySet<string>) => void>();
+	readonly #items = new Map<GitHubItemId, Kept>();
+	readonly #heard = new Listeners<(keys: ReadonlySet<GitHubItemId>) => void>();
 	readonly #now: () => number;
 
 	constructor(now: () => number = Date.now) {
@@ -105,9 +109,9 @@ export class GitHubItemKeeper {
 
 	/**
 	 * Somebody who asks GitHub about items. `heard` is called with the keys
-	 * (`gitHubItemKey`) of the items another asker has just learned something new of.
+	 * (`itemId`) of the items another asker has just learned something new of.
 	 */
-	asker(heard: (keys: ReadonlySet<string>) => void): ItemAsker {
+	asker(heard: (keys: ReadonlySet<GitHubItemId>) => void): ItemAsker {
 		this.#heard.add(heard);
 		return {
 			now: (item) => this.#known(item)?.parts ?? {},
@@ -121,9 +125,9 @@ export class GitHubItemKeeper {
 				);
 			},
 			learn: (learned) => {
-				const changed = new Set<string>();
+				const changed = new Set<GitHubItemId>();
 				for (const one of learned) {
-					const key = gitHubItemKey(one.item);
+					const key = itemId(one.item);
 					if (this.#learn(key, one)) changed.add(key);
 				}
 				this.#letGo();
@@ -136,13 +140,13 @@ export class GitHubItemKeeper {
 	}
 
 	#known(item: GitHubItem): Kept | undefined {
-		const kept = this.#items.get(gitHubItemKey(item));
+		const kept = this.#items.get(itemId(item));
 		if (kept !== undefined) kept.usedAt = this.#now();
 		return kept;
 	}
 
 	/** Whether any of it is new. */
-	#learn(key: string, learned: ItemLearned): boolean {
+	#learn(key: GitHubItemId, learned: ItemLearned): boolean {
 		const kept = this.#items.get(key) ?? {
 			parts: {},
 			stamps: {},

@@ -4,6 +4,8 @@
  * is kept of it.
  */
 
+import { purposePlace } from "../../model/orchestratorPurposes.js";
+import { hushed } from "../../model/console.testKit.js";
 import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -74,8 +76,8 @@ beforeEach(() => {
 		}),
 		stderr: "",
 	});
-	vi.spyOn(console, "log").mockImplementation(() => undefined);
-	vi.spyOn(console, "warn").mockImplementation(() => undefined);
+	hushed("log");
+	hushed("warn");
 });
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -177,12 +179,12 @@ describe("a step on a bare profile", () => {
 		expect(existsSync(join(userData, "one-shot"))).toBe(true);
 		expect(did).toEqual([]);
 		// Its session is kept as the leader's own step.
-		expect(remember).toHaveBeenCalledExactlyOnceWith(
-			"claude",
-			SESSION,
-			{ purpose: "quick_text", parent: LEADER },
-			{ name: "quick_text", named: false },
-		);
+		expect(remember).toHaveBeenCalledExactlyOnceWith({
+			kind: "claude",
+			session: SESSION,
+			meta: { purpose: "quick_text", parent: LEADER },
+			name: "quick_text",
+		});
 	});
 
 	it("is asked with every secret its question carries replaced", async () => {
@@ -235,7 +237,7 @@ describe("a step on a bare profile", () => {
 		expect(refused).toBeInstanceOf(Refusal);
 		expect((refused as Refusal).message).toContain("system/init");
 		expect((refused as Refusal).shown).toBe(
-			"プロファイル「Quick」での短い問いの実行に失敗しました。Claude Code の出力に答えが見つかりませんでした。プロファイルのコマンドが Claude Code をそのまま起動しているかを確かめ、Claude Code を更新してください。もう一度試しても続くときは、設定ウインドウの Orchestrator の「短い問いのプロファイル」で別のプロファイルを選んでください。",
+			`プロファイル「Quick」での短い問いの実行に失敗しました。Claude Code の出力に答えが見つかりませんでした。プロファイルのコマンドが Claude Code をそのまま起動しているかを確かめ、Claude Code を更新してください。もう一度試しても続くときは、${purposePlace("quick_text")}で別のプロファイルを選んでください。`,
 		);
 	});
 });

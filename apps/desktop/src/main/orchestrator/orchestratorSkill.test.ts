@@ -7,6 +7,12 @@ import {
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
+import {
+	DECIDE_FIRST,
+	LEADERS_TALK_UNREAD,
+	ASKED_PR_OVER,
+	RECHECKED_WHEN,
+} from "../../model/ruleCards.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -136,7 +142,7 @@ describe("the /devhub-orchestrator skill", () => {
 				},
 				launch,
 			),
-		).toThrow("it is not a regular file");
+		).toThrow("フォルダです");
 	});
 
 	it("refuses a launch whose own prompt file is over the size DevHub takes", () => {
@@ -152,7 +158,7 @@ describe("the /devhub-orchestrator skill", () => {
 					},
 					launch,
 				),
-			).toThrow("it is over the 1048576 bytes DevHub takes");
+			).toThrow("DevHub が受け取れる大きさ (1048576 バイト) を超えています");
 		} finally {
 			rmSync(big, { recursive: true, force: true });
 		}
@@ -168,7 +174,7 @@ describe("the /devhub-orchestrator skill", () => {
 				launch,
 			),
 		).toThrow(
-			"the profile's --append-system-prompt-file prompts/own.md is not an absolute path",
+			"--append-system-prompt-file の prompts/own.md は絶対パスではありません",
 		);
 	});
 
@@ -182,7 +188,7 @@ describe("the /devhub-orchestrator skill", () => {
 				launch,
 			),
 		).toThrow(
-			"the profile's --append-system-prompt-file /nonexistent/own.md could not be read",
+			"--append-system-prompt-file の /nonexistent/own.md を読めませんでした",
 		);
 	});
 
@@ -267,7 +273,7 @@ describe("the /devhub-orchestrator skill", () => {
 			"作成時に与えた **Issue 1 つ (管理する Issue)**",
 			"DevHub が start_member の通知で担当を頼む",
 			"DevHub が上げるもの (マスターのボード)",
-			"同じ判断で片づくものは、代理判断待ちならその番で代理回答し",
+			"その答えで決まるものも片付ける",
 			"既存のタスクへの指示として統合できるなら",
 			"**イベント (一度だけ)**",
 			"**状態 (始まったときに一度)**",
@@ -278,7 +284,8 @@ describe("the /devhub-orchestrator skill", () => {
 			"**同時に動く数の上限は見えない**",
 			"エスカレーションは担当への催促だけを止め",
 			"auto_off",
-			"**そしてマスターが作業を再開して一括で再確認したとき**",
+			RECHECKED_WHEN,
+			ASKED_PR_OVER,
 			'devhub --tell trouble new --title "<題>" --body -',
 			"「解決: …」",
 			"[gate.check]",
@@ -300,13 +307,13 @@ describe("the /devhub-orchestrator skill", () => {
 			"focus は頼まれたときだけ",
 			"saving_threshold",
 			// The person reads the board, not the chat: one question each, waited for.
-			"チャットを**読まない**",
+			LEADERS_TALK_UNREAD,
 			"1 タスク 1 エスカレーション",
 			"回答なしに決して先へ進めない",
 			"期限や時刻を理由に進めない",
 			"追加の質問は新しいエスカレーション",
 			// What it decides itself, and what it asks: the two kinds.
-			"取り消せる判断",
+			DECIDE_FIRST,
 			"マスターの決定に沿って決める",
 			// A step that cannot be undone is the workflow's proceed: completion is the workflow's.
 			'approval = "<工程>" の付いた工程には、マスターの承認 (「すすめてよい」) がなければ入れない',
@@ -319,7 +326,7 @@ describe("the /devhub-orchestrator skill", () => {
 			"お金がかかること",
 			// Each one answerable alone: no pointing at what the reader never
 			// saw. The screener judges it now, knowing nothing but the text.
-			"経緯を知らず文面だけを見る新しいセッション",
+			"経緯もトランスクリプトも知らず、文面だけを読む新しいセッション",
 			"文面だけで判断できないもの",
 		])
 			expect({ word, found: ORCHESTRATOR_CHARTER.includes(word) }).toEqual({

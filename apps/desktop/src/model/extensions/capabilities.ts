@@ -5,6 +5,8 @@
  * (`accessOf`). The whole access rule is here; the broker asks it.
  */
 
+import { Place } from "../place.js";
+import { isOneOf } from "../oneOf.js";
 import { WORKSPACE_SIDES } from "../workspaceFile.js";
 import type {
   Capability,
@@ -76,7 +78,7 @@ export type ApprovedCapabilities = Readonly<
 >;
 
 export function isCapability(value: string): value is Capability {
-  return CAPABILITIES.some((one) => one === value);
+  return isOneOf(CAPABILITIES, value);
 }
 
 /** A capability by its name; one that a part of `role` cannot declare is refused. */
@@ -120,31 +122,53 @@ export function effectiveCapabilities(
  */
 export type PartPlace =
   | { readonly kind: "local" }
-  | { readonly kind: "remote"; readonly hostKey: string };
+  | {
+      readonly kind: "remote";
+      readonly hostKey: string;
+      /** In a container of that machine, not the machine itself. */
+      readonly container?: true;
+    };
 
 /** What the key of a machine's containers has after the machine's. */
-const CONTAINERS = "/toolchain";
+export const CONTAINERS = "/toolchain";
 
 /** Whether `key` is a machine's containers' (`local/toolchain`, `box/toolchain`), not the machine's own. */
 export function isContainerKey(key: string): boolean {
   return key.endsWith(CONTAINERS);
 }
 
+/** A machine's key, as the person writes it in the settings (`HostGrants`): the host as they call it, not a `MachineId`. */
+function machineKey(machine: WorkspaceInfo["machine"]): string {
+  return machine.kind === "local" ? "local" : machine.host;
+}
+
+/** Whether a part at `place`, no container's, runs on `machine`. */
+export function isOnMachine(
+  place: PartPlace,
+  machine: WorkspaceInfo["machine"],
+): boolean {
+  if (place.kind === "local") return machine.kind === "local";
+  return (
+    place.container !== true &&
+    machine.kind === "ssh" &&
+    machineKey(machine) === place.hostKey
+  );
+}
+
 /**
  * The place of a part of a Workspace. A toolchain part of a Workspace
  * with no container runs in the machine host, so it is the machine's
  * place; in a container it is `<machine>/toolchain` (`local/toolchain` for
- * this Mac's Docker). The key is the one the person writes in the settings
- * (`HostGrants`): the host as they call it, not a `MachineId`.
+ * this Mac's Docker).
  */
 export function partPlace(
   role: PartRole,
   machine: WorkspaceInfo["machine"],
   hasContainer: boolean,
 ): PartPlace {
-  const name = machine.kind === "local" ? "local" : machine.host;
+  const name = machineKey(machine);
   if (role === "toolchain" && hasContainer)
-    return { kind: "remote", hostKey: `${name}${CONTAINERS}` };
+    return { kind: "remote", hostKey: `${name}${CONTAINERS}`, container: true };
   if (role === "ui" || machine.kind === "local") return { kind: "local" };
   return { kind: "remote", hostKey: name };
 }
@@ -165,7 +189,7 @@ export function parseHostGrants(value: unknown): {
   const found = new Findings();
   const read = hostGrants.read(
     value === undefined ? {} : value,
-    "hosts",
+    Place.of("hosts"),
     found,
   );
   return {

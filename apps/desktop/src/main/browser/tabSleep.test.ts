@@ -1,7 +1,7 @@
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { FULL_SESSION } from "../../model/browserContainer.js";
-import { browser, type FakeContents } from "./containers.testKit.js";
+import { browser, fakePage } from "./containers.testKit.js";
 import { TabSleep } from "./tabSleep.js";
 import type { BrowserTab } from "./types.js";
 
@@ -26,8 +26,7 @@ async function twoTabs() {
 		onScreen: (tab) => seen.has(tab.id),
 		after: () => HOUR,
 	});
-	const page = (at: number) =>
-		impl.tabs()[at]!.contents as unknown as FakeContents;
+	const page = (at: number) => fakePage(impl.tabs()[at]!);
 	return { impl, seen, sleep, page };
 }
 

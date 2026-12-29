@@ -9,11 +9,21 @@
  * and an extension's `editor.open` end in them too.
  */
 
-import { paneOfAgent } from "../pane/ports.js";
-import type { PageId } from "../../model/pageId.js";
+import { locationWords } from "../../model/amounts.js";
+import type { SourceLocation } from "../../model/configError.js";
+import type { FilePlace } from "../../model/editorFileAt.js";
+import type { PaneOfWorkspace, PageId } from "../../model/pageId.js";
+import {
+	paneOfAgent,
+	type PageEntry,
+	type PaneProgram,
+} from "../pane/ports.js";
 import type { PagesShown } from "./pagesShown.js";
-import type { WorkspaceRepositories } from "../../model/workspaceRepository.js";
-import type { OpenSplit, NewEditorWindow } from "../../ipc/editor.js";
+import {
+	type WorkspaceRepositories,
+	repositoryOf,
+} from "../../model/workspaceRepository.js";
+import type { NewEditorWindow, EditorOpenWire } from "../../ipc/editor.js";
 import { type MachineId } from "../../model/machineId.js";
 import { requestedOnMachine } from "../../model/location.js";
 import { openWorkspaceAt } from "./openNamed.js";
@@ -24,17 +34,12 @@ import {
 } from "../../ipc/terminalSurface.js";
 import type { LinkTarget } from "../../ipc/links.js";
 import { canonicalise, type ResolvedPath } from "../cli/canonical.js";
-import {
-	resolvePathCandidates,
-	fileSelection,
-} from "../agent/conversation/pathLinks.js";
-import type { FileSelection } from "../cli/fileSelection.js";
+import { resolvePathCandidates } from "../agent/conversation/pathLinks.js";
 import { WaitSelectionReturns } from "../cli/waitReturn.js";
 import { checkOrigin } from "../cli/originOnRoad.js";
 import type {
 	ControlActivateRequest,
 	ControlOpenRequest,
-	ControlPosition,
 	OpenAnswer,
 } from "../cli/protocol.js";
 import {
@@ -48,12 +53,11 @@ import type { Workspace } from "../../model/workspace.js";
 import {
 	requestedLocation,
 	type RequestedWorkspaceLocation,
-	type UserIntent,
+	type NavigationReason,
 } from "../../model/intents.js";
-import type { NavigationSelection, AppModel } from "../../model/appModel.js";
+import type { NavigationSelection } from "../../model/appModel.js";
 import { fileNotFound } from "../../model/failure.js";
 import { printedLink } from "../../model/outsideLinks.js";
-import type { PaneProgram } from "../pane/ports.js";
 import type { WorkspaceLayout } from "../../model/layoutShape.js";
 import { linkTargetOfSurface, pageOfSurface } from "../../ipc/terminal.js";
 import { endWait, type PaneWait, PaneWaits } from "../pane/paneWaits.js";
@@ -63,23 +67,30 @@ import type { TreeLayout } from "../pane/treeLayout.js";
 import { knownRepositories } from "../../model/issueReferences.js";
 import { Refusal } from "../../model/refusal.js";
 import { answerCalls, type PageAnswers } from "../pageIpc.js";
-import { repositoryOf } from "../../model/workspaceRepository.js";
+import type { AskingCommand } from "../cli/controlServer.js";
+import { PanesWait, type PanesWaitPorts } from "./panesWait.js";
+import type { Operations } from "./operations.js";
+import type { LinkedFiles } from "./linkedFiles.js";
+import type { OrchestratorHome } from "./orchestratorHome.js";
 
 const WAIT_OVER = "待ちが終わりました。";
 
 const CLOSING_GOES_BACK =
 	"をこのターミナルの上に開きました。閉じるとターミナルに戻ります。";
 
-export interface CliOpensPorts {
-	/** The model as it is when asked. */
-	readonly model: () => AppModel;
+export interface CliOpensPorts extends Omit<PanesWaitPorts, "layout"> {
 	readonly notices: Notices;
 	/** Every Workspace's tree of panes. */
-	readonly layout: () => Pick<TreeLayout, "holder" | "push">;
+	readonly layout: () => Pick<
+		TreeLayout,
+		"busy" | "has" | "holder" | "push" | "settled"
+	>;
+	/** Whether the person trusts the Workspace's folder. */
+	readonly trusted: (workspace: Workspace) => Promise<boolean>;
 	/** The Editors; undefined before they run. */
 	readonly editors: () => Pick<EditorHost, "open">;
 	/** An intent, answered once everything it started has ended. */
-	readonly dispatch: (intent: UserIntent) => Promise<unknown>;
+	readonly dispatch: Operations["dispatch"];
 	/** Put DevHub in front of whatever the person was looking at. */
 	readonly bringToFront: () => void;
 	/** A folder opened as the person's, and selected. */
@@ -92,23 +103,24 @@ export interface CliOpensPorts {
 		target: LinkTarget | undefined,
 	) => Promise<void>;
 	/** A file link of an Agent's, opened as one of its conversation. */
-	readonly openFromConversation: (
-		agentId: AgentId,
-		path: string,
-		selection: FileSelection | undefined,
-		over: boolean,
-	) => Promise<void>;
+	readonly openFromConversation: LinkedFiles["openFromConversation"];
 	/** A linked file looked at on its machine: there or not. */
-	readonly checkLinked: (
-		machine: MachineId,
-		path: string,
-	) => Promise<ResolvedPath>;
+	readonly checkLinked: LinkedFiles["checkLinked"];
 	/** Where a relative path of an Agent's words is looked for, in order. */
-	readonly conversationFolders: (agentId: AgentId) => readonly string[];
-	readonly agentMachine: (agentId: AgentId) => MachineId;
-	readonly isOrchestratorAgent: (agentId: AgentId) => boolean;
+	readonly conversationFolders: LinkedFiles["conversationFolders"];
+	readonly agentMachine: LinkedFiles["agentMachine"];
+	readonly isOrchestratorAgent: OrchestratorHome["isOrchestratorAgent"];
 	/** Show a Workspace's Editor, at its pane, for the person. */
 	readonly showWorkspacePage: PagesShown["showWorkspacePage"];
+}
+
+/** Whose surface a terminal's key names (`CliOpens.terminalSurface`). */
+interface TerminalSurface {
+	readonly workspace: Workspace;
+	readonly machine: MachineId;
+	readonly pane: PageId | undefined;
+	readonly cwd: string | undefined;
+	readonly agentId?: AgentId;
 }
 
 /** What `devhub` opens, and the one way a file is put in an Editor. */
@@ -145,8 +157,10 @@ export class CliOpens {
 		request: ControlActivateRequest,
 		/** The machine that asks, whose terminal it names. */
 		machine: MachineId,
+		asker?: AskingCommand,
 	): Promise<OpenAnswer> {
 		const over = await this.#overTerminal(
+			new PanesWait(this.#ports, "空のエディタを開く", asker),
 			machine,
 			request.tty,
 			{ buffer: "new" },
@@ -169,12 +183,13 @@ export class CliOpens {
 	 * terminal of DevHub's.
 	 */
 	async #overTerminal(
+		wait: PanesWait,
 		machine: MachineId,
 		tty: string | undefined,
 		editor: NewEditorWindow,
 		marker: string | undefined,
 	): Promise<{ readonly waiting?: true } | undefined> {
-		const terminal = await this.#terminalPaneOf(machine, tty);
+		const terminal = await this.#terminalPaneOf(wait, machine, tty);
 		if (terminal === undefined) return undefined;
 		const window = await this.#ports
 			.layout()
@@ -209,9 +224,10 @@ export class CliOpens {
 		request: ControlOpenRequest,
 		/** The machine that asks, whose disk the path is on. */
 		machine: MachineId,
+		asker?: AskingCommand,
 	): Promise<OpenAnswer> {
 		const { path, position, waitMarkerPath } = request;
-		checkOrigin(request.origin, machine, this.#ports.model());
+		checkOrigin({ origin: request.origin, machine }, this.#ports.model());
 		// Taken before anything is selected: this is the "before" a `--wait`
 		// goes back to when its editor is closed.
 		const before = this.#ports.model().selection;
@@ -220,7 +236,7 @@ export class CliOpens {
 		// about a path that is fine over there, or a different folder that
 		// happens to exist here under the same name.
 		const target = await canonicalise(runtimeById(machine), path);
-		if (target.isDirectory) {
+		if (target.kind === "directory") {
 			if (position) {
 				throw new Refusal(
 					`${target.path} はフォルダです。行と列はファイルに付けてください。`,
@@ -244,7 +260,9 @@ export class CliOpens {
 
 		// Typed in one of DevHub's terminals: an Editor window over that
 		// terminal (`overTerminal`), with or without `--wait`.
+		const wait = new PanesWait(this.#ports, `${target.path} を開く`, asker);
 		const over = await this.#overTerminal(
+			wait,
 			machine,
 			request.tty,
 			{
@@ -270,23 +288,32 @@ export class CliOpens {
 			request.origin,
 			this.#ports.model().selectedWorkspaceId(),
 		);
+		const into =
+			destination.kind === "scratch"
+				? this.#scratchWorkspace()
+				: openWorkspaceAt(this.#ports.model(), destination.workspace);
+		await wait.free(into.id);
+		const opened = await this.openRouted(
+			destination,
+			target,
+			position,
+			waitMarkerPath === undefined
+				? undefined
+				: { marker: waitMarkerPath, machine },
+			before,
+			undefined,
+			// Run by an Agent in its pane: its act, which never takes the
+			// person's keyboard or brings the window forward. A
+			// `--wait` is someone waiting on the person's edit (a commit
+			// message): it is shown as ever.
+			waitMarkerPath === undefined && askingAgent(request.origin) !== undefined,
+		);
+		// The answer it waited for may have been no: what that means for the file.
 		return {
-			message: await this.openRouted(
-				destination,
-				target,
-				position,
-				waitMarkerPath === undefined
-					? undefined
-					: { marker: waitMarkerPath, machine },
-				before,
-				undefined,
-				// Run by an Agent in its pane: its act, which never takes the
-				// person's keyboard or brings the window forward. A
-				// `--wait` is someone waiting on the person's edit (a commit
-				// message): it is shown as ever.
-				waitMarkerPath === undefined &&
-					askingAgent(request.origin) !== undefined,
-			),
+			message:
+				wait.waitedFor(into.id) && !(await this.#ports.trusted(into))
+					? `${opened}\n${into.root} は信頼されていないので、そこにある設定は読まず、そこのプログラムを動かす言語サーバーや拡張機能は起動しません。`
+					: opened,
 		};
 	}
 
@@ -297,16 +324,9 @@ export class CliOpens {
 	 * folder. A shell in a container has no folder the machine can read, and
 	 * names none.
 	 */
-	async terminalSurface(surfaceKey: string): Promise<
-		| {
-				readonly workspace: Workspace;
-				readonly machine: MachineId;
-				readonly pane: PageId | undefined;
-				readonly cwd: string | undefined;
-				readonly agentId?: AgentId;
-		  }
-		| undefined
-	> {
+	async terminalSurface(
+		surfaceKey: string,
+	): Promise<TerminalSurface | undefined> {
 		const model = this.#ports.model();
 		const target = linkTargetOfSurface(surfaceKey);
 		if (target === undefined) return undefined;
@@ -330,7 +350,7 @@ export class CliOpens {
 		const pane = await this.#ports
 			.layout()
 			.holder(workspace.id, "terminal", (shown) => {
-				if (shown.id !== page.id) return false;
+				if (shown.id !== page.pane) return false;
 				program = shown.program;
 				return true;
 			});
@@ -352,9 +372,7 @@ export class CliOpens {
 		path: string,
 	): Promise<
 		| {
-				readonly surface: NonNullable<
-					Awaited<ReturnType<CliOpens["terminalSurface"]>>
-				>;
+				readonly surface: TerminalSurface;
 				readonly file: string;
 		  }
 		| undefined
@@ -406,7 +424,7 @@ export class CliOpens {
 				`${link.path} は、このターミナルのフォルダから見てファイルではありません。`,
 			);
 		const { surface, file } = found;
-		const selection = fileSelection(link.range);
+		const selection = link.range;
 		if (surface.agentId !== undefined) {
 			await this.#ports.openFromConversation(
 				surface.agentId,
@@ -447,20 +465,22 @@ export class CliOpens {
 
 	/**
 	 * The pane of the terminal `tty` is, on `machine`: the one showing it,
-	 * or the one it is under. The rule `pane … self` reads a caller by.
+	 * or the one it is under. The rule `pane … self` reads a caller by. Whose
+	 * it is is read first, so that only its own Workspace is waited for.
 	 */
 	async #terminalPaneOf(
+		wait: PanesWait,
 		machine: MachineId,
 		tty: string | undefined,
-	): Promise<
-		{ readonly workspaceId: WorkspaceId; readonly pane: PageId } | undefined
-	> {
+	): Promise<PaneOfWorkspace | undefined> {
 		if (tty === undefined || tty === "") return undefined;
 		for (const workspace of this.#ports.model().workspaces) {
 			if (workspace.machine !== machine) continue;
-			const pane = await this.#ports
-				.layout()
-				.holder(workspace.id, "terminal", (page) => page.program?.tty === tty);
+			const typedIn = (page: PageEntry) => page.program?.tty === tty;
+			const layout = this.#ports.layout();
+			if (!(await layout.has(workspace.id, "terminal", typedIn))) continue;
+			await wait.free(workspace.id);
+			const pane = await layout.holder(workspace.id, "terminal", typedIn);
 			if (pane !== undefined) return { workspaceId: workspace.id, pane };
 		}
 		return undefined;
@@ -480,16 +500,16 @@ export class CliOpens {
 	/**
 	 * Carry out where an open was routed: select what it lands in — beside
 	 * the Agent that asked, when it was one — and hand the file to that
-	 * Workspace's workbench. The sentence it answers with says where, and
+	 * Workspace's Editor. The sentence it answers with says where, and
 	 * why.
 	 */
 	async openRouted(
 		destination: OpenDestination,
 		target: ResolvedPath,
-		position: FileSelection | undefined,
+		position: FilePlace | undefined,
 		wait: PaneWait | undefined,
 		before: NavigationSelection,
-		reason?: "explicit",
+		reason?: NavigationReason,
 		byAgent = false,
 	): Promise<string> {
 		const focus = !byAgent;
@@ -513,8 +533,7 @@ export class CliOpens {
 		// be the one the rule actually chose.
 		const workspace = openWorkspaceAt(
 			this.#ports.model(),
-			root,
-			destination.workspace.machine,
+			destination.workspace,
 		);
 		// It lands in the Workspace's Editor, at its pane, with the keys in it
 		// (`showWorkspacePage`); an Agent of the Orchestrator row's Workspace
@@ -561,7 +580,7 @@ export class CliOpens {
 	async showInEditor(
 		workspace: Workspace,
 		target: ResolvedPath,
-		position: FileSelection | undefined,
+		position: FilePlace | undefined,
 		how: Parameters<CliOpensPorts["showWorkspacePage"]>[2],
 		wait?: PaneWait,
 	): Promise<void> {
@@ -580,10 +599,9 @@ export class CliOpens {
 	handToEditor(
 		workspace: Workspace,
 		target: ResolvedPath,
-		position: FileSelection | undefined,
+		position: FilePlace | undefined,
 		wait: PaneWait | undefined,
-		how: {
-			readonly split?: OpenSplit;
+		how: Pick<EditorOpenWire, "split"> & {
 			/** False: an Agent's open, which leaves the person's keys where they are. */
 			readonly focus?: boolean;
 		} = {},
@@ -726,8 +744,6 @@ function because(reason: OpenReason): string {
 }
 
 /** How a `--goto` position reads back in the sentence the command prints. */
-function at(position: ControlPosition | undefined): string {
-	return position === undefined
-		? ""
-		: ` (${String(position.line)} 行目 ${String(position.column)} 列目)`;
+function at(position: SourceLocation | undefined): string {
+	return position === undefined ? "" : ` (${locationWords(position)})`;
 }

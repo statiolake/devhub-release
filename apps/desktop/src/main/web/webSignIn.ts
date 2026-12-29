@@ -9,10 +9,12 @@
  * the page reads it and redeems it once.
  */
 
+import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
 import { SETTINGS_HEADINGS, PHONE_PAGE } from "../../model/settingsSections.js";
 import { settingsPath } from "../../model/menuPath.js";
 import { SIGN_IN_FRAGMENT } from "../../ipc/webWire.js";
 import { failureText } from "../../model/failure.js";
+import { timeLength } from "../../model/amounts.js";
 import { drawnLine } from "../../model/notice.js";
 import type { WebContents } from "electron";
 import { failureReason } from "../failureReason.js";
@@ -26,11 +28,16 @@ import {
 	type WebCodeWire,
 	type WebStatusWire,
 } from "../../ipc/web.js";
-import { isLoopback, isTailscaleAddress } from "../../model/webHost.js";
+import {
+	isLoopback,
+	isTailscaleAddress,
+	isTailscaleName,
+} from "../../model/webHost.js";
 import { withPort } from "./webAddresses.js";
-import type { WebListening } from "./webServer.js";
+import { RECHECK_MS, type WebListening } from "./webServer.js";
 import type { WebSessions } from "./webSessions.js";
 import { Refusal } from "../../model/refusal.js";
+import { LOOPBACK } from "../loopback.js";
 
 const NOT_FROM_A_PHONE = "スマートフォンからは開けません。";
 
@@ -57,7 +64,7 @@ function answering({ listening }: WebSignInState): WebListening | undefined {
 function failureWords(listening: WebListening | undefined): string[] {
 	return (listening?.failures ?? []).map(
 		({ address, reason }) =>
-			`${withPort(address, listening?.port ?? 0)} で待ち受けられません: ${reason}。数秒ごとに試し直しています。`,
+			`${withPort(address, listening?.port ?? 0)} で待ち受けられません: ${reason}。${timeLength(RECHECK_MS)}ごとに試し直しています。`,
 	);
 }
 
@@ -65,7 +72,7 @@ function notRunning(state: WebSignInState): string {
 	return (
 		state.problem ??
 		(failureWords(state.listening).join(" ") ||
-			"スマートフォン用ページは、DevHub の起動中と終了中には動きません。")
+			`${PHONE_PAGE}は、DevHub の起動中と終了中には動きません。`)
 	);
 }
 
@@ -103,7 +110,7 @@ export function pageAddress(
 	const own =
 		listening.addresses.find((address) => !isLoopback(address)) ??
 		listening.addresses[0] ??
-		"127.0.0.1";
+		LOOPBACK;
 	const url =
 		config.url?.replace(/\/+$/, "") ??
 		`http://${withPort(own, listening.port)}`;
@@ -125,7 +132,7 @@ export function pageAddress(
 		// `tailscale serve` reaches the loopback, but only while Tailscale is up.
 		return config.host === undefined &&
 			!onTailscale &&
-			/^https?:\/\/[^/]+\.ts\.net(:\d+)?(\/|$)/i.test(url)
+			isTailscaleName(URL.parse(url)?.hostname ?? "")
 			? {
 					url,
 					warning: `このマシンに Tailscale のアドレスがありません。Tailscale が切断されていると、${NOT_FROM_A_PHONE}Tailscale を起動して接続してください。`,
@@ -136,14 +143,14 @@ export function pageAddress(
 	if (config.host !== undefined) {
 		return {
 			url,
-			warning: `${NOT_FROM_A_PHONE}settings.toml の [web] host が "${config.host}" なので、このマシンの中でだけ待ち受けています。host の行を消して設定を再読み込みすると、Tailscale のアドレスでも待ち受けます。tailscale serve を使うなら、[web] url にその https のアドレスを設定してください。`,
+			warning: `${NOT_FROM_A_PHONE}${SETTINGS_FILE_NAME} の [web] host が "${config.host}" なので、このマシンの中でだけ待ち受けています。host の行を消して設定を再読み込みすると、Tailscale のアドレスでも待ち受けます。tailscale serve を使うなら、[web] url にその https のアドレスを設定してください。`,
 		};
 	}
 	// One found and not listened on is said as that failure.
 	if (onTailscale) return { url, warning: NOT_FROM_A_PHONE };
 	return {
 		url,
-		warning: `${NOT_FROM_A_PHONE}このマシンに Tailscale のアドレスがないので、このマシンの中でだけ待ち受けています。Tailscale を起動して接続すると、数秒でそのアドレスでも待ち受けます。`,
+		warning: `${NOT_FROM_A_PHONE}このマシンに Tailscale のアドレスがないので、このマシンの中でだけ待ち受けています。Tailscale を起動して接続すると、${timeLength(RECHECK_MS)}以内にそのアドレスでも待ち受けます。`,
 	};
 }
 

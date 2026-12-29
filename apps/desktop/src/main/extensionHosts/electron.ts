@@ -5,11 +5,11 @@
  * requests, and where the host program is on each place.
  */
 
+import type { PortPair } from "../../ipc/eventPort.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { HELPERS } from "../process/helpers.js";
 import { deliveredDirectory } from "../runtime/machineHome.js";
-import { join } from "node:path";
 import { electron } from "../electron.js";
 import { builtPath } from "../shell/appRoot.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
@@ -23,33 +23,29 @@ import {
 	PAGE_HOST_HOST_CALLS,
 } from "../../ipc/extensionHostPages.js";
 import { answerCalls, type PageAnswers } from "../pageIpc.js";
-import { STREAM_STDERR_BYTES } from "../terminal/streamRun.js";
+import { stderrEnd } from "../../model/programSaid.js";
 import type { RegionInstance } from "../shell/regionInstances.js";
 import {
 	deliverHostScript,
+	hostProgram,
 	readHostScript,
 	type HostScript,
 } from "./delivery.js";
-import type {
-	ExtensionHosts,
-	MeshChannel,
-	PageEnds,
-	UiHostProcess,
-} from "./hosts.js";
+import type { ExtensionHosts, PageEnds, UiHostProcess } from "./hosts.js";
 import { keptUnlessFailed } from "../../model/keptUnlessFailed.js";
 
 /** The app's build of the host program. */
 export const HOST_DIRECTORY = builtPath("extensionHost");
 
 /** A pair of ports, Electron's. */
-export function electronChannel(): MeshChannel {
+export function electronChannel(): PortPair {
 	return new electron.MessageChannelMain();
 }
 
 /** The UI host: the host program as a utility process, `--ui`. */
 export function electronUiHost(): UiHostProcess {
 	const child = electron.utilityProcess.fork(
-		join(HOST_DIRECTORY, "host.js"),
+		hostProgram(HOST_DIRECTORY),
 		[roleFlag("ui")],
 		{
 			serviceName: HELPERS.uiHost.serviceName,
@@ -62,13 +58,12 @@ export function electronUiHost(): UiHostProcess {
 	);
 	// Its stdout and stderr are the host's log of last resort; kept in
 	// main's, as the process host's are.
-	const logged = (chunk: Buffer) =>
-		process.stderr.write(`[ui host] ${chunk.toString("utf8")}`);
-	child.stdout?.on("data", logged);
-	let stderr = Buffer.alloc(0);
-	child.stderr?.on("data", (chunk: Buffer) => {
-		logged(chunk);
-		stderr = Buffer.concat([stderr, chunk]).subarray(-STREAM_STDERR_BYTES);
+	const logged = (chunk: string) => process.stderr.write(`[ui host] ${chunk}`);
+	for (const stream of [child.stdout, child.stderr])
+		stream?.setEncoding("utf8").on("data", logged);
+	let stderr = "";
+	child.stderr?.on("data", (chunk: string) => {
+		stderr = stderrEnd(stderr, chunk);
 	});
 	return {
 		connect: (message, port) =>
@@ -77,7 +72,7 @@ export function electronUiHost(): UiHostProcess {
 		kill: () => {
 			child.kill();
 		},
-		lastStderr: () => stderr.toString("utf8"),
+		lastStderr: () => stderr,
 	};
 }
 

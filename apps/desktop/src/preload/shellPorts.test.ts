@@ -11,7 +11,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EXTENSION_HOST_PORT_MESSAGE } from "../ipc/extensionHost.js";
 import { EXTENSION_HOST_PORT_CHANNEL } from "../ipc/extensionHostPages.js";
 import { RegionInstance } from "../main/shell/regionInstances.js";
-import type { DocumentOutbox } from "../main/shell/documentOutbox.js";
+import { fakeOf } from "../model/fake.testKit.js";
+import type { RegionDocument } from "../main/shell/regionInstances.js";
 
 const listeners = vi.hoisted(
 	() => new Map<string, (event: unknown, ...args: unknown[]) => void>(),
@@ -48,19 +49,19 @@ describe("an instance's port to the extension hosts", () => {
 		await import("./shell.js");
 		// What main posts, exactly as `RegionInstance.postPort` posts it.
 		const sent: { channel: string; message: unknown; ports: unknown[] }[] = [];
-		const contents = {
+		const contents = fakeOf<RegionDocument>("RegionDocument", {
 			isDestroyed: () => false,
 			postMessage: (channel: string, message: unknown, ports: unknown[]) =>
 				sent.push({ channel, message, ports }),
-		} as unknown as DocumentOutbox;
+		});
 		const end = { generation: 2, peer: { kind: "ui" } };
-		const port = { close: () => undefined };
+		const port = fakeOf<Electron.MessagePortMain>("MessagePortMain", {});
 		new RegionInstance(
 			7,
 			"pageHost",
 			aWorkspaceId("w1"),
 			() => contents,
-		).postPort(end, port as unknown as Electron.MessagePortMain);
+		).postPort(end, port);
 		expect(sent).toHaveLength(1);
 		const listener = listeners.get(EXTENSION_HOST_PORT_CHANNEL);
 		if (listener === undefined) throw new Error("the preload never listened");

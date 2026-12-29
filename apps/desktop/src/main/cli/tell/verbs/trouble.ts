@@ -15,12 +15,19 @@ import type { TellPorts, TellClock, TellAnswer } from "../ports.js";
 import type { VerbTable, TellCall } from "../call.js";
 import type { TellCommand } from "../command.js";
 import type { Task } from "../../../../model/tasks.js";
-import type { Trouble } from "../../../../model/troubles.js";
+import {
+	type Trouble,
+	troubleJson,
+	troubleTitle,
+} from "../../../../model/troubles.js";
 import { openTroublesOn } from "../../../../model/forMaster.js";
-import { TROUBLE_IS } from "../../../../model/ruleCards.js";
+import { TROUBLE_IS, TROUBLE_BLOCKS } from "../../../../model/ruleCards.js";
 import { Refusal } from "../../../../model/refusal.js";
 import { taskLine } from "../words/task.js";
 import { troubleLines, troubleStateWord } from "../words/trouble.js";
+import { WORDS_TO_TASK } from "../words/raised.js";
+
+const MASTERS_QUESTIONS = "マスターへの問いはエスカレーションです: ";
 
 type Ports = Pick<TellPorts, "orchestrator" | "taskStore">;
 
@@ -70,7 +77,7 @@ async function troubleNew(
 		// A separate report from no task names none (0, as DevHub's own).
 		taskId: task ?? 0,
 		blocking: command.blocking && task !== undefined,
-		title: command.title,
+		title: troubleTitle(command.title),
 		markdown: command.body,
 		origin: call.origin(),
 		...(callerId === undefined ? {} : { raisedBy: callerId }),
@@ -80,8 +87,8 @@ async function troubleNew(
 		const same = raise.report;
 		const n = String(same.id);
 		return {
-			message: `困りごとは上げていません: すでに開いている困りごと trouble ${n}「${same.title}」と同じ不具合だと判断しました。足すことがあれば trouble show ${n} で読み、trouble edit ${n} --body - で書き足してください (本文は置き換わるので、元の本文も含めて書く)。${command.blocking && task !== undefined && done === undefined ? `${taskMark(task)} は止めていません。` : ""}作業を続けてください。`,
-			data: same,
+			message: `困りごとは上げていません: すでに開いている困りごと ${troubleRef(same.id)}「${same.title}」と同じ不具合だと判断しました。足すことがあれば trouble show ${n} で読み、trouble edit ${n} --body - で書き足してください (本文は置き換わるので、元の本文も含めて書く)。${command.blocking && task !== undefined && done === undefined ? `${taskMark(task)} は止めていません。` : ""}作業を続けてください。`,
+			data: troubleJson(same),
 		};
 	}
 	const made = raise.report;
@@ -91,18 +98,21 @@ async function troubleNew(
 			: ` ${taskMark(done.id)} はもう閉じているので、タスクから離して上げました。`;
 	return {
 		message: made.blocking
-			? `困りごと trouble ${String(made.id)}「${made.title}」を ${taskMark(made.taskId)} に上げました (--blocking)。タスクはマスターが扱うまで止まります。この番を終えてください。`
-			: `困りごと trouble ${String(made.id)}「${made.title}」を別タスク ${taskMark(made.taskId)}${made.about === undefined ? "" : ` (${taskMark(made.about)} について)`} に上げました。作業を続けてください。${doneWords}`,
-		data: made,
+			? `困りごと ${troubleRef(made.id)}「${made.title}」を ${taskMark(made.taskId)} に上げました (--blocking。${TROUBLE_BLOCKS})。この番を終えてください。`
+			: `困りごと ${troubleRef(made.id)}「${made.title}」を別タスク ${taskMark(made.taskId)}${made.about === undefined ? "" : ` (${taskMark(made.about)} について)`} に上げました。作業を続けてください。${doneWords}`,
+		data: troubleJson(made),
 	};
 }
 
-/** The open troubles, each once with the tasks it is on, by number. */
-function openTroubles(ports: Ports): readonly {
+/** A trouble, and the tasks it is on. */
+interface TroubleOnTasks {
 	readonly report: Trouble;
-	readonly tasks: readonly Task[];
-}[] {
-	const found = new Map<TroubleId, { report: Trouble; tasks: Task[] }>();
+	readonly tasks: Task[];
+}
+
+/** The open troubles, each once with the tasks it is on, by number. */
+function openTroubles(ports: Ports): readonly TroubleOnTasks[] {
+	const found = new Map<TroubleId, TroubleOnTasks>();
 	const reports = ports.taskStore.troubles();
 	for (const task of ports.taskStore.tasks())
 		for (const report of openTroublesOn(task.id, reports)) {
@@ -131,7 +141,7 @@ function troubleList(
 	return {
 		message:
 			all.length === 0
-				? `${task === undefined ? "" : `${taskMark(task)} に`}開いている困りごとはありません (${TROUBLE_IS}。マスターへの問いはエスカレーションです: escalation list)。`
+				? `${task === undefined ? "" : `${taskMark(task)} に`}開いている困りごとはありません (${TROUBLE_IS}。${MASTERS_QUESTIONS}escalation list)。`
 				: all
 						.map(
 							({ report, tasks: on }) =>
@@ -151,7 +161,7 @@ function troubleShow(ports: Ports, id: TroubleId): TellAnswer {
 	const found = openTroubles(ports).find((one) => one.report.id === id);
 	if (found === undefined)
 		throw new Refusal(
-			`${troubleRef(id)} は開いている困りごとではありません (扱い済みか、いまはどのタスクも止めていないか、その番号がない)。開いているものは trouble list で見てください。マスターへの問いはエスカレーションです: escalation show ${String(id)}。`,
+			`${troubleRef(id)} は開いている困りごとではありません (扱い済みか、いまはどのタスクも止めていないか、その番号がない)。開いているものは trouble list で見てください。${MASTERS_QUESTIONS}escalation show ${String(id)}。`,
 		);
 	const { board } = ports.orchestrator;
 	const report = board.troubleWire(found.report);
@@ -174,8 +184,10 @@ function troubleScreen(
 	const { id, reason } = command;
 	if (command.verdict === "release")
 		return {
-			message: `trouble ${String(id)} をマスターに上げました。`,
-			data: ports.orchestrator.troubles.releaseTrouble(id, { by, reason }),
+			message: `${troubleRef(id)} をマスターに上げました。`,
+			data: troubleJson(
+				ports.orchestrator.troubles.releaseTrouble(id, { by, reason }),
+			),
 		};
 	const { report, told } = ports.orchestrator.troubles.answerTrouble(id, {
 		by,
@@ -183,8 +195,8 @@ function troubleScreen(
 		reason,
 	});
 	return {
-		message: `trouble ${String(id)} を閉じました。${told ? "言葉はタスクに伝えます。" : "言葉はどこにも送っていません (DevHub が上げたものか、タスクが閉じています)。"}理由は困りごとに残しました。`,
-		data: report,
+		message: `${troubleRef(id)} を閉じました。${told ? WORDS_TO_TASK : "言葉はどこにも送っていません (DevHub が上げたものか、タスクが閉じています)。"}理由は困りごとに残しました。`,
+		data: troubleJson(report),
 	};
 }
 
@@ -204,8 +216,8 @@ function troubleSeparate(
 		...(command.reason === undefined ? {} : { reason: command.reason }),
 	});
 	return {
-		message: `trouble ${String(moved.id)} を別タスク ${taskMark(moved.taskId)} に移しました。${taskMark(moved.about ?? 0)} はそのまま続きます。`,
-		data: moved,
+		message: `${troubleRef(moved.id)} を別タスク ${taskMark(moved.taskId)} に移しました。${taskMark(moved.about ?? 0)} はそのまま続きます。`,
+		data: troubleJson(moved),
 	};
 }
 
@@ -230,7 +242,7 @@ function troubleEdit(
 		by,
 	);
 	return {
-		message: `trouble ${String(revised.id)}「${revised.title}」を書き直しました。状態はそのままで、マスターには新しい文面が見えます (前の文面は版 ${String(revised.revisions?.length ?? 0)} として残っています)。`,
-		data: revised,
+		message: `${troubleRef(revised.id)}「${revised.title}」を書き直しました。状態はそのままで、マスターには新しい文面が見えます (前の文面は版 ${String(revised.revisions?.length ?? 0)} として残っています)。`,
+		data: troubleJson(revised),
 	};
 }

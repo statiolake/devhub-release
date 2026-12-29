@@ -3,6 +3,7 @@
  * told, and what it asks.
  */
 
+import { DEVHUB_SUBJECT } from "../../../../model/subject.js";
 import { anEscalationRecord } from "../../../../model/escalations.testKit.js";
 import {
 	aToolEntry,
@@ -17,12 +18,12 @@ import { describe, expect, it, vi } from "vitest";
 import { COMMANDS } from "../../../../model/commands.js";
 import { parseTellArguments, type TellCommand } from "../command.js";
 import type { Escalation } from "../../../../model/escalations.js";
-import type {
-	EntryId,
-	PendingRequest,
-	Question,
-	RequestId,
-	TranscriptEntry,
+import {
+	type EntryId,
+	type PendingRequest,
+	type Question,
+	type RequestId,
+	requestId,
 } from "../../../../model/conversation.js";
 import { parsePaneOrigin } from "../../../../model/paneOrigin.js";
 import {
@@ -36,6 +37,13 @@ import {
 	PAST,
 	desktop,
 } from "../service.testKit.js";
+
+/** `devhub --tell agent wait --any`, given up after a second. */
+const waitsForAny = (
+	service: Parameters<typeof viaSocket>[0],
+	coordinator: Parameters<typeof viaSocket>[2],
+) =>
+	viaSocket(service, ["agent", "wait", "--any", "--timeout", "1"], coordinator);
 
 describe("what an agent is told, asked and answered", () => {
 	it("resolves an agent by id prefix or name, and says when it cannot", async () => {
@@ -94,20 +102,26 @@ describe("what an agent is told, asked and answered", () => {
 		expect((await ask(undefined)).message).toBe("config.toml");
 	});
 
-	it("says what is sent is held only when a turn was running before it", async () => {
+	it("says what is sent is held where the Agent cannot take it now, and until when", async () => {
 		const { service, conversation } = setup();
 		const send = () =>
 			service.run({ verb: "agent-send", agent: "aaaa", text: "hi" }, undefined);
 		expect((await send()).message).toContain("(番が終わるまで保留)");
 		conversation.state = "idle";
 		// Sent to an idle agent, it starts the turn.
-		vi.spyOn(conversation, "submit").mockImplementation(() => {
+		const submit = vi.spyOn(conversation, "submit").mockImplementation(() => {
 			conversation.state = "running";
-			return Promise.resolve();
+			return Promise.resolve("written");
 		});
 		const answer = await send();
 		expect(answer.message).not.toContain("保留");
 		expect(answer.data).toMatchObject({ queued: false });
+		// No turn runs, and it waits all the same: its CLI is starting.
+		submit.mockRestore();
+		conversation.state = "connecting";
+		const held = await send();
+		expect(held.message).toContain("(受け取れるようになりしだい届きます)");
+		expect(held.data).toMatchObject({ queued: true });
 	});
 
 	it("refuses at once to tell a terminal agent anything, to wait for it or to read it", async () => {
@@ -163,7 +177,7 @@ describe("what an agent is told, asked and answered", () => {
 			aToolEntry({
 				id: "e4" as EntryId,
 				tool: "Bash",
-				title: "npm test",
+				title: { target: "npm test" },
 				status: "succeeded",
 			}),
 		];
@@ -289,10 +303,13 @@ describe("what an agent is told, asked and answered", () => {
 	});
 
 	describe("a permission prompt, passed on by the leader", () => {
-		const SUBJECT = "permission agent=aaaa1111-0000 request=req-2";
+		const ASKED = {
+			agentId: anAgentId("aaaa1111-0000"),
+			request: requestId("req-2"),
+		};
 		const answered = (
 			by?: NonNullable<Escalation["answer"]>["by"],
-			subject = SUBJECT,
+			asked = ASKED,
 		): Escalation =>
 			anEscalationRecord({
 				id: escalationId(7),
@@ -301,9 +318,9 @@ describe("what an agent is told, asked and answered", () => {
 				origin: "devhub",
 				kind: "question",
 				condition: {
-					subject: "devhub",
+					subject: DEVHUB_SUBJECT,
 					kind: "permission",
-					marks: subject.replace(/^permission /u, ""),
+					marks: asked,
 				},
 				question: { markdown: "rm -rf build", at: 0, options: ["Allow"] },
 				answer: {
@@ -335,7 +352,7 @@ describe("what an agent is told, asked and answered", () => {
 
 		it("refuses it until the person has answered the escalation DevHub raised for that request", async () => {
 			const { conversation, run } = leader([
-				answered(undefined, "permission agent=aaaa1111-0000 request=other"),
+				answered(undefined, { ...ASKED, request: requestId("other") }),
 			]);
 			await expect(run()).rejects.toThrow(
 				/Claude 1 の許可の確認 req-2 にマスターはまだ答えていません/u,
@@ -509,13 +526,10 @@ describe("agent read, long entries", () => {
 				id: "e4" as EntryId,
 				blocks: [{ kind: "text", markdown: LONG }],
 			}),
-			{
-				kind: "tool",
-				id: "e5",
-				parent: null,
-				tool: "Bash",
-				title: "make test",
-				status: "completed",
+			aToolEntry({
+				id: "e5" as EntryId,
+				title: { target: "make test" },
+				status: "failed",
 				output: [
 					{
 						kind: "command",
@@ -525,7 +539,7 @@ describe("agent read, long entries", () => {
 						interrupted: false,
 					},
 				],
-			} as unknown as TranscriptEntry,
+			}),
 		];
 		return made;
 	}
@@ -542,7 +556,7 @@ describe("agent read, long entries", () => {
 			`${"x".repeat(1999)}… (省略。全 12,340 文字: devhub --tell agent read aaaa1111-0000 --entry e4)`,
 		);
 		expect(lines).toContain(
-			"[Bash] make test (completed) (省略。全 60 文字: devhub --tell agent read aaaa1111-0000 --entry e5)",
+			"[Bash] make test (failed) (省略。全 57 文字: devhub --tell agent read aaaa1111-0000 --entry e5)",
 		);
 		expect(lines).toContain("On it.");
 		expect(answer.data).toMatchObject({
@@ -574,7 +588,7 @@ describe("agent read, long entries", () => {
 		);
 		expect(full.message).toContain(LONG);
 		expect(full.message).toContain(
-			"[Bash] make test (completed)\n1 failed\n[stderr]\nboom\n[exit 1]",
+			"[Bash] make test (failed)\n1 failed\n[stderr]\nboom\n[exit 1]",
 		);
 		expect(full.message).not.toContain("truncated");
 		expect(full.data).toMatchObject({
@@ -613,15 +627,9 @@ describe("agent read, long entries", () => {
 			["agent", "read", "aaaa", "--entry", "e2"],
 			coordinator,
 		);
-		expect(
-			(
-				await viaSocket(
-					service,
-					["agent", "wait", "--any", "--timeout", "1"],
-					coordinator,
-				)
-			).data,
-		).toMatchObject({ reached: false });
+		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+			reached: false,
+		});
 		// ...and reading one does not mark what came after it as read.
 		conversation.log = [...conversation.log, said("e6")];
 		await viaSocket(
@@ -629,15 +637,10 @@ describe("agent read, long entries", () => {
 			["agent", "read", "aaaa", "--entry", "e6"],
 			coordinator,
 		);
-		expect(
-			(
-				await viaSocket(
-					service,
-					["agent", "wait", "--any", "--timeout", "1"],
-					coordinator,
-				)
-			).data,
-		).toMatchObject({ reached: true, ready: [{ since: "e5", cursor: "e6" }] });
+		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+			reached: true,
+			ready: [{ since: "e5", cursor: "e6" }],
+		});
 	});
 });
 
@@ -748,7 +751,7 @@ describe("no command line answers a permission prompt", () => {
 		const body = source.slice(permission, prompt);
 		expect(body).toContain('call.who() !== "leader"');
 		expect(body).toContain("const answered = promptAnswered(");
-		expect(body).toContain("permissionMarks(agent.id, request.id)");
+		expect(body).toContain("agentId: agent.id,\n\t\trequest: request.id,");
 		expect(body).toMatch(/if \(answered === undefined\)\s+throw new Refusal/u);
 	});
 

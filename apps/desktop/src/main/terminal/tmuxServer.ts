@@ -8,6 +8,9 @@
  * server dies (`serverDied`).
  */
 
+import { settingsPath } from "../../model/menuPath.js";
+import { TMUX_SOCKET } from "../../model/settingsSections.js";
+import type { TmuxTerminalRuntimeOptions } from "./tmux.js";
 import { PTY_SESSION_TARGET } from "../pty/tmux/names.js";
 import { serverConfig } from "../pty/tmux/serverConfig.js";
 import type { Runtime } from "../runtime/runtime.js";
@@ -27,8 +30,9 @@ import {
 	CancellationToken,
 	portFailure,
 	type ClientInfo,
+	type ReportAnomaly,
 } from "./ports.js";
-import { lookAtServer, type ServerLook } from "./serverLook.js";
+import { lookAtServer, type ServerLook, serverRuns } from "./serverLook.js";
 import {
 	serverEnvironmentSource,
 	listedEnvironmentNames,
@@ -147,6 +151,11 @@ export interface ServerCalls {
 	run(args: readonly string[], stdin?: Uint8Array): Promise<TmuxOutput>;
 	/** What it said, its refusal thrown. */
 	must(args: readonly string[]): Promise<TmuxOutput>;
+	/** `must`, of a server that may not be running: undefined where none is. */
+	ifUp(
+		args: readonly string[],
+		stdin?: Uint8Array,
+	): Promise<TmuxOutput | undefined>;
 	/** The same with a time of its own, from now. */
 	again(): ServerCalls;
 }
@@ -187,8 +196,10 @@ export class TmuxServer {
 			readonly timeoutMs: number;
 			/** `TmuxTerminalRuntimeOptions.serverVersion`. */
 			readonly version: string | undefined;
-			readonly themeEnvironment: () => Readonly<Record<string, string>>;
-			readonly reportAnomaly: (failure: unknown, what: string) => void;
+			readonly themeEnvironment: NonNullable<
+				TmuxTerminalRuntimeOptions["themeEnvironment"]
+			>;
+			readonly reportAnomaly: ReportAnomaly;
 		},
 	) {
 		this.effective = o.socket;
@@ -237,6 +248,12 @@ export class TmuxServer {
 				const output = await run(args);
 				if (!output.success) throw output.refusal();
 				return output;
+			},
+			ifUp: async (args, stdin) => {
+				const output = await run(args, stdin);
+				if (output.success) return output;
+				if (output.noServer) return undefined;
+				throw output.refusal();
 			},
 			again: () => this.calls(socket, cancel),
 		};
@@ -347,7 +364,7 @@ export class TmuxServer {
 					`When what runs on it is done, stop it with \`${stop}\`, or name another tmux socket in DevHub's settings (runtimes.tmux_socket_name).`,
 				shown:
 					`${serverOn(machine, socket)}、DevHub が起動したものではないため使用しません。` +
-					`中のプログラムを終えてから \`${stop}\` で止めるか、設定で tmux のソケット名を変えてください。`,
+					`中のプログラムを終えてから \`${stop}\` で止めるか、${settingsPath("Terminal", TMUX_SOCKET)} で別の名前にしてください。`,
 			},
 		});
 	}
@@ -375,15 +392,12 @@ export class TmuxServer {
 		cancel: CancellationToken,
 		deadline: OperationDeadline,
 	): Promise<ClientInfo[]> {
-		const output = await this.calls(this.socket(), cancel, deadline).run([
+		const output = await this.calls(this.socket(), cancel, deadline).ifUp([
 			"list-clients",
 			"-F",
 			CLIENT_FORMAT,
 		]);
-		if (!output.success) {
-			if (output.noServer) return [];
-			throw output.refusal();
-		}
+		if (output === undefined) return [];
 		return parseRecords(output.stdout, CLIENT_FIELDS.length).map((record) => ({
 			tty: record[0] ?? "",
 			session: record[1] ?? "",
@@ -434,7 +448,7 @@ export class TmuxServer {
 		let server = await this.look(at);
 		// A server this DevHub starts is started with its environment
 		// (`startServer`).
-		const started = server.serverPid === "";
+		const started = !serverRuns(server);
 		if (started) {
 			await this.startServer(at);
 			server = await this.look(at);
@@ -501,11 +515,8 @@ export class TmuxServer {
 	 * on the session again from each client that attaches — this DevHub's.
 	 */
 	private async stateServerEnvironment(at: ServerCalls): Promise<void> {
-		const listing = await at.run(["show-environment", "-g"]);
-		if (!listing.success) {
-			if (listing.noServer) return;
-			throw listing.refusal();
-		}
+		const listing = await at.ifUp(["show-environment", "-g"]);
+		if (listing === undefined) return;
 		// The PTY session's own variables, which shadow the global ones: an
 		// earlier DevHub's, kept by `new-session -e` (`sessionEnvironmentRemoved`).
 		// No session yet: nothing to take off.
@@ -524,21 +535,16 @@ export class TmuxServer {
 						listedEnvironmentNames(session.stdout.toString("utf8")),
 					)
 				: "");
-		const output = await at.run(
-			["source-file", "-"],
-			Buffer.from(source, "utf8"),
-		);
-		if (!output.success && !output.noServer) throw output.refusal();
+		await at.ifUp(["source-file", "-"], Buffer.from(source, "utf8"));
 	}
 
 	/** `TmuxTerminalRuntime.publishSettings`. */
 	async stateSettings(at: ServerCalls, historyLines: number): Promise<void> {
 		const theme = themeEnvironmentArgs(this.o.themeEnvironment());
-		const output = await at.run([
+		await at.ifUp([
 			...historyLimitArgs(historyLines),
 			...(theme.length === 0 ? [] : [";", ...theme]),
 		]);
-		if (!output.success && !output.noServer) throw output.refusal();
 	}
 
 	/**

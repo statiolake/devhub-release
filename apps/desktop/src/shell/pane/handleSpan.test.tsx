@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
 /**
- * A row under a pane's handle keeps the handle's widest clear
- * (`--handle-span`, `tokens.css`): the handle with everything it can hold
- * is no wider than that, and a page's own tabs end an inset short of it. So no tab reaches the handle's box.
+ * What a page has in its pane's top right corner makes room for the handle
+ * in one of two ways (`tokens.css`): a row across the page's top ends before
+ * it (`--handle-room`, which holds the handle at its widest,
+ * `--handle-span`), and anything else starts under it (`--handle-line`).
  */
 
 import { aPageId } from "../../model/ids.testKit";
@@ -11,7 +12,9 @@ import { cleanup, render } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { PaneHandle } from "./PaneHandle";
-import { readSheet } from "../../../test/sheet";
+import { readSheet, rulesOf, stylesheets } from "../../../test/sheet";
+import { HANDLE_HEIGHT } from "./handleZone";
+import { PANE_INSET } from "../../model/windowLayout";
 
 afterEach(cleanup);
 
@@ -52,13 +55,61 @@ describe("the handle's span", () => {
     expect(widest).toBeLessThanOrEqual(px("--handle-span"));
   });
 
-  it("is what a page's own tabs keep clear, and an inset", () => {
-    const css = readSheet("src/shell/styles/macos.css");
-    const rule = /\.mac-inner-tabs \{[^}]*\}/u.exec(css)?.[0] ?? "";
-    expect(rule.replace(/\s+/gu, " ")).toMatch(
-      /padding: 0 calc\(var\(--handle-span\) \+ var\(--inset\)[^;]*\) 0 var\(--inset\);/u,
+  it("and the inset are a row's room, at most half of the row", () => {
+    expect(TOKENS).toContain(
+      "--handle-room: min(calc(var(--handle-span) + var(--inset)), 50%);",
     );
   });
+
+  it("has a line as low as the handle, an inset over it and one under", () => {
+    expect(px("--control-height-small")).toBe(HANDLE_HEIGHT);
+    expect(px("--space-2")).toBe(PANE_INSET);
+    expect(TOKENS).toMatch(/--inset: var\(--space-2\);/u);
+    expect(TOKENS).toContain(
+      "--handle-line: calc(2 * var(--inset) + var(--control-height-small));",
+    );
+  });
+
+  const RULES = stylesheets("src").flatMap((path) => rulesOf(readSheet(path)));
+  const says = (selector: string, property: string): string[] =>
+    RULES.filter((rule) => rule.selector.endsWith(selector)).flatMap((rule) =>
+      [...rule.body.matchAll(/([\w-]+):\s*([^;]+);/gu)]
+        .filter(([, name]) => name === property)
+        .map(([, , value]) => value!),
+    );
+
+  it.each([
+    [".mac-inner-tabs", "padding"],
+    [".group-members", "padding"],
+    [".ended-conversation-head", "padding"],
+    [".lsp-trace-bar:first-child", "padding-inline-end"],
+    [
+      '.conversation-subagent-pane[data-place="maximized"] .conversation-subagent-pane-header',
+      "padding-inline-end",
+    ],
+    [
+      '.devhub-extension-page-pane:last-child > [data-type="toolbar"] > .mac-toolbar',
+      "padding-inline-end",
+    ],
+  ])("a row across a page's top ends before it: %s", (selector, property) => {
+    expect(says(selector, property).join(" ")).toContain("var(--handle-room)");
+  });
+
+  it.each([
+    [".conversation-subagent-column", "padding-top"],
+    [".conversation-transcript", "padding"],
+    [".find-bar", "top"],
+    [".orchestrator-request-composer", "top"],
+    [".orchestrator-graph-fit", "margin"],
+    [".orchestrator-graph", "scroll-padding-top"],
+  ])(
+    "anything else in the corner starts under it: %s",
+    (selector, property) => {
+      expect(says(selector, property).join(" ")).toContain(
+        "var(--handle-line)",
+      );
+    },
+  );
 
   // Seen in use: 戻る closed the whole pane, and was refused while the
   // terminal beneath ran the command that had opened the page.

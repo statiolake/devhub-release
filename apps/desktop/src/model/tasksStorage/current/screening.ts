@@ -1,5 +1,6 @@
 /** What a stored escalation and a stored trouble both say of where they come from (`Reported`), read back. */
 
+import { reportActorWritten } from "../../screening.js";
 import { isRecord } from "../../record.js";
 import { agentIdWritten } from "../../ids.js";
 import type { Reported } from "../../screening.js";
@@ -11,6 +12,9 @@ export function reportedFrom(
   const { screening } = value;
   const raisedBy = agentIdWritten(value["raisedBy"]);
   const released = isRecord(screening) ? screening["released"] : undefined;
+  const releasedBy = isRecord(released)
+    ? reportActorWritten(released["by"])
+    : undefined;
   return {
     ...(raisedBy === undefined ? {} : { raisedBy }),
     ...(isRecord(screening)
@@ -18,12 +22,12 @@ export function reportedFrom(
           screening:
             isRecord(released) &&
             typeof released["at"] === "number" &&
-            typeof released["by"] === "string" &&
+            releasedBy !== undefined &&
             typeof released["reason"] === "string"
               ? {
                   released: {
                     at: released["at"],
-                    by: released["by"],
+                    by: releasedBy,
                     reason: released["reason"],
                   },
                 }

@@ -8,6 +8,7 @@
  * line, a compaction with its summary, and an `ai-title`.
  */
 
+import { hushed } from "../../../../model/console.testKit.js";
 import { sessionId } from "../../../../model/ids.js";
 import { readsTexts } from "../../../runtime/textFile.testKit.js";
 import { describe, it, expect, vi } from "vitest";
@@ -171,8 +172,7 @@ describe("a Claude session read back as history", () => {
 			readFile: readsTexts(() => "x".repeat(33 * 1024 * 1024)),
 		} as Runtime;
 		const lines = await claudeHistory(
-			runtime,
-			CLAUDE,
+			{ runtime, profile: CLAUDE },
 			"/work/project",
 			sessionId("big"),
 		);
@@ -194,8 +194,7 @@ describe("a Claude session read back as history", () => {
 		const runtime = fakeRuntime("/home/testuser");
 		await expect(
 			claudeHistory(
-				runtime,
-				CLAUDE,
+				{ runtime, profile: CLAUDE },
 				"/work/project",
 				sessionId("missing-session"),
 			),
@@ -257,24 +256,20 @@ describe("a Claude session read back as history", () => {
 			...fakeRuntime("/home/testuser"),
 			readFile: readsTexts(() => text),
 		} as Runtime;
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-		try {
-			const lines = await claudeHistory(
-				runtime,
-				CLAUDE,
-				"/work/project",
-				SESSION,
-			);
-			expect(
-				lines.map(
-					(line) =>
-						(JSON.parse(line) as { record: { uuid?: string } }).record.uuid,
-				),
-			).toEqual([undefined, "u2", "a1", "a2", "u3", "a3", "c1", "u6", "a5"]);
-			expect(warn).toHaveBeenCalledTimes(1);
-		} finally {
-			warn.mockRestore();
-		}
+		const warn = hushed("warn");
+
+		const lines = await claudeHistory(
+			{ runtime, profile: CLAUDE },
+			"/work/project",
+			SESSION,
+		);
+		expect(
+			lines.map(
+				(line) =>
+					(JSON.parse(line) as { record: { uuid?: string } }).record.uuid,
+			),
+		).toEqual([undefined, "u2", "a1", "a2", "u3", "a3", "c1", "u6", "a5"]);
+		expect(warn).toHaveBeenCalledTimes(1);
 	});
 });
 

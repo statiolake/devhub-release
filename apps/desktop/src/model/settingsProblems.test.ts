@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { settingsPath } from "./menuPath.js";
-import { settingsCondition, untrustedCondition } from "./settingsProblems.js";
+import {
+  packagesCondition,
+  settingsCondition,
+  untrustedCondition,
+} from "./settingsProblems.js";
 
 describe("the settings tree's standing notice", () => {
   const program = {
@@ -106,5 +110,23 @@ describe("what a folder goes without for want of trust", () => {
     expect(without(["gopls"], [], ["a.toml"]).technical).toBe(
       without(["gopls", "taplo"], ["Tasks"], ["a.toml"]).technical,
     );
+  });
+});
+
+describe("the packages that could not be installed", () => {
+  it("gives a cause one stop, whichever language it is in", () => {
+    const failed = (message: string) => ({
+      file: "gopls",
+      kind: "package" as const,
+      server: "gopls",
+      message,
+    });
+    expect(
+      packagesCondition([
+        failed("The registry is down."),
+        failed("止まった。"),
+        failed("理由なし"),
+      ])!.detail,
+    ).toBe("The registry is down.止まった。理由なし。");
   });
 });

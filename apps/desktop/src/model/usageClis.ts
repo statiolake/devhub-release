@@ -3,9 +3,12 @@ import { joined } from "./japaneseSpacing.js";
 import {
   accountWindows,
   type ExtraUsage,
+  type PlanLimitWindow,
+  planLimitWindow,
+  type UsageReading,
   type UsageWindow,
   usageWindowWords,
-  hasReset,
+  usedUpTo,
   type SeenUsageWindow,
 } from "./usage.js";
 
@@ -63,6 +66,25 @@ export interface CliLimits {
   readonly problem?: { readonly at: number; readonly text: string };
 }
 
+/**
+ * What a CLI's plan has left, as last read: its windows where it has any,
+ * whatever the reader noted before them, else that its sign-in has none.
+ * Undefined: not known.
+ */
+export function planReading<W extends UsageWindow>({
+  windows = [],
+  note,
+}: {
+  readonly windows?: readonly W[] | undefined;
+  readonly note?: CliLimits["note"] | undefined;
+}):
+  | { readonly kind: "windows"; readonly windows: readonly W[] }
+  | Extract<UsageReading, { kind: "no_plan_limits" }>
+  | undefined {
+  if (windows.length > 0) return { kind: "windows", windows };
+  return note === "no_plan_limits" ? { kind: note } : undefined;
+}
+
 /** The same, each window with when it was last read or confirmed. */
 export type SeenCliLimits = Omit<CliLimits, "windows"> & {
   readonly windows?: readonly SeenUsageWindow[];
@@ -77,21 +99,16 @@ export const LIMITED_CLI_NAMES: Readonly<Record<LimitedCli, string>> = {
 
 /** A plan's window as the person reads it, with whose it is: 「Claude の週間枠」. */
 export function planWindowWords(
-  over: Pick<UsageOver, "cli" | "window">,
+  over: PlanLimitWindow & Pick<UsageOver, "cli">,
 ): string {
-  const cli = Object.hasOwn(LIMITED_CLI_NAMES, over.cli)
-    ? LIMITED_CLI_NAMES[over.cli as LimitedCli]
-    : over.cli;
-  return joined(`${cli} の`, usageWindowWords(over.window));
+  return joined(`${LIMITED_CLI_NAMES[over.cli]} の`, usageWindowWords(over));
 }
 
 /** A window at or over the threshold: why saving was entered automatically. */
-export interface UsageOver {
-  readonly cli: string;
-  readonly window: string;
+export interface UsageOver extends UsageWindow {
+  readonly cli: LimitedCli;
   readonly usedPercent: number;
   readonly threshold: number;
-  readonly resetsAt?: number;
 }
 
 /**
@@ -107,13 +124,12 @@ export function usageOver(
   let best: UsageOver | undefined;
   for (const one of clis)
     for (const window of accountWindows(one.windows)) {
+      if (!usedUpTo(window, threshold, now)) continue;
       const used = window.usedPercent;
-      if (used === undefined || used < threshold) continue;
-      if (hasReset(window, now)) continue;
       if (best !== undefined && best.usedPercent >= used) continue;
       best = {
         cli: one.cli,
-        window: window.window,
+        ...planLimitWindow(window),
         usedPercent: used,
         threshold,
         ...(window.resetsAt === undefined ? {} : { resetsAt: window.resetsAt }),

@@ -16,7 +16,7 @@ import {
 } from "../../../model/agentProfile.js";
 import { isProfileTag } from "../../runtime/profileTag.js";
 import { LIVE_DIRECTORY } from "../../runtime/machineHome.js";
-import { writeText } from "../../runtime/wholeText.js";
+import { readText, writeText } from "../../runtime/wholeText.js";
 import { writtenRecord } from "./hostLink.js";
 import { posix } from "node:path";
 import type { Runtime } from "../../runtime/runtime.js";
@@ -39,15 +39,7 @@ import { codexStructuredArgs } from "./codex/sessionArgs.js";
 import { opencodeAcpCommand } from "./opencode/launch.js";
 import { withSession } from "./sessionArgs.js";
 import { listsSessions } from "./sessionReading.js";
-
-/**
- * What an Agent id may look like to become a directory name.
- *
- * The ids are UUIDs DevHub mints, so anything else reaching here is a bug and
- * not a name to sanitise: a `/` or a `..` in it would put a host's files, and
- * a later `removeTree`, somewhere other than under `agents/`.
- */
-const AGENT_ID = /^[A-Za-z0-9][A-Za-z0-9-]*$/u;
+import { isIdSpelled } from "../../../model/idNames.js";
 
 /**
  * `<home>/.devhub/agents-<profile tag>`: one DevHub profile's host directories
@@ -79,7 +71,10 @@ export function agentStateDirectory(
 	profileTag: string,
 	agentId: AgentId,
 ): string {
-	if (!AGENT_ID.test(agentId)) {
+	// The ids are UUIDs DevHub mints, so anything else reaching here is a bug
+	// and not a name to sanitise: a `/` or a `..` in it would put a host's
+	// files, and a later `removeTree`, somewhere other than under `agents/`.
+	if (!isIdSpelled(agentId)) {
 		throw new Error(
 			`${JSON.stringify(agentId)} is not an Agent id DevHub mints, so it cannot name a directory`,
 		);
@@ -87,17 +82,44 @@ export function agentStateDirectory(
 	return posix.join(agentsDirectory(home, profileTag), agentId);
 }
 
-/**
- * One machine's GUI Agent host directories (`hostCommand.ts`), by the id of
- * the Agent each belongs to.
- */
+/** One Agent's host directory on a machine, and the DevHub that made it. */
+export interface HostDirectory {
+	readonly agentId: AgentId;
+	/** Its owner id (`terminal/owner.ts`); undefined: it does not say. */
+	readonly owner: string | undefined;
+}
+
+/** One machine's GUI Agent host directories (`agentStateDirectory`). */
 export interface AgentHostFiles {
-	list(): Promise<readonly AgentId[]>;
+	list(): Promise<readonly HostDirectory[]>;
+	/** Say on one that says nothing that it is `owner`'s. */
+	adopt(agentId: AgentId, owner: string): Promise<void>;
 	remove(agentId: AgentId): Promise<void>;
 }
 
 /**
- * Every GUI Agent host directory on a machine, by Agent id, and the removal
+ * Where a host directory says whose it is. The profile tag in its path does
+ * not: two Macs whose data folder has one path (the same person's) file
+ * theirs in one place on a host.
+ */
+const HOST_OWNER = "owner";
+
+/** Say in the new host directory `directory` that it is `owner`'s. */
+export async function markHostOwner(
+	runtime: Pick<Runtime, "saveFile" | "names">,
+	directory: string,
+	owner: string,
+): Promise<void> {
+	await writeText(
+		runtime,
+		posix.join(directory, HOST_OWNER),
+		`${owner}\n`,
+		PRIVATE_FILE,
+	);
+}
+
+/**
+ * Every GUI Agent host directory on a machine, whose each is, and the removal
  * of one.
  *
  * Only a name DevHub could have made is listed: anything else under
@@ -110,20 +132,30 @@ export async function agentHostFiles(
 ): Promise<AgentHostFiles> {
 	const home = await runtime.home();
 	const root = agentsDirectory(home, profileTag);
+	const at = (agentId: AgentId) =>
+		agentStateDirectory(home, profileTag, agentId);
 	return {
 		async list() {
 			if ((await runtime.stat(root)) === "absent") return [];
-			return (
-				(await runtime.readdir(root))
-					// An Agent id DevHub mints is a canonical UUID, and nothing
-					// else here is a host directory of this profile's.
-					.filter((entry) => entry.directory)
-					.map((entry) => entry.name)
-					.filter(isAgentId)
+			// An Agent id DevHub mints is a canonical UUID, and nothing
+			// else here is a host directory of this profile's.
+			const ids = (await runtime.readdir(root))
+				.filter((entry) => entry.directory)
+				.map((entry) => entry.name)
+				.filter(isAgentId);
+			return Promise.all(
+				ids.map(async (agentId) => {
+					const said = await readText(
+						runtime,
+						posix.join(at(agentId), HOST_OWNER),
+						1024,
+					);
+					return { agentId, owner: said?.trim() };
+				}),
 			);
 		},
-		remove: (agentId) =>
-			runtime.removeTree(agentStateDirectory(home, profileTag, agentId)),
+		adopt: (agentId, owner) => markHostOwner(runtime, at(agentId), owner),
+		remove: (agentId) => runtime.removeTree(at(agentId)),
 	};
 }
 
@@ -209,7 +241,7 @@ export function guiAgentCli(
 		args:
 			session === undefined || !listsSessions(profile.kind)
 				? [...profile.args]
-				: withSession(profile.kind, profile.args, session),
+				: withSession(profile, session),
 		env: { ...started.env },
 	};
 	switch (guiAgentKind(profile.kind)) {

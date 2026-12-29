@@ -22,7 +22,13 @@
  *   in an iframe, the point in the iframe's content (`intoFrame`).
  */
 
-import { hasNoArea, wholeOf } from "../../model/geometry.js";
+import {
+	type Size,
+	type LayoutRect,
+	type Point,
+	hasNoArea,
+	wholeOf,
+} from "../../model/geometry.js";
 import { programSaid } from "../../model/programSaid.js";
 import { Refusal } from "../../model/refusal.js";
 import { thrownWords, type EvaluateResult } from "./pageThrown.js";
@@ -65,20 +71,8 @@ export type DomNodeRef =
 	| { readonly backendNodeId: number }
 	| { readonly objectId: string };
 
-export interface Point {
-	readonly x: number;
-	readonly y: number;
-}
-
-export interface Rect extends Point {
-	readonly width: number;
-	readonly height: number;
-}
-
 /** What is seen of a page now, and where that is. */
-export interface Viewport {
-	readonly width: number;
-	readonly height: number;
+export interface Viewport extends Size {
 	/** Its corner in the document. */
 	readonly page: Point;
 	/** Its corner in the layout viewport: past 0 only in a pinched page. */
@@ -353,13 +347,10 @@ export async function clientPoint(
 			);
 }
 
-/** What `DOM.getBoxModel` answers: quads in the viewport, corners clockwise from the top left. */
-export interface BoxModel {
+/** What `DOM.getBoxModel` answers: quads in the viewport, corners clockwise from the top left, and the border box's own size, whatever it is drawn at. */
+export interface BoxModel extends Size {
 	readonly content: readonly number[];
 	readonly border: readonly number[];
-	/** The border box's own size, whatever it is drawn at. */
-	readonly width: number;
-	readonly height: number;
 }
 
 /** Chromium's answer for a node that is not drawn, or has no box of its own. */
@@ -420,7 +411,7 @@ export function framePoint(model: BoxModel, at: Point): Point {
 }
 
 /** The upright box round a quad: its four corners, x and y in turn. */
-export function boxOf(quad: readonly number[]): Rect {
+export function boxOf(quad: readonly number[]): LayoutRect {
 	const xs = [quad[0]!, quad[2]!, quad[4]!, quad[6]!];
 	const ys = [quad[1]!, quad[3]!, quad[5]!, quad[7]!];
 	const x = Math.min(...xs);
@@ -439,11 +430,11 @@ export function placesOf(
 	quads: readonly (readonly number[])[],
 	viewport: Pick<Viewport, "width" | "height">,
 ): readonly Point[] {
-	const seen = quads.map(boxOf).flatMap((box): Rect[] => {
+	const seen = quads.map(boxOf).flatMap((box): LayoutRect[] => {
 		const part = shared(box, wholeOf(viewport));
 		return part === undefined ? [] : [part];
 	});
-	const at = (box: Rect, across: number, down: number): Point => ({
+	const at = (box: LayoutRect, across: number, down: number): Point => ({
 		x: box.x + box.width * across,
 		y: box.y + box.height * down,
 	});
@@ -602,7 +593,10 @@ export async function elementPoint(
 }
 
 /** What two boxes share; `undefined`: nothing. */
-export function shared(one: Rect, other: Rect): Rect | undefined {
+export function shared(
+	one: LayoutRect,
+	other: LayoutRect,
+): LayoutRect | undefined {
 	const x = Math.max(one.x, other.x);
 	const y = Math.max(one.y, other.y);
 	const width = Math.min(one.x + one.width, other.x + other.width) - x;
@@ -613,9 +607,9 @@ export function shared(one: Rect, other: Rect): Rect | undefined {
 /** Where an element is drawn, in the page's viewport whichever frame it is in. */
 export interface ElementBox {
 	/** Its border box, all of it. */
-	readonly box: Rect;
+	readonly box: LayoutRect;
 	/** The part the iframes it is in show; `undefined`: scrolled out of one. */
-	readonly shown: Rect | undefined;
+	readonly shown: LayoutRect | undefined;
 }
 
 /**
@@ -635,7 +629,7 @@ export async function elementBox(
 		const box = boxOf(model!.border);
 		return {
 			box,
-			shown: around.reduce<Rect | undefined>(
+			shown: around.reduce<LayoutRect | undefined>(
 				(left, iframe) => left && shared(left, boxOf(iframe.content)),
 				hasNoArea(box) ? undefined : box,
 			),
@@ -654,7 +648,7 @@ export async function elementBox(
 export async function documentBox(
 	send: PageSender,
 	node: number,
-): Promise<Rect & { readonly inSight: boolean }> {
+): Promise<LayoutRect & { readonly inSight: boolean }> {
 	const box = boxOf((await boxModel(send, { backendNodeId: node })).border);
 	const viewport = await viewportOf(send);
 	return {

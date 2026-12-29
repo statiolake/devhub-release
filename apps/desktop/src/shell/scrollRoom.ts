@@ -16,12 +16,18 @@ export function overflows({ scrollHeight, clientHeight }: Down): boolean {
   return scrollHeight > clientHeight + SLACK;
 }
 
-/** Whether `box`'s content is wider than what it shows. */
+/**
+ * Whether `box`'s content is wider than what it shows, by the numbers as they
+ * are told: both are rounded from the same edges, so content that fits is
+ * never told wider, at any device scale or zoom, and content told a pixel
+ * wider is cut by up to two (laid out in Chromium at widths and places a
+ * fraction of a pixel apart).
+ */
 export function overflowsAcross({
   scrollWidth,
   clientWidth,
 }: Pick<Element, "scrollWidth" | "clientWidth">): boolean {
-  return scrollWidth > clientWidth + SLACK;
+  return scrollWidth > clientWidth;
 }
 
 /** The furthest `scrollLeft` of `box`. */

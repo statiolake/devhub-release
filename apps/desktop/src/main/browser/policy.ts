@@ -13,8 +13,9 @@
  * Pure: the gateway and the CLI driver ask, and a test holds it.
  */
 
+import { NOT_IN_DEVHUBS_BROWSER } from "../../model/browserAnswerWords.js";
 import { isStringList } from "../../model/record.js";
-import { isWebUrl } from "../../model/outsideLinks.js";
+import { isWebUrl, outsideLink } from "../../model/outsideLinks.js";
 import { Refusal } from "../../model/refusal.js";
 import { PAGE_METHODS } from "./pageMethods.js";
 
@@ -27,6 +28,12 @@ const SERVE_FOLDER = "python3 -m http.server 8000 --directory <folder>";
 
 /** How a local HTML file is seen: an Agent opens no `file:` page. */
 export const SERVE_LOCAL_FILE = `フォルダをバックグラウンドで http で配信して (${SERVE_FOLDER})、http://localhost:8000/<file> を開く`;
+
+/** What an Agent is refused on a page DevHub filled a secret into, until the page changes. */
+export const REFUSED_ON_FILLED = "drag、evaluate と CDP の直接の命令";
+/** What still works there. */
+export const WORKS_ON_FILLED =
+	"snapshot・click・type・press-key・take-screenshot";
 
 /** Why an input's files are not set by a command: what to do instead. */
 const FILES_MESSAGE =
@@ -41,6 +48,7 @@ const SCREENS = "画面はこのマシンのもので、ページのものでは
 /** A second, older name of what another command does: one of each is an Agent's. */
 const INTERCEPTS =
 	"リクエストの横取りは Fetch.enable と Fetch.continueRequest などで行う。";
+const COMPILED_CODE = "コンパイル済みのコードは渡せない。";
 const NEW_DOCUMENT_SCRIPTS =
 	"新しいページで動くスクリプトは Page.addScriptToEvaluateOnNewDocument で足し、Page.removeScriptToEvaluateOnNewDocument で外す。";
 
@@ -80,8 +88,8 @@ const WITHHELD: Readonly<Record<string, string>> = {
 	"Network.takeResponseBodyForInterceptionAsStream": INTERCEPTS,
 	"Page.addScriptToEvaluateOnLoad": NEW_DOCUMENT_SCRIPTS,
 	"Page.removeScriptToEvaluateOnLoad": NEW_DOCUMENT_SCRIPTS,
-	"Page.addCompilationCache": "コンパイル済みのコードは渡せない。",
-	"Page.produceCompilationCache": "コンパイル済みのコードは渡せない。",
+	"Page.addCompilationCache": COMPILED_CODE,
+	"Page.produceCompilationCache": COMPILED_CODE,
 	"Page.bringToFront":
 		"タブを前に出すには 'devhub --tell browser tabs select <index>' を使う。",
 	"Page.close": "タブを閉じるには 'devhub --tell browser tabs close' を使う。",
@@ -109,7 +117,7 @@ export function refusedMethodMessage(method: string): string {
 	const why = Object.hasOwn(WITHHELD, method)
 		? WITHHELD[method]!
 		: "使えるのは、あなた自身のページの中で働くものとして DevHub が知っているものだけ (docs/browser.md)。";
-	return `${method} は DevHub のブラウザでは使えない。${why}`;
+	return `${method} は ${NOT_IN_DEVHUBS_BROWSER}。${why}`;
 }
 
 /** Why a certificate is still checked in a tab with the person's sign-ins. */
@@ -159,18 +167,14 @@ export type PageGoes = "go" | "external" | "never";
  * Whether a URL is one a page may navigate to without asking: where an Agent
  * may go, and the documents a page makes itself (`data:`, `blob:`, and
  * `about:srcdoc`). Another scheme is a link out of the browser (`mailto:`,
- * `zoommtg:`) and is the person's to follow; `devhub:` is never followed from
- * a page, since it names places in DevHub.
+ * `zoommtg:`) and is the person's to follow; one that opens nowhere outside
+ * a page (`outsideLink`) goes nowhere: `devhub:`, which names places in
+ * DevHub, a file, Chromium's own pages.
  */
 export function pageNavigable(url: string): PageGoes {
 	if (webOrBlank(url) || /^(?:about|data|blob):/iu.test(url)) return "go";
-	if (
-		/^(https?|devhub|file|chrome|chrome-extension|devtools|javascript|view-source|devhub-app):/iu.test(
-			url,
-		)
-	)
-		return "never";
-	return "external";
+	const { kind } = outsideLink(url);
+	return kind === "mail" || kind === "ask" ? "external" : "never";
 }
 
 /**

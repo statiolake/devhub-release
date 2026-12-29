@@ -1,13 +1,19 @@
 /** Runs of a buffer's lines. */
 
 import type { Lines } from "./buffer";
-import type { Range } from "./types";
+import type { Cursor, Range } from "./types";
 
 /** From `start` to `end`, 1-based, both in it. */
 export interface LineSpan {
   readonly start: number;
   readonly end: number;
 }
+
+/** Every line of `lines`. */
+export const allLines = (lines: Pick<Lines, "getLineCount">): LineSpan => ({
+  start: 1,
+  end: lines.getLineCount(),
+});
 
 /** Sorted, those that share a line made one; two that only touch stay two. */
 export function mergeSharing(spans: readonly LineSpan[]): LineSpan[] {
@@ -61,6 +67,15 @@ export function spansOfLines(lines: readonly number[]): LineSpan[] {
   return mergeTouching(lines.map((line) => ({ start: line, end: line })));
 }
 
+/** The lines a selection is on, whichever way it goes. */
+export const linesSelected = ({
+  anchor,
+  head,
+}: Pick<Cursor, "anchor" | "head">): LineSpan => ({
+  start: Math.min(anchor.lineNumber, head.lineNumber),
+  end: Math.max(anchor.lineNumber, head.lineNumber),
+});
+
 /** Every line of `spans`, each in its order. */
 export function linesIn(spans: readonly LineSpan[]): number[] {
   return spans.flatMap(({ start, end }) =>
@@ -72,17 +87,16 @@ export function linesIn(spans: readonly LineSpan[]): number[] {
 export const lastOf = (spans: readonly LineSpan[]): number =>
   spans[spans.length - 1].end;
 
-/** Lines `first`..`last` whole, without the last one's line end, as a range. */
+/** The lines `span` whole, without the last one's line end, as a range. */
 export function wholeLines(
   lines: Pick<Lines, "getLineContent">,
-  first: number,
-  last: number,
+  { start, end }: LineSpan,
 ): Range {
   return {
-    startLineNumber: first,
+    startLineNumber: start,
     startColumn: 1,
-    endLineNumber: last,
-    endColumn: lines.getLineContent(last).length + 1,
+    endLineNumber: end,
+    endColumn: lines.getLineContent(end).length + 1,
   };
 }
 

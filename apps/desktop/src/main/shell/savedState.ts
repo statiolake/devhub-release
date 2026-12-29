@@ -6,7 +6,6 @@
 
 import type { AppModel, AppSnapshot } from "../../model/appModel.js";
 import type { EffectOf } from "../../model/coordinator.js";
-import type { ProviderEvent } from "../../model/intents.js";
 import {
 	droppedHeldNotice,
 	type SnapshotKeysKept,
@@ -20,6 +19,7 @@ import { SaveCoalescer } from "../storage/saveCoalescer.js";
 import { noticeOf, type Notices, noticeAbout } from "./notices.js";
 import { heldSource } from "./snapshotKeys.js";
 import { workspaceMachines } from "./workspaceMachines.js";
+import type { Operations } from "./operations.js";
 
 /**
  * A save of `state.json` that failed: one notice while saves fail, ended by
@@ -39,7 +39,7 @@ export interface SavedStatePorts {
 	/** What of it is saved. */
 	readonly snapshot: () => AppSnapshot;
 	readonly notices: Notices;
-	readonly accept: (event: ProviderEvent) => void;
+	readonly accept: Operations["accept"];
 	/** The model is taken into the state: the file is written with what this puts in the state. */
 	readonly taken: () => void;
 }

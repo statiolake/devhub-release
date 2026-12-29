@@ -59,7 +59,7 @@ import {
 import { PartHooks, type PartLink } from "./partHooks.js";
 import { absolutePath, resolveProgram } from "./program.js";
 import { Provided } from "./provided.js";
-import { setCapped } from "./capped.js";
+import { setCapped } from "../../model/setCapped.js";
 import { WatchedFiles } from "./watchedFiles.js";
 import {
   ApplyWorkspaceEditRequest,
@@ -228,7 +228,8 @@ export class LanguageServer {
   readonly docs = new Set<ServedDoc>();
   /** Its own diagnostics, as it sent them, by its path. */
   readonly diagnostics = new Map<string, readonly unknown[]>();
-  #state: ServerState = "starting";
+  /** Until its first start as after a stop: it has no process. */
+  #state: ServerState = "stopping";
   /** The generation whose program main is being asked about (`#run`). */
   #asking: number | undefined;
   /** A `recheck` came while it was asked: ask again once spawned. */
@@ -252,6 +253,8 @@ export class LanguageServer {
   #stderrTail = "";
   #saveText = false;
   #folders: readonly string[];
+  /** Those it was last told: at `initialize`, or since. */
+  #toldFolders: readonly string[] = [];
   /** It takes `workspace/didChangeWorkspaceFolders` (said in `initialize` or registered). */
   #folderChanges = false;
   /** `TextDocumentSyncKind`: 0 none, 1 the whole text, 2 incremental. */
@@ -369,9 +372,13 @@ export class LanguageServer {
 
   /** Start it, unless it is started: two restarts that waited for one stop make one process. */
   start(): void {
-    if (this.#generation > 0 && (this.#state === "starting" || this.#live))
-      return;
+    if (this.#state === "starting" || this.#live) return;
     this.#begin();
+  }
+
+  /** Whether what start `generation` asked for is of no use now: started again since, or stopping. */
+  #stale(generation: number): boolean {
+    return generation !== this.#generation || this.#stopping !== undefined;
   }
 
   /**
@@ -380,11 +387,6 @@ export class LanguageServer {
    * is started first, so a `resolveLaunch` it registers in `activate` is
    * asked), then run.
    */
-  /** Whether what start `generation` asked for is of no use now: started again since, or stopping. */
-  #stale(generation: number): boolean {
-    return generation !== this.#generation || this.#stopping !== undefined;
-  }
-
   #begin(): void {
     this.#stopping = undefined;
     this.#setState("starting", undefined);
@@ -604,10 +606,10 @@ export class LanguageServer {
         outbound.onDrain(() => child.stdout.resume());
       }
     });
-    child.stderr.on("data", (chunk: Buffer) => {
-      const textOf = chunk.toString("utf8");
-      this.#stderrTail = stderrEnd(this.#stderrTail, textOf);
-      this.#options.trace.system("stderr", textOf);
+    // Decoded by the stream: a character may lie across two chunks.
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      this.#stderrTail = stderrEnd(this.#stderrTail, chunk);
+      this.#options.trace.system("stderr", chunk);
     });
     let ended = false;
     const end = (how: string, detail = ""): void => {
@@ -636,21 +638,35 @@ export class LanguageServer {
   /**
    * Its workspace folders now: a running server that takes
    * `workspace/didChangeWorkspaceFolders` is told what was added and
-   * removed; one that does not keeps those of its `initialize`, said once
-   * in its log; either way a start again is given these.
+   * removed, one still starting once it runs; one that does not keeps those
+   * of its `initialize`, said in its log. Either way a start again is given
+   * these.
    */
   setFolders(folders: readonly string[]): void {
-    const added = folders.filter((one) => !this.#folders.includes(one));
-    const removed = this.#folders.filter((one) => !folders.includes(one));
-    if (added.length + removed.length === 0) return;
+    const now = this.#folders;
+    if (
+      folders.length === now.length &&
+      folders.every((one) => now.includes(one))
+    )
+      return;
     this.#folders = [...folders];
-    if (!this.#live) return;
+    if (this.#live) this.#tellFolders();
+  }
+
+  /** It is told its folders now, where they are others than it was told. */
+  #tellFolders(): void {
+    const folders = this.#folders;
+    const told = this.#toldFolders;
+    const added = folders.filter((one) => !told.includes(one));
+    const removed = told.filter((one) => !folders.includes(one));
+    if (added.length + removed.length === 0) return;
     if (!this.#folderChanges) {
       this.#log(
         `its workspace folders are now ${folders.join(", ") || "none"}; it does not take workspace/didChangeWorkspaceFolders, so it is told at its next start`,
       );
       return;
     }
+    this.#toldFolders = folders;
     this.#notify(DidChangeWorkspaceFoldersNotification.method, {
       event: {
         added: added.map(folderOf),
@@ -909,6 +925,7 @@ export class LanguageServer {
       this.#late(connection);
     }, INITIALIZE_LATE_MS);
     let result: unknown;
+    this.#toldFolders = this.#folders;
     try {
       const params: InitializeParams = {
         processId: process.pid,
@@ -975,6 +992,7 @@ export class LanguageServer {
     if (Object.keys(settings).length > 0)
       this.#notify(DidChangeConfigurationNotification.method, { settings });
     this.#setState("running", undefined);
+    this.#tellFolders();
     for (const doc of this.docs) this.#didOpen(doc);
   }
 
@@ -1064,7 +1082,13 @@ export class LanguageServer {
       if (!isRecord(params) || typeof params["uri"] !== "string") return;
       const path = uriToPath(params["uri"]);
       if (path === undefined) return;
-      const list = listIn(params["diagnostics"]);
+      const list: unknown = params["diagnostics"];
+      if (!Array.isArray(list)) {
+        this.#anomaly(
+          `the diagnostics it published of ${path} are not a list, so those before stay`,
+        );
+        return;
+      }
       if (list.length === 0) this.diagnostics.delete(path);
       else this.diagnostics.set(path, list);
       events.diagnostics(this, path);
@@ -1150,6 +1174,7 @@ export class LanguageServer {
         }
         if (one["method"] === DidChangeWorkspaceFoldersNotification.method) {
           this.#folderChanges = true;
+          if (this.#live) this.#tellFolders();
           continue;
         }
         this.#provided.register(

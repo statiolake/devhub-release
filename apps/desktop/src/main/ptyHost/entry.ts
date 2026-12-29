@@ -90,12 +90,7 @@ function controlClient(
 function spawnPipes(launch: PtyLaunch): StreamProcess {
 	if (launch.hub !== undefined)
 		return controlClient(spawnThroughHub(launch.hub, "pipe"), "close");
-	const owned = ownedSpawnArgs(
-		launch.file,
-		launch.args,
-		launch.cwd,
-		launch.env,
-	);
+	const owned = ownedSpawnArgs(launch);
 	const child = spawn(owned.file, [...owned.args], {
 		cwd: launch.cwd,
 		env: launch.env,

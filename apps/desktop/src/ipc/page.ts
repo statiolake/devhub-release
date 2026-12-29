@@ -32,6 +32,7 @@ const appError: Take<AppError> = recordOf<AppError>({
 	module: oneOf(...APP_ERROR_MODULES),
 	runtimeVersion: text,
 	summary: text,
+	titled: optional(oneOf(true)),
 	timestampMs: finite,
 	reported: optional(oneOf(true)),
 });
@@ -63,7 +64,7 @@ export const PAGE_CALLS = family("page", {
 	 * Every page is served wearing the last palette main persisted, and this is
 	 * what keeps it current. Separate from the appearance, and not folded into
 	 * it, because it has a different source: appearance is what the person
-	 * wrote in `config.toml`, and this is what the Workbench is wearing. A
+	 * wrote in `settings.toml`, and this is what the Workbench is wearing. A
 	 * config that will not parse must not take the window's colours down with
 	 * it.
 	 */

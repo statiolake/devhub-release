@@ -12,7 +12,6 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ExtensionContext } from "../../../../packages/extension-api/devhub.js";
 import {
   watchFolder,
   watchGit,
@@ -22,6 +21,7 @@ import {
   startWatch,
   type WatchPorts,
 } from "../../../../packages/extension-api/std/watch/watcher.js";
+import { partContext } from "./context.testKit.js";
 
 const TIMING = { settleMs: 500, pollMs: 2000, checkMs: 60_000 };
 
@@ -186,6 +186,43 @@ describe("std/watch's rule", () => {
     watch.close();
   });
 
+  it("keeps to the watch for a change made while a snapshot was taken", async () => {
+    vi.useFakeTimers();
+    const { place, ports } = fakePlace();
+    const slow: WatchPorts = {
+      ...ports,
+      snapshot: async () => {
+        const state = await ports.snapshot();
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        return state;
+      },
+    };
+    let calls = 0;
+    const starting = startWatch(
+      slow,
+      [target],
+      () => {
+        calls++;
+      },
+      TIMING,
+    );
+    const changedMeanwhile = async (state: string) => {
+      await vi.advanceTimersByTimeAsync(500);
+      place.state = state;
+      place.listeners[0]?.("f");
+      await vi.advanceTimersByTimeAsync(500);
+    };
+    await changedMeanwhile("b");
+    const watch = await starting;
+    // The first check begins at 60 s, and the next 60 s after it is done.
+    await vi.advanceTimersByTimeAsync(60_000);
+    await changedMeanwhile("c");
+    await vi.advanceTimersByTimeAsync(63_000);
+    expect(watch.mode).toBe("events");
+    expect(calls).toBe(2);
+    watch.close();
+  });
+
   it("polls when the watch cannot be armed, or fails once armed, saying why", async () => {
     vi.useFakeTimers();
     const unarmed = fakePlace({ arm: "throws" });
@@ -228,9 +265,7 @@ describe("std/watch's rule", () => {
 
 // ---- on this machine -------------------------------------------------------------------
 
-const machine = {
-  place: { role: "machine" },
-} as unknown as ExtensionContext;
+const machine = partContext("machine");
 
 describe("std/watch on this machine", () => {
   const open: Watch[] = [];
@@ -333,7 +368,7 @@ describe("std/watch on this machine", () => {
   });
 
   it("is a machine or toolchain part's", async () => {
-    const ui = { place: { role: "ui" } } as unknown as ExtensionContext;
+    const ui = partContext("ui");
     await expect(watchFolder(ui, "/", () => undefined)).rejects.toThrow(
       "std/watch: watchFolder() needs a machine or toolchain part, which runs where the files are",
     );

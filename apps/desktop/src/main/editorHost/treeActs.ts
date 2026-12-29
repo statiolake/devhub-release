@@ -25,18 +25,23 @@ import {
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import type { EditorTreeOpWire } from "../../ipc/editorFiles.js";
-import { baseName, tidyPath, isAbsolutePath } from "../../model/pathNames.js";
+import {
+	baseName,
+	tidyPath,
+	isAbsolutePath,
+	goesUp,
+} from "../../model/pathNames.js";
 import {
 	intoItself,
 	transferPlan,
 	type TransferWay,
 	TRANSFER_WORDS,
 } from "../../model/fileTreeCommands.js";
-import { failureText } from "../../model/failure.js";
+import { failureText, notAFolder } from "../../model/failure.js";
 import { PROBE_LIMITS } from "../runtime/remoteScript.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 import { batches } from "../runtime/filesByCommand.js";
-import { NOT_ALLOWED } from "../runtime/wholeFileScripts.js";
+import { NOTHING_THERE } from "../runtime/wholeFileScripts.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 
@@ -56,10 +61,15 @@ export type FileTreeAct =
 export type TreeResult =
 	/** Done: where it is now. */
 	| { readonly kind: "done"; readonly path: string; readonly to: string }
-	/** Not done, and why, for the person. */
-	| { readonly kind: "refused"; readonly path: string; readonly reason: string }
-	/** The machine could not: its own words. */
-	| { readonly kind: "failed"; readonly path: string; readonly reason: string };
+	/**
+	 * Not done, and why: `refused`, for the person; `failed`, the machine
+	 * could not, in its own words.
+	 */
+	| {
+			readonly kind: "refused" | "failed";
+			readonly path: string;
+			readonly reason: string;
+	  };
 
 /** How long the machine may take to begin. */
 const BEGIN_TIMEOUT_MS = 30_000;
@@ -113,14 +123,14 @@ say() { printf '%s\\0%s\\0' "$1" "$2"; }
 failed() { say failed "\${why%%"$nl"*}"; }
 # Something is at $1, if only a link to nothing.
 there() { [ -e "$1" ] || [ -L "$1" ]; }
-# $found: whether something is at $1. 1 when DevHub may not look.
+# $found: whether something is at $1. 1 when it could not be looked at.
 look() {
 	found=1
 	if there "$1"; then return 0; fi
 	found=
 	why=$(ls -ld -- "$1" 2>&1 >/dev/null) || :
-	case $why in ${NOT_ALLOWED}) return 1;; esac
-	return 0
+	case $why in ${NOTHING_THERE}) return 0;; esac
+	return 1
 }
 # $real: where $1 really is ("" for /): the deepest folder of it that is
 # there, resolved, and the rest as it is written.
@@ -314,7 +324,7 @@ done
 
 /** A path as the script takes one; `undefined` for one it is not given: relative, or with a `..` or a NUL. */
 function plainPath(path: string): string | undefined {
-	if (!isAbsolutePath(path) || path.split("/").includes("..")) return undefined;
+	if (!isAbsolutePath(path) || goesUp(path)) return undefined;
 	return tidyPath(path);
 }
 
@@ -480,7 +490,7 @@ function resultOf(
 				`名前を変える途中で止まり、元の名前にも戻せませんでした。いまは ${about} にあります`,
 			);
 		case "unfolder":
-			return refused(`${baseName(about)} はフォルダではありません`);
+			return refused(notAFolder(baseName(about)));
 		case "inside":
 			return refused(
 				intoItself(path, act.kind === "transfer" ? act.way : "move"),

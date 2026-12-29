@@ -26,6 +26,7 @@
  * (`pending.testKit.ts`) is the answer the test settles.
  */
 
+import type { SettingValue } from "../../model/settingLayers";
 import { HandClock } from "../../model/clock.testKit";
 import { Refusal } from "../../model/refusal";
 import type { SettingsOwner } from "./optionStore";
@@ -33,7 +34,7 @@ import type { GitLinesNow } from "./gitLines";
 import { expect } from "vitest";
 import { builtinRegistry } from "./builtins";
 import type { Platform } from "../../model/keyNotation";
-import type { OptionValue } from "./context";
+import type { OptionRef } from "./context";
 import { Engine } from "./engine";
 import type { Executor } from "./engineCore";
 import { cmdlineEnv, createEngine } from "./createEngine";
@@ -60,7 +61,6 @@ import {
   type Key,
   type Mode,
   type RegisterValue,
-  isTyping,
 } from "./types";
 import type { SessionHost } from "../session/host";
 import { FakeView, type FakeViewOptions } from "./fakeView.testKit";
@@ -89,7 +89,7 @@ export interface VimOptions {
   /** What git says of the lines (`createEngine`'s `gitLines`), of the buffer's text as it is. */
   readonly gitLines?: (lines: readonly string[]) => GitLinesNow;
   /** Options set by name before the first key (`{ shiftwidth: 2 }`). */
-  readonly options?: Readonly<Record<string, OptionValue>>;
+  readonly options?: Readonly<Record<string, SettingValue>>;
   /**
    * A keymap and an executor of the test's own instead of the registry's:
    * the engine loop alone (`engine.test.ts`).
@@ -265,10 +265,9 @@ export class Vim {
 
   /** An IME commit of `text`. */
   commit(text: string): this {
-    // In insert and replace mode Monaco types the commit itself, before the
-    // engine hears of it (`monaco/input.ts`).
-    const mode = this.engine.mode;
-    if (isTyping(mode) && !this.engine.awaitsChar) this.view.insert.type(text);
+    // Monaco types the commit itself while its input can be edited, before
+    // the engine hears of it (`monaco/input.ts`).
+    if (this.view.inputEditable) this.view.insert.type(text);
     this.engine.handleCommit(text);
     return this;
   }
@@ -317,12 +316,17 @@ export class Vim {
   }
 
   /** A setting's value, by key. */
-  option(name: string): OptionValue {
+  option(name: string): SettingValue {
     if (!this.services)
       throw new Error("vim(…): no options with a keymap of the test's own");
     if (!this.services.options.has(name))
       throw new Error(`vim(…): no setting ${name}`);
     return this.services.options.get(name, this.buffer);
+  }
+
+  /** The same, as a command reads one it names (`ctx.option`). */
+  optionOf<T extends SettingValue>(ref: OptionRef<T>): T {
+    return this.option(ref.key) as T;
   }
 
   /** What a register holds, as Vim's lines per cursor (`undefined`: empty). */

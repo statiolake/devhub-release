@@ -5,7 +5,19 @@
  * name for the rule, which is for a bug report.
  */
 
-import { HOME_OR_ABSOLUTE_WORDS } from "./homePath.js";
+import { COMMAND_FORMS } from "./keybindings.js";
+import { PLATFORMS } from "./keyNotation.js";
+import { ANSI_COLOURS } from "./themes/color.js";
+import { CONFIG_SKILL_NAME } from "./skillFile.js";
+import { locationWords } from "./amounts.js";
+import { SETTINGS_FILE_NAME } from "./workspaceSettings.js";
+import { THEME_PAIR_FORM } from "./themes/selection.js";
+import { DEFAULT_SCRATCH_DAILY } from "./scratchDay.js";
+import { hasStop, othersWords } from "./cutText.js";
+import {
+  HOME_OR_ABSOLUTE_WORDS,
+  ABSOLUTE_OR_BELOW_HOME_WORDS,
+} from "./homePath.js";
 import type { ConfigDiagnostic, ValidationCode } from "./configError.js";
 import { AGENT_PROFILES } from "./configTables/agentProfiles.js";
 import { AGENTS } from "./configTables/agents.js";
@@ -23,6 +35,7 @@ import {
 import {
   ENVIRONMENT_NAME_RULE,
   reservedProfileIdRule,
+  TERMINAL_KINDS,
 } from "./agentProfile.js";
 import { SLUG_WORDS } from "./ids.js";
 import { FONT_FAMILY_RULE } from "./fontFamily.js";
@@ -33,6 +46,7 @@ import { SSH_KEYS_RULE } from "./sshKeys.js";
 import type { Wording } from "./notice.js";
 import { joined } from "./japaneseSpacing.js";
 import { spelled } from "./tomlPath.js";
+import { settingsPath } from "./menuPath.js";
 import { SETTINGS_SECTION_NAMES, PHONE_PAGE } from "./settingsSections.js";
 
 /**
@@ -44,10 +58,7 @@ export function diagnosticText(diagnostic: ConfigDiagnostic): string {
   const { location } = diagnostic;
   const path =
     diagnostic.path === undefined ? undefined : spelled(diagnostic.path);
-  const line =
-    location === undefined
-      ? undefined
-      : `${String(location.line)} 行目、${String(location.column)} 列目`;
+  const line = location === undefined ? undefined : locationWords(location);
   const said = unknownKeyText(diagnostic);
   if (said !== undefined)
     return `${line === undefined ? "" : `${line}: `}${said}`;
@@ -90,7 +101,7 @@ export function diagnosticReason(
 export function hintSentences({
   hint,
 }: Pick<ConfigDiagnostic, "hint">): string | undefined {
-  return hint !== undefined && /[。.]$/u.test(hint) ? hint : undefined;
+  return hint !== undefined && hasStop(hint) ? hint : undefined;
 }
 
 /**
@@ -107,7 +118,7 @@ export function ruleMessage(code: ValidationCode): string {
     case "invalid_font_family":
       return FONT_FAMILY_RULE;
     case "invalid_runtime":
-      return "ランタイムは PATH から探すコマンド名か、絶対パス（または ~/ で始まるパス）です。空にはできません。";
+      return `ランタイムは PATH から探すコマンド名か、${ABSOLUTE_OR_BELOW_HOME_WORDS}です。空にはできません。`;
     case "invalid_socket_name":
       return `tmux のソケット名は${SOCKET_NAME}で、空にはできません。`;
     case "forbidden_tmux_argument":
@@ -123,19 +134,19 @@ export function ruleMessage(code: ValidationCode): string {
     case "invalid_date_template":
       return "日付のパスの角括弧は開きと閉じが対になるようにしてください。括弧内の文字列はそのまま使います。";
     case "invalid_scratch_daily":
-      return `日付トークン（YYYY、MM、DD、…。[text] はそのままの文字列）で 1 日 1 フォルダを指す絶対パスか ~/ のパス（例: ~/junk/YYYYMMDD）です。`;
+      return `日付トークン（YYYY、MM、DD、…。[text] はそのままの文字列）で 1 日 1 フォルダを指す、${ABSOLUTE_OR_BELOW_HOME_WORDS}（例: ${DEFAULT_SCRATCH_DAILY}）です。`;
     case "invalid_project_directory":
       return `${HOME_OR_ABSOLUTE_WORDS}で書いてください。書いたとおりに使います。`;
     case "invalid_resume_message":
       return "使用上限のリセット後に送るメッセージは空にできず、ヌル文字も使えません。";
     case "invalid_orchestrator":
-      return "`[orchestrator]` のそのキーには、その値を書けません。書けるものは `/devhub-config` スキルにキーごとにあります。";
+      return `\`[orchestrator]\` のそのキーには、その値を書けません。書けるものは \`/${CONFIG_SKILL_NAME}\` スキルにキーごとにあります。`;
     case "retired_key":
       return "使われなくなったキーです。このキーは削除してください。";
     case "invalid_orchestrator_purpose":
-      return `用途に指定できるのは ${PURPOSES.join("、")} だけで、値は GUI で表示するエージェントプロファイルの ID か、その順序付きリストです。Orchestrator は GUI エージェントしか起動しないので、GUI のある種類のプロファイル（custom 以外）にしてください。`;
+      return `用途に指定できるのは ${PURPOSES.join("、")} だけで、値は GUI で表示するエージェントプロファイルの ID か、その順序付きリストです。Orchestrator は GUI エージェントしか起動しないので、GUI のある種類のプロファイル（${TERMINAL_KINDS} 以外）にしてください。`;
     case "invalid_orchestrator_text":
-      return "orchestrator.texts には DevHub が差し込む文面を名前で指定し、それぞれ自身のプレースホルダーだけを使ってください（/devhub-config スキルに一覧があります）。";
+      return `orchestrator.texts には DevHub が差し込む文面を名前で指定し、それぞれ自身のプレースホルダーだけを使ってください（/${CONFIG_SKILL_NAME} スキルに一覧があります）。`;
     case "ambiguous_date_token":
       return "日付でないフォルダ名は角括弧で囲んでください: `summaries` は `mm` を含むので展開されますが、`[summaries]` ならそのまま使います。";
     case "invalid_exclusion":
@@ -143,9 +154,9 @@ export function ruleMessage(code: ValidationCode): string {
     case "invalid_environment_key":
       return ENVIRONMENT_NAME_RULE;
     case "plaintext_secret":
-      return `キーを平文で設定に書くことはできません（プロファイルの env や args、[orchestrator] env も同じです）。設定ファイルにも起動のコマンドラインにも平文で残るためです。${secretRuleSentence()}継承したキーを取り除くだけの空の値は書けます。ファイルにすでにあるキーは書かれたまま残し、設定ウインドウでは「${PLAINTEXT_KEPT}」と表示します。設定ウインドウで変更・移動・追加はできません。プロファイルのキーは「${SETTINGS_SECTION_NAMES.Secrets}」のページで devhub://local/cursor-api-key として登録し、settings.toml のプロファイルの secret_env に参照で書いてください（設定画面では secret_env を編集しません）: secret_env = { CURSOR_API_KEY = "devhub://local/cursor-api-key" }。Orchestrator の Claude Code には要りません。ほかの場所と同じようにサインインします。`;
+      return `キーを平文で設定に書くことはできません（プロファイルの env や args、[orchestrator] env も同じです）。設定ファイルにも起動のコマンドラインにも平文で残るためです。${secretRuleSentence()}継承したキーを取り除くだけの空の値は書けます。ファイルにすでにあるキーは書かれたまま残し、設定ウインドウでは「${PLAINTEXT_KEPT}」と表示します。設定ウインドウで変更・移動・追加はできません。プロファイルのキーは「${SETTINGS_SECTION_NAMES.Secrets}」のページで devhub://local/cursor-api-key として登録し、${SETTINGS_FILE_NAME} のプロファイルの secret_env に参照で書いてください（設定画面では secret_env を編集しません）: secret_env = { CURSOR_API_KEY = "devhub://local/cursor-api-key" }。Orchestrator の Claude Code には要りません。ほかの場所と同じようにサインインします。`;
     case "plaintext_mark_in_file":
-      return `settings.toml 自体がここに値として「${PLAINTEXT_KEPT}」を書いています: これは設定ウインドウがキーの代わりに表示する文字列なので、保存時にファイルの値と保持しているキーを区別できません。settings.toml でその値を変更し、もう一度保存してください。`;
+      return `${SETTINGS_FILE_NAME} 自体がここに値として「${PLAINTEXT_KEPT}」を書いています: これは設定ウインドウがキーの代わりに表示する文字列なので、保存時にファイルの値と保持しているキーを区別できません。${SETTINGS_FILE_NAME} でその値を変更し、もう一度保存してください。`;
     case "invalid_profile_secret":
       return 'プロファイルの secret_env は変数をシークレットの参照に対応付けます（例: secret_env = { CURSOR_API_KEY = "devhub://local/cursor-api-key" }）。変数は env か secret_env のどちらか一方に書いてください。';
     case "invalid_ssh":
@@ -169,7 +180,7 @@ export function ruleMessage(code: ValidationCode): string {
     case "invalid_appearance":
       return takenSentence(APPEARANCE, code);
     case "invalid_theme":
-      return `テーマ名か light:<name>,dark:<name> です。[themes.<name>] テーブルではすべての色を #rrggbb（または #rgb）で指定し、palette はちょうど 16 色です。名前にカンマは使えず、light: や dark: で始めることもできません。`;
+      return `テーマ名か ${THEME_PAIR_FORM} です。[themes.<name>] テーブルではすべての色を #rrggbb（または #rgb）で指定し、palette はちょうど ${String(ANSI_COLOURS)} 色です。名前にカンマは使えず、light: や dark: で始めることもできません。`;
     case "invalid_mac_option_is_meta":
       return 'DevHub のターミナルで Option を Meta にするなら `true`、左 Option だけなら `"left"`、しないなら `false` です。';
     case "invalid_language_server":
@@ -189,9 +200,9 @@ export function ruleMessage(code: ValidationCode): string {
     case "invalid_string":
       return "その値にヌル文字（NUL）を含めることはできません。";
     case "invalid_keybinding":
-      return "`[[keybindings]]`: `keys` は Vim 記法のキー列（例: `<D-q><D-j>`、`gd`、`<C-w>n`）、`in` は場所（`global`、領域名、Editor のモード）、`on` は OS（`mac`、`windows`、`linux`。なければすべて）、`command` は DevHub・拡張・`user:` のコマンドか Editor の `<kind>:<id>`、`keys` です。";
+      return `\`[[keybindings]]\`: \`keys\` は Vim 記法のキー列（例: \`<D-q><D-j>\`、\`gd\`、\`<C-w>n\`）、\`in\` は場所（\`global\`、領域名、Editor のモード）、\`on\` は OS（${PLATFORMS.map((one) => `\`${one}\``).join("、")}。なければすべて）、\`command\` は DevHub・拡張・\`user:\` のコマンドか Editor の \`${COMMAND_FORMS.editor}\`、\`keys\` です。`;
     case "unknown_command":
-      return `DevHub にないコマンドです。設定ウインドウの「${SETTINGS_SECTION_NAMES.Keyboard}」にすべて一覧しています。`;
+      return `DevHub にないコマンドです。${settingsPath("Keyboard")} にすべて一覧しています。`;
 
     // Things about the file rather than a value in it.
     case "parse":
@@ -273,7 +284,7 @@ export function leftOutNotice(
     )
       ? "info"
       : "error",
-    summary: `${joined(file, "の", spelled(first.path ?? []), others.length === 0 ? "" : `ほか ${String(others.length)} 件`, "を使っていません")}。`,
+    summary: `${joined(file, "の", spelled(first.path ?? []), others.length === 0 ? "" : othersWords(others.length), "を使っていません")}。`,
     detail: `${why}ほかの設定は使っています。`,
   };
 }

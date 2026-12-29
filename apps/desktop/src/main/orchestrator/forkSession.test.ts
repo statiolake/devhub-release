@@ -5,16 +5,18 @@ import {
 	resumedSession,
 	withSession,
 } from "../agent/conversation/sessionArgs.js";
-import { forkArgs } from "../agent/conversation/claude/sessionArgs.js";
-import { forksSession } from "./forkSession.js";
+import {
+	forkArgs,
+	forksClaudeSession,
+} from "../agent/conversation/claude/sessionArgs.js";
 
 const SESSION = sessionId("11111111-2222-4333-8444-555555555555");
 
 describe("the fork's arguments", () => {
 	it("fork the session, never resume it in place", async () => {
 		expect(forkArgs(SESSION)).toEqual(["--resume", SESSION, "--fork-session"]);
-		expect(forksSession(forkArgs(SESSION))).toBe(true);
-		expect(forksSession(["--resume", SESSION])).toBe(false);
+		expect(forksClaudeSession(forkArgs(SESSION))).toBe(true);
+		expect(forksClaudeSession(["--resume", SESSION])).toBe(false);
 	});
 
 	it("are the orchestrator's profile flags with the fork after them, in stream-json", async () => {
@@ -42,9 +44,13 @@ describe("the fork's arguments", () => {
 		]);
 		expect(cli.args).toContain("stream-json");
 		// Nothing reads the fork as a launch that resumed the orchestrator's session.
-		expect(resumedSession("claude", profile.args)).toBeUndefined();
+		expect(
+			resumedSession({ kind: "claude", args: profile.args }),
+		).toBeUndefined();
 		// Its restart goes on with its own session, and forks nothing again.
-		expect(withSession("claude", profile.args, ["--resume", "own"])).toEqual([
+		expect(
+			withSession({ kind: "claude", args: profile.args }, ["--resume", "own"]),
+		).toEqual([
 			"--permission-mode",
 			"auto",
 			"--model",

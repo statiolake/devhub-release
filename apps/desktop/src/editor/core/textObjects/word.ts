@@ -10,7 +10,9 @@
  * or blanks with the word before them).
  */
 
+import type { Mutable } from "../../../model/mutable";
 import { graphemes } from "../../../model/graphemes";
+import type { TextSpan } from "../../../model/textParts";
 import type { ObjectKind } from "../parser";
 import type { TextObjectContext, TypedRange } from "../context";
 import { defineTextObject } from "../registry";
@@ -18,18 +20,15 @@ import { charClassAt, nextGrapheme } from "../text";
 import { comparePos, isVisual, type Cursor } from "../types";
 
 /** A run of one class on a line: a word, the punctuation, blanks, or an empty line (`cls` -1). */
-interface WordUnit {
+interface WordUnit extends TextSpan {
   readonly line: number;
-  /** 0-based UTF-16 offsets. */
-  readonly start: number;
-  readonly end: number;
   /** 0 for blanks, -1 for an empty line, else the word class. */
   readonly cls: number;
 }
 
 function unitsOfLine(text: string, line: number, big: boolean): WordUnit[] {
   if (text.length === 0) return [{ line, start: 0, end: 0, cls: -1 }];
-  const out: { line: number; start: number; end: number; cls: number }[] = [];
+  const out: Mutable<WordUnit>[] = [];
   for (const g of graphemes(text)) {
     const cls = charClassAt(text, g.index, big);
     const last = out.at(-1);

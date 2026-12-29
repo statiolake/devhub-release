@@ -38,9 +38,20 @@ import { pathWithRange, type PathCandidate } from "./textLinks";
 import { fileMenu, linkMenuHandlers } from "./linkMenu";
 import { fileNotFoundError } from "../failure";
 import { isAbsoluteOrBelowHome } from "../../model/homePath";
+import { OPEN_IN_EDITOR_LABEL } from "../../model/fileOpeners";
 
 /** At most this many paths in one request: a long grep is several. */
 const BATCH = 500;
+
+/** Which file each of `paths` names from the directory `cwd`: `null` for none. */
+type FilesNamed = (
+  cwd: string | undefined,
+  paths: readonly string[],
+) => Promise<readonly (string | null)[]>;
+
+/** Where no path is a link: none names a file. */
+export const NAMES_NO_FILE: FilesNamed = (_cwd, paths) =>
+  Promise.resolve(paths.map(() => null));
 
 /** A path, and the directory it is relative to. */
 interface Asked {
@@ -54,13 +65,7 @@ export class PathLinks {
   /** Every key ever asked about. */
   readonly #asked = new Map<string, Asked>();
 
-  constructor(
-    resolve: (
-      cwd: string | undefined,
-      paths: readonly string[],
-    ) => Promise<readonly (string | null)[]>,
-    reportFailure: (error: unknown) => void,
-  ) {
+  constructor(resolve: FilesNamed, reportFailure: (error: unknown) => void) {
     this.#files = new AskedInBatches<Asked, string | null>({
       resolve: (asked) =>
         resolve(
@@ -199,8 +204,7 @@ function useFileOpening({ path: named, range }: PathCandidate) {
             ...(typeof path === "string" ? {} : { named }),
             ...(openFileIn === undefined ? {} : { openIn: openFileIn }),
           }),
-        showContextMenu,
-        reportFailure,
+        { showContextMenu, reportFailure },
       ),
   };
 }
@@ -213,9 +217,7 @@ export function PathLink({
   candidate,
   children,
   resolved,
-}: {
-  readonly candidate: PathCandidate;
-  readonly children: ReactNode;
+}: FileHrefProps & {
   /** Already looked up (`FileHrefLink`). */
   readonly resolved?: string;
 }) {
@@ -246,12 +248,17 @@ export function PathLink({
   );
 }
 
-/** The folder `path` was looked for under, for the words that it is not there; undefined for a path from the root. */
+/** The folder `path` was looked for under, for the words that it is not there; undefined for a path from the root or the home folder. */
 function searchedUnder(
   path: string,
   cwd: string | undefined,
 ): string | undefined {
-  return path.startsWith("/") ? undefined : cwd;
+  return isAbsoluteOrBelowHome(path) ? undefined : cwd;
+}
+
+interface FileHrefProps {
+  readonly candidate: PathCandidate;
+  readonly children: ReactNode;
 }
 
 /**
@@ -264,26 +271,14 @@ function searchedUnder(
  * looked for and where. Asked again when the Agent's turn ends, as a word
  * is.
  */
-export function FileHrefLink({
-  candidate,
-  children,
-}: {
-  readonly candidate: PathCandidate;
-  readonly children: ReactNode;
-}) {
+export function FileHrefLink({ candidate, children }: FileHrefProps) {
   // Drawn where no conversation asks about paths: followed as it is.
   if (useContext(PathLinksContext) === undefined)
     return <UngatedFileLink candidate={candidate}>{children}</UngatedFileLink>;
   return <GatedFileLink candidate={candidate}>{children}</GatedFileLink>;
 }
 
-function GatedFileLink({
-  candidate,
-  children,
-}: {
-  readonly candidate: PathCandidate;
-  readonly children: ReactNode;
-}) {
+function GatedFileLink({ candidate, children }: FileHrefProps) {
   const cwd = useAgentCwd();
   const file = useFileOf(candidate.path);
   const under = searchedUnder(candidate.path, cwd);
@@ -309,13 +304,7 @@ function GatedFileLink({
  * its own): looked for when it is followed, and a target that names
  * nothing says so then, with where it was looked for.
  */
-function UngatedFileLink({
-  candidate,
-  children,
-}: {
-  readonly candidate: PathCandidate;
-  readonly children: ReactNode;
-}) {
+function UngatedFileLink({ candidate, children }: FileHrefProps) {
   const { resolvePaths, reportFailure } = useConversationActions();
   const { go, menuOf } = useFileOpening(candidate);
   const cwd = useAgentCwd();
@@ -363,7 +352,7 @@ function EditorLink({
       className="conversation-path-link"
       // Where it leads, for the status bar's hint (`statusBar/linkHint.ts`).
       data-destination={destination}
-      title={`${destination} をエディタで開く`}
+      title={`${destination} を${OPEN_IN_EDITOR_LABEL}`}
       onClick={(event) => {
         // In a tool call's row too: the link is followed, the row stays as
         // it was.

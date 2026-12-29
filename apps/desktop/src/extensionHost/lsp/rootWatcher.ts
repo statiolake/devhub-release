@@ -36,7 +36,7 @@
  *   system said is in its log.
  */
 
-import type { Dirent, Stats } from "node:fs";
+import type { Dirent, Stats, WatchEventType } from "node:fs";
 import { lstat, readdir, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { FileChangeType, WatchKind } from "vscode-languageserver-protocol/node";
@@ -48,7 +48,9 @@ import {
 } from "../../main/runtime/followedFolder.js";
 import { failureText } from "../../model/failure.js";
 import { unfollowedWords } from "../../model/unfollowedWords.js";
-import { isWithin } from "../../model/pathWithin.js";
+import { isWithin, pathBelow } from "../../model/pathWithin.js";
+import { isDenied } from "../../model/isMissing.js";
+import { oneAtATime } from "../../model/inTurn.js";
 
 /** Directory names not watched unless a subscriber's pattern names them. */
 export const EXCLUDED: ReadonlySet<string> = new Set([
@@ -143,7 +145,7 @@ export class RootWatcher {
   /** What the directories that cannot be watched held when last read. */
   readonly #unwatched = new Map<string, HeldEntries>();
   /** Their reading: one after the other, whatever their number. */
-  #reading: Promise<unknown> = Promise.resolve();
+  readonly #inTurn = oneAtATime();
   /** Directories whose watch ended: what is in them is said as created when they are walked again. */
   readonly #missed = new Set<string>();
   /** Directories this user may not read, each said once in the log. */
@@ -157,7 +159,7 @@ export class RootWatcher {
   #logged: string | undefined;
   #included: ReadonlySet<string> = new Set();
   /** What happened to each path since the last flush. */
-  #pending = new Map<string, "rename" | "change">();
+  #pending = new Map<string, WatchEventType>();
   #dropped = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
@@ -242,12 +244,14 @@ export class RootWatcher {
 
   /** Whether `path` (absolute) lies in a directory left out. */
   #underExcluded(path: string): boolean {
-    if (!path.startsWith(this.root)) return false;
-    return path
-      .slice(this.root.length)
-      .split(sep)
-      .slice(0, -1)
-      .some((name) => this.#excluded(name));
+    const below = pathBelow(path, this.root);
+    return (
+      below !== undefined &&
+      below
+        .split(sep)
+        .slice(0, -1)
+        .some((name) => this.#excluded(name))
+    );
   }
 
   /**
@@ -423,7 +427,7 @@ export class RootWatcher {
     watched: boolean,
     told: boolean,
   ): Promise<void> {
-    const turn = this.#reading.then(async () => {
+    return this.#inTurn(async () => {
       const now = new Map<string, string>();
       for (const entry of entries) {
         if (this.#closed) return;
@@ -446,8 +450,6 @@ export class RootWatcher {
       if (watched) this.#unwatched.delete(dir);
       else this.#unwatched.set(dir, now);
     });
-    this.#reading = turn.catch(() => undefined);
-    return turn;
   }
 
   /** Let go of `dir` and every directory under it. */
@@ -591,6 +593,12 @@ async function heldAs(
 
 const watchers = new Map<string, RootWatcher>();
 
+/** A subscriber's hold on a root's shared watcher (`watchRoot`). */
+export interface RootSubscription {
+  refresh(): void;
+  close(): void;
+}
+
 /**
  * Subscribe to `root`'s watcher, made at its first subscriber; the answer
  * unsubscribes, and the last to go closes it.
@@ -599,7 +607,7 @@ export function watchRoot(
   root: string,
   subscriber: RootSubscriber,
   options?: RootWatcherOptions,
-): { refresh(): void; close(): void } {
+): RootSubscription {
   let watcher = watchers.get(root);
   if (watcher === undefined) {
     watcher = new RootWatcher(root, options);
@@ -627,12 +635,4 @@ export function watchRoot(
 /** The watcher of `root` now, if any (for a test). */
 export function rootWatcherOf(root: string): RootWatcher | undefined {
   return watchers.get(root);
-}
-
-function isDenied(failure: unknown): boolean {
-  return (
-    failure instanceof Error &&
-    "code" in failure &&
-    (failure.code === "EACCES" || failure.code === "EPERM")
-  );
 }

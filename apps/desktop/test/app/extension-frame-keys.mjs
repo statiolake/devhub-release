@@ -155,8 +155,7 @@ async function installed(root) {
   const lock = new ExtensionLock(join(root, "lock.json"));
   const { manifest } = await installExtension(
     { root, lock, gh, others: () => [] },
-    REPOSITORY,
-    TAG,
+    { repository: REPOSITORY, tag: TAG },
   );
   lock.recordApproval(REPOSITORY, asked(manifest));
 }

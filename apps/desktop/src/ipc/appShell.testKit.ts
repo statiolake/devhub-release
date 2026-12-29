@@ -1,31 +1,55 @@
-import type { AgentWire, WorkspaceWire } from "./appShell.js";
-import { agentProfileId, workspaceId, type WorkspaceId } from "../model/ids.js";
-import { anAgentId, aWorkspaceId } from "../model/ids.testKit.js";
+import type {
+	AgentWire,
+	AppAppearanceWire,
+	AppOutcomeWire,
+	AppSnapshotWire,
+	WorkspaceWire,
+	AgentProfileWire,
+} from "./appShell.js";
+import {
+	type AgentId,
+	agentProfileId,
+	workspaceId,
+	type WorkspaceId,
+} from "../model/ids.js";
+import {
+	anAgentId,
+	aWorkspaceId,
+	aConfirmationId,
+	anAgentProfileId,
+} from "../model/ids.testKit.js";
+import { unasked } from "../model/fake.testKit.js";
+import { workspaceRoot } from "../model/location.js";
 
 /** What a case says of a wire: only the fields it is about, in its own words. */
 type Said<Wire> = { readonly [K in keyof Wire]?: unknown };
 
+/** What a Workspace at `path` says of where it is, `shown` as the person reads it. */
+export const rootedAt = (path: string, shown = path) => ({
+	root: workspaceRoot(path),
+	displayRoot: shown,
+	key: path,
+});
+
 /** A Workspace as a page is sent it: local, there, with no Agent, unless `said`. */
 export function workspaceRow(
-	id: string,
+	id: WorkspaceId | string,
 	label: string,
-	said: Said<WorkspaceWire> = {},
+	said: Partial<WorkspaceWire> = {},
 ): WorkspaceWire {
-	const path = `/projects/${label}`;
 	return {
-		id,
+		id: aWorkspaceId(id),
 		label,
 		location: { kind: "local" },
-		root: path,
-		displayRoot: path,
-		key: path,
+		...rootedAt(`/projects/${label}`),
+		groupKey: said.key ?? `/projects/${label}`,
 		state: { kind: "available" },
 		pinned: true,
 		close: { kind: "idle" },
 		canCreateAgent: true,
 		agents: [],
 		...said,
-	} as unknown as WorkspaceWire;
+	};
 }
 
 /** An Agent as a page is sent it: Claude, idle and read, unless `said`. */
@@ -73,12 +97,64 @@ export function scratchWorkspace(
 	overrides: Partial<WorkspaceWire> = {},
 ): WorkspaceWire {
 	return workspaceRow(SCRATCH_ID, "Scratch", {
-		root: "/home/example/junk/20260923",
-		displayRoot: "~/junk/20260923",
-		key: "/home/example/junk/20260923",
+		...rootedAt("/home/example/junk/20260923", "~/junk/20260923"),
 		...overrides,
 	});
 }
+
+/** The window's looks as a page is sent them: a test names what its case is about. */
+export const anAppearance = (
+	over: Partial<AppAppearanceWire> = {},
+): AppAppearanceWire => ({
+	titleBar: "shown",
+	terminalFontFamily: "monospace",
+	terminalFontSize: 12,
+	terminalLineHeight: 1.2,
+	terminalZoom: 1,
+	terminalFontThicken: false,
+	terminalScrollSensitivity: 1,
+	terminalMargin: 8,
+	terminalTheme: unasked("AppAppearanceWire.terminalTheme"),
+	terminalMacOptionIsMeta: false,
+	...over,
+});
+
+/** A profile Agents are started from, as a page is sent it: Claude's unless `over`. */
+export const aProfileWire = (
+	id: string,
+	displayName: string,
+	over: Partial<AgentProfileWire> = {},
+): AgentProfileWire => ({
+	id: anAgentProfileId(id),
+	displayName,
+	kind: "claude",
+	presentation: "gui",
+	...over,
+});
+
+/** What main answers a close of `agentId` with that the person is to confirm. */
+export const confirmationRequired = (
+	confirmationId: string,
+	agentId: AgentId,
+	snapshot: AppSnapshotWire,
+) =>
+	({
+		kind: "confirmation_required",
+		confirmationId: aConfirmationId(confirmationId),
+		purpose: { kind: "agent_close", agentId },
+		snapshot,
+	}) as const satisfies AppOutcomeWire;
+
+/** `id` open at `path` and called by its folder, with an Agent of each of `agents`. */
+export const openAt = (
+	id: WorkspaceId | string,
+	path: string,
+	...agents: readonly string[]
+): WorkspaceWire =>
+	workspaceRow(id, path.slice(path.lastIndexOf("/") + 1), {
+		...rootedAt(path),
+		agents: agents.map((each) => agentRow(each, aWorkspaceId(id))),
+	});
 
 /** Scratch selected: what `{ kind: "global" }` used to spell. */
 export const ON_SCRATCH = {

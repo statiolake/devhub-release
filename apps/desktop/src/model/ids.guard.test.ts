@@ -158,6 +158,16 @@ describe("an id of DevHub's", () => {
     expect(plainIds(sources, types)).toEqual(Object.keys(EDGES).sort());
   });
 
+  it("of a machine or a toolchain is asked for this one by isThisMachine", () => {
+    // `isThisMachine` takes both: a comparison by hand is a second answer.
+    const compared = sources
+      .filter(({ text }) =>
+        /[!=]==\s*THIS_MACHINE\b|\bTHIS_MACHINE\s*[!=]==/u.test(text),
+      )
+      .map(({ path }) => path);
+    expect(compared).toEqual([types.get("MachineId")]);
+  });
+
   it("is found where it is declared or cast", () => {
     const made = [
       {

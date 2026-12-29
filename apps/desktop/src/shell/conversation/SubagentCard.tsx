@@ -3,9 +3,9 @@
  * drawn in (`subagentLayout.tsx`).
  */
 
+import { IconButton } from "../components/IconButton";
 import { WORK_ENDED } from "../../model/conversation";
 import { ColumnIcon, MaximizeIcon } from "./icons";
-import type { ReactNode } from "react";
 import {
   type SubagentEntry,
   type SubagentPlace,
@@ -32,60 +32,29 @@ export function SubagentCardActions({
   return (
     <div className="conversation-subagent-actions">
       {wide && !WORK_ENDED[entry.spawns.state] ? (
-        <IconAction
+        <IconButton
+          small
+          onPressable
           label={`${label} を会話の横に表示`}
           tip={beside ? "会話の横に表示中: 押すとここに戻す" : "会話の横に表示"}
           pressed={beside}
           onPress={() => store.get().setBeside(entry.id, !beside)}
         >
           <ColumnIcon />
-        </IconAction>
+        </IconButton>
       ) : null}
       {beside ? null : (
-        <IconAction
+        <IconButton
+          small
+          onPressable
           label={`${label} を最大化`}
           tip="このサブエージェントをペーン全体に表示"
           onPress={() => store.get().maximize(entry.id)}
         >
           <MaximizeIcon />
-        </IconAction>
+        </IconButton>
       )}
     </div>
-  );
-}
-
-/** A small icon button: its name for the screen reader, its tip on hover. */
-export function IconAction({
-  label,
-  tip,
-  pressed,
-  expanded,
-  onPress,
-  children,
-}: {
-  readonly label: string;
-  readonly tip: string;
-  readonly pressed?: boolean;
-  readonly expanded?: boolean;
-  readonly onPress: () => void;
-  readonly children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      className="mac-icon-button"
-      data-size="small"
-      aria-label={label}
-      aria-pressed={pressed}
-      aria-expanded={expanded}
-      title={tip}
-      onClick={(event) => {
-        event.stopPropagation();
-        onPress();
-      }}
-    >
-      {children}
-    </button>
   );
 }
 

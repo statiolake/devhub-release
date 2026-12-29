@@ -5,8 +5,9 @@
  * the page's input.
  */
 
+import type { GridSize } from "../model/geometry.js";
+import type { FindStatus, Search } from "../model/find.js";
 import { commandTitle } from "../model/commands.js";
-import type { FoundAt } from "../model/terminalFind.js";
 import {
 	between,
 	exactly,
@@ -24,7 +25,7 @@ import {
 	upTo,
 	whole,
 } from "./takes.js";
-import type { Cell, Selection } from "../model/terminalSelection.js";
+import type { Cell, Selection, CellRange } from "../model/terminalSelection.js";
 import { isCanonicalKey, type Key } from "../model/vimKeys.js";
 import {
 	attachmentIdentity,
@@ -53,7 +54,7 @@ export interface VtStyle {
 export interface VtRow {
 	readonly y: number;
 	/** Each cell's text: `""` for the right half of a wide character. */
-	readonly cells: string[];
+	readonly cells: readonly string[];
 	/** Each cell's style id (`VtFrame.styles`); 0 is the default look. */
 	readonly styles: Uint32Array;
 	/**
@@ -65,9 +66,7 @@ export interface VtRow {
 	readonly wrapped?: boolean;
 }
 
-export interface VtCursor {
-	readonly x: number;
-	readonly y: number;
+export interface VtCursor extends Cell {
 	readonly visible: boolean;
 	readonly blinking: boolean;
 	/** `GhosttyCursorVisualStyle`: 0 bar, 1 block, 2 underline, 3 hollow block. */
@@ -88,9 +87,7 @@ export interface VtCursor {
 export const BELOW_ROWS = 2;
 
 /** What changed since the last read. */
-export interface VtFrame {
-	readonly cols: number;
-	readonly rows: number;
+export interface VtFrame extends GridSize {
 	/** Every row is in `rows`: the screen was cleared, resized or switched. */
 	readonly full: boolean;
 	readonly dirty: readonly VtRow[];
@@ -154,39 +151,34 @@ export interface PaneModes {
  * held has none) and keys held. The view writes it as the program asked to
  * be told it (`main/ptyHost/mouseReport.ts`).
  */
-export type MouseInput = {
-	readonly x: number;
-	readonly y: number;
+export type MouseInput = Cell & {
 	readonly shift: boolean;
 	readonly alt: boolean;
 	readonly ctrl: boolean;
-} & (
+} & MouseDeed;
+/** What the person did with the mouse, whatever the place and the keys held. */
+export type MouseDeed =
 	| {
-			readonly action: "press" | "release";
+			readonly action: ButtonAct;
 			readonly button: MouseButton;
 	  }
 	| { readonly action: "move"; readonly button?: MouseButton }
 	/** One wheel event's steps: a report each, or a row each in a pager. */
-	| { readonly action: "wheel-up" | "wheel-down"; readonly times: number }
-);
+	| { readonly action: WheelAct; readonly times: number };
 export type MouseButton = 0 | 1 | 2;
+export type ButtonAct = "press" | "release";
+export type WheelAct = "wheel-up" | "wheel-down";
 
 export type ControlToPage =
 	/** What the find bar's query found so far, and which match is current, in the engine's rows. */
-	| {
+	| ({
 			readonly kind: "found";
-			readonly total: number;
-			readonly complete: boolean;
-			readonly current?: FoundAt & {
+			readonly current?: CellRange & {
 				/** Which of them it is, from 0, from the top. */
 				readonly index: number;
 			};
-	  }
-	| {
-			readonly kind: "layout";
-			readonly cols: number;
-			readonly rows: number;
-	  }
+	  } & Pick<FindStatus, "total" | "complete">)
+	| ({ readonly kind: "layout" } & GridSize)
 	| {
 			readonly kind: "pane";
 			readonly seq: number;
@@ -238,7 +230,7 @@ export type PageToControl =
 	| { readonly kind: "mouse"; readonly input: MouseInput }
 	/** A paste (Cmd+V, the Edit menu's Paste), bracketed if the program asked. */
 	| { readonly kind: "paste"; readonly text: string }
-	| { readonly kind: "resize"; readonly cols: number; readonly rows: number }
+	| ({ readonly kind: "resize" } & GridSize)
 	/**
 	 * The wheel over a program on the ordinary screen that takes no mouse: the view's own history
 	 * scrolled by this many lines, up when negative — one event's lines in
@@ -249,12 +241,7 @@ export type PageToControl =
 	 * The find bar's query, searched in every row the engine keeps
 	 * (`main/ptyHost/ptyFind.ts`); empty: nothing is searched any more.
 	 */
-	| {
-			readonly kind: "find";
-			readonly query: string;
-			readonly caseSensitive: boolean;
-			readonly word: boolean;
-	  }
+	| ({ readonly kind: "find" } & Search)
 	/** To the next match (1) or the previous (-1), around the ends. */
 	| { readonly kind: "find-step"; readonly delta: 1 | -1 }
 	| { readonly kind: "visible"; readonly visible: boolean }

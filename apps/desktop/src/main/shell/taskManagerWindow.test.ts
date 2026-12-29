@@ -22,6 +22,7 @@ import {
 	FakeWindow,
 	windowIpc,
 } from "./pageWindow.testKit.js";
+import { aPalette } from "../../model/themes/catalog.testKit.js";
 
 const writeText = vi.fn((_text: string) => Promise.resolve());
 
@@ -160,7 +161,7 @@ describe("opening the Task Manager", () => {
 
 	it("wears a new theme on its ground", () => {
 		openTaskManagerWindow();
-		taskManagerWindow.applyPalette({ chrome: "#123456" } as never);
+		taskManagerWindow.applyPalette(aPalette({ chrome: "#123456" }));
 		const [window] = FakeWindow.made;
 		expect(window!.setBackgroundColor).toHaveBeenCalledWith("#123456");
 	});

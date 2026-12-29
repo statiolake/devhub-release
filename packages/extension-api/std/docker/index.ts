@@ -41,6 +41,7 @@ import {
   parseNetworks,
   parsePs,
   parseVolumes,
+  type ComposeIdentity,
   type ComposeProject,
   type ComposeService,
   type DiskUsage,
@@ -268,7 +269,7 @@ export function composePs(
   });
 }
 
-/** `docker compose -p P ps --all --format json`: Compose's own view, services with no container included are not. */
+/** `docker compose -p P ps --all --format json`: Compose's own view, a row per container: a service with none has no row. */
 export async function composeServices(
   ctx: ExtensionContext,
   project: string,
@@ -283,15 +284,15 @@ export async function composeServices(
   );
 }
 
-export interface ComposeTarget {
-  readonly project: string;
-  /** `-f` files; without them Compose finds the project by its labels (enough for stop, start, restart, down). */
-  readonly configFiles?: readonly string[];
-  /** `--project-directory`. */
-  readonly workingDir?: string;
-  /** Limit to one service. */
-  readonly service?: string;
-}
+/**
+ * What `docker compose` acts on: a project, and what else of a container's
+ * `ComposeIdentity` is given. Without `configFiles` (`-f`) Compose finds the
+ * project by its labels, enough for stop, start, restart and down;
+ * `workingDir` is its `--project-directory`; `service` limits it to one.
+ */
+export interface ComposeTarget
+  extends Pick<ComposeIdentity, "project">,
+    Partial<Omit<ComposeIdentity, "project">> {}
 
 function composeArgs(target: ComposeTarget): string[] {
   return [

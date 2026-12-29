@@ -4,12 +4,18 @@
  * E21, as Vim's 'nomodifiable'; reading it (motions, yanks, search) works.
  */
 
+import { errorMessage } from "./engineCore";
 import { updateBuffer } from "../session/buffers";
 import { vimError } from "../../model/vimErrors";
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { SessionStore } from "../session/host";
-import { bufferOf, emptySession, type BufferEntry } from "../session/model";
+import {
+  bufferOf,
+  changeableBy,
+  emptySession,
+  type BufferEntry,
+} from "../session/model";
 import { openPath } from "../session/open";
 import { vim } from "./vim.testKit";
 
@@ -24,7 +30,7 @@ function fileWith(of: Partial<BufferEntry>): SessionStore {
 
 const readOnly = () => fileWith({ readOnly: true });
 
-const E21 = { text: vimError.notModifiable(), error: true };
+const E21 = errorMessage(vimError.notModifiable());
 
 describe("a read-only buffer", () => {
   it.each([
@@ -53,7 +59,9 @@ describe("a read-only buffer", () => {
   it.each(["list", "preview", "lspTrace", "files"] as const)(
     "a buffer that holds no text of the person's is one: %s",
     (kind) => {
-      const v = vim("|ab", { session: fileWith({ kind }) }).keys("x");
+      const v = vim("|ab", {
+        session: fileWith({ kind, ...changeableBy(kind) }),
+      }).keys("x");
       expect(v.engine.message).toEqual(E21);
       v.is("|ab");
     },

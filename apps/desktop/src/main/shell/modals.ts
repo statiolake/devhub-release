@@ -5,7 +5,7 @@
  * answer has to find its way back to whichever asked. The window's document
  * draws it (`shell/picker`), over every region of the window by its own
  * stacking order (`--z-sheet`), and dims the window behind a question with a
- * scrim of its own; a popover (`isPopover`) has none.
+ * scrim of its own; the bell's popover (`atBell`) has none.
  *
  * The keyboard is the modals' (`isAsking`, `keyboardChild`) while one that the
  * person opened by their own act is up, from the moment it is. One that came
@@ -36,8 +36,9 @@ import { Quiet } from "../../model/quiet.js";
 import type { PersonsAct } from "../questions/personsAct.js";
 import { snippet } from "./agentNotifications.js";
 import { askPhone } from "./phoneAsks.js";
-import type { AwayWords } from "./systemNotifications.js";
 import { changed } from "../pageStates.js";
+import type { ShellWindow } from "./shellWindow.js";
+import type { Mutable } from "../../model/mutable.js";
 
 export interface ModalsHost {
 	/**
@@ -59,14 +60,14 @@ export interface ModalsHost {
 	 * whichever of DevHub's windows they did it in (`ShellWindow.comeForward`).
 	 * `away`: what it asks, for a person who is in another app by now.
 	 */
-	comeForward(away: AwayWords | undefined): void;
+	readonly comeForward: ShellWindow["comeForward"];
 }
 
 type SheetRequest = Exclude<ModalRequest, { readonly kind: "quick-pick" }>;
 type SheetKind = SheetRequest["kind"];
 
 /** The Agent or the Workspace a sheet is about: gone, the sheet goes too. */
-type Subject =
+type SheetSubject =
 	| { readonly agent: AgentId }
 	| { readonly workspace: WorkspaceId };
 
@@ -87,7 +88,7 @@ interface SheetRule<Request> {
 	 */
 	readonly comesUp: "itself" | "opens" | ((request: Request) => string);
 	/** What it is about; `window`: neither an Agent nor a Workspace. */
-	readonly about: "window" | ((request: Request) => Subject);
+	readonly about: "window" | ((request: Request) => SheetSubject);
 	/** It is waited on for the row chosen on it (`choose`), or answers by calls of its own. */
 	readonly answers: "choice" | "calls";
 }
@@ -217,7 +218,7 @@ function asks(request: ModalRequest): string | undefined {
  */
 type Settle = (response: number | string | undefined) => void;
 
-function subjectOf(request: ModalRequest): Subject | undefined {
+function subjectOf(request: ModalRequest): SheetSubject | undefined {
 	if (request.kind === "quick-pick") return undefined;
 	const { about } = ruleOf(request);
 	return about === "window" ? undefined : about(request);
@@ -255,13 +256,11 @@ interface Drawn {
 	readonly quiet: Quiet | undefined;
 }
 
-interface Standing {
-	readonly id: string;
-	request: ModalRequest;
+interface Standing
+	extends Pick<OpenModal, "id">,
+		Mutable<Required<Pick<OpenModal, "request" | "again">>> {
 	/** The person's act it was put up of (`PersonsAct`). */
 	act: PersonsAct | undefined;
-	/** How many times it answered where it stands (`OpenModal.again`). */
-	again: number;
 	/** Undefined until it is on screen (`shown`). */
 	drawn: Drawn | undefined;
 }
@@ -297,12 +296,7 @@ export class Modals {
 	openModal(request: ModalRequest, act?: PersonsAct): string {
 		// Asked by a phone's own act: drawn there, and closed there.
 		if (askPhone(request)) return randomUUID();
-		return this.put(
-			request,
-			act,
-			act?.theirs() ??
-				(request.kind !== "quick-pick" && ruleOf(request).comesUp === "opens"),
-		);
+		return this.put(request, act, act?.theirs() ?? !isQuestion(request));
 	}
 
 	/**

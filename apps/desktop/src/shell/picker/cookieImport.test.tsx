@@ -217,6 +217,12 @@ describe("the cookie import sheet", () => {
         { site: "gitlab.com", cookies: 1, passwords: 1 },
       ],
     });
+    // An input method's list has the arrows first.
+    fireEvent.keyDown(screen.getByRole("searchbox"), {
+      key: "ArrowDown",
+      isComposing: true,
+    });
+    expect(screen.getByRole("searchbox")).toHaveFocus();
     fireEvent.keyDown(screen.getByRole("searchbox"), { key: "ArrowDown" });
     const first = screen.getByRole("checkbox", {
       name: "github.com の Cookie",

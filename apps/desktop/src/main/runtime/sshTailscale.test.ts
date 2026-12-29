@@ -12,6 +12,8 @@
  * real client where there is one.
  */
 
+import { failureOf } from "../../model/failure.testKit.js";
+import { hushed } from "../../model/console.testKit.js";
 import { lacksOpenSsh, needs } from "../../model/needs.testKit.js";
 import {
 	fakeRuntime,
@@ -51,6 +53,16 @@ import {
 } from "../agent/conversation/hostFailure.js";
 import { errorFromWire, errorToWire } from "../agentEngine/protocol.js";
 import { until } from "../../model/waiting.testKit.js";
+import { anExec } from "./runtime.testKit.js";
+
+/** Resolves once `runtime` waits for the person to sign in to Tailscale. */
+const prompted = (runtime: {
+	tailscaleSignIn(): { kind: string } | undefined;
+}) =>
+	until(
+		"the prompt is up",
+		() => runtime.tailscaleSignIn()?.kind === "waiting",
+	);
 
 const HOST = "tailnet-box";
 
@@ -120,16 +132,12 @@ function echo(
 	word: string,
 	cancel = new CancellationToken(),
 ) {
-	return runtime.exec({
-		argv: ["/bin/echo", word],
-		deadline: OperationDeadline.in(500),
-		cancel,
-		limits: {
-			stdoutBytes: 4096,
-			stderrBytes: 4096,
-			overflow: { kind: "truncate" },
-		},
-	});
+	return runtime.exec(
+		anExec(["/bin/echo", word], {
+			deadline: OperationDeadline.in(500),
+			cancel,
+		}),
+	);
 }
 
 /** Whether `path` is there yet. */
@@ -260,10 +268,7 @@ describe("a host Tailscale holds for a check", () => {
 		const runtime = heldRuntime();
 		const moved = heard();
 		const answer = echo(runtime, "through");
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		const waiting = runtime.tailscaleSignIn();
 		expect(waiting).toMatchObject({
 			kind: "waiting",
@@ -304,10 +309,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("says loudly that Tailscale gave up, and does not ask again by itself", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		await writeFile(join(tailscale, "denied"), "");
 		const failure = await answer;
 		expect(failureText(failure)).toContain(HOST);
@@ -373,10 +375,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("does not latch a Sign In Again the network failed: the host is not answering", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		runtime.cancelTailscaleSignIn();
 		await answer;
 		await writeFile(join(tailscale, "down"), "");
@@ -417,10 +416,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("is cancelled by the person, and says so", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		runtime.cancelTailscaleSignIn();
 		expect(failureText(await answer)).toContain("cancelled");
 		expect(runtime.tailscaleSignIn()).toEqual({
@@ -466,10 +462,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("does not call a sign-in that went through unfinished, when the connection is lost after", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		await writeFile(join(tailscale, "lost-after"), "");
 		await writeFile(join(tailscale, "approved"), "");
 		const failure = await answer;
@@ -483,10 +476,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("gives the connection after an accept a budget of its own", async () => {
 		const runtime = heldRuntime({}, 1500);
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		// Waited on far past the budget: that wait is the person's.
 		await new Promise((resolve) => setTimeout(resolve, 2000));
 		expect(runtime.tailscaleSignIn()?.kind).toBe("waiting");
@@ -516,10 +506,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("lets an opening go as DevHub quits, latching nothing, and leaves the master", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		await runtime.letGo("quitting");
 		// Why, as it is: a Workspace is still on it.
 		expect(failureText(await answer)).toContain(
@@ -555,10 +542,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("says nothing of a Sign In Again whose opening was let go of", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		runtime.cancelTailscaleSignIn();
 		await answer;
 		const pressed = runtime.retryTailscaleSignIn();
@@ -583,10 +567,7 @@ describe("a host Tailscale holds for a check", () => {
 		it(`latches ${how}, and does not ask again by itself`, async () => {
 			const runtime = heldRuntime();
 			const answer = echo(runtime, "never").catch((error: unknown) => error);
-			await until(
-				"the prompt is up",
-				() => runtime.tailscaleSignIn()?.kind === "waiting",
-			);
+			await prompted(runtime);
 			await writeFile(join(tailscale, file), "");
 			const failure = await answer;
 			expect(failureText(failure)).toContain("サインインが完了しませんでした");
@@ -621,10 +602,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("follows a link Tailscale sends again on the waiting connection", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "again");
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		await writeFile(join(tailscale, "reissue"), "");
 		await until(
 			"the new link",
@@ -642,10 +620,7 @@ describe("a host Tailscale holds for a check", () => {
 		await writeFile(join(tailscale, "chatty"), "");
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		runtime.cancelTailscaleSignIn();
 		expect(failureText(await answer)).toContain("cancelled");
 		await new Promise((resolve) => setTimeout(resolve, 400));
@@ -659,10 +634,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("reads why a wait ended from the end of what ssh said, past its first 8 KiB", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		await writeFile(join(tailscale, "noise"), "");
 		await until(
 			"the noise",
@@ -684,10 +656,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("says a rule's reject that came after 20 KiB of chatter", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		await writeFile(join(tailscale, "noise"), "");
 		await until(
 			"the noise",
@@ -706,10 +675,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("opens the whole link, not the reading's", async () => {
 		const runtime = heldRuntime();
 		void echo(runtime, "never").catch(() => undefined);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		expect(signInPageToOpen(runtime)).toBe(
 			"https://login.tailscale.com/a/fake1",
 		);
@@ -732,10 +698,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("does not latch a wait that the network ended, and asks again next time", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		await writeFile(join(tailscale, "drop"), "");
 		const failure = await answer;
 		// Said as what it is: a host DevHub could not reach.
@@ -756,10 +719,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("starts again after the Mac slept, and its waiters go with the new opening", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "awake");
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		runtime.resumed();
 		// A fresh opening, asked afresh: a new link, nothing latched.
 		await until(
@@ -782,10 +742,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("follows a link Tailscale sends again, and takes the prompt down when signed in", async () => {
 		const runtime = heldRuntime({ DEVHUB_FAKE_AFTER_APPROVAL: "1" });
 		const answer = echo(runtime, "signed");
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		await writeFile(join(tailscale, "reissue"), "");
 		await until(
 			"the new link",
@@ -813,10 +770,7 @@ describe("a host Tailscale holds for a check", () => {
 		const answer = echo(runtime, "never", cancel).catch(
 			(error: unknown) => error,
 		);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		cancel.cancel();
 		expect(failureText(await answer)).toMatch(/cancel/iu);
 		// The host's sign-in is not the one command's to end.
@@ -829,10 +783,7 @@ describe("a host Tailscale holds for a check", () => {
 		const runtime = heldRuntime();
 		const one = echo(runtime, "one");
 		const two = echo(runtime, "two");
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(await prompts()).toEqual(["open", "hold"]);
 		await writeFile(join(tailscale, "approved"), "");
@@ -852,10 +803,7 @@ describe("a host Tailscale holds for a check", () => {
 		await rm(join(control, "fake-master"));
 		await rm(join(tailscale, "prompts"), { force: true });
 		const all = ["a", "b", "c"].map((word) => echo(runtime, word));
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		// One opening — not one check per command in flight.
 		expect(await prompts()).toEqual(["open", "hold"]);
@@ -878,10 +826,7 @@ describe("a host Tailscale holds for a check", () => {
 		expect(runtime.reading().connected).toBe(false);
 		// Somebody's own command asks as it always does.
 		const answer = echo(runtime, "mine");
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		await writeFile(join(tailscale, "approved"), "");
 		expect((await answer).stdout.toString("utf8").trim()).toBe("mine");
 		// A host that is open is open quietly too.
@@ -892,10 +837,7 @@ describe("a host Tailscale holds for a check", () => {
 		const runtime = heldRuntime();
 		const quietly = runtime.openQuietly();
 		const answer = echo(runtime, "mine");
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		expect(await prompts()).toEqual(["open", "hold"]);
 		await writeFile(join(tailscale, "approved"), "");
 		expect((await answer).stdout.toString("utf8").trim()).toBe("mine");
@@ -906,10 +848,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("does not open quietly over a sign-in somebody is waiting on", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "mine").catch((error: unknown) => error);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		expect(await runtime.openQuietly()).toBe(false);
 		expect(runtime.tailscaleSignIn()?.kind).toBe("waiting");
 		await writeFile(join(tailscale, "approved"), "");
@@ -973,10 +912,7 @@ describe("a host Tailscale holds for a check", () => {
 		};
 		expect(() => runtime.ptyPlan(terminal)).toThrow(/に接続中です/u);
 		// What it asked for instead: the host opened, by the gate.
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		expect(await prompts()).toEqual(["open", "hold"]);
 		await writeFile(join(tailscale, "denied"), "");
 		await until("latched", () => runtime.tailscaleSignIn()?.kind === "failed");
@@ -989,10 +925,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("lets no terminal through while the first master waits on its sign-in", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "first");
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		// No socket has been seen yet: that is no master, not a master that
 		// is not known to be gone. What the terminal says is the sign-in it
 		// waits on, which is what the person can act on.
@@ -1016,10 +949,7 @@ describe("a host Tailscale holds for a check", () => {
 		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(/に接続中です/u);
 		// The second pane comes before the opening has a socket to show.
 		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(/に接続中です/u);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(
 			/Tailscale のサインイン待ちです/u,
 		);
@@ -1063,20 +993,13 @@ describe("a host Tailscale holds for a check", () => {
 		// (or 10 s, or the scratch directory gone: no loop outlives the test).
 		const started = join(scratch, "slow-started");
 		const go = join(scratch, "slow-go");
-		const slow = runtime.exec({
-			argv: [
+		const slow = runtime.exec(
+			anExec([
 				"/bin/sh",
 				"-c",
 				`: > '${started}'; n=0; while [ ! -f '${go}' ] && [ -d '${scratch}' ] && [ "$n" -lt 500 ]; do n=$((n + 1)); sleep 0.02; done; [ -f '${go}' ] || exit 1; echo slow`,
-			],
-			deadline: OperationDeadline.in(10_000),
-			cancel: new CancellationToken(),
-			limits: {
-				stdoutBytes: 4096,
-				stderrBytes: 4096,
-				overflow: { kind: "truncate" },
-			},
-		});
+			]),
+		);
 		await until("the command is under way", () => exists(started));
 		await rm(join(control, "fake-master"));
 		await writeFile(join(tailscale, "hold-open"), "");
@@ -1138,16 +1061,7 @@ describe("a host Tailscale holds for a check", () => {
 		await rm(join(tailscale, "approved"));
 		await rm(join(tailscale, "prompts"), { force: true });
 		const crowded = await runtime
-			.exec({
-				argv: ["/bin/echo", "crowded"],
-				deadline: OperationDeadline.in(10_000),
-				cancel: new CancellationToken(),
-				limits: {
-					stdoutBytes: 4096,
-					stderrBytes: 4096,
-					overflow: { kind: "truncate" },
-				},
-			})
+			.exec(anExec(["/bin/echo", "crowded"]))
 			.catch((error: unknown) => error);
 		expect(failureText(crowded)).toContain("もうコマンドを追加する余地がなく");
 		// Let go of at once: no notice for it, and the master still the way in.
@@ -1167,16 +1081,9 @@ describe("a host Tailscale holds for a check", () => {
 		// through; what it prints is the docs' quoted banner, on stdout.
 		const quoted =
 			"# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/docs";
-		const result = await runtime.exec({
-			argv: ["/usr/bin/printf", "%s\\n", quoted, "docs"],
-			deadline: OperationDeadline.in(10_000),
-			cancel: new CancellationToken(),
-			limits: {
-				stdoutBytes: 4096,
-				stderrBytes: 4096,
-				overflow: { kind: "truncate" },
-			},
-		});
+		const result = await runtime.exec(
+			anExec(["/usr/bin/printf", "%s\\n", quoted, "docs"]),
+		);
 		expect(result.stdout.toString("utf8")).toContain(
 			"login.tailscale.com/a/docs",
 		);
@@ -1186,10 +1093,7 @@ describe("a host Tailscale holds for a check", () => {
 	it("lets the machine go with a sign-in pending, and the prompt with it", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		await runtime.dispose();
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 		expect(failureText(await answer)).toContain(`let go of ${HOST}`);
@@ -1286,16 +1190,9 @@ describe("a machine let go of", () => {
 		await echo(runtime, "up");
 		// A command past its deadline has the machine asked, by nobody's call.
 		const failure = await runtime
-			.exec({
-				argv: ["/bin/sleep", "30"],
-				deadline: OperationDeadline.in(100),
-				cancel: new CancellationToken(),
-				limits: {
-					stdoutBytes: 4096,
-					stderrBytes: 4096,
-					overflow: { kind: "truncate" },
-				},
-			})
+			.exec(
+				anExec(["/bin/sleep", "30"], { deadline: OperationDeadline.in(100) }),
+			)
 			.catch((error: unknown) => error);
 		expect(failure).toMatchObject({ code: "timed_out" });
 		await runtime.dispose();
@@ -1349,31 +1246,26 @@ describe("a machine let go of", () => {
 			const ended = new Promise((resolve) => master.once("exit", resolve));
 			await mkdir(control, { recursive: true });
 			await writeFile(marker, String(master.pid));
-			const warned = vi
-				.spyOn(console, "warn")
-				.mockImplementation(() => undefined);
-			try {
-				const former = heldRuntime({ DEVHUB_FAKE_EXIT_AFTER: exits });
-				await echo(former, "up");
-				await until(
-					"its process is known",
-					() => former.reading().masterPid === master.pid,
-				);
+			hushed("warn");
 
-				const next = heldRuntime({}, undefined, former.dispose());
-				const answer = await echo(next, "again");
-				expect(answer.stdout.toString("utf8")).toBe("again\n");
-				// On a master of its own.
-				expect(await readFile(marker, "utf8")).not.toBe(String(master.pid));
+			const former = heldRuntime({ DEVHUB_FAKE_EXIT_AFTER: exits });
+			await echo(former, "up");
+			await until(
+				"its process is known",
+				() => former.reading().masterPid === master.pid,
+			);
 
-				expect(former.reading().lastFailure).toContain(
-					ends ? "DevHub ended its process" : "left to end by itself",
-				);
-				if (ends) await ended;
-				else expect(master.exitCode ?? master.signalCode).toBeNull();
-			} finally {
-				warned.mockRestore();
-			}
+			const next = heldRuntime({}, undefined, former.dispose());
+			const answer = await echo(next, "again");
+			expect(answer.stdout.toString("utf8")).toBe("again\n");
+			// On a master of its own.
+			expect(await readFile(marker, "utf8")).not.toBe(String(master.pid));
+
+			expect(former.reading().lastFailure).toContain(
+				ends ? "DevHub ended its process" : "left to end by itself",
+			);
+			if (ends) await ended;
+			else expect(master.exitCode ?? master.signalCode).toBeNull();
 		});
 	}
 
@@ -1401,15 +1293,6 @@ describe("an Agent's host link over a Tailscale SSH machine", () => {
 	/** `failure`, as the conversation engine gets it from main. */
 	function crossed(failure: unknown): Error {
 		return errorFromWire(errorToWire(failure));
-	}
-
-	async function failureOf(work: Promise<unknown>): Promise<unknown> {
-		return work.then(
-			() => {
-				throw new Error("it did not fail");
-			},
-			(error: unknown) => error,
-		);
 	}
 
 	async function streamFailureOf(link: HostLink): Promise<unknown> {
@@ -1449,10 +1332,7 @@ describe("an Agent's host link over a Tailscale SSH machine", () => {
 	it("says a sign-in that did not finish, with its reason, and reads the host once it goes through", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		await writeFile(join(tailscale, "denied"), "");
 		await answer;
 		expect(runtime.tailscaleSignIn()?.kind).toBe("failed");
@@ -1497,10 +1377,7 @@ describe("an Agent's host link over a Tailscale SSH machine", () => {
 		const quietly = runtime.openQuietly();
 		const link = new HostLink(runtime, join(scratch, "state"));
 		const read = link.lastActivity();
-		await until(
-			"the prompt is up",
-			() => runtime.tailscaleSignIn()?.kind === "waiting",
-		);
+		await prompted(runtime);
 		expect(await prompts()).toEqual(["open", "hold"]);
 		await writeFile(join(tailscale, "approved"), "");
 		expect(await read).toBeUndefined();

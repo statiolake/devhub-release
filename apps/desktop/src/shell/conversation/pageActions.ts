@@ -9,6 +9,7 @@ export function pageActions(): Pick<
   | "writeClipboardRich"
   | "saveSlidesPdf"
   | "saveSlideImages"
+  | "readWebPicture"
   | "showContextMenu"
   | "copyText"
 > {
@@ -19,6 +20,7 @@ export function pageActions(): Pick<
     writeClipboardRich: (content) => bridge.writeClipboardRich(content),
     saveSlidesPdf: (request) => bridge.saveSlidesPdf(request),
     saveSlideImages: (request) => bridge.saveSlideImages(request),
+    readWebPicture: (url) => bridge.readWebPicture(url),
     showContextMenu: (request) => bridge.showContextMenu(request),
     copyText: (text) => bridge.copyText(text),
   };

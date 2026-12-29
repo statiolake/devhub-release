@@ -5,13 +5,13 @@
  * Pure, so the order and the folding are tested without a page.
  */
 
-import { byName } from "../model/nameOrder";
+import { heavierFirst } from "../model/tokenReport";
 import type { TokenTotals, TokenRow } from "../model/tokenUsage";
 import { tokenCount } from "../model/amounts";
-import { reportText } from "../model/tokenReportWords";
 import { CACHE_WRITE_1H, CACHE_WRITE_5M } from "../model/tokenPrices";
 import type { TokenView } from "../model/tokenGroupings";
 import {
+  FIRST_SORTED_BY,
   TOKEN_FIGURES,
   type TokenFigure,
   type TokenFigureKey,
@@ -75,12 +75,6 @@ export const TOKEN_COLUMNS: Readonly<
   Record<TokenView, readonly TokenColumn[]>
 > = { raw: columnsOf("raw"), weighted: columnsOf("weighted") };
 
-/** Each view's column a table is first sorted by. */
-export const DEFAULT_SORT: Readonly<Record<TokenView, TokenFigureKey>> = {
-  raw: "total",
-  weighted: "cost",
-};
-
 export interface TokenSort {
   readonly key: TokenFigureKey;
   readonly ascending: boolean;
@@ -89,7 +83,7 @@ export interface TokenSort {
 export function columnOf(view: TokenView, key: TokenFigureKey): TokenColumn {
   return (
     TOKEN_COLUMNS[view].find((column) => column.key === key) ??
-    TOKEN_COLUMNS[view].find((column) => column.key === DEFAULT_SORT[view])!
+    TOKEN_COLUMNS[view].find((column) => column.key === FIRST_SORTED_BY[view])!
   );
 }
 
@@ -99,11 +93,11 @@ export function sortTokenRows(
   sort: TokenSort,
 ): TokenRow[] {
   const value = columnOf(view, sort.key).value;
+  const heavier = heavierFirst("ja");
   return [...rows].sort(
     (a, b) =>
       (sort.ascending ? 1 : -1) * (value(a.totals) - value(b.totals)) ||
-      b.totals.total - a.totals.total ||
-      byName(reportText(a.label, "ja"), reportText(b.label, "ja")),
+      heavier(a, b),
   );
 }
 

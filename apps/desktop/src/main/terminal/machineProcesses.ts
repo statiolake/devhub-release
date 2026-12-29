@@ -3,9 +3,10 @@
  * the machine's own `ps` and `kill`: tmux knows only the pane's process.
  */
 
+import { TASK_MANAGER } from "../../model/windowTitles.js";
 import { endedAs } from "../../model/endedWords.js";
 import { machineScript, whyFailed } from "../runtime/machineScript.js";
-import { programSaid } from "../../model/programSaid.js";
+import { programWhy } from "../../model/programSaid.js";
 import { OperationDeadline } from "./command.js";
 import { type CancellationToken, portFailure } from "./ports.js";
 import {
@@ -16,6 +17,7 @@ import {
 	treeLines,
 	REAP_GRACE_TENTHS,
 } from "./processTree.js";
+import type { PtyFront } from "../pty/ptyServer.js";
 import type { TmuxClient } from "./tmuxClient.js";
 import {
 	type ContainerTerminal,
@@ -25,13 +27,9 @@ import {
 /** How long a listing waits for a container to say what runs in it. */
 const CONTAINER_ANSWER_MS = 3_000;
 
-/** What a terminal runs, as command lines. */
-export interface TerminalJobs {
-	/** In front of it. */
-	readonly argv: string;
-	/** A job Ctrl-Z stopped, when one waits there. */
-	readonly stopped?: string;
-}
+/** What a terminal runs, as command lines: in front of it, and stopped behind its prompt. */
+export type TerminalJobs = Required<Pick<PtyFront, "argv">> &
+	Pick<PtyFront, "stopped">;
 
 export class MachineProcesses {
 	constructor(
@@ -55,7 +53,7 @@ export class MachineProcesses {
 		// tree of nothing: its roots' own processes are there.
 		if (answer.code !== 0 || tree.length === 0) {
 			throw portFailure("failed", {
-				technical: `DevHub could not read which processes ${what} started: ${programSaid(answer.stderr.toString("utf8")) || `ps listed none of them (${endedAs(answer)})`}`,
+				technical: `DevHub could not read which processes ${what} started: ${programWhy(answer.stderr) || `ps listed none of them (${endedAs(answer)})`}`,
 			});
 		}
 		return tree;
@@ -82,7 +80,7 @@ export class MachineProcesses {
 		throw portFailure("failed", {
 			reason: {
 				message: `The Agent's session was closed, but not everything it started could be stopped: ${left}`,
-				shown: `エージェントのセッションは閉じましたが、それが起動したプログラムのうち、止められなかったものがあります（${left}）。Task Manager で確認してください。`,
+				shown: `エージェントのセッションは閉じましたが、それが起動したプログラムのうち、止められなかったものがあります（${left}）。${TASK_MANAGER} で確認してください。`,
 			},
 		});
 	}
@@ -211,7 +209,7 @@ export class MachineProcesses {
 		const kill = await run(["kill", "-s", signal, "--", `-${String(group)}`]);
 		if (kill.code !== 0)
 			throw new Error(
-				`kill -s ${signal} -${String(group)}: ${programSaid(kill.stderr.toString("utf8"))}`,
+				`kill -s ${signal} -${String(group)}: ${programWhy(kill.stderr)}`,
 			);
 	}
 }

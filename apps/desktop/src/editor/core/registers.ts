@@ -36,6 +36,11 @@ export interface ClipboardPort {
   write(text: string): void;
 }
 
+/** Whether a command names a register, and not the unnamed one it goes to anyway. */
+function isNamed(name: string | undefined): name is string {
+  return name !== undefined && name !== '"';
+}
+
 /** A value as text: its values joined (`\n` between; a linewise value's lines each end in one). */
 export function valueText(value: RegisterValue): string {
   if (value.type === "line") {
@@ -228,10 +233,7 @@ export class RegisterStore implements Registers {
   }
 
   yank(name: string | undefined, value: RegisterValue): void {
-    if (name !== undefined && name !== '"') {
-      this.write(name, value);
-      return;
-    }
+    if (isNamed(name)) return this.write(name, value);
     this.values.set("0", value);
     this.unnamed = value;
   }
@@ -241,10 +243,7 @@ export class RegisterStore implements Registers {
     value: RegisterValue,
     options: { readonly numbered?: boolean } = {},
   ): void {
-    if (name !== undefined && name !== '"') {
-      this.write(name, value);
-      return;
-    }
+    if (isNamed(name)) return this.write(name, value);
     const small =
       value.type !== "line" &&
       value.values.every((lines) => lines.length === 1);

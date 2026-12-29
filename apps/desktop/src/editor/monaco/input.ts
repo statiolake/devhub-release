@@ -17,7 +17,7 @@
  *   (`onPasteText`), which keeps the clipboard copy the engine reads, and a
  *   copy or cut gives its event that copy afterwards (a cancelled copy
  *   writes its event's data, and would otherwise empty the clipboard).
- * - **drop**: refused outside insert and replace mode. In them the dropped
+ * - **drop**: refused where the engine types no text (`typesText`). Else the dropped
  *   text is typed through the view's `type` and given to the engine as a
  *   commit, as an IME commit is.
  * - **compositions**: Monaco types them; the engine hears each commit once
@@ -26,19 +26,17 @@
  */
 
 import { imeEventOf } from "../../shell/surfaces/imeEvents";
-import { isTyping } from "../core/types";
 import { BaseKeys } from "../../shell/surfaces/baseKeys";
 import { ACT_KEYS } from "../core/keys";
-import type { Key, Mode } from "../core/types";
+import type { Key } from "../core/types";
 import type { InsertPrimitives } from "../core/view";
 import { IME_IDLE, imeStep, type ImeState } from "../../model/ime";
 import { readKey } from "./keys";
 
 /** What the listeners drive: the engine's input, and what they read of it. */
 export interface InputTarget {
-  readonly mode: Mode;
-  /** Whether the next key or commit is a character argument. */
-  readonly awaitsChar: boolean;
+  /** Whether text dropped now is typed (`Engine.typesText`). */
+  readonly typesText: boolean;
   handleKey(key: Key): void;
   handleCommit(text: string): void;
 }
@@ -111,7 +109,7 @@ export function listenInput(options: InputOptions): { dispose(): void } {
     if (event.dataTransfer?.types.includes("Files") === true) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!isTyping(target.mode) || target.awaitsChar) return;
+    if (!target.typesText) return;
     const text = event.dataTransfer?.getData("text/plain") ?? "";
     if (text === "") return;
     options.insert.type(text);

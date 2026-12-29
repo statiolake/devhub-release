@@ -20,7 +20,6 @@ import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -30,8 +29,7 @@ import { COMMANDS } from "../model/commands";
 import type { KeybindingSpec } from "../model/keybindings";
 import { PAGE_PLACES } from "../model/pagePlaces";
 import { PANE_DEFAULT_KEYS, paneLineTitle } from "../model/paneCommands";
-import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig } from "./settings.testKit";
+import { openSettings, testClient, testConfig } from "./settings.testKit";
 
 afterEach(cleanup);
 
@@ -42,8 +40,7 @@ function bind(keys: string, command: string): KeybindingSpec {
 
 async function open(keybindings: readonly KeybindingSpec[] = []) {
   const harness = testClient(testConfig({ keybindings }));
-  render(<SettingsApp client={harness.client} />);
-  fireEvent.click(await screen.findByRole("tab", { name: "キーボード" }));
+  await openSettings(harness.client, "キーボード");
   return harness;
 }
 
@@ -172,6 +169,33 @@ describe("the keyboard screen", () => {
     );
   });
 
+  it("records Option with Return where it arrives, and says why not where Option types", async () => {
+    const harness = await open();
+    await screen.findByText("ピッカー、ダイアログ");
+    const optionReturn = { key: "Enter", code: "Enter", altKey: true };
+    const picker = recorder("次の項目へ");
+    fireEvent.click(picker);
+    fireEvent.keyDown(picker, optionReturn);
+    await waitFor(() => {
+      expect(harness.saves.at(-1)?.keybindings.at(-1)).toMatchObject({
+        keys: "<M-CR>",
+        command: "picker:down",
+      });
+    });
+    const saves = harness.saves.length;
+    for (const line of ["送信、保存", "次のタブ、またはサイドバーの次の行"]) {
+      const button = recorder(line);
+      fireEvent.click(button);
+      fireEvent.keyDown(button, optionReturn);
+      expect(screen.getByText(/は割り当てられません/u)).toHaveTextContent(
+        displayKeys("⌥↩"),
+      );
+      fireEvent.keyDown(button, { key: "Escape", code: "Escape" });
+      expect(screen.queryByText(/は割り当てられません/u)).toBeNull();
+    }
+    expect(harness.saves).toHaveLength(saves);
+  });
+
   it("shows the character the key produces", async () => {
     await open();
     await screen.findByText("DevHub の設定…");
@@ -205,8 +229,12 @@ describe("the keyboard screen", () => {
     },
   ) {
     fireEvent.click(button);
+    // Held, the Return that began it does not end it, and a key is one key.
+    const held = { repeat: true };
+    fireEvent.keyDown(button, { key: "Enter", code: "Enter", ...held });
     fireEvent.keyDown(button, { key: "q", code: "KeyQ", metaKey: true });
     fireEvent.keyDown(button, key);
+    fireEvent.keyDown(button, { ...key, ...held });
     fireEvent.keyDown(button, { key: "Enter", code: "Enter" });
   }
 

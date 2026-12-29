@@ -16,6 +16,7 @@ import {
   agentRow,
   scratchWorkspace,
   workspaceRow,
+  rootedAt,
 } from "../../ipc/appShell.testKit";
 import { standing } from "../../ipc/standing";
 
@@ -44,9 +45,7 @@ export function snapshotOf(agents: readonly AgentWire[]): AppSnapshotWire {
     workspaces: [
       scratchWorkspace(),
       workspaceRow(WORKSPACE_ID, "folderA", {
-        root: "/tmp/folderA",
-        displayRoot: "/tmp/folderA",
-        key: "/tmp/folderA",
+        ...rootedAt("/tmp/folderA"),
         groupKey: "/tmp/folderA",
         agents,
       }),

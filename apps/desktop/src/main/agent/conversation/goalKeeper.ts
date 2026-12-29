@@ -37,7 +37,10 @@
  */
 
 import { ofThisTurn } from "../../../model/conversationReadings.js";
-import { PROGRAM_GONE_WHY } from "../../../model/agentLoop.js";
+import {
+	PROGRAM_GONE_WHY,
+	AGENT_CLOSED_WHY,
+} from "../../../model/agentLoop.js";
 import { isTopMessage } from "../../../model/turns.js";
 import { cutTo, withoutStop } from "../../../model/cutText.js";
 import {
@@ -69,7 +72,7 @@ import { failureReason } from "../../failureReason.js";
 import { failureSaid } from "../../../model/providerWords.js";
 import { ConversationRefused } from "./failures.js";
 import { DueTimer } from "./dueSend.js";
-import { RecordKeeper, type KeeperPorts } from "./keeper.js";
+import { RecordKeeper, type KeeperPorts, type KeptRecord } from "./keeper.js";
 import type { WrittenWords } from "./heldQueue.js";
 import type { OwnLine } from "./ownLines.js";
 
@@ -115,9 +118,7 @@ interface KeptGoal {
 /** `KeptGoal.seen` and `since` of a goal another Agent's close stopped: no entry of this journal, till it is resumed. */
 const CLOSED = "closed";
 
-export interface GoalRecord {
-	/** Its place among the Agent's: a later one stands. */
-	readonly n: number;
+export interface GoalRecord extends KeptRecord {
 	/** None: it was cleared. */
 	readonly goal: KeptGoal | undefined;
 }
@@ -257,7 +258,7 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 				...(goalGoesOn(goal.status)
 					? {
 							status: "paused",
-							reason: "エージェントを閉じたため、一時停止しました。",
+							reason: `${AGENT_CLOSED_WHY}、一時停止しました。`,
 						}
 					: {}),
 				told: false,

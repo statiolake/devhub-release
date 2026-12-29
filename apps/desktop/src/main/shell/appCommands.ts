@@ -46,7 +46,7 @@ import { pageWindows } from "./pageWindow.js";
 export function launcherRequest(userDataPath: string): LauncherRequest {
 	return {
 		cliBinary: cliBinaryPath(),
-		socketPath: controlSocketPath(userDataPath),
+		controlSocket: controlSocketPath(userDataPath),
 		commandName: activeProfile().cliCommandName,
 		profile: activeProfile().profile,
 		launchCommand: launchCommandFor(APP_ROOT),
@@ -121,11 +121,11 @@ export class AppCommands {
 	 * the Mac opens a `.log` file with — Console, unless the person chose
 	 * another app.
 	 *
-	 * Not in a workbench: the log is most wanted when a workbench is the thing
-	 * misbehaving (or asleep, and opening one would wake it and write more of
-	 * the log being read), a five-megabyte file is not a thing to put in an
-	 * editor's history, and Console follows the file as it grows. Settings'
-	 * log folder button opens the folder it is in.
+	 * Not in the Editor: the log is most wanted when DevHub is what misbehaves
+	 * (and opening it there would write more of the log being read), a
+	 * five-megabyte file is not a thing to put in an editor's history, and
+	 * Console follows the file as it grows. Settings' log folder button opens
+	 * the folder it is in.
 	 */
 	async openLog(): Promise<void> {
 		const file = mainLogPath(this.#ports.userDataPath);
@@ -146,10 +146,8 @@ export class AppCommands {
 	 * `DevHub: Install 'devhub' command in PATH`: write the launcher
 	 * (`cli/install.ts`) and say where it went, or why it went nowhere.
 	 *
-	 * DevHub's own command rather than a workbench's, because the launcher is
-	 * DevHub's and DevHub has no workbench to run a command in. The answer is
-	 * a notice, modeless: it is the one sentence the person asked for, and it
-	 * may tell them to change their PATH, which they do afterwards.
+	 * The answer is a notice, modeless: it is the one sentence the person asked
+	 * for, and it may tell them to change their PATH, which they do afterwards.
 	 */
 	async installCli(): Promise<void> {
 		let message: string;
@@ -192,9 +190,8 @@ export class AppCommands {
 	 * is on screen. Two rules would drift; there is one, and the Inspector opens
 	 * on the thing the person is looking at.
 	 *
-	 * Detached, because a panel docked inside a workbench view would be laid out
-	 * inside the rectangle DevHub positions, and the surface would appear to
-	 * shrink for reasons nothing on screen explains.
+	 * Detached, because a docked panel would be laid out inside the window, and
+	 * what is on screen would shrink for reasons nothing there explains.
 	 */
 	openDeveloperTools(): void {
 		const front = pageWindows().find((one) => one.isFocused());

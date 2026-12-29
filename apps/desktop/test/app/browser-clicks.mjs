@@ -342,6 +342,30 @@ try {
       if (r.width === 0 || r.height === 0) return undefined;
       return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
     })()`);
+
+  await check(
+    "the address pressed while the page has the keys takes them, each time",
+    async () => {
+      const url = `${site}/a2`;
+      // More than once: main says the page let go of the keys before or
+      // after the press reaches the document.
+      for (let time = 1; time <= 5; time += 1) {
+        await pressReaches(url, `before the address is pressed (${time})`);
+        const at = await until("the address", () =>
+          middleOf(".browser-address input"),
+        );
+        await press(at.x, at.y);
+        await sleep(300);
+        xdotool("type", "zz");
+        await until(`press ${time}: what is typed is in the address`, () =>
+          doc.evaluate(
+            `document.activeElement?.closest(".browser-address") != null && document.activeElement.value.includes("zz")`,
+          ),
+        );
+        xdotool("key", "Escape");
+      }
+    },
+  );
   /**
    * A real press on what `selector` (and `text`) names, once it has come to
    * rest: it is where it was a moment ago. A person presses what they see,

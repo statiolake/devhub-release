@@ -13,7 +13,7 @@ import { hostFor } from "./browserHost.testKit.js";
 vi.mock("../electron.js", () => ({ electron: {} }));
 
 describe("the tabs kept across a restart", () => {
-	it("are the full-session pages in the strip's order with their ids and titles, the one in front by its place", () => {
+	it("are the full-session pages in the strip's order with their ids and titles, no blank tab, the one in front by its place", () => {
 		expect(
 			keptTabs([
 				{
@@ -184,7 +184,7 @@ describe("the tabs kept across a restart", () => {
 			JSON.stringify({ tabs: { w1: kept, w3: kept } }),
 		);
 		const host = hostFor(userData);
-		const { file } = host as unknown as { file: BrowserFile };
+		const file = host["file"];
 		host.prune(new Set([aWorkspaceId("w1"), aWorkspaceId("w2")]), new Set());
 		expect([...file.workspaces()]).toEqual(["w1", "w3"]);
 		host.prune(new Set([aWorkspaceId("w2")]), new Set());
@@ -218,5 +218,16 @@ describe("the sites an Agent touched", () => {
 		expect(new BrowserFile(userData).touchedSites()).toEqual({
 			"a.test": { what: "?", at: 0, origins: [] },
 		});
+	});
+
+	it("are not known to be none once their record does not read, in the starts after too", () => {
+		for (const broken of ["{", JSON.stringify({ touchedSites: 3 })]) {
+			const userData = makeTempDir("devhub-touched-");
+			expect(new BrowserFile(userData).touchesUnread()).toBeUndefined();
+			writeFileSync(join(userData, "browser.json"), broken);
+			const at = new BrowserFile(userData).touchesUnread();
+			expect(at).toEqual(expect.any(Number));
+			expect(new BrowserFile(userData).touchesUnread()).toBe(at);
+		}
 	});
 });

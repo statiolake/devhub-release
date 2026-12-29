@@ -3,6 +3,9 @@
  * the Orchestrator.
  */
 
+import { UNSAVED } from "../../../../model/editorSession.js";
+import { isOwnRow } from "../../../../model/workspaceNames.js";
+import { standing } from "../../../standing.js";
 import { nowManaged } from "../words/agent.js";
 import { conversationsText } from "../../../../model/github.js";
 import { mustName } from "../words/start.js";
@@ -10,13 +13,14 @@ import { unnamed } from "../../../../model/startRules.js";
 import { worktreeOf } from "../../../../model/worktrees.js";
 import { dateTime } from "../../../../model/clockTime.js";
 import type { TellPorts, TellAnswer } from "../ports.js";
-import { pullState, tellReview } from "../words/workspace.js";
-import type { VerbTable, TellCall } from "../call.js";
 import {
+	pullState,
+	tellReview,
 	reviewFacts,
 	workspaceRow,
 	worktreeNameProblems,
 } from "../words/workspace.js";
+import type { VerbTable, TellCall } from "../call.js";
 import { flagTyped } from "../../../../model/verbCards.js";
 import { Refusal } from "../../../../model/refusal.js";
 import type { TellCommand } from "../command.js";
@@ -28,6 +32,7 @@ import { permitOver } from "../othersAgents.js";
 import { refuseMissing } from "../missing.js";
 import { namesOfMachine } from "../../../../model/machineId.js";
 import { machineWhere } from "../../../../model/machineName.js";
+import { nameAndId } from "../../../../model/idNames.js";
 
 type Ports = Pick<
 	TellPorts,
@@ -58,15 +63,7 @@ export function workspaceVerbs(
 > {
 	return {
 		"workspace-list": () => listWorkspaces(ports),
-		"workspace-open": (command, call) =>
-			openWorkspace(
-				ports,
-				call,
-				command.path,
-				command.typed,
-				command.worktree,
-				command.worktreeName,
-			),
+		"workspace-open": (command, call) => openWorkspace(ports, call, command),
 		"workspace-close": (command, call) => closeWorkspace(ports, call, command),
 		"workspace-show": (command, call) =>
 			workspaceStatus(ports, call, command.workspace),
@@ -114,7 +111,7 @@ async function manageWorkspace(
 	name: string,
 ): Promise<TellAnswer> {
 	const workspace = call.workspace(name);
-	if (workspace.scratch || workspace.orchestrator === true)
+	if (isOwnRow(workspace))
 		throw new Refusal(
 			`${workspace.scratch ? workspace.name : "リーダー自身のワークスペース"} は独立した行で、Orchestrator の管理下には入りません。`,
 		);
@@ -139,7 +136,7 @@ async function workspaceStatus(
 	const review = tellReview(workspace);
 	const clone = worktreeOf(workspace.repository);
 	const lines = [
-		`${workspace.name} (${workspace.id})  ${workspace.root}${machineWhere(namesOfMachine(workspace.machine))}${workspace.selected ? "  [selected]" : ""}`,
+		`${nameAndId(workspace.name, workspace.id)}  ${workspace.root}${machineWhere(namesOfMachine(workspace.machine))}${workspace.selected ? "  [selected]" : ""}`,
 		`branch: ${workspace.repository?.branch ?? "なし (リポジトリではないか、まだ読んでいません)"}`,
 		...(clone === undefined ? [] : [`worktree of: ${clone}`]),
 		review.issue !== null
@@ -187,21 +184,37 @@ async function closeWorkspace(
 		},
 		by: {
 			caller: call.caller,
-			permitted: () =>
-				permitOver(
-					ports,
-					call,
-					call.workspace(workspace.id).agents,
-					(names) =>
-						`ワークスペース「${workspace.name}」を閉じる (エージェント${names}が終わる)`,
-					"ends",
-				),
+			permitted: async () => {
+				const { agents } = call.workspace(workspace.id);
+				// The yes is to ending these: one started there while the person
+				// was asked is nobody's to end by it.
+				const these = standing(() => {
+					const more = ports
+						.workspaces()
+						.find((each) => each.id === workspace.id)
+						?.agents.find((one) => !agents.some(({ id }) => id === one.id));
+					if (more !== undefined)
+						throw new Refusal(
+							`確認を待つあいだに、ワークスペース「${workspace.name}」でエージェント「${more.name}」(${more.id}) が始まりました。それを終わらせてよいかは聞いていないので、何も閉じていません。それも終わらせてよければ、同じコマンドをもう一度実行してください。`,
+						);
+				});
+				these.after(
+					await permitOver(
+						ports,
+						call,
+						agents,
+						(names) =>
+							`ワークスペース「${workspace.name}」を閉じる (エージェント${names}が終わる)`,
+						"ends",
+					),
+				);
+			},
 		},
 	});
 	if (closed.kind === "questions")
 		throw new Refusal(
 			[
-				`${workspace.name} (${workspace.id}) は閉じていません。ウインドウなら次を聞くので、答えをフラグで渡してください:`,
+				`${nameAndId(workspace.name, workspace.id)} は閉じていません。ウインドウなら次を聞くので、答えをフラグで渡してください:`,
 				...closed.questions.map(
 					(question) =>
 						`  ${flagTyped("workspace-close", CLOSE_FLAG[question.of])}  - ${openQuestionWords(question)}`,
@@ -220,7 +233,7 @@ async function closeWorkspace(
 			: `ターミナルの実行中のプロセス ${String(closed.busyTerminalProcesses)} 個を終えました`,
 		closed.discarded.length === 0
 			? undefined
-			: `${closed.discarded.join(", ")} の保存していない変更を捨てました`,
+			: `${closed.discarded.join(", ")} の${UNSAVED}を捨てました`,
 		closed.worktree === "removed"
 			? `worktree ${workspace.root} を消しました`
 			: closed.worktree === "kept"
@@ -228,10 +241,10 @@ async function closeWorkspace(
 				: undefined,
 	].filter((fact) => fact !== undefined);
 	const selection = workspace.selected
-		? `選択中だったので、手で閉じたときと同じく次の行を選びました: ${next === undefined ? "なし" : `${next.name} (${next.id})`}。`
+		? `選択中だったので、手で閉じたときと同じく次の行を選びました: ${next === undefined ? "なし" : nameAndId(next.name, next.id)}。`
 		: "";
 	return {
-		message: `${workspace.name} (${workspace.id}) を閉じました${facts.length === 0 ? "" : `: ${facts.join("、")}`}。${selection}`,
+		message: `${nameAndId(workspace.name, workspace.id)} を閉じました${facts.length === 0 ? "" : `: ${facts.join("、")}`}。${selection}`,
 		data: {
 			workspaceId: workspace.id,
 			closed: true,
@@ -248,10 +261,12 @@ async function closeWorkspace(
 async function openWorkspace(
 	ports: Ports,
 	call: TellCall,
-	path: string,
-	typed: string | undefined,
-	worktree: string | undefined,
-	worktreeName: string | undefined,
+	{
+		path,
+		typed,
+		worktree,
+		worktreeName,
+	}: Extract<TellCommand, { verb: "workspace-open" }>,
 ): Promise<TellAnswer> {
 	const missing: string[] = [];
 	for (const one of unnamed(

@@ -9,7 +9,9 @@ import { type AgentId } from "./ids.js";
 import { type GateId } from "./orchestrationIds.js";
 import type { IssuePair } from "./issueDependencies.js";
 import type { Escalation } from "./escalations.js";
-import type { Row } from "./row.js";
+import { conditionKey, type Row } from "./row.js";
+import type { Condition } from "./condition.js";
+import { mapped } from "./mapped.js";
 import type { Trouble } from "./troubles.js";
 import type {
   LessonFailure,
@@ -142,7 +144,45 @@ export function latestMoment(file: TasksFile): number {
   );
 }
 
-/** The file as it is to be, with a line for the log per thing changed. */
+/**
+ * `file` with `change` made to every condition it keeps — each row's, and that
+ * of each escalation and trouble raised on one, which stands while its row does
+ * — so all of one condition stay one; itself where nothing changed.
+ */
+export function withConditions(
+  file: TasksFile,
+  change: <C extends Condition>(one: C) => C,
+): TasksFile {
+  const on = <T extends { readonly condition?: Condition }>(one: T): T => {
+    const condition = one.condition && change(one.condition);
+    return condition === one.condition ? one : { ...one, condition };
+  };
+  const escalations = mapped(file.escalations, on);
+  const troubles = mapped(file.troubles, on);
+  const rows = mapped(file.rows, change);
+  if (
+    escalations === file.escalations &&
+    troubles === file.troubles &&
+    rows === file.rows
+  )
+    return file;
+  return {
+    ...file,
+    escalations,
+    troubles,
+    // Two that are one condition now: that one, once.
+    rows:
+      rows === file.rows
+        ? rows
+        : [
+            ...new Map(
+              [...rows].reverse().map((one) => [conditionKey(one), one]),
+            ).values(),
+          ].reverse(),
+  };
+}
+
+/** The file as it is to be, with a line per thing changed, for whoever is told of it. */
 export interface ToldTasks {
   readonly file: TasksFile;
   readonly said: readonly string[];

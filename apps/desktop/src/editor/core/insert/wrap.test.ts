@@ -4,14 +4,14 @@
  * `<CR>` (fo-r) and on `o` `O` (fo-o), with `.` and undo.
  */
 
+import type { SettingValue } from "../../../model/settingLayers";
 import { describe, expect, it } from "vitest";
-import type { OptionValue } from "../context";
 import { fakeLanguages } from "../languageFeatures.testKit";
 import { vim as harness } from "../vim.testKit";
 
 const vim = (
   text: string,
-  options: Readonly<Record<string, OptionValue>> = {},
+  options: Readonly<Record<string, SettingValue>> = {},
   language = "plaintext",
 ) =>
   harness(text, {
@@ -19,7 +19,7 @@ const vim = (
     options: { "editor.language": language, ...options },
   });
 
-const tw = (n: number, more: Readonly<Record<string, OptionValue>> = {}) => ({
+const tw = (n: number, more: Readonly<Record<string, SettingValue>> = {}) => ({
   "editor.text_width": n,
   ...more,
 });

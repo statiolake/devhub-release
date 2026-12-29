@@ -45,7 +45,6 @@ async function buildSandboxedPage(outDir, { title, page, worker }) {
       bundle: true,
       logLevel: "warning",
       legalComments: "none",
-      // Within Electron 44's Chromium (152).
       target: PAGE_TARGET,
       entryPoints: [join(source, entry)],
       outfile: join(outDir, name),

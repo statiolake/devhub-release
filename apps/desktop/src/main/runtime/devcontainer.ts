@@ -35,15 +35,16 @@ import { mainCheckout } from "../../model/worktrees.js";
 import { COMPOSE_PROJECT_LABEL } from "./dockerJson.js";
 import { asRecord, isRecord, isStringList } from "../../model/record.js";
 import { WORK_TREE_ARGUMENTS } from "../shell/folderInGit.js";
+import { saidNoRepository } from "../shell/git.js";
 import { drawnIn } from "./devcontainerFiles.js";
 import { readText } from "./wholeText.js";
-import { Buffer } from "node:buffer";
 import { posix } from "node:path";
 import { runtimeUnavailable } from "../../model/runtimeMissing.js";
 import {
 	type ContainerAttachment,
-	shortId,
+	shortContainerId,
 	sameContainerRef,
+	type RequestedContainerAttachment,
 } from "../../model/container.js";
 import type { ContainerRef } from "../../../../../packages/extension-api/devhub.js";
 import { OperationDeadline } from "../terminal/command.js";
@@ -55,9 +56,15 @@ import {
 	locateContainer,
 	startIfStopped,
 	type DockerOnMachine,
+	type ContainerToolchainRequest,
 } from "./container.js";
 import type { InspectedContainer } from "./dockerJson.js";
-import { programOn, type ExecResult, type Runtime } from "./runtime.js";
+import {
+	programOn,
+	type ExecResult,
+	type Runtime,
+	type ExecRequest,
+} from "./runtime.js";
 import {
 	configArguments,
 	containerLayout,
@@ -69,14 +76,20 @@ import {
 	writeWorktreeFiles,
 	type ContainerLayout,
 	type WorktreeMount,
+	isCompose,
 	isLinkedWorktree,
+	type NotPlaced,
 } from "./worktreeMount.js";
 import { reasonIn } from "../../model/refusal.js";
+import { endedAs } from "../../model/endedWords.js";
+import { whyFailed } from "./machineScript.js";
 import { programSaid, programWhy } from "../../model/programSaid.js";
 import { wordInLine } from "../../model/shellQuote.js";
-import { machineWhere } from "../../model/machineName.js";
+import { machineWhere, containerCalled } from "../../model/machineName.js";
+import { isOneOf } from "../../model/oneOf.js";
 import { failureText } from "../../model/failure.js";
 import { saidLines } from "../../model/cutText.js";
+import { unseenAs } from "../../model/unseenCharacters.js";
 
 /**
  * The machine a dev container is built on, as much of its runtime as that
@@ -139,7 +152,8 @@ export async function devContainerConfigsIn(
 }
 
 /** The spec's `shutdownAction`. */
-export type ShutdownAction = "none" | "stopContainer" | "stopCompose";
+const SHUTDOWN_ACTIONS = ["none", "stopContainer", "stopCompose"] as const;
+export type ShutdownAction = (typeof SHUTDOWN_ACTIONS)[number];
 
 /**
  * What the container's definition says to do with it when the Workspace
@@ -161,17 +175,11 @@ export function shutdownActionOf(
 			? "stopContainer"
 			: "stopCompose";
 	}
-	if (
-		stated === "none" ||
-		stated === "stopContainer" ||
-		stated === "stopCompose"
-	) {
-		return stated;
-	}
+	if (isOneOf(SHUTDOWN_ACTIONS, stated)) return stated;
 	throw portFailure("failed", {
 		reason: {
-			message: `The definition of the container ${container.name} says shutdownAction ${JSON.stringify(stated)}, which is not none, stopContainer or stopCompose.`,
-			shown: `コンテナ ${container.name} の定義の shutdownAction が ${JSON.stringify(stated)} になっているため、停止しませんでした。none、stopContainer、stopCompose のどれかに直してください。`,
+			message: `The definition of the container ${container.name} says shutdownAction ${JSON.stringify(stated)}, which is not one of ${SHUTDOWN_ACTIONS.join(", ")}.`,
+			shown: `コンテナ ${container.name} の定義の shutdownAction が ${JSON.stringify(stated)} になっているため、停止しませんでした。${SHUTDOWN_ACTIONS.join("、")} のどれかに直してください。`,
 		},
 	});
 }
@@ -249,10 +257,7 @@ export type DefinitionReach =
 
 /** `text` on one line, with nothing in it that is not seen. */
 const onOneLine = (text: string): string =>
-	text.replace(
-		/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
-		(one) => `\\u{${one.codePointAt(0)?.toString(16) ?? ""}}`,
-	);
+	unseenAs(text, (one) => `\\u{${one.codePointAt(0)?.toString(16) ?? ""}}`);
 
 /** `value` as it is written: words as they are, anything else as JSON. */
 const written = (value: unknown): string => onOneLine(textOrJson(value));
@@ -338,13 +343,10 @@ const DEFINITION_BYTES = 1024 * 1024;
 
 /** What `Reopen in Container` came to. */
 export type ReopenOutcome =
-	| {
+	| ({
 			readonly kind: "attach";
-			readonly ref: ContainerRef;
-			/** The container DevHub started (or built), for `shutdownAction`. */
-			readonly startedId: string | undefined;
 			readonly how: "found" | "started" | "built";
-	  }
+	  } & Pick<RequestedContainerAttachment, "ref" | "startedId">)
 	| { readonly kind: "declined" };
 
 /**
@@ -379,7 +381,11 @@ export async function reopenInContainer(
 	const cli = await resolveCli(request.machine, request.cli ?? "devcontainer");
 	const command = upCommandLine(request);
 	const { machine, folder, configFile } = request;
-	const key = builtContainerKey({ machine: machine.id, folder, configFile });
+	const key = builtContainerKey({
+		machine: machine.id,
+		root: folder,
+		configFile,
+	});
 	let containerId: string | undefined;
 	for (let changed = false; containerId === undefined; changed = true) {
 		const asked = await drawnIn(machine, folder, configFile);
@@ -421,7 +427,7 @@ export async function reopenInContainer(
 	if (located.id !== containerId) {
 		throw portFailure("failed", {
 			reason: {
-				message: `devcontainer up answered the container ${shortId(containerId)}, but the dev container labels of ${request.configFile} name ${located.name} (${shortId(located.id)}) on ${request.docker.machineLabel}. Its build log: ${request.logPath}`,
+				message: `devcontainer up answered the container ${shortContainerId(containerId)}, but the dev container labels of ${request.configFile} name ${located.name} (${shortContainerId(located.id)}) on ${request.docker.machineLabel}. Its build log: ${request.logPath}`,
 				shown: `${request.configFile} からビルドしたコンテナではなく、前からある ${located.name} が見つかりました。使わないコンテナなら docker rm で削除してから、「${commandTitle("reopen_in_container")}」をもう一度実行してください。ビルドのログ: ${request.logPath}`,
 			},
 		});
@@ -490,7 +496,7 @@ async function bringUp(
 			args: readonly string[],
 			options: {
 				readonly timeoutMs: number;
-				readonly onOutput?: (chunk: Buffer) => void;
+				readonly onOutput?: ExecRequest["onOutput"];
 			},
 		): Promise<ExecResult> =>
 			request.machine.exec({
@@ -545,11 +551,7 @@ async function bringUp(
 			log.end(`DevHub could not run it: ${failureText(failure)}`);
 			throw failure;
 		}
-		log.end(
-			result.code === 0
-				? "exited 0"
-				: `exited ${result.code === null ? `on ${result.signal ?? "a signal"}` : String(result.code)}`,
-		);
+		log.end(`ended with ${endedAs(result)}`);
 		const stdout = result.stdout.toString("utf8");
 		const outcome = parseUpOutcome(stdout);
 		if (outcome === undefined) {
@@ -602,13 +604,20 @@ async function worktreePlan(
 	}
 	const revParse = await machine.exec({
 		argv: [git.value, "-C", folder, ...WORK_TREE_ARGUMENTS],
-		env,
+		// Which refusal it is is read off its own words.
+		env: { ...env, LANGUAGE: "C" },
 		deadline: OperationDeadline.in(READ_CONFIGURATION_TIMEOUT_MS),
 		cancel: new CancellationToken(),
 		limits: CLI_LIMITS,
 	});
-	// Not a repository: nothing to mount, and nothing to say.
-	if (revParse.code !== 0) return none();
+	if (revParse.code !== 0) {
+		const said = revParse.stderr.toString("utf8");
+		// Not a repository: nothing to mount, and nothing to say.
+		if (saidNoRepository(said)) return none();
+		return none(
+			`git could not say whether ${folder} is a git worktree, so DevHub mounts nothing for git: ${whyFailed(revParse)}`,
+		);
+	}
 	const facts = worktreeFacts(revParse.stdout.toString("utf8"));
 	// The main checkout: no `read-configuration`, which is a Node start.
 	if (facts === undefined || !isLinkedWorktree(facts)) return none();
@@ -625,12 +634,12 @@ async function worktreePlan(
 	const raw =
 		definition === undefined ? undefined : parseDevcontainerJson(definition);
 	const notes: string[] = [];
-	let note: { readonly unsupported: string } | undefined;
+	let note: NotPlaced | undefined;
 	if (raw === undefined) {
 		notes.push(
 			`${configFile} could not be read as JSON with comments, so the worktree is not placed where its main checkout would be.`,
 		);
-	} else if (raw["dockerComposeFile"] === undefined) {
+	} else if (!isCompose(raw)) {
 		// Where the main checkout would be in its container, which is where
 		// the worktree goes: see `planWorkspace`.
 		const main = mainCheckout(facts.commonDir);
@@ -639,7 +648,7 @@ async function worktreePlan(
 				? {
 						unsupported: `the repository has no main checkout (${facts.commonDir}).`,
 					}
-				: planWorkspace(raw, folder, facts.toplevel, main, facts.gitDir);
+				: planWorkspace(raw, folder, facts, main);
 		if (!("unsupported" in workspace)) {
 			return {
 				mount: planWorktreeMount(
@@ -693,17 +702,13 @@ async function worktreePlan(
  */
 export async function applyShutdownAction(
 	docker: DockerOnMachine,
-	input: {
-		readonly folder: string;
-		readonly attachment: ContainerAttachment;
+	input: Omit<ContainerToolchainRequest, "machine"> & {
 		/**
 		 * The other open Workspaces' attachments on the same machine: a
 		 * container one of them still uses is left running.
 		 */
-		readonly others?: readonly {
-			readonly folder: string;
-			readonly ref: ContainerRef;
-		}[];
+		readonly others?: readonly (Pick<ContainerToolchainRequest, "folder"> &
+			Pick<ContainerAttachment, "ref">)[];
 	},
 ): Promise<string | undefined> {
 	const { attachment } = input;
@@ -741,7 +746,7 @@ export async function applyShutdownAction(
 			await stop(
 				["stop", container.id],
 				`the container ${container.name}`,
-				`コンテナ ${container.name} `,
+				`${containerCalled(container.name)} `,
 			);
 			return `Stopped the container ${container.name} on ${docker.machineLabel}.`;
 		case "stopCompose": {
@@ -845,5 +850,5 @@ function describeCliFailure(result: ExecResult, stdout: string): string {
 	const stderr = programWhy(result.stderr);
 	if (stderr.length > 0) return stderr;
 	const said = programWhy(stdout);
-	return said.length > 0 ? said : `it exited ${String(result.code)}`;
+	return said.length > 0 ? said : `it ended with ${endedAs(result)}`;
 }

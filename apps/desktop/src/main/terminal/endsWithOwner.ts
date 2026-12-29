@@ -25,7 +25,11 @@ import type { Readable, Writable } from "node:stream";
 
 import { failureText } from "../../model/failure.js";
 import { AGAIN_MS, killGroup, TIMES } from "./groupEnd.js";
-import { cleanSpawnArgs, heldSpawnArgs } from "./cleanSpawn.js";
+import {
+	cleanSpawnArgs,
+	heldSpawnArgs,
+	type HeldExtent,
+} from "./cleanSpawn.js";
 import type { CommandSpec } from "./childRun.js";
 
 /**
@@ -58,12 +62,12 @@ const held = new Set<string>();
 let watcher: Socket | undefined;
 
 function startWatcher(): Socket {
-	const program = cleanSpawnArgs(
-		"/bin/sh",
-		["-c", WATCH, "devhub-ends-with-owner"],
-		"/",
-		{},
-	);
+	const program = cleanSpawnArgs({
+		file: "/bin/sh",
+		args: ["-c", WATCH, "devhub-ends-with-owner"],
+		cwd: "/",
+		env: {},
+	});
 	const child = spawn(program.file, [...program.args], {
 		cwd: "/",
 		env: {},
@@ -97,12 +101,8 @@ function startWatcher(): Socket {
 export interface HeldProgram
 	extends Pick<CommandSpec, "file" | "args" | "env"> {
 	readonly cwd?: string | undefined;
-	/**
-	 * What ends with this process: `group`, the program with all it started, in
-	 * a group of its own; `alone`, one that has to stay in this process's
-	 * session.
-	 */
-	readonly what: "group" | "alone";
+	/** What ends with this process. */
+	readonly what: HeldExtent;
 	/** A descriptor of this process's that is the program's 3. */
 	readonly third?: number;
 }
@@ -138,7 +138,7 @@ export function spawnWithOwner(
 		...(program.third === undefined ? [] : [program.third]),
 	] as const;
 	const told = watcher.writable
-		? heldSpawnArgs(file, args, cwd, env, { fd: own.length, what })
+		? heldSpawnArgs(program, { fd: own.length, what })
 		: undefined;
 	const child = spawn(told?.file ?? file, [...(told?.args ?? args)], {
 		cwd,

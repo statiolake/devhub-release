@@ -5,6 +5,7 @@
  * machine is `remoteShellRuntime`'s and `main/cli/install.test.ts`'s.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { machineOfHost } from "../../model/machineId.js";
 import type { MachineId } from "../../model/machineId.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +14,7 @@ import { DevhubCommands } from "./devhubCommands.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
 import { bothRead } from "../../model/refusal.js";
-import { fakeOf } from "../../model/fake.testKit.js";
+import { aMachine } from "../runtime/runtime.testKit.js";
 
 const HOST: MachineId = machineOfHost("test-host");
 
@@ -25,16 +26,13 @@ const LAUNCHER: TerminalLauncher = {
 /** A machine whose installation answers what `install` does. */
 function machine(install: () => Promise<TerminalLauncher>) {
 	const asked: Parameters<Runtime["terminalLauncher"]>[0][] = [];
-	const runtime = fakeOf<Runtime>("Runtime", {
+	const runtime = aMachine({
 		id: HOST,
 		names: { host: "test-host" },
 		terminalLauncher: (request: (typeof asked)[number]) => {
 			asked.push(request);
 			return install();
 		},
-		ptyPlan: undefined,
-		deepestExisting: undefined,
-		linkAt: () => Promise.resolve(undefined),
 	});
 	return { runtime, asked };
 }
@@ -45,12 +43,13 @@ function world() {
 		notices: noticesInto(said),
 		userDataPath: "/home/user/.devhub",
 		roads: { socketOf: (one) => Promise.resolve(`/roads/${one}`) },
+		holder: { owner: "a".repeat(32), machine: "laptop" },
 	});
 	return { said, commands };
 }
 
 beforeEach(() => {
-	vi.spyOn(console, "error").mockImplementation(() => undefined);
+	hushed("error");
 });
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -128,16 +127,23 @@ describe("the command on a machine", () => {
 	});
 
 	it("is read as it is reached now, until the machine is let go of", async () => {
-		const { commands } = world();
+		const { said, commands } = world();
 		const { runtime, asked } = machine(async () => LAUNCHER);
 		await commands.terminalLauncherFor(runtime);
-		asked[0]!.onStatusChange?.(bothRead("the connection is down"));
+		asked[0]!.onStatusChange?.(bothRead("the connection is down"), false);
+		expect(said).toEqual([]);
 		expect(commands.statuses()).toEqual([
 			{ machine: HOST, installed: true, reason: "the connection is down" },
 		]);
 
+		// Another DevHub that took the socket is said as it does.
+		asked[0]!.onStatusChange?.(bothRead("it is held"), true);
+		expect(said).toEqual([
+			expect.objectContaining({ key: `devhub-command:${HOST}` }),
+		]);
+
 		commands.forget(HOST);
-		asked[0]!.onStatusChange?.(undefined);
+		asked[0]!.onStatusChange?.(undefined, false);
 		expect(commands.statuses()).toEqual([]);
 		await commands.terminalLauncherFor(runtime);
 		expect(asked).toHaveLength(2);

@@ -39,10 +39,9 @@ function isAgentsPage(url: string | undefined): boolean {
  */
 export function allowsAgentsMicrophoneRequest(
 	permission: string,
-	details: {
-		readonly requestingUrl?: string;
-		readonly mediaTypes?: readonly string[];
-	},
+	details: Partial<
+		Pick<Electron.MediaAccessPermissionRequest, "requestingUrl" | "mediaTypes">
+	>,
 ): boolean {
 	if (permission !== "media") return false;
 	if (!isAgentsPage(details.requestingUrl)) return false;
@@ -55,7 +54,10 @@ export function allowsAgentsMicrophoneCheck(
 	permission: string,
 	pageUrl: string | undefined,
 	requestingOrigin: string,
-	details: { readonly mediaType?: string; readonly requestingUrl?: string },
+	details: Pick<
+		Electron.PermissionCheckHandlerHandlerDetails,
+		"mediaType" | "requestingUrl"
+	>,
 ): boolean {
 	if (permission !== "media") return false;
 	if (details.mediaType !== "audio") return false;

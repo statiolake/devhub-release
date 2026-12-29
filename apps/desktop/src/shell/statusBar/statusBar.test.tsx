@@ -6,6 +6,7 @@
  * leaves when room is short, a switch, an item's own card.
  */
 
+import { POINTER, terminalHintSource } from "./hintSource";
 import "@testing-library/jest-dom/vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   fitted,
   fittedPlace,
@@ -47,10 +48,6 @@ import { readSheet } from "../../../test/sheet";
 afterEach(() => {
   cleanup();
   resetStatus();
-});
-
-beforeAll(() => {
-  Element.prototype.checkVisibility = () => true;
 });
 
 const RECT = { x: 0, y: 0, width: 800, height: 24 };
@@ -169,7 +166,7 @@ describe("the status bar", () => {
             { id: "fast", label: "Fast" },
           ],
           chosen: "slow",
-          choose,
+          onChoose: choose,
         },
       },
     ]);
@@ -730,14 +727,14 @@ describe("the hint: where a link leads", () => {
     render(<StatusBar rect={RECT} page="a" back={() => undefined} />);
     expect(hint()).toBeNull();
     act(() => {
-      setStatusHint("pointer", "https://example.com/a");
+      setStatusHint(POINTER, "https://example.com/a");
     });
     expect(hint()?.parentElement?.closest(".status-bar-spacer")).not.toBeNull();
     expect(hint()).toHaveTextContent("https://example.com/a");
     expect(hint()).toHaveAttribute("aria-hidden", "true");
     expect(drawn()).toEqual(["name", "language"]);
     act(() => {
-      setStatusHint("pointer", undefined);
+      setStatusHint(POINTER, undefined);
     });
     expect(
       document.querySelector(".status-bar-hint:not([inert] *)"),
@@ -747,12 +744,12 @@ describe("the hint: where a link leads", () => {
   it("shows the one set last, and the one before when that is cleared", () => {
     render(<StatusBar rect={RECT} page={undefined} back={() => undefined} />);
     act(() => {
-      setStatusHint("terminal:1", "https://one.example/");
-      setStatusHint("pointer", "https://two.example/");
+      setStatusHint(terminalHintSource("1"), "https://one.example/");
+      setStatusHint(POINTER, "https://two.example/");
     });
     expect(hint()).toHaveTextContent("https://two.example/");
     act(() => {
-      setStatusHint("pointer", undefined);
+      setStatusHint(POINTER, undefined);
     });
     expect(hint()).toHaveTextContent("https://one.example/");
   });

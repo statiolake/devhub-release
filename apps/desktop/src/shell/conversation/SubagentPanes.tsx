@@ -4,13 +4,13 @@
  * `subagentLayout.tsx`'s.
  */
 
+import type { SplitAxis } from "../../model/layoutShape";
 import { ownBox } from "../cssZoom";
 import { type CSSProperties, Fragment, useRef } from "react";
 import { type TranscriptEntry, workState } from "../../model/conversation";
 import { ChunkedEntries } from "./entryChunks";
 import { NO_ENTRIES, type EntryTree } from "./entryTree";
-import { useFollowScroll } from "./followScroll";
-import { useFreshEntries } from "./freshEntries";
+import { FollowedTranscript, type TranscriptEnd } from "./FollowedTranscript";
 import { ArrowLeftIcon, CloseIcon, MaximizeIcon } from "./icons";
 import {
   type MeasuredPane,
@@ -38,7 +38,7 @@ import {
   type SubagentEntry,
   useSubagentPlacement,
 } from "./subagentLayout";
-import { IconAction } from "./SubagentCard";
+import { IconButton } from "../components/IconButton";
 
 /**
  * What a subagent's header says of how far it is. Of an Agent that has
@@ -85,6 +85,7 @@ export function SubagentPane({
 }) {
   const layout = useSubagentPlacement();
   const folded = place === "beside" && layout.column.folded.has(entry.id);
+  const foldTip = folded ? "展開" : "折りたたむ";
   const { spawns } = entry;
   const model = entry.kind === "tool" ? entry.spawns.model : undefined;
   const { mark, note } = progressOf(entry);
@@ -109,22 +110,25 @@ export function SubagentPane({
         onClick={place === "beside" ? () => fold(!folded) : undefined}
       >
         {place === "maximized" ? (
-          <IconAction
+          <IconButton
+            small
+            onPressable
             label="会話に戻る"
-            tip="会話に戻る"
             onPress={() => layout.maximize(undefined)}
           >
             <ArrowLeftIcon />
-          </IconAction>
+          </IconButton>
         ) : (
-          <IconAction
-            label={`${spawns.label} を${folded ? "展開" : "折りたたむ"}`}
-            tip={folded ? "展開" : "折りたたむ"}
+          <IconButton
+            small
+            onPressable
+            label={`${spawns.label} を${foldTip}`}
+            tip={foldTip}
             expanded={!folded}
             onPress={() => fold(!folded)}
           >
             <span className="mac-twisty" aria-hidden="true" />
-          </IconAction>
+          </IconButton>
         )}
         {mark === undefined ? null : <StatusMark {...mark} />}
         <span className="conversation-subagent-label">{spawns.label}</span>
@@ -143,22 +147,26 @@ export function SubagentPane({
         <div className="conversation-subagent-actions">
           {entry.kind === "aside" ? entry.acts : null}
           {place === "beside" ? (
-            <IconAction
+            <IconButton
+              small
+              onPressable
               label={`${spawns.label} を最大化`}
               tip="ペーン全体に表示"
               onPress={() => layout.maximize(entry.id)}
             >
               <MaximizeIcon />
-            </IconAction>
+            </IconButton>
           ) : null}
           {entry.kind === "aside" && place === "beside" ? (
-            <IconAction
+            <IconButton
+              small
+              onPressable
               label={`${spawns.label} を閉じる`}
               tip="閉じる"
               onPress={entry.close}
             >
               <CloseIcon />
-            </IconAction>
+            </IconButton>
           ) : null}
         </div>
       </header>
@@ -194,40 +202,27 @@ function SubagentEntries({
   /** The conversation is not on view. */
   readonly hidden: boolean;
 }) {
-  const scroller = useRef<HTMLDivElement>(null);
-  const content = useRef<HTMLDivElement>(null);
+  const end = useRef<TranscriptEnd>(null);
   const children: readonly TranscriptEntry[] =
     tree.children.get(entry.id) ?? NO_ENTRIES;
   const unseen = hidden || folded;
-  const arrivals = useFreshEntries(content, tree);
-  useFollowScroll({
-    scroller,
-    content,
-    hidden: unseen,
-    revision: tree,
-    arrivals,
-  });
   const { prompt } = entry.spawns;
   return (
     <>
-      <div className="conversation-scroll" ref={scroller} hidden={folded}>
-        <div className="conversation-follow">
-          <div
-            className="conversation-transcript conversation-selectable"
-            ref={content}
-          >
-            {prompt ? (
-              <div className="conversation-subagent-prompt">{prompt}</div>
-            ) : null}
-            <ChunkedEntries
-              entries={children}
-              hidden={unseen}
-              openAt={undefined}
-            />
-          </div>
-        </div>
-      </div>
-      {folded ? null : <SubagentMessage entry={entry} />}
+      <FollowedTranscript
+        end={end}
+        revision={tree}
+        hidden={unseen}
+        folded={folded}
+      >
+        {prompt ? (
+          <div className="conversation-subagent-prompt">{prompt}</div>
+        ) : null}
+        <ChunkedEntries entries={children} hidden={unseen} openAt={undefined} />
+      </FollowedTranscript>
+      {folded ? null : (
+        <SubagentMessage entry={entry} onSend={() => end.current?.jump()} />
+      )}
     </>
   );
 }
@@ -244,7 +239,7 @@ function Sash({
   onReset,
 }: {
   readonly label: string;
-  readonly axis: "row" | "column";
+  readonly axis: SplitAxis;
   readonly onTake: () => (delta: number) => void;
   readonly onReset: () => void;
 }) {

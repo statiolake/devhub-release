@@ -9,7 +9,7 @@ import {
 	modeDoes,
 	type OrchestratorMode,
 } from "../../../../model/orchestratorModes.js";
-import { timeLength } from "../../../../model/amounts.js";
+import { timeLength, countedWords } from "../../../../model/amounts.js";
 import { escalationRef } from "../../../../model/raised.js";
 import {
 	ISSUE_LINK_KEY,
@@ -22,6 +22,7 @@ import {
 	pullStands,
 	type PullSummary,
 	stateSansDraft,
+	inPopulation,
 } from "../../../../model/github.js";
 import { dateTime } from "../../../../model/clockTime.js";
 import {
@@ -33,6 +34,7 @@ import {
 	rateWords,
 	GITHUB_API_NAMES,
 } from "../../../../model/githubBudget.js";
+import { openEscalations } from "../../../../ipc/boardReading.js";
 import type { OrchestratorBoardWire } from "../../../../ipc/orchestratorBoard.js";
 import type {
 	StatusAgent,
@@ -49,6 +51,7 @@ import type { ModeSwitch } from "../../../orchestrator/modeSwitch.js";
 import { pullState, type TellReview } from "./workspace.js";
 import { raisedLines, taskDetailLines, taskLine } from "./task.js";
 import { iso } from "./time.js";
+import { nameAndId } from "../../../../model/idNames.js";
 
 /** How a poll went. */
 const POLL_WORDS: Readonly<Record<GitHubPollOutcome, string>> = {
@@ -87,6 +90,7 @@ export function modeLine({
 export function githubPollingLine(
 	github: GitHubStanding,
 	orchestratorAgentId: AgentId | undefined,
+	now: number,
 ): string {
 	const {
 		state,
@@ -98,7 +102,6 @@ export function githubPollingLine(
 		problemAt,
 		reading,
 	} = github;
-	const now = Date.now();
 	const notGiven = notGivenWords(github);
 	const { last, next } = pollTimes(github);
 	const why =
@@ -113,7 +116,10 @@ export function githubPollingLine(
 			? [
 					boards.length === 0
 						? "自分への割り当てなし: Project の登録なし (タスクがリンクするカードは読みます)"
-						: `Projects で自分に割り当てられた開いている項目 ${String(assigned)} 件`,
+						: countedWords(
+								"Projects で自分に割り当てられた開いている項目",
+								assigned,
+							),
 					...(notGiven === undefined ? [] : [notGiven]),
 				]
 			: state === "idle"
@@ -172,10 +178,7 @@ export function githubPollingLine(
 }
 
 /** An item as `status --json` carries it: every field there, null when unknown. */
-function itemJson({
-	item,
-	inPopulation,
-}: ItemInTasks): Record<string, unknown> {
+function itemJson({ item }: ItemInTasks): Record<string, unknown> {
 	const { pull } = item;
 	return {
 		kind: itemWord(item),
@@ -184,7 +187,7 @@ function itemJson({
 		title: item.title,
 		state: stateSansDraft(item.state),
 		assigned: item.assignedToMe === true,
-		inPopulation,
+		inPopulation: inPopulation(item),
 		projects: item.boards.map(({ ref, lane }) => ({ project: ref, lane })),
 		pullRequest:
 			item.kind !== "pull"
@@ -257,10 +260,10 @@ export function subjectJson(
 	}
 }
 
-function itemLines({ item, inPopulation }: ItemInTasks): string[] {
+function itemLines({ item }: ItemInTasks): string[] {
 	const { pull } = item;
 	return [
-		`${itemToken(item)}「${item.title}」  ${item.state}, ${item.assignedToMe === true ? "自分に割り当て" : "自分に割り当てなし"}, ${inPopulation ? "対象内" : "対象外"}  ${gitHubItemUrl(item)}`,
+		`${itemToken(item)}「${item.title}」  ${item.state}, ${item.assignedToMe === true ? "自分に割り当て" : "自分に割り当てなし"}, ${inPopulation(item) ? "対象内" : "対象外"}  ${gitHubItemUrl(item)}`,
 		`  lanes      ${item.boards.length === 0 ? "-" : item.boards.map((one) => `${one.ref} ${one.lane ?? "(none)"}`).join(", ")}`,
 		`  pull req.  ${item.kind !== "pull" ? "none" : `#${String(item.number)} ${item.state}, ${pull === undefined ? "review 未読, unresolved 未読, checks 未読" : pullWords(pull)}`}`,
 	];
@@ -273,7 +276,7 @@ export function subjectText(
 	now: number,
 ): string {
 	const agentLine = ({ agent, ws, needsAction }: StatusAgent) =>
-		`${agent.name} (${agent.id}) ws=${ws} ${statusTold(agent)}${agent.managed ? ", managed" : ""}${needsAction === undefined ? "" : `, needs action: ${needsAction}`}`;
+		`${nameAndId(agent.name, agent.id)} ws=${ws} ${statusTold(agent)}${agent.managed ? ", managed" : ""}${needsAction === undefined ? "" : `, needs action: ${needsAction}`}`;
 	switch (found.subject) {
 		case "task":
 			return [
@@ -287,10 +290,8 @@ export function subjectText(
 							"agents open:",
 							...found.agents.map((one) => `  ${agentLine(one)}`),
 						]),
-				...found.task.escalations.flatMap((one) =>
-					one.state === "open"
-						? [`open question: ${escalationRef(one.id)} 「${one.title}」`]
-						: [],
+				...openEscalations(found.task).map(
+					(one) => `open question: ${escalationRef(one.id)} 「${one.title}」`,
 				),
 			].join("\n");
 		case "item":

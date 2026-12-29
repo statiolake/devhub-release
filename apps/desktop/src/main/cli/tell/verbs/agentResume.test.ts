@@ -2,11 +2,19 @@
  * `devhub --tell agent resume`: a session gone on with, by its id or by its task.
  */
 
+import { itemAt } from "../../../../model/github.testKit.js";
 import { aTaskAgent } from "../../../../model/taskAgents.testKit.js";
 import type { PastSession } from "../../../../model/pastSession.js";
 import { agentProfileId, sessionId } from "../../../../model/ids.js";
-import { anAgentId, anAgentProfileId } from "../../../../model/ids.testKit.js";
-import { observeAll } from "../../../orchestrator/orchestratorWorld.testKit.js";
+import {
+	anAgentId,
+	anAgentProfileId,
+	aNode,
+} from "../../../../model/ids.testKit.js";
+import {
+	observeAll,
+	aRaise,
+} from "../../../orchestrator/orchestratorWorld.testKit.js";
 import { agentAs } from "../../../../model/agents.testKit.js";
 import type { TaskAgent } from "../../../../model/taskAgents.js";
 import { taskId } from "../../../../model/orchestrationIds.js";
@@ -34,6 +42,14 @@ import {
 	carryOut,
 } from "../service.testKit.js";
 import { THIS_MACHINE } from "../../../../model/machineId.js";
+import { taskWireOf } from "../../../orchestrator/boardWire.testKit.js";
+
+/** The orchestrator's own Agent, at rest beside the task's. */
+const LEADER = agent({
+	id: anAgentId("bbbb2222-0000"),
+	name: "orchestrator",
+	status: "idle",
+});
 
 describe("agent resume of a session of two profiles", () => {
 	it("needs --profile for a session two profiles could go on with", async () => {
@@ -93,7 +109,7 @@ describe("resuming the agent that did a task's work", () => {
 	function worked(ports: FakePorts, { issue = true } = {}) {
 		const task = ports.service.tasks.newTask({
 			title: "ログイン修正",
-			...(issue ? { issue: ISSUE } : {}),
+			...(issue ? { issue: itemAt(ISSUE) } : {}),
 		});
 		ports.service.tasks.bindTask(task.id, live.id);
 		observeAll(ports, [agentAs(live)], BRANCHED);
@@ -139,8 +155,8 @@ describe("resuming the agent that did a task's work", () => {
 		ports.service.gates.newGate({
 			conditions: [{ kind: "external", what: "Bob の返事" }],
 			by: { kind: "party", name: "Bob" },
-			before: ["t1"],
-			expectMs: 86_400_000,
+			before: [aNode("t1")],
+			expect: { kind: "within", ms: 86_400_000 },
 		});
 		expect(
 			(await viaSocket(service, ["task", "show", "1"], self)).message,
@@ -164,8 +180,8 @@ describe("resuming the agent that did a task's work", () => {
 		ports.service.gates.newGate({
 			conditions: [{ kind: "external", what: "Bob の返事" }],
 			by: { kind: "party", name: "Bob" },
-			before: ["t1"],
-			expectMs: 86_400_000,
+			before: [aNode("t1")],
+			expect: { kind: "within", ms: 86_400_000 },
 		});
 		ports.paths.set("/src/app_128", "directory");
 		ports.pastIn.set("here /src/app_128 claude", [
@@ -193,11 +209,7 @@ describe("resuming the agent that did a task's work", () => {
 		ports.spaces = [
 			workspace({
 				agents: [
-					agent({
-						id: anAgentId("bbbb2222-0000"),
-						name: "orchestrator",
-						status: "idle",
-					}),
+					LEADER,
 					agent({
 						id: anAgentId("cccc3333-0000"),
 						name: "reviewer",
@@ -220,9 +232,7 @@ describe("resuming the agent that did a task's work", () => {
 		);
 		ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
 		ports.conversations.set("cccc3333-0000", new FakeConversation());
-		expect(
-			ports.service.board.taskWire(ports.store.task(task.id)!).memberAgentId,
-		).toBe("aaaa1111-0000");
+		expect(taskWireOf(ports, task.id).memberAgentId).toBe("aaaa1111-0000");
 		const sent = await viaSocket(
 			service,
 			["agent", "send", "cccc", "--text", "ここを見て"],
@@ -239,11 +249,7 @@ describe("resuming the agent that did a task's work", () => {
 		ports.spaces = [
 			workspace({
 				agents: [
-					agent({
-						id: anAgentId("bbbb2222-0000"),
-						name: "orchestrator",
-						status: "idle",
-					}),
+					LEADER,
 					agent({
 						id: anAgentId("cccc3333-0000"),
 						name: "C",
@@ -283,14 +289,7 @@ describe("resuming the agent that did a task's work", () => {
 		const { service, ports } = setup();
 		ports.spaces = [
 			workspace({
-				agents: [
-					agent({
-						id: anAgentId("bbbb2222-0000"),
-						name: "orchestrator",
-						status: "idle",
-					}),
-					agent({ status: "idle", presentation: "tui" }),
-				],
+				agents: [LEADER, agent({ status: "idle", presentation: "tui" })],
 			}),
 		];
 		const task = ports.service.tasks.newTask({ title: "端末" });
@@ -327,14 +326,7 @@ describe("resuming the agent that did a task's work", () => {
 		const { service, ports } = setup();
 		ports.spaces = [
 			workspace({
-				agents: [
-					agent({
-						id: anAgentId("bbbb2222-0000"),
-						name: "orchestrator",
-						status: "idle",
-					}),
-					agent({ status: "idle", presentation: "gui" }),
-				],
+				agents: [LEADER, agent({ status: "idle", presentation: "gui" })],
 			}),
 		];
 		const task = ports.service.tasks.newTask({ title: "管理外" });
@@ -346,7 +338,7 @@ describe("resuming the agent that did a task's work", () => {
 		ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
 		// Its agent is open, but not managed (`followOf`): the member the
 		// task names all the same.
-		const wire = ports.service.board.taskWire(ports.store.task(task.id)!);
+		const wire = taskWireOf(ports, task.id);
 		expect(wire.memberAgentId).toBe("aaaa1111-0000");
 		const kept = await viaSocket(
 			service,
@@ -375,9 +367,7 @@ describe("resuming the agent that did a task's work", () => {
 			{ ...PAST.claude![0]!, cwd: "/src/app_128" },
 		]);
 		readBlocked(ports, ISSUE);
-		expect(
-			ports.service.board.taskWire(ports.store.task(taskId(1))!).cardsHold,
-		).toBe("ブロック中");
+		expect(taskWireOf(ports, taskId(1)).cardsHold).toBe("ブロック中");
 		const resumed = await viaSocket(service, ["agent", "resume", "%1"], self);
 		expect(resumed.message).not.toMatch(/cannot start|^queued:/u);
 		expect(ports.calls).toContain(
@@ -500,15 +490,14 @@ describe("resuming the agent that did a task's work", () => {
 			ports.clock.now(),
 		);
 		// The member, whoever the latest escalation's contact is.
-		ports.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: { text: "r", reversible: true },
-			taskId: task.id,
-			title: "q",
-			markdown: "## 決めてほしいこと\nq",
-			agentId: anAgentId("bbbb2222-0000"),
-		});
+		ports.service.escalations.raise(
+			aRaise(task.id, {
+				recommendation: { text: "r", reversible: true },
+				title: "q",
+				markdown: "## 決めてほしいこと\nq",
+				agentId: anAgentId("bbbb2222-0000"),
+			}),
+		);
 		const open = await viaSocket(service, ["agent", "resume", "%1"], self);
 		expect(open.message).toMatch(
 			/^agent=aaaa1111 \(.*\) は開いている: 担当。タスクの前のエージェント \(指定するなら id で\): agent=bbbb2222 \(.*\) \(agent resume <id> か agent send <id> --text "…"\)。\n/u,
@@ -652,13 +641,15 @@ describe("agent resume %T", () => {
 		observeAll(ports, []);
 		ports.paths.set("/src/app_128", "directory");
 		ports.pastIn.set("here /src/app_128 claude", [
-			{ ...PAST.claude![0]!, cwd: "/src/app_128", managed: true },
+			{ ...PAST.claude![0]!, cwd: "/src/app_128" },
 		]);
-		await viaSocket(
+		const answer = await viaSocket(
 			service,
 			["agent", "resume", `%${String(task.id)}`],
 			coordinator,
 		);
+		// The leader's from here on, whoever's its session was.
+		expect(answer.data).toMatchObject({ managed: true });
 		expect(bound(ports, task.id)).toContain("resumed-agent");
 		expect(ports.fired).toEqual([]);
 	});
@@ -670,7 +661,7 @@ describe("agent resume %T", () => {
 		branch,
 		resumableHere: false,
 		worktree: {
-			root: folder,
+			path: folder,
 			...(branch === undefined ? {} : { branch }),
 			present: false,
 		},
@@ -745,6 +736,21 @@ describe("agent resume %T", () => {
 			viaSocket(
 				built.service,
 				["agent", "resume", `%${String(built.task.id)}`, "--profile", "nope"],
+				coordinator,
+			),
+		).rejects.toThrow(/「nope」というエージェントプロファイルはありません/);
+		await expect(
+			viaSocket(
+				built.service,
+				[
+					"agent",
+					"resume",
+					`%${String(built.task.id)}`,
+					"--profile",
+					"nope",
+					"--model",
+					"opus",
+				],
 				coordinator,
 			),
 		).rejects.toThrow(/「nope」というエージェントプロファイルはありません/);
@@ -845,7 +851,7 @@ describe("agent resume %T", () => {
 			ports.folders.taskAgentObstacle({ ...agent, kind: "cursor" }),
 		).toEqual({
 			kind: "cli_unresumable",
-			cli: "cursor",
+			cli: "Cursor",
 		});
 		// Neither the filesystem nor the CLI's store was asked.
 		expect(ports.pathsAsked).toBe(pathsAsked);
@@ -856,21 +862,33 @@ describe("agent resume %T", () => {
 		const { ports } = leftIn("/src/app_128", "128-fix");
 		// Gone, and its one clone (the open workspace /src/app) makes it again.
 		expect(
-			await ports.folders.folderObstacle("/src/app_128", THIS_MACHINE),
+			await ports.folders.folderObstacle({
+				machine: THIS_MACHINE,
+				root: "/src/app_128",
+			}),
 		).toBeUndefined();
 		ports.paths.set("/src/app_128", "directory");
 		expect(
-			await ports.folders.folderObstacle("/src/app_128", THIS_MACHINE),
+			await ports.folders.folderObstacle({
+				machine: THIS_MACHINE,
+				root: "/src/app_128",
+			}),
 		).toBeUndefined();
 		ports.paths.set("/src/app_128", "file");
 		expect(
-			await ports.folders.folderObstacle("/src/app_128/", THIS_MACHINE),
+			await ports.folders.folderObstacle({
+				machine: THIS_MACHINE,
+				root: "/src/app_128/",
+			}),
 		).toEqual({
 			kind: "folder_file",
 			folder: "/src/app_128",
 		});
 		expect(
-			await ports.folders.folderObstacle("/elsewhere/proj_128", THIS_MACHINE),
+			await ports.folders.folderObstacle({
+				machine: THIS_MACHINE,
+				root: "/elsewhere/proj_128",
+			}),
 		).toEqual({
 			kind: "clone_unknown",
 			folder: "/elsewhere/proj_128",
@@ -879,7 +897,10 @@ describe("agent resume %T", () => {
 		ports.paths.set("/src/my", "directory");
 		ports.paths.set("/src/my_app", "directory");
 		expect(
-			await ports.folders.folderObstacle("/src/my_app_128", THIS_MACHINE),
+			await ports.folders.folderObstacle({
+				machine: THIS_MACHINE,
+				root: "/src/my_app_128",
+			}),
 		).toEqual({
 			kind: "clone_unknown",
 			folder: "/src/my_app_128",
@@ -1019,6 +1040,69 @@ describe("agent resume %T", () => {
 		expect(resume).toBeGreaterThan(stop);
 	});
 
+	it("agent resume %T leaves a broken row that came up while the person was asked, and says so", async () => {
+		const broken = anAgentId("eeee5555-0000");
+		const built = leftIn("/src/app_128", "128-fix");
+		const { ports } = built;
+		ports.past.set("claude", [
+			{ ...left("/src/app_128", "128-fix"), liveAgentId: broken },
+		]);
+		const row = (well: boolean) =>
+			agent({
+				id: broken,
+				...(well
+					? { name: "起き直した", status: "idle" as const }
+					: {
+							name: "128 login fix",
+							failure: { code: "conversation_failed" as const },
+						}),
+			});
+		const own = ports.spaces[0]!.agents;
+		const show = (well: boolean) => {
+			ports.spaces = ports.spaces.map((space, at) =>
+				at === 0 ? { ...space, agents: [...own, row(well)] } : space,
+			);
+		};
+		show(false);
+		const asked = ports.panes.permitOverAgents;
+		Object.assign(ports.panes, {
+			permitOverAgents: async (...of: Parameters<typeof asked>) => {
+				await asked(...of);
+				show(true);
+			},
+		});
+		await expect(resumeTask(built)).rejects.toThrow(
+			"確認を待つあいだに動き出しました",
+		);
+		expect(ports.calls).not.toContain("stop eeee5555-0000");
+		expect(ports.calls).not.toContain("resume w1 claude c1aa-0001");
+	});
+
+	it("agent resume starts none beside an Agent that went on with the session while its CLI was asked", async () => {
+		const built = leftIn("/src/app_128", "128-fix");
+		const { ports } = built;
+		const well = agent({
+			id: anAgentId("eeee5555-0000"),
+			name: "別の再開",
+			status: "idle",
+		});
+		const present = ports.sessionPresent.bind(ports);
+		Object.assign(ports, {
+			sessionPresent: async (...of: Parameters<typeof present>) => {
+				const there = await present(...of);
+				ports.spaces = ports.spaces.map((space, at) =>
+					at === 0 ? { ...space, agents: [...space.agents, well] } : space,
+				);
+				ports.past.set("claude", [
+					{ ...left("/src/app_128", "128-fix"), liveAgentId: well.id },
+				]);
+				return there;
+			},
+		});
+		await expect(resumeTask(built)).rejects.toThrow("動き出しました");
+		expect(ports.calls.filter((one) => one.startsWith("resume"))).toEqual([]);
+	});
+
 	it("agent resume of a session an open agent is on starts none beside it, and tells it nothing", async () => {
 		const built = leftIn("/src/app_128", "128-fix");
 		built.ports.past.set("claude", [
@@ -1081,7 +1165,7 @@ describe("agent resume %T", () => {
 		// Asked of the clone's open workspace, as its removed worktree's.
 		expect(built.ports.calls).toContain("resume w1 claude c1aa-0001");
 		expect(built.ports.resumed.at(-1)?.worktree).toEqual({
-			root: "/src/app_128",
+			path: "/src/app_128",
 			branch: "128-fix",
 			present: false,
 		});
@@ -1102,7 +1186,7 @@ describe("agent resume %T", () => {
 		await resumeTask(built);
 		expect(built.ports.calls).toContain("resume w1 claude c1aa-0001");
 		expect(built.ports.resumed.at(-1)?.worktree).toEqual({
-			root: "/src/app_128",
+			path: "/src/app_128",
 			branch: "128-fix",
 			present: false,
 		});
@@ -1113,7 +1197,7 @@ describe("agent resume %T", () => {
 		await resumeTask(built);
 		expect(built.ports.calls).toContain("resume w1 claude c1aa-0001");
 		expect(built.ports.resumed.at(-1)?.worktree).toEqual({
-			root: "/src/app_128",
+			path: "/src/app_128",
 			present: false,
 		});
 	});
@@ -1123,7 +1207,7 @@ describe("agent resume %T", () => {
 		built.ports.past.set("claude", [left("/src/app_128", "main")]);
 		await resumeTask(built);
 		expect(built.ports.resumed.at(-1)?.worktree).toEqual({
-			root: "/src/app_128",
+			path: "/src/app_128",
 			branch: "128-fix",
 			present: false,
 		});
@@ -1149,7 +1233,7 @@ describe("agent resume %T", () => {
 		await resumeTask(built);
 		expect(built.ports.calls).toContain("resume w1 claude c1aa-0001");
 		expect(built.ports.resumed.at(-1)?.worktree).toEqual({
-			root: "/elsewhere/named",
+			path: "/elsewhere/named",
 			branch: "128-fix",
 			present: false,
 		});

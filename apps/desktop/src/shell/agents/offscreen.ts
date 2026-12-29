@@ -2,15 +2,11 @@
 
 import type { Edges } from "../../model/geometry";
 
-export type EdgeSide = "top" | "bottom" | "left" | "right";
-
 export interface Offscreen {
   /** How many lie past each edge; a side with none is absent. */
-  readonly counts: Partial<Record<EdgeSide, number>>;
+  readonly counts: Partial<Record<keyof Edges, number>>;
   /** The nearest past each edge, by its ref. */
-  readonly nearest: Partial<Record<EdgeSide, string>>;
-  /** Where the top edge's mark is drawn (the view's business). */
-  readonly top: number;
+  readonly nearest: Partial<Record<keyof Edges, string>>;
 }
 
 /**
@@ -21,13 +17,13 @@ export function offscreen(
   view: Edges,
   nodes: readonly (Edges & { readonly ref: string })[],
 ): Offscreen {
-  const counts: Partial<Record<EdgeSide, number>> = {};
-  const nearest: Partial<Record<EdgeSide, string>> = {};
-  const best: Partial<Record<EdgeSide, number>> = {};
+  const counts: Partial<Record<keyof Edges, number>> = {};
+  const nearest: Partial<Record<keyof Edges, string>> = {};
+  const best: Partial<Record<keyof Edges, number>> = {};
   for (const node of nodes) {
     const x = (node.left + node.right) / 2;
     const y = (node.top + node.bottom) / 2;
-    const past: readonly (readonly [EdgeSide, number])[] = [
+    const past: readonly (readonly [keyof Edges, number])[] = [
       ["bottom", y - view.bottom],
       ["top", view.top - y],
       ["right", x - view.right],
@@ -45,5 +41,5 @@ export function offscreen(
       nearest[side] = node.ref;
     }
   }
-  return { counts, nearest, top: 0 };
+  return { counts, nearest };
 }

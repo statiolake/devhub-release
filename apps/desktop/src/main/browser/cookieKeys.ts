@@ -16,6 +16,8 @@
  * never in an argument, a file or a log.
  */
 
+import { PROMPT_WAIT_MS } from "../secrets/promptWait.js";
+import type { ExecResult } from "../runtime/runtime.js";
 import { ITEM_NOT_FOUND } from "../secrets/keychainStatus.js";
 import { ProgramFailure, runToEnd } from "../terminal/programRun.js";
 import {
@@ -32,13 +34,10 @@ import {
 import { Refusal } from "../../model/refusal.js";
 import { SECURITY } from "../secrets/secretStore.js";
 
-/** A tool's answer: its exit, and what it wrote. */
-export interface ToolResult {
+/** A tool's answer: its exit (`code` null: it was stopped, by the timeout), and what it wrote. */
+export interface ToolResult extends Pick<ExecResult, "code" | "stdout"> {
 	/** The tool is not installed. */
 	readonly missing: boolean;
-	/** Exit status; null when it was stopped (the timeout). */
-	readonly code: number | null;
-	readonly stdout: Buffer;
 }
 
 export type RunTool = (
@@ -46,18 +45,12 @@ export type RunTool = (
 	args: readonly string[],
 ) => Promise<ToolResult>;
 
-/**
- * Long enough for the person to answer the Keychain's or the keyring's
- * own question about DevHub; a tool still silent after it is said to be.
- */
-const TOOL_TIMEOUT_MS = 120_000;
-
 export const runTool: RunTool = async (file, args) => {
 	try {
 		const { code, stdout } = await runToEnd({
 			file,
 			args,
-			timeoutMs: TOOL_TIMEOUT_MS,
+			timeoutMs: PROMPT_WAIT_MS,
 		});
 		return { missing: false, code, stdout };
 	} catch (failure: unknown) {

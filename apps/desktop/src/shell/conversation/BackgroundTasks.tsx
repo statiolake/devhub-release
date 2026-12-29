@@ -23,6 +23,8 @@
  * them, and then counts for nothing at work.
  */
 
+import { IconButton } from "../components/IconButton";
+import { AskButton } from "../components/AskButton";
 import {
   createContext,
   useContext,
@@ -51,6 +53,7 @@ import {
   workMark,
   type SaidStatus,
 } from "../components/StatusMark";
+import type { ComposerProps } from "./Composer";
 
 /** One line of the list. */
 export interface BackgroundRow {
@@ -153,7 +156,7 @@ export function ComposerFooter({
 }: {
   readonly rows: readonly BackgroundRow[];
   /** Open the call a row names: its subagent, or the call itself. */
-  readonly openTask: (call: EntryId) => void;
+  readonly openTask: ComposerProps["openTask"];
   /** What stands at the right of the row: the context readout. */
   readonly readout: ReactNode;
 }) {
@@ -253,7 +256,7 @@ export const TASK_KINDS: Readonly<
 
 interface RowProps {
   readonly row: BackgroundRow;
-  readonly openTask: (call: EntryId) => void;
+  readonly openTask: ComposerProps["openTask"];
   readonly now: number;
 }
 
@@ -266,35 +269,33 @@ function RowLine({ row, openTask, now }: RowProps) {
       <div className="conversation-background-row">
         <RowWords row={row} openTask={openTask} now={now} />
         {stop === undefined ? null : (
-          <button
-            type="button"
-            className="mac-icon-button conversation-background-stop"
-            data-size="small"
-            aria-label="停止"
-            title={
+          <IconButton
+            small
+            className="conversation-background-stop"
+            label="停止"
+            tip={
               stop.stoppable === true
                 ? "このタスクを停止"
                 : stop.stoppable.reason
             }
+            expanded={confirming}
             disabled={stop.stoppable !== true}
-            aria-expanded={confirming}
-            onClick={() => setConfirming(true)}
+            onPress={() => setConfirming(true)}
           >
             <StopIcon />
-          </button>
+          </IconButton>
         )}
         {row.acts?.map((act) => (
-          <button
+          <AskButton
             key={act.label}
-            type="button"
-            className="mac-button"
             data-size="small"
             aria-label={`${act.label}: ${row.title}`}
             title={act.tip}
-            onClick={() => void act.run().catch(reportFailure)}
+            ask={act.run}
+            failed={reportFailure}
           >
             {act.label}
-          </button>
+          </AskButton>
         ))}
       </div>
       {row.detail === undefined ? null : (

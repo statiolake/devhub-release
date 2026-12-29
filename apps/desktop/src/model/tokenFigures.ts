@@ -2,7 +2,7 @@
  * The figures of the Token Manager, as every table of it writes them.
  */
 
-import { tokenCount } from "./amounts.js";
+import { tokenCount, grouped } from "./amounts.js";
 import type { TokenView } from "./tokenGroupings.js";
 import type { TokenTotals } from "./tokenUsage.js";
 
@@ -11,7 +11,7 @@ export function formatCost(dollars: number): string {
   if (dollars === 0) return "$0";
   if (dollars < 0.01) return `$${dollars.toFixed(3)}`;
   if (dollars < 1_000) return `$${dollars.toFixed(2)}`;
-  return `$${Math.round(dollars).toLocaleString("en-US")}`;
+  return `$${grouped(Math.round(dollars))}`;
 }
 
 /** The currency of a bill that names none. */
@@ -109,4 +109,10 @@ export const TOKEN_FIGURES: Readonly<
       text: (t, none) => pricedFigure(t, formatCost(t.cost), none),
     },
   ],
+};
+
+/** The figure a table of each view is sorted by until another is chosen, most first. */
+export const FIRST_SORTED_BY: Readonly<Record<TokenView, TokenFigureKey>> = {
+  raw: "total",
+  weighted: "cost",
 };

@@ -24,10 +24,15 @@
  */
 
 import { existsSync } from "node:fs";
-import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { isRunnable } from "../runtime/runnable.js";
 import { nativeHelperPath } from "../shell/appRoot.js";
+import {
+	isAbsolutePath,
+	isByPath,
+	pathFolders,
+} from "../../model/pathNames.js";
 
 let helper: string | undefined | null = null;
 
@@ -45,19 +50,20 @@ function helperPath(): string | undefined {
 }
 
 /** What `execvp` would run for `file`, or `undefined` when it would find nothing. */
-export function executedFile(
-	file: string,
-	cwd: string | undefined,
-	env: Readonly<Record<string, string | undefined>>,
-): string | undefined {
-	if (file.includes("/")) {
-		const path = isAbsolute(file) ? file : resolve(cwd ?? process.cwd(), file);
+export function executedFile({
+	file,
+	cwd,
+	env,
+}: Omit<ProgramStart, "args">): string | undefined {
+	if (isByPath(file)) {
+		const path = isAbsolutePath(file)
+			? file
+			: resolve(cwd ?? process.cwd(), file);
 		return isRunnable(path) ? path : undefined;
 	}
-	for (const directory of (env["PATH"] ?? "").split(delimiter)) {
-		if (directory === "") continue;
+	for (const directory of pathFolders(env["PATH"])) {
 		const path = join(
-			isAbsolute(directory)
+			isAbsolutePath(directory)
 				? directory
 				: resolve(cwd ?? process.cwd(), directory),
 			file,
@@ -73,19 +79,22 @@ export interface SpawnArgs {
 	readonly args: readonly string[];
 }
 
+/** One with the folder and the environment it is to be started in. */
+export interface ProgramStart extends SpawnArgs {
+	/** Absent: this process's own. */
+	readonly cwd?: string | undefined;
+	readonly env: Readonly<Record<string, string | undefined>>;
+}
+
 /**
- * The `file` and `args` to hand `spawn` for `file args…`: through the helper
+ * The `file` and `args` to hand `spawn` for `start`: through the helper
  * where that is needed and possible, as they are otherwise.
  */
 export function cleanSpawnArgs(
-	file: string,
-	args: readonly string[],
-	cwd: string | undefined,
-	env: Readonly<Record<string, string | undefined>>,
+	start: ProgramStart,
 	platform: NodeJS.Platform = process.platform,
 ): SpawnArgs {
-	if (platform !== "linux") return { file, args };
-	return throughHelper(file, args, cwd, env, []);
+	return throughHelper(start, platform === "linux" ? [] : undefined);
 }
 
 /**
@@ -106,16 +115,24 @@ export function cleanSpawnArgs(
  * be found, the child is started directly, as before.
  */
 export function ownedSpawnArgs(
-	file: string,
-	args: readonly string[],
-	cwd: string | undefined,
-	env: Readonly<Record<string, string | undefined>>,
+	start: ProgramStart,
 	owner: number = process.pid,
 	platform: NodeJS.Platform = process.platform,
 ): SpawnArgs {
-	if (platform !== "linux" && platform !== "darwin") return { file, args };
-	return throughHelper(file, args, cwd, env, ["--die-with", String(owner)]);
+	return throughHelper(
+		start,
+		platform === "linux" || platform === "darwin"
+			? ["--die-with", String(owner)]
+			: undefined,
+	);
 }
+
+/**
+ * What of a program ends with this process: `group`, the program with all it
+ * started, in a group of its own; `alone`, one that has to stay in this
+ * process's session.
+ */
+export type HeldExtent = "group" | "alone";
 
 /**
  * The `file` and `args` to hand `spawn` for a program that is to end with this
@@ -125,33 +142,34 @@ export function ownedSpawnArgs(
  * where that cannot be: with no helper, or a program that cannot be found.
  */
 export function heldSpawnArgs(
-	file: string,
-	args: readonly string[],
-	cwd: string | undefined,
-	env: Readonly<Record<string, string | undefined>>,
-	held: { readonly fd: number; readonly what: "group" | "alone" },
+	start: ProgramStart,
+	held: { readonly fd: number; readonly what: HeldExtent },
 ): SpawnArgs | undefined {
 	const wrapper = helperPath();
-	const program =
-		wrapper === undefined ? undefined : executedFile(file, cwd, env);
+	const program = wrapper === undefined ? undefined : executedFile(start);
 	if (wrapper === undefined || program === undefined) return undefined;
 	return {
 		file: wrapper,
-		args: ["--held", String(held.fd), held.what, program, file, ...args],
+		args: [
+			"--held",
+			String(held.fd),
+			held.what,
+			program,
+			start.file,
+			...start.args,
+		],
 	};
 }
 
-/** Started by the helper, told `flags`; as it is where there is no helper, or no program the helper could run. */
+/** Started by the helper, told `flags`; as it is with none to tell, where there is no helper, or no program the helper could run. */
 function throughHelper(
-	file: string,
-	args: readonly string[],
-	cwd: string | undefined,
-	env: Readonly<Record<string, string | undefined>>,
-	flags: readonly string[],
+	start: ProgramStart,
+	flags: readonly string[] | undefined,
 ): SpawnArgs {
-	const wrapper = helperPath();
-	if (wrapper === undefined) return { file, args };
-	const program = executedFile(file, cwd, env);
-	if (program === undefined) return { file, args };
+	const { file, args } = start;
+	const wrapper = flags === undefined ? undefined : helperPath();
+	const program = wrapper === undefined ? undefined : executedFile(start);
+	if (flags === undefined || wrapper === undefined || program === undefined)
+		return { file, args };
 	return { file: wrapper, args: [...flags, program, file, ...args] };
 }

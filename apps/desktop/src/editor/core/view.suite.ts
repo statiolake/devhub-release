@@ -6,12 +6,11 @@
  * measures nothing.
  */
 
+import type { IndentOptions } from "./buffer";
 import { describe, expect, it } from "vitest";
 import type { WindowView } from "./view";
 
-export interface ViewOn {
-  readonly tabSize?: number;
-  readonly insertSpaces?: boolean;
+export interface ViewOn extends Partial<IndentOptions> {
   /** The text is of a language whose blocks end by indentation. */
   readonly offSide?: boolean;
 }
@@ -50,7 +49,7 @@ export function describeView(name: string, make: MakeView): void {
   };
   const folds = (text: string, options: ViewOn = {}) => {
     const { view } = make(text, { tabSize: 4, insertSpaces: true, ...options });
-    return view.folding.regions().map((one) => [one.startLine, one.endLine]);
+    return view.folding.regions().map((one) => [one.start, one.end]);
   };
 
   describe(name, () => {
@@ -77,6 +76,63 @@ export function describeView(name: string, make: MakeView): void {
       expect(inside.text().split("\n")[0]).toBe("  ");
       expect(inside.at()).toEqual([[2, 3]]);
     });
+
+    it("breaks a line in the place of the blanks after a cursor", () => {
+      const e = inserting("  a  b", [[1, 4]]);
+      e.insert.newline();
+      expect(e.text()).toBe("  a\n  b");
+      expect(e.at()).toEqual([[2, 3]]);
+      const two = inserting("a   b   c", [
+        [1, 3],
+        [1, 6],
+      ]);
+      two.insert.newline();
+      expect(two.text()).toBe("a \nb\nc");
+      expect(two.at()).toEqual([
+        [2, 1],
+        [3, 1],
+      ]);
+      const near = inserting("a   b", [
+        [1, 2],
+        [1, 4],
+      ]);
+      near.insert.newline();
+      expect(near.text()).toBe("a\n\nb");
+    });
+
+    // The tab width is not the indent width.
+    it.each([
+      ["\tab", [[1, 3]], true, "\ta\n        b", [[2, 9]]],
+      ["\tab", [[1, 3]], false, "\ta\n\tb", [[2, 2]]],
+      ["    ab", [[1, 6]], false, "    a\n    b", [[2, 5]]],
+      ["  \tab", [[1, 5]], false, "  \ta\n\tb", [[2, 2]]],
+      ["\t  ab", [[1, 5]], true, "\t  a\n          b", [[2, 11]]],
+      [
+        "\tab\n\tcd",
+        [
+          [1, 3],
+          [2, 3],
+        ],
+        true,
+        "\ta\n        b\n\tc\n        d",
+        [
+          [2, 9],
+          [4, 9],
+        ],
+      ],
+    ] as const)(
+      "keeps on a new line the width of the indent of %j at %j, spaces: %j",
+      (text, at, insertSpaces, after, places) => {
+        const e = inserting(text, at, {
+          tabSize: 8,
+          indentSize: 2,
+          insertSpaces,
+        });
+        e.insert.newline();
+        expect(e.text()).toBe(after);
+        expect(e.at()).toEqual(places);
+      },
+    );
 
     it("deletes a character to the left, and joins with the line above", () => {
       const e = inserting("ab\ncd", [[2, 2]]);

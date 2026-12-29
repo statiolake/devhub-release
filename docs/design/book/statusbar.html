@@ -4,9 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Status bar — DevHub design book</title>
-    <link rel="stylesheet" href="tokens.css" />
-    <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="book.css" />
+    <link rel="stylesheet" href="drawn.css" />
+    <script src="drawn.js"></script>
     <script src="book.js"></script>
     <style>
       .sb-pair {
@@ -43,7 +43,7 @@
         font-size: 11px;
         line-height: 16px;
       }
-      .sb-states .dh-statusbar {
+      .sb-states .status-bar {
         padding: 0;
       }
     </style>
@@ -136,9 +136,8 @@
           <figure>
             <div class="window-frame" id="a-editor"></div>
             <figcaption>
-              The Editor has the keys: its mode and branch from the left;
-              problems, position, language and its language server from the
-              right. The other Editor pane shows only its hollow caret.
+              The Editor has the keys: its mode and problems from the left;
+              position, language and its language server from the right. The other Editor pane shows only its hollow caret.
             </figcaption>
           </figure>
           <figure>
@@ -270,7 +269,7 @@
 
       <h2>The item</h2>
       <div class="stage" data-pad="none">
-        <div class="dh sb-states">
+        <div class="shown sb-states">
           <div>
             <script>
               DH.put(
@@ -286,7 +285,7 @@
               DH.put(
                 DH.statusbar({
                   left: [
-                    { icon: "branch", text: "design-spec", state: "hover" },
+                    { icon: "branch", text: "design-spec", held:"hover" },
                   ],
                 }),
               );
@@ -298,7 +297,7 @@
               DH.put(
                 DH.statusbar({
                   left: [
-                    { icon: "branch", text: "design-spec", state: "pressed" },
+                    { icon: "branch", text: "design-spec", held:"pressed" },
                   ],
                 }),
               );
@@ -310,7 +309,7 @@
               DH.put(
                 DH.statusbar({
                   left: [
-                    { icon: "branch", text: "design-spec", state: "focus" },
+                    { icon: "branch", text: "design-spec", held:"focus" },
                   ],
                 }),
               );
@@ -364,8 +363,8 @@
               DH.put(
                 DH.statusbar({
                   left: [
-                    { icon: "terminal", text: "zsh · devhub" },
-                    { icon: "terminal", text: "zsh · api-gateway · build-01" },
+                    { plain: true, text: "zsh · devhub" },
+                    { plain: true, text: "zsh · api-gateway · build-01" },
                   ],
                 }),
               );
@@ -405,7 +404,7 @@
             <script>
               DH.put(
                 DH.statusbar({
-                  left: [{ mark: "waiting", text: "回答待ち", count: 2 }],
+                  left: [{ mark: "asking", text: "回答待ち", count: 2 }],
                 }),
               );
             </script>
@@ -415,7 +414,7 @@
             <script>
               DH.put(
                 DH.statusbar({
-                  left: [{ mark: "working", text: "メンバー", count: "4/4" }],
+                  left: [{ mark: "working", text: "メンバー 4/4" }],
                 }),
               );
             </script>
@@ -426,9 +425,9 @@
               DH.put(
                 DH.statusbar({
                   left: [
-                    { dot: "full", text: "Full" },
-                    { dot: "saving", text: "Saving" },
-                    { dot: "off", text: "Off" },
+                    { text: "Full" },
+                    { text: "Saving" },
+                    { text: "Off" },
                   ],
                 }),
               );
@@ -441,7 +440,7 @@
                 DH.statusbar({
                   left: [
                     { dot: "active", text: "GitHub" },
-                    { dot: "backing-off", text: "GitHub" },
+                    { dot: "backing_off", text: "GitHub" },
                     { dot: "idle", text: "GitHub" },
                   ],
                 }),
@@ -567,8 +566,8 @@
             that state. How many are queued is in the tooltip.
           </td>
           <td>
-            The run mode: one item showing the current mode (its disc and
-            <code>Full</code>, <code>Saving</code> or <code>Off</code>), which
+            The run mode: one item showing the current mode
+            (<code>Full</code>, <code>Saving</code> or <code>Off</code>), which
             opens the picker on the three modes. GitHub: its disc and the word,
             which opens its card.
           </td>
@@ -772,7 +771,7 @@
         </tr>
       </table>
       <p>
-        The disc of <code>Off</code> and of an idle connection is
+        The disc of an idle connection is
         <code>--tertiary</code> (2.3:1): it says “nothing here”, as a disabled
         thing does, and the word beside it says the same.
       </p>
@@ -829,7 +828,7 @@
         <figure data-dont>
           <div class="stage" data-pad="none">
             <div
-              class="dh"
+              class="shown"
               style="
                 display: flex;
                 width: 100%;
@@ -839,42 +838,20 @@
                 background: var(--chrome);
               "
             >
-              <div class="dh-pane">
-                <div class="dh-page">
+              <div class="book-pane">
+                <div class="book-page">
                   <script>
                     DH.put(DH.editor({ lines: 2, current: 1 }));
                   </script>
-                  <div
-                    class="dh-statusbar"
-                    style="border-top: 1px solid var(--line-soft)"
-                  >
-                    <script>
-                      DH.put(
-                        DH.statusItem({ text: "ノーマル", mode: true }) +
-                          '<span class="dh-grow"></span>' +
-                          DH.statusItem({ text: "42:14" }),
-                      );
-                    </script>
-                  </div>
+                  <div data-wrong="line-in-pane"><script>DH.put(DH.statusbar({ left: [{ text: "ノーマル", mode: true }], right: [{ text: "42:14" }] }));</script></div>
                 </div>
               </div>
-              <div class="dh-pane">
-                <div class="dh-page">
+              <div class="book-pane">
+                <div class="book-page">
                   <script>
                     DH.put(DH.editor({ lines: 2, current: 0 }));
                   </script>
-                  <div
-                    class="dh-statusbar"
-                    style="border-top: 1px solid var(--line-soft)"
-                  >
-                    <script>
-                      DH.put(
-                        DH.statusItem({ text: "挿入", mode: true }) +
-                          '<span class="dh-grow"></span>' +
-                          DH.statusItem({ text: "41:9" }),
-                      );
-                    </script>
-                  </div>
+                  <div data-wrong="line-in-pane"><script>DH.put(DH.statusbar({ left: [{ text: "挿入", mode: true }], right: [{ text: "41:9" }] }));</script></div>
                 </div>
               </div>
             </div>
@@ -887,7 +864,7 @@
         <figure>
           <div class="stage" data-pad="none">
             <div
-              class="dh"
+              class="shown"
               style="
                 display: flex;
                 flex-direction: column;
@@ -905,15 +882,15 @@
                   padding: 8px;
                 "
               >
-                <div class="dh-pane" data-focused>
-                  <div class="dh-page">
+                <div class="book-pane" data-focused>
+                  <div class="book-page">
                     <script>
                       DH.put(DH.editor({ lines: 2, current: 1 }));
                     </script>
                   </div>
                 </div>
-                <div class="dh-pane">
-                  <div class="dh-page">
+                <div class="book-pane">
+                  <div class="book-page">
                     <script>
                       DH.put(DH.editor({ lines: 2, current: 0 }));
                     </script>

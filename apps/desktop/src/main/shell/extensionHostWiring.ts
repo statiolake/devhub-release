@@ -8,7 +8,7 @@
 import { extensionOf } from "../../ipc/extensionBroker.js";
 import { join } from "node:path";
 import { reasonOf } from "../../model/failure.js";
-import { type Reason, Refusal } from "../../model/refusal.js";
+import { type Reason, Refusal, reasonIn } from "../../model/refusal.js";
 import type { FolderTrust } from "../trust/folderTrust.js";
 import { electron } from "../electron.js";
 import { changed } from "../pageStates.js";
@@ -42,20 +42,24 @@ import { type Notices } from "./notices.js";
 import type { RunningSettings } from "./runningSettings.js";
 import { STATE_FOLDERS } from "../storage/recordFiles.js";
 
-/** What the extensions' hosts are made of. */
-export interface ExtensionHostParts {
-	/** Where DevHub's state is: `state.json`'s folder. */
-	readonly stateFolder: string;
+/** What the settings tree and the extensions' hosts are both made of. */
+export interface ExtensionGround {
 	readonly settings: RunningSettings;
-	readonly workspaceSettings: WorkspaceSettings;
-	/** What is set for this run, and what sets it. */
+	/** What is set for this run, and what sets it: told each settings tree as it is read. */
 	readonly editorSettings: EditorSettings;
-	readonly folderTrust: FolderTrust;
 	readonly extensions: EnabledExtensions;
 	readonly extensionWorkspaces: ExtensionWorkspaces;
+	readonly folderTrust: FolderTrust;
+	readonly notices: Notices;
+}
+
+/** What the extensions' hosts are made of. */
+export interface ExtensionHostParts extends ExtensionGround {
+	/** Where DevHub's state is: `state.json`'s folder. */
+	readonly stateFolder: string;
+	readonly workspaceSettings: WorkspaceSettings;
 	/** What answers an extension that asks something of DevHub. */
 	readonly extensionServices: ExtensionServices;
-	readonly notices: Notices;
 }
 
 /**
@@ -64,11 +68,13 @@ export interface ExtensionHostParts {
  */
 async function npmProgramHere(root: string): Promise<NpmProgram> {
 	const node = await localRuntime().nodeProgram();
-	if (node.kind === "unavailable")
-		throw new Refusal(
-			`npm を動かす DevHub の Node がありません: ${node.reason.message}`,
-			`npm を動かす DevHub の Node がありません: ${node.reason.shown}`,
+	if (node.kind === "unavailable") {
+		const { message, shown } = reasonIn(
+			node.reason,
+			(why) => `npm を動かす DevHub の Node がありません: ${why}`,
 		);
+		throw new Refusal(message, shown);
+	}
 	const delivery = hostToolDelivery("node");
 	const failures: Reason[] = [];
 	for (const architecture of ["x64", "arm64"]) {
@@ -190,10 +196,10 @@ export function wireExtensionHosts(parts: ExtensionHostParts): ExtensionHosts {
 		failed: (_workspace, message) =>
 			notices.sayFailure("拡張機能の処理")(new Error(message)),
 		// A standing notice per Workspace, not an error folded into another's.
-		settingsUnread: (workspace, message) => {
-			notices.stands(`settings-unread:${workspace ?? ""}`, message, {
-				summary:
-					"ワークスペースの設定を読み取れなかったため、言語サーバーは前の設定のまま動いています。",
+		settingsUnread: (workspace, unread) => {
+			notices.stands(`settings-unread:${workspace ?? ""}`, unread?.line, {
+				kind: "settings-unread",
+				summary: `${workspace === undefined ? "" : "ワークスペースの"}設定を読み取れなかったため、言語サーバーは${unread?.standsOnLast === true ? "前の設定のまま" : "設定なしで"}動いています。`,
 				detail: "設定ファイルを直すと、読み直します。",
 			});
 		},

@@ -136,8 +136,8 @@
   opacity: 0;
   box-shadow: 0 0 0 2px var(--focus-ring);
   animation:
-    pane-refused calc(var(--motion-fast) * 4) var(--ease-standard),
-    mac-refused-nudge calc(var(--motion-fast) * 4 * var(--motion-travel))
+    pane-refused var(--motion-refused) var(--ease-standard),
+    mac-refused-nudge calc(var(--motion-refused) * var(--motion-travel))
       var(--ease-standard);
 }
 

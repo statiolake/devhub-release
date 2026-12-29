@@ -8,7 +8,6 @@
  * (`useNoReplayOnShow` in `conversation/freshEntries.ts`), not a remount.
  */
 
-import type { AgentId } from "../../model/ids";
 import { agentRow, workspaceRow } from "../../ipc/appShell.testKit";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
@@ -23,6 +22,7 @@ import { isPhoneCommand } from "../../model/phoneCommands";
 import { pageDropOf, resetPageDrops } from "../pageDrops/registry";
 import { StatusPage } from "../statusBar/registry";
 import type { ShownWork } from "./childAgents";
+import { bareSnapshot } from "../snapshot.fixture.js";
 
 const mounts: string[] = [];
 const unmounts: string[] = [];
@@ -38,16 +38,16 @@ function Counted({ id, hidden }: { id: string; hidden: boolean }) {
 const shownWork = new Map<string, ShownWork | undefined>();
 vi.mock("./ConversationPane", () => ({
   ConversationPane: ({
-    agentId,
+    agent: { id },
     hidden,
     shown,
   }: {
-    agentId: AgentId;
+    agent: AgentWire;
     hidden: boolean;
     shown?: ShownWork;
   }) => {
-    shownWork.set(agentId, shown);
-    return <Counted id={agentId} hidden={hidden} />;
+    shownWork.set(id, shown);
+    return <Counted id={id} hidden={hidden} />;
   },
 }));
 vi.mock("../terminal/TerminalSurface", () => ({
@@ -81,7 +81,7 @@ function agent(id: string, presentation: "gui" | "tui"): AgentWire {
 }
 
 function snapshot(): AppSnapshotWire {
-  return {
+  return bareSnapshot({
     smartButtons: {},
     workspaces: [
       workspaceRow("w-1", "example", {
@@ -93,7 +93,7 @@ function snapshot(): AppSnapshotWire {
         ],
       }),
     ],
-  } as unknown as AppSnapshotWire;
+  });
 }
 
 describe("switching Agents", () => {
@@ -160,6 +160,7 @@ describe("an Agent shown in another's conversation", () => {
       state: "working" as const,
       tasks: [],
       queuedAt: 0,
+      startedAt: 0,
     };
     const waits = {
       key: "fork-2",
@@ -167,6 +168,7 @@ describe("an Agent shown in another's conversation", () => {
       state: "queued" as const,
       tasks: [],
       queuedAt: 0,
+      held: { kind: "starting" as const },
     };
     holdingAll(all, {
       ...EMPTY_BOARD,

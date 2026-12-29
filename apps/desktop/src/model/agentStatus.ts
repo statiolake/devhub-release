@@ -1,3 +1,4 @@
+import type { Agent } from "./agent.js";
 import type { AgentWaitUntil } from "./verbCards.js";
 
 /**
@@ -57,18 +58,6 @@ export function agentStatusWord(status: AgentStatus): string {
 }
 
 /**
- * Why an Agent is owed a look, expressed as the status that earned it.
- *
- * Unread is a fact about the person, not about the Agent — which is why it is
- * not a sixth status — but it always has a reason, and the reason is always a
- * status the Agent went into while nobody was watching. Carrying that status
- * rather than a vocabulary of its own is what lets the unread dot be drawn in
- * the same colour as the status mark that caused it, without anything having
- * to translate between two lists that could drift apart.
- */
-export type UnreadReason = AgentStatus;
-
-/**
  * Whether the Agent is at a prompt that takes what is sent to it: idle, or
  * `background` — its turn is over and it takes the next message as it would
  * idle, while something it started still works.
@@ -93,10 +82,9 @@ export function agentAtWork(status: AgentStatus): boolean {
 }
 
 /** Whether the Agent is idle with no message on its way to it: idle alone is also just before a sent one starts a turn. */
-export function betweenTurns(agent: {
-  readonly workStatus: AgentStatus;
-  readonly sending: boolean;
-}): boolean {
+export function betweenTurns(
+  agent: Pick<Agent, "workStatus" | "sending">,
+): boolean {
   return agent.workStatus === "idle" && !agent.sending;
 }
 

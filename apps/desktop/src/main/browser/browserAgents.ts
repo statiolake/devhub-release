@@ -22,9 +22,9 @@
  * (`AgentBrowser`).
  */
 
+import type { BrowserHostPorts, BrowserHost } from "./browserHost.js";
 import { pageInFront } from "./types.js";
 import { resultPart } from "../cli/answerPart.js";
-import type { BrowserTabId } from "../../model/browserTabId.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import {
 	browserRefusal,
@@ -36,56 +36,49 @@ import {
 } from "../../model/grants.js";
 import { grantToggleName } from "../../model/commands.js";
 import { GrantStore } from "../../model/grantStore.js";
-import type { Credentials } from "../secrets/credentials.js";
 import { act, logged } from "./agentAct.js";
 import { AgentBrowser } from "./agentBrowser.js";
 import type { AuditLog } from "./audit.js";
 import { CdpEndpoint } from "./cdpEndpoint.js";
 import { NotTheAgentsTurn, type BrowserAsk } from "./control.js";
-import {
-	BrowserDriver,
-	type DriverAnswer,
-	type DriverCaller,
-} from "./driver.js";
+import { BrowserDriver, type DriverCaller } from "./driver.js";
 import { NotAllowed } from "./policy.js";
-import { browserCard, type BrowserCommand } from "./verbs.js";
+import {
+	type DriverAnswer,
+	browserCard,
+	type BrowserCommand,
+} from "./verbs.js";
 import type { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
+import type { PageAddress } from "../../model/browserStates.js";
 
-export interface BrowserAgentsPorts {
+export interface BrowserAgentsPorts
+	extends Pick<
+		BrowserHostPorts,
+		| "workspaceExists"
+		| "workspaceOfAgent"
+		| "workspaceFolder"
+		| "agentName"
+		| "defaultGrants"
+		| "grantsChanged"
+		| "credentials"
+		| "handedOver"
+		| "showBeside"
+	> {
 	/** A Workspace's browser, made when it has none yet. */
-	browser(workspaceId: WorkspaceId): WorkspaceBrowserImpl;
+	readonly browser: BrowserHost["browser"];
 	/** A Workspace's browser, when it has one. */
 	existing(workspaceId: WorkspaceId): WorkspaceBrowserImpl | undefined;
 	readonly audit: AuditLog;
-	workspaceExists(workspaceId: WorkspaceId): boolean;
-	workspaceOfAgent(agentId: AgentId): WorkspaceId | undefined;
-	/** A Workspace's folder on this machine; undefined for one on a host. */
-	workspaceFolder(workspaceId: WorkspaceId): string | undefined;
-	agentName(agentId: AgentId): string;
-	/** What the settings let every Agent do, as they are now (`BrowserHostPorts`). */
-	defaultGrants(): readonly AgentGrant[];
-	/** An Agent's grants changed, or whose word one is: said where they are drawn (the snapshot). */
-	grantsChanged(agentId: AgentId): void;
-	/** The logins and secrets an Agent may ask to have filled. */
-	credentials(): Credentials;
-	/** No Agent operates the Workspace's pages any more. */
-	handedOver(workspaceId: WorkspaceId): void;
-	/** An Agent started using the browser at `tab`: shown beside its pane. */
-	showBeside(
-		workspaceId: WorkspaceId,
-		tab: BrowserTabId,
-		agentId: AgentId,
-	): void;
 	showFront(workspaceId: WorkspaceId, focus: boolean): void;
-	publish(workspaceId: WorkspaceId): void;
+	readonly publish: BrowserHost["publish"];
 }
 
 /** An Agent's `browser ask` waiting on the person (`BrowserAgents.askOf`). */
-export interface BrowserAskOf extends Pick<BrowserAsk, "text" | "since"> {
+export interface BrowserAskOf
+	extends Pick<BrowserAsk, "text" | "since">,
+		/** The page in front of its Workspace's browser; "" when none. */
+		PageAddress {
 	readonly workspaceId: WorkspaceId;
-	/** The page in front of its Workspace's browser; "" when none. */
-	readonly url: string;
-	readonly title: string;
 }
 
 export class BrowserAgents {

@@ -33,7 +33,7 @@ import {
 	readJsonFile,
 	recordForm,
 } from "../storage/jsonFile.js";
-import { CODE_MS, SESSION_MS } from "../../ipc/web.js";
+import { type PhoneSignInWire, CODE_MS, SESSION_MS } from "../../ipc/web.js";
 import { writeFileAtomic } from "../../model/atomicFile.js";
 import { USER_DATA_FILES } from "../storage/recordFiles.js";
 import { DAY_MS } from "../../model/clock.js";
@@ -50,10 +50,8 @@ export function webSessionsPath(userDataPath: string): string {
 /** Which sign-in of a phone it is, not a conversation's (`SessionId`). */
 export type WebSessionId = Brand<string, "WebSessionId">;
 
-export interface WebSession {
+export interface WebSession extends PhoneSignInWire {
 	readonly id: WebSessionId;
-	readonly createdAt: number;
-	readonly expiresAt: number;
 }
 
 interface StoredWebSession extends WebSession {

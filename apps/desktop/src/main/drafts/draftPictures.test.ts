@@ -23,7 +23,7 @@ import { CLOSED_DRAFTS_KEPT, Drafts } from "./drafts.js";
 
 let folder: string;
 let agents: Set<string>;
-const session = { cli: "claude", session: sessionId("s-1") };
+const session = { cli: "claude", session: sessionId("s-1") } as const;
 let sessions: Map<string, typeof session>;
 const one: DraftFor = { kind: "agent", agentId: anAgentId("agent-1") };
 const two: DraftFor = { kind: "agent", agentId: anAgentId("agent-2") };

@@ -9,13 +9,18 @@ import {
 	type PaneNode,
 	type WorkspaceLayout,
 } from "../../model/layoutShape.js";
-import { type PageKind, pageHeld } from "../../model/pageKinds.js";
+import {
+	type PageKind,
+	pageHeld,
+	type PageName,
+	kindPage,
+} from "../../model/pageKinds.js";
 import { receivesBroadcast, unitOf } from "../../model/layoutTree.js";
-import { renderings } from "../../model/layoutRenderings.js";
+import { drawnElsewhere } from "../../model/layoutRenderings.js";
 import type { PageEntry, Pane } from "./ports.js";
 
 /** A Workspace's pages, by kind, as one reading found them. */
-export type PagesRead = ReadonlyMap<PageKind, ReadonlyMap<string, PageEntry>>;
+export type PagesRead = ReadonlyMap<PageKind, ReadonlyMap<PageName, PageEntry>>;
 
 /** The panes as `pane` reads them: the tree's panes and their pages. */
 export function panesOf(
@@ -25,27 +30,27 @@ export function panesOf(
 	/** What stands for a page the reading did not find; absent: its pane is left out. */
 	unread?: (node: PaneNode) => PageEntry,
 ): readonly Pane[] {
-	const shown = renderings(layout);
+	const elsewhere = drawnElsewhere(layout);
 	const nodes = new Map(allPanes(layout).map((one) => [one.id, one]));
 	return layOut(layout, area).flatMap((where) => {
 		const node = nodes.get(where.id)!;
 		const tab = layout.tabs[where.tab]!;
 		// A locked tab's panes are there whatever became of their pages (the
 		// board, a leader not started): the keyboard is in one of them.
-		const page =
+		const page: PageEntry | undefined =
 			reading.get(node.of)?.get(pageHeld(node)) ??
 			(tab.locked === true
 				? { id: pageHeld(node), label: tab.name ?? node.of }
 				: unread?.(node));
 		if (page === undefined) return [];
+		const drawnAt = elsewhere.get(where.id);
 		return [
 			{
 				id: where.id,
-				of: node.of,
-				page: pageHeld(node),
+				...kindPage(node.of, pageHeld(node)),
 				label: page.label,
-				rendering: shown.get(where.id) ?? { kind: "live" },
-				tab: where.tab + 1,
+				...(drawnAt === undefined ? {} : { drawnAt }),
+				tab: where.tab,
 				tabActive: where.tab === layout.active,
 				active: tab.focused === where.id,
 				...(tab.previous === where.id ? { previous: true as const } : {}),

@@ -7,7 +7,9 @@
  * action the cursor in them with both numbers.
  */
 
+import { clamp } from "../../../model/clamp";
 import type {
+  CodeViewNode,
   DiffViewNode,
   Thread,
 } from "../../../../../../packages/extension-api/devhub";
@@ -59,11 +61,12 @@ export function numberWidth(lines: readonly MergedLine[]): number {
 /** A `codeView`'s text: all of it, or `lines` of it, and the file's number of its first line. */
 export function codeText(
   text: string,
-  lines: { readonly from: number; readonly to: number } | undefined,
+  lines: CodeViewNode["lines"],
 ): { readonly text: string; readonly first: number } {
   if (lines === undefined) return { text, first: 1 };
   const all = splitLines(text);
-  const from = Math.max(1, Math.min(lines.from, all.length));
-  const to = Math.max(from, Math.min(lines.to, all.length));
+  // An empty text is shown from line 1 too.
+  const from = Math.max(1, clamp(lines.from, 1, all.length));
+  const to = clamp(lines.to, from, all.length);
   return { text: all.slice(from - 1, to).join("\n"), first: from };
 }

@@ -6,8 +6,8 @@ import {
   activePalette,
   terminalFontStack,
   terminalSurfaceStyle,
-  type TerminalAppearance,
 } from "../../src/shell/terminal/theme";
+import { anAppearance } from "../../src/ipc/appShell.testKit";
 
 const palette = (background: string) => ({
   palette: [
@@ -97,9 +97,9 @@ describe("terminal font stack", () => {
 
 describe("terminal palette projection", () => {
   it("chooses the scheme by system appearance, not by a saved choice", () => {
-    const appearance = {
+    const appearance = anAppearance({
       terminalTheme: { dark: palette("#121314"), light: palette("#ffffff") },
-    } as unknown as TerminalAppearance;
+    });
     expect(activePalette(appearance, true)?.background).toBe("#121314");
     expect(activePalette(appearance, false)?.background).toBe("#ffffff");
     expect(activePalette(undefined, false)).toBeUndefined();

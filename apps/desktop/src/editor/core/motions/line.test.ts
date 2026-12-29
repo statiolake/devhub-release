@@ -60,7 +60,7 @@ describe("g_", () => {
   it("fails past the last line, and takes the last non-blank in the range after d", () => {
     expect(vim("a\n|b").keys("2g_").engine.lastFailed).toBe(true);
     vim("|abc  ").keys("dg_").is("|  ");
-    vim("|a\nb  \nc").keys("d2g_").is("|  \nc");
+    vim("a|a\nb  \nc").keys("d2g_").is("a|  \nc");
   });
 });
 

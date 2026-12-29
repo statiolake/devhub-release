@@ -26,11 +26,14 @@ export const AGENT_FAILURE_CODES = [
   "agent_profile_unavailable",
   /** The Workspace this Agent belongs to is not open any more. */
   "workspace_unavailable",
-  /**
-   * DevHub declined it, or the person did (a folder they did not trust):
-   * nothing failed, and the reason is all there is to say (`Refusal`).
-   */
+  /** DevHub declined it: the reason is all there is to say (`Refusal`). */
   "request_refused",
+  /**
+   * The person did not let it: their own no to a question of its start (a
+   * folder they did not trust). No error (`onlyNotStarted`), and the reason is
+   * all there is to say (`Declined`).
+   */
+  "declined",
   /**
    * A GUI Agent's host cannot be read: its journal stream stopped, or never
    * started, or its machine failed a command DevHub ran for it (did not
@@ -74,12 +77,24 @@ export const AGENT_FAILURE_CODES = [
   /**
    * The Agent had not started when DevHub last ended: its launch was under
    * way, or had failed for a reason of that time. Nothing of it runs, and it
-   * is launched when the person tries again.
+   * is launched when the person tries again. No error (`onlyNotStarted`).
    */
   "not_started",
 ] as const;
 
 export type AgentFailureCode = (typeof AGENT_FAILURE_CODES)[number];
+
+/**
+ * Whether an Agent only has not started, nothing of it having failed in this
+ * run of DevHub: the person did not let it (`declined`), or it had not when
+ * DevHub last ended and nothing was tried since (`not_started`). It is said
+ * where the Agent is, calmly and with what starts it, and never as a notice.
+ */
+export function onlyNotStarted(
+  failure: Pick<AgentFailure, "code"> | undefined,
+): boolean {
+  return failure?.code === "declined" || failure?.code === "not_started";
+}
 
 /**
  * Whether a GUI Agent's failure is its CLI's own word that it stopped: it is
@@ -88,7 +103,7 @@ export type AgentFailureCode = (typeof AGENT_FAILURE_CODES)[number];
  * once the person has signed in, or changed what it refused.
  */
 export function cliStoppedItself(
-  failure: { readonly code: AgentFailureCode } | undefined,
+  failure: Pick<AgentFailure, "code"> | undefined,
 ): boolean {
   return (
     failure?.code === "conversation_not_signed_in" ||
@@ -103,6 +118,10 @@ export function cliStoppedItself(
  */
 export interface AgentFailure {
   readonly code: AgentFailureCode;
+  /**
+   * What is known of the failure beyond the code, to each of its readers;
+   * never what the person or an Agent wrote, only the runtime's own refusal.
+   */
   readonly reason?: Reason;
   /**
    * Following the conversation again can get past it: Retry is offered
@@ -119,9 +138,9 @@ export function sameSignIn(
   b: AgentSignIn | undefined,
 ): boolean {
   if (a === undefined || b === undefined) return a === b;
-  if (a.state === "waiting")
-    return b.state === "waiting" && a.host === b.host && a.url === b.url;
-  return b.state === "failed" && a.host === b.host;
+  if (a.kind === "waiting")
+    return b.kind === "waiting" && a.host === b.host && a.url === b.url;
+  return b.kind === "failed" && a.host === b.host;
 }
 
 /**
@@ -131,11 +150,12 @@ export function sameSignIn(
  */
 export type AgentSignIn =
   | {
-      readonly state: "waiting";
+      readonly kind: "waiting";
       readonly host: string;
+      /** Where to sign in: an `https:` URL, when one could be read. */
       readonly url?: string;
     }
   | {
-      readonly state: "failed";
+      readonly kind: "failed";
       readonly host: string;
     };

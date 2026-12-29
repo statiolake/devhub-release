@@ -10,7 +10,7 @@
  * and so is `""`. `/` holds every absolute path.
  */
 
-import { stripSlashes } from "./pathNames.js";
+import { stripSlashes, goesUp } from "./pathNames.js";
 
 /** What of `path` is below `folder`: `""` for the folder itself, `undefined` when it is not in it. */
 export function pathBelow(path: string, folder: string): string | undefined {
@@ -33,6 +33,29 @@ export function isWithin(path: string, folder: string): boolean {
 /** Whether `path` is in `folder` and not `folder` itself. */
 export function isBelow(path: string, folder: string): boolean {
   return path !== folder && isWithin(path, folder);
+}
+
+/**
+ * Whether `path`, as somebody else wrote it, names something in the folder it
+ * is from, wherever that is: relative, with no `..`, NUL or backslash, which
+ * no file DevHub unpacks has. A link in the folder may still lead out: who
+ * opens it asks the file system.
+ */
+export function staysInside(path: string): boolean {
+  return (
+    path !== "" &&
+    !path.startsWith("/") &&
+    !path.includes("\0") &&
+    !path.includes("\\") &&
+    !goesUp(path)
+  );
+}
+
+/** Whether `relative`, normalised, leads out of the folder it is from. */
+export function leadsOut(relative: string): boolean {
+  return (
+    relative === ".." || relative.startsWith("../") || relative.startsWith("/")
+  );
 }
 
 /** The `paths` none of the others holds, each once, in order. */

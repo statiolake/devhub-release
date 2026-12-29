@@ -24,6 +24,17 @@ const PULL = knownItem("https://github.com/acme/app/pull/9", {
 });
 
 describe("an answer's data as --json prints it", () => {
+	it("says a neglected task's state is overdue only where it is", () => {
+		const state = { kind: "neglected", on: { kind: "pass" } };
+		expect(
+			answerJson({ tasks: [{ id: 1, state: { ...state, overdue: false } }] }),
+		).toEqual({ tasks: [{ id: 1, state }] });
+		expect(answerJson({ ...state, overdue: true })).toEqual({
+			...state,
+			overdue: true,
+		});
+	});
+
 	it("gives an item its page and says what is not read of it", () => {
 		expect(answerJson({ tasks: [{ id: 1, issue: ISSUE }] })).toEqual({
 			tasks: [

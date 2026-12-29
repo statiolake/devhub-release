@@ -7,6 +7,8 @@ import { SessionStore } from "../../../session/host";
 import { setModified } from "../../../session/session.testKit";
 import { currentWindow, ok } from "../../../session/model";
 import { openPath } from "../../../session/open";
+import { fileMarks } from "../../actions/marks";
+import { jumpList } from "../../jumps";
 import { vim as harness } from "../../vim.testKit";
 
 /** Buffers 1 "a", 2 "b", 3 "c" listed, the window on 1 (alternate: none). */
@@ -43,11 +45,12 @@ describe(":b", () => {
     const { s, v } = three();
     v.keys(":b 9<CR>");
     expect(v.engine.message).toEqual({
-      text: "E86: バッファ 9 はありません",
+      text: "バッファ 9 はありません",
+      code: "E86",
       error: true,
     });
     v.keys(":b zzz<CR>");
-    expect(text(v)).toContain("E94");
+    expect(v.engine.message?.code).toBe("E94");
     expect(here(s)).toBe(1);
   });
 
@@ -166,7 +169,7 @@ describe(":bd :bw", () => {
     const { s, v } = three();
     s.apply(ok(setModified(s.state, 2, true)));
     v.keys(":bd 2<CR>");
-    expect(text(v)).toContain("E89");
+    expect(v.engine.message?.code).toBe("E89");
     expect(s.state.buffers.get(2)?.listed).toBe(true);
     v.keys(":bd! 2<CR>");
     expect(s.state.buffers.get(2)?.listed).toBe(false);
@@ -179,6 +182,18 @@ describe(":bd :bw", () => {
     expect(s.effects).toContainEqual({ type: "wipeBuffer", buffer: 3 });
     v.keys(":bw 3<CR>");
     expect(v.engine.lastFailed).toBe(true);
+  });
+
+  it(":marks and :jumps say that a mark's or a jump's buffer is gone", () => {
+    const { v } = three();
+    const place = { buffer: 3, pos: { lineNumber: 1, column: 1 } };
+    v.services?.state.set(fileMarks, 1, new Map([["C", place]]));
+    v.services?.state.set(jumpList, 1, { entries: [place], idx: 1 });
+    v.keys(":bw 3<CR>");
+    for (const list of [":marks C<CR>", ":jumps<CR>"]) {
+      v.keys(list);
+      expect(text(v), list).toContain("（バッファはもうありません）");
+    }
   });
 
   it("stops at the first that fails, the ones before stay deleted", () => {
@@ -207,11 +222,12 @@ describe("a number before the name", () => {
     expect(here(s)).toBe(3);
     v.keys(":9b<CR>");
     expect(v.engine.message).toEqual({
-      text: "E86: バッファ 9 はありません",
+      text: "バッファ 9 はありません",
+      code: "E86",
       error: true,
     });
     v.keys(":2b c<CR>");
-    expect(text(v)).toContain("E488");
+    expect(v.engine.message?.code).toBe("E488");
   });
 
   it(":2bd :2,3bd :%bd delete the buffers there are", () => {
@@ -223,7 +239,8 @@ describe("a number before the name", () => {
     expect(s.state.buffers.get(1)?.listed).toBe(true);
     v.keys(":5,9bd<CR>");
     expect(v.engine.message).toEqual({
-      text: "E516: 削除するバッファがありません",
+      text: "削除するバッファがありません",
+      code: "E516",
       error: true,
     });
     v.keys(":%bw<CR>");

@@ -36,6 +36,7 @@
  * growing.
  */
 
+import type { Edges } from "../../model/geometry";
 import { firstHolding } from "../../model/firstHolding";
 import {
   nextMatch,
@@ -48,10 +49,7 @@ import { SectionText } from "./findInTranscript";
 import { nextTask, type Schedule } from "./nextTask";
 
 /** Where something is drawn, top to bottom, in the viewport's coordinates. */
-export interface Box {
-  readonly top: number;
-  readonly bottom: number;
-}
+export type Box = Pick<Edges, "top" | "bottom">;
 
 /**
  * How the transcript is laid out: what `rangesWithin` asks of the page. It
@@ -103,6 +101,12 @@ interface Section {
   /** Where the search goes on from in the text. */
   from: number;
   complete: boolean;
+}
+
+/** Where a match starts, in which section. */
+interface Match {
+  readonly section: Section;
+  readonly offset: number;
 }
 
 /**
@@ -183,7 +187,7 @@ export class TranscriptSearch {
   /** The last section not searched to its end; -1 when all are. */
   #next = -1;
   /** The current match: where it starts in which section. */
-  #current: { section: Section; offset: number } | undefined;
+  #current: Match | undefined;
   /** Its place when last counted: kept by it when its section goes away. */
   #currentIndex = 0;
   /** A section of the current match was drawn again: its match is found again. */
@@ -442,7 +446,7 @@ export class TranscriptSearch {
   }
 
   /** The match at `index` in document order; `index` is below the total. */
-  #locate(index: number): { section: Section; offset: number } {
+  #locate(index: number): Match {
     let left = index;
     for (const section of this.#sections) {
       if (left < section.count)

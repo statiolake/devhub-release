@@ -12,7 +12,8 @@ import { MaximizeIcon } from "./icons";
 import { fenceName } from "../../model/markdownCode";
 import { linkMenuHandlers, type LinkMenuItem } from "./linkMenu";
 import type { PreviewKindId } from "./previewKinds";
-import { named } from "../components/named";
+import { IconButton } from "../components/IconButton";
+import { OPEN_IN_EDITOR_LABEL } from "../../model/fileOpeners";
 
 /** Copying what was written: the one item every drawing of a source has. */
 export const COPY_SOURCE = {
@@ -24,9 +25,8 @@ export const COPY_SOURCE = {
 export function usePreviewMenu(
   items: readonly LinkMenuItem[],
 ): (event: MouseEvent<HTMLElement>) => void {
-  const { showContextMenu, reportFailure } = useConversationActions();
-  return linkMenuHandlers(() => items, showContextMenu, reportFailure)
-    .onContextMenu;
+  const actions = useConversationActions();
+  return linkMenuHandlers(() => items, actions).onContextMenu;
 }
 
 /**
@@ -42,7 +42,7 @@ export function HeaderName({ language }: { readonly language: ReactNode }) {
     <button
       type="button"
       className="conversation-code-language conversation-embed-name"
-      title={`${embed.path} をエディタで開く`}
+      title={`${embed.path} を${OPEN_IN_EDITOR_LABEL}`}
       onClick={embed.open}
     >
       {embed.name}
@@ -73,16 +73,15 @@ export function PreviewToggle({
   readonly children: ReactNode;
 }) {
   return (
-    <button
-      type="button"
-      className="mac-icon-button conversation-copy conversation-preview-toggle"
-      data-size="small"
-      {...named(label)}
-      aria-pressed={pressed}
-      onClick={onToggle}
+    <IconButton
+      small
+      className="conversation-copy conversation-preview-toggle"
+      label={label}
+      pressed={pressed}
+      onPress={onToggle}
     >
       {children}
-    </button>
+    </IconButton>
   );
 }
 
@@ -126,15 +125,14 @@ export function PreviewFigure({
         <span className="conversation-code-actions">
           {actions}
           {enlarge === undefined ? null : (
-            <button
-              type="button"
-              className="mac-icon-button conversation-copy"
-              data-size="small"
-              {...named("拡大")}
-              onClick={enlarge}
+            <IconButton
+              small
+              className="conversation-copy"
+              label="拡大"
+              onPress={enlarge}
             >
               <MaximizeIcon />
-            </button>
+            </IconButton>
           )}
           {copy}
         </span>

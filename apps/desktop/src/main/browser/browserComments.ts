@@ -32,11 +32,11 @@
  *   come back to it, said.
  */
 
-import { pageInFront } from "./types.js";
-import { wholeOf } from "../../model/geometry.js";
+import { siteHost } from "../../model/browserAddress.js";
+import type { BrowserAgentsPorts } from "./browserAgents.js";
+import { type LayoutRect, wholeOf } from "../../model/geometry.js";
 import { later } from "../../model/later.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
-import { CHOOSE_COMMENTS_TO, NO_COMMENTS_TO } from "../../ipc/pageHost.js";
 import type { DrawnPin } from "../../model/pinMark.js";
 import { isWebUrl } from "../../model/outsideLinks.js";
 import type { PickedElement } from "../../../../../packages/extension-api/devhub.js";
@@ -51,7 +51,11 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
-import type { BrowserCommentsWire } from "../../ipc/pageHost.js";
+import {
+	CHOOSE_COMMENTS_TO,
+	NO_COMMENTS_TO,
+	type BrowserCommentsWire,
+} from "../../ipc/pageHost.js";
 import { failureText } from "../../model/failure.js";
 import { toPane } from "./agentCursor.js";
 import {
@@ -59,12 +63,18 @@ import {
 	pictureName,
 	addRefusal,
 	commentsMessage,
+	leftOutWords,
+	type PictureLeftOut,
 	onPage,
 	type BrowserComment,
 	type Unpinned,
 } from "./comments.js";
 import { handOf } from "./devhubWorlds.js";
-import { screenshotRefusal } from "./loginFill.js";
+import {
+	NOT_HIDDEN_IN_PICTURES,
+	SECRET_IN_SIGHT,
+	screenshotRefusal,
+} from "./loginFill.js";
 import { handedOut } from "../secrets/handedOut.js";
 import type { RunPictures } from "./runPictures.js";
 import {
@@ -75,36 +85,35 @@ import {
 	type NamedElement,
 	type UnreachableFrame,
 } from "./elementFinder.js";
-import {
-	inDocument,
-	shared,
-	UNSEEN_FRAME,
-	viewportOf,
-	type Rect,
-} from "./pagePoint.js";
-import type { BrowserTab } from "./types.js";
+import { inDocument, shared, UNSEEN_FRAME, viewportOf } from "./pagePoint.js";
+import { pageInFront, type BrowserTab, zoomOf } from "./types.js";
 import type { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
 import { Refusal } from "../../model/refusal.js";
 import { DAY_MS } from "../../model/clock.js";
+import type { BrowserHostPorts } from "./browserHost.js";
+import { countedWords } from "../../model/amounts.js";
+import { picturesNotFitting } from "../../model/messagePictures.js";
+import { sameMap } from "../../model/sameMap.js";
 
 /** How often the commented elements of the page in front are measured again. */
 export const TICK_MS = 300;
 /** The largest picture of an element, in CSS pixels; a larger element is scaled down. */
 const PICTURE_MAX = { width: 1200, height: 900 };
-/** The pictures one message carries at most, in bytes (an Agent's message has a limit). */
-const PICTURES_TOTAL = 20 * 1024 * 1024;
 /** A sent picture is kept this long for an Agent that reads it by its path (a terminal's). */
 const SENT_KEPT_MS = DAY_MS;
 
-/** Chromium's highlight of the element under the pointer while picking: amber, as the pins. */
+/** The pins' colour (`--over-page-pin`), in the numbers Chromium takes. */
+export const PIN_COLOUR = { r: 217, g: 119, b: 6 };
+
+/** Chromium's highlight of the element under the pointer while picking. */
 const HIGHLIGHT = {
 	showInfo: true,
 	showStyles: false,
 	showExtensionLines: false,
-	contentColor: { r: 217, g: 119, b: 6, a: 0.16 },
-	paddingColor: { r: 217, g: 119, b: 6, a: 0.08 },
-	borderColor: { r: 217, g: 119, b: 6, a: 0.9 },
-	marginColor: { r: 217, g: 119, b: 6, a: 0.05 },
+	contentColor: { ...PIN_COLOUR, a: 0.16 },
+	paddingColor: { ...PIN_COLOUR, a: 0.08 },
+	borderColor: { ...PIN_COLOUR, a: 0.9 },
+	marginColor: { ...PIN_COLOUR, a: 0.05 },
 };
 
 /** The Agent a page's comments go to. */
@@ -113,32 +122,22 @@ export interface CommentTarget {
 	readonly name: string;
 }
 
-export interface CommentsPorts {
+export interface CommentsPorts
+	extends Pick<BrowserAgentsPorts, "browser" | "existing" | "publish"> {
 	/** Where the elements' pictures are written, of pages that are kept (`keeps`). */
 	readonly folder: string;
 	/** And of the others. */
 	readonly runPictures: RunPictures;
-	/** A Workspace's browser, made if it is not yet. */
-	browser(workspaceId: WorkspaceId): WorkspaceBrowserImpl;
-	/** A Workspace's browser, only if it is made. */
-	existing(workspaceId: WorkspaceId): WorkspaceBrowserImpl | undefined;
-	/** Tell the Workspace's page host what it draws. */
-	publish(workspaceId: WorkspaceId): void;
 	/** Show the Workspace's page host on ブラウザ, the keys in its chrome. */
 	showChrome(workspaceId: WorkspaceId): void;
 	/** The Agent comments go to: the one beside the Workspace's pages (`AppModel.agentBeside`). */
-	target(workspaceId: WorkspaceId): CommentTarget | undefined;
+	readonly target: BrowserHostPorts["commentTarget"];
 	/**
 	 * Queue the message for the Agent, its pictures with it (origin
 	 * `browser-comments`); `done` is told once whether it was delivered.
 	 * Throws when it cannot be queued at all.
 	 */
-	deliver(
-		agentId: AgentId,
-		text: string,
-		pictures: readonly string[],
-		done: (delivered: boolean) => void,
-	): void;
+	readonly deliver: BrowserHostPorts["deliverComments"];
 	/** Every Workspace's comments changed: keep what is kept. */
 	save(all: ReadonlyMap<WorkspaceId, readonly BrowserComment[]>): void;
 }
@@ -213,6 +212,11 @@ export class BrowserComments {
 
 	isPicking(workspaceId: WorkspaceId): boolean {
 		return this.picking.has(workspaceId);
+	}
+
+	/** Whether picking is on in this very tab. */
+	private picksIn(workspaceId: WorkspaceId, tab: BrowserTab): boolean {
+		return this.picking.get(workspaceId)?.tab === tab;
 	}
 
 	/** What the drawer draws, or nothing when there is nothing to say. */
@@ -312,7 +316,7 @@ export class BrowserComments {
 		if (forExtension === undefined) this.notes.delete(workspaceId);
 		const stopListening = tab.mux.listen((method, params, sessionId) => {
 			if (sessionId !== undefined) return;
-			if (this.picking.get(workspaceId)?.tab !== tab) return;
+			if (!this.picksIn(workspaceId, tab)) return;
 			if (method === "Overlay.inspectNodeRequested") {
 				const id = params["backendNodeId"];
 				if (typeof id !== "number") return;
@@ -441,7 +445,7 @@ export class BrowserComments {
 			if (hidden)
 				this.notes.set(workspaceId, {
 					tone: "done",
-					text: "DevHub が入力したシークレットの値がページに見えているので、このコメントには画像を付けていません (画像の中の値は伏せられないため)。",
+					text: `${SECRET_IN_SIGHT}、このコメントには画像を付けていません (${NOT_HIDDEN_IN_PICTURES})。`,
 				});
 			this.saved();
 			this.ensureTimer();
@@ -491,14 +495,14 @@ export class BrowserComments {
 		tab: BrowserTab,
 		count: number,
 	): Promise<void> {
-		if (this.picking.get(workspaceId)?.tab !== tab) return;
+		if (!this.picksIn(workspaceId, tab)) return;
 		if (addRefusal(count) !== undefined) {
 			this.stopPicking(workspaceId);
 			return;
 		}
 		await this.arm(tab).catch(() => this.stopPicking(workspaceId));
 		// Stopped while it was armed again: off, as the person said.
-		if (this.picking.get(workspaceId)?.tab !== tab) await disarm(tab);
+		if (!this.picksIn(workspaceId, tab)) await disarm(tab);
 	}
 
 	/**
@@ -589,7 +593,7 @@ export class BrowserComments {
 	 */
 	send(
 		workspaceId: WorkspaceId,
-		texts: readonly { readonly id: string; readonly text: string }[],
+		texts: readonly Pick<BrowserComment, "id" | "text">[],
 	): string {
 		for (const { id, text } of texts) {
 			if (typeof id === "string" && typeof text === "string")
@@ -607,28 +611,12 @@ export class BrowserComments {
 				"This workspace has no Agent to send the comments to: start one with a conversation, or select the one meant.",
 				`コメントの${NO_COMMENTS_TO}${CHOOSE_COMMENTS_TO}。`,
 			);
-		let total = 0;
-		const sent = list.map((one): BrowserComment => {
-			if (one.screenshot === undefined) return one;
-			let size = 0;
-			try {
-				size = statSync(one.screenshot).size;
-			} catch {
-				size = Number.POSITIVE_INFINITY;
-			}
-			if (total + size > PICTURES_TOTAL) {
-				const { screenshot: _dropped, ...rest } = one;
-				return rest;
-			}
-			total += size;
-			return one;
-		});
+		const leftOut = picturesLeftOut(list);
+		const withoutPicture = leftOutWords(list, leftOut);
 		const text = handedOut.masked(
-			commentsMessage(sent, this.unpinned.get(workspaceId)),
+			commentsMessage(list, this.unpinned.get(workspaceId), leftOut),
 		);
-		const pictures = sent.flatMap((one) =>
-			one.screenshot === undefined ? [] : [one.screenshot],
-		);
+		const pictures = picturesOf(list.filter(({ id }) => !leftOut.has(id)));
 		for (const path of pictures)
 			if (this.ports.runPictures.has(path))
 				this.ports.runPictures.goesIn(path, SENT_KEPT_MS);
@@ -638,8 +626,12 @@ export class BrowserComments {
 				if (this.notes.get(workspaceId)?.tone !== "done") return;
 				this.notes.set(workspaceId, {
 					tone: "done",
-					text: `${target.name} に${countWords(list.length)}を渡しました。`,
+					text: `${target.name} に${countWords(list.length)}を渡しました。${withoutPicture}`,
 				});
+			} else if (!this.lists.has(workspaceId)) {
+				// The Workspace closed meanwhile (`forget`): these go as its others did.
+				for (const one of list) this.removePicture(one);
+				return;
 			} else {
 				// Never lost: back on the list, before anything added since.
 				this.lists.set(workspaceId, [...list, ...this.list(workspaceId)]);
@@ -662,7 +654,7 @@ export class BrowserComments {
 		this.unpinned.delete(workspaceId);
 		this.notes.set(workspaceId, {
 			tone: "done",
-			text: `${target.name} に${countWords(list.length)}を送りました。次に入力を受け付けたときに読みます。`,
+			text: `${target.name} に${countWords(list.length)}を送りました。次に入力を受け付けたときに読みます。${withoutPicture}`,
 		});
 		this.saved();
 		this.published(workspaceId);
@@ -800,7 +792,7 @@ export class BrowserComments {
 			return;
 		}
 		if (tab !== browser.pageShown() || tab.contents.getURL() !== url) return;
-		const zoom = tab.zoom ?? 1;
+		const zoom = zoomOf(tab);
 		const rects = new Map<string, DrawnPin["rect"]>();
 		const before =
 			this.unpinned.get(workspaceId) ?? new Map<string, Unpinned>();
@@ -817,10 +809,7 @@ export class BrowserComments {
 				rects.set(id, toPane(corners(one.at.shown), zoom));
 		});
 		browser.pins.measure(tab, url, rects);
-		if (
-			before.size !== unpinned.size ||
-			[...unpinned].some(([id, kind]) => before.get(id) !== kind)
-		) {
+		if (!sameMap(before, unpinned)) {
 			this.unpinned.set(workspaceId, unpinned);
 			this.published(workspaceId);
 		}
@@ -828,13 +817,7 @@ export class BrowserComments {
 
 	/** The pictures the comments there are have, by path. */
 	private pictures(): ReadonlySet<string> {
-		return new Set(
-			[...this.lists.values()].flatMap((list) =>
-				list.flatMap((one) =>
-					one.screenshot === undefined ? [] : [one.screenshot],
-				),
-			),
-		);
+		return new Set([...this.lists.values()].flatMap(picturesOf));
 	}
 
 	/**
@@ -882,7 +865,7 @@ function readFrom(
 }
 
 /** A box's corners, clockwise from the top left, as a quad has them. */
-function corners({ x, y, width, height }: Rect): readonly number[] {
+function corners({ x, y, width, height }: LayoutRect): readonly number[] {
 	return [x, y, x + width, y, x + width, y + height, x, y + height];
 }
 
@@ -893,7 +876,7 @@ const ADDRESS_MAX = 200;
 function unreachableWords({ src }: UnreachableFrame): string {
 	const web = isWebUrl(src);
 	return [
-		`${web ? `${new URL(src).host} の` : ""}枠（iframe）の中が押されました。`,
+		`${web ? `${siteHost(src)} の` : ""}枠（iframe）の中が押されました。`,
 		`${UNSEEN_FRAME}ため、中の要素を選べません。クリックは枠の中のページに届いています。`,
 		web
 			? `中の要素を選ぶには、枠のページ${src.length > ADDRESS_MAX ? "" : ` (${src}) `}をタブで開いてください。`
@@ -914,6 +897,32 @@ async function disarm(tab: BrowserTab): Promise<void> {
 	await tab.mux.devhub("Overlay.disable").catch(() => undefined);
 }
 
+/** The comments whose picture does not go in the message, by id, and why. */
+function picturesLeftOut(
+	comments: readonly BrowserComment[],
+): ReadonlyMap<string, PictureLeftOut> {
+	const leftOut = new Map<string, PictureLeftOut>();
+	const read: { readonly id: string; readonly size: number }[] = [];
+	for (const { id, screenshot } of comments) {
+		if (screenshot === undefined) continue;
+		try {
+			read.push({ id, size: statSync(screenshot).size });
+		} catch {
+			leftOut.set(id, "unread");
+		}
+	}
+	for (const at of picturesNotFitting(read.map(({ size }) => size)))
+		leftOut.set(read[at]!.id, "over");
+	return leftOut;
+}
+
+/** The pictures `comments` have, by path. */
+function picturesOf(comments: readonly BrowserComment[]): string[] {
+	return comments.flatMap(({ screenshot }) =>
+		screenshot === undefined ? [] : [screenshot],
+	);
+}
+
 function countWords(count: number): string {
-	return `コメント ${String(count)} 件`;
+	return countedWords("コメント", count);
 }

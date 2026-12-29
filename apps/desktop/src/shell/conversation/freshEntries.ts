@@ -27,7 +27,8 @@
  */
 
 import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
-import { isChunk, isSendingEntryId, UNFILLED } from "./chunkElements";
+import { isChunk, UNFILLED } from "./chunkElements";
+import { finiteNumber } from "../../model/jsonValue";
 
 /** More new entries than this at once is a load, not output arriving. */
 export const FRESH_LIMIT = 4;
@@ -114,8 +115,8 @@ export function useFreshEntries(
         return;
       }
       if (arrived.length === 0 || arrived.length > FRESH_LIMIT) return;
-      const echoed = [...removed.keys()].some(
-        (id) => isSendingEntryId(id) && !added.has(id),
+      const echoed = [...removed].some(
+        ([id, node]) => node.dataset.sending !== undefined && !added.has(id),
       );
       let marked = false;
       for (const child of arrived) {
@@ -202,8 +203,8 @@ export function settleAnimations(root: Element): void {
   // animations an element leaving `display: none` gets.
   if (typeof root.getAnimations !== "function") return;
   for (const animation of root.getAnimations({ subtree: true })) {
-    const end = animation.effect?.getComputedTiming().endTime;
-    if (typeof end !== "number" || !Number.isFinite(end)) continue;
+    const end = finiteNumber(animation.effect?.getComputedTiming().endTime);
+    if (end === undefined) continue;
     animation.finish();
   }
 }

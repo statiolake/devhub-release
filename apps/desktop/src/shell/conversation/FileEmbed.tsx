@@ -16,16 +16,17 @@
  * has changed (`embedSignature`: its size, time and checksum) and, when it
  * has, reads it again and draws it in place — so an Agent that edits a chart
  * file again and again is seen editing it. A file that is not there, or that
- * may not be embedded, is one quiet line naming it.
+ * may not be embedded, is one quiet line naming it, until it is there.
  */
 
-import { whileAsked } from "../useReading";
+import { type ReadingOf, whileAsked } from "../useReading";
 import { dataUrl } from "../../model/bytes";
 import { namesFile } from "../../model/outsideLinks";
 import { PICTURE_TYPES } from "../../model/pictures";
 import { parentPath } from "../../model/pathNames";
 import {
   memo,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -42,20 +43,17 @@ import {
   type EmbedSource,
 } from "./embedContext";
 import { imageUrl } from "./EntryParts";
-import { FencePreview } from "./Preview";
+import { FencePreview, type PreviewProps } from "./Preview";
 import { Lightbox, LightboxPicture, useEnlarged } from "./Lightbox";
 import { Picture } from "./Picture";
 import {
+  bytesKindOfPath,
   extensionOf,
   previewKindOfFile,
   previewKindsOfPath,
   type PreviewKind,
 } from "./previewKinds";
 import { toBase64 } from "../../model/base64";
-
-/** The picture a file read as `mediaType` is: as read, else by its name's ending; undefined: none. */
-const pictureType = (mediaType: string, path: string): string | undefined =>
-  mediaType.startsWith("image/") ? mediaType : PICTURE_TYPES[extensionOf(path)];
 
 /** How often an embed on screen asks whether its file has changed. */
 export const EMBED_POLL_MS = 2000;
@@ -72,15 +70,10 @@ const LANGUAGE: Record<PreviewKind["id"], string> = {
   image: "image",
 };
 
+/** The file's reading, or that there is none. */
 type State =
-  | { readonly kind: "reading" }
-  | { readonly kind: "missing" }
-  | { readonly kind: "failed"; readonly error: string }
-  | {
-      readonly kind: "file";
-      readonly absolute: string;
-      readonly file: EmbedFileWire;
-    };
+  | ReadingOf<{ readonly absolute: string; readonly file: EmbedFileWire }>
+  | { readonly kind: "missing" };
 
 /** Whether `src` names a file rather than a page: no scheme, not `//host`. */
 export function isLocalSource(src: string | undefined): src is string {
@@ -121,6 +114,27 @@ function useOnScreen(element: RefObject<HTMLElement | null>): boolean {
   return shown;
 }
 
+/**
+ * How the file `path` names is read: found as a link's is, from the folder
+ * of the file it is written in or else the Agent's, then its bytes;
+ * `undefined`: it is not there.
+ */
+function useNamedFile(
+  path: string,
+): () => Promise<
+  { readonly absolute: string; readonly file: EmbedFileWire } | undefined
+> {
+  const { resolvePaths, readEmbedFile } = useConversationActions();
+  const agentCwd = useAgentCwd();
+  const cwd = useContext(EmbedBaseContext) ?? agentCwd;
+  return useCallback(async () => {
+    const [absolute] = await resolvePaths(cwd, [path]);
+    if (typeof absolute !== "string") return undefined;
+    const file = await readEmbedFile(absolute);
+    return file === null ? undefined : { absolute, file };
+  }, [cwd, path, resolvePaths, readEmbedFile]);
+}
+
 export const FileEmbed = memo(function FileEmbed({
   path,
   alt,
@@ -129,47 +143,40 @@ export const FileEmbed = memo(function FileEmbed({
 }: {
   readonly path: string;
   readonly alt: string;
-  readonly depth: number;
-  readonly renderMarkdown: (source: string) => ReactNode;
-}) {
-  const {
-    resolvePaths,
-    readEmbedFile,
-    embedSignature,
-    filesGone,
-    openFile,
-    reportFailure,
-  } = useConversationActions();
-  const agentCwd = useAgentCwd();
-  const base = useContext(EmbedBaseContext);
-  const cwd = base ?? agentCwd;
+} & Pick<PreviewProps, "depth" | "renderMarkdown">) {
+  const { readEmbedFile, embedSignature, filesGone, openFile, reportFailure } =
+    useConversationActions();
+  const named = useNamedFile(path);
   const [state, setState] = useState<State>({ kind: "reading" });
   const box = useRef<HTMLDivElement>(null);
   const onScreen = useOnScreen(box);
   const embeddable = isEmbeddable(path);
 
+  const read = useCallback(async (): Promise<State> => {
+    const answer = await named();
+    return answer === undefined
+      ? { kind: "missing" }
+      : { kind: "read", answer };
+  }, [named]);
+
   useEffect(() => {
     if (!embeddable) return;
-    const read = async (): Promise<State> => {
-      const [absolute] = await resolvePaths(cwd, [path]);
-      const file =
-        typeof absolute === "string" ? await readEmbedFile(absolute) : null;
-      return typeof absolute !== "string" || file === null
-        ? { kind: "missing" }
-        : { kind: "file", absolute, file };
-    };
     return whileAsked(read(), setState, {
-      draw: (error) => {
-        setState({ kind: "failed", error });
+      draw: (failure) => {
+        setState({ kind: "failed", failure });
       },
     });
-  }, [embeddable, cwd, path, resolvePaths, readEmbedFile]);
+  }, [embeddable, read]);
 
   // While it is on screen and the page is shown, look for a change: nobody
   // tells main of one, the file being any on the Agent's machine. One that can
-  // be read no more stays as it was drawn.
+  // be read no more stays as it was drawn; one that is not there, or could
+  // not be read, is looked for again: an Agent names a file before it writes
+  // it, and takes one away to write it anew.
   const watched =
-    state.kind === "file" && filesGone === undefined ? state : undefined;
+    embeddable && state.kind !== "reading" && filesGone === undefined
+      ? state
+      : undefined;
   useEffect(() => {
     if (watched === undefined || !onScreen) return;
     let current = true;
@@ -178,18 +185,23 @@ export const FileEmbed = memo(function FileEmbed({
       if (busy || document.visibilityState === "hidden") return;
       busy = true;
       void (async () => {
-        const signature = await embedSignature(watched.absolute);
-        if (!current || signature === watched.file.signature) return;
+        if (watched.kind !== "read") {
+          const found = await read();
+          if (current && found.kind === "read") setState(found);
+          return;
+        }
+        const signature = await embedSignature(watched.answer.absolute);
+        if (!current || signature === watched.answer.file.signature) return;
         if (signature === null) {
           setState({ kind: "missing" });
           return;
         }
-        const file = await readEmbedFile(watched.absolute);
+        const file = await readEmbedFile(watched.answer.absolute);
         if (!current) return;
         setState(
           file === null
             ? { kind: "missing" }
-            : { kind: "file", absolute: watched.absolute, file },
+            : { kind: "read", answer: { ...watched.answer, file } },
         );
       })()
         .catch(() => {
@@ -203,17 +215,15 @@ export const FileEmbed = memo(function FileEmbed({
       current = false;
       window.clearInterval(timer);
     };
-  }, [watched, onScreen, embedSignature, readEmbedFile]);
+  }, [watched, onScreen, embedSignature, readEmbedFile, read]);
 
   const drawn = useMemo(() => {
-    if (state.kind !== "file") return undefined;
-    const { file, absolute } = state;
-    const [binary] = previewKindsOfPath(absolute).filter(
-      (k) => k.binary === true,
-    );
+    if (state.kind !== "read") return undefined;
+    const { file, absolute } = state.answer;
+    const binary = bytesKindOfPath(absolute);
     if (binary !== undefined) {
       const url = imageUrl({
-        mediaType: pictureType(file.mediaType, absolute) ?? file.mediaType,
+        mediaType: file.mediaType,
         source: { kind: "data", base64: toBase64(file.bytes) },
         label: alt,
       });
@@ -226,13 +236,15 @@ export const FileEmbed = memo(function FileEmbed({
 
   const source: EmbedSource | undefined = useMemo(
     () =>
-      state.kind === "file"
+      state.kind === "read"
         ? {
             name: alt || path,
             path,
-            absolute: state.absolute,
+            absolute: state.answer.absolute,
             open: () => {
-              void openFile(state.absolute, undefined).catch(reportFailure);
+              void openFile(state.answer.absolute, undefined).catch(
+                reportFailure,
+              );
             },
           }
         : undefined,
@@ -247,7 +259,7 @@ export const FileEmbed = memo(function FileEmbed({
         {extensionOf(path) === "" ? "" : `（${extensionOf(path)}）`}。
       </Note>
     );
-  } else if (state.kind !== "file" && filesGone !== undefined) {
+  } else if (state.kind !== "read" && filesGone !== undefined) {
     body = (
       <Note>
         <code>{path}</code> — {filesGone}
@@ -257,7 +269,7 @@ export const FileEmbed = memo(function FileEmbed({
     // A picture's figure is drawn while its file is read, its picture's box
     // already in place (`RasterPreview`), so its bytes arriving fill it
     // rather than push everything under it down.
-    const [picture] = previewKindsOfPath(path).filter((k) => k.binary === true);
+    const picture = bytesKindOfPath(path);
     body =
       picture === undefined ? (
         <div className="conversation-embed-reading" aria-busy="true" />
@@ -282,7 +294,7 @@ export const FileEmbed = memo(function FileEmbed({
   } else if (state.kind === "failed") {
     body = (
       <Note>
-        <code>{path}</code> — {state.error}
+        <code>{path}</code> — {state.failure}
       </Note>
     );
   } else if (drawn === undefined) {
@@ -292,7 +304,7 @@ export const FileEmbed = memo(function FileEmbed({
       </Note>
     );
   } else {
-    const folder = parentPath(state.absolute);
+    const folder = parentPath(state.answer.absolute);
     body = (
       <EmbedSourceContext.Provider value={source}>
         <EmbedBaseContext.Provider value={folder}>
@@ -340,10 +352,7 @@ export const InlineImage = memo(function InlineImage({
   readonly alt: string;
   readonly fallback: ReactNode;
 }) {
-  const { resolvePaths, readEmbedFile } = useConversationActions();
-  const agentCwd = useAgentCwd();
-  const base = useContext(EmbedBaseContext);
-  const cwd = base ?? agentCwd;
+  const named = useNamedFile(path);
   const picture = isInlinePicture(path);
   // undefined while reading; null when it is not drawn.
   const [url, setUrl] = useState<string | null | undefined>(
@@ -353,21 +362,17 @@ export const InlineImage = memo(function InlineImage({
   useEffect(() => {
     if (!picture) return;
     const read = async () => {
-      const [absolute] = await resolvePaths(cwd, [path]);
-      if (typeof absolute !== "string") return null;
-      const file = await readEmbedFile(absolute);
-      if (file === null) return null;
-      const mediaType = pictureType(file.mediaType, absolute);
-      return mediaType === undefined
-        ? null
-        : dataUrl(mediaType, toBase64(file.bytes));
+      const file = (await named())?.file;
+      return file?.mediaType.startsWith("image/") === true
+        ? dataUrl(file.mediaType, toBase64(file.bytes))
+        : null;
     };
     return whileAsked(read(), setUrl, {
       draw: () => {
         setUrl(null);
       },
     });
-  }, [picture, cwd, path, resolvePaths, readEmbedFile]);
+  }, [picture, named]);
   if (url === null) return <>{fallback}</>;
   const label = alt || path;
   // Its box is there while the file is read, and the picture is drawn in

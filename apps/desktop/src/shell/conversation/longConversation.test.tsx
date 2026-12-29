@@ -38,7 +38,8 @@ import {
   drawEntry,
   UNFILLED,
 } from "./chunkElements";
-import { NOTHING_SEARCHED, searchedFor } from "../find/lastSearch";
+import { NOTHING_SEARCHED } from "../../model/find";
+import { searchedFor } from "../find/lastSearch";
 import { ConversationSurface } from "./ConversationSurface";
 import { CHUNK_SIZE } from "./entryChunks";
 import { NO_ISSUE_PLACE } from "./issueLinks";
@@ -57,6 +58,7 @@ import {
   user,
 } from "./transcripts.fixture";
 import { readSheet } from "../../../test/sheet";
+import { highlightsInJsdom } from "../highlight.testKit.js";
 
 const CSS_TEXT = readSheet("src/shell/conversation/conversation.css").replace(
   /\s+/g,
@@ -89,16 +91,7 @@ beforeAll(() => {
     return this.matches(".conversation-request") ? new DOMRect() : box();
   };
   Range.prototype.getBoundingClientRect = box;
-  Element.prototype.checkVisibility = () => true;
-  globalThis.Highlight = class extends Set<Range> {
-    constructor(...ranges: Range[]) {
-      super(ranges);
-    }
-  } as unknown as typeof Highlight;
-  Object.defineProperty(CSS, "highlights", {
-    value: new Map(),
-    configurable: true,
-  });
+  highlightsInJsdom();
 });
 beforeEach(() => {
   searchedFor(NOTHING_SEARCHED);

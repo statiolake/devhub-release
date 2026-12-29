@@ -169,7 +169,7 @@ describe("[orchestrator] settings", () => {
   it("refuses [orchestrator] delivery: every delivery is a fork of the leader", () => {
     for (const delivery of ["fork", "scratch"])
       expect(() => interpretConfig({ orchestrator: { delivery } })).toThrow(
-        /^orchestrator\.delivery .*リーダーのセッションのフォーク.*retired_key/u,
+        /^orchestrator\.delivery .*リーダーのフォーク.*fork_deliveries.*retired_key/u,
       );
     expect(
       configDocument(interpretConfig({}))["orchestrator"],
@@ -333,7 +333,10 @@ describe("[orchestrator] settings", () => {
           { id: "o", kind: "opencode", display_name: "O", bare: true },
         ],
       }),
-    ).toMatchObject({ code: "invalid_profile" });
+    ).toMatchObject({
+      code: "invalid_profile",
+      hint: expect.stringContaining("claude か codex") as string,
+    });
     // No profile chooses a terminal any more: the key itself goes.
     expect(
       refusalOf({
@@ -453,7 +456,6 @@ describe("[orchestrator] settings", () => {
       args: ["--model", "opus", "--effort", "high"],
       env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "256000" },
       secret_env: {},
-      presentation: "gui",
     });
     expect(orchestratorLaunchProfile(DEFAULT_ORCHESTRATOR, []).args).toEqual(
       [],
@@ -491,11 +493,11 @@ describe("[orchestrator] settings", () => {
     expect(() =>
       interpretConfig({ orchestrator: { in_progress_lane: "In Progress" } }),
     ).toThrow(
-      /^orchestrator\.in_progress_lane .*DevHub はもうカードを動かしません.*retired_key/u,
+      /^orchestrator\.in_progress_lane .*`entry` の `lane` に.*retired_key/u,
     );
   });
 
-  it("refuses the removed in_progress_lanes as unknown, saying DevHub no longer moves cards", () => {
+  it("refuses the removed in_progress_lanes as unknown, saying where the lane a card is moved to is written", () => {
     expect(() =>
       interpretConfig({
         orchestrator: {
@@ -505,7 +507,7 @@ describe("[orchestrator] settings", () => {
         },
       }),
     ).toThrow(
-      /^orchestrator\.github\.in_progress_lanes .*DevHub はもうカードを動かさない.*retired_key/u,
+      /^orchestrator\.github\.in_progress_lanes .*`entry` の `lane` に.*retired_key/u,
     );
   });
 
@@ -685,7 +687,7 @@ describe("[orchestrator] settings", () => {
     ).toEqual(["devhub.init", "unaccounted"]);
   });
 
-  it("filters by the last matching pattern, and always lets init through", () => {
+  it("filters by the last matching pattern", () => {
     const patterns = ["task.*", "!task.human_direct", "task.needs_handling"];
     expect(eventAllowed("person.answered", patterns)).toBe(false);
     expect(eventAllowed("task.changed", patterns)).toBe(true);
@@ -694,7 +696,6 @@ describe("[orchestrator] settings", () => {
     expect(eventAllowed("task.needs_handling", patterns)).toBe(true);
     expect(eventAllowed("plan.behind", patterns)).toBe(false);
     expect(eventAllowed("triage", patterns)).toBe(false);
-    expect(eventAllowed("devhub.init", [])).toBe(true);
     expect(eventAllowed("custom.deploy", ["*"])).toBe(true);
     expect(eventPatternProblem("timer.*")).toBe(false);
     expect(eventPatternProblem("!agent.started")).toBe(false);
@@ -708,7 +709,22 @@ describe("[orchestrator] settings", () => {
   it("reads intervals and project references", () => {
     expect(parseInterval("90s")).toBe(90_000);
     expect(parseInterval("1h30m")).toBe(5_400_000);
-    expect(parseInterval("5")).toBeUndefined();
+    expect(parseInterval("1.5h")).toBe(5_400_000);
+    expect(parseInterval("0.5d12h")).toBe(86_400_000);
+    expect(parseInterval("0.0015s")).toBe(2);
+    for (const bad of [
+      "5",
+      "1.5",
+      "1.h",
+      ".5h",
+      "1.5.2h",
+      "-1h",
+      "1h 30m",
+      "1w",
+      "1H",
+      "",
+    ])
+      expect(parseInterval(bad)).toBeUndefined();
     expect(formatInterval(5_400_000)).toBe("1h30m");
     expect(parseProjectRef("my-org/7")).toEqual({ owner: "my-org", number: 7 });
     expect(parseProjectRef("my-org/0")).toBeUndefined();

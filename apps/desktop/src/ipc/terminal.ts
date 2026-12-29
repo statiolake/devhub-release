@@ -12,6 +12,8 @@
  * the main process, the preload, and the page alike.
  */
 
+import { APP_ERROR_SUMMARY } from "../model/failureCatalogue.js";
+import type { GridSize } from "../model/geometry.js";
 import type { Brand } from "../model/brand.js";
 import { closeDiagnosticLabel } from "../model/closeFailureWords.js";
 import { type Bridge, call, family, nothing, push } from "./calls.js";
@@ -35,7 +37,7 @@ import {
 	isWorkspaceId,
 	isAgentId,
 } from "../model/ids.js";
-import { isPageId, type PageId } from "../model/pageId.js";
+import { isPageId, type PaneOfWorkspace } from "../model/pageId.js";
 import { hexText } from "../model/hexText.js";
 
 export const TERMINAL_PROTOCOL_VERSION = 1 as const;
@@ -71,8 +73,6 @@ export interface TerminalError {
 	readonly summary: string;
 }
 
-export type ExitReason = "eof" | "detached" | "childExited";
-
 const ERROR_SUMMARIES: Readonly<Record<TerminalErrorCode, string>> = {
 	invalid_request: "ターミナルへのリクエストが不正です。",
 	invalid_surface: "選択したターミナルの画面が不正です。",
@@ -87,7 +87,7 @@ const ERROR_SUMMARIES: Readonly<Record<TerminalErrorCode, string>> = {
 	runtime_unavailable: "ターミナルのランタイムを使用できません。",
 	runtime_timed_out: "ターミナルのランタイムが時間内に応答しませんでした。",
 	runtime_incompatible: "このバージョンの tmux には対応していません。",
-	workspace_closing: "このワークスペースは閉じる処理中です。",
+	workspace_closing: `この${APP_ERROR_SUMMARY.workspace_closing}`,
 	workspace_root_missing: closeDiagnosticLabel("root_missing"),
 	workspace_root_inaccessible: closeDiagnosticLabel("root_inaccessible"),
 	host_restarted: "ターミナルのホストが再起動しました。再接続しています。",
@@ -133,9 +133,7 @@ export class TerminalFailure extends Refusal {
 	}
 }
 
-export interface TerminalSize {
-	readonly cols: number;
-	readonly rows: number;
+export interface TerminalSize extends GridSize {
 	readonly pixelWidth: number;
 	readonly pixelHeight: number;
 }
@@ -155,6 +153,20 @@ export interface AttachedView {
 	readonly surfaceKey: string;
 	readonly attachmentId: AttachmentId;
 	readonly targetGeneration: number;
+}
+
+/** An attachment as main and the pty host hold it: the page's view it was given to too. */
+export type HeldView = Pick<AttachedView, "surfaceKey" | "targetGeneration"> & {
+	readonly viewLabel: string;
+};
+
+/** Whether a request names the very client that is held: another is never inferred. */
+export function sameView(held: HeldView, asked: HeldView): boolean {
+	return (
+		held.surfaceKey === asked.surfaceKey &&
+		held.viewLabel === asked.viewLabel &&
+		held.targetGeneration === asked.targetGeneration
+	);
 }
 
 export interface TerminalAttachReceipt extends AttachedView {
@@ -205,24 +217,25 @@ export function pageSurfaceKey(workspaceId: WorkspaceId, id: string): string {
 	return `${PAGE_SURFACE_PREFIX}${workspaceId}:${id}`;
 }
 
-/** The Workspace and pane a page's surface key names; undefined for another key. */
-export function pageOfSurface(
-	surfaceKey: string,
-): { readonly workspaceId: WorkspaceId; readonly id: PageId } | undefined {
+/**
+ * The Workspace and pane a page's surface key names; undefined for another
+ * key. A surface's key is a frame's one word for a terminal, read by main
+ * where the frame comes in, here and in `agentOfSurface`.
+ */
+export function pageOfSurface(surfaceKey: string): PaneOfWorkspace | undefined {
 	if (!surfaceKey.startsWith(PAGE_SURFACE_PREFIX)) return undefined;
-	const [workspaceId, id, ...rest] = surfaceKey
+	const [workspaceId, pane, ...rest] = surfaceKey
 		.slice(PAGE_SURFACE_PREFIX.length)
 		.split(":");
 	if (
 		workspaceId === undefined ||
-		id === undefined ||
+		pane === undefined ||
 		rest.length > 0 ||
-		workspaceId === undefined ||
 		!isWorkspaceId(workspaceId) ||
-		!isPageId(id)
+		!isPageId(pane)
 	)
 		return undefined;
-	return { workspaceId, id };
+	return { workspaceId, pane };
 }
 
 /** The Agent whose surface a key names; undefined for another key. */

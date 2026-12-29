@@ -11,12 +11,8 @@ import {
 	retryRefusal,
 } from "../../model/agentFailureNotice.js";
 import type { AppModel } from "../../model/appModel.js";
-import {
-	type AgentId,
-	type WorkspaceId,
-	type SessionId,
-} from "../../model/ids.js";
-import { requestedPath, type UserIntent } from "../../model/intents.js";
+import { type AgentId, type WorkspaceId } from "../../model/ids.js";
+import { requestedPath } from "../../model/intents.js";
 import { Refusal } from "../../model/refusal.js";
 import { failureStack, namedFailure } from "../../model/failure.js";
 import { runtimeFor } from "../runtime/registry.js";
@@ -37,6 +33,8 @@ import { pickFolder } from "./workspaceOpeningCalls.js";
 import type { WorkspaceOpenings } from "./workspaceOpenings.js";
 import { AgentNotOpen } from "../../model/notOpen.js";
 import { openAgent } from "./openNamed.js";
+import type { Operations } from "./operations.js";
+import type { GuiConversations } from "./agentConversations.js";
 
 export interface FailureAnswersPorts {
 	/** The model as it is when asked. */
@@ -48,11 +46,11 @@ export interface FailureAnswersPorts {
 	readonly closeQuestions: Pick<CloseQuestions, "closeAgent" | "restartAgent">;
 	/** The same restart for whoever cannot be asked (`AnsweredCloses`). */
 	readonly closes: Pick<AnsweredCloses, "restartAgent">;
-	readonly dispatch: (intent: UserIntent) => Promise<unknown>;
+	readonly dispatch: Operations["dispatch"];
 	/** An intent of DevHub's own, nobody waiting for it. */
-	readonly dispatchOwn: (intent: UserIntent) => void;
+	readonly dispatchOwn: Operations["dispatchOwn"];
 	/** The session an Agent is in, or else the one DevHub has on record. */
-	readonly session: (agentId: AgentId) => Promise<SessionId | undefined>;
+	readonly session: GuiConversations["session"];
 	readonly terminals: CliTerminals;
 }
 

@@ -30,7 +30,7 @@
 import { isOneOf } from "../../model/oneOf.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { stringsIn } from "../../model/record.js";
-import { isJsonObject } from "../../model/jsonValue.js";
+import { isJsonObject, type JsonObject } from "../../model/jsonValue.js";
 import type {
   PartRole,
   ServerLaunch,
@@ -40,7 +40,9 @@ import type { JsonValue } from "../../model/jsonValue.js";
 import {
   LSP_UNHOOKED,
   type BrokerExtension,
+  type LspPartHooks,
   type LspPartMessage,
+  type PartServer,
   PART_CALL_TIMEOUT_MS,
   type HookWay,
 } from "../../ipc/extensionBroker.js";
@@ -52,12 +54,12 @@ import {
   refused,
   partOf,
 } from "../../ipc/extensionHost.js";
-import { PART_ROLES } from "../../model/extensions/manifest.js";
+import { declaresServer, PART_ROLES } from "../../model/extensions/manifest.js";
 import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
 import type { Caller } from "../../ipc/extensionAccess.js";
 import type { SubscriptionView, MemberServices } from "./subscriptions.js";
 import type { PlacedPart } from "../../ipc/extensionBroker.js";
-import { placedPartKey } from "./placedPart.js";
+import { placedPartKey, placedPartOf } from "./placedPart.js";
 
 const HOOK_MEMBERS = [
   "languages.onNotification",
@@ -70,19 +72,11 @@ const HOOK_MEMBERS = [
 export interface LanguagesBroker extends MemberServices {
   /** The port of the host serving `role` in `workspace` (its parts' servers run there), if connected. */
   hostServing(role: PartRole, workspace: WorkspaceId): RpcPeer | undefined;
-  /** The port of the host running `role` of `repository` in `workspace`, if it is connected. */
-  hostOf(
-    repository: string,
-    role: PartRole,
-    workspace: WorkspaceId,
-  ): RpcPeer | undefined;
+  /** The port of the host running `part`, if it is connected. */
+  hostOf(part: PlacedPart): RpcPeer | undefined;
   extension(repository: string): BrokerExtension | undefined;
   /** The part running, started if need be (its `activate` run). */
-  ensure(
-    repository: string,
-    role: PartRole,
-    workspace: WorkspaceId | null,
-  ): Promise<unknown>;
+  ensure(part: PlacedPart): Promise<unknown>;
 }
 
 /** What a `resolveLaunch` hook returned, checked: a new argv, environment, or both. */
@@ -90,7 +84,7 @@ function launchOf(answer: JsonValue, server: string): ServerLaunchOverride {
   const bad = (why: string): RpcError =>
     refused(`the launch of ${server} a part resolved ${why}`);
   if (!isJsonObject(answer)) throw bad("is not an object");
-  const record = answer as { readonly [key: string]: JsonValue };
+  const record = answer;
   const out: {
     -readonly [K in keyof ServerLaunchOverride]: ServerLaunchOverride[K];
   } = {};
@@ -121,9 +115,7 @@ function statusOf(value: JsonValue | undefined): LspServerStatus | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== "object" || Array.isArray(value))
     throw refused("a status is an object, or nothing to clear it");
-  const { text, tone, detail, serving } = value as {
-    readonly [key: string]: JsonValue;
-  };
+  const { text, tone, detail, serving } = value as JsonObject;
   if (typeof text !== "string" || text.trim() === "")
     throw refused("a status has a text");
   if (
@@ -160,9 +152,7 @@ function ignoredOf(value: JsonValue | undefined): { [method: string]: string } {
 }
 
 /** Whose server: a part (repository, role, Workspace) and its server. */
-interface ServerOwner extends PlacedPart {
-  readonly server: string;
-}
+type ServerOwner = PlacedPart & PartServer;
 
 /** Whether a part subscribed `one` for its own server, `owner`. */
 function isHookOf(owner: ServerOwner, one: SubscriptionView): boolean {
@@ -183,10 +173,6 @@ function serverKey(owner: ServerOwner): string {
   return placedPartKey(owner, owner.server);
 }
 
-function strings(value: JsonValue | undefined): string[] {
-  return stringsIn(value);
-}
-
 export class BrokerLanguages {
   readonly #broker: LanguagesBroker;
   /** The UI host's own LSP client: the `ui` parts' servers. */
@@ -201,7 +187,7 @@ export class BrokerLanguages {
     string,
     {
       readonly owner: ServerOwner;
-      readonly ignored: { readonly [method: string]: string };
+      readonly ignored: LspPartHooks["ignored"];
     }
   >();
 
@@ -261,7 +247,7 @@ export class BrokerLanguages {
             "a ui part's server serves every Workspace, so its launch is DevHub's: resolveLaunch is a machine or toolchain part's",
           );
         if (member === "languages.middleware") {
-          const lifecycle = strings(args[1]).filter((one) =>
+          const lifecycle = stringsIn(args[1]).filter((one) =>
             LSP_UNHOOKED.has(one),
           );
           if (lifecycle.length > 0)
@@ -269,12 +255,10 @@ export class BrokerLanguages {
               `${lifecycle.join(", ")} take no middleware: they are the lifecycle's`,
             );
         }
-        this.#push(
-          caller.extension.repository,
-          caller.role,
-          caller.workspace,
-          server as string,
-        );
+        this.#push({
+          ...placedPartOf(caller),
+          server: server as string,
+        });
         return null;
       });
     }
@@ -309,20 +293,20 @@ export class BrokerLanguages {
     workspace: WorkspaceId | null,
     started: (repository: string, role: PartRole) => boolean,
   ): void {
-    const roleOf = (message: LspPartMessage): PartRole => {
-      const role = this.#declaring(message.extension, message.server);
-      if (role === undefined || !started(message.extension, role))
+    const roleOf = (message: PartServer): PartRole => {
+      const role = this.#declaring(message.repository, message.server);
+      if (role === undefined || !started(message.repository, role))
         throw refused(
-          `the host spoke for ${message.server} of ${message.extension}, which no part it runs declares`,
+          `the host spoke for ${message.server} of ${message.repository}, which no part it runs declares`,
         );
       return role;
     };
     const ours =
-      (message: LspPartMessage, role: PartRole) =>
+      (message: PartServer, role: PartRole) =>
       (subscription: SubscriptionView): boolean =>
         isHookOf(
           {
-            repository: message.extension,
+            repository: message.repository,
             role,
             workspace,
             server: message.server,
@@ -358,8 +342,8 @@ export class BrokerLanguages {
         "languages.middleware",
         (one) =>
           ours(message, role)(one) &&
-          strings(one.args[1]).includes(message.method) &&
-          strings(one.args[2]).includes(message.hook),
+          stringsIn(one.args[1]).includes(message.method) &&
+          stringsIn(one.args[2]).includes(message.hook),
       );
       let value = message.params;
       for (const hook of hooks) {
@@ -374,25 +358,23 @@ export class BrokerLanguages {
       return value;
     });
     rpc.handle("lsp/part/launch", async (asked) => {
-      const message: LspPartMessage = {
-        extension: asked.extension,
-        server: asked.server,
-        method: "",
-        params: null,
-      };
       // Not yet started, unlike the other messages: it is started here.
-      const role = this.#declaring(asked.extension, asked.server);
+      const role = this.#declaring(asked.repository, asked.server);
       if (role === undefined || (role === "ui") !== (workspace === null))
         throw refused(
-          `the host asked the launch of ${asked.server} of ${asked.extension}, which no part it serves declares`,
+          `the host asked the launch of ${asked.server} of ${asked.repository}, which no part it serves declares`,
         );
       // A ui part's server is DevHub's, for every Workspace: its launch is
       // DevHub's (`resolveLaunch` is refused to a ui part).
       if (workspace === null) return null;
-      await this.#broker.ensure(asked.extension, role, workspace);
+      await this.#broker.ensure({
+        repository: asked.repository,
+        role,
+        workspace,
+      });
       const hooks = this.#broker.subscriptionsOf(
         "languages.resolveLaunch",
-        ours(message, role),
+        ours(asked, role),
       );
       let launch: ServerLaunch = asked.launch;
       let changed = false;
@@ -422,30 +404,18 @@ export class BrokerLanguages {
       typeof subscription.args[0] !== "string"
     )
       return;
-    this.#push(
-      subscription.repository,
-      subscription.role,
-      subscription.workspace,
-      subscription.args[0],
-    );
+    const { repository, role, workspace } = subscription;
+    this.#push({ repository, role, workspace, server: subscription.args[0] });
   }
 
   /** A part ended (stopped, crashed, its port gone): what it said of its servers goes. */
-  ended(
-    repository: string,
-    role: PartRole,
-    workspace: WorkspaceId | null,
-  ): void {
+  ended(ended: PlacedPart): void {
+    const part = placedPartKey(ended);
     for (const held of [this.#statuses, this.#ignored])
       for (const [key, { owner }] of held) {
-        if (
-          owner.repository !== repository ||
-          owner.role !== role ||
-          owner.workspace !== workspace
-        )
-          continue;
+        if (placedPartKey(owner) !== part) continue;
         held.delete(key);
-        this.#push(repository, role, workspace, owner.server);
+        this.#push(owner);
       }
   }
 
@@ -457,36 +427,31 @@ export class BrokerLanguages {
   ): void {
     if (said === undefined) kept.delete(serverKey(owner));
     else kept.set(serverKey(owner), { ...said, owner });
-    this.#push(owner.repository, owner.role, owner.workspace, owner.server);
+    this.#push(owner);
   }
 
-  #push(
-    repository: string,
-    role: PartRole,
-    workspace: WorkspaceId | null,
-    server: string,
-  ): void {
+  #push(owner: ServerOwner): void {
+    const { repository, role, workspace, server } = owner;
     // By the role it serves, not the parts it runs: a part that ended
     // takes its hooks with it, told to the host it ran on.
     const host =
       workspace === null ? this.#ui : this.#broker.hostServing(role, workspace);
     if (!isOpen(host)) return;
-    const owner: ServerOwner = { repository, role, workspace, server };
     const of = (member: ApiMemberName): readonly SubscriptionView[] =>
       this.#broker.subscriptionsOf(member, (one) => isHookOf(owner, one));
     const methods = (member: ApiMemberName, hook?: HookWay): string[] => [
       ...new Set(
         of(member).flatMap((one) =>
           hook === undefined
-            ? strings([one.args[1] ?? null])
-            : strings(one.args[2]).includes(hook)
-              ? strings(one.args[1])
+            ? stringsIn([one.args[1] ?? null])
+            : stringsIn(one.args[2]).includes(hook)
+              ? stringsIn(one.args[1])
               : [],
         ),
       ),
     ];
     host.notify("lsp/part/hooks", {
-      extension: repository,
+      repository,
       server,
       notifications: methods("languages.onNotification"),
       requests: methods("languages.onRequest"),
@@ -502,7 +467,7 @@ export class BrokerLanguages {
     const manifest = this.#broker.extension(repository)?.manifest;
     if (manifest === undefined) return undefined;
     return PART_ROLES.find((role) =>
-      manifest.parts[role]?.servers.some((one) => one.id === server),
+      declaresServer(manifest.parts[role], server),
     );
   }
 
@@ -512,7 +477,7 @@ export class BrokerLanguages {
       throw refused("a server is named by its id");
     const part = caller.extension.manifest.parts[caller.role];
     const who = partOf(caller.role, caller.extension.manifest.name);
-    if (part === undefined || !part.servers.some((one) => one.id === server))
+    if (!declaresServer(part, server))
       throw refused(`${server} is not a server ${who} declares`);
     if (caller.workspace === null) {
       const ui = this.#ui;
@@ -520,11 +485,7 @@ export class BrokerLanguages {
         throw refused(`the UI host's language servers are not reachable`);
       return ui;
     }
-    const host = this.#broker.hostOf(
-      caller.extension.repository,
-      caller.role,
-      caller.workspace,
-    );
+    const host = this.#broker.hostOf(placedPartOf(caller));
     if (!isOpen(host)) throw refused(`the host of ${who} is not connected`);
     return host;
   }
@@ -538,7 +499,7 @@ export class BrokerLanguages {
     if (typeof method !== "string")
       throw refused("a method is named by a string");
     return {
-      extension: caller.extension.repository,
+      repository: caller.extension.repository,
       server: server as string,
       method,
       params: params ?? null,

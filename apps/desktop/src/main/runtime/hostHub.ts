@@ -15,6 +15,8 @@ import {
 	HUB_UNAVAILABLE,
 	type HubRoute,
 } from "../terminal/hubChild.js";
+import { causesOf } from "../../model/causesOf.js";
+import { isRecord } from "../../model/record.js";
 import type { ToolProgram } from "./runtime.js";
 
 /** How long a host whose hub could not be started goes without one. */
@@ -22,8 +24,8 @@ const HUB_RETRY_MS = 5 * 60_000;
 
 /** The `HUB_*` code a failure from a hub child carries, if any. */
 export function hubFailureCode(failure: unknown): string | undefined {
-	for (let at: unknown = failure; at instanceof Error; at = at.cause) {
-		const code = (at as { code?: unknown }).code;
+	for (const at of causesOf(failure)) {
+		const code = isRecord(at) ? at["code"] : undefined;
 		if (code === HUB_UNAVAILABLE || code === HUB_LOST) return code;
 	}
 	return undefined;

@@ -152,7 +152,7 @@ function setup(
 			(await desk.list()).rows.find((one) => one.ref === ref),
 		press: (ref: string) => {
 			const notice = notices.get(`secret-missing:${ref}`);
-			void notice?.actions?.[0]?.run({} as never);
+			void notice?.actions?.[0]?.run();
 		},
 	};
 }

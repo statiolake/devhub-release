@@ -3,15 +3,18 @@
  * plans of the adapter that the conversation carries out.
  */
 
+import { hushed } from "../../../model/console.testKit.js";
 import {
 	claudeMessage,
 	claudeEcho,
 	claudeResult,
 } from "./claudeCli.testKit.js";
 import { sessionId } from "../../../model/ids.js";
-import { conversationWith } from "./ports.testKit.js";
-import { describe, it, expect, vi } from "vitest";
+import { claudeOn } from "./ports.testKit.js";
+import { describe, it, expect } from "vitest";
 import {
+	wordsWaiting,
+	wordsSaid,
 	turns,
 	settle,
 	ids,
@@ -26,11 +29,19 @@ import {
 	resumeAfterStopMessage,
 } from "../../../model/conversationReadings.js";
 import { entryId, newPendingId } from "../../../model/conversation.js";
-import { ClaudeAdapter } from "./claude/adapter.js";
 import { overMark } from "./hostOver.js";
 import { RESTART_MARK, rewindMark } from "./journalMarks.js";
 
 describe("rewinding", () => {
+	it("is refused once DevHub follows it no more, rather than waited for without end", async () => {
+		const { host, conversation } = await turns(["first", "second"]);
+		await conversation.stop();
+		await expect(conversation.rewind(entryId("user:u2"))).rejects.toThrow(
+			"追うのをやめた",
+		);
+		expect(host.restarts).toEqual([]);
+	});
+
 	it("goes back to before an earlier message, dropping every turn from it on, and replays to the same after a restart of DevHub", async () => {
 		const { host, conversation } = await turns(["first", "second", "third"]);
 		expect([...rewindTargets(conversation.reading().transcript)]).toEqual([
@@ -66,10 +77,7 @@ describe("rewinding", () => {
 		await conversation.stop();
 
 		const writes = host.inLog.length;
-		const again = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-b"),
-		});
+		const again = claudeOn(host, "boot-b");
 		again.start();
 		await settle();
 		expect(again.reading().transcript).toEqual(live);
@@ -159,9 +167,9 @@ describe("rewinding", () => {
 			detail: expect.stringContaining("エージェントが準備中のため") as string,
 		});
 		await conversation.submit("meanwhile", []);
-		expect(
-			conversation.reading().transcript.pending.map((each) => each.text),
-		).toEqual(["meanwhile"]);
+		expect(wordsWaiting(conversation.reading().transcript)).toEqual([
+			"meanwhile",
+		]);
 		// The new CLI answers the greeting it was sent: the rewind is over, and
 		// the held message is written.
 		host.onWrite = answer;
@@ -170,13 +178,10 @@ describe("rewinding", () => {
 		expect(await rewind).toBe("rewound");
 		await settle();
 		expect(conversation.reading().transcript.pending).toEqual([]);
-		expect(
-			conversation
-				.reading()
-				.transcript.entries.flatMap((each) =>
-					each.kind === "user" ? [each.text] : [],
-				),
-		).toEqual(["first", "meanwhile"]);
+		expect(wordsSaid(conversation.reading().transcript)).toEqual([
+			"first",
+			"meanwhile",
+		]);
 		await conversation.stop();
 	});
 
@@ -247,13 +252,11 @@ describe("restarting a conversation its CLI stopped", () => {
 		});
 		await conversation.submit("again", []);
 		await settle();
-		expect(
-			conversation
-				.reading()
-				.transcript.entries.flatMap((each) =>
-					each.kind === "user" ? [each.text] : [],
-				),
-		).toEqual(["first", resumeAfterStopMessage("sign_in"), "again"]);
+		expect(wordsSaid(conversation.reading().transcript)).toEqual([
+			"first",
+			resumeAfterStopMessage("sign_in"),
+			"again",
+		]);
 		await conversation.stop();
 	});
 
@@ -419,12 +422,7 @@ describe("restarting a conversation its CLI stopped", () => {
 			await settle();
 			const [stands] = conversation.reading().transcript.pending;
 			expect(stands?.state.kind).toBe("stands");
-			const said = () =>
-				conversation
-					.reading()
-					.transcript.entries.flatMap((each) =>
-						each.kind === "user" ? [each.text] : [],
-					);
+			const said = () => wordsSaid(conversation.reading().transcript);
 			expect(said()).toEqual(["first"]);
 			return { host, conversation, stands: stands!.id, said };
 		}
@@ -447,7 +445,7 @@ describe("restarting a conversation its CLI stopped", () => {
 
 		it("leaves the stop standing, and says so on the log, when they could not be written then", async () => {
 			const { host, conversation, stands, said } = await restarted();
-			const logged = vi.spyOn(console, "error").mockReturnValue(undefined);
+			const logged = hushed("error");
 			refuseMessage(host);
 			await conversation.removePending(stands);
 			await settle();
@@ -459,7 +457,6 @@ describe("restarting a conversation its CLI stopped", () => {
 				expect.stringContaining("after a stop were not sent"),
 				expect.any(String),
 			);
-			logged.mockRestore();
 			await conversation.stop();
 		});
 	});
@@ -468,13 +465,7 @@ describe("restarting a conversation its CLI stopped", () => {
 		const { conversation } = await turns(["first"]);
 		await conversation.restart();
 		await settle();
-		expect(
-			conversation
-				.reading()
-				.transcript.entries.flatMap((each) =>
-					each.kind === "user" ? [each.text] : [],
-				),
-		).toEqual(["first"]);
+		expect(wordsSaid(conversation.reading().transcript)).toEqual(["first"]);
 		await conversation.stop();
 	});
 
@@ -489,7 +480,7 @@ describe("restarting a conversation its CLI stopped", () => {
 		expect(await drawnAs(conversation.restart())).toMatchObject({
 			code: "conversation_stopped",
 			detail: expect.stringMatching(
-				/再び始めた CLI を追えません: assistant.message.content/,
+				/CLI のこの先を追えません: assistant.message.content/,
 			) as string,
 		});
 		expect(host.restarts).toEqual([]);

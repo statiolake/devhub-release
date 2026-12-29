@@ -16,6 +16,9 @@ import { PICTURE_TYPES, beginsWithSvg } from "./pictures.js";
 
 import { baseName } from "./pathNames.js";
 
+/** Where a chart's data goes: nothing is loaded for one. */
+export const CHART_DATA_RULE = "データは `values` に入れる";
+
 export type FigureKindId = "image" | "svg" | "mermaid" | "vega-lite";
 
 export interface FigureKind {
@@ -44,6 +47,13 @@ export function isWholeSvg(code: string): boolean {
 
 /** Whether `code` says anything: all a kind without a form of its own asks. */
 export const hasText = (code: string) => code.trim() !== "";
+
+/** What the names of the files the renderer sets out as text end in. */
+export const TEXT_FILES = {
+  markdown: [".md", ".markdown"],
+  diff: [".diff", ".patch"],
+  html: [".html", ".htm"],
+} as const;
 
 export const FIGURE_KINDS: Readonly<Record<FigureKindId, FigureKind>> = {
   image: {

@@ -12,6 +12,9 @@ import { basename } from "node:path";
 import { grantLabel } from "../../model/grants.js";
 import type { BoardNotice } from "../shell/noticeBoard.js";
 
+/** What breaks a download off, as far as DevHub can tell. */
+export const WHY_INTERRUPTED = "接続かディスクが止めた";
+
 /** What the notice's buttons do, the host's. */
 export interface DownloadNoticeActs {
 	open(path: string): unknown;
@@ -46,7 +49,7 @@ export function downloadNotice(
 	return {
 		level: "error",
 		summary: `${by}${name} のダウンロードが途中で止まりました。`,
-		detail: `接続かディスクが止めたため、${download.path} は不完全です。ページからもう一度ダウンロードしてください。`,
+		detail: `${WHY_INTERRUPTED}ため、${download.path} は不完全です。ページからもう一度ダウンロードしてください。`,
 		technical: download.path,
 		actions: [reveal],
 	};

@@ -324,7 +324,7 @@ describe("Reopen in Container", () => {
 		expect(written).toMatch(/^\$ .*devcontainer up --workspace-folder/u);
 		expect(written).toContain("Step 1/3: pulling the image");
 		expect(written).toContain(`"containerId":"${B}"`);
-		expect(written).toMatch(/# exited 0\n$/u);
+		expect(written).toMatch(/# ended with exit code 0\n$/u);
 	});
 
 	it("tells what the definition runs on the machine, and asks again when that changes meanwhile", async () => {
@@ -429,7 +429,9 @@ describe("Reopen in Container", () => {
 		await expect(reopenInContainer(asking)).rejects.toThrow(
 			`The image could not be pulled. Its build log: ${asking.logPath}`,
 		);
-		expect(await readFile(asking.logPath, "utf8")).toMatch(/# exited 1\n$/u);
+		expect(await readFile(asking.logPath, "utf8")).toMatch(
+			/# ended with exit code 1\n$/u,
+		);
 	});
 
 	it("refuses a build whose container its labels do not name", async () => {
@@ -464,6 +466,26 @@ describe("Reopen in Container", () => {
 			/npm install -g @devcontainers\/cli/u,
 		);
 		expect(asking.asked).toEqual([]);
+	});
+
+	it("says it when git refuses a folder, rather than taking it for no repository", async () => {
+		const broken = join(state, "broken");
+		await mkdir(join(broken, ".devcontainer"), { recursive: true });
+		await mkdir(join(broken, ".git"));
+		git(broken, "init", "-q");
+		await writeFile(join(broken, ".git", "config"), "[core\n");
+		const config = join(broken, ".devcontainer", "devcontainer.json");
+		await writeFile(config, '{ "image": "debian" }\n');
+		await writeFile(join(state, "built-id"), B);
+		await writeFile(
+			join(state, "built.json"),
+			inspected(B).replaceAll(folder, broken).replaceAll(configFile, config),
+		);
+		const asking = request({ folder: broken, configFile: config });
+		await reopenInContainer(asking);
+		expect(await readFile(asking.logPath, "utf8")).toContain(
+			`git could not say whether ${broken} is a git worktree`,
+		);
 	});
 
 	it("mounts a linked worktree's repository, writing its .git file once", async () => {
@@ -533,7 +555,9 @@ describe("shutdownAction", () => {
 		} catch (failure: unknown) {
 			refused = failure;
 		}
-		expect(reasonOf(refused).message).toMatch(/"explode", which is not none/u);
+		expect(reasonOf(refused).message).toMatch(
+			/"explode", which is not one of none/u,
+		);
 		expect(reasonOf(refused).shown).toMatch(/shutdownAction が "explode"/u);
 	});
 
@@ -658,14 +682,14 @@ describe("devcontainer up's answer", () => {
 	it("keeps one log per machine, folder and definition", () => {
 		const one = containerBuildLogPath("/data", {
 			machine: THIS_MACHINE,
-			folder: "/a",
+			root: "/a",
 			configFile: "/a/.devcontainer/devcontainer.json",
 		});
 		expect(one).toMatch(/^\/data\/container-logs\/[0-9a-f]{32}\.log$/u);
 		expect(
 			containerBuildLogPath("/data", {
 				machine: machineOfHost("h"),
-				folder: "/a",
+				root: "/a",
 				configFile: "/a/.devcontainer/devcontainer.json",
 			}),
 		).not.toBe(one);

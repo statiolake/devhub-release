@@ -11,21 +11,17 @@
  * masked as it is written (`AuditLog.record`).
  */
 
-import type { AgentId } from "../../model/ids.js";
 import { keeps } from "../../model/browserContainer.js";
 import { failureText } from "../../model/failure.js";
-import type { AgentRoad, AuditEntry, AuditLog } from "./audit.js";
+import type { AgentOnRoad, AuditEntry, AuditLog } from "./audit.js";
 import { NotTheAgentsTurn } from "./control.js";
 import { NotAllowed } from "./policy.js";
 import { pageOf, type BrowserTab, type WorkspaceBrowser } from "./types.js";
 
 /** What an act is, in its log line. */
-interface Named {
-	readonly agentId: AgentId;
-	readonly road: AgentRoad;
-	readonly action: string;
-	readonly target?: string;
-	readonly textLength?: number;
+interface Named
+	extends AgentOnRoad,
+		Pick<AuditEntry, "action" | "target" | "textLength"> {
 	/** Part of another act or of a client's own bookkeeping: logged only when nothing came of it. */
 	readonly quiet?: boolean;
 }

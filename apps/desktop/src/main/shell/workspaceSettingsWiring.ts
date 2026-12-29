@@ -6,16 +6,14 @@
  * Editor resolves its settings with follows it here.
  */
 
+import type { ExtensionGround } from "./extensionHostWiring.js";
 import type { AppCoordinator } from "../../model/coordinator.js";
 import { type WorkspaceId } from "../../model/ids.js";
 import { tomlChanges } from "../../model/settingsDiff.js";
 import { settingsCondition } from "../../model/settingsProblems.js";
+import { type FolderTrust } from "../trust/folderTrust.js";
 import {
-	type FolderTrust,
-	type ProgramToolchain,
-} from "../trust/folderTrust.js";
-import {
-	type SettingsPlace,
+	knownToolchain,
 	WorkspaceSettings,
 } from "../extensionHosts/workspaceSettings.js";
 import {
@@ -25,27 +23,16 @@ import {
 } from "../runtime/registry.js";
 import { machineNote, machinePrefix } from "../../model/machineName.js";
 import { joined } from "../../model/japaneseSpacing.js";
-import type { EditorSettings } from "./editorSettings.js";
-import type { EnabledExtensions } from "./enabledExtensions.js";
-import type { ExtensionWorkspaces } from "./extensionWorkspaces.js";
 import { FailedPackages } from "./failedPackages.js";
-import { type Notices, openSettingsAction } from "./notices.js";
-import type { RunningSettings } from "./runningSettings.js";
+import { openSettingsAction } from "./notices.js";
 import { openSettingsWindow } from "./settingsWindow.js";
 import { type UntrustedFolders, untrustedWords } from "./untrustedFolders.js";
 import { heldSettingsFile } from "./settingsFilePending.js";
 import { drawnLine } from "../../model/notice.js";
 
 /** What the settings tree is made of. */
-export interface WorkspaceSettingsParts {
-	readonly settings: RunningSettings;
-	/** Told each tree as it is read. */
-	readonly editorSettings: EditorSettings;
+export interface WorkspaceSettingsParts extends ExtensionGround {
 	readonly coordinator: AppCoordinator;
-	readonly extensions: EnabledExtensions;
-	readonly extensionWorkspaces: ExtensionWorkspaces;
-	readonly folderTrust: FolderTrust;
-	readonly notices: Notices;
 	/** Told what each Workspace goes without for want of trust. */
 	readonly untrustedFolders: Pick<UntrustedFolders, "changed">;
 	/** Every host told its servers again (`ExtensionHosts.serversAgain`). */
@@ -117,10 +104,9 @@ export function wireWorkspaceSettings(
 		},
 		trust: (place, root) =>
 			root === undefined
-				? folderTrust.trustOf(place.machine, place.machine.id, place.folder)
+				? folderTrust.trustOf(place.machine, place.folder)
 				: folderTrust.trustOfRoot(
 						place.machine,
-						place.machine.id,
 						place.folder,
 						root,
 						knownToolchain(place),
@@ -129,7 +115,6 @@ export function wireWorkspaceSettings(
 			const machine = place?.machine ?? localRuntime();
 			return folderTrust.programsCovered(
 				machine,
-				machine.id,
 				place?.folder,
 				targets,
 				knownToolchain(place),
@@ -156,7 +141,13 @@ export function wireWorkspaceSettings(
 				problems.filter((one) => one.kind !== "package"),
 			);
 			if (words === undefined) notices.resolve(key);
-			else notices.report({ key, ...words, actions: [openSettingsAction] });
+			else
+				notices.report({
+					key,
+					kind: "settings-tree",
+					...words,
+					actions: [openSettingsAction],
+				});
 		},
 	});
 	// What a Workspace goes without for want of trust: a fact of its own, no
@@ -172,16 +163,6 @@ export function wireWorkspaceSettings(
 		editorSettings.read(workspaceId, tree);
 	});
 	return store;
-}
-
-/** Where the servers of `place` run, when that is a container that is open. */
-function knownToolchain(
-	place: SettingsPlace | undefined,
-): ProgramToolchain | undefined {
-	const toolchain = place?.toolchain;
-	return toolchain === undefined || "unknown" in toolchain
-		? undefined
-		: toolchain;
 }
 
 /**

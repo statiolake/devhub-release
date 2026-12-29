@@ -5,18 +5,14 @@ import { describe, expect, it } from "vitest";
 import { defaultConfig } from "../../../model/config.js";
 import { agentId } from "../../../model/ids.js";
 import type { UserIntent } from "../../../model/intents.js";
-import { addRunningAgent } from "../../../model/agents.testKit.js";
-import { scratchModel } from "../../../model/workspaces.testKit.js";
 import { toDomainProfile } from "../domainProfile.js";
 import { tellActs } from "./acts.js";
+import { modelWithAgent } from "../../../model/state.testKit.js";
 
 const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a1");
 
 function world() {
-	const model = scratchModel();
-	addRunningAgent(
-		model,
-		model.scratchWorkspaceId,
+	const model = modelWithAgent(
 		AGENT,
 		toDomainProfile(defaultConfig().agent_profiles[0]!),
 	);

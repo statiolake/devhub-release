@@ -5,6 +5,7 @@ import { sessionId } from "../../../model/ids.js";
 import type {
 	LoopRequest,
 	LoopSetter,
+	LoopLimit,
 	ShownLoop,
 } from "../../../model/agentLoop.js";
 import {
@@ -41,6 +42,7 @@ function kept(clock = new HandClock(START), records: LoopRecord[] = []) {
 		shown: undefined as ShownLoop | undefined,
 		refuse: undefined as string | undefined,
 		keepFails: false,
+		limit: undefined as LoopLimit | undefined,
 	};
 	const sent: { text: string; at: number }[] = [];
 	const keeper: LoopKeeper = new LoopKeeper(
@@ -61,6 +63,7 @@ function kept(clock = new HandClock(START), records: LoopRecord[] = []) {
 			said: ({ text }) => sent.push({ text, at: clock.now() }),
 		}),
 		() => ({ maxRuns: 100, maxDays: 7 }),
+		() => state.limit,
 	);
 	for (const record of records) keeper.restore(record);
 	return {
@@ -94,6 +97,22 @@ describe("when it comes", () => {
 		}
 		expect(sent.map(({ at }) => (at - START) / MINUTE)).toEqual([0, 10, 20]);
 		expect(state.shown).toMatchObject({ runs: 3, due: false });
+	});
+
+	it("waits for a usage limit, says so, and goes once it is not in the way", async () => {
+		const { keeper, sent, clock, state } = await going();
+		const limit = { for: "reset", at: START + 25 * MINUTE } as const;
+		state.limit = limit;
+		expect(keeper.comesAt).toBeUndefined();
+		clock.advance(20 * MINUTE);
+		await loopTurn();
+		expect(sent).toHaveLength(1);
+		expect(state.shown).toMatchObject({ due: true, limit });
+		state.limit = undefined;
+		keeper.look();
+		await loopTurn();
+		expect(sent).toHaveLength(2);
+		expect(state.shown).toMatchObject({ due: false, limit: undefined });
 	});
 
 	it("is once for all the times it missed, when the Agent is free", async () => {

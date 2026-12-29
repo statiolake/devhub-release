@@ -10,9 +10,10 @@
  * (`fixtures/README.md`).
  */
 
-import type {
-	PastSession,
-	PreviewLine,
+import {
+	newestFirst,
+	type PastSession,
+	type PreviewLine,
 } from "../../../../model/pastSession.js";
 import { isJsonObject } from "../../../../model/jsonValue.js";
 import type { SessionId } from "../../../../model/ids.js";
@@ -23,17 +24,18 @@ import {
 } from "../failures.js";
 import {
 	listedId,
-	type SessionProfile,
 	askMachine,
+	clippedLine,
 	previewed,
 	mustAnswer,
+	type ProfileOnMachine,
 } from "../sessionReading.js";
 import { isWithin } from "../../../../model/pathWithin.js";
 import { stripSlashes } from "../../../../model/pathNames.js";
-import type { Runtime } from "../../../runtime/runtime.js";
 import { profileRun, withSecretReader } from "../../../secrets/secretLaunch.js";
 import { OperationDeadline } from "../../../terminal/command.js";
 import { CancellationToken } from "../../../terminal/ports.js";
+import { STDERR_KEPT } from "../../../../model/programSaid.js";
 
 /** One session of `opencode session list --format json`. */
 interface OpencodeListedSession {
@@ -85,7 +87,7 @@ export function opencodePastSessions(
 	roots: readonly string[],
 	limit: number,
 ): readonly PastSession[] {
-	return [...listed]
+	return listed
 		.filter(
 			(session) =>
 				session.directory !== undefined &&
@@ -93,16 +95,16 @@ export function opencodePastSessions(
 					isWithin(session.directory!, stripSlashes(root)),
 				),
 		)
-		.sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))
-		.slice(0, limit)
 		.map((session) => ({
 			id: session.id,
-			title: session.title.length > 0 ? session.title : session.id,
+			title: clippedLine(session.title) || session.id,
 			updatedAt: session.updated,
 			cwd: session.directory,
 			branch: undefined,
 			resumableHere: true,
-		}));
+		}))
+		.sort(newestFirst)
+		.slice(0, limit);
 }
 
 /**
@@ -175,25 +177,25 @@ export function opencodePaneSession(
  * stdout: OpenCode's documented commands are how its sessions are read.
  */
 export async function opencodeCommand(
-	runtime: Runtime,
-	profile: SessionProfile,
+	at: ProfileOnMachine,
 	cwd: string,
 	args: readonly string[],
 	what: string,
 ): Promise<string> {
-	const started = await profileRun(profile, runtime);
+	const { runtime } = at;
+	const started = await profileRun(at.profile, runtime);
 	const answer = await askMachine(
 		runtime,
 		what,
 	)({
-		argv: withSecretReader([profile.command, ...args], started.secrets),
+		argv: withSecretReader([at.profile.command, ...args], started.secrets),
 		cwd,
 		env: started.env,
 		deadline: OperationDeadline.in(30_000),
 		cancel: new CancellationToken(),
 		limits: {
 			stdoutBytes: 64 * 1024 * 1024,
-			stderrBytes: 64 * 1024,
+			stderrBytes: STDERR_KEPT,
 			overflow: {
 				kind: "fail",
 				failure: () => new Error(`${what}: it printed more than DevHub reads`),
@@ -206,14 +208,12 @@ export async function opencodeCommand(
 
 /** The sessions of the project `cwd` is in (`opencode session list`). */
 export async function listOpencode(
-	runtime: Runtime,
-	profile: SessionProfile,
+	at: ProfileOnMachine,
 	cwd: string,
 ): Promise<ReturnType<typeof parseOpencodeListing>> {
 	return parseOpencodeListing(
 		await opencodeCommand(
-			runtime,
-			profile,
+			at,
 			cwd,
 			["session", "list", "--format", "json"],
 			"opencode がセッションを一覧できませんでした",

@@ -8,19 +8,19 @@
  * would, and says `unavailable` when it is not there rather than assuming it is.
  */
 
-import type { AgentProfileId } from "../../model/ids.js";
+import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import type {
 	ResolvedPrograms,
 	ConfiguredProgram,
 } from "../../model/configuredProgram.js";
 import { isRunnable } from "../runtime/runnable.js";
 import { homedir, userInfo } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import type { RuntimeConfig } from "../../model/configTables/runtimes.js";
 import { bundledTmuxPath } from "../terminal/bundledTmux.js";
-import type { SettingsRuntimeHealthWire } from "../../ipc/settings.js";
 import { expandHome } from "../../model/homePath.js";
 import { childEnvironment } from "./loginEnvironment.js";
+import { isAbsolutePath, pathFolders } from "../../model/pathNames.js";
 
 /**
  * Look one configured program up, the way a shell would.
@@ -37,7 +37,7 @@ export async function resolveExecutable(
 	searchPath: string,
 ): Promise<ConfiguredProgram> {
 	const expanded = expandHome(value, homedir());
-	if (isAbsolute(expanded)) {
+	if (isAbsolutePath(expanded)) {
 		return isRunnable(expanded)
 			? { kind: "absolute_path", value: expanded }
 			: {
@@ -49,9 +49,8 @@ export async function resolveExecutable(
 	// The directories are kept whether the lookup succeeds or not: on failure
 	// they are the whole diagnostic, and a search nobody can see is a search
 	// nobody can correct.
-	const directories = searchPath
-		.split(delimiter)
-		.filter((directory) => directory.length > 0);
+	// A relative one would be found from wherever DevHub was started.
+	const directories = pathFolders(searchPath).filter(isAbsolutePath);
 	for (const directory of directories) {
 		const candidate = join(directory, expanded);
 		if (isRunnable(candidate)) {
@@ -98,10 +97,7 @@ export async function resolveRuntimes(
 
 /** The same of each Agent profile's command, by the profile's id. */
 export async function resolveAgentPrograms(
-	profiles: readonly {
-		readonly id: AgentProfileId;
-		readonly command: string;
-	}[],
+	profiles: readonly Pick<ConfiguredAgentProfile, "id" | "command">[],
 	searchPath: string,
 ): Promise<Readonly<Record<string, ConfiguredProgram>>> {
 	return Object.fromEntries(
@@ -112,19 +108,4 @@ export async function resolveAgentPrograms(
 			),
 		),
 	);
-}
-
-export function runtimeHealth(
-	resolved: ResolvedPrograms,
-): SettingsRuntimeHealthWire {
-	const health = (value: ConfiguredProgram) =>
-		value.kind === "unavailable"
-			? ("unavailable" as const)
-			: ("healthy" as const);
-	return {
-		shell: health(resolved.shell),
-		git: health(resolved.git),
-		tmux: health(resolved.tmux),
-		inspectionAvailable: true,
-	};
 }

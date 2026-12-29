@@ -73,7 +73,7 @@ describe("gR", () => {
     features.requests[0].resolve(null);
     await nextMoment();
     expect(v.engine.message?.text).toBe(
-      "E: fake-ls: ここでは名前を変更できません",
+      "fake-ls: ここでは名前を変更できません",
     );
     expect(prompts.asked).toHaveLength(0);
   });
@@ -94,10 +94,10 @@ describe("gR", () => {
     v.keys("gR");
     if (prompts.asked[0].kind === "input") prompts.asked[0].answer("bar");
     await nextMoment();
-    edits.refuse = "E: version moved";
+    edits.refuse = "version moved";
     features.requests[0].resolve(rename("bar"));
     await nextMoment();
-    expect(v.engine.message?.text).toBe("E: version moved");
+    expect(v.engine.message?.text).toBe("version moved");
     v.is("fo|o");
   });
 
@@ -108,19 +108,19 @@ describe("gR", () => {
     await nextMoment();
     features.requests[0].reject(new Error("boom"));
     await nextMoment();
-    expect(v.engine.message?.text).toBe("E: fake-ls: boom");
+    expect(v.engine.message?.text).toBe("fake-ls: boom");
   });
 
   it("without a provider says so; no word says so", () => {
     const none = withEdits("fo|o", []);
     none.v.keys("gR");
     expect(none.v.engine.message?.text).toBe(
-      "E: rust の言語サーバーはどれも名前の変更を提供していません",
+      "rust の言語サーバーはどれも名前の変更を提供していません",
     );
     const blank = withEdits("|  x", ["rename"]);
     blank.v.keys("gR");
     expect(blank.v.engine.message?.text).toBe(
-      "E: カーソル位置に名前を変更する単語がありません",
+      "カーソル位置に名前を変更する単語がありません",
     );
   });
 });

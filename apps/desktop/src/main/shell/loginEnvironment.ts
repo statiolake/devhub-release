@@ -27,15 +27,10 @@
  *    somebody must be able to read; see `LoginEnvironment`.
  *
  * The answer lands in `process.env` (`adoptLoginEnvironment`) rather than in a
- * value passed around. DevHub spawns some of its children itself — terminals,
- * Agents, `git` — but most of them are VS Code's: the workbench windows, the
- * extension host, the pty host, the shared process. Those descend from
- * `process.env` and nothing DevHub hands out reaches them, which is how a
- * Finder launch came to run the git extension's `gpg` on launchd's four-entry
- * PATH while a DevHub terminal beside it had the user's whole toolchain. One
- * import, into the one environment they all descend from, is what makes the
- * two agree. Upstream's own resolution is turned off for the same reason —
- * see `--force-disable-user-env` in `codeMain.ts`.
+ * value passed around. What DevHub spawns by itself — terminals, Agents, `git` —
+ * is handed an environment, but Electron's own children (the extension hosts,
+ * the pty host, the process host) descend from `process.env`. One import, into
+ * the one environment they all descend from, is what makes the two agree.
  */
 
 import { isRecord } from "../../model/record.js";
@@ -91,12 +86,11 @@ export interface LoginEnvironmentOptions {
 /**
  * The variables that describe *DevHub's own process*, never the user's session.
  *
- * DevHub is a VS Code build running inside VS Code's Electron, and it is
- * started by a script that tells that build what it is: `VSCODE_DEV=1`,
- * `VSCODE_CLI=1`, `NODE_ENV=development`, `ELECTRON_ENABLE_LOGGING=1`. Electron
- * and Chromium add more of their own (`ELECTRON_RUN_AS_NODE` on a child that
- * was a Node printer, `CHROME_DESKTOP`), and DevHub itself exports `DEVHUB_*`
- * to reach its own helpers.
+ * A checkout's DevHub is started with `NODE_ENV=development` and
+ * `ELECTRON_ENABLE_LOGGING=1`, Electron and Chromium add more of their own
+ * (`ELECTRON_RUN_AS_NODE` on a child that was a Node printer,
+ * `CHROME_DESKTOP`), DevHub itself exports `DEVHUB_*` to reach its own
+ * helpers, and one started from a terminal of VS Code's has its `VSCODE_*`.
  *
  * Every one of those is a *true statement about this process* and a *false
  * statement about the shell the user is about to type into*. A `.zshrc` that
@@ -110,7 +104,7 @@ export interface LoginEnvironmentOptions {
  * `VSCODE_`-something to appear would have to break something again before
  * anybody added it. The families are the rule, stated once:
  *
- *  - `VSCODE_*` — the editor build's own bootstrap and IPC hooks.
+ *  - `VSCODE_*` — the editor DevHub was started from, its IPC hooks.
  *  - `ELECTRON_*` — the runtime's, including `ELECTRON_RUN_AS_NODE`, which
  *    would make every shell DevHub starts believe it is a Node process.
  *  - `CHROME_*` — Chromium's, which Electron sets on the app's behalf.
@@ -144,11 +138,8 @@ function isDevHubRuntimeVariable(name: string): boolean {
  *
  * Asking the shell and launching a child both go through here, and they must:
  * the login shell is a *child of DevHub*, so asking it for its environment from
- * DevHub's own environment gets DevHub's own environment back. A profile does not delete
- * `VSCODE_DEV`; it inherits it, reacts to it, and prints it out again — which
- * is how a strip applied only to the merge came to be undone by the merge's
- * other half, with the user's `.zshrc` running the real VS Code CLI in the
- * middle of DevHub's startup to prove it.
+ * DevHub's own environment gets DevHub's own environment back. A profile does not
+ * delete `VSCODE_DEV`; it inherits it, reacts to it, and prints it out again.
  *
  * Asked from a clean environment, the shell answers the question that was
  * actually meant: what does this user's login shell build? Whatever comes back
@@ -175,11 +166,11 @@ export function withoutDevHubRuntime(
  * Everything else in this file reads the result rather than the login value —
  * `launchEnvironment` included. Called by `establishChildEnvironment`.
  *
- * DevHub's own runtime layer is never written over. `VSCODE_IPC_HOOK`,
- * `VSCODE_PORTABLE`, `NODE_ENV` and their families are true statements about
- * *this running process*, and a profile that exports one of them is describing
- * some other VS Code; letting the import win there would move the user-data
- * directory or flip a source build into production halfway through startup.
+ * DevHub's own runtime layer is never written over. `DEVHUB_*`, `ELECTRON_*`,
+ * `NODE_ENV` and their families are true statements about *this running
+ * process*, and a profile that exports one of them is describing another;
+ * letting the import win there would flip a source build into production
+ * halfway through startup.
  * That is the same rule `launchEnvironment` applies from the other side, and
  * the only one either of them has: the families in `DEVHUB_RUNTIME_PREFIXES`
  * belong to DevHub's runtime and to nothing else — in this process they stay
@@ -348,6 +339,13 @@ export function resetChildEnvironmentForTests(): void {
 	earlyReadSaid = false;
 }
 
+/** What goes without the login shell's environment; the person's, with what it uses then. */
+const ALL_IT_RUNS = {
+	message: "Everything DevHub runs, including the editor and its extensions",
+	shown:
+		"DevHub が実行するもの（エディタと拡張機能を含む）は、DevHub を起動したときの環境を使う",
+};
+
 /**
  * What became of the import, in a sentence.
  *
@@ -366,10 +364,8 @@ export function loginEnvironmentSaid(login: LoginEnvironment): Reason {
 			};
 		case "disabled":
 			return {
-				message:
-					"Not imported. Everything DevHub runs, including the editor and its extensions, uses the environment DevHub was started with.",
-				shown:
-					"取り込んでいない。DevHub が実行するもの（エディタと拡張機能を含む）は、DevHub を起動したときの環境を使う。",
+				message: `Not imported. ${ALL_IT_RUNS.message}, uses the environment DevHub was started with.`,
+				shown: `取り込んでいない。${ALL_IT_RUNS.shown}。`,
 			};
 		case "unsupported":
 			return {
@@ -379,8 +375,8 @@ export function loginEnvironmentSaid(login: LoginEnvironment): Reason {
 			};
 		case "failed":
 			return {
-				message: `DevHub could not read the environment from ${login.shell}: ${login.reason.message} Everything DevHub runs, including the editor and its extensions, falls back to the environment DevHub was started with, which may not have your tools on PATH.`,
-				shown: `${login.shell} から環境を読み取れなかった: ${login.reason.shown} DevHub が実行するもの（エディタと拡張機能を含む）は、DevHub を起動したときの環境を使うため、PATH にツールがないことがある。`,
+				message: `DevHub could not read the environment from ${login.shell}: ${login.reason.message} ${ALL_IT_RUNS.message}, falls back to the environment DevHub was started with, which may not have your tools on PATH.`,
+				shown: `${login.shell} から環境を読み取れなかった: ${login.reason.shown} ${ALL_IT_RUNS.shown}ため、PATH にツールがないことがある。`,
 			};
 	}
 }

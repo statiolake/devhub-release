@@ -20,11 +20,11 @@
  * profile, which serves files inside the folder only.
  */
 
+import type { GitTrust } from "./git.js";
 import { namedFailureAt } from "../../model/failure.js";
 import type { FileKind } from "../runtime/runtime.js";
 import { realpath } from "node:fs/promises";
 import { privacyRefusals } from "./privacyRefusals.js";
-import { isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
 	folderNotFile,
@@ -32,27 +32,29 @@ import {
 	NamedFailure,
 } from "../../model/failure.js";
 import { isWithin } from "../../model/pathWithin.js";
+import { TEXT_FILES } from "../../model/figures.js";
 import { settingsPath } from "../../model/menuPath.js";
 import {
 	BROWSER_OPENER_LABELS,
 	isHtmlFile,
 	type BrowserOpener,
 } from "../../model/fileOpeners.js";
-import { unreadable } from "./worktreeFolder.js";
+import { unreadable } from "./folderThere.js";
 import { localRuntime } from "../runtime/registry.js";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
-const ONLY_HTML = "のは .html / .htm のファイルだけです。";
+const ONLY_HTML = `のは ${TEXT_FILES.html.join(" / ")} のファイルだけです。`;
 
 export interface FileInBrowserPorts {
 	/** Whether `path` on this Mac is a file, a folder, or nothing. */
-	readonly kindOf: (path: string) => Promise<FileKind>;
+	readonly kindOf: typeof localKindOf;
 	/**
 	 * The folder of the Workspace it is opened from, on this Mac; `undefined`
 	 * when there is none.
 	 */
 	readonly folder: string | undefined;
 	/** Whether the person trusts `folder` (`FolderTrust.trusted`). */
-	readonly trusted: (folder: string) => Promise<boolean>;
+	readonly trusted: GitTrust["trusted"];
 	/** A path's real path; rejects when it is not there. */
 	readonly realpath?: (path: string) => Promise<string>;
 	/**
@@ -98,7 +100,7 @@ export async function openFileInBrowser(
 	ports: FileInBrowserPorts,
 ): Promise<void> {
 	if (!onThisMachine) throw notOpened(NOT_ON_THIS_MACHINE);
-	if (!isAbsolute(path))
+	if (!isAbsolutePath(path))
 		throw new Error(`${path} is not an absolute path to open in a browser`);
 	if (!isHtmlFile(path))
 		throw notOpened(

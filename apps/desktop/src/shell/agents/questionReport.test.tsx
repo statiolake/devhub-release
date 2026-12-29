@@ -10,7 +10,7 @@ import { lessMotion } from "../motion.testKit";
 import type { AgentId } from "../../model/ids";
 import { taskId, troubleId, escalationId } from "../../model/orchestrationIds";
 import {
-  regrouped,
+  withQuestions,
   tasksIn,
   aTaskAgentWire,
 } from "../../ipc/orchestratorBoard.testKit";
@@ -24,7 +24,6 @@ import {
   within,
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../ipc/appShell";
 import type {
   OrchestratorBoardWire,
   TaskWire,
@@ -55,6 +54,15 @@ import {
   resolveEscalationPaths,
   showContextMenu,
 } from "./orchestratorBoard.testKit";
+import { openPopover } from "./orchestratorBoard.testKit";
+import { bareSnapshot } from "../snapshot.fixture";
+import { openAt } from "../../ipc/appShell.testKit";
+
+/** Every element measures 900 by 700, until restored. */
+const drawnAt900By700 = () =>
+  vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(0, 0, 900, 700));
 
 describe("a question's pictures", () => {
   it("draws relative and absolute images — in a table too — and an svg block, from its task's workspace", async () => {
@@ -70,31 +78,19 @@ describe("a question's pictures", () => {
       "```",
     ].join("\n");
     mount(
-      {
-        ...BOARD,
-        tasks: regrouped(BOARD, {
-          answer: [
-            {
-              ...tasksIn(BOARD, "answer")[0]!,
-              escalations: [
-                questionWire({
-                  id: escalationId(1),
-                  taskId: taskId(1),
-                  question: { markdown, at: NOW },
-                }),
-              ],
-            },
-          ],
-        }),
-      },
-      [
+      withQuestions(BOARD, [
         {
-          id: "w-pay",
-          root: "/w/payments",
-          location: { kind: "local" },
-          agents: [{ id: "a1" }],
+          ...tasksIn(BOARD, "answer")[0]!,
+          escalations: [
+            questionWire({
+              id: escalationId(1),
+              taskId: taskId(1),
+              question: { markdown, at: NOW },
+            }),
+          ],
         },
-      ],
+      ]),
+      [openAt("w-pay", "/w/payments", "a1")],
     );
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     const thread = document.querySelector(".orchestrator-thread")!;
@@ -189,24 +185,13 @@ describe("a question, drawn as the conversation draws a message", () => {
       }),
     ],
   });
-  const WORKSPACES = [
-    {
-      id: "w-pay",
-      label: "payments",
-      root: "/w/payments",
-      location: LOCAL,
-      agents: [{ id: "a1" }],
-    },
-  ];
+  const WORKSPACES = [openAt("w-pay", "/w/payments", "a1")];
 
   function open() {
     FILES[`${ESC}/a1-retry.png`] = new Uint8Array([137, 80, 78, 71]);
     FILES[`${ESC}/a2-backoff.png`] = new Uint8Array([137, 80, 78, 71]);
     lessMotion();
-    mount(
-      { ...BOARD, tasks: regrouped(BOARD, { answer: [TASK] }) },
-      WORKSPACES,
-    );
+    mount(withQuestions(BOARD, [TASK]), WORKSPACES);
     openFull(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
     return document.querySelector<HTMLElement>(".orchestrator-thread")!;
   }
@@ -215,15 +200,11 @@ describe("a question, drawn as the conversation draws a message", () => {
     FILES[`${ESC}/a1-retry.png`] = new Uint8Array([137, 80, 78, 71]);
     FILES[`${ESC}/a2-backoff.png`] = new Uint8Array([137, 80, 78, 71]);
     lessMotion();
-    const dispatch = mount(
-      { ...BOARD, tasks: regrouped(BOARD, { answer: [TASK] }) },
-      WORKSPACES,
-    );
+    const dispatch = mount(withQuestions(BOARD, [TASK]), WORKSPACES);
     const node = document.querySelector<HTMLElement>('[data-task-id="9"]')!;
     fireEvent.click(node);
-    const popover = () =>
-      document.querySelector<HTMLElement>(".orchestrator-graph-popover");
-    const before = popover();
+    const popover = () => openPopover();
+    const before = openPopover();
     expect(before).not.toBeNull();
     // A picture placed in the body, drawn in place once its bytes are read.
     const thumbnail = await waitFor(() => {
@@ -278,35 +259,18 @@ describe("a question, drawn as the conversation draws a message", () => {
 
   it("emphasizes only the node whose popover is open, among escalated ones", () => {
     lessMotion();
-    const rect = vi
-      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-      .mockReturnValue({
-        x: 0,
-        y: 0,
-        left: 0,
-        top: 0,
-        right: 900,
-        bottom: 700,
-        width: 900,
-        height: 700,
-        toJSON: () => ({}),
-      });
+    const rect = drawnAt900By700();
     try {
       render(
         <AgentsValueProvider
           value={agentsValue({
-            board: {
-              ...BOARD,
-              tasks: regrouped(BOARD, {
-                answer: [TASK, askingTask(taskId(2))],
-              }),
-            },
+            board: withQuestions(BOARD, [TASK, askingTask(taskId(2))]),
             dispatch: vi.fn().mockResolvedValue(undefined),
             reportFailure,
           })}
         >
           <OrchestratorBoard
-            snapshot={{ workspaces: WORKSPACES } as unknown as AppSnapshotWire}
+            snapshot={bareSnapshot({ workspaces: WORKSPACES })}
           />
         </AgentsValueProvider>,
       );
@@ -340,31 +304,15 @@ describe("a question, drawn as the conversation draws a message", () => {
         })}
       >
         <OrchestratorBoard
-          snapshot={{ workspaces: WORKSPACES } as unknown as AppSnapshotWire}
+          snapshot={bareSnapshot({ workspaces: WORKSPACES })}
         />
       </AgentsValueProvider>
     );
     // jsdom lays nothing out: give the pane a size, as a window has.
-    const rect = vi
-      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-      .mockReturnValue({
-        x: 0,
-        y: 0,
-        left: 0,
-        top: 0,
-        right: 900,
-        bottom: 700,
-        width: 900,
-        height: 700,
-        toJSON: () => ({}),
-      });
-    const { rerender } = render(
-      view({ ...BOARD, tasks: regrouped(BOARD, { answer: [TASK] }) }),
-    );
+    const rect = drawnAt900By700();
+    const { rerender } = render(view(withQuestions(BOARD, [TASK])));
     fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
-    const popover = document.querySelector<HTMLElement>(
-      ".orchestrator-graph-popover",
-    )!;
+    const popover = openPopover()!;
     const field = popover.querySelector<HTMLTextAreaElement>("textarea")!;
     field.focus();
     fireEvent.change(field, { target: { value: "途中まで書いた答え" } });
@@ -372,12 +320,8 @@ describe("a question, drawn as the conversation draws a message", () => {
     const more = [2, 3, 4, 5].map((id) =>
       askingTask(taskId(id), { title: `別件 ${String(id)}` }),
     );
-    rerender(
-      view({ ...BOARD, tasks: regrouped(BOARD, { answer: [...more, TASK] }) }),
-    );
-    const after = document.querySelector<HTMLElement>(
-      ".orchestrator-graph-popover",
-    );
+    rerender(view(withQuestions(BOARD, [...more, TASK])));
+    const after = openPopover();
     expect(after).toBe(popover);
     expect(after!.querySelector("textarea")).toBe(field);
     expect(field.value).toBe("途中まで書いた答え");
@@ -390,13 +334,13 @@ describe("a question, drawn as the conversation draws a message", () => {
     const view = (task: TaskWire) => (
       <AgentsValueProvider
         value={agentsValue({
-          board: { ...BOARD, tasks: regrouped(BOARD, { answer: [task] }) },
+          board: withQuestions(BOARD, [task]),
           dispatch: vi.fn().mockResolvedValue(undefined),
           reportFailure,
         })}
       >
         <OrchestratorBoard
-          snapshot={{ workspaces: WORKSPACES } as unknown as AppSnapshotWire}
+          snapshot={bareSnapshot({ workspaces: WORKSPACES })}
         />
       </AgentsValueProvider>
     );
@@ -421,9 +365,7 @@ describe("a question, drawn as the conversation draws a message", () => {
     const node = () =>
       document.querySelector<HTMLElement>('[data-task-id="9"]')!;
     fireEvent.click(node());
-    const popover = document.querySelector<HTMLElement>(
-      ".orchestrator-graph-popover",
-    )!;
+    const popover = openPopover()!;
     within(popover).getByRole("button", { name: "再試行" }).focus();
     rerender(view(askingTask(taskId(9), { escalations: [], troubles: [] })));
     expect(
@@ -431,31 +373,16 @@ describe("a question, drawn as the conversation draws a message", () => {
     ).toBeNull();
     expect(popover).toContainElement(document.activeElement as HTMLElement);
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    expect(document.querySelector(".orchestrator-graph-popover")).toBeNull();
+    expect(openPopover()).toBeNull();
     expect(node()).toHaveFocus();
   });
 
   it("moves its popover to another node with one word to the model, not a close and then an open", () => {
     lessMotion();
-    const model = mountWithModel({
-      ...BOARD,
-      tasks: regrouped(BOARD, {
-        answer: [TASK, askingTask(taskId(2), { title: "別件" })],
-      }),
-    });
-    const rect = vi
-      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-      .mockReturnValue({
-        x: 0,
-        y: 0,
-        left: 0,
-        top: 0,
-        right: 900,
-        bottom: 700,
-        width: 900,
-        height: 700,
-        toJSON: () => ({}),
-      });
+    const model = mountWithModel(
+      withQuestions(BOARD, [TASK, askingTask(taskId(2), { title: "別件" })]),
+    );
+    const rect = drawnAt900By700();
     const node = (id: number) =>
       document.querySelector<HTMLElement>(`[data-task-id="${String(id)}"]`)!;
     fireEvent.click(node(9));
@@ -464,9 +391,7 @@ describe("a question, drawn as the conversation draws a message", () => {
     // after the click opened the other one, and close it.
     fireEvent.pointerDown(node(2));
     fireEvent.click(node(2));
-    expect(
-      document.querySelector(".orchestrator-graph-popover"),
-    ).toHaveAccessibleName(/%2/u);
+    expect(openPopover()).toHaveAccessibleName(/%2/u);
     expect(model.said()).toEqual([
       expect.objectContaining({ view: { kind: "graph", popover: "t9" } }),
       expect.objectContaining({ view: { kind: "graph", popover: "t2" } }),
@@ -475,12 +400,10 @@ describe("a question, drawn as the conversation draws a message", () => {
   });
 
   describe("a popover closed and another opened at once", () => {
-    const BOARD2 = {
-      ...BOARD,
-      tasks: regrouped(BOARD, {
-        answer: [TASK, askingTask(taskId(2), { title: "別件" })],
-      }),
-    };
+    const BOARD2 = withQuestions(BOARD, [
+      TASK,
+      askingTask(taskId(2), { title: "別件" }),
+    ]);
     const mount = () => {
       lessMotion();
       // The model's outcome of a leave arrives only when the test says.
@@ -492,25 +415,13 @@ describe("a question, drawn as the conversation draws a message", () => {
             })
           : Promise.resolve(undefined),
       );
-      const rect = vi
-        .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-        .mockReturnValue({
-          x: 0,
-          y: 0,
-          left: 0,
-          top: 0,
-          right: 900,
-          bottom: 700,
-          width: 900,
-          height: 700,
-          toJSON: () => ({}),
-        });
+      const rect = drawnAt900By700();
       render(
         <AgentsValueProvider
           value={agentsValue({ board: BOARD2, dispatch, reportFailure })}
         >
           <OrchestratorBoard
-            snapshot={{ workspaces: WORKSPACES } as unknown as AppSnapshotWire}
+            snapshot={bareSnapshot({ workspaces: WORKSPACES })}
           />
         </AgentsValueProvider>,
       );
@@ -535,7 +446,7 @@ describe("a question, drawn as the conversation draws a message", () => {
           }),
       };
     };
-    const open = () => document.querySelector(".orchestrator-graph-popover");
+    const open = () => openPopover();
 
     it("keeps the one opened after Esc when the answer to the close comes late", async () => {
       const { node, rect, leaveAnswered } = mount();
@@ -576,42 +487,26 @@ describe("a question, drawn as the conversation draws a message", () => {
   });
 
   describe("one popover at a time", () => {
-    const BOARD2 = {
-      ...BOARD,
-      tasks: regrouped(BOARD, {
-        answer: [TASK, askingTask(taskId(2), { title: "別件" })],
-      }),
-    };
+    const BOARD2 = withQuestions(BOARD, [
+      TASK,
+      askingTask(taskId(2), { title: "別件" }),
+    ]);
     const mount = () => {
       lessMotion();
       const dispatch = vi.fn().mockResolvedValue(undefined);
-      const rect = vi
-        .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-        .mockReturnValue({
-          x: 0,
-          y: 0,
-          left: 0,
-          top: 0,
-          right: 900,
-          bottom: 700,
-          width: 900,
-          height: 700,
-          toJSON: () => ({}),
-        });
+      const rect = drawnAt900By700();
       const tree = (popover?: string) => (
         <AgentsValueProvider
           value={agentsValue({ board: BOARD2, dispatch, reportFailure })}
         >
           <OrchestratorBoard
-            snapshot={
-              {
-                workspaces: WORKSPACES,
-                orchestratorView: {
-                  view: { kind: "graph", popover },
-                  arrived: "open",
-                },
-              } as unknown as AppSnapshotWire
-            }
+            snapshot={bareSnapshot({
+              workspaces: WORKSPACES,
+              orchestratorView: {
+                view: { kind: "graph", popover },
+                arrived: "open",
+              },
+            })}
           />
         </AgentsValueProvider>
       );
@@ -620,7 +515,7 @@ describe("a question, drawn as the conversation draws a message", () => {
         document.querySelector<HTMLElement>(`[data-task-id="${String(id)}"]`)!;
       return { dispatch, rect, node, view, tree };
     };
-    const open = () => document.querySelector(".orchestrator-graph-popover");
+    const open = () => openPopover();
     const left = (dispatch: ReturnType<typeof vi.fn>) =>
       dispatch.mock.calls.filter(
         ([intent]) =>
@@ -710,39 +605,27 @@ describe("a question, drawn as the conversation draws a message", () => {
     const mountPopover = () => {
       lessMotion();
       const dispatch = vi.fn().mockResolvedValue(undefined);
-      const rect = vi
-        .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-        .mockReturnValue({
-          x: 0,
-          y: 0,
-          left: 0,
-          top: 0,
-          right: 900,
-          bottom: 700,
-          width: 900,
-          height: 700,
-          toJSON: () => ({}),
-        });
+      const rect = drawnAt900By700();
       render(
         <AgentsValueProvider
           value={agentsValue({
-            board: { ...BOARD, tasks: regrouped(BOARD, { answer: [TASK] }) },
+            board: withQuestions(BOARD, [TASK]),
             dispatch,
             reportFailure,
           })}
         >
           <OrchestratorBoard
-            snapshot={{ workspaces: WORKSPACES } as unknown as AppSnapshotWire}
+            snapshot={bareSnapshot({ workspaces: WORKSPACES })}
           />
         </AgentsValueProvider>,
       );
       fireEvent.click(
         document.querySelector<HTMLElement>('[data-task-id="9"]')!,
       );
-      const popover = () =>
-        document.querySelector<HTMLElement>(".orchestrator-graph-popover");
+      const popover = () => openPopover();
       expect(popover()).not.toBeNull();
-      const field = popover()!.querySelector<HTMLTextAreaElement>("textarea")!;
+      const field =
+        openPopover()!.querySelector<HTMLTextAreaElement>("textarea")!;
       fireEvent.change(field, { target: { value: "実行して" } });
       return { popover, field, rect, dispatch };
     };
@@ -861,7 +744,7 @@ describe("a question, drawn as the conversation draws a message", () => {
         }),
       ],
     });
-    mount({ ...BOARD, tasks: regrouped(BOARD, { answer: [task] }) });
+    mount(withQuestions(BOARD, [task]));
     openFull(document.querySelector<HTMLElement>('[data-task-id="12"]')!);
     expect(
       document.querySelector(".orchestrator-thread .orchestrator-no-visual"),
@@ -933,10 +816,7 @@ describe("a question, drawn as the conversation draws a message", () => {
         }),
       ],
     });
-    mount(
-      { ...BOARD, tasks: regrouped(BOARD, { answer: [task] }) },
-      WORKSPACES,
-    );
+    mount(withQuestions(BOARD, [task]), WORKSPACES);
     fireEvent.click(
       document.querySelector<HTMLElement>('[data-task-id="11"]')!,
     );
@@ -953,14 +833,9 @@ describe("a question, drawn as the conversation draws a message", () => {
   it("gives a URL chip the conversation's link menu", async () => {
     lessMotion();
     mount(
-      {
-        ...BOARD,
-        tasks: regrouped(BOARD, {
-          answer: [
-            { ...TASK, ...cardsOf(["https://github.com/acme/app/pull/12"]) },
-          ],
-        }),
-      },
+      withQuestions(BOARD, [
+        { ...TASK, ...cardsOf(["https://github.com/acme/app/pull/12"]) },
+      ]),
       WORKSPACES,
     );
     openFull(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
@@ -1004,7 +879,7 @@ describe("a question that stands on its own", () => {
   });
 
   it("names a link by its label once, its short form on hover", () => {
-    mount({ ...BOARD, tasks: regrouped(BOARD, { answer: [ONE] }) });
+    mount(withQuestions(BOARD, [ONE]));
     openFull(document.querySelector<HTMLElement>('[data-task-id="5"]')!);
     // The label alone on the chip; its short form and URL on hover.
     const chip = screen.getByTitle(

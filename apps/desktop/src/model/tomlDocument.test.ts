@@ -608,6 +608,7 @@ describe("a key, however its path is spelled", () => {
   /** `text` once `change` was made to what it says. */
   function changed(text: string, change: (document: Changing) => void): string {
     const document = parseTomlValue(text);
+    // eslint-disable-next-line no-restricted-syntax -- the shape of the text of these tests, which no parser can say
     change(document as unknown as Changing);
     const next = updateTomlDocument(
       text,

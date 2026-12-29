@@ -43,8 +43,7 @@ describe("canonicalising a path the CLI was given", () => {
 		] as const)
 			expect(await canonicalise(here, inside(name)), name).toEqual({
 				path: join(real, "outside", there),
-				exists: false,
-				isDirectory: false,
+				kind: "absent",
 			});
 		symlinkSync("round", inside("about"));
 		symlinkSync("about", inside("round"));
@@ -62,14 +61,13 @@ describe("canonicalising a path the CLI was given", () => {
 		);
 		expect(through).toEqual({
 			path: join(real, "project", "src", "main.ts"),
-			exists: true,
-			isDirectory: false,
+			kind: "file",
 		});
 	});
 
 	it("says a directory is a directory", async () => {
 		const folder = await canonicalise(here, join(real, "link"));
-		expect(folder.isDirectory).toBe(true);
+		expect(folder.kind).toBe("directory");
 		expect(folder.path).toBe(join(real, "project"));
 	});
 
@@ -80,8 +78,7 @@ describe("canonicalising a path the CLI was given", () => {
 		);
 		expect(missing).toEqual({
 			path: join(real, "project", "src", "new.ts"),
-			exists: false,
-			isDirectory: false,
+			kind: "absent",
 		});
 	});
 
@@ -92,8 +89,7 @@ describe("canonicalising a path the CLI was given", () => {
 		);
 		expect(missing).toEqual({
 			path: join(real, "project", "gone", "new.ts"),
-			exists: false,
-			isDirectory: false,
+			kind: "absent",
 		});
 	});
 });
@@ -140,8 +136,7 @@ describe("canonicalising a path on another machine", () => {
 
 		expect(resolved).toEqual({
 			path: "/srv/app",
-			exists: true,
-			isDirectory: true,
+			kind: "directory",
 		});
 		expect(host.asked).toContain("realpath /srv/link");
 	});
@@ -155,7 +150,7 @@ describe("canonicalising a path on another machine", () => {
 
 		const resolved = await canonicalise(host, "/etc/hosts");
 
-		expect(resolved.exists).toBe(false);
+		expect(resolved.kind).toBe("absent");
 		expect(resolved.path).toBe("/etc/hosts");
 	});
 
@@ -167,8 +162,7 @@ describe("canonicalising a path on another machine", () => {
 
 		expect(await canonicalise(host, "/srv/link/gone/new.ts")).toEqual({
 			path: "/srv/app/gone/new.ts",
-			exists: false,
-			isDirectory: false,
+			kind: "absent",
 		});
 	});
 });

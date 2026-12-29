@@ -25,11 +25,13 @@
  * of a goal's status.
  */
 
-import { slashArgs } from "./slashLine.js";
+import { isOneOf } from "./oneOf.js";
+import { slashArgs, type SlashRead } from "./slashLine.js";
 import { timeLength, tokenCount, tokenWords } from "./amounts.js";
 import { clockTime } from "./clockTime.js";
 
-const WITHOUT_BUDGET = "--budget を外して送り直してください。";
+const BUDGET_FLAG = "--budget";
+const WITHOUT_BUDGET = `${BUDGET_FLAG} を外して送り直してください。`;
 
 /**
  * A goal's status, one vocabulary for all: Codex's `ThreadGoalStatus`, and
@@ -88,28 +90,25 @@ export interface GoalControls {
 
 /** What the person asks of the goal: the one shape the composer, the buttons and `--tell` send. */
 export type GoalRequest =
-  | {
-      readonly action: "set";
-      readonly objective: string;
-      /** The most it may spend; undefined for none. Only where `GoalControls.budget`. */
-      readonly tokenBudget: number | undefined;
-    }
-  | { readonly action: "pause" }
-  | { readonly action: "resume" }
+  /** A budget only where `GoalControls.budget`. */
+  | ({ readonly action: "set" } & Pick<AgentGoal, "objective" | "tokenBudget">)
+  | { readonly action: GoalPause }
   | { readonly action: "clear" };
+
+/** What is asked of a goal only where `GoalControls.pause`. */
+export const GOAL_PAUSES = ["pause", "resume"] as const;
+export type GoalPause = (typeof GOAL_PAUSES)[number];
 
 /** The command's name, typed after `/`. */
 export const GOAL_COMMAND = "goal";
 
 export const GOAL_USAGE = "/goal <目標> で目標を決め、/goal clear で外します。";
 
-const BUDGET_FLAG = "--budget";
-
 /** What may follow `/goal`, by what the goal takes. */
 export function goalHint(controls: GoalControls): string {
   return [
     `${controls.budget ? `[${BUDGET_FLAG} <トークン数>] ` : ""}<目標>`,
-    ...(controls.pause ? ["pause", "resume"] : []),
+    ...(controls.pause ? GOAL_PAUSES : []),
     "clear",
   ].join(" | ");
 }
@@ -123,15 +122,12 @@ export function goalHint(controls: GoalControls): string {
 export function goalRequestOf(
   args: string,
   controls: GoalControls,
-):
-  | { readonly request: GoalRequest; readonly refused?: never }
-  | { readonly refused: string; readonly request?: never } {
+): SlashRead<GoalRequest> {
   const words = args.trim();
   const word = words.toLowerCase();
   if (word === "") return { refused: `目標を書いてください。${GOAL_USAGE}` };
   if (word === "clear") return { request: { action: "clear" } };
-  if (word === "pause" || word === "resume")
-    return checked({ action: word }, controls);
+  if (isOneOf(GOAL_PAUSES, word)) return checked({ action: word }, controls);
   const budget = new RegExp(`^${BUDGET_FLAG}(?:=|\\s+)(\\S+)\\s*`, "u").exec(
     words,
   );
@@ -175,10 +171,7 @@ export function goalRefused(
   request: GoalRequest,
   controls: GoalControls,
 ): string | undefined {
-  if (
-    (request.action === "pause" || request.action === "resume") &&
-    !controls.pause
-  )
+  if (isOneOf(GOAL_PAUSES, request.action) && !controls.pause)
     return "このエージェントの目標は一時停止・再開できません。止めるには /goal clear で外してください。";
   if (
     request.action === "set" &&

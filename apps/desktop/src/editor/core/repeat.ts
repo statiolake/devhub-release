@@ -11,6 +11,7 @@
 
 import type { Command } from "./parser";
 import type { Key } from "./types";
+import { previousGrapheme } from "./text";
 import { isPlainChar } from "../../model/vimKeys";
 
 /**
@@ -45,7 +46,8 @@ export function insertedText(log: readonly InsertLogItem[]): string {
     else if (item.typed !== undefined) text += item.typed;
     else if (item.key === "<CR>") text += "\n";
     else if (item.key === "<Tab>") text += "\t";
-    else if (item.key === "<BS>") text = [...text].slice(0, -1).join("");
+    else if (item.key === "<BS>")
+      text = text.slice(0, previousGrapheme(text, text.length));
     else if (isPlainChar(item.key)) text += item.key;
   }
   return text;

@@ -24,7 +24,6 @@ import {
 } from "../../model/orchestrationIds.js";
 import { SYSTEM_CLOCK } from "../../model/clock.js";
 import { workspaceAt } from "../../model/location.js";
-import type { MachineId } from "../../model/machineId.js";
 import { leftOpen, type AnsweredCloses } from "./answeredCloses.js";
 import type { Notices } from "./notices.js";
 import { type WorkspaceId, type AgentId } from "../../model/ids.js";
@@ -32,10 +31,16 @@ import type { Agent } from "../../model/agent.js";
 import type { Workspace } from "../../model/workspace.js";
 import { agentAtTurn } from "../../model/agentStatus.js";
 import { beingClosed, isClosing } from "../../model/close.js";
-import { countedWords, LOOSE_COMMITS } from "../../model/closeInspection.js";
-import { closingDeletesWorktree } from "../../model/worktrees.js";
+import { LOOSE_COMMITS } from "../../model/closeInspection.js";
+import {
+	closingDeletesWorktree,
+	DELETE_A_KEPT_WORKTREE,
+} from "../../model/worktrees.js";
 import { requestedLocation, whereRequested } from "../../model/intents.js";
-import { sidebarWorkspaces } from "../../model/sidebarOrder.js";
+import {
+	orchestratorsAgent,
+	sidebarWorkspaces,
+} from "../../model/sidebarOrder.js";
 import { drawnStatus } from "../../model/drawnAgent.js";
 import { AutoCloser } from "../orchestrator/autoClose.js";
 import type { DoneWorkspace } from "../../model/doneWorkspace.js";
@@ -69,21 +74,20 @@ import {
 	leftoversText,
 } from "../../model/tasks.js";
 import { runtimeById, runtimeFor } from "../runtime/registry.js";
-import type { Runtime } from "../runtime/runtime.js";
-import type { RemovedWorktreeRecord } from "../../model/removedWorktrees.js";
 import { madeForOrchestrator, readChanges } from "./gitReadings.js";
-import type { GitCommand } from "./git.js";
-import {
-	disposeWorktreeFolder,
-	folderIsDirectory,
-	readWorktreeFolder,
-} from "./worktreeFolder.js";
+import { folderIsDirectory } from "./folderThere.js";
+import { gitIn, type GitCommandOn } from "./git.js";
+import { disposeWorktreeFolder, readWorktreeFolder } from "./worktreeFolder.js";
 import { looseTold } from "../../model/looseCommits.js";
 import {
 	deletionConfirm,
 	type KeptWorktree,
 } from "../orchestrator/taskDeletion.js";
 import { Refusal } from "../../model/refusal.js";
+import type { EditorHost } from "../editorHost/editorHost.js";
+import type { WorkspaceClosingPorts } from "./workspaceClosing.js";
+import type { HandOver } from "./handOver.js";
+import { countedWords } from "../../model/amounts.js";
 
 const stayedWords = (root: string, reason: string): string =>
 	`ワークスペース ${root} は残した（${reason}）`;
@@ -112,15 +116,15 @@ export interface FinishedWorkPorts {
 		"task" | "requireTask" | "tasks" | "agentRanIn"
 	>;
 	/** A Workspace's files changed in its Editor and not saved, by name. */
-	readonly unsaved: (workspaceId: WorkspaceId) => readonly string[];
+	readonly unsaved: EditorHost["unsaved"];
 	/** The Agent that opened terminal `pane`, if one did: none is the person's. */
 	readonly openedBy: (pane: PageId) => string | undefined;
 	/** The `git` of a machine. */
-	readonly gitCommand: (runtime: Runtime) => Promise<GitCommand>;
+	readonly gitCommand: GitCommandOn;
 	/** The closes of an Agent and of a Workspace, with every question they would ask answered. */
 	readonly acts: Pick<AnsweredCloses, "closeAgent" | "closeWorkspace">;
 	/** Off the orchestrator's side. */
-	readonly releaseWorkspace: (workspaceId: WorkspaceId) => void;
+	readonly releaseWorkspace: HandOver["releaseWorkspace"];
 	/** The model as it is now, in the state file; refuses when it could not be written. */
 	readonly saveModel: () => Promise<void>;
 	/** The tasks file did not read in this run: the board began empty. */
@@ -128,7 +132,7 @@ export interface FinishedWorkPorts {
 	readonly questions: Questions;
 	readonly notices: Notices;
 	/** A worktree git has forgotten now, to be kept in the state. */
-	readonly worktreeRemoved: (removed: RemovedWorktreeRecord) => void;
+	readonly worktreeRemoved: WorkspaceClosingPorts["worktreeRemoved"];
 }
 
 const stopped = (agentId: AgentId) => `エージェント ${agentId} を止めた`;
@@ -160,10 +164,12 @@ export class FinishedWork {
 				(await folderIsDirectory(runtimeFor(model.location), model.root))
 					? (
 							await readChanges(
-								await this.#ports.gitCommand(runtimeFor(model.location)),
-								model.root,
+								gitIn(
+									await this.#ports.gitCommand(runtimeFor(model.location)),
+									model.root,
+								),
 							)
-						).map((line) => line.slice(3))
+						).map(({ path }) => path)
 					: [];
 			const closed = await this.#ports.acts.closeWorkspace(workspace.id, {
 				folder: worktree ? "remove" : "keep",
@@ -252,10 +258,12 @@ export class FinishedWork {
 		mainWorktree: string,
 	): Promise<boolean> {
 		return (
-			this.#ports.tasks().agentRanIn(workspace.machine, workspace.root) &&
+			this.#ports.tasks().agentRanIn(workspace) &&
 			(await madeForOrchestrator(
-				await this.#ports.gitCommand(runtimeFor(workspace.location)),
-				mainWorktree,
+				gitIn(
+					await this.#ports.gitCommand(runtimeFor(workspace.location)),
+					mainWorktree,
+				),
 				workspace.root,
 			))
 		);
@@ -287,7 +295,7 @@ export class FinishedWork {
 					...kept.map((one) => one.path),
 					...(kept.some((one) => one.worktree)
 						? [
-								"Orchestrator の作業のために作ったものと確かめられないワークツリーは、削除しません。不要なら、開いてから閉じると削除できます。",
+								`Orchestrator の作業のために作ったものと確かめられないワークツリーは、削除しません。${DELETE_A_KEPT_WORKTREE}`,
 							]
 						: []),
 				].join("\n"),
@@ -468,20 +476,12 @@ export class FinishedWork {
 		return repositoryOf(this.#ports.repositories(), id);
 	}
 
-	/** The Workspace open on `folder` of `machine`, when one is. */
-	private workspaceOnFolder(
-		machine: MachineId,
-		folder: string,
-	): Workspace | undefined {
-		return workspaceAt(this.#ports.model().workspaces, machine, folder);
-	}
-
 	/** What says whose a folder is (`worktreesOfTask.ts`), as it is now. */
 	private placesNow(): PlacesNow {
 		const model = this.#ports.model();
 		return {
 			tasks: this.#ports.tasks().tasks(),
-			openOn: ({ machine, root }) => this.workspaceOnFolder(machine, root),
+			openOn: (place) => workspaceAt(model.workspaces, place),
 			own: model,
 		};
 	}
@@ -521,8 +521,7 @@ export class FinishedWork {
 		const runtime = runtimeById(machine);
 		if (!(await folderIsDirectory(runtime, one.root))) return false;
 		await disposeWorktreeFolder(
-			await this.#ports.gitCommand(runtime),
-			one.mainWorktree,
+			gitIn(await this.#ports.gitCommand(runtime), one.mainWorktree),
 			one.root,
 			left?.dirty === true,
 			looseTold(one),
@@ -606,12 +605,10 @@ export class FinishedWork {
 		const worktrees: (TaskWorktree & {
 			readonly workspace: Workspace | undefined;
 		})[] = [];
-		const kept: {
-			readonly root: string;
+		const kept: (KeptWorktree & {
 			readonly workspace: Workspace | undefined;
-			readonly reason: string;
 			readonly failure?: Error;
-		}[] = [];
+		})[] = [];
 		for (const { machine, root, workspace, stays } of placesOfTask(
 			task,
 			live.map((one) => one.workspace),
@@ -777,7 +774,7 @@ export class FinishedWork {
 		const running =
 			this.#ports.model().workspace(workspaceId)?.terminals.programs ?? [];
 		return running
-			.filter((one) => this.#ports.openedBy(one.terminal) === undefined)
+			.filter((one) => this.#ports.openedBy(one.id) === undefined)
 			.map((one) => one.program);
 	}
 
@@ -808,14 +805,19 @@ export class FinishedWork {
 				const agents = workspace.agents.filter(
 					(agent) => agent.id !== model.orchestratorAgentId,
 				);
-				const managed = agents.filter((agent) => agent.managed);
 				const repository = this.polledRepository(workspace.id);
 				return {
 					id: workspace.id,
 					label: model.workspaceLabel(workspace.id),
 					pinned: workspace.pinned,
-					personAgents: agents.length - managed.length,
-					managedAgents: managed.length,
+					personAgents: agents.filter(
+						({ id, managed }) =>
+							!orchestratorsAgent({
+								managed,
+								direct: orchestrator.directTalk.isDirectTalk(id),
+							}),
+					).length,
+					managedAgents: agents.filter((agent) => agent.managed).length,
 					busy: agents.some(
 						(agent) => agentAtTurn(statusOf(agent)) || beingClosed(agent),
 					),

@@ -102,15 +102,15 @@ describe("g; g,", () => {
     expect(v.engine.lastFailed).toBe(false);
     v.keys("g;");
     expect(v.engine.lastFailed).toBe(true);
-    expect(v.engine.message?.text).toBe("E662: 変更リストの先頭");
+    expect(v.engine.message?.text).toBe("変更リストの先頭");
     v.keys("3g,");
     v.keys("g,");
-    expect(v.engine.message?.text).toBe("E663: 変更リストの末尾");
+    expect(v.engine.message?.text).toBe("変更リストの末尾");
   });
 
   it("an empty change list is E664", () => {
     const v = vim("|a").keys("g;");
-    expect(v.engine.message?.text).toBe("E664: 変更リストが空です");
+    expect(v.engine.message?.text).toBe("変更リストが空です");
     expect(v.engine.lastFailed).toBe(true);
   });
 

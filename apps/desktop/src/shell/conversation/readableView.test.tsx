@@ -61,11 +61,11 @@ describe("a diff", () => {
       diffRows(PATCH).map((row) => [row.kind, row.old ?? "", row.new ?? ""]),
     ).toEqual([
       ["hunk", "", ""],
-      ["context", 5, 5],
-      ["remove", 6, ""],
-      ["add", "", 6],
-      ["add", "", 7],
-      ["context", 7, 8],
+      ["same", 5, 5],
+      ["removed", 6, ""],
+      ["added", "", 6],
+      ["added", "", 7],
+      ["same", 7, 8],
     ]);
     // A diff made from a call's input has no numbers to give.
     expect(diffRows("@@\n-a\n+b").map((row) => row.old ?? row.new)).toEqual([
@@ -98,11 +98,11 @@ describe("a call's readable view", () => {
       expect(rows).toHaveLength(6);
       expect([...rows].map((row) => row.getAttribute("data-line"))).toEqual([
         "hunk",
-        "context",
-        "remove",
-        "add",
-        "add",
-        "context",
+        "same",
+        "removed",
+        "added",
+        "added",
+        "same",
       ]);
       expect(rows[3]).toHaveTextContent("6+const b = 3;");
       // Not again inside the fold.
@@ -139,11 +139,11 @@ describe("a call's readable view", () => {
     const rows = view.querySelectorAll(".conversation-diff-line");
     // The first `@@` is gone; the second is the rule between the hunks.
     expect([...rows].map((row) => row.getAttribute("data-line"))).toEqual([
-      "remove",
-      "add",
+      "removed",
+      "added",
       "hunk",
-      "remove",
-      "add",
+      "removed",
+      "added",
     ]);
     expect(rows[2]).toHaveTextContent(/^$/);
   });

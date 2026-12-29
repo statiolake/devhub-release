@@ -10,9 +10,12 @@ const lines = (...messages: readonly object[]) =>
 const machine = (stdout: string, stderr = "") =>
 	programSaying(fakeRuntime("/home/user"), stdout, stderr);
 const workspaceWriteOf = (stdout: string) =>
-	codexWorkspaceWrite(machine(stdout), CODEX, "/work");
+	codexWorkspaceWrite({ runtime: machine(stdout), profile: CODEX }, "/work");
 const profileWorkspaceOf = (stdout: string, stderr?: string) =>
-	codexProfileWorkspace(machine(stdout, stderr), CODEX, "/work");
+	codexProfileWorkspace(
+		{ runtime: machine(stdout, stderr), profile: CODEX },
+		"/work",
+	);
 const greeted = { id: 1, result: { userAgent: "devhub/0.180.0" } };
 const config = (own: object | null) => ({
 	id: 2,
@@ -36,18 +39,18 @@ describe("what a Codex's workspace-write sandbox gives", () => {
 				lines(greeted, profiles(":workspace", "devhub"), config(own)),
 			),
 		).resolves.toEqual({
-			roots: ["/data/x"],
-			network: true,
-			withoutSlashTmp: true,
-			withoutTmpdir: false,
+			writableRoots: ["/data/x"],
+			networkAccess: true,
+			excludeSlashTmp: true,
+			excludeTmpdirEnvVar: false,
 		});
 		await expect(
 			profileWorkspaceOf(lines(greeted, config(null), profiles("devhub"))),
 		).resolves.toEqual({
-			roots: [],
-			network: false,
-			withoutSlashTmp: false,
-			withoutTmpdir: false,
+			writableRoots: [],
+			networkAccess: false,
+			excludeSlashTmp: false,
+			excludeTmpdirEnvVar: false,
 		});
 	});
 
@@ -55,10 +58,10 @@ describe("what a Codex's workspace-write sandbox gives", () => {
 		await expect(
 			workspaceWriteOf(lines(greeted, config({ writable_roots: ["/data/x"] }))),
 		).resolves.toEqual({
-			roots: ["/data/x"],
-			network: false,
-			withoutSlashTmp: false,
-			withoutTmpdir: false,
+			writableRoots: ["/data/x"],
+			networkAccess: false,
+			excludeSlashTmp: false,
+			excludeTmpdirEnvVar: false,
 		});
 		await expect(
 			workspaceWriteOf(

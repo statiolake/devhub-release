@@ -8,7 +8,7 @@
 
 import type { Element, Root, RootContent } from "hast";
 import { describe, expect, it } from "vitest";
-import { plainMarkdown } from "../../../editor/core/actions/diagnostic";
+import { plainMarkdown } from "../../../model/markdownCode";
 import { LINKS, markdownToHast, SIGILS, SOURCE_LINE } from "./markdownHast";
 
 function elements(node: Root | RootContent): Element[] {
@@ -171,13 +171,26 @@ describe("an Agent's Markdown, parsed in a render worker", () => {
 
 describe("plain text made Markdown (`plainMarkdown`), drawn", () => {
   it("is the text as it was, its brackets and dollars no math", () => {
-    const text = "Literal['three'] is not `int`: \\(a\\) \\[b\\] $x$ $$y$$ <T>";
+    const texts = [
+      "Literal['three'] is not `int`: \\(a\\) \\[b\\] $x$ $$y$$ <T>",
+      "one of:\n- a_b_c\n+ d\n1. e\n2) f\n---\n===",
+      "see https://example.com/a_b_c#d~e?f=1&g=*2, and x_y_",
+    ];
     const words = (node: Root | RootContent): string =>
       node.type === "text"
         ? node.value
         : "children" in node
           ? node.children.map(words).join("")
           : "";
-    expect(words(markdownToHast(plainMarkdown(text), "settled"))).toBe(text);
+    for (const text of texts) {
+      // A server ends its words with a newline, or indents them.
+      for (const said of [text, `\n    ${text}\n\n`, `\t${text} \n`])
+        expect(plainMarkdown(said)).toBe(plainMarkdown(text));
+      const tree = markdownToHast(plainMarkdown(text), "settled");
+      expect(words(tree)).toBe(text);
+      expect(
+        elements(tree).filter((one) => !["p", "br", "a"].includes(one.tagName)),
+      ).toEqual([]);
+    }
   });
 });

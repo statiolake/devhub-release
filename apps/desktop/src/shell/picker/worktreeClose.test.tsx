@@ -30,10 +30,6 @@ import { PickerContext, type PickerValue } from "./PickerContext";
 import { snapshotOf, updated } from "./sheet.fixture";
 import { WorktreeClose } from "./WorktreeClose";
 
-// jsdom implements no layout, so it has no `scrollIntoView`. Keeping the
-// selected row visible is the picker's job, not this file's subject.
-Element.prototype.scrollIntoView = vi.fn();
-
 const WORKSPACE_ID = aWorkspaceId("63752e9f-c93d-4d49-87f0-70f352eea8b0");
 
 function mount(dirty: boolean | undefined) {
@@ -128,12 +124,14 @@ describe("closing a worktree with something in it to lose", () => {
   it("says which of the two it is when it could not read the tree", () => {
     mount(undefined);
     expect(
-      screen.getByText(/未コミットの変更があるかどうか確認できませんでした/u),
+      screen.getByText(
+        /コミットしていない変更があるかどうか確認できませんでした/u,
+      ),
     ).toBeInTheDocument();
     cleanup();
     mount(true);
     expect(
-      screen.getByText(/未コミットの変更があるワークツリーです/u),
+      screen.getByText(/コミットしていない変更があるワークツリーです/u),
     ).toBeInTheDocument();
   });
 
@@ -144,7 +142,7 @@ describe("closing a worktree with something in it to lose", () => {
     // The one consequence, in the question: what deleting takes away.
     expect(
       screen.getByText(
-        /削除すると、\/projects\/widget_fix と feature\/128-tidy の未コミットの変更がすべて消えます。/u,
+        /削除すると、\/projects\/widget_fix と feature\/128-tidy のコミットしていない変更がすべて消えます。/u,
       ),
     ).toBeInTheDocument();
   });

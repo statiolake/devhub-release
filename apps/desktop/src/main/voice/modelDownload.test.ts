@@ -4,6 +4,7 @@
  * before it is used, and deleted when it does not match.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { createHash } from "node:crypto";
 import {
 	existsSync,
@@ -15,7 +16,7 @@ import {
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
 	contentRangeTotal,
@@ -101,18 +102,29 @@ afterEach(async () => {
 	await rm(directory, { recursive: true, force: true });
 });
 
-const signal = () => new AbortController().signal;
+/** `pin` downloaded to the test's folder; the whole of it is served, unless `fetch` answers. */
+const download = (
+	pin: VoiceModelPin,
+	fetch: ModelFetcher = server(MODEL).fetch,
+	told: Pick<
+		Parameters<typeof downloadModel>[0],
+		"onProgress" | "onVerifying"
+	> = {},
+) =>
+	downloadModel({
+		pin,
+		directory,
+		fetch,
+		signal: new AbortController().signal,
+		...told,
+	});
 
 describe("a model's download", () => {
 	it("downloads, checks every pinned hash, and is ready after", async () => {
 		const pin = pinFor(MODEL);
 		const progress: number[] = [];
 		let verifying = false;
-		const path = await downloadModel({
-			pin,
-			directory,
-			fetch: server(MODEL).fetch,
-			signal: signal(),
+		const path = await download(pin, server(MODEL).fetch, {
 			onProgress: ({ received }) => progress.push(received),
 			onVerifying: () => {
 				verifying = true;
@@ -130,7 +142,7 @@ describe("a model's download", () => {
 		const pin = pinFor(MODEL);
 		writeFileSync(partialPath(directory, pin.file), MODEL.subarray(0, 400));
 		const { fetch, asked } = server(MODEL);
-		await downloadModel({ pin, directory, fetch, signal: signal() });
+		await download(pin, fetch);
 		expect(asked[0]).toEqual({ Range: "bytes=400-" });
 		expect(modelIsReady(directory, pin)).toBe(true);
 	});
@@ -138,12 +150,7 @@ describe("a model's download", () => {
 	it("starts again when the server sends the whole file instead", async () => {
 		const pin = pinFor(MODEL);
 		writeFileSync(partialPath(directory, pin.file), new Uint8Array(400));
-		await downloadModel({
-			pin,
-			directory,
-			fetch: server(MODEL, { ranges: false }).fetch,
-			signal: signal(),
-		});
+		await download(pin, server(MODEL, { ranges: false }).fetch);
 		expect(new Uint8Array(readFileSync(join(directory, pin.file)))).toEqual(
 			MODEL,
 		);
@@ -152,17 +159,12 @@ describe("a model's download", () => {
 	it("keeps what arrived when the connection drops, and the retry resumes it", async () => {
 		const pin = pinFor(MODEL);
 		await expect(
-			downloadModel({
-				pin,
-				directory,
-				fetch: server(MODEL, { cutAfter: 300 }).fetch,
-				signal: signal(),
-			}),
+			download(pin, server(MODEL, { cutAfter: 300 }).fetch),
 		).rejects.toThrow(/続きから再開/);
 		expect(readFileSync(partialPath(directory, pin.file)).byteLength).toBe(300);
 		expect(modelIsReady(directory, pin)).toBe(false);
 		const { fetch, asked } = server(MODEL);
-		await downloadModel({ pin, directory, fetch, signal: signal() });
+		await download(pin, fetch);
 		expect(asked[0]).toEqual({ Range: "bytes=300-" });
 		expect(modelIsReady(directory, pin)).toBe(true);
 	});
@@ -170,12 +172,9 @@ describe("a model's download", () => {
 	it("deletes a file that does not hash to the pin, and never uses it", async () => {
 		const pin = pinFor(MODEL);
 		const wrong = MODEL.map((byte) => byte ^ 1);
-		const failure = await downloadModel({
-			pin,
-			directory,
-			fetch: server(wrong).fetch,
-			signal: signal(),
-		}).catch((error: unknown) => error);
+		const failure = await download(pin, server(wrong).fetch).catch(
+			(error: unknown) => error,
+		);
 		expect(failure).toBeInstanceOf(ModelDownloadError);
 		expect((failure as ModelDownloadError).discarded).toBe(true);
 		expect((failure as Error).message).toMatch(/ハッシュが/);
@@ -187,69 +186,41 @@ describe("a model's download", () => {
 	it("checks a pin that states only the SHA-1", async () => {
 		const pin = { ...pinFor(MODEL) } as VoiceModelPin & { sha256?: string };
 		delete pin.sha256;
-		await downloadModel({
-			pin,
-			directory,
-			fetch: server(MODEL).fetch,
-			signal: signal(),
-		});
+		await download(pin);
 		expect(modelIsReady(directory, pin)).toBe(true);
 	});
 
 	it("refuses a file too small to be the model", async () => {
 		const small = MODEL.subarray(0, 50);
-		await expect(
-			downloadModel({
-				pin: pinFor(small),
-				directory,
-				fetch: server(small).fetch,
-				signal: signal(),
-			}),
-		).rejects.toThrow(/小さすぎます/);
+		await expect(download(pinFor(small), server(small).fetch)).rejects.toThrow(
+			/小さすぎます/,
+		);
 	});
 
 	it("says what the server answered when it refuses", async () => {
 		await expect(
-			downloadModel({
-				pin: pinFor(MODEL),
-				directory,
-				fetch: server(MODEL, { status: 404 }).fetch,
-				signal: signal(),
-			}),
+			download(pinFor(MODEL), server(MODEL, { status: 404 }).fetch),
 		).rejects.toThrow(/HTTP 404/);
 	});
 
 	it("says it could not connect when the fetch itself fails", async () => {
 		await expect(
-			downloadModel({
-				pin: pinFor(MODEL),
-				directory,
-				fetch: () => Promise.reject(new TypeError("fetch failed")),
-				signal: signal(),
-			}),
+			download(pinFor(MODEL), () =>
+				Promise.reject(new TypeError("fetch failed")),
+			),
 		).rejects.toThrow(/models\.example に接続できませんでした/);
 	});
 
 	it("is not ready once the file changes after it was checked", async () => {
 		const pin = pinFor(MODEL);
-		await downloadModel({
-			pin,
-			directory,
-			fetch: server(MODEL).fetch,
-			signal: signal(),
-		});
+		await download(pin);
 		writeFileSync(join(directory, pin.file), MODEL.subarray(0, 900));
 		expect(modelIsReady(directory, pin)).toBe(false);
 	});
 
 	it("is not ready under a pin with another hash", async () => {
 		const pin = pinFor(MODEL);
-		await downloadModel({
-			pin,
-			directory,
-			fetch: server(MODEL).fetch,
-			signal: signal(),
-		});
+		await download(pin);
 		expect(modelIsReady(directory, { ...pin, sha1: "0".repeat(40) })).toBe(
 			false,
 		);
@@ -257,12 +228,7 @@ describe("a model's download", () => {
 
 	it("deletes the model, its record and any part", async () => {
 		const pin = pinFor(MODEL);
-		await downloadModel({
-			pin,
-			directory,
-			fetch: server(MODEL).fetch,
-			signal: signal(),
-		});
+		await download(pin);
 		writeFileSync(partialPath(directory, pin.file), "x");
 		await removeModel(directory, pin);
 		expect(existsSync(join(directory, pin.file))).toBe(false);
@@ -272,16 +238,11 @@ describe("a model's download", () => {
 
 	it("does not use a model whose record does not read, and says so", async () => {
 		const pin = pinFor(MODEL);
-		await downloadModel({
-			pin,
-			directory,
-			fetch: server(MODEL).fetch,
-			signal: signal(),
-		});
+		await download(pin);
 		const record = verifiedRecordPath(directory, pin.file);
 		expect(statSync(record).mode & 0o777).toBe(0o600);
 		writeFileSync(record, "{ half");
-		const said = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const said = hushed("warn");
 		expect(modelIsReady(directory, pin)).toBe(false);
 		// What is wrong with it, and what became of it; and no more of it at
 		// the next look, which finds no record.
@@ -290,7 +251,6 @@ describe("a model's download", () => {
 			expect.stringMatching(/ does not read: .*JSON/u),
 			expect.stringContaining(`${record}.corrupt に移し`),
 		]);
-		said.mockRestore();
 		expect(existsSync(`${record}.corrupt`)).toBe(true);
 	});
 

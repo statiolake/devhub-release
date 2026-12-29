@@ -12,6 +12,7 @@
  *   (`ConversationHandle.reattach`).
  */
 
+import { turnReadable, hasConversation } from "../../model/turns.js";
 import { RETRY_LABEL } from "../../model/noticeWords.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
@@ -57,6 +58,14 @@ export interface AgentRoundsParts {
 	readonly hosts: AgentHosts;
 	readonly moves: TerminalMoves;
 	readonly conversations: AgentConversations;
+}
+
+/** What a round asks an Agent's machine with, as the Agent was when it began. */
+interface AskedOf {
+	readonly workspaceId: WorkspaceId;
+	readonly profile: AgentProfile;
+	readonly root: string;
+	readonly launch: AgentLaunch["kind"] | undefined;
 }
 
 export class AgentRounds {
@@ -125,18 +134,13 @@ export class AgentRounds {
 
 	/** What a Claude Agent runs on is looked at with each reading of it: the account or the key may have to change. */
 	#billed(agentId: AgentId, conversation: ConversationHandle): void {
-		const facts = conversation.facts();
-		const reading = facts.observation;
 		const machine = this.#hosts.machineOfAgent(agentId);
 		const agent = this.#options.model().agent(agentId);
 		if (agent?.profile.kind === "claude" && machine !== undefined)
 			this.#options.observeBilling?.({
 				agent,
 				machine,
-				status: reading.status,
-				session: facts.sessionId,
-				stopped: reading.lastTurn?.stopped,
-				unasked: facts.unasked,
+				facts: conversation.facts(),
 			});
 	}
 
@@ -182,15 +186,7 @@ export class AgentRounds {
 		// and report a running Agent as ended — which is exactly what it did
 		// until this line moved. An Agent that appears after the list is
 		// simply not this round's business.
-		const asked = new Map<
-			AgentId,
-			{
-				workspaceId: WorkspaceId;
-				profile: AgentProfile;
-				root: string;
-				launch: AgentLaunch["kind"] | undefined;
-			}
-		>();
+		const asked = new Map<AgentId, AskedOf>();
 		for (const workspace of this.#options.model().workspaces) {
 			// One round is about one machine. A round that judged every
 			// Agent against one machine's session list would report every
@@ -229,7 +225,7 @@ export class AgentRounds {
 				(id) =>
 					asked.get(id)?.launch !== undefined ||
 					(!this.#sessions.isLaunching(id) &&
-						(asked.get(id)?.profile.presentation === "gui" ||
+						(hasConversation(asked.get(id)?.profile) ||
 							kept.live.some((one) => one.agentId === id))),
 			)
 		) {
@@ -268,7 +264,7 @@ export class AgentRounds {
 				// stands, a host out of reach), is given up on as any lost link
 				// is, and follows on by itself once the machine answers.
 				for (const [id, about] of asked) {
-					if (about.profile.presentation === "gui")
+					if (turnReadable(about.profile))
 						this.#conversations.registry.get(id)?.reattach();
 				}
 				throw failure;
@@ -301,13 +297,13 @@ export class AgentRounds {
 				continue;
 			}
 			const pty = live.get(id);
-			const gui = about.profile.presentation === "gui";
+			const gui = turnReadable(about.profile);
 			if (pty === undefined && this.#sessions.isLaunching(id)) continue;
 			if (gui ? this.#conversations.leaving(id) : pty === undefined) {
 				// One DevHub is ending with its program still there is not gone
 				// yet; its reading is no use to anybody.
 				if (pty !== undefined) continue;
-				if (gui) await this.#conversations.end(machine, id);
+				if (gui) await this.#conversations.end({ machine, agentId: id });
 				exited.push(id);
 				continue;
 			}
@@ -327,10 +323,8 @@ export class AgentRounds {
 				continue;
 			}
 			const conversation = this.#conversations.on(
-				machine,
-				id,
+				{ agentId: id, machine, root: about.root },
 				about.profile,
-				about.root,
 			);
 			// Once a round, and only here: the round is the clock.
 			conversation.reattach();
@@ -373,13 +367,7 @@ export class AgentRounds {
 	 * conversation goes on by itself once the machine is there.
 	 */
 	#heldRound(
-		asked: ReadonlyMap<
-			AgentId,
-			{
-				readonly profile: AgentProfile;
-				readonly launch: AgentLaunch["kind"] | undefined;
-			}
-		>,
+		asked: ReadonlyMap<AgentId, Pick<AskedOf, "profile" | "launch">>,
 		signIn: TailscaleSignIn,
 	): AgentReconciliation {
 		const observations = [];
@@ -388,7 +376,7 @@ export class AgentRounds {
 			// Its pane says why its own launch failed.
 			if (about.launch === "failed") continue;
 			const notStarted = about.launch !== undefined;
-			if (about.profile.presentation === "gui" && !notStarted)
+			if (turnReadable(about.profile) && !notStarted)
 				this.#conversations.registry.get(id)?.reattach();
 			observations.push(
 				this.#standingObservation(id, machineSignInFailure(signIn, notStarted)),
@@ -425,7 +413,7 @@ function machineSignInFailure(
 					shown: `お知らせから ${host} の Tailscale にサインインしてください。${then.shown}`,
 				},
 				signIn: {
-					state: "waiting",
+					kind: "waiting",
 					host,
 					...(signIn.url === undefined ? {} : { url: signIn.url }),
 				},
@@ -438,6 +426,6 @@ function machineSignInFailure(
 					(why) =>
 						`${why}「${RETRY_LABEL}」でもう一度サインインします。${then.shown}`,
 				),
-				signIn: { state: "failed", host },
+				signIn: { kind: "failed", host },
 			};
 }

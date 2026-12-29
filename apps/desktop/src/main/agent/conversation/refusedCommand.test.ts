@@ -6,23 +6,27 @@ import {
 	entryId,
 	type SessionFacts,
 	type Transcript,
+	type McpServer,
 } from "../../../model/conversation.js";
-import { tool, aSlashCommand } from "../../../model/conversation.testKit.js";
+import {
+	tool,
+	aSlashCommand,
+	aSubagentInfo,
+} from "../../../model/conversation.testKit.js";
 import { TranscriptFold } from "../../../model/transcriptFold.js";
 import type { AskedCommand } from "./protocolAdapter.js";
 import { refusedCommand } from "./refusedCommand.js";
+import { aSend } from "./commands.testKit.js";
+import { fakeOf } from "../../../model/fake.testKit.js";
 
 function transcript(
 	session: Partial<SessionFacts> = {},
 	facts: Partial<Transcript> = {},
 ): Transcript {
 	const fold = new TranscriptFold();
-	const spawns = { label: "s", prompt: "", model: undefined, state: "running" };
+	fold.apply(tool("told", { spawns: aSubagentInfo({ takesMessages: true }) }));
 	fold.apply(
-		tool("told", { spawns: { ...spawns, takesMessages: true } as never }),
-	);
-	fold.apply(
-		tool("alone", { spawns: { ...spawns, takesMessages: false } as never }),
+		tool("alone", { spawns: aSubagentInfo({ takesMessages: false }) }),
 	);
 	return {
 		...fold.snapshot(),
@@ -49,9 +53,14 @@ describe("a command an Agent does not take", () => {
 		{ ...MCP, goals: { by: "cli", pause: false, budget: false } },
 		{
 			backgroundTasks: [task("b1", true), task("b2", { reason: "もう終わり" })],
-			foregroundTasks: [{ call: entryId("wait") } as never],
+			foregroundTasks: [{ id: "w", call: entryId("wait") }],
 			mcp: {
-				servers: [{ name: "db", actions: ["reconnect"] } as never],
+				servers: [
+					fakeOf<McpServer>("McpServer", {
+						name: "db",
+						actions: ["reconnect"],
+					}),
+				],
 				pluginErrors: [],
 				working: [],
 				failure: undefined,
@@ -79,7 +88,7 @@ describe("a command an Agent does not take", () => {
 	];
 
 	it("is never a message, which only the queue writes", () => {
-		const words = { kind: "send", text: "go", images: [], origin: "person" };
+		const words = aSend("go");
 		// @ts-expect-error -- the type is what refuses it.
 		const asked: AskedCommand = words as { kind: "send" } & typeof words;
 		expect(asked).toBeDefined();

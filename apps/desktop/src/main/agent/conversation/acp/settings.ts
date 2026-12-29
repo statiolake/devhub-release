@@ -18,7 +18,11 @@ export class AcpSettings {
 		mode: EMPTY_SESSION.mode,
 	};
 
-	private effortOption: string | undefined;
+	/** The option the agent keeps each by. The model's is `model` until it says. */
+	private readonly options: {
+		model: string;
+		effort: string | undefined;
+	} = { model: "model", effort: undefined };
 
 	/** What each is now, and what the agent offers for it. */
 	get all(): Readonly<Record<SettingName, AgentSetting>> {
@@ -26,8 +30,14 @@ export class AcpSettings {
 	}
 
 	/** The `configId` the agent knows `which` by. */
-	configId(which: "model" | "effort"): string | undefined {
-		return which === "model" ? "model" : this.effortOption;
+	configId(which: Exclude<SettingName, "mode">): string | undefined {
+		return this.options[which];
+	}
+
+	/** The setting a request about `option` is of; none named: the mode's, which has a request of its own. */
+	settingOf(option: string | undefined): SettingName {
+		if (option === undefined) return "mode";
+		return option === this.options.model ? "model" : "effort";
 	}
 
 	/** `which` is `value` now, of the choices it had. */
@@ -53,7 +63,8 @@ export class AcpSettings {
 								? "effort"
 								: undefined;
 				if (which === undefined) continue;
-				if (which === "effort") this.effortOption = stringField(option, "id");
+				const id = stringField(option, "id");
+				if (which !== "mode" && id !== undefined) this.options[which] = id;
 				this.current[which] = {
 					current: stringField(option, "currentValue"),
 					choices: objectsField(option, "options").flatMap((choice) => {

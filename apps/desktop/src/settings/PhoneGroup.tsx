@@ -24,6 +24,7 @@ import { setTo } from "../model/settingsChange";
 import type { SettingsPartProps } from "./SettingRow";
 import type { WebCodeWire, WebSignInApi, WebStatusWire } from "../ipc/web";
 import { Group, Row, SwitchRow, useAttempt } from "./controls";
+import { AskButton } from "../shell/components/AskButton";
 import { failureWords } from "../shell/failure";
 import { Waiting } from "../shell/components/shell/SurfaceState";
 import { timeLength } from "../model/amounts";
@@ -48,8 +49,6 @@ function QrCode({ modules }: { readonly modules: readonly string[] }) {
       role="img"
       aria-label="スマートフォンでサインインするための QR コード"
       viewBox={`0 0 ${String(whole)} ${String(whole)}`}
-      width={240}
-      height={240}
       shapeRendering="crispEdges"
     >
       <rect width={whole} height={whole} fill="#ffffff" />
@@ -74,18 +73,21 @@ export function PhoneGroup({
 
   useEffect(() => client.onStatus(setStatus), [client]);
 
-  const show = useCallback(() => {
+  /** Counts what the code was last asked or hidden by: an answer to an earlier one is not drawn. */
+  const latest = useRef(0);
+  const show = useCallback(async () => {
+    const asked = (latest.current += 1);
     setCodeError(undefined);
-    void client.showCode().then(
-      (made) => {
-        setNow(Date.now());
-        setCode(made);
-      },
-      (failure: unknown) => {
-        setCode(undefined);
-        setCodeError(failureWords(failure));
-      },
-    );
+    try {
+      const made = await client.showCode();
+      if (asked !== latest.current) return;
+      setNow(Date.now());
+      setCode(made);
+    } catch (failure: unknown) {
+      if (asked !== latest.current) return;
+      setCode(undefined);
+      setCodeError(failureWords(failure));
+    }
   }, [client]);
 
   // The button gives way to a code many times its height: all of it is brought
@@ -101,16 +103,19 @@ export function PhoneGroup({
   const moved =
     code !== undefined && status?.url !== undefined && code.page !== status.url;
   useEffect(() => {
-    if (moved) show();
+    if (moved) void show();
   }, [moved, show]);
 
   // A code shown counts down, and a new one takes its place when it runs out.
   useEffect(() => {
     if (code === undefined) return undefined;
+    let renewing = false;
     const timer = setInterval(() => {
       const at = Date.now();
       setNow(at);
-      if (at >= code.expiresAt) show();
+      if (at < code.expiresAt || renewing) return;
+      renewing = true;
+      void show();
     }, 3_000);
     return () => {
       clearInterval(timer);
@@ -121,7 +126,7 @@ export function PhoneGroup({
     return (
       <Group heading={SETTINGS_HEADINGS.phone}>
         <Row>
-          <Waiting line label="スマートフォン用ページの状態を読み込み中…" />
+          <Waiting line label={`${PHONE_PAGE}の状態を読み込み中…`} />
         </Row>
       </Group>
     );
@@ -149,14 +154,9 @@ export function PhoneGroup({
       {status.enabled ? (
         <Row label="サインイン" help={codeError}>
           {code === undefined ? (
-            <button
-              type="button"
-              className="mac-button"
-              disabled={status.listening === undefined}
-              onClick={show}
-            >
+            <AskButton disabled={status.listening === undefined} ask={show}>
               {SHOW_QR_LABEL}
-            </button>
+            </AskButton>
           ) : (
             <div className="sf-qr-box" ref={codeBox}>
               <QrCode modules={code.modules} />
@@ -168,6 +168,7 @@ export function PhoneGroup({
                 type="button"
                 className="mac-button"
                 onClick={() => {
+                  latest.current += 1;
                   setCode(undefined);
                 }}
               >
@@ -192,15 +193,9 @@ export function PhoneGroup({
             </ul>
           )}
           {status.sessions.length > 0 ? (
-            <button
-              type="button"
-              className="mac-button"
-              onClick={() => {
-                signOut.attempt(client.signOutAll());
-              }}
-            >
+            <AskButton ask={() => signOut.attempt(client.signOutAll())}>
               すべてのスマートフォンをサインアウト
-            </button>
+            </AskButton>
           ) : null}
         </div>
       </Row>

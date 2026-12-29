@@ -9,6 +9,7 @@
 
 import { positionAtWantX } from "../change";
 import type {
+  OnLine,
   ChangeContext,
   LineX,
   MotionContext,
@@ -35,7 +36,7 @@ export function onLine(
   ctx: Pick<ChangeContext, "option" | "cursors">,
   index: number,
   lineNumber: number,
-): { readonly lineNumber: number; readonly x: LineX } {
+): OnLine {
   return { lineNumber, x: startOfLine(ctx, ctx.cursors.cursors[index]) };
 }
 

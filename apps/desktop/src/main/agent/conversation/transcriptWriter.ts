@@ -37,6 +37,7 @@ import {
 	type ConversationState,
 	type Denial,
 	type EntryId,
+	type NoticeEntry,
 	type McpState,
 	type RunningTask,
 	type SessionAsk,
@@ -82,6 +83,7 @@ import {
 } from "./hostOver.js";
 import { UnreadableMark } from "./journalMarks.js";
 import type { AdapterStep } from "./protocolAdapter.js";
+import type { DrawnMessages } from "./claude/drawnMessages.js";
 
 /** What differs between the protocols. The names are asked each time: a CLI names itself only once it is greeted. */
 export interface TranscriptWriterOptions {
@@ -104,7 +106,7 @@ export interface TranscriptWriterOptions {
 	/** Whether its CLI runs on a plan, as far as it says: on an API key it meets no limit of a plan's (`TurnStopped`). */
 	readonly onPlan: () => boolean;
 	/** Whether the protocol took back what `event` would draw on: then it is not told. Asked once an event. */
-	readonly takenBack?: (event: ConversationEvent) => boolean;
+	readonly takenBack?: DrawnMessages["takenBack"];
 	/** What the protocol ends before a notice is drawn, for one whose message goes on until something else is. */
 	readonly beforeNotice?: () => void;
 }
@@ -676,13 +678,11 @@ export class TranscriptWriter {
 		words: NoticeLine,
 		said: string | undefined,
 		raw?: JsonValue,
-		more: {
-			/** The call it is told under; the conversation itself when absent. */
-			readonly parent?: EntryId | null;
-			/** An id of its own, in place of the next (`noticeId`). */
-			readonly id?: EntryId;
-			/** What it says was taken back, kept folded in it. */
-			readonly folded?: readonly TranscriptEntry[];
+		/**
+		 * With no `parent` it is told in the conversation itself, not under a
+		 * call; with no `id` it takes the next (`noticeId`).
+		 */
+		more: Partial<Pick<NoticeEntry, "parent" | "id" | "folded">> & {
 			/** The caller logged it already, in its own words. */
 			readonly logged?: boolean;
 		} = {},

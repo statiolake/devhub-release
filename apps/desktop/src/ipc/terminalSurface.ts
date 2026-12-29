@@ -7,13 +7,13 @@
 
 import type { IssueContext } from "../model/issueReferences.js";
 import { call, family, push } from "./calls.js";
-import { fileRange } from "./conversation.js";
+import { filePlace } from "./conversation.js";
 import { flag, kinds, optional, type Taken, takes, text } from "./takes.js";
 import { terminalSurface } from "./terminal.js";
 
 /** A link of a terminal's output: a file its text names, or a web page. */
 const link = kinds("kind", {
-	file: { path: text, range: optional(fileRange) },
+	file: { path: text, range: optional(filePlace) },
 	url: { url: text },
 });
 export type TerminalLinkWire = Taken<typeof link>;

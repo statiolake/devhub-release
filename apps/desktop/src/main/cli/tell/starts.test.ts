@@ -2,6 +2,7 @@
  * A start for a task: the agent is the task's from the first reading of it.
  */
 
+import { itemAt } from "../../../model/github.testKit.js";
 import { anAgentId } from "../../../model/ids.testKit.js";
 import type { TaskId } from "../../../model/orchestrationIds.js";
 import { bothRead } from "../../../model/refusal.js";
@@ -112,6 +113,40 @@ describe("a start with a task is never untasked, not for an instant", () => {
 		expect(ports.contexts).toEqual([{ role: "worker", task: task.id }]);
 	});
 
+	it("closes again the agent whose task was closed, or got its member, while it started", async () => {
+		const line = (id: TaskId) => [
+			"agent",
+			"new",
+			"--workspace",
+			"w1",
+			"--profile",
+			"claude",
+			"--managed",
+			"--name",
+			"login",
+			"--task",
+			String(id),
+		];
+		for (const meanwhile of ["closed", "taken"] as const) {
+			const { ports, service, task } = liveWorld();
+			const create = ports.createAgent.bind(ports);
+			ports.createAgent = async (...of) => {
+				const id = await create(...of);
+				if (meanwhile === "closed")
+					ports.store.close(task.id, { what: "外す" }, 0);
+				else ports.service.tasks.bindTask(task.id, anAgentId("aaaa1111-0000"));
+				return id;
+			};
+			await expect(
+				carriedOut(ports, service, line(task.id), coordinator),
+			).rejects.toThrow("始めたエージェントは閉じました");
+			expect(ports.calls).toContain("stop new-agent");
+			if (meanwhile === "taken")
+				expect(bound(ports, task.id)).toEqual(["aaaa1111-0000"]);
+			else expect(ports.store.task(task.id)).toBeUndefined();
+		}
+	});
+
 	it("never starts a second agent for a task, whatever its name (the sim's F2: two member-1 on one task)", async () => {
 		const { ports, service, task } = liveWorld();
 		const start = (name: string) =>
@@ -190,7 +225,7 @@ describe("a start with a task is never untasked, not for an instant", () => {
 		const { ports, service } = liveWorld();
 		const task = ports.service.tasks.newTask({
 			title: "Fix",
-			issue: "https://github.com/o/r/issues/123",
+			issue: itemAt("https://github.com/o/r/issues/123"),
 		});
 		await carriedOut(
 			ports,

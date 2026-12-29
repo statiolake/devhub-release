@@ -13,11 +13,11 @@
  * normalised here: `lineComment` may be a string or `{ comment, noIndent }`.
  */
 
+import type { SettingValue } from "../../model/settingLayers";
 import { baseName } from "../../model/pathNames";
 import { vimError } from "../../model/vimErrors";
 import type { Language, Languages } from "../core/languageFeatures";
 import type { OptionBinding } from "../core/optionStore";
-import type { OptionValue } from "../core/context";
 import { languageInternals, monaco } from "./load";
 
 interface FoldingRules {
@@ -96,14 +96,14 @@ export function filetypeBinding(
 ): OptionBinding {
   return {
     get: (buffer) => model(buffer)?.getLanguageId() ?? "plaintext",
-    set: (buffer, value: OptionValue) => {
+    set: (buffer, value: SettingValue) => {
       const id = resolveLanguage(String(value));
       if (id === undefined)
         return vimError.argument(
           `editor.language ${String(value)} (その言語はありません)`,
-        );
+        ).words;
       const m = model(buffer);
-      if (!m) return "E: このバッファにはまだテキストがありません";
+      if (!m) return "このバッファにはまだテキストがありません";
       monaco.editor.setModelLanguage(m, id);
       return undefined;
     },

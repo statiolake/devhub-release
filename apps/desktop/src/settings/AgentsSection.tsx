@@ -128,7 +128,7 @@ export function AgentsSection({
 
           <Group heading="引数">{row("args", { wide: true })}</Group>
 
-          <Group heading="環境" note="このマシンにだけ保存する。">
+          <Group heading={ENVIRONMENT} note="このマシンにだけ保存する。">
             <WideRow>
               <EnvironmentList
                 env={profile.env}
@@ -144,6 +144,8 @@ export function AgentsSection({
     </Collection>
   );
 }
+
+const ENVIRONMENT = "環境";
 
 /** A variable a profile adds, as its row has it. */
 type Variable = readonly [name: string, value: string];
@@ -170,7 +172,7 @@ function EnvironmentList({
   const nth = (index: number) => `環境変数 ${String(index + 1)}`;
   return (
     <EntryList<Variable>
-      label="環境"
+      label={ENVIRONMENT}
       addLabel="変数を追加"
       empty="環境変数はまだない。"
       removeLabel={([name], index) =>

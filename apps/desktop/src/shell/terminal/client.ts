@@ -24,9 +24,6 @@ export type {
   TerminalSize,
 } from "../../ipc/terminal";
 
-/** The transport is exactly what the preload exposes; tests supply a fake. */
-export type TerminalTransport = DevhubTerminalApi;
-
 export interface TerminalClient {
   readonly channelId: string;
   /** `onMessage`: the control client's news (`ControlToPage`), in order. */
@@ -51,7 +48,7 @@ export interface TerminalClient {
  * The bridge the preload installed. Its absence means the page was loaded
  * without its preload, which is not a state a terminal can work around.
  */
-export function devhubTerminal(): TerminalTransport {
+export function devhubTerminal(): DevhubTerminalApi {
   return surfaceBridge().terminal;
 }
 
@@ -72,7 +69,7 @@ export function newTerminalChannelId(): string {
 
 export function createTerminalClient(
   channelId: string = newTerminalChannelId(),
-  transport: TerminalTransport = devhubTerminal(),
+  transport: DevhubTerminalApi = devhubTerminal(),
 ): TerminalClient {
   return {
     channelId,

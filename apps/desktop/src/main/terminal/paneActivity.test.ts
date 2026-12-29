@@ -61,7 +61,8 @@ interface Sample {
 /** A terminal's PTY as the listing gives it. */
 function sample(overrides: Sample = {}): TerminalPty {
 	const command = overrides.command ?? "zsh";
-	const exited = overrides.dead === true ? { exited: { status: 0 } } : {};
+	const exited =
+		overrides.dead === true ? { exited: { code: 0, signal: null } } : {};
 	const jobs =
 		overrides.stopped === undefined
 			? undefined

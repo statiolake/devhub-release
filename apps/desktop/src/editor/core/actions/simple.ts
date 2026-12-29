@@ -7,15 +7,21 @@
  *
  * `r{char}` replaces `count` characters from the cursor with `char`, and
  * fails (as Vim beeps) where any cursor has fewer than `count` characters
- * left on its line. `r<CR>` replaces them with one line break. The cursor
- * ends on the last replaced character (`r<CR>`: at the start of the new
- * line).
+ * left on its line. The cursor ends on the last replaced character.
+ * `r<CR>` replaces them, and the blanks after them, with one line break
+ * ('autoindent'): the new line takes the indent, and the cursor is where
+ * `<Esc>` leaves it, one character left of the text. Neovim's stays on the
+ * text when that is a single character: what is left of the way its `<Esc>`
+ * looks for an indent nothing was typed after, not a rule of `r`.
  */
 
 import { rangeInLine } from "../../../model/rangeInLine";
+import { charRange } from "../targets";
+import { rangeEnd, rangeStart } from "../types";
 import { tabAt } from "../options/indent";
 import { defineAction, defineAlias } from "../registry";
-import { graphemeStart, nextGrapheme } from "../text";
+import { newLineIndent } from "../indents";
+import { graphemeStart, nextGrapheme, withoutIndent } from "../text";
 
 export const deleteChar = defineAlias({
   id: "deleteChar",
@@ -108,6 +114,13 @@ export const yankToLineEnd = defineAlias({
   to: "y$",
 });
 
+/** The characters of one line `r` replaces. */
+interface Replaced {
+  readonly lineNumber: number;
+  readonly startColumn: number;
+  readonly endColumn: number;
+}
+
 export const replaceChar = defineAction({
   id: "replaceChar",
   title: "カーソル位置の文字を置き換える",
@@ -122,6 +135,12 @@ export const replaceChar = defineAction({
       return;
     }
     const lineBreak = typed === "\r";
+    // The break and the line's indent after it ('autoindent'), where text follows.
+    const broken = ({ lineNumber, startColumn, endColumn }: Replaced) => {
+      const text = ctx.buffer.getLineContent(lineNumber);
+      const indent = newLineIndent(ctx, text.slice(0, startColumn - 1));
+      return endColumn > text.length ? "\n" : `\n${indent}`;
+    };
     // every cursor needs `count` characters; check before any edit
     const ranges = ctx.cursors.cursors.map((cursor) => {
       const { lineNumber, column } = cursor.head;
@@ -136,14 +155,15 @@ export const replaceChar = defineAction({
         if (end >= text.length) return undefined;
         end = nextGrapheme(text, end);
       }
+      if (lineBreak) end = text.length - withoutIndent(text.slice(end)).length;
       return { lineNumber, startColumn: start + 1, endColumn: end + 1 };
     });
     if (ranges.some((r) => r === undefined)) {
       ctx.fail();
       return;
     }
-    ranges.forEach((range, index) => {
-      if (range === undefined) return;
+    const edits = ranges.flatMap((range, index) => {
+      if (range === undefined) return [];
       let tabs = "";
       if (typed === "\t") {
         const at = range.startColumn - 1;
@@ -153,17 +173,30 @@ export const replaceChar = defineAction({
       }
       const edit = ctx.edit(
         rangeInLine(range.lineNumber, range.startColumn, range.endColumn),
-        lineBreak ? "\n" : typed === "\t" ? tabs : typed.repeat(count),
+        lineBreak ? broken(range) : typed === "\t" ? tabs : typed.repeat(count),
       );
       ctx.placeCursor(index, (after) => {
         const end = after.rangeOf(edit);
         return lineBreak
-          ? { lineNumber: end.startLineNumber + 1, column: 1 }
+          ? {
+              lineNumber: end.endLineNumber,
+              column: Math.max(1, end.endColumn - 1),
+            }
           : {
               lineNumber: end.endLineNumber,
               column: end.endColumn - typed.length,
             };
       });
+      return [edit];
     });
+    // A break is typed: `']` is after it, as after what an insert types.
+    if (lineBreak)
+      ctx.markChanged((after) =>
+        edits.flatMap((edit) => {
+          const put = after.rangeOf(edit);
+          const [start, end] = [rangeStart(put), rangeEnd(put)];
+          return [charRange(start, start), charRange(end, end)];
+        }),
+      );
   },
 });

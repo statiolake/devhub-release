@@ -3,11 +3,12 @@
  * round, given up on, and followed again when the person asks.
  */
 
+import { failureOf } from "../../../model/failure.testKit.js";
 import { HandClock } from "../../../model/clock.testKit.js";
 import type { Clock } from "../../../model/clock.js";
 import { sessionId } from "../../../model/ids.js";
 import { SLEEP_OFF } from "./sleepPlan.js";
-import { conversationWith } from "./ports.testKit.js";
+import { conversationWith, claudeOn } from "./ports.testKit.js";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
 	settle,
@@ -35,13 +36,13 @@ import {
 	unreachableFailure,
 } from "../../runtime/sshFailures.js";
 
+const kinds = (conversation: AgentConversation) =>
+	conversation.reading().transcript.entries.map((each) => each.kind);
+
 describe("a journal stream that is lost", () => {
 	it("is read as lost, and attaching again continues from where it stopped", async () => {
 		const host = new FakeHost();
-		const conversation = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-a"),
-		});
+		const conversation = claudeOn(host);
 		host.failAfter = 1;
 		host.print(
 			JSON.stringify({
@@ -143,10 +144,7 @@ describe("a failure that is neither the host's nor the protocol's", () => {
 	it("stops the conversation and is read as a failure of this Agent, not of the round", async () => {
 		const host = new FakeHost();
 		host.sentLog = () => Promise.reject(new TypeError("a bug of DevHub's own"));
-		const conversation = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-a"),
-		});
+		const conversation = claudeOn(host);
 		conversation.start();
 		await settle();
 		const reading = conversation.reading();
@@ -186,11 +184,8 @@ describe("following again after the machine failed it", () => {
 	}
 
 	function conversationOn(host: FakeHost): AgentConversation {
-		return conversationWith({ host, adapter: new ClaudeAdapter("boot-a") });
+		return claudeOn(host);
 	}
-
-	const kinds = (conversation: AgentConversation) =>
-		conversation.reading().transcript.entries.map((each) => each.kind);
 
 	it("is offered for it, and clears the failure without following until the round does", async () => {
 		const host = timingOut(1);
@@ -493,15 +488,6 @@ describe("a command the machine did not answer", () => {
 	afterEach(() => {
 		console_.restore();
 	});
-
-	const kinds = (conversation: AgentConversation) =>
-		conversation.reading().transcript.entries.map((each) => each.kind);
-
-	const failureOf = (work: Promise<unknown>) =>
-		work.then(
-			() => undefined,
-			(failure: unknown) => failure,
-		);
 
 	it("is the link's failure when the machine failed it, read or write alike, and anything else is not", async () => {
 		const machine = new FakeMachine();
@@ -955,10 +941,7 @@ describe("a command the machine did not answer", () => {
 		const link = new HostLink(machine, STATE);
 		timesOut(machine, "markIdle");
 		host.markIdle = (offset, ago) => link.markIdle(offset, ago);
-		const conversation = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-a"),
-		});
+		const conversation = claudeOn(host);
 		conversation.start();
 		await settle();
 		expect(machine.asked).toContain("markIdle");

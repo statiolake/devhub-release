@@ -36,6 +36,7 @@
 import { toggled } from "../../model/toggled";
 import { stepTo } from "../accessibility/roleKeys";
 import { useCallback, useRef, useState, type KeyboardEvent } from "react";
+import { isAlone } from "../../model/keyPress";
 import type { UsedOfMachine } from "../../model/facts";
 import { Dialog } from "../components/shell/Dialog";
 import { type Fact, Facts, Reach } from "../components/shell/Facts";
@@ -53,7 +54,14 @@ import {
   trustsUnit,
 } from "../../model/trust";
 import type { TrustReviewWire } from "../../ipc/trust";
-import { changedFacts, identityFacts, unitFacts } from "./trustWords";
+import {
+  changedFacts,
+  identityFacts,
+  unitFacts,
+  MACHINE_LABEL,
+  FOUND_IN,
+  belowWords,
+} from "./trustWords";
 import { useInitialFocus } from "./initialFocus";
 import { isWithin } from "../../model/pathWithin";
 import { machineLabel } from "../../model/machineName";
@@ -88,7 +96,7 @@ function saidOf(
   const machine = machineLabel(trustMachine(item), hostname);
   const asked = [
     { label: "依頼元", values: requesters.map(({ name }) => name) },
-    { label: "マシン", values: [machine] },
+    { label: MACHINE_LABEL, values: [machine] },
   ];
   if (item.kind === "unit") {
     const { unit, because = [] } = item;
@@ -147,31 +155,17 @@ function saidOf(
         ],
       },
       ...asked,
-      { label: "検出場所", values: [server.file] },
+      { label: FOUND_IN, values: [server.file] },
     ],
   };
 }
 
-/** What `waits` says goes on, as a sentence ends with it and as it goes on. */
-const GOES_ON: Readonly<
-  Record<TrustWaits, readonly [ends: string, goesOn: string]>
-> = {
-  build: [
-    "Dev Container をビルドするかの確認に進みます",
-    "Dev Container をビルドするかの確認に進み",
-  ],
-  agent: [
-    "待っているエージェントが起動します",
-    "待っているエージェントが起動し",
-  ],
-  editor: [
-    "言語サーバーと拡張機能がフォルダの設定で動きます",
-    "言語サーバーと拡張機能がフォルダの設定で動き",
-  ],
-  git: [
-    "DevHub の Git がリポジトリの指定するプログラムを使います",
-    "DevHub の Git がリポジトリの指定するプログラムを使い",
-  ],
+/** What `waits` says goes on, as far as its verb: ます ends the last. */
+const GOES_ON: Readonly<Record<TrustWaits, string>> = {
+  build: "Dev Container をビルドするかの確認に進み",
+  agent: "待っているエージェントが起動し",
+  editor: "言語サーバーと拡張機能がフォルダの設定で動き",
+  git: "DevHub の Git がリポジトリの指定するプログラムを使い",
 };
 
 /** What waits now, and what becomes of a server that is not trusted. */
@@ -181,13 +175,11 @@ function whatWaits(entries: readonly TrustEntry[]): string {
       requesters.some((each) => each.waits === one),
     ),
   );
-  const goesOn = waits
-    .map((one, index) => GOES_ON[one][index === waits.length - 1 ? 0 : 1])
-    .join("、");
+  const goesOn = waits.map((one) => GOES_ON[one]).join("、");
   const leftOut = entries.some(({ item }) => item.kind === "mcp-server")
     ? "信頼しないサーバーは、CLI が許す範囲で除外します。"
     : "";
-  return `信頼すると、${goesOn}。${leftOut}`;
+  return `信頼すると、${goesOn}ます。${leftOut}`;
 }
 
 /** The button for `item` alone, trusted as itself or as everything under a folder above. */
@@ -196,6 +188,12 @@ function trustsOne(item: TrustItem, parent: string | undefined): string {
   return item.kind === "unit"
     ? trustsUnit(item.unit)
     : "この MCP サーバーを信頼";
+}
+
+/** The parent a row chose, and that row. */
+interface CoveringRow {
+  readonly parent: string;
+  readonly by: string;
 }
 
 /**
@@ -207,24 +205,26 @@ function coveredBy(
   entries: readonly TrustEntry[],
   checked: ReadonlySet<string>,
   scopes: ReadonlyMap<string, string>,
-): Map<string, { readonly parent: string; readonly by: string }> {
-  const parents: { machine: MachineId; parent: string; key: string }[] = [];
+): Map<string, CoveringRow> {
+  const parents: { machine: MachineId; row: CoveringRow }[] = [];
   for (const { item } of entries) {
     const parent = scopes.get(item.key);
     if (item.kind === "unit" && checked.has(item.key) && parent !== undefined)
-      parents.push({ machine: item.unit.machine, parent, key: item.key });
+      parents.push({
+        machine: item.unit.machine,
+        row: { parent, by: item.key },
+      });
   }
-  const covered = new Map<string, { parent: string; by: string }>();
+  const covered = new Map<string, CoveringRow>();
   for (const { item } of entries) {
     if (item.kind !== "unit") continue;
     const by = parents.find(
-      (each) =>
-        each.key !== item.key &&
-        each.machine === item.unit.machine &&
-        isWithin(item.realFolder, each.parent),
+      ({ machine, row }) =>
+        row.by !== item.key &&
+        machine === item.unit.machine &&
+        isWithin(item.realFolder, row.parent),
     );
-    if (by !== undefined)
-      covered.set(item.key, { parent: by.parent, by: by.key });
+    if (by !== undefined) covered.set(item.key, by.row);
   }
   return covered;
 }
@@ -282,7 +282,7 @@ export function TrustReview({ review, onAnswer }: TrustReviewProps) {
 
   /** Where a key moves to from row `at`, or from the list itself (`undefined`). */
   const moveKeys = (event: KeyboardEvent, at: number | undefined) => {
-    const to = stepTo(event.key, at ?? current, entries.length);
+    const to = stepTo(event, at ?? current, entries.length);
     if (to === undefined) return;
     event.preventDefault();
     move(at === undefined && event.key.startsWith("Arrow") ? current : to);
@@ -360,7 +360,7 @@ export function TrustReview({ review, onAnswer }: TrustReviewProps) {
               <Facts facts={said.facts} />
               {cover !== undefined ? (
                 <span className="mac-caption">
-                  「{cover.parent} 以下をすべて」に含まれる（
+                  「{belowWords(cover.parent)}」に含まれる（
                   {coverPath?.kind === "unit" ? coverPath.folder : ""}{" "}
                   で選択）。
                 </span>
@@ -412,7 +412,7 @@ export function TrustReview({ review, onAnswer }: TrustReviewProps) {
               onKeyDown={(event) => {
                 // The scope popup keeps its own keys.
                 if ((event.target as HTMLElement).tagName === "SELECT") return;
-                if (event.key === " ") {
+                if (event.key === " " && isAlone(event)) {
                   event.preventDefault();
                   if (cover === undefined) toggle(key);
                 } else moveKeys(event, index);
@@ -474,7 +474,7 @@ function Scope({
         <option value="">{itself}</option>
         {ancestors.map((ancestor) => (
           <option key={ancestor} value={ancestor}>
-            {ancestor} 以下をすべて
+            {belowWords(ancestor)}
           </option>
         ))}
       </select>

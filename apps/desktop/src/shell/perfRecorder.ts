@@ -97,10 +97,10 @@ function start(): void {
       at: origin + one.startTime,
       kind: one.name,
       target: describe(one.target ?? null),
-      total: one.duration,
-      inputDelay: Math.max(0, one.processingStart - one.startTime),
-      handlers: Math.max(0, one.processingEnd - one.processingStart),
-      presentation: Math.max(0, end - one.processingEnd),
+      totalMs: one.duration,
+      inputDelayMs: Math.max(0, one.processingStart - one.startTime),
+      handlersMs: Math.max(0, one.processingEnd - one.processingStart),
+      presentationMs: Math.max(0, end - one.processingEnd),
     });
   };
   observe("long-animation-frame", (entries) => {
@@ -114,10 +114,10 @@ function start(): void {
     const renderAt = one.renderStart > 0 ? one.renderStart : styleAt;
     frames.add({
       at: origin + one.startTime,
-      duration: one.duration,
-      script,
-      styleLayout: Math.max(0, end - styleAt),
-      render: Math.max(0, styleAt - renderAt),
+      durationMs: one.duration,
+      scriptMs: script,
+      styleLayoutMs: Math.max(0, end - styleAt),
+      renderMs: Math.max(0, styleAt - renderAt),
       ...(top === undefined
         ? {}
         : {

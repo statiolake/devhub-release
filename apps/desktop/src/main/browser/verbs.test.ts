@@ -292,6 +292,9 @@ describe("the CLI: Playwright MCP's tools, as verbs", () => {
 		});
 		expect(() => parseKey("Hyper+a")).toThrow(/は修飾キーではありません/u);
 		expect(() => parseKey("Enterr")).toThrow(/はキーではありません/);
+		// The function keys the sentence names are the ones taken.
+		expect(parseKey("F24")).toMatchObject({ key: { code: "F24" } });
+		expect(() => parseKey("F25")).toThrow(/F1…F24/);
 	});
 
 	it("takes refs as Chromium's own node ids, the same in every snapshot", () => {

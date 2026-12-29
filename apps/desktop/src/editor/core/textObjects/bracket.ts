@@ -4,8 +4,10 @@
  *
  * - On an opening bracket the pair is that bracket's; on a closing one it is
  *   the pair it closes.
- * - A bracket after a backslash is not counted; one in quotes is, as in
- *   Vim, where only `%` and its kind know of quotes (`motions/bracket.ts`).
+ * - A bracket after a backslash is not counted. The open bracket is looked
+ *   for whatever the quotes, its close as `%` finds it from there
+ *   (`motions/bracket.ts` `closeOf`), past those in quotes: Vim's
+ *   `current_block` does the same.
  * - `i` leaves out the brackets; where the open bracket ends its line, the
  *   text starts on the next line, and where the close bracket has only
  *   blanks before it, the text ends on the line before. When that leaves
@@ -18,107 +20,83 @@
  * - In visual mode the next pair out that holds more than the selection.
  */
 
+import type { At } from "../textWalk";
 import type { Lines } from "../buffer";
 import type { TypedRange } from "../context";
+import { BRACKETS, type BracketPair } from "../brackets";
+import { closeOf } from "../motions/bracket";
 import { defineTextObject } from "../registry";
 import { afterGrapheme, endOf, startOf } from "../targets";
 import { isBlankLine, isEscaped } from "../text";
-import type { Pos } from "../types";
-import { comparePos, order } from "../types";
-
-/** A position as a line and a 0-based UTF-16 index. */
-interface At {
-  readonly line: number;
-  readonly index: number;
-}
-
-interface Pair {
-  readonly open: string;
-  readonly close: string;
-}
+import { type Pos, comparePos, order } from "../types";
 
 class Scanner {
   constructor(
     private readonly lines: Lines,
-    private readonly pair: Pair,
+    private readonly pair: BracketPair,
   ) {}
 
   /** The bracket at `p` when it is one that counts. */
-  bracketAt({ line, index }: At): string | undefined {
+  bracketAt({ line, col }: At): string | undefined {
     const text = this.lines.getLineContent(line);
-    const c = text[index] as string | undefined;
+    const c = text[col] as string | undefined;
     if (c !== this.pair.open && c !== this.pair.close) return undefined;
-    return isEscaped(text, index) ? undefined : c;
+    return isEscaped(text, col) ? undefined : c;
   }
 
   /** The unmatched open bracket before `from` (exclusive). */
   findOpen(from: At): At | undefined {
     let depth = 0;
     let line = from.line;
-    let index = from.index - 1;
+    let col = from.col - 1;
     for (;;) {
-      for (; index >= 0; index--) {
-        const c = this.bracketAt({ line, index });
+      for (; col >= 0; col--) {
+        const c = this.bracketAt({ line, col });
         if (c === this.pair.close) depth++;
         else if (c === this.pair.open) {
-          if (depth === 0) return { line, index };
+          if (depth === 0) return { line, col };
           depth--;
         }
       }
       if (--line < 1) return undefined;
-      index = this.lines.getLineContent(line).length - 1;
+      col = this.lines.getLineContent(line).length - 1;
     }
   }
 
   /** The `count`th bracket opened after `from` (exclusive) and still open there. */
   findNextOpen(from: At, count: number): At | undefined {
     let depth = 0;
-    let index = from.index + 1;
+    let col = from.col + 1;
     for (let { line } = from; line <= this.lines.getLineCount(); line++) {
       const length = this.lines.getLineContent(line).length;
-      for (; index < length; index++) {
-        const c = this.bracketAt({ line, index });
+      for (; col < length; col++) {
+        const c = this.bracketAt({ line, col });
         if (c === this.pair.close) depth = Math.max(0, depth - 1);
         else if (c === this.pair.open && ++depth === count)
-          return { line, index };
+          return { line, col };
       }
-      index = 0;
+      col = 0;
     }
     return undefined;
   }
-
-  /** The close bracket that matches `open`. */
-  findClose(open: At): At | undefined {
-    let depth = 0;
-    let line = open.line;
-    let index = open.index + 1;
-    const count = this.lines.getLineCount();
-    for (;;) {
-      const length = this.lines.getLineContent(line).length;
-      for (; index < length; index++) {
-        const c = this.bracketAt({ line, index });
-        if (c === this.pair.open) depth++;
-        else if (c === this.pair.close) {
-          if (depth === 0) return { line, index };
-          depth--;
-        }
-      }
-      if (++line > count) return undefined;
-      index = 0;
-    }
-  }
 }
 
-const toPos = (p: At): Pos => ({ lineNumber: p.line, column: p.index + 1 });
+const toPos = (p: At): Pos => ({ lineNumber: p.line, column: p.col + 1 });
+
+/** Where the pair opened at `open` closes. */
+function findClose(lines: Lines, open: At, pair: BracketPair): At | undefined {
+  const close = closeOf(lines, toPos(open), pair);
+  return close && { line: close.lineNumber, col: close.column - 1 };
+}
 
 function charRange(start: At, end: At): TypedRange {
   return {
     type: "char",
     range: {
       startLineNumber: start.line,
-      startColumn: start.index + 1,
+      startColumn: start.col + 1,
       endLineNumber: end.line,
-      endColumn: end.index + 1,
+      endColumn: end.col + 1,
     },
   };
 }
@@ -130,15 +108,14 @@ function rangeOf(
   close: At,
   inner: boolean,
 ): TypedRange {
-  if (!inner)
-    return charRange(open, { line: close.line, index: close.index + 1 });
+  if (!inner) return charRange(open, { line: close.line, col: close.col + 1 });
   const openText = lines.getLineContent(open.line);
   const start: At =
-    open.index + 1 >= openText.length
-      ? { line: open.line + 1, index: 0 }
-      : { line: open.line, index: open.index + 1 };
+    open.col + 1 >= openText.length
+      ? { line: open.line + 1, col: 0 }
+      : { line: open.line, col: open.col + 1 };
   const closeText = lines.getLineContent(close.line);
-  if (!isBlankLine(closeText.slice(0, close.index)))
+  if (!isBlankLine(closeText.slice(0, close.col)))
     return charRange(start, close);
   // The close bracket starts its line (after blanks): the text ends on the
   // line before, past the lines of blanks only.
@@ -149,16 +126,16 @@ function rangeOf(
     else break;
   }
   if (endLine < start.line) return charRange(start, start);
-  if (start.index === 0 && start.line > open.line)
-    return { type: "line", startLine: start.line, endLine };
+  if (start.col === 0 && start.line > open.line)
+    return { type: "line", lines: { start: start.line, end: endLine } };
   return charRange(start, {
     line: endLine,
-    index: lines.getLineContent(endLine).length,
+    col: lines.getLineContent(endLine).length,
   });
 }
 
 function pairObject(
-  pair: Pair,
+  pair: BracketPair,
   ctx: Parameters<Parameters<typeof defineTextObject>[0]["run"]>[0],
   cursor: Parameters<Parameters<typeof defineTextObject>[0]["run"]>[1],
   count: number,
@@ -167,7 +144,7 @@ function pairObject(
   const inner = ctx.objectKind === "inner";
   const visual = comparePos(cursor.anchor, cursor.head) !== 0;
   const [first, last] = order(cursor.anchor, cursor.head);
-  const from: At = { line: first.lineNumber, index: first.column - 1 };
+  const from: At = { line: first.lineNumber, col: first.column - 1 };
   const scan = new Scanner(lines, pair);
   const selectionEnd = afterGrapheme(lines, last);
 
@@ -175,7 +152,7 @@ function pairObject(
     scan.bracketAt(from) === pair.open ? from : scan.findOpen(from);
   let remaining = count;
   for (; open; open = scan.findOpen(open)) {
-    const close = scan.findClose(open);
+    const close = findClose(lines, open, pair);
     if (!close) continue;
     const found = rangeOf(lines, open, close, inner);
     if (visual) {
@@ -194,34 +171,30 @@ function pairObject(
   }
   if (visual || remaining < count) return undefined;
   open = scan.findNextOpen(from, count);
-  const close = open && scan.findClose(open);
+  const close = open && findClose(lines, open, pair);
   return open && close && rangeOf(lines, open, close, inner);
 }
 
 export const paren = defineTextObject({
   id: "paren",
   keys: ["(", ")", "b"],
-  run: (ctx, cursor, count) =>
-    pairObject({ open: "(", close: ")" }, ctx, cursor, count),
+  run: (ctx, cursor, count) => pairObject(BRACKETS.paren, ctx, cursor, count),
 });
 
 export const brace = defineTextObject({
   id: "brace",
   keys: ["{", "}", "B"],
-  run: (ctx, cursor, count) =>
-    pairObject({ open: "{", close: "}" }, ctx, cursor, count),
+  run: (ctx, cursor, count) => pairObject(BRACKETS.brace, ctx, cursor, count),
 });
 
 export const bracket = defineTextObject({
   id: "bracket",
   keys: ["[", "]"],
-  run: (ctx, cursor, count) =>
-    pairObject({ open: "[", close: "]" }, ctx, cursor, count),
+  run: (ctx, cursor, count) => pairObject(BRACKETS.bracket, ctx, cursor, count),
 });
 
 export const angle = defineTextObject({
   id: "angle",
   keys: ["<lt>", ">"],
-  run: (ctx, cursor, count) =>
-    pairObject({ open: "<", close: ">" }, ctx, cursor, count),
+  run: (ctx, cursor, count) => pairObject(BRACKETS.angle, ctx, cursor, count),
 });

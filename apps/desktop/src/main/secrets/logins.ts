@@ -21,6 +21,7 @@
  * only.
  */
 
+import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
 import { sha256Hex } from "../../model/sha256.js";
 import type { Login } from "../../model/login.js";
 import { isWebAddress } from "../../model/outsideLinks.js";
@@ -31,6 +32,7 @@ import type { FileSaid } from "../storage/fileSaid.js";
 import {
 	devhubRef,
 	namedStoredRef,
+	nameWords,
 	SECRETS_PAGE,
 	type DevhubRef,
 	namespaceOf,
@@ -40,11 +42,21 @@ import { storeSecret, type SecretStore } from "./secretStore.js";
 import { SecretRecords, FILE_LEFT_ALONE } from "./secretRecords.js";
 import type { SecretValue } from "./secretValue.js";
 import { Refusal } from "../../model/refusal.js";
+import { oneAtATime } from "../../model/inTurn.js";
+import { listed } from "../../model/cutText.js";
 
 /** One entry of DevHub's own: nothing in it is secret. */
 export interface LoginRecord extends Login {
 	/** Where its password is: `devhub://<namespace>/<name>`. */
 	readonly ref: DevhubRef;
+}
+
+/** Whether `login` is the one of `user` on exactly `origin`. */
+export function isLoginOf(
+	login: Login,
+	{ user, origin }: { readonly user: string; readonly origin: string },
+): boolean {
+	return login.user === user && login.origins.includes(origin);
 }
 
 /** An entry as it is given to be kept, its reference still text (`checkRecord`). */
@@ -122,6 +134,13 @@ export function matchOrigin(
 	return "domain";
 }
 
+/** A login of a page's site, by which of its origins, and whether that is the page's own. */
+export interface LoginMatch<T> {
+	readonly item: T;
+	readonly origin: string;
+	readonly exact: boolean;
+}
+
 /**
  * The records that are logins of the page at `pageUrl`: exact origins
  * first, then the registrable domain's, in the book's order; and those of
@@ -131,15 +150,11 @@ export function matchLogins<T extends { readonly origins: readonly string[] }>(
 	items: readonly T[],
 	pageUrl: string,
 ): {
-	readonly matches: readonly {
-		readonly item: T;
-		readonly origin: string;
-		readonly exact: boolean;
-	}[];
+	readonly matches: readonly LoginMatch<T>[];
 	readonly insecure: readonly T[];
 } {
-	const exact: { item: T; origin: string; exact: boolean }[] = [];
-	const domain: { item: T; origin: string; exact: boolean }[] = [];
+	const exact: LoginMatch<T>[] = [];
+	const domain: LoginMatch<T>[] = [];
 	const insecure: T[] = [];
 	for (const item of items) {
 		const found = item.origins
@@ -164,6 +179,13 @@ export type LoginChange = Partial<Login>;
 
 /** `<state>/logins.json`: DevHub's login records (`secretRecords.ts`). */
 export class LoginBook extends SecretRecords<LoginRecord> {
+	/**
+	 * An entry is two writes, its record and its password, so what changes one
+	 * is over before the next begins: else the record of one and the password
+	 * of another are left, or one taken back takes the other's record.
+	 */
+	readonly inTurn = oneAtATime();
+
 	constructor(path: string, onUnread?: (said: FileSaid) => void) {
 		super(
 			path,
@@ -254,20 +276,30 @@ export function checkRecord(record: LoginEntry): LoginRecord {
  * way an entry is added (`secrets logins add`, the import from Chrome or
  * Edge).
  */
-export async function addLogin(
+export function addLogin(
 	book: LoginBook,
 	store: Pick<SecretStore, "set">,
 	entry: LoginEntry,
 	password: SecretValue,
 ): Promise<LoginRecord> {
-	const added = book.add(entry);
+	return book.inTurn(() => added(book, store, entry, password));
+}
+
+/** `addLogin`, within its turn. */
+async function added(
+	book: LoginBook,
+	store: Pick<SecretStore, "set">,
+	entry: LoginEntry,
+	password: SecretValue,
+): Promise<LoginRecord> {
+	const record = book.add(entry);
 	try {
-		await storeSecret(store, book, added.ref, password);
+		await storeSecret(store, book, record.ref, password);
 	} catch (failure: unknown) {
-		book.remove(added.ref.uri);
+		book.remove(record.ref.uri);
 		throw failure;
 	}
-	return added;
+	return record;
 }
 
 /**
@@ -275,38 +307,42 @@ export async function addLogin(
  * (`secrets logins edit`). The record is put back as it was when the password
  * could not be stored: an entry is changed whole or not at all.
  */
-export async function editLogin(
+export function editLogin(
 	book: LoginBook,
 	store: Pick<SecretStore, "set">,
 	ref: DevhubRef,
 	change: LoginChange,
 	password: SecretValue | undefined,
 ): Promise<LoginRecord> {
-	const before = book.find(ref.uri);
-	const edited = book.edit(ref.uri, change);
-	if (password === undefined || before === undefined) return edited;
-	try {
-		await storeSecret(store, book, ref, password);
-	} catch (failure: unknown) {
-		book.edit(ref.uri, before);
-		throw failure;
-	}
-	return edited;
+	return book.inTurn(async () => {
+		const before = book.find(ref.uri);
+		const edited = book.edit(ref.uri, change);
+		if (password === undefined || before === undefined) return edited;
+		try {
+			await storeSecret(store, book, ref, password);
+		} catch (failure: unknown) {
+			book.edit(ref.uri, before);
+			throw failure;
+		}
+		return edited;
+	});
 }
 
 /**
  * Take an entry away: its password, then its record, which stays when the
  * password could not be taken away. Whether there was either.
  */
-export async function removeLogin(
+export function removeLogin(
 	book: LoginBook,
 	store: Pick<SecretStore, "delete">,
 	ref: DevhubRef,
 ): Promise<{ readonly removed: boolean; readonly deleted: boolean }> {
-	// Read first: nothing is taken away while the record cannot be written.
-	book.list();
-	const deleted = await store.delete(ref);
-	return { removed: book.remove(ref.uri), deleted };
+	return book.inTurn(async () => {
+		// Read first: nothing is taken away while the record cannot be written.
+		book.list();
+		const deleted = await store.delete(ref);
+		return { removed: book.remove(ref.uri), deleted };
+	});
 }
 
 /**
@@ -316,7 +352,7 @@ export async function removeLogin(
  * password, so a mistyped one is not left beside the right one. The
  * entry's reference.
  */
-export async function keepTypedLogin(
+export function keepTypedLogin(
 	book: LoginBook,
 	store: Pick<SecretStore, "set">,
 	namespace: string,
@@ -325,17 +361,13 @@ export async function keepTypedLogin(
 	password: SecretValue,
 ): Promise<string> {
 	const ref = devhubRef(namespace, typedLoginName(origin, user));
-	if (book.find(ref.uri) !== undefined) {
-		await storeSecret(store, book, ref, password);
+	const entry = { ref: ref.uri, origins: [origin], user, hints: [] };
+	return book.inTurn(async () => {
+		if (book.find(ref.uri) !== undefined)
+			await storeSecret(store, book, ref, password);
+		else await added(book, store, entry, password);
 		return ref.uri;
-	}
-	await addLogin(
-		book,
-		store,
-		{ ref: ref.uri, origins: [origin], user, hints: [] },
-		password,
-	);
-	return ref.uri;
+	});
 }
 
 /**
@@ -347,19 +379,6 @@ export function keptLoginNamespace(
 	sources: readonly string[],
 ): string | undefined {
 	return sources.map(namespaceOf).find((one) => one !== undefined);
-}
-
-/**
- * `text` as the words of a `SECRET_NAME` (lower case, digits, `. _ -`,
- * starting with a letter or digit), at most `most` of them; empty when none
- * of it can be in one.
- */
-export function nameWords(text: string, most: number): string {
-	return text
-		.toLowerCase()
-		.replace(/[^a-z0-9._-]+/gu, "-")
-		.replace(/^[^a-z0-9]+/u, "")
-		.slice(0, most);
 }
 
 /**
@@ -384,10 +403,5 @@ export function unlistedSourceWords(
 ): string {
 	return sources.includes(source)
 		? ""
-		: `ただし ${source} は [credentials] sources (${sourcesWords(sources)}) にないため、エージェントの fill-login の候補にはなりません。使うなら settings.toml の [credentials] sources に "${source}" を加えてください。`;
-}
-
-/** `[credentials] sources` as a sentence lists them. */
-export function sourcesWords(sources: readonly string[]): string {
-	return sources.length === 0 ? "なし" : sources.join(", ");
+		: `ただし ${source} は [credentials] sources (${listed(sources)}) にないため、エージェントの fill-login の候補にはなりません。使うなら ${SETTINGS_FILE_NAME} の [credentials] sources に "${source}" を加えてください。`;
 }

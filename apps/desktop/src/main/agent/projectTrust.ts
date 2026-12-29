@@ -4,12 +4,19 @@
  * one start in its own way.
  */
 
+import { withArgument } from "../../model/agentModel.js";
+import { inlineSettings } from "../../model/commandAsk.js";
 import { jsonIn } from "../../model/jsonValue.js";
 import type { AgentProfile } from "../../model/agentProfile.js";
 import { trusting } from "./conversation/codex/workspaceWrite.js";
 import { asRecord, stringsIn } from "../../model/record.js";
 import { Refusal } from "../../model/refusal.js";
-import { overrideValue, withoutOverride } from "../../model/cliDefaults.js";
+import {
+	CODEX_KEYS,
+	overrideValue,
+	withoutOverride,
+	CLAUDE_SETTINGS,
+} from "../../model/cliDefaults.js";
 import type { TrustOutcome } from "../trust/folderTrust.js";
 import {
 	WORKSPACE_PROFILE,
@@ -17,8 +24,9 @@ import {
 	type WorkspaceWrite,
 } from "./conversation/codex/modes.js";
 
-/** Codex's setting of its sandbox. */
-const SANDBOX_MODE = "sandbox_mode";
+/** An Agent that takes no word of what of the folder to leave out. */
+const startsWhole = (agent: string): string =>
+	`${agent}は、フォルダのサーバーやプログラムの一部を外して始めることはできません`;
 
 /** The profile shape the start's arguments are made from. */
 type StartProfile = Pick<AgentProfile, "kind" | "args" | "env"> &
@@ -38,22 +46,6 @@ function opencodeConfig({
 	if (secretEnv?.has(OPENCODE_CONFIG)) return undefined;
 	const content = env.get(OPENCODE_CONFIG);
 	return content === undefined ? {} : jsonObject(content);
-}
-
-/** Claude's `--settings` value in `args`, and where, if it has one. */
-function claudeSettings(
-	args: readonly string[],
-):
-	| { readonly at: number; readonly inline: boolean; readonly value: string }
-	| undefined {
-	for (let at = args.length - 1; at >= 0; at -= 1) {
-		const word = args[at]!;
-		if (word === "--settings" && at + 1 < args.length)
-			return { at, inline: false, value: args[at + 1]! };
-		if (word.startsWith("--settings="))
-			return { at, inline: true, value: word.slice("--settings=".length) };
-	}
-	return undefined;
 }
 
 function jsonObject(text: string): Record<string, unknown> | undefined {
@@ -80,8 +72,7 @@ function objectAt(
 export function canStartWithout(profile: StartProfile): boolean {
 	switch (profile.kind) {
 		case "claude": {
-			const settings = claudeSettings(profile.args);
-			return settings === undefined || jsonObject(settings.value) !== undefined;
+			return inlineSettings(profile.args) !== undefined;
 		}
 		case "codex":
 			return true;
@@ -106,7 +97,7 @@ export function canKeepOut(
 	return (
 		profile.kind === "codex" &&
 		profile.bare !== true &&
-		overrideValue(profile.args, SANDBOX_MODE) !== undefined
+		overrideValue(profile.args, CODEX_KEYS.sandbox) !== undefined
 	);
 }
 
@@ -119,9 +110,13 @@ export function startsOffWorkspace(
 ): boolean {
 	return (
 		profile.kind === "codex" &&
-		(profile.bare === true ||
-			overrideValue(profile.args, SANDBOX_MODE) !== "workspace-write")
+		(profile.bare === true || !namesWorkspaceWrite(profile.args))
 	);
+}
+
+/** Whether `args` start Codex on the sandbox `WORKSPACE_PROFILE` stands for. */
+function namesWorkspaceWrite(args: readonly string[]): boolean {
+	return overrideValue(args, CODEX_KEYS.sandbox) === "workspace-write";
 }
 
 /**
@@ -135,10 +130,9 @@ function onWorkspaceProfile(
 	workspace: WorkspaceWrite,
 ): readonly string[] {
 	const defined = workspaceProfile(keepOut, workspace);
-	if (overrideValue(args, SANDBOX_MODE) !== "workspace-write")
-		return [...args, ...defined];
+	if (!namesWorkspaceWrite(args)) return [...args, ...defined];
 	return [
-		...withoutOverride(args, SANDBOX_MODE),
+		...withoutOverride(args, CODEX_KEYS.sandbox),
 		"-c",
 		`default_permissions=${JSON.stringify(WORKSPACE_PROFILE)}`,
 		...defined,
@@ -191,31 +185,27 @@ export function withProjectTrust<T extends StartProfile>(
 			};
 		case "cursor":
 			if (names.length > 0)
-				throw new Refusal(
-					"Cursor のエージェントは、サーバーの一部を外して始めることはできません",
-				);
+				throw new Refusal(startsWhole("Cursor のエージェント"));
 			return {
 				...profile,
 				args: [...profile.args, "--trust", "--approve-mcps"],
 			};
 		case "claude": {
 			if (names.length === 0) return profile;
-			const settings = claudeSettings(profile.args);
-			const before = settings === undefined ? {} : jsonObject(settings.value);
+			const before = inlineSettings(profile.args);
 			if (before === undefined)
 				throw new Refusal(
-					"--settings がファイルの Claude エージェントは、サーバーの一部を外して始めることはできません",
+					startsWhole("--settings がファイルの Claude エージェント"),
 				);
 			const disabled = stringsIn(before["disabledMcpjsonServers"]);
 			const value = JSON.stringify({
 				...before,
 				disabledMcpjsonServers: [...new Set([...disabled, ...names])],
 			});
-			const args = [...profile.args];
-			if (settings === undefined) args.push("--settings", value);
-			else if (settings.inline) args[settings.at] = `--settings=${value}`;
-			else args[settings.at + 1] = value;
-			return { ...profile, args };
+			return {
+				...profile,
+				args: withArgument(profile.args, CLAUDE_SETTINGS, value),
+			};
 		}
 		case "opencode": {
 			const off = [
@@ -233,7 +223,9 @@ export function withProjectTrust<T extends StartProfile>(
 			const before = opencodeConfig(profile);
 			if (before === undefined)
 				throw new Refusal(
-					"OPENCODE_CONFIG_CONTENT が JSON オブジェクトでない、またはシークレットの opencode のエージェントは、サーバーやプログラムの一部を外して始めることはできません",
+					startsWhole(
+						"OPENCODE_CONFIG_CONTENT が JSON オブジェクトでない、またはシークレットの opencode のエージェント",
+					),
 				);
 			const merged: Record<string, unknown> = { ...before };
 			for (const { section, name, how } of off) {

@@ -122,8 +122,6 @@
 
 .tk-spark {
   display: block;
-  width: 64px;
-  height: var(--icon-size);
   overflow: visible;
 }
 

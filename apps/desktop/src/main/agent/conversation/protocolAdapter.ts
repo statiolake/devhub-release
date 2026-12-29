@@ -29,6 +29,7 @@
  * half-updated (`TranscriptWriter`, which keeps what every adapter needs).
  */
 
+import { Place } from "../../../model/place.js";
 import { TranscriptInvariantError } from "../../../model/transcriptFold.js";
 import type { LiveRequest } from "../../../model/tokenRequest.js";
 import type { TranscriptFold } from "../../../model/transcriptFold.js";
@@ -40,9 +41,15 @@ import type {
 	RequestId,
 	SettingName,
 	McpServerRequest,
-	SendingMessage,
+	MessageWords,
 } from "../../../model/conversation.js";
 import type { GoalRequest } from "../../../model/goal.js";
+
+/** A request, as the CLI's protocol has it. */
+export interface ProtocolCall {
+	readonly method: string;
+	readonly params: unknown;
+}
 
 export type ConversationCommand =
 	/**
@@ -52,7 +59,7 @@ export type ConversationCommand =
 	 * `turn/steer`, Claude's message queued for the turn's next step); written
 	 * while none runs, it starts one.
 	 */
-	| (Omit<SendingMessage, "id"> & {
+	| (MessageWords & {
 			readonly kind: "send";
 	  })
 	/**
@@ -221,10 +228,6 @@ export interface ProtocolAdapter {
 	received(line: string, at?: number): AdapterStep;
 }
 
-/** The place in a line `path` names, whichever of a list's it is: what is said once is said once for all of them. */
-export const placeKind = (path: string): string =>
-	path.replace(/\[\d+\]/gu, "[]");
-
 /**
  * A line of a known type whose shape the decoder does not accept, or a line
  * that is not JSON. The CLI and DevHub disagree about the protocol (version
@@ -233,7 +236,7 @@ export const placeKind = (path: string): string =>
 export class ProtocolMismatch extends Error {
 	constructor(
 		/** Where in the line: `assistant.message.content[2].id`. */
-		readonly path: string,
+		readonly path: Place,
 		readonly expected: string,
 		/** The CLI's version, when the handshake got far enough to say. */
 		readonly agentVersion: string | undefined,
@@ -242,6 +245,11 @@ export class ProtocolMismatch extends Error {
 			`${path}: expected ${expected}${agentVersion === undefined ? "" : ` (CLI ${agentVersion})`}`,
 		);
 		this.name = "ProtocolMismatch";
+	}
+
+	/** Why a request failed whose answer this is of. */
+	get asRefusal(): string {
+		return `an answer DevHub cannot read (${this.message})`;
 	}
 }
 

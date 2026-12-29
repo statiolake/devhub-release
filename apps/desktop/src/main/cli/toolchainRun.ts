@@ -16,21 +16,15 @@
  * `docker exec -i` the client going takes the program's stdin with it.
  */
 
-import type { EventPort } from "../../ipc/eventPort.js";
+import type { PortPair } from "../../ipc/eventPort.js";
 import { Buffer } from "node:buffer";
 import { constants } from "node:os";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { ControlRequest } from "./protocol.js";
-import { workspaceRootFor } from "./resolve.js";
+import { OPEN_THE_FOLDER, workspaceRootFor } from "./resolve.js";
 import type { ToolchainConnection } from "./controlServer.js";
 import { Refusal } from "../../model/refusal.js";
-
-/** A pair of entangled ports: Electron's `MessageChannelMain` in DevHub. */
-export interface PortPair {
-	readonly port1: EventPort;
-	readonly port2: EventPort;
-}
 
 /** Where a request runs: the toolchain, and the directory as it names it. */
 export interface ToolchainTarget {
@@ -53,7 +47,7 @@ export async function toolchainTargetFor(
 	const root = workspaceRootFor(here, roots);
 	if (root === undefined) {
 		throw new Refusal(
-			`${here} は開いているどのワークスペースにも入っていないので、ツールチェーンがありません。先に 'devhub <folder>' でフォルダを開いてください。`,
+			`${here} は開いているどのワークスペースにも入っていないので、ツールチェーンがありません。${OPEN_THE_FOLDER}`,
 		);
 	}
 	const toolchain = await toolchainOf(root);
@@ -78,7 +72,7 @@ export function exitStatus(code: number | null, signal: string | null): number {
 			: (constants.signals as Record<string, number | undefined>)[signal];
 	if (number === undefined) {
 		throw new Refusal(
-			`the command ended without an exit status (${signal ?? "no signal"})`,
+			`コマンドは終わりましたが、終了ステータスが分かりません (${signal ?? "シグナルもなし"})。`,
 		);
 	}
 	return 128 + number;
@@ -132,7 +126,10 @@ export async function runToolchain(
 	});
 	const outputOver = (async () => {
 		for await (const chunk of running.stdout) {
-			connection.send({ stdout: Buffer.from(chunk).toString("base64") });
+			// Read on only as fast as the command takes it: `yes` into a pager
+			// would otherwise wait in main's memory.
+			if (!connection.send({ stdout: Buffer.from(chunk).toString("base64") }))
+				await connection.drained();
 		}
 	})();
 	try {

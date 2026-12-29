@@ -2,10 +2,15 @@
  * `devhub --tell issue assign|actions`.
  */
 
-import { anAgentId, aWorkspaceId } from "../../../../model/ids.testKit.js";
+import { itemId } from "../../../../model/github.js";
+import {
+	anAgentId,
+	aWorkspaceId,
+	aNode,
+} from "../../../../model/ids.testKit.js";
 import { machineOfHost } from "../../../../model/machineId.js";
 import { workspaceRoot } from "../../../../model/location.js";
-import { knownItem } from "../../../../model/github.testKit.js";
+import { itemAt, knownItem } from "../../../../model/github.testKit.js";
 import { taskId, type TaskId } from "../../../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { type IssueAssignRequest } from "../../../shell/issueAssignments.js";
@@ -62,7 +67,7 @@ describe("issue assign, its choices named", () => {
 		const { service, ports } = setup();
 		const task = ports.service.tasks.newTask({
 			title: "T",
-			issue: ASSIGNED_ISSUE,
+			issue: itemAt(ASSIGNED_ISSUE),
 		});
 		const args = assignTo(task.id);
 		await carriedOut(ports, service, args, coordinator);
@@ -93,6 +98,31 @@ describe("issue assign, its choices named", () => {
 		expect(bare.action).toBeUndefined();
 	});
 
+	it("refuses a start by the name an Issue had, its agent known by the one it has now", async () => {
+		const { service, ports } = setup();
+		ports.spaces[0] = {
+			...ports.spaces[0]!,
+			agents: [
+				agent({
+					name: "Claude 7",
+					meta: { issue: "https://github.com/o/renamed/issues/7" },
+				}),
+			],
+		};
+		ports.taskStore.itemsRenamed(
+			new Map([
+				[
+					itemId(itemAt("https://github.com/o/r/issues/7")),
+					itemAt("https://github.com/o/renamed/issues/7"),
+				],
+			]),
+			0,
+		);
+		await expect(viaSocket(service, FULL_ASSIGN, coordinator)).rejects.toThrow(
+			/o\/renamed#7 にはもうエージェント \(Claude 7\) がいます/u,
+		);
+	});
+
 	it("refuses a start on an Issue an agent is already on, in every way a start is made, and does nothing", async () => {
 		const { service, ports } = setup();
 		ports.spaces[0] = {
@@ -104,7 +134,7 @@ describe("issue assign, its choices named", () => {
 				}),
 			],
 		};
-		const said = /o\/r#7 already has an agent \(Claude 7\)/u;
+		const said = /o\/r#7 にはもうエージェント \(Claude 7\) がいます/u;
 		await expect(viaSocket(service, FULL_ASSIGN, coordinator)).rejects.toThrow(
 			said,
 		);
@@ -148,7 +178,7 @@ describe("issue assign, its choices named", () => {
 		const other = setup();
 		const task = other.ports.service.tasks.newTask({
 			title: "T",
-			issue: "https://github.com/o/r/issues/8",
+			issue: itemAt("https://github.com/o/r/issues/8"),
 		});
 		other.ports.spaces[0] = ports.spaces[0]!;
 		await carriedOut(
@@ -166,7 +196,7 @@ describe("issue assign, its choices named", () => {
 
 	it("refuses a wrong issue assign when it is typed, before anything is accepted", async () => {
 		const { service, ports } = setup();
-		ports.service.tasks.newTask({ title: "T", issue: ASSIGNED_ISSUE });
+		ports.service.tasks.newTask({ title: "T", issue: itemAt(ASSIGNED_ISSUE) });
 		ports.prepareIssue = () =>
 			Promise.reject(new Error("no clone of o/r was found"));
 		await expect(
@@ -190,12 +220,12 @@ describe("issue assign, its choices named", () => {
 			}),
 		];
 		ports.service.observe();
-		ports.service.tasks.newTask({ title: "T", issue: ASSIGNED_ISSUE });
+		ports.service.tasks.newTask({ title: "T", issue: itemAt(ASSIGNED_ISSUE) });
 		ports.service.gates.newGate({
 			conditions: [{ kind: "external", what: "Bob の返事" }],
 			by: { kind: "party", name: "Bob" },
-			before: ["t1"],
-			expectMs: 86_400_000,
+			before: [aNode("t1")],
+			expect: { kind: "within", ms: 86_400_000 },
 		});
 		const held = await viaSocket(service, assignTo(taskId(1)), coordinator);
 		expect(held.message).toMatch(
@@ -209,7 +239,7 @@ describe("issue assign, its choices named", () => {
 
 	it("settles the folder of an issue assign when it is typed, hands it prepared to run_background, and starts the agent in it when it runs", async () => {
 		const { service, ports } = setup();
-		ports.service.tasks.newTask({ title: "T", issue: ASSIGNED_ISSUE });
+		ports.service.tasks.newTask({ title: "T", issue: itemAt(ASSIGNED_ISSUE) });
 		// From the orchestrator's side a start is GUI only.
 		const args = [...FULL_ASSIGN, "--task", "1"];
 		const held = await viaSocket(service, args, coordinator);
@@ -234,13 +264,13 @@ describe("issue assign, its choices named", () => {
 		ports.service.tasks.newTask({ title: "T" });
 		ports.service.tasks.newTask({
 			title: "U",
-			issue: "https://github.com/o/r/issues/8",
+			issue: itemAt("https://github.com/o/r/issues/8"),
 		});
 		const args = FULL_ASSIGN;
 		await expect(
 			viaSocket(service, [...args, "--task", "1"], coordinator),
 		).rejects.toThrow(
-			/%1 には Issue がありません。タスクの Issue は作るときにだけ決まります/u,
+			/%1 には Issue がありません \(タスクの Issue は作るときに決めた 1 つだけ/u,
 		);
 		await expect(
 			viaSocket(service, [...args, "--task", "2"], coordinator),
@@ -251,17 +281,17 @@ describe("issue assign, its choices named", () => {
 		expect(ports.prepares).toEqual([]);
 		const own = ports.service.tasks.newTask({
 			title: "V",
-			issue: ASSIGNED_ISSUE,
+			issue: itemAt(ASSIGNED_ISSUE),
 		});
 		await viaSocket(service, [...args, "--task", String(own.id)], coordinator);
-		expect(ports.store.task(own.id)!.issue).toBe(ASSIGNED_ISSUE);
+		expect(ports.store.task(own.id)!.issue).toEqual(itemAt(ASSIGNED_ISSUE));
 	});
 
 	it("refuses an issue assign that leaves any choice open, naming every flag and its values, and does nothing", async () => {
 		const { service, ports } = setup();
 		const task = ports.service.tasks.newTask({
 			title: "T",
-			issue: ASSIGNED_ISSUE,
+			issue: itemAt(ASSIGNED_ISSUE),
 		});
 		const args = assignTo(task.id);
 		await expect(
@@ -352,7 +382,7 @@ describe("issue assign, its choices named", () => {
 		const { service, ports } = setup();
 		const task = ports.service.tasks.newTask({
 			title: "T",
-			issue: ASSIGNED_ISSUE,
+			issue: itemAt(ASSIGNED_ISSUE),
 		});
 		const args = assignTo(task.id);
 		const answer = await carriedOut(
@@ -422,7 +452,7 @@ describe("issue assign, its choices named", () => {
 		const { service, ports } = setup();
 		const task = ports.service.tasks.newTask({
 			title: "T",
-			issue: ASSIGNED_ISSUE,
+			issue: itemAt(ASSIGNED_ISSUE),
 		});
 		expect(() =>
 			viaSocket(
@@ -453,7 +483,7 @@ describe("issue assign, its choices named", () => {
 		const { service, ports } = setup();
 		const task = ports.service.tasks.newTask({
 			title: "T",
-			issue: ASSIGNED_ISSUE,
+			issue: itemAt(ASSIGNED_ISSUE),
 		});
 		const args = assignTo(task.id);
 		const requests: IssueAssignRequest[] = [];
@@ -512,7 +542,7 @@ describe("issue assign, its choices named", () => {
 		const { service, ports } = setup();
 		const task = ports.service.tasks.newTask({
 			title: "T",
-			issue: ASSIGNED_ISSUE,
+			issue: itemAt(ASSIGNED_ISSUE),
 		});
 		const args = assignTo(task.id);
 		ports.spaces = [

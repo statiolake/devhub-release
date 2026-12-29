@@ -24,11 +24,13 @@ import {
 import { isEscalationState, type Escalation } from "../escalations.js";
 import { isTroubleHandling } from "../troubles.js";
 import { isTaskEnd, type Task } from "../tasks.js";
-import { taskRef } from "../plan.js";
+import { taskRef, nodeText } from "../plan.js";
 import { nextNumber } from "./current/file.js";
 import { escalationFrom } from "./current/escalation.js";
 import { taskFrom } from "./current/task.js";
 import { escalationToday, taskToday } from "./old/records.js";
+import type { ToldStored } from "./old/values.js";
+import { TROUBLE_LISTS } from "./unnumbered.js";
 
 /** `one` as its line. */
 export function archiveLine(one: Closed): string {
@@ -59,17 +61,13 @@ function was<T>(
 /**
  * `value`, a tasks file of any version, without the closed tasks an older
  * DevHub kept in it (`done`), nor an edge at one — what came after it waits on
- * it no more —, and those, as the archive keeps them.
+ * it no more —, and those, as the archive keeps them. Said: how many, then
+ * each whose title or time did not read.
  */
 export function withoutEnded(
   value: Record<string, unknown>,
   now: number,
-): {
-  readonly value: Record<string, unknown>;
-  readonly ended: readonly ClosedTask[];
-  /** A line for the log: how many, then each whose title or time did not read. */
-  readonly said: readonly string[];
-} {
+): ToldStored & { readonly ended: readonly ClosedTask[] } {
   const { tasks, edges } = value;
   if (!Array.isArray(tasks)) return { value, ended: [], said: [] };
   const ended: ClosedTask[] = [];
@@ -93,7 +91,7 @@ export function withoutEnded(
       kind: "task",
       id: taskId(one["id"]),
       title: typeof title === "string" ? title : "",
-      how: "完了",
+      what: "完了",
       at: at ?? now,
       ...(typeof note === "string" && note !== "" ? { why: note } : {}),
       record: one,
@@ -103,7 +101,7 @@ export function withoutEnded(
   });
   if (ended.length === 0) return { value, ended, said };
   const last = Math.max(...ended.map((one) => one.id));
-  const gone = new Set<unknown>(ended.map((one) => taskRef(one.id)));
+  const gone = new Set<unknown>(ended.map((one) => nodeText(taskRef(one.id))));
   return {
     value: {
       ...value,
@@ -111,18 +109,16 @@ export function withoutEnded(
       // Their numbers are given no more.
       nextTask: nextNumber(value["nextTask"], last),
       ...Object.fromEntries(
-        ["troubles", "bugReports"]
-          .filter((key) => Array.isArray(value[key]))
-          .map((key) => [
-            key,
-            listIn(value[key]).map((one) =>
-              isRecord(one) &&
-              one["origin"] === "agent" &&
-              members.has(one["agentId"])
-                ? { ...one, origin: "member", raisedBy: one["agentId"] }
-                : one,
-            ),
-          ]),
+        TROUBLE_LISTS.filter((key) => Array.isArray(value[key])).map((key) => [
+          key,
+          listIn(value[key]).map((one) =>
+            isRecord(one) &&
+            one["origin"] === "agent" &&
+            members.has(one["agentId"])
+              ? { ...one, origin: "member", raisedBy: one["agentId"] }
+              : one,
+          ),
+        ]),
       ),
       ...(Array.isArray(edges)
         ? {
@@ -147,10 +143,13 @@ export function withoutEnded(
  * line wins), and the lines that do not read (`unread`, counted: said
  * wherever a lookup finds nothing, never dropped in silence).
  */
-export function readArchive(text: string): {
-  readonly records: ReadonlyMap<string, Closed>;
+export interface ArchiveRead {
+  readonly records: Map<string, Closed>;
   readonly unread: number;
-} {
+}
+
+/** `text`, the archive, read. */
+export function readArchive(text: string): ArchiveRead {
   const records = new Map<string, Closed>();
   let unread = 0;
   for (const line of text.split("\n")) {
@@ -181,7 +180,7 @@ function closedFrom(line: string): Closed | undefined {
             kind,
             id: taskId(id),
             title,
-            how,
+            what: how,
             at,
             ...(typeof why === "string" ? { why } : {}),
             record,

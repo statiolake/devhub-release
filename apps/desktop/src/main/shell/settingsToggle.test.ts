@@ -11,6 +11,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { eachWithNoWindow, FakeWindow } from "./pageWindow.testKit.js";
+import { aPalette } from "../../model/themes/catalog.testKit.js";
 
 vi.mock("../electron.js", async () => import("./pageWindow.testKit.js"));
 
@@ -74,7 +75,7 @@ describe("the Settings chord", () => {
 describe("the Settings window and the theme", () => {
 	it("wears a new theme on its ground", () => {
 		openSettingsWindow();
-		settingsWindow.applyPalette({ chrome: "#123456" } as never);
+		settingsWindow.applyPalette(aPalette({ chrome: "#123456" }));
 		const [window] = FakeWindow.made;
 		expect(window.setBackgroundColor).toHaveBeenCalledWith("#123456");
 	});

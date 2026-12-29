@@ -10,13 +10,10 @@
  * same failure is not news, and an alert that returns as fast as it is closed
  * is one the person cannot get out of the way of.
  *
- * It lives here rather than in the App Shell's provider because the App Shell
- * is not the only window DevHub has. The Settings window had its own rules —
- * an arriving snapshot wiped the refusal the person was reading — and the way
- * to make sure that does not happen again is for there to be one rule and no
- * second implementation of it to drift from. A page supplies only the identity
- * of a failure, because "the same failure" is the one part that depends on
- * what a failure *is* on that page.
+ * Every page that shows a failure goes by it, the App Shell and the Settings
+ * window alike. A page supplies only the identity of a failure, because "the
+ * same failure" is the one part that depends on what a failure *is* on that
+ * page.
  */
 
 import { useCallback, useRef, useState } from "react";

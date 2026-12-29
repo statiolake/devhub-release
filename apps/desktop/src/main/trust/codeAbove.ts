@@ -23,13 +23,10 @@
  * not a project's.
  */
 
+import type { GuiAgentKind } from "../../model/agentProfile.js";
 import { isRecord, stringsIn, listIn } from "../../model/record.js";
 import { maskedCommandLine } from "./mcpIdentity.js";
-import {
-	type GuiCli,
-	OPENCODE_CONFIGS,
-	opencodeConfigIn,
-} from "./mcpServers.js";
+import { OPENCODE_CONFIGS, opencodeConfigIn } from "./mcpServers.js";
 import type {
 	CODE_DIRECTORIES,
 	ProjectFile,
@@ -112,8 +109,13 @@ const KINDS: {
 /** The shell commands a command's text runs as it is given: `` !`…` ``. */
 function shellIn(text: string): readonly string[] {
 	return [...text.matchAll(/!`([^`]+)`/gu)].map(([, command]) =>
-		maskedCommandLine(command!.trim().split(/\s+/u)),
+		shellLine(command!),
 	);
+}
+
+/** A piece of shell as a question shows it: on one line, nothing secret in it. */
+function shellLine(script: string): string {
+	return maskedCommandLine(script.trim().split(/\s+/u));
 }
 
 /** What a Markdown file of Claude's runs: its shell commands, and what its frontmatter declares. */
@@ -131,9 +133,7 @@ function runsInClaudeText(text: string): readonly string[] {
 	const escaped = /"[^"\n]*\\[^"\n]*"\s*:/u.test(declared);
 	return [
 		...shellIn(text),
-		...fenced.map(([, script]) =>
-			maskedCommandLine(script!.trim().split(/\s+/u)),
-		),
+		...fenced.map(([, script]) => shellLine(script!)),
 		...keys,
 		...(escaped && keys.length === 0 ? ["フロントマターの読めない項目"] : []),
 	];
@@ -269,7 +269,7 @@ const CONFIGS: ReadonlySet<string> = new Set(OPENCODE_CONFIGS);
 
 /** What `found`, a file of a folder above, runs. */
 function runsOf(
-	cli: GuiCli,
+	cli: GuiAgentKind,
 	{ folder, place, file, text }: ProjectFile,
 	home: string | undefined,
 ): readonly RunAbove[] {
@@ -278,7 +278,8 @@ function runsOf(
 			(folder === home && place.startsWith(".opencode/"))
 			? []
 			: runsInOpencodeConfig(file, opencodeConfigIn(file, text));
-	const kinds: Partial<Record<GuiCli, Readonly<Record<string, Kind>>>> = KINDS;
+	const kinds: Partial<Record<GuiAgentKind, Readonly<Record<string, Kind>>>> =
+		KINDS;
 	const kind = kinds[cli]?.[place];
 	if (kind === undefined) return [];
 	const { what, runs, loaded } = kind;
@@ -294,7 +295,7 @@ function runsOf(
  * (`look`) and that name code, nearest first.
  */
 export function codeAbove(
-	cli: GuiCli,
+	cli: GuiAgentKind,
 	folder: string,
 	{ files, home }: ProjectLook,
 ): readonly CodeAbove[] {

@@ -11,7 +11,7 @@
  *   column). A blank typed does not wrap, and with
  *   `editor.auto_wrap_long_lines` off the line the insert started on does
  *   not when it was too long already (`insertStart`).
- * - **The comment leader on a new line** (`leadersAt`, `continueLeaders`):
+ * - **The comment leader on a new line** (`leadersAt`):
  *   `<CR>` with `editor.comment_leader_on_enter` and `o` `O` with
  *   `editor.comment_leader_on_open` start the new line with the leader of
  *   the line it came from.
@@ -24,7 +24,7 @@
 import { graphemes } from "../../../model/graphemes";
 import { wholeLines } from "../lineSpans";
 import { toEndOf } from "../change";
-import { range } from "../types";
+import { type Cursor, range } from "../types";
 import type { InsertContext, Placement, Pos } from "../context";
 import { formatSettings } from "../options/formatoptions";
 import { defineHook, defineInsertAction, defineState } from "../registry";
@@ -109,7 +109,7 @@ export function autoWrap(ctx: InsertContext, typed: string): void {
     });
     if (wrapped.lines.length === 1) return;
     const ref = ctx.edit(
-      wholeLines(ctx.buffer, lineNumber, lineNumber),
+      wholeLines(ctx.buffer, { start: lineNumber, end: lineNumber }),
       wrapped.lines.join("\n"),
     );
     placed.set(index, (after) => ({
@@ -126,7 +126,7 @@ export function autoWrap(ctx: InsertContext, typed: string): void {
  */
 function placeLive(
   ctx: InsertContext,
-  cursors: readonly { readonly head: Pos }[],
+  cursors: readonly Pick<Cursor, "head">[],
   primary: number,
   placed: ReadonlyMap<number, Placement>,
 ): void {
@@ -170,7 +170,7 @@ export function leadersAt(
   });
 }
 
-/** The host's line break at every cursor; with `leaders`, a line comment's goes on on the new line. */
+/** The host's line break at every cursor; with `leaders`, a line comment's goes on on the new line (`leadersAt`). */
 export function newlineWithLeaders(ctx: InsertContext, leaders: boolean): void {
   const each = leaders
     ? leadersAt(
@@ -179,18 +179,10 @@ export function newlineWithLeaders(ctx: InsertContext, leaders: boolean): void {
       )
     : [];
   ctx.insert.newline();
-  continueLeaders(ctx, each);
-}
-
-/** Type each cursor's leader (`leadersAt`, by cursor) where Monaco's cursor now is. */
-function continueLeaders(
-  ctx: InsertContext,
-  leaders: readonly (string | undefined)[],
-): void {
   const live = ctx.insert.cursors();
   const placed = new Map<number, Placement>();
   live.cursors.forEach(({ head }, index) => {
-    const leader = leaders[index];
+    const leader = each[index];
     if (leader === undefined) return;
     const ref = ctx.edit(range(head, head), leader);
     placed.set(index, toEndOf(ref));

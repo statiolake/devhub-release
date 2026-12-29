@@ -1,7 +1,6 @@
 import { aGitHubRate } from "./githubBudget.testKit.js";
 import { describe, expect, it } from "vitest";
 import { githubHealth } from "./githubHealth.js";
-import { projectUrl } from "./projectRef.js";
 
 describe("GitHub polling's health", () => {
   it("is the mode, unless an active one failed or is short of rate limit", () => {
@@ -22,14 +21,16 @@ describe("GitHub polling's health", () => {
         ],
       },
     });
-    expect(githubHealth({ state: "idle" })).toEqual({ health: "idle" });
+    expect(githubHealth({ state: "idle" }, now)).toEqual({ health: "idle" });
     expect(githubHealth({ state: "active", apis: apis(4000) }, now)).toEqual({
       health: "active",
     });
-    expect(githubHealth({ state: "active", problem: "HTTP 502" })).toEqual({
-      health: "backing_off",
-      reason: "「最後のエラー」を参照",
-    });
+    expect(githubHealth({ state: "active", problem: "HTTP 502" }, now)).toEqual(
+      {
+        health: "backing_off",
+        reason: "「最後のエラー」を参照",
+      },
+    );
     expect(githubHealth({ state: "active", apis: apis(50) }, now)).toEqual({
       health: "backing_off",
       reason: "レート制限の残りがわずか（残り 50）",
@@ -79,12 +80,5 @@ describe("GitHub polling's health", () => {
       health: "backing_off",
       reason: "REST のレート制限: GitHub の利用上限に達しています。",
     });
-  });
-
-  it("links a board to its page", () => {
-    expect(projectUrl("acme/7")).toBe(
-      "https://github.com/orgs/acme/projects/7",
-    );
-    expect(projectUrl("nope")).toBeUndefined();
   });
 });

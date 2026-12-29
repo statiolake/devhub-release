@@ -1,6 +1,6 @@
 import { sshHost } from "./location.js";
 import { describe, expect, it } from "vitest";
-import type { AppSnapshotWire } from "../ipc/appShell.js";
+import type { WorkspaceWire, AppSnapshotWire } from "../ipc/appShell.js";
 import {
   silenceLine,
   silenceRefusal,
@@ -10,6 +10,10 @@ import {
   type SilentWorkspace,
 } from "./machineSilence.js";
 import { asKnownNow } from "../main/shell/snapshotWire.js";
+import { aWorkspaceId } from "./ids.testKit.js";
+import { workspaceRow, agentRow } from "../ipc/appShell.testKit.js";
+import type { AgentStatus } from "./agentStatus.js";
+import { fakeOf } from "./fake.testKit.js";
 
 const NOW = new Date(2030, 0, 2, 12, 40).getTime();
 const SINCE = new Date(2030, 0, 2, 12, 34).getTime();
@@ -65,22 +69,20 @@ describe("what is said of a machine that does not answer", () => {
 });
 
 describe("a snapshot as the pages are sent it", () => {
-  const agent = (id: string, status: string, unread?: string) => ({
-    id,
-    drawn: { status, unread },
-  });
-  const workspace = (id: string, silent: boolean) => ({
-    id,
-    agents: [
-      agent("working", "working"),
-      agent("idle", "idle"),
-      agent("unread", "idle", "idle"),
-    ],
-    terminals: { status: "working" },
-    ...(silent ? { silence: silence("asking") } : {}),
-  });
-  const snapshot = (...workspaces: unknown[]) =>
-    ({ revision: 1, workspaces }) as unknown as AppSnapshotWire;
+  const agent = (id: string, status: AgentStatus, unread?: AgentStatus) =>
+    agentRow(id, aWorkspaceId("w"), { drawn: { status, unread } });
+  const workspace = (id: string, silent: boolean) =>
+    workspaceRow(id, id, {
+      agents: [
+        agent("working", "working"),
+        agent("idle", "idle"),
+        agent("unread", "idle", "idle"),
+      ],
+      terminals: { status: "working" },
+      ...(silent ? { silence: silence("asking") } : {}),
+    });
+  const snapshot = (...workspaces: WorkspaceWire[]) =>
+    fakeOf<AppSnapshotWire>("AppSnapshotWire", { revision: 1, workspaces });
 
   it("is main's own while every machine answers", () => {
     const heard = snapshot(workspace("one", false));
@@ -102,7 +104,7 @@ describe("a snapshot as the pages are sent it", () => {
   });
 
   it("keeps what its terminals ended unseen, as it keeps an Agent's", () => {
-    const ended = { status: "idle", unread: "idle" };
+    const ended = { status: "idle", unread: "idle" } as const;
     const [one] = asKnownNow(
       snapshot({ ...workspace("one", true), terminals: ended }),
     ).workspaces;

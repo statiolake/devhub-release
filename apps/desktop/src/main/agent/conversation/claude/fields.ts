@@ -3,6 +3,7 @@
  * a field of another shape is a mismatch that says where, and in which version.
  */
 
+import { Place } from "../../../../model/place.js";
 import { listIn } from "../../../../model/record.js";
 import { momentIn } from "../../../../model/clockTime.js";
 import { type SessionId, isSessionId } from "../../../../model/ids.js";
@@ -17,37 +18,37 @@ import { ProtocolMismatch } from "../protocolAdapter.js";
 export class Fields {
 	constructor(private readonly version: string | undefined) {}
 
-	fail(path: string, expected: string): never {
+	fail(path: Place, expected: string): never {
 		throw new ProtocolMismatch(path, expected, this.version);
 	}
 
-	object(value: JsonValue | undefined, path: string): JsonObject {
+	object(value: JsonValue | undefined, path: Place): JsonObject {
 		if (!isJsonObject(value)) {
 			return this.fail(path, "an object");
 		}
 		return value;
 	}
 
-	array(value: JsonValue | undefined, path: string): readonly JsonValue[] {
+	array(value: JsonValue | undefined, path: Place): readonly JsonValue[] {
 		if (!Array.isArray(value)) return this.fail(path, "an array");
 		return value;
 	}
 
-	strings(value: JsonValue | undefined, path: string): readonly string[] {
+	strings(value: JsonValue | undefined, path: Place): readonly string[] {
 		return this.array(value, path).map((each, index) =>
-			this.string(each, `${path}[${index}]`),
+			this.string(each, path.item(index)),
 		);
 	}
 
 	/** The same, and none for a field that is not there. */
 	optionalStrings(
 		value: JsonValue | undefined,
-		path: string,
+		path: Place,
 	): readonly string[] {
 		return value === undefined ? [] : this.strings(value, path);
 	}
 
-	string(value: JsonValue | undefined, path: string): string {
+	string(value: JsonValue | undefined, path: Place): string {
 		if (typeof value !== "string") return this.fail(path, "a string");
 		return value;
 	}
@@ -55,11 +56,11 @@ export class Fields {
 	/** Each object of an array, read with its own path. */
 	objects<Read>(
 		value: JsonValue | undefined,
-		path: string,
-		read: (each: JsonObject, path: string) => Read,
+		path: Place,
+		read: (each: JsonObject, path: Place) => Read,
 	): readonly Read[] {
 		return this.array(value, path).map((each, index) => {
-			const at = `${path}[${index}]`;
+			const at = path.item(index);
 			return read(this.object(each, at), at);
 		});
 	}
@@ -67,38 +68,38 @@ export class Fields {
 	/** The same, and none for a field that is not there. */
 	optionalObjects<Read>(
 		value: JsonValue | undefined,
-		path: string,
-		read: (each: JsonObject, path: string) => Read,
+		path: Place,
+		read: (each: JsonObject, path: Place) => Read,
 	): readonly Read[] {
 		return value === undefined ? [] : this.objects(value, path, read);
 	}
 
 	optionalObject(
 		value: JsonValue | undefined,
-		path: string,
+		path: Place,
 	): JsonObject | undefined {
 		return value === undefined || value === null
 			? undefined
 			: this.object(value, path);
 	}
 
-	sessionId(value: JsonValue | undefined, path: string): SessionId {
+	sessionId(value: JsonValue | undefined, path: Place): SessionId {
 		const id = this.string(value, path);
 		return isSessionId(id) ? id : this.fail(path, "a session's id");
 	}
 
-	number(value: JsonValue | undefined, path: string): number {
+	number(value: JsonValue | undefined, path: Place): number {
 		if (typeof value !== "number") return this.fail(path, "a number");
 		return value;
 	}
 
-	boolean(value: JsonValue | undefined, path: string): boolean {
+	boolean(value: JsonValue | undefined, path: Place): boolean {
 		if (typeof value !== "boolean") return this.fail(path, "a boolean");
 		return value;
 	}
 
 	/** An ISO 8601 time, as ms since the epoch. */
-	optionalTime(value: JsonValue | undefined, path: string): number | undefined {
+	optionalTime(value: JsonValue | undefined, path: Place): number | undefined {
 		const text = this.optionalString(value, path);
 		if (text === undefined) return undefined;
 		return momentIn(text) ?? this.fail(path, "an ISO 8601 time");
@@ -106,7 +107,7 @@ export class Fields {
 
 	optionalString(
 		value: JsonValue | undefined,
-		path: string,
+		path: Place,
 	): string | undefined {
 		return value === undefined || value === null
 			? undefined
@@ -115,7 +116,7 @@ export class Fields {
 
 	optionalNumber(
 		value: JsonValue | undefined,
-		path: string,
+		path: Place,
 	): number | undefined {
 		return value === undefined || value === null
 			? undefined
@@ -127,7 +128,7 @@ export class Fields {
 		const value = line.parent_tool_use_id;
 		return value === undefined || value === null
 			? null
-			: this.string(value, `${type}.parent_tool_use_id`);
+			: this.string(value, Place.of(`${type}.parent_tool_use_id`));
 	}
 }
 

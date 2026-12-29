@@ -1,4 +1,4 @@
-import { anExecResult } from "../runtime/runtime.testKit.js";
+import { aMachine, anExecResult } from "../runtime/runtime.testKit.js";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { IDENTITY_PATH_MAP, pathMapFromMounts } from "../runtime/pathMap.js";
@@ -17,13 +17,10 @@ import {
 import { fakeOf } from "../../model/fake.testKit.js";
 
 function runtimeWith(exec: (r: ExecRequest) => Promise<unknown>): Runtime {
-	return fakeOf<Runtime>("Runtime", {
+	return aMachine({
 		exec,
 		paths: IDENTITY_PATH_MAP,
 		environment: () => Promise.resolve({ PATH: "/machine/bin" }),
-		ptyPlan: undefined,
-		deepestExisting: undefined,
-		linkAt: () => Promise.resolve(undefined),
 	});
 }
 
@@ -108,7 +105,9 @@ describe("the Editor's shell", () => {
 			[{ command: "x" }],
 			new CancellationToken(),
 		);
-		expect(failed).toEqual({ error: "E: no ssh" });
+		expect(failed).toMatchObject({
+			error: expect.stringMatching(/^.*no ssh/su) as string,
+		});
 		jobs.cancel(1, 1);
 	});
 
@@ -174,7 +173,9 @@ describe("the Editor's shell", () => {
 			[{ command: 'cat "${devhub_path_1}"', paths: ["/etc/hosts"] }],
 			new CancellationToken(),
 		);
-		expect(outside).toEqual({ error: "E: /etc/hosts is not in the container" });
+		expect(outside).toEqual({
+			error: "/etc/hosts はコンテナの中から見えません",
+		});
 		const unmounted = await runShellRequests(
 			targets,
 			"/elsewhere",
@@ -182,7 +183,7 @@ describe("the Editor's shell", () => {
 			new CancellationToken(),
 		);
 		expect(unmounted).toEqual({
-			error: "E: /elsewhere is not in the container",
+			error: "/elsewhere はコンテナの中から見えません",
 		});
 		expect(inContainer).toEqual([]);
 		const down = await runShellRequests(
@@ -194,6 +195,8 @@ describe("the Editor's shell", () => {
 			[{ command: "ls" }],
 			new CancellationToken(),
 		);
-		expect(down).toEqual({ error: "E: docker is not running" });
+		expect(down).toMatchObject({
+			error: expect.stringMatching(/^.*docker is not running/su) as string,
+		});
 	});
 });

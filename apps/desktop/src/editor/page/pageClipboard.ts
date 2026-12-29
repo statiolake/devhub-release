@@ -9,6 +9,7 @@ import type { ClipboardPort } from "../core/registers";
 import type { Notice } from "../../model/notice";
 import { failureWords } from "../../shell/failure";
 import type { EditorPagePorts } from "./controller";
+import type { EditorNotices } from "./notices";
 
 /** What the person is told of a use of the system clipboard that failed. */
 export const clipboardFailed = (
@@ -34,7 +35,7 @@ export class PageClipboard implements ClipboardPort {
       EditorPagePorts,
       "readClipboard" | "writeClipboard"
     >,
-    private readonly report: (notice: Notice) => void,
+    private readonly report: EditorNotices["report"],
   ) {}
 
   read(): string {

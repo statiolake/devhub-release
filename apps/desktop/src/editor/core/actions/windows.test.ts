@@ -168,7 +168,7 @@ describe("CTRL-W: what is typed after waits for the tree", () => {
     t.store.update((s) => setModified(s, 1, true));
     const v = vim("a‖bc", { session: t.store });
     v.keys("<C-w>q");
-    expect(v.engine.message?.text).toMatch(/^E37: /u);
+    expect(v.engine.message?.code).toBe("E37");
     expect(t.sent).toEqual([]);
   });
 });

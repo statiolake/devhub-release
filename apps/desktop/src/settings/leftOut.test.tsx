@@ -2,6 +2,8 @@
 
 /** The entries of the file DevHub runs without, as Settings says them. */
 
+import type { SettingsSnapshotWire } from "../ipc/settings";
+import type { ConfigDiagnostic } from "../model/configError";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -12,7 +14,6 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { SettingsDiagnosticWire, SettingsSnapshot } from "../ipc/settings";
 import { SettingsApp } from "./SettingsApp";
 import {
   testClient,
@@ -23,7 +24,7 @@ import {
 
 afterEach(cleanup);
 
-const LEFT_OUT: readonly SettingsDiagnosticWire[] = [
+const LEFT_OUT: readonly ConfigDiagnostic[] = [
   {
     code: "unknown_key",
     path: ["general", "colour"],
@@ -42,8 +43,8 @@ const LEFT_OUT: readonly SettingsDiagnosticWire[] = [
 ];
 
 async function open(
-  leftOut: readonly SettingsDiagnosticWire[] = LEFT_OUT,
-  loosens: SettingsSnapshot["loosens"] = [],
+  leftOut: readonly ConfigDiagnostic[] = LEFT_OUT,
+  loosens: SettingsSnapshotWire["loosens"] = [],
 ) {
   const { client, deletions, saves, chosen, resets } = testClient(testConfig());
   let left = leftOut;

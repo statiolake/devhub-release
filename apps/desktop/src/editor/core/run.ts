@@ -4,36 +4,46 @@
  * the cursors, the mode, the insert it starts, the jump.
  */
 
+import type { HistoryWay } from "./buffer";
+import type { SettingValue } from "../../model/settingLayers";
 import { noSetting } from "./optionStore";
-import { vimError } from "../../model/vimErrors";
+import {
+  vimError,
+  uncoded,
+  type EditorError,
+  type ErrorCode,
+} from "../../model/vimErrors";
 import { bindingOf } from "./keymapTables";
-import type { CommandAgain } from "./engineCore";
-import { isWrittenKind } from "../../model/editorSessionFile";
 import { noGitLines, type GitLines } from "./gitLines";
 import { Change, positionAtWantX } from "./change";
-import {
-  type ChangeContext,
-  type EditRef,
-  type ExCommand,
-  type ExContext,
-  type ExShell,
-  type LspHost,
-  type SessionPort,
-  type InsertContext,
-  type InsertOptions,
-  type JumpOptions,
-  type OptionRef,
-  type OptionsPort,
-  type OptionValue,
-  type Placement,
-  type CommandQuestion,
-  type StateRef,
-  type TextLines,
-  type TextObjectContext,
-  type BreaksUndo,
+import type {
+  AwaitOptions,
+  ChangeContext,
+  ChangedText,
+  EditRef,
+  ExCommand,
+  ExContext,
+  ExShell,
+  LspHost,
+  SessionPort,
+  InsertContext,
+  InsertOptions,
+  JumpOptions,
+  OptionRef,
+  OptionsPort,
+  Placement,
+  CommandQuestion,
+  StateRef,
+  TextLines,
+  TextObjectContext,
+  BreaksUndo,
+  LinesPut,
 } from "./context";
+import { setChangeMarks } from "./actions/marks";
 import { clampPos } from "./cursors";
 import {
+  type CommandAgain,
+  errorMessage,
   CANNOT_WAIT,
   type EngineCore,
   type FeedOptions,
@@ -85,7 +95,7 @@ import {
 import type { WindowView } from "./view";
 import { addBuffer, jumpToBuffer } from "../session/buffers";
 import { splitWindow } from "../session/windows";
-import { currentWindowId, type Session } from "../session/model";
+import { isChangeable, currentWindowId, type Session } from "../session/model";
 import type { ExecutorServices } from "./services";
 import { noSuchCommand } from "../../model/noSuchCommand";
 
@@ -103,8 +113,9 @@ interface RunInit {
 const exDepth = new WeakMap<EngineCore, number>();
 
 /** A pane command while another one's answer is awaited (`:g` splitting per line). */
-export const PANE_WAITS =
-  "E: ペーンのコマンドの応答を待っている間は、次のペーンのコマンドを実行できません";
+export const PANE_WAITS = uncoded(
+  "ペーンのコマンドの応答を待っている間は、次のペーンのコマンドを実行できません",
+);
 
 /** One command's context: every context of `context.ts` at once. */
 export class Run
@@ -125,6 +136,8 @@ export class Run
   private readonly again: CommandAgain | undefined;
   change: Change;
   failed = false;
+  /** It failed with an error said, not a beep alone. */
+  refused = false;
   jumped = false;
   modeAfter: "normal" | VisualMode | undefined;
   /** The operator this command runs, which the mode hook hears it changed the mode. */
@@ -176,7 +189,7 @@ export class Run
     return this.core.insert;
   }
 
-  option<T extends OptionValue>(ref: OptionRef<T>): T {
+  option<T extends SettingValue>(ref: OptionRef<T>): T {
     return this.services.options.get(
       ref.key,
       this.core.buffer,
@@ -207,15 +220,20 @@ export class Run
   set<T>(ref: StateRef<T>, value: T): void {
     this.services.state.set(ref, this.core.buffer.id, value);
   }
-  message(text: string): void {
-    this.core.setMessage({ text, error: false });
+  message(text: string, code?: ErrorCode): void {
+    this.core.setMessage({
+      text,
+      ...(code === undefined ? {} : { code }),
+      error: false,
+    });
   }
   output(text: string, title: string): void {
     this.core.setMessage({ text, error: false, output: title });
   }
-  error(text: string): void {
-    this.core.setMessage({ text, error: true });
+  error(error: EditorError): void {
+    this.core.setMessage(errorMessage(error));
     this.failed = true;
+    this.refused = true;
   }
   fail(): void {
     this.failed = true;
@@ -271,13 +289,15 @@ export class Run
           (done) => host.start(requests, done),
           (outcome) =>
             this.answered((run) => {
-              if ("error" in outcome) run.error(outcome.error);
+              if ("error" in outcome) run.error(uncoded(outcome.error));
               else then(run, outcome.results);
             }),
         );
         if (!waits) {
           this.error(
-            "E: シェルコマンドは送り込まれたキーや `.` からは実行できません",
+            uncoded(
+              "シェルコマンドは送り込まれたキーや `.` からは実行できません",
+            ),
           );
         }
       },
@@ -317,8 +337,7 @@ export class Run
           this.error(step.error);
           if (step.unsaved !== undefined)
             this.core.setMessage({
-              text: step.error,
-              error: true,
+              ...errorMessage(step.error),
               unsaved: step.unsaved,
               again: this.again,
             });
@@ -339,8 +358,11 @@ export class Run
   get cursorsNow(): CursorSet {
     return this.core.cursors;
   }
-  edit(range: Range, text: string): EditRef {
-    return this.change.edit(range, text);
+  edit(range: Range, text: string, lines?: LinesPut): EditRef {
+    return this.change.edit(range, text, lines);
+  }
+  markChanged(what: ChangedText): void {
+    this.change.markChanged(what);
   }
   placeCursor(index: number, at: Placement): void {
     this.change.placeCursor(index, at);
@@ -371,7 +393,7 @@ export class Run
       return true;
     }
     // What this command did so far goes first, so the ex command sees it.
-    finish(this, this.core);
+    finish(this);
     if (read.kind === "action") return this.pressAction(read.action);
     const depth = (exDepth.get(this.core) ?? 0) + 1;
     exDepth.set(this.core, depth);
@@ -397,7 +419,7 @@ export class Run
    * that is not, or not of this mode, fails saying why.
    */
   private pressAction(action: ActionLine): boolean {
-    const fail = (why: string) => {
+    const fail = (why: EditorError) => {
       this.error(why);
       return false;
     };
@@ -414,7 +436,7 @@ export class Run
     const refused = takesActions(mode)
       ? actionRefusal(entry, mode)
       : NORMAL_ONLY;
-    if (refused !== undefined) return fail(`${name}: ${refused}`);
+    if (refused !== undefined) return fail(uncoded(`${name}: ${refused}`));
     if (entry.kind === "alias") {
       // Its keys, typed as DevHub's own after the count, as its key's are.
       const typed = this.feedKeys(
@@ -445,6 +467,7 @@ export class Run
     depth: number,
   ): boolean {
     return core.oneUndoStep(() => {
+      let beeped = false;
       for (let index = from; index < commands.length; index++) {
         const parsed = commands[index];
         if (index > from) {
@@ -504,8 +527,15 @@ export class Run
           again: againOf(line, parsed),
         });
         entry.run(run, resolved);
-        finish(run, core);
-        if (run.failed) return false;
+        finish(run);
+        // What only beeped (`:j` on the last line, `:u` with nothing to undo)
+        // does not keep the rest of the line from running, as in Neovim; what
+        // was refused in words does.
+        if (run.refused) {
+          this.refused = true;
+          return false;
+        }
+        if (run.failed) beeped = true;
         // A command that asks (`ask`) ends its line: what follows would run
         // before the answers.
         const more = commands
@@ -514,7 +544,9 @@ export class Run
         if (core.question !== undefined && (more || depth > 1)) {
           core.withdrawQuestion();
           this.error(
-            "E: 確認するコマンド (:s///c) はコマンド行の最後に置き、ほかから実行することはできません",
+            uncoded(
+              "確認するコマンド (:s///c) はコマンド行の最後に置き、ほかから実行することはできません",
+            ),
           );
           return false;
         }
@@ -524,10 +556,10 @@ export class Run
         if (core.suspended && more) {
           const rest = line.slice(commands[index + 1]!.start);
           core.feedKeys(typedLine(rest), { noremap: true });
-          return true;
+          return !beeped;
         }
       }
-      return true;
+      return !beeped;
     });
   }
   /**
@@ -540,7 +572,7 @@ export class Run
       exCommand: this.exCommand,
     });
     go(run);
-    finish(run, this.core);
+    finish(run);
     return !run.failed;
   }
   ask(
@@ -557,10 +589,7 @@ export class Run
   awaitResult<T>(
     pending: PendingAnswer<T>,
     then: (ctx: ExContext, value: T) => void,
-    options: {
-      readonly deadlineMs: number | "person";
-      readonly ignoreChanges?: boolean;
-    },
+    options: AwaitOptions,
   ): boolean {
     // An ex command may wait as its typed line's own (depth 1); any other
     // command only when no ex line runs it (`:normal`, `:g`).
@@ -612,7 +641,7 @@ export class Run
   redo(count: number): void {
     this.restore("redo", count);
   }
-  private restore(way: "undo" | "redo", count: number): void {
+  private restore(way: HistoryWay, count: number): void {
     this.settled(way);
     if (!this.modifiable) this.error(vimError.notModifiable());
     else if (this.core[way](count) === 0) this.fail();
@@ -626,11 +655,11 @@ export class Run
     return !this.core.repeatLast(count).failed;
   }
   feedKeys(keys: readonly Key[], options?: FeedOptions): boolean {
-    finish(this, this.core);
+    finish(this);
     return !this.core.feedKeys(keys, options).failed;
   }
   oneUndoStep<T>(f: () => T): T {
-    finish(this, this.core);
+    finish(this);
     return this.core.oneUndoStep(f);
   }
   get recording(): string | undefined {
@@ -662,11 +691,8 @@ function againOf(line: string, parsed: ParsedCommand): CommandAgain {
 /** Whether `core`'s buffer may be changed: not when the session has it read-only. */
 function modifiable(core: EngineCore, services: ExecutorServices): boolean {
   if (services.readOnly === true) return false;
-  const entry = services.session?.state.buffers.get(core.buffer.id);
-  return (
-    entry === undefined ||
-    (entry.readOnly !== true && isWrittenKind(entry.kind))
-  );
+  const { session } = services;
+  return session === undefined || isChangeable(session.state, core.buffer.id);
 }
 
 /**
@@ -674,7 +700,8 @@ function modifiable(core: EngineCore, services: ExecutorServices): boolean {
  * insert mode it starts are dropped, with E21; its other placements go with
  * them (they are of the text after the edits). A visual mode it was in ends.
  */
-function refuseChanges(run: Run, core: EngineCore): void {
+function refuseChanges(run: Run): void {
+  const { core } = run;
   const inInsert = isTyping(core.mode);
   const starts = run.insertAfter !== undefined && !inInsert;
   if (run.change.edits.length === 0 && !starts) return;
@@ -688,8 +715,9 @@ function refuseChanges(run: Run, core: EngineCore): void {
 }
 
 /** Apply what a run collected: the edits, the cursors, the mode; then the jump. */
-export function finish(run: Run, core: EngineCore): void {
-  refuseChanges(run, core);
+export function finish(run: Run): void {
+  const { core } = run;
+  refuseChanges(run);
   const target: Mode = run.insertAfter
     ? run.insertAfter.replace
       ? "replace"
@@ -726,6 +754,7 @@ export function finish(run: Run, core: EngineCore): void {
   } else {
     switchMode(core, target, run.modeBy);
   }
+  setChangeMarks(run, run.change.changedText());
   if (startsInsert && run.insertAfter) {
     const options = run.insertAfter;
     const before = options.beforeEach;
@@ -742,7 +771,7 @@ export function finish(run: Run, core: EngineCore): void {
             if (!again.change.touched) {
               core.takeInsertCursors();
             }
-            finish(again, core);
+            finish(again);
           }),
       ),
     );

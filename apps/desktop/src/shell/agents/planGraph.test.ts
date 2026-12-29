@@ -1,5 +1,5 @@
 import { aGateWire, aTaskAgentWire } from "../../ipc/orchestratorBoard.testKit";
-import { gateRef, type NodeRef } from "../../model/plan";
+import { gateRef, type NodeText, nodeText } from "../../model/plan";
 import { anAgentId } from "../../model/ids.testKit";
 import {
   taskId,
@@ -21,7 +21,7 @@ import {
 } from "./planGraph";
 import { askingTask, taskWire, type TaskOverrides } from "./task.fixture";
 
-const after = (ref: NodeRef, satisfied = false) => ({
+const after = (ref: NodeText, satisfied = false) => ({
   ref,
   kind: ref.startsWith("t") ? ("task" as const) : ("gate" as const),
   satisfied,
@@ -31,7 +31,7 @@ const after = (ref: NodeRef, satisfied = false) => ({
 
 function task(
   id: TaskId,
-  preds: NodeRef[] = [],
+  preds: NodeText[] = [],
   patch: TaskOverrides = {},
 ): TaskWire {
   return taskWire({
@@ -49,12 +49,12 @@ function task(
 
 function gate(
   id: GateId,
-  preds: NodeRef[] = [],
+  preds: NodeText[] = [],
   patch: Partial<GateWire> = {},
 ): GateWire {
   return aGateWire({
     id,
-    ref: gateRef(id),
+    ref: nodeText(gateRef(id)),
     state: preds.length === 0 ? "open" : "waiting",
     conditions: [
       {

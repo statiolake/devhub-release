@@ -15,9 +15,11 @@
 import type { ChordHelpRow } from "../../model/chordHelp";
 import { commandTitle } from "../../model/commands";
 import { useMemo } from "react";
-import { searchText } from "../../model/fuzzy";
+import { searchNames } from "../../model/fuzzy";
+import { describeKeys } from "../../model/keybindings";
+import type { Key } from "../../model/vimKeys";
 import { displayKeys } from "../../model/keyNotation";
-import { Picker, type PickerItem } from "../components/shell/Picker";
+import { Picker } from "../components/shell/Picker";
 
 export interface ChordHelpProps {
   readonly rows: readonly ChordHelpRow[];
@@ -25,34 +27,40 @@ export interface ChordHelpProps {
   readonly onDismiss: (chosen?: number) => void;
 }
 
-function Keys({ chord }: { readonly chord: string }) {
-  const last = chord.lastIndexOf(" ") + 1;
+const shown = (keys: readonly Key[]) => displayKeys(describeKeys(keys));
+
+function Keys({ chord }: { readonly chord: readonly Key[] }) {
+  const before = shown(chord.slice(0, -1));
   return (
     <kbd className="mac-keycap">
-      {last === 0 ? null : (
-        <span className="picker-keys-before">{chord.slice(0, last)}</span>
+      {before === "" ? null : (
+        <span className="picker-keys-before">{before} </span>
       )}
-      {chord.slice(last)}
+      {shown(chord.slice(-1))}
     </kbd>
   );
 }
 
 export function ChordHelp({ rows, onDismiss }: ChordHelpProps) {
   const items = useMemo(
-    (): readonly PickerItem[] =>
+    () =>
       rows.map((row, index) => {
-        const chords = row.chords.map((chord) => displayKeys(chord));
         return {
           id: String(index),
+          index,
           label: row.label,
           ...(row.also === undefined ? {} : { description: row.also }),
-          searchText: searchText([row.label, row.also ?? "", ...chords]),
+          names: searchNames([
+            row.label,
+            row.also ?? "",
+            ...row.chords.map(shown),
+          ]),
           group: row.group,
           accessory: () => (
             <span className="picker-keys">
               {row.needs}
-              {chords.map((chord) => (
-                <Keys key={chord} chord={chord} />
+              {row.chords.map((chord) => (
+                <Keys key={shown(chord)} chord={chord} />
               ))}
             </span>
           ),
@@ -67,8 +75,8 @@ export function ChordHelp({ rows, onDismiss }: ChordHelpProps) {
       question="プレフィックスのキーを押して離し、次のキーを押します。名前かキーで絞り込み、Return で実行できます。"
       items={items}
       emptyNoMatch="一致するキーはありません。キーのないコマンドは、コマンドラインから実行できます。"
-      onChoose={({ id }) => {
-        onDismiss(Number(id));
+      onChoose={({ row }) => {
+        onDismiss(row.index);
       }}
       onCancel={() => {
         onDismiss();

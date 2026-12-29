@@ -17,6 +17,7 @@
  * up: only what was downloaded can be deleted, and what is on turned off.
  */
 
+import { AskButton } from "../shell/components/AskButton";
 import { SETTINGS_HEADINGS } from "../model/settingsSections";
 import { megabytes } from "../model/amounts";
 import { useEffect, useState } from "react";
@@ -24,7 +25,9 @@ import { setTo } from "../model/settingsChange";
 import type { ApplyEdits } from "./SettingRow";
 import type { VoiceConsentWire, VoiceSetupApi } from "../ipc/voice";
 import {
+  ACCURATE_VOICE_MODEL,
   chosenModel,
+  NO_RECOGNISER,
   downloadFigures,
   downloadPercent,
   type VoiceModelId,
@@ -38,7 +41,15 @@ import {
 } from "../shell/voice/VoiceConsent";
 import { RETRY_LABEL } from "../model/noticeWords";
 import { Waiting } from "../shell/components/shell/SurfaceState";
-import { Group, Popup, Row, SwitchRow, useAttempt } from "./controls";
+import {
+  Group,
+  Popup,
+  Row,
+  SwitchRow,
+  useAttempt,
+  FailureNote,
+  WideRow,
+} from "./controls";
 
 type Sheet =
   | {
@@ -77,12 +88,11 @@ export function VoiceGroup({
 
   const model = chosenModel(setup);
   /** Turn on (or switch to) `id`; main says what is asked before a download. */
-  const choose = (id: VoiceModelId, turningOn: boolean, agreed = false) => {
+  const choose = (id: VoiceModelId, turningOn: boolean, agreed = false) =>
     attempt(client.enable(id, agreed), (came) => {
       if (came !== true)
         setSheet({ kind: "consent", consent: came.asks, turningOn });
     });
-  };
   const downloaded = setup.models.filter((each) => each.state.kind === "ready");
   const deleting =
     sheet?.kind === "delete"
@@ -95,18 +105,18 @@ export function VoiceGroup({
       note={
         setup.recogniser
           ? "認識はこのマシン上だけで行い、音声はどこにも送らない。"
-          : "音声入力は使えません: この DevHub には音声認識プログラムが含まれていません。"
+          : `音声入力は使えません: ${NO_RECOGNISER}`
       }
     >
       <SwitchRow
-        label="音声入力"
+        label={SETTINGS_HEADINGS.voice}
         setting="voice.enabled"
         checked={setup.enabled}
         // Without a recogniser there is nothing to turn on; what is on can
         // still be turned off.
         disabled={!setup.recogniser && !setup.enabled}
         onChange={(on) => {
-          if (on) choose(setup.model, true);
+          if (on) void choose(setup.model, true);
           else setSheet({ kind: "disable" });
         }}
       />
@@ -114,7 +124,7 @@ export function VoiceGroup({
         <Row
           label="モデル"
           setting="voice.model"
-          help="large-v3-turbo はより正確だが重い。"
+          help={`${ACCURATE_VOICE_MODEL} はより正確だが重い。`}
         >
           <Popup
             label="音声認識モデル"
@@ -124,29 +134,28 @@ export function VoiceGroup({
             )}
             onChange={(id) => {
               if (id === setup.model) return;
-              if (setup.enabled) choose(id, false);
+              if (setup.enabled) void choose(id, false);
               else change([setTo(["voice", "model"], id)]);
             }}
           />
         </Row>
       ) : null}
       {setup.recogniser && model !== undefined ? (
-        <Row label="状態" help={failure}>
+        <Row label="状態">
           <ModelStatus
             setup={setup}
             model={model}
-            onDownload={() => {
-              choose(model.id, false);
-            }}
-            onRetry={() => {
-              attempt(client.retry());
-            }}
-            onCancel={() => {
-              attempt(client.cancelDownload());
-            }}
+            onDownload={() => choose(model.id, false)}
+            onRetry={() => attempt(client.retry())}
+            onCancel={() => attempt(client.cancelDownload())}
           />
         </Row>
       ) : null}
+      {failure === undefined ? null : (
+        <WideRow>
+          <FailureNote reason={failure} />
+        </WideRow>
+      )}
       {downloaded.length > 0 ? (
         <Row label="保存先" help={setup.directory}>
           <ul className="sf-voice-models">
@@ -174,7 +183,7 @@ export function VoiceGroup({
           turningOn={sheet.turningOn && !setup.enabled}
           onDownload={() => {
             setSheet(undefined);
-            choose(sheet.consent.model, sheet.turningOn, true);
+            void choose(sheet.consent.id, sheet.turningOn, true);
           }}
           onCancel={() => {
             setSheet(undefined);
@@ -186,7 +195,7 @@ export function VoiceGroup({
           models={downloaded.map(described)}
           onDisable={(deleteModels) => {
             setSheet(undefined);
-            attempt(client.disable(deleteModels));
+            void attempt(client.disable(deleteModels));
           }}
           onCancel={() => {
             setSheet(undefined);
@@ -198,7 +207,7 @@ export function VoiceGroup({
           model={described(deleting)}
           onDelete={() => {
             setSheet(undefined);
-            attempt(client.deleteModel(deleting.id));
+            void attempt(client.deleteModel(deleting.id));
           }}
           onCancel={() => {
             setSheet(undefined);
@@ -219,9 +228,9 @@ function ModelStatus({
 }: {
   readonly setup: VoiceStanding;
   readonly model: VoiceModel;
-  readonly onDownload: () => void;
-  readonly onRetry: () => void;
-  readonly onCancel: () => void;
+  readonly onDownload: () => Promise<void>;
+  readonly onRetry: () => Promise<void>;
+  readonly onCancel: () => Promise<void>;
 }) {
   if (setup.override !== undefined)
     return (
@@ -243,9 +252,7 @@ function ModelStatus({
         <span className="sf-voice-status">
           未ダウンロード（{model.size}、{model.host}）
           {setup.enabled ? (
-            <button type="button" className="mac-button" onClick={onDownload}>
-              ダウンロード…
-            </button>
+            <AskButton ask={onDownload}>ダウンロード…</AskButton>
           ) : null}
         </span>
       );
@@ -260,9 +267,7 @@ function ModelStatus({
           />
           {downloadFigures(state.received, state.total) ??
             `${megabytes(state.received)} ダウンロード済み`}
-          <button type="button" className="mac-button" onClick={onCancel}>
-            キャンセル
-          </button>
+          <AskButton ask={onCancel}>キャンセル</AskButton>
         </span>
       );
     }
@@ -272,9 +277,7 @@ function ModelStatus({
       return (
         <span className="sf-voice-status" data-failed="">
           ダウンロードに失敗しました: {state.reason}
-          <button type="button" className="mac-button" onClick={onRetry}>
-            {RETRY_LABEL}
-          </button>
+          <AskButton ask={onRetry}>{RETRY_LABEL}</AskButton>
         </span>
       );
   }

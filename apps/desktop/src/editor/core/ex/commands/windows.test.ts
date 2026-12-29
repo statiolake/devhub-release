@@ -6,6 +6,7 @@
  * `wa` are stand-ins for `files.ts`'s under their exact ids.
  */
 
+import { coded } from "../../../../model/vimErrors";
 import { describe, expect, it } from "vitest";
 import { SessionStore } from "../../../session/host";
 import {
@@ -45,7 +46,7 @@ function writer(fail = false) {
       run(ctx, command) {
         calls.push(`${name}${command.bang ? "!" : ""} ${command.args}`.trim());
         if (fail) {
-          ctx.error("E212: Can't open file for writing");
+          ctx.error(coded("E212", "Can't open file for writing"));
           return;
         }
         // the page marks the buffers unmodified once written
@@ -128,7 +129,8 @@ describe(":sp :vs :new :vne", () => {
     const { v } = vim("a‖bc", t.store);
     v.keys(":.sp<CR>");
     expect(v.engine.message).toEqual({
-      text: "E14: 行の指定が正しくありません",
+      text: "行の指定が正しくありません",
+      code: "E14",
       error: true,
     });
     expect(t.sent).toEqual([]);
@@ -203,7 +205,7 @@ describe(":q :q! :clo :on", () => {
     const { v } = vim("a‖bc", t.store);
     v.keys(":q<CR>");
     expect(v.engine.message?.error).toBe(true);
-    expect(v.engine.message?.text).toMatch(/^E37: /u);
+    expect(v.engine.message?.code).toBe("E37");
     expect(t.sent).toEqual([]);
     v.keys(":q!<CR>");
     expect(t.sent).toEqual([["close", "editor:1", "--top", "--force"]]);
@@ -243,6 +245,16 @@ describe(":wq :x", () => {
     const { v, w } = vim("a‖bc", t.store);
     v.keys(":wq! out.txt<CR>");
     expect(w.calls).toEqual(["write! out.txt"]);
+    // The buffer's own changes are not in out.txt's place: `!` closes over them.
+    expect(t.sent).toEqual([["close", "editor:1", "--top", "--force"]]);
+  });
+
+  it("the ! of :wq! is the write's: the close asks as :q does", () => {
+    const t = one(true);
+    const { v, w } = vim("a‖bc", t.store);
+    v.keys(":wq!<CR>");
+    expect(w.calls).toEqual(["write!"]);
+    expect(t.sent).toEqual([["close", "editor:1", "--top"]]);
   });
 
   it(":x writes only a modified buffer", () => {
@@ -299,6 +311,8 @@ describe(":qa :qa! :wqa :xa: every Editor window, all or none", () => {
     const { v, w } = vim("a‖bc", t.store);
     v.keys(":wqa!<CR>");
     expect(w.calls).toEqual(["wall!"]);
+    // What was typed while the write was under way is not dropped by it.
+    expect(t.sent).toEqual([["close", "editor:1", "--scope", "kind", "--top"]]);
   });
 
   it("a write that fails closes nothing", () => {

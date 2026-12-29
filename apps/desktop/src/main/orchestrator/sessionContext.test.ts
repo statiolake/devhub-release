@@ -1,3 +1,4 @@
+import { itemAt } from "../../model/github.testKit.js";
 import { gateCheck } from "./events.testKit.js";
 import { taskId, escalationId, gateId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
@@ -29,7 +30,7 @@ describe("DEVHUB_CONTEXT", () => {
 			task: taskId(3),
 			escalation: escalationId(5),
 			gate: gateId(4),
-			item: "https://github.com/o/r/issues/1",
+			item: itemAt("https://github.com/o/r/issues/1"),
 			delivery: "fork-2",
 		};
 		expect(formatContext(all)).toBe(
@@ -55,23 +56,24 @@ describe("DEVHUB_CONTEXT", () => {
 });
 
 describe("a delivery's context", () => {
-	const task = { id: 3, title: "t" };
+	const task = { id: taskId(3), title: "t" };
 	it("names the one task and escalation of a worded answer", () => {
-		const events = [
+		const events: OrchestratorEvent[] = [
 			{
 				type: "person.answered",
 				task,
-				escalationId: 5,
+				escalationId: escalationId(5),
 				title: "q",
 				agents: [],
+				answers: [],
 			},
-		] as unknown as OrchestratorEvent[];
+		];
 		expect(deliveryContext("fork-2", events)).toEqual(handler);
 	});
 	it("marks a custom timer's delivery", () => {
-		const events = [
+		const events: OrchestratorEvent[] = [
 			{ type: "timer.elapsed", name: "朝会", interval: "1d" },
-		] as unknown as OrchestratorEvent[];
+		];
 		const context = deliveryContext("fork-4", events);
 		expect(context).toEqual({
 			role: "handler",
@@ -81,11 +83,13 @@ describe("a delivery's context", () => {
 		expect(formatContext(context)).toContain("timer=1");
 	});
 	it("is a gate-check of its one gate", () => {
-		const events = [gateCheck([{ id: gateId(4) }])];
+		const events: OrchestratorEvent[] = [gateCheck([{ id: gateId(4) }])];
 		expect(deliveryContext("fork-3", events)).toEqual(gateChecker);
 	});
 	it("is a gate-check of each of several gates", () => {
-		const events = [gateCheck([{ id: gateId(4) }, { id: gateId(6) }])];
+		const events: OrchestratorEvent[] = [
+			gateCheck([{ id: gateId(4) }, { id: gateId(6) }]),
+		];
 		const context = deliveryContext("fork-3", events);
 		expect(context).toEqual({
 			role: "gate-check",
@@ -95,10 +99,14 @@ describe("a delivery's context", () => {
 		expect(formatContext(context)).toContain("gates=4,6");
 	});
 	it("names no task when the delivery is about several", () => {
-		const events = [
-			{ type: "person.new_request", task },
-			{ type: "person.new_request", task: { id: 4, title: "u" } },
-		] as unknown as OrchestratorEvent[];
+		const events: OrchestratorEvent[] = [
+			{ type: "person.new_request", task, text: "t" },
+			{
+				type: "person.new_request",
+				task: { id: taskId(4), title: "u" },
+				text: "u",
+			},
+		];
 		expect(deliveryContext("fork-9", events)).toEqual({
 			role: "handler",
 			delivery: "fork-9",
@@ -110,12 +118,13 @@ it("a screening delivery is a leader turn with screen= set", () => {
 	const context = deliveryContext("fork-4", [
 		{
 			type: "devhub.screening",
-			task: { id: 3 },
-			escalationId: 12,
+			task: { id: taskId(3), title: "" },
+			escalationId: escalationId(12),
+			conditions: [],
 			// Its words name another escalation first: the field decides.
 			text: "!7 を引き継いだメンバーが !12「x」(%3) を起票した",
 		},
-	] as never);
+	]);
 	expect(context).toMatchObject({
 		role: "handler",
 		task: 3,
@@ -128,11 +137,12 @@ it("a screening delivery is a leader turn with screen= set", () => {
 		deliveryContext("fork-5", [
 			{
 				type: "devhub.screening",
-				task: { id: 3 },
-				escalationId: 12,
+				task: { id: taskId(3), title: "" },
+				escalationId: escalationId(12),
+				conditions: [],
 				text: "メンバー が !12「x」(%3) を起票した",
 			},
-			{ type: "timer.review_plan" },
-		] as never).screening,
+			{ type: "timer.review_plan", open: 1, changed: [] },
+		]).screening,
 	).toBeUndefined();
 });

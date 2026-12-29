@@ -31,7 +31,7 @@ import { Workspace } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
 import { expandHome } from "../../model/homePath.js";
 import { nextLocalMidnight, scratchDailyPath } from "../../model/scratchDay.js";
-import { failureText } from "../../model/failure.js";
+import { failureReason } from "../failureReason.js";
 import { privacyRefusals } from "./privacyRefusals.js";
 
 export interface ScratchDay {
@@ -65,7 +65,7 @@ export async function scratchDay(
 		privacyRefusals.saw("scratch", error, path);
 		return {
 			workspace: at(path),
-			failure: `Today's Scratch folder ${path} could not be made: ${failureText(error)}`,
+			failure: `今日の Scratch のフォルダ ${path} を作れませんでした: ${failureReason(error, `today's Scratch folder ${path} was not made`)}`,
 		};
 	}
 	return { workspace: at(canonical), failure: undefined };
@@ -142,8 +142,13 @@ export class ScratchFollower {
 		}, delay);
 	}
 
+	/** The newest look at today: an older one still making its folder is let go. */
+	#look = 0;
+
 	private async followToday(): Promise<void> {
+		const look = ++this.#look;
 		const day = await scratchDay(this.#daily, this.now(), this.options.home);
+		if (look !== this.#look) return;
 		await this.options.adopt(day);
 	}
 

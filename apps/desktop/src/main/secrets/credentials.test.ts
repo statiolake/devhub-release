@@ -11,7 +11,7 @@ import { person } from "./person.testKit.js";
 import { type Questions } from "../questions/questions.js";
 import { questionsFor } from "../questions/questions.testKit.js";
 import { handedOut } from "./handedOut.js";
-import { SECRETS_PAGE, type DevhubRef } from "../../model/secretRef.js";
+import { SECRETS_PAGE } from "../../model/secretRef.js";
 import { AuditLog } from "../browser/audit.js";
 import {
 	CredentialRefused,
@@ -21,8 +21,13 @@ import {
 	type ProgramRequest,
 } from "./credentials.js";
 import { LoginBook } from "./logins.js";
-import { SecretResolver } from "./resolver.js";
 import { OpSource, type OpRunResult } from "./sources/op.js";
+import {
+	resolverWith,
+	storeOf,
+	NO_OP,
+	opAnswering,
+} from "./resolver.testKit.js";
 
 /** A test password: no secret. */
 const VALUE = "hunter2hunter2";
@@ -47,38 +52,6 @@ const OP_ITEMS = JSON.stringify([
 		urls: [{ href: "other.example.org" }],
 	},
 ]);
-
-/** `op`, faked: what each run answers; `missing`: there is no `op`. */
-function fakeOp(
-	options: {
-		missing?: boolean;
-		answer?: (args: readonly string[]) => OpRunResult;
-		calls?: string[][];
-	} = {},
-): OpSource {
-	return new OpSource({
-		program: () =>
-			Promise.resolve(
-				options.missing === true
-					? {
-							kind: "unavailable",
-							configured: "op",
-							lookup: { kind: "path", directories: ["/usr/bin"] },
-						}
-					: { kind: "absolute_path", value: "/opt/op/bin/op" },
-			),
-		run: (_program, args) => {
-			options.calls?.push([...args]);
-			return Promise.resolve(
-				options.answer?.(args) ?? {
-					kind: "failed",
-					stderr: "[ERROR] 2026/01/01 00:00:00 unexpected",
-					code: 1,
-				},
-			);
-		},
-	});
-}
 
 const directories: string[] = [];
 afterEach(() => {
@@ -126,15 +99,10 @@ function setup(
 		"devhub://web/viewer": VALUE,
 		"devhub://local/staging-pin": "pin-for-tests",
 	};
-	const resolver = new SecretResolver({
-		store: {
-			label: "file",
-			get: (ref: DevhubRef) => Promise.resolve(values[ref.uri]),
-			whyAbsent: () => Promise.resolve(undefined),
-			has: (ref: DevhubRef) => Promise.resolve(ref.uri in values),
-		},
+	const resolver = resolverWith({
+		store: storeOf(values),
 		rememberUntilQuit: () => options.rememberUntilQuit ?? [],
-		op: options.op ?? fakeOp({ missing: true }),
+		op: options.op ?? NO_OP,
 	});
 	const questions: CredentialQuestion[] = [];
 	const touchPrompts: string[] = [];
@@ -190,7 +158,7 @@ describe("the logins of a page", () => {
 	it("reads no source that is not listed, and says which listed source could not be read and why", async () => {
 		const { credentials } = setup({
 			sources: ["devhub://other", "op://Private"],
-			op: fakeOp({ missing: true }),
+			op: NO_OP,
 		});
 		const list = await credentials.logins(`${ORIGIN}/login`);
 		expect(list.candidates).toEqual([]);
@@ -240,7 +208,7 @@ describe("the logins of a 1Password vault", () => {
 		const calls: string[][] = [];
 		const { credentials } = setup({
 			sources: ["op://Private"],
-			op: fakeOp({ answer, calls }),
+			op: opAnswering(answer, calls),
 		});
 		const list = await credentials.logins(`${ORIGIN}/login`);
 		expect(
@@ -282,7 +250,7 @@ describe("the logins of a 1Password vault", () => {
 		const calls: string[][] = [];
 		const { credentials } = setup({
 			sources: ["op://Private"],
-			op: fakeOp({ answer, calls }),
+			op: opAnswering(answer, calls),
 		});
 		const [candidate] = (await credentials.logins(`${ORIGIN}/login`))
 			.candidates;
@@ -305,7 +273,7 @@ describe("the logins of a 1Password vault", () => {
 		const remembering = setup({
 			sources: ["op://Private"],
 			rememberUntilQuit: ["op://Private"],
-			op: fakeOp({ answer, calls: kept }),
+			op: opAnswering(answer, kept),
 		});
 		await remembering.credentials.logins(`${ORIGIN}/login`);
 		await remembering.credentials.logins(`${ORIGIN}/login`);
@@ -317,7 +285,7 @@ describe("the logins of a 1Password vault", () => {
 		const each: string[][] = [];
 		const asking = setup({
 			sources: ["op://Private"],
-			op: fakeOp({ answer, calls: each }),
+			op: opAnswering(answer, each),
 		});
 		await asking.credentials.logins(`${ORIGIN}/login`);
 		await asking.credentials.logins(`${ORIGIN}/login`);
@@ -327,7 +295,7 @@ describe("the logins of a 1Password vault", () => {
 	it("names the code in the approval of an item that may have one", async () => {
 		const { credentials, questions } = setup({
 			sources: ["op://Private"],
-			op: fakeOp({ answer }),
+			op: opAnswering(answer),
 		});
 		const list = await credentials.logins(`${ORIGIN}/login`);
 		await credentials.approve({
@@ -345,14 +313,12 @@ describe("the logins of a 1Password vault", () => {
 	it("says why a vault could not be read: op signed out", async () => {
 		const { credentials } = setup({
 			sources: ["op://Private"],
-			op: fakeOp({
-				answer: () => ({
-					kind: "failed",
-					stderr:
-						"[ERROR] 2026/01/01 00:00:00 You are not currently signed in. Please run `op signin --help` for instructions\n",
-					code: 1,
-				}),
-			}),
+			op: opAnswering(() => ({
+				kind: "failed",
+				stderr:
+					"[ERROR] 2026/01/01 00:00:00 You are not currently signed in. Please run `op signin --help` for instructions\n",
+				code: 1,
+			})),
 		});
 		const list = await credentials.logins(`${ORIGIN}/login`);
 		expect(list.candidates).toEqual([]);
@@ -649,44 +615,33 @@ describe("a one-time code", () => {
 		const [candidate] = (await credentials.logins(`${ORIGIN}/login`))
 			.candidates;
 		// DevHub's entries hold no code: nothing is opened.
-		credentials.openOtp(
-			anAgentId("agent-1"),
-			aBrowserTabId(1),
-			ORIGIN,
-			candidate!,
-			false,
+		const at = {
+			agentId: anAgentId("agent-1"),
+			tab: aBrowserTabId(1),
+			origin: ORIGIN,
+		};
+		credentials.openOtp({ ...at, chosen: candidate!, warned: false });
+		expect(() => credentials.otpFor(at)).toThrow(
+			/ワンタイムパスワードつきのログインがない/u,
 		);
-		expect(() =>
-			credentials.otpFor(anAgentId("agent-1"), aBrowserTabId(1), ORIGIN),
-		).toThrow(/ワンタイムパスワードつきのログインがない/u);
 		// A source with codes (a 1Password item), faked.
 		const withCode = {
 			...candidate!,
 			otp: () => Promise.reject(new Error("not read in this test")),
 		};
-		credentials.openOtp(
-			anAgentId("agent-1"),
-			aBrowserTabId(1),
-			ORIGIN,
-			withCode,
-			true,
-		);
-		expect(
-			credentials.otpFor(anAgentId("agent-1"), aBrowserTabId(1), ORIGIN),
-		).toMatchObject({
+		credentials.openOtp({ ...at, chosen: withCode, warned: true });
+		expect(credentials.otpFor(at)).toMatchObject({
 			chosen: withCode,
 			warned: true,
 		});
+		expect(() => credentials.otpFor({ ...at, tab: aBrowserTabId(2) })).toThrow(
+			CredentialRefused,
+		);
 		expect(() =>
-			credentials.otpFor(anAgentId("agent-1"), aBrowserTabId(2), ORIGIN),
-		).toThrow(CredentialRefused);
-		expect(() =>
-			credentials.otpFor(anAgentId("agent-2"), aBrowserTabId(1), ORIGIN),
+			credentials.otpFor({ ...at, agentId: anAgentId("agent-2") }),
 		).toThrow(CredentialRefused);
 		credentials.forget(anAgentId("agent-1"));
-		expect(() =>
-			credentials.otpFor(anAgentId("agent-1"), aBrowserTabId(1), ORIGIN),
-		).toThrow(CredentialRefused);
+		expect(() => credentials.otpFor(at)).toThrow(CredentialRefused);
 	});
 });
 

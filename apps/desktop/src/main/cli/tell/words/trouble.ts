@@ -18,6 +18,7 @@ import type {
 	PastTroubleWire,
 	TroubleWire,
 } from "../../../../ipc/orchestratorBoard.js";
+import { originLine, raisedLine } from "./raised.js";
 
 /** An open trouble's state: `seen`, the person knows of it and is told no more, until its cause is gone. */
 export function troubleStateWord(one: Pick<Trouble, "seen">): "open" | "seen" {
@@ -44,8 +45,8 @@ export function troubleLines(one: TroubleWire): string[] {
 	].filter((part) => part !== undefined);
 	const actions = troubleButtons(one).map((button) => TROUBLE_BUTTONS[button]);
 	return [
-		`${troubleRef(one.id)} ${one.title}  [${troubleStateWord(one)}]`,
-		`origin: ${one.origin} (${how.join(", ")})`,
+		raisedLine(troubleRef(one.id), one.title, troubleStateWord(one)),
+		originLine(one.origin, how.join(", ")),
 		...(one.revised ?? []).map(
 			(each) => `revised: by ${each.by}, ${dateTime(each.at)}`,
 		),
@@ -57,5 +58,5 @@ export function troubleLines(one: TroubleWire): string[] {
 
 /** A trouble of the task that ended, as `task show` prints it: how and when, in a line. */
 export function pastTroubleLine(one: PastTroubleWire): string {
-	return `${troubleRef(one.id)} ${one.title}  [${one.how}] ${dateTime(one.at)}: ${TROUBLE_ENDED[one.how]}${one.reason === undefined ? "" : `: ${one.reason}`}`;
+	return `${raisedLine(troubleRef(one.id), one.title, one.how)} ${dateTime(one.at)}: ${TROUBLE_ENDED[one.how]}${one.reason === undefined ? "" : `: ${one.reason}`}`;
 }

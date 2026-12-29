@@ -21,10 +21,9 @@ import { IDENTITY_PATH_MAP } from "../runtime/pathMap.js";
 import type { WorkspacePlaces } from "../extensionHosts/hosts.js";
 
 /** A file within a part's reach: its name in the place asked for, and where it really is on the machine. */
-interface Reached {
-	readonly file: string;
+type Reached = Extract<PartFile, { readonly file: string }> & {
 	readonly real: string;
-}
+};
 
 /** Of `role`'s part in the Workspace at `places`: whether it reaches a file, and by which name. */
 export async function partFiles(

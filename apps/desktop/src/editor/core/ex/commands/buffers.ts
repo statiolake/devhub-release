@@ -17,6 +17,7 @@
 import { countArgument } from "../dispatch";
 import { vimError } from "../../../../model/vimErrors";
 import {
+  buffersInOrder,
   deleteBuffers,
   findBuffer,
   formatBufferLine,
@@ -27,7 +28,7 @@ import { andThen, failed, ok, type SessionStep } from "../../../session/model";
 import type { ExContext } from "../../context";
 import { editEdge, editFound } from "../../actions/tabsBuffers";
 import { defineEx, defineExAs } from "../../registry";
-import { lineWords } from "../../../../model/commandLineEntries";
+import { namesTyped } from "../../fileNames";
 
 export const buffer = defineEx({
   name: "buffer",
@@ -41,7 +42,7 @@ export const buffer = defineEx({
   complete: "buffer",
   range: "number",
   run(ctx, command) {
-    const arg = command.args.trim();
+    const arg = command.args;
     const { state } = ctx.session;
     const n = command.spans?.[0].end;
     if (n !== undefined) {
@@ -157,7 +158,7 @@ export const buffers = defineExAs(ls, "buffers");
  */
 function remove(ctx: ExContext, wipe: boolean): void {
   const { state } = ctx.session;
-  const names = lineWords(ctx.command.args);
+  const names = namesTyped(ctx.command.args);
   const span = ctx.command.spans?.[0];
   if (span !== undefined && names.length > 0) {
     ctx.error(vimError.trailing(names.join(" ")));
@@ -165,12 +166,11 @@ function remove(ctx: ExContext, wipe: boolean): void {
   }
   let targets = names.length > 0 ? names : ["%"];
   if (span !== undefined) {
-    targets = [...state.buffers.values()]
+    targets = buffersInOrder(state)
       .filter(
         (b) =>
           b.number >= span.start && b.number <= span.end && (wipe || b.listed),
       )
-      .sort((a, b) => a.number - b.number)
       .map((b) => String(b.number));
     if (targets.length === 0) {
       ctx.error(vimError.noBufferToClose(wipe));

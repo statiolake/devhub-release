@@ -14,6 +14,7 @@
  * `AppearanceConfig.terminal_line_height`.
  */
 
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { APPEARANCE } from "../../model/configTables/appearance";
 import { terminalFontStack, terminalSurfaceStyle } from "./theme";
@@ -26,6 +27,12 @@ describe("terminalFontStack", () => {
     expect(terminalFontStack(undefined)).toBe(FALLBACKS);
     expect(terminalFontStack("")).toBe(FALLBACKS);
     expect(terminalFontStack("   ")).toBe(FALLBACKS);
+  });
+
+  it("is, as set by default, the page's own until the page is told the setting", () => {
+    expect(readFileSync("src/shell/styles/tokens.css", "utf8")).toContain(
+      `--font-mono: ${terminalFontStack(APPEARANCE.keys.terminal_font_family.default)};`,
+    );
   });
 
   it("keeps the chosen families first, in the order they were written", () => {
@@ -73,6 +80,14 @@ describe("terminalFontStack", () => {
     expect(terminalFontStack("Menlo,, ,")).toBe(
       `Menlo, ui-monospace, SFMono-Regular, "SF Mono", monospace`,
     );
+  });
+
+  it("takes a comma in quotes for a part of the name", () => {
+    expect(terminalFontStack(`"Mono, Slashed", 'A, B', Menlo`)).toBe(
+      `"Mono, Slashed", "A, B", Menlo, ui-monospace, SFMono-Regular, "SF Mono", monospace`,
+    );
+    // A quote never closed is a character of its entry.
+    expect(terminalFontStack(`Bob's Mono, Menlo`)).toContain("Menlo");
   });
 
   it("unescapes a quoted name and does not carry a backslash into the value", () => {

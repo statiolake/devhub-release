@@ -29,6 +29,23 @@ func ExpandPath(raw, cwd, home string) string {
 	return joinPath(cwd, expanded)
 }
 
+// folderUnread is why raw cannot be made absolute here, or "" when it can:
+// the folder it is written from could not be read (one deleted under the
+// shell, no HOME), and another path is never opened for it.
+func folderUnread(raw, cwd, home string) string {
+	switch {
+	case strings.HasPrefix(raw, "/"):
+		return ""
+	case raw == "~" || strings.HasPrefix(raw, "~/"):
+		if home == "" {
+			return "ホームフォルダが分からないため (HOME がありません)、" + raw + " を開けません。/ から始まるパスで指定してください。"
+		}
+	case cwd == "":
+		return "いまのフォルダを読めないため (消えたかもしれません)、" + raw + " を開けません。/ から始まるパスで指定するか、別のフォルダに移ってから試してください。"
+	}
+	return ""
+}
+
 // joinPath is the path of name in folder, a slash at the folder's end aside.
 func joinPath(folder, name string) string {
 	return strings.TrimRight(folder, "/") + "/" + name
@@ -191,6 +208,12 @@ func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int 
 		}
 		command = Command{Kind: KindOpen, Path: spool, Wait: command.Wait}
 	}
+	if command.Kind == KindOpen {
+		if why := folderUnread(command.Path, io_.Cwd, io_.Home); why != "" {
+			fmt.Fprintf(io_.Stderr, "devhub: %s\n", why)
+			return 1
+		}
+	}
 	socketPath := env[ControlSocketVariable]
 	if socketPath == "" {
 		fmt.Fprintln(io_.Stderr, noSocketNamed())
@@ -266,7 +289,13 @@ func send(command Command, socketPath string, launcher Launcher, caller Caller, 
 			session.Close()
 		}
 		session = opened
-		session.Held = waiting
+		session.Held = func(why string) {
+			if why == "" {
+				waiting()
+			} else {
+				fmt.Fprintf(io_.Stderr, "devhub: %s\n", why)
+			}
+		}
 		return session.Ask(request)
 	}, launcher)
 	if err != nil {
@@ -276,11 +305,11 @@ func send(command Command, socketPath string, launcher Launcher, caller Caller, 
 	// (`--attach`): what is piped in, and those files, are read now, here —
 	// on the host, for a command run on one — and only now, and the request
 	// goes again with them. Each is asked for at most once.
-	for asked := 0; command.Kind == KindTell && !response.OK && asked < 2; asked++ {
+	for asks := command.Kind == KindTell; asks && !response.OK; {
 		switch {
 		case response.Stdin && request.Stdin == nil:
 			if io_.StdinTerminal {
-				fmt.Fprintln(io_.Stderr, "devhub: これはパイプで渡されたテキストを読みます ('-'、secrets set) が、何も渡されていません。パイプで渡してください。")
+				fmt.Fprintln(io_.Stderr, "devhub: これはパイプで渡されたテキストを読みますが、何も渡されていません。パイプで渡してください。")
 				return 2, nil
 			}
 			text, err := io.ReadAll(io_.Stdin)
@@ -297,7 +326,7 @@ func send(command Command, socketPath string, launcher Launcher, caller Caller, 
 			}
 			request.Files = files
 		default:
-			asked = 2
+			asks = false
 			continue
 		}
 		if response, err = session.AskAgain(request); err != nil {

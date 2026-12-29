@@ -20,16 +20,15 @@ import { splitLines } from "../../../model/lineDiff.js";
 import { endedWords } from "../../../model/endedWords.js";
 import { machineScript } from "../../runtime/machineScript.js";
 import { posix } from "node:path";
-import { programSaid } from "../../../model/programSaid.js";
+import { programWhy } from "../../../model/programSaid.js";
 import { OperationDeadline } from "../../terminal/command.js";
 import { CancellationToken } from "../../terminal/ports.js";
-import type { FileSelection } from "../../cli/fileSelection.js";
-import type { FileRange } from "../../../ipc/conversation.js";
 import { type Runtime } from "../../runtime/runtime.js";
 import { machinePrefix } from "../../../model/machineName.js";
 import { joined } from "../../../model/japaneseSpacing.js";
 import { Refusal } from "../../../model/refusal.js";
 import { expandHome, isBelowHome } from "../../../model/homePath.js";
+import { isAbsolutePath } from "../../../model/pathNames.js";
 
 /** As much of a machine as the question needs. */
 export type PathMachine = Pick<Runtime, "exec" | "home" | "names">;
@@ -72,12 +71,12 @@ function absoluteOf(
 	if (path.includes("\0") || path === "") {
 		throw new Error(`${JSON.stringify(path)} is not a path`);
 	}
-	if (path.startsWith("/")) return posix.normalize(path);
+	if (isAbsolutePath(path)) return posix.normalize(path);
 	if (isBelowHome(path)) {
 		if (home === undefined) throw new Error(`no home to resolve ${path} in`);
 		return posix.normalize(expandHome(path, home));
 	}
-	if (cwd === undefined || !cwd.startsWith("/")) {
+	if (cwd === undefined || !isAbsolutePath(cwd)) {
 		throw new Error(
 			`${path} is relative, and the conversation named no directory it is relative to`,
 		);
@@ -98,7 +97,7 @@ async function filesAmong(
 	if (result.code !== 0) {
 		const failed = `${joined("DevHub は", machinePrefix(machine.names, "で"))}、会話中のどのパスがファイルかを確かめられませんでした`;
 		throw new Refusal(
-			`${failed} (${endedWords(result)}): ${programSaid(result.stderr.toString("utf8"))}`,
+			`${failed} (${endedWords(result)}): ${programWhy(result.stderr)}`,
 			`${failed}。`,
 		);
 	}
@@ -109,26 +108,4 @@ async function filesAmong(
 		);
 	}
 	return lines.map((line) => line === "1");
-}
-
-/**
- * Where a link's range puts the editor: a line (and column) is a caret there;
- * lines from–to are selected whole, the last to its end — a column past a
- * line's end is its end, as the editor clamps it.
- */
-export function fileSelection(
-	range: FileRange | undefined,
-): FileSelection | undefined {
-	switch (range?.kind) {
-		case undefined:
-			return undefined;
-		case "line":
-			return { line: range.line, column: range.column };
-		case "lines":
-			return {
-				line: range.from,
-				column: 1,
-				end: { line: range.to, column: Number.MAX_SAFE_INTEGER },
-			};
-	}
 }

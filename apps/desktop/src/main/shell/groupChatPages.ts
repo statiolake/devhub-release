@@ -5,21 +5,21 @@
 
 import { onceSoon } from "./onceSoon.js";
 import type { WorkspaceId } from "../../model/ids.js";
-import { GROUP_CALLS, type GroupActionHeard } from "../../ipc/group.js";
-import type { RegionKind } from "../../ipc/calls.js";
+import { GROUP_CALLS, type GroupAction } from "../../ipc/group.js";
 import type { AppModel } from "../../model/appModel.js";
-import { goTo, type UserIntent } from "../../model/intents.js";
+import { goTo } from "../../model/intents.js";
 import { holdingGroupPage } from "../pane/groupPages.js";
 import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import { changed } from "../pageStates.js";
 import type { LateServices } from "./lateServices.js";
-import type { RegionInstance } from "./regionInstances.js";
+import type { RegionInstances } from "./regionInstances.js";
 import { shellWindow } from "./shellWindow.js";
+import type { Operations } from "./operations.js";
 
 export interface GroupChatPagesPorts {
 	readonly model: () => AppModel;
 	readonly services: Pick<LateServices, "groups">;
-	readonly dispatch: (intent: UserIntent) => Promise<unknown>;
+	readonly dispatch: Operations["dispatch"];
 }
 
 export class GroupChatPages {
@@ -50,7 +50,7 @@ export class GroupChatPages {
 	answer(
 		ipc: PageAnswers,
 		/** The region's instance a request names; an ended one is refused. */
-		region: (id: unknown, kind: RegionKind) => RegionInstance,
+		region: RegionInstances["get"],
 	): void {
 		answerCalls(
 			ipc,
@@ -65,10 +65,7 @@ export class GroupChatPages {
 	}
 
 	/** What the person did on a グループ tab. */
-	async #act(
-		workspaceId: WorkspaceId,
-		action: GroupActionHeard,
-	): Promise<void> {
+	async #act(workspaceId: WorkspaceId, action: GroupAction): Promise<void> {
 		const { groups } = this.#ports.services;
 		switch (action.kind) {
 			case "send":

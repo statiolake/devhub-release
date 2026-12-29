@@ -254,7 +254,7 @@
 }
 
 /* No wider than the surface: answers that do not fit then stand in a column
-   (`Answers`), never past its edges. */
+   (`AnswerRow`), never past its edges. */
 .mac-empty-actions {
   max-width: 100%;
   justify-content: center;

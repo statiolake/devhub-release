@@ -58,7 +58,7 @@ export function trustSettings(
 			};
 		},
 		machines: () =>
-			openMachines(model()).map(([id]) => ({
+			openMachines(model()).map(({ id }) => ({
 				id,
 				label: machineLabel(id, hostname()),
 			})),
@@ -74,7 +74,7 @@ export function trustSettings(
 			return { path: real, parent: parent === real ? null : parent, folders };
 		},
 		trustParent: (machine, path) =>
-			trust.trustParent(trustMachine(model(), machine), machine, path),
+			trust.trustParent(trustMachine(model(), machine), path),
 		untrusted: () => settings.untrusted(),
 		onUntrustedChanged: (listener) => settings.onDidChangeUntrusted(listener),
 		trustWaiting: (workspace, unit) => {
@@ -101,10 +101,10 @@ export function trustSettings(
 }
 
 function trustMachine(model: AppModel, machine: MachineId): Runtime {
-	const found = openMachines(model).find(([id]) => id === machine);
+	const found = openMachines(model).find(({ id }) => id === machine);
 	if (found === undefined)
 		throw new Refusal(
 			`${machineCalled(namesOfMachine(machine), "は")} DevHub が開いているマシンではないので、ここからそこのものを信頼できません`,
 		);
-	return found[1];
+	return found;
 }

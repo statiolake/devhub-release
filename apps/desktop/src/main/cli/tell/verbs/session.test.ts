@@ -555,7 +555,7 @@ describe("session list and agent resume beyond the caller's workspace", () => {
 				cwd: "/src/tools_15-x",
 				branch: "15-x",
 				resumableHere: false,
-				worktree: { root: "/src/tools_15-x", branch: "15-x", present: false },
+				worktree: { path: "/src/tools_15-x", branch: "15-x", present: false },
 			},
 		]);
 		await viaSocket(
@@ -619,7 +619,7 @@ describe("session list and agent resume beyond the caller's workspace", () => {
 				cwd: "/src/my_app_17-z",
 				branch: "17-z",
 				resumableHere: false,
-				worktree: { root: "/src/my_app_17-z", branch: "17-z", present: false },
+				worktree: { path: "/src/my_app_17-z", branch: "17-z", present: false },
 			},
 		]);
 		await viaSocket(

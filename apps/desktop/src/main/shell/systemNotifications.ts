@@ -15,7 +15,11 @@ import type { DirectOf } from "../../model/drawnOrder.js";
 import { SYSTEM_CLOCK } from "../../model/clock.js";
 import { electron } from "../electron.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
-import { AgentNotifier, type AgentNotification } from "./agentNotifications.js";
+import {
+	type NotificationWords,
+	AgentNotifier,
+	type AgentNotification,
+} from "./agentNotifications.js";
 import {
 	EscalationNotifier,
 	type EscalationNotification,
@@ -24,8 +28,8 @@ import {
 import type { Notices } from "./notices.js";
 import type { Config } from "../../model/config.js";
 import type { AppModel } from "../../model/appModel.js";
-import type { UserIntent } from "../../model/intents.js";
 import type { DevhubLinks } from "./devhubLinks.js";
+import type { Operations } from "./operations.js";
 
 /**
  * What the person's own act asks, or why it failed, waiting in the window
@@ -45,7 +49,7 @@ export interface SystemNotificationsPorts {
 	readonly tasks: () => EscalationRecords;
 	readonly notices: Pick<Notices, "noteFailure">;
 	/** An intent of DevHub's own. */
-	readonly dispatchOwn: (intent: UserIntent) => void;
+	readonly dispatchOwn: Operations["dispatchOwn"];
 	readonly openDevhubUrl: DevhubLinks["openDevhubUrl"];
 	/** Put DevHub in front of whatever the person was looking at. */
 	readonly bringToFront: () => void;
@@ -115,10 +119,7 @@ export class SystemNotifications {
 	 * What `devhub notify` says is asked for outright, and shown whatever they
 	 * are (`showNotification`).
 	 */
-	tellPerson(
-		info: { readonly title: string; readonly body: string },
-		open: () => void,
-	): void {
+	tellPerson(info: NotificationWords, open: () => void): void {
 		const { notify_on_idle, notify_sound } = this.#ports.config().general;
 		if (notify_on_idle)
 			this.showNotification(
@@ -139,9 +140,7 @@ export class SystemNotifications {
 	 * (`model/notificationHistory.ts`), not these.
 	 */
 	showNotification(
-		info: {
-			readonly title: string;
-			readonly body: string;
+		info: NotificationWords & {
 			/** Absent: the system's own choice, as `devhub notify` has. */
 			readonly sound?: boolean;
 		},
@@ -165,7 +164,12 @@ export class SystemNotifications {
 			open();
 		});
 		notification.on("close", done);
-		notification.on("failed", done);
+		notification.on("failed", (_event, error) => {
+			done();
+			console.warn(
+				`[devhub] the system did not show the notification "${info.title}": ${error}`,
+			);
+		});
 		notification.show();
 	}
 }

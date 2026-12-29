@@ -218,12 +218,13 @@ export function describeConversationHost(
 			expect(await host.lastActivity()).toMatchObject({ idle: undefined });
 			print("one");
 			await host.markIdle(past("one"), 600);
-			const { journalAge, idle } = (await host.lastActivity())!;
+			const { journalAgeSeconds: journalAge, idle } =
+				(await host.lastActivity())!;
 			expect(journalAge).toBeLessThan(60);
 			expect(idle?.offset).toBe(past("one"));
 			// By the host's own clock, which goes on.
-			expect(idle?.age).toBeGreaterThanOrEqual(600);
-			expect(idle?.age).toBeLessThan(660);
+			expect(idle?.ageSeconds).toBeGreaterThanOrEqual(600);
+			expect(idle?.ageSeconds).toBeLessThan(660);
 		}, 20_000);
 	});
 }

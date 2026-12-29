@@ -15,13 +15,17 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FONT_FAMILY_RULE } from "../model/fontFamily";
 import { terminalFontStack } from "../shell/terminal/theme";
-import { SettingsApp } from "./SettingsApp";
 import type { SettingsApi } from "../ipc/settings";
-import { testClient, testConfig, TEST_SAVE_QUIET_MS } from "./settings.testKit";
+import {
+  openSettings,
+  testClient,
+  testConfig,
+  TEST_SAVE_QUIET_MS,
+} from "./settings.testKit";
 
 afterEach(() => {
   cleanup();
@@ -44,10 +48,9 @@ function harness(terminalFontFamily = "SF Mono") {
 }
 
 async function openFontField(client: SettingsApi) {
-  render(<SettingsApp client={client} />);
   // General, not Terminal: the field styles the Agent pane, which is the one
   // text surface DevHub still draws for itself.
-  fireEvent.click(await screen.findByRole("tab", { name: "一般" }));
+  await openSettings(client, "一般");
   return screen.getByLabelText("エージェントペーンのフォントファミリー");
 }
 

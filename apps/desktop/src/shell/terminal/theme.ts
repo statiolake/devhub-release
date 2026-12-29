@@ -39,6 +39,9 @@ const GENERIC_FAMILIES = new Set([
   "fantasy",
 ]);
 
+/** An entry of a CSS list: up to a comma that stands in no quotes. */
+const LIST_ENTRY = /(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,])+/gu;
+
 /**
  * One entry of a configured list, as a bare family name.
  *
@@ -82,9 +85,8 @@ function quoted(name: string): string {
  * their own stack exactly as they would in CSS.
  */
 export function terminalFontStack(family: string | undefined): string {
-  const chosen = (family ?? "")
-    .split(",")
-    .map(bareFamily)
+  const chosen = [...(family ?? "").matchAll(LIST_ENTRY)]
+    .map(([entry]) => bareFamily(entry))
     .filter((part) => part.length > 0);
   const seen = new Set(chosen.map((part) => part.toLowerCase()));
   return [

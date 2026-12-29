@@ -17,6 +17,7 @@
  */
 
 import { keptUnlessFailed } from "../../../model/keptUnlessFailed";
+import { Library } from "../library";
 import type { HighlighterCore, ThemeRegistration } from "shiki/core";
 import { GRAMMARS, type GrammarId } from "../grammars";
 
@@ -37,7 +38,6 @@ interface Palette {
   readonly darkForeground: string;
 }
 
-let palette: Promise<Palette> | undefined;
 const grammarsLoaded = new Map<GrammarId, Promise<void>>();
 
 async function createPalette(): Promise<Palette> {
@@ -92,13 +92,14 @@ function ownColour(
 
 export type Colouring = readonly (readonly Token[])[];
 
+const palette = new Library(createPalette);
+
 /** `code`, coloured by `grammar`: one array of tokens per line. */
 export async function colourCode(
   code: string,
   grammar: GrammarId,
 ): Promise<Colouring> {
-  palette ??= createPalette();
-  const ready = await palette;
+  const ready = await palette.get();
   await loadGrammar(ready.highlighter, grammar);
   const { tokens } = ready.highlighter.codeToTokens(code, {
     lang: grammar,

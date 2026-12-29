@@ -20,6 +20,7 @@ import { aPtyLaunch } from "../terminal/pty.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { describeRuntimeContract } from "./runtime.contract.suite.js";
 import {
+	fakeSsh,
 	bin,
 	control,
 	FAKE_ENVIRONMENT,
@@ -166,7 +167,7 @@ exit 255
 			{ mode: 0o700 },
 		);
 		await chmod(join(bin, name), 0o700);
-		const runtime = fakeRuntime({ sshPath: join(bin, name) });
+		const runtime = fakeRuntime({ ssh: fakeSsh(join(bin, name)) });
 		const failure = await run(runtime, ["/bin/true"]).catch(
 			(error: unknown) => error,
 		);

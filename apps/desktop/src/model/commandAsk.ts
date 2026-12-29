@@ -18,7 +18,7 @@
 
 import { jsonIn } from "./jsonValue.js";
 import { withArgument } from "./agentModel.js";
-import { argumentValue } from "./cliDefaults.js";
+import { argumentValue, CLAUDE_SETTINGS } from "./cliDefaults.js";
 import type { AgentProfileKind } from "./agentProfile.js";
 import { isTable } from "./tomlValue.js";
 
@@ -48,7 +48,7 @@ type Settings = Readonly<Record<string, unknown>>;
 
 /** The settings `args` give Claude inline, `{}` for none; undefined for a file's, or text that is no JSON object. */
 export function inlineSettings(args: readonly string[]): Settings | undefined {
-  const given = argumentValue(args, "--settings");
+  const given = argumentValue(args, CLAUDE_SETTINGS);
   if (given === undefined) return {};
   // Not JSON: Claude reads it as a file's path.
   const value = jsonIn(given);
@@ -79,7 +79,7 @@ export function withCommandAsks(
   );
   return withArgument(
     args,
-    "--settings",
+    CLAUDE_SETTINGS,
     JSON.stringify({
       ...settings,
       permissions: {

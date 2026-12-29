@@ -116,6 +116,16 @@ describe("ScratchFollower", () => {
 		scratch.stop();
 	});
 
+	it("adopts only the newest look, whichever folder is made first", async () => {
+		const scratch = follower("~/one/YYYYMMDD");
+		const older = scratch.resumed();
+		const newer = scratch.settingsAccepted("~/two/YYYYMMDD");
+		await Promise.all([older, newer]);
+		scratch.stop();
+		expect(roots()).toHaveLength(1);
+		expect(roots()[0]).toContain("/two/");
+	});
+
 	it("follows the daily it was last given at midnight, not the one it started with", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
 		vi.setSystemTime(new Date(2026, 8, 23, 23, 0));

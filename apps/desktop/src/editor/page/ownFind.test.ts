@@ -7,6 +7,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { PageFind } from "../../shell/find/finds";
 import { pageUnderJsdom, TestEditor } from "./controller.testKit";
 import { searchForward } from "../core/motions/search";
+import { editBuffer } from "../session/buffers";
+import { withOwnBuffer } from "../session/ownBuffers";
 import { followOwnFind } from "./ownFind";
 import { forgetPersonBindings, setPersonBindings } from "./personKeymap";
 
@@ -30,8 +32,7 @@ afterEach(() => {
 it("tells the keys of its search as they are now, and searches when asked", async () => {
   const e = new TestEditor({ files: { "/w/a.txt": "one\ntwo\none\n" } });
   await e.open("/w/a.txt");
-  const preview = { current: false };
-  const off = followOwnFind(e.controller, preview);
+  const off = followOwnFind(e.controller);
   expect(registered.find?.open).toEqual({
     own: { open: ["/"], next: ["n"], previous: ["N"] },
   });
@@ -71,12 +72,20 @@ it("tells the keys of its search as they are now, and searches when asked", asyn
   expect(e.controller.windows.current?.engine.awaitedLine).toBeUndefined();
   view.mockRestore();
 
-  // On the Markdown preview the find bar is the find.
-  preview.current = true;
-  e.keys("j");
+  // A window that draws no text has none of this, nor a count of the last
+  // search in the editor under what it draws.
+  forgetPersonBindings();
+  e.keys("/");
+  e.drawLine().submit("one");
+  expect(e.controller.chrome.now().windows[0]?.status).toHaveProperty("search");
+  const text = e.controller.session.windows.get(1)!.buffer;
+  const made = withOwnBuffer(e.controller.session, "lspTrace");
+  e.controller.runStep(editBuffer(made.session, { buffer: made.buffer }));
   expect(registered.find).toBeUndefined();
-  preview.current = false;
-  e.keys("k");
+  expect(e.controller.chrome.now().windows[0]?.status).not.toHaveProperty(
+    "search",
+  );
+  e.controller.runStep(editBuffer(e.controller.session, { buffer: text }));
   expect(registered.find).toBeDefined();
   off();
   expect(registered.find).toBeUndefined();

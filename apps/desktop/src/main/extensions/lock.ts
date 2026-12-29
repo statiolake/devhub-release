@@ -9,6 +9,7 @@
  * (`devhub --tell extensions forget <repo>`).
  */
 
+import { forgetApprovalTitle } from "../../model/commands.js";
 import { isSha256Hex } from "../../model/sha256.js";
 import { isRecord } from "../../model/record.js";
 import { JsonShapeRefused, recordForm } from "../storage/jsonFile.js";
@@ -18,11 +19,13 @@ import {
 	isCapability,
 	type ApprovedCapabilities,
 } from "../../model/extensions/capabilities.js";
-import { PART_ROLES } from "../../model/extensions/manifest.js";
+import {
+	PART_ROLES,
+	type ExtensionRelease,
+} from "../../model/extensions/manifest.js";
 
-export interface LockEntry {
-	readonly repository: string;
-	readonly tag: string;
+/** One version of an extension: its repository's release of a tag. */
+export interface LockEntry extends ExtensionRelease {
 	readonly sha256: string;
 	/**
 	 * The capabilities approved for this version, by part role. Absent until
@@ -74,17 +77,18 @@ export class ExtensionLock {
 	 * Whether `sha256` is what `repository` at `tag` was locked to. A
 	 * different tag of the same repository is a new version, not a move.
 	 */
-	check(repository: string, tag: string, sha256: string): LockCheck {
+	check(release: ExtensionRelease, sha256: string): LockCheck {
+		const { repository } = release;
 		const entry = this.get(repository);
-		if (entry?.tag !== tag) return { kind: "new" };
+		if (entry?.tag !== release.tag) return { kind: "new" };
 		if (entry.sha256 === sha256) return { kind: "same", entry };
 		return {
 			kind: "moved",
 			entry,
 			message:
-				`${repository} ${tag} は sha256 ${entry.sha256} でロックされていますが、アセットのハッシュが ${sha256} になっています: ` +
+				`${repository} ${release.tag} は sha256 ${entry.sha256} でロックされていますが、アセットのハッシュが ${sha256} になっています: ` +
 				"タグが移動されました。新しい内容を信頼するなら、" +
-				`コマンドライン（:）で「${repository} の承認を取り消す」を実行してからインストールし直してください`,
+				`コマンドライン（:）で「${forgetApprovalTitle(repository)}」を実行してからインストールし直してください`,
 		};
 	}
 

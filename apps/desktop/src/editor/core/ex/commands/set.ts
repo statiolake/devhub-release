@@ -20,6 +20,7 @@
  * `+=`, `:setlocal`): `docs/editor.md` lists each old option's key.
  */
 
+import { uncoded } from "../../../../model/vimErrors";
 import {
   helpText,
   readLine,
@@ -34,10 +35,11 @@ import {
   type SettingCommand,
 } from "../../../../model/settingCommands";
 import type {
+  SettingValue,
   SettingDeclaration,
   SettingScope,
 } from "../../../../model/settingLayers";
-import type { ExContext, OptionValue } from "../../context";
+import type { ExContext } from "../../context";
 import { DEADLINE_MS, askLater } from "../../pending";
 import { defineEx, type ExEntry } from "../../registry";
 
@@ -54,7 +56,7 @@ function run(name: SettingCommand, ctx: ExContext, args: string): void {
   const table = declarations(ctx);
   const read = readLine({ all: () => table }, `${name} ${args}`);
   if (read.kind === "refused") {
-    ctx.error(`E: ${read.message}`);
+    ctx.error(uncoded(read.message));
     return;
   }
   if (read.kind === "help") {
@@ -63,7 +65,7 @@ function run(name: SettingCommand, ctx: ExContext, args: string): void {
   }
   const request = settingRequest(read.invocation);
   if ("error" in request) {
-    ctx.error(`E: ${request.error}`);
+    ctx.error(uncoded(request.error));
     return;
   }
   if (request.kind === "list") {
@@ -87,7 +89,7 @@ function run(name: SettingCommand, ctx: ExContext, args: string): void {
     return;
   }
   const value =
-    request.kind === "set" ? (request.value as OptionValue) : undefined;
+    request.kind === "set" ? (request.value as SettingValue) : undefined;
   if (request.persist) {
     // `:set` writes the global value; `:setlanguage` the language's.
     const written = name === "setlanguage" ? "language" : "global";
@@ -105,7 +107,7 @@ function run(name: SettingCommand, ctx: ExContext, args: string): void {
     SETTING_COMMANDS[name].scope ?? info.scopes[info.scopes.length - 1];
   const refused = ctx.options.set(info.key, value, scope);
   if (refused !== undefined) {
-    ctx.error(`E: ${refused}`);
+    ctx.error(uncoded(refused));
     return;
   }
   ctx.message(said(info, ctx));

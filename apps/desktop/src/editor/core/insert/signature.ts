@@ -11,6 +11,7 @@
 
 import { fencedCode } from "../../../model/markdownCode";
 import type { SignatureHelp } from "../../../model/languageRequests";
+import { triggerTyped } from "../languageFeatures";
 import { onMac } from "../entryKeys";
 import { defineHook, defineInsertAction } from "../registry";
 import { leavesInsert } from "../types";
@@ -31,10 +32,8 @@ export const signatureTyped = defineHook({
   run(ctx, event) {
     if (event.typed === undefined || ctx.mode !== "insert") return;
     if (!ctx.features.provides("signatureHelp")) return;
-    const triggers = ctx.features.triggerCharacters("signatureHelp");
-    const last = [...event.typed].at(-1);
-    if (last !== undefined && triggers.includes(last))
-      ctx.signature.open({ auto: true, trigger: last });
+    const trigger = triggerTyped(ctx.features, "signatureHelp", event.typed);
+    if (trigger !== undefined) ctx.signature.open({ auto: true, trigger });
     else if (ctx.signature.visible()) ctx.signature.open({ auto: true });
   },
 });

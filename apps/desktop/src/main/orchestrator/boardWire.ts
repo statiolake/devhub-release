@@ -1,3 +1,5 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
+import type { ReportActor } from "../../model/screening.js";
 import {
 	asShown,
 	memberWorks,
@@ -10,12 +12,28 @@ import {
 } from "../../model/ids.js";
 import type { Agent } from "../../model/agent.js";
 import { isClosing } from "../../model/close.js";
-import { isGateRef } from "../../model/plan.js";
+import {
+	isGateRef,
+	nodeText,
+	Plan,
+	gateRef,
+	isTaskRef,
+	planRisk,
+	type Gate,
+	taskRef,
+	type NodeRef,
+	refWords,
+} from "../../model/plan.js";
 import { conditionSaid, credentialQuestionOf } from "../../model/condition.js";
 import type { WaitChecks } from "./waitChecks.js";
 import { ranOut } from "../../model/row.js";
 import type { TaskId } from "../../model/orchestrationIds.js";
-import { gitHubUrlKey, type KnownItem } from "../../model/github.js";
+import {
+	type GitHubItemId,
+	type KnownItem,
+	gitHubItemUrl,
+	itemId,
+} from "../../model/github.js";
 import { workflowCandidates } from "../../model/projectWorkflow.js";
 import { timed } from "./perfProbe.js";
 import { sent } from "../../model/sent.js";
@@ -53,24 +71,15 @@ import {
 	escalationsByTask,
 	type Task,
 	cleanupHeld,
+	cardItemsOf,
+	onBoard,
 } from "../../model/tasks.js";
 import { memberAgentOf, lastSession } from "../../model/taskAgents.js";
 import { agentsOfTask } from "../../model/taskPresence.js";
 import type { TaskState } from "../../model/taskState.js";
 import { cardsHold, holdWords } from "../../model/wait.js";
-import {
-	Plan,
-	gateRef,
-	isTaskRef,
-	planRisk,
-	refId,
-	type Gate,
-	taskRef,
-	type NodeRef,
-	refWords,
-} from "../../model/plan.js";
 import { needsNetwork, shownFailure } from "../../model/failedAct.js";
-import type { Trouble } from "../../model/troubles.js";
+import { type Trouble, troubleBody } from "../../model/troubles.js";
 import {
 	escalationsShown,
 	forMaster,
@@ -78,7 +87,12 @@ import {
 } from "../../model/forMaster.js";
 import type { TaskStore } from "./taskStore.js";
 import type { NeedsActionKind } from "../../model/condition.js";
-import { STATE_KINDS, subjectOf, type StateEvent } from "./events.js";
+import {
+	STATE_KINDS,
+	subjectOf,
+	type StateEvent,
+	turnSubjectKey,
+} from "./events.js";
 import { needsActionWords } from "./eventWords.js";
 import { lessonsAsText, memoryDigest } from "../../model/leaderMemory.js";
 import {
@@ -96,7 +110,6 @@ import {
 	termWords,
 	satisfierLabel,
 } from "../../model/gateTerms.js";
-import { taskCardUrls } from "./taskCards.js";
 import { stateIn, type OpenTasks } from "./taskStates.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { OrchestratorModeControl } from "./mode.js";
@@ -115,7 +128,6 @@ import type { MemberWords } from "./memberWords.js";
 import type { LeaderTurns } from "./leaderTurns.js";
 import type { ModeSwitch } from "./modeSwitch.js";
 import { folderKey } from "../../model/location.js";
-import type { MachineId } from "../../model/machineId.js";
 import type { DirectTalk } from "./directTalk.js";
 
 /** An agent of `status`: itself, and what the Orchestrator says of it. */
@@ -159,17 +171,15 @@ interface BoardMoment {
 	/** A task's open escalations, oldest first, grouped once for this moment. */
 	readonly escalations: (taskId: TaskId) => readonly Escalation[];
 	/** The GitHub items last read, by key: grouped once for this moment. */
-	readonly items: () => ReadonlyMap<string, KnownItem>;
+	readonly items: () => ReadonlyMap<GitHubItemId, KnownItem>;
 	/** The open Workspace at a folder, looked up once per folder. */
-	readonly workspaceAt: (
-		machine: MachineId,
-		folder: string,
-	) => WorkspaceId | undefined;
+	readonly workspaceAt: OrchestratorServicePorts["workspaceAt"];
 	readonly latest: () => ReturnType<Plan["latestFinish"]>;
 	readonly conflicted: () => ReadonlySet<TaskId>;
 }
 
-export interface BoardWirePorts {
+export interface BoardWirePorts
+	extends Pick<OrchestratorLoop, "now" | "observe" | "leader" | "agents"> {
 	readonly waitChecks: Pick<WaitChecks, "verdictOf">;
 	/** What the service was handed. */
 	readonly host: Pick<
@@ -198,7 +208,6 @@ export interface BoardWirePorts {
 		| "troubles"
 		| "troublesOf"
 	>;
-	readonly now: () => number;
 	readonly mode: OrchestratorModeControl;
 	readonly network: NetworkWatch;
 	readonly invariant: InvariantWatch;
@@ -215,12 +224,6 @@ export interface BoardWirePorts {
 	readonly leaderTurns: LeaderTurns;
 	readonly modes: ModeSwitch;
 	readonly directTalk: DirectTalk;
-	/** Read everything again. */
-	readonly observe: () => void;
-	/** The orchestrator, while it is there. */
-	readonly leader: () => AgentId | undefined;
-	/** The agents the invariant was last read with. */
-	readonly agents: () => readonly Agent[];
 	/** A pass is running: it sends the board itself, once, at its end. */
 	readonly observing: () => boolean;
 }
@@ -303,7 +306,7 @@ export class BoardWire {
 		const expectAt = plan.expectAt(gate.id);
 		return {
 			...sent(gate, GATE_FIELDS),
-			ref,
+			ref: nodeText(ref),
 			state: plan.gateState(gate.id),
 			conditions: gate.conditions.map((one) => ({
 				words: termWords(one),
@@ -318,8 +321,8 @@ export class BoardWire {
 			by: satisfierLabel(gate.by),
 			...(isPerson(gate.by) ? { byPerson: true } : {}),
 			...(expectAt === undefined ? {} : { expectAt }),
-			after: plan.preds(ref),
-			before: plan.succs(ref),
+			after: plan.preds(ref).map(nodeText),
+			before: plan.succs(ref).map(nodeText),
 			...(plan.stalledRoots(this.ports.now()).some((root) => root.ref === ref)
 				? { stalled: true }
 				: {}),
@@ -377,7 +380,7 @@ export class BoardWire {
 
 	#needsAction(state: StateEvent): NeedsActionWire {
 		return {
-			subject: subjectOf(state),
+			subject: turnSubjectKey(subjectOf(state)),
 			kind: STATE_KINDS[state.type],
 			line: needsActionWords(state),
 			since: this.ports.invariant.sinceOf(state),
@@ -415,11 +418,9 @@ export class BoardWire {
 			return {
 				subject: "task",
 				task: this.taskWire(task),
-				items: taskCardUrls(task).flatMap((link) => {
-					const key = gitHubUrlKey(link);
-					const item = key === undefined ? undefined : reading.items.get(key);
-					return item === undefined ? [] : [item];
-				}),
+				items: cardItemsOf(task).flatMap(
+					(one) => reading.items.get(itemId(one)) ?? [],
+				),
 				agents: task.agents.flatMap((one) => {
 					const agent = this.#statusAgent(one.agentId);
 					return agent === undefined ? [] : [agent];
@@ -614,7 +615,7 @@ export class BoardWire {
 				: {
 						mayBeStale: {
 							since: stale.since,
-							reasons: stale.reasons.map(staleWords),
+							reasons: stale.items.map(staleWords),
 						},
 					}),
 			...(() => {
@@ -662,7 +663,7 @@ export class BoardWire {
 					const moved = this.ports.cards.pullMoved(task, one);
 					return {
 						...escalationOf(one),
-						...(moved === undefined ? {} : { pullMoved: moved }),
+						...(moved === undefined ? {} : { pullMoved: gitHubItemUrl(moved) }),
 					};
 				},
 			),
@@ -700,7 +701,7 @@ export class BoardWire {
 	/**
 	 * What was last read of each item, by key: once per board.
 	 */
-	#items(): ReadonlyMap<string, KnownItem> {
+	#items(): ReadonlyMap<GitHubItemId, KnownItem> {
 		return readByKey(
 			this.ports.cards.items,
 			this.ports.agents(),
@@ -722,7 +723,7 @@ export class BoardWire {
 		return {
 			...sent(task, TASK_PLAN_FIELDS),
 			after: plan.preds(ref).map((one) => this.#nodeWire(plan, one)),
-			before: plan.succs(ref),
+			before: plan.succs(ref).map(nodeText),
 			...(latest === undefined
 				? {}
 				: { latestFinish: { at: latest.at, from: latest.from } }),
@@ -731,7 +732,7 @@ export class BoardWire {
 				const voidGates = plan
 					.preds(ref)
 					.filter(isGateRef)
-					.map(refId)
+					.map((ref) => ref.id)
 					.filter((id) => plan.selfHeld(id) !== undefined);
 				return voidGates.length === 0 ? {} : { voidGates };
 			})(),
@@ -740,9 +741,9 @@ export class BoardWire {
 
 	#nodeWire(plan: Plan, ref: NodeRef): PlanNodeWire {
 		if (isTaskRef(ref)) {
-			const task = plan.task(refId(ref));
+			const task = plan.task(ref.id);
 			return {
-				ref,
+				ref: nodeText(ref),
 				kind: "task",
 				satisfied: plan.satisfied(ref),
 				short: `${refWords(ref)} の後`,
@@ -750,9 +751,9 @@ export class BoardWire {
 				...(task === undefined ? {} : { title: task.title }),
 			};
 		}
-		const gate = plan.gate(refId(ref));
+		const gate = plan.gate(ref.id);
 		return {
-			ref,
+			ref: nodeText(ref),
 			kind: "gate",
 			satisfied: plan.satisfied(ref),
 			short: termsShort(gate?.conditions ?? []),
@@ -777,16 +778,16 @@ export class BoardWire {
 		let latest: ReturnType<Plan["latestFinish"]> | undefined;
 		let conflicted: ReadonlySet<TaskId> | undefined;
 		const escalations = escalationsByTask(this.ports.store.escalations());
-		let items: ReadonlyMap<string, KnownItem> | undefined;
+		let items: ReadonlyMap<GitHubItemId, KnownItem> | undefined;
 		// A stopped agent's folder, looked up once per folder for this board.
 		const folders = new Map<string, WorkspaceId | undefined>();
 		return {
 			plan,
 			items: () => (items ??= this.#items()),
-			workspaceAt: (machine, folder) => {
-				const key = folderKey(machine, folder);
+			workspaceAt: (place) => {
+				const key = folderKey(place.machine, place.root);
 				if (!folders.has(key))
-					folders.set(key, this.ports.host.workspaceAt(machine, folder));
+					folders.set(key, this.ports.host.workspaceAt(place));
 				return folders.get(key);
 			},
 			// The open ones: the store keeps no other.
@@ -816,8 +817,7 @@ export class BoardWire {
 		const rank = (task: Task) => place.get(task.id) ?? Infinity;
 		const tasks = this.ports.store
 			.tasks()
-			// A timer's scratch task is the leader's own: never on the board.
-			.filter((task) => task.ephemeral !== true)
+			.filter(onBoard)
 			.sort((a, b) => rank(a) - rank(b) || a.id - b.id);
 		const saving = this.ports.mode.auto;
 		const purposes = this.ports.host.purposesActive();
@@ -875,7 +875,7 @@ export class BoardWire {
 		const roster = [...moment.loop.live.values()];
 		for (const agent of roster) {
 			const bound = this.ports.members.taskOf(agent.id, roster);
-			const task = bound?.ephemeral === true ? undefined : bound;
+			const task = bound !== undefined && onBoard(bound) ? bound : undefined;
 			const needs = this.ports.invariant.agent(agent.id)?.needs;
 			const state: AgentOrchestrationWire = {
 				...(task === undefined ? {} : { taskId: task.id }),
@@ -953,10 +953,10 @@ function escalationStands(
 /** A task's open trouble as the board carries it; `nameOf`: what an Agent is called now. */
 export function troubleWire(
 	one: Trouble,
-	nameOf: (by: string) => string | undefined,
+	nameOf: (by: ReportActor) => string | undefined,
 ): TroubleWire {
 	return {
-		...sent(one, TROUBLE_FIELDS),
+		...sent({ ...one, markdown: troubleBody(one) }, TROUBLE_FIELDS),
 		...(ranOut(one) === undefined ? {} : { ranOut: true as const }),
 		...(one.revisions === undefined
 			? {}

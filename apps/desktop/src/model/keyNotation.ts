@@ -29,6 +29,18 @@
  * and on a hint that is a word (`:write`).
  */
 
+/** The last function key there is a code for: `F1` … `F24`. */
+const LAST_FUNCTION_KEY = 24;
+
+/** The function keys, as a sentence names them. */
+export const FUNCTION_KEYS = `F1…F${String(LAST_FUNCTION_KEY)}`;
+
+/** Whether a key's name is a function key's (`FUNCTION_KEYS`). */
+export function isFunctionKey(name: string): boolean {
+  const n = /^F([1-9]\d?)$/u.exec(name)?.[1];
+  return n !== undefined && Number(n) <= LAST_FUNCTION_KEY;
+}
+
 /** The modifiers in the order a Mac writes them. */
 const ORDER = ["⌃", "⌥", "⇧", "⌘"] as const;
 
@@ -148,7 +160,7 @@ function baseKey(
   if (named !== undefined && (bracketed || modified || BARE.has(lower)))
     return named;
   if (named !== undefined && [...text].length === 1) return named;
-  if (/^f([1-9]|1[0-9]|2[0-4])$/iu.test(text)) return text.toUpperCase();
+  if (isFunctionKey(text.toUpperCase())) return text.toUpperCase();
   if ([...text].length !== 1) return undefined;
   return modified ? text.toUpperCase() : text;
 }
@@ -299,7 +311,15 @@ const PC_MODIFIER: Readonly<Record<string, string>> = {
   "⌘": "Super",
 };
 
-const PC_KEY: Readonly<Record<string, string>> = {
+/** The Mac's modifiers in letters, where its symbols are not to be read. */
+const MAC_MODIFIER: typeof PC_MODIFIER = {
+  "⌃": "Ctrl",
+  "⌥": "Option",
+  "⇧": "Shift",
+  "⌘": "Cmd",
+};
+
+const KEY_WORDS: Readonly<Record<string, string>> = {
   "↩": "Enter",
   "⎋": "Esc",
   "⇥": "Tab",
@@ -310,6 +330,9 @@ const PC_KEY: Readonly<Record<string, string>> = {
   "↖": "Home",
   "↘": "End",
 };
+
+/** What stands for the keys of a command that has none. */
+export const NO_KEYS = "未割り当て";
 
 /**
  * Keys as the person reads them on the machine they are shown on: the one
@@ -324,17 +347,27 @@ export function displayKeys(
   text: string,
   platform: KeyPlatform = hostKeyPlatform(),
 ): string {
-  text = formatKeys(text);
-  if (platform === "mac") return text;
-  return text.replace(
+  const keys = formatKeys(text);
+  return platform === "mac" ? keys : inWords(keys, PC_MODIFIER);
+}
+
+/**
+ * The Mac's keys in letters (`Cmd+Q f`), whatever the machine: for the text
+ * of the `devhub` command, which an Agent or a terminal reads.
+ */
+export const lettersOfKeys = (text: string): string =>
+  inWords(formatKeys(text), MAC_MODIFIER);
+
+function inWords(keys: string, modifier: typeof PC_MODIFIER): string {
+  return keys.replace(
     /([⌃⌥⇧⌘]+)(\S)|[↩⎋⇥⌫⌦⇞⇟↖↘]/gu,
     (whole, mods: string | undefined, key: string | undefined) => {
       if (mods === undefined || key === undefined)
-        return PC_KEY[whole] ?? whole;
+        return KEY_WORDS[whole] ?? whole;
       const names = ORDER.filter((m) => mods.includes(m)).map(
-        (m) => PC_MODIFIER[m],
+        (m) => modifier[m],
       );
-      return [...names, PC_KEY[key] ?? key].join("+");
+      return [...names, KEY_WORDS[key] ?? key].join("+");
     },
   );
 }

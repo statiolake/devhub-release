@@ -7,10 +7,9 @@
 import type { Agent } from "./agent.js";
 import { turnReadable } from "./turns.js";
 import { FOLLOWED_KINDS, isFollowedKind } from "./agentProfile.js";
-import type { WorkspaceId } from "./ids.js";
-import type { MachineId } from "./machineId.js";
+import type { MachineFolder } from "./machineId.js";
 import { beingClosed } from "./close.js";
-import { type AgentId } from "./ids.js";
+import type { WorkspaceId, AgentId } from "./ids.js";
 import { type TaskId } from "./orchestrationIds.js";
 import {
   type TaskAgent,
@@ -23,6 +22,7 @@ import type { Moment } from "./taskMoment.js";
 import type { Task } from "./tasks.js";
 import type { Addressee } from "./row.js";
 import type { WorkRecord } from "./workAgents.js";
+import type { GoingOn } from "./stoppedAgent.js";
 
 /**
  * Whether the task's agent record `entry` takes `agent` now — the one rule
@@ -34,7 +34,7 @@ import type { WorkRecord } from "./workAgents.js";
  */
 export function recordTakes(
   entry: WorkRecord,
-  agent: Pick<Agent, "id" | "session">,
+  agent: { readonly id: AgentId | undefined } & Pick<Agent, "session">,
   isOpen: (agentId: AgentId) => boolean,
 ): "named" | "continues" | undefined {
   if (entry.agentId === agent.id) return "named";
@@ -129,7 +129,7 @@ export function taskTaking<
   roster: readonly Agent[],
 ): T | undefined {
   return (
-    tasks.find((task) => task.agents.some((one) => one.agentId === agentId)) ??
+    tasks.find((task) => agentOfTask(task, agentId) !== undefined) ??
     tasks.find((task) =>
       task.agents.some((record) => goesOnAs(record, agentId, roster)),
     )
@@ -153,17 +153,21 @@ export function recordTaking<R extends WorkRecord>(
   );
 }
 
+/** What of a task says whose work it is. */
+interface WorkedTask {
+  readonly id: TaskId;
+  readonly agents: readonly WorkRecord[];
+}
+
 /**
  * Every open agent of `roster` by the open task that takes it
  * (`taskTaking`), read once for a whole moment: what `agentsTaken` is for
  * one task.
  */
-export function agentsByTask<
-  T extends {
-    readonly id: TaskId;
-    readonly agents: readonly WorkRecord[];
-  },
->(tasks: readonly T[], roster: readonly Agent[]): ReadonlyMap<TaskId, Agent[]> {
+export function agentsByTask<T extends WorkedTask>(
+  tasks: readonly T[],
+  roster: readonly Agent[],
+): ReadonlyMap<TaskId, Agent[]> {
   const out = new Map<TaskId, Agent[]>();
   for (const agent of roster) {
     const task = taskTaking(tasks, agent.id, roster);
@@ -180,12 +184,11 @@ export function agentsByTask<
  * (`taskTaking`, so an agent is never two tasks'): what a task's turns,
  * questions and work are read off.
  */
-export function agentsTaken<
-  T extends {
-    readonly id: TaskId;
-    readonly agents: readonly WorkRecord[];
-  },
->(task: T, tasks: readonly T[], roster: readonly Agent[]): Agent[] {
+export function agentsTaken<T extends WorkedTask>(
+  task: T,
+  tasks: readonly T[],
+  roster: readonly Agent[],
+): Agent[] {
   // Only what its own records hold now can be its: those alone are asked of
   // every task.
   const held = new Set<AgentId>();
@@ -230,8 +233,8 @@ export function openAgentOf(
     : undefined;
 }
 
-/** An Agent of a task as it stands: its record, and the open Agent that is it now. */
-export interface AgentOfTask {
+/** An Agent of a task as it stands: its record, the open Agent that is it now, and whether, closed, it can be gone on with. */
+export interface AgentOfTask extends GoingOn {
   readonly record: TaskAgent;
   /** Named as it is now, by the id of the open Agent that is it: one going on with its session has another until the record takes it. */
   readonly id: AgentId;
@@ -239,10 +242,6 @@ export interface AgentOfTask {
   readonly open: Agent | undefined;
   /** The Workspace it is in; closed, the one open at its folder. */
   readonly workspaceId: WorkspaceId | undefined;
-  /** Closed, and its session can be gone on with: nothing known is in the way. */
-  readonly resumable: boolean;
-  /** Closed, and what is known to be in the way of going on with it. */
-  readonly obstacle?: ResumeObstacle;
 }
 
 /** The Agents of `task` as they stand now, oldest bound first. */
@@ -251,7 +250,7 @@ export function agentsOfTask(
   roster: readonly Agent[],
   taken: readonly Agent[],
   obstacles: ReadonlyMap<AgentId, ResumeObstacle>,
-  workspaceAt: (machine: MachineId, folder: string) => WorkspaceId | undefined,
+  workspaceAt: (place: MachineFolder) => WorkspaceId | undefined,
 ): readonly AgentOfTask[] {
   return task.agents.map((record) => {
     const open = openAgentOf(record, task, roster, taken);
@@ -266,7 +265,7 @@ export function agentsOfTask(
         open?.workspaceId ??
         (record.machine === undefined || record.folder === undefined
           ? undefined
-          : workspaceAt(record.machine, record.folder)),
+          : workspaceAt({ machine: record.machine, root: record.folder })),
       resumable: goesOn && obstacle === undefined,
       ...(obstacle === undefined ? {} : { obstacle }),
     };

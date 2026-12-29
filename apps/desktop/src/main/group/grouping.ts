@@ -80,6 +80,7 @@ export class Grouping {
 		const key = `grouping:${workspaceId}`;
 		this.#ports.notices.report({
 			key,
+			kind: "grouping",
 			level: "info",
 			summary: grouping.done,
 			detail: `入ったエージェントには、グループでの最初の番まで何も伝わりません。番は、グループにメッセージを送ると回ります。${LEAVES_THE_GROUP}`,

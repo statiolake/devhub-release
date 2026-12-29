@@ -42,6 +42,7 @@
  * content instead of echoing it.
  */
 
+import { isOneOf } from "../../model/oneOf.js";
 import { failureSaying } from "../../model/failure.js";
 import type { ConfiguredProgram } from "../../model/configuredProgram.js";
 import { machineScript, unknownAnswer } from "./machineScript.js";
@@ -59,7 +60,12 @@ import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, untilCancelled } from "../terminal/ports.js";
 import type { MachineNames } from "../../model/machineName.js";
 import { onRuntimeConnected } from "./connectivity.js";
-import { Following, goneFailure, type FollowFailed } from "./followedFolder.js";
+import {
+	Following,
+	goneFailure,
+	type FolderWatch,
+	type FollowFailed,
+} from "./followedFolder.js";
 import { gitDirectoryOf } from "./gitDirectory.js";
 import { openByteStream, type StreamLaunch } from "./byteStream.js";
 import {
@@ -76,7 +82,7 @@ import {
 	type ToolchainId,
 	type ToolchainReading,
 	type ToolProgram,
-	type Watcher,
+	FILE_KINDS,
 } from "./runtime.js";
 import type { HostTool, ToolDelivery } from "./toolDelivery.js";
 import {
@@ -85,7 +91,7 @@ import {
 	type FileSaved,
 	transferTimeoutMs,
 } from "./wholeFile.js";
-import { KIND_AT, NOT_ALLOWED, REAL } from "./wholeFileScripts.js";
+import { KIND_AT, NOTHING_THERE, REAL } from "./wholeFileScripts.js";
 import {
 	PROBE_LIMITS,
 	wholeAnswer,
@@ -98,6 +104,11 @@ import { listBy, readFileBy, saveFileBy } from "./filesByCommand.js";
 import { DeliveredTools } from "./deliveredTools.js";
 import { isEnvironmentName } from "../../model/agentProfile.js";
 import type { DirectoryEntry } from "../../model/directoryEntry.js";
+import {
+	isAbsolutePath,
+	isByPath,
+	pathFolders,
+} from "../../model/pathNames.js";
 
 /**
  * How much of a login environment DevHub will read.
@@ -411,7 +422,7 @@ export abstract class RemoteShellRuntime {
 	): Promise<Readonly<Record<string, string>>> {
 		const attempts: { readonly script: string; readonly separator: string }[] =
 			[];
-		if (shell.startsWith("/")) {
+		if (isAbsolutePath(shell)) {
 			attempts.push({
 				script: `exec "$1" -lc 'env -0'`,
 				separator: "\0",
@@ -532,18 +543,18 @@ export abstract class RemoteShellRuntime {
 			limits: PROBE_LIMITS,
 		});
 		const found = result.stdout.toString("utf8").trim();
-		if (result.code === 0 && found.startsWith("/")) {
+		if (result.code === 0 && isAbsolutePath(found)) {
 			return { kind: "absolute_path", value: found };
 		}
 		return {
 			kind: "unavailable",
 			configured,
 			machine: this.names,
-			lookup: configured.includes("/")
+			lookup: isByPath(configured)
 				? { kind: "explicit", path: configured }
 				: {
 						kind: "path",
-						directories: path.split(":").filter((entry) => entry.length > 0),
+						directories: pathFolders(path),
 					},
 		};
 	}
@@ -581,16 +592,16 @@ export abstract class RemoteShellRuntime {
 	 * other people can write, and a bootstrap config another account could
 	 * replace is a tmux server another account could configure.
 	 *
-	 * `mkdir -m` sets the mode only of a directory it makes, so one already
-	 * there is checked (`privateDirectoryLines`): a directory itself (not a
-	 * symlink to one), this login's, and 0700 (2700 under a setgid parent).
-	 * Anything looser is refused, with what it is and how to make it right:
-	 * a launch script is the whole argv of an Agent.
+	 * One already there is held to what a folder for secrets is
+	 * (`privateDirectory.ts`): a launch script is the whole argv of an Agent.
 	 */
 	async scratchDirectory(): Promise<string> {
 		const { home } = await this.describeRemote();
 		const path = posix.join(home, LIVE_DIRECTORY.scratch);
-		await this.#onFile(path, privateDirectoryLines('"$1"').join("\n"));
+		await this.#onFile(
+			path,
+			privateDirectoryLines('"$1"', "secrets").join("\n"),
+		);
 		return path;
 	}
 
@@ -609,8 +620,7 @@ export abstract class RemoteShellRuntime {
 	async stat(path: string): Promise<FileKind> {
 		const result = await this.#onFile(path, KIND_AT);
 		const kind = result.stdout.toString("utf8").trim();
-		if (kind === "directory" || kind === "file" || kind === "absent")
-			return kind;
+		if (isOneOf(FILE_KINDS, kind)) return kind;
 		throw unknownAnswer(kind, path);
 	}
 
@@ -664,6 +674,10 @@ export abstract class RemoteShellRuntime {
 		await this.#onFile(path, 'exec mkdir -p -- "$1"');
 	}
 
+	async makePrivateDirectory(path: string): Promise<void> {
+		await this.#onFile(path, privateDirectoryLines('"$1"', "other").join("\n"));
+	}
+
 	/**
 	 * A path with its symlinks resolved, a file's own included.
 	 *
@@ -707,13 +721,14 @@ export abstract class RemoteShellRuntime {
 		if (chain.length === 0) return undefined;
 		const result = await this.sh(
 			[
+				`LC_ALL=C; export LC_ALL`,
 				REAL,
 				`i=0`,
 				`for p do`,
 				`  if [ -e "$p" ]; then r=$(real "$p") || exit 1`,
 				`  else`,
 				`    why=$(ls -ld -- "$p" 2>&1 >/dev/null) || :`,
-				`    case "$why" in ${NOT_ALLOWED}) printf '%s' "$why" >&2; exit 1;; esac`,
+				`    case "$why" in ${NOTHING_THERE}) ;; *) printf '%s' "$why" >&2; exit 1;; esac`,
 				`    if [ -L "$p" ]; then`,
 				`      t=$(readlink -- "$p") || exit 1`,
 				`      printf '%s\\nl\\n%s' "$i" "$t"; exit 0`,
@@ -758,8 +773,8 @@ export abstract class RemoteShellRuntime {
 		worktree: string,
 		onChange: () => void,
 		trouble: FollowFailed,
-	): Promise<Watcher> {
-		const begin = async (): Promise<Watcher> => {
+	): Promise<FolderWatch> {
+		const begin = async (): Promise<FolderWatch> => {
 			const gitDirectory = await gitDirectoryOf(this, worktree);
 			let previous = await this.#refsDigest(gitDirectory);
 			let closed = false;
@@ -819,7 +834,7 @@ export abstract class RemoteShellRuntime {
 			].join("\n"),
 		);
 		const digest = result.stdout.toString("utf8").trim();
-		if (digest === "gone") throw goneFailure(gitDirectory, "does not exist");
+		if (digest === "gone") throw goneFailure(gitDirectory);
 		return digest;
 	}
 

@@ -16,7 +16,7 @@ import { failureText } from "../../model/failure.js";
 import type { FileKind } from "../runtime/runtime.js";
 import type { WorktreeWanted } from "../../model/worktrees.js";
 import { readCheckout, type CheckoutAnswer } from "./gitReadings.js";
-import { type GitCommand } from "./git.js";
+import { type GitCommand, gitIn } from "./git.js";
 import type { MachineId } from "../../model/machineId.js";
 
 /**
@@ -61,7 +61,7 @@ export async function checkoutAt(
 	} catch (error: unknown) {
 		return { kind: "unknown", reason: failureText(error) };
 	}
-	return readCheckout(command, path);
+	return readCheckout(gitIn(command, path));
 }
 
 /** What is at `path` on `machine` now. */

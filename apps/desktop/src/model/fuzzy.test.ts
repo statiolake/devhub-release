@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fuzzyMatch, searchText } from "./fuzzy.js";
+import { fuzzyMatch, matchNames, searchNames } from "./fuzzy.js";
 import { openPicker } from "./picker.js";
 
 const positions = (q: string, c: string, path = true) =>
@@ -91,27 +91,31 @@ describe("ranking (the one picker's, `picker.ts`)", () => {
 
 describe("names", () => {
   it("puts a term that is the whole of a name before one that is a part", () => {
-    const score = (text: string) =>
-      fuzzyMatch("w", text, { path: true })?.score ?? 0;
-    expect(score("write\nw")).toBeGreaterThan(score("wq"));
+    const score = (...text: string[]) =>
+      matchNames("w", text, { path: true })?.score ?? 0;
+    expect(score("write", "w")).toBeGreaterThan(score("wq"));
     expect(score("src/w")).toBeGreaterThan(score("w/q"));
     expect(score("src/w")).toBeGreaterThan(score("src/wq"));
   });
 
-  it("matches each term in the name it matches best, positions in the whole text", () => {
-    const text = searchText(["Claude", "devhub"]);
-    expect(text).toBe("Claude\ndevhub");
-    expect(fuzzyMatch("claude dev", text)?.positions).toEqual([
-      0, 1, 2, 3, 4, 5, 7, 8, 9,
-    ]);
-    expect(fuzzyMatch("claudedev", text)).toBeUndefined();
+  it("matches each term in the name it matches best, positions each name's", () => {
+    const text = searchNames(["Claude", "devhub"]);
+    expect(text).toEqual(["Claude", "devhub"]);
+    expect(matchNames("claude dev", text)?.positions).toEqual(
+      new Map([
+        ["Claude", [0, 1, 2, 3, 4, 5]],
+        ["devhub", [0, 1, 2]],
+      ]),
+    );
+    expect(matchNames("claudedev", text)).toBeUndefined();
   });
 
   it("leaves out a name that is another's last path component, or said twice", () => {
-    expect(searchText(["/work/devhub", "devhub"])).toBe("/work/devhub");
-    expect(searchText(["/work/2026-12-13", "Scratch"])).toBe(
-      "/work/2026-12-13\nScratch",
-    );
-    expect(searchText(["a", "", "a"])).toBe("a");
+    expect(searchNames(["/work/devhub", "devhub"])).toEqual(["/work/devhub"]);
+    expect(searchNames(["/work/2026-12-13", "Scratch"])).toEqual([
+      "/work/2026-12-13",
+      "Scratch",
+    ]);
+    expect(searchNames(["a", "", "a"])).toEqual(["a"]);
   });
 });

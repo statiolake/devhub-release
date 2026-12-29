@@ -16,7 +16,7 @@ import {
   RECENTLY_CLOSED_LIMIT,
   rememberClosed,
   restoreEntry,
-  resumableSession,
+  closedSession,
   withoutEntry,
   type ClosedAgentRecord,
   type ClosedEntryRecord,
@@ -117,23 +117,24 @@ describe("the stack of what was closed", () => {
 
 describe("what can come back", () => {
   it("is a Claude or Codex Agent with a session", () => {
-    expect(resumableSession(reviewer)).toEqual({
-      kind: "session",
+    expect(closedSession(reviewer)).toEqual({
       session: reviewer.session,
+      kind: reviewer.profile_kind,
     });
   });
 
   it("is not an Agent whose CLI had not named a session", () => {
     const { session: _session, ...unnamed } = reviewer;
-    const answer = resumableSession(unnamed);
-    expect(answer.kind).toBe("none");
-    if (answer.kind === "none") expect(answer.reason).toContain("Reviewer");
+    expect(closedSession(unnamed).obstacle).toEqual({
+      kind: "no_session",
+      agent: "Reviewer",
+    });
   });
 
   it("is not an Agent of a CLI with no sessions to resume", () => {
-    expect(resumableSession({ ...reviewer, profile_kind: "cursor" }).kind).toBe(
-      "none",
-    );
+    expect(
+      closedSession({ ...reviewer, profile_kind: "cursor" }).obstacle?.kind,
+    ).toBe("cli_unresumable");
   });
 });
 

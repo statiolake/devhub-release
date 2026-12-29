@@ -1,3 +1,4 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import {
 	taskMark,
 	taskTag,
@@ -6,10 +7,12 @@ import {
 import { CARD_ACCESS_WORDS } from "../../model/projectStatus.js";
 import type { Ledger } from "./ledger.js";
 import {
-	gitHubUrlKey,
-	isPullKey,
-	linkName,
-	linkKey,
+	type GitHubItem,
+	type GitHubItemId,
+	distinctItems,
+	gitHubItemUrl,
+	issueName,
+	itemId,
 } from "../../model/github.js";
 import { CardGoneError } from "./cardGone.js";
 import { dateTime } from "../../model/clockTime.js";
@@ -19,6 +22,7 @@ import type { LinkedDue } from "./githubItems.js";
 import type { Gate } from "../../model/plan.js";
 import {
 	cardTreeOf,
+	cardsOf,
 	pullKeysOf,
 	controllingIssue,
 } from "../../model/cardTree.js";
@@ -42,16 +46,10 @@ import {
 } from "../../model/failedAct.js";
 import type { TaskStore } from "./taskStore.js";
 import { type Reason, Refusal } from "../../model/refusal.js";
-import {
-	cardUrl,
-	urlToRead,
-	laneItem,
-	taskCardUrls,
-	unreadRoots,
-} from "./taskCards.js";
 import { because } from "../../model/notice.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
-import type { TaskCards } from "./taskCards.js";
+import { cardItemsOf } from "../../model/tasks.js";
+import { unreadRoots, type TaskCards } from "./taskCards.js";
 import type { TaskActs } from "./taskActs.js";
 import type { OwnFailures } from "./ownFailures.js";
 import type { CardRereads } from "./cardRereads.js";
@@ -64,7 +62,8 @@ import { isRateLimited } from "../shell/githubHttp.js";
  */
 const CARDS_AT_ONCE = 10;
 
-export interface CardReadsPorts {
+export interface CardReadsPorts
+	extends Pick<OrchestratorLoop, "now" | "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "readCard" | "log">;
 	readonly store: Pick<
@@ -77,15 +76,13 @@ export interface CardReadsPorts {
 	readonly acts: Pick<TaskActs, "whenBack">;
 	readonly ownFailures: OwnFailures;
 	readonly rereads: () => CardRereads;
-	readonly now: () => number;
-	readonly observe: () => void;
 }
 
 /** What `readCards` is asked to read, and for what. */
 export interface CardRead {
 	readonly operation: string;
 	readonly tasks?: readonly TaskId[];
-	readonly links?: readonly string[];
+	readonly links?: readonly GitHubItem[];
 	readonly fresh?: true;
 	readonly linksOnly?: true;
 	/**
@@ -97,12 +94,18 @@ export interface CardRead {
 
 /** A card that could not be read, and why. */
 interface UnreadCard {
-	readonly url: string;
+	readonly item: GitHubItem;
 	readonly reason: Reason;
 	/** GitHub answered for the card itself: not found, or no access (`CardGoneError`). */
 	readonly gone?: true;
 	/** GitHub's rate limit refused the read: a wait, no failure. */
 	readonly limited?: true;
+}
+
+/** A card whose read failed, and the failure. */
+interface FailedRead {
+	readonly item: GitHubItem;
+	readonly error: unknown;
 }
 
 /**
@@ -143,7 +146,7 @@ export class CardReads {
 	async #readCards(
 		request: Parameters<CardReads["readCards"]>[0],
 	): ReturnType<CardReads["readCards"]> {
-		const tried = new Set<string>();
+		const tried = new Set<GitHubItemId>();
 		const unreadable: UnreadCard[] = [];
 		const target =
 			request.linksOnly === true ? { links: request.links ?? [] } : request;
@@ -154,16 +157,16 @@ export class CardReads {
 				round === 0 && request.fresh === true
 					? this.freshCards(target)
 					: this.#unreadCards(target)
-			).filter(([key]) => !tried.has(key));
+			).filter((item) => !tried.has(itemId(item)));
 			if (wanted.length === 0) return unreadable;
-			for (const [key] of wanted) tried.add(key);
-			const failures: { url: string; error: unknown }[] = [];
+			for (const item of wanted) tried.add(itemId(item));
+			const failures: FailedRead[] = [];
 			await Promise.all(
-				wanted.map(async ([, url]) => {
+				wanted.map(async (item) => {
 					try {
-						await this.#readCard(url);
+						await this.#readCard(item);
 					} catch (error: unknown) {
-						failures.push({ url, error });
+						failures.push({ item, error });
 					}
 				}),
 			);
@@ -171,7 +174,7 @@ export class CardReads {
 			if (failures.length > 0 && request.tolerate === true) {
 				for (const failure of failures)
 					unreadable.push({
-						url: failure.url,
+						item: failure.item,
 						reason: reasonOf(failure.error),
 						...(failure.error instanceof CardGoneError
 							? { gone: true as const }
@@ -185,24 +188,25 @@ export class CardReads {
 				const first = failures[0]!;
 				const next = `DevHub は読めるまで読み直します。URL と、${CARD_ACCESS_WORDS}を確かめてください。${failures.length > 1 ? `ほかに ${String(failures.length - 1)} 件のカードも読めませんでした。` : ""}`;
 				const why = reasonOf(first.error);
+				const url = gitHubItemUrl(first.item);
 				throw new Refusal(
-					`${request.operation}: DevHub は GitHub から ${first.url} を読めませんでした: ${why.message}。${next}`,
-					`DevHub は GitHub から ${first.url} を読めませんでした: ${why.shown}\n${next}`,
+					`${request.operation}: DevHub は GitHub から ${url} を読めませんでした: ${why.message}。${next}`,
+					`DevHub は GitHub から ${url} を読めませんでした: ${why.shown}\n${next}`,
 				);
 			}
 		}
 		return unreadable;
 	}
 
-	/** Card `url` read, once fewer than `CARDS_AT_ONCE` are being read. */
-	async #readCard(url: string): Promise<void> {
+	/** Card `item` read, once fewer than `CARDS_AT_ONCE` are being read. */
+	async #readCard(item: GitHubItem): Promise<void> {
 		while (this.#cardsReading >= CARDS_AT_ONCE)
 			await new Promise<void>((go) => {
 				this.#cardsWaiting.push(go);
 			});
 		this.#cardsReading += 1;
 		try {
-			await this.ports.host.readCard(url);
+			await this.ports.host.readCard(item);
 		} finally {
 			this.#cardsReading -= 1;
 			this.#cardsWaiting.shift()?.();
@@ -214,45 +218,38 @@ export class CardReads {
 
 	readonly #cardsWaiting: (() => void)[] = [];
 
-	/** Every card of the lane sets of `request`'s open tasks, and its links: key → URL. */
-	freshCards(request: Pick<CardRead, "tasks" | "links">): [string, string][] {
-		return this.#cardUrls(
+	/** Every card of the lane sets of `request`'s open tasks, and its links. */
+	freshCards(
+		request: Pick<CardRead, "tasks" | "links">,
+	): readonly GitHubItem[] {
+		return this.#cards(
 			request,
 			(task) => this.ports.cards.cardsOf(task).tree.cards,
 		);
 	}
 
-	/** The cards `request` needs that GitHub has not been read for: key → URL. */
-	#unreadCards(request: Pick<CardRead, "tasks" | "links">): [string, string][] {
+	/** The cards `request` needs that GitHub has not been read for. */
+	#unreadCards(
+		request: Pick<CardRead, "tasks" | "links">,
+	): readonly GitHubItem[] {
 		const byKey = this.ports.cards.reading().byKey;
-		return this.#cardUrls(request, (task) =>
+		return this.#cards(request, (task) =>
 			unreadRoots(this.ports.cards.cardsOf(task)),
-		).filter(
-			([key]) => byKey === undefined || laneItem(byKey, key) === undefined,
-		);
+		).filter((item) => byKey?.get(itemId(item)) === undefined);
 	}
 
-	/** The cards `ofTask` names of each of `request`'s open tasks, and its links: key → URL. */
-	#cardUrls(
+	/** The cards `ofTask` names of each of `request`'s open tasks, and its links, each once. */
+	#cards(
 		request: Pick<CardRead, "tasks" | "links">,
-		ofTask: (task: Task) => Iterable<string>,
-	): [string, string][] {
-		const out = new Map<string, string>();
-		const consider = (key: string, links: readonly string[]) => {
-			if (out.has(key)) return;
-			const url = urlToRead(key, links);
-			if (url !== undefined) out.set(key, url);
-		};
-		for (const id of request.tasks ?? []) {
+		ofTask: (task: Task) => Iterable<GitHubItemId>,
+	): readonly GitHubItem[] {
+		const ofTasks = (request.tasks ?? []).flatMap((id) => {
 			const task = this.ports.store.task(id);
-			if (task === undefined) continue;
-			for (const key of ofTask(task)) consider(key, taskCardUrls(task));
-		}
-		for (const link of request.links ?? []) {
-			const key = gitHubUrlKey(link);
-			if (key !== undefined) consider(key, request.links ?? []);
-		}
-		return [...out];
+			if (task === undefined) return [];
+			const keys = new Set(ofTask(task));
+			return cardItemsOf(task).filter((item) => keys.has(itemId(item)));
+		});
+		return distinctItems([...ofTasks, ...(request.links ?? [])]);
 	}
 
 	/**
@@ -262,18 +259,15 @@ export class CardReads {
 	 * While it is unread its task's cards are unknown: nothing is told on it.
 	 */
 	#cardReadFailed(
-		request: { readonly operation: string; readonly tasks?: readonly TaskId[] },
-		failure: {
-			readonly url: string;
-			readonly error: unknown;
-		},
+		request: Pick<CardRead, "operation" | "tasks">,
+		failure: FailedRead,
 	): void {
 		const said = reasonOf(failure.error);
 		this.ports.host.log(
-			`[devhub] github-unread: ${failure.url} could not be read (${request.operation}): ${said.message}`,
+			`[devhub] github-unread: ${gitHubItemUrl(failure.item)} could not be read (${request.operation}): ${said.message}`,
 		);
 		if (isRateLimited(failure.error)) return;
-		this.cardUnread(failure.url, said, failure.error instanceof CardGoneError);
+		this.cardUnread(failure.item, said, failure.error instanceof CardGoneError);
 		this.#sayUnreadable();
 	}
 
@@ -292,25 +286,19 @@ export class CardReads {
 		const facts = this.ports.cards.cardFacts();
 		const store = this.ports.store;
 		const now = this.ports.now();
-		const unread: string[] = [];
+		const unread: GitHubItem[] = [];
 		for (const task of store.tasks()) {
 			const issue = controllingIssue(task);
 			if (issue === undefined) continue;
 			const mine = pullKeysOf(task);
 			unread.push(
-				...task.pulls.filter(
-					(one) => laneItem(facts, linkKey(one)) === undefined,
-				),
+				...task.pulls.filter((one) => facts.get(itemId(one)) === undefined),
 			);
-			const related = (laneItem(facts, issue)?.related ?? []).filter(
-				(key) => isPullKey(key) && !mine.includes(key),
+			const related = (facts.get(issue)?.related ?? []).filter(
+				(one) => one.kind === "pull" && !mine.includes(itemId(one)),
 			);
 			if (related.length > 0)
-				store.syncPulls(
-					task.id,
-					[...task.pulls, ...related.map((key) => cardUrl(facts, key))],
-					now,
-				);
+				store.syncPulls(task.id, [...task.pulls, ...related], now);
 		}
 		this.#readUnreadPulls(unread);
 	}
@@ -319,19 +307,19 @@ export class CardReads {
 	 * The pull requests asked of GitHub on demand this launch, by key,
 	 * while an open task holds them (`#readUnreadPulls`, `OrchestratorService.#release`).
 	 */
-	readonly #pullsRead = new Set<string>();
+	readonly #pullsRead = new Set<GitHubItemId>();
 
 	/**
-	 * The open tasks' pull requests no reading has (`urls`), read on demand,
+	 * The open tasks' pull requests no reading has (`pulls`), read on demand,
 	 * once each a launch. GitHub answering for the card itself — not found,
 	 * or no access (`CardGoneError`) — detaches it from every open task
 	 * holding it, said in the log and to the main leader with GitHub's
 	 * words; any other failure (the rate limit, a timeout, GitHub's error)
 	 * leaves it as it is, unread, for the sweep to read again (`readDue`).
 	 */
-	#readUnreadPulls(urls: readonly string[]): void {
-		const fresh = urls.filter((url) => {
-			const key = linkKey(url);
+	#readUnreadPulls(pulls: readonly GitHubItem[]): void {
+		const fresh = pulls.filter((pull) => {
+			const key = itemId(pull);
 			if (this.#pullsRead.has(key)) return false;
 			this.#pullsRead.add(key);
 			return true;
@@ -351,19 +339,19 @@ export class CardReads {
 				const now = this.ports.now();
 				const told: string[] = [];
 				for (const one of gone) {
-					const key = linkKey(one.url);
+					const key = itemId(one.item);
 					for (const task of store.tasks()) {
 						if (!pullKeysOf(task).includes(key)) continue;
 						store.syncPulls(
 							task.id,
-							task.pulls.filter((each) => linkKey(each) !== key),
+							task.pulls.filter((each) => itemId(each) !== key),
 							now,
 						);
 						this.ports.host.log(
-							`[devhub] orchestrator: ${taskMark(task.id)}'s pull request ${one.url} was detached: it is not on GitHub or not this token's to read (${one.reason.message}).`,
+							`[devhub] orchestrator: ${taskMark(task.id)}'s pull request ${gitHubItemUrl(one.item)} was detached: it is not on GitHub or not this token's to read (${one.reason.message}).`,
 						);
 						told.push(
-							`- ${taskTag(task)}: PR ${linkName(key)} を外した: GitHub で見つからないか、読めない (${one.reason.message})`,
+							`- ${taskTag(task)}: PR ${issueName(one.item)} を外した: GitHub で見つからないか、読めない (${one.reason.message})`,
 						);
 					}
 				}
@@ -380,16 +368,19 @@ export class CardReads {
 	}
 
 	/** The linked cards read on demand by the sweep (`readDue`) now, by key. */
-	readonly #dueReading = new Set<string>();
+	readonly #dueReading = new Set<GitHubItemId>();
+
+	/** The cards whose `github_unread` was said and stands. */
+	readonly #unreadableSaid = new Set<GitHubItemId>();
 
 	/**
 	 * The linked cards whose read on demand failed (`readDue`), by key:
-	 * the URL and the failure, counted as an act's (`failedAct.ts`) — until
+	 * it and the failure, counted as an act's (`failedAct.ts`) — until
 	 * one is read, or no longer unread or linked.
 	 */
 	readonly #unreadable = new Map<
-		string,
-		{ readonly url: string; readonly failed: FailedAct }
+		GitHubItemId,
+		{ readonly item: GitHubItem; readonly failed: FailedAct }
 	>();
 
 	/** The rate limit last said holding the reads on demand (logged once). */
@@ -412,19 +403,19 @@ export class CardReads {
 			);
 		this.#dueHeld = due.held;
 		if (this.ports.network.away) return;
-		const urls = due.read.filter((url) => {
-			const key = linkKey(url);
+		const items = due.read.filter((item) => {
+			const key = itemId(item);
 			if (this.#dueReading.has(key)) return false;
 			this.#dueReading.add(key);
 			return true;
 		});
-		if (urls.length === 0) return;
+		if (items.length === 0) return;
 		const done = () => {
-			for (const url of urls) this.#dueReading.delete(linkKey(url));
+			for (const item of items) this.#dueReading.delete(itemId(item));
 		};
 		void this.readCards({
 			operation: "タスクのカードの見回り",
-			links: urls,
+			links: items,
 			linksOnly: true,
 			fresh: true,
 			tolerate: true,
@@ -432,11 +423,11 @@ export class CardReads {
 			(unreadable) => {
 				done();
 				const failed = new Map(
-					unreadable.map((one) => [linkKey(one.url), one]),
+					unreadable.map((one) => [itemId(one.item), one]),
 				);
 				let changed = false;
-				for (const url of urls) {
-					const key = linkKey(url);
+				for (const item of items) {
+					const key = itemId(item);
 					const failure = failed.get(key);
 					if (failure === undefined) {
 						changed = this.#unreadable.delete(key) || changed;
@@ -445,15 +436,15 @@ export class CardReads {
 					// The rate limit is a wait, not a failure: read after its reset.
 					if (failure.limited === true) {
 						this.ports.host.log(
-							`[devhub] github-unread: ${url} waits for the rate limit: ${failure.reason.message}`,
+							`[devhub] github-unread: ${gitHubItemUrl(item)} waits for the rate limit: ${failure.reason.message}`,
 						);
 						continue;
 					}
 					this.ports.host.log(
-						`[devhub] github-unread: ${url} could not be read on demand: ${failure.reason.message}`,
+						`[devhub] github-unread: ${gitHubItemUrl(item)} could not be read on demand: ${failure.reason.message}`,
 					);
 					changed =
-						this.cardUnread(url, failure.reason, failure.gone === true) ||
+						this.cardUnread(item, failure.reason, failure.gone === true) ||
 						changed;
 				}
 				if (changed) this.ports.observe();
@@ -466,27 +457,27 @@ export class CardReads {
 				this.ports.host.log(
 					`[devhub] github-unread: the sweep could not read its cards: ${reason.message}`,
 				);
-				for (const url of urls) this.cardUnread(url, reason, false);
+				for (const item of items) this.cardUnread(item, reason, false);
 				this.ports.observe();
 			},
 		);
 	}
 
 	/**
-	 * The read of linked card `url` failed with `reason` (`gone`: GitHub
+	 * The read of linked card `item` failed with `reason` (`gone`: GitHub
 	 * answered that it is not there for this token): counted on the card, but
 	 * not what the network's absence did. Whether the tasks over it have
 	 * something new to say.
 	 */
-	cardUnread(url: string, reason: Reason, gone: boolean): boolean {
+	cardUnread(item: GitHubItem, reason: Reason, gone: boolean): boolean {
 		if (this.ports.network.excuses()) {
 			if (this.ports.network.away)
 				this.ports.acts.whenBack(() => {
-					this.readDue({ read: [url], unread: [url] });
+					this.readDue({ read: [item], unread: [item] });
 				});
 			return false;
 		}
-		const key = linkKey(url);
+		const key = itemId(item);
 		const was = this.#unreadable.get(key)?.failed;
 		const failed = failedAct(
 			withFailure(
@@ -498,7 +489,7 @@ export class CardReads {
 			),
 			"read",
 		)!;
-		this.#unreadable.set(key, { url, failed });
+		this.#unreadable.set(key, { item, failed });
 		return was === undefined || (needsPerson(failed) && !needsPerson(was));
 	}
 
@@ -537,9 +528,9 @@ export class CardReads {
 	observeUnreadable(due: LinkedDue | undefined): void {
 		const rows = new Set(this.ports.store.rows().map(conditionKey));
 		this.ports.rereads().keepRows(rows);
-		const linked = new Set(this.taskItemLinks().map(linkKey));
+		const linked = new Set(this.taskItems().map(itemId));
 		const unread =
-			due === undefined ? undefined : new Set(due.unread.map(linkKey));
+			due === undefined ? undefined : new Set(due.unread.map(itemId));
 		const awaited = this.ports.rereads().awaitedCards();
 		for (const key of [...this.#unreadable.keys()])
 			if (
@@ -559,23 +550,22 @@ export class CardReads {
 	 * the task's: 未読 meanwhile, and reported on it (`StalledTasks.step`).
 	 */
 	#sayUnreadable(): void {
-		const tasks = new Set(
-			this.ports.store.tasks().flatMap((one) => [...cardTreeOf(one).cards]),
-		);
-		const prefix = "github_unread:";
-		for (const key of this.ports.ownFailures.keys(prefix)) {
-			const card = key.slice(prefix.length);
-			if (!this.#unreadable.has(card) || tasks.has(card))
-				this.ports.ownFailures.failureOver(key);
-		}
+		const tasks = cardsOf(this.ports.store.tasks());
+		const failureKey = (card: GitHubItemId) => `github_unread:${card}`;
+		for (const card of this.#unreadableSaid)
+			if (!this.#unreadable.has(card) || tasks.has(card)) {
+				this.#unreadableSaid.delete(card);
+				this.ports.ownFailures.failureOver(failureKey(card));
+			}
 		const awaited = this.ports.rereads().awaitedCards();
 		for (const [key, one] of this.#unreadable) {
 			if (tasks.has(key)) continue;
+			this.#unreadableSaid.add(key);
 			this.ports.ownFailures.failure(
-				`${prefix}${key}`,
+				failureKey(key),
 				{
 					...because(
-						`GitHub からカードを読めません: ${one.url}`,
+						`GitHub からカードを読めません: ${gitHubItemUrl(one.item)}`,
 						one.failed.reason,
 					),
 					detail: [
@@ -587,31 +577,29 @@ export class CardReads {
 					].join("\n"),
 				},
 				() => {
-					this.readDue({ read: [one.url], unread: [one.url] });
+					this.readDue({ read: [one.item], unread: [one.item] });
 				},
 			);
 		}
 	}
 
 	/**
-	 * The item URLs of the open tasks' cards (each one's Issue and its pull
+	 * The open tasks' cards (each one's Issue and its pull
 	 * requests): read by URL beside the population, so a merged or closed
 	 * one is seen and a gate waiting on it is met.
 	 */
-	taskItemLinks(): readonly string[] {
-		const open = this.ports.store.tasks();
-		const links = open
-			.flatMap(taskCardUrls)
-			.flatMap((link) => gitHubUrlKey(link) ?? []);
-		// What a gate is about is read the same way, linked or not.
-		const watched = this.ports.store.gates().flatMap(gateItems);
-		return [...new Set([...links, ...watched])];
+	taskItems(): readonly GitHubItem[] {
+		return distinctItems([
+			...this.ports.store.tasks().flatMap(cardItemsOf),
+			// What a gate is about is read the same way, linked or not.
+			...this.ports.store.gates().flatMap(gateItems),
+		]);
 	}
 
 	/** Whether a card that could not be read may be asked for again now. */
-	due(url: string): boolean {
+	due(item: GitHubItem): boolean {
 		return (
-			this.ports.now() >= (this.#unreadable.get(linkKey(url))?.failed.next ?? 0)
+			this.ports.now() >= (this.#unreadable.get(itemId(item))?.failed.next ?? 0)
 		);
 	}
 
@@ -631,20 +619,20 @@ export class CardReads {
 
 	/** Every card that could not be read, read again. */
 	readAllUnreadable(): void {
-		const urls = [...this.#unreadable.values()].map((one) => one.url);
-		if (urls.length > 0) this.readDue({ read: urls, unread: urls });
+		const items = [...this.#unreadable.values()].map((one) => one.item);
+		if (items.length > 0) this.readDue({ read: items, unread: items });
 	}
 
 	/**
-	 * Of `cards`, those that could not be read for `cause`: tried now. Their
-	 * URLs, for the caller to read them (`readDue`).
+	 * Of `cards`, those that could not be read for `cause`: tried now, and
+	 * given to the caller to read them (`readDue`).
 	 */
 	tryNow(
-		cards: ReadonlySet<string>,
+		cards: ReadonlySet<GitHubItemId>,
 		cause: Cause,
 		now: number,
-	): readonly string[] {
-		const urls: string[] = [];
+	): readonly GitHubItem[] {
+		const items: GitHubItem[] = [];
 		for (const [key, one] of [...this.#unreadable]) {
 			if (
 				!cards.has(key) ||
@@ -657,13 +645,13 @@ export class CardReads {
 				...one,
 				failed: triedNow(one.failed, now),
 			});
-			urls.push(one.url);
+			items.push(one.item);
 		}
-		return urls;
+		return items;
 	}
 
 	/** A pull request read on demand is remembered while an open task holds it (`#readUnreadPulls`). */
-	keepPulls(holding: ReadonlySet<string>): void {
+	keepPulls(holding: ReadonlySet<GitHubItemId>): void {
 		for (const key of [...this.#pullsRead])
 			if (!holding.has(key)) this.#pullsRead.delete(key);
 	}
@@ -674,7 +662,9 @@ export class CardReads {
 	}
 }
 
-/** The Issues and pull requests a gate waits on, by URL. */
-export function gateItems(gate: Pick<Gate, "conditions">): readonly string[] {
+/** The Issues and pull requests a gate waits on. */
+export function gateItems(
+	gate: Pick<Gate, "conditions">,
+): readonly GitHubItem[] {
 	return gate.conditions.flatMap((one) => ("item" in one ? [one.item] : []));
 }

@@ -9,7 +9,10 @@
  * notice it is said with.
  */
 
-import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
+import {
+	NAMED_BEFORE,
+	SETTINGS_FILE_NAME,
+} from "../../model/workspaceSettings.js";
 import { basename } from "node:path";
 import type { FileSaid } from "../storage/fileSaid.js";
 import { NOTICE_CALLS } from "../../ipc/notices.js";
@@ -37,7 +40,7 @@ import {
 	type BoardNotice,
 	type FactNotice,
 	type BoardAction,
-	type SaidStates,
+	type NoticeBoardOptions,
 } from "./noticeBoard.js";
 import { openSettingsWindow } from "./settingsWindow.js";
 import { openOutside } from "./systemHandoff.js";
@@ -45,21 +48,23 @@ import type { AwayWords } from "./systemNotifications.js";
 import { MICROPHONE_SETTINGS_URL } from "../voice/voiceIpc.js";
 import { changed } from "../pageStates.js";
 import { SETTINGS_SECTION_NAMES } from "../../model/settingsSections.js";
+import type { ShellWindow } from "./shellWindow.js";
+
+/** What failed, for `answerFailure`: a key the person pressed, a command they ran. */
+export const KEY_PRESSED = "キー操作";
+export const COMMAND_RUN = "コマンドの実行";
 
 const MICROPHONE_LABEL = "マイクの設定を開く";
 
-export interface NoticesPorts {
-	readonly journal: NoticeJournal;
-	/** The notices on screen, whole, to the page that draws them. */
+export interface NoticesPorts
+	extends Pick<NoticeBoardOptions, "journal" | "said"> {
 	/** How many are unread has moved: the bell's count, in every snapshot. */
 	readonly unreadChanged: () => void;
 	/**
 	 * The window that draws them comes to the front (`ShellWindow.comeForward`).
 	 * `away`: what a person who is in another app is told instead.
 	 */
-	readonly comeForward: (away: AwayWords | undefined) => void;
-	/** What the standing notes have said (`saidNotices.ts`). */
-	readonly said?: SaidStates;
+	readonly comeForward: ShellWindow["comeForward"];
 }
 
 /** What `report` gives for what is not drawn: the board's ids begin at 1. */
@@ -332,14 +337,13 @@ export function settingsLeftOut(
  * what is in it does nothing, which only the person can put right. Settings
  * lists it (`SETTINGS_SECTION_NAMES.Advanced`).
  */
-export function settingsFileUnread(
-	path: string,
-): BoardNotice & { readonly key: string } {
+export function settingsFileUnread(path: string): FactNotice {
 	return {
 		key: `settings-file-unread:${path}`,
+		kind: "settings-file-unread",
 		level: "info",
 		summary: `${basename(path)} を読んでいません。`,
-		detail: `${path} は、前の DevHub が使っていた名前の設定ファイルです。今も使う設定があれば ${SETTINGS_FILE_NAME} に書き移して、このファイルは削除してください。`,
+		detail: `${path} は、${NAMED_BEFORE.message}`,
 		once: path,
 		actions: [openAdvancedAction],
 	};
@@ -349,6 +353,8 @@ export function settingsFileUnread(
 export interface NoticeMore {
 	/** What it stands under, until `resolve(key)`. */
 	readonly key?: string;
+	/** `BoardNotice.kind`. */
+	readonly kind?: string;
 	readonly actions?: readonly BoardAction[];
 	/** The failed operation, run again by 「再試行」 (`retryAction`). */
 	readonly retry?: () => unknown;
@@ -367,12 +373,12 @@ export const noticeAbout = (
  * again) is the last button.
  */
 export function noticeOf(error: AppError, more: NoticeMore = {}): BoardNotice {
-	const key = more.key === undefined ? {} : { key: more.key };
 	const offered: BoardAction[] = error.actions.map((action) =>
 		action === "open_settings" ? openSettingsAction : openMicrophoneAction,
 	);
 	return {
-		...key,
+		...(more.key === undefined ? {} : { key: more.key }),
+		...(more.kind === undefined ? {} : { kind: more.kind }),
 		...drawnFailure(error),
 		actions: [
 			...offered,

@@ -11,6 +11,7 @@
  * diagram on screen is drawn again in the new colours.
  */
 
+import { MEANING_COLOURS } from "../../model/themes/meaningColours";
 import type { ThemeKind } from "../../model/themes/theme";
 import { useMemo, useSyncExternalStore } from "react";
 import {
@@ -83,7 +84,7 @@ export function resolveDiagramTheme(view: Window = window): DiagramTheme {
     });
     const fontFamily =
       view.getComputedStyle(document.documentElement).fontFamily ||
-      "-apple-system, BlinkMacSystemFont, sans-serif";
+      COPY_THEME.fontFamily;
     return {
       scheme,
       fontFamily,
@@ -115,7 +116,7 @@ export const COPY_THEME: DiagramTheme = {
   sunken: "#e9e9e9",
   accent: "#3d6a8a",
   accentInk: "#ffffff",
-  note: "#b25000",
+  note: MEANING_COLOURS.working[0],
   fontFamily:
     '-apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif',
 };

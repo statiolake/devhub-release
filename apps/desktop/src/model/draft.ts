@@ -2,17 +2,21 @@
  * Words the person typed and has not sent: a draft (`docs/drafts.md`).
  */
 
+import { jsonIn } from "./jsonValue.js";
+import { AGENT_PROFILE_KINDS, type AgentProfileKind } from "./agentProfile.js";
+import { isOneOf } from "./oneOf.js";
 import { agentIdWritten, workspaceIdWritten } from "./ids.js";
 import { isRecord } from "./record.js";
 import { everyOf } from "./everyOf.js";
 import { randomHex } from "./randomHex.js";
+import type { AskOf } from "./condition.js";
 import type { SessionId, AgentId, WorkspaceId } from "./ids.js";
 import type { TaskId, EscalationId } from "./orchestrationIds.js";
-import type { SentImage, EntryId, RequestId } from "./conversation.js";
+import type { SentImage, EntryId } from "./conversation.js";
 
 /** A conversation as its CLI keeps it: what another Agent can go on with. */
 export interface CliSession {
-  readonly cli: string;
+  readonly cli: AgentProfileKind;
   readonly session: SessionId;
 }
 
@@ -22,7 +26,7 @@ export interface CliSession {
  * joined as text (`draftOf`). It ends when it is
  * sent, when the person empties it, and when what it is for is gone.
  */
-export type DraftFor =
+type AgentDraftFor =
   /** The Agent's composer. */
   | { readonly kind: "agent"; readonly agentId: AgentId }
   /** The field of an Agent's `/btw` pane. */
@@ -34,24 +38,18 @@ export type DraftFor =
       readonly call: EntryId;
     }
   /** The person's own words for a question of the Agent's request (`Question.id`). */
-  | {
-      readonly kind: "answer";
-      readonly agentId: AgentId;
-      readonly request: RequestId;
-      readonly question: string;
-    }
+  | (AskOf & { readonly kind: "answer"; readonly question: string })
   /** The words that go with the choice of a request that takes some (`RequestChoice.takesText`). */
-  | {
-      readonly kind: "reason";
-      readonly agentId: AgentId;
-      readonly request: RequestId;
-    }
+  | (AskOf & { readonly kind: "reason" });
+
+export type DraftFor =
+  | AgentDraftFor
   /**
    * What was written in a conversation whose Agent was closed: the CLI's
-   * session, which another Agent can go on with, and the field (`DraftPart`, as
-   * JSON). It is that Agent's then.
+   * session, which another Agent can go on with, and the field. It is that
+   * Agent's then.
    */
-  | (CliSession & { readonly kind: "closed"; readonly part: string })
+  | (CliSession & { readonly kind: "closed"; readonly part: DraftPart })
   /** What was written in the group chat of a Workspace that was closed: its folder's (`locationKey`). */
   | { readonly kind: "closedGroup"; readonly place: string }
   /** The Workspace's group chat. */
@@ -106,12 +104,11 @@ export interface BoardDraft extends Unsent {
 }
 
 /** What an Agent's conversation has a field for, the Agent left out. */
-export type DraftPart =
-  Extract<DraftFor, { agentId: AgentId }> extends infer Of
-    ? Of extends DraftFor
-      ? Omit<Of, "agentId">
-      : never
-    : never;
+export type DraftPart = AgentDraftFor extends infer Of
+  ? Of extends AgentDraftFor
+    ? Omit<Of, "agentId">
+    : never
+  : never;
 
 /** Which field of its Agent's conversation `of` is; undefined: it is no Agent's. */
 export function draftPartOf(of: DraftFor): DraftPart | undefined {
@@ -131,7 +128,10 @@ export function draftIn(
 const isText = (value: unknown) => typeof value === "string";
 const isNumber = (value: unknown) => typeof value === "number";
 const isAgent = (value: unknown) => agentIdWritten(value) !== undefined;
+const isProfileKind = (value: unknown) => isOneOf(AGENT_PROFILE_KINDS, value);
 const isWorkspace = (value: unknown) => workspaceIdWritten(value) !== undefined;
+
+const isPart = (value: unknown) => partOf(value) !== undefined;
 
 /** What each kind names what it is for by, and what that is. */
 const NAMED_BY: {
@@ -147,7 +147,7 @@ const NAMED_BY: {
   subagent: { agentId: isAgent, call: isText },
   answer: { agentId: isAgent, request: isText, question: isText },
   reason: { agentId: isAgent, request: isText },
-  closed: { cli: isText, session: isText, part: isText },
+  closed: { cli: isProfileKind, session: isText, part: isPart },
   closedGroup: { place: isText },
   group: { workspaceId: isWorkspace },
   escalation: { escalation: isNumber, task: isNumber },
@@ -158,32 +158,59 @@ const NAMED_BY: {
 
 /** `value` as what a draft is for; undefined: it is none. What else it holds is dropped. */
 export function draftFor(value: unknown): DraftFor | undefined {
+  return named(value, () => true) as DraftFor | undefined;
+}
+
+/** `value` as a field of an Agent's conversation; undefined: it is none. */
+function partOf(value: unknown): DraftPart | undefined {
+  const part = named(value, (name) => name !== "agentId");
+  return part !== undefined && "agentId" in NAMED_BY[part.kind]
+    ? (part as DraftPart)
+    : undefined;
+}
+
+/** `value`'s kind and what names it, of the names that `asked` for; undefined: they are not there. */
+function named(
+  value: unknown,
+  asked: (name: string) => boolean,
+): { readonly kind: DraftFor["kind"] } | undefined {
   if (!isRecord(value)) return undefined;
   const given = value as Readonly<Record<string, unknown>>;
   const { kind } = given;
   if (typeof kind !== "string" || !Object.hasOwn(NAMED_BY, kind))
     return undefined;
-  const names = Object.entries(NAMED_BY[kind as DraftFor["kind"]]);
+  const names = Object.entries(NAMED_BY[kind as DraftFor["kind"]]).filter(
+    ([name]) => asked(name),
+  );
   if (names.some(([name, is]) => !is(given[name]))) return undefined;
-  return Object.fromEntries([
-    ["kind", kind],
-    ...names.map(([name]) => [name, given[name]]),
-  ]) as unknown as DraftFor;
+  return {
+    kind: kind as DraftFor["kind"],
+    ...Object.fromEntries(names.map(([name]) => [name, given[name]])),
+  };
 }
 
-/** The one text for `of`, however it was put together: two are the same draft when theirs are. */
+/**
+ * The one text for `of`, however it was put together: two are the same draft
+ * when theirs are. The drafts' file names each by it (`keyedDraft` reads it),
+ * the field of a closed Agent's as text of its own in it.
+ */
 export function draftKey(of: DraftFor): string {
-  return JSON.stringify(draftFor(of));
+  const its = draftFor(of);
+  return JSON.stringify(
+    its?.kind === "closed"
+      ? { ...its, part: JSON.stringify(partOf(its.part)) }
+      : its,
+  );
 }
 
-/** What the draft of `key` (`draftKey`) is for; undefined: it is no draft's. */
+/** What the draft the file names `key` (`draftKey`) is for; undefined: it is no draft's. */
 export function keyedDraft(key: string): DraftFor | undefined {
-  try {
-    return draftFor(JSON.parse(key));
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) return undefined;
-    throw error;
-  }
+  const its = jsonIn(key);
+  return draftFor(
+    isRecord(its) && its["kind"] === "closed" && typeof its["part"] === "string"
+      ? { ...its, part: jsonIn(its["part"]) }
+      : its,
+  );
 }
 
 export function isBoardDraft(of: DraftFor): of is BoardDraftFor {

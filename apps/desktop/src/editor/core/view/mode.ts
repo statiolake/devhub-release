@@ -7,7 +7,7 @@
  *   the jump list, `<Esc>`.
  * - **Changing** commands keep their keys and their shape (an operator still
  *   takes its motion, `r` its character) and only say
- *   `E21: Cannot make changes, 'modifiable' is off`. An alias that changes
+ *   `E21: 読み取り専用のため変更できません`. An alias that changes
  *   becomes such an action, never a re-fed key (`s` is not `cl`, which a page
  *   action on `c` would take). A key a page action takes is the action's:
  *   every changing binding equal to it, under it or over it goes.
@@ -43,7 +43,13 @@ import {
   ACTION_MODES,
 } from "../registry";
 import { endOf, lastCovered, primarySelection, startOf } from "../targets";
-import { primaryOf, isVisual, type Key, type Pos } from "../types";
+import {
+  type Covered,
+  primaryOf,
+  isVisual,
+  type Key,
+  type Pos,
+} from "../types";
 
 const KEEP_ACTIONS = new Set([
   "clearHighlights",
@@ -239,8 +245,8 @@ export interface BoundViewAction extends ViewAction {
 /** The cursor and the visual range an action is given, in the buffer's positions. */
 export interface BufferSelection {
   readonly cursor: Pos;
-  /** The visual range, `start` before `end`, both inclusive. */
-  readonly range?: { readonly start: Pos; readonly end: Pos };
+  /** The visual range. */
+  readonly range?: Covered;
 }
 
 /** What a view's engine calls back: an action taken, `g?`. */
@@ -274,10 +280,12 @@ export interface ViewActionCheck {
   /** The actions bound, with their keys in canonical notation. */
   readonly bound: readonly BoundViewAction[];
   /** The actions refused, each with why: shown on the page, not bound. */
-  readonly refused: readonly {
-    readonly action: ViewAction;
-    readonly reason: string;
-  }[];
+  readonly refused: readonly RefusedViewAction[];
+}
+
+export interface RefusedViewAction {
+  readonly action: ViewAction;
+  readonly reason: string;
 }
 
 /** A key in the Editor's notation, in its canonical form (`<Space>` is `" "`). */
@@ -331,7 +339,7 @@ export function checkViewActions(
 ): ViewActionCheck {
   const base = baseOf(builtins);
   const bound: BoundViewAction[] = [];
-  const refused: { action: ViewAction; reason: string }[] = [];
+  const refused: RefusedViewAction[] = [];
   const taken: Key[][] = [];
   for (const action of actions) {
     const keys = canonical(action.key);

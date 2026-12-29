@@ -9,6 +9,7 @@
  * (`boundary.test.ts` holds the line).
  */
 
+import type { GridSize } from "../../../model/geometry.js";
 import { jsonIn } from "../../../model/jsonValue.js";
 import type { PtyId } from "../../../model/ptyId.js";
 import { isRecord } from "../../../model/record.js";
@@ -18,26 +19,26 @@ import { readLayout } from "../../../model/layoutRead.js";
 import { CancellationToken } from "../../terminal/ports.js";
 import type { PtyWindow, PtyWindowSpec } from "../../terminal/ptyWindows.js";
 import type { TmuxTerminalRuntime } from "../../terminal/tmux.js";
-import type {
-	AdoptedTab,
-	PtyInfo,
-	PtyInput,
-	PtyProcesses,
-	PtyServer,
-	PtySignal,
-	PtySize,
-	PtySnapshot,
-	PtySpec,
-	PtyText,
+import {
+	type AdoptedTab,
+	type PtyInfo,
+	type PtyInput,
+	type PtyProcesses,
+	type PtyServer,
+	type PtySnapshot,
+	type PtySpec,
+	type PtyText,
+	isTerminal,
 } from "../ptyServer.js";
 import { sendsFor } from "./input.js";
 import { paneSnapshot } from "./restore.js";
 import { programRunning } from "../../terminal/paneActivity.js";
-import type { TextRange } from "../../../model/paneCommands.js";
+import type { TextRange, PaneSignal } from "../../../model/paneCommands.js";
+import type { TerminalSurfacesOptions } from "../../terminal/surfaces.js";
 
 /** Each machine's PTY server, over that machine's runtime. */
 export function tmuxPtyServers(
-	runtimeFor: (machine: MachineId) => Promise<TmuxTerminalRuntime>,
+	runtimeFor: TerminalSurfacesOptions["runtimeFor"],
 ): (machine: MachineId) => Promise<PtyServer> {
 	return async (machine) => new TmuxPtyServer(await runtimeFor(machine));
 }
@@ -78,7 +79,7 @@ export class TmuxPtyServer implements PtyServer {
 	): Promise<readonly PtyInfo[]> {
 		return (await this.runtime.ptyList(cancel, front)).map((window) => {
 			const pty = ptyInfoOf(window);
-			if (!front || pty.kind !== "terminal") return pty;
+			if (!front || !isTerminal(pty)) return pty;
 			const { jobs } = window;
 			return {
 				...pty,
@@ -101,7 +102,7 @@ export class TmuxPtyServer implements PtyServer {
 
 	async resize(
 		id: PtyId,
-		size: PtySize,
+		size: GridSize,
 		cancel = new CancellationToken(),
 	): Promise<void> {
 		await this.runtime.ptyResize(id, size.cols, size.rows, cancel);
@@ -117,7 +118,7 @@ export class TmuxPtyServer implements PtyServer {
 
 	async signal(
 		id: PtyId,
-		signal: PtySignal,
+		signal: PaneSignal,
 		cancel = new CancellationToken(),
 	): Promise<void> {
 		await this.runtime.ptySignal(id, signal, cancel);

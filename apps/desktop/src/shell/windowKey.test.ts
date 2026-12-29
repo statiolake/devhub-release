@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { installWindowKey } from "./windowKey";
+import { shellBridgeOf } from "./bridge.testKit.js";
 
 const ATTRIBUTE = "data-window-not-key";
 const root = document.documentElement;
@@ -16,12 +17,12 @@ afterEach(() => {
 
 it("stands while the window is not the key one, whatever the page's own focus", () => {
   let tell: (key: boolean) => void = () => undefined;
-  window.devhub = {
+  window.devhub = shellBridgeOf({
     onWindowKey: (listener: (key: boolean) => void) => {
       tell = listener;
       return vi.fn();
     },
-  };
+  });
   installWindowKey(document);
   expect(root.hasAttribute(ATTRIBUTE)).toBe(false);
 

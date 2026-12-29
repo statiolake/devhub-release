@@ -35,12 +35,7 @@ import {
   type ReactNode,
 } from "react";
 
-export type AnswerRole =
-  | "contribution"
-  | "default"
-  | "alternative"
-  | "destructive"
-  | "cancel";
+export type AnswerRole = (typeof ANSWER_ROW)[number];
 
 /**
  * The role of a question's row at `index`, the first being the asker's own
@@ -71,13 +66,13 @@ export function isAnswerDigit(key: string): boolean {
 }
 
 /** Leading to trailing. */
-export const ANSWER_ROW: readonly AnswerRole[] = [
+export const ANSWER_ROW = [
   "contribution",
   "destructive",
   "alternative",
   "cancel",
   "default",
-];
+] as const;
 
 /** Top to bottom, when the row does not fit. */
 export const ANSWER_COLUMN: readonly AnswerRole[] = [
@@ -130,7 +125,7 @@ function ContributionGroup({
   return <div className="mac-answers-contribution">{children}</div>;
 }
 
-export function Answers({
+export function AnswerRow({
   className,
   by,
   ...rest

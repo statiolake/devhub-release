@@ -23,7 +23,7 @@ export function fileRow(
     label: base,
     file: true,
     ...(dir === "" ? {} : { description: dir }),
-    searchText: path,
+    names: [path],
     glyph: <FileGlyph />,
   };
 }

@@ -19,6 +19,8 @@ import {
 	stream,
 	toolResult,
 	toolUse,
+	historyOf,
+	controlAnswer,
 } from "./adapter.testKit.js";
 import { ClaudeAdapter } from "./adapter.js";
 import { noticeAccount } from "../noticeAccount.testKit.js";
@@ -32,6 +34,8 @@ import {
 	workState,
 	type ToolEntry,
 } from "../../../../model/conversation.js";
+import { aSend } from "../commands.testKit.js";
+import { wordsSaid } from "../conversation.testKit.js";
 
 describe("the subagent fixture", () => {
 	function played(): ClaudeAdapter {
@@ -57,7 +61,7 @@ describe("the subagent fixture", () => {
 		const adapter = played();
 		expect(entry(adapter, "tool:toolu_task")).toMatchObject({
 			tool: "Task",
-			title: "Task: Find the reducer",
+			title: { verb: "Task", target: "Find the reducer" },
 			status: "succeeded",
 			spawns: {
 				label: "Explore",
@@ -68,7 +72,7 @@ describe("the subagent fixture", () => {
 		});
 		expect(entry(adapter, "tool:toolu_grep")).toMatchObject({
 			parent: "tool:toolu_task",
-			title: "Grep: applyEvent",
+			title: { verb: "Grep", target: "applyEvent" },
 			status: "succeeded",
 			output: [{ kind: "text", text: "src/model/conversation.ts" }],
 		});
@@ -129,11 +133,7 @@ describe("a subagent's end", () => {
 			"tool:toolu_d interrupted",
 		]);
 		// A notification is nobody's words: no bubble, no notice.
-		expect(
-			adapter.transcript.entries.flatMap((each) =>
-				each.kind === "user" ? [each.text] : [],
-			),
-		).toEqual(["Survey A to D", "And D?"]);
+		expect(wordsSaid(adapter.transcript)).toEqual(["Survey A to D", "And D?"]);
 		expect(
 			adapter.transcript.entries.filter((each) => each.kind === "notice"),
 		).toEqual([]);
@@ -225,12 +225,7 @@ describe("a subagent's end", () => {
 			}),
 		);
 		adapter.received(result());
-		perform(adapter, {
-			kind: "send",
-			text: "next",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("next"));
 		adapter.received(echo("next", "u-next"));
 		adapter.received(result());
 		adapter.received(rewindMark(entryId("user:u-next"), false));
@@ -347,8 +342,7 @@ describe("a teammate", () => {
 
 	it("is unknown, never running or done, when read back from a session file with nothing after its spawn", () => {
 		const adapter = new ClaudeAdapter("boot");
-		const past = (record: Record<string, unknown>) =>
-			adapter.received(json({ type: "devhub_history", record }));
+		const past = historyOf(adapter);
 		past({
 			type: "assistant",
 			uuid: "a1",
@@ -733,12 +727,7 @@ describe("what works in the background", () => {
 	it("ends with the CLI that ran it, when the conversation is taken back past its call", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init({ claude_code_version: "2.1.282" }));
-		perform(adapter, {
-			kind: "send",
-			text: "go",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("go"));
 		adapter.received(echo("go", "u-go"));
 		adapter.received(
 			assistantLine(
@@ -775,16 +764,7 @@ describe("what works in the background", () => {
 		};
 		expect(written.type).toBe("control_request");
 		expect(written.request).toEqual({ subtype: "stop_task", task_id: "b1" });
-		adapter.received(
-			json({
-				type: "control_response",
-				response: {
-					subtype: "success",
-					request_id: written.request_id,
-					response: {},
-				},
-			}),
-		);
+		adapter.received(controlAnswer(written.request_id, {}));
 		// Asked, not done: the task is listed until the CLI says otherwise.
 		expect(adapter.transcript.backgroundTasks.map((task) => task.id)).toEqual([
 			"b1",
@@ -891,13 +871,6 @@ describe("moving what the turn waits on to the background", () => {
 		return JSON.parse(line!) as { request_id: string; request: unknown };
 	}
 
-	function answered(requestId: string, response: unknown): string {
-		return json({
-			type: "control_response",
-			response: { subtype: "success", request_id: requestId, response },
-		});
-	}
-
 	it("offers a foreground command once the CLI has made it a task", () => {
 		const adapter = inTurn();
 		adapter.received(
@@ -943,7 +916,7 @@ describe("moving what the turn waits on to the background", () => {
 			subtype: "background_tasks",
 			tool_use_id: "toolu_fg",
 		});
-		adapter.received(answered(request.request_id, { backgrounded: true }));
+		adapter.received(controlAnswer(request.request_id, { backgrounded: true }));
 		// What the CLI prints as the command moves: the patch, the list, and
 		// the call's result naming its task.
 		adapter.received(
@@ -965,30 +938,19 @@ describe("moving what the turn waits on to the background", () => {
 			}),
 		);
 		adapter.received(
-			json({
-				type: "user",
-				message: {
-					role: "user",
-					content: [
-						{
-							type: "tool_result",
-							tool_use_id: "toolu_fg",
-							content:
-								"Command was moved to the background (ID: b7) after running for 4s. Output is being written to: /tmp/b7.output.",
-							is_error: false,
-						},
-					],
+			toolResult(
+				"toolu_fg",
+				"Command was moved to the background (ID: b7) after running for 4s. Output is being written to: /tmp/b7.output.",
+				{
+					account: {
+						stdout: "",
+						stderr: "",
+						interrupted: false,
+						backgroundTaskId: "b7",
+						backgroundedByUser: true,
+					},
 				},
-				parent_tool_use_id: null,
-				session_id: SESSION,
-				tool_use_result: {
-					stdout: "",
-					stderr: "",
-					interrupted: false,
-					backgroundTaskId: "b7",
-					backgroundedByUser: true,
-				},
-			}),
+			),
 		);
 		expect(entry(adapter, "tool:toolu_fg")).toMatchObject({
 			status: "succeeded",
@@ -1041,7 +1003,7 @@ describe("moving what the turn waits on to the background", () => {
 			call: entryId("tool:toolu_fg"),
 		});
 		adapter.received(
-			answered(written(line).request_id, { backgrounded: false }),
+			controlAnswer(written(line).request_id, { backgrounded: false }),
 		);
 		expect(adapter.transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
@@ -1322,22 +1284,7 @@ describe("a subagent whose Agent call this transcript never drew", () => {
 				],
 				"toolu_earlier",
 			),
-			json({
-				type: "user",
-				message: {
-					role: "user",
-					content: [
-						{
-							type: "tool_result",
-							tool_use_id: "toolu_sub_bash",
-							content: "a.txt",
-							is_error: false,
-						},
-					],
-				},
-				parent_tool_use_id: "toolu_earlier",
-				session_id: SESSION,
-			}),
+			toolResult("toolu_sub_bash", "a.txt", { parent: "toolu_earlier" }),
 			assistantLine(
 				"s2",
 				[{ type: "text", text: "Found it." }],
@@ -1365,7 +1312,10 @@ describe("a subagent whose Agent call this transcript never drew", () => {
 		expect(earlier).toMatchObject({
 			parent: null,
 			tool: "Agent",
-			title: "Agent: このセッションで以前に始めたサブエージェント",
+			title: {
+				verb: "Agent",
+				target: "このセッションで以前に始めたサブエージェント",
+			},
 			status: "succeeded",
 			spawns: {
 				label: "このセッションで以前に始めたサブエージェント",

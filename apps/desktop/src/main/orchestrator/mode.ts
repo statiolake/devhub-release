@@ -66,30 +66,26 @@ import { clockTime } from "../../model/clockTime.js";
 import type { OrchestratorMode } from "../../model/orchestratorModes.js";
 import { planWindowWords, type UsageOver } from "../../model/usageClis.js";
 
-/** The mode every launch starts in: nothing of it is persisted. */
-export const LAUNCH_MODE: OrchestratorMode = "off";
-
 /** What moved the mode, for the notice and the log. */
-export type ModeChange =
+export type ModeChange = {
+	readonly from: OrchestratorMode;
+	readonly to: OrchestratorMode;
+} & (
 	| {
 			readonly by: "person";
-			readonly from: OrchestratorMode;
-			readonly to: OrchestratorMode;
 	  }
 	| {
 			readonly by: "usage";
-			readonly from: OrchestratorMode;
-			readonly to: OrchestratorMode;
 			/** Into saving: the window over. Back to full: absent. */
 			readonly over?: UsageOver;
 	  }
 	| {
 			/** The nightly switch (`[orchestrator.auto_off]`): to off, at `at`. */
 			readonly by: "clock";
-			readonly from: OrchestratorMode;
 			readonly to: "off";
 			readonly at: number;
-	  };
+	  }
+);
 
 export class OrchestratorModeControl {
 	#mode: OrchestratorMode;

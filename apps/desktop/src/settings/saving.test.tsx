@@ -15,7 +15,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { SettingsAnswer, SettingsSnapshot } from "../ipc/settings";
+import type { SettingsSnapshotWire, SettingsAnswer } from "../ipc/settings";
 import { type SettingsChange, setTo } from "../model/settingsChange";
 import type { Config } from "../model/config";
 import type { ConfigDiagnostic } from "../model/configError";
@@ -33,7 +33,7 @@ afterEach(cleanup);
 const TIMEOUT = { code: "invalid_timeout", path: ["a", "timeout_ms"] } as const;
 
 /** Settings over a file whose every change waits to be answered by the test. */
-async function open(waiting?: SettingsSnapshot["pending"]) {
+async function open(waiting?: SettingsSnapshotWire["pending"]) {
   let pending = waiting;
   let config: Config = testConfig();
   const told = toldSettings(() => ({
@@ -91,7 +91,7 @@ async function open(waiting?: SettingsSnapshot["pending"]) {
     stayed: () => stays,
     /** The file was changed outside DevHub (`next`), or that was applied (none). */
     outside: (
-      next: SettingsSnapshot["pending"],
+      next: SettingsSnapshotWire["pending"],
       general: Partial<Config["general"]> = {},
     ) =>
       act(async () => {

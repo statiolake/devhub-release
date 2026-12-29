@@ -29,10 +29,13 @@ export function itemGlyph(item: NamedItem): GlyphName {
   }
 }
 
-/** An item's mark in a link, and whether its state is known: one not read is quiet there. */
-export function itemLinkMark(item: NamedItem): {
+/** An item's mark in a link. */
+export interface ItemLinkMark {
   readonly glyph: GlyphName;
+  /** Its state is known: one not read is quiet there. */
   readonly read: boolean;
-} {
+}
+
+export function itemLinkMark(item: NamedItem): ItemLinkMark {
   return { glyph: itemGlyph(item), read: item.state !== undefined };
 }

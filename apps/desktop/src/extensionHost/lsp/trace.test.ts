@@ -21,8 +21,10 @@ import {
   TRACE_DEPTH,
 } from "./trace.js";
 
-function page(): TraceWatcher & { readonly heard: LspTraceStream[][] } {
-  const heard: LspTraceStream[][] = [];
+function page(): TraceWatcher & {
+  readonly heard: (readonly LspTraceStream[])[];
+} {
+  const heard: (readonly LspTraceStream[])[] = [];
   return {
     closed: false,
     heard,
@@ -499,7 +501,17 @@ describe("redaction, by one rule", () => {
       partialResultToken: "p",
       tokenTypes: ["namespace"],
     });
-    expect(keyHolds("semanticTokens")).toBeUndefined();
+    for (const kept of ["semanticTokens", "signatureHelp", "activeSignature"])
+      expect(keyHolds(kept)).toBeUndefined();
+    for (const cut of [
+      "licenceKey",
+      "pwd",
+      "auth",
+      "Private Key",
+      "device.code",
+      "pass word",
+    ])
+      expect(keyHolds(cut)).toBe("secret");
     expect(keyHolds("x-api-key")).toBe("secret");
   });
 

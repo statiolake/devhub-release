@@ -19,15 +19,12 @@
  */
 
 import { Dialog } from "../components/shell/Dialog";
+import { UNCOMMITTED } from "../../model/closeInspection";
 import { closeHeading } from "../../model/closing";
 import { usePicker } from "./PickerContext";
-import type { ModalRequest } from "../../ipc/modals";
+import type { ModalShows } from "../../ipc/modals";
 
-export interface WorktreeCloseProps
-  extends Omit<
-    Extract<ModalRequest, { readonly kind: "worktree-close" }>,
-    "kind"
-  > {
+export interface WorktreeCloseProps extends ModalShows<"worktree-close"> {
   readonly onDismiss: () => void;
 }
 
@@ -50,20 +47,17 @@ export function WorktreeClose({
         // different decisions.
         `${
           dirty === true
-            ? "未コミットの変更があるワークツリーです"
-            : "ワークツリーですが、未コミットの変更があるかどうか確認できませんでした"
-        }。削除すると、${root} と${branch ? ` ${branch} の` : "その中の"}未コミットの変更がすべて消えます。`
+            ? `${UNCOMMITTED}があるワークツリーです`
+            : `ワークツリーですが、${UNCOMMITTED}があるかどうか確認できませんでした`
+        }。削除すると、${root} と${branch ? ` ${branch} の` : "その中の"}${UNCOMMITTED}がすべて消えます。`
       }
       answers={{
         alternative: { id: "close", label: "閉じるだけ" },
         destructive: { id: "delete", label: "削除して閉じる" },
       }}
       onChoose={(id) => {
-        // The sheet reports *which answer*, and nothing else. It used to pick
-        // between a raw `request_close_workspace` and `removeWorktree(id,
-        // force)` — one question carried out down two paths, with the renderer
-        // deciding `--force` and the "just close" path going around main's
-        // close rule entirely. Cancel is this sheet dismissing itself, so it
+        // The sheet reports *which answer*, and nothing else: main's close
+        // rule carries out both. Cancel is this sheet dismissing itself, so it
         // is `onCancel`, and the one answer nothing is sent for.
         if (id === "close" || id === "delete") {
           void answerWorktreeClose(workspaceId, id);

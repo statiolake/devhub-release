@@ -1,5 +1,5 @@
 /**
- * What was closed lately, and bringing it back: `Cmd+Q Shift+T`, Recently
+ * What was closed lately, and bringing it back: `Cmd+Q Cmd+Shift+T`, Recently
  * Closed…, and a link to a closed Agent (docs/window-and-pages.md, "What was
  * closed comes back").
  *
@@ -10,6 +10,8 @@
  * said.
  */
 
+import type { CliSession } from "../../model/draft.js";
+import { recordTakes } from "../../model/taskPresence.js";
 import { oneAtATime } from "../../model/inTurn.js";
 import { machineIdOf } from "../../model/machineId.js";
 import type { StateBesidesModel } from "./savedState.js";
@@ -18,7 +20,6 @@ import {
 	type AgentId,
 	type WorkspaceId,
 	type SessionId,
-	type AgentProfileId,
 } from "../../model/ids.js";
 import {
 	locationKey,
@@ -32,16 +33,15 @@ import type { Workspace } from "../../model/workspace.js";
 import {
 	requestedLocation,
 	type RequestedWorkspaceLocation,
-	type UserIntent,
 } from "../../model/intents.js";
-import { NamedFailure, failureText } from "../../model/failure.js";
+import { errorWords, NamedFailure, failureText } from "../../model/failure.js";
 import { shellWindow } from "./shellWindow.js";
 import { retryAction } from "./noticeBoard.js";
 import { whileOnMachine } from "../runtime/machineHolds.js";
 import { runtimeFor } from "../runtime/registry.js";
 import { sessionPresent } from "../agent/conversation/resume.js";
 import { sessionWorktree } from "./sessionWorktree.js";
-import { obstacleSaid } from "../../model/resumeObstacle.js";
+import type { ResumeObstacle } from "../../model/resumeObstacle.js";
 import {
 	carriedInto,
 	agentEntriesOf,
@@ -51,7 +51,8 @@ import {
 	rememberAlias,
 	rememberClosed,
 	restoreEntry,
-	resumableSession,
+	closedObstacleSaid,
+	closedSession,
 	withoutEntry,
 	type ClosedAgentRecord,
 	type ClosedEntryRecord,
@@ -60,23 +61,22 @@ import {
 	RECENTLY_CLOSED_LABEL,
 } from "../../model/recentlyClosed.js";
 import type { WorktreeWanted } from "../../model/worktrees.js";
-import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { HomeOf } from "./snapshotWire.js";
 import { isOwnSession } from "../../model/ownSessions.js";
 import { type Notices, noticeAbout } from "./notices.js";
 import { Refusal } from "../../model/refusal.js";
 import { failureReason } from "../failureReason.js";
-import type { AskedAgent, AskForAgent } from "./askedAgent.js";
+import type { AgentProfiles } from "./agentProfiles.js";
+import type { AskedAgents } from "./askedAgent.js";
 import type { LateServices } from "./lateServices.js";
-import type { Leaving } from "./openSessions.js";
-import {
-	memberContext,
-	type SessionContext,
-} from "../orchestrator/sessionContext.js";
-import type { PageAddress } from "../browser/types.js";
+import type { OpenSessions } from "./openSessions.js";
+import { memberContext } from "../orchestrator/sessionContext.js";
+import type { PageAddress } from "../../model/browserStates.js";
 import type { WorktreeResumePorts } from "./worktreeResume.js";
 import { openAgent } from "./openNamed.js";
+import type { Operations } from "./operations.js";
+import type { Panes } from "./panes.js";
 
 export interface RecentlyClosedPorts {
 	/** The model as it is when asked. */
@@ -89,37 +89,33 @@ export interface RecentlyClosedPorts {
 	/** A machine's home, which a folder on it is said from. */
 	readonly homeOf: HomeOf;
 	/** What an open Agent leaves to go on with (`OpenSessions.leaving`). */
-	readonly leaving: (agentId: AgentId) => Promise<Leaving>;
+	readonly leaving: OpenSessions["leaving"];
 	/** What else is written down of an Agent that closes, on the session it was in. */
 	readonly closing: (agent: Agent, session: SessionId | undefined) => void;
-	/** The CLI no longer keeps this session of its. */
-	readonly conversationGone: (cli: string, session: SessionId) => void;
+	/**
+	 * The CLI no longer keeps this session of its (`Drafts.conversationGone`).
+	 * Written out: a link that `--tell` follows reads this class's types, and
+	 * nothing it reaches may name the keeper of what is not sent
+	 * (`drafts/drafts.guard.test.ts`).
+	 */
+	readonly conversationGone: (session: CliSession) => void;
 	/** An intent, answered once everything it started has ended. */
-	readonly dispatch: (intent: UserIntent) => Promise<unknown>;
+	readonly dispatch: Operations["dispatch"];
 	/** A folder opened as the person's, for an Agent or with its Agents: its Workspace. */
 	readonly openFolder: (
 		location: RequestedWorkspaceLocation,
 		/** Its worktree, made again first. */
 		worktree?: WorktreeWanted,
 	) => Promise<WorkspaceId>;
-	readonly configuredProfile: (
-		profileId: AgentProfileId,
-	) => ConfiguredAgentProfile | undefined;
+	readonly configuredProfile: AgentProfiles["configured"];
 	/** A profile resolved on a place's machine, to ask its CLI about a session. */
 	readonly sessionsProfile: WorktreeResumePorts["sessionsProfile"];
 	/** A closed page opened again, with the keys, its tab at `tab` (`Panes.openAgain`). */
-	readonly openPage: (
-		workspaceId: WorkspaceId,
-		page: ClosedPageRecord,
-		tab: number | undefined,
-	) => Promise<void>;
+	readonly openPage: Panes["openAgain"];
 	/** The open tasks, for the one a closed Agent is a member of. */
 	readonly services: LateServices;
 	/** Ask for an Agent: answered once it is in the model, before it has started. */
-	readonly askForAgent: (
-		start: AskForAgent,
-		context?: SessionContext,
-	) => Promise<AskedAgent>;
+	readonly askForAgent: AskedAgents["ask"];
 }
 
 /** Something about to be closed, to be remembered once it is. */
@@ -135,7 +131,11 @@ export interface Closing {
  */
 class ReopenRefused extends Refusal {}
 
-function sessionKey(cli: string, session: SessionId): string {
+/** `agent` cannot be started again: what is in the way. */
+const notStartedAgain = (agent: ClosedAgentRecord, obstacle: ResumeObstacle) =>
+	new ReopenRefused(closedObstacleSaid(agent.display_name, obstacle));
+
+function sessionKey({ cli, session }: CliSession): string {
 	return `${cli} ${session}`;
 }
 
@@ -179,7 +179,7 @@ export class RecentlyClosed {
 		const name = agent.name;
 		const { session, carries, unread } = await this.#ports.leaving(agentId);
 		if (session !== undefined)
-			this.#reopened.delete(sessionKey(agent.profile.kind, session));
+			this.#reopened.delete(sessionKey({ cli: agent.profile.kind, session }));
 		this.#ports.closing(agent, session);
 		return {
 			agent: {
@@ -200,10 +200,10 @@ export class RecentlyClosed {
 	 * What of DevHub's own the Agent closed last on this session left for the
 	 * one now starting on it, whichever way it was asked for.
 	 */
-	carriedInto(cli: string, session: SessionId): readonly string[] {
+	carriedInto(on: CliSession): readonly string[] {
 		return (
-			this.#reopened.get(sessionKey(cli, session)) ??
-			carriedInto(this.#ports.saved().current.recently_closed, cli, session)
+			this.#reopened.get(sessionKey(on)) ??
+			carriedInto(this.#ports.saved().current.recently_closed, on)
 		);
 	}
 
@@ -335,7 +335,7 @@ export class RecentlyClosed {
 		return this.#ports.homeOf(workspaceLocation(place));
 	}
 
-	/** `Cmd+Q Shift+T`: the newest entry; pressed again, the one before it. */
+	/** `Cmd+Q Cmd+Shift+T`: the newest entry; pressed again, the one before it. */
 	reopenClosed(): Promise<void> {
 		return this.#queueReopen(
 			() => this.#ports.saved().current.recently_closed[0],
@@ -349,7 +349,7 @@ export class RecentlyClosed {
 		const chosen = await shellWindow().modals.choose({
 			kind: "recently-closed",
 			rows: entries.map((entry) => ({
-				title: this.#called(entry),
+				label: this.#called(entry),
 				detail: closedEntryDetail(entry, now, this.#homeOf(entry.place)),
 			})),
 		});
@@ -449,11 +449,10 @@ export class RecentlyClosed {
 
 	/** The open Workspace on this place, if there is one. */
 	#openWorkspaceAt(place: RequestedLocation): Workspace | undefined {
-		return workspaceAt(
-			this.#ports.model().workspaces,
-			machineIdOf(place),
-			place.path,
-		);
+		return workspaceAt(this.#ports.model().workspaces, {
+			machine: machineIdOf(place),
+			root: place.path,
+		});
 	}
 
 	/**
@@ -491,7 +490,7 @@ export class RecentlyClosed {
 		progress.opened = true;
 		// Brought back with its Agents, or for one of them: its editor waits
 		// to be asked for like any asleep one. The person asked for it back
-		// (`Cmd+Q Shift+T`, Recently Closed, a link to a closed Agent): their
+		// (`Cmd+Q Cmd+Shift+T`, Recently Closed, a link to a closed Agent): their
 		// open, as every `openFolder` is.
 		return this.#ports.openFolder(opening);
 	}
@@ -518,7 +517,7 @@ export class RecentlyClosed {
 			return await this.#ports.openFolder(
 				opening,
 				sessionWorktree(worktree.repository, {
-					root: opening.path,
+					path: opening.path,
 					branch: worktree.branch,
 				}),
 			);
@@ -527,9 +526,8 @@ export class RecentlyClosed {
 				error instanceof NamedFailure &&
 				error.wire.code === "workspace_unavailable"
 			) {
-				const { detail, summary } = error.wire;
 				throw new ReopenRefused(
-					`閉じたときにワークツリーを削除しており、${worktree.branch} で作り直せませんでした: ${detail ?? summary}`,
+					`閉じたときにワークツリーを削除しており、${worktree.branch} で作り直せませんでした: ${errorWords(error)}`,
 				);
 			}
 			throw error;
@@ -598,8 +596,8 @@ export class RecentlyClosed {
 	): Promise<string[]> {
 		// Asked before anything is opened: an Agent that cannot come back
 		// does not reopen its folder on the way to saying so.
-		const resumable = resumableSession(entry.agent);
-		if (resumable.kind === "none") throw new ReopenRefused(resumable.reason);
+		const { obstacle } = closedSession(entry.agent);
+		if (obstacle !== undefined) throw notStartedAgain(entry.agent, obstacle);
 		const open = this.#openWorkspaceAt(entry.place);
 		const workspaceId =
 			open === undefined
@@ -653,36 +651,29 @@ export class RecentlyClosed {
 		agent: ClosedAgentRecord,
 		at?: AgentSpot,
 	): Promise<AgentId> {
-		const resumable = resumableSession(agent);
-		if (resumable.kind === "none") throw new ReopenRefused(resumable.reason);
+		const resumable = closedSession(agent);
+		if (resumable.obstacle !== undefined)
+			throw notStartedAgain(agent, resumable.obstacle);
 		if (this.#ports.configuredProfile(agent.profile_id) === undefined) {
-			throw new ReopenRefused(
-				`「${agent.display_name}」はプロファイル「${agent.profile_id}」から開始されましたが、そのプロファイルはもう DevHub の設定にありません。`,
-			);
+			throw notStartedAgain(agent, {
+				kind: "profile_gone",
+				profile: agent.profile_id,
+			});
 		}
 		// Asked of the CLI by the id, whatever its kind (`sessionPresent`).
 		const workspace = this.#ports.model().workspace(workspaceId);
 		if (workspace !== undefined && isFollowedKind(agent.profile_kind)) {
-			const { runtime, profile } = await this.#ports.sessionsProfile(
-				place,
-				agent.profile_id,
-			);
-			if (
-				!(await sessionPresent(
-					runtime,
-					profile,
-					workspace.root,
-					resumable.session,
-				))
-			) {
-				this.#ports.conversationGone(agent.profile_kind, resumable.session);
-				throw new ReopenRefused(
-					`「${agent.display_name}」: ${obstacleSaid({
-						kind: "session_gone",
-						cli: profile.displayName,
-						folder: this.#folderOf(place),
-					})}`,
-				);
+			const on = await this.#ports.sessionsProfile(place, agent.profile_id);
+			if (!(await sessionPresent(on, workspace.root, resumable.session))) {
+				this.#ports.conversationGone({
+					cli: agent.profile_kind,
+					session: resumable.session,
+				});
+				throw notStartedAgain(agent, {
+					kind: "session_gone",
+					cli: on.profile.displayName,
+					folder: this.#folderOf(place),
+				});
 			}
 		}
 		const created = await this.#startAgain(
@@ -714,12 +705,15 @@ export class RecentlyClosed {
 			.find((one) =>
 				one.agents.some(
 					(entry) =>
-						entry.agentId === agent.agent_id ||
-						entry.sessions.includes(session),
+						recordTakes(
+							entry,
+							{ id: agent.agent_id, session },
+							(id) => this.#ports.model().agent(id) !== undefined,
+						) !== undefined,
 				),
 			);
 		this.#reopened.set(
-			sessionKey(agent.profile_kind, session),
+			sessionKey({ cli: agent.profile_kind, session }),
 			agent.carries ?? [],
 		);
 		const created = await this.#ports.askForAgent(

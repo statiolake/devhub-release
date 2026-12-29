@@ -7,6 +7,7 @@
  * main's opens) comes to `openChosen`.
  */
 
+import type { BufferId } from "../../model/editorIds";
 import { isWrittenKind } from "../../model/editorSessionFile";
 import { oneCaret } from "../core/types";
 import type { EditorFileAt } from "../../model/editorFileAt";
@@ -20,6 +21,7 @@ import {
   noteCursors,
 } from "./buffers";
 import {
+  currentWindowIfAny,
   windowShowing,
   bufferOf,
   ok,
@@ -34,6 +36,7 @@ import {
   type WindowId,
   isBlankUntitled,
   withCursorsIn,
+  type WithBuffer,
 } from "./model";
 import { goToWindow, splitWindow, tabWindow, type SplitSide } from "./windows";
 
@@ -47,13 +50,12 @@ import { goToWindow, splitWindow, tabWindow, type SplitSide } from "./windows";
  * and keeps its engine; a new window starts there, as `window` remembers
  * it for the buffer and the window it is split from is copied). A window on an empty untitled buffer that no
  * other window shows takes the file in that buffer, as Vim's buflist_new
- * reuses it: the number stays, and no `[No Name]` is left behind.
+ * reuses it: the number stays, and no `[無名]` is left behind.
  */
 export function openPath(
   session: Session,
-  args: {
-    /** A container file is one of `:e container:/…` or a server's answer. */
-    readonly file: FileRef;
+  /** `file`: a container's is one of `:e container:/…` or a server's answer. */
+  args: Pick<FileOpening, "file" | "at" | "to"> & {
     readonly window?: WindowId;
     readonly split?: SplitSide;
     /** The new place's extent along the split, in the tree's cells (`:{N}sp {file}`). */
@@ -61,16 +63,10 @@ export function openPath(
     /** A new place takes the keyboard (default); false: they stay. */
     readonly focus?: boolean;
     readonly tab?: boolean;
-    readonly at?: Pos;
-    readonly to?: Pos;
   },
 ): SessionStep {
   // No window to open it in (the tree has no Editor place yet): a new tab.
-  const window =
-    args.window ??
-    (session.current !== undefined && session.windows.has(session.current)
-      ? session.current
-      : undefined);
+  const window = args.window ?? currentWindowIfAny(session)?.id;
   if (window === undefined && args.tab !== true)
     return openPath(session, { ...args, split: undefined, tab: true });
   const existing = bufferOfFile(session, args.file);
@@ -283,7 +279,7 @@ export function openChosen(
 function startAt(
   session: Session,
   window: WindowId | undefined,
-  buffer: number,
+  buffer: BufferId,
   at: Pos,
 ): Session {
   const lastCursor = withBuffer(session, {
@@ -298,10 +294,9 @@ function startAt(
 }
 
 /** Where a file main opens is opened at, of its 1-based line and column. */
-export function placeOf(file: Omit<EditorFileAt, "path">): {
-  readonly at?: Pos;
-  readonly to?: Pos;
-} {
+export function placeOf(
+  file: Omit<EditorFileAt, "path">,
+): Pick<FileOpening, "at" | "to"> {
   if (file.line === undefined) return {};
   const pos = (line: number, column: number): Pos => ({
     lineNumber: Math.max(1, line),
@@ -324,12 +319,7 @@ export function placeOf(file: Omit<EditorFileAt, "path">): {
 export function fileBufferAt(
   session: Session,
   file: EditorFileAt,
-): {
-  readonly session: Session;
-  readonly buffer: number;
-  readonly at?: Pos;
-  readonly to?: Pos;
-} {
+): WithBuffer & Pick<FileOpening, "at" | "to"> {
   const added = addBuffer(session, machineFile(file.path));
   const { at, to } = placeOf(file);
   if (at === undefined) return added;

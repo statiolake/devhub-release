@@ -24,6 +24,7 @@ import {
   unfilledIn,
   type SmartButtonRepository,
 } from "./agentActions.js";
+import { aCleanBranch } from "./agentActions.testKit.js";
 
 describe("the actions DevHub ships", () => {
   it("names in each wording only what its own trigger fills", () => {
@@ -63,22 +64,16 @@ describe("the actions DevHub ships", () => {
     // A Smart Button's text is what its label says; the Issue flow's is a
     // filled-in template about something DevHub read.
     for (const action of BUILT_IN_ACTIONS) {
-      expect(action.confirmBeforeSend).toBe(
+      expect(action.confirm_before_send).toBe(
         !isSmartButtonTrigger(action.trigger),
       );
     }
   });
 });
 
-/** A repository on a feature branch with nothing to do, varied per case. */
-function repository(
-  over: Partial<SmartButtonRepository> = {},
-): SmartButtonRepository {
-  return {
-    branch: "feature/128-tidy",
-    defaultBranch: "main",
-    dirty: false,
-    ahead: 0,
+/** Such a branch with a pull request that is ready. */
+const repository = (over: Partial<SmartButtonRepository> = {}) =>
+  aCleanBranch({
     pullRequest: knownItem("https://github.com/example/widget/pull/42", {
       title: "Tidy",
       pull: {
@@ -87,8 +82,7 @@ function repository(
       },
     }),
     ...over,
-  };
-}
+  });
 
 function withPullRequest(
   over: Partial<KnownItem>,
@@ -287,10 +281,10 @@ describe("when a Smart Button is offered", () => {
   it("ships an OK button on the always trigger, saying OK", () => {
     const ok = shippedAs("send_ok");
     expect(ok).toMatchObject({
-      displayName: "OK",
+      display_name: "OK",
       template: "OK",
       trigger: "always",
-      confirmBeforeSend: false,
+      confirm_before_send: false,
     });
     expect(isSmartButtonTrigger("always")).toBe(true);
   });

@@ -34,8 +34,18 @@ describe("devhub --tell usage", () => {
 						read: { at: at(5, 14, 2), by: "agent" },
 						problem: { at: at(5, 14, 4), text: "429 from the endpoint" },
 						windows: [
-							{ window: "5-hour", usedPercent: 16.4, resetsAt: at(5, 19, 20) },
-							{ window: "7-day", usedPercent: 39, resetsAt: at(8, 10, 0) },
+							{
+								window: "5-hour",
+								durationMinutes: 300,
+								usedPercent: 16.4,
+								resetsAt: at(5, 19, 20),
+							},
+							{
+								window: "7-day",
+								durationMinutes: 10080,
+								usedPercent: 39,
+								resetsAt: at(8, 10, 0),
+							},
 						],
 					},
 					{
@@ -62,7 +72,12 @@ describe("devhub --tell usage", () => {
 							cli: "claude",
 							read: { at: at(5, 12, 5), by: "reader" },
 							windows: [
-								{ window: "5-hour", usedPercent: 85, resetsAt: at(5, 14, 0) },
+								{
+									window: "5-hour",
+									durationMinutes: 300,
+									usedPercent: 85,
+									resetsAt: at(5, 14, 0),
+								},
 							],
 						},
 						{ cli: "codex", note: "cli_not_found" },

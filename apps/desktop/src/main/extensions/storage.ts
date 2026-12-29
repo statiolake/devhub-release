@@ -23,7 +23,11 @@ import {
 } from "../../model/machineId.js";
 import type { WorkspaceInfo } from "../../../../../packages/extension-api/devhub.js";
 import type { JsonValue } from "../../model/jsonValue.js";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { throwRejected } from "../../model/failure.js";
+import { isMissing } from "../../model/isMissing.js";
+import { isRecord } from "../../model/record.js";
 import { CoalescedFile } from "../storage/coalescedFile.js";
 import {
 	JsonShapeRefused,
@@ -32,6 +36,7 @@ import {
 } from "../storage/jsonFile.js";
 import { Refusal } from "../../model/refusal.js";
 import { keptUnlessFailed } from "../../model/keptUnlessFailed.js";
+import { inTurn, turnsOver, type Turns } from "../../model/inTurn.js";
 
 export const MAX_VALUE_BYTES = 1024 * 1024;
 const MAX_KEY_LENGTH = 256;
@@ -55,10 +60,9 @@ export function workspaceKey(
 }
 
 /** `workspaceKey`'s machine and folder again. */
-export function parseWorkspaceKey(key: string): {
-	readonly machine: WorkspaceInfo["machine"];
-	readonly folder: string;
-} {
+export function parseWorkspaceKey(
+	key: string,
+): Pick<WorkspaceInfo, "machine" | "folder"> {
 	const cut = key.indexOf("\u0000");
 	const machine = cut < 0 ? "" : key.slice(0, cut);
 	const folder = key.slice(cut + 1);
@@ -91,15 +95,24 @@ interface Kept {
 
 function decodeStored(value: unknown): Stored {
 	refuseNewer(value, 1);
-	if ((value as Partial<Stored> | null)?.version !== 1)
+	if (!isRecord(value) || value.version !== 1)
 		throw new JsonShapeRefused("not version 1");
-	return value as Stored;
+	const { global, workspaces } = value;
+	if (
+		!isRecord(global) ||
+		!isRecord(workspaces) ||
+		!Object.values(workspaces).every(isRecord)
+	)
+		throw new JsonShapeRefused("its keys are not by Workspace");
+	return value as unknown as Stored;
 }
 
 export class ExtensionStorage {
 	readonly #root: string;
 	readonly #cache = new Map<string, Promise<Kept>>();
 	readonly #didSet: StorageSetListener | undefined;
+	/** The Workspaces' data on its way, one after another (`move`). */
+	readonly #moves: Turns<this> = new Map();
 
 	/** `didSet` hears each key written, once it is on disk. */
 	constructor(root: string, didSet?: StorageSetListener) {
@@ -139,6 +152,7 @@ export class ExtensionStorage {
 		key: unknown,
 	): Promise<JsonValue | undefined> {
 		checkKey(key);
+		await turnsOver(this.#moves, this);
 		const { stored } = await this.#load(repository);
 		const scope =
 			workspace === undefined ? stored.global : stored.workspaces[workspace];
@@ -162,6 +176,7 @@ export class ExtensionStorage {
 				`storage keeps at most ${String(MAX_VALUE_BYTES)} bytes a value; ${key} is larger`,
 			);
 		}
+		await turnsOver(this.#moves, this);
 		const { stored, file } = await this.#load(repository);
 		const scope =
 			workspace === undefined
@@ -177,12 +192,55 @@ export class ExtensionStorage {
 		this.#didSet?.(repository, workspace, key);
 	}
 
+	/**
+	 * A Workspace's folder went from `from` to `to` (`workspaceKey`s; the person
+	 * said where): what every extension keeps of it goes along, one that is
+	 * off now too. Where the new place kept a key already, that value stays
+	 * under the old one: neither is lost. What is asked for meanwhile waits,
+	 * so an extension never finds the new place empty. Throws once every file
+	 * was tried: one that cannot be read costs only its own extension's.
+	 */
+	move(from: string, to: string): Promise<void> {
+		return inTurn(this.#moves, this, () => this.#move(from, to));
+	}
+
+	async #move(from: string, to: string): Promise<void> {
+		if (from === to) return;
+		const names = await readdir(this.#root).catch((failure: unknown) => {
+			if (isMissing(failure)) return [];
+			throw failure;
+		});
+		const tried = await Promise.allSettled(
+			names.map(async (name) => {
+				// An owner's name holds no `_`, so the first two are `#path`'s.
+				const repository = /^([^_]+)__(.+)\.json$/u.exec(name);
+				if (repository === null) return;
+				const { stored, file } = await this.#load(
+					`${repository[1]!}/${repository[2]!}`,
+				);
+				const goes = stored.workspaces[from];
+				if (goes === undefined) return;
+				const had = stored.workspaces[to] ?? {};
+				const stays = Object.entries(had).filter(([key]) =>
+					Object.hasOwn(goes, key),
+				);
+				stored.workspaces[to] = { ...had, ...goes };
+				if (stays.length === 0) delete stored.workspaces[from];
+				else stored.workspaces[from] = Object.fromEntries(stays);
+				file.changed();
+				await file.written();
+			}),
+		);
+		throwRejected(tried);
+	}
+
 	/** Each Workspace (its `workspaceKey`) that keeps `key`, and its value. */
 	async entries(
 		repository: string,
 		key: unknown,
 	): Promise<readonly (readonly [string, JsonValue])[]> {
 		checkKey(key);
+		await turnsOver(this.#moves, this);
 		const { stored } = await this.#load(repository);
 		return Object.entries(stored.workspaces).flatMap(([workspace, scope]) =>
 			Object.hasOwn(scope, key) ? [[workspace, scope[key]!] as const] : [],

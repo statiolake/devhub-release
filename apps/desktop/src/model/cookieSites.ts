@@ -21,6 +21,7 @@
  * unchecked too: DevHub's may be the newer one, and is gone once replaced.
  */
 
+import { devhubSource } from "./secretRef.js";
 import { grouped } from "./amounts.js";
 import { grantLabel } from "./grants.js";
 import { LOGINS_NAMESPACE } from "./configTables/credentials.js";
@@ -56,7 +57,7 @@ export const FULL_MODE_NOTE = `ブラウザの「${grantLabel("full_session")}�
  * What an import means for passwords: where they go, and that an Agent
  * never reads one (`docs/secrets.md`, "Logins in the browser").
  */
-export const PASSWORD_NOTE = `パスワードは DevHub のログイン情報 (devhub://${LOGINS_NAMESPACE}) になります。エージェントはその値を読めません。「${grantLabel("fill_logins")}」を許可したエージェントが頼んだときに、あなたの承認を得て DevHub が入力します。`;
+export const PASSWORD_NOTE = `パスワードは DevHub のログイン情報 (${devhubSource(LOGINS_NAMESPACE)}) になります。エージェントはその値を読めません。「${grantLabel("fill_logins")}」を許可したエージェントが頼んだときに、あなたの承認を得て DevHub が入力します。`;
 
 /**
  * A login DevHub has with another password than the browser's for the same

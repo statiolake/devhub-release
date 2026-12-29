@@ -120,7 +120,7 @@ export class FakeLanguageFeatures implements LanguageFeatures {
       resolve,
       reject,
     };
-    this.requests.push(request as unknown as FakeRequest);
+    this.requests.push(request);
     return {
       server: this.server,
       what: feature,

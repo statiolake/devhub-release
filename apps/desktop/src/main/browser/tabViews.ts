@@ -72,6 +72,7 @@ import { failureText } from "../../model/failure.js";
 import { sameRect, type LayoutRect, wholeOf } from "../../model/geometry.js";
 import { electron } from "../electron.js";
 import { guestPreferences } from "./pagePolicy.js";
+import { PAGE_CONFINES } from "../pageConfines.js";
 
 /** Where one page is to be: at its slot, live there or covered. */
 export interface LaidPage {
@@ -466,9 +467,12 @@ export class TabViews {
 		const view = new electron.WebContentsView({
 			webPreferences: {
 				preload: from.preload,
-				sandbox: true,
-				contextIsolation: true,
-				nodeIntegration: false,
+				...PAGE_CONFINES,
+				// Loading is a navigation, which Electron gives the focus: the
+				// box of a new comment's pin would take the keys from the
+				// comment's field, and what is typed there until they are
+				// handed back would be lost.
+				focusOnNavigation: false,
 			},
 		});
 		// Clear: only what it draws is seen over the page.
@@ -719,7 +723,7 @@ export class TabViews {
 			y: PARK_AT,
 			width: UNSEEN.width,
 			height: UNSEEN.height,
-			webPreferences: { sandbox: true, contextIsolation: true },
+			webPreferences: { ...PAGE_CONFINES },
 		});
 		park.showInactive();
 		this.park = park;

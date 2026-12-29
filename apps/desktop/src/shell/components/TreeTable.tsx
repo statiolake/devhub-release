@@ -22,7 +22,7 @@ import {
 } from "react";
 import { treeStep, type ShownTreeRow } from "../accessibility/roleKeys";
 
-interface Branch<R> {
+interface TreeBranch<R> {
   readonly id: string;
   readonly children: readonly R[];
 }
@@ -36,7 +36,7 @@ export interface ShownRow<R> extends ShownTreeRow {
  * The rows shown: every level in the order `sorted` gives it, a branch's
  * children under it while it is open.
  */
-export function shownRows<R extends Branch<R>>(
+export function shownRows<R extends TreeBranch<R>>(
   rows: readonly R[],
   sorted: (level: readonly R[]) => readonly R[],
   isOpen: (row: R, depth: number) => boolean,
@@ -75,7 +75,7 @@ export interface RowFace {
 
 const rowId = (id: string) => `tm-row-${id}`;
 
-export function TreeTable<R extends Branch<R>>({
+export function TreeTable<R extends TreeBranch<R>>({
   rows,
   columns,
   empty,
@@ -110,11 +110,12 @@ export function TreeTable<R extends Branch<R>>({
       pressesControl(event.key) &&
       event.target === event.currentTarget &&
       rows[at]?.open !== undefined;
-    const to = turns ? "toggle" : treeStep(event.key, at, rows);
+    const to = turns ? "toggle" : treeStep(event, at, rows);
     if (to === undefined) return;
     event.preventDefault();
     if (to === "toggle") {
-      onToggle(rows[at]!.row.id);
+      // Held down, Return and Space turn it once, as a button's do.
+      if (!(turns && event.repeat)) onToggle(rows[at]!.row.id);
       return;
     }
     const { id } = rows[to]!.row;

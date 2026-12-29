@@ -3,6 +3,7 @@
  * (`TrustReview`) and in Settings ▸ Trust.
  */
 
+import type { QuestionFact } from "../../model/facts";
 import { joined } from "../../model/japaneseSpacing";
 import {
   type HiddenValue,
@@ -13,9 +14,20 @@ import {
 } from "../../model/mcpIdentity";
 import type { TrustFolderReason, TrustUnit } from "../../model/trust";
 
-const FOLDER = "フォルダ";
+/** What a trusted folder covers: it, and all that is under it. */
+export const belowWords = (folder: string): string => `${folder} 以下をすべて`;
 
+/** The machine something trusted is of, and the file an MCP server was found in. */
+export const MACHINE_LABEL = "マシン";
+export const FOUND_IN = "検出場所";
+
+// A server's facts by their labels: a hidden value is found under its fact's
+// (`hiddenValues`).
+const TARGET = "接続先";
 const HEADERS = "ヘッダー";
+const RUNS = "実行";
+const FOLDER = "フォルダ";
+const ENVIRONMENT = "環境";
 
 /** Why a folder is asked about on its own, in a sentence. */
 const FOLDER_REASON: Readonly<Record<TrustFolderReason, string>> = {
@@ -23,7 +35,7 @@ const FOLDER_REASON: Readonly<Record<TrustFolderReason, string>> = {
   untracked:
     "コミットに含まれていないリポジトリ内のため、リポジトリではなくこのフォルダのみ。",
   "git-unavailable":
-    "このマシンで git を実行してリポジトリを判別できないため、このフォルダのみ。",
+    "フォルダのあるマシンで git を実行してリポジトリを判別できないため、このフォルダのみ。",
 };
 
 /** What trusting a unit covers. */
@@ -47,7 +59,7 @@ export function unitFacts(
   return [
     ["範囲", unitCoverage(unit)],
     ...(unit.kind === "repository"
-      ? [["Git ディレクトリ", unit.commonDir] as const]
+      ? [["Git のフォルダ", unit.commonDir] as const]
       : []),
   ];
 }
@@ -86,15 +98,15 @@ export function identityFacts(
 ): readonly (readonly [string, string])[] {
   const facts: (readonly [string, string])[] = [];
   if (identity.transport === "http") {
-    facts.push(["接続先", identityTarget(identity)]);
-    if ((identity.headers ?? []).length > 0)
+    facts.push([TARGET, identityTarget(identity)]);
+    if (identity.headers.length > 0)
       facts.push([
         HEADERS,
-        `${(identity.headers ?? []).map((header) => header.name).join(", ")}（値は非表示）`,
+        `${identity.headers.map((header) => header.name).join(", ")}（値は非表示）`,
       ]);
     return [...facts, ...furtherFacts(identity)];
   }
-  facts.push(["実行", identityTarget(identity)]);
+  facts.push([RUNS, identityTarget(identity)]);
   const pkg = identity.package;
   if (pkg !== undefined) {
     facts.push([
@@ -112,10 +124,10 @@ export function identityFacts(
     facts.push(fileFact("プログラム", identity.binary));
   if (identity.cwd !== undefined)
     facts.push([FOLDER, shownValue(identity.cwd)]);
-  if ((identity.env ?? []).length > 0)
+  if (identity.env.length > 0)
     facts.push([
-      "環境",
-      (identity.env ?? [])
+      ENVIRONMENT,
+      identity.env
         .map((entry) => `${entry.name}=${shownValue(entry.value)}`)
         .join(" "),
     ]);
@@ -128,27 +140,32 @@ function hiddenValues(
 ): readonly (readonly [label: string, name: string, hash: string])[] {
   const hidden = (label: string, name: string, value: string | HiddenValue) =>
     typeof value === "string" ? [] : [[label, name, value.hash] as const];
-  const args = (identity.args ?? []).filter((arg) => typeof arg !== "string");
+  const further = (identity.also ?? []).flatMap(({ name, value }) =>
+    hidden(settingOf(name), name, value),
+  );
+  if (identity.transport === "http")
+    return [
+      ...hidden(TARGET, TARGET, identity.url),
+      ...identity.headers.flatMap(({ name, value }) =>
+        hidden(HEADERS, name, value),
+      ),
+      ...further,
+    ];
+  const args = identity.args.filter((arg) => typeof arg !== "string");
   return [
-    ...hidden("実行", "コマンド", identity.command ?? ""),
-    ...hidden("接続先", "接続先", identity.url ?? ""),
+    ...hidden(RUNS, "コマンド", identity.command),
     ...hidden(FOLDER, FOLDER, identity.cwd ?? ""),
     ...args.flatMap((arg, index) =>
       hidden(
-        "実行",
+        RUNS,
         args.length === 1 ? "引数" : `${String(index + 1)} つ目の引数`,
         arg,
       ),
     ),
-    ...(identity.env ?? []).flatMap(({ name, value }) =>
-      hidden("環境", name, value),
+    ...identity.env.flatMap(({ name, value }) =>
+      hidden(ENVIRONMENT, name, value),
     ),
-    ...(identity.headers ?? []).flatMap(({ name, value }) =>
-      hidden(HEADERS, name, value),
-    ),
-    ...(identity.also ?? []).flatMap(({ name, value }) =>
-      hidden(settingOf(name), name, value),
-    ),
+    ...further,
   ];
 }
 
@@ -162,7 +179,7 @@ const NOTHING = "なし";
 export function changedFacts(
   was: McpIdentity,
   now: McpIdentity,
-): readonly { readonly label: string; readonly values: readonly string[] }[] {
+): readonly QuestionFact[] {
   const byLabel = (identity: McpIdentity) => {
     const facts = new Map<string, string[]>();
     for (const [label, value] of identityFacts(identity))

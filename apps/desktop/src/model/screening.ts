@@ -15,6 +15,8 @@
  *
  * Pure.
  */
+import { isOneOf } from "./oneOf.js";
+import { agentIdWritten } from "./ids.js";
 import type { AgentId } from "./ids.js";
 
 /** Who raised it: a task's member, the leader (or an outside caller), or DevHub. */
@@ -22,7 +24,7 @@ const RAISED_BY = ["member", "leader", "devhub"] as const;
 export type RaisedBy = (typeof RAISED_BY)[number];
 
 export function isRaisedBy(value: unknown): value is RaisedBy {
-  return RAISED_BY.some((one) => one === value);
+  return isOneOf(RAISED_BY, value);
 }
 
 /** The verdicts of the leader's check. */
@@ -39,14 +41,20 @@ export type ScreenJudgement =
     }
   | { readonly verdict: "release"; readonly reason: string };
 
+/** Something done to a report: when, and by whom. */
+export interface ReportAct {
+  readonly at: number;
+  readonly by: ReportActor;
+}
+
+/** A report let through its check to the person: by whom, why. */
+export interface ScreenRelease extends ReportAct {
+  readonly reason: string;
+}
+
 /** The check an Agent's report is put to; `released` once it went to the person. */
 export interface Screening {
-  readonly released?: {
-    readonly at: number;
-    /** `actorOf`, the screener (`SCREENER_BY`), or `devhub`. */
-    readonly by: string;
-    readonly reason: string;
-  };
+  readonly released?: ScreenRelease;
 }
 
 /** What an escalation and a trouble both say of where they come from. */
@@ -61,12 +69,25 @@ export interface Reported {
   readonly screening?: Screening;
 }
 
-/** Who did something to a report, as it is kept: an Agent's id, or this for a caller that is no Agent. */
-export const OUTSIDE_ACTOR = "outside";
+/**
+ * Who may do something to a report without being an Agent: `outside`, a
+ * caller that is none; `screener`, the screener that sent it straight to the
+ * person; DevHub; and `leader` and `person`, which reports kept before an
+ * Agent's id was say.
+ */
+const NO_AGENT = ["outside", "screener", "devhub", "leader", "person"] as const;
+
+/** Who did something to a report, as it is kept. */
+export type ReportActor = AgentId | (typeof NO_AGENT)[number];
+
+/** `value` as who did something to a report; undefined: it names nobody. */
+export function reportActorWritten(value: unknown): ReportActor | undefined {
+  return NO_AGENT.find((one) => one === value) ?? agentIdWritten(value);
+}
 
 /** `agentId`, or with none the outside caller, as a report keeps who did something to it. */
-export function actorOf(agentId: AgentId | undefined): string {
-  return agentId ?? OUTSIDE_ACTOR;
+export function actorOf(agentId: AgentId | undefined): ReportActor {
+  return agentId ?? "outside";
 }
 
 /** A caller that is no Agent, in words. */

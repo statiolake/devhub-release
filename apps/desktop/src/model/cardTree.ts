@@ -33,10 +33,12 @@
  * Pure.
  */
 
+import type { MarksOf } from "./condition.js";
 import type { WorkflowReading } from "./projectWorkflow.js";
 import {
-  gitHubUrlKey,
-  isPullKey,
+  itemId,
+  type GitHubItemId,
+  type IssueReference,
   isItemOpen,
   type ItemState,
   type NamedItem,
@@ -46,52 +48,51 @@ import type { Task } from "./tasks.js";
 /** A task's cards: its controlling Issue and its pull requests, by key. */
 export interface CardTree {
   /** The controlling Issue; absent: a task with no Issue, and no cards. */
-  readonly issue?: string;
+  readonly issue?: GitHubItemId;
   /** The pull requests under it. */
-  readonly prs: readonly string[];
+  readonly prs: readonly GitHubItemId[];
   /** Every card: the Issue, then its pull requests. */
-  readonly cards: readonly string[];
+  readonly cards: readonly GitHubItemId[];
   /**
    * The cards that are judged: the Issue alone. A pull request under it is
    * only linked to it: it takes no part in the task's state, the start
    * refusal or ownership.
    */
-  readonly roots: readonly string[];
+  readonly roots: readonly GitHubItemId[];
 }
 
 /**
- * A task's pull requests, by key: the ones on its record (`Task.pulls`), in
+ * A task's pull requests, by id: the ones on its record (`Task.pulls`), in
  * their order. The one answer to which are its own. A task with no Issue has
  * none: its record takes none (`syncPulls`).
  */
-export function pullKeysOf(task: Task): readonly string[] {
-  return [
-    ...new Set(
-      task.pulls.flatMap((one) => gitHubUrlKey(one) ?? []).filter(isPullKey),
-    ),
-  ];
+export function pullKeysOf(task: Task): readonly GitHubItemId[] {
+  return task.pulls.map(itemId);
 }
 
-/** A task's controlling Issue, by key; undefined: a task with no Issue. */
+/** A task's controlling Issue, by id; undefined: a task with no Issue. */
 export function controllingIssue(
   task: Pick<Task, "issue">,
-): string | undefined {
-  return task.issue === undefined ? undefined : gitHubUrlKey(task.issue);
+): GitHubItemId | undefined {
+  return task.issue && itemId(task.issue);
 }
 
 /** The tree of a task's Issue (`Task.issue`) and pull requests (`pullKeysOf`). */
 export function cardTreeOf(task: Task): CardTree {
   const key = controllingIssue(task);
-  if (key === undefined || isPullKey(key))
-    return { prs: [], cards: [], roots: [] };
+  if (key === undefined) return { prs: [], cards: [], roots: [] };
   const prs = pullKeysOf(task);
   return { issue: key, prs, cards: [key, ...prs], roots: [key] };
 }
 
-/** Whether `url` is one of what `task` is for: its Issue (set when it is made), or a pull request of it. */
-export function isCardOf(task: Task, url: string): boolean {
-  const key = gitHubUrlKey(url);
-  return key !== undefined && cardTreeOf(task).cards.includes(key);
+/** Every card that is one of `tasks`': an Issue or a pull request of theirs. */
+export function cardsOf(tasks: readonly Task[]): ReadonlySet<GitHubItemId> {
+  return new Set(tasks.flatMap((one) => cardTreeOf(one).cards));
+}
+
+/** Whether `item` is one of what `task` is for: its Issue (set when it is made), or a pull request of it. */
+export function isCardOf(task: Task, item: IssueReference): boolean {
+  return cardTreeOf(task).cards.includes(itemId(item));
 }
 
 export type CardClass = "closed" | "workable";
@@ -163,12 +164,6 @@ export function cardsStateIn(reading: WorkflowReading): CardsState {
   return { kind: work === "active" ? "workable" : "blocked" };
 }
 
-/** An open pull request `pr` under the closed Issue `issue`, by key. */
-export interface PrUnderClosedIssue {
-  readonly pr: string;
-  readonly issue: string;
-}
-
 /**
  * The tree's open pull requests (neither closed nor merged)
  * under its Issue closed, by each card's state as read (`stateOf`;
@@ -176,8 +171,8 @@ export interface PrUnderClosedIssue {
  */
 export function openPrsUnderClosedIssues(
   tree: Pick<CardTree, "issue" | "prs">,
-  stateOf: (key: string) => ItemState | undefined,
-): PrUnderClosedIssue[] {
+  stateOf: (key: GitHubItemId) => ItemState | undefined,
+): MarksOf["pr_under_closed_issue"][] {
   const issue = tree.issue;
   if (issue === undefined) return [];
   const state = stateOf(issue);
@@ -185,5 +180,7 @@ export function openPrsUnderClosedIssues(
     one !== undefined && isItemOpen(one);
   return state === undefined || isItemOpen(state)
     ? []
-    : tree.prs.filter((pr) => open(stateOf(pr))).map((pr) => ({ pr, issue }));
+    : tree.prs
+        .filter((pr) => open(stateOf(pr)))
+        .map((card) => ({ card, issue }));
 }

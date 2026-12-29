@@ -23,13 +23,13 @@ describe("a browser tab as a page", () => {
 				return Promise.resolve(aBrowserTabId(9));
 			},
 			tabUrl: (_workspaceId, tab) =>
-				tab === "3" ? "https://example.test/a" : undefined,
+				tab === aBrowserTabId(3) ? "https://example.test/a" : undefined,
 			closedPage: () => undefined,
 		});
 		expect(port.of).toBe("browser");
 		expect(OWNED.browser).toBe(false);
 		const pages = await port.pages(aWorkspaceId("w1"));
-		expect(pages.map((one) => one.id)).toEqual(["3", "7"]);
+		expect(pages.map((one) => one.id)).toEqual([3, 7]);
 		expect(await port.pages(aWorkspaceId("w2"))).toEqual([]);
 		expect(port.refusal(aWorkspaceId("w1"), pages[0]!, [])).toBeUndefined();
 		expect(
@@ -38,7 +38,7 @@ describe("a browser tab as a page", () => {
 				size: { cols: 80, rows: 24 },
 				place: { kind: "tab", focus: true },
 			}),
-		).toBe("9");
+		).toBe(9);
 		expect(made).toEqual(["w1"]);
 	});
 });

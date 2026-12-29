@@ -1,24 +1,33 @@
 /** A line's indent, as `>` `<` `=` `:>` `:<` set it: whitespace by `editor.insert_spaces` and `editor.tab_width`. */
 
 import { rangeInLine } from "../../model/rangeInLine";
-import { changesLines } from "./actions/marks";
 import type { ChangeContext } from "./context";
 import { expandtab, tabstop } from "./options/indent";
 import { indentOf, vcolOf } from "./text";
-import { indentOfCells } from "./textFormat";
+import { indentAnew, indentOfCells } from "./textFormat";
 
-/** `lines`, in order, each `delta` cells further in or out (`>` `<` `:>` `:<`): they are what changed, whole. */
+/**
+ * `lines`, in order, each `delta` cells further in or out (`>` `<` `:>` `:<`):
+ * they are what changed, whole. Returned: whether the text did change.
+ */
 export function shiftLines(
   ctx: ChangeContext,
   lines: readonly number[],
   delta: number,
-): void {
+): boolean {
   let changed = false;
-  for (const line of lines) changed = shiftIndent(ctx, line, delta) || changed;
-  if (changed) changesLines(ctx, lines[0], lines[lines.length - 1]);
+  for (const line of lines) if (shiftIndent(ctx, line, delta)) changed = true;
+  ctx.markChanged([
+    { type: "line", lines: { start: lines[0], end: lines[lines.length - 1] } },
+  ]);
+  return changed;
 }
 
-/** Line `lineNumber`'s indent `delta` cells wider or narrower, if that changes it; an empty line stays empty (a blank one is shifted). */
+/** The last multiple of `width` cells before `cells`: the indent one level out, 0 at the edge. */
+export const stopBefore = (cells: number, width: number): number =>
+  Math.max(0, Math.ceil(cells / width) - 1) * width;
+
+/** Line `lineNumber`'s indent `delta` cells wider or narrower, and whether that changed it; an empty line stays empty (a blank one is shifted). */
 function shiftIndent(
   ctx: ChangeContext,
   lineNumber: number,
@@ -26,23 +35,34 @@ function shiftIndent(
 ): boolean {
   const text = ctx.buffer.getLineContent(lineNumber);
   if (text === "") return false;
-  const cells = vcolOf(text, indentOf(text).length, ctx.option(tabstop));
-  return setIndent(ctx, lineNumber, cells + delta);
+  const indent = indentOf(text);
+  const cells = vcolOf(text, indent.length, ctx.option(tabstop));
+  return setIndent(ctx, lineNumber, cells + delta) !== indent;
 }
 
-/** Line `lineNumber`'s indent `cells` wide; no edit, and false, when it is already that. */
+/** The indent of a new line that goes on from `text` ('autoindent'): as wide as `text`'s, written by the settings. */
+export const newLineIndent = (
+  ctx: Pick<ChangeContext, "option">,
+  text: string,
+): string =>
+  indentAnew(text, {
+    tabSize: ctx.option(tabstop),
+    insertSpaces: ctx.option(expandtab),
+  });
+
+/** Line `lineNumber`'s indent `cells` wide, returned; no edit when it is already that. */
 export function setIndent(
-  ctx: ChangeContext,
+  ctx: Pick<ChangeContext, "buffer" | "edit" | "option">,
   lineNumber: number,
   cells: number,
-): boolean {
+): string {
   const indent = indentOf(ctx.buffer.getLineContent(lineNumber));
   const next = indentOfCells(
     Math.max(0, cells),
     ctx.option(tabstop),
     ctx.option(expandtab),
   );
-  if (next === indent) return false;
-  ctx.edit(rangeInLine(lineNumber, 1, indent.length + 1), next);
-  return true;
+  if (next !== indent)
+    ctx.edit(rangeInLine(lineNumber, 1, indent.length + 1), next);
+  return next;
 }

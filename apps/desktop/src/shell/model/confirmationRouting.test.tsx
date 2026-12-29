@@ -29,7 +29,7 @@ import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import type { AppIntentWire, AppOutcomeWire } from "../../ipc/appShell";
+import type { PageIntent, AppOutcomeWire } from "../../ipc/appShell";
 import { raise, reportUnhandled, subscribeToUnhandled } from "../failure";
 import { shellBridge } from "../window/bridge";
 import { ShellPageProvider, useShellPage } from "../ShellPageContext";
@@ -37,18 +37,19 @@ import { SidebarProvider, useSidebar } from "../sidebar/SidebarContext";
 import { AgentsProvider, useAgents } from "../agents/AgentsContext";
 import { PickerProvider, usePicker } from "../picker/PickerContext";
 import { standing } from "../../ipc/standing";
+import { shellBridgeOf } from "../bridge.testKit.js";
+import { confirmationRequired } from "../../ipc/appShell.testKit.js";
 
 const AGENT_ID = anAgentId("5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d");
 const CONFIRMATION_ID = "0d2f8f8e-1f37-4a1f-9b3d-1b0a5a5c6d7e";
 
 const SNAPSHOT = bareSnapshot({ sidebar: { width: 240, collapsed: false } });
 
-const CONFIRMATION_REQUIRED = {
-  kind: "confirmation_required",
-  confirmationId: CONFIRMATION_ID,
-  purpose: { kind: "agent_close", agentId: AGENT_ID, terminal: false },
-  snapshot: SNAPSHOT,
-} as unknown as AppOutcomeWire;
+const CONFIRMATION_REQUIRED = confirmationRequired(
+  CONFIRMATION_ID,
+  AGENT_ID,
+  SNAPSHOT,
+);
 
 /** Everything a page's model client subscribes to, answering with nothing. */
 function bridge(dispatch: () => Promise<AppOutcomeWire>) {
@@ -69,7 +70,6 @@ function bridge(dispatch: () => Promise<AppOutcomeWire>) {
     onWorkspacePicker: () => () => undefined,
     onTheme: () => () => undefined,
     onFocusSidebar: () => () => undefined,
-    onSidebarArea: () => () => undefined,
     onPromptCaches: () => () => undefined,
     onChordKeys: () => () => undefined,
     onModals: () => () => undefined,
@@ -92,7 +92,7 @@ function bridge(dispatch: () => Promise<AppOutcomeWire>) {
  * its controls is. Every page is asked through its own `dispatch`, because
  * that is the member every control in it reaches for.
  */
-function Raise({ dispatch }: { dispatch: (intent: AppIntentWire) => unknown }) {
+function Raise({ dispatch }: { dispatch: (intent: PageIntent) => unknown }) {
   void dispatch({ type: "request_close_agent", agentId: AGENT_ID });
   return null;
 }
@@ -148,10 +148,10 @@ describe("a question a dispatch came back with", () => {
   for (const page of PAGES) {
     it(`is not dropped by ${page.name}`, async () => {
       const openModal = vi.fn(async () => "modal-1");
-      window.devhub = {
+      window.devhub = shellBridgeOf({
         ...bridge(async () => CONFIRMATION_REQUIRED),
         openModal,
-      } as never;
+      });
       const { Provider, Raise: Trigger } = page;
       render(
         <Provider>
@@ -176,7 +176,7 @@ describe("a question a dispatch came back with", () => {
         expect(openModal).toHaveBeenCalledWith({
           kind: "close-confirmation",
           confirmationId: CONFIRMATION_ID,
-          purpose: { kind: "agent_close", agentId: AGENT_ID, terminal: false },
+          purpose: { kind: "agent_close", agentId: AGENT_ID },
         });
       });
     });
@@ -187,11 +187,11 @@ describe("a dispatch that failed", () => {
   for (const page of PAGES) {
     it(`is raised by ${page.name} rather than swallowed`, async () => {
       const raiseFailure = vi.fn();
-      window.devhub = {
+      window.devhub = shellBridgeOf({
         ...bridge(() => Promise.reject(new Error("main refused it"))),
         openModal: async () => "modal-1",
         raiseFailure,
-      } as never;
+      });
       const { Provider, Raise: Trigger } = page;
       render(
         <Provider>
@@ -199,7 +199,7 @@ describe("a dispatch that failed", () => {
         </Provider>,
       );
 
-      // Where it is *drawn* is main's decision (`publishAudience.ts`). What a
+      // Where it is *drawn* is main's decision (`main/shell/notices.ts`). What a
       // page owes is that the failure leaves it at all.
       await waitFor(() => {
         expect(raiseFailure).toHaveBeenCalled();
@@ -228,11 +228,11 @@ describe("a dispatch refused with a failure main already drew", () => {
           ),
         ),
       );
-      window.devhub = {
+      window.devhub = shellBridgeOf({
         ...bridge(dispatch),
         openModal: async () => "modal-1",
         raiseFailure,
-      } as never;
+      });
       const { Provider, Raise: Trigger } = page;
       render(
         <Provider>
@@ -272,11 +272,11 @@ describe("an unawaited request refused with a failure main already drew", () => 
    */
   it("is raised once by the document, and not again when main drew it", () => {
     const raiseFailure = vi.fn();
-    window.devhub = {
+    window.devhub = shellBridgeOf({
       ...bridge(async () => CONFIRMATION_REQUIRED),
       openModal: async () => "modal-1",
       raiseFailure,
-    } as never;
+    });
     const stop = subscribeToUnhandled((error) => {
       raise(shellBridge(), error);
     });

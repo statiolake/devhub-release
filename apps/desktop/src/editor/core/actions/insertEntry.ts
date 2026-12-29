@@ -8,6 +8,7 @@ import { rangeInLine } from "../../../model/rangeInLine";
 import type { ChangeContext } from "../context";
 import { defineAction } from "../registry";
 import { clampPos } from "../cursors";
+import { newLineIndent } from "../indents";
 import { marks } from "./marks";
 import { indentOf, nextGrapheme } from "../text";
 import { formatSettings } from "../options/formatoptions";
@@ -140,7 +141,7 @@ export const openBelow = defineAction({
 
 /**
  * `O`: the host's newline can only open a line below, so the line above is
- * opened by an edit at the line start carrying the line's own indent (Vim's
+ * opened by an edit at the line start carrying the line's indent (Vim's
  * 'autoindent'). A count's repetitions are a newline after the text typed,
  * as Vim's (`3Ox` makes three lines, the cursor on the last). With
  * `editor.comment_leader_on_open` the opened line starts with the leader of
@@ -165,7 +166,7 @@ export const openAbove = defineAction({
         insert.cursors.cursors.forEach((cursor, index) => {
           const { lineNumber } = cursor.head;
           const text = insert.buffer.getLineContent(lineNumber);
-          const indent = indentOf(text);
+          const indent = newLineIndent(insert, text);
           const leader = onOpen
             ? leadersAt(insert, [{ lineNumber, column: text.length + 1 }])[0]
             : undefined;

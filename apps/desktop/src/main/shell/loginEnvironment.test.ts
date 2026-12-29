@@ -22,6 +22,19 @@ import {
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { bothRead } from "../../model/refusal.js";
 
+/** The environment of the login shell `SHELL` on a Mac, but for what is `given`. */
+function resolved(
+	SHELL: string,
+	given: Partial<Parameters<typeof resolveLoginEnvironment>[0]> = {},
+) {
+	return resolveLoginEnvironment({
+		enabled: true,
+		platform: "darwin",
+		processEnvironment: { PATH: LAUNCHD_PATH, SHELL },
+		...given,
+	});
+}
+
 /**
  * The environment a Finder-launched macOS app inherits from launchd, and the
  * whole of the production defect: nothing a developer installed is on it.
@@ -55,11 +68,7 @@ printf '%s{"PATH":"/opt/tools/bin:/usr/bin","EXTRA":"yes"}%s\\n' "$mark" "$mark"
 describe("resolveLoginEnvironment", () => {
 	it("imports the login shell's environment when the option is on", async () => {
 		const shell = fakeShell(PRINTS_ENVIRONMENT);
-		const login = await resolveLoginEnvironment({
-			enabled: true,
-			platform: "darwin",
-			processEnvironment: { PATH: LAUNCHD_PATH, SHELL: shell },
-		});
+		const login = await resolved(shell);
 		expect(login).toEqual({
 			kind: "imported",
 			shell,
@@ -78,9 +87,7 @@ for arg in "$@"; do last="$arg"; done
 mark=$(printf '%s' "$last" | sed -e 's/.*"\\(.*\\)" + JSON.*/\\1/')
 printf '%s{"SAW_VSCODE_DEV":"'"\${VSCODE_DEV:-no}"'","SAW_NODE_ENV":"'"\${NODE_ENV:-no}"'","PATH":"/opt/tools/bin"}%s\\n' "$mark" "$mark"
 `);
-		const login = await resolveLoginEnvironment({
-			enabled: true,
-			platform: "darwin",
+		const login = await resolved(shell, {
 			processEnvironment: {
 				PATH: LAUNCHD_PATH,
 				SHELL: shell,
@@ -97,14 +104,11 @@ printf '%s{"SAW_VSCODE_DEV":"'"\${VSCODE_DEV:-no}"'","SAW_NODE_ENV":"'"\${NODE_E
 	it("asks through DevHub's own program wherever it is, an apostrophe in its folder too", async () => {
 		const execPath = join(makeTempDir("devhub's-"), "node");
 		symlinkSync(process.execPath, execPath);
-		const login = await resolveLoginEnvironment({
-			enabled: true,
-			platform: "darwin",
-			processEnvironment: {
-				PATH: LAUNCHD_PATH,
-				SHELL: fakeShell('for arg in "$@"; do last="$arg"; done\neval "$last"'),
-				EXTRA: "yes",
-			},
+		const shell = fakeShell(
+			'for arg in "$@"; do last="$arg"; done\neval "$last"',
+		);
+		const login = await resolved(shell, {
+			processEnvironment: { PATH: LAUNCHD_PATH, SHELL: shell, EXTRA: "yes" },
 			execPath,
 		});
 		expect(login).toMatchObject({
@@ -114,22 +118,13 @@ printf '%s{"SAW_VSCODE_DEV":"'"\${VSCODE_DEV:-no}"'","SAW_NODE_ENV":"'"\${NODE_E
 	});
 
 	it("does not go out to a shell at all when the option is off", async () => {
-		const login = await resolveLoginEnvironment({
-			enabled: false,
-			platform: "darwin",
-			// A shell that would fail loudly if it were ever run.
-			processEnvironment: { SHELL: "/nonexistent/shell" },
-		});
+		const login = await resolved("/nonexistent/shell", { enabled: false });
 		expect(login).toEqual({ kind: "disabled" });
 	});
 
 	it("reports a shell that exits with a failure, rather than pretending", async () => {
 		const shell = fakeShell("exit 3");
-		const login = await resolveLoginEnvironment({
-			enabled: true,
-			platform: "darwin",
-			processEnvironment: { PATH: LAUNCHD_PATH, SHELL: shell },
-		});
+		const login = await resolved(shell);
 		expect(login.kind).toBe("failed");
 		expect(loginEnvironmentSaid(login).message).toContain(
 			"ended with exit code 3",
@@ -139,11 +134,7 @@ printf '%s{"SAW_VSCODE_DEV":"'"\${VSCODE_DEV:-no}"'","SAW_NODE_ENV":"'"\${NODE_E
 
 	it("reports a shell that prints nothing recognisable", async () => {
 		const shell = fakeShell("echo hello");
-		const login = await resolveLoginEnvironment({
-			enabled: true,
-			platform: "darwin",
-			processEnvironment: { PATH: LAUNCHD_PATH, SHELL: shell },
-		});
+		const login = await resolved(shell);
 		expect(login.kind).toBe("failed");
 		expect(loginEnvironmentSaid(login).message).toContain(
 			"printed no environment",
@@ -152,12 +143,7 @@ printf '%s{"SAW_VSCODE_DEV":"'"\${VSCODE_DEV:-no}"'","SAW_NODE_ENV":"'"\${NODE_E
 
 	it("gives up on a shell that never answers, and says so", async () => {
 		const shell = fakeShell("sleep 30");
-		const login = await resolveLoginEnvironment({
-			enabled: true,
-			platform: "darwin",
-			timeoutMs: 200,
-			processEnvironment: { PATH: LAUNCHD_PATH, SHELL: shell },
-		});
+		const login = await resolved(shell, { timeoutMs: 200 });
 		expect(login.kind).toBe("failed");
 		expect(loginEnvironmentSaid(login).message).toContain("did not answer");
 	});
@@ -175,11 +161,8 @@ printf '%s{"SAW_VSCODE_DEV":"'"\${VSCODE_DEV:-no}"'","SAW_NODE_ENV":"'"\${NODE_E
 				`trap '' TERM\nsleep 30 &\necho "$$ $!" > '${pids}'\nwait`,
 			);
 			const quit = new AbortController();
-			const asked = resolveLoginEnvironment({
-				enabled: true,
-				platform: "darwin",
+			const asked = resolved(shell, {
 				timeoutMs: what === "DevHub is quit" ? 60_000 : 1_000,
-				processEnvironment: { PATH: LAUNCHD_PATH, SHELL: shell },
 				quit: quit.signal,
 			});
 			await vi.waitFor(() => {
@@ -203,11 +186,7 @@ printf '%s{"SAW_VSCODE_DEV":"'"\${VSCODE_DEV:-no}"'","SAW_NODE_ENV":"'"\${NODE_E
 	);
 
 	it("reports a SHELL that names nothing runnable", async () => {
-		const login = await resolveLoginEnvironment({
-			enabled: true,
-			platform: "darwin",
-			processEnvironment: { PATH: LAUNCHD_PATH, SHELL: "/nonexistent/shell" },
-		});
+		const login = await resolved("/nonexistent/shell");
 		expect(login.kind).toBe("failed");
 		expect(loginEnvironmentSaid(login).message).toContain(
 			"could not be started",
@@ -241,11 +220,7 @@ const POISONED_PARENT = {
 describe("adoptLoginEnvironment", () => {
 	it("puts the login shell's values on the environment every child descends from", async () => {
 		const shell = fakeShell(PRINTS_ENVIRONMENT);
-		const login = await resolveLoginEnvironment({
-			enabled: true,
-			platform: "darwin",
-			processEnvironment: { PATH: LAUNCHD_PATH, SHELL: shell },
-		});
+		const login = await resolved(shell);
 		// The stand-in for `process.env`: the extension host, the pty host and
 		// the `git` an extension runs are children of it and of nothing DevHub
 		// hands out, so this is the only place an import reaches them.
@@ -323,11 +298,7 @@ describe("launchEnvironment", () => {
 		// the same `process.env` the extension host inherits, and the strip is
 		// the only difference between them.
 		const shell = fakeShell(PRINTS_ENVIRONMENT);
-		const login = await resolveLoginEnvironment({
-			enabled: true,
-			platform: "darwin",
-			processEnvironment: { PATH: LAUNCHD_PATH, SHELL: shell },
-		});
+		const login = await resolved(shell);
 		const environment: Record<string, string | undefined> = {
 			...POISONED_PARENT,
 		};

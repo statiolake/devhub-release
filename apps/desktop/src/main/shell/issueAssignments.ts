@@ -8,8 +8,13 @@
  * `github.ts`'s, which clone is meant is `issues.ts`'s.
  */
 
+import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
+import { standing } from "../standing.js";
 import type { TellCommand } from "../cli/tell/command.js";
-import { noIssueAction } from "../../model/configTables/agentActions.js";
+import {
+	noIssueAction,
+	type ConfiguredAgentAction,
+} from "../../model/configTables/agentActions.js";
 import { domainRefusal } from "../../model/requestRefusals.js";
 import { settingsProfile } from "../../model/configuredProfiles.js";
 import { noSuchProfile } from "./agentProfiles.js";
@@ -26,7 +31,6 @@ import {
 } from "../../model/agentActions.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { Config } from "../../model/config.js";
-import type { ConfiguredAgentAction } from "../../model/configTables/agentActions.js";
 import {
 	type AgentId,
 	type WorkspaceId,
@@ -44,18 +48,12 @@ import {
 import {
 	gitHubItemUrl,
 	branchNamesIssue,
-	parseGitHubItemUrl,
 	type GitHubItem,
-	NOT_AN_ITEM_URL,
 	sameRepositoryName,
 	repositoryName,
+	type RepositoryReference,
 } from "../../model/github.js";
-import {
-	requestedLocation,
-	type IntentOutcome,
-	type IntentFocus,
-	type UserIntent,
-} from "../../model/intents.js";
+import { requestedLocation, type IntentFocus } from "../../model/intents.js";
 import { turnReadable, unfollowedRefusal } from "../../model/turns.js";
 import type {
 	OriginFetch,
@@ -64,10 +62,10 @@ import type {
 } from "../../model/worktrees.js";
 import { ISSUE_LINK_KEY, startRefusal } from "../orchestrator/invariant.js";
 import type { SessionContext } from "../orchestrator/sessionContext.js";
+import type { AgentStart } from "../../model/paneCommands.js";
 import { runtimeFor } from "../runtime/registry.js";
-import type { Runtime } from "../runtime/runtime.js";
 import type { CancellationToken } from "../terminal/ports.js";
-import type { AskedAgent, AskForAgent } from "./askedAgent.js";
+import type { AskedAgents } from "./askedAgent.js";
 import { fetchBranchFrom, prepareIssueCheckout } from "./gitCheckouts.js";
 import {
 	findBranch,
@@ -76,21 +74,22 @@ import {
 	worktreeForBranch,
 } from "./gitReadings.js";
 import { workspaceFailure } from "../../model/failure.js";
-import { type GitCommand } from "./git.js";
-import { heldToken, readGitHubToken } from "./ghCli.js";
+import { gitIn, type GitIn, type GitCommandOn } from "./git.js";
+import { tokenOf, readGitHubToken } from "./ghCli.js";
 import { readIssueLinkedBranch, readPullRequestHead } from "./github.js";
 import { cloneForAssignment, findClones } from "./issues.js";
 import { deadlinedLookup } from "./pickerLookups.js";
 import type { FolderOpens } from "./folderOpens.js";
 import type { OpenedFolders } from "./openedFolder.js";
 import {
-	type AskedWorkspace,
 	BY_PERSON,
 	openerOf,
+	type WorkspaceOpenings,
 } from "./workspaceOpenings.js";
 import { settingsPath } from "../../model/menuPath.js";
 import { Refusal } from "../../model/refusal.js";
-import type { RepositoryReference } from "../../model/github.js";
+import type { Operations } from "./operations.js";
+import type { childEnvironment } from "./loginEnvironment.js";
 
 /** What `prepareIssue` settled: the folder the agent will work in. */
 export interface PreparedIssue {
@@ -110,8 +109,10 @@ type IssueAssignCommand = Extract<
 export interface IssueAssignRequest
 	extends Pick<
 		IssueAssignCommand,
-		"url" | "worktreeName" | "place" | "editorOnly" | "name" | "model"
+		"worktreeName" | "place" | "editorOnly" | "name" | "model"
 	> {
+	/** The Issue or pull request to be worked on. */
+	readonly item: GitHubItem;
 	/**
 	 * The code repository: `--repo`, else the task's Workspace's, else the
 	 * Issue's own. Which clone of it is the app's one rule
@@ -150,26 +151,27 @@ interface IssuePromptHow {
 	readonly model?: string;
 	/** What its session is for (`DEVHUB_CONTEXT`); absent: nothing in particular. */
 	readonly context?: SessionContext;
+	/** As `AskedAgents.ask`'s. */
+	readonly held?: AgentStart["held"];
 }
 
 export interface IssueAssignmentPorts {
 	readonly config: () => Config;
 	/** The model as it is when asked. */
 	readonly model: () => AppModel;
-	readonly launchEnvironment: () => Readonly<Record<string, string>>;
-	/** `git` on a machine; none given, this one. */
-	readonly gitCommand: (runtime?: Runtime) => Promise<GitCommand>;
-	readonly dispatch: (intent: UserIntent) => Promise<IntentOutcome>;
+	readonly launchEnvironment: typeof childEnvironment;
+	/** `git` on a machine. */
+	readonly gitCommand: GitCommandOn;
+	readonly dispatch: Operations["dispatch"];
 	readonly openFolder: FolderOpens["ask"];
+	/** The Issue or pull request, by the name GitHub gives it now. */
+	readonly itemNow: (item: GitHubItem) => GitHubItem;
 	/** Say how its opening ends, once the person is not at it (`WorkspaceOpenings.sayEnd`). */
-	readonly sayEnd: (asked: AskedWorkspace) => void;
+	readonly sayEnd: WorkspaceOpenings["sayEnd"];
 	/** What is known of that worktree, before it is made and after (`openedFolder.ts`). */
 	readonly worktrees: Pick<OpenedFolders, "expected" | "fetchFor">;
 	/** Ask for an Agent: answered once it is in the model, before it has started. */
-	readonly askForAgent: (
-		start: AskForAgent,
-		context?: SessionContext,
-	) => Promise<AskedAgent>;
+	readonly askForAgent: AskedAgents["ask"];
 	/** Compose an action for an Agent and queue it, behind the review sheet when `review`. */
 	readonly sayToAgent: (
 		agentId: AgentId,
@@ -180,17 +182,11 @@ export interface IssueAssignmentPorts {
 	) => void;
 }
 
-/** The Issue or pull request `url` names; refused when it names none. */
-export function assignableItem(url: string): GitHubItem {
-	const item = parseGitHubItemUrl(url);
-	if (item === undefined) throw workspaceFailure(NOT_AN_ITEM_URL);
-	return item;
-}
-
-/** The folder an Issue is to be worked in. */
-interface IssueFolder extends PreparedIssue {
-	/** The Workspace opened on it, when it is a worktree's. */
-	readonly workspaceId?: WorkspaceId;
+/** Where an item was assigned. */
+interface AssignedTo {
+	readonly workspaceId: WorkspaceId;
+	/** Undefined: only the editor was asked for. */
+	readonly agentId: AgentId | undefined;
 }
 
 /** Assigning an Issue or a pull request, from the window's sheet and from the command line. */
@@ -267,7 +263,7 @@ export class IssueAssignments {
 		if (unfilled.length === 0) return;
 		const why = `Issue のアクション「${action.display_name}」（${action.id}）の文面にある ${variablesSaid(unfilled)} には、Issue をアサインするときに入る値がありません。何も始めていません。`;
 		throw new Refusal(
-			`${why}settings.toml の agent_actions.${action.trigger}.${action.id}.template からそれを除くようマスターに頼むか、--action で別のアクションを選んで、もう一度実行してください。`,
+			`${why}${SETTINGS_FILE_NAME} の agent_actions.${action.trigger}.${action.id}.template からそれを除くようマスターに頼むか、--action で別のアクションを選んで、もう一度実行してください。`,
 			`${why}${settingsPath("Actions")} でこのアクションの文面からそれを除くか、別のアクションを選んで、もう一度実行してください。`,
 		);
 	}
@@ -288,7 +284,6 @@ export class IssueAssignments {
 		// rule's or a refusal. What the command line gets must not move when
 		// the settings do.
 		const config = this.#ports.config();
-		assignableItem(request.url);
 		this.#refuseUnfilled(request.action);
 		// The clone is the one rule's (`cloneForAssignment`), out of every
 		// clone the Assign Issue sheet would list — the open Workspaces with
@@ -315,7 +310,7 @@ export class IssueAssignments {
 		// on disk — the window's "Start from the copy on this machine".
 		return this.#folder(
 			{
-				issueUrl: request.url,
+				item: request.item,
 				place: clone,
 				...(request.branch === undefined
 					? {}
@@ -336,11 +331,8 @@ export class IssueAssignments {
 		request: IssueAssignRequest,
 		prepared: PreparedIssue,
 		context: SessionContext | undefined,
-	): Promise<{
-		readonly workspaceId: WorkspaceId;
-		readonly agentId: AgentId | undefined;
-		readonly origin?: OriginFetch | undefined;
-	}> {
+		held?: AgentStart["held"],
+	): Promise<AssignedTo & { readonly origin?: OriginFetch | undefined }> {
 		const config = this.#ports.config();
 		const { place: folder, origin } = prepared;
 		if (request.editorOnly) {
@@ -363,7 +355,7 @@ export class IssueAssignments {
 			throw new Refusal(noIssueAction(request.action));
 		const assigned = await this.assign(
 			{
-				issueUrl: request.url,
+				item: request.item,
 				place: folder,
 				profileId: profile.id,
 				...(action === undefined ? {} : { actionId: action.id }),
@@ -375,6 +367,7 @@ export class IssueAssignments {
 				...(request.managed === undefined ? {} : { managed: request.managed }),
 				...(request.model === undefined ? {} : { model: request.model }),
 				...(context === undefined ? {} : { context }),
+				...(held === undefined ? {} : { held }),
 			},
 		);
 		return {
@@ -390,7 +383,7 @@ export class IssueAssignments {
 	 * earlier sessions, read by path on its machine, are what a person
 	 * assigning review comments wants.
 	 */
-	async prepareFolder(request: IssueFolderRequest): Promise<IssueFolder> {
+	async prepareFolder(request: IssueFolderRequest): Promise<PreparedIssue> {
 		return this.#folder(request, { byPerson: true });
 	}
 
@@ -414,12 +407,11 @@ export class IssueAssignments {
 		request: IssueFolderRequest,
 		who: ReturnType<typeof openerOf>,
 		folderName?: string,
-	): Promise<IssueFolder> {
-		const item = assignableItem(request.issueUrl);
-		const { place, branch } = request;
+	): Promise<PreparedIssue> {
+		const { item, place, branch } = request;
 		if (!branch) return { place, origin: request.origin };
 		// Which work this is — an Issue, or a pull request whose branch
-		// already exists — follows from the URL rather than from a second
+		// already exists — follows from the item rather than from a second
 		// field beside it, because two facts saying the same thing can
 		// disagree. It also names the folder (`newWorktreeDirectory`).
 		const work = { kind: item.kind, number: item.number };
@@ -431,8 +423,10 @@ export class IssueAssignments {
 		};
 		if (request.inRoot === true) {
 			const { path, origin } = await prepareIssueCheckout(
-				await this.#ports.gitCommand(runtimeFor(workspaceLocation(place))),
-				place.path,
+				gitIn(
+					await this.#ports.gitCommand(runtimeFor(workspaceLocation(place))),
+					place.path,
+				),
 				work,
 				branch,
 				{ ...terms, inRoot: true },
@@ -482,12 +476,8 @@ export class IssueAssignments {
 	async assign(
 		request: IssueAssignment,
 		how: IssuePromptHow = {},
-	): Promise<{
-		readonly workspaceId: WorkspaceId;
-		/** Undefined: only the editor was asked for. */
-		readonly agentId: AgentId | undefined;
-	}> {
-		const item = assignableItem(request.issueUrl);
+	): Promise<AssignedTo> {
+		const { item } = request;
 		const opening = requestedLocation(request.place);
 		if (request.editorOnly === true) {
 			// "Just open the editor": the folder becomes the selected Workspace
@@ -506,8 +496,13 @@ export class IssueAssignments {
 		// One agent per Issue: the Sidebar, the window's sheet and `issue
 		// assign` all start here, so a second agent for work that already has
 		// one is refused here and nowhere else — before anything is started.
-		const refusal = startRefusal(this.#ports.model().agents, item);
-		if (refusal !== undefined) throw workspaceFailure(refusal);
+		const alone = standing(() => {
+			const refusal = startRefusal(
+				this.#ports.model().agents,
+				this.#ports.itemNow(item),
+			);
+			if (refusal !== undefined) throw workspaceFailure(refusal);
+		});
 		// What it is started to do is words of DevHub's, and one whose state is
 		// never known is told none.
 		const profile = settingsProfile(this.#ports.config(), request.profileId);
@@ -527,7 +522,7 @@ export class IssueAssignments {
 			// The window's own Assign Issue (prefix `i`) is the person's open.
 			by: quiet ? openerOf(how.managed) : BY_PERSON,
 		});
-		const workspaceId = await asked.opened;
+		const workspaceId = alone.after(await asked.opened);
 		// The name the person gave it, as Rename… gives one: kept with its
 		// session, shown wherever a given name is — the one its folder's trust
 		// question names it by, and the one the orchestrator hears it by.
@@ -547,6 +542,8 @@ export class IssueAssignments {
 				...(name === undefined || name.length === 0 ? {} : { name }),
 			},
 			how.context,
+			undefined,
+			how.held,
 		);
 		// Its work is put with it now, not once it has started: a launch the
 		// person tries again after it failed still has it.
@@ -590,19 +587,18 @@ export class IssueAssignments {
 	 * something it never read.
 	 */
 	async branchFor(
-		url: string,
+		item: GitHubItem,
 		place: RequestedLocation,
 		cancel?: CancellationToken,
 	): Promise<AssignmentBranchWire> {
 		// Every git question below runs where the repository is; only GitHub is
 		// asked from here, because the token and the network are here.
-		const directory = place.path;
-		const item = assignableItem(url);
-		const token = heldToken(
+		const token = tokenOf(
 			await readGitHubToken(this.#ports.launchEnvironment()),
 		);
-		const git = await this.#ports.gitCommand(
-			runtimeFor(workspaceLocation(place)),
+		const git = gitIn(
+			await this.#ports.gitCommand(runtimeFor(workspaceLocation(place))),
+			place.path,
 		);
 		if (item.kind === "pull") {
 			const head = await readPullRequestHead(item, token);
@@ -613,18 +609,12 @@ export class IssueAssignments {
 			const sameRepository = sameRepositoryName(head, item);
 			const remote = sameRepository
 				? "origin"
-				: await remoteForRepository(
-						git,
-						directory,
-						head.owner,
-						head.repository,
-					);
+				: await remoteForRepository(git, head.owner, head.repository);
 			// `origin` was fetched as the flow began; a fork's copy was not.
 			if (remote !== undefined && remote !== "origin")
-				await fetchBranchFrom(git, directory, remote, head.branch, cancel);
+				await fetchBranchFrom(git, remote, head.branch, cancel);
 			const whereabouts = await this.#branchWhereabouts(
 				git,
-				directory,
 				head.branch,
 				sameRepository ? undefined : repositoryName(head),
 			);
@@ -639,12 +629,11 @@ export class IssueAssignments {
 		// Both answers are looked for in refs the flow's first fetch brought up
 		// to date, the linked one included: a branch GitHub's button made a
 		// minute ago is on `origin`, and now in this clone's refs too.
-		const branch =
-			linked ?? (await this.#branchNamedFor(git, directory, item, cancel));
+		const branch = linked ?? (await this.#branchNamedFor(git, item, cancel));
 		if (branch === undefined) return { reachable: false };
 		// One this clone cannot reach is said as that: what the flow then offers
 		// is the sheet's to say (`IssueAssignmentPicker.tsx`).
-		return await this.#branchWhereabouts(git, directory, branch, undefined);
+		return await this.#branchWhereabouts(git, branch, undefined);
 	}
 
 	/**
@@ -658,12 +647,11 @@ export class IssueAssignments {
 	 * `feature/128-wip`.
 	 */
 	async #branchNamedFor(
-		git: GitCommand,
-		directory: string,
+		git: GitIn,
 		item: GitHubItem,
 		cancel?: CancellationToken,
 	): Promise<string | undefined> {
-		const branches = await listBranchCandidates(git, directory, cancel);
+		const branches = await listBranchCandidates(git, cancel);
 		// The flow works in a clone of the item's own repository, so a bare
 		// number is the item's, and a branch naming another repository's Issue
 		// of the same number (a tracker's) is not.
@@ -673,13 +661,12 @@ export class IssueAssignments {
 
 	/** The same three git questions, whichever kind the branch came from. */
 	async #branchWhereabouts(
-		git: GitCommand,
-		directory: string,
+		git: GitIn,
 		branch: string,
 		fork: string | undefined,
 	): Promise<AssignmentBranchWire> {
-		const found = await findBranch(git, directory, branch);
-		const checkedOutAt = await worktreeForBranch(git, directory, branch);
+		const found = await findBranch(git, branch);
+		const checkedOutAt = await worktreeForBranch(git, branch);
 		return {
 			branch,
 			fork,

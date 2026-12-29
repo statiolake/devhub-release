@@ -13,6 +13,7 @@ import { Waiting } from "../shell/components/shell/SurfaceState";
 import type { PageNotice } from "../shell/pageNotices/registry";
 import type { Calls } from "./calls";
 import type { Link, LinkState } from "./link";
+import { shownAsOf } from "../model/machineSilence";
 
 export interface Touch {
   readonly link: Pick<Link, "state" | "subscribe" | "connect">;
@@ -60,7 +61,7 @@ export function BarLine({ subtitle }: { readonly subtitle?: string }) {
       {behind ? (
         <Waiting
           line
-          label={`${CONNECTING} ${clockTime(state.since, Date.now())} 時点の表示`}
+          label={`${CONNECTING} ${shownAsOf(state.since, Date.now())}`}
         />
       ) : null}
     </p>

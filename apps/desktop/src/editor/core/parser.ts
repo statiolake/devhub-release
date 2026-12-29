@@ -27,10 +27,16 @@
 
 import { graphemes } from "../../model/graphemes";
 import type { CmdlineKind } from "./cmdline";
-import type { EditorMode } from "../../model/keybindings";
+import type { EditorMode, FedPart } from "../../model/keybindings";
 import { absentKeys, type AbsentKey } from "./absentKeys";
 import { isTyping, type Key, type VisualMode } from "./types";
-import { CHAR_KEY, isPlainChar, keyChar } from "./keys";
+import {
+  CHAR_KEY,
+  COUNT_STARTS,
+  isCountKey,
+  isPlainChar,
+  keyChar,
+} from "./keys";
 
 /** The keymap's tables: one per mode, plus the text objects after `i`/`a`. */
 export type KeymapMode = EditorMode | "textObject";
@@ -66,7 +72,7 @@ function charsNeeded(need: CharsNeeded, got: readonly string[]): number {
 /** What a complete key sequence is bound to. */
 export type BoundTo =
   | {
-      readonly kind: "motion";
+      readonly kind: "motion" | "action";
       readonly id: string;
       readonly chars: CharCount;
       readonly line?: CmdlineKind;
@@ -80,12 +86,6 @@ export type BoundTo =
     }
   /** The waiting operator's own key again, a linewise target: `dd`, `gUU`, `gUgU`. */
   | { readonly kind: "operatorLine" }
-  | {
-      readonly kind: "action";
-      readonly id: string;
-      readonly chars: CharCount;
-      readonly line?: CmdlineKind;
-    }
   | {
       readonly kind: "insert";
       readonly id: string;
@@ -110,16 +110,8 @@ export type BoundTo =
  * run (`CreateEngine.commands`), the next part waiting for it.
  */
 export type FeedPart =
-  | {
-      readonly kind: "keys";
-      readonly keys: readonly Key[];
-      readonly noremap: boolean;
-    }
-  | {
-      readonly kind: "command";
-      readonly command: string;
-      readonly args: readonly string[];
-    };
+  | (Extract<FedPart, { kind: "keys" }> & { readonly noremap: boolean })
+  | Extract<FedPart, { kind: "command" }>;
 
 export type Lookup =
   | { readonly kind: "none" }
@@ -150,8 +142,6 @@ export interface Keymap {
   ): Lookup;
 }
 
-/** The digits that begin a count (`0` is a motion until one is begun). */
-const DIGITS: readonly Key[] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 /** After an operator: what its target is taken as (`dvj`). */
 const FORCING = ["v", "V", "<C-v>"] as const;
 /** Before a text object: which of the two it is. */
@@ -161,9 +151,9 @@ const REGISTER = '"';
 
 /** The keys the grammar owns in each mode, which no entry may claim. */
 export const RESERVED: Readonly<Record<KeymapMode, readonly Key[]>> = {
-  normal: [REGISTER, ...DIGITS],
-  visual: [REGISTER, ...DIGITS, ...Object.keys(OBJECT_KINDS)],
-  operator: [...DIGITS, ...FORCING, ...Object.keys(OBJECT_KINDS)],
+  normal: [REGISTER, ...COUNT_STARTS],
+  visual: [REGISTER, ...COUNT_STARTS, ...Object.keys(OBJECT_KINDS)],
+  operator: [...COUNT_STARTS, ...FORCING, ...Object.keys(OBJECT_KINDS)],
   textObject: [],
   insert: [],
   completion: [],
@@ -173,21 +163,25 @@ export const RESERVED: Readonly<Record<KeymapMode, readonly Key[]>> = {
 export type Forced = (typeof FORCING)[number];
 export type ObjectKind = (typeof OBJECT_KINDS)[keyof typeof OBJECT_KINDS];
 
+/** A motion as it was typed: with the characters or the line it reads. */
+interface TypedMotion {
+  readonly kind: "motion";
+  readonly id: string;
+  readonly chars: readonly string[];
+  readonly line?: string;
+}
+
+/** A text object as it was typed. */
+interface TypedObject {
+  readonly kind: "textObject";
+  readonly id: string;
+  readonly objectKind: ObjectKind;
+}
+
 /** What an operator acts on. */
 export type Target =
-  | {
-      readonly kind: "motion";
-      readonly id: string;
-      readonly chars: readonly string[];
-      readonly line?: string;
-      readonly forced?: Forced;
-    }
-  | {
-      readonly kind: "textObject";
-      readonly id: string;
-      readonly objectKind: ObjectKind;
-      readonly forced?: Forced;
-    }
+  | (TypedMotion & { readonly forced?: Forced })
+  | (TypedObject & { readonly forced?: Forced })
   /** `dd`: count lines from the cursor's. */
   | { readonly kind: "line"; readonly forced?: Forced }
   /** An operator in visual mode: the selections. */
@@ -219,18 +213,9 @@ interface CommandBase {
 /** A resolved command, as the engine runs it and `.` repeats it. */
 export type Command = CommandBase &
   (
-    | {
-        readonly kind: "motion";
-        readonly id: string;
-        readonly chars: readonly string[];
-        readonly line?: string;
-      }
+    | TypedMotion
     /** A text object in visual mode: it extends the selections. */
-    | {
-        readonly kind: "textObject";
-        readonly id: string;
-        readonly objectKind: ObjectKind;
-      }
+    | TypedObject
     | {
         readonly kind: "operator";
         readonly id: string;
@@ -249,7 +234,7 @@ export type Command = CommandBase &
         readonly chars: readonly string[];
       }
     /** A binding of the person's: what it does, in order (`FeedPart`). */
-    | { readonly kind: "feed"; readonly parts: readonly FeedPart[] }
+    | Extract<BoundTo, { readonly kind: "feed" }>
   );
 
 interface PendingOperator {
@@ -258,22 +243,18 @@ interface PendingOperator {
   readonly charsAfterTarget: CharsNeeded;
 }
 
+/** Whose the characters read next are: the operator's target, or the command's own. */
+type CharsOwner = "target" | "command";
+
 /** A command that is complete but for its character arguments or its line. */
-type Unfinished =
+type Unfinished = { readonly into: CharsOwner; readonly command: Command } & (
   | {
       readonly kind: "chars";
       readonly need: CharsNeeded;
       readonly got: readonly string[];
-      /** Whose characters they are: the operator's target, or the command's own. */
-      readonly into: "target" | "command";
-      readonly command: Command;
     }
-  | {
-      readonly kind: "line";
-      readonly line: CmdlineKind;
-      readonly into: "target" | "command";
-      readonly command: Command;
-    };
+  | { readonly kind: "line"; readonly line: CmdlineKind }
+);
 
 export interface ParserState {
   /** Every key of the command so far. */
@@ -420,7 +401,7 @@ function needs(
   command: Command,
   chars: CharsNeeded,
   line: CmdlineKind | undefined,
-  into: "target" | "command",
+  into: CharsOwner,
 ): StepResult {
   if (charsNeeded(chars, []) > 0) {
     return {
@@ -579,7 +560,7 @@ function feed(
   }
 
   if (state.keys.length === 0 && state.objectKind === undefined) {
-    if (DIGITS.includes(key) || (key === "0" && state.count !== undefined)) {
+    if (isCountKey(key, state.count !== undefined)) {
       return {
         state: { ...state, count: (state.count ?? 0) * 10 + Number(key) },
       };

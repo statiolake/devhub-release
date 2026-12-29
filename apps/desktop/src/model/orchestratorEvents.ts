@@ -9,19 +9,26 @@ export const SCREENING_KIND = "devhub.screening";
 /** What the line that asks the leader to check a trouble begins with (`Troubles.#askScreening`). */
 export const TROUBLE_SCREENING_TAG = "trouble_screening";
 
+/** What the line begins with that puts a member's question to its leader (`CliAsks`). */
+export const QUESTION_TAG = "member.question";
+
+/** What the plan review's line begins with that says which tasks stand out of order. */
+export const ORDER_LINE = "順番:";
+
 export const EVENT_PLACEHOLDER = "{EVENT}";
 /** The same events as JSON: an array of `{ "type": …, …fields }`. */
 export const EVENT_JSON_PLACEHOLDER = "{EVENT_JSON}";
 
-const TIMER_NAME_LENGTH = 40;
+/** The longest NAME of a `timer.NAME`, and of a `custom.NAME`. */
+export const EVENT_NAME_LENGTH = 40;
 
 /** What a timer's name is, as the settings' refusal says it: `tick`, `review-sweep`. */
-export const TIMER_NAME = `英数字で始まる、英数字と - と _ の ${String(TIMER_NAME_LENGTH)} 文字までのタイマーの名前`;
+export const TIMER_NAME = `英数字で始まる、英数字と - と _ の ${String(EVENT_NAME_LENGTH)} 文字までのタイマーの名前`;
 
 /** Whether `name` is `TIMER_NAME`. */
 export function isTimerName(name: string): boolean {
   return (
-    name.length <= TIMER_NAME_LENGTH &&
+    name.length <= EVENT_NAME_LENGTH &&
     /^[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(name)
   );
 }
@@ -47,14 +54,13 @@ export function eventPatternProblem(pattern: string): boolean {
 /**
  * Whether an event of `type` reaches the orchestrator under `patterns`: the
  * last pattern that matches decides (`!` excludes), and none matching is no.
- * `devhub.init` always does: it is what starts the orchestrator off.
+ * DevHub's own lines (its start, the loop's turns) are not asked of it
+ * (`isDevhubs`, `main/orchestrator/events.ts`).
  */
 export function eventAllowed(
   type: string,
   patterns: readonly string[],
 ): boolean {
-  // DevHub's own lines (its start, the loop's turns) are never filtered.
-  if (type.startsWith("devhub.")) return true;
   let allowed = false;
   for (const pattern of patterns) {
     const { body, negated } = readEventPattern(pattern);

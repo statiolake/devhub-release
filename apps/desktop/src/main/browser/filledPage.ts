@@ -18,8 +18,10 @@
  */
 
 import { UNLOCKED_BY } from "./documentGuard.js";
+import { WORKS_ON_FILLED } from "./policy.js";
 import type {
 	LocatorAction,
+	LocatorStep,
 	PageOperation,
 } from "../../browserScript/protocol.js";
 import { MODIFIER_BITS } from "./keys.js";
@@ -72,7 +74,7 @@ const VERBS: Readonly<Record<BrowserCommand["verb"], Held>> = {
 export function verbRefusal(verb: BrowserCommand["verb"]): string | undefined {
 	return VERBS[verb] === "goes on"
 		? undefined
-		: `${WHY} ${verb} は使えません (ページの内容を取り出せるため)。snapshot・click・type・press-key・take-screenshot は使えます。${UNLOCKED_BY}`;
+		: `${WHY} ${verb} は使えません (ページの内容を取り出せるため)。${WORKS_ON_FILLED} は使えます。${UNLOCKED_BY}`;
 }
 
 /** A script's call on a page: an operation of the page's, or of a locator's. */
@@ -119,14 +121,6 @@ export function callRefusal(call: PageCall): string | undefined {
 		: `${WHY} ${call.startsWith("locator.") ? call : `page.${call}`}() は使えません (ページの内容を答えるため)。click・fill・press・waitFor と page.ariaSnapshot() は使えます。${UNLOCKED_BY}`;
 }
 
-/** What a locator's step matches a text by: a string, or a regular expression. */
-interface Step {
-	readonly kind: string;
-	readonly selector?: string;
-	readonly name?: unknown;
-	readonly text?: unknown;
-}
-
 /** An attribute that says what an element is, not what it holds, compared whole. */
 const PLAIN_ATTRIBUTE =
 	/\[\s*(?:id|name|type|role|for|href|placeholder|autocomplete|aria-label|data-testid)\s*(?:=\s*(?:"[^"\\]*"|'[^'\\]*'|[\w-]+)\s*)?\]/gu;
@@ -134,9 +128,11 @@ const PLACE =
 	/:(?:(?:first|last|only)-(?:child|of-type)|nth-(?:last-)?(?:child|of-type)\(\s*\d+\s*\))/gu;
 
 /** A locator's steps on a filled page: each text whole (`RESOLVE`), or why they may not be asked. */
-export function wholeSteps<One extends Step>(
-	steps: readonly One[],
-): readonly (One & { readonly whole: true })[] | { readonly refused: string } {
+export function wholeSteps(
+	steps: readonly LocatorStep[],
+):
+	| readonly (LocatorStep & { readonly whole: true })[]
+	| { readonly refused: string } {
 	for (const step of steps) {
 		const found =
 			step.kind === "css"
@@ -189,7 +185,7 @@ export function inputRefusal(
 ): string | undefined {
 	return inputHeld(method, params)
 		? undefined
-		: `${WHY}、文字の入力と、修飾キーのない Enter・Tab・矢印などのキー、左ボタンの 1 回のクリックだけを送れます (ほかのキーの組み合わせ、ダブルクリック、ドラッグは、欄の値を選択してコピーできるため)。何も送っていません。${UNLOCKED_BY}`;
+		: `${WHY}、文字の入力と、修飾キーのない Enter・Tab・矢印などのキー (Shift+Tab も)、左ボタンの 1 回のクリックだけを送れます (ほかのキーの組み合わせ、ダブルクリック、ドラッグは、欄の値を選択してコピーできるため)。何も送っていません。${UNLOCKED_BY}`;
 }
 
 function inputHeld(

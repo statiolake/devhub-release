@@ -23,12 +23,12 @@
  * file a link names is shown first, with the choice to open it there.
  */
 
+import type { FilePlace } from "../model/editorFileAt";
 import { standing } from "../ipc/standing";
 import { pathWithRange } from "../shell/conversation/textLinks";
 import type { AgentId } from "../model/ids";
-import type { AppError } from "../model/appError";
 import type {
-  AppIntentWire,
+  PageIntent,
   AppOutcomeWire,
   AppSnapshotWire,
 } from "../ipc/appShell";
@@ -51,7 +51,6 @@ import {
   PHONE_CONVERSATION_CALLS,
   PHONE_EDIT_CALLS,
   type ConversationApi,
-  type FileRange,
 } from "../ipc/conversation";
 import { DRAFT_CALLS } from "../ipc/drafts";
 import { ESCALATION_EMBED_CALLS } from "../ipc/escalationEmbeds";
@@ -70,6 +69,7 @@ import { REPOSITORY_STATUS_CALLS } from "../ipc/repositoryStatus";
 import { ROW_CALLS } from "../ipc/rows";
 import type { CopyMaking } from "../ipc/clipboard";
 import { SLIDE_CALLS } from "../ipc/slides";
+import { WEB_PICTURE_CALLS } from "../ipc/webPicture";
 import { USAGE_LIMIT_CALLS } from "../ipc/usageLimits";
 import type { VoiceApi } from "../ipc/voice";
 import { PHONE_PAGE_CALLS, PHONE_STREAM_CALLS } from "../ipc/webWire";
@@ -87,6 +87,11 @@ import { draftHere } from "../shell/draftBook";
 import { keptDrafts } from "./unsent";
 import { Refusal } from "../model/refusal";
 import { placeOfView } from "../model/orchestratorView";
+import type { FailureStore } from "./WebApp";
+import { STANDING_NAMES } from "../model/ongoingWork";
+import { SETTINGS_HEADINGS } from "../model/settingsSections";
+import { GOAL_COMMAND } from "../model/goal";
+import { LOOP_COMMAND } from "../model/agentLoop";
 
 const SAVED_ON_DESKTOP = "スライドはデスクトップの DevHub から保存します。";
 
@@ -107,6 +112,12 @@ export type WebBridge = SidebarBridge &
   // The document's Model hears it beside the sheets (`windowLayout`).
   Pick<ShellBridge, "onWindowArrangement">;
 
+/** What would be opened on the desktop, as the person is asked. */
+export interface DesktopQuestion {
+  readonly title: string;
+  readonly detail: string;
+}
+
 /** What the page draws for the bridge: its menus, and what it says about the desktop. */
 export interface PhoneUi {
   /** A row's menu (the window's native one), drawn on the page; the item chosen, if one was. */
@@ -115,10 +126,7 @@ export interface PhoneUi {
    * Before opening a file on the desktop: what it would open, and whether
    * to. `true` opens it there.
    */
-  confirmOnDesktop(what: {
-    readonly title: string;
-    readonly detail: string;
-  }): Promise<boolean>;
+  confirmOnDesktop(what: DesktopQuestion): Promise<boolean>;
   /**
    * A word on the page: that something the phone asked was shown on the
    * desktop, or, for as long as it is so (`during`), that it is being asked
@@ -141,16 +149,16 @@ const standingOnTheDesktop = (
  * (`PHONE_CONVERSATION_CALLS`). Its ordinary messages are sent as before.
  */
 const GOAL_ON_THE_DESKTOP = standingOnTheDesktop(
-  "目標",
-  "/goal",
+  STANDING_NAMES.goal,
+  `/${GOAL_COMMAND}`,
   "取り消し",
   "ふつうのメッセージ",
 );
 
 /** An Agent's loop is, too. */
 const LOOP_ON_THE_DESKTOP = standingOnTheDesktop(
-  "繰り返し",
-  "/loop",
+  STANDING_NAMES.loop,
+  `/${LOOP_COMMAND}`,
   "停止",
   "いまの番を止めることとふつうのメッセージ",
 );
@@ -167,7 +175,7 @@ export function createWebBridge(options: {
   readonly stream: PushStream;
   readonly router: Router;
   /** A failure the page raised: drawn by the page's own failure area. */
-  readonly raiseFailure: (error: AppError) => void;
+  readonly raiseFailure: FailureStore["raise"];
   readonly ui: PhoneUi;
   /** The sheets open on the page. */
   readonly modals: PhoneModals;
@@ -201,7 +209,7 @@ export function createWebBridge(options: {
   /** A file a link names: shown, and opened on the desktop if the person says so. */
   const openOnDesktop = async (
     path: string,
-    range: FileRange | undefined,
+    range: FilePlace | undefined,
     open: () => Promise<unknown>,
   ): Promise<void> => {
     const label = pathWithRange(path, range);
@@ -278,7 +286,7 @@ export function createWebBridge(options: {
   };
 
   /** The selection intents: the phone's router, never the window's. */
-  const select = (intent: AppIntentWire): AppOutcomeWire | undefined => {
+  const select = (intent: PageIntent): AppOutcomeWire | undefined => {
     switch (intent.type) {
       case "select_context": {
         const context = intent.context;
@@ -520,18 +528,19 @@ export function createWebBridge(options: {
     onDraftElsewhere: () => () => undefined,
   };
 
+  const noVoice = () => Promise.reject(notOnThePhone(SETTINGS_HEADINGS.voice));
   const voice: VoiceApi = {
     onStatus: standing({
       available: false,
-      reason: "スマートフォンでは音声入力は使えません。",
+      reason: `スマートフォンでは${SETTINGS_HEADINGS.voice}は使えません。`,
     }),
-    setUp: () => Promise.reject(notOnThePhone("音声入力")),
-    requestMicrophone: () => Promise.reject(notOnThePhone("音声入力")),
-    warm: () => Promise.reject(notOnThePhone("音声入力")),
-    begin: () => Promise.reject(notOnThePhone("音声入力")),
+    setUp: noVoice,
+    requestMicrophone: noVoice,
+    warm: noVoice,
+    begin: noVoice,
     audio: () => undefined,
-    end: () => Promise.reject(notOnThePhone("音声入力")),
-    cancel: () => Promise.reject(notOnThePhone("音声入力")),
+    end: noVoice,
+    cancel: noVoice,
     onUpdate: () => () => undefined,
   };
 
@@ -736,6 +745,7 @@ export function createWebBridge(options: {
       mayAskOnDesktop(SAVED_ON_DESKTOP, slides.saveSlidesPdf(request)),
     saveSlideImages: (request) =>
       mayAskOnDesktop(SAVED_ON_DESKTOP, slides.saveSlideImages(request)),
+    ...ofDevHub(WEB_PICTURE_CALLS),
     ...ofDevHub(ESCALATION_EMBED_CALLS),
   };
 }

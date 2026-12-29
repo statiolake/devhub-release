@@ -137,6 +137,36 @@ func TestHubCarriesStdinToTheChild(t *testing.T) {
 	}
 }
 
+func TestHubGoesOnWhileAChildDoesNotReadItsStdin(t *testing.T) {
+	h := startHub(t)
+	h.start(1, "exec sleep 30", "pipe")
+	// Far more than a pipe holds.
+	h.send(frameStdin, 1, make([]byte, 1<<20))
+	h.start(2, "printf other", "none")
+	stdout, _, _ := h.until(2)
+	if stdout != "other" {
+		t.Fatalf("the other child wrote %q", stdout)
+	}
+	h.send(frameKill, 1, []byte("SIGTERM"))
+	_, _, exit := h.until(1)
+	if exit.Signal == nil || *exit.Signal != "SIGTERM" {
+		t.Fatalf("exit %+v after a kill", exit)
+	}
+}
+
+func TestHubSaysWhatAChildHasTaken(t *testing.T) {
+	h := startHub(t)
+	h.start(3, "exec cat >/dev/null", "pipe")
+	h.send(frameStdin, 3, make([]byte, 1<<20))
+	if frame := h.next(); frame.kind != frameTaken || binary.BigEndian.Uint32(frame.payload) != 1<<20 {
+		t.Fatalf("frame %d %v, not all of it taken", frame.kind, frame.payload)
+	}
+	h.send(frameStdinEnd, 3, nil)
+	if _, _, exit := h.until(3); exit.Code == nil || *exit.Code != 0 {
+		t.Fatalf("exit %+v", exit)
+	}
+}
+
 func TestHubRunsChildrenAtTheSameTime(t *testing.T) {
 	h := startHub(t)
 	// The first waits for the second to have run: one at a time, it never ends.

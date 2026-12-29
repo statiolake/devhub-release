@@ -1,3 +1,6 @@
+import { requestId } from "../../model/conversation.js";
+import { conditionOn } from "../../model/condition.js";
+import { DEVHUB_SUBJECT, taskSubject } from "../../model/subject.js";
 import {
 	taskId,
 	escalationId,
@@ -9,13 +12,18 @@ import { describe, expect, it } from "vitest";
 import { TaskStore } from "./taskStore.js";
 import { TASKS_FILE } from "../../model/tasksFile.js";
 import { EMPTY_TASKS } from "../../model/tasksFile.js";
-import { TASK_CLOSED_NOTE, type Escalation } from "../../model/escalations.js";
+import { TASK_CLOSED_NOTE } from "../../model/escalations.js";
 import { folder } from "./taskStore.testKit.js";
+import { wrong } from "../../model/fake.testKit.js";
 
 describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")', () => {
 	const asked = (marks: string, taskId?: TaskId) => ({
 		...(taskId === undefined ? {} : { taskId }),
-		condition: { subject: "devhub", kind: "permission" as const, marks },
+		condition: conditionOn(
+			DEVHUB_SUBJECT,
+			"question_untasked",
+			requestId(marks),
+		),
 		title: `権限 ${marks}`,
 		markdown: "rm を実行してよいか",
 	});
@@ -67,8 +75,8 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 			},
 			2,
 		);
-		store.close(done.id, { how: "完了" }, 3);
-		store.close(dropped.id, { how: "外す" }, 4);
+		store.close(done.id, { what: "完了" }, 3);
+		store.close(dropped.id, { what: "外す" }, 4);
 		expect(store.escalation(shown.id)?.withdrawn).toEqual({
 			at: 3,
 			note: TASK_CLOSED_NOTE,
@@ -108,7 +116,7 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 				nextTask: taskId(2),
 				nextEscalation: escalationId(2),
 				tasks: [task],
-				escalations: [one as unknown as Escalation],
+				escalations: [wrong(one)],
 			}).createTask({ title: "B" }, 1),
 		).toThrow(/^DevHub bug: escalation !1 is on no task/u);
 	});
@@ -288,9 +296,9 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 		const now = loaded.store;
 		expect(now.rows()).toEqual([
 			{
-				subject,
+				subject: taskSubject(open.id),
 				kind: "ci_failing",
-				marks: "pr1@abc",
+				marks: { card: "pr1", head: "abc" },
 				text: "CI が落ちている",
 				at: 3,
 				rungs: [{ to: "member", at: 3, text: "CI が落ちている" }],

@@ -270,7 +270,7 @@ describe("the names an older state.json has", () => {
       30,
     );
     const of = (session: string) =>
-      sessionMetaOf(taken, "claude", sessionId(session));
+      sessionMetaOf(taken, { cli: "claude", session: sessionId(session) });
     expect(taken).toHaveLength(4);
     expect(of("newer-here")).toEqual(records[0]);
     expect(of("older-here")).toMatchObject({ name: "there", meta: { k: "v" } });

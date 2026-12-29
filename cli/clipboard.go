@@ -147,6 +147,7 @@ func xclipOption(arg string, names ...string) bool {
 func parseXclip(args []string) (ClipboardOp, error) {
 	op := ClipboardOp{Op: "copy"}
 	target := ""
+	stdin := false
 	var files []string
 	for index := 0; index < len(args); index++ {
 		arg := args[index]
@@ -175,7 +176,9 @@ func parseXclip(args []string) (ClipboardOp, error) {
 			if xclipOption(arg, "alt-text", "wait") {
 				index++
 			}
-		case strings.HasPrefix(arg, "-") && arg != "-":
+		case arg == "-":
+			stdin = true
+		case strings.HasPrefix(arg, "-"):
 			return op, fmt.Errorf("xclip: DevHub の xclip に %s はありません", arg)
 		default:
 			files = append(files, arg)
@@ -193,11 +196,11 @@ func parseXclip(args []string) (ClipboardOp, error) {
 		return op, fmt.Errorf("xclip: DevHub がコピーするのはテキストだけです (%s は扱えません)", target)
 	}
 	if op.Op == "copy" && len(files) > 0 {
+		if stdin {
+			return op, errors.New("xclip: 標準入力 (-) とファイルは一緒に渡せません。どちらかにしてください")
+		}
 		var text bytes.Buffer
 		for _, file := range files {
-			if file == "-" {
-				continue
-			}
 			read, err := os.ReadFile(file)
 			if err != nil {
 				return op, fmt.Errorf("xclip: %s: %w", file, err)
@@ -211,8 +214,9 @@ func parseXclip(args []string) (ClipboardOp, error) {
 
 func parseXsel(args []string, stdinTerminal bool) (ClipboardOp, error) {
 	input, output, appendTo, clear := false, false, false, false
-	for _, arg := range splitShortFlags(args) {
-		switch arg {
+	flags := splitShortFlags(args)
+	for index := 0; index < len(flags); index++ {
+		switch arg := flags[index]; arg {
 		case "-i", "--input":
 			input = true
 		case "-o", "--output":
@@ -223,7 +227,13 @@ func parseXsel(args []string, stdinTerminal bool) (ClipboardOp, error) {
 			clear = true
 		case "-p", "--primary", "-s", "--secondary", "-b", "--clipboard", "-k", "--keep",
 			"-x", "--exchange", "-f", "--follow", "-z", "--zeroflag", "-n", "--nodetach",
-			"-v", "--verbose", "--trim", "-t", "--selectionTimeout":
+			"-v", "--verbose", "--trim":
+		case "-t", "--selectionTimeout":
+			// Its value: how long to wait for another's selection.
+			index++
+			if index >= len(flags) {
+				return ClipboardOp{}, fmt.Errorf("xsel: %s のあとには値を付けてください", arg)
+			}
 		case "--version":
 			return ClipboardOp{Print: "xsel version 1.2.1 (DevHub: this Mac's clipboard)\n"}, nil
 		case "-h", "--help":
@@ -371,12 +381,8 @@ func RunClipboard(args []string, env map[string]string, io_ IO) int {
 				fmt.Fprintf(io_.Stderr, "devhub: clipboard: %s\n", err)
 				return 1
 			}
-			if len(read) > MaxClipboardBytes {
-				fmt.Fprintf(io_.Stderr, "devhub: clipboard: テキストが %s を超えているので、何もコピーしませんでした\n", megabytes(MaxClipboardBytes))
-				return 1
-			}
 			text = string(read)
-			if op.Filter {
+			if op.Filter && len(read) <= MaxClipboardBytes {
 				io_.Stdout.Write(read)
 			}
 		}
@@ -389,6 +395,10 @@ func RunClipboard(args []string, env map[string]string, io_ IO) int {
 				return code
 			}
 			text = before + text
+		}
+		if len(text) > MaxClipboardBytes {
+			fmt.Fprintf(io_.Stderr, "devhub: clipboard: テキストが %s を超えているので、何もコピーしませんでした\n", megabytes(MaxClipboardBytes))
+			return 1
 		}
 		request = Request{Kind: RequestClipboardCopy, Text: &text}
 	}

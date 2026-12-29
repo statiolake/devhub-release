@@ -6,15 +6,18 @@
  */
 
 import type { PageId } from "../../model/pageId";
+import { RESIZE_STEP_CELLS } from "../../model/paneCommands";
 import {
   edgesOf,
   sameRect,
   type Edges,
   type LayoutRect,
+  type Size,
 } from "../../model/geometry";
 import {
   plan,
   type LayoutChange,
+  type Leaving,
   type DrawnPlace,
   type Transition,
 } from "./paneMotion";
@@ -29,12 +32,66 @@ export interface PaneScene {
   readonly zoomed: PageId | undefined;
   /** Every pane drawn, by id. */
   readonly panes: ReadonlyMap<PageId, LayoutRect>;
+  /** A terminal's cell: what a key sizes a pane by (`RESIZE_STEP_CELLS`). */
+  readonly cell: Size;
 }
 
-/** An edge that moved no further than this is a key's resize step. */
-export const STEP_PX = 48;
+/**
+ * An edge that moved no further than this many cells is a key's resize step:
+ * the step, and one for the rounding of the shares.
+ */
+const STEP_CELLS = RESIZE_STEP_CELLS + 1;
 /** Steps closer together than this are a held key: placed at once. */
-export const STEP_REPEAT_MS = 250;
+const STEP_REPEAT_MS = 250;
+
+/** What `changeBetween` finds: a planner's change, or why there is none to draw. */
+type SceneChange = LayoutChange | "same" | "at once";
+
+/**
+ * Whether `change`, `sinceStep` milliseconds after a step, is the key still
+ * held. A frame that was late draws several of its steps as one, further than
+ * a step goes, so any other places of the same panes are, but for panes that
+ * went past each other: a swap or a move, which is drawn. Panes made even are
+ * placed at once too: the key may have stopped on those very places.
+ */
+export function goesOnStepping(
+  change: SceneChange,
+  before: PaneScene,
+  after: PaneScene,
+  sinceStep: number,
+): boolean {
+  if (sinceStep >= STEP_REPEAT_MS || typeof change === "string") return false;
+  return (
+    change.kind !== "zoom" &&
+    samePanes(before, after) &&
+    sameOrder(before, after)
+  );
+}
+
+/** Whether every pane is still on the side of every other that it was on: however far a divider goes, it is. */
+function sameOrder(before: PaneScene, after: PaneScene): boolean {
+  const besides = (scene: PaneScene, one: PageId, other: PageId) => {
+    const a = scene.panes.get(one)!;
+    const b = scene.panes.get(other)!;
+    return { left: a.x + a.width <= b.x, above: a.y + a.height <= b.y };
+  };
+  const ids = [...before.panes.keys()];
+  return ids.every((one) =>
+    ids.every((other) => {
+      const was = besides(before, one, other);
+      if (!was.left && !was.above) return true;
+      const now = besides(after, one, other);
+      return (was.left && now.left) || (was.above && now.above);
+    }),
+  );
+}
+
+function samePanes(before: PaneScene, after: PaneScene): boolean {
+  return (
+    before.panes.size === after.panes.size &&
+    [...after.panes.keys()].every((id) => before.panes.has(id))
+  );
+}
 
 /**
  * How `before` turns into `after`: a planner's change; `"same"` when no
@@ -46,31 +103,34 @@ export const STEP_REPEAT_MS = 250;
 export function changeBetween(
   before: PaneScene | undefined,
   after: PaneScene,
-): LayoutChange | "same" | "at once" {
+): SceneChange {
   if (before === undefined) return "at once";
   if (!sameRect(before.body, after.body)) return "at once";
   if (before.tab !== after.tab || before.tabs !== after.tabs) return "at once";
   if (before.zoomed !== after.zoomed)
     return { kind: "zoom", zoomIn: after.zoomed !== undefined };
-  let moved = 0;
-  let set = before.panes.size === after.panes.size;
+  if (!samePanes(before, after)) return { kind: "structural" };
+  let across = 0;
+  let down = 0;
   for (const [id, now] of after.panes) {
     const was = before.panes.get(id);
-    if (was === undefined) {
-      set = false;
-      continue;
-    }
-    moved = Math.max(
-      moved,
+    if (was === undefined) continue;
+    across = Math.max(
+      across,
       Math.abs(was.x - now.x),
-      Math.abs(was.y - now.y),
       Math.abs(was.x + was.width - now.x - now.width),
+    );
+    down = Math.max(
+      down,
+      Math.abs(was.y - now.y),
       Math.abs(was.y + was.height - now.y - now.height),
     );
   }
-  if (!set) return { kind: "structural" };
-  if (moved === 0) return "same";
-  return { kind: moved <= STEP_PX ? "step" : "structural" };
+  if (across === 0 && down === 0) return "same";
+  const steps =
+    across <= STEP_CELLS * after.cell.width &&
+    down <= STEP_CELLS * after.cell.height;
+  return { kind: steps ? "step" : "structural" };
 }
 
 /** A pane at rest: its card, its content at the card's corner. */
@@ -83,13 +143,13 @@ export function restingPlace(box: LayoutRect): DrawnPlace {
  * motion still running has each pane now) to `after` at rest. The pane with
  * the keys is over the others.
  */
-export function sceneTransition(opts: {
-  readonly change: LayoutChange;
-  readonly shown: ReadonlyMap<PageId, DrawnPlace>;
-  readonly before: PaneScene;
-  readonly after: PaneScene;
-  readonly focused?: PageId;
-}): Transition<PageId> {
+export function sceneTransition(
+  opts: Leaving<PageId> & {
+    readonly before: PaneScene;
+    readonly after: PaneScene;
+    readonly focused?: PageId;
+  },
+): Transition<PageId> {
   const { change, shown, before, after } = opts;
   return plan({
     change,
@@ -105,10 +165,19 @@ export function sceneTransition(opts: {
   });
 }
 
-/**
- * How much of a box is cut away at each side: depths, `clip-path: inset`'s,
- * not the places of its edges (`Edges`).
- */
+/** How deep a box is cut at each side (`clip-path: inset`'s): not the places of its edges (`Edges`). */
+export interface Cuts {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
+}
+
+/** A pane's place before, and after. */
+interface PaneMove {
+  readonly from: Edges;
+  readonly to: Edges;
+}
 
 /**
  * A new pane is uncovered in place by the edges of the panes that were over
@@ -123,12 +192,12 @@ export function sceneTransition(opts: {
  */
 export function uncoveredBy(
   pane: Edges,
-  covers: readonly { readonly from: Edges; readonly to: Edges }[],
+  covers: readonly PaneMove[],
   gap: number,
-): Edges | undefined {
+): Cuts | undefined {
   /** The cut at one side, by the panes' edge there and the side they span. */
   const cut = (
-    leaves: (one: { readonly from: Edges; readonly to: Edges }) => boolean,
+    leaves: (one: PaneMove) => boolean,
     hidden: (from: Edges) => number,
     span: (rect: Edges) => readonly [number, number],
   ): number => {
@@ -149,7 +218,7 @@ export function uncoveredBy(
   };
   const down = (rect: Edges) => [rect.top, rect.bottom] as const;
   const across = (rect: Edges) => [rect.left, rect.right] as const;
-  const insets: Edges = {
+  const insets: Cuts = {
     left: cut(
       ({ from, to }) => to.right < from.right,
       (from) =>

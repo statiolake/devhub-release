@@ -1,9 +1,10 @@
 /** What a program run to its end is answered as, and what is said of one that has no end. */
 
+import { failureOf } from "../../model/failure.testKit.js";
 import { describe, expect, it } from "vitest";
 
 import { CancellationToken } from "./ports.js";
-import { type ProgramFailure, programOutput, runToEnd } from "./programRun.js";
+import { ProgramFailure, programOutput, runToEnd } from "./programRun.js";
 
 const env = { PATH: process.env.PATH };
 
@@ -20,15 +21,6 @@ function shell(
 	});
 }
 
-async function failureOf(run: Promise<unknown>): Promise<ProgramFailure> {
-	return run.then(
-		() => {
-			throw new Error("it ended");
-		},
-		(failure: unknown) => failure as ProgramFailure,
-	);
-}
-
 describe("a program run to its end", () => {
 	it("is its exit and both its streams, a refusal of its own included", async () => {
 		const ended = await shell("cat; echo why >&2; exit 3", { stdin: "asked" });
@@ -41,6 +33,7 @@ describe("a program run to its end", () => {
 		const began = Date.now();
 		const failure = await failureOf(
 			shell("echo gho_example; sleep 30 & sleep 30", { timeoutMs: 300 }),
+			ProgramFailure,
 		);
 		expect(Date.now() - began).toBeLessThan(10_000);
 		expect(failure.end).toBe("timed-out");
@@ -59,6 +52,7 @@ describe("a program run to its end", () => {
 				env,
 				timeoutMs: 100,
 			}),
+			ProgramFailure,
 		);
 		expect(failure.shown).toBe(
 			"npm が 0.1 秒以内に終わらなかったため、止めました。",
@@ -68,13 +62,14 @@ describe("a program run to its end", () => {
 	it("is `missing` when it is not there", async () => {
 		const failure = await failureOf(
 			runToEnd({ file: "no-such-program", args: [], env, timeoutMs: 20_000 }),
+			ProgramFailure,
 		);
 		expect(failure.end).toBe("missing");
 	});
 
 	it("is stopped as soon as nobody waits for it", async () => {
 		const cancel = new CancellationToken();
-		const run = failureOf(shell("sleep 30", { cancel }));
+		const run = failureOf(shell("sleep 30", { cancel }), ProgramFailure);
 		cancel.cancel();
 		expect((await run).end).toBe("cancelled");
 	});
@@ -94,7 +89,10 @@ describe("what a program printed", () => {
 	});
 
 	it("is a failure with its own reason when it did not", async () => {
-		const failure = await failureOf(run("echo 'error: no' >&2; exit 2"));
+		const failure = await failureOf(
+			run("echo 'error: no' >&2; exit 2"),
+			ProgramFailure,
+		);
 		expect(failure.end).toBe("failed");
 		expect(failure.shown).toBe(
 			"sh が失敗しました（終了コード 2: error: no）。",

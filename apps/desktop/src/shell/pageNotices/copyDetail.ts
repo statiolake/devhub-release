@@ -8,11 +8,12 @@
 import type { Bridge } from "../../ipc/calls";
 import type { CLIPBOARD_CALLS } from "../../ipc/clipboard";
 import {
+  COPY_DETAIL_LABEL,
   copiedDetail,
   type Notice,
   type NoticeAction,
 } from "../../model/notice";
-import { COPY_DETAIL_LABEL, RETRY_LABEL } from "../../model/noticeWords";
+import { RETRY_LABEL } from "../../model/noticeWords";
 import { pageBridge } from "../bridge";
 
 /** What every document that says its failures itself has for it. */

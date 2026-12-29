@@ -6,19 +6,10 @@ import type { Caller } from "../../ipc/extensionAccess.js";
 import type { Service } from "./access.js";
 import type { SubscriptionView } from "./subscriptions.js";
 import { BrokerFrames } from "./frames.js";
+import { aCaller } from "../../ipc/extensionBroker.testKit.js";
 
-function caller(role: Caller["role"], workspace: WorkspaceId | null): Caller {
-  return {
-    extension: {
-      repository: "me/vis",
-      manifest: { name: "vis" },
-    } as unknown as Caller["extension"],
-    role,
-    workspace,
-    place: { kind: "local" },
-    label: `${role}@local`,
-  };
-}
+const caller = (role: Caller["role"], workspace: WorkspaceId | null) =>
+  aCaller(role, workspace, "vis");
 
 function frames() {
   let serve: Service | undefined;

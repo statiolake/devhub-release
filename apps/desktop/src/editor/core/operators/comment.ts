@@ -25,12 +25,14 @@
  * vim-commentary's `gcu`): `gcgc` is `gcc` here.
  */
 
+import { uncoded } from "../../../model/vimErrors";
 import { rangeInLine } from "../../../model/rangeInLine";
+import type { TextSpan } from "../../../model/textParts";
 import type { ChangeContext } from "../context";
 import type { Language } from "../languageFeatures";
 import { onLine } from "../options/startofline";
 import { defineOperator } from "../registry";
-import { indentOf, isBlankLine } from "../text";
+import { indentOf, isBlankLine, withoutTrailingBlanks } from "../text";
 import { firstNonBlankOf, linesOf } from "../targets";
 
 /** The comment that opens (and, for a block comment, closes) a line. */
@@ -48,28 +50,28 @@ function partsOf(language: Language): Parts | undefined {
 }
 
 /**
- * Where `line`'s comment strings are, as 0-based `[from, to)` spans to
- * delete: the opening one with a space after it, the closing one with a
- * space before it and whatever blank follows. `undefined` for a line that
- * is not commented.
+ * Where `line`'s comment strings are, as the stretches to delete: the
+ * opening one with a space after it, the closing one with a space before it
+ * and whatever blank follows. `undefined` for a line that is not commented.
  */
 function commentSpans(
   line: string,
   { left, right }: Parts,
-): { open: [number, number]; close: [number, number] | undefined } | undefined {
+): { open: TextSpan; close: TextSpan | undefined } | undefined {
   const at = indentOf(line).length;
   if (!line.startsWith(left, at)) return undefined;
   const afterLeft = at + left.length;
   const openEnd = line[afterLeft] === " " ? afterLeft + 1 : afterLeft;
-  if (right === "") return { open: [at, openEnd], close: undefined };
-  const end = line.trimEnd().length;
+  if (right === "")
+    return { open: { start: at, end: openEnd }, close: undefined };
+  const end = withoutTrailingBlanks(line).length;
   const closeAt = end - right.length;
   if (closeAt < afterLeft || !line.startsWith(right, closeAt)) return undefined;
   const from =
     line[closeAt - 1] === " " && closeAt - 1 >= openEnd ? closeAt - 1 : closeAt;
   return {
-    open: [at, Math.min(openEnd, from)],
-    close: [from, line.length],
+    open: { start: at, end: Math.min(openEnd, from) },
+    close: { start: from, end: line.length },
   };
 }
 
@@ -93,14 +95,17 @@ function toggle(
       const spans = commentSpans(line, parts);
       if (!spans) return;
       const close = spans.close;
-      const rest = line.slice(spans.open[1], close ? close[0] : line.length);
+      const rest = line.slice(
+        spans.open.end,
+        close ? close.start : line.length,
+      );
       if (isBlankLine(rest)) {
         // Nothing left of the line: empty, no trailing indent.
         ctx.edit(range(lineNumber, 0, line.length), "");
         return;
       }
-      if (close) ctx.edit(range(lineNumber, close[0], close[1]), "");
-      ctx.edit(range(lineNumber, spans.open[0], spans.open[1]), "");
+      if (close) ctx.edit(range(lineNumber, close.start, close.end), "");
+      ctx.edit(range(lineNumber, spans.open.start, spans.open.end), "");
     });
     return;
   }
@@ -123,12 +128,13 @@ export const commentOperator = defineOperator({
   run(ctx, targets) {
     const parts = partsOf(ctx.language);
     if (!parts) {
-      ctx.error(`E: '${ctx.language.id}' のコメント文字列がありません`);
+      ctx.error(uncoded(`'${ctx.language.id}' のコメント文字列がありません`));
       return;
     }
+    ctx.markChanged(targets);
     const done = new Set<number>();
     for (const target of targets) {
-      const [first, last] = linesOf(target);
+      const { start: first, end: last } = linesOf(target);
       const lines: number[] = [];
       for (let l = first; l <= last; l++) if (!done.has(l)) lines.push(l);
       for (const l of lines) done.add(l);

@@ -20,10 +20,7 @@
 
 :root {
   color-scheme: light dark;
-  font-family:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
-    "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP",
-    "Noto Sans JP", sans-serif;
+  font-family: var(--font-ui);
   font-size: 13px;
   /* The height of a line of UI text, whatever script is on it.
    *
@@ -62,6 +59,8 @@
    * paths and URLs (`autospace.test.ts` holds the list). */
   text-autospace: normal;
   text-spacing-trim: trim-start;
+  /* A tab in text shown outside the Editor's buffers, code and diffs above all. */
+  tab-size: 4;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -147,7 +146,7 @@
      comment colour, each at 5:1 on the surface, so 4.5:1 on its own wash);
      these are the fallback.
      A severity's wash is the faint ground of its inline text and its badge;
-     its icon is `.mac-severity-<s>` (`macos.css`). */
+     its icon is `.mac-severity-<s>` (`surfaces.css`). */
   --severity-error: light-dark(#c0392f, #ff6961);
   --severity-warning: light-dark(#8a6100, #e5b95c);
   --severity-info: light-dark(#1f6fb2, #6cb6ff);
@@ -242,12 +241,12 @@
      both. */
   --focus-mark: 2px solid var(--focus-ring);
   --focus-mark-offset: -2px;
-  /* The edge of the one drop mark, over `--selection-focused`: this place
-     takes what is dragged. */
   /* What a box that grows with its content takes of the window at most, before
      it scrolls. */
   --window-share: 0.4;
 
+  /* The edge of the one drop mark, over `--selection-focused`: this place
+     takes what is dragged. */
   --drop-edge: inset 0 0 0 var(--hairline) var(--accent);
 
   /* A scrollbar's thumb: a line, and firmer under the pointer. */
@@ -383,7 +382,7 @@
      CJK and Latin, the trimmed full-width punctuation — `conversation.css`)
      never shifts a column of code, a diff, or command output. */
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
-  /* The UI's own face (the root's), for chrome drawn inside a monospace
+  /* The UI's own face: the root's, and set again on chrome drawn inside a monospace
      surface (a terminal's menu, its badges): labels and keybindings are
      never monospace, as VS Code draws them. */
   --font-ui:
@@ -406,8 +405,6 @@
    * the same line as the lights; with no bar it is the band the Sidebar leaves
    * at its top instead, because the lights are in the same place either way.
    */
-  /* A bar control: the smallest square that reads as pressable beside a 16px
-     mark, and short enough to leave air above and below it in the band. */
   /* The windows of their own (Settings, the Task Manager, the token
      manager) are `hiddenInset`: AppKit draws their lights in its own place,
      not where main places the workbench's. Their toolbar is AppKit's
@@ -447,40 +444,9 @@
      or a pill is round-ended. */
   --radius-pill: 999px;
 
-  /* Floating surfaces over a grid of cells (the person's pick, 「接地」):
-   * tmux's popup, menu, chooser and prompt completion as DevHub draws
-   * them. One set, so no two surfaces on one screen disagree.
-   *
-   *   radius  4px  a quarter of a row: it ends inside the padding (4px
-   *                block, a cell inline),
-   *                so a corner never reaches text and reads as a part's
-   *                corner, not a blob's.
-   *   band    2px  a selected row's band is inset 2px and rounded 2px:
-   *                concentric with the 4px corner (2 + 2).
-   *   pad     4px  block padding inside a DevHub surface's line.
-   *   shadow       close and grounded — offset ≤ 2px, spread ≤ 6px, gone
-   *                within a third of a row: the panel is put down on the
-   *                page, not lifted off it. The same at every size. Black,
-   *                stronger in Dark, where a light shadow cannot be seen.
-   *   arrive       a fade only: something that comes and goes with every
-   *                key does not travel.
-   *   header       a title's or a filter's band is one row tall, the
-   *                cell's height, its text in the UI's face a size under
-   *                the cells' (11px) so it sits inside the row with room
-   *                above and below; a title semibold, a filter's prompt
-   *                regular. One set for every band (a sheet's title, a
-   *                picker's filter, `vim.ui.select` and snacks).
-   *
-   * Colours are the page's, from the theme's own groups: `--float-ground`
-   * (`NormalFloat`), `--float-ink`, `--float-line` (`FloatBorder`, a 1px
-   * line), `--float-band` (a title's band: `StatusLine`'s ground). */
   /* A button's and a field's height (Atom's controls: roomier than
      AppKit's 22). */
   --control-height: 24px;
-  /* The selected row of every list a person picks from: a quiet wash of
-     the accent under the ink (Atom's select list and autocomplete). */
-  /* The dim under a sheet or a modal question; stronger where
-     transparency is reduced. */
   /* The design language's layout, fills, fields and elevations
      (docs/design-language.md). Each is one fact every sheet reads. */
   --inset: var(--space-2); /* region edge to a box; the gap between panes */
@@ -493,9 +459,16 @@
      tabs; a list read at a glance has none (`docs/design-language.md`,
      "Two pitches"). */
   --row-gap: 2px; /* rows chosen from, tabs, small marks or buttons side by side */
-  /* A pane's handle at its widest (every button out, the Editor's too):
-     what a row under it keeps clear at its end. */
+  /* A pane's handle at its widest (every button out, the Editor's too). */
   --handle-span: 174px;
+  /* What a page has in its pane's top right corner makes room for the handle
+     in one of two ways (`docs/design-language.md`, "The page's corner"). A
+     row across the page's top ends this far short of the page's edge: the
+     handle at its widest and its inset, at most half of a narrow page. */
+  --handle-room: min(calc(var(--handle-span) + var(--inset)), 50%);
+  /* Anything else there starts this far down: the handle's line, an inset
+     over it and one under. */
+  --handle-line: calc(2 * var(--inset) + var(--control-height-small));
   /* The blur under the handle's and a status bar's translucent ground: the
      page's text scrolls beneath both and must not be read through them. */
   --veil-blur: 8px;
@@ -647,6 +620,9 @@
   --motion-slow: 240ms;
   --motion-slower: 320ms;
   --motion-exit: 140ms;
+  /* What points at why a key did nothing (a tab's lock, a pane's edge): in,
+     the nudge over two, and out. */
+  --motion-refused: calc(var(--motion-fast) * 4);
   --wait-after: 320ms;
   --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-exit: cubic-bezier(0.55, 0, 0.75, 0.2);
@@ -830,11 +806,6 @@
   }
 }
 
-@media (prefers-reduced-transparency: reduce) {
-  :root {
-  }
-}
-
 * {
   box-sizing: border-box;
 }
@@ -865,16 +836,17 @@ body {
    drawn, labels are not draggable text, and nothing turns into an I-beam on
    the way past but text that can be selected (below).
  *
- * This is declared on every element rather than inherited from the root,
- * because a UA stylesheet rule beats an inherited value: WebKit gives form
- * controls and a few other elements their own `user-select`, and those would
- * otherwise stay selectable however the root is set. Selection is granted
- * back explicitly below, to the places where copying is the point. */
+ * Every element is told to inherit, because a UA stylesheet rule beats an
+ * inherited value: WebKit gives form controls and a few other elements their
+ * own `user-select`, and those would otherwise stay selectable however the
+ * root is set. The root says neither, and selection is granted where copying
+ * is the point (below, and in the sheets of the places themselves): what is
+ * granted to a place reaches all it holds but its controls. */
 *,
 *::before,
 *::after {
   cursor: inherit;
-  user-select: none;
+  user-select: inherit;
 }
 
 /* A form control's own stylesheet gives it `font: -webkit-small-control`,
@@ -886,6 +858,14 @@ body {
 
 :root {
   cursor: default;
+  user-select: none;
+}
+
+/* A control's words are its label, in selectable text too; a link's are the
+   text it stands in. */
+button:not([role="link"]),
+select {
+  user-select: none;
 }
 
 /* Diagnostics exist to be pasted somewhere — a notice's words among them —
@@ -901,9 +881,7 @@ body {
 .toast-summary,
 .toast-detail,
 .terminal-surface,
-.terminal-surface *,
 .conversation-selectable,
-.conversation-selectable *,
 input,
 textarea {
   user-select: text;
@@ -1093,11 +1071,10 @@ a {
   );
 }
 
-/* Compact mode's rail draws no bar. It is one 26px entry wide in a 40px pane
-   (76px without a title bar, the same entry centred in it), and a kept
-   10px gutter left the rows 16px: the bar stood over the trailing half of
-   every mark and of the selection's square, scrolling or not. There is no
-   room to keep for a bar, and no list in the rail to drag one along: the
+/* Compact mode's rail draws no bar. It is one entry wide
+   (`--sidebar-rail-entry`), centred in the pane: a kept bar's room would
+   come out of every mark and of the selection's square, scrolling or not.
+   There is no room for one, and no list in the rail to drag one along: the
    pointer on the rail grows it into the floating Sidebar, which is the
    docked column, gutter and bar included (`sidebarPage.css`). So the rail
    scrolls under the wheel and the keyboard and draws nothing for it —
@@ -1138,5 +1115,19 @@ a {
 @keyframes mac-fade-in {
   from {
     opacity: 0;
+  }
+}
+
+/* A mark that breathes while something waits: the start's, and the dot of a
+   card that waits for the person. */
+.mac-breathes {
+  animation: mac-breathe calc(1.6s * var(--motion-travel)) var(--ease-standard)
+    infinite;
+}
+
+@keyframes mac-breathe {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.7);
   }
 }

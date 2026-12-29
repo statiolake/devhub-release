@@ -34,18 +34,26 @@ export type OutsideLink =
   | { readonly kind: "ask"; readonly scheme: string }
   | { readonly kind: "refused"; readonly reason: string };
 
+/** The schemes whose URLs open nowhere, with nothing else to say of them. */
+const NEVER_OPENED = [
+  "data:",
+  "blob:",
+  "javascript:",
+  "about:",
+  "chrome:",
+  "chrome-extension:",
+  "view-source:",
+  "devtools:",
+  "filesystem:",
+];
+
 const REFUSED: Record<string, string> = {
+  ...Object.fromEntries(
+    NEVER_OPENED.map((scheme) => [scheme, `${scheme} の URL は開きません。`]),
+  ),
   "file:": `ローカルファイルはこの経路では開きません。信頼したフォルダの HTML ファイルを「${BROWSER_OPENER_LABELS.builtin}」「${BROWSER_OPENER_LABELS.system}」で開いてください。`,
-  "data:": "data: の URL は開きません。",
-  "blob:": "blob: の URL は開きません。",
-  "javascript:": "javascript: の URL は開きません。",
   [DEVHUB_SCHEME]: "devhub: のリンクは DevHub の中の場所で、外では開きません。",
   [`${PAGE_SCHEME}:`]: "DevHub 自身のページは外では開きません。",
-  "about:": "about: の URL は開きません。",
-  "chrome:": "chrome: の URL は開きません。",
-  "view-source:": "view-source: の URL は開きません。",
-  "devtools:": "devtools: の URL は開きません。",
-  "filesystem:": "filesystem: の URL は開きません。",
 };
 
 /**
@@ -93,7 +101,7 @@ export function namesFile(target: string): boolean {
 
 /** The system browser is given the web's pages only. */
 export function notAWebPage(url: string): string {
-  return `${url} はウェブのページではないため、システムブラウザでは開きません。`;
+  return `${url} は Web ページではないため、システムブラウザでは開きません。`;
 }
 
 /** What opening `url` outside a page is: the one rule. */
@@ -123,17 +131,15 @@ export function pageOutside(
   url: string,
   container: BrowserContainer,
 ):
-  | { readonly kind: "web" }
-  | { readonly kind: "file"; readonly folder: string }
-  | { readonly kind: "refused"; readonly reason: string } {
+  | Extract<OutsideLink, { readonly kind: "web" | "refused" }>
+  | { readonly kind: "file"; readonly folder: string } {
   const link = outsideLink(url);
-  if (link.kind === "web") return { kind: "web" };
+  if (link.kind === "web") return link;
   if (container.kind === "local" && isFileUrl(url) && isHtmlFile(url))
     return { kind: "file", folder: container.folder };
-  return {
-    kind: "refused",
-    reason: link.kind === "refused" ? link.reason : notAWebPage(url),
-  };
+  return link.kind === "refused"
+    ? link
+    : { kind: "refused", reason: notAWebPage(url) };
 }
 
 /**

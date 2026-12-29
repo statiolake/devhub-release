@@ -22,12 +22,15 @@ import type {
 } from "../ipc/pageOverlay";
 import { PageOverlayApp } from "./PageOverlayApp";
 import { pinMark } from "../model/pinMark";
+import type { ShellPageBridge } from "../ipc/contract";
 
 beforeAll(() => {
-  (window as unknown as { devhub: unknown }).devhub = {
-    raiseFailure: () => undefined,
-    onTheme: () => () => undefined,
-  };
+  Object.assign(window, {
+    devhub: {
+      raiseFailure: () => undefined,
+      onTheme: () => () => undefined,
+    } satisfies Partial<ShellPageBridge>,
+  });
 });
 afterEach(cleanup);
 

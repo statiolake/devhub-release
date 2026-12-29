@@ -6,6 +6,7 @@ import { THINKING } from "./activity";
 import type {
   AssistantBlock,
   AssistantEntry,
+  EntryId,
   PlanStep,
   TranscriptEntry,
 } from "../../model/conversation";
@@ -113,16 +114,28 @@ export function PlanChecklist({
   );
 }
 
-export function AssistantView({ entry }: { readonly entry: AssistantEntry }) {
+/**
+ * The copy of a whole answer, at the piece it ends with. Which piece that is
+ * changes with every turn, for one answer or two: it is read here, so that
+ * only this is drawn again at each, and no answer's Markdown is.
+ */
+function AnswerCopy({ id }: { readonly id: EntryId }) {
   const { writeClipboard } = useConversationActions();
   // Read at the click: the answer grows, and the button is not drawn again
   // for it.
   const { ends, source } = useAnswerCopies();
-  const { id } = entry;
   const copyAnswer = useCallback(
     () => writeClipboard(source(id)),
     [writeClipboard, source, id],
   );
+  return ends.has(id) ? (
+    <div className="conversation-message-actions">
+      <CopyButton copy={copyAnswer} label={COPY_ANSWER} />
+    </div>
+  ) : null;
+}
+
+export function AssistantView({ entry }: { readonly entry: AssistantEntry }) {
   // The actions are there from the answer's first block of text, empty as
   // it may still be. They take no room (`messages.css`): they stand
   // over the answer's trailing foot.
@@ -140,11 +153,7 @@ export function AssistantView({ entry }: { readonly entry: AssistantEntry }) {
           />
         ))}
       </RemotePictures>
-      {ends.has(id) ? (
-        <div className="conversation-message-actions">
-          <CopyButton copy={copyAnswer} label={COPY_ANSWER} />
-        </div>
-      ) : null}
+      <AnswerCopy id={entry.id} />
     </div>
   );
 }

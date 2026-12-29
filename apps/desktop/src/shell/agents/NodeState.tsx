@@ -24,10 +24,9 @@ import { retryMark, retryWords } from "../../model/failedAct";
 import { clockTime, dateTime } from "../../model/clockTime";
 
 /** A node's state in words: a task's by the one function, with its number. */
-export function nodeStateWords(node: {
-  readonly state: GraphNodeState;
-  readonly place?: TaskWire["state"];
-}): string {
+export function nodeStateWords(
+  node: Pick<GraphNode, "state" | "place">,
+): string {
   if (node.state === "gate") return GATE_WORD;
   if (node.state === "none") return "";
   return node.place === undefined

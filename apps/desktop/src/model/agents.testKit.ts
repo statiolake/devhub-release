@@ -24,7 +24,7 @@ import type {
   AgentStop,
   TurnFor,
 } from "./agentReading.js";
-import type { AgentStatus, UnreadReason } from "./agentStatus.js";
+import type { AgentStatus } from "./agentStatus.js";
 import type { Close } from "./close.js";
 import type { PermissionAsk, QuestionAsk } from "./conversationReadings.js";
 import type { PromptCache } from "./usage.js";
@@ -83,7 +83,7 @@ export interface AgentSaid
   readonly status?: AgentStatus;
   readonly close?: Close["kind"];
   readonly session?: SessionId;
-  readonly unread?: UnreadReason;
+  readonly unread?: AgentStatus;
   readonly failure?: AgentFailure;
   /** What it stands at (`standing`) where the test says no more than one of these. */
   readonly notRead?: boolean;

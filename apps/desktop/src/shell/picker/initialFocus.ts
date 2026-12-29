@@ -3,10 +3,8 @@
  *
  * Every modal DevHub draws has one thing a person starts typing into — a
  * picker's query field, the review sheet's textarea, the chord sheet itself,
- * which is focusable only so that Escape reaches it — and each of them used to
- * say so with its own mount effect calling `focus()`. One effect per sheet is
- * one place per sheet for the same two things to go wrong, and both of them
- * were measured:
+ * which is focusable only so that Escape reaches it. A mount effect calling
+ * `focus()` is not enough for any of them:
  *
  * - **The element is not there yet.** A mount effect runs once, against
  *   whatever the first render produced. A sheet that draws a spinner until its

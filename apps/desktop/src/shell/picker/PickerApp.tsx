@@ -13,6 +13,7 @@
  * included (the pages are stills while it is up, `window/floats.ts`).
  */
 
+import type { ModalResponse } from "../../ipc/picker";
 import { PickerProvider } from "./PickerContext";
 import { shellBridge } from "../window/bridge";
 import type { ModalRequest, OpenModal } from "../../ipc/modals";
@@ -34,7 +35,7 @@ import { InjectionReview } from "./InjectionReview";
 import { CloseConfirmation } from "./CloseConfirmation";
 import { WorktreeClose } from "./WorktreeClose";
 import { TabPicker } from "./TabPicker";
-import { AgentActions } from "./AgentActions";
+import { AgentActionsSheet } from "./AgentActions";
 import { ChordHelp } from "./ChordHelp";
 import { QuickPick } from "./QuickPick";
 import { RecentlyClosed } from "./RecentlyClosed";
@@ -85,7 +86,7 @@ function reopener(request: ModalRequest): (() => void) | undefined {
 const standing = new Map<string, PickerStood>();
 
 /** Take one modal off screen, with the answer if it asked for one. */
-function closeModal(modal: OpenModal, response?: number | string): void {
+function closeModal(modal: OpenModal, response?: ModalResponse): void {
   const { id, request } = modal;
   const reopen = reopener(request);
   const stood = standing.get(id);
@@ -117,7 +118,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
   // it set going, and by then another may have been closed since.
   const closed = useRef(false);
   const close = useCallback(
-    (response?: number | string) => {
+    (response?: ModalResponse) => {
       if (closed.current) return;
       closed.current = true;
       closeModal({ id, request }, response);
@@ -141,7 +142,7 @@ function Opened({
   close,
 }: {
   readonly modal: OpenModal;
-  readonly close: (response?: number | string) => void;
+  readonly close: (response?: ModalResponse) => void;
 }) {
   const { request } = modal;
   switch (request.kind) {
@@ -201,7 +202,7 @@ function Opened({
       );
     case "agent-actions":
       return (
-        <AgentActions
+        <AgentActionsSheet
           agentId={request.agentId}
           onDismiss={() => {
             close();

@@ -31,6 +31,7 @@
  * per surface, which is why the same list builds this submenu.
  */
 
+import { CLIPBOARD_WORDS } from "../../model/clipboardWords.js";
 import { CLOSE_WORKSPACE } from "../../model/closing.js";
 import { electron } from "../electron.js";
 import { type CommandGround, actsNow } from "./chords.js";
@@ -101,10 +102,10 @@ function editSubmenu(): Electron.MenuItemConstructorOptions[] {
 const EDITING_LABELS: Readonly<Record<string, string>> = {
 	undo: "取り消す",
 	redo: "やり直す",
-	cut: "カット",
-	copy: "コピー",
-	paste: "ペースト",
-	pasteAndMatchStyle: "ペーストしてスタイルを合わせる",
+	cut: CLIPBOARD_WORDS.cut,
+	copy: CLIPBOARD_WORDS.copy,
+	paste: CLIPBOARD_WORDS.paste,
+	pasteAndMatchStyle: `${CLIPBOARD_WORDS.paste}てスタイルを合わせる`,
 	delete: "削除",
 	selectAll: "すべてを選択",
 };
@@ -233,10 +234,10 @@ export function installMenu(next: MenuHost): void {
 /**
  * What the template is a function of, as one string.
  *
- * Everything else in it is fixed. A refresh used to run on every projection
- * change — several times a second while an Agent works — and each one built
- * and installed a whole native menu bar on main's thread, for a bar that said
- * exactly what it said before.
+ * Everything else in it is fixed. A refresh is asked for at every projection
+ * change — several times a second while an Agent works — and building and
+ * installing a whole native menu bar is main's thread's work, so a bar that
+ * would say what it says already is not built.
  */
 export function menuKey(
 	focused: ReturnType<MenuHost["focusedWindow"]>,

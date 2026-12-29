@@ -3,6 +3,7 @@
  * over its field.
  */
 
+import { IconButton } from "../components/IconButton";
 import { dataUrl } from "../../model/bytes";
 import type { SentImage } from "../../model/conversation";
 import { notAPicture, pictureKindOf, sentAsIs } from "../../model/pictures";
@@ -70,20 +71,19 @@ function dataUrlOf(file: File, name: string): Promise<string> {
   });
 }
 
-/**
- * Thumbnails of attached images, each with its own Remove (the
- * Orchestrator's composers draw theirs with it too).
- */
-export function Attachments({
-  images,
-  remove,
-  notKept,
-}: {
+/** The pictures a message being written has, and how one is taken off. */
+export interface AttachedPictures {
   readonly images: readonly SentImage[];
   readonly remove: (image: SentImage) => void;
   /** What is said of those that are not kept with the draft. */
   readonly notKept: readonly string[];
-}) {
+}
+
+/**
+ * Thumbnails of attached images, each with its own Remove (the
+ * Orchestrator's composers draw theirs with it too).
+ */
+export function Attachments({ images, remove, notKept }: AttachedPictures) {
   if (images.length === 0) return null;
   return (
     <>
@@ -91,16 +91,15 @@ export function Attachments({
         {images.map((image, index) => (
           <li key={index} className="conversation-attachment">
             <ImageView image={image} />
-            <button
-              type="button"
-              className="mac-icon-button conversation-attachment-remove"
-              data-size="small"
-              aria-label={`${image.label} を削除`}
-              title="削除"
-              onClick={() => remove(image)}
+            <IconButton
+              small
+              className="conversation-attachment-remove"
+              label={`${image.label} を削除`}
+              tip="削除"
+              onPress={() => remove(image)}
             >
               ×
-            </button>
+            </IconButton>
           </li>
         ))}
       </ul>

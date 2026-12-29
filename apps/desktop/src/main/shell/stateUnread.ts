@@ -13,7 +13,7 @@
 import { fileManager } from "../../model/machineName.js";
 import { AGENT_NAME_MAX } from "../../model/agentName.js";
 import type { Mend, Mended } from "../../model/stateReading.js";
-import type { LoadMetadata } from "../storage/stateStore.js";
+import { type LoadMetadata, stateWhole } from "../storage/stateStore.js";
 import { electron } from "../electron.js";
 import type { BoardNotice } from "./noticeBoard.js";
 
@@ -22,22 +22,25 @@ const putBack = (what: string, path: string) =>
 	`元に戻すには、DevHub を終了し、${what}を直して ${path} に置いてから起動してください。`;
 
 export function stateUnread(
-	{ origin, corruptionDetail, setAside, recoveryReason }: LoadMetadata,
+	metadata: LoadMetadata,
 	path: string,
 ): BoardNotice | undefined {
+	const { origin, corruptionDetail, setAside, recoveryReason } = metadata;
+	if (stateWhole(metadata) || recoveryReason === undefined) return undefined;
 	const [first] = setAside;
-	if (recoveryReason === undefined || first === undefined) return undefined;
 	return {
 		// A fact for as long as this run lasts.
 		key: "state-unread",
-		summary: `ワークスペースとエージェントの記録を読み取れなかったため、${origin === "backup" ? "ひとつ前の記録で" : "空の状態で"}起動しました。`,
+		summary: `ワークスペースとエージェントの記録${first === undefined ? "がなかった" : "を読み取れなかった"}ため、${origin === "backup" ? "ひとつ前の記録で" : "空の状態で"}起動しました。`,
 		detail: [
 			`${origin === "backup" ? "その記録にない" : "以前の"}エージェントのセッションは終了せず、下書きや送信待ちのメッセージも残しています。タスクのエージェントは、会話を再開すると、残っているセッションを先に終了します。タスクのないエージェントは動き続けるため、同じ会話を再開すると二重に動きます。`,
-			`${putBack(`${setAside.join(" または ")} `, path)}`,
+			...(first === undefined
+				? []
+				: [putBack(`${setAside.join(" または ")} `, path)]),
 			"戻さずに次に起動すると、残っているセッションは終了し、下書きとメッセージも削除されます。",
 		].join("\n"),
 		...(corruptionDetail === undefined ? {} : { technical: corruptionDetail }),
-		actions: [shows(first)],
+		...(first === undefined ? {} : { actions: [shows(first)] }),
 	};
 }
 

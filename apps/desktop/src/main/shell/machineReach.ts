@@ -5,7 +5,7 @@
  * alone to say (`Runtime.silence`): here is only when that is told.
  */
 
-import { RETRY_LABEL } from "../../model/noticeWords.js";
+import { RETRY_LABEL, SIGN_IN_AGAIN_LABEL } from "../../model/noticeWords.js";
 import {
 	type MachineId,
 	machineIdOf,
@@ -37,6 +37,7 @@ import {
 	workspaceMachines,
 } from "./workspaceMachines.js";
 import { isThisMachine } from "../../model/machineId.js";
+import type { MachineRounds } from "./machineRounds.js";
 
 export interface MachineReachPorts {
 	/** The model as it is when asked. */
@@ -45,7 +46,7 @@ export interface MachineReachPorts {
 	readonly notices: Notices;
 	readonly devhubCommands: Pick<DevhubCommands, "forget">;
 	/** The next round over a machine's Agents, now. */
-	readonly wakeAgents: (machine: MachineId) => void;
+	readonly wakeAgents: MachineRounds["wake"];
 	readonly clock: Pick<Clock, "after">;
 }
 
@@ -79,7 +80,7 @@ export function machineNoticeKey(machine: MachineId): string {
  * What the person is told of a machine: it does not answer, or it does and
  * how its Agents are cannot be read there (its tmux is stuck, say).
  */
-type Trouble = "silent" | "unread";
+type MachineTrouble = "silent" | "unread";
 
 /** What stands between DevHub and each machine, as conditions the person sees. */
 export class MachineReach {
@@ -87,7 +88,7 @@ export class MachineReach {
 	/** What is told of each machine now. `pressed`: because they pressed, waiting for nothing. */
 	readonly #told = new Map<
 		MachineId,
-		{ readonly trouble: Trouble; readonly pressed: boolean }
+		{ readonly trouble: MachineTrouble; readonly pressed: boolean }
 	>();
 	/** A machine whose trouble is not what is told, until that has settled: how to stop waiting. */
 	readonly #settling = new Map<MachineId, () => void>();
@@ -112,7 +113,7 @@ export class MachineReach {
 			this.#tell(machine, undefined);
 		},
 		unreachable: (machine, failure) => {
-			this.#pressFailed(machine, failure, "再サインイン");
+			this.#pressFailed(machine, failure, SIGN_IN_AGAIN_LABEL);
 		},
 	});
 	readonly #stopHearingSignIns = onTailscaleSignInChanged((machine) => {
@@ -131,6 +132,7 @@ export class MachineReach {
 	 */
 	readonly #stopHearingSsh = onSshNotice(({ kind, of = "", text }) => {
 		this.#ports.notices.stands(`ssh:${kind}:${of}`, text, {
+			kind: "ssh",
 			summary: SSH_NOTICE_SUMMARIES[kind],
 			detail: "リモートのマシンに接続できないことがあります。",
 		});
@@ -181,7 +183,7 @@ export class MachineReach {
 	 * one waiting on a Tailscale sign-in, or whose sign-in did not finish,
 	 * nothing here: that notice says why and what to do.
 	 */
-	#troubleOf(machine: MachineId): Trouble | undefined {
+	#troubleOf(machine: MachineId): MachineTrouble | undefined {
 		if (this.#signIns.stands(machine)) return undefined;
 		const followed = agentMachines(this.#ports.model()).has(machine);
 		if (silenceOn(machine) !== undefined)
@@ -194,7 +196,7 @@ export class MachineReach {
 	/** Tell the person `trouble` of `machine`, or that it is over. */
 	#tell(
 		machine: MachineId,
-		trouble: Trouble | undefined,
+		trouble: MachineTrouble | undefined,
 		pressed?: string,
 	): void {
 		this.#settling.get(machine)?.();
@@ -210,6 +212,7 @@ export class MachineReach {
 		const why = this.#unread.get(machine);
 		this.#ports.notices.report({
 			key: machineNoticeKey(machine),
+			kind: "machine",
 			...(trouble === "silent"
 				? {
 						summary: machineCalled(runtime.names, "から応答がありません。"),

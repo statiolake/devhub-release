@@ -3,24 +3,36 @@
  * its agents, their conversations and GitHub's reading faked (`world`), and
  * what the tests of its parts ask of it.
  */
+import type { ModelContext } from "../../model/modelContext.js";
+import { isTask } from "../../model/subject.js";
+import {
+	sameCondition,
+	conditionSaid,
+	marksText,
+} from "../../model/condition.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { HandClock } from "../../model/clock.testKit.js";
 import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
-import { type RaisedByDevhub } from "./troubles.js";
+import type { RaisedByDevhub } from "./troubles.js";
 import { escalationsShown } from "./boardWire.testKit.js";
-import type { SessionId, AgentId } from "../../model/ids.js";
+import { sessionId, type SessionId, type AgentId } from "../../model/ids.js";
 import type { AgentLastTurn } from "../../model/agentReading.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
 import type { Agent } from "../../model/agent.js";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
-import { taskSubject } from "../../model/subject.js";
-import { knownItem } from "../../model/github.testKit.js";
+import { itemAt, knownItem } from "../../model/github.testKit.js";
 import type {
 	EscalationId,
 	TaskId,
 	TroubleId,
 } from "../../model/orchestrationIds.js";
-import { linkKey, type KnownItem, gitHubItemUrl } from "../../model/github.js";
+import {
+	type GitHubItem,
+	type GitHubItemId,
+	type KnownItem,
+	gitHubItemUrl,
+	itemId,
+} from "../../model/github.js";
 import type { TaskAgentPlace } from "../../model/taskAgents.js";
 import type { BrowserAskOf } from "../browser/browserAgents.js";
 import type { CredentialQuestion } from "../secrets/credentials.js";
@@ -69,6 +81,11 @@ import {
 import { troubleOpen, type Trouble } from "../../model/troubles.js";
 import { ConversationFake } from "./conversationFake.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import {
+	type Escalation,
+	type EscalationState,
+	escalationState,
+} from "../../model/escalations.js";
 
 /** The member a test's question is raised for when it names none: the last one active. */
 function lastActive(agents: readonly TaskAgent[]): AgentId | undefined {
@@ -136,10 +153,47 @@ export const withoutMemory = (text: string): string =>
  * An open Agent of a world, as the test says it (`AgentSaid`), with what
  * DevHub's browser and its secrets ask for it.
  */
-export interface WorldAgent extends AgentSaid {
+interface WorldAgentSaid extends AgentSaid {
 	readonly browserAsk?: Omit<BrowserAskOf, "workspaceId">;
 	readonly credentialQuestions?: readonly CredentialAsked[];
 }
+
+/** One of the world's agents, which a test changes as its CLI would. */
+export type WorldAgent = {
+	-readonly [Name in keyof WorldAgentSaid]: WorldAgentSaid[Name];
+};
+
+/** The world's agent `id`, to read or to change. */
+export function agentIn(
+	run: { readonly agents: readonly WorldAgent[] },
+	id: AgentId,
+): WorldAgent {
+	const found = run.agents.find((one) => one.id === id);
+	if (found === undefined) throw new Error(`no agent ${id} in this world`);
+	return found;
+}
+
+/** The world's agent `id` is closed: nobody has it open any more. */
+export function closeIn(
+	run: { readonly agents: WorldAgent[] },
+	id: AgentId,
+): void {
+	run.agents.splice(run.agents.indexOf(agentIn(run, id)), 1);
+}
+
+/** An Agent opened at rest beside the world's own, a fork unless named otherwise. */
+export const aWorldAgent = (
+	id: AgentId,
+	over: Partial<WorldAgent> = {},
+): WorldAgent => ({
+	id,
+	name: "fork",
+	workspaceId: aWorkspaceId("w"),
+	status: "idle",
+	close: "idle",
+	presentation: "gui",
+	...over,
+});
 
 /** What an escalation reads of a question about a secret. */
 export type CredentialAsked = Pick<
@@ -195,13 +249,8 @@ export function troubleFor(
 ): TroubleId | undefined {
 	return run.service.troubles
 		.all()
-		.find(
-			(one) =>
-				troubleOpen(one) &&
-				one.condition?.subject === notice.subject &&
-				one.condition.kind === notice.kind &&
-				one.condition.marks === notice.marks,
-		)?.id;
+		.find((one) => troubleOpen(one) && sameCondition(one.condition, notice))
+		?.id;
 }
 
 /** Task `id`'s rows of the ledger to its member: its observations. */
@@ -225,7 +274,7 @@ export function memberKeys(
 ): string[] {
 	return forMemberOf(run, id)
 		.filter((one) => OBSERVED_KINDS.has(one.kind))
-		.map((one) => `${one.kind} ${one.marks}`);
+		.map(conditionSaid);
 }
 
 /**
@@ -315,7 +364,7 @@ export function closeInStore(
 	id: TaskId,
 	note = "済み",
 ): void {
-	run.store.close(id, { how: "完了", note: note }, Date.now());
+	run.store.close(id, { what: "完了", note: note }, Date.now());
 	run.service.observe();
 }
 
@@ -328,7 +377,7 @@ export function withPulls(
 	task: Task,
 	pulls: readonly string[],
 ): Task {
-	return run.store.syncPulls(task.id, pulls, task.updatedAt);
+	return run.store.syncPulls(task.id, pulls.map(itemAt), task.updatedAt);
 }
 
 /**
@@ -372,13 +421,9 @@ export function stalls(run: {
 		.all()
 		.filter(troubleOpen)
 		.flatMap((one) =>
-			one.condition?.kind === "task_stalled"
-				? [
-						[
-							Number(one.condition.subject.replace(/^task /u, "")),
-							one.condition.marks,
-						] as const,
-					]
+			one.condition?.kind === "task_stalled" &&
+			one.condition.subject.kind === "task"
+				? [[one.condition.subject.id, marksText(one.condition)] as const]
 				: [],
 		);
 }
@@ -392,7 +437,7 @@ export function causes(run: {
 		.filter(troubleOpen)
 		.flatMap((one) =>
 			one.condition?.kind === "shared_cause"
-				? [[one.condition.marks, one.tasks ?? []] as const]
+				? [[marksText(one.condition), one.tasks ?? []] as const]
 				: [],
 		);
 }
@@ -447,8 +492,8 @@ export function world(
 		sessionsRead?: () => boolean;
 		/** The launches waiting on the person's trust answer; absent: none. */
 		startsAwaitingTrust?: OrchestratorServicePorts["startsAwaitingTrust"];
-		/** The orchestrator's context (`contextKey`); absent: unknown. */
-		context?: string;
+		/** The orchestrator's context; absent: unknown. */
+		context?: ModelContext;
 		/** The store it starts on (a restart); absent: a new one. */
 		store?: TaskStore;
 		/** The leader not listed yet (a restart before it is up); absent: listed. */
@@ -568,7 +613,6 @@ export function world(
 	}[] = [];
 	/** Where the person's pictures are kept (`keepPictures`). */
 	const devhubRoot = makeTempDir("devhub-pictures-");
-	const read: [string, number][] = [];
 	const agents: WorldAgent[] = (
 		options.leaderUnlisted === true ? [WORKER, OTHER] : [ORCH, WORKER, OTHER]
 	).map((id) => ({
@@ -580,7 +624,7 @@ export function world(
 		presentation: "gui",
 		...(id === WORKER ? options.worker : {}),
 		...(id === ORCH && options.context !== undefined
-			? { contextKey: options.context }
+			? { modelContext: options.context }
 			: {}),
 	}));
 	const invariant = {
@@ -594,6 +638,7 @@ export function world(
 		cards: [] as KnownItem[],
 		/** When GitHub last gave a card, by key (`cardReadAt`): a `readCard` that worked, or what the test says a pass read. */
 		readAt: new Map<string, number>(),
+		renamed: new Map<GitHubItemId, GitHubItem>(),
 	};
 	const store = options.store ?? TaskStore.inMemory();
 	/**
@@ -647,8 +692,9 @@ export function world(
 			return ask && { ...ask, workspaceId: aWorkspaceId("w") };
 		},
 		credentialQuestions: (id) =>
-			(agents.find((one) => one.id === id)?.credentialQuestions ??
-				[]) as readonly CredentialQuestion[],
+			(agents.find((one) => one.id === id)?.credentialQuestions ?? []).map(
+				(asked) => ({ ...asked, card: { agentId: id } }) as CredentialQuestion,
+			),
 		settings: () => ({
 			...DEFAULT_ORCHESTRATOR,
 			events: options.events ?? ["*"],
@@ -675,12 +721,12 @@ export function world(
 					: { projects: ["acme/7"], workflows: options.workflows }),
 			},
 		}),
-		readCard: async (url) => {
-			const read = await options.readCard?.(url);
-			invariant.readAt.set(linkKey(url), clock.now());
+		readCard: async (item) => {
+			const read = await options.readCard?.(gitHubItemUrl(item));
+			invariant.readAt.set(itemId(item), clock.now());
 			return read;
 		},
-		deliver: (agent, text, pictures, origin, noLonger) => {
+		deliver: (agent, { text, pictures, origin }, noLonger) => {
 			to.push({
 				agent,
 				text,
@@ -734,7 +780,6 @@ export function world(
 			agents.some((one) => one.id === agentId)
 				? (conversation(agentId).wordsAfter(told) ?? "not_found")
 				: "gone",
-		acknowledged: (agentId, id) => read.push([agentId, id]),
 		// Its CLI ends the turn at its next checkpoint, a moment later.
 		interruptTurn: async (agentId) => {
 			await Promise.resolve();
@@ -747,6 +792,7 @@ export function world(
 			...(invariant.due === undefined ? {} : { due: invariant.due }),
 			items: invariant.items,
 			cards: invariant.cards,
+			renamed: invariant.renamed,
 		}),
 		// On, as the tests below were written; a launch starts off.
 		mode: options.mode ?? "full",
@@ -948,7 +994,6 @@ export function world(
 		notices,
 		sent,
 		to,
-		read,
 		clock,
 		raiseDraft,
 		raiseInTurn,
@@ -993,6 +1038,75 @@ export const ISSUE_9_ELSEWHERE: KnownItem = knownItem(
 	"https://github.com/acme/app/issues/9",
 	{ title: "upstream", assignedToMe: false, assignees: ["carol"] },
 );
+
+/** A new task with `member` on it. */
+export function taskWithMember(
+	run: { readonly service: OrchestratorService },
+	fields: Parameters<OrchestratorService["tasks"]["newTask"]>[0],
+	member: AgentId = WORKER,
+): Task {
+	const task = run.service.tasks.newTask(fields);
+	run.service.tasks.bindTask(task.id, member);
+	return task;
+}
+
+/** What was sent to `agent` holding `words`, oldest first. */
+export const toldTo = (
+	run: Pick<ReturnType<typeof world>, "to">,
+	agent: AgentId,
+	words = "",
+): ReturnType<typeof world>["to"] =>
+	run.to.filter((one) => one.agent === agent && one.text.includes(words));
+
+/** The leader's lines about a member's question (`member.question`). */
+export const questionLines = (
+	run: Pick<ReturnType<typeof world>, "sent">,
+): readonly string[] =>
+	run.sent.filter((one) => one.includes("[member.question]"));
+
+/** A question on task `taskId`, as the leader raises one: a test names what its case is about. */
+export const aRaise = (
+	taskId: TaskId,
+	over: Partial<Parameters<Escalations["raise"]>[0]> = {},
+): Parameters<Escalations["raise"]>[0] => ({
+	origin: "leader",
+	kind: "question",
+	recommendation: REC,
+	taskId,
+	title: "本番DB",
+	markdown: BODY,
+	...over,
+});
+
+/** A question on task `taskId`, as its member WORKER raises one: a test names what its case is about. */
+export const aMemberRaise = (
+	taskId: TaskId,
+	over: Partial<Parameters<Escalations["raise"]>[0]> = {},
+): Parameters<Escalations["raise"]>[0] => ({
+	origin: "member",
+	agentId: WORKER,
+	kind: "question",
+	taskId,
+	title: "本番DB",
+	markdown: BODY,
+	...over,
+});
+
+/** A member's report of a trouble on task `taskId` (WORKER's, it blocking): a test names what its case is about. */
+export const aReport = (
+	taskId: TaskId,
+	over: Partial<
+		Parameters<OrchestratorService["troubles"]["fileTrouble"]>[0]
+	> = {},
+): Parameters<OrchestratorService["troubles"]["fileTrouble"]>[0] => ({
+	taskId,
+	blocking: true,
+	title: "worktree を作れない",
+	markdown: "壊れた",
+	origin: "member",
+	raisedBy: WORKER,
+	...over,
+});
 
 /** What "yes" does: a recommendation that touches nothing else. */
 export const REC = { text: "推奨どおりに進める", reversible: true } as const;
@@ -1082,9 +1196,7 @@ export function startFailedOf(
 ): Row | undefined {
 	return run.store
 		.rows()
-		.find(
-			(one) => one.kind === "start_failed" && one.subject === taskSubject(id),
-		);
+		.find((one) => one.kind === "start_failed" && isTask(one.subject, id));
 }
 
 /** A start of a new Agent for task `task`, as the leader types it. */
@@ -1103,4 +1215,47 @@ export const newAgent = (task: TaskId): StartCommand => ({
 export function raisedNow(raised: RaisedByDevhub): Trouble {
 	if (raised.kind !== "raised") throw new Error(`not raised: ${raised.kind}`);
 	return raised.trouble;
+}
+
+/** A task to put its Issue's API in order, linked to that Issue. */
+export const issueTask = (
+	run: { readonly service: Pick<OrchestratorService, "tasks"> },
+	link: string = ISSUE_URL,
+): Task => run.service.tasks.newTask({ title: "API整理", issue: itemAt(link) });
+
+/** Where the escalation `one` stands now. */
+export const stateOf = (
+	run: { readonly service: Pick<OrchestratorService, "escalations"> },
+	one: Pick<Escalation, "id">,
+): EscalationState => {
+	const now = run.service.escalations.byId(one.id);
+	if (now === undefined) throw new Error(`no escalation ${one.id}`);
+	return escalationState(now);
+};
+
+/** The worker as it is observed at work: named, its first session `s-1`. */
+export const observeWorker = (run: Parameters<typeof observeAll>[0]): void =>
+	observeAll(run, [
+		followed(WORKER, {
+			name: "worker",
+			named: true,
+			session: sessionId("s-1"),
+		}),
+	]);
+
+/** The orchestrator's own Agent, at rest: it takes what it is sent at once. */
+export const theOrchestrator = (
+	id: AgentId = ORCH,
+	over: Partial<WorldAgent> = {},
+): WorldAgent => aWorldAgent(id, { name: "orchestrator", ...over });
+
+/** A turn of `agent` seen from its beginning to its end. */
+export async function aTurnOf(
+	run: Pick<ReturnType<typeof world>, "status">,
+	agent: AgentId,
+): Promise<void> {
+	run.status(agent, "working");
+	await nextMoment();
+	run.status(agent, "idle");
+	await nextMoment();
 }

@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { readSheet } from "../../../test/sheet";
+import { readSheet, bodyFor, rulesOf } from "../../../test/sheet";
 
 /*
  * One document draws every region, and a region drawn later (the
@@ -11,13 +11,8 @@ import { readSheet } from "../../../test/sheet";
  * main once did by lifting the popup's view over the others.
  */
 
-function rule(file: string, selector: string): string {
-  const css = readSheet(file);
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-  const found = new RegExp(`(?:^|\\n)${escaped}\\s*\\{[^}]*\\}`, "u").exec(css);
-  if (found === null) throw new Error(`${selector} is not in ${file}`);
-  return found[0];
-}
+const rule = (file: string, selector: string) =>
+  bodyFor(readSheet(file), selector);
 
 /*
  * The popups drawn in a frame: clipped by their region to it, over what
@@ -78,11 +73,14 @@ describe("what is over a browser's page", () => {
   });
 
   it("is never a tree's ground: the tree, a browser's pane and the Editor's region paint nothing under their places and take no pointer there, and what they draw takes it back", () => {
-    const passThrough = rule(
-      "src/shell/window/document.css",
-      `.region[data-region="tree"],\n.region[data-region="page"][data-of="browser"],\n.region[data-region="editor"]`,
-    );
-    expect(passThrough).toContain("pointer-events: none;");
+    for (const region of [
+      `.region[data-region="tree"]`,
+      `.region[data-region="page"][data-of="browser"]`,
+      `.region[data-region="editor"]`,
+    ])
+      expect(rule("src/shell/window/document.css", region)).toContain(
+        "pointer-events: none;",
+      );
     // A pane is a card: its page paints the card's ground, and a browser's
     // pane takes that back (below), by a rule that is the more specific one.
     // What is inside the card paints no ground of its own under a place.
@@ -92,12 +90,15 @@ describe("what is over a browser's page", () => {
     expect(
       rule("src/shell/pane/panePage.css", `.pane-page[data-of="browser"]`),
     ).toContain("background: transparent;");
-    expect(
-      rule(
-        "src/shell/pane/panePage.css",
-        ".pane-tree .devhub-tabs,\n.pane-placeholder,\n.pane-border,\n.pane-handle",
-      ),
-    ).toContain("pointer-events: auto;");
+    for (const over of [
+      ".pane-tree .devhub-tabs",
+      ".pane-placeholder",
+      ".pane-border",
+      ".pane-handle",
+    ])
+      expect(rule("src/shell/pane/panePage.css", over)).toContain(
+        "pointer-events: auto;",
+      );
     expect(
       rule("src/shell/pageHost/pageHost.css", ".browser-pane"),
     ).not.toContain("background");
@@ -130,10 +131,9 @@ describe("what is over a browser's page", () => {
    */
   it("declares app-region on no region itself, only on its cover", () => {
     const declaring = (file: string): string[] => {
-      const css = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//gu, "");
-      return [...css.matchAll(/([^{}]+)\{([^}]*)\}/gu)]
-        .filter((m) => m[2]?.includes("app-region") === true)
-        .map((m) => (m[1] ?? "").trim());
+      return rulesOf(readFileSync(file, "utf8"))
+        .filter(({ body }) => body.includes("app-region"))
+        .map(({ selector }) => selector);
     };
     expect(declaring("src/shell/window/document.css")).toEqual([
       ".region:not([data-hidden]) > .region-no-drag",

@@ -65,6 +65,13 @@ describe("what a retired word is replaced by", () => {
 		]);
 	});
 
+	it("ends as a sentence: who prints one puts its full stop", () => {
+		const cut = Object.values(RETIRED_WORDS)
+			.flatMap((words) => Object.values<string>(words))
+			.filter((said) => /(?:[りしてで、]|とき)$/u.test(said));
+		expect(cut).toEqual([]);
+	});
+
 	it("is a rule's kind or a key, where a retired event names one alone", () => {
 		for (const [word, said] of Object.entries(RETIRED_EVENTS))
 			for (const name of quoted(said))

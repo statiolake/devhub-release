@@ -1,5 +1,5 @@
-import type { AgentId } from "../../model/ids.js";
-import { type CardHeads } from "./cardHeads.js";
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
+import type { CardHeads } from "./cardHeads.js";
 import type { Agent } from "../../model/agent.js";
 import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import type { TaskPlan } from "./taskPlan.js";
@@ -7,16 +7,19 @@ import type { TaskEndings } from "./taskEndings.js";
 import type { Answers } from "./answers.js";
 import type { ScreeningRounds } from "./screening.js";
 import type { StalledTasks } from "./stalledTasks.js";
-import { type Task } from "../../model/tasks.js";
+import type { Task } from "../../model/tasks.js";
 import { agentsByTask } from "../../model/taskPresence.js";
 import { taskStateOf, type TaskState } from "../../model/taskState.js";
-import { type Moment, type TaskMoment } from "../../model/taskMoment.js";
+import type { Moment, TaskMoment } from "../../model/taskMoment.js";
 import type { MemberRuns } from "./runBackground.js";
 import type { OrchestratorModeControl } from "./mode.js";
 import { rowsOf } from "../../model/row.js";
 import { NetworkWatch } from "./networkWatch.js";
-import { taskSubject } from "../../model/subject.js";
-import { troubleOpen, troubleOn } from "../../model/troubles.js";
+import {
+	troubleOpen,
+	troubleOn,
+	troubleRaisedOn,
+} from "../../model/troubles.js";
 import type { TaskStore } from "./taskStore.js";
 import { factsRead } from "./invariant.js";
 import { eventTasks } from "./forkDelivery.js";
@@ -58,7 +61,8 @@ export function stateIn(moment: OpenTasks, id: TaskId): TaskState {
 	return taskStateOf(task);
 }
 
-export interface TaskStatesPorts {
+export interface TaskStatesPorts
+	extends Pick<OrchestratorLoop, "leader" | "now"> {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
@@ -82,12 +86,10 @@ export interface TaskStatesPorts {
 	readonly cardReads: CardReads;
 	readonly rereads: CardRereads;
 	readonly tasks: TaskPlan;
-	readonly orchestratorAgentId: () => AgentId | undefined;
 	readonly endings: () => TaskEndings;
 	readonly answers: () => Answers;
 	readonly screening: () => ScreeningRounds;
 	readonly stalls: StalledTasks;
-	readonly now: () => number;
 }
 
 /**
@@ -138,7 +140,7 @@ export class TaskStates {
 			taken: agentsByTask(this.ports.store.tasks(), agents),
 			sessionsRead: host.sessionsRead(),
 			plan: this.ports.tasks.plan(),
-			leader: this.ports.orchestratorAgentId(),
+			leader: this.ports.leader(),
 			leaderStarting: telling.leaderReach() === "starting",
 			off: this.ports.mode.mode === "off",
 			away: network.away,
@@ -174,7 +176,6 @@ export class TaskStates {
 		const taken = now.taken.get(task.id) ?? [];
 		const rows = rowsOf(store.rows(), task.id);
 		const forks = this.ports.leaderTurns.forks;
-		const subject = taskSubject(task.id);
 		return {
 			task,
 			now,
@@ -189,7 +190,7 @@ export class TaskStates {
 				.filter(
 					(one) =>
 						troubleOpen(one) &&
-						(troubleOn(one, task.id) || one.condition?.subject === subject),
+						(troubleOn(one, task.id) || troubleRaisedOn(one, task.id)),
 				),
 			cleaning: this.ports.endings().cleaning(task.id),
 			runs: this.ports.runs.fields(task.id),

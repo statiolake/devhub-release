@@ -8,6 +8,7 @@
 
 import { sha256Hex } from "../../model/sha256.js";
 import { isRecord } from "../../model/record.js";
+import { setCapped } from "../../model/setCapped.js";
 import { join } from "node:path";
 import { KeptFile } from "../storage/keptFile.js";
 import type { FileSaid } from "../storage/fileSaid.js";
@@ -45,13 +46,7 @@ export class SaidNotices implements SaidStates {
 	}
 
 	keep(key: string, state: string): void {
-		const said = this.#said.value;
-		said.delete(key);
-		said.set(key, hashOf(state));
-		for (const oldest of said.keys()) {
-			if (said.size <= SAID_LIMIT) break;
-			said.delete(oldest);
-		}
+		setCapped(this.#said.value, key, hashOf(state), SAID_LIMIT);
 		this.#said.changed();
 	}
 

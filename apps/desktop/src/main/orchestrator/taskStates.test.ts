@@ -1,3 +1,4 @@
+import { itemAt } from "../../model/github.testKit.js";
 import { describe, expect, it } from "vitest";
 import { ISSUE_URL, issue, world } from "./orchestratorWorld.testKit.js";
 
@@ -14,11 +15,11 @@ describe("a task's moment is read off what stands now, not off the last pass", (
 			return facts;
 		};
 		expect(read({ title: "no card" })).toBe(true);
-		expect(read({ title: "read", issue: ISSUE_URL })).toBe(true);
+		expect(read({ title: "read", issue: itemAt(ISSUE_URL) })).toBe(true);
 		expect(
 			read({
 				title: "not read",
-				issue: "https://github.com/acme/web/issues/999",
+				issue: itemAt("https://github.com/acme/web/issues/999"),
 			}),
 		).toBe(false);
 	});

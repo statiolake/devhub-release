@@ -3,18 +3,21 @@
  * task itself.
  */
 
-import type { AgentId, WorkspaceId } from "../../model/ids";
 import { isChord } from "../../model/keyPress";
 import { taskMark } from "../../model/orchestrationIds";
 import { TASK_WORKSPACE_KEY } from "../../model/extensions/manifest";
 import { typesText } from "../typesText";
 import { gitHubItemUrl } from "../../model/github";
-import { escalationRef } from "../../model/raised";
-import type { TaskWire } from "../../ipc/orchestratorBoard";
+import { escalationRef, troubleRef } from "../../model/raised";
+import type { TaskWire, TroubleWire } from "../../ipc/orchestratorBoard";
 import { taskPlaces, useTaskLinks, useTaskWorkspaces } from "./taskPlaces";
 import { useItemMenus } from "./OrchestratorLinks";
 import { linksBesides, taskItems } from "./taskItems";
-import { TaskPlaceChips, type TaskPlaceChipsProps } from "./TaskAgents";
+import {
+  TaskPlaceChips,
+  type TaskPlaceChipsProps,
+  type TaskPlacePresses,
+} from "./TaskAgents";
 import { IssueItemLink, PullItemLink } from "./ItemRow";
 import { takeTaskKey, taskEntryButtons, useTaskOffers } from "./TaskEntries";
 import { useAgentsPart } from "./AgentsContext";
@@ -25,7 +28,7 @@ import { useAnswerSubject } from "./taskQuestion";
 import type { AnswerSubject } from "./orchestratorMemory";
 import type { ThreadPlaces } from "./orchestratorRichText";
 import { troubleActions, Troubles } from "./OrchestratorTroubles";
-import { QuestionBody, QuestionCard } from "./QuestionReport";
+import { QuestionCard } from "./QuestionReport";
 
 /**
  * Where a task is and what it is about, under its popover's head, in one
@@ -79,12 +82,8 @@ function TaskFacts({
 }
 
 /** A task's popover, and what its links open. */
-interface TaskOpens {
+export interface TaskOpens extends TaskPlacePresses {
   readonly task: TaskWire;
-  /** An agent pill: jump to it (the popover stays its entry's). */
-  readonly onFocusAgent: (agentId: AgentId) => void;
-  /** Its Workspace selected, as the sidebar does. */
-  readonly onFocusWorkspace: (workspaceId: WorkspaceId) => void;
   readonly onOpenTask: (task: TaskWire) => void;
 }
 
@@ -158,7 +157,7 @@ export function TaskPopoverBody({
   task,
   now,
   workspaces,
-  root,
+  orchestratorFolder,
   onAnswered,
   onFocusAgent,
   onFocusWorkspace,
@@ -167,7 +166,7 @@ export function TaskPopoverBody({
   readonly now: number;
   /** For what is raised's body: where its relative paths and pictures are. */
   readonly workspaces: AppSnapshotWire["workspaces"];
-  readonly root: string | undefined;
+  readonly orchestratorFolder: string | undefined;
   readonly onAnswered: () => void;
 }) {
   const { subject, settled } = useAnswerSubject(task);
@@ -188,7 +187,7 @@ export function TaskPopoverBody({
       trouble={trouble}
       onSettled={settled}
       now={now}
-      places={taskPlaces(task, workspaces, root)}
+      places={taskPlaces(task, workspaces, orchestratorFolder)}
       onAnswered={onAnswered}
       onFocusAgent={onFocusAgent}
       onFocusWorkspace={onFocusWorkspace}
@@ -220,7 +219,7 @@ function QuestionDetails({
   /** The question answered (`useAnswerSubject`), when one is. */
   readonly subject: AnswerSubject | undefined;
   /** Else the trouble that stands. */
-  readonly trouble: NonNullable<TaskWire["troubles"]>[number] | undefined;
+  readonly trouble: TroubleWire | undefined;
   /** The person sent, discarded or put aside the answer. */
   readonly onSettled: () => void;
   readonly now: number;
@@ -260,7 +259,7 @@ function QuestionDetails({
           links={linksBesides(question.links, taskItems(task).keys)}
           now={now}
           places={places}
-          target={links(question.agentId)}
+          linkTarget={links(question.agentId)}
         />
       )}
       {trouble === undefined ? null : (
@@ -268,13 +267,8 @@ function QuestionDetails({
           reports={[trouble]}
           now={now}
           place="popover"
-          body={(markdown) => (
-            <QuestionBody
-              markdown={markdown}
-              places={places}
-              linkTarget={links(undefined)}
-            />
-          )}
+          places={places}
+          linkTarget={links(undefined)}
         />
       )}
       {/* Held at the popover's foot while what was raised scrolls above
@@ -285,7 +279,7 @@ function QuestionDetails({
         key={
           trouble === undefined
             ? escalationRef(question!.id)
-            : `trouble ${String(trouble.id)}`
+            : `${troubleRef(trouble.id)}`
         }
         task={task}
         question={question}

@@ -26,8 +26,7 @@ import {
 	type DiagnosticCode,
 	type Close,
 } from "../../model/close.js";
-import { Workspace, type WorkspaceState } from "../../model/workspace.js";
-import { workspaceLocation } from "../../model/location.js";
+import { type WorkspaceState } from "../../model/workspace.js";
 import { DomainError, DomainErrorCode } from "../../model/domainError.js";
 import {
 	agentProfilesWire,
@@ -46,65 +45,37 @@ import type {
 	WorkspaceSnapshot,
 } from "../../model/appModel.js";
 import { bothRead } from "../../model/refusal.js";
+import { localWorkspace } from "../../model/workspaces.testKit.js";
+import { anAgentId } from "../../model/ids.testKit.js";
+import {
+	sshHost,
+	workspaceRoot,
+	workspaceLocation,
+} from "../../model/location.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import {
+	anAgentSnapshot,
+	aWorkspaceSnapshot,
+	anAppSnapshot,
+} from "../../model/snapshots.testKit.js";
+import { aPromptCache } from "../../model/usage.testKit.js";
+import { AgentProfile } from "../../model/agentProfile.js";
+import type { WorkspaceLocation } from "../../model/location.js";
 
-function agent(close: Close): AgentSnapshot {
-	return {
-		id: "11111111-1111-4111-8111-111111111111",
-		workspaceId: "22222222-2222-4222-8222-222222222222",
-		profile: {
-			id: "claude",
-			kind: "claude",
-			displayName: "Claude",
-			args: [],
-		},
-		name: "claude 1",
-		meta: {},
-		ordinal: 1,
-		status: "idle",
-		close,
-		unread: undefined,
-		activity: undefined,
-	} as unknown as AgentSnapshot;
-}
+const AGENT = agentId("11111111-1111-4111-8111-111111111111");
+const WORKSPACE = workspaceId("22222222-2222-4222-8222-222222222222");
 
-function workspace(
+const agent = (close: Close) =>
+	anAgentSnapshot(AGENT, WORKSPACE, { name: "claude 1", close });
+
+const workspace = (
 	state: WorkspaceState,
 	agents: readonly AgentSnapshot[] = [],
-): WorkspaceSnapshot {
-	return {
-		id: "22222222-2222-4222-8222-222222222222",
-		label: "example",
-		location: { kind: "local", path: "/example" },
-		root: "/example",
-		key: "/example",
-		state,
-		close: { kind: "idle" },
-		agents,
-		canCreateAgent: true,
-		lastAgentId: undefined,
-		terminals: { status: "idle", unread: undefined },
-		terminalLabels: {},
-		pageLooks: {},
-		touches: {},
-	} as unknown as WorkspaceSnapshot;
-}
-
-function snapshotOf(workspaces: readonly WorkspaceSnapshot[]): AppSnapshot {
-	return {
-		revision: 1,
-		selection: { context: { kind: "global" } },
-		workspaces,
-		sidebar: { width: 248 },
-		smartButtons: {},
-		history: { canGoBack: false, canGoForward: false },
-		visited: [],
-		orchestratorView: { view: { kind: "graph" }, arrived: "open" },
-	} as unknown as AppSnapshot;
-}
+) => aWorkspaceSnapshot(WORKSPACE, "/example", { state, agents });
 
 function projectWorkspace(state: WorkspaceState) {
 	return snapshotWire(
-		snapshotOf([workspace(state)]),
+		anAppSnapshot([workspace(state)]),
 		"ready",
 		() => undefined,
 		() => undefined,
@@ -114,7 +85,7 @@ function projectWorkspace(state: WorkspaceState) {
 
 function projectClose(close: Close) {
 	return snapshotWire(
-		snapshotOf([{ ...workspace({ kind: "available" }), close }]),
+		anAppSnapshot([{ ...workspace({ kind: "available" }), close }]),
 		"ready",
 		() => undefined,
 		() => undefined,
@@ -124,7 +95,7 @@ function projectClose(close: Close) {
 
 function projectAgentClose(close: Close) {
 	return snapshotWire(
-		snapshotOf([workspace({ kind: "available" }, [agent(close)])]),
+		anAppSnapshot([workspace({ kind: "available" }, [agent(close)])]),
 		"ready",
 		() => undefined,
 		() => undefined,
@@ -184,7 +155,7 @@ describe("a Workspace's close across the wire", () => {
 		// Two facts, not one. A Workspace whose folder vanished mid-close is
 		// both, and one used to overwrite the other.
 		const projected = snapshotWire(
-			snapshotOf([
+			anAppSnapshot([
 				{
 					...workspace({ kind: "unavailable", reason: "root_missing" }),
 					close: { kind: "running" },
@@ -236,21 +207,26 @@ describe("a field nobody listed", () => {
 			...agent({ kind: "idle", ...unlisted } as Close),
 			...unlisted,
 			failure: {
-				code: "conversation_failed",
+				code: "conversation_failed" as const,
 				reason: { message: "gone", shown: "gone", ...unlisted },
 				...unlisted,
 			},
-		} as unknown as AgentSnapshot;
+		};
 		const snapshot = {
-			...snapshotOf([
+			...anAppSnapshot([
 				{
 					...workspace({ kind: "available", ...unlisted } as WorkspaceState, [
 						held,
 					]),
 					...unlisted,
-					location: { kind: "ssh", host: "nas", path: "/srv", ...unlisted },
+					location: {
+						kind: "ssh",
+						host: sshHost("nas"),
+						path: workspaceRoot("/srv"),
+						...unlisted,
+					},
 					container: { ref: { by: "name", name: "box", ...unlisted } },
-				} as unknown as WorkspaceSnapshot,
+				} satisfies WorkspaceSnapshot,
 			]),
 			...unlisted,
 			sidebar: { width: 248, collapsed: false, ...unlisted },
@@ -259,7 +235,7 @@ describe("a field nobody listed", () => {
 				view: { kind: "graph", popover: "t1", ...unlisted },
 				arrived: "open",
 			},
-		} as unknown as AppSnapshot;
+		} satisfies AppSnapshot;
 		const crossed = snapshotWire(
 			snapshot,
 			"ready",
@@ -285,38 +261,37 @@ describe("a field nobody listed", () => {
 
 describe("the Agents' prompt caches", () => {
 	it("are by the Agent, those that have one, and nothing nobody listed", () => {
+		const unlisted = { notForPages: true };
 		const caches = [
-			{ id: "a", promptCache: { ttlSeconds: 300, notForPages: true } },
-			{ id: "b", promptCache: undefined },
-		] as unknown as readonly AgentSnapshot[];
-		expect(promptCachesWire(caches)).toEqual({ a: { ttlSeconds: 300 } });
+			anAgentSnapshot(anAgentId("a"), WORKSPACE, {
+				promptCache: { ...aPromptCache({ ttlSeconds: 300 }), ...unlisted },
+			}),
+			anAgentSnapshot(anAgentId("b"), WORKSPACE, { promptCache: undefined }),
+		];
+		expect(promptCachesWire(caches)).toEqual({
+			a: aPromptCache({ ttlSeconds: 300 }),
+		});
 	});
 });
 
 describe("the order the projection puts the rows in", () => {
-	const row = (id: string, label: string, key: string): WorkspaceSnapshot =>
-		({
-			...workspace({ kind: "available" }),
-			id,
-			label,
-			key,
-			root: key,
-		}) as unknown as WorkspaceSnapshot;
+	const row = (id: WorkspaceId, label: string, path: string) =>
+		aWorkspaceSnapshot(id, path, { label });
 
-	const A = "22222222-2222-4222-8222-22222222000a";
-	const B = "22222222-2222-4222-8222-22222222000b";
-	const W = "22222222-2222-4222-8222-22222222000c";
+	const A = workspaceId("22222222-2222-4222-8222-22222222000a");
+	const B = workspaceId("22222222-2222-4222-8222-22222222000b");
+	const W = workspaceId("22222222-2222-4222-8222-22222222000c");
 
-	const project = (order: readonly string[]) =>
+	const project = (order: readonly WorkspaceId[]) =>
 		snapshotWire(
 			{
-				...snapshotOf([
+				...anAppSnapshot([
 					row(B, "beta", "/b"),
 					row(A, "alpha", "/a"),
 					row(W, "alpha_wt", "/a_wt"),
 				]),
 				workspaceOrder: order,
-			} as unknown as AppSnapshot,
+			},
 			"ready",
 			(id) => (id === A || id === W ? "/a" : undefined),
 			() => undefined,
@@ -355,17 +330,15 @@ describe("the path a row shows", () => {
 
 	function rowAt(
 		root: string,
-		location: unknown,
+		location: WorkspaceLocation,
 		home: (id: string) => string,
 	) {
 		const one = {
-			...workspace({ kind: "available" }),
-			root,
-			key: root,
+			...aWorkspaceSnapshot(WORKSPACE, root),
 			location,
-		} as unknown as WorkspaceSnapshot;
+		};
 		return snapshotWire(
-			snapshotOf([one]),
+			anAppSnapshot([one]),
 			"ready",
 			() => undefined,
 			(at) => home(at.kind === "ssh" ? at.host : "local"),
@@ -373,8 +346,8 @@ describe("the path a row shows", () => {
 		).workspaces[0]!;
 	}
 
-	const local = { kind: "local", path: "/x" };
-	const nas = { kind: "ssh", host: "nas", path: "/x" };
+	const local = workspaceLocation({ kind: "local", path: "/x" });
+	const nas = workspaceLocation({ kind: "ssh", host: "nas", path: "/x" });
 
 	it("abbreviates a folder under this machine's home", () => {
 		const row = rowAt(`${HOME}/projects/x`, local, () => HOME);
@@ -451,7 +424,7 @@ describe("where the Smart Buttons were dragged, across the wire", () => {
 describe("a name somebody gave an Agent, across the wire", () => {
 	const project = (named: boolean) =>
 		snapshotWire(
-			snapshotOf([
+			anAppSnapshot([
 				workspace({ kind: "available" }, [
 					{ ...agent({ kind: "running" }), named },
 				]),
@@ -601,14 +574,17 @@ describe("how an Agent is shown, across the wire", () => {
 	it("says the model a Claude Agent's arguments name, and none when they name none", () => {
 		const base = agent({ kind: "running" });
 		const shown = snapshotWire(
-			snapshotOf([
+			anAppSnapshot([
 				workspace({ kind: "available" }, [
 					{
 						...base,
-						profile: {
-							...base.profile,
-							args: ["--model", "haiku"],
-						} as unknown as AgentSnapshot["profile"],
+						profile: AgentProfile.create(
+							base.profile.id,
+							"Claude",
+							"claude",
+							"claude",
+							["--model", "haiku"],
+						),
 					},
 				]),
 			]),
@@ -619,7 +595,7 @@ describe("how an Agent is shown, across the wire", () => {
 		);
 		expect(shown.workspaces[0]!.agents[0]!.model).toBe("haiku");
 		const none = snapshotWire(
-			snapshotOf([workspace({ kind: "available" }, [base])]),
+			anAppSnapshot([workspace({ kind: "available" }, [base])]),
 			"ready",
 			() => undefined,
 			() => undefined,
@@ -630,7 +606,7 @@ describe("how an Agent is shown, across the wire", () => {
 
 	it("says how each Agent was launched", () => {
 		const shown = snapshotWire(
-			snapshotOf([
+			anAppSnapshot([
 				workspace({ kind: "available" }, [
 					{ ...agent({ kind: "running" }), presentation: "gui" },
 				]),
@@ -692,9 +668,12 @@ describe("a refusal the model raises", () => {
 	it("names the Agent port's refusal by what the port said", () => {
 		// The person's words are drawn; the asker's go with it where they say more.
 		expect(
-			agentRefusal("tmux_session_conflict", {
-				message: "taken by %3",
-				shown: "ほかの DevHub が使っています。",
+			agentRefusal({
+				code: "tmux_session_conflict",
+				reason: {
+					message: "taken by %3",
+					shown: "ほかの DevHub が使っています。",
+				},
 			}).wire,
 		).toMatchObject({
 			code: "tmux_session_conflict",
@@ -702,13 +681,14 @@ describe("a refusal the model raises", () => {
 			technical: "taken by %3",
 		});
 		expect(
-			agentRefusal("tmux_session_conflict", bothRead("taken")).wire,
+			agentRefusal({ code: "tmux_session_conflict", reason: bothRead("taken") })
+				.wire,
 		).not.toHaveProperty("technical");
-		expect(agentRefusal("agent_runtime_unavailable").wire.code).toBe(
+		expect(agentRefusal({ code: "agent_runtime_unavailable" }).wire.code).toBe(
 			"agent_runtime_unavailable",
 		);
 		// A conversation's reading is drawn on its row, never as a port refusal.
-		expect(() => agentRefusal("conversation_failed")).toThrow(
+		expect(() => agentRefusal({ code: "conversation_failed" })).toThrow(
 			/not a port refusal/,
 		);
 	});
@@ -729,9 +709,7 @@ describe("an Agent's terminal, across the wire", () => {
 	async function withAgent() {
 		const { scratchModel } = await import("../../model/workspaces.testKit.js");
 		const model = scratchModel();
-		model.addWorkspace(
-			new Workspace(WS, workspaceLocation({ kind: "local", path: "/dev/w" })),
-		);
+		model.addWorkspace(localWorkspace("/dev/w", WS));
 		addRunningAgent(model, WS, AG, codex);
 		model.selectContext({ kind: "agent", agentId: AG });
 		return model;

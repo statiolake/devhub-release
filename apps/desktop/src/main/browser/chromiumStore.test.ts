@@ -104,9 +104,13 @@ describe("the profiles", () => {
 		writeFileSync(join(root, "Default", "Login Data For Account"), "");
 		writeFileSync(join(root, "Default", "Login Data"), "");
 		writeFileSync(join(root, "Profile 3", "Login Data"), "");
-		const found = await chromiumProfiles("linux", home, {});
+		const edge = join(home, ".config/microsoft-edge");
+		mkdirSync(edge, { recursive: true });
+		writeFileSync(join(edge, "Local State"), "{");
+		const { profiles, unread } = await chromiumProfiles("linux", home, {});
+		expect(unread.map(({ browser }) => browser.id)).toEqual(["edge"]);
 		expect(
-			found.map((profile) => [
+			profiles.map((profile) => [
 				profile.browser.id,
 				profile.name,
 				profile.cookies,

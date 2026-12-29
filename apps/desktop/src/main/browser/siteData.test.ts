@@ -1,8 +1,10 @@
-import { aBrowserTabId } from "../../model/ids.testKit.js";
 import { EventEmitter } from "node:events";
+import { aBrowserTabId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { DocumentGuard, siteTouches } from "./documentGuard.js";
+import { EVERY_SITE } from "../../model/site.js";
 import { clearSite, type SitePage } from "./siteData.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 const SITE = "example.com";
 const PAGE = "https://app.example.com";
@@ -20,7 +22,7 @@ function profile(
 	let at = PAGE;
 	let times = 0;
 	let cookies = [{ domain: ".example.com" }, { domain: "example.org" }];
-	const session = {
+	const session = fakeOf<Electron.Session>("Electron.Session", {
 		cookies: { get: async () => cookies },
 		clearData: async ({ origins }: { origins: string[] }) => {
 			did.push("clear");
@@ -36,11 +38,14 @@ function profile(
 				cookies = cookies.filter((one) => one.domain === "example.org");
 			given.clearing?.(times);
 		},
-	} as unknown as Electron.Session;
-	const contents = Object.assign(new EventEmitter(), {
-		isDestroyed: () => false,
-		navigationHistory: { getAllEntries: () => [], clear: () => undefined },
-	}) as unknown as Electron.WebContents;
+	});
+	const contents = fakeOf<Electron.WebContents>(
+		"WebContents",
+		Object.assign(new EventEmitter(), {
+			isDestroyed: () => false,
+			navigationHistory: { getAllEntries: () => [], clear: () => undefined },
+		}),
+	);
 	const page: SitePage = {
 		id: aBrowserTabId(4),
 		contents,
@@ -77,7 +82,7 @@ describe("clearing a site's data", () => {
 
 	it("clears nothing of a stranger's under the same suffix", async () => {
 		const cleared = new Set<string>();
-		const session = {
+		const session = fakeOf<Electron.Session>("Electron.Session", {
 			cookies: {
 				get: async () =>
 					cleared.size === 0
@@ -86,7 +91,7 @@ describe("clearing a site's data", () => {
 			},
 			clearData: async ({ origins }: { origins: string[] }) =>
 				origins.forEach((one) => cleared.add(one)),
-		} as unknown as Electron.Session;
+		});
 		await clearSite(session, "a.glitch.me", () => []);
 		expect([...cleared]).toEqual([
 			"https://a.glitch.me",
@@ -112,6 +117,30 @@ describe("clearing a site's data", () => {
 			"clear",
 			"back",
 		]);
+	});
+
+	it("clears every site's, with no page there, then ends what was not known of any", async () => {
+		let unread: number | undefined = 7;
+		const asked: unknown[] = [];
+		const session = fakeOf<Electron.Session>("Electron.Session", {
+			cookies: { get: async () => [] },
+			clearData: async (what: unknown) => asked.push(what),
+		});
+		const touches = siteTouches(session);
+		touches.rememberedIn({
+			touchedSites: () => ({}),
+			keepTouchedSite: () => undefined,
+			touchesUnread: () => unread,
+			touchesCleared: () => {
+				unread = undefined;
+			},
+		});
+		touches.keep([PAGE], { what: "x", at: 1 });
+		await clearSite(session, EVERY_SITE, () => []);
+		expect(asked).toHaveLength(2);
+		for (const one of asked) expect(one).not.toHaveProperty("origins");
+		expect(touches.unread()).toBeUndefined();
+		expect(touches.of(SITE)).toBeUndefined();
 	});
 
 	it("says why it is not known to have worked, and the touch stands", async () => {

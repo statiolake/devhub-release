@@ -31,7 +31,7 @@
  *   a click, the search, a reveal), and only then: a listing that comes or
  *   changes leaves the scroll where it is. A row still being listed is
  *   brought into sight when it comes (`sightWanted`).
- * - **Opening a file** is nvim-tree's (`TreeOpenWay`, `openOutside`):
+ * - **Opening a file** is nvim-tree's (`OpenWay`, `openOutside`):
  *   `<CR>` `o` `l` and a click show it in the Editor window last used (the
  *   one current before the tree, back past a browser or any pane that is
  *   not an Editor window: `TreeEditor.textWindow`), which switches the
@@ -83,16 +83,17 @@
  *   the row, run with the row's path (`runEntry`).
  */
 
+import { FILES_NAME } from "../../../model/editorSession";
 import { INDEXED_ROW, rowsInSight } from "../../../shell/scrollRoom";
-import type { EditorController } from "../controller";
+import type { EditorController, EditorPagePorts } from "../controller";
 import type { Point } from "../../../model/geometry";
 import type { SearchKind } from "../../core/cmdline";
 import type { SearchCount } from "../../core/search";
 import { ownWindow } from "../../session/ownBuffers";
 import { tidyPath } from "../../../model/pathNames";
 import { machineFile } from "../../../model/workspaceFile";
+import { halfPage } from "../../../model/halfPage";
 import { Listeners } from "../../../model/listeners";
-import type { QuickPickRequestWire } from "../../../ipc/quickPick";
 import type {
   EditorDirectoryChangeWire,
   EditorListingWire,
@@ -100,14 +101,13 @@ import type {
   EditorTreeDoneWire,
   EditorTreeOpWire,
 } from "../../../ipc/editorFiles";
-import type { ContextMenu } from "../../../ipc/contextMenu";
 import type { FileTreeCommandsWire } from "../../../ipc/extensionCommands";
 import {
   transferPlan,
   type FileTreeCommandId,
 } from "../../../model/fileTreeCommands";
 import { lookupPlace } from "../personKeymap";
-import { boundPageCommandId, pageCommandName } from "../../../model/pagePlaces";
+import { boundPageCommandId } from "../../../model/pagePlaces";
 import type { Key } from "../../core/types";
 import type { LineContext, LineNote } from "../CommandLine";
 import {
@@ -118,7 +118,7 @@ import {
 } from "../../session/model";
 import { openOutside, type OutsideOpener } from "../openOutside";
 import { closeWindow, goToWindow } from "../../session/windows";
-import { editorWindowOf } from "../../session/open";
+import { type OpenWay, editorWindowOf } from "../../session/open";
 import {
   cursorIndex,
   dropFolder,
@@ -132,7 +132,6 @@ import {
   treeRows,
   withListing,
   type TreeEffect,
-  type TreeOpenWay,
   type FileTreeRow,
   type TreeState,
   type TreeStep,
@@ -170,17 +169,15 @@ export function treeRowAt(target: Element): string | undefined {
 }
 
 /** What the tree needs of main (`EditorBridge`). */
-export interface TreePorts {
-  list(path: string): Promise<EditorListingWire>;
+export interface TreePorts
+  extends Pick<EditorPagePorts, "writeClipboard" | "showMenu" | "ask"> {
+  readonly list: EditorPagePorts["listDirectory"];
   /** A file operation, carried out in main under the root (`EditorTreeOpWire`). */
   op(op: EditorTreeOpWire): Promise<EditorTreeDoneWire>;
   /** Show a path in Finder (refused for a Workspace elsewhere). */
   reveal(path: string): Promise<EditorPathDoneWire>;
-  writeClipboard(text: string): Promise<void>;
   /** A `pane` line of the Workspace's (`ターミナルで開く`). */
   runPane(words: readonly string[]): Promise<void>;
-  /** DevHub's native context menu: the id chosen, or none. */
-  showMenu(request: ContextMenu): Promise<string | undefined>;
   /** The enabled extensions' `command.fileTree` entries. */
   entries(): Promise<readonly FileTreeCommandsWire[]>;
   /** An extension's file tree entry, run with these paths under `root`. */
@@ -191,7 +188,6 @@ export interface TreePorts {
     paths: readonly string[],
   ): Promise<void>;
   watch(directories: readonly string[]): void;
-  ask(request: QuickPickRequestWire): Promise<number | string>;
   /** The Workspace's machine when it is not this Mac: the OS's files cannot be copied there. */
   readonly remote: string | undefined;
 }
@@ -461,15 +457,8 @@ export class FileTree {
   }
 
   private listKey(key: Key): void {
-    this.show(treeKey(this.state, key, this.halfPage()));
-  }
-
-  /** Half the rows the view shows (at least one). */
-  private halfPage(): number {
-    return Math.max(
-      1,
-      Math.floor(rowsInSight(this.rowsElement, INDEXED_ROW) / 2),
-    );
+    const rows = rowsInSight(this.rowsElement, INDEXED_ROW);
+    this.show(treeKey(this.state, key, halfPage(rows)));
   }
 
   /** What the one command line is opened with here (`TreeSearchLine.lineContext`). */
@@ -493,7 +482,7 @@ export class FileTree {
     this.changed();
     this.focus();
     if (row === undefined) return;
-    if (row.directory) this.listKey("<CR>");
+    if (row.parent) this.listKey("<CR>");
     else this.openFile(path, "edit", false);
   }
 
@@ -510,7 +499,7 @@ export class FileTree {
   openRow(path: string): void {
     if (this.editor.waitsForKey()) return;
     const row = treeRows(this.state).find((one) => one.path === path);
-    if (row === undefined || row.directory) return;
+    if (row === undefined || row.parent) return;
     this.openFile(path, "edit");
     this.editor.focus();
   }
@@ -568,19 +557,22 @@ export class FileTree {
       offered = await this.ports.entries();
     } catch (error: unknown) {
       this.editor.report({
-        summary: "拡張のファイルツリーの項目を読めませんでした。",
+        summary: `拡張の${FILES_NAME}の項目を読めませんでした。`,
         technical: failureText(error),
       });
     }
     const items = treeMenuItems(offered, folder, (id) =>
       this.files.applies(id, path),
     );
-    const chosen = await this.ports.showMenu({ items, at });
-    if (chosen === undefined) return;
-    const [kind, repository, entry] = chosen.split("\u0000");
-    if (kind === "ext" && repository !== undefined && entry !== undefined) {
+    const chosen = await this.ports.showMenu({
+      items: items.map(({ item }) => item),
+      at,
+    });
+    const act = items.find(({ item }) => item.id === chosen)?.act;
+    if (act?.kind === "command") await this.command(act.id, path);
+    if (act?.kind === "entry")
       try {
-        await this.ports.runEntry(repository, entry, this.state.root, [
+        await this.ports.runEntry(act.repository, act.entry, this.state.root, [
           path ?? this.state.root,
         ]);
       } catch (error: unknown) {
@@ -589,10 +581,6 @@ export class FileTree {
           technical: failureText(error),
         });
       }
-      return;
-    }
-    const id = boundPageCommandId("files", pageCommandName("files", chosen));
-    if (id !== undefined) await this.command(id, path);
   }
 
   /**
@@ -798,7 +786,7 @@ export class FileTree {
    * window right of the tree's. That window has the keys after, unless
    * `focus` is false.
    */
-  private openFile(path: string, way: TreeOpenWay, focus = true): void {
+  private openFile(path: string, way: OpenWay, focus = true): void {
     const beside = ownWindow(this.editor.session, "files");
     this.editor.runStep(
       openOutside(this.editor, {

@@ -22,13 +22,16 @@
  * spec's own `config` wins over both.
  */
 
+import type { Undrawn } from "./diagramSvg";
 import { kilobytes } from "../../model/amounts";
+import { CHART_DATA_RULE } from "../../model/figures";
 import { isRecord } from "../../model/record";
 import {
   MAX_SVG_OUTPUT,
   errorLine,
   prepareSvg,
   type SvgResult,
+  tooLargeToDraw,
 } from "./diagramSvg";
 import { paintedOn } from "../../model/themes/color";
 import type { DiagramTheme } from "./diagramTheme";
@@ -47,8 +50,7 @@ const libraries = new Library(async () => {
   return { vega, vegaLite, interpreter };
 });
 
-export const NO_LOADING =
-  "DevHub は spec 内のデータからグラフを描き、外部からは何も読み込まない: データは `values` に入れる。";
+export const NO_LOADING = `DevHub は spec 内のデータからグラフを描き、外部からは何も読み込まない: ${CHART_DATA_RULE}。`;
 
 /** A loader that loads nothing: no data, no image, no file. */
 export const refusingLoader = {
@@ -102,9 +104,7 @@ export function vegaConfig(theme: DiagramTheme): Record<string, unknown> {
 /** `source` as a Vega-Lite spec, or why it is not one. */
 export function parseSpec(
   source: string,
-):
-  | { readonly ok: true; readonly spec: object }
-  | { readonly ok: false; readonly error: string } {
+): { readonly ok: true; readonly spec: object } | Undrawn {
   let spec: unknown;
   try {
     spec = JSON.parse(source);
@@ -124,7 +124,7 @@ async function draw(source: string, theme: DiagramTheme): Promise<SvgResult> {
   if (source.length > MAX_VEGA_SOURCE) {
     return {
       ok: false,
-      error: `グラフが大きすぎて描画できません（${kilobytes(source.length)}）。`,
+      error: tooLargeToDraw("グラフ", kilobytes(source.length)),
     };
   }
   const parsed = parseSpec(source);
@@ -173,7 +173,7 @@ async function draw(source: string, theme: DiagramTheme): Promise<SvgResult> {
   }
 }
 
-const charts = new KeptDrawings<SvgResult>(64);
+const charts = new KeptDrawings<SvgResult>();
 
 /** The chart already drawn under `theme`, so a block drawn again starts as it. */
 export function drawnVegaLite(

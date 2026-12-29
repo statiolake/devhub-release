@@ -33,9 +33,7 @@ export interface GroupWire extends Pick<GroupState, "log" | "budget"> {
 	/** The Workspace's agents not in the group: each joins, or says why not. */
 	readonly others: GroupRoster["others"];
 	/** The turn handed out, by handle. */
-	readonly floor?: {
-		readonly agentId: AgentId;
-		readonly handle: string;
+	readonly floor?: Pick<GroupMember, "agentId" | "handle"> & {
 		/**
 		 * `waiting`: its message waits for it to be at its prompt — `busy`
 		 * at work on its own, `asking` the person something; `answering`:
@@ -77,8 +75,6 @@ const groupAction = kinds("kind", {
 	read: {},
 });
 export type GroupAction = Taken<typeof groupAction>;
-/** It as main hears it. */
-export type GroupActionHeard = Taken<typeof groupAction>;
 
 export const GROUP_CALLS = family(
 	"group",

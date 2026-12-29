@@ -7,6 +7,7 @@ import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { join } from "node:path";
 import {
+	fakeSsh,
 	fakeRuntime,
 	bin,
 	control,
@@ -17,6 +18,7 @@ import { chmod, readFile, writeFile } from "node:fs/promises";
 import { FAKE_SSH_VERSION_LINE } from "./fakeSsh.fixture.js";
 import { SshRuntime } from "./ssh.js";
 import { NamedFailure } from "../../model/failure.js";
+import { anExec } from "./runtime.testKit.js";
 
 withFakeSsh();
 
@@ -177,16 +179,9 @@ describe("the sessions in flight through one master", () => {
 			});
 			const cancel = new CancellationToken();
 			const ask = (deadline: OperationDeadline, token: CancellationToken) =>
-				runtime.exec({
-					argv: ["/usr/bin/touch", marker],
-					deadline,
-					cancel: token,
-					limits: {
-						stdoutBytes: 4096,
-						stderrBytes: 4096,
-						overflow: { kind: "truncate" },
-					},
-				});
+				runtime.exec(
+					anExec(["/usr/bin/touch", marker], { deadline, cancel: token }),
+				);
 			const given = ask(OperationDeadline.in(60_000), cancel);
 			const late = ask(OperationDeadline.in(300), new CancellationToken());
 			await vi.waitFor(() => {
@@ -236,7 +231,7 @@ exit $status
 			{ mode: 0o700 },
 		);
 		await chmod(join(bin, name), 0o700);
-		const runtime = fakeRuntime({ sshPath: join(bin, name) });
+		const runtime = fakeRuntime({ ssh: fakeSsh(join(bin, name)) });
 		await runtime.home();
 		await Promise.all(
 			Array.from({ length: 24 }, () =>
@@ -281,7 +276,7 @@ exec /bin/sh -c "$1"
 			{ mode: 0o700 },
 		);
 		await chmod(join(bin, name), 0o700);
-		return fakeRuntime({ sshPath: join(bin, name) });
+		return fakeRuntime({ ssh: fakeSsh(join(bin, name)) });
 	}
 
 	it("runs the command again on a connection of its own", async () => {

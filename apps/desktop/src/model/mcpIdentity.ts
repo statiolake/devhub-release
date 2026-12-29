@@ -4,6 +4,7 @@
  * Another thing than a server a conversation speaks with (`McpServer`,
  * `conversation.ts`).
  */
+import type { PackageEcosystem } from "./packageRunners.js";
 
 /** A value DevHub does not keep or show, or not all of it: it is a secret, or one is in it (`secretShapes.ts`). */
 export interface HiddenValue {
@@ -43,7 +44,7 @@ export type McpFile =
 /** A package launcher (`packageRunners.ts`): the package it runs, and what that is. */
 export interface McpPackage {
   readonly launcher: string;
-  readonly ecosystem: "npm" | "pypi" | "docker";
+  readonly ecosystem: PackageEcosystem;
   /** As written: `@acme/docs@1.2.3`, `mcp-server-git==0.6.2`, `ghcr.io/acme/mcp:1`. */
   readonly spec: string;
   readonly name: string;
@@ -62,36 +63,44 @@ export interface NamedShownOrHidden {
   readonly value: ShownOrHidden;
 }
 
-/** How an MCP server is talked to. */
-export type McpTransport = "stdio" | "http";
-
-/**
- * What one MCP server is trusted as: everything that decides what runs or
- * where it connects, and nothing secret.
- */
-export interface McpIdentity {
-  readonly transport: McpTransport;
-  /** stdio: the command as written. */
-  readonly command?: ShownOrHidden;
-  readonly args?: readonly ShownOrHidden[];
-  readonly cwd?: ShownOrHidden;
-  /** Its environment as the configuration gives it. */
-  readonly env?: readonly NamedShownOrHidden[];
-  /** http: where it connects. */
-  readonly url?: ShownOrHidden;
-  /** Header names; every header value is hidden. */
-  readonly headers?: readonly {
-    readonly name: string;
-    readonly value: HiddenValue;
-  }[];
-  readonly package?: McpPackage;
-  /** The program run, for a local path or a command found on PATH. */
-  readonly binary?: McpFile;
+/** What is so of a server however it is talked to. */
+interface FurtherIdentity {
   /** What else its file says of it: each field DevHub does not know, as it stands. */
   readonly also?: readonly NamedShownOrHidden[];
   /** Script files its configuration names (`node ./server.js`). */
   readonly files?: readonly McpFile[];
 }
+
+/** A program the CLI starts and talks to over its stdio. */
+export interface McpProgramIdentity extends FurtherIdentity {
+  readonly transport: "stdio";
+  /** As written. */
+  readonly command: ShownOrHidden;
+  readonly args: readonly ShownOrHidden[];
+  readonly cwd?: ShownOrHidden;
+  /** Its environment as the configuration gives it. */
+  readonly env: readonly NamedShownOrHidden[];
+  readonly package?: McpPackage;
+  /** The program run, for a local path or a command found on PATH. */
+  readonly binary?: McpFile;
+}
+
+/** A server that runs elsewhere, connected to over HTTP. */
+export interface McpAddressIdentity extends FurtherIdentity {
+  readonly transport: "http";
+  /** Where it connects. */
+  readonly url: ShownOrHidden;
+  /** Header names; every header value is hidden. */
+  readonly headers: readonly (NamedShownOrHidden & {
+    readonly value: HiddenValue;
+  })[];
+}
+
+/**
+ * What one MCP server is trusted as: everything that decides what runs or
+ * where it connects, and nothing secret.
+ */
+export type McpIdentity = McpProgramIdentity | McpAddressIdentity;
 
 /** One MCP server a CLI would connect at start, as found in a project file. */
 export interface ProjectMcpServer {
@@ -113,6 +122,6 @@ export function wordsLine(words: readonly ShownOrHidden[]): string {
 /** What a server runs or connects to, in one line. */
 export function identityTarget(identity: McpIdentity): string {
   return identity.transport === "http"
-    ? shownValue(identity.url ?? "")
-    : wordsLine([identity.command ?? "", ...(identity.args ?? [])]);
+    ? shownValue(identity.url)
+    : wordsLine([identity.command, ...identity.args]);
 }

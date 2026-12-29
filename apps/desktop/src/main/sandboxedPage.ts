@@ -13,16 +13,17 @@
  * request to the network. What it can do is what the port main gives it can.
  */
 
+import type { EventPort } from "../ipc/eventPort.js";
 import { contentTypeOf } from "./contentTypes.js";
 import { PAGE_SCHEME } from "../model/origins.js";
 import { readFile } from "node:fs/promises";
-import { basename, join, normalize } from "node:path";
-import { isWithin } from "../model/pathWithin.js";
+import { basename, join } from "node:path";
+import { servedPath } from "./servedPath.js";
 import { programSaid } from "../model/programSaid.js";
 import { SANDBOXED_PAGE_POST } from "../sandboxedPage/protocol.js";
 import { electron } from "./electron.js";
-import type { MeshPort } from "./extensionHosts/hosts.js";
 import { type BuiltPart, builtPath } from "./shell/appRoot.js";
+import { PAGE_CONFINES } from "./pageConfines.js";
 
 /** One of the kinds of sandboxed page. */
 export interface SandboxedPageKind {
@@ -40,7 +41,7 @@ export interface SandboxedPage {
 	/** Settles when the page has loaded (or could not be). */
 	readonly loaded: Promise<void>;
 	/** Say `message` to the page's window, handing `ports` over. */
-	post(message: unknown, ports: readonly MeshPort[]): void;
+	post(message: unknown, ports: readonly EventPort[]): void;
 	/** Once, when the page's process is gone. */
 	onGone(listener: (reason: string) => void): void;
 	/** End the page, and all that runs in it, whatever it is doing. */
@@ -57,12 +58,11 @@ function sessionFor(
 	const made = sessions.get(kind.name);
 	if (made !== undefined) return made;
 	const session = electron.session.fromPartition(`devhub-${kind.name}`);
-	const base = normalize(directory);
 	session.protocol.handle(PAGE_SCHEME, async (request) => {
 		const url = new URL(request.url);
-		const path = normalize(join(base, decodeURIComponent(url.pathname)));
-		const type = contentTypeOf(path);
-		if (!isWithin(path, base) || type === undefined) {
+		const path = servedPath(directory, url.pathname);
+		const type = path === undefined ? undefined : contentTypeOf(path);
+		if (path === undefined || type === undefined) {
 			return new Response(null, { status: 404 });
 		}
 		return new Response(await readFile(path), {
@@ -98,12 +98,7 @@ export function openSandboxedPage(
 ): SandboxedPage {
 	const view = new electron.WebContentsView({
 		webPreferences: {
-			sandbox: true,
-			contextIsolation: true,
-			nodeIntegration: false,
-			nodeIntegrationInWorker: false,
-			nodeIntegrationInSubFrames: false,
-			webSecurity: true,
+			...PAGE_CONFINES,
 			session: sessionFor(kind, directory),
 			preload: join(directory, "preload.js"),
 			// Never throttled for being unseen: throttled as a hidden page is,

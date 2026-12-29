@@ -5,6 +5,7 @@ import type { Runtime } from "../runtime/runtime.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { GitTrusts } from "./gitTrust.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import { loneFolder } from "../../model/trust.testKit.js";
 
 const machine = fakeOf<Runtime>("Runtime", { id: "local", names: {} });
 
@@ -17,17 +18,12 @@ function setup() {
 	const shown = new Map<string, BoardNotice>();
 	const listeners: (() => void)[] = [];
 	const trust: Pick<FolderTrust, "trustOf" | "askFolder" | "onChanged"> = {
-		trustOf: (_runtime, id, path) => {
+		trustOf: ({ id }, path) => {
 			asked.push(path);
 			return fails
 				? Promise.reject(new Error("no git"))
 				: Promise.resolve({
-						unit: {
-							kind: "folder",
-							machine: id,
-							path,
-							reason: "not-a-repository",
-						},
+						unit: loneFolder(path, id),
 						realFolder: path,
 						trusted,
 					});
@@ -129,7 +125,7 @@ describe("what DevHub's git knows of trust", () => {
 		const listed = [
 			{
 				machine: THIS_MACHINE,
-				folder: "/w",
+				root: "/w",
 				programs: ["filter.f.clean", "hooks/post-checkout"],
 			},
 		];

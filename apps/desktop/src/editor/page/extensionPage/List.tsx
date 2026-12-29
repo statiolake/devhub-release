@@ -38,7 +38,7 @@ export function ListRegion({
   const focused = focusedAt(rows, list);
   const filter = list?.filter ?? "";
 
-  useRows(page, rowsRef, { at: focused, count: rows.length, keyed });
+  useRows(page, rowsRef, { at: focused, length: rows.length, keyed });
 
   useEffect(() => {
     if (filtering) filterRef.current?.focus();
@@ -90,7 +90,10 @@ export function ListRegion({
             aria-expanded={one.parent ? one.open : undefined}
             aria-selected={index === focused}
             data-current={keyed && index === focused ? "" : undefined}
-            title={one.row.description ?? one.row.label}
+            // Both are cut where there is no room.
+            title={[one.row.label, one.row.description]
+              .filter((part) => part !== undefined)
+              .join("\n")}
             onClick={() => {
               page.click(region, one.row.id);
             }}

@@ -20,8 +20,23 @@ import type { BrowserPromptWire } from "../../ipc/pageHost.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { opensInTheBrowser } from "./addresses.js";
 import { BrowserHost } from "./browserHost.js";
-import { hostFor } from "./browserHost.testKit.js";
-import type { PagesLaid } from "./pagesLaid.js";
+import { hostFor, holding } from "./browserHost.testKit.js";
+import { fakeOf } from "../../model/fake.testKit.js";
+import type { WorkspaceBrowserImpl, PlacedTab } from "./workspaceBrowser.js";
+import type { BrowserTab } from "./types.js";
+
+/** The page in tab `tab` of the Workspace asks to open `url` outside. */
+const pageOpens = (
+	host: Pick<ReturnType<typeof hostFor>, "questions">,
+	url: string,
+	tab = 7,
+) =>
+	host.questions.askExternal(
+		aWorkspaceId("w1"),
+		url,
+		"page",
+		aBrowserTabId(tab),
+	);
 
 /** What was handed to the system (`shell.openExternal`), in order. */
 const handedOut = vi.hoisted((): string[] => []);
@@ -47,9 +62,11 @@ describe("a link clicked in DevHub", () => {
 	it("opens on the full session, whatever container is in front, or brings forward the tab showing it", async () => {
 		const open = vi.fn(async () => undefined);
 		const host = hostFor(makeTempDir("devhub-link-"));
-		vi.spyOn(host, "browser").mockReturnValue({
-			openOrActivate: open,
-		} as never);
+		vi.spyOn(host, "browser").mockReturnValue(
+			fakeOf<WorkspaceBrowserImpl>("WorkspaceBrowserImpl", {
+				openOrActivate: open,
+			}),
+		);
 		vi.spyOn(host, "publish").mockImplementation(() => undefined);
 		await host.openLink(aWorkspaceId("w1"), "https://example.com/");
 		expect(open).toHaveBeenCalledWith(
@@ -71,16 +88,15 @@ describe("a site's permission", () => {
 	const asking = (kept = false) => {
 		const host = hostFor(makeTempDir("devhub-permission-"));
 		vi.spyOn(host, "publish").mockImplementation(() => undefined);
-		vi.spyOn(
-			host as unknown as { tabOf(contents: unknown): unknown },
-			"tabOf",
-		).mockReturnValue({
-			browser: { workspaceId: "w1" },
-			tab: {
-				container: kept ? FULL_SESSION : { kind: "secret", number: 1 },
-			},
-		});
+		host["tabOf"] = () =>
+			fakeOf<PlacedTab>("PlacedTab", {
+				browser: { workspaceId: "w1" },
+				tab: {
+					container: kept ? FULL_SESSION : { kind: "secret", number: 1 },
+				},
+			});
 		const contents = Object.assign(new EventEmitter(), { id: 7, session: {} });
+		const page = fakeOf<Electron.WebContents>("WebContents", contents);
 		return {
 			contents,
 			prompts: () => host.questions.prompts(aWorkspaceId("w1")),
@@ -91,14 +107,14 @@ describe("a site's permission", () => {
 			host,
 			ask: (permission: string, file?: string) =>
 				host.questions.askPermission(
-					contents as unknown as Electron.WebContents,
+					page,
 					[permission],
 					"https://a.example.com",
 					file,
 				).allowed,
 			said: (permission: string) =>
 				host.questions.heldPermission(
-					contents as unknown as Electron.WebContents,
+					page,
 					permission,
 					"https://a.example.com",
 				),
@@ -180,14 +196,14 @@ describe("a page's dialog, its last pane closed", () => {
 		const answered = vi.fn();
 		host.questions.askDialog(
 			aWorkspaceId("w1"),
-			{ id: 3 } as never,
+			fakeOf<BrowserTab>("BrowserTab", { id: 3 }),
 			{
 				id: 1,
 				type: "confirm",
 				site: "https://a.example.com",
 				message: "?",
 				...(agentId === undefined ? {} : { agentId }),
-			} as never,
+			},
 			answered,
 		);
 		host.paneClosed(aWorkspaceId("w1"));
@@ -220,14 +236,17 @@ describe("a URL handed outside DevHub", () => {
 		// A browser with no tab: the question is asked in a blank one it opens.
 		const opened: string[] = [];
 		let front: { id: number } | undefined;
-		(host as unknown as { browsers: Map<string, unknown> }).browsers.set("w1", {
-			activeTab: () => front,
-			openTab: async (url: string) => {
-				opened.push(url);
-				front = { id: 1 };
-				return front;
-			},
-		});
+		holding(
+			host,
+			fakeOf<WorkspaceBrowserImpl>("WorkspaceBrowserImpl", {
+				activeTab: () => front,
+				openTab: async (url: string) => {
+					opened.push(url);
+					front = { id: 1 };
+					return front;
+				},
+			}),
+		);
 		await host.questions.askExternal(
 			aWorkspaceId("w1"),
 			"zoommtg://zoom.us/join?confno=1",
@@ -257,31 +276,30 @@ describe("a URL handed outside DevHub", () => {
 
 	describe("the question and the act are one path", () => {
 		const ZOOM = "zoommtg://zoom.us/join?confno=1";
-		type Inside = {
-			browsers: Map<string, unknown>;
-			laid: PagesLaid;
-			showFront(workspaceId: WorkspaceId, focus: boolean): void;
-		};
 		const asking = () => {
 			handedOut.length = 0;
 			const host = hostFor(makeTempDir("devhub-outside-"));
-			const inside = host as unknown as Inside;
 			vi.spyOn(host, "publish").mockImplementation(() => undefined);
 			const shown: string[] = [];
-			vi.spyOn(inside, "showFront").mockImplementation((id) => {
+			host["showFront"] = (id) => {
 				shown.push(id);
-			});
+			};
 			const opened: string[] = [];
 			for (const id of ["w1", "w2"]) {
 				let front: { id: number } | undefined;
-				inside.browsers.set(id, {
-					activeTab: () => front,
-					openTab: async (url: string) => {
-						opened.push(`${id} ${url}`);
-						front = { id: 1 };
-						return front;
-					},
-				});
+				holding(
+					host,
+					fakeOf<WorkspaceBrowserImpl>("WorkspaceBrowserImpl", {
+						dispose: () => undefined,
+						activeTab: () => front,
+						openTab: async (url: string) => {
+							opened.push(`${id} ${url}`);
+							front = { id: 1 };
+							return front;
+						},
+					}),
+					aWorkspaceId(id),
+				);
 			}
 			const waiting = (id: WorkspaceId) => promptsOf(host, id);
 			const answer = async (id: WorkspaceId, allow: boolean) => {
@@ -293,7 +311,7 @@ describe("a URL handed outside DevHub", () => {
 				// The asker hears its answer once this turn is over.
 				await nextMoment();
 			};
-			return { host, inside, shown, opened, waiting, answer };
+			return { host, shown, opened, waiting, answer };
 		};
 
 		it("opens nothing before a yes, exactly once on it, and nothing on a cancel", async () => {
@@ -352,59 +370,29 @@ describe("a URL handed outside DevHub", () => {
 		});
 
 		it("is one question per tab's page, however many links it tries by itself, and never takes the keys", async () => {
-			const { host, inside, shown, waiting, answer } = asking();
+			const { host, shown, waiting, answer } = asking();
 			const focused: boolean[] = [];
-			vi.spyOn(inside, "showFront").mockImplementation((id, focus) => {
+			host["showFront"] = (id, focus) => {
 				shown.push(id);
 				focused.push(focus);
-			});
+			};
 			// A Slack tab opened again at start: a new deep link each try.
-			await host.questions.askExternal(
-				aWorkspaceId("w1"),
-				"slack://open?t=1",
-				"page",
-				aBrowserTabId(7),
-			);
-			await host.questions.askExternal(
-				aWorkspaceId("w1"),
-				"slack://open?t=2",
-				"page",
-				aBrowserTabId(7),
-			);
-			await host.questions.askExternal(
-				aWorkspaceId("w1"),
-				"slack://open?t=3",
-				"page",
-				aBrowserTabId(7),
-			);
+			await pageOpens(host, "slack://open?t=1");
+			await pageOpens(host, "slack://open?t=2");
+			await pageOpens(host, "slack://open?t=3");
 			expect(urlsOf(waiting(aWorkspaceId("w1")))).toEqual(["slack://open?t=1"]);
 			expect(focused).toEqual([false]);
 			// Another tab's page is a question of its own.
-			await host.questions.askExternal(
-				aWorkspaceId("w1"),
-				"slack://other",
-				"page",
-				aBrowserTabId(8),
-			);
+			await pageOpens(host, "slack://other", 8);
 			expect(waiting(aWorkspaceId("w1"))).toHaveLength(2);
 			await answer(aWorkspaceId("w1"), false);
 			// Declined, and the page tries another link by itself: not asked.
-			await host.questions.askExternal(
-				aWorkspaceId("w1"),
-				"slack://open?t=4",
-				"page",
-				aBrowserTabId(7),
-			);
+			await pageOpens(host, "slack://open?t=4");
 			expect(urlsOf(waiting(aWorkspaceId("w1")))).toEqual(["slack://other"]);
 			expect(handedOut).toEqual([]);
 			// The person acts in a page: the tab's next link is asked.
 			host.questions.personActed();
-			await host.questions.askExternal(
-				aWorkspaceId("w1"),
-				"slack://open?t=5",
-				"page",
-				aBrowserTabId(7),
-			);
+			await pageOpens(host, "slack://open?t=5");
 			expect(waiting(aWorkspaceId("w1"))).toHaveLength(2);
 			expect(handedOut).toEqual([]);
 		});
@@ -428,11 +416,9 @@ describe("a URL handed outside DevHub", () => {
 		});
 
 		it("goes with its Workspace, answered by nobody: the link can be asked about again", async () => {
-			const { host, inside, waiting } = asking();
+			const { host, waiting } = asking();
 			await host.questions.askExternal(aWorkspaceId("w1"), ZOOM);
-			const browser = inside.browsers.get("w1") as { dispose(): void };
-			browser.dispose = () => undefined;
-			vi.spyOn(inside.laid, "relay").mockImplementation(() => undefined);
+			vi.spyOn(host["laid"], "relay").mockImplementation(() => undefined);
 			host.forget(aWorkspaceId("w1"));
 			await nextMoment();
 			expect(waiting(aWorkspaceId("w1"))).toEqual([]);
@@ -442,13 +428,16 @@ describe("a URL handed outside DevHub", () => {
 		});
 
 		it("is never asked when the question cannot be shown, and can be asked again", async () => {
-			const { host, inside, waiting } = asking();
-			inside.browsers.set("w1", {
-				activeTab: () => undefined,
-				openTab: async () => {
-					throw new Error("no tab");
-				},
-			});
+			const { host, waiting } = asking();
+			holding(
+				host,
+				fakeOf<WorkspaceBrowserImpl>("WorkspaceBrowserImpl", {
+					activeTab: () => undefined,
+					openTab: async () => {
+						throw new Error("no tab");
+					},
+				}),
+			);
 			await expect(
 				host.questions.askExternal(aWorkspaceId("w1"), ZOOM),
 			).rejects.toThrow("no tab");
@@ -469,15 +458,7 @@ describe("a URL handed outside DevHub", () => {
 			on: BrowserHost,
 			url: string,
 			container: BrowserContainer = FULL_SESSION,
-		) =>
-			(
-				on as unknown as {
-					toSystemBrowser: (
-						url: string,
-						container: BrowserContainer,
-					) => Promise<void>;
-				}
-			).toSystemBrowser(url, container);
+		) => on["toSystemBrowser"](url, container);
 
 		it("hands over a web page, and a local folder's HTML file inside it as its real file", async () => {
 			handedOut.length = 0;

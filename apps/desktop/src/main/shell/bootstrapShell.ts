@@ -18,6 +18,9 @@ import {
 } from "./loginEnvironment.js";
 import { join } from "node:path";
 import { APP_ROOT, preloadPath } from "./appRoot.js";
+import { devhubOwner } from "../terminal/owner.js";
+import { machineIdentity } from "../terminal/machineIdentity.js";
+import { askOwnerMoved, wasOnHosts } from "./ownerMoved.js";
 import { createAppController, type AppController } from "./appController.js";
 import { installMainFailureRoot } from "./mainFailureRoot.js";
 import { appearanceMode } from "./appearanceMode.js";
@@ -72,9 +75,9 @@ import { pageWindows } from "./pageWindow.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 
 import {
+	type PageIntent,
 	INTENT_CALLS,
 	PROJECTION_CALLS,
-	type AppIntentWire,
 } from "../../ipc/appShell.js";
 import { BROWSER_CALLS } from "../../ipc/browser.js";
 import { CLIPBOARD_CALLS } from "../../ipc/clipboard.js";
@@ -232,16 +235,30 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 					return { placeRefused: refused };
 				},
 			})
+			// Whose the sessions are that DevHub makes, before anything is made or
+			// ended by it: a data folder brought from another machine is asked
+			// about here.
+			.step({
+				name: START_STEPS.owner,
+				run: async () => ({
+					owner: await devhubOwner(userDataPath, {
+						machine: machineIdentity,
+						elsewhere: () => wasOnHosts(userDataPath),
+						ask: askOwnerMoved,
+					}),
+				}),
+			})
 			// One step, from the state file's first read to the controller that
 			// writes it as DevHub quits: a quit never finds a state that was read,
 			// or marked as this run's, and has nobody to write it.
 			.step({
 				name: START_STEPS.lastState,
-				run: async ({ settings }) => {
+				run: async ({ settings, owner }) => {
 					const controller = await createAppController(
 						userDataPath,
 						settings,
 						roads,
+						owner,
 					);
 					runs(controller.shutdownPlan());
 					return { controller };
@@ -403,7 +420,7 @@ export function opensWithoutPrograms(
 		// (`AppController.perform`). A session gone on with, and an Agent
 		// handed over, ask a CLI before the model moves.
 		callsOf(INTENT_CALLS, ["dispatch"], ([wire]) => {
-			const intent = wire as AppIntentWire;
+			const intent = wire as PageIntent;
 			return !(
 				intent.type === "set_agent_managed" ||
 				(intent.type === "create_agent" && "resume" in intent)
@@ -576,7 +593,7 @@ function openToTheDesktop(controller: AppController): void {
 
 	// macOS: the dock icon brings the shell back after its window was hidden.
 	// DevHub is the app, not the window, and the window it comes back to is the
-	// same one, with every workbench, terminal and agent still in it.
+	// same one, with every editor, terminal and agent still in it.
 	//
 	// What that means for a window that is already showing is
 	// `ShellWindow.raiseFromAppActivation`, which is where every rule about

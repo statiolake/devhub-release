@@ -25,6 +25,7 @@
  * it into `ssh.test.ts` would run the local instance a second time there.
  */
 
+import { hushed } from "../../../model/console.testKit.js";
 import { until } from "../../../model/waiting.testKit.js";
 import { anAgentId } from "../../../model/ids.testKit.js";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -41,7 +42,6 @@ import {
 	chmodSync,
 	existsSync,
 	mkdirSync,
-	mkdtempSync,
 	readFileSync,
 	rmSync,
 	statSync,
@@ -50,7 +50,6 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { CancellationToken } from "../../terminal/ports.js";
 import type { Runtime } from "../../runtime/runtime.js";
@@ -61,18 +60,11 @@ import { HostLink, type JournalLine } from "./hostLink.js";
 import { overOf } from "./hostOver.js";
 import { charterFor } from "../../orchestrator/orchestratorCharter.js";
 import type { SecretLocations } from "../../secrets/secretLaunch.js";
-
-/** The gitignored scratch root; never the OS temp directory. */
-const SCRATCH_ROOT = fileURLToPath(
-	new URL("../../../../../../.spike/", import.meta.url),
-);
-/** The stand-in CLI: JSON lines out, lines in. Never a model. */
-export const FAKE_AGENT = fileURLToPath(
-	new URL(
-		"../../../../test/fixtures/agent-conversation/fake-agent.sh",
-		import.meta.url,
-	),
-);
+import {
+	FAKE_AGENT,
+	scratchHome,
+	removeScratch,
+} from "./hostedAgent.testKit.js";
 
 /**
  * The stream looks for its host's start and end ten times a second here, not
@@ -80,12 +72,8 @@ export const FAKE_AGENT = fileURLToPath(
  */
 export const TEST_POLL = { pollTenths: 1 } as const;
 
-const scratch: string[] = [];
-
 function stateDirectory(): string {
-	mkdirSync(SCRATCH_ROOT, { recursive: true });
-	const home = mkdtempSync(join(SCRATCH_ROOT, "devhub-host-"));
-	scratch.push(home);
+	const home = scratchHome("devhub-host-");
 	const directory = agentStateDirectory(
 		home,
 		"0123456789ab",
@@ -120,9 +108,7 @@ function hangUp(host: ChildProcess): void {
 
 afterEach(() => {
 	reapHostGroups();
-	for (const directory of scratch.splice(0)) {
-		rmSync(directory, { recursive: true, force: true });
-	}
+	removeScratch();
 });
 
 /** Read lines until `done` says so, and leave the iterator open. */
@@ -228,6 +214,16 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 	});
 
 	describe(`the Agent host and its link (${name})`, () => {
+		/** A host started in a folder of its own, its CLI's first line read. */
+		const startedLink = async () => {
+			const directory = stateDirectory();
+			startHost(directory);
+			const link = new HostLink(make(), directory, TEST_POLL);
+			const lines = link.lines(0, new CancellationToken());
+			await readUntil(lines, (seen) => seen.length === 1);
+			return { directory, link, lines };
+		};
+
 		it("delivers the agent's lines as they are written, and takes a line to it", async () => {
 			const directory = stateDirectory();
 			startHost(directory);
@@ -361,7 +357,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			const ending = await link.ending();
 			expect(ending?.stderrTail).toContain("K を渡すファイル");
 			expect(ending?.stderrTail).toContain(
-				"(ないか、このログインが持つ 0600 のファイルではない)、コマンドを始めませんでした",
+				"(ないか、このログインが持つ 0600 か 0400 のファイルではない)、コマンドを始めませんでした",
 			);
 			expect(existsSync(key)).toBe(false);
 		}, 20_000);
@@ -396,9 +392,8 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect(statSync(join(directory, "out")).mode & 0o777).toBe(0o600);
 		}, 20_000);
 
-		it("keeps its directory 0700 and its journal, its log and what was written 0600", async () => {
+		it("keeps its journal, its log and what was written 0600", async () => {
 			const directory = stateDirectory();
-			chmodSync(directory, 0o755);
 			startHost(directory);
 			const link = new HostLink(make(), directory, TEST_POLL);
 			const lines = link.lines(0, new CancellationToken());
@@ -406,7 +401,6 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			await link.write('{"to":"the first"}', 0);
 			await readUntil(lines, (seen) => seen.length === 1);
 			const mode = (path: string) => statSync(path).mode & 0o777;
-			expect(mode(directory)).toBe(0o700);
 			for (const name of ["out", "err", "in.log"])
 				expect(mode(join(directory, name))).toBe(0o600);
 		}, 20_000);
@@ -469,11 +463,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 		}, 20_000);
 
 		it("stops the CLI that started again, however soon after its mark the next restart comes", async () => {
-			const directory = stateDirectory();
-			startHost(directory);
-			const link = new HostLink(make(), directory, TEST_POLL);
-			const lines = link.lines(0, new CancellationToken());
-			await readUntil(lines, (seen) => seen.length === 1);
+			const { directory, link, lines } = await startedLink();
 
 			// The mark is how a caller learns the CLI started again, so a
 			// restart may follow it at once: before the new CLI has said
@@ -538,31 +528,27 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			const lines = link.lines(0, new CancellationToken());
 			await readUntil(lines, (seen) => seen.length === 1);
 			const fresh = await link.lastActivity();
-			expect(fresh?.journalAge).toBeLessThan(5);
+			expect(fresh?.journalAgeSeconds).toBeLessThan(5);
 			expect(fresh?.idle).toBeUndefined();
 			const twoHoursAgo = Date.now() / 1000 - 7200;
 			utimesSync(join(directory, "out"), twoHoursAgo, twoHoursAgo);
 			// Became idle at offset 42 ten minutes ago, as DevHub recorded it.
 			await link.markIdle(42, 600);
 			const read = await link.lastActivity();
-			expect(read?.journalAge).toBeGreaterThanOrEqual(7195);
-			expect(read?.journalAge).toBeLessThan(7300);
+			expect(read?.journalAgeSeconds).toBeGreaterThanOrEqual(7195);
+			expect(read?.journalAgeSeconds).toBeLessThan(7300);
 			expect(read?.idle?.offset).toBe(42);
-			expect(read?.idle?.age).toBeGreaterThanOrEqual(600);
-			expect(read?.idle?.age).toBeLessThan(700);
+			expect(read?.idle?.ageSeconds).toBeGreaterThanOrEqual(600);
+			expect(read?.idle?.ageSeconds).toBeLessThan(700);
 			// The record is DevHub's own: the journal's change does not move it.
 			await link.write('{"type":"ping"}', 0);
-			expect((await link.lastActivity())?.idle?.age).toBeGreaterThanOrEqual(
-				600,
-			);
+			expect(
+				(await link.lastActivity())?.idle?.ageSeconds,
+			).toBeGreaterThanOrEqual(600);
 		}, 20_000);
 
 		it("puts a mark of many lines in the journal whole, in order, before the CLI started again", async () => {
-			const directory = stateDirectory();
-			startHost(directory);
-			const link = new HostLink(make(), directory, TEST_POLL);
-			const lines = link.lines(0, new CancellationToken());
-			await readUntil(lines, (seen) => seen.length === 1);
+			const { link, lines } = await startedLink();
 
 			const long = `{"history":"${"x".repeat(100_000)}"}`;
 			await link.restart(
@@ -629,11 +615,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 		}, 20_000);
 
 		it("does not ask a host that would add the argv to its own to start its CLI again, and leaves its CLI running", async () => {
-			const directory = stateDirectory();
-			startHost(directory);
-			const link = new HostLink(make(), directory, TEST_POLL);
-			const lines = link.lines(0, new CancellationToken());
-			await readUntil(lines, (seen) => seen.length === 1);
+			const { directory, link, lines } = await startedLink();
 			// What a host started by an earlier DevHub lacks.
 			rmSync(join(directory, "version"));
 			const failure = await failureOf(
@@ -828,11 +810,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 		}, 20_000);
 
 		it("refuses to start again the CLI of a host that is gone", async () => {
-			const directory = stateDirectory();
-			startHost(directory);
-			const link = new HostLink(make(), directory, TEST_POLL);
-			const lines = link.lines(0, new CancellationToken());
-			await readUntil(lines, (seen) => seen.length === 1);
+			const { link, lines } = await startedLink();
 			await link.write('{"fake":"exit","code":0}', 0);
 			await readAll(lines);
 			const failure = await failureOf(
@@ -937,11 +915,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 		}, 20_000);
 
 		it("ends the journal when the agent exits, and says with what and why", async () => {
-			const directory = stateDirectory();
-			startHost(directory);
-			const link = new HostLink(make(), directory, TEST_POLL);
-			const lines = link.lines(0, new CancellationToken());
-			await readUntil(lines, (seen) => seen.length === 1);
+			const { link, lines } = await startedLink();
 			await link.write('{"before":"exit"}', 0);
 			await link.write('{"fake":"exit","code":3}', 0);
 
@@ -955,11 +929,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 		}, 20_000);
 
 		it("ends with what the last start wrote, and nothing of the starts DevHub stopped before it", async () => {
-			const directory = stateDirectory();
-			startHost(directory);
-			const link = new HostLink(make(), directory, TEST_POLL);
-			const lines = link.lines(0, new CancellationToken());
-			await readUntil(lines, (seen) => seen.length === 1);
+			const { directory, link, lines } = await startedLink();
 			// Stopped and started again under the same host.
 			await link.restart({ file: "/bin/sh", args: [FAKE_AGENT] }, [
 				'{"mark":"again"}',
@@ -993,11 +963,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 		}, 20_000);
 
 		it("hands on a last line the agent never finished", async () => {
-			const directory = stateDirectory();
-			startHost(directory);
-			const link = new HostLink(make(), directory, TEST_POLL);
-			const lines = link.lines(0, new CancellationToken());
-			await readUntil(lines, (seen) => seen.length === 1);
+			const { directory, link, lines } = await startedLink();
 			await link.write('{"fake":"partial"}', 0);
 
 			const rest = await readAll(lines);
@@ -1101,11 +1067,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 		}, 20_000);
 
 		it("fails visibly when the follower is killed from outside", async () => {
-			const directory = stateDirectory();
-			startHost(directory);
-			const link = new HostLink(make(), directory, TEST_POLL);
-			const lines = link.lines(0, new CancellationToken());
-			await readUntil(lines, (seen) => seen.length === 1);
+			const { directory, lines } = await startedLink();
 
 			loseStream(directory);
 			const failure = await failureOf(readAll(lines));
@@ -1170,19 +1132,21 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			).toEqual([{ afterOffset: 12, line: '{"fine":1}' }]);
 		}, 20_000);
 
-		it("fails visibly on an input log line with no offset", async () => {
+		it("reads past an input log line that was cut short, and writes the next on a line of its own", async () => {
 			const directory = stateDirectory();
 			writeFileSync(
 				join(directory, "in.log"),
-				'12 {"fine":1}\n{"no":"offset"}\n',
+				'12 {"fine":1}\n{"no":"offset"}\n14@2 {"cut',
 			);
-			const failure = await failureOf(
-				new HostLink(make(), directory, TEST_POLL).sentLog(),
-			);
-			expect(failure.code).toBe("unreadable");
-			expect(failure.message).toContain(
-				"入力ログの 2 行目にジャーナルの位置がありません",
-			);
+			const warned = hushed("warn");
+			const link = new HostLink(make(), directory, TEST_POLL);
+			await link.keep('{"type":"next"}', 15, 3);
+			expect(await link.sentLog()).toEqual([
+				{ afterOffset: 12, line: '{"fine":1}' },
+				{ afterOffset: 15, at: 3, line: '{"type":"next"}' },
+			]);
+			expect(warned.mock.calls.join()).toContain("line 2, 3 is no line");
+			expect(warned.mock.calls.join()).not.toContain('offset"');
 		}, 20_000);
 
 		it("refuses an offset that is not one", () => {

@@ -5,6 +5,7 @@
  * main says the file is there, and opened with the range the text gave.
  */
 
+import { linesSelected } from "../../model/editorFileAt";
 import { machineWith } from "./pathLinks.testKit";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
@@ -88,11 +89,10 @@ describe("a path in the Agent's prose", () => {
     await answered();
     const [link] = links();
     fireEvent.click(link!);
-    expect(openFile).toHaveBeenCalledWith(`${CWD}/src/a.ts`, {
-      kind: "lines",
-      from: 12,
-      to: 20,
-    });
+    expect(openFile).toHaveBeenCalledWith(
+      `${CWD}/src/a.ts`,
+      linesSelected(12, 20),
+    );
     fireEvent.click(link!);
     await answered();
     expect(actions.reportFailure).toHaveBeenCalledWith(failure);
@@ -140,7 +140,7 @@ describe("a path in the Agent's prose", () => {
         entryEvent(
           assistant(
             "a1",
-            "See [the notes](notes/gone.md) and [these](notes/here.md#L3).\n",
+            "See [the notes](notes/gone.md), [mine](~/notes/gone.md) and [these](notes/here.md#L3).\n",
           ),
         ),
       ]),
@@ -159,6 +159,11 @@ describe("a path in the Agent's prose", () => {
       "title",
       `ファイルがない: notes/gone.md（${CWD} 以下を検索）`,
     );
+    // Named from the home folder, it was looked for under no other.
+    expect(screen.getByText("mine")).toHaveAttribute(
+      "title",
+      "ファイルがない: ~/notes/gone.md",
+    );
     fireEvent.click(gone);
     await answered();
     expect(actions.openFile).not.toHaveBeenCalled();
@@ -167,7 +172,6 @@ describe("a path in the Agent's prose", () => {
     fireEvent.click(screen.getByRole("link", { name: "these" }));
     await answered();
     expect(actions.openFile).toHaveBeenCalledWith(`${CWD}/notes/here.md`, {
-      kind: "line",
       line: 3,
       column: 1,
     });
@@ -347,7 +351,6 @@ describe("a path in a tool call", () => {
     );
     fireEvent.click(header!);
     expect(openFile).toHaveBeenLastCalledWith(`${CWD}/src/x.ts`, {
-      kind: "line",
       line: 7,
       column: 1,
     });

@@ -1,3 +1,4 @@
+import { hushed } from "../../model/console.testKit.js";
 import { loopTurn } from "../../model/waiting.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -109,7 +110,7 @@ vi.mock("../electron.js", () => ({
 			radius?: number;
 			background?: string;
 			constructor(readonly options: { webPreferences: unknown }) {
-				made.push(this as unknown as FakeView);
+				made.push(this);
 			}
 			get preferences(): unknown {
 				return this.options.webPreferences;
@@ -142,6 +143,7 @@ import {
 	TabViews,
 	type LaidPage,
 } from "./tabViews.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 function fakeWindow() {
 	const children: unknown[] = [];
@@ -165,15 +167,20 @@ function fakeWindow() {
 	};
 }
 
+/** The fake the views made as `page`. */
+const fake = (page: Electron.WebContents) =>
+	made.find((one) => Object.is(one.webContents, page))!.webContents;
+
 function setUp() {
 	made.length = 0;
 	events.length = 0;
 	const window = fakeWindow();
+	const asked = fakeOf<Electron.BrowserWindow>("BrowserWindow", window);
 	const focusHost = vi.fn();
 	const seenChanged = vi.fn();
 	const stillTaken = vi.fn();
 	const views = new TabViews({
-		window: () => window as unknown as Electron.BrowserWindow,
+		window: () => asked,
 		mayFocus: () => true,
 		focusHost,
 		focusChanged: () => undefined,
@@ -211,7 +218,7 @@ describe("a tab's page", () => {
 		const { views, focusHost } = setUp();
 		const page = views.make("persist:devhub-browser");
 		views.lay([place(page, undefined)], () => false);
-		(page as unknown as FakeContents).heard.get("focus")?.();
+		fake(page).heard.get("focus")?.();
 		expect(views.focused()).toBe(page);
 		views.lay([place(page, undefined, false)], () => false);
 		expect(views.focused()).toBeUndefined();
@@ -221,7 +228,7 @@ describe("a tab's page", () => {
 	it("is made with a tab's preferences, DevHub's tab preload among them, in its partition", () => {
 		const { views } = setUp();
 		const page = views.make("persist:devhub-browser");
-		const view = made.find((one) => one.webContents === (page as unknown));
+		const view = made.find((one) => Object.is(one.webContents, page));
 		expect(view?.preferences).toMatchObject({
 			sandbox: true,
 			contextIsolation: true,
@@ -272,6 +279,8 @@ describe("a page's overlay", () => {
 			sandbox: true,
 			contextIsolation: true,
 			nodeIntegration: false,
+			// It takes no keys as it loads: they are in a comment's field.
+			focusOnNavigation: false,
 			preload: "/out/preload/pageOverlay.js",
 		});
 		expect(view?.background).toBe("#00000000");
@@ -333,7 +342,7 @@ describe("a page's overlay", () => {
 		const { views, focusHost } = setUp();
 		const page = views.make("persist:devhub-browser");
 		views.lay([place(page, WHOLE)], () => true);
-		const overlay = views.overlayOf(page)[0] as unknown as FakeContents;
+		const overlay = fake(views.overlayOf(page)[0]!);
 		overlay.heard.get("focus")?.();
 		// Once the press is done focusing it.
 		expect(focusHost).not.toHaveBeenCalled();
@@ -354,13 +363,13 @@ describe("a page's overlay", () => {
 describe("a page's overlay whose page does not load", () => {
 	const failed = "a page's overlay did not load";
 	const said = async (end: boolean): Promise<string> => {
-		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const error = hushed("error");
 		loading.held = true;
 		try {
 			const { views } = setUp();
 			const page = views.make("persist:devhub-browser");
 			views.lay([place(page, WHOLE)], () => true);
-			const overlay = views.overlayOf(page)[0] as unknown as FakeContents;
+			const overlay = fake(views.overlayOf(page)[0]!);
 			if (end) views.lay([place(page, undefined)], () => false);
 			overlay.failLoad(new Error("ERR_FAILED"));
 			await loopTurn();
@@ -463,7 +472,6 @@ describe("a covered page (rule f)", () => {
 		visible: false,
 		covered: true,
 	});
-	const fake = (page: Electron.WebContents) => page as unknown as FakeContents;
 	const viewOf = (page: Electron.WebContents) =>
 		made.find((one) => one.webContents === (page as unknown));
 	/** Let the answered captures be heard. */
@@ -593,7 +601,7 @@ describe("a covered page (rule f)", () => {
 
 	it("says a capture that fails, comes back empty or never answers, and asks again a few times", async () => {
 		vi.useFakeTimers();
-		const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const said = hushed("error");
 		const { views, stillTaken } = setUp();
 		const page = views.make("persist:devhub-browser");
 		views.lay([covered(page)], () => false);
@@ -625,7 +633,7 @@ describe("a covered page (rule f)", () => {
 
 	it("asks no more once its page is live again", async () => {
 		vi.useFakeTimers();
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		const { views } = setUp();
 		const page = views.make("persist:devhub-browser");
 		views.lay([covered(page)], () => false);

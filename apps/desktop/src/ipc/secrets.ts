@@ -8,6 +8,7 @@
  * that main sends has a value, its length, or anything made from one.
  */
 
+import type { KeyFile } from "../model/keyFile.js";
 import type { Login } from "../model/login.js";
 import type { Readout } from "../model/appError.js";
 import { type Bridge, call, family, nothing, state } from "./calls.js";
@@ -44,10 +45,7 @@ export interface SecretRowWire {
 	readonly lastUsed?: number;
 	readonly login?: Login;
 	/** The key files a passphrase opens. */
-	readonly keyFiles?: readonly {
-		readonly file: string;
-		readonly fingerprint: string;
-	}[];
+	readonly keyFiles?: readonly KeyFile[];
 	/** Where the person makes one of these: the Console, for a Claude API key. */
 	readonly makeAt?: { readonly label: string; readonly url: string };
 	/**

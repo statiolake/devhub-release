@@ -20,6 +20,7 @@
  * What is here is shown to the person as well.
  */
 
+import type { TextSpan } from "./textParts.js";
 import { markdownLabel } from "./markdownLabel.js";
 import { namesFile } from "./outsideLinks.js";
 import { FIGURE_KINDS, figureOfFence, pictureFileKind } from "./figures.js";
@@ -59,9 +60,7 @@ function targetOf(raw: string): string {
 }
 
 /** An image reference in a text, as it is written there. */
-export interface ImageReference {
-  readonly start: number;
-  readonly end: number;
+export interface ImageReference extends TextSpan {
   /** The `#` before it, or nothing. */
   readonly hash: string;
   readonly alt: string;
@@ -146,12 +145,19 @@ export function pointReferences(
     if (one === undefined) continue;
     const alt =
       image.alt.trim() === "" ? markdownLabel(one.alt ?? "") : image.alt;
-    out +=
-      markdown.slice(last, image.start) +
-      `${image.hash}![${alt}](<${one.path}>${image.title})`;
+    out += markdown.slice(last, image.start) + imageAt(image, alt, one.path);
     last = image.end;
   }
   return out + markdown.slice(last);
+}
+
+/** `image` as Markdown again, with `alt` for its words, naming the file at `path`. */
+export function imageAt(
+  image: Pick<ImageReference, "hash" | "title">,
+  alt: string,
+  path: string,
+): string {
+  return `${image.hash}![${alt}](<${path}>${image.title})`;
 }
 
 /** The names among `names` more than one picture has: none can be placed by it. */
@@ -159,11 +165,13 @@ export function sharedNames(names: readonly string[]): readonly string[] {
   return [...new Set(names.filter((name, at) => names.indexOf(name) !== at))];
 }
 
-/** How a picture is placed in words by its file name: `![name](name)`. */
-export function pictureReference(name: string): string {
+/** How a picture is placed in words by its file name: `![name](name)`, or with `alt` as its words. */
+export function pictureReference(
+  name: string,
+  alt = name.replace(/\.[^.]*$/u, ""),
+): string {
   const target = /[\s()<>]/u.test(name) ? `<${name}>` : name;
-  const alt = markdownLabel(name.replace(/\.[^.]*$/u, ""));
-  return `![${alt}](${target})`;
+  return `![${markdownLabel(alt)}](${target})`;
 }
 
 /** `name`, or the first `stem-2.ext`, `stem-3.ext`… not in `taken`. */
@@ -185,8 +193,8 @@ export function withPictureReferences(
   names: readonly string[],
 ): string {
   if (names.length === 0) return text;
-  const lines = names.map(pictureReference).join("\n");
-  const trimmed = text.replace(/\s+$/u, "");
+  const lines = names.map((name) => pictureReference(name)).join("\n");
+  const trimmed = text.trimEnd();
   return trimmed === "" ? `${lines}\n` : `${trimmed}\n\n${lines}\n`;
 }
 
@@ -200,7 +208,7 @@ export function withoutPictureReference(text: string, name: string): string {
     last = image.end;
   }
   out += text.slice(last);
-  return out.replace(/\n[ \t]*\n(?:[ \t]*\n)+/gu, "\n\n").replace(/^\s+/u, "");
+  return out.replace(/\n[ \t]*\n(?:[ \t]*\n)+/gu, "\n\n").trimStart();
 }
 
 /**

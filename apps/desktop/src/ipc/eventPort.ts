@@ -33,3 +33,9 @@ export function parentPortOf<P>(): ParentPort<P> | undefined {
 	return (process as unknown as { readonly parentPort?: ParentPort<P> })
 		.parentPort;
 }
+
+/** A pair of entangled ports: Electron's `MessageChannelMain` in DevHub. */
+export interface PortPair {
+	readonly port1: EventPort;
+	readonly port2: EventPort;
+}

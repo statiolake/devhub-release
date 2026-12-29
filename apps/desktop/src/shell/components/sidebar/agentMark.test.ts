@@ -4,7 +4,7 @@
  * report.
  */
 
-import { anAgentId } from "../../../model/ids.testKit";
+import { anAgentId, aWorkspaceId } from "../../../model/ids.testKit";
 import { taskId, troubleId } from "../../../model/orchestrationIds";
 import { describe, expect, it } from "vitest";
 import {
@@ -18,6 +18,7 @@ import type { AgentId } from "../../../model/ids";
 import { TROUBLE_STOPPED_WORD } from "../StatusMark";
 import { agentTooltipFacts } from "./rowDescription";
 import { agentMark } from "./status";
+import { agentRow } from "../../../ipc/appShell.testKit";
 
 const report = (blocking: boolean) => ({
   id: troubleId(1),
@@ -49,11 +50,9 @@ function board(
 }
 
 const agent = (id: AgentId) =>
-  ({
-    id,
-    launch: undefined,
+  agentRow(id, aWorkspaceId("w"), {
     drawn: { status: "working", unread: undefined },
-  }) as const;
+  });
 
 describe("an Agent's mark in the Sidebar", () => {
   it("is its task's stop when an open blocking trouble stands on its task, whatever the state", () => {
@@ -100,12 +99,26 @@ describe("an Agent's mark in the Sidebar", () => {
     });
   });
 
+  it("is no failure where the person did not let it start, or nothing was tried", () => {
+    const kept = {
+      ...agent(anAgentId("b")),
+      launch: { kind: "failed" as const },
+    };
+    for (const code of ["declined", "not_started"] as const)
+      expect(agentMark({ ...kept, failure: { code } }, EMPTY_BOARD)).toEqual({
+        status: "held",
+        word: "起動していない",
+      });
+    expect(
+      agentMark(
+        { ...kept, failure: { code: "tmux_command_failed" } },
+        EMPTY_BOARD,
+      ),
+    ).toEqual({ status: "failed", word: "起動に失敗" });
+  });
+
   it("says the stop in the row's tooltip", () => {
-    const row = {
-      ...agent(anAgentId("a")),
-      label: "A",
-      close: { kind: "idle" },
-    } as unknown as Parameters<typeof agentTooltipFacts>[0];
+    const row = agent(anAgentId("a"));
     expect(
       agentTooltipFacts(row, undefined, board(true).tasks[0]).map(
         (one) => one.text,

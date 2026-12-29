@@ -11,6 +11,7 @@
  * `host/status`, in which each asks every other peer it holds.
  */
 
+import type { PortPair } from "../../ipc/eventPort.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import { spawn } from "node:child_process";
@@ -27,7 +28,6 @@ import { deliverHostScript, type HostScript } from "./delivery.js";
 import {
 	ExtensionHosts,
 	type ExtensionHostsPorts,
-	type MeshChannel,
 	type WorkspacePlaces,
 } from "./hosts.js";
 import {
@@ -37,6 +37,7 @@ import {
 	TestPage,
 } from "./realHosts.fixture.js";
 import { bothRead } from "../../model/refusal.js";
+import { aHostedServer } from "../../model/hostedServer.testKit.js";
 
 let fixture: RealHosts;
 let script: HostScript;
@@ -47,7 +48,7 @@ beforeAll(async () => {
 afterAll(() => fixture.dispose());
 
 const sshRuntime = (): SshRuntime => fixture.sshRuntime();
-const channel = (): MeshChannel => fixture.channel();
+const channel = (): PortPair => fixture.channel();
 
 let hosts: ExtensionHosts | undefined;
 afterEach(() => {
@@ -246,17 +247,11 @@ describe("a server's program, on this machine", () => {
 			{
 				languageServers: () =>
 					Promise.resolve([
-						{
+						aHostedServer({
 							name: "bare",
-							source: { kind: "settings" },
 							command: ["node", "--version"],
 							languages: ["rust"],
-							rootMarkers: [],
-							rootRequired: false,
-							disable: [],
-							settings: {},
-							initOptions: {},
-						},
+						}),
 					]),
 				programsCovered: (_workspace, targets) => {
 					asked.push(targets);

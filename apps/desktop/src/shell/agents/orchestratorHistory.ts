@@ -38,7 +38,7 @@ import {
   type RefObject,
 } from "react";
 import type {
-  AppIntentWire,
+  PageIntent,
   AppOutcomeWire,
   AppSnapshotWire,
   OrchestratorPlaceWire,
@@ -48,7 +48,7 @@ import { placeView } from "../../model/orchestratorView";
 import { useModel } from "../model/documentModel";
 import type { NavStack } from "./navStack";
 
-type Dispatch = (intent: AppIntentWire) => Promise<AppOutcomeWire | undefined>;
+type Dispatch = (intent: PageIntent) => Promise<AppOutcomeWire | undefined>;
 
 /**
  * What the pane is told to show: where the page is itself (the phone's
@@ -107,7 +107,7 @@ export function useStackHistory<T>({
   /** What the pane itself asked for: the item opened, where focus lands on closing. */
   const own = useRef<{ readonly item?: T; readonly returnTo?: T }>({});
   const tell = useCallback(
-    (intent: AppIntentWire) => {
+    (intent: PageIntent) => {
       // A pane without a model to tell (a test's) still draws.
       void dispatch(intent).catch(() => undefined);
     },

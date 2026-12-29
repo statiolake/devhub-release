@@ -54,6 +54,7 @@ import { PICKER_CALLS } from "../ipc/picker.js";
 import { REPOSITORY_STATUS_CALLS } from "../ipc/repositoryStatus.js";
 import { PANE_CALLS } from "../ipc/panes.js";
 import { SLIDE_CALLS } from "../ipc/slides.js";
+import { WEB_PICTURE_CALLS } from "../ipc/webPicture.js";
 import { VOICE_CALLS } from "../ipc/voice.js";
 import { TERMINAL_SURFACE_CALLS } from "../ipc/terminalSurface.js";
 import { USAGE_LIMIT_CALLS } from "../ipc/usageLimits.js";
@@ -154,6 +155,7 @@ const api: ShellBridge = {
 	...familyBridge(LIGHTBOX_CALLS),
 	...familyBridge(ESCALATION_EMBED_CALLS),
 	...familyBridge(SLIDE_CALLS),
+	...familyBridge(WEB_PICTURE_CALLS),
 	...familyBridge(ORCHESTRATOR_CALLS),
 	...familyBridge(DRAFT_CALLS),
 	...familyBridge(SECRET_QUESTION_CALLS),

@@ -28,18 +28,12 @@
 import { clamp } from "../../model/clamp";
 import { furthestLeft, furthestTop } from "../scrollRoom";
 import { ownBox } from "../cssZoom";
-import { liesWithin } from "../../model/geometry";
-import { cubicBezier } from "../window/paneMotion";
-import { STILL_PX } from "../motion";
+import { liesWithin, type Edges } from "../../model/geometry";
+import { motionCurve, motionMs, STILL_PX } from "../motion";
 import { reducedMotion } from "../reducedMotion";
 import { PERSON_ACTS } from "../personActs";
 
-/** `--ease-standard`. */
-export const REVEAL_EASING_POINTS = [0.2, 0, 0, 1] as const;
-export const REVEAL_EASING = cubicBezier(...REVEAL_EASING_POINTS);
-
-/** The shortest glide, `--motion-slow`, and the longest. */
-export const REVEAL_MIN_MS = 240;
+/** The longest glide; the shortest is `--motion-slow`. */
 const REVEAL_MAX_MS = 480;
 
 /**
@@ -47,19 +41,14 @@ const REVEAL_MAX_MS = 480;
  * a little longer, never long enough to wait on.
  */
 export function revealMs(distance: number): number {
-  return Math.min(REVEAL_MAX_MS, REVEAL_MIN_MS + distance / 8);
+  return Math.min(REVEAL_MAX_MS, motionMs("--motion-slow") + distance / 8);
 }
 
 /** The animation whose end ends the beat, in both motions (planGraph.css). */
 export const ARRIVE_ANIMATION = "orchestrator-node-arrive-light";
 
 /** What the pane shows, in its own pixels: the counts bar lies over it and takes no band from it (`GraphSummary`). */
-export function shownBox(pane: HTMLElement): {
-  readonly left: number;
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-} {
+export function shownBox(pane: HTMLElement): Edges {
   const { left, top } = ownBox(pane);
   return {
     left,
@@ -134,6 +123,7 @@ export function revealNode(pane: HTMLElement, node: HTMLElement): void {
     return;
   }
   const duration = revealMs(distance);
+  const eased = motionCurve("--ease-standard");
   let start: number | undefined;
   let frame = 0;
   const stop = () => {
@@ -151,7 +141,7 @@ export function revealNode(pane: HTMLElement, node: HTMLElement): void {
       beat(node);
       return;
     }
-    const at = REVEAL_EASING(t);
+    const at = eased(t);
     pane.scrollLeft = from.left + (target.left - from.left) * at;
     pane.scrollTop = from.top + (target.top - from.top) * at;
     frame = requestAnimationFrame(step);

@@ -1,3 +1,4 @@
+import { coded } from "../../../model/vimErrors";
 import { describe, expect, it } from "vitest";
 import { machineFile } from "../../../model/workspaceFile";
 import { currentWindow, type Session } from "../../session/model";
@@ -78,8 +79,8 @@ describe("opening an item", () => {
       name: "x",
       modified: false,
     };
-    expect(openItem(s, gone, "window").error).toBe(
-      "E86: バッファ 99 はありません",
+    expect(openItem(s, gone, "window").error).toEqual(
+      coded("E86", "バッファ 99 はありません"),
     );
   });
 });

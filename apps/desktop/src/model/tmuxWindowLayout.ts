@@ -13,31 +13,23 @@
  * Pure.
  */
 
+import type { LayoutRect } from "./geometry.js";
 import type { PageId } from "./pageId.js";
-import type { LayoutNode } from "./layoutShape.js";
+import type { LayoutChild, LayoutNode, SplitAxis } from "./layoutShape.js";
 
 /** A pane, window or session id as tmux writes it, without its sigil. */
 export type TmuxId = number;
 
-/** One node of a window's layout: a pane, or a row or column of nodes. */
-export type TmuxLayoutNode =
-  | {
-      readonly kind: "pane";
-      readonly pane: TmuxId;
-      readonly width: number;
-      readonly height: number;
-      readonly x: number;
-      readonly y: number;
-    }
-  | {
-      /** `{…}`: side by side. `[…]`: one above the other. */
-      readonly kind: "row" | "column";
-      readonly width: number;
-      readonly height: number;
-      readonly x: number;
-      readonly y: number;
-      readonly children: readonly TmuxLayoutNode[];
-    };
+/** One node of a window's layout, where it is in the window in cells: a pane, or a row or column of nodes. */
+export type TmuxLayoutNode = LayoutRect &
+  (
+    | { readonly kind: "pane"; readonly pane: TmuxId }
+    | {
+        /** `{…}`: side by side. `[…]`: one above the other. */
+        readonly kind: SplitAxis;
+        readonly children: readonly TmuxLayoutNode[];
+      }
+  );
 
 /** `text`, a layout as `window_layout` writes it, taken apart; throws where it is not one. */
 export function parseLayout(text: string): TmuxLayoutNode {
@@ -110,7 +102,7 @@ export function readTmuxLayout(
         ? undefined
         : { kind: "pane", id, of: "terminal" };
     }
-    const children: { node: LayoutNode; weight: number }[] = [];
+    const children: LayoutChild[] = [];
     for (const each of of.children) {
       const child = node(each);
       if (child === undefined) return undefined;

@@ -3,7 +3,7 @@
  * DevHub's git. Every one named here only leaves a file behind.
  */
 
-import { access, chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ExecRequest, Runtime } from "../runtime/runtime.js";
@@ -15,6 +15,7 @@ import {
 	parent,
 	repository,
 } from "./gitRepository.testKit.js";
+import { shellProgram } from "../../model/scratch.testKit.js";
 
 eachWithARepository();
 
@@ -68,8 +69,7 @@ beforeEach(async () => {
 	);
 	const hook = join(repository, ".git", "hooks", "post-checkout");
 	await mkdir(join(repository, ".git", "hooks"), { recursive: true });
-	await writeFile(hook, `#!/bin/sh\n${leaves("hook", "true")}\n`);
-	await chmod(hook, 0o755);
+	shellProgram(hook, leaves("hook", "true"));
 	// As long as it was, so that git has to read it to tell.
 	await writeFile(join(repository, "a.txt"), "two\n");
 });

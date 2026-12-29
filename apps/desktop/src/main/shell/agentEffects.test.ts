@@ -4,6 +4,7 @@
  * where its subject is.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { claude } from "../../model/agents.testKit.js";
 import { machineOfHost } from "../../model/machineId.js";
 import { describe, expect, it, vi } from "vitest";
@@ -259,7 +260,7 @@ describe("a machine's round", () => {
 	});
 
 	it("that failed is the machine's failure, and the operation is over", async () => {
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		try {
 			const { effects, did, failed, answered } = world({
 				reconcile: () => Promise.reject(new Error("no route")),

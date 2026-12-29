@@ -6,6 +6,19 @@ import type { ReconcileHost } from "./agentReconciler.js";
 import type { RuntimeCadence } from "../runtime/runtime.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 
+/** A reconciler of a machine with Agents, but for what is `given`. */
+function reconciling(
+	given: Partial<ConstructorParameters<typeof AgentReconciler>[0]> &
+		Pick<ConstructorParameters<typeof AgentReconciler>[0], "reconcile">,
+) {
+	return new AgentReconciler({
+		host: instant,
+		hasAgents: () => true,
+		onFailure: () => undefined,
+		...given,
+	});
+}
+
 /** A machine whose loop sleeps for no time at all. */
 function host(id: MachineId, reconcileIntervalMs = 0): ReconcileHost {
 	const cadence: RuntimeCadence = {
@@ -22,9 +35,7 @@ const instant = host(THIS_MACHINE);
 describe("the agent reconciler", () => {
 	it("keeps asking while there are agents, and stops when told to", async () => {
 		let rounds = 0;
-		const reconciler = new AgentReconciler({
-			host: instant,
-			hasAgents: () => true,
+		const reconciler = reconciling({
 			reconcile: () => {
 				rounds += 1;
 				return Promise.resolve();
@@ -43,14 +54,12 @@ describe("the agent reconciler", () => {
 
 	it("asks nothing while there is no agent", async () => {
 		let rounds = 0;
-		const reconciler = new AgentReconciler({
-			host: instant,
+		const reconciler = reconciling({
 			hasAgents: () => false,
 			reconcile: () => {
 				rounds += 1;
 				return Promise.resolve();
 			},
-			onFailure: () => undefined,
 		});
 		reconciler.start();
 		await new Promise((resolve) => setTimeout(resolve, 20));
@@ -61,14 +70,11 @@ describe("the agent reconciler", () => {
 	it("never runs a round while the previous one is still in flight", async () => {
 		let started = 0;
 		const first = Promise.withResolvers<void>();
-		const reconciler = new AgentReconciler({
-			host: instant,
-			hasAgents: () => true,
+		const reconciler = reconciling({
 			reconcile: () => {
 				started += 1;
 				return started === 1 ? first.promise : Promise.resolve();
 			},
-			onFailure: () => undefined,
 		});
 		reconciler.start();
 		await until("started === 1", () => started === 1);
@@ -82,9 +88,7 @@ describe("the agent reconciler", () => {
 	it("reports a failed round and keeps going", async () => {
 		let rounds = 0;
 		const failures: unknown[] = [];
-		const reconciler = new AgentReconciler({
-			host: instant,
-			hasAgents: () => true,
+		const reconciler = reconciling({
 			reconcile: () => {
 				rounds += 1;
 				return rounds === 1
@@ -103,14 +107,12 @@ describe("the agent reconciler", () => {
 	it("follows a round it was woken in with another at once", async () => {
 		let started = 0;
 		const first = Promise.withResolvers<void>();
-		const reconciler = new AgentReconciler({
+		const reconciler = reconciling({
 			host: host(THIS_MACHINE, 60_000),
-			hasAgents: () => true,
 			reconcile: () => {
 				started += 1;
 				return started === 1 ? first.promise : Promise.resolve();
 			},
-			onFailure: () => undefined,
 		});
 		reconciler.start();
 		await until("started === 1", () => started === 1);
@@ -126,16 +128,14 @@ describe("the agent reconciler", () => {
 
 	it("runs the next round early when the adapter says it saw something", async () => {
 		let rounds = 0;
-		const reconciler = new AgentReconciler({
+		const reconciler = reconciling({
 			// Long enough that a round inside the test's own patience can only be
 			// the wake-up, never the interval.
 			host: host(THIS_MACHINE, 60_000),
-			hasAgents: () => true,
 			reconcile: () => {
 				rounds += 1;
 				return Promise.resolve();
 			},
-			onFailure: () => undefined,
 		});
 		reconciler.start();
 		await until("rounds === 1", () => rounds === 1);

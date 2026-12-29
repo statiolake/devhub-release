@@ -7,9 +7,11 @@
  * make tasks).
  */
 
+import { taskSubject } from "../../model/subject.js";
+import { itemAt } from "../../model/github.testKit.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { HandClock } from "../../model/clock.testKit.js";
-import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
+import { anAgentId, aNode } from "../../model/ids.testKit.js";
 import { taskId, gateId } from "../../model/orchestrationIds.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
 import { serviceWith } from "./servicePorts.testKit.js";
@@ -30,7 +32,11 @@ import {
 	ISSUE_9_ELSEWHERE,
 	H,
 	MIN,
+	taskWithMember,
+	theOrchestrator,
+	aTurnOf,
 } from "./orchestratorWorld.testKit.js";
+import { taskWireOf } from "./boardWire.testKit.js";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -63,19 +69,7 @@ describe("the plan review's schedule", () => {
 		const store = options.store ?? TaskStore.inMemory();
 		const run = serviceWith(clock, {
 			store,
-			agents: () => [
-				{
-					id: anAgentId("orch"),
-					name: "orchestrator",
-					workspaceId: aWorkspaceId("w"),
-					// At rest, taking what it is sent at once: each turn it
-					// carries is over at the next reading, so one review never
-					// waits behind the last (one turn per subject).
-					status: "idle",
-					close: "idle",
-					presentation: "gui",
-				},
-			],
+			agents: () => [theOrchestrator(anAgentId("orch"))],
 			settings: () => ({
 				...DEFAULT_ORCHESTRATOR,
 				event_prompt: "{EVENT}",
@@ -83,7 +77,7 @@ describe("the plan review's schedule", () => {
 					? {}
 					: { state_resend: options.review }),
 			}),
-			deliver: (_agent, text) => {
+			deliver: (_agent, { text }) => {
 				sent.push(text);
 				return { kind: "written", written: 0 };
 			},
@@ -204,9 +198,9 @@ describe("the plan review's schedule", () => {
 	});
 
 	it("does not block the rest: a fork of its own on its own subject", () => {
-		expect([
-			...forkSubjects([{ type: "timer.review_plan", open: 3, changed: [] }]),
-		]).toEqual(["plan review"]);
+		expect(
+			forkSubjects([{ type: "timer.review_plan", open: 3, changed: [] }]),
+		).toEqual([{ kind: "alone", words: "plan review" }]);
 	});
 });
 
@@ -218,23 +212,14 @@ describe("external gates: gate.check", () => {
 			const sent: string[] = [];
 			const run = serviceWith(clock, {
 				store: TaskStore.inMemory(),
-				agents: () => [
-					{
-						id: anAgentId("orch"),
-						name: "orchestrator",
-						workspaceId: aWorkspaceId("w"),
-						status: "idle",
-						close: "idle",
-						presentation: "gui",
-					},
-				],
+				agents: () => [theOrchestrator(anAgentId("orch"))],
 				settings: () => ({
 					...DEFAULT_ORCHESTRATOR,
 					event_prompt: "{EVENT}",
 					events: ["*", "!timer.*", "!task.*"],
 				}),
 				invariant: () => ({ items: [] }),
-				deliver: (_agent, text) => {
+				deliver: (_agent, { text }) => {
 					sent.push(text);
 					return { kind: "written", written: 0 };
 				},
@@ -248,7 +233,7 @@ describe("external gates: gate.check", () => {
 					conditions: [{ kind: "external", what }],
 					by: { kind: "party", name: by },
 					before: [taskRef(taskId(1))],
-					expectMs: 30 * 24 * HOUR,
+					expect: { kind: "within", ms: 30 * 24 * HOUR },
 				});
 			// Armed at 0 and at 12 minutes: both fall due in the 30-minute slot.
 			external("Bob の承認", "human: Bob");
@@ -265,7 +250,7 @@ describe("external gates: gate.check", () => {
 			expect(checks()).toHaveLength(1);
 			const lines = checks()[0]!.split("\n");
 			expect(lines[0]).toMatch(
-				/^\[gate\.check\] — 各ゲートが満たされたか確かめ、task gate pass G --note "…" か task gate wait G --note "…" で答えてください。$/u,
+				/^\[gate\.check\] — 各ゲートが満たされたか確かめ、task gate pass G --note "[^"]+" か task gate wait G --note "[^"]+" で答えてください。$/u,
 			);
 			expect(lines.slice(1)).toEqual([
 				expect.stringMatching(
@@ -305,18 +290,9 @@ describe("the person's requests", () => {
 		const store = TaskStore.inMemory();
 		const run = serviceWith(new HandClock(1_000_000), {
 			store,
-			agents: () => [
-				{
-					id: anAgentId("orch"),
-					name: "orchestrator",
-					workspaceId: aWorkspaceId("w"),
-					status: "idle",
-					close: "idle",
-					presentation: "gui",
-				},
-			],
+			agents: () => [theOrchestrator(anAgentId("orch"))],
 			settings: () => ({ ...DEFAULT_ORCHESTRATOR, event_prompt: "{EVENT}" }),
-			deliver: (_agent, text) => {
+			deliver: (_agent, { text }) => {
 				sent.push(text);
 				return { kind: "written", written: 0 };
 			},
@@ -370,21 +346,9 @@ describe("the person's requests", () => {
 		let assigned = false;
 		const run = serviceWith(new HandClock(1_000_000), {
 			store: TaskStore.inMemory(),
-			agents: () =>
-				assigned
-					? [
-							{
-								id: anAgentId("orch"),
-								name: "orchestrator",
-								workspaceId: aWorkspaceId("w"),
-								status: "idle",
-								close: "idle",
-								presentation: "gui",
-							},
-						]
-					: [],
+			agents: () => (assigned ? [theOrchestrator(anAgentId("orch"))] : []),
 			settings: () => ({ ...DEFAULT_ORCHESTRATOR, event_prompt: "{EVENT}" }),
-			deliver: (_agent, text) => {
+			deliver: (_agent, { text }) => {
 				sent.push(text);
 				return { kind: "written", written: 0 };
 			},
@@ -430,7 +394,10 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 		const task = run.service.tasks.newTask({ title: "A" });
 		run.store.setDeadline(task.id, run.clock.now() + 48 * H, run.clock.now());
 		// A task before it gets its latest finish from the deadline after it.
-		const before = run.service.tasks.newTask({ title: "前段", before: ["t1"] });
+		const before = run.service.tasks.newTask({
+			title: "前段",
+			before: [aNode("t1")],
+		});
 		expect(before.deadline).toBeUndefined();
 		expect(run.service.board.taskWire(before).plan.latestFinish?.from).toBe(
 			task.id,
@@ -444,7 +411,7 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 			run.service.tasks.placementProblem({
 				title: "B",
 				scope: ["src/x.ts"],
-				after: ["t1"],
+				after: [aNode("t1")],
 			}),
 		).toBeUndefined();
 	});
@@ -455,24 +422,24 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 		run.service.tasks.newTask({
 			title: "B",
 			scope: ["src/x.ts"],
-			after: ["t1"],
+			after: [aNode("t1")],
 		});
 		const risks = () =>
 			run.store.tasks().map((one) => run.service.board.taskWire(one).plan.risk);
 		expect(risks()).toEqual([undefined, undefined]);
 		const between = run.service.tasks.newTask({
 			title: "統合",
-			after: ["t1"],
-			before: ["t2"],
+			after: [aNode("t1")],
+			before: [aNode("t2")],
 		});
 		// The edge between them taken off (`task after 2 1 --remove`): the
 		// task between still orders them, until it is dropped.
 		run.store.editEdges(
-			{ add: [], remove: [{ from: "t1", to: "t2" }] },
+			{ add: [], remove: [{ from: aNode("t1"), to: aNode("t2") }] },
 			run.clock.now(),
 		);
 		expect(risks()).toEqual([undefined, undefined, undefined]);
-		run.store.close(between.id, { how: "外す" }, run.clock.now());
+		run.store.close(between.id, { what: "外す" }, run.clock.now());
 		expect(risks()).toEqual(["scope_conflict", "scope_conflict"]);
 	});
 
@@ -490,11 +457,10 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 		// its length, and each 30 seconds passed here is one sweep run. With
 		// hours it was 2,500 of them, a second of computing alone and past
 		// a test's 5 s on a machine shared with other suites.
-		const goal = run.service.tasks.newTask({
+		const goal = taskWithMember(run, {
 			title: "goal",
 			deadline: run.clock.now() + 20 * MIN,
 		});
-		run.service.tasks.bindTask(goal.id, WORKER);
 		run.status(WORKER, "working");
 		// The leader at its turns throughout: what it is sent is its, never
 		// late (a router never seen at work is a DevHub bug).
@@ -505,14 +471,10 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 		expect(at - run.clock.now()).toBeLessThan(11 * MIN);
 		// Nothing is polled: before the moment, nothing; the one timer then.
 		run.pass(at - run.clock.now() - 1_000);
-		expect(
-			run.service.board.taskWire(run.store.task(goal.id)!).plan.risk,
-		).toBeUndefined();
+		expect(taskWireOf(run, goal.id).plan.risk).toBeUndefined();
 		run.pass(1_100);
 		// Behind is no line of its own: the graph's flag, and the review's.
-		expect(run.service.board.taskWire(run.store.task(goal.id)!).plan.risk).toBe(
-			"behind",
-		);
+		expect(taskWireOf(run, goal.id).plan.risk).toBe("behind");
 		expect(
 			run.service.board.needsAction().map((one) => one.kind),
 		).not.toContain("behind");
@@ -521,9 +483,7 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 		run.later(61_000);
 		// Past: the graph's flag alone. `deadline_passed` left the kind
 		// table: no row, no notice, nothing on the person's board.
-		expect(run.service.board.taskWire(run.store.task(goal.id)!).plan.risk).toBe(
-			"overdue",
-		);
+		expect(taskWireOf(run, goal.id).plan.risk).toBe("overdue");
 		expect(run.store.rows().map((one) => one.kind as string)).not.toContain(
 			"deadline_passed",
 		);
@@ -538,9 +498,7 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 		run.later(61_000);
 		const moved = run.store.task(goal.id)!.deadline!;
 		expect(moved.at).toBeGreaterThan(run.clock.now());
-		expect(
-			run.service.board.taskWire(run.store.task(goal.id)!).plan.risk,
-		).not.toBe("overdue");
+		expect(taskWireOf(run, goal.id).plan.risk).not.toBe("overdue");
 	});
 
 	describe("a gate past its expected time (gate_overdue)", () => {
@@ -553,15 +511,18 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 				title: "top",
 				deadline: run.clock.now() + 100 * H,
 			});
-			run.service.tasks.newTask({ title: "mid", before: ["t1"] });
+			run.service.tasks.newTask({ title: "mid", before: [aNode("t1")] });
 			run.service.tasks.newTask({ title: "side" });
 			const gate = run.service.gates.newGate({
 				conditions: [
-					{ kind: "changed", item: "https://github.com/acme/app/issues/9" },
+					{
+						kind: "changed",
+						item: itemAt("https://github.com/acme/app/issues/9"),
+					},
 				],
 				by: { kind: "party", name: "upstream maintainer" },
-				before: ["t2", "t3"],
-				expectMs: H,
+				before: [aNode("t2"), aNode("t3")],
+				expect: { kind: "within", ms: H },
 			});
 			const rows = () =>
 				run.store.rows().filter((one) => one.kind === "gate_overdue");
@@ -581,7 +542,7 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 			await nextMoment();
 			const expectAt = run.service.tasks.plan().expectAt(gate.id)!;
 			expect(rows()).toMatchObject([
-				{ subject: `gate ${String(gate.id)}`, marks: String(expectAt) },
+				{ subject: { kind: "gate", id: gate.id }, marks: expectAt },
 			]);
 			// The deepest stalled gate is nudged, never the waiters; the tasks
 			// it holds are named, each once.
@@ -615,31 +576,23 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 			await nextMoment();
 			run.later(61_000);
 			await nextMoment();
-			run.status(ORCH, "working");
-			await nextMoment();
-			run.status(ORCH, "idle");
-			await nextMoment();
+			await aTurnOf(run, ORCH);
 			expect(turns()).toHaveLength(1);
 			// Its words change with what it holds: the same row, not said again.
-			run.service.tasks.newTask({ title: "later", after: ["t3"] });
+			run.service.tasks.newTask({ title: "later", after: [aNode("t3")] });
 			run.later(61_000);
 			await nextMoment();
 			expect(turns()).toHaveLength(1);
 			// A new --expect, already past: a new row, said once.
 			run.service.gates.editGate(gate.id, {
-				expectAt: run.clock.now() - 1_000,
+				expect: { kind: "by", at: run.clock.now() - 1_000 },
 			});
 			run.later(61_000);
 			await nextMoment();
-			expect(rows()).toMatchObject([
-				{ marks: String(run.clock.now() - 62_000) },
-			]);
+			expect(rows()).toMatchObject([{ marks: run.clock.now() - 62_000 }]);
 			expect(rows()[0]!.rungs).toBeUndefined();
 			expect(turns()).toHaveLength(2);
-			run.status(ORCH, "working");
-			await nextMoment();
-			run.status(ORCH, "idle");
-			await nextMoment();
+			await aTurnOf(run, ORCH);
 			// Removed: the row is gone.
 			run.service.gates.removeGate(gate.id);
 			run.later(61_000);
@@ -654,10 +607,7 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 			await nextMoment();
 			run.later(61_000);
 			await nextMoment();
-			run.status(ORCH, "working");
-			await nextMoment();
-			run.status(ORCH, "idle");
-			await nextMoment();
+			await aTurnOf(run, ORCH);
 			expect(turns()).toHaveLength(1);
 			const again = world({
 				items: [ISSUE_9_ELSEWHERE],
@@ -673,7 +623,9 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 			).toEqual([]);
 			expect(
 				again.store.rows().filter((one) => one.kind === "gate_overdue"),
-			).toMatchObject([{ subject: "gate 1", rungs: [{ to: "leader" }] }]);
+			).toMatchObject([
+				{ subject: { kind: "gate", id: 1 }, rungs: [{ to: "leader" }] },
+			]);
 			expect(rows()).toHaveLength(1);
 		});
 
@@ -683,9 +635,9 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 				() => false,
 				() => [
 					{
-						subject: "task 2",
+						subject: taskSubject(taskId(2)),
 						kind: "gate_overdue",
-						marks: '[["gate_overdue g1",1]]',
+						marks: 1,
 						text: "古い",
 						at: run.clock.now(),
 						rungs: [{ to: "leader", at: run.clock.now(), text: "古い" }],
@@ -696,7 +648,9 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 			await nextMoment();
 			run.later(61_000);
 			await nextMoment();
-			expect(rows().map((one) => one.subject)).toEqual(["gate 1"]);
+			expect(rows().map((one) => one.subject)).toEqual([
+				{ kind: "gate", id: 1 },
+			]);
 			expect(turns()).toHaveLength(1);
 		});
 
@@ -738,8 +692,8 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 		const gate = run.service.gates.newGate({
 			conditions: [{ kind: "external", what: "Bob の承認" }],
 			by: { kind: "party", name: "human: Bob" },
-			before: ["t1"],
-			expectMs: 2 * H,
+			before: [aNode("t1")],
+			expect: { kind: "within", ms: 2 * H },
 		});
 		const wire = () =>
 			run.service.board.wire().plan.gates.find((one) => one.id === gate.id)!;
@@ -755,7 +709,7 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 		run.later(61_000);
 		run.later(61_000);
 		expect(run.sent.join("\n")).toMatch(
-			/\[gate\.check\] — 各ゲートが満たされたか確かめ、task gate pass G --note "…" か task gate wait G --note "…" で答えてください。\n {2}gate=1 「Bob の承認」; 満たすのは human: Bob — 待っているもの: %1$/mu,
+			/\[gate\.check\] — 各ゲートが満たされたか確かめ、task gate pass G --note "[^"]+" か task gate wait G --note "[^"]+" で答えてください。\n {2}gate=1 「Bob の承認」; 満たすのは human: Bob — 待っているもの: %1$/mu,
 		);
 		expect(run.sent.join("\n")).not.toContain("gate_overdue");
 		// Checked, not met: recorded, re-armed to its next slot, settled.
@@ -780,10 +734,13 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 		// Only a gate DevHub cannot check takes it, and only an armed one.
 		const mechanical = run.service.gates.newGate({
 			conditions: [
-				{ kind: "changed", item: "https://github.com/acme/app/issues/9" },
+				{
+					kind: "changed",
+					item: itemAt("https://github.com/acme/app/issues/9"),
+				},
 			],
 			by: { kind: "party", name: "upstream maintainer" },
-			before: ["t1"],
+			before: [aNode("t1")],
 		});
 		expect(() => run.service.gates.waitGate(mechanical.id, "x")).toThrow(
 			/は DevHub が自分で読みます/u,
@@ -850,8 +807,7 @@ describe("the plan review's skip", () => {
 			run.status(ORCH, "idle");
 			run.status(ORCH, "working");
 		};
-		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		taskWithMember(run, { title: "A" });
 		run.status(WORKER, "working");
 		review();
 		expect(run.of("timer.review_plan")).toHaveLength(1);
@@ -861,8 +817,7 @@ describe("the plan review's skip", () => {
 		expect(run.of("timer.review_plan")).toHaveLength(1);
 		// The work moved (a task added, a member at work on it): the next
 		// goes, with the queue.
-		const added = run.service.tasks.newTask({ title: "B" });
-		run.service.tasks.bindTask(added.id, OTHER);
+		taskWithMember(run, { title: "B" }, OTHER);
 		run.status(OTHER, "working");
 		review();
 		const reviews = run.of("timer.review_plan");
@@ -899,8 +854,7 @@ describe("the plan review's skip", () => {
 			run.status(ORCH, "working");
 			return run.of("timer.review_plan").map((one) => one.event);
 		};
-		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		taskWithMember(run, { title: "A" });
 		run.status(WORKER, "working");
 		// Already talking with it: the talk's start is no change of its own.
 		run.service.directTalk.setDirectTalk(WORKER, true);
@@ -934,11 +888,10 @@ describe("the plan review over a quiet six hours", () => {
 	it("full, a deadline behind and nothing else moving: one review, then none (the risk's numbers move with the clock, not the plan)", () => {
 		const run = world();
 		run.status(ORCH, "working");
-		const goal = run.service.tasks.newTask({
+		const goal = taskWithMember(run, {
 			title: "goal",
 			deadline: run.clock.now() + 40 * H,
 		});
-		run.service.tasks.bindTask(goal.id, WORKER);
 		run.status(WORKER, "working");
 		// Behind once half its time is gone; well before it is overdue.
 		run.clock.leap(
@@ -946,15 +899,11 @@ describe("the plan review over a quiet six hours", () => {
 				run.clock.now() +
 				1_000,
 		);
-		expect(run.service.board.taskWire(run.store.task(goal.id)!).plan.risk).toBe(
-			"behind",
-		);
+		expect(taskWireOf(run, goal.id).plan.risk).toBe("behind");
 		halfHour(run);
 		const after = run.of("timer.review_plan").length;
 		for (let step = 0; step < SIX_HOURS; step += 1) halfHour(run);
-		expect(run.service.board.taskWire(run.store.task(goal.id)!).plan.risk).toBe(
-			"behind",
-		);
+		expect(taskWireOf(run, goal.id).plan.risk).toBe("behind");
 		expect(run.of("timer.review_plan")).toHaveLength(after);
 	});
 
@@ -979,8 +928,7 @@ describe("a plan review on a router turn that failed", () => {
 			taken: (agent) =>
 				agent === ORCH && lose ? Promise.resolve(false) : undefined,
 		});
-		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		taskWithMember(run, { title: "A" });
 		run.status(WORKER, "working");
 		run.pass(31 * MIN);
 		run.later(0);

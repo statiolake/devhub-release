@@ -10,16 +10,14 @@
  * until it says otherwise.
  */
 
+import type { BufferId } from "../core/types";
+import { buffersInOrder } from "./buffers";
+import { readStored, storedText } from "../../model/editorSessionFile";
 import {
-  isWrittenKind,
-  readStored,
-  storedText,
-} from "../../model/editorSessionFile";
-import {
+  changeableBy,
   emptySession,
   ok,
   type BufferEntry,
-  type BufferNumber,
   type SessionEffect,
   type Session,
   type SessionStep,
@@ -30,17 +28,15 @@ import {
 export function serializeSession(session: Session): string {
   return storedText({
     next: session.next,
-    buffers: [...session.buffers.values()]
-      .sort((a, b) => a.number - b.number)
-      .map((b) => ({
-        number: b.number,
-        kind: b.kind,
-        ...(b.file !== undefined ? { file: b.file } : {}),
-        listed: b.listed,
-        ...(b.lastCursor ? { lastCursor: b.lastCursor } : {}),
-        ...(b.list ? { list: b.list } : {}),
-        ...(b.previewOf !== undefined ? { previewOf: b.previewOf } : {}),
-      })),
+    buffers: buffersInOrder(session).map((b) => ({
+      number: b.number,
+      kind: b.kind,
+      ...(b.file !== undefined ? { file: b.file } : {}),
+      listed: b.listed,
+      ...(b.lastCursor ? { lastCursor: b.lastCursor } : {}),
+      ...(b.list ? { list: b.list } : {}),
+      ...(b.previewOf !== undefined ? { previewOf: b.previewOf } : {}),
+    })),
     windows: [...session.windows.values()].map((w) => ({
       id: w.id,
       buffer: w.buffer,
@@ -67,12 +63,12 @@ export function parseSession(
 ): SessionStep {
   const stored = readStored(raw);
   if (stored === undefined) return emptySession(root);
-  const buffers = new Map<BufferNumber, BufferEntry>();
+  const buffers = new Map<BufferId, BufferEntry>();
   for (const b of stored.buffers)
     buffers.set(b.number, {
       ...b,
       loaded: false,
-      ...(isWrittenKind(b.kind) ? {} : { readOnly: true }),
+      ...changeableBy(b.kind),
     });
   const windows = new Map<WindowId, Win>();
   const effects: SessionEffect[] = [];

@@ -15,11 +15,13 @@
  * fake. Nothing else here touches the network.
  */
 
+import type { VoiceModelState } from "../../model/voiceInput.js";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, open, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 
+import { failureText, plainReason } from "../../model/failure.js";
 import { writeFileAtomic } from "../../model/atomicFile.js";
 import {
 	partialPath,
@@ -29,6 +31,7 @@ import {
 } from "./voiceModels.js";
 import { Refusal } from "../../model/refusal.js";
 
+const RETRY_RESTARTS = "もう一度試すと最初からダウンロードします。";
 const RETRY_RESUMES = "再試行すると続きから再開します。";
 
 /** The part of `fetch` a download uses. */
@@ -40,11 +43,10 @@ export type ModelFetcher = (
 	},
 ) => Promise<Response>;
 
-export interface DownloadProgress {
-	/** Bytes of the model on disk so far, a resumed part included. */
-	readonly received: number;
-	readonly total: number | undefined;
-}
+export type DownloadProgress = Omit<
+	Extract<VoiceModelState, { kind: "downloading" }>,
+	"kind"
+>;
 
 export interface DownloadOptions {
 	readonly pin: VoiceModelPin;
@@ -98,7 +100,7 @@ async function sizeOf(path: string): Promise<number> {
 async function hashes(
 	path: string,
 	pin: VoiceModelPin,
-): Promise<{ sha1?: string; sha256?: string }> {
+): Promise<Pick<VoiceModelPin, "sha1" | "sha256">> {
 	const sha1 = pin.sha1 === undefined ? undefined : createHash("sha1");
 	const sha256 = pin.sha256 === undefined ? undefined : createHash("sha256");
 	for await (const chunk of createReadStream(path, {
@@ -157,7 +159,7 @@ export async function downloadModel(options: DownloadOptions): Promise<string> {
 			await response.body?.cancel().catch(() => undefined);
 			await rm(partial, { force: true });
 			throw new ModelDownloadError(
-				"サーバーが途中からの続きを正しく返しませんでした。もう一度試すと最初からダウンロードします。",
+				`サーバーが途中からの続きを正しく返しませんでした。${RETRY_RESTARTS}`,
 			);
 		}
 		append = true;
@@ -193,12 +195,23 @@ export async function downloadModel(options: DownloadOptions): Promise<string> {
 			for (;;) {
 				const { done, value } = await reader.read();
 				if (done) break;
-				await file.write(value);
+				await file.write(value).catch((error: unknown) => {
+					throw new ModelDownloadError(
+						`${partial} に書き込めませんでした（${plainReason(failureText(error))}）。${RETRY_RESUMES}`,
+						false,
+						{ cause: error },
+					);
+				});
 				received += value.byteLength;
 				options.onProgress?.({ received, total });
 			}
 		} catch (error: unknown) {
-			if (isAbort(error) || signal.aborted) throw error;
+			if (
+				isAbort(error) ||
+				signal.aborted ||
+				error instanceof ModelDownloadError
+			)
+				throw error;
 			// What arrived is kept: the retry resumes it.
 			throw new ModelDownloadError(
 				`ダウンロードが途中で切れました。${RETRY_RESUMES}`,
@@ -219,7 +232,7 @@ export async function downloadModel(options: DownloadOptions): Promise<string> {
 	if (size < pin.minBytes) {
 		await rm(partial, { force: true });
 		throw new ModelDownloadError(
-			`届いたファイル（${String(size)} バイト）は ${pin.file} にしては小さすぎます。`,
+			`届いたファイル（${String(size)} バイト）は ${pin.file} にしては小さすぎます。${RETRY_RESTARTS}`,
 			true,
 		);
 	}
@@ -229,7 +242,7 @@ export async function downloadModel(options: DownloadOptions): Promise<string> {
 	if (got.sha1 !== pin.sha1 || got.sha256 !== pin.sha256) {
 		await rm(partial, { force: true });
 		throw new ModelDownloadError(
-			`届いたファイルのハッシュが ${pin.file} の固定値と一致しません。使わずに削除しました。`,
+			`届いたファイルのハッシュが ${pin.file} の固定値と一致しません。使わずに削除しました。${RETRY_RESTARTS}`,
 			true,
 		);
 	}

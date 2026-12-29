@@ -22,7 +22,7 @@ function rowsOf(lines: readonly string[], width = 12): Rows {
 const ROWS = rowsOf(["one two", "  three", "", "$ ls -la"]);
 const press = (mode: ScrollMode, ...keys: string[]) =>
   keys.reduce((now, key) => {
-    const step = scrollModeKey(now, { key, ctrl: false }, ROWS);
+    const step = scrollModeKey(now, { key, ctrlKey: false }, ROWS);
     if (step.mode === undefined) throw new Error(`${key} left the mode`);
     return step.mode;
   }, mode);
@@ -52,18 +52,22 @@ describe("a terminal's scrollback mode", () => {
 
   it("scrolls the history when the cursor passes an edge, by half pages and pages, and to either end", () => {
     const top = startScrollMode({ x: 3, y: 0 }, ROWS);
-    expect(scrollModeKey(top, { key: "k", ctrl: false }, ROWS)).toEqual({
+    expect(scrollModeKey(top, { key: "k", ctrlKey: false }, ROWS)).toEqual({
       mode: top,
       scroll: -1,
     });
     const bottom = startScrollMode({ x: 3, y: 3 }, ROWS);
-    expect(scrollModeKey(bottom, { key: "j", ctrl: false }, ROWS)).toEqual({
+    expect(scrollModeKey(bottom, { key: "j", ctrlKey: false }, ROWS)).toEqual({
       mode: bottom,
       scroll: 1,
     });
-    expect(scrollModeKey(top, { key: "u", ctrl: true }, ROWS).scroll).toBe(-2);
-    expect(scrollModeKey(top, { key: "f", ctrl: true }, ROWS).scroll).toBe(4);
-    expect(scrollModeKey(bottom, { key: "g", ctrl: false }, ROWS)).toEqual({
+    expect(scrollModeKey(top, { key: "u", ctrlKey: true }, ROWS).scroll).toBe(
+      -2,
+    );
+    expect(scrollModeKey(top, { key: "f", ctrlKey: true }, ROWS).scroll).toBe(
+      4,
+    );
+    expect(scrollModeKey(bottom, { key: "g", ctrlKey: false }, ROWS)).toEqual({
       mode: { cursor: { x: 0, y: 0 }, unit: "cell" },
       scroll: -SCROLL_TO_END,
     });
@@ -74,7 +78,7 @@ describe("a terminal's scrollback mode", () => {
     expect(selectedText(scrollModeSelection(mode), ROWS)).toBe(
       "one two\n  three",
     );
-    expect(scrollModeKey(mode, { key: "y", ctrl: false }, ROWS)).toEqual({
+    expect(scrollModeKey(mode, { key: "y", ctrlKey: false }, ROWS)).toEqual({
       copy: true,
       scroll: SCROLL_TO_END,
     });
@@ -85,19 +89,25 @@ describe("a terminal's scrollback mode", () => {
     );
     // With no selection, y copies nothing and stays.
     const none = startScrollMode({ x: 0, y: 0 }, ROWS);
-    expect(scrollModeKey(none, { key: "y", ctrl: false }, ROWS)).toEqual({
+    expect(scrollModeKey(none, { key: "y", ctrlKey: false }, ROWS)).toEqual({
       mode: none,
     });
   });
 
   it("Escape puts a selection away, then leaves; q leaves at once", () => {
     const selecting = press(startScrollMode({ x: 0, y: 0 }, ROWS), "v", "l");
-    const away = scrollModeKey(selecting, { key: "Escape", ctrl: false }, ROWS);
+    const away = scrollModeKey(
+      selecting,
+      { key: "Escape", ctrlKey: false },
+      ROWS,
+    );
     expect(away).toEqual({ mode: { cursor: { x: 1, y: 0 }, unit: "cell" } });
     expect(
-      scrollModeKey(away.mode!, { key: "Escape", ctrl: false }, ROWS),
+      scrollModeKey(away.mode!, { key: "Escape", ctrlKey: false }, ROWS),
     ).toEqual({ scroll: SCROLL_TO_END });
-    expect(scrollModeKey(selecting, { key: "q", ctrl: false }, ROWS)).toEqual({
+    expect(
+      scrollModeKey(selecting, { key: "q", ctrlKey: false }, ROWS),
+    ).toEqual({
       scroll: SCROLL_TO_END,
     });
   });
@@ -106,7 +116,7 @@ describe("a terminal's scrollback mode", () => {
     // The screen's first row is the engine's row 10.
     const step = scrollModeKey(
       startScrollMode({ x: 1, y: 1 }, ROWS),
-      { key: "v", ctrl: false },
+      { key: "v", ctrlKey: false },
       ROWS,
       10,
     );
@@ -115,7 +125,7 @@ describe("a terminal's scrollback mode", () => {
     // `k` past the top scrolls the view; the anchor is where it was.
     const up = scrollModeKey(
       { ...mode, cursor: { x: 1, y: 0 } },
-      { key: "k", ctrl: false },
+      { key: "k", ctrlKey: false },
       ROWS,
       10,
     );
@@ -132,7 +142,7 @@ describe("a terminal's scrollback mode", () => {
 
   it("a key that means nothing in the mode changes nothing, and is not the program's", () => {
     const mode = startScrollMode({ x: 0, y: 0 }, ROWS);
-    expect(scrollModeKey(mode, { key: "x", ctrl: false }, ROWS)).toEqual({
+    expect(scrollModeKey(mode, { key: "x", ctrlKey: false }, ROWS)).toEqual({
       mode,
     });
   });
@@ -146,7 +156,7 @@ describe("a terminal's scrollback mode", () => {
     };
     const mode = startScrollMode(undefined, rows);
     const acts = ["/", "?"].map((key) =>
-      scrollModeKey(mode, { key, ctrl: false }, rows),
+      scrollModeKey(mode, { key, ctrlKey: false }, rows),
     );
     expect(acts).toEqual([
       { mode, find: true },

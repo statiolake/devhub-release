@@ -23,6 +23,8 @@ export type TextEncoding = (typeof TEXT_ENCODINGS)[number]["id"];
 
 /** The encodings told apart by trying them, when a file is neither marked nor UTF-8. */
 export const FALLBACK_ENCODINGS = ["shift_jis", "euc-jp"] as const;
+/** The one of them where nobody chose. */
+export const DEFAULT_FALLBACK_ENCODING = FALLBACK_ENCODINGS[0];
 export type FallbackEncoding = (typeof FALLBACK_ENCODINGS)[number];
 
 /** Every encoding's id, in the list's order. */

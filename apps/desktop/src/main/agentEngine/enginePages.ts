@@ -6,6 +6,7 @@
  * conversation it names, so it waits for that.
  */
 
+import type { ConversationEngineOptions } from "./engine.js";
 import { AgentConversation } from "../agent/conversation/conversation.js";
 import type { ConversationEvent } from "../../model/conversation.js";
 import type { AgentId } from "../../model/ids.js";
@@ -21,13 +22,12 @@ interface Page {
 	queued: [AgentId, number, ConversationEvent][];
 }
 
-export interface EnginePagesOptions {
+export interface EnginePagesOptions
+	extends Required<Pick<ConversationEngineOptions, "defer">> {
 	/** The conversation of an Agent, if it is open. */
 	readonly conversation: (agentId: AgentId) => AgentConversation | undefined;
-	/** `EngineOptions.defer`. */
-	readonly defer: (send: () => void) => void;
-	/** `EngineOptions.attachWaitMs`. */
-	readonly attachWaitMs: number | undefined;
+	/** `ConversationEngineOptions.attachWaitMs`. */
+	readonly attachWaitMs: ConversationEngineOptions["attachWaitMs"];
 }
 
 /** What is said to who asks for a conversation this engine does not have. */

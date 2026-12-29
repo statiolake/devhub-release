@@ -1,3 +1,9 @@
+/**
+ * The plan in an answer: what waits on what, and the gates between.
+ */
+
+import type { TellAnswer } from "../ports.js";
+import { RUNG_WORDS } from "../../../../model/row.js";
 import { byCodeUnit } from "../../../../model/nameOrder.js";
 import { limitLength } from "../../../../model/amounts.js";
 import {
@@ -11,15 +17,11 @@ import {
 	taskTag,
 	type TaskId,
 } from "../../../../model/orchestrationIds.js";
-/**
- * The plan in an answer: what waits on what, and the gates between.
- */
-
 import {
-	type NodeRef,
+	type NodeText,
 	type PlanRisk,
-	refWords,
 	taskRef,
+	nodeText,
 } from "../../../../model/plan.js";
 import { dateTime } from "../../../../model/clockTime.js";
 import { priorityWords } from "../../../../model/priority.js";
@@ -113,7 +115,7 @@ export function planLines(task: TaskWire, now: number): string[] {
 			? []
 			: task.instruction.map(
 					(one) =>
-						`指示 (${one.from === "person" ? "マスター" : one.from === "devhub" ? "DevHub" : "リーダー"}, ${task.instructionHeld === true ? "保留中: 担当がターミナルのエージェントで届かない" : "担当に届け中"}): ${one.text}`,
+						`指示 (${one.from === "devhub" ? "DevHub" : RUNG_WORDS[one.from === "person" ? "master" : "leader"]}, ${task.instructionHeld === true ? "保留中: 担当がターミナルのエージェントで届かない" : "担当に届け中"}): ${one.text}`,
 				)),
 		...(task.events ?? []).map((one) => `知らせ (担当に届け中): ${one.text}`),
 		...(plan.deadline === undefined
@@ -152,25 +154,31 @@ export function planText(
 	nextAt: number | undefined,
 	now: number,
 ): string {
-	const byRef = new Map<NodeRef, TaskWire>();
-	for (const task of tasks) byRef.set(taskRef(task.id), task);
+	const byRef = new Map<NodeText, TaskWire>();
+	for (const task of tasks) byRef.set(nodeText(taskRef(task.id)), task);
 	const gates = new Map(board.plan.gates.map((one) => [one.ref, one]));
-	const shown = new Set<NodeRef>();
+	const marks = new Map<NodeText, string>([
+		...tasks.map(
+			(one) => [nodeText(taskRef(one.id)), taskMark(one.id)] as const,
+		),
+		...board.plan.gates.map((one) => [one.ref, gateMark(one.id)] as const),
+	]);
+	const shown = new Set<NodeText>();
 	const lines: string[] = [];
-	const preds = (ref: NodeRef): readonly NodeRef[] => {
+	const preds = (ref: NodeText): readonly NodeText[] => {
 		const task = byRef.get(ref);
 		if (task !== undefined) return task.plan.after.map((one) => one.ref);
 		return [...(gates.get(ref)?.after ?? [])];
 	};
-	const succs = (ref: NodeRef): readonly NodeRef[] => {
+	const succs = (ref: NodeText): readonly NodeText[] => {
 		const task = byRef.get(ref);
 		if (task !== undefined) return [...task.plan.before];
 		return [...(gates.get(ref)?.before ?? [])];
 	};
-	const visible = (ref: NodeRef) => {
+	const visible = (ref: NodeText) => {
 		return byRef.has(ref) || gates.has(ref);
 	};
-	const nodeLine = (ref: NodeRef): string => {
+	const nodeLine = (ref: NodeText): string => {
 		const task = byRef.get(ref);
 		if (task !== undefined) {
 			const mark = pendingBefore(task).length > 0 ? "⏸" : "▶";
@@ -189,10 +197,10 @@ export function planText(
 		const urls = gateUrls(gate);
 		return `◇ ${gateMark(gate.id)} ${gate.state} 「${joinedShort(gate.conditions.map((one) => one.short))}」${urls.length === 0 ? "" : ` ${urls.join(" ")}`} by ${gate.by}${gate.expectAt === undefined ? "" : ` (予定 ${whenWords(gate.expectAt, now)})`}${gate.check === undefined ? "" : ` (確認 ${gate.check.last === undefined ? "まだ" : whenWords(gate.check.last.at, now)}${gate.check.nextAt === undefined ? "" : ` → 次 ${whenWords(gate.check.nextAt, now)}`})`}${gate.stalled === true ? ` ⚠ ${GATE_OVERDUE}` : ""}`;
 	};
-	const walk = (ref: NodeRef, depth: number) => {
+	const walk = (ref: NodeText, depth: number) => {
 		const indent = "  ".repeat(depth);
 		if (shown.has(ref)) {
-			lines.push(`${indent}↑ ${refWords(ref)} (上に)`);
+			lines.push(`${indent}↑ ${marks.get(ref) ?? ref} (上に)`);
 			return;
 		}
 		shown.add(ref);
@@ -200,14 +208,14 @@ export function planText(
 		for (const pred of preds(ref)) if (visible(pred)) walk(pred, depth + 1);
 	};
 	const goals = [
-		...tasks.map((one) => taskRef(one.id)),
+		...tasks.map((one) => nodeText(taskRef(one.id))),
 		...[...gates.keys()].filter(visible),
 	].filter((ref) => !succs(ref).some(visible));
 	// The roots in the plan order (highest priority first), then the gates.
-	const rankOf = new Map<NodeRef, number>(
-		(board.plan.run?.order ?? []).map((id, at) => [taskRef(id), at]),
+	const rankOf = new Map<NodeText, number>(
+		(board.plan.run?.order ?? []).map((id, at) => [nodeText(taskRef(id)), at]),
 	);
-	const rank = (ref: NodeRef) => rankOf.get(ref) ?? Infinity;
+	const rank = (ref: NodeText) => rankOf.get(ref) ?? Infinity;
 	for (const goal of goals.sort(
 		(a, b) => rank(a) - rank(b) || byCodeUnit(a, b),
 	))
@@ -216,7 +224,7 @@ export function planText(
 		items.length === 0
 			? []
 			: ["", head, ...items.map((one) => `  ${one.line}`)];
-	const task = (id: TaskId) => byRef.get(taskRef(id));
+	const task = (id: TaskId) => byRef.get(nodeText(taskRef(id)));
 	const risky = (risk: PlanRisk) =>
 		tasks
 			.filter((one) => one.plan.risk === risk)
@@ -226,15 +234,7 @@ export function planText(
 		...(run === undefined
 			? []
 			: [
-					`${countsWords(board)}${(() => {
-						const lists = ([["実行中", run.running]] as const).flatMap(
-							([word, ids]) =>
-								ids === undefined || ids.length === 0
-									? []
-									: [`${word} ${ids.map(taskMark).join(", ")}`],
-						);
-						return lists.length === 0 ? "" : ` (${lists.join("; ")})`;
-					})()}`,
+					`${countsWords(board)}${run.running.length === 0 ? "" : ` (実行中 ${run.running.map(taskMark).join(", ")})`}`,
 					`優先度順: ${run.order.length === 0 ? "なし" : run.order.map((id) => `${taskMark(id)}${task(id)?.plan.priority === undefined ? "" : ` (${priorityWords(task(id)!.plan.priority!)})`}`).join(" → ")}`,
 					"",
 				]),
@@ -258,7 +258,7 @@ export function metAtOnce(
 	did: string,
 	gate: GateWire,
 	met: string,
-): { readonly message: string; readonly data: object } {
+): TellAnswer {
 	return {
 		message: `${did}: ${gateLine(gate)}\nすぐに満たされました: ${met}。待つものはなく、あとのタスクを進めてかまいません。`,
 		data: { ...gate, met },

@@ -1,6 +1,6 @@
 /** The leader's stored memory (`model/leaderMemory.ts`) read back. */
 
-import { isWhole } from "../../jsonValue.js";
+import { isWhole } from "../../wholeNumber.js";
 import { isRecord, isStringList } from "../../record.js";
 import { agentIdWritten, asSessionId } from "../../ids.js";
 import { escalationId, isNumbered } from "../../orchestrationIds.js";

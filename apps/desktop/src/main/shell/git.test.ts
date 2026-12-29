@@ -2,7 +2,7 @@
  * How the git DevHub runs is run, and what one that failed says.
  */
 
-import { anExecResult } from "../runtime/runtime.testKit.js";
+import { aMachine, anExecResult } from "../runtime/runtime.testKit.js";
 import { join } from "node:path";
 import { TRUSTING } from "./gitRepository.testKit.js";
 import { describe, expect, it } from "vitest";
@@ -16,14 +16,13 @@ import type { ExecRequest, ExecResult, Runtime } from "../runtime/runtime.js";
 import { PortFailure } from "../terminal/ports.js";
 import { fetchOriginFirst } from "./gitCheckouts.js";
 import { notAsAsked } from "./folderInGit.js";
-import { runGit, saysNoRepository } from "./git.js";
+import { runGit, saysNoRepository, gitIn } from "./git.js";
 import { TOO_OLD } from "./gitGuard.js";
 import {
 	command,
 	repository,
 	eachWithARepository,
 } from "./gitRepository.testKit.js";
-import { fakeOf } from "../../model/fake.testKit.js";
 
 eachWithARepository();
 
@@ -52,7 +51,7 @@ describe("a git that says there is no repository", () => {
 			),
 		).toBe(true);
 		// What git says at a mount point: the fact, and then where it stopped.
-		const atMount = fakeOf<Runtime>("Runtime", {
+		const atMount = aMachine({
 			id: "local",
 			names: {},
 			environment: () => Promise.resolve({}),
@@ -64,9 +63,6 @@ describe("a git that says there is no repository", () => {
 							"fatal: not a git repository (or any parent up to mount point /mnt)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n",
 					}),
 				),
-			ptyPlan: undefined,
-			deepestExisting: undefined,
-			linkAt: () => Promise.resolve(undefined),
 		});
 		const failure = await runGit(
 			{ runtime: atMount, git: "/usr/bin/git", trust: TRUSTING },
@@ -98,7 +94,7 @@ describe("the environment git runs in", () => {
 		answer: (request: ExecRequest) => ExecResult | Promise<ExecResult>,
 	): { runtime: Runtime; seen: ExecRequest[] } {
 		const seen: ExecRequest[] = [];
-		const runtime = fakeOf<Runtime>("Runtime", {
+		const runtime = aMachine({
 			id: "ssh:example-host",
 			names: { host: "example-host" },
 			environment: () =>
@@ -107,9 +103,6 @@ describe("the environment git runs in", () => {
 				seen.push(request);
 				return answer(request);
 			},
-			ptyPlan: undefined,
-			deepestExisting: undefined,
-			linkAt: () => Promise.resolve(undefined),
 		});
 		return { runtime, seen };
 	}
@@ -151,7 +144,7 @@ describe("the environment git runs in", () => {
 		expect(seen).toHaveLength(1);
 		expect(seen[0]!.argv).toEqual(["/usr/bin/git", "fetch", "origin"]);
 		// The host's HOME, so its ~/.gitconfig and credential helper are read.
-		expect(seen[0]!.env).toEqual({
+		expect(seen[0]!.env).toMatchObject({
 			HOME: "/home/u",
 			PATH: "/usr/local/bin:/usr/bin",
 		});
@@ -169,7 +162,7 @@ describe("the environment git runs in", () => {
 		expect(printed.trim()).toBe("none");
 	});
 
-	it("lays what a caller adds over the machine's own, and nothing else", async () => {
+	it("lays git's own words, which DevHub reads, and what a caller adds over the machine's own, and nothing else", async () => {
 		const { runtime, seen } = host(() => ok());
 		await runGit(
 			{
@@ -182,6 +175,7 @@ describe("the environment git runs in", () => {
 		expect(seen[0]!.env).toEqual({
 			HOME: "/home/u",
 			PATH: "/usr/local/bin:/usr/bin",
+			LANGUAGE: "C",
 			GIT_TERMINAL_PROMPT: "0",
 		});
 	});
@@ -239,14 +233,11 @@ describe("the environment git runs in", () => {
 	});
 
 	it("says which machine for git here too", async () => {
-		const runtime = fakeOf<Runtime>("Runtime", {
+		const runtime = aMachine({
 			id: "local",
 			names: {},
 			environment: () => Promise.resolve({}),
 			exec: () => Promise.resolve(refused("fatal: Repository not found\n")),
-			ptyPlan: undefined,
-			deepestExisting: undefined,
-			linkAt: () => Promise.resolve(undefined),
 		});
 		await expect(
 			runGit(
@@ -288,8 +279,10 @@ describe("the environment git runs in", () => {
 					: refused(`${NO_USERNAME}\n`),
 		);
 		const failure = await fetchOriginFirst(
-			{ runtime, git: "/usr/bin/git", trust: TRUSTING },
-			"/home/u/devhub",
+			gitIn(
+				{ runtime, git: "/usr/bin/git", trust: TRUSTING },
+				"/home/u/devhub",
+			),
 		).catch((error: unknown) => error as NamedFailure);
 		expect(failure).toBeInstanceOf(NamedFailure);
 		expect((failure as NamedFailure).wire).toMatchObject({

@@ -2,6 +2,7 @@
 
 import type { State } from "../ipc/calls.js";
 import { PageState, sayThrough } from "./pageStates.js";
+import { fakeOf } from "../model/fake.testKit.js";
 
 /**
  * A page that begins to listen to `state` now, `stands` being main's answer
@@ -19,7 +20,7 @@ export function heardOf<T>(
 		on: () => page,
 		once: () => page,
 	};
-	const contents = page as unknown as Electron.WebContents;
+	const contents = fakeOf<Electron.WebContents>("WebContents", page);
 	sayThrough(contents, {
 		state: (_channel, read) => {
 			due = read;

@@ -2,6 +2,7 @@
 
 import { call, family } from "./calls.js";
 import {
+	recordOf,
 	finite,
 	listOf,
 	oneOf,
@@ -13,6 +14,7 @@ import {
 	takes,
 	text,
 } from "./takes.js";
+import type { Point } from "../model/geometry.js";
 
 const itemFields = {
 	id: text,
@@ -45,10 +47,15 @@ const item: Take<ContextMenuItem> = (given, what) =>
 const menu = record({
 	items: listOf(item),
 	/** In the window's document: the window's own coordinates. */
-	at: record({ x: finite, y: finite }),
+	at: recordOf<Point>({ x: finite, y: finite }),
 });
 /** A context menu, and where the click that opened it was. */
 export type ContextMenu = Taken<typeof menu>;
+
+/** Whether a rule is drawn above `item`: it stands apart, and something is above it. */
+export function ruledOff(item: ContextMenuItem, index: number): boolean {
+	return item.separatorBefore === true && index > 0;
+}
 
 export const CONTEXT_MENU_CALLS = family("contextMenu", {
 	/**

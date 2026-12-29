@@ -3,7 +3,7 @@
  * secret: the default of a placeholder as the same value outside one.
  */
 
-import { aMcpServerConfig } from "./mcpServers.testKit.js";
+import { aMcpServerConfig, type SaidOfServer } from "./mcpServers.testKit.js";
 import { describe, expect, it } from "vitest";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
@@ -13,7 +13,6 @@ import {
 	mcpIdentity,
 	type McpProbe,
 } from "./mcpIdentity.js";
-import type { McpServerConfig } from "./mcpServers.js";
 
 /** A value no scan of this file takes for a real one: `short` by its name alone a secret, `long` by its shape. */
 const short = ["pa", "55", "wd"].join("x");
@@ -27,10 +26,10 @@ const probe = fakeOf<McpProbe>("McpProbe", {
 	npm: () => Promise.resolve({ version: "1.0.0", digest: "sha512-x" }),
 });
 
-const identified = (server: Partial<McpServerConfig>) =>
+const identified = (server: SaidOfServer) =>
 	mcpIdentity(
 		THIS_MACHINE,
-		aMcpServerConfig({ name: "s", command: "srv", ...server }),
+		aMcpServerConfig(server),
 		"/w",
 		probe,
 		"salt".repeat(8),
@@ -38,7 +37,7 @@ const identified = (server: Partial<McpServerConfig>) =>
 
 const places: readonly (readonly [
 	string,
-	(name: string, value: string) => Partial<McpServerConfig>,
+	(name: string, value: string) => SaidOfServer,
 ])[] = [
 	["an env value", (name, value) => ({ env: [[name, value]] })],
 	["a flag's value", (name, value) => ({ args: [`--${name}=${value}`] })],
@@ -106,9 +105,11 @@ describe("what runs or connects is read, but for the secrets in it", () => {
 			transport: "http",
 			url: `https://me:${short}@example.com/mcp/${long}/x?region=eu&key=${short}`,
 		});
-		expect(identity.url).toMatchObject({
-			shown:
-				"https://[redacted]@example.com/mcp/[redacted]/x?region=eu&key=[redacted]",
+		expect(identity).toMatchObject({
+			url: {
+				shown:
+					"https://[redacted]@example.com/mcp/[redacted]/x?region=eu&key=[redacted]",
+			},
 		});
 	});
 

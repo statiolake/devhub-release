@@ -21,6 +21,7 @@ import {
 	modeJson,
 } from "../words/orchestrator.js";
 import { Refusal } from "../../../../model/refusal.js";
+import { nameAndId } from "../../../../model/idNames.js";
 
 type Ports = Pick<TellPorts, "orchestrator" | "orchestratorRow" | "workspaces">;
 
@@ -111,7 +112,7 @@ function subjectStatus(
 					? "登録した Projects をまだ読んでいません"
 					: `${github.notGiven === undefined ? "" : "読めた範囲では、"}登録した Projects の開いている項目ではなく、開いているタスクもリンクしていません (そこで自分に割り当てられているもの ${String(github.assigned)} 件)`;
 			throw new Refusal(
-				`DevHub は ${ref} を読んでいません: ${why}。読むのは、リーダーが動いている間の [orchestrator.github] の Projects にある Issue と PR、および開いているタスクがリンクしているものだけです。${githubPollingLine(github, ports.orchestrator.orchestratorAgentId)}`,
+				`DevHub は ${ref} を読んでいません: ${why}。読むのは、リーダーが動いている間の [orchestrator.github] の Projects にある Issue と PR、および開いているタスクがリンクしているものだけです。${githubPollingLine(github, ports.orchestrator.orchestratorAgentId, now)}`,
 			);
 		}
 		return {
@@ -123,7 +124,7 @@ function subjectStatus(
 	const found = ports.orchestrator.board.status({ agentId: agent.id });
 	if (found === undefined)
 		throw new Refusal(
-			`${agent.name} (${agent.id}) は Orchestrator の不変条件で読んでいません (リーダー自身は読まず、DevHub の起動前は何も読みません)。`,
+			`${nameAndId(agent.name, agent.id)} は Orchestrator の不変条件で読んでいません (リーダー自身は読まず、DevHub の起動前は何も読みません)。`,
 		);
 	const workspace = workspaceHolding(ports.workspaces(), agent.id);
 	const review = workspace && tellReview(workspace);

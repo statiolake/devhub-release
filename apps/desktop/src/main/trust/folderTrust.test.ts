@@ -1,3 +1,4 @@
+import { anNpxPackage } from "../../model/mcpIdentity.testKit.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import type { AgentId } from "../../model/ids.js";
 import type { MachineId } from "../../model/machineId.js";
@@ -8,13 +9,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TrustItem } from "../../model/trust.js";
 import { CancellationToken } from "../terminal/ports.js";
-import { Refusal } from "../../model/refusal.js";
+import { Declined, Refusal } from "../../model/refusal.js";
 import type { Runtime } from "../runtime/runtime.js";
 import type { FolderIdentity } from "./folderIdentity.js";
 import {
 	type TrustStart,
 	FolderTrust,
-	FolderTrustRefused,
 	parentChoices,
 	type TrustAnswer,
 	type TrustOutcome,
@@ -25,9 +25,10 @@ import type { OwnFoldersIn } from "./ownFolders.js";
 import { isWithin } from "../../model/pathWithin.js";
 import type { LookAtProject } from "./projectFiles.js";
 import type { McpProbe } from "./mcpIdentity.js";
-import { fakeOf } from "../../model/fake.testKit.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 import { sha256Hex } from "../../model/sha256.js";
+import { aMachine } from "../runtime/runtime.testKit.js";
+import { loneFolder } from "../../model/trust.testKit.js";
 
 /** The Agent that asks, where which it is does not matter. */
 const ASKER = {
@@ -50,6 +51,7 @@ const MCP = JSON.stringify({
 function machineWith(
 	files: Map<string, string>,
 	links: Map<string, string> = new Map(),
+	id: MachineId = THIS_MACHINE,
 ): Runtime {
 	const real = (path: string): string => {
 		for (const [link, target] of links) {
@@ -58,7 +60,8 @@ function machineWith(
 		}
 		return path;
 	};
-	const machine = fakeOf<Runtime>("Runtime", {
+	const machine = aMachine({
+		id,
 		names: {},
 		home: () => Promise.resolve("/home/me"),
 		stat: (path: string) => {
@@ -75,9 +78,6 @@ function machineWith(
 		},
 		readFile: readsTexts((path) => files.get(real(path))),
 		realpath: (path: string) => Promise.resolve(real(path)),
-		ptyPlan: undefined,
-		deepestExisting: undefined,
-		linkAt: () => Promise.resolve(undefined),
 	});
 	filesOf.set(machine, files);
 	return machine;
@@ -143,11 +143,7 @@ function probeOf(world: World): McpProbe {
  * `/work/app` (main worktree, with `sub` committed and `scratch` not),
  * `/work/app-wt` (a linked worktree of it), and everything else in none.
  */
-function identify(
-	_runtime: Runtime,
-	_machine: MachineId,
-	root: string,
-): Promise<FolderIdentity> {
+function identify(_runtime: Runtime, root: string): Promise<FolderIdentity> {
 	const repository = (
 		toplevel: string,
 		gitDir: string,
@@ -200,11 +196,7 @@ describe("trustUnitOf", () => {
 	it("is the repository, by its common git dir, for its tops and committed subfolders", async () => {
 		for (const root of ["/work/app", "/work/app/sub", "/work/app-wt"]) {
 			expect(
-				trustUnitOf(
-					THIS_MACHINE,
-					root,
-					await identify({} as Runtime, THIS_MACHINE, root),
-				),
+				trustUnitOf(THIS_MACHINE, root, await identify({} as Runtime, root)),
 			).toEqual({
 				kind: "repository",
 				machine: THIS_MACHINE,
@@ -219,7 +211,7 @@ describe("trustUnitOf", () => {
 			trustUnitOf(
 				THIS_MACHINE,
 				"/work/app/scratch",
-				await identify({} as Runtime, THIS_MACHINE, "/work/app/scratch"),
+				await identify({} as Runtime, "/work/app/scratch"),
 			),
 		).toEqual({
 			kind: "folder",
@@ -273,9 +265,26 @@ describe("FolderTrust", () => {
 	let requests: TrustRequest[];
 	let answer: (item: TrustItem) => TrustAnswer;
 	let world: World;
+
+	/** The trust kept at `path`, nobody asked for a work tree, but for what is `given`. */
+	function loadTrust(
+		path: Parameters<typeof FolderTrust.load>[0],
+		given: Partial<Parameters<typeof FolderTrust.load>[1]> &
+			Pick<Parameters<typeof FolderTrust.load>[1], "ask">,
+	) {
+		return FolderTrust.load(path, {
+			identify: identify,
+			look: look,
+			ownFolders: ownFolders,
+			workTree: unasked,
+			probe: () => probeOf(world),
+			...given,
+		});
+	}
+
 	const file = () => join(directory, "folder-trust.json");
 	const loaded = () =>
-		FolderTrust.load(file(), {
+		loadTrust(file(), {
 			ask: (request) => {
 				requests.push(request);
 				return Promise.resolve({
@@ -283,11 +292,6 @@ describe("FolderTrust", () => {
 					answers: request.items.map((item) => answer(item)),
 				});
 			},
-			identify,
-			look,
-			ownFolders,
-			workTree: unasked,
-			probe: () => probeOf(world),
 			now: () => new Date("2026-11-30T09:00:00.000Z"),
 		});
 	const load = () => loaded().trust;
@@ -313,8 +317,8 @@ describe("FolderTrust", () => {
 
 	it("asks about a repository the first time only, and remembers it across a restart", async () => {
 		const runtime = machineWith(new Map());
-		await load().check(runtime, THIS_MACHINE, "/work/app", ASKER, CLAUDE);
-		await load().check(runtime, THIS_MACHINE, "/work/app", ASKER, CLAUDE);
+		await load().check(runtime, "/work/app", ASKER, CLAUDE);
+		await load().check(runtime, "/work/app", ASKER, CLAUDE);
 		expect(requests).toHaveLength(1);
 		expect(requests[0]?.items[0]).toMatchObject({
 			kind: "unit",
@@ -345,13 +349,13 @@ describe("FolderTrust", () => {
 
 		it("is asked about by name with what it would run, once", async () => {
 			const runtime = machineWith(new Map([[PLUGIN, "code"]]));
-			await load().check(runtime, THIS_MACHINE, "/work/app", ASKER, OPENCODE);
+			await load().check(runtime, "/work/app", ASKER, OPENCODE);
 			expect(units()).toEqual([
 				["/work/app", false],
 				["/work", true],
 			]);
 			expect(JSON.stringify(items()[1])).toContain(PLUGIN);
-			await load().check(runtime, THIS_MACHINE, "/work/app", ASKER, OPENCODE);
+			await load().check(runtime, "/work/app", ASKER, OPENCODE);
 			expect(requests).toHaveLength(1);
 		});
 
@@ -363,18 +367,18 @@ describe("FolderTrust", () => {
 				]),
 			);
 			const trust = load();
-			await trust.check(quiet, THIS_MACHINE, "/work/app", ASKER, OPENCODE);
+			await trust.check(quiet, "/work/app", ASKER, OPENCODE);
 			expect(units()).toEqual([["/work/app", false]]);
 			// The repository's own top, for a folder it has.
 			const top = machineWith(
 				new Map([["/work/app/.opencode/plugin/x.js", "code"]]),
 			);
-			await trust.check(top, THIS_MACHINE, "/work/app/sub", ASKER, OPENCODE);
+			await trust.check(top, "/work/app/sub", ASKER, OPENCODE);
 			expect(units()).toHaveLength(1);
 			// Everything under a folder that holds it.
 			const code = machineWith(new Map([[PLUGIN, "code"]]));
-			await trust.trustParent(code, THIS_MACHINE, "/work");
-			await trust.check(code, THIS_MACHINE, "/work/app", ASKER, OPENCODE);
+			await trust.trustParent(code, "/work");
+			await trust.check(code, "/work/app", ASKER, OPENCODE);
 			expect(units()).toHaveLength(1);
 		});
 
@@ -382,13 +386,7 @@ describe("FolderTrust", () => {
 			const runtime = machineWith(
 				new Map([["/work/app/.opencode/plugin/x.js", "code"]]),
 			);
-			await load().check(
-				runtime,
-				THIS_MACHINE,
-				"/work/app/scratch",
-				ASKER,
-				OPENCODE,
-			);
+			await load().check(runtime, "/work/app/scratch", ASKER, OPENCODE);
 			expect(units()).toEqual([
 				["/work/app/scratch", false],
 				["/work/app", true],
@@ -404,12 +402,12 @@ describe("FolderTrust", () => {
 			);
 			answer = no("/work");
 			await expect(
-				load().check(runtime, THIS_MACHINE, "/work/app", ASKER, OPENCODE),
+				load().check(runtime, "/work/app", ASKER, OPENCODE),
 			).rejects.toThrow(PLUGIN);
 			// The folder itself was trusted beside it, and stays so.
 			answer = () => ({ trusted: true });
 			requests = [];
-			await load().check(runtime, THIS_MACHINE, "/work/app", ASKER, OPENCODE);
+			await load().check(runtime, "/work/app", ASKER, OPENCODE);
 			expect(units()).toEqual([["/work", true]]);
 		});
 
@@ -417,19 +415,19 @@ describe("FolderTrust", () => {
 			const runtime = machineWith(new Map([["/work/opencode.json", LSP]]));
 			answer = no("/work");
 			expect(
-				await load().check(runtime, THIS_MACHINE, "/work/app", ASKER, OPENCODE),
+				await load().check(runtime, "/work/app", ASKER, OPENCODE),
 			).toMatchObject({ programsOff: [{ section: "lsp", name: "foo" }] });
 			expect(requests).toHaveLength(1);
 			// A CLI that takes no word of it cannot.
 			await expect(
-				load().check(runtime, THIS_MACHINE, "/work/app", ASKER, {
+				load().check(runtime, "/work/app", ASKER, {
 					...OPENCODE,
 					partial: false,
 				}),
 			).rejects.toThrow("/work/opencode.json");
 			answer = () => ({ trusted: true });
 			expect(
-				await load().check(runtime, THIS_MACHINE, "/work/app", ASKER, OPENCODE),
+				await load().check(runtime, "/work/app", ASKER, OPENCODE),
 			).toMatchObject({ programsOff: [] });
 		});
 	});
@@ -437,18 +435,14 @@ describe("FolderTrust", () => {
 	it("says how a folder stands without asking (a Workspace's settings read it)", async () => {
 		const runtime = machineWith(new Map());
 		const trust = load();
-		expect(
-			await trust.trustOf(runtime, THIS_MACHINE, "/work/app"),
-		).toMatchObject({
+		expect(await trust.trustOf(runtime, "/work/app")).toMatchObject({
 			trusted: false,
 		});
-		await trust.check(runtime, THIS_MACHINE, "/work/app", ASKER, CLAUDE);
-		expect(
-			await trust.trustOf(runtime, THIS_MACHINE, "/work/app/sub"),
-		).toMatchObject({ trusted: true });
-		expect(
-			await trust.trustOf(runtime, THIS_MACHINE, "/work/other"),
-		).toMatchObject({
+		await trust.check(runtime, "/work/app", ASKER, CLAUDE);
+		expect(await trust.trustOf(runtime, "/work/app/sub")).toMatchObject({
+			trusted: true,
+		});
+		expect(await trust.trustOf(runtime, "/work/other")).toMatchObject({
 			trusted: false,
 		});
 		expect(requests).toHaveLength(1);
@@ -465,7 +459,7 @@ describe("FolderTrust", () => {
 		};
 		const ask = async () =>
 			trust.askFolder(
-				await trust.trustOf(runtime, THIS_MACHINE, "/work/app/sub"),
+				await trust.trustOf(runtime, "/work/app/sub"),
 				"/work/app/sub",
 				{ name: "the Editor", waits: "editor" },
 				SETTINGS,
@@ -484,9 +478,7 @@ describe("FolderTrust", () => {
 			},
 		]);
 		expect(changed).toHaveBeenCalledTimes(1);
-		expect(
-			await trust.trustOf(runtime, THIS_MACHINE, "/work/app"),
-		).toMatchObject({
+		expect(await trust.trustOf(runtime, "/work/app")).toMatchObject({
 			trusted: true,
 		});
 		// Trusted by now: nothing is asked.
@@ -497,49 +489,31 @@ describe("FolderTrust", () => {
 	it("covers the repository's committed subfolders and its worktrees, and nothing else", async () => {
 		const runtime = machineWith(new Map());
 		const trust = load();
-		await trust.check(runtime, THIS_MACHINE, "/work/app", ASKER, CLAUDE);
-		await trust.check(runtime, THIS_MACHINE, "/work/app/sub", ASKER, CLAUDE);
-		await trust.check(runtime, THIS_MACHINE, "/work/app-wt", ASKER, CLAUDE);
+		await trust.check(runtime, "/work/app", ASKER, CLAUDE);
+		await trust.check(runtime, "/work/app/sub", ASKER, CLAUDE);
+		await trust.check(runtime, "/work/app-wt", ASKER, CLAUDE);
 		expect(requests).toHaveLength(1);
-		await trust.check(
-			runtime,
-			THIS_MACHINE,
-			"/work/app/scratch",
-			ASKER,
-			CLAUDE,
-		);
-		await trust.check(runtime, THIS_MACHINE, "/work/other", ASKER, CLAUDE);
+		await trust.check(runtime, "/work/app/scratch", ASKER, CLAUDE);
+		await trust.check(runtime, "/work/other", ASKER, CLAUDE);
 		expect(requests).toHaveLength(3);
 	});
 
 	it("tells Codex the repository's top only when the start is covered by the repository's trust", async () => {
 		const runtime = machineWith(new Map());
 		const trust = load();
-		const sub = await trust.check(
-			runtime,
-			THIS_MACHINE,
-			"/work/app/sub",
-			ASKER,
-			{
-				cli: "codex",
-				partial: true,
-				keepsOut: () => Promise.resolve(false),
-				env: {},
-			},
-		);
+		const sub = await trust.check(runtime, "/work/app/sub", ASKER, {
+			cli: "codex",
+			partial: true,
+			keepsOut: () => Promise.resolve(false),
+			env: {},
+		});
 		expect(sub.projectRoot).toBe("/work/app");
-		const scratch = await trust.check(
-			runtime,
-			THIS_MACHINE,
-			"/work/app/scratch",
-			ASKER,
-			{
-				cli: "codex",
-				partial: true,
-				keepsOut: () => Promise.resolve(false),
-				env: {},
-			},
-		);
+		const scratch = await trust.check(runtime, "/work/app/scratch", ASKER, {
+			cli: "codex",
+			partial: true,
+			keepsOut: () => Promise.resolve(false),
+			env: {},
+		});
 		expect(scratch.projectRoot).toBe("/work/app/scratch");
 	});
 
@@ -554,7 +528,6 @@ describe("FolderTrust", () => {
 				trust.trustUnit({ kind: "parent", machine: THIS_MACHINE, path });
 			const { projectRoot } = await trust.check(
 				machineWith(new Map()),
-				THIS_MACHINE,
 				"/work/app/scratch",
 				ASKER,
 				{
@@ -572,10 +545,10 @@ describe("FolderTrust", () => {
 		answer = () => ({ trusted: false });
 		const runtime = machineWith(new Map());
 		await expect(
-			load().check(runtime, THIS_MACHINE, "/work/app", ASKER, CLAUDE),
-		).rejects.toThrow(FolderTrustRefused);
+			load().check(runtime, "/work/app", ASKER, CLAUDE),
+		).rejects.toThrow(Declined);
 		await expect(
-			load().check(runtime, THIS_MACHINE, "/work/app", ASKER, CLAUDE),
+			load().check(runtime, "/work/app", ASKER, CLAUDE),
 		).rejects.toThrow(/リポジトリ \/work\/app を信頼しなかった/);
 		expect(requests).toHaveLength(2);
 	});
@@ -584,9 +557,7 @@ describe("FolderTrust", () => {
 		const runtime = machineWith(new Map());
 		const looked = vi.fn(identify);
 		const asked: TrustRequest[] = [];
-		const { trust } = FolderTrust.load(file(), {
-			look,
-			ownFolders,
+		const { trust } = loadTrust(file(), {
 			ask: (request) => {
 				asked.push(request);
 				return new Promise((resolve) => {
@@ -596,15 +567,12 @@ describe("FolderTrust", () => {
 				});
 			},
 			identify: looked,
-			workTree: unasked,
-			probe: () => probeOf(world),
 			now: () => new Date("2026-11-30T09:00:00.000Z"),
 		});
 		const [first, second, third] = [1, 2, 3].map(() => new CancellationToken());
 		const check = (agentId: AgentId, gone: CancellationToken) =>
 			trust.check(
 				runtime,
-				THIS_MACHINE,
 				"/work/app",
 				{ waits: "agent", agentId, name: agentId },
 				CLAUDE,
@@ -637,19 +605,14 @@ describe("FolderTrust", () => {
 	] as const)(
 		"starts and remembers nothing when nobody answered (%s), and does not call it a no",
 		async (why, words) => {
-			const { trust } = FolderTrust.load(file(), {
+			const { trust } = loadTrust(file(), {
 				ask: () => Promise.resolve({ kind: "unanswered", why }),
-				identify,
-				look,
-				ownFolders,
-				workTree: unasked,
-				probe: () => probeOf(world),
 			});
 			const refused: unknown = await trust
-				.check(machineWith(new Map()), THIS_MACHINE, "/work/app", ASKER, CLAUDE)
+				.check(machineWith(new Map()), "/work/app", ASKER, CLAUDE)
 				.catch((error: unknown) => error);
 			expect(refused).toBeInstanceOf(Refusal);
-			expect(refused).not.toBeInstanceOf(FolderTrustRefused);
+			expect(refused).not.toBeInstanceOf(Declined);
 			expect((refused as Refusal).message).toMatch(words);
 			expect((refused as Refusal).message).not.toContain("信頼しなかった");
 			expect(trust.grants()).toEqual([]);
@@ -658,7 +621,7 @@ describe("FolderTrust", () => {
 
 	it("asks again only what was not before the person as they answered, and keeps what they said", async () => {
 		const asked: string[][] = [];
-		const trust = FolderTrust.load(file(), {
+		const trust = loadTrust(file(), {
 			ask: (request) => {
 				asked.push(request.items.map((item) => item.kind));
 				return Promise.resolve({
@@ -671,15 +634,9 @@ describe("FolderTrust", () => {
 					),
 				});
 			},
-			identify,
-			look,
-			ownFolders,
-			workTree: unasked,
-			probe: () => probeOf(world),
 		}).trust;
 		const outcome = await trust.check(
 			machineWith(new Map([["/work/app/.mcp.json", MCP]])),
-			THIS_MACHINE,
 			"/work/app",
 			ASKER,
 			CLAUDE,
@@ -696,7 +653,7 @@ describe("FolderTrust", () => {
 		const runtime = () => machineWith(new Map([["/work/app/.mcp.json", MCP]]));
 
 		it("asks one row per server, with its identity, in the same request as the folder", async () => {
-			await load().check(runtime(), THIS_MACHINE, "/work/app", ASKER, CLAUDE);
+			await load().check(runtime(), "/work/app", ASKER, CLAUDE);
 			expect(requests).toHaveLength(1);
 			expect(items().map((item) => item.kind)).toEqual([
 				"unit",
@@ -734,14 +691,13 @@ describe("FolderTrust", () => {
 
 		it("asks nothing the second time, and trusts the same server wherever it appears", async () => {
 			const trust = load();
-			await trust.check(runtime(), THIS_MACHINE, "/work/app", ASKER, CLAUDE);
-			await trust.check(runtime(), THIS_MACHINE, "/work/app", ASKER, CLAUDE);
+			await trust.check(runtime(), "/work/app", ASKER, CLAUDE);
+			await trust.check(runtime(), "/work/app", ASKER, CLAUDE);
 			expect(requests).toHaveLength(1);
 			// The same two servers in another trusted folder: nothing to ask.
 			answer = () => ({ trusted: true });
 			await trust.check(
 				machineWith(new Map([["/work/other/.mcp.json", MCP]])),
-				THIS_MACHINE,
 				"/work/other",
 				ASKER,
 				CLAUDE,
@@ -755,7 +711,6 @@ describe("FolderTrust", () => {
 			});
 			const outcome: TrustOutcome = await load().check(
 				runtime(),
-				THIS_MACHINE,
 				"/work/app",
 				ASKER,
 				CLAUDE,
@@ -763,7 +718,7 @@ describe("FolderTrust", () => {
 			expect(outcome.leftOut.map((server) => server.name)).toEqual(["docs"]);
 			expect(outcome.servers).toHaveLength(2);
 			requests = [];
-			await load().check(runtime(), THIS_MACHINE, "/work/app", ASKER, CLAUDE);
+			await load().check(runtime(), "/work/app", ASKER, CLAUDE);
 			expect(servers()).toEqual(["docs"]);
 		});
 
@@ -773,7 +728,7 @@ describe("FolderTrust", () => {
 			);
 			answer = (item) => ({ trusted: item.kind === "unit" });
 			await expect(
-				load().check(cursor, THIS_MACHINE, "/work/app", ASKER, CURSOR),
+				load().check(cursor, "/work/app", ASKER, CURSOR),
 			).rejects.toThrow(/MCP サーバー docs（.*）を信頼しなかった/);
 			expect(
 				items().every((item) => (item.kind === "unit" ? true : item.required)),
@@ -783,17 +738,17 @@ describe("FolderTrust", () => {
 		it("never remembers a server trusted without its folder", async () => {
 			answer = (item) => ({ trusted: item.kind === "mcp-server" });
 			await expect(
-				load().check(runtime(), THIS_MACHINE, "/work/app", ASKER, CLAUDE),
-			).rejects.toThrow(FolderTrustRefused);
+				load().check(runtime(), "/work/app", ASKER, CLAUDE),
+			).rejects.toThrow(Declined);
 			expect(load().grants()).toEqual([]);
 		});
 
 		it("asks again when an unpinned package resolves to a new release, saying it changed", async () => {
 			const trust = load();
-			await trust.check(runtime(), THIS_MACHINE, "/work/app", ASKER, CLAUDE);
+			await trust.check(runtime(), "/work/app", ASKER, CLAUDE);
 			world.npm.set("@acme/docs", { version: "1.3.0", digest: "sha512-two" });
 			requests = [];
-			await trust.check(runtime(), THIS_MACHINE, "/work/app", ASKER, CLAUDE);
+			await trust.check(runtime(), "/work/app", ASKER, CLAUDE);
 			expect(items()).toEqual([
 				expect.objectContaining({
 					kind: "mcp-server",
@@ -818,7 +773,7 @@ describe("FolderTrust", () => {
 			world.npm.clear();
 			let attempt = 0;
 			const probe = probeOf(world);
-			const trust = FolderTrust.load(file(), {
+			const trust = loadTrust(file(), {
 				ask: (request) => {
 					requests.push(request);
 					return Promise.resolve({
@@ -826,10 +781,6 @@ describe("FolderTrust", () => {
 						answers: request.items.map(() => ({ trusted: true })),
 					});
 				},
-				identify,
-				look,
-				ownFolders,
-				workTree: unasked,
 				probe: () => ({
 					...probe,
 					npm: () => {
@@ -840,7 +791,7 @@ describe("FolderTrust", () => {
 					},
 				}),
 			}).trust;
-			await trust.check(runtime(), THIS_MACHINE, "/work/app", ASKER, CLAUDE);
+			await trust.check(runtime(), "/work/app", ASKER, CLAUDE);
 			expect(items()[1]).toMatchObject({
 				server: {
 					identity: {
@@ -854,7 +805,7 @@ describe("FolderTrust", () => {
 				},
 			});
 			requests = [];
-			await trust.check(runtime(), THIS_MACHINE, "/work/app", ASKER, CLAUDE);
+			await trust.check(runtime(), "/work/app", ASKER, CLAUDE);
 			expect(requests).toEqual([]);
 		});
 
@@ -866,21 +817,21 @@ describe("FolderTrust", () => {
 			});
 			const machine = machineWith(new Map([["/work/app/.mcp.json", pinned]]));
 			const trust = load();
-			await trust.check(machine, THIS_MACHINE, "/work/app", ASKER, CLAUDE);
+			await trust.check(machine, "/work/app", ASKER, CLAUDE);
 			expect(items()[1]).toMatchObject({
 				server: { identity: { package: { pinned: true } } },
 			});
 			// A newer release of the unpinned tag changes nothing for the pin.
 			world.npm.set("@acme/docs", { version: "9.0.0", digest: "sha512-new" });
 			requests = [];
-			await trust.check(machine, THIS_MACHINE, "/work/app", ASKER, CLAUDE);
+			await trust.check(machine, "/work/app", ASKER, CLAUDE);
 			expect(requests).toEqual([]);
 			// The same version republished under another integrity is another thing.
 			world.npm.set("@acme/docs@1.2.0", {
 				version: "1.2.0",
 				digest: "sha512-tampered",
 			});
-			await trust.check(machine, THIS_MACHINE, "/work/app", ASKER, CLAUDE);
+			await trust.check(machine, "/work/app", ASKER, CLAUDE);
 			expect(servers()).toEqual(["docs"]);
 		});
 
@@ -891,7 +842,7 @@ describe("FolderTrust", () => {
 			const machine = machineWith(new Map([["/work/app/.mcp.json", local]]));
 			world.files.set("/work/app/bin/tool", "v1");
 			const trust = load();
-			await trust.check(machine, THIS_MACHINE, "/work/app", ASKER, CLAUDE);
+			await trust.check(machine, "/work/app", ASKER, CLAUDE);
 			expect(items()[1]).toMatchObject({
 				server: {
 					identity: {
@@ -904,10 +855,10 @@ describe("FolderTrust", () => {
 				},
 			});
 			requests = [];
-			await trust.check(machine, THIS_MACHINE, "/work/app", ASKER, CLAUDE);
+			await trust.check(machine, "/work/app", ASKER, CLAUDE);
 			expect(requests).toEqual([]);
 			world.files.set("/work/app/bin/tool", "v2");
-			await trust.check(machine, THIS_MACHINE, "/work/app", ASKER, CLAUDE);
+			await trust.check(machine, "/work/app", ASKER, CLAUDE);
 			expect(servers()).toEqual(["tool"]);
 		});
 
@@ -925,13 +876,7 @@ describe("FolderTrust", () => {
 			world.files.set("/usr/bin/dbmcp", "bin");
 			const files = new Map([["/work/app/.mcp.json", config(secret)]]);
 			const trust = load();
-			await trust.check(
-				machineWith(files),
-				THIS_MACHINE,
-				"/work/app",
-				ASKER,
-				CLAUDE,
-			);
+			await trust.check(machineWith(files), "/work/app", ASKER, CLAUDE);
 			const written = readFileSync(file(), "utf8");
 			expect(written).not.toContain(secret);
 			expect(written).toContain('"REGION"');
@@ -940,23 +885,17 @@ describe("FolderTrust", () => {
 				config("sk-live-another-key-0123456789abcd"),
 			);
 			requests = [];
-			await trust.check(
-				machineWith(files),
-				THIS_MACHINE,
-				"/work/app",
-				ASKER,
-				CLAUDE,
-			);
+			await trust.check(machineWith(files), "/work/app", ASKER, CLAUDE);
 			expect(servers()).toEqual(["db"]);
 		});
 
 		it("finds Claude's .mcp.json above the folder, past the repository's top", async () => {
 			const machine = machineWith(new Map([["/work/.mcp.json", MCP]]));
-			await load().check(machine, THIS_MACHINE, "/work/app/sub", ASKER, CLAUDE);
+			await load().check(machine, "/work/app/sub", ASKER, CLAUDE);
 			expect(servers()).toEqual(["docs", "web"]);
 			requests = [];
 			// Cursor reads only the folder's own.
-			await load().check(machine, THIS_MACHINE, "/work/app/sub", ASKER, CURSOR);
+			await load().check(machine, "/work/app/sub", ASKER, CURSOR);
 			expect(servers()).toEqual([]);
 		});
 
@@ -975,7 +914,7 @@ describe("FolderTrust", () => {
 					],
 				]),
 			);
-			await load().check(machine, THIS_MACHINE, "/work/app/sub", ASKER, {
+			await load().check(machine, "/work/app/sub", ASKER, {
 				cli: "codex",
 				partial: true,
 				keepsOut: () => Promise.resolve(false),
@@ -996,7 +935,7 @@ describe("FolderTrust", () => {
 			});
 			expect(servers()).toEqual(["git"]);
 			requests = [];
-			await load().check(machine, THIS_MACHINE, "/work/app", ASKER, {
+			await load().check(machine, "/work/app", ASKER, {
 				cli: "opencode",
 				partial: true,
 				keepsOut: () => Promise.resolve(false),
@@ -1039,10 +978,14 @@ describe("FolderTrust", () => {
 				keepsOut: () => Promise.resolve(false),
 				env: {},
 			} as const;
-			await load().check(machine, THIS_MACHINE, "/work/link", ASKER, opencode);
+			await load().check(machine, "/work/link", ASKER, opencode);
 			expect(servers()).toEqual(["above"]);
+			expect(requests[0]?.items[0]).toMatchObject({
+				folder: "/work/link",
+				unit: { path: "/elsewhere/in/own" },
+			});
 			requests = [];
-			await load().check(machine, THIS_MACHINE, "/work/plain", ASKER, opencode);
+			await load().check(machine, "/work/plain", ASKER, opencode);
 			expect(servers()).toEqual(["over"]);
 		});
 
@@ -1050,7 +993,6 @@ describe("FolderTrust", () => {
 			await expect(
 				load().check(
 					machineWith(new Map([["/work/app/.mcp.json", "{"]])),
-					THIS_MACHINE,
 					"/work/app",
 					ASKER,
 					CLAUDE,
@@ -1061,7 +1003,7 @@ describe("FolderTrust", () => {
 
 	describe("a folder that holds DevHub's own", () => {
 		const check = (folder: string, start: Partial<TrustStart> = {}) =>
-			load().check(machineWith(new Map()), THIS_MACHINE, folder, ASKER, {
+			load().check(machineWith(new Map()), folder, ASKER, {
 				...CLAUDE,
 				...start,
 			});
@@ -1088,15 +1030,10 @@ describe("FolderTrust", () => {
 		});
 
 		it("keeps what was trusted as it was when the answer is no, and does not start", async () => {
-			const unit = {
-				kind: "folder",
-				machine: THIS_MACHINE,
-				path: "/holds",
-				reason: "not-a-repository",
-			} as const;
+			const unit = loneFolder("/holds");
 			load().trustUnit(unit);
 			answer = () => ({ trusted: false });
-			await expect(check("/holds")).rejects.toThrow(FolderTrustRefused);
+			await expect(check("/holds")).rejects.toThrow(Declined);
 			expect(load().grants()).toMatchObject([{ unit }]);
 		});
 
@@ -1132,7 +1069,7 @@ describe("FolderTrust", () => {
 			answer = under("/work");
 			const runtime = machineWith(new Map());
 			const trust = load();
-			await trust.check(runtime, THIS_MACHINE, "/work/app", ASKER, CLAUDE);
+			await trust.check(runtime, "/work/app", ASKER, CLAUDE);
 			expect(trust.grants()).toEqual([
 				expect.objectContaining({
 					kind: "unit",
@@ -1140,22 +1077,15 @@ describe("FolderTrust", () => {
 				}),
 			]);
 			requests = [];
-			await trust.check(runtime, THIS_MACHINE, "/work/other", ASKER, CLAUDE);
-			await trust.check(
-				runtime,
-				THIS_MACHINE,
-				"/work/app/scratch",
-				ASKER,
-				CLAUDE,
-			);
+			await trust.check(runtime, "/work/other", ASKER, CLAUDE);
+			await trust.check(runtime, "/work/app/scratch", ASKER, CLAUDE);
 			expect(requests).toEqual([]);
 			// Not a sibling that only starts with the same letters.
 			answer = () => ({ trusted: true });
-			await trust.check(runtime, THIS_MACHINE, "/workshop", ASKER, CLAUDE);
+			await trust.check(runtime, "/workshop", ASKER, CLAUDE);
 			// Not the same path on another machine.
 			await trust.check(
-				runtime,
-				machineOfHost("box"),
+				machineWith(new Map(), new Map(), machineOfHost("box")),
 				"/work/other",
 				ASKER,
 				CLAUDE,
@@ -1173,18 +1103,12 @@ describe("FolderTrust", () => {
 				]),
 			);
 			const trust = load();
-			await trust.check(runtime, THIS_MACHINE, "/work/other", ASKER, CLAUDE);
+			await trust.check(runtime, "/work/other", ASKER, CLAUDE);
 			requests = [];
 			answer = () => ({ trusted: true });
-			await trust.check(
-				runtime,
-				THIS_MACHINE,
-				"/home/me/app-link",
-				ASKER,
-				CLAUDE,
-			);
+			await trust.check(runtime, "/home/me/app-link", ASKER, CLAUDE);
 			expect(requests).toEqual([]);
-			await trust.check(runtime, THIS_MACHINE, "/work/out", ASKER, CLAUDE);
+			await trust.check(runtime, "/work/out", ASKER, CLAUDE);
 			expect(items()).toEqual([
 				expect.objectContaining({
 					kind: "unit",
@@ -1203,13 +1127,7 @@ describe("FolderTrust", () => {
 			];
 			answer = () => picks.shift()!;
 			const trust = load();
-			await trust.check(
-				machineWith(new Map()),
-				THIS_MACHINE,
-				"/work/app",
-				ASKER,
-				CLAUDE,
-			);
+			await trust.check(machineWith(new Map()), "/work/app", ASKER, CLAUDE);
 			expect(requests).toHaveLength(2);
 			expect(requests[1]?.items).toMatchObject([
 				{ kind: "unit", folder: "/work/app", ancestors: ["/work"] },
@@ -1222,13 +1140,7 @@ describe("FolderTrust", () => {
 		it("takes a place that is the folder itself, picked for an Agent below it", async () => {
 			answer = under("/work/app");
 			const trust = load();
-			await trust.check(
-				machineWith(new Map()),
-				THIS_MACHINE,
-				"/work/app",
-				ASKER,
-				CLAUDE,
-			);
+			await trust.check(machineWith(new Map()), "/work/app", ASKER, CLAUDE);
 			expect(requests).toHaveLength(1);
 			expect(trust.grants()).toMatchObject([
 				{ unit: { kind: "parent", path: "/work/app" } },
@@ -1241,16 +1153,16 @@ describe("FolderTrust", () => {
 				new Map([["/home/me/w", "/work"]]),
 			);
 			const trust = load();
-			await trust.trustParent(runtime, THIS_MACHINE, "/home/me/w");
+			await trust.trustParent(runtime, "/home/me/w");
 			expect(trust.grants()).toEqual([
 				expect.objectContaining({
 					unit: { kind: "parent", machine: THIS_MACHINE, path: "/work" },
 				}),
 			]);
-			await expect(
-				trust.trustParent(runtime, THIS_MACHINE, "/"),
-			).rejects.toThrow(/\/ より下のフォルダ/);
-			await trust.check(runtime, THIS_MACHINE, "/work/app", ASKER, CLAUDE);
+			await expect(trust.trustParent(runtime, "/")).rejects.toThrow(
+				/\/ より下のフォルダ/,
+			);
+			await trust.check(runtime, "/work/app", ASKER, CLAUDE);
 			expect(requests).toEqual([]);
 		});
 	});
@@ -1259,7 +1171,6 @@ describe("FolderTrust", () => {
 		const trust = load();
 		await trust.check(
 			machineWith(new Map([["/work/app/.mcp.json", MCP]])),
-			THIS_MACHINE,
 			"/work/app",
 			ASKER,
 			CLAUDE,
@@ -1327,13 +1238,7 @@ describe("FolderTrust", () => {
 			expect(written()).toMatchObject({ version: 4, units: [], servers: [] });
 			expect(written()).not.toHaveProperty("legacyConfigs");
 			expect(loaded().dropped).toEqual([]);
-			await trust.check(
-				machineWith(new Map()),
-				THIS_MACHINE,
-				"/work/app",
-				ASKER,
-				CLAUDE,
-			);
+			await trust.check(machineWith(new Map()), "/work/app", ASKER, CLAUDE);
 			expect(requests).toHaveLength(1);
 		});
 
@@ -1354,7 +1259,6 @@ describe("FolderTrust", () => {
 			expect(written()).toMatchObject({ version: 4, units: [repository] });
 			await trust.check(
 				machineWith(new Map([["/work/app/.mcp.json", MCP]])),
-				THIS_MACHINE,
 				"/work/app",
 				ASKER,
 				CLAUDE,
@@ -1445,19 +1349,10 @@ describe("FolderTrust", () => {
 								{ name: "API_KEY", value: given("API_KEY", value) },
 								{ name: "REGION", value: "eu" },
 							],
-							package: {
-								launcher: "npx",
-								ecosystem: "npm",
-								spec: "@acme/docs",
-								name: "@acme/docs",
-								pinned: false,
-								resolved: {
-									kind: "resolved",
-									version: "1.2.0",
-									digest: "sha512-one",
-									from: "npm view",
-								},
-							},
+							package: anNpxPackage("@acme/docs", {
+								version: "1.2.0",
+								digest: "sha512-one",
+							}),
 							also: [{ name: "note", value: "as it stands" }],
 						}),
 						server("tool", {
@@ -1498,22 +1393,10 @@ describe("FolderTrust", () => {
 			expect(readFileSync(file(), "utf8")).not.toContain(value);
 			const files = new Map([["/work/app/.mcp.json", config(value)]]);
 			for (const each of [trust, load()])
-				await each.check(
-					machineWith(files),
-					THIS_MACHINE,
-					"/work/app",
-					ASKER,
-					CLAUDE,
-				);
+				await each.check(machineWith(files), "/work/app", ASKER, CLAUDE);
 			expect(requests).toEqual([]);
 			files.set("/work/app/.mcp.json", config(`${value}2`));
-			await load().check(
-				machineWith(files),
-				THIS_MACHINE,
-				"/work/app",
-				ASKER,
-				CLAUDE,
-			);
+			await load().check(machineWith(files), "/work/app", ASKER, CLAUDE);
 			expect(servers()).toEqual(["docs", "tool", "web"]);
 			expect(JSON.stringify(requests)).not.toContain(value);
 		});
@@ -1540,22 +1423,77 @@ describe("FolderTrust", () => {
 				}),
 			);
 			const { trust, refused } = loaded();
-			expect(trust.grants()).toEqual([]);
-			expect(refused?.detail).toMatch(/\.corrupt[^ ]* に移し/);
+			// It costs itself alone.
+			expect(trust.grants().map(({ kind }) => kind)).toEqual(["unit"]);
+			expect(refused?.detail).toContain("1 番目の MCP サーバーの信頼");
+			expect(loaded().refused).toBeUndefined();
 		});
+
+		describe.each([3, 4])(
+			"a server of version %i that is not one kind",
+			(version) => {
+				const stdio = { transport: "stdio", command: "npx", args: [], env: [] };
+				const http = {
+					transport: "http",
+					url: "https://example.com",
+					headers: [],
+				};
+				it.each<[string, object]>([
+					[
+						"a program with an address",
+						{ ...stdio, url: "https://example.com" },
+					],
+					["a program with headers", { ...stdio, headers: [] }],
+					["an address with a command", { ...http, command: "npx" }],
+					["an address with arguments", { ...http, args: [] }],
+					["an address with an environment", { ...http, env: [] }],
+					["an address with a folder", { ...http, cwd: "/work/app" }],
+					["a program without its command", { ...stdio, command: undefined }],
+					["a program without its arguments", { ...stdio, args: undefined }],
+					["an address without where", { ...http, url: undefined }],
+					["a field nobody writes", { ...stdio, shell: "sh -c x" }],
+					["another way to talk", { ...stdio, transport: "sse" }],
+					["no way to talk", { ...stdio, transport: undefined }],
+				])("is not trusted, and costs itself alone: %s", (_what, identity) => {
+					const server = (name: string, one: object) => ({
+						machine: "local",
+						key: name,
+						server: { name, file: "/work/app/.mcp.json", identity: one },
+						grantedAt: null,
+					});
+					writeFileSync(
+						file(),
+						JSON.stringify({
+							version,
+							salt: "s".repeat(32),
+							units: [repository],
+							servers: [
+								server("program", stdio),
+								server("odd", identity),
+								server("address", http),
+							],
+						}),
+					);
+					const { trust, refused } = loaded();
+					expect(
+						trust
+							.grants()
+							.flatMap((one) =>
+								one.kind === "mcp-server" ? [one.server.name] : [],
+							),
+					).toEqual(["program", "address"]);
+					expect(refused?.detail).toContain("2 番目の MCP サーバーの信頼");
+				});
+			},
+		);
 
 		it("moves a file it cannot read aside and says so", () => {
 			writeFileSync(
 				file(),
 				JSON.stringify({ version: 1, folders: { nope: {} } }),
 			);
-			const loaded = FolderTrust.load(file(), {
+			const loaded = loadTrust(file(), {
 				ask: () => Promise.resolve({ kind: "answered", answers: [] }),
-				identify,
-				look,
-				ownFolders,
-				workTree: unasked,
-				probe: () => probeOf(world),
 			});
 			expect(loaded.refused?.detail).toMatch(/\.corrupt[^ ]* に移し/);
 			expect(loaded.dropped).toEqual([]);

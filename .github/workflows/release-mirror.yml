@@ -81,7 +81,9 @@ jobs:
 
       - name: Check out source
         uses: actions/checkout@v4
+        # `main`, whatever branch a run by hand was started on.
         with:
+          ref: refs/heads/main
           fetch-depth: 1
           persist-credentials: false
 

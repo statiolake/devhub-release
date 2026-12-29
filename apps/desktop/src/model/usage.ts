@@ -16,9 +16,8 @@ export function usedUpReset(
 ): number | undefined {
   let latest: number | undefined;
   for (const window of windows ?? []) {
-    if ((window.usedPercent ?? 0) < 100 || window.resetsAt === undefined)
-      continue;
-    if (now !== undefined && hasReset(window, now)) continue;
+    if (window.resetsAt === undefined) continue;
+    if (!usedUpTo(window, 100, now ?? -Infinity)) continue;
     if (latest === undefined || window.resetsAt > latest)
       latest = window.resetsAt;
   }
@@ -113,8 +112,19 @@ export function promptCacheWrittenAt(
     : cache.expiresAt - cache.ttlSeconds * 1000;
 }
 
-/** One window of a plan's limits and how much of it is used, as last read. */
-export interface UsageWindow {
+/**
+ * How long the cached prefix still lives at `now`, in ms: 0 once it has gone
+ * cold. Undefined: there is none (`PromptCache.expiresAt`).
+ */
+export function promptCacheLeft(
+  { expiresAt }: Pick<PromptCache, "expiresAt">,
+  now: number,
+): number | undefined {
+  return expiresAt === undefined ? undefined : Math.max(0, expiresAt - now);
+}
+
+/** Which window of a plan's limits is meant (`usageWindow` makes one). */
+export interface PlanLimitWindow {
   /**
    * Which window, by name (`usageWindow`): `5-hour`, `7-day Opus`, or the
    * CLI's own word for it. The window's identity; what a rule needs to know of
@@ -133,6 +143,10 @@ export interface UsageWindow {
    * `five_hour` and `seven_day`); absent when the CLI does not say.
    */
   readonly durationMinutes?: number | undefined;
+}
+
+/** One window of a plan's limits and how much of it is used, as last read. */
+export interface UsageWindow extends PlanLimitWindow {
   /** 0–100. */
   readonly usedPercent?: number | undefined;
   /** Epoch milliseconds. */
@@ -210,7 +224,7 @@ const PLAN_WINDOWS: Readonly<Record<PlanWindow, number>> = {
 
 /** Which of the two `window` is; undefined: one of another length. */
 export function planWindowOf(
-  window: Pick<UsageWindow, "durationMinutes">,
+  window: Pick<PlanLimitWindow, "durationMinutes">,
 ): PlanWindow | undefined {
   return (Object.keys(PLAN_WINDOWS) as PlanWindow[]).find(
     (which) => PLAN_WINDOWS[which] === window.durationMinutes,
@@ -219,7 +233,7 @@ export function planWindowOf(
 
 /** The one of the two as the person reads it: 「週間枠」. */
 export function planWindowName(which: PlanWindow): string {
-  return usageWindowWords(usageWindow(PLAN_WINDOWS[which]).window);
+  return usageWindowWords(usageWindow(PLAN_WINDOWS[which]));
 }
 
 /**
@@ -231,20 +245,45 @@ export function planWindowName(which: PlanWindow): string {
 export function usageWindow(
   length: number | string | undefined,
   of?: string,
-): Pick<UsageWindow, "window" | "durationMinutes" | "of"> {
+): PlanLimitWindow {
   const long = typeof length === "number" ? lengthName(length) : length;
   return {
     window: [long, of].filter((part) => part !== undefined).join(" "),
-    durationMinutes: typeof length === "number" ? length : undefined,
+    ...(typeof length === "number" ? { durationMinutes: length } : {}),
+    ...(of === undefined ? {} : { of }),
+  };
+}
+
+/** Which window a reading is of, without the reading. */
+export function planLimitWindow({
+  window,
+  durationMinutes,
+  of,
+}: PlanLimitWindow): PlanLimitWindow {
+  return {
+    window,
+    ...(durationMinutes === undefined ? {} : { durationMinutes }),
     ...(of === undefined ? {} : { of }),
   };
 }
 
 function lengthName(minutes: number): string {
-  if (minutes % 1440 === 0) return `${String(minutes / 1440)}-day`;
-  if (minutes % 60 === 0) return `${String(minutes / 60)}-hour`;
-  return `${String(minutes)}-minute`;
+  const { count, unit } = lengthIn(minutes);
+  return `${String(count)}-${unit}`;
 }
+
+/** A length in the largest unit it is a whole number of. */
+function lengthIn(minutes: number): {
+  readonly count: number;
+  readonly unit: keyof typeof LENGTH_UNITS;
+} {
+  if (minutes % 1440 === 0) return { count: minutes / 1440, unit: "day" };
+  if (minutes % 60 === 0) return { count: minutes / 60, unit: "hour" };
+  return { count: minutes, unit: "minute" };
+}
+
+/** The units a window's length is said in, each in the person's word. */
+const LENGTH_UNITS = { minute: "分", hour: "時間", day: "日" } as const;
 
 /**
  * The windows that say whether a CLI's account runs short: the account's own.
@@ -253,32 +292,41 @@ function lengthName(minutes: number): string {
  * session, whether Claude's Agents move to another account or the API, and
  * whether the orchestrator saves.
  */
-export function accountWindows<T extends Pick<UsageWindow, "of">>(
+export function accountWindows<T extends Pick<PlanLimitWindow, "of">>(
   windows: readonly T[] | undefined,
 ): readonly T[] {
   return (windows ?? []).filter((window) => window.of === undefined);
 }
 
 /** What a window counts, where the CLI's word for it is none of the person's. */
-const WINDOW_OF: Readonly<Record<string, string>> = {
+const WINDOW_OF = {
   "overage-included": "Extra usage 込み",
   "OAuth apps": "OAuth アプリ",
-};
+} as const;
+
+/** A part of an account's use DevHub has words of its own for (`WINDOW_OF`). */
+export type WordedWindow = keyof typeof WINDOW_OF;
+
+const windowOf = (of: string): string =>
+  Object.hasOwn(WINDOW_OF, of) ? WINDOW_OF[of as WordedWindow] : of;
 
 /**
- * A window's name as the person reads it, everywhere they do: `5-hour` →
- * `5 時間枠`, `7-day Opus` → `週間枠（Opus）`. The name itself is the CLI's
- * (and `devhub --tell`'s); a name of no known shape is shown as it is.
+ * A window as the person reads it, everywhere they do: `5-hour` →
+ * `5 時間枠`, `7-day Opus` → `週間枠（Opus）`. The name itself is
+ * `devhub --tell`'s; one whose length the CLI does not say is shown by it.
  */
-export function usageWindowWords(window: string): string {
-  const match = /^(\d+)-(minute|hour|day)(?: (.+))?$/iu.exec(window);
-  if (match === null) return window;
-  const [, length, unit, of] = match;
+export function usageWindowWords({
+  window,
+  durationMinutes,
+  of,
+}: PlanLimitWindow): string {
+  if (durationMinutes === undefined) return window;
+  const { count, unit } = lengthIn(durationMinutes);
   const span =
-    length === "7" && unit!.toLowerCase() === "day"
+    durationMinutes === WEEK_MINUTES
       ? "週間"
-      : `${length!} ${{ minute: "分", hour: "時間", day: "日" }[unit!.toLowerCase() as "minute" | "hour" | "day"]}`;
-  return `${span}枠${of === undefined ? "" : `（${WINDOW_OF[of] ?? of}）`}`;
+      : `${String(count)} ${LENGTH_UNITS[unit]}`;
+  return `${span}枠${of === undefined ? "" : `（${windowOf(of)}）`}`;
 }
 
 /** A share of a window as the person reads it, used or left: `42%`; `estimate`: DevHub's own reckoning, not the CLI's word. */
@@ -289,6 +337,13 @@ export function usageShareWords(
   return percent === undefined
     ? "不明"
     : `${estimate ? "~" : ""}${String(Math.round(percent))}%`;
+}
+
+/** How much of a window is left of what is used of it. */
+export function percentLeft(
+  usedPercent: number | undefined,
+): number | undefined {
+  return usedPercent === undefined ? undefined : Math.max(0, 100 - usedPercent);
 }
 
 /** The person's words for a sign-in whose plan has no windows (an API key, Bedrock). */
@@ -302,6 +357,21 @@ export function hasReset(
   return one.resetsAt !== undefined && one.resetsAt <= now;
 }
 
+/** Whether as much as `threshold` percent of a window is used in the period it is in at `now`. */
+export function usedUpTo<
+  W extends Pick<UsageWindow, "usedPercent" | "resetsAt">,
+>(
+  window: W,
+  threshold: number,
+  now: number,
+): window is W & { readonly usedPercent: number } {
+  return (
+    window.usedPercent !== undefined &&
+    window.usedPercent >= threshold &&
+    !hasReset(window, now)
+  );
+}
+
 /**
  * What a window's last reading says of it at `now`: one whose reset has
  * passed has started again since, so nothing of it is used and that reset is
@@ -311,11 +381,7 @@ export function hasReset(
 export function windowAt(
   one: Pick<UsageWindow, "usedPercent" | "resetsAt">,
   now: number,
-): {
-  readonly reset: boolean;
-  readonly usedPercent: number | undefined;
-  readonly resetsAt: number | undefined;
-} {
+): Pick<UsageWindow, "usedPercent" | "resetsAt"> & { readonly reset: boolean } {
   return hasReset(one, now)
     ? { reset: true, usedPercent: 0, resetsAt: undefined }
     : { reset: false, usedPercent: one.usedPercent, resetsAt: one.resetsAt };

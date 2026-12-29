@@ -4,6 +4,7 @@
 
 import type { TellCall, VerbTable } from "../call.js";
 import type { TellAnswer, TellPorts } from "../ports.js";
+import { nameAndId } from "../../../../model/idNames.js";
 
 type Ports = Pick<TellPorts, "group">;
 
@@ -36,7 +37,7 @@ function groupShow(
 				);
 	const group = ports.group.wire(workspace.id);
 	const lines = [
-		`group of ${workspace.name} (${workspace.id})`,
+		`group of ${nameAndId(workspace.name, workspace.id)}`,
 		group.members.length === 0
 			? "no members"
 			: `members: ${group.members.map((one) => `${one.handle} (${one.kind}, ${one.status})`).join(", ")}`,

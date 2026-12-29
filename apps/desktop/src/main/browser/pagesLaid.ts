@@ -6,8 +6,7 @@
  */
 
 import type { BrowserTabId } from "../../model/browserTabId.js";
-import type { AgentId, WorkspaceId } from "../../model/ids.js";
-import { hasPage } from "./types.js";
+import type { WorkspaceId } from "../../model/ids.js";
 import { sameRect, type LayoutRect } from "../../model/geometry.js";
 import {
 	BROWSER_CALLS,
@@ -20,9 +19,9 @@ import {
 	type PageOverlayWire,
 } from "../../ipc/pageOverlay.js";
 import { markBox, type DrawnPin } from "../../model/pinMark.js";
-import type { DocumentOutbox } from "../shell/documentOutbox.js";
+import type { BrowserHostShell, BrowserHostPorts } from "./browserHost.js";
 import type { LaidPage, TabViews } from "./tabViews.js";
-import type { BrowserTab } from "./types.js";
+import { hasPage, type BrowserTab, inAPane } from "./types.js";
 import type {
 	WorkspaceBrowserImpl,
 	WorkspaceBrowserOptions,
@@ -33,13 +32,8 @@ export interface PagesLaidPorts {
 	readonly browsers: ReadonlyMap<WorkspaceId, WorkspaceBrowserImpl>;
 	readonly views: Pick<TabViews, "lay" | "overlayOf" | "overlayListening">;
 	/** The window's document, which lays the pages. */
-	shell():
-		| {
-				readonly contents: Electron.WebContents;
-				readonly document: Pick<DocumentOutbox, "tell">;
-		  }
-		| undefined;
-	agentName(agentId: AgentId): string;
+	shell(): Pick<BrowserHostShell, "contents" | "document"> | undefined;
+	readonly agentName: BrowserHostPorts["agentName"];
 }
 
 /** Where a page was laid last: the document's place, and where in the window it was laid. */
@@ -85,10 +79,7 @@ export class PagesLaid {
 	/** What main last said is drawn over each Workspace's tab in front. */
 	private readonly overDrawn = new Map<
 		WorkspaceId,
-		{
-			readonly cursor?: PageOverlayWire["cursor"];
-			readonly pins: PageOverlayWire["pins"];
-		}
+		Pick<PageOverlayWire, "cursor" | "pins">
 	>();
 	/**
 	 * The pins' marks over each page no Agent operates, as its boxes were
@@ -150,7 +141,7 @@ export class PagesLaid {
 	/** The tab a place names: one whose page is a view (never a popup's window). */
 	tabAt(workspaceId: WorkspaceId, id: BrowserTabId): BrowserTab | undefined {
 		const tab = this.ports.browsers.get(workspaceId)?.tab(id);
-		return tab?.popupWindow === undefined ? tab : undefined;
+		return tab !== undefined && inAPane(tab) ? tab : undefined;
 	}
 
 	/**

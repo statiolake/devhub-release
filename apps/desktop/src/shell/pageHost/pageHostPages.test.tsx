@@ -72,9 +72,7 @@ function draw(ui: ReactNode) {
 }
 
 beforeAll(() => {
-  (window as unknown as { devhub: unknown }).devhub = {};
-
-  Element.prototype.scrollIntoView ??= () => undefined;
+  window.devhub = {};
 });
 afterEach(cleanup);
 
@@ -126,7 +124,7 @@ describe("an extension's page in a pane", () => {
       </InArea>,
     );
     const pages = pageHostSurface(AREA).pages;
-    expect(pages.get("status:me/two")?.extension).toBe("me/two");
+    expect(pages.get("status:me/two")?.repository).toBe("me/two");
     expect(pages.get("status:me/two")?.shown).toBe(true);
     card.unmount();
     expect(pages.has("status:me/two")).toBe(false);
@@ -203,7 +201,6 @@ describe("an extension's page in a pane", () => {
   });
 
   it("coming to the front in a pane the keyboard is not in, takes nothing, and has the keys once they come", () => {
-    Element.prototype.checkVisibility ??= () => true;
     const field = document.createElement("textarea");
     field.dataset["focusHome"] = "";
     const other = document.createElement("div");
@@ -318,10 +315,7 @@ describe("an extension's page in a pane", () => {
 
   it("draws a form, a table, markdown and a progress bar; a field takes its own keys", () => {
     const events: unknown[] = [];
-    const surface = pageHostSurface(AREA) as unknown as {
-      event: (page: unknown, event: unknown) => void;
-      hears: () => boolean;
-    };
+    const surface = pageHostSurface(AREA);
     surface.event = (_page, event) => events.push(event);
     // There is no UI host here: the part at the other end hears all the same.
     surface.hears = () => true;

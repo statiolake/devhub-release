@@ -18,6 +18,10 @@ import { changeLine } from "./settingsDiff.js";
 import { renderValue, valuesEqual, type TomlValue } from "./tomlValue.js";
 import { itemAt, spelled, startsWith, type TomlPath } from "./tomlPath.js";
 
+/** What a permission that cannot be read becomes. */
+const CLOSED_TO =
+  "許可にあたる設定は、デフォルトではなく、いちばん厳しい値にします";
+
 /** An entry of the file and what a change does to it, said in a line. */
 export interface ChangedEntry {
   readonly path: TomlPath;
@@ -120,7 +124,7 @@ export function closedEntry(
   return {
     at: segments,
     value: table,
-    said: `読み取れないあいだ、この中の許可にあたる設定は、DevHub の既定ではなく、いちばん厳しい値にします: ${closedList(held)}。`,
+    said: `読み取れないあいだ、この中の${CLOSED_TO}: ${closedList(held)}。`,
     permissions: held,
   };
 }
@@ -183,7 +187,7 @@ export function closedConfig(): Config {
 
 /** The one exception to running on the defaults: what is a permission. */
 export const permissionsClose = (): string =>
-  `ただし、許可にあたる設定は、デフォルトではなく、いちばん厳しい値にします: ${closedPermissions()}`;
+  `ただし、${CLOSED_TO}: ${closedPermissions()}`;
 
 /**
  * What the notice of a file that does not read at all says DevHub runs on

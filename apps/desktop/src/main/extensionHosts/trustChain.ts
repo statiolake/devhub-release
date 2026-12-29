@@ -9,6 +9,7 @@
  */
 
 import { failureText } from "../../model/failure.js";
+import { oneAtATime } from "../../model/inTurn.js";
 
 export interface TrustFollowers {
 	readonly hosts: { trustChanged(): Promise<void> };
@@ -18,9 +19,9 @@ export interface TrustFollowers {
 }
 
 export function trustChain(followers: TrustFollowers): () => Promise<void> {
-	let last: Promise<void> = Promise.resolve();
-	return () => {
-		last = last.then(async () => {
+	const inTurn = oneAtATime();
+	return () =>
+		inTurn(async () => {
 			try {
 				await followers.hosts.trustChanged();
 			} catch (failure: unknown) {
@@ -37,6 +38,4 @@ export function trustChain(followers: TrustFollowers): () => Promise<void> {
 				}
 			}
 		});
-		return last;
-	};
 }

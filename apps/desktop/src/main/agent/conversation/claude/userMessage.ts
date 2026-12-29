@@ -6,7 +6,11 @@
 import type { JsonObject } from "../../../../model/jsonValue.js";
 import { randomUUID } from "node:crypto";
 import { ORIGIN_KEY } from "./decode.js";
-import type { SentImage, SentOrigin } from "../../../../model/conversation.js";
+import type {
+	MessageWords,
+	SentImage,
+	SentOrigin,
+} from "../../../../model/conversation.js";
 
 /**
  * The first group of the uuid DevHub gives a user message it writes: this
@@ -68,9 +72,7 @@ export function userMessage(content: unknown) {
  * waiting for the turn to end (`later`) or stopping the turn (`now`).
  */
 export function userLine(
-	text: string,
-	images: readonly SentImage[],
-	origin: SentOrigin,
+	{ text, images, origin }: MessageWords,
 	midTurn: boolean,
 ): string {
 	return JSON.stringify({

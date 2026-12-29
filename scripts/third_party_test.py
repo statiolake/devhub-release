@@ -189,6 +189,11 @@ class Sources(unittest.TestCase):
 				self.assertTrue((out / "tmux" / "patches" / name).is_file())
 			for script in ("build_bash.py", "build_recipe.py", "build_sources.py", "build_tools.py"):
 				self.assertTrue((out / "build-scripts" / script).is_file())
+			copied = {path.stem for path in (out / "build-scripts").glob("*.py")}
+			for path in (out / "build-scripts").glob("*.py"):
+				imported = set(re.findall(r"^\s*(?:from|import) (\w+)", path.read_text(), re.M))
+				ours = {name for name in imported if (third_party.REPO_ROOT / "scripts" / f"{name}.py").is_file()}
+				self.assertEqual(ours - copied, set(), f"{path.name} imports what is not beside it")
 			self.assertFalse((out / "build-scripts" / "build_bash_test.py").exists())
 			self.assertTrue(any((out / "whisper.cpp").glob("whisper.cpp-*.tar.gz")))
 			third_party.pack(out, Path(scratch) / third_party.SOURCES_ASSET)

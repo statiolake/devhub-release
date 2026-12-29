@@ -33,13 +33,22 @@
  * reading here goes by the status the agent had before it (`workStatus`).
  */
 
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
+import type { CleanupHold } from "../../model/tasks.js";
+import type { StartAwaitingTrust } from "../shell/askedAgent.js";
+import type { ItemNames } from "../../model/itemRenames.js";
 import { hasPersonWords } from "../../model/tasks.js";
 import type { Clock } from "../../model/clock.js";
 import type { AnswerForRelated } from "./quickAsk.js";
 import { type UsageOver } from "../../model/usageClis.js";
 import { pullKeysOf } from "../../model/cardTree.js";
 import type { RunningWork } from "../../model/runningWork.js";
-import type { KnownItem } from "../../model/github.js";
+import {
+	type GitHubItem,
+	type KnownItem,
+	gitHubItemUrl,
+	linkId,
+} from "../../model/github.js";
 import { type OrchestratorMode } from "../../model/orchestratorModes.js";
 import type { Workspace } from "../../model/workspace.js";
 import type { Agent } from "../../model/agent.js";
@@ -48,9 +57,9 @@ import { type Numbered } from "../../model/archive.js";
 import type { OtherEscalation } from "../../model/escalations.js";
 import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
 import type { StartCommand } from "../cli/tell/call.js";
-import { type CredentialQuestionRef, isAmong } from "../../model/condition.js";
-import type { CredentialQuestion } from "../secrets/credentials.js";
-import type { BrowserAskOf } from "../browser/browserAgents.js";
+import { isAmong } from "../../model/condition.js";
+import type { Credentials } from "../secrets/credentials.js";
+import type { BrowserAgents } from "../browser/browserAgents.js";
 import type { TaskId, EscalationId } from "../../model/orchestrationIds.js";
 import type { RequestAnswer, RequestId } from "../../model/conversation.js";
 import { SWEEP_INTERVAL_MS } from "../../model/passTimes.js";
@@ -58,10 +67,8 @@ import { type DuePart, HeldTimers } from "./heldTimers.js";
 import type { TurnWords } from "../../model/turns.js";
 import { spokenBy, leaderTo, MASTER, systemNotice } from "./memberMessages.js";
 import { type Closed } from "../../model/archive.js";
-import { type WorkflowPlacementChange } from "../../model/projectWorkflow.js";
 import { timed } from "./perfProbe.js";
 import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard.js";
-import type { PictureUpload } from "../../ipc/orchestrator.js";
 import { isPending } from "../../model/escalations.js";
 import type { Leftover, TaskWords, TaskWorktree } from "../../model/tasks.js";
 import { holderOpen, recordOf, holderOf } from "../../model/taskPresence.js";
@@ -81,8 +88,7 @@ import {
 	type LoopAction,
 } from "../../model/loop.js";
 import { MemberRuns } from "./runBackground.js";
-import type { BlockedByWrite, RefusedWrite } from "./githubWrites.js";
-import type { LinkedDue } from "./githubItems.js";
+import type { LinkedDue, GitHubItemSource } from "./githubItems.js";
 import { NetworkWatch } from "./networkWatch.js";
 import { type Trouble } from "../../model/troubles.js";
 import type { OrchestratorConfig } from "../../model/configTables/orchestrator.js";
@@ -92,14 +98,14 @@ import { EventDispatcher } from "./eventDispatcher.js";
 import { picturesWords } from "./eventWords.js";
 import type { PictureSubject } from "./personPictures.js";
 import { InvariantWatch } from "./invariantWatch.js";
-import { readInvariant } from "./invariant.js";
+import { ISSUE_LINK_KEY, readInvariant } from "./invariant.js";
 import { OrchestratorTimers } from "./timers.js";
 import { OrchestratorModeControl, type ModeChange } from "./mode.js";
-import type { ForkPorts, RouterOrigin } from "./forks.js";
+import type { AgentMessage, ForkPorts } from "./forks.js";
 import type { LeaderTurn } from "./leaderWords.js";
 import { Members } from "./members.js";
 import { MemberStops } from "./memberStops.js";
-import { type MemberResume, MemberWords } from "./memberWords.js";
+import { MemberWords } from "./memberWords.js";
 import { WaitChecks } from "./waitChecks.js";
 import { LeaderWaits } from "./leaderWaits.js";
 import { AnswerSifting } from "./answerSifting.js";
@@ -137,8 +143,17 @@ import { TaskEndings } from "./taskEndings.js";
 import { Troubles } from "./troubles.js";
 import { DoneWork } from "./doneWork.js";
 import { BoardWire } from "./boardWire.js";
-import type { MachineId } from "../../model/machineId.js";
+import type { MachineFolder } from "../../model/machineId.js";
 import type { PurposeProfile } from "../../model/orchestratorPurposes.js";
+import type { CliTell } from "../shell/tell/cliTell.js";
+import type { EscalationFolders } from "../shell/escalationFolders.js";
+import type { FailureAnswers } from "../shell/failureAnswers.js";
+import type { FinishedWork } from "../shell/finishedWork.js";
+import type { CredentialCards } from "../shell/credentialCards.js";
+import type { OrchestratorFeed } from "../shell/orchestratorFeed.js";
+import type { AppModel } from "../../model/appModel.js";
+import type { EngineClient } from "../agentEngine/client.js";
+import type { CloseQuestions } from "../shell/closeQuestions.js";
 
 /** A task's work, as it is put away or looked at: its agents and the worktrees its decision holds. */
 export interface TaskWork {
@@ -195,38 +210,36 @@ export interface OrchestratorServicePorts {
 	 * (`leaderTurnOf`); undefined: none to read.
 	 */
 	readonly leaderTurn: (agentId: AgentId) => Promise<LeaderTurn | undefined>;
-	readonly changeWorkflowPlacement: (
-		issue: string,
-		project: string,
-		change: WorkflowPlacementChange,
-	) => Promise<void>;
-	/** The escalations the person has an unsent answer for (`Drafts.answering`). */
+	readonly changeWorkflowPlacement: GitHubItemSource["changeWorkflowPlacement"];
+	/**
+	 * The escalations the person has an unsent answer for (`Drafts.answering`).
+	 * Written out: `--tell` reads this service's types, and nothing it reaches
+	 * may name the keeper of what is not sent (`drafts/drafts.guard.test.ts`).
+	 */
 	readonly answering: () => ReadonlySet<EscalationId>;
 	readonly agents: () => readonly Agent[];
 	/** The open agent `id`; undefined: it is not open. One is asked for here: the whole roster is made at each `agents()`. */
-	readonly agent: (id: AgentId) => Agent | undefined;
+	readonly agent: AppModel["agent"];
 	/** What the Workspace `id` is called (`WorkspaceSnapshot.label`). */
-	readonly workspaceLabel: (id: WorkspaceId) => string;
+	readonly workspaceLabel: AppModel["workspaceLabel"];
 	/** The Workspace `id` as `ws=` names it (`workspaceToken`; Scratch: `scratch`). */
-	readonly workspaceToken: (id: WorkspaceId) => string;
+	readonly workspaceToken: OrchestratorFeed["workspaceToken"];
 	/** The Workspace `id`'s pull request, as the Sidebar has it. */
-	readonly workspacePull: (id: WorkspaceId) => KnownItem | undefined;
+	readonly workspacePull: OrchestratorFeed["workspacePull"];
 	/**
 	 * What agent `agentId` asks of the person in DevHub's browser
 	 * (`devhub --tell browser ask`) and waits for. A task's member's is raised
 	 * as a `browser_handover` (docs/orchestrator.md, "Handing the browser to
 	 * the person").
 	 */
-	readonly browserAsk: (agentId: AgentId) => BrowserAskOf | undefined;
+	readonly browserAsk: BrowserAgents["askOf"];
 	/**
 	 * DevHub's questions about a secret that stand for agent `agentId`, each a
 	 * card in its conversation. A task's member's are raised as
 	 * `credential_question`s (docs/orchestrator.md, "A question about a
 	 * secret").
 	 */
-	readonly credentialQuestions: (
-		agentId: AgentId,
-	) => readonly CredentialQuestion[];
+	readonly credentialQuestions: CredentialCards["asks"];
 	/**
 	 * Whether the open agents' sessions (`Agent.session`) are read:
 	 * false at a launch until the first save reads them, while a closed
@@ -239,10 +252,10 @@ export interface OrchestratorServicePorts {
 	 * The agents whose launch waits on the person's trust answer now: the
 	 * task each is started for (its `DEVHUB_CONTEXT`), and its Workspace.
 	 */
-	readonly startsAwaitingTrust: () => readonly {
-		readonly task: TaskId | undefined;
-		readonly workspace: Pick<Workspace, "root">;
-	}[];
+	readonly startsAwaitingTrust: () => readonly (Pick<
+		StartAwaitingTrust,
+		"task"
+	> & { readonly workspace: Pick<Workspace, "root"> })[];
 	readonly settings: () => OrchestratorConfig;
 	/**
 	 * Read one card from GitHub now (`GitHubItemSource.readNow`): for an
@@ -250,27 +263,21 @@ export interface OrchestratorServicePorts {
 	 * card is kept (what `invariant().items` gives has it); throws GitHub's
 	 * reason when it cannot be read.
 	 */
-	readonly readCard: (url: string) => Promise<unknown>;
+	readonly readCard: (item: GitHubItem) => Promise<unknown>;
 	/**
 	 * Write GitHub's "blocked by" relations (`GitHubItemSource.writeBlockedBy`):
 	 * the changes GitHub refused, by index; throws when none could be sent.
 	 */
-	readonly writeBlockedBy: (
-		changes: readonly BlockedByWrite[],
-	) => Promise<readonly RefusedWrite[]>;
+	readonly writeBlockedBy: GitHubItemSource["writeBlockedBy"];
 	/** Why Issues are read without their blockers (`GitHubItemSource.blockedByProblem`). */
 	readonly blockedByProblem: () => string | undefined;
 	/**
 	 * Words into an agent's conversation (held there until its next input
-	 * point), and what became of them: at once where nothing holds them. `pictures`: the person's (`personPictures.ts`), the message's
-	 * image blocks.
+	 * point), and what became of them: at once where nothing holds them.
 	 */
 	readonly deliver: (
 		agentId: AgentId,
-		text: string,
-		pictures?: readonly string[],
-		/** Absent: `event` (`RouterOrigin`). */
-		origin?: RouterOrigin,
+		message: AgentMessage,
 		/** Aborted: the words are not to be said any more; those not written yet are taken back. */
 		noLonger?: AbortSignal,
 	) => WordsOutcome | Promise<WordsOutcome>;
@@ -278,11 +285,7 @@ export interface OrchestratorServicePorts {
 	 * Keep the person's pictures in the folder of what they are about
 	 * (`personPictures.ts`): their copies' paths.
 	 */
-	readonly keepPictures: (
-		subject: PictureSubject,
-		prefix: string,
-		pictures: readonly PictureUpload[],
-	) => readonly string[];
+	readonly keepPictures: MemberWords["keepPictures"];
 	/**
 	 * Let go of the subjects' folders that hold nothing any more
 	 * (`personPictures.releaseFolders`): `held` says which are not known
@@ -305,15 +308,17 @@ export interface OrchestratorServicePorts {
 		readonly due?: LinkedDue;
 		/** The cards read on demand (`GitHubItemSource.onDemandItems`), before the first pass too. */
 		readonly cards?: readonly KnownItem[];
+		/** The names GitHub answered with another (`GitHubItemSource.renamed`). */
+		readonly renamed?: ItemNames;
 	};
 	/**
-	 * When GitHub last gave a card (`gitHubItemKey`), by whatever read;
+	 * When GitHub last gave a card (`itemId`), by whatever read;
 	 * undefined: not since DevHub started.
 	 */
-	readonly cardReadAt: (key: string) => number | undefined;
+	readonly cardReadAt: GitHubItemSource["readAt"];
 	/** The person's last message to `agentId`, read off its conversation; undefined: none. */
 	readonly personMessage: (agentId: AgentId) => Promise<string | undefined>;
-	/** DevHub's version now (`product.json`); undefined: not known (a dev build). */
+	/** Which build of DevHub this is, its version and commit; undefined: not known (a source run). */
 	readonly devhubVersion: () => string | undefined;
 	/** What a member is doing now (`activityExcerpt`), for `WaitChecks.watchWaiting`. */
 	readonly activity: (
@@ -332,12 +337,6 @@ export interface OrchestratorServicePorts {
 		agentId: AgentId,
 		told: string,
 	) => Promise<LastWords> | LastWords;
-	/**
-	 * The orchestrator `agentId` has been delivered escalation `id`'s answer
-	 * in its event, whole: as read as if it had run `escalation show`
-	 * (`agent wait --any` stops reporting it).
-	 */
-	readonly acknowledged: (agentId: AgentId, id: EscalationId) => void;
 	/** The mode it starts in (`mode.ts`): at a launch, `LAUNCH_MODE`. */
 	readonly mode: OrchestratorMode;
 	/** The mode moved: by the person, or by the usage readout. */
@@ -345,11 +344,8 @@ export interface OrchestratorServicePorts {
 		change: ModeChange,
 		auto: UsageOver | undefined,
 	) => void;
-	/** The open Workspace at `folder` on `machine`, for a stopped agent's chip. */
-	readonly workspaceAt: (
-		machine: MachineId,
-		folder: string,
-	) => WorkspaceId | undefined;
+	/** The open Workspace at a folder, for a stopped agent's chip. */
+	readonly workspaceAt: (place: MachineFolder) => WorkspaceId | undefined;
 	/**
 	 * How DevHub forks the orchestrator's session for each delivery
 	 * (`forks.ts`, `[orchestrator] fork_deliveries`): start, read and close
@@ -393,7 +389,7 @@ export interface OrchestratorServicePorts {
 	 * Go on with a member that stopped, to tell it something
 	 * (`TellService.resumeMember`): the Agent it is now, or a rejection with why.
 	 */
-	readonly resumeMember: (resume: MemberResume) => Promise<AgentId>;
+	readonly resumeMember: CliTell["resumeMember"];
 	/**
 	 * The `quick_text` step after a worded answer has gone, when many
 	 * escalations are open: which of `candidates` the person's words touch,
@@ -421,7 +417,7 @@ export interface OrchestratorServicePorts {
 	 */
 	readonly stopWork: (agentId: AgentId, work: RunningWork) => Promise<void>;
 	/** How many files escalation `id`'s folder holds (`--attach`): evidence too. */
-	readonly attachmentCount: (id: EscalationId) => number;
+	readonly attachmentCount: EscalationFolders["fileCount"];
 	/**
 	 * The screener (`model/screener.ts`): `prompt` asked in a fresh
 	 * session on `[orchestrator.purposes] screener`'s profile (unset:
@@ -443,21 +439,15 @@ export interface OrchestratorServicePorts {
 	 * one that failed half way: what is gone already is done.
 	 */
 	readonly finishTaskWork: (
-		task: TaskWork & {
-			readonly discard?: true;
-			/**
-			 * The person's 「タスクを削除」 (`CleanupHold.keepWorktrees`): its
-			 * agents stopped, its worktrees neither read nor removed.
-			 */
-			readonly keepWorktrees?: true;
-		},
+		task: TaskWork &
+			Pick<CleanupHold, "keepWorktrees"> & { readonly discard?: true },
 	) => Promise<readonly string[]>;
 	/**
 	 * The worktrees task `id`'s cleanup removes, as its agents and their
 	 * Workspaces show them now: read before the cleanup stops any of them,
 	 * and kept on the decision (`CleanupHold.worktrees`).
 	 */
-	readonly taskWorktrees: (id: TaskId) => Promise<readonly TaskWorktree[]>;
+	readonly taskWorktrees: FinishedWork["cleanupWorktrees"];
 	/**
 	 * What is left in the task's worktrees now, read from git and nothing
 	 * done (what `finishTaskWork`'s `LeftoverWork` would carry): how a
@@ -471,32 +461,30 @@ export interface OrchestratorServicePorts {
 	 * `max_running`, and its conversation leaves it to it for as long as it is
 	 * among them (in place of the clock, `[agents] resume_after_limit`).
 	 */
-	readonly membersAre: (ids: ReadonlySet<AgentId>) => void;
+	readonly membersAre: EngineClient["membersAre"];
 	/** What an Agent is gone on with by once its usage limit is over (`[agents] resume_after_limit_message`). */
 	readonly limitResumeWords: () => string;
+	/** The item an Agent was started on (`ISSUE_LINK_KEY`) is at `url` now. */
+	readonly agentItemRenamed: (agentId: AgentId, url: string) => void;
 	/** 「閉じて開き直す」: the agent stopped as its row's Stop does. */
-	readonly closeAgent: (agentId: AgentId) => Promise<void>;
+	readonly closeAgent: CloseQuestions["closeAgent"];
 	/**
 	 * A stopped member's 「再試行」: what the agent's own failure notice's
 	 * does (`agentRetry`). Rejects with why it could not.
 	 */
-	readonly retryAgent: (agentId: AgentId) => Promise<void>;
+	readonly retryAgent: FailureAnswers["retryStopped"];
 	/**
 	 * The person's 「断る」 on a `credential_question`: that question of
 	 * DevHub's about a secret answered with their no, and only that one.
 	 * Answers whether it still stood.
 	 */
-	readonly declineCredentialQuestion: (ref: CredentialQuestionRef) => boolean;
+	readonly declineCredentialQuestion: Credentials["refuse"];
 	/**
 	 * The person's answer to a `browser_handover`: agent `agentId`'s
 	 * `browser ask` made at `since` declined with their words, so the agent
 	 * goes on at once. Answers whether that ask was still waiting.
 	 */
-	readonly declineBrowserAsk: (
-		agentId: AgentId,
-		since: number,
-		words: string,
-	) => boolean;
+	readonly declineBrowserAsk: BrowserAgents["declineAsk"];
 	/**
 	 * Agent `agentId`'s question `request` (its CLI's question tool)
 	 * declined with `words` (`declineQuestions`, `model/conversationReadings.ts`).
@@ -509,10 +497,7 @@ export interface OrchestratorServicePorts {
 		words: string,
 	) => Promise<boolean>;
 	/** Agent `agentId`'s question `request` is being declined; undefined: no longer (`Agent.declining`). */
-	readonly declining: (
-		agentId: AgentId,
-		request: RequestId | undefined,
-	) => void;
+	readonly declining: AppModel["declineAgentQuestion"];
 	/**
 	 * Agent `agentId`'s permission prompt `request` answered with the
 	 * person's choice, as the card in its conversation answers it.
@@ -669,15 +654,27 @@ export class OrchestratorService {
 		// Each part is made after those it is handed. `() => this.x` stands only
 		// where two parts call each other, whichever is made first (a stop
 		// raises a trouble, and what the person answers of it retries the stop).
-		this.decoys = new Decoys({
-			host: ports,
+		const loop: OrchestratorLoop = {
+			now: () => this.#now(),
+			observe: () => {
+				this.observe();
+			},
 			publish: () => {
 				this.board.publish();
 			},
+			schedule: (now) => {
+				this.#schedule(now);
+			},
+			leader: () => this.orchestratorAgentId,
+			agents: () => this.#invariantAgents,
+		};
+		this.decoys = new Decoys({
+			...loop,
+			host: ports,
 		});
 		this.network = new NetworkWatch({
 			online: ports.online,
-			now: () => this.#now(),
+			now: loop.now,
 			after: ports.after,
 			changed: () => {
 				queueMicrotask(() => {
@@ -706,7 +703,7 @@ export class OrchestratorService {
 				return at < 0 ? Number.MAX_SAFE_INTEGER : at;
 			},
 			log: ports.log,
-			now: () => this.#now(),
+			now: loop.now,
 			// A send's words are read back once the agent's facts reach where
 			// they were written: its status says the rest.
 			written: (agent) => {
@@ -722,45 +719,30 @@ export class OrchestratorService {
 			// A run started or ended: the board says it. The loop looks again
 			// on the change it made (an agent at work, a field cleared) — never
 			// at once on a run that failed, which would only fail again.
-			changed: () => {
-				this.board.publish();
-			},
+			changed: loop.publish,
 		});
 		this.members = new Members({
+			...loop,
 			ledger: () => this.ledger,
 			host: ports,
 			store: ports.store,
-			now: () => this.#now(),
-			observe: () => {
-				this.observe();
-			},
-			leader: () => this.orchestratorAgentId,
 			runs: this.#memberRuns,
 			stops: () => this.stops,
 		});
 		this.modes = new ModeSwitch({
+			...loop,
 			host: ports,
 			mode: this.#mode,
 			network: this.network,
 			apply: (changes) => {
 				this.#apply(changes);
 			},
-			now: () => this.#now(),
-			publish: () => {
-				this.board.publish();
-			},
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.stops = new MemberStops({
+			...loop,
 			ledger: () => this.ledger,
 			host: ports,
 			store: ports.store,
-			now: () => this.#now(),
-			observe: () => {
-				this.observe();
-			},
 			network: this.network,
 			members: this.members,
 			runs: this.#memberRuns,
@@ -770,78 +752,54 @@ export class OrchestratorService {
 		});
 		this.events = new EventDispatcher({
 			mode: () => this.#mode.mode,
-			orchestrator: () => this.orchestratorAgentId,
+			orchestrator: loop.leader,
 			settings: () => this.ports.settings(),
 			forward: (agentId, texts, events) => {
 				this.leaderTurns.forward(agentId, texts, events);
 			},
 			pinned: (event) => this.leaderTurns.pinnedEvents([event]),
-			changed: () => {
-				this.board.publish();
-			},
-			now: () => this.#now(),
+			changed: loop.publish,
+			now: loop.now,
 			log: ports.log,
 		});
 		this.memory = new LeaderMemory({
+			...loop,
 			host: ports,
 			store: ports.store,
 			network: this.network,
 			mode: this.#mode,
-			now: () => this.#now(),
-			leader: () => this.orchestratorAgentId,
 			directTalk: () => this.directTalk,
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.#leaderRoom = new LeaderRoom({
+			...loop,
 			host: ports,
 			network: this.network,
 			mode: this.#mode,
 			directTalk: () => this.directTalk,
-			leader: () => this.orchestratorAgentId,
 		});
 		this.answerCopies = new AnswerCopies({
+			...loop,
 			host: ports,
 			store: ports.store,
 			network: this.network,
 			memory: this.memory,
-			now: () => this.#now(),
-			leader: () => this.orchestratorAgentId,
 		});
 		this.acts = new TaskActs({
+			...loop,
 			host: ports,
 			store: ports.store,
 			network: this.network,
-			now: () => this.#now(),
-			orchestratorAgentId: () => this.orchestratorAgentId,
 			states: () => this.states,
-			schedule: (now) => {
-				this.#schedule(now);
-			},
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.leaderTurns = new LeaderTurns({
+			...loop,
 			host: ports,
 			store: ports.store,
 			ledger: () => this.ledger,
-			now: () => this.#now(),
-			observe: () => {
-				this.observe();
-			},
-			publish: () => {
-				this.board.publish();
-			},
-			schedule: () => {
-				this.#schedule(this.#now());
-			},
 			network: this.network,
 			acts: this.acts,
 			mode: this.#mode,
 			members: this.members,
-			leader: () => this.orchestratorAgentId,
 			events: this.events,
 			memory: this.memory,
 			modes: this.modes,
@@ -855,26 +813,19 @@ export class OrchestratorService {
 			ownFailures: () => this.ownFailures,
 		});
 		this.leaderWaits = new LeaderWaits({
+			...loop,
 			host: ports,
 			network: this.network,
-			leader: () => this.orchestratorAgentId,
 			forks: this.leaderTurns.forks,
-			now: () => this.#now(),
 			directTalk: () => this.directTalk,
 			memory: this.memory,
 			troubles: () => this.troubles,
 		});
 		this.memberWords = new MemberWords({
+			...loop,
 			ledger: () => this.ledger,
 			host: ports,
 			store: ports.store,
-			now: () => this.#now(),
-			observe: () => {
-				this.observe();
-			},
-			publish: () => {
-				this.board.publish();
-			},
 			members: this.members,
 			stops: this.stops,
 			runs: this.#memberRuns,
@@ -887,32 +838,22 @@ export class OrchestratorService {
 			acts: this.acts,
 		});
 		this.ownFailures = new OwnFailures({
+			...loop,
 			host: ports,
 			leaderTurns: this.leaderTurns,
 			reviews: () => this.reviews,
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.cards = new TaskCards({
+			...loop,
 			host: ports,
 			store: ports.store,
 			mode: this.#mode,
 			moves: () => this.moves,
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.telling = new TaskTelling({
+			...loop,
 			host: ports,
 			store: ports.store,
-			now: () => this.#now(),
-			observe: () => {
-				this.observe();
-			},
-			publish: () => {
-				this.board.publish();
-			},
 			members: this.members,
 			memberWords: this.memberWords,
 			events: this.events,
@@ -927,21 +868,20 @@ export class OrchestratorService {
 			acts: this.acts,
 		});
 		this.heads = new CardHeads({
+			...loop,
 			host: ports,
 			store: ports.store,
 			cards: this.cards,
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.#invariant = new InvariantWatch({
-			now: () => this.#now(),
+			now: loop.now,
 			since: (subject) =>
 				this.#store()
 					.rows()
 					.find((one) => isAmong(subject.conditions, one))?.at,
 		});
 		this.ledger = new Ledger({
+			...loop,
 			host: ports,
 			store: ports.store,
 			invariant: this.#invariant,
@@ -953,12 +893,9 @@ export class OrchestratorService {
 					holderOpen(this.members.holderOf(task, ports.agents()))
 				);
 			},
-			now: () => this.#now(),
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.cardReads = new CardReads({
+			...loop,
 			host: ports,
 			store: ports.store,
 			ledger: this.ledger,
@@ -967,23 +904,17 @@ export class OrchestratorService {
 			acts: this.acts,
 			ownFailures: this.ownFailures,
 			rereads: () => this.rereads,
-			now: () => this.#now(),
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.moves = new WorkflowMoves({
+			...loop,
 			host: ports,
 			store: ports.store,
 			cards: this.cards,
 			cardReads: this.cardReads,
 			ledger: this.ledger,
-			now: () => this.#now(),
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.rereads = new CardRereads({
+			...loop,
 			host: ports,
 			store: ports.store,
 			network: this.network,
@@ -992,15 +923,12 @@ export class OrchestratorService {
 			cardReads: this.cardReads,
 			overdueBlocks: (gate) =>
 				this.reviews.overdue.find((one) => one.id === gate)?.blocks,
-			now: () => this.#now(),
 			githubPolled: () => {
 				this.githubPolled();
 			},
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.stalls = new StalledTasks({
+			...loop,
 			host: ports,
 			store: ports.store,
 			network: this.network,
@@ -1012,39 +940,22 @@ export class OrchestratorService {
 			heads: this.heads,
 			acts: this.acts,
 			ownFailures: this.ownFailures,
-			orchestratorAgentId: () => this.orchestratorAgentId,
 			troubles: () => this.troubles,
-			now: () => this.#now(),
-			publish: () => {
-				this.board.publish();
-			},
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.tasks = new TaskPlan({
+			...loop,
 			host: ports,
 			store: ports.store,
-			now: () => this.#now(),
 			cards: this.cards,
 			leaderTurns: this.leaderTurns,
-			observe: () => {
-				this.observe();
-			},
-			leader: () => this.orchestratorAgentId,
 			events: this.events,
 			reviews: () => this.reviews,
+			endings: () => this.endings,
 		});
 		this.waitChecks = new WaitChecks({
+			...loop,
 			host: ports,
 			store: ports.store,
-			now: () => this.#now(),
-			observe: () => {
-				this.observe();
-			},
-			publish: () => {
-				this.board.publish();
-			},
 			network: this.network,
 			members: this.members,
 			memberWords: this.memberWords,
@@ -1057,6 +968,7 @@ export class OrchestratorService {
 			acts: this.acts,
 		});
 		this.states = new TaskStates({
+			...loop,
 			heads: this.heads,
 			host: ports,
 			store: ports.store,
@@ -1073,34 +985,26 @@ export class OrchestratorService {
 			cardReads: this.cardReads,
 			rereads: this.rereads,
 			tasks: this.tasks,
-			orchestratorAgentId: () => this.orchestratorAgentId,
 			endings: () => this.endings,
 			answers: () => this.answers,
 			screening: () => this.screening,
 			stalls: this.stalls,
-			now: () => this.#now(),
 		});
 		this.reviews = new PlanReview({
+			...loop,
 			host: ports,
 			store: ports.store,
-			now: () => this.#now(),
 			mode: this.#mode,
 			tasks: this.tasks,
 			cards: this.cards,
 			states: this.states,
-			leader: () => this.orchestratorAgentId,
-			agents: () => this.#invariantAgents,
 			events: this.events,
 			reading: () => this.#invariant.reading,
 		});
 		this.lines = new LeaderLines({
+			...loop,
 			host: ports,
 			store: ports.store,
-			now: () => this.#now(),
-			observe: () => {
-				this.observe();
-			},
-			leader: () => this.orchestratorAgentId,
 			events: this.events,
 			forks: this.leaderTurns.forks,
 			mode: this.#mode,
@@ -1112,15 +1016,12 @@ export class OrchestratorService {
 			cards: this.cards,
 		});
 		this.gates = new Gates({
+			...loop,
 			host: ports,
 			store: ports.store,
 			ledger: this.ledger,
-			now: () => this.#now(),
 			tasks: this.tasks,
 			cards: this.cards,
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.timers = new OrchestratorTimers({
 			defaults: () => this.ports.settings().timers,
@@ -1128,24 +1029,24 @@ export class OrchestratorService {
 				if (!this.directTalk.heldByDirectTalk(event))
 					this.events.dispatch(event);
 			},
-			now: () => this.#now(),
+			now: loop.now,
 			after: ports.after,
 		});
 		this.timers.sync();
 		this.modes.start();
 		this.notices = new LeaderNotices({
+			...loop,
 			store: ports.store,
 			cards: this.cards,
 			heads: this.heads,
 			moves: this.moves,
 			ledger: this.ledger,
 			invariant: this.#invariant,
-			orchestratorAgentId: () => this.orchestratorAgentId,
 			members: this.members,
 			memberWords: this.memberWords,
-			now: () => this.#now(),
 		});
 		this.dependencies = new DependencySync({
+			...loop,
 			host: ports,
 			store: ports.store,
 			network: this.network,
@@ -1155,27 +1056,21 @@ export class OrchestratorService {
 			ownFailures: this.ownFailures,
 			ledger: this.ledger,
 			lines: this.lines,
-			now: () => this.#now(),
 		});
 		this.directTalk = new DirectTalk({
+			...loop,
 			host: ports,
 			store: ports.store,
 			memory: this.memory,
-			now: () => this.#now(),
 			members: this.members,
 			memberWords: this.memberWords,
 			ledger: this.ledger,
 			leaderTurns: this.leaderTurns,
 			heads: this.heads,
 			reviews: this.reviews,
-			publish: () => {
-				this.board.publish();
-			},
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.cliAsks = new CliAsks({
+			...loop,
 			states: this.states,
 			host: ports,
 			store: ports.store,
@@ -1185,32 +1080,23 @@ export class OrchestratorService {
 			ledger: this.ledger,
 			telling: this.telling,
 			events: this.events,
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.escalations = new Escalations({
+			...loop,
 			host: ports,
 			store: ports.store,
-			now: () => this.#now(),
 			cards: this.cards,
 			leaderTurns: this.leaderTurns,
 			reviews: this.reviews,
 			ledger: this.ledger,
 			lines: this.lines,
 			memberWords: this.memberWords,
-			publish: () => {
-				this.board.publish();
-			},
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.endings = new TaskEndings({
+			...loop,
 			host: ports,
 			ledger: this.ledger,
 			store: ports.store,
-			now: () => this.#now(),
 			cards: this.cards,
 			cardReads: this.cardReads,
 			acts: this.acts,
@@ -1219,9 +1105,6 @@ export class OrchestratorService {
 			members: this.members,
 			stops: this.stops,
 			escalations: this.escalations,
-			observe: () => {
-				this.observe();
-			},
 			events: this.events,
 			runs: this.#memberRuns,
 			taskLeft: (id) => {
@@ -1229,38 +1112,32 @@ export class OrchestratorService {
 			},
 		});
 		this.answers = new Answers({
+			...loop,
 			ledger: this.ledger,
 			host: ports,
 			store: ports.store,
-			now: () => this.#now(),
 			cards: this.cards,
 			memory: this.memory,
 			cliAsks: this.cliAsks,
 			escalations: this.escalations,
 			copies: this.answerCopies,
 			leaderTurns: this.leaderTurns,
-			leader: () => this.orchestratorAgentId,
 			reviews: this.reviews,
 			stops: this.stops,
 			memberWords: this.memberWords,
 			endings: this.endings,
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.sifting = new AnswerSifting({
+			...loop,
 			host: ports,
 			store: ports.store,
 			memberWords: this.memberWords,
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.screening = new ScreeningRounds({
+			...loop,
 			host: ports,
 			store: ports.store,
 			network: this.network,
-			now: () => this.#now(),
 			cards: this.cards,
 			escalations: this.escalations,
 			modes: this.modes,
@@ -1268,9 +1145,6 @@ export class OrchestratorService {
 			ledger: this.ledger,
 			telling: this.telling,
 			events: this.events,
-			observe: () => {
-				this.observe();
-			},
 		});
 		this.conditions = new Conditions({
 			host: ports,
@@ -1289,9 +1163,9 @@ export class OrchestratorService {
 			},
 		});
 		this.shownEscalations = new ShownEscalations({
+			...loop,
 			host: ports,
 			store: ports.store,
-			now: () => this.#now(),
 			escalations: this.escalations,
 			conditions: this.conditions,
 			asks: this.cliAsks,
@@ -1304,10 +1178,10 @@ export class OrchestratorService {
 			},
 		});
 		this.troubles = new Troubles({
+			...loop,
 			host: ports,
 			store: ports.store,
 			ledger: this.ledger,
-			now: () => this.#now(),
 			network: this.network,
 			reviews: this.reviews,
 			endings: this.endings,
@@ -1317,23 +1191,14 @@ export class OrchestratorService {
 			memberWords: this.memberWords,
 			shownEscalations: this.shownEscalations,
 			conditions: this.conditions,
-			observe: () => {
-				this.observe();
-			},
 			inPass: (act) => this.#inPass(act),
-			publish: () => {
-				this.board.publish();
-			},
 			events: this.events,
-			schedule: (now) => {
-				this.#schedule(now);
-			},
 		});
 		this.board = new BoardWire({
+			...loop,
 			waitChecks: this.waitChecks,
 			host: ports,
 			store: ports.store,
-			now: () => this.#now(),
 			mode: this.#mode,
 			network: this.network,
 			invariant: this.#invariant,
@@ -1350,21 +1215,16 @@ export class OrchestratorService {
 			leaderTurns: this.leaderTurns,
 			modes: this.modes,
 			directTalk: this.directTalk,
-			observe: () => {
-				this.observe();
-			},
-			leader: () => this.orchestratorAgentId,
-			agents: () => this.#invariantAgents,
 			observing: () => this.#observing,
 		});
 		this.doneWork = new DoneWork({
+			...loop,
 			store: ports.store,
 			members: this.members,
 			runs: this.#memberRuns,
 			invariant: this.#invariant,
 			directTalk: this.directTalk,
 			board: this.board,
-			leader: () => this.orchestratorAgentId,
 		});
 		// A task linked, bound, parked or done changes what the invariant
 		// reads: read it again, not on the next tick — unless a pass is
@@ -1519,10 +1379,11 @@ export class OrchestratorService {
 
 	/**
 	 * `act`, done at the head of a projection: the board says it only with
-	 * what the projection makes of it. Within one already: a part of it.
+	 * what the projection makes of it. Within one already: a part of it. With
+	 * none to run (not begun, or DevHub quitting): the act alone.
 	 */
 	#inPass<T>(act: () => T): T {
-		if (this.#observing) return act();
+		if (this.#observing || !this.#begun) return act();
 		this.#observing = true;
 		let done: T;
 		try {
@@ -1826,16 +1687,19 @@ export class OrchestratorService {
 					member.agentId,
 					action.via,
 					"instruction",
-					instructionMessage(words, {
-						ephemeral: task.ephemeral === true,
-						kind: live.get(member.agentId)?.profile.kind,
-					}),
+					{
+						text: instructionMessage(words, task.id, {
+							ephemeral: task.ephemeral === true,
+							kind: live.get(member.agentId)?.profile.kind,
+						}),
+						pictures: words.flatMap((one) => one.pictures ?? []),
+						// The person's words among them.
+						...(hasPersonWords(words) ? { origin: "person-words" } : {}),
+					},
 					() => {
 						// Only what was sent is cleared: words given meanwhile stay.
 						store.wordsTaken(task.id, (one) => words.includes(one));
 					},
-					words.flatMap((one) => one.pictures ?? []),
-					hasPersonWords(words),
 				);
 				return;
 			}
@@ -1939,6 +1803,7 @@ export class OrchestratorService {
 		// (`githubItems` `due`).
 		if (source.due !== undefined) this.cardReads.readDue(source.due);
 		this.cardReads.observeUnreadable(source.due);
+		this.lines.noticeSharedIssues();
 		// Nothing from cards before GitHub's first complete pass (`TaskCards.ready`).
 		if (!this.cards.ready()) {
 			this.reviews.noneStale();
@@ -1956,6 +1821,16 @@ export class OrchestratorService {
 	 * so what the sync writes does not set it off again.
 	 */
 	githubPolled(): void {
+		// First, so the reading below finds every card under the name it has.
+		const { renamed } = this.ports.invariant();
+		if (renamed !== undefined) {
+			this.#store().itemsRenamed(renamed, this.#now());
+			for (const agent of this.ports.agents()) {
+				const now = renamed.get(linkId(agent.meta[ISSUE_LINK_KEY] ?? ""));
+				if (now !== undefined)
+					this.ports.agentItemRenamed(agent.id, gitHubItemUrl(now));
+			}
+		}
 		this.observe();
 		if (!this.cards.ready()) return;
 		this.cardReads.syncPulls();
@@ -1995,7 +1870,15 @@ export class OrchestratorService {
 		this.#store().writeNow();
 	}
 
+	/**
+	 * DevHub is quitting: no pass runs from here, whatever still ends
+	 * meanwhile. Nothing the quit waits for needs one: a cleanup under way
+	 * closes its task itself once it ends (`TaskEndings`), and what else waits
+	 * for a pass — a delivery held, a start for a slot, a cleanup cut short —
+	 * stands in the tasks' file, and is the next DevHub's first pass's.
+	 */
 	dispose(): void {
+		this.#begun = false;
 		this.flushStore();
 		this.#held.dispose();
 		this.leaderTurns.forks.dispose();
@@ -2009,6 +1892,7 @@ export class OrchestratorService {
  */
 function instructionMessage(
 	words: readonly Pick<TaskWords, "from" | "text" | "pictures">[],
+	task: TaskId,
 	member: Parameters<typeof leaderTo>[0],
 ): string {
 	return words
@@ -2021,7 +1905,7 @@ function instructionMessage(
 							: `${picturesWords(one.pictures).trim()}\n${one.text}`,
 					)
 				: one.from === "devhub"
-					? systemNotice(one.text)
+					? systemNotice(one.text, task)
 					: leaderTo(member, one.text),
 		)
 		.join("\n\n");

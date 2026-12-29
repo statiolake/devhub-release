@@ -8,19 +8,13 @@
  */
 
 import {
-	isItemOpen,
 	type KnownItem,
 	type PullState,
 	type PullSummary,
+	standsSame,
 } from "../../model/github.js";
 import type { ItemKnown, DatedPart } from "../shell/githubItemKeeper.js";
 import type { PullReading } from "./githubReading.js";
-
-/** A reading, and when GitHub was asked for it (ms since the epoch). */
-export interface DatedReading<T> {
-	readonly read: T;
-	readonly askedAt: number;
-}
 
 /** `part`, where it was asked after `askedAt`. */
 function newer<T>(
@@ -36,16 +30,16 @@ function newer<T>(
  * them says nothing here.
  */
 export function itemAhead(
-	{ read: item, askedAt }: DatedReading<KnownItem>,
-	details: DatedReading<PullReading> | undefined,
+	{ said: item, at: askedAt }: DatedPart<KnownItem>,
+	details: DatedPart<PullReading> | undefined,
 	known: ItemKnown,
 ): KnownItem {
 	const summary = newer(known.summary, askedAt);
 	const boards = newer(known.boards, askedAt);
 	const state =
-		newer(known.summary, Math.max(askedAt, details?.askedAt ?? 0))?.state ??
-		(details !== undefined && details.askedAt >= askedAt
-			? details.read.state
+		newer(known.summary, Math.max(askedAt, details?.at ?? 0))?.state ??
+		(details !== undefined && details.at >= askedAt
+			? details.said.state
 			: item.state);
 	const { stateReason, boardsUnread, ...rest } = item;
 	const reason = summary === undefined ? stateReason : summary.stateReason;
@@ -57,18 +51,13 @@ export function itemAhead(
 		...(state !== "closed" || reason === undefined
 			? {}
 			: { stateReason: reason }),
-		...(state === item.state || (isItemOpen(state) && isItemOpen(item.state))
-			? {}
-			: { stateAhead: true as const }),
+		...(standsSame(state, item.state) ? {} : { stateAhead: true as const }),
 		...(whole ? { boards: boards.boards } : {}),
 		...(boardsUnread === undefined || whole ? {} : { boardsUnread }),
 		...(details === undefined
 			? {}
 			: {
-					pull: pullAhead(
-						details.read.pull,
-						newer(known.pull, details.askedAt),
-					),
+					pull: pullAhead(details.said.pull, newer(known.pull, details.at)),
 				}),
 	};
 }

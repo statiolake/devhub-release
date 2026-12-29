@@ -51,7 +51,11 @@ import { cutTo } from "../../../model/cutText";
 import type { TooltipLine } from "../../tooltip/lines";
 import type { UsageLimitsWire } from "../../../ipc/usageLimits";
 import { agoWords, clockTime } from "../../../model/clockTime";
-import { LIMITED_CLI_NAMES, type CliLimits } from "../../../model/usageClis";
+import {
+  LIMITED_CLI_NAMES,
+  planReading,
+  type CliLimits,
+} from "../../../model/usageClis";
 import { resetTime } from "../../resetTime";
 import { useNow } from "../../useNow";
 import { apiMeter } from "./apiUsage";
@@ -60,6 +64,7 @@ import {
   usageShareWords,
   usageWindowWords,
 } from "../../../model/usage";
+import { PROFILE_COMMAND_MISSING } from "../../../model/runtimeMissing";
 import { usageRow, type UsageRow } from "./usageRow";
 
 /** What the tooltip says of a CLI besides its windows. */
@@ -67,7 +72,7 @@ const NOTES = {
   no_plan_limits: (cli: string) =>
     `この ${cli} のサインインには${NO_PLAN_LIMITS}: API キーまたはクラウドプロバイダー`,
   cli_not_found: (cli: string) =>
-    `未取得: 最初の ${cli} プロファイルのコマンドが見つからない`,
+    `未取得: 最初の ${cli} プロファイルの${PROFILE_COMMAND_MISSING}`,
 } as const;
 
 /**
@@ -110,10 +115,8 @@ export function UsageLimits({
           },
         ];
   });
-  // Windows are the reading when there are any; the note is what is left.
   const planless = limits.clis.filter(
-    (one) =>
-      one.note === "no_plan_limits" && !rows.some((row) => row.cli === one.cli),
+    (one) => planReading(one)?.kind === "no_plan_limits",
   );
   if (rows.length === 0 && planless.length === 0) return null;
   const spoken = [
@@ -207,7 +210,7 @@ function tooltipLines(
       ...windows.map(
         (window): TooltipLine => ({
           kind: "meter",
-          label: usageWindowWords(window.window),
+          label: usageWindowWords(window),
           ...(window.usedPercent === undefined
             ? {}
             : { usedPercent: window.usedPercent }),

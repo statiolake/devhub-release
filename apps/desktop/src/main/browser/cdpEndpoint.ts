@@ -36,7 +36,7 @@
  *   a new tab does (`onTabAdded`).
  */
 
-import { listenOnLoopback } from "../loopback.js";
+import { listenOnLoopback, LOOPBACK } from "../loopback.js";
 import type { BrowserTabId } from "../../model/browserTabId.js";
 import type { AgentId } from "../../model/ids.js";
 import { isStringList } from "../../model/record.js";
@@ -44,10 +44,10 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { handedOut } from "../secrets/handedOut.js";
-import { act, agentCommand, type Doing } from "./agentAct.js";
+import { act, agentCommand, type Doing, type AgentAct } from "./agentAct.js";
 import { typedLength } from "./audit.js";
 import { electronCookie, outsideCookie } from "./cookieShapes.js";
-import type { MuxClient } from "./debuggerMux.js";
+import { PROTOCOL_VERSION, type MuxClient } from "./debuggerMux.js";
 import { filesToHand, type PageFile } from "./pageFile.js";
 import {
 	NotAllowed,
@@ -140,11 +140,11 @@ export class CdpEndpoint {
 	): string | undefined {
 		if (request.headers.origin !== undefined) return undefined;
 		const remote = request.socket.remoteAddress;
-		if (remote !== "127.0.0.1" && remote !== "::ffff:127.0.0.1")
+		if (remote !== LOOPBACK && remote !== `::ffff:${LOOPBACK}`)
 			return undefined;
 		const host = request.headers.host;
 		if (
-			host !== `127.0.0.1:${String(this.port)}` &&
+			host !== `${LOOPBACK}:${String(this.port)}` &&
 			host !== `localhost:${String(this.port)}`
 		)
 			return undefined;
@@ -162,7 +162,7 @@ export class CdpEndpoint {
 			token = randomBytes(16).toString("hex");
 			this.tokens.set(token, agentId);
 		}
-		return `ws://127.0.0.1:${String(port)}/devtools/browser/${token}`;
+		return `ws://${LOOPBACK}:${String(port)}/devtools/browser/${token}`;
 	}
 
 	/** The Agents with a token or a connection. */
@@ -245,7 +245,9 @@ const DISCONNECTED: Readonly<Record<Disconnected, string>> = {
  * The commands to the browser itself that are acts of the Agent's, always
  * logged, and whether each waits while the person has the browser.
  */
-const BROWSER_ACTS: Readonly<Record<string, "waits" | "goes on">> = {
+const BROWSER_ACTS: Readonly<
+	Record<string, Exclude<AgentAct["person"], "refused">>
+> = {
 	"Target.createTarget": "waits",
 	"Target.closeTarget": "waits",
 	"Target.activateTarget": "waits",
@@ -502,7 +504,7 @@ export class CdpSession {
 		switch (method) {
 			case "Browser.getVersion":
 				return {
-					protocolVersion: "1.3",
+					protocolVersion: PROTOCOL_VERSION,
 					product: this.version.product,
 					revision: "devhub",
 					userAgent:

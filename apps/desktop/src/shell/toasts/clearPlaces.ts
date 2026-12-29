@@ -9,6 +9,7 @@
  */
 
 import { hasNoArea } from "../../model/geometry";
+import { typesText } from "../typesText";
 import { isSeen } from "../window/focusAt";
 import { onResize } from "../onResize";
 import { Listeners } from "../../model/listeners";
@@ -26,9 +27,7 @@ function tell(): void {
 export function clearPlacesNow(stack: HTMLElement): readonly LayoutRect[] {
   const keys = document.activeElement;
   const typed =
-    keys !== null && keys.matches("textarea, input") && !stack.contains(keys)
-      ? [keys]
-      : [];
+    keys !== null && typesText(keys) && !stack.contains(keys) ? [keys] : [];
   return [...kept, ...typed].flatMap((element) => {
     if (!isSeen(element)) return [];
     const box = element.getBoundingClientRect();

@@ -26,7 +26,7 @@ export interface GroupRosterAgent {
   readonly name: string;
 }
 
-export type Grouping =
+export type GroupingPlan =
   | {
       readonly kind: "joins";
       /** Who joins, in the order they do: the one that was there first. */
@@ -48,7 +48,7 @@ export function groupingOf(
   roster: GroupRoster,
   agentId: AgentId,
   onto: AgentId | undefined,
-): Grouping {
+): GroupingPlan {
   const ids = onto === undefined ? [agentId] : [onto, agentId];
   const joining: GroupRosterAgent[] = [];
   const names: string[] = [];

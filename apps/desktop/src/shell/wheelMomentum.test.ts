@@ -83,6 +83,5 @@ describe("a momentum's stop", () => {
     const drag = new WheelMomentum();
     for (let i = 0; i < 30; i += 1) drag.feed(3, i * 16, i === 0);
     expect(drag.momentum).toBe(false);
-    expect(drag.velocity()).toBeCloseTo(3 / 16, 2);
   });
 });

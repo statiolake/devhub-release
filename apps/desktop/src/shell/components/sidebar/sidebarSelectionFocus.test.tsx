@@ -17,85 +17,49 @@
  */
 
 import { aWorkspaceId } from "../../../model/ids.testKit";
-import { bareSnapshot } from "../../snapshot.fixture";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../../ipc/appShell";
-import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
-import { Sidebar } from "./Sidebar";
-import {
-  agentRow,
-  workspaceRow,
-  scratchWorkspace,
-} from "../../../ipc/appShell.testKit";
-import { fakeOf } from "../../../model/fake.testKit";
+import { agentRow, workspaceRow } from "../../../ipc/appShell.testKit";
 import { installRoleKeys } from "../../accessibility/roleKeys";
+import {
+  sidebarBridge,
+  sidebarValue,
+  SidebarOf,
+  oneProject,
+} from "./mount.testKit.js";
 
 // As the page's document has them.
 installRoleKeys(document);
 
 const focusSurface = vi.fn(() => Promise.resolve());
 
-window.devhub = {
-  openModal: vi.fn(() => Promise.resolve("")),
-  focusSurface,
-  onFocusSidebar: () => () => undefined,
-  onSidebarArea: () => () => undefined,
-  lookedAtWorkspace: () => Promise.resolve(),
-  onPromptCaches: () => () => undefined,
-  onChordKeys: () => () => undefined,
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
-} as unknown as typeof window.devhub;
+window.devhub = sidebarBridge({ focusSurface });
 
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
 
-function snapshot(collapsed: boolean): AppSnapshotWire {
-  return bareSnapshot({
-    selection: {
-      context: { kind: "workspace", workspaceId: "w-1" },
-    },
-    sidebar: { width: 248, collapsed },
-    workspaces: [
-      scratchWorkspace(),
-      workspaceRow("w-1", "widget", {
-        agents: [
-          agentRow("a-1", aWorkspaceId("w-1"), {
-            name: "Codex",
-            drawn: { status: "idle", unread: "idle" },
-          }),
-        ],
-      }),
-    ],
-  });
-}
+const snapshot = (collapsed: boolean) =>
+  oneProject(
+    collapsed,
+    workspaceRow("w-1", "widget", {
+      agents: [
+        agentRow("a-1", aWorkspaceId("w-1"), {
+          name: "Codex",
+          drawn: { status: "idle", unread: "idle" },
+        }),
+      ],
+    }),
+  );
 
 function mount(
   collapsed = false,
   dispatch = vi.fn().mockResolvedValue(undefined),
 ) {
-  const value = fakeOf<SidebarValue>("SidebarValue", {
-    dispatch,
-    openLink: vi.fn(),
-    closeWorkspace: vi.fn(),
-    reportFailure: vi.fn(),
-    agentProfiles: { availability: "available", profiles: [] },
-    usageLimits: { clis: [] },
-    repositoryStatus: { workspaces: [] },
-    appearance: undefined,
-    board: undefined,
-  });
-  render(
-    <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshot(collapsed)} />
-    </SidebarContext.Provider>,
-  );
+  const value = sidebarValue({ dispatch });
+  render(<SidebarOf value={value} snapshot={snapshot(collapsed)} />);
   return dispatch;
 }
 

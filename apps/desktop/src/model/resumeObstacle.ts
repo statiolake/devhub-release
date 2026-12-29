@@ -27,7 +27,11 @@
  * One sentence per obstacle, in one place.
  */
 
-import { isFollowedKind, type SessionNameKind } from "./agentProfile.js";
+import {
+  cliNamed,
+  isFollowedKind,
+  type SessionNameKind,
+} from "./agentProfile.js";
 import type { TaskAgent } from "./taskAgents.js";
 import type { SessionId } from "./ids.js";
 import { Refusal } from "./refusal.js";
@@ -125,7 +129,6 @@ export class ResumeRefused extends Refusal {
   }
 }
 
-/** What the person can do instead, when going on is not possible. */
 /** What to do where a conversation cannot go on. */
 export const START_ANEW = "新しいエージェントを始めてください";
 
@@ -208,6 +211,30 @@ export interface RecordedRun
   readonly kind: SessionNameKind;
 }
 
+/** The session an Agent that ran a `kind` CLI goes on in, or why there is none: a task's agent's, and one closed. */
+export function resumableSession({
+  name,
+  session,
+  kind,
+}: {
+  readonly name: string;
+  readonly session: SessionId | undefined;
+  readonly kind: string | undefined;
+}):
+  | (Pick<RecordedRun, "session" | "kind"> & { readonly obstacle?: undefined })
+  | {
+      readonly obstacle: Extract<
+        ResumeObstacle,
+        { readonly kind: "no_session" | "cli_unresumable" }
+      >;
+    } {
+  if (session === undefined && (kind === undefined || isFollowedKind(kind)))
+    return { obstacle: { kind: "no_session", agent: name } };
+  if (session === undefined || !isFollowedKind(kind))
+    return { obstacle: { kind: "cli_unresumable", cli: cliNamed(kind) } };
+  return { session, kind };
+}
+
 /** What `agent` can go on from as its record has it, or what of it is missing. */
 export function recordedRun(agent: TaskAgent):
   | { readonly run: RecordedRun; readonly obstacle?: undefined }
@@ -217,15 +244,20 @@ export function recordedRun(agent: TaskAgent):
         readonly kind: "no_session" | "place_unknown" | "cli_unresumable";
       };
     } {
-  const { folder, machine, profileId, kind } = agent;
-  const session = lastSession(agent);
-  if (session === undefined)
-    return { obstacle: { kind: "no_session", agent: agent.name } };
+  const { folder, machine, profileId, name, kind } = agent;
+  const goesOn = resumableSession({ name, session: lastSession(agent), kind });
+  if (goesOn.obstacle?.kind === "no_session")
+    return { obstacle: goesOn.obstacle };
   if (folder === undefined || machine === undefined || profileId === undefined)
     return { obstacle: { kind: "place_unknown", agent: agent.name } };
-  if (!isFollowedKind(kind))
-    return {
-      obstacle: { kind: "cli_unresumable", cli: kind ?? "この CLI" },
-    };
-  return { run: { session, folder, machine, profileId, kind } };
+  if (goesOn.obstacle !== undefined) return { obstacle: goesOn.obstacle };
+  return {
+    run: {
+      session: goesOn.session,
+      kind: goesOn.kind,
+      folder,
+      machine,
+      profileId,
+    },
+  };
 }

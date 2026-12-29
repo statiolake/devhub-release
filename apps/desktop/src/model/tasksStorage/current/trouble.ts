@@ -9,8 +9,9 @@ import {
   type TroubleHandling,
   type TroubleRevision,
 } from "../../troubles.js";
+import { readTroubleBody } from "../../troubleReading.js";
 import { reasonFrom } from "./failure.js";
-import { isRaisedBy } from "../../screening.js";
+import { reportActorWritten, isRaisedBy } from "../../screening.js";
 import { reportedFrom } from "./screening.js";
 
 /** A stored report read back; undefined when it does not read. */
@@ -53,14 +54,15 @@ export function troubleFrom(value: unknown): Trouble | undefined {
     ? one["revisions"].flatMap((each: unknown): TroubleRevision[] => {
         if (!isRecord(each)) return [];
         const r = each as Record<string, unknown>;
+        const by = reportActorWritten(r["by"]);
         return typeof r["at"] === "number" &&
-          typeof r["by"] === "string" &&
+          by !== undefined &&
           typeof r["title"] === "string" &&
           typeof r["markdown"] === "string"
           ? [
               {
                 at: r["at"],
-                by: r["by"],
+                by,
                 title: r["title"],
                 markdown: r["markdown"],
               },
@@ -68,6 +70,7 @@ export function troubleFrom(value: unknown): Trouble | undefined {
           : [];
       })
     : [];
+  const movedBy = reportActorWritten(moved?.["by"]);
   const numbers = (key: "tasks" | "resting") => {
     const list = one[key];
     return Array.isArray(list) && list.every(isNumbered)
@@ -84,18 +87,18 @@ export function troubleFrom(value: unknown): Trouble | undefined {
     blocking,
     origin,
     title,
-    markdown,
+    ...readTroubleBody(markdown),
     ...(typeof one["record"] === "string" ? { record: one["record"] } : {}),
     ...(reason === undefined ? {} : { reason }),
     ...(condition === undefined ? {} : { condition }),
     at,
     ...(moved !== undefined &&
     typeof moved["at"] === "number" &&
-    typeof moved["by"] === "string"
+    movedBy !== undefined
       ? {
           moved: {
             at: moved["at"],
-            by: moved["by"],
+            by: movedBy,
             ...(typeof moved["reason"] === "string"
               ? { reason: moved["reason"] }
               : {}),

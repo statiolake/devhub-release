@@ -25,8 +25,11 @@
  * (`main/web/webConversations.ts`).
  */
 
+import { MESSAGE_PICTURES } from "../model/pictures.js";
+import type { FilePlace } from "../model/editorFileAt.js";
 import type {
 	PastSession,
+	SessionElsewhere,
 	SessionScope,
 	PreviewLine,
 } from "../model/pastSession.js";
@@ -81,6 +84,7 @@ import {
 	oneOf,
 	optional,
 	readBy,
+	record,
 	recordOf,
 	such,
 	type Take,
@@ -89,11 +93,7 @@ import {
 	text,
 	whole,
 } from "./takes.js";
-import {
-	type SessionElsewhere,
-	sessionElsewhere,
-	sessionScope,
-} from "./sessions.js";
+import { sessionElsewhere, sessionScope } from "./sessions.js";
 
 /**
  * What one `events` carries: `[agentId, revision, event]` of every event of
@@ -127,15 +127,12 @@ export function eventPlace(
  * a line (and column), or a range of lines. One-based, as every editor counts.
  */
 const place = such(whole, (at) => at >= 1, "counted from 1");
-export const fileRange = such(
-	kinds("kind", {
-		line: { line: place, column: place },
-		lines: { from: place, to: place },
-	}),
-	(range) => range.kind === "line" || range.to >= range.from,
-	"a range from a line to a later one",
+const location = { line: place, column: place };
+export const filePlace: Take<FilePlace> = such(
+	record({ ...location, end: optional(record(location)) }),
+	({ line, end }) => end === undefined || end.line >= line,
+	"a place that ends on its line or a later one",
 );
-export type FileRange = Taken<typeof fileRange>;
 
 const mcpRequest = kinds("action", {
 	refresh: {},
@@ -145,16 +142,20 @@ const mcpRequest = kinds("action", {
 });
 export type McpRequestWire = Taken<typeof mcpRequest>;
 
-export interface ConversationAttachment {
+/** A conversation up to `revision`: the events after it follow. */
+export interface ConversationSnapshot {
 	readonly transcript: Transcript;
+	/** The number of the last event folded into `transcript`; the next event is one more. */
+	readonly revision: number;
+}
+
+export interface ConversationAttachment extends ConversationSnapshot {
 	/**
 	 * `transcript` is only the conversation's end: all of it comes with the
 	 * next attachment, which `onRestarted` asks for once it is here. Said by a
 	 * page that reads it over a network (`web/conversations.ts`).
 	 */
 	readonly partial?: true;
-	/** The number of the last event folded into `transcript`; the next event is one more. */
-	readonly revision: number;
 	/**
 	 * What the person was typing to this Agent and had not sent, as last
 	 * reported by `saveDraft` (`drafts.ts`) — before a restart of DevHub too. Empty when
@@ -168,14 +169,8 @@ export interface ConversationAttachment {
  * asks the engine of `port`'s generation for (`CONVERSATION_PORT_CHANNEL`).
  */
 export interface ConversationAttachReply
-	extends Omit<ConversationAttachment, "transcript" | "partial" | "revision"> {
+	extends Omit<ConversationAttachment, keyof ConversationSnapshot | "partial"> {
 	readonly port: number;
-}
-
-/** A conversation up to `revision`: the events after it follow. */
-export interface ConversationSnapshot {
-	readonly transcript: Transcript;
-	readonly revision: number;
 }
 
 export type ConversationEventListener = (
@@ -206,7 +201,7 @@ const setting = oneOf(...SETTING_NAMES);
 /** Pictures the person attached, of a kind an Agent can be sent. */
 export const images = readBy(
 	attachedImages,
-	"a list of PNG, JPEG, GIF or WebP images' own bytes",
+	`a list of images' own bytes, each one of ${MESSAGE_PICTURES.map(({ name }) => name).join(", ")}`,
 );
 
 /** A person's message; what else it holds is dropped, for a page cannot claim to be an injection. */
@@ -420,12 +415,12 @@ const ASKED = {
 		(
 			agentId: AgentId,
 			path: string,
-			range: FileRange | undefined,
+			range: FilePlace | undefined,
 			over?: boolean,
 		) => void
 	>(
 		["path", absolutePath],
-		["range", optional(fileRange)],
+		["range", optional(filePlace)],
 		["over", optional(flag)],
 	),
 	/**

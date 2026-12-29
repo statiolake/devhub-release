@@ -21,9 +21,9 @@ import {
 } from "../../model/machineId.js";
 import { asSessionId, type SessionId, sessionId } from "../../model/ids.js";
 import type { SessionOwner } from "../../model/tokenReport.js";
-import type { UsageEvent } from "../../model/tokenRequest.js";
+import type { UsageEvent, SessionKey } from "../../model/tokenRequest.js";
 import { isTokenCli, UNNAMED_MODEL } from "../../model/tokenTranscripts.js";
-import type { SessionKey, UsageStore } from "./usageStore.js";
+import type { OwnedSession, UsageStore } from "./usageStore.js";
 
 /** Whether a request of `session` on `machine` at `at` was paid for by the API key. */
 export type Billed = (
@@ -59,7 +59,7 @@ export async function importIndex(
 	leaveOut: LeaveOut,
 ): Promise<void> {
 	const saved = asRecord(value);
-	const owners: (SessionKey & { owner: SessionOwner })[] = [];
+	const owners: OwnedSession[] = [];
 	for (const one of listIn(saved?.["owners"])) {
 		const [name, known] = listIn(one);
 		const [machine, cli, said] = String(name).split("\u0000");
@@ -103,14 +103,14 @@ export async function importIndex(
 		}
 	const requests: Heard[] = [];
 	for (const { file, key } of files) {
-		const label = text(file["subagentLabel"]);
+		const subagentLabel = text(file["subagentLabel"]);
 		const subagent = text(file["subagent"]);
 		const cwd = text(asRecord(file["state"])?.["cwd"]);
 		store.about(key, {
 			...(cwd === undefined ? {} : { cwd }),
-			...(subagent === undefined || label === undefined
+			...(subagent === undefined || subagentLabel === undefined
 				? {}
-				: { subagent, label }),
+				: { subagent, subagentLabel }),
 		});
 		for (const one of listIn(file["records"])) {
 			const record = asRecord(one);

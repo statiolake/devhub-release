@@ -7,12 +7,14 @@
 
 import type { GitReading } from "../model/gitChanges.js";
 import { call, family, push, send } from "./calls.js";
+import type { Decoding } from "../model/textEncoding.js";
+import { decoding } from "./editorFiles.js";
 import { flag, takes, text } from "./takes.js";
 
 /**
  * A file as git's index has it, which the marks beside its lines are
  * against:
- * - `text`: its text (UTF-8, line ends as they are);
+ * - `text`: its text, without a byte order mark, line ends as they are;
  * - `none`: there is nothing to compare with, and why, as it is shown.
  */
 export type GitBaseWire =
@@ -28,8 +30,8 @@ export const EDITOR_GIT_CALLS = family(
 		}),
 		/** What the checkout's changes are now. */
 		onEditorGit: push<GitReading>(),
-		readEditorGitBase: call<(path: string) => GitBaseWire>({
-			heard: takes(["path", text]),
+		readEditorGitBase: call<(path: string, decoding: Decoding) => GitBaseWire>({
+			heard: takes(["path", text], ["decoding", decoding]),
 		}),
 	},
 	"editor",

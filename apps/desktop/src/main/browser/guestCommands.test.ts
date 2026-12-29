@@ -8,11 +8,13 @@ import {
 	GuestRefusal,
 	keyEvents,
 } from "./guestCommands.js";
+import { attachedPage } from "./debugger.testKit.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
-const nobodyHears = {
+const nobodyHears = fakeOf<Pick<GuestPage, "on" | "off">>("GuestPage", {
 	on: () => undefined,
 	off: () => undefined,
-} as unknown as Pick<GuestPage, "on" | "off">;
+});
 
 /** A page's own input, recording what it was given. */
 function page(loading = true) {
@@ -141,19 +143,10 @@ describe("an Agent's keys, by the page's own input", () => {
 		const sent: string[] = [];
 		const { keyboard, done } = page();
 		const mux = new DebuggerMux(
-			{
-				debugger: {
-					attach: () => undefined,
-					detach: () => undefined,
-					isAttached: () => true,
-					sendCommand: async (method: string) => {
-						sent.push(method);
-						return {};
-					},
-					on: () => undefined,
-				},
-				isDestroyed: () => false,
-			},
+			attachedPage(async (method: string) => {
+				sent.push(method);
+				return {};
+			}),
 			keyboard,
 		);
 		const client = mux.open(() => undefined);
@@ -195,13 +188,13 @@ describe("an Agent's keys, by the page's own input", () => {
 		try {
 			const emitter = new EventEmitter();
 			const one = (reload: () => void) => ({
-				keyboard: Object.assign(emitter, {
+				keyboard: fakeOf<GuestPage>("GuestPage", {
 					...page().keyboard,
 					on: emitter.on.bind(emitter),
 					off: emitter.off.bind(emitter),
 					isLoadingMainFrame: () => true,
 					reload,
-				}) as unknown as GuestPage,
+				}),
 			});
 			const goes = { isMainFrame: true, isSameDocument: false };
 			for (const [event, details] of [

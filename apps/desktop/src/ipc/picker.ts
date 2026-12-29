@@ -34,23 +34,21 @@ import {
 } from "./takes.js";
 import type { EditorSearchEventWire } from "./editorFiles.js";
 import type { OpenModal } from "./modals.js";
-import { sessionWorktree } from "./sessions.js";
+import { sessionElsewhere } from "./sessions.js";
 import type { CheckedTrust } from "../model/trust.js";
 import { checkedTrust } from "./trust.js";
 
 /** The button pressed, the row chosen, or the text typed. */
 const response: Take<number | string> = (given, what) =>
 	typeof given === "string" ? given : whole(given, what);
+export type ModalResponse = Taken<typeof response>;
 
 /** An earlier session to go on with in the worktree it ran in. */
 const resumeElsewhere = record({
 	/** The folder the list was read for, on its machine: the repository, and the machine. */
 	place,
 	profileId: agentProfile,
-	session,
-	worktree: sessionWorktree,
-	/** Where the CLI said it ran. */
-	cwd: optional(text),
+	session: sessionElsewhere,
 });
 export type ResumeElsewhere = Taken<typeof resumeElsewhere>;
 
@@ -69,7 +67,7 @@ export const PICKER_CALLS = family("picker", {
 	 * `response` is the button a workbench's own question was answered with;
 	 * every other modal has nothing to answer and passes nothing.
 	 */
-	closeModal: call<(id: string, response?: number | string) => void>({
+	closeModal: call<(id: string, response?: ModalResponse) => void>({
 		heard: takes(["id", text], ["response", optional(response)]),
 	}),
 	/**

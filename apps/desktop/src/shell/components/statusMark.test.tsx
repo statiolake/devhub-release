@@ -51,13 +51,13 @@ describe("the status vocabulary", () => {
   it("has a mark of its own for every status of an Agent, and for unread", () => {
     const statuses = Object.keys(AGENT) as AgentStatus[];
     distinct([
-      ...statuses.map((status) => agentStatus(status)),
-      agentStatus("idle", "idle"),
+      ...statuses.map((status) => agentStatus({ status })),
+      agentStatus({ status: "idle", unread: "idle" }),
     ]);
     // Unread says something only where the status says nothing to look at.
-    expect(agentStatus("unknown", "idle")).toBe("unread");
-    expect(agentStatus("idle", "working")).toBe("unread");
-    expect(agentStatus("waiting", "idle")).toBe("asking");
+    expect(agentStatus({ status: "unknown", unread: "idle" })).toBe("unread");
+    expect(agentStatus({ status: "idle", unread: "working" })).toBe("unread");
+    expect(agentStatus({ status: "waiting", unread: "idle" })).toBe("asking");
   });
 
   it("has a mark of its own for every state of a task, and for a gate", () => {

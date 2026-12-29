@@ -5,6 +5,7 @@
  * by its steps, as a command would.
  */
 
+import type { FloatSide } from "../core/languageFeatures";
 import { later } from "../../model/later";
 import type { CmdlineKind } from "../core/cmdline";
 import type { ScrollPlace } from "../core/view";
@@ -38,6 +39,7 @@ import { TREE_ELEMENT_CLASS, type FileTree } from "./fileTree/tree";
 import type { Pickers } from "./picker/pickers";
 import { featuresProbe } from "./probeFeatures";
 import { floatArea } from "./pageFloat";
+import { rectInPage } from "./pageChrome";
 import { LINE_EDITOR, lineEditorIn } from "./lineEditor";
 
 export interface ProbeOptions {
@@ -75,27 +77,17 @@ export function installProbe(options: ProbeOptions): void {
   let releaseReads: (() => void) | undefined;
   const m = () => c.current();
   /** Where `el` is in the page, in its pixels. */
-  const rectIn = (el: Element | null | undefined) => {
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    const p = page.getBoundingClientRect();
-    return {
-      x: r.left - p.left,
-      y: r.top - p.top,
-      width: r.width,
-      height: r.height,
-    };
-  };
+  const rectIn = (el: Element | null | undefined) =>
+    el ? rectInPage(page, el) : null;
   /**
    * Whether a pane command an engine sent waits for the tree's answer (the
    * keys after it held meanwhile): a probe call that typed one resolves
    * once it has settled, as a person sees the window it made before typing on.
    */
   const paneWaiting = () =>
-    [...c.windows.mounted.values()].some((one) => {
-      const waiting = one.engine.waitingFor;
-      return waiting?.server === "DevHub" && waiting.what.startsWith("pane ");
-    });
+    [...c.windows.mounted.values()].some(
+      (one) => one.engine.waitingFor?.pane === true,
+    );
   const paneSettled = async () => {
     while (paneWaiting()) await later(2);
   };
@@ -126,6 +118,13 @@ export function installProbe(options: ProbeOptions): void {
     },
     mode: () => m().engine.mode,
     message: () => m().engine.message?.text,
+    /** The message, where it is an error: what it is, and its words. */
+    error: () => {
+      const said = m().engine.message;
+      return said?.error === true
+        ? { code: said.code, words: said.text }
+        : undefined;
+    },
     errors: () => [...options.errors],
     outsideChanges: () => c.texts.outsideChanges,
     /** What stands about each buffer's file (`BufferFiles.syncFileNotices`): key, words and buttons. */
@@ -547,7 +546,7 @@ export function installProbe(options: ProbeOptions): void {
       lineNumber: number,
       column: number,
       markdown: string,
-      prefer?: "above" | "below",
+      prefer?: FloatSide,
     ) => {
       c.float.open({
         at: { lineNumber, column },

@@ -145,7 +145,7 @@ export class Projection {
 			const profile = this.#profileIdOf(agentId);
 			return profile === undefined
 				? undefined
-				: accounts.movedTo(agentId, profile);
+				: accounts.movedTo({ agentId, profile });
 		};
 		// Billed to an API key for as long as the session is, whether DevHub
 		// switched it (`api_switch`) or its profile hands it a key: the one

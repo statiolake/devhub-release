@@ -89,13 +89,14 @@ func TestAnswerFixture(t *testing.T) {
 // What both sides know without saying it to each other.
 func TestKnownFixture(t *testing.T) {
 	type frames struct {
-		Start, Stdin, StdinEnd, Kill, Hello, Stdout, Stderr, Exit, Failed byte
+		Start, Stdin, StdinEnd, Kill, Hello, Stdout, Stderr, Exit, Failed, Taken byte
 	}
 	type hub struct {
 		Command, Protocol string
 		Frames            frames
 		Starts            []hubStart
 		Exits             []hubExit
+		Signals           []string
 	}
 	type variables struct {
 		ControlSocket, Machine, Origin, LaunchCommand string
@@ -137,12 +138,15 @@ func TestKnownFixture(t *testing.T) {
 		ClipboardTools: ClipboardTools,
 		Hub: hub{Command: HubCommand, Protocol: HubProtocol, Frames: frames{
 			Start: frameStart, Stdin: frameStdin, StdinEnd: frameStdinEnd, Kill: frameKill,
-			Hello: frameHello, Stdout: frameStdout, Stderr: frameStderr, Exit: frameExit, Failed: frameFailed,
+			Hello: frameHello, Stdout: frameStdout, Stderr: frameStderr, Exit: frameExit, Failed: frameFailed, Taken: frameTaken,
 		}, Starts: []hubStart{{"exit 3", stdinPipe}, {"exit 3", stdinNone}}, Exits: []hubExit{
 			{Code: &code}, {Signal: signal(syscall.SIGTERM)}, {Signal: signal(syscall.SIGKILL)},
 		}},
 		ThisMachine: ThisMachine,
 		PeerCommand: PeerCommand,
+	}
+	for _, name := range app.Hub.Signals {
+		command.Hub.Signals = append(command.Hub.Signals, signalName(signalNamed(name)))
 	}
 	for _, one := range app.Sizes {
 		command.Sizes = append(command.Sizes, size{one.Bytes, megabytes(one.Bytes)})

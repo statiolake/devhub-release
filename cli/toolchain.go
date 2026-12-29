@@ -129,7 +129,7 @@ func readFrames(session *Session, waiting func(), io_ IO) int {
 		}
 		var frame toolchainFrame
 		if err := json.Unmarshal(line, &frame); err != nil {
-			fmt.Fprintf(io_.Stderr, "devhub: DevHub answered something that is not a toolchain frame: %s\n", err)
+			fmt.Fprintf(io_.Stderr, "devhub: %s\n", unread(err))
 			return 1
 		}
 		switch {
@@ -151,7 +151,7 @@ func readFrames(session *Session, waiting func(), io_ IO) int {
 			fmt.Fprintln(io_.Stderr, frame.Message)
 			return 1
 		default:
-			fmt.Fprintln(io_.Stderr, "devhub: DevHub answered a toolchain frame with nothing in it.")
+			fmt.Fprintf(io_.Stderr, "devhub: %s\n", unread(errors.New("an empty frame")))
 			return 1
 		}
 	}
@@ -163,7 +163,7 @@ func readFrames(session *Session, waiting func(), io_ IO) int {
 func writeBytes(encoded string, to io.Writer, io_ IO) int {
 	bytes, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		fmt.Fprintf(io_.Stderr, "devhub: DevHub sent output that is not base64: %s\n", err)
+		fmt.Fprintf(io_.Stderr, "devhub: %s\n", unread(err))
 		return 1
 	}
 	if _, err := to.Write(bytes); err != nil {

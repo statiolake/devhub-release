@@ -76,7 +76,7 @@ const REFERENCE = {
 	headOwner: "example",
 	branch: "feature/128-tidy",
 	remoteBranch: "feature/128-tidy",
-	issueNumber: 128,
+	issue: { number: 128 },
 };
 
 /** The same workspace, done in a fork: the branch is mine, the Issue is theirs. */
@@ -86,7 +86,7 @@ const FORKED = {
 	headOwner: "contributor",
 	branch: "feature/128-tidy",
 	remoteBranch: "feature/128-tidy",
-	issueNumber: 128,
+	issue: { number: 128 },
 };
 
 /**
@@ -265,7 +265,10 @@ describe("the pull request a branch is about", () => {
 		// Issue is acme/tracker#128, never example/widget#128.
 		const fetchMock = withPullRequests([]);
 		const status = await readBranchStatus(
-			{ ...REFERENCE, issueIn: { owner: "acme", repository: "tracker" } },
+			{
+				...REFERENCE,
+				issue: { number: 128, in: { owner: "acme", repository: "tracker" } },
+			},
 			"token",
 		);
 		const urls = urlsOf(fetchMock);
@@ -360,7 +363,7 @@ describe("GraphQL, on demand, for a branch", () => {
 
 	it("asks nothing of GraphQL for a branch with no pull request and no Issue", async () => {
 		const fetchMock = withPullRequests([]);
-		await readBranchStatus({ ...REFERENCE, issueNumber: undefined }, "token");
+		await readBranchStatus({ ...REFERENCE, issue: undefined }, "token");
 		expect(graphql(fetchMock)).toBe(0);
 	});
 
@@ -980,7 +983,7 @@ describe("many branches at once", () => {
 			headOwner: "example",
 			branch: `feature/${String(at + 1)}-x`,
 			remoteBranch: `feature/${String(at + 1)}-x`,
-			issueNumber: at + 1,
+			issue: { number: at + 1 },
 		}));
 	}
 
@@ -1043,8 +1046,9 @@ describe("many branches at once", () => {
 			answers.every(
 				({ reference, status, failure }) =>
 					failure === undefined &&
-					status?.issue?.number === reference.issueNumber &&
-					status?.pullRequest?.number === 1000 + (reference.issueNumber ?? 0) &&
+					status?.issue?.number === reference.issue?.number &&
+					status?.pullRequest?.number ===
+						1000 + (reference.issue?.number ?? 0) &&
 					status.pullRequest.pull?.review === "approved",
 			),
 		).toBe(true);
@@ -1076,7 +1080,7 @@ describe("many branches at once", () => {
 			expect(
 				answers
 					.filter(({ status }) => status === undefined)
-					.map(({ reference }) => reference.issueNumber),
+					.map(({ reference }) => reference.issue?.number),
 			).toEqual([3]);
 			const pulls = sent
 				.map(({ ids }) => ids)

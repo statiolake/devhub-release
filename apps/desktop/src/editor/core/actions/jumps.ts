@@ -25,7 +25,7 @@ import {
   moveJump,
   noteChange,
   pushJump,
-  type JumpEntry,
+  type BufferPlace,
 } from "../jumps";
 import { clampPos, mapPos, rangesAfter, inOrder } from "../cursors";
 import { textwidth, widthOf } from "../options/textwidth";
@@ -131,7 +131,7 @@ export const startInsertStep = defineHook({
 // ---- CTRL-O CTRL-I -----------------------------------------------------------------
 
 /** Go to `entry`: in this buffer by the cursor, in another through the session. */
-function goTo(ctx: ChangeContext, entry: JumpEntry): void {
+function goTo(ctx: ChangeContext, entry: BufferPlace): void {
   if (entry.buffer === ctx.buffer.id) {
     const pos = clampPos(ctx.buffer, entry.pos, "normal");
     ctx.placeCursors([pos], 0);

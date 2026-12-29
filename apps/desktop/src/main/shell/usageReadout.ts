@@ -7,6 +7,7 @@
  */
 
 import type { KeyState } from "../../model/apiKey.js";
+import { failureText } from "../../model/failure.js";
 import { settingsProfile } from "../../model/configuredProfiles.js";
 import { type Notices } from "./notices.js";
 import {
@@ -43,7 +44,6 @@ export interface UsageReadoutPorts {
 	readonly clientVersion: () => string;
 	/** What the person is doing with DevHub, and when that moves. */
 	readonly presence: Pick<PollCadence, "presence" | "onChange">;
-	/** Every page draws the readout again. */
 	/** The Settings window says the key anew. */
 	readonly redrawSettings: () => void;
 }
@@ -91,9 +91,9 @@ export class UsageReadout {
 		if (!claude.api_switch) return limits;
 		const credit = this.spend.current();
 		const api = apiUsageLine({
-			apiSwitch: claude.api_switch,
+			enabled: claude.api_switch,
 			key: this.keyState(),
-			apiKey: apiKeySource(claude.api_keys),
+			source: apiKeySource(claude.api_keys),
 			limitUsd: claude.api_monthly_limit_usd,
 			credit,
 		});
@@ -187,7 +187,12 @@ export class UsageReadout {
 						},
 						note: () => undefined,
 						problem: () => undefined,
-						report: () => undefined,
+						// Not drawn, as the account is not: on the log.
+						report: (failure) => {
+							console.warn(
+								`[devhub] the plan limits of Claude account ${id} were not read: ${failureText(failure)}`,
+							);
+						},
 						account: id,
 					}),
 				];

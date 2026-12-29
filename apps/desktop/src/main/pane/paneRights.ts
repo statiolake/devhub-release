@@ -19,12 +19,14 @@
  * step takes those away.
  */
 
+import { DEVHUB_VARIABLES } from "../cli/devhubLine.js";
+import type { GrantStore } from "../../model/grantStore.js";
 import type { PageId } from "../../model/pageId.js";
 import { type AgentId, type WorkspaceId } from "../../model/ids.js";
 import type { TerminalGrant } from "../../model/grants.js";
 import { OWNED, pageKindWords, agentOnPage } from "../../model/pageKinds.js";
 import { Refusal } from "../../model/refusal.js";
-import { ALLOW_ONCE } from "../../model/requestChoices.js";
+import { ALLOW_ONCE, ALLOW_IN_PANE } from "../../model/requestChoices.js";
 import { joined } from "../../model/japaneseSpacing.js";
 import {
 	newTerminalRefusal,
@@ -41,27 +43,23 @@ import {
 	wordOf,
 	DENY_ROW,
 } from "../questions/questions.js";
-import type { PaneOwners } from "./owners.js";
-import {
-	actorKey,
-	actorOfKey,
-	personHand,
-	type PaneCaller,
-} from "./paneCall.js";
+import { type Owner, ownerOf, type PaneOwners } from "./owners.js";
+import { personHand, type PaneCaller } from "./paneCall.js";
 import type { AskRow, PaneQuestions } from "./paneQuestions.js";
 import { paneLabel, paneName } from "./paneWords.js";
 import type { Pane, PaneWhat } from "./ports.js";
+import type { AppModel } from "../../model/appModel.js";
 
 export interface PaneRightsPorts {
 	readonly owners: PaneOwners;
 	agentName(agentId: AgentId): string | undefined;
 	/** Whether Agent `agentId` is `caller`'s: one it started, or one it leads (`agentStartedBy`). */
-	agentIsOf(agentId: AgentId, caller: AgentId): boolean;
+	readonly agentIsOf: AppModel["agentIsOf"];
 	anomaly(message: string): void;
-	readonly terminalAccess: {
-		grants(pane: PageId): readonly TerminalGrant[];
-		defaults(): readonly TerminalGrant[];
-	};
+	readonly terminalAccess: Pick<
+		GrantStore<TerminalGrant, PageId>,
+		"grants" | "defaults"
+	>;
 	readonly questions: Pick<PaneQuestions, "ask">;
 }
 
@@ -71,14 +69,14 @@ export interface PaneRightsPorts {
  * terminal's grants decide; `"arrange"` is anything else an Agent may do in
  * a pane of its own.
  */
-type PaneAct = "arrange" | TerminalAct;
+export type PaneAct = "arrange" | TerminalAct;
 
 /** The question before an act the asker may not do on its own (`mayAct`). */
 const PERMISSION_ROWS: readonly AskRow<"once" | "pane" | "deny">[] = [
 	{ word: "once", label: ALLOW_ONCE.label, english: "Allow (This Once)" },
 	{
 		word: "pane",
-		label: "この相手にはこのペーンをいつも許可",
+		label: ALLOW_IN_PANE.label,
 		english: "Allow (Leave This Pane to This Asker)",
 	},
 	{ ...DENY_ROW, english: "Deny" },
@@ -96,6 +94,13 @@ const paneRuns = (pane: Pane): string =>
 /** What is done to others' Agents: `ends` as closing its pane does, so a pane let to the caller will do; `over` them. */
 export type DoneToAgents = "ends" | "over";
 
+/** An Agent a command acts on, and the pane it is shown in: none for one shown nowhere. */
+export interface ActedOnAgent {
+	readonly workspace: NamedWorkspace;
+	readonly agentId: AgentId;
+	readonly pane: Pane | undefined;
+}
+
 export class PaneRights {
 	readonly #ports: PaneRightsPorts;
 	/** Agent ids already said to be unknown (`checkCaller`). */
@@ -108,9 +113,7 @@ export class PaneRights {
 	/** The Agent that opened `pane`, if one did: what runs there is its own. */
 	openedBy(pane: PageId): AgentId | undefined {
 		const owner = this.#ports.owners.owner(pane);
-		if (owner === undefined) return undefined;
-		const by = actorOfKey(owner);
-		return by.kind === "agent" ? by.agentId : undefined;
+		return owner?.kind === "agent" ? owner.agentId : undefined;
 	}
 
 	/** Whether what runs in terminal `pane` may be another's than the person's. */
@@ -140,18 +143,17 @@ export class PaneRights {
 	}
 
 	/** An owner record as the person reads it: an Agent by its Sidebar name. */
-	ownerText(owner: string | undefined): string {
+	ownerText(owner: Owner | undefined): string {
 		if (owner === undefined) return "マスター";
-		const by = actorOfKey(owner);
-		if (by.kind !== "agent") return `${by.label} (DevHub の外)`;
-		const known = this.#ports.agentName(by.agentId);
+		if (owner.kind !== "agent") return `${owner.label} (DevHub の外)`;
+		const known = this.#ports.agentName(owner.agentId);
 		return known === undefined
-			? `DevHub が知らないエージェント (${by.agentId})`
+			? `DevHub が知らないエージェント (${owner.agentId})`
 			: `エージェント ${known}`;
 	}
 
 	/** The same, where the person is spoken to: what is theirs is あなた's. */
-	private ownerWords(owner: string | undefined): string {
+	private ownerWords(owner: Owner | undefined): string {
 		return owner === undefined ? "あなた" : this.ownerText(owner);
 	}
 
@@ -165,7 +167,7 @@ export class PaneRights {
 		if (this.#ports.agentName(id) !== undefined || this.unknown.has(id)) return;
 		this.unknown.add(id);
 		this.#ports.anomaly(
-			`devhub --tell pane … か devhub --tell term … が、DevHub にないエージェント ${id} から来ました (DEVHUB_ORIGIN の名前)。エージェントとして扱うので、マスターのペーンで動く前に聞きます。`,
+			`devhub --tell pane … か devhub --tell term … が、DevHub にないエージェント ${id} から来ました (${DEVHUB_VARIABLES.origin} の名前)。エージェントとして扱うので、マスターのペーンで動く前に聞きます。`,
 		);
 	}
 
@@ -181,18 +183,18 @@ export class PaneRights {
 	 * question), its own pane included — else the person is asked.
 	 */
 	mayAct(caller: PaneCaller, pane: Pane, act: PaneAct = "arrange"): boolean {
-		const key = actorKey(caller.actor);
-		if (key === undefined) return true;
+		const who = ownerOf(caller.actor);
+		if (who === undefined) return true;
 		if (act === "arrange") {
 			const agentId = agentOnPage(pane);
 			return (
-				this.#ports.owners.allows(pane.id, key) ||
+				this.#ports.owners.allows(pane.id, who) ||
 				(agentId !== undefined &&
 					caller.actor.kind === "agent" &&
 					this.#ports.agentIsOf(agentId, caller.actor.agentId))
 			);
 		}
-		return this.verdict(key, pane, act).kind === "go";
+		return this.verdict(who, pane, act).kind === "go";
 	}
 
 	/** Whether `agentId` is the calling Agent's own: itself, started by it, or led by it. */
@@ -218,21 +220,16 @@ export class PaneRights {
 	 * Before something is done to Agents in the person's place (`agent stop`,
 	 * `agent manage`, ...): go on when every one is the caller's own, else ask
 	 * the person once; throws on no. `ends`: what closing its pane does, so by
-	 * that pane's rule (`mayAct`), a pane let to the caller included. `pane`:
-	 * where one is shown; none for one shown nowhere.
+	 * that pane's rule (`mayAct`), a pane let to the caller included.
 	 */
 	async permitOverAgents(
 		caller: PaneCaller,
-		agents: readonly {
-			readonly workspace: NamedWorkspace;
-			readonly agentId: AgentId;
-			readonly pane: Pane | undefined;
-		}[],
+		agents: readonly ActedOnAgent[],
 		what: (names: string) => string,
 		how: DoneToAgents,
 	): Promise<void> {
-		const key = actorKey(caller.actor);
-		if (key === undefined) return;
+		const who = ownerOf(caller.actor);
+		if (who === undefined) return;
 		const others = agents.filter(({ agentId, pane }) =>
 			how === "ends" && pane !== undefined
 				? !this.mayAct(caller, pane)
@@ -243,8 +240,10 @@ export class PaneRights {
 		const asked = what(
 			others.map(({ agentId }) => `「${this.agentWords(agentId)}」`).join(""),
 		);
-		if (how === "ends" && agents.length === 1 && first.pane !== undefined)
-			return this.permit(caller, first.workspace, first.pane, asked);
+		if (how === "ends" && agents.length === 1 && first.pane !== undefined) {
+			await this.permit(caller, first.workspace, first.pane, asked);
+			return;
+		}
 		await this.consent(caller, first.workspace, {
 			pane: undefined,
 			what: asked,
@@ -257,11 +256,11 @@ export class PaneRights {
 		return this.#ports.agentName(agentId) ?? agentId;
 	}
 
-	/** The terminal's grants' answer for `act` by `key` in `pane`. */
-	private verdict(key: string, pane: Pane, act: TerminalAct) {
+	/** The terminal's grants' answer for `act` by `who` in `pane`. */
+	private verdict(who: Owner, pane: Pane, act: TerminalAct) {
 		return terminalVerdict(this.#ports.terminalAccess.grants(pane.id), act, {
-			reach: this.#ports.owners.allows(pane.id, key),
-			let: this.#ports.owners.granted(pane.id, key),
+			reach: this.#ports.owners.allows(pane.id, who),
+			let: this.#ports.owners.granted(pane.id, who),
 		});
 	}
 
@@ -270,26 +269,31 @@ export class PaneRights {
 	 * nobody asked — no answer and no pane let to the caller lets it.
 	 */
 	refuseUngranted(caller: PaneCaller, pane: Pane, act: PaneAct): void {
-		const key = actorKey(caller.actor);
-		if (act === "arrange" || key === undefined) return;
-		const verdict = this.verdict(key, pane, act);
+		const who = ownerOf(caller.actor);
+		if (act === "arrange" || who === undefined) return;
+		const verdict = this.verdict(who, pane, act);
 		if (verdict.kind === "refuse")
 			throw new Refusal(
 				terminalGrantRefusal(pane.id, paneLabel(pane), verdict.needs),
 			);
 	}
 
-	/** Go on when the caller may; else ask the person; throws on no. */
+	/**
+	 * Go on when the caller may; else ask the person; throws on no. Whether
+	 * the person was asked: then the pane is as it was before they thought
+	 * about it, and what acts on what runs there looks again
+	 * (`PanesNow.asAsked`).
+	 */
 	async permit(
 		caller: PaneCaller,
 		workspace: NamedWorkspace,
 		pane: Pane,
 		what: string,
 		act: PaneAct = "arrange",
-	): Promise<void> {
+	): Promise<boolean> {
 		this.refuseUngranted(caller, pane, act);
-		if (this.mayAct(caller, pane, act)) return;
-		const key = actorKey(caller.actor)!;
+		if (this.mayAct(caller, pane, act)) return false;
+		const who = ownerOf(caller.actor)!;
 		const answer = await this.consent(caller, workspace, {
 			pane: pane.id,
 			what,
@@ -298,7 +302,8 @@ export class PaneRights {
 		});
 		// The grant taken away while the question waited: the answer is too late.
 		this.refuseUngranted(caller, pane, act);
-		if (answer === "pane") this.#ports.owners.grant(workspace.id, pane.id, key);
+		if (answer === "pane") this.#ports.owners.grant(workspace.id, pane.id, who);
+		return true;
 	}
 
 	/**
@@ -360,9 +365,9 @@ export class PaneRights {
 		workspace: NamedWorkspace,
 		pane: PageId,
 	): void {
-		const key = actorKey(caller.actor);
-		if (key === undefined) return;
-		this.#ports.owners.grant(workspace.id, pane, key);
+		const who = ownerOf(caller.actor);
+		if (who === undefined) return;
+		this.#ports.owners.grant(workspace.id, pane, who);
 	}
 
 	/**
@@ -381,12 +386,11 @@ export class PaneRights {
 			readonly rows?: typeof PERMISSION_ROWS;
 		},
 	): Promise<"once" | "pane"> {
-		const key = actorKey(caller.actor)!;
-		const who = this.ownerText(key);
+		const who = this.ownerText(ownerOf(caller.actor));
 		const answer = await this.#ports.questions.ask(caller, {
 			who,
 			workspaceId: workspace.id,
-			...(ask.pane === undefined ? {} : { about: ask.pane }),
+			...(ask.pane === undefined ? {} : { about: [ask.pane] }),
 			what: ask.what,
 			title: `${who} の操作の確認`,
 			// The heading is one line, so what is asked leads; where, on the
@@ -404,7 +408,7 @@ export class PaneRights {
 	asker(caller: PaneCaller): PersonQuestion["who"] {
 		return caller.actor.kind === "person"
 			? THE_PERSON
-			: this.ownerText(actorKey(caller.actor)!);
+			: this.ownerText(ownerOf(caller.actor)!);
 	}
 }
 
@@ -414,7 +418,7 @@ export class PaneRights {
  */
 export function consented(caller: PaneCaller, what: PaneWhat): boolean {
 	return (
-		actorKey(caller.actor) !== undefined &&
+		ownerOf(caller.actor) !== undefined &&
 		what.kind === "new" &&
 		(what.terminal?.command.length ?? 0) > 0
 	);

@@ -14,12 +14,17 @@ import type {
 	AsidePair,
 	AsideTools,
 } from "../../../model/aside.js";
-import { ASIDE_TIMEOUT_MS, ASIDES_NAME } from "../../../model/aside.js";
+import {
+	ASIDE_TIMEOUT_MS,
+	ASIDES_NAME,
+	ASK_IT_AGAIN,
+} from "../../../model/aside.js";
 import { timeLength } from "../../../model/amounts.js";
 import type { Reason } from "../../../model/refusal.js";
 import type { Runtime } from "../../runtime/runtime.js";
 import type { AgentSessionCommand } from "../../terminal/ports.js";
 import type { BesideAgent } from "../claudeBilling.js";
+import { saidBy } from "../../process/lineProcess.js";
 
 export const ASK_IN_THE_CONVERSATION = "メインの会話で聞いてください。";
 
@@ -29,27 +34,25 @@ export const ASIDE_TIMED_OUT = `${timeLength(ASIDE_TIMEOUT_MS)}待っても答�
 
 /** An Agent whose CLI has no way to answer one. */
 export const ASIDE_UNSUPPORTED: Reason = {
-	message: `このエージェントは横の質問に対応していません（ACP の session/fork を持たないため、会話を分岐できません）。${ASK_IN_THE_CONVERSATION}`,
-	shown: `このエージェントは横の質問に対応していません。${ASK_IN_THE_CONVERSATION}`,
+	message: `このエージェントは${ASIDES_NAME}に対応していません（ACP の session/fork を持たないため、会話を分岐できません）。${ASK_IN_THE_CONVERSATION}`,
+	shown: `このエージェントは${ASIDES_NAME}に対応していません。${ASK_IN_THE_CONVERSATION}`,
 };
 
 /** Nothing said yet, so there is no conversation to answer from. */
-export const ASIDE_NOTHING_YET =
-	"まだ会話がないため、横の質問に答えられません。最初のメッセージを送ってから聞いてください。";
+export const ASIDE_NOTHING_YET = `まだ会話がないため、${ASIDES_NAME}に答えられません。最初のメッセージを送ってから聞いてください。`;
 
 /** For who waits for an answer the person took away (`AgentConversation.clearAsides`). */
-export const ASIDE_TAKEN_AWAY =
-	"答えが届く前に、横の質問の履歴が消されました。必要ならもう一度聞いてください。";
+export const ASIDE_TAKEN_AWAY = `答えが届く前に、${ASIDES_NAME}の履歴が消されました。必要なら${ASK_IT_AGAIN}`;
 
 /** An answer that would have needed a tool. */
-export const ASIDE_NEEDS_TOOLS = `この質問に答えるにはツールが要りますが、横の質問ではツールを使えません。${ASK_IN_THE_CONVERSATION}`;
+export const ASIDE_NEEDS_TOOLS = `この質問に答えるにはツールが要りますが、${ASIDES_NAME}ではツールを使えません。${ASK_IN_THE_CONVERSATION}`;
 
 /** An answer of no words. */
 export const ASIDE_EMPTY = `空の答えが返りました。${ASK_ASIDE_AGAIN}`;
 
 /** Why `cli` gave no answer, by what it said. */
 export const asideFailed = (cli: string, said: string): string =>
-	`${cli} が横の質問に答えられませんでした（${cli}: ${said}）。${ASK_ASIDE_AGAIN}`;
+	`${cli} が${ASIDES_NAME}に答えられませんでした${saidBy(cli, said)}。${ASK_ASIDE_AGAIN}`;
 
 /** What a session of DevHub's own, forked off the Agent's, is asked. */
 export interface AsideFork {
@@ -77,7 +80,7 @@ export interface ComposedFork {
 }
 
 /** What a CLI's adapter forks an Agent's session with, for `AsidePorts.fork`. */
-export interface ForkPorts {
+export interface SessionForkPorts {
 	/** The Agent's machine, and the folder it works in there. */
 	readonly runtime: Runtime;
 	readonly cwd: string;
@@ -132,7 +135,7 @@ export function asideHistory(
 	return history.length === 0
 		? undefined
 		: [
-				"これまでの横の質問と答え:",
+				`これまでの${ASIDES_NAME}と答え:`,
 				...history.map(
 					({ question, answer }) => `質問: ${question}\n答え: ${answer}`,
 				),

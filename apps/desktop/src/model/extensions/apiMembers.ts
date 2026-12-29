@@ -256,3 +256,10 @@ export const BROKER_MESSAGES = {
 } as const satisfies Readonly<
   Record<string, { readonly for: ApiMemberName | null }>
 >;
+
+/** The messages that answer `member`. */
+export function messagesFor(member: ApiMemberName): readonly string[] {
+  return Object.entries(BROKER_MESSAGES)
+    .filter(([, message]) => message.for === member)
+    .map(([name]) => name);
+}

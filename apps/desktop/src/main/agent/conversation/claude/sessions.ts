@@ -12,7 +12,6 @@ import { newestFirst } from "../../../../model/pastSession.js";
 import { momentIn } from "../../../../model/clockTime.js";
 import type {
 	PastSession,
-	SessionScope,
 	PreviewLine,
 } from "../../../../model/pastSession.js";
 import { SESSIONS_READ } from "../../../../model/verbCards.js";
@@ -38,11 +37,13 @@ import {
 	previewed,
 	type SessionProfile,
 	type RepositoryWorktrees,
+	type SessionsAsked,
 	askMachine,
 	clippedLine,
 	jsonRecord,
 	notTold,
 	mustAnswer,
+	type ProfileOnMachine,
 } from "../sessionReading.js";
 import type { SessionFolders } from "../../claudeAccounts.js";
 import type { Runtime } from "../../../runtime/runtime.js";
@@ -50,13 +51,14 @@ import { OperationDeadline } from "../../../terminal/command.js";
 import { CancellationToken } from "../../../terminal/ports.js";
 import { SessionNotResumable } from "../failures.js";
 import { baseName, parentPath } from "../../../../model/pathNames.js";
+import { STDERR_KEPT } from "../../../../model/programSaid.js";
 
 /** A Claude session file's end, as its last messages. Exported for its tests. */
 export function claudePreview(text: string): readonly PreviewLine[] {
 	const lines: PreviewLine[] = [];
 	for (const record of tailRecords(text)) {
 		const said = recordedWords(record);
-		if (said !== undefined) lines.push({ role: said.who, text: said.text });
+		if (said !== undefined) lines.push(said);
 	}
 	return previewed(lines);
 }
@@ -90,26 +92,26 @@ export async function claudeConfigDirectory(
  * (`ClaudeAccounts.holding`), else of the profile's own config dir.
  */
 export async function claudeSessionProject(
-	runtime: Runtime,
-	profile: SessionProfile,
+	at: ProfileOnMachine,
 	cwd: string,
 	session: SessionId,
 ): Promise<string> {
 	const project = claudeProjectName(cwd);
 	const held =
-		accounts === undefined || sharedAccounts(runtime, profile).length === 0
+		accounts === undefined || sharedAccounts(at).length === 0
 			? undefined
 			: accounts.holding(session, project);
 	const config =
-		held?.configDir ?? (await claudeConfigDirectory(runtime, profile));
+		held?.configDir ?? (await claudeConfigDirectory(at.runtime, at.profile));
 	return `${claudeProjects(config)}/${project}`;
 }
 
 /** The accounts whose folders `profile`'s sessions are in; none: its own alone. */
-const sharedAccounts = (runtime: Runtime, profile: SessionProfile) =>
-	profile.id === undefined
+const sharedAccounts = (at: ProfileOnMachine) =>
+	at.profile.id === undefined
 		? []
-		: (accounts?.sharedBy({ machine: runtime.id, profile: profile.id }) ?? []);
+		: (accounts?.sharedBy({ machine: at.runtime.id, profile: at.profile.id }) ??
+			[]);
 
 /**
  * The newest session files in `$1` — down to depth `$2`: 1 for one project's
@@ -190,20 +192,16 @@ export function claudeRepositoryProjects(
  * that holds it, which it names. The copies left in the others are not listed.
  */
 export async function listClaudeSessions(
-	runtime: Runtime,
-	profile: SessionProfile,
-	cwd: string,
-	scope: SessionScope,
-	repository?: RepositoryWorktrees,
+	at: ProfileOnMachine,
+	asked: SessionsAsked,
 ): Promise<readonly PastSession[]> {
-	const shared = sharedAccounts(runtime, profile);
+	const { runtime } = at;
+	const shared = sharedAccounts(at);
 	if (shared.length === 0)
 		return listedIn(
 			runtime,
-			await claudeConfigDirectory(runtime, profile),
-			cwd,
-			scope,
-			repository,
+			await claudeConfigDirectory(runtime, at.profile),
+			asked,
 		);
 	const listed = await Promise.all(
 		shared.map(async ({ id, configDir }) =>
@@ -211,9 +209,7 @@ export async function listClaudeSessions(
 				await listedIn(
 					runtime,
 					configDir,
-					cwd,
-					scope,
-					repository,
+					asked,
 					(session, project) => accounts?.holding(session, project)?.id === id,
 				)
 			).map((session) => ({ ...session, account: id })),
@@ -226,9 +222,7 @@ export async function listClaudeSessions(
 async function listedIn(
 	runtime: Runtime,
 	configDir: string,
-	cwd: string,
-	scope: SessionScope,
-	repository: RepositoryWorktrees | undefined,
+	{ cwd, scope, repository }: SessionsAsked,
 	holds?: (session: SessionId, project: string) => boolean,
 ): Promise<readonly PastSession[]> {
 	const here = `${claudeProjects(configDir)}/${claudeProjectName(cwd)}`;
@@ -250,7 +244,7 @@ async function listedIn(
 		cancel: new CancellationToken(),
 		limits: {
 			stdoutBytes: 8 * 1024 * 1024,
-			stderrBytes: 16 * 1024,
+			stderrBytes: STDERR_KEPT,
 			overflow: {
 				kind: "fail",
 				failure: () =>
@@ -305,7 +299,7 @@ export function parseClaudeListing(
 		const first = candidates.slice(0, Number(count)).flatMap((line) => {
 			const record = listedRecord(id, line);
 			const said = record === undefined ? undefined : recordedWords(record);
-			return said?.who === "person" ? [said.text] : [];
+			return said?.role === "person" ? [said.text] : [];
 		})[0];
 		const title = titleOf(id, namedLine, generatedLine, first);
 		// A file with no message a person wrote is a session nobody can go on
@@ -314,14 +308,8 @@ export function parseClaudeListing(
 		// Claude finds a session by the directory its file is kept under,
 		// whatever its lines say.
 		const resumableHere = folder === "." || folder === `./${project}`;
-		const ran = cwdField
-			? (JSON.parse(`{${cwdField}}`) as { cwd: string }).cwd
-			: resumableHere
-				? cwd
-				: undefined;
-		const branch = branchField
-			? (JSON.parse(`{${branchField}}`) as { gitBranch: string }).gitBranch
-			: "";
+		const ran = listedWord(id, cwdField) ?? (resumableHere ? cwd : undefined);
+		const branch = listedWord(id, branchField);
 		sessions.push({
 			id,
 			title: clippedLine(title),
@@ -333,6 +321,16 @@ export function parseClaudeListing(
 		});
 	}
 	return sessions;
+}
+
+/** The words of the field (`"cwd":"…"`) the listing picked out of session `id`'s file; undefined for none. */
+function listedWord(
+	id: SessionId,
+	field: string | undefined,
+): string | undefined {
+	if (!field) return undefined;
+	const [word] = Object.values(listedRecord(id, `{${field}}`) ?? {});
+	return typeof word === "string" ? word : undefined;
 }
 
 /**
@@ -388,24 +386,24 @@ function recordText(
 /**
  * Whether Claude still keeps session `session` for `root`: its file is there.
  *
- * What `Cmd+Q Shift+T` asks before it starts a closed Agent again on its
+ * What `Cmd+Q Cmd+Shift+T` asks before it starts a closed Agent again on its
  * session (`model/recentlyClosed.ts`), so a session that is gone is said
  * rather than handed to a CLI that would refuse it in a pane. Codex keeps
  * threads where no cheap question finds them; its launch says so itself.
  */
 export async function claudeSessionPresent(
-	runtime: Runtime,
-	profile: SessionProfile,
+	at: ProfileOnMachine,
 	root: string,
 	session: SessionId,
 ): Promise<boolean> {
+	const { runtime } = at;
 	// A folder that is gone has no real path: Claude kept the session under
 	// the path it ran in, which is the one given.
 	const real =
 		(await runtime.stat(root)) === "absent"
 			? root
 			: await runtime.realpath(root);
-	const directory = await claudeSessionProject(runtime, profile, real, session);
+	const directory = await claudeSessionProject(at, real, session);
 	return (await runtime.stat(claudeSessionFile(directory, session))) === "file";
 }
 
@@ -440,13 +438,13 @@ from="${claudeSessionFolder("$1", "$3")}" to="${claudeSessionFolder("$2", "$3")}
  * made in the config dir that holds the session.
  */
 export async function carryClaudeSession(
-	runtime: Runtime,
-	profile: SessionProfile,
+	at: ProfileOnMachine,
 	from: string,
 	to: string,
 	session: SessionId,
 ): Promise<void> {
-	const source = await claudeSessionProject(runtime, profile, from, session);
+	const { runtime } = at;
+	const source = await claudeSessionProject(at, from, session);
 	const target = `${parentPath(source)}/${claudeProjectName(await runtime.realpath(to))}`;
 	if (source === target) return;
 	const what = `DevHub は Claude のセッション ${session} を ${to} に移せませんでした`;

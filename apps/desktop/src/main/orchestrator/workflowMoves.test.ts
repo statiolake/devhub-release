@@ -1,3 +1,4 @@
+import { itemAt } from "../../model/github.testKit.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { escalationId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
@@ -14,10 +15,13 @@ import {
 	ISSUE_URL,
 	world,
 	issue,
-	REC,
 	REVIEW_BODY,
+	taskWithMember,
+	toldTo,
+	aRaise,
 } from "./orchestratorWorld.testKit.js";
 import { laneIs } from "../../model/projectWorkflow.testKit.js";
+import { taskWireOf } from "./boardWire.testKit.js";
 
 describe("a blocked task starts as any other: DevHub moves no lane", () => {
 	const blocked = () => issue({ boards: [{ ref: "acme/7", lane: "Blocked" }] });
@@ -32,7 +36,10 @@ describe("a blocked task starts as any other: DevHub moves no lane", () => {
 				return Promise.resolve("started");
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "API", issue: ISSUE_URL });
+		const task = run.service.tasks.newTask({
+			title: "API",
+			issue: itemAt(ISSUE_URL),
+		});
 		run.service.memberWords.runBackground(task.id, newAgent(task.id));
 		await loopTurn();
 		expect(started).toEqual([task.id]);
@@ -40,9 +47,8 @@ describe("a blocked task starts as any other: DevHub moves no lane", () => {
 
 	it("has no port or method that writes a lane", () => {
 		const run = world({ items: [blocked()], blockingLanes: ["Blocked"] });
-		const service = run.service as unknown as Record<string, unknown>;
 		for (const name of ["moveCard", "refuseBlockedStart", "tasksWithCard"])
-			expect(service[name]).toBeUndefined();
+			expect(name in run.service).toBe(false);
 	});
 });
 
@@ -101,9 +107,8 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 				writes.push(change);
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "A", issue: ISSUE_URL });
+		const task = taskWithMember(run, { title: "A", issue: itemAt(ISSUE_URL) });
 		// Its member, idle: a task with none has its start_member first.
-		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.observe();
 		/** Someone (an agent's `gh`, the person in GitHub's UI) moves the card. */
 		const move = async (name: string, state: "open" | "closed" = "open") => {
@@ -113,21 +118,14 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		};
 		const approve = (step: string) =>
 			run.store.approve(task.id, step, { escalation: escalationId(99), at: 1 });
-		const state = () =>
-			run.service.board.taskWire(run.store.task(task.id)!).workflow;
+		const state = () => taskWireOf(run, task.id).workflow;
 		/** The leader told of the move: its `workflow_unmatched`, as DevHub read it. */
 		const told = () =>
-			run.to
-				.filter(
-					(one) =>
-						one.agent === ORCH && one.text.includes("[workflow_unmatched]"),
-				)
-				.map((one) => one.text);
+			toldTo(run, ORCH, "[workflow_unmatched]").map((one) => one.text);
 		/** The move's row: the leader's, never the member's. */
 		const guardRows = () =>
 			rowsOf(run.store.rows(), task.id).filter(
-				(one) =>
-					one.kind === "workflow_unmatched" && one.marks.startsWith('["guard"'),
+				(one) => one.kind === "workflow_unmatched" && one.marks !== null,
 			);
 		/**
 		 * The leader's turn about the task (its `start_member`, the notice)
@@ -177,11 +175,7 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		await quiet();
 		expect(guardRows()).toHaveLength(1);
 		expect(guardRows()[0]!.rungs?.map((one) => one.to)).toEqual(["leader"]);
-		expect(
-			run.to.filter(
-				(one) => one.agent === WORKER && one.text.includes("承認なしで"),
-			),
-		).toEqual([]);
+		expect(toldTo(run, WORKER, "承認なしで")).toEqual([]);
 		// The same move standing: said once, never written, on every reading;
 		// the leader's turn over and the move still there, the master's rung —
 		// a blocking trouble raised by rule.
@@ -227,11 +221,7 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		await quiet();
 		expect(writes).toEqual([]);
 		expect(memberKeys(run, task.id)).toEqual([]);
-		expect(
-			run.to.filter(
-				(one) => one.agent === WORKER && one.text.includes("承認なしで"),
-			),
-		).toEqual([]);
+		expect(toldTo(run, WORKER, "承認なしで")).toEqual([]);
 		expect(told()).toHaveLength(1);
 	});
 
@@ -239,15 +229,14 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		const { run, task, writes, move, told, quiet } = guarded("Workbench");
 		// The leader's, straight to the board (a member's goes through the
 		// leader's screening turn first, its own event).
-		const report = run.raiseDraft({
-			origin: "leader",
-			kind: "approval",
-			step: "merge",
-			recommendation: REC,
-			taskId: task.id,
-			title: "マージしてよいか",
-			markdown: REVIEW_BODY,
-		});
+		const report = run.raiseDraft(
+			aRaise(task.id, {
+				kind: "approval",
+				step: "merge",
+				title: "マージしてよいか",
+				markdown: REVIEW_BODY,
+			}),
+		);
 		await move("Merge");
 		await quiet();
 		expect(writes).toEqual([]);

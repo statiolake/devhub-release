@@ -23,21 +23,21 @@ import {
 	run,
 	withFakeSsh,
 } from "./sshRuntime.testKit.js";
-import { OperationDeadline } from "../terminal/command.js";
-import { CancellationToken } from "../terminal/ports.js";
 import { errorWire } from "../../model/failure.js";
 import { resolveAgentProfile } from "../shell/agentProfileCommand.js";
 import { parseLoginEnvironment } from "./remoteShellRuntime.js";
 import { launchScriptText } from "../terminal/launchScripts.js";
 import { existsSync } from "node:fs";
+import { SWEEP_MINUTES } from "../../model/profileSecrets.js";
 import {
 	placeSecret,
 	profileProcess,
-	SWEEP_MINUTES,
 	withSecretReader,
 } from "../secrets/secretLaunch.js";
 import { SecretValue } from "../secrets/secretValue.js";
 import { spawnSync } from "node:child_process";
+import { anExec } from "./runtime.testKit.js";
+import { shellProgram } from "../../model/scratch.testKit.js";
 
 withFakeSsh();
 
@@ -56,11 +56,8 @@ describe("the login environment on the host", () => {
 	let shells: string;
 
 	/** A `$SHELL` that answers `-lc` with a fixed listing, or refuses to. */
-	async function loginShell(name: string, body: string): Promise<string> {
-		const path = join(shells, name);
-		await writeFile(path, `#!/bin/sh\n${body}\n`, { mode: 0o700 });
-		await chmod(path, 0o700);
-		return path;
+	function loginShell(name: string, body: string): string {
+		return shellProgram(join(shells, name), body);
 	}
 
 	function runtimeWithShell(
@@ -87,7 +84,7 @@ describe("the login environment on the host", () => {
 	].join("\n");
 
 	it("puts the login shell's own PATH on every command DevHub runs there", async () => {
-		const runtime = runtimeWithShell(await loginShell("answers", ANSWERS));
+		const runtime = runtimeWithShell(loginShell("answers", ANSWERS));
 		const result = await run(runtime, [
 			"/bin/sh",
 			"-c",
@@ -101,7 +98,7 @@ describe("the login environment on the host", () => {
 	// They describe the login that was read, not the command about to run, and
 	// each of them is set correctly by whatever opens the next channel.
 	it("leaves behind the variables that belonged to the login, not the host", async () => {
-		const runtime = runtimeWithShell(await loginShell("answers", ANSWERS));
+		const runtime = runtimeWithShell(loginShell("answers", ANSWERS));
 		const result = await run(runtime, [
 			"/bin/sh",
 			"-c",
@@ -112,22 +109,16 @@ describe("the login environment on the host", () => {
 
 	it("runs a program in the whole environment its caller names, nothing of the login's under it", async () => {
 		const runtime = runtimeWithShell(
-			await loginShell(
+			loginShell(
 				"answers",
 				ANSWERS.replace("LANG=en_US.UTF-8", "EDITOR=of-the-login"),
 			),
 		);
-		const result = await runtime.exec({
-			argv: ["/bin/sh", "-c", 'printf "%s|%s" "$PATH" "${EDITOR:-none}"'],
-			env: { PATH: "/only/this" },
-			deadline: OperationDeadline.in(10_000),
-			cancel: new CancellationToken(),
-			limits: {
-				stdoutBytes: 4096,
-				stderrBytes: 4096,
-				overflow: { kind: "truncate" },
-			},
-		});
+		const result = await runtime.exec(
+			anExec(["/bin/sh", "-c", 'printf "%s|%s" "$PATH" "${EDITOR:-none}"'], {
+				env: { PATH: "/only/this" },
+			}),
+		);
 		expect(result.stdout.toString("utf8")).toBe("/only/this|none");
 	});
 
@@ -135,7 +126,7 @@ describe("the login environment on the host", () => {
 	// person's tokens are — but "which variables is DevHub putting on every
 	// command" is the question a wrong PATH raises, and names answer it.
 	it("says which variables it carries and never what is in them", async () => {
-		const runtime = runtimeWithShell(await loginShell("answers", ANSWERS));
+		const runtime = runtimeWithShell(loginShell("answers", ANSWERS));
 		await run(runtime, ["/bin/sh", "-c", ":"]);
 		const reading = runtime.reading();
 		expect(reading.loginEnvironmentNames).toEqual(["LANG", "PATH"]);
@@ -146,7 +137,7 @@ describe("the login environment on the host", () => {
 	// appliance — and the answer has to come from somewhere else rather than
 	// from nowhere.
 	it("falls back to /bin/sh when the person's own shell cannot answer", async () => {
-		const refuses = await loginShell(
+		const refuses = loginShell(
 			"refuses",
 			`printf '%s\\n' "$*" >> "$DEVHUB_LOGIN_LOG"\nexit 1`,
 		);
@@ -161,7 +152,7 @@ describe("the login environment on the host", () => {
 	// Not a swallow and not a guess: a machine whose login environment DevHub
 	// could not read is a machine it cannot say where the programs are on.
 	it("refuses the machine by name when no shell will say what its PATH is", async () => {
-		const runtime = runtimeWithShell(await loginShell("answers", ANSWERS), {
+		const runtime = runtimeWithShell(loginShell("answers", ANSWERS), {
 			DEVHUB_FAKE_NO_ENV: "yes",
 		});
 		await expect(run(runtime, ["/bin/sh", "-c", ":"])).rejects.toThrow(
@@ -179,10 +170,9 @@ describe("the login environment on the host", () => {
 
 	it("resolves a configured program under that PATH, to an absolute path", async () => {
 		const widget = join(shells, "widget");
-		await writeFile(widget, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-		await chmod(widget, 0o700);
+		shellProgram(widget, "exit 0");
 		const runtime = runtimeWithShell(
-			await loginShell(
+			loginShell(
 				"found",
 				`case "$2" in 'env -0') printf 'PATH=%s\\0' ${JSON.stringify(shells)}; exit 0;; esac\nexit 1`,
 			),
@@ -197,10 +187,9 @@ describe("the login environment on the host", () => {
 	// decides, and the launch PATH handed in from this Mac names nothing there.
 	it("resolves an Agent profile's command under the host's PATH, not this Mac's", async () => {
 		const agent = join(shells, "host-agent");
-		await writeFile(agent, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-		await chmod(agent, 0o700);
+		shellProgram(agent, "exit 0");
 		const runtime = runtimeWithShell(
-			await loginShell(
+			loginShell(
 				"agent",
 				`case "$2" in 'env -0') printf 'PATH=%s\\0' ${JSON.stringify(shells)}; exit 0;; esac\nexit 1`,
 			),
@@ -209,19 +198,18 @@ describe("the login environment on the host", () => {
 			await resolveAgentProfile(
 				runtime,
 				{ command: "host-agent", args: ["--profile"] },
-				["--extra"],
 				"/nonexistent/mac-only/bin",
 			),
 		).toEqual({
 			kind: "resolved",
-			profile: { command: agent, args: ["--profile", "--extra"] },
+			profile: { command: agent, args: ["--profile"] },
 		});
 	});
 
 	// The directories are the *host's*, in the host's own order, which is the
 	// fact a person is missing when the answer on their Mac looked fine.
 	it("names the host's own search path when the program is not there", async () => {
-		const runtime = runtimeWithShell(await loginShell("answers", ANSWERS));
+		const runtime = runtimeWithShell(loginShell("answers", ANSWERS));
 		expect(await runtime.resolveProgram("widget", "")).toEqual({
 			kind: "unavailable",
 			configured: "widget",
@@ -319,7 +307,7 @@ describe("the scratch directory on a host", () => {
 		await mkdir(directory, { recursive: true });
 		await chmod(directory, 0o755);
 		await expect(runtimeHere().scratchDirectory()).rejects.toThrow(
-			/ほかの人が読み書きできないフォルダ \(mode 0700\).*drwxr-xr-x.*chmod 700 .* で権限を直してください/u,
+			/mode 0700.*drwxr-xr-x.*ls -lA .*chmod 700 /u,
 		);
 		expect((await stat(directory)).mode & 0o777).toBe(0o755);
 	});
@@ -336,7 +324,7 @@ describe("the scratch directory on a host", () => {
 		await expect(runtimeHere().scratchDirectory()).resolves.toBe(directory);
 		await chmod(directory, 0o2750);
 		await expect(runtimeHere().scratchDirectory()).rejects.toThrow(
-			/chmod 700 .* で権限を直してください/u,
+			/chmod 700 /u,
 		);
 	});
 
@@ -400,7 +388,7 @@ describe("the scratch directory on a host", () => {
 			await chmod(directory, 0o755);
 			await expect(
 				placeSecret(runtimeHere(), FILE, new SecretValue(VALUE)),
-			).rejects.toThrow(/chmod 700 .* で権限を直してください/u);
+			).rejects.toThrow(/chmod 700 /u);
 			expect((await stat(directory)).mode & 0o777).toBe(0o755);
 			expect(existsSync(join(directory, FILE))).toBe(false);
 		});
@@ -434,14 +422,14 @@ describe("the scratch directory on a host", () => {
 		});
 	});
 
-	it("refuses a symlink in its place", async () => {
+	it("refuses a link in its place, even to a folder of its own", async () => {
 		const elsewhere = join(remoteHome, "elsewhere");
 		await mkdir(elsewhere, { mode: 0o700 });
 		await chmod(elsewhere, 0o700);
 		await mkdir(join(remoteHome, ".devhub"));
 		await symlink(elsewhere, join(remoteHome, ".devhub", "tmp"));
 		await expect(runtimeHere().scratchDirectory()).rejects.toThrow(
-			/フォルダの場所にあるのはリンクかファイルです: l.*ほかへ移せば/u,
+			/にあるのはリンクです（l.*ほかへ移せば/u,
 		);
 	});
 });

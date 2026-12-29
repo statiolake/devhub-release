@@ -5,6 +5,7 @@
  * once the pages are closed is `appControllerQuit.test.ts`'s.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { unreadFile } from "../storage/fileSaid.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RPC_ERRORS, RpcError } from "../../ipc/extensionHost.js";
@@ -258,7 +259,7 @@ describe("a command that did not run", () => {
 	});
 
 	it("offers 「再試行」 for what may go another time, and none under a refusal", () => {
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		const offered = (failure: unknown) =>
 			commandFailure(failure, "コマンド", { retry: vi.fn() }).actions?.map(
 				(one) => one.label,
@@ -268,7 +269,7 @@ describe("a command that did not run", () => {
 	});
 
 	it("keeps the program's words out of the sentence otherwise", () => {
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		expect(commandFailure(new Error("EPIPE"), "コマンド")).toMatchObject({
 			summary: "コマンドに失敗しました。",
 			technical: "EPIPE",

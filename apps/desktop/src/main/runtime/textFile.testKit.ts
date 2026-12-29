@@ -22,7 +22,7 @@ export function readsTexts(
 		if (found === undefined) return { kind: "absent" };
 		const bytes = Buffer.from(found, "utf8");
 		return bytes.length > atMost
-			? { kind: "large", size: bytes.length }
+			? { kind: "large", bytes: bytes.length }
 			: { kind: "bytes", bytes };
 	};
 }

@@ -7,13 +7,13 @@
 import type { ChangeContext, OperatorTarget } from "../context";
 import { defineOperator } from "../registry";
 import { onLine } from "../options/startofline";
-import { editLines, targetsValue } from "../targets";
-import { indentOf } from "../text";
+import { targetsValue, replaceLines } from "../targets";
+import { isInIndent, isBlankLine } from "../text";
 import { isEmptyRange } from "../types";
 
 /**
  * `:help d`: a characterwise delete over more than one line that starts at or
- * before the first non-blank and ends at the end of a line is linewise: a
+ * before the first non-blank and has only blanks after it on its last line is linewise: a
  * motion's or a text object's, never a visual selection's or its `.` repeat's
  * (both `visual`) or a forced one's (`dvj`), as Vim's `op_delete`
  * (`!oap->is_VIsual && oap->motion_force == NUL`).
@@ -28,13 +28,12 @@ export function asDeleted(
   const start = ctx.buffer.getLineContent(range.startLineNumber);
   const end = ctx.buffer.getLineContent(range.endLineNumber);
   if (
-    range.startColumn <= indentOf(start).length + 1 &&
-    range.endColumn > end.length
+    isInIndent(start, range.startColumn) &&
+    isBlankLine(end.slice(range.endColumn - 1))
   ) {
     return {
       type: "line",
-      startLine: range.startLineNumber,
-      endLine: range.endLineNumber,
+      lines: { start: range.startLineNumber, end: range.endLineNumber },
       cursor: target.cursor,
       start: target.start,
       motion: target.motion,
@@ -76,10 +75,10 @@ function runsToEnd(
   let next = lines + 1;
   for (let i = targets.length - 1; i >= 0; i--) {
     const t = targets[i];
-    if (t.type !== "line" || t.endLine !== next - 1) break;
+    if (t.type !== "line" || t.lines.end !== next - 1) break;
     parts[i] = { first: true };
     if (i + 1 < targets.length && parts[i + 1]) parts[i + 1] = { first: false };
-    next = t.startLine;
+    next = t.lines.start;
   }
   return parts;
 }
@@ -101,7 +100,7 @@ export function deleteTarget(
     ctx.placeCursor(target.cursor, target.start);
     return;
   }
-  const { startLine, endLine } = target;
+  const { start: startLine, end: endLine } = target.lines;
   if (run) {
     const before = run.first && startLine > 1;
     ctx.edit(
@@ -112,8 +111,9 @@ export function deleteTarget(
         endColumn: endLine === lines ? ctx.buffer.getLineMaxColumn(endLine) : 1,
       },
       "",
+      { first: 0, count: 0 },
     );
-  } else editLines(ctx, startLine, endLine, []);
+  } else replaceLines(ctx, target.lines, []);
   // On the line that is now there.
   ctx.placeCursor(target.cursor, onLine(ctx, target.cursor, startLine));
 }

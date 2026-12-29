@@ -36,7 +36,12 @@
 
 import { isRecord, stringsIn } from "../../record.js";
 import { taskId } from "../../orchestrationIds.js";
-import { gitHubUrlKey, linkName, isPullKey } from "../../github.js";
+import {
+  type GitHubItem,
+  gitHubItemUrl,
+  linkName,
+  parseGitHubItemUrl,
+} from "../../github.js";
 import { TITLE_LIMIT } from "../../escalationChecks.js";
 import { type PlanEdge, taskRef } from "../../plan.js";
 import {
@@ -45,8 +50,17 @@ import {
   resolvePriority,
 } from "../../priority.js";
 import { withOneOffs } from "../../row.js";
-import { checkIssueUrl, checkPullUrl, type Task } from "../../tasks.js";
-import type { TasksFile } from "../../tasksFile.js";
+import type { Task } from "../../tasks.js";
+import type { TasksFile, ToldTasks } from "../../tasksFile.js";
+
+/** What this file kept a link by: the address of the page it names, an Issue's or a pull request's. */
+function pageKey(link: string): string | undefined {
+  const item = parseGitHubItemUrl(link);
+  return item === undefined ? undefined : gitHubItemUrl(item).toLowerCase();
+}
+
+const isPullKey = (key: string): boolean =>
+  parseGitHubItemUrl(key)?.kind === "pull";
 
 /** A stored task's links from before, as read from the file. */
 interface LegacyLinks {
@@ -78,10 +92,9 @@ function legacyOf(parsed: unknown): Map<number, LegacyLinks> {
     if (isRecord(relations) && Array.isArray(relations["under"]))
       for (const each of relations["under"]) {
         if (!isRecord(each)) continue;
-        const pr =
-          typeof each["pr"] === "string" ? gitHubUrlKey(each["pr"]) : "";
+        const pr = typeof each["pr"] === "string" ? pageKey(each["pr"]) : "";
         const issue =
-          typeof each["issue"] === "string" ? gitHubUrlKey(each["issue"]) : "";
+          typeof each["issue"] === "string" ? pageKey(each["issue"]) : "";
         if (
           pr !== undefined &&
           issue !== undefined &&
@@ -95,13 +108,10 @@ function legacyOf(parsed: unknown): Map<number, LegacyLinks> {
   return out;
 }
 
-/** What the migration did, for the store and the main leader. */
-export interface LinkMigration {
-  readonly file: TasksFile;
+/** What the migration did, for the store and the main leader; `said` is for the log: what was converted, then each thing dropped. */
+export interface LinkMigration extends ToldTasks {
   /** A line per change, for the main leader (`links_changed`). */
   readonly notices: readonly string[];
-  /** A line for the log: what was converted, then each thing dropped. */
-  readonly said: readonly string[];
 }
 
 /**
@@ -127,16 +137,20 @@ export function withOneIssuePerTask(
    * keeps them (the pull-request sync settles them against GitHub); any
    * other drops them, each said.
    */
-  const settle = (task: Task, issue: string | undefined, prs: string[]) => {
+  const settle = (
+    task: Task,
+    issue: GitHubItem | undefined,
+    prs: readonly GitHubItem[],
+  ) => {
     const keeps = issue !== undefined;
     if (!keeps)
       for (const pr of prs)
         dropped.push(
-          `%${String(task.id)}'s pull request ${pr} was dropped: the task has no Issue, and which Issue the pull request closes cannot be read without GitHub; the task starts with no pull requests.`,
+          `%${String(task.id)}'s pull request ${gitHubItemUrl(pr)} was dropped: the task has no Issue, and which Issue the pull request closes cannot be read without GitHub; the task starts with no pull requests.`,
         );
     return {
       ...task,
-      ...(issue === undefined ? {} : { issue: checkIssueUrl(issue) }),
+      ...(issue === undefined ? {} : { issue }),
       pulls: keeps ? prs : [],
     };
   };
@@ -147,18 +161,15 @@ export function withOneIssuePerTask(
     const issues: string[] = [];
     const prs: string[] = [];
     const other: string[] = [];
-    const urls = new Map<string, string>();
+    const items = new Map<string, GitHubItem>();
     for (const link of old.links) {
-      const key = gitHubUrlKey(link);
-      if (key === undefined) {
+      const item = parseGitHubItemUrl(link);
+      const key = pageKey(link);
+      if (item === undefined || key === undefined) {
         other.push(link);
         continue;
       }
-      if (!urls.has(key))
-        urls.set(
-          key,
-          isPullKey(key) ? checkPullUrl(link) : checkIssueUrl(link),
-        );
+      if (!items.has(key)) items.set(key, item);
       const list = isPullKey(key) ? prs : issues;
       if (!list.includes(key)) list.push(key);
     }
@@ -179,7 +190,7 @@ export function withOneIssuePerTask(
         `%${String(original.id)}'s ${String(old.labels)} link label(s) were dropped: links have no labels now.`,
       );
     }
-    const url = (key: string) => urls.get(key)!;
+    const item = (key: string) => items.get(key)!;
     // The first Issue stays; each further one is a task of its own.
     const keptPrs = prs.filter((pr) => {
       const under = old.under.get(pr);
@@ -189,8 +200,8 @@ export function withOneIssuePerTask(
     });
     let kept = settle(
       { ...original, pulls: [] },
-      issues[0] === undefined ? undefined : url(issues[0]),
-      keptPrs.map(url),
+      issues[0] === undefined ? undefined : item(issues[0]),
+      keptPrs.map(item),
     );
     if (issues.length === 0 && prs.length > 0)
       notices.push(
@@ -228,8 +239,8 @@ export function withOneIssuePerTask(
           updatedAt: now,
           priority,
         },
-        url(issue),
-        prs.filter((pr) => old.under.get(pr) === issue).map(url),
+        item(issue),
+        prs.filter((pr) => old.under.get(pr) === issue).map(item),
       );
       tasks = [...tasks, task];
       anchor = id;

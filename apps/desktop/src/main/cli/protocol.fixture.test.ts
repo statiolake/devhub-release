@@ -61,6 +61,7 @@ const ANSWERS: {
 	starting: { ok: true, message: "DevHub is starting.", starting: true },
 };
 const HELD: ControlHeld = { held: true };
+const HELD_FOR: ControlHeld = { held: true, message: "答えを待っています。" };
 
 /** The fields of each of a union's kinds. */
 type FieldOf<T> = T extends unknown ? keyof T : never;
@@ -101,6 +102,30 @@ const KNOWN = {
 			{ code: null, signal: "SIGTERM" },
 			{ code: null, signal: "SIGKILL" },
 		] satisfies ProgramEnded[],
+		// Those a program ends by on either system a hub runs on.
+		signals: [
+			"SIGHUP",
+			"SIGINT",
+			"SIGQUIT",
+			"SIGILL",
+			"SIGTRAP",
+			"SIGABRT",
+			"SIGBUS",
+			"SIGFPE",
+			"SIGKILL",
+			"SIGUSR1",
+			"SIGSEGV",
+			"SIGUSR2",
+			"SIGPIPE",
+			"SIGALRM",
+			"SIGTERM",
+			"SIGXCPU",
+			"SIGXFSZ",
+			"SIGVTALRM",
+			"SIGPROF",
+			"SIGIO",
+			"SIGSYS",
+		] satisfies NodeJS.Signals[],
 	},
 	peerCommand: PEER_COMMAND,
 };
@@ -140,7 +165,7 @@ const asLines = (values: readonly unknown[]) =>
 
 describe("what the app says, and what both know", () => {
 	it.each([
-		["answers.jsonl", asLines([HELD, ...Object.values(ANSWERS)])],
+		["answers.jsonl", asLines([HELD, HELD_FOR, ...Object.values(ANSWERS)])],
 		["frames.jsonl", asLines(Object.values(FRAMES))],
 		["paths.jsonl", asLines(PATHS)],
 		["help.jsonl", asLines(HELP)],

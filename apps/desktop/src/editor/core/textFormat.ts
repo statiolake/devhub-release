@@ -27,6 +27,8 @@
 
 import type { EditorSettingValue } from "../../model/editorSettings";
 import { GRAPHEMES } from "../../model/graphemes";
+import type { TextSpan } from "../../model/textParts";
+import type { IndentOptions } from "./buffer";
 import type { Language } from "./languageFeatures";
 import {
   cellsAt,
@@ -35,6 +37,7 @@ import {
   isBlank,
   isBlankLine,
   lastGraphemeStart,
+  withoutIndent,
   withoutTrailingBlanks,
   blanksTo,
 } from "./text";
@@ -57,10 +60,8 @@ export type JoinMultibyte =
   EditorSettingValue<"editor.join_space_at_multibyte">;
 
 /** The settings in effect (`options/formatoptions.ts` `formatSettings`). */
-export interface FormatSettings {
+export interface FormatSettings extends Omit<IndentOptions, "indentSize"> {
   readonly textWidth: number;
-  readonly tabSize: number;
-  readonly insertSpaces: boolean;
   /** The comment tokens of the language (`commentTokens`). */
   readonly tokens: readonly string[];
   readonly joinSpaces: boolean;
@@ -84,21 +85,19 @@ export interface FormatSettings {
 const cp = (g: string | undefined) => (g ? (g.codePointAt(0) ?? 0) : 0);
 
 /** No line may start with these (Neovim's `utf_allow_break_before`). */
-const NO_BREAK_BEFORE = new Set(
-  [
-    ..."!%),:;>?]}",
-    "’”†‡…‰‱‼⁇⁈⁉℃℉",
-    "、。〉》」』】〕〗〙〛",
+const NO_BREAK_BEFORE = codePoints(
+  "!%),:;>?]}" +
+    "’”†‡…‰‱‼⁇⁈⁉℃℉" +
+    "、。〉》」』】〕〗〙〛" +
     "！），．：；？］｝",
-  ]
-    .join("")
-    .split("")
-    .map((c) => c.codePointAt(0) ?? 0),
 );
 /** No line may end with these (Neovim's `utf_allow_break_after`). */
-const NO_BREAK_AFTER = new Set(
-  "([<`{‘“〈《「『【〔〖〘〚（［｛".split("").map((c) => c.codePointAt(0) ?? 0),
-);
+const NO_BREAK_AFTER = codePoints("([<`{‘“〈《「『【〔〖〘〚（［｛");
+
+/** The code points `text` is written with. */
+function codePoints(text: string): ReadonlySet<number> {
+  return new Set(Array.from(text, cp));
+}
 
 const allowBefore = (c: number) => !NO_BREAK_BEFORE.has(c);
 
@@ -138,14 +137,10 @@ export function commentTokens(language: Language): readonly string[] {
     : DEFAULT_TOKENS;
 }
 
-/** A line's comment leader. */
-export interface Leader {
-  /** Where it starts: the indent's length. */
-  readonly start: number;
+/** A line's comment leader: from the indent's end to past the token and the blanks after it. */
+export interface Leader extends TextSpan {
   /** The token as written (`//`, `///`, `//!`). */
   readonly token: string;
-  /** Where the leader ends: after the token and the blanks after it. */
-  readonly end: number;
 }
 
 /** The token of `tokens` written at `at` in `line`, with its repeats and a `!`. */
@@ -373,12 +368,6 @@ class Cells {
   }
 }
 
-/** The break `findBreak` chose: the blanks `[start, end)` it replaces (none between two characters). */
-export interface Break {
-  readonly start: number;
-  readonly end: number;
-}
-
 /**
  * Where a line breaks (Neovim's `internal_format`), scanning back from the
  * character at `startPos` (the one typed, or the line's last): the
@@ -386,7 +375,8 @@ export interface Break {
  * leftmost there is; never inside the leader (`leaderEnd`), never before
  * the line's first text. `undefined`: no break (a word with nothing to
  * break at; or, with `hang`, a closing punctuation typed just past the
- * width, which waits for the next character). Offsets are the line's.
+ * width, which waits for the next character). The answer is the blanks of
+ * the line that the break replaces, empty between two characters.
  */
 export function findBreak(
   line: string,
@@ -395,7 +385,7 @@ export function findBreak(
   width: number,
   tabSize: number,
   rules: BreakRules,
-): Break | undefined {
+): TextSpan | undefined {
   return breakIn(
     new Cells("", line, 0, tabSize),
     startPos,
@@ -411,7 +401,7 @@ function breakIn(
   leaderEnd: number,
   width: number,
   rules: BreakRules,
-): Break | undefined {
+): TextSpan | undefined {
   // Only the first `width` cells can hold a break that fits: the scan
   // starts just past them, and further right only when nothing is found
   // there (a word longer than the width), so a long line costs its width.
@@ -439,9 +429,9 @@ function scanBack(
   leaderEnd: number,
   width: number,
   rules: BreakRules,
-): Break | "none" | "postpone" {
+): TextSpan | "none" | "postpone" {
   const fits = (k: number) => cells.cellsBefore(k) <= width;
-  let found: Break | undefined;
+  let found: TextSpan | undefined;
   let skip = -1;
   let k = from;
   for (;;) {
@@ -532,11 +522,16 @@ export function indentOfCells(
     : "\t".repeat(tabs) + " ".repeat(end % tabSize);
 }
 
+/** `text`'s indent written anew for the settings: as wide, whatever blanks it is of. */
+export const indentAnew = (
+  text: string,
+  { tabSize, insertSpaces }: Pick<FormatSettings, "tabSize" | "insertSpaces">,
+): string =>
+  indentOfCells(cellsOf(indentOf(text), tabSize), tabSize, insertSpaces);
+
 /** How a line is wrapped (`wrapLine`). */
-export interface WrapRules {
+export interface WrapRules extends Pick<FormatSettings, "tabSize" | "breaks"> {
   readonly width: number;
-  readonly tabSize: number;
-  readonly breaks: BreakRules;
   /** Where the first line's leader ends (0: none, as for text). */
   readonly leaderEnd: number;
   /** What each new line starts with: the indent, and the leader. */
@@ -590,10 +585,10 @@ export function wrapLine(
 // ---- gq ----------------------------------------------------------------------------
 
 /** Vim's default 'formatlistpat': a number, then `]` `:` `.` `)` `}` or a blank, then blanks. */
-const LIST_ITEM = /^\s*\d+[\]:.)}\t ]\s*/u;
+const LIST_ITEM = /^[ \t]*\d+[\]:.)}\t ][ \t]*/u;
 
 /** A list's dash or bullet (`fb:-` `fb:•` of Neovim's default 'comments'). */
-const BULLET = /^\s*[-•][ \t]+/u;
+const BULLET = /^[ \t]*[-•][ \t]+/u;
 
 /** What starts a list item in `body` (a line without its comment leader), with the blanks after it. */
 function itemOf(body: string, settings: FormatSettings): string | undefined {
@@ -640,7 +635,7 @@ export function formatLines(
     if (
       previous !== undefined &&
       (formattedLeader(previous, settings)?.token !== leader?.token ||
-        (settings.trailingBlank && !/[ \t]$/u.test(previous)) ||
+        (settings.trailingBlank && !isBlank(previous.at(-1))) ||
         itemOf(body, settings) !== undefined)
     )
       flush();
@@ -666,9 +661,9 @@ export function continuationPrefix(
 ): string {
   const { tabSize } = settings;
   const leaderEnd = leader?.end ?? 0;
-  const own = leader ? first.slice(0, leader.end) : indentOf(first);
+  const own = leader ? first.slice(0, leader.end) : indentAnew(first, settings);
   if (settings.secondLineIndent && second !== undefined) {
-    if (!leader) return indentOf(second);
+    if (!leader) return indentAnew(second, settings);
     const theirs = leaderAt(second, [leader.token]);
     return (
       first.slice(0, leader.start) +
@@ -692,7 +687,9 @@ function formatParagraph(
   settings: FormatSettings,
 ): string[] {
   const { tabSize } = settings;
-  const first = paragraph[0];
+  // Its indent is written anew, as Neovim's.
+  const first =
+    indentAnew(paragraph[0], settings) + withoutIndent(paragraph[0]);
   const leader = formattedLeader(first, settings);
   const leaderEnd = leader?.end ?? 0;
   const prefix = continuationPrefix(first, leader, settings, paragraph[1]);
@@ -706,7 +703,6 @@ function formatParagraph(
     const { drop, separator } = joinStep(joined, joined, text, join);
     joined += separator + text.slice(drop);
   }
-  if (!settings.trailingBlank) joined = withoutTrailingBlanks(joined);
   const { lines } = wrapLine(joined, withoutTrailingBlanks(joined).length, {
     width,
     tabSize,

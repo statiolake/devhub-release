@@ -20,6 +20,12 @@ afterEach(cleanup);
 const SVG =
   '```svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20"/></svg>\n```\n';
 
+const png = (label: string) => ({
+  mediaType: "image/png",
+  label,
+  source: { kind: "data" as const, base64: "iVBORw0KGgo=" },
+});
+
 describe("a drawing opened large", () => {
   it("opens on a click on the picture, fitted, and closes on Esc", () => {
     drawMarkdown(SVG);
@@ -105,11 +111,6 @@ describe("a drawing opened large", () => {
 });
 
 describe("a picture opened from its thumbnail", () => {
-  const png = (label: string) => ({
-    mediaType: "image/png",
-    label,
-    source: { kind: "data" as const, base64: "iVBORw0KGgo=" },
-  });
   const strip = () =>
     render(
       <ConversationActionsProvider value={fakeActions()}>
@@ -181,12 +182,6 @@ describe("a picture opened from its thumbnail", () => {
 });
 
 describe("a picture opened large, and the window's Back", () => {
-  const png = (label: string) => ({
-    mediaType: "image/png",
-    label,
-    source: { kind: "data" as const, base64: "iVBORw0KGgo=" },
-  });
-
   it("fills the window, past its own size, keeping its shape", () => {
     render(
       <ConversationActionsProvider value={fakeActions()}>
@@ -217,7 +212,7 @@ describe("a picture opened large, and the window's Back", () => {
         return Promise.resolve();
       },
       onCloseLightbox: (listener) => {
-        close = listener;
+        close = () => listener(undefined);
         return () => {
           close = undefined;
         };

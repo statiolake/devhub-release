@@ -389,7 +389,7 @@ that may not be, by the rule that refuses it, `pageOutside`). A pane too narrow
 for all of it keeps the address, the
 take-over and the new tab; the other buttons go one at a time into the menu
 beside the new tab (`LEAVES`, `shell/pageHost/BrowserToolbar.tsx`). While an
-Agent operates the page in front (**Operated pages**), the toolbar takes the accent and names it, with **引き継ぐ** (`Cmd+Q Cmd+T`);
+Agent operates its page (**Operated pages**), the toolbar takes the accent and names it, with **引き継ぐ** (`Cmd+Q Cmd+T`);
 while the person has it, the waiting colour, with **返す**, and under
 the toolbar what the Agent asked. Nothing is drawn round the page itself.
 
@@ -437,7 +437,9 @@ a page, no scroll) and which was in front, are kept in
 the ids they had, when it is next made (a pane showing one, a link, an
 Agent), each loaded only once it is shown or an Agent reaches it (**Each
 tab keeps its id across a restart**, above); a tab still loading its first
-page is kept by the address it loads, as its strip says it; a secret
+page is kept by the address it loads, as its strip says it. A blank tab
+has no page to make again and is not kept (`keptTabs`): a pane that showed
+one shows another tab of its Workspace, or goes when there is none. A secret
 container's tab is never kept, and a
 closed Workspace's are dropped.
 
@@ -1803,7 +1805,7 @@ it looks and acts (`main/browser/agentCursor.ts`):
   120 ms plus a quarter of a millisecond per pixel, at most 300 ms
   (`glideMs`; `--ease-standard`, a change of place in `docs/motion.md`);
   a move of under 8 px, and its first appearance, are at once;
-- a press is a ripple; typing is a small "typing" caret on the cursor;
+- a press is a ripple; typing is a small 「入力中」 on the cursor;
 - the element pressed or typed into gets a soft outline (a ring, no side
   bar) with its role and name as a small label, for a second;
 - a read — a snapshot, a screenshot — is a brief frame round the page.
@@ -2115,8 +2117,10 @@ One in an iframe says so before its selector:
 
 Sent comments leave the drawer at once. A delivery that fails (the Agent
 ended, the message was cancelled) puts them back, said. The pictures one
-message carries are at most 20 MB; past that a comment goes without its
-picture.
+message to an Agent carries are limited together (`MESSAGE_PICTURES_BYTES`,
+`model/messagePictures.ts`, with why); past that
+a comment goes without its picture, and the message and the drawer both say
+which, why and what to do.
 
 **For an extension.** An extension's page may ask for one element
 (`browser.pickElement`, the `browser.pick` capability;

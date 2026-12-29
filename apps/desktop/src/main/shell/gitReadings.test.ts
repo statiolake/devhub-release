@@ -3,16 +3,18 @@
  * a mock of it would only prove that this file agrees with itself.
  */
 
-import { anExecResult } from "../runtime/runtime.testKit.js";
+import { aMachine, anExecResult } from "../runtime/runtime.testKit.js";
 import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { NamedFailure } from "../../model/failure.js";
-import type { ExecRequest, ExecResult, Runtime } from "../runtime/runtime.js";
+import type { ExecRequest, ExecResult } from "../runtime/runtime.js";
 import { PortFailure } from "../terminal/ports.js";
 import { ensureWorktree, unlockWorktree } from "./gitCheckouts.js";
 import {
 	commonDirectory,
+	listWorktrees,
+	ORCHESTRATOR_LOCK_REASON,
 	parseWorktrees,
 	readAhead,
 	readBranch,
@@ -24,14 +26,13 @@ import {
 	readIndexed,
 	readDirty,
 } from "./gitReadings.js";
-import { runGit, type GitCommand } from "./git.js";
+import { runGit, type GitCommand, gitIn } from "./git.js";
 import {
 	command,
 	parent,
 	repository,
 	eachWithARepository,
 } from "./gitRepository.testKit.js";
-import { fakeOf } from "../../model/fake.testKit.js";
 
 eachWithARepository();
 
@@ -44,25 +45,26 @@ describe("what is not committed, and where a name is", () => {
 			cwd: repository,
 		});
 		await writeFile(join(repository, "kept.txt"), "work\n");
-		expect(await readDirty(command, repository)).toBe(true);
+		expect(await readDirty(gitIn(command, repository))).toBe(true);
 	});
 
 	it("is a line for each change, an untracked file's too, and none in a clean checkout", async () => {
-		expect(await readChanges(command, repository)).toEqual([]);
+		expect(await readChanges(gitIn(command, repository))).toEqual([]);
 		await writeFile(join(repository, "README"), "changed\n");
 		await writeFile(join(repository, "new"), "");
-		expect(await readChanges(command, repository)).toEqual([
-			" M README",
-			"?? new",
+		expect(await readChanges(gitIn(command, repository))).toEqual([
+			{ said: " M README", path: "README" },
+			{ said: "?? new", path: "new" },
 		]);
-		await expect(readChanges(command, parent)).rejects.toThrow();
+		await expect(readChanges(gitIn(command, parent))).rejects.toThrow();
 	});
 
 	it("is the whole commit of a branch or HEAD, and nothing for a name there is none of", async () => {
 		const head = (
 			await runGit(command, ["rev-parse", "HEAD"], { cwd: repository })
 		).trim();
-		const at = (name: string) => readCommit(command, repository, name, 10_000);
+		const at = (name: string) =>
+			readCommit(gitIn(command, repository), name, 10_000);
 		expect(await at("HEAD")).toBe(head);
 		expect(await at("main")).toBe(head);
 		expect(await at("no-such-branch")).toBeUndefined();
@@ -76,14 +78,14 @@ describe("what is not committed, and where a name is", () => {
 		await git("commit", "--allow-empty", "-m", "first");
 		const head = (await git("rev-parse", "HEAD")).trim();
 		expect(head).toHaveLength(64);
-		expect(await readCommit(command, longer, "HEAD")).toBe(head);
+		expect(await readCommit(gitIn(command, longer), "HEAD")).toBe(head);
 	});
 });
 
 describe("what is changed, file by file", () => {
 	const git = (...args: string[]) => runGit(command, args, { cwd: repository });
 	const states = async (directory = repository) =>
-		(await readGitChanges(command, directory))?.files.map(
+		(await readGitChanges(gitIn(command, directory)))?.files.map(
 			({ path, state }) => `${state} ${path}`,
 		);
 
@@ -119,7 +121,7 @@ describe("what is changed, file by file", () => {
 		await git("merge", "other").catch(() => undefined);
 		expect(await states()).toEqual(["conflict README"]);
 		expect(
-			await readIndexed(command, repository, join(repository, "README")),
+			await readIndexed(gitIn(command, repository), join(repository, "README")),
 		).toBeUndefined();
 	});
 
@@ -128,23 +130,25 @@ describe("what is changed, file by file", () => {
 		const link = join(parent, "link");
 		await symlink(repository, link);
 		const from = async (directory: string) =>
-			(await readGitChanges(command, directory))?.top;
+			(await readGitChanges(gitIn(command, directory)))?.top;
 		expect(await from(repository)).toBe(repository);
 		expect(await from(join(link, "packages", "app"))).toBe(link);
-		expect(await readGitChanges(command, parent)).toBeUndefined();
+		expect(await readGitChanges(gitIn(command, parent))).toBeUndefined();
 	});
 
 	it("reads a file as the index has it, and not again when that is the one known", async () => {
 		await writeFile(join(repository, "README"), "changed\n");
 		const path = join(repository, "README");
-		const read = await readIndexed(command, repository, path);
-		expect(read?.text).toBe("widget\n");
-		expect(await readIndexed(command, repository, path, read?.blob)).toEqual({
+		const read = await readIndexed(gitIn(command, repository), path);
+		expect(read?.bytes?.toString()).toBe("widget\n");
+		expect(
+			await readIndexed(gitIn(command, repository), path, read?.blob),
+		).toEqual({
 			blob: read?.blob,
 		});
 		await writeFile(join(repository, "new"), "");
 		expect(
-			await readIndexed(command, repository, join(repository, "new")),
+			await readIndexed(gitIn(command, repository), join(repository, "new")),
 		).toBeUndefined();
 	});
 });
@@ -196,10 +200,10 @@ describe("a git older than DevHub needs", () => {
 		);
 		await chmod(git, 0o755);
 		const old = { ...command, git };
-		await expect(commonDirectory(old, repository)).rejects.toThrow(
+		await expect(commonDirectory(gitIn(old, repository))).rejects.toThrow(
 			/Git を 2\.31 以降に更新してください/,
 		);
-		expect(await readCheckout(old, repository)).toMatchObject({
+		expect(await readCheckout(gitIn(old, repository))).toMatchObject({
 			kind: "unknown",
 			reason: expect.stringContaining("git 2.31 or newer") as string,
 		});
@@ -226,13 +230,13 @@ describe("git worktree list", () => {
 				path: "/projects/widget",
 				branch: "main",
 				unborn: false,
-				locked: false,
+				lock: undefined,
 			},
 			{
 				path: "/projects/widget_detached",
 				branch: undefined,
 				unborn: false,
-				locked: false,
+				lock: undefined,
 			},
 		]);
 	});
@@ -250,7 +254,12 @@ describe("git worktree list", () => {
 				].join("\n"),
 			),
 		).toEqual([
-			{ path: "/projects/fresh", branch: "main", unborn: true, locked: false },
+			{
+				path: "/projects/fresh",
+				branch: "main",
+				unborn: true,
+				lock: undefined,
+			},
 		]);
 	});
 });
@@ -370,8 +379,7 @@ describe("the name a branch has on the remote", () => {
 			cwd: repository,
 		});
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			ISSUE_128,
 			"feature/128-tidy",
 		);
@@ -545,30 +553,50 @@ describe("a quiet answer is not a swallowed failure", () => {
 		);
 	});
 
-	it("unlocks a locked worktree, and leaves an unlocked or missing one alone", async () => {
+	it("unlocks DevHub's own lock alone, and leaves an unlocked or missing worktree as it is", async () => {
 		const other = join(parent, "other");
 		await runGit(command, ["worktree", "add", "-q", "-b", "other", other], {
 			cwd: repository,
 		});
-		await unlockWorktree(command, repository, other);
-		await runGit(command, ["worktree", "lock", other], { cwd: repository });
+		const lockOf = async () =>
+			(await listWorktrees(gitIn(command, repository))).find(
+				(one) => one.path === other,
+			)?.lock;
+		const lock = (...reason: string[]) =>
+			runGit(command, ["worktree", "lock", ...reason, other], {
+				cwd: repository,
+			});
 		expect(
-			parseWorktrees(
-				await runGit(command, ["worktree", "list", "--porcelain"], {
-					cwd: repository,
-				}),
-			).find((one) => one.path === other)?.locked,
-		).toBe(true);
-		await unlockWorktree(command, repository, other);
+			await unlockWorktree(gitIn(command, repository), other),
+		).toBeUndefined();
+		await lock("--reason", ORCHESTRATOR_LOCK_REASON);
+		expect(await lockOf()).toBe(ORCHESTRATOR_LOCK_REASON);
+		expect(await unlockWorktree(gitIn(command, repository), other)).toBe(
+			ORCHESTRATOR_LOCK_REASON,
+		);
+		expect(await lockOf()).toBeUndefined();
+		// Somebody else's says that it is to stay, with a reason or without.
+		for (const reason of ["on a disk that is not always there", ""]) {
+			await lock(...(reason === "" ? [] : ["--reason", reason]));
+			await expect(
+				unlockWorktree(gitIn(command, repository), other),
+			).rejects.toMatchObject({
+				wire: { summary: expect.stringContaining("worktree unlock") },
+			});
+			expect(await lockOf()).toBe(reason);
+			await runGit(command, ["worktree", "unlock", other], {
+				cwd: repository,
+			});
+		}
 		expect(
-			parseWorktrees(
-				await runGit(command, ["worktree", "list", "--porcelain"], {
-					cwd: repository,
-				}),
-			).find((one) => one.path === other)?.locked,
-		).toBe(false);
-		await unlockWorktree(command, repository, join(parent, "never-made"));
-		await expect(unlockWorktree(broken, repository, other)).rejects.toThrow();
+			await unlockWorktree(
+				gitIn(command, repository),
+				join(parent, "never-made"),
+			),
+		).toBeUndefined();
+		await expect(
+			unlockWorktree(gitIn(broken, repository), other),
+		).rejects.toThrow();
 	});
 });
 
@@ -581,7 +609,7 @@ describe("a clone's main checkout, as git says", () => {
 		answer: (request: ExecRequest) => ExecResult | Promise<ExecResult>,
 	): { command: GitCommand; seen: ExecRequest[] } {
 		const seen: ExecRequest[] = [];
-		const runtime = fakeOf<Runtime>("Runtime", {
+		const runtime = aMachine({
 			id: "ssh:loaded-host",
 			names: { host: "loaded-host" },
 			environment: () => Promise.resolve({ HOME: "/home/u" }),
@@ -589,9 +617,6 @@ describe("a clone's main checkout, as git says", () => {
 				seen.push(request);
 				return answer(request);
 			},
-			ptyPlan: undefined,
-			deepestExisting: undefined,
-			linkAt: () => Promise.resolve(undefined),
 		});
 		return { command: { runtime, git: "/usr/bin/git" }, seen };
 	}
@@ -612,27 +637,29 @@ describe("a clone's main checkout, as git says", () => {
 		await runGit(command, ["worktree", "add", "-b", "b", worktree], {
 			cwd: repository,
 		});
-		expect(await readCheckout(command, repository)).toEqual({ kind: "main" });
-		expect(await readCheckout(command, worktree)).toEqual({
+		expect(await readCheckout(gitIn(command, repository))).toEqual({
+			kind: "main",
+		});
+		expect(await readCheckout(gitIn(command, worktree))).toEqual({
 			kind: "not",
 			why: "worktree",
 		});
 		const sub = join(repository, "sub");
 		await mkdir(sub);
-		expect(await readCheckout(command, sub)).toEqual({
+		expect(await readCheckout(gitIn(command, sub))).toEqual({
 			kind: "not",
 			why: "subfolder",
 		});
 	});
 
 	it("is not a repository with no origin, nor a plain folder", async () => {
-		expect(await readCheckout(command, repository)).toEqual({
+		expect(await readCheckout(gitIn(command, repository))).toEqual({
 			kind: "not",
 			why: "no-origin",
 		});
 		const plain = join(parent, "plain");
 		await mkdir(plain);
-		expect(await readCheckout(command, plain)).toEqual({
+		expect(await readCheckout(gitIn(command, plain))).toEqual({
 			kind: "not",
 			why: "no-repository",
 		});
@@ -642,7 +669,7 @@ describe("a clone's main checkout, as git says", () => {
 		const { command: there, seen } = host((request) =>
 			request.argv[1] === "remote" ? said(0, "origin\n") : said(0, IN_MAIN),
 		);
-		expect(await readCheckout(there, "/home/u/src/app")).toEqual({
+		expect(await readCheckout(gitIn(there, "/home/u/src/app"))).toEqual({
 			kind: "main",
 		});
 		expect(seen.map((one) => [one.argv[0], one.argv[1], one.cwd])).toEqual([
@@ -655,7 +682,7 @@ describe("a clone's main checkout, as git says", () => {
 		const { command: there } = host(() => {
 			throw new PortFailure("timed_out");
 		});
-		const answer = await readCheckout(there, "/home/u/src/app");
+		const answer = await readCheckout(gitIn(there, "/home/u/src/app"));
 		expect(answer.kind).toBe("unknown");
 		expect(answer.kind === "unknown" && answer.reason).toMatch(
 			/git rev-parse が 30 秒以内に応答しませんでした。 \(ssh:loaded-host: \/usr\/bin\/git rev-parse .* in \/home\/u\/src\/app\)/u,
@@ -670,11 +697,11 @@ describe("a clone's main checkout, as git says", () => {
 				"ssh: connect to host loaded-host port 22: Connection timed out\n",
 			),
 		);
-		expect(await readCheckout(there, "/home/u/src/app")).toEqual({
+		expect(await readCheckout(gitIn(there, "/home/u/src/app"))).toEqual({
 			kind: "unknown",
 			reason: expect.stringContaining(
 				"ssh: connect to host loaded-host port 22: Connection timed out",
-			) as unknown as string,
+			),
 		});
 	});
 
@@ -684,7 +711,7 @@ describe("a clone's main checkout, as git says", () => {
 				? said(128, "", "fatal: unable to read config\n")
 				: said(0, IN_MAIN),
 		);
-		const answer = await readCheckout(there, "/home/u/src/app");
+		const answer = await readCheckout(gitIn(there, "/home/u/src/app"));
 		expect(answer.kind === "unknown" && answer.reason).toMatch(
 			/^fatal: unable to read config/u,
 		);
@@ -698,7 +725,7 @@ describe("a clone's main checkout, as git says", () => {
 				"fatal: not a git repository (or any of the parent directories): .git\n",
 			),
 		);
-		expect(await readCheckout(there, "/home/u/plain")).toEqual({
+		expect(await readCheckout(gitIn(there, "/home/u/plain"))).toEqual({
 			kind: "not",
 			why: "no-repository",
 		});

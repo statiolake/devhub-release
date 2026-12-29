@@ -27,10 +27,10 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { makeSocketDir } from "../../model/scratch.testKit.js";
 import { failureText, NamedFailure } from "../../model/failure.js";
 import { OperationDeadline } from "../terminal/command.js";
-import { CancellationToken } from "../terminal/ports.js";
 import { onMachineSilenceChanged, onRuntimeConnected } from "./connectivity.js";
 import { standsOf } from "./machineStands.testKit.js";
 import { SshRuntime, type SshRuntimeOptions } from "./ssh.js";
+import { anExec } from "./runtime.testKit.js";
 
 const CLI = fileURLToPath(new URL("../../../../../cli", import.meta.url));
 
@@ -103,16 +103,7 @@ async function machine(
 }
 
 function run(runtime: SshRuntime, argv: readonly string[], within = 20_000) {
-	return runtime.exec({
-		argv,
-		deadline: OperationDeadline.in(within),
-		cancel: new CancellationToken(),
-		limits: {
-			stdoutBytes: 4096,
-			stderrBytes: 4096,
-			overflow: { kind: "truncate" },
-		},
-	});
+	return runtime.exec(anExec(argv, { deadline: OperationDeadline.in(within) }));
 }
 
 const connected = (one: Machine) => () => one.runtime.reading().connected;

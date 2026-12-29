@@ -36,21 +36,12 @@ import { Sidebar } from "../sidebar/Sidebar";
 import { Unavailable } from "./SurfaceViewport";
 import { workspaceRow, scratchWorkspace } from "../../../ipc/appShell.testKit";
 import { fakeOf } from "../../../model/fake.testKit";
+import { sidebarBridge } from "../sidebar/mount.testKit.js";
+import { aWorkspaceId } from "../../../model/ids.testKit.js";
 
-window.devhub = {
-  openModal: () => Promise.resolve(""),
-  onFocusSidebar: () => () => undefined,
-  // The Sidebar asks main for its tooltips now rather than drawing them
-  // (`RowTooltip.tsx`), so every render of it reaches these three.
-  onSidebarArea: () => () => undefined,
-  onPromptCaches: () => () => undefined,
-  onChordKeys: () => () => undefined,
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
-} as unknown as typeof window.devhub;
+window.devhub = sidebarBridge();
 
-const WORKSPACE_ID = "w-1";
+const WORKSPACE_ID = aWorkspaceId("w-1");
 
 const OPEN: Row = { state: { kind: "available" }, close: { kind: "idle" } };
 

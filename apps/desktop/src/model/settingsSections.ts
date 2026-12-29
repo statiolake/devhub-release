@@ -30,6 +30,7 @@ export const SETTINGS_HEADINGS = {
   environment: "環境",
   phone: "スマートフォン",
   voice: "音声入力",
+  programs: "プログラム",
 } as const;
 
 /** The switch of the phone's page, which what is said of it being off names. */
@@ -43,6 +44,9 @@ export const TMUX_OPTIONS = "オプション";
 
 /** The button that signs a phone in, which the phone's page names. */
 export const SHOW_QR_LABEL = "QR コードを表示";
+
+/** The button that takes an entry out of the settings file. */
+export const REMOVE_ENTRY_LABEL = "削除";
 
 export type SettingsSection = keyof typeof SETTINGS_SECTION_NAMES;
 

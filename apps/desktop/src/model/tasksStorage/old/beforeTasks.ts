@@ -83,7 +83,7 @@ interface LeftOut extends SetAside {
 const UNANSWERED = "移行: 回答なしで先に進んだ質問";
 
 /** A task as this makes it: one closed says when, and its note, until it is set apart (`withoutEnded`). */
-type V1Task = WaitingTask & {
+type MadeTask = WaitingTask & {
   readonly done?: { readonly at: number; readonly note?: string };
 };
 
@@ -99,7 +99,7 @@ interface OldEntry {
 function safeLinks(
   links: readonly unknown[],
   labels: unknown,
-): Pick<V1Task, "links" | "linkLabels"> {
+): Pick<MadeTask, "links" | "linkLabels"> {
   const kept: string[] = [];
   for (const one of links)
     if (typeof one === "string")
@@ -197,16 +197,13 @@ type V1Escalation = Omit<Escalation, "kind"> & { readonly kind: "proceed" };
 export function migrateOldFiles(
   old: OldFiles,
   now: number,
-): {
-  readonly file: TasksFile;
+): ToldTasks & {
   /** The tasks that were closed: the archive's (`withoutEnded`). */
   readonly ended: readonly ClosedTask[];
   /** Each record that became nothing, set aside by itself. */
   readonly left: readonly LeftOut[];
-  /** A line for the log per thing converted or dropped (`migrateTasksV1`). */
-  readonly said: readonly string[];
 } {
-  const tasks = new Map<number, V1Task>();
+  const tasks = new Map<number, MadeTask>();
   const escalations: V1Escalation[] = [];
   const oldEscalations = isRecord(old.escalations)
     ? listIn(old.escalations["escalations"])
@@ -398,8 +395,8 @@ export function migrateOldFiles(
     escalations.push({ id: escalationId(nextEscalation++), ...one });
 
   let nextTask = Math.max(0, ...tasks.keys()) + 1;
-  const made = (task: Omit<V1Task, "id">): V1Task => {
-    const one = { id: nextTask, ...task } as V1Task;
+  const made = (task: Omit<MadeTask, "id">): MadeTask => {
+    const one = { id: nextTask, ...task } as MadeTask;
     tasks.set(one.id, one);
     nextTask += 1;
     return one;
@@ -444,26 +441,29 @@ export function migrateOldFiles(
     });
   }
 
-  const openFirst = (all: V1Task[]) =>
+  const openFirst = (all: MadeTask[]) =>
     all.sort(
       (a, b) =>
         Number(a.done !== undefined) - Number(b.done !== undefined) ||
         b.id - a.id,
     );
-  const taskLinking = (ref: string): V1Task | undefined =>
+  const taskLinking = (ref: string): MadeTask | undefined =>
     openFirst(
       [...tasks.values()].filter((task) =>
         task.links.some((link) => itemRef(link) === ref),
       ),
     )[0];
-  const taskBinding = (agentId: AgentId): V1Task | undefined =>
+  const taskBinding = (agentId: AgentId): MadeTask | undefined =>
     openFirst(
       [...tasks.values()].filter((task) =>
         task.agents.some((agent) => agent.agentId === agentId),
       ),
     )[0];
-  const put = (task: V1Task) => tasks.set(task.id, task);
-  const withAgents = (task: V1Task, agents: readonly TaskAgent[]): V1Task => ({
+  const put = (task: MadeTask) => tasks.set(task.id, task);
+  const withAgents = (
+    task: MadeTask,
+    agents: readonly TaskAgent[],
+  ): MadeTask => ({
     ...task,
     agents: [
       ...task.agents.map(

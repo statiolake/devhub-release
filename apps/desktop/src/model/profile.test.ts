@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { defaultConfigPaths } from "./configPaths.js";
-import { withProfileRuntimes } from "./config.js";
+import { withProfileRuntimes, parseConfig } from "./config.js";
 import {
   currentProfile,
   DEFAULT_PROFILE,
   profileLocations,
   resolveProfileName,
 } from "./profile.js";
+import { MINIMAL } from "./config.testKit.js";
 
 const HOME = "/home/tester";
 
@@ -96,16 +97,7 @@ describe("a second profile", () => {
 });
 
 describe("the tmux socket a profile runs on", () => {
-  const base = {
-    version: 1,
-    general: {},
-    runtimes: {
-      shell: "/bin/zsh",
-      git: "git",
-      tmux_socket_name: "devhub",
-      tmux_args: [],
-    },
-  } as unknown as Parameters<typeof withProfileRuntimes>[0];
+  const base = parseConfig(MINIMAL);
 
   it("is the profile's, whatever the settings copied from production say", () => {
     const applied = withProfileRuntimes(

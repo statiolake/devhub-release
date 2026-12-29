@@ -27,7 +27,7 @@ export const FULL_SESSION_NAME = "full";
 const CONTAINER_NAME_MAX = 32;
 
 /** What an Agent may call a container of its own (`isContainerName`), as a refusal says it. */
-export const CONTAINER_NAME_RULE = `コンテナの名前に使えるのは、英字・数字・'.'・'_'・'-' の ${String(CONTAINER_NAME_MAX)} 文字まで。始めは英字か数字にする。${FULL_SESSION_NAME} は Full Session の名前なので使えない。`;
+export const CONTAINER_NAME_RULE = `コンテナの名前に使えるのは、英字・数字・'.'・'_'・'-' の ${String(CONTAINER_NAME_MAX)} 文字まで。始めは英字か数字にする。${FULL_SESSION_NAME} は ${FULL_SESSION_LABEL} の名前なので使えない。`;
 
 export function isContainerName(name: string): boolean {
   return (
@@ -54,6 +54,10 @@ export type BrowserContainer =
     };
 
 export const FULL_SESSION: BrowserContainer = { kind: "full", number: 0 };
+
+/** Whether two of one browser's tabs are in the same container. */
+export const sameContainer = (a: BrowserContainer, b: BrowserContainer) =>
+  a.number === b.number;
 
 /**
  * Whether what is done in it is kept: its sign-ins, a site's zoom and

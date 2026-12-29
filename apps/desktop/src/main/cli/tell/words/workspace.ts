@@ -4,7 +4,7 @@
 
 import { iso } from "./time.js";
 import type { WorkspaceRepository } from "../../../../model/workspaceRepository.js";
-import { type MachineId } from "../../../../model/machineId.js";
+import { type MachineFolder } from "../../../../model/machineId.js";
 import {
 	worktreeNameProblem,
 	worktreeOf,
@@ -162,11 +162,7 @@ function branchIssue(
 export type WorkspacePlace =
 	| { readonly kind: "workspace"; readonly workspace: TellWorkspace }
 	/** A folder no workspace has open. */
-	| {
-			readonly kind: "folder";
-			readonly root: string;
-			readonly machine: MachineId;
-	  };
+	| (MachineFolder & { readonly kind: "folder" });
 
 /** `--worktree-name`'s problem, when one is given, onto `missing`. */
 export function worktreeNameProblems(

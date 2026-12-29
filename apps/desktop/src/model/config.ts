@@ -24,6 +24,7 @@
  * spacing survive.
  */
 
+import { settingsProfile } from "./configuredProfiles.js";
 import { ConfigError } from "./configError.js";
 import { plaintextAdded, maskConfig } from "./configSecrets.js";
 import {
@@ -154,9 +155,7 @@ export function withoutReservedProfile(config: Config): {
   readonly config: Config;
   readonly setAside?: SetAsideProfile;
 } {
-  const profile = config.agent_profiles.find(
-    (one) => one.id === ORCHESTRATOR_LAUNCH_ID,
-  );
+  const profile = settingsProfile(config, ORCHESTRATOR_LAUNCH_ID);
   if (profile === undefined) return { config };
   const named = Object.entries(config.orchestrator.purposes).filter(([, ids]) =>
     (ids ?? []).includes(ORCHESTRATOR_LAUNCH_ID),
@@ -249,8 +248,7 @@ function checkBetweenParts(config: Config): void {
       { code: "duplicate_identity", hint: sameId(action.path, action.other) },
       action.path,
     );
-  const kindOf = (id: string) =>
-    config.agent_profiles.find((profile) => profile.id === id)?.kind;
+  const kindOf = (id: string) => settingsProfile(config, id)?.kind;
   // Each account is a Claude profile: its own CLAUDE_CONFIG_DIR, its sign-in.
   if (config.claude.accounts.some((id) => kindOf(id) !== "claude"))
     refuseValue(

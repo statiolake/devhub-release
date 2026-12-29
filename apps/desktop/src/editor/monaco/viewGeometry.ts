@@ -36,12 +36,12 @@
 import { rangeStart, range } from "../core/types";
 import type { Pos, Range } from "../core/types";
 import { graphemeStart, nextGrapheme } from "../core/text";
-import type { View, RowPos, ScrollPlace } from "../core/view";
+import type { View, RowPos, ScrollPlace, ViewLines } from "../core/view";
 import { monaco } from "./load";
 
 const NO_MODEL = "ViewGeometry: the editor has no model";
 
-/** What this file reads of Monaco's ViewModel, and nothing more. */
+/** What this file uses of Monaco's ViewModel, and nothing more. */
 interface ViewModelInternals {
   readonly coordinatesConverter: {
     convertViewPositionToModelPosition(p: monaco.IPosition): monaco.Position;
@@ -56,6 +56,9 @@ interface ViewModelInternals {
     /** Where the running smooth scroll ends (the current position when none runs). */
     getFutureViewport(): { readonly top: number; readonly left: number };
   };
+  /** The kind of the last edit typed: a stop of the undo is put where the next is of another. */
+  getPrevEditOperationType(): number;
+  setPrevEditOperationType(type: number): void;
 }
 
 interface EditorInternals {
@@ -72,6 +75,13 @@ export class ViewGeometry implements View {
     const vm = (this.editor as unknown as EditorInternals)._getViewModel();
     if (!vm) throw new Error(NO_MODEL);
     return vm;
+  }
+
+  /** `edit` as part of what was typed just before it: typing goes on in the same step of the undo. */
+  sameTyping(edit: () => void): void {
+    const typed = this.vm.getPrevEditOperationType();
+    edit();
+    this.vm.setPrevEditOperationType(typed);
   }
 
   private get model(): monaco.editor.ITextModel {
@@ -141,7 +151,7 @@ export class ViewGeometry implements View {
   }
 
   /** The rows fully visible once the window has scrolled where it is going (`targetScrollTop`). */
-  visibleViewLines(): { first: number; last: number } {
+  visibleViewLines(): ViewLines {
     const vm = this.vm;
     const r = vm.getCompletelyVisibleViewRangeAtScrollTop(
       vm.viewLayout.getFutureViewport().top,

@@ -1,4 +1,6 @@
-import type { ConditionKind } from "./condition.js";
+import { SOME_MARKS } from "./condition.testKit.js";
+import { DEVHUB_SUBJECT, taskSubject, type Subject } from "./subject.js";
+import { type ConditionKind, conditionOn } from "./condition.js";
 import { troubleId, taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { troubleFrom } from "./tasksStorage/current/trouble.js";
@@ -111,17 +113,20 @@ describe("the buttons a report offers", () => {
 });
 
 describe("what a report holds", () => {
-  const on = (kind: ConditionKind, subject: string) =>
-    holdsNothing({ condition: { subject, kind, marks: "" } }, taskId(3));
+  const on = (kind: ConditionKind, subject: Subject) =>
+    holdsNothing(
+      { condition: conditionOn(subject, kind, SOME_MARKS[kind]) },
+      taskId(3),
+    );
 
   it("is nothing where it says that this task stands still", () => {
-    expect(on("task_stalled", "task 3")).toBe(true);
-    expect(on("shared_cause", "devhub")).toBe(true);
-    expect(on("member_stopped", "task 3")).toBe(false);
+    expect(on("task_stalled", taskSubject(taskId(3)))).toBe(true);
+    expect(on("shared_cause", DEVHUB_SUBJECT)).toBe(true);
+    expect(on("member_stopped", taskSubject(taskId(3)))).toBe(false);
     expect(holdsNothing({}, taskId(3))).toBe(false);
   });
 
   it("is the task it was moved to, where it says that another stands still", () => {
-    expect(on("task_stalled", "task 9")).toBe(false);
+    expect(on("task_stalled", taskSubject(taskId(9)))).toBe(false);
   });
 });

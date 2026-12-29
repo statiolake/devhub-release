@@ -34,7 +34,7 @@ import { fileArgument } from "./files";
 /** `:tabnew [file]` `:tabe [file]`: a new tab with a window on it. */
 function newTab(ctx: ExContext, command: ExCommand): void {
   const { state } = ctx.session;
-  const arg = command.args.trim();
+  const arg = command.args;
   if (arg === "") {
     ctx.session.apply(tabWindow(state, { buffer: "new" }));
     return;
@@ -56,18 +56,7 @@ export const tabnew = defineEx({
   run: (ctx, command) => newTab(ctx, command),
 });
 
-export const tabedit = defineEx({
-  name: "tabedit",
-  title: "新しいタブページでファイルを開く",
-  english: "Open a file in a new tab page",
-  abbreviation: "tabe",
-  range: "number",
-  apart: true,
-  bar: true,
-  args: "raw",
-  complete: "file",
-  run: (ctx, command) => newTab(ctx, command),
-});
+export const tabedit = defineExAs(tabnew, "tabedit", "tabe");
 
 export const tabclose = defineEx({
   name: "tabclose",

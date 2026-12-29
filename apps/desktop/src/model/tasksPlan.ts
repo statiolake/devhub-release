@@ -11,7 +11,6 @@ import {
   Plan,
   checkEdge,
   isTaskRef,
-  refId,
   refWords,
   gateRef,
   type PlanEdge,
@@ -91,9 +90,7 @@ export function withoutEmptyGates(file: TasksFile, now: number): TasksFile {
       return !next.edges.some(
         (edge) =>
           edge.from === ref &&
-          (isTaskRef(edge.to)
-            ? open.has(refId(edge.to))
-            : gateIds.has(refId(edge.to))),
+          (isTaskRef(edge.to) ? open.has(edge.to.id) : gateIds.has(edge.to.id)),
       );
     });
     if (empty === undefined) return next;
@@ -125,6 +122,12 @@ export function waitingIn(file: TasksFile, task: Task): boolean {
   return planOf(file).taskState(task.id) === "waiting";
 }
 
+/** The file with a task made in it, and that task's id. */
+export interface FileWithTask {
+  readonly file: TasksFile;
+  readonly id: TaskId;
+}
+
 /**
  * The file with the task `request` asks for made in it, and its id; at
  * `priority`, or below the lowest open task.
@@ -134,7 +137,7 @@ export function withTask(
   request: NewTask,
   now: number,
   priority: number = defaultPriority(file.tasks),
-): { readonly file: TasksFile; readonly id: TaskId } {
+): FileWithTask {
   const id = taskId(file.nextTask);
   return {
     id,
@@ -189,7 +192,7 @@ export function withGateMet(
       .filter((edge) => edge.from === ref)
       .map((edge) => edge.to)
       .filter(isTaskRef)
-      .map((to) => refId(to)),
+      .map((to) => to.id),
   );
   const record: EmptiedGate = {
     gate: id,
@@ -221,7 +224,7 @@ export function withoutEdges(
   for (const edge of edges) {
     if (!next.edges.some((one) => sameEdge(one, edge)))
       refuse(
-        `${refWords(edge.to)} is not after ${refWords(edge.from)} in the plan.`,
+        `計画で ${refWords(edge.to)} は ${refWords(edge.from)} を待っていません。何も変えていません。`,
       );
     next = touch(
       {
@@ -243,7 +246,7 @@ export function touched(
   refs: readonly NodeRef[],
   now: number,
 ): readonly Task[] {
-  const ids = new Set<number>(refs.filter(isTaskRef).map((ref) => refId(ref)));
+  const ids = new Set<number>(refs.filter(isTaskRef).map((ref) => ref.id));
   return tasks.map((one) => (ids.has(one.id) ? bumped(one, now) : one));
 }
 

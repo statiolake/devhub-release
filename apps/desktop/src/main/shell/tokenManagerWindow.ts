@@ -9,18 +9,18 @@
  * last (`main/tokenUsage/`).
  */
 
-import type { TokenQuery, TokenReport } from "../../model/tokenUsage.js";
 import { electron } from "../electron.js";
 import { answerCalls, pageIpc } from "../pageIpc.js";
 import { WINDOW_TITLES, TOKEN_MANAGER } from "../../model/windowTitles.js";
 import { TOKEN_MANAGER_CALLS } from "../../ipc/tokenManager.js";
 import { tokensText } from "../cli/tell/tokens.js";
 import { PageWindow } from "./pageWindow.js";
+import type { TellPorts } from "../cli/tell/ports.js";
 
 export interface TokenManagerHost {
 	readonly preloadPath: string;
 	/** A token report (`main/tokenUsage/`), after a reading. */
-	tokens(query: TokenQuery): Promise<TokenReport>;
+	readonly tokens: TellPorts["tokens"];
 }
 
 let host: TokenManagerHost | undefined;

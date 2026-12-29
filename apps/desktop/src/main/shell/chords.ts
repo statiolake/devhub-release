@@ -35,6 +35,7 @@
 
 import { ringPlace } from "../../model/ringPlace.js";
 import type { RepositoryOf, DirectOf } from "../../model/drawnOrder.js";
+import type { PageKind } from "../../model/pageKinds.js";
 import type { NavigationDirection } from "../../model/navigationHistory.js";
 import type { WorkspaceId, AgentId } from "../../model/ids.js";
 import {
@@ -44,7 +45,7 @@ import {
 } from "../../model/rowOffers.js";
 import type { TaskId } from "../../model/orchestrationIds.js";
 import type { OrchestratorMode } from "../../model/orchestratorModes.js";
-import type { TogglePlace } from "../../model/intents.js";
+import type { TogglePlace, NavigationReason } from "../../model/intents.js";
 import type { PrivacyPane } from "../../model/privacyPanes.js";
 import type { BrowserOpener } from "../../model/fileOpeners.js";
 import {
@@ -53,7 +54,11 @@ import {
 	isBrowserCommand,
 	type BrowserCommandId,
 } from "../../model/browserCommands.js";
-import { type AgentGrant } from "../../model/grants.js";
+import {
+	AGENT_GRANTS,
+	grantCommand,
+	type AgentGrant,
+} from "../../model/grants.js";
 import { moveAgent, moveWorkspace } from "../../model/workspaceOrder.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
 import {
@@ -63,12 +68,13 @@ import {
 } from "../../model/commands.js";
 import type { FindAct } from "../../ipc/window.js";
 import type { ZoomStep } from "../../model/terminalZoom.js";
-import type { AppIntentWire, ContextWire } from "../../ipc/appShell.js";
+import type { PageIntent, ContextWire } from "../../ipc/appShell.js";
 import type { BrowserChromeWire } from "../../ipc/pageHost.js";
 import type { Agent } from "../../model/agent.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { Workspace } from "../../model/workspace.js";
 import {
+	agentLane,
 	listedAgents,
 	sidebarOrder,
 	type SidebarRow,
@@ -79,25 +85,6 @@ import {
 	isOrchestratorsTab,
 } from "../../model/sidebarOrder.js";
 import { placeOfView } from "../../model/orchestratorView.js";
-
-/**
- * One keystroke as the main process sees it.
- *
- * `key` is the character it produced, or the name of a key that produces none
- * — and nothing at all for a key that arrived with neither, which completes no
- * chord (see `strokeKey`). `shift` is the raw flag, still needed by the editing
- * keys and by a named key; `code` is here for the few questions only the
- * physical key answers — whether this was a bare modifier, and the zoom keys.
- */
-export interface KeyStroke {
-	readonly key: string | undefined;
-	readonly code: string;
-	readonly command: boolean;
-	readonly control: boolean;
-	readonly option: boolean;
-	readonly shift: boolean;
-	readonly isAutoRepeat: boolean;
-}
 
 /**
  * The commands with nothing to resolve but whether they can be done now: the
@@ -188,7 +175,7 @@ export type ChordEffect =
 	 * A change of the model's and nothing more: the intent a press in the
 	 * window raises, so a command, a drag and a row's menu change it alike.
 	 */
-	| { readonly kind: "intent"; readonly intent: AppIntentWire }
+	| { readonly kind: "intent"; readonly intent: PageIntent }
 	/** Go there, and take the keyboard along (`KeyboardPlace.arrive`). */
 	| {
 			readonly kind: "select-context";
@@ -198,7 +185,7 @@ export type ChordEffect =
 			 * which is a place in Back and Forward at once, as a link is.
 			 * Absent is stepping (`Cmd+Q N`/`P`): passing over places.
 			 */
-			readonly reason?: "explicit";
+			readonly reason?: NavigationReason;
 	  }
 	/**
 	 * `show_terminal`, `show_browser`, `show_editor`, `show_group`: the
@@ -352,6 +339,8 @@ export interface CommandGround {
 	readonly sidebar: SidebarSections<WorkspaceId>;
 	readonly repositoryOf: RepositoryOf;
 	readonly directOf: DirectOf;
+	/** Whether the Orchestrator answers for an Agent (`DirectTalk.orchestrated`). */
+	readonly orchestrated: (agentId: AgentId) => boolean;
 	/** Whether the Workspace's machine does not answer (`MachineReach.silenceOf`). */
 	readonly silent: (workspaceId: WorkspaceId) => boolean;
 	/** How many closed Agents and Workspaces can be opened again. */
@@ -485,7 +474,17 @@ function step(
  * of a Workspace: its tree, its browser's tab in front, its Editor, its
  * group chat.
  */
-export type WorkspacePage = "terminal" | "browser" | "editor" | "group";
+export type WorkspacePage = Extract<
+	PageKind,
+	"terminal" | "browser" | "editor" | "group"
+>;
+
+const SHOWS = {
+	show_terminal: "terminal",
+	show_browser: "browser",
+	show_editor: "editor",
+	show_group: "group",
+} as const satisfies Partial<Record<CommandId, WorkspacePage>>;
 
 /** Whether a command has something to act on now: what a menu's row and a command's line are offered by. */
 export function actsNow(commandId: CommandId, ground: CommandGround): boolean {
@@ -601,9 +600,8 @@ export function resolveChord(
 
 		case "toggle_direct_talk":
 			// The conversation's switch: on an Agent the Orchestrator answers
-			// for, or one in direct talk now (main refuses, and says why, one
-			// that is on no task).
-			return agent !== undefined && (ground.directOf(agent.id) || agent.managed)
+			// for (main refuses, and says why, one that is on no task).
+			return agent !== undefined && ground.orchestrated(agent.id)
 				? { kind: "toggle-direct-talk", agentId: agent.id }
 				: undefined;
 
@@ -805,9 +803,7 @@ export function resolveChord(
 				? {
 						kind: "toggle-agent-grant",
 						agentId: agent.id,
-						grant: commandId.slice(
-							commandId.indexOf("_access_") + "_access_".length,
-						) as AgentGrant,
+						grant: AGENT_GRANTS.find((one) => grantCommand(one) === commandId)!,
 					}
 				: undefined;
 
@@ -837,7 +833,7 @@ export function resolveChord(
 			return {
 				kind: "show-workspace-page",
 				workspaceId: workspace.id,
-				page: commandId.slice("show_".length) as WorkspacePage,
+				page: SHOWS[commandId],
 			};
 
 		case "group_agent":
@@ -939,6 +935,19 @@ export function resolveChord(
 				if (!workspace) return undefined;
 				const order = moveAgent(
 					agentsOf(model, workspace.id),
+					agentLane(
+						{
+							id: workspace.id,
+							agents: model.rowsOf(workspace.id).agents.map((agent) => ({
+								id: agent.id,
+								parent: agent.parent,
+								managed: model.agent(agent.id)?.managed,
+								direct: ground.directOf(agent.id),
+							})),
+						},
+						context.agentId,
+						model,
+					),
 					context.agentId,
 					direction,
 				);

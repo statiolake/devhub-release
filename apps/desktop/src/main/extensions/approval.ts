@@ -9,6 +9,7 @@
  * server counts as `host.exec`), the set the broker checks.
  */
 
+import { joined } from "../../model/japaneseSpacing.js";
 import type { ExtensionAsk } from "../../model/extensions/status.js";
 import type {
 	Capability,
@@ -108,13 +109,6 @@ function placeWords(path: string): string {
 	return path;
 }
 
-/** `words` and a particle, a space between them after a path or a name. */
-function withParticle(words: string, particle: string): string {
-	return /[\x21-\x7e]$/u.test(words)
-		? `${words} ${particle}`
-		: `${words}${particle}`;
-}
-
 /**
  * Programs a part runs: a binary shipped once per platform is one line
  * ("同梱バイナリ review-relay を実行（4 プラットフォーム）"), the rest one each.
@@ -133,7 +127,7 @@ function execWords(programs: readonly string[]): string[] {
 				? `同梱バイナリ ${name} を実行`
 				: `同梱バイナリ ${name} を実行（${count} プラットフォーム）`,
 		),
-		...others.map((program) => withParticle(placeWords(program), "を実行")),
+		...others.map((program) => joined(placeWords(program), "を実行")),
 	];
 }
 
@@ -161,11 +155,9 @@ export function asks(manifest: ExtensionManifest): ExtensionAsk[] {
 			node === undefined
 				? []
 				: [
-						...node.fs.read.map((path) =>
-							withParticle(placeWords(path), "を読む"),
-						),
+						...node.fs.read.map((path) => joined(placeWords(path), "を読む")),
 						...node.fs.write.map((path) =>
-							withParticle(placeWords(path), "に書き込む"),
+							joined(placeWords(path), "に書き込む"),
 						),
 						...execWords(node.exec),
 						...(node.worker ? ["Worker を起動"] : []),

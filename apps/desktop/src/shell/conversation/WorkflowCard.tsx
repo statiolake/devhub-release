@@ -10,7 +10,7 @@
  */
 
 import { firstSaid } from "../../model/cutText";
-import { useState } from "react";
+import { useDisclosure } from "./useDisclosure";
 import { timeLength, tokenWords } from "../../model/amounts";
 import { useSourceNow } from "./sourceClock";
 import {
@@ -18,6 +18,7 @@ import {
   WORK_STATE_WORDS,
   type WorkflowAgent,
   type WorkflowRun,
+  WORKFLOW_AGENT_STATES,
 } from "../../model/conversation";
 import {
   StatusMark,
@@ -125,17 +126,14 @@ function PhaseFold({
         ? "running"
         : counts.unknown > 0
           ? "unknown"
-          : group.agents.length > 0 && counts.queued === 0
-            ? "done"
-            : "queued";
-  const [open, setOpen] = useState<boolean | undefined>(undefined);
-  const shown = open ?? (counts.running > 0 || counts.failed > 0);
+          : group.agents.length === 0 || counts.queued > 0
+            ? "queued"
+            : counts.done > 0
+              ? "done"
+              : "skipped";
+  const fold = useDisclosure(counts.running > 0 || counts.failed > 0);
   return (
-    <details
-      className="conversation-workflow-phase"
-      open={shown}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
+    <details className="conversation-workflow-phase" {...fold}>
       <summary className="mac-list-row conversation-workflow-phase-summary">
         <StatusMark {...agentMark(state)} />
         <span className="conversation-workflow-phase-title">{group.title}</span>
@@ -251,18 +249,8 @@ function tally(agents: readonly WorkflowAgent[]): Counts {
   return counts;
 }
 
-/** The order a phase's counts are said in: what goes first. */
-const COUNTED: readonly WorkflowAgent["state"][] = [
-  "running",
-  "queued",
-  "done",
-  "failed",
-  "skipped",
-  "unknown",
-];
-
 function countWords(counts: Counts): string {
-  const words = COUNTED.filter((state) => counts[state] > 0).map(
+  const words = WORKFLOW_AGENT_STATES.filter((state) => counts[state] > 0).map(
     (state) => `${WORKFLOW_AGENT_WORDS[state]} ${String(counts[state])}`,
   );
   return words.length === 0 ? "未開始" : words.join(" · ");

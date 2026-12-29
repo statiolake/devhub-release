@@ -14,6 +14,7 @@ import {
 	BUILT_IN_ANTIGRAVITY_START,
 } from "../../../../model/cliDefaults.js";
 import { AcpAdapter } from "./adapter.js";
+import { acpAdapter } from "./adapter.testKit.js";
 
 const CAPTURE: readonly RecordedLine[] = recordedLines(
 	readFileSync(
@@ -42,13 +43,7 @@ function offeringAuto(): readonly RecordedLine[] {
 
 /** Run the capture through an adapter, and what it still wants to write at its end. */
 function open(crossings: readonly RecordedLine[], mode: string) {
-	const target = new AcpAdapter({
-		clientVersion: "0.1.0",
-		cwd: "/home/user/project",
-		resumeSessionId: undefined,
-		kind: "acp",
-		startModes: acpStartModes({ mode }),
-	});
+	const target = acpAdapter("acp", { startModes: acpStartModes({ mode }) });
 	const queued = [...target.opening()];
 	for (const crossed of crossings) {
 		if (crossed.side === "sent") {
@@ -99,11 +94,8 @@ describe("the mode Antigravity's sessions start in", () => {
 
 	it("is asked for again in a session gone on with", () => {
 		const resumed = sessionId("92a44c75-a1f3-4257-9394-b64442acdbd3");
-		const target = new AcpAdapter({
-			clientVersion: "0.1.0",
-			cwd: "/home/user/project",
+		const target = acpAdapter("acp", {
 			resumeSessionId: resumed,
-			kind: "acp",
 			startModes: acpStartModes({ mode: "auto" }),
 		});
 		const replies: string[] = [];

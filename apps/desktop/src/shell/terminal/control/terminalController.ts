@@ -20,6 +20,7 @@
  * tells it what changes, and draws what it says (`TerminalSays`).
  */
 
+import { CLIPBOARD_WORDS } from "../../../model/clipboardWords";
 import { setApart } from "../../../ipc/contextMenu";
 import { READ_MS } from "../../../model/hand";
 import { failureText } from "../../../model/failure";
@@ -52,7 +53,7 @@ import {
   type TerminalClient,
   type TerminalAttachReceipt,
 } from "../client";
-import { surfaceBridge } from "../surfaceBridge";
+import { surfaceBridge, SURFACE } from "../surfaceBridge";
 import { AttachHold } from "./attachHold";
 import type { TerminalColors } from "./colors";
 import { TerminalDisplay, type LiveProps } from "./display";
@@ -67,6 +68,8 @@ import type { ViewPort } from "./viewPort";
 
 /** How soon a view is attached again once what carried it has ended. */
 const REATTACH_MS = 250;
+
+const RESTART_FAILED = "ターミナルを再起動できませんでした。";
 
 export type ViewConnection = "connecting" | "connected" | "disconnected";
 
@@ -226,7 +229,7 @@ export class TerminalController {
       [
         {
           id: "copy",
-          label: "コピー",
+          label: CLIPBOARD_WORDS.copy,
           ...(this.#marks.selection === undefined
             ? { enabled: false as const }
             : {}),
@@ -236,7 +239,7 @@ export class TerminalController {
         },
         {
           id: "paste",
-          label: "貼り付け",
+          label: CLIPBOARD_WORDS.paste,
           run: async () => {
             const text = await shellBridge().readClipboard();
             if (text !== "") this.#send({ kind: "paste", text });
@@ -301,7 +304,7 @@ export class TerminalController {
   }
 
   #raise(summary: string, technical?: string): void {
-    pageBridge<Bridge<typeof PAGE_CALLS>>("terminal surface").raiseFailure({
+    pageBridge<Bridge<typeof PAGE_CALLS>>(SURFACE).raiseFailure({
       ...operationFailed(
         summary,
         "",
@@ -320,10 +323,15 @@ export class TerminalController {
     });
   }
 
+  /** Whether the attach numbered `serial` is not this surface's any more: a later one began, or it is gone. */
+  #superseded(serial: number): boolean {
+    return this.#disposed || serial !== this.#serial;
+  }
+
   readonly #onMessage =
     (attachSerial: number) =>
     (value: unknown): void => {
-      if (this.#disposed || attachSerial !== this.#serial) return;
+      if (this.#superseded(attachSerial)) return;
       const message = value as ControlToPage;
       startupMark(`terminal:first-message`);
       switch (message.kind) {
@@ -356,8 +364,7 @@ export class TerminalController {
             this.#held.begin();
             this.#says.setConnection("connecting");
             window.setTimeout(() => {
-              if (!this.#disposed && attachSerial === this.#serial)
-                void this.#attach();
+              if (!this.#superseded(attachSerial)) void this.#attach();
             }, REATTACH_MS);
             return;
           }
@@ -449,7 +456,7 @@ export class TerminalController {
         },
         this.#onMessage(mine),
       );
-      if (this.#disposed || mine !== this.#serial) {
+      if (this.#superseded(mine)) {
         void this.#detach(answer);
         return;
       }
@@ -468,11 +475,11 @@ export class TerminalController {
       for (const message of this.#held.take()) this.#send(message);
       this.#inputShown();
     } catch (failure: unknown) {
-      if (this.#disposed || mine !== this.#serial) return;
+      if (this.#superseded(mine)) return;
       if (retriesAttach(failure, this.#staleRetries)) {
         this.#staleRetries += 1;
         window.setTimeout(() => {
-          if (!this.#disposed && mine === this.#serial) void this.#attach();
+          if (!this.#superseded(mine)) void this.#attach();
         }, 150 * this.#staleRetries);
         return;
       }
@@ -511,6 +518,13 @@ export class TerminalController {
 
   retry(): void {
     void this.#attach();
+  }
+
+  /** "Restart Terminals", asked for here: main says when they are, and the surface attaches again. */
+  restart(): void {
+    this.#client.restart().catch((error: unknown) => {
+      this.#raise(RESTART_FAILED, failureText(error));
+    });
   }
 
   /**

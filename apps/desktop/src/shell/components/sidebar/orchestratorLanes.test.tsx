@@ -9,7 +9,6 @@
 
 import { nextMoment } from "../../../model/waiting.testKit";
 import { bareSnapshot } from "../../snapshot.fixture";
-import { workspaceRoot } from "../../../model/location";
 import type { WorkspaceId, AgentId } from "../../../model/ids";
 import { anAgentId, aWorkspaceId } from "../../../model/ids.testKit";
 import { taskId } from "../../../model/orchestrationIds";
@@ -33,9 +32,7 @@ import {
 } from "../../../ipc/orchestratorBoard";
 import { askingTask, taskWire } from "../../agents/task.fixture";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
 import { modelCommitted } from "../../model/model.fixture";
-import { Sidebar } from "./Sidebar";
 import { POINTER_IDLE_MS, SETTLE_MS } from "./orchestratorGroup";
 import { laneOf, orchestratorItems } from "./orchestratorLanes";
 import {
@@ -44,9 +41,12 @@ import {
   SCRATCH_ID,
   scratchWorkspace,
 } from "../../../ipc/appShell.testKit";
-import { fakeOf } from "../../../model/fake.testKit";
 import { readSheet } from "../../../../test/sheet";
 import { installRoleKeys } from "../../accessibility/roleKeys";
+import { sidebarBridge, sidebarValue, SidebarOf } from "./mount.testKit.js";
+import { rootedAt } from "../../../ipc/appShell.testKit.js";
+import type { AgentWire } from "../../../ipc/appShell.js";
+import type { AgentStatus } from "../../../model/agentStatus.js";
 
 // As the page's document has them.
 installRoleKeys(document);
@@ -54,22 +54,13 @@ installRoleKeys(document);
 // The document's Model hears the prefix once, for every test of the file.
 let pushKeys: ((keys: ChordKeysWire | undefined) => void) | undefined;
 
-window.devhub = {
-  openModal: vi.fn(() => Promise.resolve("")),
-  focusSurface: vi.fn(() => Promise.resolve()),
+window.devhub = sidebarBridge({
   showContextMenu: vi.fn(() => Promise.resolve(undefined)),
-  onFocusSidebar: () => () => undefined,
-  onSidebarArea: () => () => undefined,
-  lookedAtWorkspace: () => Promise.resolve(),
-  onPromptCaches: () => () => undefined,
   onChordKeys: (listener: (keys: ChordKeysWire | undefined) => void) => {
     pushKeys = listener;
     return () => undefined;
   },
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
-} as unknown as typeof window.devhub;
+});
 
 afterEach(async () => {
   cleanup();
@@ -85,8 +76,8 @@ const ROOT_ID = aWorkspaceId("orch-ws");
 function agent(
   id: string,
   workspaceId: WorkspaceId,
-  status = "idle",
-  extra: Record<string, unknown> = {},
+  status: AgentStatus = "idle",
+  extra: Partial<AgentWire> = {},
 ) {
   return agentRow(id, workspaceId, {
     named: true,
@@ -97,16 +88,15 @@ function agent(
 
 function workspace(
   id: WorkspaceId,
-  agents: readonly unknown[],
+  agents: readonly AgentWire[],
   managed = false,
 ) {
   return scratchWorkspace({
     id,
     label: id,
-    root: workspaceRoot(`/src/${id}`),
-    key: `/src/${id}`,
-    agents: agents as never,
-    ...(managed ? ({ managed: true, pinned: false } as object) : {}),
+    ...rootedAt(`/src/${id}`),
+    agents,
+    ...(managed ? { managed: true, pinned: undefined } : {}),
   });
 }
 
@@ -151,11 +141,11 @@ function snapshot(
       ];
   return bareSnapshot({
     selection: { context: options.context ?? ON_SCRATCH },
-    orchestratorAgentId: "orch",
+    orchestratorAgentId: anAgentId("orch"),
     orchestratorWorkspaceId: ROOT_ID,
     workspaces: [
       scratchWorkspace({
-        agents: [agent("s1", SCRATCH_ID, "working")] as never,
+        agents: [agent("s1", SCRATCH_ID, "working")],
       }),
       workspace(ROOT_ID, [
         agent("orch", ROOT_ID, "working"),
@@ -213,16 +203,10 @@ beforeEach(() => {
 });
 
 function contextValue(value: OrchestratorBoardWire): SidebarValue {
-  return fakeOf<SidebarValue>("SidebarValue", {
+  return sidebarValue({
     dispatch: dispatched,
-    openLink: vi.fn(),
     closeWorkspace: closed,
-    reportFailure: vi.fn(),
-    agentProfiles: { availability: "available", profiles: [] },
-    usageLimits: { clis: [] },
-    repositoryStatus: { workspaces: [] },
     board: value,
-    appearance: undefined,
   });
 }
 
@@ -231,16 +215,12 @@ function mount(
   boardValue: OrchestratorBoardWire = board(),
 ) {
   const view = render(
-    <SidebarContext.Provider value={contextValue(boardValue)}>
-      <Sidebar snapshot={value} />
-    </SidebarContext.Provider>,
+    <SidebarOf value={contextValue(boardValue)} snapshot={value} />,
   );
   return {
     update(next: AppSnapshotWire, nextBoard: OrchestratorBoardWire) {
       view.rerender(
-        <SidebarContext.Provider value={contextValue(nextBoard)}>
-          <Sidebar snapshot={next} />
-        </SidebarContext.Provider>,
+        <SidebarOf value={contextValue(nextBoard)} snapshot={next} />,
       );
     },
   };
@@ -377,7 +357,9 @@ describe("an Agent shown in the orchestrator's conversation", () => {
                 ...workspace,
                 agents: [
                   ...workspace.agents,
-                  agent("fork", ROOT_ID, "working", { parent: "orch" }),
+                  agent("fork", ROOT_ID, "working", {
+                    parent: anAgentId("orch"),
+                  }),
                 ],
               }
             : workspace,
@@ -456,20 +438,22 @@ describe("the Orchestrator row's group", () => {
 
   it("draws an agent of the orchestrator's in Scratch under the Orchestrator row, and Scratch's own row with the person's only", () => {
     const value = snapshot();
-    mount({
-      ...value,
-      workspaces: value.workspaces.map((one) =>
-        one.id === SCRATCH_ID
-          ? {
-              ...one,
-              agents: [
-                agent("s1", SCRATCH_ID, "working"),
-                agent("s2", SCRATCH_ID, "working", { managed: true }),
-              ],
-            }
-          : one,
-      ),
-    } as unknown as AppSnapshotWire);
+    mount(
+      bareSnapshot({
+        ...value,
+        workspaces: value.workspaces.map((one) =>
+          one.id === SCRATCH_ID
+            ? {
+                ...one,
+                agents: [
+                  agent("s1", SCRATCH_ID, "working"),
+                  agent("s2", SCRATCH_ID, "working", { managed: true }),
+                ],
+              }
+            : one,
+        ),
+      }),
+    );
     expect(drawnItems()).toContain(`workspace:${SCRATCH_ID}`);
     const managedRow = button(`workspace:${SCRATCH_ID}`)!.closest(
       "[role=treeitem]",
@@ -532,7 +516,7 @@ describe("the Orchestrator row's group", () => {
   it("draws a Workspace holding managed and the person's own agents in both places, each with its own", () => {
     const value = snapshot();
     const mixed = (context?: AppSnapshotWire["selection"]["context"]) =>
-      ({
+      bareSnapshot({
         ...value,
         ...(context === undefined
           ? {}
@@ -545,7 +529,7 @@ describe("the Orchestrator row's group", () => {
               }
             : one,
         ),
-      }) as unknown as AppSnapshotWire;
+      });
     mount(mixed());
     // Among the person's rows, where a Workspace of theirs stands (the
     // model's order), and still under the Orchestrator row in its lane.
@@ -619,14 +603,16 @@ describe("the Orchestrator row's group", () => {
 
   it("draws a managed Workspace left with only the person's agents in both places, none under the Orchestrator row", () => {
     const value = snapshot();
-    mount({
-      ...value,
-      workspaces: value.workspaces.map((one) =>
-        one.id === "review"
-          ? { ...one, agents: [agent("mine", aWorkspaceId("review"))] }
-          : one,
-      ),
-    } as unknown as AppSnapshotWire);
+    mount(
+      bareSnapshot({
+        ...value,
+        workspaces: value.workspaces.map((one) =>
+          one.id === "review"
+            ? { ...one, agents: [agent("mine", aWorkspaceId("review"))] }
+            : one,
+        ),
+      }),
+    );
     // No managed agent in it and no task open: done, drawn in 待機.
     const managedRow =
       button("workspace:review")!.closest<HTMLElement>("[role=treeitem]")!;
@@ -640,7 +626,7 @@ describe("the Orchestrator row's group", () => {
       context: { kind: "agent", agentId: anAgentId("p1") },
     });
     const direct = (on: boolean) =>
-      ({
+      bareSnapshot({
         ...value,
         workspaces: value.workspaces.map((one) =>
           one.id === "review"
@@ -652,7 +638,7 @@ describe("the Orchestrator row's group", () => {
               }
             : one,
         ),
-      }) as unknown as AppSnapshotWire;
+      });
     const view = mount(direct(false));
     const rowOf = (id: string) =>
       button(id)!.closest<HTMLElement>("[role=treeitem]")!;
@@ -861,7 +847,7 @@ describe("a lane change under the pointer", () => {
     fireEvent.pointerMove(group);
     const value = snapshot();
     view.update(
-      {
+      bareSnapshot({
         ...value,
         workspaces: [
           ...value.workspaces.filter((one) => one.id !== "rounding"),
@@ -875,7 +861,7 @@ describe("a lane change under the pointer", () => {
             true,
           ),
         ],
-      } as unknown as AppSnapshotWire,
+      }),
       board(),
     );
     expect(button("workspace:rounding")).toBeNull();
@@ -1094,20 +1080,25 @@ describe("the rail and the expanded Sidebar", () => {
 describe("closing the orchestrator's Workspaces", () => {
   it("closes a done Workspace from its row under the Orchestrator and the person's side of a mixed one, and marks one DevHub keeps 要整理 with why", () => {
     const value = snapshot();
-    mount({
-      ...value,
-      workspaces: [
-        ...value.workspaces.map((one) =>
-          one.id === "review"
-            ? {
-                ...one,
-                agents: [...one.agents, agent("mine", aWorkspaceId("review"))],
-              }
-            : one,
-        ),
-        workspace(aWorkspaceId("gone-too"), [], true),
-      ],
-    } as unknown as AppSnapshotWire);
+    mount(
+      bareSnapshot({
+        ...value,
+        workspaces: [
+          ...value.workspaces.map((one) =>
+            one.id === "review"
+              ? {
+                  ...one,
+                  agents: [
+                    ...one.agents,
+                    agent("mine", aWorkspaceId("review")),
+                  ],
+                }
+              : one,
+          ),
+          workspace(aWorkspaceId("gone-too"), [], true),
+        ],
+      }),
+    );
     const finished = button("workspace:finished")!.closest("[role=treeitem]")!;
     fireEvent.click(
       within(finished as HTMLElement).getByRole("button", {

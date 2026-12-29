@@ -1,8 +1,8 @@
 /** What a browser pane draws around its page: the toolbar, the strip, the address (`BrowserChromeWire`). */
 
-import type { AgentId } from "../../model/ids.js";
 import type { FindStatus } from "../../model/find.js";
 import { ownerOf } from "../../model/browserContainer.js";
+import { pageName } from "../../model/browserStates.js";
 import { isBlankTab } from "../../model/browserAddress.js";
 import { basename } from "node:path";
 import type {
@@ -11,26 +11,25 @@ import type {
 } from "../../ipc/pageHost.js";
 import type { BrowserTab } from "./types.js";
 import type { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
+import type { PageEntry } from "../pane/ports.js";
+import type { BrowserHostPorts } from "./browserHost.js";
 
-/** What a pane showing a tab is called: its title, else its address (`shownPage`). */
+/** What a pane showing a tab is called: the page it shows (`pageName`, `shownPage`). */
 export function tabLabel(
 	browser: WorkspaceBrowserImpl,
 	tab: BrowserTab,
 ): string {
 	if (tab.contents.isDestroyed()) return "";
-	const { url, title } = browser.shownPage(tab);
-	return title !== "" && title !== url
-		? title
-		: isBlankTab(url)
-			? "新しいタブ"
-			: url;
+	const page = browser.shownPage(tab);
+	const name = pageName(page);
+	return name === page.url && isBlankTab(name) ? "新しいタブ" : name;
 }
 
 /** `tabLabel`, and the address where the title is the label (`PageEntry.detail`). */
-export function tabWords(
+export function browserTabPlace(
 	browser: WorkspaceBrowserImpl,
 	tab: BrowserTab,
-): { readonly label: string; readonly detail?: string } {
+): Pick<PageEntry, "label" | "detail"> {
 	const label = tabLabel(browser, tab);
 	const { url } = browser.shownPage(tab);
 	return isBlankTab(url) || url === label ? { label } : { label, detail: url };
@@ -43,7 +42,7 @@ export function chromeOf(
 		readonly comments: BrowserChromeWire["comments"];
 		/** What the pane asks the person, in the order asked: the first is on screen. */
 		readonly prompts: readonly BrowserPromptWire[];
-		agentName(agentId: AgentId): string;
+		readonly agentName: BrowserHostPorts["agentName"];
 		/** What the find bar found on a tab's page, while it searches it. */
 		foundOn(tab: BrowserTab): FindStatus | undefined;
 	},

@@ -61,7 +61,7 @@ import { RegionGone, type RegionInstance } from "./shell/regionInstances.js";
 import type { PhoneStream } from "./web/phoneStream.js";
 
 type IpcMain = Electron.IpcMain;
-type InvokeListener = Parameters<IpcMain["handle"]>[1];
+export type InvokeListener = Parameters<IpcMain["handle"]>[1];
 type EventListener = Parameters<IpcMain["on"]>[1];
 
 /** What the guard reads of an IPC event. */

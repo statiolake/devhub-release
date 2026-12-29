@@ -14,7 +14,7 @@ import {
 } from "./configTables/declare.js";
 import { SETTINGS_FILE } from "./configTables/index.js";
 import { RETIRED_KEYBINDINGS } from "./configTables/keybindings.js";
-import { RETIRED_WORDS } from "./retiredWords.js";
+import { RETIRED_WORDS, RETIRED_WORKFLOW_PLACES } from "./retiredWords.js";
 import { isTable } from "./tomlValue.js";
 import { spelled, type TomlPath } from "./tomlPath.js";
 
@@ -129,13 +129,12 @@ export function retiredLines(): readonly string[] {
       ([type, instead]) =>
         `\`orchestrator.events\` のパターン \`${type}\`: ${instead}`,
     ),
-    ...Object.entries(RETIRED_WORDS)
-      .filter(([place]) => place.startsWith("workflow "))
-      .flatMap(([, words]) => Object.values<string>(words))
-      .map(
-        (said) =>
-          `\`orchestrator.github.workflows\` の状態の ${said}これを書いた状態は、直すまで使われません。`,
-      ),
+    ...RETIRED_WORKFLOW_PLACES.flatMap((place) =>
+      Object.values<string>(RETIRED_WORDS[place]),
+    ).map(
+      (said) =>
+        `\`orchestrator.github.workflows\` の状態の ${said}これを書いた状態は、直すまで使われません。`,
+    ),
   ];
 }
 

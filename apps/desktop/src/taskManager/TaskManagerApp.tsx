@@ -12,7 +12,7 @@
  * its in-RAM part solid and the rest (compressed, swapped) faint — so a
  * row whose pages went out keeps its length and loses its fill.
  *
- * It refreshes about every two seconds while the window is visible and not at
+ * It refreshes every `REFRESH_MS` while the window is visible and not at
  * all otherwise, one request at a time (`usePolled`). The keyboard walks the
  * rows as any tree is walked (`TreeTable`), and Escape closes the window.
  */
@@ -49,6 +49,7 @@ import "../shell/styles/macos.css";
 import "./taskManager.css";
 import { failureNotice } from "../shell/failure";
 import { retryActions } from "../shell/pageNotices/copyDetail";
+import { AskButton } from "../shell/components/AskButton";
 import { Dialog } from "../shell/components/shell/Dialog";
 import { useCopied } from "../shell/components/shell/copying";
 import { Failure, Waiting } from "../shell/components/shell/SurfaceState";
@@ -196,7 +197,10 @@ const isProcess = (row: TaskRowWire): row is ProcessTaskRow =>
 function face(
   row: TaskRowWire,
   total: number,
-  onAction: (row: TaskRowWire, action: TaskRowWire["actions"][number]) => void,
+  onAction: (
+    row: TaskRowWire,
+    action: TaskRowWire["actions"][number],
+  ) => Promise<void>,
 ): RowFace {
   const share = total > 0 ? row.memoryBytes / total : 0;
   const inRam =
@@ -217,10 +221,9 @@ function face(
         )}
         <span className="tm-actions">
           {row.actions.map((action) => (
-            <button
+            <AskButton
               key={action}
-              type="button"
-              className="mac-button tm-action"
+              className="tm-action"
               data-size="small"
               data-kind={
                 action === "kill" || action === "stop"
@@ -229,13 +232,10 @@ function face(
               }
               data-action={action}
               title={ACTION_TITLE[action]}
-              onClick={(event) => {
-                event.stopPropagation();
-                onAction(row, action);
-              }}
+              ask={() => onAction(row, action)}
             >
               {ACTION_LABEL[action]}
-            </button>
+            </AskButton>
           ))}
         </span>
       </>
@@ -326,7 +326,7 @@ function TaskManagerPage({
             return undefined;
         }
       })();
-      void Promise.resolve(done).then(
+      return Promise.resolve(done).then(
         () => {
           refresh();
         },

@@ -7,6 +7,9 @@ import {
   browserReach,
   askAgentsRefusal,
   browserRefusal,
+  EACH_FILL,
+  EACH_HANDED,
+  EACH_SSH,
   fillLoginsRefusal,
   grantCommand,
   grantsLine,
@@ -142,6 +145,14 @@ describe("every refusal for want of a grant", () => {
       expect(text).not.toMatch(/。。|undefined/u);
     },
   );
+
+  it("sets the Agent's name and what it is let do apart where either is in Latin letters", () => {
+    expect(sshRefusal("alice", "鍵での署名", toggle)).toContain("alice に SSH");
+    expect(browserRefusal("alice", undefined, toggle)).toContain(
+      "alice に DevHub",
+    );
+    expect(fillLoginsRefusal("alice", toggle)).toContain("alice にログイン");
+  });
 });
 
 describe("the grant to ask for logins to be filled", () => {
@@ -156,7 +167,7 @@ describe("the grant to ask for logins to be filled", () => {
     const text = fillLoginsRefusal("alice", (grant) => `toggle ${grant}`);
     expect(text).toContain("このエージェント（alice）");
     expect(text).toContain("「ログイン情報を入力する」の許可がない");
-    expect(text).toContain("ステータスバー右のブラウザの項目");
+    expect(text).toContain("ステータスバー右の許可の項目");
     expect(text).toContain("toggle fill_logins");
     // The words passed on are the person's: the UI, never a CLI form.
     expect(text).not.toMatch(/devhub (?:--)?[a-z]{2,}/u);
@@ -212,13 +223,30 @@ describe("the grant to pass secrets to programs", () => {
     expect(text).toContain("toggle secrets_for_programs");
     // The words passed on are the person's: the UI, never a CLI form.
     expect(text).not.toMatch(/devhub (?:--)?[a-z]{2,}/u);
-    expect(text).toContain("渡すたびにマスターの承認が要ります");
+    expect(text).toContain(`許可されても、${EACH_HANDED}。`);
     expect(text).toContain("繰り返さず");
     expect(text).toContain("値を別の方法で手に入れようとせず");
   });
 });
 
+describe("whose word a use is, once it is granted", () => {
+  it("is the person's each time, and what is remembered is only of the sources they wrote, until DevHub quits", () => {
+    // What decides it: `Credentials.approve`, `Credentials.approveProgram`.
+    for (const each of [EACH_FILL, EACH_HANDED])
+      expect(each).toMatch(
+        /^(?:入力の|渡す)たびにマスターが承認する。例外は(?:渡す参照がすべて、)?マスターが設定の \[secrets\] remember_until_quit に書いた出どころのもの(?:のとき)?だけで、同じエージェントが.*長くても DevHub を終えるまで覚える$/u,
+      );
+  });
+});
+
 describe("the grant to use ssh", () => {
+  it("leaves each use the person's, but a signature they allowed until DevHub quits at the question", () => {
+    // What decides it: `Credentials.approveSsh`.
+    expect(EACH_SSH).toMatch(
+      /^使うたびにマスターが承認するか入力する。例外は鍵での署名で、マスターがその質問で.*選んだときだけ、同じエージェントが同じ鍵で同じホストに.*長くても DevHub を終えるまで覚える$/u,
+    );
+  });
+
   it("is the Agent's, a grant of its own: not the browser's, not the programs', off by default, never set from a phone", () => {
     expect(AGENT_GRANTS.at(-2)).toBe("ssh");
     expect(isAgentGrant("ssh")).toBe(true);

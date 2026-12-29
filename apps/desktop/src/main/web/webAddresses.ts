@@ -8,6 +8,7 @@ import { isIP } from "node:net";
 import type { networkInterfaces } from "node:os";
 import type { WebConfig } from "../../model/configTables/web.js";
 import { isTailscaleAddress } from "../../model/webHost.js";
+import { LOOPBACK } from "../loopback.js";
 
 /**
  * What to listen on now, in the order a phone's address is chosen from: the
@@ -25,7 +26,7 @@ export function webAddresses(
 	const tailscale = own.filter(isTailscaleAddress);
 	return [
 		...new Set([
-			"127.0.0.1",
+			LOOPBACK,
 			...own.filter((address) => address === "::1"),
 			...tailscale.filter((address) => isIP(address) === 4),
 			...tailscale.filter((address) => isIP(address) === 6),

@@ -17,12 +17,7 @@ import {
 /** What is read of a Monaco model. */
 export interface ChangingText {
   onDidChangeContent(
-    listener: (event: {
-      readonly changes: readonly {
-        readonly range: Range;
-        readonly text: string;
-      }[];
-    }) => void,
+    listener: (event: { readonly changes: readonly TextEdit[] }) => void,
   ): { dispose(): void };
 }
 

@@ -22,7 +22,7 @@
 import { beforeGrapheme } from "../core/targets";
 import type { Lines } from "../core/buffer";
 import { normalise } from "../core/cursors";
-import type { CursorPlace, CursorPlaces } from "../core/types";
+import type { CursorPlace, CursorPlaces, MouseUnit } from "../core/types";
 import { comparePos, placesOf } from "../core/types";
 import { selectionsToPlaces } from "./buffer";
 import type { monaco } from "./load";
@@ -57,7 +57,7 @@ export function mouseToPlaces(
 export function listenMouse(
   editor: monaco.editor.ICodeEditor,
   lines: Lines,
-  report: (places: CursorPlaces, unit: "char" | "line") => void,
+  report: (places: CursorPlaces, unit: MouseUnit) => void,
 ): monaco.IDisposable {
   // The press's click count (Monaco's, which it writes into the event's
   // `detail`): 3 or more selects lines. Monaco tells the press after it

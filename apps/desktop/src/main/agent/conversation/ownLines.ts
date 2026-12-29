@@ -69,9 +69,14 @@ export function ownLineText(own: OwnLine): string {
 	);
 }
 
-/** The line of DevHub's own that `line` is, or undefined for one written to the CLI. */
+/** Whether `line` is one of DevHub's own, one cut short too: by how it begins, whatever it says. */
+export function isOwnLine(line: string): boolean {
+	return lineTypeOf("own", line) !== undefined;
+}
+
+/** What the line of DevHub's own that `line` is says, or undefined for one written to the CLI; throws for one cut short. */
 export function ownLineOf(line: string): OwnLine | undefined {
-	if (lineTypeOf("own", line) === undefined) return undefined;
+	if (!isOwnLine(line)) return undefined;
 	const kept = JSON.parse(line) as
 		| Exclude<OwnLine, { readonly type: "devhub_aside" }>
 		| { readonly type: "devhub_aside"; readonly aside: KeptAside | null };

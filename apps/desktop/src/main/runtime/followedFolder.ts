@@ -26,13 +26,20 @@
  */
 
 import { meansAbsent } from "../../model/meansAbsent.js";
-import { statSync, watch, type BigIntStats, type FSWatcher } from "node:fs";
+import {
+	statSync,
+	watch,
+	type BigIntStats,
+	type FSWatcher,
+	type WatchEventType,
+} from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { failureStack, failureText } from "../../model/failure.js";
+import { REREAD_EVERY_MS } from "../../model/unfollowedWords.js";
 
 export const FIRST_PAUSE_MS = 250;
-export const LAST_PAUSE_MS = 60_000;
+export const LAST_PAUSE_MS = REREAD_EVERY_MS;
 /** Tries that failed in a row before it is said: about two seconds. */
 export const SAID_AFTER = 4;
 /** How often each followed folder is compared with the one at its path. */
@@ -43,7 +50,7 @@ const ANSWER_MS = 5_000;
 /** Why a folder is not followed; `undefined`: it is again, or no longer has to be. */
 export type FollowFailed = (failure: unknown) => void;
 
-/** A watch at work. */
+/** A watch at work, however a machine follows the folder. */
 export interface FolderWatch {
 	close(): void;
 }
@@ -174,7 +181,7 @@ export class Following {
 }
 
 /** That `folder` is not there, or is not the folder that was watched. */
-export function goneFailure(folder: string, message: string): Error {
+export function goneFailure(folder: string, message = "does not exist"): Error {
 	return Object.assign(new Error(`${folder} ${message}`), { code: "ENOENT" });
 }
 
@@ -245,7 +252,7 @@ export interface WatchFolder {
 	 */
 	readonly looked: boolean;
 	/** Something in it changed: the entry's name, when the platform says it, and whether it came or went. */
-	changed(name: string | null, event: "rename" | "change"): void;
+	changed(name: string | null, event: WatchEventType): void;
 	/** It sees nothing any more: said once, and the watch is still to be closed. */
 	ended(failure: unknown): void;
 }
@@ -293,11 +300,9 @@ export function watchFolder(
 }
 
 /** A folder that is watched, and which one it was when its watch began. */
-interface Watched {
-	readonly folder: string;
+interface Watched extends Pick<WatchFolder, "folder" | "ended"> {
 	readonly disk: string;
 	readonly identity: string;
-	ended(failure: unknown): void;
 }
 
 const followed = new Set<Watched>();
@@ -372,12 +377,7 @@ async function look(one: Watched): Promise<void> {
 /** Which folder it is: a number is given again once its folder is removed, its birth is not. */
 function identityOf(
 	folder: string,
-	found: {
-		readonly dev: bigint;
-		readonly ino: bigint;
-		readonly birthtimeNs: bigint;
-		isDirectory(): boolean;
-	},
+	found: Pick<BigIntStats, "dev" | "ino" | "birthtimeNs" | "isDirectory">,
 ): string {
 	if (!found.isDirectory()) throw goneFailure(folder, "is not a folder");
 	return `${String(found.dev)}:${String(found.ino)}:${String(found.birthtimeNs)}`;

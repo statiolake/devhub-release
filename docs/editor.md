@@ -398,11 +398,12 @@ model (`monaco/buffer.test.ts`, through `monaco/load.ts`). What it does:
   content event (`model._eventEmitter`, `rawContentChangedEvent.resultingSelection`),
   inside the synchronous `model.undo()`; the public `onDidChangeContent`
   does not carry them. Like the view's `coordinatesConverter`, that internal
-  use belongs in one file. An undo whose changes cancel out fires no event,
-  which the adapter must report rather than guess at.
+  use belongs in one file. An undo whose changes cancel out fires no event:
+  it is gone over to the step before.
 - Monaco's own typing in insert mode marks auto-indent whitespace, which a
   later batch may trim (`trimAutoWhitespace`); the contract does not cover
-  edits Monaco makes itself.
+  edits Monaco makes itself. An edit that is not the person's (an Agent's, a
+  language server's, a reload) trims none (`setAutoIndents`).
 
 Graphemes and
 word classes come from `text.ts` (`Intl.Segmenter`, plus classes by
@@ -564,7 +565,8 @@ Any keyed entry can be bound only while a boolean option is on or off
 (`when: { option: tildeop, is: true }`), the one way two entries share a
 key. `builtins.ts` loads the folders with `import.meta.glob`; a loaded file
 must export at least one entry and nothing but entries, state and
-functions. The registry checks its keymap when it is made: canonical keys,
+functions: the lint says so too (`eslint.config.js`), before an Editor does.
+The registry checks its keymap when it is made: canonical keys,
 no key claimed twice in a table, prefix-free tables, none of the grammar's
 keys.
 
@@ -762,13 +764,23 @@ normal-mode command, then back to the insert.
 ## Search
 
 - Patterns are **JavaScript regular expressions**. `\n` matches across lines.
+- A pattern ends at its delimiter as Neovim's does (`LineReader.pattern`,
+  `model/lineHead.ts`, for `/`, `?`, a range, `:s`, `:g` and `:sort`): not
+  inside `[…]`, and `\` and the delimiter mean what they mean in Neovim's
+  patterns, an operator (`:s+a\+b+x+`: one `a` or more) or the character
+  itself (`:s.a\.b.x.`; `_` `@` `%` `&` too, which begin operators there that
+  this language has not, and `?` in `:sort`). The person is shown it as typed; `"/` holds it as
+  this pattern language writes it, so that it can be put in a line again.
 - 'ignorecase' / 'smartcase' work. The letters inside an escape such as
   `\W` do not count as uppercase. 'smartcase' is not used for `*` `#` `gd`
   `gD` (and visual `*` `#`), nor for `n` `N` after them until the next `/`
   (`LastSearch.noSmartcase`, `searchMatchCase`), as Vim.
 - The read-only `"/` is the last search's pattern (the register store reads
   `lastSearch`). `n` and `N` after `:noh` or `CTRL-L` draw 'hlsearch' again.
-- 'wrapscan', 'hlsearch', 'incsearch'. Offsets work (`/foo/e+1`).
+- 'wrapscan', 'hlsearch', 'incsearch'. Offsets work (`/foo/e+1`). One wanted
+  difference from Neovim: after a search with a line offset (`/pat/-1`,
+  `?pat?+1`, `/pat/+0`), `n` and `N` go on to another match. Neovim's may
+  stay where it is, as the next match from there is the same one.
 - While a search is on (a last search that `:noh` or `CTRL-L` has not
   switched off), the status bar's right side counts it: the match the
   cursor is at among all of them, `12/24` (the last match at or before the
@@ -799,10 +811,17 @@ widget is never created ([Keys](#keys-what-reaches-monaco)).
 ## Marks, jumps, macros
 
 - **Marks**: `m{a-zA-Z}`, `` ` `` and `'`, and the special marks
-  `` ` ' [ ] < > . ^ ``. A yank sets `[` `]` too (`setChangeMarks`, which
-  an operator that changes nothing calls), and `>` `<` set them to the lines
-  whole (`changesLines`). `.` is the change list's newest (`changedAt`): where
-  the first line a command changed starts, and the last character typed. Marks follow edits (`mapThroughEdits`). A deleted line takes its
+  `` ` ' [ ] < > . ^ ``. A command that
+  leaves its text where it is (a yank, `>`, `gU`, `gq`, visual `r`) says
+  what it was given, and `[` `]` are its ends, whatever of it changed
+  (`ChangeContext.markChanged`); any other sets them to where its edits
+  are. Of whole lines they are the first line's first character and the last
+  one's last, of every command (Neovim's column there is another by the
+  command). After an insert `[` is where it began (`o`: the line opened) and
+  `]` just after what was typed. `.` is the change list's newest (`changedAt`): where
+  the first line a command changed starts (a line it was given and left as
+  it was, an empty one say, is not one, where Neovim's `.` goes to the first
+  line given), and the last character typed. Marks follow edits (`mapThroughEdits`). A deleted line takes its
   marks with it. Uppercase marks are file marks across buffers, as in Vim:
   a motion may answer a position in another buffer (`MotionResult.buffer`), and the
   executor records the jump and has the window show that buffer through the
@@ -838,7 +857,7 @@ widget is never created ([Keys](#keys-what-reaches-monaco)).
 ```ts
 interface Session {
   readonly root: string; // the Workspace's folder (`:ls` names)
-  readonly buffers: ReadonlyMap<BufferNumber, BufferEntry>; // numbered from 1, never reused
+  readonly buffers: ReadonlyMap<BufferId, BufferEntry>; // numbered from 1, never reused
   readonly windows: ReadonlyMap<WindowId, Win>; // each the subject of one place of the layout tree
   readonly current?: WindowId; // the window of the tree's focused place; none while no window is
   readonly next: { buffer; window }; // never lowered, not even by `:qa`
@@ -857,9 +876,9 @@ interface BufferEntry {
 }
 interface Win {
   id;
-  buffer: BufferNumber;
-  alternate?: BufferNumber;
-  cursorsByBuffer: ReadonlyMap<BufferNumber, CursorPlaces>;
+  buffer: BufferId;
+  alternate?: BufferId;
+  cursorsByBuffer: ReadonlyMap<BufferId, CursorPlaces>;
 }
 ```
 
@@ -874,8 +893,8 @@ it (only an empty untitled buffer).
 
 A buffer with `readOnly` (a file that could not be read, a result list)
 is not modifiable, as Vim's 'nomodifiable': every edit of a command, insert
-mode, `u`, `CTRL-R` and `:r` are refused with `E21: Cannot make changes,
-'modifiable' is off` (`ChangeContext.modifiable`; `run.ts` drops the
+mode, `u`, `CTRL-R` and `:r` are refused with
+`E21: 読み取り専用のため変更できません` (`ChangeContext.modifiable`; `run.ts` drops the
 command's edits before they are applied), while motions, yanks and search
 work; `:w` of it is `E45` without `!`.
 
@@ -929,12 +948,16 @@ that never settles says so in the status bar, as any wait does.
 
 An engine is bound to one `TextBuffer`, so a window whose buffer changed
 gets a new engine, and so do the windows of a buffer that is unloaded and
-loaded again in one step (the `[No Name]` reuse below: a new text model
+loaded again in one step (the `[無名]` reuse below: a new text model
 under the same number). A window is drawn at its place's slot
 (`shell/window/slots.ts`, the one mechanism the browser's pages use too):
 its frame, its editor over its own status line, moved into the slot the
 tree's region lays at the place's rectangle; a window whose place is not
 on screen is held out of sight, its editor still running.
+
+A change made in one window carries the cursors of the others on its
+buffer through it (`EditorHub.changed`): they stay on their text, and their
+windows do not scroll to them.
 
 The page notes each window's cursors (`noteCursors`) after each command;
 they are where the window comes back to in a buffer (`cursorsFor`) and the
@@ -963,17 +986,22 @@ leaves are disposed only once the outermost command is done. A window whose file
 none of them: the rest fails, with a message, rather than run on a text
 the read is about to replace. The page otherwise carries out a step's
 effects once the engine call that applied it returns (`page/controller.ts`).
-Writes are such effects, and they land later (main answers), so a quit
+Writes are such effects, and they land later (main answers), so a command
 after a write in the same line (`:wq`, `:x`, `ZZ`, `:wqa`, `:xa`, `:w | q`,
-`:w | qa`) cannot read the buffer as saved. The rule: a buffer with a write
-queued or in flight has `writing` set in the live session; `closeWindow`
-(`:q`, of a window showing it) and `quitAll` then do not run but return
-the effect `quitAfterWrites`, sequenced after the writes. The page waits for
-every write in flight, and only if all of them landed does it run the
-quit on the session as it is then (`:qa` may still stop on another
-modified buffer, which asks). A write that fails (changed meanwhile, the
+`:w copy | q!`, `:w | bd`, `:w | e!`) cannot read the buffer as saved. The
+rule: a buffer with a write of its text queued or in flight, to its own file
+or another, has `writing` set in the live session; what lets go of the text
+(`closeWindow`, `quitAll`, `deleteBuffers`) or takes the file's over it
+(`reloadOwnFile`) then does not run but returns the effect `afterWrites`,
+sequenced after the writes. The page waits for the buffer's writes in flight
+(`:qa`: every buffer's), and only if all of them landed is the command given
+again on the session as it is then (`session/afterWrites.ts`). What was typed
+while the write was under way is not in it, so the command asks about it, the
+one question with 保存して… / 破棄して…: the `!` of `:wq!` and `:wqa!` is
+the write's, not the close's (but for `:wq! {file}`, whose buffer keeps its
+own changes). A write that fails (changed meanwhile, the
 disk refusing, a file already there) has said so in a notice, and the
-quit does not happen: nothing closes, no change is dropped. A
+command does not happen: nothing closes, no change is dropped, `!` or not. A
 write typed earlier that is still in
 flight makes a later `:qa` wait the same way. All
 the engines of one page share one register, option and state store
@@ -1034,9 +1062,9 @@ change list follow an edit once.
   the read answers with the file's own path (`EditorFileReadWire` `real`), the
   windows that opened the second show the buffer already there (`joinBuffer`),
   and the second path means it until it is unloaded. The first
-  file opened in a window on an empty, unmodified `[No Name]` buffer that
+  file opened in a window on an empty, unmodified `[無名]` buffer that
   no other window shows takes that buffer and its number, as Vim's
-  buflist_new does, so no `[No Name]` is left behind.
+  buflist_new does, so no `[無名]` is left behind.
 - **`:bd`** closes no place: every window that shows the buffer shows
   another, its alternate buffer if it is listed, else the next listed
   one, else the one before, else a new empty buffer. This is a deliberate
@@ -1074,10 +1102,12 @@ policy's inputs, and the page owns the editing state.
 
 ### Window commands are pane commands
 
-Each `CTRL-W` key and `:` window command is the one pane command it names
-(`core/actions/windows.ts`, `core/ex/commands/windows.ts`,
+Each of Vim's `CTRL-W` commands and `:` window commands is the one pane
+command it names (`core/actions/windows.ts`, `core/ex/commands/windows.ts`,
 `core/ex/commands/tabs.ts`), sent about the current window's place. `!` is
-`--force`.
+`--force`. The `CTRL-W` commands are actions a binding can name
+(`action:windowLeft`) and have no key by default: panes are moved between
+with the prefix, and `<C-w>` in normal mode is free.
 
 | Editor                                                       | Pane command                                           |
 | ------------------------------------------------------------ | ------------------------------------------------------ |
@@ -1128,7 +1158,7 @@ line, the pattern matched against each row's name with the Editor's case
 options, the cursor on the row it finds as it is typed, `<CR>` staying
 there and `<Esc>` going back, then `n` `N` to the next and previous row it
 finds; nothing is hidden) and `q` closes its pane. A file chosen opens as nvim-tree's
-`api.node.open` does (`TreeOpenWay`, `page/openOutside.ts`), its
+`api.node.open` does (`OpenWay`, `page/openOutside.ts`), its
 keys a common nvim-tree setup's (nvim-tree's defaults, as an `on_attach` keeps them, and
 `l`; `splitright` and `splitbelow` set the sides):
 
@@ -1279,10 +1309,10 @@ contents, a line in `:marks`) and terminal output (`:!`). The layout is
   state's icon when there are more than two. Their reasons, capabilities
   and a part's word are the tooltip's and `:lsp info`'s, never the
   bar's. What is not a text a person writes says what is true of it and no
-  more (`page/frames.ts`, `SAYS`): a result list, a command's output or the
-  LSP trace its mode and its line of how many (`3/40`); the file tree and
-  the Markdown preview, which have no modes, their name first, and the tree
-  its row of how many and its search.
+  more (`page/frames.ts`, `SAYS`): a result list or a command's output its
+  mode and its line of how many (`3/40`); the file tree, the Markdown
+  preview and the LSP trace, which are drawn over their editor and have no
+  modes, their name first, and the tree its row of how many and its search.
 - **There is no message line.** DevHub tells the person something in one
   way, its notices. What a command says in one line is sorted
   (`page/messages.ts`, "What a command says" below): a confirmation of
@@ -1296,7 +1326,8 @@ contents, a line in `:marks`) and terminal output (`:!`). The layout is
   menu, one history; `<D-q>:` in the Editor is `:`): one line of the
   Editor's own component in insert mode, the lines of its kind typed
   before above it.
-  `:` in visual mode starts with `'<,'>`, `{count}:` with
+  `:` in visual mode starts with `'<,'>` and leaves the cursor at the
+  selection's start, run or not, as Vim's; `{count}:` starts with
   `.,.+{count-1}`; `d/foo<CR>` keeps the operator. 'inccommand' and
   'incsearch' previews are view decorations, and a search line says what
   it finds at its end.
@@ -1390,9 +1421,9 @@ the view.
 
 The Editor keeps Vim's keys and modes, but it is a modern editor, not Vim:
 what it says, and where, is what VS Code would say there.
-The engine still words its errors as Vim does (`E486: …`, which the core's
-tests read); `page/feedback.ts` decides where each goes, and none reaches
-the person with Vim's code. Four places:
+An error of the engine's is Vim's number (`E486`) and its words apart
+(`EditorError`, `model/vimErrors.ts`); `page/feedback.ts` decides by the
+number where each goes, and the person is shown the words alone. Four places:
 
 1. **Nothing.** Not an error at all: the key simply does nothing (`n` with
    no match, a mark that is not set, the end of the change list, the
@@ -1458,9 +1489,7 @@ the person with Vim's code. Four places:
 ([ui-glossary.md](ui-glossary.md)), naming the file where there is one:
 `見つかりません: foo`, `引数が正しくありません`, `frob というコマンドはありません`,
 `"a.txt" に保存していない変更があります`. Vim's codes
-stay at the front of the core's strings (`E486: 見つかりません: foo`), where
-the tests and `feedback.ts` read them, and are dropped before anything is
-drawn (`plainText`). Main's reasons are worded the same way at their source
+are beside them (`EditorError.code`), never in them. Main's reasons are worded the same way at their source
 (`main/editorHost/files.ts`): `フォルダです`, `書き込めませんでした`, and
 an OS error's reason (`EACCES`, `ENOSPC`, `EROFS`, …) as `plainReason`
 says it, never the system's English.
@@ -1485,8 +1514,8 @@ What each says, by Vim's code (the core's wording, its code dropped):
 | E383                                                                                              | an invalid search pattern                                                                     | the search field says `無効なパターン`; `<CR>` opens it again with why | under the line                                 |
 | E10, E14, E16, E146, E147, E464, E471, E474, E477, E481, E487, E488, E492, E499, E518, E521, E939 | a command line Vim does not take (a bad address, range, argument, option, an unknown command) | —                                                                      | under the line                                 |
 | E13, E32, E45, E134, E139, E140, E141, E191, E194, E283, E93, E94, E516, E517                     | a command refused (a file there, no file name, no such buffer, a move into itself …)          | —                                                                      | under the line                                 |
-| `E: <server>: …`, `E: … はどれも…を提供していません`, timeouts                                    | a language feature that has nothing or failed (`K`, `CTRL-]`, `gr`, `gR`, `=`)                | at the cursor                                                          | under the line                                 |
-| `E: …` (comment string, rename here, the edit applier)                                            | a key's command that cannot run here                                                          | at the cursor                                                          | under the line                                 |
+| `<server>: …`, `… はどれも…を提供していません`, timeouts                                          | a language feature that has nothing or failed (`K`, `CTRL-]`, `gr`, `gR`, `=`)                | at the cursor                                                          | under the line                                 |
+| DevHub's own, of no code (comment string, rename here, the edit applier)                          | a key's command that cannot run here                                                          | at the cursor                                                          | under the line                                 |
 | 割込まれました                                                                                    | `CTRL-C` stopped a wait                                                                       | nothing                                                                | nothing                                        |
 
 The page's own, each naming the file (`files.ts`); what stands under a
@@ -1936,8 +1965,8 @@ scroll lands in the frame it is asked for. The rules:
 **Folding.** The folds are Monaco's indentation folding (`foldingStrategy:
 "indentation"`, `features/folding/register.js` loaded in `monaco/load.ts`,
 no gutter controls: Vim's `foldcolumn=0`). `View` has one addition for it,
-`WindowView.folding` (`Folding`): `regions()` (every fold as `startLine`,
-`endLine`, `collapsed`, by start line) and `setCollapsed(startLines,
+`WindowView.folding` (`Folding`): `regions()` (every fold as `start`,
+`end`, `collapsed`, by its first line) and `setCollapsed(startLines,
 collapsed)`. Which fold "is under the cursor" and what `zo zc za zR zM zj zk
 [z ]z` do with the list are the core's (`actions/fold.ts`); the keys act per
 cursor and fail with E490 only where no cursor is in a fold. A cursor on a line
@@ -2064,9 +2093,10 @@ host:
   difference from Vim: Monaco cannot tell a buffer of no lines from one of
   one empty line, so deleting every line of a file that had text writes one
   line end, where Vim writes nothing. The language servers and extensions
-  are given the text as `:w` writes it, every line ended (`hosts.ts`
-  `asFileText`), so a server that checks the final line end is told the
-  truth; an edit a server makes through that final line end is the
+  are given the buffer's lines, every one ended (`hosts.ts` `asFileText`),
+  also where `:w` leaves the last line end out (an extension is told that
+  beside the text, `finalLineEnd`): what `:w` writes changes with settings,
+  which no change of the text would tell them; an edit a server makes through that final line end is the
   buffer's end (`core/buffer.ts` `fromDocument`, for formatting and
   workspace edits).
   The hash is of the file's bytes, as its machine's `sha256sum` takes it,
@@ -2216,6 +2246,8 @@ policy with its kept hash as its base:
   gives the disk version back, unmodified. This is the undo history kept:
   Monaco's undo stack is internal and is not carried across a restart, so
   the steps before the restart are not there.
+- **The disk has the kept text already** (a write that landed as the page
+  went: `:w | restart`): it is saved, and nothing of it is kept any more.
 - **Changed meanwhile**: the kept text, flagged as a conflict with its
   notice (`:w` is refused, `:w!` overwrites, `:e!` takes the disk's).
 - **Deleted meanwhile**: the kept text, with the deleted notice; `:w`
@@ -2511,7 +2543,7 @@ reason said (`OptionStore`, `EditorSettingsWire.runRevision`). The file's are `s
 
 | Command                                              | Sets                                                                                                                                                                                |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `:set key value`                                     | at the narrowest scope the setting admits, and says which (`editor.wrap = false（このウインドウ）`)                                                                                 |
+| `:set key value`                                     | at the narrowest scope the setting admits, and says which (`editor.wrap = false（このペーン）`)                                                                                     |
 | `:setglobal key value`                               | the run-time global value, in every page until DevHub quits                                                                                                                         |
 | `:setlanguage key value` (`:setla`)                  | the run-time value for the current buffer's language, in every page until DevHub quits (a setting that admits the language scope)                                                   |
 | `:setwindow key value`, `:setbuffer key value`       | this window's, this buffer's                                                                                                                                                        |
@@ -2776,14 +2808,14 @@ there only in some locales), so `editorOptions` also turns its
 `unicodeHighlight` off (`invisibleCharacters`, `ambiguousCharacters`,
 `nonBasicASCII`) should it ever be.
 
-| Characters                                                                                                                                                 | Mark                                                                              |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| NBSP U+00A0                                                                                                                                                | the space's width kept, a warning-colour background and underline (the strongest) |
-| U+2000-U+200A, U+202F, U+205F                                                                                                                              | the same, fainter                                                                 |
-| Zero-width and formatting: U+00AD, U+034F, U+061C, U+115F-1160, U+180E, U+200B-U+200F, U+2028-U+202E, U+2060-U+2064, U+2066-U+206F, U+3164, U+FEFF, U+FFA0 | a small box with the code point, `200B`, in place                                 |
-| DEL and the C1 controls (U+007F, U+0080-U+009F)                                                                                                            | the same box                                                                      |
-| C0 controls                                                                                                                                                | Monaco's `renderControlCharacters` (their pictures, `␛`)                          |
-| Trailing whitespace, tabs, spaces                                                                                                                          | `'list'` (Monaco's `renderWhitespace: all`)                                       |
+| Characters                                                                                                                                                                         | Mark                                                                              |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| NBSP U+00A0                                                                                                                                                                        | the space's width kept, a warning-colour background and underline (the strongest) |
+| U+2000-U+200A, U+202F, U+205F                                                                                                                                                      | the same, fainter                                                                 |
+| Drawn as nothing (`isNotDrawn`, `model/unseenCharacters.ts`): joiners, direction marks, blank letters, tag characters; not the flags of England, Scotland and Wales made with tags | a small box with the code point, `200B`, in place                                 |
+| DEL and the C1 controls (U+007F, U+0080-U+009F)                                                                                                                                    | the same box                                                                      |
+| C0 controls                                                                                                                                                                        | Monaco's `renderControlCharacters` (their pictures, `␛`)                          |
+| Trailing whitespace, tabs, spaces                                                                                                                                                  | `'list'` (Monaco's `renderWhitespace: all`)                                       |
 
 The set is the global setting `editor.mark_invisibles` (DevHub's; default
 **on**; `[editor] mark_invisibles = false` or
@@ -2825,7 +2857,7 @@ extension carries a renderer of its own for it.
   (`onEditorOpenInBrowser`, the page answering with
   `openEditorFileInBrowser`; `docs/browser.md`, "A local HTML file"). The
   file on disk is what is shown, not unsaved changes. Another buffer says
-  `E: HTML ファイルではありません: …`; a Workspace on another machine is
+  `HTML ファイルではありません: …`; a Workspace on another machine is
   refused by main, said as a notice.
 - **The page.** A preview is a pane **bound** to the Editor window it was
   opened from, right of it (`decisions/layout.md`, bound panes;

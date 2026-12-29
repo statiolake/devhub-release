@@ -27,17 +27,24 @@
  * a menu command gets to do.
  */
 
-import { commandTitle } from "../../model/commands.js";
+import { isTaken } from "../whereReally.js";
+import { commandTitle, defaultKeysSaid } from "../../model/commands.js";
 import {
 	accessSync,
 	constants,
 	existsSync,
 	mkdirSync,
-	writeFileSync,
+	readFileSync,
 } from "node:fs";
-import { delimiter, join, resolve as resolvePath } from "node:path";
-import { devhubLine } from "./devhubLine.js";
-import { shellQuote, GENERATED } from "../../model/shellQuote.js";
+import { join, resolve as resolvePath } from "node:path";
+import { pathFolders } from "../../model/pathNames.js";
+import {
+	DEVHUB_VARIABLES,
+	type DevhubReached,
+	devhubLine,
+} from "./devhubLine.js";
+import { GENERATED } from "../../model/shellQuote.js";
+import { writeFileAtomic } from "../../model/atomicFile.js";
 import { Refusal } from "../../model/refusal.js";
 import { isWithin } from "../../model/pathWithin.js";
 
@@ -48,7 +55,7 @@ import { isWithin } from "../../model/pathWithin.js";
  * words (`cli/launch.go`; the two are held together by
  * `cli/testdata/known.json`).
  */
-export const INSTALL_COMMAND_HINT = `DevHub のコマンドライン (Cmd+Q :) の「${commandTitle("install_cli")}」`;
+export const INSTALL_COMMAND_HINT = `DevHub のコマンドライン (${defaultKeysSaid("open_command_line")}) の「${commandTitle("install_cli")}」`;
 
 /**
  * How this DevHub is started when the `devhub` command finds it is not
@@ -77,11 +84,12 @@ export function launchCommandFor(
 }
 
 /** Which DevHub a launcher runs, and how. */
-export interface LauncherRequest {
+export interface LauncherRequest
+	extends Required<
+		Pick<DevhubReached, "controlSocket" | "profile" | "launchCommand">
+	> {
 	/** The `devhub` binary the launcher execs: this app's, for this machine. */
 	readonly cliBinary: string;
-	/** The control socket of the app doing the installing. */
-	readonly socketPath: string;
 	/**
 	 * What the launcher is called, and which DevHub it belongs to.
 	 *
@@ -92,15 +100,6 @@ export interface LauncherRequest {
 	 * has to land on the same DevHub the socket belongs to.
 	 */
 	readonly commandName: string;
-	readonly profile: string;
-	/**
-	 * How to start this DevHub when nothing is listening on the socket.
-	 *
-	 * Recorded rather than worked out by the CLI, because only the running app
-	 * knows how it was itself started — from a bundle the Finder can open, or
-	 * from a checkout by a script. See `launchCommandFor` in `launch.ts`.
-	 */
-	readonly launchCommand: readonly string[];
 }
 
 export interface InstallRequest extends LauncherRequest {
@@ -121,15 +120,6 @@ export function defaultCandidates(home: string): readonly string[] {
 	return ["/usr/local/bin", join(home, ".local", "bin")];
 }
 
-/**
- * Quote a path for a POSIX shell, whatever is in it.
- *
- * Re-exported rather than written twice: the rule now belongs to the runtime
- * module, because a runtime that runs commands on another machine has to
- * compose a shell command line and there must not be a second answer to how.
- */
-export { shellQuote };
-
 export function launcherScript(request: LauncherRequest): string {
 	return [
 		"#!/bin/sh",
@@ -138,15 +128,7 @@ export function launcherScript(request: LauncherRequest): string {
 		"# DevHub を移したり入れ直したりしたら、もう一度",
 		`# ${INSTALL_COMMAND_HINT} を実行してください。`,
 		"# 下のパスは絶対パスで、この DevHub の中の 'devhub' バイナリを指します。",
-		devhubLine(
-			{
-				controlSocket: request.socketPath,
-				profile: request.profile,
-				launchCommand: request.launchCommand,
-			},
-			request.cliBinary,
-			'"$@"',
-		),
+		devhubLine(request, request.cliBinary, '"$@"'),
 		"",
 	].join("\n");
 }
@@ -163,8 +145,22 @@ function isWritableDirectory(path: string): boolean {
 	}
 }
 
+/**
+ * Whether what is at `path` may be replaced with a launcher: nothing, or a
+ * launcher DevHub wrote, which names the control socket it goes to
+ * (`devhubLine`). One that cannot be read is not known to be.
+ */
+function isOurs(path: string): boolean {
+	if (!isTaken(path)) return true;
+	try {
+		return readFileSync(path, "utf8").includes(DEVHUB_VARIABLES.controlSocket);
+	} catch {
+		return false;
+	}
+}
+
 function onPath(directory: string, pathValue: string): boolean {
-	return pathValue.split(delimiter).includes(directory);
+	return pathFolders(pathValue).includes(directory);
 }
 
 /**
@@ -188,14 +184,19 @@ export function installLauncher(request: InstallRequest): InstallResult {
 			}
 		}
 		const launcherPath = join(directory, request.commandName);
-		writeFileSync(launcherPath, launcherScript(request), { mode: 0o755 });
+		if (!isOurs(launcherPath))
+			throw new Refusal(
+				`${launcherPath} に、DevHub が書いたものではないファイルがあります。上書きしていません。要らないなら消すか、残すならほかの名前に変えてから、もう一度実行してください。`,
+			);
+		// A launcher in its place, never written through a link to elsewhere.
+		writeFileAtomic(launcherPath, launcherScript(request), 0o755);
 		return {
 			launcherPath,
 			message: installMessage(directory, launcherPath, refused, request),
 		};
 	}
 	throw new Refusal(
-		`ランチャーを置けるディレクトリがありません: ${candidates.join(", ")}。どれかに書き込めるようにしてから、もう一度実行してください。`,
+		`ランチャーを置けるフォルダがありません: ${candidates.join(", ")}。どれかに書き込めるようにしてから、もう一度実行してください。`,
 	);
 }
 

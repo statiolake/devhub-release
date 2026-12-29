@@ -1,11 +1,10 @@
 /** Events, and a dispatcher with what it sent, for the tests of both. */
 
-import { type AgentId } from "../../model/ids.js";
+import type { AgentId } from "../../model/ids.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { taskId, type GateId } from "../../model/orchestrationIds.js";
 import { dispatcherIn } from "./events.fixture.js";
 import { DEFAULT_ORCHESTRATOR } from "../../model/config.testKit.js";
-import { subjectKey } from "../../model/subject.js";
 import type { OrchestratorEvent, StateEvent } from "./events.js";
 
 export const AGENT = {
@@ -90,9 +89,9 @@ export function gateCheck(
 		type: "gate.check",
 		text,
 		conditions: gates.map(({ id, line = `gate=${String(id)}` }) => ({
-			subject: subjectKey({ kind: "gate", id }),
+			subject: { kind: "gate", id },
 			kind: "gate_check",
-			marks: "slot 0",
+			marks: 0,
 			text: line,
 		})),
 	};

@@ -25,7 +25,12 @@ const STREAM_JSON: readonly string[] = [
  * `--append-system-prompt-file` adds to either and is left alone.
  */
 
-import { withoutFlag } from "../../../../model/cliDefaults.js";
+import { SCHEDULE_TOOLS } from "./tools.js";
+import {
+	APPEND_SYSTEM_PROMPT,
+	CLAUDE_SETTINGS,
+	withoutFlag,
+} from "../../../../model/cliDefaults.js";
 import type { AgentSessionCommand } from "../../../terminal/ports.js";
 import { CLAUDE_BARE_FLAGS } from "./bare.js";
 import { guiAgentInstructions } from "../linkInstructions.js";
@@ -56,9 +61,6 @@ export const SESSION_STATE_VARIABLE = "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS";
  * `guiAgentInstructions` tells the Agent of.
  */
 export const NO_SCHEDULES_VARIABLE = "CLAUDE_CODE_DISABLE_CRON";
-
-/** The tools of those schedules: the second is offered with the variable set too, so it is refused by name. */
-export const SCHEDULE_TOOLS = ["CronCreate", "ScheduleWakeup"] as const;
 
 export function claudeStructuredCommand(
 	cli: AgentSessionCommand,
@@ -99,8 +101,6 @@ export function claudeStructuredCommand(
 	};
 }
 
-const APPEND_SYSTEM_PROMPT = "--append-system-prompt";
-
 /**
  * The command line of the background usage reader's `claude`
  * (`main/shell/usageReaders.ts`): structured input and output, and nothing
@@ -117,6 +117,6 @@ export const CLAUDE_USAGE_FLAGS: readonly string[] = [
 	...STREAM_JSON,
 	"--no-session-persistence",
 	"--strict-mcp-config",
-	"--settings",
+	CLAUDE_SETTINGS,
 	JSON.stringify({ disableAllHooks: true }),
 ];

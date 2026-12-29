@@ -32,7 +32,7 @@
  * and once it is signed out.
  */
 
-import type { WebSessionId } from "./webSessions.js";
+import type { WebSessionId, WebSessions } from "./webSessions.js";
 import {
 	eventPlace,
 	type ConversationSnapshot,
@@ -176,7 +176,7 @@ class Followed {
 		if (held.run !== this.run || !this.reaches(held.revision)) return undefined;
 		return this.#events
 			.map(({ entry }) => entry)
-			.filter(([, revision]) => revision > held.revision);
+			.filter(([, revision]) => eventPlace(held.revision, revision) !== "held");
 	}
 }
 
@@ -326,7 +326,7 @@ export class WebConversations {
 	}
 
 	/** A sign-in ended: one that no longer `stands` changes nothing any more. */
-	signedOut(stands: (session: WebSessionId) => boolean): void {
+	signedOut(stands: WebSessions["stands"]): void {
 		for (const agentId of this.#editing.keys())
 			this.#stopEditing(agentId, (session) => !stands(session));
 	}
@@ -409,10 +409,9 @@ export class WebConversations {
 		return answer;
 	}
 
-	#askEngine(asked: {
-		readonly type: "attach" | "still-followed";
-		readonly agentId: AgentId;
-	}): Promise<EngineAnswer> {
+	#askEngine(
+		asked: Omit<Extract<PageToEngine, { rid: number }>, "rid">,
+	): Promise<EngineAnswer> {
 		const port = this.#ensurePort();
 		const rid = this.#nextRid++;
 		return new Promise((resolve, reject) => {

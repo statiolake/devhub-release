@@ -12,7 +12,7 @@
  */
 
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
-import { aWorkspaceId } from "../../model/ids.testKit";
+import { aWorkspaceId, aSessionId } from "../../model/ids.testKit";
 import { sessionId, agentProfileId } from "../../model/ids";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -31,11 +31,10 @@ import { PickerContext } from "./PickerContext";
 import { agentCliMissing } from "../../model/runtimeMissing";
 import { AgentPicker } from "./AgentPicker";
 import { Refusal } from "../../model/refusal";
-import { fakeOf } from "../../model/fake.testKit";
+import { aPickerValue, pastSessions } from "./pickerValue.testKit";
 import { optionNames } from "./options.testKit";
 import { deferred } from "../../model/waiting.testKit";
 
-Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
 const WORKSPACE = aWorkspaceId("550e8400-e29b-41d4-a716-446655440000");
@@ -76,7 +75,7 @@ function mount(
   missing: Readonly<Record<string, string>> = {},
 ) {
   const dispatch = vi.fn().mockResolvedValue(undefined);
-  const value = fakeOf<PickerValue>("PickerValue", {
+  const value = aPickerValue({
     dispatch,
     state: {
       status: "ready",
@@ -98,12 +97,6 @@ function mount(
       availability: "available",
       profiles: PROFILES,
     },
-    pickerCandidates: undefined,
-    pickerBusy: undefined,
-    pickerSourceCount: undefined,
-    pickerLeftOut: undefined,
-    pickerUnanswered: undefined,
-    pendingConfirmation: undefined,
   });
   render(
     <PickerContext.Provider value={value}>
@@ -267,26 +260,19 @@ describe("earlier sessions in the Workspace's folder", () => {
 
   it("narrows to the sessions whose title matches what is typed", async () => {
     mount(
-      vi.fn((_place: unknown, profileId: string) =>
-        Promise.resolve(
-          profileId === "claude"
-            ? [
-                {
-                  id: "a",
-                  title: "Fix the login flow",
-                  cwd: ROOT,
-                  resumableHere: true,
-                },
-                {
-                  id: "b",
-                  title: "Write the README",
-                  cwd: ROOT,
-                  resumableHere: true,
-                },
-              ]
-            : [],
-        ),
-      ) as unknown as PickerValue["listAgentSessions"],
+      pastSessions(
+        "claude",
+        {
+          id: "a",
+          title: "Fix the login flow",
+          cwd: ROOT,
+        },
+        {
+          id: "b",
+          title: "Write the README",
+          cwd: ROOT,
+        },
+      ),
     );
     await screen.findByRole("option", { name: /README/u });
     narrowTo("readme");
@@ -297,20 +283,11 @@ describe("earlier sessions in the Workspace's folder", () => {
 
   it("resumes the session taken, as a New row launches", async () => {
     const { dispatch } = mount(
-      vi.fn((_place: unknown, profileId: string) =>
-        Promise.resolve(
-          profileId === "codex"
-            ? [
-                {
-                  id: "thread-1",
-                  title: "Fix the login flow",
-                  cwd: ROOT,
-                  resumableHere: true,
-                },
-              ]
-            : [],
-        ),
-      ) as unknown as PickerValue["listAgentSessions"],
+      pastSessions("codex", {
+        id: "thread-1",
+        title: "Fix the login flow",
+        cwd: ROOT,
+      }),
     );
     const session = await screen.findByRole("option", {
       name: /^Codex セッション: Fix the login flow/u,
@@ -330,21 +307,12 @@ describe("earlier sessions in the Workspace's folder", () => {
       { role: "agent", text: "Fixed; the tests pass." },
     ]);
     mount(
-      vi.fn((_place: unknown, profileId: string) =>
-        Promise.resolve(
-          profileId === "claude"
-            ? [
-                {
-                  id: "s-1",
-                  title: "Fix the login flow",
-                  cwd: ROOT,
-                  resumableHere: true,
-                },
-              ]
-            : [],
-        ),
-      ) as unknown as PickerValue["listAgentSessions"],
-      preview as unknown as PickerValue["previewAgentSession"],
+      pastSessions("claude", {
+        id: "s-1",
+        title: "Fix the login flow",
+        cwd: ROOT,
+      }),
+      preview,
     );
     await screen.findByRole("option", { name: /Fix the login flow/u });
     narrowTo("login");
@@ -359,18 +327,18 @@ describe("earlier sessions in the Workspace's folder", () => {
 
   it("says why when a profile's sessions cannot be read, and keeps the rest", async () => {
     mount(
-      vi.fn((_place: unknown, profileId: string) =>
+      vi.fn<PickerValue["listAgentSessions"]>((_place, profileId) =>
         profileId === "codex"
           ? Promise.reject(new Refusal("codex app-server ended: boom"))
           : Promise.resolve([
               {
-                id: "s-1",
+                id: aSessionId("s-1"),
                 title: "Write the README",
                 cwd: ROOT,
                 resumableHere: true,
               },
             ]),
-      ) as unknown as PickerValue["listAgentSessions"],
+      ),
     );
     expect(
       await screen.findByText(/codex app-server ended: boom/u),

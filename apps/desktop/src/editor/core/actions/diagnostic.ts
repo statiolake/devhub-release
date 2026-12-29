@@ -3,11 +3,12 @@
  * (`docs/language-servers.md` "Features, keys and how each is drawn"), as
  * Neovim's `vim.diagnostic.open_float` shows the line's. Again, while the
  * float is open, it gives it the keys. With no server for the buffer it says
- * so; a line with none says `No diagnostics at the cursor`. What a diagnostic
+ * so; a line with none says 「カーソル位置に診断はありません」. What a diagnostic
  * says is here once, for it, for a jump to one (`motions/diagnostic.ts`) and
  * for `K` (`hover.ts`).
  */
 
+import { uncoded } from "../../../model/vimErrors";
 import type { CommandContext } from "../context";
 import type { Diagnostic } from "../../../model/languageRequests";
 import {
@@ -15,6 +16,7 @@ import {
   hoverSections,
   SEVERITY_WORDS,
 } from "../../../model/languageRequests";
+import { plainMarkdown } from "../../../model/markdownCode";
 import { serves } from "../languageFeatures";
 import { defineAction } from "../registry";
 import { lastLineOf } from "../targets";
@@ -31,20 +33,6 @@ import {
 export function diagnosticMarkdown(d: Diagnostic): string {
   const who = diagnosticWho(d);
   return `**${SEVERITY_WORDS[d.severity]}**${who === "" ? "" : ` · ${plainMarkdown(who)}`}\n\n${plainMarkdown(d.message)}`;
-}
-
-/**
- * Plain text (a message is no Markdown: `__init__`, `list[str]`) as Markdown
- * that shows it as it is, line by line. Brackets are written as character
- * references: the drawing reads a backslash before one as math's delimiter
- * (`mathDelimiters.ts`).
- */
-export function plainMarkdown(text: string): string {
-  return text
-    .replace(/[\\`*_<>#|~&$]/gu, (c) => `\\${c}`)
-    .replace(/\[/gu, "&#91;")
-    .replace(/\]/gu, "&#93;")
-    .replace(/\n/gu, "\\\n");
 }
 
 /** The float that says `here`, the diagnostics at `at`. */
@@ -111,7 +99,7 @@ export const diagnosticFloat = defineAction({
     const at = primaryOf(ctx.cursors).head;
     const here = onLine(ctx, at);
     if (here.length === 0) {
-      ctx.error("カーソル位置に診断はありません");
+      ctx.error(uncoded("カーソル位置に診断はありません"));
       return;
     }
     openDiagnostics(ctx, at, here);

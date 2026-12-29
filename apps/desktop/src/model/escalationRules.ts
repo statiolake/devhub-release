@@ -29,14 +29,15 @@
  * Pure: on the tasks file, handed `now`.
  */
 
-import { idAndName } from "./taskAgents.js";
+import { subjectKey } from "./subject.js";
+import { agentOfTask, idAndName } from "./taskAgents.js";
 import { isOneOf } from "./oneOf.js";
 import { refuse } from "./escalationChecks.js";
-import { type AgentId } from "./ids.js";
-import { raiserOf, unreleased } from "./screening.js";
+import type { AgentId } from "./ids.js";
+import { type ReportActor, raiserOf, unreleased } from "./screening.js";
 import { raisedRef, troubleRef, escalationRef } from "./raised.js";
-import { isEscalationKind } from "./escalationKinds.js";
-import type { Condition } from "./condition.js";
+import { isEscalationKind, askedMute } from "./escalationKinds.js";
+import { type Condition, type AskOf, sameAsk } from "./condition.js";
 import type { TaskAgent } from "./taskAgents.js";
 import type { VerbCaller } from "./verbCards.js";
 import {
@@ -60,6 +61,7 @@ import {
   checkTitle,
 } from "./escalationChecks.js";
 import {
+  type EscalationState,
   answerEscalation,
   createEscalation,
   escalationState,
@@ -82,14 +84,23 @@ import {
   answeredLastFirst,
   screenerJudged,
   isScreened,
+  standsForCondition,
+  answeredByLeader,
 } from "./escalations.js";
-import { RAISE_NEW, sentBackWays } from "./ruleCards.js";
+import {
+  RAISE_NEW,
+  sentBackWays,
+  FIX_AND_RAISE_ANEW,
+  FOR_WHY,
+  ONLY_ITS_RAISER_EDITS,
+  EDITS_DRAFTS,
+} from "./ruleCards.js";
 import { NOT_HELD_SHOWN } from "./archive.js";
 import { unknownRefusal } from "./archiveForAgents.js";
 import type { TasksFile } from "./tasksFile.js";
 import { overridingTrouble, isLiveRequest } from "./forMaster.js";
 
-const ONLY_DRAFTS_EDITED = "escalation edit で直せるのは下書きだけです。";
+const ONLY_DRAFTS_EDITED = `${EDITS_DRAFTS}です。`;
 
 export function escalationOf(
   file: Pick<TasksFile, "escalations">,
@@ -110,21 +121,21 @@ function escalationIn(file: TasksFile, id: EscalationId): Escalation {
 }
 
 /**
- * The person's own answer to what DevHub raised on the CLI's prompt `marks`
- * (`permissionMarks`), the latest: what alone lets another answer the prompt
+ * The person's own answer to what DevHub raised on the CLI's `prompt`,
+ * the latest: what alone lets another answer the prompt
  * for them. One a leader's turn gave (`answer.by`) is none.
  */
 export function promptAnswered(
   escalations: readonly Escalation[],
-  marks: string,
+  prompt: AskOf,
 ): Escalation | undefined {
   return escalations
     .filter(
       (one) =>
         escalationState(one) === "answered" &&
-        one.answer?.by === undefined &&
+        !answeredByLeader(one) &&
         one.condition?.kind === "permission" &&
-        one.condition.marks === marks,
+        sameAsk(one.condition.marks, prompt),
     )
     .sort(answeredLastFirst)[0];
 }
@@ -160,6 +171,12 @@ export interface RaiseOptions {
  */
 export const CLOSED_ESCALATIONS_KEPT = 50;
 
+/** An escalation as answered, and what became of the answer. */
+export interface AnsweredEscalation {
+  readonly escalation: Escalation;
+  readonly outcome: AnswerOutcome;
+}
+
 /** An escalation made or changed, and the file with it. */
 export interface EscalationInFile {
   readonly file: TasksFile;
@@ -184,7 +201,7 @@ export function raiseEscalation(
     refuse(
       options.finished?.(taskId) === true
         ? `${taskMark(taskId)} は終わっています。エスカレーションは開いている作業について上げてください。`
-        : `${taskMark(taskId)} はありません。task show で番号を確かめてください。`,
+        : unknownRefusal({ kind: "task", id: taskId }),
     );
   return withNewEscalation(given, (id) =>
     onTheBoard(createEscalation(id, { ...request, draft: {} }, now)),
@@ -274,7 +291,7 @@ export function howToReword(one: Escalation): string {
     }
     case "screening":
     case "open":
-      return `${ref} はもう下書きではないので直せません (${isScreened(one) ? "screening: 審査中で、スクリーナーかリーダーが読んでいます" : "open: ボードに出ていて、マスターが読みます"})。読まれている文面は変えません (リーダーも直さず、直すべきなら上げた者に差し戻します)。タスクのメンバーが動き出すと DevHub が取り下げて上げた者に伝えます (待てないなら、上げた本人かリーダーが escalation withdraw ${id} で取り下げられます)。差し戻されたり取り下げられたりしたら、文面を変えるものは ${RAISE_NEW}。`;
+      return `${ref} はもう下書きではないので直せません (${isScreened(one) ? "screening: 代理判断待ちで、スクリーナーかリーダーが読んでいます" : "open: ボードに出ていて、マスターが読みます"})。読まれている文面は変えません (リーダーも直さず、直すべきなら上げた者に差し戻します)。${standsForCondition(one) ? "" : "タスクのメンバーが動き出すと DevHub が取り下げて上げた者に伝えます。"}上げた本人かリーダーは escalation withdraw ${id} で取り下げられます。差し戻されたり取り下げられたりしたら、文面を変えるものは ${RAISE_NEW}。`;
     case "answered":
       return `${ref} には答えが出ています。続きの問いは ${RAISE_NEW} (答えに書かれたことも、要るなら本文に)。`;
   }
@@ -295,17 +312,17 @@ export function howToReword(one: Escalation): string {
  */
 export function reattachWords(
   one: Escalation,
-  agents: readonly Pick<TaskAgent, "agentId" | "name">[],
+  agents: readonly Pick<TaskAgent, "agentId" | "name" | "ranAs">[],
 ): string {
   if (one.origin === "devhub") return "";
   if (!isOneOf(ASKED_KINDS, one.kind)) return "";
   const kind = one.kind as AskedKind;
   const flags: string[] = [];
   if (one.step !== undefined) flags.push(`--step ${one.step}`);
-  if (one.suppress !== undefined)
-    flags.push(
-      `--event ${one.suppress.event}${one.suppress.subject === "" ? "" : ` --pr ${one.suppress.subject}`}`,
-    );
+  if (one.suppress !== undefined) {
+    const { event, subject } = askedMute(one.suppress);
+    flags.push(`--event ${event}${subject === "" ? "" : ` --pr ${subject}`}`);
+  }
   const own = KIND_CARDS[kind].options;
   if (own === undefined)
     for (const option of one.question.options ?? [])
@@ -318,10 +335,7 @@ export function reattachWords(
       `${flag} の問いなのでボタンは規則で${own.map((button) => `「${button}」`).join("/")}と決まり、--option は付けません`,
     );
   if (one.origin === "leader" && agents.length > 0) {
-    const kept =
-      one.agentId === undefined
-        ? undefined
-        : agents.find((agent) => agent.agentId === one.agentId);
+    const kept = agentOfTask({ agents }, one.agentId);
     if (kept !== undefined) flags.push(`--agent ${kept.agentId}`);
     rules.push(
       `${taskMark(one.taskId)} にはエージェントがいるので、リーダーが上げるときも --agent が要ります${kept === undefined ? ` (${agents.map(idAndName).join("、")} のどれか)` : ` (前と同じ ${idAndName(kept)})`}`,
@@ -333,6 +347,10 @@ export function reattachWords(
       : `付け直すもの: ${flags.join(" ")}`;
   return `${escalationRef(one.id)} を escalation new で新しく上げるなら、${named}。${rules.map((rule) => `${rule}。`).join("")}`;
 }
+
+/** The leader stands in for the master: a member's words are the member's. */
+const LEADER_REWRITES_NONE =
+  "リーダーはメンバーのエスカレーションの文面を直しません";
 
 /**
  * Why `by` may not change escalation `one`'s words, which another raised:
@@ -347,9 +365,9 @@ function othersToReword(one: Escalation): string {
   const id = String(one.id);
   const ref = escalationRef(one.id);
   const how = isScreened(one)
-    ? `代理判断の番なら escalation screen ${id} answer --text "<直すべき点。直して escalation new で新しく上げ直すこと>" --reason "<理由>" でメンバーに差し戻してください`
+    ? `代理判断の番なら escalation screen ${id} ${FIX_AND_RAISE_ANEW} ${FOR_WHY} でメンバーに差し戻してください`
     : `マスターが答える前に直すべきなら、リーダーが escalation withdraw ${id} で取り下げ、agent send で上げた本人に直すべき点を伝えてください (本人が直して escalation new で新しく上げます)`;
-  return `${ref} はほかの者 (${raiserOf(one)}) が上げたものなので、直せるのは上げた本人だけです。リーダーはマスターの代理で、メンバーのエスカレーションの文面を直しません: 直させるのはメンバーです。${how}。`;
+  return `${ref} はほかの者 (${raiserOf(one)}) が上げたものなので、${ONLY_ITS_RAISER_EDITS}です。${LEADER_REWRITES_NONE}: 直させるのはメンバーです。${how}。`;
 }
 
 /** Who takes an escalation back (`escalation withdraw`). */
@@ -359,23 +377,14 @@ export interface Withdrawer {
 }
 
 /**
- * Whether `by` raised `one`: the Agent that did, under whatever id it goes now
- * (`TaskAgent.ranAs`; `agents`: its task's), or, neither named, an outside
+ * Whether `by` raised `one`: the Agent that did, or, neither named, an outside
  * caller. The one answer, for its words and for its end.
  */
 function raised(
   one: Pick<Escalation, "raisedBy">,
   by: AgentId | undefined,
-  agents: readonly TaskAgent[],
 ): boolean {
-  const { raisedBy } = one;
-  return (
-    raisedBy === by ||
-    (raisedBy !== undefined &&
-      agents.some(
-        (agent) => agent.agentId === by && agent.ranAs?.includes(raisedBy),
-      ))
-  );
+  return one.raisedBy === by;
 }
 
 /**
@@ -388,13 +397,12 @@ function raised(
 export function withdrawRefusal(
   one: Escalation,
   by: Withdrawer,
-  agents: readonly TaskAgent[],
 ): string | undefined {
   const may =
     by.who === "person" ||
     by.who === "leader" ||
     // No Agent named says nothing of who asks: never its raiser.
-    (by.agentId !== undefined && raised(one, by.agentId, agents));
+    (by.agentId !== undefined && raised(one, by.agentId));
   if (may)
     return one.condition === undefined && one.origin !== "devhub"
       ? undefined
@@ -420,9 +428,6 @@ function screenerSentBack(
     : undefined;
 }
 
-/** What `escalation edit N` changes of the draft (`WordsChanges`). */
-export type DraftChanges = WordsChanges;
-
 /**
  * The file with draft `id` amended by `by` (`escalation edit`): refused
  * when it is not a draft, or `by` did not raise it.
@@ -431,7 +436,7 @@ export function editDraft(
   file: TasksFile,
   id: EscalationId,
   by: AgentId | undefined,
-  changes: DraftChanges,
+  changes: WordsChanges,
 ): EscalationInFile {
   const one = editableDraft(file, id, by);
   if (changes.title === undefined && changes.markdown === undefined)
@@ -450,11 +455,7 @@ export function editableDraft(
   by: AgentId | undefined,
 ): Escalation {
   const one = escalationIn(file, id);
-  const own = raised(
-    one,
-    by,
-    file.tasks.find((task) => task.id === one.taskId)?.agents ?? [],
-  );
+  const own = raised(one, by);
   if (!isDraft(one))
     refuse(
       // A member's, still being read, by another: back to its raiser,
@@ -472,7 +473,7 @@ export function editableDraft(
     );
   if (!own)
     refuse(
-      `${escalationRef(id)} は ${raiserOf(one)} の下書きです。直せるのは上げた本人だけです。${one.origin === "member" ? `リーダーはメンバーのエスカレーションの文面を直しません: agent send で本人に直すべき点を伝えてください (本人が escalation edit ${String(id)} … で直します)。` : ""}`,
+      `${escalationRef(id)} は ${raiserOf(one)} の下書きです。${ONLY_ITS_RAISER_EDITS}です。${one.origin === "member" ? `${LEADER_REWRITES_NONE}: agent send で本人に直すべき点を伝えてください (本人が escalation edit ${String(id)} … で直します)。` : ""}`,
     );
   return one;
 }
@@ -480,7 +481,7 @@ export function editableDraft(
 function amendDraft(
   file: TasksFile,
   one: Escalation,
-  changes: DraftChanges,
+  changes: WordsChanges,
 ): EscalationInFile {
   const words = amendedWords(one, changes);
   const { noVisualAppropriate: _was, ...rest } = one;
@@ -618,14 +619,14 @@ export function raiseByDevhub(
     return { file, raised: { kind: "stands", escalation: standing } };
   if (!file.tasks.some((one) => one.id === taskId))
     throw new Error(
-      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${raise.condition.subject} was put on ${taskMark(taskId)}, which is not open.`,
+      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${subjectKey(raise.condition.subject)} was put on ${taskMark(taskId)}, which is not open.`,
     );
   // A trouble standing there overrides it (`model/forMaster.ts`): the
   // caller holds it (`overridingTrouble`), its condition read again each pass.
   const trouble = overridingTrouble(file, taskId);
   if (trouble !== undefined)
     throw new Error(
-      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${raise.condition.subject} was put on ${taskMark(taskId)}, where ${troubleRef(trouble.id)} stands: never both.`,
+      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${subjectKey(raise.condition.subject)} was put on ${taskMark(taskId)}, where ${troubleRef(trouble.id)} stands: never both.`,
     );
   const kind = devhubKindOf(raise.condition);
   const options = raise.options ?? [];
@@ -756,7 +757,9 @@ export function reraiseRequest(
     kind,
     origin: old.origin,
     ...(old.step === undefined ? {} : { step: old.step }),
-    ...(old.suppress === undefined ? {} : { suppress: old.suppress }),
+    ...(old.suppress === undefined
+      ? {}
+      : { suppress: askedMute(old.suppress) }),
     ...(old.agentId === undefined ? {} : { agentId: old.agentId }),
     // Its words as they were: so is its raiser's word on a visual.
     ...(returns === undefined ? {} : { returns }),
@@ -779,20 +782,13 @@ export function reraiseRequest(
 export function releaseScreened(
   file: TasksFile,
   id: EscalationId,
-  by: string,
+  by: ReportActor,
   reason: string,
   now: number,
 ): EscalationInFile {
   const was = escalationIn(file, id);
   const screened = screenEscalation(was, by, reason, now);
-  const options = kindOptions(screened.kind);
-  const passed: Escalation = {
-    ...screened,
-    question: {
-      ...screened.question,
-      ...(options === undefined ? {} : { options }),
-    },
-  };
+  const passed = onTheBoard(screened);
   return {
     file: withEscalation(file, passed),
     escalation: passed,
@@ -818,7 +814,7 @@ export function onTheBoard(made: Escalation): Escalation {
 
 export type AnswerOutcome =
   /** Closed already: nothing changed. */
-  | { readonly kind: "unchanged"; readonly state: string }
+  | { readonly kind: "unchanged"; readonly state: EscalationState }
   /**
    * Words (and a quick reply that is no special button): recorded, for
    * the leader to act on.
@@ -840,18 +836,14 @@ export function answerInFile(
   choice?: string,
   /** Answered by DevHub's handler or router for the person: recorded on it. */
   by?: EscalationAnsweredBy,
-): {
-  readonly file: TasksFile;
-  readonly escalation: Escalation;
-  readonly outcome: AnswerOutcome;
-} {
+): EscalationInFile & AnsweredEscalation {
   const found = escalationIn(file, id);
   if (choice !== undefined && !isOpen(found))
     refuse("答えられるのは開いているエスカレーションだけです。");
   // A draft is not shown yet: nobody answers it (its raiser amends it).
   if (isDraft(found))
     refuse(
-      `${escalationRef(id)} はまだ下書きで、マスターには出ていません。上げた者が止まり、タスクのメンバーが動いていないときに出ます。`,
+      `${escalationRef(id)} はまだ下書きで、マスターには出ていません。上げた者が止まり、タスクのメンバーが動いておらず、ほかのエスカレーションが出ていないときに出ます。`,
     );
   // Open, or in the leader's screening, whose turn answers it
   // (`escalation screen N answer`).

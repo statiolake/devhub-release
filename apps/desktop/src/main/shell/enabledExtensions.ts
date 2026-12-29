@@ -10,6 +10,7 @@
  * of it is one call, `changed`.
  */
 
+import type { ExtensionEntries } from "../../model/extensions/manifest.js";
 import type { ExtensionTaskEntries } from "../../model/taskCommands.js";
 import type { ExtensionStatus } from "../../model/extensions/status.js";
 import { failureText } from "../../model/failure.js";
@@ -42,7 +43,10 @@ import { changed } from "../pageStates.js";
 import { refreshMenu } from "./menu.js";
 import { openSettingsWindow } from "./settingsWindow.js";
 import type { Notices } from "./notices.js";
-import type { NotRunningExtension } from "../../model/commandLineEntries.js";
+import type {
+	NotRunningExtension,
+	ExtensionPageNamed,
+} from "../../model/commandLineEntries.js";
 
 /** The notice of a `show_page` whose extension is not installed or allowed. */
 const extensionSettingsSource = (repository: string): string =>
@@ -73,12 +77,6 @@ export interface EnabledExtensionsPorts {
 
 const OPEN_EXTENSIONS_LABEL = "拡張機能を開く";
 
-/** An extension's page, as whatever offers it names it. */
-export interface ExtensionPageNamed {
-	readonly repository: string;
-	readonly title: string;
-}
-
 /** The enabled extensions, and the telling of what does not run. */
 export class EnabledExtensions {
 	readonly #ports: EnabledExtensionsPorts;
@@ -87,7 +85,6 @@ export class EnabledExtensions {
 	/** What runs them, for the hosts and the command line. */
 	readonly running: RunningExtensions;
 	#enabled: readonly BrokerExtension[] = [];
-	#pages: readonly ExtensionPageNamed[] = [];
 	#awaiting = 0;
 
 	constructor(ports: EnabledExtensionsPorts) {
@@ -104,7 +101,9 @@ export class EnabledExtensions {
 
 	/** The page of each that has one. */
 	get pages(): readonly ExtensionPageNamed[] {
-		return this.#pages;
+		return this.#enabled.flatMap(({ repository, manifest: { page } }) =>
+			page === undefined ? [] : [{ repository, title: page.title }],
+		);
 	}
 
 	/** How many configured ones wait on Install or Allow. */
@@ -129,7 +128,7 @@ export class EnabledExtensions {
 		this.#awaiting = this.service.awaiting();
 		refreshMenu();
 		// An extension that runs now: its "not installed" notice goes.
-		for (const extension of this.#pages)
+		for (const extension of this.pages)
 			this.#ports.notices.resolve(
 				extensionSettingsSource(extension.repository),
 			);
@@ -139,11 +138,7 @@ export class EnabledExtensions {
 
 	#read(): void {
 		try {
-			const { extensions } = this.running.config();
-			this.#pages = extensions.flatMap(({ repository, manifest: { page } }) =>
-				page === undefined ? [] : [{ repository, title: page.title }],
-			);
-			this.#enabled = extensions;
+			this.#enabled = this.running.config().extensions;
 			// Their settings are declarations the pages read.
 			this.#ports.publishEditorSettings();
 		} catch (failure: unknown) {
@@ -151,7 +146,6 @@ export class EnabledExtensions {
 			this.#ports.publishEditorSettings();
 			// A lock that cannot be read: no page, and why is said (the
 			// broker says the same of every extension).
-			this.#pages = [];
 			console.warn(
 				`[extensions] no page can be shown: ${failureText(failure)}`,
 			);
@@ -182,10 +176,7 @@ export class EnabledExtensions {
 		of: (
 			command: NonNullable<BrokerExtension["manifest"]["command"]>,
 		) => readonly E[] | undefined,
-	): readonly {
-		readonly repository: string;
-		readonly entries: readonly E[];
-	}[] {
+	): readonly ExtensionEntries<E>[] {
 		return this.#enabled.flatMap(({ manifest, repository }) => {
 			const entries = (manifest.command && of(manifest.command)) ?? [];
 			return entries.length === 0 ? [] : [{ repository, entries }];
@@ -219,6 +210,7 @@ export class EnabledExtensions {
 		// file `why` names, and in no page of the settings.
 		const own = repository === USER_COMMANDS_REPOSITORY;
 		this.#ports.notices.stands(key, why, {
+			kind: "extension-not-running",
 			summary: own
 				? `自分のコマンド（${USER_COMMANDS_FILE}）を実行できません。`
 				: `拡張機能 ${repository} を実行できません。`,
@@ -258,7 +250,7 @@ export class EnabledExtensions {
 	 * `false` when it is not such an extension.
 	 */
 	pointToSettings(repository: string): boolean {
-		if (this.#pages.some((one) => one.repository === repository)) return false;
+		if (this.pages.some((one) => one.repository === repository)) return false;
 		let local: ReturnType<ExtensionService["local"]>;
 		try {
 			local = this.service.local(repository);
@@ -273,6 +265,7 @@ export class EnabledExtensions {
 		this.#ports.notices.resolve(source);
 		this.#ports.notices.report({
 			key: source,
+			kind: "extension-install",
 			// The way on is there where a press there mends it; else `why` says it.
 			summary:
 				local === undefined || extensionNeeds(local.state) === undefined

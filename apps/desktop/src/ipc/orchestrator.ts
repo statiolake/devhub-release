@@ -12,22 +12,26 @@ import {
 import { isTroubleButton, type TroubleButton } from "../model/troubles.js";
 import type { ConversationEvent } from "../model/conversation.js";
 import type { AgentId, WorkspaceId } from "../model/ids.js";
+import { isForkKey } from "../model/forkWait.js";
 import { isAgentGrant } from "../model/grants.js";
 import {
 	isOrchestratorMode,
 	type OrchestratorMode,
 } from "../model/orchestratorModes.js";
+import type { BesideTask } from "../model/priority.js";
 import { REQUEST_LIMIT } from "../model/tasks.js";
 import { call, family, nothing, push } from "./calls.js";
 import {
 	agent,
 	by,
 	bytes,
+	either,
 	flag,
 	listOf,
 	optional,
 	record,
 	such,
+	type Take,
 	type Taken,
 	takes,
 	text,
@@ -37,6 +41,13 @@ import {
 	trouble,
 	workspace,
 } from "./takes.js";
+
+/** Just ahead of an open task, or just behind it. */
+const besideTask: Take<BesideTask> = either(
+	"a place beside a task",
+	record({ before: task }),
+	record({ after: task }),
+);
 
 /**
  * A task's ended agent's conversation (`readEndedConversation`): its events,
@@ -65,7 +76,7 @@ const accessChange = record({
 });
 
 /** A delivery's fork, by its key. */
-const fork = such(text, (key) => /^fork-\d+$/u.test(key), "a fork's key");
+const fork = such(text, isForkKey, "a fork's key");
 
 /** What the person tells the Orchestrator. */
 const words = upTo(REQUEST_LIMIT);
@@ -191,10 +202,8 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 		phone: "acts",
 	}),
 	/** Move a graph task above or below another open task in the plan order. */
-	moveOrchestratorTask: call<
-		(task: TaskId, anchor: TaskId, before: boolean) => void
-	>({
-		heard: takes(["task", task], ["anchor", task], ["before", flag]),
+	moveOrchestratorTask: call<(task: TaskId, place: BesideTask) => void>({
+		heard: takes(["task", task], ["place", besideTask]),
 		phone: "acts",
 	}),
 	/**

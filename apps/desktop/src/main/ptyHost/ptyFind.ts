@@ -9,26 +9,32 @@
  * on its text as the program writes and as the rows are numbered anew.
  */
 
+import type { Clock } from "../../model/clock.js";
 import { clamp } from "../../model/clamp.js";
-import type { ControlToPage } from "../../ipc/terminalControl.js";
-import { foundOnLine, type FoundAt } from "../../model/terminalFind.js";
-import { before, lineTop, type Rows } from "../../model/terminalSelection.js";
-import { SEARCH_SLICE_MS, type FindOptions } from "../../model/find.js";
+import { ringPlace } from "../../model/ringPlace.js";
+import { foundOnLine } from "../../model/terminalFind.js";
+import {
+	before,
+	lineTop,
+	sameCell,
+	type Rows,
+	type CellRange,
+} from "../../model/terminalSelection.js";
+import { SEARCH_SLICE_MS, type Search } from "../../model/find.js";
+import type { PtyViewOptions, screenRows } from "./ptyView.js";
 import type { VtPane } from "./vt/libghosttyVt.js";
 
-/** The clock: the process's, or a test's. */
-export interface Timers {
-	set(fn: () => void, ms: number): unknown;
-	clear(handle: unknown): void;
-}
-
-export interface PtyFindPorts {
+export interface PtyFindPorts extends Pick<PtyViewOptions, "post"> {
 	readonly engine: () => VtPane | undefined;
-	readonly rows: (engine: VtPane) => Rows;
-	readonly post: (message: ControlToPage) => void;
+	readonly rows: typeof screenRows;
 	/** Move the view by rows, down positive. */
 	readonly scroll: (lines: number) => void;
-	readonly timers: Timers;
+	readonly clock: Pick<Clock, "after">;
+	/**
+	 * How long a search has taken is read here: a time that only goes on. The
+	 * time of day can be set back under a slice, which would then hold every
+	 * terminal of the host until the whole history is searched.
+	 */
 	readonly now: () => number;
 }
 
@@ -42,7 +48,7 @@ interface Stretch {
 	next: number;
 	readonly top: number;
 	/** Found in it so far, the lowest first. */
-	readonly found: FoundAt[];
+	readonly found: CellRange[];
 }
 
 /** The search under way. */
@@ -62,18 +68,17 @@ function stretchLeft({ above, below }: Run): Stretch | undefined {
 }
 
 /** Everything found so far, the lowest first. */
-function foundIn({ above, below }: Run): readonly FoundAt[] {
+function foundIn({ above, below }: Run): readonly CellRange[] {
 	return [...below.found, ...above.found];
 }
 
 export class PtyFind {
 	readonly #ports: PtyFindPorts;
-	readonly #query: string;
-	readonly #options: FindOptions;
+	readonly #searched: Search;
 	#run: Run | undefined;
 	/** The matches of the last search that ended, the lowest first. */
-	#found: readonly FoundAt[] = [];
-	#current: FoundAt | undefined;
+	#found: readonly CellRange[] = [];
+	#current: CellRange | undefined;
 	/**
 	 * The last row the person saw when the bar began to look: a query's first
 	 * match is the nearest above it, however far the ones before it went.
@@ -81,21 +86,15 @@ export class PtyFind {
 	#origin: number;
 	/** This query's first match is not current yet. */
 	#looking = true;
-	#timer: unknown;
+	#timer: (() => void) | undefined;
 	#tookMs = 0;
 	/** The program wrote while a search was under way. */
 	#stale = false;
 	#ended = false;
 
-	constructor(
-		ports: PtyFindPorts,
-		query: string,
-		options: FindOptions,
-		origin: number,
-	) {
+	constructor(ports: PtyFindPorts, search: Search, origin: number) {
 		this.#ports = ports;
-		this.#query = query;
-		this.#options = options;
+		this.#searched = search;
 		this.#origin = origin;
 		this.#search();
 	}
@@ -110,13 +109,12 @@ export class PtyFind {
 		if (found.length === 0) return;
 		const at = this.#index(found);
 		// The lowest first: the next one down is the one before.
-		const next =
-			at === undefined ? 0 : (at - delta + found.length) % found.length;
+		const next = at === undefined ? 0 : ringPlace(at - delta, found.length);
 		const match = found[next];
 		if (match === undefined) return;
 		this.#looking = false;
 		this.#show(match);
-		this.#say(this.#run === undefined || this.#run.again);
+		this.#say(this.#stands());
 	}
 
 	/**
@@ -146,40 +144,57 @@ export class PtyFind {
 	}
 
 	#clear(): void {
-		if (this.#timer !== undefined) this.#ports.timers.clear(this.#timer);
+		this.#timer?.();
 		this.#timer = undefined;
 	}
 
 	#later(ms: number): void {
-		this.#timer = this.#ports.timers.set(() => {
+		this.#timer = this.#ports.clock.after(ms, () => {
 			this.#timer = undefined;
 			this.#search();
-		}, ms);
+		});
 	}
 
 	#shift(by: number): void {
 		if (by === 0) return;
-		const moved = ({ start, end }: FoundAt): FoundAt => ({
+		const moved = ({ start, end }: CellRange): CellRange => ({
 			start: { x: start.x, y: start.y + by },
 			end: { x: end.x, y: end.y + by },
 		});
+		// The search under way goes on in the new numbers, its rows read anew.
+		const run = this.#run;
+		const engine = this.#ports.engine();
+		if (run !== undefined && engine !== undefined) {
+			const along = ({ next, top, found }: Stretch): Stretch => ({
+				next: next + by,
+				top: Math.max(0, top + by),
+				found: found.map(moved),
+			});
+			this.#run = {
+				...run,
+				rows: this.#ports.rows(engine),
+				above: along(run.above),
+				below: along(run.below),
+			};
+		}
 		this.#origin += by;
 		if (this.#current !== undefined) this.#current = moved(this.#current);
 		this.#found = this.#found.map(moved);
 	}
 
-	#all(): readonly FoundAt[] {
-		return this.#run === undefined || this.#run.again
-			? this.#found
-			: foundIn(this.#run);
+	/** Whether what the last search found is what is shown: none is under way, or one that searches again what was written over. */
+	#stands(): boolean {
+		return this.#run === undefined || this.#run.again;
 	}
 
-	#index(found: readonly FoundAt[]): number | undefined {
+	#all(): readonly CellRange[] {
+		return this.#stands() ? this.#found : foundIn(this.#run!);
+	}
+
+	#index(found: readonly CellRange[]): number | undefined {
 		const current = this.#current;
 		if (current === undefined) return undefined;
-		const at = found.findIndex(
-			({ start }) => start.y === current.start.y && start.x === current.start.x,
-		);
+		const at = found.findIndex(({ start }) => sameCell(start, current.start));
 		return at < 0 ? undefined : at;
 	}
 
@@ -213,8 +228,8 @@ export class PtyFind {
 				run.rows,
 				top,
 				at.next,
-				this.#query,
-				this.#options,
+				this.#searched.query,
+				this.#searched,
 			);
 			at.found.push(...line.reverse());
 			at.next = top - 1;
@@ -227,10 +242,10 @@ export class PtyFind {
 				this.#first(found, false);
 				this.#say(false);
 			}
-			this.#timer = this.#ports.timers.set(() => {
+			this.#timer = this.#ports.clock.after(0, () => {
 				this.#timer = undefined;
 				this.#slice();
-			}, 0);
+			});
 			return;
 		}
 		this.#run = undefined;
@@ -243,7 +258,7 @@ export class PtyFind {
 	}
 
 	/** A new query's first match: the nearest above where the person reads, else the nearest under it. */
-	#first(found: readonly FoundAt[], done: boolean): void {
+	#first(found: readonly CellRange[], done: boolean): void {
 		if (!this.#looking) return;
 		const above = found.find(({ start }) => start.y <= this.#origin);
 		if (above === undefined && !done) return;
@@ -254,7 +269,7 @@ export class PtyFind {
 	}
 
 	/** The current match is the one where it was, else the nearest above. */
-	#keep(found: readonly FoundAt[]): void {
+	#keep(found: readonly CellRange[]): void {
 		const at = this.#current?.start;
 		if (at === undefined) return;
 		this.#current =
@@ -262,7 +277,7 @@ export class PtyFind {
 	}
 
 	/** Make `match` current and bring it on screen, to its middle when it is not. */
-	#show(match: FoundAt): void {
+	#show(match: CellRange): void {
 		this.#current = match;
 		const engine = this.#ports.engine();
 		if (engine === undefined) return;

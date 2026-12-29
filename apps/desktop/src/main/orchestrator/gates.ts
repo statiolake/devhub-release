@@ -1,3 +1,4 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { hasWords } from "../../model/hasWords.js";
 import type { Ledger } from "./ledger.js";
 import {
@@ -7,27 +8,28 @@ import {
 	type TaskId,
 } from "../../model/orchestrationIds.js";
 import {
-	isItemOpen,
+	type GitHubItemId,
 	type KnownItem,
-	pullStands,
+	isItemOpen,
+	itemId,
+	itemsById,
 	laneWords,
+	pullStands,
 	stateSansDraft,
 } from "../../model/github.js";
 import { gateRef, taskRef, type Gate } from "../../model/plan.js";
 import { type NewGate, gateNote } from "../../model/gateRules.js";
 import type { TaskStore } from "./taskStore.js";
-import { itemsByKey } from "./invariant.js";
 import {
 	termsWords,
 	changeWords,
 	type ItemChange,
 } from "../../model/gateTerms.js";
-import { laneItem } from "./taskCards.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { TaskPlan } from "./taskPlan.js";
 import type { TaskCards } from "./taskCards.js";
 
-export interface GatesPorts {
+export interface GatesPorts extends Pick<OrchestratorLoop, "now" | "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log">;
 	readonly store: Pick<
@@ -46,11 +48,8 @@ export interface GatesPorts {
 		| "tasks"
 	>;
 	readonly ledger: Pick<Ledger, "addOneOff">;
-	readonly now: () => number;
 	readonly tasks: TaskPlan;
 	readonly cards: TaskCards;
-	/** Read everything again. */
-	readonly observe: () => void;
 }
 
 /**
@@ -184,7 +183,7 @@ export class Gates {
 		const byKey =
 			this.ports.cards.items === undefined
 				? undefined
-				: itemsByKey(this.ports.cards.items);
+				: itemsById(this.ports.cards.items);
 		for (const gate of this.ports.store.gates()) {
 			// Met already in this pass (a write of a reading reads again).
 			if (this.ports.store.gate(gate.id) === undefined) continue;
@@ -196,7 +195,7 @@ export class Gates {
 			// once it is armed is what a change is from.
 			const changed = gate.conditions.flatMap((condition) => {
 				if (condition.kind !== "changed" || byKey === undefined) return [];
-				const item = laneItem(byKey, condition.item);
+				const item = byKey.get(itemId(condition.item));
 				if (item === undefined) return [];
 				const read = itemChange(item);
 				if (condition.since === undefined) {
@@ -232,13 +231,13 @@ export class Gates {
 	 */
 	#closedItemMet(
 		gate: Gate,
-		byKey: ReadonlyMap<string, KnownItem> | undefined,
+		byKey: ReadonlyMap<GitHubItemId, KnownItem> | undefined,
 	): boolean {
 		if (byKey === undefined || this.ports.store.gate(gate.id) === undefined)
 			return false;
 		for (const condition of gate.conditions) {
 			if (!("item" in condition)) continue;
-			const item = laneItem(byKey, condition.item);
+			const item = byKey.get(itemId(condition.item));
 			if (item === undefined || isItemOpen(item.state)) continue;
 			this.#gateMet(
 				gate.id,

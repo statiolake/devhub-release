@@ -23,6 +23,7 @@
  * the Agent's id); any other program gets a slot of its own, at random.
  */
 
+import { SECRET_FILE_MODES, SECRET_FILE_MODES_SAID } from "./secretFile.js";
 import { PROBE_LIMITS } from "../runtime/remoteScript.js";
 import type { AgentProfileId } from "../../model/ids.js";
 import { machineScript } from "../runtime/machineScript.js";
@@ -32,7 +33,10 @@ import { randomBytes } from "node:crypto";
 
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import { failureText } from "../../model/failure.js";
-import { plaintextSecretsProblem } from "../../model/profileSecrets.js";
+import {
+	plaintextSecretsProblem,
+	SWEEP_MINUTES,
+} from "../../model/profileSecrets.js";
 import {
 	type AgentProfile,
 	isEnvironmentName,
@@ -60,8 +64,9 @@ import { unreadReason } from "../failureReason.js";
  */
 export type SecretLocations = Readonly<Record<string, string>>;
 
-/** How old a delivery file is before a placement sweeps it: no start waits this long. */
-export const SWEEP_MINUTES = 10;
+const OF_ITS_MODE = SECRET_FILE_MODES.map(
+	(mode) => `-perm ${mode.toString(8)}`,
+).join(" -o ");
 
 /**
  * The lines that read each secret into its variable, delete its file and
@@ -79,7 +84,7 @@ export function secretReaderLines(secrets: SecretLocations): string[] {
 		const refuse = (why: string) =>
 			`{ rm -f -- ${path}; echo ${shellQuote(`DevHub が ${name} を渡すファイル ${file} を読めなかったため${why}、コマンドを始めませんでした。DevHub からもう一度起動してください (DevHub は起動のたびにこのファイルを置き直します)。`)} >&2; exit 1; }`;
 		return [
-			`[ -n "$(find ${path} -prune -type f -user "$(id -u)" \\( -perm 600 -o -perm 400 \\) 2>/dev/null)" ] || ${refuse(" (ないか、このログインが持つ 0600 のファイルではない)")}`,
+			`[ -n "$(find ${path} -prune -type f -user "$(id -u)" \\( ${OF_ITS_MODE} \\) 2>/dev/null)" ] || ${refuse(` (ないか、このログインが持つ ${SECRET_FILE_MODES_SAID} のファイルではない)`)}`,
 			`${name}=$(cat -- ${path}); devhub_read=$?; rm -f -- ${path}`,
 			`[ "$devhub_read" = 0 ] && [ -n "$${name}" ] || ${refuse("")}`,
 			`unset devhub_read`,
@@ -134,8 +139,8 @@ export async function dropSecrets(
  * another machine), `~/.devhub/secrets/<file>`, for the program about to start
  * there to read and delete (`secretReaderLines`), and say where it is: the
  * value on the connection's stdin (`umask 077; cat >`), never in an argv.
- * The directory is this login's own, 0700 and not a symlink
- * (`privateDirectoryLines`); the value goes into a file of its own made there
+ * The directory is this login's own, 0700 and no link (`privateDirectoryLines`); the value
+ * goes into a file of its own made there
  * (named by a random token DevHub sends, made exclusively), 0600, which is
  * renamed into place, so two placements at once each write whole and the
  * last one stays. The value's length goes ahead of it, as the first line of
@@ -160,11 +165,11 @@ export async function placeSecret(
 		"set -u",
 		"umask 077",
 		`d="$HOME/${LIVE_DIRECTORY.secrets}"`,
-		...privateDirectoryLines('"$d"'),
+		...privateDirectoryLines('"$d"', "secrets"),
 		`find "$d" -type f -mmin +${String(SWEEP_MINUTES)} -exec rm -f {} + 2>/dev/null`,
 		'f="$d/$1"',
 		'[ ! -L "$f" ] || { printf "%s\\n" "$f はシンボリックリンクです。DevHub はシークレットを自分のファイルにだけ書きます" >&2; exit 1; }',
-		'[ ! -d "$f" ] || { printf "%s\\n" "$f はディレクトリです。DevHub はシークレットを自分のファイルにだけ書きます" >&2; exit 1; }',
+		'[ ! -d "$f" ] || { printf "%s\\n" "$f はフォルダです。DevHub はシークレットを自分のファイルにだけ書きます" >&2; exit 1; }',
 		// The length, as the first line of stdin, then the value itself.
 		'IFS= read -r want || { printf "%s\\n" "DevHub がシークレットの前に長さを送らなかったため、何も保存しませんでした" >&2; exit 1; }',
 		// What came in its place is never said: it may be the secret itself.
@@ -207,6 +212,26 @@ export async function placeSecret(
 		);
 	}
 	return path;
+}
+
+/**
+ * Every variable of one start, placed under `slot`: all of them, or none
+ * left on `host` when one cannot be.
+ */
+export async function placeSecrets(
+	host: Pick<Runtime, "exec" | "names">,
+	slot: string,
+	values: readonly (readonly [string, SecretValue])[],
+): Promise<SecretLocations> {
+	const placed: Record<string, string> = {};
+	try {
+		for (const [name, value] of values)
+			placed[name] = await placeSecret(host, `${slot}.${name}`, value);
+	} catch (failure: unknown) {
+		await dropSecrets(host, Object.values(placed));
+		throw failure;
+	}
+	return placed;
 }
 
 /** A delivery file's name: `<slot>.<VARIABLE>`, nothing a path could climb out of. */
@@ -277,9 +302,10 @@ export class PlaintextSecretRefused extends Refusal {
 export function profileEnvironment(
 	profile: ProcessProfile,
 ): Record<string, string> {
-	const problem = plaintextSecretsProblem(profile, profile);
+	const env = Object.fromEntries(profile.env);
+	const problem = plaintextSecretsProblem(profile, { env, args: profile.args });
 	if (problem !== undefined) throw new PlaintextSecretRefused(problem);
-	return Object.fromEntries(profile.env);
+	return env;
 }
 
 /**
@@ -293,7 +319,8 @@ export function profileEnvironment(
  *   program's launch to read and delete: under `slot` (`<slot>.<VARIABLE>`),
  *   the Agent's id for a GUI Agent's host, whose reader reads the same paths
  *   at every start; a fresh one for any other program. One that cannot be
- *   resolved or placed is refused, saying which and why.
+ *   resolved or placed is refused, saying which and why, and those placed
+ *   before it are taken away again: no start will read them.
  */
 export async function profileProcess(
 	profile: ProcessProfile,
@@ -309,7 +336,7 @@ export async function profileProcess(
 		);
 	}
 	const host = machine();
-	const secrets: Record<string, string> = {};
+	const values: (readonly [string, SecretValue])[] = [];
 	for (const [variable, ref] of profile.secretEnv) {
 		let value: SecretValue;
 		try {
@@ -325,9 +352,9 @@ export async function profileProcess(
 				? new SecretMissing(failure.ref, message, shown)
 				: new SecretRefused(message, shown);
 		}
-		secrets[variable] = await placeSecret(host, `${slot}.${variable}`, value);
+		values.push([variable, value]);
 	}
-	return { env, secrets };
+	return { env, secrets: await placeSecrets(host, slot, values) };
 }
 
 /**

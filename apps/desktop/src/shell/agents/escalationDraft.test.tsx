@@ -9,7 +9,17 @@
  * with an answer unsent says so, its words with it.
  */
 
-import { QUIET } from "./quietBridge.testKit";
+// @vitest-environment jsdom
+
+/**
+ * An answer being written to an escalation survives every update of the
+ * board: its question held behind something
+ * stronger, withdrawn, answered elsewhere, a trouble arriving — the same
+ * field stays, with its words and the keys, and says what became of the
+ * question. Only the person moves the composer off it. A task that ends
+ * with an answer unsent says so, its words with it.
+ */
+
 import { anAgentId } from "../../model/ids.testKit";
 import { aTroubleWire } from "../../ipc/orchestratorBoard.testKit";
 import { taskId, escalationId, troubleId } from "../../model/orchestrationIds";
@@ -17,35 +27,26 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../ipc/appShell";
 import {
   EMPTY_BOARD,
   type OrchestratorBoardWire,
   type TaskWire,
 } from "../../ipc/orchestratorBoard";
 import { AgentsValueProvider } from "./AgentsContext";
-import { draftKey } from "../../model/draft";
 import { draftHere, draftsHere, wordsWritten } from "../draftBook";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { askingTask, questionWire, taskWire } from "./task.fixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { agentsValue } from "./agents.fixture";
 import { seedModel } from "../model/model.fixture";
+import { boardBridge } from "./quietBridge.testKit.js";
+import { openPopover } from "./orchestratorBoard.testKit";
+import { bareSnapshot } from "../snapshot.fixture.js";
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import { workspaceRow, agentRow } from "../../ipc/appShell.testKit.js";
 
 const answerEscalation = vi.fn(() => Promise.resolve());
-window.devhub = {
-  ...QUIET,
-  saveDraft: () => Promise.resolve(true),
-  getDraftPictures: () => Promise.resolve([]),
-  addDraftPicture: () => Promise.resolve(null),
-  dropDraftPicture: () => Promise.resolve(),
-  answerEscalation,
-  previewLayout: vi.fn(() => Promise.resolve()),
-  conversation: { resolvePaths: () => Promise.resolve([]) },
-  resolveEscalationPaths: () => Promise.resolve([]),
-  readEscalationEmbed: () => Promise.resolve(null),
-  escalationEmbedSignature: () => Promise.resolve(null),
-} as unknown as typeof window.devhub;
+window.devhub = boardBridge({ answerEscalation });
 
 forgetOrchestratorMemory();
 afterEach(() => {
@@ -76,19 +77,17 @@ function view(next: OrchestratorBoardWire, page = false): ReactElement {
       })}
     >
       <OrchestratorBoard
-        snapshot={
-          {
-            workspaces: [],
-            ...(page
-              ? {
-                  orchestratorView: {
-                    view: { kind: "task", id: 9 },
-                    arrived: "open",
-                  },
-                }
-              : {}),
-          } as unknown as AppSnapshotWire
-        }
+        snapshot={bareSnapshot({
+          workspaces: [],
+          ...(page
+            ? {
+                orchestratorView: {
+                  view: { kind: "task", id: taskId(9) },
+                  arrived: "open" as const,
+                },
+              }
+            : {}),
+        })}
       />
     </AgentsValueProvider>
   );
@@ -147,9 +146,7 @@ describe("a question about a secret", () => {
       ),
     );
     fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
-    const popover = document.querySelector<HTMLElement>(
-      ".orchestrator-graph-popover",
-    )!;
+    const popover = openPopover()!;
     expect(popover.querySelector("textarea")).toBeNull();
     expect(popover).toHaveTextContent("ここには文章を書けません");
     fireEvent.click(screen.getByRole("button", { name: "断る" }));
@@ -162,12 +159,11 @@ describe("a question about a secret that stands", () => {
     const answerCredentialQuestion = vi.fn(() => Promise.resolve());
     Object.assign(window.devhub!, { answerCredentialQuestion });
     seedModel({
-      snapshot: {
+      snapshot: bareSnapshot({
         workspaces: [
-          {
+          workspaceRow("w", "app", {
             agents: [
-              {
-                id: "worker",
+              agentRow("worker", aWorkspaceId("w"), {
                 credentialQuestions: [
                   {
                     id: "q7",
@@ -180,11 +176,11 @@ describe("a question about a secret that stands", () => {
                     input: { row: "send", label: "パスワード" },
                   },
                 ],
-              },
+              }),
             ],
-          },
+          }),
         ],
-      } as unknown as AppSnapshotWire,
+      }),
     });
     answerEscalation.mockClear();
     render(
@@ -196,7 +192,7 @@ describe("a question about a secret that stands", () => {
                 id: escalationId(12),
                 taskId: taskId(9),
                 kind: "credential_question",
-                agentId: "worker" as never,
+                agentId: anAgentId("worker"),
                 credentialQuestion: "q7",
               }),
             ],
@@ -208,6 +204,8 @@ describe("a question about a secret that stands", () => {
     fireEvent.change(screen.getByLabelText("パスワード"), {
       target: { value: "typed-for-tests-only" },
     });
+    // What is typed is kept nowhere: Escape does not take it away.
+    fireEvent.keyDown(screen.getByLabelText("パスワード"), { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "渡す" }));
     expect(answerCredentialQuestion).toHaveBeenCalledWith("q7", {
       word: "send",
@@ -354,10 +352,7 @@ describe("an answer being written while the board updates", () => {
     const { rerender } = typing(
       board(1, [askingTask(taskId(9)), askingTask(taskId(3))]),
     );
-    wordsWritten(
-      draftKey({ kind: "instruction", task: taskId(9) }),
-      "先にこれ",
-    );
+    wordsWritten({ kind: "instruction", task: taskId(9) }, "先にこれ");
     rerender(view(board(2, [askingTask(taskId(3))])));
     expect(draftsHere()).toEqual([]);
     expect(reportFailure).not.toHaveBeenCalled();

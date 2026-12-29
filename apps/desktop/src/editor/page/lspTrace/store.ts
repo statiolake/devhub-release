@@ -6,7 +6,7 @@
  *   the hosts are told at each change and on each new end, first
  *   (`PageHosts.traceLevel`), so a server starting then is recorded.
  * - **The copy.** Turning on, and a new end while on, reads the host's
- *   record whole (`lsp/trace/read`); what is added comes every 100 ms
+ *   record whole (`lsp/trace/read`); what is added comes every `TRACE_FLUSH_MS`
  *   (`lsp/trace/entries`); a line already had (by its `seq`) replaces it
  *   (an anomaly said again, counted on its first line). Each
  *   server's copy keeps its last `LSP_TRACE_ENTRIES` lines, as the host's.
@@ -74,7 +74,7 @@ export class LspTraceStore {
   #full: readonly string[] = [];
   #on = false;
   /** `:lsp trace {name}`: the server the view shows alone, once. */
-  #asked: { readonly server: string | undefined; readonly at: number } = {
+  #asked: LspTraceStore["asked"] = {
     server: undefined,
     at: 0,
   };

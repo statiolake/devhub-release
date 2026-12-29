@@ -11,9 +11,10 @@
  * attaches it again.
  */
 
+import { useMounted } from "../useMounted";
 import { RESUME_SESSION_LABEL } from "../../model/noticeWords";
+import type { Unread } from "../useReading";
 import { repositoryOf } from "../../model/workspaceRepository";
-import type { AgentId, WorkspaceId } from "../../model/ids";
 import type { CredentialAnswer } from "../../ipc/secretQuestions";
 import { STOPPED_WORD } from "../../model/stoppedAgent";
 import { useStatusItems } from "../statusBar/registry";
@@ -23,16 +24,7 @@ import {
   apiBillingNotice,
   limitResumeNotice,
 } from "./conversationNotices";
-import {
-  type RefObject,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import type { AgentWire } from "../../ipc/appShell";
-import type { AgentFailureNotice } from "../../model/agentFailureNotice";
+import { type RefObject, useCallback, useMemo, useRef, useState } from "react";
 import type { Stopped } from "../components/shell/AgentStopped";
 import {
   DIRECT_TALK_MODE,
@@ -42,11 +34,7 @@ import {
 import { ComposerFooterExtra } from "../conversation/BackgroundTasks";
 import { CredentialQuestions } from "../conversation/CredentialQuestionCard";
 import { StatusMark } from "../components/StatusMark";
-import {
-  ConversationSurface,
-  type NotStarted,
-  type Unread,
-} from "../conversation/ConversationSurface";
+import { ConversationSurface } from "../conversation/ConversationSurface";
 import type { CameBack, ComposerSend } from "../conversation/Composer";
 import { SourceClock } from "../conversation/sourceClock";
 import { isRestoring } from "../conversation/activity";
@@ -62,7 +50,12 @@ import { useAgentsPart } from "./AgentsContext";
 import { shellBridge } from "../window/bridge";
 import { useSettingsRevision } from "../model/settingsRevision";
 import { agentCalls } from "./agentCalls";
-import { useShownHere, type ShownAgent, type ShownWork } from "./childAgents";
+import {
+  useShownHere,
+  type ConversationAgent,
+  type ShownAgent,
+  type ShownWork,
+} from "./childAgents";
 import { SubagentMessageBox } from "../conversation/SubagentMessage";
 import { useConversation } from "./useConversation";
 
@@ -90,28 +83,14 @@ const DIRECT_TALK_LINE = (
 );
 
 export function ConversationPane({
-  agentId,
-  workspaceId,
-  label,
-  cli,
+  agent,
   hidden,
   ownsNotices,
-  apiBilling,
-  apiAsk,
-  credentialQuestions,
-  filesHere = false,
-  notStarted,
-  failure,
   shown,
   inside,
   ended = false,
 }: {
-  readonly agentId: AgentId;
-  /** The Agent's Workspace: whose GitHub repository a bare `#12` is in. */
-  readonly workspaceId: WorkspaceId;
-  readonly label: string;
-  /** The CLI's name, for what `/resume` says about its sessions. */
-  readonly cli: string;
+  readonly agent: ConversationAgent;
   readonly hidden: boolean;
   /**
    * Its pane is this Agent's page (`AgentPane`'s `page`), in view or not:
@@ -119,24 +98,6 @@ export function ConversationPane({
    * them.
    */
   readonly ownsNotices: boolean;
-  /**
-   * Its session is billed to an API key, and why (`AgentWire.billingVia`):
-   * its page's notice for as long as it is, between turns too.
-   */
-  readonly apiBilling?: AgentWire["billingVia"];
-  /** Claude's 5-hour limit stopped it, and DevHub asks whether to go on with the API key. */
-  readonly apiAsk?: AgentWire["apiAsk"];
-  /** DevHub's questions about a secret this Agent asked to use: cards in its conversation. */
-  readonly credentialQuestions?: AgentWire["credentialQuestions"];
-  /**
-   * Its Workspace is on this Mac, so a link to an HTML file it writes also
-   * opens in a browser (`model/fileOpeners.ts`); on another machine, not.
-   */
-  readonly filesHere?: boolean;
-  /** It has not started (`NotStarted`); absent: it has. The same object while it says the same. */
-  readonly notStarted?: NotStarted | undefined;
-  /** Its failure, as its page's notice says it; absent: none. The same object while it says the same. */
-  readonly failure?: AgentFailureNotice | undefined;
   /**
    * The Agents shown in this conversation as its subagents, and what waits
    * to be one (`childAgents.tsx`). The same object while it says the same.
@@ -155,6 +116,18 @@ export function ConversationPane({
    */
   readonly ended?: boolean;
 }) {
+  const {
+    id: agentId,
+    workspaceId,
+    name: label,
+    cli,
+    billingVia: apiBilling,
+    apiAsk,
+    credentialQuestions,
+    filesHere,
+    notStarted,
+    notice: failure,
+  } = agent;
   // Parts, not the whole: a change of one draws only its readers.
   const reportAppFailure = useAgentsPart("reportFailure");
   const repositoryStatus = useAgentsPart("repositoryStatus");
@@ -193,7 +166,7 @@ export function ConversationPane({
     (): Unread | undefined =>
       cutShort
         ? {
-            reason: `${label} は、会話を読み込み終える前に停止しました。ここにない部分はもう読めません。`,
+            failure: `${label} は、会話を読み込み終える前に停止しました。ここにない部分はもう読めません。`,
           }
         : held.unread,
     [cutShort, label, held.unread],
@@ -286,26 +259,25 @@ export function ConversationPane({
     ) => (
       <ConversationPane
         key={child.id}
-        agentId={child.id}
-        workspaceId={child.workspaceId}
-        label={child.title}
-        cli={child.cli}
-        // Asked on this conversation's page, whether it is drawn or not.
-        apiAsk={undefined}
+        agent={{
+          ...child,
+          name: child.title,
+          // Asked on this conversation's page, whether it is drawn or not.
+          apiAsk: undefined,
+          // What was so of it, and is of nothing once it has ended.
+          ...(over
+            ? {
+                billingVia: undefined,
+                credentialQuestions: undefined,
+                notStarted: undefined,
+                notice: undefined,
+              }
+            : {}),
+        }}
         hidden={unseen}
         ownsNotices={ownsNotices}
-        filesHere={child.filesHere}
         inside={showRequest}
         ended={over}
-        // What was so of it, and is of nothing once it has ended.
-        {...(over
-          ? {}
-          : {
-              apiBilling: child.billingVia,
-              credentialQuestions: child.credentialQuestions,
-              notStarted: child.notStarted,
-              failure: child.notice,
-            })}
       />
     ),
     [ownsNotices],
@@ -541,17 +513,11 @@ export function ConversationPane({
 export function useLiveFailure(
   report: (error: unknown) => void,
 ): (error: unknown) => void {
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
+  const live = useMounted();
   return useCallback(
     (error: unknown) => {
       if (live.current) report(error);
     },
-    [report],
+    [live, report],
   );
 }

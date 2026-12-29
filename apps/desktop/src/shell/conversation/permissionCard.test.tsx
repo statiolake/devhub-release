@@ -8,8 +8,8 @@
 
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { aPendingRequest } from "../../model/conversation.testKit";
-import { aWorkspaceId, aPageId } from "../../model/ids.testKit";
-import type { JsonValue } from "../../model/jsonValue";
+import { aWorkspaceId, aPageId, anAgentId } from "../../model/ids.testKit";
+import type { JsonObject } from "../../model/jsonValue";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -22,7 +22,13 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requestId, type ConversationEvent } from "../../model/conversation";
-import { aMomentLater, draw, fakeActions, keysOn } from "./surface.testKit";
+import {
+  aMomentLater,
+  draw,
+  fakeActions,
+  keysOn,
+  composerField,
+} from "./surface.testKit";
 import {
   ALLOW_DENY,
   opened,
@@ -49,7 +55,7 @@ import { agentPane } from "./windowPane.testKit";
 afterEach(cleanup);
 
 /** The card of a request to run Claude's `tool`, as its adapter hands it over. */
-function asking(tool: string, input: { readonly [key: string]: JsonValue }) {
+function asking(tool: string, input: JsonObject) {
   return foldedTranscript([
     opened(
       aPendingRequest({
@@ -123,18 +129,18 @@ describe("a file tool's request", () => {
       "calc.py",
     );
     expect(rows()).toEqual([
-      ["add", "+def mul(a, b):"],
-      ["add", "+    return a * b"],
-      ["add", "+"],
-      ["context", " def add("],
+      ["added", "+def mul(a, b):"],
+      ["added", "+    return a * b"],
+      ["added", "+"],
+      ["same", " def add("],
     ]);
   });
 
   it("draws a Write as its content, a final line end starting no line", () => {
     draw(asking("Write", { file_path: "/w/t.py", content: "a\nb\n" }));
     expect(rows()).toEqual([
-      ["add", "+a"],
-      ["add", "+b"],
+      ["added", "+a"],
+      ["added", "+b"],
     ]);
   });
 
@@ -251,26 +257,25 @@ describe("the keyboard after an answer", () => {
   it("goes to the composer when no card is waiting, and on to the next card drawn unless it was used", () => {
     const one = opened(toolRequest("p1", undefined));
     const { redraw } = draw(foldedTranscript([one]));
-    const composer = () => screen.getByRole("textbox", { name: /メッセージ/u });
     cardOf("p1")?.focus();
     redraw(foldedTranscript([one, closed("p1")]));
     // What is typed now is typed into the composer, never into nothing.
-    expect(keysOn()).toBe(composer());
+    expect(keysOn()).toBe(composerField());
     const two = opened(toolRequest("p2", undefined));
     redraw(foldedTranscript([one, closed("p1"), two]));
     // It came up by itself: what is typed just now is still the composer's.
-    expect(keysOn()).toBe(composer());
+    expect(keysOn()).toBe(composerField());
     quiet();
     expect(keysOn()).toBe(cardOf("p2"));
 
     cardOf("p2")?.focus();
     redraw(foldedTranscript([one, closed("p1"), two, closed("p2")]));
     // The person writes: no card takes the keyboard from under them.
-    fireEvent.keyDown(composer(), { key: "a" });
+    fireEvent.keyDown(composerField(), { key: "a" });
     const three = opened(toolRequest("p3", undefined));
     redraw(foldedTranscript([one, closed("p1"), two, closed("p2"), three]));
     quiet();
-    expect(keysOn()).toBe(composer());
+    expect(keysOn()).toBe(composerField());
   });
 
   it("stays in the card while its answer is on its way, answered from the keyboard", () => {
@@ -329,7 +334,6 @@ describe("the keyboard after an answer", () => {
   });
 
   it("is not taken by the next card once the keys are another pane's", async () => {
-    Element.prototype.checkVisibility ??= () => true;
     const one = opened(toolRequest("p1", undefined));
     const { redraw, container } = draw(foldedTranscript([one]));
     registerRegion(agentPane(aPageId("1")), container);
@@ -353,13 +357,11 @@ describe("the keyboard after an answer", () => {
   });
 
   it("goes to a card that came up over the empty composer by focus_question, and 1 answers it then", async () => {
-    Element.prototype.checkVisibility ??= () => true;
-    Element.prototype.scrollIntoView ??= () => undefined;
     let press = (): void => undefined;
     const questionHere = vi.fn();
     const uninstall = installQuestions({
       onFocusQuestion: (listener) => {
-        press = listener;
+        press = () => listener(undefined);
         return () => undefined;
       },
       questionHere,
@@ -369,7 +371,7 @@ describe("the keyboard after an answer", () => {
       kind: "page",
       workspaceId: aWorkspaceId("w"),
       of: "agent",
-      page: "1",
+      page: anAgentId("1"),
       pane: aPageId("1"),
     };
     registerRegion(agent, container);

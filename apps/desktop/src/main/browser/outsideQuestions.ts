@@ -24,6 +24,7 @@
  *   once.
  */
 
+import type { BrowserTabRef } from "../../ipc/browser.js";
 import type { WorkspaceId } from "../../model/ids.js";
 
 /** Who is asking: the person's click in DevHub, or a page by navigating. */
@@ -40,14 +41,15 @@ export type OutsideVerdict =
 /** What a question is known by: its link, and the tab whose page asked. */
 export interface OutsideSubject {
 	readonly url: string;
-	/** The tab whose page asked (`by` the page), unique across Workspaces. */
-	readonly tab?: string;
+	/** The tab whose page asked (`by` the page). */
+	readonly from?: BrowserTabRef;
 }
 
 function keysOf(subject: OutsideSubject): string[] {
-	return subject.tab === undefined
-		? [`url ${subject.url}`]
-		: [`url ${subject.url}`, `tab ${subject.tab}`];
+	const { url, from } = subject;
+	return from === undefined
+		? [`url ${url}`]
+		: [`url ${url}`, `tab ${from.workspaceId} ${String(from.tab)}`];
 }
 
 export class OutsideQuestions {

@@ -7,7 +7,7 @@
  * (`sweepStaged`).
  */
 
-import { isMissing } from "./isMissing.js";
+import { isMissing, isProcessGone } from "./isMissing.js";
 import { randomBytes } from "node:crypto";
 import {
   closeSync,
@@ -27,6 +27,8 @@ import { failureText } from "./failure.js";
 export const PRIVATE_FILE = 0o600;
 /** The mode of a folder DevHub makes for one. */
 export const PRIVATE_FOLDER = 0o700;
+/** The same, as a shell and a person read it. */
+export const PRIVATE_FOLDER_MODE = `0${PRIVATE_FOLDER.toString(8)}`;
 /** Whether another login can do anything with what has this mode. */
 export const isOpenToOthers = (mode: number): boolean => (mode & 0o077) !== 0;
 
@@ -107,7 +109,7 @@ function isRunning(pid: number): boolean {
     return true;
   } catch (error: unknown) {
     // Another user's process is one too.
-    return (error as NodeJS.ErrnoException | undefined)?.code !== "ESRCH";
+    return !isProcessGone(error);
   }
 }
 

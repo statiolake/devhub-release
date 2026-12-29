@@ -6,7 +6,7 @@
 
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { readSheet } from "../../../test/sheet";
+import { readSheet, rulesOf, selectorsOf } from "../../../test/sheet";
 
 const CSS = readSheet(
   fileURLToPath(new URL("./conversation.css", import.meta.url)),
@@ -14,16 +14,12 @@ const CSS = readSheet(
 
 /** The declarations of the rule whose selector list starts with exactly `selector`. */
 function declarations(selector: string): Readonly<Record<string, string>> {
-  const rules = [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(([, head]) => {
-    const list = head!
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/\s+/g, " ")
-      .trim();
-    return list === selector || list.startsWith(`${selector}, `);
-  });
+  const rules = rulesOf(CSS).filter(
+    ({ selector: list }) => selectorsOf(list)[0] === selector,
+  );
   expect(rules, `one rule for ${selector}`).toHaveLength(1);
   return Object.fromEntries(
-    rules[0]![2]!
+    rules[0]!.body
       .split(";")
       .map((each) => each.split(":").map((part) => part.trim()))
       .filter(([property]) => property)

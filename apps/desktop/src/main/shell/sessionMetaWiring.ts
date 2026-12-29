@@ -5,8 +5,7 @@
  */
 
 import type { AgentId } from "../../model/ids.js";
-import type { UserIntent } from "../../model/intents.js";
-import type { GivenBack } from "../../model/sessionMeta.js";
+import { SESSION_RECORDS, type GivenBack } from "../../model/sessionMeta.js";
 import type { Notices } from "./notices.js";
 import type { OpenSessions } from "./openSessions.js";
 import type { AppModel } from "../../model/appModel.js";
@@ -14,6 +13,7 @@ import type { SessionMetaLoad } from "../agent/conversation/sessionMetaFile.js";
 import { SessionMetaKeeper } from "./sessionMetaKeeper.js";
 import type { AgentProfiles } from "./agentProfiles.js";
 import { mendedNotice } from "./stateUnread.js";
+import type { Operations } from "./operations.js";
 
 export interface SessionMetaParts {
 	/** The file as the start read it (`startingState`). */
@@ -24,9 +24,9 @@ export interface SessionMetaParts {
 	readonly profiles: Pick<AgentProfiles, "configured">;
 	readonly notices: Notices;
 	/** An intent, answered once everything it started has ended. */
-	readonly dispatch: (intent: UserIntent) => Promise<unknown>;
+	readonly dispatch: Operations["dispatch"];
 	/** An Agent as the person knows it, to say which one a failure is of. */
-	readonly agentCalled: (agentId: AgentId) => string;
+	readonly agentCalled: AppModel["agentCalled"];
 }
 
 /** What was kept of the sessions; a file that would not read, or not whole, is said. */
@@ -48,7 +48,7 @@ export function wireSessionMeta(parts: SessionMetaParts): SessionMetaKeeper {
 		parts.notices.report(
 			mendedNotice(file.mended, file.index.path, {
 				key: "session-meta-mended",
-				of: "止めたセッションの記録",
+				of: SESSION_RECORDS,
 			}),
 		);
 	return keeper;

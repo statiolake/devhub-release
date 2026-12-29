@@ -5,6 +5,7 @@
  * closes it.
  */
 
+import { keepsTabWithin } from "../shell/accessibility/tabStops";
 import { keysBack } from "../shell/window/focusAt";
 import { useBackdropPress } from "../shell/components/shell/backdropPress";
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
@@ -46,7 +47,7 @@ export function Sheet({
         tabIndex={-1}
         onKeyDown={(event) => {
           if (leavesBy(event)) onClose();
-          else onKeyDown?.(event);
+          else if (!keepsTabWithin(event)) onKeyDown?.(event);
         }}
       >
         {children}

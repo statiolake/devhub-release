@@ -138,11 +138,12 @@ export function taskRepository(
  * A task's agents in the order its page and its popover show them, all of
  * them: the contact (the open question's agent, which the answer is for)
  * first, then the open ones, then the stopped, each group in the task's own
- * order (the sim's F9b: a stopped duplicate listed before the member at work).
+ * order: a stopped duplicate is not listed before the member at work.
  */
-export function shownAgents<
-	T extends { readonly agentId: AgentId; readonly live: boolean },
->(agents: readonly T[], contact: AgentId | undefined): readonly T[] {
+export function shownAgents<T extends Pick<TaskAgentWire, "agentId" | "live">>(
+	agents: readonly T[],
+	contact: AgentId | undefined,
+): readonly T[] {
 	const rank = (one: T) => (one.agentId === contact ? 0 : one.live ? 1 : 2);
 	return [...agents].sort((a, b) => rank(a) - rank(b));
 }

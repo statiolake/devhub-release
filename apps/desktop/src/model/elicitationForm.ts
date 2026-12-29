@@ -12,7 +12,8 @@
  * to say what is wrong before it sends and by the adapter to build the reply.
  */
 
-import type { JsonValue } from "./jsonValue.js";
+import { textLength } from "./textLimits.js";
+import type { JsonValue, JsonObject } from "./jsonValue.js";
 
 export interface FormField {
   /** The property's name: the key its value is sent under. */
@@ -99,7 +100,7 @@ export function formContent(
   fields: readonly FormField[],
   values: FormValues,
 ): {
-  readonly content: { readonly [key: string]: JsonValue };
+  readonly content: JsonObject;
   readonly problems: Readonly<Record<string, string>>;
 } {
   const content: Record<string, JsonValue> = {};
@@ -154,9 +155,9 @@ function readField(
   if (text === "") return nothingIn(field);
   switch (input.kind) {
     case "text":
-      if (input.minLength !== undefined && text.length < input.minLength)
+      if (input.minLength !== undefined && textLength(text) < input.minLength)
         return { problem: `${input.minLength} 文字以上` };
-      if (input.maxLength !== undefined && text.length > input.maxLength)
+      if (input.maxLength !== undefined && textLength(text) > input.maxLength)
         return { problem: `${input.maxLength} 文字以内` };
       return { value: text };
     case "number": {

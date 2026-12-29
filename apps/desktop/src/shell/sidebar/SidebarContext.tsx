@@ -5,12 +5,10 @@
  * `+` offers, the repository status its rows letter, and the four calls a row
  * makes. Nothing else — no notices, no modal set, no workspace picker
  * candidates, no window title. Its bridge cannot spell those either; see
- * `SidebarBridge` in `ipc/contract.ts` and `preload/sidebar.ts`.
+ * `SidebarBridge` in `ipc/contract.ts` and `preload/shell.ts`.
  *
- * What is *not* here and used to be: `subscribeNativeError`. Every page took
- * it while one provider served them all, and a page that is told a failure and
- * has nowhere to put it has only one thing left to do with it, which is hand
- * it back. The Sidebar raises what began here and draws none of it.
+ * A failure is not told here either: the Sidebar raises what began here and
+ * draws none of it.
  */
 
 import type { AgentId, WorkspaceId } from "../../model/ids";
@@ -21,7 +19,7 @@ import {
   useMemo,
   type ReactNode,
 } from "react";
-import type { AppIntentWire, PromptCacheWire } from "../../ipc/appShell";
+import type { PageIntent, PromptCacheWire } from "../../ipc/appShell";
 import { shellBridge } from "../window/bridge";
 import { windowCalls, type WindowCalls } from "../model/windowCalls";
 import {
@@ -77,18 +75,13 @@ export function useSidebar(): SidebarValue {
  * hands a failure to main. So this is the whole of what a control needs, and
  * it is a hook rather than a prop threaded down from the page.
  *
- * It used to be a prop. `SidebarApp` built one out of the raw bridge and
- * passed it through five components, while `useSidebar().dispatch` sat beside
- * it saying the same thing — and the two disagreed, because only one of them
- * read the outcome. Stopping a busy Agent from its row was answered with a
- * confirmation that the prop threw away, so the question was never asked, the
- * one-shot confirmation was stranded in main and the button did nothing at all
- * (`ffe77f3`). One path cannot drift from itself.
+ * It is the only path: one beside it that did not read the outcome would throw
+ * away the confirmation that closing a busy Agent is answered with.
  */
-export function useSidebarDispatch(): (intent: AppIntentWire) => void {
+export function useSidebarDispatch(): (intent: PageIntent) => void {
   const { dispatch } = useSidebar();
   return useCallback(
-    (intent: AppIntentWire) => {
+    (intent: PageIntent) => {
       void dispatch(intent);
     },
     [dispatch],

@@ -145,53 +145,47 @@ function behindText(roles: EditorRoles, color: string, start: number): string {
   return mix(bg, color, 0.1);
 }
 
+/** The scope a token the buffer colours stands for. */
+const TOKEN_SCOPES = new Map([...MONARCH_SCOPES, ...SEMANTIC_SCOPES]);
+
 /** A completion's kind in the colour the buffer gives what it names (Atom's
  *  autocomplete: a function's icon is the functions' colour), from the
  *  token rules: Monaco's `symbolIcon.<kind>Foreground`, as many kinds as
- *  it has, each from the scope that names it. */
-const KIND_SCOPES: readonly (readonly [kind: string, scope: string])[] = [
-  ["function", "entity.name.function"],
-  ["method", "entity.name.function"],
-  ["constructor", "entity.name.function"],
-  ["event", "entity.name.function"],
-  ["class", "entity.name.type"],
-  ["interface", "entity.name.type"],
-  ["struct", "entity.name.type"],
-  ["typeParameter", "entity.name.type"],
-  ["enumerator", "entity.name.type"],
-  ["module", "entity.name.namespace"],
-  ["namespace", "entity.name.namespace"],
-  ["package", "entity.name.namespace"],
-  ["field", "variable.other.property"],
-  ["property", "variable.other.property"],
-  ["key", "variable.other.property"],
-  ["variable", "variable"],
-  ["reference", "variable"],
-  ["constant", "constant"],
-  ["enumeratorMember", "constant"],
-  ["number", "constant.numeric"],
-  ["boolean", "constant.language"],
-  ["null", "constant.language"],
-  ["value", "constant"],
-  ["keyword", "keyword"],
-  ["operator", "keyword"],
-  ["snippet", "keyword"],
-  ["string", "string"],
-  ["text", "comment"],
-  ["file", "comment"],
-  ["folder", "comment"],
-  ["unit", "constant"],
-  ["color", "constant"],
-  ["array", "variable"],
-  ["object", "variable"],
+ *  it has, each by the token the buffer has for it, or by the scope that
+ *  names what no token does. */
+const KIND_TOKENS: readonly (readonly [
+  token: string,
+  kinds: readonly string[],
+])[] = [
+  ["function", ["function"]],
+  ["method", ["method", "constructor"]],
+  ["event", ["event"]],
+  ["class", ["class"]],
+  ["interface", ["interface"]],
+  ["struct", ["struct"]],
+  ["typeParameter", ["typeParameter"]],
+  ["enum", ["enumerator"]],
+  ["namespace", ["module", "namespace", "package"]],
+  ["property", ["field", "property", "key"]],
+  ["variable", ["variable", "reference", "array", "object"]],
+  ["constant", ["constant", "value", "unit", "color"]],
+  ["enumMember", ["enumeratorMember"]],
+  ["number", ["number"]],
+  ["constant.language", ["boolean", "null"]],
+  ["keyword", ["keyword", "snippet"]],
+  ["operator", ["operator"]],
+  ["string", ["string"]],
+  ["comment", ["text", "file", "folder"]],
 ];
 
 function kindColors(roles: EditorRoles): Record<string, string> {
   return Object.fromEntries(
-    KIND_SCOPES.map(([kind, scope]) => [
-      `symbolIcon.${kind}Foreground`,
-      scopeColour(roles, scope),
-    ]),
+    KIND_TOKENS.flatMap(([token, kinds]) =>
+      kinds.map((kind) => [
+        `symbolIcon.${kind}Foreground`,
+        scopeColour(roles, TOKEN_SCOPES.get(token) ?? token),
+      ]),
+    ),
   );
 }
 

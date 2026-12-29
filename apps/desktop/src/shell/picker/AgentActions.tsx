@@ -12,7 +12,7 @@
  * at first", and one of the two answers would eventually be wrong.
  */
 
-import type { AgentId } from "../../model/ids";
+import type { ModalShows } from "../../ipc/modals";
 import { snapshotIn, agentById } from "../../ipc/snapshotReading";
 import { useState } from "react";
 import { useReading } from "../useReading";
@@ -21,14 +21,13 @@ import { TRIGGER_NAMES } from "../../model/agentActions";
 import { settingsPath } from "../../model/menuPath";
 import { Picker, type PickerItem } from "../components/shell/Picker";
 import { usePicker } from "./PickerContext";
-import { searchText } from "../../model/fuzzy";
+import { searchNames } from "../../model/fuzzy";
 
-export interface AgentActionsProps {
-  readonly agentId: AgentId;
+export interface AgentActionsProps extends ModalShows<"agent-actions"> {
   readonly onDismiss: () => void;
 }
 
-export function AgentActions({ agentId, onDismiss }: AgentActionsProps) {
+export function AgentActionsSheet({ agentId, onDismiss }: AgentActionsProps) {
   const { agentActions, runAgentAction, state } = usePicker();
   const [actions, setActions] = useState<readonly AgentActionWire[]>();
   const { failure } = useReading(agentActions, setActions);
@@ -42,10 +41,7 @@ export function AgentActions({ agentId, onDismiss }: AgentActionsProps) {
       // What fires it ordinarily, so a list that mixes all four triggers still
       // says which button each row is the keyboard version of.
       detail: TRIGGER_NAMES[action.trigger],
-      searchText: searchText([
-        action.displayName,
-        TRIGGER_NAMES[action.trigger],
-      ]),
+      names: searchNames([action.displayName, TRIGGER_NAMES[action.trigger]]),
     }),
   );
 
@@ -67,8 +63,8 @@ export function AgentActions({ agentId, onDismiss }: AgentActionsProps) {
           ? "アクションの一覧を取得できませんでした。"
           : `Agent Action が設定されていません。${settingsPath("Actions")} で記述できます。`
       }
-      onChoose={({ id }) => {
-        void runAgentAction(agentId, id);
+      onChoose={({ row }) => {
+        void runAgentAction(agentId, row.id);
         onDismiss();
       }}
       onCancel={onDismiss}

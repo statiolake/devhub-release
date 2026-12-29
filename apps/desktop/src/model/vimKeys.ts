@@ -24,15 +24,14 @@
  *   (`<Return>`, `<Enter>`, `<Escape>`, `<BackSpace>`, `<Delete>`,
  *   `<Space>`, `<lt>`, `<Bar>`, `<Bslash>`) and case (`<esc>`, `<c-w>`).
  *
- * The names of `KeyboardEvent.key` values are `KEY_NAMES`, shared with the
- * Neovim page's `shell/neovim/keys.ts`, which spells its own output for
- * `nvim_input` (where Neovim reads `<D-Z>`), so both pages name a key alike.
+ * The names of `KeyboardEvent.key` values are `KEY_NAMES`.
  * `readKey` (below) turns a key event into a `Key`: the Editor's capture
  * listener and main's key layer (`main/shell/keyboard.ts`) both read with it.
  */
 
 import { graphemes } from "./graphemes.js";
 import { isImeComposing } from "./ime.js";
+import { chordKey, typesCharacter } from "./keyPress.js";
 import { Refusal } from "./refusal.js";
 
 /** A key in the canonical notation below. */
@@ -117,6 +116,11 @@ export const CHAR_KEY: Key = "<Char>";
  */
 export const COMMIT_KEY: Key = "<Commit>";
 
+/** Whether `key` only names an entry (`CHAR_KEY`, `COMMIT_KEY`): it is never pressed. */
+export function isEntryMark(key: Key): boolean {
+  return key === CHAR_KEY || key === COMMIT_KEY;
+}
+
 /**
  * The Editor's edit acts as keys of their own, on every platform: what the
  * clipboard's `cut` `copy` `paste` events (`editor/monaco/input.ts`) and the
@@ -144,7 +148,7 @@ const NAMES = new Set([
 ]);
 
 /** Names `parseKeys` reads, lower-cased, and what they are. */
-type Alias = { readonly name?: string; readonly char?: string };
+type Alias = Pick<KeyParts, "name" | "char">;
 const ALIASES: ReadonlyMap<string, Alias> = new Map<string, Alias>([
   ...[...NAMES].map((n): [string, Alias] => [n.toLowerCase(), { name: n }]),
   ["return", { name: "CR" }],
@@ -152,10 +156,10 @@ const ALIASES: ReadonlyMap<string, Alias> = new Map<string, Alias>([
   ["escape", { name: "Esc" }],
   ["backspace", { name: "BS" }],
   ["delete", { name: "Del" }],
-  ["space", { char: " " }],
-  ["lt", { char: "<" }],
-  ["bar", { char: "|" }],
-  ["bslash", { char: "\\" }],
+  ...Object.entries(CHAR_NAMES).map(([char, name]): [string, Alias] => [
+    name.toLowerCase(),
+    { char },
+  ]),
 ]);
 
 const MODIFIER_ORDER = ["D", "C", "M", "S"] as const;
@@ -280,7 +284,7 @@ export function isCanonicalKey(key: Key): boolean {
 
 /** A canonical key taken apart. */
 export function keyParts(key: Key): KeyParts {
-  if (!key.startsWith("<") || key.length === 1) {
+  if (isPlainChar(key)) {
     return { modifiers: new Set(), char: key };
   }
   const inner = key.slice(1, -1);
@@ -308,6 +312,13 @@ export function keyChar(key: Key): string | undefined {
   return isPlainChar(key) ? key : undefined;
 }
 
+/** The keys that begin a count: `0` is a key of its own until one is begun. */
+export const COUNT_STARTS: readonly Key[] = [..."123456789"];
+
+/** Whether `key` is a digit of a count, one being typed already (`begun`) or not. */
+export const isCountKey = (key: Key, begun: boolean): boolean =>
+  COUNT_STARTS.includes(key) || (begun && key === "0");
+
 /** Whether `key` types a character by itself: one grapheme, no modifier. */
 export function isPlainChar(key: Key): boolean {
   return key.length > 0 && !(key.startsWith("<") && key.length > 1);
@@ -327,11 +338,10 @@ export function printKeys(keys: readonly Key[]): string {
  *
  * A `keydown` as a `Key` (`docs/editor.md` "Keys: what
  * reaches Monaco"): one `Key` in the canonical Vim notation of
- * `core/keys.ts`, the key names shared with the Neovim page.
+ * `core/keys.ts`, the key names a binding is written in.
  *
  * Pure: it is handed what a `keydown` says, whether Option is Meta for this
- * key (`[terminal] mac_option_is_meta`, as for DevHub's terminals and the
- * Neovim page) and what each physical key types without Option
+ * key (`[terminal] mac_option_is_meta`, as for DevHub's terminals) and what each physical key types without Option
  * (`surfaces/baseKeys.ts`), and answers:
  *
  * - `{ kind: "key", key }`: give `key` to the engine;
@@ -342,7 +352,7 @@ export function printKeys(keys: readonly Key[]): string {
  * - `{ kind: "none" }`: a lone modifier. The listener swallows it like every
  *   other key, and the engine never hears of it.
  *
- * Unlike the Neovim page, a printable key is a key here (`j`, `A`, `" "`):
+ * A printable key is a key here (`j`, `A`, `" "`):
  * nothing arrives as text through the textarea outside a composition, and in
  * insert mode the engine types it through Monaco's own `type` command.
  */
@@ -372,8 +382,8 @@ export type KeyRead =
   | { readonly kind: "compose" }
   | { readonly kind: "none" };
 
-/** Keys that are only held for another, by `KeyboardEvent.key`. */
-const MODIFIER_KEYS: ReadonlySet<string> = new Set([
+/** Keys that are only held for another, by `KeyboardEvent.key`: read by `isModifierEvent`, and by the script of a frame, which can call nothing here. */
+export const MODIFIER_KEYS: ReadonlySet<string> = new Set([
   "Shift",
   "Control",
   "Alt",
@@ -418,6 +428,13 @@ const NAVIGATION = new Set([
   "PageDown",
 ]);
 
+/** `NAVIGATION`, as a sentence names them. */
+export const NAVIGATION_SAID = [
+  ...new Set(
+    [...NAVIGATION].map((one) => (one.startsWith("Arrow") ? "矢印" : one)),
+  ),
+].join("、");
+
 const NONE: KeyRead = { kind: "none" };
 const COMPOSE: KeyRead = { kind: "compose" };
 
@@ -430,14 +447,20 @@ function chord(mods: string, name: string): string {
   return `<${mods}${CHAR_NAMES[name] ?? name}>`;
 }
 
-/** Whether `key` is a modifier: pressed alone, it does nothing. */
-export const isModifierKey = (key: string): boolean => MODIFIER_KEYS.has(key);
+/** `key` pressed without `modifier`. */
+export function withoutModifier(key: Key, modifier: KeyModifier): Key {
+  const { modifiers, name, char = "" } = keyParts(key);
+  const left = [...modifiers].filter((one) => one !== modifier);
+  return left.length === 0 && name === undefined
+    ? char
+    : canonicalKey(chord(left.map((one) => `${one}-`).join(""), name ?? char));
+}
 
 /** Whether the event is a modifier going down on its own (Shift, ⌘, an input source key): no key. */
 export function isModifierEvent(
   event: Pick<KeyInput, "key" | "code">,
 ): boolean {
-  return isModifierKey(event.key) || MODIFIER_CODE.test(event.code);
+  return MODIFIER_KEYS.has(event.key) || MODIFIER_CODE.test(event.code);
 }
 
 export function readKey(
@@ -465,7 +488,11 @@ export function readKey(
   if (named !== undefined) {
     return key(chord(mods + (event.shiftKey ? "S-" : ""), named));
   }
-  let ch = event.key;
+  // A Command or Control chord is on the key `chordKey` says, on every layout.
+  let ch =
+    (event.metaKey || event.ctrlKey) && !event.altKey
+      ? chordKey(event)
+      : event.key;
   if (meta) {
     const base = layout.base(event.code, event.shiftKey);
     if (base !== undefined) {
@@ -480,7 +507,7 @@ export function readKey(
   }
   // One character from here on; a key with no character (`Unidentified`,
   // `AudioVolumeUp`) is none of the engine's.
-  if ([...new Intl.Segmenter().segment(ch)].length !== 1) return NONE;
+  if (!typesCharacter(ch)) return NONE;
   if (mods === "") return key(ch === "<" ? chord("", ch) : ch);
   // Under a modifier a letter is lower case and Shift is said (`<D-S-z>`:
   // Chrome on a Mac reports Cmd+Shift+Z as "z", with shiftKey).

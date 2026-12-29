@@ -158,6 +158,10 @@ describe("a picture's size, read off its header", () => {
       width: 1200,
       height: 300,
     });
+    expect(pictureSizeOfUrl(dataUrl("image/png;name=a.png", PNG))).toEqual({
+      width: 640,
+      height: 480,
+    });
   });
 });
 

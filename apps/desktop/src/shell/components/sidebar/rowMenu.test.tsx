@@ -13,28 +13,33 @@
 
 import { nextMoment } from "../../../model/waiting.testKit";
 import { anAgentId, aWorkspaceId } from "../../../model/ids.testKit";
-import { bareSnapshot } from "../../snapshot.fixture";
 import { agentProfileId } from "../../../model/ids";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentWire, WorkspaceWire } from "../../../ipc/appShell";
 import type { ContextMenu } from "../../../ipc/contextMenu";
-import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
-import { Sidebar } from "./Sidebar";
 import {
   agentMenuItems,
   orchestratorMenuItems,
   workspaceMenuItems,
 } from "./rowMenu";
-import {
-  agentRow,
-  workspaceRow,
-  scratchWorkspace,
-} from "../../../ipc/appShell.testKit";
+import { agentRow, workspaceRow } from "../../../ipc/appShell.testKit";
 import { isPhoneCommand } from "../../../model/phoneCommands";
-import { fakeOf } from "../../../model/fake.testKit";
+import {
+  sidebarBridge,
+  sidebarValue,
+  SidebarOf,
+  oneProject,
+} from "./mount.testKit.js";
+import { anAgentProfileId } from "../../../model/ids.testKit.js";
+
+/** The menu of the Agent's row, opened. */
+const openAgentMenu = () =>
+  act(async () => {
+    fireEvent.contextMenu(document.querySelector(".agent-row") as Element);
+    await Promise.resolve();
+  });
 
 /** No Workspace of DevHub's own is asked about. */
 const ORDINARY = { scratchWorkspaceId: aWorkspaceId("scratch") };
@@ -48,21 +53,13 @@ const copyDevhubLink = vi.fn(() => Promise.resolve());
 const chooseGrouping = vi.fn(() => Promise.resolve());
 const raiseFailure = vi.fn();
 
-window.devhub = {
+window.devhub = sidebarBridge({
   openModal,
-  focusSurface: vi.fn(() => Promise.resolve()),
-  onFocusSidebar: () => () => undefined,
-  onSidebarArea: () => () => undefined,
-  onPromptCaches: () => () => undefined,
-  onChordKeys: () => () => undefined,
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
   showContextMenu,
   copyDevhubLink,
   chooseGrouping,
   raiseFailure,
-} as unknown as typeof window.devhub;
+});
 
 afterEach(() => {
   cleanup();
@@ -70,10 +67,20 @@ afterEach(() => {
   answer = undefined;
 });
 
+const CLOSE_FAILED = {
+  kind: "failed",
+  step: "agents",
+  diagnostic: "close_agents_unknown",
+} as const;
+
 function agent(overrides: Partial<AgentWire> = {}): AgentWire {
   return agentRow("a-1", aWorkspaceId("w-1"), {
     name: "Codex",
-    profile: { id: "p", kind: "codex", chosenModel: undefined },
+    profile: {
+      id: anAgentProfileId("p"),
+      kind: "codex",
+      chosenModel: undefined,
+    },
     ...overrides,
   });
 }
@@ -91,32 +98,14 @@ function mount(collapsed: boolean, mayRun?: typeof isPhoneCommand) {
   const reopenEditorInContainer = vi.fn();
   const openCliInTerminal = vi.fn();
   const closeWorkspace = vi.fn();
-  const value = fakeOf<SidebarValue>("SidebarValue", {
-    dispatch,
-    openCliInTerminal,
-    openLink: vi.fn(),
-    closeWorkspace,
-    reportFailure: vi.fn(),
-    agentProfiles: { availability: "available", profiles: [] },
-    usageLimits: { clis: [] },
-    repositoryStatus: { workspaces: [] },
-    appearance: undefined,
-    board: undefined,
-  });
-  const snapshot = bareSnapshot({
-    selection: {
-      context: { kind: "workspace", workspaceId: "w-1" },
-    },
-    sidebar: { width: 248, collapsed },
-    workspaces: [scratchWorkspace(), workspace()],
-  });
+  const value = sidebarValue({ dispatch, openCliInTerminal, closeWorkspace });
+  const snapshot = oneProject(collapsed, workspace());
   render(
-    <SidebarContext.Provider value={value}>
-      <Sidebar
-        snapshot={snapshot}
-        {...(mayRun === undefined ? {} : { mayRun })}
-      />
-    </SidebarContext.Provider>,
+    <SidebarOf
+      value={value}
+      snapshot={snapshot}
+      {...(mayRun === undefined ? {} : { mayRun })}
+    />,
   );
   return {
     dispatch,
@@ -203,11 +192,17 @@ describe("what a right-click on an Agent offers", () => {
   it("offers the CLI in a terminal for each CLI DevHub knows how to go on with, however the Agent stands, and runs it for that Agent", () => {
     const opened: string[] = [];
     for (const overrides of [
-      { profile: { id: "codex", kind: "codex", chosenModel: undefined } },
+      {
+        profile: {
+          id: anAgentProfileId("codex"),
+          kind: "codex",
+          chosenModel: undefined,
+        },
+      },
       { failure: { code: "conversation_failed" } },
-      { close: { kind: "failed" } },
-    ])
-      agentMenuItems(agent(overrides as never), none, none, (each) =>
+      { close: CLOSE_FAILED },
+    ] satisfies readonly Partial<AgentWire>[])
+      agentMenuItems(agent(overrides), none, none, (each) =>
         opened.push(each.id),
       )
         .find((item) => item.id === "open-cli")
@@ -255,7 +250,7 @@ describe("what a right-click on an Agent offers", () => {
         agentMenuItems(
           agent({
             failure: { code: "conversation_protocol_mismatch" },
-          } as never),
+          }),
           none,
           none,
           none,
@@ -282,7 +277,7 @@ describe("what a right-click on an Agent offers", () => {
   });
 
   it("offers the close again after one failed, and nothing while one runs", () => {
-    const failed = agent({ close: { kind: "failed" } } as never);
+    const failed = agent({ close: CLOSE_FAILED });
     const dispatched: unknown[] = [];
     const items = agentMenuItems(
       failed,
@@ -297,12 +292,7 @@ describe("what a right-click on an Agent offers", () => {
     ]);
     expect(
       labels(
-        agentMenuItems(
-          agent({ close: { kind: "running" } } as never),
-          none,
-          none,
-          none,
-        ),
+        agentMenuItems(agent({ close: { kind: "running" } }), none, none, none),
       ),
     ).not.toContain("エージェントを閉じる");
   });
@@ -500,10 +490,7 @@ describe("the menu is main's to draw", () => {
   it("runs Rename through the same sheet the row's own key opens", async () => {
     mount(false);
     answer = "rename";
-    await act(async () => {
-      fireEvent.contextMenu(document.querySelector(".agent-row") as Element);
-      await Promise.resolve();
-    });
+    await openAgentMenu();
     expect(openModal).toHaveBeenCalledWith({
       kind: "agent-rename",
       agentId: "a-1",
@@ -513,10 +500,7 @@ describe("the menu is main's to draw", () => {
   it("runs nothing when the menu is dismissed", async () => {
     const { dispatch } = mount(false);
     answer = undefined;
-    await act(async () => {
-      fireEvent.contextMenu(document.querySelector(".agent-row") as Element);
-      await Promise.resolve();
-    });
+    await openAgentMenu();
     expect(showContextMenu).toHaveBeenCalledTimes(1);
     expect(dispatch).not.toHaveBeenCalled();
     expect(openModal).not.toHaveBeenCalled();
@@ -535,20 +519,14 @@ describe("the menu is main's to draw", () => {
   it("opens the Agent's CLI in a terminal through main", async () => {
     const { openCliInTerminal } = mount(false);
     answer = "open-cli";
-    await act(async () => {
-      fireEvent.contextMenu(document.querySelector(".agent-row") as Element);
-      await Promise.resolve();
-    });
+    await openAgentMenu();
     expect(openCliInTerminal).toHaveBeenCalledWith("a-1");
   });
 
   it("copies the Agent's link through main, which writes it and says so", async () => {
     mount(false);
     answer = "copy_markdown_link";
-    await act(async () => {
-      fireEvent.contextMenu(document.querySelector(".agent-row") as Element);
-      await Promise.resolve();
-    });
+    await openAgentMenu();
     expect(copyDevhubLink).toHaveBeenCalledWith("devhub:agent/a-1", true);
   });
 
@@ -566,19 +544,13 @@ describe("the menu is main's to draw", () => {
   it("asks main whom the Agent is put together with as a group", async () => {
     mount(false);
     answer = "group";
-    await act(async () => {
-      fireEvent.contextMenu(document.querySelector(".agent-row") as Element);
-      await Promise.resolve();
-    });
+    await openAgentMenu();
     expect(chooseGrouping).toHaveBeenCalledWith("a-1");
   });
 
   it("leaves putting an Agent in a group out on the phone, which draws none", async () => {
     mount(false, isPhoneCommand);
-    await act(async () => {
-      fireEvent.contextMenu(document.querySelector(".agent-row") as Element);
-      await Promise.resolve();
-    });
+    await openAgentMenu();
     expect(
       showContextMenu.mock.lastCall?.[0].items.map((item) => item.id),
     ).not.toContain("group");

@@ -5,6 +5,7 @@
  * running on. `docs/decisions/layout.md` says until when.
  */
 
+import type { TmuxTerminalRuntimeOptions } from "./tmux.js";
 import { isPtyId, type PtyId, ptyIdWritten } from "../../model/ptyId.js";
 import { oneAtATime } from "../../model/inTurn.js";
 import { workspaceIdWritten } from "../../model/ids.js";
@@ -13,10 +14,12 @@ import {
 	PTY_OPTION,
 	PTY_SESSION,
 	PTY_SESSION_TARGET,
+	currentWindowTarget,
+	sessionTarget,
 } from "../pty/tmux/names.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { FIELD_SEPARATOR, parseCapture } from "./command.js";
-import type { StateNames } from "./ports.js";
+import type { ReportAnomaly } from "./ports.js";
 import {
 	ptyWindowTarget,
 	ptyWindowMarks,
@@ -34,11 +37,13 @@ import {
 	WORKSPACE_CONTEXT,
 	TERMINAL_CONTEXT,
 	AGENT_ID_OPTION,
+	hasPtySession,
 } from "./tmuxSessions.js";
 import { machinePrefix, machineWhere } from "../../model/machineName.js";
 import { Refusal } from "../../model/refusal.js";
 import { isPageId, mintPageId, type PageId } from "../../model/pageId.js";
 import { readTmuxLayout } from "../../model/tmuxWindowLayout.js";
+import { isOurs } from "./owner.js";
 
 /** The taking-in, as a notice names it (`errorWire`). */
 const TAKING_IN = "以前の DevHub のセッションの引き継ぎ";
@@ -53,7 +58,9 @@ async function panesOf(
 		"list-panes",
 		"-s",
 		"-t",
-		`=${session.name}`,
+		// `-s` or not, it takes a window: a session's name alone is, first, the
+		// window of that name in whatever session tmux looks at.
+		currentWindowTarget(session.name),
 		"-F",
 		fields.join(FIELD_SEPARATOR),
 	]);
@@ -76,7 +83,7 @@ function breakOut(pane: string, id: PtyId): string[] {
 
 /** Make `session` the one every PTY is a window of. */
 function asPtySession(session: SessionInfo): string[] {
-	return ["rename-session", "-t", `=${session.name}`, PTY_SESSION];
+	return ["rename-session", "-t", sessionTarget(session.name), PTY_SESSION];
 }
 
 export class OlderSessions {
@@ -96,9 +103,8 @@ export class OlderSessions {
 			readonly owner: string;
 			/** This person's home there: a session DevHub made names it. */
 			readonly home: string;
-			/** What the state names (`TmuxTerminalRuntimeOptions.named`). */
-			readonly named: () => StateNames;
-			readonly reportAnomaly: (failure: unknown, what: string) => void;
+			readonly named: TmuxTerminalRuntimeOptions["named"];
+			readonly reportAnomaly: ReportAnomaly;
 		},
 	) {}
 
@@ -154,13 +160,12 @@ export class OlderSessions {
 		const ours = sessions.filter(
 			(session) =>
 				isMarked(session, this.o.home) &&
-				(session.owner === this.o.owner ||
-					(session.owner === undefined && ofNamedWorkspace(session))),
+				isOurs(session.owner, this.o.owner, ofNamedWorkspace(session)),
 		);
 		const agents = ours.filter(
 			(session) =>
 				session.context === AGENT_CONTEXT &&
-				(session.owner === this.o.owner || ofNamedPty(session)),
+				isOurs(session.owner, this.o.owner, ofNamedPty(session)),
 		);
 		const terminals = ours.filter(
 			(session) =>
@@ -346,6 +351,6 @@ export class OlderSessions {
 
 	private async ptySessionThere(at: ServerCalls): Promise<boolean> {
 		const { sessions } = await this.o.server.look(at);
-		return sessions.some((session) => session.name === PTY_SESSION);
+		return hasPtySession(sessions);
 	}
 }

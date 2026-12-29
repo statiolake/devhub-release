@@ -9,6 +9,7 @@
  * stands for is another's to change.
  */
 
+import { SETTINGS_FILE_NAME } from "./workspaceSettings.js";
 import { RELOAD_LABEL } from "./pendingChange.js";
 
 /** An IPv4 address's four numbers; `undefined`: `address` is not one. */
@@ -30,17 +31,36 @@ function ipv6(address: string): string | undefined {
   }
 }
 
-/** Whether `address` is this machine's loopback: 127.0.0.0/8 or ::1. */
+/** Whether `address` is an address and no name; IPv6 without its brackets. */
+export function isAddress(address: string): boolean {
+  return ipv4(address) !== undefined || ipv6(address) !== undefined;
+}
+
+/** This machine's loopback: the first number of its IPv4 range, and its one IPv6 address. */
+const LOOPBACK = { ipv4: 127, ipv6: "::1" };
+
+/** The same, as a sentence names it. */
+const LOOPBACK_RANGES = [`${String(LOOPBACK.ipv4)}.0.0.0/8`, LOOPBACK.ipv6];
+
+/** Whether `address` is this machine's loopback. */
 export function isLoopback(address: string): boolean {
-  return ipv4(address)?.[0] === 127 || ipv6(address) === "::1";
+  return (
+    ipv4(address)?.[0] === LOOPBACK.ipv4 || ipv6(address) === LOOPBACK.ipv6
+  );
+}
+
+/** A URL's `hostname` as an address is written alone: IPv6 without its brackets. */
+export function withoutBrackets(hostname: string): string {
+  return hostname.replace(/^\[|\]$/gu, "");
 }
 
 /** Whether a URL's `hostname` is this machine's loopback: its name, or an address of it. */
 export function isLoopbackHost(hostname: string): boolean {
-  return (
-    hostname === "localhost" || isLoopback(hostname.replace(/^\[|\]$/gu, ""))
-  );
+  return hostname === "localhost" || isLoopback(withoutBrackets(hostname));
 }
+
+/** The ranges `isTailscaleAddress` reads, as a sentence names them. */
+export const TAILSCALE_RANGES = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"];
 
 /**
  * Whether `address` is one Tailscale gives a machine: of the carrier-grade
@@ -56,6 +76,11 @@ export function isTailscaleAddress(address: string): boolean {
   );
 }
 
+/** Whether `hostname`, in lower case, is a name Tailscale gives a machine (MagicDNS). */
+export function isTailscaleName(hostname: string): boolean {
+  return hostname.endsWith(".ts.net");
+}
+
 /** Whether `[web] host` may be `value`. */
 export function isWebHost(value: string): boolean {
   return isLoopback(value) || isTailscaleAddress(value);
@@ -65,7 +90,7 @@ export function isWebHost(value: string): boolean {
 export function webHostRefusal(value: unknown): string {
   const written =
     typeof value === "string" ? JSON.stringify(value) : "文字列ではない値";
-  return `settings.toml の [web] host に ${written} は使えません。書けるのは、このマシンのループバックのアドレス（127.0.0.1 か ::1）か、Tailscale のアドレス（100.64.0.0/10 か fd7a:115c:a1e0::/48）だけです。サインインした人はエージェントを通じてコマンドを実行できるので、それより広いネットワークのアドレスと、ホスト名では公開しません。host の行がなければ、DevHub はこのマシンと Tailscale の両方で待ち受けます。host の行を消して保存し、DevHub の通知の「${RELOAD_LABEL}」を押してください。`;
+  return `${SETTINGS_FILE_NAME} の [web] host に ${written} は使えません。書けるのは、このマシンのループバックのアドレス（${LOOPBACK_RANGES.join(" か ")}）か、Tailscale のアドレス（${TAILSCALE_RANGES.join(" か ")}）だけです。サインインした人はエージェントを通じてコマンドを実行できるので、それより広いネットワークのアドレスと、ホスト名では公開しません。host の行がなければ、DevHub はこのマシンと Tailscale の両方で待ち受けます。host の行を消して保存し、DevHub の通知の「${RELOAD_LABEL}」を押してください。`;
 }
 
 /**

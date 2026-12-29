@@ -14,7 +14,7 @@
  * asked for the keys back; a press beside a row left them in the Sidebar.
  */
 
-import { sendPress } from "../harness/input.mjs";
+import { sendKey, sendMouse, sendPress } from "../harness/input.mjs";
 import { runMain } from "../harness/suite.mjs";
 import { until } from "../../src/model/waiting.testKit.ts";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -147,6 +147,80 @@ async function main() {
   await sleep(300);
   assert.equal(await holder(shell), "sidebar");
   console.log("ok - a press while the Sidebar was asked for keeps it there");
+
+  // What a press on something dragged by comes to: the browser's own click,
+  // when it comes and whether it does, for the mouse and for a finger.
+  const heardOf = async (press) => {
+    await contents.executeJavaScript("heard.length = 0");
+    await press();
+    // Time for a click that comes late.
+    await sleep(400);
+    return contents.executeJavaScript("[...heard]");
+  };
+  const at = { x: 1000, y: 330 };
+  const mouse = (by, escape) => async () => {
+    sendMouse(contents, "mouseMove", at);
+    sendMouse(contents, "mouseDown", at);
+    for (const part of [0.5, 1])
+      sendMouse(
+        contents,
+        "mouseMove",
+        { x: at.x + by * part, y: at.y },
+        { modifiers: ["leftButtonDown"] },
+      );
+    await sleep(50);
+    if (escape) sendKey(contents, "Escape");
+    await sleep(50);
+    sendMouse(contents, "mouseUp", { x: at.x + by, y: at.y });
+  };
+  contents.debugger.attach();
+  const touch = (type, x) =>
+    contents.debugger.sendCommand("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: type === "touchEnd" ? [] : [{ x, y: at.y }],
+    });
+  const finger = (by) => async () => {
+    await touch("touchStart", at.x);
+    if (by > 0) {
+      for (const part of [0.5, 1]) await touch("touchMove", at.x + by * part);
+      // It stands still before it lets go: let go in motion it is a flick,
+      // and Chromium takes a tap in the half second after one for the
+      // finger that stops it, and brings no click.
+      await sleep(100);
+      await touch("touchMove", at.x + by);
+    }
+    await touch("touchEnd");
+  };
+  assert.deepEqual(
+    {
+      "a press": await heardOf(mouse(0)),
+      "a press that drifts": await heardOf(mouse(2)),
+      "a short drag": await heardOf(mouse(6)),
+      "a drag": await heardOf(mouse(60)),
+      "a drag given up": await heardOf(mouse(60, true)),
+      "a press after it": await heardOf(mouse(0)),
+      "a tap": await heardOf(finger(0)),
+      "a finger's short drag": await heardOf(finger(6)),
+      "a finger's drag": await heardOf(finger(60)),
+      "a tap after it": await heardOf(finger(0)),
+    },
+    {
+      "a press": ["click"],
+      "a press that drifts": ["click"],
+      "a short drag": ["let-go"],
+      "a drag": ["let-go"],
+      "a drag given up": ["given-up"],
+      "a press after it": ["click"],
+      "a tap": ["click"],
+      "a finger's short drag": ["let-go"],
+      "a finger's drag": ["let-go"],
+      "a tap after it": ["click"],
+    },
+  );
+  contents.debugger.detach();
+  console.log(
+    "ok - the click a drag ends in presses nothing, by the mouse and by a finger",
+  );
 }
 
 runMain(main);

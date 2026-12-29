@@ -5,6 +5,7 @@
  */
 
 import {
+	type ExecRequest,
 	type ExecLimits,
 	type ExecResult,
 	RuntimeFileError,
@@ -56,6 +57,10 @@ export const PROBE_LIMITS = wholeAnswer(1024 * 1024);
 /** How long a filesystem probe may go without an answer. */
 export const PROBE_TIMEOUT_MS = 20_000;
 
+/** Ends the script before the program, saying `why` as `exec` reads it back. */
+const stopsSaying = (why: string): string =>
+	`{ echo ${shellQuote(`${SCRIPT_MARKER} ${why}`)} >&2; exit 127; }`;
+
 /**
  * One remote command line, as one shell word.
  *
@@ -75,11 +80,9 @@ export const PROBE_TIMEOUT_MS = 20_000;
  * it — `export K=V` and never `ssh -o SendEnv`, which needs the far end's
  * `AcceptEnv` and produces a variable that silently does not arrive.
  */
-export function remoteScript(request: {
-	readonly argv: readonly string[];
-	readonly cwd?: string | undefined;
-	readonly env?: Readonly<Record<string, string | undefined>> | undefined;
-}): string {
+export function remoteScript(
+	request: Pick<ExecRequest, "argv" | "cwd" | "env">,
+): string {
 	const program = request.argv[0];
 	if (program === undefined) {
 		throw new Error(NOTHING_TO_RUN);
@@ -88,7 +91,7 @@ export function remoteScript(request: {
 	if (request.cwd !== undefined) {
 		lines.push(
 			`cd -P -- ${shellQuote(request.cwd)} 2>/dev/null || ` +
-				`{ echo ${shellQuote(`${SCRIPT_MARKER} no directory ${request.cwd}`)} >&2; exit 127; }`,
+				stopsSaying(`no directory ${request.cwd}`),
 		);
 	}
 	for (const [key, value] of Object.entries(request.env ?? {})) {
@@ -98,7 +101,7 @@ export function remoteScript(request: {
 	}
 	lines.push(
 		`command -v -- ${shellQuote(program)} >/dev/null 2>&1 || ` +
-			`{ echo ${shellQuote(`${SCRIPT_MARKER} no program ${program}`)} >&2; exit 127; }`,
+			stopsSaying(`no program ${program}`),
 	);
 	lines.push(`exec ${shellQuoteArgv(request.argv)}`);
 	return lines.join("\n");

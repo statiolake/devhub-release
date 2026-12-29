@@ -1,16 +1,12 @@
 import { loopTurn } from "../../model/waiting.testKit.js";
 import { describe, expect, it } from "vitest";
-import {
-	KEY_PROBE_TTL_MS,
-	KeyProbe,
-	type ApiKeySource,
-} from "./apiKeySource.js";
-import { secretRef } from "../../model/secretRef.js";
+import { KEY_PROBE_TTL_MS, KeyProbe } from "./apiKeySource.js";
+import { type SecretRef, secretRef } from "../../model/secretRef.js";
 import { ApiSpend } from "./apiSpend.js";
 import { apiUsageLine } from "./apiUsageLine.js";
 
 const NOW = Date.UTC(2026, 10, 21, 12);
-const SOURCE: ApiKeySource = secretRef("devhub://local/anthropic-api-key");
+const SOURCE: SecretRef = secretRef("devhub://local/anthropic-api-key");
 
 /** A store whose key comes and goes, as `secrets set|delete` makes it. */
 function store() {
@@ -33,9 +29,9 @@ function store() {
 	});
 	const line = () =>
 		apiUsageLine({
-			apiSwitch: true,
+			enabled: true,
 			key: probe.state(SOURCE),
-			apiKey: SOURCE,
+			source: SOURCE,
 			limitUsd: 100,
 			credit: spend.current(),
 		});

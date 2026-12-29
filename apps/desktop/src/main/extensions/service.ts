@@ -7,14 +7,16 @@
  * here runs but on a press: DevHub's start installs and asks nothing.
  */
 
+import type { InstallEnvironment } from "./install.js";
 import type {
-	ExtensionAsk,
 	ExtensionRuntime,
 	ExtensionStatus,
 } from "../../model/extensions/status.js";
 import type { Config } from "../../model/config.js";
-import type { ExtensionInfoWire } from "../../ipc/extensionBroker.js";
-import type { UpdateAsk } from "../../ipc/extensions.js";
+import type {
+	ExtensionInstalledWire,
+	UpdateAsk,
+} from "../../ipc/extensions.js";
 import {
 	extensionMismatch,
 	extensionNotRunning,
@@ -23,7 +25,7 @@ import { failureText } from "../../model/failure.js";
 import type { ManifestProblem } from "../../model/extensions/shape.js";
 import { asked, asks } from "./approval.js";
 import { checkExtensionConfig } from "./checks.js";
-import { InstallRefused, installExtension, type RunGh } from "./install.js";
+import { InstallRefused, installExtension } from "./install.js";
 import {
 	installedExtensions,
 	readVersion,
@@ -33,20 +35,18 @@ import type { ExtensionLock } from "./lock.js";
 import { UpdateChecker } from "./updates.js";
 import { Refusal } from "../../model/refusal.js";
 import type { NotRunningExtension } from "../../model/commandLineEntries.js";
+import type { EnabledExtensions } from "../shell/enabledExtensions.js";
+import type { ExtensionRelease } from "../../model/extensions/manifest.js";
 
-export interface ExtensionServiceOptions {
-	/** `<userData>/extensions`. */
-	readonly root: string;
+export interface ExtensionServiceOptions
+	extends Pick<InstallEnvironment, "root" | "gh"> {
 	/** Lazy: a lock that cannot be read is said when asked for, not at startup. */
 	readonly lock: () => ExtensionLock;
-	readonly gh: RunGh;
 	readonly config: () => Config["extensions"];
 	/** The broker's view of an extension's parts; `undefined` when it has none (no UI host yet). */
-	readonly info?: (
-		repository: string,
-	) => Promise<ExtensionInfoWire | undefined>;
+	readonly info?: EnabledExtensions["info"];
 	/** Start a part that failed past the restart rule afresh. */
-	readonly retry?: (repository: string) => Promise<void>;
+	readonly retry?: EnabledExtensions["retry"];
 	/** The lock changed (an install, an Allow): the broker and the shell hear it. */
 	readonly changed?: () => void;
 }
@@ -174,12 +174,7 @@ export class ExtensionService {
 
 	/** The broker's instances, read as one state; no UI host yet is none. */
 	async #runtime(repository: string): Promise<ExtensionRuntime | undefined> {
-		let info: ExtensionInfoWire | undefined;
-		try {
-			info = await this.#options.info?.(repository);
-		} catch {
-			return undefined;
-		}
+		const info = await this.#options.info?.(repository);
 		if (info === undefined) return undefined;
 		const instances = info.parts.flatMap((part) => part.instances);
 		const failed = instances.find(
@@ -205,12 +200,8 @@ export class ExtensionService {
 	 * title and what it asks for, for the window's Allow.
 	 */
 	async install(
-		repository: string,
-		tag: string,
-	): Promise<{
-		readonly title: string;
-		readonly asks: readonly ExtensionAsk[];
-	}> {
+		release: ExtensionRelease,
+	): Promise<Pick<ExtensionInstalledWire, "title" | "asks">> {
 		const config = this.#options.config();
 		const installed = await installExtension(
 			{
@@ -224,8 +215,7 @@ export class ExtensionService {
 							: [],
 					),
 			},
-			repository,
-			tag,
+			release,
 		);
 		// A reinstall of an allowed version runs again at once.
 		this.#options.changed?.();
@@ -236,7 +226,8 @@ export class ExtensionService {
 	}
 
 	/** Allow: the installed `tag` is approved what it asks for, in the lock. */
-	async allow(repository: string, tag: string): Promise<void> {
+	async allow(release: ExtensionRelease): Promise<void> {
+		const { repository, tag } = release;
 		const lock = this.#options.lock();
 		const locked = lock.get(repository);
 		if (locked?.tag !== tag) {

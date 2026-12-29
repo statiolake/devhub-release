@@ -58,8 +58,8 @@ describe("selection geometry", () => {
     expect(selectedText(sel([2, 0], [5, 0]), screen)).toBe("echo");
     expect(selectedText(sel([5, 0], [2, 0]), screen)).toBe("echo");
     expect(selectionSpans(sel([7, 0], [5, 1]), screen)).toEqual([
-      { y: 0, x0: 7, x1: 23 },
-      { y: 1, x0: 0, x1: 5 },
+      { row: 0, col0: 7, col1: 24 },
+      { row: 1, col0: 0, col1: 6 },
     ]);
     // Each row its own line, its trailing blanks dropped.
     expect(selectedText(sel([7, 0], [5, 1]), screen)).toBe(
@@ -106,7 +106,7 @@ describe("selection geometry", () => {
     const cjk = rows(["a日本語b c"], 12);
     // The edges on the right half of 日 and the left half of 語.
     expect(selectionSpans(sel([2, 0], [5, 0]), cjk)).toEqual([
-      { y: 0, x0: 1, x1: 6 },
+      { row: 0, col0: 1, col1: 7 },
     ]);
     expect(selectedText(sel([2, 0], [5, 0]), cjk)).toBe("日本語");
     // Backwards, the same cells.
@@ -128,9 +128,9 @@ describe("selection geometry", () => {
     const s = sel([0, 1], [3, 5]);
     // On the screen only the rows it shows are drawn, from their start.
     expect(selectionSpans(onScreen(s, top), screen)).toEqual([
-      { y: 0, x0: 0, x1: 7 },
-      { y: 1, x0: 0, x1: 7 },
-      { y: 2, x0: 0, x1: 3 },
+      { row: 0, col0: 0, col1: 8 },
+      { row: 1, col0: 0, col1: 8 },
+      { row: 2, col0: 0, col1: 4 },
     ]);
     // Copied from the engine's rows: those the screen scrolled past too,
     // the soft wrap joined and the trailing blanks dropped.
@@ -262,7 +262,7 @@ describe("links", () => {
     const screen = rows(["src/main/a.ts:12:5: error TS1005"], 40);
     expect(plainPathAt(screen, { x: 4, y: 0 })).toEqual({
       path: "src/main/a.ts",
-      range: { kind: "line", line: 12, column: 5 },
+      range: { line: 12, column: 5 },
       start: { x: 0, y: 0 },
       end: { x: 17, y: 0 },
     });
@@ -371,8 +371,8 @@ describe("the frames carry their links into the view", () => {
     const own = grid?.hls[1];
     setMarks(view, {
       ...NO_MARKS,
-      selection: [{ y: 0, x0: 1, x1: 2 }],
-      underline: [{ y: 0, x0: 2, x1: 3 }],
+      selection: [{ row: 0, col0: 1, col1: 3 }],
+      underline: [{ row: 0, col0: 2, col1: 4 }],
     });
     const hl = (x: number) => view.state.hl.get(grid?.hls[x] ?? 0) ?? {};
     expect(hl(1).background).toBe(view.colors.selection);
@@ -393,12 +393,12 @@ describe("the frames carry their links into the view", () => {
     const { colors } = view;
     setMarks(view, {
       ...NO_MARKS,
-      selection: [{ y: 0, x0: 2, x1: 3 }],
+      selection: [{ row: 0, col0: 2, col1: 4 }],
       found: [
-        { y: 0, x0: 0, x1: 0 },
-        { y: 0, x0: 2, x1: 2 },
+        { row: 0, col0: 0, col1: 1 },
+        { row: 0, col0: 2, col1: 3 },
       ],
-      current: [{ y: 0, x0: 2, x1: 2 }],
+      current: [{ row: 0, col0: 2, col1: 3 }],
     });
     const hl = (x: number) =>
       view.state.hl.get(view.state.grid?.hls[x] ?? 0) ?? {};

@@ -10,8 +10,9 @@ import { anAgentId } from "../../model/ids.testKit";
 import { needs } from "../../model/needs.testKit";
 import { knownItem } from "../../model/github.testKit";
 import { taskId } from "../../model/orchestrationIds";
-import { itemIdentity } from "../../model/github";
+import { linkId } from "../../model/github";
 import {
+  withQuestions,
   regrouped,
   tasksIn,
   aPlanNodeWire,
@@ -37,7 +38,6 @@ import { askingTask, taskWire } from "./task.fixture";
 import { LAYOUT_DIR, layOut, lacksLayout } from "../styles/layoutPage.testKit";
 import {
   BOARD,
-  LOCAL,
   answerEscalation,
   cardsOf,
   mount,
@@ -48,9 +48,13 @@ import {
   openLink,
   resolveEscalationPaths,
   toGraph,
+  gateButton,
 } from "./orchestratorBoard.testKit";
 import { PLAN, richQuestion } from "./orchestratorPlan.testKit";
 import { THIS_MACHINE } from "../../model/machineId";
+import { openPopover } from "./orchestratorBoard.testKit";
+import { mediaWhere } from "../media.testKit";
+import { openAt } from "../../ipc/appShell.testKit";
 
 describe("the グラフ tab", () => {
   it("opens any task node as a popover: its Issue and pull requests as item links in one line, no state of its own", () => {
@@ -194,14 +198,26 @@ describe("the グラフ tab", () => {
     );
   });
 
+  it("gives the keys of a page opened to be read to what is read on a touch screen, whose keyboard would cover it", () => {
+    mount(PLAN);
+    toGraph();
+    const original = window.matchMedia;
+    window.matchMedia = mediaWhere((query) => query === "(pointer: coarse)");
+    try {
+      const asking = gateButton("回答待ち");
+      openFull(asking);
+      expect(document.querySelector(".orchestrator-thread")).toHaveFocus();
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
   it("opens a node awaiting an answer as a popover over the diagram, answerable there; a link goes to the full view, and Back to the diagram", async () => {
     lessMotion();
     const dispatch = mount(PLAN);
     toGraph();
     dispatch.mockClear();
-    const asking = screen.getByRole("button", {
-      name: /%1 本番マイグレーションの実行承認: 回答待ち/u,
-    });
+    const asking = gateButton("回答待ち");
     // It ripples in step with the others: a delay on the page's clock.
     expect(asking).toHaveAttribute("data-state", "answer");
     expect(asking.style.getPropertyValue("--ripple-delay")).toMatch(
@@ -244,6 +260,10 @@ describe("the グラフ tab", () => {
     fireEvent.change(answer, { target: { value: "はい" } });
     expect(fireEvent.keyDown(answer, { key: "ArrowDown" })).toBe(true);
     expect(popover.scrollTop).toBe(40);
+    // Its page keys are a conversation's, whatever is written.
+    Object.defineProperty(popover, "clientHeight", { value: 400 });
+    expect(fireEvent.keyDown(answer, { key: "PageDown" })).toBe(false);
+    expect(popover.scrollTop).toBe(390);
     fireEvent.change(answer, { target: { value: "" } });
     // The node again closes it; Escape does too, and gives the node the keys.
     fireEvent.click(asking);
@@ -293,30 +313,23 @@ describe("the グラフ tab", () => {
   it("does not say what a question was raised in, in its popover or its view", () => {
     lessMotion();
     const asking = tasksIn(PLAN, "answer")[0]!;
-    mount({
-      ...PLAN,
-      tasks: regrouped(PLAN, {
-        answer: [
-          {
-            ...asking,
-            escalations: asking.escalations.map((one) => ({
-              ...one,
-              cause: {
-                kinds: ["gate.check"],
-                words: "gate.check (gate 5 「Bob の承認」)",
-                fork: "fork-12",
-              },
-            })),
-          },
-        ],
-      }),
-    });
-    toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認/u,
-      }),
+    mount(
+      withQuestions(PLAN, [
+        {
+          ...asking,
+          escalations: asking.escalations.map((one) => ({
+            ...one,
+            cause: {
+              kinds: ["gate.check"],
+              words: "gate.check (gate 5 「Bob の承認」)",
+              fork: "fork-12",
+            },
+          })),
+        },
+      ]),
     );
+    toGraph();
+    fireEvent.click(gateButton());
     expect(screen.getByRole("dialog")).not.toHaveTextContent("Filed because");
   });
 
@@ -325,28 +338,21 @@ describe("the グラフ tab", () => {
     const asking = tasksIn(PLAN, "answer")[0]!;
     const popover = (origin: "member" | "leader" | "devhub") => {
       cleanup();
-      mount({
-        ...PLAN,
-        tasks: regrouped(PLAN, {
-          answer: [
-            {
-              ...asking,
-              escalations: asking.escalations.map((one) => {
-                const { cause: _cause, agentId: _agentId, ...rest } = one;
-                void _cause;
-                void _agentId;
-                return { ...rest, origin };
-              }),
-            },
-          ],
-        }),
-      });
-      toGraph();
-      fireEvent.click(
-        screen.getByRole("button", {
-          name: /%1 本番マイグレーションの実行承認/u,
-        }),
+      mount(
+        withQuestions(PLAN, [
+          {
+            ...asking,
+            escalations: asking.escalations.map((one) => {
+              const { cause: _cause, agentId: _agentId, ...rest } = one;
+              void _cause;
+              void _agentId;
+              return { ...rest, origin };
+            }),
+          },
+        ]),
       );
+      toGraph();
+      fireEvent.click(gateButton());
       return screen.getByRole("dialog");
     };
     // Who raised it is the leader's data: no 起票者 row, whoever it was.
@@ -364,28 +370,21 @@ describe("the グラフ tab", () => {
   it("names DevHub's escalation by the condition it was raised on, its kind once", () => {
     lessMotion();
     const asking = tasksIn(PLAN, "answer")[0]!;
-    mount({
-      ...PLAN,
-      tasks: regrouped(PLAN, {
-        answer: [
-          {
-            ...asking,
-            escalations: asking.escalations.map((one) => ({
-              ...one,
-              origin: "devhub" as const,
-              kind: "question" as const,
-              subject: "devhub_bug card_read acme/app#5 not-found",
-            })),
-          },
-        ],
-      }),
-    });
-    toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認/u,
-      }),
+    mount(
+      withQuestions(PLAN, [
+        {
+          ...asking,
+          escalations: asking.escalations.map((one) => ({
+            ...one,
+            origin: "devhub" as const,
+            kind: "question" as const,
+            subject: "devhub_bug card_read acme/app#5 not-found",
+          })),
+        },
+      ]),
     );
+    toGraph();
+    fireEvent.click(gateButton());
     const cause = screen
       .getByRole("dialog")
       .querySelector(".orchestrator-cause");
@@ -408,24 +407,19 @@ describe("the グラフ tab", () => {
       lessMotion();
       const asking = tasksIn(PLAN, "answer")[0]!;
       const url = "https://github.com/acme/app/pull/12";
-      mount({
-        ...PLAN,
-        tasks: regrouped(PLAN, {
-          answer: [
-            {
-              ...asking,
-              escalations: asking.escalations.map((one) => ({
-                ...one,
-                kind: "approval" as const,
-                ...(moved ? { pullMoved: url } : {}),
-              })),
-            },
-          ],
-        }),
-      });
-      const node = screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認/u,
-      });
+      mount(
+        withQuestions(PLAN, [
+          {
+            ...asking,
+            escalations: asking.escalations.map((one) => ({
+              ...one,
+              kind: "approval" as const,
+              ...(moved ? { pullMoved: url } : {}),
+            })),
+          },
+        ]),
+      );
+      const node = gateButton();
       if (place === "page") openFull(node);
       else fireEvent.click(node);
       const lines = document.querySelectorAll<HTMLElement>(
@@ -444,27 +438,20 @@ describe("the グラフ tab", () => {
     lessMotion();
     const asking = tasksIn(PLAN, "answer")[0]!;
     const url = "https://github.com/acme/payments/issues/412";
-    mount({
-      ...PLAN,
-      tasks: regrouped(PLAN, {
-        answer: [
-          {
-            ...asking,
-            escalations: asking.escalations.map((one) => ({
-              ...one,
-              links: [url],
-              linkLabels: { [url]: "Issue #412" },
-            })),
-          },
-        ],
-      }),
-    });
-    toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認/u,
-      }),
+    mount(
+      withQuestions(PLAN, [
+        {
+          ...asking,
+          escalations: asking.escalations.map((one) => ({
+            ...one,
+            links: [url],
+            linkLabels: { [url]: "Issue #412" },
+          })),
+        },
+      ]),
     );
+    toGraph();
+    fireEvent.click(gateButton());
     const dialog = screen.getByRole("dialog");
     // The pin is the head's mark, as on the board's cards: no actions row,
     // and the instruction is no button, but the foot's composer.
@@ -499,21 +486,9 @@ describe("the グラフ tab", () => {
 
   it("reads a question's popover as the task's, its escalation below: head, the one line of places and items, then the escalation — each fact once, nothing scrolled apart", () => {
     lessMotion();
-    mount(richQuestion(), [
-      {
-        id: "w-pay",
-        label: "payments",
-        root: "/w/payments",
-        location: LOCAL,
-        agents: [{ id: "a1" }],
-      },
-    ]);
+    mount(richQuestion(), [openAt("w-pay", "/w/payments", "a1")]);
     toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認/u,
-      }),
-    );
+    fireEvent.click(gateButton());
     const popover = screen.getByRole("dialog");
     // No toggle, and no box scrolled inside it: the popover scrolls as one.
     expect(popover.querySelector("details")).toBeNull();
@@ -582,18 +557,9 @@ describe("the グラフ tab", () => {
   /** The question popover of `task` (its first answer task changed). */
   function issuePopover(change: (task: TaskWire) => TaskWire): HTMLElement {
     const board = richQuestion();
-    mount({
-      ...board,
-      tasks: regrouped(board, {
-        answer: [change(tasksIn(board, "answer")[0]!)],
-      }),
-    });
+    mount(withQuestions(board, [change(tasksIn(board, "answer")[0]!)]));
     toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認/u,
-      }),
-    );
+    fireEvent.click(gateButton());
     return screen.getByRole("dialog");
   }
 
@@ -604,8 +570,9 @@ describe("the グラフ tab", () => {
   function namingIssue5(popover: HTMLElement): HTMLElement[] {
     return [...popover.querySelectorAll<HTMLElement>("a[href], button")].filter(
       (one) =>
-        itemIdentity(one.getAttribute("href") ?? one.title) ===
-          "github.com/acme/app#5" || /app#5\b/iu.test(one.textContent ?? ""),
+        linkId(one.getAttribute("href") ?? one.title) ===
+          "https://github.com/acme/app/issues/5" ||
+        /app#5\b/iu.test(one.textContent ?? ""),
     );
   }
 
@@ -653,10 +620,7 @@ describe("the グラフ tab", () => {
     lessMotion();
     const board = richQuestion();
     const task = tasksIn(board, "answer")[0]!;
-    mount({
-      ...board,
-      tasks: regrouped(board, { answer: [{ ...task, escalations: [] }] }),
-    });
+    mount(withQuestions(board, [{ ...task, escalations: [] }]));
     toGraph();
     fireEvent.click(
       screen.getByRole("button", { name: /%1 本番マイグレーション/u }),
@@ -672,11 +636,7 @@ describe("the グラフ tab", () => {
       lessMotion();
       mount(richQuestion());
       toGraph();
-      fireEvent.click(
-        screen.getByRole("button", {
-          name: /%1 本番マイグレーションの実行承認/u,
-        }),
-      );
+      fireEvent.click(gateButton());
       const popover = screen.getByRole("dialog").cloneNode(true) as HTMLElement;
       popover.removeAttribute("data-full");
       popover.setAttribute("data-measure", "");
@@ -730,34 +690,27 @@ describe("the グラフ tab", () => {
       const board = richQuestion();
       const asking = tasksIn(board, "answer")[0]!;
       const long = "x".repeat(40);
-      mount({
-        ...board,
-        tasks: regrouped(board, {
-          answer: [
-            {
-              ...asking,
-              escalations: asking.escalations.map((one) => ({
-                ...one,
-                question: {
-                  ...one.question,
-                  markdown: [
-                    `この \`/var/lib/devhub/${long}/${long}/settings.json\` を見る。`,
-                    "```sh",
-                    `devhub run --config /var/lib/devhub/${long}/${long}/settings.json --verbose`,
-                    "```",
-                  ].join("\n"),
-                },
-              })),
-            },
-          ],
-        }),
-      });
-      toGraph();
-      fireEvent.click(
-        screen.getByRole("button", {
-          name: /%1 本番マイグレーションの実行承認/u,
-        }),
+      mount(
+        withQuestions(board, [
+          {
+            ...asking,
+            escalations: asking.escalations.map((one) => ({
+              ...one,
+              question: {
+                ...one.question,
+                markdown: [
+                  `この \`/var/lib/devhub/${long}/${long}/settings.json\` を見る。`,
+                  "```sh",
+                  `devhub run --config /var/lib/devhub/${long}/${long}/settings.json --verbose`,
+                  "```",
+                ].join("\n"),
+              },
+            })),
+          },
+        ]),
       );
+      toGraph();
+      fireEvent.click(gateButton());
       const popover = screen.getByRole("dialog");
       const at = (measure: string) => {
         const copy = popover.cloneNode(true) as HTMLElement;
@@ -837,11 +790,7 @@ describe("the グラフ tab", () => {
     lessMotion();
     mount(PLAN);
     toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認/u,
-      }),
-    );
+    fireEvent.click(gateButton());
     const popover = screen.getByRole("dialog");
     fireEvent.click(
       within(popover).getByRole("button", { name: /^実行する/u }),
@@ -861,14 +810,7 @@ describe("a popover while the board keeps updating", () => {
     machine: THIS_MACHINE,
     folder: "/w/payments",
   }) as TaskAgentWire;
-  const WORKSPACES = [
-    {
-      id: "w-pay",
-      root: "/w/payments",
-      location: { kind: "local" },
-      agents: [{ id: "a1" }],
-    },
-  ];
+  const WORKSPACES = [openAt("w-pay", "/w/payments", "a1")];
   const task = (links: readonly string[]) =>
     taskWire({
       id: taskId(2),
@@ -947,13 +889,7 @@ describe("a popover while the board keeps updating", () => {
 describe("a node's popover when its page was away", () => {
   it("is placed again, not left a sliver, once the pane has its size back", () => {
     lessMotion();
-    mount(
-      {
-        ...BOARD,
-        tasks: regrouped(BOARD, { answer: [askingTask(taskId(9), {})] }),
-      },
-      [],
-    );
+    mount(withQuestions(BOARD, [askingTask(taskId(9), {})]), []);
     const pane = document.querySelector<HTMLElement>(".orchestrator-graph")!;
     const rect = (width: number, height: number) =>
       vi.spyOn(pane, "getBoundingClientRect").mockReturnValue({
@@ -970,28 +906,20 @@ describe("a node's popover when its page was away", () => {
     // The page is away: the pane has no size when the popover is placed.
     rect(0, 0);
     fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
-    const popover = document.querySelector<HTMLElement>(
-      ".orchestrator-graph-popover",
-    )!;
+    const popover = openPopover()!;
     expect(popover).not.toBeNull();
     // Back: the pane is whole, and tells so.
     rect(1000, 700);
     observers.resized(pane);
     // Placed in what the pane shows now: its height, not the 160px floor a
     // pane with no size left it at.
-    expect(popover.style.maxHeight).toBe("684px");
+    expect(popover.style.maxHeight).toBe("692px");
     expect(popover.style.width).toBe("600px");
   });
 
   it("is placed again when what it holds grows: its foot stays inside the pane", () => {
     lessMotion();
-    mount(
-      {
-        ...BOARD,
-        tasks: regrouped(BOARD, { answer: [askingTask(taskId(9), {})] }),
-      },
-      [],
-    );
+    mount(withQuestions(BOARD, [askingTask(taskId(9), {})]), []);
     const pane = document.querySelector<HTMLElement>(".orchestrator-graph")!;
     vi.spyOn(pane, "getBoundingClientRect").mockReturnValue({
       x: 0,
@@ -1005,9 +933,7 @@ describe("a node's popover when its page was away", () => {
       toJSON: () => ({}),
     });
     fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
-    const popover = document.querySelector<HTMLElement>(
-      ".orchestrator-graph-popover",
-    )!;
+    const popover = openPopover()!;
     expect(observers.watches(popover)).toBe(true);
     // The question's text is drawn after it opened: the popover is as tall
     // as the pane lets it be.
@@ -1017,20 +943,40 @@ describe("a node's popover when its page was away", () => {
     });
     const top = Number.parseFloat(popover.style.top);
     const maxHeight = Number.parseFloat(popover.style.maxHeight);
-    expect(maxHeight).toBe(284);
-    expect(top).toBeGreaterThanOrEqual(8);
+    expect(maxHeight).toBe(292);
+    expect(top).toBeGreaterThanOrEqual(0);
     expect(top + maxHeight).toBeLessThanOrEqual(292);
+  });
+
+  it("goes under the line of its pane's handle", () => {
+    lessMotion();
+    mount(withQuestions(BOARD, [askingTask(taskId(9), {})]), []);
+    const pane = document.querySelector<HTMLElement>(".orchestrator-graph")!;
+    pane.style.scrollPaddingTop = "36px";
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 400,
+      bottom: 300,
+      width: 400,
+      height: 300,
+      toJSON: () => ({}),
+    });
+    fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
+    const popover = openPopover()!;
+    vi.spyOn(popover, "offsetHeight", "get").mockReturnValue(1000);
+    act(() => {
+      observers.resized(popover);
+    });
+    expect(Number.parseFloat(popover.style.maxHeight)).toBe(256);
+    expect(Number.parseFloat(popover.style.top)).toBeGreaterThanOrEqual(36);
   });
 
   it("has a close of its own only while it leaves no diagram beside it to press", () => {
     lessMotion();
-    mount(
-      {
-        ...BOARD,
-        tasks: regrouped(BOARD, { answer: [askingTask(taskId(9), {})] }),
-      },
-      [],
-    );
+    mount(withQuestions(BOARD, [askingTask(taskId(9), {})]), []);
     const pane = document.querySelector<HTMLElement>(".orchestrator-graph")!;
     vi.spyOn(pane, "getBoundingClientRect").mockReturnValue({
       x: 0,
@@ -1044,9 +990,7 @@ describe("a node's popover when its page was away", () => {
       toJSON: () => ({}),
     });
     fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
-    const popover = document.querySelector<HTMLElement>(
-      ".orchestrator-graph-popover",
-    )!;
+    const popover = openPopover()!;
     // As wide as the pane but lower than it: the diagram under it closes it.
     expect(screen.queryByRole("button", { name: "詳細を閉じる" })).toBeNull();
     vi.spyOn(popover, "offsetHeight", "get").mockReturnValue(1000);
@@ -1054,6 +998,6 @@ describe("a node's popover when its page was away", () => {
       observers.resized(popover);
     });
     fireEvent.click(screen.getByRole("button", { name: "詳細を閉じる" }));
-    expect(document.querySelector(".orchestrator-graph-popover")).toBeNull();
+    expect(openPopover()).toBeNull();
   });
 });

@@ -1,7 +1,18 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
+import { controllingIssue } from "../../model/cardTree.js";
+import type { Task } from "../../model/tasks.js";
 import { stateIn } from "../../model/projectWorkflow.js";
-import type { AgentId } from "../../model/ids.js";
-import { type RowKind, isAmong } from "../../model/condition.js";
-import { gitHubItemUrl } from "../../model/github.js";
+import {
+	type RowKind,
+	isAmong,
+	conditionOn,
+	sameCondition,
+} from "../../model/condition.js";
+import {
+	gitHubItemUrl,
+	type GitHubItemId,
+	inPopulation,
+} from "../../model/github.js";
 import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import { closedLine, closedReading } from "../../model/archive.js";
 import type { ModeSwitch } from "./modeSwitch.js";
@@ -11,8 +22,6 @@ import type { TaskPlan } from "./taskPlan.js";
 import type { PlanReview } from "./planReview.js";
 import type { TaskCards } from "./taskCards.js";
 import {
-	emittedMarks,
-	emittedOf,
 	told,
 	conditionOf,
 	READ_IN_FULL,
@@ -20,9 +29,10 @@ import {
 	type Finding,
 	type Row,
 } from "../../model/row.js";
-import { parseSubject, subjectKey } from "../../model/subject.js";
-import type { TaskStore } from "./taskStore.js";
+import { DEVHUB_SUBJECT } from "../../model/subject.js";
+import { ONE_TASK_PER_ISSUE, type TaskStore } from "./taskStore.js";
 import {
+	CUSTOM_TYPE,
 	customTypeProblem,
 	type OrchestratorEvent,
 	type StateEvent,
@@ -38,14 +48,11 @@ import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { EventLogView } from "./modeSwitch.js";
 import type { ForkPool } from "./forks.js";
 
-export interface LeaderLinesPorts {
+export interface LeaderLinesPorts
+	extends Pick<OrchestratorLoop, "now" | "observe" | "leader"> {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "settings" | "log">;
-	readonly store: Pick<TaskStore, "lastClosedOn" | "task">;
-	readonly now: () => number;
-	readonly observe: () => void;
-	/** The orchestrator's agent, while it is on the roster. */
-	readonly leader: () => AgentId | undefined;
+	readonly store: Pick<TaskStore, "lastClosedOn" | "task" | "tasks">;
 	readonly events: EventDispatcher;
 	readonly forks: ForkPool;
 	readonly mode: OrchestratorModeControl;
@@ -94,31 +101,31 @@ export class LeaderLines {
 	} {
 		if (customTypeProblem(type))
 			throw new Refusal(
-				`--type には custom.NAME (英小文字・数字・- と _) を渡してください (${JSON.stringify(type)} ではなく)。`,
+				`--type には ${CUSTOM_TYPE} を渡してください (${JSON.stringify(type)} ではなく)。`,
 			);
 		if (!eventAllowed(type, this.ports.host.settings().events))
 			throw new Refusal(
 				`${type} は [orchestrator] events で外されていて、リーダーに届かないので、何も送らず取っておいてもいません。設定で通すか、別の種類で出してください。`,
 			);
-		const marks = emittedMarks({ type, text });
+		const emitted = { type: type as `custom.${string}`, text };
+		const said = conditionOn(DEVHUB_SUBJECT, "emitted", emitted);
 		// One said already and not yet dropped is not this one: a new line,
 		// never folded into it.
 		this.ports.ledger.setRows("emitted", (rows) =>
-			rows.filter((one) => one.marks !== marks || !told(one)),
+			rows.filter((one) => !sameCondition(one, said) || !told(one)),
 		);
-		this.ports.ledger.addOneOff("emitted", [marks]);
+		this.ports.ledger.addOneOff("emitted", [emitted]);
 		this.ports.observe();
-		const line = this.ports.events.line({
-			type: type as `custom.${string}`,
-			text,
-		});
+		const line = this.ports.events.line(emitted);
 		// Handed over, a turn carries it (counted, and its row dropped, when
 		// that turn is over); not carried and never said, it was kept.
 		const kept = this.ports.ledger
 			.rows("emitted")
 			.some(
 				(one) =>
-					one.marks === marks && !told(one) && !this.ports.forks.carries(one),
+					sameCondition(one, said) &&
+					!told(one) &&
+					!this.ports.forks.carries(one),
 			);
 		if (!kept) return { type, line, fate: "delivered" };
 		return {
@@ -201,9 +208,9 @@ export class LeaderLines {
 			"gate_check",
 			of("gate_check"),
 			(one) => {
-				const gate = parseSubject(one.subject);
+				const gate = one.subject;
 				return (
-					gate?.kind === "gate" &&
+					gate.kind === "gate" &&
 					!this.ports.tasks.gateAsked(plan, gate.id, mode)
 				);
 			},
@@ -235,9 +242,11 @@ export class LeaderLines {
 		if (!this.ports.cards.ready()) return;
 		const holding = this.ports.reviews.overdue.map(
 			(gate): Finding => ({
-				subject: subjectKey({ kind: "gate", id: gate.id }),
-				kind: "gate_overdue",
-				marks: String(gate.expectAt),
+				...conditionOn(
+					{ kind: "gate", id: gate.id },
+					"gate_overdue",
+					gate.expectAt,
+				),
 				text: `予定 ${new Date(gate.expectAt).toISOString()} を過ぎました (${gate.detail})。止めているタスク: ${gate.blocks.map(taskMark).join(", ")}。満たす者を動かすか、task gate pass / wait、--expect の修正、計画の変更をしてください。`,
 			}),
 		);
@@ -246,8 +255,8 @@ export class LeaderLines {
 			holding,
 			READ_IN_FULL,
 		)) {
-			const gate = parseSubject(row.subject);
-			if (gate?.kind !== "gate") continue;
+			const gate = row.subject;
+			if (gate.kind !== "gate") continue;
 			this.say([row], () => ({
 				type: "devhub.gate_overdue",
 				gate: gate.id,
@@ -278,19 +287,23 @@ export class LeaderLines {
 		);
 	}
 
+	/** Whether there is a leader to bring what DevHub found to: one is there, and the mode is not off. */
+	#mayBring(): boolean {
+		return this.ports.leader() !== undefined && this.ports.mode.mode !== "off";
+	}
+
 	/**
 	 * Issues assigned to the viewer that no task tracks, brought to the
 	 * leader once each while so: the ledger's `untracked_issue` rows, one
 	 * per Issue (`item`), gone once it is tracked or no longer assigned.
 	 */
-	noticeUntrackedIssues(items: ReadonlyMap<string, ItemInTasks>): void {
-		if (this.ports.leader() === undefined || this.ports.mode.mode === "off")
-			return;
+	noticeUntrackedIssues(items: ReadonlyMap<GitHubItemId, ItemInTasks>): void {
+		if (!this.#mayBring()) return;
 		const holding: Finding[] = [];
 		for (const [key, item] of items) {
 			if (
 				item.item.kind !== "issue" ||
-				!item.inPopulation ||
+				!inPopulation(item.item) ||
 				item.tasks.length > 0
 			)
 				continue;
@@ -301,9 +314,7 @@ export class LeaderLines {
 			);
 			if (state?.work === "paused" || state?.drop === true) continue;
 			holding.push({
-				subject: subjectKey({ kind: "item", key }),
-				kind: "untracked_issue",
-				marks: "",
+				...conditionOn({ kind: "item", key }, "untracked_issue", null),
 				text: `${gitHubItemUrl(item.item)} ${item.item.title}`.trim(),
 			});
 		}
@@ -323,14 +334,57 @@ export class LeaderLines {
 	}
 
 	/**
+	 * The Issues more than one open task has as its own: two kept from before
+	 * under two names of one item, which a rename or an older file left. Both
+	 * are kept, neither is made the other's; which goes on is the leader's to
+	 * say. The ledger's `shared_issue` rows, one per Issue while so.
+	 */
+	noticeSharedIssues(): void {
+		if (!this.#mayBring()) return;
+		const byIssue = new Map<GitHubItemId, Task[]>();
+		for (const task of this.ports.store.tasks()) {
+			const issue = controllingIssue(task);
+			if (issue !== undefined)
+				byIssue.set(issue, [...(byIssue.get(issue) ?? []), task]);
+		}
+		const holding = [...byIssue].flatMap(([key, tasks]): Finding[] =>
+			tasks.length < 2
+				? []
+				: [
+						{
+							// Read off the tasks alone: no card is read for it.
+							...conditionOn(DEVHUB_SUBJECT, "shared_issue", {
+								issue: key,
+								tasks: tasks.map((one) => one.id),
+							}),
+							text: `${gitHubItemUrl(tasks[0]!.issue!)}: ${tasks.map((one) => `${taskMark(one.id)} 「${one.title}」`).join("、")}`,
+						},
+					],
+		);
+		const due = this.ports.ledger.reconcile(
+			"shared_issue",
+			holding,
+			READ_IN_FULL,
+		);
+		this.say(due, (rows) => ({
+			type: "devhub.shared_issue",
+			text: [
+				`同じ Issue のタスクが 2 つ以上開いています (GitHub で名前が変わったか、前の版の記録です)。${ONE_TASK_PER_ISSUE}どれも残してあります。続ける 1 つを決め、ほかの作業をそこへ移してから、ほかを task drop してください:`,
+				...rows.map((one) => one.text),
+			].join("\n"),
+			conditions: rows.map(conditionOf),
+		}));
+	}
+
+	/**
 	 * Under an untracked Issue's line: the task closed last that tracked it.
 	 * Work the master took as done, or deleted, leaves its Issue open often
 	 * enough, and is not begun again for that.
 	 */
 	#trackedBefore(row: Row): readonly string[] {
-		const subject = parseSubject(row.subject);
+		const { subject } = row;
 		const closed =
-			subject?.kind === "item"
+			subject.kind === "item"
 				? this.ports.store.lastClosedOn(subject.key)
 				: undefined;
 		return closed === undefined
@@ -356,7 +410,7 @@ export class LeaderLines {
 			READ_IN_FULL,
 		)) {
 			this.say([row], () => ({
-				...emittedOf(row.marks),
+				...row.marks,
 				conditions: [conditionOf(row)],
 			}));
 		}

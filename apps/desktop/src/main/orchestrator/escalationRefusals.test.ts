@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	NO_VISUAL_FLAG,
 	NO_VISUAL_SHOWN,
+	imageTargets,
 } from "../../model/escalationVisuals.js";
 import {
 	FIGURE_EXAMPLE,
@@ -35,5 +36,10 @@ describe("an Agent's escalation body refused", () => {
 			"添付 flow.svg が本文のどこにも置かれていません",
 		);
 		expect(unplaced).toContain("![説明](flow.svg)");
+	});
+
+	it("spells the reference so that writing it places the attachment", () => {
+		const unplaced = unreferencedRefusal(["my shot (1).png"]);
+		expect(imageTargets(unplaced)).toEqual(["my shot (1).png"]);
 	});
 });

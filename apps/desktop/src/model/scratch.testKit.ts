@@ -7,6 +7,7 @@
  * nothing to do with the code under test. `.test-scratch/` is gitignored.
  */
 
+import { createConnection } from "node:net";
 import type { Lack } from "./needs.testKit.js";
 import {
   chmodSync,
@@ -75,3 +76,21 @@ const HELD_TO_PERMISSIONS: boolean = (() => {
 export const lacksPermissions: Lack = HELD_TO_PERMISSIONS
   ? undefined
   : "This process is not held to file permissions (root): `scripts/test-local.sh` runs the tests as devhub-test.";
+
+/** A program at `path` that anyone may run: `script`, for /bin/sh. */
+export function shellProgram(path: string, script: string): string {
+  writeFileSync(path, `#!/bin/sh\n${script}\n`);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+/** Whether something listens on the socket at `path`. */
+export const socketAnswers = (path: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    const socket = createConnection(path);
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });

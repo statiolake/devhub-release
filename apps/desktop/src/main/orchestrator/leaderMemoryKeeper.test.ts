@@ -1,3 +1,4 @@
+import { sessionId } from "../../model/ids.js";
 import { loopTurn } from "../../model/waiting.testKit.js";
 import { describe, expect, it } from "vitest";
 import { MEMORY_LINES } from "../../model/leaderMemory.js";
@@ -5,7 +6,7 @@ import {
 	tasksFromJson,
 	tasksJson,
 } from "../../model/tasksStorage/current/file.js";
-import { ORCH, world, REC, BODY } from "./orchestratorWorld.testKit.js";
+import { ORCH, world, aRaise } from "./orchestratorWorld.testKit.js";
 
 describe("the leader's memory", () => {
 	const HEAD = "■ リーダーの記憶";
@@ -24,14 +25,9 @@ describe("the leader's memory", () => {
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		const one = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "本番DB",
-			markdown: BODY,
-		});
+		const one = run.service.escalations.raise(
+			aRaise(task.id, { title: "本番DB" }),
+		);
 		await run.service.answers.give(one.id, "月曜に");
 		await loopTurn();
 		await loopTurn();
@@ -59,14 +55,9 @@ describe("the leader's memory", () => {
 		]) {
 			const run = world({ ports: { memoryReading: reading } });
 			const task = run.service.tasks.newTask({ title: "移行" });
-			const one = run.service.escalations.raise({
-				origin: "leader",
-				kind: "question",
-				recommendation: REC,
-				taskId: task.id,
-				title: "本番DB",
-				markdown: BODY,
-			});
+			const one = run.service.escalations.raise(
+				aRaise(task.id, { title: "本番DB" }),
+			);
 			await run.service.answers.give(one.id, "月曜に");
 			await loopTurn();
 			await loopTurn();
@@ -94,14 +85,11 @@ describe("the leader's memory", () => {
 		// leader's turn on its task's start ask (確認中) would keep a second
 		// draft there unshown.
 		const ask = () =>
-			run.service.escalations.raise({
-				origin: "leader",
-				kind: "question",
-				recommendation: REC,
-				taskId: run.service.tasks.newTask({ title: "移行" }).id,
-				title: "本番DB",
-				markdown: BODY,
-			});
+			run.service.escalations.raise(
+				aRaise(run.service.tasks.newTask({ title: "移行" }).id, {
+					title: "本番DB",
+				}),
+			);
 		const first = ask();
 		await run.service.answers.give(first.id, "月曜に");
 		await loopTurn();
@@ -121,18 +109,15 @@ describe("the leader's memory", () => {
 	});
 
 	it("gives the memory with DevHub's first message to a new main leader, and as a message of its own after a compaction or a change", async () => {
-		const run = world({ context: "s1:0" });
+		const run = world({
+			context: { session: sessionId("s1"), compactions: 0 },
+		});
 		run.store.setLessons([lesson("本番に触る日はマスターが決める")]);
 		const carrying = () => run.sent.filter((text) => text.includes(HEAD));
 		const task = run.service.tasks.newTask({ title: "移行" });
-		const one = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "本番DB",
-			markdown: BODY,
-		});
+		const one = run.service.escalations.raise(
+			aRaise(task.id, { title: "本番DB" }),
+		);
 		await run.service.answers.give(one.id, "月曜に");
 		run.routerDone();
 		expect(carrying()).toHaveLength(1);
@@ -142,7 +127,10 @@ describe("the leader's memory", () => {
 		expect(carrying()).toHaveLength(1);
 		// Compacted: a message of its own, at the next pass.
 		const at = run.agents.findIndex((agent) => agent.id === ORCH);
-		run.agents[at] = { ...run.agents[at]!, contextKey: "s1:1" };
+		run.agents[at] = {
+			...run.agents[at]!,
+			modelContext: { session: sessionId("s1"), compactions: 1 },
+		};
 		run.service.observe();
 		expect(carrying()).toHaveLength(2);
 		expect(carrying()[1]).toMatch(/^システム: 会話が要約されたので/u);

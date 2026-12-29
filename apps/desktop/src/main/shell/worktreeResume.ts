@@ -13,31 +13,30 @@
  */
 
 import { resumeRefusedNotice } from "../../model/resumeRefusedNotice.js";
-import type { PastSession } from "../../model/pastSession.js";
+import {
+	elsewhereOf,
+	type PastSession,
+	type SessionElsewhere,
+} from "../../model/pastSession.js";
 import type { Workspace } from "../../model/workspace.js";
 import {
-	type SessionId,
 	type AgentId,
 	type WorkspaceId,
 	type AgentProfileId,
 } from "../../model/ids.js";
-import type { AgentProfile } from "../../model/agentProfile.js";
 import {
 	workspaceLocation,
 	type RequestedLocation,
 } from "../../model/location.js";
-import type { SessionElsewhere } from "../../ipc/sessions.js";
 import type { ResumeElsewhere } from "../../ipc/picker.js";
 import type { AppOutcomeWire } from "../../ipc/appShell.js";
 import {
 	requestedLocation,
 	type RequestedWorkspaceLocation,
 	type IntentFocus,
-	type IntentOutcome,
 } from "../../model/intents.js";
 import { whileOnMachine } from "../runtime/machineHolds.js";
 import { runtimeFor } from "../runtime/registry.js";
-import type { Runtime } from "../runtime/runtime.js";
 import { carryClaudeSession } from "../agent/conversation/claude/sessions.js";
 import { sessionPresent } from "../agent/conversation/resume.js";
 import { sessionWorktree } from "./sessionWorktree.js";
@@ -46,20 +45,20 @@ import type { WorktreeWanted } from "../../model/worktrees.js";
 import type { StartModel } from "../../model/agentModel.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { SessionContext } from "../orchestrator/sessionContext.js";
+import type { AgentStart } from "../../model/paneCommands.js";
 import type { FolderWanted } from "./folderOpens.js";
-import type { AskedAgent, AskForAgent } from "./askedAgent.js";
+import type { AskedAgent, AskedAgents } from "./askedAgent.js";
 import type { Notices } from "./notices.js";
 import { AgentNotOpen } from "../../model/notOpen.js";
+import type { Projection } from "./projection.js";
+import type { AgentProfiles } from "./agentProfiles.js";
 
 export interface WorktreeResumePorts {
 	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly notices: Notices;
 	/** A profile resolved on a place's machine, to ask its CLI about a session. */
-	readonly sessionsProfile: (
-		place: RequestedLocation,
-		profileId: AgentProfileId,
-	) => Promise<{ readonly runtime: Runtime; readonly profile: AgentProfile }>;
+	readonly sessionsProfile: AgentProfiles["forSessions"];
 	/**
 	 * A worktree found or made and opened under the selection's Workspace,
 	 * the person taken there or not: its Workspace, and where it is.
@@ -70,17 +69,11 @@ export interface WorktreeResumePorts {
 		to: Extract<FolderWanted["to"], "agent" | "nowhere">,
 	) => Promise<Workspace>;
 	/** Ask for an Agent: answered once it is in the model, before it has started. */
-	readonly askForAgent: (
-		start: AskForAgent,
-		context?: SessionContext,
-	) => Promise<AskedAgent>;
+	readonly askForAgent: AskedAgents["ask"];
 	/** The open Agent the session is on already, gone to (`AskedAgents.held`). */
-	readonly held: (
-		session: SessionId,
-		focus: IntentFocus | undefined,
-	) => AskedAgent | undefined;
+	readonly held: AskedAgents["held"];
 	/** What a page is told of an intent that has ended. */
-	readonly outcomeOf: (settled: IntentOutcome) => AppOutcomeWire;
+	readonly outcomeOf: Projection["outcomeOf"];
 }
 
 /** Going on with a session of another worktree of a repository, there. */
@@ -103,9 +96,12 @@ export class WorktreeResume {
 		model?: StartModel,
 		/** What its session is for (`DEVHUB_CONTEXT`). */
 		context?: SessionContext,
+		/** As `AskedAgents.ask`'s. */
+		held?: AgentStart["held"],
 	): Promise<AskedAgent> {
-		const held = this.#ports.held(request.session, focus);
-		if (held !== undefined) return held;
+		const { session } = request;
+		const there = this.#ports.held(session.id, focus, held);
+		if (there !== undefined) return there;
 		const location = workspaceLocation(request.place);
 		const runtime = runtimeFor(location);
 		// Its machine is asked before a Workspace is on it.
@@ -114,32 +110,33 @@ export class WorktreeResume {
 			// its CLI no longer keeps has nothing to go on with there.
 			await this.#sessionKept(request);
 			const { id: workspaceId, root } = await this.#ports.openWorktree(
-				requestedLocation({ ...request.place, path: request.worktree.root }),
-				sessionWorktree(request.place.path, request.worktree),
+				requestedLocation({ ...request.place, path: session.worktree.path }),
+				sessionWorktree(request.place.path, session.worktree),
 				focus === "none" ? "nowhere" : "agent",
 			);
 			const { profile } = await this.#ports.sessionsProfile(
 				{ ...request.place, path: root },
 				request.profileId,
 			);
-			if (profile.kind === "claude" && request.cwd !== undefined) {
+			if (profile.kind === "claude" && session.cwd !== undefined) {
 				await carryClaudeSession(
-					runtime,
-					profile,
-					request.cwd,
+					{ runtime, profile },
+					session.cwd,
 					root,
-					request.session,
+					session.id,
 				);
 			}
 			return this.#ports.askForAgent(
 				{
 					workspaceId,
 					profileId: request.profileId,
-					resume: request.session,
+					resume: session.id,
 					...(focus === undefined ? {} : { focus }),
 					...(model === undefined ? {} : { model }),
 				},
 				context,
+				undefined,
+				held,
 			);
 		});
 	}
@@ -159,20 +156,17 @@ export class WorktreeResume {
 		session: PastSession,
 		model: StartModel | undefined,
 		context: SessionContext | undefined,
+		held?: AgentStart["held"],
 	): Promise<AgentId> {
+		const there = elsewhereOf(session);
 		const agent =
-			session.worktree !== undefined
+			there !== undefined
 				? await this.resumeSessionElsewhere(
-						{
-							place,
-							profileId,
-							session: session.id,
-							worktree: session.worktree,
-							...(session.cwd === undefined ? {} : { cwd: session.cwd }),
-						},
+						{ place, profileId, session: there },
 						"none",
 						model,
 						context,
+						held,
 					)
 				: await this.#ports.askForAgent(
 						{
@@ -183,6 +177,8 @@ export class WorktreeResume {
 							...(model === undefined ? {} : { model }),
 						},
 						context,
+						undefined,
+						held,
 					);
 		await agent.started;
 		return agent.id;
@@ -192,18 +188,18 @@ export class WorktreeResume {
 	 * Refuse (`ResumeRefused`) when the CLI no longer keeps the session where
 	 * it ran, asked of its store by the id (`sessionPresent`).
 	 */
-	async #sessionKept(request: ResumeElsewhere): Promise<void> {
-		if (request.cwd === undefined) return;
-		const { runtime, profile } = await this.#ports.sessionsProfile(
-			request.place,
-			request.profileId,
-		);
-		if (await sessionPresent(runtime, profile, request.cwd, request.session))
-			return;
+	async #sessionKept({
+		place,
+		profileId,
+		session,
+	}: ResumeElsewhere): Promise<void> {
+		if (session.cwd === undefined) return;
+		const on = await this.#ports.sessionsProfile(place, profileId);
+		if (await sessionPresent(on, session.cwd, session.id)) return;
 		throw new ResumeRefused({
 			kind: "session_gone",
-			cli: profile.displayName,
-			folder: request.cwd,
+			cli: on.profile.displayName,
+			folder: session.cwd,
 		});
 	}
 
@@ -219,6 +215,7 @@ export class WorktreeResume {
 	async resumeElsewhereAnswered(
 		request: ResumeElsewhere,
 	): Promise<AppOutcomeWire | undefined> {
+		const { session } = request;
 		try {
 			const { started } = await this.resumeSessionElsewhere(request);
 			return this.#ports.outcomeOf(await started);
@@ -227,7 +224,7 @@ export class WorktreeResume {
 			this.#ports.notices.report(
 				resumeRefusedNotice(
 					error,
-					`session ${request.session} (${request.profileId}) ran in ${request.cwd ?? request.worktree.root}; worktree ${request.worktree.root}, branch ${request.worktree.branch ?? "(none recorded)"}; refused: ${error.obstacle.kind}: ${error.message}`,
+					`session ${session.id} (${request.profileId}) ran in ${session.cwd ?? session.worktree.path}; worktree ${session.worktree.path}, branch ${session.worktree.branch ?? "(none recorded)"}; refused: ${error.obstacle.kind}: ${error.message}`,
 				),
 			);
 			return undefined;
@@ -244,9 +241,7 @@ export class WorktreeResume {
 		await this.resumeElsewhereAnswered({
 			place: at.workspace.location,
 			profileId: at.agent.profile.id,
-			session: session.id,
-			worktree: session.worktree,
-			...(session.cwd === undefined ? {} : { cwd: session.cwd }),
+			session,
 		});
 	}
 }

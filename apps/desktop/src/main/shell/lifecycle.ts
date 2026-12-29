@@ -102,7 +102,7 @@ export function pagesClosed(): boolean {
  * runtime fails *because* of the quit, and is said as that.
  */
 export function runtimesLetGo(): boolean {
-	return phase === "stopped";
+	return pagesClosed();
 }
 
 /**

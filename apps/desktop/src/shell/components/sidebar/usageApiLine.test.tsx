@@ -7,6 +7,7 @@
  * than "not read yet", and never a key anywhere.
  */
 
+import { tooltipLinesOf } from "../../tooltip/lines.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -35,14 +36,15 @@ import { TooltipApp } from "../../tooltip/TooltipApp";
 import { resetTooltipForTests, showTooltip } from "../../tooltip/tooltipState";
 import { apiMeter, apiSupplement, apiUsedPercent } from "./apiUsage";
 import { UsageLimits } from "./UsageLimits";
+import { shellBridgeOf } from "../../bridge.testKit.js";
 
 const NOW = Date.UTC(2026, 10, 21, 9, 0);
 const KEY = "sk-ant-api03-SECRETVALUE";
 
 const facts: ApiLineFacts = {
-  apiSwitch: true,
+  enabled: true,
   key: "registered",
-  apiKey: secretRef(DEFAULT_API_KEY),
+  source: secretRef(DEFAULT_API_KEY),
   limitUsd: 100,
   credit: {
     from: NOW,
@@ -69,15 +71,11 @@ function limits(api: ApiUsageLineWire | undefined): UsageLimitsWire {
 }
 
 /** The popup's lines for this API part, as the Sidebar composes them. */
-function popupLines(api: ApiUsageLineWire | undefined): TooltipLine[] {
+function popupLines(api: ApiUsageLineWire | undefined): readonly TooltipLine[] {
   const { container, unmount } = render(
     <UsageLimits limits={limits(api)} now={NOW} />,
   );
-  const lines = JSON.parse(
-    container
-      .querySelector(".sidebar-usage")!
-      .getAttribute("data-tooltip-lines")!,
-  ) as TooltipLine[];
+  const lines = tooltipLinesOf(container.querySelector(".sidebar-usage")!);
   // The Sidebar column itself carries no API line any more.
   expect(container.textContent).not.toContain("API");
   unmount();
@@ -91,7 +89,7 @@ beforeEach(() => {
   registered = [];
   readAgain = 0;
 
-  window.devhub = {
+  window.devhub = shellBridgeOf({
     raiseFailure: () => undefined,
     registerSecret: (request: unknown) => {
       registered.push(request);
@@ -101,7 +99,7 @@ beforeEach(() => {
       readAgain += 1;
       return Promise.resolve();
     },
-  };
+  });
 });
 
 afterEach(() => {
@@ -124,7 +122,7 @@ function popup(lines: readonly TooltipLine[]) {
 
 describe("the API part of the Usage popup", () => {
   it("is absent when api_switch is off", () => {
-    expect(apiUsageLine({ ...facts, apiSwitch: false })).toBeUndefined();
+    expect(apiUsageLine({ ...facts, enabled: false })).toBeUndefined();
     const lines = popupLines(undefined);
     expect(
       lines.some((line) => line.kind === "meter" && line.label === "API"),
@@ -238,7 +236,7 @@ describe("the API part of the Usage popup", () => {
     const line = apiUsageLine({
       ...facts,
       key: "missing",
-      apiKey: secretRef("devhub://work/anthropic-api-key"),
+      source: secretRef("devhub://work/anthropic-api-key"),
     })!;
     expect(line).toEqual({
       kind: "no-api-key",
@@ -256,7 +254,7 @@ describe("the API part of the Usage popup", () => {
 
   it("registers under DevHub's own name when the settings name no key", () => {
     expect(
-      apiUsageLine({ ...facts, key: undefined, apiKey: undefined }),
+      apiUsageLine({ ...facts, key: undefined, source: undefined }),
     ).toEqual({ kind: "no-api-key", register: DEFAULT_API_KEY });
   });
 

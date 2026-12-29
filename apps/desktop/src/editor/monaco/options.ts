@@ -10,12 +10,12 @@
  * feature later never brings its keys or widgets back with it.
  */
 
+import type { SettingValue } from "../../model/settingLayers";
 import { LARGE_MODEL_LENGTH, LARGE_MODEL_LINES } from "./largeModel";
 import { rootProperty, screenDensity } from "../../shell/cssZoom";
 import { PANE_INSET } from "../../model/windowLayout";
 import type { MonospaceFont } from "../../model/fontFamily";
 import type { EditorSettingKey } from "../../model/editorSettings";
-import type { OptionValue } from "../core/context";
 import { monaco } from "./load";
 import { THEME_NAME } from "./theme";
 import { measureFont } from "../../shell/grid/painter";
@@ -231,7 +231,7 @@ export function readingOptions(
  * (`view.ts`); off, those are immediate.
  */
 export function windowOptions(
-  get: (key: EditorSettingKey) => OptionValue,
+  get: (key: EditorSettingKey) => SettingValue,
   still: boolean,
 ): monaco.editor.IEditorOptions {
   const wrap = get("editor.wrap") === true;
@@ -249,7 +249,7 @@ export function windowOptions(
     renderWhitespace:
       get("editor.show_whitespace") === true ? "all" : "selection",
     renderLineHighlight: get("editor.cursor_line") === true ? "line" : "none",
-    cursorSurroundingLines: Number(get("editor.scroll_off")),
+    cursorSurroundingLines: get("editor.scroll_off") as number,
     cursorSurroundingLinesStyle: "all",
     smoothScrolling: get("editor.scroll_animation") === true && !still,
   };

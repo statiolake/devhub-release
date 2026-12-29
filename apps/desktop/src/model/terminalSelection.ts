@@ -9,13 +9,14 @@
  * they stay on their text whatever the view does.
  */
 
+import type { Size } from "./geometry.js";
 import { clamp } from "./clamp.js";
 
-/** Cells `x0`…`x1` (inclusive) of row `y` of the terminal. */
-export interface CopySpan {
-  readonly y: number;
-  readonly x0: number;
-  readonly x1: number;
+/** Cells of a row: columns `col0` to `col1` (end excluded). */
+export interface CellSpan {
+  readonly row: number;
+  readonly col0: number;
+  readonly col1: number;
 }
 
 /** A cell of the terminal, from its top left. */
@@ -24,11 +25,14 @@ export interface Cell {
   readonly y: number;
 }
 
+/** From one cell to another in reading order, both inclusive: a wide character whole. */
+export interface CellRange {
+  readonly start: Cell;
+  readonly end: Cell;
+}
+
 /** `cell`, or the nearest one of a grid that size. */
-export function cellIn(
-  cell: Cell,
-  { width, height }: { readonly width: number; readonly height: number },
-): Cell {
+export function cellIn(cell: Cell, { width, height }: Size): Cell {
   return {
     x: Math.max(0, Math.min(width - 1, cell.x)),
     y: Math.max(0, Math.min(height - 1, cell.y)),
@@ -95,6 +99,9 @@ function kindOf(text: string): Kind {
 export const before = (a: Cell, b: Cell) =>
   a.y < b.y || (a.y === b.y && a.x < b.x);
 
+/** Whether `a` and `b` are one place. */
+export const sameCell = (a: Cell, b: Cell) => a.x === b.x && a.y === b.y;
+
 /** The cell a wide character's right half belongs to: its left half. */
 function head(rows: Rows, at: Cell): Cell {
   return at.x > 0 &&
@@ -134,17 +141,14 @@ function previous(rows: Rows, at: Cell): Cell | undefined {
  * it. A wide character is one character of its run; a word goes on across
  * a soft wrap.
  */
-export function wordAt(rows: Rows, at: Cell): { start: Cell; end: Cell } {
+export function wordAt(rows: Rows, at: Cell): CellRange {
   const start0 = head(rows, at);
   const kind = kindOf(rows.cell(start0.x, start0.y));
   if (kind === "boundary")
     return { start: start0, end: lastCell(rows, start0) };
   const same = (c: Cell) => {
-    const text = rows.cell(c.x, c.y);
-    // A right half goes with its left half.
-    if (text === "" && c.x > 0 && rows.cell(c.x - 1, c.y) !== "")
-      return kindOf(rows.cell(c.x - 1, c.y)) === kind;
-    return kindOf(text) === kind;
+    const { x, y } = head(rows, c);
+    return kindOf(rows.cell(x, y)) === kind;
   };
   let start = start0;
   for (
@@ -174,7 +178,7 @@ export function lineBottom(rows: Rows, y: number): number {
 }
 
 /** The line at row `y`: its rows from the first to the last of a soft wrap. */
-export function lineAt(rows: Rows, y: number): { start: Cell; end: Cell } {
+export function lineAt(rows: Rows, y: number): CellRange {
   return {
     start: { x: 0, y: lineTop(rows, y) },
     end: { x: rows.width - 1, y: lineBottom(rows, y) },
@@ -191,7 +195,7 @@ export function lineAt(rows: Rows, y: number): { start: Cell; end: Cell } {
 export function selectionRange(
   selection: Selection,
   rows: Rows,
-): { start: Cell; end: Cell } | undefined {
+): CellRange | undefined {
   let a = selection.anchor;
   let b = selection.head;
   if (before(b, a)) [a, b] = [b, a];
@@ -212,17 +216,17 @@ export function selectionRange(
   }
 }
 
-/** A range's cells row by row: on each row, from `x0` to `x1`, both inclusive. */
+/** A range's cells row by row. */
 export function* rowsOfRange(
-  range: { readonly start: Cell; readonly end: Cell },
+  range: CellRange,
   width: number,
-): Generator<CopySpan> {
+): Generator<CellSpan> {
   const { start, end } = range;
-  for (let y = start.y; y <= end.y; y++)
+  for (let row = start.y; row <= end.y; row++)
     yield {
-      y,
-      x0: y === start.y ? start.x : 0,
-      x1: y === end.y ? end.x : width - 1,
+      row,
+      col0: row === start.y ? start.x : 0,
+      col1: row === end.y ? end.x + 1 : width,
     };
 }
 
@@ -237,8 +241,8 @@ export function selectedText(selection: Selection, rows: Rows): string {
   let text = "";
   /** The line so far: the rows a wrap joined. */
   let line = "";
-  for (const { y, x0, x1 } of rowsOfRange(range, rows.width)) {
-    for (let x = x0; x <= x1; x++) line += textAt(rows, x, y);
+  for (const { row: y, col0, col1 } of rowsOfRange(range, rows.width)) {
+    for (let x = col0; x < col1; x++) line += textAt(rows, x, y);
     if (y < range.end.y && rows.wrapped(y)) continue;
     text += line.replace(/[ \t]+$/, "");
     if (y < range.end.y) text += "\n";

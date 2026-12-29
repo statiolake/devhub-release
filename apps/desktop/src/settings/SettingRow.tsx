@@ -9,6 +9,7 @@
  * a form.
  */
 
+import { SETTINGS_FILE_NAME } from "../model/workspaceSettings";
 import { splitList } from "../model/argumentWords";
 import type { Config } from "../model/config";
 import type { SettingValue } from "../model/settingLayers";
@@ -44,14 +45,11 @@ export interface SettingsPartProps {
   readonly change: ApplyEdits;
 }
 
+/** A setting whose declaration gives it a row. */
+type RowSetting = Required<Pick<ConfigSetting, "schema" | "row">>;
+
 /** What is under the label of a setting's row: its `help`, and how a list written in one field is. */
-export function helpOf({
-  schema,
-  row,
-}: {
-  readonly schema: Schema;
-  readonly row: SettingRowWords;
-}): string | undefined {
+export function helpOf({ schema, row }: RowSetting): string | undefined {
   return schema.type === "list" && row.add === undefined
     ? `カンマ区切り。${row.help ?? ""}`
     : row.help;
@@ -132,9 +130,11 @@ export function SettingRow({
         <NumberField
           label={name}
           value={value as number}
-          min={words.least ?? schema.minimum}
-          max={words.most ?? schema.maximum}
-          integer={schema.integer}
+          schema={{
+            ...schema,
+            ...(words.least === undefined ? {} : { minimum: words.least }),
+            ...(words.most === undefined ? {} : { maximum: words.most }),
+          }}
           unit={words.unit}
           mono={mono}
           disabled={disabled}
@@ -174,7 +174,7 @@ export function SettingRow({
         <Row
           label={label}
           setting={setting}
-          help={`${words.help ?? ""}${isStructured(schema) ? " settings.toml で設定する。" : ""}`}
+          help={`${words.help ?? ""}${isStructured(schema) ? ` ${SETTINGS_FILE_NAME} で設定する。` : ""}`}
         >
           <code className="sf-command">{shown(value)}</code>
         </Row>
@@ -184,12 +184,7 @@ export function SettingRow({
 
 /** The settings of `T` whose declaration has a row. */
 type RowKey<T extends Pick<TableKeys, "keys">> = {
-  [K in keyof T["keys"]]: T["keys"][K] extends {
-    readonly schema: Schema;
-    readonly row: SettingRowWords;
-  }
-    ? K
-    : never;
+  [K in keyof T["keys"]]: T["keys"][K] extends RowSetting ? K : never;
 }[keyof T["keys"]];
 
 /** The text of what is typed in a setting's field, without what is not part of it. */

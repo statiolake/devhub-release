@@ -1,3 +1,6 @@
+import { textLength } from "../textLimits.js";
+import { CLAUDE_ADVISOR } from "../cliDefaults.js";
+import { SETTINGS_FILE_NAME } from "../workspaceSettings.js";
 import { agentProfileId, type AgentProfileId } from "../ids.js";
 import { SECRET_REF_FORMS } from "../secretRef.js";
 import {
@@ -13,8 +16,14 @@ import {
   kindTakes,
   type KindsKey,
   GUI_BY_KIND,
+  isKnownCli,
 } from "../agentProfile.js";
-import { PLAINTEXT_KEPT, secretRuleSentence } from "../profileSecrets.js";
+import {
+  PLAINTEXT_KEPT,
+  SECRET_ARGUMENT_FLAGS,
+  SWEEP_MINUTES,
+  keysNotWritten,
+} from "../profileSecrets.js";
 import {
   setting,
   type ConfigPart,
@@ -29,6 +38,7 @@ import {
   oneSourceEach,
   SECRETS_MOVED,
   secretVariables,
+  type VariableTables,
   variables,
 } from "./names.js";
 import type { TomlPath } from "../tomlPath.js";
@@ -45,15 +55,20 @@ const NO_COMMAND = "エージェントプロファイルには実行するコマ
 const kindsSaid = (key: KindsKey): string =>
   `（kind ${TAKEN_BY[key].join(" か ")} だけ）`;
 
+/** A profile whose kind does not take `key`. */
+const notItsKind = (key: KindsKey): ValueRefusal => ({
+  ...NOT_TAKEN,
+  at: [key],
+  hint: `${key} を書けるのは kind が ${TAKEN_BY[key].join(" か ")} のプロファイルだけです。消すか、kind を変えてください。`,
+});
+
 const TEXT = { type: "string" } as const;
 
 const PROFILE = {
   rule: (
-    profile: {
+    profile: VariableTables & {
       readonly kind: AgentProfileKind;
       readonly command?: string;
-      readonly env: Readonly<Record<string, string>>;
-      readonly secret_env?: Readonly<Record<string, string>>;
       readonly advisor?: string;
       readonly bare?: boolean;
     },
@@ -67,9 +82,8 @@ const PROFILE = {
         hint: NO_COMMAND,
       };
     if (advisor !== undefined && !kindTakes(kind, "advisor"))
-      return { ...NOT_TAKEN, at: ["advisor"] };
-    if (bare === true && !kindTakes(kind, "bare"))
-      return { ...NOT_TAKEN, at: ["bare"] };
+      return notItsKind("advisor");
+    if (bare === true && !kindTakes(kind, "bare")) return notItsKind("bare");
     return oneSourceEach(profile, path);
   },
   keys: {
@@ -82,7 +96,7 @@ const PROFILE = {
       row: {
         label: "識別子",
         name: "エージェントプロファイルの識別子",
-        help: "settings.toml での名前。",
+        help: `${SETTINGS_FILE_NAME} での名前。`,
         mono: true,
       },
     }),
@@ -136,14 +150,13 @@ const PROFILE = {
         default: [],
         mayHoldKey: true,
         rule: (args) => (args.every(isArgument) ? undefined : NOT_TAKEN),
-        means:
-          "毎回の起動に足す引数。キーは書かない: --api-key や --token のあるプロファイルは始めない（そのファイルも通知付きで読み込む）。キーは secret_env で指定する。",
+        means: `毎回の起動に足す引数。キーは書かない: ${SECRET_ARGUMENT_FLAGS.join(" や ")} のあるプロファイルは始めない（そのファイルも通知付きで読み込む）。キーは secret_env で指定する。`,
         example: ["--model", "opus"],
         row: { label: "引数", add: "引数を追加", placeholder: "--model" },
       },
     ),
     env: variables({
-      means: `CLI の環境。キーは書かない: ${secretRuleSentence()} 値のあるものは保存せず、ファイルにそれがあるプロファイルは始めず、そう通知する。ほかの設定は動く。設定ウインドウはその値を "${PLAINTEXT_KEPT}" と見せ、ウインドウには送らない。そのままなら保存はファイルの値を保ち、代わりに入力したものは断る。空の値はよい: CLI が受け継ぐキーを取り除く。`,
+      means: `CLI の環境。${keysNotWritten()}、ファイルにそれがあるプロファイルは始めず、そう通知する。ほかの設定は動く。設定ウインドウはその値を "${PLAINTEXT_KEPT}" と見せ、ウインドウには送らない。そのままなら保存はファイルの値を保ち、代わりに入力したものは断る。空の値はよい: CLI が受け継ぐキーを取り除く。`,
       example: { CLAUDE_CONFIG_DIR: "~/.claude-work" },
     }),
     /**
@@ -161,7 +174,7 @@ const PROFILE = {
       }),
       {
         unsaid: {},
-        means: `値がシークレットの変数を、その参照で: ${SECRET_REF_FORMS}。DevHub は起動のたびに値を読み、プログラムが動くマシンの ~/.devhub/secrets（0600、そのログインの 0700 のフォルダ）のファイルに接続の標準入力で書き、起動はプログラムを始める直前にそれを読んで消す。GUI エージェントのホストは CLI を始めるたびに読むので、DevHub はそのたびに置き直す（再起動すればその後保存先に入れたキーも使う）。読まれずに残ったファイルは、そのマシンへの次の書き込みが 10 分を過ぎたものを消す。値は設定にも argv にもログにも出ない。変数は env かここのどちらか一方に書く。env に devhub:// と書いても参照ではなくその文字列のまま渡る。`,
+        means: `値がシークレットの変数を、その参照で: ${SECRET_REF_FORMS}。DevHub は起動のたびに値を読み、プログラムが動くマシンの ~/.devhub/secrets（0600、そのログインの 0700 のフォルダ）のファイルに接続の標準入力で書き、起動はプログラムを始める直前にそれを読んで消す。GUI エージェントのホストは CLI を始めるたびに読むので、DevHub はそのたびに置き直す（再起動すればその後保存先に入れたキーも使う）。読まれずに残ったファイルは、そのマシンへの次の書き込みが ${String(SWEEP_MINUTES)} 分を過ぎたものを消す。値は設定にも argv にもログにも出ない。変数は env かここのどちらか一方に書く。env に devhub:// と書いても参照ではなくその文字列のまま渡る。`,
         example: { CURSOR_API_KEY: "devhub://local/cursor-api-key" },
       },
     ),
@@ -190,7 +203,8 @@ const PROFILE = {
     description: setting(TEXT, {
       kept: (description) => description.trim() || undefined,
       rule: (description) =>
-        description.includes("\0") || description.length > DESCRIPTION_LENGTH
+        description.includes("\0") ||
+        textLength(description) > DESCRIPTION_LENGTH
           ? {
               ...NOT_TAKEN,
               hint: `${String(DESCRIPTION_LENGTH)} 文字以内。`,
@@ -211,10 +225,14 @@ const PROFILE = {
     advisor: setting(TEXT, {
       kept: (model) => model.trim(),
       rule: (model) =>
-        model === "" || !isArgument(model) ? NOT_TAKEN : undefined,
+        model === "" || !isArgument(model)
+          ? {
+              ...NOT_TAKEN,
+              hint: "advisor にはモデルの名前を書いてください。使わないなら、行ごと消します。",
+            }
+          : undefined,
       typeNote: kindsSaid("advisor"),
-      means:
-        "相談の相手: Claude の advisor ツールに、プロファイルの args のあとに --advisor <model> として渡す（args の --advisor が優先）。Opus に聞く Sonnet のエージェント向け。",
+      means: `相談の相手: Claude の advisor ツールに、プロファイルの args のあとに ${CLAUDE_ADVISOR} <model> として渡す（args の ${CLAUDE_ADVISOR} が優先）。Opus に聞く Sonnet のエージェント向け。`,
       example: "opus",
       row: {
         label: "Advisor",
@@ -257,20 +275,24 @@ export type ConfiguredAgentProfile = Omit<ValuesOf<typeof PROFILE>, "id"> & {
 };
 
 /**
- * The profiles of a file that names none. Nothing checks that a program is
+ * The profiles of a file that names none: one of each kind whose program
+ * DevHub knows. Nothing checks that a program is
  * installed: a profile whose program is not fails where it is run, visibly.
  */
-const DEFAULT_PROFILES: readonly ConfiguredAgentProfile[] = (
-  ["codex", "claude", "cursor", "opencode"] as const
-).map((kind) =>
-  withProgram({
-    id: kind,
-    display_name: AGENT_KIND_NAMES[kind],
-    kind,
-    args: [],
-    env: {},
-  }),
-);
+const DEFAULT_PROFILES: readonly ConfiguredAgentProfile[] =
+  AGENT_PROFILE_KINDS.filter(isKnownCli).map((kind) =>
+    withProgram({
+      id: kind,
+      display_name: AGENT_KIND_NAMES[kind],
+      kind,
+      args: [],
+      env: {},
+    }),
+  );
+
+/** What writing one does to the defaults. */
+export const ONLY_THOSE_WRITTEN =
+  "一つでも書くと、書いたものだけになる: 足すときは、残す既定のものも書く。";
 
 /** `[[agent_profiles]]`: the Agents that can be started. */
 export const AGENT_PROFILES = {
@@ -279,9 +301,7 @@ export const AGENT_PROFILES = {
   docs: "docs/agent-gui.md",
   note: `一つも書いていなければ、既定のプロファイル（${DEFAULT_PROFILES.map(
     ({ id }) => `\`${id}\``,
-  ).join(
-    "、",
-  )}。それぞれ id と同じ kind）がある。一つでも書くと、書いたものだけになる: 足すときは、残す既定のものも書く。`,
+  ).join("、")}。それぞれ id と同じ kind）がある。${ONLY_THOSE_WRITTEN}`,
   default: DEFAULT_PROFILES,
   entry: PROFILE,
   rule: idsDiffer,

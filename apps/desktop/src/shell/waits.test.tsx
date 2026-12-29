@@ -65,6 +65,7 @@ import {
 } from "./conversation/transcripts.fixture";
 import { errorWire } from "../model/failure";
 import { Refusal } from "../model/refusal";
+import { bareSnapshot } from "./snapshot.fixture.js";
 
 const never = <T,>(): Promise<T> => new Promise<T>(() => undefined);
 
@@ -88,8 +89,6 @@ const said = () =>
   });
 
 beforeEach(() => {
-  // jsdom lays nothing out, so it has none.
-  Element.prototype.scrollIntoView = () => undefined;
   vi.useFakeTimers();
 });
 
@@ -351,12 +350,15 @@ describe("the phone's page, while DevHub never answers", () => {
   });
 
   it("names the board under the pane's bar", () => {
-    phone("/orchestrator", {
-      revision: 1,
-      readiness: "ready",
-      selection: { context: { kind: "orchestrator" } },
-      workspaces: [],
-    } as unknown as AppSnapshotWire);
+    phone(
+      "/orchestrator",
+      bareSnapshot({
+        revision: 1,
+        readiness: "ready",
+        selection: { context: { kind: "orchestrator" } },
+        workspaces: [],
+      }),
+    );
     expect(said()).toEqual(["Orchestrator のボードを読み込み中…"]);
     expect(
       screen.getByRole("heading", { name: "Orchestrator" }),

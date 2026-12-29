@@ -54,7 +54,6 @@ describe("validateManifest", () => {
       schema: {
         type: "number",
         integer: true,
-        description: "Poll while shown, ms",
       },
       default: 5000,
       description: "Poll while shown, ms",
@@ -210,6 +209,16 @@ describe("validateManifest", () => {
       "a main with ..",
       (m) => (m.parts.ui.main = "dist/../../x.js"),
       "parts.ui.main: 拡張機能の中のパスにしてください",
+    ],
+    [
+      "a main with a backslash",
+      (m) => (m.parts.ui.main = "dist\\ui.js"),
+      "parts.ui.main: 拡張機能の中のパスにしてください（`..` と `\\` は使えません）",
+    ],
+    [
+      "a path that only starts as the folder's",
+      (m) => (m.parts.machine.node.fs.read = ["${root}-other"]),
+      "parts.machine.node.fs.read[0]: 絶対パスにするか、",
     ],
     [
       "an unknown variable",

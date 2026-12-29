@@ -45,20 +45,20 @@
  * the person.
  */
 
+import { isOneOf } from "../../../../model/oneOf.js";
+import { Place } from "../../../../model/place.js";
 import { sameJson } from "../../../../model/jsonValue.js";
 import { timeLength } from "../../../../model/amounts.js";
 import { resumeArgs } from "../sessionArgs.js";
 import { cutArgs } from "./sessionArgs.js";
 import type { JsonObject } from "../../../../model/jsonValue.js";
 import { atLeast } from "../../../../model/versions.js";
-import { SCHEDULE_TOOLS } from "./argv.js";
 import { userLine, uuidOrigin } from "./userMessage.js";
 import {
 	askedOf,
 	changeOf,
 	toolEntryId,
 	claudeToolOutput,
-	toolUseIdOf,
 } from "./toolCalls.js";
 import { RequestsHeard } from "./requestsHeard.js";
 import { SessionUsage } from "./sessionUsage.js";
@@ -108,7 +108,12 @@ import {
 import { BackgroundTasks } from "./backgroundTasks.js";
 import { TranscriptWriter, type ReadWhen } from "../transcriptWriter.js";
 import type { TranscriptFold } from "../../../../model/transcriptFold.js";
-import { ASK_USER_QUESTION, claudeToolTitle } from "./tools.js";
+import {
+	AGENT_TOOL,
+	ASK_USER_QUESTION,
+	claudeToolTitle,
+	SCHEDULE_TOOLS,
+} from "./tools.js";
 import { toolRequestSubject } from "./toolRequests.js";
 import {
 	markOf,
@@ -135,6 +140,7 @@ import {
 	goalLine,
 	type GoalControls,
 	type GoalRequest,
+	GOAL_PAUSES,
 } from "../../../../model/goal.js";
 import { creditRefusal, signInHow } from "../../../../model/providerWords.js";
 import {
@@ -159,6 +165,7 @@ import {
 	type TranscriptEntry,
 	turnOf,
 	userOrigin,
+	type MessageWords,
 	type PluginLoadError,
 	type SessionRuns,
 	isTold,
@@ -230,6 +237,13 @@ const BUILT_IN = new Set([
 	"vim",
 ]);
 
+/** A command line of the CLI's, as the person's own message. */
+const personsLine = (text: string): MessageWords => ({
+	text,
+	images: [],
+	origin: "person",
+});
+
 /** The mode the CLI is in, of those `--permission-mode` takes. */
 const modeOf = (current: string | undefined): AgentSetting => ({
 	current,
@@ -299,8 +313,8 @@ interface CliScope {
 	/** DevHub asked the running turn to stop, and the CLI has not refused. */
 	interrupting: boolean;
 	/**
-	 * What the turn under way has been refused for, read when it ends
-	 * (`turnStopped`): the API's own answer in the model's place
+	 * What the turn under way has been refused for and not got past (no
+	 * answer of the model's since), read when it ends (`turnStopped`): the API's own answer in the model's place
 	 * (`refusedFor`), and the reset of the window a `rate_limit_event` with
 	 * status `rejected` named (`rejected`, whose `resetsAt` may be unknown).
 	 */
@@ -390,6 +404,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	 * for the first, which leaves nothing to resume.
 	 */
 	private readonly cutBefore = new Map<EntryId, string | null>();
+	/** The `tool_use` id of each call, by its entry. */
+	private readonly toolUses = new Map<EntryId, string>();
 
 	constructor(
 		/** Names this boot of DevHub in the ids of its control requests, so none repeats across restarts. */
@@ -415,14 +431,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.writer.refuseIfSpent();
 		switch (command.kind) {
 			case "send":
-				return [
-					userLine(
-						command.text,
-						command.images,
-						command.origin,
-						this.writer.running,
-					),
-				];
+				return [userLine(command, this.writer.running)];
 			case "interrupt":
 				return [this.controlRequest({ subtype: "interrupt" })];
 			case "stop-task":
@@ -436,7 +445,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						tool_use_id:
 							command.call === undefined
 								? undefined
-								: toolUseIdOf(command.call),
+								: this.toolUseIdOf(command.call),
 					}),
 				];
 			case "answer":
@@ -453,6 +462,12 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		}
 	}
 
+	private toolUseIdOf(call: EntryId): string {
+		const id = this.toolUses.get(call);
+		if (id === undefined) throw new Error(`${call} is not a call's entry`);
+		return id;
+	}
+
 	/**
 	 * A goal request as Claude Code takes it: its own `/goal` command, a
 	 * condition or `clear`, written as the person's message. It runs at the
@@ -460,9 +475,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	 * command does).
 	 */
 	private goalLine(request: GoalRequest): string {
-		if (request.action === "pause" || request.action === "resume")
+		if (isOneOf(GOAL_PAUSES, request.action))
 			throw new Error(`Claude Code's /goal takes no ${request.action}`);
-		return userLine(goalLine(request), [], "person", this.writer.running);
+		return userLine(personsLine(goalLine(request)), this.writer.running);
 	}
 
 	/**
@@ -499,7 +514,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					);
 					return;
 				case "effort":
-					this.writer.write(userLine(effortCommand(id), [], "person", false));
+					this.writer.write(userLine(personsLine(effortCommand(id)), false));
 					return;
 			}
 		});
@@ -693,7 +708,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	 * an unknown tool so that the result has somewhere to go. Running until
 	 * the result, which follows at once, says how it ended.
 	 */
-	private orphanCall(id: EntryId, toolUseId: string, path: string): ToolEntry {
+	private orphanCall(id: EntryId, toolUseId: string, path: Place): ToolEntry {
 		this.odd.skipped(
 			"tool_result for a call never made",
 			`${path}.tool_use_id ${toolUseId} names no call DevHub saw`,
@@ -702,7 +717,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			id,
 			parent: null,
 			tool: UNKNOWN_CALL,
-			title: UNKNOWN_CALL,
+			title: { target: UNKNOWN_CALL },
 			input: {},
 			status: "running",
 		});
@@ -732,8 +747,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				entry: toolEntry({
 					id,
 					parent: null,
-					tool: "Agent",
-					title: claudeToolTitle("Agent", { description: EARLIER_SUBAGENT }),
+					tool: AGENT_TOOL,
+					title: claudeToolTitle(AGENT_TOOL, { description: EARLIER_SUBAGENT }),
 					input: {},
 					status: "succeeded",
 					spawns: {
@@ -964,7 +979,6 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	 * (`TranscriptWriter.programReplaced`). What DevHub kept about that CLI
 	 * goes with it, and the new one is greeted as a rewound one is.
 	 */
-	/** The program that took the old one's place, told what the old one had been. */
 	private initializeAgain(): void {
 		this.forgetEffort();
 		this.writer.write(this.controlRequest({ subtype: "initialize" }));
@@ -1005,14 +1019,19 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		if (turnOf(state) !== turn) {
 			if (turn === "running") {
 				// A turn starts: what the last one was refused for is over.
-				this.cli.refusedFor = undefined;
-				this.cli.rejected = undefined;
+				this.unrefused();
 			}
 			// Before the state: a turn that ends with something still to be told
 			// is at no moment an Agent at rest.
 			else this.background.report(true);
 		}
 		this.writer.turnNow(runs);
+	}
+
+	/** Nothing the API refused stands on the turn under way. */
+	private unrefused(): void {
+		this.cli.refusedFor = undefined;
+		this.cli.rejected = undefined;
 	}
 
 	/** Whether the CLI is compacting the conversation now: a turn is under way while it does. */
@@ -1385,8 +1404,12 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.placed(line.uuid, parent);
 		// What the CLI writes itself is no model's.
 		const model = line.model === SYNTHETIC_MODEL ? undefined : line.model;
-		if (parent === null && when === "live") {
+		if (ofLiveTurn(parent, when)) {
 			this.liveTurn();
+			// The model answered: what the turn was refused for before, it got
+			// past (Extra usage took over from a window that is full).
+			if (line.error === undefined && line.model !== SYNTHETIC_MODEL)
+				this.unrefused();
 			// The CLI can move the turn to another model as it runs (a refusal,
 			// an overloaded model): what answered is the model now, even when
 			// no notice of the switch came first.
@@ -1401,13 +1424,16 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			);
 		}
 		if (parent === null) this.usage.answered(line);
-		if (line.timestamp !== undefined) {
-			for (const block of line.content) {
-				if (block.kind === "tool_use")
-					this.writer.callMade(toolEntryId(block.id), line.timestamp);
-			}
+		for (const block of line.content) {
+			if (block.kind !== "tool_use") continue;
+			const call = toolEntryId(block.id);
+			this.toolUses.set(call, block.id);
+			if (line.timestamp !== undefined)
+				this.writer.callMade(call, line.timestamp);
 		}
 		this.drawn.complete(line, parent, when);
+		// A subagent refused is its call's failure: the turn goes on.
+		const ofTurn = ofLiveTurn(parent, when);
 		const refusal =
 			line.error === undefined
 				? ""
@@ -1424,14 +1450,13 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			// The one API error no turn can get past: the turn's end, which
 			// comes next, stops the conversation for it, and says there what
 			// stands in the transcript above.
-			if (when === "live" && parent === null) this.cli.refusedFor = "sign-in";
+			if (ofTurn) this.cli.refusedFor = "sign-in";
 		} else if (line.error !== undefined) {
 			const said = textsOf(line.content).join(" ");
 			const credit = creditRefusal(line.error, said);
-			if (when === "live") {
+			if (ofTurn) {
 				if (credit) this.cli.refusedFor = "credit";
-				else if (line.error === RATE_LIMITED && parent === null)
-					this.cli.refusedFor ??= "limit";
+				else if (line.error === RATE_LIMITED) this.cli.refusedFor ??= "limit";
 			}
 			this.writer.notice(
 				"error",
@@ -1461,7 +1486,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		const texts: string[] = [];
 		const images: ImageRef[] = [];
 		let taken: UnansweredMessage | undefined;
-		if (when === "live" && parent === null) {
+		if (ofLiveTurn(parent, when)) {
 			taken = this.sends.echoed(line);
 			// An echo of nothing DevHub wrote that still reads as a person's
 			// own words: nobody typed them here, so they are not drawn as
@@ -1511,7 +1536,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					return this.takeToolResult(
 						block,
 						line.toolResult,
-						`user.message.content[${position}]`,
+						Place.of("user.message.content").item(position),
 						when,
 					);
 				case "unused":
@@ -1620,8 +1645,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			this.sends.took(took);
 			this.liveTurn();
 		}
-		if (took?.message.origin === "auto-compact")
-			this.writer.notice("info", NOTICE_WORDS.autoCompacted(), undefined);
+		if (took !== undefined) this.sends.sayWhyRan(took.message);
 		if (mismatch !== undefined) {
 			this.writer.notice("error", NOTICE_WORDS.commandUnsent(AGENT), mismatch);
 		}
@@ -1663,7 +1687,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	private takeToolResult(
 		block: Extract<UserBlock, { kind: "tool_result" }>,
 		result: ToolUseResult,
-		path: string,
+		path: Place,
 		when: ReadWhen,
 	): void {
 		const id = toolEntryId(block.toolUseId);
@@ -1855,8 +1879,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				for (const each of answered) this.takeEffort(each.message.text);
 			this.writer.usage(usage);
 		} finally {
-			this.cli.refusedFor = undefined;
-			this.cli.rejected = undefined;
+			this.unrefused();
 			this.cli.interrupting = false;
 			this.sends.turnEnded();
 			this.turn(false);
@@ -1946,4 +1969,9 @@ function retrySentence(
 			? ""
 			: ` (attempt ${line.attempt}${line.maxRetries === undefined ? "" : ` of ${line.maxRetries}`})`;
 	return `The API request failed${status}; retrying${delay}${attempt}`;
+}
+
+/** Whether what the CLI printed is the turn's own, as it runs: no subagent's, and not read back from its file. */
+function ofLiveTurn(parent: EntryId | null, when: ReadWhen): boolean {
+	return parent === null && when === "live";
 }

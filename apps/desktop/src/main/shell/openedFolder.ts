@@ -9,6 +9,7 @@
  * directory (`checkPtyRoot`), would refuse everything started there.
  */
 
+import { DELETE_A_KEPT_WORKTREE } from "../../model/worktrees.js";
 import { machineIdOf } from "../../model/machineId.js";
 import type { AgentId } from "../../model/ids.js";
 import {
@@ -22,13 +23,13 @@ import {
 	requestedLocation,
 	whereRequested,
 	type OperationId,
-	type ProviderEvent,
 	type RequestedWorkspaceLocation,
 } from "../../model/intents.js";
 import {
 	errorWireAt,
 	NamedFailure,
 	namedFailureAt,
+	notAFolder,
 } from "../../model/failure.js";
 import {
 	newWorktreeDirectory,
@@ -37,21 +38,22 @@ import {
 } from "../../model/worktrees.js";
 import { holdMachine } from "../runtime/machineHolds.js";
 import { runtimeForRequested } from "../runtime/registry.js";
-import { RuntimeFileError, type Runtime } from "../runtime/runtime.js";
+import { RuntimeFileError } from "../runtime/runtime.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { wantedWorktree } from "./gitCheckouts.js";
-import { type GitCommand } from "./git.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { Refusal } from "../../model/refusal.js";
 import { failureReason } from "../failureReason.js";
 import { expandHome, isHomePath } from "../../model/homePath.js";
+import type { Operations } from "./operations.js";
+import type { GitCommandOn } from "./git.js";
 
 export interface OpenedFoldersPorts {
 	/** The git of the machine a worktree is made on. */
-	readonly gitCommand: (runtime: Runtime) => Promise<GitCommand>;
+	readonly gitCommand: GitCommandOn;
 	/** How far the worktree of operation `id` is; no step: it is there. */
 	readonly says: (id: OperationId, step: WorktreeStep | undefined) => void;
-	readonly accept: (event: ProviderEvent) => void;
+	readonly accept: Operations["accept"];
 	/** An Agent of a Workspace that is not to be opened: its launch ends. */
 	readonly closeAgent: (id: AgentId) => void;
 	/** The main worktree of the clone `place` is a checkout of, when it is known. */
@@ -61,10 +63,17 @@ export interface OpenedFoldersPorts {
 	readonly open: (location: RequestedWorkspaceLocation) => unknown;
 }
 
+/** A worktree being made for a Workspace, until its folder is found. */
+interface Making {
+	readonly cancel: CancellationToken;
+	/** Where it is, once it is made: what is left if the Workspace is closed. */
+	made?: RequestedLocation;
+}
+
 export class OpenedFolders {
 	readonly #ports: OpenedFoldersPorts;
 	/** The worktrees being made, by the operation each is for. */
-	readonly #making = new Map<OperationId, CancellationToken>();
+	readonly #making = new Map<OperationId, Making>();
 	/** The machine each folder being found is on, held: how to let go of it. */
 	readonly #held = new Map<OperationId, () => void>();
 	/** What the fetch each assignment's worktree began with came to. */
@@ -132,6 +141,7 @@ export class OpenedFolders {
 				...(worktree === undefined ? {} : { askerSays: true }),
 			});
 		} finally {
+			this.#making.delete(token.operationId);
 			// Open, its Workspace holds the machine from here.
 			this.#held.delete(token.operationId);
 			release();
@@ -147,7 +157,9 @@ export class OpenedFolders {
 	leave({ agentIds, resolving: token }: EffectOf<"leave_opening">): void {
 		for (const agentId of agentIds) this.#ports.closeAgent(agentId);
 		if (token === undefined) return;
-		this.#making.get(token.operationId)?.cancel();
+		const making = this.#making.get(token.operationId);
+		making?.cancel.cancel();
+		if (making?.made !== undefined) this.#sayMade(making.made);
 		const failure = errorWireAt("request_refused");
 		this.#ports.accept({
 			type: "workspace_path_unresolved",
@@ -165,40 +177,49 @@ export class OpenedFolders {
 		wanted: WorktreeWanted,
 	): Promise<string> {
 		const cancel = new CancellationToken();
-		this.#making.set(id, cancel);
-		try {
-			const command = await this.#ports.gitCommand(
-				runtimeForRequested(location),
-			);
-			cancel.check();
-			const { path, origin } = await wantedWorktree(command, wanted, {
-				cancel,
-				says: (step) => {
-					if (!cancel.isCancelled) this.#ports.says(id, step);
-				},
-				stays: (left, reason) => {
-					this.#sayStays(requestedAtPath(location, left), reason);
-				},
-			});
-			if (origin !== undefined) this.#fetches.set(wanted, origin);
-			this.#ports.says(id, undefined);
-			return path;
-		} finally {
-			this.#making.delete(id);
-		}
+		const making: Making = { cancel };
+		this.#making.set(id, making);
+		const command = await this.#ports.gitCommand(runtimeForRequested(location));
+		cancel.check();
+		const { path, origin } = await wantedWorktree(command, wanted, {
+			cancel,
+			says: (step) => {
+				if (!cancel.isCancelled) this.#ports.says(id, step);
+			},
+			stays: (left, reason) => {
+				this.#sayStays(
+					requestedAtPath(location, left),
+					"ファイルが置かれていたため、削除していません。",
+					reason,
+				);
+			},
+			made: (at) => {
+				const place = requestedAtPath(location, at);
+				if (cancel.isCancelled) this.#sayMade(place);
+				else making.made = place;
+			},
+		});
+		if (origin !== undefined) this.#fetches.set(wanted, origin);
+		this.#ports.says(id, undefined);
+		return path;
+	}
+
+	/** The worktree at `place` was made by the time its Workspace was closed. */
+	#sayMade(place: RequestedLocation): void {
+		this.#sayStays(place, "閉じたときには作り終えていたため、残しています。");
 	}
 
 	/**
 	 * The worktree at `place`, made for a Workspace closed meanwhile, is still
 	 * there: nothing else on screen would say so.
 	 */
-	#sayStays(place: RequestedLocation, reason: string): void {
+	#sayStays(place: RequestedLocation, why: string, technical?: string): void {
 		const location = requestedLocation(place);
 		this.#ports.report({
 			level: "info",
 			summary: `閉じたワークスペースのワークツリーが ${whereRequested(location)}${location.path} に残っています。`,
-			detail: `ファイルが置かれていたため、削除していません。不要なら、開いてからもう一度閉じると、確認のうえで削除できます。`,
-			technical: reason,
+			detail: `${why}${DELETE_A_KEPT_WORKTREE}`,
+			...(technical === undefined ? {} : { technical }),
 			actions: [{ label: "開く", run: () => this.#ports.open(location) }],
 		});
 	}
@@ -224,7 +245,7 @@ export class OpenedFolders {
 /** A file where a folder was asked for. */
 class NotAFolder extends Refusal {
 	constructor(path: string) {
-		super(`not a directory: ${path}`, `${path} はフォルダではありません。`);
+		super(`not a directory: ${path}`, `${notAFolder(path)}。`);
 	}
 }
 

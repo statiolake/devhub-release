@@ -7,7 +7,15 @@
  * A line is typed as in a shell: words apart by blanks, `'…'` one word.
  */
 
-import { keysInOrder } from "../../../model/record.js";
+import type { TaskId, GateId } from "../../../model/orchestrationIds.js";
+import {
+	type NodeRef,
+	taskRef,
+	gateRef,
+	nodeText,
+} from "../../../model/plan.js";
+import { type GitHubItem, gitHubItemUrl } from "../../../model/github.js";
+import { isRecord, keysInOrder } from "../../../model/record.js";
 import { tellFromWords } from "./request.js";
 
 /** A line of every verb of `browser`. */
@@ -781,6 +789,23 @@ export function shellWords(line: string): string[] {
 	return words;
 }
 
+const isItem = (value: unknown): value is GitHubItem =>
+	isRecord(value) && "owner" in value && "repository" in value;
+
+const isNode = (value: unknown): value is NodeRef =>
+	isRecord(value) &&
+	[taskRef(value["id"] as TaskId), gateRef(value["id"] as GateId)].some(
+		(one: unknown) => one === value,
+	);
+
+/** An Issue or a pull request in a command is pinned by its page, a node of the plan by its text. */
+const asPinned = (key: string, value: unknown): unknown =>
+	isItem(value)
+		? gitHubItemUrl(value)
+		: isNode(value)
+			? nodeText(value)
+			: keysInOrder(key, value);
+
 /** Every pinned line, as typed. */
 export const PINNED_LINES: readonly string[] = LINES.split("\n").filter(
 	(line) => line !== "",
@@ -811,7 +836,7 @@ export function pinned(line: string): string {
 				break;
 			case "tell": {
 				const { kind: _kind, ...rest } = words;
-				said.push(JSON.stringify(rest, keysInOrder));
+				said.push(JSON.stringify(rest, asPinned));
 				return said.join("\n");
 			}
 		}

@@ -22,24 +22,15 @@ import {
   scratchWorkspace,
 } from "../../../ipc/appShell.testKit";
 import { mount } from "./mount.testKit";
+import { sidebarBridge } from "./mount.testKit.js";
+import type { AgentStatus } from "../../../model/agentStatus.js";
 
 /** The board of an Orchestrator whose Agent is `orch`. */
 const LEADING = { ...EMPTY_BOARD, orchestratorAgentId: anAgentId("orch") };
 
 const showContextMenu = vi.fn(() => Promise.resolve("show-editor"));
 
-window.devhub = {
-  openModal: vi.fn(() => Promise.resolve("")),
-  focusSurface: vi.fn(() => Promise.resolve()),
-  showContextMenu,
-  onFocusSidebar: () => () => undefined,
-  onSidebarArea: () => () => undefined,
-  onPromptCaches: () => () => undefined,
-  onChordKeys: () => () => undefined,
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
-} as unknown as typeof window.devhub;
+window.devhub = sidebarBridge({ showContextMenu });
 
 afterEach(() => {
   cleanup();
@@ -48,7 +39,11 @@ afterEach(() => {
 
 const ROOT_ID = aWorkspaceId("orchestrator-ws");
 
-function agent(id: string, workspaceId: WorkspaceId, status = "idle") {
+function agent(
+  id: string,
+  workspaceId: WorkspaceId,
+  status: AgentStatus = "idle",
+) {
   return agentRow(id, workspaceId, {
     drawn: { status: status, unread: undefined },
   });
@@ -59,11 +54,11 @@ function snapshot(
 ): AppSnapshotWire {
   return bareSnapshot({
     selection: { context },
-    orchestratorAgentId: "orch",
+    orchestratorAgentId: anAgentId("orch"),
     orchestratorWorkspaceId: ROOT_ID,
     workspaces: [
       scratchWorkspace({
-        agents: [agent("scratch-helper", SCRATCH_ID)] as never,
+        agents: [agent("scratch-helper", SCRATCH_ID)],
       }),
       scratchWorkspace({
         id: ROOT_ID,
@@ -74,7 +69,7 @@ function snapshot(
           agent("orch", ROOT_ID, "working"),
           agent("researcher", ROOT_ID, "working"),
           agent("reviewer", ROOT_ID),
-        ] as never,
+        ],
       }),
       scratchWorkspace({
         id: aWorkspaceId("app"),

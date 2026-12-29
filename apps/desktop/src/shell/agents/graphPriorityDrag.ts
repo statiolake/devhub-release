@@ -1,4 +1,4 @@
-import { followDrag } from "../window/pointerDrag";
+import { followDrag, useGiveUp } from "../window/pointerDrag";
 import { ownPixels } from "../cssZoom";
 import { withKeys } from "../../model/keyNotation";
 import {
@@ -7,26 +7,25 @@ import {
   placeShortcuts,
 } from "../../editor/page/personKeymap";
 import type { TaskId } from "../../model/orchestrationIds";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type PointerEvent,
-  type RefObject,
-} from "react";
+import type { BesideTask } from "../../model/priority";
+import { useRef, useState, type PointerEvent, type RefObject } from "react";
 import { NODE_HEIGHT, type GraphNode } from "./planGraph";
 import { byFinger } from "../coarsePointer";
 
 type RootTask = GraphNode & { readonly taskId: TaskId };
 
-type Drop = { readonly anchor: RootTask; readonly before: boolean };
+/** Where a drag would go, and the card its line is drawn at. */
+interface Drop {
+  readonly anchor: RootTask;
+  readonly place: BesideTask;
+}
 
 /** Only the task roots are drawn in priority order. */
 export function useGraphPriorityDrag(
   nodes: readonly GraphNode[],
   canvas: RefObject<HTMLDivElement | null>,
   fit: number,
-  move: (task: TaskId, anchor: TaskId, before: boolean) => void,
+  move: (task: TaskId, place: BesideTask) => void,
 ) {
   const roots = nodes.filter(
     (node): node is RootTask => node.layer === 0 && node.taskId !== undefined,
@@ -34,8 +33,7 @@ export function useGraphPriorityDrag(
   /** The diagram as it is drawn now: a drag outlasts its drawing. */
   const now = useRef({ roots, fit });
   now.current = { roots, fit };
-  const giveUp = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => () => giveUp.current?.(), []);
+  const giveUp = useGiveUp();
   const [preview, setPreview] = useState<
     { readonly task: TaskId; readonly drop?: Drop } | undefined
   >(undefined);
@@ -62,11 +60,14 @@ export function useGraphPriorityDrag(
     const above = roots.find(
       (root) => root.y < source.y && y < root.y + NODE_HEIGHT / 2,
     );
-    if (above !== undefined) return { anchor: above, before: true };
+    if (above !== undefined)
+      return { anchor: above, place: { before: above.taskId } };
     const below = roots
       .filter((root) => root.y > source.y && y > root.y + NODE_HEIGHT / 2)
       .at(-1);
-    return below === undefined ? undefined : { anchor: below, before: false };
+    return below === undefined
+      ? undefined
+      : { anchor: below, place: { after: below.taskId } };
   }
 
   return {
@@ -89,9 +90,9 @@ export function useGraphPriorityDrag(
           const way = placeCommandOf("move", event.nativeEvent);
           if (way !== "up" && way !== "down") return;
           event.preventDefault();
-          const before = way === "up";
-          const anchor = roots[at + (before ? -1 : 1)];
-          if (anchor !== undefined) move(task, anchor.taskId, before);
+          const beside = roots[at + (way === "up" ? -1 : 1)]?.taskId;
+          if (beside !== undefined)
+            move(task, way === "up" ? { before: beside } : { after: beside });
         },
         onPointerDown(event: PointerEvent<HTMLButtonElement>) {
           const pressed = downTo(event.clientY);
@@ -124,8 +125,7 @@ export function useGraphPriorityDrag(
               if (!moved) return;
               const drop =
                 how === "let-go" ? dropAt(task, offset, at) : undefined;
-              if (drop !== undefined)
-                move(task, drop.anchor.taskId, drop.before);
+              if (drop !== undefined) move(task, drop.place);
             },
           });
         },

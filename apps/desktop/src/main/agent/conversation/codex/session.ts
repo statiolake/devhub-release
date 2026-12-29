@@ -4,7 +4,6 @@
  * app-server listed, and what the next turn is started with.
  */
 
-import type { SessionId } from "../../../../model/ids.js";
 import type { UserInput } from "./protocol/v2/UserInput.js";
 import type { TurnStartParams } from "./protocol/v2/TurnStartParams.js";
 import {
@@ -233,11 +232,9 @@ export class CodexSession {
 	}
 
 	/** The session as DevHub knows it now, the choices not yet sent included. */
-	facts(thread: {
-		readonly version: string | undefined;
-		readonly id: SessionId | undefined;
-		readonly canRewind: boolean;
-	}): SessionFacts {
+	facts(
+		thread: Pick<SessionFacts, "agentVersion" | "sessionId" | "canRewind">,
+	): SessionFacts {
 		const model = this.rerouted ?? this.chosen.model ?? this.defaults?.model;
 		const { listing } = this;
 		const models = listing.state === "listed" ? listing.models : [];
@@ -301,8 +298,8 @@ export class CodexSession {
 			this.workspace() === undefined;
 		return {
 			...EMPTY_SESSION,
-			agentVersion: thread.version,
-			sessionId: thread.id,
+			agentVersion: thread.agentVersion,
+			sessionId: thread.sessionId,
 			cwd: this.defaults?.cwd,
 			canRewind: thread.canRewind,
 			goals: GOALS,

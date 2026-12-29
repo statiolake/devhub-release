@@ -10,11 +10,7 @@ import type { DirectoryEntry } from "../model/directoryEntry.js";
 import type { DecodedText } from "../model/textEncoding.js";
 import type { Decoding } from "../model/textEncoding.js";
 import type { TransferWay } from "../model/fileTreeCommands.js";
-import {
-	FALLBACK_ENCODINGS,
-	isTextEncoding,
-	type TextEncoding,
-} from "../model/textEncoding.js";
+import { FALLBACK_ENCODINGS, isTextEncoding } from "../model/textEncoding.js";
 import { isFileRef, type FileRef } from "../model/workspaceFile.js";
 import { call, family, nothing, push, send } from "./calls.js";
 import type { FileTreeCommandsWire } from "./extensionCommands.js";
@@ -77,22 +73,19 @@ export type EditorPathDoneWire =
  * - `trash`: to the Trash (`shell.trashItem`), never deleted for good: on
  *   another machine, refused.
  */
-export type EditorTreeOpWire =
+export type EditorTreeOpWire = { readonly root: string } & (
 	| {
 			readonly kind: "create";
-			readonly root: string;
 			readonly path: string;
 			readonly directory: boolean;
 	  }
 	| {
 			readonly kind: "rename";
-			readonly root: string;
 			readonly from: string;
 			readonly to: string;
 	  }
 	| {
 			readonly kind: "transfer";
-			readonly root: string;
 			readonly way: TransferWay;
 			readonly paths: readonly string[];
 			readonly folder: string;
@@ -100,9 +93,9 @@ export type EditorTreeOpWire =
 	  }
 	| {
 			readonly kind: "trash";
-			readonly root: string;
 			readonly paths: readonly string[];
-	  };
+	  }
+);
 
 /** What a tree operation did: each path it made (`from` where it came from), and each it could not, with why. */
 export interface EditorTreeDoneWire {
@@ -132,8 +125,8 @@ export type EditorFileReadWire =
 	/** Nothing at the path: a new file. */
 	| { readonly kind: "absent" }
 	/**
-	 * Past VS Code's large-file confirmation limit (10 MB on another
-	 * machine): read only once the person says so (`readEditorFile`'s `large`).
+	 * Past VS Code's large-file confirmation limit (`CONFIRM_REMOTE_BYTES`
+	 * on another machine): read only once the person says so (`readEditorFile`'s `large`).
 	 */
 	| { readonly kind: "large"; readonly bytes: number }
 	/**
@@ -149,13 +142,9 @@ export type EditorFileReadWire =
 	  };
 
 /** `:w`: the text, and the hash the buffer was read at (`null`: the file was not there). */
-export interface EditorFileWriteWire {
+/** Its text, and what it is written in: a character the encoding has not refuses the write. */
+export interface EditorFileWriteWire extends Omit<DecodedText, "ambiguous"> {
 	readonly file: FileRef;
-	/** Without the BOM; its line ends are written as they are. */
-	readonly text: string;
-	/** What it is written in: a character the encoding has not refuses the write. */
-	readonly encoding: TextEncoding;
-	readonly bom: boolean;
 	readonly hash: string | null;
 	/** `:w!`: write whatever is on disk now. */
 	readonly force: boolean;
@@ -203,7 +192,7 @@ export type EditorSearchRequestWire =
 			readonly ignored: boolean;
 	  };
 
-/** One match of a grep: `path` relative to the Workspace's folder, 1-based line and column. */
+/** One match of a grep: `path` relative to the Workspace's folder, 1-based line and column (ripgrep's, in bytes). */
 export interface EditorGrepMatchWire
 	extends Required<Pick<EditorFileAt, "path" | "line" | "column">> {
 	readonly text: string;
@@ -248,8 +237,8 @@ export const workspaceFile: Take<FileRef> = readBy(
 		isFileRef(given) ? { on: given.on, path: given.path } : undefined,
 	"a file of the Workspace",
 );
-const encoding = by(isTextEncoding, "an encoding");
-const decoding = recordOf<Decoding>({
+export const encoding = by(isTextEncoding, "an encoding");
+export const decoding = recordOf<Decoding>({
 	fallback: oneOf(...FALLBACK_ENCODINGS),
 	encoding: optional(encoding),
 });

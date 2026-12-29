@@ -3,21 +3,16 @@
  * (`docs/editor.md` "The registries").
  */
 
-import type { GitLines } from "./gitLines";
+import type { SettingValue } from "../../model/settingLayers";
 import type {
-  ShellHost,
-  LspHost,
   HookContext,
   HookEvent,
   OptionRef,
-  OptionValue,
   StateRef,
   TextLines,
 } from "./context";
-import type { TextBuffer } from "./buffer";
-import { Engine } from "./engine";
+import { Engine, type EngineOptions } from "./engine";
 import type { EngineCore } from "./engineCore";
-import type { EngineClock } from "./pending";
 import { lastSearch, searchHistory } from "./search";
 import type { CmdlineEnv } from "./cmdline";
 import { OptionStore, type SettingsOwner } from "./optionStore";
@@ -29,18 +24,10 @@ import {
 } from "./languageFeatures";
 import { valueText, RegisterStore, type ClipboardPort } from "./registers";
 import type { Keymap } from "./parser";
-import type { Registry } from "./registry";
-import type { CursorPlaces, Mode } from "./types";
-import type { WindowView } from "./view";
-import type { SessionHost } from "../session/host";
 import {
   StateStore,
   EditorHub,
-  type BoundCommands,
   type ExecutorServices,
-  type DevHubLines,
-  type LanguagePorts,
-  type ServicesHandoff,
   type SharedServices,
 } from "./services";
 import { execute } from "./execute";
@@ -55,7 +42,7 @@ function hookContext(
     view: core.view,
     mode: core.mode,
     cursors: core.cursors,
-    option: <T extends OptionValue>(ref: OptionRef<T>) =>
+    option: <T extends SettingValue>(ref: OptionRef<T>) =>
       services.options.get(ref.key, core.buffer, services.window) as T,
     get: <T>(ref: StateRef<T>) => services.state.get(ref, core.buffer.id),
     set: <T>(ref: StateRef<T>, value: T) =>
@@ -67,65 +54,31 @@ function hookContext(
   };
 }
 
-export interface CreateEngine {
-  readonly buffer: TextBuffer;
-  readonly view: WindowView;
-  readonly registry: Registry;
+/** What an engine is made with: its own parts (`EngineOptions`) and its services (`ExecutorServices`), those left out made here. */
+export interface CreateEngine
+  extends Pick<
+      EngineOptions,
+      "buffer" | "view" | "cursors" | "arriving" | "mode" | "clock" | "wake"
+    >,
+    Omit<ExecutorServices, keyof SharedServices | "window">,
+    Partial<Pick<ExecutorServices, "window">> {
   /**
    * The keymap: the registry's with the person's bindings
    * (`Registry.withBindings`, `PersonKeymap`); default: the registry's.
    */
   readonly keymap?: Keymap;
-  /** DevHub's commands, for the person's bindings (`ExecutorServices.commands`); without them one fails. */
-  readonly commands?: BoundCommands;
   /** Main, whose the settings' global layers are, for a store of this engine's own (`shared` has its own): without it no value is set for the whole run. */
   readonly settings?: SettingsOwner;
-  /**
-   * The buffer is never changed, session or not: a page's `codeView` or
-   * `diffView` (`core/view/mode.ts`). Every change is refused with
-   * E21, as for the session's read-only buffers.
-   */
-  readonly readOnly?: boolean;
-  readonly cursors?: CursorPlaces;
-  /** `cursors` is a place opened (`EngineOptions.arriving`). */
-  readonly arriving?: boolean;
-  readonly mode?: Mode;
   /** The system clipboard (`"+`, `"*`); without one those registers throw. */
   readonly clipboard?: ClipboardPort;
   /** The buffer's file name (`"%`). */
   readonly fileName?: () => string | undefined;
-  /** The editor's session (`ChangeContext.session`); without one, reading it throws. */
-  readonly session?: SessionHost;
-  /** The shell (`ExContext.shell`); without one, reading it throws. */
-  readonly shell?: ShellHost;
-  /** What git says of the buffer's lines (`CommandContext.gitLines`); without it, that git does not follow the file. */
-  readonly gitLines?: GitLines;
-  /** The Workspace's language servers (`ExContext.lsp`); without them, reading it throws. */
-  readonly lsp?: LspHost;
-  /**
-   * After a command changed the current window, where the rest of fed keys
-   * and of an ex line go (the page: the new current window's engine,
-   * mounted for it); without it they stay in this engine.
-   */
-  readonly elsewhere?: () => ServicesHandoff;
-  /** The session's window this engine is: its window options (default 0). */
-  readonly window?: number;
-  /** The timers of a wait's deadline and busy status (`EngineOptions.clock`); default: none fires. */
-  readonly clock?: EngineClock;
-  /** How a later answer enters the engine (`EngineOptions.wake`); default: at once. */
-  readonly wake?: (f: () => void) => void;
-  /** The buffer's language facts and servers, the window's ghost text and menu. */
-  readonly language?: LanguagePorts;
   /**
    * The stores the engines of one editor share (the page's windows: a yank
    * in one is put in another, an option set in one holds in all). Without
    * them, `clipboard` and `fileName` make this engine's own.
    */
   readonly shared?: SharedServices;
-  /** DevHub's lines (`ExecutorServices.devhub`); without them every line is the Editor's. */
-  readonly devhub?: DevHubLines;
-  /** The command line's history, the window's (`ExecutorServices.commandHistory`): what `:<Up>` in fed keys reads. */
-  readonly commandHistory?: () => readonly string[];
 }
 
 /** What a command line reads: the histories and the registers of `services` (`cmdline.ts`). */
@@ -146,11 +99,14 @@ export function cmdlineEnv(
   };
 }
 
+/** An engine, and what it runs its entries with. */
+export interface MadeEngine {
+  readonly engine: Engine;
+  readonly services: ExecutorServices;
+}
+
 /** An engine over `buffer` and `view` that runs `registry`'s entries. */
-export function createEngine(init: CreateEngine): {
-  engine: Engine;
-  services: ExecutorServices;
-} {
+export function createEngine(init: CreateEngine): MadeEngine {
   const wired: { core?: EngineCore } = {};
   const services: ExecutorServices = {
     registry: init.registry,

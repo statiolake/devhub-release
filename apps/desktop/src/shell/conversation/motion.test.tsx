@@ -10,7 +10,6 @@ import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import { cleanup, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ConversationEvent } from "../../model/conversation";
 import { FRESH_LIMIT } from "./freshEntries";
 import { draw, entry } from "./surface.testKit";
 import {
@@ -20,13 +19,9 @@ import {
   user,
 } from "./transcripts.fixture";
 import { readSheet } from "../../../test/sheet";
+import { RUNNING } from "../../model/conversation.testKit.js";
 
 afterEach(cleanup);
-
-const RUNNING: ConversationEvent = {
-  type: "state",
-  state: { phase: "ready", turn: "running" },
-};
 
 const HISTORY = [
   entryEvent(user("u1", "hi")),
@@ -164,16 +159,21 @@ describe("under Reduce Motion", () => {
     ]) {
       expect(reduced, token).toContain(token);
     }
+    const arriving = readSheet("src/shell/styles/arriving.css");
     // Every arrival moves by those tokens and nothing else.
     for (const [name, sheet] of [
-      ["conversation-rise-in", css],
-      ["mac-pop-in", readSheet("src/shell/styles/arriving.css")],
+      ["mac-arrive", arriving],
+      ["mac-pop-in", arriving],
     ] as const) {
       const frames = new RegExp(
         `@keyframes ${name} \\{([\\s\\S]*?)\\n\\}`,
       ).exec(sheet)?.[1];
       expect(frames, name).toBeDefined();
-      for (const [, transform] of frames!.matchAll(/transform:([^;]*);/g)) {
+      const moves = [
+        ...frames!.matchAll(/(?:transform|translate|scale):([^;]*);/g),
+      ];
+      expect(moves, name).not.toEqual([]);
+      for (const [, transform] of moves) {
         expect(
           transform!.replace(
             /var\(--motion-[a-z-]+\)|[\s\d./*()-]|calc|translateY|scale/g,

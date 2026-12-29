@@ -4,6 +4,7 @@
  * vocabulary, in one place.
  */
 
+import { APP_ERROR_SUMMARY } from "./failureCatalogue.js";
 import { RESUME_SESSION_LABEL } from "./noticeWords.js";
 import type { AgentFailure, AgentFailureCode } from "./agentFailure.js";
 
@@ -42,6 +43,8 @@ export function agentFailureTitle(code: AgentFailureCode): string {
       return "ワークスペースを使用できない";
     case "request_refused":
       return "操作を取りやめた";
+    case "declined":
+      return "起動していない";
     case "conversation_host_lost":
       return "会話に接続できない";
     case "conversation_protocol_mismatch":
@@ -69,9 +72,9 @@ export function agentFailureSummary(code: AgentFailureCode): string {
     case "agent_runtime_unavailable":
       return "このエージェントのターミナルに接続できませんでした。";
     case "tmux_command_failed":
-      return "このエージェントのターミナルが操作を受け付けませんでした。";
+      return `このエージェントの${APP_ERROR_SUMMARY.tmux_command_failed}`;
     case "tmux_command_timed_out":
-      return "このエージェントのターミナルが時間内に応答しませんでした。";
+      return `このエージェントの${APP_ERROR_SUMMARY.tmux_command_timed_out}`;
     case "tmux_session_conflict":
       return "このエージェントのセッションが、DevHub の記録と一致しません。";
     case "agent_profile_unavailable":
@@ -80,6 +83,8 @@ export function agentFailureSummary(code: AgentFailureCode): string {
       return "このエージェントが属するワークスペースは使用できません。";
     case "request_refused":
       return "このエージェントの操作を取りやめました。";
+    case "declined":
+      return "確認で許可しなかったため、このエージェントを起動していません。";
     case "conversation_host_lost":
       return "いまはこのエージェントの会話を読み取れません。";
     case "conversation_protocol_mismatch":
@@ -110,6 +115,7 @@ const REASON_SAYS_ALL: ReadonlySet<AgentFailureCode> = new Set([
   "tmux_command_failed",
   "tmux_command_timed_out",
   "request_refused",
+  "declined",
 ]);
 
 /**

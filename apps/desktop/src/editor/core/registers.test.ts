@@ -5,6 +5,7 @@
  * under their ids.
  */
 
+import { coded } from "../../model/vimErrors";
 import { yank } from "./yank.testKit";
 import { describe, expect, it } from "vitest";
 import { defineAction } from "./registry";
@@ -144,7 +145,7 @@ const put = defineAction({
   run(ctx, count) {
     const value = ctx.registers.get(ctx.register);
     if (!value) {
-      ctx.error(`E353: Nothing in register ${ctx.register ?? '"'}`);
+      ctx.error(coded("E353", `Nothing in register ${ctx.register ?? '"'}`));
       return;
     }
     const each = ctx.registers.forPut(value, ctx.cursors.cursors.length);

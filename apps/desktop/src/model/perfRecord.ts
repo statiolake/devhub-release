@@ -50,13 +50,13 @@ export interface PerfInteraction {
   /** What it was on, in a few words (a region, an element's class). */
   readonly target: string;
   /** Input to next paint. */
-  readonly total: number;
+  readonly totalMs: number;
   /** Before its handlers ran: the page busy with something else. */
-  readonly inputDelay: number;
+  readonly inputDelayMs: number;
   /** Its handlers. */
-  readonly handlers: number;
+  readonly handlersMs: number;
   /** After its handlers to the paint: the rendering of what they changed. */
-  readonly presentation: number;
+  readonly presentationMs: number;
 }
 
 /**
@@ -65,13 +65,13 @@ export interface PerfInteraction {
  */
 export interface PerfFrame {
   readonly at: number;
-  readonly duration: number;
+  readonly durationMs: number;
   /** Scripts run in it (handlers, timers, IPC replies), summed. */
-  readonly script: number;
+  readonly scriptMs: number;
   /** Style and layout. */
-  readonly styleLayout: number;
+  readonly styleLayoutMs: number;
   /** The rest of rendering: rAF callbacks and the update before style. */
-  readonly render: number;
+  readonly renderMs: number;
   /** Its longest script, where from. */
   readonly topScript?: string;
 }
@@ -83,10 +83,10 @@ export interface PerfRequest {
   readonly ms: number;
 }
 
-/** Main's event loop late by `lag` ms at `at` (a timer that fired late). */
+/** Main's event loop late by `lagMs` ms at `at` (a timer that fired late). */
 export interface PerfLag {
   readonly at: number;
-  readonly lag: number;
+  readonly lagMs: number;
 }
 
 /** A page's rings, as it hands them to main. */
@@ -96,16 +96,19 @@ export interface PagePerf {
   readonly frames: readonly PerfFrame[];
 }
 
+/** How late an event loop ran (`main/loopDelay.ts`): percentiles, in ms. */
+export interface LoopLateness {
+  readonly p50: number;
+  readonly p99: number;
+  readonly max: number;
+}
+
 /** Main's rings. */
 export interface MainPerf {
   readonly requests: readonly PerfRequest[];
   readonly lags: readonly PerfLag[];
-  /** Its event loop's delay since it started: percentiles, in ms. */
-  readonly loop?: {
-    readonly p50: number;
-    readonly p99: number;
-    readonly max: number;
-  };
+  /** Its event loop's, since it started. */
+  readonly loop?: LoopLateness;
 }
 
 /** How many of the slowest interactions the report shows. */
@@ -145,17 +148,17 @@ export function formatPerfReport(
       `遅かった操作（入力から次の描画まで、遅い順に ${String(Math.min(shown, all.length))} 件 / 記録 ${String(all.length)} 件）:`,
     );
   const slowest = [...all]
-    .sort((a, b) => b.one.total - a.one.total)
+    .sort((a, b) => b.one.totalMs - a.one.totalMs)
     .slice(0, shown);
   for (const { page, one, pageOf } of slowest) {
-    const end = one.at + one.total;
+    const end = one.at + one.totalMs;
     lines.push(
-      `${timeOfDay(one.at, "milliseconds")} ${one.kind} ${one.target} [${page}]: ${ms(one.total)} = 入力待ち ${ms(one.inputDelay)} + 処理 ${ms(one.handlers)} + 描画 ${ms(one.presentation)}`,
+      `${timeOfDay(one.at, "milliseconds")} ${one.kind} ${one.target} [${page}]: ${ms(one.totalMs)} = 入力待ち ${ms(one.inputDelayMs)} + 処理 ${ms(one.handlersMs)} + 描画 ${ms(one.presentationMs)}`,
     );
-    const frames = within(pageOf.frames, one.at, end, (f) => f.duration);
+    const frames = within(pageOf.frames, one.at, end, (f) => f.durationMs);
     for (const frame of frames)
       lines.push(
-        `    長いフレーム ${ms(frame.duration)}: スクリプト ${ms(frame.script)}, スタイル/レイアウト ${ms(frame.styleLayout)}, 描画 ${ms(frame.render)}${frame.topScript === undefined ? "" : `（最長: ${frame.topScript}）`}`,
+        `    長いフレーム ${ms(frame.durationMs)}: スクリプト ${ms(frame.scriptMs)}, スタイル/レイアウト ${ms(frame.styleLayoutMs)}, 描画 ${ms(frame.renderMs)}${frame.topScript === undefined ? "" : `（最長: ${frame.topScript}）`}`,
       );
     const requests = within(main.requests, one.at, end, (r) => r.ms);
     if (requests.length > 0) {
@@ -168,14 +171,14 @@ export function formatPerfReport(
     const lags = within(main.lags, one.at, end, () => 0);
     if (lags.length > 0)
       lines.push(
-        `    main のイベントループ遅延 最大 ${ms(Math.max(...lags.map((l) => l.lag)))}`,
+        `    main のイベントループ遅延 最大 ${ms(Math.max(...lags.map((l) => l.lagMs)))}`,
       );
   }
   const frames = pages.flatMap((page) => page.frames);
   if (frames.length > 0) {
-    const worst = [...frames].sort((a, b) => b.duration - a.duration)[0]!;
+    const worst = [...frames].sort((a, b) => b.durationMs - a.durationMs)[0]!;
     lines.push(
-      `長いフレーム（50ms 以上）: ${String(frames.length)} 件、最長 ${ms(worst.duration)}（${timeOfDay(worst.at, "milliseconds")}）`,
+      `長いフレーム（50ms 以上）: ${String(frames.length)} 件、最長 ${ms(worst.durationMs)}（${timeOfDay(worst.at, "milliseconds")}）`,
     );
   }
   if (main.loop !== undefined)

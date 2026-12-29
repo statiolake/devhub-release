@@ -31,21 +31,22 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PickerValue } from "../../picker/PickerContext";
 import { PickerContext } from "../../picker/PickerContext";
 import { WorkspacePicker } from "./WorkspacePicker";
-import { fakeOf } from "../../../model/fake.testKit";
+import {
+  aPickerValue,
+  aWorkspaceSearch,
+} from "../../picker/pickerValue.testKit";
 
 /** The platform's chord for the alternate choice (`picker:alternate`): Command on the Mac, Control off it. */
 
-Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
 const CANDIDATE = {
   searchId: "op",
   sequence: 1,
   label: "devhub",
-  searchText: "/projects/devhub",
+  names: ["/projects/devhub"],
   written: "/projects/devhub",
   path: "/projects/devhub",
   score: 1,
@@ -59,10 +60,8 @@ function mount() {
   const selectWorkspacePicker = vi.fn().mockResolvedValue(undefined);
   const createProject = vi.fn().mockResolvedValue(undefined);
   const projectDefaultDirectory = vi.fn().mockResolvedValue("/projects");
-  const value = fakeOf<PickerValue>("PickerValue", {
-    pickerCandidates: [CANDIDATE],
-    pickerBusy: false,
-    pickerSourceCount: 1,
+  const value = aPickerValue({
+    workspaceSearch: aWorkspaceSearch({ candidates: [CANDIDATE] }),
     missingAgentClis: vi.fn().mockResolvedValue({}),
     agentProfiles: {
       availability: "available",
@@ -81,20 +80,9 @@ function mount() {
         },
       ],
     },
-    startWorkspacePicker: vi.fn().mockResolvedValue(undefined),
-    listSelectionBranches: vi.fn().mockResolvedValue(undefined),
-    cancelWorkspacePicker: vi.fn().mockResolvedValue(undefined),
     selectWorkspacePicker,
     createProject,
     projectDefaultDirectory,
-    chooseWorkspaceFolder: vi.fn(),
-    listSshHosts: vi.fn().mockResolvedValue([]),
-    openSshWorkspace: vi.fn(),
-    reportFailure: vi.fn(),
-    state: undefined,
-    pickerLeftOut: undefined,
-    pickerUnanswered: undefined,
-    pendingConfirmation: undefined,
   });
   render(
     <PickerContext.Provider value={value}>

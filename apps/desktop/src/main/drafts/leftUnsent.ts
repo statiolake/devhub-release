@@ -5,10 +5,10 @@
  * they were pasted, in files for `UNSENT_KEPT_DAYS`.
  */
 
-import { bytesOf } from "./draftPictures.js";
+import { imageBytes } from "./draftPictures.js";
 import type { AppError } from "../../model/appError.js";
 import type { PictureUpload } from "../../ipc/orchestrator.js";
-import { draftKey, type BoardDraft } from "../../model/draft.js";
+import { draftKey, type BoardDraft, saysNothing } from "../../model/draft.js";
 import {
 	errorWireAt,
 	failureText,
@@ -16,6 +16,7 @@ import {
 	withSummary,
 } from "../../model/failure.js";
 import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
+import type { Task } from "../../model/tasks.js";
 import { escalationRef } from "../../model/raised.js";
 import { UNSENT_KEPT_DAYS } from "../orchestrator/personPictures.js";
 import type { Drafts } from "./drafts.js";
@@ -23,7 +24,7 @@ import type { Drafts } from "./drafts.js";
 export interface LeftUnsentPorts {
 	readonly drafts: Pick<Drafts, "endOf">;
 	/** The tasks on the board; undefined: it has not been told yet, and says nothing of what ended. */
-	readonly tasks: () => readonly { readonly id: TaskId }[] | undefined;
+	readonly tasks: () => readonly Pick<Task, "id">[] | undefined;
 	/** Keep a task's pictures in files, and answer where each is. */
 	readonly keepPictures: (
 		task: TaskId,
@@ -41,7 +42,7 @@ export function sayLeftUnsent(ports: LeftUnsentPorts): void {
 	for (const left of ports.drafts.endOf(
 		(of) => "task" in of && !open.has(of.task),
 	))
-		if (left.words !== "" || left.pictures.length > 0) say(ports, left);
+		if (!saysNothing(left.words, left.pictures)) say(ports, left);
 }
 
 function say(ports: LeftUnsentPorts, { of, words, pictures }: BoardDraft) {
@@ -80,7 +81,7 @@ function picturesLeft(
 			pictures.map(({ image }) => {
 				return {
 					name: image.label,
-					bytes: new Uint8Array(bytesOf(image)),
+					bytes: new Uint8Array(imageBytes(image)),
 				};
 			}),
 		);

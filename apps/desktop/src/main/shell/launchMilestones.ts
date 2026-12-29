@@ -1,9 +1,8 @@
 /**
- * The moment at launch the first terminal is drawn — once its page has the
- * layout tmux sent its new client: what the person waits for after the
- * window. Work that is on nobody's way but would compete
- * with it — the pages nothing on screen needs yet (`ShellWindow.openPage`),
- * the startup sweep (`AppController.sweepOnceDrawn`) — waits for it, or for
+ * The moment at launch the first terminal is drawn, as its page tells the
+ * pty host of the first frame it drew: what the person waits for after the
+ * window. Work that is on nobody's way but would compete with it (the
+ * startup sweep, `AppController.sweepOnceDrawn`) waits for it, or for
  * `waitMs` at most, so a launch with no terminal to show is not held up.
  */
 
@@ -12,7 +11,7 @@ import { startupTrace } from "../diagnostics/startupTrace.js";
 let attached = false;
 const waiting = new Set<() => void>();
 
-/** A terminal's page has drawn its panes. */
+/** A page has drawn a terminal (`PtyHostClientOptions.drawn`). */
 export function terminalShown(): void {
 	if (attached) return;
 	attached = true;

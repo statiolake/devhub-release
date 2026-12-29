@@ -29,16 +29,16 @@ what moves from where to where (`shell/window/paneMotion.ts`), and
 
 ## What each change does
 
-| Change                                                                      | What moves                                                                                                                            | Time   |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| Split                                                                       | Every edge of the row (or column) travels to its even place, and those that were over the new pane uncover it in place                | 167 ms |
-| Close                                                                       | The panes of the row (or column) grow to their even places, over the gone pane's ground                                               | 167 ms |
-| Equalize, swap, move, a pane dropped                                        | Every edge that moved, on one clock; a dropped pane travels from where its drag was                                                   | 167 ms |
-| A resize step by key (an edge moved by at most `STEP_PX`)                   | The edges that moved                                                                                                                  | 83 ms  |
-| Zoom                                                                        | The zoomed pane grows over the others from its own rectangle; they move away from it, 30% of its edge's travel, and fade out under it | 250 ms |
-| Unzoom                                                                      | The zoomed pane shrinks to its rectangle; the others come back from 30% away, fading in, under it                                     | 250 ms |
-| Resize steps less than 250 ms apart (a held key), a resize drag             | Nothing: placed at once                                                                                                               | 0      |
-| Another tab, the window or the Sidebar resized, a first view, Reduce Motion | Nothing: placed at once                                                                                                               | 0      |
+| Change                                                                                                  | What moves                                                                                                                            | Time   |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| Split                                                                                                   | Every edge of the row (or column) travels to its even place, and those that were over the new pane uncover it in place                | 167 ms |
+| Close                                                                                                   | The panes of the row (or column) grow to their even places, over the gone pane's ground                                               | 167 ms |
+| Equalize, swap, move, a pane dropped                                                                    | Every edge that moved, on one clock; a dropped pane travels from where its drag was                                                   | 167 ms |
+| A resize step by key (an edge moved by one press's cells)                                               | The edges that moved                                                                                                                  | 83 ms  |
+| Zoom                                                                                                    | The zoomed pane grows over the others from its own rectangle; they move away from it, 30% of its edge's travel, and fade out under it | 250 ms |
+| Unzoom                                                                                                  | The zoomed pane shrinks to its rectangle; the others come back from 30% away, fading in, under it                                     | 250 ms |
+| Resize steps less than 250 ms apart (a held key), however many a late frame draws as one; a resize drag | Nothing: placed at once                                                                                                               | 0      |
+| Another tab, the window or the Sidebar resized, a first view, Reduce Motion                             | Nothing: placed at once                                                                                                               | 0      |
 
 A glance (a page opened over a pane's page) arrives inside the card, which does
 not move.
@@ -239,7 +239,8 @@ the end and nothing bounces.
   follow where the space went.
 - **250 ms for a zoom**: its travel is the whole tree, about twice a split's.
 - **83 ms for a key's step**, done in about 40 ms; steps that repeat are placed at
-  once, so a held key never trails.
+  once, so a held key never trails. A late frame draws several of them as one:
+  any other places of the same panes that soon after a step are taken as more of it.
 
 What was not taken:
 

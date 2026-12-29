@@ -22,13 +22,10 @@
  * Pure.
  */
 
-import type { TaskEnd, Task } from "./tasks.js";
-import {
-  taskMark,
-  type TaskId,
-  type EscalationId,
-} from "./orchestrationIds.js";
-import { type Trouble, type TroubleHandling } from "./troubles.js";
+import { raisedOnJson } from "./tasksStorage/current/condition.js";
+import type { CleanupHold, TaskEnd, Task } from "./tasks.js";
+import { taskMark, type TitledTask } from "./orchestrationIds.js";
+import { troubleJson, type Trouble, type TroubleHandling } from "./troubles.js";
 import {
   closedAt,
   escalationState,
@@ -42,9 +39,9 @@ import { taskJson } from "./tasksStorage/current/task.js";
 export const ARCHIVE_FILE = "orchestrator-archive.jsonl";
 
 /** A task done or dropped. */
-export interface ClosedTask extends Pick<Task, "id" | "title"> {
+export interface ClosedTask extends TitledTask {
   readonly kind: "task";
-  readonly how: TaskEnd;
+  readonly what: TaskEnd;
   /** When it ended. */
   readonly at: number;
   /** Why, as it was decided (`Task.cleanupHold`), else the note it was closed with. */
@@ -82,10 +79,7 @@ export interface ClosedTrouble
 export type Closed = ClosedTask | ClosedEscalation | ClosedTrouble;
 
 /** How a task is closed: 完了 or 外す, and the note given with it. */
-export interface TaskClose {
-  readonly how: TaskEnd;
-  readonly note?: string | undefined;
-}
+export type TaskClose = Pick<CleanupHold, "what" | "note">;
 
 /**
  * `task`, as it stood last, leaving the tasks file at `now` by `close`: why is
@@ -93,7 +87,7 @@ export interface TaskClose {
  */
 export function closedTask(
   task: Task,
-  { how, note }: TaskClose,
+  { what, note }: TaskClose,
   now: number,
 ): ClosedTask {
   const why = task.cleanupHold?.why ?? note;
@@ -101,7 +95,7 @@ export function closedTask(
     kind: "task",
     id: task.id,
     title: task.title,
-    how,
+    what,
     at: now,
     ...(why === undefined ? {} : { why }),
     was: task,
@@ -123,7 +117,7 @@ export function closedEscalation(
     at: closedAt(escalation) ?? now,
     ...(how === undefined ? {} : { how }),
     was: escalation,
-    record: escalation,
+    record: raisedOnJson(escalation),
   };
 }
 
@@ -135,15 +129,20 @@ export function closedTrouble(report: Trouble, now: number): ClosedTrouble {
     title: report.title,
     handled: report.handled?.how ?? "over",
     at: report.handled?.at ?? now,
-    record: report,
+    record: raisedOnJson(troubleJson(report)),
   };
 }
 
-/** What is kept of `one`: its line in the archive, and the data it is shown with. */
+/**
+ * What is kept of `one`: its line in the archive, and the data it is shown
+ * with. A task's end (`ClosedTask.what`) is `how` there.
+ */
 export function closedKept(one: Closed): object {
   if (one.kind === "trouble") return one;
   const { was: _was, ...kept } = one;
-  return kept;
+  if (kept.kind === "escalation") return kept;
+  const { kind, id, title, what, ...rest } = kept;
+  return { kind, id, title, how: what, ...rest };
 }
 
 /** Where a record is found: its kind and number. */
@@ -164,7 +163,7 @@ export function closedLine(one: Closed): string {
   const at = new Date(one.at).toISOString();
   switch (one.kind) {
     case "task":
-      return `${closedRef(one)} 「${one.title}」: ${at} に ${one.how} で閉じました${one.why === undefined ? "" : ` (${one.why})`}`;
+      return `${closedRef(one)} 「${one.title}」: ${at} に ${one.what} で閉じました${one.why === undefined ? "" : ` (${one.why})`}`;
     case "escalation":
       return `${closedRef(one)} 「${one.title}」 (${taskMark(one.taskId)}): ${at} に ${one.state} で閉じました`;
     case "trouble":
@@ -222,20 +221,17 @@ const ESCALATION_CLOSED_WORDS: Readonly<
  * was and how and when it closed.
  */
 export type ClosedLink = (
-  | { readonly kind: "task"; readonly id: TaskId }
-  | { readonly kind: "escalation"; readonly id: EscalationId }
+  | Pick<ClosedTask, "kind" | "id" | "title" | "at">
+  | Pick<ClosedEscalation, "kind" | "id" | "title" | "at" | "taskId">
 ) & {
-  readonly title: string;
   /** How it closed: 完了 / 外す (a task), 回答済み / 取り下げ (an escalation). */
   readonly how: string;
-  /** When it closed (epoch ms). */
-  readonly at: number;
-  /** An escalation's task. */
-  readonly taskId?: TaskId;
 };
 
-/** What a link to something closed can name. */
-export type ClosedKind = "task" | "escalation";
+/** A task (`%N`) or an escalation (`!N`) by its number: what of the board a link names, closed or not. */
+export type BoardRef = Exclude<Numbered, { kind: "trouble" }>;
+
+export type ClosedKind = BoardRef["kind"];
 
 /**
  * A closed task or escalation as a `devhub:` link shows it (`ClosedLink`):
@@ -248,7 +244,7 @@ export function closedLink(one: Closed): ClosedLink | undefined {
         kind: "task",
         id: one.id,
         title: one.title,
-        how: one.how,
+        how: one.what,
         at: one.at,
       };
     case "escalation":

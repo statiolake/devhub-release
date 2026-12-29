@@ -4,17 +4,20 @@
  */
 
 import { answerDigit } from "../components/shell/Answers";
-import type {
-  Question,
-  RequestAnswer,
-  RequestId,
-} from "../../model/conversation";
+import type { Question, RequestId } from "../../model/conversation";
+import type { Answering } from "./RequestCard";
 import { questionsAnswer } from "../../model/questionAnswer";
+import { questionHeading } from "../../model/conversationReadings";
 import { type MessageKeys, useMessageKeys } from "./messageKeys";
 import { useState } from "react";
 import { brought } from "../../model/draft";
 import { usePartDraft } from "./partDraft";
-import { OptionRow, PickedMark, QuestionLayout } from "./QuestionOptions";
+import {
+  OptionRow,
+  PickedMark,
+  QuestionLayout,
+  type QuestionPosition,
+} from "./QuestionOptions";
 
 /** How many rows a question is answered in: its options, and the field for words of the person's own. */
 export function rowCount(question: Question): number {
@@ -51,7 +54,7 @@ function QuestionFields({
   keys,
   position,
 }: {
-  readonly position: { readonly index: number; readonly count: number };
+  readonly position: QuestionPosition;
   readonly question: Question;
   readonly picked: readonly string[];
   readonly pick: (label: string, on: boolean) => void;
@@ -118,7 +121,7 @@ function QuestionFields({
             <textarea
               data-draft=""
               className="mac-field-grows conversation-question-other"
-              aria-label={`${question.header}: その他`}
+              aria-label={`${questionHeading(question)}: その他`}
               placeholder="その他 — 回答を入力"
               rows={1}
               data-card-home={
@@ -148,9 +151,7 @@ export function QuestionForm({
   readonly id: string;
   readonly requestId: RequestId;
   readonly questions: readonly Question[];
-  readonly busy: boolean;
-  readonly send: (answer: RequestAnswer) => void;
-}) {
+} & Answering) {
   const [picked, setPicked] = useState<Picked>({});
   const [other, setOther] = useState<Readonly<Record<string, string>>>({});
   const pick = (question: Question, label: string, on: boolean) => {
@@ -170,13 +171,13 @@ export function QuestionForm({
       questions,
       Object.fromEntries(
         questions.map((question) => {
-          const options = picked[question.id] ?? [];
+          const chosen = picked[question.id] ?? [];
           const words = other[question.id] ?? "";
           return [
             question.id,
             {
-              options,
-              words: otherCounts(question, options, words) ? words : undefined,
+              chosen,
+              written: otherCounts(question, chosen, words) ? words : undefined,
             },
           ];
         }),

@@ -26,8 +26,13 @@ import type { BrowserHost } from "../browser/browserHost.js";
 import type { EditorHost } from "../editorHost/editorHost.js";
 import { machineStreamKey } from "../terminal/machineWatch.js";
 import { broadcastReceivers } from "../../model/layoutTree.js";
-import { allPanes } from "../../model/layoutShape.js";
-import { pagesTouched, type PageKind } from "../../model/pageKinds.js";
+import {
+	allPanes,
+	panesSeen,
+	tabOnScreen,
+	type PaneNode,
+} from "../../model/layoutShape.js";
+import { type PageKind } from "../../model/pageKinds.js";
 import type { PtyHostClient } from "../ptyHost/client.js";
 import {
 	editorPagesWanted,
@@ -39,6 +44,7 @@ import { operatedBrowserNotices } from "../browser/operatedNotices.js";
 import type { AppModel } from "../../model/appModel.js";
 import { type Notices } from "./notices.js";
 import type { ShellWindow } from "./shellWindow.js";
+import type { Projection } from "./projection.js";
 
 export const SHOWING_A_BROWSER_TAB = "ブラウザのタブの表示";
 
@@ -71,7 +77,7 @@ export interface PagePublicationPorts {
 	/** Every Agent the model has, by id. */
 	readonly agentIds: () => ReadonlySet<AgentId>;
 	/** Each Workspace's name, as the Sidebar says it. */
-	readonly workspaceLabels: () => ReadonlyMap<WorkspaceId, string>;
+	readonly workspaceLabels: Projection["labels"];
 	/**
 	 * What else follows which Workspaces are open, settled before their trees
 	 * are read: their settings, their extension hosts, and a Workspace for the
@@ -105,13 +111,14 @@ export class PagePublication {
 	#treeOnScreen: ReadonlySet<WorkspaceId> = new Set();
 	/** Every Workspace's tree as the model holds it, last said (`followPages`). */
 	#treeEntries: readonly WorkspaceTree[] = [];
-	/** The Workspaces whose エディタ is on screen now. */
-	#editorOnScreen: ReadonlySet<WorkspaceId> = new Set();
+	/** The Workspace whose tree on screen has an Editor window in any of its tabs. */
+	#editorInTree: ReadonlySet<WorkspaceId> = new Set();
+	/** The Workspace an Editor window of which is seen now: in the tab on screen, under no zoom. */
+	#editorSeen: WorkspaceId | undefined;
 
-	/** Whether the Workspace's Editor is on screen, as last arranged. */
-	editorOnScreen(workspaceId: WorkspaceId): boolean {
-		const shown: ReadonlySet<WorkspaceId> = this.#editorOnScreen;
-		return shown.has(workspaceId);
+	/** Whether an Editor window of the Workspace is seen, as last arranged. */
+	editorSeen(workspaceId: WorkspaceId): boolean {
+		return this.#editorSeen === workspaceId;
 	}
 
 	/** The Workspaces that have had an Editor page: told when each closes. */
@@ -191,14 +198,15 @@ export class PagePublication {
 		if (onScreen !== undefined)
 			this.#shownRecency = touched(this.#shownRecency, onScreen);
 		this.#treeOnScreen = new Set(onScreen === undefined ? [] : [onScreen]);
-		// Its Editor is on screen when its tree on screen has a window of it.
-		this.#editorOnScreen = new Set(
-			onScreen !== undefined &&
-			shown?.layout !== undefined &&
-			allPanes(shown.layout).some((place) => place.of === "editor")
-				? [onScreen]
-				: [],
+		const isEditor = (place: PaneNode) => place.of === "editor";
+		const laid = onScreen === undefined ? undefined : shown?.layout;
+		// Its page is there for its windows in every tab: a tab is switched to at once.
+		this.#editorInTree = new Set(
+			onScreen !== undefined && allPanes(laid).some(isEditor) ? [onScreen] : [],
 		);
+		const tab = tabOnScreen(laid);
+		this.#editorSeen =
+			tab !== undefined && panesSeen(tab).some(isEditor) ? onScreen : undefined;
 		// A Workspace closed (a done task's worktree among them) holds nothing.
 		const open = new Set<WorkspaceId>(model.rows.map((one) => one.id));
 		this.#shownRecency = this.#shownRecency.filter((id) => open.has(id));
@@ -223,9 +231,8 @@ export class PagePublication {
 		shell.setLayoutState({
 			// The window was built with one of the two chromes and the setting
 			// can have moved since; the setting wins, because it is what the
-			// page is drawing. Anything the config does not recognise is the
-			// chrome the window has, which is the one on screen.
-			titleBar: appearance.title_bar === "hidden" ? "hidden" : "shown",
+			// page is drawing.
+			titleBar: appearance.title_bar,
 			sidebar: {
 				width: snapshot.sidebar.width,
 				collapsed: snapshot.sidebar.collapsed,
@@ -242,7 +249,7 @@ export class PagePublication {
 		// follow it when it moved, every Workspace's.
 		const operations = JSON.stringify(
 			snapshot.workspaces.map((workspace) =>
-				pagesTouched(workspace.touches, "browser"),
+				workspace.touches?.filter((one) => one.of === "browser"),
 			),
 		);
 		if (operations !== this.#operationsSaid) {
@@ -377,7 +384,7 @@ export class PagePublication {
 		return editorPagesWanted(
 			live,
 			this.#editorLive,
-			this.#editorOnScreen,
+			this.#editorInTree,
 			asking,
 		);
 	}

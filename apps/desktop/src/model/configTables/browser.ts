@@ -1,4 +1,4 @@
-import { BROWSER_GRANTS, EACH_FILL } from "../grants.js";
+import { BROWSER_GRANTS } from "../grants.js";
 import { agentAccess } from "./agentAccess.js";
 import { type ConfigTable, setting } from "./declare.js";
 
@@ -13,10 +13,9 @@ export const BROWSER = {
     agent_access: agentAccess(BROWSER_GRANTS, {
       default: [],
       of: "エージェントが内蔵ブラウザでしてよいことの既定",
-      whose: "エージェント",
-      item: "ブラウザ",
       commands: "コマンド browser_access_*",
-      lets: `"full_session"（Full Session: マスターのサインインを保つプロファイルのタブとクッキー）、"private"（プライベート: エージェント自身のプライベートコンテナ）、"send_files"（ページに送るファイルを確かめずに送る。ワークスペースのフォルダの中からだけ）、"receive_files"（ページからのダウンロードを聞かずにワークスペースの .devhub/downloads に保存する。マスターがいつも拒否すると決めたサイトは除く）、"fill_logins"（ログイン情報を入力する: ページのログインフォームに、[credentials] sources のログイン情報の入力を頼める。${EACH_FILL}。値はエージェントに渡らない。docs/secrets.md）。"full_session" か "private" がなければ、エージェントはブラウザを使えない。マスター自身はいつでもどのコンテナも開ける。`,
+      besides:
+        '"fill_logins" のログイン情報は [credentials] sources のもの（docs/secrets.md）。"full_session" か "private" がなければ、エージェントはブラウザを使えない。マスター自身はいつでもどのコンテナも開ける。',
       example: ["private"],
     }),
     sleep_minutes: setting(
@@ -24,7 +23,7 @@ export const BROWSER = {
       {
         default: 60,
         means:
-          "内蔵ブラウザのタブは、どのペーンにも表示されずにこの時間がたつと眠り、ページのメモリを解放する。表示するかエージェントが操作すると、同じページを読み込み直す。音を出しているタブ、エージェントが使っているタブ、何かを入力したままのタブ、ダウンロードの途中のブラウザのタブは眠らない。",
+          "内蔵ブラウザのタブは、どのペーンにも表示されずにこの時間がたつと眠り、ページのメモリを解放する。表示するかエージェントが操作すると、同じページを読み込み直す。眠らないのは、プライベートコンテナのタブ、音を出しているタブ、エージェントが使っているタブ、何かを入力したままのタブ、ダイアログかファイル選択かポップアップが開いているタブ、開発者ツールを開いたタブ、ダウンロードの途中のブラウザのタブ。",
         example: 180,
         row: {
           label: "使っていないタブを眠らせるまで",

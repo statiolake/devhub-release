@@ -7,6 +7,9 @@ its own; a need this list does not meet goes to whoever owns the shared
 layer (`shell/styles/tokens.css`, the `mac-*` classes in
 `shell/styles/macos.css`, `shell/components/`), not into a sheet.
 
+The design book (`docs/design/book/index.html`) shows each as the app draws
+it.
+
 Paths are under `apps/desktop/src/`. A large sheet (`macos.css`, `shell.css`,
 `conversation.css`, `orchestrator.css`, `editor.css`) only imports its parts,
 each beside what it dresses: their order there is the order they rule, a page
@@ -18,7 +21,7 @@ loads the sheet and never a part, and a rule is named here by the sheet.
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Button            | `<button class="mac-button">`                                                                                                                          | `data-kind`: none (default, tonal), `primary`, `quiet`, `destructive`. `data-size="small"` is the chip (20). `disabled`; `aria-disabled="true"` where it must still take the pointer, for the reason in its tooltip. `data-busy` with `BusyGlyph` inside.                                                                                                               |
 | Busy button       | `BusyGlyph` from `shell/components/BusyGlyph` round the label or glyph                                                                                 | The button says `data-busy` while it works; its width does not change.                                                                                                                                                                                                                                                                                                  |
-| Icon button       | `<button class="mac-icon-button">` holding one `svg`                                                                                                   | In a bar 24 with a 16 glyph; `data-size="small"` in a row or a tab (20, glyph 12). On: `aria-pressed="true"` or `data-on`.                                                                                                                                                                                                                                              |
+| Icon button       | `IconButton` from `shell/components/IconButton`, holding one `svg`; it alone writes `mac-icon-button`                                                  | In a bar 24 with a 16 glyph; `data-size="small"` in a row or a tab (20, glyph 12). On: `aria-pressed="true"` or `data-on`.                                                                                                                                                                                                                                              |
 | Field             | `<input class="mac-field">`, `<textarea class="mac-field" data-size="panel">`; a box that is the field, `class="mac-field-box"` round a bare `<input>` | Error: `aria-invalid="true"` and a `<p class="mac-field-note" data-tone="error">` under it. `disabled`. `data-size="panel"`: the composer, a field of many lines.                                                                                                                                                                                                       |
 | Select            | `<select class="mac-popup">`                                                                                                                           | The field with its chevron.                                                                                                                                                                                                                                                                                                                                             |
 | Checkbox          | `<input type="checkbox" class="mac-checkbox">`                                                                                                         | `checked`, `disabled`. One of several that may each be on.                                                                                                                                                                                                                                                                                                              |
@@ -62,7 +65,7 @@ and adds no header, body or footer of its own.
   named by its role: `default` (goes on; Return takes it), `alternative`,
   `destructive` (the error's fill, never Return's). With no `default`,
   Cancel is Return's. `unavailable` draws an answer disabled with the
-  reason. The dialog does not take them in an order: `Answers`
+  reason. The dialog does not take them in an order: `AnswerRow`
   (`shell/components/shell/Answers.tsx`, `.mac-answers`) lays out any row of
   answers by role (destructive, alternative, Cancel, default) and, when
   they do not fit side by side, as a column at the surface's width (default

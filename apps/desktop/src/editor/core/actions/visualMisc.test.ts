@@ -142,4 +142,11 @@ describe("p over a block, and of one", () => {
     vim("|12ab\n34cd\n56ef").keys("<C-v>jlyllvlp").is("12|12\n3434cd\n56ef");
     vim("|1a\n2b\n3c").keys("<C-v>jylV").keys("p").is("|1\n2\n2b\n3c");
   });
+
+  it("a row left over inside what another cursor replaces goes after it", () => {
+    const v = vim("‖abc\nde|f\nghi").keys("<C-v>jyvjp");
+    expect(v.buffer.getValue()).toBe("aefd\n  i");
+    v.keys("u");
+    expect(v.buffer.getValue()).toBe("abc\ndef\nghi");
+  });
 });

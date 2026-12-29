@@ -1,8 +1,10 @@
+import { sessionId } from "../../model/ids.js";
 import { describe, expect, it } from "vitest";
 import { agentAs } from "../../model/agents.testKit.js";
 import type { Agent } from "../../model/agent.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { LeaderRoom, roomLine } from "./leaderRoom.js";
+import { DEFAULT_ORCHESTRATOR } from "../../model/config.testKit.js";
 
 const LEADER = anAgentId("orch-0000");
 
@@ -10,7 +12,7 @@ function leader(tokens: number, status: "idle" | "working" = "idle"): Agent {
 	return agentAs({
 		id: LEADER,
 		status,
-		contextKey: "s:0",
+		modelContext: { session: sessionId("s"), compactions: 0 },
 		context: { tokens, window: 1_000_000 },
 	});
 }
@@ -19,13 +21,13 @@ function room(env: Readonly<Record<string, string>> = {}) {
 	const sent: string[] = [];
 	const look = new LeaderRoom({
 		host: {
-			deliver: (_id: unknown, text: string) => {
+			deliver: (_id, { text }) => {
 				sent.push(text);
-				return {};
+				return { kind: "written", written: 0 };
 			},
 			log: () => undefined,
-			settings: () => ({ env }),
-		} as never,
+			settings: () => ({ ...DEFAULT_ORCHESTRATOR, env }),
+		},
 		network: { away: false },
 		mode: { mode: "full" },
 		directTalk: () => ({ isDirectTalk: () => false }),

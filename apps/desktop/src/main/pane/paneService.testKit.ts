@@ -3,6 +3,11 @@
  * asked, a clock, and who asks.
  */
 
+import {
+	kindPage,
+	type PageName,
+	type KindPage,
+} from "../../model/pageKinds.js";
 import type { Clock } from "../../model/clock.js";
 import { HandClock } from "../../model/clock.testKit.js";
 import { workspaceRoot } from "../../model/location.js";
@@ -31,8 +36,10 @@ import {
 	type PaneProgram,
 	type PaneWhat,
 	type Variant,
+	type ShowablePage,
 } from "./ports.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 export const W = aWorkspaceId("w1");
 
@@ -43,7 +50,8 @@ export function pane(
 	id: PageId,
 	name: string,
 	rect: { left: number; top: number; width: number; height: number },
-	more: Partial<Omit<Pane, "program">> = {},
+	more: Partial<Omit<Pane, "program" | "of" | "page">> &
+		(KindPage | { readonly of?: never }) = {},
 	program: Partial<PaneProgram> = {},
 ): Pane {
 	NAMES.set(id, name);
@@ -53,8 +61,7 @@ export function pane(
 		of: "terminal",
 		page: id,
 		label: `${command} · w`,
-		rendering: { kind: "live" },
-		tab: 1,
+		tab: 0,
 		tabActive: true,
 		active: false,
 		zoomed: false,
@@ -66,9 +73,6 @@ export function pane(
 			title: "",
 			cwd: "/w",
 			tty: `/dev/pts/${id}`,
-			dead: false,
-			exitStatus: undefined,
-			exitSignal: undefined,
 			running: command === "zsh" ? undefined : command,
 			...program,
 		},
@@ -139,7 +143,7 @@ export class FakePanes implements PaneLayout, NewPageKinds {
 	}
 	/** The kinds a pane can be made of, and the things it can show again. */
 	makes: readonly Pane["of"][] = ["terminal"];
-	things: { of: Pane["of"]; page: string; label: string }[] = [];
+	things: ShowablePage[] = [];
 	makeable() {
 		return this.makes;
 	}
@@ -178,14 +182,13 @@ export class FakePanes implements PaneLayout, NewPageKinds {
 		return (
 			this.sames[pane.of]?.(pane, tab) ?? {
 				kind: "existing",
-				of: pane.of,
-				page: pane.page,
+				...kindPage(pane.of, pane.page),
 			}
 		);
 	}
 	/** The kinds whose page asks of its own close, and the pages asked about. */
 	asksEnd: readonly Pane["of"][] = [];
-	readonly askedEnd: string[] = [];
+	readonly askedEnd: PageName[] = [];
 	askEnd(_workspaceId: string, pane: Pane): boolean {
 		if (!this.asksEnd.includes(pane.of)) return false;
 		this.askedEnd.push(pane.page);
@@ -238,8 +241,7 @@ export class FakePanes implements PaneLayout, NewPageKinds {
 						});
 						return {
 							...rest,
-							of: what.of,
-							page: what.kind === "existing" ? what.page : id,
+							...kindPage(what.of, what.kind === "existing" ? what.page : id),
 							label: what.of,
 						};
 					})();
@@ -262,7 +264,7 @@ export class FakePanes implements PaneLayout, NewPageKinds {
 	) {
 		const what = this.fresh(options);
 		this.acts.push(`split ${this.named(of)} ${direction} ${this.said(what)}`);
-		return Promise.resolve(this.add(what, 1, options.laid));
+		return Promise.resolve(this.add(what, 0, options.laid));
 	}
 	newTab(
 		_w: string,
@@ -270,7 +272,7 @@ export class FakePanes implements PaneLayout, NewPageKinds {
 	) {
 		const what = this.fresh(options);
 		this.acts.push(`tab ${this.said(what)}`);
-		return Promise.resolve(this.add(what, 2, options.laid));
+		return Promise.resolve(this.add(what, 1, options.laid));
 	}
 	selectTab(_w: string, tab: number | string) {
 		this.acts.push(`select-tab ${String(tab)}`);
@@ -437,9 +439,10 @@ export function setup(
 	const access = new GrantStore<TerminalGrant, PageId>({
 		defaults: () => defaults,
 	});
+	const pty = fakeOf<PtyServer>("PtyServer", panes.pty);
 	const service = new PaneService({
 		layout: panes,
-		ptys: () => Promise.resolve(panes.pty as unknown as PtyServer),
+		ptys: () => Promise.resolve(pty),
 		owners: new PaneOwners({
 			value: owned,
 			changedAtOnce: () => undefined,
@@ -471,6 +474,7 @@ export function setup(
 			]).get(id),
 		agentIsOf: (id, caller) => id === "a2" && caller === "a1",
 		touched: () => undefined,
+		free: () => Promise.resolve(),
 		closed: (_workspaceId, pages) => {
 			remembered.push(...pages);
 		},

@@ -28,19 +28,23 @@
  * know is carried with the server (`also`) and shown as it stands.
  *
  * A file that is there but cannot be read as its CLI's documented shape
- * throws `FolderTrustRefused`: the start fails, on the Agent's pane, rather
+ * throws `McpConfigUnreadable`: the start fails, on the Agent's pane, rather
  * than a person being asked about servers nobody could show them.
  */
 
+import type { GuiAgentKind } from "../../model/agentProfile.js";
 import { isRecord, isStringList } from "../../model/record.js";
 import { failureText } from "../../model/failure.js";
 import { parseTomlValue } from "../../model/tomlSource.js";
 import type { ProjectLook } from "./projectFiles.js";
-import type { GuiAgentKind } from "../../model/agentProfile.js";
 import { plainJson } from "../../model/jsonc.js";
 import { Refusal } from "../../model/refusal.js";
 import { shownText } from "../../model/secretShapes.js";
-import type { McpTransport } from "../../model/mcpIdentity.js";
+import type {
+	McpAddressIdentity,
+	McpIdentity,
+	McpProgramIdentity,
+} from "../../model/mcpIdentity.js";
 
 /** Where opencode reads a folder's own configuration from. */
 export const OPENCODE_CONFIGS = [
@@ -49,9 +53,6 @@ export const OPENCODE_CONFIGS = [
 	".opencode/opencode.json",
 	".opencode/opencode.jsonc",
 ] as const;
-
-/** The kinds of Agent that can be GUI Agents. */
-export type GuiCli = GuiAgentKind;
 
 /** The server's own failure to be read, with its file named. */
 export class McpConfigUnreadable extends Refusal {}
@@ -70,8 +71,7 @@ export function unreadableServers(
 
 /** One server of `file` is not written as its CLI reads one. */
 function serverUnreadable(
-	file: string,
-	name: string,
+	{ file, name }: ServerInFile,
 	why: string,
 ): McpConfigUnreadable {
 	return unreadableServers(
@@ -81,21 +81,39 @@ function serverUnreadable(
 	);
 }
 
-/** One server as a project file configures it. */
-export interface McpServerConfig {
+/** One server a file names. */
+interface ServerInFile {
 	readonly name: string;
 	/** The file that names it: absolute. */
 	readonly file: string;
-	readonly transport: McpTransport;
-	readonly command?: string;
-	readonly args: readonly string[];
-	readonly env: readonly (readonly [string, string])[];
-	readonly cwd?: string;
-	readonly url?: string;
-	readonly headers: readonly (readonly [string, string])[];
+}
+
+/** The same, with its table there as it stands. */
+interface WrittenServer extends ServerInFile {
+	readonly server: Record<string, unknown>;
+}
+
+interface ConfiguredServer extends ServerInFile {
 	/** What else the file says of it, field by field, as it stands. */
 	readonly also: readonly (readonly [string, unknown])[];
 }
+
+export interface McpProgramConfig extends ConfiguredServer {
+	readonly transport: McpProgramIdentity["transport"];
+	readonly command: string;
+	readonly args: readonly string[];
+	readonly env: readonly (readonly [string, string])[];
+	readonly cwd?: string;
+}
+
+export interface McpAddressConfig extends ConfiguredServer {
+	readonly transport: McpAddressIdentity["transport"];
+	readonly url: string;
+	readonly headers: readonly (readonly [string, string])[];
+}
+
+/** One server as a project file configures it: what its identity (`McpIdentity`) is made from, kind by kind. */
+export type McpServerConfig = McpProgramConfig | McpAddressConfig;
 
 /** Fields that change nothing of what runs or connects: how long, and how little. */
 const NOTHING_MORE: ReadonlySet<string> = new Set([
@@ -124,11 +142,8 @@ function alsoOf(
 }
 
 /** Whether `server` runs a command or connects to an address: exactly one. */
-function transportOf(
-	file: string,
-	name: string,
-	server: Record<string, unknown>,
-): McpTransport {
+function transportOf(written: WrittenServer): McpIdentity["transport"] {
+	const { file, name, server } = written;
 	const command = "command" in server;
 	const url = "url" in server;
 	if (command && url)
@@ -138,19 +153,15 @@ function transportOf(
 		);
 	if (command && typeof server["command"] === "string") return "stdio";
 	if (url && typeof server["url"] === "string") return "http";
-	throw serverUnreadable(file, name, ` has neither a "command" nor a "url"`);
+	throw serverUnreadable(written, ` has neither a "command" nor a "url"`);
 }
 
 /** The folder a server runs in, when the file says one. */
-function cwdOf(
-	file: string,
-	name: string,
-	server: Record<string, unknown>,
-): { cwd?: string } {
-	const cwd = server["cwd"];
+function cwdOf(written: WrittenServer): Pick<McpProgramConfig, "cwd"> {
+	const cwd = written.server["cwd"];
 	if (cwd === undefined) return {};
 	if (typeof cwd !== "string")
-		throw serverUnreadable(file, name, `'s cwd is not a string`);
+		throw serverUnreadable(written, `'s cwd is not a string`);
 	return { cwd };
 }
 
@@ -160,7 +171,7 @@ export const MCP_FILES = {
 	codex: [".codex/config.toml"],
 	cursor: [".cursor/mcp.json"],
 	opencode: OPENCODE_CONFIGS,
-} as const satisfies Partial<Record<GuiCli, readonly string[]>>;
+} as const satisfies Partial<Record<GuiAgentKind, readonly string[]>>;
 
 const SERVER_FILES: ReadonlySet<string> = new Set(
 	Object.values(MCP_FILES).flat(),
@@ -168,7 +179,7 @@ const SERVER_FILES: ReadonlySet<string> = new Set(
 
 /** Every server `cli` would connect from the files of a look (`projectFiles.ts`). */
 export function discoverMcpServers(
-	cli: GuiCli,
+	cli: GuiAgentKind,
 	{ files }: ProjectLook,
 ): readonly McpServerConfig[] {
 	return files.flatMap(({ place, file, text }) =>
@@ -180,7 +191,7 @@ export function discoverMcpServers(
 
 /** The servers one file names, by its CLI's documented shape. */
 export function serversIn(
-	cli: GuiCli,
+	cli: GuiAgentKind,
 	file: string,
 	text: string,
 ): readonly McpServerConfig[] {
@@ -197,30 +208,22 @@ export function serversIn(
 	}
 }
 
-function strings(
-	file: string,
-	name: string,
-	what: string,
-	value: unknown,
-): string[] {
+function strings(written: WrittenServer, what: string): string[] {
+	const value = written.server[what];
 	if (value === undefined) return [];
 	if (!isStringList(value))
-		throw serverUnreadable(file, name, `'s ${what} is not a list of strings`);
+		throw serverUnreadable(written, `'s ${what} is not a list of strings`);
 	return value as string[];
 }
 
-function stringMap(
-	file: string,
-	name: string,
-	what: string,
-	value: unknown,
-): [string, string][] {
+function stringMap(written: WrittenServer, what: string): [string, string][] {
+	const value = written.server[what];
 	if (value === undefined) return [];
 	if (!isRecord(value))
-		throw serverUnreadable(file, name, `'s ${what} is not a table of strings`);
+		throw serverUnreadable(written, `'s ${what} is not a table of strings`);
 	return Object.entries(value).map(([key, each]) => {
 		if (typeof each !== "string")
-			throw serverUnreadable(file, name, `'s ${what} ${key} is not a string`);
+			throw serverUnreadable(written, `'s ${what} ${key} is not a string`);
 		return [key, each];
 	});
 }
@@ -237,8 +240,8 @@ function parseJson(file: string, text: string): unknown {
 	}
 }
 
-const notAnObject = (file: string, name: string) =>
-	serverUnreadable(file, name, ` is not an object`);
+const notAnObject = (named: ServerInFile) =>
+	serverUnreadable(named, ` is not an object`);
 
 /** Claude's `.mcp.json` and Cursor's `.cursor/mcp.json`: `mcpServers`. */
 function mcpServersJson(file: string, text: string): McpServerConfig[] {
@@ -247,19 +250,18 @@ function mcpServersJson(file: string, text: string): McpServerConfig[] {
 	if (!isRecord(servers))
 		throw unreadableServers(file, ` has no "mcpServers" object`);
 	return Object.entries(servers).map(([name, server]): McpServerConfig => {
-		if (!isRecord(server)) throw notAnObject(file, name);
-		if (transportOf(file, name, server) === "http")
+		if (!isRecord(server)) throw notAnObject({ file, name });
+		const written = { file, name, server };
+		if (transportOf(written) === "http")
 			return {
 				name,
 				file,
 				transport: "http",
 				url: server["url"] as string,
-				args: [],
-				env: [],
-				headers: stringMap(file, name, "headers", server["headers"]),
+				headers: stringMap(written, "headers"),
 				also: alsoOf(server, ["url", "headers"]),
 			};
-		return commandServer(file, name, server);
+		return commandServer(written);
 	});
 }
 
@@ -282,23 +284,14 @@ function codexServers(file: string, text: string): McpServerConfig[] {
 	return Object.entries(servers).flatMap(
 		([name, server]): McpServerConfig[] => {
 			if (!isRecord(server))
-				throw serverUnreadable(file, name, ` is not a table`);
+				throw serverUnreadable({ file, name }, ` is not a table`);
 			if (server["enabled"] === false) return [];
-			if (transportOf(file, name, server) === "http") {
-				const headers = stringMap(
-					file,
-					name,
-					"http_headers",
-					server["http_headers"],
-				);
+			const written = { file, name, server };
+			if (transportOf(written) === "http") {
+				const headers = stringMap(written, "http_headers");
 				// Headers taken from the environment: the variable's name is what
 				// the file says, and it is as much part of what connects as a value.
-				for (const [header, variable] of stringMap(
-					file,
-					name,
-					"env_http_headers",
-					server["env_http_headers"],
-				))
+				for (const [header, variable] of stringMap(written, "env_http_headers"))
 					headers.push([header, `$${variable}`]);
 				if (typeof server["bearer_token_env_var"] === "string")
 					headers.push(["Authorization", `$${server["bearer_token_env_var"]}`]);
@@ -308,8 +301,6 @@ function codexServers(file: string, text: string): McpServerConfig[] {
 						file,
 						transport: "http",
 						url: server["url"] as string,
-						args: [],
-						env: [],
 						headers,
 						also: alsoOf(server, [
 							"url",
@@ -322,7 +313,7 @@ function codexServers(file: string, text: string): McpServerConfig[] {
 					},
 				];
 			}
-			return [commandServer(file, name, server)];
+			return [commandServer(written)];
 		},
 	);
 }
@@ -349,12 +340,16 @@ function opencodeServers(file: string, text: string): McpServerConfig[] {
 		throw unreadableServers(file, `: "mcp" is not an object`);
 	return Object.entries(servers).flatMap(
 		([name, server]): McpServerConfig[] => {
-			if (!isRecord(server)) throw notAnObject(file, name);
+			if (!isRecord(server)) throw notAnObject({ file, name });
 			if (server["enabled"] === false) return [];
-			const shape = transportOf(file, name, {
-				...server,
-				// A list there, which `strings` reads.
-				...(Array.isArray(server["command"]) ? { command: "" } : {}),
+			const written = { file, name, server };
+			const shape = transportOf({
+				...written,
+				server: {
+					...server,
+					// A list there, which `strings` reads.
+					...(Array.isArray(server["command"]) ? { command: "" } : {}),
+				},
 			});
 			for (const words of [server["url"], server["command"]])
 				if (JSON.stringify(words ?? "").includes("{file:"))
@@ -369,22 +364,15 @@ function opencodeServers(file: string, text: string): McpServerConfig[] {
 						file,
 						transport: "http",
 						url: server["url"] as string,
-						args: [],
-						env: [],
-						headers: stringMap(file, name, "headers", server["headers"]),
+						headers: stringMap(written, "headers"),
 						also: alsoOf(server, ["url", "headers"]),
 					},
 				];
 			}
 			if (server["type"] === "local" && shape === "stdio") {
-				const [command, ...args] = strings(
-					file,
-					name,
-					"command",
-					server["command"],
-				);
+				const [command, ...args] = strings(written, "command");
 				if (command === undefined)
-					throw serverUnreadable(file, name, ` has an empty command`);
+					throw serverUnreadable(written, ` has an empty command`);
 				return [
 					{
 						name,
@@ -392,16 +380,14 @@ function opencodeServers(file: string, text: string): McpServerConfig[] {
 						transport: "stdio",
 						command,
 						args,
-						env: stringMap(file, name, "environment", server["environment"]),
-						...cwdOf(file, name, server),
-						headers: [],
+						env: stringMap(written, "environment"),
+						...cwdOf(written),
 						also: alsoOf(server, ["command", "environment", "cwd"]),
 					},
 				];
 			}
 			throw serverUnreadable(
-				file,
-				name,
+				written,
 				` is neither "local" with a command nor "remote" with a url`,
 			);
 		},
@@ -409,20 +395,16 @@ function opencodeServers(file: string, text: string): McpServerConfig[] {
 }
 
 /** A server `file` starts by `command` and `args`, as `.mcp.json` and Codex both write one. */
-function commandServer(
-	file: string,
-	name: string,
-	server: Record<string, unknown>,
-): McpServerConfig {
+function commandServer(written: WrittenServer): McpServerConfig {
+	const { file, name, server } = written;
 	return {
 		name,
 		file,
 		transport: "stdio",
 		command: server["command"] as string,
-		args: strings(file, name, "args", server["args"]),
-		env: stringMap(file, name, "env", server["env"]),
-		...cwdOf(file, name, server),
-		headers: [],
+		args: strings(written, "args"),
+		env: stringMap(written, "env"),
+		...cwdOf(written),
 		also: alsoOf(server, ["command", "args", "env", "cwd"]),
 	};
 }

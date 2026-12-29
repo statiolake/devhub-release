@@ -8,8 +8,9 @@
  * 0 puts captures of a real CLI beside them.
  */
 
+import { hushed } from "../../../../model/console.testKit.js";
 import { sessionId } from "../../../../model/ids.js";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import {
@@ -31,6 +32,7 @@ import {
 	stillGoesOn,
 	toolResult,
 	toolUse,
+	controlAnswer,
 } from "./adapter.testKit.js";
 import { ClaudeAdapter } from "./adapter.js";
 import { claudeHistoryLines } from "./history.js";
@@ -40,6 +42,11 @@ import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 import { conversationStatus } from "../../../../model/conversationReadings.js";
 import { TranscriptInvariantError } from "../../../../model/transcriptFold.js";
 import type { ToolEntry } from "../../../../model/conversation.js";
+import { aSend } from "../commands.testKit.js";
+
+/** Claude's word that it did what `request` asked. */
+const took = (adapter: ClaudeAdapter, request: string) =>
+	adapter.received(controlAnswer(request));
 
 describe("the handshake", () => {
 	it("opens with an initialize request named by this boot of DevHub", () => {
@@ -71,16 +78,7 @@ describe("the handshake", () => {
 	it("is ready on the initialize response too, whichever comes first", () => {
 		const fresh = new ClaudeAdapter("boot");
 		for (const line of fresh.opening()) fresh.sent(line);
-		fresh.received(
-			json({
-				type: "control_response",
-				response: {
-					subtype: "success",
-					request_id: "boot:1",
-					response: { commands: [], models: [] },
-				},
-			}),
-		);
+		fresh.received(controlAnswer("boot:1", { commands: [], models: [] }));
 		expect(fresh.transcript.state).toEqual({ phase: "ready", turn: "none" });
 	});
 
@@ -298,14 +296,11 @@ describe("interrupting", () => {
 			]),
 		);
 		perform(adapter, { kind: "interrupt" });
+		took(adapter, "boot:1");
 		adapter.received(
-			json({
-				type: "control_response",
-				response: { subtype: "success", request_id: "boot:1" },
+			toolResult("toolu_1", "[Request interrupted by user for tool use]", {
+				isError: true,
 			}),
-		);
-		adapter.received(
-			toolResult("toolu_1", "[Request interrupted by user for tool use]", true),
 		);
 		adapter.received(
 			result({ subtype: "error_during_execution", is_error: true, errors: [] }),
@@ -325,12 +320,7 @@ describe("interrupting", () => {
 		expect(adapter.transcript.asked).toEqual([]);
 		perform(adapter, { kind: "interrupt" });
 		expect(adapter.transcript.asked).toEqual([{ control: "stop" }]);
-		adapter.received(
-			json({
-				type: "control_response",
-				response: { subtype: "success", request_id: "boot:1" },
-			}),
-		);
+		took(adapter, "boot:1");
 		expect(adapter.transcript.asked).toEqual([{ control: "stop" }]);
 		adapter.received(
 			result({ subtype: "error_during_execution", is_error: true }),
@@ -371,12 +361,7 @@ describe("interrupting", () => {
 		adapter.received(
 			result({ subtype: "error_during_execution", is_error: true }),
 		);
-		perform(adapter, {
-			kind: "send",
-			text: "again",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("again"));
 		adapter.received(echo("again", "u2"));
 		adapter.received(
 			result({
@@ -397,12 +382,7 @@ describe("a turn's end the transcript refuses", () => {
 	it("leaves what it answered waiting and drops the turn's marks: the next end answers it, not interrupted", () => {
 		const adapter = inTurn();
 		perform(adapter, { kind: "interrupt" });
-		adapter.received(
-			json({
-				type: "control_response",
-				response: { subtype: "success", request_id: "boot:1" },
-			}),
-		);
+		took(adapter, "boot:1");
 		const fold = adapter.fold;
 		const apply = fold.apply.bind(fold);
 		fold.apply = (event) => {
@@ -412,7 +392,7 @@ describe("a turn's end the transcript refuses", () => {
 			}
 			apply(event);
 		};
-		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const warned = hushed("warn");
 		let logged: string[];
 		try {
 			adapter.received(
@@ -450,12 +430,7 @@ describe("settings", () => {
 		});
 		expect(adapter.transcript.session.model.current).toBe("claude-sonnet-5");
 		expect(adapter.transcript.asked).toEqual([{ control: "model" }]);
-		adapter.received(
-			json({
-				type: "control_response",
-				response: { subtype: "success", request_id: "boot:1" },
-			}),
-		);
+		took(adapter, "boot:1");
 		expect(adapter.transcript.session.model.current).toBe("opus");
 		expect(adapter.transcript.asked).toEqual([]);
 	});
@@ -468,12 +443,7 @@ describe("settings", () => {
 			mode: "plan",
 		});
 		expect(adapter.transcript.asked).toEqual([{ control: "mode" }]);
-		adapter.received(
-			json({
-				type: "control_response",
-				response: { subtype: "success", request_id: "boot:1" },
-			}),
-		);
+		took(adapter, "boot:1");
 		expect(adapter.transcript.session.mode.current).toBe("plan");
 		expect(adapter.transcript.asked).toEqual([]);
 	});
@@ -559,12 +529,7 @@ describe("settings", () => {
 	it("ignore a response to a request DevHub never made", () => {
 		const adapter = inTurn();
 		const before = adapter.transcript.entries.length;
-		const step = adapter.received(
-			json({
-				type: "control_response",
-				response: { subtype: "success", request_id: "x:9" },
-			}),
-		);
+		const step = adapter.received(controlAnswer("x:9"));
 		expect(step.events).toEqual([]);
 		expect(adapter.transcript.entries).toHaveLength(before);
 		stillGoesOn(adapter);
@@ -622,6 +587,33 @@ describe("the end of a turn", () => {
 			phase: "ready",
 			turn: "running",
 		});
+	});
+});
+
+describe("a message whose pictures are too much for the API", () => {
+	it("is refused in the person's sight, in the CLI's words, and the conversation goes on", () => {
+		const adapter = inTurn();
+		// Claude Code's own line for a 413, and the turn it ends.
+		const words = "Request too large (max 32MB). Try with a smaller file.";
+		adapter.received(
+			assistantLine("m", [{ type: "text", text: words }], null, {
+				error: "invalid_request",
+			}),
+		);
+		adapter.received(result({ is_error: true, result: words }));
+		expect(
+			adapter.transcript.entries.find((entry) => entry.kind === "notice"),
+		).toMatchObject({
+			level: "error",
+			text: NOTICE_WORDS.apiRefused("").text,
+			quoted: words,
+		});
+		expect(adapter.transcript.entries.at(-1)).toMatchObject({
+			kind: "turn-end",
+			outcome: "failed",
+			detail: words,
+		});
+		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
 	});
 });
 
@@ -726,14 +718,7 @@ describe("a CLI that cannot work", () => {
 		for (const line of step.replies) adapter.sent(line);
 		const initialize = JSON.parse(step.replies[0]!) as { request_id: string };
 		adapter.received(
-			json({
-				type: "control_response",
-				response: {
-					subtype: "success",
-					request_id: initialize.request_id,
-					response: { commands: [], models: [] },
-				},
-			}),
+			controlAnswer(initialize.request_id, { commands: [], models: [] }),
 		);
 		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
 	});
@@ -956,7 +941,7 @@ describe("the captured session", () => {
 			transcript.entries.find((entry) => entry.kind === "tool"),
 		).toMatchObject({
 			tool: "Bash",
-			title: "Bash: pwd",
+			title: { verb: "Bash", target: "pwd" },
 			status: "succeeded",
 			// The captured result carries Bash's own account (stdout apart).
 			output: [
@@ -1250,12 +1235,7 @@ describe("a turn a usage limit stopped", () => {
 			result({ is_error: true, result: "Credit balance is too low" }),
 		);
 		expect(lastEnd(adapter)?.stopped).toEqual({ kind: "credit" });
-		perform(adapter, {
-			kind: "send",
-			text: "more",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("more"));
 		adapter.received(echo("more", "u-more"));
 		adapter.received(result({ is_error: true, result: "Something broke" }));
 		expect(lastEnd(adapter)?.stopped).toBeUndefined();
@@ -1276,16 +1256,44 @@ describe("a turn a usage limit stopped", () => {
 		});
 	});
 
+	it("is not a refusal the turn got past: the model answered again, on Extra usage say", () => {
+		const adapter = inTurn();
+		adapter.received(rejected({ isUsingOverage: true }));
+		adapter.received(
+			assistantLine("m2", [{ type: "text", text: "going on" }], null),
+		);
+		adapter.received(result({ is_error: true, result: "Overloaded" }));
+		expect(lastEnd(adapter)).toMatchObject({
+			outcome: "failed",
+			stopped: undefined,
+		});
+	});
+
+	it("is not a subagent's refusal: the turn it was started from goes on", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m2", [
+				{ type: "tool_use", id: "toolu_sub", name: "Agent", input: {} },
+			]),
+		);
+		for (const error of ["billing_error", "rate_limit"])
+			adapter.received(
+				assistantLine(
+					`sub-${error}`,
+					[{ type: "text", text: "Credit balance is too low" }],
+					"toolu_sub",
+					{ error },
+				),
+			);
+		adapter.received(result({ is_error: true, result: "Something broke" }));
+		expect(lastEnd(adapter)).toMatchObject({ stopped: undefined });
+	});
+
 	it("is not carried into the next turn", () => {
 		const adapter = inTurn();
 		adapter.received(rejected());
 		adapter.received(result());
-		perform(adapter, {
-			kind: "send",
-			text: "more",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("more"));
 		adapter.received(echo("more", "u-more"));
 		adapter.received(result({ is_error: true, result: "Something broke" }));
 		expect(lastEnd(adapter)).toMatchObject({ stopped: undefined });
@@ -1298,12 +1306,10 @@ describe("a turn a usage limit stopped", () => {
 		adapter.received(
 			result({ is_error: true, result: "You've hit your limit" }),
 		);
-		const written = perform(adapter, {
-			kind: "send",
-			text: "続けて",
-			images: [],
-			origin: "after-limit",
-		});
+		const written = perform(
+			adapter,
+			aSend("続けて", { origin: "after-limit" }),
+		);
 		expect(adapter.transcript.sending).toMatchObject([
 			{ text: "続けて", origin: "after-limit" },
 		]);
@@ -1327,12 +1333,7 @@ describe("going on with another session (/resume)", () => {
 	function oneTurn(): ClaudeAdapter {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		perform(adapter, {
-			kind: "send",
-			text: "first",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("first"));
 		adapter.received(echo("first", "u1"));
 		adapter.received(
 			assistantLine("msg_1", [{ type: "text", text: "one" }], null, {
@@ -1387,13 +1388,9 @@ describe("going on with another session (/resume)", () => {
 		});
 		for (const line of step.replies) adapter.sent(line);
 		adapter.received(
-			json({
-				type: "control_response",
-				response: {
-					subtype: "success",
-					request_id: JSON.parse(step.replies[0]!).request_id,
-					response: { commands: [], models: [] },
-				},
+			controlAnswer(JSON.parse(step.replies[0]!).request_id, {
+				commands: [],
+				models: [],
 			}),
 		);
 		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
@@ -1414,12 +1411,7 @@ describe("going on with another session (/resume)", () => {
 	it("is refused while a turn runs", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		perform(adapter, {
-			kind: "send",
-			text: "first",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("first"));
 		adapter.received(echo("first", "u1"));
 		expect(() => adapter.resumeSession(OTHER, [])).toThrow(/not idle/);
 	});
@@ -1457,17 +1449,10 @@ describe("restarting the session", () => {
 			.map((line) => JSON.parse(line) as { request_id: string })
 			.at(-1)!;
 		adapter.received(
-			json({
-				type: "control_response",
-				response: {
-					subtype: "success",
-					request_id: initialize.request_id,
-					response: {
-						commands: [],
-						models: [],
-						current_permission_mode: "auto",
-					},
-				},
+			controlAnswer(initialize.request_id, {
+				commands: [],
+				models: [],
+				current_permission_mode: "auto",
 			}),
 		);
 		expect(adapter.transcript.session.mode.current).toBe("auto");
@@ -1503,16 +1488,7 @@ describe("restarting the session", () => {
 			},
 		]);
 		for (const line of step.replies) adapter.sent(line);
-		adapter.received(
-			json({
-				type: "control_response",
-				response: {
-					subtype: "success",
-					request_id: "boot:1",
-					response: { commands: [], models: [] },
-				},
-			}),
-		);
+		adapter.received(controlAnswer("boot:1", { commands: [], models: [] }));
 		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
 		expect(adapter.transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",

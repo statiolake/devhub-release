@@ -29,11 +29,7 @@ export interface PaneOrigin {
 /** The last field of a pane that is not an Agent's. */
 const NO_AGENT = "none";
 
-export function originValue(
-  origin: Omit<PaneOrigin, "agentId"> & {
-    readonly agentId: AgentId | undefined;
-  },
-): string {
+export function originValue(origin: PaneOrigin): string {
   return [origin.machine, origin.workspaceId, origin.agentId ?? NO_AGENT].join(
     "\t",
   );

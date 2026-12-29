@@ -78,6 +78,23 @@ describe("DevHub's injected texts", () => {
       expect(rule).not.toContain("ゲート");
   });
 
+  it("asks the master of leftovers that are neither kept nor temporary", () => {
+    expect(INJECTED_TEXTS.cleanup_leftovers.text).toMatch(
+      /一時ファイルだけなら .*--discard、どちらとも言えなければ、捨ててよいかを escalation new/u,
+    );
+  });
+
+  it("say which placeholders the default leaves out, read from the default", () => {
+    const line = (name: InjectedTextName) =>
+      injectedTextsDoc()
+        .split("\n")
+        .find((one) => one.startsWith(`- \`${name}\``));
+    expect(line("card_held")).toContain(
+      "。既定に出ないもの: {TASK}、{AT}。既定:",
+    );
+    expect(line("sent_back")).not.toContain("既定に出ないもの");
+  });
+
   it("uses in each default only the placeholders it declares", () => {
     for (const [name, one] of Object.entries(INJECTED_TEXTS))
       expect({ name, problem: injectedTextProblem(name, one.text) }).toEqual({

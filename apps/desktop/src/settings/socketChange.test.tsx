@@ -16,19 +16,13 @@ import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { SettingsApi } from "../ipc/settings";
-import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig } from "./settings.testKit";
-
-// jsdom implements no layout, so it has no `scrollIntoView`. Keeping the
-// selected row visible is the picker's job, not this file's subject.
-Element.prototype.scrollIntoView = vi.fn();
+import { openSettings, testClient, testConfig } from "./settings.testKit";
 
 afterEach(cleanup);
 
@@ -43,8 +37,7 @@ async function askToMove() {
       return harness.client.socketApply(socketName);
     },
   };
-  render(<SettingsApp client={client} />);
-  fireEvent.click(await screen.findByRole("tab", { name: "ターミナル" }));
+  await openSettings(client, "ターミナル");
   const field = await screen.findByRole("textbox", { name: /ソケット/u });
   fireEvent.change(field, { target: { value: "devhub-other" } });
   // The field commits on blur, not on every keystroke: what leaves this window

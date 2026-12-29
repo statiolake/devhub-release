@@ -27,6 +27,8 @@
  */
 
 import {
+  type PlanLimitWindow,
+  planLimitWindow,
   usageShareWords,
   usageWindowWords,
   windowAt,
@@ -34,11 +36,7 @@ import {
 } from "../../../model/usage";
 import { usageLevel, type UsageLevel } from "../../usageLevel";
 
-interface Reading {
-  /** Its label. */
-  readonly window: string;
-  /** Its length; a window of no known length is longer than any. */
-  readonly minutes: number;
+interface Reading extends PlanLimitWindow {
   /** How much of it is used now: 0 once it has reset. */
   readonly usedPercent: number | undefined;
   /** When it resets, while that is known and still ahead. */
@@ -49,7 +47,7 @@ interface Reading {
 }
 
 /** The shown window's reading, at the strictest window's level. */
-export interface UsageRow extends Omit<Reading, "minutes"> {
+export interface UsageRow extends Omit<Reading, "durationMinutes" | "of"> {
   /** Why the row is coloured, when another window than the shown one is the reason. */
   readonly caption: string | undefined;
 }
@@ -63,7 +61,9 @@ export function usageRow(
   const readings = windows.map((one) => asOf(one, now));
   const shown = readings.reduce<Reading | undefined>(
     (shortest, one) =>
-      shortest === undefined || one.minutes < shortest.minutes ? one : shortest,
+      shortest === undefined || minutesOf(one) < minutesOf(shortest)
+        ? one
+        : shortest,
     undefined,
   );
   if (shown === undefined) return undefined;
@@ -85,11 +85,9 @@ export function usageRow(
 
 /** What a window's last reading says of it now. */
 function asOf(one: UsageWindow, now: number): Reading {
-  const minutes = one.durationMinutes ?? Infinity;
   const { reset, usedPercent, resetsAt } = windowAt(one, now);
   return {
-    window: one.window,
-    minutes,
+    ...planLimitWindow(one),
     usedPercent,
     resetsAt,
     stale: reset,
@@ -97,7 +95,13 @@ function asOf(one: UsageWindow, now: number): Reading {
   };
 }
 
+/** Its length; a window of no known length is longer than any. */
+function minutesOf(one: Reading): number {
+  return one.durationMinutes ?? Infinity;
+}
+
 /** The other window, by its name and its own figure: the row's figure is not of it. */
-function caption({ window, level, usedPercent }: Reading): string {
-  return `${usageWindowWords(window)} ${usageShareWords(usedPercent)}（${level === "at" ? "上限にほぼ到達" : "上限に接近"}）`;
+function caption(one: Reading): string {
+  const { level, usedPercent } = one;
+  return `${usageWindowWords(one)} ${usageShareWords(usedPercent)}（${level === "at" ? "上限にほぼ到達" : "上限に接近"}）`;
 }

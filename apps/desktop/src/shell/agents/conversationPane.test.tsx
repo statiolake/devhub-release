@@ -12,6 +12,8 @@ import { HandFrames } from "../frames.testKit";
 import type { AgentId } from "../../model/ids";
 import type { WorkspaceRepositories } from "../../model/workspaceRepository";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
+import type { Unread } from "../useReading";
+import { aConversationAgent } from "./agents.fixture";
 import { knownItem } from "../../model/github.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -40,7 +42,6 @@ import {
 } from "../conversation/transcripts.fixture";
 import {
   EMPTY_BOARD,
-  type AgentOrchestrationWire,
   type OrchestratorBoardWire,
 } from "../../ipc/orchestratorBoard";
 import { useContext, type ReactNode, type RefObject } from "react";
@@ -52,7 +53,7 @@ import {
 } from "../conversation/ConversationContext";
 import { StatusPage, resetStatus, statusItems } from "../statusBar/registry";
 import type { IssuePlace } from "../conversation/issueLinks";
-import type { ShownHere, Unread } from "../conversation/ConversationSurface";
+import type { ShownHere } from "../conversation/ConversationSurface";
 import { PREPARE_QUIET_MS } from "../conversation/prepareAhead";
 import {
   RenderContext,
@@ -62,6 +63,8 @@ import { pageNotices, resetPageNotices } from "../pageNotices/registry";
 import { ConversationPane } from "./ConversationPane";
 import type { ShownAgent } from "./childAgents";
 import { Refusal } from "../../model/refusal";
+import { shellBridgeOf } from "../bridge.testKit.js";
+import type { ShellBridge } from "../../ipc/contract.js";
 
 const drawn: Transcript[] = [];
 const drafts: (string | undefined)[] = [];
@@ -148,7 +151,7 @@ beforeEach(() => {
   resetPageNotices();
   reportFailure.mockReset();
   frames = new HandFrames();
-  window.devhub = {
+  window.devhub = shellBridgeOf({
     conversation: {
       attach: (_agentId: string, onEvent: ConversationEventListener) => {
         listener = onEvent;
@@ -166,7 +169,7 @@ beforeEach(() => {
     saveDraft: () => Promise.resolve(true),
     beginDraft: () => Promise.resolve(""),
     onDraftElsewhere: () => () => undefined,
-  };
+  });
 });
 
 afterEach(() => {
@@ -175,9 +178,11 @@ afterEach(() => {
   delete window.devhub;
 });
 
+/** The conversation's calls of the bridge above, for a test to answer its own way. */
 const conversationBridge = () =>
-  (window.devhub as unknown as { conversation: Record<string, unknown> })
-    .conversation;
+  (window.devhub as ShellBridge).conversation as {
+    -readonly [Name in keyof ConversationApi]: ConversationApi[Name];
+  };
 
 const STREAMING = foldedTranscript([
   entryEvent(assistant("a1", "", { streaming: true })),
@@ -186,10 +191,7 @@ const STREAMING = foldedTranscript([
 function pane(hidden: boolean) {
   return (
     <ConversationPane
-      agentId={anAgentId("agent-1")}
-      workspaceId={aWorkspaceId("workspace-1")}
-      label="Agent 1"
-      cli="Claude"
+      agent={aConversationAgent()}
       hidden={hidden}
       ownsNotices={!hidden}
     />
@@ -417,10 +419,7 @@ describe("closing the Agent", () => {
   function pane() {
     return render(
       <ConversationPane
-        agentId={anAgentId("agent-1")}
-        workspaceId={aWorkspaceId("workspace-1")}
-        label="Agent 1"
-        cli="Codex"
+        agent={aConversationAgent({ cli: "Codex" })}
         hidden={false}
         ownsNotices
       />,
@@ -467,7 +466,7 @@ describe("closing the Agent", () => {
     conversationBridge().attach = attach;
     pane();
     await act(async () => {});
-    expect(unreads?.reason).toBe("the conversation did not start");
+    expect(unreads?.failure).toBe("the conversation did not start");
     expect(reportFailure).not.toHaveBeenCalled();
     conversationBridge().attach = answered;
     act(() => unreads!.again!());
@@ -491,11 +490,10 @@ describe("ending direct talk with words in the composer", () => {
         [anAgentId("agent-1")]: {
           canDirectTalk: true,
           direct: true,
-        } as unknown as AgentOrchestrationWire,
+        },
       },
     };
-    (window.devhub as unknown as Record<string, unknown>)["setAgentDirect"] =
-      setAgentDirect;
+    Object.assign(window.devhub!, { setAgentDirect });
     render(
       <StatusPage.Provider value="page-1">{pane(false)}</StatusPage.Provider>,
     );
@@ -576,10 +574,7 @@ describe("one that ended while it was read in another's conversation", () => {
   const inside = { current: undefined };
   const its = (ended: boolean) => (
     <ConversationPane
-      agentId={anAgentId("agent-1")}
-      workspaceId={aWorkspaceId("workspace-1")}
-      label="Agent 1"
-      cli="Claude"
+      agent={aConversationAgent()}
       hidden={false}
       ownsNotices={false}
       inside={inside}
@@ -602,8 +597,8 @@ describe("one that ended while it was read in another's conversation", () => {
 
   it("keeps every word the page held, with nothing of it going on, and asks main for nothing", async () => {
     const bridge = conversationBridge();
-    const attach = vi.fn(bridge["attach"] as ConversationApi["attach"]);
-    bridge["attach"] = attach;
+    const attach = vi.fn(bridge.attach);
+    bridge.attach = attach;
     await heldAtTheEnd(RUNNING);
     const { entries, state } = drawn.at(-1)!;
     expect(markdownOf(drawn.at(-1)!)).toBe("the answer so far");
@@ -625,7 +620,7 @@ describe("one that ended while it was read in another's conversation", () => {
 
   it("says what was not read yet can be read no more, with nothing to try again", async () => {
     await heldAtTheEnd({ ...RUNNING, restoring: true });
-    expect(unreads?.reason).toMatch(/もう読めません/u);
+    expect(unreads?.failure).toMatch(/もう読めません/u);
     expect(unreads?.again).toBeUndefined();
     expect(drawn.at(-1)!.restoring).toBe(false);
   });
@@ -633,14 +628,14 @@ describe("one that ended while it was read in another's conversation", () => {
   it("does not attach again when what ran it starts over", async () => {
     let startsOver: (() => void) | undefined;
     const bridge = conversationBridge();
-    const attach = bridge["attach"] as ConversationApi["attach"];
+    const attach = bridge.attach;
     const counted = vi.fn<ConversationApi["attach"]>(
       (agentId, onEvent, onRestarted) => {
         startsOver = onRestarted;
         return attach(agentId, onEvent, onRestarted);
       },
     );
-    bridge["attach"] = counted;
+    bridge.attach = counted;
     await heldAtTheEnd(RUNNING);
     act(() => startsOver!());
     expect(counted).toHaveBeenCalledOnce();
@@ -650,14 +645,14 @@ describe("one that ended while it was read in another's conversation", () => {
   it("is attached to afresh when its Agent is there again, whatever started over meanwhile", async () => {
     let startsOver: (() => void) | undefined;
     const bridge = conversationBridge();
-    const attach = bridge["attach"] as ConversationApi["attach"];
+    const attach = bridge.attach;
     const counted = vi.fn<ConversationApi["attach"]>(
       (agentId, onEvent, onRestarted) => {
         startsOver = onRestarted;
         return attach(agentId, onEvent, onRestarted);
       },
     );
-    bridge["attach"] = counted;
+    bridge.attach = counted;
     const view = await heldAtTheEnd(RUNNING);
     act(() => startsOver!());
     view.rerender(its(false));
@@ -691,15 +686,13 @@ describe("the Agents shown in it", () => {
     drawn: { status: "working", unread: undefined },
     standing: { at: "turn" },
     launch: undefined,
+    failure: undefined,
     failed: false,
   };
   const withChild = (child: ShownAgent) => (
     <StatusPage.Provider value="page-1">
       <ConversationPane
-        agentId={anAgentId("agent-1")}
-        workspaceId={aWorkspaceId("workspace-1")}
-        label="Agent 1"
-        cli="Claude"
+        agent={aConversationAgent()}
         hidden={false}
         ownsNotices
         shown={{ agents: [{ agent: child, fork: undefined }], deliveries: [] }}
@@ -711,9 +704,7 @@ describe("the Agents shown in it", () => {
     const send = vi.fn((_agentId: string, _message: { text: string }) =>
       Promise.resolve({ revision: 0 }),
     );
-    (window.devhub as { conversation: Record<string, unknown> }).conversation[
-      "send"
-    ] = send;
+    conversationBridge().send = send;
     render(withChild(CHILD));
     expect(shownHere.get("Agent 1")!.rows).toHaveLength(1);
     expect(shownHere.has(CHILD.title)).toBe(true);
@@ -736,16 +727,12 @@ describe("the Agents shown in it", () => {
 
   it("one stopped at the API question asks it on this page, once, and the answer is its own", async () => {
     const answerApiAsk = vi.fn(() => Promise.resolve());
-    (window.devhub as { conversation: Record<string, unknown> }).conversation[
-      "answerApiAsk"
-    ] = answerApiAsk;
+    conversationBridge().answerApiAsk = answerApiAsk;
     render(
       withChild({
         ...CHILD,
         billingVia: "profile",
-        apiAsk: { agents: ["agent-2"] } as unknown as NonNullable<
-          ShownAgent["apiAsk"]
-        >,
+        apiAsk: { agents: [anAgentId("agent-2")] },
       }),
     );
     const notices = pageNotices("page-1");

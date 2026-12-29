@@ -83,7 +83,7 @@
    bell, for the notification history. A popover, drawn as the Orchestrator's
    are — the panel's radius, the popover's elevation, arriving as a popover
    does — under the control, its trailing end just past the control's middle
-   so the arrow points up at it, and never past the window's edges. Nothing
+   so it stands under it, and never past the window's edges. Nothing
    dims around it: its layer is clear, as every picker's, and takes the
    click outside that closes it. */
 .picker-layer.is-popover {
@@ -100,7 +100,7 @@
     calc(100vw - var(--anchor-x) - var(--popover-tail))
   );
   width: min(
-    400px,
+    var(--notice-width),
     calc(var(--anchor-x) + var(--popover-tail) - var(--space-2))
   );
   max-height: min(

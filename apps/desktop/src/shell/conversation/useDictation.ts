@@ -220,7 +220,9 @@ function openMicrophone(): Promise<MediaStream> {
 const lastStatus = new WeakMap<VoiceApi, VoiceStatus>();
 
 /** Whether there is no recogniser to speak to: not set up, or not to be had. */
-export const isWithoutVoice = (phase: DictationPhase): boolean =>
+export const isWithoutVoice = (
+  phase: DictationPhase,
+): phase is "setup" | "unavailable" =>
   phase === "setup" || phase === "unavailable";
 
 const restingPhase = (status: VoiceStatus): DictationPhase =>
@@ -275,7 +277,7 @@ export function useDictation(options: {
     if (voice === undefined) return;
     // A recording under way is left to finish: main answers it.
     const settled = (current: DictationPhase) =>
-      current === "idle" || current === "unavailable" || current === "setup";
+      current === "idle" || isWithoutVoice(current);
     return voice.onStatus((status) => {
       lastStatus.set(voice, status);
       setPhase((current) =>
@@ -394,9 +396,9 @@ export function useDictation(options: {
         delivery.current = undefined;
       },
       (error: unknown) => {
+        // The composer went away: nobody waits for the words.
+        if (given.cancelled) return;
         if (attempt.current === given) attempt.current = undefined;
-        setPhase("idle");
-        setTentative("");
         delivery.current = undefined;
         fail("transcribe", error);
       },
@@ -429,44 +431,34 @@ export function useDictation(options: {
     const recogniser = voice.warm();
     markDictated(storage());
 
+    const unable = (error: unknown) => {
+      if (given.cancelled) return;
+      abandon(given);
+      fail("transcribe", error);
+    };
+
     // Live once main has the session and the recogniser can take audio;
     // until then what the microphone hears is kept.
-    void Promise.all([given.session, recogniser]).then(
-      () => {
-        if (!given.cancelled) setRecogniserLive(true);
-      },
-      (error: unknown) => {
-        if (given.cancelled) return;
-        abandon(given);
-        fail("transcribe", error);
-      },
-    );
+    void Promise.all([given.session, recogniser]).then(() => {
+      if (!given.cancelled) setRecogniserLive(true);
+    }, unable);
 
-    void given.session.then(
-      (begun) => {
-        if (given.cancelled) {
-          voice.cancel(begun);
-          return;
-        }
-        given.id = begun;
-        delivery.current = { session: begun, delivered: 0 };
-        // What was heard while main answered goes now.
-        if (recording.current?.attempt === given) recording.current.flush();
-      },
-      (error: unknown) => {
-        if (given.cancelled) return;
-        abandon(given);
-        fail("transcribe", error);
-      },
-    );
+    void given.session.then((begun) => {
+      if (given.cancelled) {
+        voice.cancel(begun);
+        return;
+      }
+      given.id = begun;
+      delivery.current = { session: begun, delivered: 0 };
+      // What was heard while main answered goes now.
+      if (recording.current?.attempt === given) recording.current.flush();
+    }, unable);
 
     let permitted: boolean;
     try {
       permitted = await voice.requestMicrophone();
     } catch (error: unknown) {
-      if (given.cancelled) return;
-      abandon(given);
-      fail("transcribe", error);
+      unable(error);
       return;
     }
     if (given.cancelled) return;

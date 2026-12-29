@@ -36,6 +36,7 @@ import "../shell/styles/tokens.css";
 import "../shell/styles/macos.css";
 import "../shell/pageHost/pageHost.css";
 import "./pageOverlay.css";
+import { TAKE_OVER_LABEL } from "../model/noticeWords";
 
 /** How far the pointer moves before it is the person's, not a page redrawn under it at rest. */
 const MOVED_PX = 3;
@@ -127,7 +128,7 @@ export function PageOverlayApp({
           }}
         >
           <Hand />
-          引き継ぐ
+          {TAKE_OVER_LABEL}
         </button>
       </div>
     </div>
@@ -272,7 +273,7 @@ function Pointer({
       <svg width="22" height="22" viewBox="0 0 22 22">
         <path d="M3 2l14 8.2-6.3 1.4L7.4 18z" />
       </svg>
-      {typing && <span className="browser-agent-typing">typing</span>}
+      {typing && <span className="browser-agent-typing">入力中</span>}
     </div>
   );
 }

@@ -13,6 +13,7 @@ import {
 import { EscalationError } from "./escalationChecks.js";
 import { KIND_CARDS } from "./escalationKinds.js";
 import { escalationFrom } from "./tasksStorage/current/escalation.js";
+import { wrong } from "./fake.testKit.js";
 
 const asked = () =>
   createEscalation(
@@ -126,7 +127,7 @@ describe("an escalation: one question, one answer", () => {
       EscalationError,
     );
     expect(() => withdrawEscalation(withdrawn, undefined, 200)).toThrow(
-      /withdrawn already/u,
+      /もう取り下げられています/u,
     );
   });
 
@@ -179,9 +180,7 @@ describe("an escalation: one question, one answer", () => {
       expect(() =>
         createEscalation(
           escalationId(9),
-          { ...request, taskId } as unknown as Parameters<
-            typeof createEscalation
-          >[1],
+          { ...request, taskId: wrong(taskId) },
           100,
         ),
       ).toThrow(/^DevHub bug: escalation !9 is on no task/u);

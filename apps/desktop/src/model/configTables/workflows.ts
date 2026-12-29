@@ -6,7 +6,7 @@
  * `projectWorkflow.ts`.
  */
 
-import { APPROVE_YES } from "../escalationKinds.js";
+import { APPROVE_YES, DONE_YES } from "../escalationKinds.js";
 import { joined } from "../japaneseSpacing.js";
 import { retiredWord } from "../retiredWords.js";
 import { OBSERVED_KINDS } from "../row.js";
@@ -16,6 +16,7 @@ import {
   type NamedKeys,
   type OwnValue,
   type TableKeys,
+  ruled,
   type TableValues,
   type ValueRefusal,
   type ValuesOf,
@@ -147,7 +148,7 @@ function conditionTable(fact: Fact): TableKeys {
   return {
     keys: { ...FACT, ...compared, ...NOT },
     stray: (key) =>
-      Object.values(COMPARED).some((keys) => key in keys)
+      Object.values(COMPARED).some((keys) => Object.hasOwn(keys, key))
         ? refusal(takes)
         : undefined,
     rule: (condition: Readonly<Record<string, unknown>>) =>
@@ -179,33 +180,32 @@ const CONDITION: OwnValue<StateCondition> = {
 };
 
 /** Where DevHub puts a task's Issue to have it in the state. */
-const ENTRY = {
-  optional: true,
-  keys: {
-    lane: setting(TEXT, {
-      ...filled("lane には、レーンの名前を書いてください。"),
-      means: "Issue を置くレーン。",
-      example: "In Progress",
-    }),
-    assign_to_me: setting(ONLY_TRUE, {
-      refused: () =>
-        refusal(
-          "assign_to_me に書けるのは true だけです。割り当てないなら、キーを消してください。",
-        ),
-      means: "Issue をマスターに割り当てる。",
-      example: true,
-    }),
+const ENTRY = ruled(
+  {
+    optional: true,
+    keys: {
+      lane: setting(TEXT, {
+        ...filled("lane には、レーンの名前を書いてください。"),
+        means: "Issue を置くレーン。",
+        example: "In Progress",
+      }),
+      assign_to_me: setting(ONLY_TRUE, {
+        refused: () =>
+          refusal(
+            "assign_to_me に書けるのは true だけです。割り当てないなら、キーを消してください。",
+          ),
+        means: "Issue をマスターに割り当てる。",
+        example: true,
+      }),
+    },
   },
-  rule: (entry: {
-    readonly lane?: string;
-    readonly assign_to_me?: true;
-  }): ValueRefusal | undefined =>
+  (entry) =>
     entry.lane === undefined && entry.assign_to_me === undefined
       ? refusal(
           "entry には lane か assign_to_me の少なくとも 1 つを書いてください。",
         )
       : undefined,
-} as const satisfies TableKeys;
+);
 export type WorkflowEntry = ValuesOf<typeof ENTRY>;
 
 /** What `primary_entry_point` must be, said when it is not. */
@@ -222,12 +222,25 @@ const APPROVAL_RULE =
 const EXIT_APPROVAL_RULE =
   'exit_approval = "<step>" は、タスクがこの状態を出る前にマスターが許す工程（それを名指すエスカレーション: --step）の名前です。許しなく出たことはメンバーとリーダーに伝え、書き戻しません。空でない文字列で、done = "auto" の状態や drop の状態には付けられません。';
 
+/** What the master's 進める on a step is good for. */
+export const STEP_IS_USED = "留まるのは止めず、出ると使い切る";
+
 /** What `mute` takes, said when it is refused. */
-const MUTE_RULE = `mute には、タスクのカードで見るイベントを重複なく並べます: ${[...OBSERVED_KINDS].join(", ")}`;
+const MUTE_RULE = `mute には、タスクのカードで見るイベントを重複なく並べます: ${[...OBSERVED_KINDS].join("、")}`;
+
+const DONE = { type: "enum", values: ["confirm", "self", "auto"] } as const;
+
+/** What each way a task is done in a state is. */
+const DONE_SAYS: Readonly<Record<(typeof DONE.values)[number], string>> = {
+  confirm: `task done が done を上げ、マスターの ${DONE_YES} で閉じる`,
+  self: `task done で確かめずにすぐ閉じる。${DONE_YES} と同じ`,
+  auto: "タスクがその状態に入るとすぐ DevHub が規則で閉じる",
+};
 
 /** The ways a task is done in a state: what `done` takes. */
-const DONE_WAYS =
-  '"confirm"（task done が done を上げ、マスターの 完了 で閉じる）、"self"（task done で確かめずにすぐ閉じる。完了 と同じ）、"auto"（タスクがその状態に入るとすぐ DevHub が規則で閉じる）';
+const DONE_WAYS = DONE.values
+  .map((way) => `"${way}"（${DONE_SAYS[way]}）`)
+  .join("、");
 
 /** What `done` takes, said when it is refused. */
 const DONE_RULE = `done には ${DONE_WAYS} のどれかを書きます`;
@@ -256,8 +269,7 @@ const STATE_KEYS = {
         retiredWord("workflow work", String(value)) ??
           joined("work に書けるのは", describeSchema(WORK), "です。"),
       ),
-    means:
-      '作業のモード（active、waiting、deferred、paused）。done = "auto" の状態だけが持たない。',
+    means: `作業のモード（${WORK.values.join("、")}）。done = "auto" の状態だけが持たない。`,
     example: "active",
   }),
   when: { required: true, entry: CONDITION },
@@ -299,7 +311,7 @@ const STATE_KEYS = {
    */
   approval: setting(TEXT, {
     ...filled(APPROVAL_RULE),
-    means: `"<step>" の状態には、その工程についてのメンバーのエスカレーション（--step）にマスターの答えが「${APPROVE_YES}」のときだけ入る（留まるのは止めず、出ると使い切る）。`,
+    means: `"<step>" の状態には、その工程についてのメンバーのエスカレーション（--step）にマスターの答えが「${APPROVE_YES}」のときだけ入る（${STEP_IS_USED}）。`,
     example: "publish",
   }),
   /**
@@ -323,15 +335,12 @@ const STATE_KEYS = {
    * at once too. Absent: `task done` there raises the escalation with the
    * state said at its head, for the master to judge.
    */
-  done: setting(
-    { type: "enum", values: ["confirm", "self", "auto"] },
-    {
-      refused: (value, state) =>
-        refusal(notBy(DONE_RULE, state?.["name"], value)),
-      means: `その状態でのタスクの完了の仕方: ${DONE_WAYS}。"auto" の状態に入るのがいつかは自分の when が言う（例: { fact = "cards.all_closed", equals = true }）。エージェントの番はなく、エージェントを止めてワークツリーを消す。そこで作業する者はいないので work も entry も drop も持たず、そこでの task done もすぐ閉じる。done がなければ、task done はいまの状態を先頭に書いて done を上げ、マスターが決める。`,
-      example: "confirm",
-    },
-  ),
+  done: setting(DONE, {
+    refused: (value, state) =>
+      refusal(notBy(DONE_RULE, state?.["name"], value)),
+    means: `その状態でのタスクの完了の仕方: ${DONE_WAYS}。"auto" の状態に入るのがいつかは自分の when が言う（例: { fact = "cards.all_closed", equals = true }）。エージェントの番はなく、エージェントを止めてワークツリーを消す。そこで作業する者はいないので work も entry も drop も持たず、そこでの task done もすぐ閉じる。done がなければ、task done はいまの状態を先頭に書いて done を上げ、マスターが決める。`,
+    example: "confirm",
+  }),
   /**
    * The task's events DevHub observes on its cards (`OBSERVED_KINDS`) that are
    * not said while the task is in this state: read by the one reading of a

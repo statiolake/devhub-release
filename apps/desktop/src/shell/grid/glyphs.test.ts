@@ -10,12 +10,12 @@ import {
 
 const rects = (shapes: readonly GlyphShape[] | undefined) =>
   (shapes ?? []).flatMap((s) =>
-    s.kind === "rect" ? [[s.x, s.y, s.w, s.h, s.alpha ?? 1]] : [],
+    s.kind === "rect" ? [[s.x, s.y, s.width, s.height, s.alpha ?? 1]] : [],
   );
 
 // A 7×20 cell at the origin (a 12px font with linespace), at dpr 2: one
 // light line is 2 device pixels — one CSS pixel.
-const CELL = { x: 0, y: 0, w: 7, h: 20 };
+const CELL = { x: 0, y: 0, width: 7, height: 20 };
 
 describe("glyph classification", () => {
   it("knows box drawing, blocks, Powerline and Nerd Font icons", () => {
@@ -133,7 +133,7 @@ describe("glyph geometry", () => {
       path: [["M", 0, 0], ["L", 7, 10], ["L", 0, 20], ["Z"]],
     });
     // Across both cells when it is wide.
-    const [wide] = glyphShapes("", { ...CELL, w: 14 }, 2, 12) ?? [];
+    const [wide] = glyphShapes("", { ...CELL, width: 14 }, 2, 12) ?? [];
     expect(wide).toEqual({
       kind: "fill",
       path: [["M", 14, 0], ["L", 0, 10], ["L", 14, 20], ["Z"]],

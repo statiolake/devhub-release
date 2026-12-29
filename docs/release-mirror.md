@@ -27,7 +27,8 @@ snapshot that arrives is checked by CI, and built and published by the
 nightly, from the mirror's tree alone:
 
 1. the snapshot's push starts CI, once a day; the nightly starts on its
-   schedule three hours later;
+   schedule three hours later, and again twelve hours after that when the
+   first published nothing (`docs/ci.md`);
 2. each builds DevHub's tools (tmux, bash, OpenSSH) first, in the same run
    (`tools.yml`; a target whose inputs are unchanged since an earlier run is
    taken from the Actions cache);
@@ -44,7 +45,8 @@ is derived from the development repository's, never written.
 
 ## The snapshot
 
-`release-mirror.yml` runs every day at 00:00 JST, and by hand; not on each
+`release-mirror.yml` runs every day at 00:00 JST, and by hand (of `main`,
+whichever branch the run is started on); not on each
 push to `main`, so the mirror gets, and runs its CI on, one snapshot a day.
 It:
 

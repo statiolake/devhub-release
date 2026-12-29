@@ -63,6 +63,9 @@ export const WORKSPACE_SHOWN = `new Promise((heard) => window.devhub.onSnapshot(
  */
 export const PANES_SHOWN = `[...document.querySelectorAll(".region[data-region='page']:not([data-hidden]) .pane-page")].map((one) => { const box = one.getBoundingClientRect(); return { id: one.dataset.pane, of: one.dataset.of, focused: one.dataset.focused !== undefined, tree: one.querySelector(".devhub-editor-tree") !== null, left: Math.round(box.left), top: Math.round(box.top), right: Math.round(box.right), bottom: Math.round(box.bottom), height: Math.round(box.height) }; })`;
 
+/** The pane on screen that its tree focuses. */
+export const FOCUSED_PANE = `document.querySelector(".region[data-region='page']:not([data-hidden]) .pane-page[data-focused]")`;
+
 /** The region of `folder`'s file tree, where it is on screen (a selector). */
 export const treeShown = (folder) =>
   `.region[data-region-key=${JSON.stringify(`tree:${folder}`)}]:not([data-hidden])`;

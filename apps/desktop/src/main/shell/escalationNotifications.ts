@@ -28,19 +28,22 @@
  * says what it tracks.
  */
 
+import { onBoard } from "../../model/tasks.js";
 import type { TaskStore } from "../orchestrator/taskStore.js";
-import { escalationRef } from "../../model/raised.js";
+import { escalationLabel } from "../../model/raised.js";
 import type { EscalationId } from "../../model/orchestrationIds.js";
 import type { Clock } from "../../model/clock.js";
 import type { AppModel } from "../../model/appModel.js";
 import { type Escalation, isOpen } from "../../model/escalations.js";
 import { forMaster } from "../../model/forMaster.js";
-import { NOTIFICATION_DEBOUNCE_MS, snippet } from "./agentNotifications.js";
+import {
+	type NotificationWords,
+	NOTIFICATION_DEBOUNCE_MS,
+	snippet,
+} from "./agentNotifications.js";
 
-export interface EscalationNotification {
+export interface EscalationNotification extends NotificationWords {
 	readonly escalationId: EscalationId;
-	readonly title: string;
-	readonly body: string;
 }
 
 /** Of the tasks' store, what is read here. */
@@ -92,7 +95,7 @@ export class EscalationNotifier {
 		const troubles = store.troubles();
 		return store
 			.tasks()
-			.filter((task) => task.ephemeral !== true)
+			.filter(onBoard)
 			.flatMap((task) => forMaster(task.id, escalations, troubles).escalations)
 			.filter(isOpen);
 	}
@@ -106,7 +109,7 @@ export class EscalationNotifier {
 		const question = snippet(escalation.question.markdown);
 		this.host.notify({
 			escalationId: id,
-			title: `${escalationRef(id)} ${escalation.title}`,
+			title: escalationLabel(escalation),
 			body: question === "" ? task.title : `${task.title}: ${question}`,
 		});
 	}

@@ -4,8 +4,10 @@
  * the service are `pane/treeLayout.test.ts`'s and `pane/paneService.test.ts`'s.
  */
 
-import { aWorkspaceId } from "../../model/ids.testKit.js";
-import { mkdtempSync, rmSync } from "node:fs";
+import { aPageId, aWorkspaceId } from "../../model/ids.testKit.js";
+import { single } from "../../model/layoutTree.js";
+import { STATE_FILES } from "../storage/recordFiles.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -26,6 +28,9 @@ import {
 	localWorkspace,
 	scratchModel,
 } from "../../model/workspaces.testKit.js";
+import { codex } from "../../model/agents.testKit.js";
+import { inTurn, type Turns } from "../../model/inTurn.js";
+import { askTrust } from "./trustSheet.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
 function world(inSidebar = false) {
@@ -126,48 +131,155 @@ describe("the browser's tabs", () => {
 	});
 });
 
-describe("an Agent DevHub does not have, by a word that is no id of one", () => {
-	const dirs: string[] = [];
-	afterEach(() => {
-		for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true });
-	});
+const dirs: string[] = [];
+afterEach(() => {
+	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true });
+});
 
-	/** The service as it is wired, over panes that are only in memory. */
-	function wired() {
-		const dir = mkdtempSync(join(tmpdir(), "devhub-panes-"));
-		dirs.push(dir);
-		const model = scratchModel();
-		const workspace = localWorkspace("/home/user/app");
-		model.addWorkspace(workspace);
-		const stood: string[] = [];
-		const did: UserIntent[] = [];
-		const panes = new Panes(
-			fakeOf<PanesPorts>("PanesPorts", {
-				model: () => model,
-				statePath: join(dir, "state.json"),
-				notices: {
-					fileSaid: () => undefined,
-					stands: (_key: string, message: string) => stood.push(message),
+/** The service as it is wired, over panes that are only in memory. */
+function wired(
+	owners?: string,
+	localPtys: () => Promise<unknown> = () => Promise.resolve([]),
+) {
+	const dir = mkdtempSync(join(tmpdir(), "devhub-panes-"));
+	dirs.push(dir);
+	const model = scratchModel();
+	const workspace = localWorkspace("/home/user/app");
+	model.addWorkspace(workspace);
+	model.setTerminalLayout(
+		workspace.id,
+		single({ of: "terminal", id: aPageId("r1") }),
+	);
+	if (owners !== undefined)
+		writeFileSync(join(dir, STATE_FILES.paneOwners), owners);
+	const stood: string[] = [];
+	const did: UserIntent[] = [];
+	const { questions } = questionsFor();
+	const panes = new Panes(
+		fakeOf<PanesPorts>("PanesPorts", {
+			model: () => model,
+			statePath: join(dir, "state.json"),
+			services: { terminals: { localPtys } },
+			notices: {
+				sayFailure: () => () => undefined,
+				fileSaid: () => undefined,
+				stands: (_key: string, message: string) => stood.push(message),
+			},
+			workspaces: () => [
+				{
+					id: workspace.id,
+					name: "app",
+					root: workspace.root,
+					machine: workspace.machine,
+					scratch: false,
 				},
-				workspaces: () => [
-					{
-						id: workspace.id,
-						name: "app",
-						root: workspace.root,
-						machine: workspace.machine,
-						scratch: false,
+			],
+			terminalAccess: new GrantStore({ defaults: () => [] }),
+			questions,
+			dispatchOwn: (intent: UserIntent) => did.push(intent),
+		}),
+	);
+	// An Agent's start may have the tree, till the person answers.
+	const starts: Turns<string> = new Map();
+	const tree = Object.assign(new FakePanes(), {
+		busy: (id: string) => starts.has(id),
+		settled: (id: string) => inTurn(starts, id, async () => undefined),
+	});
+	vi.spyOn(panes, "layout").mockReturnValue(
+		fakeOf<TreeLayout>("TreeLayout", tree),
+	);
+	return {
+		panes,
+		service: panes.service(),
+		model,
+		workspace,
+		tree,
+		starts,
+		questions,
+		stood,
+		did,
+	};
+}
+
+describe("the service as it is wired", () => {
+	/** An Agent of the Workspace's starts, and waits for the person's trust. */
+	function starting() {
+		const at = wired();
+		const agentId = agentIdWritten("550e8400-e29b-41d4-a716-4466554400b1")!;
+		at.model.addAgent(at.workspace.id, agentId, codex);
+		const asked = askTrust(at.questions, {
+			asker: { waits: "agent", agentId, name: "Fake" },
+			items: [
+				{
+					kind: "unit",
+					key: "folder",
+					unit: {
+						kind: "folder",
+						machine: at.workspace.machine,
+						path: at.workspace.root,
+						reason: "not-a-repository",
 					},
-				],
-				terminalAccess: new GrantStore({ defaults: () => [] }),
-				questions: questionsFor().questions,
-				dispatchOwn: (intent: UserIntent) => did.push(intent),
-			}),
-		);
-		const tree = new FakePanes();
-		vi.spyOn(panes, "layout").mockReturnValue(tree as unknown as TreeLayout);
-		return { service: panes.service(), workspace, tree, stood, did };
+					folder: at.workspace.root,
+					realFolder: at.workspace.root,
+					ancestors: [],
+				},
+			],
+		});
+		void inTurn(at.starts, at.workspace.id, () => asked);
+		const said: (string | undefined)[] = [];
+		const command = new AbortController();
+		const caller: PaneCaller = {
+			actor: { kind: "person" },
+			workspaceId: at.workspace.id,
+		};
+		const typed: PaneCaller = {
+			...caller,
+			asker: { gone: command.signal, held: (why) => said.push(why) },
+		};
+		return { ...at, said, command, caller, typed };
 	}
 
+	it("a command's line says once that an Agent's start has the panes, and is carried out after the answer", async () => {
+		const { service, tree, questions, said, typed } = starting();
+		const line = service.runWords("pane", ["focus", "left"], typed);
+		await vi.waitFor(() => {
+			expect(said).toHaveLength(1);
+		});
+		expect(said[0]).toContain("`pane focus` を実行する前に");
+		expect(said[0]).toContain("/home/user/app を信頼するか");
+		expect(said[0]).toContain("Fake");
+		expect(tree.acts).toEqual([]);
+		questions.answer(questions.standing()[0]!.id, { word: "trust" });
+		await line;
+		expect(tree.acts).toEqual(["focus %1"]);
+		expect(said).toHaveLength(1);
+	});
+
+	it("nothing is done for a command that went away while it waited", async () => {
+		const { service, tree, questions, said, command, typed } = starting();
+		const line = service.runWords("pane", ["focus", "left"], typed);
+		line.catch(() => undefined);
+		await vi.waitFor(() => {
+			expect(said).toHaveLength(1);
+		});
+		command.abort();
+		await expect(line).rejects.toThrow(
+			"取りやめられたため、`pane focus` を実行するのをやめました。",
+		);
+		questions.answer(questions.standing()[0]!.id, { word: "trust" });
+		await new Promise((later) => setTimeout(later, 0));
+		expect(tree.acts).toEqual([]);
+	});
+
+	it("the window's own line, with no command to tell, goes to the tree as ever", async () => {
+		const { service, tree, said, caller } = starting();
+		await service.runWords("pane", ["focus", "left"], caller);
+		expect(tree.acts).toEqual(["focus %1"]);
+		expect(said).toEqual([]);
+	});
+});
+
+describe("an Agent DevHub does not have, by a word that is no id of one", () => {
 	it("is refused as one that is not there, in `pane share --with`", async () => {
 		const { service, workspace } = wired();
 		const person: PaneCaller = { ...PERSON_OWN, workspaceId: workspace.id };
@@ -175,6 +287,30 @@ describe("an Agent DevHub does not have, by a word that is no id of one", () => 
 			await expect(
 				service.runWords("pane", ["share", "left", "--with", name], person),
 			).rejects.toThrow(`エージェント ${name} はいません`);
+	});
+
+	it("may have used every terminal open, once the record of who used them does not read", () => {
+		const used = (owners?: string) =>
+			wired(owners).service.rights.usedByOthers(aPageId("r1"));
+		expect(used()).toBe(false);
+		expect(used("{")).toBe(true);
+		expect(used(JSON.stringify({ version: 1, panes: { r1: 3 } }))).toBe(true);
+	});
+
+	it("may have used a terminal no tree has yet too, and nothing is said of it while it cannot be listed", async () => {
+		const r9 = aPageId("r9");
+		let listed: () => Promise<unknown> = () =>
+			Promise.reject(new Error("no server"));
+		const { panes, service, workspace } = wired("{", () => listed());
+		await expect(panes.usersKnown()).rejects.toThrow("no server");
+		listed = () =>
+			Promise.resolve([
+				{ kind: "terminal", id: r9, workspaceId: workspace.id },
+			]);
+		await panes.usersKnown();
+		expect(service.rights.usedByOthers(r9)).toBe(true);
+		// One made since is the person's.
+		expect(service.rights.usedByOthers(aPageId("s1"))).toBe(false);
 	});
 
 	it("is said once, and guarded as an Agent, where a made-up DEVHUB_ORIGIN names it", async () => {

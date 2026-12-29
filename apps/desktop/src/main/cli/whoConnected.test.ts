@@ -22,6 +22,8 @@ import {
 	type ConnectedPorts,
 } from "./whoConnected.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
+import { fakeOf } from "../../model/fake.testKit.js";
+import type { TellCommand } from "./tell/command.js";
 
 const AGENT = anAgentId("aaaa1111-0000");
 const OTHER = anAgentId("bbbb2222-0000");
@@ -33,7 +35,10 @@ const PTYS: Ptys = [
 	{ id: OTHER, kind: "agent", pid: 20 },
 	{ id: anAgentId("r1"), kind: "terminal", pid: 30 },
 	{ id: anAgentId("r2"), kind: "terminal", pid: 40 },
-	{ id: anAgentId("r3"), kind: "terminal", pid: 50, exited: { status: 0 } },
+	{
+		id: anAgentId("r3"),
+		kind: "terminal",
+	},
 	{ id: anAgentId("r4"), kind: "terminal", pid: 60 },
 ];
 
@@ -127,8 +132,10 @@ describe("who a caller is taken for", () => {
 		connected: Connected,
 		label?: string,
 	) =>
-		settledCaller(tellCaller(origin, THIS_MACHINE, label), connected, () =>
-			aWorkspaceId("w1"),
+		settledCaller(
+			tellCaller({ origin, machine: THIS_MACHINE }, label),
+			connected,
+			() => aWorkspaceId("w1"),
 		);
 	const inAgent: Connected = { kind: "agent", agentId: AGENT };
 
@@ -153,15 +160,23 @@ describe("who a caller is taken for", () => {
 		const scratch = aWorkspaceId("cccc3333-0000");
 		expect(
 			settledCaller(
-				tellCaller(undefined, THIS_MACHINE),
+				tellCaller({ origin: undefined, machine: THIS_MACHINE }),
 				inAgent,
 				() => scratch,
 			),
-		).toEqual(tellCaller(`local\t${scratch}\t${AGENT}`, THIS_MACHINE));
+		).toEqual(
+			tellCaller({
+				origin: `local\t${scratch}\t${AGENT}`,
+				machine: THIS_MACHINE,
+			}),
+		);
 	});
 
 	it("is as it says when that is so", () => {
-		const claimed = tellCaller(`local\tw1\t${AGENT}`, THIS_MACHINE);
+		const claimed = tellCaller({
+			origin: `local\tw1\t${AGENT}`,
+			machine: THIS_MACHINE,
+		});
 		expect(settledCaller(claimed, inAgent, () => undefined)).toEqual(claimed);
 	});
 
@@ -191,7 +206,10 @@ describe("who a caller is taken for", () => {
 	});
 
 	it("is known to be the person only in a terminal nobody else has used; elsewhere, one that names no Agent is not, with why", () => {
-		const terminal = tellCaller("local\tw1\tnone", THIS_MACHINE);
+		const terminal = tellCaller({
+			origin: "local\tw1\tnone",
+			machine: THIS_MACHINE,
+		});
 		expect(settled("local\tw1\tnone", { kind: "terminal" })).toEqual({
 			...terminal,
 			proof: { kind: "terminal" },
@@ -215,7 +233,10 @@ describe("who a caller is taken for", () => {
 			settled(`local\tw1\t${OTHER}`, { kind: "terminal" }).proof,
 		).toBeUndefined();
 		// A host's Agent comes through DevHub's ssh, which no PTY here started.
-		const there = tellCaller(`ssh:box\tw1\t${OTHER}`, machineOfHost("box"));
+		const there = tellCaller({
+			origin: `ssh:box\tw1\t${OTHER}`,
+			machine: machineOfHost("box"),
+		});
 		expect(
 			settledCaller(there, { kind: "elsewhere" }, () => undefined),
 		).toEqual(there);
@@ -252,7 +273,9 @@ describe("where who asks decides", () => {
 			"issue-assign",
 			"agent-resume",
 		])
-			expect(callerDecides({ verb } as never)).toBe(true);
+			expect(callerDecides(fakeOf<TellCommand>("TellCommand", { verb }))).toBe(
+				true,
+			);
 		expect(callerDecides({ verb: "agent-list" })).toBe(false);
 	});
 });

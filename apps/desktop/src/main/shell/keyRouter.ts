@@ -27,7 +27,11 @@
  * and what the window says of it (`setArmingObserver`).
  */
 
-import type { Binding, MainKeymap, Region } from "../../model/keybindings.js";
+import type {
+	Binding,
+	MainKeymap,
+	KeyRegion,
+} from "../../model/keybindings.js";
 import { SELECT_ENTRY_COMMANDS } from "../../model/commands.js";
 import type { Key } from "../../model/vimKeys.js";
 import type { ArmingListener } from "./chordInputSource.js";
@@ -40,7 +44,7 @@ export interface RoutedKey {
 	readonly modifier: boolean;
 	readonly isAutoRepeat: boolean;
 	/** Where the keyboard is: a region of the window's document, or none (another page). */
-	readonly region: Region | undefined;
+	readonly region: KeyRegion | undefined;
 }
 
 export type RouteDecision =
@@ -118,7 +122,7 @@ export class KeyRouter {
 	/** The digits that, typed after `keys`, select the row of the Sidebar they number. */
 	private digits(
 		keys: readonly Key[],
-		region: Region | undefined,
+		region: KeyRegion | undefined,
 	): readonly number[] {
 		return SELECT_ENTRY_COMMANDS.flatMap(({ id, ordinal }) => {
 			const next = this.keymap.lookup([...keys, String(ordinal)], region);

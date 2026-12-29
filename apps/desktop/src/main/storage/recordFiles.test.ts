@@ -22,6 +22,7 @@ const NOTES = {
 	called: "",
 	lost: "メモは空から始めます",
 	id: agentIdWritten,
+	written: (id: string) => id,
 	decode: (value: unknown) => value,
 };
 const LOCKED = {

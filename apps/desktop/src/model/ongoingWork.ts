@@ -14,13 +14,19 @@
  */
 
 import { RECENTLY_CLOSED_LABEL } from "./recentlyClosed.js";
-import { cutTo } from "./cutText.js";
+import { cutTo, firstSaid, NAME_CHARS } from "./cutText.js";
 import { isFollowedKind, type AgentProfile } from "./agentProfile.js";
 import type { Agent } from "./agent.js";
-import { goalGoesOn, type AgentGoal } from "./goal.js";
-import { loopGoesOn, type ShownLoop } from "./agentLoop.js";
+import type { Transcript } from "./conversation.js";
+import { goalGoesOn } from "./goal.js";
+import { loopGoesOn } from "./agentLoop.js";
+import { countedWords } from "./amounts.js";
 
-/** Lets a paused goal or loop go on (`StandingBar.tsx`). */
+/** What stands over an Agent's box and goes on by itself, as it is called. */
+export const STANDING_NAMES = { loop: "繰り返し", goal: "目標" } as const;
+
+/** Stops a goal or loop for a while, and lets it go on (`StandingBar.tsx`). */
+export const PAUSE_LABEL = "一時停止";
 export const RESUME_LABEL = "再開";
 
 /** Each by its first words; absent while there is none that goes on. */
@@ -33,19 +39,15 @@ export interface OngoingWork {
   readonly draftEnds?: true | undefined;
 }
 
-/** As much of it as names it. */
-const NAME_CHARS = 40;
-
 function nameOf(words: string): string {
-  const line = words.trim().split(/\r?\n/u, 1)[0]!;
+  const line = firstSaid(words);
   // The lines left out are a cut too.
   return cutTo(line === words.trim() ? line : `${line}…`, NAME_CHARS);
 }
 
-export function ongoingWork(of: {
-  readonly loop: ShownLoop | undefined;
-  readonly goal: AgentGoal | undefined;
-}): OngoingWork {
+export function ongoingWork(
+  of: Pick<Transcript, "loop" | "goal">,
+): OngoingWork {
   return {
     ...(of.loop !== undefined && loopGoesOn(of.loop)
       ? { loop: nameOf(of.loop.instruction) }
@@ -86,8 +88,8 @@ export function ongoingLoss(of: OngoingWork): LossWords | undefined {
       ", and ",
     ),
     shown: each(
-      (what, name) => `${what === "loop" ? "繰り返し" : "目標"}「${name}」`,
-      `まだ届いていないメッセージ ${String(undelivered)} 件`,
+      (what, name) => `${STANDING_NAMES[what]}「${name}」`,
+      countedWords("まだ届いていないメッセージ", undelivered ?? 0),
       "送っていない下書き",
       "と",
     ),
@@ -131,13 +133,13 @@ export function agentsComeBack(agents: readonly ClosingAgent[]): string {
 
 /**
  * How they are once their Agents are opened again; those of an Agent that
- * leaves no session to go on with (`resumableSession`) end here, as do the
+ * leaves no session to go on with (`closedSession`) end here, as do the
  * messages not delivered, whoever's.
  */
 export function ongoingReturns(agents: readonly ClosingAgent[]): string {
   const each = (of: typeof agents) => [
-    ...(of.some((one) => one.loop !== undefined) ? ["繰り返し"] : []),
-    ...(of.some((one) => one.goal !== undefined) ? ["目標"] : []),
+    ...(of.some((one) => one.loop !== undefined) ? [STANDING_NAMES.loop] : []),
+    ...(of.some((one) => one.goal !== undefined) ? [STANDING_NAMES.goal] : []),
   ];
   const back = agents.filter(comesBack);
   const claudes = back.some(
@@ -152,7 +154,7 @@ export function ongoingReturns(agents: readonly ClosingAgent[]): string {
   return [
     paused === ""
       ? ""
-      : `開き直すと、${paused}は一時停止していて、「${RESUME_LABEL}」を押すと続きます。`,
+      : `開き直すと、${paused}は${PAUSE_LABEL}していて、「${RESUME_LABEL}」を押すと続きます。`,
     claudes
       ? "Claude Code の目標は、開き直して次のメッセージを送ると続きます。"
       : "",

@@ -12,7 +12,7 @@
  */
 
 import { writeFileAtomic } from "../../model/atomicFile.js";
-import { readJsonFile, type Unread } from "./jsonFile.js";
+import { readJsonFile, type UnreadFile } from "./jsonFile.js";
 
 export interface PinnedForm<Entry> {
 	/** The name an entry is kept by. */
@@ -21,7 +21,7 @@ export interface PinnedForm<Entry> {
 	readonly decode: (value: unknown) => readonly Entry[];
 	readonly text: (entries: readonly Entry[]) => string;
 	/** What is said when it cannot be read: which file, and what to do. */
-	readonly refuse: (unread: Unread) => Error;
+	readonly refuse: (unread: UnreadFile) => Error;
 }
 
 export class PinnedFile<Entry> {
@@ -60,7 +60,8 @@ export class PinnedFile<Entry> {
 	}
 
 	#keep(entries: readonly Entry[]): void {
-		this.#read = entries;
+		// Held once it is on disk: one that could not be written is no pin.
 		writeFileAtomic(this.path, this.form.text(entries));
+		this.#read = entries;
 	}
 }

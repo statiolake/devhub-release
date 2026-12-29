@@ -10,11 +10,7 @@ import {
 	type JsonValue,
 } from "../../../../model/jsonValue.js";
 import { rawStart, type TranscriptWriter } from "../transcriptWriter.js";
-import {
-	ProtocolMismatch,
-	refusedLine,
-	placeKind,
-} from "../protocolAdapter.js";
+import { ProtocolMismatch, refusedLine } from "../protocolAdapter.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 import { TranscriptInvariantError } from "../../../../model/transcriptFold.js";
 
@@ -72,7 +68,7 @@ export class OddLines {
 		const type = rawTypeOf(line);
 		const kind =
 			error instanceof ProtocolMismatch
-				? `mismatch at ${placeKind(error.path)}`
+				? `mismatch at ${error.path.kind()}`
 				: error instanceof TranscriptInvariantError
 					? "transcript invariant"
 					: error instanceof Error

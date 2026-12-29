@@ -1,5 +1,6 @@
 import { isArgument } from "../agentProfile.js";
 import { isHomeOrAbsolutePath } from "../homePath.js";
+import { isByPath } from "../pathNames.js";
 import {
   setting,
   type ConfigTable,
@@ -11,7 +12,7 @@ import {
 export function programRefusal(value: string): ValueRefusal | undefined {
   if (!isArgument(value)) return { code: "invalid_string" };
   const valid =
-    isHomeOrAbsolutePath(value) || (value.length > 0 && !value.includes("/"));
+    isHomeOrAbsolutePath(value) || (value.length > 0 && !isByPath(value));
   return valid ? undefined : { code: "invalid_runtime" };
 }
 

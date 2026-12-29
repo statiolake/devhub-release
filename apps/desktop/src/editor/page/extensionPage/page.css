@@ -159,6 +159,22 @@
   flex: none;
 }
 
+/* One across the page's top ends before the pane's handle, in a split's
+   trailing part too. */
+.devhub-extension-page > [data-type="toolbar"]:first-child > .mac-toolbar,
+.devhub-extension-page
+  > .devhub-extension-page-split[data-direction="vertical"]:first-child
+  > .devhub-extension-page-pane:first-child
+  > [data-type="toolbar"]
+  > .mac-toolbar,
+.devhub-extension-page
+  > .devhub-extension-page-split:not([data-direction="vertical"]):first-child
+  > .devhub-extension-page-pane:last-child
+  > [data-type="toolbar"]
+  > .mac-toolbar {
+  padding-inline-end: var(--handle-room);
+}
+
 /* Words that start it stand where a paragraph's do. */
 .devhub-extension-page-region[data-type="toolbar"]
   .mac-toolbar-text:first-child {

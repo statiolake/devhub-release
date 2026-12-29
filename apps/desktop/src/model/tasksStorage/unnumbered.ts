@@ -58,6 +58,9 @@ export function badNumber(
   return seen.has(id) ? `its number ${String(id)} is another's too` : undefined;
 }
 
+/** The lists of troubles, as a file of any version names them. */
+export const TROUBLE_LISTS = ["bugReports", "troubles"] as const;
+
 /** The file `value`, of any version, without the records no number names, and those. */
 export function withoutUnnumbered(value: Stored): {
   readonly value: Stored;
@@ -105,7 +108,7 @@ export function withoutUnnumbered(value: Stored): {
   readList("escalations", "エスカレーション", "e", ({ taskId }) =>
     taskId === undefined && taskless ? undefined : badTask(taskId),
   );
-  for (const key of ["bugReports", "troubles"])
+  for (const key of TROUBLE_LISTS)
     readList(key, "困りごと", "b", ({ taskId }) =>
       taskId === 0 ? undefined : badTask(taskId),
     );

@@ -83,8 +83,8 @@ describe("an Agent as a page", () => {
 		const { port: agents } = port([agent(anAgentId("a"), "idle")]);
 		expect(agents.of).toBe("agent");
 		expect(await agents.pages(WS)).toEqual([{ id: "a", label: "Agent a" }]);
-		expect(agents.nameOf?.(WS, "a")).toBe("Agent a");
-		expect(agents.nameOf?.(WS, "gone")).toBeUndefined();
+		expect(agents.nameOf?.(WS, anAgentId("a"))).toBe("Agent a");
+		expect(agents.nameOf?.(WS, anAgentId("gone"))).toBeUndefined();
 	});
 
 	it("closes at once while stopping it interrupts nothing, and refuses with what a stop would interrupt", () => {
@@ -93,19 +93,27 @@ describe("an Agent as a page", () => {
 			agent(anAgentId("busy"), "working"),
 			agent(anAgentId("asking"), "waiting"),
 		]);
-		expect(agents.refusal(WS, { id: "idle", label: "" }, [])).toBeUndefined();
-		expect(agents.refusal(WS, { id: "busy", label: "" }, [])).toEqual({
+		expect(
+			agents.refusal(WS, { id: anAgentId("idle"), label: "" }, []),
+		).toBeUndefined();
+		expect(
+			agents.refusal(WS, { id: anAgentId("busy"), label: "" }, []),
+		).toEqual({
 			said: "a turn is in progress",
 			shown: "進行中のターン",
 			agent: { profile: { kind: "claude" } },
 		});
-		expect(agents.refusal(WS, { id: "asking", label: "" }, [])).toEqual({
+		expect(
+			agents.refusal(WS, { id: anAgentId("asking"), label: "" }, []),
+		).toEqual({
 			said: "it is waiting for an answer",
 			shown: "回答を待っている質問",
 			agent: { profile: { kind: "claude" } },
 		});
 		// An Agent that is gone has nothing left to interrupt.
-		expect(agents.refusal(WS, { id: "gone", label: "" }, [])).toBeUndefined();
+		expect(
+			agents.refusal(WS, { id: anAgentId("gone"), label: "" }, []),
+		).toBeUndefined();
 	});
 
 	it("refuses for a loop or a goal that goes on, whatever the turn does", () => {
@@ -113,12 +121,16 @@ describe("an Agent as a page", () => {
 			agent(anAgentId("idle"), "idle", { loop: "CI を見る" }),
 			agent(anAgentId("busy"), "working", { goal: "テストを通す" }),
 		]);
-		expect(agents.refusal(WS, { id: "idle", label: "" }, [])).toEqual({
+		expect(
+			agents.refusal(WS, { id: anAgentId("idle"), label: "" }, []),
+		).toEqual({
 			said: 'its loop "CI を見る" goes on',
 			shown: "繰り返し「CI を見る」",
 			agent: { loop: "CI を見る", profile: { kind: "claude" } },
 		});
-		expect(agents.refusal(WS, { id: "busy", label: "" }, [])).toEqual({
+		expect(
+			agents.refusal(WS, { id: anAgentId("busy"), label: "" }, []),
+		).toEqual({
 			said: 'a turn is in progress, and its goal "テストを通す" goes on',
 			shown: "進行中のターン、目標「テストを通す」",
 			agent: { goal: "テストを通す", profile: { kind: "claude" } },
@@ -127,8 +139,8 @@ describe("an Agent as a page", () => {
 
 	it("ends its page by stopping the Agent, and leaves one that is gone alone", async () => {
 		const { port: agents, stop } = port([agent(anAgentId("busy"), "working")]);
-		await agents.end(WS, "busy");
-		await agents.end(WS, "gone");
+		await agents.end(WS, anAgentId("busy"), true);
+		await agents.end(WS, anAgentId("gone"), true);
 		expect(stop.mock.calls).toEqual([["busy"]]);
 	});
 

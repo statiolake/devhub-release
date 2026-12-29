@@ -4,6 +4,7 @@
  * the file as it was.
  */
 
+import { edgeJson } from "../../model/plan.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -193,7 +194,7 @@ describe("a damaged file of an old version", () => {
 				version === 8 ? [] : ["kept"],
 			);
 			expect(store.gates().map((one) => one.id)).toEqual([1]);
-			expect(store.file.edges).toEqual([
+			expect(store.file.edges.map(edgeJson)).toEqual([
 				{ from: "g1", to: "t1" },
 				{ from: "t1", to: "t4" },
 			]);
@@ -292,7 +293,9 @@ describe("a damaged file of an old version", () => {
 		const { store, refused, migrated } = TaskStore.load(dir);
 		expect(store.tasks()).toEqual([]);
 		expect(refused?.summary).toContain("escalations.json");
-		expect(migrated?.join("\n")).toContain("題は 1 行にしてください");
+		expect(migrated?.join("\n")).toContain(
+			"題は制御文字のない 1 行にしてください",
+		);
 		expect(existsSync(join(dir, "escalations.json.migrated"))).toBe(true);
 	});
 });
@@ -347,7 +350,7 @@ describe("what is on disk of a record that did not read", () => {
 		).toEqual([4]);
 		expect(there("escalations/3")).toBe(true);
 		start(dir, (store) => {
-			store.close(taskId(2), { how: "完了" }, 10);
+			store.close(taskId(2), { what: "完了" }, 10);
 		});
 		start(dir);
 		expect(there("escalations/3")).toBe(true);
@@ -378,7 +381,7 @@ describe("what is on disk of a record that did not read", () => {
 		start(dir, (store) => {
 			const made = store.createTask({ title: "new" }, 10);
 			expect(made.id).toBe(3);
-			store.close(made.id, { how: "完了" }, 11);
+			store.close(made.id, { what: "完了" }, 11);
 			expect(store.nextEscalationId).toBe(4);
 		});
 		const again = start(dir);

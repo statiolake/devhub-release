@@ -1,9 +1,9 @@
 /**
  * Where an error a command said goes (`docs/editor.md` "Feedback"): the
  * Editor is a modern editor with Vim's keys, not Vim, so it says what VS
- * Code would say, where VS Code would say it. The engine still words its
- * errors as Vim does (`E486: …`, the core's tests read them); none of that
- * reaches the person as it is.
+ * Code would say, where VS Code would say it. An error of the engine's has
+ * Vim's number (`EditorError.code`), which says what it is and is never
+ * shown.
  *
  * 1. **Nothing** — not an error at all: the key just does nothing (`n` with
  *    no match, a mark that is not set, the end of the change list):
@@ -18,10 +18,12 @@
  *    text (`BufferFiles.askUnsaved`), its buttons the answers (保存して閉じる / 破棄して閉じる): the error names
  *    its buffer (`Message.unsaved`), and `lineOwner.ts` asks.
  *
- * The words shown are the error's own without Vim's code (`plainText`).
+ * The words shown are the error's first line that says something: a server's
+ * or a shell's error can be of more than a line has room for.
  */
 
-import { isNothingDone, vimError } from "../../model/vimErrors";
+import { firstSaid } from "../../model/cutText";
+import { isNothingDone, type EditorError } from "../../model/vimErrors";
 import { isSearchLine, type CmdlineKind } from "../core/cmdline";
 
 /** What ran: a command line typed after `:` `/` `?`, or keys (and what answers them later). */
@@ -32,18 +34,15 @@ export type Feedback =
   | { readonly kind: "line"; readonly text: string }
   | { readonly kind: "cursor"; readonly text: string };
 
-/** The words without Vim's code (`E486: `, `E: `). */
-export function plainText(text: string): string {
-  const first = text.split("\n")[0] ?? "";
-  return first.replace(/^[EW]\d*:\s*/u, "").trim();
-}
-
-/** Where `text`, an error a command said, goes (classes 1 to 3 above). */
-export function feedbackOf(text: string, origin: RanFrom): Feedback {
-  const plain = plainText(text);
-  if (text === vimError.interrupted) return { kind: "none" };
+/** Where `error`, which a command said, goes (classes 1 to 3 above). */
+export function feedbackOf(
+  { code, words }: EditorError,
+  origin: RanFrom,
+): Feedback {
+  const plain = firstSaid(words);
+  if (code === "interrupted") return { kind: "none" };
   if (origin === ":") return { kind: "line", text: plain };
-  if (isNothingDone(text)) return { kind: "none" };
+  if (isNothingDone(code)) return { kind: "none" };
   if (isSearchLine(origin)) return { kind: "line", text: plain };
   return { kind: "cursor", text: plain };
 }

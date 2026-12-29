@@ -16,12 +16,21 @@ import type {
   nodeFlags,
   part,
   server,
+  paletteEntry,
   taskEntry,
 } from "./manifestShape.js";
 import type { ShapeOf } from "./shape.js";
+import { goesUp, joinPath, tidyPath } from "../pathNames.js";
 
 /** The manifest's file, at the top of an extension's asset and of its unpacked directory. */
 export const MANIFEST_FILE = "manifest.json";
+
+/** One version of an extension: its repository's release of a tag. */
+export interface ExtensionRelease {
+  /** `owner/repo`: the extension's key wherever it is named. */
+  readonly repository: string;
+  readonly tag: string;
+}
 
 /** Every role a part can have (`docs/extensions.md`, "Roles"). */
 export const PART_ROLES = everyOf<PartRole>()(["ui", ...WORKSPACE_SIDES]);
@@ -62,11 +71,16 @@ export const DEVHUB_VERSION = "${devhub.version}";
 /** The extension's (its manifest's `version`). */
 export const EXTENSION_VERSION = "${extension.version}";
 
+/** The two directories a manifest's words may name, where its part runs. */
+export interface PlaceDirectories {
+  /** The Workspace's folder. */
+  readonly root: string;
+  /** The extension's unpacked directory. */
+  readonly extension: string;
+}
+
 /** `word` with the two directories it may start with or hold filled in. */
-export function placeWord(
-  word: string,
-  at: { readonly root: string; readonly extension: string },
-): string {
+export function placeWord(word: string, at: PlaceDirectories): string {
   return word
     .replaceAll(WORKSPACE_FOLDER, at.root)
     .replaceAll(EXTENSION_DIRECTORY, at.extension);
@@ -90,9 +104,16 @@ export type ServerDeclaration = ShapeOf<typeof server>;
 
 export type PartManifest = ShapeOf<ReturnType<typeof part>>;
 
+export type PaletteEntryManifest = ShapeOf<typeof paletteEntry>;
 export type TaskEntryManifest = ShapeOf<typeof taskEntry>;
 
 export type FileTreeEntryManifest = ShapeOf<typeof fileTreeEntry>;
+
+/** An extension's entries of one place of `command`, as that place offers them. */
+export interface ExtensionEntries<Entry> {
+  readonly repository: string;
+  readonly entries: readonly Entry[];
+}
 
 /** What the row a `command.fileTree` entry is offered on must be. */
 export const FILE_TREE_PATH_IS = ["file", "folder"] as const;
@@ -153,6 +174,48 @@ export function partsForEvent(
   return serving.length > 0 ? serving : present;
 }
 
+/** Whether `part` declares the language server `server`. */
+export function declaresServer(
+  part: PartManifest | undefined,
+  server: string,
+): boolean {
+  return part?.servers.some((one) => one.id === server) ?? false;
+}
+
+/** Whether a declared absolute `path`, however it is spelled, is in `root` or around it; from a `*` on it is whatever starts so, as Node reads it. */
+function reachesInto(path: string, root: string): boolean {
+  const star = path.indexOf("*");
+  const start = star < 0 ? path : path.slice(0, star);
+  const at = tidyPath(start);
+  return (
+    isWithin(at, root) ||
+    isWithin(root, at) ||
+    // `/a/b*` starts `/a/bc` too; `/a/b/*` does not.
+    (star >= 0 && !start.endsWith("/") && root.startsWith(at))
+  );
+}
+
+/** Where a path a part is granted is, as its machine says. */
+export interface GrantedPlace {
+  /** It is in the Workspace's folder, by its text, its real place or a link it passes. */
+  readonly inFolder: boolean;
+  /** Its real place, where it is a folder that is there. */
+  readonly at?: string;
+}
+
+/** Where `paths` are on the part's machine, seen from the Workspace's folder; undefined: that cannot be told. */
+export type GrantedPlaces = (
+  paths: readonly string[],
+) => Promise<readonly GrantedPlace[] | undefined>;
+
+/** A declared absolute path cut before the name a `*` of it is in: the folder that is asked about, and the rest. */
+function askable(path: string): readonly [folder: string, rest: string] {
+  const star = path.indexOf("*");
+  if (star < 0) return [path, ""];
+  const cut = path.lastIndexOf("/", star);
+  return [path.slice(0, cut) || "/", path.slice(cut + 1)];
+}
+
 /**
  * Whether a part can run the code of the Workspace's folder, by what it
  * declares: it is given the folder (`root`, as its place names it; a path of
@@ -160,19 +223,50 @@ export function partsForEvent(
  * (`node.exec`, or the terminal). Such a part starts only where the folder is
  * trusted, as a language server does; one that only reads and draws, or that
  * starts programs with nothing of the folder, starts anywhere.
+ *
+ * A path whose text does not say so is asked about on its machine (`placesOf`,
+ * whose rule is `main/trust/programPlaces.ts`'s); where that cannot be told,
+ * it counts as in the folder. The extension's own directory
+ * is DevHub's, wherever it is.
  */
-export function runsFolderCode(part: PartManifest, root: string): boolean {
+export async function runsFolderCode(
+  part: PartManifest,
+  root: string,
+  placesOf: GrantedPlaces,
+): Promise<boolean> {
   const { node } = part;
-  if (node === undefined) return false;
-  const given = [...node.fs.read, ...node.fs.write].some(
-    (path) =>
-      path === GIT_DIRECTORIES ||
-      path.startsWith(WORKSPACE_FOLDER) ||
-      isWithin(path, root) ||
-      isWithin(root, path),
-  );
+  if (
+    node === undefined ||
+    (node.exec.length === 0 && !part.capabilities.includes("terminal"))
+  )
+    return false;
+  const given = [...new Set([...node.fs.read, ...node.fs.write])];
+  if (
+    given.some(
+      (path) =>
+        path === GIT_DIRECTORIES ||
+        path.includes(WORKSPACE_FOLDER) ||
+        // Where a `..` leads is the file system's to say.
+        goesUp(path) ||
+        reachesInto(path, root),
+    )
+  )
+    return true;
+  const elsewhere = given
+    .filter((path) => !isWithin(path, EXTENSION_DIRECTORY))
+    .map(askable);
+  if (elsewhere.length === 0) return false;
+  const [folder, ...places] =
+    (await placesOf([root, ...elsewhere.map(([path]) => path)])) ?? [];
+  const real = folder?.at;
   return (
-    given && (node.exec.length > 0 || part.capabilities.includes("terminal"))
+    real === undefined ||
+    places.some(
+      ({ inFolder, at }, index) =>
+        inFolder ||
+        (at !== undefined &&
+          reachesInto(joinPath(at, elsewhere[index]![1]), real)),
+    )
   );
 }
 

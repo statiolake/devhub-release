@@ -56,15 +56,17 @@ export function projectsTooltip(boards: readonly ItemBoard[]): string {
   return `Projects: ${parts.join("; ")}`;
 }
 
+/** The scope of a GitHub token that reads Projects. */
+export const PROJECT_SCOPE = "read:project";
+
 /** What the person checks where GitHub does not show a card. */
-export const CARD_ACCESS_WORDS =
-  "トークンのスコープ（repo, read:project）と、リポジトリ・Project へのアクセス";
+export const CARD_ACCESS_WORDS = `トークンのスコープ（repo, ${PROJECT_SCOPE}）と、リポジトリ・Project へのアクセス`;
 
 /** What gives `gh`'s token the scope that reads Projects. */
-export const PROJECT_SCOPE_FIX = "run `gh auth refresh -s read:project`";
+export const PROJECT_SCOPE_FIX = `\`gh auth refresh -s ${PROJECT_SCOPE}\` を実行してください`;
 
 /** Shown in the tooltip when the token cannot read Projects. */
-export const PROJECT_SCOPE_HINT = `Project status unavailable: ${PROJECT_SCOPE_FIX}`;
+export const PROJECT_SCOPE_HINT = `Project を読めません。${PROJECT_SCOPE_FIX}`;
 
 /** GitHub colour name to a theme token (CSS variable name). */
 const COLOR_TOKENS: Readonly<Record<string, string>> = {

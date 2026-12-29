@@ -7,8 +7,10 @@
 
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { aSubagentInfo } from "../../model/conversation.testKit";
-import { NOTHING_SEARCHED, searchedFor } from "../find/lastSearch";
+import { NOTHING_SEARCHED } from "../../model/find";
+import { searchedFor } from "../find/lastSearch";
 import "@testing-library/jest-dom/vitest";
+import { readFileSync } from "node:fs";
 import {
   act,
   cleanup,
@@ -25,7 +27,7 @@ import { displayKeys } from "../../model/keyNotation";
 import { FindBar } from "../find/FindBar";
 import { KeysHere } from "../model/keysByLine";
 import { shedMotion, wearMotion } from "../motion.testKit";
-import { draw, entry } from "./surface.testKit";
+import { draw, entry, composerField } from "./surface.testKit";
 import {
   assistant,
   entryEvent,
@@ -33,6 +35,7 @@ import {
   foldedTranscript,
   user,
 } from "./transcripts.fixture";
+import { highlightsInJsdom } from "../highlight.testKit.js";
 
 /**
  * jsdom has no CSS Custom Highlight API: a registry that keeps what the page
@@ -48,16 +51,7 @@ function drawnBox(): DOMRect {
 beforeAll(() => {
   Element.prototype.getBoundingClientRect = drawnBox;
   Range.prototype.getBoundingClientRect = drawnBox;
-  Element.prototype.checkVisibility = () => true;
-  globalThis.Highlight = class extends Set<Range> {
-    constructor(...ranges: Range[]) {
-      super(ranges);
-    }
-  } as unknown as typeof Highlight;
-  Object.defineProperty(CSS, "highlights", {
-    value: highlights,
-    configurable: true,
-  });
+  highlightsInJsdom(highlights);
 });
 beforeEach(() => {
   highlights.clear();
@@ -85,10 +79,6 @@ function currentEntry(): string | undefined {
   )?.dataset.entryId;
 }
 
-function composer(): HTMLElement {
-  return screen.getByRole("textbox", { name: /メッセージ/ });
-}
-
 function field(): HTMLInputElement {
   return screen.getByRole("textbox", { name: "検索" });
 }
@@ -97,7 +87,7 @@ function press(target: Element, key: string, init: KeyboardEventInit = {}) {
   fireEvent.keyDown(target, { key, ...init });
 }
 
-function openFind(from: Element = composer()) {
+function openFind(from: Element = composerField()) {
   press(from, "f", { ...COMMAND_HELD });
 }
 
@@ -134,9 +124,16 @@ const BAR = {
 };
 
 describe("the find bar", () => {
+  it("paints its matches by names the stylesheet has", () => {
+    const css = readFileSync("src/shell/find/find.css", "utf8");
+    for (const name of [MATCH_HIGHLIGHT, CURRENT_HIGHLIGHT]) {
+      expect(css).toContain(`::highlight(${name})`);
+    }
+  });
+
   it("opens on Cmd+F in the composer, with the keyboard in its field, saying what it searches", async () => {
     draw(CONVERSATION);
-    composer().focus();
+    composerField().focus();
     openFind();
     expect(
       screen.getByRole("search", { name: "ページ内を検索" }),
@@ -182,7 +179,7 @@ describe("the find bar", () => {
     await counted("4 / 4");
     const bar = field();
     press(bar, "Escape");
-    expect(composer()).toHaveFocus();
+    expect(composerField()).toHaveFocus();
     expect(bar.closest("[inert]")).not.toBeNull();
     openFind();
     expect(field()).toBe(bar);
@@ -248,8 +245,8 @@ describe("the find bar", () => {
     openFind();
     search("parser");
     await counted("4 / 4");
-    composer().focus();
-    press(composer(), "F3");
+    composerField().focus();
+    press(composerField(), "F3");
     await counted("1 / 4");
     press(entry("a2"), "F3", { shiftKey: true });
     await counted("4 / 4");
@@ -293,7 +290,7 @@ describe("the find bar", () => {
       bubbles: true,
       cancelable: true,
     });
-    composer().dispatchEvent(event);
+    composerField().dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);
     expect(screen.queryByRole("search")).toBeNull();
   });
@@ -402,12 +399,12 @@ describe("the find bar", () => {
       state: { phase: "ready", turn: "running" },
     });
     const { actions } = draw(running);
-    composer().focus();
+    composerField().focus();
     openFind();
     search("parser");
     press(field(), "Escape");
     expect(screen.queryByRole("search")).toBeNull();
-    expect(composer()).toHaveFocus();
+    expect(composerField()).toHaveFocus();
     await waitFor(() => expect(marked(MATCH_HIGHLIGHT)).toEqual([]));
     expect(actions.interrupt).not.toHaveBeenCalled();
   });
@@ -428,7 +425,7 @@ describe("the find bar", () => {
     draw(CONVERSATION);
     openFind();
     search("parser");
-    composer().focus();
+    composerField().focus();
     openFind();
     expect(field()).toHaveFocus();
     expect(field().selectionStart).toBe(0);

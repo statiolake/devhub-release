@@ -16,15 +16,9 @@
  * engine has no message for it.
  */
 
+import type { CommandOutput } from "../../model/commandLine";
 import type { Engine } from "../core/engine";
 import { saysError, type EngineMessage } from "../core/engineCore";
-
-/** Output of more than one line, for its command's buffer. */
-export interface CommandOutput {
-  /** The command (`:ls`); a message no command named is `メッセージ`'s. */
-  readonly command: string;
-  readonly text: string;
-}
 
 /** The buffer of messages of more than one line that no command named. */
 export const MESSAGES_OUTPUT = "メッセージ";

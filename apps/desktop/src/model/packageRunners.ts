@@ -7,66 +7,68 @@
 
 import { baseName } from "./pathNames.js";
 
+/** The registries a package runner fetches from. */
+export type PackageEcosystem = "npm" | "pypi" | "docker";
+
 /** How a runner that fetches a package is read. */
 export interface PackageRunner {
   /** What it is called, however it was written (`npm x` is `npm exec`). */
   readonly name: string;
-  readonly ecosystem: "npm" | "pypi" | "docker";
+  readonly ecosystem: PackageEcosystem;
   /** The flags that name the package, before the first word does. */
   readonly packageFlags: readonly string[];
-  /** The flags that take a value, so the package is the first word that is not one. */
-  readonly valueFlags: ReadonlySet<string>;
+  /** Its other flags that take a value (`takesValue`). */
+  readonly otherValueFlags: readonly string[];
   /** It runs the copy in the project's `node_modules`, where there is one, before any from the registry. */
   readonly installedFirst?: true;
+  /** The flags that say where it takes the package from. */
+  readonly sourceFlags: readonly string[];
+  /** The variables that say so, by name. */
+  readonly sourceVariables: RegExp;
 }
 
-const NPM_FLAGS: Pick<PackageRunner, "ecosystem" | "packageFlags"> = {
+const NPM_FLAGS: Pick<
+  PackageRunner,
+  "ecosystem" | "packageFlags" | "sourceFlags" | "sourceVariables"
+> = {
   ecosystem: "npm",
   packageFlags: ["--package", "-p"],
+  sourceFlags: ["--registry", "--userconfig", "--globalconfig"],
+  sourceVariables: /registry|userconfig|globalconfig/iu,
 };
-const NPX_VALUES = new Set([
-  "-p",
-  "--package",
-  "-c",
-  "--call",
-  "-w",
-  "--workspace",
-]);
-
+const PYPI: Pick<PackageRunner, "ecosystem" | "sourceVariables"> = {
+  ecosystem: "pypi",
+  sourceVariables:
+    /^(?:UV|PIP)_.*(?:INDEX|FIND_LINKS|CONFIG|CONSTRAINT|OVERRIDE)/u,
+};
 const NPX: PackageRunner = {
   name: "npx",
   ...NPM_FLAGS,
-  valueFlags: NPX_VALUES,
+  otherValueFlags: ["-c", "--call", "-w", "--workspace"],
   installedFirst: true,
 };
 const NPM_EXEC: PackageRunner = { ...NPX, name: "npm exec" };
 const BUNX: PackageRunner = {
   name: "bunx",
   ...NPM_FLAGS,
-  valueFlags: new Set(["-p", "--package"]),
+  otherValueFlags: [],
   installedFirst: true,
 };
 const PNPM_DLX: PackageRunner = {
   name: "pnpm dlx",
   ...NPM_FLAGS,
-  valueFlags: new Set(["--package", "--allow-build"]),
+  otherValueFlags: ["--allow-build"],
 };
 const YARN_DLX: PackageRunner = {
   name: "yarn dlx",
   ...NPM_FLAGS,
-  valueFlags: new Set(["-p", "--package"]),
+  otherValueFlags: [],
 };
 const UVX: PackageRunner = {
   name: "uvx",
-  ecosystem: "pypi",
+  ...PYPI,
   packageFlags: ["--from"],
-  valueFlags: new Set([
-    "--from",
-    "--with",
-    "--with-editable",
-    "--with-requirements",
-    "--python",
-    "-p",
+  sourceFlags: [
     "--index",
     "--index-url",
     "--default-index",
@@ -77,27 +79,33 @@ const UVX: PackageRunner = {
     "--constraints",
     "-c",
     "--overrides",
-    "--cache-dir",
+    "--config-file",
     "--directory",
-  ]),
+    "--project",
+  ],
+  otherValueFlags: [
+    "--with",
+    "--with-editable",
+    "--with-requirements",
+    "--python",
+    "-p",
+    "--cache-dir",
+  ],
 };
 const PIPX_RUN: PackageRunner = {
   name: "pipx run",
-  ecosystem: "pypi",
+  ...PYPI,
   packageFlags: ["--spec"],
-  valueFlags: new Set([
-    "--spec",
-    "--python",
-    "--pip-args",
-    "--index-url",
-    "-i",
-  ]),
+  sourceFlags: ["--index-url", "-i", "--pip-args"],
+  otherValueFlags: ["--python"],
 };
 const DOCKER_RUN: PackageRunner = {
   name: "docker run",
   ecosystem: "docker",
   packageFlags: [],
-  valueFlags: new Set([
+  sourceFlags: [],
+  sourceVariables: /^(?:DOCKER|CONTAINER)_(?:HOST|CONTEXT|CONFIG|CONNECTION)$/u,
+  otherValueFlags: [
     "-e",
     "--env",
     "--env-file",
@@ -143,7 +151,7 @@ const DOCKER_RUN: PackageRunner = {
     "--dns",
     "--init-path",
     "--cidfile",
-  ]),
+  ],
 };
 
 /** A program and its words before what it runs. `project`: that is the project's own, a script or an installed program, and no package is fetched. */
@@ -176,20 +184,26 @@ const COMMANDS: readonly (readonly [
   ["podman run", DOCKER_RUN],
 ];
 
+/** Whether the word after `flag` is its value, so not what `runner` runs: what names the package or where it is taken from always has one. */
+export function takesValue(runner: PackageRunner, flag: string): boolean {
+  return [runner.packageFlags, runner.sourceFlags, runner.otherValueFlags].some(
+    (flags) => flags.includes(flag),
+  );
+}
+
+/** The runner a command line is of, and the words after it. */
+interface RunnerCalled {
+  readonly runs: PackageRunner | "project";
+  readonly rest: readonly string[];
+}
+
 /** Which runner `words` (a program, then its arguments) are of, and the words after it, any flag it was given before its verb among them. */
-export function runnerOf(words: readonly string[]):
-  | {
-      readonly runs: PackageRunner | "project";
-      readonly rest: readonly string[];
-    }
-  | undefined {
+export function runnerOf(words: readonly string[]): RunnerCalled | undefined {
   const [program, ...args] = words;
   if (program === undefined) return undefined;
   const name = baseName(program);
   // The one of the most words: `npm exec` before `npm`.
-  let best:
-    | { runs: PackageRunner | "project"; rest: string[]; verbs: number }
-    | undefined;
+  let best: (RunnerCalled & { readonly verbs: number }) | undefined;
   for (const [command, runs] of COMMANDS) {
     const [called, ...verbs] = command.split(" ");
     if (called !== name || (best !== undefined && best.verbs >= verbs.length))

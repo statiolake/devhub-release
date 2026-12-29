@@ -15,13 +15,15 @@
  * (`docs/agent-gui.md`, "A question on the side").
  */
 
+import type { AnsweredStep } from "../asideRequest.js";
+import { Place } from "../../../../model/place.js";
 import { unservedError } from "../unserved.js";
 import {
 	isJsonObject,
 	type JsonObject,
 	type JsonValue,
 } from "../../../../model/jsonValue.js";
-import { ProtocolMismatch } from "../protocolAdapter.js";
+import { type ProtocolCall, ProtocolMismatch } from "../protocolAdapter.js";
 import { ASK_PERMISSION, cancelLine, CANCELLED } from "./requests.js";
 import {
 	contentText,
@@ -33,18 +35,19 @@ import {
 	stringField,
 } from "./wire.js";
 import { asideFailed, ASIDE_NEEDS_TOOLS, ASK_ASIDE_AGAIN } from "../aside.js";
-import {
-	AsideForks,
-	type AsideCall,
-	type AsideForksPorts,
-} from "../asideForks.js";
+import { AsideForks, type AsideForksPorts } from "../asideForks.js";
+import { saidBy } from "../../../process/lineProcess.js";
 
 const FORK = "session/fork";
 
 /** What the agent replied to `method`. */
 function asObject(result: unknown, method: string): JsonObject {
 	if (!isJsonObject(result))
-		throw new ProtocolMismatch(`${method}.result`, "an object", undefined);
+		throw new ProtocolMismatch(
+			Place.of(`${method}.result`),
+			"an object",
+			undefined,
+		);
 	return result;
 }
 
@@ -80,14 +83,14 @@ export class AsideSessions extends AsideForks<AsidePrompt> {
 		return this.ports.agent();
 	}
 
-	protected forkCall({ session, cwd }: AsidePrompt): AsideCall {
+	protected forkCall({ session, cwd }: AsidePrompt): ProtocolCall {
 		return {
 			method: FORK,
 			params: { sessionId: session, cwd, mcpServers: [] },
 		};
 	}
 
-	protected turnCall({ message }: AsidePrompt, session: string): AsideCall {
+	protected turnCall({ message }: AsidePrompt, session: string): ProtocolCall {
 		return {
 			method: "session/prompt",
 			params: {
@@ -97,7 +100,7 @@ export class AsideSessions extends AsideForks<AsidePrompt> {
 		};
 	}
 
-	protected leaveCall(session: string): AsideCall | undefined {
+	protected leaveCall(session: string): ProtocolCall | undefined {
 		const method = this.ports.leave();
 		return method === undefined
 			? undefined
@@ -108,10 +111,10 @@ export class AsideSessions extends AsideForks<AsidePrompt> {
 		return sessionMade(asObject(result, FORK), FORK);
 	}
 
-	protected refused(step: "fork" | "turn", said: string): string {
+	protected refused(step: AnsweredStep, said: string): string {
 		const { agent } = this;
 		return step === "fork"
-			? `${agent} が会話を分岐できませんでした（${agent}: ${said}）。番の途中なら、終わってから${ASK_ASIDE_AGAIN}`
+			? `${agent} が会話を分岐できませんでした${saidBy(agent, said)}。番の途中なら、終わってから${ASK_ASIDE_AGAIN}`
 			: asideFailed(agent, said);
 	}
 

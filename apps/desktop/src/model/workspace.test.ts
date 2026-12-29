@@ -6,6 +6,7 @@ import { DomainErrorCode } from "./domainError.js";
 import { Workspace } from "./workspace.js";
 import { workspaceLocation } from "./location.js";
 import { codeOf } from "./domainError.testKit.js";
+import { localWorkspace } from "./workspaces.testKit.js";
 
 const UUID_A = "550e8400-e29b-41d4-a716-446655440000";
 const UUID_B = "550e8400-e29b-41d4-a716-446655440001";
@@ -32,10 +33,7 @@ describe("workspace lifecycle", () => {
 
   it("keeps agents when unavailable but refuses new ones", () => {
     const owner = workspaceId(UUID_A);
-    const workspace = new Workspace(
-      owner,
-      workspaceLocation({ kind: "local", path: "/dev/project" }),
-    );
+    const workspace = localWorkspace("/dev/project", owner);
     workspace.addAgent(
       Agent.create(agentId(UUID_B), owner, profile, 1, "starting"),
     );

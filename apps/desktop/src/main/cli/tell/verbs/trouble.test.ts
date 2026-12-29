@@ -58,7 +58,7 @@ describe("trouble", () => {
 	it("trouble new on a closed task is raised apart from it, and says so; one there never was is refused", async () => {
 		const { service, ports } = orchestrated();
 		const closed = ports.store.createTask({ title: "済んだ" }, 1);
-		ports.store.close(closed.id, { how: "完了" }, 2);
+		ports.store.close(closed.id, { what: "完了" }, 2);
 		const on = (task: string) =>
 			viaSocket(
 				service,
@@ -218,7 +218,7 @@ describe("trouble", () => {
 		// Nothing to revise: refused, saying so.
 		await expect(
 			run(["trouble", "edit", "1", "--title", "worktree を作れない"]),
-		).rejects.toThrow(/says that already/u);
+		).rejects.toThrow(/はもうその文面です/u);
 		expect(parseTellArguments(["trouble", "edit", "1"])).toMatchObject({
 			kind: "invalid",
 		});

@@ -20,12 +20,8 @@ import {
 } from "../../../model/noticeWords";
 import type { Point } from "../../../model/geometry";
 import type { OwnPlaces } from "../../../model/sidebarOrder";
-import type {
-  AgentWire,
-  AppIntentWire,
-  WorkspaceWire,
-} from "../../../ipc/appShell";
-import { formatDevhubLink, type DevhubLink } from "../../../model/devhubLink";
+import type { AgentWire, WorkspaceWire } from "../../../ipc/appShell";
+import { formatDevhubLink } from "../../../model/devhubLink";
 import { commandLabel, commandTitle } from "../../../model/commands";
 import { agentRestart } from "../../../model/agent";
 import {
@@ -35,10 +31,15 @@ import {
   workspaceOffers,
 } from "../../../model/rowOffers";
 import { isClosing } from "../../../model/close";
-import { openLinkMenu, type LinkMenuItem } from "../../conversation/linkMenu";
+import {
+  copyLinkItems,
+  openLinkMenu,
+  type LinkMenuItem,
+} from "../../conversation/linkMenu";
 import { documentModel } from "../../model/documentModel";
 import { shellBridge } from "../../window/bridge";
 import { CLOSE_WORKSPACE } from "../../../model/closing";
+import type { RowContextValue } from "./rowContext";
 
 /**
  * Put a `devhub:` link to a row on the clipboard: canonical, or as
@@ -47,30 +48,6 @@ import { CLOSE_WORKSPACE } from "../../../model/closing";
  * selection.
  */
 export type CopyLink = (link: string, markdown: boolean) => void;
-
-/** Copy Link and Copy Markdown Link, for one place. */
-export function copyLinkItems(
-  link: DevhubLink,
-  copyLink: CopyLink,
-): RowMenuItem[] {
-  const text = formatDevhubLink(link);
-  return [
-    {
-      id: "copy_link",
-      label: commandTitle("copy_link"),
-      run: () => {
-        copyLink(text, false);
-      },
-    },
-    {
-      id: "copy_markdown_link",
-      label: commandTitle("copy_markdown_link"),
-      run: () => {
-        copyLink(text, true);
-      },
-    },
-  ];
-}
 
 /**
  * One item. `separatorBefore`: it stands apart from what is above, as the
@@ -84,14 +61,12 @@ export type RowMenuItem = Omit<LinkMenuItem, "copyKey">;
  * up is said.
  */
 export function openRowMenu(items: readonly RowMenuItem[], at: Point): void {
-  openLinkMenu(
-    items,
-    at,
-    (request) => shellBridge().showContextMenu(request),
-    (error) => {
+  openLinkMenu(items, at, {
+    showContextMenu: (request) => shellBridge().showContextMenu(request),
+    reportFailure: (error) => {
       documentModel().raise(error);
     },
-  );
+  });
 }
 
 /**
@@ -112,7 +87,7 @@ export function workspaceMenuItems(
     /** Which rows are DevHub's own (the snapshot). */
     readonly places: OwnPlaces;
     /** Raise an intent: `set_workspace_managed`, as the chord does. */
-    readonly dispatch: (intent: AppIntentWire) => void;
+    readonly dispatch: RowContextValue["dispatch"];
     /** Copy Link: absent, the menu has none. */
     readonly copyLink?: CopyLink;
     /** Attach Container…: main asks which, on the Workspace's machine. */
@@ -170,7 +145,7 @@ export function workspaceMenuItems(
     if (actions.copyLink !== undefined)
       items.push(
         ...copyLinkItems(
-          { kind: "workspace", workspace: workspace.id },
+          formatDevhubLink({ kind: "workspace", workspace: workspace.id }),
           actions.copyLink,
         ),
       );
@@ -201,7 +176,7 @@ export function groupAgentItem(
   return {
     id: "group",
     // The ellipsis: a question follows.
-    label: "グループにする…",
+    label: commandLabel("group_agent"),
     run: () => {
       shellBridge().chooseGrouping(agentId).catch(failed);
     },
@@ -229,7 +204,7 @@ export function groupAgentItem(
  */
 export function agentMenuItems(
   agent: AgentWire,
-  dispatch: (intent: AppIntentWire) => void,
+  dispatch: RowContextValue["dispatch"],
   onRename: (agent: AgentWire) => void,
   onOpenCli: (agent: AgentWire) => void,
   copyLink?: CopyLink,
@@ -248,7 +223,7 @@ export function agentMenuItems(
   if (!agent.drawn.unread) {
     items.push({
       id: "unread",
-      label: "未読にする",
+      label: commandLabel("mark_agent_unread"),
       run: () => {
         dispatch({ type: "mark_agent_unread", agentId: agent.id });
       },
@@ -290,7 +265,12 @@ export function agentMenuItems(
       },
     });
   if (copyLink !== undefined)
-    items.push(...copyLinkItems({ kind: "agent", agent: agent.id }, copyLink));
+    items.push(
+      ...copyLinkItems(
+        formatDevhubLink({ kind: "agent", agent: agent.id }),
+        copyLink,
+      ),
+    );
   if (!isClosing(agent)) {
     items.push({
       id: "close",

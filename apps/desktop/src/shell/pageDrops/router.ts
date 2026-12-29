@@ -14,7 +14,7 @@
  * - **Let go**, the page carries it out (`Taking.take`), files with their
  *   paths read first (`webUtils.getPathForFile` for the OS's, the row's own
  *   for the tree's). What it could not do is said as the page's notice, with
- *   why (a failure that is a bug: said plainly, its words logged); the last
+ *   why (a failure that is a bug: said plainly, its words to be copied); the last
  *   said replaces the one before.
  * - **The two roads here.** What the browser drags is heard in the whole
  *   document (`listenPageDrops`). A pane is dragged by the layout, which
@@ -49,8 +49,7 @@ import {
   type Taking,
   type TreeRowDrag,
 } from "./registry";
-import { failureStack, drawnFailure } from "../../model/failure";
-import { failureHeadline, spokenFailure } from "../failure";
+import { failureNotice } from "../failure";
 import type { Wording } from "../../model/notice";
 
 /** The notice a page's drop says under. */
@@ -78,25 +77,7 @@ function say(page: string, said: Wording): void {
 
 /** A failure of a page's drop, said as its notice: in the person's words, else what went wrong. */
 function sayFailure(page: string, error: unknown): void {
-  const spoken = spokenFailure(error);
-  if (spoken !== undefined) {
-    const summary = failureHeadline(spoken);
-    const { level, detail } = drawnFailure(spoken);
-    say(page, {
-      level,
-      summary,
-      detail: detail === summary ? undefined : detail,
-    });
-    return;
-  }
-  // A program's own words are for a bug report: the log's, not the band's.
-  console.error("[devhub] a page's drop failed", failureStack(error));
-  say(page, {
-    level: "error",
-    summary: "ドロップしたものを受け取れませんでした",
-    detail:
-      "もう一度ドロップしてください。続くときは DevHub のログに理由があります。",
-  });
+  say(page, failureNotice(error, "ドロップしたものを受け取れませんでした。"));
 }
 
 /** What a page says of a drag over it. */
@@ -349,7 +330,7 @@ export function listenPageDrops(ports: {
     if (entries.length === 0) {
       say(drag.page, {
         level: "error",
-        summary: "ドロップしたものにはこのマシンのパスがありません",
+        summary: "ドロップしたものにはこのマシンのパスがありません。",
       });
       return;
     }

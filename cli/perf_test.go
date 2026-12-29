@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,17 +18,16 @@ import (
 // socket is a second ssh channel and a round trip.
 func TestTellAsksAgainOnTheSameConnection(t *testing.T) {
 	socket := shortSocket(t)
-	listener, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
 	var connections atomic.Int32
 	var lines []map[string]any
 	done := make(chan struct{})
-	serve := func(connection net.Conn) {
+	serve(t, socket, func(connection net.Conn) {
+		// The first connection is answered; any further one is counted, and
+		// refused.
+		if connections.Add(1) != 1 {
+			return
+		}
 		defer close(done)
-		defer connection.Close()
 		reader := bufio.NewReader(connection)
 		for _, reply := range []string{
 			`{"ok":false,"message":"send it","stdin":true}`,
@@ -42,22 +42,7 @@ func TestTellAsksAgainOnTheSameConnection(t *testing.T) {
 			lines = append(lines, request)
 			connection.Write([]byte(reply + "\n"))
 		}
-	}
-	go func() {
-		// The first connection is answered; any further one is counted, and
-		// refused.
-		for {
-			connection, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			if connections.Add(1) == 1 {
-				go serve(connection)
-			} else {
-				connection.Close()
-			}
-		}
-	}()
+	})
 	code, stdout, stderr := run(t, []string{"--tell", "agent", "send", "A1", "--text", "-"}, localEnv(socket), "hello\n", false)
 	<-done
 	if code != 0 || stdout != "sent\n" {
@@ -125,12 +110,50 @@ func TestTheLaunchPollIsShort(t *testing.T) {
 func TestWaitPingsLessOftenThanItLooks(t *testing.T) {
 	looks, pings := 0, 0
 	err := WaitForClose(WaitWorld{
-		MarkerExists:  func() bool { looks++; return looks <= 20 },
-		DevhubAnswers: func() bool { pings++; return true },
-		Pause:         func(time.Duration) {},
+		MarkerExists: func() bool { looks++; return looks <= 20 },
+		Devhub:       func() Presence { pings++; return Running },
+		Pause:        func(time.Duration) {},
+		Now:          time.Now,
 	})
 	if err != nil || looks != 21 || pings != 3 {
 		t.Errorf("err %v looks %d pings %d", err, looks, pings)
+	}
+}
+
+// A DevHub that does not answer for a moment still has the file open; one that
+// takes no connection has not.
+func TestWaitOutlastsASilenceAndNotAnEnd(t *testing.T) {
+	for _, one := range []struct {
+		found  Presence
+		silent time.Duration
+		ends   bool
+	}{
+		{Silent, WaitSilence - time.Second, false},
+		{Silent, WaitSilence + WaitPoll*WaitPingEvery, true},
+		{Nobody, WaitPoll, true},
+		{Starting, WaitPoll, true},
+	} {
+		now := time.Unix(0, 0)
+		err := WaitForClose(WaitWorld{
+			MarkerExists: func() bool { return now.Sub(time.Unix(0, 0)) < one.silent },
+			Devhub:       func() Presence { return one.found },
+			Pause:        func(poll time.Duration) { now = now.Add(poll) },
+			Now:          func() time.Time { return now },
+		})
+		if (err != nil) != one.ends {
+			t.Errorf("%v for %s: %v", one.found, one.silent, err)
+		}
+	}
+}
+
+// A marker that cannot be looked at does not say that the file was closed.
+func TestAMarkerThatCannotBeReadIsNotGone(t *testing.T) {
+	notAFolder := filepath.Join(t.TempDir(), strings.Repeat("x", 300))
+	if !MarkerWorld(notAFolder, "/nowhere").MarkerExists() {
+		t.Error("a marker that cannot be looked at is taken for closed")
+	}
+	if MarkerWorld(filepath.Join(t.TempDir(), "marker"), "/nowhere").MarkerExists() {
+		t.Error("a marker that is gone is taken for there")
 	}
 }
 

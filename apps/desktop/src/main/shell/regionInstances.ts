@@ -42,7 +42,7 @@ export class RegionGone extends Error {
 }
 
 /** The document its regions are told through. */
-type RegionDocument = DocumentTarget & StateOutbox;
+export type RegionDocument = DocumentTarget & StateOutbox;
 
 export class RegionInstance implements StateOutbox {
 	private ended = false;

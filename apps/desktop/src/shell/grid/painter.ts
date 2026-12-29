@@ -19,11 +19,13 @@
  * draws its glyphs on their ground for the same reason).
  */
 
+import type { Size } from "../../model/geometry";
 import { clamp } from "../../model/clamp";
 import type { MonospaceFont } from "../../model/fontFamily";
 import type { PreeditLayout } from "./preeditLayout";
 import type { Grid, GridChanges, GridView, HlAttr, GridState } from "./state";
-import { isTail, isWide, type CellSpan } from "./cursorInk";
+import type { CellSpan } from "../../model/terminalSelection";
+import { isTail, isWide } from "./cursorInk";
 import { over, parseCssColor, type Rgb } from "../../model/themes/color";
 import { devicePixels, onPixel, cssZoom } from "../cssZoom";
 import { reducedMotion } from "../reducedMotion";
@@ -78,13 +80,8 @@ export function thickenWidth(
   return thicken === true ? THICKEN_DEVICE_PX / Math.max(1, dpr) : 0;
 }
 
-/** A cell's size, in CSS pixels. */
-export interface CellMetrics {
-  readonly width: number;
-  readonly height: number;
-}
-
-export interface Metrics extends CellMetrics {
+/** A cell's size, in CSS pixels, and where its text stands in it. */
+export interface Metrics extends Size {
   readonly baseline: number;
   /** The font's own advance; `width` is it on whole device pixels. */
   readonly advance: number;
@@ -342,11 +339,8 @@ interface Face {
  */
 const SAME_ADVANCE = 0.001;
 
-/** Cells of one style in a row: columns `start` to `end` (end excluded). */
-interface Run {
-  readonly row: number;
-  readonly start: number;
-  readonly end: number;
+/** Cells of one style in a row. */
+interface Run extends CellSpan {
   readonly hl: number;
 }
 
@@ -748,7 +742,7 @@ export class GridPainter {
       const hl = grid.hls[base + start];
       let end = start + 1;
       while (end < col1 && grid.hls[base + end] === hl) end += 1;
-      runs.push({ row, start, end, hl });
+      runs.push({ row, col0: start, col1: end, hl });
       start = end;
     }
     return runs;
@@ -790,7 +784,7 @@ export class GridPainter {
     for (const shape of shapes) {
       if (shape.kind === "rect") {
         ctx.globalAlpha = shape.alpha ?? 1;
-        ctx.fillRect(shape.x, shape.y, shape.w, shape.h);
+        ctx.fillRect(shape.x, shape.y, shape.width, shape.height);
         ctx.globalAlpha = 1;
         continue;
       }
@@ -896,7 +890,7 @@ export class GridPainter {
     const { state } = this.view;
     const { bg } = resolveColors(state.hl.get(run.hl), state.defaults);
     ctx.fillStyle = cssColor(bg);
-    ctx.fillRect(run.start * cw, y, (run.end - run.start) * cw, ch);
+    ctx.fillRect(run.col0 * cw, y, (run.col1 - run.col0) * cw, ch);
   }
 
   /** One stroke of `strokesFor`, in the current stroke style. */
@@ -976,7 +970,7 @@ export class GridPainter {
   private paintRun(
     ctx: CanvasRenderingContext2D,
     grid: Grid,
-    { row, start, end, hl }: Run,
+    { row, col0: start, col1: end, hl }: Run,
     y: number,
     ink: number | undefined,
   ): void {
@@ -1041,7 +1035,7 @@ export class GridPainter {
             ? undefined
             : glyphShapes(
                 c,
-                { x: col * cw, y, w: cells * cw, h: ch },
+                { x: col * cw, y, width: cells * cw, height: ch },
                 this.dpr,
                 this.font.size,
               );

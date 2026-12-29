@@ -9,6 +9,7 @@
  * whether the page is served or not, so turning it off signs nobody out.
  */
 
+import { PHONE_PAGE } from "../../model/settingsSections.js";
 import { networkInterfaces } from "node:os";
 import type { WebConfig } from "../../model/configTables/web.js";
 import type { RunningSettings } from "../shell/runningSettings.js";
@@ -21,8 +22,10 @@ import {
 } from "./webServer.js";
 import type { WebSignInState } from "./webSignIn.js";
 import { failureReason } from "../failureReason.js";
-import { type TomlPath, samePath } from "../../model/tomlPath.js";
+import type { TomlPath } from "../../model/tomlPath.js";
+import { isProblemAt } from "../../model/configError.js";
 import { Listeners } from "../../model/listeners.js";
+import { inTurn, turnsOver, type Turns } from "../../model/inTurn.js";
 
 /** The setting a page is served on another address by. */
 const WEB_HOST: TomlPath = ["web", "host"];
@@ -53,7 +56,7 @@ export class PhonePage {
 	 * The turns, one after another: a server is stopped before the next one
 	 * takes its port. The first is taken once the build is read.
 	 */
-	#turn: Promise<void>;
+	readonly #turns: Turns<this> = new Map();
 	#closed = false;
 	readonly #listeners = new Listeners<() => void>();
 	#looking: ReturnType<typeof setInterval> | undefined;
@@ -67,10 +70,7 @@ export class PhonePage {
 		this.#options = options;
 		this.#build = builtPage(options.shellRoot).then(buildOf);
 		// Why it could not be read is said when the page is to be served.
-		this.#turn = this.#build.then(
-			() => undefined,
-			() => undefined,
-		);
+		inTurn(this.#turns, this, () => this.#build).catch(() => undefined);
 	}
 
 	/** Served as the settings say, from now on. Resolves once it is, or its problem is known. */
@@ -104,12 +104,12 @@ export class PhonePage {
 
 	/** What Settings → Phone is drawn from, once what was last set is done. */
 	async state(): Promise<WebSignInState> {
-		await this.#turn;
+		await turnsOver(this.#turns, this);
 		const { settings, sessions } = this.#options;
 		const config = settings.config.web;
 		const hostRefused = settings
 			.leftOut()
-			.find(({ path }) => path !== undefined && samePath(path, WEB_HOST))?.hint;
+			.find((one) => isProblemAt(one, WEB_HOST))?.hint;
 		return {
 			config,
 			sessions,
@@ -128,7 +128,7 @@ export class PhonePage {
 
 	/** A turn: each goes by the settings of its own moment, not of its asking. */
 	#follow(): Promise<void> {
-		this.#turn = this.#turn.then(async () => {
+		const turn = inTurn(this.#turns, this, async () => {
 			const { enabled, host, port } = this.#options.settings.config.web;
 			const wanted =
 				enabled && !this.#closed
@@ -143,7 +143,7 @@ export class PhonePage {
 		});
 		// `state` waits for the turn, so whoever reads it now reads it after.
 		this.#listeners.tell();
-		return this.#turn;
+		return turn;
 	}
 
 	/** Served on `wanted` alone, or not at all. Never rejects. */
@@ -162,7 +162,7 @@ export class PhonePage {
 			});
 			this.#running = { on: wanted, server };
 		} catch (error) {
-			this.#problem = `スマートフォン用ページを${wanted === undefined ? "停止" : "開始"}できませんでした: ${failureReason(error, "the page for a phone is not served as the settings say")}`;
+			this.#problem = `${PHONE_PAGE}を${wanted === undefined ? "停止" : "開始"}できませんでした: ${failureReason(error, "the page for a phone is not served as the settings say")}`;
 		}
 	}
 }

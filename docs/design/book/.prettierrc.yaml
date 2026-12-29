@@ -1,0 +1,4 @@
+# The book's pages are laid out by hand to be read beside the page they draw,
+# and drawn.js and drawn.css are as `pnpm book` writes them. Prettier leaves a
+# file with no pragma as it is, from whatever folder it is run.
+requirePragma: true

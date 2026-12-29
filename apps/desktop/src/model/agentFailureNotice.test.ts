@@ -3,7 +3,7 @@
  * the remedies it offers, which main carries out (`answerAgentFailure`).
  */
 
-import { aWorkspaceId, anAgentId } from "./ids.testKit.js";
+import { aWorkspaceId, anAgentId, anAgentProfileId } from "./ids.testKit.js";
 import { agentRow } from "../ipc/appShell.testKit.js";
 import { agentProfileId } from "./ids.js";
 import { describe, expect, it } from "vitest";
@@ -19,7 +19,11 @@ function agent(more: Partial<AgentWire> = {}): AgentWire {
   return agentRow("agent-1", aWorkspaceId("workspace-1"), {
     name: "Codex 1",
     ordinal: 1,
-    profile: { id: "codex", kind: "codex", chosenModel: undefined },
+    profile: {
+      id: anAgentProfileId("codex"),
+      kind: "codex",
+      chosenModel: undefined,
+    },
     drawn: { status: "error", unread: undefined },
     ...more,
   });
@@ -35,6 +39,26 @@ const remedies = (failure: AgentFailureStateWire, more?: Partial<AgentWire>) =>
   said(failure, more).remedies.map((one) => one.remedy);
 
 describe("an Agent's failure notice", () => {
+  it("is no error where the person did not let it start, and offers to ask again", () => {
+    const reason = bothRead(
+      "/srv/api を信頼しなかったため、始めませんでした。",
+    );
+    const more = { launch: { kind: "failed" as const } };
+    const notice = said({ code: "declined", reason }, more);
+    expect(notice).toMatchObject({
+      level: "info",
+      summary: "起動していない",
+      detail: reason.shown,
+    });
+    expect(notice.remedies.map((one) => one.remedy)).toEqual([
+      "start_again",
+      "close",
+    ]);
+    expect(said({ code: "request_refused", reason }, more).level).toBe(
+      undefined,
+    );
+  });
+
   it("is keyed by its Agent alone: a failure that changes updates it in place", () => {
     expect(agentFailureKey(anAgentId("agent-1"))).toBe("agent-failure:agent-1");
   });
@@ -155,13 +179,13 @@ describe("what a failure's notice offers", () => {
     expect(
       remedies({
         code: "machine_sign_in",
-        signIn: { state: "waiting", host: "devbox", url: "https://x" },
+        signIn: { kind: "waiting", host: "devbox", url: "https://x" },
       }),
     ).toEqual([]);
     const failed = said({
       code: "machine_sign_in",
       reason: bothRead("サインインが完了しませんでした。"),
-      signIn: { state: "failed", host: "devbox" },
+      signIn: { kind: "failed", host: "devbox" },
     });
     expect(failed.remedies.map((one) => one.remedy)).toEqual(["start_again"]);
     expect(failed.detail).toContain("サインインが完了しませんでした。");

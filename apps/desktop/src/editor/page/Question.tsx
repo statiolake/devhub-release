@@ -43,7 +43,7 @@ function QuestionGlyph() {
   );
 }
 
-export function Question({
+export function EditorQuestion({
   area,
   question,
 }: {

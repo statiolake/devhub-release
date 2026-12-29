@@ -163,11 +163,6 @@ export class WheelMomentum {
     this.at = now;
   }
 
-  /** The velocity (px/ms, signed). */
-  velocity(): number {
-    return this.dir * this.rate;
-  }
-
   /** The momentum's time constant (ms), fitted to how its speed has decayed. */
   tau(): number {
     const pts = this.rates.filter((r) => r.rate > 0);

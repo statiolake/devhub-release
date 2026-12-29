@@ -22,8 +22,12 @@
 
 import { graphemes } from "../../../model/graphemes";
 import type { HookContext, InsertContext } from "../context";
-import type { AcceptedItem } from "../languageFeatures";
-import { serves } from "../languageFeatures";
+import {
+  type MenuOpening,
+  type AcceptedItem,
+  serves,
+  triggerTyped,
+} from "../languageFeatures";
 import {
   autocomplete,
   completionDocumentation,
@@ -35,10 +39,9 @@ import { charClassAt, ScriptClass } from "../text";
 import { leavesInsert } from "../types";
 
 /** How the menu opens: the settings `editor.completion.documentation` and `editor.completion.preselect`. */
-function shown(ctx: HookContext | InsertContext): {
-  readonly popup: boolean;
-  readonly preselect: boolean;
-} {
+function shown(
+  ctx: HookContext | InsertContext,
+): Pick<MenuOpening, "popup" | "preselect"> {
   return {
     popup: ctx.option(completionDocumentation),
     preselect: ctx.option(preselect),
@@ -157,8 +160,8 @@ function opensOn(
 ): { readonly trigger?: string } | undefined {
   const last = graphemes(text).at(-1)?.text;
   if (last === undefined) return undefined;
-  if (ctx.features.triggerCharacters("completion").includes(last))
-    return { trigger: last };
+  const trigger = triggerTyped(ctx.features, "completion", text);
+  if (trigger !== undefined) return { trigger };
   if (ctx.menu.visible()) return undefined;
   const cls = charClassAt(last, 0, false);
   return cls === ScriptClass.Blank || cls === ScriptClass.Punctuation

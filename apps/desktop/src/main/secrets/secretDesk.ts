@@ -58,6 +58,7 @@ import {
 	typedLoginName,
 	type LoginBook,
 	type LoginRecord,
+	isLoginOf,
 } from "./logins.js";
 import type { RecordsSeen } from "./secretRecords.js";
 import {
@@ -74,7 +75,13 @@ import {
 	type RememberedPassphrase,
 } from "./ssh/passphrases.js";
 import { SshKeyRefused, type HeldKey } from "./ssh/sshKeys.js";
-import { expandHome } from "../../model/homePath.js";
+import {
+	expandHome,
+	ABSOLUTE_OR_BELOW_HOME_WORDS,
+} from "../../model/homePath.js";
+import type { SecretsWiringPorts } from "../shell/secretsWiring.js";
+import type { Credentials } from "./credentials.js";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
 const CHANGED_IN_1PASSWORD = "入れ替えも削除も 1Password で行う。";
 
@@ -101,7 +108,7 @@ export interface SecretDeskPorts {
 	/** Every place that names a secret now: the settings', the open Agents'. */
 	uses(): readonly NamedSecret[];
 	/** `[credentials] sources`. */
-	sources(): readonly string[];
+	readonly sources: Credentials["sources"];
 	/** The namespace a login typed here is kept in. */
 	loginNamespace(): string;
 	/** `[claude] api_keys`. */
@@ -118,7 +125,7 @@ export interface SecretDeskPorts {
 		/** In front, at the シークレット page. */
 		open(): void;
 		close(): void;
-		openUrl(url: string): Promise<void>;
+		readonly openUrl: SecretsWiringPorts["openLink"];
 	};
 	/** The store changed: every holder of a value looks again (`SecretsWiring.changed`). */
 	changed(): void;
@@ -165,6 +172,7 @@ export class SecretDesk {
 		const { title, without } = this.#words(ref);
 		this.#ports.notices.report({
 			key: noticeKey(ref),
+			kind: "secret-missing",
 			summary: `シークレットが登録されていません: ${title}`,
 			detail: `登録するまで、${without.length === 0 ? "これを使うところは動きません" : without.join("。")}。`,
 			actions: [
@@ -390,7 +398,7 @@ export class SecretDesk {
 					.find((one) => one.ref.uri === ref.uri);
 				if (record === undefined)
 					throw new Refusal(
-						"どの鍵のパスフレーズかの記録がないので、入れ替えられません。何も変えていません。削除して、鍵のファイルを指定して登録し直してください。",
+						`${NO_KEY_RECORD}ので、入れ替えられません。何も変えていません。${REGISTER_AGAIN}してください。`,
 					);
 				return this.#keepPassphrase(record.file, value);
 			}
@@ -424,7 +432,7 @@ export class SecretDesk {
 			throw new Refusal(`ユーザー ID が空です。${SAVED_NOTHING}`);
 		const twin = this.#ports.logins
 			.list()
-			.find((one) => one.user === user && one.origins.includes(parsed.origin));
+			.find((one) => isLoginOf(one, { user, origin: parsed.origin }));
 		const namespace = this.#ports.loginNamespace();
 		if (
 			twin !== undefined &&
@@ -452,9 +460,9 @@ export class SecretDesk {
 		file: string,
 		passphrase: SecretValue,
 	): Promise<string> {
-		if (!file.startsWith("/"))
+		if (!isAbsolutePath(file))
 			throw new Refusal(
-				`鍵のファイルは / か ~/ から始まるパスで書いてください。${SAVED_NOTHING}`,
+				`鍵のファイルは${ABSOLUTE_OR_BELOW_HOME_WORDS}で書いてください。${SAVED_NOTHING}`,
 			);
 		let key: HeldKey;
 		try {
@@ -492,7 +500,7 @@ export class SecretDesk {
 	}
 
 	/** What `ref` is, and what does not work without it. */
-	#words(ref: string): { title: string; without: readonly string[] } {
+	#words(ref: string): Pick<SecretRowWire, "title" | "without"> {
 		// While the logins cannot be read it is said by its reference: that they
 		// cannot is a notice of its own.
 		const login = this.#ports.logins
@@ -666,9 +674,11 @@ export class SecretDesk {
 	}
 }
 
+const NO_KEY_RECORD = "どの鍵のパスフレーズかの記録がない";
+const REGISTER_AGAIN = "削除して、鍵のファイルを指定して再登録";
+
 /** A passphrase in the store that no record says the key of, as its row says it. */
-const ORPHAN =
-	"どの鍵のパスフレーズかの記録がなく、使われない。削除して、鍵のファイルを指定して登録し直す。";
+const ORPHAN = `${NO_KEY_RECORD}ので使われない。${REGISTER_AGAIN}する。`;
 
 /** The same, while the record is there and cannot be read. */
 const UNREAD_RECORD =
@@ -704,7 +714,7 @@ function storeWords(label: StoreLabel): string {
 function namedWords(
 	ref: string,
 	uses: readonly SecretUse[],
-): { title: string; note: string } {
+): Required<Pick<SecretRowWire, "title" | "note">> {
 	if (uses[0] === undefined) return { title: secretRefName(ref), note: ref };
 	const { name, of } = wordsOfUse(uses[0]);
 	return { title: name, note: of ?? ref };
@@ -714,7 +724,7 @@ function placesOf(uses: readonly SecretUse[]): readonly string[] {
 	return [...new Set(uses.map((use) => wordsOfUse(use).place))];
 }
 
-/** `https://console.example.com` as `console.example.com`; an ssh host as `build.example.com（SSH）`. */
+/** `https://console.example.com` as `console.example.com`; an ssh host as `SSH: build.example.com`. */
 function siteWords(record: LoginRecord): string {
 	const [first] = record.origins;
 	if (first === undefined) return record.ref.uri;

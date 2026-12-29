@@ -10,6 +10,7 @@
 
 import type { WebSessionId } from "./webSessions.js";
 import { PHONE_CALLS } from "../../ipc/phone.js";
+import { NOT_A_PHONE_COMMAND } from "../../model/phoneCommands.js";
 import { Refusal } from "../../model/refusal.js";
 import type { PhoneStream } from "./phoneStream.js";
 
@@ -54,7 +55,7 @@ export async function runWebCall(
 		throw new CallRefused(
 			403,
 			`${channel} is not available on the phone.`,
-			"この操作はスマートフォンではできません。",
+			NOT_A_PHONE_COMMAND,
 		);
 	// What a phone's request stands for to a handler: no page of the window.
 	const event = {

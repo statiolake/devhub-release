@@ -29,6 +29,7 @@
  */
 
 import {
+  WORK_ENDED,
   type TurnEndEntry,
   type Transcript,
   type ConversationEvent,
@@ -37,6 +38,7 @@ import {
   EMPTY_TRANSCRIPT,
   NOTHING_ASKED,
   entryParent,
+  withThoseUnder,
   type SendingMessage,
   type DropReason,
   type AssistantBlock,
@@ -362,12 +364,7 @@ export class TranscriptFold {
       }
       case "retracted": {
         const ledger = this.#ledger();
-        const gone = new Set(event.entries);
-        // An entry under a call that goes, goes with it.
-        for (const entry of this.#entries) {
-          const parent = entryParent(entry);
-          if (parent !== null && gone.has(parent)) gone.add(entry.id);
-        }
+        const gone = withThoseUnder(event.entries, this.#entries);
         // A refused answer is the model's, a notice DevHub's: never a message.
         for (const entry of this.#entries) {
           if (gone.has(entry.id) && sendOf(entry) !== undefined) {
@@ -799,7 +796,7 @@ function unknownEvent(event: never): never {
  */
 export function withWorkEnded(entry: ToolEntry): ToolEntry {
   const spawns =
-    entry.spawns?.state === "running" || entry.spawns?.state === "idle"
+    entry.spawns !== undefined && !WORK_ENDED[entry.spawns.state]
       ? { ...entry.spawns, state: "unknown" as const }
       : entry.spawns;
   const background =

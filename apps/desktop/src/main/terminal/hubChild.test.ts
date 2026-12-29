@@ -186,6 +186,26 @@ describe("children through a real hub", needs(lacksGo()), () => {
 		expect(exit).toMatchObject({ kind: "closed", code: 0 });
 	});
 
+	it("sends the whole of a stdin longer than what goes ahead of its reader", async () => {
+		const outcome = await runChildHere(
+			request(route("sleep 0.2; wc -c"), "x".repeat(9 * 1024 * 1024)),
+		).outcome;
+		expect(outcome.kind).toBe("closed");
+		if (outcome.kind === "closed")
+			expect(Number(outcome.stdout.toString())).toBe(9 * 1024 * 1024);
+	});
+
+	it("goes on with the others while one does not read its stdin", async () => {
+		const hub = route("exec sleep 30");
+		const stuck = runChildHere(request(hub, "x".repeat(9 * 1024 * 1024)));
+		const other = await runChildHere(
+			request({ ...hub, script: "printf other" }),
+		).outcome;
+		expect(other.kind).toBe("closed");
+		if (other.kind === "closed") expect(other.stdout.toString()).toBe("other");
+		stuck.kill();
+	});
+
 	it("fails a child with HUB_UNAVAILABLE when the hub cannot be started", async () => {
 		const outcome = await runChildHere(
 			request(

@@ -46,7 +46,6 @@ function client(): TokenManagerApi & {
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  Element.prototype.scrollIntoView = vi.fn();
 });
 afterEach(() => {
   cleanup();

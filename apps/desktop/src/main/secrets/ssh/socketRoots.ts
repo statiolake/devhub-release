@@ -5,23 +5,17 @@
  * processes it runs to that host; an Agent's, for what started in its PTY.
  */
 
-import type { PtyId } from "../../../model/ptyId.js";
 import type { AgentOwner } from "./sshAgent.js";
 import type { PeerRoots } from "./sshPeer.js";
 import type { OwnSsh } from "../../terminal/ownSsh.js";
-import { programPid } from "../../pty/ptyServer.js";
+import { type PtyInfo } from "../../pty/ptyServer.js";
 
 /** What runs now, of what the answer is read from. */
 export interface RunningNow {
 	/** DevHub's own ssh processes (`terminal/ownSsh.ts`). */
 	readonly ssh?: readonly OwnSsh[];
 	/** The PTYs on this machine, each by its Agent's id where it is one's. */
-	readonly ptys?: readonly {
-		readonly id: PtyId;
-		readonly pid: number;
-		/** How its program ended, once it has. */
-		readonly exited?: unknown;
-	}[];
+	readonly ptys?: readonly Pick<PtyInfo, "id" | "pid">[];
 }
 
 export function socketRoots(
@@ -42,7 +36,7 @@ export function socketRoots(
 	const pty = ptys.find((one) => one.id === owner.agentId);
 	if (pty === undefined)
 		return { kind: "none", reason: "そのエージェントの PTY が動いていない" };
-	const pid = programPid(pty);
+	const { pid } = pty;
 	return pid !== undefined
 		? { kind: "pids", pids: [pid] }
 		: {

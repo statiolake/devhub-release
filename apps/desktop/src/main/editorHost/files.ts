@@ -77,19 +77,20 @@
  *   (`onListing`); while its machine does not answer, nothing is.
  */
 
+import { InvariantViolation } from "../../model/invariant.js";
 import { megabytes } from "../../model/amounts.js";
 import type { Decoding } from "../../model/textEncoding.js";
 import { posix } from "node:path";
 import type {
+	EditorFileWrittenWire,
+	EditorFileReadWire,
 	EditorDirectoryChangeWire,
 	EditorListingWire,
 	EditorPathDoneWire,
 	EditorTreeDoneWire,
 	EditorTreeOpWire,
 	EditorFileChangeWire,
-	EditorFileReadWire,
 	EditorFileWriteWire,
-	EditorFileWrittenWire,
 } from "../../ipc/editorFiles.js";
 import { failureText, plainReason } from "../../model/failure.js";
 import { decodeFile, encodeText } from "./textEncoding.js";
@@ -109,6 +110,8 @@ import { versionsBy, type Followed } from "../runtime/filesByCommand.js";
 import { listingVersion } from "../runtime/wholeFileScripts.js";
 import { actPaths, treeAct, type FileTreeAct } from "./treeActs.js";
 import { isWithin } from "../../model/pathWithin.js";
+import type { EditorHostPorts } from "./editorHost.js";
+import { DEFAULT_FALLBACK_ENCODING } from "../../model/textEncoding.js";
 
 /**
  * The largest file the Editor opens (256 MiB): Monaco's own bound on
@@ -128,12 +131,10 @@ export const CONFIRM_REMOTE_BYTES = 10 * 1024 * 1024;
 /** How long after a directory's event its files are read again. */
 const SETTLE_MS = 100;
 
-export type FileRead = EditorFileReadWire;
 /** A write, by its path on the side this `EditorFiles` works on. */
 export type FileWriteRequest = Omit<EditorFileWriteWire, "file"> & {
 	readonly path: string;
 };
-export type FileWritten = EditorFileWrittenWire;
 /** A followed file changed, by its path on this side (`EditorFileChangeWire` names the side). */
 export interface FileChange {
 	readonly path: string;
@@ -152,9 +153,10 @@ export interface EditorFilesOptions {
 	onListing?(change: EditorDirectoryChangeWire): void;
 	/**
 	 * Put a path in the Trash (`shell.trashItem`): only for files on this
-	 * Mac. Without it the tree's trash is refused, never a delete.
+	 * Mac. Elsewhere why there is none: the tree's trash is refused with it,
+	 * never a delete.
 	 */
-	trash?(path: string): Promise<void>;
+	readonly trash?: EditorHostPorts["trash"] | string;
 	/**
 	 * Every failure of a file access here, with the path it was at and
 	 * which of the two it was for (`act`: a file's read, write or follow,
@@ -178,7 +180,7 @@ const TOOL_PREFIX =
 	/^(?:\/bin\/)?(?:sh: (?:(?:line )?\d+: )?|(?:mv|cp|rm|mkdir|ls): )/u;
 
 /** How a read decodes when nothing says otherwise: by what the file is, Shift_JIS on a tie. */
-export const DETECT: Decoding = { fallback: "shift_jis" };
+export const DETECT: Decoding = { fallback: DEFAULT_FALLBACK_ENCODING };
 
 /**
  * What reading, writing and following files needs of where they are: a
@@ -290,7 +292,7 @@ export class EditorFiles {
 		decoding: Decoding = DETECT,
 		large = false,
 		atMost?: number,
-	): Promise<FileRead> {
+	): Promise<EditorFileReadWire> {
 		const { read, version } = await this.look(this.resolve, path, decoding, {
 			atMost: Math.min(
 				large ? MAX_FILE_BYTES : this.confirmBytes,
@@ -329,7 +331,7 @@ export class EditorFiles {
 	private readonly polled = (): Promise<FilesRuntime> =>
 		this.held ?? Promise.reject(new Error("nothing was read here yet"));
 
-	async write(request: FileWriteRequest): Promise<FileWritten> {
+	async write(request: FileWriteRequest): Promise<EditorFileWrittenWire> {
 		const { path } = request;
 		this.writing.add(path);
 		this.writes.set(path, (this.writes.get(path) ?? 0) + 1);
@@ -470,12 +472,13 @@ export class EditorFiles {
 		if (op.kind !== "trash") return this.act(op);
 		const trash = this.options.trash;
 		if (trash === undefined)
+			throw new InvariantViolation("these files have no word on the Trash");
+		if (typeof trash === "string")
 			return {
 				done: [],
 				failed: op.paths.map((path) => ({
 					path,
-					reason:
-						"このワークスペースは別のマシンにあるため、ゴミ箱に入れられません（完全には削除しません）",
+					reason: trash,
 				})),
 			};
 		// The Trash is macOS's to fill: the machine is asked where each path is.
@@ -703,7 +706,7 @@ export class EditorFiles {
 	}
 
 	/** Where the file read by `path` is, kept (`reals`); whether that is news. */
-	private foundAt(path: string, read: FileRead): boolean {
+	private foundAt(path: string, read: EditorFileReadWire): boolean {
 		if (read.kind !== "text" || read.real === this.reals.get(path))
 			return false;
 		if (read.real === undefined) this.reals.delete(path);
@@ -742,10 +745,10 @@ export class EditorFiles {
 				case "large":
 					return {
 						read:
-							found.size > MAX_FILE_BYTES
+							found.bytes > MAX_FILE_BYTES
 								? tooLarge()
-								: { kind: "large", bytes: found.size },
-						version: `large:${String(found.size)}`,
+								: { kind: "large", bytes: found.bytes },
+						version: `large:${String(found.bytes)}`,
 					};
 				case "same":
 					return { read: undefined, version: found.version };
@@ -859,7 +862,7 @@ function answered(error: unknown): boolean {
 /** One look at a path: what the page is told, and what the next look is told apart from (`known`). */
 interface Look {
 	/** `undefined`: the version that was named is still there. */
-	readonly read: FileRead | undefined;
+	readonly read: EditorFileReadWire | undefined;
 	/** The hash of the file's bytes, `null` when nothing is there, else what stood in the way. */
 	readonly version: string | null;
 }
@@ -871,7 +874,7 @@ function failedLook(reason: string): Look {
 	};
 }
 
-function tooLarge(): FileRead {
+function tooLarge(): EditorFileReadWire {
 	return {
 		kind: "refused",
 		reason: `${megabytes(MAX_FILE_BYTES)} を超えるため開きません`,

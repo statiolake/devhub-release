@@ -26,8 +26,8 @@ import { SheetLeave } from "../../picker/sheetLeave";
 import { Picker, type PickerItem } from "./Picker";
 
 const ITEMS: readonly PickerItem[] = [
-  { id: "claude", label: "Claude", searchText: "Claude claude" },
-  { id: "codex", label: "Codex", searchText: "Codex codex" },
+  { id: "claude", label: "Claude", names: ["Claude claude"] },
+  { id: "codex", label: "Codex", names: ["Codex codex"] },
 ];
 
 function renderPicker(overrides: Partial<React.ComponentProps<typeof Picker>>) {
@@ -49,13 +49,9 @@ function renderPicker(overrides: Partial<React.ComponentProps<typeof Picker>>) {
   return { onChoose, onCancel };
 }
 
-// jsdom implements no layout, so it has no `scrollIntoView`. Keeping the row
-// in view is real behaviour of the picker and stays in the component; here it
-// is the environment that is missing, and it is filled in rather than guarded
-// against in the code that ships.
-Element.prototype.scrollIntoView = vi.fn();
-
 afterEach(cleanup);
+
+const shown = () => screen.getAllByRole("option").map((row) => row.textContent);
 
 it("puts a row's own text in the field at Tab, to type on from", () => {
   const onChoose = vi.fn();
@@ -68,10 +64,10 @@ it("puts a row's own text in the field at Tab, to type on from", () => {
         {
           id: "a",
           label: "alpha",
-          searchText: "~/w/alpha/",
+          names: ["~/w/alpha/"],
           completes: "~/w/alpha/",
         },
-        { id: "b", label: "beta", searchText: "~/w/beta/" },
+        { id: "b", label: "beta", names: ["~/w/beta/"] },
       ]}
       onChoose={onChoose}
       onCancel={vi.fn()}
@@ -92,7 +88,7 @@ describe("the picker", () => {
     const { onChoose } = renderPicker({});
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     expect(onChoose).toHaveBeenCalledWith({
-      id: "claude",
+      row: expect.objectContaining({ id: "claude" }),
       split: false,
       alternate: false,
       query: "",
@@ -106,7 +102,7 @@ describe("the picker", () => {
       ...COMMAND_HELD,
     });
     expect(onChoose).toHaveBeenCalledWith({
-      id: "claude",
+      row: expect.objectContaining({ id: "claude" }),
       split: false,
       alternate: true,
       query: "",
@@ -121,7 +117,7 @@ describe("the picker", () => {
       shiftKey: true,
     });
     expect(onChoose).toHaveBeenCalledWith({
-      id: "claude",
+      row: expect.objectContaining({ id: "claude" }),
       split: true,
       alternate: false,
       query: "",
@@ -146,7 +142,7 @@ describe("the picker", () => {
     const { onChoose } = renderPicker({});
     fireEvent.click(row(), COMMAND_HELD);
     expect(onChoose).toHaveBeenLastCalledWith({
-      id: "codex",
+      row: expect.objectContaining({ id: "codex" }),
       split: false,
       alternate: true,
       query: "",
@@ -160,7 +156,7 @@ describe("the picker", () => {
       shiftKey: true,
     });
     expect(onChoose).toHaveBeenLastCalledWith({
-      id: "codex",
+      row: expect.objectContaining({ id: "codex" }),
       split: true,
       alternate: false,
       query: "",
@@ -173,7 +169,7 @@ describe("the picker", () => {
       altKey: true,
     });
     expect(onChoose).toHaveBeenLastCalledWith({
-      id: "codex",
+      row: expect.objectContaining({ id: "codex" }),
       split: false,
       alternate: false,
       query: "",
@@ -282,7 +278,7 @@ describe("the picker", () => {
     });
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     expect(onChoose).toHaveBeenCalledWith({
-      id: "new",
+      row: expect.objectContaining({ id: "new" }),
       split: false,
       alternate: false,
       query: "",
@@ -311,7 +307,7 @@ describe("the picker", () => {
     });
     fireEvent.click(screen.getByRole("option", { name: /New Branch/ }));
     expect(onChoose).toHaveBeenCalledWith({
-      id: "new",
+      row: expect.objectContaining({ id: "new" }),
       split: false,
       alternate: false,
       query: "feature/128-tidy",
@@ -324,13 +320,11 @@ describe("the picker", () => {
     // value to must come out in the order they went in, whatever that order was
     // and however many keystrokes have been typed over them.
     const ordered: readonly PickerItem[] = [
-      { id: "daily", label: "0901", searchText: "/daily/2026/0901" },
-      { id: "devhub", label: "devhub", searchText: "/code/devhub" },
-      { id: "widget", label: "widget", searchText: "/code/widget" },
+      { id: "daily", label: "0901", names: ["/daily/2026/0901"] },
+      { id: "devhub", label: "devhub", names: ["/code/devhub"] },
+      { id: "widget", label: "widget", names: ["/code/widget"] },
     ];
     renderPicker({ items: ordered });
-    const shown = () =>
-      screen.getAllByRole("option").map((row) => row.textContent);
 
     expect(shown()).toEqual(["0901", "devhub", "widget"]);
 
@@ -348,14 +342,12 @@ describe("the picker", () => {
       {
         id: "tidy",
         label: "widget-tidy",
-        searchText: "/code/widget-tidy",
+        names: ["/code/widget-tidy"],
         worktree: true,
       },
-      { id: "widget", label: "widget", searchText: "/code/widget" },
+      { id: "widget", label: "widget", names: ["/code/widget"] },
     ];
     renderPicker({ items: rows });
-    const shown = () =>
-      screen.getAllByRole("option").map((row) => row.textContent);
 
     expect(shown()).toEqual(["widget", "widget-tidy"]);
     fireEvent.change(screen.getByRole("textbox"), {
@@ -369,11 +361,11 @@ describe("the picker", () => {
     // subsequence of the repository's path, so the score decides before the
     // kind is asked.
     const rows: readonly PickerItem[] = [
-      { id: "widget", label: "widget", searchText: "/t/i/d/y/widget" },
+      { id: "widget", label: "widget", names: ["/t/i/d/y/widget"] },
       {
         id: "tidy",
         label: "widget-tidy",
-        searchText: "/code/widget-tidy",
+        names: ["/code/widget-tidy"],
         worktree: true,
       },
     ];
@@ -390,10 +382,10 @@ describe("the picker", () => {
     // The kind orders between repositories and worktrees and nothing else:
     // two of each keep the order they were given within their kind.
     const rows: readonly PickerItem[] = [
-      { id: "w2", label: "b-wt", searchText: "/code/b-wt", worktree: true },
-      { id: "r2", label: "b", searchText: "/code/b" },
-      { id: "w1", label: "a-wt", searchText: "/code/a-wt", worktree: true },
-      { id: "r1", label: "a", searchText: "/code/a", worktree: false },
+      { id: "w2", label: "b-wt", names: ["/code/b-wt"], worktree: true },
+      { id: "r2", label: "b", names: ["/code/b"] },
+      { id: "w1", label: "a-wt", names: ["/code/a-wt"], worktree: true },
+      { id: "r1", label: "a", names: ["/code/a"], worktree: false },
     ];
     renderPicker({ items: rows });
     expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(
@@ -407,8 +399,6 @@ describe("the picker", () => {
     // ahead of every real answer, and able only to fail.
     const typed = { id: "typed", label: "Use what I typed", needsQuery: true };
     renderPicker({ pinned: [typed] });
-    const shown = () =>
-      screen.getAllByRole("option").map((row) => row.textContent);
 
     expect(shown()).toEqual(["Claude", "Codex"]);
 
@@ -425,15 +415,13 @@ describe("the picker", () => {
     const branch = {
       id: "new-branch",
       label: "co",
-      searchText: "co",
+      names: ["co"],
       creates: true,
     };
     renderPicker({
       items: [branch, ...ITEMS],
       pinned: [{ id: "new", label: "新しいプロジェクト…" }],
     });
-    const shown = () =>
-      screen.getAllByRole("option").map((row) => row.textContent);
     const selected = () =>
       screen
         .getAllByRole("option")
@@ -460,7 +448,7 @@ describe("the picker", () => {
     );
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     expect(onChoose).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "new" }),
+      expect.objectContaining({ row: expect.objectContaining({ id: "new" }) }),
     );
   });
 
@@ -476,7 +464,9 @@ describe("the picker", () => {
     fireEvent.keyDown(dialog, { key: "ArrowUp" });
     fireEvent.keyDown(dialog, { key: "Enter" });
     expect(first.onChoose).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "new-branch" }),
+      expect.objectContaining({
+        row: expect.objectContaining({ id: "new-branch" }),
+      }),
     );
     cleanup();
 
@@ -485,7 +475,9 @@ describe("the picker", () => {
     });
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     expect(only.onChoose).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "new-branch" }),
+      expect.objectContaining({
+        row: expect.objectContaining({ id: "new-branch" }),
+      }),
     );
   });
 
@@ -561,7 +553,7 @@ describe("the picker", () => {
     fireEvent.click(screen.getByRole("option", { name: "Codex" }));
     expect(onChoose).toHaveBeenCalledTimes(1);
     expect(onChoose).toHaveBeenCalledWith({
-      id: "claude",
+      row: expect.objectContaining({ id: "claude" }),
       split: false,
       alternate: false,
       query: "",
@@ -689,7 +681,7 @@ describe("the picker", () => {
     const chosen = vi.fn();
     renderPicker({
       scope: {
-        name: "範囲",
+        label: "範囲",
         options: [
           { id: "one", label: "一つ目" },
           { id: "two", label: "二つ目" },

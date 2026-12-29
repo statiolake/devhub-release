@@ -51,12 +51,6 @@ export class ConversationRegistry<
 		await conversation.stop();
 	}
 
-	/** `[agents] auto_compact_*` may have changed: every conversation judges itself again. */
-	reconsiderSleep(): void {
-		for (const conversation of this.#conversations.values())
-			if (conversation.opened) conversation.reconsiderSleep();
-	}
-
 	/** What a conversation reads as (`ConversationHandle.facts`), or what is held for it, changed. */
 	factsChanged(agentId: AgentId): void {
 		this.#facts.tell(agentId);

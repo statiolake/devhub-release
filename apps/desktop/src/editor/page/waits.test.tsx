@@ -59,7 +59,6 @@ const said = () =>
 
 beforeAll(() => {
   monacoUnderJsdom();
-  Element.prototype.scrollIntoView = () => undefined;
 });
 
 beforeEach(() => {

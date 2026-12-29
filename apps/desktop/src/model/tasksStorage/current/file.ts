@@ -4,7 +4,9 @@
  * accepted whole. An older form is turned into today's first (`../old/`).
  */
 
-import { finiteNumber, isWhole } from "../../jsonValue.js";
+import { linkId } from "../../github.js";
+import { isWhole } from "../../wholeNumber.js";
+import { finiteNumber } from "../../jsonValue.js";
 import { refuse } from "../../escalationChecks.js";
 import { isRecord } from "../../record.js";
 import { TASKS_FILE } from "../../tasksFile.js";
@@ -20,8 +22,8 @@ import {
   isTaskRef,
   type NodeRef,
   type PlanEdge,
-  refId,
   sameEdge,
+  edgeJson,
 } from "../../plan.js";
 import { rowsStanding } from "../../row.js";
 import {
@@ -31,9 +33,11 @@ import {
   type UnreadRecord,
 } from "../../tasksFile.js";
 import { escalationFrom } from "./escalation.js";
-import { readRows } from "./ledger.js";
+import { raisedOnJson } from "./condition.js";
+import { readRows, rowJson } from "./ledger.js";
 import { lessonFailureFrom, memoryGivenFrom, readLessons } from "./memory.js";
-import { edgeFrom, gateFrom } from "./plan.js";
+import { troubleJson } from "../../troubles.js";
+import { edgeFrom, gateFrom, gateJson } from "./plan.js";
 import { taskFrom, taskJson } from "./task.js";
 import { troubleFrom } from "./trouble.js";
 
@@ -44,6 +48,9 @@ export const TASKS_FILE_VERSION = 11;
 export function tasksJson(file: TasksFile): Record<string, unknown> {
   const {
     tasks,
+    gates,
+    edges,
+    escalations,
     rows,
     troubles,
     emptiedGates,
@@ -53,10 +60,10 @@ export function tasksJson(file: TasksFile): Record<string, unknown> {
     ...rest
   } = file;
   const lists = {
-    troubles,
+    troubles: troubles.map((one) => raisedOnJson(troubleJson(one))),
     emptiedGates,
     issueDependencies,
-    standings: rows,
+    standings: rows.map(rowJson),
     lessons,
     unread,
   };
@@ -64,10 +71,24 @@ export function tasksJson(file: TasksFile): Record<string, unknown> {
     version: TASKS_FILE_VERSION,
     ...rest,
     tasks: tasks.map(taskJson),
+    gates: gates.map(gateJson),
+    edges: edges.map(edgeJson),
+    escalations: escalations.map(raisedOnJson),
     ...Object.fromEntries(
       Object.entries(lists).filter(([, list]) => list.length > 0),
     ),
   };
+}
+
+/** The ids of a list of the file; refused when one is there twice. */
+function idsOnce<Id>(
+  what: string,
+  list: readonly { readonly id: Id }[],
+): ReadonlySet<Id> {
+  const ids = new Set(list.map((one) => one.id));
+  if (ids.size !== list.length)
+    refuse(`the tasks file has two ${what} with one id.`);
+  return ids;
 }
 
 /** A file read back: refused whole, as the corrupt file it is, or accepted whole. */
@@ -93,12 +114,8 @@ export function tasksFromJson(value: unknown): TasksFile {
   const escalations = value["escalations"].map((one: unknown, at: number) =>
     escalationFrom(one, `escalation ${String(at + 1)}`),
   );
-  const taskIds = new Set(tasks.map((one) => one.id));
-  if (taskIds.size !== tasks.length)
-    refuse("the tasks file has two tasks with one id.");
-  const escalationIds = new Set(escalations.map((one) => one.id));
-  if (escalationIds.size !== escalations.length)
-    refuse("the tasks file has two escalations with one id.");
+  const taskIds = idsOnce("tasks", tasks);
+  const escalationIds = idsOnce("escalations", escalations);
   // A trouble that does not read refuses the file: one left out would
   // let a task its blocking report holds go.
   const troubles = (() => {
@@ -115,9 +132,7 @@ export function tasksFromJson(value: unknown): TasksFile {
       return read;
     });
   })();
-  const troubleIds = new Set(troubles.map((one) => one.id));
-  if (troubleIds.size !== troubles.length)
-    refuse("the tasks file has two troubles with one id.");
+  const troubleIds = idsOnce("troubles", troubles);
   // Every escalation is on a task (`escalationFrom` refuses one on none:
   // version 7's are converted, `migrateTasksV7`); a closed one may name a
   // task no longer held. What the board held apart before version 7 is
@@ -158,11 +173,9 @@ export function tasksFromJson(value: unknown): TasksFile {
       );
     return gate;
   });
-  const gateIds = new Set(gates.map((one) => one.id));
-  if (gateIds.size !== gates.length)
-    refuse("the tasks file has two gates with one id.");
+  const gateIds = idsOnce("gates", gates);
   const there = (ref: NodeRef) =>
-    isTaskRef(ref) ? taskIds.has(refId(ref)) : gateIds.has(refId(ref));
+    isTaskRef(ref) ? taskIds.has(ref.id) : gateIds.has(ref.id);
   const edges: PlanEdge[] = [];
   for (const one of listed("edges")) {
     const edge = edgeFrom(one);
@@ -202,8 +215,8 @@ export function tasksFromJson(value: unknown): TasksFile {
             typeof one["blocker"] === "string"
               ? [
                   {
-                    blocked: one["blocked"],
-                    blocker: one["blocker"],
+                    blocked: linkId(one["blocked"]),
+                    blocker: linkId(one["blocker"]),
                     ...(one["left"] === true ? { left: true as const } : {}),
                   },
                 ]

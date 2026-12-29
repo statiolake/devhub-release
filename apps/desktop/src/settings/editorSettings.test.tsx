@@ -20,23 +20,27 @@ import { FILE_SETTINGS, fileName } from "../model/editorSettings";
 import { settingsPlace } from "../model/settingsSections";
 import { knownServerFor, serverTable } from "../model/knownLanguageServers";
 import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig, TEST_SAVE_QUIET_MS } from "./settings.testKit";
+import {
+  openSettings,
+  testClient,
+  testConfig,
+  TEST_SAVE_QUIET_MS,
+} from "./settings.testKit";
 
 afterEach(cleanup);
 
 async function open(settings: Record<string, boolean | number | string> = {}) {
   const base = testConfig();
   const harness = testClient(
-    testConfig({ editor: { ...base.editor, settings } }),
+    testConfig({ editor: { ...base.editor, global: settings } }),
   );
-  render(<SettingsApp client={harness.client} />);
-  fireEvent.click(await screen.findByRole("tab", { name: "エディタ" }));
+  await openSettings(harness.client, "エディタ");
   await screen.findByText("tab_width");
   return harness;
 }
 
 const saved = (harness: Awaited<ReturnType<typeof open>>) =>
-  harness.saves.at(-1)?.editor.settings;
+  harness.saves.at(-1)?.editor.global;
 
 describe("the language servers to add", () => {
   it("adds one with a press, whole, and then lists it as configured", async () => {

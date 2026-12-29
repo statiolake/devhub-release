@@ -2,24 +2,25 @@ name: Tools
 
 # Builds DevHub's tools for the run that calls it: the binaries DevHub
 # carries that have no good upstream distribution (tmux, bash and OpenSSH),
-# for each target (scripts/build_tools.py, docs/bundled-binaries.md).
+# for each Linux target (scripts/build_tools.py, docs/bundled-binaries.md).
 # Nothing is published: the app built later in the same run bundles them.
 #
-#   Build: tools darwin-arm64 ─┐
-#   Build: tools linux-x64    ─┼─> artifacts tools-<target>
+#   Build: tools linux-x64    ─┬─> artifacts tools-<target>
 #   Build: tools linux-arm64  ─┘
 #
 # CI and the nightly call this workflow first (`uses:
 # ./.github/workflows/tools.yml`). Each of their jobs that builds the app
-# downloads the three artifacts into the tools cache, ~/.cache/devhub/tools,
+# downloads the artifacts into the tools cache, ~/.cache/devhub/tools,
 # where `build_tools.py` (run by the app build's `fetch-binaries.mjs`) finds
-# every tool of every target under this tree's keys and builds nothing. A
-# macOS runner has no Docker, so it could not build the Linux targets itself.
+# those tools under this tree's keys and builds nothing. A macOS runner has no
+# Docker, so it could not build the Linux targets itself. The Mac's own tools
+# are made by the job that builds the app (.github/actions/mac-tools): here
+# they would take a macOS runner of their own.
 #
 # The same script, with the same key, builds on a developer's machine: a
 # target is built natively when it is the machine's own, and in a container
 # otherwise. Here every target has a runner of its own architecture, so each
-# builds natively. macos-15 is Apple Silicon, the image the app is built on.
+# builds natively.
 #
 # The key is the digest of what is run to build that target's tools, and of
 # the baseline check they pass here (`build_tools.py --print-key TARGET`;
@@ -48,12 +49,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
-      # The app carries all three: one missing is a run that cannot build it.
+      # The app carries both: one missing is a run that cannot build it.
       fail-fast: true
       matrix:
         include:
-          - target: darwin-arm64
-            runner: macos-15
           # Not ubuntu-latest: Ubuntu 26.04's GCC defaults to
           # -march=x86-64-v3 and its musl-tools' libc.a is built so, which
           # made an earlier build's bash and tmux die of SIGILL on CPUs
@@ -91,7 +90,7 @@ jobs:
       # why). The same packages as scripts/tools-build.Dockerfile, and qemu
       # for the baseline check below.
       - name: Install the musl toolchain
-        if: runner.os == 'Linux' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/apt-install
         with:
           packages: musl-tools build-essential patch qemu-user libkrb5-dev
@@ -113,7 +112,7 @@ jobs:
       # (x86-64 without AVX, ARMv8.0 without LSE), and none holds an
       # instruction beyond it (scripts/check_baseline_cpu.py).
       - name: Check every binary runs on a baseline CPU
-        if: runner.os == 'Linux' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true'
         run: scripts/check_baseline_cpu.py --disasm dist
 
       - name: Hand the tools to the jobs that build the app

@@ -30,7 +30,6 @@ import type {
 	ApiCredit,
 	TokenReport,
 } from "../../model/tokenUsage.js";
-import type { SessionId } from "../../model/ids.js";
 import {
 	claudeSubagentLabel,
 	claudeSubagentMeta,
@@ -40,18 +39,22 @@ import {
 import { rolloutThread } from "../agent/conversation/codex/sessionFiles.js";
 import { failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
-import type { LiveRequest, UsageRecord } from "../../model/tokenRequest.js";
+import type {
+	LiveRequest,
+	UsageRecord,
+	SessionKey,
+} from "../../model/tokenRequest.js";
 import {
 	apiBilledCost,
 	type SpendUnread,
 	apiBilledTotals,
 	type BilledCost,
 	buildTokenReport,
-	startOfMonthUtc,
 	resolveRange,
-	type PlanWindows,
+	type PlanResets,
 	type SessionOwner,
 	type TokenReportInput,
+	type OwnerOfSession,
 } from "../../model/tokenReport.js";
 import {
 	claudeUsage,
@@ -67,9 +70,9 @@ import {
 	type TranscriptMachine,
 	type TranscriptRoot,
 } from "./transcriptMachine.js";
-import { type MachineId, isThisMachine } from "../../model/machineId.js";
+import { isThisMachine } from "../../model/machineId.js";
 import type { Billed } from "./importEarlier.js";
-import type { UsageStore } from "./usageStore.js";
+import type { OwnedSession, UsageStore } from "./usageStore.js";
 import { DAY_MS } from "../../model/clock.js";
 
 /** How much of one file one reading reads. */
@@ -100,7 +103,7 @@ export interface TokenReportContext
 	extends Pick<TokenReportInput, "tasks" | "workspaces">,
 		Partial<Pick<TokenReportInput, "ownerOf">>,
 		Pick<TokenReport, "extraUsage"> {
-	readonly windows: PlanWindows;
+	readonly resets: PlanResets;
 	/** This month on the API, where it is used: the report carries `api`. */
 	readonly api?: {
 		/** The month's credit as last read (`apiSpend.ts`). */
@@ -122,9 +125,7 @@ export interface TokenUsageDeps {
 }
 
 /** What an Agent's CLI was heard to use. */
-export interface HeardUse {
-	readonly cli: TokenCli;
-	readonly owner: SessionOwner;
+export interface HeardUse extends Pick<OwnedSession, "cli" | "owner"> {
 	readonly request: LiveRequest;
 	/** The API key paid for it. */
 	readonly api: boolean;
@@ -216,13 +217,7 @@ export class TokenUsageService {
 	}
 
 	/** What DevHub sees each Agent run now: kept as the session's owner. */
-	observe(
-		running: readonly {
-			readonly cli: TokenCli;
-			readonly session: SessionId;
-			readonly owner: SessionOwner;
-		}[],
-	): void {
+	observe(running: readonly Omit<OwnedSession, "machine">[]): void {
 		this.deps.store.owned(
 			running.map(({ cli, session, owner }) => ({
 				machine: owner.machine,
@@ -233,12 +228,8 @@ export class TokenUsageService {
 		);
 	}
 
-	ownerOf(
-		machine: MachineId,
-		cli: string,
-		session: SessionId,
-	): SessionOwner | undefined {
-		return this.deps.store.ownerOf(machine, cli, session);
+	ownerOf(key: SessionKey): SessionOwner | undefined {
+		return this.deps.store.ownerOf(key);
 	}
 
 	/**
@@ -359,9 +350,9 @@ export class TokenUsageService {
 			const known = store.file(root.machine, file.path);
 			// One shorter than it was read was rewritten: read from its start.
 			const from =
-				known === undefined || file.size < known.readTo ? undefined : known;
+				known === undefined || file.bytes < known.readTo ? undefined : known;
 			const start = from?.readTo ?? 0;
-			if (start >= file.size) continue;
+			if (start >= file.bytes) continue;
 			wanted.push({ file, of, start, state: from?.state ?? {} });
 		}
 		// The most recently written first: what is going on now is shown first.
@@ -373,16 +364,16 @@ export class TokenUsageService {
 		let left = false;
 		const batches: (typeof wanted)[] = [[]];
 		for (const one of wanted) {
-			const length = Math.min(CHUNK_BYTES, one.file.size - one.start);
+			const length = Math.min(CHUNK_BYTES, one.file.bytes - one.start);
 			if (spent + length > budget) {
 				left = true;
 				break;
 			}
-			if (one.start + length < one.file.size) left = true;
+			if (one.start + length < one.file.bytes) left = true;
 			spent += length;
 			const batch = batches[batches.length - 1]!;
 			const size = batch.reduce(
-				(sum, b) => sum + Math.min(CHUNK_BYTES, b.file.size - b.start),
+				(sum, b) => sum + Math.min(CHUNK_BYTES, b.file.bytes - b.start),
 				0,
 			);
 			if (size + length > READ_BUDGET_BYTES) batches.push([one]);
@@ -394,7 +385,7 @@ export class TokenUsageService {
 			const requests: ReadRequest[] = batch.map((one) => ({
 				path: one.file.path,
 				offset: one.start,
-				length: Math.min(CHUNK_BYTES, one.file.size - one.start),
+				length: Math.min(CHUNK_BYTES, one.file.bytes - one.start),
 			}));
 			const labels = new Map<string, string>();
 			for (const one of batch) {
@@ -473,7 +464,7 @@ export class TokenUsageService {
 				mtimeMs: file.mtimeMs,
 				state: parsed.state,
 				events: parsed.events,
-				...(label === undefined ? {} : { label }),
+				...(label === undefined ? {} : { subagentLabel: label }),
 			},
 			({ at }) => cli === "claude" && this.deps.billed(machine, of.session, at),
 		);
@@ -486,9 +477,8 @@ export class TokenUsageService {
 	/** A report, from what is kept so far. */
 	report(query: TokenQuery, context: TokenReportContext): TokenReport {
 		const now = this.deps.now();
-		const ownerOf = (machine: MachineId, cli: string, session: SessionId) =>
-			this.ownerOf(machine, cli, session) ??
-			context.ownerOf?.(machine, cli, session);
+		const ownerOf: OwnerOfSession = (key) =>
+			this.ownerOf(key) ?? context.ownerOf?.(key);
 		const built = this.#build(query, context, now, ownerOf);
 		const report =
 			context.extraUsage === undefined
@@ -496,13 +486,13 @@ export class TokenUsageService {
 				: { ...built, extraUsage: context.extraUsage };
 		const { api } = context;
 		if (api === undefined) return report;
-		const from = startOfMonthUtc(now);
 		return {
 			...report,
 			api: {
-				from,
 				credit: api.credit,
-				devhub: apiBilledTotals(this.deps.store.requests(from, now, "api")),
+				devhub: apiBilledTotals(
+					this.deps.store.requests(api.credit.from, now, "api"),
+				),
 			},
 		};
 	}
@@ -511,13 +501,9 @@ export class TokenUsageService {
 		query: TokenQuery,
 		context: TokenReportContext,
 		now: number,
-		ownerOf: (
-			machine: MachineId,
-			cli: string,
-			session: SessionId,
-		) => SessionOwner | undefined,
+		ownerOf: OwnerOfSession,
 	): TokenReport {
-		const range = resolveRange(query.range, now, context.windows, {
+		const range = resolveRange(query.range, now, context.resets, {
 			...(query.from === undefined ? {} : { from: query.from }),
 			...(query.to === undefined ? {} : { to: query.to }),
 		});

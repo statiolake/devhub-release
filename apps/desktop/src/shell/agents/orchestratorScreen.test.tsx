@@ -9,12 +9,15 @@
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { lessMotion } from "../motion.testKit";
 import { taskId, escalationId } from "../../model/orchestrationIds";
-import { regrouped, tasksIn } from "../../ipc/orchestratorBoard.testKit";
+import {
+  withQuestions,
+  regrouped,
+  tasksIn,
+} from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
 import { join } from "node:path";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../ipc/appShell";
 import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
 import { installHistoryButtons } from "../historyButtons";
 import { AgentsValueProvider } from "./AgentsContext";
@@ -37,6 +40,7 @@ import {
   toGraph,
 } from "./orchestratorBoard.testKit";
 import { readSheet } from "../../../test/sheet";
+import { bareSnapshot } from "../snapshot.fixture";
 
 /** What of the left pane could size it: its class, style and attributes. */
 function paneShape(element: HTMLElement): string {
@@ -89,24 +93,19 @@ describe("the Orchestrator board", () => {
 });
 
 describe("after an answer", () => {
-  const TWO: OrchestratorBoardWire = {
-    ...BOARD,
-    tasks: regrouped(BOARD, {
-      answer: [
-        ...tasksIn(BOARD, "answer"),
-        askingTask(taskId(3), {
-          title: "ステージングの再作成",
-          escalations: [
-            questionWire({
-              id: escalationId(3),
-              taskId: taskId(3),
-              question: { markdown: "作り直してよい?", at: NOW },
-            }),
-          ],
+  const TWO: OrchestratorBoardWire = withQuestions(BOARD, [
+    ...tasksIn(BOARD, "answer"),
+    askingTask(taskId(3), {
+      title: "ステージングの再作成",
+      escalations: [
+        questionWire({
+          id: escalationId(3),
+          taskId: taskId(3),
+          question: { markdown: "作り直してよい?", at: NOW },
         }),
       ],
     }),
-  };
+  ]);
 
   async function sent() {
     await act(async () => {
@@ -208,18 +207,15 @@ describe("DevHub's escalation on its tracking task, answered", () => {
     });
     lessMotion(false);
     wearMotion("--motion-slow");
-    mount({
-      ...BOARD,
-      tasks: regrouped(BOARD, {
-        answer: [
-          askingTask(taskId(40), {
-            title:
-              "タスクがリンクする 1 枚のカードを GitHub から読めていない を追跡",
-            escalations: [alarm],
-          }),
-        ],
-      }),
-    });
+    mount(
+      withQuestions(BOARD, [
+        askingTask(taskId(40), {
+          title:
+            "タスクがリンクする 1 枚のカードを GitHub から読めていない を追跡",
+          escalations: [alarm],
+        }),
+      ]),
+    );
     // A node of the graph like any task: opened, its question answered.
     openFull(screen.getByRole("button", { name: /を追跡/u }));
     const field = screen.getByRole("textbox", { name: "!40 への回答" });
@@ -516,16 +512,14 @@ describe("the board in Back and Forward", () => {
         value={agentsValue({ board, dispatch, reportFailure: vi.fn() })}
       >
         <OrchestratorBoard
-          snapshot={
-            {
-              workspaces: [],
-              orchestratorView: {
-                view: { kind: "graph" },
-                arrived: "open",
-              },
-              historyEntry: 1,
-            } as unknown as AppSnapshotWire
-          }
+          snapshot={bareSnapshot({
+            workspaces: [],
+            orchestratorView: {
+              view: { kind: "graph" },
+              arrived: "open",
+            },
+            historyEntry: 1,
+          })}
         />
       </AgentsValueProvider>
     );
@@ -540,23 +534,21 @@ describe("the board in Back and Forward", () => {
           })}
         >
           <OrchestratorBoard
-            snapshot={
-              {
-                workspaces: [],
-                orchestratorView: {
-                  view: { kind: "task", id },
-                  arrived: "open",
-                },
-                historyEntry: 2,
-              } as unknown as AppSnapshotWire
-            }
+            snapshot={bareSnapshot({
+              workspaces: [],
+              orchestratorView: {
+                view: { kind: "task", id },
+                arrived: "open",
+              },
+              historyEntry: 2,
+            })}
           />
         </AgentsValueProvider>,
       );
     });
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     dispatch.mockClear();
-    rerender(value({ ...BOARD, tasks: regrouped(BOARD, { answer: [] }) }));
+    rerender(value(withQuestions(BOARD, [])));
     expect(document.querySelector(".orchestrator-reading")).toBeNull();
     expect(dispatch).toHaveBeenCalledWith({
       type: "show_orchestrator_view",
@@ -665,10 +657,7 @@ describe("leaving the Orchestrator screen and coming back", () => {
     const screenNow = mountScreen();
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     screenNow.leave();
-    const closed: OrchestratorBoardWire = {
-      ...BOARD,
-      tasks: regrouped(BOARD, { answer: [] }),
-    };
+    const closed: OrchestratorBoardWire = withQuestions(BOARD, []);
     screenNow.back(closed);
     expect(document.querySelector(".orchestrator-reading")).toBeNull();
     expect(document.querySelector(".orchestrator-graph")).not.toBeNull();

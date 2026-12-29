@@ -41,20 +41,30 @@ export function shellQuote(value: string): string {
 /** What a shell reads as itself: a word of only these needs no quotes. */
 const BARE = /^[A-Za-z0-9_@%+=:,./-]+$/u;
 
-/** What a prompt takes for a key: a backspace typed inside quotes deletes the quote before it. A new line in quotes is one. */
-const KEYS = /[^\P{Cc}\n]/u;
+/**
+ * What a line a person reads cannot have as it is: what a prompt takes for a
+ * key (a backspace typed inside quotes deletes the quote before it; a new line
+ * in quotes is one), and what turns the direction of the text after it, so
+ * that the line reads as another command than the one it is.
+ */
+const NOT_AS_IT_IS = /[^\P{Cc}\n]|\p{Bidi_Control}/u;
 
 /**
  * `value` as one shell word for a line a person reads (typed at their
  * prompt, dropped into their terminal): left bare when it has nothing a
- * shell reads, quoted as `shellQuote` does otherwise. One with a control
- * character is spelled for `printf` to print, since the prompt acts on such
- * a character before the shell sees the quotes around it.
+ * shell reads, quoted as `shellQuote` does otherwise. One with a character
+ * of `NOT_AS_IT_IS` is spelled for `printf` to print: the prompt, or the
+ * person's eye, acts on such a character whatever quotes are around it.
  */
 export function readableShellWord(value: string): string {
-  return KEYS.test(value)
+  return NOT_AS_IT_IS.test(value)
     ? `"$(printf '${printfFormat(value)}')"`
     : wordInLine(value);
+}
+
+/** `argv` as the line a person reads, each word as `readableShellWord` writes it. */
+export function readableCommand(argv: readonly string[]): string {
+  return argv.map(readableShellWord).join(" ");
 }
 
 /** `value` as one word of a line that is only shown: bare where a shell reads it as itself, quoted otherwise. */
@@ -64,7 +74,7 @@ export function wordInLine(value: string): string {
 
 /** `value` as the format `printf` prints it from, with nothing in it a prompt or single quotes read. */
 function printfFormat(value: string): string {
-  return value.replace(/[\p{Cc}'\\%]/gu, (one) =>
+  return value.replace(/[\p{Cc}\p{Bidi_Control}'\\%]/gu, (one) =>
     one === "%"
       ? "%%"
       : Array.from(

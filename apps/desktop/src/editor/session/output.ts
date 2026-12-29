@@ -13,19 +13,20 @@
  *   exactly where they were, at the first run and every run after: the
  *   person goes into the output with the window commands (`CTRL-W j`, a
  *   click) and leaves or closes it with them (`:q`).
- * - **Its height** is its lines, at most Neovim's 'previewheight' (12).
+ * - **Its height** is its lines, at most Neovim's 'previewheight' (`OUTPUT_HEIGHT`).
  * - One line is not output: it stays the message line (`messages.ts`).
  */
 
+import type { CommandOutput } from "../../model/commandLine";
+import type { BufferId } from "../core/types";
+import { addList } from "./buffers";
 import { splitWindow } from "./windows";
 import {
-  addEntry,
   andThen,
   isShown,
   ok,
   withBuffer,
-  type BufferNumber,
-  type SessionEffect,
+  type ListContent,
   type Session,
   type SessionStep,
 } from "./model";
@@ -37,7 +38,7 @@ export const OUTPUT_HEIGHT = 12;
 export function outputBuffer(
   session: Session,
   command: string,
-): BufferNumber | undefined {
+): BufferId | undefined {
   for (const entry of session.buffers.values())
     if (entry.kind === "list" && entry.list?.output === command)
       return entry.number;
@@ -52,45 +53,31 @@ export function outputBuffer(
  */
 export function showOutput(
   session: Session,
-  output: {
-    readonly command: string;
-    readonly text: string;
+  output: CommandOutput & {
     /** The buffer it is about (`:lsp info`'s), whose state it follows. */
-    readonly about?: BufferNumber;
+    readonly about?: BufferId;
   },
 ): SessionStep {
   const known = outputBuffer(session, output.command);
-  let s = session;
-  let buffer: BufferNumber;
-  const effects: SessionEffect[] = [];
-  if (known === undefined) {
-    const added = addEntry(s, {
-      kind: "list",
-      readOnly: true,
-      list: {
-        title: output.command,
-        text: output.text,
-        output: output.command,
-        ...(output.about === undefined ? {} : { about: output.about }),
-      },
-    });
-    s = added.session;
-    buffer = added.buffer;
-  } else {
-    buffer = known;
-    const entry = s.buffers.get(known)!;
-    const list = {
-      ...entry.list!,
-      text: output.text,
-      ...(output.about === undefined ? {} : { about: output.about }),
-    };
-    s = withBuffer(s, { ...entry, list });
-    if (entry.loaded) effects.push({ type: "listText", buffer });
-  }
-  if (isShown(s, buffer)) return ok(s, effects);
+  const now = {
+    text: output.text,
+    ...(output.about === undefined ? {} : { about: output.about }),
+  };
+  const added =
+    known === undefined
+      ? addList(session, {
+          title: output.command,
+          output: output.command,
+          ...now,
+        })
+      : undefined;
+  const step =
+    added === undefined ? outputNow(session, known!, now) : ok(added.session);
+  const buffer = added?.buffer ?? known!;
+  if (isShown(step.session, buffer)) return step;
   // Its lines, and the row over them that names the window: less than two of them high.
   const lines = Math.min(output.text.split("\n").length, OUTPUT_HEIGHT) + 2;
-  return andThen(ok(s, effects), (next) =>
+  return andThen(step, (next) =>
     splitWindow(next, { side: "below", buffer, size: lines, focus: false }),
   );
 }
@@ -103,9 +90,19 @@ export function refreshOutput(
 ): SessionStep {
   const buffer = outputBuffer(session, command);
   if (buffer === undefined) return ok(session);
+  if (session.buffers.get(buffer)?.list?.text === text) return ok(session);
+  return outputNow(session, buffer, { text });
+}
+
+/** The output `buffer` with `now` in its place, drawn again where it is. */
+function outputNow(
+  session: Session,
+  buffer: BufferId,
+  now: Partial<ListContent>,
+): SessionStep {
   const entry = session.buffers.get(buffer)!;
-  if (entry.list?.text === text) return ok(session);
-  return ok(withBuffer(session, { ...entry, list: { ...entry.list!, text } }), [
-    ...(entry.loaded ? [{ type: "listText" as const, buffer }] : []),
-  ]);
+  return ok(
+    withBuffer(session, { ...entry, list: { ...entry.list!, ...now } }),
+    entry.loaded ? [{ type: "listText", buffer }] : [],
+  );
 }

@@ -5,6 +5,7 @@
 
 import { portFailure } from "./ports.js";
 import { isEnvironmentName } from "../../model/agentProfile.js";
+import { type GridSize } from "../../model/geometry.js";
 
 /**
  * `text` as one argument of a tmux command in argv, where tmux reads nothing
@@ -22,22 +23,6 @@ export function tmuxArgument(text: string): string {
  */
 export function tmuxFormatText(text: string): string {
 	return tmuxArgument(text.replace(/#+(?!#|\[)/gu, "$&$&"));
-}
-
-/**
- * `word` as one word of a tmux configuration: in single quotes, where tmux
- * expands nothing (no `$`, no `~`, no `#{}`, no `;`), a quote written `'\''`
- * and a backslash `'\\'` outside them — inside, tmux would take one before
- * a newline for a continued line.
- */
-export function tmuxConfigWord(word: string): string {
-	let quoted = "'";
-	for (const character of word) {
-		if (character === "'") quoted += "'\\''";
-		else if (character === "\\") quoted += "'\\\\'";
-		else quoted += character;
-	}
-	return `${quoted}'`;
 }
 
 /**
@@ -63,3 +48,14 @@ export function envArguments(
 	}
 	return args;
 }
+
+/** The command that makes `target`'s window `size`. */
+export const resizeWindow = (target: string, size: GridSize): string[] => [
+	"resize-window",
+	"-t",
+	target,
+	"-x",
+	String(size.cols),
+	"-y",
+	String(size.rows),
+];

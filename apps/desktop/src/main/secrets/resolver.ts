@@ -90,9 +90,13 @@ export interface SecretResolverOptions {
 
 export class SecretResolver {
 	readonly #options: SecretResolverOptions;
-	readonly #kept = new Map<string, SecretValue>();
+	/**
+	 * `forget` puts another in its place: a value whose read was under way then
+	 * is kept in the one that is gone.
+	 */
+	#kept = new Map<string, SecretValue>();
 	/** `op://` references whose resolution failed in this run, and with what. */
-	readonly #failed = new Map<string, unknown>();
+	#failed = new Map<string, unknown>();
 	/** 1Password, the one adapter over `op`: the login list reads it too (`credentials.ts`). */
 	readonly op: OpSource;
 
@@ -120,7 +124,9 @@ export class SecretResolver {
 	 * why, starting with `why`, and what to do.
 	 */
 	async resolve(ref: SecretRef, why: string): Promise<SecretValue> {
-		const kept = this.#kept.get(ref.uri);
+		const held = this.#kept;
+		const failed = this.#failed;
+		const kept = held.get(ref.uri);
 		if (kept !== undefined) {
 			this.#options.used?.(ref);
 			return kept;
@@ -131,15 +137,15 @@ export class SecretResolver {
 				value = await this.op.read(ref);
 			} catch (failure: unknown) {
 				const message = failureText(failure);
-				this.#failed.set(ref.uri, failure);
+				failed.set(ref.uri, failure);
 				throw new SecretRefused(
 					`${why}: ${message}`,
 					`${why}: ${unreadReason(failure, ref.uri)}`,
 					{ cause: failure },
 				);
 			}
-			this.#failed.delete(ref.uri);
-			return this.#keep(ref, value);
+			failed.delete(ref.uri);
+			return this.#keep(ref, value, held);
 		}
 		let text: string | undefined;
 		try {
@@ -162,13 +168,17 @@ export class SecretResolver {
 			this.#options.missing?.(ref.uri);
 			throw new SecretMissing(ref.uri, message, shown);
 		}
-		return this.#keep(ref, new SecretValue(text.trim()));
+		return this.#keep(ref, new SecretValue(text.trim()), held);
 	}
 
 	/** A value read for use: kept when its source is listed. */
-	#keep(ref: SecretRef, value: SecretValue): SecretValue {
+	#keep(
+		ref: SecretRef,
+		value: SecretValue,
+		held: Map<string, SecretValue>,
+	): SecretValue {
 		this.#options.used?.(ref);
-		if (this.keeps(sourceOf(ref))) this.#kept.set(ref.uri, value);
+		if (this.keeps(sourceOf(ref))) held.set(ref.uri, value);
 		return value;
 	}
 
@@ -204,7 +214,7 @@ export class SecretResolver {
 
 	/** The store changed, or the settings did: nothing kept is used again. */
 	forget(): void {
-		this.#kept.clear();
-		this.#failed.clear();
+		this.#kept = new Map();
+		this.#failed = new Map();
 	}
 }

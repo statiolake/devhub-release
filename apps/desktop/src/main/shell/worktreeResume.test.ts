@@ -131,8 +131,10 @@ describe("a session of another worktree", () => {
 		const request = {
 			place: { kind: "local", path: repository },
 			profileId: anAgentProfileId("codex"),
-			session: sessionId("session-1"),
-			worktree: { root, branch: "topic", present: true },
+			session: {
+				id: sessionId("session-1"),
+				worktree: { path: root, branch: "topic", present: true },
+			},
 		} as const;
 
 		expect(await resume.resumeSessionElsewhere(request)).toBe(ASKED);
@@ -161,7 +163,7 @@ describe("a session of another worktree", () => {
 			);
 
 		expect(
-			await goOn({ worktree: { root, branch: "topic", present: true } }),
+			await goOn({ worktree: { path: root, branch: "topic", present: true } }),
 		).toBe(ASKED.id);
 		expect(opened).toEqual([{ path: root, unfocused: true }]);
 		expect(here).not.toHaveBeenCalled();
@@ -182,8 +184,10 @@ describe("a session of another worktree", () => {
 			await resume.resumeSessionElsewhere({
 				place: { kind: "local", path: repository },
 				profileId: anAgentProfileId("codex"),
-				session: sessionId("session-1"),
-				worktree: { root: join(dir, "gone"), present: false },
+				session: {
+					id: sessionId("session-1"),
+					worktree: { path: join(dir, "gone"), present: false },
+				},
 			}),
 		).toBe(held);
 		expect(opened).toEqual([]);
@@ -200,7 +204,7 @@ describe("a session of another worktree", () => {
 		mkdirSync(root);
 		const session = {
 			id: sessionId("session-1"),
-			worktree: { root, branch: "topic", present: true },
+			worktree: { path: root, branch: "topic", present: true },
 		};
 
 		await resume.resumeAgentSessionElsewhere(agent, session);
@@ -225,9 +229,11 @@ describe("a session whose worktree was removed", () => {
 			await resume.resumeElsewhereAnswered({
 				place: { kind: "local", path: repository },
 				profileId: anAgentProfileId("claude"),
-				session: sessionId("session-1"),
-				worktree: { root: gone, branch: "topic", present: false },
-				cwd: gone,
+				session: {
+					id: sessionId("session-1"),
+					worktree: { path: gone, branch: "topic", present: false },
+					cwd: gone,
+				},
 			}),
 		).toBe(OUTCOME);
 
@@ -246,8 +252,10 @@ describe("a session whose worktree was removed", () => {
 			await resume.resumeElsewhereAnswered({
 				place: { kind: "local", path: repository },
 				profileId: anAgentProfileId("codex"),
-				session: sessionId("thread-1"),
-				worktree: { root: gone, present: false },
+				session: {
+					id: sessionId("thread-1"),
+					worktree: { path: gone, present: false },
+				},
 			}),
 		).toBe(OUTCOME);
 
@@ -270,9 +278,11 @@ describe("a session whose worktree was removed", () => {
 			await resume.resumeElsewhereAnswered({
 				place: { kind: "local", path: repository },
 				profileId: anAgentProfileId("claude"),
-				session: sessionId("session-1"),
-				worktree: { root: gone, branch: "topic", present: false },
-				cwd: gone,
+				session: {
+					id: sessionId("session-1"),
+					worktree: { path: gone, branch: "topic", present: false },
+					cwd: gone,
+				},
 			}),
 		).toBeUndefined();
 
@@ -297,9 +307,15 @@ describe("a session whose worktree was removed", () => {
 			resume.resumeElsewhereAnswered({
 				place: { kind: "local", path: repository },
 				profileId: anAgentProfileId("claude"),
-				session: sessionId("session-1"),
-				worktree: { root: join(dir, "widget_y"), branch: "y", present: false },
-				cwd: join(dir, "widget_y"),
+				session: {
+					id: sessionId("session-1"),
+					worktree: {
+						path: join(dir, "widget_y"),
+						branch: "y",
+						present: false,
+					},
+					cwd: join(dir, "widget_y"),
+				},
 			}),
 		).rejects.toThrow("the machine did not answer");
 		expect(said).toHaveLength(0);

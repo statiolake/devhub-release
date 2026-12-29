@@ -38,8 +38,10 @@ import {
   paneShown,
   type WorkspaceLayout,
   panesOfTab,
+  tabOnScreen,
+  focusedOf,
 } from "../../model/layoutShape";
-import { renderings } from "../../model/layoutRenderings";
+import { drawnElsewhere } from "../../model/layoutRenderings";
 import {
   pageOfPane,
   regionKey,
@@ -48,11 +50,17 @@ import {
   type PlacedChild,
   type LayoutInput,
 } from "../../model/windowLayout";
-import { type Edges, liesWithin } from "../../model/geometry";
+import {
+  type Edges,
+  liesWithin,
+  type Size,
+  sameEdges,
+  samePoint,
+} from "../../model/geometry";
 import { POINT_TO_POINT, type DrawnPlace, type Transition } from "./paneMotion";
 import { reducedMotion } from "../reducedMotion";
 import {
-  STEP_REPEAT_MS,
+  goesOnStepping,
   changeBetween,
   restingPlace,
   sceneTransition,
@@ -82,7 +90,7 @@ interface GlidingTree {
 }
 
 export function topsOf(layout: WorkspaceLayout): PaneTops {
-  const tab = layout.tabs[layout.active];
+  const tab = tabOnScreen(layout);
   return new Map(
     tab === undefined
       ? []
@@ -104,14 +112,16 @@ function sceneOf(
   layout: WorkspaceLayout,
   tree: PlacedChild,
   input: LayoutInput,
+  cell: Size,
 ): PaneScene {
-  const tab = layout.tabs[layout.active];
+  const tab = tabOnScreen(layout);
   return {
     body: tree.rect,
     tab: layout.active,
     tabs: layout.tabs.length,
     zoomed: tab?.zoomed,
     panes: treePanes(layout, tree.rect, input.dividing)[layout.active]!.panes,
+    cell,
   };
 }
 
@@ -139,7 +149,7 @@ function elementsOf(
   let page: HTMLElement | undefined = find(".pane-placeholder");
   if (
     node !== undefined &&
-    renderings(layout).get(pane)?.kind === "live" &&
+    !drawnElsewhere(layout).has(pane) &&
     // A guest's place is measured off its slot: never moved by a transform.
     node.of !== "browser"
   ) {
@@ -198,7 +208,7 @@ export function runTogether(
   animations: readonly Animation[],
   clips: readonly Clip[],
   over: () => void,
-): { readonly elapsed: () => number; readonly stop: () => void } {
+): Omit<Running, "transition"> {
   const { ms } = transition;
   let elapsed = 0;
   let stopped = false;
@@ -299,12 +309,8 @@ function draw(
     const height = to.rect.bottom - to.rect.top;
     if (track.role === "keep") {
       const still =
-        from.rect.left === to.rect.left &&
-        from.rect.top === to.rect.top &&
-        from.rect.right === to.rect.right &&
-        from.rect.bottom === to.rect.bottom &&
-        from.x === to.x &&
-        from.y === to.y &&
+        sameEdges(from.rect, to.rect) &&
+        samePoint(from, to) &&
         from.opacity === to.opacity;
       if (still) continue;
       if (!liesWithin(from.rect, to.rect)) {
@@ -378,7 +384,7 @@ function draw(
       continue;
     }
     // New. Back from a zoom: from where it was sent, fading in.
-    if (from.x !== to.x || from.y !== to.y || from.opacity !== to.opacity) {
+    if (!samePoint(from, to) || from.opacity !== to.opacity) {
       for (const element of [page, edge, handle])
         if (element !== undefined)
           play(element, [
@@ -444,12 +450,14 @@ function draw(
 /**
  * After each commit: every tree on screen, compared with what it showed
  * before, and moved there. `ghosts` is an empty element before every
- * region in the document, where the grounds of what was are drawn.
+ * region in the document, where the grounds of what was are drawn; `cell`
+ * a terminal's (`terminalCell`).
  */
 export function usePaneMotion(
   regions: readonly PlacedChild[],
   input: LayoutInput | undefined,
   ghosts: { readonly current: HTMLElement | null },
+  cell: Size,
 ): void {
   const trees = useRef(new Map<string, GlidingTree>());
   useLayoutEffect(() => {
@@ -464,7 +472,7 @@ export function usePaneMotion(
         continue;
       const key = regionKey(child.identity);
       seen.add(key);
-      const after = sceneOf(layout, child, input);
+      const after = sceneOf(layout, child, input, cell);
       const state = trees.current.get(key);
       const before = state?.scene;
       const change = changeBetween(before, after);
@@ -490,12 +498,14 @@ export function usePaneMotion(
       state.scene = after;
       if (change === "same") continue;
       const now = performance.now();
-      const steps = change !== "at once" && change.kind === "step";
-      const repeated =
-        steps &&
-        state.steppedAt !== undefined &&
-        now - state.steppedAt < STEP_REPEAT_MS;
-      if (steps) state.steppedAt = now;
+      const repeated = goesOnStepping(
+        change,
+        before,
+        after,
+        now - (state.steppedAt ?? -Infinity),
+      );
+      if (repeated || (change !== "at once" && change.kind === "step"))
+        state.steppedAt = now;
       const running = state.running;
       if (
         change === "at once" ||
@@ -539,7 +549,7 @@ export function usePaneMotion(
         shown,
         before,
         after,
-        focused: layout.tabs[layout.active]?.focused,
+        focused: focusedOf(layout),
       });
       state.running = draw(
         transition,
@@ -552,7 +562,12 @@ export function usePaneMotion(
         state.running?.stop();
         trees.current.delete(key);
       }
-  }, [regions, input, ghosts]);
+  }, [regions, input, ghosts, cell]);
+}
+
+/** A tree as last rendered: its tab on screen of how many, and that tab's pages on top. */
+interface LastTree extends Pick<PaneScene, "tab" | "tabs"> {
+  readonly tops: PaneTops;
 }
 
 /**
@@ -562,19 +577,14 @@ export function usePaneMotion(
  * during render: it holds the trees as last rendered.
  */
 export function useGlanceLeft(input: LayoutInput | undefined): boolean {
-  const last = useRef(
-    new Map<string, { tab: number; tabs: number; tops: PaneTops }>(),
-  );
+  const last = useRef(new Map<string, LastTree>());
   const held = useRef<{ input: LayoutInput | undefined; left: boolean }>({
     input: undefined,
     left: false,
   });
   if (held.current.input === input) return held.current.left;
   let left = false;
-  const next = new Map<
-    WorkspaceId,
-    { tab: number; tabs: number; tops: PaneTops }
-  >();
+  const next = new Map<WorkspaceId, LastTree>();
   for (const tree of input?.trees ?? []) {
     const layout = tree.layout;
     if (layout === undefined) continue;

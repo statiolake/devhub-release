@@ -9,8 +9,8 @@
  * Two parts, each read by a test that fails when something new is not in
  * it (`actsOutsideCommands.test.ts`):
  *
- * - `PRESSES`: the presses of the window's pages (`onClick`, `onSelect`
- *   under `shell/`) and of main's menus (a menu item's `click` under
+ * - `PRESSES`: the presses of the window's pages (`onClick`, `onSelect`,
+ *   an `AskButton`'s `ask`, an `IconButton`'s `onPress`, under `shell/`) and of main's menus (a menu item's `click` under
  *   `main/`) that run no command, counted per file by why. A press that
  *   runs a command calls `runCommandLine` or `commandLineRun` (a page,
  *   `shell/window/runCommandLine.ts`, which says a refusal) or
@@ -84,6 +84,8 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   { source: "shell/agents/OrchestratorOffscreen.tsx", presses: { view: 1 } },
   { source: "shell/agents/OrchestratorSheet.tsx", presses: { answer: 2 } },
   { source: "shell/agents/PlanNode.tsx", presses: { view: 1 } },
+  // An action sent to the Agent its row is of.
+  { source: "shell/agents/SmartButtons.tsx", presses: { row: 1 } },
   { source: "shell/agents/TaskAgents.tsx", presses: { row: 1 } },
   { source: "shell/agents/TaskEntries.tsx", presses: { row: 1 } },
   { source: "shell/agents/TaskHead.tsx", presses: { row: 2 } },
@@ -92,6 +94,10 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   // in the window, `browser_access_*`). The last row is its caller's `back`:
   // an Agent's grants put back to the settings (`agent_access_reset`).
   { source: "shell/components/CheckMenu.tsx", presses: { primitive: 2 } },
+  // Its press, on either of its faces, is its caller's `ask`, counted there.
+  { source: "shell/components/AskButton.tsx", presses: { primitive: 2 } },
+  // Its press is its caller's `onPress`, counted there.
+  { source: "shell/components/IconButton.tsx", presses: { primitive: 1 } },
   // A row of a list walked from a field takes what its list hands it.
   { source: "shell/components/BackToEnd.tsx", presses: { primitive: 1 } },
   { source: "shell/components/ListRow.tsx", presses: { primitive: 1 } },
@@ -168,12 +174,15 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
     source: "shell/conversation/SettingPicker.tsx",
     presses: { view: 1, answer: 1 },
   },
-  { source: "shell/conversation/SubagentCard.tsx", presses: { view: 1 } },
+  // Where its work is drawn: beside the conversation or here, over the pane.
+  { source: "shell/conversation/SubagentCard.tsx", presses: { view: 2 } },
   // A row's requests about the goal or the loop it shows, each the one its
   // line in the composer makes (`model/goal.ts`, `model/agentLoop.ts`).
   { source: "shell/conversation/StandingBar.tsx", presses: { row: 1 } },
   { source: "shell/conversation/SubagentMessage.tsx", presses: { answer: 1 } },
-  { source: "shell/conversation/SubagentPanes.tsx", presses: { row: 1 } },
+  // A pane's fold (its header and its twisty), over the whole pane and back,
+  // and the side questions' pane put away, which their line opens again.
+  { source: "shell/conversation/SubagentPanes.tsx", presses: { view: 5 } },
   { source: "shell/conversation/ToolCall.tsx", presses: { row: 1 } },
   // 続ける under what stopped a turn: the message it sends to this conversation.
   { source: "shell/conversation/TranscriptLines.tsx", presses: { answer: 1 } },
@@ -196,11 +205,11 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   { source: "shell/pageHost/BrowserTabs.tsx", presses: { row: 3, view: 1 } },
   {
     // Its acts on its page are its commands (`browser_*`, and 引き継ぐ /
-    // 返す `browser_take_over`); what is left is the + menu, the field for
-    // words with the hand-back, and its icon button.
+    // 返す `browser_take_over`); what is left is the + menu and the field
+    // for words with the hand-back.
     source: "shell/pageHost/BrowserToolbar.tsx",
     runs: ["run", "then", "press"],
-    presses: { view: 2, primitive: 1 },
+    presses: { view: 2 },
   },
   { source: "shell/pageHost/GroupPage.tsx", presses: { row: 3, answer: 3 } },
   // A pane's presses are `pane` lines (`act`, `paneCommands.ts`).

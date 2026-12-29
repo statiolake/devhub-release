@@ -22,7 +22,6 @@ describe("the API month", () => {
     render(
       <ApiMonth
         report={withApi({
-          from: report.takenAt - 1_000,
           credit: {
             from: report.takenAt - 1_000,
             spendUsd: 12.5,
@@ -49,7 +48,6 @@ describe("the API month", () => {
     render(
       <ApiMonth
         report={withApi({
-          from: report.takenAt - 1_000,
           credit: {
             from: report.takenAt - 1_000,
             spendUsd: 4,
@@ -62,9 +60,7 @@ describe("the API month", () => {
         })}
       />,
     );
-    expect(
-      screen.getByText(/クレジット残高が不足している/u),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/クレジットの残高不足/u)).toBeInTheDocument();
     expect(screen.queryByText("上限までの残り")).toBeNull();
   });
 
@@ -73,7 +69,6 @@ describe("the API month", () => {
     render(
       <ApiMonth
         report={withApi({
-          from: report.takenAt - 1_000,
           credit: {
             from: report.takenAt - 1_000,
             spendUsd: 12.5,

@@ -1,5 +1,6 @@
 /** Where a window opens (`windowPlace.ts`), and the main one's across runs (`mainWindowPlace.ts`). */
 
+import { hushed } from "../../model/console.testKit.js";
 import { EventEmitter } from "node:events";
 import {
 	existsSync,
@@ -21,6 +22,7 @@ import {
 	vi,
 } from "vitest";
 import { displays } from "./displays.testKit.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 const LAPTOP = { x: 0, y: 25, width: 1440, height: 875 };
 const DESK = { x: 1440, y: 0, width: 2560, height: 1440 };
@@ -66,7 +68,7 @@ class FakeWindow extends EventEmitter {
 
 function follow(place: InstanceType<typeof WindowPlace>): FakeWindow {
 	const window = new FakeWindow();
-	place.follow(window as unknown as Electron.BrowserWindow);
+	place.follow(fakeOf<Electron.BrowserWindow>("BrowserWindow", window));
 	window.emit("show");
 	return window;
 }
@@ -125,7 +127,7 @@ describe("where a window opens", () => {
 			before.filled(fills, LAPTOP);
 			expect(place.opening()).toEqual(own);
 			const window = new FakeWindow();
-			place.follow(window as unknown as Electron.BrowserWindow);
+			place.follow(fakeOf<Electron.BrowserWindow>("BrowserWindow", window));
 			expect(window[filled]).not.toHaveBeenCalled();
 			window.emit("show");
 			expect(window[filled]).toHaveBeenCalledOnce();
@@ -184,7 +186,7 @@ describe("the main window's place", () => {
 	});
 
 	it("is the first size when the file does not read, which is said", () => {
-		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		hushed("warn");
 		for (const text of [
 			"{",
 			"null",

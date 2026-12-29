@@ -19,7 +19,6 @@
 import type { WorkspaceId } from "../../model/ids.js";
 import type { WorkspaceLocation } from "../../model/location.js";
 import type { DropPlacementWire } from "../../ipc/pageDrops.js";
-import type { EditorTreeDoneWire } from "../../ipc/editorFiles.js";
 import { DROPPED_FILES, droppedElsewhere } from "../../model/droppedPaths.js";
 import {
 	type Questions,
@@ -29,15 +28,13 @@ import {
 import { Refusal } from "../../model/refusal.js";
 import { WorkspaceNotOpen } from "../../model/notOpen.js";
 import { baseName } from "../../model/pathNames.js";
+import type { EditorHost } from "../editorHost/editorHost.js";
 
 export interface DroppedFilesPorts {
 	readonly questions: Pick<Questions, "act" | "ask">;
 	/** Where the Workspace's folder is; undefined when it is no longer open. */
 	location(workspaceId: WorkspaceId): WorkspaceLocation | undefined;
-	copy(
-		workspaceId: WorkspaceId,
-		paths: readonly string[],
-	): Promise<EditorTreeDoneWire>;
+	readonly copy: EditorHost["copyDropped"];
 }
 
 type Way = "as-is" | "copy" | "attach";

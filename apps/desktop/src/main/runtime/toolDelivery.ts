@@ -36,7 +36,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Reason, Refusal } from "../../model/refusal.js";
 import { type HostBuiltTool, programInTool } from "../shell/appRoot.js";
-import { appLacks, appLacksFor, appCopy } from "./appPrograms.js";
+import { appLacks, appLacksFor, appCopy, buildStep } from "./appPrograms.js";
 
 /** What DevHub delivers: the bundled tools for hosts, and its own command. */
 export type HostTool = HostBuiltTool | "devhub";
@@ -57,6 +57,15 @@ export interface ToolDelivery {
 	/** The tarball for one `<os>-<arch>`, from inside the app. */
 	tarball(platform: string): Promise<ToolTarball>;
 }
+
+/**
+ * Where each tool DevHub installs on a host comes from: tmux; the bash every
+ * Claude Agent there runs in, whatever the host has (`agentShell.ts`); the
+ * ripgrep the Editor's search runs; the Node the extension host runs
+ * (`Runtime.nodeProgram`); and the `devhub` command, this app's own build of
+ * it (`BundledToolDelivery`, `docs/devhub-cli.md`).
+ */
+export type ToolDeliveries = Readonly<Record<HostTool, ToolDelivery>>;
 
 export interface ToolTarball {
 	readonly bytes: Uint8Array;
@@ -172,7 +181,7 @@ export class BundledArchiveDelivery implements ToolDelivery {
 				? appLacks(
 						tool,
 						`${path} is not there, so no machine can be given DevHub's ${tool}. ` +
-							"It is produced by `pnpm --filter @devhub/desktop build:binaries`.",
+							`It is produced by ${buildStep("build:binaries")}.`,
 					)
 				: this.#entry === undefined
 					? appLacks(

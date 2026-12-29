@@ -8,11 +8,12 @@
  * fixture recorded. The adapter is the real Claude adapter.
  */
 
+import { hushed } from "../../../model/console.testKit.js";
 import { HandClock } from "../../../model/clock.testKit.js";
 import { aPendingMessage } from "../../../model/conversation.testKit.js";
 import type { Clock } from "../../../model/clock.js";
 import { SLEEP_OFF } from "./sleepPlan.js";
-import { conversationWith } from "./ports.testKit.js";
+import { conversationWith, claudeOn } from "./ports.testKit.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
 	liveTurn,
@@ -59,10 +60,7 @@ describe("a conversation followed live", () => {
 	it("says another request and what was said last at rest in its facts, whatever its status", async () => {
 		const host = new FakeHost();
 		scriptedCli(host);
-		const asked = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-a"),
-		});
+		const asked = claudeOn(host);
 		asked.start();
 		await settle();
 		expect(asked.facts()).toMatchObject({ asking: [], lastAtRest: undefined });
@@ -72,11 +70,13 @@ describe("a conversation followed live", () => {
 			asking: ["perm-1"],
 			lastAtRest: undefined,
 		});
+		// Whoever sends is told whether the CLI has it or it waits.
+		expect(await asked.submit("later", [])).toBe("waits");
 		await asked.stop();
 
 		const { conversation } = await turns(["first"]);
 		expect(conversation.facts().lastAtRest).toBe("turn:1");
-		await conversation.submit("second", []);
+		expect(await conversation.submit("second", [])).toBe("written");
 		await settle();
 		expect(conversation.facts()).toMatchObject({
 			observation: { status: "idle" },
@@ -140,14 +140,31 @@ describe("a conversation attached again after DevHub restarts", () => {
 		await conversation.stop();
 		const writes = host.inLog.length;
 
-		const again = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-b"),
-		});
+		const again = claudeOn(host, "boot-b");
 		again.start();
 		await settle();
 		expect(again.reading().transcript).toEqual(live);
 		expect(host.inLog).toHaveLength(writes);
+		await again.stop();
+	});
+
+	it("goes on without a line of its own that was cut short, saying so", async () => {
+		const { host, conversation } = await liveTurn();
+		const live = conversation.reading().transcript;
+		await conversation.stop();
+		host.inLog.push({
+			...host.inLog.at(-1)!,
+			line: '{"type":"devhub_goal","rec',
+		});
+		const said = hushed("error");
+
+		const again = claudeOn(host, "boot-b");
+		again.start();
+		await settle();
+		expect(again.reading().transcript).toEqual(live);
+		expect(said).toHaveBeenCalledWith(
+			expect.stringContaining("cannot be read, skipped"),
+		);
 		await again.stop();
 	});
 
@@ -202,20 +219,14 @@ describe("a conversation attached again after DevHub restarts", () => {
 	it("replays a request as still open when DevHub had not answered it", async () => {
 		const host = new FakeHost();
 		scriptedCli(host);
-		const conversation = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-a"),
-		});
+		const conversation = claudeOn(host);
 		conversation.start();
 		await settle();
 		await conversation.submit("Run pwd with Bash", []);
 		await settle();
 		await conversation.stop();
 
-		const again = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-b"),
-		});
+		const again = claudeOn(host, "boot-b");
 		again.start();
 		await settle();
 		expect(again.reading().transcript.requests.map((each) => each.id)).toEqual([
@@ -229,10 +240,7 @@ describe("a command", () => {
 	it("that could not be written is refused and leaves no trace", async () => {
 		const host = new FakeHost();
 		scriptedCli(host);
-		const conversation = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-a"),
-		});
+		const conversation = claudeOn(host);
 		conversation.start();
 		await settle();
 		const before = conversation.snapshot();
@@ -252,10 +260,7 @@ describe("a command", () => {
 	it("that was written answers with the facts' write count, which only rises", async () => {
 		const host = new FakeHost();
 		scriptedCli(host);
-		const conversation = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-a"),
-		});
+		const conversation = claudeOn(host);
 		conversation.start();
 		await settle();
 		const before = conversation.facts().written;
@@ -277,10 +282,7 @@ describe("a command", () => {
 	it("counted before a restart is counted again by the replay, so a receipt is still reached", async () => {
 		const host = new FakeHost();
 		scriptedCli(host);
-		const conversation = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-a"),
-		});
+		const conversation = claudeOn(host);
 		conversation.start();
 		await settle();
 		host.onWrite = () => undefined;
@@ -290,10 +292,7 @@ describe("a command", () => {
 		});
 		await conversation.stop();
 
-		const again = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-b"),
-		});
+		const again = claudeOn(host, "boot-b");
 		again.start();
 		await settle();
 		expect(again.facts().written).toBe(receipt.written);
@@ -331,10 +330,7 @@ describe("a message DevHub injects", () => {
 	it("is written under the adapter's id, and the facts the orchestrator reads say it is sending", async () => {
 		const host = new FakeHost();
 		scriptedCli(host);
-		const conversation = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-a"),
-		});
+		const conversation = claudeOn(host);
 		conversation.start();
 		await settle();
 		// The CLI takes it in silence: what matters is the line and the facts.
@@ -419,10 +415,7 @@ describe("the account of what DevHub wrote, broken", () => {
 describe("a setting chosen", () => {
 	it("writes the lines that set it and takes them back as sent, so the CLI's answer is expected", async () => {
 		const host = new FakeHost();
-		const conversation = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-a"),
-		});
+		const conversation = claudeOn(host);
 		conversation.start();
 		await settle();
 		await conversation.configure("model", "opus");
@@ -448,10 +441,7 @@ describe("a setting chosen", () => {
 describe("a line printed while DevHub's write is still in flight", () => {
 	it("is fed only after that write has been taken back as sent, so an answer never precedes its question", async () => {
 		const host = new FakeHost();
-		const conversation = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-a"),
-		});
+		const conversation = claudeOn(host);
 		conversation.start();
 		await settle();
 		// The CLI answers inside the write, before the write has returned: the
@@ -540,10 +530,7 @@ describe("a reply the protocol demands", () => {
 			request_id: "c1",
 			request: { subtype: "hook_callback" },
 		});
-		const live = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-a"),
-		});
+		const live = claudeOn(host);
 		live.start();
 		await settle();
 		host.print(hook);
@@ -551,10 +538,7 @@ describe("a reply the protocol demands", () => {
 		await live.stop();
 		const written = host.inLog.length;
 
-		const again = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-b"),
-		});
+		const again = claudeOn(host, "boot-b");
 		again.start();
 		await settle();
 		expect(host.inLog).toHaveLength(written);
@@ -563,10 +547,7 @@ describe("a reply the protocol demands", () => {
 
 	it("is written when DevHub stopped before it answered", async () => {
 		const host = new FakeHost();
-		const live = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-a"),
-		});
+		const live = claudeOn(host);
 		live.start();
 		await settle();
 		await live.stop();
@@ -579,10 +560,7 @@ describe("a reply the protocol demands", () => {
 			}),
 		);
 
-		const again = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-b"),
-		});
+		const again = claudeOn(host, "boot-b");
 		again.start();
 		await settle();
 		expect(JSON.parse(host.inLog.at(-1)!.line)).toMatchObject({
@@ -593,10 +571,7 @@ describe("a reply the protocol demands", () => {
 
 	it("is written at once", async () => {
 		const host = new FakeHost();
-		const conversation = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-a"),
-		});
+		const conversation = claudeOn(host);
 		conversation.start();
 		await settle();
 		host.print(

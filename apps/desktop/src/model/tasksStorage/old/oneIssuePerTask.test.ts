@@ -1,3 +1,5 @@
+import { edgeJson } from "../../plan.js";
+import { itemAt } from "../../github.testKit.js";
 import { taskId, type TaskId } from "../../orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { withOneIssuePerTask } from "./oneIssuePerTask.js";
@@ -74,16 +76,16 @@ describe("one controlling Issue per task, on load", () => {
     } = withOneIssuePerTask(parsed, file, 50);
     const byId = new Map(after.tasks.map((one) => [one.id, one]));
     expect(byId.get(taskId(1))).toMatchObject({
-      issue: I1,
-      pulls: [P1],
+      issue: itemAt(I1),
+      pulls: [itemAt(P1)],
       rev: 2,
     });
     expect(byId.get(taskId(1))!.agents).toHaveLength(1);
     expect(byId.get(taskId(1))).not.toHaveProperty("relations");
     expect(byId.get(taskId(4))).toMatchObject({
       title: "まとめ (acme/app#2)",
-      issue: I2,
-      pulls: [P2],
+      issue: itemAt(I2),
+      pulls: [itemAt(P2)],
       agents: [],
       deadline: { at: 100 },
     });
@@ -91,7 +93,7 @@ describe("one controlling Issue per task, on load", () => {
     expect(byId.get(taskId(4))).not.toHaveProperty("linkLabels");
     expect(byId.get(taskId(5))).toMatchObject({
       title: "まとめ (acme/tracker#3)",
-      issue: I3,
+      issue: itemAt(I3),
       pulls: [],
     });
     // Just below %1, in order, above %2.
@@ -100,7 +102,7 @@ describe("one controlling Issue per task, on load", () => {
     expect(p(taskId(4))).toBeGreaterThan(p(taskId(5)));
     expect(p(taskId(5))).toBeGreaterThan(p(taskId(2)));
     // Its place in the plan copied: after what %1 is after, before what is after %1.
-    expect(after.edges).toEqual(
+    expect(after.edges.map(edgeJson)).toEqual(
       expect.arrayContaining([
         { from: "t2", to: "t4" },
         { from: "t4", to: "t3" },

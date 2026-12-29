@@ -1,4 +1,6 @@
+import { taskSubject } from "../../model/subject.js";
 import { entryId } from "../../model/conversation.js";
+import { agentOfFork } from "../../model/forkWait.js";
 import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
 import type { AgentId } from "../../model/ids.js";
 import { anAgentId } from "../../model/ids.testKit.js";
@@ -20,12 +22,10 @@ import {
 	FORK_TURN_WAIT_MS,
 	ForkPool,
 	SESSION_INIT_TRIES,
-	type ForkPorts,
 } from "./forks.js";
 import { forkSubjects, handledWhileQueued } from "./forkDelivery.js";
 import { forkActivity } from "./forkTurn.js";
 import {
-	said,
 	pool,
 	ORCH,
 	delivery,
@@ -34,6 +34,8 @@ import {
 	needs,
 	INIT,
 } from "./forks.testKit.js";
+import { agentSaid, aToolEntry } from "../../model/conversation.testKit.js";
+import type { ToolEntry } from "../../model/conversation.js";
 
 describe("a quit", () => {
 	it("a fork whose start fails once the pool is gone is no failure: nothing reported, routed or held", async () => {
@@ -66,6 +68,35 @@ describe("a quit", () => {
 		expect(run.forkFailures).toEqual([
 			expect.stringContaining("DevHub is quitting"),
 		]);
+	});
+});
+
+describe("a fork stopped", () => {
+	it("while it starts: what comes up is closed, and does nothing", async () => {
+		const run = pool({ startHeld: true });
+		run.forks.offer(ORCH, delivery(answered(escalationId(1), taskId(1), "x")));
+		await tick();
+		expect(run.forks.stop(run.forks.list()[0]!.key)).toBe(true);
+		run.heldStarts[0]!.resolve(anAgentId("fork-late"));
+		await tick();
+		expect(run.closed).toEqual(["fork-late"]);
+		expect(run.forks.list()).toEqual([]);
+	});
+
+	it("while its turn is read: it ended once, dropped, whatever the reading says", async () => {
+		const run = pool();
+		run.forks.offer(ORCH, delivery(answered(escalationId(1), taskId(1), "x")));
+		await tick();
+		const [fork] = run.forks.list();
+		const { key } = fork!;
+		const agentId = agentOfFork(fork!);
+		const over = run.finish(agentId!, "done");
+		expect(run.forks.stop(key)).toBe(true);
+		await over;
+		expect(run.overs).toHaveLength(1);
+		expect(run.personDropped).toHaveLength(1);
+		expect(run.closed).toEqual([agentId]);
+		expect(run.forks.list()).toEqual([]);
 	});
 });
 
@@ -186,12 +217,7 @@ describe("the pool", () => {
 	});
 
 	it("fails a fork that never runs its turn, loudly: held for the person, never closed as done with no summary", async () => {
-		const failed: string[] = [];
 		const run = pool();
-		const ports = (run.forks as unknown as { ports: ForkPorts }).ports as {
-			failed?: ForkPorts["failed"];
-		};
-		ports.failed = (failure) => failed.push(failure.reason.message);
 		run.forks.offer(
 			ORCH,
 			delivery(answered(escalationId(12), taskId(7), "はい")),
@@ -206,14 +232,14 @@ describe("the pool", () => {
 		};
 		// The first time another fork takes it, and the silent one is closed.
 		await silent("fork-1");
-		expect(failed).toEqual([]);
+		expect(run.forkFailures).toEqual([]);
 		expect(run.closed).toEqual(["fork-1"]);
 		await silent("fork-2");
-		expect(failed).toEqual([
+		expect(run.forkFailures).toEqual([
 			expect.stringContaining("no turn on its delivery ended"),
 		]);
 		expect(
-			run.forks.list().find((one) => one.agentId === "fork-2"),
+			run.forks.list().find((one) => agentOfFork(one) === "fork-2"),
 		).toMatchObject({ state: "failed" });
 	});
 
@@ -221,7 +247,7 @@ describe("the pool", () => {
 		const run = pool();
 		const screening: OrchestratorEvent = {
 			type: "devhub.screening",
-			task: { id: taskId(7) },
+			task: { id: taskId(7), title: "" },
 			escalationId: escalationId(12),
 			text: "メンバーが !12「x」(proceed, %7) を上げた",
 			conditions: [],
@@ -236,12 +262,12 @@ describe("the pool", () => {
 	it("a screening is its escalation's task's subject: one leader turn at a time about the task", async () => {
 		const screening: OrchestratorEvent = {
 			type: "devhub.screening",
-			task: { id: taskId(7) },
+			task: { id: taskId(7), title: "" },
 			escalationId: escalationId(12),
 			text: "メンバーが !12「x」(proceed, %7) を上げた",
 			conditions: [],
 		};
-		expect([...forkSubjects([screening])]).toEqual(["task 7"]);
+		expect(forkSubjects([screening])).toEqual([{ kind: "task", id: 7 }]);
 		const run = pool();
 		run.forks.offer(ORCH, delivery(needs(taskId(7))));
 		run.forks.offer(ORCH, delivery(screening));
@@ -569,11 +595,8 @@ describe("the pool", () => {
 	});
 
 	it("lets what waits go with its orchestrator, said and told, nothing consumed: a clean restart keeps it", async () => {
-		const logs: string[] = [];
 		const run = pool();
-		(
-			run.forks as unknown as { ports: { log?: (line: string) => void } }
-		).ports.log = (line) => logs.push(line);
+		const { logs } = run;
 		// Each fork's first response in before the next: they run together.
 		for (let n = 1; n <= FORK_CAP; n++) {
 			run.forks.offer(ORCH, delivery(needs(taskId(n))));
@@ -660,7 +683,11 @@ describe("the pool", () => {
 		).toBe(false);
 		expect(
 			handledWhileQueued(
-				{ type: "person.new_request", text: "x" } as never,
+				{
+					type: "person.new_request",
+					task: { id: taskId(8), title: "" },
+					text: "x",
+				},
 				at,
 				read,
 			),
@@ -741,9 +768,9 @@ describe("the pool", () => {
 		expect(untaken.failed).toEqual([]);
 		expect(
 			untaken.forks.carries({
-				subject: "task 1",
+				subject: taskSubject(taskId(1)),
 				kind: "start_member",
-				marks: "none",
+				marks: null,
 			}),
 		).toBe(false);
 
@@ -814,7 +841,6 @@ describe("the pool", () => {
 					message: "its agent went before it summarised",
 					shown: expect.stringMatching(/エージェント/u) as string,
 				},
-				routed: false,
 			},
 		]);
 		// … and goes to the router after the hold.
@@ -916,6 +942,43 @@ describe("the pool", () => {
 	});
 });
 
+describe("a failed fork's delivery, held when its orchestrator changes", () => {
+	async function held(router?: () => AgentId) {
+		const run = pool(router === undefined ? {} : { router });
+		const one = delivery(answered(escalationId(3), taskId(3), "z"));
+		run.forks.offer(ORCH, one);
+		await tick();
+		for (const id of ["fork-1", "fork-2"]) {
+			run.forks.observe([agentAs({ id: anAgentId(id), status: "working" })]);
+			run.forks.observe([agentAs({ id: anAgentId(id), status: "error" })]);
+			await tick();
+		}
+		expect(run.forks.list()[0]).toMatchObject({ state: "failed" });
+		return { run, one };
+	}
+
+	it("is let go with the orchestrator, as what waits is: never typed to one that went", async () => {
+		const { run, one } = await held();
+		run.forks.release();
+		expect(run.letGo).toEqual(one.events);
+		for (const timer of run.timers) if (timer.live) timer.run();
+		expect(run.routed).toEqual([]);
+		expect(run.forks.routeFailed("fork-1")).toBe(false);
+	});
+
+	it("goes to the restarted orchestrator after a clean restart", async () => {
+		const next = anAgentId("orchestrator-next");
+		let router = ORCH;
+		const { run, one } = await held(() => router);
+		run.forks.release({ keep: true });
+		router = next;
+		run.forks.retarget(next);
+		expect(run.forks.routeFailed("fork-1")).toBe(true);
+		expect(run.routed).toEqual(one.texts);
+		expect(run.routedTo).toEqual([next]);
+	});
+});
+
 describe("what the screen shows", () => {
 	it("lists every fork in delivery order, with its state, times, activity and summary", async () => {
 		let now = 1_000;
@@ -974,21 +1037,19 @@ describe("what the screen shows", () => {
 	});
 
 	it("says what a fork is doing off its transcript: its running call, else its last line", async () => {
-		const tool = (status: string) =>
-			({
-				kind: "tool",
-				id: "t",
-				parent: null,
-				title: "Bash: devhub --tell board",
+		const tool = (status: ToolEntry["status"]) =>
+			aToolEntry({
+				id: entryId("t"),
+				title: { verb: "Bash", target: "devhub --tell board" },
 				status,
-			}) as never;
-		expect(forkActivity([said("見ます"), tool("running")])).toBe(
+			});
+		expect(forkActivity([agentSaid("見ます"), tool("running")])).toBe(
 			"Bash: devhub --tell board",
 		);
 		expect(
-			forkActivity([tool("succeeded"), said("確かめた\n\n%7 に渡す")]),
+			forkActivity([tool("succeeded"), agentSaid("確かめた\n\n%7 に渡す")]),
 		).toBe("%7 に渡す");
-		expect(forkActivity([said("x".repeat(200))])!.length).toBe(80);
+		expect(forkActivity([agentSaid("x".repeat(200))])!.length).toBe(80);
 		expect(forkActivity([])).toBeUndefined();
 	});
 });
@@ -1086,17 +1147,12 @@ describe("forks of one conversation started together", () => {
 	});
 
 	it("hold nothing of a fresh session's: a gate check reads no cache of the router's", async () => {
-		const run = pool();
-		(
-			run.forks as unknown as {
-				ports: {
-					purposeFor?: ForkPorts["purposeFor"];
-				};
-			}
-		).ports.purposeFor = (events) =>
-			events.some((one) => one.type === "task.notice" && one.task.id === 2)
-				? "gate_checker"
-				: undefined;
+		const run = pool({
+			purposeFor: (events) =>
+				events.some((one) => one.type === "task.notice" && one.task.id === 2)
+					? "gate_checker"
+					: undefined,
+		});
 		run.forks.offer(ORCH, delivery(needs(taskId(1))));
 		run.forks.offer(ORCH, delivery(needs(taskId(2))));
 		run.forks.offer(ORCH, delivery(needs(taskId(3))));
@@ -1297,12 +1353,7 @@ describe("a handler waiting on its background work", () => {
 
 describe("a restart of the orchestrator", () => {
 	it("puts each handler at work back in the queue, exactly once: no failure, no ladder, nothing to the router", async () => {
-		const passes: OrchestratorEvent[][] = [];
 		const run = pool();
-		const ports = (run.forks as unknown as { ports: ForkPorts }).ports as {
-			passEnded?: (events: readonly OrchestratorEvent[]) => void;
-		};
-		ports.passEnded = (events) => passes.push([...events]);
 		expect(run.forks.offer(ORCH, delivery(needs(taskId(7))))).toBe("fork");
 		await tick();
 		expect(run.started.map((one) => one.id)).toEqual(["fork-1"]);
@@ -1321,7 +1372,8 @@ describe("a restart of the orchestrator", () => {
 		]);
 		expect(run.forks.list().map((one) => one.state)).toEqual(["working"]);
 		expect(run.routed).toEqual([]);
-		expect(passes).toEqual([]);
+		expect(run.overs).toEqual([]);
+		expect(run.failedOvers).toEqual([]);
 	});
 
 	it("closes a handler put back while it was still starting, and starts it once again", async () => {
@@ -1345,7 +1397,7 @@ describe("the person's pictures in a delivery (docs/orchestrator.md, 「Pictures
 		pictures: readonly string[],
 	): OrchestratorEvent => ({
 		type: "person.answered",
-		task: { id: task },
+		task: { id: task, title: "" },
 		escalationId: id,
 		title: "q",
 		agents: [],

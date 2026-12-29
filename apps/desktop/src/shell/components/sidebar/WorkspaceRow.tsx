@@ -3,6 +3,7 @@
  * Agents' under it; and the row's last frame once it has closed.
  */
 
+import { IconButton } from "../IconButton";
 import type { AgentId, WorkspaceId } from "../../../model/ids";
 import type { WorkspaceRepository } from "../../../model/workspaceRepository";
 import { type TaskId, taskMark } from "../../../model/orchestrationIds";
@@ -10,7 +11,7 @@ import { itemGlyph } from "../itemGlyph";
 import { gitHubItemUrl } from "../../../model/github";
 import { memo, useMemo, type CSSProperties, type ReactElement } from "react";
 import { type AgentWire, type WorkspaceWire } from "../../../ipc/appShell";
-import { listedAgents, orchestratorsAgent } from "../../../model/sidebarOrder";
+import { agentsOfRow, type ListedAgents } from "../../../model/sidebarOrder";
 import { memberAgent } from "../../../ipc/boardReading";
 import { closingDeletesWorktree } from "../../../model/worktrees";
 import {
@@ -70,16 +71,8 @@ export interface RowSelection {
   readonly keyed: boolean;
 }
 
-export const WorkspaceRow = memo(function WorkspaceRow({
-  workspace,
-  identity,
-  repository,
-  selected,
-  selectedAgentId,
-  keyed,
-  chordDigit,
-  side,
-}: {
+/** Where a Workspace's row stands in the Sidebar. */
+export interface RowPlace {
   /**
    * Which of a managed Workspace's agents this row lists, when it holds
    * both kinds (`holdsOwnAgents`): under the Orchestrator row the managed
@@ -89,9 +82,21 @@ export const WorkspaceRow = memo(function WorkspaceRow({
    * Under the Orchestrator row it is in a lane: where it stands is the lanes'
    * to say, so it is not picked up, and its managed Agents wear no wash.
    */
-  readonly side?: "orchestrator" | "own" | undefined;
+  readonly side?: ListedAgents | undefined;
   /** The digit that selects this row while the prefix is armed, if it has one. */
   readonly chordDigit?: number | undefined;
+}
+
+export const WorkspaceRow = memo(function WorkspaceRow({
+  workspace,
+  identity,
+  repository,
+  selected,
+  selectedAgentId,
+  keyed,
+  chordDigit,
+  side,
+}: RowPlace & {
   readonly workspace: WorkspaceWire;
   /** Its mark, and whether it is Scratch. See `rowIdentity`. */
   readonly identity: RowIdentity;
@@ -121,13 +126,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   // here as well; nor is one shown in another's conversation.
   // The same list while the Agents are: a new one would draw them again.
   const rowAgents = useMemo(
-    () =>
-      listedAgents(workspace.agents).filter(
-        (agent) =>
-          agent.id !== orchestratorAgentId &&
-          (side === undefined ||
-            orchestratorsAgent(agent) === (side === "orchestrator")),
-      ),
+    () => agentsOfRow(workspace.agents, side, orchestratorAgentId),
     [workspace.agents, orchestratorAgentId, side],
   );
   const itemId = treeItemId(side === "own" ? "own" : "workspace", workspace.id);
@@ -201,7 +200,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
       data-side={side}
     >
       <div
-        className={`mac-list-row sidebar-row workspace-row${identity.fixed ? " is-scratch" : ""}${terminals !== undefined && unreadShows(terminals.status, terminals.unread) ? " is-unread" : ""}`}
+        className={`mac-list-row sidebar-row workspace-row${identity.fixed ? " is-scratch" : ""}${terminals !== undefined && unreadShows(terminals) ? " is-unread" : ""}`}
         data-state={workspace.state.kind}
         // The same facts, drawn. The expanded row shows two of them and the
         // rail shows none, and this is where all of them are — which is why it
@@ -300,10 +299,9 @@ export const WorkspaceRow = memo(function WorkspaceRow({
             </span>
           </RowSelect>
           {/* When the Issue is known it takes the branch's place after the
-              name — as its icon, and only its icon. The title used to follow
-              it as a quiet note, and a title is a sentence: on a line about
-              twenty characters wide it pushed the name and the marks around
-              and was faded out half-read anyway. So the words live where there
+              name — as its icon, and only its icon. A title is a sentence:
+              on a line about twenty characters wide it would push the name
+              and the marks around and be faded out half-read. The words live where there
               is room for all of them, in the row's tooltip (number, title,
               repository, Projects) and in this mark's accessible name; the row says
               *that* it has an Issue and in which state. The branch is what the
@@ -347,12 +345,8 @@ export const WorkspaceRow = memo(function WorkspaceRow({
             <span className="row-terminal-activity">
               {terminals !== undefined ? (
                 <StatusMark
-                  status={agentStatus(terminals.status, terminals.unread)}
-                  word={agentWord(
-                    terminals.status,
-                    terminals.unread,
-                    "ターミナル",
-                  )}
+                  status={agentStatus(terminals)}
+                  word={agentWord(terminals, "ターミナル")}
                 />
               ) : silence !== undefined ? (
                 <StatusMark status="unknown" word={silenceWords(silence)} />
@@ -391,30 +385,26 @@ export const WorkspaceRow = memo(function WorkspaceRow({
             is the rest of that promise: a question may follow, and does
             whenever there is anything in the folder to lose. */}
           {leaves && (
-            <button
-              className="mac-icon-button row-action-button"
-              data-size="small"
-              type="button"
-              aria-label={
+            <IconButton
+              small
+              className="row-action-button"
+              label={
                 deletesWorktree
                   ? `ワークツリー ${workspace.label} を閉じる`
                   : `${workspace.label} を閉じる`
               }
+              tip={null}
               // No hover of its own. That the last close stopped, or that
               // this one removes a worktree and asks first, is a line in the
               // row's tooltip.
-              // One close, whichever state the row is in. The page used to
-              // read `closing-failed` here and dispatch a different intent —
-              // a rule the sidebar knew and the surface pane did not, which is
-              // how closing the same workspace from two places did two things.
-              // Whether this is a first attempt or a retry is main's to decide,
+              // One close, whichever state the row is in: whether this is a first attempt or a retry is main's to decide,
               // from state main already holds.
-              onClick={() => {
+              onPress={() => {
                 closeWorkspace(workspace.id);
               }}
             >
               <Glyph name="close" />
-            </button>
+            </IconButton>
           )}
         </div>
       </div>
@@ -581,13 +571,13 @@ function WorkspaceMarks({
       {/* Last, so the pull request is always the group's last mark and so in
           one column down the Sidebar whatever else a row has to show. */}
       {pullRequest && repository ? (
-        <button
-          className="mac-icon-button row-link-button"
+        <IconButton
+          small
+          className="row-link-button"
+          label={rowSpoken(pullRequestFacts(pullRequest))}
+          tip={null}
           data-mark={itemGlyph(pullRequest)}
-          data-size="small"
-          type="button"
-          aria-label={rowSpoken(pullRequestFacts(pullRequest))}
-          onClick={() => {
+          onPress={() => {
             openLink(gitHubItemUrl(pullRequest), repository.workspaceId);
           }}
         >
@@ -607,7 +597,7 @@ function WorkspaceMarks({
           {ciBadge === undefined ? null : (
             <Glyph name={ciBadge} className="row-mark-badge" />
           )}
-        </button>
+        </IconButton>
       ) : null}
     </span>
   );

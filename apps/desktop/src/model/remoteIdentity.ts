@@ -8,6 +8,7 @@ import {
   type RepositoryReference,
   repositoryUrl,
 } from "./github.js";
+import { isNamesOnly } from "./pathNames.js";
 
 /** A repository's name or path without the `.git` a remote may end it with. */
 export function withoutGitSuffix(name: string): string {
@@ -103,9 +104,7 @@ export function remoteIdentity(input: string): RemoteIdentity {
     normalizedPath.length === 0 ||
     /\s/.test(host) ||
     /\s/.test(normalizedPath) ||
-    normalizedPath
-      .split("/")
-      .some((part) => part === "" || part === "." || part === "..")
+    !isNamesOnly(normalizedPath)
   ) {
     throw invalid(DomainErrorCode.InvalidRemote);
   }

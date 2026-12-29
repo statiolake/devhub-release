@@ -24,9 +24,9 @@ describe("the answer to questions", () => {
     const made = questionsAnswer(
       [one, many, closed],
       {
-        db: { options: [], words: "  " },
-        features: { options: [], words: undefined },
-        ci: { options: ["SQLite"], words: undefined },
+        db: { chosen: [], written: "  " },
+        features: { chosen: [], written: undefined },
+        ci: { chosen: ["SQLite"], written: undefined },
       },
       "by Coordinator",
     );
@@ -43,7 +43,7 @@ describe("the answer to questions", () => {
   it("puts the options first and the words after them where several are taken", () => {
     expect(
       questionsAnswer([many], {
-        features: { options: ["Postgres", "SQLite", "Postgres"], words: "x " },
+        features: { chosen: ["Postgres", "SQLite", "Postgres"], written: "x " },
       }),
     ).toMatchObject({
       answer: { values: { features: ["Postgres", "SQLite", "x"] } },
@@ -52,10 +52,10 @@ describe("the answer to questions", () => {
 
   it("says which pick is no answer, and why", () => {
     expect(
-      questionsAnswer([one], { db: { options: ["SQLite"], words: "x" } }),
+      questionsAnswer([one], { db: { chosen: ["SQLite"], written: "x" } }),
     ).toEqual({ question: one, problem: "several" });
     expect(
-      questionsAnswer([closed], { ci: { options: [], words: "x" } }),
+      questionsAnswer([closed], { ci: { chosen: [], written: "x" } }),
     ).toEqual({ question: closed, problem: "words" });
   });
 

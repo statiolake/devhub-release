@@ -23,11 +23,17 @@
  * (off, the members' cap, a restart).
  *
  * Only what a CLI reads as an image (`MESSAGE_PICTURES`; the page has made
- * anything else a PNG), told by the bytes, at most `MAX_FILE` each and `MAX_TOTAL` for one message.
+ * anything else a PNG), told by the bytes, at most `MAX_FILE` each and
+ * `MESSAGE_PICTURES_BYTES` for one message.
  */
 
+import type { Subject } from "../../model/subject.js";
 import { uniquePictureName } from "../../model/escalationVisuals.js";
 import { megabytes } from "../../model/amounts.js";
+import {
+	MESSAGE_PICTURES_LIMIT,
+	picturesNotFitting,
+} from "../../model/messagePictures.js";
 import { DAY_MS } from "../../model/clock.js";
 import { failureText } from "../../model/failure.js";
 import {
@@ -55,7 +61,7 @@ import {
 	pictureNames,
 	type PictureKind,
 } from "../../model/pictures.js";
-import { MAX_FILE, MAX_TOTAL } from "./attachments.js";
+import { MAX_FILE } from "./attachments.js";
 import { Refusal } from "../../model/refusal.js";
 
 /**
@@ -71,7 +77,7 @@ export class PictureError extends Refusal {
 /** What the person's pictures are about: the folder they are kept in. */
 export type PictureSubject =
 	| { readonly kind: "escalation"; readonly id: EscalationId }
-	| { readonly kind: "task"; readonly id: TaskId };
+	| Extract<Subject, { kind: "task" }>;
 
 /** `<userData>/devhub/…`: the folder of the folders of every `kind`. */
 export function picturesOf(
@@ -82,7 +88,8 @@ export function picturesOf(
 }
 
 /** What a subject's folder is named: its number. */
-export const SUBJECT_FOLDER = /^[1-9][0-9]*$/u;
+const SUBJECT_NUMBER = "[1-9][0-9]*";
+export const SUBJECT_FOLDER = new RegExp(`^${SUBJECT_NUMBER}$`, "u");
 
 /** The subject's own folder; an escalation's holds its attachments too (`shell/escalationFolders.ts`). */
 export function pictureFolder(
@@ -99,15 +106,19 @@ function unsentFolder(devhubRoot: string): string {
 
 /** How the name of each begins, its task's number after it: what `releaseUnsent` knows them by. */
 const UNSENT = "task-";
-const UNSENT_NAME = new RegExp(`^${UNSENT}[1-9][0-9]*-`, "u");
+const UNSENT_NAME = new RegExp(`^${UNSENT}${SUBJECT_NUMBER}-`, "u");
 
-/** The pictures of words to `task` that were never sent, kept (`keepPictures`) for `UNSENT_KEPT_DAYS`: their paths. */
+/**
+ * The pictures of words to `task` that were never sent, kept for
+ * `UNSENT_KEPT_DAYS`: their paths. They go in no message, so what one may
+ * carry does not limit them.
+ */
 export function keepUnsent(
 	devhubRoot: string,
 	task: TaskId,
 	pictures: readonly PictureUpload[],
 ): readonly string[] {
-	return keepPictures(
+	return writePictures(
 		unsentFolder(devhubRoot),
 		`${UNSENT}${String(task)}`,
 		pictures,
@@ -181,40 +192,62 @@ function messagePicture(bytes: Uint8Array): PictureKind | undefined {
 		: undefined;
 }
 
-/** Refuse what a model does not read as an image, or what is too large. */
-export function checkPictures(pictures: readonly PictureUpload[]): void {
-	let total = 0;
-	for (const picture of pictures) {
-		const name = picture.name || "画像";
-		if (messagePicture(picture.bytes) === undefined)
-			throw new PictureError(
-				`${name} は ${pictureNames(MESSAGE_PICTURES)} の画像ではありません。エージェントが画像として読めるのはそれだけです。`,
-			);
+const calledPicture = ({ name }: PictureUpload): string => name || "画像";
+
+/** What a refusal of a size ends in. */
+const TOO_LARGE_NEXT =
+	"まだ何も送っていません。入らない画像を外すか、小さくしてから、もう一度送ってください。";
+
+/** Refuse what is too large for a message to an Agent, naming what does not go in it. */
+function checkSizes(pictures: readonly PictureUpload[]): void {
+	for (const picture of pictures)
 		if (picture.bytes.length > MAX_FILE)
 			throw new PictureError(
-				`${name} は ${megabytes(picture.bytes.length)} です。画像は 1 枚 ${megabytes(MAX_FILE)} までです。`,
+				`${calledPicture(picture)} は ${megabytes(picture.bytes.length)} です。画像は 1 枚 ${megabytes(MAX_FILE)} までです。${TOO_LARGE_NEXT}`,
 			);
-		total += picture.bytes.length;
-	}
-	if (total > MAX_TOTAL)
+	const sizes = pictures.map(({ bytes }) => bytes.length);
+	const over = picturesNotFitting(sizes);
+	if (over.size > 0)
 		throw new PictureError(
-			`画像が合わせて ${megabytes(total)} あります。1 通で送れるのは ${megabytes(MAX_TOTAL)} までです。`,
+			`画像が合わせて ${megabytes(sizes.reduce((sum, size) => sum + size, 0))} あり、${pictures
+				.filter((_, at) => over.has(at))
+				.map(calledPicture)
+				.join(
+					"、",
+				)} が入りません（${MESSAGE_PICTURES_LIMIT}）。${TOO_LARGE_NEXT}`,
 		);
 }
 
 /**
- * Write `pictures` into `folder`, each once, named `<prefix>-<n>.<ext>` (the
- * extension its bytes say), never over a file already there: the copies'
- * paths, in order. Checked first (`checkPictures`); nothing is written when
- * one is refused.
+ * The pictures of a message to an Agent, written into `folder`
+ * (`writePictures`): nothing is when they are too large for one.
  */
 export function keepPictures(
 	folder: string,
 	prefix: string,
 	pictures: readonly PictureUpload[],
 ): readonly string[] {
+	checkSizes(pictures);
+	return writePictures(folder, prefix, pictures);
+}
+
+/**
+ * Write `pictures` into `folder`, each once, named `<prefix>-<n>.<ext>` (the
+ * extension its bytes say), never over a file already there: the copies'
+ * paths, in order. Nothing is written when one is not what a model reads as
+ * an image.
+ */
+function writePictures(
+	folder: string,
+	prefix: string,
+	pictures: readonly PictureUpload[],
+): readonly string[] {
 	if (pictures.length === 0) return [];
-	checkPictures(pictures);
+	for (const picture of pictures)
+		if (messagePicture(picture.bytes) === undefined)
+			throw new PictureError(
+				`${calledPicture(picture)} は ${pictureNames(MESSAGE_PICTURES)} の画像ではありません。エージェントが画像として読めるのはそれだけです。`,
+			);
 	mkdirSync(folder, { recursive: true });
 	const taken = new Set(readdirSync(folder));
 	return pictures.map((picture, index) => {

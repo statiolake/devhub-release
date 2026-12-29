@@ -3,8 +3,9 @@
  * the protocol gives it.
  */
 
+import { Place } from "../../../../model/place.js";
 import { recordsIn } from "../../../../model/record.js";
-import type { ImageRef } from "../../../../model/conversation.js";
+import { imageOfBytes, type ImageRef } from "../../../../model/conversation.js";
 import { programSaid } from "../../../../model/programSaid.js";
 import {
 	isJsonObject,
@@ -37,11 +38,11 @@ export function stringField(
 export function needText(
 	object: JsonObject,
 	key: string,
-	where: string,
+	where: Place,
 ): string {
 	const value = stringField(object, key);
 	if (value === undefined)
-		throw new ProtocolMismatch(`${where}.${key}`, "a string", undefined);
+		throw new ProtocolMismatch(where.at(key), "a string", undefined);
 	return value;
 }
 
@@ -67,7 +68,7 @@ export function sessionOf(params: JsonValue | undefined): string | undefined {
 
 /** The session a reply to `method` made. */
 export const sessionMade = (reply: JsonObject, method: string): string =>
-	needText(reply, "sessionId", method);
+	needText(reply, "sessionId", Place.of(method));
 
 /** Why a prompt ended, by the reply to it. */
 export const stopReason = (reply: JsonObject): string | undefined =>
@@ -79,15 +80,22 @@ export function sessionUpdate(params: JsonValue | undefined): {
 	readonly update: JsonObject;
 } {
 	if (!isJsonObject(params))
-		throw new ProtocolMismatch("session/update.params", "an object", undefined);
-	const update = field(params, "update");
-	if (!isJsonObject(update))
 		throw new ProtocolMismatch(
-			"session/update.params.update",
+			Place.of("session/update.params"),
 			"an object",
 			undefined,
 		);
-	return { kind: needText(update, "sessionUpdate", "update"), update };
+	const update = field(params, "update");
+	if (!isJsonObject(update))
+		throw new ProtocolMismatch(
+			Place.of("session/update.params.update"),
+			"an object",
+			undefined,
+		);
+	return {
+		kind: needText(update, "sessionUpdate", Place.of("update")),
+		update,
+	};
 }
 
 /** The text of an ACP content block, or nothing for a block that carries none. */
@@ -105,9 +113,8 @@ export function contentImage(
 ): ImageRef | undefined {
 	if (!isJsonObject(block) || stringField(block, "type") !== "image")
 		return undefined;
-	return {
-		mediaType: stringField(block, "mimeType") ?? "image/png",
-		source: { kind: "data", base64: stringField(block, "data") ?? "" },
-		label: "image",
-	};
+	return imageOfBytes(
+		stringField(block, "mimeType") ?? "image/png",
+		stringField(block, "data") ?? "",
+	);
 }

@@ -8,7 +8,6 @@ import { createContext, useContext } from "react";
 import type { AppSnapshotWire, WorkspaceWire } from "../../ipc/appShell";
 import type { LinkTarget } from "../../ipc/links";
 import type { TaskWire } from "../../ipc/orchestratorBoard";
-import { repositoryName } from "../../model/github";
 import { onThisMac } from "../../model/location";
 import {
   shownAgents,
@@ -32,9 +31,7 @@ export function taskPlaces(
     workspaces: workspaces
       .filter(onThisMac)
       .map((one) => ({ id: one.id, root: one.root })),
-    ...(repository === undefined
-      ? {}
-      : { repository: repositoryName(repository) }),
+    ...(repository === undefined ? {} : { repository }),
   };
 }
 

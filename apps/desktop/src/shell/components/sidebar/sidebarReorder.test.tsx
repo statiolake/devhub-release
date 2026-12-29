@@ -18,35 +18,20 @@ import { bareSnapshot } from "../../snapshot.fixture";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppIntentWire, AppSnapshotWire } from "../../../ipc/appShell";
-import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
-import { Sidebar } from "./Sidebar";
+import type { PageIntent, AppSnapshotWire } from "../../../ipc/appShell";
 import {
   agentRow,
   workspaceRow,
   scratchWorkspace,
 } from "../../../ipc/appShell.testKit";
 import { edgeScroll } from "./reorder";
-import { fakeOf } from "../../../model/fake.testKit";
 import { installRoleKeys } from "../../accessibility/roleKeys";
+import { sidebarBridge, sidebarValue, SidebarOf } from "./mount.testKit.js";
 
 // As the page's document has them.
 installRoleKeys(document);
 
-window.devhub = {
-  openModal: vi.fn(() => Promise.resolve("")),
-  focusSurface: vi.fn(() => Promise.resolve()),
-  onFocusSidebar: () => () => undefined,
-  // The Sidebar asks main for its tooltips now rather than drawing them
-  // (`RowTooltip.tsx`), so every render of it reaches these three.
-  onSidebarArea: () => () => undefined,
-  onPromptCaches: () => () => undefined,
-  onChordKeys: () => () => undefined,
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
-} as unknown as typeof window.devhub;
+window.devhub = sidebarBridge();
 
 /** Every row is twenty pixels tall, so 5 is its top half and 15 its bottom. */
 const ROW_HEIGHT = 20;
@@ -112,23 +97,9 @@ function snapshot(): AppSnapshotWire {
   });
 }
 
-function mount(dispatch: (intent: AppIntentWire) => void) {
-  const value = fakeOf<SidebarValue>("SidebarValue", {
-    dispatch,
-    openLink: vi.fn(),
-    closeWorkspace: vi.fn(),
-    reportFailure: vi.fn(),
-    agentProfiles: { availability: "available", profiles: [] },
-    usageLimits: { clis: [] },
-    repositoryStatus: { workspaces: [] },
-    appearance: undefined,
-    board: undefined,
-  });
-  render(
-    <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshot()} />
-    </SidebarContext.Provider>,
-  );
+function mount(dispatch: (intent: PageIntent) => void) {
+  const value = sidebarValue({ dispatch });
+  render(<SidebarOf value={value} snapshot={snapshot()} />);
 }
 
 /** The `treeitem` a row's own button sits in — the element that is dragged. */

@@ -41,11 +41,15 @@
  * a single question — what has the keyboard? — asked in one place.
  */
 
-import { entersBy } from "../shell/components/shell/entersBy";
+import { UNSAVED } from "../model/editorSession";
+import type { TomlPath } from "../model/tomlPath";
+import { hasTypedWords } from "../model/listFilter";
+import { SearchField } from "./SearchField";
+import { useCopied } from "../shell/components/shell/copying";
 import { typesText } from "../shell/typesText";
-import { isLeaving, leavesBy } from "../shell/components/shell/leavesBy";
+import { isLeaving } from "../shell/components/shell/leavesBy";
 import { FolderGlyph, KeyGlyph } from "./glyphs";
-import type { SettingsApi } from "../ipc/settings";
+import type { SettingsSnapshotWire, SettingsApi } from "../ipc/settings";
 import type { SocketPreflight } from "../model/socketPreflight";
 import { SETTINGS_FILE_NAME } from "../model/workspaceSettings";
 import {
@@ -56,11 +60,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  type SettingsAnswer,
-  type SettingsRead,
-  type SettingsSnapshot,
-} from "../ipc/settings";
+import { type SettingsAnswer, type SettingsRead } from "../ipc/settings";
 import type { SettingsChange } from "../model/settingsChange";
 import { COPIED_LABEL } from "../model/noticeWords";
 import { platformChord } from "../model/keyPress";
@@ -105,7 +105,6 @@ import { WorkspacesSection } from "./WorkspacesSection";
 import {
   Found,
   FoundPlace,
-  hasWords,
   PageShown,
   RowChanges,
   SettingsSearch,
@@ -160,7 +159,7 @@ const COLLECTIONS = SETTINGS_SECTIONS.filter((one) => !SEARCHED.includes(one))
 /** The screens in the order a search shows them: one the words name leads. */
 const foundOrder = (needle: string): readonly SettingsSection[] => {
   const named = (one: SettingsSection) =>
-    hasWords(needle, SETTINGS_SECTION_NAMES[one]);
+    hasTypedWords(needle, SETTINGS_SECTION_NAMES[one]);
   return [
     ...SETTINGS_SECTIONS.filter(named),
     ...SETTINGS_SECTIONS.filter((one) => !named(one)),
@@ -170,6 +169,7 @@ const foundOrder = (needle: string): readonly SettingsSection[] => {
 /** What did not come about here: the failure, and what it was where that is said before why. */
 interface Refused {
   readonly failure: AppError;
+  /** What did not happen, where it is said before why. */
   readonly what?: string;
   /** It was about the file, which reading it again may help. */
   readonly ofFile?: boolean;
@@ -202,13 +202,13 @@ const NOT_SAVED = "その変更は保存されませんでした。";
  * Whether the file cannot be written as it is now, whatever the change: one
  * made outside DevHub waits for the person's answer, or it does not read.
  */
-const unwritable = ({ pending, diagnostic }: SettingsSnapshot): boolean =>
+const unwritable = ({ pending, diagnostic }: SettingsSnapshotWire): boolean =>
   pending !== undefined || diagnostic !== undefined;
 
 /** Why a change waits, and what saves it. */
 const HELD_BY_CHANGE = `${SETTINGS_FILE_NAME} が DevHub の外で変更されたため、まだ保存していません。「${RELOAD_LABEL}」を押すと、この変更も保存します。`;
 const HELD_BY_BROKEN = `${SETTINGS_FILE_NAME} を読み取れないため、まだ保存していません。ファイルを直すと、この変更も保存します。`;
-const heldBy = (snapshot: SettingsSnapshot | undefined): string =>
+const heldBy = (snapshot: SettingsSnapshotWire | undefined): string =>
   snapshot?.pending === undefined ? HELD_BY_BROKEN : HELD_BY_CHANGE;
 /** Why text typed in a field is not saved as its field goes; the field says what is wrong with it. */
 const NO_VALUE_TYPED =
@@ -216,7 +216,7 @@ const NO_VALUE_TYPED =
 /** The question before what is typed goes with its field, by what takes it. */
 const DROPS = {
   close: {
-    title: "保存していない変更を捨てて閉じますか？",
+    title: `${UNSAVED}を捨てて閉じますか？`,
     drop: "捨てて閉じる",
     stay: "閉じない",
   },
@@ -432,7 +432,7 @@ function SettingsWindow({ client }: SettingsAppProps) {
   transportRef.current ??= client ?? settingsApi();
   const transport = transportRef.current;
 
-  const [snapshot, setSnapshot] = useState<SettingsSnapshot>();
+  const [snapshot, setSnapshot] = useState<SettingsSnapshotWire>();
   /** The changes main has not taken yet, in order (`changes.ts`). */
   const [made, setMade] = useState<readonly MadeHere[]>([]);
   // Opened at a section (`settings.html#Extensions`: a `show_page` of an
@@ -490,10 +490,11 @@ function SettingsWindow({ client }: SettingsAppProps) {
       }),
     [transport, show],
   );
-  const [busy, setBusy] = useState(false);
   /** The revision of the waiting change whose diff the person asked to see whole. */
   const [pendingShown, setPendingShown] = useState<string>();
-  const [status, setStatus] = useState<string>();
+  /** The folder of the logs is being opened. */
+  const [opening, setOpening] = useState(false);
+  const [copied, sayCopied] = useCopied<object>();
   // The socket is asked for, not typed into effect: `socketDraft` is the
   // request, the snapshot is what DevHub is actually on, and the sheet is the
   // only thing that closes the gap between them.
@@ -503,11 +504,9 @@ function SettingsWindow({ client }: SettingsAppProps) {
   /**
    * The refusal on screen, under the rule every DevHub window uses.
    *
-   * It used to be a plain `useState` that any arriving snapshot could wipe, so
-   * a push caused by something else entirely erased the refusal the person was
-   * reading. Now the only three things that retire it are the ones in
-   * `useAlertLifetime`: dismissed, superseded by a *different* refusal, or the
-   * person started another action.
+   * An arriving snapshot does not take it away. The only three things that
+   * retire it are the ones in `useAlertLifetime`: dismissed, superseded by a
+   * *different* refusal, or the person started another action.
    */
   const {
     alert: error,
@@ -557,7 +556,7 @@ function SettingsWindow({ client }: SettingsAppProps) {
 
   const generation = useRef(0);
   /** The newest settings heard, and which reading of main's they are (`SettingsRead`). */
-  const held = useRef<SettingsSnapshot>(undefined);
+  const held = useRef<SettingsSnapshotWire>(undefined);
   const reading = useRef(0);
   /** `made`, for what is decided between two drawings. */
   const waiting = useRef(made);
@@ -571,17 +570,14 @@ function SettingsWindow({ client }: SettingsAppProps) {
   const sending = useRef(false);
   /** What this window asked that is not answered: whether each was done. The window stays for it. */
   const asks = useRef(new Set<Promise<boolean>>()).current;
-  /** The person closes the window over what is not saved: they are asked, and why it is not. */
   /** The row the person acts in (`RowChanges`); none: outside every row. */
   const actingRow = useRef<string>(undefined);
 
   /**
    * Take an answer only if it is still the one being waited for.
    *
-   * The single staleness rule this window has. It used to be nineteen
-   * hand-written `generation.current === current` guards in three spellings,
-   * which is the shape `focusHome.ts` warns about: a rule enforced call site by
-   * call site is a rule the next call site forgets.
+   * The single staleness rule this window has: one enforced call site by call
+   * site is one the next call site forgets.
    *
    * It owns both of them: the window generation and the wait. A refused
    * request becomes the alert here and nowhere else, but the first reading,
@@ -598,15 +594,11 @@ function SettingsWindow({ client }: SettingsAppProps) {
         what,
         ofFile = false,
         refused = raiseError,
-      }: {
-        /** What did not happen, where it is said before why. */
-        readonly what?: string;
-        readonly ofFile?: boolean;
+      }: Partial<Pick<Refused, "what" | "ofFile">> & {
         readonly refused?: (refused: Refused) => void;
       } = {},
     ): Promise<{ readonly value: T } | undefined> => {
       const mine = generation.current;
-      setBusy(true);
       try {
         const value = await work;
         return generation.current === mine ? { value } : undefined;
@@ -619,8 +611,6 @@ function SettingsWindow({ client }: SettingsAppProps) {
           });
         }
         return undefined;
-      } finally {
-        if (generation.current === mine) setBusy(false);
       }
     },
     [raiseError],
@@ -664,7 +654,7 @@ function SettingsWindow({ client }: SettingsAppProps) {
         { ofFile: true },
       ).then((answer) => answer !== undefined);
       asks.add(mine);
-      void mine.finally(() => asks.delete(mine));
+      return mine.finally(() => asks.delete(mine));
     },
     [asks, hear, latest],
   );
@@ -831,17 +821,15 @@ function SettingsWindow({ client }: SettingsAppProps) {
 
   const recheck = () => {
     clearError();
-    ask(transport.recheck());
+    return ask(transport.recheck());
   };
 
-  const askToChangeSocket = () => {
+  const askToChangeSocket = async () => {
     const requested = socketDraft?.trim();
     if (!requested) return;
     clearError();
-    void (async () => {
-      const answer = await latest(transport.socketPreflight(requested));
-      if (answer) setSocketSheet(answer.value);
-    })();
+    const answer = await latest(transport.socketPreflight(requested));
+    if (answer) setSocketSheet(answer.value);
   };
 
   /** Told to main at once, beside whatever else is under way: nothing here waits for it. */
@@ -992,7 +980,7 @@ function SettingsWindow({ client }: SettingsAppProps) {
                 {
                   key: "held",
                   level: "info" as const,
-                  summary: "まだ保存していない変更があります。",
+                  summary: `まだ${UNSAVED}があります。`,
                   detail: heldWhy,
                   actions: [{ label: TAKE_BACK_LABEL, run: takeBack }],
                 },
@@ -1119,7 +1107,6 @@ function SettingsWindow({ client }: SettingsAppProps) {
           onSocketChange={askToChangeSocket}
           effectiveSocket={snapshot.config.runtimes.tmux_socket_name}
           shell={snapshot.runtime.resolved.shell}
-          busy={busy}
         />
       ) : null}
       {item === "Editor" ? (
@@ -1153,21 +1140,25 @@ function SettingsWindow({ client }: SettingsAppProps) {
           onRecheck={recheck}
           onOpenLogs={() => {
             clearError();
-            setStatus("開いています…");
-            void latest(transport.openLogFolder(), {
+            setOpening(true);
+            return latest(transport.openLogFolder(), {
               what: "ログのフォルダを開けませんでした。",
             }).finally(() => {
-              setStatus(undefined);
+              setOpening(false);
             });
           }}
           onCopyDiagnostics={() => {
             clearError();
-            void latest(transport.copyDiagnostics()).then((answer) => {
-              setStatus(answer ? COPIED_LABEL : undefined);
+            return latest(transport.copyDiagnostics()).then((answer) => {
+              if (answer) sayCopied({});
             });
           }}
-          status={status}
-          busy={busy}
+          status={opening ? "開いています…" : copied ? COPIED_LABEL : undefined}
+          underWay={made.flatMap(({ change: { kind }, change }) =>
+            kind === "deleteLeftOut" || kind === "writeInForce"
+              ? [(change as { readonly path: TomlPath }).path]
+              : [],
+          )}
         />
       ) : null}
     </>
@@ -1181,29 +1172,20 @@ function SettingsWindow({ client }: SettingsAppProps) {
         }}
       />
       <div className="settings-search">
-        <input
+        <SearchField
           ref={searchField}
-          type="search"
-          className="mac-field"
-          aria-label="設定を検索"
-          placeholder="設定を検索"
+          label="設定を検索"
           value={query}
-          onChange={(event) => {
-            const next = event.target.value;
+          onChange={(next) => {
             leave(() => {
               setQuery(next);
               setPlace({ section });
             });
           }}
-          onKeyDown={(event) => {
-            if (query !== "" && leavesBy(event)) {
-              // Out of the search first; the next one leaves the field.
-              setQuery("");
-            } else if (entersBy(event)) {
-              document
-                .querySelector<HTMLElement>(".settings-found .sf-found-label")
-                ?.click();
-            }
+          onEnter={() => {
+            document
+              .querySelector<HTMLElement>(".settings-found .sf-found-label")
+              ?.click();
           }}
         />
       </div>

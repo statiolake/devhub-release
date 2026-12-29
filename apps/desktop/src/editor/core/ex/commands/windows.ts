@@ -22,6 +22,7 @@
  * Not here: `:resize`, `+cmd` and `++opt` arguments.
  */
 
+import { UNSAVED } from "../../../../model/editorSession";
 import {
   ok,
   type SessionStep,
@@ -46,11 +47,10 @@ import { fileArgument } from "./files";
 function split(
   ctx: ExContext,
   side: SplitSide,
-  file: string,
+  arg: string,
   empty: "same" | "new",
 ): void {
   const { state } = ctx.session;
-  const arg = file.trim();
   const size = ctx.command.spans?.[0].end;
   const sized = size === undefined ? {} : { size };
   let step: SessionStep;
@@ -139,11 +139,15 @@ export const closeEx = defineExAs(quit, "close", "clo");
 
 /** The write command line for `:wq [file]`: `:w[!] [file]`. */
 function writeLine(name: string, bang: boolean, args = ""): string {
-  const file = args.trim();
-  return `${name}${bang ? "!" : ""}${file === "" ? "" : ` ${file}`}`;
+  return `${name}${bang ? "!" : ""}${args === "" ? "" : ` ${args}`}`;
 }
 
-/** `:wq` `:x`: write (`:x`: only a modified buffer), then close as `:q`. */
+/**
+ * `:wq` `:x`: write (`:x`: only a modified buffer), then close as `:q`. The
+ * `!` is the write's: what was typed while it was under way is not in it, and
+ * is asked about as at any `:q`. Written to another file, the buffer's own
+ * changes stay, and there the `!` closes over them, as in Vim.
+ */
 function writeAndClose(ctx: ExContext, bang: boolean, always: boolean): void {
   const { state } = ctx.session;
   const modified = isModified(currentBuffer(state));
@@ -154,7 +158,7 @@ function writeAndClose(ctx: ExContext, bang: boolean, always: boolean): void {
     ctx.fail();
     return;
   }
-  close(ctx, bang);
+  close(ctx, bang && ctx.command.args !== "");
 }
 
 export const writeQuit = defineEx({
@@ -200,13 +204,13 @@ export const qall = defineEx({
 
 export const quitall = defineExAs(qall, "quitall", "quita");
 
-/** `:wqa` `:xa`: write every modified buffer (`:wa`), then as `:qa`. */
+/** `:wqa` `:xa`: write every modified buffer (`:wa`), then as `:qa`: the `!` is the write's (`writeAndClose`). */
 function writeAllAndQuit(ctx: ExContext, force: boolean): void {
   if (!ctx.runEx(writeLine("wa", force))) {
     ctx.fail();
     return;
   }
-  quitEverything(ctx, force);
+  quitEverything(ctx, false);
 }
 
 export const wqall = defineEx({
@@ -228,7 +232,7 @@ export const xall = defineExAs(wqall, "xall", "xa");
  */
 export const restart = defineEx({
   name: "restart",
-  title: "エディタを読み込み直す（セッションと未保存の変更は残る）",
+  title: `エディタを読み込み直す（セッションと${UNSAVED}は残る）`,
   english: "Reload the Editor (the session and unsaved changes stay)",
   apart: true,
   bar: true,

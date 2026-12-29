@@ -35,7 +35,9 @@ describe("who asks", () => {
 	});
 
 	it("knows a caller by its machine alone when no pane says more", () => {
-		expect(tellCaller(undefined, machineOfHost("box"))).toEqual({
+		expect(
+			tellCaller({ origin: undefined, machine: machineOfHost("box") }),
+		).toEqual({
 			machine: machineOfHost("box"),
 			workspaceId: undefined,
 			agentId: undefined,
@@ -43,9 +45,12 @@ describe("who asks", () => {
 		});
 		// Where it runs is where it came from, whatever the pane is called.
 		expect(
-			tellCaller("ssh:box\tw1\tnone", machineOfHost("other")).machine,
+			tellCaller({
+				origin: "ssh:box\tw1\tnone",
+				machine: machineOfHost("other"),
+			}).machine,
 		).toBe("ssh:other");
-		expect(tellCaller(undefined, THIS_MACHINE)).toEqual({
+		expect(tellCaller({ origin: undefined, machine: THIS_MACHINE })).toEqual({
 			machine: THIS_MACHINE,
 			workspaceId: undefined,
 			agentId: undefined,
@@ -57,12 +62,19 @@ describe("who asks", () => {
 describe("callers DevHub did not start", () => {
 	it("are one reader per --as label, all unlabelled ones being 'external'", async () => {
 		expect(callerKey(outside)).toBe("outside:external");
-		expect(callerKey(tellCaller(undefined, machineOfHost("box")))).toBe(
-			"outside:external",
-		);
+		expect(
+			callerKey(
+				tellCaller({ origin: undefined, machine: machineOfHost("box") }),
+			),
+		).toBe("outside:external");
 		expect(callerKey(desktop)).toBe("outside:claude-desktop");
 		expect(
-			callerKey(tellCaller(undefined, machineOfHost("box"), "claude-desktop")),
+			callerKey(
+				tellCaller(
+					{ origin: undefined, machine: machineOfHost("box") },
+					"claude-desktop",
+				),
+			),
 		).toBe("outside:claude-desktop");
 		const { service } = setup();
 		// What one has read is not what the other has.
@@ -85,7 +97,10 @@ describe("callers DevHub did not start", () => {
 
 	it("take --as only outside DevHub, and a label that is a name", () => {
 		expect(() =>
-			tellCaller("local\tw1\taaaa1111-0000", THIS_MACHINE, "me"),
+			tellCaller(
+				{ origin: "local\tw1\taaaa1111-0000", machine: THIS_MACHINE },
+				"me",
+			),
 		).toThrow(/--as は DevHub が起動していない呼び出し元のためのものです/u);
 		expect(
 			parseTellArguments(["--as", "claude-desktop", "--json", "agent", "list"]),

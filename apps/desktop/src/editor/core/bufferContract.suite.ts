@@ -369,6 +369,21 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
     eq(b.getValue(), "0abc12", "redone twice");
   });
 
+  it("undo and redo go over a group whose changes cancel out", () => {
+    const b = make("abc");
+    push(b, [edit(r(1, 4, 1, 4), "1")], at(1, 2), at(1, 4));
+    b.pushStackElement();
+    push(b, [edit(r(1, 1, 1, 2), "x")], at(1, 1), at(1, 2));
+    push(b, [edit(r(1, 1, 1, 2), "a")], at(1, 2), at(1, 1));
+    b.pushStackElement();
+    eq(b.undo(), at(1, 2), "the cursors before the group that did change");
+    eq(b.getValue(), "abc", "undone");
+    eq(b.undo(), undefined, "nothing more to undo");
+    eq(b.redo(), at(1, 4), "the cursors after it");
+    eq(b.redo(), undefined, "nothing more to redo");
+    eq(b.getValue(), "abc1", "redone");
+  });
+
   it("undo closes the open group; a batch after an undo drops the redo stack", () => {
     const b = make("abc");
     push(b, [edit(r(1, 1, 1, 1), "x")], at(1, 1), at(1, 2));

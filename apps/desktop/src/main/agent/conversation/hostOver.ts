@@ -19,6 +19,7 @@
  *   conversation says why and waits for a restart.
  */
 
+import { tailOf } from "../../../model/cutText.js";
 import { exitCodeWords, endedAs } from "../../../model/endedWords.js";
 import { programSaid } from "../../../model/programSaid.js";
 import { devhubLine, lineTypeOf } from "./devhubLines.js";
@@ -54,7 +55,7 @@ export function overMark(ending: HostEnding): string {
 	return devhubLine({
 		type: "devhub_over",
 		...how,
-		said: stderrTail.trim().slice(-LAST_WORDS),
+		said: tailOf(stderrTail.trim(), LAST_WORDS),
 	});
 }
 

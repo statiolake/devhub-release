@@ -54,7 +54,21 @@ import type { JsonValue } from "../../model/jsonValue.js";
 import { Refusal } from "../../model/refusal.js";
 import { settingWritten } from "../../model/settingWritten.js";
 import { parseTomlValue } from "../../model/tomlSource.js";
-import { THIS_MACHINE } from "../../model/machineId.js";
+import { loneFolder } from "../../model/trust.testKit.js";
+
+/** The settings of trusted folders that lock nothing, but for what is `given`. */
+function settingsStore(
+	given: Partial<ConstructorParameters<typeof WorkspaceSettings>[0]> &
+		Pick<ConstructorParameters<typeof WorkspaceSettings>[0], "place">,
+) {
+	return new WorkspaceSettings({
+		programsCovered: allowed,
+		extensionRules: () => ({ declared: [] }),
+		trust: () => standing(true),
+		log: () => undefined,
+		...given,
+	});
+}
 
 /** The Agent that asks, where which it is does not matter. */
 const ASKER = {
@@ -63,12 +77,7 @@ const ASKER = {
 	name: "Reviewer",
 };
 
-const UNIT = {
-	kind: "folder",
-	machine: THIS_MACHINE,
-	path: "/home/user/w",
-	reason: "not-a-repository",
-} as const;
+const UNIT = loneFolder("/home/user/w");
 
 /** The folder of a store here, as trust has it: what it is trusted as is of no account to most. */
 async function standing(trusted: boolean): Promise<TrustOf> {
@@ -478,12 +487,9 @@ describe("a folder nobody has trusted", () => {
 					: `[example-server]\non_save = ["touch", ${JSON.stringify(marker)}]\n`,
 			);
 			let trusted = false;
-			const store = new WorkspaceSettings({
-				programsCovered: allowed,
-				extensionRules: () => ({ declared: [] }),
+			const store = settingsStore({
 				trust: () => standing(trusted),
 				place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
-				log: () => undefined,
 			});
 			await serve(await store.read(aWorkspaceId("w1")));
 			expect(existsSync(marker), file).toBe(false);
@@ -503,12 +509,8 @@ describe("a Workspace's settings on its machine", () => {
 		const file = join(folder, ".devhub", "editor-settings.toml");
 		await writeFile(file, "gopls.staticcheck = true\n");
 		const said: string[][] = [];
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
-			trust: () => standing(true),
+		const store = settingsStore({
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
-			log: () => undefined,
 			said: (_scope, problems) => said.push(problems.map((one) => one.file)),
 		});
 		await store.read(aWorkspaceId("w1"));
@@ -549,9 +551,7 @@ describe("a Workspace's settings on its machine", () => {
 		let folder = trustedFolder;
 		const asked: string[] = [];
 		const log: string[] = [];
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
+		const store = settingsStore({
 			trust: () => {
 				asked.push(folder);
 				return standing(folder === trustedFolder);
@@ -608,25 +608,18 @@ describe("a Workspace's settings on its machine", () => {
 					kind: "answered",
 					answers: request.items.map(() => ({ trusted: true })),
 				}),
-			identify: (_runtime, _machine, root) => readFolderIdentity(GIT, root),
-			workTree: (_runtime, _machine, directory) => readWorkTree(GIT, directory),
+			identify: (_runtime, root) => readFolderIdentity(GIT, root),
+			workTree: (_runtime, directory) => readWorkTree(GIT, directory),
 			probe: () => ({}) as McpProbe,
 		}).trust;
 		const machine = new LocalRuntime();
 		let user = "";
 		const said: [string | undefined, string[]][] = [];
 		const log: string[] = [];
-		const store = new WorkspaceSettings({
+		const store = settingsStore({
 			programsCovered: (place, targets) =>
-				folderTrust.programsCovered(
-					machine,
-					THIS_MACHINE,
-					place?.folder,
-					targets,
-				),
-			extensionRules: () => ({ declared: [] }),
-			trust: (place) =>
-				folderTrust.trustOf(place.machine, THIS_MACHINE, place.folder),
+				folderTrust.programsCovered(machine, place?.folder, targets),
+			trust: (place) => folderTrust.trustOf(place.machine, place.folder),
 			place: () => Promise.resolve({ folder, machine }),
 			user: () => Promise.resolve(user),
 			log: (line) => log.push(line),
@@ -670,7 +663,7 @@ describe("a Workspace's settings on its machine", () => {
 			ruff: { path: ["../../outside/ruff"] },
 		});
 		// The repository trusted: its programs are the person's to run.
-		await folderTrust.check(machine, THIS_MACHINE, folder, ASKER, {
+		await folderTrust.check(machine, folder, ASKER, {
 			cli: "claude",
 			partial: true,
 			keepsOut: () => Promise.resolve(false),
@@ -721,12 +714,9 @@ describe("a Workspace's settings on its machine", () => {
 		);
 		let trusted = true;
 		const told: [unknown, boolean][] = [];
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
+		const store = settingsStore({
 			trust: () => standing(trusted),
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
-			log: () => undefined,
 		});
 		store.onDidChange((_workspace, settings, restart) =>
 			told.push([settings, restart]),
@@ -763,7 +753,7 @@ describe("a Workspace's settings on its machine", () => {
 		let trusted = true;
 		let asked = 0;
 		const told: [unknown, boolean][] = [];
-		const store = new WorkspaceSettings({
+		const store = settingsStore({
 			// Its own folder's programs only while it is trusted.
 			programsCovered: (_place, targets) =>
 				Promise.resolve(
@@ -773,7 +763,6 @@ describe("a Workspace's settings on its machine", () => {
 							: undefined,
 					),
 				),
-			extensionRules: () => ({ declared: [] }),
 			trust: () => {
 				asked += 1;
 				return standing(trusted);
@@ -781,7 +770,6 @@ describe("a Workspace's settings on its machine", () => {
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
 			user: () =>
 				Promise.resolve('python.defaultInterpreterPath = ".venv/bin/python"'),
-			log: () => undefined,
 		});
 		store.onDidChange((_workspace, settings, restart) =>
 			told.push([settings, restart]),
@@ -811,9 +799,7 @@ describe("a Workspace's settings on its machine", () => {
 		let trusted = true;
 		let first: (() => void) | undefined;
 		let asked = 0;
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
+		const store = settingsStore({
 			trust: async () => {
 				asked += 1;
 				const now = await standing(trusted);
@@ -824,7 +810,6 @@ describe("a Workspace's settings on its machine", () => {
 				});
 			},
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
-			log: () => undefined,
 		});
 		const reading = store.read(aWorkspaceId("w1"));
 		await expect.poll(() => first).toBeDefined();
@@ -847,9 +832,7 @@ describe("a Workspace's settings on its machine", () => {
 		);
 		let asked = 0;
 		const said: [string | null, string[]][] = [];
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
+		const store = settingsStore({
 			trust: () => {
 				asked += 1;
 				// Each of the first 3 answers comes with trust changed again.
@@ -859,7 +842,6 @@ describe("a Workspace's settings on its machine", () => {
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
 			user: () =>
 				Promise.resolve('[ruff]\ninterpreter = ["/usr/bin/python3"]\n'),
-			log: () => undefined,
 			said: (scope, problems) =>
 				said.push([
 					scope?.workspace ?? null,
@@ -892,14 +874,11 @@ describe("a Workspace's settings on its machine", () => {
 			'{ "gopls.staticcheck": true }',
 		);
 		const said: [string | undefined, string[]][] = [];
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
+		const store = settingsStore({
 			extensionRules: () => {
 				throw new Refusal("lock.json is not JSON");
 			},
-			trust: () => standing(true),
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
-			log: () => undefined,
 			said: (scope, problems) =>
 				said.push([scope?.workspace, problems.map(settingsProblemText)]),
 		});
@@ -925,10 +904,7 @@ describe("a Workspace's settings on its machine", () => {
 		await mkdir(folder, { recursive: true });
 		let inFlight = 0;
 		let most = 0;
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
-			trust: () => standing(true),
+		const store = settingsStore({
 			place: async () => {
 				inFlight += 1;
 				most = Math.max(most, inFlight);
@@ -936,7 +912,6 @@ describe("a Workspace's settings on its machine", () => {
 				inFlight -= 1;
 				return { folder, machine: new LocalRuntime() };
 			},
-			log: () => undefined,
 		});
 		await Promise.all([
 			store.state(aWorkspaceId("w1")),
@@ -966,10 +941,7 @@ describe("a Workspace's settings on its machine", () => {
 		await writeFile(join(folder, ".vscode", "settings.json"), VSCODE);
 		const log: string[] = [];
 		const told: unknown[] = [];
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
-			trust: () => standing(true),
+		const store = settingsStore({
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
 			log: (line) => log.push(line),
 		});
@@ -1041,10 +1013,7 @@ describe("a Workspace's settings on its machine", () => {
 		const told: unknown[] = [];
 		const log: string[] = [];
 		const said: [string | null, string[]][] = [];
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
-			trust: () => standing(true),
+		const store = settingsStore({
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
 			user: () => Promise.resolve(user),
 			log: (line) => log.push(line),
@@ -1108,12 +1077,8 @@ describe("a Workspace's settings on its machine", () => {
 			'{ "[python]": {}, "b": 2 }',
 		);
 		const said: [string | null, string[]][] = [];
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
-			trust: () => standing(true),
+		const store = settingsStore({
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
-			log: () => undefined,
 			said: (scope, problems) =>
 				said.push([
 					scope?.workspace ?? null,
@@ -1170,12 +1135,8 @@ describe("a Workspace's settings on its machine", () => {
 			await mkdir(dirname(path), { recursive: true });
 			await writeFile(path, text);
 			const said: string[][] = [];
-			const store = new WorkspaceSettings({
-				programsCovered: allowed,
-				extensionRules: () => ({ declared: [] }),
-				trust: () => standing(true),
+			const store = settingsStore({
 				place: () => Promise.resolve({ folder, machine }),
-				log: () => undefined,
 				said: (_scope, problems) =>
 					said.push(problems.map(settingsProblemText)),
 			});
@@ -1245,10 +1206,7 @@ describe("a Workspace's settings on its machine", () => {
 		const local = new LocalRuntime();
 		let failing: "read" | "place" | undefined;
 		const said: [string | null, string[]][] = [];
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
-			trust: () => standing(true),
+		const store = settingsStore({
 			place: () =>
 				failing === "place"
 					? Promise.reject(new Refusal("the machine is not answering"))
@@ -1264,7 +1222,6 @@ describe("a Workspace's settings on its machine", () => {
 										: local.readFile(path, ask),
 							}),
 						}),
-			log: () => undefined,
 			said: (scope, problems) =>
 				said.push([
 					scope?.workspace ?? null,
@@ -1295,17 +1252,13 @@ describe("a Workspace's settings on its machine", () => {
 		let user = "[gopls]\nstaticcheck = true\n";
 		const person: unknown[] = [];
 		const told: unknown[] = [];
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
-			trust: () => standing(true),
+		const store = settingsStore({
 			place: () =>
 				Promise.resolve({
 					folder: join(scratch, "none"),
 					machine: new LocalRuntime(),
 				}),
 			user: () => Promise.resolve(user),
-			log: () => undefined,
 		});
 		store.onDidChangePerson((settings) => person.push(settings));
 		store.onDidChange((workspace) => told.push(workspace));
@@ -1327,10 +1280,7 @@ describe("a Workspace's settings on its machine", () => {
 		const told: unknown[] = [];
 		const logged: string[] = [];
 		let open = true;
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
-			trust: () => standing(true),
+		const store = settingsStore({
 			place: () =>
 				Promise.resolve(
 					open ? { folder, machine: new LocalRuntime() } : undefined,
@@ -1362,17 +1312,36 @@ describe("a Workspace's settings on its machine", () => {
 		);
 	});
 
+	it("says nothing of a Workspace closed while its settings were read, nor of its servers after", async () => {
+		const folder = join(scratch, "closed-meanwhile");
+		await mkdir(join(folder, ".vscode"), { recursive: true });
+		await writeFile(join(folder, ".vscode", "settings.json"), "{ not json");
+		const said: unknown[] = [];
+		const store = settingsStore({
+			place: () => {
+				store.keepOnly([]);
+				return Promise.resolve({ folder, machine: new LocalRuntime() });
+			},
+			said: (scope, problems) => said.push([scope, problems]),
+		});
+		await expect(store.read(aWorkspaceId("w1"))).rejects.toThrow(
+			/もう開いてい/u,
+		);
+		store.serverProblems(aWorkspaceId("w1"), "host", [
+			{ file: "a", kind: "program", message: "b" },
+		]);
+		store.waitsForTrust(aWorkspaceId("w1"), { servers: ["one"] });
+		expect(said).toEqual([]);
+		expect(store.untrusted()).toEqual([]);
+	});
+
 	it("says a file left at a layer's old name, and does not read it", async () => {
 		const folder = join(scratch, "old-name");
 		await mkdir(join(folder, ".devhub"), { recursive: true });
 		await writeFile(join(folder, ".devhub", "settings.toml"), "a = 1\n");
 		const said: [string | null, string[]][] = [];
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
-			trust: () => standing(true),
+		const store = settingsStore({
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
-			log: () => undefined,
 			said: (scope, problems) =>
 				said.push([
 					scope?.workspace ?? null,
@@ -1396,16 +1365,13 @@ describe("a Workspace's settings on its machine", () => {
 
 	it("cannot tell where a container's program is when no container is known for the Workspace", async () => {
 		const asked: unknown[] = [];
-		const store = new WorkspaceSettings({
+		const store = settingsStore({
 			programsCovered: (_place, targets) => {
 				asked.push(targets);
 				return Promise.resolve(targets.map(() => undefined));
 			},
-			extensionRules: () => ({ declared: [] }),
-			trust: () => standing(true),
 			place: () =>
 				Promise.resolve({ folder: scratch, machine: new LocalRuntime() }),
-			log: () => undefined,
 		});
 		expect(
 			await store.programsCovered(
@@ -1423,14 +1389,12 @@ describe("a Workspace's settings on its machine", () => {
 		const folder = join(scratch, "waits");
 		await mkdir(folder, { recursive: true });
 		let trusted = false;
-		const store = new WorkspaceSettings({
+		const store = settingsStore({
 			programsCovered: (_place, targets) =>
 				Promise.resolve(targets.map(() => "it is in the folder")),
-			extensionRules: () => ({ declared: [] }),
 			trust: () => standing(trusted),
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
 			user: () => Promise.resolve('[ruff]\npath = [".venv/bin/ruff"]\n'),
-			log: () => undefined,
 			said: (scope, problems) => said.push([scope?.workspace, problems.length]),
 		});
 		const said: unknown[] = [];
@@ -1518,9 +1482,7 @@ describe("a Workspace's settings on its machine", () => {
 		};
 		const trusted = new Set(["w"]);
 		const asked: unknown[] = [];
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
+		const store = settingsStore({
 			trust: async (place, root) => {
 				if (root !== undefined)
 					asked.push([root, place.toolchain === undefined]);
@@ -1528,7 +1490,6 @@ describe("a Workspace's settings on its machine", () => {
 			},
 			place: () =>
 				Promise.resolve({ folder: "/home/user/w", machine, toolchain }),
-			log: () => undefined,
 		});
 		const told: unknown[] = [];
 		store.onDidChangeUntrusted((workspace, one) => told.push([workspace, one]));
@@ -1587,15 +1548,12 @@ describe("a Workspace's settings on its machine", () => {
 			'{ "ruff.path": ["./x"] }',
 		);
 		let told = false;
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
+		const store = settingsStore({
 			trust: () =>
 				told
 					? standing(true)
 					: Promise.reject(new Refusal("git did not answer")),
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
-			log: () => undefined,
 		});
 		const { settings, problems } = await store.state(aWorkspaceId("w1"));
 		expect(settings).toEqual({});
@@ -1624,13 +1582,9 @@ describe("a Workspace's settings on its machine", () => {
 
 	it("says a broken editor-settings.toml when its watch fires, with no Workspace reading it", async () => {
 		const said: [string | null, string[]][] = [];
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
-			trust: () => standing(true),
+		const store = settingsStore({
 			place: () => Promise.reject(new Error("no Workspace")),
 			user: () => Promise.resolve("[gopls\n"),
-			log: () => undefined,
 			said: (scope, problems) =>
 				said.push([
 					scope?.workspace ?? null,
@@ -1650,13 +1604,9 @@ describe("a Workspace's settings on its machine", () => {
 	it("gives what has no Workspace the layers up to the person's, and tells it a change", async () => {
 		let user: string | undefined = "[gopls]\nstaticcheck = true\n";
 		const told: unknown[] = [];
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
-			trust: () => standing(true),
+		const store = settingsStore({
 			place: () => Promise.reject(new Error("no Workspace")),
 			user: () => Promise.resolve(user),
-			log: () => undefined,
 		});
 		store.onDidChangePerson((settings) => told.push(settings));
 		expect((await store.personState()).settings).toEqual({
@@ -1685,14 +1635,11 @@ describe("a Workspace's settings on its machine", () => {
 		const said: [string | null, string[]][] = [];
 		const told: unknown[] = [];
 		const unread: unknown[] = [];
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
-			extensionRules: () => ({ declared: [] }),
+		const store = settingsStore({
 			trust: () => standing(trusted),
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
 			user: () =>
 				Promise.resolve('[ruff]\ninterpreter = ["/usr/bin/python3"]\n'),
-			log: () => undefined,
 			said: (scope, problems) =>
 				said.push([
 					scope?.workspace ?? null,
@@ -1770,13 +1717,11 @@ describe("a Workspace's settings on its machine", () => {
 		const said: string[][] = [];
 		const told: unknown[] = [];
 		const logged: string[] = [];
-		const store = new WorkspaceSettings({
-			programsCovered: allowed,
+		const store = settingsStore({
 			extensionRules: () => {
 				if (unreadable) throw new Refusal("the lock is not JSON");
 				return rules;
 			},
-			trust: () => standing(true),
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
 			user: () => Promise.resolve('[copilot]\nproxy = "http://mine:3128"\n'),
 			log: (line) => logged.push(line),

@@ -15,7 +15,7 @@
 import type { WorkspaceId } from "../../../model/ids";
 import { CONNECT_LABEL } from "../../../model/noticeWords";
 import { workspaceById } from "../../../ipc/snapshotReading";
-import type { CommandId } from "../../../model/commands";
+import type { MayRun } from "../../../model/commands";
 import {
   connectsByPerson,
   silenceLine,
@@ -34,7 +34,7 @@ export function MachineSilent({
   /** The page takes keys that go to the machine: it says that it does not now. */
   readonly terminal?: boolean;
   /** As the Sidebar's: whether the page may run a command. Absent: every one. */
-  readonly mayRun?: ((command: CommandId) => boolean) | undefined;
+  readonly mayRun?: MayRun | undefined;
 }) {
   const view = useModel(["snapshot"], ({ snapshot }) => {
     const workspace = workspaceById(snapshot, workspaceId);

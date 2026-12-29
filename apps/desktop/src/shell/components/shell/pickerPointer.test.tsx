@@ -18,10 +18,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Picker, type PickerItem } from "./Picker";
 
 const ITEMS: readonly PickerItem[] = [
-  { id: "alpha", label: "Alpha", searchText: "Alpha alpha" },
-  { id: "beta", label: "Beta", searchText: "Beta beta" },
-  { id: "gamma", label: "Gamma", searchText: "Gamma gamma" },
-  { id: "gamut", label: "Gamut", searchText: "Gamut gamut" },
+  { id: "alpha", label: "Alpha", names: ["Alpha alpha"] },
+  { id: "beta", label: "Beta", names: ["Beta beta"] },
+  { id: "gamma", label: "Gamma", names: ["Gamma gamma"] },
+  { id: "gamut", label: "Gamut", names: ["Gamut gamut"] },
 ];
 
 function renderPicker() {
@@ -98,7 +98,10 @@ describe("the picker and the pointer", () => {
     fireEvent.click(row(/Gamma/));
     expect(selected()).toHaveAccessibleName(/Gamma/);
     expect(onChoose).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "gamma", split: false }),
+      expect.objectContaining({
+        row: expect.objectContaining({ id: "gamma" }),
+        split: false,
+      }),
     );
   });
 

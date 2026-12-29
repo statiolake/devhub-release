@@ -24,7 +24,7 @@ export function stateOf(kind: TaskStateKind): TaskState {
     case "unread":
       return { kind, on: { kind: "github" } };
     case "neglected":
-      return { kind, on: { kind: "pass" } };
+      return { kind, on: { kind: "pass" }, overdue: false };
     default:
       return { kind };
   }

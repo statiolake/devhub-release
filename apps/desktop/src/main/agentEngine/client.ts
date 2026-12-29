@@ -25,7 +25,11 @@
  * (`docs/decisions/helper-processes.md`).
  */
 
-import { GIVEN_UP_WORDS } from "../../model/restartBudget.js";
+import {
+	DIED_TOO_OFTEN,
+	GIVEN_UP_WORDS,
+	GOES_ON_SLOWER,
+} from "../../model/restartBudget.js";
 import { HELPERS } from "../process/helpers.js";
 import type { CodexNow } from "../agent/conversation/agentAdapter.js";
 import { isDeepStrictEqual } from "node:util";
@@ -90,16 +94,16 @@ export const electronEngineLauncher: EngineLauncher = utilityProcess(
 
 /** What the person is told once it is given up on. */
 export const ENGINE_GIVEN_UP = {
-	summary: "DevHub の会話エンジンが停止しました。",
-	detail: `エージェントの会話を動かすプロセスが${GIVEN_UP_WORDS}会話は DevHub 本体で続くので、エージェントはそのまま使えますが、キー入力への反応が遅くなることがあります。DevHub を再起動すると元に戻ります。再起動の間もエージェントは動き続けます。`,
+	summary: `DevHub の${HELPERS.agentEngine.label}が停止しました。`,
+	detail: `エージェントの会話を動かすプロセスが${GIVEN_UP_WORDS}会話は DevHub 本体で続くので、エージェントは${GOES_ON_SLOWER}DevHub を再起動すると元に戻ります。再起動の間もエージェントは動き続けます。`,
 } as const;
 
 /** Why nobody follows a conversation now: the engine that did is gone. */
 function whyEnded(end: ProcessEnd): string {
 	if (end.how === "disposed") return "DevHub を終了しています。";
 	return end.how === "died" && end.givenUp
-		? "DevHub の会話エンジンが続けて何度か終了したため、会話は DevHub 本体で続きます。"
-		: "DevHub の会話エンジンが終了したため、起動し直しています。";
+		? `DevHub の${HELPERS.agentEngine.label}が${DIED_TOO_OFTEN}、会話は DevHub 本体で続きます。`
+		: `DevHub の${HELPERS.agentEngine.label}が終了したため、起動し直しています。`;
 }
 
 export interface EngineClientOptions {
@@ -345,9 +349,6 @@ export class EngineClient {
 			showSignIn: (signIn) => call("showSignIn", signIn),
 			cancelLimitResume: () => call("cancelLimitResume"),
 			loop: (request, by) => call("loop", request, by),
-			reconsiderSleep: () => {
-				void call("reconsiderSleep").catch(() => undefined);
-			},
 			resumeSession: (session, history) =>
 				call("resumeSession", session, history),
 			restart: (options) => call("restart", options),
@@ -377,7 +378,9 @@ export class EngineClient {
 	): Promise<unknown> {
 		if (!this.#engine.available) {
 			return Promise.reject(
-				new ConversationStopped("DevHub の会話エンジンが動いていません。"),
+				new ConversationStopped(
+					`DevHub の${HELPERS.agentEngine.label}が動いていません。`,
+				),
 			);
 		}
 		const id = this.#nextCall++;

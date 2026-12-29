@@ -11,9 +11,8 @@ import {
 	typedEscalationId,
 	gateId,
 	typedTaskId,
-	type TellSignature,
 } from "../../../model/tellArguments.js";
-import { cardOf } from "../../../model/verbCards.js";
+import { ownTakes } from "../../../model/verbCards.js";
 import type { TellCommand } from "./command.js";
 import { argumentField } from "./line.js";
 
@@ -30,9 +29,7 @@ export interface Subjects {
  */
 export function commandSubjects(command: TellCommand): Subjects {
 	const named = <T extends number>(reads: (text: string) => T): T[] => {
-		const card = cardOf(command.verb);
-		const takes: TellSignature =
-			card !== undefined && "takes" in card ? card.takes : {};
+		const takes = ownTakes(command.verb);
 		const fields = command as unknown as Readonly<Record<string, unknown>>;
 		return [...(takes.positionals ?? []), ...(takes.flags ?? [])]
 			.filter((one) => one.reads === reads)

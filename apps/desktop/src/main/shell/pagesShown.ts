@@ -6,31 +6,35 @@
  * asked (`keyboardPlace.ts`).
  */
 
+import { type NewTerminal, isFocused, paneOfAgent } from "../pane/ports.js";
+import type { BrowserTabId } from "../../model/browserTabId.js";
 import type { PageId } from "../../model/pageId.js";
-import { isFocused, paneOfAgent } from "../pane/ports.js";
 import type { WorkspaceRepositories } from "../../model/workspaceRepository.js";
 import { shellIn } from "../pane/terminalPages.js";
 import { isThisMachine, rootHere } from "../../model/machineId.js";
-import type { Pushed } from "../../ipc/calls.js";
 import type { LinkTarget } from "../../ipc/links.js";
 import { pageSurfaceKey } from "../../ipc/terminal.js";
 import { TERMINAL_SURFACE_CALLS } from "../../ipc/terminalSurface.js";
 import type { AppModel } from "../../model/appModel.js";
 import { type AgentId, type WorkspaceId } from "../../model/ids.js";
 import { sameContext } from "../../model/navigationContext.js";
-import type { BrowserOpener } from "../../model/fileOpeners.js";
 import {
-	goTo,
-	type IntentOutcome,
-	type UserIntent,
-} from "../../model/intents.js";
+	BROWSER_OPENER_LABELS,
+	type BrowserOpener,
+} from "../../model/fileOpeners.js";
+import { goTo, type NavigationReason } from "../../model/intents.js";
 import {
 	focusedOf,
 	allPanes,
-	paneIdsOf,
+	tabIndexOf,
 	panesOfTab,
+	focusedPane,
 } from "../../model/layoutShape.js";
-import { pageHeld, type PageKind } from "../../model/pageKinds.js";
+import {
+	pageHeld,
+	type PageKind,
+	type PageName,
+} from "../../model/pageKinds.js";
 import { AgentNotOpen, WorkspaceNotOpen } from "../../model/notOpen.js";
 import { Refusal } from "../../model/refusal.js";
 import type { FolderTrust } from "../trust/folderTrust.js";
@@ -53,7 +57,8 @@ import {
 } from "../../model/outsideLinks.js";
 import type { ChordEffects } from "./keyboard.js";
 import { openOutside } from "./systemHandoff.js";
-import { THIS_MACHINE } from "../../model/machineId.js";
+import type { Operations } from "./operations.js";
+import type { Pushes } from "./pushes.js";
 
 export interface PagesShownPorts {
 	/** The model as it is when asked. */
@@ -68,19 +73,14 @@ export interface PagesShownPorts {
 	readonly panes: () => PaneService;
 	/** What git last said of each Workspace: whose a web page is (`linkRoute.ts`). */
 	readonly repositories: () => WorkspaceRepositories;
-	readonly dispatch: (intent: UserIntent) => Promise<IntentOutcome>;
+	readonly dispatch: Operations["dispatch"];
 	/** To the window's document alone. */
-	readonly tell: <T>(push: Pushed<T>, payload: NoInfer<T>) => void;
+	readonly tell: Pushes["tell"];
 }
 
-/** A tab to open in a Workspace's terminal: what it is called and runs, and where. */
-export interface NewTerminalTab {
-	readonly name: string;
-	/** Empty: the login shell. */
-	readonly argv: readonly string[];
-	readonly cwd?: string;
-	readonly env?: Readonly<Record<string, string>>;
-}
+/** A terminal to open as a tab of a Workspace's, by the name it is given. */
+export type NewTerminalTab = Pick<NewTerminal, "command" | "cwd" | "env"> &
+	Required<Pick<NewTerminal, "title">>;
 
 /** A Workspace's pages put on screen, for the person and on an Agent's behalf. */
 export class PagesShown {
@@ -128,7 +128,7 @@ export class PagesShown {
 		options: {
 			readonly focus: boolean;
 			readonly asker?: AgentId;
-			readonly reason?: "explicit";
+			readonly reason?: NavigationReason;
 		},
 	): Promise<void> {
 		const model = this.#ports.model();
@@ -145,7 +145,7 @@ export class PagesShown {
 			const browsers = this.#ports.browsers();
 			const tab =
 				browsers.frontTab(workspaceId) ?? (await browsers.newTab(workspaceId));
-			await this.pageInPane(workspaceId, "browser", String(tab), options.focus);
+			await this.pageInPane(workspaceId, "browser", tab, options.focus);
 			return;
 		}
 		if (page === "group") {
@@ -218,7 +218,7 @@ export class PagesShown {
 	async pageInPane(
 		workspaceId: WorkspaceId,
 		of: PageKind,
-		page: string,
+		page: PageName,
 		focus: boolean,
 		/** With no pane yet, in a tab of its own (`TreeLayout.show`). */
 		ownTab?: true,
@@ -264,18 +264,16 @@ export class PagesShown {
 		// one leave it.
 		await tree.settled(workspaceId);
 		const layout = tree.current(workspaceId);
-		const tab = layout?.tabs[layout.active];
-		const windows =
-			layout === undefined
-				? []
-				: allPanes(layout).filter((pane) => pane.of === "editor");
+		const keyed = focusedPane(layout);
 		const shown =
-			windows.find((pane) => pane.id === tab?.focused) ?? windows[0];
+			keyed?.of === "editor"
+				? keyed
+				: allPanes(layout).find((pane) => pane.of === "editor");
 		if (shown !== undefined) {
 			await tree.show(workspaceId, "editor", pageHeld(shown), { focus });
 			return;
 		}
-		const beside = tab?.focused;
+		const beside = keyed?.id;
 		const what = { kind: "new", of: "editor", editor: {} } as const;
 		if (beside === undefined) await tree.newTab(workspaceId, { focus, what });
 		else
@@ -328,19 +326,17 @@ export class PagesShown {
 	 */
 	async browserShownBeside(
 		workspaceId: WorkspaceId,
-		tab: string,
+		tab: BrowserTabId,
 		agentId: AgentId,
 	): Promise<void> {
 		const tree = this.#ports.layout();
 		const pane = await paneOfAgent(tree, workspaceId, agentId);
 		const layout = this.#ports.model().terminalLayout(workspaceId);
 		if (pane === undefined || layout === undefined) return;
-		const around = layout.tabs.find((one) =>
-			paneIdsOf(one.root).includes(pane),
-		);
+		const around = tabIndexOf(layout, pane);
 		if (
 			around === undefined ||
-			panesOfTab(around).some((one) => one.of === "browser")
+			panesOfTab(layout.tabs[around]!).some((one) => one.of === "browser")
 		)
 			return;
 		// (Beside a pane of a locked tab it is made in an ordinary tab.)
@@ -368,7 +364,7 @@ export class PagesShown {
 		// scheme have their own roads below.
 		if (where === "system") {
 			if (link.kind !== "web") throw new Refusal(notAWebPage(url));
-			await openOutside(url, "システムブラウザで開く (a link)");
+			await openOutside(url, `${BROWSER_OPENER_LABELS.system} (a link)`);
 			return;
 		}
 		if (link.kind === "mail") {
@@ -451,13 +447,10 @@ export class PagesShown {
 				kindOf: localKindOf,
 				folder: rootHere(from),
 				trusted: async (folder) =>
-					(
-						await this.#ports
-							.folderTrust()
-							.trustOf(localRuntime(), THIS_MACHINE, folder)
-					).trusted,
+					(await this.#ports.folderTrust().trustOf(localRuntime(), folder))
+						.trusted,
 				openExternal: (url) =>
-					openOutside(url, "システムブラウザで開く (an HTML file)"),
+					openOutside(url, `${BROWSER_OPENER_LABELS.system} (an HTML file)`),
 				openInBuiltin: async (url, root) => {
 					await this.showWorkspacePage(workspaceId, "browser", {
 						focus: true,
@@ -470,7 +463,7 @@ export class PagesShown {
 	}
 
 	/**
-	 * A tab of its own in the Workspace's terminal running `window.argv`
+	 * A tab of its own in the Workspace's terminal running `window.command`
 	 * (empty: the login shell), with the keyboard, and the terminal shown
 	 * (an extension's command, an Agent's CLI by hand). The tab closes when
 	 * the program ends. Answers its pane's id.
@@ -484,16 +477,12 @@ export class PagesShown {
 			what: {
 				kind: "new",
 				of: "terminal",
-				terminal: {
-					command: window.argv,
-					...(window.cwd === undefined ? {} : { cwd: window.cwd }),
-					...(window.env === undefined ? {} : { env: window.env }),
-					keep: false,
-					title: window.name,
-				},
+				terminal: { ...window, keep: false },
 			},
 			laid: (made) => {
-				this.#ports.panes().rights.startedWith(workspaceId, made, window.argv);
+				this.#ports
+					.panes()
+					.rights.startedWith(workspaceId, made, window.command);
 			},
 		});
 		await this.showWorkspacePage(workspaceId, "terminal", { focus: true });
@@ -539,7 +528,7 @@ export class PagesShown {
 		}
 		this.#ports.tell(
 			TERMINAL_SURFACE_CALLS.onTerminalScrollMode,
-			pageSurfaceKey(workspaceId, focused.page),
+			pageSurfaceKey(workspaceId, focused.id),
 		);
 	}
 }

@@ -6,6 +6,7 @@ import {
   readWorkflow,
   workflowBreach,
   workflowEntries,
+  type WorkflowAsked,
 } from "./projectWorkflow.js";
 import {
   workflowSteps,
@@ -15,6 +16,37 @@ import {
 import { readValue } from "./configTables/fileValues.js";
 import { spelled } from "./tomlPath.js";
 import { laneIs } from "./projectWorkflow.testKit.js";
+
+/** A workflow asked, with no step approved unless said. */
+const asked = (
+  states: WorkflowAsked["states"],
+  facts: WorkflowAsked["facts"],
+  approved: WorkflowAsked["approved"] = () => false,
+): WorkflowAsked => ({ states, facts, approved });
+const readFrom = (...given: Parameters<typeof asked>) =>
+  readWorkflow(asked(...given));
+const entered = (...given: Parameters<typeof asked>) =>
+  workflowEntries(asked(...given));
+const breached = (
+  states: WorkflowAsked["states"],
+  facts: WorkflowAsked["facts"],
+  approved: WorkflowAsked["approved"],
+  from: string | undefined,
+) =>
+  workflowBreach(
+    {
+      ...asked(states, facts, approved),
+      reading: readFrom(states, facts, approved),
+    },
+    from,
+  );
+
+/** The settings of a project read by `workflows`. */
+const settingsWith = (workflows: Readonly<Record<string, unknown>>) =>
+  interpretConfig({
+    version: 4,
+    orchestrator: { github: { projects: ["acme/7"], workflows } },
+  });
 
 /** The workflows as the settings read them; the refusal's place and words. */
 function parse(value: unknown): ProjectWorkflows {
@@ -66,7 +98,7 @@ const states = workflows["acme/7"]!;
 
 describe("Project workflow snapshots", () => {
   it("can be completed from one reading, regardless of previous work", () => {
-    expect(readWorkflow(states, { "issue.state": "closed" })).toMatchObject({
+    expect(readFrom(states, { "issue.state": "closed" })).toMatchObject({
       kind: "matched",
       state: { name: "closed" },
     });
@@ -78,15 +110,15 @@ describe("Project workflow snapshots", () => {
       "issue.lane": "Consideration",
       "issue.assigned_to_me": true,
     } as const;
-    expect(readWorkflow(states, facts)).toEqual({ kind: "notRead" });
+    expect(readFrom(states, facts)).toEqual({ kind: "notRead" });
     expect(
-      readWorkflow(states, { ...facts, "pull.authored_by_me": true }),
+      readFrom(states, { ...facts, "pull.authored_by_me": true }),
     ).toMatchObject({
       kind: "matched",
       state: { name: "author" },
     });
     expect(
-      readWorkflow(states, { ...facts, "pull.authored_by_me": false }),
+      readFrom(states, { ...facts, "pull.authored_by_me": false }),
     ).toMatchObject({
       kind: "matched",
       state: { name: "reader" },
@@ -101,17 +133,15 @@ describe("Project workflow snapshots", () => {
       "issue.assigned_to_me": false,
       "pull.authored_by_me": false,
     } as const;
-    expect(workflowEntries(states, facts).map((one) => one.name)).toEqual([
-      "reader",
-    ]);
-    expect(
-      workflowEntries(states, { ...facts, "pull.authored_by_me": true }),
-    ).toEqual([]);
+    expect(entered(states, facts).map((one) => one.name)).toEqual(["reader"]);
+    expect(entered(states, { ...facts, "pull.authored_by_me": true })).toEqual(
+      [],
+    );
     // Someone else's assignment is no rule of the engine: the entry is
     // offered whenever its changes make the state true. A workflow that
     // leaves such an Issue alone has a state for it (below).
     expect(
-      workflowEntries(states, { ...facts, "issue.assigned": true }).map(
+      entered(states, { ...facts, "issue.assigned": true }).map(
         (one) => one.name,
       ),
     ).toEqual(["reader"]);
@@ -127,7 +157,7 @@ describe("Project workflow snapshots", () => {
     ).toEqual(workflows);
     const closed = states[0]!;
     expect(
-      readWorkflow([closed, { ...closed, name: "another" }], {
+      readFrom([closed, { ...closed, name: "another" }], {
         "issue.state": "closed",
       }),
     ).toMatchObject({
@@ -169,24 +199,24 @@ describe("an Issue's assignment, as a workflow's conditions say it", () => {
 
   it("reads each fact: assigned to the viewer, to someone else, to nobody", () => {
     const states = parse({ "acme/7": [theirs, unassigned, mine] })["acme/7"]!;
-    expect(readWorkflow(states, facts(["alice"], true))).toMatchObject({
+    expect(readFrom(states, facts(["alice"], true))).toMatchObject({
       kind: "matched",
       state: { name: "作業", work: "active" },
     });
-    expect(readWorkflow(states, facts(["alice", "bob"], true))).toMatchObject({
+    expect(readFrom(states, facts(["alice", "bob"], true))).toMatchObject({
       kind: "matched",
       state: { name: "作業" },
     });
-    expect(readWorkflow(states, facts(["bob"], false))).toMatchObject({
+    expect(readFrom(states, facts(["bob"], false))).toMatchObject({
       kind: "matched",
       state: { name: "担当が他の人", work: "paused" },
     });
-    expect(readWorkflow(states, facts([], false))).toMatchObject({
+    expect(readFrom(states, facts([], false))).toMatchObject({
       kind: "matched",
       state: { name: "未アサイン", work: "waiting" },
     });
     // Not read: no state is guessed.
-    expect(readWorkflow(states, { "issue.state": "open" })).toEqual({
+    expect(readFrom(states, { "issue.state": "open" })).toEqual({
       kind: "notRead",
     });
   });
@@ -204,7 +234,7 @@ describe("an Issue's assignment, as a workflow's conditions say it", () => {
       ],
     })["acme/7"]!;
     for (const one of [facts(["bob"], false), facts([], false)])
-      expect(readWorkflow(states, one)).toMatchObject({
+      expect(readFrom(states, one)).toMatchObject({
         kind: "matched",
         state: { name: "作業", work: "active" },
       });
@@ -231,16 +261,16 @@ describe("an Issue's assignment, as a workflow's conditions say it", () => {
         },
       ],
     })["acme/7"]!;
-    expect(readWorkflow(states, facts(["bob"], false))).toMatchObject({
+    expect(readFrom(states, facts(["bob"], false))).toMatchObject({
       kind: "matched",
       state: { name: "レビュー担当待ち" },
     });
-    expect(readWorkflow(states, facts(["carol"], false))).toMatchObject({
+    expect(readFrom(states, facts(["carol"], false))).toMatchObject({
       kind: "matched",
       state: { name: "作業" },
     });
     // With the viewer beside bob neither holds: unmatched, said as such.
-    expect(readWorkflow(states, facts(["alice", "bob"], true))).toEqual({
+    expect(readFrom(states, facts(["alice", "bob"], true))).toEqual({
       kind: "unmatched",
     });
     expect(() =>
@@ -257,9 +287,9 @@ describe("an Issue's assignment, as a workflow's conditions say it", () => {
 
   it("offers an entry by assign_to_me for a state said with issue.assigned_to_me, not one that names a login", () => {
     const states = parse({ "acme/7": [theirs, mine] })["acme/7"]!;
-    expect(
-      workflowEntries(states, facts([], false)).map((one) => one.name),
-    ).toEqual(["作業"]);
+    expect(entered(states, facts([], false)).map((one) => one.name)).toEqual([
+      "作業",
+    ]);
     const named = parse({
       "acme/7": [
         {
@@ -268,7 +298,7 @@ describe("an Issue's assignment, as a workflow's conditions say it", () => {
         },
       ],
     })["acme/7"]!;
-    expect(workflowEntries(named, facts([], false))).toEqual([]);
+    expect(entered(named, facts([], false))).toEqual([]);
   });
 });
 
@@ -299,7 +329,7 @@ describe("a state's mute: the observed events not said while the task is in it",
 
   it("is read on the state its conditions match, and kept through the settings", () => {
     const states = parse(theirs(["ci_failing", "review_comments"]))["acme/7"]!;
-    const read = readWorkflow(states, {
+    const read = readFrom(states, {
       "issue.state": "open",
       "issue.assigned_to_me": false,
     });
@@ -308,21 +338,13 @@ describe("a state's mute: the observed events not said while the task is in it",
       state: { mute: ["ci_failing", "review_comments"] },
     });
     expect(
-      readWorkflow(states, {
+      readFrom(states, {
         "issue.state": "open",
         "issue.assigned_to_me": true,
       }),
     ).toMatchObject({ kind: "matched", state: { name: "work" } });
     expect(states[1]!.mute).toBeUndefined();
-    const config = interpretConfig({
-      version: 4,
-      orchestrator: {
-        github: {
-          projects: ["acme/7"],
-          workflows: theirs(["ci_failing", "review_comments"]),
-        },
-      },
-    });
+    const config = settingsWith(theirs(["ci_failing", "review_comments"]));
     expect(
       interpretConfig(configDocument(config)).orchestrator.github.workflows,
     ).toEqual({ "acme/7": states });
@@ -331,7 +353,7 @@ describe("a state's mute: the observed events not said while the task is in it",
   it("takes only events observed on the cards, each once, and at least one: anything else is refused naming them", () => {
     for (const bad of [[], "ci_failing", ["ci"], ["no_progress"], [1]])
       expect(() => parse(theirs(bad))).toThrow(
-        /"acme\/7"\[0\]\.mute: mute には、タスクのカードで見るイベントを.*ci_failing, review_comments/u,
+        /"acme\/7"\[0\]\.mute: mute には、タスクのカードで見るイベントを.*ci_failing、review_comments/u,
       );
     expect(() => parse(theirs(["ci_failing", "ci_failing"]))).toThrow(/mute/u);
   });
@@ -396,15 +418,7 @@ describe("the primary entry point", () => {
 
   it("is refused on load with the rule said", () => {
     expect(() =>
-      interpretConfig({
-        version: 4,
-        orchestrator: {
-          github: {
-            projects: ["acme/7"],
-            workflows: { "acme/7": [closed, author, plainReader] },
-          },
-        },
-      }),
+      settingsWith({ "acme/7": [closed, author, plainReader] }),
     ).toThrow(
       /orchestrator\.github\.workflows\."acme\/7"\.primary_entry_point: Project のワークフローごとに、ちょうど 1 つの状態に primary_entry_point = true を付け/u,
     );
@@ -430,32 +444,27 @@ describe('approval = "<step>" on a state', () => {
       "acme/7"
     ]!;
     expect(states[3]).toMatchObject({ approval: "deliverable" });
-    expect(readWorkflow(states, open)).toEqual({ kind: "unmatched" });
+    expect(readFrom(states, open)).toEqual({ kind: "unmatched" });
     expect(
-      readWorkflow(states, open, (step) => step === "deliverable"),
-    ).toMatchObject({ kind: "matched", state: { name: "merge" } });
-    expect(readWorkflow(states, open, () => undefined)).toEqual({
+      readFrom(states, open, (step) => step === "deliverable"),
+    ).toMatchObject({
+      kind: "matched",
+      state: { name: "merge" },
+    });
+    expect(readFrom(states, open, () => undefined)).toEqual({
       kind: "notRead",
     });
     const facts = { ...open, "issue.lane": "Elsewhere" };
-    expect(workflowEntries(states, facts).map((one) => one.name)).not.toContain(
+    expect(entered(states, facts).map((one) => one.name)).not.toContain(
       "merge",
     );
-    expect(
-      workflowEntries(states, facts, () => true).map((one) => one.name),
-    ).toContain("merge");
+    expect(entered(states, facts, () => true).map((one) => one.name)).toContain(
+      "merge",
+    );
   });
 
   it('is kept through the settings, also on a done = "auto" state; refused on the primary entry point, a drop state, or when not a step name', () => {
-    const config = interpretConfig({
-      version: 4,
-      orchestrator: {
-        github: {
-          projects: ["acme/7"],
-          workflows: { "acme/7": [closed, author, reader, merge] },
-        },
-      },
-    });
+    const config = settingsWith({ "acme/7": [closed, author, reader, merge] });
     expect(configDocument(config)).toMatchObject({
       orchestrator: {
         github: {
@@ -467,12 +476,15 @@ describe('approval = "<step>" on a state', () => {
     const done = parse({
       "acme/7": [{ ...closed, approval: "deliverable" }, author, reader],
     })["acme/7"]!;
-    expect(readWorkflow(done, { "issue.state": "closed" })).toEqual({
+    expect(readFrom(done, { "issue.state": "closed" })).toEqual({
       kind: "unmatched",
     });
     expect(
-      readWorkflow(done, { "issue.state": "closed" }, () => true),
-    ).toMatchObject({ kind: "matched", state: { name: "closed" } });
+      readFrom(done, { "issue.state": "closed" }, () => true),
+    ).toMatchObject({
+      kind: "matched",
+      state: { name: "closed" },
+    });
     for (const states of [
       [{ ...merge, approval: "" }, author, reader],
       [{ ...merge, approval: true }, author, reader],
@@ -575,7 +587,7 @@ describe('the fact approved: { fact = "approved", contains = "<step>" }', () => 
   ]!;
   const facts = { "issue.state": "open", "issue.lane": "In Progress" } as const;
   const name = (approved: (step: string) => boolean | undefined) => {
-    const reading = readWorkflow(states, facts, approved);
+    const reading = readFrom(states, facts, approved);
     return reading.kind === "matched" ? reading.state.name : reading.kind;
   };
 
@@ -605,18 +617,12 @@ describe('the fact approved: { fact = "approved", contains = "<step>" }', () => 
         publish,
       ],
     })["acme/7"]!;
-    expect(readWorkflow(both, facts, () => true).kind).toBe("ambiguous");
+    expect(readFrom(both, facts, () => true).kind).toBe("ambiguous");
   });
 
   it("is kept through the settings; refused for a step no state approves, or without contains", () => {
-    const config = interpretConfig({
-      version: 4,
-      orchestrator: {
-        github: {
-          projects: ["acme/7"],
-          workflows: { "acme/7": [closed, reader, confirm, publish] },
-        },
-      },
+    const config = settingsWith({
+      "acme/7": [closed, reader, confirm, publish],
     });
     expect(configDocument(config)).toMatchObject({
       orchestrator: {
@@ -798,15 +804,15 @@ describe("the fact cards.all_closed", () => {
   it("is a boolean fact: true matches the closing state, false the other, unread leaves the reading unread", () => {
     const closed = { "issue.state": "closed" } as const;
     expect(
-      readWorkflow(states, { ...closed, "cards.all_closed": true }),
+      readFrom(states, { ...closed, "cards.all_closed": true }),
     ).toMatchObject({ kind: "matched", state: { name: "over" } });
     expect(
-      readWorkflow(states, { ...closed, "cards.all_closed": false }),
+      readFrom(states, { ...closed, "cards.all_closed": false }),
     ).toMatchObject({
       kind: "matched",
       state: { name: "closed, pull request open" },
     });
-    expect(readWorkflow(states, closed)).toEqual({ kind: "notRead" });
+    expect(readFrom(states, closed)).toEqual({ kind: "notRead" });
   });
 
   it("takes only a boolean", () => {
@@ -875,14 +881,8 @@ describe("a state marked drop", () => {
       name: "着手前・担当外",
       drop: true,
     });
-    const config = interpretConfig({
-      version: 4,
-      orchestrator: {
-        github: {
-          projects: ["acme/7"],
-          workflows: { "acme/7": [closed, author, reader, dropping] },
-        },
-      },
+    const config = settingsWith({
+      "acme/7": [closed, author, reader, dropping],
     });
     expect(configDocument(config)).toMatchObject({
       orchestrator: {
@@ -938,42 +938,33 @@ describe("guarded moves: workflowBreach", () => {
   const none = () => false;
 
   it("is a move into a gated state whose step is not proceeded, and none once it is", () => {
-    expect(workflowBreach(states, at("Merge"), none, "blocked")).toMatchObject({
+    expect(breached(states, at("Merge"), none, "blocked")).toMatchObject({
       kind: "enter",
       state: { name: "merge" },
       step: "merge",
     });
     expect(
-      workflowBreach(
-        states,
-        at("Merge"),
-        (step) => step === "merge",
-        "blocked",
-      ),
+      breached(states, at("Merge"), (step) => step === "merge", "blocked"),
     ).toBeUndefined();
     // Nothing recorded before: still a move into the gated state.
-    expect(workflowBreach(states, at("Merge"), none, undefined)).toMatchObject({
+    expect(breached(states, at("Merge"), none, undefined)).toMatchObject({
       kind: "enter",
     });
     // Unmatched for another reason (a lane no state names): not a guard's.
-    expect(
-      workflowBreach(states, at("Elsewhere"), none, "blocked"),
-    ).toBeUndefined();
+    expect(breached(states, at("Elsewhere"), none, "blocked")).toBeUndefined();
   });
 
   it("is a move out of a state with exit_approval whose step is not proceeded, wherever it went", () => {
     for (const facts of [at("Blocked"), at("Elsewhere"), at("Merge")])
-      expect(workflowBreach(states, facts, none, "review")).toMatchObject({
+      expect(breached(states, facts, none, "review")).toMatchObject({
         kind: "leave",
         state: { name: "review" },
         step: "leave-review",
       });
     // Staying is never a breach; leaving with the step proceeded is none.
+    expect(breached(states, at("Review"), none, "review")).toBeUndefined();
     expect(
-      workflowBreach(states, at("Review"), none, "review"),
-    ).toBeUndefined();
-    expect(
-      workflowBreach(
+      breached(
         states,
         at("Blocked"),
         (step) => step === "leave-review",
@@ -981,32 +972,22 @@ describe("guarded moves: workflowBreach", () => {
       ),
     ).toBeUndefined();
     // Entering it is free.
-    expect(
-      workflowBreach(states, at("Review"), none, "blocked"),
-    ).toBeUndefined();
+    expect(breached(states, at("Review"), none, "blocked")).toBeUndefined();
   });
 
   it("decides nothing on facts not read or an approval not known", () => {
     expect(
-      workflowBreach(states, { "issue.state": "open" }, none, "review"),
+      breached(states, { "issue.state": "open" }, none, "review"),
     ).toBeUndefined();
     expect(
-      workflowBreach(states, at("Blocked"), () => undefined, "review"),
+      breached(states, at("Blocked"), () => undefined, "review"),
     ).toBeUndefined();
   });
 
   it('is kept through the settings and named by approved and the steps; refused when empty, on a done = "auto" or a drop state', () => {
     expect(states[2]).toMatchObject({ exit_approval: "leave-review" });
     expect(workflowSteps(states)).toEqual(["leave-review", "merge"]);
-    const config = interpretConfig({
-      version: 4,
-      orchestrator: {
-        github: {
-          projects: ["acme/7"],
-          workflows: { "acme/7": [closed, reader, review] },
-        },
-      },
-    });
+    const config = settingsWith({ "acme/7": [closed, reader, review] });
     expect(configDocument(config)).toMatchObject({
       orchestrator: {
         github: {

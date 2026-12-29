@@ -9,14 +9,57 @@
  * caller's; the sheet draws it and hears the keys.
  */
 
+import { useMounted } from "../useMounted";
 import { busyMarks } from "../components/busyMarks";
 import { displayKeys } from "../../model/keyNotation";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { failureWords } from "../failure";
+import { useAgentsPart } from "./AgentsContext";
 import { submitKeys } from "../../editor/page/personKeymap";
 import { BusyGlyph } from "../components/BusyGlyph";
-import { Answers } from "../components/shell/Answers";
+import { AnswerRow } from "../components/shell/Answers";
 import { leavesBy } from "../components/shell/leavesBy";
 import { useMessageKeys } from "../conversation/messageKeys";
+
+/** An answer of the sheet's under way, or what the last one met. */
+export interface SheetAnswer {
+  readonly busy: boolean;
+  readonly failure: string | undefined;
+}
+
+/**
+ * The sheet's answers: one at a time. Taken, the draft is `over` and the
+ * sheet closes; refused, it stays and says why. Put away meanwhile (Esc), it
+ * is not there to say so: the window does, and the keyboard stays where the
+ * person took it.
+ */
+export function useSheetAnswer(over: () => void, onClose: () => void) {
+  const reportFailure = useAgentsPart("reportFailure");
+  const [answer, setAnswer] = useState<SheetAnswer>(AT_REST);
+  const open = useMounted();
+  return {
+    answer,
+    /** What the last one met is no longer so. */
+    clear: () => setAnswer(AT_REST),
+    give: (asked: () => Promise<void>) => {
+      if (answer.busy) return;
+      setAnswer({ busy: true, failure: undefined });
+      asked().then(
+        () => {
+          over();
+          if (open.current) onClose();
+        },
+        (error: unknown) => {
+          if (open.current)
+            setAnswer({ busy: false, failure: failureWords(error) });
+          else reportFailure(error);
+        },
+      );
+    },
+  };
+}
+
+const AT_REST: SheetAnswer = { busy: false, failure: undefined };
 
 export function OrchestratorSheet({
   id,
@@ -84,6 +127,8 @@ export function OrchestratorSheet({
           placeholder={field.placeholder}
           rows={field.rows}
           value={text}
+          // What is on its way is what the sheet says.
+          readOnly={answer.busy}
           onChange={(event) => {
             onText(event.target.value);
           }}
@@ -99,7 +144,7 @@ export function OrchestratorSheet({
         <span className="orchestrator-request-keys">
           {submitKeys()} で{answer.label} · {displayKeys("⎋")} で閉じる
         </span>
-        <Answers
+        <AnswerRow
           by={{
             cancel: (
               <button

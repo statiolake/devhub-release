@@ -26,6 +26,7 @@ import {
 	RECORD_SEPARATOR,
 	shapeFailure,
 	NOT_ASKED_FOR,
+	WRONG_WIDTH,
 } from "./command.js";
 import {
 	CONTEXT_OPTION,
@@ -34,10 +35,11 @@ import {
 	GLOBAL_ID,
 	ROOT_OPTION,
 	AGENT_ID_OPTION,
-	NO_AGENT,
+	markerValue,
+	NO_AGENT_MARK,
 } from "./tmuxSessions.js";
 import { STARTING_SECONDS } from "../../model/paneCommands.js";
-import { type WorkspaceId, workspaceIdWritten } from "../../model/ids.js";
+import { workspaceIdWritten } from "../../model/ids.js";
 
 /**
  * A PTY window's marks, window options: DevHub's id for it, the DevHub that
@@ -75,23 +77,13 @@ export const LOGIN_SHELL = "1";
  */
 export const PTY_CONTEXT_OPTION = "@devhub-pty-context";
 
-/**
- * The kinds of PTY: an Agent's CLI or GUI host, each a window of
- * `devhub-pty`; or a Workspace terminal's pane, which until DevHub lays its
- * terminals out itself (`docs/decisions/layout.md`, step 3) is a pane of
- * the Workspace's own session, marked where it is (`ptyMarkTerminal`).
- */
-export type PtyWindowKind = "agent" | "agent-host" | "terminal";
-
 /** A PTY window as a target, by the id that is its name: exactly that name, in exactly that session. */
 export function ptyWindowTarget(id: PtyId): string {
 	return `${PTY_SESSION_TARGET}=${id}`;
 }
 
 /** A PTY to start (`PtySpec`), as its window is marked: whose it is by kind alone. */
-export type PtyWindowSpec = Omit<PtySpec, "owner"> & {
-	readonly kind: PtyWindowKind;
-};
+export type PtyWindowSpec = Omit<PtySpec, "owner"> & Pick<PtyInfo, "kind">;
 
 /** One PTY window as a listing reads it. */
 export interface PtyWindow
@@ -163,13 +155,7 @@ export function setWindowOption(
  */
 export function ptyWindowMarks(
 	target: string,
-	marks: {
-		readonly id: PtyId;
-		readonly owner: string | undefined;
-		/** None: the mark names none. */
-		readonly workspaceId: WorkspaceId | undefined;
-		readonly kind: PtyWindowKind;
-	},
+	marks: Pick<PtyWindow, "id" | "owner" | "workspaceId" | "kind">,
 ): string[] {
 	return [
 		[PTY_OPTION, marks.id],
@@ -251,7 +237,7 @@ export function ptySessionSetup(home: string): string[] {
 		[CONTEXT_OPTION, PTY_CONTEXT],
 		[WORKSPACE_ID_OPTION, GLOBAL_ID],
 		[ROOT_OPTION, home],
-		[AGENT_ID_OPTION, NO_AGENT],
+		[AGENT_ID_OPTION, NO_AGENT_MARK],
 		["window-size", "manual"],
 		["status", "off"],
 	];
@@ -281,7 +267,7 @@ export function ptyWindowsFrom(records: readonly string[]): PtyWindow[] {
 			throw shapeFailure(NOT_ASKED_FOR);
 		}
 		if (fields.length < PTY_WINDOW_FIELDS.length) {
-			throw shapeFailure("a record of the wrong width");
+			throw shapeFailure(WRONG_WIDTH);
 		}
 		const id = fields[1] ?? "";
 		// A window with no id of DevHub's is not one DevHub made: nothing
@@ -292,30 +278,28 @@ export function ptyWindowsFrom(records: readonly string[]): PtyWindow[] {
 				? fields[5]
 				: "agent";
 		const dead = fields[10] === "1";
+		const pid = Number(fields[6]);
+		const from = markerValue(fields[15]);
+		const shell = markerValue(fields[16]);
 		const container = readContainerTerminal(fields[19] ?? "");
 		windows.push({
 			id,
 			pane: fields[2] ?? "",
-			owner:
-				fields[3] === undefined || fields[3] === "" ? undefined : fields[3],
+			owner: markerValue(fields[3]),
 			workspaceId: workspaceIdWritten(fields[4]),
 			kind,
-			pid: Number(fields[6]) || 0,
+			...(!dead && pid > 0 ? { pid } : {}),
 			cols: Number(fields[7]) || 0,
 			rows: Number(fields[8]) || 0,
-			activity: fields[9] === "" ? undefined : fields[9],
+			activity: markerValue(fields[9]),
 			...(dead ? { exited: ptyEnd(fields[11], fields[12]) } : {}),
 			command: fields[13] ?? "",
 			cwd: fields[14] ?? "",
-			...(fields[15] === undefined || fields[15] === ""
-				? {}
-				: { from: fields[15] }),
-			...(fields[16] === undefined || fields[16] === ""
-				? {}
-				: { shell: fields[16] }),
+			...(from === undefined ? {} : { from }),
+			...(shell === undefined ? {} : { shell }),
 			tty: fields[17] ?? "",
 			written: fields[18] ?? "",
-			...(fields[19] === undefined || fields[19] === ""
+			...(markerValue(fields[19]) === undefined
 				? {}
 				: { context: "container" as const, container }),
 			title: fields.slice(20).join(FIELD_SEPARATOR),

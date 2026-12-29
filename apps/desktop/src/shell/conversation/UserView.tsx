@@ -4,6 +4,7 @@
  * are not the person's own, with whose they are.
  */
 
+import { IconButton } from "../components/IconButton";
 import { foldLabel } from "./Clip";
 import {
   answerSaid,
@@ -258,16 +259,15 @@ function PersonMessageView({
           with the turn (`rewindTargets`). */}
       <div className="conversation-message-actions">
         {rewindable ? (
-          <button
-            type="button"
-            className="mac-icon-button conversation-rewind"
-            data-size="small"
-            aria-label={REWIND_HERE}
-            title="会話をこのメッセージの前まで戻す"
-            onClick={() => setConfirming(true)}
+          <IconButton
+            small
+            className="conversation-rewind"
+            label={REWIND_HERE}
+            tip="会話をこのメッセージの前まで戻す"
+            onPress={() => setConfirming(true)}
           >
             <RewindIcon />
-          </button>
+          </IconButton>
         ) : null}
         <CopyButton text={entry.text} label={COPY_MESSAGE} />
       </div>

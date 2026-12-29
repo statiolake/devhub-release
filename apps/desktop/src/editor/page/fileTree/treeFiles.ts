@@ -15,6 +15,8 @@ import type {
 import {
   type FileTreeCommandId,
   type TransferWay,
+  NEW_FILE,
+  NEW_FOLDER,
   TRANSFER_WORDS,
   TRASH,
 } from "../../../model/fileTreeCommands";
@@ -31,7 +33,6 @@ import {
   rootAt,
   treeRows,
   type TreeState,
-  type TreeStep,
 } from "./model";
 import { failureWords } from "../../../shell/failure";
 import {
@@ -40,19 +41,19 @@ import {
   isBelow,
   pathFrom,
 } from "../../../model/pathWithin";
-import type { TreePorts, TreeEditor } from "./tree";
+import type { TreePorts, TreeEditor, FileTree } from "./tree";
 
 /** What the file commands need of the tree (`FileTree`). */
-interface FilesOfTree {
+export interface FilesOfTree {
   state: TreeState;
   readonly ports: TreePorts;
   readonly editor: TreeEditor;
   /** Whether the tree has the keys. */
   readonly focused: boolean;
   /** A step's state taken and its effects carried out. */
-  show(step: TreeStep): void;
+  readonly show: FileTree["show"];
   /** Read a directory's listing again. */
-  list(directory: string): void;
+  readonly list: FileTree["list"];
   changed(): void;
 }
 
@@ -61,7 +62,10 @@ export class TreeFiles {
   private askingNow = false;
   /** What copy or cut kept for a paste: the tree's own clipboard. */
   private clipboard:
-    | { readonly paths: readonly string[]; readonly way: TransferWay }
+    | Pick<
+        Extract<EditorTreeOpWire, { readonly kind: "transfer" }>,
+        "paths" | "way"
+      >
     | undefined;
 
   constructor(private readonly tree: FilesOfTree) {}
@@ -80,7 +84,7 @@ export class TreeFiles {
   isFolder(path: string | undefined): boolean {
     if (path === undefined || path === this.tree.state.root) return true;
     return (
-      treeRows(this.tree.state).find((row) => row.path === path)?.directory ===
+      treeRows(this.tree.state).find((row) => row.path === path)?.parent ===
       true
     );
   }
@@ -132,14 +136,20 @@ export class TreeFiles {
       case "paste": {
         const kept = this.clipboard;
         if (kept === undefined) return;
+        // A cut goes once, and is taken as it goes: pressed again before it is
+        // moved, there is nothing more to paste.
+        if (kept.way === "move") {
+          this.clipboard = undefined;
+          this.tree.changed();
+        }
         const done = await this.transfer(
           kept.paths,
           dropFolder(this.tree.state, path),
           kept.way,
         );
-        // A cut goes once: what was moved is no longer where it was cut.
-        if (kept.way === "move" && done) {
-          this.clipboard = undefined;
+        // Nothing was moved: it is still cut, unless another was meanwhile.
+        if (kept.way === "move" && !done && this.clipboard === undefined) {
+          this.clipboard = kept;
           this.tree.changed();
         }
         return;
@@ -333,7 +343,7 @@ export class TreeFiles {
   private async create(directory: string, folder: boolean): Promise<void> {
     const where =
       directory === this.tree.state.root ? "" : `${this.shown(directory)}/`;
-    const what = folder ? "新しいフォルダ" : "新しいファイル";
+    const what = folder ? NEW_FOLDER : NEW_FILE;
     // A name that cannot be taken is said by the dialog that asked, with
     // what was typed still in its field: asked again, not a notice.
     const answer = await this.askName(
@@ -406,15 +416,16 @@ export class TreeFiles {
       ],
     });
     if (answer !== 0) return;
-    if (this.clipboard?.paths.includes(path) === true)
-      this.clipboard = undefined;
     const result = await this.send({
       kind: "trash",
       root: this.tree.state.root,
       paths: [path],
     });
     this.said("ゴミ箱に入れられませんでした。", result);
-    if (result.done.length > 0) this.tree.list(parentPath(path));
+    if (result.done.length === 0) return;
+    if (this.clipboard?.paths.includes(path) === true)
+      this.clipboard = undefined;
+    this.tree.list(parentPath(path));
   }
 
   /** List again `directory` and those between it and `path`'s parent (a create or rename landed there). */

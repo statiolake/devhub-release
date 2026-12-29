@@ -416,13 +416,9 @@ export function parseComposeProjects(stdout: string): ComposeProject[] {
 }
 
 /** One container of `docker compose -p P ps --all --format json`. */
-export interface ComposeService {
-  readonly id: string;
-  readonly name: string;
+export interface ComposeService
+  extends Pick<PsRow, "id" | "name" | "state" | "status" | "image"> {
   readonly service: string;
-  readonly state: string;
-  readonly status: string;
-  readonly image: string;
 }
 
 /** Compose before 2.21 printed an array, since then a line per container. */

@@ -11,6 +11,34 @@ import { useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { EditorController } from "./controller";
 import type { Mounted } from "./editorWindows";
+import type { WindowId } from "../session/model";
+
+/**
+ * What is drawn in the place of a window's text and answers the pointer: a
+ * press on it goes to the window, as one on its text does.
+ */
+export function InWindow({
+  controller,
+  window,
+  className,
+  children,
+}: {
+  readonly controller: EditorController;
+  readonly window: WindowId;
+  readonly className?: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div
+      className={className}
+      onPointerDown={() => {
+        controller.goToWindowOf(window);
+      }}
+    >
+      {children}
+    </div>
+  );
+}
 
 export function OverWindows({
   controller,

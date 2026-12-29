@@ -32,22 +32,17 @@ import { join } from "node:path";
 import {
 	isVoiceModelId,
 	VOICE_MODEL_IDS,
-	type VoiceModelId,
+	type VoiceModel,
 } from "../../model/voiceInput.js";
 import { JsonShapeRefused, readJsonFile } from "../storage/jsonFile.js";
 import { STATE_FOLDERS } from "../storage/recordFiles.js";
 
-/** One model as `product.json` pins it. */
-export interface VoiceModelPin {
-	readonly id: VoiceModelId;
-	readonly label: string;
-	/** A plain file name: `ggml-small.bin`. */
-	readonly file: string;
+/** One model as `product.json` pins it; its `file` is a plain file name. */
+export interface VoiceModelPin
+	extends Pick<VoiceModel, "id" | "label" | "file" | "size"> {
 	readonly url: string;
 	readonly sha1?: string;
 	readonly sha256?: string;
-	/** As upstream states it, for the confirmation: `466 MiB`. */
-	readonly size: string;
 	/** Anything smaller is not this model, whatever it hashes to. */
 	readonly minBytes: number;
 }
@@ -118,12 +113,9 @@ export function voiceModelDirectory(userDataPath: string): string {
 }
 
 /** What `<file>.verified.json` says. */
-export interface VerifiedRecord {
-	readonly sha1?: string;
-	readonly sha256?: string;
-	readonly size: number;
-	readonly mtimeMs: number;
-}
+export interface VerifiedRecord
+	extends Pick<VoiceModelPin, "sha1" | "sha256">,
+		Readonly<Pick<Stats, "size" | "mtimeMs">> {}
 
 export function verifiedRecordPath(directory: string, file: string): string {
 	return join(directory, `${file}.verified.json`);

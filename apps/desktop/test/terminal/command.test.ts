@@ -9,13 +9,13 @@ import { describe, it, expect, vi } from "vitest";
 import type { ExecLimits } from "../../src/main/runtime/runtime";
 import {
   MAX_OUTPUT_BYTES,
-  MAX_STDERR_BYTES,
   OperationDeadline,
   runBounded,
   parseLines,
   parseRecords,
 } from "../../src/main/terminal/command";
 import { CancellationToken } from "../../src/main/terminal/ports";
+import { STDERR_KEPT } from "../../src/model/programSaid";
 import { SCRATCH_ROOT } from "./scratch";
 
 describe("the bounded runner", () => {
@@ -23,7 +23,7 @@ describe("the bounded runner", () => {
   // every case here states the ones tmux states.
   const limits: ExecLimits = {
     stdoutBytes: MAX_OUTPUT_BYTES,
-    stderrBytes: MAX_STDERR_BYTES,
+    stderrBytes: STDERR_KEPT,
     overflow: { kind: "fail", failure: () => new Error("too much") },
   };
 
@@ -36,9 +36,7 @@ describe("the bounded runner", () => {
         new CancellationToken(),
         limits,
       ),
-    ).toThrowError(
-      expect.objectContaining({ code: "timed_out" }) as unknown as Error,
-    );
+    ).toThrowError(expect.objectContaining({ code: "timed_out" }));
 
     const cancelled = new CancellationToken();
     cancelled.cancel();
@@ -49,9 +47,7 @@ describe("the bounded runner", () => {
         cancelled,
         limits,
       ),
-    ).toThrowError(
-      expect.objectContaining({ code: "cancelled" }) as unknown as Error,
-    );
+    ).toThrowError(expect.objectContaining({ code: "cancelled" }));
   });
 
   it("hands no output to its caller once it has settled", async () => {
@@ -99,9 +95,7 @@ describe("the bounded runner", () => {
         new CancellationToken(),
         limits,
       ),
-    ).rejects.toThrowError(
-      expect.objectContaining({ code: "unavailable" }) as unknown as Error,
-    );
+    ).rejects.toThrowError(expect.objectContaining({ code: "unavailable" }));
   });
 
   it("gives the next command a full budget once one has answered", async () => {
@@ -151,9 +145,7 @@ describe("the bounded runner", () => {
         new CancellationToken(),
         limits,
       ),
-    ).rejects.toThrowError(
-      expect.objectContaining({ code: "timed_out" }) as unknown as Error,
-    );
+    ).rejects.toThrowError(expect.objectContaining({ code: "timed_out" }));
   });
 
   it("collects a real child's output within the budget", async () => {

@@ -1,4 +1,6 @@
 /** Codex's subcommand that speaks its JSON-RPC protocol on stdio. */
+
+import { hasValueAfter } from "../sessionWords.js";
 export const APP_SERVER = "app-server";
 
 /**
@@ -28,9 +30,7 @@ export function appServerArgs(
 				`DevHub bug: the GUI Codex argv ${JSON.stringify(profileArgs)} has ${JSON.stringify(arg)} where only options belong, so Codex would start its terminal UI and not app-server`,
 			);
 		}
-		const next = profileArgs[at + 1];
-		if (!arg.includes("=") && next !== undefined && !next.startsWith("-"))
-			at += 1;
+		if (!arg.includes("=") && hasValueAfter(profileArgs, at)) at += 1;
 	}
 	return [...profileArgs, APP_SERVER];
 }

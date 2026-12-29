@@ -69,7 +69,7 @@ describe("the completion keys", () => {
     const { v, menu } = setup("|a", []);
     v.keys("i<C-n>");
     expect(v.engine.message?.text).toBe(
-      "E: rust の言語サーバーはどれも補完を提供していません",
+      "rust の言語サーバーはどれも補完を提供していません",
     );
     expect(menu.done).toEqual([]);
     v.keys("<Esc>").is("|a");

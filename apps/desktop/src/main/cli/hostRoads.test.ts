@@ -6,12 +6,12 @@ import {
 	THIS_MACHINE,
 } from "../../model/machineId.js";
 import { statSync } from "node:fs";
-import { connect } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AppModel } from "../../model/appModel.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import {
+	socketAnswers,
 	makeSocketDir,
 	removeScratchDir,
 } from "../../model/scratch.testKit.js";
@@ -35,18 +35,6 @@ afterEach(async () => {
 	removeScratchDir(scratch);
 });
 
-const answers = (path: string) =>
-	new Promise<boolean>((resolve) => {
-		const socket = connect(path);
-		socket.once("connect", () => {
-			socket.destroy();
-			resolve(true);
-		});
-		socket.once("error", () => {
-			resolve(false);
-		});
-	});
-
 describe("a host's road", () => {
 	it("is one socket a host, the same whenever asked, its owner's alone, and never this machine's", async () => {
 		const [box, again, other] = await Promise.all([
@@ -63,9 +51,9 @@ describe("a host's road", () => {
 
 	it("is closed with the rest when DevHub quits", async () => {
 		const box = await roads.socketOf(machineOfHost("box"));
-		expect(await answers(box)).toBe(true);
+		expect(await socketAnswers(box)).toBe(true);
 		await roads.close();
-		expect(await answers(box)).toBe(false);
+		expect(await socketAnswers(box)).toBe(false);
 		await expect(roads.socketOf(machineOfHost("box"))).rejects.toThrow(
 			"quitting",
 		);
@@ -86,10 +74,10 @@ describe("the pane a request names", () => {
 				agents: [{ id: "agent-there" }],
 			},
 		],
-	} as unknown as Partial<AppModel>);
+	});
 	const from =
 		(machine: "local" | "ssh:box", origin: string | undefined) => () =>
-			checkOrigin(origin, machineId(machine), model);
+			checkOrigin({ origin, machine: machineId(machine) }, model);
 
 	it("is one of the machine it came from, an Agent or a terminal", () => {
 		expect(from("ssh:box", "ssh:box\tthere\tagent-there")).not.toThrow();

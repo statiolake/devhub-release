@@ -30,6 +30,7 @@
  * the new swap at once: a disk that fills half way leaves half a file.
  */
 
+import { isTaken } from "../../model/isMissing.js";
 import { meansAbsent } from "../../model/meansAbsent.js";
 import { sha256Hex } from "../../model/sha256.js";
 import { Buffer } from "node:buffer";
@@ -45,6 +46,7 @@ import {
 } from "node:fs/promises";
 import { failureText } from "../../model/failure.js";
 import type { UnderWay } from "./fileThreads.js";
+import type { FileKind } from "./runtime.js";
 
 /**
  * How long a file's machine may take over a look at it before it answers: a
@@ -89,7 +91,7 @@ interface CannotDo {
 export type FileFound =
 	| { readonly kind: "absent" }
 	| NotAFile
-	| { readonly kind: "large"; readonly size: number }
+	| { readonly kind: "large"; readonly bytes: number }
 	| { readonly kind: "same"; readonly version: string }
 	| {
 			readonly kind: "bytes";
@@ -142,9 +144,7 @@ async function versionAt(file: FileHandle): Promise<string> {
 	}
 }
 
-async function kindHere(
-	path: string,
-): Promise<"absent" | "directory" | "special" | "file"> {
+async function kindHere(path: string): Promise<FileKind | NotAFile["kind"]> {
 	try {
 		const found = await stat(path);
 		if (found.isDirectory()) return "directory";
@@ -178,7 +178,7 @@ export async function readHere(
 	try {
 		const before = await file.stat({ bigint: true });
 		if (before.size > ask.atMost)
-			return { kind: "large", size: Number(before.size) };
+			return { kind: "large", bytes: Number(before.size) };
 		if (ask.unless !== undefined) {
 			const version = await versionAt(file);
 			if (ask.unless === ANY_VERSION || ask.unless === version)
@@ -187,7 +187,8 @@ export async function readHere(
 		// To its end, not to its size: a file under /proc says 0.
 		allow(transferTimeoutMs(Number(before.size)));
 		const bytes = await file.readFile({ signal: letGo });
-		if (bytes.length > ask.atMost) return { kind: "large", size: bytes.length };
+		if (bytes.length > ask.atMost)
+			return { kind: "large", bytes: bytes.length };
 		if (!untouched(before, await file.stat({ bigint: true })))
 			return { kind: "changing" };
 		const real = await realpath(path).catch(() => path);
@@ -261,7 +262,7 @@ async function createHere(
 	try {
 		file = await open(path, "wx", mode);
 	} catch (error: unknown) {
-		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		if (!isTaken(error)) throw error;
 		// A link to nothing is taken, and is written through to the file it
 		// names; anything else came in the meantime.
 		link = (await lstat(path)).isSymbolicLink();

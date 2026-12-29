@@ -32,8 +32,13 @@
 
 import { limitLength } from "../../model/amounts.js";
 import { later } from "../../model/later.js";
-import { failureSaying, isCancellation } from "../../model/failure.js";
-import { type MachineId } from "../../model/machineId.js";
+import {
+	failureSaying,
+	isCancellation,
+	failureText,
+	NamedFailure,
+} from "../../model/failure.js";
+import { type MachineId, machineOfHost } from "../../model/machineId.js";
 import { Buffer } from "node:buffer";
 import { homedir } from "node:os";
 import {
@@ -44,7 +49,6 @@ import { StringDecoder } from "node:string_decoder";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { privateDirectory } from "./privateDirectory.js";
 import { RoundTrips } from "./roundTrips.js";
-import { failureText, NamedFailure } from "../../model/failure.js";
 import type { CommandSpec } from "../terminal/childRun.js";
 import { OperationDeadline, runBounded } from "../terminal/command.js";
 import {
@@ -56,6 +60,7 @@ import {
 } from "../terminal/ports.js";
 import { HUB_UNAVAILABLE, type HubRoute } from "../terminal/hubChild.js";
 import {
+	type PtyLaunch,
 	openPty,
 	type Pty,
 	type PtyFactory,
@@ -81,7 +86,6 @@ import type {
 	ExecRequest,
 	ExecResult,
 	LoopbackForward,
-	PtyRequest,
 	Runtime,
 	RuntimeCadence,
 	RuntimeReading,
@@ -93,7 +97,7 @@ import {
 	silenceRefusal,
 	type MachineSilence,
 } from "../../model/machineSilence.js";
-import type { HostTool, ToolDelivery } from "./toolDelivery.js";
+import type { HostTool, ToolDeliveries, ToolDelivery } from "./toolDelivery.js";
 import { sshHelperEnvironment } from "./bundledSsh.js";
 import {
 	controlDirectorySwept,
@@ -111,6 +115,7 @@ import {
 	withoutSignInLinks,
 	type TailscaleCheck,
 	type TailscaleSignIn,
+	KEPT_CHARS,
 } from "./tailscaleCheck.js";
 import { withoutLinks, failureWithoutLinks } from "../../model/withoutLinks.js";
 
@@ -131,6 +136,7 @@ import {
 	needsPersonFailure,
 	signInFailure,
 	unreachableFailure,
+	SSH_FAILED,
 } from "./sshFailures.js";
 import {
 	isMuxFailure,
@@ -150,7 +156,7 @@ import {
 	SILENT_AFTER_MS,
 } from "./machineStanding.js";
 import { baseName } from "../../model/pathNames.js";
-import { machineOfHost } from "../../model/machineId.js";
+import { REREAD_EVERY_MS } from "../../model/unfollowedWords.js";
 
 /**
  * How long opening a connection may take, Tailscale sign-in aside: what a
@@ -189,10 +195,34 @@ const WAKE_ANSWER_MS = 15_000;
 /** How often the network is looked at. */
 const LOOK_MS = 250;
 
-/** A minute between repository polls, remote or not: the number is the same. */
-const REPOSITORY_POLL_MS = 60 * 1000;
+/**
+ * The ssh client a runtime runs: DevHub's own (`bundledSsh.ts`, given by
+ * `registry.ts`), or a test's.
+ */
+export interface SshProgram {
+	/** Absolute, and never a name to look up: no SSH Workspace runs the PATH's ssh. */
+	readonly path: string;
+	/**
+	 * The OpenSSH version it must report (`product.json`'s `opensshVersion`),
+	 * checked once at first use (`sshClientReady`). Told rather than read
+	 * here, as the control directory is.
+	 */
+	readonly version: string;
+	/**
+	 * Which build of it this is (`bundledSshBuild`: its key in DevHub's
+	 * tools), recorded with the version in a control directory's stamp
+	 * (`controlStamp`). Absent in tests, whose clients are fakes.
+	 */
+	readonly build?: string;
+}
 
-export interface SshRuntimeOptions {
+/**
+ * The tools' deliveries are injected rather than read from `product.json`
+ * here, so that this module stays importable by things that have no app around
+ * them (the PTY test program among them), for the same reason the control
+ * directory is.
+ */
+export interface SshRuntimeOptions extends Partial<ToolDeliveries> {
 	/** The host as a person wrote it: usually an alias from `~/.ssh/config`. */
 	readonly host: string;
 	/**
@@ -209,48 +239,11 @@ export interface SshRuntimeOptions {
 	 * directory without one existing.
 	 */
 	readonly controlDirectory: string;
-	/**
-	 * The ssh client to run, by absolute path: DevHub's own
-	 * (`bundledSsh.ts`, given by `registry.ts`), or a test's. Required, and
-	 * never a name to look up: no SSH Workspace runs the PATH's ssh.
-	 */
-	readonly sshPath: string;
-	/**
-	 * The OpenSSH version that client must report (`product.json`'s
-	 * `opensshVersion`), checked once at first use (`sshClientReady`). Told
-	 * rather than read here, as the control directory is.
-	 */
-	readonly sshVersion: string;
-	/**
-	 * Which build of that client it is (`bundledSshBuild`: its key in
-	 * DevHub's tools), recorded with the version in a control directory's
-	 * stamp (`controlStamp`). Absent in tests, whose clients are fakes.
-	 */
-	readonly sshBuild?: string;
+	readonly ssh: SshProgram;
 	/** For tests: the pty factory, defaulting to the real one. */
 	readonly ptyFactory?: PtyFactory;
 	/** For tests: the environment the local ssh client starts with. */
 	readonly localEnvironment?: Readonly<Record<string, string | undefined>>;
-	/**
-	 * Where the tmux DevHub installs on this host comes from.
-	 *
-	 * Injected rather than read from `product.json` here, so that this module
-	 * stays importable by things that have no app around them — the PTY test
-	 * program among them — for the same reason the control directory is.
-	 */
-	readonly tmux?: ToolDelivery;
-	/**
-	 * Where the bash DevHub installs on this host comes from: the shell every
-	 * Claude Agent there runs in (`agentShell.ts`). Injected for the same
-	 * reason as `tmux`.
-	 */
-	readonly bash?: ToolDelivery;
-	/** Where the `devhub` command DevHub installs on this host comes from. */
-	readonly devhub?: ToolDelivery;
-	/** Where the ripgrep the Editor's search runs on this host comes from. */
-	readonly rg?: ToolDelivery;
-	/** Where the Node the extension host runs on this host comes from. */
-	readonly node?: ToolDelivery;
 	/** How long opening a connection may take, sign-in aside (`OPEN_TIMEOUT_MS`). */
 	readonly openTimeoutMs?: number;
 	/** How long the machine has to answer after a wake (`WAKE_ANSWER_MS`). */
@@ -376,15 +369,18 @@ interface Opening {
 /** A quiet opening met a Tailscale check, and let it go unasked. */
 class QuietlyChecked extends Error {}
 
+/** Which ssh leaves the master: the first, or one after a sign-in it asked for. */
+type ConnectStage = "open" | "after-sign-in";
+/** What it came to: a master is there, or a sign-in (`check`) is asked for first. */
+type ConnectEnd = "connected" | "check";
+
 export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	readonly id: MachineId;
 	readonly names: MachineNames;
 
 	readonly #host: string;
 	readonly #controlDirectory: string;
-	readonly #sshPath: string;
-	readonly #sshVersion: string;
-	readonly #sshBuild: string;
+	readonly #ssh: SshProgram;
 	readonly #openTimeoutMs: number;
 	readonly #ptyFactory: PtyFactory;
 	/** `SshRuntimeOptions.localEnvironment`. */
@@ -394,7 +390,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	readonly #secrets: SshRuntimeSecrets | undefined;
 	/** What the person's ssh configuration says of the host (`ssh -G`). */
 	readonly #config: SshHostConfig;
-	readonly #deliveries: Partial<Record<HostTool, ToolDelivery>>;
+	readonly #deliveries: Partial<ToolDeliveries>;
 
 	readonly #roundTrips = new RoundTrips();
 	/** How the machine stands: whether it is connected, silent, waits on the person, was let go of. */
@@ -466,7 +462,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	get #localEnvironment(): Readonly<Record<string, string | undefined>> {
 		return {
 			...(this.#givenEnvironment ?? childEnvironment()),
-			...sshHelperEnvironment(this.#sshPath),
+			...sshHelperEnvironment(this.#ssh.path),
 			...this.#connectionSecrets().environment,
 		};
 	}
@@ -497,9 +493,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		this.id = machineOfHost(options.host);
 		this.names = { host: options.host };
 		this.#controlDirectory = options.controlDirectory;
-		this.#sshPath = options.sshPath;
-		this.#sshVersion = options.sshVersion;
-		this.#sshBuild = options.sshBuild ?? "";
+		this.#ssh = options.ssh;
 		this.#openTimeoutMs = options.openTimeoutMs ?? OPEN_TIMEOUT_MS;
 		this.#wakeAnswerMs = options.wakeAnswerMs ?? WAKE_ANSWER_MS;
 		this.#online = options.online ?? (() => true);
@@ -507,13 +501,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		this.#givenEnvironment = options.localEnvironment;
 		this.#secrets = options.secrets;
 		this.#former = options.former;
-		this.#deliveries = {
-			tmux: options.tmux,
-			bash: options.bash,
-			devhub: options.devhub,
-			rg: options.rg,
-			node: options.node,
-		};
+		this.#deliveries = options;
 		const failed = (said: string): void => {
 			this.lastFailure = said;
 		};
@@ -558,7 +546,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			home: () => this.home(),
 			sh: (script, extra) => this.sh(script, extra),
 			devhub: async () => (await this.tools.installed("devhub")).path,
-			publish: (...args) => this.#controlForward.publish(...args),
+			publish: (of) => this.#controlForward.publish(of),
 		});
 		this.#standing = new MachineStanding({
 			id: this.id,
@@ -611,7 +599,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			reconcileIntervalMs: remoteReconcileIntervalMs(
 				this.#roundTrips.medianMs(),
 			),
-			repositoryPollMs: REPOSITORY_POLL_MS,
+			repositoryPollMs: REREAD_EVERY_MS,
 			repositoryFocusRefreshMinIntervalMs:
 				REMOTE_REPOSITORY_FOCUS_REFRESH_MIN_INTERVAL_MS,
 			headWatchPollMs: HEAD_WATCH_POLL_MS,
@@ -735,7 +723,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		// goes exits 255 without a word, which is no answer of the command's.
 		// Whether the command ran is not known, so it is never run again here.
 		if (
-			result.code === 255 &&
+			result.code === SSH_FAILED &&
 			(drops !== this.#drops || this.#wentQuiet(result))
 		) {
 			ended();
@@ -830,7 +818,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	 * already one; without it a non-interactive remote command gets no pty and
 	 * tmux refuses to attach.
 	 */
-	spawnPty(request: PtyRequest): Pty {
+	spawnPty(request: PtyLaunch): Pty {
 		const plan = this.ptyPlan(request);
 		const pty = this.#ptyFactory(plan.launch);
 		const unheld = this.#letGo.onCancelled(() => pty.kill());
@@ -848,7 +836,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	 * host's to end; with the machine let go of it ends with the master it is
 	 * a session of (`dispose`).
 	 */
-	ptyPlan(request: PtyRequest): PtyPlan {
+	ptyPlan(request: PtyLaunch): PtyPlan {
 		this.#ptyGate();
 		if (this.login === undefined) {
 			throw new Error(
@@ -1133,7 +1121,8 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 					// The banner is ssh's, on stderr, and comes before anything the
 					// command prints; the command's own stdout is never read as one,
 					// whatever it says.
-					if (stream !== "stderr" || checked || text.length > 16_384) return;
+					if (stream !== "stderr" || checked || text.length > KEPT_CHARS)
+						return;
 					text += decoder.write(chunk);
 					if (readTailscaleCheck(text) === undefined) return;
 					checked = true;
@@ -1259,6 +1248,9 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			if (master !== undefined) {
 				if (!this.#standing.slept) return;
 				if (await this.#answersAfterWake(cancel)) {
+					// Another machine's DevHub may have taken the socket there
+					// while this one could not answer.
+					this.#controlForward.askAgain();
 					this.#standing.wakeOver();
 					this.#standing.answered();
 					return;
@@ -1311,7 +1303,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 					throw this.#openFailed(
 						portFailure("unavailable", {
 							reason: bothRead(
-								`このコンピュータがネットワークにつながっていないため、` +
+								`このマシンがネットワークにつながっていないため、` +
 									`${this.#host} に問い合わせていません。つながれば DevHub が確かめます。`,
 							),
 						}),
@@ -1379,11 +1371,11 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	 * ssh can use (a key opened with the passphrase they typed).
 	 */
 	async #connect(
-		stage: "open" | "after-sign-in",
+		stage: ConnectStage,
 		cancel: CancellationToken,
 		person: CancellationToken,
 		quiet: () => boolean,
-	): Promise<"connected" | "check"> {
+	): Promise<ConnectEnd> {
 		this.#standing.reaches("connecting");
 		const asked = this.#secrets?.opening?.(
 			this.#host,
@@ -1417,11 +1409,11 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	}
 
 	async #connectOnce(
-		stage: "open" | "after-sign-in",
+		stage: ConnectStage,
 		cancel: CancellationToken,
 		person: CancellationToken,
 		asked: SshOpening | undefined,
-	): Promise<"connected" | "check"> {
+	): Promise<ConnectEnd> {
 		const own = person.child();
 		const banners = new TailscaleBanners();
 		// A character cut between two pieces is one character, not two.
@@ -2024,8 +2016,8 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			await this.#former;
 			privateDirectory(this.#controlDirectory);
 			await sshClientReady(
-				this.#sshPath,
-				this.#sshVersion,
+				this.#ssh.path,
+				this.#ssh.version,
 				this.#localEnvironment,
 			);
 			// Before any master opens here: masters an earlier ssh made are
@@ -2033,8 +2025,8 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			// said, and this runtime goes on.
 			const refused = await controlDirectorySwept(
 				this.#controlDirectory,
-				this.#sshPath,
-				controlStamp(this.#sshVersion, this.#sshBuild),
+				this.#ssh.path,
+				controlStamp(this.#ssh.version, this.#ssh.build ?? ""),
 				this.#localEnvironment,
 			);
 			if (refused.length > 0) this.lastFailure = refused.join("; ");
@@ -2065,7 +2057,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	/** DevHub's ssh with `args`, whoever asks: `#client`'s, and the master's end. */
 	#ownSsh(args: readonly string[]): OwnSshSpec {
 		return {
-			file: this.#sshPath,
+			file: this.#ssh.path,
 			args,
 			cwd: undefined,
 			env: this.#localEnvironment,
@@ -2168,7 +2160,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		} catch (failure: unknown) {
 			if (!isClientSpawnFailure(failure)) throw failure;
 			this.#prepared = undefined;
-			const gone = sshClientGone(this.#sshPath);
+			const gone = sshClientGone(this.#ssh.path);
 			CLIENT_GONE.add(gone);
 			this.#failed(gone, { answers: this.#standing.answers });
 			throw gone;

@@ -11,9 +11,9 @@
  * folder by its path, before that folder is opened as anything.
  */
 
-import { type WorkspaceId } from "../../model/ids";
+import type { ModalShows } from "../../ipc/modals";
 import { NEW_AGENT_LABEL } from "../../model/agentProfile";
-import { workspaceById } from "../../ipc/snapshotReading";
+import { snapshotIn, workspaceById } from "../../ipc/snapshotReading";
 import type { RequestedLocation } from "../../model/location";
 import type { WorkspaceWire } from "../../ipc/appShell";
 import { usePicker } from "./PickerContext";
@@ -22,17 +22,13 @@ import {
   type AgentProfilePickerProps,
 } from "../components/shell/AgentProfilePicker";
 
-export interface AgentPickerProps {
-  readonly workspaceId: WorkspaceId;
+export interface AgentPickerProps extends ModalShows<"agent-picker"> {
   readonly onDismiss: () => void;
 }
 
 export function AgentPicker({ workspaceId, onDismiss }: AgentPickerProps) {
   const { dispatch, state } = usePicker();
-  const workspace =
-    state.status === "ready"
-      ? workspaceById(state.snapshot, workspaceId)
-      : undefined;
+  const workspace = workspaceById(snapshotIn(state), workspaceId);
 
   return (
     <FolderAgentPicker

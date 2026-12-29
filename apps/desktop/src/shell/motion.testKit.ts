@@ -8,8 +8,11 @@
  * as they are then.
  */
 
+import { vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { REDUCED_MOTION, reducedMotion } from "./reducedMotion";
+import { mediaWhere } from "./media.testKit";
+import { fakeOf } from "../model/fake.testKit";
 
 // Relative to the package, where vitest runs: in a page's test
 // `new URL(…, import.meta.url)` is the asset's address on a server.
@@ -25,18 +28,23 @@ const REDUCED = css.slice(at, end);
 
 let worn: string[] = [];
 
+/** What `element.animate()` gives: held where it is, until the test says. */
+export const anAnimation = () =>
+  fakeOf<Animation>("Animation", {
+    pause: vi.fn(),
+    cancel: vi.fn(),
+    addEventListener: vi.fn(),
+    onfinish: null,
+    currentTime: null,
+  });
+
 /** The page's own answer (`test/sharedPage.ts`: the person asked nothing). */
 let asked: typeof window.matchMedia | undefined;
 
 /** The person asked for less motion, until `shedMotion`; `false` that they did not. */
 export function lessMotion(less = true): void {
   asked ??= window.matchMedia;
-  window.matchMedia = ((query: string) => ({
-    matches: less && query === REDUCED_MOTION,
-    media: query,
-    addEventListener() {},
-    removeEventListener() {},
-  })) as unknown as typeof window.matchMedia;
+  window.matchMedia = mediaWhere((query) => less && query === REDUCED_MOTION);
 }
 
 /** Puts `names` on the document: every motion token when none is named. */

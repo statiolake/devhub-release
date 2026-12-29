@@ -95,6 +95,7 @@ describe("the terminal launcher on the host", () => {
 	const spec: TerminalLauncherSpec = {
 		controlSocketPath: "/data/devhub/devhub/control.sock",
 		roadSocket: () => Promise.resolve("/data/devhub/hosts/box.sock"),
+		holder: { owner: "a".repeat(32), machine: "laptop" },
 	};
 
 	async function shimOf(launcher: { binDirectory: string | undefined }) {
@@ -324,8 +325,55 @@ describe("the terminal launcher on the host", () => {
 				const lines = await readFile(log, "utf8");
 				expect(lines).toContain("-O forward");
 				expect(lines).toContain("--version");
+				// Asked of ssh, it is bound a moment later.
+				expect((await stat(remote)).isSocket()).toBe(true);
 			});
-			expect((await stat(remote)).isSocket()).toBe(true);
+		} finally {
+			await runtime.dispose();
+			vi.useRealTimers();
+		}
+	});
+
+	it("leaves the socket to another machine's DevHub that answers there, says which, and takes it once that one is gone", async () => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		const other = await runtimeWith().terminalLauncher({
+			...spec,
+			holder: { owner: "b".repeat(32), machine: "desk\u0007top" },
+			skillTexts: () => ({ devhub: "the other's\n" }),
+		});
+		expect(other.unreachable).toBeUndefined();
+		// Bound over the other machine's own connection, not over this one's.
+		const remote =
+			/DEVHUB_CONTROL_SOCKET='([^']*)'/.exec(await shimOf(other))?.[1] ?? "";
+		await rm(`${remote}.fwd`);
+		const runtime = runtimeWith();
+		try {
+			await writeFile(log, "");
+			const onStatusChange = vi.fn();
+			const launcher = await runtime.terminalLauncher({
+				...spec,
+				onStatusChange,
+				skillTexts: () => ({ devhub: "this one's\n" }),
+			});
+			expect(launcher.unreachable?.shown).toContain("別のマシン（desk top）");
+			expect(onStatusChange).toHaveBeenLastCalledWith(expect.anything(), true);
+			expect(launcher.skill).toBeUndefined();
+			expect(await readFile(other.skill?.skillFile ?? "", "utf8")).toBe(
+				"the other's\n",
+			);
+			expect(await readFile(log, "utf8")).not.toContain("-O forward");
+			// It answers no more: its socket's file is all that is left of it.
+			await writeFile(join(remoteHome, "no-devhub-answer"), "");
+			vi.advanceTimersByTime(10_000);
+			await vi.waitFor(async () => {
+				expect(await readFile(log, "utf8")).toContain("-O forward");
+			});
+			await rm(join(remoteHome, "no-devhub-answer"));
+			await vi.waitFor(() => {
+				vi.advanceTimersByTime(10_000);
+				expect(launcher.unreachable).toBeUndefined();
+			});
+			expect(launcher.skill).toBeDefined();
 		} finally {
 			await runtime.dispose();
 			vi.useRealTimers();
@@ -348,7 +396,7 @@ describe("the terminal launcher on the host", () => {
 			vi.advanceTimersByTime(10_000);
 			await vi.waitFor(() => {
 				expect(launcher.unreachable).toBeUndefined();
-				expect(onStatusChange).toHaveBeenLastCalledWith(undefined);
+				expect(onStatusChange).toHaveBeenLastCalledWith(undefined, false);
 			});
 		} finally {
 			await runtime.dispose();

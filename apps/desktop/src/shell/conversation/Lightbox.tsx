@@ -20,7 +20,9 @@
  * motion tokens), and without motion when the person asks for less.
  */
 
-import { keysBack } from "../window/focusAt";
+import { IconButton } from "../components/IconButton";
+import { keepsTabWithin } from "../accessibility/tabStops";
+import { isNowhere, keysBack } from "../window/focusAt";
 import { useBackdropPress } from "../components/shell/backdropPress";
 import { wordsSelected } from "../selection";
 import type { Size } from "../../model/geometry";
@@ -37,8 +39,7 @@ import { floatLayer } from "../window/floats";
 import { motionMs } from "../motion";
 import { CloseIcon } from "./icons";
 import { lightboxOpened } from "./lightboxLayer";
-import { naturalSizeOf } from "./Picture";
-import { named } from "../components/named";
+import { naturalSizeOf, type PictureSource } from "./Picture";
 
 export function Lightbox({
   label,
@@ -77,6 +78,10 @@ export function Lightbox({
     leave,
     (target) => target === dialog.current,
   );
+  // What it shows changed, and the control that had the keys went with it.
+  useEffect(() => {
+    if (isNowhere(document.activeElement)) dialog.current?.focus();
+  });
   const leaves = useRef(leave);
   leaves.current = leave;
   useEffect(() => {
@@ -128,19 +133,19 @@ export function Lightbox({
             leave();
             return;
           }
+          if (keepsTabWithin(event)) return;
           onKeyDown?.(event);
         }}
       >
         {children}
-        <button
-          type="button"
-          className="mac-icon-button conversation-copy conversation-lightbox-close"
-          data-size="small"
-          {...named("閉じる")}
-          onClick={leave}
+        <IconButton
+          small
+          className="conversation-copy conversation-lightbox-close"
+          label="閉じる"
+          onPress={leave}
         >
           <CloseIcon />
-        </button>
+        </IconButton>
       </div>
     </div>,
     floatLayer(document),
@@ -158,12 +163,12 @@ export function LightboxPicture({
   alt,
   width,
   height,
-}: {
-  readonly src: string;
-  readonly alt: string;
-  readonly width?: number;
-  readonly height?: number;
-}) {
+  onError,
+}: PictureSource &
+  Partial<Size> & {
+    /** It did not load: what stands for it is the caller's to say. */
+    readonly onError?: () => void;
+  }) {
   const [actual, setActual] = useState(false);
   const [natural, setNatural] = useState<Size | undefined>(undefined);
   const size =
@@ -187,6 +192,7 @@ export function LightboxPicture({
               }
             : undefined
         }
+        onError={onError}
         onLoad={(event) => {
           setNatural(naturalSizeOf(event.currentTarget));
         }}

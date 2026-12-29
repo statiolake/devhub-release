@@ -5,9 +5,9 @@
  */
 
 import { jsonIn } from "../../../../model/jsonValue.js";
-import { isRecord } from "../../../../model/record.js";
+import { asRecord, isRecord } from "../../../../model/record.js";
 import type { PreviewLine } from "../../../../model/pastSession.js";
-import { isSessionId, type SessionId } from "../../../../model/ids.js";
+import { asSessionId, type SessionId } from "../../../../model/ids.js";
 import {
 	SessionNotResumable,
 	ENDED_OR_NOT_YET,
@@ -38,14 +38,11 @@ export function codexPreview(text: string): readonly PreviewLine[] {
 function sessionMeta(
 	line: string,
 ): { readonly id: SessionId; readonly source: unknown } | undefined {
-	const value = jsonIn(line);
-	if (!isRecord(value)) return undefined;
-	const meta = value as Record<string, unknown>;
-	const payload = meta["payload"] as Record<string, unknown> | undefined;
-	const id = payload?.["id"];
-	if (meta["type"] !== "session_meta" || typeof id !== "string")
-		return undefined;
-	return isSessionId(id) ? { id, source: payload?.["source"] } : undefined;
+	const meta = asRecord(jsonIn(line));
+	if (meta?.["type"] !== "session_meta") return undefined;
+	const payload = asRecord(meta["payload"]);
+	const id = asSessionId(payload?.["id"]);
+	return id === undefined ? undefined : { id, source: payload?.["source"] };
 }
 
 /**
@@ -59,6 +56,12 @@ function isSubagentSource(source: unknown): boolean {
 		name.replace(/[_-]/g, "").toLowerCase().startsWith("subagent");
 	if (typeof source === "string") return subagent(source);
 	return isRecord(source) && Object.keys(source).some(subagent);
+}
+
+/** A thread, and when its rollout was last written. */
+interface WrittenThread {
+	readonly id: SessionId;
+	readonly mtimeSeconds: number;
 }
 
 /**
@@ -79,16 +82,16 @@ export function codexPaneThread(
 	records: readonly PaneRecord[],
 	where: string,
 ): SessionId {
-	const readable: { id: SessionId; mtime: number }[] = [];
-	const unread: { id: SessionId; mtime: number }[] = [];
+	const readable: WrittenThread[] = [];
+	const unread: WrittenThread[] = [];
 	const passed: string[] = [];
 	for (const record of records) {
 		if (record.kind !== "codex") continue;
 		const named = rolloutThread(record.path);
-		const mtime = record.mtime ?? 0;
+		const mtimeSeconds = record.mtimeSeconds ?? 0;
 		const payload = sessionMeta(record.line);
 		if (payload === undefined) {
-			if (named !== undefined) unread.push({ id: named, mtime });
+			if (named !== undefined) unread.push({ id: named, mtimeSeconds });
 			passed.push(`${record.path} (最初の行が session_meta ではない)`);
 			continue;
 		}
@@ -96,12 +99,14 @@ export function codexPaneThread(
 			passed.push(`${record.path} (サブエージェントのもの)`);
 			continue;
 		}
-		readable.push({ id: payload.id, mtime });
+		readable.push({ id: payload.id, mtimeSeconds });
 	}
-	const newest = (threads: readonly { id: SessionId; mtime: number }[]) =>
-		threads.reduce<(typeof threads)[number] | undefined>(
+	const newest = (threads: readonly WrittenThread[]) =>
+		threads.reduce<WrittenThread | undefined>(
 			(best, thread) =>
-				best === undefined || thread.mtime > best.mtime ? thread : best,
+				best === undefined || thread.mtimeSeconds > best.mtimeSeconds
+					? thread
+					: best,
 			undefined,
 		);
 	const found = newest(readable) ?? newest(unread);

@@ -88,7 +88,7 @@ function saysNothing(one: { readonly unsaid?: unknown }, value: unknown) {
 
 /** `rule`'s refusal of `values`, which are at `path`. */
 function ruled(
-  one: { rule?(values: never, path: TomlPath): ValueRefusal | undefined },
+  one: Pick<TableKeys, "rule">,
   values: unknown,
   path: TomlPath,
 ): ValueRefusal | undefined {
@@ -133,9 +133,10 @@ function readSetting(
   beside: TableOfValues | undefined,
 ): unknown {
   if (written === undefined) {
-    if (setting.required === true)
-      refuseValue({ code: "missing_required_field" }, path);
-    return setting.default;
+    if (setting.default !== undefined) return setting.default;
+    const refusal = settingValueRefusal(setting, undefined, path, beside);
+    if (refusal !== undefined) refuseValue(refusal, path);
+    return undefined;
   }
   const read = settledSetting(setting, written, path, beside);
   if ("refusal" in read) refuseValue(read.refusal, path);

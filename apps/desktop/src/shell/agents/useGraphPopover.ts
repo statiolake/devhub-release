@@ -8,6 +8,7 @@
  * within one opening (`trail`).
  */
 
+import type { NodeText } from "../../model/plan";
 import { useCallback, useState } from "react";
 import type { OrchestratorViewStateWire } from "../../ipc/appShell";
 import { popoverView, popoverOf } from "../../model/orchestratorView";
@@ -15,24 +16,29 @@ import type { AgentsValue } from "./AgentsContext";
 
 /** Where the popover has been in this opening, and the node (`at`) that is the way back from. */
 interface Trail {
-  readonly at: string | undefined;
-  readonly steps: readonly string[];
+  readonly at: NodeText | undefined;
+  readonly steps: readonly NodeText[];
+}
+
+/** The one popover over the diagram, and what moves it. */
+export interface GraphPop {
+  /** The node whose popover is open. */
+  readonly pop: NodeText | undefined;
+  /** The node it was moved from, for its Back. */
+  readonly backTo: NodeText | undefined;
+  /** Opens a node's; `follow`: by a link in the one that is open. */
+  readonly openPop: (ref: NodeText, follow?: boolean) => void;
+  /** Its own close (Esc, a click outside, the node again). */
+  readonly closePop: () => void;
+  readonly backPop: () => void;
+  /** An answer sent from it: closed, as Esc does. */
+  readonly closePopAnswered: () => void;
 }
 
 export function useGraphPopover(
   told: OrchestratorViewStateWire | undefined,
   dispatch: AgentsValue["dispatch"],
-): {
-  /** The node whose popover is open. */
-  readonly pop: string | undefined;
-  /** The node it was moved from, for its Back. */
-  readonly backTo: string | undefined;
-  /** Opens a node's; `follow`: by a link in the one that is open. */
-  readonly openPop: (ref: string, follow?: boolean) => void;
-  readonly closePop: () => void;
-  readonly backPop: () => void;
-  readonly closePopAnswered: () => void;
-} {
+): GraphPop {
   const [kept, setTrail] = useState<Trail>(() => ({
     at: popoverOf(told?.view),
     steps: [],
@@ -54,7 +60,7 @@ export function useGraphPopover(
   }
   const { steps } = trail;
   const show = useCallback(
-    (ref: string, back: readonly string[]) => {
+    (ref: NodeText, back: readonly NodeText[]) => {
       setTrail({ at: ref, steps: back });
       void dispatch({
         type: "show_orchestrator_view",
@@ -67,7 +73,7 @@ export function useGraphPopover(
   // A node on the diagram starts over; a link inside the popover keeps
   // where it came from for Back.
   const openPop = useCallback(
-    (ref: string, follow = false) => {
+    (ref: NodeText, follow = false) => {
       show(
         ref,
         follow && pop !== undefined && pop !== ref ? [...steps, pop] : [],

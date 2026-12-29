@@ -4,6 +4,13 @@
  * unread but what is named here.
  */
 
+import type { SessionKey } from "../../model/tokenRequest.js";
+import { type NodeRef, nodeText } from "../../model/plan.js";
+import type { Condition } from "../../model/condition.js";
+import { subjectKey, type Subject } from "../../model/subject.js";
+import { conditionJson } from "../../model/tasksStorage/current/condition.js";
+import { gitHubItemUrl } from "../../model/github.js";
+import type { GitHubItem } from "../../model/github.js";
 import { nothingLeftOut } from "./jsonFile.testKit.js";
 import { aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
 import {
@@ -37,7 +44,7 @@ import { EditorSessions } from "../editorHost/session.js";
 import { ExtensionLock } from "../extensions/lock.js";
 import { ExtensionStorage } from "../extensions/storage.js";
 import { PackageLock } from "../languageServers/lock.js";
-import { paneOwnersFile } from "../pane/owners.js";
+import { ownerText, paneOwnersFile } from "../pane/owners.js";
 import { TerminalPlaces } from "../pane/terminalPlaces.js";
 import { LoginBook } from "../secrets/logins.js";
 import { SecretUsed } from "../secrets/secretUsed.js";
@@ -55,6 +62,9 @@ import { readFolderTrust } from "./folderTrustFile.js";
 import { JsonStateStore } from "./stateStore.js";
 import { hotExitPlace, WRITTEN } from "./written.testKit.js";
 import { sha256Hex } from "../../model/sha256.js";
+import { fakeOf, unasked } from "../../model/fake.testKit.js";
+import type { AppModel } from "../../model/appModel.js";
+import type { BoardNotice } from "../shell/noticeBoard.js";
 
 /** The display the window was on is there still. */
 vi.mock("../electron.js", () => ({
@@ -142,13 +152,13 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 				HELD_RECORDS,
 				() => EVERY,
 			);
-			const said: unknown[] = [];
+			const said: BoardNotice[] = [];
 			takeQueuedInjections({
 				path,
 				held,
 				accounted: () => EVERY,
-				model: () => ({ agent: () => undefined }) as never,
-				notices: noticesInto(said as never),
+				model: () => fakeOf<AppModel>("AppModel", { agent: () => undefined }),
+				notices: noticesInto(said),
 				agentCalled: (agent) => agent,
 			});
 			return {
@@ -191,7 +201,7 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 		"ssh-passphrases.json",
 		(path) => ({
 			refused: undefined,
-			value: new PassphraseBook(path, {} as never).list(),
+			value: new PassphraseBook(path, unasked("SecretStore")).list(),
 		}),
 	],
 	[
@@ -311,7 +321,21 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 		"pane-owners.json",
 		(path) => {
 			const file = paneOwnersFile(path);
-			return { refused: file.refused, value: Object.fromEntries(file.value) };
+			return {
+				refused: file.refused,
+				value: Object.fromEntries(
+					[...file.value].map(([pane, { owner, granted, ...rest }]) => [
+						pane,
+						{
+							...rest,
+							...(owner === undefined ? {} : { owner: ownerText(owner) }),
+							...(granted === undefined
+								? {}
+								: { granted: granted.map(ownerText) }),
+						},
+					]),
+				),
+			};
 		},
 	],
 	[
@@ -459,11 +483,12 @@ function asIndexed(store: UsageStore, file: unknown): unknown {
 	const { owners = [] } = file as { owners?: readonly [string, unknown][] };
 	return {
 		owners: owners.map(([name]) => {
-			const [machine, cli, session] = name.split("\u0000");
-			return [
-				name,
-				store.ownerOf(machine as never, cli ?? "", session as never),
+			const [machine, cli, session] = name.split("\u0000") as [
+				SessionKey["machine"],
+				SessionKey["cli"],
+				SessionKey["session"],
 			];
+			return [name, store.ownerOf({ machine, cli, session })];
 		}),
 		files: [...store.requests(0, 9e15)].map((one) => ({
 			machine: one.machine,
@@ -490,11 +515,28 @@ function asIndexed(store: UsageStore, file: unknown): unknown {
 const CALLED: Readonly<Record<string, string>> = {
 	// A task's member (`tasksStorage/current/task.ts`).
 	"tasks.primary": "member",
+	// A closed task's end (`model/archive.ts`).
+	".how": "what",
 };
+
+const isItem = (value: object): value is GitHubItem =>
+	"owner" in value && "repository" in value && "number" in value;
+
+const isSubject = (value: object): value is Subject =>
+	"kind" in value &&
+	(("id" in value && Object.keys(value).length === 2) ||
+		("key" in value && Object.keys(value).length === 2) ||
+		(value.kind === "devhub" && Object.keys(value).length === 1));
+
+/** The end of an edge of the plan: a task or a gate. */
+const isEnd = (value: object, under: string): value is NodeRef =>
+	under === "edges" && "kind" in value && "id" in value;
 
 /**
  * What `value` says: each with its key, and that key under which. Text that is
- * JSON, by what it says; a reference to a secret, by its text, as a file has it.
+ * JSON, by what it says; a reference to a secret, by its text, an Issue or a
+ * pull request, by its page, and a condition's subject and marks and an edge's
+ * ends, by their text, as a file has them.
  */
 function said(
 	value: unknown,
@@ -504,9 +546,19 @@ function said(
 	if (Array.isArray(value))
 		return value.flatMap((one) => said(one, key, under));
 	if (typeof value === "object" && value !== null)
-		return "scheme" in value && "uri" in value
-			? said(value.uri, key, under)
-			: Object.entries(value).flatMap(([next, one]) => said(one, next, key));
+		return isEnd(value, under)
+			? said(nodeText(value), key, under)
+			: isSubject(value)
+				? said(subjectKey(value), key, under)
+				: "kind" in value && "marks" in value && typeof value.marks !== "string"
+					? said(conditionJson(value as Condition), key, under)
+					: "scheme" in value && "uri" in value
+						? said(value.uri, key, under)
+						: isItem(value)
+							? said(gitHubItemUrl(value), key, under)
+							: Object.entries(value).flatMap(([next, one]) =>
+									said(one, next, key),
+								);
 	if (typeof value === "string" && value.startsWith("{"))
 		return said(JSON.parse(value), key, under);
 	return value === undefined

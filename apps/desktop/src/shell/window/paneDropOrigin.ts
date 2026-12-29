@@ -45,7 +45,7 @@ export function forgetDropOrigin(): void {
  */
 export function takeDropOrigin(
   now: number,
-): { readonly pane: PageId; readonly rect: Edges } | undefined {
+): Omit<DropOrigin, "at"> | undefined {
   const one = noted;
   noted = undefined;
   if (one === undefined || now - one.at > DROP_SETTLE_MS) return undefined;

@@ -6,14 +6,11 @@ import { parseManifest } from "../../model/extensions/manifestCheck.js";
 import type { ExtensionManifest } from "../../model/extensions/manifest.js";
 import { approvedFor, asked, asks } from "./approval.js";
 import { ExtensionLock } from "./lock.js";
+import { manifestText } from "../../model/extensions/manifest.testKit.js";
 
 function manifest(uiCapabilities: readonly string[]): ExtensionManifest {
 	const parsed = parseManifest(
-		JSON.stringify({
-			name: "sample",
-			title: "Sample",
-			version: "1.0.0",
-			apiVersion: 5,
+		manifestText({
 			activation: ["startup"],
 			parts: {
 				ui: {

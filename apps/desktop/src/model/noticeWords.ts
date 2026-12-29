@@ -18,9 +18,13 @@
  * a teammate addressed to the person.
  */
 
+import { IDLE_CLI_STOPPED } from "./agentLoopForAgents.js";
+import { BROWSER_DECLINE } from "./escalationKinds.js";
+import { TRUST_HEADING } from "./trust.js";
 import type { JsonValue } from "./jsonValue.js";
 import { SAID_MS } from "./hand.js";
 import { failureSaid } from "./providerWords.js";
+import { COPY_DETAIL_LABEL } from "./notice.js";
 
 /** What goes on from where a turn was cut. */
 export const GO_ON_LABEL = "続ける";
@@ -68,12 +72,12 @@ const RESTART_IF_ODD =
 const GOES_ON = "会話はこのまま続けられます。";
 /** Opens a machine's connection now, the person there to answer it. */
 export const CONNECT_LABEL = "接続する";
+/** Opens a machine's connection again after its Tailscale sign-in did not finish. */
+export const SIGN_IN_AGAIN_LABEL = "再サインイン";
 /** Starts an Agent's CLI again in the same conversation. */
 export const RESTART_SESSION_LABEL = "セッションを再起動";
 /** Goes on with an earlier conversation. */
 export const RESUME_SESSION_LABEL = "セッションを再開";
-/** The one label of the action that copies a notice's detail, on the board and in a transcript. */
-export const COPY_DETAIL_LABEL = "詳細をコピー";
 /** The headline of a copy that failed, wherever it was asked for. */
 export const COPY_FAILED = "コピーできませんでした";
 
@@ -231,7 +235,7 @@ export const NOTICE_WORDS = {
   /** A Claude Code that kept its own schedules, which DevHub starts it without. */
   ownSchedulesOn: (agent: string) =>
     say(
-      `この ${agent} は自分の予定の機能を使えるままになっています。DevHub は待機中の CLI を止めるので、その予定は動かないことがあります。あとで、または繰り返し動かすには /loop を使ってください。`,
+      `この ${agent} は自分の予定の機能を使えるままになっています。${IDLE_CLI_STOPPED}、その予定は動かないことがあります。あとで、または繰り返し動かすには /loop を使ってください。`,
     ),
   /** A clear asked of an Agent that had no goal. */
   noGoalToClear: (agent: string) =>
@@ -335,19 +339,18 @@ export const CLOSE_AGENT_LABEL = "エージェントを閉じる";
 
 /** The one label of an action that runs the failed operation again. */
 export const RETRY_LABEL = "再試行";
-/** Goes on with a turn that was cut or failed. */
 /** The one label of an action that takes back what the notice says was done. */
 export const UNDO_LABEL = "取り消す";
 /** Leaves what a notice offers for another day. */
 export const NOT_NOW_LABEL = "今はしない";
 /** Puts the question of trust of a folder. */
-export const ASK_TRUST_LABEL = "信頼を確認…";
+export const ASK_TRUST_LABEL = `${TRUST_HEADING}…`;
 /** Takes the browser an Agent drives. */
 export const TAKE_OVER_LABEL = "引き継ぐ";
 /** Gives the browser back to the Agents. */
 export const HAND_BACK_LABEL = "返す";
 /** Turns down what an Agent asked to be done in the browser, with why. */
-export const CANNOT_DO_LABEL = "できない…";
+export const CANNOT_DO_LABEL = `${BROWSER_DECLINE}…`;
 /** What that button says for a moment once it has copied. */
 export const COPIED_LABEL = "コピーしました";
 /**

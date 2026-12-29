@@ -9,7 +9,7 @@ import type {
 	KnownSession,
 	SessionScope,
 } from "../../../model/pastSession.js";
-import type { MachineId } from "../../../model/machineId.js";
+import type { MachineFolder } from "../../../model/machineId.js";
 import { requestedOnMachine } from "../../../model/location.js";
 import { type FolderOpens } from "../folderOpens.js";
 import { openWorkspace } from "../openNamed.js";
@@ -23,6 +23,7 @@ import type {
 } from "../../../model/ids.js";
 import type { StartModel } from "../../../model/agentModel.js";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
+import type { AgentStart } from "../../../model/paneCommands.js";
 import type { AppModel } from "../../../model/appModel.js";
 import { noSuchProfile, type AgentProfiles } from "../agentProfiles.js";
 import type { SessionMetaKeeper } from "../sessionMetaKeeper.js";
@@ -58,29 +59,25 @@ export interface TellSessions {
 		model?: StartModel,
 		/** As `createAgent`'s. */
 		context?: SessionContext,
+		/** As `createAgent`'s. */
+		held?: AgentStart["held"],
 	): Promise<AgentId>;
 	/**
-	 * The agent picker's listing for `folder` on `machine`, whether or not a
+	 * The agent picker's listing for `folder`, whether or not a
 	 * Workspace has it open (`here`), or every folder's sessions as the CLIs
 	 * keep them, newest first and bounded by each listing (`everywhere`).
 	 */
 	pastSessionsIn(
-		folder: string,
-		machine: MachineId,
+		folder: MachineFolder,
 		profileId: AgentProfileId,
 		scope: SessionScope,
 	): Promise<readonly PastSession[]>;
 	/**
-	 * Whether `profileId`'s CLI still keeps `session`, which ran in `folder`
-	 * on `machine`: asked of the CLI's store by the id (`sessionPresent`),
+	 * Whether `profileId`'s CLI still keeps `session`, which ran in
+	 * `folder`: asked of the CLI's store by the id (`sessionPresent`),
 	 * whatever a listing of the newest would show.
 	 */
-	sessionPresent(
-		folder: string,
-		machine: MachineId,
-		profileId: AgentProfileId,
-		session: SessionId,
-	): Promise<boolean>;
+	readonly sessionPresent: PastSessions["kept"];
 	/**
 	 * What DevHub keeps of `session` of `profileId`'s CLI
 	 * (`session-meta.json`, and the open Agent running it now, if one is).
@@ -93,14 +90,15 @@ export interface TellSessions {
 	 * `folder`, opened or checked out again as the picker does.
 	 */
 	resumeSessionIn(
-		folder: string,
-		machine: MachineId,
+		folder: MachineFolder,
 		profileId: AgentProfileId,
 		session: PastSession,
 		/** As `resumeSession`'s. */
 		model?: StartModel,
 		/** As `createAgent`'s. */
 		context?: SessionContext,
+		/** As `createAgent`'s. */
+		held?: AgentStart["held"],
 	): Promise<AgentId>;
 	/**
 	 * Set (or, with undefined, remove) one pair of a session no agent runs
@@ -123,9 +121,9 @@ export function tellSessions(parts: TellSessionsParts): TellSessions {
 				profileId,
 			),
 		// For a folder no workspace need have open.
-		pastSessionsIn: (folder, machine, profileId, scope) =>
-			parts.past.listed(requestedOnMachine(machine, folder), profileId, scope),
-		resumeSession: (workspaceId, profileId, session, model, context) =>
+		pastSessionsIn: ({ machine, root }, profileId, scope) =>
+			parts.past.listed(requestedOnMachine(machine, root), profileId, scope),
+		resumeSession: (workspaceId, profileId, session, model, context, held) =>
 			parts.goOn.resumeUnfocused(
 				openWorkspace(parts.model(), workspaceId).location,
 				() => Promise.resolve(openWorkspace(parts.model(), workspaceId).id),
@@ -133,16 +131,24 @@ export function tellSessions(parts: TellSessionsParts): TellSessions {
 				session,
 				model,
 				context,
+				held,
 			),
-		resumeSessionIn: (folder, machine, profileId, session, model, context) =>
+		resumeSessionIn: (
+			{ machine, root },
+			profileId,
+			session,
+			model,
+			context,
+			held,
+		) =>
 			parts.goOn.resumeUnfocused(
-				requestedOnMachine(machine, folder),
+				requestedOnMachine(machine, root),
 				// An Agent asking, not a person: the folder in the Sidebar,
 				// nothing selected, shown or focused (as `workspace open`).
 				async () =>
 					(
 						await parts.folderOpens.ask({
-							location: requestedLocation(requestedOnMachine(machine, folder)),
+							location: requestedLocation(requestedOnMachine(machine, root)),
 							to: "nowhere",
 							by: {},
 						})
@@ -151,9 +157,10 @@ export function tellSessions(parts: TellSessionsParts): TellSessions {
 				session,
 				model,
 				context,
+				held,
 			),
-		sessionPresent: (folder, machine, profileId, session) =>
-			parts.past.kept(folder, machine, profileId, session),
+		sessionPresent: (folder, profileId, session) =>
+			parts.past.kept(folder, profileId, session),
 		knownSession: (profileId, session) => {
 			const kind = parts.profiles.configured(profileId)?.kind;
 			return (

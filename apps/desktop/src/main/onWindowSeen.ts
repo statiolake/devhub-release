@@ -11,3 +11,10 @@ export function onWindowSeen(
 export function isWindowSeen(window: Electron.BrowserWindow): boolean {
 	return window.isVisible() && !window.isMinimized();
 }
+
+/** `window` in front, with the keys. One in the Dock is not visible, and `focus` does nothing to one that is not. */
+export function toFront(window: Electron.BrowserWindow): void {
+	if (window.isMinimized()) window.restore();
+	window.show();
+	window.focus();
+}

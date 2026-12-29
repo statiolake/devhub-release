@@ -32,6 +32,7 @@ import {
 import { writeFileAtomic } from "../../model/atomicFile.js";
 import { InvariantViolation } from "../../model/invariant.js";
 import { isThisMachine } from "../../model/machineId.js";
+import { inTurn, turnsOver, type Turns } from "../../model/inTurn.js";
 
 export type ThemeSink = (theme: PublishedTheme) => Promise<void>;
 
@@ -59,7 +60,7 @@ export class ThemePublication {
 	#currentText: string | undefined;
 	#writtenText: string | undefined;
 	#timer: ReturnType<typeof setTimeout> | undefined;
-	#delivering: Promise<void> = Promise.resolve();
+	readonly #deliveries: Turns<this> = new Map();
 
 	constructor(options: ThemePublicationOptions) {
 		this.#options = options;
@@ -129,7 +130,7 @@ export class ThemePublication {
 			this.#timer = undefined;
 			void this.#deliver();
 		}
-		await this.#delivering;
+		await turnsOver(this.#deliveries, this);
 	}
 
 	/** Stop: nothing pending is delivered. */
@@ -139,8 +140,7 @@ export class ThemePublication {
 	}
 
 	#deliver(): Promise<void> {
-		this.#delivering = this.#delivering.then(() => this.#deliverNow());
-		return this.#delivering;
+		return inTurn(this.#deliveries, this, () => this.#deliverNow());
 	}
 
 	async #deliverNow(): Promise<void> {

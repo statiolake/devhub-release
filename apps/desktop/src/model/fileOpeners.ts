@@ -12,8 +12,10 @@
  * Pure.
  */
 
+import { isOneOf } from "./oneOf.js";
 import { withoutQuery } from "./urlText.js";
 import type { CommandId } from "./commands.js";
+import { TEXT_FILES, hasExtension } from "./figures.js";
 
 /** Where a file opens other than the Editor. */
 export type BrowserOpener = (typeof BROWSER_OPENERS)[number];
@@ -38,7 +40,7 @@ export const BROWSER_OPENER_COMMANDS: Readonly<
 };
 
 export function isBrowserOpener(value: unknown): value is BrowserOpener {
-  return BROWSER_OPENERS.some((one) => one === value);
+  return isOneOf(BROWSER_OPENERS, value);
 }
 
 /**
@@ -47,8 +49,10 @@ export function isBrowserOpener(value: unknown): value is BrowserOpener {
  * (`textLinks.ts`); a `file://` URL is read as its path.
  */
 export function isHtmlFile(path: string): boolean {
-  const bare = withoutQuery(path.replace(/^file:\/\//iu, ""));
-  return /\.html?$/iu.test(bare);
+  return hasExtension(
+    withoutQuery(path.replace(/^file:\/\//iu, "")),
+    TEXT_FILES.html,
+  );
 }
 
 /**

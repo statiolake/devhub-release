@@ -6,7 +6,11 @@
 import { hasWords } from "./hasWords.js";
 import { UNIT_MS } from "./interval.js";
 import { isRecord } from "./record.js";
-import { programOf, type KnownCliKind } from "./agentProfile.js";
+import {
+  programOf,
+  type KnownCliKind,
+  type AgentProfileKind,
+} from "./agentProfile.js";
 
 /**
  * When a usage limit lifts, as a CLI's failure says it (`usageLimitSaid`):
@@ -183,7 +187,9 @@ const SIGN_IN: Readonly<Record<KnownCliKind, readonly string[]>> = {
  * profile's command is the agent's protocol server, and the person's own
  * program has whatever sign-in it has.
  */
-export function signInArguments(kind: string): readonly string[] | undefined {
+export function signInArguments(
+  kind: AgentProfileKind,
+): readonly string[] | undefined {
   return (SIGN_IN as Readonly<Record<string, readonly string[]>>)[kind];
 }
 
@@ -192,7 +198,7 @@ export function signInArguments(kind: string): readonly string[] | undefined {
  * person when the provider says the agent is not signed in. DevHub never
  * signs in itself.
  */
-export function signInCommand(kind: string): string {
+export function signInCommand(kind: AgentProfileKind): string {
   const program = programOf(kind);
   const given = signInArguments(kind);
   if (program !== undefined && given !== undefined)
@@ -221,7 +227,7 @@ const SIGN_IN_NOTES: ReadonlyMap<
  * What the person does about CLI `kind` not being signed in, after which
  * Retry gets past it (`TranscriptWriter.notSignedIn`).
  */
-export function signInHow(kind: string): string {
+export function signInHow(kind: AgentProfileKind): string {
   const note = SIGN_IN_NOTES.get(kind);
   const how =
     signInArguments(kind) !== undefined

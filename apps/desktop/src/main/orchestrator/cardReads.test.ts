@@ -1,8 +1,9 @@
+import { aNode } from "../../model/ids.testKit.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
-import { escalationsShown } from "./boardWire.testKit.js";
+import { escalationsShown, taskWireOf } from "./boardWire.testKit.js";
 import { taskId } from "../../model/orchestrationIds.js";
-import { knownItem } from "../../model/github.testKit.js";
-import { linkKey, type KnownItem } from "../../model/github.js";
+import { itemAt, knownItem } from "../../model/github.testKit.js";
+import { type KnownItem, gitHubItemUrl, linkId } from "../../model/github.js";
 import { describe, expect, it } from "vitest";
 import { CardGoneError } from "./cardGone.js";
 import { TaskStore } from "./taskStore.js";
@@ -22,6 +23,7 @@ import {
 	issueAt,
 	ISSUE_9_ELSEWHERE,
 	H,
+	issueTask,
 } from "./orchestratorWorld.testKit.js";
 import { limitReached } from "../shell/githubHttp.js";
 
@@ -58,7 +60,7 @@ describe("a migrated task's pull requests, once GitHub is read", () => {
 	): KnownItem =>
 		knownItem(url, {
 			assignedToMe: true,
-			...(related.length === 0 ? {} : { related }),
+			...(related.length === 0 ? {} : { related: related.map(itemAt) }),
 			...extra,
 		});
 
@@ -70,8 +72,11 @@ describe("a migrated task's pull requests, once GitHub is read", () => {
 		expect(store.task(taskId(1))).toMatchObject({ pulls: [] });
 		expect(store.task(taskId(1))?.issue).toBeUndefined();
 		// A task with an Issue keeps its pull requests meanwhile, read by URL.
-		expect(store.task(taskId(2))).toMatchObject({ issue: I2, pulls: [P1, P2] });
-		expect(run.service.cardReads.taskItemLinks()).toEqual(
+		expect(store.task(taskId(2))).toMatchObject({
+			issue: itemAt(I2),
+			pulls: [P1, P2].map(itemAt),
+		});
+		expect(run.service.cardReads.taskItems().map(gitHubItemUrl)).toEqual(
 			expect.arrayContaining([I2, P1, P2]),
 		);
 		// Not read in full yet (P1), or not read (P2): nothing is dropped.
@@ -80,12 +85,17 @@ describe("a migrated task's pull requests, once GitHub is read", () => {
 			item(I2, []),
 		];
 		run.service.githubPolled();
-		expect(store.task(taskId(2))).toMatchObject({ pulls: [P1, P2] });
+		expect(store.task(taskId(2))).toMatchObject({
+			pulls: [P1, P2].map(itemAt),
+		});
 		// Read in full, P1 related to the Issue on neither side: it stays —
 		// the record is the fact.
 		run.invariant.items = [item(P1, [I1]), item(I2, []), item(P2, [I2])];
 		run.service.githubPolled();
-		expect(store.task(taskId(2))).toMatchObject({ issue: I2, pulls: [P1, P2] });
+		expect(store.task(taskId(2))).toMatchObject({
+			issue: itemAt(I2),
+			pulls: [P1, P2].map(itemAt),
+		});
 		expect(store.task(taskId(1))).toMatchObject({ pulls: [] });
 		expect(store.task(taskId(1))?.issue).toBeUndefined();
 		expect(run.logs.join("\n")).not.toContain("was detached");
@@ -116,7 +126,10 @@ describe("a migrated task's pull requests, once GitHub is read", () => {
 		run.service.githubPolled();
 		await nextMoment();
 		await nextMoment();
-		expect(store.task(taskId(1))).toMatchObject({ issue: I2, pulls: [P1] });
+		expect(store.task(taskId(1))).toMatchObject({
+			issue: itemAt(I2),
+			pulls: [itemAt(P1)],
+		});
 		expect(run.logs.join("\n")).toContain(
 			`[devhub] orchestrator: %1's pull request ${P2} was detached: it is not on GitHub or not this token's to read (`,
 		);
@@ -131,7 +144,7 @@ describe("a migrated task's pull requests, once GitHub is read", () => {
 		// this launch.
 		run.service.githubPolled();
 		await nextMoment();
-		expect(store.task(taskId(1))).toMatchObject({ pulls: [P1] });
+		expect(store.task(taskId(1))).toMatchObject({ pulls: [itemAt(P1)] });
 		expect(run.logs.join("\n")).not.toContain(
 			`pull request ${P1} was detached`,
 		);
@@ -152,10 +165,7 @@ describe("cards read again before a refusal by state (readCards fresh)", () => {
 				return Promise.resolve();
 			},
 		});
-		const task = run.service.tasks.newTask({
-			title: "API整理",
-			issue: ISSUE_URL,
-		});
+		const task = issueTask(run);
 		run.later(1_000);
 		// The pass's own re-read before telling aside.
 		await loopTurn();
@@ -180,10 +190,7 @@ describe("cards read again before a refusal by state (readCards fresh)", () => {
 				return Promise.resolve();
 			},
 		});
-		const task = run.service.tasks.newTask({
-			title: "API整理",
-			issue: ISSUE_URL,
-		});
+		const task = issueTask(run);
 		const notices = () =>
 			run.sent.filter(
 				(one) =>
@@ -222,10 +229,7 @@ describe("cards read again before a refusal by state (readCards fresh)", () => {
 				return Promise.resolve();
 			},
 		});
-		const task = run.service.tasks.newTask({
-			title: "API整理",
-			issue: ISSUE_URL,
-		});
+		const task = issueTask(run);
 		const notices = () =>
 			run.sent.filter(
 				(one) =>
@@ -251,10 +255,7 @@ describe("cards read again before a refusal by state (readCards fresh)", () => {
 				return Promise.resolve();
 			},
 		});
-		const task = run.service.tasks.newTask({
-			title: "API整理",
-			issue: ISSUE_URL,
-		});
+		const task = issueTask(run);
 		run.later(1_000);
 		// The pass's own re-read before telling aside.
 		await loopTurn();
@@ -272,10 +273,7 @@ describe("cards read again before a refusal by state (readCards fresh)", () => {
 			readCard: () =>
 				Promise.reject(limitReached("GitHub rate limit: 0/5000", undefined)),
 		});
-		const task = run.service.tasks.newTask({
-			title: "API整理",
-			issue: ISSUE_URL,
-		});
+		const task = issueTask(run);
 		run.later(1_000);
 		await expect(
 			run.service.cardReads.readCards({
@@ -293,8 +291,8 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 	const OTHER = "https://github.com/acme/app/issues/777";
 	/** The source's word: OTHER unread, due a read now (none while `held`). */
 	const due = (held?: string) => ({
-		read: held === undefined ? [OTHER] : [],
-		unread: [OTHER],
+		read: held === undefined ? [itemAt(OTHER)] : [],
+		unread: [itemAt(OTHER)],
 		...(held === undefined ? {} : { held }),
 	});
 	const failing =
@@ -325,7 +323,10 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 				});
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "API整理", issue: OTHER });
+		const task = run.service.tasks.newTask({
+			title: "API整理",
+			issue: itemAt(OTHER),
+		});
 		run.invariant.due = due();
 		run.later(61_000);
 		expect(reads).toEqual([OTHER]);
@@ -344,15 +345,16 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		expect(reads).toEqual([OTHER, OTHER]);
 		expect(causes(run)).toEqual([]);
 		expect(notices(run)).toEqual([]);
-		expect(
-			run.service.board.taskWire(run.store.task(task.id)!).cardsHold,
-		).not.toBe("カード未読");
+		expect(taskWireOf(run, task.id).cardsHold).not.toBe("カード未読");
 	});
 
 	it("says a card unread while the rate limit holds the reads, with its words, and one on its way as reading", async () => {
 		const run = world({ items: [], readCard: () => Promise.resolve() });
-		const task = run.service.tasks.newTask({ title: "API整理", issue: OTHER });
-		run.invariant.due = { read: [], unread: [OTHER] };
+		const task = run.service.tasks.newTask({
+			title: "API整理",
+			issue: itemAt(OTHER),
+		});
+		run.invariant.due = { read: [], unread: [itemAt(OTHER)] };
 		await sweep(run);
 		expect(run.service.states.all().get(task.id)).toEqual({
 			kind: "unread",
@@ -360,7 +362,7 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		});
 		run.invariant.due = {
 			read: [],
-			unread: [OTHER],
+			unread: [itemAt(OTHER)],
 			held: "GitHub の rate limit: 残り 3/5000 points",
 		};
 		await sweep(run);
@@ -382,15 +384,16 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 				return Promise.resolve();
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "API整理", issue: OTHER });
-		run.invariant.due = { read: [], unread: [OTHER] };
+		const task = run.service.tasks.newTask({
+			title: "API整理",
+			issue: itemAt(OTHER),
+		});
+		run.invariant.due = { read: [], unread: [itemAt(OTHER)] };
 		for (let pass = 0; pass < 5; pass += 1) await sweep(run);
 		expect(reads).toEqual([]);
 		expect(causes(run)).toEqual([]);
 		expect(notices(run)).toEqual([]);
-		expect(run.service.board.taskWire(run.store.task(task.id)!).cardsHold).toBe(
-			"カード未読",
-		);
+		expect(taskWireOf(run, task.id).cardsHold).toBe("カード未読");
 	});
 
 	it("says a read that failed on the task, with GitHub's words; failing on, it is the report of that cause on the task, tried on under it, and over once the card is read", async () => {
@@ -402,10 +405,13 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 				return failing()();
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "API整理", issue: OTHER });
+		const task = run.service.tasks.newTask({
+			title: "API整理",
+			issue: itemAt(OTHER),
+		});
 		run.invariant.due = due();
 		await sweep(run);
-		const wire = run.service.board.taskWire(run.store.task(task.id)!);
+		const wire = taskWireOf(run, task.id);
 		expect(wire.cardsHold).toBe("カード未読");
 		expect(wire.state.kind).toBe("unread");
 		// On the task itself: the read failed, and why — never a bare 未読込.
@@ -451,7 +457,7 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		// Read at last: over at once.
 		run.invariant.items = [issueAt(OTHER)];
 		run.invariant.due = { read: [], unread: [] };
-		run.invariant.readAt.set(linkKey(OTHER), run.clock.now());
+		run.invariant.readAt.set(linkId(OTHER), run.clock.now());
 		await sweep(run);
 		expect(causes(run)).toEqual([]);
 	});
@@ -469,14 +475,14 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		});
 		const task = run.service.tasks.newTask({ title: "後続" });
 		run.service.gates.newGate({
-			conditions: [{ kind: "changed", item: OTHER }],
+			conditions: [{ kind: "changed", item: itemAt(OTHER) }],
 			by: { kind: "party", name: "upstream maintainer" },
 			before: [taskRef(task.id)],
 		});
 		run.invariant.due = due();
 		await sweep(run);
 		await sweep(run);
-		const key = `orchestrator:github_unread:${linkKey(OTHER)}`;
+		const key = `orchestrator:github_unread:${linkId(OTHER)}`;
 		expect(notices(run)).toEqual([key]);
 		const notice = run.notices.get(key)!;
 		expect(notice.summary).toContain(OTHER);
@@ -486,7 +492,7 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		expect(causes(run)).toEqual([]);
 		// Pressed while GitHub still fails: read now, and the notice stands.
 		const before = reads;
-		run.invariant.due = { read: [], unread: [OTHER] };
+		run.invariant.due = { read: [], unread: [itemAt(OTHER)] };
 		notice.retry!();
 		await nextMoment();
 		await nextMoment();
@@ -507,7 +513,10 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 			readCard: (url) =>
 				Promise.reject(new CardGoneError(url, "Could not resolve to an Issue")),
 		});
-		const task = run.service.tasks.newTask({ title: "API整理", issue: OTHER });
+		const task = run.service.tasks.newTask({
+			title: "API整理",
+			issue: itemAt(OTHER),
+		});
 		run.invariant.due = due();
 		for (let pass = 0; pass < 4; pass += 1) await sweep(run);
 		expect(causes(run)).toEqual([
@@ -524,7 +533,7 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		const first = world({ items: [], readCard: failing() });
 		const task = first.service.tasks.newTask({
 			title: "API整理",
-			issue: OTHER,
+			issue: itemAt(OTHER),
 		});
 		first.invariant.due = due();
 		for (let pass = 0; pass < 4; pass += 1) await sweep(first);
@@ -548,7 +557,7 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		const first = world({ items: [], readCard: failing() });
 		const task = first.service.tasks.newTask({
 			title: "API整理",
-			issue: OTHER,
+			issue: itemAt(OTHER),
 		});
 		first.invariant.due = due();
 		for (let pass = 0; pass < 4; pass += 1) await sweep(first);
@@ -564,10 +573,10 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		for (let pass = 0; pass < 6; pass += 1) await sweep(run);
 		expect(causes(run)).toEqual([["github", [task.id]]]);
 		// Read before it was reported: no evidence either.
-		run.invariant.readAt.set(linkKey(OTHER), raised!.at - 1);
+		run.invariant.readAt.set(linkId(OTHER), raised!.at - 1);
 		await sweep(run);
 		expect(causes(run)).toEqual([["github", [task.id]]]);
-		run.invariant.readAt.set(linkKey(OTHER), run.clock.now());
+		run.invariant.readAt.set(linkId(OTHER), run.clock.now());
 		await sweep(run);
 		expect(run.service.troubles.trouble(raised!.id)?.handled?.how).toBe("over");
 	});
@@ -586,7 +595,7 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 				);
 			},
 		});
-		run.service.tasks.newTask({ title: "API整理", issue: OTHER });
+		run.service.tasks.newTask({ title: "API整理", issue: itemAt(OTHER) });
 		const held =
 			"GitHub の rate limit: 残り 12/5000 points、2026-11-05T01:00:00.000Z にリセット (その後に読む)";
 		run.invariant.due = due(held);
@@ -610,11 +619,12 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 
 	it("before GitHub's first complete pass, says a card whose read on demand failed: a task 未読 for good is never silent", async () => {
 		const run = world({ readCard: failing() });
-		const task = run.service.tasks.newTask({ title: "API整理", issue: OTHER });
+		const task = run.service.tasks.newTask({
+			title: "API整理",
+			issue: itemAt(OTHER),
+		});
 		run.later(61_000);
-		expect(
-			run.service.board.taskWire(run.store.task(task.id)!).state.kind,
-		).toBe("unread");
+		expect(taskWireOf(run, task.id).state.kind).toBe("unread");
 		expect(causes(run)).toEqual([]);
 		run.invariant.due = due();
 		for (let pass = 0; pass < 4; pass += 1) await sweep(run);
@@ -627,11 +637,8 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 			readCard: (url) =>
 				url === OTHER ? failing()() : Promise.resolve(undefined),
 		});
-		run.service.tasks.newTask({ title: "未読だけ", issue: OTHER });
-		const task = run.service.tasks.newTask({
-			title: "API整理",
-			issue: ISSUE_URL,
-		});
+		run.service.tasks.newTask({ title: "未読だけ", issue: itemAt(OTHER) });
+		const task = issueTask(run);
 		run.invariant.items = [issue()];
 		run.invariant.due = due();
 		await sweep(run);
@@ -651,11 +658,14 @@ describe("cards read on demand (readCards)", () => {
 				return Promise.resolve();
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "API整理", issue: OTHER });
+		const task = run.service.tasks.newTask({
+			title: "API整理",
+			issue: itemAt(OTHER),
+		});
 		await run.service.cardReads.readCards({
 			operation: "task link",
 			tasks: [task.id],
-			links: [OTHER, `${ISSUE_URL}#issuecomment-1`],
+			links: [itemAt(OTHER), itemAt(`${ISSUE_URL}#issuecomment-1`)],
 		});
 		expect(reads.sort()).toEqual([ISSUE_URL, OTHER].sort());
 		// Read cards are not read again.
@@ -663,7 +673,7 @@ describe("cards read on demand (readCards)", () => {
 		run.invariant.items = [issue()];
 		await run.service.cardReads.readCards({
 			operation: "task link",
-			links: [ISSUE_URL],
+			links: [itemAt(ISSUE_URL)],
 		});
 		expect(reads).toEqual([]);
 	});
@@ -717,19 +727,19 @@ describe("a line about no task, its cards read again before it goes", () => {
 	it("an Issue whose task was closed is said with that task: work taken as done is not begun again for its Issue being open", async () => {
 		const run = world({ items: [], readCard: () => Promise.resolve() });
 		const first = run.store.createTask(
-			{ title: "一度目", issue: ISSUE_URL },
+			{ title: "一度目", issue: itemAt(ISSUE_URL) },
 			Date.now(),
 		);
 		run.store.close(
 			first.id,
-			{ how: "完了", note: "マスターの「完了」" },
+			{ what: "完了", note: "マスターの「完了」" },
 			Date.now(),
 		);
 		const task = run.store.createTask(
-			{ title: "二度目", issue: ISSUE_URL },
+			{ title: "二度目", issue: itemAt(ISSUE_URL) },
 			Date.now(),
 		);
-		run.store.close(task.id, { how: "外す" }, Date.now());
+		run.store.close(task.id, { what: "外す" }, Date.now());
 		run.invariant.items = [issue(), other()];
 		run.later(61_000);
 		await nextMoment();
@@ -759,7 +769,7 @@ describe("a line about no task, its cards read again before it goes", () => {
 		await nextMoment();
 		expect(untracked(run)).toEqual([expect.stringContaining(ISSUE_URL)]);
 		expect(untracked(run)[0]).not.toContain(OTHER);
-		const key = `orchestrator:github_unread:${linkKey(OTHER)}`;
+		const key = `orchestrator:github_unread:${linkId(OTHER)}`;
 		expect([...run.notices.keys()]).toEqual([key]);
 		expect(run.notices.get(key)!.detail).toContain(
 			"リーダーへの通知を止めています",
@@ -842,11 +852,14 @@ describe("a line about no task, its cards read again before it goes", () => {
 		run.service.tasks.newTask({ title: "top" });
 		run.service.gates.newGate({
 			conditions: [
-				{ kind: "changed", item: "https://github.com/acme/app/issues/9" },
+				{
+					kind: "changed",
+					item: itemAt("https://github.com/acme/app/issues/9"),
+				},
 			],
 			by: { kind: "party", name: "upstream maintainer" },
-			before: ["t1"],
-			expectMs: H,
+			before: [aNode("t1")],
+			expect: { kind: "within", ms: H },
 		});
 		const rows = () =>
 			run.store.rows().filter((one) => one.kind === "gate_overdue");
@@ -880,11 +893,14 @@ describe("a line about no task, its cards read again before it goes", () => {
 			run.service.gates.newGate({
 				conditions: [
 					...asked,
-					{ kind: "changed", item: "https://github.com/acme/app/issues/9" },
+					{
+						kind: "changed",
+						item: itemAt("https://github.com/acme/app/issues/9"),
+					},
 				],
 				by: { kind: "party", name: "upstream maintainer" },
-				before: ["t1"],
-				expectMs: H,
+				before: [aNode("t1")],
+				expect: { kind: "within", ms: H },
 			});
 			run.later(1_000);
 			run.invariant.items = [{ ...ISSUE_9_ELSEWHERE, state: "closed" }];

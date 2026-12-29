@@ -15,7 +15,7 @@ const SRC = join(dirname(fileURLToPath(import.meta.url)), "..");
 export function sourceFiles(): string[] {
   return readdirSync(SRC, { recursive: true, encoding: "utf8" })
     .map((path) => path.split(sep).join("/"))
-    .filter((path) => /\.tsx?$/u.test(path));
+    .filter((path) => /\.[cm]?tsx?$/u.test(path));
 }
 
 /** A source and its words, `path` from `src`. */
@@ -29,6 +29,13 @@ export function shippedSources(): readonly Source[] {
   return sourceFiles()
     .filter((path) => !isTestSupport(path))
     .map((path) => ({ path, text: readFileSync(join(SRC, path), "utf8") }));
+}
+
+/** The code without its comments, which may name anything they like. */
+export function withoutComments(text: string): string {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
 }
 
 /** The source parsed. Dear: a guard parses only the files its words may be in. */
@@ -90,7 +97,7 @@ function namedStatically(text: string): string[] {
 }
 
 /** The file of `src` that `specifier` names in the source at `path`; `has`: whether there is one. */
-function fileNamed(
+export function fileNamed(
   path: string,
   specifier: string,
   has: (path: string) => boolean,

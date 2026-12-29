@@ -24,6 +24,8 @@
  * (`stdioLink.ts`), so the tests give it channels of their own.
  */
 
+import type { Broker } from "./broker/broker.js";
+import { ChannelEnd } from "./channelEnd.js";
 import type { WorkspaceId } from "../model/ids.js";
 import {
   isOpen,
@@ -40,8 +42,8 @@ import {
 } from "../ipc/extensionHost.js";
 import type { HostPlaceWire } from "../ipc/extensionBroker.js";
 import { failureText } from "../model/failure.js";
-import { LspClient } from "./lsp/client.js";
-import { NEVER_CONGESTED, type Outbound } from "./lsp/server.js";
+import { LspClient, type LspClientOptions } from "./lsp/client.js";
+import { NEVER_CONGESTED } from "./lsp/server.js";
 
 /** How long `host/status` waits for each peer's `host/ping`. */
 export const STATUS_PING_TIMEOUT_MS = 5_000;
@@ -56,28 +58,16 @@ const PROGRAM_CHECK_TIMEOUT_MS = 2 * 60_000;
 const EARLY_LOG_LINES = 200;
 
 export interface ExtensionHostOptions
-  extends Pick<HostIdentity, "roles" | "pid" | "node" | "digest"> {
-  readonly now: () => number;
+  extends Pick<HostIdentity, "roles" | "pid" | "node" | "digest">,
+    Pick<LspClientOptions, "now" | "redact">,
+    Partial<Pick<LspClientOptions, "outbound" | "env">> {
   /** A line for stderr: where the log goes when main cannot be told. */
   readonly stderr: (line: string) => void;
-  /** The host's own way out, which its servers' readers heed (back-pressure). */
-  readonly outbound?: Outbound;
-  /** The environment its servers run in. */
-  readonly env?: NodeJS.ProcessEnv;
-  /**
-   * The UI host's: every secret DevHub handed an extension (the broker's
-   * `Redactions`), replaced in the LSP trace as in the call log.
-   */
-  readonly redact?: (text: string) => string;
   /**
    * Each port's peer, once its `host/*` is answered: the UI host's broker
    * and a link host's parts take theirs (`entry.ts`).
    */
-  readonly attach?: (
-    peer: HostPeer,
-    rpc: RpcPeer,
-    place: HostPlaceWire | undefined,
-  ) => void;
+  readonly attach?: Broker["attach"];
 }
 
 interface Connection {
@@ -113,10 +103,10 @@ export class ExtensionHost {
       log: (level, text) => this.log(level, text),
       ...(options.redact === undefined ? {} : { redact: options.redact }),
       // Asked just before each server's spawn; no main, no answer, no start.
-      checkProgram: async (server, root, argv, programs) => {
+      checkProgram: async (asked) => {
         const { refused } = await this.#mainRpc().request(
           "host/program",
-          { server, root, argv, programs },
+          asked,
           PROGRAM_CHECK_TIMEOUT_MS,
         );
         return refused ?? undefined;
@@ -290,37 +280,25 @@ export class ExtensionHost {
  * later, and held until the other end listens; a close is both ends'.
  */
 export function localChannels(): readonly [RpcChannel, RpcChannel] {
-  interface End {
-    onMessage: ((message: unknown) => void) | undefined;
-    onClose: (() => void) | undefined;
-    held: unknown[];
-  }
-  const ends: [End, End] = [
-    { onMessage: undefined, onClose: undefined, held: [] },
-    { onMessage: undefined, onClose: undefined, held: [] },
-  ];
+  const ends = [new ChannelEnd(), new ChannelEnd()] as const;
   let closed = false;
   const close = (): void => {
     if (closed) return;
     closed = true;
     queueMicrotask(() => {
-      for (const end of ends) end.onClose?.();
+      for (const end of ends) end.closed();
     });
   };
-  const channel = (mine: End, theirs: End): RpcChannel => ({
+  const channel = (mine: ChannelEnd, theirs: ChannelEnd): RpcChannel => ({
     post: (message) => {
       if (closed) return;
       const copy: unknown = JSON.parse(JSON.stringify(message));
       queueMicrotask(() => {
-        if (closed) return;
-        if (theirs.onMessage === undefined) theirs.held.push(copy);
-        else theirs.onMessage(copy);
+        if (!closed) theirs.received(copy);
       });
     },
     listen: (onMessage, onClose) => {
-      mine.onMessage = onMessage;
-      mine.onClose = onClose;
-      for (const message of mine.held.splice(0)) onMessage(message);
+      mine.listen(onMessage, onClose);
     },
     close,
   });

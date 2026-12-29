@@ -8,50 +8,35 @@
 import { anAgentId } from "../../../model/ids.testKit.js";
 import { sessionId } from "../../../model/ids.js";
 import { conversationWith } from "./ports.testKit.js";
-import {
-	reapHostGroups,
-	spawnHostGroup,
-	noHostInPlace,
-} from "./hostGroups.testKit.js";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Transcript } from "../../../model/conversation.js";
 import { LocalRuntime } from "../../runtime/local.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
-import { hostOn } from "./conversationHost.js";
-import {
-	agentStateDirectory,
-	guiAgentCli,
-	hostSessionCommand,
-} from "./hostCommand.js";
+import { agentStateDirectory } from "./hostCommand.js";
 import { HostLink } from "./hostLink.js";
 import { claudeHistoryLines } from "./claude/history.js";
 import { turnsEnded, idle, until } from "./conversation.testKit.js";
+import {
+	scratchHome,
+	removeScratch,
+	FAKE_CLAUDE,
+	hostedCli,
+	hostedOn,
+	readsBackSame,
+} from "./hostedAgent.testKit.js";
 
-/** The gitignored scratch root; never the OS temp directory. */
-const SCRATCH_ROOT = fileURLToPath(
-	new URL("../../../../../../.spike/", import.meta.url),
-);
-const FAKE_AGENT = fileURLToPath(
-	new URL(
-		"../../../../test/fixtures/agent-conversation/fake-agent.sh",
-		import.meta.url,
-	),
-);
 const FIXTURES = fileURLToPath(
 	new URL("../../../../test/fixtures/agent-conversation/", import.meta.url),
 );
 const OTHER = sessionId("00000000-0000-4000-8000-0000000000a1");
 
-const scratch: string[] = [];
-
 afterEach(() => {
 	reapHostGroups();
-	for (const directory of scratch.splice(0)) {
-		rmSync(directory, { recursive: true, force: true });
-	}
+	removeScratch();
 });
 
 function texts(transcript: Transcript): string[] {
@@ -68,31 +53,16 @@ function texts(transcript: Transcript): string[] {
 
 describe("/resume through a real host", () => {
 	it("starts the fake Claude again on the other session, draws its past in place of this one's, and a new DevHub replays to the same", async () => {
-		mkdirSync(SCRATCH_ROOT, { recursive: true });
-		const home = mkdtempSync(join(SCRATCH_ROOT, "devhub-resume-"));
-		scratch.push(home);
+		const home = scratchHome("devhub-resume-");
 		const directory = agentStateDirectory(
 			home,
 			"0123456789ab",
 			anAgentId("00000000-0000-4000-8000-0000000000e3"),
 		);
 		mkdirSync(directory, { recursive: true });
-		const profile = {
-			kind: "claude",
-			command: "/bin/sh",
-			args: [FAKE_AGENT],
-			env: new Map<string, string>(),
-		} as const;
-		const command = hostSessionCommand(
-			directory,
-			guiAgentCli(profile, { env: {} }),
-		);
-		const hosted = (link: HostLink) =>
-			hostOn(
-				link,
-				(session) => guiAgentCli(profile, { env: {} }, session),
-				noHostInPlace,
-			);
+		const profile = FAKE_CLAUDE;
+		const command = hostedCli(directory, profile);
+		const hosted = (link: HostLink) => hostedOn(link, profile);
 		spawnHostGroup(command.file, command.args, {
 			env: {
 				...process.env,
@@ -152,22 +122,6 @@ describe("/resume through a real host", () => {
 		expect(texts(live).slice(-2)).toEqual(["> Go on", "< Going on."]);
 		await conversation.stop();
 
-		const link = new HostLink(new LocalRuntime(), directory);
-		const written = (await link.sentLog()).length;
-		const again = conversationWith({
-			host: hosted(link),
-			adapter: new ClaudeAdapter("boot-b"),
-		});
-		again.start();
-		await until(
-			again,
-			// The whole past read: what it shows is all of it (`restoring`).
-			(transcript) =>
-				transcript.entries.length === live.entries.length &&
-				!transcript.restoring,
-		);
-		expect(again.reading().transcript).toEqual(live);
-		expect(await link.sentLog()).toHaveLength(written);
-		await again.stop();
+		await readsBackSame(directory, profile, live);
 	}, 30_000);
 });

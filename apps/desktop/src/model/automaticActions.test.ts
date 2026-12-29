@@ -9,6 +9,7 @@ import {
 } from "./automaticActions.js";
 import { agentAs, type AgentSaid } from "./agents.testKit.js";
 import type { SmartButtonRepository } from "./agentActions.js";
+import { aCleanBranch } from "./agentActions.testKit.js";
 
 const ACTIONS: readonly AutomaticActionChoice[] = [
   { id: "commit_changes", trigger: "commit" },
@@ -23,15 +24,11 @@ function pr(
   checks: "failing" | "passing" | "pending" = "passing",
   number = 7,
 ): SmartButtonRepository {
-  return {
-    branch: "feature/7-x",
-    defaultBranch: "main",
-    dirty: false,
-    ahead: 0,
+  return aCleanBranch({
     pullRequest: knownItem(`https://github.com/o/r/pull/${String(number)}`, {
       pull: pullState({ unresolved, checks }),
     }),
-  };
+  });
 }
 
 function agent(
@@ -142,12 +139,7 @@ describe("automatic actions", () => {
   it("sends one trigger at a time, and never one that is not automatic", () => {
     const automatic = new AutomaticActions();
     const on = ["commit_changes", "push_commits", "open_pull_request"];
-    const clean = {
-      branch: "feature/x",
-      defaultBranch: "main",
-      dirty: false,
-      ahead: 0,
-    };
+    const clean = aCleanBranch();
     expect(fired(automatic, agent(clean, on))).toEqual([]);
     const both = { ...clean, dirty: true, ahead: 1 };
     expect(fired(automatic, agent(both, on))).toEqual(["commit_changes"]);

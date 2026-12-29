@@ -4,6 +4,7 @@
  * its terminals, its worktree where the person said so, its container.
  */
 
+import { UNSAVED } from "../../model/editorSession.js";
 import { machineOf } from "./workspaceMachines.js";
 import { closingDeletesWorktree, worktreeOf } from "../../model/worktrees.js";
 import type { AppModel } from "../../model/appModel.js";
@@ -11,6 +12,7 @@ import type { EffectOf } from "../../model/coordinator.js";
 import {
 	agentsInspection,
 	CLEAN,
+	unsavedBeyondTold,
 	unsavedEditors,
 	type CloseInspectionInputs,
 	type ResourceInspection,
@@ -23,20 +25,17 @@ import type { WorkspaceId } from "../../model/ids.js";
 import type {
 	OperationToken,
 	WorktreeDisposition,
-	ProviderEvent,
 } from "../../model/intents.js";
 import { closeRemembers } from "../../model/recentlyClosed.js";
 import type { RemovedWorktreeRecord } from "../../model/removedWorktrees.js";
 import {
-	errorWireAt,
 	failureText,
 	reasonOf,
-	withDetail,
 	workspaceFailure,
 } from "../../model/failure.js";
 import type { EditorHost } from "../editorHost/editorHost.js";
 import { runtimeById, runtimeFor } from "../runtime/registry.js";
-import { type Runtime } from "../runtime/runtime.js";
+import { firstOf } from "../../model/cutText.js";
 import { machineCalled } from "../../model/machineName.js";
 import { inspectWorkspaceResources } from "./adapters.js";
 import {
@@ -45,9 +44,9 @@ import {
 	sessionsLeftRunningDetail,
 	withCloseDeadline,
 } from "./cleanupDeadline.js";
-import { type GitCommand } from "./git.js";
+import { gitIn, type GitCommandOn } from "./git.js";
 import type { LateServices } from "./lateServices.js";
-import { noticeOf, type Notices } from "./notices.js";
+import { noticeAbout, type Notices } from "./notices.js";
 import type { Closing, RecentlyClosed } from "./recentlyClosed.js";
 import type { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import type { Containers } from "./workspaceContainers.js";
@@ -58,6 +57,7 @@ import {
 	refuseUntoldCommits,
 } from "./worktreeFolder.js";
 import { failureReason } from "../failureReason.js";
+import type { Operations } from "./operations.js";
 
 export interface WorkspaceClosingPorts {
 	/** The model as it is when asked. */
@@ -69,16 +69,14 @@ export interface WorkspaceClosingPorts {
 	/** What git last said of a Workspace's folder. */
 	readonly repositories: () => Pick<RepositoryStatusWatcher, "of">;
 	/** The files changed and not saved in a Workspace's Editors. */
-	readonly unsaved: (
-		workspaceId: WorkspaceId,
-	) => ReturnType<EditorHost["unsaved"]>;
+	readonly unsaved: EditorHost["unsaved"];
 	/** Write every one of them; rejects, with which, when one was not. */
-	readonly save: (workspaceId: WorkspaceId) => Promise<void>;
+	readonly save: EditorHost["saveUnsaved"];
 	/** `git` on a machine. */
-	readonly gitCommand: (runtime: Runtime) => Promise<GitCommand>;
+	readonly gitCommand: GitCommandOn;
 	/** A worktree git has forgotten now, to be kept in the state. */
 	readonly worktreeRemoved: (removed: RemovedWorktreeRecord) => void;
-	readonly accept: (event: ProviderEvent) => void;
+	readonly accept: Operations["accept"];
 }
 
 /** Closing a Workspace: what would be asked first, and the close itself. */
@@ -131,8 +129,10 @@ export class WorkspaceClosing {
 	async #looseCommits(workspace: Workspace): Promise<ResourceInspection> {
 		try {
 			const commits = await looseCommitsIn(
-				await this.#ports.gitCommand(runtimeFor(workspace.location)),
-				workspace.root,
+				gitIn(
+					await this.#ports.gitCommand(runtimeFor(workspace.location)),
+					workspace.root,
+				),
 			);
 			return busyIfAny(commits);
 		} catch (error: unknown) {
@@ -181,13 +181,16 @@ export class WorkspaceClosing {
 	 * again at the removal: an Agent works until its step.
 	 *
 	 * `save`: the Editor's unsaved files are written first (保存して閉じる), and
-	 * one not written stops the close there, everything still open.
+	 * one not written stops the close there, everything still open. The person
+	 * may type on while the rest stops: what is unsaved at the end and was in
+	 * no answer (`unsavedEditors`: what they were told of) stops the close too.
 	 */
 	async close({
 		token,
 		workspaceId,
 		worktree,
 		looseCommits,
+		unsavedEditors: told,
 		save,
 	}: EffectOf<"close_workspace">): Promise<void> {
 		let step: CloseStep = "editor";
@@ -228,7 +231,7 @@ export class WorkspaceClosing {
 					this.#ports
 						.gitCommand(runtimeFor(closing.location))
 						.then((git) =>
-							refuseUntoldCommits(git, closing.root, looseCommits),
+							refuseUntoldCommits(gitIn(git, closing.root), looseCommits),
 						),
 				);
 			}
@@ -252,6 +255,16 @@ export class WorkspaceClosing {
 					),
 				leftRunning,
 			);
+
+			step = "editor";
+			const typed = unsavedBeyondTold(
+				this.#ports.unsaved(workspaceId),
+				save ? CLEAN : told,
+			);
+			if (typed.length > 0)
+				throw workspaceFailure(
+					`閉じる途中で、${firstOf(typed)} に${UNSAVED}ができました。保存してから、もう一度閉じてください。`,
+				);
 
 			step = "worktree";
 			await withCloseDeadline(
@@ -286,11 +299,9 @@ export class WorkspaceClosing {
 		// one alert to read and one to dismiss.
 		if (leftRunning.length > 0) {
 			this.#ports.notices.report(
-				noticeOf(
-					withDetail(
-						errorWireAt("workspace_sessions_left_running"),
-						sessionsLeftRunningDetail(leftRunning),
-					),
+				noticeAbout(
+					"workspace_sessions_left_running",
+					sessionsLeftRunningDetail(leftRunning),
 				),
 			);
 		}
@@ -434,7 +445,7 @@ export class WorkspaceClosing {
 			// somebody's row happens to sit inside is not either, and guessing is
 			// not either.
 			throw workspaceFailure(
-				"このワークスペースは、DevHub から見えるリポジトリのワークツリーではありません。",
+				"このワークスペースは、DevHub から見えるリポジトリのワークツリーではないため、フォルダは削除していません。フォルダを残して、ワークスペースだけを閉じてください。",
 			);
 		}
 		await disposeWorktreeFolder(
@@ -442,8 +453,7 @@ export class WorkspaceClosing {
 			// probe, `git worktree remove`, the prune, the folder removal — goes
 			// through the runtime on this command, so a worktree of a repository
 			// on a host is removed there and not looked for here.
-			await this.#ports.gitCommand(git.runtime),
-			mainWorktree,
+			gitIn(await this.#ports.gitCommand(git.runtime), mainWorktree),
 			git.root,
 			disposition === "remove-anyway",
 			looseCommits,

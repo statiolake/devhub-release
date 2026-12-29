@@ -23,18 +23,19 @@
  * Pure: the ports are the page's bridge or main's own dispatch.
  */
 
+import { popoverView } from "../model/orchestratorView.js";
+import type { FilePlace } from "../model/editorFileAt.js";
 import { goTo } from "../model/intents.js";
 import type { WorkspaceId, AgentId, SessionId } from "../model/ids.js";
-import type { AppIntentWire, AppOutcomeWire } from "./appShell.js";
+import type { PageIntent, AppOutcomeWire } from "./appShell.js";
 import type { OrchestratorBoardWire } from "./orchestratorBoard.js";
 import { boardEscalations } from "./boardReading.js";
-import type { FileRange } from "./conversation.js";
 import type {
 	LinkableWorkspace,
 	LinkPlaces,
 	ResolvedLink,
 } from "../model/devhubLink.js";
-import { taskRef } from "../model/plan.js";
+import { taskRef, nodeText } from "../model/plan.js";
 import { Refusal } from "../model/refusal.js";
 
 /**
@@ -68,12 +69,12 @@ export function linkPlaces(
 
 export interface LinkNavigationPorts {
 	readonly dispatch: (
-		intent: AppIntentWire,
+		intent: PageIntent,
 	) => Promise<AppOutcomeWire | undefined>;
 	readonly openLinkedFile: (
 		workspaceId: WorkspaceId,
 		path: string,
-		range: FileRange | undefined,
+		range: FilePlace | undefined,
 	) => Promise<void>;
 	readonly sessionAgent: (session: SessionId) => Promise<AgentId | null>;
 }
@@ -84,7 +85,7 @@ export async function navigateLink(
 	ports: LinkNavigationPorts,
 ): Promise<void> {
 	const select = (
-		context: Extract<AppIntentWire, { type: "select_context" }>["context"],
+		context: Extract<PageIntent, { type: "select_context" }>["context"],
 	) => ports.dispatch(goTo(context));
 	switch (target.kind) {
 		case "agent":
@@ -101,7 +102,7 @@ export async function navigateLink(
 		case "task":
 			await ports.dispatch({
 				type: "show_orchestrator_view",
-				view: { kind: "graph", popover: taskRef(target.task.id) },
+				view: popoverView(nodeText(taskRef(target.task.id))),
 				reason: "explicit",
 			});
 			return;
@@ -118,14 +119,14 @@ export async function navigateLink(
 				target.path,
 				target.line === undefined
 					? undefined
-					: { kind: "line", line: target.line, column: target.column ?? 1 },
+					: { line: target.line, column: target.column ?? 1 },
 			);
 			return;
 		case "session": {
 			const agentId = await ports.sessionAgent(target.session);
 			if (agentId === null)
 				throw new Refusal(
-					`No open agent is running the session ${target.session} (見つかりません). Resume it from an agent's /resume.`,
+					`No open agent is running the session ${target.session}. Resume it from an agent's /resume.`,
 					"このセッションを動かしているエージェントは開いていません。エージェントの入力欄の /resume から再開してください。",
 				);
 			await select({ kind: "agent", agentId });

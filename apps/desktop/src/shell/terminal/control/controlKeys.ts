@@ -15,8 +15,9 @@
 import { isImeComposing } from "../../../model/ime";
 import type { MacOptionIsMeta } from "../../../model/configTables/terminal";
 import {
-  canonicalKey,
+  keyParts,
   readKey,
+  withoutModifier,
   type Key,
   type KeyInput,
 } from "../../../model/vimKeys";
@@ -27,10 +28,9 @@ import {
   type OptionKeyEvent,
 } from "../../surfaces/optionKey";
 
-export interface KeyLike extends KeyInput {
-  readonly type?: string;
-  readonly location?: number;
-}
+export interface KeyLike
+  extends KeyInput,
+    Partial<Pick<OptionKeyEvent, "type" | "location">> {}
 
 /**
  * The key of a keydown, or `undefined` when it is not the terminal's (a bare
@@ -49,7 +49,10 @@ export function terminalKey(
   const read = readKey(event, meta, layout);
   if (read.kind !== "key") return undefined;
   // Ctrl with a letter is the letter's control character, Shift or not.
-  return read.key.replace(/^<(C-(?:M-)?)S-([a-z]>)$/u, "<$1$2");
+  const { modifiers, char } = keyParts(read.key);
+  return modifiers.has("C") && /^[a-z]$/u.test(char ?? "")
+    ? withoutModifier(read.key, "S")
+    : read.key;
 }
 
 /**
@@ -70,8 +73,7 @@ function physicalKey(event: KeyLike, layout: BaseKeys): Key | undefined {
     true,
     layout,
   );
-  const plain = chord?.replace("M-", "").replace(/^<(.)>$/u, "$1");
-  return plain === undefined ? undefined : canonicalKey(plain);
+  return chord === undefined ? undefined : withoutModifier(chord, "M");
 }
 
 /**

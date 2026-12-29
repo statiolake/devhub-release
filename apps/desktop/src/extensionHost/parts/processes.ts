@@ -26,8 +26,8 @@
  *   would end every part before its `activate`.
  */
 
-import { programSaid } from "../../model/programSaid.js";
-import { LAST_LINES } from "../../model/restartBudget.js";
+import { stderrEnd } from "../../model/programSaid.js";
+import { lastSaid } from "../../model/restartBudget.js";
 import { failureText } from "../../model/failure.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import { fork, type ChildProcess } from "node:child_process";
@@ -118,7 +118,6 @@ interface Running {
   readonly address: PartAddress;
   readonly child: ChildProcess;
   readonly rpc: RpcPeer;
-  readonly output: string[];
   stopping: boolean;
   readonly exited: Promise<void>;
 }
@@ -152,7 +151,7 @@ export class PartProcesses {
     const init = placed(params.init);
     const hostProgram = canonical(this.#options.hostProgram);
     const address: PartAddress = {
-      extension: init.extension.repository,
+      repository: init.extension.repository,
       role: init.role,
     };
     if (this.#parts.has(partKey(address))) {
@@ -185,13 +184,9 @@ export class PartProcesses {
       detached: true,
       serialization: "json",
     });
-    const output: string[] = [];
+    let output = "";
     const keep = (chunk: string): void => {
-      for (const line of chunk.split("\n")) {
-        if (line.trim() === "") continue;
-        output.push(line);
-        if (output.length > LAST_LINES) output.shift();
-      }
+      output = stderrEnd(output, chunk);
     };
     child.stdout?.setEncoding("utf8").on("data", keep);
     child.stderr?.setEncoding("utf8").on("data", keep);
@@ -201,50 +196,53 @@ export class PartProcesses {
       timeoutMs: PART_CALL_TIMEOUT_MS,
     });
     const exited = new Promise<void>((resolve) => {
-      child.on("exit", (code, signal) => {
+      const over = (): void => {
         rpc.close();
         if (this.#parts.get(partKey(address)) === running) {
           this.#parts.delete(partKey(address));
         }
-        if (!running.stopping) {
-          this.#broker?.notify("part/exited", {
-            ...address,
-            code,
-            signal,
-            stderr: output.join("\n"),
-          });
-        }
         resolve();
+      };
+      child.on("exit", (code, signal) => {
+        over();
+        if (running.stopping) return;
+        this.#broker?.notify("part/exited", {
+          ...address,
+          code,
+          signal,
+          stderr: output,
+        });
+      });
+      child.on("error", (error) => {
+        this.#options.log(
+          "error",
+          `${partOf(init.role, init.extension.name)} could not be ${child.pid === undefined ? "started" : "reached"}: ${failureText(error)}`,
+        );
+        // A fork that never ran opens no channel and never exits (its
+        // program or its folder is gone): over now, so its activation fails
+        // with why, and the next start is not refused for it.
+        if (child.pid === undefined) {
+          keep(failureText(error));
+          over();
+        } else rpc.close();
       });
     });
     const running: Running = {
       address,
       child,
       rpc,
-      output,
       stopping: false,
       exited,
     };
     this.#parts.set(partKey(address), running);
-    child.on("error", (error) => {
-      this.#options.log(
-        "error",
-        `${partOf(init.role, init.extension.name)} could not be started: ${failureText(error)}`,
-      );
-      // A fork that never ran opens no channel and may never exit: its
-      // activation fails now, with why, not at the call's timeout.
-      output.push(failureText(error));
-      rpc.close();
-    });
     this.#relay(running);
     try {
       await rpc.request("part/activate", init);
     } catch (failure: unknown) {
       running.stopping = true;
       child.kill("SIGKILL");
-      const said = programSaid(output.join("\n"));
       throw refused(
-        `${partOf(init.role, init.extension.name)} did not activate: ${failureText(failure)}${said === "" ? "" : `\n${said}`}`,
+        `${partOf(init.role, init.extension.name)} did not activate: ${failureText(failure)}${lastSaid(output)}`,
       );
     }
     return null;
@@ -286,7 +284,7 @@ export class PartProcesses {
     const running = this.#parts.get(partKey(address));
     if (running === undefined) {
       throw refused(
-        `${partOf(address.role, address.extension)} is not running in this host`,
+        `${partOf(address.role, address.repository)} is not running in this host`,
       );
     }
     return running;
@@ -294,7 +292,7 @@ export class PartProcesses {
 
   #call(params: PartCallParams): Promise<JsonValue> {
     return this.#target({
-      extension: params.extension,
+      repository: params.repository,
       role: params.to,
     }).rpc.request("part/call", params);
   }
@@ -325,7 +323,7 @@ export class PartProcesses {
     rpc.handle("part/call", (params) =>
       broker().request(
         "part/call",
-        { ...params, extension: address.extension, from: address.role },
+        { ...params, repository: address.repository, from: address.role },
         PART_CALL_TIMEOUT_MS,
       ),
     );

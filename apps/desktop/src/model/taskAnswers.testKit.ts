@@ -9,6 +9,7 @@
  * combinations that have it. A change of an answer is a change of that file.
  */
 
+import { linkId } from "./github.js";
 import { anAnswerDelivery } from "./tasks.testKit.js";
 import { aFailedAct } from "./failedAct.testKit.js";
 import { troubleId, taskId, escalationId } from "./orchestrationIds.js";
@@ -25,6 +26,7 @@ import {
   taskMoment,
   LIMIT_WORDS,
   type OwnHold,
+  SCREENED,
 } from "./taskMoment.testKit.js";
 import {
   dueOf,
@@ -33,18 +35,18 @@ import {
   taskStateOf,
   taskStateWords,
 } from "./taskState.js";
-import { type Trouble } from "./troubles.js";
+import type { Trouble } from "./troubles.js";
 import {
   causeCondition,
   causeOf,
   isStep,
   stepRule,
-  waitMarks,
   waitWords,
   type Cause,
   type NextStep,
   type UnreadWait,
   type Wait,
+  waitKey,
 } from "./wait.js";
 import { holdsEscalation } from "./waitReports.js";
 
@@ -269,14 +271,14 @@ function heldOf(world: World): OwnHold | undefined {
 
 const causeNamed = (name: string): Cause =>
   name.startsWith("card ")
-    ? { kind: "card", key: name.slice("card ".length) }
+    ? { kind: "card", key: linkId(name.slice("card ".length)) }
     : { kind: "no_leader" };
 
 function troublesOf(world: World): readonly Trouble[] {
   const still = {
     subject: taskSubject(taskId(1)),
     kind: "task_stalled",
-    marks: "m",
+    marks: { kind: "failed", act: "send" },
   } as const;
   const elsewhere = { id: troubleId(9), taskId: taskId(2) };
   return [
@@ -293,7 +295,12 @@ function troublesOf(world: World): readonly Trouble[] {
         ]),
     ...(world.reported === "stall" ? [aTrouble(still, elsewhere)] : []),
     ...(world.reported === "other"
-      ? [aTrouble({ ...still, kind: "unseen_words" }, elsewhere)]
+      ? [
+          aTrouble(
+            { ...still, kind: "unseen_words", marks: "failed" },
+            elsewhere,
+          ),
+        ]
       : []),
   ];
 }
@@ -348,15 +355,15 @@ function momentOf(world: World): TaskMoment {
     escalations: [
       ...(world.before === "escalation" ? [anEscalation()] : []),
       ...(world.unshown === "draft"
-        ? [anEscalation({ id: 2, draft: { by: "a1", at: 0 } } as never)]
+        ? [anEscalation({ id: escalationId(2), draft: {} })]
         : []),
       ...(world.unshown === "screener's" || world.unshown === "leader's"
         ? [
             anEscalation({
-              id: 2,
-              screening: { by: "a1" },
-              ...(world.unshown === "leader's" ? { screener: {} } : {}),
-            } as never),
+              id: escalationId(2),
+              screening: {},
+              ...(world.unshown === "leader's" ? { screener: SCREENED } : {}),
+            }),
           ]
         : []),
     ],
@@ -370,7 +377,7 @@ function momentOf(world: World): TaskMoment {
   if (!world.stood) return moment;
   const { on } = nextOf({ ...moment, troubles: [] });
   return isStep(on)
-    ? { ...moment, stood: { on: waitMarks(on), ms: stepRule(on).limit } }
+    ? { ...moment, stood: { on: waitKey(on), ms: stepRule(on).limitMs } }
     : moment;
 }
 
@@ -389,7 +396,7 @@ function dueWords(moment: TaskMoment): string {
   if (due === undefined) return "-";
   const on: Wait = due.on;
   if (due.overdue)
-    return `REPORT ${waitMarks(causeOf(on, moment.now.leader !== undefined) ?? on)}${holdsEscalation(on) ? ", its escalation first" : ""}`;
+    return `REPORT ${waitKey(causeOf(on, moment.now.leader !== undefined) ?? on)}${holdsEscalation(on) ? ", its escalation first" : ""}`;
   if (isStep(on)) return stepWords(on);
   switch (on.kind) {
     case "retry":

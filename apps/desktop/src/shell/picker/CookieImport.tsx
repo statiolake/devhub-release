@@ -28,12 +28,15 @@
  * the keyboard does.
  */
 
+import { hasTypedWords } from "../../model/listFilter";
+import { isImeComposing } from "../../model/ime";
+import { isAlone } from "../../model/keyPress";
 import { clamp } from "../../model/clamp";
 import { toggled } from "../../model/toggled";
 import { grouped } from "../../model/amounts";
 import { stepTo } from "../accessibility/roleKeys";
 import { useRef, useState } from "react";
-import type { ModalRequest } from "../../ipc/modals";
+import type { ModalShows } from "../../ipc/modals";
 import { Dialog } from "../components/shell/Dialog";
 import {
   type CookieSiteRow,
@@ -55,13 +58,10 @@ import { useInitialFocus } from "./initialFocus";
 const otherKind = (kind: ImportKind): ImportKind =>
   kind === "cookies" ? "passwords" : "cookies";
 
-const KEPT_APART = "銀行・金融、メール、ログイン・認証のサイトは、";
+const KEPT_APART = `${Object.values(SENSITIVE_LABELS).join("、")}のサイトは、`;
 
 export interface CookieImportProps
-  extends Omit<
-    Extract<ModalRequest, { readonly kind: "cookie-import" }>,
-    "kind" | "importId"
-  > {
+  extends Omit<ModalShows<"cookie-import">, "importId"> {
   /** What is checked: 「取り込む」. */
   readonly onImport: (choice: ImportChoice) => void;
   readonly onCancel: () => void;
@@ -78,6 +78,8 @@ const AFTER_NO: Readonly<Record<ImportKind, string>> = {
   cookies: ` ${IMPORT_KIND_LABELS.cookies}`,
   passwords: IMPORT_KIND_LABELS.passwords,
 };
+
+const FILTER_SITES = "サイトを絞り込む";
 
 export function CookieImport({
   source,
@@ -107,8 +109,7 @@ export function CookieImport({
   });
   const boxes = useRef(new Map<string, HTMLInputElement>());
   const field = useInitialFocus<HTMLInputElement>();
-  const needle = filter.trim().toLowerCase();
-  const shown = sites.filter((row) => row.site.includes(needle));
+  const shown = sites.filter((row) => hasTypedWords(filter, row.site));
   const isOn = (row: CookieSiteRow, kind: ImportKind) =>
     row[kind] > 0 && checked[chosenBy(row, kind)].has(cookieRowKey(row));
   const offer = importOffer(sites);
@@ -232,15 +233,20 @@ export function CookieImport({
           ref={field}
           className="mac-field cookie-import-filter"
           type="search"
-          placeholder="サイトを絞り込む"
-          aria-label="サイトを絞り込む"
+          placeholder={FILTER_SITES}
+          aria-label={FILTER_SITES}
           value={filter}
           onChange={(event) => {
             setFilter(event.target.value);
             setActive({ row: 0, kind: active.kind });
           }}
           onKeyDown={(event) => {
-            if (event.key === "ArrowDown") {
+            // The input method's list of candidates takes the arrows first.
+            if (
+              event.key === "ArrowDown" &&
+              isAlone(event) &&
+              !isImeComposing(event.nativeEvent)
+            ) {
               event.preventDefault();
               move(currentRow, active.kind);
             }
@@ -348,7 +354,8 @@ export function CookieImport({
                       // A grid: over the columns to the row's other box,
                       // and over the rows as in any list, out at the top to
                       // the field.
-                      const to = stepTo(event.key, index, shown.length);
+                      if (!isAlone(event)) return;
+                      const to = stepTo(event, index, shown.length);
                       if (event.key === "ArrowUp" && index === 0) {
                         event.preventDefault();
                         field.current?.focus();

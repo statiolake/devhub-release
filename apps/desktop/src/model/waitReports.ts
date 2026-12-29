@@ -17,12 +17,15 @@
  */
 
 import { quoted } from "./markdownQuote.js";
-import { taskMark, taskTag } from "./orchestrationIds.js";
+import { taskMark, taskTag, type TitledTask } from "./orchestrationIds.js";
 import { CARD_ACCESS_WORDS } from "./projectStatus.js";
 import { cutTo } from "./cutText.js";
-import type { Task } from "./tasks.js";
 import { MINUTE_MS } from "./clock.js";
-import { skippedList, type SkippedProfile } from "./orchestratorPurposes.js";
+import {
+  purposePlace,
+  skippedList,
+  type PurposePick,
+} from "./orchestratorPurposes.js";
 import type { RowKind } from "./condition.js";
 import { clockTime } from "./clockTime.js";
 import { TITLE_LIMIT } from "./escalationChecks.js";
@@ -58,9 +61,11 @@ import {
 
 const TRIED_HEADING = "## DevHub が試したこと";
 
-/** What brings a leader's turn on sooner than the limits of its profiles do. */
-export const ADD_A_PROFILE =
-  "急ぐなら、設定ウインドウの Orchestrator の「… のプロファイル」に別の CLI のプロファイルを足してください。";
+/**
+ * What brings a held delivery on sooner than the limits of its profiles do: the
+ * one purpose a delivery has (`deliveryPurpose`) is a gate's check.
+ */
+export const ADD_A_PROFILE = `急ぐなら、${purposePlace("gate_checker")}に別の CLI のプロファイルを足してください。`;
 
 /** How the open report on a cause has a task: in `Trouble.tasks`, or in `Trouble.resting`. */
 export type OnCause = "stands" | "rests";
@@ -146,14 +151,17 @@ export interface Tried {
   readonly stood?: number;
 }
 
+/** A wait of a task's own that stands still: a step DevHub or its member has to take, or an act tried again. */
+export type OwnWait = NextStep | Extract<Wait, { readonly kind: "retry" }>;
+
 /**
  * The report on a task that waits on `on`, overdue and its own (`causeOf`): that it stands still and why,
  * what was tried, and what the person can do — each button's act included.
  * `reason`: the failure it quotes.
  */
 export function ownReport(
-  task: Pick<Task, "id" | "title">,
-  on: NextStep | Extract<Wait, { readonly kind: "retry" }>,
+  task: TitledTask,
+  on: OwnWait,
   tried: Tried,
   shown: Pick<ReportWords, "now">,
 ): Pick<Trouble, "title" | "markdown" | "reason"> {
@@ -229,17 +237,14 @@ export interface CauseReading {
   /** The person said that they know (`Trouble.seen`): it offers that no more. */
   readonly seen: boolean;
   /** The tasks it stops, by number. */
-  readonly tasks: readonly Pick<Task, "id" | "title">[];
+  readonly tasks: readonly TitledTask[];
   /** `github`, `card`: the reads that failed on it, any order. */
   readonly failed: readonly FailedAct[];
   /** `card`: its URL. */
   readonly url?: string | undefined;
   /** `no_profile`: until when, and what each profile tried is out for. */
   readonly profiles?:
-    | {
-        readonly until?: number | undefined;
-        readonly skipped: readonly SkippedProfile[];
-      }
+    | Pick<Extract<PurposePick, { kind: "exhausted" }>, "until" | "skipped">
     | undefined;
   readonly now: number;
 }
@@ -279,7 +284,7 @@ function causeText(
       return {
         title: stoppedBecause(cause),
         what: "カードの今の状態を GitHub から読めないので、DevHub は次のことを決められません。",
-        can: "GitHub の稼働状況、このコンピュータから GitHub への接続（プロキシ、VPN）、トークンの期限を確かめてください。読めるようになれば DevHub が続きを進め、この報告はひとりでに閉じます。",
+        can: "GitHub の稼働状況、このマシンから GitHub への接続（プロキシ、VPN）、トークンの期限を確かめてください。読めるようになれば DevHub が続きを進め、この報告はひとりでに閉じます。",
         retry: "止まっているタスクすべてのカードを、いまもう一度読む。",
       };
     case "card":

@@ -3,15 +3,25 @@
  * from the protocol's `ThreadItem`.
  */
 
+import { Place } from "../../../../model/place.js";
 import { isJsonObject, type JsonValue } from "../../../../model/jsonValue.js";
+import { dataUrlOf } from "../../../../model/bytes.js";
 import type { Reader } from "./reader.js";
 import type { UnreadFields } from "../fieldReader.js";
-import type { ImageRef } from "../../../../model/conversation.js";
+import {
+	imageAtPath,
+	imageAtUrl,
+	imageOfBytes,
+	type FileDiff,
+	type ImageRef,
+} from "../../../../model/conversation.js";
 import { ProtocolMismatch } from "../protocolAdapter.js";
 import type { ThreadItem } from "./protocol/v2/ThreadItem.js";
 import type { FileUpdateChange } from "./protocol/v2/FileUpdateChange.js";
 import type { CollabAgentStatus } from "./protocol/v2/CollabAgentStatus.js";
 import type { SleepItem } from "./protocol/SleepItem.js";
+import type { WebSearchItem } from "./protocol/WebSearchItem.js";
+import type { ImageGenerationItem } from "./protocol/ImageGenerationItem.js";
 
 type Of<T extends ThreadItem["type"]> = Extract<ThreadItem, { type: T }>;
 
@@ -115,20 +125,15 @@ export type Item =
 			Of<"subAgentActivity">,
 			"type" | "id" | "kind" | "agentThreadId" | "agentPath"
 	  >
-	| {
+	| (Pick<WebSearchItem, "id" | "query"> & {
 			readonly type: "webSearch";
-			readonly id: string;
-			readonly query: string;
 			/** The page opened or searched in, for a search that is not a query. */
 			readonly url: string | null;
 			readonly results: JsonValue;
-	  }
-	| {
+	  })
+	/** `status` is upstream's word, which it keeps open: `generating`, `completed`, `failed`… */
+	| (Pick<ImageGenerationItem, "id" | "status" | "revisedPrompt"> & {
 			readonly type: "imageGeneration";
-			readonly id: string;
-			/** Upstream's word, which it keeps open: `generating`, `completed`, `failed`… */
-			readonly status: string;
-			readonly revisedPrompt: string | null;
 			/** Where Codex saved the image, on the Agent's machine. */
 			readonly savedPath: string | null;
 			/** The image itself, base64, when Codex hands it over. */
@@ -136,7 +141,7 @@ export type Item =
 			readonly fileId: string | null;
 			/** Why it failed: the kind (`usageLimitExceeded`), when it did. */
 			readonly failure: string | null;
-	  }
+	  })
 	| Pick<SleepItem & { readonly type: "sleep" }, "type" | "id" | "durationMs">
 	| Pick<Of<"imageView">, "type" | "id" | "path">
 	| Pick<Of<"enteredReviewMode">, "type" | "id" | "review">
@@ -174,7 +179,7 @@ export type CodexFileChange = Pick<FileUpdateChange, "path" | "diff"> & {
 export function fileChange(
 	r: Reader,
 	value: unknown,
-	path: string,
+	path: Place,
 ): CodexFileChange {
 	const o = r.fields(value, path);
 	return {
@@ -182,16 +187,16 @@ export function fileChange(
 		diff: r.string(o, "diff", path),
 		// A kind DevHub does not know still changed the file.
 		kind: r.known(
-			r.fields(o["kind"], `${path}.kind`),
+			r.fields(o["kind"], path.at("kind")),
 			"type",
-			`${path}.kind`,
+			path.at("kind"),
 			["add", "delete", "update"],
 			"update",
 		),
 	};
 }
 
-function userInput(r: Reader, value: unknown, path: string): UserMessageInput {
+function userInput(r: Reader, value: unknown, path: Place): UserMessageInput {
 	const o = r.fields(value, path);
 	const type = r.string(o, "type", path);
 	switch (type) {
@@ -201,16 +206,18 @@ function userInput(r: Reader, value: unknown, path: string): UserMessageInput {
 			const url = r.nullableString(o, "url", path);
 			// An image the OpenAI file store holds: named, not drawable here.
 			if (url === null) {
-				return pictureFile(r.string(o, "fileId", path));
+				return {
+					type: "image",
+					image: imageAtPath(r.string(o, "fileId", path)),
+				};
 			}
 			return {
 				type: "image",
 				image: imageAt(url),
 			};
 		}
-		case "localImage": {
-			return pictureFile(r.string(o, "path", path));
-		}
+		case "localImage":
+			return { type: "image", image: imageAtPath(r.string(o, "path", path)) };
 		default:
 			return {
 				type: "other",
@@ -257,7 +264,7 @@ function isItemType(type: string): type is ThreadItem["type"] {
  * reads is `unreadable`, not a mismatch: the rest of the turn, and of a
  * resumed thread's history, still reads.
  */
-export function item(r: Reader, value: unknown, path: string): Item {
+export function item(r: Reader, value: unknown, path: Place): Item {
 	try {
 		return readItem(r, value, path);
 	} catch (error) {
@@ -273,7 +280,7 @@ export function item(r: Reader, value: unknown, path: string): Item {
 	}
 }
 
-function readItem(r: Reader, value: unknown, path: string): Item {
+function readItem(r: Reader, value: unknown, path: Place): Item {
 	const o = r.fields(value, path);
 	const type = r.string(o, "type", path);
 	const id = r.string(o, "id", path);
@@ -330,9 +337,9 @@ function readItem(r: Reader, value: unknown, path: string): Item {
 					error === null || error === undefined
 						? null
 						: r.string(
-								r.fields(error, `${path}.error`),
+								r.fields(error, path.at("error")),
 								"message",
-								`${path}.error`,
+								path.at("error"),
 							),
 			};
 		}
@@ -361,10 +368,10 @@ function readItem(r: Reader, value: unknown, path: string): Item {
 			const states =
 				o["agentsStates"] === undefined || o["agentsStates"] === null
 					? {}
-					: r.fields(o["agentsStates"], `${path}.agentsStates`);
+					: r.fields(o["agentsStates"], path.at("agentsStates"));
 			const agentsStates: Record<string, CollabAgentStatus | null> = {};
 			for (const [threadId, state] of Object.entries(states)) {
-				const at = `${path}.agentsStates.${threadId}`;
+				const at = path.at("agentsStates").at(threadId);
 				agentsStates[threadId] = r.known(
 					r.fields(state, at),
 					"status",
@@ -421,9 +428,9 @@ function readItem(r: Reader, value: unknown, path: string): Item {
 					failure === null || failure === undefined
 						? null
 						: (r.nullableString(
-								r.fields(failure, `${path}.failure`),
+								r.fields(failure, path.at("failure")),
 								"type",
-								`${path}.failure`,
+								path.at("failure"),
 							) ?? "failed"),
 			};
 		}
@@ -452,30 +459,12 @@ function readItem(r: Reader, value: unknown, path: string): Item {
  * can be sent again; any other is a place.
  */
 export function imageAt(url: string): ImageRef {
-	const inline = /^data:([^;,]+);base64,(.*)$/su.exec(url);
-	return inline === null
-		? { mediaType: "image/*", source: { kind: "url", url }, label: url }
-		: {
-				mediaType: inline[1]!,
-				source: { kind: "data", base64: inline[2]! },
-				label: "image",
-			};
-}
-
-/** A picture sent as a file. */
-function pictureFile(path: string): UserMessageInput {
-	return {
-		type: "image",
-		image: {
-			mediaType: "image/*",
-			source: { kind: "file", path },
-			label: path,
-		},
-	};
+	const inline = dataUrlOf(url);
+	return inline?.base64 !== true || inline.mediaType === ""
+		? imageAtUrl(url)
+		: imageOfBytes(inline.mediaType, inline.body);
 }
 
 /** `changes` as the drawn entry and the request card hold them. */
-export const fileDiffs = (
-	changes: readonly CodexFileChange[],
-): { readonly path: string; readonly unifiedDiff: string }[] =>
+export const fileDiffs = (changes: readonly CodexFileChange[]): FileDiff[] =>
 	changes.map(({ path, diff }) => ({ path, unifiedDiff: diff }));

@@ -6,8 +6,7 @@
 import { stringsIn } from "../../../../model/record.js";
 import { isJsonObject, type JsonValue } from "../../../../model/jsonValue.js";
 import type { SandboxPolicy } from "./protocol/v2/SandboxPolicy.js";
-import type { AskForApproval } from "./protocol/v2/AskForApproval.js";
-import type { ApprovalsReviewer } from "./protocol/v2/ApprovalsReviewer.js";
+import type { TurnStartParams } from "./protocol/v2/TurnStartParams.js";
 import { CODEX_MODES } from "../../../../model/cliDefaults.js";
 
 /**
@@ -19,21 +18,16 @@ import { CODEX_MODES } from "../../../../model/cliDefaults.js";
 export const WORKSPACE_PROFILE = "devhub";
 
 /** What the person's `[sandbox_workspace_write]` gives a workspace-write sandbox beside the folder. */
-export interface WorkspaceWrite {
-	/** Folders it may write in too. */
-	readonly roots: readonly string[];
-	readonly network: boolean;
-	/** Without `/tmp`, and without `$TMPDIR`. */
-	readonly withoutSlashTmp: boolean;
-	readonly withoutTmpdir: boolean;
-}
+export type WorkspaceWrite = Readonly<
+	Omit<Extract<SandboxPolicy, { type: "workspaceWrite" }>, "type">
+>;
 
 /** What a configuration without any gives. */
 export const NOTHING_MORE: WorkspaceWrite = {
-	roots: [],
-	network: false,
-	withoutSlashTmp: false,
-	withoutTmpdir: false,
+	writableRoots: [],
+	networkAccess: false,
+	excludeSlashTmp: false,
+	excludeTmpdirEnvVar: false,
 };
 
 /** `-c` defining it, with `keepOut` read-only and all `workspace` says. */
@@ -44,8 +38,8 @@ export function workspaceProfile(
 	const table = (entries: readonly (readonly [string, string])[]) =>
 		`{${entries.map(([key, value]) => `${JSON.stringify(key)}=${value}`).join(",")}}`;
 	const filesystem = [
-		...(workspace.withoutSlashTmp ? [":slash_tmp"] : []),
-		...(workspace.withoutTmpdir ? [":tmpdir"] : []),
+		...(workspace.excludeSlashTmp ? [":slash_tmp"] : []),
+		...(workspace.excludeTmpdirEnvVar ? [":tmpdir"] : []),
 		...keepOut,
 	].map((path) => [path, '"read"'] as const);
 
@@ -53,15 +47,15 @@ export function workspaceProfile(
 		"-c",
 		`permissions.${WORKSPACE_PROFILE}=${table([
 			["extends", '":workspace"'],
-			...(workspace.roots.length === 0
+			...(workspace.writableRoots.length === 0
 				? []
 				: [
 						[
 							"workspace_roots",
-							table(workspace.roots.map((root) => [root, "true"])),
+							table(workspace.writableRoots.map((root) => [root, "true"])),
 						] as const,
 					]),
-			...(workspace.network
+			...(workspace.networkAccess
 				? [["network", table([["enabled", "true"]])] as const]
 				: []),
 			...(filesystem.length === 0
@@ -71,13 +65,13 @@ export function workspaceProfile(
 	];
 }
 
-interface CodexMode {
-	readonly id: string;
-	readonly label: string;
-	readonly approvalPolicy: AskForApproval;
-	readonly approvalsReviewer: ApprovalsReviewer;
-	readonly sandboxPolicy: SandboxPolicy;
-}
+/** A choice of the mode picker, and what `turn/start` is given for it. */
+type CodexMode = Pick<(typeof CODEX_MODES)[number], "id" | "label"> & {
+	readonly [K in
+		| "approvalPolicy"
+		| "approvalsReviewer"
+		| "sandboxPolicy"]: NonNullable<TurnStartParams[K]>;
+};
 
 /** `policy` with all `workspace` says, where it is the workspace-write one. */
 export function withWorkspace(
@@ -85,13 +79,7 @@ export function withWorkspace(
 	workspace: WorkspaceWrite,
 ): SandboxPolicy {
 	if (policy.type !== "workspaceWrite") return policy;
-	return {
-		type: "workspaceWrite",
-		writableRoots: [...workspace.roots],
-		networkAccess: workspace.network,
-		excludeTmpdirEnvVar: workspace.withoutTmpdir,
-		excludeSlashTmp: workspace.withoutSlashTmp,
-	};
+	return { type: "workspaceWrite", ...workspace };
 }
 
 /** The sandbox policy of each of Codex's sandbox modes, as `turn/start` takes it. */
@@ -101,10 +89,7 @@ const SANDBOX_POLICIES: Readonly<
 	"read-only": { type: "readOnly", networkAccess: false },
 	"workspace-write": {
 		type: "workspaceWrite",
-		writableRoots: [],
-		networkAccess: false,
-		excludeTmpdirEnvVar: false,
-		excludeSlashTmp: false,
+		...NOTHING_MORE,
 	},
 	"danger-full-access": { type: "dangerFullAccess" },
 };
@@ -126,12 +111,11 @@ export const MODE_TURNS: readonly CodexMode[] = CODEX_MODES.map((mode) => ({
 export function workspaceOf(sandbox: JsonValue): WorkspaceWrite | undefined {
 	if (!isJsonObject(sandbox) || sandbox.type !== "workspaceWrite")
 		return undefined;
-	const roots = sandbox.writableRoots;
 	return {
-		roots: stringsIn(roots),
-		network: sandbox.networkAccess === true,
-		withoutSlashTmp: sandbox.excludeSlashTmp === true,
-		withoutTmpdir: sandbox.excludeTmpdirEnvVar === true,
+		writableRoots: [...stringsIn(sandbox.writableRoots)],
+		networkAccess: sandbox.networkAccess === true,
+		excludeSlashTmp: sandbox.excludeSlashTmp === true,
+		excludeTmpdirEnvVar: sandbox.excludeTmpdirEnvVar === true,
 	};
 }
 

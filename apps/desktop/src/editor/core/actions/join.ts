@@ -22,15 +22,16 @@
  * `joinLines`.
  */
 
+import type { LineSpan } from "../lineSpans";
 import type { ChangeContext, EditRef } from "../context";
 import { formatSettings } from "../options/formatoptions";
 import { defineAction } from "../registry";
 import { joinRules, joinStep } from "../textFormat";
 import { toStartOf } from "../change";
+import { lineEnd } from "../buffer";
+import { charRange } from "../targets";
 
-interface Join {
-  readonly first: number;
-  readonly last: number;
+interface Join extends LineSpan {
   /** The cursors (indexes) that joined these lines. */
   readonly cursors: number[];
 }
@@ -53,34 +54,54 @@ function spans(ctx: ChangeContext, requests: readonly JoinRequest[]): Join[] {
   );
   for (const { line, cursor, count, clamp } of order) {
     const join = Math.max(2, count);
-    let last = line + join - 1;
-    if (last > lines) {
-      if (clamp) last = lines;
+    let end = line + join - 1;
+    if (end > lines) {
+      if (clamp) end = lines;
       else continue;
     }
-    if (last <= line) continue;
+    if (end <= line) continue;
     const previous = joins[joins.length - 1];
-    if (previous && line <= previous.last) {
+    if (previous && line <= previous.end) {
       joins[joins.length - 1] = {
-        first: previous.first,
-        last: Math.max(previous.last, last),
+        start: previous.start,
+        end: Math.max(previous.end, end),
         cursors: [...previous.cursors, cursor],
       };
-    } else joins.push({ first: line, last, cursors: [cursor] });
+    } else joins.push({ start: line, end, cursors: [cursor] });
   }
   return joins;
 }
 
-/** Lines `first`..`last` joined as `rules` say (`:join`'s too): the edit at the last join. */
-export function joinRun(
+/**
+ * Each of `runs` joined into one line as `J` (`spaces`) or `gJ` does, for
+ * `:join` too: the edit at the last join of each. `'[` is at the first join,
+ * `']` at the end of the line.
+ */
+export function joinRuns(
+  ctx: ChangeContext,
+  runs: readonly LineSpan[],
+  spaces: boolean,
+): EditRef[] {
+  const rules = joinRules(formatSettings(ctx), spaces);
+  const edits = runs.map((run) => joinRun(ctx, run, rules));
+  ctx.markChanged((after) =>
+    edits.map(({ start }) => {
+      const at = toStartOf(start)(after);
+      return charRange(at, lineEnd(after.buffer, at.lineNumber));
+    }),
+  );
+  return edits.map(({ end }) => end);
+}
+
+/** The lines of `run` joined as `rules` say: the edits at the first join and the last. */
+function joinRun(
   ctx: Pick<ChangeContext, "buffer" | "edit">,
-  first: number,
-  last: number,
+  run: LineSpan,
   rules: ReturnType<typeof joinRules>,
-): EditRef | undefined {
-  let joined = ctx.buffer.getLineContent(first);
-  let atEnd: EditRef | undefined;
-  for (let line = first; line < last; line++) {
+): { readonly start: EditRef; readonly end: EditRef } {
+  let joined = ctx.buffer.getLineContent(run.start);
+  const edits: EditRef[] = [];
+  for (let line = run.start; line < run.end; line++) {
     const next = ctx.buffer.getLineContent(line + 1);
     const { drop, separator } = joinStep(
       joined,
@@ -88,18 +109,20 @@ export function joinRun(
       next,
       rules,
     );
-    atEnd = ctx.edit(
-      {
-        startLineNumber: line,
-        startColumn: ctx.buffer.getLineMaxColumn(line),
-        endLineNumber: line + 1,
-        endColumn: drop + 1,
-      },
-      separator,
+    edits.push(
+      ctx.edit(
+        {
+          startLineNumber: line,
+          startColumn: ctx.buffer.getLineMaxColumn(line),
+          endLineNumber: line + 1,
+          endColumn: drop + 1,
+        },
+        separator,
+      ),
     );
     joined += separator + next.slice(drop);
   }
-  return atEnd;
+  return { start: edits[0], end: edits[edits.length - 1] };
 }
 
 /**
@@ -116,13 +139,10 @@ export function joinLines(
     ctx.fail();
     return;
   }
-  const rules = joinRules(formatSettings(ctx), spaces);
-  for (const { first, last, cursors } of joins) {
-    const edit = joinRun(ctx, first, last, rules) as EditRef;
-    for (const cursor of cursors) {
+  joinRuns(ctx, joins, spaces).forEach((edit, i) => {
+    for (const cursor of joins[i].cursors)
       ctx.placeCursor(cursor, toStartOf(edit));
-    }
-  }
+  });
 }
 
 function ofCursors(ctx: ChangeContext, count: number): JoinRequest[] {

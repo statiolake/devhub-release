@@ -27,6 +27,7 @@ import type {
   Page,
   PageNode,
   PageNotice,
+  PaneResult,
   PartRole,
   RevealTarget,
   ServerLaunch,
@@ -34,10 +35,14 @@ import type {
   WorkspaceInfo,
 } from "../../../../../packages/extension-api/devhub.js";
 import type { PartInit } from "../../ipc/extensionBroker.js";
-import { RPC_ERRORS, RpcError } from "../../ipc/extensionHost.js";
 import {
-  BROKER_MESSAGES,
+  type PermissionRefusal,
+  RPC_ERRORS,
+  RpcError,
+} from "../../ipc/extensionHost.js";
+import {
   API_MEMBERS,
+  messagesFor,
   type ApiMemberName,
 } from "../../model/extensions/apiMembers.js";
 import { isCapability } from "../../model/extensions/capabilities.js";
@@ -78,7 +83,7 @@ type Callback = (...args: never[]) => unknown;
 export function partError(failure: unknown): unknown {
   if (failure instanceof RpcError && failure.code === RPC_ERRORS.permission) {
     const data = failure.data as
-      | { capability?: unknown; hostsLine?: unknown }
+      | Partial<Record<keyof PermissionRefusal, unknown>>
       | undefined;
     const capability =
       typeof data?.capability === "string" && isCapability(data.capability)
@@ -102,13 +107,6 @@ function wire(args: readonly unknown[]): JsonValue[] {
   return list.map((value) =>
     value === undefined ? null : (value as JsonValue),
   );
-}
-
-/** The `BROKER_MESSAGES` that answer a member. */
-function messagesFor(member: ApiMemberName): string[] {
-  return Object.entries(BROKER_MESSAGES)
-    .filter(([, entry]) => entry.for === member)
-    .map(([message]) => message);
 }
 
 export class PartContext {
@@ -518,10 +516,9 @@ export class PartContext {
       },
       layout: {
         pane: async (words) =>
-          (await this.#call("layout.pane", [[...words]])) as {
-            readonly message: string;
-            readonly data: Json;
-          },
+          (await this.#call("layout.pane", [
+            [...words],
+          ])) as unknown as PaneResult,
       },
       clipboard: {
         write: async (text) => {

@@ -6,7 +6,7 @@ import {
   isAnswerDigit,
   answerDigit,
   answerKind,
-  Answers,
+  AnswerRow,
   answersByRole,
 } from "../components/shell/Answers";
 import { answerKey } from "../components/shell/answerKey";
@@ -27,9 +27,9 @@ import { registerQuestion } from "../window/questionHere";
 import {
   type BrowserDialogSubject,
   type BrowserPromptWire,
-  type PageHostAction,
 } from "../../ipc/pageHost";
 import { siteHost } from "../../model/browserAddress";
+import type { BrowserPaneProps } from "./BrowserPage";
 
 /**
  * What a site, or a link to another app, asks the person — a permission,
@@ -54,7 +54,7 @@ export function BrowserQuestion(asked: Asked) {
 /** A question, and the pane it is asked in. */
 interface Asked {
   readonly prompt: BrowserPromptWire;
-  readonly act: (action: PageHostAction) => void;
+  readonly act: BrowserPaneProps["act"];
   /** Its pane, whose keys can go to it. */
   readonly pane: RefObject<HTMLElement | null>;
   /** Its pane has the keys: the way to it is seen (`pageHost.css`). */
@@ -204,7 +204,7 @@ function PromptAnswers({
   readonly submits?: boolean;
 }) {
   return (
-    <Answers
+    <AnswerRow
       by={answersByRole(
         rows,
         (row) => row.refuses === true,
@@ -248,7 +248,7 @@ function DialogQuestion({
     // What is typed goes with the answer that goes on.
     keys.answer(
       word,
-      subject.dialogType === "prompt" && word === prompt.rows[0]?.word
+      subject.type === "prompt" && word === prompt.rows[0]?.word
         ? text
         : undefined,
     );
@@ -269,18 +269,18 @@ function DialogQuestion({
       }}
     >
       <div className="browser-note-text">
-        {subject.dialogType === "beforeunload" ? (
+        {subject.type === "beforeunload" ? (
           <>
-            <b>{siteHost(subject.origin)}</b>{" "}
+            <b>{siteHost(subject.site)}</b>{" "}
             のページは、離れる前に確かめるよう求めています。入力した内容が失われるかもしれません。
             <span className="browser-question-who">
               離れるを選んだら、もう一度同じ操作をしてください
               （アドレスを入力していたなら DevHub が開き直します）。
             </span>
           </>
-        ) : subject.dialogType === "resend" ? (
+        ) : subject.type === "resend" ? (
           <>
-            このページは、<b>{siteHost(subject.origin)}</b>{" "}
+            このページは、<b>{siteHost(subject.site)}</b>{" "}
             にフォームを送信した答えです。読み込み直すと、同じ内容をもう一度送信し、このページで入力した内容は失われます。
             <span className="browser-question-who">
               注文や登録が二重になることがあります。送信せずに同じアドレスを開くには、アドレスの欄で
@@ -289,7 +289,7 @@ function DialogQuestion({
           </>
         ) : (
           <>
-            <b>{siteHost(subject.origin)}</b> のページからのメッセージ
+            <b>{siteHost(subject.site)}</b> のページからのメッセージ
             <span className="browser-question-message">{subject.message}</span>
           </>
         )}
@@ -299,7 +299,7 @@ function DialogQuestion({
             が答えることもできます。
           </span>
         )}
-        {subject.dialogType === "prompt" ? (
+        {subject.type === "prompt" ? (
           <input
             className="mac-field"
             aria-label="ページへの入力"

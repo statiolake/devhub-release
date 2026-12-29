@@ -17,23 +17,39 @@ import {
   type Unsent,
 } from "../model/draft";
 
+/** Whose words are in the book: a draft of main's, or a field, by its name. */
+export type WrittenIn =
+  | DraftFor
+  | { readonly kind: "field"; readonly name: string };
+
+/** What it is kept by: two are the same when theirs are. */
+export function writtenKey(at: WrittenIn): string {
+  return at.kind === "field" ? at.name : draftKey(at);
+}
+
 const NOTHING: Unsent = { words: "", pictures: [] };
 
 /**
- * By `draftKey`; words typed before main said what their draft has, by their
- * field's name (`Drafts.begin`), until they are part of it.
+ * By `writtenKey`; words typed before main said what their draft has are their
+ * field's (`Drafts.begin`), until they are part of it.
  */
-const book = new Map<string, Unsent>();
+const book = new Map<string, Written>();
 
-function write(key: string, change: Partial<Unsent>): void {
-  const now = { ...(book.get(key) ?? NOTHING), ...change };
+/** What is written, and where. */
+interface Written extends Unsent {
+  readonly at: WrittenIn;
+}
+
+function write(at: WrittenIn, change: Partial<Unsent>): void {
+  const key = writtenKey(at);
+  const now = { ...(book.get(key) ?? NOTHING), ...change, at };
   if (now.words === "" && now.pictures.length === 0) book.delete(key);
   else book.set(key, now);
 }
 
-/** The draft under `key` is `words` on this page; "": none. */
-export function wordsWritten(key: string, words: string): void {
-  write(key, { words });
+/** What is written `at` there is `words` on this page; "": none. */
+export function wordsWritten(at: WrittenIn, words: string): void {
+  write(at, { words });
 }
 
 /** The pictures attached to it here are these now. */
@@ -41,7 +57,7 @@ export function picturesAttached(
   of: DraftFor,
   pictures: readonly DraftPicture[],
 ): void {
-  write(draftKey(of), { pictures });
+  write(of, { pictures });
 }
 
 /** The draft as this page has it. */
@@ -50,8 +66,8 @@ export function draftHere(of: DraftFor): Unsent {
 }
 
 /** Every draft here, those last begun last. */
-export function draftsHere(): readonly (readonly [key: string, Unsent])[] {
-  return [...book];
+export function draftsHere(): readonly Written[] {
+  return [...book.values()];
 }
 
 /** What the draft was for is gone, or it was sent: the page has nothing of it. */

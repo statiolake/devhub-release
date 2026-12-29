@@ -18,7 +18,6 @@
  */
 
 import { type ReactNode } from "react";
-import type { AgentStatus } from "../../model/agentStatus";
 import type {
   OrchestratorBoardWire,
   TaskWire,
@@ -28,6 +27,7 @@ import { whatStands } from "../../model/forMaster";
 import type { TaskStateKind } from "../../model/taskState";
 import { useTurned } from "../motion";
 import { named } from "./named";
+import type { DrawnAgent } from "../../model/drawnAgent";
 
 /** Every state DevHub shows. */
 export type Status =
@@ -105,6 +105,10 @@ const SHAPES: Readonly<Record<string, ReactNode>> = {
   dash: <path d="M4 8h8" />,
 };
 
+/** What an Agent's mark is drawn from: `unread` left out where nothing is known of it. */
+export type AgentMark = Pick<DrawnAgent, "status"> &
+  Partial<Pick<DrawnAgent, "unread">>;
+
 /**
  * An Agent's status as the vocabulary says it. An Agent owed a look is
  * unread where its status says nothing to look at: it is idle, or what it is
@@ -112,10 +116,7 @@ const SHAPES: Readonly<Record<string, ReactNode>> = {
  * from the look it is owed. Any other status already says what to look at, so
  * being unread adds nothing to it.
  */
-export function agentStatus(
-  status: AgentStatus,
-  unread?: AgentStatus | undefined,
-): Status {
+export function agentStatus({ status, unread }: AgentMark): Status {
   switch (status) {
     case "working":
       return "working";
@@ -133,11 +134,8 @@ export function agentStatus(
 }
 
 /** Whether an Agent's mark is the unread one (`agentStatus`). */
-export function unreadShows(
-  status: AgentStatus,
-  unread: AgentStatus | undefined,
-): boolean {
-  return agentStatus(status, unread) === "unread";
+export function unreadShows(agent: AgentMark): boolean {
+  return agentStatus(agent) === "unread";
 }
 
 /** What a task stopped on a trouble it raised is called. */

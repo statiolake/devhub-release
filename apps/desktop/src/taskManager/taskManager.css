@@ -306,8 +306,7 @@ body {
   white-space: nowrap;
 }
 
-/* The indent is a run of guides, one per level, as the Sidebar's tree draws
-   its connector: a hairline down the middle of each step. */
+/* The indent is a run of guides, one per level: a hairline down the middle of each step. */
 .tm-guide {
   position: relative;
   flex: none;

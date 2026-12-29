@@ -43,7 +43,7 @@ import { listenPageDrops } from "../../src/shell/pageDrops/router";
 import { dropPageProps } from "../../src/shell/pageDrops/registry";
 import { allPanes } from "../../src/model/layoutShape";
 import { layOutPixels } from "../../src/model/layoutPlaces";
-import { pageHeld } from "../../src/model/pageKinds";
+import { pageHeld, pageKey, type PageName } from "../../src/model/pageKinds";
 import "../../src/shell/styles/tokens.css";
 // The window's document wears these too: the one picker's look.
 import "../../src/shell/styles/macos.css";
@@ -103,8 +103,7 @@ region.style.pointerEvents = "none";
  */
 const area = () =>
   region.querySelector<HTMLElement>(".devhub-editor-root") ?? region;
-const statusKey = (window: number | string) =>
-  `page:${WORKSPACE}:editor:${String(window)}`;
+const statusKey = (window: PageName) => pageKey(WORKSPACE, "editor", window);
 const bar = document.createElement("div");
 bar.className = "editor-test-status";
 bar.style.cssText =
@@ -112,7 +111,7 @@ bar.style.cssText =
 root.append(bar);
 const barRoot = createRoot(bar);
 /** The bar on the items of the place that has the keys. */
-function drawBar(subject: string | undefined): void {
+function drawBar(subject: PageName | undefined): void {
   barRoot.render(
     <StatusBar
       rect={{ x: 0, y: 0, width: 4000, height: 24 }}
@@ -125,19 +124,22 @@ drawBar(undefined);
 // The Editor pages' notices are said nowhere here (the window's document
 // says them as DevHub's notices): the probe reads what they say
 // (`fileNotices`).
-connectPageNotices({
-  tellPageNotices: () => undefined,
-  onPageNoticePress: () => () => undefined,
-});
+connectPageNotices(
+  {
+    tellPageNotices: () => undefined,
+    onPageNoticePress: () => () => undefined,
+  },
+  () => undefined,
+);
 
 /** Each editor place's slot on screen, by its subject (the window's number). */
-const slots = new Map<string, HTMLElement>();
+const slots = new Map<PageName, HTMLElement>();
 let arrangement: WindowArrangementWire | undefined;
 function layPlaces(): void {
   const layout = treeOf(arrangement, WORKSPACE);
   const tab = layout?.tabs[layout.active];
   const shown = new Map<
-    string,
+    PageName,
     {
       x: number;
       y: number;

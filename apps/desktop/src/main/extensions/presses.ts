@@ -10,6 +10,7 @@
  * what it asks for, for a press of its own.
  */
 
+import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
 import type { ExtensionStatus } from "../../model/extensions/status.js";
 import {
 	isUnderWay,
@@ -17,12 +18,14 @@ import {
 	type ExtensionPressedWire,
 	type ExtensionsWire,
 	type PressOf,
+	type ExtensionStep,
 } from "../../ipc/extensions.js";
 import { extensionNeeds } from "../../model/extensionStanding.js";
 import { failureStack, reasonOf } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
 import type { RunningSettings } from "../shell/runningSettings.js";
 import type { ExtensionService } from "./service.js";
+import { oneAtATime } from "../../model/inTurn.js";
 
 export interface ExtensionPressesPorts {
 	readonly service: Pick<
@@ -41,7 +44,7 @@ export class ExtensionPresses {
 	readonly #ports: ExtensionPressesPorts;
 	/** What was pressed on each, until it is done or put away. */
 	readonly #pressed = new Map<string, ExtensionPressedWire>();
-	#last: Promise<void> = Promise.resolve();
+	readonly #inTurn = oneAtATime();
 	/** GitHub is being asked for what a day has made old. */
 	#looking = false;
 
@@ -101,7 +104,7 @@ export class ExtensionPresses {
 				);
 		for (const { repository, press } of presses) {
 			this.#stands(repository, { press, stands: "waiting" });
-			this.#last = this.#last.then(() => this.#run(repository, press));
+			void this.#inTurn(() => this.#run(repository, press));
 		}
 	}
 
@@ -122,7 +125,7 @@ export class ExtensionPresses {
 	}
 
 	async #run(repository: string, press: ExtensionPress): Promise<void> {
-		const working = (step: "install" | "allow" | "restart") => {
+		const working = (step: ExtensionStep) => {
 			this.#stands(repository, { press, stands: "working", step });
 		};
 		const { service } = this.#ports;
@@ -135,7 +138,10 @@ export class ExtensionPresses {
 				case "install": {
 					this.#checkNamed(repository, press);
 					working("install");
-					const { title, asks } = await service.install(repository, press.tag);
+					const { title, asks } = await service.install({
+						repository,
+						tag: press.tag,
+					});
 					this.#stands(repository, { press, stands: "asks", title, asks });
 					return;
 				}
@@ -149,10 +155,10 @@ export class ExtensionPresses {
 					const row = service.local(repository);
 					if (row !== undefined && extensionNeeds(row.state) === "install") {
 						working("install");
-						await service.install(repository, press.tag);
+						await service.install({ repository, tag: press.tag });
 					}
 					working("allow");
-					await service.allow(repository, press.tag);
+					await service.allow({ repository, tag: press.tag });
 					// Said until the last of those pressed with it is through.
 					this.#stands(repository, { press, stands: "done" });
 					this.#endTogether();
@@ -202,8 +208,8 @@ export class ExtensionPresses {
 			return;
 		}
 		throw new Refusal(
-			`settings.toml names ${named ?? "no version"} of ${repository} now, not ${press.tag}: nothing was changed`,
-			`settings.toml の指定が変わったため、${press.tag} には何もしていません。今の指定を確かめて、もう一度押してください。`,
+			`${SETTINGS_FILE_NAME} names ${named ?? "no version"} of ${repository} now, not ${press.tag}: nothing was changed`,
+			`${SETTINGS_FILE_NAME} の指定が変わったため、${press.tag} には何もしていません。今の指定を確かめて、もう一度押してください。`,
 		);
 	}
 
@@ -212,7 +218,7 @@ export class ExtensionPresses {
 		repository: string,
 		{ tag }: Extract<ExtensionPress, { kind: "allow" }>,
 	): Promise<void> {
-		await this.#ports.service.allow(repository, tag);
+		await this.#ports.service.allow({ repository, tag });
 		if (this.#ports.settings.config.extensions[repository]?.version === tag)
 			return;
 		try {
@@ -231,8 +237,8 @@ export class ExtensionPresses {
 		} catch (error) {
 			const why = reasonOf(error);
 			throw new Refusal(
-				`${repository} ${tag} is installed and allowed, but settings.toml does not name it, so it does not run: ${why.message}`,
-				`${tag} はインストールして許可しましたが、settings.toml の version を書き換えられなかったため、まだ実行されません。${why.shown}`,
+				`${repository} ${tag} is installed and allowed, but ${SETTINGS_FILE_NAME} does not name it, so it does not run: ${why.message}`,
+				`${tag} はインストールして許可しましたが、${SETTINGS_FILE_NAME} の version を書き換えられなかったため、まだ実行されません。${why.shown}`,
 				{ cause: error },
 			);
 		}

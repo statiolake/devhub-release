@@ -4,15 +4,15 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>DevHub design book — DevHub design book</title>
-    <link rel="stylesheet" href="tokens.css" />
-    <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="book.css" />
+    <link rel="stylesheet" href="drawn.css" />
+    <script src="drawn.js"></script>
     <script src="book.js"></script>
   </head>
   <body>
     <main>
       <h1>DevHub design book</h1>
-      <p class="lead">The design language as pictures: every component with its measurements and states, and the whole window composed from them, in light and dark. The rules are in <code>docs/design-language.md</code>; this book is what they look like. Everything here is drawn from one <code>tokens.css</code>.</p>
+      <p class="lead">The design language as pictures: every component with its measurements and states, and the whole window composed from them, in light and dark. The rules are in <code>docs/design-language.md</code>; this book is what they look like. Everything of DevHub’s here is the app’s own: its components, dressed by its own sheets.</p>
       <h2>The ten rules</h2>
       <ol>
         <li><b>The frame is one chrome and draws no line.</b> Title bar, Sidebar, tab strip and the body’s ground are the same surface.</li>
@@ -33,8 +33,7 @@
       <h2>Reading this book</h2>
       <ul>
         <li>The appearance follows the system; the switch at the foot of the contents sets it.</li>
-        <li>Figures are live HTML drawn with the tokens (<code>tokens.css</code>) and primitives (<code>components.css</code>) of this book. A “don’t” is drawn the same way.</li>
-        <li>Icons are stand-in line drawings; the app’s are codicons and DevHub’s own marks.</li>
+        <li>Figures are live HTML: the app’s components as they draw themselves (<code>drawn.js</code>), under the app’s sheets under <code>apps/desktop/src</code>. <code>pnpm book</code> in <code>apps/desktop</code> draws them anew after a component changes. Only the frame, the captions and the text in a terminal or a buffer are the book’s (<code>book.css</code>, <code>book.js</code>). A “don’t” is the same part with what is wrong put on it.</li>
         <li>Fonts are the system’s. On macOS the UI is SF and the code is SF Mono.</li>
       </ul>
     </main>

@@ -13,28 +13,39 @@
  *   link out to the Python it was made from, but runs with the environment
  *   it is in.
  *
- * Each comes with whether it, or a directory above it, is the Workspace's
- * folder, by `[ a -ef b ]` (the same file: no spelling, case or Unicode
- * form of a path counts). A path written above a link is walked as written,
- * so a link in the folder to elsewhere still counts as in it.
+ * Each comes with whether it is in the Workspace's folder, by `[ a -ef b ]`
+ * (the same file: no spelling, case or Unicode form of a path counts). **A
+ * path is in the folder when its text is, when its real place is, or when any
+ * link it passes stands there**: where such a link leads is the folder's to
+ * say, and may be elsewhere tomorrow. The first of the three says it of the
+ * text and the links. What an extension's part is granted is asked by the
+ * same rule (`grantedPlaces`).
  *
  * Every field is NUL-terminated and the run ends with `end`: an answer of
  * another shape, cut short or not ending so is no answer, and the caller
  * counts every target as in an untrusted folder.
  */
 
+import { MAX_LINKS } from "../cli/canonical.js";
+import { megabytes } from "../../model/amounts.js";
+import { notAFolder } from "../../model/failure.js";
 import { isAbsolutePath } from "../../model/pathNames.js";
 import { machineScript, whyFailed } from "../runtime/machineScript.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { Refusal } from "../../model/refusal.js";
+import type { GrantedPlace } from "../../model/extensions/manifest.js";
+import { STDERR_KEPT } from "../../model/programSaid.js";
+
+/** The most the shell run may answer. */
+const MAX_ANSWER_BYTES = 4 << 20;
 
 /** One directory looked at, or why it could not be. */
 export type PlacedDirectory =
 	| {
 			readonly directory: string;
-			/** It is the Workspace's folder or under it. */
+			/** It is in the Workspace's folder (the rule above). */
 			readonly inFolder: boolean;
 	  }
 	| { readonly failed: string };
@@ -81,16 +92,43 @@ realdir() {
 resolve() {
   p=$1; n=0
   while [ -L "$p" ]; do
-    n=$((n + 1)); [ "$n" -gt 40 ] && return 1
+    n=$((n + 1)); [ "$n" -gt ${String(MAX_LINKS)} ] && return 1
     l=$(readlink -- "$p" && echo x) || return 1
     l=\${l%?}; l=\${l%"$nl"}
     [ -n "$l" ] || return 1
     case $l in /*) p=$l ;; *) p=\${p%/*}/$l ;; esac
   done
 }
+through() {
+  in=0
+  [ -z "$folder" ] && return 0
+  rest=$1; at=/; n=0
+  while [ -n "$rest" ]; do
+    c=\${rest%%/*}
+    case $rest in */*) rest=\${rest#*/} ;; *) rest= ;; esac
+    case $c in
+    ''|.) continue ;;
+    ..) at=\${at%/*}; [ -z "$at" ] && at=/; continue ;;
+    esac
+    p=\${at%/}/$c
+    if [ -L "$p" ]; then
+      under "$at"; [ "$in" = 1 ] && return 0
+      n=$((n + 1)); [ "$n" -gt ${String(MAX_LINKS)} ] && return 1
+      l=$(readlink -- "$p" && echo x) || return 1
+      l=\${l%?}; l=\${l%"$nl"}
+      [ -n "$l" ] || return 1
+      case $l in /*) at=/ ;; esac
+      rest=$l/$rest
+    elif [ -d "$p" ]; then at=$p
+    else return 0
+    fi
+  done
+}
 emit() { printf '%s\\0%s\\0' "$1" "$2"; }
 for t; do
-  deepest "$t"; under "$d"; emit "$d" "$in"
+  deepest "$t"; under "$d"
+  if [ "$in" = 1 ] || through "$t"; then emit "$d" "$in"
+  else emit '!' "$t のリンクをたどれませんでした"; fi
   if resolve "$t"; then
     deepest "$p"
     if realdir "$d"; then under "$r"; emit "$r" "$in"; else emit '!' "$d の実際の場所を確かめられませんでした"; fi
@@ -122,22 +160,46 @@ export async function programPlaces(
 		deadline: OperationDeadline.in(30_000),
 		cancel: new CancellationToken(),
 		limits: {
-			stdoutBytes: 4 << 20,
-			stderrBytes: 4096,
+			stdoutBytes: MAX_ANSWER_BYTES,
+			stderrBytes: STDERR_KEPT,
 			overflow: {
 				kind: "fail",
 				failure: () =>
-					new Error("where the programs are answered more than 4 MB"),
+					new Error(
+						`where the programs are answered more than ${megabytes(MAX_ANSWER_BYTES)}`,
+					),
 			},
 		},
 	});
 	if (result.code === NOT_A_FOLDER)
-		throw new Refusal(`${folder} はフォルダではありません。`);
+		throw new Refusal(`${notAFolder(folder)}。`);
 	if (result.code !== 0)
 		throw new Error(
 			`where the programs are could not be read: ${whyFailed(result)}`,
 		);
 	return programPlacesFrom(result.stdout.toString("utf8"), targets.length);
+}
+
+/**
+ * Where each of `paths`, granted to an extension's part on `machine`, is, for
+ * `runsFolderCode`: by the same rule and run. Throws where any cannot be told.
+ */
+export async function grantedPlaces(
+	machine: Pick<Runtime, "exec">,
+	folder: string,
+	paths: readonly string[],
+): Promise<readonly GrantedPlace[]> {
+	return (await programPlaces(machine, folder, paths)).map((three, index) => {
+		const [written, real] = three.map((place) => {
+			if ("failed" in place) throw new Refusal(place.failed);
+			return place;
+		});
+		return {
+			inFolder: three.some((place) => "inFolder" in place && place.inFolder),
+			// The deepest folder that is there is another when it is not.
+			...(written!.directory === paths[index] ? { at: real!.directory } : {}),
+		};
+	});
 }
 
 /** The script's answer for `count` targets, read strictly. Exported for its tests. */
@@ -163,7 +225,7 @@ export function programPlacesFrom(
 			const directory = fields[at] ?? "";
 			const flag = fields[at + 1] ?? "";
 			if (directory === "!") one.push({ failed: flag });
-			else if (!directory.startsWith("/") || (flag !== "0" && flag !== "1"))
+			else if (!isAbsolutePath(directory) || (flag !== "0" && flag !== "1"))
 				throw new Error(
 					`where the programs are was answered with ${JSON.stringify(directory)} (${JSON.stringify(flag)}), not an absolute directory and a flag`,
 				);

@@ -7,6 +7,7 @@
  * that applies at once and says so when it did not.
  */
 
+import { anNpxPackage } from "../model/mcpIdentity.testKit";
 import { aWorkspaceId } from "../model/ids.testKit";
 import { anUntrustedFolder } from "../model/trust.testKit";
 import {
@@ -36,6 +37,7 @@ import { SettingsApp } from "./SettingsApp";
 import { keyInList, testClient, testConfig } from "./settings.testKit";
 import { TrustSection } from "./TrustSection";
 import { Refusal } from "../model/refusal";
+import { subscribeToUnhandled } from "../shell/failure";
 import { installRoleKeys } from "../shell/accessibility/roleKeys";
 
 // As the page's document has them.
@@ -69,6 +71,7 @@ const GRANTS: readonly TrustGrantWire[] = [
   {
     kind: "mcp-server",
     id: "server\0local\0k1",
+    key: "server\0local\0k1",
     machine: THIS_MACHINE,
     server: {
       name: "docs",
@@ -77,19 +80,11 @@ const GRANTS: readonly TrustGrantWire[] = [
         transport: "stdio",
         command: "npx",
         args: ["-y", "@acme/docs@1.2.0"],
-        package: {
-          launcher: "npx",
-          ecosystem: "npm",
-          spec: "@acme/docs@1.2.0",
-          name: "@acme/docs",
-          pinned: true,
-          resolved: {
-            kind: "resolved",
-            version: "1.2.0",
-            digest: "sha512-AbCdEfGhIjKlMnOp",
-            from: "npm view",
-          },
-        },
+        env: [],
+        package: anNpxPackage("@acme/docs@1.2.0", {
+          version: "1.2.0",
+          digest: "sha512-AbCdEfGhIjKlMnOp",
+        }),
       },
     },
     grantedAt: "2026-11-30T09:00:00.000Z",
@@ -103,6 +98,7 @@ const GRANTS: readonly TrustGrantWire[] = [
   {
     kind: "mcp-server",
     id: "server\0local\0k2",
+    key: "server\0local\0k2",
     machine: THIS_MACHINE,
     server: {
       name: "tool",
@@ -111,6 +107,7 @@ const GRANTS: readonly TrustGrantWire[] = [
         transport: "stdio",
         command: "./bin/tool",
         args: [],
+        env: [],
         binary: {
           kind: "hashed",
           path: "/Users/me/src/app/bin/tool",
@@ -151,7 +148,7 @@ function fakeTrust(
     machines: () =>
       Promise.resolve([
         { id: THIS_MACHINE, label: "このマシン" },
-        { id: machineOfHost("box"), label: "box（SSH）" },
+        { id: machineOfHost("box"), label: "SSH: box" },
       ]),
     browse: vi.fn((machine: MachineId, path?: string) =>
       Promise.resolve({
@@ -285,7 +282,7 @@ describe("Settings ▸ Trust", () => {
       [
         {
           machine: THIS_MACHINE,
-          folder: "/home/user/api",
+          root: "/home/user/api",
           programs: ["filter.f.clean", "hooks/post-checkout"],
         },
       ],
@@ -333,7 +330,7 @@ describe("Settings ▸ Trust", () => {
     expect(options()[0]!.style.getPropertyValue("--depth")).toBe("0");
     expect(
       screen.getAllByRole("presentation").map((heading) => heading.textContent),
-    ).toEqual(["このマシン", "MCP サーバー · このマシン", "box（SSH）"]);
+    ).toEqual(["このマシン", "MCP サーバー · このマシン", "SSH: box"]);
     const machineRow = () =>
       screen.getByText("マシン").closest(".sf-row")?.textContent;
     expect(machineRow()).toBe("マシンlocalこのマシン");
@@ -349,7 +346,7 @@ describe("Settings ▸ Trust", () => {
       screen.getByText("1.2.0 · sha512:AbCdEfGhIjKl… · npm view から"),
     ).toBeInTheDocument();
     keyInList("End");
-    expect(machineRow()).toBe("マシンssh:boxbox（SSH）");
+    expect(machineRow()).toBe("マシンssh:boxSSH: box");
     expect(screen.getByText("DevHub が日時を記録する前")).toBeInTheDocument();
   });
 
@@ -367,6 +364,13 @@ describe("Settings ▸ Trust", () => {
     expect(options()).toHaveLength(1);
     fireEvent.change(filter, { target: { value: "app/.git" } });
     expect(options()).toHaveLength(1);
+    // Each word of it, in any order, and Return goes to what is found.
+    fireEvent.change(filter, { target: { value: "1.2.0 DOCS" } });
+    expect(options()).toHaveLength(1);
+    fireEvent.keyDown(filter, { key: "Enter" });
+    expect(options()[0]).toHaveFocus();
+    fireEvent.keyDown(filter, { key: "Escape" });
+    expect(filter).toHaveValue("");
     fireEvent.change(filter, { target: { value: "nowhere" } });
     expect(screen.queryAllByRole("option")).toHaveLength(0);
     expect(screen.getByText("一致するものはありません")).toBeInTheDocument();
@@ -441,6 +445,33 @@ describe("Settings ▸ Trust", () => {
       "the file is read-only",
     );
     expect(options()).toHaveLength(5);
+    // It was of that one, and is not said of the next.
+    fireEvent.click(options()[1]!);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says a revoke that failed once another is selected by the window, not under that one", async () => {
+    const trust = fakeTrust(GRANTS);
+    let fail: (why: Error) => void = () => undefined;
+    const revoke = () =>
+      new Promise<void>((_, reject) => {
+        fail = reject;
+      });
+    const said: string[] = [];
+    const off = subscribeToUnhandled((error) => said.push(error.code));
+    render(<TrustSection trust={{ ...trust.api, revoke }} />);
+    await waitFor(() => {
+      expect(options()).toHaveLength(5);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "取り消す" }));
+    fireEvent.click(options()[1]!);
+    await act(async () => {
+      fail(new Refusal("the file is read-only"));
+      await Promise.resolve();
+    });
+    expect(said).toHaveLength(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    off();
   });
 
   it("is a screen of the Settings window, after Terminal", async () => {

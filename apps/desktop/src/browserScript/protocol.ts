@@ -7,6 +7,7 @@
  * Pure.
  */
 
+import { type SCREENSHOT_TYPES } from "../model/screenshotTypes.js";
 import type { BrowserTabId } from "../model/browserTabId.js";
 
 /**
@@ -22,6 +23,9 @@ export type TextMatch =
   | string
   | { readonly source: string; readonly flags: string };
 
+/** How a picture of a page is encoded. */
+export type PictureType = (typeof SCREENSHOT_TYPES)[number];
+
 /** A tab as the script's API knows it. */
 export interface ScriptTab {
   readonly id: BrowserTabId;
@@ -29,7 +33,7 @@ export interface ScriptTab {
   readonly incognito: boolean;
 }
 
-/** How long a call waits when the script names no `timeout`: Playwright's own. */
+/** How long a call waits when the script names no `timeout`, and `wait-for`: Playwright's own. */
 export const WAIT_MS = 30_000;
 
 /** A call that waited out its time, in Playwright's words: scripts read them. `waiting`: for what, or how the page is. */
@@ -82,22 +86,18 @@ export interface RunOperations {
   >;
 }
 
+/** How long a page asked to load is waited for: until what, and at most so long. */
+interface Loading {
+  readonly waitUntil: unknown;
+  readonly timeout: number;
+}
+
 /** Of a page, which each names beside what it takes (`OnPage`). */
 export interface PageOperations {
   readonly url: Operation<Nothing, string>;
   readonly title: Operation<Nothing, string>;
-  readonly goto: Operation<
-    {
-      readonly url: string;
-      readonly waitUntil: unknown;
-      readonly timeout: number;
-    },
-    Done
-  >;
-  readonly reload: Operation<
-    { readonly waitUntil: unknown; readonly timeout: number },
-    Done
-  >;
+  readonly goto: Operation<{ readonly url: string } & Loading, Done>;
+  readonly reload: Operation<Loading, Done>;
   readonly loadState: Operation<
     { readonly state: unknown; readonly timeout: number },
     Done
@@ -116,8 +116,9 @@ export interface PageOperations {
   readonly screenshot: Operation<
     {
       readonly path: unknown;
+      /** The whole page, not only what is seen. */
       readonly fullPage: boolean;
-      readonly type: "png" | "jpeg";
+      readonly type: PictureType;
     },
     string
   >;

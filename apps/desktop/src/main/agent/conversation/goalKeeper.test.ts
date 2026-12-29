@@ -5,6 +5,7 @@
  * its turnstile, each record read back by `restore`).
  */
 
+import { hushed } from "../../../model/console.testKit.js";
 import { loopTurn } from "../../../model/waiting.testKit.js";
 import { HandClock } from "../../../model/clock.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,6 +28,12 @@ import {
 	type GoalRecord,
 } from "./goalKeeper.js";
 import { keeperPorts } from "./keeper.testKit.js";
+import {
+	aUserEntry,
+	aToolEntry,
+	aTurnEndEntry,
+} from "../../../model/conversation.testKit.js";
+import { aUsage } from "../../../model/usage.testKit.js";
 
 interface World {
 	transcript: Transcript;
@@ -123,14 +130,9 @@ function world(from?: World, over: { live?: boolean } = {}) {
 	const begin = (text: string) => {
 		turns += 1;
 		apply(
-			entry({
-				kind: "user",
-				id: entryId(`u${String(turns)}`),
-				parent: null,
-				text,
-				images: [],
-				origin: "goal",
-			} as unknown as TranscriptEntry),
+			entry(
+				aUserEntry({ id: entryId(`u${String(turns)}`), text, origin: "goal" }),
+			),
 			turn("running"),
 		);
 	};
@@ -146,24 +148,19 @@ function world(from?: World, over: { live?: boolean } = {}) {
 	) => {
 		turns += 1;
 		if (how.tool !== false)
-			apply(
-				entry({
-					kind: "tool",
-					id: entryId(`t${String(turns)}`),
-					parent: null,
-				} as unknown as TranscriptEntry),
-			);
+			apply(entry(aToolEntry({ id: entryId(`t${String(turns)}`) })));
 		apply(
-			entry({
-				kind: "turn-end",
-				id: entryId(`e${String(turns)}`),
-				outcome: how.outcome ?? "completed",
-				detail: how.detail,
-				usage: how.usage,
-				durationMs: undefined,
-				stopped: how.stopped,
-				answers: [],
-			} as unknown as TranscriptEntry),
+			entry(
+				aTurnEndEntry({
+					id: entryId(`e${String(turns)}`),
+					outcome: how.outcome ?? "completed",
+					detail: how.detail,
+					usage: how.usage && aUsage(how.usage),
+					durationMs: undefined,
+					stopped: how.stopped,
+					answers: [],
+				}),
+			),
 			turn("none"),
 		);
 		await loopTurn();
@@ -203,8 +200,8 @@ async function started(
 }
 
 beforeEach(() => {
-	vi.spyOn(console, "error").mockImplementation(() => undefined);
-	vi.spyOn(console, "warn").mockImplementation(() => undefined);
+	hushed("error");
+	hushed("warn");
 });
 
 describe("a goal's course", () => {
@@ -615,13 +612,10 @@ describe("an Agent closed and opened again", () => {
 			transcript: applyEvents(w.it.transcript, [
 				{
 					type: "entry",
-					entry: {
-						kind: "turn-end",
+					entry: aTurnEndEntry({
 						id: entryId("past"),
-						outcome: "completed",
-						usage: { inputTokens: 7000, outputTokens: 0 },
-						answers: [],
-					} as unknown as TranscriptEntry,
+						usage: aUsage({ inputTokens: 7000, outputTokens: 0 }),
+					}),
 				},
 				{ type: "state", state: { phase: "ready", turn: "none" } },
 			]),

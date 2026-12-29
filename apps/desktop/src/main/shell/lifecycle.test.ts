@@ -8,6 +8,7 @@
  * quits the real app at many moments.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { loopTurn } from "../../model/waiting.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -39,7 +40,7 @@ function quiet(): ShutdownOptions & {
 	const logged: string[] = [];
 	const warned: string[] = [];
 	const failed: [string, unknown][] = [];
-	vi.spyOn(console, "log").mockImplementation(() => undefined);
+	hushed("log");
 	return {
 		deadlineMs: 1_000,
 		logged,

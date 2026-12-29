@@ -52,6 +52,12 @@ export interface GitHubHold {
   readonly reason: Reason;
 }
 
+/** A request GitHub gave nothing for: why, and whether a rate limit said so. */
+export interface GitHubFailure {
+  readonly reason: Reason;
+  readonly rateLimited: boolean;
+}
+
 /** One of GitHub's APIs, as DevHub's requests of it left it. */
 export interface GitHubBudget {
   /** When a request last ended, either way (ms since the epoch). */
@@ -59,11 +65,7 @@ export interface GitHubBudget {
   /** When one last got an answer DevHub could read. */
   readonly lastOkAt?: number;
   /** The last request that did not: when, why, and whether a rate limit said so. */
-  readonly lastFailure?: {
-    readonly at: number;
-    readonly reason: Reason;
-    readonly rateLimited: boolean;
-  };
+  readonly lastFailure?: GitHubFailure & { readonly at: number };
   readonly rates: readonly GitHubRate[];
   /** The last limit GitHub said to wait out (`holdOn` says whether it still is). */
   readonly hold?: GitHubHold;
@@ -89,10 +91,17 @@ export function holdOn(
 ): GitHubHold | undefined {
   if (hold !== undefined && hold.until > now) return hold;
   const spent = rates.find(
-    (rate) =>
-      rate.resource === "graphql" && rate.remaining === 0 && rate.resetAt > now,
+    (rate) => rate.resource === "graphql" && rateSpent(rate, now),
   );
   return spent && usedUp("graphql", spent.resetAt);
+}
+
+/** Whether nothing of a rate is left until it resets. */
+export function rateSpent(
+  { remaining, resetAt }: Pick<GitHubRate, "remaining" | "resetAt">,
+  now: number,
+): boolean {
+  return remaining === 0 && resetAt > now;
 }
 
 /** `api`'s budget is spent until `until`. */
@@ -157,10 +166,7 @@ export function apiLimited(
   const hold = holdOn(api, now);
   if (hold !== undefined) return hold;
   const failure = api.lastFailure;
-  if (
-    failure?.rateLimited === true &&
-    (api.lastOkAt === undefined || failure.at > api.lastOkAt)
-  )
+  if (failure?.rateLimited === true && apiFailing(api))
     return { reason: failure.reason, at: failure.at };
   return undefined;
 }

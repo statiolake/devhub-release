@@ -19,101 +19,112 @@
  *   a JavaScript regular expression is `E383`.
  */
 
-import { clamp } from "../../../model/clamp";
+import { lineWithin } from "../buffer";
 import type { SearchKind } from "../cmdline";
-import { vimError } from "../../../model/vimErrors";
-import type { MotionContext, MotionResult, MotionType } from "../context";
+import { vimError, type EditorError } from "../../../model/vimErrors";
+import type { MotionContext, MotionResult } from "../context";
 import { switchedOff } from "../actions/highlight";
 import { wrapscan } from "../options/search";
 import { defineMotion } from "../registry";
 import {
   checkedPattern,
   findMatch,
+  matchBegunBy,
   lastSearch,
   sayMissed,
   moveChars,
   type LastSearch,
-  type Match,
   parseOffset,
-  matchCaseFor,
+  casedFor,
+  onMatch,
   noteSearch,
   splitSearchOffset,
   takePattern,
 } from "../search";
-import { comparePos } from "../types";
-import type { Cursor, Pos } from "../types";
-import { firstNonBlankOf } from "../targets";
+import {
+  comparePos,
+  isEmptyRange,
+  posEquals,
+  rangeEnd,
+  rangeStart,
+} from "../types";
+import type { Cursor, Range } from "../types";
 
 /** Where a match takes the cursor, with its offset. */
 function landing(
   ctx: MotionContext,
-  match: Match,
+  match: Range,
   offset: string | undefined,
-): { pos: Pos; type: MotionType } | string {
+): Required<Pick<MotionResult, "pos" | "type">> | EditorError {
   if (offset === undefined || offset === "") {
-    return { pos: match.start, type: "exclusive" };
+    return { pos: onMatch(ctx.buffer, match), type: "exclusive" };
   }
   const parsed = parseOffset(offset);
   if (parsed === undefined) return vimError.argument(offset);
   if (parsed.kind === "line") {
-    const last = ctx.buffer.getLineCount();
-    const line = clamp(match.start.lineNumber + parsed.n, 1, last);
-    return { pos: firstNonBlankOf(ctx.buffer, line), type: "linewise" };
+    const line = lineWithin(ctx.buffer, match.startLineNumber + parsed.n);
+    return { pos: { lineNumber: line, column: 1 }, type: "linewise" };
   }
   if (parsed.kind === "start") {
     return {
-      pos: moveChars(ctx.buffer, match.start, parsed.n),
+      pos: moveChars(ctx.buffer, rangeStart(match), parsed.n),
       type: "exclusive",
     };
   }
-  const empty = comparePos(match.start, match.end) === 0;
-  const lastChar = empty ? match.start : moveChars(ctx.buffer, match.end, -1);
+  const lastChar = isEmptyRange(match)
+    ? rangeStart(match)
+    : moveChars(ctx.buffer, rangeEnd(match), -1);
   return {
     pos: moveChars(ctx.buffer, lastChar, parsed.n),
     type: "inclusive",
   };
 }
 
-/** `search` made `count` times from `cursor`; `undefined` (with the message) where it fails. */
+/**
+ * `search` made `count` times from `cursor`; `undefined` (with the message)
+ * where it fails. `repeats`: it is the last search again, which goes on past
+ * the match whose line offset led to the cursor's line (`docs/editor.md`
+ * "Search"); a pattern typed takes the next match wherever its line is.
+ */
 function searchFrom(
   ctx: MotionContext,
   cursor: Cursor,
   count: number,
   search: LastSearch,
   backwards: boolean,
+  repeats: boolean,
 ): MotionResult | undefined {
-  const { pattern, offset } = search;
-  const matchCase = matchCaseFor(ctx, search);
+  const { offset } = search;
+  const cased = casedFor(ctx, search);
   const wrap = ctx.option(wrapscan);
   const from = cursor.head;
   /** The match starting at the cursor or before it, when the offset lands past the cursor (`/foo/e` on `foo`). */
-  const matchHere = (): Match | undefined => {
+  const matchHere = (): Range | undefined => {
     if (offset === undefined) return undefined;
-    const next = { lineNumber: from.lineNumber, column: from.column + 1 };
-    const found = findMatch(ctx.buffer, pattern, matchCase, next, true, false);
-    if (found === undefined) return undefined;
-    const to = landing(ctx, found.match, offset);
-    return typeof to !== "string" &&
+    const match = matchBegunBy(ctx.buffer, cased, from);
+    if (match === undefined) return undefined;
+    const to = landing(ctx, match, offset);
+    return !("words" in to) &&
       to.type !== "linewise" &&
       comparePos(to.pos, from) > 0
-      ? found.match
+      ? match
       : undefined;
   };
   let at = from;
   let result: MotionResult | undefined;
-  let first: Match | undefined;
+  let first: Range | undefined;
   const here = backwards ? undefined : matchHere();
   for (let i = 0; i < count; i++) {
     let found =
       i === 0 && here !== undefined
         ? { match: here, wrapped: false }
-        : findMatch(ctx.buffer, pattern, matchCase, at, backwards, wrap);
+        : findMatch(ctx.buffer, cased, at, backwards, wrap);
     if (found === undefined) {
-      sayMissed(ctx, pattern, backwards);
+      sayMissed(ctx, search, backwards);
       return undefined;
     }
     let target = landing(ctx, found.match, offset);
-    if (typeof target === "string") {
+    if ("words" in target) {
       ctx.error(target);
       return undefined;
     }
@@ -122,23 +133,23 @@ function searchFrom(
       first = found.match;
       while (
         !found.wrapped &&
+        (repeats || target.type !== "linewise") &&
         (backwards
           ? comparePos(target.pos, from) >= 0
           : comparePos(target.pos, from) <= 0)
       ) {
         const next = findMatch(
           ctx.buffer,
-          pattern,
-          matchCase,
-          found.match.start,
+          cased,
+          rangeStart(found.match),
           backwards,
           wrap,
         );
         if (next === undefined) break;
-        if (comparePos(next.match.start, first.start) === 0) break;
+        if (posEquals(rangeStart(next.match), rangeStart(first))) break;
         found = next;
         const again = landing(ctx, found.match, offset);
-        if (typeof again === "string") {
+        if ("words" in again) {
           ctx.error(again);
           return undefined;
         }
@@ -147,7 +158,7 @@ function searchFrom(
     }
     // Going round says nothing: the status bar's count (`3/17`) says
     // where the match is (`actions/highlight.ts`, `activeSearchCount`).
-    at = found.match.start;
+    at = rangeStart(found.match);
     result = { pos: target.pos, type: target.type };
   }
   return result;
@@ -183,6 +194,7 @@ function defineSearch(id: string, key: SearchKind) {
         count,
         { ...wanted, backwards, offset },
         backwards,
+        text === "",
       );
     },
   });
@@ -212,6 +224,7 @@ function defineRepeat(id: string, key: "n" | "N", reverse: boolean) {
         count,
         last,
         reverse ? !last.backwards : last.backwards,
+        true,
       );
     },
   });

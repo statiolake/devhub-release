@@ -9,7 +9,7 @@ import { setApart } from "../../ipc/contextMenu";
 import type { ShownTab } from "../../model/browserStates";
 import { containerLabel, keeps } from "../../model/browserContainer";
 import { useRef, type ReactNode } from "react";
-import type { BrowserChromeWire, PageHostAction } from "../../ipc/pageHost";
+import type { BrowserChromeWire } from "../../ipc/pageHost";
 import { openRowMenu, type RowMenuItem } from "../components/sidebar/rowMenu";
 import { useDropped } from "../components/useDropped";
 import {
@@ -30,12 +30,13 @@ import { nameWithKeys } from "../../model/keybindings";
 import { useKeysByLine } from "../model/keysByLine";
 import {
   browserCommandAvailable,
-  tabInFront,
   type BrowserCommandId,
+  isOperated,
 } from "../../model/browserCommands";
 import { commandLabel } from "../../model/commands";
-import { named } from "../components/named";
+import { IconButton } from "../components/IconButton";
 import { operatedBy } from "./pageName";
+import type { BrowserPaneProps } from "./BrowserPage";
 
 /**
  * What a browser pane's buttons run: its commands (`BrowserCommandId`), and
@@ -43,13 +44,19 @@ import { operatedBy } from "./pageName";
  */
 export type PaneCommand = BrowserCommandId | "browser_take_over";
 
+/** Ends picking an element of the page: the pick button's name meanwhile, and the note's. */
+export const STOP_PICKING = "選択をやめる";
+
 type BrowserState = "idle" | "operated" | "person" | "asked";
 
-/** What the toolbar says, as one word: `data-state` on the area. */
-export function browserState(browser: BrowserChromeWire): BrowserState {
+/** What the toolbar of `tab`'s pane says, as one word: `data-state` on the area. */
+export function browserState(
+  browser: BrowserChromeWire,
+  tab: ShownTab,
+): BrowserState {
   if (browser.ask !== undefined) return "asked";
   if (browser.holder === "person") return "person";
-  if (tabInFront(browser)?.actor !== undefined) return "operated";
+  if (isOperated(tab)) return "operated";
   return "idle";
 }
 
@@ -138,32 +145,30 @@ function NewTabSplit({
   };
   return (
     <span className="browser-new-split">
-      <button
-        type="button"
-        className="mac-icon-button browser-new"
-        aria-label={commandLabel("browser_new_tab")}
-        title={nameWithKeys(
+      <IconButton
+        className="browser-new"
+        label={commandLabel("browser_new_tab")}
+        tip={nameWithKeys(
           commandLabel("browser_new_tab"),
           ["browser_new_tab"],
           keys,
         )}
-        onClick={() => run("browser_new_tab")}
+        onPress={() => run("browser_new_tab")}
       >
         <Plus />
-      </button>
-      <button
-        type="button"
-        className="mac-icon-button browser-new browser-new-more"
-        aria-label="ほかの新しいタブと操作"
-        title={[
+      </IconButton>
+      <IconButton
+        className="browser-new browser-new-more"
+        label="ほかの新しいタブと操作"
+        tip={[
           ...NEW_TAB_MENU.map(commandLabel),
           ...left.map(({ name }) => name),
         ].join("、")}
         aria-haspopup="menu"
-        onClick={(event) => open(event.currentTarget)}
+        onPress={(event) => open(event.currentTarget)}
       >
         <Caret />
-      </button>
+      </IconButton>
     </span>
   );
 }
@@ -182,13 +187,13 @@ export function BrowserToolbar({
   readonly browser: BrowserChromeWire;
   /** The tab its pane shows: what its buttons act on. */
   readonly tab: ShownTab;
-  readonly act: (action: PageHostAction) => void;
+  readonly act: BrowserPaneProps["act"];
   /**
    * The keys back to the page: what was done in the toolbar is done, and a
    * key after it (Back again, a reload) is the page's.
    */
   readonly toPage: () => void;
-  readonly run: (command: PaneCommand) => void;
+  readonly run: BrowserPaneProps["run"];
   /** Hand the browser back with words: opens the field for them. */
   readonly writeWords: () => void;
   readonly state: BrowserState;
@@ -237,7 +242,7 @@ export function BrowserToolbar({
   const pick: ToolbarCommand = {
     leaves: "pick",
     command: "browser_pick_element",
-    ...(picking ? { name: "選択をやめる" } : {}),
+    ...(picking ? { name: STOP_PICKING } : {}),
     glyph: <Pick />,
     pressed: picking,
   };
@@ -263,16 +268,17 @@ export function BrowserToolbar({
   const dropped = useDropped(
     () => row.current,
     LEAVES.length,
-    [width, state, tabInFront(browser)?.actor, container?.short].join(),
+    [width, state, tab.actor, container?.short].join(),
   );
   const gone: ReadonlySet<Leaving> = new Set(LEAVES.slice(0, dropped));
   const button = (one: ToolbarCommand) =>
     gone.has(one.leaves) ? null : (
       <IconButton
+        className="browser-icon"
         label={labelOf(one)}
         pressed={one.pressed}
         disabled={!can(one.command)}
-        onClick={press(one)}
+        onPress={press(one)}
       >
         {one.glyph}
       </IconButton>
@@ -327,6 +333,7 @@ export function BrowserToolbar({
       {button(external)}
       <Driving
         browser={browser}
+        tab={tab}
         run={run}
         writeWords={writeWords}
         state={state}
@@ -345,13 +352,14 @@ export const GIVE_WITH_WORDS = "ひとこと添えて返す…";
 /** Who has the browser, said where the eye already is. */
 function Driving({
   browser,
+  tab,
   run,
   writeWords,
   state,
   gone,
 }: {
   readonly browser: BrowserChromeWire;
-  /** What its pane has no room for. */
+  /** The tab its pane shows. */ readonly tab: ShownTab /** What its pane has no room for. */;
   readonly gone: ReadonlySet<Leaving>;
   /** Both of its buttons are `browser_take_over`, as its key is. */
   readonly run: (command: "browser_take_over") => void;
@@ -363,7 +371,7 @@ function Driving({
   if (state === "idle") return null;
   const operated = state === "operated";
   const who = operated
-    ? operatedBy(tabInFront(browser)?.actor ?? "エージェント")
+    ? operatedBy(tab.actor ?? "エージェント")
     : state === "asked"
       ? "あなたの操作待ち"
       : "あなたが操作中";
@@ -398,38 +406,14 @@ function Driving({
         {gone.has("driving") ? null : name}
       </button>
       {operated || gone.has("driving") ? null : (
-        <IconButton label={GIVE_WITH_WORDS} onClick={writeWords}>
+        <IconButton
+          className="browser-icon"
+          label={GIVE_WITH_WORDS}
+          onPress={writeWords}
+        >
           <Pencil />
         </IconButton>
       )}
     </>
-  );
-}
-
-function IconButton({
-  label,
-  disabled,
-  pressed,
-  onClick,
-  children,
-}: {
-  readonly label: string;
-  readonly disabled?: boolean;
-  /** A switch: whether it is on. */
-  readonly pressed?: boolean;
-  readonly onClick: () => void;
-  readonly children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      className="mac-icon-button browser-icon"
-      {...named(label)}
-      aria-pressed={pressed}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      {children}
-    </button>
   );
 }

@@ -6,7 +6,6 @@
  * `MemberStops.kinds`, …).
  */
 
-import { readRaised } from "../../model/raised.js";
 import type { Agent } from "../../model/agent.js";
 import {
 	CONDITION_KINDS,
@@ -14,7 +13,7 @@ import {
 	type ConditionKind,
 	ROW_KINDS,
 	type RowKind,
-	agentOfMarks,
+	agentMarked,
 } from "../../model/condition.js";
 import { isHeld, isScreened } from "../../model/escalations.js";
 import type { TaskStore } from "./taskStore.js";
@@ -22,7 +21,7 @@ import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { Members } from "./members.js";
 
 /** How one kind of condition is read, and raised. */
-export interface KindReading {
+export interface KindReading<K extends ConditionKind = ConditionKind> {
 	/**
 	 * Whether `condition`, of this kind, is true now. `once`: it says that
 	 * something happened, which nothing reads again: what stands for it stands
@@ -30,7 +29,7 @@ export interface KindReading {
 	 */
 	readonly reads:
 		| "once"
-		| ((condition: Condition, agents: readonly Agent[]) => boolean);
+		| ((condition: Condition<K>, agents: readonly Agent[]) => boolean);
 	/** It is read off the open agents' sessions: before those are read (a launch), what stands for it stands. */
 	readonly sessions?: true;
 	/**
@@ -41,8 +40,9 @@ export interface KindReading {
 }
 
 /** The readings of `KINDS`, as the part that has their source writes them. */
-export type KindReadings<KINDS extends ConditionKind = ConditionKind> =
-	Readonly<Record<KINDS, KindReading>>;
+export type KindReadings<KINDS extends ConditionKind = ConditionKind> = {
+	readonly [K in KINDS]: KindReading<K>;
+};
 
 export interface ConditionsPorts {
 	/** What the service was handed. */
@@ -79,8 +79,7 @@ export class Conditions {
 			// draft (`isHeld`), which has no row.
 			screening: {
 				reads: ({ marks }) => {
-					const id = readRaised(marks, "escalation")?.id;
-					const one = id === undefined ? undefined : store.escalation(id);
+					const one = store.escalation(marks);
 					return one !== undefined && (isScreened(one) || isHeld(one));
 				},
 			},
@@ -90,7 +89,8 @@ export class Conditions {
 
 	/** Whether `condition` is true now; undefined: nothing reads it again (`KindReading.reads`, `once`). */
 	reads(condition: Condition, agents: readonly Agent[]): boolean | undefined {
-		const { reads, sessions } = this.#kinds[condition.kind];
+		// The row of its own kind: it reads what is of that kind.
+		const { reads, sessions } = this.#kinds[condition.kind] as KindReading;
 		if (reads === "once") return undefined;
 		if (sessions === true && !this.ports.host.sessionsRead()) return true;
 		return reads(condition, agents);
@@ -107,7 +107,7 @@ export function agentOf(
 	condition: Condition,
 	agents: readonly Agent[],
 ): Agent | undefined {
-	const id = agentOfMarks(condition.marks);
+	const id = agentMarked(condition);
 	return agents.find((one) => one.id === id);
 }
 

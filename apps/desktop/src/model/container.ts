@@ -1,5 +1,7 @@
 import type { ContainerRef } from "../../../../packages/extension-api/devhub.js";
+import { hasControlCharacter } from "./controlCharacters.js";
 import { DomainErrorCode, invalid } from "./domainError.js";
+import { isAbsolutePath } from "./pathNames.js";
 
 /**
  * A container attached to a Workspace as its toolchain
@@ -16,24 +18,16 @@ export interface ContainerAttachment {
 }
 
 /** What a caller says about an attachment, before any of it is checked. */
-export interface RequestedContainerAttachment {
-  readonly ref: ContainerRef;
-  readonly user?: string | undefined;
-  readonly startedId?: string | undefined;
-}
+export type RequestedContainerAttachment = Pick<ContainerAttachment, "ref"> & {
+  readonly [K in "user" | "startedId"]?: ContainerAttachment[K] | undefined;
+};
 
 /** Docker's own rule for a container name. */
 const CONTAINER_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
 
 /** A label value DevHub filters `docker ps` by: one line, nothing invisible. */
 function isLabelValue(value: string): boolean {
-  return (
-    value.length > 0 &&
-    [...value].every((char) => {
-      const code = char.charCodeAt(0);
-      return code >= 0x20 && code !== 0x7f;
-    })
-  );
+  return value !== "" && !hasControlCharacter(value);
 }
 
 /** A user as `docker exec -u` takes one: a name or uid, `:group` or `:gid` optional. */
@@ -67,7 +61,7 @@ export function containerAttachment(
       ref = { by: "compose", project: raw.project, service: raw.service };
       break;
     case "devcontainer":
-      check(raw.configFile.startsWith("/") && isLabelValue(raw.configFile));
+      check(isAbsolutePath(raw.configFile) && isLabelValue(raw.configFile));
       ref = { by: "devcontainer", configFile: raw.configFile };
       break;
     default:
@@ -119,5 +113,5 @@ export function sameContainerAttachment(
   );
 }
 
-/** A container's id as Docker's own lists show it. */
-export const shortId = (id: string): string => id.slice(0, 12);
+/** A container's id as Docker's own lists show it: Docker's length, not `shortId`'s, which is DevHub's own. */
+export const shortContainerId = (id: string): string => id.slice(0, 12);

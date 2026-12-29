@@ -3,7 +3,7 @@
  *
  * The question the flow asks is "do I already have this repository?", and the
  * answer has to come from the same places the workspace picker looks — the
- * sources in `config.toml` plus whatever is already open — or DevHub would
+ * sources in `settings.toml` plus whatever is already open — or DevHub would
  * know about repositories in one dialog and not in another.
  *
  * So the picker's own sources are what is searched, for every directory whose
@@ -18,6 +18,7 @@
  * long is its deadline (`deadlinedLookup`), which says so.
  */
 
+import { othersWords } from "../../model/cutText.js";
 import { endsPicker } from "../../ipc/workspaceOpening.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { worktreeFolderPrefix } from "../../model/worktrees.js";
@@ -41,8 +42,9 @@ import type {
 } from "../../ipc/workspaceOpening.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { readCheckouts, readOrigin } from "./gitReadings.js";
-import { type GitCommand } from "./git.js";
+import { type GitCommand, gitIn } from "./git.js";
 import { startWorkspacePicker } from "./workspacePicker.js";
+import { reasonOf } from "../../model/failure.js";
 import { type Reason, Refusal } from "../../model/refusal.js";
 import { WorkspaceNotOpen } from "../../model/notOpen.js";
 
@@ -104,27 +106,29 @@ export async function findClones(
 	/** The repositories met so far, the wanted one's clones or not, by their main worktree. */
 	const met = new Set<string>();
 	const found: IssueRepository[] = [];
+	const unread: UnreadFolder[] = [];
 	for (const place of candidates.values()) {
 		// The person is watching a spinner for all of them. This is the seam
 		// where an abandoned lookup stops costing anything: the git in flight was
 		// killed by the token, and the next one is never started.
 		cancel.check();
-		const command = await gitFor(place);
 		// One directory git will not answer about is one candidate lost, not the
 		// question. These are *candidates* — whatever has a matching name — so a
-		// broken checkout, a stale mount or a folder that stopped being a
-		// repository between the walk and now is an ordinary thing to meet here,
-		// and losing the other clones over it is not. Cancellation is not one of
-		// these: it is the caller saying stop, and it goes on up.
+		// broken checkout, a stale mount or a host out of reach is an ordinary
+		// thing to meet here, and losing the other clones over it is not: it is
+		// said beside them. (One that is no repository, or not there any more, is
+		// an answer.) Cancellation is not one of these: it is the caller saying
+		// stop, and it goes on up.
 		try {
-			const checkouts = await readCheckouts(command, place.path, cancel);
+			const git = gitIn(await gitFor(place), place.path);
+			const checkouts = await readCheckouts(git, cancel);
 			const first = checkouts?.[0];
 			if (checkouts === undefined || first === undefined) continue;
 			// A repository's worktrees are on the same machine as the checkout git
 			// read them from; there is nowhere else they could be.
 			const main = { ...place, path: first.path };
 			if (met.has(locationKey(main))) continue;
-			const origin = await readOrigin(command, place.path, cancel);
+			const origin = await readOrigin(git, cancel);
 			met.add(locationKey(main));
 			if (origin !== wanted) continue;
 			found.push({
@@ -132,14 +136,11 @@ export async function findClones(
 				// The repository itself first, as git lists them. It is the answer
 				// most of the time; its worktrees are the ones the person has to
 				// think about, so they come after it.
-				worktrees: checkouts.map((checkout) => ({
-					place: { ...place, path: checkout.path },
-					branch: checkout.branch,
-					isMainWorktree: checkout === first,
-				})),
+				worktrees: checkouts.map(({ path }) => ({ ...place, path })),
 			});
-		} catch {
+		} catch (failure: unknown) {
 			cancel.check();
+			unread.push({ place, reason: reasonOf(failure) });
 		}
 	}
 	// A cancelled lookup never *answers*. Every step above stops early when the
@@ -149,7 +150,41 @@ export async function findClones(
 	// same value, and the second one sends a person off to clone a repository
 	// they already have.
 	cancel.check();
-	return { repositories: found, unanswered };
+	return {
+		repositories: found,
+		unanswered: bothReasons(unanswered, unreadFolders(unread)),
+	};
+}
+
+/** A folder of the repository's name that git did not answer about. */
+interface UnreadFolder {
+	readonly place: RequestedLocation;
+	readonly reason: Reason;
+}
+
+/** How many of them are named. */
+const UNREAD_NAMED = 3;
+
+/** That git did not answer about folders that may be clones; undefined with none. */
+function unreadFolders(unread: readonly UnreadFolder[]): Reason | undefined {
+	if (unread.length === 0) return undefined;
+	const named = unread.slice(0, UNREAD_NAMED);
+	const more = unread.length - named.length;
+	return {
+		message: `git did not answer about ${String(unread.length)} folder(s) of that name, which may be clones: ${named.map((one) => `${locationLabel(one.place)}: ${one.reason.message}`).join("; ")}${more > 0 ? `; and ${String(more)} more` : ""}`,
+		shown: `同じ名前のフォルダのうち、クローンかどうか確かめられなかったものがあります。${named.map((one) => `「${locationLabel(one.place)}」: ${one.reason.shown}`).join("、")}${more > 0 ? `、${othersWords(more, "個")}` : ""}`,
+	};
+}
+
+function bothReasons(
+	one: Reason | undefined,
+	other: Reason | undefined,
+): Reason | undefined {
+	if (one === undefined || other === undefined) return one ?? other;
+	return {
+		message: `${one.message} ${other.message}`,
+		shown: `${one.shown}${other.shown}`,
+	};
 }
 
 /** The open Workspaces in a clone: its main checkout or one of its worktrees. */
@@ -159,7 +194,7 @@ function openIn(
 ): readonly Workspace[] {
 	const keys = new Set([
 		locationKey(clone.place),
-		...clone.worktrees.map((tree) => locationKey(tree.place)),
+		...clone.worktrees.map((tree) => locationKey(tree)),
 	]);
 	return open.filter((one) => keys.has(locationKey(one.location)));
 }
@@ -266,10 +301,9 @@ function searchSources(
 	config: Config,
 	takes: (path: string) => boolean,
 	cancel: CancellationToken,
-): Promise<{
-	readonly paths: readonly string[];
-	readonly unanswered: Reason | undefined;
-}> {
+): Promise<
+	Pick<FoundClones, "unanswered"> & { readonly paths: readonly string[] }
+> {
 	return new Promise((resolve) => {
 		const paths: string[] = [];
 		const stop = startWorkspacePicker(

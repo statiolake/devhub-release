@@ -11,7 +11,7 @@ import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { marks } from "../core/actions/marks";
 import { addBuffer, deleteBuffers } from "../session/buffers";
-import { bufferOf } from "../session/model";
+import { bufferOf, ok } from "../session/model";
 import { openPath } from "../session/open";
 import {
   settled,
@@ -49,6 +49,52 @@ describe("reading a file", () => {
     expect(e.text).toBe("one\ntwo\nthree");
     expect(e.modified()).toBe(false);
     expect(e.controller.texts.outsideChanges).toBe(0);
+  });
+
+  it("gives an extension the text the hosts have, whose versions and edits it is told of", async () => {
+    // Written, an empty file has no line end; read, its one line is ended.
+    const e = new TestEditor({ files: { [A]: "" } });
+    e.connectHost();
+    await settled();
+    e.take();
+    await e.open(A);
+    expect(e.take()).toContain('host open "\\n"');
+    const read = () => e.controller.extensionEditor.read(A);
+    expect(read()).toMatchObject({ text: "\n", finalLineEnd: false });
+    e.keys("ix<Esc>");
+    expect(read()).toMatchObject({ text: "x\n", finalLineEnd: true });
+  });
+
+  it("tells an extension whether the file has its last line's end", async () => {
+    const e = new TestEditor({ files: { [A]: "one\ntwo" } });
+    e.connectHost();
+    await settled();
+    await e.open(A);
+    const read = () => e.controller.extensionEditor.read(A);
+    // Read with none; `:w` puts one, unless it is told not to.
+    expect(read()).toMatchObject({ text: "one\ntwo\n", finalLineEnd: true });
+    e.line("set editor.fix_end_of_line false");
+    expect(read()).toMatchObject({ text: "one\ntwo\n", finalLineEnd: false });
+  });
+
+  it("knows nothing of a file any more once its buffer is unloaded", async () => {
+    const e = new TestEditor({
+      files: { [A]: { kind: "refused", reason: "バイナリファイルです" } },
+    });
+    await e.open(A);
+    e.line("bd");
+    e.write(A, ONE);
+    await e.open(A);
+    expect(e.text).toBe("one\ntwo\nthree");
+    e.keys("x");
+    expect(e.text).toBe("ne\ntwo\nthree");
+    // Changed on the disk too: in conflict until it is dropped.
+    e.changeOnDisk(A, "disk\n");
+    expect(e.asks().map((one) => one.key)).toEqual(["conflict:1"]);
+    e.line("bd!");
+    await e.open(A);
+    expect(e.asks()).toEqual([]);
+    expect(e.text).toBe("disk");
   });
 
   it("says when it is read, at once for one that is", async () => {
@@ -112,6 +158,27 @@ describe("reading a file", () => {
     await settled();
     expect(e.text).toBe("one\ntwo\nthree");
   });
+
+  it.each(["bd!", "bw!"])(
+    "goes on once `:1,9%s` deleted buffers no window had shown yet",
+    async (command) => {
+      const e = await editor({ files: { [A]: ONE, [B]: "bee\n" } });
+      // Listed and not read, as a session that came back lists them.
+      for (const path of [B, "/repo/c.txt"])
+        void e.controller.apply(
+          ok(addBuffer(e.controller.session, machineFile(path)).session),
+        );
+      await settled();
+      e.line(`1,9${command}`);
+      await settled();
+      expect(e.text).toBe("");
+      expect(e.modified()).toBe(false);
+      e.keys("ihey<Esc>");
+      expect(e.text).toBe("hey");
+      await e.open(B);
+      expect(e.text).toBe("bee");
+    },
+  );
 
   it("takes a file that is not there as a new one, written over nothing", async () => {
     const e = new TestEditor();
@@ -371,6 +438,23 @@ describe("reading a file", () => {
     ]);
   });
 
+  it("an edit on the line an Enter just made leaves its indent under the cursor", async () => {
+    const e = await editor({ files: { [A]: "  one\n" } });
+    e.keys("A<CR>");
+    const at = { startLineNumber: 2, startColumn: 1 };
+    const range = { ...at, endLineNumber: 2, endColumn: 1 };
+    const refused = await e.controller.applyWorkspaceEdit([
+      {
+        file: { on: "machine", path: A },
+        version: e.controller.modelOf(1)?.getVersionId(),
+        edits: [{ range, text: "two\n" }],
+      },
+    ]);
+    expect(refused).toBeUndefined();
+    expect(e.text).toBe("  one\ntwo\n  ");
+    expect(e.cursor).toEqual([3, 3]);
+  });
+
   it("reads a file an edit names before it makes it, as a hidden buffer", async () => {
     const e = await editor({ files: { [A]: ONE, [B]: "bee\n" } });
     const range = {
@@ -538,6 +622,47 @@ describe("writing a file", () => {
     });
   });
 
+  it("a write that waited goes to the file the buffer has by then", async () => {
+    const e = await editor();
+    e.writes.hold();
+    e.keys("x");
+    e.line("w");
+    e.keys("x");
+    e.line("w");
+    e.disk.set(`machine:${B}`, textFile("ne\ntwo\nthree\n"));
+    e.controller.moved(A, B);
+    e.writes.release();
+    await settled();
+    expect(e.disk.get(`machine:${B}`)).toMatchObject({
+      text: "e\ntwo\nthree\n",
+    });
+    expect(e.disk.get(`machine:${A}`)).toMatchObject({
+      text: "ne\ntwo\nthree\n",
+    });
+  });
+
+  it("a write that waited goes to the file it was asked of, not to the one `:sav` made since", async () => {
+    const e = await editor();
+    e.writes.hold();
+    e.keys("x");
+    e.line("w");
+    e.keys("x");
+    e.line("w");
+    const release = e.writes.passLater();
+    e.keys("x");
+    e.line("sav b.txt");
+    await settled();
+    release();
+    await settled();
+    expect(e.disk.get(`machine:${A}`)).toMatchObject({
+      text: "e\ntwo\nthree\n",
+    });
+    expect(e.disk.get(`machine:${B}`)).toMatchObject({
+      text: "\ntwo\nthree\n",
+    });
+    expect(e.modified()).toBe(false);
+  });
+
   it("a quit waits for a write that waits for another", async () => {
     const e = await editor();
     e.writes.hold();
@@ -551,6 +676,78 @@ describe("writing a file", () => {
     expect(e.disk.get(`machine:${A}`)).toMatchObject({
       text: "e\ntwo\nthree\n",
     });
+  });
+
+  it("a quit's `!` does not drop what was typed while its write was under way", async () => {
+    for (const line of ["wq!", "wqa!"]) {
+      const e = await editor();
+      e.writes.hold();
+      e.keys("x");
+      e.line(line);
+      e.keys("x");
+      e.writes.release();
+      await settled();
+      expect(e.take().filter((one) => one.startsWith("pane"))).toEqual([]);
+      expect(e.modified()).toBe(true);
+      expect(e.text).toBe("e\ntwo\nthree");
+      // Asked as at any close, its answers the command given again.
+      const [asked] = e.asks();
+      expect(asked?.key).toBe("unsaved:1");
+      asked?.actions?.[1]?.run();
+      await settled();
+      expect(e.take().filter((one) => one.startsWith("pane"))).toEqual([
+        line === "wq!"
+          ? "pane close editor:1 --top --force"
+          : "pane close editor:1 --scope kind --top --force",
+      ]);
+    }
+  });
+
+  it.each([
+    "w | bd!",
+    "w | bw!",
+    "w | bd",
+    "w | e!",
+    "w b.txt | q!",
+    "wq! b.txt",
+  ])("`:%s` lets go of nothing when its write failed", async (line) => {
+    const e = await editor();
+    e.keys("x");
+    e.nextWrite = { kind: "failed", reason: "空き容量がありません" };
+    e.line(line);
+    await settled();
+    expect(e.text).toBe("ne\ntwo\nthree");
+    expect(e.modified()).toBe(true);
+    expect(e.take().filter((one) => one.startsWith("pane"))).toEqual([]);
+  });
+
+  it("`:w | bd` goes once the write has landed, and asks about what was typed meanwhile", async () => {
+    const e = await editor();
+    e.keys("x");
+    e.line("w | bd");
+    await settled();
+    expect(filesOf(e)).toContain(A);
+    expect(bufferOf(e.controller.session, 1).loaded).toBe(false);
+    const typed = await editor();
+    typed.writes.hold();
+    typed.keys("x");
+    typed.line("w | bd");
+    typed.keys("x");
+    typed.writes.release();
+    await settled();
+    expect(typed.text).toBe("e\ntwo\nthree");
+    expect(typed.asks()[0]?.key).toBe("unsaved:1");
+  });
+
+  it("a write in another encoding than the one set since does not save the buffer", async () => {
+    const e = await editor();
+    e.writes.hold();
+    e.keys("x");
+    e.line("w");
+    e.line("set editor.encoding shift_jis");
+    e.writes.release();
+    await settled();
+    expect(e.modified()).toBe(true);
   });
 
   it("does not write over a file changed meanwhile; `!` does", async () => {
@@ -984,13 +1181,15 @@ describe("a file changed on the disk", () => {
     const e = await editor();
     const { diskDiff } = e.controller;
     const sides = () => {
-      const [, view] = diskDiff.over(1, 1)?.state.regions ?? [];
+      const [, view] =
+        diskDiff.over({ window: 1, buffer: 1 })?.state.regions ?? [];
       return view?.type === "diffView" ? [view.old, view.new] : undefined;
     };
     const press = (label: string) => {
-      const [strip] = diskDiff.over(1, 1)?.state.regions ?? [];
+      const [strip] =
+        diskDiff.over({ window: 1, buffer: 1 })?.state.regions ?? [];
       if (strip?.type !== "toolbar") throw new Error("no toolbar");
-      diskDiff.over(1, 1)?.pressStrip(
+      diskDiff.over({ window: 1, buffer: 1 })?.pressStrip(
         "#0",
         strip.items
           .filter((one) => one.kind !== "text")
@@ -1033,6 +1232,17 @@ describe("a file changed on the disk", () => {
     e.changeOnDisk(A, ONE);
     expect(e.asks()).toEqual([]);
     expect(e.modified()).toBe(true);
+  });
+
+  it("the conflict is over when the disk's text takes the place of a buffer undone to unmodified", async () => {
+    const e = await editor();
+    e.keys("x");
+    e.changeOnDisk(A, "other\n");
+    expect(e.asks().map((one) => one.key)).toEqual(["conflict:1"]);
+    e.keys("u");
+    e.changeOnDisk(A, "another\n");
+    expect(e.asks()).toEqual([]);
+    expect(e.modified()).toBe(false);
   });
 
   it("keeps a buffer whose file was deleted, modified until 保存 writes it back", async () => {

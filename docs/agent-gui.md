@@ -473,8 +473,9 @@ Everything DevHub writes goes through the FIFO and is also appended to
 `in.log`, prefixed with the journal offset it followed and the time it was
 written (`<offset>@<ms> `). The files live in
 `~/.devhub/agents-<profile tag>/<Agent id>/` on the machine the Agent runs on,
-one directory per DevHub profile, so two DevHubs on one account never touch
-each other's.
+one directory per DevHub profile. Two Macs whose DevHub's data folder has one
+path share it on a host, so each Agent's folder says whose it is (`owner`, the
+owner id), and a sweep removes only its own.
 
 DevHub follows the journal with `tail` from a byte offset, through the
 runtime's streaming channel (a pipe locally, `ssh -T` on the mux, `docker exec
@@ -1372,7 +1373,8 @@ notification no drawn call started is a notice. Its work is drawn in one place a
 - A pane's header actions are icons (each named for the screen reader and
   with a tooltip): the fold on the left and 「最大化」 on the right in the
   column, and ← back to the conversation on the left when the subagent fills
-  the pane.
+  the pane. The column starts under the pane's handle's line, as the
+  conversation beside it does, so the handle covers none of its buttons.
 - 「最大化」 fills the pane with one subagent's transcript, and ← in its
   header goes back to the conversation; the composer still talks to the
   conversation. (The side questions have a field of their own, and set the
@@ -2041,7 +2043,17 @@ again. A file on the Agent's machine, a drawing and an attachment are DevHub's
 own to draw, and are drawn as they arrive.
 
 It is one rule for all Markdown DevHub draws: an answer, an escalation's
-thread, a hover, the Editor's Markdown preview, and the same on the phone.
+thread, a hover, the Editor's Markdown preview, and the same on the phone. A
+picture a tool or a message names by its web address (`EntryParts.tsx`) is
+drawn by it too, at a thumbnail's size, its call's or message's together.
+
+Once it is shown it is a picture like any other (`OpenPicture.tsx`): a click,
+or Return with it focused, opens it in the lightbox, and its menu opens it,
+copies it and saves it. A page may not read a picture of another origin, so a
+Copy or a Save has main read it again from its address (`readWebPicture`). The
+lightbox steps to one nobody has asked for as to any other, and shows its place
+there: the step fetches nothing, a press does. A picture that is a link's own
+words (a badge) keeps the link's click and menu.
 
 ### Markdown
 
@@ -2496,7 +2508,7 @@ left in the field, with the reason (pause for Claude, a budget for Claude).
 Where the CLI has a goal, the goal is the CLI's, and DevHub keeps nothing of it
 beyond the CLI's last report. Whoever's it is, it is `Transcript.goal`, drawn
 over the composer: the objective, its status
-(取り組み中, 一時停止中, 行き詰まり, 利用上限で停止中, トークンの上限に到達,
+(取り組み中, 一時停止中, 行き詰まり, 使用上限で停止中, トークンの上限に到達,
 達成, and for DevHub's own 確認中…, 確認に失敗、再試行待ち with when, 確認に失敗, 確認回数の上限に到達), what it has spent (tokens against the budget, and time, for Codex; how
 many checks found Claude's or DevHub's condition unmet, saying which are DevHub's (DevHub が確認), and the last check's reason), and
 buttons for what it takes now (一時停止 or 再開, 再試行 where a check failed, and
@@ -2726,14 +2738,20 @@ While it goes on, the Agent's row in the Sidebar has a mark, and its tooltip
 says so (`ongoingWork`).
 
 **When it is sent.** At its time, once nothing is in the way: a turn, a
-card, a usage limit, a message that waits. One that came due during a turn goes
+card, a usage limit that has not reset, a message that waits. One that came due during a turn goes
 at that turn's end, also while a goal goes on: the goal is judged by the turn
 the loop leads to, and its next words follow that. Meanwhile it is
 _実行待ち_, and it goes once, however many of its times passed. What the person
 is typing is never touched: a loop's message is one of its own, and the draft
 stays. Background work does not hold it. A sleeping Agent is started again
 for it, and one it is about to be sent to is not put to sleep first
-("Asleep when idle"). The message is the instruction with a line about how to
+("Asleep when idle"). At a usage limit it goes on
+once the limit is over (the reset and thirty seconds, "Going on after a usage
+limit"), and the bar says from when. The resume is about the turn the limit
+stopped, so with `[agents] resume_after_limit` off, or the resume cancelled,
+the loop goes on all the same; where that turn is to be gone on with, by DevHub or
+by the Orchestrator, the loop goes after it. A limit whose reset nothing says is
+in its way until something moves the conversation on, and the bar says so. The message is the instruction with a line about how to
 end or pace the loop, drawn as DevHub's (`InjectedOrigin` `loop`); a command
 of the CLI's (`/loop 10m /review`) goes alone. A message that could not be
 sent is said on the bar, that run is left out, and the next comes at its time.
@@ -3731,17 +3749,23 @@ restart of its CLI), the same for every kind of Agent, about two things:
     machine, so its `.npmrc` and registry are the ones asked; a copy
     installed in the project's `node_modules`, which `npx`, `npm exec` and
     `bunx` prefer, is identified by that copy instead), PyPI's version and the sha256 of the
-    release's files (pypi.org's JSON API; a custom index the launcher is
-    configured with is not consulted), the digest in an image spec or the id
+    release's files (pypi.org's JSON API; a custom index the machine's own
+    settings name is not consulted), the digest in an image spec or the id
     of the image `docker run` would use on that machine. An **unpinned** spec
     (`@latest`, no version, a tag) is shown as unpinned and trusted as what it
     resolves to now, so a new release asks again; a pinned one asks again if
-    the same version comes back under another integrity.
+    the same version comes back under another integrity. Where a flag or a
+    variable of the server's own says where the package is taken from
+    (`--registry`, `UV_INDEX_URL`), no release is named: the question says that
+    it cannot be told. And a launcher the file names by a path (`./tools/npx`),
+    or finds by a `PATH` of the server's own, is asked about as the program it
+    is too: it may be anything of that name.
   - **A local path** (`/…`, `./…`, `~/…`): its real path and the sha256 of
     the file, so the next start after it changes asks again.
   - **Any other command**: the command and its arguments, the program it is
     found as on that machine's PATH (real path and sha256), and the sha256 of
-    script files its arguments name (`node ./server.js`).
+    script files its arguments name (`node ./server.js`). With a `PATH` of the
+    server's own, the question says that where it is found cannot be told.
   - **An HTTP server**: its URL and its headers' names.
   - **Anything else the file says of a server**: each field DevHub does not
     know, by its name and as it stands, with the script files it names. The
@@ -3811,7 +3835,8 @@ A CLI lets its Agent write in the folder it starts in. Where that holds one of
 DevHub's own folders (the home folder, `~/.config`), the Agent can change
 DevHub's settings, what it was allowed and its records
 (`main/trust/ownFolders.ts`: this DevHub's settings, data and state folders on
-this machine; `~/.devhub` and `~/.devhub-server` on every machine).
+this machine; `~/.devhub` and `~/.devhub-server` on every machine; each where
+it really is, so one linked into the folder counts).
 
 - **Codex** is told to keep them read-only, and nothing is asked. A sandbox
   policy cannot leave out a folder within a writable one, but a permission
@@ -4511,7 +4536,7 @@ A turn the person stopped is never a limit. While such a turn's end is the
 last thing in the conversation — nothing running, written, held or asked
 since — the conversation stands stopped at the limit, and a quiet line at
 its end says what DevHub will do, or why nothing (its program ended, "Its
-program gone"): 「レート制限中 — 16:50 に再開」 (the
+program gone"): 「使用上限に到達 — 16:50 に再開」 (the
 time as the Sidebar gives it, within twelve hours; the short date and time
 further off), beside 「続ける」, which goes on at once. The page's notice says the
 same with **キャンセル**, and is in the notification history once put away. Thirty seconds after the reset (the CLI's clock
@@ -4544,7 +4569,7 @@ goes through the conversation's one send like all others, so what the person
 wrote meanwhile goes in its place.
 
 It survives a restart of DevHub. What was decided about a stop — its turn
-end, and when the message is due or that it is over — is a line of DevHub's
+end, when the message is due or the limit resets, and that it is over — is a line of DevHub's
 own in the Agent's journal, beside its goal's and its loop's
 (`main/agent/conversation/ownLines.ts`). The next DevHub reads the journal
 back, and only then looks at the stop that stands at its end: it is gone on

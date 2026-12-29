@@ -15,13 +15,13 @@ import {
 	CLEAN,
 	inspectionLines,
 	LOOSE_COMMITS,
+	UNCOMMITTED,
 	type CloseInspectionInputs,
 	busyCount,
 } from "../../model/closeInspection.js";
 import { interruptsNothing } from "../../model/agent.js";
 import type { AgentProfile } from "../../model/agentProfile.js";
 import type { Workspace } from "../../model/workspace.js";
-import type { IntentOutcome, UserIntent } from "../../model/intents.js";
 import { bothRead, type Reason, Refusal } from "../../model/refusal.js";
 import {
 	closingAgent,
@@ -39,6 +39,7 @@ import type { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import type { WorkspaceClosing } from "./workspaceClosing.js";
 import { looseCommitsKeepIt } from "./worktreeFolder.js";
 import { looseBeyondTold, type LooseTold } from "../../model/looseCommits.js";
+import type { Operations } from "./operations.js";
 
 export interface AnsweredClosesPorts {
 	readonly model: () => AppModel;
@@ -48,7 +49,7 @@ export interface AnsweredClosesPorts {
 	>;
 	/** What a close would ask about now: the reading the window's sheet draws. */
 	readonly closing: () => Pick<WorkspaceClosing, "inspection">;
-	readonly dispatch: (intent: UserIntent) => Promise<IntentOutcome>;
+	readonly dispatch: Operations["dispatch"];
 }
 
 /** What a stop of an Agent did. */
@@ -140,7 +141,7 @@ export function openQuestionWords(question: OpenCloseQuestion): string {
 	switch (question.of) {
 		case "folder": {
 			const { root, branch, dirty } = question.folder;
-			return `ワークツリーなので、フォルダ ${root}${branch === undefined ? "" : ` (${branch})`} を残すか消すかを決めてください。${dirty === true ? "コミットしていない変更があり、消すとそれも消えます" : dirty === false ? "最後に見たときは、コミットしていない変更はありませんでした" : "コミットしていない変更があるかは分からず、消すとあればそれも消えます"}`;
+			return `ワークツリーなので、フォルダ ${root}${branch === undefined ? "" : ` (${branch})`} を残すか消すかを決めてください。${dirty === true ? `${UNCOMMITTED}があり、消すとそれも消えます` : dirty === false ? `最後に見たときは、${UNCOMMITTED}はありませんでした` : `${UNCOMMITTED}があるかは分からず、消すとあればそれも消えます`}`;
 		}
 		case "agents":
 			return `${question.lines.join("、")} (閉じると止まります)`;

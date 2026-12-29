@@ -14,7 +14,7 @@
  *
  * **The rule, whole:** a terminal is *working* while a live process other than
  * the shell is in its foreground **and** it has written output within the
- * last N seconds (`general.terminal_idle_seconds`, default 5). Everything else
+ * last N seconds (`general.terminal_idle_seconds`). Everything else
  * is idle: the command exited and the shell is back, or it is still there but
  * has been quiet for N seconds — a `less` left open, a REPL waiting for input,
  * a build stuck on a prompt. Going quiet is treated exactly as finishing (the
@@ -48,7 +48,7 @@
 
 import type { PageId } from "../../model/pageId.js";
 import type { WorkspaceId } from "../../model/ids.js";
-import type { PtyInfo, TerminalPty } from "../pty/ptyServer.js";
+import type { PtyFront, PtyInfo, TerminalPty } from "../pty/ptyServer.js";
 import type { TerminalJobs } from "./machineProcesses.js";
 import { baseName } from "../../model/pathNames.js";
 import type { TerminalPaneObservation } from "../../model/terminalActivity.js";
@@ -117,7 +117,7 @@ function shellRuns(shell: string, words: readonly string[]) {
 export function programRunning(
 	pty: Pick<PtyInfo, "command" | "exited" | "shell">,
 	jobs: TerminalJobs | undefined,
-): { readonly running?: string; readonly stopped?: string } {
+): Pick<PtyFront, "running" | "stopped"> {
 	if (pty.exited !== undefined) return {};
 	const isShell = (name: string) =>
 		KNOWN_SHELLS.has(name) || name === pty.shell;

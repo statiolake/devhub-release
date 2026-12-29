@@ -29,9 +29,10 @@
  * destroying. No filter, no second line.
  */
 
+import type { ModalResponse } from "../../ipc/picker";
 import { useMemo } from "react";
 import { agoWords } from "../../model/clockTime";
-import { searchText } from "../../model/fuzzy";
+import { searchNames } from "../../model/fuzzy";
 import {
   NOTHING_LISTED,
   Picker,
@@ -99,19 +100,25 @@ function sessionAge(
   return { accessory: () => age };
 }
 
+/** A row, and what choosing it answers: its index, or a file's path. */
+interface AnswerRow extends PickerItem {
+  readonly answer: ModalResponse;
+}
+
 export interface QuickPickProps {
   readonly request: QuickPickRequestWire;
   /** The row's index or the text typed; nothing when cancelled. */
-  readonly onDismiss: (answer?: number | string) => void;
+  readonly onDismiss: (answer?: ModalResponse) => void;
 }
 
 export function QuickPick({ request, onDismiss }: QuickPickProps) {
   const now = useMemo(() => Date.now(), []);
   const files = useWorkspaceFiles(request.files?.workspaceId);
   const own = useMemo(
-    (): readonly PickerItem[] =>
+    (): readonly AnswerRow[] =>
       request.rows.map((row, index) => ({
         id: String(index),
+        answer: index,
         label: row.label,
         ...(row.of === undefined
           ? {}
@@ -128,7 +135,7 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
         // them: its Agent, what the CLI calls it, the profile, the branch.
         ...(row.session === undefined || row.detail === undefined
           ? {}
-          : { searchText: searchText([row.detail, row.label]) }),
+          : { names: searchNames([row.detail, row.label]) }),
         ...sessionAge(row.session, now),
         ...(row.session === undefined || request.sessionPreview !== true
           ? {}
@@ -147,6 +154,7 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
   );
   const items = useMemo(() => [...own, ...files.rows], [own, files.rows]);
   const input = request.input;
+  // The asker's words are one text: its first line heads the question.
   const [heading = "", ...under] = quickPickAsks(request).split("\n");
   const sentence = under.join("\n").trim();
 
@@ -202,7 +210,11 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
         }}
         cancel={{ label: request.rows[refusing]?.label }}
         onChoose={(id) => {
-          onDismiss(Number(id));
+          onDismiss(
+            [goesOn, destroys].find(
+              (index) => index !== undefined && answerAt(index).id === id,
+            ),
+          );
         }}
         onCancel={() => {
           onDismiss(refusing);
@@ -233,8 +245,8 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
       {...(request.files === undefined
         ? {}
         : { onQueryChange: files.typed, queryDelayMs: 0 })}
-      onChoose={({ id }) => {
-        onDismiss(files.pathOf(id) ?? Number(id));
+      onChoose={({ row }) => {
+        onDismiss(row.answer);
       }}
       onCancel={() => {
         onDismiss();

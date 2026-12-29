@@ -7,6 +7,12 @@
 
 import type { RequestChoice } from "./conversation.js";
 
+/** What a CLI's request to run a tool is called, to the person and to an Agent. */
+export const PERMISSION_ASKED = "許可の確認";
+
+/** What an Agent is told of a request it cannot answer. */
+export const ANSWERED_IN_DEVHUB = "DevHub で答えるもの";
+
 /** The answer of `choices` that denies and carries words to the Agent; none: its CLI has no such one. */
 export function denialWithWords(
   choices: readonly RequestChoice[],
@@ -23,6 +29,11 @@ const answer = (tone: RequestChoice["tone"], label: string): Answer => ({
 });
 
 export const ALLOW_ONCE = answer("allow", "今回だけ許可");
+/** Lets the asker act in the pane from here on (`pane share` does it unasked). */
+export const ALLOW_IN_PANE = answer(
+  "allow",
+  "この相手にはこのペーンをいつも許可",
+);
 export const ALLOW_FOR_TURN = answer("allow", "このターンで許可");
 export const ALLOW_FOR_SESSION = answer("allow", "このセッションで許可");
 export const DENY = answer("deny", "拒否");

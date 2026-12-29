@@ -7,6 +7,7 @@
  * to nothing else — no rule here mentions the Sidebar.
  */
 
+import { bodyFor } from "../../../test/sheet";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -18,23 +19,16 @@ function read(relative: string): string {
   );
 }
 
-/** The declarations of one rule, as written. */
-function rule(css: string, selector: string): string {
-  const start = css.indexOf(`\n${selector} {`);
-  expect(start, `${selector} is in the sheet`).toBeGreaterThan(-1);
-  return css.slice(start, css.indexOf("}", start));
-}
-
 describe("the notice stack's placement", () => {
   const toast = read("../styles/toast.css");
 
   it("is out of the flow, so nothing moves when a notice comes or goes", () => {
-    const stack = rule(toast, ".toast-stack");
+    const stack = bodyFor(toast, ".toast-stack");
     expect(stack).toContain("position: fixed");
   });
 
   it("is at the top right of the window's body, the gutter in, over every region", () => {
-    const stack = rule(toast, ".toast-stack");
+    const stack = bodyFor(toast, ".toast-stack");
     expect(stack).toContain(
       "top: calc(var(--titlebar-height) + var(--strip-height) + var(--gutter))",
     );
@@ -44,7 +38,7 @@ describe("the notice stack's placement", () => {
   });
 
   it("is the float's width, and never wider than the window", () => {
-    const stack = rule(toast, ".toast-stack");
+    const stack = bodyFor(toast, ".toast-stack");
     expect(stack).toContain("width: var(--notice-width)");
     expect(stack).toContain("max-width: calc(100vw - 2 * var(--gutter))");
   });
@@ -75,21 +69,21 @@ describe("a notice's layout", () => {
 
   it("gives the summary the whole width, the detail under it, and the actions a row at the foot", () => {
     // The parts' grid is the notice's, on screen and in the history alike.
-    const notice = rule(toast, ".notice");
+    const notice = bodyFor(toast, ".notice");
     expect(notice).toContain("display: grid");
     expect(notice).toContain('"mark summary end"');
     expect(notice).toContain('". detail ."');
     expect(notice).toContain('". actions actions"');
-    expect(rule(toast, ".toast-detail")).toContain("grid-area: detail");
-    const actions = rule(toast, ".toast-actions");
-    // The row itself is the answers' one row (`Answers`, `.mac-answers`).
+    expect(bodyFor(toast, ".toast-detail")).toContain("grid-area: detail");
+    const actions = bodyFor(toast, ".toast-actions");
+    // The row itself is the answers' one row (`AnswerRow`, `.mac-answers`).
     expect(actions).toContain("grid-area: actions");
     expect(actions).not.toContain("display: flex");
   });
 
   it("lets the words be selected and shows the I-beam over them", () => {
     for (const selector of [".toast-summary", ".toast-detail"]) {
-      const words = rule(toast, selector);
+      const words = bodyFor(toast, selector);
       expect(words).toContain("user-select: text");
       expect(words).toContain("cursor: text");
     }

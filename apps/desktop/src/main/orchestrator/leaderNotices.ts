@@ -1,19 +1,24 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { stateIn } from "../../model/projectWorkflow.js";
 import type { AgentId } from "../../model/ids.js";
-import { shortId } from "../../model/idNames.js";
+import { agentMark, nameAndShortId } from "../../model/idNames.js";
 import { taskRef } from "../../model/plan.js";
-import { type CardHeads } from "./cardHeads.js";
+import type { CardHeads } from "./cardHeads.js";
 import { READ_NOTICES } from "../../model/taskMoment.js";
 import { raiserOf } from "../../model/screening.js";
 import { escalationRef } from "../../model/raised.js";
-import { taskCondition, questionCondition } from "../../model/condition.js";
+import { taskCondition } from "../../model/condition.js";
 import type { Agent } from "../../model/agent.js";
 import { TASK_MEMBER } from "../../model/taskMember.js";
 import { noProgressFact } from "./memberMessages.js";
 import { clockTime } from "../../model/clockTime.js";
 import { isScreened } from "../../model/escalations.js";
 import { type Task, cleanupHeld, leftoverLine } from "../../model/tasks.js";
-import { memberAgentOf, type TaskAgent } from "../../model/taskAgents.js";
+import {
+	memberAgentOf,
+	type TaskAgent,
+	isMember,
+} from "../../model/taskAgents.js";
 import { presenceOf, resumes } from "../../model/taskPresence.js";
 import { obstacleSaid } from "../../model/resumeObstacle.js";
 import { stoppedSaid } from "../../model/stoppedAgent.js";
@@ -28,24 +33,23 @@ import {
 import type { TaskStore } from "./taskStore.js";
 import { InvariantWatch } from "./invariantWatch.js";
 import { injected } from "../../model/injectedTexts.js";
-import { digestOf, cleanupMarks } from "./taskEndings.js";
+import { digestOf, cleanupDigest } from "./taskEndings.js";
 import type { TaskCards } from "./taskCards.js";
 import type { WorkflowMoves } from "./workflowMoves.js";
 import type { Ledger } from "./ledger.js";
 import type { Members } from "./members.js";
 import type { MemberWords } from "./memberWords.js";
 
-export interface LeaderNoticesPorts {
+export interface LeaderNoticesPorts
+	extends Pick<OrchestratorLoop, "leader" | "now"> {
 	readonly store: Pick<TaskStore, "escalationsOf">;
 	readonly cards: TaskCards;
 	readonly heads: Pick<CardHeads, "own">;
 	readonly moves: Pick<WorkflowMoves, "breachCondition">;
 	readonly ledger: Pick<Ledger, "forMember">;
 	readonly invariant: InvariantWatch;
-	readonly orchestratorAgentId: () => AgentId | undefined;
 	readonly members: Pick<Members, "resumeObstacle">;
 	readonly memberWords: Pick<MemberWords, "wordsWaiting">;
-	readonly now: () => number;
 }
 
 /**
@@ -72,7 +76,10 @@ export class LeaderNotices {
 			const ask = agent.openQuestion;
 			if (ask === undefined) continue;
 			out.push({
-				...questionCondition(task.id, agent.id, ask.request),
+				...taskCondition("question", task.id, {
+					agentId: agent.id,
+					request: ask.request,
+				}),
 				text: questionText(agent, ask),
 			});
 		}
@@ -87,15 +94,11 @@ export class LeaderNotices {
 			for (const kind of READ_NOTICES) {
 				if (!breach.reasons.includes(kind)) continue;
 				if (kind === "workflow_unmatched" && guarded !== undefined) continue;
-				const marks = JSON.stringify(
-					Object.entries(breach.marks)
-						.filter(
-							([mark]) => mark.startsWith(kind) || mark.startsWith("workflow"),
-						)
-						.sort(),
-				);
+				const { state } = breach;
 				out.push({
-					...taskCondition(kind, task.id, marks),
+					...(kind === "wait_unrecorded"
+						? taskCondition(kind, task.id, state === undefined ? {} : { state })
+						: taskCondition(kind, task.id, null)),
 					text: [breach.onset, breach.detail]
 						.filter((line) => line !== "")
 						.join("\n"),
@@ -113,7 +116,7 @@ export class LeaderNotices {
 				one.screener !== undefined
 			)
 				out.push({
-					...taskCondition("screening", task.id, escalationRef(one.id)),
+					...taskCondition("screening", task.id, one.id),
 					text: `${escalationRef(one.id)}「${one.title}」(${one.kind}) をメンバー (${raiserOf(one)}) が上げ、リーダーの代理判断 (escalation screen ${String(one.id)} …) を待っている (スクリーナー: ${screenerLine(one.screener, one.origin, "message")})`,
 				});
 		// Its close or drop held at its worktrees' leftovers: the leader
@@ -123,7 +126,7 @@ export class LeaderNotices {
 		const hold = cleanupHeld(task);
 		if (hold !== undefined)
 			out.push({
-				...taskCondition("cleanup_leftovers", task.id, cleanupMarks(hold)),
+				...taskCondition("cleanup_leftovers", task.id, cleanupDigest(hold)),
 				text: injected("cleanup_leftovers", {
 					TASK: String(task.id),
 					WHAT: hold.what,
@@ -136,7 +139,7 @@ export class LeaderNotices {
 		const own = loopCondition(moment);
 		if (own === "start_member")
 			out.push({
-				...taskCondition("start_member", task.id, "none"),
+				...taskCondition("start_member", task.id, null),
 				text: this.#startMemberText(task, live),
 			});
 		// Nobody moves it: its marks what moving it changes, so any move is
@@ -149,10 +152,7 @@ export class LeaderNotices {
 					task.id,
 					digestOf(this.#fingerprint(moment)),
 				),
-				text: noProgressFact(
-					task,
-					state && { name: state.name, instruction: state.instruction },
-				),
+				text: noProgressFact(task, state),
 			});
 		}
 		return out;
@@ -216,11 +216,7 @@ export class LeaderNotices {
 	 */
 	#agentLine(agent: TaskAgent, live: ReadonlyMap<AgentId, Agent>): string {
 		const roster = [...live.values()];
-		const presence = presenceOf(
-			agent,
-			roster,
-			this.ports.orchestratorAgentId(),
-		);
+		const presence = presenceOf(agent, roster, this.ports.leader());
 		const now = this.ports.now();
 		const state =
 			presence.kind === "open"
@@ -231,7 +227,7 @@ export class LeaderNotices {
 					}).brief;
 		const model = agent.runs?.model ?? agent.model;
 		return [
-			`${agent.name} (${shortId(agent.agentId)})`,
+			nameAndShortId(agent.name, agent.agentId),
 			state,
 			...(model === undefined ? [] : [`モデル ${model}`]),
 			...(agent.workedAt === undefined
@@ -254,12 +250,12 @@ export class LeaderNotices {
 				),
 			...this.ports.ledger
 				.forMember(task.id)
-				.map((one) => `- 待っている知らせ: ${one.text.replace(/^- /u, "")}`),
+				.map((one) => `- 待っている知らせ: ${one.text}`),
 			...this.#unresumable(task),
 		];
 		const agents = task.agents.map(
 			(one) =>
-				`- ${one.agentId === task.member ? `${TASK_MEMBER} ` : ""}${this.#agentLine(one, live)}`,
+				`- ${isMember(task, one.agentId) ? `${TASK_MEMBER} ` : ""}${this.#agentLine(one, live)}`,
 		);
 		return injected("start_member", {
 			TASK: String(task.id),
@@ -282,5 +278,5 @@ export class LeaderNotices {
 
 /** A member's question, in a line: the text of its row (`question`). */
 function questionText(agent: Agent, ask: QuestionAsk): string {
-	return `${agent.name} (agent=${shortId(agent.id)}) が質問して待っている: ${askHeading(ask)}`;
+	return `${agent.name} (${agentMark(agent.id)}) が質問して待っている: ${askHeading(ask)}`;
 }

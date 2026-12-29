@@ -28,7 +28,7 @@ import {
 	fetchOriginFirst,
 	switchRootBranch,
 } from "./gitCheckouts.js";
-import { runGit, type GitCommand } from "./git.js";
+import { runGit, type GitCommand, gitIn } from "./git.js";
 import {
 	contentionIn,
 	GitRefusal,
@@ -126,7 +126,7 @@ describe("launches at once in one clone", () => {
 		const { command: at, ran } = watched();
 		const paths = await Promise.all(
 			["one", "two", "three", "four"].map((branch) =>
-				ensureWorktree(at, clone, NEW_BRANCH, branch),
+				ensureWorktree(gitIn(at, clone), NEW_BRANCH, branch),
 			),
 		);
 		expect(new Set(paths).size).toBe(4);
@@ -143,8 +143,8 @@ describe("launches at once in one clone", () => {
 		const { command: at, ran } = watched();
 		expect(
 			await Promise.all([
-				fetchOriginFirst(at, clone),
-				fetchOriginFirst(at, linked),
+				fetchOriginFirst(gitIn(at, clone)),
+				fetchOriginFirst(gitIn(at, linked)),
 			]),
 		).toEqual(["fetched", "fetched"]);
 		expect(count(ran, "fetch")).toBe(1);
@@ -153,7 +153,7 @@ describe("launches at once in one clone", () => {
 	it("make one worktree for one branch", async () => {
 		const { command: at, ran } = watched();
 		const paths = await Promise.all(
-			[1, 2, 3].map(() => ensureWorktree(at, clone, NEW_BRANCH, "same")),
+			[1, 2, 3].map(() => ensureWorktree(gitIn(at, clone), NEW_BRANCH, "same")),
 		);
 		expect(new Set(paths)).toEqual(new Set([join(parent, "widget_same")]));
 		expect(count(ran, "worktree add")).toBe(1);
@@ -165,7 +165,7 @@ describe("launches at once in one clone", () => {
 		await git(clone, "fetch", "origin");
 		await Promise.all(
 			branches.map((branch) =>
-				ensureWorktree(command, clone, { kind: "branch" }, branch),
+				ensureWorktree(gitIn(command, clone), { kind: "branch" }, branch),
 			),
 		);
 		for (const branch of branches)
@@ -178,9 +178,11 @@ describe("launches at once in one clone", () => {
 		await rm(origin, { recursive: true, force: true });
 		const { command: at, ran } = watched();
 		const outcomes = await Promise.allSettled([
-			ensureWorktree(at, clone, NEW_BRANCH, "one"),
-			ensureWorktree(at, clone, NEW_BRANCH, "two"),
-			ensureWorktree(at, clone, NEW_BRANCH, "three", { allowStaleBase: true }),
+			ensureWorktree(gitIn(at, clone), NEW_BRANCH, "one"),
+			ensureWorktree(gitIn(at, clone), NEW_BRANCH, "two"),
+			ensureWorktree(gitIn(at, clone), NEW_BRANCH, "three", {
+				allowStaleBase: true,
+			}),
 		]);
 		expect(count(ran, "fetch")).toBe(1);
 		for (const outcome of outcomes.slice(0, 2)) {
@@ -196,7 +198,11 @@ describe("launches at once in one clone", () => {
 	});
 
 	it("do not wait for a fetch when the branch has its worktree already", async () => {
-		const there = await ensureWorktree(command, clone, NEW_BRANCH, "there");
+		const there = await ensureWorktree(
+			gitIn(command, clone),
+			NEW_BRANCH,
+			"there",
+		);
 		let open = (): void => undefined;
 		const opened = new Promise<void>((resolve) => {
 			open = resolve;
@@ -210,11 +216,11 @@ describe("launches at once in one clone", () => {
 			fetching();
 			return opened;
 		});
-		const slow = fetchOriginFirst(at, clone);
+		const slow = fetchOriginFirst(gitIn(at, clone));
 		await begun;
-		expect(await ensureWorktree(command, clone, NEW_BRANCH, "there")).toBe(
-			there,
-		);
+		expect(
+			await ensureWorktree(gitIn(command, clone), NEW_BRANCH, "there"),
+		).toBe(there);
 		open();
 		await slow;
 	});
@@ -223,7 +229,11 @@ describe("launches at once in one clone", () => {
 		await git(seed, "switch", "-c", "pushed");
 		await git(seed, "commit", "--allow-empty", "-m", "theirs");
 		await git(seed, "push", "origin", "pushed");
-		const path = await ensureWorktree(command, clone, NEW_BRANCH, "pushed");
+		const path = await ensureWorktree(
+			gitIn(command, clone),
+			NEW_BRANCH,
+			"pushed",
+		);
 		expect(await git(path, "rev-parse", "HEAD")).toBe(
 			await git(seed, "rev-parse", "pushed"),
 		);
@@ -249,7 +259,7 @@ describe("a git outside DevHub writing the same clone", () => {
 		const head = await originMoves();
 		const lock = await hold("refs/remotes/origin/main.lock");
 		const { command: at, ran } = letGoOnceSeen(lock);
-		expect(await fetchOriginFirst(at, clone)).toBe("fetched");
+		expect(await fetchOriginFirst(gitIn(at, clone))).toBe("fetched");
 		expect(await git(clone, "rev-parse", "origin/main")).toBe(head);
 		expect(count(ran, "fetch")).toBe(2);
 	});
@@ -258,7 +268,11 @@ describe("a git outside DevHub writing the same clone", () => {
 		await originMoves("topic", "rooted");
 		await git(clone, "fetch", "origin");
 		const picked = letGoOnceSeen(await hold("config.lock"));
-		await ensureWorktree(picked.command, clone, { kind: "branch" }, "topic");
+		await ensureWorktree(
+			gitIn(picked.command, clone),
+			{ kind: "branch" },
+			"topic",
+		);
 		expect(count(picked.ran, "worktree add")).toBe(2);
 		expect(await git(clone, "rev-parse", "--abbrev-ref", "topic@{u}")).toBe(
 			"origin/topic",
@@ -266,8 +280,7 @@ describe("a git outside DevHub writing the same clone", () => {
 
 		const rooted = letGoOnceSeen(await hold("config.lock"));
 		await switchRootBranch(
-			rooted.command,
-			clone,
+			gitIn(rooted.command, clone),
 			{ kind: "issue", number: 1 },
 			"rooted",
 		);
@@ -290,7 +303,7 @@ describe("a git outside DevHub writing the same clone", () => {
 				first = false;
 				return Promise.resolve(refusal(words));
 			});
-			expect(await fetchOriginFirst(at, clone)).toBe("fetched");
+			expect(await fetchOriginFirst(gitIn(at, clone))).toBe("fetched");
 			expect(count(ran, "fetch")).toBe(2);
 		}
 	});
@@ -305,7 +318,7 @@ describe("a git outside DevHub writing the same clone", () => {
 					)
 				: undefined,
 		);
-		await expect(fetchOriginFirst(at, clone)).rejects.toThrow(
+		await expect(fetchOriginFirst(gitIn(at, clone))).rejects.toThrow(
 			/origin\/Topic failed: incorrect old value provided。.*大文字と小文字だけが違う/u,
 		);
 		expect(count(ran, "fetch")).toBe(2);
@@ -420,7 +433,7 @@ describe("the gits that may hold a lock", () => {
 			"",
 		].join("\n");
 		expect(readHolders(output, ["/src/widget", "/src/widget_1"])).toEqual({
-			age: 90,
+			ageSeconds: 90,
 			holders: [
 				{ pid: 11, seconds: 120, folder: "/src/widget", command: "git fetch" },
 				{

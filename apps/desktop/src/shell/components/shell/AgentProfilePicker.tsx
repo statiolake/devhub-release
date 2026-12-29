@@ -40,7 +40,9 @@
  *
  */
 
+import type { PickerProps } from "./Picker";
 import {
+  elsewhereOf,
   sessionsOfProfiles,
   type PastSession,
 } from "../../../model/pastSession";
@@ -53,39 +55,30 @@ import {
   newAgentRow,
 } from "../../../model/agentProfile";
 import type { RequestedLocation } from "../../../model/location";
-import {
-  isAgentProfileId,
-  type SessionId,
-  type AgentProfileId,
-} from "../../../model/ids";
+import { type SessionId, type AgentProfileId } from "../../../model/ids";
+import type { AgentToStart } from "../../../ipc/workspaceOpening";
 import { usePicker } from "../../picker/PickerContext";
 import { Picker, type PickerItem } from "./Picker";
 import { PickerProblem } from "./PickerParts";
 import {
-  elsewhereOf,
   sessionItem,
   SessionPreview,
   useSessionPreview,
   useActiveItem,
 } from "./sessionRows";
-import { searchText } from "../../../model/fuzzy";
+import { searchNames } from "../../../model/fuzzy";
+import { useSameShape } from "../../useSameShape";
 import { type ReadingOf, useReading, useReadings } from "../../useReading";
 import { PageKindGlyph } from "../../pane/PaneHandle";
 
 /** What was chosen: the profile and the session it goes on with. */
-export interface AgentChoice {
-  readonly profileId: AgentProfileId;
+export interface AgentChoice extends AgentToStart {
   /** The earlier session the Agent resumes; absent starts afresh. */
   readonly resume?: SessionId;
 }
 
-export interface AgentProfilePickerProps {
-  /** What is being chosen: "New Agent", or the Agent for an Issue. */
-  readonly title: string;
-  /** What this list is for, and why it is being asked now. */
-  readonly question: string | undefined;
-  /** Which question this is, for a flow that asks more than one. */
-  readonly step?: number;
+export interface AgentProfilePickerProps
+  extends Pick<PickerProps, "title" | "question" | "step" | "onCancel"> {
   /**
    * What the footer says while nothing needs saying instead — which is where a
    * caller says what its Command gesture does, because only the caller knows.
@@ -124,7 +117,6 @@ export interface AgentProfilePickerProps {
    */
   readonly onResumedElsewhere?: () => void;
   readonly onChoose: (choice: AgentChoice) => void;
-  readonly onCancel: () => void;
 }
 
 /** The row that opens the folder without an agent. */
@@ -191,7 +183,7 @@ export function AgentProfilePicker({
         ...(missing[profile.id] === undefined
           ? {}
           : { unavailable: missing[profile.id] }),
-        searchText: searchText([profile.displayName, profile.kind]),
+        names: searchNames([profile.displayName, profile.kind]),
       };
     });
     if (onOpenEditor !== undefined) {
@@ -257,7 +249,7 @@ export function AgentProfilePicker({
     return listing?.kind === "failed" && missing[profile.id] === undefined
       ? [
           <PickerProblem key={profile.id}>
-            {`${profile.displayName}: ${listing.reason}`}
+            {`${profile.displayName}: ${listing.failure}`}
           </PickerProblem>,
         ]
       : [];
@@ -308,17 +300,17 @@ export function AgentProfilePicker({
             }
       }
       onChoose={(choice) => {
-        if (choice.id === OPEN_EDITOR_ROW && onOpenEditor !== undefined) {
+        if (choice.row.id === OPEN_EDITOR_ROW && onOpenEditor !== undefined) {
           onOpenEditor();
           return;
         }
-        const target = targets.get(choice.id);
+        const target = targets.get(choice.row.id);
         if (target === undefined) {
           // The row taken is one this list drew, from these profiles and
           // sessions. Not finding it means the two disagree, and launching
           // anything would launch something nobody picked.
           throw new Error(
-            `the picker offered a row it does not have: ${choice.id}`,
+            `the picker offered a row it does not have: ${choice.row.id}`,
           );
         }
         const there = target.session && elsewhereOf(target.session);
@@ -334,9 +326,7 @@ export function AgentProfilePicker({
           resumeSessionElsewhere({
             place: sessionsIn,
             profileId: target.profile.id,
-            session: there.id,
-            worktree: there.worktree,
-            ...(there.cwd === undefined ? {} : { cwd: there.cwd }),
+            session: there,
           }).catch(reportFailure);
           onResumedElsewhere();
           return;
@@ -367,7 +357,7 @@ function useListings(
 ): ReadonlyMap<AgentProfileId, ReadingOf<readonly PastSession[]>> {
   // What is being listed, as a value: a new place or a new set of profiles is
   // a new listing, and one answered for the last is not this one's.
-  const asked = JSON.stringify({
+  const request = useSameShape({
     place,
     ids:
       place === undefined
@@ -376,13 +366,6 @@ function useListings(
             .filter((profile) => isFollowedKind(profile.kind))
             .map((profile) => profile.id),
   });
-  const request = useMemo(() => {
-    const { place, ids } = JSON.parse(asked) as {
-      readonly place?: RequestedLocation;
-      readonly ids: readonly string[];
-    };
-    return { place, ids: ids.filter(isAgentProfileId) };
-  }, [asked]);
   return useReadings(
     request.ids,
     // No place has no profile to list.

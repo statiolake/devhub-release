@@ -152,7 +152,9 @@ It does what has to be done where it runs, and nothing the app does:
   needs (`--task`, an id), and a missing one is refused, naming the form;
 - `devhub -`: spool stdin to a 0600 file and open that;
 - `--wait`: make the marker before the open, look at it (`WaitPoll`, `cli/wait.go`), ping
-  DevHub less often and fail if it stops answering (a ping on a host
+  DevHub less often and fail if it is gone (it takes no connection) or
+  answers nothing for a minute (`WaitSilence`: a DevHub that is busy, asleep
+  or off the network for a moment still has the file open; a ping on a host
   is a round trip; a look is a `stat`), send `wait-ended`, print nothing.
   DevHub removes the marker when the file is closed in the Editor — no
   window shows it any more, or its buffer was unloaded or wiped (`:wq`,
@@ -351,6 +353,24 @@ then says `starting`. A `--wait` reads that as DevHub gone: the run that
 had its file open is over. A clipboard request waits without a word, because
 what runs it may take either stream for the text.
 
+**While the person is asked.** An Agent started in a pane has its
+Workspace's panes until it has started, and that may wait for the person's
+answer on the trust sheet. `devhub FILE` into that Workspace, and `devhub
+--tell pane …` and `term …` in it, and an Agent started there (`devhub
+--agent`, `agent new`), come after it (`main/shell/panesWait.ts`),
+and say so by the same `held`, with a `message`: what is asked, for whom, and
+where it is answered. A command waits for its own Workspace alone: a sheet in
+another holds nothing. Ctrl-C takes back what was asked; DevHub quit meanwhile
+refuses it, with nothing done. Answered no, a file opens as any file of an
+untrusted folder does, and the answer says what that leaves out.
+
+The Agent a command starts itself (`devhub --agent`, `agent new`, `agent
+resume`, `issue assign`, `pane … --kind agent`) may have the same question,
+and the command says that too, once (`sayStartWaits`). The Agent is there by
+then, so Ctrl-C ends only the wait: the Agent and its question stay, and once
+it is trusted it starts and is given what the command asked for it. Answered
+no, it does not start, and the command is refused with that.
+
 **Files are read where the command runs.** `--attach shot.png` on an SSH
 host names a file on the host, which the app cannot read; the app makes the
 path absolute against the words' `cwd` and `home` (strings, as for every
@@ -400,7 +420,7 @@ A line of `pane` or `term` is of the class that only reads (`pane list`,
 
 Which `-` is text is the card's to say: a flag declared `stdin` may stand
 for what is piped in (`pipedFlags` in `tell/request.ts`, which
-`readsStdin` and `withStdinText` both read). `browser run -`,
+`stdinTaker` reads). `browser run -`,
 `term` and `secrets set` read stdin on their own terms. The text is checked as
 the flag's own once it is read, and its last newline is the pipe's.
 So `devhub --tell trouble new --title "…" --body - --task 12 < report.md` and

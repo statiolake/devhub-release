@@ -15,26 +15,33 @@
  * are, decides who may do what, and asks.
  */
 
-import { type AgentId } from "../../model/ids.js";
-import type { WorkspaceId } from "../../model/ids.js";
+import type { PageAddress } from "../../model/browserStates.js";
+import type { ProgramEnded } from "../../model/endedWords.js";
+import type { PageId } from "../../model/pageId.js";
+import type { GridSize } from "../../model/geometry.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import type { QuickPickRowWire } from "../../ipc/quickPick.js";
 import type { PageFacts } from "../../model/pageLabel.js";
-import type { PageId } from "../../model/pageId.js";
 import type {
 	LayoutDirection,
-	CellRect,
 	PaneSize,
+	PaneResize,
+	PaneCells,
 } from "../../model/layoutPlaces.js";
 import type { MoveTo, PanePlace } from "../../model/layoutTree.js";
-import type { PageKind, PageLook, PlacedPage } from "../../model/pageKinds.js";
+import type {
+	PageKind,
+	PageLook,
+	PageName,
+	KindPage,
+} from "../../model/pageKinds.js";
 import type { ClosedPageRecord } from "../../model/recentlyClosed.js";
-import type { Rendering } from "../../model/layoutRenderings.js";
 import type {
 	SwitchWord,
 	TabStep,
 	WorkspaceLayout,
 } from "../../model/layoutShape.js";
-import type { AgentStart } from "../../model/paneCommands.js";
+import type { AgentStart, NewPage } from "../../model/paneCommands.js";
 import {
 	closeLines,
 	type Closes,
@@ -42,8 +49,8 @@ import {
 	namelessWords,
 } from "../../model/closing.js";
 import { Refusal } from "../../model/refusal.js";
-import type { ClosingAgent } from "../../model/ongoingWork.js";
-import type { AdoptedTab, PtySize, PtyFront } from "../pty/ptyServer.js";
+import type { LossWords, ClosingAgent } from "../../model/ongoingWork.js";
+import type { AdoptedTab, PtyFront } from "../pty/ptyServer.js";
 import type { NewEditorWindow } from "../../ipc/editor.js";
 
 /** What runs in a pane whose page is a program in a terminal. */
@@ -52,11 +59,8 @@ export interface PaneProgram extends PageFacts, Pick<PtyFront, "stopped"> {
 	readonly argv: string | undefined;
 	/** Its terminal, as its machine names it: `self` for a `devhub` run in it. */
 	readonly tty: string;
-	/** Its program has ended (a pane kept with `--keep`). */
-	readonly dead: boolean;
-	/** How it ended, when it has: a status, or the signal that ended it. */
-	readonly exitStatus: number | undefined;
-	readonly exitSignal: string | undefined;
+	/** How its program ended, when it has (a pane kept with `--keep`). */
+	readonly ended?: ProgramEnded;
 	/** The program a close would end, by name (`PtyFront.running`). */
 	readonly running: string | undefined;
 	/** Its shell runs in the Workspace's container (`PtySpec.context`). */
@@ -81,15 +85,13 @@ export interface PaneContext {
 }
 
 /** One pane of a Workspace's layout, as `pane` reads it. */
-export interface Pane extends CellRect, Pick<PlacedPage, "of" | "page"> {
-	/** DevHub's id for the pane (`r…`); a terminal's is its PTY's. */
-	readonly id: PageId;
+export type Pane = PaneFacts & KindPage;
+
+interface PaneFacts extends PaneCells {
 	/** What its tab calls it (`model/pageLabel.ts` for a terminal). */
 	readonly label: string;
-	/** It draws its page, or is a dimmed placeholder for it. */
-	readonly rendering: Rendering;
-	/** Its tab, 1 first, in the order the tabs are shown. */
-	readonly tab: number;
+	/** The pane that draws its page, where it is a dimmed placeholder for it; absent: it draws it. */
+	readonly drawnAt?: PageId;
 	/** Its tab is the one on screen. */
 	readonly tabActive: boolean;
 	/** It has the keyboard in its tab. */
@@ -113,19 +115,15 @@ export interface Pane extends CellRect, Pick<PlacedPage, "of" | "page"> {
 	readonly program?: PaneProgram;
 }
 
-/** What runs in a new terminal. */
-export interface NewTerminal {
-	/** The command and its arguments; empty: the login shell. */
-	readonly command: readonly string[];
-	readonly cwd?: string;
-	/**
-	 * The login shell runs in the Workspace's container, at `cwd` there
-	 * (`PaneContext`); refused, in words, where the Workspace has none.
-	 */
-	readonly container?: true;
+/**
+ * What runs in a new terminal, and where: a `container` is refused, in words,
+ * where the Workspace has none.
+ */
+export interface NewTerminal
+	extends PaneContext,
+		Pick<Extract<NewPage, { readonly kind: "terminal" }>, "command" | "keep"> {
 	/** Variables for the command or the login shell (a container's, an Agent's CLI's); never logged. */
 	readonly env?: Readonly<Record<string, string>>;
-	readonly keep: boolean;
 	/** Its tab's label until its program sets a title (an extension's `title`). */
 	readonly title?: string;
 }
@@ -143,22 +141,12 @@ export const givenTitle = (terminal: NewTerminal): string =>
  * a kind not owned by its pane, shown here too.
  */
 export type PaneWhat =
-	| {
-			readonly kind: "new";
-			readonly of: PageKind;
-			readonly terminal?: NewTerminal;
-			/** A new Agent's start: its profile and what goes with it. */
-			readonly agent?: AgentStart;
-			/** A new Editor window's buffer and the window it is split from. */
-			readonly editor?: NewEditorWindow;
-			/** A new browser tab's address; absent: a blank one. */
-			readonly browser?: NewBrowserTab;
-	  }
-	| ({ readonly kind: "existing" } & Pick<PlacedPage, "of" | "page">);
+	| (KindStart & { readonly kind: "new"; readonly of: PageKind })
+	| ({ readonly kind: "existing" } & KindPage);
 
 /** A page of a kind, as its port reads it. */
-export interface PageEntry {
-	readonly id: string;
+export interface PageEntry<K extends PageKind = PageKind> {
+	readonly id: PageName<K>;
 	/** What a pane showing it is called. */
 	readonly label: string;
 	/** What tells it from another of that label (a web page's address); absent: the label says all. */
@@ -169,25 +157,27 @@ export interface PageEntry {
 	readonly adopted?: AdoptedTab;
 }
 
-/** A new browser tab: where it starts. */
-export interface NewBrowserTab {
-	readonly url: string;
+/** What a new page is made with: its own kind's, where that takes any. */
+interface KindStart {
+	readonly terminal?: NewTerminal;
+	/** A new Agent's start: its profile and what goes with it. */
+	readonly agent?: AgentStart;
+	/** A new Editor window's buffer and the window it is split from. */
+	readonly editor?: NewEditorWindow;
+	/** Where a new browser tab starts; absent: a blank one. */
+	readonly browser?: Pick<PageAddress, "url">;
 }
 
 /** A new page of a kind, for a pane of `size` cells. */
-export interface MakeRequest {
+export interface MakeRequest extends KindStart {
 	/**
 	 * The pane's id: the page's own, for a kind whose page is its
 	 * pane (a terminal's PTY, an Editor window).
 	 */
 	readonly pane: PageId;
-	readonly size: PtySize;
+	readonly size: GridSize;
 	/** Where the pane goes, for a kind whose panes the model lays out. */
 	readonly place: PanePlace;
-	readonly terminal?: NewTerminal;
-	readonly agent?: AgentStart;
-	readonly editor?: NewEditorWindow;
-	readonly browser?: NewBrowserTab;
 }
 
 /**
@@ -231,7 +221,7 @@ export function variantWord(variant: Variant): string {
  * by their panes, and whether its panes are views, is the kind's (`OWNED`,
  * `VIEWS`, `model/pageKinds.ts`).
  */
-export interface PageKindPort {
+export interface PageKindPort<K extends PageKind = PageKind> {
 	/**
 	 * Its page is its pane (`MakeRequest.pane`) and what draws it waits
 	 * for it to be made (`TreeLayout.made`): the pane is laid out at once,
@@ -247,80 +237,58 @@ export interface PageKindPort {
 	 * made to agree with its pages here.
 	 */
 	readonly modelLays?: true;
-	readonly of: PageKind;
+	readonly of: K;
 	/** Every page of the kind in the Workspace now. */
-	pages(workspaceId: WorkspaceId): Promise<readonly PageEntry[]>;
+	pages(workspaceId: WorkspaceId): Promise<readonly PageEntry<K>[]>;
 	/**
 	 * What a page is called now, where the app model holds its name (an
 	 * Agent's): asked each time, so a name changed there is changed here.
 	 * Absent: a page is called what its reading said (`PageEntry.label`).
 	 */
-	readonly nameOf?: (
-		workspaceId: WorkspaceId,
-		page: string,
-	) => string | undefined;
+	nameOf?(workspaceId: WorkspaceId, page: PageName<K>): string | undefined;
 	/** The glyph of a page that is drawn as other than its kind (the file tree). */
-	readonly lookOf?: (
-		workspaceId: WorkspaceId,
-		page: string,
-	) => PageLook | undefined;
+	lookOf?(workspaceId: WorkspaceId, page: PageName<K>): PageLook | undefined;
 	/**
 	 * What the new page `what` asks for will be called, for a kind whose pane
 	 * is laid out before its page is made (`paneIsPage`): its tab comes with
 	 * its name. Undefined: not known before it is there.
 	 */
-	readonly called?: (
-		workspaceId: WorkspaceId,
-		what: PaneWhat,
-	) => string | undefined;
+	called?(workspaceId: WorkspaceId, what: PaneWhat): string | undefined;
 	/** Make a new one for a pane: its id. Absent: the kind makes none on demand. */
-	readonly make?: (
-		workspaceId: WorkspaceId,
-		request: MakeRequest,
-	) => Promise<string>;
+	make?(workspaceId: WorkspaceId, request: MakeRequest): Promise<PageName<K>>;
 	/**
 	 * Make `pane`'s page again under its id, the one it had having gone while
 	 * DevHub was not running (the machine restarted): rejects, with the
 	 * reason, when it cannot be. Absent: such a pane leaves.
 	 */
-	readonly again?: (
-		workspaceId: WorkspaceId,
-		pane: PageId,
-		size: PtySize,
-	) => Promise<void>;
+	again?(workspaceId: WorkspaceId, pane: PageId, size: GridSize): Promise<void>;
 	/**
 	 * Another like `page`, for a new pane (`--same`,
 	 * `docs/keybindings.md` "Three ways to open"): what the kind makes
 	 * there; `tab`: the pane is a tab of its own. Absent, for a kind not
 	 * owned by its pane: the same page, shown there too.
 	 */
-	readonly same?: (
-		workspaceId: WorkspaceId,
-		page: PageEntry,
-		tab: boolean,
-	) => PaneWhat;
+	same?(workspaceId: WorkspaceId, page: PageEntry<K>, tab: boolean): PaneWhat;
 	/**
 	 * Where `page`'s things live (`PaneContext`); absent, or undefined:
 	 * the Workspace's default.
 	 */
-	readonly context?: (
+	context?(
 		workspaceId: WorkspaceId,
-		page: PageEntry,
-	) => PaneContext | undefined;
+		page: PageEntry<K>,
+	): PaneContext | undefined;
 	/**
 	 * What it can make on demand, each a row of the picker; absent, for a
 	 * kind that makes one: its plain new one.
 	 */
-	readonly variants?: (workspaceId: WorkspaceId) => Promise<readonly Variant[]>;
+	variants?(workspaceId: WorkspaceId): Promise<readonly Variant[]>;
 	/**
 	 * What the kind can make by going on with something from before (an
 	 * Agent's earlier sessions in the Workspace's folder), newest first: rows
 	 * of the same picker, after the new ones. Read when the picker is asked
 	 * for; rejects with the reason when it cannot be read.
 	 */
-	readonly resumable?: (
-		workspaceId: WorkspaceId,
-	) => Promise<readonly Variant[]>;
+	resumable?(workspaceId: WorkspaceId): Promise<readonly Variant[]>;
 	/**
 	 * Why ending it would lose something the person has not been told
 	 * about, in a sentence; undefined: it may end. `closing`: every page
@@ -330,26 +298,33 @@ export interface PageKindPort {
 	 */
 	refusal(
 		workspaceId: WorkspaceId,
-		page: PageEntry,
-		closing: readonly string[],
+		page: PageEntry<K>,
+		closing: readonly PageName<K>[],
 	): EndLoss | undefined;
 	/**
 	 * Close it, asking the person first by the kind's own question, which its
 	 * other faces ask too (an Agent's row): where a close of their own would
 	 * lose what this page alone holds. Absent: the pane's question asks.
 	 */
-	readonly askEnd?: (page: string) => void;
+	askEnd?(page: PageName<K>): void;
 	/**
 	 * What opening `page` again needs, once the person has closed its pane
 	 * (`model/recentlyClosed.ts`); undefined: there is nothing to open again
 	 * (an unnamed buffer), or another record holds it (an Agent's own).
 	 */
-	readonly closed?: (
+	closed?(
 		workspaceId: WorkspaceId,
-		page: PageEntry,
-	) => ClosedPageRecord | undefined;
-	/** End it: its pane closed. */
-	end(workspaceId: WorkspaceId, page: string): Promise<void>;
+		page: PageEntry<K>,
+	): ClosedPageRecord | undefined;
+	/**
+	 * End it: its pane closed. `forced`: what it would lose may go; else
+	 * nothing refused it, and what has come up since is not lost with it.
+	 */
+	end(
+		workspaceId: WorkspaceId,
+		page: PageName<K>,
+		forced: boolean,
+	): Promise<void>;
 }
 
 /**
@@ -358,9 +333,7 @@ export interface PageKindPort {
  * window (Japanese, a noun phrase of what is lost or stops: the close's
  * question lists it).
  */
-export interface EndLoss {
-	readonly said: string;
-	readonly shown: string;
+export interface EndLoss extends LossWords {
 	/**
 	 * It is changes not saved, lost for good; anything else is at work and
 	 * stops. `save` keeps them, so that the page ends losing nothing; absent:
@@ -435,15 +408,12 @@ export type FreshWhat = (panes: readonly Pane[]) => PaneWhat;
 export type LaidOut = (pane: PageId) => void;
 
 /** A page a pane may show again. */
-export interface ShowablePage extends Pick<PlacedPage, "of" | "page"> {
-	readonly label: string;
-	readonly detail?: string;
-}
+export type ShowablePage = KindPage & Pick<PageEntry, "label" | "detail">;
 
 /** What a new pane can show, as the kinds say (`PageKinds`). */
 export interface NewPageKinds {
 	/** What a page is drawn as (`PageKindPort.lookOf`): its kind, unless it says otherwise. */
-	lookOf(workspaceId: WorkspaceId, of: PageKind, page: string): PageLook;
+	lookOf(workspaceId: WorkspaceId, of: PageKind, page: PageName): PageLook;
 	/** The kinds a new page can be made of, for a pane. */
 	makeable(): readonly PageKind[];
 	/** Everything that can be made on demand, a row each (`PageKindPort.variants`). */
@@ -520,14 +490,14 @@ export interface PaneLayout {
 	): Promise<PageId>;
 	/** A new tab, showing `what`; its pane's id. */
 	newTab(workspaceId: WorkspaceId, options: NewTabOptions): Promise<PageId>;
-	/** Show a tab: by pane (1 first), or the next or previous one. */
+	/** Show a tab: by index, or the next or previous one. */
 	selectTab(workspaceId: WorkspaceId, tab: number | TabStep): Promise<void>;
-	/** Move the tab on screen to pane `to`, or one pane on or back (round). */
+	/** Move the tab on screen to index `to`, or one pane on or back (round). */
 	moveTab(workspaceId: WorkspaceId, to: number | TabStep): Promise<void>;
 	/** Name the tab on screen; empty: its focused pane's label again. */
 	renameTab(workspaceId: WorkspaceId, name: string): Promise<void>;
 	/**
-	 * Turn tab `tab`'s broadcast (1 first; absent: the tab on screen) on
+	 * Turn tab `tab`'s broadcast (absent: the tab on screen) on
 	 * or off, or to the other of what it is; answers whether it is on now.
 	 */
 	broadcast(
@@ -544,7 +514,7 @@ export interface PaneLayout {
 	go(workspaceId: WorkspaceId, direction: LayoutDirection): Promise<void>;
 	move(workspaceId: WorkspaceId, pane: PageId, to: MoveTo): Promise<void>;
 	/**
-	 * All of tab `tab` (1 first) into another: beside a pane, on that side
+	 * All of tab `tab` into another: beside a pane, on that side
 	 * of it, or along that whole side of the tab on screen.
 	 */
 	joinTab(
@@ -564,7 +534,7 @@ export interface PaneLayout {
 	resize(
 		workspaceId: WorkspaceId,
 		pane: PageId,
-		size: { readonly width?: PaneSize; readonly height?: PaneSize },
+		size: PaneResize,
 	): Promise<void>;
 	/** Make the panes of the tab on screen equal (a fixed pane keeps its size). */
 	equalize(workspaceId: WorkspaceId): Promise<void>;
@@ -596,7 +566,7 @@ export interface PaneLayout {
 	 * Something new over a pane: shown in its pane, what the pane showed
 	 * kept under it until the new thing ends. Its id.
 	 */
-	push(workspaceId: WorkspaceId, onto: string, what: PaneWhat): Promise<PageId>;
+	push(workspaceId: WorkspaceId, onto: PageId, what: PaneWhat): Promise<PageId>;
 	/**
 	 * What the pane shows becomes an ordinary pane to its right, with the
 	 * keyboard; the pane shows what that was opened over. Refused for a
@@ -608,7 +578,11 @@ export interface PaneLayout {
 	 * browser view, another web tab), and draws it. Refused for a kind
 	 * whose page its pane owns.
 	 */
-	retarget(workspaceId: WorkspaceId, pane: PageId, page: string): Promise<void>;
+	retarget(
+		workspaceId: WorkspaceId,
+		pane: PageId,
+		page: PageName,
+	): Promise<void>;
 	/**
 	 * The pane that holds the page of a kind `is` says yes to: the one
 	 * showing it, or the one it is under.

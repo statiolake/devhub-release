@@ -38,8 +38,8 @@
  * Whatever an Agent needs is asked in one question (`AskTrust`), which the
  * window batches with every other Agent's that is waiting
  * (`shell/trustSheet.ts`): a row for each. A repository or folder left
- * unchecked is a refusal (`FolderTrustRefused`): the Agent does not start,
- * and the refusal is that Agent's failure, read on its pane. A question nobody
+ * unchecked is the person's no (`Declined`): the Agent does not start,
+ * and says so on its pane, with the button that asks again. A question nobody
  * answered starts nothing either, and says that nobody answered. An MCP server
  * left unchecked is **left out** of the start when the Agent's CLI can be
  * started on only some of its servers (`partial`; `withProjectTrust` says
@@ -53,16 +53,17 @@
  * already running keeps running.
  */
 
+import { notAFolder } from "../../model/failure.js";
 import { mainCheckout } from "../../model/worktrees.js";
-import { namesOfMachine } from "../../model/machineId.js";
-import type { MachineId } from "../../model/machineId.js";
+import { namesOfMachine, type MachineId } from "../../model/machineId.js";
 import { Listeners } from "../../model/listeners.js";
-import type { FileSaid } from "../storage/fileSaid.js";
+import type { UntrustedWords } from "../../model/settingsProblems.js";
 import {
 	type ProjectMcpServer,
 	identityTarget,
 } from "../../model/mcpIdentity.js";
 import {
+	type TrustPlace,
 	type TrustAsker,
 	type TrustBecause,
 	type TrustGrant,
@@ -87,13 +88,13 @@ import { mcpIdentity, type McpProbe } from "./mcpIdentity.js";
 import {
 	discoverMcpServers,
 	McpConfigUnreadable,
-	type GuiCli,
 	type McpServerConfig,
 } from "./mcpServers.js";
 import {
 	readFolderTrust,
 	type TrustRemembered,
 	writeFolderTrust,
+	type FolderTrustRead,
 } from "../storage/folderTrustFile.js";
 import {
 	type CodeAbove,
@@ -103,12 +104,16 @@ import {
 } from "./codeAbove.js";
 import { type LookAtProject, lookAtProject } from "./projectFiles.js";
 import type { OwnFoldersIn } from "./ownFolders.js";
-import { AGENT_KIND_NAMES } from "../../model/agentProfile.js";
-import { Refusal } from "../../model/refusal.js";
+import {
+	type GuiAgentKind,
+	AGENT_KIND_NAMES,
+} from "../../model/agentProfile.js";
+import { Declined, Refusal } from "../../model/refusal.js";
 import { failureReason } from "../failureReason.js";
 import { type Unanswered, whyUnanswered } from "../questions/questions.js";
+import { isMissing } from "../../model/isMissing.js";
 import { isWithin } from "../../model/pathWithin.js";
-import { selfAndAncestors } from "../../model/pathNames.js";
+import { selfAndAncestors, isAbsolutePath } from "../../model/pathNames.js";
 
 /** How a program whose place could not be told is held. */
 export const HELD_UNTRUSTED =
@@ -117,16 +122,12 @@ export const HELD_UNTRUSTED =
 /** The log's reason when `trustOf` failed and said none. */
 export const TRUST_NOT_TOLD = "whether a folder is trusted was not told";
 
-const ASKED_NEXT_TIME = "もう一度始めると、また確認します。";
+const ASKED_NEXT_TIME = "再試行すると、また確認します。";
 
 /** What was said of one item of the sheet. */
-interface SaidItem {
+interface SaidItem extends Pick<TrustAnswer, "trusted"> {
 	readonly item: TrustItem;
-	readonly trusted: boolean;
 }
-
-/** The person said no, or what they would be asked about cannot be read. */
-export class FolderTrustRefused extends Refusal {}
 
 /** What who asks needs answered before it goes on. */
 export interface TrustRequest {
@@ -157,16 +158,14 @@ export type TrustReply =
 export type AskTrust = (request: TrustRequest) => Promise<TrustReply>;
 
 /** What a start in a folder has to be trusted for (`FolderTrust.#look`). */
-interface Found {
-	readonly unit: TrustUnit;
-	readonly realFolder: string;
+interface Found extends TrustPlace {
 	/** The top of the repository's work tree it is in, if it is in one. */
 	readonly toplevel: string | undefined;
 	/** The servers its CLI would connect, each with what it is remembered by. */
-	readonly servers: readonly {
-		readonly key: string;
-		readonly server: ProjectMcpServer;
-	}[];
+	readonly servers: readonly Pick<
+		Extract<TrustGrant, { kind: "mcp-server" }>,
+		"key" | "server"
+	>[];
 	/** The folders above whose code its CLI would run too, nearest first. */
 	readonly above: readonly (CodeAbove & { readonly unit: TrustUnit })[];
 	/** DevHub's own folders in it. */
@@ -183,16 +182,15 @@ interface Above {
 	readonly without: readonly NamedProgram[] | undefined;
 }
 
-/** Which repository `root` on `machine` is in, by `folderIdentity.ts`. */
+/** Which repository `root` on `runtime` is in, by `folderIdentity.ts`. */
 export type IdentifyFolder = (
 	runtime: Runtime,
-	machine: MachineId,
 	root: string,
 ) => Promise<FolderIdentity>;
 
 /** How the Agent asking will start. */
 export interface TrustStart {
-	readonly cli: GuiCli;
+	readonly cli: GuiAgentKind;
 	/**
 	 * Whether it can be started on only the servers trusted
 	 * (`canStartWithout`): an untrusted one is then left out, not a refusal.
@@ -226,11 +224,7 @@ export interface TrustOutcome {
 }
 
 /** Whether a folder is trusted, and what trusting it is (`FolderTrust.trustOf`). */
-export interface TrustOf {
-	/** What trusting it would trust: its repository, or itself. */
-	readonly unit: TrustUnit;
-	/** The folder with its symlinks resolved. */
-	readonly realFolder: string;
+export interface TrustOf extends TrustPlace {
 	readonly trusted: boolean;
 }
 
@@ -245,7 +239,7 @@ function repositoryUnit(machine: MachineId, commonDir: string): TrustUnit {
 }
 
 /**
- * The unit `root` is trusted as, by what git said about it. Never wider than
+ * The unit `root` (real) is trusted as, by what git said about it. Never wider than
  * what git vouches for: a folder below a worktree's top that `HEAD` does not
  * have is its own unit.
  */
@@ -269,18 +263,14 @@ export function parentChoices(realFolder: string): readonly string[] {
 }
 
 /** The row that asks whether `unit`, what `folder` is trusted as, is trusted. */
-function unitItem(
-	unit: TrustUnit,
-	folder: string,
-	realFolder: string,
-): UnitItem {
+function unitItem(place: TrustPlace, folder: string): UnitItem {
 	return {
 		kind: "unit",
-		key: unitKey(unit),
-		unit,
+		key: unitKey(place.unit),
+		unit: place.unit,
 		folder,
-		realFolder,
-		ancestors: parentChoices(realFolder),
+		realFolder: place.realFolder,
+		ancestors: parentChoices(place.realFolder),
 	};
 }
 
@@ -300,12 +290,12 @@ function ownBecause(own: readonly string[]): TrustBecause {
  */
 function untrustedAbove(
 	found: Found["above"],
-	covered: (unit: TrustUnit, realFolder: string) => boolean,
+	covered: (place: TrustPlace) => boolean,
 	{ cli, partial }: TrustStart,
 ): readonly Above[] {
 	const units = new Map<string, Found["above"]>();
 	for (const each of found) {
-		if (covered(each.unit, each.folder)) continue;
+		if (covered({ unit: each.unit, realFolder: each.folder })) continue;
 		const key = unitKey(each.unit);
 		units.set(key, [...(units.get(key) ?? []), each]);
 	}
@@ -317,7 +307,7 @@ function untrustedAbove(
 		const without = partial && off.length === runs.length ? off : undefined;
 		return {
 			item: {
-				...unitItem(unit, unitPath(unit), folder),
+				...unitItem({ unit, realFolder: folder }, unitPath(unit)),
 				because: [
 					{
 						purpose: `${AGENT_KIND_NAMES[cli]} は、開くフォルダより上にあるここのファイルも読み込みます。${without === undefined ? "信頼しなければ、エージェントは起動しません。" : "信頼しなければ、これらを使わずに起動します。"}`,
@@ -337,10 +327,9 @@ function untrustedAbove(
 	});
 }
 
-/** The work tree a directory on `machine` is in, by `folderIdentity.ts`'s `readWorkTree`. */
+/** The work tree a directory on `runtime` is in, by `folderIdentity.ts`'s `readWorkTree`. */
 export type WorkTreeOf = (
 	runtime: Runtime,
-	machine: MachineId,
 	directory: string,
 ) => Promise<WorkTree>;
 
@@ -349,7 +338,7 @@ export type WorkTreeOf = (
  * container, its folder there, and its mounts (`PathMap`).
  */
 export interface ProgramToolchain {
-	readonly runtime: Pick<Runtime, "exec" | "names">;
+	readonly runtime: Pick<Runtime, "exec" | "names" | "realpath">;
 	readonly folder: string;
 	readonly paths: PathMap;
 }
@@ -359,7 +348,7 @@ export interface FolderTrustOptions {
 	readonly identify: IdentifyFolder;
 	readonly workTree: WorkTreeOf;
 	/** What resolving server identities asks of a machine (`mcpProbe.ts`). */
-	readonly probe: (runtime: Runtime, machine: MachineId) => McpProbe;
+	readonly probe: (runtime: Runtime) => McpProbe;
 	readonly ownFolders: OwnFoldersIn;
 	/** How the files a start loads are looked at; its own where absent. */
 	readonly look?: LookAtProject;
@@ -372,9 +361,7 @@ export async function mustBeFolder(
 	real: string,
 ): Promise<void> {
 	if ((await runtime.stat(real)) !== "directory")
-		throw new Refusal(
-			`${machinePrefix(runtime.names)}${real} はフォルダではありません`,
-		);
+		throw new Refusal(notAFolder(`${machinePrefix(runtime.names)}${real}`));
 }
 
 /** DevHub's own folders the person was told of as they gave `grant`. */
@@ -391,7 +378,7 @@ export class FolderTrust {
 	readonly #ask: AskTrust;
 	readonly #identify: IdentifyFolder;
 	readonly #workTree: WorkTreeOf;
-	readonly #probe: (runtime: Runtime, machine: MachineId) => McpProbe;
+	readonly #probe: FolderTrustOptions["probe"];
 	readonly #lookAt: LookAtProject;
 	readonly #ownFolders: OwnFoldersIn;
 	readonly #now: () => Date;
@@ -424,19 +411,15 @@ export class FolderTrust {
 	static load(
 		path: string,
 		options: FolderTrustOptions,
-	): {
-		readonly trust: FolderTrust;
-		readonly refused: FileSaid | undefined;
-		readonly dropped: readonly string[];
-	} {
+	): Omit<FolderTrustRead, "remembered"> & { readonly trust: FolderTrust } {
 		const { remembered, ...said } = readFolderTrust(path);
 		return { trust: new FolderTrust(path, options, remembered), ...said };
 	}
 
 	/**
-	 * Return once `root` on `machine` may start a GUI Agent: its repository or
+	 * Return once `root` on `runtime` may start a GUI Agent: its repository or
 	 * folder trusted already or just now, with which of the project's MCP
-	 * servers to leave out. Throws `FolderTrustRefused` when the person said no
+	 * servers to leave out. Throws `Declined` when the person said no
 	 * to something the start cannot go without, and a `Refusal` that says so
 	 * when nobody answered. Each Agent asks for itself, so that who waits is
 	 * known; those that ask the same thing share its row on the sheet. What an
@@ -445,21 +428,14 @@ export class FolderTrust {
 	 */
 	async check(
 		runtime: Runtime,
-		machine: MachineId,
 		root: string,
 		asker: Extract<TrustAsker, { waits: "agent" }>,
 		start: TrustStart,
 		/** This asker no longer waits (its Agent was closed). */
 		gone?: CancellationToken,
 	): Promise<TrustOutcome> {
-		const {
-			unit,
-			realFolder,
-			toplevel,
-			servers: found,
-			above,
-			own,
-		} = await this.#lookOnce(runtime, machine, root, start);
+		const looked = await this.#lookOnce(runtime, root, start);
+		const { unit, realFolder, toplevel, servers: found, above, own } = looked;
 		// A folder that is one of them is opened to be written in.
 		const below = own.filter((folder) => folder !== realFolder);
 		const keepOut = below.length > 0 && (await start.keepsOut()) ? below : [];
@@ -467,16 +443,16 @@ export class FolderTrust {
 		/** The person's word on what is not remembered as trusted, by the row's key. */
 		const said = new Map<string, SaidItem>();
 		const untrusted = (): readonly Above[] =>
-			untrustedAbove(above, (one, at) => this.#covers(one, at), start);
+			untrustedAbove(above, (place) => this.#covers(place), start);
 		for (;;) {
-			const covered = this.#covers(unit, realFolder, told);
+			const covered = this.#covers(looked, told);
 			// Remembered only with its folder's trust: a server of a folder that
 			// is not trusted is never remembered as trusted.
 			if (covered && this.#rememberServers(said)) this.#write();
 			const items: TrustItem[] = [];
 			if (!covered)
 				items.push({
-					...unitItem(unit, root, realFolder),
+					...unitItem(looked, root),
 					...(told.length === 0 ? {} : { because: [ownBecause(told)] }),
 				});
 			const asked = new Set(said.keys());
@@ -484,14 +460,14 @@ export class FolderTrust {
 				if (!asked.has(item.key) && items[0]?.key !== item.key)
 					items.push(item);
 			for (const { key, server } of found) {
-				const id = serverId(machine, key);
+				const id = serverId(runtime.id, key);
 				if (this.#grants.has(id) || asked.has(id)) continue;
 				asked.add(id);
 				const was = [...this.#grants.values()]
 					.filter((grant) => grant.kind === "mcp-server")
 					.filter(
 						(grant) =>
-							grant.machine === machine &&
+							grant.machine === runtime.id &&
 							grant.server.name === server.name &&
 							grant.server.file === server.file,
 					)
@@ -499,7 +475,8 @@ export class FolderTrust {
 				items.push({
 					kind: "mcp-server",
 					key: id,
-					machine,
+					machine: runtime.id,
+					identityKey: key,
 					folder: root,
 					server,
 					...(was === undefined ? {} : { was }),
@@ -555,9 +532,8 @@ export class FolderTrust {
 			});
 			if (refused.length > 0) {
 				// What was trusted beside it stays so.
-				if (this.#covers(unit, realFolder) && this.#rememberServers(said))
-					this.#write();
-				throw new FolderTrustRefused(
+				if (this.#covers(looked) && this.#rememberServers(said)) this.#write();
+				throw new Declined(
 					`${joined(refused.join("、"), "を信頼しなかったため")}、${root} ではエージェントを始めませんでした。${needed.size === 0 ? "" : `${AGENT_KIND_NAMES[start.cli]} は、上のフォルダにある ${[...needed].join("、")} も読み込み、これらを除いて始める方法がありません。信頼できないなら、別の場所へ移してから始めてください。`}${ASKED_NEXT_TIME}`,
 				);
 			}
@@ -565,7 +541,7 @@ export class FolderTrust {
 		return {
 			servers: found.map((each) => each.server),
 			leftOut: found
-				.filter((each) => !this.#grants.has(serverId(machine, each.key)))
+				.filter((each) => !this.#grants.has(serverId(runtime.id, each.key)))
 				.map((each) => each.server),
 			programsOff: untrusted().flatMap(({ without }) => without ?? []),
 			keepOut,
@@ -574,21 +550,21 @@ export class FolderTrust {
 	}
 
 	/**
-	 * Put to the person whether `unit`, what `folder` is trusted as, is
+	 * Put to the person whether `place`, what `folder` is trusted as, is
 	 * trusted, for `asker`: the question an Agent's start asks, with the
 	 * folder's row alone. Remembered as that is; a no, or nobody's answer,
 	 * leaves it as it stands. `because`: what is done there once it is
 	 * trusted, said with the folder.
 	 */
 	async askFolder(
-		{ unit, realFolder }: Pick<TrustOf, "unit" | "realFolder">,
+		place: TrustPlace,
 		folder: string,
 		asker: TrustAsker,
 		because?: TrustBecause,
 	): Promise<void> {
-		if (this.#covers(unit, realFolder)) return;
+		if (this.#covers(place)) return;
 		const item = {
-			...unitItem(unit, folder, realFolder),
+			...unitItem(place, folder),
 			...(because === undefined ? {} : { because: [because] }),
 		};
 		const reply = await this.#ask({ asker, items: [item] });
@@ -643,6 +619,7 @@ export class FolderTrust {
 				kind: "mcp-server",
 				id,
 				machine: item.machine,
+				key: item.identityKey,
 				server: item.server,
 				grantedAt: this.#now().toISOString(),
 			});
@@ -652,16 +629,11 @@ export class FolderTrust {
 	}
 
 	/** `#look`, shared by those who start in one folder at the same time. */
-	#lookOnce(
-		runtime: Runtime,
-		machine: MachineId,
-		root: string,
-		start: TrustStart,
-	): Promise<Found> {
-		const key = JSON.stringify([machine, root, start.cli, start.env]);
+	#lookOnce(runtime: Runtime, root: string, start: TrustStart): Promise<Found> {
+		const key = JSON.stringify([runtime.id, root, start.cli, start.env]);
 		const underWay = this.#looks.get(key);
 		if (underWay !== undefined) return underWay;
-		const look = this.#look(runtime, machine, root, start).finally(() => {
+		const look = this.#look(runtime, root, start).finally(() => {
 			this.#looks.delete(key);
 		});
 		this.#looks.set(key, look);
@@ -670,15 +642,15 @@ export class FolderTrust {
 
 	async #look(
 		runtime: Runtime,
-		machine: MachineId,
 		root: string,
 		{ cli, env }: TrustStart,
 	): Promise<Found> {
-		const identity = await this.#identify(runtime, machine, root);
+		// Asked of the real place, so that both answers are of one folder.
 		const realFolder = await runtime.realpath(root);
+		const identity = await this.#identify(runtime, realFolder);
 		const toplevel =
 			identity.kind === "repository" ? identity.toplevel : undefined;
-		const probe = this.#probe(runtime, machine);
+		const probe = this.#probe(runtime);
 		let configs: readonly McpServerConfig[];
 		let code: readonly CodeAbove[];
 		let home: string;
@@ -694,15 +666,15 @@ export class FolderTrust {
 			code = codeAbove(cli, realFolder, look);
 		} catch (error: unknown) {
 			if (error instanceof McpConfigUnreadable)
-				throw new FolderTrustRefused(error.message, error.shown);
+				throw new Refusal(error.message, error.shown);
 			throw error;
 		}
-		const servers = await Promise.all(
+		const servers = Promise.all(
 			configs.map(async (config) => {
 				const { identity: id, key } = await mcpIdentity(
-					machine,
+					runtime.id,
 					config,
-					root,
+					realFolder,
 					probe,
 					this.#salt,
 				);
@@ -712,26 +684,30 @@ export class FolderTrust {
 				};
 			}),
 		);
+		const own = this.#ownFolders(runtime, { folder: realFolder, home });
+		const above = Promise.all(
+			code.map(async (each) => ({
+				...each,
+				unit: trustUnitOf(
+					runtime.id,
+					each.folder,
+					await this.#identify(runtime, each.folder),
+				),
+			})),
+		);
+		// None needs another's answer: a machine far away is waited for once.
+		const [serversFound, ownThere, unitsAbove] = await Promise.all([
+			servers,
+			own,
+			above,
+		]);
 		return {
-			unit: trustUnitOf(machine, root, identity),
+			unit: trustUnitOf(runtime.id, realFolder, identity),
 			realFolder,
 			toplevel,
-			servers,
-			own: await this.#ownFolders(runtime, {
-				machine,
-				folder: realFolder,
-				home,
-			}),
-			above: await Promise.all(
-				code.map(async (each) => ({
-					...each,
-					unit: trustUnitOf(
-						machine,
-						each.folder,
-						await this.#identify(runtime, machine, each.folder),
-					),
-				})),
-			),
+			servers: serversFound,
+			own: ownThere,
+			above: unitsAbove,
 		};
 	}
 
@@ -758,15 +734,11 @@ export class FolderTrust {
 	 * A grant covers `unit`, found at `realFolder`: its own, or a parent's;
 	 * given knowing that `told` are in it.
 	 */
-	#covers(
-		unit: TrustUnit,
-		realFolder: string,
-		told: readonly string[] = [],
-	): boolean {
-		const own = this.#grants.get(unitKey(unit));
+	#covers(place: TrustPlace, told: readonly string[] = []): boolean {
+		const own = this.#grants.get(unitKey(place.unit));
 		return [
 			...(own === undefined ? [] : [own]),
-			...this.#parents(unit.machine, realFolder),
+			...this.#parents(place.unit.machine, place.realFolder),
 		].some((grant) => wasTold(grant, told));
 	}
 
@@ -776,23 +748,40 @@ export class FolderTrust {
 	}
 
 	/**
-	 * Whether `root` on `machine` is trusted now: what it is trusted as, and whether
+	 * Whether a parent grant covers where `directory`, a container's taken to
+	 * `runtime`'s machine as text, really is there: its mount's source may be a
+	 * link. One that is not there is covered only as the path was written
+	 * (`asWritten`), whose links are the container's: where they lead there is
+	 * judged beside it (`programPlaces.ts`).
+	 */
+	async #parentsReally(
+		runtime: Runtime,
+		directory: string,
+		asWritten: boolean,
+	): Promise<boolean> {
+		try {
+			const real = await runtime.realpath(directory);
+			return this.#parents(runtime.id, real).length > 0;
+		} catch (failure: unknown) {
+			return asWritten && isMissing(failure);
+		}
+	}
+
+	/**
+	 * Whether `root` on `runtime` is trusted now: what it is trusted as, and whether
 	 * a grant already made covers it (its repository's, its own, or a
 	 * parent's); nothing is asked. A Workspace's own settings files are read
 	 * by it (`extensionHosts/workspaceSettings.ts`).
 	 */
-	async trustOf(
-		runtime: Runtime,
-		machine: MachineId,
-		root: string,
-	): Promise<TrustOf> {
-		const identity = await this.#identify(runtime, machine, root);
-		const unit = trustUnitOf(machine, root, identity);
+	async trustOf(runtime: Runtime, root: string): Promise<TrustOf> {
+		// Asked of the real place, so that both answers are of one folder.
 		const realFolder = await runtime.realpath(root);
+		const identity = await this.#identify(runtime, realFolder);
+		const unit = trustUnitOf(runtime.id, realFolder, identity);
 		return {
 			unit,
 			realFolder,
-			trusted: this.#covers(unit, realFolder),
+			trusted: this.#covers({ unit, realFolder }),
 		};
 	}
 
@@ -804,7 +793,6 @@ export class FolderTrust {
 	 */
 	async trustOfRoot(
 		runtime: Runtime,
-		machine: MachineId,
 		folder: string,
 		root: string,
 		toolchain?: ProgramToolchain,
@@ -812,16 +800,19 @@ export class FolderTrust {
 		// The folder itself, not what holds it.
 		const [why] = await this.programsCovered(
 			runtime,
-			machine,
 			folder,
 			[`${root}/.`],
 			toolchain,
 		);
 		if (why === undefined) return { trusted: true };
+		// Its links are the container's to follow: on the machine the same text
+		// may lead elsewhere.
 		const there =
-			toolchain === undefined ? root : toolchain.paths.toMachine(root);
+			toolchain === undefined
+				? root
+				: toolchain.paths.toMachine(await toolchain.runtime.realpath(root));
 		if (there === undefined) throw new Refusal(why);
-		return this.trustOf(runtime, machine, there);
+		return this.trustOf(runtime, there);
 	}
 
 	/**
@@ -847,7 +838,6 @@ export class FolderTrust {
 	 */
 	async programsCovered(
 		runtime: Runtime,
-		machine: MachineId,
 		folder: string | undefined,
 		targets: readonly string[],
 		toolchain?: ProgramToolchain,
@@ -858,8 +848,7 @@ export class FolderTrust {
 		let trustUnknown: string | undefined;
 		if (folder !== undefined)
 			try {
-				workspaceTrusted = (await this.trustOf(runtime, machine, folder))
-					.trusted;
+				workspaceTrusted = (await this.trustOf(runtime, folder)).trusted;
 			} catch (failure: unknown) {
 				trustUnknown = failureReason(failure, TRUST_NOT_TOLD);
 			}
@@ -875,7 +864,7 @@ export class FolderTrust {
 		const treeOf = (directory: string): Promise<WorkTree> => {
 			let tree = trees.get(directory);
 			if (tree === undefined) {
-				tree = this.#workTree(runtime, machine, directory);
+				tree = this.#workTree(runtime, directory);
 				trees.set(directory, tree);
 			}
 			return tree;
@@ -885,6 +874,7 @@ export class FolderTrust {
 		const judge = async (
 			place: PlacedDirectory,
 			ownOnly: boolean,
+			asWritten: boolean,
 		): Promise<string | undefined> => {
 			if ("failed" in place)
 				return `${place.failed}${machineNote(frame.runtime.names)}。${HELD_UNTRUSTED}`;
@@ -907,7 +897,12 @@ export class FolderTrust {
 				}
 				directory = mapped;
 			}
-			if (this.#parents(machine, directory).length > 0) return undefined;
+			if (
+				this.#parents(runtime.id, directory).length > 0 &&
+				(toolchain === undefined ||
+					(await this.#parentsReally(runtime, directory, asWritten)))
+			)
+				return undefined;
 			let tree: WorkTree;
 			try {
 				tree = await treeOf(directory);
@@ -920,7 +915,12 @@ export class FolderTrust {
 					? undefined
 					: `${joined(machinePrefix(runtime.names, "に"), "git")} がないため、${directory} がどのリポジトリにあるか判断できません。${HELD_UNTRUSTED}`;
 			}
-			if (this.#covers(repositoryUnit(machine, tree.commonDir), tree.toplevel))
+			if (
+				this.#covers({
+					unit: repositoryUnit(runtime.id, tree.commonDir),
+					realFolder: tree.toplevel,
+				})
+			)
 				return undefined;
 			// In the trusted folder, and its repository the folder's own
 			// (not a clone inside it): the folder's trust covers it.
@@ -940,8 +940,8 @@ export class FolderTrust {
 		};
 		return Promise.all(
 			places.map(async (three, at) => {
-				for (const place of three) {
-					const why = await judge(place, delivered[at] === true);
+				for (const [which, place] of three.entries()) {
+					const why = await judge(place, delivered[at] === true, which === 0);
 					if (why !== undefined) return why;
 				}
 				return undefined;
@@ -950,15 +950,11 @@ export class FolderTrust {
 	}
 
 	/**
-	 * Trust everything under `path` on `machine`, from Settings: its real path,
+	 * Trust everything under `path` on `runtime`, from Settings: its real path,
 	 * which must be a folder, and not `/`.
 	 */
-	async trustParent(
-		runtime: Runtime,
-		machine: MachineId,
-		path: string,
-	): Promise<void> {
-		if (!path.startsWith("/"))
+	async trustParent(runtime: Runtime, path: string): Promise<void> {
+		if (!isAbsolutePath(path))
 			throw new Error(`${path} is not an absolute path`);
 		const real = await runtime.realpath(path);
 		if (!canBeParent(real))
@@ -966,7 +962,7 @@ export class FolderTrust {
 				"マシンのすべてを信頼することはできません。/ より下のフォルダを選んでください",
 			);
 		await mustBeFolder(runtime, real);
-		const unit: TrustUnit = { kind: "parent", machine, path: real };
+		const unit: TrustUnit = { kind: "parent", machine: runtime.id, path: real };
 		this.trustUnit(unit);
 	}
 
@@ -1019,7 +1015,7 @@ export function describeUnit(unit: TrustUnit): string {
 /** What is not trusted, in words, or why that cannot be told: what `untrustedText` and its like are said of. */
 export function trustWords(
 	trust: { readonly unit: TrustUnit } | { readonly unknown: string },
-): { readonly place: string } | { readonly unknown: string } {
+): UntrustedWords {
 	return "unit" in trust ? { place: describeUnit(trust.unit) } : trust;
 }
 

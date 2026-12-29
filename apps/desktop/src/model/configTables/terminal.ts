@@ -1,4 +1,9 @@
-import { DEFAULT_TERMINAL_GRANTS, TERMINAL_GRANTS } from "../grants.js";
+import { CLIPBOARD_WORDS } from "../clipboardWords.js";
+import {
+  DEFAULT_TERMINAL_GRANTS,
+  TERMINAL_GRANTS,
+  OWN_SCREENS_READ,
+} from "../grants.js";
 import { agentAccess } from "./agentAccess.js";
 import { PROGRAM, programRefusal } from "./runtimes.js";
 import {
@@ -7,6 +12,10 @@ import {
   type TableValues,
   BACK_TO_DEFAULT,
 } from "./declare.js";
+
+/** What to write for each level `agent_access` once took, a string. */
+const LEVELS_NOW =
+  '"off" は `[]`、"text" は `["read", "type"]`、"full" は `["read", "type", "run"]` と書';
 
 /** `[terminal]`: DevHub's own terminals. */
 export const TERMINAL = {
@@ -91,7 +100,7 @@ export const TERMINAL = {
         example: 30_000,
         row: {
           label: "さかのぼれる行数",
-          help: "減らすと、開いているターミナルの古い行も消える。多いほどメモリを使い（1 万行で 1 つ約 15 MB）、大きさを変えたときの描き直しに時間がかかる。",
+          help: "減らすと、開いているターミナルの古い行も消える。多いほどメモリを使い（1 万行で 1 つ約 16 MB）、大きさを変えたときの描き直しに時間がかかる。",
           unit: "行",
         },
       },
@@ -114,7 +123,7 @@ export const TERMINAL = {
           said: `読み取れないあいだは false として扱い、SSH ホストのプログラムにクリップボードを読ませません（DevHub の既定の true は使いません）。true か false を書いてください。${BACK_TO_DEFAULT}`,
         },
         row: {
-          label: "ホストからのペースト",
+          label: `ホストからの${CLIPBOARD_WORDS.paste}`,
           help: "SSH ホスト上のあなたのプログラムが、このマシンのクリップボードを読める。",
         },
       },
@@ -125,14 +134,10 @@ export const TERMINAL = {
      */
     agent_access: agentAccess(TERMINAL_GRANTS, {
       default: DEFAULT_TERMINAL_GRANTS,
-      // The level this key held before, a string.
-      before:
-        '以前の文字列はもう読みません: "off" は `[]`、"text" は `["read", "type"]`、"full" は `["read", "type", "run"]` と書いてください。',
-      of: "ターミナルがエージェント（とマスター以外の devhub）に許可することの既定（[browser] agent_access と同じ仕組み）",
-      whose: "ターミナル",
-      item: "ターミナル",
+      before: `以前の文字列はもう読みません: ${LEVELS_NOW}いてください。`,
+      of: "ターミナルがエージェント（とマスター以外の devhub）に許可することの既定",
       commands: "コマンドラインの pane access --read|--type|--run on|off",
-      lets: '"read"（画面を読む: term capture、term wait。なくても、エージェントが自分で開いたペーンと任されたペーンは読める）、"type"（文字を打つ: 文字と、編集や移動だけのキー。実行するもの — Return、制御キー、コマンド — はまずマスターに聞く。なければ何も書き込めない）、"run"（確かめずに実行する: 実行するものも聞かない。"type" がなければ効かない）。マスター自身はいつでも入力・実行できる。以前の文字列（"off"、"text"、"full"）は読まない: "off" は []、"text" は ["read", "type"]、"full" は ["read", "type", "run"] と書く（docs/terminal-permission.md）。',
+      besides: `"read" がなくても、エージェントが${OWN_SCREENS_READ}。"type" がなければ何も書き込めず、"run" も効かない。マスター自身はいつでも入力・実行できる。以前の文字列は読まない: ${LEVELS_NOW.replaceAll("`", "")}く（docs/terminal-permission.md）。`,
       example: [...TERMINAL_GRANTS],
     }),
     tmux_control_mode: {

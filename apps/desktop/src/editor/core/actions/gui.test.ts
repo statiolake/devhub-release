@@ -159,6 +159,13 @@ describe("<D-c>", () => {
     v.isMode("visual");
   });
 
+  it("takes a line with two cursors once, as yy does", () => {
+    for (const keys of ["<D-c>", '"+yy'])
+      expect(vim("|a|b\nc").keys(keys).register("+")).toEqual(
+        vim("|ab\nc").keys(keys).register("+"),
+      );
+  });
+
   it("copies one value per cursor, which <D-v> spreads again", () => {
     const v = vim("|a\n|b").keys("<D-c>");
     expect(v.clipboard).toBe("a\nb\n");

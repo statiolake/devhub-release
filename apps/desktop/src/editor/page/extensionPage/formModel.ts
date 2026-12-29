@@ -16,6 +16,7 @@
  * `max` is brought inside them.
  */
 
+import type { FormOption } from "../../../model/elicitationForm";
 import { clamp } from "../../../model/clamp";
 import { numberTyped } from "../../../model/numberTyped";
 import type { FieldValue } from "../../../../../../packages/extension-api/std/pages/form";
@@ -26,7 +27,8 @@ import type {
   FormNode,
 } from "../../../../../../packages/extension-api/devhub";
 import { draftOf, rendered, said, typed, unsaid, type Draft } from "./draft";
-import type { PageEffect, PageKey } from "./model";
+import type { Key } from "../../core/types";
+import type { PageEffect, StepOutcome } from "./model";
 
 export interface FormState {
   /** The field with the keys (an index into `fields`). */
@@ -43,11 +45,8 @@ export const EMPTY_FORM: FormState = {
   shown: new Map(),
 };
 
-export interface FormStep {
+export interface FormStep extends StepOutcome {
   readonly form: FormState;
-  readonly effects: readonly PageEffect[];
-  /** The key did nothing. */
-  readonly beep?: true;
 }
 
 const done = (
@@ -89,7 +88,7 @@ export function diffForm(
   const now = typedIn(node.fields[at]);
   return {
     focus:
-      at >= 0 ? at : Math.min(was.focus, Math.max(0, node.fields.length - 1)),
+      at >= 0 ? at : clamp(was.focus, 0, Math.max(0, node.fields.length - 1)),
     shown: new Map(),
     // A field the part took away cannot go on being typed in.
     draft:
@@ -99,10 +98,13 @@ export function diffForm(
   };
 }
 
+/** A form's button or a strip's. */
+export type PressButton = Extract<FormField, { readonly kind: "button" }>;
+
 /** What a button does, a form's or a strip's: its action, or nothing while it is disabled. */
 export function buttonEffect(
   node: { readonly id?: string },
-  button: { readonly action: string; readonly disabled?: string },
+  button: Pick<PressButton, "action" | "disabled">,
 ): PageEffect | undefined {
   return button.disabled === undefined
     ? { type: "action", name: button.action, item: itemOf(node) }
@@ -111,7 +113,7 @@ export function buttonEffect(
 
 /** What a select says it is at: the label of the option of `value`. */
 export function chosenLabel(
-  options: readonly { readonly label: string; readonly value: string }[],
+  options: readonly FormOption[],
   value: FieldValue,
 ): string {
   return (
@@ -121,13 +123,10 @@ export function chosenLabel(
 
 /** A select's options asked in the quick pick, the one of `value` marked: choosing one does `effect`. */
 export function askOptions(
-  select: {
-    readonly label: string;
-    readonly options: readonly {
-      readonly label: string;
-      readonly value: string;
-    }[];
-  },
+  select: Pick<
+    Extract<FormField, { readonly kind: "select" }>,
+    "label" | "options"
+  >,
   value: FieldValue,
   effect: (value: string) => PageEffect,
 ): PageEffect {
@@ -221,7 +220,7 @@ export const FORM_KEYS = [
 export function formKey(
   node: FormNode,
   form: FormState,
-  pending: readonly PageKey[],
+  pending: readonly Key[],
   count: number | undefined,
   halfPage: number,
 ): FormStep {

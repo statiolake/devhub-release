@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ThemePreviewRowWire } from "../../ipc/modals.js";
+import type { DetailedRow } from "../../model/pickRow.js";
 import { ShellTheme } from "./shellTheme.js";
 import { ThemePreview, themePreviewRows } from "./themePreview.js";
 
@@ -10,9 +10,7 @@ function harness() {
 		surfaces.push(theme.palette().surface);
 	});
 	let answer: (index: number) => void = () => undefined;
-	let shown:
-		| { rows: readonly ThemePreviewRowWire[]; current: number }
-		| undefined;
+	let shown: { rows: readonly DetailedRow[]; current: number } | undefined;
 	const problems: string[] = [];
 	const preview = new ThemePreview({
 		theme: () => theme,
@@ -25,7 +23,7 @@ function harness() {
 		report: (problem) => problems.push(problem),
 	});
 	const index = (name: string): number =>
-		shown?.rows.findIndex((row) => row.name === name) ?? -1;
+		shown?.rows.findIndex((row) => row.label === name) ?? -1;
 	return {
 		theme,
 		preview,
@@ -43,9 +41,9 @@ describe("Theme: Preview…", () => {
 		const opening = h.preview.open();
 		const rows = h.shown()?.rows ?? [];
 		expect(rows.length).toBeGreaterThan(200);
-		expect(rows[h.shown()?.current ?? -1]?.name).toBe("DevHub Dark");
-		expect(rows[h.index("Nord")]?.detail).toBe("Dark · Built in");
-		expect(rows[h.index("DevHub Light")]?.detail).toBe("Light · DevHub");
+		expect(rows[h.shown()?.current ?? -1]?.label).toBe("DevHub Dark");
+		expect(rows[h.index("Nord")]?.detail).toBe("ダーク · 組み込み");
+		expect(rows[h.index("DevHub Light")]?.detail).toBe("ライト · DevHub");
 		h.answer(-1);
 		await opening;
 	});
@@ -112,6 +110,6 @@ describe("Theme: Preview…", () => {
 	it("names each row's kind and where it comes from", () => {
 		expect(
 			themePreviewRows([{ name: "Mine", kind: "light", origin: "custom" }]),
-		).toEqual([{ name: "Mine", label: "Mine", detail: "Light · Yours" }]);
+		).toEqual([{ label: "Mine", detail: "ライト · 自分のテーマ" }]);
 	});
 });

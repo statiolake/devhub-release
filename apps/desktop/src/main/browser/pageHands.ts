@@ -5,10 +5,11 @@
  * road asks: a verb (`driver.ts`) or a script (`script.ts`).
  */
 
+import type { Point } from "../../model/geometry.js";
 import type { MuxClient } from "./debuggerMux.js";
 import type { DocumentGuard } from "./documentGuard.js";
 import { MODIFIER_BITS, parseKey } from "./keys.js";
-import { callOn, coveredBy, elementPoint, type Point } from "./pagePoint.js";
+import { callOn, coveredBy, elementPoint } from "./pagePoint.js";
 import {
 	formatSnapshot,
 	refNode,

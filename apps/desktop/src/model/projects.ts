@@ -2,10 +2,11 @@ import { withoutGitSuffix } from "./remoteIdentity.js";
 import { withoutQuery } from "./urlText.js";
 import {
   type GitHubLogin,
+  type RepositoryReference,
   repositoryUrl,
   isRepositorySpelled,
 } from "./github.js";
-import { joinPath, stripSlashes } from "./pathNames.js";
+import { joinPath, stripSlashes, isPartName } from "./pathNames.js";
 /**
  * What a person means when they name a repository, and what it is called on
  * disk once it is cloned.
@@ -35,8 +36,7 @@ export function cloneDirectoryName(url: string): string | undefined {
   const last = withoutTrailingSlashes.split(/[/\\:]/u).at(-1) ?? "";
   const name = withoutGitSuffix(last);
   // A name that would escape the directory it is being put in is not a name.
-  if (name.length === 0 || name === "." || name === "..") return undefined;
-  return name;
+  return isPartName(name) ? name : undefined;
 }
 
 /**
@@ -87,10 +87,10 @@ const SCP_REMOTE = /^[^/\s@]+@[^/\s:]+:/u;
  * `owner/name` into the Clone sheet. Two places composing a github.com URL by
  * hand is exactly how the two would come to disagree about the `.git` suffix.
  */
-export function githubCloneTarget(
-  owner: string,
-  repository: string,
-): CloneTarget {
+export function githubCloneTarget({
+  owner,
+  repository,
+}: RepositoryReference): CloneTarget {
   const name = withoutGitSuffix(repository);
   if (!isRepositorySpelled({ owner, repository: name })) {
     return {
@@ -142,7 +142,10 @@ export function cloneTarget(typed: string, login: CloneLogin): CloneTarget {
 
   const segments = stripSlashes(trimmed).split("/");
   if (segments.length === 2) {
-    return githubCloneTarget(segments[0] ?? "", segments[1] ?? "");
+    return githubCloneTarget({
+      owner: segments[0] ?? "",
+      repository: segments[1] ?? "",
+    });
   }
   if (segments.length > 2) {
     return {
@@ -167,6 +170,6 @@ export function cloneTarget(typed: string, login: CloneLogin): CloneTarget {
         reason: `名前だけの場合は自分のリポジトリを指しますが、サインイン中の GitHub アカウントがわかりません: ${login.reason}。代わりに owner/${withoutGitSuffix(repository)} と入力してください。`,
       };
     case "login":
-      return githubCloneTarget(login.login, repository);
+      return githubCloneTarget({ owner: login.login, repository });
   }
 }

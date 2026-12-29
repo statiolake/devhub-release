@@ -376,6 +376,8 @@ def ensure_binary(root: Path, *, use_cache: bool = True) -> Path:
 			check=True,
 		)
 		cached_dir.mkdir(parents=True, exist_ok=True)
+		# Before the programs, whose being there says the entry is whole.
+		shutil.copyfile(source / "LICENSE", cached_dir / LICENSE)
 		for target, name in PROGRAMS:
 			built = build / "bin" / target
 			if not built.is_file():
@@ -388,7 +390,6 @@ def ensure_binary(root: Path, *, use_cache: bool = True) -> Path:
 			shutil.copyfile(built, partial)
 			partial.chmod(0o755)
 			partial.replace(cached_dir / name)
-		shutil.copyfile(source / "LICENSE", cached_dir / LICENSE)
 	return cached_dir
 
 

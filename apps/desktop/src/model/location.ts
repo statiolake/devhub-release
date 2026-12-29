@@ -1,7 +1,13 @@
 import type { Brand } from "./brand.js";
 import { DomainErrorCode, invalid } from "./domainError.js";
-import { type MachineId, machinePlace, sshHostOf } from "./machineId.js";
-import { placePath, stripSlashes } from "./pathNames.js";
+import {
+  type MachineId,
+  machinePlace,
+  sshHostOf,
+  type MachineFolder,
+  type OnMachine,
+} from "./machineId.js";
+import { placePath, stripSlashes, isAbsolutePath } from "./pathNames.js";
 import { isWithin } from "./pathWithin.js";
 
 export type WorkspaceRoot = Brand<string, "WorkspaceRoot">;
@@ -41,7 +47,7 @@ export function workspaceRoot(path: string): WorkspaceRoot {
  * looks like a right one.
  */
 export function abbreviateHome(path: string, home: string | undefined): string {
-  if (home === undefined || home === "/" || !home.startsWith("/")) return path;
+  if (home === undefined || home === "/" || !isAbsolutePath(home)) return path;
   const at = stripSlashes(home);
   return isWithin(path, at) ? `~${path.slice(at.length)}` : path;
 }
@@ -56,14 +62,13 @@ export function rootParentComponents(root: WorkspaceRoot): string[] {
  *
  * Either a `Host` alias out of `~/.ssh/config` or `user@hostname`, optionally
  * with `:port` — which is the whole of what `ssh` itself accepts as a
- * destination, and therefore the whole of what Open Remote - SSH can resolve.
+ * destination.
  * DevHub does not resolve it, look it up, or check that it is reachable: the
  * alias is the person's word for the machine, and expanding it here would mean
  * DevHub and `ssh` could disagree about which machine that is.
  *
- * What is rejected is only what cannot survive being an authority in
- * `vscode-remote://ssh-remote+<host>/<path>`: a slash, whitespace, or a control
- * character would silently re-parse into a different URI. And a name that
+ * What is rejected is only what cannot be told from the rest of a typed
+ * `<host>:/<path>`: a slash, whitespace or a control character. And a name that
  * begins with `-`, which no machine has: `ssh` would read it as an option.
  */
 export function sshHost(raw: string): SshHost {
@@ -113,9 +118,7 @@ export function locationOnMachine(
 }
 
 /** What a caller says about a place, before any of it has been validated. */
-export type RequestedLocation =
-  | { readonly kind: "local"; readonly path: string }
-  | { readonly kind: "ssh"; readonly host: string; readonly path: string };
+export type RequestedLocation = OnMachine & { readonly path: string };
 
 /**
  * Another folder on the same machine as `location`: every field that says
@@ -201,12 +204,24 @@ export function folderKey(machine: MachineId, folder: string): string {
   return locationKey(requestedOnMachine(machine, folder));
 }
 
-/** Which of these (the open Workspaces, a task's worktrees) is on `folder` of `machine`: the one way that is told. */
-export function workspaceAt<
-  W extends { readonly machine: MachineId; readonly root: string },
->(these: readonly W[], machine: MachineId, folder: string): W | undefined {
-  const key = folderKey(machine, folder);
-  return these.find((one) => folderKey(one.machine, one.root) === key);
+/** Whether `one` is on `folder` of `machine`; of its own machine, where the asker cannot say which. */
+export function isAt(
+  one: MachineFolder,
+  machine: MachineId | undefined,
+  folder: string,
+): boolean {
+  return (
+    folderKey(machine ?? one.machine, folder) ===
+    folderKey(one.machine, one.root)
+  );
+}
+
+/** Which of these (the open Workspaces, a task's worktrees) is on `place`: the one way that is told. */
+export function workspaceAt<W extends MachineFolder>(
+  these: readonly W[],
+  { machine, root }: MachineFolder,
+): W | undefined {
+  return these.find((one) => isAt(one, machine, root));
 }
 
 /**

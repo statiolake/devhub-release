@@ -4,7 +4,7 @@
 
 import { expect, it, vi } from "vitest";
 import type { InsertPrimitives } from "../core/view";
-import { listenInput, type InputTarget } from "./input";
+import { listenInput } from "./input";
 
 it("leaves everything typed in a field of its own to the field", () => {
   const root = document.createElement("div");
@@ -14,14 +14,13 @@ it("leaves everything typed in a field of its own to the field", () => {
   ];
   root.append(text, field);
   const target = {
-    mode: "normal",
-    awaitsChar: false,
+    typesText: false,
     handleKey: vi.fn(),
     handleCommit: vi.fn(),
   };
   const heard = listenInput({
     root,
-    target: target as unknown as InputTarget,
+    target,
     insert: {} as InsertPrimitives,
     optionIsMeta: () => false,
     passThrough: (event) => event.target === field,

@@ -2,7 +2,7 @@
 
 import { workspaceIdWritten, type WorkspaceId } from "../model/ids.js";
 import type { PartRole } from "../../../../packages/extension-api/devhub.js";
-import { roleFlag } from "../ipc/extensionHost.js";
+import { roleFlag, type HostPeer } from "../ipc/extensionHost.js";
 import { WORKSPACE_SIDES } from "../model/workspaceFile.js";
 import { PART_ROLES } from "../model/extensions/manifest.js";
 
@@ -11,11 +11,11 @@ export type HostArguments =
   | {
       readonly kind: "ui";
     }
-  | {
-      readonly kind: "link";
-      readonly roles: readonly PartRole[];
-      readonly workspace: WorkspaceId;
-    }
+  /** A Workspace's host on its machine: who it is at its link (`HostPeer`). */
+  | ({ readonly kind: "link" } & Omit<
+      Extract<HostPeer, { readonly kind: "host" }>,
+      "kind"
+    >)
   /** A part's own process (`parts/runner.ts`), forked by its host. */
   | { readonly kind: "part" }
   | { readonly kind: "refused"; readonly reason: string };

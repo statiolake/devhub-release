@@ -16,36 +16,23 @@
  */
 
 import type { WorkspaceId } from "../../model/ids.js";
-import { UNSAVED } from "../../model/closing.js";
 import { posix } from "node:path";
 import type { PageEntry, PageKindPort } from "./ports.js";
 import {
 	FILES_NAME,
 	closeLoses,
 	unsavedWords,
-	type EditorWindow,
+	UNSAVED,
 } from "../../model/editorSession.js";
-import type { NewEditorWindow } from "../../ipc/editor.js";
+import type { EditorHost } from "../editorHost/editorHost.js";
 
 export function editorPages(ports: {
-	/** The Workspace's windows (`EditorHost.windows`). */
-	readonly windows: (workspaceId: WorkspaceId) => readonly EditorWindow[];
-	readonly open: (
-		workspaceId: WorkspaceId,
-		request: NewEditorWindow,
-	) => Promise<string>;
-	/** Write the windows' files; rejects with what was not written. */
-	readonly save: (
-		workspaceId: WorkspaceId,
-		windows: readonly string[],
-	) => Promise<void>;
-	readonly close: (
-		workspaceId: WorkspaceId,
-		windows: readonly string[],
-		force: boolean,
-	) => Promise<void>;
-}): PageKindPort {
-	const windowOf = (workspaceId: WorkspaceId, page: PageEntry) =>
+	readonly windows: EditorHost["windows"];
+	readonly open: EditorHost["openWindow"];
+	readonly save: EditorHost["saveWindows"];
+	readonly close: EditorHost["closeWindows"];
+}): PageKindPort<"editor"> {
+	const windowOf = (workspaceId: WorkspaceId, page: PageEntry<"editor">) =>
 		ports.windows(workspaceId).find((one) => one.id === page.id);
 	return {
 		of: "editor",
@@ -134,8 +121,9 @@ export function editorPages(ports: {
 								: { save: () => ports.save(workspaceId, [page.id]) },
 					};
 		},
-		// An end that reaches here was not refused, or was forced: the page
-		// drops what only the windows closing held.
-		end: (workspaceId, page) => ports.close(workspaceId, [page], true),
+		// Forced: the page drops what only this window held. Else what was
+		// typed since it was asked stays, in a buffer no window shows.
+		end: (workspaceId, page, forced) =>
+			ports.close(workspaceId, [page], forced),
 	};
 }

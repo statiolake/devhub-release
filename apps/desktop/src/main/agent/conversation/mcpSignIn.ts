@@ -40,11 +40,10 @@
  */
 
 import { withoutEscapes } from "../../../model/terminalEscapes.js";
-import { exitCodeWords } from "../../../model/endedWords.js";
-import { joined } from "../../../model/japaneseSpacing.js";
+import { programEnded } from "../../../model/endedWords.js";
 import {
 	withSecretReader,
-	type SecretLocations,
+	type ProfileProcess,
 } from "../../secrets/secretLaunch.js";
 import { Buffer } from "node:buffer";
 import type { McpSignIn } from "../../../model/conversation.js";
@@ -60,14 +59,10 @@ export type SignInMachine = Pick<
 	"environment" | "spawnPty" | "forwardLoopbackPort"
 >;
 
-export interface SignInPlan {
+export interface SignInPlan extends Readonly<ProfileProcess> {
 	readonly machine: SignInMachine;
 	/** The Agent's profile's program (`claude`, `codex`): never its arguments. */
 	readonly program: string;
-	/** The profile's environment, over the machine's own. */
-	readonly env: Readonly<Record<string, string>>;
-	/** Where the profile's secrets are on that machine (`profileProcess`). */
-	readonly secrets: SecretLocations;
 	/** The Agent's Workspace folder, on that machine. */
 	readonly cwd: string;
 	readonly server: string;
@@ -212,11 +207,7 @@ export class McpSignInRun {
 			failures.push(
 				this.#cancelled
 					? "サインインは取り消されました。"
-					: joined(
-							`\`${plan.program} mcp login ${plan.server}\` が`,
-							exitCodeWords(exitCode),
-							"で終了しました。",
-						),
+					: `${programEnded(`\`${plan.program} mcp login ${plan.server}\``, { code: exitCode ?? null, signal: null })}。`,
 			);
 		}
 		if (failures.length > 0) {

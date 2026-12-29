@@ -5,6 +5,7 @@
  * (`Runtime.terminalLauncher`).
  */
 
+import { NO_DEVHUB_COMMAND } from "../../model/failureCatalogue.js";
 import type { MachineId } from "../../model/machineId.js";
 import { noticeOf, type Notices } from "./notices.js";
 import {
@@ -17,6 +18,7 @@ import {
 } from "../../model/failure.js";
 import { type Reason, reasonIn } from "../../model/refusal.js";
 import { controlSocketPath } from "../cli/protocol.js";
+import type { SocketHolder } from "../runtime/controlForward.js";
 import type { HostRoads } from "../cli/hostRoads.js";
 import { type Runtime, type TerminalLauncher } from "../runtime/runtime.js";
 import { machineCalled } from "../../model/machineName.js";
@@ -29,6 +31,8 @@ export interface DevhubCommandsPorts {
 	readonly userDataPath: string;
 	/** The sockets the hosts' commands come to. */
 	readonly roads: Pick<HostRoads, "socketOf">;
+	/** Which DevHub this is, to another on the same host. */
+	readonly holder: SocketHolder;
 }
 
 /** The `devhub` command on every machine DevHub has terminals on. */
@@ -64,6 +68,7 @@ export class DevhubCommands {
 		this.#launchers.set(runtime.id, installed);
 		void installed.then(
 			(launcher) => {
+				if (this.#launchers.get(runtime.id) !== installed) return;
 				this.#launcherStatus.set(runtime.id, {
 					machine: runtime.id,
 					installed: true,
@@ -71,14 +76,13 @@ export class DevhubCommands {
 				});
 			},
 			(error: unknown) => {
+				if (this.#launchers.get(runtime.id) !== installed) return;
+				this.#launchers.delete(runtime.id);
 				this.#launcherStatus.set(runtime.id, {
 					machine: runtime.id,
 					installed: false,
 					reason: failureText(error),
 				});
-				if (this.#launchers.get(runtime.id) === installed) {
-					this.#launchers.delete(runtime.id);
-				}
 			},
 		);
 		return installed;
@@ -105,7 +109,17 @@ export class DevhubCommands {
 			);
 			reason = reasonOf(error);
 		}
-		if (reason === undefined) return;
+		// Let go of meanwhile (`forget`): nothing of it stands to be said.
+		if (this.#launcherStatus.has(runtime.id)) this.#say(runtime, reason);
+	}
+
+	/** Say why the command of `runtime` is of no use now, or that it is again. */
+	#say(runtime: Pick<Runtime, "id" | "names">, reason?: Reason): void {
+		const key = `devhub-command:${runtime.id}`;
+		if (reason === undefined) {
+			this.#ports.notices.resolve(key);
+			return;
+		}
 		console.error(
 			`[devhub] the devhub command on ${runtime.id}: ${reason.message}`,
 		);
@@ -120,8 +134,9 @@ export class DevhubCommands {
 							(why) => why,
 						),
 					),
-					`${machineCalled(runtime.names, "の")}ターミナルでは devhub コマンドを使用できません。`,
+					`${machineCalled(runtime.names, "の")}${NO_DEVHUB_COMMAND}`,
 				),
+				{ key, kind: "devhub-command" },
 			),
 		);
 	}
@@ -135,13 +150,16 @@ export class DevhubCommands {
 	 * `terminalLauncherFor` record every outcome in one place.
 	 */
 	async #installTerminalLauncher(
-		runtime: Pick<Runtime, "id" | "terminalLauncher">,
+		runtime: Pick<Runtime, "id" | "names" | "terminalLauncher">,
 	): Promise<TerminalLauncher> {
 		return runtime.terminalLauncher({
 			controlSocketPath: controlSocketPath(this.#ports.userDataPath),
 			roadSocket: () => this.#ports.roads.socketOf(runtime.id),
-			onStatusChange: (reason) => {
+			holder: this.#ports.holder,
+			onStatusChange: (reason, held) => {
 				if (!this.#launchers.has(runtime.id)) return;
+				// A connection that comes and goes is the machine's to say.
+				if (reason === undefined || held) this.#say(runtime, reason);
 				this.#launcherStatus.set(runtime.id, {
 					machine: runtime.id,
 					installed: true,
@@ -167,5 +185,6 @@ export class DevhubCommands {
 	forget(machine: MachineId): void {
 		this.#launchers.delete(machine);
 		this.#launcherStatus.delete(machine);
+		this.#ports.notices.resolve(`devhub-command:${machine}`);
 	}
 }

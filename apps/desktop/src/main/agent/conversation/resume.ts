@@ -20,11 +20,11 @@ import { machineScript, whyFailed } from "../../runtime/machineScript.js";
 import { claudeSessionFile } from "./claude/sessionFiles.js";
 import {
 	type RepositoryWorktrees,
-	type SessionProfile,
+	type SessionsAsked,
 	resumableKind,
 	askMachine,
+	type ProfileOnMachine,
 } from "./sessionReading.js";
-import type { Runtime } from "../../runtime/runtime.js";
 import {
 	listClaudeSessions,
 	claudeSessionProject,
@@ -47,7 +47,11 @@ import { CancellationToken } from "../../terminal/ports.js";
 import { SessionsUnreadable } from "./failures.js";
 import { machinePrefix } from "../../../model/machineName.js";
 import { joined } from "../../../model/japaneseSpacing.js";
-import { worktreeNamedBy } from "../../../model/worktrees.js";
+import {
+	worktreeNamedBy,
+	type WorktreeOnBranch,
+} from "../../../model/worktrees.js";
+import { STDERR_KEPT } from "../../../model/programSaid.js";
 
 /**
  * What a listing knows beyond the CLI's own store: the repository the
@@ -66,35 +70,30 @@ export interface ListingContext {
  * whether an Agent in `root` can go on with it.
  */
 export async function listPastSessions(
-	runtime: Runtime,
-	profile: SessionProfile,
+	at: ProfileOnMachine,
 	root: string,
 	scope: SessionScope = "here",
 	context: ListingContext = {},
 ): Promise<readonly PastSession[]> {
-	const kind = resumableKind(profile.kind);
-	const cwd = await runtime.realpath(root);
-	const repository = context.repository;
+	const kind = resumableKind(at.profile.kind);
+	const cwd = await at.runtime.realpath(root);
+	const { repository } = context;
+	const asked: SessionsAsked = { cwd, scope, repository };
 	const listed =
 		kind === "claude"
-			? await listClaudeSessions(runtime, profile, cwd, scope, repository)
+			? await listClaudeSessions(at, asked)
 			: kind === "opencode"
 				? opencodePastSessions(
-						await listOpencode(runtime, profile, cwd),
+						await listOpencode(at, cwd),
 						cwd,
 						repository?.worktrees.map((worktree) => worktree.path) ?? [],
 						SESSIONS_READ,
 					)
-				: await listCodexSessions(runtime, profile, {
-						cwd,
-						scope,
+				: await listCodexSessions(at, {
+						...asked,
 						sourceKinds: undefined,
-						repository,
 					});
-	const placed =
-		repository === undefined
-			? listed
-			: placeSessions(kind, listed, cwd, repository, scope);
+	const placed = placeSessions(kind, listed, asked);
 	if (context.known === undefined) return placed;
 	return placed.map((session) => {
 		const known = context.known?.(session.id);
@@ -121,26 +120,25 @@ export async function listPastSessions(
  * worktree's. For Claude, a session kept under the Workspace's own directory
  * is the Workspace's whatever its lines say, since that is where Claude finds
  * it. Listing `here`, a session of none of the repository's checkouts is not
- * offered; listing `everywhere`, it is, as it was.
+ * offered; listing `everywhere`, it is, as it was. Asked of no repository,
+ * the sessions are as they were listed.
  */
 export function placeSessions(
 	kind: SessionNameKind,
 	sessions: readonly PastSession[],
-	root: string,
-	repository: RepositoryWorktrees,
-	scope: SessionScope,
+	{ cwd: root, scope, repository }: SessionsAsked,
 ): readonly PastSession[] {
+	if (repository === undefined) return sessions;
 	const placed: PastSession[] = [];
 	for (const session of sessions) {
 		const cwd = session.cwd;
-		const owner =
-			cwd === undefined
-				? undefined
-				: repository.worktrees
-						.filter((worktree) => isWithin(cwd, stripSlashes(worktree.path)))
-						.reduce<
-							RepositoryWorktrees["worktrees"][number] | undefined
-						>((deepest, worktree) => (deepest === undefined || worktree.path.length > deepest.path.length ? worktree : deepest), undefined);
+		const ranIn = ({ path }: { readonly path: string }): boolean =>
+			cwd !== undefined && isWithin(cwd, stripSlashes(path));
+		const owner = repository.worktrees
+			.filter(ranIn)
+			.reduce<
+				RepositoryWorktrees["worktrees"][number] | undefined
+			>((deepest, worktree) => (deepest === undefined || worktree.path.length > deepest.path.length ? worktree : deepest), undefined);
 		const here =
 			kind === "claude"
 				? session.resumableHere
@@ -157,12 +155,7 @@ export function placeSessions(
 		}
 		// A worktree DevHub removed: the folder and the branch it was on are
 		// DevHub's own record, over what the CLI last wrote.
-		const gone =
-			cwd === undefined
-				? undefined
-				: repository.removed.find((one) =>
-						isWithin(cwd, stripSlashes(one.path)),
-					);
+		const gone = repository.removed.find(ranIn);
 		if (gone !== undefined) {
 			placed.push(ofWorktree(session, gone, false));
 			continue;
@@ -187,17 +180,15 @@ export function placeSessions(
  * directory the listing said it ran in (Claude keeps a session under it).
  */
 export async function previewPastSession(
-	runtime: Runtime,
-	profile: SessionProfile,
+	at: ProfileOnMachine,
 	id: SessionId,
 	cwd: string,
 ): Promise<readonly PreviewLine[]> {
-	const kind = resumableKind(profile.kind);
+	const kind = resumableKind(at.profile.kind);
 	if (kind === "opencode") {
 		return opencodePreview(
 			await opencodeCommand(
-				runtime,
-				profile,
+				at,
 				cwd,
 				["export", id],
 				`DevHub は OpenCode のセッション ${id} を書き出せませんでした`,
@@ -206,19 +197,16 @@ export async function previewPastSession(
 	}
 	const file =
 		kind === "claude"
-			? claudeSessionFile(
-					await claudeSessionProject(runtime, profile, cwd, id),
-					id,
-				)
-			: await codexRollout(runtime, profile, id);
+			? claudeSessionFile(await claudeSessionProject(at, cwd, id), id)
+			: await codexRollout(at, id);
 	const unread = (why: string) =>
 		new SessionsUnreadable(
-			`${joined("DevHub は", machinePrefix(runtime.names), "セッション")} ${id} の末尾を読めませんでした: ${why}`,
+			`${joined("DevHub は", machinePrefix(at.runtime.names), "セッション")} ${id} の末尾を読めませんでした: ${why}`,
 		);
 	if (file === undefined)
 		throw unread(`Codex のスレッド ${id} のファイルがありません。`);
 	const answer = await askMachine(
-		runtime,
+		at.runtime,
 		`DevHub はセッション ${id} の末尾を読めませんでした`,
 	)({
 		argv: machineScript(TAIL_SCRIPT, [file]),
@@ -226,7 +214,7 @@ export async function previewPastSession(
 		cancel: new CancellationToken(),
 		limits: {
 			stdoutBytes: PREVIEW_BYTES + 1024,
-			stderrBytes: 16 * 1024,
+			stderrBytes: STDERR_KEPT,
 			overflow: {
 				kind: "fail",
 				failure: () =>
@@ -245,14 +233,11 @@ export async function previewPastSession(
  * one that hands its past over itself.
  */
 export async function sessionHistory(
-	runtime: Runtime,
-	profile: SessionProfile,
+	at: ProfileOnMachine,
 	folder: string,
 	session: SessionId,
 ): Promise<readonly string[]> {
-	return profile.kind === "claude"
-		? claudeHistory(runtime, profile, folder, session)
-		: [];
+	return at.profile.kind === "claude" ? claudeHistory(at, folder, session) : [];
 }
 
 /** How much of a session's end a preview reads. */
@@ -279,28 +264,24 @@ tail -c ${PREVIEW_BYTES} -- "$1"
  *   gone has no project to ask, and the launch says what OpenCode answers.
  */
 export async function sessionPresent(
-	runtime: Runtime,
-	profile: SessionProfile,
+	at: ProfileOnMachine,
 	folder: string,
 	session: SessionId,
 ): Promise<boolean> {
-	const kind = resumableKind(profile.kind);
-	if (kind === "claude")
-		return claudeSessionPresent(runtime, profile, folder, session);
+	const kind = resumableKind(at.profile.kind);
+	if (kind === "claude") return claudeSessionPresent(at, folder, session);
 	if (kind === "opencode") {
-		if ((await runtime.stat(folder)) !== "directory") return true;
-		const cwd = await runtime.realpath(folder);
-		return (await listOpencode(runtime, profile, cwd)).some(
-			(one) => one.id === session,
-		);
+		if ((await at.runtime.stat(folder)) !== "directory") return true;
+		const cwd = await at.runtime.realpath(folder);
+		return (await listOpencode(at, cwd)).some((one) => one.id === session);
 	}
-	return (await codexRollout(runtime, profile, session)) !== undefined;
+	return (await codexRollout(at, session)) !== undefined;
 }
 
 /** `session` as one of the worktree `of`: on the branch that is known to have, else the one the CLI last wrote. */
 export function ofWorktree(
 	session: PastSession,
-	of: { readonly path: string; readonly branch?: string | undefined },
+	of: WorktreeOnBranch,
 	present: boolean,
 ): PastSession {
 	const branch = of.branch ?? session.branch;
@@ -308,7 +289,7 @@ export function ofWorktree(
 		...session,
 		resumableHere: false,
 		worktree: {
-			root: of.path,
+			path: of.path,
 			...(branch === undefined ? {} : { branch }),
 			present,
 		},

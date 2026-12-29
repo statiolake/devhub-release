@@ -44,10 +44,6 @@ const CONFIRMATION_ID = confirmationId("0d2f8f8e-1f37-4a1f-9b3d-1b0a5a5c6d7e");
 const snapshotWith = (agents: boolean) =>
   snapshotOf(agents ? [agentWire()] : []);
 
-// jsdom implements no layout, so it has no `scrollIntoView`. Keeping the
-// selected row visible is the picker's job, not this file's subject.
-Element.prototype.scrollIntoView = vi.fn();
-
 const STOP_AGENT: ConfirmationPurposeWire = {
   kind: "agent_close",
   agentId: AGENT_ID,

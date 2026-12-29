@@ -13,10 +13,11 @@
  *
  * Its insert primitives do what Monaco's commands do at every cursor, as far
  * as the engine's tests need: `type` inserts, `newline` keeps the indent of
- * the line before the cursor (Monaco's auto-indent, at its simplest),
+ * the line before the cursor, written anew in steps of the indent size
+ * (Monaco's auto-indent, at its simplest),
  * `deleteLeft` / `deleteRight` remove a grapheme or join lines
  * (`deleteLeft` in the indent goes to the stop before), `tab` indents to the
- * next tab stop, `outdent` to the one before. `view.suite.ts` runs the same
+ * next indent stop, `outdent` to the one before. `view.suite.ts` runs the same
  * cases on this view and on Monaco's. Unlike
  * Monaco, typing makes no undo stops of its own: an insert is one undo group
  * here, while in the app Monaco's typing stops split it (`docs/editor.md`
@@ -29,9 +30,9 @@
 import { clamp } from "../../model/clamp";
 import { graphemes } from "../../model/graphemes";
 import { rangeInLine } from "../../model/rangeInLine";
-import type { ScrollPlace } from "./view";
 import type { TextBuffer } from "./buffer";
 import { mapPos, normalise } from "./cursors";
+import { indentOfCells } from "./textFormat";
 import {
   type CursorPlaces,
   type CursorSet,
@@ -40,8 +41,9 @@ import {
   type Range,
   type TextEdit,
   placesOf,
+  order,
+  range,
 } from "./types";
-import { order, range } from "./types";
 import {
   cellWidth,
   indentOf,
@@ -50,6 +52,7 @@ import {
   cellsAt,
 } from "./text";
 import {
+  type ScrollPlace,
   cursorRows,
   type FoldRegion,
   type Folding,
@@ -142,9 +145,9 @@ export class FakeView implements WindowView {
   private hiddenLines(): Map<number, number> {
     const hidden = new Map<number, number>();
     for (const r of this.folding.regions()) {
-      if (!r.collapsed || hidden.has(r.startLine)) continue;
-      for (let l = r.startLine + 1; l <= r.endLine; l++) {
-        if (!hidden.has(l)) hidden.set(l, r.startLine);
+      if (!r.collapsed || hidden.has(r.start)) continue;
+      for (let l = r.start + 1; l <= r.end; l++) {
+        if (!hidden.has(l)) hidden.set(l, r.start);
       }
     }
     return hidden;
@@ -273,7 +276,7 @@ export class FakeView implements WindowView {
   readonly folding: Folding = {
     regions: () => this.indentRegions(),
     setCollapsed: (startLines, collapsed) => {
-      const starts = new Set(this.indentRegions().map((r) => r.startLine));
+      const starts = new Set(this.indentRegions().map((r) => r.start));
       for (const line of startLines) {
         if (!starts.has(line)) {
           throw new Error(`FakeView: no fold starts on line ${String(line)}`);
@@ -311,8 +314,8 @@ export class FakeView implements WindowView {
       while (this.offSide && indents[end] < 0) end--;
       if (end - l < 1) continue;
       regions.push({
-        startLine: l,
-        endLine: end,
+        start: l,
+        end,
         collapsed: this.collapsed.has(l),
       });
     }
@@ -385,8 +388,26 @@ export class FakeView implements WindowView {
     newline: () => {
       this.editAtCursors((place) => {
         const line = this.buffer.getLineContent(place.head.lineNumber);
-        const indent = indentOf(line).slice(0, place.head.column - 1);
-        return { range: selection(place), text: "\n" + indent };
+        const { tabSize, insertSpaces } = this.buffer.getOptions();
+        const width = widthOf(
+          indentOf(line).slice(0, place.head.column - 1),
+          tabSize,
+        );
+        const indent = indentOfCells(width, tabSize, insertSpaces);
+        const { lineNumber, column } = place.head;
+        const blanks = indentOf(line.slice(column - 1)).length;
+        // Up to the next cursor, whose own line break comes there.
+        const to = Math.min(
+          column + blanks,
+          ...this.current()
+            .cursors.map((c) => c.head)
+            .filter((h) => h.lineNumber === lineNumber && h.column > column)
+            .map((h) => h.column),
+        );
+        return [
+          { range: selection(place), text: "\n" + indent },
+          { range: rangeInLine(lineNumber, column, to), text: "" },
+        ];
       });
     },
     deleteLeft: () => {
@@ -441,11 +462,11 @@ export class FakeView implements WindowView {
       });
     },
     tab: () => {
-      const { tabSize, insertSpaces } = this.buffer.getOptions();
+      const { indentSize, insertSpaces } = this.buffer.getOptions();
       this.editAtCursors((place) => {
         const vcol = this.xOf(place.head) + this.rowStartX(place.head);
         const text = insertSpaces
-          ? " ".repeat(tabSize - (vcol % tabSize))
+          ? " ".repeat(indentSize - (vcol % indentSize))
           : "\t";
         return { range: selection(place), text };
       });
@@ -507,12 +528,11 @@ export class FakeView implements WindowView {
   }
 
   private editAtCursors(
-    edit: (place: CursorPlaces["cursors"][number]) => TextEdit | undefined,
+    edit: (
+      place: CursorPlaces["cursors"][number],
+    ) => TextEdit | readonly TextEdit[] | undefined,
   ): void {
-    const edits = this.current()
-      .cursors.map(edit)
-      .filter((e): e is TextEdit => e !== undefined);
-    this.apply(edits);
+    this.apply(this.current().cursors.flatMap((place) => edit(place) ?? []));
   }
 
   private apply(edits: readonly TextEdit[]): void {

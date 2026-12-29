@@ -8,7 +8,7 @@
  * Workspaces and Agents, a page's quick pick.
  *
  * - **Ranking** is the one scorer's (`fuzzy.ts`), path-aware, over each
- *   candidate's search text (`searchText`, its names one per line). Rows
+ *   candidate's names (`searchNames`). Rows
  *   the query scores the same are ordered by: a folder that is not a
  *   worktree before one that is (`Candidate.worktree`), the shorter text
  *   (the tighter match of what was typed), then the order given. With
@@ -37,7 +37,7 @@
  */
 
 import { clamp } from "./clamp.js";
-import { fuzzyMatch, type Ranked } from "./fuzzy.js";
+import { matchNames, type MatchedNames, type Ranked } from "./fuzzy.js";
 
 /** Said while the files a picker finds in are being listed. */
 export const LISTING_FILES = "ファイルの一覧を読み込み中…";
@@ -48,21 +48,34 @@ export type { Ranked } from "./fuzzy.js";
 export interface Candidate {
   readonly id: string;
   readonly label: string;
-  /** What the query matches: names, one per line (`searchText`). The label, when a row is only its name. */
-  readonly searchText?: string;
+  /** What the query matches: its names (`searchNames`). The label, when a row is only its name. */
+  readonly names?: readonly string[];
   /**
    * The label in English, for a row whose label is DevHub's own words (a
    * command, an action; never data such as a file or a branch): the row's
    * second line, and matched as the label is.
    */
   readonly english?: string;
-  /** A git worktree: after the checkout it was cut from, among rows the query scores the same. */
+  /**
+   * A git worktree: after the checkout it was cut from, among rows the query
+   * scores the same. The checkout a person keeps is the one they usually mean;
+   * a worktree the query matches better still leads.
+   */
   readonly worktree?: boolean;
-  /** Names something already open: leads every other row. */
+  /**
+   * Names something already open (a Workspace on the Sidebar): leads every
+   * other row. Going to what is there comes before opening something new, so
+   * a folder open on another machine is never outranked by a local one of the
+   * same name that choosing would open beside it.
+   */
   readonly open?: boolean;
   /** Of a source the list only adds (a Workspace's files): beneath every other row but one that `creates`. */
   readonly below?: boolean;
-  /** Makes a branch: trails every other row. */
+  /**
+   * Makes a branch: trails every other row. Its name is the very one typed,
+   * so ranked it would lead, and be what Return takes: "type a little, press
+   * Return" would cut a branch nobody asked for.
+   */
   readonly creates?: boolean;
   /**
    * The heading it stands under while nothing is typed, in a list whose
@@ -81,7 +94,11 @@ export interface Candidate {
    * begins with what is typed, whatever in it matches as well.
    */
   readonly place?: boolean;
-  /** Offered once something is typed: a pinned row that means what was typed, or a row of more than a list says unasked. */
+  /**
+   * Offered once something is typed: a pinned row that means what was typed
+   * (with an empty field it could only fail, and it would be the row Return
+   * takes), or a row of more than a list says unasked.
+   */
   readonly needsQuery?: boolean;
 }
 
@@ -104,19 +121,21 @@ export interface PickerState<T extends Candidate> {
   readonly chosen?: string;
 }
 
-export const searchTextOf = (candidate: Candidate): string => {
-  const names = candidate.searchText ?? candidate.label;
+export const namesOf = ({
+  label,
+  names = [label],
+  english,
+}: Candidate): readonly string[] =>
   // The English name leads, so the label is still the last of the names.
-  // A row matched by nothing (`searchText: ""`) stays so.
-  return candidate.english === undefined || candidate.searchText === ""
-    ? names
-    : `${candidate.english}\n${names}`;
-};
+  // A row matched by nothing (`names: []`) stays so.
+  english === undefined || names.length === 0 ? names : [english, ...names];
+
+const NOWHERE: MatchedNames = new Map();
 
 const unranked = <T>(item: T): Ranked<T> => ({
   item,
   score: 0,
-  positions: [],
+  positions: NOWHERE,
 });
 
 /**
@@ -129,8 +148,8 @@ const STANDING = { recent: -1, plain: 0, worktree: 1 } as const;
 /** How a list's things are read by the one order. */
 export interface ListReader<T> {
   /** What is matched. */
-  readonly text: (item: T) => string;
-  /** What is measured, where the text says more of a thing than its name. */
+  readonly names: (item: T) => readonly string[];
+  /** What is measured, where what is matched is not one name. */
   readonly name?: (item: T) => string;
   /** `plain` when not given. */
   readonly standing?: (item: T) => keyof typeof STANDING;
@@ -152,7 +171,7 @@ function better<T>(a: Matched<T>, b: Matched<T>): number {
 
 function placed<T>(
   r: Ranked<T>,
-  { text, name = text, standing }: ListReader<T>,
+  { names, name = (item) => names(item).join(" "), standing }: ListReader<T>,
 ): Matched<T> {
   const own = standing?.(r.item) ?? "plain";
   return {
@@ -162,16 +181,19 @@ function placed<T>(
   };
 }
 
+/** Whether a list's field asks for nothing: empty, or blanks only. */
+export const nothingTyped = (query: string): boolean => query.trim() === "";
+
 /** The `items` that `query` matches, as given; every one while nothing is typed. */
 export function matching<T>(
   query: string,
   items: readonly T[],
   read: ListReader<T>,
 ): Matched<T>[] {
-  if (query.trim() === "")
+  if (nothingTyped(query))
     return items.map((item) => ({ r: unranked(item), standing: 0, length: 0 }));
   return items.flatMap((item) => {
-    const m = fuzzyMatch(query, read.text(item), { path: true });
+    const m = matchNames(query, read.names(item), { path: true });
     return m === undefined
       ? []
       : [placed({ item, score: m.score, positions: m.positions }, read)];
@@ -209,7 +231,7 @@ export function movedTo(
 }
 
 const OF_CANDIDATES: ListReader<Candidate> = {
-  text: searchTextOf,
+  names: namesOf,
   standing: (item) => (item.worktree === true ? "worktree" : "plain"),
 };
 
@@ -230,7 +252,7 @@ function rank<T extends Candidate>(
   ordered: boolean,
 ): Ranked<T>[] {
   if (ordered) return items.map(unranked);
-  if (query.trim() === "") return given(items);
+  if (nothingTyped(query)) return given(items);
   return bestFirst(matching(query, items, OF_CANDIDATES));
 }
 
@@ -255,17 +277,16 @@ function drawn<T extends Candidate>(
   ranked: readonly Ranked<T>[],
   pinned: readonly T[],
 ): Ranked<T>[] {
-  const ordered =
-    query.length > 0
-      ? [...ranked, ...pinned.map(unranked)]
-      : [
-          ...pinned.filter((item) => item.needsQuery !== true).map(unranked),
-          ...ranked,
-        ];
+  const ordered = nothingTyped(query)
+    ? [
+        ...pinned.filter((item) => item.needsQuery !== true).map(unranked),
+        ...ranked,
+      ]
+    : [...ranked, ...pinned.map(unranked)];
   const tiers: Ranked<T>[][] = [[], [], [], []];
   for (const r of ordered) tiers[tierOf(r.item)].push(r);
   const all = tiers.flat();
-  if (query.trim() === "" || !all.some((r) => r.item.within !== undefined))
+  if (nothingTyped(query) || !all.some((r) => r.item.within !== undefined))
     return all;
   const gathered = new Map<string | undefined, Ranked<T>[]>();
   for (const r of all) {
@@ -326,7 +347,7 @@ export function addItems<T extends Candidate>(
       items,
     });
   }
-  if (state.query.trim() === "")
+  if (nothingTyped(state.query))
     return withRanked(state, given(items), { items });
   // Merge two lists, each best first; the earlier wins a tie (as given).
   const fresh = matching(state.query, batch, OF_CANDIDATES).sort(better);
@@ -386,7 +407,7 @@ export function setQuery<T extends Candidate>(
   const reset = { query, chosen: undefined };
   if (state.ordered) return withRanked(state, state.ranked, reset);
   const refine =
-    state.rankedFor.trim() !== "" &&
+    !nothingTyped(state.rankedFor) &&
     query.startsWith(state.rankedFor) &&
     !/\s$/u.test(state.rankedFor);
   const from = refine ? state.ranked.map((r) => r.item) : state.items;
@@ -420,7 +441,7 @@ export function headingAt<T extends Candidate>(
   index: number,
 ): string | undefined {
   const over = (row: Candidate | undefined) =>
-    state.query.trim() === "" ? row?.group : row?.within;
+    nothingTyped(state.query) ? row?.group : row?.within;
   const heading = over(state.rows[index]?.item);
   return heading === over(state.rows[index - 1]?.item) ? undefined : heading;
 }

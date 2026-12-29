@@ -71,6 +71,12 @@ export function sshNotice(notice: SshNotice): void {
 	}, notice);
 }
 
+/** Say what is wrong, on the log too. */
+function sshTrouble(notice: SshNotice & { readonly text: string }): void {
+	console.error(`[devhub] ssh: ${notice.text}`);
+	sshNotice(notice);
+}
+
 // --- a build anomaly ------------------------------------------------------------
 
 /**
@@ -103,8 +109,7 @@ export function sayUnsupportedOptions(stderr: string): string[] {
 			`sets (${key}): it ignores it, and prints so before every command's ` +
 			"output. That is a fault in DevHub's build of OpenSSH, not in your " +
 			"configuration; please report it.";
-		console.error(`[devhub] ssh: ${text}`);
-		sshNotice({ kind: "unsupportedOption", of: key, text });
+		sshTrouble({ kind: "unsupportedOption", of: key, text });
 		said.push(text);
 	}
 	return said;
@@ -112,7 +117,8 @@ export function sayUnsupportedOptions(stderr: string): string[] {
 
 // --- the client ---------------------------------------------------------------
 
-const clients = new Map<string, Promise<void>>();
+/** Per client's path, per version it is to be: whether it is. */
+const clients = new Map<string, Map<string, Promise<void>>>();
 
 /**
  * The client at `path` is there, can be named in a jump's command, starts,
@@ -130,15 +136,16 @@ export function sshClientReady(
 	version: string,
 	env: Readonly<Record<string, string | undefined>>,
 ): Promise<void> {
-	const key = `${path}\0${version}`;
-	let ready = clients.get(key);
+	const checked = clients.get(path) ?? new Map<string, Promise<void>>();
+	clients.set(path, checked);
+	let ready = checked.get(version);
 	if (ready === undefined) {
 		const asked = checkClient(path, version, env);
 		ready = asked;
-		clients.set(key, asked);
+		checked.set(version, asked);
 		// Only a yes is kept: a refusal is asked again by the next ssh.
 		asked.catch(() => {
-			if (clients.get(key) === asked) clients.delete(key);
+			if (checked.get(version) === asked) checked.delete(version);
 		});
 	}
 	return ready;
@@ -150,12 +157,9 @@ export function sshClientReady(
  * again, and is told what a build without one is told.
  */
 export function sshClientGone(path: string): NamedFailure {
-	for (const key of [...clients.keys()]) {
-		if (key.startsWith(`${path}\0`)) clients.delete(key);
-	}
+	clients.delete(path);
 	const reason = bundledSshMissing(path);
-	console.error(`[devhub] ssh: ${reason}`);
-	sshNotice({ kind: "client", text: reason });
+	sshTrouble({ kind: "client", text: reason });
 	return failureSaying("workspace_unavailable", reason);
 }
 
@@ -190,8 +194,7 @@ async function checkClient(
 	env: Readonly<Record<string, string | undefined>>,
 ): Promise<void> {
 	const refuse = (reason: string): never => {
-		console.error(`[devhub] ssh: ${reason}`);
-		sshNotice({ kind: "client", text: reason });
+		sshTrouble({ kind: "client", text: reason });
 		throw failureSaying("workspace_unavailable", reason);
 	};
 	if (version === "") {
@@ -323,8 +326,7 @@ async function sweep(
 			`DevHub could not check ${directory} for ssh masters an earlier ssh ` +
 			`left (${failureText(failure)}), so it opens none there yet; it ` +
 			"tries again at the next ssh.";
-		console.error(`[devhub] ssh: ${reason}`);
-		sshNotice({ kind: "sweep", of: directory, text: reason });
+		sshTrouble({ kind: "sweep", of: directory, text: reason });
 		throw failureSaying("workspace_unavailable", reason);
 	}
 }
@@ -404,7 +406,6 @@ async function sweepOnce(
 		`master${refused.length === 1 ? "" : "s"} an earlier ssh left in ${directory} ` +
 		`(${refused.join("; ")}). DevHub's own ssh may adopt or collide with ` +
 		"them; it asks again at the next ssh.";
-	console.error(`[devhub] ssh: ${reason}`);
-	sshNotice({ kind: "sweep", of: directory, text: reason });
+	sshTrouble({ kind: "sweep", of: directory, text: reason });
 	return refused;
 }

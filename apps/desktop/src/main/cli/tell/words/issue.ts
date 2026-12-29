@@ -5,44 +5,40 @@
 
 import { cutTo, firstSaid } from "../../../../model/cutText.js";
 import {
+	gitHubItemUrl,
 	issueName,
 	branchNamesIssue,
 	type GitHubItem,
 	type RepositoryReference,
 	sameRepositoryName,
-	parseGitHubItemUrl,
 	parseGitHubRepositoryUrl,
 	repositoryName,
 } from "../../../../model/github.js";
+import { NO_ACTION } from "../../../../model/agentActions.js";
 import type { IssueAction } from "../ports.js";
 
-/** `--action none`: start the agent and tell it nothing. */
-export const NO_ACTION = "none";
 /** What it does, as the lists of actions say it. */
 export const NO_ACTION_DOES = "エージェントを始めて何も伝えない";
 
 /** The Issue's repository is not the code repository (a tracker's Issue). */
 export function crossRepository(
-	issue: string,
+	tracker: GitHubItem,
 	codeRepositoryUrl: string | undefined,
 ): boolean {
-	const tracker = parseGitHubItemUrl(issue);
 	const code = parseGitHubRepositoryUrl(codeRepositoryUrl ?? "");
-	return (
-		tracker !== undefined &&
-		code !== undefined &&
-		!sameRepositoryName(tracker, code)
-	);
+	return code !== undefined && !sameRepositoryName(tracker, code);
 }
 
 /** What a member on a tracker's Issue is told: where the code and the PR go. */
-export function trackerNote(issue: string, codeRepositoryUrl: string): string {
-	const item = parseGitHubItemUrl(issue)!;
-	const tracker = repositoryName(item);
-	const number = String(item.number);
+export function trackerNote(
+	issue: GitHubItem,
+	codeRepositoryUrl: string,
+): string {
+	const tracker = repositoryName(issue);
+	const number = String(issue.number);
 	const its = parseGitHubRepositoryUrl(codeRepositoryUrl);
 	const code = its === undefined ? codeRepositoryUrl : repositoryName(its);
-	return `Issue ${issue} はトラッカーのリポジトリ ${tracker} にあります。コードの変更と pull request はコードのリポジトリ ${code} (この worktree) に置いてください。pull request では Issue を #${number} ではなく ${tracker}#${number} (または URL) と完全な形で参照してください。ブランチ名も完全な形 (${tracker}#${number}) で Issue を指します。DevHub はそれでこの worktree の Issue を読むので、ブランチ名を変えるときも残してください (${number} だけだと ${code}#${number} と読まれます)。`;
+	return `Issue ${gitHubItemUrl(issue)} はトラッカーのリポジトリ ${tracker} にあります。コードの変更と pull request はコードのリポジトリ ${code} (この worktree) に置いてください。pull request では Issue を #${number} ではなく ${tracker}#${number} (または URL) と完全な形で参照してください。ブランチ名も完全な形 (${tracker}#${number}) で Issue を指します。DevHub はそれでこの worktree の Issue を読むので、ブランチ名を変えるときも残してください (${number} だけだと ${code}#${number} と読まれます)。`;
 }
 
 /**
@@ -63,7 +59,7 @@ export function trackerBranchProblem(
 	if (branchNamesIssue(branch, item, code)) return;
 	const mark = issueName(item);
 	missing.push(
-		`--branch ${branch} に ${mark} が入っていません。別のリポジトリの Issue のための ${code.owner}/${code.repository} のブランチは、DevHub が worktree の Issue を読めるよう完全な形で指します (番号だけだと ${code.owner}/${code.repository} 自身の Issue です)。${mark} を入れてください。例: --branch feature/${mark}-<短い説明>`,
+		`--branch ${branch} に ${mark} が入っていません。別のリポジトリの Issue のための ${repositoryName(code)} のブランチは、DevHub が worktree の Issue を読めるよう完全な形で指します (番号だけだと ${repositoryName(code)} 自身の Issue です)。${mark} を入れてください。例: --branch feature/${mark}-<短い説明>`,
 	);
 }
 

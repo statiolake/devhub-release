@@ -13,8 +13,8 @@ import type { BrowserContainer } from "../../model/browserContainer.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { RunPictures } from "./runPictures.js";
 
-const one = { kind: "secret" } as unknown as BrowserContainer;
-const other = { kind: "secret" } as unknown as BrowserContainer;
+const one: BrowserContainer = { kind: "secret", number: 1 };
+const other: BrowserContainer = { kind: "secret", number: 2 };
 const bytes = Buffer.from("picture");
 
 afterEach(() => {

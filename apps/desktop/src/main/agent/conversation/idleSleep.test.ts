@@ -19,9 +19,7 @@ import { conversationWith } from "./ports.testKit.js";
 import type { ChildProcess } from "node:child_process";
 import {
 	mkdirSync,
-	mkdtempSync,
 	readFileSync,
-	rmSync,
 	statSync,
 	utimesSync,
 	writeFileSync,
@@ -53,10 +51,7 @@ import {
 } from "./hostCommand.js";
 import { HostLink } from "./hostLink.js";
 import { idle } from "./conversation.testKit.js";
-
-const SCRATCH_ROOT = fileURLToPath(
-	new URL("../../../../../../.spike/", import.meta.url),
-);
+import { scratchHome, removeScratch } from "./hostedAgent.testKit.js";
 const FAKE_APP_SERVER = fileURLToPath(
 	new URL(
 		"../../../../test/fixtures/agent-conversation/fake-codex-app-server.sh",
@@ -73,7 +68,6 @@ const IDLE: SleepSettings = {
 	sleepIdleAfterSeconds: 3600,
 };
 
-const scratch: string[] = [];
 const conversations: AgentConversation[] = [];
 const started: OwnedProcess[] = [];
 
@@ -81,9 +75,7 @@ afterEach(async () => {
 	for (const conversation of conversations.splice(0)) await conversation.stop();
 	reapHostGroups();
 	for (const owned of started.splice(0)) signalProcess(owned, "SIGKILL");
-	for (const directory of scratch.splice(0)) {
-		rmSync(directory, { recursive: true, force: true });
-	}
+	removeScratch();
 });
 
 /** Wait until `file` has not grown for half a second. */
@@ -123,9 +115,7 @@ function host(): {
 	readonly children: string;
 	readonly process: ChildProcess;
 } {
-	mkdirSync(SCRATCH_ROOT, { recursive: true });
-	const home = mkdtempSync(join(SCRATCH_ROOT, "devhub-idle-sleep-"));
-	scratch.push(home);
+	const home = scratchHome("devhub-idle-sleep-");
 	const directory = agentStateDirectory(
 		home,
 		"0123456789ab",

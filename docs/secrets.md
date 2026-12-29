@@ -540,7 +540,12 @@ known to have worked: it answered so twice with no page of the site there, no
 cookie of the site is left, and no Agent touched the site meanwhile. Otherwise
 the person and the Agent are told why, and the person is asked as before.
 
-The record of touched sites and the lock below hold against what an Agent does
+A record of touched sites that does not read (`browser.json`, set aside) says of
+no site that it is clean: from then on the person is asked at every fill in that
+profile. The way out is the same question's last answer, which then clears every
+site's data (**すべてのサイトのデータを消す**) and with it that the record did not
+read; so does it for a cookie an Agent set for a whole public suffix, which one
+site's clearing does not reach. The record of touched sites and the lock below hold against what an Agent does
 through the browser, and against an Agent in a sandbox. A program that runs as
 the person without one can change the profile's files themselves: it is trusted
 as the person's own shell is.
@@ -1184,8 +1189,9 @@ the person, so an opening refused without it waits for 「接続する」, which
 it once more. While a question stands, the
 opening's time budget does not run (ssh's own limits, the server's
 `LoginGraceTime` above all, still do). A question the person refuses is
-not asked again by itself: a notice says so, and its 「もう一度尋ねる」
-(or 「接続する」) opens the host again and asks. After a typed passphrase the opening runs its
+not asked again by itself: the person has just answered, so no notice says it,
+and the host's Workspaces say that it needs an answer; their 「接続する」 opens
+the host again and asks. After a typed passphrase the opening runs its
 ssh once more, which the agent signs for. A host key that changed fails
 the opening in its own words (`hostKeyChangedFailure`), never as an
 unknown host. The askpass is one program for every ssh, and that DevHub's

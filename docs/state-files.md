@@ -155,6 +155,7 @@ is said here alone: in the code it is only which of the two ways its owner calls
 | `language-servers/registry/current.json`                | at once   | which copy of mason-registry is kept, after the copy itself is there                                                                                                                                                                                                                                    |
 | `whisper/<model>.verified.json`                         | at once   | that the model beside it is the checked one; set aside, the model is downloaded again                                                                                                                                                                                                                   |
 | `devhub-owner` †                                        | at once   | whose the tmux server is; written once                                                                                                                                                                                                                                                                  |
+| `devhub-owner-machine` †                                | at once   | which machine `devhub-owner` is of (a digest, no machine's id): on another one, where the state names a host, the person is asked at the start whether it took over; written once                                                                                                                       |
 | `orchestrator-tasks.json`, `orchestrator-archive.jsonl` | at once   | `TASKS_WRITE_DELAY_MS` after the first change of a burst, sooner for the person's own (below); the archive has a closed task before the tasks file lets it go                                                                                                                                           |
 | `browser-audit.jsonl`, `credentials-audit.jsonl`        | at once   | a record of what an Agent did and used, a line at a time                                                                                                                                                                                                                                                |
 
@@ -168,12 +169,16 @@ Four are not written by these two, each for a reason of its own:
 
 - `state.json` (`main/storage/stateStore.ts`): the window's arrangement, with an
   `fsync`, a `.bak`, and a start that is refused rather than begun empty.
+  Where neither it nor its `.bak` is there though a DevHub has run on the
+  folder (`devhub-owner`), the start says so, and nothing is swept that only
+  the state would have named.
 - `editor-hot-exit/`: the Editor's unsaved text, a file a buffer, each with an
   `fsync`: it is the only copy of what the person wrote. One that does not
   read is set aside as the others are.
 - `devhub-main.log` and the one before it, in the log folder
   (`main/diagnostics/mainLog.ts`): what main says on its console, a line at a
   time. 0600 like the others, one an earlier DevHub left more open included:
-  it names the person's folders, machines and accounts.
+  it names the person's folders, machines and accounts. While it cannot be
+  written it is tried again every minute, and then says how much it has not.
 - `theme.json` (`main/shell/themePublication.ts`): DevHub's colours, for other
   programs to read, so 0644.

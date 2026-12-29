@@ -8,7 +8,12 @@
  * `realSshd.test.ts`.
  */
 
-import { FAKE_ENVIRONMENT, fakeRuntime, run } from "./sshRuntime.testKit.js";
+import {
+	fakeSsh,
+	FAKE_ENVIRONMENT,
+	fakeRuntime,
+	run,
+} from "./sshRuntime.testKit.js";
 import { createServer, type Server } from "node:net";
 import {
 	chmod,
@@ -23,7 +28,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { NamedFailure } from "../../model/failure.js";
-import { makeSocketDir } from "../../model/scratch.testKit.js";
+import { shellProgram, makeSocketDir } from "../../model/scratch.testKit.js";
 import { bundledSshPath, sshHelperEnvironment } from "./bundledSsh.js";
 import {
 	FAKE_SSH,
@@ -58,11 +63,8 @@ afterEach(() => {
 	forgetSshClients();
 });
 
-async function program(name: string, body: string): Promise<string> {
-	const path = join(bin, name);
-	await writeFile(path, `#!/bin/sh\n${body}\n`, { mode: 0o700 });
-	await chmod(path, 0o700);
-	return path;
+function program(name: string, body: string): string {
+	return shellProgram(join(bin, name), body);
 }
 
 /** Every notice said while `body` runs. */
@@ -97,10 +99,7 @@ describe("the bundled ssh's place", () => {
 
 describe("the client, checked at its first use", () => {
 	it("refuses an ssh that is another version, by name, and says so once", async () => {
-		const path = await program(
-			"ssh-old",
-			"echo 'OpenSSH_9.9p1, LibreSSL 3.3.6' >&2",
-		);
+		const path = program("ssh-old", "echo 'OpenSSH_9.9p1, LibreSSL 3.3.6' >&2");
 		let failure: unknown;
 		const said = await noticesDuring(async () => {
 			failure = await sshClientReady(path, "10.6p2", {}).catch(
@@ -127,10 +126,7 @@ describe("the client, checked at its first use", () => {
 	});
 
 	it("refuses one that does not start, and one that is not there", async () => {
-		const failing = await program(
-			"ssh-fails",
-			"echo 'cannot execute' >&2\nexit 126",
-		);
+		const failing = program("ssh-fails", "echo 'cannot execute' >&2\nexit 126");
 		await expect(sshClientReady(failing, "10.6p2", {})).rejects.toThrow(
 			/did not start \(exit code 126: cannot execute\); expected OpenSSH_10\.6p2/u,
 		);
@@ -142,7 +138,7 @@ describe("the client, checked at its first use", () => {
 
 	it("says one it may not run as missing too, and checks it again once it may", async () => {
 		// No execute bit: the spawn's EACCES, the same as a missing one.
-		const path = await program("ssh-not-executable", FAKE_SSH);
+		const path = program("ssh-not-executable", FAKE_SSH);
 		await chmod(path, 0o600);
 		await expect(sshClientReady(path, FAKE_SSH_VERSION, {})).rejects.toThrow(
 			/has no ssh .* never one from the PATH/u,
@@ -164,14 +160,14 @@ describe("the client, checked at its first use", () => {
 	});
 
 	it("refuses a build that pins no version", async () => {
-		const path = await program("ssh-unpinned", FAKE_SSH_VERSION_LINE);
+		const path = program("ssh-unpinned", FAKE_SSH_VERSION_LINE);
 		await expect(sshClientReady(path, "", {})).rejects.toThrow(
 			/pins no OpenSSH version/u,
 		);
 	});
 
 	it("takes down its notice once the client answers", async () => {
-		const path = await program("ssh-good", FAKE_SSH_VERSION_LINE);
+		const path = program("ssh-good", FAKE_SSH_VERSION_LINE);
 		const said = await noticesDuring(() =>
 			sshClientReady(path, FAKE_SSH_VERSION, {}),
 		);
@@ -194,7 +190,7 @@ describe("a runtime's ssh", () => {
 		await writeFile(bundled, FAKE_SSH, { mode: 0o700 });
 		const runtime = fakeRuntime({
 			controlDirectory: join(makeSocketDir("sshp"), "c"),
-			sshPath: bundled,
+			ssh: fakeSsh(bundled),
 			localEnvironment: {
 				...FAKE_ENVIRONMENT,
 				PATH: `${pathDirectory}:${process.env["PATH"] ?? ""}`,
@@ -217,7 +213,7 @@ describe("a runtime's ssh", () => {
 		await writeFile(path, FAKE_SSH, { mode: 0o700 });
 		const runtime = fakeRuntime({
 			controlDirectory: join(makeSocketDir("sshg"), "c"),
-			sshPath: path,
+			ssh: fakeSsh(path),
 		});
 		const echo = () => run(runtime, ["/bin/echo", "here"]);
 		expect((await echo()).stdout.toString("utf8")).toBe("here\n");
@@ -240,13 +236,13 @@ describe("a runtime's ssh", () => {
 		const log = join(bin, `helpers-${String(Math.random()).slice(2)}.log`);
 		const fake = join(bin, "fake-for-helpers");
 		await writeFile(fake, FAKE_SSH, { mode: 0o700 });
-		const wrapper = await program(
+		const wrapper = program(
 			`ssh-helpers-${String(Math.random()).slice(2)}`,
 			`printf '%s|%s|%s\\n' "$1" "$SSH_PKCS11_HELPER" "$SSH_SK_HELPER" >> ${JSON.stringify(log)}\nexec ${JSON.stringify(fake)} "$@"`,
 		);
 		const runtime = fakeRuntime({
 			controlDirectory: join(makeSocketDir("sshh"), "c"),
-			sshPath: wrapper,
+			ssh: fakeSsh(wrapper),
 			// What the person's own environment says is not what ssh gets.
 			localEnvironment: {
 				...FAKE_ENVIRONMENT,
@@ -272,10 +268,9 @@ describe("a runtime's ssh", () => {
 		const options = {
 			host: "build-box.example.com",
 			controlDirectory: "/tmp/devhub-no-ssh",
-			sshVersion: FAKE_SSH_VERSION,
 		};
 		// Never constructed: the point is that it does not compile.
-		// @ts-expect-error -- `sshPath` is required: no `ssh` from the PATH.
+		// @ts-expect-error -- `ssh` is required: none from the PATH.
 		const make = () => new SshRuntime(options);
 		expect(typeof make).toBe("function");
 	});
@@ -309,7 +304,7 @@ describe("the masters an earlier ssh left", () => {
 			dead: `echo "Control socket connect($socket): Connection refused" >&2; exit 255`,
 			refused: `echo 'mux_client_request_stop: master refused' >&2; exit 255`,
 		}[mode];
-		const ssh = await program(
+		const ssh = program(
 			`ssh-sweep-${mode}-${String(Math.random()).slice(2)}`,
 			`${FAKE_SSH_VERSION_LINE}
 printf '%s\\n' "$*" >> ${JSON.stringify(log)}
@@ -418,7 +413,7 @@ ${answer}`,
 		const parent = makeSocketDir("sweep-fail");
 		const directory = join(parent, "c");
 		await writeFile(directory, "not a directory");
-		const ssh = await program("ssh-sweep-unused", FAKE_SSH_VERSION_LINE);
+		const ssh = program("ssh-sweep-unused", FAKE_SSH_VERSION_LINE);
 		let failure: unknown;
 		const said = await noticesDuring(async () => {
 			failure = await controlDirectorySwept(directory, ssh, STAMP, {}).catch(
@@ -460,7 +455,7 @@ ${answer}`,
 			fakeRuntime({
 				host,
 				controlDirectory: directory,
-				sshPath: ssh,
+				ssh: fakeSsh(ssh),
 			});
 		// Two hosts, one directory: their first ssh each waits on one sweep.
 		await Promise.all([

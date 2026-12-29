@@ -3,16 +3,15 @@
  * put in the tables of its mode, or left out and said why.
  */
 
-import { keysOfSequence, sequenceId } from "../../model/keySequence";
+import { sequenceId } from "../../model/keySequence";
 import { failureText } from "../../model/failure";
-import { entryName } from "./entryKeys";
+import { entryName, type NamedEntryKind } from "./entryKeys";
 import {
   ACT_KEYS,
-  CHAR_KEY,
-  COMMIT_KEY,
   ESCAPE_KEYS,
   isPlainChar,
   printKeys,
+  isEntryMark,
 } from "./keys";
 import {
   type BoundTo,
@@ -28,22 +27,24 @@ import {
   parseFedKeys,
   type EditorBinding,
   bindingSourceSaid,
+  ONE_BEGINS_OTHER,
+  UNBIND_IT,
+  unbinds,
 } from "../../model/keybindings";
 import { isTyping, type Key } from "./types";
 import {
-  Table,
+  KeymapTable,
   bindingOf,
   entryModes,
   lookupIn,
   type KeyedEntry,
   type Tables,
   BARE_MODES,
-  shownKeys,
 } from "./keymapTables";
 import type { Entry } from "./registry";
 import { noSuchCommand } from "../../model/noSuchCommand";
 
-const CLEAR_IT_FIRST = '先に、そちらを command = "" で消してください';
+const CLEAR_IT_FIRST = `先に、そちらを ${UNBIND_IT}`;
 
 /** What is read of a binding whose keys main's layer takes before the Editor. */
 export type BoundKeys = Pick<EditorBinding, "keys" | "command" | "source">;
@@ -59,10 +60,10 @@ type Resolved =
 /** An entry by its kind and id, if there is one. */
 type FindEntry = (kind: string, id: string) => Entry | undefined;
 
-/** The keymap with the person's bindings, what is left out of it, and an action's keys in it. */
 /** What has keys of its own in normal mode. */
-export type KeyedKind = "action" | "motion" | "alias" | "operator";
+export type KeyedKind = NamedEntryKind | "motion" | "operator";
 
+/** The keymap with the person's bindings, what is left out of it, and an action's keys in it. */
 export interface PersonKeymap {
   readonly keymap: Keymap;
   readonly problems: readonly string[];
@@ -100,15 +101,14 @@ export function withPersonBindings(
   const takenFirst = new Map<Key, BoundKeys>();
   for (const t of taken)
     if (!takenFirst.has(t.keys[0])) takenFirst.set(t.keys[0], t);
-  const named: [string, Table][] = [
-    ...[...modes].map(([m, t]) => [m, t] as [string, Table]),
+  const named: [string, KeymapTable][] = [
+    ...[...modes].map(([m, t]) => [m, t] as [string, KeymapTable]),
     ...[...extras].map(
-      ([id, t]) => [`オペレータの後 (${id})`, t] as [string, Table],
+      ([id, t]) => [`オペレータの後 (${id})`, t] as [string, KeymapTable],
     ),
   ];
   for (const [name, t] of named)
-    for (const [id, list] of t.bindings) {
-      const keys = keysOfSequence(id);
+    for (const { keys, list } of t.bindings.values()) {
       const by = keys.map((k) => takenFirst.get(k)).find((x) => x);
       if (by === undefined) continue;
       const mine = list.find((c) => c.person === true);
@@ -120,8 +120,8 @@ export function withPersonBindings(
   const tables: Tables = { modes, extras };
   return {
     keysOf: (kind, id) =>
-      [...modes.get("normal")!.bindings]
-        .flatMap(([keys, list]) => {
+      [...modes.get("normal")!.bindings.values()]
+        .flatMap(({ keys, list }) => {
           const row = list.find(
             ({ binding }) => binding.kind === kind && binding.id === id,
           );
@@ -130,7 +130,7 @@ export function withPersonBindings(
             : [[keys, row.person === true] as const];
         })
         .sort(([, a], [, b]) => Number(b) - Number(a))
-        .map(([keys]) => shownKeys(keys))
+        .map(([keys]) => printKeys(keys))
         .filter((keys) => !takenFirst.has(keys) && !NEVER_PRESSED.has(keys)),
     keymap: {
       lookup: (mode, keys, context) =>
@@ -144,14 +144,14 @@ export function withPersonBindings(
 function bindPerson(
   b: EditorBinding,
   find: FindEntry,
-  modes: Map<KeymapMode, Table>,
-  extras: Map<string, Table>,
+  modes: Map<KeymapMode, KeymapTable>,
+  extras: Map<string, KeymapTable>,
 ): string | undefined {
   const mode = b.place;
   const resolved = resolvePerson(b, find, mode);
   if (typeof resolved === "string") return resolved;
   const keys = b.keys;
-  const pseudo = keys.find((k) => k === CHAR_KEY || k === COMMIT_KEY);
+  const pseudo = keys.find(isEntryMark);
   if (pseudo !== undefined)
     return `${pseudo} は項目の目印で、押されるキーではありません`;
   const cancel = keys.find((k) => ESCAPE_KEYS.includes(k));
@@ -164,8 +164,8 @@ function bindPerson(
 
   // Where it goes: after an operator whose keys begin these (`ds`
   // after `d`), as DevHub's own entries are; a motion's keys stand alone.
-  const normal = modes.get("normal") as Table;
-  let table = modes.get(mode) as Table;
+  const normal = modes.get("normal") as KeymapTable;
+  let table = modes.get(mode) as KeymapTable;
   let rest = keys;
   let after: string | undefined;
   const continues =
@@ -175,11 +175,11 @@ function bindPerson(
     for (let i = 1; i < keys.length && after === undefined; i++) {
       const op = normal.bindings
         .get(sequenceId(keys.slice(0, i)))
-        ?.find((c) => c.binding.kind === "operator");
+        ?.list.find((c) => c.binding.kind === "operator");
       if (op && op.binding.kind === "operator") {
         after = op.binding.id;
         rest = keys.slice(i);
-        const t = extras.get(after) ?? new Table();
+        const t = extras.get(after) ?? new KeymapTable();
         extras.set(after, t);
         table = t;
       }
@@ -206,22 +206,22 @@ function bindPerson(
   if (mode === "completion" || mode === "insert") {
     const other = modes.get(
       mode === "completion" ? "insert" : "completion",
-    ) as Table;
+    ) as KeymapTable;
     const clash = other.shorter(rest) ?? other.prefixes.get(id);
     if (clash !== undefined)
-      return `${mode === "completion" ? "insert" : "completion"} モードの ${clash} とは、一方のキーがもう一方の始まりです。${b.place} モードと一緒に引くので、両方は割り当てられません`;
+      return `${mode === "completion" ? "insert" : "completion"} モードの ${clash} とは、${ONE_BEGINS_OTHER}です。${b.place} モードと一緒に引くので、両方は割り当てられません`;
   }
   // While an operator waits, what follows it is looked up before the
   // motions: neither may be a prefix of the other.
   if (mode === "operator" || after !== undefined) {
     const others =
       after !== undefined
-        ? [modes.get("operator") as Table]
+        ? [modes.get("operator") as KeymapTable]
         : [...extras.values()];
     for (const other of others) {
       const clash = other.shorter(rest) ?? other.prefixes.get(id);
       if (clash !== undefined)
-        return `オペレータの続きを待つ間の ${clash} とは、一方のキーがもう一方の始まりなので、両方は割り当てられません`;
+        return `オペレータの続きを待つ間の ${clash} とは、${ONE_BEGINS_OTHER}なので、両方は割り当てられません`;
     }
   }
   table.add(rest, {
@@ -238,7 +238,7 @@ function resolvePerson(
   find: FindEntry,
   mode: KeymapMode,
 ): Resolved | string {
-  if (b.command === "") return { kind: "remove" };
+  if (unbinds(b)) return { kind: "remove" };
   if (b.command === KEYS_COMMAND) {
     let parts: readonly FeedPart[];
     try {

@@ -7,7 +7,7 @@
 
 import type { PastSession } from "../../model/pastSession";
 import { sessionId } from "../../model/ids";
-import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
+import { aConversationAgent } from "./agents.fixture";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -20,9 +20,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConversationActions } from "../conversation/ConversationContext";
 import { ConversationPane } from "./ConversationPane";
-
-// jsdom lays nothing out, and has no scrolling for a picker to do.
-Element.prototype.scrollIntoView = vi.fn();
+import { shellBridgeOf } from "../bridge.testKit.js";
 
 let surfaceActions: ConversationActions | undefined;
 vi.mock("../conversation/ConversationSurface", () => ({
@@ -79,12 +77,12 @@ beforeEach(() => {
   reportFailure.mockReset();
   for (const fn of Object.values(bridge)) fn.mockClear();
   surfaceActions = undefined;
-  window.devhub = {
+  window.devhub = shellBridgeOf({
     conversation: bridge,
     // The document's snapshot, which the pane's status items read (its
     // Workspace's switches): never answered here, so it has none.
     onSnapshot: () => () => undefined,
-  };
+  });
 });
 
 afterEach(() => {
@@ -96,10 +94,7 @@ afterEach(() => {
 function pane() {
   return render(
     <ConversationPane
-      agentId={anAgentId("agent-1")}
-      workspaceId={aWorkspaceId("workspace-1")}
-      label="Claude 1"
-      cli="Claude"
+      agent={aConversationAgent({ name: "Claude 1", cli: "Claude" })}
       hidden={false}
       ownsNotices
     />,

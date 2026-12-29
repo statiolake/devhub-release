@@ -52,13 +52,17 @@ export function cookieHost(domain: string | undefined): string {
 	return (domain ?? "").replace(/^\./u, "");
 }
 
+/** A cookie's path as an address has one: from `/`, the whole site for any other text. */
+export const cookiePath = (path: string | undefined): string =>
+	path?.startsWith("/") === true ? path : "/";
+
 /** The URL a cookie of `domain` (its leading dot or none) is set at. */
 export function cookieUrl(
 	secure: boolean,
 	domain: string,
 	path: string | undefined,
 ): string {
-	return `${secure ? "https" : "http"}://${cookieHost(domain)}${path?.startsWith("/") === true ? path : "/"}`;
+	return `${secure ? "https" : "http"}://${cookieHost(domain)}${cookiePath(path)}`;
 }
 
 /** A CDP `CookieParam`, as Electron sets one. */

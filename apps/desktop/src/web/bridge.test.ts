@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
+import { linesSelected } from "../model/editorFileAt";
 import { nextMoment } from "../model/waiting.testKit";
 import { agentProfileId, type AgentId } from "../model/ids";
 import { anAgentId, aWorkspaceId } from "../model/ids.testKit";
 import { taskId, escalationId } from "../model/orchestrationIds";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENT_ACTION_CALLS } from "../ipc/agentActions";
-import type { AppSnapshotWire } from "../ipc/appShell";
 import { LINK_CALLS } from "../ipc/links";
 import { SLIDE_CALLS } from "../ipc/slides";
 import {
@@ -22,7 +22,7 @@ import { ORCHESTRATOR_CALLS } from "../ipc/orchestrator";
 import { ROW_CALLS } from "../ipc/rows";
 import { PHONE_CONVERSATION_CALLS } from "../ipc/conversation";
 import { DRAFT_CALLS } from "../ipc/drafts";
-import { draftKey, type DraftFor } from "../model/draft";
+import type { DraftFor } from "../model/draft";
 import { pendingId } from "../model/conversation";
 import { waitAfterMs } from "../shell/motion";
 import { createWebBridge, type PhoneUi } from "./bridge";
@@ -31,6 +31,8 @@ import type { PushStream } from "./link";
 import { createRouter } from "./router";
 import { forgetDrafts, wordsWritten } from "../shell/draftBook";
 import { holdsUnsentWords, keptDrafts } from "./unsent";
+import { bareSnapshot } from "../shell/snapshot.fixture";
+import { unasked } from "../model/fake.testKit";
 
 /** What is written to the Agent. */
 const to = (agentId: AgentId): DraftFor => ({ kind: "agent", agentId });
@@ -41,14 +43,14 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-const desktopSnapshot = {
+const desktopSnapshot = bareSnapshot({
   revision: 4,
   selection: {
-    context: { kind: "workspace", workspaceId: "W" },
+    context: { kind: "workspace", workspaceId: aWorkspaceId("W") },
   },
-  showing: "W",
+  showing: aWorkspaceId("W"),
   workspaces: [],
-} as unknown as AppSnapshotWire;
+});
 
 /** What DevHub answers a pane that opens a short conversation. */
 const attached = {
@@ -246,12 +248,12 @@ describe("the phone's bridge", () => {
 
   it("sends every other intent to DevHub, as the window does", async () => {
     const { bridge, calls } = fixture();
-    for (const intent of [
-      { type: "mark_agent_unread", agentId: "A1" },
-      { type: "request_close_agent", agentId: "A1" },
-      { type: "rename_agent", agentId: "A1", name: "x" },
-    ])
-      await bridge.dispatch(intent as never);
+    const intents: Parameters<typeof bridge.dispatch>[0][] = [
+      { type: "mark_agent_unread", agentId: anAgentId("A1") },
+      { type: "request_close_agent", agentId: anAgentId("A1") },
+      { type: "rename_agent", agentId: anAgentId("A1"), name: "x" },
+    ];
+    for (const intent of intents) await bridge.dispatch(intent);
     expect(
       calls.map((each) => (each.args[0] as { type: string }).type),
     ).toEqual(["mark_agent_unread", "request_close_agent", "rename_agent"]);
@@ -339,7 +341,7 @@ describe("the phone's bridge", () => {
     [
       "スライドはデスクトップの DevHub から保存します。",
       (bridge: ReturnType<typeof createWebBridge>) =>
-        bridge.saveSlidesPdf({} as never),
+        bridge.saveSlidesPdf(unasked("SlidesPdf")),
     ],
   ])(
     "says that a question is asked on the desktop while it is: %s",
@@ -376,11 +378,11 @@ describe("the phone's bridge", () => {
 
   it("shows the file a link opens, and opens it on the desktop only when asked to", async () => {
     const yes = fixture();
-    await yes.bridge.conversation.openFile(anAgentId("A1"), "/w/a.ts", {
-      kind: "lines",
-      from: 3,
-      to: 9,
-    });
+    await yes.bridge.conversation.openFile(
+      anAgentId("A1"),
+      "/w/a.ts",
+      linesSelected(3, 9),
+    );
     await yes.bridge.openLinkedFile(aWorkspaceId("W"), "/w/b.ts", undefined);
     expect(yes.asked.map((each) => each.detail)).toEqual([
       "/w/a.ts:3-9",
@@ -398,7 +400,6 @@ describe("the phone's bridge", () => {
     const placed = fixture();
     for (const column of [1, 5])
       await placed.bridge.conversation.openFile(anAgentId("A1"), "/w/a.ts", {
-        kind: "line",
         line: 12,
         column,
       });
@@ -610,7 +611,7 @@ describe("the phone's bridge", () => {
           conversation.attach(anAgentId("A1"), unheard, unheard);
         const type = (words: string) => {
           // As its field does (`useDraftReport`).
-          wordsWritten(draftKey(to(anAgentId("A1"))), words);
+          wordsWritten(to(anAgentId("A1")), words);
           return bridge.saveDraft(to(anAgentId("A1")), words);
         };
         await attach();
@@ -755,9 +756,13 @@ describe("the phone's bridge", () => {
   it("refuses only what has no way to the phone yet", async () => {
     const { bridge } = fixture();
     await expect(
-      bridge.terminal.attach("A1", {} as never, () => undefined),
+      bridge.terminal.attach(
+        "A1",
+        unasked("TerminalAttachRequest"),
+        () => undefined,
+      ),
     ).rejects.toThrow(/スマートフォンでは使えません/);
-    await expect(bridge.voice.begin({} as never)).rejects.toThrow(
+    await expect(bridge.voice.begin(unasked("VoiceBegin"))).rejects.toThrow(
       /スマートフォンでは使えません/,
     );
   });

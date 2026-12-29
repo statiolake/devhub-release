@@ -23,8 +23,9 @@
  * at all.
  */
 
+import type { PickerProps } from "./Picker";
 import { useAskedAgain } from "./useAskedAgain";
-import { CLONE_A_PROJECT } from "./workspacePickerRows";
+import { CLONE_A_PROJECT, NEW_PROJECT } from "./workspacePickerRows";
 import { useEffect, useState } from "react";
 import { cloneTarget, typedIn, type CloneLogin } from "../../../model/projects";
 import { failureWords } from "../../failure";
@@ -36,24 +37,20 @@ import {
   CHOOSE_THE_PARENT,
 } from "./cloneDestination";
 import { Picker } from "./Picker";
-import type { FoundFolders, AgentLaunch } from "../../../ipc/workspaceOpening";
-import { useReading, whileAsked } from "../../useReading";
+import type { FoundFolders, AgentToStart } from "../../../ipc/workspaceOpening";
+import { useReading, type PageReading } from "../../useReading";
 
 /**
  * The starting value for a path field: where projects live, with a trailing
  * separator so the person types a name and nothing else.
  */
-function useDefaultDirectory(): string | undefined {
-  const { projectDefaultDirectory, reportFailure } = usePicker();
+function useDefaultDirectory(): Pick<PageReading, "failure"> & {
+  readonly directory: string | undefined;
+} {
+  const { projectDefaultDirectory } = usePicker();
   const [directory, setDirectory] = useState<string>();
-  useEffect(
-    () =>
-      whileAsked(projectDefaultDirectory(), setDirectory, {
-        say: reportFailure,
-      }),
-    [projectDefaultDirectory, reportFailure],
-  );
-  return directory;
+  const { failure } = useReading(projectDefaultDirectory, setDirectory);
+  return { directory, failure };
 }
 
 /**
@@ -73,7 +70,7 @@ function useGitHubLogin(): CloneLogin {
   return failure === undefined ? login : { kind: "unknown", reason: failure };
 }
 
-export interface ProjectSheetProps {
+export interface ProjectSheetProps extends Pick<PickerProps, "step"> {
   /**
    * What was already typed when this sheet was asked for.
    *
@@ -86,14 +83,6 @@ export interface ProjectSheetProps {
    */
   readonly initialQuery?: string;
   /**
-   * Which question this is, counting the ones already answered to get here.
-   *
-   * The workspace picker was one; the agent profile, when Command asked for
-   * one, was another. A sheet cannot know how it was reached, so it is told —
-   * the same way a wizard step is told rather than counting for itself.
-   */
-  readonly step?: number;
-  /**
    * The agent profile to start once the folder exists, when the person opened
    * it with Command.
    *
@@ -102,7 +91,7 @@ export interface ProjectSheetProps {
    * that started the agent itself would have to find the workspace the opening
    * produced, which is main's fact to state and not this page's to re-derive.
    */
-  readonly withAgent?: AgentLaunch;
+  readonly withAgent?: AgentToStart;
   readonly onDismiss: () => void;
 }
 
@@ -127,7 +116,8 @@ export function NewProjectSheet({
   onDismiss,
 }: ProjectSheetProps) {
   const { createProject } = usePicker();
-  const defaultDirectory = useDefaultDirectory();
+  const { directory: defaultDirectory, failure: unread } =
+    useDefaultDirectory();
   const { attempt, problem, typed, askAgain } = useAskedAgain();
 
   // Where projects go, with whatever was already typed as the name of this
@@ -144,13 +134,13 @@ export function NewProjectSheet({
     <Picker
       preview="none"
       key={`${start ?? ""}:${String(attempt)}`}
-      title="新しいプロジェクト"
+      title={NEW_PROJECT}
       question={undefined}
       step={step}
       initialQuery={typed ?? start ?? ""}
       items={[]}
       waiting={
-        defaultDirectory === undefined
+        defaultDirectory === undefined && unread === undefined
           ? "プロジェクトを置くフォルダを読み込み中…"
           : undefined
       }
@@ -162,7 +152,7 @@ export function NewProjectSheet({
           needsQuery: true,
         },
       ]}
-      problem={problem}
+      problem={problem ?? unread}
       onChoose={(choice) => {
         void createProject(choice.query, withAgent).then(
           onDismiss,

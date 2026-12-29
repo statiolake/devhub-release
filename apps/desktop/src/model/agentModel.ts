@@ -18,7 +18,7 @@
  */
 
 import type { AgentProfileId } from "./ids.js";
-import type { AgentProfileKind } from "./agentProfile.js";
+import type { AgentProfile, AgentProfileKind } from "./agentProfile.js";
 import {
   argumentValue,
   namedOnCommandLine,
@@ -40,8 +40,13 @@ export interface StartModel {
 /** Claude's aliases for its current models, cheapest first. */
 export const MODEL_ALIASES = ["haiku", "sonnet", "opus", "fable"] as const;
 
+/** The longest model name, in characters. */
+const MODEL_NAME_LIMIT = 128;
 /** One word: a letter or digit first, then what model ids are made of. */
-const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:@/[\]-]{0,127}$/u;
+const MODEL_NAME = new RegExp(
+  `^[A-Za-z0-9][A-Za-z0-9._:@/[\\]-]{0,${String(MODEL_NAME_LIMIT - 1)}}$`,
+  "u",
+);
 
 /** Whether `name` can be a model name, of any CLI's: nothing that reads as a flag. */
 export function isModelName(name: string): boolean {
@@ -52,7 +57,7 @@ export function isModelName(name: string): boolean {
 export function modelProblem(name: string): string | undefined {
   return isModelName(name)
     ? undefined
-    : `--model にはモデル名を渡してください: ${MODEL_ALIASES.join("、")}、または claude-opus-5-6 のような完全なモデル id (1 語、128 文字まで)。${JSON.stringify(name)} は使えません`;
+    : `--model にはモデル名を渡してください: ${MODEL_ALIASES.join("、")}、または claude-opus-5-6 のような完全なモデル id (1 語、${String(MODEL_NAME_LIMIT)} 文字まで)。${JSON.stringify(name)} は使えません`;
 }
 
 /**
@@ -62,7 +67,7 @@ export function modelProblem(name: string): string | undefined {
  * no mapping is safe, so it is refused rather than guessed at.
  */
 export function modelKindProblem(
-  kind: string,
+  kind: AgentProfileKind,
   profile: AgentProfileId,
 ): string | undefined {
   if (kind === "claude") return undefined;
@@ -76,16 +81,15 @@ export function modelOf(args: readonly string[]): string | undefined {
 }
 
 /** The `--model` a Claude profile's arguments name (an Agent's, or one of the settings'); another CLI's name none DevHub reads. */
-export function claudeModel(profile: {
-  readonly kind: AgentProfileKind;
-  readonly args: readonly string[];
-}): string | undefined {
+export function claudeModel(
+  profile: Pick<AgentProfile, "kind" | "args">,
+): string | undefined {
   return profile.kind === "claude" ? modelOf(profile.args) : undefined;
 }
 
 /**
  * `args` with `model` as their one `--model`: every `--model <x>` and
- * `--model=<x>` taken out, and `--model <model>` put at the end.
+ * `--model=<x>` taken out, and `--model <model>` put where the last stood (`withArgument`).
  */
 export function withModel(
   args: readonly string[],
@@ -94,13 +98,17 @@ export function withModel(
   return withArgument(args, CLAUDE_FLAGS.model, model);
 }
 
-/** `args` with `value` as the one `flag` in them, at the end. */
+/**
+ * `args` with `value` as the one `flag` in them, where the last of it stood
+ * (after a `--` it would be no flag); at the end when there was none.
+ */
 export function withArgument(
   args: readonly string[],
   flag: string,
   value: string,
 ): readonly string[] {
-  return [...withoutFlag(args, flag).args, flag, value];
+  const { args: rest, at } = withoutFlag(args, flag);
+  return [...rest.slice(0, at), flag, value, ...rest.slice(at)];
 }
 
 /**
@@ -131,7 +139,7 @@ export function modelOverride(
  * another CLI: DevHub names no model over its profile's.
  */
 export function switchedModel(
-  kind: string,
+  kind: AgentProfileKind,
   args: readonly string[],
   defaultModel: string,
 ): string | undefined {

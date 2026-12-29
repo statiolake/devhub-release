@@ -19,6 +19,7 @@ import {
   grantsLine,
   type TerminalGrant,
   goesOn,
+  TERMINAL_GRANTS_ITEM,
 } from "./grants.js";
 import { settingsPath } from "./menuPath.js";
 
@@ -34,7 +35,7 @@ export type TerminalAct = "read" | "text" | "run";
 export interface TerminalHold {
   /** The pane is the caller's own, or the person let it have it. */
   readonly reach: boolean;
-  /** The person let the caller have it (`pane share`, 「このペーン」). */
+  /** The person let the caller have it (`pane share`, `ALLOW_IN_PANE`). */
   readonly let: boolean;
 }
 
@@ -101,10 +102,29 @@ export function terminalAccessLine(grants: readonly TerminalGrant[]): string {
   return `${grantsLine(grants)}（${terminalReach(grants)}）`;
 }
 
-/** How the person checks a grant of terminal `pane` from DevHub's command line. */
-export function terminalGrantLine(pane: PageId, grant: TerminalGrant): string {
-  return `pane access ${pane} --${grant} on`;
+/** How the person checks `grants` of terminal `pane` from DevHub's command line. */
+export function terminalGrantLine(
+  pane: PageId,
+  grants: readonly TerminalGrant[],
+): string {
+  return `pane access ${pane} ${grants.map((grant) => `--${grant} on`).join(" ")}`;
 }
+
+/**
+ * The words that ask the person to check `grants` for terminal `pane`
+ * (`name`, what its tab calls it).
+ */
+export function terminalGrantWords(
+  pane: PageId,
+  name: string,
+  grants: readonly TerminalGrant[],
+): string {
+  const labels = grants.map((grant) => `「${grantLabel(grant)}」`).join("と");
+  return `ターミナル「${name}」でエージェントに${labels}を許可してください: そのターミナルを選び、ステータスバー右の${TERMINAL_GRANTS_ITEM}で${labels}にチェックを付けます (選ばずに、コマンドラインの「${terminalGrantLine(pane, grants)}」でも)。`;
+}
+
+/** What a terminal's grants are set for. */
+export const PER_TERMINAL = "許可はターミナルごとで、";
 
 /**
  * The refusal anyone but the person gets for want of `needed` in terminal
@@ -123,10 +143,10 @@ export function terminalGrantRefusal(
       : `何も書き込んでいません (${ALL_TYPING})`;
   return grantRefusal({
     lacking: `ターミナル ${pane} (${name}) は、エージェントに「${label}」を許可されていません (${undone})`,
-    scope: "許可はターミナルごとで、",
+    scope: PER_TERMINAL,
     noOther:
       "別の方法 (スクリプトやほかのプログラム) でこのターミナルに届こうとせず、",
-    words: `ターミナル「${name}」でエージェントに「${label}」を許可してください: そのターミナルを選び、ステータスバー右のターミナルの項目で「${label}」にチェックを付けます (選ばずに、コマンドラインの「${terminalGrantLine(pane, needed)}」でも)。`,
+    words: terminalGrantWords(pane, name, [needed]),
     without: goesOn("このターミナルを使わずに"),
     besides: "いまの許可は pane list で見えます。",
   });

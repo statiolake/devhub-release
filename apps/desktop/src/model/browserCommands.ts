@@ -9,6 +9,7 @@
 
 import { isOneOf } from "./oneOf.js";
 import type { ShownTab, ShownBrowser } from "./browserStates.js";
+import type { BrowserTabId } from "./browserTabId.js";
 import { isWebUrl } from "./outsideLinks.js";
 import { isBlankTab } from "./browserAddress.js";
 import { pageOutside } from "./outsideLinks.js";
@@ -46,9 +47,22 @@ export function isBrowserCommand(id: string): id is BrowserCommandId {
   return isOneOf(BROWSER_COMMANDS, id);
 }
 
+/** A tab of a Workspace's browser by its number; none: it is closed, or opening again. */
+export function shownTab(
+  browser: ShownBrowser,
+  id: BrowserTabId | undefined,
+): ShownTab | undefined {
+  return browser.tabs.find((tab) => tab.id === id);
+}
+
 /** The tab in front of a Workspace's browser: what its keys and the command line act on. */
 export function tabInFront(browser: ShownBrowser): ShownTab | undefined {
-  return browser.tabs.find((tab) => tab.id === browser.activeTab);
+  return shownTab(browser, browser.activeTab);
+}
+
+/** Whether an Agent operates the tab's page, which then takes nothing of the person's. */
+export function isOperated(tab: ShownTab): boolean {
+  return tab.actor !== undefined;
 }
 
 /** Whether the tab shows a web page (an element of it can be commented on). */
@@ -56,13 +70,17 @@ function webPage(tab: ShownTab): boolean {
   return isWebUrl(tab.url);
 }
 
+/** Whether a tab's page has yet to come: not loaded since the last run, or its first one still loading. */
+export function pageToCome(tab: ShownTab): boolean {
+  return tab.unloaded === true || tab.awaited === true;
+}
+
 /** Whether the find bar can search the tab: its page is on screen, and the person's. */
 export function findable(tab: ShownTab): boolean {
   return (
     tab.problem === undefined &&
-    tab.unloaded !== true &&
-    tab.awaited !== true &&
-    tab.actor === undefined &&
+    !pageToCome(tab) &&
+    !isOperated(tab) &&
     !isBlankTab(tab.url)
   );
 }
@@ -86,7 +104,7 @@ export function browserCommandAvailable(
       return true;
   }
   if (browser === undefined || tab === undefined) return false;
-  const operated = tab.actor !== undefined;
+  const operated = isOperated(tab);
   const picking = browser.comments?.picking === true;
   switch (command) {
     case "browser_back":

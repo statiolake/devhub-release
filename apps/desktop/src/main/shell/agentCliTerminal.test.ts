@@ -81,8 +81,8 @@ describe("signing in to an Agent's CLI", () => {
 				"open",
 				"w1",
 				{
-					name: "Work のサインイン",
-					argv: [],
+					title: "Work のサインイン",
+					command: [],
 					cwd: "/work/app",
 					// The account it is on now, over its profile's own.
 					env: { SHELL: "/bin/zsh", CLAUDE_CONFIG_DIR: "/work/.claude-b" },

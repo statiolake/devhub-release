@@ -5,7 +5,7 @@
  */
 
 import { workspaceAt } from "../../model/location.js";
-import type { MachineId } from "../../model/machineId.js";
+import type { MachineFolder, MachineId } from "../../model/machineId.js";
 import { type AgentId, type WorkspaceId } from "../../model/ids.js";
 import type { Agent } from "../../model/agent.js";
 import type { Workspace } from "../../model/workspace.js";
@@ -30,12 +30,11 @@ export function openWorkspace(model: AppModel, id: WorkspaceId): Workspace {
 /** The one Workspace rooted at a path on a machine: `rootsOn`'s inverse. */
 export function openWorkspaceAt(
 	model: AppModel,
-	root: string,
-	machine: MachineId,
+	place: MachineFolder,
 ): Workspace {
-	const workspace = workspaceAt(model.workspaces, machine, root);
+	const workspace = workspaceAt(model.workspaces, place);
 	if (!workspace) {
-		throw new Refusal(`${root} をルートとするワークスペースはありません`);
+		throw new Refusal(`${place.root} をルートとするワークスペースはありません`);
 	}
 	return workspace;
 }

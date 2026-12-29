@@ -3,7 +3,7 @@
  * word under the cursor.
  *
  * - The word is the keyword under or after the primary cursor (one script:
- *   漢字 of 漢字かな), else the run of non-blanks; none is `E348`. With N
+ *   漢字 of 漢字かな), else what is there up to the next blank; none is `E348`. With N
  *   cursors the pattern is the **primary's** word, and each cursor goes to
  *   its own next match (`editor.md` "Multiple cursors"); a cursor on that
  *   word searches from its start, as Vim does.
@@ -14,13 +14,14 @@
  * - In visual mode `*` `#` search for the selected text instead
  *   (`actions/visualMisc.ts`, Neovim's v_star); `g*` `g#` stay this word's.
  * - `gD` goes to the first match in the file, `gd` to the first from the
- *   start of the current function (`[[`, or the empty line above it).
+ *   start of the current function (`[[`, or the empty line above it), comment
+ *   lines left out; they fail where no line above the cursor's has one.
  * - They search text with a language server too, as Neovim's do: its
  *   `CTRL-]` (`tagfunc`) is the server's definition, and the declaration is
  *   the `declarationJump` action (`actions/definition.ts`).
  */
 
-import { primaryOf } from "../types";
+import { primaryOf, rangeStart } from "../types";
 import { vimError } from "../../../model/vimErrors";
 import type { CommandContext, MotionContext, MotionResult } from "../context";
 import { wrapscan } from "../options/search";
@@ -28,11 +29,13 @@ import { defineMotion } from "../registry";
 import {
   compiled,
   findMatch,
-  matchCaseFor,
+  casedFor,
   sayMissed,
   searchForText,
 } from "../search";
 import { keywordAt, wordPattern } from "../text";
+import { formatSettings } from "../options/formatoptions";
+import { leaderAt } from "../textFormat";
 import type { Pos } from "../types";
 
 type Word = NonNullable<ReturnType<typeof keywordAt>>;
@@ -66,19 +69,18 @@ export function nthMatch(
   for (let i = 0; i < count; i++) {
     const found = findMatch(
       ctx.buffer,
-      pattern,
-      matchCaseFor(ctx, { pattern, noSmartcase: true }),
+      casedFor(ctx, { pattern, noSmartcase: true }),
       at,
       backwards,
       wrap,
     );
     if (found === undefined) {
-      sayMissed(ctx, pattern, backwards);
+      sayMissed(ctx, { pattern }, backwards);
       return undefined;
     }
     // Going round says nothing: the status bar's count (`3/17`) says
     // where the match is (`actions/highlight.ts`, `activeSearchCount`).
-    at = found.match.start;
+    at = rangeStart(found.match);
   }
   return at;
 }
@@ -177,20 +179,22 @@ function defineDeclaration(
       const pattern = wordPattern(word.text, true);
       searchForText(ctx, pattern, false);
       const regex = compiled(
-        pattern,
-        matchCaseFor(ctx, { pattern, noSmartcase: true }),
+        casedFor(ctx, { pattern, noSmartcase: true }),
         "first",
       );
-      const last = cursor.head.lineNumber;
-      for (let l = declarationStart(ctx, last, local); l <= last; l++) {
-        const m = regex.exec(ctx.buffer.getLineContent(l));
+      const { tokens } = formatSettings(ctx);
+      const here = cursor.head.lineNumber;
+      for (let l = declarationStart(ctx, here, local); l < here; l++) {
+        const text = ctx.buffer.getLineContent(l);
+        if (leaderAt(text, tokens) !== undefined) continue;
+        const m = regex.exec(text);
         if (m)
           return {
             pos: { lineNumber: l, column: m.index + 1 },
             type: "exclusive",
           };
       }
-      ctx.error(vimError.notFound(pattern));
+      ctx.fail();
       return undefined;
     },
   });

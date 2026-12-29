@@ -98,6 +98,23 @@ describe("'[ and '] after a yank", () => {
   });
 });
 
+describe("'[ and '] of an operator that leaves the text in place", () => {
+  it("are what it was given, whatever of it changed", () => {
+    for (const op of ["gu", "gU", "g~", "g?", "=", "gq", "gw"]) {
+      vim("|1\n\n2 3").keys(`${op}G\`]`).is("1\n\n2 |3");
+      vim("1\n\n2 |3").keys(`${op}gg$\`[`).is("|1\n\n2 3");
+    }
+    vim("|1\n2 3").keys(":%y<CR>`]").is("1\n2 |3");
+    vim("|1\n2 3").keys(":%><CR>u:%<lt><CR>`]").is("1\n2 |3");
+  });
+
+  it("move with the text, as its edits make it longer", () => {
+    vim("a |ßb c").keys("gUe`]").is("a SS|B c");
+    vim("|a\nb\nc\nd").keys(":1,2m3<CR>`[").is("c\n|a\nb\nd");
+    vim("|a\nb\nc\nd").keys(":1,2m3<CR>`]").is("c\na\n|b\nd");
+  });
+});
+
 describe("'[ and '] after a linewise put", () => {
   it("are the lines put, first character to last", () => {
     harness("a|b\nc").keys("yyp`[").is("ab\n|ab\nc");

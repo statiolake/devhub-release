@@ -2,11 +2,13 @@
  * Who asks: read from what a request carries, and named in an answer.
  */
 
+import type { AskedFrom } from "../originOnRoad.js";
 import type { AgentId, WorkspaceId } from "../../../model/ids.js";
 import type { MachineId } from "../../../model/machineId.js";
-import type { PersonProof } from "../../../model/personGives.js";
+import { type PersonProof, provesPerson } from "../../../model/personGives.js";
 import { parsePaneOrigin } from "../../../model/paneOrigin.js";
 import { Refusal } from "../../../model/refusal.js";
+import type { AskingCommand } from "../controlServer.js";
 
 /** Where a caller asks from. */
 type CallerPlace =
@@ -53,11 +55,11 @@ export type TellCaller = CallerPlace & {
 	 */
 	readonly opened?: true;
 	/**
-	 * Aborts when the asking command goes away before its answer
-	 * (interrupted, killed, its connection closed): what waits for it — a
-	 * `browser ask` — is withdrawn.
+	 * The asking command. Its `gone` aborts when it goes away before its
+	 * answer (interrupted, killed, its connection closed): what waits for it
+	 * — a `browser ask` — is withdrawn. It is told what it waits for (`held`).
 	 */
-	readonly gone?: AbortSignal;
+	readonly asker?: AskingCommand;
 };
 
 /** What an outside caller with no `--as` is called. */
@@ -69,23 +71,19 @@ export const OUTSIDE_LABEL = "external";
  * where the paths in the command are. Whether that machine may name that
  * pane is `cli/originOnRoad.ts`'s.
  */
-export function tellCaller(
-	origin: string | undefined,
-	machine: MachineId,
-	label?: string,
-): TellCaller {
-	const fromOrigin = parsePaneOrigin(origin);
+export function tellCaller(from: AskedFrom, label?: string): TellCaller {
+	const fromOrigin = parsePaneOrigin(from.origin);
 	if (fromOrigin !== undefined) {
 		// A DevHub pane is already somebody: its agent, or its terminal.
 		if (label !== undefined)
 			throw new Refusal(
 				`--as は DevHub が起動していない呼び出し元のためのものです。ここは DevHub の中 (${fromOrigin.agentId === undefined ? "ターミナル" : `エージェント ${fromOrigin.agentId}`}) なので、--as を外して実行してください。`,
 			);
-		return { ...fromOrigin, machine };
+		return { ...fromOrigin, machine: from.machine };
 	}
 	// Everybody else: a process DevHub did not start.
 	return {
-		machine,
+		machine: from.machine,
 		agentId: undefined,
 		workspaceId: undefined,
 		paneless: true,
@@ -123,7 +121,7 @@ export const NO_AGENT = "エージェントでないターミナル";
 /** What a question about a secret calls an asker that is no Agent. */
 export function noAgentName(caller: TellCaller | undefined): string {
 	const name =
-		caller === undefined || caller.proof?.kind === "terminal"
+		caller === undefined || provesPerson(caller.proof)
 			? NO_AGENT
 			: "エージェントのものか確かめられない呼び出し元";
 	return caller?.label === undefined ? name : `${name} (${caller.label})`;

@@ -1,13 +1,12 @@
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { describe, expect, it } from "vitest";
-import { WORKER, world } from "./orchestratorWorld.testKit.js";
+import { WORKER, world, taskWithMember } from "./orchestratorWorld.testKit.js";
 
 describe("the agents' conversations, as the service's tests keep them", () => {
 	it("records only what an agent took, keeps them across a restart of DevHub, and drops what a CLI restart took away", async () => {
 		let took = true;
 		const run = world({ taken: () => Promise.resolve(took) });
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		run.service.memberWords.instruct(task.id, "テストを足して");
 		await nextMoment();
 		const worker = run.conversation(WORKER);

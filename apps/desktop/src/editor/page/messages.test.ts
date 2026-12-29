@@ -25,14 +25,13 @@ describe("what a command said in one line", () => {
     expect(center.takeInfo()).toBeUndefined();
     expect(center.takeError()).toBeUndefined();
     e.say({
-      text: "E492: frob というコマンドはありません",
+      text: "frob というコマンドはありません",
+      code: "E492",
       error: true,
     });
     center.note(e.engine);
     expect(center.takeInfo()).toBeUndefined();
-    expect(center.takeError()?.text).toBe(
-      "E492: frob というコマンドはありません",
-    );
+    expect(center.takeError()?.text).toBe("frob というコマンドはありません");
     expect(center.takeError()).toBeUndefined();
   });
 
@@ -40,12 +39,13 @@ describe("what a command said in one line", () => {
     const center = new MessageCenter();
     const e = engine();
     e.say({
-      text: "E385: 末尾まで検索しましたが見つかりません: x",
+      text: "末尾まで検索しましたが見つかりません: x",
+      code: "E385",
       error: false,
     });
     center.note(e.engine);
     expect(center.takeInfo()).toBeUndefined();
-    expect(center.takeError()?.text).toMatch(/^E385:/u);
+    expect(center.takeError()?.code).toBe("E385");
   });
 });
 

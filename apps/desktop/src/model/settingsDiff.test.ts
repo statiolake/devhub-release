@@ -204,14 +204,21 @@ describe("what a TOML file read as written changes", () => {
 });
 
 describe("what a program's text changes", () => {
-  it("is the lines between what both begin and end with, old then new", () => {
+  it("is the lines that differ, old then new", () => {
     expect(programChanges("a\nb\nc\nd\n", "a\nx\ny\nd\n")).toEqual([
       "- b",
       "- c",
       "+ x",
       "+ y",
     ]);
-    expect(programChanges(undefined, "a\n")).toEqual(["+ a", "+ "]);
+    expect(programChanges("a\nb\nc\nd\n", "x\nb\nc\ny\n")).toEqual([
+      "- a",
+      "+ x",
+      "- d",
+      "+ y",
+    ]);
+    expect(programChanges(undefined, "a\n")).toEqual(["+ a"]);
+    expect(programChanges("a\r\n", "a\n")).toEqual([]);
     expect(programChanges("a\n", "a\n")).toEqual([]);
   });
 });

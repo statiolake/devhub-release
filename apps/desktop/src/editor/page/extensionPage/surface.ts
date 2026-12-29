@@ -8,14 +8,15 @@
  * part draws it again. Pure: no DOM, no bridge.
  */
 
-import { COPY_DETAIL_LABEL } from "../../../model/noticeWords";
+import type { WindowState } from "../frames";
 import { fromBase64 } from "../../../model/base64";
 import { clipboardFailed } from "../pageClipboard";
 import type { DiffSide } from "./diffModel";
 import type { Engine } from "../../core/engine";
+import type { Key } from "../../core/types";
 import { failureStack, failureText } from "../../../model/failure";
+import { halfPage } from "../../../model/halfPage";
 import { Listeners } from "../../../model/listeners";
-import type { Mode } from "../../core/types";
 import type { SearchCount } from "../../core/search";
 import {
   PART_START_MS,
@@ -30,7 +31,7 @@ import type {
   PageNotice as SaidNotice,
   RevealTarget,
 } from "../../../../../../packages/extension-api/devhub";
-import type { Wording } from "../../../model/notice";
+import { COPY_DETAIL_LABEL, type Wording } from "../../../model/notice";
 import type { PageNotice } from "../../../shell/pageNotices/registry";
 import type { QuickPickRequestWire } from "../../../ipc/quickPick";
 import {
@@ -41,6 +42,7 @@ import {
 } from "../../../ipc/webFrames";
 import type {
   ExtensionInfoWire,
+  PageEvent,
   PageEventParams,
 } from "../../../ipc/extensionBroker";
 import {
@@ -48,6 +50,7 @@ import {
   isRefused,
   type RpcMethods,
   type RpcPeer,
+  UI_HOST_LABEL,
 } from "../../../ipc/extensionHost";
 import { failureWords } from "../../../shell/failure";
 import type { BoundCommands } from "../../core/services";
@@ -76,17 +79,11 @@ import {
   type PageEffect,
   typing,
   type Choice,
-  type PageKey,
   type PageStep,
   type QuickPickQuestion,
   type ExtensionPageState,
+  type ComposerEnd,
 } from "./model";
-
-/**
- * How long opening a page may wait: its part's start, which can wait on
- * the person answering the approval question.
- */
-export const PAGE_OPEN_TIMEOUT_MS = 30 * 60_000;
 
 /** What a page shows before and besides its tree. */
 export type PageStatus =
@@ -115,7 +112,7 @@ export type KeyOutcome = "done" | "beep";
 /** What a drawn `codeView` or `diffView` gives its page: its Monaco's part. */
 export interface PageView {
   /** A key for the view's read-only Vim (`viewKeys.ts`): taken, or a beep. */
-  key(key: PageKey): KeyOutcome;
+  key(key: Key): KeyOutcome;
   /** `f` with the engine of the side that has the keys: an act asked of the view by no key. */
   does(f: (engine: Engine) => void): KeyOutcome;
   /** Where its cursor is and what it searches, for a status line. */
@@ -123,10 +120,8 @@ export interface PageView {
 }
 
 /** What a view says of itself, as an Editor's window does (`frames.ts`). */
-export interface ViewStatus {
-  readonly mode: Mode;
-  readonly line: number;
-  readonly column: number;
+export interface ViewStatus
+  extends Pick<WindowState, "mode" | "line" | "column"> {
   /** A side by side diff's side. */
   readonly side?: DiffSide;
   readonly search?: SearchCount;
@@ -167,7 +162,7 @@ export class ExtensionPage {
   constructor(
     private readonly surface: PageSurface,
     readonly id: string,
-    readonly extension: string,
+    readonly repository: string,
   ) {
     this.#state = initialPage();
   }
@@ -217,7 +212,7 @@ export class ExtensionPage {
   }
 
   /** A key, the page having the keys: whether it beeped. */
-  key(key: PageKey): boolean {
+  key(key: Key): boolean {
     // The quick pick has the keys while it asks.
     if (this.#asking) return false;
     return this.#does((state) => pageKey(state, key));
@@ -266,7 +261,7 @@ export class ExtensionPage {
   }
 
   /** `region`'s comment submitted or cancelled. */
-  endComment(region: string, how: "submit" | "cancel"): void {
+  endComment(region: string, how: ComposerEnd): void {
     this.#take(endComposer(this.#state, region, how));
   }
 
@@ -390,11 +385,11 @@ export class ExtensionPage {
     void this.#ask(helpQuestion(this.#state, choices));
   }
 
-  /** How many rows half the region shows (`<C-d>`). */
-  setHalfPage(rows: number): void {
-    const halfPage = Math.max(1, Math.floor(rows));
-    if (halfPage !== this.#state.halfPage) {
-      this.#set({ ...this.#state, halfPage });
+  /** How many rows the region shows: `<C-d>` goes by half of them. */
+  setRowsInSight(rows: number): void {
+    const half = halfPage(rows);
+    if (half !== this.#state.halfPage) {
+      this.#set({ ...this.#state, halfPage: half });
     }
   }
 
@@ -422,8 +417,8 @@ export class ExtensionPage {
     const { effects } = tellWritten(this.#state, false);
     if (this.#tell(false)) return;
     this.say({
-      summary: `閉じたページで書いた文字は、拡張機能（${this.extension}）に届いていません。`,
-      detail: `拡張機能を動かす UI ホストにつながっていませんでした。書いた文字は「${COPY_DETAIL_LABEL}」で取り出せます。ページを開き直してから、もう一度入れてください。`,
+      summary: `閉じたページで書いた文字は、拡張機能（${this.repository}）に届いていません。`,
+      detail: `${UI_HOST_LABEL}につながっていませんでした。書いた文字は「${COPY_DETAIL_LABEL}」で取り出せます。ページを開き直してから、もう一度入れてください。`,
       technical: effects
         .flatMap((effect) =>
           effect.type === "action" ? [String(effect.item.field?.value)] : [],
@@ -521,9 +516,8 @@ export class ExtensionPage {
   /** The person did something the part does not hear of: nothing was done. */
   #sayUnheard(): void {
     this.say({
-      summary: `この操作は、拡張機能（${this.extension}）に届いていません。`,
-      detail:
-        "拡張機能を動かす UI ホストにつながっていません。書いた文字はページに残っています。ページがつながり直してから、もう一度操作してください。",
+      summary: `この操作は、拡張機能（${this.repository}）に届いていません。`,
+      detail: `${UI_HOST_LABEL}につながっていません。書いた文字はページに残っています。ページがつながり直してから、もう一度操作してください。`,
     });
   }
 
@@ -543,7 +537,11 @@ export class ExtensionPage {
     for (const effect of effects) {
       if (effect.type === "action") {
         const { name, item } = effect;
-        this.surface.event(this, { event: "action", name, item });
+        this.surface.event(this, {
+          event: "action",
+          name,
+          item,
+        });
       } else if (effect.type === "ask") {
         void this.#ask(effect.question);
       } else if (effect.type === "view") {
@@ -563,7 +561,7 @@ export class ExtensionPage {
     this.#asking = true;
     try {
       const answer = await this.surface.ask({
-        title: this.extension,
+        title: this.repository,
         question: question.question,
         rows: question.choices.map((choice) => ({
           label: choice.label,
@@ -776,12 +774,12 @@ export class PageSurface {
     return this.#pages;
   }
 
-  /** The page `id` of `extension`: the one open, or opened now. */
-  open(id: string, extension: string): ExtensionPage {
+  /** The page `id` of `repository`: the one open, or opened now. */
+  open(id: string, repository: string): ExtensionPage {
     const there = this.#pages.get(id);
-    if (there !== undefined && there.extension === extension) return there;
+    if (there !== undefined && there.repository === repository) return there;
     if (there !== undefined) this.close(id);
-    const page = new ExtensionPage(this, id, extension);
+    const page = new ExtensionPage(this, id, repository);
     this.#pages.set(id, page);
     this.#open(page);
     return page;
@@ -796,7 +794,7 @@ export class PageSurface {
       for (const each of this.#pages.values()) each.starting();
       this.askForPort();
     } else {
-      // An open given up on (`PAGE_OPEN_TIMEOUT_MS`) may be there still.
+      // An open given up on (`PART_START_MS`) may be there still.
       this.#notify({ surfacePage: page.id, event: "close" });
       this.#open(page);
     }
@@ -828,17 +826,17 @@ export class PageSurface {
   }
 
   /** `:{Ex} words…`: the command part started if need be, then run. */
-  async run(extension: string, words: readonly string[]): Promise<void> {
-    await this.#ask("ext/run", { extension, words }, PART_START_MS);
+  async run(repository: string, words: readonly string[]): Promise<void> {
+    await this.#ask("ext/run", { repository, words }, PART_START_MS);
   }
 
   /** Tab after `:{Ex} words…`: the subcommand ids, then the part's own. */
   async complete(
-    extension: string,
+    repository: string,
     words: readonly string[],
   ): Promise<readonly string[]> {
     return (
-      await this.#ask("ext/complete", { extension, words }, PART_START_MS)
+      await this.#ask("ext/complete", { repository, words }, PART_START_MS)
     ).candidates;
   }
 
@@ -847,27 +845,9 @@ export class PageSurface {
     return isOpen(this.#rpc) && page.drawn;
   }
 
-  event(
-    page: ExtensionPage,
-    event:
-      | { readonly event: "show" | "hide" }
-      | {
-          readonly event: "action";
-          readonly name: string;
-          readonly item: ActionItem;
-        },
-  ): void {
-    if (this.#pages.get(page.id) !== page) return;
-    if (event.event === "action") {
-      this.#notify({
-        surfacePage: page.id,
-        event: "action",
-        name: event.name,
-        item: event.item as unknown as JsonValue,
-      });
-      return;
-    }
-    this.#notify({ surfacePage: page.id, event: event.event });
+  event(page: ExtensionPage, event: PageEvent<ActionItem>): void {
+    if (this.#pages.get(page.id) === page)
+      this.#notify({ surfacePage: page.id, ...event } as PageEventParams);
   }
 
   #open(page: ExtensionPage): void {
@@ -881,10 +861,10 @@ export class PageSurface {
       .request(
         "page/open",
         {
-          extension: page.extension,
+          repository: page.repository,
           surfacePage: page.id,
         },
-        PAGE_OPEN_TIMEOUT_MS,
+        PART_START_MS,
       )
       .then(
         () => {

@@ -21,7 +21,7 @@
  * buffer each window shows (an engine is bound to one `TextBuffer`, so a
  * window whose buffer changed gets a new engine). An `unloadBuffer` then
  * `loadBuffer` of a buffer some window still shows (`openPath`'s reuse of
- * an empty `[No Name]`) is a new text model under the same number: those
+ * an empty `[無名]`) is a new text model under the same number: those
  * windows get new engines too. What it
  * cannot see is: a buffer's text model to make (`loadBuffer`) or to drop
  * (`unloadBuffer`, `wipeBuffer`), a window's engine to make (`openWindow`,
@@ -30,19 +30,33 @@
  * or read again (`reloadBuffer`).
  */
 
+import {
+  isWrittenKind,
+  type StoredSession,
+} from "../../model/editorSessionFile";
+import type { LineSpan } from "../core/lineSpans";
+import type { EditorError } from "../../model/vimErrors";
+import type { WindowId } from "../../model/editorIds";
 import { tidyPath } from "../../model/pathNames";
-import { oneCaret } from "../core/types";
 import type {
   StoredList,
   StoredBuffer,
   ListDrawn,
 } from "../../model/editorSessionFile";
-import type { BufferId, CursorPlaces, Pos } from "../core/types";
-import { bufferTitle, unsavedRefusal } from "../../model/editorSession";
+import {
+  type BufferId,
+  oneCaret,
+  type CursorPlaces,
+  type Pos,
+} from "../core/types";
+import {
+  bufferTitle,
+  unsavedRefusal,
+  type UnsavedCode,
+} from "../../model/editorSession";
 import type { TextEncoding } from "../../model/textEncoding";
 
-export type BufferNumber = BufferId;
-export type WindowId = number;
+export type { WindowId };
 
 /** A buffer modified in DevHub whose file changed on disk too. */
 export interface Conflict {
@@ -64,17 +78,15 @@ export interface BufferText {
 }
 
 export interface BufferEntry
-  extends Pick<StoredBuffer, "kind" | "file" | "listed" | "lastCursor"> {
-  readonly number: BufferNumber;
+  extends Pick<
+    StoredBuffer,
+    "kind" | "file" | "listed" | "lastCursor" | "previewOf"
+  > {
+  readonly number: BufferId;
   /** Its file's own path, where `file` reaches it by a link or another case (`EditorFileReadWire`), as last read. */
   readonly real?: string;
   /** Other paths opened that turned out to be its file (`joinBuffer`): they mean this buffer. */
   readonly links?: readonly string[];
-  /**
-   * A `preview`: the Editor window it is bound to, whose Markdown buffer
-   * it draws (`session/preview.ts`). It belongs to no buffer.
-   */
-  readonly previewOf?: WindowId;
   /** It has a text model. Every buffer some window shows is loaded. */
   readonly loaded: boolean;
   /**
@@ -84,9 +96,10 @@ export interface BufferEntry
    */
   readonly text?: BufferText;
   /**
-   * A write of its text is queued or under way (`:w`, `:sav`): it is about
-   * to be unmodified once it lands. Set by the page's live session. A quit
-   * that finds it waits for the write (`quitAfterWrites`).
+   * A write of its text is queued or under way (`:w`, `:sav`, `:w {file}`).
+   * Set by the page's live session. What lets go of the text, or takes the
+   * file's over it, waits for the write (`WaitingCommand`): one that fails
+   * leaves the text here alone.
    */
   readonly writing?: boolean;
   /** Not modifiable (`-` in `:ls`). */
@@ -98,43 +111,40 @@ export interface BufferEntry
 
 export interface Win {
   readonly id: WindowId;
-  readonly buffer: BufferNumber;
+  readonly buffer: BufferId;
   /** `#`, `CTRL-^`: the buffer this window showed before. A split starts with its window's. */
-  readonly alternate?: BufferNumber;
+  readonly alternate?: BufferId;
   /**
    * Where the cursors were in each buffer this window showed, as the page
    * last noted them (`noteCursors`). A window coming back to a buffer
    * starts there (`cursorsFor`).
    */
-  readonly cursorsByBuffer: ReadonlyMap<BufferNumber, CursorPlaces>;
+  readonly cursorsByBuffer: ReadonlyMap<BufferId, CursorPlaces>;
 }
 
 export interface Session {
   /** The Workspace's folder: Vim's cwd, which `:ls` names files relative to. */
   readonly root: string;
-  readonly buffers: ReadonlyMap<BufferNumber, BufferEntry>;
+  readonly buffers: ReadonlyMap<BufferId, BufferEntry>;
   /** Every window, each the subject of one place of the layout tree. */
   readonly windows: ReadonlyMap<WindowId, Win>;
   /** The window of the tree's focused place; none while no window is. */
   readonly current?: WindowId;
   /** The next numbers to give: never lowered. */
-  readonly next: {
-    readonly buffer: BufferNumber;
-    readonly window: WindowId;
-  };
+  readonly next: StoredSession["next"];
 }
 
 export type SessionEffect =
   /** Make the buffer's text model: read its file, or an empty one. */
-  | { readonly type: "loadBuffer"; readonly buffer: BufferNumber }
+  | { readonly type: "loadBuffer"; readonly buffer: BufferId }
   /** Dispose the buffer's text model; `discard`: it was modified, and its changes are dropped. */
   | {
       readonly type: "unloadBuffer";
-      readonly buffer: BufferNumber;
+      readonly buffer: BufferId;
       readonly discard: boolean;
     }
   /** The buffer is gone from the session (after its unload): drop what is kept for it. */
-  | { readonly type: "wipeBuffer"; readonly buffer: BufferNumber }
+  | { readonly type: "wipeBuffer"; readonly buffer: BufferId }
   /** A new window: make its engine. `from`: the window it was split from (copy its view state). */
   | {
       readonly type: "openWindow";
@@ -157,7 +167,7 @@ export type SessionEffect =
    */
   | {
       readonly type: "writeBuffer";
-      readonly buffer: BufferNumber;
+      readonly buffer: BufferId;
       readonly force: boolean;
     }
   /**
@@ -170,20 +180,15 @@ export type SessionEffect =
    */
   | {
       readonly type: "placeCursor";
-      readonly buffer: BufferNumber;
+      readonly buffer: BufferId;
       readonly window?: WindowId;
       readonly at: Pos;
       readonly to?: Pos;
     }
   /** Take the file's text from disk again (`:e!`): one undo step, the changes one `u` away. */
-  | {
-      readonly type: "reloadBuffer";
-      readonly buffer: BufferNumber;
-      /** `:reopen`: read in this encoding, not the one found. */
-      readonly encoding?: TextEncoding;
-    }
+  | ({ readonly type: "reloadBuffer" } & FileReload)
   /** A list buffer's text was replaced (`list.text`, an output run again): its model takes it. */
-  | { readonly type: "listText"; readonly buffer: BufferNumber }
+  | { readonly type: "listText"; readonly buffer: BufferId }
   /**
    * Write the buffer's lines to `path` (E3: `:w {file}`, `:w >>`,
    * `:[range]w`, `:sav`): `spans` of it (none: all, as `:w` writes it),
@@ -195,12 +200,9 @@ export type SessionEffect =
    */
   | {
       readonly type: "writeFile";
-      readonly buffer: BufferNumber;
+      readonly buffer: BufferId;
       readonly path: string;
-      readonly spans?: readonly {
-        readonly start: number;
-        readonly end: number;
-      }[];
+      readonly spans?: readonly LineSpan[];
       readonly append: boolean;
       readonly force: boolean;
       readonly rename: boolean;
@@ -212,23 +214,18 @@ export type SessionEffect =
    */
   | {
       readonly type: "readFileInto";
-      readonly buffer: BufferNumber;
+      readonly buffer: BufferId;
       readonly path: string;
       readonly after: readonly number[];
     }
   /**
-   * A quit that waited for the writes before it in the same command line
-   * (`:wq`, `:wqa`, `:xa`, `ZZ`, `:w | q`): once every write in flight has
-   * landed, `:q` of `window` (`all` false) or `:qa`, as they are then,
-   * `force` as the command had it. If a write failed, it does not happen:
-   * the write has said why. The effect comes after the writes it waits for.
+   * A command that found a write of its buffers' text under way (`:wq`,
+   * `:wqa`, `ZZ`, `:w | q`, `:w | bd`, `:w | e!`): once those have landed, it
+   * is given as things are then (`session/afterWrites.ts`). If one failed it
+   * does not happen: the write has said why. The effect comes after the
+   * writes it waits for.
    */
-  | {
-      readonly type: "quitAfterWrites";
-      readonly all: boolean;
-      readonly window?: WindowId;
-      readonly force: boolean;
-    }
+  | { readonly type: "afterWrites"; readonly then: WaitingCommand }
   /**
    * `:restart`: reload the Editor page, last of a step's
    * effects. The page sends what it has not sent yet as it goes, and main
@@ -237,9 +234,28 @@ export type SessionEffect =
    */
   | { readonly type: "restartEditor" };
 
+/** What lets go of a buffer's text, or takes its file's over it; `force` as the command had it (`!`). */
+export type WaitingCommand = { readonly force: boolean } & (
+  | { readonly kind: "closeWindow"; readonly window: WindowId }
+  | { readonly kind: "closeAll" }
+  | {
+      readonly kind: "delete";
+      readonly buffer: BufferId;
+      readonly wipe: boolean;
+    }
+  | ({ readonly kind: "reload" } & FileReload)
+);
+
+/** A buffer's file read again. */
+export interface FileReload {
+  readonly buffer: BufferId;
+  /** `:reopen`: read in this encoding, not the one found. */
+  readonly encoding?: TextEncoding;
+}
+
 /** Unsaved changes a command would lose: whose, and by what. */
 export interface UnsavedLoss {
-  readonly buffer: BufferNumber;
+  readonly buffer: BufferId;
   /** The buffer closed, or its file read again over them. */
   readonly by: "close" | "reopen";
 }
@@ -247,8 +263,8 @@ export interface UnsavedLoss {
 export interface SessionStep {
   readonly session: Session;
   readonly effects: readonly SessionEffect[];
-  /** The command fails with this message (`E37: …`). `session` and `effects` still apply. */
-  readonly error?: string;
+  /** The command fails with this message (`E37`). `session` and `effects` still apply. */
+  readonly error?: EditorError;
   /** With `error`: the unsaved changes the command would lose (`failedUnsaved`). */
   readonly unsaved?: UnsavedLoss;
   /** The command fails with no message (Vim's beep). */
@@ -265,7 +281,7 @@ export function ok(
 }
 
 /** Nothing changes, and the command fails with `error`. */
-export function failed(session: Session, error: string): SessionStep {
+export function failed(session: Session, error: EditorError): SessionStep {
   return { session, effects: [], error };
 }
 
@@ -276,15 +292,23 @@ export function failed(session: Session, error: string): SessionStep {
  */
 export function failedUnsaved(
   session: Session,
-  buffer: BufferNumber,
+  buffer: BufferId,
   by: UnsavedLoss["by"],
-  code: "E37" | "E89" = "E37",
+  code: UnsavedCode = "E37",
 ): SessionStep {
   const name = bufferName(session, bufferOf(session, buffer));
   return {
     ...failed(session, unsavedRefusal(name, code)),
     unsaved: { buffer, by },
   };
+}
+
+/** Nothing changes yet: `then` is given once the writes under way have landed. */
+export function afterWrites(
+  session: Session,
+  then: WaitingCommand,
+): SessionStep {
+  return ok(session, [{ type: "afterWrites", then }]);
 }
 
 /** Nothing changes, and the command fails with no message. */
@@ -342,7 +366,7 @@ export function currentWindowIfAny(session: Session): Win | undefined {
     : session.windows.get(session.current);
 }
 
-export function bufferOf(session: Session, buffer: BufferNumber): BufferEntry {
+export function bufferOf(session: Session, buffer: BufferId): BufferEntry {
   const entry = session.buffers.get(buffer);
   if (!entry) throw new Error(`session: there is no buffer ${String(buffer)}`);
   return entry;
@@ -351,7 +375,7 @@ export function bufferOf(session: Session, buffer: BufferNumber): BufferEntry {
 /** The window that shows `buffer` the keys go to: the current one when it does, else the first that does. */
 export function windowShowing(
   session: Session,
-  buffer: BufferNumber | undefined,
+  buffer: BufferId | undefined,
 ): WindowId | undefined {
   return buffer === undefined ? undefined : windowsShowing(session, buffer)[0];
 }
@@ -362,10 +386,7 @@ export function currentBuffer(session: Session): BufferEntry {
 }
 
 /** The windows that show `buffer`: the current one first, then the others as they were made. */
-export function windowsShowing(
-  session: Session,
-  buffer: BufferNumber,
-): WindowId[] {
+export function windowsShowing(session: Session, buffer: BufferId): WindowId[] {
   const shows = [...session.windows.values()]
     .filter((win) => win.buffer === buffer)
     .map((win) => win.id);
@@ -376,7 +397,7 @@ export function windowsShowing(
 }
 
 /** Some window shows it (`a` in `:ls`). */
-export function isShown(session: Session, buffer: BufferNumber): boolean {
+export function isShown(session: Session, buffer: BufferId): boolean {
   for (const win of session.windows.values()) {
     if (win.buffer === buffer) return true;
   }
@@ -402,7 +423,7 @@ export function cursorsFor(
 /** `win` with `cursors` as where it comes back to in `buffer`. */
 export function withCursorsIn(
   win: Win,
-  buffer: BufferNumber,
+  buffer: BufferId,
   cursors: CursorPlaces,
 ): Win {
   return {
@@ -431,7 +452,7 @@ export function bufferName(session: Session, entry: BufferEntry): string {
  */
 export function namedInCommand(
   session: Session,
-  number: BufferNumber,
+  number: BufferId,
 ): string | undefined {
   const entry = session.buffers.get(number);
   return entry?.file?.on === "toolchain"
@@ -442,6 +463,16 @@ export function namedInCommand(
 /** The buffer's text is not its file's, as its text is now; one with no text has no changes. */
 export function isModified(entry: BufferEntry): boolean {
   return entry.text?.modified === true;
+}
+
+/** Whether `buffer` is there and has a text model. */
+export function isLoaded(session: Session, buffer: BufferId): boolean {
+  return session.buffers.get(buffer)?.loaded === true;
+}
+
+/** Whether the person may change `buffer`'s text (Vim's 'modifiable'). */
+export function isChangeable(session: Session, buffer: BufferId): boolean {
+  return session.buffers.get(buffer)?.readOnly !== true;
 }
 
 /** An untitled buffer nobody has written in: one to take, not to keep. */
@@ -466,7 +497,7 @@ export function withWindow(session: Session, win: Win): Session {
 /** `buffer` loaded, with the effect that loads it when it was not. */
 export function ensureLoaded(
   session: Session,
-  buffer: BufferNumber,
+  buffer: BufferId,
   effects: SessionEffect[],
 ): Session {
   const entry = bufferOf(session, buffer);
@@ -475,15 +506,55 @@ export function ensureLoaded(
   return withBuffer(session, { ...entry, loaded: true });
 }
 
+/**
+ * `buffer` with no text any more, with the effect that drops it. What was
+ * known of its file as it was read goes too (a conflict with the disk, a file
+ * that was not opened, where a link led): loaded again, it is read anew.
+ */
+export function unloaded(
+  session: Session,
+  buffer: BufferId,
+  effects: SessionEffect[],
+): Session {
+  const entry = bufferOf(session, buffer);
+  if (!entry.loaded) return session;
+  effects.push({ type: "unloadBuffer", buffer, discard: isModified(entry) });
+  return withBuffer(session, {
+    ...entry,
+    loaded: false,
+    text: undefined,
+    conflict: undefined,
+    readOnly: changeableBy(entry.kind).readOnly,
+    real: undefined,
+    links: undefined,
+  });
+}
+
+/** A session, and the buffer of it that was asked for: found there, or made. */
+export interface WithBuffer {
+  readonly session: Session;
+  readonly buffer: BufferId;
+}
+
+/** Whether a buffer of `kind` may be changed: one that is never written is read-only from the start. */
+export const changeableBy = (
+  kind: BufferEntry["kind"],
+): Pick<BufferEntry, "readOnly"> =>
+  isWrittenKind(kind) ? {} : { readOnly: true };
+
 /** A new buffer entry, numbered; not loaded. */
 export function addEntry(
   session: Session,
-  entry: Omit<BufferEntry, "number" | "loaded" | "text" | "listed"> &
+  entry: Omit<
+    BufferEntry,
+    "number" | "loaded" | "text" | "listed" | "readOnly"
+  > &
     Partial<Pick<BufferEntry, "listed">>,
-): { readonly session: Session; readonly buffer: BufferNumber } {
+): WithBuffer {
   const number = session.next.buffer;
   const added = withBuffer(session, {
     listed: true,
+    ...changeableBy(entry.kind),
     ...entry,
     number,
     loaded: false,

@@ -4,10 +4,12 @@
  */
 
 import type {
+	PaletteEntryManifest,
 	FileTreeEntryManifest,
 	TaskEntryManifest,
-	ExtensionManifest,
+	ExtensionEntries,
 } from "../model/extensions/manifest.js";
+import type { BrokerExtension } from "./extensionBroker.js";
 
 /**
  * One extension's commands (`ext/commands`): its palette
@@ -19,7 +21,7 @@ export interface ExtensionCommandWire {
 	readonly name: string;
 	/** `command.ex`: `Docker`; only an Editor extension has one. */
 	readonly ex?: string;
-	readonly palette: readonly { readonly id: string; readonly title: string }[];
+	readonly palette: readonly PaletteEntryManifest[];
 	/** `command.task`: entries of a task's action area, run with its context. */
 	readonly task: readonly TaskEntryManifest[];
 	/** `command.fileTree`: entries of the file tree's right-click menu, run with its paths. */
@@ -27,16 +29,12 @@ export interface ExtensionCommandWire {
 }
 
 /** One enabled extension's file tree entries, as the Editor page offers them. */
-export interface FileTreeCommandsWire {
-	readonly repository: string;
-	readonly entries: readonly FileTreeEntryManifest[];
-}
+export type FileTreeCommandsWire = ExtensionEntries<FileTreeEntryManifest>;
 
 /** An extension's commands as the broker and the shell list them (`ext/commands`, the command line): none without a `command`. */
-export function extensionCommandWire(extension: {
-	readonly repository: string;
-	readonly manifest: ExtensionManifest;
-}): ExtensionCommandWire | undefined {
+export function extensionCommandWire(
+	extension: Pick<BrokerExtension, "repository" | "manifest">,
+): ExtensionCommandWire | undefined {
 	const { command, name } = extension.manifest;
 	if (command === undefined) return undefined;
 	return {
@@ -51,6 +49,6 @@ export function extensionCommandWire(extension: {
 
 /**
  * How long a call that may start an extension's part first may take (one of
- * its commands, a server's launch): the approval that needs waits on the person.
+ * its commands or pages, a server's launch): the approval that needs waits on the person.
  */
 export const PART_START_MS = 10 * 60_000;

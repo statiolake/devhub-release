@@ -31,6 +31,16 @@ import { SLEEP_MARK } from "./conversationHost.js";
 import { RESTART_MARK } from "./journalMarks.js";
 import { observeConversation } from "./reading.js";
 import { requestId } from "../../../model/conversation.js";
+import { saidToClaude } from "./claudeHost.testKit.js";
+
+const said = (host: FakeHost) =>
+	host.inLog.flatMap(({ line }) => {
+		const sent = JSON.parse(line) as {
+			type: string;
+			message?: { content: string };
+		};
+		return sent.type === "user" ? [sent.message!.content] : [];
+	});
 
 describe("a turn a usage limit stopped", () => {
 	/** When the five-hour window resets, in epoch seconds as the CLI says it. */
@@ -111,18 +121,6 @@ describe("a turn a usage limit stopped", () => {
 			const own = ownLineOf(line);
 			return own?.type === "devhub_limit" ? [own.record.stop] : [];
 		});
-	/** The user messages written to the CLI, with whom they were written for. */
-	const written = (host: FakeHost) =>
-		host.inLog.flatMap(({ line }) => {
-			const message = JSON.parse(line) as {
-				type: string;
-				devhub_origin?: string;
-				message?: { content: string };
-			};
-			return message.type === "user"
-				? [`${message.devhub_origin} ${message.message!.content}`]
-				: [];
-		});
 
 	it("is gone on with once the limit has reset, by a message written for the person", async () => {
 		const { host, clock, conversation } = await stopped();
@@ -131,13 +129,13 @@ describe("a turn a usage limit stopped", () => {
 
 		clock.advance(DUE - BEFORE - 1);
 		await settle();
-		expect(written(host)).toEqual(["person go"]);
+		expect(saidToClaude(host)).toEqual(["person: go"]);
 
 		clock.advance(1);
 		await settle();
-		expect(written(host)).toEqual(["person go", "after-limit 続けて"]);
+		expect(saidToClaude(host)).toEqual(["person: go", "after-limit: 続けて"]);
 		expect(resume(conversation)).toBeUndefined();
-		expect(kept(host).at(-1)).toEqual({ entry: "turn:1" });
+		expect(kept(host).at(-1)).toMatchObject({ entry: "turn:1", ended: true });
 		expect(
 			conversation
 				.reading()
@@ -156,7 +154,7 @@ describe("a turn a usage limit stopped", () => {
 		});
 		clock.advance(DUE - BEFORE);
 		await settle();
-		expect(written(host).at(-1)).toBe("after-limit Please continue");
+		expect(saidToClaude(host).at(-1)).toBe("after-limit: Please continue");
 		await conversation.stop();
 	});
 
@@ -167,11 +165,14 @@ describe("a turn a usage limit stopped", () => {
 				await conversation.cancelLimitResume();
 				await conversation.restart({ limitLifted: true });
 				await settle();
-				expect(written(host)).toEqual(["person go", "after-limit 続けて"]);
+				expect(saidToClaude(host)).toEqual([
+					"person: go",
+					"after-limit: 続けて",
+				]);
 				expect(resume(conversation)).toBeUndefined();
 				clock.advance(DUE - BEFORE);
 				await settle();
-				expect(written(host)).toHaveLength(2);
+				expect(saidToClaude(host)).toHaveLength(2);
 				await conversation.stop();
 			}
 		});
@@ -182,7 +183,7 @@ describe("a turn a usage limit stopped", () => {
 			await settle();
 			clock.advance(DUE - BEFORE);
 			await settle();
-			expect(written(host)).toEqual(["person go"]);
+			expect(saidToClaude(host)).toEqual(["person: go"]);
 			await conversation.stop();
 		});
 
@@ -194,7 +195,7 @@ describe("a turn a usage limit stopped", () => {
 			await settle();
 			endTurn(host);
 			await settle();
-			expect(written(host)).toEqual(["person go", "person never mind"]);
+			expect(saidToClaude(host)).toEqual(["person: go", "person: never mind"]);
 			await conversation.stop();
 		});
 
@@ -209,9 +210,9 @@ describe("a turn a usage limit stopped", () => {
 			await conversation.restart({ limitLifted: true });
 			await settle();
 			expect(host.restarts).toHaveLength(1);
-			expect(written(host)).toEqual(["person go"]);
+			expect(saidToClaude(host)).toEqual(["person: go"]);
 			expect(resume(conversation)).toMatchObject({ kind: "failed" });
-			conversation.reconsiderSleep();
+			conversation.settingsChanged();
 			await conversation.showSignIn(undefined);
 			expect(resume(conversation)).toMatchObject({ kind: "failed" });
 			await conversation.cancelLimitResume();
@@ -224,10 +225,10 @@ describe("a turn a usage limit stopped", () => {
 		const { host, clock, conversation } = await stopped();
 		await conversation.cancelLimitResume();
 		expect(resume(conversation)).toBeUndefined();
-		expect(kept(host).at(-1)).toEqual({ entry: "turn:1" });
+		expect(kept(host).at(-1)).toMatchObject({ entry: "turn:1", ended: true });
 		clock.advance(DUE - BEFORE);
 		await settle();
-		expect(written(host)).toEqual(["person go"]);
+		expect(saidToClaude(host)).toEqual(["person: go"]);
 		await conversation.stop();
 	});
 
@@ -239,7 +240,7 @@ describe("a turn a usage limit stopped", () => {
 		expect(clock.waits.length).toBe(0);
 		clock.advance(DUE - BEFORE);
 		await settle();
-		expect(written(host)).toEqual(["person go", "person never mind"]);
+		expect(saidToClaude(host)).toEqual(["person: go", "person: never mind"]);
 		await conversation.stop();
 	});
 
@@ -257,7 +258,7 @@ describe("a turn a usage limit stopped", () => {
 		expect(clock.waits.length).toBe(0);
 		clock.advance(DUE - BEFORE);
 		await settle();
-		expect(written(host)).toEqual(["person go"]);
+		expect(saidToClaude(host)).toEqual(["person: go"]);
 		await conversation.stop();
 	});
 
@@ -269,7 +270,7 @@ describe("a turn a usage limit stopped", () => {
 		clock.advance(DUE - BEFORE);
 		await settle();
 		expect(host.restarts).toHaveLength(1);
-		expect(written(host)).toEqual(["person go", "after-limit 続けて"]);
+		expect(saidToClaude(host)).toEqual(["person: go", "after-limit: 続けて"]);
 		await conversation.stop();
 	});
 
@@ -283,7 +284,7 @@ describe("a turn a usage limit stopped", () => {
 		await settle();
 		await mine;
 		expect(host.restarts).toHaveLength(1);
-		expect(written(host)).toEqual(["person go", "person never mind"]);
+		expect(saidToClaude(host)).toEqual(["person: go", "person: never mind"]);
 		expect(resume(conversation)).toBeUndefined();
 		await conversation.stop();
 	});
@@ -304,7 +305,7 @@ describe("a turn a usage limit stopped", () => {
 		expect(resume(again)).toEqual({ kind: "scheduled", at: DUE });
 		clock.advance(DUE - BEFORE - 60_000);
 		await settle();
-		expect(written(host)).toEqual(["person go", "after-limit 続けて"]);
+		expect(saidToClaude(host)).toEqual(["person: go", "after-limit: 続けて"]);
 		await again.stop();
 	});
 
@@ -321,7 +322,7 @@ describe("a turn a usage limit stopped", () => {
 		});
 		clock.advance(SOONEST_MS);
 		await settle();
-		expect(written(host)).toEqual(["person go", "after-limit 続けて"]);
+		expect(saidToClaude(host)).toEqual(["person: go", "after-limit: 続けて"]);
 		await again.stop();
 
 		const third = await following(host, new HandClock(late + 60_000));
@@ -338,7 +339,7 @@ describe("a turn a usage limit stopped", () => {
 		expect(resume(again)).toBeUndefined();
 		clock.advance(DUE - BEFORE);
 		await settle();
-		expect(written(host)).toEqual(["person go"]);
+		expect(saidToClaude(host)).toEqual(["person: go"]);
 		await again.stop();
 	});
 
@@ -357,13 +358,13 @@ describe("a turn a usage limit stopped", () => {
 		expect(resume(again)).toEqual({ kind: "scheduled", at: second });
 		restarted.advance(DUE - restarted.now());
 		await settle();
-		expect(written(host)).toEqual(["person go", "person try again"]);
+		expect(saidToClaude(host)).toEqual(["person: go", "person: try again"]);
 		restarted.advance(second - restarted.now());
 		await settle();
-		expect(written(host)).toEqual([
-			"person go",
-			"person try again",
-			"after-limit 続けて",
+		expect(saidToClaude(host)).toEqual([
+			"person: go",
+			"person: try again",
+			"after-limit: 続けて",
 		]);
 		await again.stop();
 	});
@@ -380,7 +381,7 @@ describe("a turn a usage limit stopped", () => {
 		expect(resume(conversation)).toBeUndefined();
 		clock.advance(DUE - BEFORE);
 		await settle();
-		expect(written(host)).toEqual(["person go"]);
+		expect(saidToClaude(host)).toEqual(["person: go"]);
 		await conversation.stop();
 	});
 
@@ -390,7 +391,7 @@ describe("a turn a usage limit stopped", () => {
 		await settle();
 		expect(kept(host)).toEqual([
 			{ entry: "turn:1", at: DUE },
-			{ entry: "turn:1" },
+			{ entry: "turn:1", resetsAt: DUE - RESET_MARGIN_MS, ended: true },
 		]);
 		await conversation.stop();
 		const again = await following(host, clock);
@@ -403,7 +404,7 @@ describe("a turn a usage limit stopped", () => {
 		expect(resume(conversation)).toBeUndefined();
 		clock.advance(DUE - BEFORE);
 		await settle();
-		expect(written(host)).toEqual(["person go"]);
+		expect(saidToClaude(host)).toEqual(["person: go"]);
 		await conversation.stop();
 	});
 
@@ -416,11 +417,11 @@ describe("a turn a usage limit stopped", () => {
 			kind: "failed",
 			failure: "エージェントの CLI はもう動いていません。",
 		});
-		expect(kept(host).at(-1)).toEqual({ entry: "turn:1" });
+		expect(kept(host).at(-1)).toMatchObject({ entry: "turn:1", ended: true });
 		expect(clock.waits.length).toBe(0);
 		clock.advance(3_600_000);
 		await settle();
-		expect(written(host)).toEqual(["person go"]);
+		expect(saidToClaude(host)).toEqual(["person: go"]);
 		await conversation.cancelLimitResume();
 		expect(resume(conversation)).toBeUndefined();
 		await conversation.stop();
@@ -474,15 +475,6 @@ describe("asleep after the compaction before the cache expires", () => {
 		};
 		return { host, cli, conversation, compact };
 	}
-
-	const said = (host: FakeHost) =>
-		host.inLog.flatMap(({ line }) => {
-			const sent = JSON.parse(line) as {
-				type: string;
-				message?: { content: string };
-			};
-			return sent.type === "user" ? [sent.message!.content] : [];
-		});
 
 	it("stops the CLI once the compaction ends, and starts it again on the same session for the next message", async () => {
 		const { host, conversation, compact } = await warm();
@@ -589,9 +581,7 @@ describe("asleep after sitting idle for the limit", () => {
 	}
 
 	/** One answered turn, no cache usage at all (a small context): never compacted. */
-	async function answered<Held extends Clock = HandClock>(
-		clock: Held = new HandClock(Date.now()) as unknown as Held,
-	) {
+	async function answered(clock = new HandClock(Date.now())) {
 		const host = new FakeHost();
 		const cli = answeringCli(host);
 		const conversation = await following(host, clock);
@@ -861,7 +851,7 @@ describe("asleep after sitting idle for the limit", () => {
 		await first.conversation.stop();
 		const host = first.host;
 		// An idle record of an earlier period, from before this turn.
-		host.idle = { offset: 0, age: 5 * 3600 };
+		host.idle = { offset: 0, ageSeconds: 5 * 3600 };
 		host.age = 20 * 60;
 		const clock = new HandClock(Date.now());
 		const again = await following(host, clock);
@@ -1039,15 +1029,6 @@ describe("asleep once the prompt cache goes cold", () => {
 		clock.advance(ms);
 		await settle();
 	};
-
-	const said = (host: FakeHost) =>
-		host.inLog.flatMap(({ line }) => {
-			const sent = JSON.parse(line) as {
-				type: string;
-				message?: { content: string };
-			};
-			return sent.type === "user" ? [sent.message!.content] : [];
-		});
 
 	it("stops the CLI of a small conversation a minute before its cache expires, not before, and compacts nothing", async () => {
 		const { host, clock, conversation } = await cached();

@@ -65,7 +65,7 @@ describe("the turn that took words told an agent (wordsAfterTold)", () => {
         id: id(`t-${command}`),
         parent,
         tool: "Bash",
-        title: `Bash: ${command}`,
+        title: { verb: "Bash", target: `${command}` },
         input: { command },
         target: { text: command, as: "command" },
         status,

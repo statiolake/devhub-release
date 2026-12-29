@@ -3,6 +3,7 @@
  * read from the processes of its pane.
  */
 
+import { isOneOf } from "../../../model/oneOf.js";
 import { splitLines } from "../../../model/lineDiff.js";
 import { type SessionNameKind } from "../../../model/agentProfile.js";
 import {
@@ -16,9 +17,9 @@ import { codexPaneThread } from "./codex/rollout.js";
 import type { Runtime } from "../../runtime/runtime.js";
 import {
 	askMachine,
-	type SessionProfile,
 	resumableKind,
 	mustAnswer,
+	type ProfileOnMachine,
 } from "./sessionReading.js";
 import { OperationDeadline } from "../../terminal/command.js";
 import { CancellationToken } from "../../terminal/ports.js";
@@ -32,6 +33,7 @@ import {
 	claudeProcesses,
 	claudeProcessSession,
 } from "./claude/sessionFiles.js";
+import { STDERR_KEPT } from "../../../model/programSaid.js";
 
 /**
  * The processes of the pane such a CLI runs in — the pane's own (`$1`) and every
@@ -114,13 +116,16 @@ printf '%s\\n' "$open" | sort -u | while IFS='\t' read -r pid f; do
 done
 `;
 
+/** What a record of `PANE_PROCESSES_SCRIPT` is of. */
+const RECORD_KINDS = ["claude", "codex", "proc", "note"] as const;
+
 /** One record `PANE_PROCESSES_SCRIPT` printed. */
 export interface PaneRecord {
-	readonly kind: "claude" | "codex" | "proc" | "note";
+	readonly kind: (typeof RECORD_KINDS)[number];
 	/** Absent for a `note` about no one process. */
 	readonly pid: number | undefined;
 	/** Seconds since the epoch; a Codex rollout's only. */
-	readonly mtime: number | undefined;
+	readonly mtimeSeconds: number | undefined;
 	/** The file; a `proc`'s command, a `note`'s text. */
 	readonly path: string;
 	readonly line: string;
@@ -138,10 +143,7 @@ export function parsePaneRecords(text: string): readonly PaneRecord[] {
 	for (let i = 0; i < lines.length; i += 2) {
 		const [kind, pid, mtime, ...path] = lines[i]!.split("\t");
 		if (
-			(kind !== "claude" &&
-				kind !== "codex" &&
-				kind !== "proc" &&
-				kind !== "note") ||
+			!isOneOf(RECORD_KINDS, kind) ||
 			!(/^\d+$/.test(pid ?? "") || (kind === "note" && pid === ""))
 		) {
 			throw new Error(
@@ -151,7 +153,8 @@ export function parsePaneRecords(text: string): readonly PaneRecord[] {
 		records.push({
 			kind,
 			pid: pid === "" ? undefined : Number(pid),
-			mtime: mtime === undefined || mtime === "" ? undefined : Number(mtime),
+			mtimeSeconds:
+				mtime === undefined || mtime === "" ? undefined : Number(mtime),
 			path: path.join("\t"),
 			line: lines[i + 1]!,
 		});
@@ -159,13 +162,16 @@ export function parsePaneRecords(text: string): readonly PaneRecord[] {
 	return records;
 }
 
+/** How a process's open files are read: as the machine offers, or by `lsof` always. */
+type OpenFilesBy = "auto" | "lsof";
+
 /** Ask the machine what the processes of pane `panePid` hold of `kind`'s sessions. */
 async function paneRecords(
 	runtime: Runtime,
 	kind: SessionNameKind,
 	panePid: number,
 	directory: string,
-	files: "auto" | "lsof" = "auto",
+	files: OpenFilesBy = "auto",
 ): Promise<readonly PaneRecord[]> {
 	const what = `DevHub はターミナルのエージェントのペーン（pid ${String(panePid)}）のプロセスを読めませんでした`;
 	const answer = await askMachine(
@@ -182,7 +188,7 @@ async function paneRecords(
 		cancel: new CancellationToken(),
 		limits: {
 			stdoutBytes: 16 * 1024 * 1024,
-			stderrBytes: 16 * 1024,
+			stderrBytes: STDERR_KEPT,
 			overflow: {
 				kind: "fail",
 				failure: () =>
@@ -228,14 +234,14 @@ async function paneRecords(
  * `/proc` too; for its tests.
  */
 export async function terminalSession(
-	runtime: Runtime,
-	profile: SessionProfile,
+	at: ProfileOnMachine,
 	panePid: number,
-	files: "auto" | "lsof" = "auto",
+	files: OpenFilesBy = "auto",
 	directory?: string,
 ): Promise<SessionId> {
+	const { runtime } = at;
 	const pane = `${joined(machinePrefix(runtime.names), "ペーン")}（pid ${String(panePid)}）`;
-	const kind = resumableKind(profile.kind);
+	const kind = resumableKind(at.profile.kind);
 	if (kind === "opencode") {
 		if (directory === undefined) {
 			throw new Error(
@@ -248,14 +254,14 @@ export async function terminalSession(
 			records
 				.filter((record) => record.kind === "proc")
 				.map((record) => record.path),
-			await listOpencode(runtime, profile, cwd),
+			await listOpencode(at, cwd),
 			cwd,
 			pane,
 		);
 	}
 	if (kind === "claude") {
 		const sessions = claudeProcesses(
-			await claudeConfigDirectory(runtime, profile),
+			await claudeConfigDirectory(runtime, at.profile),
 		);
 		const [outermost] = await paneRecords(runtime, "claude", panePid, sessions);
 		if (outermost === undefined) {

@@ -13,6 +13,7 @@
  * every call that fails is handed to the page's root.
  */
 
+import { kindPage } from "../../model/pageKinds.js";
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import type { PageId } from "../../model/pageId";
 import { aUsage } from "../../model/usage.testKit";
@@ -23,6 +24,7 @@ import {
   aSubagentInfo,
   aTurnEndEntry,
   aPendingRequest,
+  aPicture,
 } from "../../model/conversation.testKit";
 import { sessionId } from "../../model/ids";
 import { aWorkspaceId, aPageId } from "../../model/ids.testKit";
@@ -91,6 +93,7 @@ import {
   settingPicker,
   settingValue,
   keysOn,
+  composerField,
 } from "./surface.testKit";
 import {
   opened,
@@ -101,6 +104,8 @@ import {
   user,
 } from "./transcripts.fixture";
 import { readSheet } from "../../../test/sheet";
+import { RUNNING } from "../../model/conversation.testKit.js";
+import { requestId } from "../../model/conversation.js";
 
 /** The bytes every PNG begins with: what a picture is told by. */
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -160,11 +165,6 @@ const waitingFor = (id: string, text: string): ConversationEvent => ({
   ],
 });
 
-const RUNNING: ConversationEvent = {
-  type: "state",
-  state: { phase: "ready", turn: "running" },
-};
-
 function withSession(
   events: readonly ConversationEvent[] = [],
   session: SessionFacts = SESSION,
@@ -172,20 +172,14 @@ function withSession(
   return foldedTranscript([{ type: "session", session }, ...events]);
 }
 
-/** The composer, found whether or not its pane is shown. */
-function composer(): HTMLTextAreaElement {
-  return screen.getByLabelText("エージェントへのメッセージ");
-}
-
 function type(text: string) {
-  fireEvent.change(composer(), { target: { value: text } });
+  fireEvent.change(composerField(), { target: { value: text } });
 }
 
 function press(key: string, init: KeyboardEventInit = {}) {
-  fireEvent.keyDown(composer(), { key, ...init });
+  fireEvent.keyDown(composerField(), { key, ...init });
 }
 
-/** The modifiers of the send key (`field:submit`): ⌘Return on the Mac, Ctrl+Enter off it. */
 /** The other platform's chord, which sends nothing here. */
 const OTHER = hostPlatform() === "mac" ? { ctrlKey: true } : { metaKey: true };
 
@@ -196,7 +190,7 @@ describe("skill names", () => {
   it("tints a known command under the field without touching its value", () => {
     draw(withSession());
     type("/review src");
-    expect(composer()).toHaveValue("/review src");
+    expect(composerField()).toHaveValue("/review src");
     expect(backdrop()?.textContent).toBe("/review src​");
     expect(
       [
@@ -236,8 +230,8 @@ describe("sending", () => {
     expect(actions.send).toHaveBeenCalledWith("fix the build", [], {
       words: "",
     });
-    expect(composer()).toHaveValue("");
-    expect(composer()).toBeEnabled();
+    expect(composerField()).toHaveValue("");
+    expect(composerField()).toBeEnabled();
   });
 
   it("sends each message typed while DevHub has not answered, in order, and none twice", () => {
@@ -256,7 +250,7 @@ describe("sending", () => {
       ["second", [], { words: "" }],
       ["second", [], { words: "" }],
     ]);
-    expect(composer()).toHaveValue("");
+    expect(composerField()).toHaveValue("");
   });
 
   it("sends once for a key held down", () => {
@@ -277,9 +271,9 @@ describe("sending", () => {
     type("first line");
     for (const init of [{}, { shiftKey: true }]) {
       // Not taken: the textarea's own Return puts the new line in.
-      expect(fireEvent.keyDown(composer(), { key: "Enter", ...init })).toBe(
-        true,
-      );
+      expect(
+        fireEvent.keyDown(composerField(), { key: "Enter", ...init }),
+      ).toBe(true);
     }
     expect(actions.send).not.toHaveBeenCalled();
   });
@@ -298,10 +292,10 @@ describe("sending", () => {
     type("にほんご");
     press("Enter", { ...COMMAND_HELD, isComposing: true });
     press("Enter", { ...COMMAND_HELD, keyCode: 229 });
-    fireEvent.compositionStart(composer());
+    fireEvent.compositionStart(composerField());
     press("Enter", COMMAND_HELD);
     expect(actions.send).not.toHaveBeenCalled();
-    fireEvent.compositionEnd(composer());
+    fireEvent.compositionEnd(composerField());
     press("Enter", COMMAND_HELD);
     expect(actions.send).toHaveBeenCalledOnce();
   });
@@ -340,17 +334,17 @@ describe("sending", () => {
     draw(withSession(), actions);
     type("do not lose this");
     press("Enter", COMMAND_HELD);
-    composer().focus();
+    composerField().focus();
     type("typed since");
-    composer().setSelectionRange(5, 5);
+    composerField().setSelectionRange(5, 5);
     await act(async () => {
       refuse(lost);
     });
     expect(actions.reportFailure).toHaveBeenCalledWith(lost);
-    expect(composer()).toHaveValue("do not lose this\n\ntyped since");
+    expect(composerField()).toHaveValue("do not lose this\n\ntyped since");
     const caret = "do not lose this\n\ntyped".length;
-    expect(composer().selectionStart).toBe(caret);
-    expect(composer().selectionEnd).toBe(caret);
+    expect(composerField().selectionStart).toBe(caret);
+    expect(composerField().selectionEnd).toBe(caret);
   });
 
   it("touches nothing typed or attached after the send went out, whenever it is answered", async () => {
@@ -371,7 +365,7 @@ describe("sending", () => {
     await act(async () => {
       deliver();
     });
-    expect(composer()).toHaveValue("first");
+    expect(composerField()).toHaveValue("first");
   });
 
   it("sends mid-turn too: the CLI decides what a message during a turn means", () => {
@@ -421,13 +415,13 @@ describe("a goal", () => {
       { action: "set", objective: "ship it", tokenBudget: undefined },
       "typed",
     );
-    expect(composer()).toHaveValue("");
+    expect(composerField()).toHaveValue("");
     fireEvent(window, new Event("pagehide"));
     expect(actions.saveDraft).toHaveBeenLastCalledWith("/goal ship it");
     await act(async () => {
       refuse(new Error("the host is gone"));
     });
-    expect(composer()).toHaveValue("/goal ship it");
+    expect(composerField()).toHaveValue("/goal ship it");
     expect(actions.reportFailure).toHaveBeenCalledOnce();
   });
 
@@ -437,7 +431,7 @@ describe("a goal", () => {
     press("Enter", COMMAND_HELD);
     await waitFor(() => expect(actions.reportFailure).toHaveBeenCalledOnce());
     expect(actions.goal).not.toHaveBeenCalled();
-    expect(composer()).toHaveValue("/goal");
+    expect(composerField()).toHaveValue("/goal");
   });
 });
 
@@ -523,6 +517,7 @@ describe("a loop", () => {
     ended: undefined,
     failure: undefined,
     due: false,
+    limit: undefined,
   };
 
   it("is asked for by its line, whatever the Agent's own commands are", () => {
@@ -536,7 +531,7 @@ describe("a loop", () => {
       times: undefined,
     });
     expect(actions.send).not.toHaveBeenCalled();
-    expect(composer()).toHaveValue("");
+    expect(composerField()).toHaveValue("");
   });
 
   it("says over the composer when it comes next, and stops at a press", () => {
@@ -569,7 +564,7 @@ describe("a loop", () => {
     type("half a sen");
     redraw({ ...withSession(), loop: { ...loop, due: true } });
     redraw({ ...withSession(), loop: { ...loop, runs: 3 } });
-    expect(composer()).toHaveValue("half a sen");
+    expect(composerField()).toHaveValue("half a sen");
   });
 
   it("says why it stands paused, and how to go on", () => {
@@ -600,16 +595,19 @@ describe("when the conversation takes no input", () => {
   for (const [state, reason] of cases) {
     it(`says why: ${state.phase}${state.phase === "broken" ? ` (${state.failure.code})` : ""}`, () => {
       draw(withSession([{ type: "state", state }]));
-      expect(composer()).toBeDisabled();
-      expect(composer()).toHaveAttribute("placeholder", reason);
+      expect(composerField()).toBeDisabled();
+      expect(composerField()).toHaveAttribute("placeholder", reason);
       expect(screen.getByRole("combobox", { name: "モデル" })).toBeDisabled();
     });
   }
 
   it("takes input once it is ready, with the usual hint", () => {
     draw(withSession());
-    expect(composer()).toBeEnabled();
-    expect(composer()).toHaveAttribute("placeholder", COMPOSER_PLACEHOLDER);
+    expect(composerField()).toBeEnabled();
+    expect(composerField()).toHaveAttribute(
+      "placeholder",
+      COMPOSER_PLACEHOLDER,
+    );
   });
 
   it("says of an Agent whose launch failed that it goes once the Agent is started again", () => {
@@ -630,7 +628,7 @@ describe("when the conversation takes no input", () => {
     try {
       const state = { phase: "connecting" } as const;
       draw(withSession([{ type: "state", state }]));
-      const said = () => composer().getAttribute("placeholder");
+      const said = () => composerField().getAttribute("placeholder");
       expect(said()).toBe(COMPOSER_PLACEHOLDER);
       act(() => {
         vi.advanceTimersByTime(319);
@@ -653,9 +651,9 @@ describe("when the conversation takes no input", () => {
     ] as const) {
       cleanup();
       const { actions } = draw(withSession([{ type: "state", state }]));
-      expect(composer()).toBeEnabled();
+      expect(composerField()).toBeEnabled();
       await waitFor(() =>
-        expect(composer()).toHaveAttribute(
+        expect(composerField()).toHaveAttribute(
           "placeholder",
           composerPlaceholder(state),
         ),
@@ -689,7 +687,7 @@ describe("slash commands", () => {
     expect(options[0]).toHaveAttribute("aria-selected", "true");
     // The keys stay in the field, which says the highlighted row, and still
     // does when the focus comes back to it with no card to lend itself to.
-    const field = composer();
+    const field = composerField();
     act(() => {
       field.blur();
       field.focus();
@@ -760,18 +758,18 @@ describe("slash commands", () => {
     type("/");
     for (let at = 0; at <= OWN_COMMANDS.length; at += 1) press("ArrowDown");
     press("Enter");
-    expect(composer()).toHaveValue("/compact ");
+    expect(composerField()).toHaveValue("/compact ");
     expect(actions.send).not.toHaveBeenCalled();
     type("/rev");
     press("Tab");
-    expect(composer()).toHaveValue("/review ");
+    expect(composerField()).toHaveValue("/review ");
   });
 
   it("picks with Return while the list is open, not while an input method is composing, and ⌘Return sends what is typed", () => {
     const { actions } = draw(withSession());
     type("/rev");
     press("Enter", { isComposing: true });
-    expect(composer()).toHaveValue("/rev");
+    expect(composerField()).toHaveValue("/rev");
     press("Enter", COMMAND_HELD);
     expect(actions.send).toHaveBeenCalledWith("/rev", [], { words: "" });
   });
@@ -784,7 +782,7 @@ describe("slash commands", () => {
     expect(picker).toHaveFocus();
     expect(picker).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("listbox", { name: "モデル" })).toBeVisible();
-    expect(composer()).toHaveValue("");
+    expect(composerField()).toHaveValue("");
     expect(actions.send).not.toHaveBeenCalled();
   });
 
@@ -860,7 +858,7 @@ describe("skills", () => {
     const { actions } = draw(withSkills());
     type("please use $rel");
     press("Enter");
-    expect(composer()).toHaveValue("please use $release-notes ");
+    expect(composerField()).toHaveValue("please use $release-notes ");
     expect(actions.send).not.toHaveBeenCalled();
   });
 });
@@ -886,26 +884,26 @@ describe("history", () => {
   it("walks what the person said to this Agent, newest first, on an empty composer", () => {
     draw(said);
     press("ArrowUp");
-    expect(composer()).toHaveValue("second thing");
+    expect(composerField()).toHaveValue("second thing");
     press("ArrowUp");
-    expect(composer()).toHaveValue("first thing");
+    expect(composerField()).toHaveValue("first thing");
     press("ArrowUp");
-    expect(composer()).toHaveValue("first thing");
+    expect(composerField()).toHaveValue("first thing");
     press("ArrowDown");
-    expect(composer()).toHaveValue("second thing");
+    expect(composerField()).toHaveValue("second thing");
     press("ArrowDown");
-    expect(composer()).toHaveValue("");
+    expect(composerField()).toHaveValue("");
   });
 
   it("leaves ↑ to the text once the person has typed something of their own", () => {
     draw(said);
     type("a draft");
     press("ArrowUp");
-    expect(composer()).toHaveValue("a draft");
+    expect(composerField()).toHaveValue("a draft");
     press("ArrowUp");
     type("second thing, edited");
     press("ArrowUp");
-    expect(composer()).toHaveValue("second thing, edited");
+    expect(composerField()).toHaveValue("second thing, edited");
   });
 });
 
@@ -915,7 +913,7 @@ describe("stopping a turn", () => {
       withSession([RUNNING, entryEvent(user("u1", "go"))]),
     );
     press("Escape");
-    fireEvent.keyDown(composer(), { key: "c", ctrlKey: true });
+    fireEvent.keyDown(composerField(), { key: "c", ctrlKey: true });
     fireEvent.keyDown(document.querySelector(".conversation-scroll")!, {
       key: "Escape",
     });
@@ -940,10 +938,10 @@ describe("stopping a turn", () => {
   it("does nothing on those keys when no turn is running, or while composing", () => {
     const { actions, redraw } = draw(withSession());
     press("Escape");
-    fireEvent.keyDown(composer(), { key: "c", ctrlKey: true });
+    fireEvent.keyDown(composerField(), { key: "c", ctrlKey: true });
     redraw(withSession([RUNNING]));
     press("Escape", { isComposing: true });
-    fireEvent.keyDown(composer(), { key: "c", metaKey: true });
+    fireEvent.keyDown(composerField(), { key: "c", metaKey: true });
     expect(actions.interrupt).not.toHaveBeenCalled();
   });
 
@@ -998,15 +996,14 @@ describe("stopping a turn", () => {
 describe("focus", () => {
   it("puts the keyboard in the composer of a shown pane while it connects, since what is typed is held", () => {
     draw(withSession([{ type: "state", state: { phase: "connecting" } }]));
-    expect(composer()).toHaveFocus();
+    expect(composerField()).toHaveFocus();
   });
 
   describe("beside another pane of the window", () => {
     const pane = (page: PageId): ChildIdentity => ({
       kind: "page",
       workspaceId: aWorkspaceId("w"),
-      of: page === "1" ? "terminal" : "agent",
-      page,
+      ...kindPage(page === "1" ? "terminal" : "agent", page),
       pane: page,
     });
     const BROKEN: ConversationEvent = {
@@ -1018,7 +1015,6 @@ describe("focus", () => {
     };
     /** The conversation in the window's Agent pane, a terminal beside it. */
     const beside = (event: ConversationEvent) => {
-      Element.prototype.checkVisibility ??= () => true;
       const drawn = draw(withSession([event]));
       const terminal = document.createElement("textarea");
       terminal.dataset["focusHome"] = "";
@@ -1036,11 +1032,11 @@ describe("focus", () => {
 
     it("leaves the keyboard with someone typing there when the conversation becomes able to take input", () => {
       const { redraw, terminal } = beside(BROKEN);
-      expect(composer()).toBeDisabled();
+      expect(composerField()).toBeDisabled();
       place({ identity: pane(aPageId("1")), sequence: 1 });
       expect(terminal).toHaveFocus();
       redraw(withSession());
-      expect(composer()).toBeEnabled();
+      expect(composerField()).toBeEnabled();
       expect(terminal).toHaveFocus();
     });
 
@@ -1049,35 +1045,35 @@ describe("focus", () => {
       place({ identity: pane(aPageId("2")), sequence: 1 });
       expect(container).toHaveFocus();
       redraw(withSession());
-      expect(composer()).toHaveFocus();
+      expect(composerField()).toHaveFocus();
     });
   });
 
   it("puts the keyboard in the composer when the pane is shown", () => {
     const { redraw } = draw(withSession(), fakeActions(), true);
-    expect(composer()).not.toHaveFocus();
+    expect(composerField()).not.toHaveFocus();
     redraw(withSession(), false);
-    expect(composer()).toHaveFocus();
+    expect(composerField()).toHaveFocus();
     screen.getByRole("combobox", { name: "モデル" }).focus();
     redraw(withSession(), true);
     redraw(withSession(), false);
-    expect(composer()).toHaveFocus();
+    expect(composerField()).toHaveFocus();
   });
 
   it("a press on the toolbar's empty stretch lands in the field, at the end; one on a picker does not", () => {
     draw(withSession());
-    fireEvent.change(composer(), { target: { value: "hello" } });
+    fireEvent.change(composerField(), { target: { value: "hello" } });
     const model = screen.getByRole("combobox", { name: "モデル" });
     model.focus();
     const toolbar = document.querySelector<HTMLElement>(
       ".conversation-composer-toolbar",
     )!;
     expect(fireEvent.mouseDown(toolbar)).toBe(false);
-    expect(composer()).toHaveFocus();
-    expect(composer().selectionStart).toBe(5);
+    expect(composerField()).toHaveFocus();
+    expect(composerField().selectionStart).toBe(5);
     model.focus();
     expect(fireEvent.mouseDown(model)).toBe(true);
-    expect(composer()).not.toHaveFocus();
+    expect(composerField()).not.toHaveFocus();
   });
 });
 
@@ -1207,19 +1203,19 @@ describe("/resume", () => {
   it("typed out whole opens DevHub's session picker and sends nothing", () => {
     const actions = fakeActions();
     draw(resumable, actions);
-    fireEvent.change(composer(), { target: { value: "/resume" } });
-    fireEvent.keyDown(composer(), { key: "Escape" });
-    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
+    fireEvent.change(composerField(), { target: { value: "/resume" } });
+    fireEvent.keyDown(composerField(), { key: "Escape" });
+    fireEvent.keyDown(composerField(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.openResume).toHaveBeenCalledOnce();
     expect(actions.send).not.toHaveBeenCalled();
-    expect(composer()).toHaveValue("");
+    expect(composerField()).toHaveValue("");
   });
 
   it("chosen from the completions opens the picker too", () => {
     const actions = fakeActions();
     draw(resumable, actions);
-    fireEvent.change(composer(), { target: { value: "/resu" } });
-    fireEvent.keyDown(composer(), { key: "Enter" });
+    fireEvent.change(composerField(), { target: { value: "/resu" } });
+    fireEvent.keyDown(composerField(), { key: "Enter" });
     expect(actions.openResume).toHaveBeenCalledOnce();
     expect(actions.send).not.toHaveBeenCalled();
   });
@@ -1243,9 +1239,9 @@ describe("/mcp", () => {
       }),
       actions,
     );
-    fireEvent.change(composer(), { target: { value: "/mcp" } });
-    fireEvent.keyDown(composer(), { key: "Escape" });
-    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
+    fireEvent.change(composerField(), { target: { value: "/mcp" } });
+    fireEvent.keyDown(composerField(), { key: "Escape" });
+    fireEvent.keyDown(composerField(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.openMcp).toHaveBeenCalledOnce();
     expect(actions.send).not.toHaveBeenCalled();
   });
@@ -1269,12 +1265,12 @@ describe("/restart", () => {
   it("typed out whole restarts the session through DevHub and sends nothing", () => {
     const actions = fakeActions();
     draw(restartable, actions);
-    fireEvent.change(composer(), { target: { value: "/restart" } });
-    fireEvent.keyDown(composer(), { key: "Escape" });
-    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
+    fireEvent.change(composerField(), { target: { value: "/restart" } });
+    fireEvent.keyDown(composerField(), { key: "Escape" });
+    fireEvent.keyDown(composerField(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.restart).toHaveBeenCalledOnce();
     expect(actions.send).not.toHaveBeenCalled();
-    expect(composer()).toHaveValue("");
+    expect(composerField()).toHaveValue("");
   });
 
   it("says why when the restart is refused", async () => {
@@ -1283,9 +1279,9 @@ describe("/restart", () => {
       restart: vi.fn(() => Promise.reject(refused)),
     });
     draw(restartable, actions);
-    fireEvent.change(composer(), { target: { value: "/restart" } });
-    fireEvent.keyDown(composer(), { key: "Escape" });
-    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
+    fireEvent.change(composerField(), { target: { value: "/restart" } });
+    fireEvent.keyDown(composerField(), { key: "Escape" });
+    fireEvent.keyDown(composerField(), { key: "Enter", ...COMMAND_HELD });
     await waitFor(() =>
       expect(actions.reportFailure).toHaveBeenCalledWith(refused),
     );
@@ -1350,7 +1346,7 @@ describe("requests from the keyboard", () => {
     });
     card.focus();
     fireEvent.keyDown(card, { key: "Escape" });
-    expect(composer()).toHaveFocus();
+    expect(composerField()).toHaveFocus();
     expect(actions.interrupt).not.toHaveBeenCalled();
   });
 
@@ -1420,8 +1416,10 @@ describe("rewinding", () => {
       within(entry("u1")).getByRole("button", { name: "巻き戻す" }),
     );
     expect(actions.rewind).toHaveBeenCalledWith(entryId("u1"));
-    await waitFor(() => expect(composer()).toHaveValue("first\n\na draft"));
-    expect(composer()).toHaveFocus();
+    await waitFor(() =>
+      expect(composerField()).toHaveValue("first\n\na draft"),
+    );
+    expect(composerField()).toHaveFocus();
   });
 
   it("leaves the composer alone when the CLI would not rewind", async () => {
@@ -1435,7 +1433,7 @@ describe("rewinding", () => {
     );
     await waitFor(() => expect(actions.rewind).toHaveBeenCalled());
     await Promise.resolve();
-    expect(composer()).toHaveValue("");
+    expect(composerField()).toHaveValue("");
     expect(actions.reportFailure).not.toHaveBeenCalled();
   });
 
@@ -1493,13 +1491,13 @@ describe("messages waiting to be sent", () => {
 
   it("sends the oldest now on ⌘Return in an empty composer, and leaves a typed message to be queued", async () => {
     const { actions } = draw(withSession([RUNNING, HELD]));
-    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
+    fireEvent.keyDown(composerField(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.sendPendingNow).toHaveBeenCalledTimes(1);
     expect(actions.sendPendingNow).toHaveBeenCalledWith(pendingId("held:1"));
     expect(actions.send).not.toHaveBeenCalled();
     await act(async () => {});
     type("one more");
-    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
+    fireEvent.keyDown(composerField(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.sendPendingNow).toHaveBeenCalledTimes(1);
     expect(actions.send).toHaveBeenCalledWith("one more", [], { words: "" });
   });
@@ -1557,16 +1555,16 @@ describe("messages waiting to be sent", () => {
     vi.mocked(actions.sendPendingNow).mockImplementation(
       () => new Promise<void>(() => undefined),
     );
-    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
+    fireEvent.keyDown(composerField(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.sendPendingNow).toHaveBeenCalledWith(pendingId("held:1"));
     type("one more");
-    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
+    fireEvent.keyDown(composerField(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.send).toHaveBeenCalledWith("one more", [], { words: "" });
   });
 
   it("does nothing on ⌘Return in an empty composer with nothing waiting", () => {
     const { actions } = draw(withSession([RUNNING]));
-    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
+    fireEvent.keyDown(composerField(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.sendPendingNow).not.toHaveBeenCalled();
     expect(actions.send).not.toHaveBeenCalled();
   });
@@ -1766,6 +1764,23 @@ describe("messages waiting to be sent", () => {
     expect(composer).toHaveFocus();
   });
 
+  it("takes no more words while those saved are on their way to main, nor saves them twice", async () => {
+    const { actions } = draw(withSession([RUNNING, HELD]));
+    vi.mocked(actions.editPending).mockRejectedValueOnce(new Error("no"));
+    fireEvent.click(
+      within(item("look at the tests")).getByRole("button", { name: "編集" }),
+    );
+    const field = await screen.findByLabelText("送信待ちのメッセージ");
+    fireEvent.change(field, { target: { value: "look at both" } });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
+    expect(actions.editPending).toHaveBeenCalledTimes(1);
+    expect(field).toHaveAttribute("readonly");
+    // Refused, it is open as it was.
+    await waitFor(() => expect(field).not.toHaveAttribute("readonly"));
+    expect(field).toHaveValue("look at both");
+  });
+
   it("gives the keyboard it had to the composer as it goes, and leaves it where the person has put it", async () => {
     const { redraw } = draw(withSession([RUNNING, HELD]));
     const composer = screen.getByLabelText("エージェントへのメッセージ");
@@ -1843,6 +1858,30 @@ describe("messages waiting to be sent", () => {
     unmount();
     expect(actions.stopEditingPending).toHaveBeenCalledWith(
       pendingId("held:1"),
+    );
+  });
+
+  it("is let go when the list went away before main had it held", async () => {
+    let held: (() => void) | undefined;
+    const actions = fakeActions({
+      startEditingPending: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            held = resolve;
+          }),
+      ),
+    });
+    const { unmount } = draw(withSession([RUNNING, HELD]), actions);
+    fireEvent.click(
+      within(item("look at the tests")).getByRole("button", { name: "編集" }),
+    );
+    unmount();
+    expect(actions.stopEditingPending).not.toHaveBeenCalled();
+    held?.();
+    await waitFor(() =>
+      expect(actions.stopEditingPending).toHaveBeenCalledWith(
+        pendingId("held:1"),
+      ),
     );
   });
 
@@ -1962,7 +2001,7 @@ describe("an answer typed into a request", () => {
   const ASKING = withSession([
     opened(
       aPendingRequest({
-        id: "q1" as never,
+        id: requestId("q1"),
         subject: {
           kind: "question",
           questions: [
@@ -2077,7 +2116,7 @@ describe("images", () => {
 
   it("pasted are attached as thumbnails, each removable, and go with the words", async () => {
     const { actions } = draw(withSession());
-    fireEvent.paste(composer(), {
+    fireEvent.paste(composerField(), {
       clipboardData: { files: [png("one.png"), png("two.png")] },
     });
     await waitFor(() =>
@@ -2135,7 +2174,7 @@ describe("images", () => {
     act(() => {
       found?.input.insert("/Users/me/a b.png");
     });
-    expect(composer()).toHaveValue("/Users/me/a b.png");
+    expect(composerField()).toHaveValue("/Users/me/a b.png");
   });
 
   it("picked from the device with the picture button (the phone's) are attached, and go", async () => {
@@ -2171,7 +2210,7 @@ describe("images", () => {
 
   it("refuses a file that is not an image a model takes, at the page's root, naming it", async () => {
     const { actions } = draw(withSession());
-    fireEvent.paste(composer(), {
+    fireEvent.paste(composerField(), {
       clipboardData: {
         files: [new File(["x"], "notes.pdf", { type: "application/pdf" })],
       },
@@ -2192,7 +2231,7 @@ describe("images", () => {
       .mockResolvedValue(new Uint8Array(PNG_SIGNATURE));
     onTestFinished(() => made.mockRestore());
     const svg = () => new File(["<svg/>"], "logo.jpg", { type: "image/jpeg" });
-    fireEvent.paste(composer(), { clipboardData: { files: [svg()] } });
+    fireEvent.paste(composerField(), { clipboardData: { files: [svg()] } });
     await screen.findByRole("button", { name: "logo.png を削除" });
     expect(made).toHaveBeenCalledWith(
       `data:image/svg+xml;base64,${btoa("<svg/>")}`,
@@ -2210,7 +2249,7 @@ describe("images", () => {
       { words: "" },
     );
     made.mockRejectedValue(new Error("no pixels"));
-    fireEvent.paste(composer(), { clipboardData: { files: [svg()] } });
+    fireEvent.paste(composerField(), { clipboardData: { files: [svg()] } });
     await waitFor(() => expect(actions.reportFailure).toHaveBeenCalledOnce());
     expect(
       (vi.mocked(actions.reportFailure).mock.calls[0]![0] as Error).message,
@@ -2221,7 +2260,7 @@ describe("images", () => {
 
   it("leaves text pasted as text", () => {
     draw(withSession());
-    const event = fireEvent.paste(composer(), {
+    const event = fireEvent.paste(composerField(), {
       clipboardData: { files: [], getData: () => "hello" },
     });
     expect(event).toBe(true);
@@ -2296,29 +2335,25 @@ describe("the unsent draft", () => {
     type("fix");
     await settle();
     goesOn("fix the build");
-    expect(composer()).toHaveValue("fix the build");
+    expect(composerField()).toHaveValue("fix the build");
     act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS));
     expect(actions.saveDraft).toHaveBeenCalledTimes(1);
     // Written there before main heard what is typed here.
     type("fix the build now");
     goesOn("fix the tests");
     const both = "fix the tests\n\nfix the build now";
-    expect(composer()).toHaveValue(both);
+    expect(composerField()).toHaveValue(both);
     // Main's was one side's alone: told at once.
     expect(actions.saveDraft).toHaveBeenLastCalledWith(both);
     // An IME's composition is not broken off, nor what is written there lost.
     await settle();
-    fireEvent.compositionStart(composer());
+    fireEvent.compositionStart(composerField());
     goesOn("and the docs");
-    expect(composer()).toHaveValue(`and the docs\n\n${both}`);
+    expect(composerField()).toHaveValue(`and the docs\n\n${both}`);
   });
 
   it("has its pictures again, and says by name which attached one is not kept and why", async () => {
-    const image = {
-      mediaType: "image/png",
-      source: { kind: "data", base64: PNG_SIGNATURE_BASE64 },
-      label: "kept.png",
-    } as const;
+    const image = aPicture("kept.png");
     const add = vi.fn(() => Promise.resolve("上限です。"));
     const drop = vi.fn(() => Promise.resolve());
     const { actions } = draw(
@@ -2339,7 +2374,7 @@ describe("the unsent draft", () => {
     expect(actions.send).toHaveBeenCalledWith("", [image], { words: "" });
     expect(drop).not.toHaveBeenCalled();
     vi.useRealTimers();
-    fireEvent.paste(composer(), {
+    fireEvent.paste(composerField(), {
       clipboardData: {
         files: [
           new File([new Uint8Array(PNG_SIGNATURE)], "new.png", {
@@ -2366,7 +2401,7 @@ describe("the unsent draft", () => {
     fireEvent(window, new Event("beforeunload"));
     expect(actions.saveDraft).toHaveBeenLastCalledWith("two");
     type("three");
-    fireEvent.blur(composer());
+    fireEvent.blur(composerField());
     expect(actions.saveDraft).toHaveBeenLastCalledWith("three");
     type("four");
     unmount();
@@ -2394,7 +2429,7 @@ describe("the unsent draft", () => {
     answers[0]?.("look at the tests");
     await settle();
     answerDraft("look at the tests");
-    expect(composer()).toHaveValue("look at the tests\n\nand the docs");
+    expect(composerField()).toHaveValue("look at the tests\n\nand the docs");
     // Which is what main has: nothing more is said of it.
     act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS));
     expect(actions.saveDraft).not.toHaveBeenCalled();
@@ -2417,14 +2452,14 @@ describe("the unsent draft", () => {
     expect(second).toEqual([first?.[0], "and the docs"]);
     // The attachment, read before or after that: main's answer to it counts.
     answerDraft("look at the tests\n\nand the");
-    expect(composer()).toHaveValue("and the docs");
+    expect(composerField()).toHaveValue("and the docs");
     answers[0]?.("look at the tests");
     await settle();
-    expect(composer()).toHaveValue("look at the tests\n\nand the docs");
+    expect(composerField()).toHaveValue("look at the tests\n\nand the docs");
     answers[1]?.("look at the tests");
     await settle();
     act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS * 2));
-    expect(composer()).toHaveValue("look at the tests\n\nand the docs");
+    expect(composerField()).toHaveValue("look at the tests\n\nand the docs");
     expect(actions.saveDraft).not.toHaveBeenCalled();
     type("look at the tests");
     act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS));
@@ -2433,7 +2468,7 @@ describe("the unsent draft", () => {
 
   it("restored as it was is not reported again", () => {
     const { actions } = draw(withSession(), fakeActions(), false, "kept");
-    expect(composer()).toHaveValue("kept");
+    expect(composerField()).toHaveValue("kept");
     act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS * 2));
     fireEvent(window, new Event("pagehide"));
     expect(actions.saveDraft).not.toHaveBeenCalled();
@@ -2448,7 +2483,7 @@ describe("the unsent draft", () => {
       return Promise.resolve();
     });
     press("Enter", COMMAND_HELD);
-    expect(composer()).toHaveValue("");
+    expect(composerField()).toHaveValue("");
     expect(actions.saveDraft).toHaveBeenCalledTimes(1);
     expect(actions.saveDraft).toHaveBeenLastCalledWith("");
 

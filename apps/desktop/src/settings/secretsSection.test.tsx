@@ -273,10 +273,17 @@ describe("Settings ▸ シークレット", () => {
     api.save.mockRejectedValueOnce(new Refusal("この鍵を開けませんでした。"));
     choose("~/.ssh");
     fireEvent.change(field("新しいパスフレーズ"), { target: { value: VALUE } });
-    fireEvent.click(screen.getByRole("button", { name: "入れ替え" }));
+    field("新しいパスフレーズ").focus();
+    fireEvent.keyDown(field("新しいパスフレーズ"), { key: "Enter" });
+    expect(screen.getByRole("button", { name: "入れ替え" })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "この鍵を開けませんでした。",
     );
+    // To be corrected where it was typed: the keyboard never left it.
+    expect(field("新しいパスフレーズ")).toHaveFocus();
     expect(field("新しいパスフレーズ").value).toBe(VALUE);
   });
 

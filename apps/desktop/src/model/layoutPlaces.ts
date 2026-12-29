@@ -4,13 +4,15 @@
  */
 
 import type { PageId } from "./pageId.js";
-import type { LayoutRect, Size } from "./geometry.js";
+import type { LayoutRect, Size, GridSize } from "./geometry.js";
 import type {
   LayoutNode,
   LayoutTab,
+  PageInTab,
   SplitAxis,
   WorkspaceLayout,
 } from "./layoutShape.js";
+import { sizeAlong, tabOnScreen } from "./layoutShape.js";
 import { sized, splitShares } from "./layoutShares.js";
 
 /** Which way a pane is from another, or which edge a pane goes to. */
@@ -27,24 +29,19 @@ export const DIRECTION_WORDS: Readonly<Record<LayoutDirection, string>> = {
 };
 
 /** The size of a place in the tree, as a terminal takes it. */
-export const cellsOf = (place: {
-  readonly width: number;
-  readonly height: number;
-}): { readonly cols: number; readonly rows: number } => ({
+export const gridSizeOf = (place: Size): GridSize => ({
   cols: place.width,
   rows: place.height,
 });
 
 /** The terminal area of a Workspace, in cells, as its page last measured it. */
-export interface LayoutArea {
-  readonly cols: number;
-  readonly rows: number;
+export interface LayoutArea extends GridSize {
   /**
    * The fewest columns a split to the left or right may leave a pane with
    * before it stacks instead (`leavesRoom`): `PANE_LEAST_WIDTH` in the
    * cells of the page's font. Absent until a page has measured: none.
    */
-  readonly least?: { readonly cols: number };
+  readonly least?: Pick<GridSize, "cols">;
   /**
    * A cell's size in CSS pixels, in the page's font: what a fixed size
    * (`PaneFixed`, pixels) is in cells. Absent until a page has measured:
@@ -57,6 +54,12 @@ export interface LayoutArea {
 export type PaneSize =
   | { readonly cells: number }
   | { readonly percent: number };
+
+/** What a pane is made as wide and as high as; absent: as it is. */
+export interface PaneResize {
+  readonly width?: PaneSize;
+  readonly height?: PaneSize;
+}
 
 /**
  * The narrowest pane a split to the left or right leaves, in CSS pixels:
@@ -74,8 +77,7 @@ export const DEFAULT_CELL = { width: 8, height: 16 } as const;
 
 /** A cell's pixels along a split of `axis`. */
 export function cellAlong(area: LayoutArea, axis: SplitAxis): number {
-  const cell = area.cell ?? DEFAULT_CELL;
-  return axis === "row" ? cell.width : cell.height;
+  return (area.cell ?? DEFAULT_CELL)[sizeAlong(axis)];
 }
 
 /** The least a pane not fixed keeps along a split of `axis`, in cells (`splitShares`). */
@@ -95,11 +97,7 @@ export interface CellRect {
 }
 
 /** Where a pane is, as if nothing were zoomed. */
-export interface PaneCells extends CellRect {
-  readonly id: PageId;
-  /** Its tab, by index. */
-  readonly tab: number;
-}
+export interface PaneCells extends PageInTab, CellRect {}
 
 export function axisOf(direction: LayoutDirection): SplitAxis {
   return direction === "left" || direction === "right" ? "row" : "column";
@@ -184,7 +182,7 @@ export function neighbour(
   direction: LayoutDirection,
   area: LayoutArea,
 ): PageId | undefined {
-  const tab = layout.tabs[layout.active]!;
+  const tab = tabOnScreen(layout)!;
   const panes = layOut(layout, area).filter((one) => one.tab === layout.active);
   const from = panes.find((one) => one.id === tab.focused);
   if (from === undefined) return undefined;

@@ -24,6 +24,8 @@ import {
   loudnessOf,
   waveBars,
 } from "./DictationWaveform";
+import { fakeOf } from "../../model/fake.testKit";
+import { everyCanvas } from "../grid/canvas.testKit";
 
 /** The frames asked for and not yet run. */
 let frames: HandFrames;
@@ -32,31 +34,30 @@ let filled: { x: number; y: number; width: number; height: number }[] = [];
 
 /** An analyser whose input is a steady `amplitude`. */
 function fakeAnalyser(amplitude = { value: 0 }) {
-  const analyser = {
+  const analyser = fakeOf<AnalyserNode>("AnalyserNode", {
     fftSize: 1024,
     getFloatTimeDomainData: vi.fn((into: Float32Array) => {
       into.fill(amplitude.value);
     }),
-  };
-  return { analyser: analyser as unknown as AnalyserNode, amplitude };
+  });
+  return { analyser, amplitude };
 }
 
 beforeEach(() => {
   frames = new HandFrames();
   filled = [];
-  const context = {
-    setTransform() {},
-    clearRect() {
-      filled = [];
-    },
-    fillRect(x: number, y: number, width: number, height: number) {
-      filled.push({ x, y, width, height });
-    },
-    fillStyle: "",
-    globalAlpha: 1,
-  };
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-    context as unknown as CanvasRenderingContext2D,
+  everyCanvas(
+    fakeOf<CanvasRenderingContext2D>("CanvasRenderingContext2D", {
+      setTransform() {},
+      clearRect() {
+        filled = [];
+      },
+      fillRect(x: number, y: number, width: number, height: number) {
+        filled.push({ x, y, width, height });
+      },
+      fillStyle: "",
+      globalAlpha: 1,
+    }),
   );
   // A box 200 × 40.
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(200);

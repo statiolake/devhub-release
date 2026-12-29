@@ -8,6 +8,7 @@
  * decoder reads.
  */
 
+import { Place } from "../../../../model/place.js";
 import type { JsonObject, JsonValue } from "../../../../model/jsonValue.js";
 import type { Fields } from "./fields.js";
 
@@ -34,13 +35,15 @@ export type McpControl =
 			readonly enabled: boolean;
 	  };
 
+/** Where a control request's fields are, for what is wrong with one. */
+const at = Place.of("control_request.request");
+
 /** The control `request` is, its fields read by `f`; undefined for one DevHub does not write. */
 export function readControl(
 	request: JsonObject,
 	f: Fields,
 ): ClaudeControl | undefined {
-	const at = "control_request.request";
-	const text = (key: string) => f.string(request[key], `${at}.${key}`);
+	const text = (key: string) => f.string(request[key], at.at(key));
 	const subtype = text("subtype") as ClaudeControl["subtype"];
 	switch (subtype) {
 		case "initialize":
@@ -56,7 +59,10 @@ export function readControl(
 		case "background_tasks":
 			return {
 				subtype,
-				tool_use_id: f.optionalString(request.tool_use_id, `${at}.tool_use_id`),
+				tool_use_id: f.optionalString(
+					request.tool_use_id,
+					at.at("tool_use_id"),
+				),
 			};
 		case "mcp_reconnect":
 			return { subtype, serverName: text("serverName") };
@@ -64,7 +70,7 @@ export function readControl(
 			return {
 				subtype,
 				serverName: text("serverName"),
-				enabled: f.boolean(request.enabled, `${at}.enabled`),
+				enabled: f.boolean(request.enabled, at.at("enabled")),
 			};
 		default:
 			subtype satisfies never;
@@ -95,8 +101,7 @@ export type ClaudeAsk =
 
 /** What `request` asks of DevHub, its fields read by `f`; undefined for what DevHub does not answer. */
 export function readAsk(request: JsonObject, f: Fields): ClaudeAsk | undefined {
-	const at = "control_request.request";
-	const text = (key: string) => f.string(request[key], `${at}.${key}`);
+	const text = (key: string) => f.string(request[key], at.at(key));
 	const subtype = text("subtype") as ClaudeAsk["subtype"];
 	switch (subtype) {
 		case "can_use_tool": {
@@ -104,24 +109,27 @@ export function readAsk(request: JsonObject, f: Fields): ClaudeAsk | undefined {
 			return {
 				subtype,
 				tool_name: text("tool_name"),
-				input: f.object(request.input, `${at}.input`),
+				input: f.object(request.input, at.at("input")),
 				permission_suggestions:
 					suggestions === undefined || suggestions === null
 						? undefined
 						: f
-								.array(suggestions, `${at}.permission_suggestions`)
+								.array(suggestions, at.at("permission_suggestions"))
 								.map((each, index) =>
-									f.object(each, `${at}.permission_suggestions[${index}]`),
+									f.object(each, at.at("permission_suggestions").item(index)),
 								),
-				tool_use_id: f.optionalString(request.tool_use_id, `${at}.tool_use_id`),
+				tool_use_id: f.optionalString(
+					request.tool_use_id,
+					at.at("tool_use_id"),
+				),
 				decision_reason: request.decision_reason,
 			};
 		}
 		case "elicitation": {
-			const mode = f.optionalString(request.mode, `${at}.mode`);
+			const mode = f.optionalString(request.mode, at.at("mode"));
 			if (mode !== undefined && mode !== "form" && mode !== "url")
 				return f.fail(
-					`${at}.mode`,
+					at.at("mode"),
 					`"form" or "url", not ${JSON.stringify(mode)}`,
 				);
 			return {

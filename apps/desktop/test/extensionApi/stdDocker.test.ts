@@ -9,7 +9,6 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { ExtensionContext } from "../../../../packages/extension-api/devhub.js";
 import {
   act,
   composeAct,
@@ -35,13 +34,9 @@ import {
   parsePs,
 } from "../../../../packages/extension-api/std/docker/parse.js";
 import { ProgramUnavailable } from "../../../../packages/extension-api/std/exec/index.js";
+import { partContext } from "./context.testKit.js";
 
-const ctx = {
-  place: { role: "machine" },
-  workspace: {
-    info: { id: "w", label: "w", folder: "/", machine: { kind: "local" } },
-  },
-} as unknown as ExtensionContext;
+const ctx = partContext("machine");
 
 const ID = "a".repeat(64);
 const PS_ROW = {

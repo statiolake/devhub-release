@@ -15,6 +15,7 @@
  *   keyboard by itself (a browser page's question, a notice).
  */
 
+import { madeByPointer } from "./pointerDrag";
 import {
   createContext,
   useContext,
@@ -76,12 +77,12 @@ export function tellCompositions(bridge: {
   window.addEventListener("compositionend", tell, true);
 }
 
-/** The handlers of `usePressGuard`, for the element that is the question. */
 /** Whether an act now is too soon on what appeared by itself at `appeared` (`performance.now`): it was meant for what was there. */
 export function cameTooEarly(appeared: number): boolean {
   return performance.now() - appeared < TYPING_QUIET_MS;
 }
 
+/** The handlers of `usePressGuard`, for the element that is the question. */
 export interface PressGuard {
   readonly onPointerDownCapture?: (event: PointerEvent) => void;
   readonly onMouseDownCapture?: (event: MouseEvent) => void;
@@ -111,9 +112,9 @@ export function usePressGuard(byItself = true): PressGuard {
         if (early) event.stopPropagation();
       },
       onMouseDownCapture: swallow,
-      // A click the keyboard made, or a script, is no press (`detail` 0).
+      // A click the keyboard made, or a script, is no press.
       onClickCapture: (event) => {
-        if (event.detail > 0) swallow(event);
+        if (madeByPointer(event)) swallow(event);
       },
     };
   }, []);

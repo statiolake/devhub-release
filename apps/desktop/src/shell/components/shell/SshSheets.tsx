@@ -21,25 +21,24 @@ import type { SshConfigHost } from "../../../model/sshConfig";
 import { useState } from "react";
 import { usePicker } from "../../picker/PickerContext";
 import { Picker, type PickerItem } from "./Picker";
-import { searchText } from "../../../model/fuzzy";
-import { useReading } from "../../useReading";
+import { searchNames } from "../../../model/fuzzy";
+import { useReading, type PageReading } from "../../useReading";
+import { isAbsolutePath } from "../../../model/pathNames";
 
 /** The row that means "the destination typed above". */
 const CONNECT_TYPED = "devhub:ssh-connect-typed";
 /** The row that means "the folder typed above". */
 const OPEN_TYPED = "devhub:ssh-open-typed";
 
-/** A row for one machine out of `~/.ssh/config`. Its id carries the alias. */
-export const SSH_HOST_PREFIX = "devhub:ssh-host:";
-
-export function sshHostRowId(alias: string): string {
-  return `${SSH_HOST_PREFIX}${alias}`;
+/** A machine named, and the folder on it where that was named too. */
+export interface SshDestination {
+  readonly host: string;
+  readonly path?: string;
 }
 
-export function aliasFromRowId(id: string): string | undefined {
-  return id.startsWith(SSH_HOST_PREFIX)
-    ? id.slice(SSH_HOST_PREFIX.length)
-    : undefined;
+/** A row for one machine out of `~/.ssh/config`. */
+export interface SshHostRow extends PickerItem {
+  readonly alias: string;
 }
 
 /** Another machine's mark, wherever a sheet offers one. */
@@ -68,11 +67,12 @@ function hostDetail(host: SshConfigHost): string | undefined {
 /** The rows for the machines `~/.ssh/config` names. */
 export function sshHostItems(
   hosts: readonly SshConfigHost[],
-): readonly PickerItem[] {
+): readonly SshHostRow[] {
   return hosts.map((host) => ({
-    id: sshHostRowId(host.alias),
+    id: `devhub:ssh-host:${host.alias}`,
+    alias: host.alias,
     label: sshHostWords(host.alias),
-    searchText: searchText(["ssh", host.alias, hostDetail(host) ?? ""]),
+    names: searchNames(["ssh", host.alias, hostDetail(host) ?? ""]),
     detail: hostDetail(host),
     glyph: <HostGlyph />,
   }));
@@ -85,11 +85,10 @@ export function sshHostItems(
  * five minutes ago is in the list. A machine with no config answers with an
  * empty list, which is no rows — not a failure.
  */
-export function useSshHosts(): {
+export function useSshHosts(): Pick<PageReading, "failure"> & {
   readonly hosts: readonly SshConfigHost[];
   /** The config has been read. Before that, "no machines" is not yet true. */
   readonly read: boolean;
-  readonly refusal: string | undefined;
 } {
   const { listSshHosts } = usePicker();
   const [hosts, setHosts] = useState<readonly SshConfigHost[]>();
@@ -97,7 +96,7 @@ export function useSshHosts(): {
   return {
     hosts: hosts ?? NO_HOSTS,
     read: hosts !== undefined || failure !== undefined,
-    refusal: failure,
+    failure,
   };
 }
 
@@ -112,26 +111,22 @@ export function useSshHosts(): {
  * port and `[::1]` is an address: both put colons in the half before the path,
  * and a path is the only half that can contain a `/`.
  */
-export function splitDestination(typed: string): {
-  readonly host: string;
-  readonly path?: string;
-} {
+export function splitDestination(typed: string): SshDestination {
   const trimmed = typed.trim();
   const colon = trimmed.lastIndexOf(":");
   if (colon < 0) return { host: trimmed };
   const after = trimmed.slice(colon + 1);
   // `host:2222` is a port, and a port is part of the destination.
   if (after.length > 0 && /^[0-9]+$/.test(after)) return { host: trimmed };
-  if (!after.startsWith("/")) return { host: trimmed };
+  if (!isAbsolutePath(after)) return { host: trimmed };
   return { host: trimmed.slice(0, colon), path: after };
 }
 
 /**
  * Where the folder field starts.
  *
- * `~` is not it, however much it looks like the right default: the path
- * travels into `vscode-remote://ssh-remote+<host>/<path>` and is resolved on
- * the far side literally, so a stored `~` would name a directory *called* `~`.
+ * `~` is not it, however much it looks like the right default: a Workspace's
+ * folder is an absolute path (`splitDestination`), which nothing expands.
  * The remote home is a fact only the machine knows, and DevHub has not
  * connected to it yet — so the field starts at the best guess it can make
  * honestly, which is a home directory under the user the destination names,
@@ -144,7 +139,7 @@ export function defaultRemoteFolder(host: SshConfigHost | undefined): string {
 
 export interface SshDestinationSheetProps {
   readonly step?: number;
-  readonly onChoose: (host: string, path: string | undefined) => void;
+  readonly onChoose: (destination: SshDestination) => void;
   readonly onCancel: () => void;
 }
 
@@ -157,9 +152,9 @@ export function SshDestinationSheet({
   onChoose,
   onCancel,
 }: SshDestinationSheetProps) {
-  const { hosts, read, refusal } = useSshHosts();
+  const { hosts, read, failure } = useSshHosts();
   return (
-    <Picker
+    <Picker<SshHostRow | PickerItem>
       preview="none"
       title="SSH で接続"
       question={undefined}
@@ -170,7 +165,7 @@ export function SshDestinationSheet({
       // it names, and the empty state below says something quite definite. The
       // typed destination is available throughout either way.
       waiting={read ? undefined : "SSH の設定を読み込み中…"}
-      problem={refusal}
+      problem={failure}
       pinned={[
         {
           id: CONNECT_TYPED,
@@ -183,13 +178,11 @@ export function SshDestinationSheet({
       emptyNoItems="SSH 設定にマシンがありません。上に user@host を入力してください。"
       emptyNoMatch="SSH 設定に一致するマシンはありません。"
       onChoose={(choice) => {
-        const alias = aliasFromRowId(choice.id);
-        if (alias !== undefined) {
-          onChoose(alias, undefined);
+        if ("alias" in choice.row) {
+          onChoose({ host: choice.row.alias });
           return;
         }
-        const { host, path } = splitDestination(choice.query);
-        onChoose(host, path);
+        onChoose(splitDestination(choice.query));
       }}
       onCancel={onCancel}
     />

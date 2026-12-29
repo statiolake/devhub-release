@@ -5,16 +5,17 @@
  * person's own edits.
  */
 
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
+import { contextText } from "../../model/modelContext.js";
 import { noPurposeProfile } from "../../model/orchestratorPurposes.js";
 import { OneByOne } from "./oneByOne.js";
 import { sameJson } from "../../model/jsonValue.js";
 import { leaderLeftAlone } from "./leaderRoom.js";
-import { shortId } from "../../model/idNames.js";
+import { agentMark } from "../../model/idNames.js";
 import type { AgentId } from "../../model/ids.js";
 import { escalationRef } from "../../model/raised.js";
 import type { Agent } from "../../model/agent.js";
 import type { DirectTalk } from "./directTalk.js";
-import { directEnterMessage, directLeaveMessage } from "./memberMessages.js";
 import { failureText, reasonOf } from "../../model/failure.js";
 import { EscalationError } from "../../model/escalationChecks.js";
 import type { Escalation } from "../../model/escalations.js";
@@ -22,8 +23,7 @@ import { NetworkWatch } from "./networkWatch.js";
 import type { TaskStore } from "./taskStore.js";
 import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
 import { OrchestratorModeControl } from "./mode.js";
-import type { RouterMessage } from "./forks.js";
-import { contextOfKey } from "../../model/contextKey.js";
+import type { AgentMessage } from "./forks.js";
 import {
 	lessonPrompt,
 	lessonReplyOf,
@@ -40,7 +40,8 @@ import {
 import { withAdded } from "../../model/injectedTexts.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 
-export interface LeaderMemoryPorts {
+export interface LeaderMemoryPorts
+	extends Pick<OrchestratorLoop, "now" | "leader" | "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
@@ -58,12 +59,7 @@ export interface LeaderMemoryPorts {
 	>;
 	readonly network: NetworkWatch;
 	readonly mode: OrchestratorModeControl;
-	readonly now: () => number;
-	/** The main leader, when there is one. */
-	readonly leader: () => AgentId | undefined;
 	readonly directTalk: () => DirectTalk;
-	/** What was learned or edited is to be looked at by the loop. */
-	readonly observe: () => void;
 }
 
 /**
@@ -76,37 +72,31 @@ export class LeaderMemory {
 
 	/**
 	 * DevHub's and the orchestrator's message to `agentId`: none reaches an
-	 * agent in direct talk but direct talk's own notices.
+	 * agent in direct talk but direct talk's own notice (`ofDirectTalk`).
 	 */
 	deliver(
 		agentId: AgentId,
-		message: string | RouterMessage,
-		pictures: readonly string[] = [],
+		message: AgentMessage,
+		options: { readonly ofDirectTalk?: true } = {},
 	): WordsOutcome | Promise<WordsOutcome> {
-		// Words alone are DevHub's events; anything else comes with its
-		// origin (`RouterMessage`).
-		const { text, origin } =
-			typeof message === "string"
-				? { text: message, origin: undefined }
-				: message;
 		if (
 			this.ports.directTalk().isDirectTalk(agentId) &&
-			!text.startsWith(directEnterMessage()) &&
-			text !== directLeaveMessage()
+			options.ofDirectTalk !== true
 		) {
 			this.ports.host.log(
-				`[devhub] agent=${shortId(agentId)} is in direct talk: a message to it held back`,
+				`[devhub] ${agentMark(agentId)} is in direct talk: a message to it held back`,
 			);
 			// Never sent: a router turn on it is lost (`ForkPool`).
 			return Promise.resolve({ kind: "failed" });
 		}
 		const memory =
-			origin === "person-words" ? undefined : this.#memoryFor(agentId);
-		const sent = memory === undefined ? text : withAdded(text, memory.text);
-		const taken =
-			origin === undefined
-				? this.ports.host.deliver(agentId, sent, pictures)
-				: this.ports.host.deliver(agentId, sent, pictures, origin);
+			message.origin === "person-words" ? undefined : this.#memoryFor(agentId);
+		const taken = this.ports.host.deliver(
+			agentId,
+			memory === undefined
+				? message
+				: { ...message, text: withAdded(message.text, memory.text) },
+		);
 		if (memory !== undefined) this.#memoryGivenOnce(memory.next, taken);
 		return taken;
 	}
@@ -115,9 +105,9 @@ export class LeaderMemory {
 	#checked(leader: AgentId) {
 		const { store, host } = this.ports;
 		const lessons = store.lessons();
-		const key = host.agent(leader)?.reading.contextKey;
-		const check = memoryCheck(store.memoryGiven(), leader, key, lessons);
-		return { lessons, key, check };
+		const now = host.agent(leader)?.reading.modelContext;
+		const check = memoryCheck(store.memoryGiven(), leader, now, lessons);
+		return { lessons, now, check };
 	}
 
 	/**
@@ -132,13 +122,13 @@ export class LeaderMemory {
 		agentId: AgentId,
 	): { readonly text: string; readonly next: MemoryGiven } | undefined {
 		if (agentId !== this.ports.leader()) return undefined;
-		const { lessons, key, check } = this.#checked(agentId);
+		const { lessons, now, check } = this.#checked(agentId);
 		if (check.due === undefined) {
 			this.ports.store.setMemoryGiven(check.next);
 			return undefined;
 		}
 		this.ports.host.log(
-			`[memory] the leader's memory (${String(lessons.length)} lines) goes to the main leader (${check.due}, context ${key ?? "unknown"})`,
+			`[memory] the leader's memory (${String(lessons.length)} lines) goes to the main leader (${check.due}, context ${now === undefined ? "unknown" : contextText(now)})`,
 		);
 		return {
 			text: memoryGiving(lessons, { ...check, due: check.due }),
@@ -164,31 +154,28 @@ export class LeaderMemory {
 			leaderLeftAlone(this.ports, router)
 		)
 			return;
-		const key = agents.find((one) => one.id === router)?.reading.contextKey;
-		if (key === undefined || contextOfKey(key).session === undefined) return;
+		const now = agents.find((one) => one.id === router)?.reading.modelContext;
+		if (now?.session === undefined) return;
 		const store = this.ports.store;
 		const lessons = store.lessons();
-		const check = memoryCheck(store.memoryGiven(), router, key, lessons);
+		const check = memoryCheck(store.memoryGiven(), router, now, lessons);
 		if (check.due === undefined) {
 			store.setMemoryGiven(check.next);
 			return;
 		}
 		if (check.due === "context") return;
-		const attempt = `${key} ${memoryDigest(lessons)}`;
+		const attempt = `${contextText(now)} ${memoryDigest(lessons)}`;
 		if (this.#memoryRefused === attempt) return;
 		this.ports.host.log(
-			`[memory] the leader's memory (${String(lessons.length)} lines) goes to the main leader as a message of its own (${check.due}, context ${key})`,
+			`[memory] the leader's memory (${String(lessons.length)} lines) goes to the main leader as a message of its own (${check.due}, context ${contextText(now)})`,
 		);
 		this.#memoryGiving = true;
-		const taken = this.ports.host.deliver(
-			router,
-			memoryNotice(
+		const taken = this.ports.host.deliver(router, {
+			text: memoryNotice(
 				memoryGiving(lessons, { ...check, due: check.due }),
 				check.due,
 			),
-			[],
-			"event",
-		);
+		});
 		this.#memoryGivenOnce(check.next, taken, () => {
 			this.#memoryRefused = attempt;
 		});
@@ -226,7 +213,6 @@ export class LeaderMemory {
 		const store = this.ports.store;
 		const before = store.memoryGiven();
 		store.setMemoryGiven(next);
-		if (!(taken instanceof Promise)) return;
 		const notTaken = (): void => {
 			refused?.();
 			if (!sameJson(store.memoryGiven(), next)) return;
@@ -237,7 +223,7 @@ export class LeaderMemory {
 		};
 		// A failed send is the caller's to say (it has the same promise);
 		// here it only means the memory was not given.
-		void taken.then(({ kind }) => {
+		void Promise.resolve(taken).then(({ kind }) => {
 			if (kind !== "written") notTaken();
 		}, notTaken);
 	}

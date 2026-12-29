@@ -3,12 +3,12 @@
  * sent, and their bytes as they go.
  */
 
+import { useSame } from "../useSame";
 import type { SentImage } from "../../model/conversation";
 import type { PictureUpload } from "../../ipc/orchestrator";
 import { useCallback, useMemo, useState } from "react";
 import {
   draftKey,
-  keyedDraft,
   type BoardDraftFor,
   type DraftPicture,
 } from "../../model/draft";
@@ -35,9 +35,7 @@ export function uploadOf(image: SentImage): PictureUpload {
  * (`useDraftPictures`).
  */
 export function usePictures(of: BoardDraftFor) {
-  const key = draftKey(of);
-  // The same draft for as long as it is of the same, however it is put.
-  const its = useMemo(() => keyedDraft(key)!, [key]);
+  const its = useSame(of, draftKey);
   const place = useMemo(() => draftPicturePlace(its), [its]);
   const inBook = useCallback(() => draftHere(its).pictures, [its]);
   const remember = useCallback(

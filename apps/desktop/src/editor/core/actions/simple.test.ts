@@ -127,6 +127,9 @@ describe("r", () => {
     vim("a|bc").keys("r<CR>").is("a\n|c");
     vim("|abc").keys("2r<CR>").is("\n|c");
     vim("ab|c").keys("r<CR>").is("ab\n|");
+    // 'autoindent', as Neovim: the indent goes on, the blanks after are taken
+    vim("  ab|, cd").keys("r<CR>").is("  ab\n | cd");
+    vim("  ab|c").keys("r<CR>").is("  ab\n|");
   });
 
   it("N cursors: every cursor replaces its own, and one failing fails all", () => {

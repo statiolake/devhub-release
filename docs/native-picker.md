@@ -26,7 +26,7 @@ and the Editor's pickers alike. Not lists that look alike: one component
   and for runs, a term in a path's basename above one that needs its
   folders. Main's workspace search, the command line's completion and the
   composers' slash commands score with it too.
-- **The search text** is a candidate's names, one per line (`searchText`):
+- **What is matched** is a candidate's names (`searchNames`):
   a folder is its path and what the Sidebar calls it, an Agent its name and
   its Workspace's. Each term matches the name it matches best.
 - **The English name** (`english`): a row whose label is DevHub's own

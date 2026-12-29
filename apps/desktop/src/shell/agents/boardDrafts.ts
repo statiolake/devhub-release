@@ -4,15 +4,11 @@
  * of the board is drawn, and each field tells main what is in it from then on.
  */
 
+import { useSame } from "../useSame";
 import { failureStack } from "../../model/failure";
 import { Listeners } from "../../model/listeners";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import {
-  draftKey,
-  isBoardDraft,
-  keyedDraft,
-  type BoardDraftFor,
-} from "../../model/draft";
+import { draftKey, isBoardDraft, type BoardDraftFor } from "../../model/draft";
 import { picturesNow, draftPicturePlace } from "../draftPictures";
 import { draftHere, picturesAttached, wordsWritten } from "../draftBook";
 import { draftPlaceOf, useDraftReport } from "../draftReport";
@@ -35,7 +31,7 @@ function hear(): void {
   if (hearing) return;
   hearing = true;
   shellBridge().onDraftElsewhere(({ of, words }) => {
-    if (isBoardDraft(of) && memory.told) wordsWritten(draftKey(of), words);
+    if (isBoardDraft(of) && memory.told) wordsWritten(of, words);
   });
   shellBridge().onDraftPictures(({ of, ids }) => {
     if (!isBoardDraft(of) || !memory.told) return;
@@ -90,10 +86,9 @@ export function useBoardDraft(
 ): ReturnType<typeof useDraftReport> {
   const reportFailure = useAgentsPart("reportFailure");
   const [known] = useState(words);
-  const key = draftKey(of);
-  // The same place for as long as it is the same draft, however it is put.
-  const place = useMemo(() => draftPlaceOf(keyedDraft(key)!), [key]);
-  return useDraftReport(key, words, known, place.save, reportFailure, {
+  const its = useSame(of, draftKey);
+  const place = useMemo(() => draftPlaceOf(its), [its]);
+  return useDraftReport(its, words, known, place.save, reportFailure, {
     heard: place.heard,
     take: (text) => {
       take(text);

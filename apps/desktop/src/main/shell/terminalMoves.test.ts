@@ -1,28 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
 import { AppModel } from "../../model/appModel.js";
-import { Workspace } from "../../model/workspace.js";
 import { agentId, workspaceId } from "../../model/ids.js";
-import { workspaceLocation } from "../../model/location.js";
 import { codex, addRunningAgent } from "../../model/agents.testKit.js";
-import type { LiveAgentSession } from "../agent/sessions.js";
 import { TerminalMoves } from "./terminalMoves.js";
 import { bothRead, Refusal } from "../../model/refusal.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import { localWorkspace } from "../../model/workspaces.testKit.js";
 
 const WORKSPACE = workspaceId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
 const AGENT = agentId("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
 
 /** A Codex Agent an earlier DevHub ran in a terminal, whose move fails until `there`. */
 function terminalAgent() {
-	const model = new AppModel(
-		new Workspace(
-			WORKSPACE,
-			workspaceLocation({ kind: "local", path: "/srv/api" }),
-		),
-	);
+	const model = new AppModel(localWorkspace("/srv/api", WORKSPACE));
 	addRunningAgent(model, WORKSPACE, AGENT, codex);
-	const live = [{ agentId: AGENT, runs: "cli" } as unknown as LiveAgentSession];
+	const live = [
+		{ agentId: AGENT, workspaceId: WORKSPACE, runs: "cli" as const, title: "" },
+	];
 	const changed = vi.fn();
 	const startAgain = vi.fn(() => Promise.resolve());
 	/** Its host's files are there: nothing to move. */
@@ -74,9 +69,9 @@ describe("an Agent an earlier DevHub ran in a terminal", () => {
 		const { moves, live, changed, startAgain, answer } = terminalAgent();
 		moves.takeOver(THIS_MACHINE, live);
 		expect(moves.inRound(AGENT, true)).toEqual({ failure: undefined });
-		await expect(moves.movedOver(THIS_MACHINE, AGENT)).rejects.toThrow(
-			"no answer",
-		);
+		await expect(
+			moves.movedOver({ machine: THIS_MACHINE, agentId: AGENT }),
+		).rejects.toThrow("no answer");
 		expect(moves.inRound(AGENT, true)).toMatchObject({
 			failure: {
 				code: "conversation_not_moved",
@@ -86,7 +81,7 @@ describe("an Agent an earlier DevHub ran in a terminal", () => {
 
 		answer();
 		moves.retry(AGENT);
-		await moves.movedOver(THIS_MACHINE, AGENT);
+		await moves.movedOver({ machine: THIS_MACHINE, agentId: AGENT });
 		await moves.untilMoved(AGENT);
 		expect(moves.inRound(AGENT, true)).toBeUndefined();
 		expect(changed).toHaveBeenCalledTimes(3);

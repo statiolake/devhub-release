@@ -14,7 +14,7 @@ import { editorOptions } from "./options";
 describe("scanLine", () => {
   it("marks NBSP by default", () => {
     expect(scanLine("a\u00a0b")).toEqual([
-      { from: 1, to: 2, kind: "nbsp", codePoint: 0xa0 },
+      { start: 1, end: 2, kind: "nbsp", codePoint: 0xa0 },
     ]);
   });
 
@@ -31,6 +31,22 @@ describe("scanLine", () => {
     ]);
   });
 
+  it("marks tag characters, but for the flags drawn with them", () => {
+    const tags = (s: string) =>
+      Array.from(s, (c) =>
+        String.fromCodePoint(0xe0000 + c.charCodeAt(0)),
+      ).join("");
+    const flag = (region: string) => `🏴${tags(region)}\u{e007f}`;
+    expect(scanLine(`a${tags("h")}b`)).toEqual([
+      { start: 1, end: 3, kind: "zerowidth", codePoint: 0xe0068 },
+    ]);
+    for (const region of ["gbeng", "gbsct", "gbwls"])
+      expect(scanLine(`x ${flag(region)} y`)).toEqual([]);
+    expect(scanLine(flag("run"))).toHaveLength(4);
+    expect(scanLine(`${flag("gbeng")}${tags("x")}`)).toHaveLength(1);
+    expect(scanLine("❤️ 葛\u{e0100} 🏴")).toEqual([]);
+  });
+
   it("leaves ordinary text, tabs, spaces and Japanese alone", () => {
     expect(scanLine("plain\ttext with spaces")).toEqual([]);
     expect(scanLine("日本語のテキスト、「括弧」ー！？")).toEqual([]);
@@ -39,7 +55,7 @@ describe("scanLine", () => {
 
   it("marks U+3000 only under 'list'", () => {
     expect(scanLine("\u3000x", "list")).toEqual([
-      { from: 0, to: 1, kind: "ideographic", codePoint: 0x3000 },
+      { start: 0, end: 1, kind: "ideographic", codePoint: 0x3000 },
     ]);
     expect(scanLine("\u3000x", "on")).toEqual([]);
   });

@@ -1,5 +1,6 @@
 /** Every step and every cause there is (`wait.ts`), for the tests that hold of each. */
 
+import { linkId } from "./github.js";
 import type { Cause, NextStep } from "./wait.js";
 
 const WITHOUT_MORE: Readonly<Record<Exclude<NextStep["kind"], "tell">, true>> =
@@ -30,5 +31,5 @@ export const CAUSES: readonly Cause[] = [
   { kind: "no_leader" },
   { kind: "no_profile" },
   { kind: "github" },
-  { kind: "card", key: "example/app#7" },
+  { kind: "card", key: linkId("example/app#7") },
 ];

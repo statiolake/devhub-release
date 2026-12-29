@@ -16,7 +16,7 @@
 
 import { byName } from "../../model/nameOrder.js";
 import type { OrchestratorConfig } from "../../model/configTables/orchestrator.js";
-import { parseInterval } from "../../model/interval.js";
+import { settledInterval } from "../../model/interval.js";
 import type { OrchestratorEvent } from "./events.js";
 import type { Clock } from "../../model/clock.js";
 
@@ -36,10 +36,8 @@ export interface TimerPorts {
 	readonly after: Clock["after"];
 }
 
-interface Running {
-	readonly interval: string;
+interface Running extends Pick<TimerView, "interval" | "source"> {
 	readonly ms: number;
-	readonly source: "settings";
 	nextAt: number;
 	stop: () => void;
 }
@@ -54,11 +52,8 @@ export class OrchestratorTimers {
 	}
 
 	/** What should run: the settings' timers. */
-	#wanted(): Map<string, { interval: string; source: Running["source"] }> {
-		const wanted = new Map<
-			string,
-			{ interval: string; source: Running["source"] }
-		>();
+	#wanted(): Map<string, Pick<Running, "interval" | "source">> {
+		const wanted = new Map<string, Pick<Running, "interval" | "source">>();
 		for (const timer of this.ports.defaults())
 			wanted.set(timer.name, { interval: timer.interval, source: "settings" });
 		return wanted;
@@ -80,8 +75,7 @@ export class OrchestratorTimers {
 		}
 		for (const [name, want] of wanted) {
 			if (this.#running.has(name)) continue;
-			const ms = parseInterval(want.interval);
-			if (ms === undefined) continue;
+			const ms = settledInterval(want.interval);
 			const running: Running = {
 				interval: want.interval,
 				ms,

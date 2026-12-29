@@ -49,6 +49,10 @@ export const NO_SERVER: ServerLook = {
 	windows: [],
 };
 
+/** Whether a server answered this look. */
+export const serverRuns = (look: Pick<ServerLook, "serverPid">): boolean =>
+	look.serverPid !== NO_SERVER.serverPid;
+
 /**
  * The server's protocol marker and its pid.
  *

@@ -2,8 +2,10 @@ import { aBrowserTabId } from "../../model/ids.testKit.js";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { EVERY_SITE } from "../../model/site.js";
 import { describe, expect, it } from "vitest";
 import {
+	askedFor,
 	DocumentGuard,
 	LockedPage,
 	SiteTouches,
@@ -451,6 +453,8 @@ describe("what an Agent did to a tab's document", () => {
 			keepTouchedSite: (site: string, touched: TouchedSite) => {
 				kept[site] = touched;
 			},
+			touchesUnread: () => undefined,
+			touchesCleared: () => undefined,
 		};
 		const first = new SiteTouches();
 		first.rememberedIn(file);
@@ -462,6 +466,27 @@ describe("what an Agent did to a tab's document", () => {
 		expect(kept).toEqual({
 			"example.com": { what: "x", at: 1, origins: ["https://b.example.com"] },
 		});
+	});
+
+	it("is any site's once what was remembered does not read", () => {
+		const sites = new SiteTouches();
+		sites.rememberedIn({
+			touchedSites: () => ({}),
+			keepTouchedSite: () => undefined,
+			touchesUnread: () => 7,
+			touchesCleared: () => undefined,
+		});
+		const touch = new DocumentGuard(
+			() => 0,
+			page(() => "https://example.com/", false, sites),
+		).touched();
+		expect(touch).toEqual({
+			what: "unread",
+			at: 7,
+			asks: true,
+			clears: EVERY_SITE,
+		});
+		expect(askedFor(touch!)).toContain("記録を DevHub が読めなくなった");
 	});
 
 	it("is of every host of the site, and of no stranger's under the same suffix", () => {
@@ -477,7 +502,7 @@ describe("what an Agent did to a tab's document", () => {
 			).touched();
 		expect(touched("https://b.co.de/")).toMatchObject({
 			asks: true,
-			site: "co.de",
+			clears: "co.de",
 		});
 		expect(touched("https://b.glitch.me/")).toBeUndefined();
 		// A cookie of the suffix itself reaches them all.
@@ -486,6 +511,7 @@ describe("what an Agent did to a tab's document", () => {
 			what: "y",
 			at: 2,
 			asks: true,
+			clears: EVERY_SITE,
 		});
 	});
 
@@ -502,6 +528,8 @@ describe("what an Agent did to a tab's document", () => {
 				if (touched === undefined) delete kept[site];
 				else kept[site] = touched;
 			},
+			touchesUnread: () => undefined,
+			touchesCleared: () => undefined,
 		});
 		expect(sites.of("b.co.de")).toEqual({
 			what: "x",
@@ -530,7 +558,10 @@ describe("what an Agent did to a tab's document", () => {
 		guard.agentCommand("Runtime.evaluate");
 		expect(sites.cleared("example.com", before)).toBe(false);
 		goes("https://example.com/");
-		expect(guard.touched()).toMatchObject({ asks: true, site: "example.com" });
+		expect(guard.touched()).toMatchObject({
+			asks: true,
+			clears: "example.com",
+		});
 		// A page kept whole from before goes on with what was in it.
 		goes("about:blank");
 		expect(sites.cleared("example.com", sites.times("example.com"))).toBe(true);

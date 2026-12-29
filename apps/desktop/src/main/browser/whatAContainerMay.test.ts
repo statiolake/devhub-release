@@ -6,20 +6,19 @@
  * the diff.
  */
 
-import type { BrowserTabId } from "../../model/browserTabId.js";
 import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import type { BrowserGrant } from "../../model/grants.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { AgentBrowser } from "./agentBrowser.js";
 import { BrowserComments, type CommentsPorts } from "./browserComments.js";
-import { hostFor, noCredentials } from "./browserHost.testKit.js";
+import { hostFor, noCredentials, holding } from "./browserHost.testKit.js";
 import { CdpSession } from "./cdpEndpoint.js";
-import { browser, type FakeContents } from "./containers.testKit.js";
+import { browser, fakePage } from "./containers.testKit.js";
 import { BrowserDriver } from "./driver.js";
 import { NotAllowed } from "./policy.js";
 import { SiteZoom } from "./siteZoom.js";
-import type { BrowserTab } from "./types.js";
+import type { BrowserTab, WorkspaceBrowser } from "./types.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
 vi.mock("../electron.js", () => ({ electron: {} }));
@@ -69,28 +68,20 @@ async function oneTab(kind: Kind) {
 				container: impl.containers.ofFolder(FOLDER),
 			}),
 	}[kind]();
-	(tab.contents as unknown as FakeContents).url = URL_OF;
+	fakePage(tab).url = URL_OF;
 	return { ...made, tab };
 }
 
 /** A host whose one browser is `made`'s, its kept profile that one's. */
 function hostOf(made: Awaited<ReturnType<typeof oneTab>>) {
 	const host = hostFor(makeTempDir("devhub-container-"));
-	const inside = host as unknown as {
-		browsers: Map<string, unknown>;
-		profiles: { keptSession: unknown };
-		ports: { closedPages: () => unknown };
-		knownAddresses(workspace: string, tab: BrowserTabId): { from: string }[];
-		keep(workspace: string): void;
-		file: { tabs(workspace: string): { urls: readonly string[] } | undefined };
-	};
-	inside.browsers.set("w1", made.impl);
-	inside.profiles.keptSession = made.full;
-	inside.ports.closedPages = () => [
+	holding(host, made.impl);
+	host["profiles"]["keptSession"] = made.full;
+	vi.spyOn(host["ports"], "closedPages").mockReturnValue([
 		{ url: "https://closed.example.com/", title: "" },
-	];
+	]);
 	vi.spyOn(host, "publish").mockImplementation(() => undefined);
-	return { host, inside };
+	return { host };
 }
 
 const word = (yes: boolean) => (yes ? "yes" : "no");
@@ -98,10 +89,10 @@ const word = (yes: boolean) => (yes ? "yes" : "no");
 /** Where a tab opened beside it goes: its own container, or another. */
 function whereBeside(
 	beside: BrowserTab,
-	{ tab, full }: { readonly tab: BrowserTab; readonly full: unknown },
+	{ tab, full }: { readonly tab: BrowserTab; readonly full: Electron.Session },
 ): string {
 	if (beside.contents.session === tab.contents.session) return "the same";
-	return (beside.contents.session as unknown) === full
+	return beside.contents.session === full
 		? "the full session"
 		: "a new secret one";
 }
@@ -186,7 +177,7 @@ async function answers(kind: Kind): Promise<Record<string, string>> {
 	}
 	{
 		const made = await oneTab(kind);
-		const { host, inside } = hostOf(made);
+		const { host } = hostOf(made);
 		void host.questions.askPermission(
 			made.tab.contents,
 			["camera"],
@@ -201,13 +192,13 @@ async function answers(kind: Kind): Promise<Record<string, string>> {
 			host.closedPage(aWorkspaceId("w1"), made.tab.id) !== undefined,
 		);
 		said["closed pages are offered in its address"] = word(
-			inside
-				.knownAddresses("w1", made.tab.id)
-				.some((one) => one.from === "closed"),
+			host["knownAddresses"](aWorkspaceId("w1"), made.tab.id).some(
+				(one) => one.from === "closed",
+			),
 		);
-		inside.keep("w1");
+		host["keep"](aWorkspaceId("w1"));
 		said["it is made again at the next start"] = word(
-			(inside.file.tabs("w1")?.urls ?? []).length > 0,
+			(host["file"].tabs(aWorkspaceId("w1"))?.urls ?? []).length > 0,
 		);
 	}
 	{
@@ -223,13 +214,9 @@ async function answers(kind: Kind): Promise<Record<string, string>> {
 				folder: "/nowhere",
 			}),
 		);
-		const inside = comments as unknown as Record<string, unknown> & {
-			picked(workspace: string, tab: BrowserTab, node: number): Promise<void>;
-			begin(workspace: string, pick: unknown): Promise<void>;
-		};
-		inside["picture"] = () => Promise.resolve(undefined);
-		inside["rearm"] = () => Promise.resolve();
-		inside["ensureTimer"] = () => undefined;
+		comments["picture"] = () => Promise.resolve(undefined);
+		comments["rearm"] = () => Promise.resolve();
+		comments["ensureTimer"] = () => undefined;
 		const mux = {
 			guard: tab.mux.guard,
 			devhub: () => Promise.resolve({}),
@@ -237,63 +224,70 @@ async function answers(kind: Kind): Promise<Record<string, string>> {
 			client: () => ({ send: () => Promise.resolve({}) }),
 		};
 		const pickable = Object.create(tab, { mux: { value: mux } }) as BrowserTab;
-		await inside.picked("w1", pickable, 1);
+		await comments["picked"](aWorkspaceId("w1"), pickable, 1);
 		const [comment] = comments.list(aWorkspaceId("w1"));
 		expect(comment).toBeDefined();
 		said["a comment on it is written to disk"] = word(comment!.secret !== true);
-		said["an element of it is handed to an extension"] = await inside
-			.begin("w1", {
-				title: "x",
-				resolve: () => undefined,
-				reject: () => undefined,
-			})
-			.then(
-				() => "yes",
-				(why: Error) => (why.message.includes("何も渡しません") ? "no" : "yes"),
-			);
+		said["an element of it is handed to an extension"] = await comments[
+			"begin"
+		](aWorkspaceId("w1"), {
+			title: "x",
+			resolve: () => undefined,
+			reject: () => undefined,
+		}).then(
+			() => "yes",
+			(why: Error) => (why.message.includes("何も渡しません") ? "no" : "yes"),
+		);
 		comments.stopPicking(aWorkspaceId("w1"));
 	}
 	{
 		const { impl, tab, cleared } = await oneTab(kind);
-		const where = impl as unknown as {
-			whereTo(container: unknown, url: string): string;
-		};
 		said["it goes to a file"] = word(
-			where.whereTo(tab.container, "file:///src/site/a.html") === "go",
+			impl["whereTo"](tab.container, "file:///src/site/a.html") === "go",
 		);
 		impl.closeTab(tab.id);
 		said["it is wiped with its last tab"] = word(cleared.length > 0);
 	}
 	{
 		const { impl, tab } = await oneTab(kind);
-		const driver = new BrowserDriver(impl as never, () => [], noCredentials);
-		const inside = driver as unknown as {
-			tabsAnswer(): { message: string; data: { tabs: object[] } };
-			answer: unknown;
-			newTab(...asked: unknown[]): Promise<object>;
-		};
-		const { message, data } = inside.tabsAnswer();
+		const driver = new BrowserDriver(
+			fakeOf<WorkspaceBrowser>("WorkspaceBrowser", {
+				tabs: () => impl.tabs(),
+				isOnScreen: () => true,
+				openTab: () => Promise.resolve(tab),
+				control: { offReason: () => undefined },
+				onTabClosed: () => () => undefined,
+				onDialog: () => () => undefined,
+			}),
+			() => [],
+			noCredentials,
+		);
+		const { message, data } = driver["tabsAnswer"]();
 		said["listed as"] = message.split("\n").at(-1)!;
-		const { incognito, container, containerName, folder } = data
-			.tabs[0] as Record<string, unknown>;
+		const { incognito, container, containerName, folder } = (
+			data["tabs"] as Record<string, unknown>[]
+		)[0]!;
 		said["listed in JSON as"] = JSON.stringify({
 			incognito,
 			container,
 			containerName,
 			folder,
 		});
-		inside.answer = (_: unknown, words: () => string, more: object) => ({
-			said: words(),
-			...more,
+		driver["answer"] = (_tab, words, more) =>
+			Promise.resolve({
+				message: typeof words === "function" ? words() : String(words),
+				data: more,
+			});
+		const opened = await driver["newTab"](URL_OF, false, false, {
+			unkept: () => undefined,
+			on: () => undefined,
+			about: () => undefined,
+			unheeded: () => undefined,
 		});
-		vi.spyOn(impl, "openTab").mockResolvedValue(tab);
-		Object.assign(impl, { control: { offReason: () => undefined } });
-		said["opened, in JSON, as"] = JSON.stringify(
-			await inside.newTab(URL_OF, false, false, {
-				unkept: () => undefined,
-				on: () => undefined,
-			}),
-		);
+		said["opened, in JSON, as"] = JSON.stringify({
+			said: opened.message,
+			...opened.data,
+		});
 	}
 	return said;
 }

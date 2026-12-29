@@ -20,15 +20,24 @@
  */
 
 import type { EditorNoticeWire } from "../../ipc/editor";
+import { firstSaid } from "../../model/cutText";
 import { buttonOf, type Notice, type NoticeAction } from "../../model/notice";
-import { plainText } from "./feedback";
 
 /** How many events' buttons are kept: an old event's press is no longer heard. */
 const EVENTS_KEPT = 50;
 
 /** Where the notices go: main's board (`EditorBridge.reportEditorNotice`). */
 export interface EditorNoticePort {
+  /**
+   * An error or a warning: the Editor's own (`E…` on what the person
+   * typed, a file it could not open), a language server's or an
+   * extension's. A buffer's file facts (a file that changed on disk, a
+   * write that failed) are its window's page notices instead
+   * (`EditorPagePorts.declareNotices`). Only what is not an error stays in
+   * the status bar (`say`).
+   */
   report(notice: EditorNoticeWire): void;
+  /** The fact `key` no longer holds. */
   resolve(key: string): void;
 }
 
@@ -77,12 +86,11 @@ export class EditorNotices {
 }
 
 /**
- * An error a command said, as a notice: its words without Vim's code
- * (`plainText`), and the lines after the first (a multi-line error) as the
- * detail.
+ * An error a command said, as a notice: its first line that
+ * says something, and the others (a multi-line error) as the detail.
  */
 export function errorNotice(text: string): Notice {
-  const rest = text.split("\n").slice(1).join("\n");
-  const summary = plainText(text);
+  const rest = text.trimStart().split("\n").slice(1).join("\n");
+  const summary = firstSaid(text);
   return rest === "" ? { summary } : { summary, detail: rest };
 }

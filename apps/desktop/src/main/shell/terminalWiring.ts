@@ -14,8 +14,12 @@
  * the runtime's targets.
  */
 
-import { isTerminalOf } from "../pty/ptyServer.js";
-import type { MachineId } from "../../model/machineId.js";
+import {
+	isTerminalOf,
+	type PtyInfo,
+	type PtyProcesses,
+} from "../pty/ptyServer.js";
+import { THIS_MACHINE, type MachineId } from "../../model/machineId.js";
 import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
 import { type Reason, reasonIn, Refusal } from "../../model/refusal.js";
 import {
@@ -27,6 +31,7 @@ import {
 import {
 	registerTerminalService,
 	type TerminalService,
+	type TerminalServiceOptions,
 } from "../terminal/service.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { Workspace } from "../../model/workspace.js";
@@ -38,12 +43,11 @@ import {
 	TerminalFailure,
 	pageOfSurface,
 } from "../../ipc/terminal.js";
-import { localRuntime, runtimeById } from "../runtime/registry.js";
+import { runtimeById } from "../runtime/registry.js";
 import {
 	TerminalRuntimes,
 	type TerminalRuntimesOptions,
 } from "../terminal/terminalRuntimes.js";
-import type { PtyInfo, PtyProcesses } from "../pty/ptyServer.js";
 import { TmuxPtyServer } from "../pty/tmux/tmuxPtyServer.js";
 import {
 	endWorkspaceTerminals,
@@ -52,9 +56,10 @@ import {
 } from "../pane/terminalPages.js";
 import type { TerminalAdapter } from "./adapters.js";
 import { failureStack, failureText, reasonOf } from "../../model/failure.js";
-import type { PtyHostClient } from "../ptyHost/client.js";
-import type { MachinePtyEvent } from "../ptyHost/protocol.js";
-import { MachineWatch } from "../terminal/machineWatch.js";
+import {
+	MachineWatch,
+	type MachineWatchOptions,
+} from "../terminal/machineWatch.js";
 import { machineCalled } from "../../model/machineName.js";
 
 /**
@@ -121,11 +126,19 @@ export function createSurfaceResolver(
 		}
 		if (!workspace) return undefined;
 		refuseIfClosing(workspace);
-		return pageTarget(workspace.machine, workspace.id, page.id, workspace.root);
+		return pageTarget(
+			workspace.machine,
+			workspace.id,
+			page.pane,
+			workspace.root,
+		);
 	};
 }
 
-export interface TerminalWiringOptions extends TerminalRuntimesOptions {
+export interface TerminalWiringOptions
+	extends Omit<TerminalRuntimesOptions, "runtime">,
+		Pick<TerminalServiceOptions, "made" | "ptyHost">,
+		Pick<MachineWatchOptions, "onServerLost"> {
 	/** The live model, for turning a workspace id into its canonical root. */
 	readonly model: () => AppModel;
 	/**
@@ -133,14 +146,8 @@ export interface TerminalWiringOptions extends TerminalRuntimesOptions {
 	 * person detached from it (`AttachmentManagerOptions.onEndedByItself`).
 	 */
 	readonly onSurfaceEnded?: (surfaceKey: string) => void;
-	/** Where the surfaces' clients run (`ptyHost/`). */
-	readonly ptyHost: PtyHostClient;
-	/** `TerminalSurfacesOptions.made`. */
-	readonly made?: (target: TerminalTarget) => Promise<boolean>;
 	/** A PTY's program ended, its title changed or it rang (`machineWatch.ts`). */
-	readonly onPtyEvent: (machine: MachineId, event: MachinePtyEvent) => void;
-	/** The machine's tmux server died under its PTY stream (`MachineWatch`). */
-	readonly onServerLost: (machine: MachineId) => void;
+	readonly onPtyEvent: MachineWatchOptions["onEvent"];
 }
 
 export interface TerminalWiring {
@@ -172,10 +179,9 @@ export interface TerminalWiring {
  * same path from being one terminal.
  */
 export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
-	const runtimes = new TerminalRuntimes(options);
-	const runtimeFromId = async (
-		machine: MachineId,
-	): Promise<TmuxTerminalRuntime> => runtimes.for(runtimeById(machine));
+	const runtimes = new TerminalRuntimes({ ...options, runtime: runtimeById });
+	const runtimeFromId = (machine: MachineId): Promise<TmuxTerminalRuntime> =>
+		runtimes.for(machine);
 
 	const resolveSurface = createSurfaceResolver(options.model);
 
@@ -256,13 +262,13 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 	};
 
 	const localProcesses = async () =>
-		new TmuxPtyServer(await runtimes.for(localRuntime())).processes();
+		new TmuxPtyServer(await runtimes.for(THIS_MACHINE)).processes();
 
 	return {
 		adapter,
 		runtimes,
 		localProcesses,
-		local: () => runtimes.for(localRuntime()),
+		local: () => runtimes.for(THIS_MACHINE),
 		localPtys: async () => {
 			try {
 				return (await localProcesses()).ptys;

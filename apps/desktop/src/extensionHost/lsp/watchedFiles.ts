@@ -6,11 +6,18 @@
  */
 
 import { isRecord } from "../../model/record.js";
-import { isAbsolute, relative, sep } from "node:path";
+import { pathBelow, isWithin } from "../../model/pathWithin.js";
+import { sep } from "node:path";
 import { WatchKind } from "vscode-languageserver-protocol/node";
 import { uriToPath } from "./convert.js";
 import { globOf, type Glob } from "./glob.js";
-import { EXCLUDED, watchRoot, type RootSubscriber } from "./rootWatcher.js";
+import {
+  EXCLUDED,
+  watchRoot,
+  type RootSubscriber,
+  type RootSubscription,
+} from "./rootWatcher.js";
+import { isGlob } from "../../model/languageServerTable.js";
 
 /** What a registration that names no kind is for. */
 const EVERY_KIND = WatchKind.Create | WatchKind.Change | WatchKind.Delete;
@@ -21,7 +28,7 @@ export class WatchedFiles {
   /** By registration id. */
   readonly #watchers = new Map<string, readonly WatchPattern[]>();
   /** Its subscription to the root's shared watcher (`rootWatcher.ts`). */
-  #watching: { refresh(): void; close(): void } | undefined;
+  #watching: RootSubscription | undefined;
 
   /** `root` as the server names it; `ports` hear what changed there. */
   constructor(
@@ -112,7 +119,7 @@ function watchPattern(
   const segments = glob.split("/");
   const literal: string[] = [];
   for (const segment of segments.slice(0, -1)) {
-    if (/[*?{}[\]]/u.test(segment)) break;
+    if (isGlob(segment)) break;
     literal.push(segment);
   }
   // The directories left out by default that it asks for by name.
@@ -139,13 +146,9 @@ export function matchesPattern(
 ): boolean {
   if ((pattern.kind & bit) === 0) return false;
   const base = pattern.base ?? root;
-  const rel = relative(base, path);
-  if (rel.startsWith("..") || isAbsolute(rel)) return pattern.glob.test(path);
-  if (
-    pattern.prefix !== "" &&
-    rel !== pattern.prefix &&
-    !rel.startsWith(`${pattern.prefix}/`)
-  )
+  const rel = pathBelow(path, base);
+  if (rel === undefined) return pattern.glob.test(path);
+  if (pattern.prefix !== "" && !isWithin(rel, pattern.prefix))
     return pattern.glob.test(path);
   return pattern.glob.test(rel) || pattern.glob.test(path);
 }

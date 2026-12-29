@@ -6,6 +6,7 @@ import { ownSessionMeta } from "../../../../model/ownSessions.js";
 import { setup, viaSocket } from "../service.testKit.js";
 import type { TellCaller } from "../caller.js";
 import { openAgents } from "../agents.js";
+import { fakeOf } from "../../../../model/fake.testKit.js";
 
 function family() {
 	const all = setup();
@@ -13,12 +14,12 @@ function family() {
 		one.id.startsWith("aaaa1111"),
 	)!;
 	const by = (gone?: AbortSignal): TellCaller =>
-		({
+		fakeOf<TellCaller>("TellCaller", {
 			agentId: parent.id,
 			workspaceId: parent.workspaceId,
 			machine: "local",
-			...(gone === undefined ? {} : { gone }),
-		}) as never;
+			asker: gone === undefined ? undefined : { gone, held: () => undefined },
+		});
 	return { ...all, parent, by };
 }
 
@@ -59,6 +60,27 @@ describe("agent child", () => {
 		gone.abort();
 		await waiting;
 		expect(ports.childrenTold).toEqual([parent.id, parent.id]);
+	});
+
+	it("goes on with no session an Agent came to run while its CLI was asked for it", async () => {
+		const { ports, service, by } = family();
+		const session = "550e8400-e29b-41d4-a716-446655440077";
+		let runs = false;
+		Object.assign(ports, {
+			sessionPresent: () => {
+				runs = true;
+				return Promise.resolve(true);
+			},
+			knownSession: () => (runs ? { liveAgentId: anAgentId("other") } : {}),
+		});
+		await expect(
+			viaSocket(
+				service,
+				["agent", "child", "--text", "more", "--resume", session],
+				by(),
+			),
+		).rejects.toThrow("が動かしています");
+		expect(ports.childrenAsked).toEqual([]);
 	});
 
 	it("is no child's, nor anybody's who is no Agent", async () => {

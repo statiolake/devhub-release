@@ -7,12 +7,8 @@
  * sets `document.title` when it loads, because Electron applies a page's title
  * to its window and would otherwise overwrite whatever main chose.
  *
- * There is one name per entry, and a page reads its own. It used to be one
- * name per *role*, looked up with the query string the page had been served
- * under, because one `index.html` served the shell window and the Settings
- * window and neither could say which it was. Every page is its own entry now,
- * so the question has no runtime half left: a page names itself by naming the
- * constant it is.
+ * There is one name per entry: every page is its own entry, so a page names
+ * itself by naming the constant it is, with nothing to look up as it runs.
  *
  * The shell window is the exception, and it is an exception in the other
  * direction: its name depends on what is on screen, which only main knows, so

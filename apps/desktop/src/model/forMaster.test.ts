@@ -1,3 +1,7 @@
+import { SOME_MARKS } from "./condition.testKit.js";
+import { taskCondition } from "./condition.js";
+import { requestId } from "./conversation.js";
+import { taskSubject } from "./subject.js";
 import { tasksJson, TASKS_FILE_VERSION } from "./tasksStorage/current/file.js";
 import { anAgentId } from "./ids.testKit.js";
 import type { AgentId } from "./ids.js";
@@ -32,7 +36,7 @@ import {
   whatStands,
 } from "./forMaster.js";
 import { readTasksFile } from "./tasksStorage/read.js";
-import { type TasksFile } from "./tasksFile.js";
+import type { TasksFile } from "./tasksFile.js";
 import { fileWith } from "./tasks.testKit.js";
 
 /** `file` with the leader's escalation of `kind` shown on task `taskId`. */
@@ -244,7 +248,7 @@ describe("the precedence rule (`overrideOf`): what is shown gives way to somethi
         fileWith(1),
         {
           taskId: taskId(1),
-          condition: { subject: "task 1", kind, marks: "agent=a1" },
+          condition: taskCondition(kind, taskId(1), SOME_MARKS[kind]),
           title: "DevHub",
           markdown: "待っている",
         },
@@ -360,7 +364,11 @@ describe("the precedence rule (`overrideOf`): what is shown gives way to somethi
         file,
         {
           taskId: taskId(1),
-          condition: { subject: "task 1", kind: "permission", marks: "a" },
+          condition: {
+            subject: taskSubject(taskId(1)),
+            kind: "permission",
+            marks: { agentId: anAgentId("a"), request: requestId("r1") },
+          },
           title: "DevHub",
           markdown: "待っている",
         },
@@ -440,9 +448,9 @@ function liveOn(
     {
       taskId,
       condition: {
-        subject: `task ${String(taskId)}`,
+        subject: taskSubject(taskId),
         kind: "permission",
-        marks: `agent=${agent}`,
+        marks: { agentId: agent, request: requestId("r1") },
       },
       title: `権限の確認: ${agent}`,
       markdown: "待っている",

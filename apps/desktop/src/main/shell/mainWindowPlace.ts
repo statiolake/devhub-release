@@ -6,14 +6,15 @@
  * (`storage/keptFile.ts`).
  */
 
-import { isWhole } from "../../model/jsonValue.js";
+import { isOneOf } from "../../model/oneOf.js";
+import { isWhole } from "../../model/wholeNumber.js";
 import { isRecord } from "../../model/record.js";
 import { ownDirectory } from "../../model/profile.js";
 import { join } from "node:path";
 import { KeptFile } from "../storage/keptFile.js";
 import type { FileSaid } from "../storage/fileSaid.js";
 import { JsonShapeRefused } from "../storage/jsonFile.js";
-import { type PlacedWindow, WindowPlace } from "./windowPlace.js";
+import { type PlacedWindow, WINDOW_FILLS, WindowPlace } from "./windowPlace.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
 
 const FIRST = { width: 1440, height: 900 };
@@ -47,7 +48,7 @@ const FARTHEST = 32_768;
 
 function decode(value: unknown): PlacedWindow {
 	const { bounds, area, fills } = fieldsOf(value);
-	if (fills !== "nothing" && fills !== "area" && fills !== "screen")
+	if (!isOneOf(WINDOW_FILLS, fills))
 		throw new JsonShapeRefused("it does not say what the window filled");
 	return { bounds: rectangle(bounds), area: rectangle(area), fills };
 }

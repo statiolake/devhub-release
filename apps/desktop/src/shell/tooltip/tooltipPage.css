@@ -25,8 +25,8 @@
 .tooltip-box[data-placed] {
   visibility: visible;
   /* It fades in (after the delay its row waits) and, leaving, out
-     (`motion.tsx`, `Lingers`); one that follows another within 300ms is
-     simply there (`data-instant`). */
+     (`motion.tsx`, `Lingers`); one that follows another (`FOLLOWS_MS`)
+     is simply there (`data-instant`). */
   animation: mac-fade-in var(--motion-fast) var(--ease-standard);
 }
 
@@ -79,12 +79,7 @@
  * left-aligned with the box, and the marked facts under it line up among
  * themselves the way the rows they came from line up down the Sidebar.
  *
- * The marks are the Sidebar's own, resolved by name on this page from
- * `icons.tsx`: one set of drawings for both pages, and no SVG on the bridge.
- * The rules below are the four lines of `.sidebar-glyph` that a mark needs to
- * be drawn at all, restated here because this page does not import
- * `styles/shell.css` — it draws one box and has no business carrying a
- * stylesheet about panes and rows.
+ * The marks are the Sidebar's own drawings (`icons.tsx`), by name.
  */
 .tooltip-line {
   display: flex;
@@ -214,13 +209,7 @@
 
 /* Why something is not doing what it says it is. The box's own ink rather
    than either dim one, because it is the one line here that is not simply
-   context.
-
-   `--primary`, where all three of these rules said `--label`. There is no
-   `--label`: it is declared in no stylesheet and set by no palette
-   (`model/palette.ts` names the four it writes), so every `var(--label)` here
-   resolved to nothing and the text fell back to whatever it inherited. The
-   ink that was meant is the one the whole window's words are set in. */
+   context. */
 .tooltip-line.is-note .tooltip-line-text {
   color: var(--primary);
 }

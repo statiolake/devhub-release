@@ -1,4 +1,6 @@
+import { turnReadable } from "./turns.js";
 import { START_ANEW } from "./resumeObstacle.js";
+import { ongoingLoss } from "./ongoingWork.js";
 import type { RequestId } from "./conversation.js";
 import { commandTitle } from "./commands.js";
 import {
@@ -10,6 +12,7 @@ import {
   type AgentAsk,
   type AgentLaunch,
   type AgentLaunchStep,
+  type OverProfile,
   PLAIN_ASK,
   sameLaunch,
   underWay,
@@ -35,11 +38,7 @@ import {
   type TurnFor,
   turnForOf,
 } from "./agentReading.js";
-import {
-  type AgentStatus,
-  agentTurnDone,
-  type UnreadReason,
-} from "./agentStatus.js";
+import { agentTurnDone, type AgentStatus } from "./agentStatus.js";
 import { beingClosed, Closable, isClosing } from "./close.js";
 import type { PermissionAsk, QuestionAsk } from "./conversationReadings.js";
 import { DomainErrorCode, invalid } from "./domainError.js";
@@ -75,10 +74,7 @@ import { sameReason } from "./refusal.js";
  * the CLI takes no turn, runs nothing, and what it said is in the journal.
  */
 export function interruptsNothing(
-  agent: Pick<Agent, "status"> & {
-    readonly failure?: Pick<AgentFailure, "code"> | undefined;
-    readonly launch?: AgentLaunch | undefined;
-  },
+  agent: Pick<Agent, "status"> & Pick<AgentToRestart, "failure" | "launch">,
 ): boolean {
   return (
     agent.launch !== undefined ||
@@ -88,24 +84,22 @@ export function interruptsNothing(
 }
 
 /**
- * Whether closing the Agent interrupts nothing: nor does it go on by itself
- * with a loop or a goal (`ongoingWork.ts`), nor is a message still to be
- * delivered to it, nor a draft that nothing brings back (`Agent.draftEnds`),
- * which end with it. A restart leaves those as they are, so it asks by
+ * Whether closing the Agent interrupts nothing, and nothing ends with it
+ * (`ongoingLoss`). A restart leaves those as they are, so it asks by
  * `interruptsNothing` alone.
  */
 export function closingInterruptsNothing(
-  agent: Parameters<typeof interruptsNothing>[0] & {
-    readonly reading: Pick<AgentRoundReading, "loop" | "goal" | "undelivered">;
-    readonly draftEnds?: true | undefined;
-  },
+  agent: Parameters<typeof interruptsNothing>[0] &
+    Partial<Pick<Agent, "draftEnds">> & {
+      readonly reading: Pick<
+        AgentRoundReading,
+        "loop" | "goal" | "undelivered"
+      >;
+    },
 ): boolean {
   return (
     interruptsNothing(agent) &&
-    agent.reading.loop === undefined &&
-    agent.reading.goal === undefined &&
-    agent.reading.undelivered === undefined &&
-    agent.draftEnds === undefined
+    ongoingLoss({ ...agent.reading, draftEnds: agent.draftEnds }) === undefined
   );
 }
 
@@ -199,7 +193,7 @@ export interface AgentRestoreRecord
   extends Pick<Agent, "id" | "workspaceId" | "profile" | "ordinal">,
     Partial<Pick<Agent, "givenName" | "meta" | "managed" | "unread">> {
   /** What it was asked for with, when it had not started; absent: it had. */
-  readonly ask?: Pick<AgentAsk, "extraArgs" | "resume" | "model">;
+  readonly ask?: OverProfile;
 }
 
 /** Whether `value` can number an Agent among those of its name. */
@@ -312,10 +306,12 @@ export class Agent extends Closable {
      * a field of its own rather than a fifth status: an Agent can be waiting and
      * read (you are looking at it now), or idle and unread (it finished, you
      * never came). Collapsing the two would lose the second, which is the one
-     * worth a glow. The value is the reason — see `UnreadReason` — and
+     * worth a glow. The value is the status that earned it, one it
+     * went into while nobody was watching, so the unread dot is drawn in
+     * that status's colour, and
      * `undefined` is read.
      */
-    private unreadValue: UnreadReason | undefined,
+    private unreadValue: AgentStatus | undefined,
   ) {
     super();
   }
@@ -448,7 +444,7 @@ export class Agent extends Closable {
    */
   setManaged(managed: boolean): boolean {
     if (this.managedValue === managed) return false;
-    if (managed && this.presentation !== "gui")
+    if (managed && !turnReadable(this))
       throw invalid(DomainErrorCode.TerminalAgentUnmanageable);
     this.managedValue = managed;
     return true;
@@ -567,7 +563,7 @@ export class Agent extends Closable {
 
   /**
    * A round read it; whether that is news to the window, which is told no
-   * `contextKey` nor `context`. What reads the same is kept as it
+   * `modelContext` nor `context`. What reads the same is kept as it
    * was: a prompt or a question is one request, the same id the same one.
    */
   observe(next: AgentRoundReading): boolean {
@@ -595,7 +591,7 @@ export class Agent extends Closable {
       Object.keys({ ...was, ...now }) as (keyof AgentRoundReading)[]
     ).some(
       (one) =>
-        one !== "contextKey" && one !== "context" && was[one] !== now[one],
+        one !== "modelContext" && one !== "context" && was[one] !== now[one],
     );
   }
 
@@ -614,7 +610,6 @@ export class Agent extends Closable {
   }
 
   /** The refusal this Agent is still showing, or nothing. */
-  /** The CLI it runs, by the name a page has it by: one rule reads either (`AgentToRestart`). */
   get failure(): AgentFailure | undefined {
     return this.failureValue;
   }
@@ -689,11 +684,11 @@ export class Agent extends Closable {
     this.profileValue = profile;
   }
 
-  get unread(): UnreadReason | undefined {
+  get unread(): AgentStatus | undefined {
     return this.unreadValue;
   }
 
-  setUnread(unread: UnreadReason | undefined): boolean {
+  setUnread(unread: AgentStatus | undefined): boolean {
     if (this.unreadValue === unread) return false;
     this.unreadValue = unread;
     return true;

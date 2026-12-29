@@ -1,5 +1,6 @@
 /** The id DevHub gives a page (a pane's): made and told here. */
 
+import type { WorkspaceId } from "./ids.js";
 import type { Brand } from "./brand.js";
 import { idWritten } from "./ids.js";
 
@@ -34,4 +35,10 @@ export function mintPageId(random: () => number = Math.random): PageId {
   for (let i = 0; i < PAGE_ID_LETTERS; i++)
     id += letters[Math.floor(random() * letters.length)];
   return pageId(id);
+}
+
+/** A pane, and the Workspace it is in. */
+export interface PaneOfWorkspace {
+  readonly workspaceId: WorkspaceId;
+  readonly pane: PageId;
 }

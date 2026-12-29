@@ -350,7 +350,7 @@ describe("readConfig", () => {
         {
           code: "invalid_type",
           path: "terminal",
-          hint: "そのキーには、違う種類の値が書かれています。読み取れないあいだ、この中の許可にあたる設定は、DevHub の既定ではなく、いちばん厳しい値にします: terminal.remote_clipboard_read = false、terminal.agent_access = []。",
+          hint: "そのキーには、違う種類の値が書かれています。読み取れないあいだ、この中の許可にあたる設定は、デフォルトではなく、いちばん厳しい値にします: terminal.remote_clipboard_read = false、terminal.agent_access = []。",
           deletes: ["terminal"],
           loosens: [
             "terminal.remote_clipboard_read: false → true",

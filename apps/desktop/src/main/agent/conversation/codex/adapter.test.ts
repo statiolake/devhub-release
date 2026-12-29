@@ -20,6 +20,7 @@ import {
 	outline,
 	played,
 	ready,
+	aCodexTurn,
 } from "./adapter.testKit.js";
 import type { WorkspaceWrite } from "./modes.js";
 import { BARE_INSTRUCTIONS } from "../bare.js";
@@ -30,6 +31,7 @@ import {
 	entryId,
 	type PendingRequest,
 } from "../../../../model/conversation.js";
+import { aSend } from "../commands.testKit.js";
 
 describe("the app-server argv", () => {
 	it("puts the profile's arguments before the subcommand", () => {
@@ -245,8 +247,7 @@ describe("the handshake", () => {
 			result: { thread: { turns: unknown[] } };
 		};
 		opened.result.thread.turns = [
-			{
-				id: "old-turn",
+			aCodexTurn("old-turn", {
 				items: [
 					{
 						type: "userMessage",
@@ -264,13 +265,9 @@ describe("the handshake", () => {
 						questions: null,
 					},
 				],
-				itemsView: "full",
 				status: "completed",
-				error: null,
-				startedAt: null,
-				completedAt: null,
 				durationMs: 10,
-			},
+			}),
 		];
 		harness.receive(opened);
 		expect(outline(harness.transcript)).toEqual([
@@ -287,7 +284,7 @@ describe("a turn", () => {
 		const harness = ready();
 		const text =
 			"Use $release-notes, then $skill-creator. Not $old-habit or $nothing, nor a$release-notes.";
-		harness.command({ kind: "send", images: [], text, origin: "person" });
+		harness.command(aSend(text));
 		expect(harness.lastWrite()).toMatchObject({
 			id: 5,
 			method: "turn/start",
@@ -335,12 +332,7 @@ describe("a turn", () => {
 
 	it("runs a whole turn with two approvals into one transcript", () => {
 		const harness = ready();
-		harness.command({
-			kind: "send",
-			images: [],
-			text: "Run pwd, then fix the README title.",
-			origin: "person",
-		});
+		harness.command(aSend("Run pwd, then fix the README title."));
 		expect(harness.lastWrite()).toEqual({
 			id: 5,
 			method: "turn/start",
@@ -465,7 +457,7 @@ describe("a turn", () => {
 
 	it("streams deltas into the entries they belong to", () => {
 		const harness = ready();
-		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		harness.command(aSend("go"));
 		const lines = fixture("turn.handwritten.ndjson");
 		// Up to and including the second agentMessage delta.
 		for (const line of lines.slice(0, 12)) harness.receive(line);
@@ -484,7 +476,7 @@ describe("a turn", () => {
 
 	it("offers an execpolicy amendment as an 'always' choice and spells it back", () => {
 		const harness = ready();
-		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		harness.command(aSend("go"));
 		const lines = fixture("turn.handwritten.ndjson");
 		let request: PendingRequest | undefined;
 		for (const line of lines.slice(0, 15)) {
@@ -523,20 +515,15 @@ describe("a turn", () => {
 				request: request!.id,
 				answer: { kind: "choice", choiceId: "accept", text: undefined },
 			}),
-		).toThrow(/not open/);
+		).toThrow("この依頼はもう開いていません");
 	});
 
 	it("steers a running turn instead of starting another", () => {
 		const harness = ready();
-		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		harness.command(aSend("go"));
 		const lines = fixture("turn.handwritten.ndjson");
 		for (const line of lines.slice(0, 4)) harness.receive(line);
-		harness.command({
-			kind: "send",
-			images: [],
-			text: "also check git",
-			origin: "injection",
-		});
+		harness.command(aSend("also check git", { origin: "injection" }));
 		expect(harness.lastWrite()).toEqual({
 			id: 6,
 			method: "turn/steer",
@@ -577,7 +564,7 @@ describe("a turn", () => {
 		harness.command({ kind: "interrupt" });
 		expect(harness.written).toHaveLength(before);
 
-		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		harness.command(aSend("go"));
 		const lines = fixture("turn.handwritten.ndjson");
 		// Up to and including the command's approval request.
 		for (const line of lines.slice(0, 15)) harness.receive(line);
@@ -595,16 +582,10 @@ describe("a turn", () => {
 			method: "turn/completed",
 			params: {
 				threadId: MAIN,
-				turn: {
-					id: "turn-1",
-					items: [],
+				turn: aCodexTurn("turn-1", {
 					itemsView: "notLoaded",
 					status: "interrupted",
-					error: null,
-					startedAt: null,
-					completedAt: null,
-					durationMs: null,
-				},
+				}),
 			},
 		});
 		// The command that never finished is interrupted with the turn.
@@ -623,7 +604,7 @@ describe("a turn", () => {
 
 	it("asks to stop no more once app-server refuses, and says so in the conversation", () => {
 		const harness = ready();
-		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		harness.command(aSend("go"));
 		for (const line of fixture("turn.handwritten.ndjson").slice(0, 15))
 			harness.receive(line);
 		harness.command({ kind: "interrupt" });
@@ -653,7 +634,7 @@ describe("a turn", () => {
 		expect(() => harness.configure("effort", "extreme")).toThrow(
 			/not a effort/,
 		);
-		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		harness.command(aSend("go"));
 		expect(harness.lastWrite()).toMatchObject({
 			method: "turn/start",
 			params: {
@@ -670,7 +651,7 @@ describe("a turn", () => {
 		const harness = ready();
 		harness.configure("mode", "read-only");
 		harness.configure("mode", "auto");
-		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		harness.command(aSend("go"));
 		expect(harness.lastWrite()).toMatchObject({
 			method: "turn/start",
 			params: {
@@ -696,12 +677,7 @@ describe("a turn", () => {
 			harness.configure("mode", "read-only");
 			harness.configure("mode", "auto");
 			const { choices } = harness.transcript.session.mode;
-			harness.command({
-				kind: "send",
-				text: "go",
-				images: [],
-				origin: "person",
-			});
+			harness.command(aSend("go"));
 			const { params } = harness.lastWrite() as {
 				params: { sandboxPolicy: unknown };
 			};
@@ -725,10 +701,10 @@ describe("a turn", () => {
 		const readOnly = { type: "readOnly", networkAccess: false };
 		expect(
 			auto(readOnly, {
-				roots: ["/srv/shared"],
-				network: true,
-				withoutTmpdir: false,
-				withoutSlashTmp: true,
+				writableRoots: ["/srv/shared"],
+				networkAccess: true,
+				excludeTmpdirEnvVar: false,
+				excludeSlashTmp: true,
 			}),
 		).toEqual({ policy: own, said: [] });
 		// Neither: the turn runs without, and the choice says so.
@@ -751,12 +727,7 @@ describe("a turn", () => {
 			params: { capabilities: { experimentalApi: true } },
 		});
 		const send = () => {
-			harness.command({
-				kind: "send",
-				text: "go",
-				images: [],
-				origin: "person",
-			});
+			harness.command(aSend("go"));
 			return (harness.lastWrite() as { params: Record<string, unknown> })
 				.params;
 		};
@@ -775,12 +746,7 @@ describe("a turn", () => {
 		for (const { sent, line } of harness.lines)
 			if (sent) again.adapter.sent(line);
 			else again.adapter.received(line);
-		const [line] = again.adapter.encode({
-			kind: "send",
-			text: "go",
-			images: [],
-			origin: "person",
-		});
+		const [line] = again.adapter.encode(aSend("go"));
 		expect(JSON.parse(line!)).toMatchObject({
 			params: { permissions: "devhub" },
 		});
@@ -800,7 +766,7 @@ describe("a turn", () => {
 			},
 		});
 		expect(harness.transcript.session.model.current).toBe("gpt-5.5-mini");
-		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		harness.command(aSend("go"));
 		expect(harness.transcript.session.model.current).toBe(opened);
 		harness.receive({
 			method: "model/rerouted",
@@ -818,7 +784,7 @@ describe("a turn", () => {
 
 	it("says when app-server does not start or steer a turn", () => {
 		const harness = ready();
-		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		harness.command(aSend("go"));
 		harness.receive({
 			id: 5,
 			error: { code: -32600, message: "model not available" },
@@ -1015,12 +981,7 @@ describe("a protocol DevHub reads past", () => {
 			expect(outline(harness.transcript).at(-1)).toBe(
 				`notice(warning): ${NOTICE_WORDS.agentWarning("Codex", "").text} ❝later❞ ⟦codex 0.156.1 sent a warning⟧`,
 			);
-			harness.command({
-				kind: "send",
-				text: "go",
-				images: [],
-				origin: "person",
-			});
+			harness.command(aSend("go"));
 			expect(harness.lastWrite()).toMatchObject({ method: "turn/start" });
 		});
 	}
@@ -1098,12 +1059,7 @@ describe("replay", () => {
 		expect(replayed.written).toEqual([]);
 		expect(replayed.transcript).toEqual(live.transcript);
 		// And it carries on where the live one left off.
-		replayed.command({
-			kind: "send",
-			text: "next",
-			images: [],
-			origin: "person",
-		});
+		replayed.command(aSend("next"));
 		expect(replayed.lastWrite()).toMatchObject({
 			id: 6,
 			method: "turn/start",
@@ -1215,7 +1171,7 @@ describe("a captured greeting on a real signed-in app-server", () => {
 describe("an MCP tool's result", () => {
 	it("keeps its text and its images, in order, as the call's output", () => {
 		const harness = ready();
-		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		harness.command(aSend("go"));
 		harness.receive({
 			method: "item/completed",
 			params: {
@@ -1244,7 +1200,7 @@ describe("an MCP tool's result", () => {
 		});
 		expect(harness.entry(`${MAIN}/item-mcp`)).toMatchObject({
 			kind: "tool",
-			title: "browser · screenshot",
+			title: { target: "browser · screenshot" },
 			output: [
 				{ kind: "text", text: "Captured." },
 				{
@@ -1306,7 +1262,7 @@ describe("a turn the plan's usage limit stopped", () => {
 	/** A turn started by "go": its answer, its start and the message, as app-server gives them. */
 	function started(): Harness {
 		const harness = ready();
-		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		harness.command(aSend("go"));
 		for (const line of fixture("turn.handwritten.ndjson").slice(0, 4))
 			harness.receive(line);
 		return harness;
@@ -1336,9 +1292,7 @@ describe("a turn the plan's usage limit stopped", () => {
 		method: "turn/completed",
 		params: {
 			threadId: MAIN,
-			turn: {
-				id: "turn-1",
-				items: [],
+			turn: aCodexTurn("turn-1", {
 				itemsView: "notLoaded",
 				status: "failed",
 				error: {
@@ -1349,10 +1303,7 @@ describe("a turn the plan's usage limit stopped", () => {
 					codexErrorInfo,
 					additionalDetails: null,
 				},
-				startedAt: null,
-				completedAt: null,
-				durationMs: null,
-			},
+			}),
 		},
 	});
 	const lastEnd = (harness: Harness) =>
@@ -1381,12 +1332,7 @@ describe("a turn the plan's usage limit stopped", () => {
 				result: { account, requiresOpenaiAuth: true },
 			});
 			for (const line of thread) harness.receive(line);
-			harness.command({
-				kind: "send",
-				text: "go",
-				images: [],
-				origin: "person",
-			});
+			harness.command(aSend("go"));
 			for (const line of fixture("turn.handwritten.ndjson").slice(0, 4))
 				harness.receive(line);
 			harness.receive(failed("usageLimitExceeded"));
@@ -1413,16 +1359,44 @@ describe("a turn the plan's usage limit stopped", () => {
 		}
 	});
 
+	it("shows a request refused as too large, its pictures say, in the provider's words", () => {
+		const harness = started();
+		const message = "unexpected status 413 Payload Too Large";
+		const error = {
+			message,
+			codexErrorInfo: "badRequest",
+			additionalDetails: null,
+			misalignment: null,
+		};
+		harness.receive({
+			method: "error",
+			params: { error, willRetry: false, threadId: MAIN, turnId: "turn-1" },
+		});
+		harness.receive({
+			method: "turn/completed",
+			params: {
+				threadId: MAIN,
+				turn: aCodexTurn("turn-1", {
+					itemsView: "notLoaded",
+					status: "failed",
+					error,
+				}),
+			},
+		});
+		expect(
+			harness.transcript.entries.findLast((each) => each.kind === "notice"),
+		).toMatchObject({ level: "error", quoted: message });
+		expect(lastEnd(harness)).toMatchObject({
+			outcome: "failed",
+			detail: expect.stringContaining(message) as string,
+		});
+	});
+
 	it("goes on with a message sent for the person, which says so", () => {
 		const harness = started();
 		harness.receive(limits(100));
 		harness.receive(failed("usageLimitExceeded"));
-		harness.command({
-			kind: "send",
-			text: "続けて",
-			images: [],
-			origin: "after-limit",
-		});
+		harness.command(aSend("続けて", { origin: "after-limit" }));
 		const clientUserMessageId = (
 			harness.lastWrite() as { params: { clientUserMessageId: string } }
 		).params.clientUserMessageId;
@@ -1510,7 +1484,7 @@ describe("a turn a usage limit ends (codex 0.165)", () => {
 	/** `rate-limit.handwritten.ndjson` up to and including line `upTo`, after DevHub sent "go". */
 	function run(upTo = Infinity): Harness {
 		const harness = ready();
-		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		harness.command(aSend("go"));
 		fixture("rate-limit.handwritten.ndjson").forEach((line, index) => {
 			if (index <= upTo) harness.receive(line);
 		});
@@ -1547,12 +1521,7 @@ describe("a turn a usage limit ends (codex 0.165)", () => {
 			stopped: { kind: "limit", resetsAt: undefined },
 		});
 		// And the person can go on at once.
-		harness.command({
-			kind: "send",
-			text: "next",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("next"));
 		expect(harness.lastWrite()).toMatchObject({ method: "turn/start" });
 	});
 
@@ -1587,25 +1556,17 @@ describe("a turn a usage limit ends (codex 0.165)", () => {
 
 	it("reads past a delta for a message whose turn already ended", () => {
 		const harness = ready();
-		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		harness.command(aSend("go"));
 		const lines = fixture("turn.handwritten.ndjson");
 		for (const line of lines.slice(0, 11)) harness.receive(line);
 		const end = {
 			method: "turn/completed",
 			params: {
 				threadId: MAIN,
-				turn: {
-					id: "turn-1",
+				turn: aCodexTurn("turn-1", {
 					rootTurnId: "turn-1",
-					items: [],
 					itemsView: "notLoaded",
-					// Said as still running: read past, ended as failed.
-					status: "inProgress",
-					error: null,
-					startedAt: null,
-					completedAt: null,
-					durationMs: null,
-				},
+				}),
 			},
 		};
 		harness.receive(end);

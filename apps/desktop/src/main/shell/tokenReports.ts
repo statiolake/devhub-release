@@ -6,7 +6,7 @@
 
 import type { TokenQuery, TokenReport } from "../../model/tokenUsage.js";
 import { randomUUID } from "node:crypto";
-import { type AgentId, type SessionId } from "../../model/ids.js";
+import { type AgentId } from "../../model/ids.js";
 import type { LateServices } from "./lateServices.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { Config } from "../../model/config.js";
@@ -16,6 +16,7 @@ import {
 	type PlanWindow,
 } from "../../model/usage.js";
 import type { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
+import { failureText } from "../../model/failure.js";
 import { openMachines } from "./openMachines.js";
 import type { UsageReadout } from "./usageReadout.js";
 import {
@@ -32,6 +33,7 @@ import { openOwner, recordedOwner } from "../tokenUsage/sessionOwners.js";
 import { isTokenCli } from "../../model/tokenTranscripts.js";
 
 import type { Notices } from "./notices.js";
+import type { OpenSessions } from "./openSessions.js";
 
 export interface TokenReportsPorts {
 	/** This profile's user-data directory: where the requests are kept. */
@@ -46,7 +48,7 @@ export interface TokenReportsPorts {
 	/** The plans' windows, and what the API key spent. */
 	readonly usage: Pick<UsageReadout, "limits" | "spend">;
 	/** The CLI session an Agent runs; undefined: not yet. */
-	readonly sessionNow: (agentId: AgentId) => Promise<SessionId | undefined>;
+	readonly sessionNow: OpenSessions["now"];
 	readonly notices: Pick<Notices, "fileSaid">;
 	/** What DevHub wrote down of the Agent that ran a session. */
 	readonly recordOf: SessionMetaFile["of"];
@@ -71,8 +73,8 @@ export class TokenReports {
 				this.#ports.services.billing.apiFallback.billedAt(machine, session, at),
 			profiles: () => this.#ports.config().agent_profiles,
 			machines: () =>
-				openMachines(this.#ports.model()).map(([id, runtime]) => ({
-					id,
+				openMachines(this.#ports.model()).map((runtime) => ({
+					id: runtime.id,
 					runtime,
 				})),
 			agents: () =>
@@ -127,10 +129,20 @@ export class TokenReports {
 		api: boolean,
 	): Promise<void> {
 		const agent = this.#counted(agentId);
+		if (agent === undefined) return;
+		const uncounted = (why: string) => {
+			console.warn(
+				`[devhub] a side question's tokens beside Agent ${agentId} are not counted: ${why}`,
+			);
+		};
 		const session = await this.#ports
 			.sessionNow(agentId)
-			.catch(() => undefined);
-		if (agent === undefined || session === undefined) return;
+			.catch((error: unknown) => {
+				uncounted(failureText(error));
+				return null;
+			});
+		if (session === undefined) uncounted("its session is not known");
+		if (session === undefined || session === null) return;
 		const { cli, owner } = agent;
 		const request = {
 			...used,
@@ -169,8 +181,6 @@ export class TokenReports {
 			accountWindows(claude?.windows ?? []).find(
 				(window) => planWindowOf(window) === which,
 			)?.resetsAt;
-		const fiveHour = resetOf("five-hour");
-		const week = resetOf("weekly");
 		const claudeSettings = this.#ports.config().claude;
 		const showsApi =
 			claudeSettings.api_switch || claudeSettings.api_monthly_limit_usd > 0;
@@ -192,16 +202,14 @@ export class TokenReports {
 				machine: workspace.machine,
 				root: workspace.root,
 			})),
-			windows: {
-				...(fiveHour === undefined ? {} : { fiveHourResetsAt: fiveHour }),
-				...(week === undefined ? {} : { weekResetsAt: week }),
+			resets: {
+				"five-hour": resetOf("five-hour"),
+				weekly: resetOf("weekly"),
 			},
-			ownerOf: (machine, cli, session) =>
+			ownerOf: (key) =>
 				recordedOwner(
 					{ tasks, recordOf: this.#ports.recordOf, orchestrator },
-					machine,
-					cli,
-					session,
+					key,
 				),
 		};
 	}

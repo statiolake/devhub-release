@@ -8,9 +8,9 @@
  * does is `flushSave`.
  */
 
-import { conflicts } from "./bufferFiles";
+import { conflicts, fileGone } from "./bufferFiles";
 import { isWrittenKind } from "../../model/editorSessionFile";
-import { oneCaret } from "../core/types";
+import { type BufferId, oneCaret } from "../core/types";
 import type { EditorHotExitBufferWire } from "../../ipc/editorHotExit";
 import type { EditorFileReadWire } from "../../ipc/editorFiles";
 import type { EditorStartWire } from "../../ipc/editor";
@@ -20,14 +20,11 @@ import {
   bufferOf,
   ok,
   type BufferEntry,
-  type BufferNumber,
-  type Session,
   type SessionStep,
 } from "../session/model";
 import { parseSession, serializeSession } from "../session/persist";
-import type { BufferTexts } from "./bufferTexts";
 import type { EditorPagePorts } from "./controller";
-import { bufferText, takeLines, type FileState } from "./files";
+import { bufferText, NO_FILE, takeLines, type FileState } from "./files";
 import {
   backupDelayMs,
   hotExitBackup,
@@ -36,21 +33,22 @@ import {
   restoreFile,
 } from "./hotExit";
 import type { Loaded } from "./loaded";
+import type { EditorController } from "./controller";
+import type { SessionStore } from "../session/host";
 
 /** What `backedUp` says of a buffer whose backup is still the kept `record`. */
 const keptKey = (record: { readonly number: number }): string =>
   `kept:${String(record.number)}`;
 
 /** What the persistence needs of the controller (`EditorController.persistenceTarget`). */
-export interface EditorPersistenceTarget {
-  readonly session: Session;
-  readonly texts: BufferTexts;
+export interface EditorPersistenceTarget
+  extends Pick<EditorController, "session" | "texts"> {
   readonly ports: Pick<
     EditorPagePorts,
     "saveSession" | "backup" | "discardBackup"
   >;
   /** The session changed with no effect to carry out. */
-  update(change: (session: Session) => Session): void;
+  readonly update: SessionStore["update"];
 }
 
 /** How long a change of the session waits before it is saved, with those that follow it. */
@@ -62,12 +60,12 @@ export class EditorPersistence {
   private savedSession: string | undefined;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   /** Hot exit's kept buffers not restored yet, by the buffer each restores (`hotExit.ts`). */
-  private readonly restores = new Map<BufferNumber, EditorHotExitBufferWire>();
+  private readonly restores = new Map<BufferId, EditorHotExitBufferWire>();
   /** What main keeps of each buffer number (`backupKey`; `kept:N`: record N as it was kept). */
-  private readonly backedUp = new Map<BufferNumber, string>();
+  private readonly backedUp = new Map<BufferId, string>();
   /** The backups waiting their delay (`backupDelayMs`), by buffer, with the key they will send. */
   private readonly backupDue = new Map<
-    BufferNumber,
+    BufferId,
     { readonly key: string; readonly timer: ReturnType<typeof setTimeout> }
   >();
 
@@ -102,12 +100,12 @@ export class EditorPersistence {
   }
 
   /** Whether a kept text is still to come back over buffer `n`'s file, once it is read. */
-  keeps(n: BufferNumber): boolean {
+  keeps(n: BufferId): boolean {
     return this.restores.has(n);
   }
 
   /** Buffer `n` was unloaded, its changes dropped with it: a kept text it had not got back too. */
-  unloaded(n: BufferNumber): void {
+  unloaded(n: BufferId): void {
     this.restores.delete(n);
   }
 
@@ -128,7 +126,8 @@ export class EditorPersistence {
    * Hot exit: a kept file buffer back, once its file is read. Its base is
    * the hash it was kept with, and the read goes through the
    * external-change policy (`restoreFile`): at its base, the disk's text is
-   * the saved one and the kept text one undo step on; changed meanwhile,
+   * the saved one and the kept text one undo step on; the kept text already
+   * there, saved; changed meanwhile,
    * W12's conflict; deleted, E211; not readable now, no conflict. Then the
    * kept text is where undo starts.
    */
@@ -143,13 +142,18 @@ export class EditorPersistence {
       this.editor.texts.retext(loaded, kept.text);
       loaded.unsaved();
     };
-    file.status = "ready";
+    file.status = { kind: "ready" };
     file.encoding = kept.encoding;
     file.bom = kept.bom;
     file.base = kept.base;
     // The kept text is the buffer's lines; how the file ends is the disk's.
     if (read.kind === "text") takeLines(file, read.text);
     switch (action.kind) {
+      case "written":
+        this.editor.texts.retext(loaded, kept.text);
+        file.base = action.hash;
+        loaded.saved();
+        break;
       case "onBase":
         this.editor.texts.retext(loaded, bufferText(action.saved).text);
         this.keptOnTop(loaded, kept.text);
@@ -163,8 +167,7 @@ export class EditorPersistence {
         break;
       case "deleted":
         unsaved();
-        file.base = null;
-        file.gone = true;
+        fileGone(this.editor, loaded, file);
         break;
     }
     // Its windows start again at the session's cursors, on the text
@@ -184,7 +187,7 @@ export class EditorPersistence {
   ): void {
     if (
       kept.number === loaded.number &&
-      (loaded.file?.base ?? null) === kept.base
+      (loaded.file ?? NO_FILE).base === kept.base
     )
       this.backedUp.set(loaded.number, this.backupKey(loaded, entry));
   }
@@ -229,7 +232,7 @@ export class EditorPersistence {
    */
   private saveHotExit(now: boolean): void {
     const s = this.editor.session;
-    const wanted = new Set<BufferNumber>();
+    const wanted = new Set<BufferId>();
     for (const loaded of this.editor.texts.models.values()) {
       const entry = s.buffers.get(loaded.number);
       if (entry === undefined || !isWrittenKind(entry.kind)) continue;
@@ -291,7 +294,7 @@ export class EditorPersistence {
   }
 
   /** Send buffer `n`'s backup now, if it is still modified and changed since the last. */
-  private backupNow(n: BufferNumber): void {
+  private backupNow(n: BufferId): void {
     const loaded = this.editor.texts.models.get(n);
     const entry = this.editor.session.buffers.get(n);
     if (

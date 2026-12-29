@@ -251,7 +251,8 @@ desktop's selection.
   グループにする… are not, since the phone has no group chat.
   Android raises one by itself and iOS does not; one menu opens per press
   either way. A press that opened a menu is not also a tap; one on words
-  nothing answers leaves them to the browser to select. The menu the window
+  nothing answers leaves them to the browser to select. One on a button
+  shows no tooltip: the phone has none. The menu the window
   shows natively is drawn on the page as a sheet from the bottom
   (`phoneUi.tsx`): its items, separators, greyed items, a submenu's items
   under its name; arrows move, Escape or a tap outside closes it.

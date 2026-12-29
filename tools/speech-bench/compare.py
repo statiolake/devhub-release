@@ -28,7 +28,7 @@ Every clip is first converted to 16 kHz mono 16-bit WAV (afconvert, or ffmpeg)
 and both engines get that same file.
 
 Nothing here leaves the machine except, with --download, the whisper model
-files from huggingface.co (the same URL scripts/build_whisper.py uses).
+files from huggingface.co (where scripts/build_whisper.py takes them from).
 """
 
 from __future__ import annotations
@@ -54,10 +54,11 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from build_whisper import BINARY, DEFAULT_OUT_DIR, SERVER_BINARY, cache_root, downloaded, say  # noqa: E402
+from build_whisper import BINARY, DEFAULT_MODEL, DEFAULT_OUT_DIR, MODELS, SERVER_BINARY, cache_root, downloaded, model_problem, say  # noqa: E402
 
 AUDIO_SUFFIXES = {".wav", ".m4a", ".mp3", ".aiff", ".aif", ".caf", ".flac", ".mp4"}
-HF_BASE = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main"
+# Where the pinned models are, and the others whisper.cpp publishes beside them.
+MODELS_AT = MODELS[DEFAULT_MODEL].url.rsplit("/", 1)[0]
 
 # Names --model accepts, each to the file it means. The quantised files are the
 # ones DevHub ships or considers (scripts/build_whisper.py).
@@ -169,11 +170,15 @@ def find_model(name: str, dirs: list[Path], download: bool) -> Path:
 	target = cache_root() / "models" / filename
 	target.parent.mkdir(parents=True, exist_ok=True)
 	partial = target.with_suffix(".part")
-	url = f"{HF_BASE}/{filename}"
+	url = MODELS[filename].url if filename in MODELS else f"{MODELS_AT}/{filename}"
 	say(f"downloading {filename} from {url}")
 	problem = downloaded(url, partial)
 	if problem is not None:
 		fail(f"could not download {filename}: {problem}")
+	wrong = model_problem(partial, filename) if filename in MODELS else None
+	if wrong is not None:
+		partial.unlink()
+		fail(wrong)
 	partial.replace(target)
 	return target
 
@@ -240,11 +245,14 @@ class WhisperServer:
 		self.base = f"http://127.0.0.1:{self.port}{self.path}"
 		command = [str(binary), "-m", str(model), "--host", "127.0.0.1", "--port", str(self.port), "--request-path", self.path, "-t", str(threads), "-nt"]
 		started = time.monotonic()
-		self.process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+		# A file, not a pipe: nothing reads a pipe while it runs, and it would stop once one is full.
+		self.said = tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace")
+		self.process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=self.said)
 		deadline = started + 120
 		while True:
 			if self.process.poll() is not None:
-				fail(f"whisper-server exited: {self.process.stderr.read()[-800:] if self.process.stderr else ''}")
+				self.said.seek(0)
+				fail(f"whisper-server exited: {self.said.read()[-800:]}")
 			try:
 				with urllib.request.urlopen(f"{self.base}/health", timeout=2) as response:
 					if response.status == 200:

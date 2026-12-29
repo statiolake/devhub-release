@@ -29,6 +29,8 @@ import { onTasks, HANDLED_TROUBLES_KEPT } from "../../model/troubles.js";
 import { folder } from "./taskStore.testKit.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 
+const place = () => ({ machine: THIS_MACHINE, folder: "/projects/app_12" });
+
 describe("the archive: what leaves the tasks file is kept apart, read only", () => {
 	/** A store on disk that counts each read of the archive. */
 	const onDisk = (dir: string) => {
@@ -68,8 +70,8 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 			aCleanupHold({ what: "完了", why: "マスターの「完了」", at: 50 }),
 		);
 		order.length = 0;
-		store.close(done.id, { how: "完了" }, 100);
-		store.close(dropped.id, { how: "外す" }, 200);
+		store.close(done.id, { what: "完了" }, 100);
+		store.close(dropped.id, { what: "外す" }, 200);
 		const archive = join(dir, ARCHIVE_FILE);
 		expect(order[0]).toBe(archive);
 		expect(order).toContain(join(dir, TASKS_FILE));
@@ -80,11 +82,11 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 				kind: "task",
 				id: done.id,
 				title: "移行",
-				how: "完了",
+				what: "完了",
 				at: 100,
 				why: "マスターの「完了」",
 			},
-			{ kind: "task", id: dropped.id, title: "やめた", how: "外す" },
+			{ kind: "task", id: dropped.id, title: "やめた", what: "外す" },
 		]);
 		expect(store.tasks()).toEqual([]);
 		// Writing it and every change since never read it.
@@ -92,10 +94,10 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 		// A lookup does, once, and finds it; a restart's store too.
 		expect(store.closed({ kind: "task", id: done.id })).toMatchObject({
 			title: "移行",
-			how: "完了",
+			what: "完了",
 		});
 		expect(store.closed({ kind: "task", id: dropped.id })).toMatchObject({
-			how: "外す",
+			what: "外す",
 		});
 		expect(reads.filter((one) => one === archive)).toHaveLength(1);
 		const again = TaskStore.load(dir).store;
@@ -117,17 +119,25 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 			named: false,
 			kind: "codex",
 		});
-		const place = () => ({ machine: THIS_MACHINE, folder: "/projects/app_12" });
 		store.observe([seen], place, 3, new Set([anAgentId("a")]));
-		expect(store.agentRanIn(THIS_MACHINE, "/projects/app_12")).toBe(true);
-		store.close(task.id, { how: "完了" }, 100);
+		expect(
+			store.agentRanIn({ machine: THIS_MACHINE, root: "/projects/app_12" }),
+		).toBe(true);
+		store.close(task.id, { what: "完了" }, 100);
 		expect(store.tasks()).toEqual([]);
 		for (const one of [store, TaskStore.load(dir).store]) {
-			expect(one.agentRanIn(THIS_MACHINE, "/projects/app_12")).toBe(true);
 			expect(
-				one.agentRanIn(machineOfHost("build-host"), "/projects/app_12"),
+				one.agentRanIn({ machine: THIS_MACHINE, root: "/projects/app_12" }),
+			).toBe(true);
+			expect(
+				one.agentRanIn({
+					machine: machineOfHost("build-host"),
+					root: "/projects/app_12",
+				}),
 			).toBe(false);
-			expect(one.agentRanIn(THIS_MACHINE, "/projects/app")).toBe(false);
+			expect(
+				one.agentRanIn({ machine: THIS_MACHINE, root: "/projects/app" }),
+			).toBe(false);
 		}
 	});
 
@@ -143,7 +153,6 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 			kind: "codex",
 			session: sessionId("s1"),
 		});
-		const place = () => ({ machine: THIS_MACHINE, folder: "/projects/app_12" });
 		store.observe([seen], place, 3, new Set([anAgentId("a")]));
 		store.observe([], place, 4, new Set());
 		// `agent resume` puts the new id in its place before the start asks.
@@ -154,7 +163,7 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 			5,
 		);
 		expect(store.earlierRuns(anAgentId("b"), sessionId("s1"))).toEqual(["a"]);
-		store.close(task.id, { how: "完了" }, 100);
+		store.close(task.id, { what: "完了" }, 100);
 		for (const one of [store, TaskStore.load(dir).store]) {
 			expect(one.earlierRuns(anAgentId("c"), sessionId("s1"))).toEqual([
 				"a",
@@ -167,7 +176,7 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 	it("refuses a write that names a closed task with what it was: read only, nothing changed, where its record is", () => {
 		const store = TaskStore.inMemory();
 		const task = store.createTask({ title: "移行" }, 1);
-		store.close(task.id, { how: "完了", note: "済んだ" }, 100);
+		store.close(task.id, { what: "完了", note: "済んだ" }, 100);
 		expect(() => store.edit(task.id, { title: "x" }, 200)).toThrow(
 			`%${String(task.id)} 「移行」: ${new Date(100).toISOString()} に 完了 で閉じました (済んだ)。閉じたものは読むだけで、何も変えていません (記録: 'task show ${String(task.id)}')。続きの作業は新しいタスクにしてください: 'task new'。`,
 		);
@@ -231,7 +240,7 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 		);
 		for (const id of ids)
 			expect(store.troublesOf(id).map((one) => one.id)).toEqual([report.id]);
-		store.close(ids[0]!, { how: "外す" }, 20);
+		store.close(ids[0]!, { what: "外す" }, 20);
 		expect(store.trouble(report.id)).toMatchObject({
 			taskId: ids[1],
 			tasks: [ids[1], ids[2]],
@@ -243,14 +252,14 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 		).toEqual(store.troubles());
 		// One that rests keeps it open; it is over with the last of them all.
 		store.setTrouble(report.id, (one) => onTasks(one, [ids[1]!], [ids[2]!])!);
-		store.close(ids[1]!, { how: "外す" }, 30);
+		store.close(ids[1]!, { what: "外す" }, 30);
 		expect(store.trouble(report.id)).toMatchObject({
 			taskId: ids[2],
 			tasks: [],
 			resting: [ids[2]],
 		});
 		expect(store.trouble(report.id)?.handled).toBeUndefined();
-		store.close(ids[2]!, { how: "外す" }, 40);
+		store.close(ids[2]!, { what: "外す" }, 40);
 		expect(store.trouble(report.id)?.handled?.how).toBe("over");
 		expect(store.tasks()).toEqual([]);
 	});
@@ -261,14 +270,14 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 		const task = store.createTask({ title: "A" }, 1);
 		expect(() =>
 			store.transaction(() => {
-				store.close(task.id, { how: "完了" }, 10);
+				store.close(task.id, { what: "完了" }, 10);
 				throw new Error("no");
 			}),
 		).toThrow("no");
 		expect(store.task(task.id)).toBeDefined();
 		expect(store.closed({ kind: "task", id: task.id })).toBeUndefined();
 		expect(archive).toEqual([]);
-		store.close(task.id, { how: "完了" }, 20);
+		store.close(task.id, { what: "完了" }, 20);
 		expect(readArchive(archive.join("")).records.size).toBe(1);
 	});
 

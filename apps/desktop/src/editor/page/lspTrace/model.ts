@@ -6,6 +6,7 @@
  */
 
 import type { LspTraceEntry } from "../../../ipc/extensionHost";
+import { hasTypedWords } from "../../../model/listFilter";
 import type { TraceStream } from "./store";
 
 /** A request with no answer this long is said to have none. */
@@ -76,21 +77,24 @@ export function traceRows(
   streams: readonly TraceStream[],
   filter: TraceFilter,
 ): TraceRow[] {
-  const text = filter.text.trim().toLowerCase();
-  const doc = filter.doc.trim().toLowerCase();
+  const byText = filter.text.trim() !== "";
+  const byDoc = filter.doc.trim() !== "";
   const rows: TraceRow[] = [];
   for (const stream of streams) {
     if (filter.streams !== undefined && !filter.streams.has(stream.key))
       continue;
     for (const entry of stream.entries) {
       if (!filter.kinds.has(kindOf(entry))) continue;
-      if (doc !== "" && !(entry.doc ?? "").toLowerCase().includes(doc))
-        continue;
+      if (byDoc && !hasTypedWords(filter.doc, entry.doc)) continue;
       if (
-        text !== "" &&
-        !`${entry.method ?? ""}\n${entry.summary}\n${entry.text ?? ""}\n${entry.anomaly ?? ""}`
-          .toLowerCase()
-          .includes(text)
+        byText &&
+        !hasTypedWords(
+          filter.text,
+          entry.method,
+          entry.summary,
+          entry.text,
+          entry.anomaly,
+        )
       )
         continue;
       rows.push({ key: rowKey(stream, entry.seq), stream, entry });

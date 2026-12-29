@@ -7,7 +7,7 @@ describe("a tool call's title, to the person", () => {
   it("says the file it is given from the Agent's folder, and keeps the path it stands for", () => {
     const path = `${CWD}/src/a.ts`;
     const call = {
-      title: `Edit: ${path}`,
+      title: { verb: "Edit", target: path },
       target: { text: path, as: "path" as const },
     };
     expect(toolCallWords(call, `${CWD}/`)).toEqual({
@@ -25,7 +25,7 @@ describe("a tool call's title, to the person", () => {
   it("leaves a command that begins with a path as it is", () => {
     const command = `${CWD}/run.sh --all`;
     const call = {
-      title: `Bash: ${command}`,
+      title: { verb: "Bash", target: command },
       target: { text: command, as: "command" as const },
     };
     expect(toolCallWords(call, CWD)).toEqual({
@@ -36,6 +36,8 @@ describe("a tool call's title, to the person", () => {
   });
 
   it("is whole where it has no verb", () => {
-    expect(toolCallLine({ title: "Compacting" }, CWD)).toBe("Compacting");
+    expect(toolCallLine({ title: { target: "Compacting" } }, CWD)).toBe(
+      "Compacting",
+    );
   });
 });

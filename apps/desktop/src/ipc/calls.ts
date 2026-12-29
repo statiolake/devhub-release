@@ -147,19 +147,18 @@ type Declared =
 export function call<
 	S extends AnyCall,
 	G extends readonly unknown[] = Parameters<S>,
->(declared: {
-	readonly heard: Heard<G>;
-	readonly phone?: undefined;
-	readonly afterSaid?: true;
-}): Call<S, G>;
+>(
+	declared: Pick<Call<S, G>, "heard" | "afterSaid"> & {
+		readonly phone?: undefined;
+	},
+): Call<S, G>;
 /** Declare a call a phone may make too. */
 export function call<
 	S extends AnyCall,
 	G extends readonly unknown[] = Parameters<S>,
->(declared: {
-	readonly heard: Heard<G>;
-	readonly phone: PhoneUse;
-}): Call<S, G> & Phones;
+>(
+	declared: Pick<Call<S, G>, "heard"> & { readonly phone: PhoneUse },
+): Call<S, G> & Phones;
 export function call<
 	S extends AnyCall,
 	G extends readonly unknown[] = Parameters<S>,

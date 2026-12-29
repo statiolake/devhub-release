@@ -7,6 +7,7 @@
  * fields that were asked for and no other.
  */
 
+import { itemAt } from "../../model/github.testKit.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildSchema, graphqlSync } from "graphql";
@@ -254,7 +255,7 @@ export function node(one: Node) {
 	const at = itemUrl(one);
 	const { data } = answerFrom(
 		{ assigned: [], byUrl: { [at]: one } },
-		githubQuery({ linked: [at] }),
+		githubQuery({ linked: [itemAt(at)] }),
 	);
 	return data["l0"] as Record<string, unknown>;
 }
@@ -342,7 +343,10 @@ export function answerFrom(
 				projectV2: ({ number }: { readonly number: number }) => {
 					const ref = `${login}/${String(number)}`;
 					return (github.projects ?? ["acme/7", "corp/2"]).includes(ref)
-						? { title: `Board ${ref}` }
+						? {
+								title: `Board ${ref}`,
+								url: `https://github.com/orgs/${login}/projects/${String(number)}`,
+							}
 						: null;
 				},
 			}),

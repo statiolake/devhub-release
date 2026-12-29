@@ -32,8 +32,7 @@ export class TaskManagerFeed {
 
 	/**
 	 * One Task Manager reading (`taskManagerReading.ts`): the model's
-	 * Workspaces and Agents in the Sidebar's order, each workbench's phase and
-	 * renderer, DevHub's own pages, and this Mac's tmux.
+	 * Workspaces and Agents in the Sidebar's order, DevHub's own pages, and this Mac's tmux.
 	 */
 	read(): Promise<TaskReading> {
 		const shell = shellWindow();

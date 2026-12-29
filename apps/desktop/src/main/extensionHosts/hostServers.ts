@@ -8,23 +8,26 @@
  * does with the folder's own code is its to say. The UI host's have no folder.
  */
 
-import { rolesText } from "../../ipc/extensionHost.js";
-import { settingsProblemText } from "../../model/settingsProblems.js";
+import type { WorkspaceSide } from "../../model/workspaceFile.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import type { HostedServer } from "../../model/hostedServer.js";
 import { joined } from "../../model/japaneseSpacing.js";
 import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
-import type {
-	HostConfiguration,
-	HostLog,
-	LspServerFailure,
-	ProgramRefused,
-	RpcMethods,
+import {
+	type ServersGiven,
+	rolesText,
+	type HostLog,
+	type LspServerFailure,
+	type ProgramRefused,
+	type ProgramAsked,
 } from "../../ipc/extensionHost.js";
 import type { BrokerConfig } from "../../ipc/extensionBroker.js";
 import { failureText } from "../../model/failure.js";
 import { machinePrefix } from "../../model/machineName.js";
-import type { SettingsProblem } from "../../model/settingsProblems.js";
+import {
+	settingsProblemText,
+	type SettingsProblem,
+} from "../../model/settingsProblems.js";
 import {
 	inAnyFolder,
 	programTarget,
@@ -32,22 +35,19 @@ import {
 	programSettingsOf,
 	settingPath,
 	withoutSetting,
+	type ProgramSetting,
 } from "../../model/workspaceSettings.js";
 import type { NodeProgram, ToolchainRuntime } from "../runtime/runtime.js";
 import { keep, warner } from "./hostLog.js";
 import { TrustEpoch, whyNotRun } from "./trustGate.js";
-import type {
-	AskedRoot,
-	WhyUntrusted,
-	WaitingForTrust,
-	ProgramSide,
-} from "./workspaceSettings.js";
+import type { WorkspaceSettings } from "./workspaceSettings.js";
 import {
 	partServersWire,
 	uiServersWire,
 	type PartServerSource,
 	type SettingsPackages,
 } from "./servers.js";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
 export interface HostServersPorts {
 	/** What may run, and where each extension is on a place. */
@@ -83,34 +83,22 @@ export interface HostServersPorts {
 	 * host's, on this Mac, with no folder. One that throws counts every
 	 * one as not allowed.
 	 */
-	programsCovered(
-		workspace: WorkspaceId | undefined,
-		targets: readonly string[],
-		where: ProgramSide,
-		delivered?: readonly boolean[],
-	): Promise<readonly (string | undefined)[]>;
+	readonly programsCovered: WorkspaceSettings["programsCovered"];
 	/**
 	 * Why nothing that can run a Workspace's folder's code may start for it
 	 * (`WorkspaceSettings.whyUntrusted`), or `undefined` when its folder is
 	 * trusted, and that of the other folder a server would start for
 	 * (`asked`).
 	 */
-	whyUntrusted(
-		workspace: WorkspaceId,
-		asked?: AskedRoot,
-	): Promise<WhyUntrusted | undefined>;
+	readonly whyUntrusted: WorkspaceSettings["whyUntrusted"];
 	/** These would have started, and wait for that (`WorkspaceSettings.waitsForTrust`). */
-	waitsForTrust(workspace: WorkspaceId, waiting: WaitingForTrust): void;
+	readonly waitsForTrust: WorkspaceSettings["waitsForTrust"];
 	/**
 	 * What of a Workspace's servers was left out for that (`source`: which
 	 * host's), said for the Workspace with its settings' problems; none
 	 * takes it down (`WorkspaceSettings.serverProblems`).
 	 */
-	serverProblems(
-		workspace: WorkspaceId,
-		source: string,
-		problems: readonly SettingsProblem[],
-	): void;
+	readonly serverProblems: WorkspaceSettings["serverProblems"];
 	/** DevHub's version: a server's `${devhub.version}` (`SERVER_OPTION_VARIABLES`). */
 	readonly devhubVersion: string;
 	/** A line for main's log. */
@@ -144,20 +132,14 @@ export interface PlacedHost extends ServedHost {
 	readonly folder: string;
 }
 
-type ProgramAsked = RpcMethods["host/program"]["params"];
-
-/** A host's servers as it is told them (`host/configuration`, `host/servers`). */
-type ServersGiven = Pick<HostConfiguration, "servers" | "problems">;
-
 /** Where a Workspace host's programs are judged (`#frame`). */
 type Frame =
-	| { readonly folder: string; readonly where: ProgramSide }
+	| { readonly folder: string; readonly where: WorkspaceSide }
 	| { readonly folder: undefined; readonly unmounted: string };
 
 /** A host's servers, and what keeps others from it (`HostConfiguration.problems`). */
-interface Named {
+interface Named extends Required<ServersGiven> {
 	readonly servers: HostedServer[];
-	readonly problems: readonly string[];
 }
 
 /** Whose problems a host's are said as (`serverProblems`): one source for what is said, and taken down, together. */
@@ -180,7 +162,7 @@ function declaredAt(name: string): string {
 function declaredIn(server: Pick<HostedServer, "name" | "source">): string {
 	return server.source.kind === "settings"
 		? declaredAt(server.name)
-		: `${server.source.extension} のマニフェスト`;
+		: `${server.source.repository} のマニフェスト`;
 }
 
 export class HostServers {
@@ -230,7 +212,7 @@ export class HostServers {
 		// Their defaults that name a program (`PROGRAM_SETTINGS`): with no
 		// folder, one in "the Workspace's folder" is left out, and one by
 		// an absolute path is judged as the person's own (no folder).
-		const asked: { server: number; key: string; value: string }[] = [];
+		const asked: ({ readonly server: number } & ProgramSetting)[] = [];
 		servers.forEach((server, at) => {
 			for (const one of programSettingsOf(server.settings))
 				asked.push({ server: at, ...one });
@@ -238,7 +220,7 @@ export class HostServers {
 		const absolute = asked.filter(({ value }) => !inAnyFolder(value));
 		const covered = await this.#covered(
 			undefined,
-			absolute.map(({ key, value }) => programTarget(key, value, "/")),
+			absolute.map((one) => programTarget(one, "/")),
 			"machine",
 		);
 		const out = [...servers];
@@ -372,18 +354,14 @@ export class HostServers {
 	): Promise<HostedServer[]> {
 		type Asked =
 			| { readonly server: number; readonly word: number }
-			| {
-					readonly server: number;
-					readonly key: string;
-					readonly value: string;
-			  };
+			| ({ readonly server: number } & ProgramSetting);
 		const asked: Asked[] = [];
 		const targets: string[] = [];
 		const frame = this.#frame(host);
 		servers.forEach((server, at) => {
 			const judged = (word: string, index: number): boolean =>
 				server.source.kind === "settings"
-					? index === 0 && word.includes("/") && !word.startsWith("/")
+					? index === 0 && word.includes("/") && !isAbsolutePath(word)
 					: (server.rooted ?? []).includes(index);
 			server.command.forEach((word, index) => {
 				if (!judged(word, index)) return;
@@ -392,12 +370,12 @@ export class HostServers {
 					frame.folder === undefined ? word : settingPath(word, frame.folder),
 				);
 			});
-			for (const { key, value } of programSettingsOf(server.settings)) {
-				asked.push({ server: at, key, value });
+			for (const one of programSettingsOf(server.settings)) {
+				asked.push({ server: at, ...one });
 				targets.push(
 					frame.folder === undefined
-						? value
-						: programTarget(key, value, frame.folder),
+						? one.value
+						: programTarget(one, frame.folder),
 				);
 			}
 		});
@@ -457,7 +435,7 @@ export class HostServers {
 				problems.push({
 					file,
 					kind: "program",
-					message: `言語サーバー ${server.name} の既定値 ${programCoveredText(one.key, one.value, why)}`,
+					message: `言語サーバー ${server.name} の既定値 ${programCoveredText(one, why)}`,
 				});
 			}
 		});
@@ -556,7 +534,7 @@ export class HostServers {
 	#covered(
 		workspace: WorkspaceId | undefined,
 		targets: readonly string[],
-		where: ProgramSide,
+		where: WorkspaceSide,
 		delivered: readonly boolean[] = [],
 	): Promise<readonly (string | undefined)[]> {
 		return whyNotRun(targets, () =>
@@ -725,7 +703,7 @@ export class HostServers {
 			return `DevHub はこのホストに ${server} という言語サーバーを渡していません`;
 		if (wire.unavailable !== undefined) return wire.unavailable;
 		const program = argv[0] ?? "";
-		if (!program.startsWith("/"))
+		if (!isAbsolutePath(program))
 			return `プログラム ${JSON.stringify(program)} が絶対パスではありません`;
 		const asked: { what: string; path: string; delivered: boolean }[] = [];
 		const refused: string[] = [];
@@ -747,6 +725,7 @@ export class HostServers {
 					});
 				return;
 			}
+			// Any word that may be a path, one no program can be given included.
 			if (!word.startsWith("/")) return;
 			// DevHub's own: the leading words it resolved, where it sent
 			// them, and a file of the delivered extension, by its text.
@@ -755,7 +734,8 @@ export class HostServers {
 				own.has(word);
 			asked.push({ what, path: word, delivered });
 		});
-		for (const { key, value } of programs) {
+		for (const one of programs) {
+			const { key, value } = one;
 			if (folder === undefined && inAnyFolder(value)) {
 				refused.push(
 					`${key} が指す ${JSON.stringify(value)} はワークスペースのフォルダの中ですが、このホストにはワークスペースのフォルダがありません`,
@@ -764,7 +744,7 @@ export class HostServers {
 			}
 			asked.push({
 				what: `${key} が指すプログラム`,
-				path: programTarget(key, value, folder ?? "/"),
+				path: programTarget(one, folder ?? "/"),
 				delivered: false,
 			});
 		}

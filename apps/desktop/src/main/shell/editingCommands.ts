@@ -5,8 +5,8 @@
  * implements. They arrive as menu accelerators on the Edit menu, and the
  * system turns them into editing commands aimed at whatever holds the
  * keyboard. DevHub's menu deliberately registers no accelerators at all (see
- * `menu.ts`): every surface it hosts is a whole application with its own keys,
- * and a menu that claimed Cmd+A would take Select All away from Monaco.
+ * `menu.ts`): the Editor and the terminals have keys of their own, and a
+ * menu that claimed Cmd+A would take it away from them.
  *
  * The cost was paid by the one surface that has no keys of its own. DevHub's
  * chrome — the App Shell page, the Settings window, the modal overlay — is
@@ -19,16 +19,15 @@
  * has it answered for it, by the layer in front of every surface (see
  * `../../shell/terminal/control/controlKeys.ts`, which does this for Cmd+Left
  * in a pane, and `keyboard.ts`, which is that layer). Keys stay with the surfaces; the menu
- * stays keyless; and nothing is taken from the workbench, because the answer
+ * stays keyless; and nothing is taken from the Editor, because the answer
  * is given per web contents rather than to the whole application.
  *
  * ## Why not put the accelerators back on the Edit menu
  *
  * The menu bar is one bar for the whole application, and focus is per web
  * contents. An accelerator installed while Settings is in front is installed
- * for the workbench too — there is no "this window only" menu on macOS — so
- * making it right would mean rebuilding the bar on every focus change, and
- * rebuilding it would clobber the menu the workbench installs for itself.
+ * for the Editor too — there is no "this window only" menu on macOS — so
+ * making it right would mean rebuilding the bar on every focus change.
  * A key that has to be right per surface has to be decided per surface.
  *
  * ## One list, two ways to raise it
@@ -40,7 +39,8 @@
  * two paths raise the *same* command rather than two implementations of it.
  */
 
-import type { KeyStroke } from "./chords.js";
+import { chordKey } from "../../model/keyPress.js";
+import type { KeyInput } from "../../model/vimKeys.js";
 import { isDevhubSurface, regionOf, type KeySurface } from "./keySurface.js";
 
 /**
@@ -104,21 +104,22 @@ export const EDITING_COMMAND_GROUPS: readonly (readonly EditingCommand[])[] = [
  */
 export function editingCommandFor(
 	surface: KeySurface,
-	stroke: KeyStroke,
+	pressed: KeyInput,
 ): EditingCommand | undefined {
 	// DevHub's own HTML only: the window's document and DevHub's other
 	// windows. Everything else — a browser tab's page, a Web Inspector — is a
 	// whole application with its own keys, and is left alone.
 	if (!isDevhubSurface(surface)) return undefined;
-	if (!stroke.command || stroke.option || stroke.control) return undefined;
+	if (!pressed.metaKey || pressed.altKey || pressed.ctrlKey) return undefined;
 	// Case-folded, and with Shift compared separately: Cmd+Z and Cmd+Shift+Z are
 	// two commands, so this is the one place that wants the raw flag rather than
 	// the character it would otherwise be folded into.
+	const letter = chordKey(pressed).toLowerCase();
 	const command = EDITING_COMMAND_GROUPS.flat().find(
 		(one) =>
 			one.key !== undefined &&
-			one.key.toLowerCase() === stroke.key?.toLowerCase() &&
-			(one.shift ?? false) === stroke.shift,
+			one.key.toLowerCase() === letter &&
+			(one.shift ?? false) === pressed.shiftKey,
 	);
 	// The Editor is a whole editor with its own keys (`docs/editor.md`
 	// "Keys: what reaches Monaco"): Cmd+C, Cmd+X, Cmd+A and Cmd+Z are its

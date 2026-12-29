@@ -16,6 +16,7 @@
  * installed is recorded in the lock by its `resolved` URL and `integrity`.
  */
 
+import { leadsOut } from "../../model/pathWithin.js";
 import {
 	existsSync,
 	readdirSync,
@@ -34,6 +35,7 @@ import type { PlaceTarget } from "./target.js";
 import { replaceDirectory } from "../../model/atomicFile.js";
 import { Refusal } from "../../model/refusal.js";
 import { appLacks } from "../runtime/appPrograms.js";
+import { wholePath } from "../../model/pathNames.js";
 
 /** How npm is run here. */
 export interface NpmProgram {
@@ -138,19 +140,33 @@ export function impurity(directory: string): Impurity {
 	return { native, scripts };
 }
 
-/** What npm installed, from its lock: each tarball's URL and integrity. */
+/**
+ * What npm installed, from its lock: each tarball's URL and integrity, a git
+ * repository's with the commit it was taken at. What came from somewhere and
+ * names neither could be anything the next time, so it is not installed; one
+ * that came inside another's tarball is held by that one's.
+ */
 export function npmArtifacts(directory: string): LockedArtifact[] {
 	const path = join(directory, "package-lock.json");
 	const parsed = JSON.parse(readFileSync(path, "utf8")) as {
-		packages?: Record<string, { resolved?: string; integrity?: string }>;
+		packages?: Record<
+			string,
+			{ resolved?: string; integrity?: string; inBundle?: boolean }
+		>;
 	};
 	return Object.entries(parsed.packages ?? {})
 		.filter(([key]) => key !== "")
-		.flatMap(([, one]) =>
-			one.resolved === undefined || one.integrity === undefined
-				? []
-				: [{ url: one.resolved, digest: one.integrity }],
-		)
+		.flatMap(([key, { resolved, integrity, inBundle }]) => {
+			if (resolved === undefined || inBundle === true) return [];
+			const digest =
+				integrity ?? /^git\+.*#([0-9a-f]{40,64})$/u.exec(resolved)?.[1];
+			if (digest === undefined)
+				throw cannotInstall(
+					`${key} came from ${resolved} with no integrity, so what it holds cannot be recorded`,
+					`${resolved} には中身を確かめるためのハッシュ（integrity）がなく、次に同じものが届いたか確かめられません。`,
+				);
+			return [{ url: resolved, digest }];
+		})
 		.sort(byUrl);
 }
 
@@ -166,8 +182,8 @@ export function npmBin(directory: string, bin: string): string {
 			`実行ファイル ${bin} は、npm がインストールしたものの中にありません。`,
 		);
 	}
-	const relative = posix.normalize(posix.join("node_modules/.bin", target));
-	if (relative.startsWith("../") || relative.startsWith("/"))
+	const relative = posix.normalize(wholePath("node_modules/.bin", target));
+	if (leadsOut(relative))
 		throw cannotInstall(
 			`the bin ${bin} points out of the package (${target})`,
 			`実行ファイル ${bin} が、パッケージの外（${target}）を指しています。`,

@@ -31,6 +31,12 @@ share`, 「このペーン」): their output is what it ran or was handed. A
 - 文字を打つ without 画面を読む is a terminal an Agent writes to and
   cannot look at; 画面を読む alone, one it looks at and writes nothing to.
 
+An answer is for what the question named. With another program in front of
+the terminal by the time it comes (Return for a shell, a signal, a forced
+close), or another tab or pane where a tab as one was asked about (`pane
+broadcast`, `equalize`, `tab join`, a move to a tab by its number), nothing
+is done and the caller is told what changed.
+
 `pane list` and `pane access` (with no flag) are never refused: they show
 the tree (each pane's command, title and folder, not its screen) and each
 terminal's grants, for an Agent to read before it tries. Like the rest of

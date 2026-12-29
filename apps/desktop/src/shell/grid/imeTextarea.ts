@@ -14,24 +14,16 @@
  * rect, the converting clause's among them, then falls on the clause drawn,
  * and the caret is at offset 0 on the anchor when nothing is composed.
  *
- * It used to be a pixel wide and put after the preedit, its text to scroll
- * so the caret stayed at its left edge: in the terminal its text wrapped
- * instead (it had no `white-space: pre`), one character a line, and a rect
- * could be rows below the text; in either, a clause's rect was the
- * textarea's own font's and a scroll's, not the preedit's cells.
- *
  * Everything here is set synchronously, in the composition event's own
  * handler: Chromium reports the bounds after the event, and on an auto-
  * commit the next composition starts in the same task.
  */
 
-import type { Size } from "../../model/geometry";
+import type { Corner, Size } from "../../model/geometry";
 import { preeditLayout } from "./preeditLayout";
 
-export interface ImeTextareaPlace {
-  /** The preedit's first cell, in the textarea's parent's pixels. */
-  readonly left: number;
-  readonly top: number;
+/** `left`, `top`: the preedit's first cell, in the textarea's parent's pixels. */
+export interface ImeTextareaPlace extends Corner {
   readonly cell: Size;
   /** The preedit, `""` between compositions. */
   readonly text: string;

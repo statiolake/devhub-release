@@ -27,6 +27,11 @@ export type PersonProof =
   /** It is not known to be: why, as a clause. */
   | { readonly kind: "none"; readonly reason: string };
 
+/** Whether `proof` says it is the person's: no proof is none. */
+export function provesPerson(proof: PersonProof | undefined): boolean {
+  return proof?.kind === "terminal";
+}
+
 /** The refusal of what `gives` says, to a caller that `proof` does not prove. */
 export function notThePersonsRefusal(
   gives: PersonGives,

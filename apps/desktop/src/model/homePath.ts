@@ -2,9 +2,11 @@
 
 import { joinPath, stripSlashes, isAbsolutePath } from "./pathNames.js";
 
+/** What `isAbsoluteOrBelowHome` takes, in words. */
+export const ABSOLUTE_OR_BELOW_HOME_WORDS = "絶対パス、または ~/ で始まるパス";
+
 /** What `isHomeOrAbsolutePath` takes, in words. */
-export const HOME_OR_ABSOLUTE_WORDS =
-  "絶対パス、または ~/ で始まるパス（または ~ だけ）";
+export const HOME_OR_ABSOLUTE_WORDS = `${ABSOLUTE_OR_BELOW_HOME_WORDS}（または ~ だけ）`;
 
 /** An absolute path, `~`, or one starting with `~/`: what a folder's setting takes. */
 export function isHomeOrAbsolutePath(path: string): boolean {
@@ -13,7 +15,7 @@ export function isHomeOrAbsolutePath(path: string): boolean {
 
 /** Whether `path` starts at the home folder: `~`, or `~/` and more. */
 export function isHomePath(path: string): boolean {
-  return path === "~" || isBelowHome(path);
+  return path === "~" || (isBelowHome(path) && !path.includes("\0"));
 }
 
 /** Whether `path` is written as one below the home folder (`~/x`), never the folder itself. */
@@ -26,7 +28,7 @@ export function isBelowHome(path: string): boolean {
  * folder that `~` alone is too much for (all of the home folder).
  */
 export function isAbsoluteOrBelowHome(path: string): boolean {
-  return path.startsWith("/") || isBelowHome(path);
+  return isAbsolutePath(path) || (isBelowHome(path) && !path.includes("\0"));
 }
 
 /**

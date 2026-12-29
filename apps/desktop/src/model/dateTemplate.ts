@@ -1,12 +1,10 @@
 /**
  * A path that names a date: `~/workspace/daily/YYYY/MMDD`.
  *
- * DevHub used to get today's workspace by running a program that printed it.
- * That works exactly on the machine where the program is installed, which is
- * not a thing a default configuration can assume — a default has to mean
- * something on a computer that has only just run DevHub for the first time.
- * The path is a sentence about where the folders are, and expanding it needs
- * nothing but the clock.
+ * A template rather than a program that prints today's folder: a default has to
+ * mean something on a computer that has only just run DevHub for the first
+ * time. The path is a sentence about where the folders are, and expanding it
+ * needs nothing but the clock.
  *
  * The tokens are moment/dayjs's, and they are those rather than `strftime`'s
  * on purpose: they are the ones the sibling extension `vscode-project-picker`
@@ -38,7 +36,7 @@
  * mistakes (`dateTemplateAmbiguity`) is the same list, so the two can never
  * come to disagree about what `mm` is.
  */
-const TOKEN_NAMES = [
+export const TOKEN_NAMES = [
   "YYYY",
   "YY",
   "MMDD",

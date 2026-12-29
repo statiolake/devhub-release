@@ -16,6 +16,7 @@
 
 import { exitCodeWords } from "../../model/endedWords.js";
 import { programSaid } from "../../model/programSaid.js";
+import { utf8Of } from "../../model/utf8.js";
 
 /** The exit code a command that came to `status` ends with. */
 const exitOf = (status: number): number => status & 0xff;
@@ -113,13 +114,8 @@ export function valueIn(
 		};
 	const { text, hex } = line.groups!;
 	if (hex === undefined) return { value: text ?? "" };
-	try {
-		return {
-			value: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-				Buffer.from(hex, "hex"),
-			),
-		};
-	} catch {
-		return { problem: "値が UTF-8 の文字列ではありません" };
-	}
+	const value = utf8Of(Buffer.from(hex, "hex"));
+	return value === undefined
+		? { problem: "値が UTF-8 の文字列ではありません" }
+		: { value };
 }

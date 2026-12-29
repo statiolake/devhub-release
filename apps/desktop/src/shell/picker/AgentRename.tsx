@@ -11,9 +11,8 @@
  *
  * The name it already has is what the field starts with, so the caret lands
  * after it and a person who wants to append a word types one. An empty field
- * offers no row, which is the same refusal the disabled button used to be, said
- * in the vocabulary this control already has: `needsQuery` means a pinned row
- * that can only fail is not there to be taken.
+ * offers no row: `needsQuery` means a pinned row that can only fail is not
+ * there to be taken.
  *
  * The Agent is named by its id rather than carried in the request, so the
  * sheet keeps describing the Agent as the model sees it: if it stops running
@@ -25,7 +24,7 @@
  */
 
 import { useAskedAgain } from "../components/shell/useAskedAgain";
-import type { AgentId } from "../../model/ids.js";
+import type { ModalShows } from "../../ipc/modals";
 import { snapshotIn, agentById } from "../../ipc/snapshotReading";
 import { useEffect } from "react";
 import {
@@ -37,8 +36,7 @@ import { Dialog } from "../components/shell/Dialog";
 import { PickerProblem } from "../components/shell/PickerParts";
 import { usePicker } from "./PickerContext";
 
-export interface AgentRenameProps {
-  readonly agentId: AgentId;
+export interface AgentRenameProps extends ModalShows<"agent-rename"> {
   readonly onDismiss: () => void;
 }
 

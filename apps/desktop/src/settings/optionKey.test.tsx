@@ -7,10 +7,9 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig } from "./settings.testKit";
+import { openSettings, testClient, testConfig } from "./settings.testKit";
 
 afterEach(() => {
   cleanup();
@@ -22,8 +21,7 @@ async function open(macOptionIsMeta: boolean | "left") {
     ...config,
     terminal: { ...config.terminal, mac_option_is_meta: macOptionIsMeta },
   });
-  render(<SettingsApp client={client} />);
-  fireEvent.click(await screen.findByRole("tab", { name: "ターミナル" }));
+  await openSettings(client, "ターミナル");
   return {
     popup: screen.getByLabelText("Option キー"),
     saved: () => saves.map((save) => save.terminal.mac_option_is_meta),

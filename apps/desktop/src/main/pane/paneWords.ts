@@ -3,6 +3,8 @@
  * answers and the questions of `pane` and `term` call them.
  */
 
+import type { ProgramEnded } from "../../model/endedWords.js";
+import { tabPlace } from "../../model/tabNames.js";
 import { cutTo } from "../../model/cutText.js";
 import { DIRECTION_WORDS } from "../../model/layoutPlaces.js";
 import type { MoveTo } from "../../model/layoutTree.js";
@@ -27,16 +29,23 @@ export function moveText(to: MoveTo): string {
 	if (typeof to === "string") return `${DIRECTION_WORDS[to]}端に`;
 	if ("beside" in to) return ` ${to.beside} の${DIRECTION_WORDS[to.side]}に`;
 	return to.side === undefined
-		? `タブ ${String(to.tab)} に`
-		: `タブ ${String(to.tab)} の${DIRECTION_WORDS[to.side]}端に`;
+		? `${tabPlace(to.tab)} に`
+		: `${tabPlace(to.tab)} の${DIRECTION_WORDS[to.side]}端に`;
 }
 
-export function endText(program: PaneProgram): string {
-	if (program.exitSignal !== undefined) return `${program.exitSignal} で終了`;
-	if (program.exitStatus !== undefined)
-		return `終了 ${String(program.exitStatus)}`;
-	return "終了";
+/** What `pane list` shows of a pane whose program ended. */
+export const ENDED = "終了";
+
+export function endText({ code, signal }: ProgramEnded): string {
+	if (signal !== null) return `${signal} で${ENDED}`;
+	return code === null ? ENDED : `${ENDED} ${String(code)}`;
 }
+
+/** The same for a program that reads the answer: null, one that has not ended. */
+export const endData = (ended: ProgramEnded | undefined) => ({
+	exitStatus: ended?.code ?? null,
+	exitSignal: ended?.signal ?? null,
+});
 
 /** What runs in a pane whose page is a program in a terminal; throws for another. */
 export function paneProgram(pane: Pane): PaneProgram {
@@ -51,9 +60,9 @@ export function paneProgram(pane: Pane): PaneProgram {
 export function paneLine(pane: Pane): string {
 	const program = pane.program;
 	if (program === undefined)
-		return `${pane.of}: ${pane.label}${pane.rendering.kind === "dimmed" ? ` (${pane.rendering.at} に表示)` : ""}`;
-	return program.dead
-		? `(終了: ${endText(program)})`
+		return `${pane.of}: ${pane.label}${pane.drawnAt === undefined ? "" : ` (${pane.drawnAt} に表示)`}`;
+	return program.ended !== undefined
+		? `(${ENDED}: ${endText(program.ended)})`
 		: (program.argv ?? program.command);
 }
 

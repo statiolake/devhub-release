@@ -1,7 +1,10 @@
 import {
   checkKeybindings,
+  COMMAND_FORMS,
   EDITOR_MODES,
   KEY_REGIONS,
+  KEYS_COMMAND,
+  USER_COMMANDS_FILE,
   type KeybindingSpec,
 } from "../keybindings.js";
 import { PLATFORMS } from "../keyNotation.js";
@@ -78,8 +81,7 @@ export const KEYBINDINGS = {
         {
           required: true,
           typeNote: ': コマンドの id、またはこのキーのその場所の既定を外す ""',
-          means:
-            "DevHub のもの（`devhub --tell command list`）、`ext:<owner/repo>:<id>`、`user:<id>`（自分の `commands.ts`）、エディタの `<kind>:<id>`、または `keys`。",
+          means: `DevHub のもの（\`devhub --tell command list\`）、\`${COMMAND_FORMS.extension}\`、\`${COMMAND_FORMS.person}\`（自分の \`${USER_COMMANDS_FILE}\`）、エディタの \`${COMMAND_FORMS.editor}\`、または \`${KEYS_COMMAND}\`。`,
           example: "show_terminal",
         },
       ),

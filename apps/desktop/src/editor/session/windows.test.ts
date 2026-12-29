@@ -145,7 +145,10 @@ describe("session windows: what is asked of the tree", () => {
     ]);
     s = updateBuffer(s, 1, { writing: true });
     expect(closeWindow(s).effects).toEqual([
-      { type: "quitAfterWrites", all: false, window: 1, force: false },
+      {
+        type: "afterWrites",
+        then: { kind: "closeWindow", window: 1, force: false },
+      },
     ]);
   });
 

@@ -95,7 +95,6 @@ describe("a folder picked in Settings ▸ Trust", () => {
 		expect(parents(load())).toEqual([join(base, "work")]);
 		const { trusted } = await load().trustOf(
 			new LocalRuntime(),
-			THIS_MACHINE,
 			join(base, "work", "app"),
 		);
 		expect(trusted).toBe(true);
@@ -128,7 +127,7 @@ describe("a folder picked in Settings ▸ Trust", () => {
 		await expect(
 			settingsOf(trust).trustParent(THIS_MACHINE, "/"),
 		).rejects.toThrow(/\/ より下のフォルダ/);
-		await trust.trustParent(new LocalRuntime(), THIS_MACHINE, base);
+		await trust.trustParent(new LocalRuntime(), base);
 		writeFileSync(
 			file(),
 			readFileSync(file(), "utf8").replace(

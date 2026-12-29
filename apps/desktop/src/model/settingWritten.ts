@@ -9,7 +9,7 @@ import { Refusal } from "./refusal.js";
 import { updateTomlDocument } from "./tomlDocument.js";
 import { parseTomlValue } from "./tomlSource.js";
 import type { TomlValue } from "./tomlValue.js";
-import { placed, unnamed } from "./workspaceSettings.js";
+import { placed, whyNoSetting } from "./workspaceSettings.js";
 
 /**
  * `source`, the text of the settings file `file` (TOML), with the setting
@@ -33,7 +33,7 @@ export function settingWritten(
     );
   }
   const path = key.split(".");
-  const why = unnamed(path);
+  const why = whyNoSetting(path);
   if (why !== undefined) throw new Refusal(`${key} ${why}`);
   return updateTomlDocument(
     source,
@@ -53,7 +53,8 @@ function tomlValue(value: JsonValue, key: string): TomlValue {
   const out: Record<string, TomlValue> = {};
   for (const [name, one] of Object.entries(value)) {
     const at = `${key}.${name}`;
-    if (name === "__proto__") throw new Refusal(`${at} ${unnamed([name])!}`);
+    if (name === "__proto__")
+      throw new Refusal(`${at} ${whyNoSetting([name])!}`);
     out[name] = tomlValue(one, at);
   }
   return out;

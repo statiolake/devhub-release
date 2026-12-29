@@ -10,26 +10,25 @@
  * when that buffer does (`session/preview.ts`).
  */
 
+import { uncoded } from "../../../model/vimErrors";
 import type { EditorController } from "../controller";
-import { primaryOf } from "../../core/types";
+import type { LineOwner } from "../lineOwner";
 import { machineFile } from "../../../model/workspaceFile";
 import type { FindAct } from "../../../ipc/window";
-import type { Key, Pos } from "../../core/types";
+import { type BufferId, primaryOf, type Key, type Pos } from "../../core/types";
 import { languageForPath } from "../../monaco/languageConfig";
-import type { monaco } from "../../monaco/load";
 import {
+  isLoaded,
   windowShowing,
   currentWindowIfAny,
   bufferName,
   bufferOf,
   failed,
-  type BufferNumber,
-  type SessionStep,
   type WindowId,
 } from "../../session/model";
 import { openOutside, type OutsideOpener } from "../openOutside";
 import { previewOf, previewWindow, togglePreview } from "../../session/preview";
-import type { EditorWindows } from "../editorWindows";
+import type { Mounted, EditorWindows } from "../editorWindows";
 import {
   FLOAT_KEYS_START,
   floatKey,
@@ -42,16 +41,13 @@ import { isSearchLine } from "../../core/cmdline";
 /** What the preview needs of the page's controller. */
 export interface PreviewController
   extends OutsideOpener,
-    Pick<EditorController, "modelOf" | "subscribe"> {
+    Pick<EditorController, "modelOf" | "subscribe" | "runStep"> {
   readonly windows: Pick<EditorWindows, "mounted" | "current">;
-  readonly line: { cancelLine(): void };
-  runStep(step: SessionStep): void;
+  readonly line: Pick<LineOwner, "cancelLine">;
 }
 
 /** The Markdown buffer the preview draws. */
-export interface PreviewSource {
-  readonly buffer: BufferNumber;
-  readonly model: monaco.editor.ITextModel;
+export interface PreviewSource extends Pick<Mounted, "buffer" | "model"> {
   /** As `:ls` names it. */
   readonly name: string;
   /**
@@ -67,11 +63,12 @@ export interface PreviewSource {
 
 /** What it draws has no text to show: its file is being read, or was not opened (`UnreadWindows.tsx`). */
 export interface PreviewUnread {
-  readonly unread: BufferNumber;
+  readonly unread: BufferId;
 }
 
-export const NOT_MARKDOWN =
-  "E: Markdown バッファではありません: プレビューは Markdown ファイルを描画します";
+export const NOT_MARKDOWN = uncoded(
+  "Markdown バッファではありません: プレビューは Markdown ファイルを描画します",
+);
 
 export class PreviewWindowsModel {
   private keyState: FloatKeyState = FLOAT_KEYS_START;
@@ -83,12 +80,12 @@ export class PreviewWindowsModel {
    * The Markdown buffer each preview drew last: kept on screen while its
    * window shows a buffer it cannot draw.
    */
-  private readonly last = new Map<BufferNumber, BufferNumber>();
+  private readonly last = new Map<BufferId, BufferId>();
 
   constructor(private readonly controller: PreviewController) {}
 
   /** Whether `buffer` is Markdown: as its model says, or its name while its file is not read. */
-  private isMarkdown(buffer: BufferNumber): boolean {
+  private isMarkdown(buffer: BufferId): boolean {
     const language =
       this.controller.modelOf(buffer)?.getLanguageId() ??
       languageForPath(bufferOf(this.controller.session, buffer).file?.path);
@@ -96,7 +93,7 @@ export class PreviewWindowsModel {
   }
 
   /** Whether `buffer` is a preview's own. */
-  isPreview(buffer: BufferNumber): boolean {
+  isPreview(buffer: BufferId): boolean {
     return this.controller.session.buffers.get(buffer)?.kind === "preview";
   }
 
@@ -129,7 +126,7 @@ export class PreviewWindowsModel {
    * tab, the window that shows the file, else a new one right of the
    * preview.
    */
-  open(preview: BufferNumber, path: string, at: Pos | undefined): void {
+  open(preview: BufferId, path: string, at: Pos | undefined): void {
     const own = windowShowing(this.controller.session, preview);
     this.controller.runStep(
       openOutside(this.controller, {
@@ -151,13 +148,11 @@ export class PreviewWindowsModel {
    * What the preview buffer `preview` draws now: the buffer its bound
    * window shows, when that is Markdown; else the one it drew last.
    */
-  source(preview: BufferNumber): PreviewSource | PreviewUnread | undefined {
+  source(preview: BufferId): PreviewSource | PreviewUnread | undefined {
     const s = this.controller.session;
     const bound = previewOf(s, preview);
-    const drawable = (buffer: BufferNumber | undefined) =>
-      buffer !== undefined &&
-      s.buffers.get(buffer)?.loaded === true &&
-      this.isMarkdown(buffer);
+    const drawable = (buffer: BufferId | undefined) =>
+      buffer !== undefined && isLoaded(s, buffer) && this.isMarkdown(buffer);
     const shown =
       bound === undefined ? undefined : s.windows.get(bound)?.buffer;
     const of = drawable(shown) ? shown : this.last.get(preview);

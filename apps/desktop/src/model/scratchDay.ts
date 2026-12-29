@@ -37,11 +37,7 @@ export type ScratchDailyProblem =
 export function scratchDailyProblem(
   template: string,
 ): ScratchDailyProblem | undefined {
-  if (
-    template.length === 0 ||
-    template.includes("\0") ||
-    !isAbsoluteOrBelowHome(template)
-  ) {
+  if (template.length === 0 || !isAbsoluteOrBelowHome(template)) {
     return { kind: "not-a-path" };
   }
   if (!dateTemplateBracketsBalance(template)) {

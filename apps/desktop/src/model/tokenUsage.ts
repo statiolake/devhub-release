@@ -13,7 +13,7 @@ import type { AgentId, WorkspaceId } from "./ids.js";
 import type { TokenGrouping } from "./tokenGroupings.js";
 import type { TokenCli } from "./tokenTranscripts.js";
 import type { SpendUnread } from "./tokenReport.js";
-import type { InputParts, TokenCounts } from "./tokenPrices.js";
+import type { InputParts, ModelPrice, TokenCounts } from "./tokenPrices.js";
 import type { ReportText } from "./tokenReportWords.js";
 import type { TaskId } from "./orchestrationIds.js";
 import type { ReadExtraUsage } from "./usageClis.js";
@@ -104,10 +104,8 @@ export interface TokenRow {
 }
 
 /** What a model's tokens cost, by what each was used for. */
-export type TokenPrice = {
-  readonly model: string;
-  readonly label: string;
-} & Readonly<Record<keyof TokenCounts, number>>;
+export type TokenPrice = Pick<ModelPrice, "model" | "label"> &
+  Readonly<Record<keyof TokenCounts, number>>;
 
 /** One place transcripts are read from, and how that went. */
 export interface TokenSourceState {
@@ -158,8 +156,6 @@ export interface ApiCredit {
 
 /** The API side of the month: DevHub's tracked spend, and its Agents' API-billed requests. */
 export interface ApiMonthUse {
-  /** The start of the month (UTC), ms. */
-  readonly from: number;
   readonly credit: ApiCredit;
   /** The requests DevHub's Agents ran on API billing (`[claude] api_switch`) this month. */
   readonly devhub: TokenTotals;

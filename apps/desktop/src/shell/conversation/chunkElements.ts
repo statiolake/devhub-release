@@ -35,17 +35,12 @@ export const UNFILLED = "data-unfilled";
 export const SKIPPED_EVENT = "contentvisibilityautostatechange";
 
 /**
- * The `data-entry-id` of a message on its way (`SendingView`): not an entry
- * yet, and gone as the entry it becomes is drawn.
+ * The `data-entry-id` of a message on its way (`SendingView`, which says so
+ * with `data-sending`): not an entry yet, and gone as the entry it becomes is
+ * drawn.
  */
-const SENDING = "sending:";
-
 export function sendingEntryId(message: string): string {
-  return `${SENDING}${message}`;
-}
-
-export function isSendingEntryId(id: string): boolean {
-  return id.startsWith(SENDING);
+  return `sending:${message}`;
 }
 
 /** Asks a chunks' container for an entry (`drawEntry`). */

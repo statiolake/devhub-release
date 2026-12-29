@@ -590,8 +590,9 @@ browser view for a web page. Closing it (`<D-q>x`, `:q`) shows the terminal
 again, which kept running; `<D-q>d` moves it to a pane of its own
 ([decisions/layout.md](decisions/layout.md), "The stack as a glance").
 
-**From the keyboard:** Cmd+Shift+O (Ctrl+Shift+O on Linux; `screen:openLink`) opens the link
-at the cursor; a plain URL at the cursor is the fallback.
+**From the keyboard:** Cmd+Shift+O (Ctrl+Shift+O on Linux; `screen:openLink`) opens
+what a Cmd+click at the cursor would: the link there, else a plain URL, an
+Issue reference or a file's path.
 
 ### The wheel
 

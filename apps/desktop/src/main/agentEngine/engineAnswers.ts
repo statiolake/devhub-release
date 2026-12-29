@@ -47,7 +47,7 @@ export interface ConversationServices {
 		readonly directory: string;
 	}>;
 	/** Whether `quick_text` can judge a goal now, and one such question (`GoalJudge`). */
-	readonly goalJudge: Pick<GoalJudge, "ready" | "ask">;
+	readonly goalJudge: GoalJudge;
 	/** What Codex's adapter asks for, now. */
 	codex(): CodexNow | undefined;
 	/** How a side question is answered from a fork of its session. */

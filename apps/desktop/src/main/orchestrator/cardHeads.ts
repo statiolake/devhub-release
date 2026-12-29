@@ -1,3 +1,4 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { isItemOpen } from "../../model/github.js";
 import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import type { ShownHeads } from "../../model/escalations.js";
@@ -7,12 +8,11 @@ import type { TaskStore } from "./taskStore.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { TaskCards } from "./taskCards.js";
 
-export interface CardHeadsPorts {
+export interface CardHeadsPorts extends Pick<OrchestratorLoop, "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "branchHeads" | "log">;
 	readonly store: Pick<TaskStore, "fillOwnHead" | "tasks">;
 	readonly cards: Pick<TaskCards, "taskPull" | "cardState">;
-	readonly observe: () => void;
 }
 
 /** The head of each open task's member's worktree, and of the pull request a question was shown on. */
@@ -29,8 +29,8 @@ export class CardHeads {
 	 */
 	readonly #localHeads = new Map<TaskId, string | null>();
 
-	/** The tasks whose HEAD is being read: the turn's end not read yet. */
-	readonly #headReads = new Set<TaskId>();
+	/** The tasks whose HEAD is being read, each with the last read asked: the turn's end not read yet. */
+	readonly #headReads = new Map<TaskId, symbol>();
 
 	/** Whether open task `task`'s member's HEAD is still to be read a first time. */
 	headNotRead(task: Task): boolean {
@@ -45,11 +45,15 @@ export class CardHeads {
 	}
 
 	readHead(id: TaskId): void {
-		this.#headReads.add(id);
+		const read = Symbol("read");
+		this.#headReads.set(id, read);
+		// One asked since is of a later end: what this says is not said over it.
+		const last = () => this.#headReads.get(id) === read;
 		void this.ports.host
 			.branchHeads(id, ["HEAD"])
 			.then(
 				(heads) => {
+					if (!last()) return;
 					const head = heads["HEAD"];
 					if (head === undefined) this.#localHeads.set(id, null);
 					else {
@@ -62,10 +66,12 @@ export class CardHeads {
 						`[loop] ${taskMark(id)}: its worktree's HEAD could not be read: ${failureText(error)}`,
 					);
 					// The one read before stands: not read is not moving.
-					if (!this.#localHeads.has(id)) this.#localHeads.set(id, null);
+					if (last() && !this.#localHeads.has(id))
+						this.#localHeads.set(id, null);
 				},
 			)
 			.finally(() => {
+				if (!last()) return;
 				this.#headReads.delete(id);
 				this.ports.observe();
 			});

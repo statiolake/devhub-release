@@ -57,12 +57,12 @@ const branch = (issueNumber: number): BranchReference => ({
 	headOwner: "example",
 	branch: `feature/${String(issueNumber)}-x`,
 	remoteBranch: `feature/${String(issueNumber)}-x`,
-	issueNumber,
+	issue: { number: issueNumber },
 });
 
 const issue = (reference: BranchReference, title = "Tidy") => ({
 	issue: knownItem(
-		`https://github.com/example/widget/issues/${String(reference.issueNumber)}`,
+		`https://github.com/example/widget/issues/${String(reference.issue?.number)}`,
 		{ title },
 	),
 	pullRequest: undefined,
@@ -80,7 +80,7 @@ const answering = async function* (references: readonly BranchReference[]) {
 /** Which Issues each look asked about, in the order asked. */
 const asked = () =>
 	readBranchStatuses.mock.calls.map(([references]) =>
-		references.map(({ issueNumber }) => issueNumber),
+		references.map(({ issue }) => issue?.number),
 	);
 
 /** A look that ends when it is told to. */
@@ -120,7 +120,7 @@ describe("a round", () => {
 		expect(asked()).toHaveLength(1);
 		expect(
 			all.every(
-				(one) => readings.of(one).status?.issue?.number === one.issueNumber,
+				(one) => readings.of(one).status?.issue?.number === one.issue?.number,
 			),
 		).toBe(true);
 	});

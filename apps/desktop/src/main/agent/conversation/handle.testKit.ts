@@ -10,6 +10,7 @@ export function handleOf(
 	conversation: AgentConversation,
 	record: HeldRecord,
 ): ConversationHandle {
+	// eslint-disable-next-line no-restricted-syntax -- the conversation itself, and the three members a handle adds
 	return new Proxy(conversation, {
 		get: (target, key) => {
 			if (key === "opened") return true;

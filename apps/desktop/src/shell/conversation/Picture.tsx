@@ -18,25 +18,30 @@
  *   grows anywhere else and never shrinks — and a decode changes nothing.
  */
 
+import { type Size, hasNoArea } from "../../model/geometry";
 import { clamp } from "../../model/clamp";
-import { useMemo, useState, type MouseEvent } from "react";
-import { pictureSizeOfUrl, type PictureSize } from "./imageSize";
+import { useMemo, useState, type ComponentPropsWithRef } from "react";
+import { pictureSizeOfUrl } from "./imageSize";
+
+/** A picture that can be drawn: where its bytes are, and what is said of it. */
+export interface PictureSource {
+  readonly src: string;
+  readonly alt: string;
+}
 
 /** The box's shape while the picture's is unknown: width over height. */
 export const BOX_RATIO = 4 / 3;
 
 /** The box's shape once the picture's is known: deepened, never widened. */
-export function boxRatio(size: PictureSize | undefined): number {
+export function boxRatio(size: Size | undefined): number {
   if (size === undefined) return BOX_RATIO;
   return clamp(size.width / size.height, 1, BOX_RATIO);
 }
 
 /** The size `image` was drawn at, once it has loaded; none for one that has no size of its own. */
-export function naturalSizeOf(
-  image: HTMLImageElement,
-): PictureSize | undefined {
-  const { naturalWidth: width, naturalHeight: height } = image;
-  return width > 0 && height > 0 ? { width, height } : undefined;
+export function naturalSizeOf(image: HTMLImageElement): Size | undefined {
+  const size = { width: image.naturalWidth, height: image.naturalHeight };
+  return hasNoArea(size) ? undefined : size;
 }
 
 export function Picture({
@@ -46,11 +51,11 @@ export function Picture({
   className,
   title,
   onClick,
+  press,
   onError,
-}: {
+}: Pick<PictureSource, "alt"> & {
   /** Undefined while the bytes are still on their way: the box alone. */
-  readonly src: string | undefined;
-  readonly alt: string;
+  readonly src: PictureSource["src"] | undefined;
   /**
    * Drawn in the fixed box even when its size can be read: a picture that
    * was a box while its file was read stays one, so arriving is not a jump.
@@ -58,7 +63,9 @@ export function Picture({
   readonly boxed: boolean;
   readonly className?: string;
   readonly title?: string;
-  readonly onClick?: (event: MouseEvent<HTMLElement>) => void;
+  readonly onClick?: ComponentPropsWithRef<"span">["onClick"];
+  /** What makes its box a control of its own (`OpenPicture`). */
+  readonly press?: ComponentPropsWithRef<"span">;
   /** It did not load: what stands for it is the caller's to say. */
   readonly onError?: () => void;
 }) {
@@ -67,7 +74,7 @@ export function Picture({
     [src],
   );
   // A picture from the web says its size only once it has loaded.
-  const [loaded, setLoaded] = useState<PictureSize | undefined>(undefined);
+  const [loaded, setLoaded] = useState<Size | undefined>(undefined);
   const extra = className === undefined ? "" : ` ${className}`;
   if (!boxed && known !== undefined && src !== undefined) {
     return (
@@ -89,6 +96,7 @@ export function Picture({
       style={{ aspectRatio: String(boxRatio(known ?? loaded)) }}
       title={title}
       onClick={onClick}
+      {...press}
       aria-busy={src === undefined ? true : undefined}
     >
       {src === undefined ? null : (

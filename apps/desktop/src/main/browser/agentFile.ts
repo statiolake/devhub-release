@@ -19,6 +19,7 @@ import { mkdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { writeFileAtomic } from "../../model/atomicFile.js";
+import { selfAndAncestors } from "../../model/pathNames.js";
 import { isWithin } from "../../model/pathWithin.js";
 import { whereReally } from "../whereReally.js";
 import { NotAllowed } from "./policy.js";
@@ -31,11 +32,12 @@ const ANYONES = 0o666;
 function isTemporary(folder: string): boolean {
 	const own = whereReally(tmpdir());
 	if (own !== undefined && isWithin(folder, own)) return true;
-	for (let at = folder; ; at = dirname(at)) {
-		const mode = statSync(at, { throwIfNoEntry: false })?.mode ?? 0;
-		if ((mode & STICKY_FOR_ALL) === STICKY_FOR_ALL) return true;
-		if (dirname(at) === at) return false;
-	}
+	return selfAndAncestors(folder).some(
+		(at) =>
+			((statSync(at, { throwIfNoEntry: false })?.mode ?? 0) &
+				STICKY_FOR_ALL) ===
+			STICKY_FOR_ALL,
+	);
 }
 
 /**

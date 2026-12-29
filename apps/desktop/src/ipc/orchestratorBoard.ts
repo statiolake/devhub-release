@@ -30,13 +30,15 @@ import type { UnreadWait } from "../model/wait.js";
 import type {
 	Gate,
 	GatePlanState,
-	NodeRef,
+	NodeText,
 	PlanRisk,
 	LatestFinish,
+	NodeRef,
 } from "../model/plan.js";
 import { family, state } from "./calls.js";
 import type { SentFields, Sent } from "../model/sent.js";
 import type { PurposeProfile } from "../model/orchestratorPurposes.js";
+import { LAUNCH_MODE } from "../model/orchestratorModes.js";
 
 /** One subject that needs the leader's action (`StateEvent`), as main says it to whoever asks (`BoardWire`). */
 export interface NeedsActionWire {
@@ -139,8 +141,8 @@ export interface EscalationTold extends EscalationWire {
 /** A predecessor of a task in the plan: a task or a gate. */
 export interface PlanNodeWire {
 	/** `t7`, `g3`. */
-	readonly ref: NodeRef;
-	readonly kind: "task" | "gate";
+	readonly ref: NodeText;
+	readonly kind: NodeRef["kind"];
 	/** A task done, a gate met. */
 	readonly satisfied: boolean;
 	/** On the card: 「%7 の後」「#123 が閉じたら」. */
@@ -167,7 +169,7 @@ export interface TaskPlanWire extends Sent<Task, typeof TASK_PLAN_FIELDS> {
 	/** Its predecessors; what of them holds it is `pendingBefore`. */
 	readonly after: readonly PlanNodeWire[];
 	/** Its successors, by ref. */
-	readonly before: readonly NodeRef[];
+	readonly before: readonly NodeText[];
 	/** The earliest of its own deadline and those derived from after it. */
 	readonly latestFinish?: LatestFinish;
 	/** The worst of what the plan says of it now. */
@@ -184,7 +186,7 @@ export const GATE_FIELDS = {
 
 /** A gate of the plan (`Gate`), as `task plan` and the board carry it (`BoardWire.gateWire`). */
 export interface GateWire extends Sent<Gate, typeof GATE_FIELDS> {
-	readonly ref: NodeRef;
+	readonly ref: NodeText;
 	readonly state: GatePlanState;
 	readonly conditions: readonly {
 		readonly words: string;
@@ -208,8 +210,8 @@ export interface GateWire extends Sent<Gate, typeof GATE_FIELDS> {
 	readonly byPerson?: true;
 	/** When it is expected to be met, once armed. */
 	readonly expectAt?: number;
-	readonly after: readonly NodeRef[];
-	readonly before: readonly NodeRef[];
+	readonly after: readonly NodeText[];
+	readonly before: readonly NodeText[];
 	/** Past its expected time, with work waiting on it. */
 	readonly stalled?: true;
 	/**
@@ -275,6 +277,8 @@ export type TaskPullWire = NamedItem & {
 export const AUTO_SAVING_FIELDS = {
 	cli: true,
 	window: true,
+	durationMinutes: true,
+	of: true,
 	threshold: true,
 	resetsAt: true,
 } as const satisfies SentFields<UsageOver>;
@@ -585,7 +589,7 @@ export interface OrchestratorBoardWire {
 		readonly run?: {
 			/** The tasks counted against the members' limit (an agent at work, a run started). */
 			readonly running: readonly TaskId[];
-			/** The members' limit in this mode (`max_running`; saving and off: 2). */
+			/** The members' limit in this mode (`runningCap`). */
 			readonly limit: number;
 			/** The tasks with a member's run accepted and not started yet. */
 			readonly accepted?: readonly TaskId[];
@@ -606,7 +610,7 @@ export interface OrchestratorBoardWire {
 export const EMPTY_BOARD: OrchestratorBoardWire = {
 	revision: 0,
 	start: {},
-	mode: "off",
+	mode: LAUNCH_MODE,
 	memory: { text: "", digest: "" },
 	needsAction: [],
 	agentStates: {},

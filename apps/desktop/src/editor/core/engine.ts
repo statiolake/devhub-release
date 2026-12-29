@@ -32,22 +32,28 @@
  * drive; the engine owns the state it runs against (`EngineCore`).
  */
 
+import { selectionStart } from "./targets";
 import { replaceMode } from "./insert/replace";
 import { insertBefore } from "./actions/insertEntry";
 import { resolveWantX } from "./run";
-import { vimError } from "../../model/vimErrors";
+import {
+  vimError,
+  coded,
+  uncoded,
+  type EditorError,
+} from "../../model/vimErrors";
 import { failureText } from "../../model/failure";
 import type { ShellOutcome } from "../../model/shellRequest";
 import { isPlainChar } from "../../model/vimKeys";
 import type { TextBuffer } from "./buffer";
 import { UNRESOLVED } from "./change";
-import { clampSet, normalise } from "./cursors";
+import { clampSet, mapThroughEdits, normalise } from "./cursors";
 import {
   typedText,
   parseKeys,
-  CHAR_KEY,
   COMMIT_KEY,
   ESCAPE_KEYS,
+  isEntryMark,
 } from "./keys";
 import { keymapMode, transition, type ModeEvent } from "./modes";
 import {
@@ -83,7 +89,12 @@ import type {
   BreaksUndo,
 } from "./context";
 import { insertedText, withCount, type InsertLogItem } from "./repeat";
-import { NO_CLOCK, type EngineClock, type PendingAnswer } from "./pending";
+import {
+  NO_CLOCK,
+  type EngineClock,
+  type PendingAnswer,
+  waitedFor,
+} from "./pending";
 import {
   primaryOf,
   isTyping,
@@ -96,6 +107,8 @@ import {
   type CursorSet,
   type Key,
   type Mode,
+  type MouseUnit,
+  type TextEdit,
 } from "./types";
 import type { InsertPrimitives, WindowView } from "./view";
 import {
@@ -110,6 +123,7 @@ import {
   type CommandWait,
   type FedRun,
   type WaitingFor,
+  errorMessage,
 } from "./engineCore";
 import { limitLength } from "../../model/amounts";
 
@@ -356,6 +370,21 @@ export class Engine implements EngineCore {
     return awaitsChar(this.parser);
   }
 
+  /**
+   * Whether the window types what is given it as text (an IME's commit, a
+   * drop): insert or replace mode, where nothing else takes it first (a
+   * character argument, a command that waits, a question). Its input can be
+   * edited only then.
+   */
+  get typesText(): boolean {
+    return (
+      isTyping(this.modeNow) &&
+      !this.awaitsChar &&
+      this.shared.wait === undefined &&
+      this.asked === undefined
+    );
+  }
+
   get message(): EngineMessage | undefined {
     return this.messageNow;
   }
@@ -398,7 +427,7 @@ export class Engine implements EngineCore {
     if (!wait) throw new Error("engine: interrupt with no command waiting");
     wait.cancel();
     wait.engine.answerWait(wait, () => {
-      wait.engine.messageNow = { text: vimError.interrupted, error: true };
+      wait.engine.messageNow = errorMessage(vimError.interrupted);
       return false;
     });
   }
@@ -440,7 +469,7 @@ export class Engine implements EngineCore {
       cancel: () => {
         job.cancel();
       },
-      stale: "E: シェルコマンドの実行中にテキストが変更されました",
+      stale: uncoded("シェルコマンドの実行中にテキストが変更されました"),
       ignoreChanges: false,
     });
     const job = start((outcome) => {
@@ -463,17 +492,17 @@ export class Engine implements EngineCore {
   ): void {
     const wait = this.newWait({
       kind: "result",
-      about: { server: pending.server, what: pending.what },
+      about: waitedFor(pending),
       cancel: () => {
         pending.cancel();
       },
-      stale: `E: ${pending.server} を待つ間にバッファが変更されました`,
+      stale: uncoded(`${pending.server} を待つ間にバッファが変更されました`),
       ignoreChanges,
     });
     this.holdUndo();
     this.shared.wait = wait;
-    const failing = (text: string) => () => {
-      this.messageNow = { text, error: true };
+    const failing = (error: EditorError) => () => {
+      this.messageNow = errorMessage(error);
       return false;
     };
     // A late answer (after a cancel, the deadline, a withdrawal) is ignored.
@@ -486,7 +515,10 @@ export class Engine implements EngineCore {
       (error: unknown) => {
         const words = failureText(error);
         this.wake(() => {
-          this.answerWait(wait, failing(`E: ${pending.server}: ${words}`));
+          this.answerWait(
+            wait,
+            failing(uncoded(`${pending.server}: ${words}`)),
+          );
         });
       },
     );
@@ -508,7 +540,9 @@ export class Engine implements EngineCore {
           this.answerWait(
             wait,
             failing(
-              `E: ${pending.server} が ${pending.what} に ${limitLength(deadlineMs)}以内に応答しませんでした`,
+              uncoded(
+                `${pending.server} が ${pending.what} に ${limitLength(deadlineMs)}以内に応答しませんでした`,
+              ),
             ),
           );
         });
@@ -548,7 +582,7 @@ export class Engine implements EngineCore {
       if (!wait.ignoreChanges && this.buffer.getVersionId() !== wait.version) {
         // The text changed meanwhile (a reload): the answer is for the old one.
         this.releaseHold();
-        this.messageNow = { text: wait.stale, error: true };
+        this.messageNow = errorMessage(wait.stale);
         this.failedNow = true;
         this.dropHeld();
         return;
@@ -575,7 +609,7 @@ export class Engine implements EngineCore {
     for (const run of rest) {
       const there = this.elsewhere();
       if (takesNoKeys(there)) {
-        this.messageNow = { text: there.error, error: true };
+        this.messageNow = errorMessage(there.error);
         this.failedNow = true;
         this.dropHeld();
         return;
@@ -629,8 +663,7 @@ export class Engine implements EngineCore {
     if ("commit" in item) {
       this.recordKeys(typedText(item.commit));
       // Monaco types a commit in insert mode before the engine hears it.
-      const inserting = isTyping(this.modeNow);
-      if (inserting && !this.awaitsChar) this.view.insert.type(item.commit);
+      if (this.typesText) this.view.insert.type(item.commit);
       this.processCommit(item.commit);
       return;
     }
@@ -706,10 +739,9 @@ export class Engine implements EngineCore {
       if (this.buffer.getVersionId() !== asked.version) {
         // The text changed meanwhile (a reload): what it asks about moved.
         this.releaseHold();
-        this.messageNow = {
-          text: "E: 質問の待機中にテキストが変更されました",
-          error: true,
-        };
+        this.messageNow = errorMessage(
+          uncoded("質問の待機中にテキストが変更されました"),
+        );
         this.failedNow = true;
         return;
       }
@@ -734,7 +766,7 @@ export class Engine implements EngineCore {
       this.answerQuestion(key);
       return;
     }
-    if (key === CHAR_KEY || key === COMMIT_KEY) {
+    if (isEntryMark(key)) {
       throw new Error(`engine: ${key} names an entry, it is never pressed`);
     }
     if (this.awaitedLine !== undefined) {
@@ -820,7 +852,7 @@ export class Engine implements EngineCore {
     const { absent } = result;
     if (absent !== undefined && !this.shared.absentSaid.has(absent)) {
       this.shared.absentSaid.add(absent);
-      this.messageNow = { text: `E: ${absent}`, error: true };
+      this.messageNow = errorMessage(uncoded(absent));
     }
     this.oneCommandDone();
     return undefined;
@@ -948,19 +980,24 @@ export class Engine implements EngineCore {
     });
   }
 
-  /** The command line is left: nothing pending; `:` from visual mode has left visual mode (Vim). */
+  /** The command line is left: nothing pending; `:` from visual mode has left visual mode, the cursor at the selection's start (Vim). */
   private leaveLine(): void {
     const kind = this.awaitedLine;
     this.drop();
     this.heldLine = undefined;
-    if (kind === ":" && isVisual(this.modeNow)) this.setMode("escape");
+    const mode = this.modeNow;
+    if (kind !== ":" || !isVisual(mode)) return;
+    const { cursors, primary } = this.cursorSet;
+    const { tabSize } = this.buffer.getOptions();
+    const starts = cursors.map((cursor) => {
+      const start = selectionStart(this.buffer, cursor, mode, tabSize);
+      return { head: start, anchor: start };
+    });
+    this.setMode("escape");
+    this.setCursors(this.placesToSet({ cursors: starts, primary }));
   }
 
-  handleViewCursors(
-    places: CursorPlaces,
-    /** `"line"`: a triple-click's, Vim's mouse makes it visual line mode. */
-    unit: "char" | "line" = "char",
-  ): void {
+  handleViewCursors(places: CursorPlaces, unit: MouseUnit = "char"): void {
     // A click while a question or a command waits moves nothing: the view
     // shows ours again.
     if (this.asked || this.shared.wait) {
@@ -1014,6 +1051,14 @@ export class Engine implements EngineCore {
 
   setCursors(set: CursorSet): void {
     this.cursorSet = clampSet(this.buffer, set, this.modeNow);
+  }
+
+  carryCursors(edits: readonly TextEdit[]): void {
+    this.setCursors(mapThroughEdits(this.cursorSet, edits));
+  }
+
+  showCarried(): void {
+    this.view.showCursors(this.cursorSet, this.modeNow);
   }
 
   placesToSet(places: CursorPlaces): CursorSet {
@@ -1218,7 +1263,7 @@ export class Engine implements EngineCore {
     } finally {
       this.replaying = wasReplaying;
     }
-    this.emit({ type: "insertStart" });
+    this.emit({ type: "insertStart", opened: beforeEach !== undefined });
   }
 
   stepFrom<T>(cursors: CursorSet, f: () => T): T {
@@ -1425,10 +1470,9 @@ export class Engine implements EngineCore {
       return { failed: false };
     }
     if (this.feeding >= MAX_FEED_DEPTH) {
-      this.messageNow = {
-        text: "E223: マッピングが再帰しています",
-        error: true,
-      };
+      this.messageNow = errorMessage(
+        coded("E223", "マッピングが再帰しています"),
+      );
       return { failed: true };
     }
     this.feeding++;
@@ -1449,7 +1493,7 @@ export class Engine implements EngineCore {
         ) {
           const there = this.elsewhere();
           if (takesNoKeys(there)) {
-            this.messageNow = { text: there.error, error: true };
+            this.messageNow = errorMessage(there.error);
             return { failed: true };
           }
           if (there !== undefined && there !== this) {
@@ -1653,9 +1697,6 @@ export class Engine implements EngineCore {
         });
         this.endWait(wait);
       }
-      // What was typed meanwhile goes with the command (it may have thrown
-      // in its answer, the wait already over), unless another engine waits.
-      if (this.shared.wait === undefined) this.shared.held = [];
       this.heldLine = undefined;
       if (this.holdingUndo) {
         this.holdingUndo = false;
@@ -1680,10 +1721,10 @@ export class Engine implements EngineCore {
       });
       attempt(() => this.buffer.pushStackElement());
       attempt(() => this.show());
-      this.messageNow = {
-        text: `E: ${failureText(error)}`,
-        error: true,
-      };
+      this.messageNow = errorMessage(uncoded(failureText(error)));
+      // What was typed meanwhile goes with the command (it may have thrown
+      // in its answer, the wait already over), unless another engine waits.
+      if (this.shared.wait === undefined) this.dropHeld();
       if (failures.length === 1) throw error;
       throw new AggregateError(
         failures,
@@ -1694,8 +1735,7 @@ export class Engine implements EngineCore {
 
   /** Tell the view the cursors and whether its input is editable. */
   private show(): void {
-    const editable = isTyping(this.modeNow);
-    this.view.setInputEditable(editable);
+    this.view.setInputEditable(this.typesText);
     this.view.showCursors(this.cursorSet, this.modeNow);
     const primary = primaryOf(this.cursorSet);
     this.view.reveal(primary.head, this.arriving ? "place" : "minimal");

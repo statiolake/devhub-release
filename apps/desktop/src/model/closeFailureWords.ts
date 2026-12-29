@@ -1,3 +1,4 @@
+import { UNSAVED_FILES } from "./editorSession.js";
 import type { CloseFailure, CloseStep, DiagnosticCode } from "./close.js";
 
 /**
@@ -46,7 +47,7 @@ export function closeWhy(diagnostic: DiagnosticCode, detail = ""): string {
 function closeStepLabel(step: CloseStep): string {
   switch (step) {
     case "editor":
-      return "未保存のファイルを保存する途中";
+      return `${UNSAVED_FILES}を保存する途中`;
     case "agents":
       return "エージェントを閉じる途中";
     case "terminal":

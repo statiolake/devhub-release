@@ -9,7 +9,9 @@
 import { WIDE_PUNCTUATION } from "../../model/japaneseText";
 import { clamp } from "../../model/clamp";
 import { splitsPair } from "../../model/splitsPair";
+import type { TextSpan } from "../../model/textParts";
 import { escapeRegExp } from "../../model/regExp";
+import { charCells } from "../../model/terminalCells";
 import { GRAPHEMES, graphemes } from "../../model/graphemes";
 
 // ---- graphemes --------------------------------------------------------------
@@ -42,7 +44,7 @@ function surelyBreaks(text: string, i: number): boolean {
  * grapheme surely breaks, so a step on a line of megabytes costs a few
  * characters, not the line.
  */
-function holding(text: string, index: number): { start: number; end: number } {
+function holding(text: string, index: number): TextSpan {
   let from = index;
   while (!surelyBreaks(text, from)) from--;
   let to = index + 1;
@@ -113,6 +115,14 @@ export function indentOf(text: string): string {
   return /^[ \t]*/u.exec(text)?.[0] ?? "";
 }
 
+/** Whether `column` of the line `text` is at or before its first non-blank. */
+export const isInIndent = (text: string, column: number): boolean =>
+  column <= indentOf(text).length + 1;
+
+/** `text` without the blanks it begins with. */
+export const withoutIndent = (text: string): string =>
+  text.slice(indentOf(text).length);
+
 /** `text` without the blanks it ends with. */
 export function withoutTrailingBlanks(text: string): string {
   return text.replace(/[ \t]+$/u, "");
@@ -148,7 +158,8 @@ export const ScriptClass = {
 } as const;
 export type ScriptClass = (typeof ScriptClass)[keyof typeof ScriptClass];
 
-const BLANK = /[\s\u00a0\u3000]/u;
+/** Vim's class 0 past ASCII: the spaces, and the zero-width one. */
+const BLANK = /[\p{Z}\u200b]/u;
 /** Combining marks, ZWJ, emoji modifiers and variation selectors: the class of the character before. */
 const INHERIT = /[\p{M}\u200d\p{Emoji_Modifier}]/u;
 const CLASSES: readonly (readonly [RegExp, ScriptClass])[] = [
@@ -169,7 +180,8 @@ const CLASSES: readonly (readonly [RegExp, ScriptClass])[] = [
     ),
     ScriptClass.CjkPunctuation,
   ],
-  [/[\p{L}\p{N}_]/u, ScriptClass.Word],
+  // U+FEFF, the zero-width no-break space, joins the word around it.
+  [/[\p{L}\p{N}_\ufeff]/u, ScriptClass.Word],
 ];
 
 function classOfCodePoint(cp: number): ScriptClass | undefined {
@@ -256,37 +268,47 @@ export function wordStartBefore(text: string, index: number): number {
   return i;
 }
 
-/** The keyword under or after `offset` on a line, else the run of non-blanks: the word `*` and `gb` take. */
+/**
+ * The keyword under or after `offset` on a line, else what is there up to the
+ * next blank, from where its own kind of character starts (`.` of `foo.`):
+ * the word `*` and `gb` take.
+ */
 export function keywordAt(
   text: string,
   offset: number,
 ):
-  | {
-      readonly start: number;
-      readonly end: number;
+  | (TextSpan & {
       readonly text: string;
       /** It is a keyword, which has an edge a match may be held to (`wordPattern`). */
       readonly keyword: boolean;
-    }
+    })
   | undefined {
-  const run = (from: number, same: (index: number) => boolean) => {
+  const run = (
+    from: number,
+    same: (index: number) => boolean,
+    before = same,
+  ) => {
     let start = from;
     let end = from;
-    while (start > 0 && same(start - 1)) start--;
+    while (start > 0 && before(start - 1)) start--;
     while (end < text.length && same(end)) end++;
     return { start, end, text: text.slice(start, end) };
   };
   const classAt = (index: number) => charClassAt(text, index, false);
+  const alike = (from: number) => {
+    const cls = classAt(from);
+    return (index: number) => classAt(index) === cls;
+  };
   let k = offset;
   while (k < text.length && !isKeywordClass(classAt(k))) k++;
   if (k < text.length) {
-    const cls = classAt(k);
-    return { ...run(k, (index) => classAt(index) === cls), keyword: true };
+    return { ...run(k, alike(k)), keyword: true };
   }
   let c = offset;
   while (c < text.length && isBlank(text[c])) c++;
   if (c >= text.length) return undefined;
-  return { ...run(c, (index) => !isBlank(text[index])), keyword: false };
+  const word = run(c, (index) => !isBlank(text[index]), alike(c));
+  return { ...word, keyword: false };
 }
 
 /** A regular expression's source for one character of a keyword class. */
@@ -329,23 +351,40 @@ export function isBlankLine(line: string): boolean {
   return /^[ \t]*$/u.test(line);
 }
 
+/** How many of the characters `escapes` stand right before `index`: an odd run escapes what is there. */
+export function escapesBefore(
+  text: string,
+  index: number,
+  escapes: string,
+): number {
+  let n = 0;
+  while (index - n > 0 && escapes.includes(text[index - n - 1])) n++;
+  return n;
+}
+
 /** Whether the character at `index` has an odd number of backslashes before it. */
 export function isEscaped(text: string, index: number): boolean {
-  let n = 0;
-  while (text[index - n - 1] === "\\") n++;
-  return n % 2 === 1;
+  return escapesBefore(text, index, "\\") % 2 === 1;
+}
+
+/** `text` without the line end (`\n` or `\r\n`) that ends its last line, if it has one. */
+export function withoutFinalLineEnd(text: string): string {
+  if (!text.endsWith("\n")) return text;
+  return text.slice(0, text.endsWith("\r\n") ? -2 : -1);
 }
 
 // ---- screen cells -----------------------------------------------------------
 
-const WIDE =
-  /^(?:[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\ufe30-\ufe4f\uff01-\uff60\uffe0-\uffe6]|\p{Extended_Pictographic}|\p{Regional_Indicator})/u;
-/** Halfwidth katakana and its marks are Katakana but one cell. */
-const HALFWIDTH = /^[\uff61-\uff9f]/u;
+/**
+ * An emoji two cells wide though it is a narrow character as a text: one past
+ * U+1F200 (below, `©` `☀` and the letters `🅰` `🅿` are text), or one asked
+ * for as a picture.
+ */
+const PICTURE = /^(?=[\u{1f200}-\u{1ffff}])\p{Emoji}|^\p{Emoji}\ufe0f/u;
 
 /** The cells a grapheme takes on screen in a monospace grid: 2 for East Asian wide and emoji. */
 export function cellWidth(grapheme: string): 1 | 2 {
-  return WIDE.test(grapheme) && !HALFWIDTH.test(grapheme) ? 2 : 1;
+  return charCells(grapheme) === 2 || PICTURE.test(grapheme) ? 2 : 1;
 }
 
 /** The cells a grapheme takes from screen column `at` on: a tab goes to the next stop. */
@@ -389,16 +428,40 @@ export function colOfVcol(
 
 // ---- case and rot13 --------------------------------------------------------
 
-export function toggleCase(s: string): string {
-  let out = "";
-  for (const ch of s) {
-    const up = ch.toUpperCase();
-    // A letter with no capital of its own (`ß`, whose is `SS`) stays.
-    if (graphemes(up).length > 1) out += ch;
-    else out += ch === up ? ch.toLowerCase() : up;
-  }
-  return out;
+/** U+0345, the iota under a Greek vowel: `ᾳ` is written with it, and its capital `ᾼ` keeps it. */
+const IOTA_SUBSCRIPT = "\u0345";
+
+const oneCharacter = (s: string): boolean =>
+  s.length === String.fromCodePoint(s.codePointAt(0) ?? 0).length;
+
+/**
+ * The capital of one character, itself one character as Vim's are: a letter
+ * with none of its own (`ß` whose is `SS`, `ŉ`, `ﬁ`) is itself.
+ */
+export function upperOf(ch: string): string {
+  const up = ch.toUpperCase();
+  if (oneCharacter(up)) return up;
+  const parts = ch.normalize("NFD").split(IOTA_SUBSCRIPT);
+  if (parts.length === 1) return ch;
+  const kept = parts.join("").toUpperCase() + IOTA_SUBSCRIPT;
+  const composed = kept.normalize("NFC");
+  return oneCharacter(composed) ? composed : ch;
 }
+
+/** The small letter of one character, itself one character (`İ` is `i`). */
+export function lowerOf(ch: string): string {
+  return String.fromCodePoint(ch.toLowerCase().codePointAt(0) ?? 0);
+}
+
+/** `s` with each character in the case `of` gives it. */
+export const inCase = (s: string, of: (ch: string) => string): string =>
+  Array.from(s, of).join("");
+
+export const toggleCase = (s: string): string =>
+  inCase(s, (ch) => {
+    const up = upperOf(ch);
+    return ch === up ? lowerOf(ch) : up;
+  });
 
 export function rot13(s: string): string {
   return s.replace(/[A-Za-z]/gu, (c) => {
@@ -409,10 +472,8 @@ export function rot13(s: string): string {
 
 // ---- CTRL-A / CTRL-X --------------------------------------------------------
 
-export interface NumberEdit {
-  /** Replaced offsets [start, end). */
-  readonly start: number;
-  readonly end: number;
+/** The number replaced, and what by. */
+export interface NumberEdit extends TextSpan {
   readonly text: string;
   /** Where the cursor goes: the last character of the new number. */
   readonly cursor: number;
@@ -439,7 +500,7 @@ export function addToNumber(
     prefixes: string,
     digits: RegExp,
     enabled: boolean,
-  ): { start: number; end: number } | undefined => {
+  ): TextSpan | undefined => {
     if (!enabled) return undefined;
     const re = new RegExp(`0[${prefixes}]${digits.source}+`, "gu");
     for (const m of text.matchAll(re)) {
@@ -472,7 +533,7 @@ export function addToNumber(
     hexLiteral && { ...hexLiteral, radix: 16 },
     binLiteral && { ...binLiteral, radix: 2 },
   ]
-    .filter((x): x is { start: number; end: number; radix: number } => !!x)
+    .filter((x): x is TextSpan & { radix: number } => !!x)
     .sort((a, b) => a.start - b.start)[0];
   if (alpha) {
     let a = col;
@@ -505,7 +566,7 @@ export function addToNumber(
     if (radix === 16 && /[A-F]/u.test(digits) && !/[a-f]/u.test(digits)) {
       s = s.toUpperCase();
     }
-    if (s.length < digits.length) s = "0".repeat(digits.length - s.length) + s;
+    s = s.padStart(digits.length, "0");
     const out = text.slice(start, start + 2) + s;
     return { start, end, text: out, cursor: start + out.length - 1 };
   }
@@ -523,9 +584,7 @@ export function addToNumber(
   const neg = value < 0n;
   if (neg) value = -value;
   let s = value.toString();
-  if (digits.length > 1 && digits[0] === "0" && s.length < digits.length) {
-    s = "0".repeat(digits.length - s.length) + s;
-  }
+  if (digits.startsWith("0")) s = s.padStart(digits.length, "0");
   const out = (neg ? "-" : "") + s;
   return { start, end: e, text: out, cursor: start + out.length - 1 };
 }

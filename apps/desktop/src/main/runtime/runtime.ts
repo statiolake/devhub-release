@@ -22,19 +22,24 @@
  * `cadence`, which is a number for a loop.
  */
 
+import type { Forwarding } from "./controlForward.js";
 import type { CommandSpec } from "../terminal/childRun.js";
 import type { ConfiguredProgram } from "../../model/configuredProgram.js";
-import type { ProgramEnded } from "../../model/endedWords.js";
+import type {
+	ProgramBytes,
+	ProgramEnded,
+	ProgramRan,
+} from "../../model/endedWords.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { TailscaleSignIn } from "./tailscaleCheck.js";
 import type { Buffer } from "node:buffer";
 import type { OperationDeadline } from "../terminal/command.js";
 import type { FileAsk, FileFound, FileSaved } from "./wholeFile.js";
 import type { CancellationToken } from "../terminal/ports.js";
-import type { Pty, PtyLaunch, PtyPlan } from "../terminal/pty.js";
+import type { PtyLaunch, Pty, PtyPlan } from "../terminal/pty.js";
 import type { StreamEnds } from "../terminal/streamRun.js";
 import type { MachineSilence } from "../../model/machineSilence.js";
-import type { FollowFailed } from "./followedFolder.js";
+import type { FolderWatch, FollowFailed } from "./followedFolder.js";
 import {
 	errorWireAt,
 	NamedFailure,
@@ -114,25 +119,23 @@ export interface ExecRequest {
 
 /**
  * How a program ended and what it wrote. It succeeded when `code` is 0;
- * `code` is null for one a signal ended. Who reads the bytes as text says so
- * in a type of its own.
+ * `code` is null for one a signal ended. `ranAsText` reads the bytes as text.
  */
-export interface ExecResult extends ProgramEnded {
+export interface ExecResult extends ProgramBytes {
 	readonly stdout: Buffer;
 	/** Bounded, and private where it may hold a secret: for classifying a refusal, never for a log line. */
 	readonly stderr: Buffer;
 }
 
-/**
- * What to open a pseudo-terminal on.
- *
- * The same shape `node-pty` is handed locally (`PtyLaunch`), because the
- * remote arm wraps exactly this argv in an `ssh -tt` and hands *that* to the
- * same `node-pty`. Everything above the `Pty` interface — the attachment
- * logic, its acks, its resizes — neither knows nor needs to know which of the
- * two happened.
- */
-export type PtyRequest = PtyLaunch;
+/** `ran`, what the program wrote read as text. */
+export function ranAsText(ran: ExecResult): ProgramRan {
+	return {
+		code: ran.code,
+		signal: ran.signal,
+		stdout: ran.stdout.toString("utf8"),
+		stderr: ran.stderr.toString("utf8"),
+	};
+}
 
 /**
  * A long-lived program whose output is read as it arrives, over pipes.
@@ -197,7 +200,8 @@ export type DeepestExisting = { readonly index: number } & (
 );
 
 /** What is at a path: the three answers a probe is allowed to give. */
-export type FileKind = "directory" | "file" | "absent";
+export const FILE_KINDS = ["directory", "file", "absent"] as const;
+export type FileKind = (typeof FILE_KINDS)[number];
 
 /**
  * A path DevHub could not find out about, or could not write.
@@ -223,17 +227,6 @@ export class RuntimeFileError extends NamedFailure {
 		);
 		this.name = "RuntimeFileError";
 	}
-}
-
-/**
- * A `HEAD` watch, however it is implemented.
- *
- * Locally it is two followed folders; remotely a poll. The caller gets the
- * same words either way: it fires, it says that it cannot follow and that it
- * does again (`followedFolder.ts`), and it closes.
- */
-export interface Watcher {
-	close(): void;
 }
 
 /**
@@ -315,7 +308,8 @@ export interface RuntimeReading {
  * the socket the command talks to, and the skill's text. The command itself
  * is the runtime's `devhub` delivery.
  */
-export interface TerminalLauncherSpec {
+export interface TerminalLauncherSpec
+	extends Pick<Forwarding, "holder" | "onStatusChange"> {
 	/**
 	 * DevHub's control socket, on the machine DevHub is running on: which
 	 * DevHub this is, so what DevHub's files on a host are named by.
@@ -326,8 +320,6 @@ export interface TerminalLauncherSpec {
 	 * (`cli/hostRoads.ts`), listening: what the command there is forwarded to.
 	 */
 	readonly roadSocket: () => Promise<string>;
-	/** Called when the command's reachability changes after installation. */
-	readonly onStatusChange?: (unreachable: Reason | undefined) => void;
 	/**
 	 * The `/devhub` skills' SKILL.md files by skill name (`devhub` and the
 	 * on-demand ones beside it), given the path of the `devhub` command they
@@ -487,13 +479,13 @@ export interface Runtime {
 	environment(): Promise<Readonly<Record<string, string>>>;
 
 	exec(request: ExecRequest): Promise<ExecResult>;
-	spawnPty(request: PtyRequest): Pty;
+	spawnPty(request: PtyLaunch): Pty;
 	/**
 	 * What `spawnPty` would open, on this Mac, without opening it — for a PTY
 	 * opened in another process (the pty host). Absent, or `undefined`: this
 	 * machine's PTYs are opened only by `spawnPty`, in the process that asks.
 	 */
-	ptyPlan?(request: PtyRequest): PtyPlan | undefined;
+	ptyPlan?(request: PtyLaunch): PtyPlan | undefined;
 	/**
 	 * A long-lived program on this machine, over pipes. See `ByteStream`.
 	 *
@@ -612,6 +604,8 @@ export interface Runtime {
 	readdir(path: string): Promise<readonly DirectoryEntry[]>;
 	removeTree(path: string): Promise<void>;
 	makeDirectory(path: string): Promise<void>;
+	/** A folder of DevHub's own that no secret is in, this login's alone: made, or taken or refused as `privateDirectory.ts` says. */
+	makePrivateDirectory(path: string): Promise<void>;
 	realpath(path: string): Promise<string>;
 	/** What the symbolic link at `path` says, as it is written; `undefined` when none is there. */
 	linkAt(path: string): Promise<string | undefined>;
@@ -635,13 +629,14 @@ export interface Runtime {
 	/**
 	 * The honest replacement for `fs.watch`. Rejects for a folder that is no
 	 * checkout; from then on it keeps itself going, and `trouble` is told
-	 * while it cannot (`followedFolder.ts`).
+	 * while it cannot (`followedFolder.ts`). On this machine it is two
+	 * followed folders; on a host, a poll.
 	 */
 	watchGitDirectory(
 		worktree: string,
 		onChange: () => void,
 		trouble: FollowFailed,
-	): Promise<Watcher>;
+	): Promise<FolderWatch>;
 
 	/**
 	 * DevHub's `devhub` command installed on this machine, by each call: who

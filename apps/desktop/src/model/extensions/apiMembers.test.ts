@@ -21,12 +21,12 @@ describe("the API as messages", () => {
         member.kind,
       );
     }
-    const answered = new Set(
+    const answered = new Set<string | null>(
       Object.values(BROKER_MESSAGES).map((message) => message.for),
     );
     for (const [name, member] of Object.entries(API_MEMBERS)) {
       if (member.kind === "subscribe" || member.kind === "register") {
-        expect(answered.has(name as never), name).toBe(true);
+        expect(answered.has(name), name).toBe(true);
       }
     }
   });

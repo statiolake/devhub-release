@@ -6,6 +6,7 @@
  * here are insert mode's alone where replace mode differs).
  */
 
+import { atBufferStart } from "./keys";
 import { defineInsertAction } from "../registry";
 import { acceptSelected } from "./completion";
 import { acceptInline } from "./inline";
@@ -53,7 +54,7 @@ export const backspace = defineInsertAction({
   keys: ["<BS>"],
   modes: ["insert"],
   run(ctx) {
-    ctx.insert.deleteLeft();
+    if (!atBufferStart(ctx)) ctx.insert.deleteLeft();
   },
 });
 

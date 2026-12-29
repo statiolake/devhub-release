@@ -7,6 +7,8 @@
  * folder is not Scratch any more, and is drawn like any other Workspace.
  */
 
+import { tooltipLinesOf } from "../../tooltip/lines.testKit";
+import { hushed } from "../../../model/console.testKit";
 import { bareSnapshot } from "../../snapshot.fixture";
 import { aWorkspaceId } from "../../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
@@ -20,18 +22,10 @@ import {
   scratchWorkspace,
 } from "../../../ipc/appShell.testKit";
 import { mount } from "./mount.testKit";
+import { sidebarBridge } from "./mount.testKit.js";
+import { rootedAt } from "../../../ipc/appShell.testKit.js";
 
-window.devhub = {
-  openModal: vi.fn(() => Promise.resolve("")),
-  focusSurface: vi.fn(() => Promise.resolve()),
-  onFocusSidebar: () => () => undefined,
-  onSidebarArea: () => () => undefined,
-  onPromptCaches: () => () => undefined,
-  onChordKeys: () => () => undefined,
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
-} as unknown as typeof window.devhub;
+window.devhub = sidebarBridge();
 
 afterEach(() => {
   cleanup();
@@ -40,9 +34,7 @@ afterEach(() => {
 
 /** Yesterday's folder: the Workspace Scratch was until midnight. */
 const YESTERDAY = workspaceRow("w-yesterday", "20260922", {
-  root: "/home/example/junk/20260922",
-  displayRoot: "~/junk/20260922",
-  key: "/home/example/junk/20260922",
+  ...rootedAt("/home/example/junk/20260922", "~/junk/20260922"),
   agents: [agentRow("a-old", aWorkspaceId("w-yesterday"))],
 });
 
@@ -51,7 +43,7 @@ function snapshot(scratchWorkspaceId = SCRATCH_ID): AppSnapshotWire {
     scratchWorkspaceId,
     workspaces: [
       scratchWorkspace({
-        agents: [agentRow("a-today", SCRATCH_ID)] as never,
+        agents: [agentRow("a-today", SCRATCH_ID)],
       }),
       YESTERDAY,
     ],
@@ -59,9 +51,9 @@ function snapshot(scratchWorkspaceId = SCRATCH_ID): AppSnapshotWire {
 }
 
 function tooltipOf(button: HTMLElement): string[] {
-  const lines = JSON.parse(
-    button.closest(".sidebar-row")?.getAttribute("data-tooltip-lines") ?? "[]",
-  ) as { text: string }[];
+  const lines = tooltipLinesOf(button.closest(".sidebar-row")) as {
+    text: string;
+  }[];
   return lines.map((line) => line.text);
 }
 
@@ -113,7 +105,7 @@ describe("the Scratch row", () => {
   });
 
   it("refuses a snapshot whose Scratch is not among its Workspaces", () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    hushed("error");
     expect(() => {
       mount(snapshot(aWorkspaceId("w-missing")));
     }).toThrow(/Scratch w-missing is not one of the snapshot's workspaces/);

@@ -4,6 +4,11 @@
       "comment": "The main process, the preloads and what they share with the pages are indented with tabs; everything else is with spaces.",
       "files": ["src/main/**", "src/preload/**", "src/ipc/**"],
       "options": { "useTabs": true }
+    },
+    {
+      "comment": "The vendored Codex protocol types are upstream's generated code, kept diffable against it (their README). Prettier leaves a file with no pragma as it is, from whatever folder it is run.",
+      "files": ["src/main/agent/conversation/codex/protocol/**"],
+      "options": { "requirePragma": true }
     }
   ]
 }

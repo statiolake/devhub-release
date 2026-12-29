@@ -31,7 +31,7 @@ import { requestId, type RequestChoice } from "../../model/conversation";
 import { shownLabel } from "./RequestCard";
 import { aMomentLater, draw } from "./surface.testKit";
 import { opened, foldedTranscript } from "./transcripts.fixture";
-import { readSheet } from "../../../test/sheet";
+import { readSheet, bodyFor } from "../../../test/sheet";
 
 afterEach(cleanup);
 
@@ -101,26 +101,13 @@ function buttons(): HTMLButtonElement[] {
   ];
 }
 
-/** Every rule's body for exactly `selector` in the sheet, in order, comments dropped. */
-function rule(
+/** What the sheet says of `selector`. */
+const rule = (
   selector: string,
   sheet = "src/shell/conversation/conversation.css",
-): string {
-  const css = readSheet(
-    // jsdom gives `import.meta.url` no file scheme; vitest runs from apps/desktop.
-    resolve(process.cwd(), sheet),
-  ).replace(/\/\*[\s\S]*?\*\//g, "");
-  const bodies = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
-    .filter(([, selectors]) =>
-      selectors!
-        .split(",")
-        .map((each) => each.replace(/\s+/g, " ").trim())
-        .includes(selector),
-    )
-    .map(([, , body]) => body!.replace(/\s+/g, " "));
-  if (bodies.length === 0) throw new Error(`no rule for ${selector}`);
-  return bodies.join(" ");
-}
+) =>
+  // jsdom gives `import.meta.url` no file scheme; vitest runs from apps/desktop.
+  bodyFor(readSheet(resolve(process.cwd(), sheet)), selector);
 
 describe.each(Object.entries(LONG_COMMANDS))("%s", (_, command) => {
   it("is whole in a band of its own, and the answers come after it", () => {

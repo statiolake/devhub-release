@@ -7,7 +7,7 @@
 import { resumeRefusedNotice } from "../../model/resumeRefusedNotice.js";
 import { requestedOnMachine } from "../../model/location.js";
 import { type SessionId, type AgentId } from "../../model/ids.js";
-import { isFollowedKind, AGENT_KIND_NAMES } from "../../model/agentProfile.js";
+import { cliNamed } from "../../model/agentProfile.js";
 import { noTaskAgent } from "../orchestrator/taskPlan.js";
 import { noticeOf, type Notices } from "./notices.js";
 import type { LateServices } from "./lateServices.js";
@@ -29,9 +29,12 @@ import {
 	ResumeRefused,
 	type FolderObstacle,
 	type ResumeObstacle,
+	recordedRun,
 } from "../../model/resumeObstacle.js";
 import type { ResumeFolders } from "../orchestrator/resumeFolders.js";
-import { goTo, type UserIntent } from "../../model/intents.js";
+import { goTo } from "../../model/intents.js";
+import type { CliTell } from "./tell/cliTell.js";
+import type { KeyboardPlace } from "./keyboardPlace.js";
 
 export interface EndedTaskAgentsPorts {
 	/** The tasks and the board; silent while DevHub starts. */
@@ -45,9 +48,9 @@ export interface EndedTaskAgentsPorts {
 	readonly profiles: Pick<AgentProfiles, "configured" | "forSessions">;
 	readonly sessionKept: PastSessions["kept"];
 	/** A task's stopped Agent gone on with (`TellService.resumeTaskAgent`): who runs it now. */
-	readonly resumeTaskAgent: (agentId: AgentId) => Promise<AgentId>;
+	readonly resumeTaskAgent: CliTell["resumeTaskAgent"];
 	/** Go where a page asks to be, the keyboard with it. */
-	readonly arrive: (intent: UserIntent) => void;
+	readonly arrive: KeyboardPlace["arrive"];
 }
 
 export class EndedTaskAgents {
@@ -89,23 +92,17 @@ export class EndedTaskAgents {
 	async #askedAtStop(stopped: readonly TaskAgent[]): Promise<void> {
 		await Promise.all(
 			stopped.map(async (agent) => {
-				const session = lastSession(agent);
-				if (
-					session === undefined ||
-					!isFollowedKind(agent.kind) ||
-					agent.folder === undefined ||
-					agent.machine === undefined
-				)
-					return;
-				const folder = agent.folder;
-				const machine = agent.machine;
+				const { run } = recordedRun(agent);
+				if (run === undefined) return;
+				const { session, folder, machine, profileId } = run;
+				const place = { machine, root: folder };
 				await Promise.all([
 					(async () => {
 						try {
 							this.#ports.services.tasks.folderGone(
 								agent.agentId,
 								folder,
-								await this.#ports.folders.folderObstacle(folder, machine),
+								await this.#ports.folders.folderObstacle(place),
 							);
 						} catch (error: unknown) {
 							console.warn(
@@ -114,20 +111,10 @@ export class EndedTaskAgents {
 						}
 					})(),
 					(async () => {
-						if (
-							agent.profileId === undefined ||
-							this.#ports.profiles.configured(agent.profileId) === undefined
-						)
+						if (this.#ports.profiles.configured(profileId) === undefined)
 							return;
 						try {
-							if (
-								await this.#ports.sessionKept(
-									folder,
-									machine,
-									agent.profileId,
-									session,
-								)
-							)
+							if (await this.#ports.sessionKept(place, profileId, session))
 								return;
 							this.#ports.services.tasks.sessionGone(agent.agentId, session);
 						} catch (error: unknown) {
@@ -243,23 +230,15 @@ export class EndedTaskAgents {
 		if (agent.kind !== "claude")
 			return {
 				kind: "unreadable",
-				reason: `${isFollowedKind(agent.kind) ? AGENT_KIND_NAMES[agent.kind] : (agent.kind ?? "この CLI")} の会話は CLI を起動しないと読めません。再開すると表示されます。`,
+				reason: `${cliNamed(agent.kind)} の会話は CLI を起動しないと読めません。再開すると表示されます。`,
 			};
 		if (agent.profileId === undefined || agent.folder === undefined)
 			throw new Refusal(
 				`${agent.name} にはセッションを読むためのプロファイルもフォルダも残っていません`,
 			);
 		const place = requestedOnMachine(machineRanOn(agent), agent.folder);
-		const { runtime, profile } = await this.#ports.profiles.forSessions(
-			place,
-			agent.profileId,
-		);
-		const history = await claudeHistory(
-			runtime,
-			profile,
-			agent.folder,
-			session,
-		);
+		const on = await this.#ports.profiles.forSessions(place, agent.profileId);
+		const history = await claudeHistory(on, agent.folder, session);
 		const adapter = new ClaudeAdapter(`ended-${agentId}`);
 		const events = [resumeMark(session), ...history].flatMap(
 			(line) => adapter.received(line).events,

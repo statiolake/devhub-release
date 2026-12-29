@@ -20,7 +20,6 @@
  * for them (`model/personGives.ts`) is not taken from it.
  */
 
-import type { PageId } from "../../model/pageId.js";
 import {
 	agentIdWritten,
 	type AgentId,
@@ -33,8 +32,9 @@ import type { PtyInfo } from "../pty/ptyServer.js";
 import type { TellCaller } from "./tell/caller.js";
 import { Refusal } from "../../model/refusal.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
-import type { OwnSsh } from "../terminal/ownSsh.js";
-import { programPid, isTerminal } from "../pty/ptyServer.js";
+import type { OwnSshProcesses } from "../terminal/ownSsh.js";
+import { isTerminal } from "../pty/ptyServer.js";
+import type { PaneRights } from "../pane/paneRights.js";
 
 /** Where on this machine the process that connected was started. */
 export type Connected =
@@ -57,13 +57,13 @@ export interface ConnectedPorts {
 	/** The `devhub` command on this machine. */
 	readonly devhub: string;
 	/** This machine's PTYs now. */
-	ptys(): Promise<readonly Pick<PtyInfo, "id" | "kind" | "pid" | "exited">[]>;
+	ptys(): Promise<readonly Pick<PtyInfo, "id" | "kind" | "pid">[]>;
 	/** DevHub's own ssh processes now (`OwnSshProcesses.now`). */
-	ownSsh(): readonly OwnSsh[];
+	readonly ownSsh: OwnSshProcesses["now"];
 	/** The Agent of DevHub's now that opened terminal `pty`, if one did. */
-	openedBy(terminal: PageId): AgentId | undefined;
+	readonly openedBy: PaneRights["openedBy"];
 	/** Whether anyone but the person ran a command in terminal `pty` or typed into it. */
-	usedByOthers(terminal: PageId): boolean;
+	readonly usedByOthers: PaneRights["usedByOthers"];
 	/** `readPeer`; tests give their own. */
 	readonly peer?: typeof readPeer;
 }
@@ -79,7 +79,7 @@ export async function whoConnected(
 		socket,
 		async () => {
 			for (const pty of await ports.ptys()) {
-				const pid = programPid(pty);
+				const { pid } = pty;
 				if (pid !== undefined) places.set(pid, placeOf(pty, ports));
 			}
 			for (const { pid, host } of ports.ownSsh())
@@ -159,7 +159,7 @@ export function settledCaller(
 				workspaceId: undefined,
 				ownSsh: connected.host,
 				proof: { kind: "none", reason: NOT_KNOWN.elsewhere },
-				...(claimed.gone === undefined ? {} : { gone: claimed.gone }),
+				...(claimed.asker === undefined ? {} : { asker: claimed.asker }),
 			};
 		case "elsewhere":
 			return claimed.agentId === undefined
@@ -180,7 +180,7 @@ export function settledCaller(
 				machine: THIS_MACHINE,
 				agentId: connected.agentId,
 				workspaceId,
-				...(claimed.gone === undefined ? {} : { gone: claimed.gone }),
+				...(claimed.asker === undefined ? {} : { asker: claimed.asker }),
 				...opened,
 			};
 		}

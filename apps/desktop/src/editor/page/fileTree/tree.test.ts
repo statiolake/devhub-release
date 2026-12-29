@@ -455,7 +455,8 @@ describe("the file operations", () => {
     expect(p.tree.view().cut).toBe("/w/e.ts");
     p.tree.clickRow("/w/a");
     await nextMoment();
-    keys(p, "<D-v>");
+    // Pressed again before it was moved: once.
+    keys(p, "<D-v>", "<D-v>");
     await nextMoment();
     expect(p.ops.map((op) => op.kind === "transfer" && op.way)).toEqual([
       "move",

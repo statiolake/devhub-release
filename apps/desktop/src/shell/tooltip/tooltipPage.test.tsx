@@ -28,6 +28,7 @@ import {
 } from "./tooltipState";
 import type { TooltipLine } from "./lines";
 import type { Size } from "../../model/geometry";
+import { shellBridgeOf } from "../bridge.testKit.js";
 
 /** What a row asks this box to draw. */
 interface Facts {
@@ -108,7 +109,7 @@ beforeEach(() => {
       disconnect() {}
     },
   );
-  window.devhub = {
+  window.devhub = shellBridgeOf({
     raiseFailure: (error: unknown) => {
       raised.push(error);
     },
@@ -120,7 +121,7 @@ beforeEach(() => {
       copied.push(text);
       return copying;
     },
-  };
+  });
 });
 
 afterEach(() => {

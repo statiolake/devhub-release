@@ -22,7 +22,6 @@ import type { TaskAgentPlace } from "../../model/taskAgents.js";
 import type { Notices } from "./notices.js";
 import { type WorkspaceId, type AgentId } from "../../model/ids.js";
 import type { Agent } from "../../model/agent.js";
-import type { UserIntent } from "../../model/intents.js";
 import type { LateServices } from "./lateServices.js";
 import { type AppModel } from "../../model/appModel.js";
 import type { Config } from "../../model/config.js";
@@ -39,11 +38,13 @@ import type { KnownItem } from "../../model/github.js";
 import type { SessionMetaKeeper } from "./sessionMetaKeeper.js";
 import { followOf } from "../../model/taskPresence.js";
 import type { PollCadence } from "./pollCadence.js";
-import { credentialsMissing, readGitHubToken } from "./ghCli.js";
+import { readGitHubToken } from "./ghCli.js";
 import { postGraphQl } from "./githubGraphQl.js";
 import type { GitHubItemKeeper } from "./githubItemKeeper.js";
 import { gitHubRest } from "./githubRest.js";
 import { GitHubStatus } from "./githubStatus.js";
+import type { Operations } from "./operations.js";
+import type { childEnvironmentMade } from "./loginEnvironment.js";
 
 export interface OrchestratorFeedPorts {
 	readonly services: LateServices;
@@ -51,8 +52,8 @@ export interface OrchestratorFeedPorts {
 	readonly model: () => AppModel;
 	readonly config: () => Config;
 	/** An intent of DevHub's own, applied to the model and carried out. */
-	readonly apply: (intent: UserIntent) => void;
-	readonly dispatch: (intent: UserIntent) => Promise<unknown>;
+	readonly apply: Operations["apply"];
+	readonly dispatch: Operations["dispatch"];
 	readonly notices: Notices;
 	/** The CLI session each Agent runs, and its model. */
 	readonly sessionMeta: () => Pick<SessionMetaKeeper, "modelOf">;
@@ -61,7 +62,7 @@ export interface OrchestratorFeedPorts {
 	/** What git and GitHub last said of each Workspace. */
 	readonly repositories: () => WorkspaceRepositories;
 	/** The environment `gh` is run in (`childEnvironmentMade`). */
-	readonly environment: () => Promise<Readonly<Record<string, string>>>;
+	readonly environment: typeof childEnvironmentMade;
 	/** The pace of every blind poll. */
 	readonly pace: PollCadence;
 	/** The model's orchestrator folder follows the settings (`OrchestratorHome.syncRoot`). */
@@ -89,15 +90,8 @@ export class OrchestratorFeed {
 			// Read by URL when the search does not give them: the open tasks'
 			// Issues and pull requests — a merged or closed one marks the task as
 			// maybe stale, and a 待機 task waiting on one hears of it.
-			linked: () => this.#ports.services.orchestrator.cardReads.taskItemLinks(),
-			token: async () => {
-				const credentials = await readGitHubToken(
-					await this.#ports.environment(),
-				);
-				return credentials.kind === "token"
-					? { token: credentials.token }
-					: { problem: credentialsMissing(credentials).reason.shown };
-			},
+			linked: () => this.#ports.services.orchestrator.cardReads.taskItems(),
+			token: async () => readGitHubToken(await this.#ports.environment()),
 			post: postGraphQl,
 			rate: () => graphQlRate(gitHubBudgets().graphql),
 			// REST first: what moved is found by conditional requests (free while

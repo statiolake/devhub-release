@@ -86,7 +86,7 @@
   font-size: var(--text-caption);
   list-style: none;
   transform-origin: 0 0;
-  animation: conversation-rise-in var(--motion-base) var(--ease-enter);
+  animation: mac-arrive var(--motion-base) var(--ease-enter);
 }
 
 .conversation-background-line {

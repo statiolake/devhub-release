@@ -24,15 +24,12 @@ import type { PlacedPart } from "../../ipc/extensionBroker.js";
 import { refused, partOf } from "../../ipc/extensionHost.js";
 import { failureText } from "../../model/failure.js";
 import type { JsonValue } from "../../model/jsonValue.js";
-import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
 import type { Caller } from "../../ipc/extensionAccess.js";
-import type { Service } from "./access.js";
-import type { Subscriptions } from "./subscriptions.js";
-import { placedPartKey } from "./placedPart.js";
+import type { MemberServices } from "./subscriptions.js";
+import { placedPartKey, placedPartOf } from "./placedPart.js";
 
 /** What the served directories need of the broker. */
-export interface FramesBroker extends Pick<Subscriptions, "ask"> {
-  serve(member: ApiMemberName, service: Service): void;
+export interface FramesBroker extends Pick<MemberServices, "serve" | "ask"> {
   /** Whether `workspace` is inactive and its parts stopped. */
   suspended(workspace: WorkspaceId): boolean;
 }
@@ -74,22 +71,17 @@ export class BrokerFrames {
     if (subscription === undefined) {
       throw refused("frames.serve came without its subscription");
     }
-    const key = [
-      caller.extension.repository,
-      caller.role,
-      caller.workspace,
-      directory,
-    ].join("\u0000");
+    const part = placedPartOf(caller);
+    const key = placedPartKey(part, directory);
     let id = this.#ids.get(key);
     if (id === undefined) {
       id = `f${String(this.#ids.size + 1)}`;
       this.#ids.set(key, id);
     }
     this.#served.set(id, {
-      repository: caller.extension.repository,
-      name: caller.extension.manifest.name,
-      role: caller.role,
+      ...part,
       workspace: caller.workspace,
+      name: caller.extension.manifest.name,
       directory,
       subscription,
     });

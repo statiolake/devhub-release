@@ -9,9 +9,10 @@
  * `jump.float`): who jumps to an error wants to read it.
  *
  * With no server for the buffer they say so; with one that has published
- * nothing: `No more valid diagnostics to move to`.
+ * nothing: 「移動できる診断はこれ以上ありません」.
  */
 
+import { uncoded } from "../../../model/vimErrors";
 import { openDiagnostics } from "../actions/diagnostic";
 import type { MotionContext } from "../context";
 import { clampPos } from "../cursors";
@@ -44,7 +45,7 @@ function stops(ctx: MotionContext): Pos[] | undefined {
     if (last === undefined || comparePos(last, at) !== 0) out.push(at);
   }
   if (out.length === 0) {
-    ctx.error("移動できる診断はこれ以上ありません");
+    ctx.error(uncoded("移動できる診断はこれ以上ありません"));
     return undefined;
   }
   return out;

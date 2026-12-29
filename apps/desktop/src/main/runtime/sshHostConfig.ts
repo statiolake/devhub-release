@@ -45,7 +45,7 @@ export interface JumpHop {
 export function hostKeysOf(
 	resolved: string,
 	host: string,
-): { names: string[]; files: string[]; hops: JumpHop[] } {
+): HostKeys & { readonly hops: readonly JumpHop[] } {
 	const field = (name: string) =>
 		new RegExp(`^${name} (.+)$`, "mu").exec(resolved)?.[1]?.trim();
 	const alias = field("hostkeyalias");
@@ -118,7 +118,8 @@ export class SshHostConfig {
 	/**
 	 * The configuration, read: `ssh -G` with DevHub's own options, which
 	 * expands `%C` exactly as the connection will. Asked once — again only
-	 * after it refused the person's config, so a fixed config is read.
+	 * after it refused the person's config, so a fixed config is read, or
+	 * after no answer came.
 	 *
 	 * DevHub's own ssh always names it (`readconf.c` expands `%C` before
 	 * `-G` prints), so an answer without it is an error in DevHub's build,
@@ -166,6 +167,8 @@ export class SshHostConfig {
 				);
 			},
 			(failure: unknown) => {
+				// No answer is none to keep: the next that needs it asks again.
+				this.#asked = undefined;
 				if (isCancellation(failure)) return;
 				console.error(
 					`[devhub] ${this.#ports.id}: asking DevHub's ssh with -G failed (${failureText(failure)}); ` +

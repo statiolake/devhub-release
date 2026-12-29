@@ -9,46 +9,21 @@ import type { WorkspaceId } from "../../model/ids.js";
 import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import { describe, expect, it } from "vitest";
-import type { BrokerExtension } from "../../ipc/extensionBroker.js";
-import {
-  RpcPeer,
-  type RpcChannel,
-  type RpcMessage,
-} from "../../ipc/extensionHost.js";
+import { RpcPeer } from "../../ipc/extensionHost.js";
 import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
 import type { Caller } from "../../ipc/extensionAccess.js";
 import type { Service } from "./access.js";
 import type { SubscriptionView } from "./subscriptions.js";
 import { BrokerEditor } from "./editor.js";
 import { PartFiles } from "./partFiles.js";
-
-function pair(): [RpcChannel, RpcChannel] {
-  const listeners: ((message: unknown) => void)[] = [];
-  const end = (index: 0 | 1): RpcChannel => ({
-    post: (message: RpcMessage) => {
-      const copy: unknown = JSON.parse(JSON.stringify(message));
-      setTimeout(() => listeners[1 - index]?.(copy), 0);
-    },
-    listen: (onMessage) => {
-      listeners[index] = onMessage;
-    },
-    close: () => undefined,
-  });
-  return [end(0), end(1)];
-}
+import { channelPair } from "../../ipc/extensionHost.testKit.js";
+import { aCaller } from "../../ipc/extensionBroker.testKit.js";
 
 const anomaly = (): void => undefined;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 
-function caller(role: PartRole, repository = "me/sample"): Caller {
-  return {
-    extension: { repository } as BrokerExtension,
-    role,
-    workspace: role === "ui" ? null : aWorkspaceId("w1"),
-    place: "local" as never,
-    label: role,
-  };
-}
+const caller = (role: PartRole, name?: string) =>
+  aCaller(role, role === "ui" ? null : aWorkspaceId("w1"), name);
 
 function world() {
   const services = new Map<string, Service>();
@@ -90,7 +65,7 @@ function world() {
   });
   /** An Editor page of `workspace`: its handlers, as `extensionEditor.ts` answers. */
   const page = (workspace: WorkspaceId) => {
-    const [pageEnd, brokerEnd] = pair();
+    const [pageEnd, brokerEnd] = channelPair();
     const rpc = new RpcPeer(pageEnd, { name: "broker", anomaly });
     const brokerSide = new RpcPeer(brokerEnd, { name: "page", anomaly });
     pages.set(workspace, brokerSide);
@@ -110,9 +85,9 @@ function world() {
     rpc.handle("editor/read", ({ file }) => ({
       buffer:
         file === "/work/a.rs"
-          ? { text: "fn a", version: 4 }
+          ? { text: "fn a", version: 4, finalLineEnd: false }
           : file === "/elsewhere/b.rs"
-            ? { text: "the person's own", version: 1 }
+            ? { text: "the person's own", version: 1, finalLineEnd: true }
             : null,
     }));
     rpc.handle("editor/edit", ({ file, version }) => {
@@ -210,6 +185,7 @@ describe("a Workspace's editor", () => {
     ).toEqual({
       text: "fn a",
       version: 4,
+      finalLineEnd: false,
     });
     const edits = [
       {
@@ -250,7 +226,7 @@ describe("a Workspace's editor", () => {
     ]);
     expect(
       await call(toolchain, "workspace.editor.read", "w1", "/workspace/a.rs"),
-    ).toEqual({ text: "fn a", version: 4 });
+    ).toEqual({ text: "fn a", version: 4, finalLineEnd: false });
     await call(
       toolchain,
       "workspace.editor.edit",
@@ -410,7 +386,7 @@ describe("a Workspace's editor", () => {
     expect(got).toEqual([
       [
         "decorations",
-        { extension: "me/sample", name: "review", file: "/work/a.rs", items },
+        { repository: "me/sample", name: "review", file: "/work/a.rs", items },
       ],
       [
         "diagnostics",
@@ -423,7 +399,7 @@ describe("a Workspace's editor", () => {
       [
         "decorations",
         {
-          extension: "me/sample",
+          repository: "me/sample",
           name: "review",
           file: "/work/a.rs",
           items: [],
@@ -558,7 +534,7 @@ describe("a Workspace's editor", () => {
     expect(typeof id).toBe("string");
     await call(machine, "listBuffer.append", id, "two\n");
     await expect(
-      call(caller("machine", "someone/else"), "listBuffer.append", id, "x"),
+      call(caller("machine", "other"), "listBuffer.append", id, "x"),
     ).rejects.toThrow("is not a list buffer of this extension");
     await call(machine, "listBuffer.close", id);
     await expect(call(machine, "listBuffer.append", id, "x")).rejects.toThrow(

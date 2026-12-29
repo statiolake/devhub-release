@@ -11,10 +11,11 @@ import {
 import { OUTSIDE_RAISER } from "../../../model/screening.js";
 import { escalationRef } from "../../../model/raised.js";
 import type { TellPorts, TellAnswer } from "./ports.js";
-import { cardOf } from "../../../model/verbCards.js";
+import { cardOf, nounOf } from "../../../model/verbCards.js";
 import type { TellCall } from "./call.js";
 import type { TellCommand } from "./command.js";
 import { commandSubjects } from "./subjects.js";
+import { firstSaid } from "../../../model/cutText.js";
 
 type Ports = Pick<TellPorts, "orchestrator">;
 
@@ -58,7 +59,7 @@ export function toldLeader(
 	if (task !== undefined)
 		ports.orchestrator.lines.tellLeader(
 			task,
-			`${callerWords(call)} が ${spelled}${about === "" ? "" : ` (${about})`} を実行しました。ふだんリーダーが行う操作です。結果: ${answer.message.split("\n")[0] ?? ""}\n計画に合わないなら直し、メンバーに伝えてください。`,
+			`${callerWords(call)} が ${spelled}${about === "" ? "" : ` (${about})`} を実行しました。ふだんリーダーが行う操作です。結果: ${firstSaid(answer.message)}\n計画に合わないなら直し、メンバーに伝えてください。`,
 		);
 	return {
 		...answer,
@@ -91,6 +92,9 @@ export function askLeader(
 	};
 }
 
+/** The words the verbs of an agent are typed under. */
+const AGENT_NOUNS: ReadonlySet<string> = new Set(["agent", "agent-access"]);
+
 /**
  * A leader turn's change marks its subjects handled (its own or another's):
  * the tasks and escalations it names, and the task of an agent it
@@ -99,7 +103,9 @@ export function askLeader(
 export function leaderTurnActed(ports: Ports, command: TellCommand): void {
 	const subjects = commandSubjects(command);
 	const c = command as unknown as Record<string, unknown>;
-	const agent = command.verb.startsWith("agent-") ? c["agent"] : undefined;
+	const agent = AGENT_NOUNS.has(nounOf(command.verb) ?? "")
+		? c["agent"]
+		: undefined;
 	ports.orchestrator.leaderTurns.leaderTurnActed({
 		tasks: subjects.tasks,
 		escalations: subjects.escalations,

@@ -5,6 +5,8 @@
  * last reading of the invariant each time it is asked, never kept.
  */
 
+import { onBoard } from "../../model/tasks.js";
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import type { Agent } from "../../model/agent.js";
 import { mayBeAtTurn, type AgentStatus } from "../../model/agentStatus.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
@@ -17,15 +19,13 @@ import type { Members } from "./members.js";
 import type { MemberRuns } from "./runBackground.js";
 import type { TaskStore } from "./taskStore.js";
 
-export interface DoneWorkPorts {
+export interface DoneWorkPorts extends Pick<OrchestratorLoop, "leader"> {
 	readonly store: Pick<TaskStore, "tasks">;
 	readonly members: Pick<Members, "agentsOf" | "taskOf">;
 	readonly runs: Pick<MemberRuns, "startsIn">;
 	readonly invariant: Pick<InvariantWatch, "agent" | "read">;
 	readonly directTalk: Pick<DirectTalk, "isDirectTalk">;
 	readonly board: Pick<BoardWire, "adoptionFailure">;
-	/** The orchestrator, while it is there. */
-	readonly leader: () => AgentId | undefined;
 }
 
 export class DoneWork {
@@ -50,10 +50,10 @@ export class DoneWork {
 		if (!this.ports.invariant.read) return [];
 		const open = new Set([
 			...this.heldForStart(),
-			// A timer's scratch task is the leader's own, and holds nothing.
+
 			...this.ports.store
 				.tasks()
-				.filter((task) => task.ephemeral !== true)
+				.filter(onBoard)
 				.flatMap((task) => this.ports.members.agentsOf(task))
 				.map((one) => one.workspaceId),
 		]);
@@ -81,7 +81,7 @@ export class DoneWork {
 		const task = this.ports.members.taskOf(agent.id);
 		return (
 			mayBeAtTurn(status) ||
-			(task !== undefined && task.ephemeral !== true) ||
+			(task !== undefined && onBoard(task)) ||
 			this.#needsAction(agent.id)
 		);
 	}

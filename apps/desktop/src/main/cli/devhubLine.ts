@@ -47,6 +47,13 @@ export interface DevhubReached {
 	readonly origin?: string;
 	/** The profile what `launchCommand` starts runs under. */
 	readonly profile?: string;
+	/**
+	 * How to start this DevHub when nothing is listening on the socket.
+	 *
+	 * Recorded rather than worked out by the CLI, because only the running app
+	 * knows how it was itself started — from a bundle the Finder can open, or
+	 * from a checkout by a script. See `launchCommandFor` in `install.ts`.
+	 */
 	readonly launchCommand?: readonly string[];
 }
 

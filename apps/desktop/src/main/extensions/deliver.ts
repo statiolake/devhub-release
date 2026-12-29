@@ -18,6 +18,11 @@ import { PROBE_LIMITS } from "../runtime/remoteScript.js";
 import { sha256Hex } from "../../model/sha256.js";
 import { machineScript, whyFailed } from "../runtime/machineScript.js";
 import { deliveredDirectory } from "../runtime/machineHome.js";
+import {
+	SAY_PRESENT,
+	STAGED_FOLDER,
+	saidPresent,
+} from "../runtime/stagedFolder.js";
 import { posix } from "node:path";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
@@ -41,7 +46,7 @@ export interface Delivered {
 /**
  * What is delivered by digest: an extension (`deliveredDirectory`,
  * `manifest.json`) or a language-server package
- * (`languageServers/deliver.ts`).
+ * (`languageServers/packages.ts`, `python.ts`).
  */
 export interface ArchiveKind {
 	/** Under `$HOME`: the digest directories' parent. */
@@ -105,17 +110,16 @@ export function deliverArchive(
 	);
 }
 
-/**
- * The archive on stdin unpacked as `$1`, by way of `$2`, unless `$1` is
- * whole already; `$3` is the file a whole one has.
- */
+/** The archive on stdin unpacked as `$1`, unless that is whole already; `$2` is the file a whole one has. */
 const UNPACK_SCRIPT = [
-	'if [ -f "$1/$3" ]; then echo present; exit 0; fi',
-	'rm -rf -- "$2" "$1"',
-	'mkdir -p -- "$2" || exit 1',
-	'tar xzf - -C "$2" || exit 1',
-	'[ -f "$2/$3" ] || { echo "no $3 in the archive" >&2; exit 1; }',
-	'mv -- "$2" "$1" || exit 1',
+	"directory=$1; sentinel=$2",
+	`if [ -f "$directory/$sentinel" ]; then ${SAY_PRESENT}; exit 0; fi`,
+	STAGED_FOLDER,
+	'tar xzf - -C "$staging" || give_up',
+	'[ -f "$staging/$sentinel" ] || give_up "no $sentinel in the archive"',
+	// Another DevHub's came first: it is the same, and may be in use.
+	`if [ -f "$directory/$sentinel" ]; then rm -rf -- "$staging"; ${SAY_PRESENT}; exit 0; fi`,
+	'placed "$staging"',
 	"echo wrote",
 ].join("\n");
 
@@ -128,10 +132,9 @@ async function deliver(
 	const home = await place.home();
 	const root = posix.join(home, kind.directory);
 	const directory = posix.join(root, sha256);
-	const staging = `${directory}.unpacking`;
 	// Asked first with no bytes: an archive already there is not sent again.
 	const asked = await place.exec({
-		argv: machineScript('[ -f "$1/$2" ] && echo present; exit 0', [
+		argv: machineScript(`[ -f "$1/$2" ] && ${SAY_PRESENT}; exit 0`, [
 			directory,
 			kind.sentinel,
 		]),
@@ -139,10 +142,9 @@ async function deliver(
 		cancel: new CancellationToken(),
 		limits: PROBE_LIMITS,
 	});
-	if (asked.code === 0 && asked.stdout.toString("utf8").trim() === "present")
-		return { directory, wrote: false };
+	if (saidPresent(asked)) return { directory, wrote: false };
 	const result = await place.exec({
-		argv: machineScript(UNPACK_SCRIPT, [directory, staging, kind.sentinel]),
+		argv: machineScript(UNPACK_SCRIPT, [directory, kind.sentinel]),
 		stdin: tgz,
 		deadline: OperationDeadline.in(UNPACK_TIMEOUT_MS),
 		cancel: new CancellationToken(),

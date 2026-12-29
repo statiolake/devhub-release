@@ -34,13 +34,14 @@ import {
 import type { AgentRecordStore } from "./agentRecords.js";
 import {
 	beingWritten,
+	refuseEmpty,
 	survives,
 	withAgreed,
 	withGiven,
 	writesLeft,
-	type LetGo,
+	type LetGoMessage,
 } from "./heldMessages.js";
-import type { ConversationFacts } from "./reading.js";
+import type { ConversationFacts, WriteReceipt } from "./reading.js";
 
 /** Something to say to an Agent. */
 export interface WordsToSay {
@@ -67,7 +68,7 @@ export interface WordsToSay {
  * - `failed`: never delivered: the Agent ended first.
  */
 export type WordsOutcome =
-	| { readonly kind: "written"; readonly written: number }
+	| ({ readonly kind: "written" } & WriteReceipt)
 	| { readonly kind: "withdrawn" }
 	| { readonly kind: "failed" };
 
@@ -111,7 +112,10 @@ export class HeldRecord {
 	 * this returns, and throws when it could not be. One that is in neither was
 	 * said since, and is on its way there.
 	 */
-	keep(messages: readonly PendingMessage[], gone: readonly LetGo[]): void {
+	keep(
+		messages: readonly PendingMessage[],
+		gone: readonly LetGoMessage[],
+	): void {
 		// Written is written, whatever becomes of the record of it.
 		for (const { id, written } of gone) {
 			if (written === undefined) continue;
@@ -122,7 +126,7 @@ export class HeldRecord {
 		this.#put(
 			this.#messages
 				.filter((each) => !known.has(each.id))
-				.reduce(withGiven, messages),
+				.reduce((held, each) => withGiven(held, each), messages),
 		);
 		for (const { id, written } of gone)
 			if (written === undefined) this.#settle(id, { kind: "withdrawn" });
@@ -161,9 +165,10 @@ export class HeldRecord {
 	 * review, as `text`. Whether they are still held.
 	 */
 	agree(id: PendingId, text: string): boolean {
-		refuseEmpty(text);
-		this.#put(withAgreed(this.#messages, id, text));
-		return this.#has(id);
+		const held = withAgreed(this.#messages, id, text);
+		if (held === undefined) return false;
+		this.#put(held);
+		return true;
 	}
 
 	/**
@@ -212,11 +217,6 @@ export class HeldRecord {
 		this.#settled.delete(id);
 		settled?.(outcome);
 	}
-}
-
-function refuseEmpty(text: string): void {
-	if (text.trim().length === 0)
-		throw new Error("an Agent cannot be sent empty text");
 }
 
 /**

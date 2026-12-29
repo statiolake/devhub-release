@@ -60,6 +60,7 @@ describe("per-host grants", () => {
     expect(partPlace("toolchain", local, true)).toEqual({
       kind: "remote",
       hostKey: "local/toolchain",
+      container: true,
     });
     expect(partPlace("machine", ssh, true)).toEqual({
       kind: "remote",
@@ -72,6 +73,7 @@ describe("per-host grants", () => {
     expect(partPlace("toolchain", ssh, true)).toEqual({
       kind: "remote",
       hostKey: "build-box/toolchain",
+      container: true,
     });
   });
 

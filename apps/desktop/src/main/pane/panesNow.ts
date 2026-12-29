@@ -2,6 +2,9 @@
  * A Workspace's panes as a request reads them, and the one its words name.
  */
 
+import { pageText, sameKindPage } from "../../model/pageKinds.js";
+import { actedTab } from "../../model/tabNames.js";
+import { later } from "../../model/later.js";
 import { nothingLaidOut } from "../../model/layoutTree.js";
 import { severalNamed } from "../../model/severalNamed.js";
 import { isFocused, panesOfTab } from "./ports.js";
@@ -9,19 +12,23 @@ import { type PaneSelector, paneWhere } from "../../model/paneCommands.js";
 import { noTab } from "../../model/layoutTree.js";
 import { Refusal } from "../../model/refusal.js";
 import type { NamedWorkspace } from "../../model/workspaceNames.js";
+import { type StandingAct, standing } from "../standing.js";
 import type { PaneOwners } from "./owners.js";
 import type { PaneCaller } from "./paneCall.js";
+import type { PaneServicePorts } from "./paneService.js";
 import type { Pane, PaneLayout } from "./ports.js";
-import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import type { MachineId } from "../../model/machineId.js";
+import { ringPlace } from "../../model/ringPlace.js";
+
+/** How long another program in front of a terminal may be a passing one. */
+const PASSING_MS = 1_000;
 
 const noneHasKeyboard = (): Refusal =>
 	new Refusal("キーボードを持つペーンがありません。");
 
-export interface PanesNowPorts {
+export interface PanesNowPorts extends Pick<PaneServicePorts, "touched"> {
 	readonly layout: Pick<PaneLayout, "list" | "known" | "held">;
 	readonly owners: Pick<PaneOwners, "keepOnly">;
-	touched(workspaceId: WorkspaceId, pane: Pane, agentId: AgentId): void;
 }
 
 export class PanesNow {
@@ -77,6 +84,62 @@ export class PanesNow {
 		return panes;
 	}
 
+	/**
+	 * `pane` read again, once the person was asked about it: the answer is for
+	 * the program the question named, so with another in front of the
+	 * terminal by now, or none, nothing is done. A shell runs a program for a
+	 * moment as it draws its prompt, so another is one that stays.
+	 */
+	async asAsked(workspace: NamedWorkspace, pane: Pane): Promise<Pane> {
+		const look = async (): Promise<Pane> => {
+			const now = (await this.allPanes(workspace)).find(
+				(one) => one.id === pane.id,
+			);
+			if (now === undefined)
+				throw new Refusal(
+					`${pane.id} は返事を待っている間に閉じました。何もしていません。`,
+				);
+			return now;
+		};
+		const then = pane.program?.command;
+		let now = await look();
+		for (
+			let again = 0;
+			again < 4 && now.program?.command !== then;
+			again += 1
+		) {
+			await later(PASSING_MS / 4);
+			now = await look();
+		}
+		const by = now.program?.command;
+		if (then !== by)
+			throw new Refusal(
+				`${pane.id} で動いているものが、返事を待っている間に ${then ?? "なし"} から ${by ?? "なし"} に変わったため、何もしていません。いまの様子を見て (term capture ${pane.id})、まだ必要ならもう一度頼んでください。`,
+			);
+		return now;
+	}
+
+	/**
+	 * An act on tab `tab` (absent: the one on screen) as one, decided on its
+	 * `panes`: another tab there by then, or another pane in it, is not what
+	 * was asked about.
+	 */
+	tabStands(
+		workspace: NamedWorkspace,
+		tab: number | undefined,
+		panes: readonly Pane[],
+	): StandingAct<void> {
+		const asked = new Set(panes.map((one) => one.id));
+		return standing(() => {
+			const now = panesOfTab(this.#ports.layout.known(workspace.id) ?? [], tab);
+			if (now.length === asked.size && now.every((one) => asked.has(one.id)))
+				return;
+			throw new Refusal(
+				`${actedTab(tab)}のペーンが返事を待っている間に変わったため、何もしていません。いまのタブを確かめて、まだ必要ならもう一度頼んでください。`,
+			);
+		});
+	}
+
 	/** The pane `selector` names; an Agent naming it touches its page. */
 	find(
 		selector: PaneSelector,
@@ -118,14 +181,12 @@ function paneNamed(
 			return pane;
 		}
 		case "page": {
-			const shows = panes.filter(
-				(one) => one.of === selector.of && one.page === selector.page,
+			const pane = panes.find(
+				(one) => sameKindPage(one, selector) && one.drawnAt === undefined,
 			);
-			const pane =
-				shows.find((one) => one.rendering.kind === "live") ?? shows[0];
 			if (pane === undefined)
 				throw new Refusal(
-					`${selector.of} ${selector.page} を表示しているペーンはありません (pane list で一覧できます)。`,
+					`${selector.of} ${pageText(selector.page)} を表示しているペーンはありません (pane list で一覧できます)。`,
 				);
 			return pane;
 		}
@@ -136,9 +197,9 @@ function paneNamed(
 			const count = tab.length;
 			switch (selector.which) {
 				case "next":
-					return tab[(at + 1) % count]!;
+					return tab[ringPlace(at + 1, count)]!;
 				case "prev":
-					return tab[(at + count - 1) % count]!;
+					return tab[ringPlace(at - 1, count)]!;
 				case "first":
 					return tab[0]!;
 				case "last":

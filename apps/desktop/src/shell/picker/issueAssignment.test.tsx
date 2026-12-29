@@ -16,18 +16,19 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IssueFolderRequest } from "../../ipc/workspaceOpening";
-import { parseGitHubItemUrl } from "../../model/github";
+import type { GitHubItem } from "../../model/github";
+import { itemAt } from "../../model/github.testKit";
 import { worktreeDirectory } from "../../model/worktrees";
 import type { PickerValue } from "./PickerContext";
 import { PickerContext } from "./PickerContext";
 import { IssueAssignmentPicker } from "./IssueAssignmentPicker";
 import { hostPlatform } from "../../model/keyNotation";
-import { fakeOf } from "../../model/fake.testKit";
+import { aPickerValue, pastSessions } from "./pickerValue.testKit";
+import { aProfileWire } from "../../ipc/appShell.testKit";
 
 /** The platform's chord for the alternate choice (`picker:alternate`): Command on the Mac, Control off it. */
 const MAC = hostPlatform() === "mac";
 
-Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
 const ISSUE = "https://github.com/example/widget/issues/128";
@@ -40,14 +41,16 @@ const PULL_REQUEST = "https://github.com/example/widget/pull/128";
  */
 function preparedFolder() {
   return vi.fn((request: IssueFolderRequest) => {
-    const item = parseGitHubItemUrl(request.issueUrl);
-    if (!item) throw new Error(`not an item URL: ${request.issueUrl}`);
     return Promise.resolve(
       request.branch === undefined
         ? request.place
         : {
             ...request.place,
-            path: worktreeDirectory(request.place.path, item, request.branch),
+            path: worktreeDirectory(
+              request.place.path,
+              request.item,
+              request.branch,
+            ),
           },
     );
   });
@@ -64,13 +67,7 @@ function mount(overrides: Partial<PickerValue> = {}) {
     repositories: [
       {
         place: { kind: "local", path: "/projects/widget" },
-        worktrees: [
-          {
-            place: { kind: "local", path: "/projects/widget" },
-            branch: "main",
-            isMainWorktree: true,
-          },
-        ],
+        worktrees: [{ kind: "local", path: "/projects/widget" }],
       },
     ],
     unanswered: undefined,
@@ -82,7 +79,7 @@ function mount(overrides: Partial<PickerValue> = {}) {
   // `origin` fetched, once, before the branch is asked about.
   const fetchForAssignment = vi.fn().mockResolvedValue("fetched");
   const onDismiss = vi.fn();
-  const value = fakeOf<PickerValue>("PickerValue", {
+  const value = aPickerValue({
     agentProfiles: {
       availability: "available",
       profiles: [
@@ -146,7 +143,7 @@ function mount(overrides: Partial<PickerValue> = {}) {
 
 /** The same, for a test that has to change the context after mounting. */
 function mountFor(agentProfiles: PickerValue["agentProfiles"]) {
-  const value = fakeOf<PickerValue>("PickerValue", {
+  const value = aPickerValue({
     agentProfiles,
     findIssueRepositories: vi.fn().mockResolvedValue({
       repositories: [
@@ -175,13 +172,6 @@ function mountFor(agentProfiles: PickerValue["agentProfiles"]) {
       // "what should the agent do with this Issue", so it must not be a row.
       { id: "commit_changes", displayName: "Commit", trigger: "commit" },
     ]),
-    state: undefined,
-    pickerCandidates: undefined,
-    pickerBusy: undefined,
-    pickerSourceCount: undefined,
-    pickerLeftOut: undefined,
-    pickerUnanswered: undefined,
-    pendingConfirmation: undefined,
   });
   const view = render(
     <PickerContext.Provider value={value}>
@@ -269,7 +259,7 @@ describe("assigning an Issue", () => {
     // editor starts behind it and the keyboard stays in it.
     expect(prepareIssueFolder).toHaveBeenCalledWith(
       {
-        issueUrl: ISSUE,
+        item: itemAt(ISSUE),
         place: { kind: "local", path: "/projects/widget" },
         branch: "feature/128-wip",
         origin: "fetched",
@@ -285,7 +275,7 @@ describe("assigning an Issue", () => {
     // on its machine, with the agent and the Issue's action to queue for it.
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalledWith({
-        issueUrl: ISSUE,
+        item: itemAt(ISSUE),
         place: { kind: "local", path: "/projects/widget_128" },
         profileId: "claude",
         actionId: "implement",
@@ -317,7 +307,7 @@ describe("assigning an Issue", () => {
 
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalledWith({
-        issueUrl: ISSUE,
+        item: itemAt(ISSUE),
         place: { kind: "local", path: "/projects/widget_128" },
         editorOnly: true,
       });
@@ -382,28 +372,16 @@ describe("assigning an Issue", () => {
         repositories: [
           {
             place: { kind: "local", path: "/projects/widget" },
-            worktrees: [
-              {
-                place: { kind: "local", path: "/projects/widget" },
-                branch: "main",
-                isMainWorktree: true,
-              },
-            ],
+            worktrees: [{ kind: "local", path: "/projects/widget" }],
           },
           {
             place: { kind: "local", path: "/other/widget" },
-            worktrees: [
-              {
-                place: { kind: "local", path: "/other/widget" },
-                branch: "main",
-                isMainWorktree: true,
-              },
-            ],
+            worktrees: [{ kind: "local", path: "/other/widget" }],
           },
         ],
         unanswered: undefined,
       }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", ISSUE);
     await choose(/どの example\/widget/u, /\/other\/widget/u);
@@ -412,7 +390,7 @@ describe("assigning an Issue", () => {
     await vi.waitFor(() => {
       expect(prepareIssueFolder).toHaveBeenCalledWith(
         {
-          issueUrl: ISSUE,
+          item: itemAt(ISSUE),
           place: { kind: "local", path: "/other/widget" },
           origin: "fetched",
         },
@@ -431,7 +409,7 @@ describe("assigning an Issue", () => {
         reachable: true,
         checkedOutAt: "/projects/widget_alice_fix-the-crash",
       }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", PULL_REQUEST);
     await choose(
@@ -442,7 +420,7 @@ describe("assigning an Issue", () => {
     await vi.waitFor(() => {
       expect(prepareIssueFolder).toHaveBeenCalledWith(
         {
-          issueUrl: PULL_REQUEST,
+          item: itemAt(PULL_REQUEST),
           place: {
             kind: "local",
             path: "/projects/widget_alice_fix-the-crash",
@@ -470,14 +448,14 @@ describe("assigning an Issue", () => {
         repositories: [
           {
             place,
-            worktrees: [{ place, branch: "main", isMainWorktree: true }],
+            worktrees: [place],
           },
         ],
         unanswered: undefined,
       }),
       assignmentBranch,
       listAgentSessions,
-    } as unknown as Partial<PickerValue>);
+    });
     await answer("Issue をアサイン", ISSUE);
     await choose(/の作業場所/u, /feature\/128-wip を新しいワークツリーに作成/u);
     await screen.findByRole("dialog", { name: /のエージェント/u });
@@ -487,7 +465,7 @@ describe("assigning an Issue", () => {
       expect.any(AbortSignal),
     );
     expect(assignmentBranch).toHaveBeenCalledWith(
-      ISSUE,
+      itemAt(ISSUE),
       place,
       expect.any(AbortSignal),
     );
@@ -511,7 +489,7 @@ describe("assigning an Issue", () => {
         reachable: false,
         pullRequestState: "open",
       }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", PULL_REQUEST);
 
@@ -531,7 +509,7 @@ describe("assigning an Issue", () => {
         reachable: false,
         pullRequestState: "merged",
       }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer(
       "Issue をアサイン",
@@ -555,7 +533,7 @@ describe("assigning an Issue", () => {
         reachable: true,
         pullRequestState: "open",
       }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", PULL_REQUEST);
     await screen.findByRole("dialog", { name: /の作業場所/u });
@@ -575,7 +553,7 @@ describe("assigning an Issue", () => {
         branch: "feature/3-wip",
         reachable: false,
       }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer(
       "Issue をアサイン",
@@ -604,7 +582,7 @@ describe("assigning an Issue", () => {
         branch: "feature/3-wip",
         reachable: false,
       }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer(
       "Issue をアサイン",
@@ -644,7 +622,7 @@ describe("assigning an Issue", () => {
 
     expect(prepareIssueFolder).toHaveBeenCalledWith(
       {
-        issueUrl: ISSUE,
+        item: itemAt(ISSUE),
         place: { kind: "local", path: "/projects/widget" },
         origin: "fetched",
       },
@@ -665,18 +643,18 @@ describe("assigning an Issue", () => {
     // several seconds, so a step that closed over the value asked "which
     // agent?" over an empty list and answered "profiles are unavailable" —
     // true at mount, false by the time anyone read it.
-    const empty = {
+    const empty: PickerValue["agentProfiles"] = {
       availability: "unavailable",
       profiles: [],
-    } as unknown as PickerValue["agentProfiles"];
+    };
     const { rerender, value } = mountFor(empty);
 
     rerender({
       ...value,
       agentProfiles: {
         availability: "available",
-        profiles: [{ id: "claude", displayName: "Claude", kind: "claude" }],
-      } as unknown as PickerValue["agentProfiles"],
+        profiles: [aProfileWire("claude", "Claude")],
+      },
     });
     await answer("Issue をアサイン", ISSUE);
     await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
@@ -728,7 +706,7 @@ describe("assigning an Issue", () => {
       .mockResolvedValue({ branch: "alice/fix-the-crash", reachable: true });
     const { prepareIssueFolder } = mount({
       assignmentBranch,
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", PULL_REQUEST);
     await choose(
@@ -739,7 +717,7 @@ describe("assigning an Issue", () => {
     await vi.waitFor(() => {
       expect(prepareIssueFolder).toHaveBeenCalledWith(
         {
-          issueUrl: PULL_REQUEST,
+          item: itemAt(PULL_REQUEST),
           place: { kind: "local", path: "/projects/widget" },
           branch: "alice/fix-the-crash",
           origin: "fetched",
@@ -748,7 +726,7 @@ describe("assigning an Issue", () => {
       );
     });
     expect(assignmentBranch).toHaveBeenCalledWith(
-      PULL_REQUEST,
+      itemAt(PULL_REQUEST),
       { kind: "local", path: "/projects/widget" },
       expect.any(AbortSignal),
     );
@@ -764,7 +742,7 @@ describe("assigning an Issue", () => {
         reachable: true,
         home: "/projects",
       }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", ISSUE);
     await screen.findByRole("dialog", { name: /の作業場所/u });
@@ -812,7 +790,7 @@ describe("assigning an Issue", () => {
     await vi.waitFor(() => {
       expect(prepareIssueFolder).toHaveBeenCalledWith(
         {
-          issueUrl: ISSUE,
+          item: itemAt(ISSUE),
           place: { kind: "local", path: "/projects/widget" },
           branch: "feature/128-wip",
           inRoot: true,
@@ -828,7 +806,7 @@ describe("assigning an Issue", () => {
       assignmentBranch: vi
         .fn()
         .mockResolvedValue({ branch: "alice/fix-the-crash", reachable: true }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", PULL_REQUEST);
     await choose(
@@ -839,7 +817,7 @@ describe("assigning an Issue", () => {
     await vi.waitFor(() => {
       expect(prepareIssueFolder).toHaveBeenCalledWith(
         {
-          issueUrl: PULL_REQUEST,
+          item: itemAt(PULL_REQUEST),
           place: { kind: "local", path: "/projects/widget" },
           branch: "alice/fix-the-crash",
           inRoot: true,
@@ -860,7 +838,7 @@ describe("assigning an Issue", () => {
         branch: "feature/128-short-name",
         reachable: true,
       }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer(
       "Issue をアサイン",
@@ -887,7 +865,7 @@ describe("assigning an Issue", () => {
         reachable: true,
         checkedOutAt: "/projects/widget_feature_128-wip",
       }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", ISSUE);
     await screen.findByRole("dialog", { name: /の作業場所/u });
@@ -908,7 +886,7 @@ describe("assigning an Issue", () => {
         reachable: true,
         checkedOutAt: "/projects/widget",
       }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", ISSUE);
     await screen.findByRole("dialog", { name: /の作業場所/u });
@@ -930,7 +908,7 @@ describe("assigning an Issue", () => {
       assignmentBranch: vi
         .fn()
         .mockResolvedValue({ branch: "alice/fix-the-crash", reachable: true }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", ISSUE);
     await screen.findByRole("dialog", { name: /の作業場所/u });
@@ -960,7 +938,7 @@ describe("assigning an Issue", () => {
       findIssueRepositories: vi
         .fn()
         .mockResolvedValue({ repositories: [], unanswered: undefined }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", ISSUE);
 
@@ -984,7 +962,7 @@ describe("assigning an Issue", () => {
         repositories: [],
         unanswered: { message: "for an Agent", shown: unanswered },
       }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", ISSUE);
 
@@ -1039,7 +1017,7 @@ describe("assigning an Issue", () => {
       );
     const { assignIssue } = mount({
       prepareIssueFolder,
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", ISSUE);
     await choose(/の作業場所/u, /feature\/128-wip を新しいワークツリーに作成/u);
@@ -1062,7 +1040,7 @@ describe("assigning an Issue", () => {
     const assignIssue = vi
       .fn()
       .mockRejectedValueOnce(refusal("Claude is not on this machine's PATH."));
-    mount({ assignIssue } as unknown as Partial<PickerValue>);
+    mount({ assignIssue });
 
     await answer("Issue をアサイン", ISSUE);
     await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
@@ -1084,7 +1062,7 @@ describe("assigning an Issue", () => {
     const order: string[] = [];
     const fetchForAssignment = vi.fn(() => {
       order.push("fetch");
-      return Promise.resolve("fetched");
+      return Promise.resolve("fetched" as const);
     });
     const assignmentBranch = vi.fn(() => {
       order.push("branch");
@@ -1093,7 +1071,7 @@ describe("assigning an Issue", () => {
     const { prepareIssueFolder } = mount({
       fetchForAssignment,
       assignmentBranch,
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", ISSUE);
     await choose(
@@ -1125,7 +1103,7 @@ describe("assigning an Issue", () => {
     mount({
       fetchForAssignment,
       prepareIssueFolder,
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", ISSUE);
     await choose(
@@ -1154,7 +1132,7 @@ describe("assigning an Issue", () => {
     const fetchForAssignment = vi.fn().mockRejectedValue(failure);
     const { prepareIssueFolder, assignmentBranch } = mount({
       fetchForAssignment,
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", ISSUE);
 
@@ -1212,7 +1190,7 @@ describe("assigning an Issue", () => {
       findIssueRepositories: vi
         .fn()
         .mockResolvedValue({ repositories: [], unanswered: undefined }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", ISSUE);
     // Nothing was found, so the repository question has no answers to put and
@@ -1242,7 +1220,7 @@ describe("assigning an Issue", () => {
       findIssueRepositories: vi
         .fn()
         .mockResolvedValue({ repositories: [], unanswered: undefined }),
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", ISSUE);
     await screen.findByRole("dialog", { name: /example\/widget をクローン/u });
@@ -1274,7 +1252,7 @@ describe("assigning an Issue", () => {
       .mockRejectedValue(
         refusal("example/widget could not be found within 20s."),
       );
-    mount({ findIssueRepositories } as unknown as Partial<PickerValue>);
+    mount({ findIssueRepositories });
 
     await answer("Issue をアサイン", ISSUE);
 
@@ -1306,7 +1284,7 @@ describe("assigning an Issue", () => {
         .fn()
         .mockResolvedValue({ repositories: [], unanswered: undefined }),
       cloneParentDirectories,
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", ISSUE);
 
@@ -1340,13 +1318,15 @@ describe("assigning an Issue", () => {
     // drawn over it, or the `gh` main started outlives the question by up to a
     // whole deadline.
     let signal: AbortSignal | undefined;
-    const findIssueRepositories = vi.fn((_url: string, given?: AbortSignal) => {
-      signal = given;
-      // Never settles: the state being tested is the one where the lookup
-      // does not come back on its own.
-      return new Promise<never>(() => {});
-    });
-    mount({ findIssueRepositories } as unknown as Partial<PickerValue>);
+    const findIssueRepositories = vi.fn(
+      (_item: GitHubItem, given?: AbortSignal) => {
+        signal = given;
+        // Never settles: the state being tested is the one where the lookup
+        // does not come back on its own.
+        return new Promise<never>(() => {});
+      },
+    );
+    mount({ findIssueRepositories });
 
     await answer("Issue をアサイン", ISSUE);
 
@@ -1380,21 +1360,12 @@ describe("going on with an earlier session", () => {
       kind: "local",
       path: "/projects/widget_alice_fix-the-crash",
     };
-    const listAgentSessions = vi.fn((_place: unknown, profileId: string) =>
-      Promise.resolve(
-        profileId === "claude"
-          ? [
-              {
-                id: "session-1",
-                title: "Fix the crash",
-                cwd: checkout.path,
-                branch: "alice/fix-the-crash",
-                resumableHere: true,
-              },
-            ]
-          : [],
-      ),
-    );
+    const listAgentSessions = pastSessions("claude", {
+      id: "session-1",
+      title: "Fix the crash",
+      cwd: checkout.path,
+      branch: "alice/fix-the-crash",
+    });
     const { assignIssue } = mount({
       assignmentBranch: vi.fn().mockResolvedValue({
         branch: "alice/fix-the-crash",
@@ -1402,7 +1373,7 @@ describe("going on with an earlier session", () => {
         checkedOutAt: checkout.path,
       }),
       listAgentSessions,
-    } as unknown as Partial<PickerValue>);
+    });
 
     await answer("Issue をアサイン", PULL_REQUEST);
     await choose(/の作業場所/u, /をそのワークツリーで開く/u);
@@ -1413,7 +1384,7 @@ describe("going on with an earlier session", () => {
     expect(listAgentSessions).toHaveBeenCalledWith(checkout, "claude");
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalledWith({
-        issueUrl: PULL_REQUEST,
+        item: itemAt(PULL_REQUEST),
         place: checkout,
         profileId: "claude",
         // The Issue's action is still said, into the resumed session.
@@ -1424,21 +1395,12 @@ describe("going on with an earlier session", () => {
   });
 
   it("offers the root checkout's sessions", async () => {
-    const listAgentSessions = vi.fn((_place: unknown, profileId: string) =>
-      Promise.resolve(
-        profileId === "claude"
-          ? [
-              {
-                id: "session-2",
-                title: "Tidy the parser",
-                cwd: "/projects/widget",
-                resumableHere: true,
-              },
-            ]
-          : [],
-      ),
-    );
-    mount({ listAgentSessions } as unknown as Partial<PickerValue>);
+    const listAgentSessions = pastSessions("claude", {
+      id: "session-2",
+      title: "Tidy the parser",
+      cwd: "/projects/widget",
+    });
+    mount({ listAgentSessions });
 
     await answer("Issue をアサイン", ISSUE);
     await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
@@ -1458,7 +1420,7 @@ describe("going on with an earlier session", () => {
     // Nothing special-cased: the new folder is listed like any other, and a
     // folder nobody has worked in lists nothing.
     const listAgentSessions = vi.fn().mockResolvedValue([]);
-    mount({ listAgentSessions } as unknown as Partial<PickerValue>);
+    mount({ listAgentSessions });
 
     await answer("Issue をアサイン", ISSUE);
     await choose(/の作業場所/u, /feature\/128-wip を新しいワークツリーに作成/u);

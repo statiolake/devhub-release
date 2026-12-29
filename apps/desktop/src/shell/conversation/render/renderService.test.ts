@@ -8,14 +8,14 @@ import { describe, expect, it } from "vitest";
 import { markdownToHast } from "./markdownHast";
 import {
   InPlaceRenderService,
-  type RenderRequest,
+  type RenderAsk,
   WorkerRenderService,
 } from "./renderService";
 
 /** A worker stood in for: it answers when told to, as `renderWorker.ts` does. */
 class FakeWorker extends EventTarget {
-  readonly asked: { id: number; request: RenderRequest }[] = [];
-  postMessage(message: { id: number; request: RenderRequest }): void {
+  readonly asked: RenderAsk[] = [];
+  postMessage(message: RenderAsk): void {
     this.asked.push(message);
   }
   answerAll(): void {
@@ -39,7 +39,7 @@ function pool() {
   const service = new WorkerRenderService(() => {
     const worker = new FakeWorker();
     workers.push(worker);
-    return worker as unknown as Worker;
+    return worker;
   });
   return { service, workers };
 }

@@ -13,7 +13,8 @@ import { aWorkspaceId, aPageId, aBrowserTabId } from "../../model/ids.testKit";
 import { aShownTab } from "../../model/browserStates.testKit";
 import type { ShownTab } from "../../model/browserStates";
 import { GIVE_WITH_WORDS } from "./BrowserToolbar";
-import { NOTHING_SEARCHED, searchedFor } from "../find/lastSearch";
+import { NOTHING_SEARCHED } from "../../model/find";
+import { searchedFor } from "../find/lastSearch";
 import { FULL_SESSION } from "../../model/browserContainer";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
@@ -29,13 +30,10 @@ import { runFind } from "../find/finds";
 import { PageHostProvider } from "./pageHostBridge";
 import { quietBridge } from "../bridge.testKit";
 import type { KeyboardPlacementWire } from "../../ipc/window";
-import {
-  installPageKeyboard,
-  registerRegion,
-  resetKeyboardForTests,
-} from "../window/keyboard";
+import { registerRegion, resetKeyboardForTests } from "../window/keyboard";
 import { installQuestions } from "../window/questionHere";
 import { KeysHere } from "../model/keysByLine";
+import { pageKeyboard } from "../window/keyboard.testKit.js";
 
 afterEach(() => {
   cleanup();
@@ -45,9 +43,6 @@ afterEach(() => {
 beforeAll(() => {
   // The window's own bridge, which the page's overlay listens on.
   window.devhub = quietBridge({});
-
-  Element.prototype.checkVisibility = () => true;
-  Element.prototype.scrollIntoView ??= () => undefined;
 });
 
 function tabOf(id: BrowserTabId): ShownTab {
@@ -56,20 +51,20 @@ function tabOf(id: BrowserTabId): ShownTab {
     title: `page ${String(id)}`,
     url: `https://example.test/${String(id)}`,
     container: FULL_SESSION,
-  }) as ShownTab;
+  });
 }
 
 function pageHostWith(
   tabs: readonly number[],
   activeTab: number,
 ): PageHostWire {
-  const browser = {
+  const browser: BrowserChromeWire = {
     holder: "person",
     connections: 0,
     tabs: tabs.map((id) => tabOf(aBrowserTabId(id))),
-    activeTab,
+    activeTab: aBrowserTabId(activeTab),
     downloads: [],
-  } as unknown as BrowserChromeWire;
+  };
   return { workspaceId: aWorkspaceId("w1"), browser };
 }
 
@@ -271,13 +266,36 @@ describe("a tab group", () => {
 });
 
 describe("a page an Agent operates", () => {
+  it("is said to be in its own pane, whichever tab is in front", async () => {
+    const wire = pageHostWith([1, 2], 2);
+    const browser: BrowserChromeWire = {
+      ...wire.browser,
+      holder: "agent",
+      tabs: [
+        { ...tabOf(aBrowserTabId(1)), actor: "s2" },
+        tabOf(aBrowserTabId(2)),
+      ],
+    };
+    const stateOf = async (tab: number) => {
+      const { bridge } = port({ ...wire, browser });
+      const drawn = render(draw(bridge, aBrowserTabId(tab), false));
+      await nextFrame();
+      const pane = drawn.container.querySelector(".browser-pane");
+      const state = pane?.getAttribute("data-state");
+      drawn.unmount();
+      return state;
+    };
+    expect(await stateOf(1)).toBe("operated");
+    expect(await stateOf(2)).toBe("idle");
+  });
+
   it("leaves the toolbar's acts on the page to the take-over: only 引き継ぐ is pressable", async () => {
     const wire = pageHostWith([1], 1);
-    const browser = {
+    const browser: BrowserChromeWire = {
       ...wire.browser,
       holder: "agent",
       tabs: [{ ...tabOf(aBrowserTabId(1)), canGoBack: true, actor: "s2" }],
-    } as unknown as BrowserChromeWire;
+    };
     const { bridge } = port({ ...wire, browser });
     // Its press runs its command (`browser_take_over`), as its key does.
     const lines: string[] = [];
@@ -461,8 +479,8 @@ describe("a page's own dialog", () => {
           ],
           subject: {
             kind: "dialog",
-            dialogType: "confirm",
-            origin: "https://app.example.com",
+            type: "confirm",
+            site: "https://app.example.com",
             message: "この項目を削除しますか？",
             agent: "alice",
           },
@@ -499,8 +517,8 @@ describe("a page's own dialog", () => {
           ],
           subject: {
             kind: "dialog",
-            dialogType: "prompt",
-            origin: "https://app.example.com",
+            type: "prompt",
+            site: "https://app.example.com",
             message: "名前は？",
             defaultText: "alice",
           },
@@ -534,8 +552,8 @@ describe("a page's own dialog", () => {
           rows: [{ word: "accept", label: "OK" }],
           subject: {
             kind: "dialog",
-            dialogType: "alert",
-            origin: "https://app.example.com",
+            type: "alert",
+            site: "https://app.example.com",
             message: "保存しました",
           },
         },
@@ -558,8 +576,8 @@ describe("a page's own dialog", () => {
           ],
           subject: {
             kind: "dialog",
-            dialogType: "beforeunload",
-            origin: "https://app.example.com",
+            type: "beforeunload",
+            site: "https://app.example.com",
             message: "",
           },
         },
@@ -586,8 +604,8 @@ describe("a page's own dialog", () => {
           ],
           subject: {
             kind: "dialog",
-            dialogType: "resend",
-            origin: "https://app.example.com",
+            type: "resend",
+            site: "https://app.example.com",
             message: "",
           },
         },
@@ -617,6 +635,24 @@ it("puts the field for words with a hand-back away for good, once the browser is
   push(taken);
   await nextFrame();
   expect(field()).toBeNull();
+});
+
+it("puts the field for words away on Escape while it is empty, and gives the keys back to the page", async () => {
+  const { bridge, acts } = port(pageHostWith([1], 1));
+  const drawn = render(draw(bridge, aBrowserTabId(1), true));
+  await nextFrame();
+  const open = () => {
+    fireEvent.click(drawn.getByRole("button", { name: GIVE_WITH_WORDS }));
+    return drawn.getByPlaceholderText(/^エージェントに伝えること/u);
+  };
+  const field = open();
+  fireEvent.change(field, { target: { value: "ログインした" } });
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(field).toHaveValue("ログインした");
+  fireEvent.change(field, { target: { value: "" } });
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(field).not.toBeInTheDocument();
+  expect(acts.at(-1)).toEqual({ kind: "focus-page" });
 });
 
 describe("the find bar over a tab's page", () => {
@@ -813,37 +849,32 @@ describe("the find bar over a tab's page", () => {
     const there: boolean[] = [];
     const off = installQuestions({
       onFocusQuestion: (listener) => {
-        go = listener;
+        go = () => listener(undefined);
         return () => undefined;
       },
       questionHere: (one) => there.push(one),
     });
     let place: (placement: KeyboardPlacementWire) => void = () => undefined;
-    const offKeyboard = installPageKeyboard({
+    const offKeyboard = pageKeyboard({
       onPlaceKeyboard: (listener) => {
         place = listener;
         return () => undefined;
       },
-      onBrowserPageFocus: () => () => undefined,
-      documentTookKeys: () => undefined,
-      contentFocused: () => undefined,
-      keyboardLanded: () => undefined,
-      keyboardChecked: () => undefined,
     });
     const { bridge, acts, push } = port(asked("q1"));
     const drawn = render(draw(bridge, aBrowserTabId(1), true));
     const identity = {
       kind: "page",
-      workspaceId: "w1",
+      workspaceId: aWorkspaceId("w1"),
       of: "browser",
-      pane: "p1",
-      page: "1",
+      pane: aPageId("p1"),
+      page: aBrowserTabId(1),
     } as const;
-    const offRegion = registerRegion(identity as never, drawn.container);
+    const offRegion = registerRegion(identity, drawn.container);
     await nextFrame();
     const answers = () => acts.filter((one) => one.kind === "answer-prompt");
     const question = () => drawn.getByRole("alert");
-    act(() => place({ identity, sequence: 1 } as never));
+    act(() => place({ identity, sequence: 1 }));
     expect(there.at(-1)).toBe(true);
     expect(question()).not.toHaveFocus();
     act(() => go());

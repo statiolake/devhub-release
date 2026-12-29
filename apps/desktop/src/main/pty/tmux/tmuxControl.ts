@@ -14,7 +14,7 @@
  * Pure: no process, no timers (`machineStream.ts` runs a client).
  */
 
-import { isWhole } from "../../../model/jsonValue.js";
+import { isWhole } from "../../../model/wholeNumber.js";
 import { joinBytes } from "../../../model/joinBytes.js";
 import {
 	parseLayout,
@@ -146,8 +146,23 @@ export function layoutPanes(
 }
 
 /**
- * A tmux command-line argument: quoted unless it is plain. Single quotes keep
- * everything literal but a single quote, which is closed, escaped and opened.
+ * `word` as one word of what tmux parses, its configuration or a command
+ * line: in single quotes, where tmux expands nothing (no `$`, no `~`, no
+ * `#{}`, no `;`), a quote written `'\''` and a backslash `'\\'` outside
+ * them — inside, tmux would take one before a newline for a continued line.
+ */
+export function quoteWord(word: string): string {
+	let quoted = "'";
+	for (const character of word) {
+		if (character === "'") quoted += "'\\''";
+		else if (character === "\\") quoted += "'\\\\'";
+		else quoted += character;
+	}
+	return `${quoted}'`;
+}
+
+/**
+ * A tmux command-line argument: quoted (`quoteWord`) unless it is plain.
  * A newline would end the command line, so it is refused (`send-keys` text is
  * sent with `-H` hex where it can hold one).
  *
@@ -156,13 +171,17 @@ export function layoutPanes(
  * error — the whole line refused. The `$` key, typed alone, is exactly that
  * line (`send-keys -K -c <client> -- $`, or `M-$`), so `$` could not be
  * typed into a terminal.
+ *
+ * A word that begins with `%` is read as a directive (`%if`) unless digits are
+ * all that follows: typed unquoted, `%1a` is an error and never arrives.
  */
 export function quoteArg(arg: string): string {
 	if (arg.includes("\n") || arg.includes("\r")) {
 		throw new Error("a tmux command argument cannot hold a line break");
 	}
-	if (/^[A-Za-z0-9_@%#:.,/=+-]+$/.test(arg) && !arg.startsWith("#")) return arg;
-	return `'${arg.replace(/'/g, `'\\''`)}'`;
+	if (/^[A-Za-z0-9_@%#:.,/=+-]+$/.test(arg) && !/^(?:#|%(?!\d*$))/.test(arg))
+		return arg;
+	return quoteWord(arg);
 }
 
 /**

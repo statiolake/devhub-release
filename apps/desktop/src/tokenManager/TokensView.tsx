@@ -20,6 +20,8 @@
  * Workspace's Agents), ← closes (`TreeTable`), and every column heading sorts.
  */
 
+import { CREDIT_REFUSED } from "../model/apiKey";
+import { firstOf } from "../model/cutText";
 import { Legend } from "../taskManager/Legend";
 import { TOKEN_MANAGER } from "../model/windowTitles";
 import {
@@ -31,7 +33,7 @@ import {
 } from "../model/tokenUsage";
 import { AGENT_KIND_NAMES } from "../model/agentProfile";
 import { DAY_MS, MINUTE_MS } from "../model/clock";
-import { Segmented } from "../shell/components/Segmented";
+import { Segmented, type SegmentedOption } from "../shell/components/Segmented";
 import { namesOfMachine } from "../model/machineId";
 import { tokenCount, grouped } from "../model/amounts";
 import { reportText, type ReportText } from "../model/tokenReportWords";
@@ -41,10 +43,11 @@ import {
   formatCost,
   formatRate,
   type TokenFigureKey,
+  FIRST_SORTED_BY,
 } from "../model/tokenFigures";
 import { type TokenGrouping, type TokenView } from "../model/tokenGroupings";
 import type { TokenManagerApi } from "../ipc/tokenManager";
-import { extraUsageRemaining } from "../model/usage";
+import { extraUsageRemaining, planWindowName } from "../model/usage";
 import { usePolled } from "../shell/components/polled";
 import {
   SortHeader,
@@ -61,7 +64,6 @@ import { failureNotice } from "../shell/failure";
 import { retryActions } from "../shell/pageNotices/copyDetail";
 import { countedAtDearest, modelLabel } from "../model/tokenPrices";
 import {
-  DEFAULT_SORT,
   TOKEN_COLUMNS,
   inputParts,
   unpricedWords,
@@ -69,7 +71,7 @@ import {
   columnOf,
   type TokenSort,
 } from "./tokenRows";
-import { clockTime, resetsWords } from "../model/clockTime";
+import { clockTime, momentIn, resetsWords } from "../model/clockTime";
 import { machinePrefix } from "../model/machineName";
 
 const API_SPEND_TITLE = "今月の API 支出";
@@ -88,7 +90,7 @@ const RANGES = TOKEN_RANGE_KINDS.map((id) => ({
   label: said({ word: id }),
 }));
 
-const GROUPINGS: readonly { id: TokenGrouping; label: string }[] = [
+const GROUPINGS: readonly SegmentedOption<TokenGrouping>[] = [
   { id: "agent", label: "エージェント" },
   { id: "task", label: "タスク" },
   { id: "workspace", label: "ワークスペース" },
@@ -96,7 +98,11 @@ const GROUPINGS: readonly { id: TokenGrouping; label: string }[] = [
   { id: "model", label: "モデル" },
 ];
 
-const VIEWS: readonly { id: TokenView; label: string; tooltip: string }[] = [
+/** What DevHub's own count of the API's cost is of. */
+const COUNTED_SO =
+  "DevHub のエージェントが API キーで行ったリクエストを定価で計算";
+
+const VIEWS: readonly SegmentedOption<TokenView>[] = [
   {
     id: "raw",
     label: "生の値",
@@ -201,13 +207,13 @@ export function ApiMonth({ report }: { report: TokenReport }) {
         <div className="tm-meter-caption">
           <span className="tm-caption">今月の API（DevHub）</span>
           <span className="tm-figure">
-            {clockTime(api.from, report.takenAt)} から
+            {clockTime(credit.from, report.takenAt)} から
           </span>
         </div>
         <span className="tm-of tk-source">
           {credit.exhausted !== undefined
-            ? `${clockTime(credit.exhausted.at, report.takenAt)}に API がリクエストを拒否: クレジット残高が不足しているため、DevHub は API を使わない`
-            : "DevHub 自身の集計: DevHub のエージェントが API キーで行ったリクエストを定価で計算 — ほかでのキーの使用は含まない。残高ではない"}
+            ? `${clockTime(credit.exhausted.at, report.takenAt)}に ${CREDIT_REFUSED}のため、DevHub は API を使わない`
+            : `DevHub 自身の集計: ${COUNTED_SO} — ほかでのキーの使用は含まない。残高ではない`}
           {counted}
           {credit.unread === undefined
             ? null
@@ -221,7 +227,7 @@ export function ApiMonth({ report }: { report: TokenReport }) {
           label={API_SPEND_TITLE}
           value={`~${formatCost(credit.spendUsd)}${unpriced === undefined ? "" : "+"}`}
           title={[
-            "DevHub が集計した今月の API 費用: DevHub のエージェントによる API 課金リクエストを定価で計算",
+            `DevHub が集計した今月の API 費用: ${COUNTED_SO}`,
             unpricedWords(devhub),
           ]
             .filter((part) => part !== undefined)
@@ -347,8 +353,9 @@ function Summary({ report, view }: { report: TokenReport; view: TokenView }) {
       {view === "weighted" ? (
         <p className="tk-note">
           費用は Anthropic の API 定価（{report.prices.asOf}{" "}
-          時点の価格）での見積もり。Claude プランではこの額は請求されず、5
-          時間枠と週間枠が上限になる。
+          時点の価格）での見積もり。Claude プランではこの額は請求されず、
+          {planWindowName("five-hour")}と{planWindowName("weekly")}
+          が上限になる。
           {missing === undefined
             ? ""
             : ` ${missing}。「+」の付いた値はその分を欠いている。`}
@@ -376,7 +383,14 @@ function Sparkline({
   const height = 16;
   const max = Math.max(...series, 0);
   if (max <= 0 || series.length < 2)
-    return <span className="tk-spark" aria-hidden="true" />;
+    return (
+      <svg
+        className="tk-spark"
+        width={width}
+        height={height}
+        aria-hidden="true"
+      />
+    );
   const x = (index: number) => (index / (series.length - 1)) * (width - 4) + 2;
   const y = (value: number) => height - 2 - (value / max) * (height - 4);
   const points = series
@@ -425,7 +439,7 @@ function detailOf(row: TokenRow): string | undefined {
       ? said({ word: row.role })
       : undefined,
     row.kind === "agent" || row.kind === "task" || row.kind === "workspace"
-      ? row.models.slice(0, 3).map(modelLabel).join(", ")
+      ? firstOf(row.models.map(modelLabel))
       : undefined,
   ].filter((part) => part !== undefined && part !== "");
   return parts.length === 0 ? undefined : parts.join(" · ");
@@ -509,7 +523,7 @@ export function TokensView({
   const [by, setBy] = useState<TokenGrouping>("agent");
   const [view, setView] = useState<TokenView>("raw");
   const [sort, setSort] = useState<TokenSort>({
-    key: DEFAULT_SORT.raw,
+    key: FIRST_SORTED_BY.raw,
     ascending: false,
   });
   const [opened, toggle] = useToggled();
@@ -536,7 +550,7 @@ export function TokensView({
 
   const chooseView = useCallback((next: TokenView) => {
     setView(next);
-    setSort({ key: DEFAULT_SORT[next], ascending: false });
+    setSort({ key: FIRST_SORTED_BY[next], ascending: false });
   }, []);
   const rows = useMemo(
     () =>
@@ -609,8 +623,8 @@ export function TokensView({
                   type="datetime-local"
                   value={localInput(custom.from)}
                   onChange={(event) => {
-                    const at = Date.parse(event.target.value);
-                    if (Number.isFinite(at))
+                    const at = momentIn(event.target.value);
+                    if (at !== undefined)
                       setCustom((current) => ({ ...current, from: at }));
                   }}
                 />
@@ -622,8 +636,8 @@ export function TokensView({
                   type="datetime-local"
                   value={localInput(custom.to)}
                   onChange={(event) => {
-                    const at = Date.parse(event.target.value);
-                    if (Number.isFinite(at))
+                    const at = momentIn(event.target.value);
+                    if (at !== undefined)
                       setCustom((current) => ({ ...current, to: at }));
                   }}
                 />

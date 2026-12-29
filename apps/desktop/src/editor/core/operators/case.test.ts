@@ -17,9 +17,9 @@ describe("gu gU g~ g? and their doubled forms", () => {
     vim("|ab cd").keys("g~lw.").is("Ab |Cd");
   });
 
-  it("the doubled forms are linewise and keep the cursor", () => {
-    vim("f|oo bar").keys("gUU").is("F|OO BAR");
-    vim("f|oo bar").keys("gUgU").is("F|OO BAR");
+  it("the doubled forms are linewise, the cursor no further right than the last line's first non-blank", () => {
+    vim("f|oo bar").keys("gUU").is("|FOO BAR");
+    vim("f|oo bar").keys("gUgU").is("|FOO BAR");
     vim("|FOO BAR").keys("guu").is("|foo bar");
     vim("|aBc").keys("g~~").is("|AbC");
     vim("|abc").keys("g??").is("|nop");
@@ -70,7 +70,7 @@ describe("~", () => {
 describe("editor.tilde_operator", () => {
   it("~ takes a motion, ~~ is the line", () => {
     vim("|ab cd", { "editor.tilde_operator": true }).keys("~w").is("|AB cd");
-    vim("a|b cd", { "editor.tilde_operator": true }).keys("~~").is("A|B CD");
+    vim("a|b cd", { "editor.tilde_operator": true }).keys("~~").is("|AB CD");
     vim("|ab cd", { "editor.tilde_operator": true }).keys("g~~").is("|AB CD");
     vim("[|ab] cd", { "editor.tilde_operator": true }).keys("~").is("|AB cd");
   });
@@ -89,11 +89,16 @@ describe("case at N cursors", () => {
   });
 
   it("gUU on lines of N cursors", () => {
-    vim("a|a\nb|b\n‖cc").keys("gUU").is("A|A\nB|B\n‖CC");
+    vim("a|a\nb|b\n‖cc").keys("gUU").is("|AA\n|BB\n‖CC");
   });
 
   it("~ at every cursor, and on one line without overlap", () => {
     vim("|aa\n‖bb").keys("~").is("A|a\nB‖b");
     vim("|ab|cdef").keys("3~").is("AB|CDE|f");
+  });
+
+  it("gu gU change one character to one, `ß` alone to two (Vim's)", () => {
+    vim("|ßﬁŉΐᾳ").keys("gUU").is("|SSﬁŉΐᾼ");
+    vim("|ΟΔΟΣ İ").keys("guu").is("|οδοσ i");
   });
 });

@@ -2,11 +2,17 @@ import { nextMoment } from "../../model/waiting.testKit.js";
 import { workspaceRoot } from "../../model/location.js";
 import { sessionId } from "../../model/ids.js";
 import type { NamedWorkspace } from "../../model/workspaceNames.js";
-import { aPageId, anAgentProfileId } from "../../model/ids.testKit.js";
+import {
+	aPageId,
+	anAgentProfileId,
+	aBrowserTabId,
+} from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { LockedRefusal, single, split } from "../../model/layoutTree.js";
 import type { WorkspaceLayout } from "../../model/layoutShape.js";
 import { Refusal } from "../../model/refusal.js";
+import { helpText } from "../../model/commandLine.js";
+import { PANE_DECLARATION } from "../../model/paneCommands.js";
 import { readApart, terminalFolder } from "./newPanes.js";
 import type { AskRow } from "./paneQuestions.js";
 import { agent, person, PROFILES, setup, W } from "./paneService.testKit.js";
@@ -16,10 +22,14 @@ import { machineOfHost, THIS_MACHINE } from "../../model/machineId.js";
 describe("what a new pane shows", () => {
 	it("a kind that makes nothing new on demand, pointing at --choose", async () => {
 		const { service, panes } = setup();
-		for (const kind of ["page", "group", "board"])
+		const help = helpText(PANE_DECLARATION);
+		for (const kind of ["page", "group", "board"]) {
+			// The help says so before it is tried.
+			expect(help).toContain(`${kind}（断る: --choose`);
 			await expect(
 				service.runWords("pane", ["split", "right", "--kind", kind], person),
 			).rejects.toThrow(/は頼んで作るものではありません。--choose なら/);
+		}
 		expect(panes.acts).toEqual([]);
 		// One that does is made.
 		panes.makes = ["terminal", "agent"];
@@ -58,7 +68,7 @@ describe("what a new pane shows", () => {
 		const { service, panes, questions } = setup(() => Promise.resolve(2));
 		panes.makes = ["terminal", "agent"];
 		panes.things = [
-			{ of: "browser", page: "tab7", label: "docs" },
+			{ of: "browser", page: aBrowserTabId(7), label: "docs" },
 			{ of: "group", page: "group", label: "グループ" },
 		];
 		await service.runWords("pane", ["split", "left", "--choose"], person);
@@ -71,7 +81,7 @@ describe("what a new pane shows", () => {
 				{ label: "グループ" },
 			],
 		});
-		expect(panes.acts).toEqual(["split %1 left browser:tab7"]);
+		expect(panes.acts).toEqual(["split %1 left browser:7"]);
 	});
 
 	it("--choose offers the Workspace's files, and one taken opens in an Editor", async () => {

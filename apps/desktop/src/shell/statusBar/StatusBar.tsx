@@ -321,12 +321,11 @@ export function StatusBar({
       style={placedAt(rect)}
       onKeyDown={keys}
       // A press leaves the keys where they are (a card's text is selected
-      // and its links pressed as anywhere; a popup takes them while its
-      // menu is open and gives them back once chosen).
+      // and its links pressed as anywhere).
       onMouseDown={(event) => {
         if (
           event.target instanceof Element &&
-          event.target.closest(".status-bar-card, .status-bar-popup") === null
+          event.target.closest(".status-bar-card") === null
         )
           event.preventDefault();
       }}
@@ -371,35 +370,17 @@ export function StatusBar({
             setWas(undefined);
           }}
         >
-          {was.shown.left.map((one) => (
-            <Item key={one.id} item={one} pressed={pressed} open={false} />
-          ))}
+          <Items of={was.shown.left} pressed={pressed} />
           <span className="status-bar-spacer" />
-          {was.shown.right.map((one) => (
-            <Item key={one.id} item={one} pressed={pressed} open={false} />
-          ))}
+          <Items of={was.shown.right} pressed={pressed} />
         </div>
       )}
       <div className="status-bar-items" key={page ?? ""}>
-        {shown.left.map((one) => (
-          <Item
-            key={one.id}
-            item={one}
-            pressed={pressed}
-            open={open?.id === one.id}
-          />
-        ))}
+        <Items of={shown.left} pressed={pressed} open={open?.id} />
         <span className="status-bar-spacer">
           <Lingers>{hint === undefined ? null : <Hint to={hint} />}</Lingers>
         </span>
-        {shown.right.map((one) => (
-          <Item
-            key={one.id}
-            item={one}
-            pressed={pressed}
-            open={open?.id === one.id}
-          />
-        ))}
+        <Items of={shown.right} pressed={pressed} open={open?.id} />
       </div>
     </div>
   );
@@ -422,8 +403,20 @@ function Hint({ to }: { readonly to: string }) {
   );
 }
 
-/** Where the keys were when a popup of the bar was pressed: given back once chosen. */
-const popupKeys: { back: (() => void) | undefined } = { back: undefined };
+/** The items of one side, in their order; `open`: the one whose card is up. */
+function Items({
+  of,
+  pressed,
+  open,
+}: {
+  readonly of: readonly StatusItem[];
+  readonly pressed: (item: StatusItem, target: HTMLElement) => void;
+  readonly open?: string | undefined;
+}) {
+  return of.map((one) => (
+    <Item key={one.id} item={one} pressed={pressed} open={open === one.id} />
+  ));
+}
 
 function Item({
   item,
@@ -434,52 +427,11 @@ function Item({
   readonly pressed: (item: StatusItem, target: HTMLElement) => void;
   readonly open: boolean;
 }) {
-  if (item.choices?.popup === true) {
-    const { options, chosen, choose } = item.choices;
-    return (
-      <label
-        className="status-bar-item status-bar-popup"
-        title={item.tooltip}
-        data-item={item.id}
-      >
-        {item.text === undefined ? null : <span>{item.text}</span>}
-        <select
-          className="mac-popup"
-          tabIndex={-1}
-          aria-label={item.tooltip}
-          value={chosen}
-          onMouseDown={() => {
-            popupKeys.back = keysBack();
-          }}
-          onChange={(event) => {
-            const value = event.currentTarget.value;
-            event.currentTarget.blur();
-            popupKeys.back?.();
-            popupKeys.back = undefined;
-            if (value !== chosen) choose(value);
-          }}
-        >
-          {options.map((option) => (
-            <option
-              key={option.id}
-              value={option.id}
-              title={option.tooltip}
-              data-choice={option.id}
-            >
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </label>
-    );
-  }
   if (item.choices !== undefined) {
     const set = (
       <Segmented
         label={item.tooltip}
-        options={item.choices.options}
-        chosen={item.choices.chosen}
-        onChoose={item.choices.choose}
+        {...item.choices}
         within="bar"
         className="status-bar-item status-bar-choices"
         item={item.id}

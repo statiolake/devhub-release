@@ -5,7 +5,7 @@
  */
 
 import type { WorkspaceId } from "../../model/ids";
-import { LISTING_FILES } from "../../model/picker";
+import { LISTING_FILES, nothingTyped } from "../../model/picker";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { EditorSearchEventWire } from "../../ipc/editorFiles";
 import { fileRow, cutShortNote } from "../../editor/page/picker/fileRow";
@@ -14,9 +14,14 @@ import type { PickerItem } from "../components/shell/Picker";
 import { failureWords } from "../failure";
 import { shellBridge } from "../window/bridge";
 
+/** A file of the Workspace: choosing it answers its path. */
+interface FileRow extends PickerItem {
+  readonly answer: string;
+}
+
 interface Listing {
   /** Each row is the last list's own, so a longer one is merged into it. */
-  readonly rows: readonly PickerItem[];
+  readonly rows: readonly FileRow[];
   readonly status: PickerStatus;
 }
 
@@ -33,8 +38,9 @@ function heard(now: Listing, event: EditorSearchEventWire): Listing {
         rows: [
           ...now.rows,
           ...event.paths.map(
-            (path): PickerItem => ({
+            (path): FileRow => ({
               ...fileRow(path),
+              answer: path,
               below: true,
               needsQuery: true,
             }),
@@ -56,13 +62,11 @@ function heard(now: Listing, event: EditorSearchEventWire): Listing {
 }
 
 export interface WorkspaceFileRows {
-  readonly rows: readonly PickerItem[];
+  readonly rows: readonly FileRow[];
   /** The wait's words, while the list is on its way. */
   readonly waiting: string | undefined;
   /** What the list has to say of itself (`cutShortNote`). */
   readonly note: ReactNode;
-  /** The path of a row of this list; undefined: the row is another's. */
-  readonly pathOf: (id: string) => string | undefined;
   /** What is typed now: the first letter asks for the list. */
   readonly typed: (query: string) => void;
 }
@@ -97,12 +101,8 @@ export function useWorkspaceFiles(
     rows,
     waiting: status.loading ? LISTING_FILES : undefined,
     note: cutShortNote(status, "ファイル", rows.length),
-    pathOf: useCallback(
-      (id: string) => rows.find((row) => row.id === id)?.searchText,
-      [rows],
-    ),
     typed: useCallback((query: string) => {
-      if (query.trim() !== "") setAsked(true);
+      if (!nothingTyped(query)) setAsked(true);
     }, []),
   };
 }

@@ -23,7 +23,8 @@
  * preedit and the textarea with it.
  */
 
-import type { Size } from "../../../model/geometry";
+import { type Cell, sameCell } from "../../../model/terminalSelection";
+import { type GridSize, type Size, sameGrid } from "../../../model/geometry";
 import {
   IME_IDLE,
   imeStep,
@@ -31,15 +32,14 @@ import {
   type ImeState,
 } from "../../../model/ime";
 import { preeditLayout } from "../../grid/preeditLayout";
-import { placeImeTextarea, PREDICTION_TTL_MS } from "../../grid/imeTextarea";
+import {
+  placeImeTextarea,
+  PREDICTION_TTL_MS,
+  type ImeTextareaPlace,
+} from "../../grid/imeTextarea";
 
 /** The cursor's cell, on a screen of `cols` by `rows` cells. */
-export interface CursorCell {
-  readonly x: number;
-  readonly y: number;
-  readonly cols: number;
-  readonly rows: number;
-}
+export interface CursorCell extends Cell, GridSize {}
 
 interface Pending {
   readonly text: string;
@@ -58,11 +58,14 @@ export interface PreeditAnchor {
   readonly since: number;
 }
 
-export const NO_ANCHOR: PreeditAnchor = {
-  real: undefined,
+/** Nothing predicted: the cursor is where the program put it. */
+const settledAt = (real: CursorCell | undefined): PreeditAnchor => ({
+  real,
   pending: [],
   since: 0,
-};
+});
+
+export const NO_ANCHOR = settledAt(undefined);
 
 /** A prediction no cursor confirmed: the program did not echo it as text. */
 export { PREDICTION_TTL_MS };
@@ -113,10 +116,8 @@ export function committed(
   };
 }
 
-const sameScreen = (a: CursorCell, b: CursorCell) =>
-  a.cols === b.cols && a.rows === b.rows;
-const sameCell = (a: CursorCell, b: CursorCell) =>
-  sameScreen(a, b) && a.x === b.x && a.y === b.y;
+const sameCursor = (a: CursorCell, b: CursorCell) =>
+  sameGrid(a, b) && sameCell(a, b);
 /** Its place in reading order on its screen. */
 const order = (c: CursorCell) => c.y * c.cols + c.x;
 
@@ -126,14 +127,14 @@ export function cursorSeen(
   real: CursorCell,
   now: number,
 ): PreeditAnchor {
-  const settled: PreeditAnchor = { real, pending: [], since: 0 };
+  const settled = settledAt(real);
   const { pending, from } = anchor;
   const last = pending.at(-1);
   if (last === undefined || from === undefined) return settled;
-  if (!sameScreen(real, from)) return settled;
+  if (!sameGrid(real, from)) return settled;
   // An echo reached the end of a commit: those after it are still to come,
   // and are put after where it really ended.
-  const reached = pending.findIndex((p) => sameCell(p.end, real));
+  const reached = pending.findIndex((p) => sameCursor(p.end, real));
   if (reached >= 0) {
     let next: PreeditAnchor = settled;
     for (const p of pending.slice(reached + 1))
@@ -143,9 +144,7 @@ export function cursorSeen(
   // Not moved, or moved part of the way: the echo is on its way.
   const at = order(real);
   if (at >= order(from) && at < order(last.end)) {
-    return now - anchor.since >= PREDICTION_TTL_MS
-      ? settled
-      : { ...anchor, real };
+    return expired({ ...anchor, real }, now);
   }
   // Elsewhere: the program put it there.
   return settled;
@@ -155,15 +154,13 @@ export function cursorSeen(
 export function expired(anchor: PreeditAnchor, now: number): PreeditAnchor {
   if (anchor.pending.length === 0) return anchor;
   return now - anchor.since >= PREDICTION_TTL_MS
-    ? { real: anchor.real, pending: [], since: 0 }
+    ? settledAt(anchor.real)
     : anchor;
 }
 
 /** A key sent (Backspace, Return, an arrow): where it leaves the cursor is the program's. */
 export function forgotten(anchor: PreeditAnchor): PreeditAnchor {
-  return anchor.pending.length === 0
-    ? anchor
-    : { real: anchor.real, pending: [], since: 0 };
+  return anchor.pending.length === 0 ? anchor : settledAt(anchor.real);
 }
 
 export interface PreeditSurface {
@@ -178,8 +175,8 @@ export interface PreeditSurface {
   ): void;
   /** The grid's CSS font, the textarea's (`fontOf`). */
   font(): string;
-  /** The text's natural width in a font (`canvasMeasure` when left out). */
-  readonly measure?: (text: string, font: string) => number | undefined;
+  /** `canvasMeasure` when left out. */
+  readonly measure?: ImeTextareaPlace["measure"];
   /** A commit, to the program as bytes; whether it was taken (`ViewPort.send`). */
   send(text: string): boolean;
   now(): number;

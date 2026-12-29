@@ -82,7 +82,7 @@ describe("= with a range formatter", () => {
           endLineNumber: 2,
           endColumn: 6,
         },
-        tabSize: 2,
+        indentSize: 2,
         insertSpaces: false,
       },
     });
@@ -144,9 +144,7 @@ describe("gq with a range formatter", () => {
     v.keys("gqq");
     features.requests[0].resolve([edit(1, 1, 3, "x"), edit(1, 2, 4, "y")]);
     await nextMoment();
-    expect(v.engine.message?.text).toBe(
-      "E: フォーマッタの編集が重なっています",
-    );
+    expect(v.engine.message?.text).toBe("フォーマッタの編集が重なっています");
     v.is("|abc");
   });
 
@@ -155,7 +153,7 @@ describe("gq with a range formatter", () => {
     v.keys("gqq");
     features.requests[0].reject(new Error("boom"));
     await nextMoment();
-    expect(v.engine.message?.text).toBe("E: fake-ls: boom");
+    expect(v.engine.message?.text).toBe("fake-ls: boom");
   });
 });
 
@@ -165,7 +163,7 @@ describe(":lsp format", () => {
     v.keys(":lsp format<CR>");
     expect(features.requests[0]).toMatchObject({
       feature: "formatting",
-      at: { tabSize: 4, insertSpaces: true },
+      at: { indentSize: 4, insertSpaces: true },
     });
     features.requests[0].resolve([edit(2, 1, 2, "B")]);
     await nextMoment();
@@ -177,9 +175,9 @@ describe(":lsp format", () => {
     const { v } = setup("|a", []);
     v.keys(":lsp format<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: rust の言語サーバーはどれも整形を提供していません",
+      "rust の言語サーバーはどれも整形を提供していません",
     );
     v.keys(":lsp format x<CR>");
-    expect(v.engine.message?.text).toBe("E488: 余分な文字があります");
+    expect(v.engine.message?.text).toBe("余分な文字があります");
   });
 });

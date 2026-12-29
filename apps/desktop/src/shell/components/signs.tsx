@@ -44,11 +44,41 @@ export const FILE_SIGN = (
   </>
 );
 
+/**
+ * The Orchestrator: one node with three spokes to the agents it coordinates. A
+ * hub, not a person: it is a role an agent has.
+ */
+export const ORCHESTRATOR_SIGN = (
+  <>
+    <circle cx="8" cy="8.4" r="1.9" />
+    <circle cx="8" cy="2.9" r="1.15" />
+    <circle cx="3.1" cy="11.6" r="1.15" />
+    <circle cx="12.9" cy="11.6" r="1.15" />
+    <path d="M8 4.05V6.5M4.1 11 6.4 9.5M11.9 11 9.6 9.5" />
+  </>
+);
+
 /** Something is added. */
 export const PLUS_SIGN = <path d="M8 3.5v9M3.5 8h9" />;
 
 /** This is closed, or taken away. */
 export const CLOSE_SIGN = <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" />;
+
+/** This is copied: two sheets, one over the other. */
+export const COPY_SIGN = (
+  <>
+    <path d="M6.7 5.6h5.6c.6 0 1.1.5 1.1 1.1v5.6c0 .6-.5 1.1-1.1 1.1H6.7c-.6 0-1.1-.5-1.1-1.1V6.7c0-.6.5-1.1 1.1-1.1Z" />
+    <path d="M10.4 5.6V3.7c0-.6-.5-1.1-1.1-1.1H3.7c-.6 0-1.1.5-1.1 1.1v5.6c0 .6.5 1.1 1.1 1.1h1.9" />
+  </>
+);
+
+/** Done, passed or picked: a check. */
+export const CHECK_SIGN = <path d="M3.4 8.35 6.35 11.3 12.6 4.85" />;
+
+/** What is written is written again: a pencil. */
+export const PENCIL_SIGN = (
+  <path d="M10.5 3.5 12.5 5.5M3.5 12.5l.5-2.5 6.5-6.5 2 2L6 12z" />
+);
 
 /** What opens, or the next and the one before, by where it points. */
 export const CHEVRON_SIGN = {

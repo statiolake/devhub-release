@@ -28,10 +28,16 @@
  * they have to be told.
  */
 
+import type { UserIntent } from "../../../model/intents";
+import type { Edges } from "../../../model/geometry";
 import type { AgentId, WorkspaceId } from "../../../model/ids";
 import { workspaceById, workspaceOfAgent } from "../../../ipc/snapshotReading";
 import { readTreeItem } from "./treeItem";
-import { listedAgents, sidebarWorkspaces } from "../../../model/sidebarOrder";
+import {
+  agentLane,
+  listedAgents,
+  sidebarWorkspaces,
+} from "../../../model/sidebarOrder";
 import { type AppSnapshotWire } from "../../../ipc/appShell";
 import {
   moveAgent,
@@ -70,6 +76,17 @@ function agentsOf(
     : listedAgents(workspace.agents).map((agent) => agent.id);
 }
 
+/** The Agents' rows an Agent's row is drawn with, which it moves among. */
+function agentLaneOf(
+  snapshot: AppSnapshotWire,
+  source: Extract<DragSource, { readonly kind: "agent" }>,
+): readonly AgentId[] {
+  const workspace = workspaceById(snapshot, source.workspaceId);
+  return workspace === undefined
+    ? []
+    : agentLane(workspace, source.id, snapshot);
+}
+
 /**
  * The rows this one may be dropped among, in the order they are drawn.
  *
@@ -80,7 +97,7 @@ export function dropLane(
   snapshot: AppSnapshotWire,
   source: DragSource,
 ): readonly RowId[] {
-  if (source.kind === "agent") return agentsOf(snapshot, source.workspaceId);
+  if (source.kind === "agent") return agentLaneOf(snapshot, source);
   return siblingsOf(
     sidebarWorkspaces(snapshot).rows,
     (workspace) => workspace.groupKey,
@@ -190,7 +207,7 @@ export function gapAtY(
  * the edge, faster the nearer, within `zone` pixels of it; nothing otherwise.
  */
 export function edgeScroll(
-  region: { readonly top: number; readonly bottom: number },
+  region: Pick<Edges, "top" | "bottom">,
   clientY: number,
   zone = 28,
   most = 12,
@@ -223,19 +240,12 @@ export function dropIntent(
   source: DragSource,
   before: RowId | undefined,
 ):
-  | {
-      readonly type: "reorder_workspaces";
-      readonly order: readonly WorkspaceId[];
-    }
-  | {
-      readonly type: "reorder_agents";
-      readonly workspaceId: WorkspaceId;
-      readonly order: readonly AgentId[];
-    }
+  | Extract<UserIntent, { type: "reorder_workspaces" | "reorder_agents" }>
   | undefined {
   if (source.kind === "agent") {
     const order = placeAgent(
       agentsOf(snapshot, source.workspaceId),
+      agentLaneOf(snapshot, source),
       source.id,
       before,
     );
@@ -271,8 +281,9 @@ export function sourceOfTreeItem(
   treeItemId: string,
 ): DragSource | undefined {
   const item = readTreeItem(treeItemId);
-  if (item?.kind !== "agent") return item && { kind: item.kind, id: item.id };
-  const { id } = item;
+  if (item?.kind !== "agent")
+    return item && { kind: item.kind, id: item.workspaceId };
+  const { agentId: id } = item;
   const owner = workspaceOfAgent(snapshot, id);
   return owner === undefined
     ? undefined
@@ -297,6 +308,7 @@ export function moveIntent(
   if (source.kind === "agent") {
     const order = moveAgent(
       agentsOf(snapshot, source.workspaceId),
+      agentLaneOf(snapshot, source),
       source.id,
       direction,
     );

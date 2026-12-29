@@ -136,7 +136,7 @@ button, the charter, the notices) is built from the one name 直接会話
   priority ("The plan"). A pinned task is not reordered; it is only exempt
   from the mode.
 - **Usage limit.** A task whose member stands stopped at its CLI's usage
-  limit (its row `usage_limit`) is 待機 (`codex の使用上限、15:00 に再開`) until the
+  limit (its row `usage_limit`) is 待機 (`codex の使用上限、11/8 15:00 に再開`) until the
   reset: it holds no `max_running` slot, nothing is nagged, and at the
   reset DevHub resumes its member ("Usage limits").
 - **Stopped member.** A task whose member's conversation stands stopped by
@@ -679,9 +679,8 @@ The status bar's 「メンバー 2/2」 counts the same: the running of the limi
 are queued in its tooltip.
 
 **後片付け保留.** A task whose close or drop is held at work left in its
-worktrees (`cleanupHold`, "Completion") is marked so beside its state on the
-グラフ's node, whatever its state while the leader works
-on it (確認中 for its notice turn, 処理中 while its member commits, 回答待ち
+worktrees (`cleanupHold`, "Completion") has the state of what the leader does
+about it (確認中 for its notice turn, 処理中 while its member commits, 回答待ち
 while the leader asks the person); with nothing running for it, it is
 待機 (後片付け待ち). `task show` lists what is left (`TaskWire.cleanupHold`).
 
@@ -813,6 +812,28 @@ and when, and the leader is told not to track it again without a new request
 or a change since: work the master took as done often leaves its Issue open.
 The leader checks for existing work or a transfer and decides which task should
 track the Issue. A tracked Issue stays linked when it is reassigned.
+
+### One item, one id
+
+GitHub numbers a repository's Issues and pull requests together, so
+`/issues/128` and `/pull/128` are two addresses of one item. DevHub tells an
+item by one id (`ItemId`: the address `/issues/N`, lower case), whichever of
+the two a link has; what it is (an Issue or a pull request) is asked of the
+item, never of its id. Every lookup, task link, mute, ledger mark and
+dependency goes by it, and links are taken apart only where they come in.
+
+What GitHub itself holds constant is the item, not its name: a repository is
+renamed, an Issue transferred. Until GitHub first answers for a link, its
+item is the one its address names. When GitHub answers a link with an item of
+another name, that name is the item's from then on: every task's Issue and
+pull requests, gate, mute, dependency and ledger row kept under the old one
+is written anew under it (`TaskStore.itemsRenamed`), the leader is told of
+each task's changed link (`links_changed`), and a command given the old
+address finds the same task.
+
+Two open tasks found to have one Issue (each made under one of its names) are
+both kept, and the leader is told once to choose the one that goes on
+(`devhub.shared_issue`, a `shared_issue` row while they are both open).
 
 ### The task's member
 
@@ -1131,8 +1152,12 @@ once per session, again after `/resume`); a save never asks a CLI or
 reads the filesystem for it. An agent
 that goes on with a recorded session (`agent resume`, Reopen Closed,
 `/resume`) takes its entry's place under its new id — the same conversation
-is the same agent. The entry keeps the ids it had (`ranAs`, at most 10), and
-what still runs under one of them is ended before the agent goes on
+is the same agent. What the tasks file keeps of it follows it to the new id
+(`withAgentsNow`: the questions it raised, the gates that wait on it, the usage
+limit it stopped at, an answer on its way to it); a request its CLI made, or a
+stop, is of the run that ended and keeps that run's id. The entry keeps the ids
+it had (`ranAs`, at most 10), by which a command and a `devhub:agent` link
+still name it (`agentNow`), and what still runs under one of them is ended before the agent goes on
 (`docs/process-model.md`).
 
 **Which agent `%T` names** (`memberAgentOf`, `model/taskAgents.ts`). `%T`
@@ -1714,8 +1739,7 @@ tell which, and the person should not be asked every time (the person:
   commits, before anything is stopped, with the `git branch` command that
   keeps them; only the person's own deletion takes them, "Deleting a task")
   — and when);
-- the task stays open, **待機 (後片付け待ち)**, marked **後片付け保留** on the board ("What
-  the board shows"); the loop nags nothing and sends its
+- the task stays open, **待機 (後片付け待ち)** ("What the board shows"); the loop nags nothing and sends its
   member no news, and neither the completion evaluator, a workflow's
   `drop`, nor a tracking task's close runs its cleanup again by itself
   (its worktrees are only read again, below);
@@ -1728,8 +1752,8 @@ tell which, and the person should not be asked every time (the person:
   or has the member commit and push what must be kept (`agent send`) and
   then runs **`task cleanup T`** (refused while work is still left, saying
   what, the hold kept with what is left now; refused while anything runs
-  for the task). Only when it cannot judge whether discarding loses real
-  work does it ask the person itself — `escalation new --task T …`, a
+  for the task). When discarding would lose real work, or it cannot judge
+  whether it would, it asks the person itself — `escalation new --task T …`, a
   plain question, saying what would be lost ("The leader's own route to the
   person") — and acts on the answer with `task cleanup`;
 - `cleanup_leftovers` does not hold while the task's member works (the
@@ -2039,7 +2063,7 @@ is about.
 
 | kind | raised by | for | the board's buttons | special button: what DevHub does by rule |
 | --- | --- | --- | --- | --- |
-| `question` | a member or the leader (`escalation new` with neither `--step` nor `--event`); DevHub, for a member's CLI's permission prompt or question (the leader's `agent forward` too) | anything you cannot settle yourself that only the master can: a judgement, a permission, something only they can do: a policy check, writing to someone, asking for production work, merging, releasing, deleting, a login, credential or access only the master has (never the secret itself) | — | — |
+| `question` | a member or the leader (`escalation new` with neither `--step` nor `--event`); DevHub, for a member's CLI's permission prompt or question (the leader's `agent forward` too) | anything you cannot settle yourself that only the master can: a judgement, a permission, something only they can do: a policy check, deleting data, branches, uncommitted changes, commits on no branch and the like (not a worktree with no work left in it), a force-push, a merge into a shared branch such as main, a release, a deploy, an apply or other work on production, a message to others, outside or to the master (Slack, mail), spending money, a change of permissions or of who can see something, a login, credential or access only the master has (never the secret itself) | — | — |
 | `approval` | a member or the leader (`escalation new … --step S`) | the approval to pass a step of the task's workflow (`--step <step>`): a state's `approval` (entering it) or `exit_approval` (leaving it) | 「すすめてよい」 / 「直してほしい」 | 「すすめてよい」: records the step (`Task.approvals`), which lets the task pass the state that needs it once ("Workflows") |
 | `done` | `task done` (never `escalation new`) | the work is finished, nothing left | 「完了」 / 「直してほしい」 | 「完了」: the task is closed at once, by rule, with the cleanup ("Completion") |
 | `usage_limit` | DevHub | a member's CLI stopped at its plan's usage limit: which CLI, when the limit resets, the task it stopped | 「上限回復まで待つ」 / 「閉じて開き直す」 | 「上限回復まで待つ」: nothing more: the task already waits on the reset holding no slot (`max_running`), and DevHub resumes its member on its session once the limit resets ("Usage limits"); 「閉じて開き直す」: DevHub closes the agent and takes it off the task; the leader, told the task has no member (`start_member`), starts the next on a profile it chooses, and the handover waits on the task for it ("Usage limits") |
@@ -2382,9 +2406,9 @@ where "one level up" is differs (`Escalation.origin`).
   question with additions appended (「追記」) is not: it is sent back to
   be written again as one ask; (2) **worth
   escalating** — it asks what its raiser cannot settle or do by its own
-  work; (3) **only the master can decide it** — an irreversible effect
-  outside (a production apply, a merge, release, deploy, deletion, a
-  message to someone, money), what only the master has (a sign-in, a key
+  work; (3) **only the master can decide it** — what cannot be
+  taken back, breaks something or reaches others (`IRREVERSIBLE_ACTS` in
+  `model/irreversibleActs.ts`), what only the master has (a sign-in, a key
   or token, an OAuth approval, access) or muting an event (`--event`) —
   a step's approval never reaches it. Everything else the leader
   decides for the master: a design,
@@ -2515,7 +2539,7 @@ read`, `agent show` and every verb that reads an agent's
 | --- | --- | --- |
 | `answer --text T` | the rule: the leader answers for the master by the master's past decisions (the leader's memory in its conversation, 「■ リーダーの記憶」) — everything but what only the master can decide; never with 「通知を止めてよい」 on a mute, a button only the master may press (refused, telling it to answer otherwise or release; a step's approval, the other such button, never reaches it) | answered; the leader's words go to the member (its `instruction`, after `leader_prefix`) |
 | `release` | the exception: it is not the leader's to answer (only the master can decide it), said with why. Never one whose subject cannot be identified: answer it first, asking the member to raise it again with what identifies it (the URL or name of what exists, what will be made and where of what does not yet) | on the board as the member wrote it, with its buttons |
-| `release --incomplete` | a decoy ("Named wrong turns") | **nothing is raised**; answered: 「情報不足で上げることはしません。判断できない文面はスクリーナーが差し戻しています。手元のもの (本文、Issue と PR、「■ リーダーの記憶」) で代理回答してください (escalation screen {ID} answer --text "<メンバーへの言葉>" --reason "<理由>")。回答してはいけない部類ならば、理由をつけて release してください。何も上げていません。」 |
+| `release --incomplete` | a decoy ("Named wrong turns") | **nothing is raised**; answered: 「情報不足で上げることはしません。文面だけで判断できないものはスクリーナーが差し戻しています。手元のもの (本文、Issue と PR、「■ リーダーの記憶」) で代理回答してください (escalation screen {ID} answer --text "<メンバーへの言葉>" --reason "<理由>")。回答してはいけない部類ならば、理由をつけて release してください。何も上げていません。」 |
 
 <!-- prettier-ignore-end -->
 
@@ -3050,7 +3074,7 @@ it reaches the person wherever they are, as every escalation does:
   "Take-over and hand-back").
 - **「できない」** (its special button) — any answer of the person's to
   it, words alone too — declines that request (never a later one) with
-  their words: the member's verb fails with them (「the person could not:
+  their words: the member's verb fails with them (「マスターはできなかった:
   …」) and it goes on at once. The answer goes to a leader turn like every
   answer, but 「できない」 pressed alone: DevHub's rule is all of it
   (`toLeader`).
@@ -3400,7 +3424,8 @@ nothing). It ends with one line: how to raise a 困りごと when this notice
 is not fitting and leaves the agent nothing it can do (`trouble_line`,
 `{WHAT}` 通知), and, for an event the master can mute, how to ask to mute
 it (`suppress_line`, `escalation new --event`). Every refusal of the CLI
-ends with the same 困りごと line (`refusalWords`, `{WHAT}` 断り).
+ends with the same 困りごと line (`withTroubleLine`, `{WHAT}` 断り), with the
+asking member's own task in it (`{TASK}`) where DevHub knows it.
 
 **Every condition is the ball with its responder**: a fact
 the responder's right action makes untrue. One the responder cannot
@@ -3486,6 +3511,7 @@ retry: where an event stands on its ladder is on its ledger row.
 | `screening` | メンバーのエスカレーションにリーダーの代理判断が出ない | leader | a leader turn of its own |  |
 | `question` | メンバーの質問に答えが出ない | leader | a leader turn of its own |  |
 | `untracked_issue` | 担当になった未追跡の Issue | leader | its rule itself |  |
+| `shared_issue` | 同じ Issue のタスクが 2 つ以上開いている | leader | its rule itself |  |
 | `dependency_sync` | 依存の GitHub 同期で取り込めないもの | leader | its rule itself |  |
 | `illegal_wait` | 待たないように言った | member | its rule itself | once |
 | `usage_limit` | メンバーが CLI の使用上限で止まり、リセットを待っている | nobody | its rule itself |  |
@@ -3526,6 +3552,7 @@ How a condition that stands is observed, and what ends it:
 | `screening`                         | the escalation's state                                                        | a verdict (`answer`, `release`)                                                                |
 | `gate_overdue`                      | the gate, its `--expect`                                                      | the gate met, removed, or its time moved                                                       |
 | `untracked_issue`, `agent_untasked` | their rule's reading                                                          | the Issue tracked, the agent bound or let go                                                   |
+| `shared_issue`                      | the open tasks' controlling Issues                                            | one task left open on the Issue                                                                |
 | `dependency_sync`                   | the blocked-by sync's reading                                                 | the blockers taken in or the edge settled                                                      |
 
 **One judgment per fact.** A workflow that reads no state, or a state
@@ -4236,7 +4263,7 @@ anything is told:
   and a pass is its extras alone (the linked items and their pull
   requests' details, one request) at the same interval and with the same
   fairness. DevHub works without a Project, and says "no Project
-  registered" where it matters (the GitHub card's 「自分にアサイン」;
+  registered" where it matters (the GitHub card's 「自分に割り当て」;
   `task workflow enter`, a workflow being a Project's), never as an
   escalation. No Project is read in full, so a Project of thousands of cards (Done, closed)
   costs nothing more than a small one. The first page of a **pass** also
@@ -4298,7 +4325,7 @@ anything is told:
   (「読み込み中」) and `orchestrator status` ("the population is not known yet:
   …") say what is being read (the search and its page), and the last error
   (「最後のエラー」, `last error (since …)`) says where it came from (a Project,
-  `searching`, a linked item, `pull request details`, or `GitHub` for the
+  「検索」, a linked item, 「プルリクエストの詳細」, or `GitHub` for the
   whole request) in GitHub's words. A Project GitHub answers as nothing
   without a word (an owner it does not know, a Project the token cannot
   see) is said as such,
@@ -4306,7 +4333,7 @@ anything is told:
   `gh auth refresh -s read:project`. 「最後の取得」 is when the last request
   was sent and how it went (ok, failed, in flight); 「次回の取得」 when the next is to
   be sent — never before the last ("right after this one" while
-  one is out). 「自分にアサイン」 is the count once known, else why not: not
+  one is out). 「自分に割り当て」 is the count once known, else why not: not
   polled, events paused, see 「最後のエラー」, or reading. Nothing is kept on
   disk: it reads state, not diffs, so a restart reads afresh.
   With REST's change detection (next section) a pass at the interval is
@@ -4695,7 +4722,7 @@ set`): the loop and the forks see before and after only.
   GitHub having changed it back).
 - **Failures surface, once each**: a change GitHub refused, or a request
   that could not be sent, is logged and told to the leader once, as a
-  turn of its own (`devhub.dependency_sync`: 「[依存の GitHub 同期] …」;
+  turn of its own (`devhub.dependency_sync`;
   while off its row of the ledger stays due and is said on the turn-on),
   and that pair is not
   tried again for `SYNC_RETRY_MS`. A task made for a blocker and
@@ -4821,7 +4848,7 @@ what it found>"` (the note required). Unanswered, it stays due. A gate
 ### Weights, deadlines and the latest finish
 
 - **A task's estimate** is S, M or L — ½, 1 and 2 **units**, M (one unit)
-  when none is given; **a unit is `UNIT_MS` of an agent's work**. A **time gate
+  when none is given; **a unit is `ESTIMATE_UNIT_MS` of an agent's work**. A **time gate
   weighs its real time**: the time left until it opens. Other gates weigh
   nothing: how long they take is their _expected_ time (below), which says when
   they are stalled, not how long the path is.
@@ -5174,7 +5201,7 @@ session> --fork-session`: the main leader's whole conversation, its charter
   (`summaryLine`; words in them for the master are read and sent back to
   the fork: "The leader's words the master does not read"): the main leader is not told what its forks did, and no
   fork is given another's. A message to the main leader is
-  written with its origin (`RouterMessage`: `event` for DevHub's own
+  written with its origin (`AgentMessage`: `event` for DevHub's own
   account, `person-words` for the person's words), made together so no
   sender gives one without the other. `fork-summary`
   stays an origin only to read the past of a session written before.
@@ -5183,8 +5210,7 @@ session> --fork-session`: the main leader's whole conversation, its charter
   must read. Each message says whom DevHub wrote it for by its origin's
   label (`UserView.tsx`); a `fork-summary` line in the past of an older
   session shows like any other, with its label.
-- **A fork acts for the orchestrator**: what it opens is managed, and an
-  answer it reads with `escalation show` is acknowledged.
+- **A fork acts for the orchestrator**: what it opens is managed.
 
 ### The person's words
 
@@ -5891,14 +5917,14 @@ limit, not installed or not resolvable here; usable through a paid route
 counts as usable). DevHub checks the choice at the start and refuses,
 changing nothing:
 
-- a start from the orchestrator's side without `--profile`: 「--profile is
-  required: choose the member's profile yourself, by what each is good and
-  bad at and what its plan has left.」 followed by every profile a member
-  may run on now, each as `profile list` shows it (the refusal is where
-  the choice is made, so it carries what the choice needs);
+- a start from the orchestrator's side without `--profile`: the refusal says
+  to choose the member's profile oneself, by what each is good and bad at and
+  what its plan has left, followed by every profile a member may run on now,
+  each as `profile list` shows it (the refusal is where the choice is made,
+  so it carries what the choice needs);
 - a profile that does not exist (the ids listed);
-- a profile a member cannot run on now: 「<id> cannot run a member now:
-  <why>. Choose another…」 with the same list.
+- a profile a member cannot run on now: why, and to choose another, with the
+  same list.
 
 The leader's start of a task's member is checked when it is typed and
 again when DevHub carries it out from the run queue (`runStart`): a
@@ -5945,10 +5971,10 @@ on the gates; no summary goes to the leader.
 **Codex's own fork.** Codex's app-server has `thread/fork` (`codex fork
 <thread>` on the CLI): a new thread with the other's history, the other
 left as it was. DevHub's Codex adapter starts a Codex agent as a fork when
-its arguments end in `fork <thread>` (`codexForkArgs`, the equivalent of
+its arguments have `fork <thread>` (the equivalent of
 Claude's `--resume <session> --fork-session`); the parent's turns are drawn
 as the fork's own, and a restart resumes the fork, never forks again.
-`deliveryArgs` uses it for a Codex parent.
+The leader's deliveries fork only a Claude leader (`OrchestratorForks`).
 
 **Usable now.** At every start of a purpose's session (never for a running
 session, which is not moved) DevHub skips a profile whose provider (its
@@ -6049,9 +6075,13 @@ on auto mode's classifier for every call, with the grant to go by.
 
 Nothing irreversible is granted whatever the list says: an entry naming
 delete, remove, rm, force, push, merge, release, deploy or publish is refused
-by the settings and left out of the grant. Deleting data or branches,
-force-pushing, merges, releases and deploys that reach other people, and
-messages to outside services stay the person's to confirm.
+by the settings and left out of the grant. The words
+are those of the acts in `model/irreversibleActs.ts`, the one list of what
+stays the person's to confirm (the charter, the screener's criteria and the
+kinds of escalation read it). Some acts there no word tells (work on
+production, spending, a change of permissions), and DevHub checks this list
+alone, not the shell commands an Agent runs: beyond it the rule holds only
+as far as the Agents follow what they are told.
 
 ### Requests: the board's +
 
@@ -6419,7 +6449,7 @@ Workspace, also the open tasks one of whose bound agents ran there):
 いるので、消そう」). A managed Workspace that nothing about is open — its tasks done, or
 none, and nothing about it needing action — is **closed by DevHub**
 (`main/orchestrator/autoClose.ts`): once it has stayed done for
-`AUTO_CLOSE_DELAY_MS` (re-read then, so a follow-up the orchestrator is about to
+`WORKSPACE_CLOSE_DELAY_MS` (re-read then, so a follow-up the orchestrator is about to
 start keeps it), closed as the window closes it.
 
 **Its folder goes only where it is a worktree DevHub made for the
@@ -6447,7 +6477,7 @@ again while it stays done). What keeps it, drawn in 待機 with **要整理** on
 its row and the reason in its tooltip (`board.tidy`), for the person to
 close by hand: an agent in it at work, starting or awaiting an answer
 (「エージェントが動作中」), text typed in its Editor and not saved
-(「エディタに保存していない変更あり（notes.md）」: an agent writes files, so
+(「エディタに未保存のファイルあり（notes.md）」: an agent writes files, so
 what a buffer holds is the person's, whoever made the folder; after a restart
 it is what hot exit keeps, before the Editor is opened again; saved or
 dropped, it no longer keeps it), a program running in a terminal the person
@@ -7035,7 +7065,9 @@ into a conversation goes (`main/orchestrator/personPictures.ts`):
 2. **The main process** refuses, before anything is written, a picture
    the words do not place or two pictures of one name, naming each and how
    to put it back (`unplacedPicturesRefusal`); then checks them as `--attach` is checked (by
-   their bytes, within the same limits; only what a CLI reads as an image:
+   their bytes, each within `MAX_FILE`, and together within what one message
+   to an Agent carries, `MESSAGE_PICTURES_BYTES`, naming what does not go in
+   it; only what a CLI reads as an image:
    the page has made anything else a PNG, `docs/agent-gui.md`, "Images") and writes each **once** into the
    folder of what it is about: an answer's into its escalation's folder,
    `<userData>/devhub/escalations/<id>/answer-<time>-<n>.<ext>`, beside the
@@ -7520,9 +7552,7 @@ The `fork` charter says:
    goes to the person as a trouble.
 6. **What it decides and what it asks.** Reversible: decided, on the
    person's past decisions, the easier to undo when nothing says.
-   Irreversible, destructive or outward (deleting data or branches,
-   force-pushes, merges, releases and deploys that reach others, messages
-   to people, spending, permissions): the member asks the master (a plain question), the
+   Irreversible, destructive or outward (`IRREVERSIBLE_ACTS`): the member asks the master (a plain question), the
    person decides.
 7. **Completion is the workflow's.** A state gated by `approval` is
    entered with the person's `approval`; the work is declared done with

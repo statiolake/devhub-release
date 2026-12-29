@@ -32,7 +32,6 @@ import {
   agentById,
   workspaceById,
 } from "../../ipc/snapshotReading";
-import { interruptsNothing } from "../../model/agent";
 import {
   agentStops,
   CLOSE_ANSWERS,
@@ -169,15 +168,14 @@ function agentCloses(agent: AgentWire | undefined): Closes {
   const stops =
     agent === undefined
       ? undefined
-      : agentStops({
-          status: agent.drawn.status,
-          interruptsNothing: interruptsNothing({
+      : agentStops(
+          {
             status: agent.drawn.status,
             failure: agent.failure,
             launch: agent.launch,
-          }),
-          ongoing: agent,
-        });
+          },
+          agent,
+        );
   return {
     lost: [],
     stops: stops === undefined ? [] : [stops.shown],

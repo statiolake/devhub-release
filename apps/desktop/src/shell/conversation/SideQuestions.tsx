@@ -9,21 +9,21 @@
  * nothing: its line says it is there.
  */
 
-import { ASIDES_NAME } from "../../model/aside";
+import { AskButton } from "../components/AskButton";
+import { ASIDES_NAME, awaitsAnswer } from "../../model/aside";
 import { quoted } from "../../model/markdownQuote";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Aside, AsideTools } from "../../model/aside";
 import type { DraftPart } from "../../model/draft";
 import { entryId, type Transcript } from "../../model/conversation";
-import type { Usage } from "../../model/usage";
+import { promptCacheLeft, type Usage } from "../../model/usage";
 import { tokenCount } from "../../model/amounts";
 import { Empty, Waiting } from "../components/shell/SurfaceState";
 import { workMark } from "../components/StatusMark";
 import type { BackgroundRow } from "./BackgroundTasks";
 import { CopyButton, COPY_ANSWER } from "./CopyButton";
 import { useConversationActions } from "./ConversationContext";
-import { useFollowScroll } from "./followScroll";
-import { useFreshEntries } from "./freshEntries";
+import { FollowedTranscript, type TranscriptEnd } from "./FollowedTranscript";
 import { Markdown } from "./Markdown";
 import { useSourceNow } from "./sourceClock";
 import { Notice } from "./Notice";
@@ -31,6 +31,14 @@ import { MessageField } from "./SubagentMessage";
 import type { SidePane } from "./subagentLayout";
 
 const ASIDE: DraftPart = { kind: "aside" };
+
+/** What the conversation does of a question asked on the side. */
+interface AsideActs {
+  /** Absent: nobody is there to ask any more. */
+  readonly ask: ((question: string) => Promise<void>) | undefined;
+  /** Its answer, into the composer. */
+  readonly quote: ((words: string) => void) | undefined;
+}
 
 /** The pane's place among the subagents: no entry of a transcript has it. */
 export const ASIDES_PANE = entryId("devhub:asides");
@@ -51,7 +59,7 @@ export function quotedAside(aside: Aside): string {
 export function asideRow(asides: readonly Aside[]): BackgroundRow | undefined {
   const last = asides.at(-1);
   if (last === undefined) return undefined;
-  const open = asides.find((each) => each.outcome === undefined);
+  const open = asides.find(awaitsAnswer);
   return {
     id: ASIDES_PANE,
     title: `${ASIDES_NAME}: ${(open ?? last).question}`,
@@ -66,14 +74,7 @@ export function asideRow(asides: readonly Aside[]): BackgroundRow | undefined {
 /** The pane as `SubagentPanes` places it, for as long as the person has it open. */
 export function useSidePane(
   transcript: Transcript,
-  {
-    ask,
-    quote,
-  }: {
-    /** Absent: nobody is there to ask any more. */
-    readonly ask: ((question: string) => Promise<void>) | undefined;
-    readonly quote: ((words: string) => void) | undefined;
-  },
+  { ask, quote }: AsideActs,
 ): {
   readonly pane: SidePane | undefined;
   readonly setOpen: (open: boolean) => void;
@@ -83,7 +84,7 @@ export function useSidePane(
   const tools = transcript.session.aside?.tools;
   const pane = useMemo((): SidePane | undefined => {
     if (!open) return undefined;
-    const answering = asides.some((each) => each.outcome === undefined);
+    const answering = asides.some(awaitsAnswer);
     return {
       kind: "aside",
       id: ASIDES_PANE,
@@ -108,19 +109,15 @@ export function useSidePane(
 function ClearAsides() {
   const { clearAsides, reportFailure } = useConversationActions();
   return (
-    <button
-      type="button"
-      className="mac-button"
+    <AskButton
       data-size="small"
       data-kind="quiet"
-      title="横の質問と答えをすべて消す"
-      onClick={(event) => {
-        event.stopPropagation();
-        void clearAsides().catch(reportFailure);
-      }}
+      title={`${ASIDES_NAME}と答えをすべて消す`}
+      ask={clearAsides}
+      failed={reportFailure}
     >
       履歴を消す
-    </button>
+    </AskButton>
   );
 }
 
@@ -130,58 +127,45 @@ function SideQuestions({
   hidden,
   ask,
   quote,
-}: {
-  readonly asides: readonly Aside[];
-  readonly usage: Usage | undefined;
-  /** The conversation is not on view, or the pane is folded. */
-  readonly hidden: boolean;
-  readonly ask: ((question: string) => Promise<void>) | undefined;
-  readonly quote: ((words: string) => void) | undefined;
-}) {
-  const scroller = useRef<HTMLDivElement>(null);
-  const content = useRef<HTMLDivElement>(null);
-  const arrivals = useFreshEntries(content, asides);
-  const { jumpToLatest } = useFollowScroll({
-    scroller,
-    content,
-    hidden,
-    revision: asides,
-    arrivals,
-  });
-  const answering = asides.find((each) => each.outcome === undefined)?.id;
+}: Pick<Transcript, "asides" | "usage"> &
+  AsideActs & {
+    /** The conversation is not on view, or the pane is folded. */
+    readonly hidden: boolean;
+  }) {
+  const end = useRef<TranscriptEnd>(null);
+  const answering = asides.find(awaitsAnswer)?.id;
   const send = useCallback(
     (question: string) => {
-      jumpToLatest();
+      end.current?.jump();
       return ask!(question);
     },
-    [ask, jumpToLatest],
+    [ask],
   );
   return (
     <>
-      <div className="conversation-scroll" ref={scroller} hidden={hidden}>
-        {asides.length === 0 ? (
-          <Empty
-            glyph={null}
-            message="この会話について、作業を止めずに質問できます。質問と答えは会話に残りません。"
-          />
-        ) : null}
-        <div className="conversation-follow">
-          <div
-            className="conversation-transcript conversation-selectable"
-            ref={content}
-          >
-            {asides.flatMap((aside) => [
-              <Question key={aside.id} aside={aside} />,
-              <Answer
-                key={`${aside.id}:answer`}
-                aside={aside}
-                waits={aside.id !== answering}
-                quote={quote}
-              />,
-            ])}
-          </div>
-        </div>
-      </div>
+      <FollowedTranscript
+        end={end}
+        revision={asides}
+        hidden={hidden}
+        empty={
+          asides.length === 0 ? (
+            <Empty
+              glyph={null}
+              message="この会話について、作業を止めずに質問できます。質問と答えは会話に残りません。"
+            />
+          ) : null
+        }
+      >
+        {asides.flatMap((aside) => [
+          <Question key={aside.id} aside={aside} />,
+          <Answer
+            key={`${aside.id}:answer`}
+            aside={aside}
+            waits={aside.id !== answering}
+            quote={quote}
+          />,
+        ])}
+      </FollowedTranscript>
       {hidden || ask === undefined ? null : (
         <>
           <ColdCache usage={usage} />
@@ -221,11 +205,10 @@ function Answer({
   aside,
   waits,
   quote,
-}: {
+}: Pick<AsideActs, "quote"> & {
   readonly aside: Aside;
   /** Another question is being answered before it. */
   readonly waits: boolean;
-  readonly quote: ((words: string) => void) | undefined;
 }): ReactNode {
   const { outcome } = aside;
   if (outcome === undefined)
@@ -275,11 +258,7 @@ function Answer({
 function ColdCache({ usage }: { readonly usage: Usage | undefined }) {
   const cache = usage?.promptCache;
   const now = useSourceNow(cache?.expiresAt !== undefined);
-  if (
-    cache?.expiresAt === undefined ||
-    cache.recacheTokens === undefined ||
-    now < cache.expiresAt
-  )
+  if (cache?.recacheTokens === undefined || promptCacheLeft(cache, now) !== 0)
     return null;
   return (
     <p className="mac-caption conversation-aside-cold">

@@ -66,6 +66,7 @@ import { APP_ERROR_SUMMARY } from "../../model/failureCatalogue.js";
 import { reasonOf } from "../../model/failure.js";
 import { sha256Hex } from "../../model/sha256.js";
 import { noDelivery } from "../runtime/toolDelivery.testKit.js";
+import { aHostedServer } from "../../model/hostedServer.testKit.js";
 
 const GNU: PlaceTarget = { os: "linux", arch: "x64", libc: "gnu" };
 const MUSL: PlaceTarget = { os: "linux", arch: "x64", libc: "musl" };
@@ -435,6 +436,30 @@ describe("a package's recipe", () => {
 		).toThrow(/could not tell this place's C library/u);
 	});
 
+	it.each([
+		["..", "1.0.0"],
+		["../other", "1.0.0"],
+		["/etc", "1.0.0"],
+		["", "1.0.0"],
+		["a/./b", "1.0.0"],
+		["tool", ".."],
+		["tool", "../../1.0.0"],
+		["tool", "/1.0.0"],
+	])(
+		"refuses the package %j at version %j: both name folders below the packages' own",
+		(name, version) => {
+			expect(() => planPackage({ ...LUA, name }, version, GNU)).toThrow(
+				/its name or version leads out of the folder of the packages/u,
+			);
+		},
+	);
+
+	it("takes a name and a version of several parts, each a name", () => {
+		expect(
+			planPackage({ ...LUA, name: "@scope/tool" }, "v1..2/rc", GNU),
+		).toBeDefined();
+	});
+
 	it("reads mason's expressions, and refuses one it does not", () => {
 		expect(
 			interpolate('{{version | strip_prefix "v"}}', { version: "v1.2" }, GNU),
@@ -677,14 +702,7 @@ function packages(root: string, log: string[] = []): LanguageServerPackages {
 	});
 }
 
-const SERVER = {
-	languages: ["lua"],
-	rootMarkers: [],
-	rootRequired: false,
-	disable: [],
-	settings: {},
-	initOptions: {},
-} as const;
+const SERVER = aHostedServer({ languages: ["lua"] });
 
 /** `server`, a settings server that names a package, installed for `place`. */
 function onPlace(
@@ -956,7 +974,7 @@ describe("a package installed here and delivered", () => {
 				command: ["lua-language-server"],
 				package: "lua-language-server",
 			},
-			toolchain as unknown as PackagePlace,
+			toolchain,
 		);
 		expect(wire.unavailable).toBeUndefined();
 		const program = wire.command[0] ?? "";
@@ -1495,7 +1513,7 @@ describe("a pypi package on DevHub's Python", () => {
 			pyPackages(join(scratch, "pypi-container")),
 			"py",
 			PY_SERVER,
-			toolchain as unknown as PackagePlace,
+			toolchain,
 		);
 		expect(wire.unavailable).toBeUndefined();
 		expect(wire.command[0]).toBe(
@@ -1663,6 +1681,10 @@ describe("a golang package, built with the place's go", () => {
 			subpath: "cmd/staticcheck",
 		});
 		expect(parsePurl("pkg:golang/x/y@v1").subpath).toBeUndefined();
+		// A part encoded is judged as what it says.
+		expect(parsePurl("pkg:golang/x/y@v1#a/%2e%2e/b%2F..%2Fc").subpath).toBe(
+			"a/b/c",
+		);
 		expect(planPackage(GOPLS, undefined, GNU)).toEqual({
 			kind: "golang",
 			package: "gopls",
@@ -2020,7 +2042,7 @@ describe("a golang package, built with the place's go", () => {
 			packages(root),
 			"go",
 			{ ...SERVER, command: ["gopls"], package: "gopls" },
-			toolchain as unknown as PackagePlace,
+			toolchain,
 		);
 		expect(wire.unavailable).toBeUndefined();
 		expect(wire.command).toEqual([

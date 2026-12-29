@@ -28,21 +28,13 @@ import {
   user,
 } from "./transcripts.fixture";
 import { readSheet } from "../../../test/sheet";
+import { highlightsInJsdom } from "../highlight.testKit.js";
 
 beforeAll(() => {
   const box = () => DOMRect.fromRect({ x: 0, y: 0, width: 10, height: 10 });
   Element.prototype.getBoundingClientRect = box;
   Range.prototype.getBoundingClientRect = box;
-  Element.prototype.checkVisibility = () => true;
-  globalThis.Highlight = class extends Set<Range> {
-    constructor(...ranges: Range[]) {
-      super(ranges);
-    }
-  } as unknown as typeof Highlight;
-  Object.defineProperty(CSS, "highlights", {
-    value: new Map(),
-    configurable: true,
-  });
+  highlightsInJsdom();
 });
 afterEach(cleanup);
 
@@ -207,6 +199,16 @@ describe("the spacing between entries", () => {
     /\s+/g,
     " ",
   );
+
+  it("is written for the chunks by the names script gives them", () => {
+    for (const drawn of [
+      `.${CHUNKS_CLASS} {`,
+      `.${CHUNK_CLASS} {`,
+      `.${CHUNK_CLASS}[${UNFILLED}] {`,
+    ]) {
+      expect(CSS_TEXT).toContain(drawn);
+    }
+  });
 
   it("is given across a chunk's edge by every rule that gives it inside one", () => {
     for (const [inside, across] of [

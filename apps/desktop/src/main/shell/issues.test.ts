@@ -15,7 +15,7 @@ import { aFilesystemSource } from "../../model/configTables/workspaceSources.tes
 import { fakeOf } from "../../model/fake.testKit.js";
 import type { Workspace } from "../../model/workspace.js";
 import type { RequestedLocation } from "../../model/location.js";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultConfig, type Config } from "../../model/config.js";
@@ -78,15 +78,8 @@ afterEach(() => {
 describe("finding the clones of an Issue's repository", () => {
 	it("folds a repository and its worktrees into one repository", async () => {
 		const main = await repository("widget");
-		await git(
-			main,
-			"worktree",
-			"add",
-			"-q",
-			"-b",
-			"feature/9-old",
-			join(root, "widget_feature_9-old"),
-		);
+		const worktree = join(root, "widget_feature_9-old");
+		await git(main, "worktree", "add", "-q", "-b", "feature/9-old", worktree);
 
 		const { repositories: found } = await findClones(
 			configWith(),
@@ -98,13 +91,8 @@ describe("finding the clones of an Issue's repository", () => {
 		// One repository, not two directories.
 		expect(found).toHaveLength(1);
 		expect(found[0]?.place.path).toBe(main);
-		expect(found[0]?.worktrees.map((w) => w.branch)).toEqual([
-			expect.anything(),
-			"feature/9-old",
-		]);
-		// The repository itself leads, and says so.
-		expect(found[0]?.worktrees[0]?.isMainWorktree).toBe(true);
-		expect(found[0]?.worktrees[1]?.isMainWorktree).toBe(false);
+		// The repository itself leads.
+		expect(found[0]?.worktrees.map((w) => w.path)).toEqual([main, worktree]);
 	});
 
 	it("lists a worktree no source can see", async () => {
@@ -130,8 +118,8 @@ describe("finding the clones of an Issue's repository", () => {
 				[],
 			);
 
-			expect(found[0]?.worktrees.map((w) => w.branch)).toContain(
-				"feature/9-hidden",
+			expect(found[0]?.worktrees.map((w) => w.path)).toContain(
+				realpathSync(join(hidden, "somewhere")),
 			);
 		} finally {
 			removeScratchDir(hidden);
@@ -288,6 +276,23 @@ describe("a clone on another machine", () => {
 		});
 	});
 
+	it("that cannot be reached is said beside the clones that are found", async () => {
+		const here = await repository("widget");
+		const { repositories: found, unanswered } = await findClones(
+			configWith(),
+			(place) =>
+				place.kind === "ssh"
+					? Promise.reject(new Error("the host is out of reach"))
+					: Promise.resolve(GIT),
+			ISSUE,
+			[{ kind: "ssh", host: "build.example.com", path: "/src/widget" }],
+		);
+		expect(found.map((entry) => entry.place.path)).toEqual([here]);
+		expect(unanswered?.message).toMatch(
+			/build\.example\.com.*the host is out of reach/u,
+		);
+	});
+
 	it("keeps two hosts with the same path apart", async () => {
 		// The whole reason a place and not a path. Folded by path alone these
 		// would be one repository, and choosing it would open a folder on
@@ -346,14 +351,7 @@ describe("the clone issue assign works in", () => {
 	const clone = (
 		place: RequestedLocation,
 		worktrees: readonly RequestedLocation[] = [],
-	): IssueRepository => ({
-		place,
-		worktrees: worktrees.map((tree) => ({
-			place: tree,
-			branch: undefined,
-			isMainWorktree: false,
-		})),
-	});
+	): IssueRepository => ({ place, worktrees });
 	const open = (id: string, location: RequestedLocation) =>
 		fakeOf<Workspace>("Workspace", { id, location });
 	/** The one rule, over what a search of every source found. */

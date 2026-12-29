@@ -8,16 +8,15 @@
  */
 
 import { posix } from "node:path";
-import { isThisMachine, type MachineId } from "../../model/machineId.js";
+import { isThisMachine } from "../../model/machineId.js";
 import { isWithin, outermost } from "../../model/pathWithin.js";
 import { HOME_DIRECTORIES } from "../runtime/machineHome.js";
 import type { Runtime } from "../runtime/runtime.js";
 
 /** Those in `folder` that are there, by their real paths; one in another is not named. */
 export type OwnFoldersIn = (
-	runtime: Pick<Runtime, "realpath" | "stat">,
+	runtime: Pick<Runtime, "id" | "realpath" | "stat">,
 	at: {
-		readonly machine: MachineId;
 		/** Real. */
 		readonly folder: string;
 		/** The machine's home folder, by its real path where it is `folder` or above it. */
@@ -28,18 +27,20 @@ export type OwnFoldersIn = (
 /** `here`: the running DevHub's folders on this machine, beside those every machine has under its home. */
 export const ownFolders =
 	(here: readonly string[]): OwnFoldersIn =>
-	async (runtime, { machine, folder, home }) => {
-		// Another machine is asked nothing of a folder that cannot hold them.
-		const underHome = HOME_DIRECTORIES.map((name) =>
-			posix.join(home, name),
-		).filter((path) => isWithin(path, folder));
-		const candidates = [...(isThisMachine(machine) ? here : []), ...underHome];
+	async (runtime, { folder, home }) => {
+		const candidates = [
+			...(isThisMachine(runtime.id) ? here : []),
+			// Outside the folder by their text too: one may be a link into it.
+			...HOME_DIRECTORIES.map((name) => posix.join(home, name)),
+		];
 		const real = await Promise.all(
-			candidates.map(async (path) =>
-				(await runtime.stat(path)) === "directory"
-					? runtime.realpath(path)
-					: undefined,
-			),
+			candidates.map(async (path) => {
+				// Both at once, so that a machine far away is waited for once;
+				// why there is no real place is of no matter where none is.
+				const place = runtime.realpath(path);
+				place.catch(() => undefined);
+				return (await runtime.stat(path)) === "directory" ? place : undefined;
+			}),
 		);
 		return outermost(
 			real.filter(

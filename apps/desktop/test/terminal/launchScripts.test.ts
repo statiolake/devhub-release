@@ -126,7 +126,7 @@ describe("a launch script with secrets", () => {
     const answer = spawnSync("/bin/sh", [script], { encoding: "utf8" });
     expect(answer.status).not.toBe(0);
     expect(answer.stderr).toContain(
-      `DevHub が KEY_VAR を渡すファイル ${path} を読めなかったため (ないか、このログインが持つ 0600 のファイルではない)、コマンドを始めませんでした`,
+      `DevHub が KEY_VAR を渡すファイル ${path} を読めなかったため (ないか、このログインが持つ 0600 か 0400 のファイルではない)、コマンドを始めませんでした`,
     );
     expect(answer.stderr).not.toContain(VALUE);
     expect(existsSync(out)).toBe(false);

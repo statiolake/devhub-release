@@ -20,10 +20,11 @@
  * day — brings its own.
  */
 
+import { ANSWERS_KEPT } from "./answersKept";
 import type { Root } from "hast";
 import { createContext } from "react";
 import type { Colouring, GrammarId } from "../highlight";
-import { KeptByKey } from "../kept";
+import { KeptByKey } from "../../../model/keptByKey";
 import { markdownToHast, type MarkdownMode } from "./markdownHast";
 
 /** What a worker is asked. */
@@ -39,6 +40,12 @@ export type RenderRequest =
       readonly grammar: GrammarId;
     };
 
+/** A request as it is sent, with the id its answer has. */
+export interface RenderAsk {
+  readonly id: number;
+  readonly request: RenderRequest;
+}
+
 /** What it answers, by request id. */
 export type RenderAnswer =
   | { readonly id: number; readonly ok: true; readonly value: unknown }
@@ -51,9 +58,6 @@ export interface RenderService {
   colour(code: string, grammar: GrammarId): Colouring | Promise<Colouring>;
 }
 
-/** How many answers are kept, of each kind. */
-const KEPT = 2000;
-
 /** What the tree of `source` is kept, and waited for, by. */
 export function markdownKey(source: string, mode: MarkdownMode): string {
   return `${mode}\0${source}`;
@@ -65,8 +69,11 @@ export function colourKey(code: string, grammar: GrammarId): string {
 }
 
 /** One worker and what it has been asked and not answered. */
+/** What the pool asks of a worker (`renderWorker.ts`). */
+type RenderWorker = Pick<Worker, "postMessage" | "addEventListener">;
+
 interface Lane {
-  readonly worker: Worker;
+  readonly worker: RenderWorker;
   readonly waiting: Map<
     number,
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
@@ -80,11 +87,11 @@ export class WorkerRenderService implements RenderService {
   /** How the last of them failed, once none is left. */
   private failed: Error | undefined;
   private next = 0;
-  private readonly trees = new KeptByKey<Root>(KEPT);
-  private readonly colourings = new KeptByKey<Colouring>(KEPT);
+  private readonly trees = new KeptByKey<Root>(ANSWERS_KEPT);
+  private readonly colourings = new KeptByKey<Colouring>(ANSWERS_KEPT);
   private readonly inFlight = new Map<string, Promise<unknown>>();
 
-  constructor(makeWorker: () => Worker, size = 2) {
+  constructor(makeWorker: () => RenderWorker, size = 2) {
     this.lanes = Array.from({ length: size }, () => {
       const lane: Lane = { worker: makeWorker(), waiting: new Map() };
       lane.worker.addEventListener(
@@ -140,7 +147,7 @@ export class WorkerRenderService implements RenderService {
       })
       .finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, answer);
-    lane.worker.postMessage({ id, request });
+    lane.worker.postMessage({ id, request } satisfies RenderAsk);
     return answer;
   }
 
@@ -174,8 +181,8 @@ export class WorkerRenderService implements RenderService {
  * colouring once its grammar has loaded (`colourCode.ts`).
  */
 export class InPlaceRenderService implements RenderService {
-  private readonly trees = new KeptByKey<Root>(KEPT);
-  private readonly colourings = new KeptByKey<Colouring>(KEPT);
+  private readonly trees = new KeptByKey<Root>(ANSWERS_KEPT);
+  private readonly colourings = new KeptByKey<Colouring>(ANSWERS_KEPT);
 
   markdown(source: string, mode: MarkdownMode): Root {
     const key = markdownKey(source, mode);

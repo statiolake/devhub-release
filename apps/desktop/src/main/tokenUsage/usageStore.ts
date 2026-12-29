@@ -21,12 +21,18 @@
 import { named } from "../../model/cutText.js";
 import { chmodSync, closeSync, mkdirSync, openSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
+import type { TranscriptOf } from "../agent/conversation/claude/sessionFiles.js";
+import type { ListedFile } from "./transcriptMachine.js";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { PRIVATE_FILE, PRIVATE_FOLDER } from "../../model/atomicFile.js";
-import { asSessionId, type SessionId } from "../../model/ids.js";
+import { asSessionId } from "../../model/ids.js";
 import { isMachineId, type MachineId } from "../../model/machineId.js";
 import type { SessionOwner } from "../../model/tokenReport.js";
-import type { UsageEvent, UsageRecord } from "../../model/tokenRequest.js";
+import type {
+	UsageEvent,
+	UsageRecord,
+	SessionKey,
+} from "../../model/tokenRequest.js";
 import {
 	type TokenCli,
 	type TranscriptState,
@@ -41,6 +47,7 @@ import {
 	goneOnWithout,
 	isNewer,
 	JsonNewer,
+	type RecordLeftOut,
 } from "../storage/jsonFile.js";
 
 export const USAGE_DB_VERSION = 1;
@@ -93,12 +100,17 @@ PRAGMA user_version = ${String(USAGE_DB_VERSION)};
 export const usageOf = (session: unknown) =>
 	`セッション ${named(String(session))} の使用量`;
 
+/** A row of `sessions` that does not read. */
+interface SessionLeftOut extends RecordLeftOut {
+	readonly id: number;
+}
+
 /** What `take` makes of each row; those it refuses, with why. */
 function eachUnread(
 	rows: Iterable<Record<string, unknown>>,
 	take: (row: Record<string, unknown>) => void,
 ) {
-	const unread: { id: number; record: string; why: string }[] = [];
+	const unread: SessionLeftOut[] = [];
 	for (const row of rows)
 		eachRead(
 			[row],
@@ -109,7 +121,7 @@ function eachUnread(
 	return unread;
 }
 
-function sessionOfRow(row: Record<string, unknown>): Session {
+function sessionOfRow(row: Record<string, unknown>): StoredUsageSession {
 	const { machine, session, cwd, owner } = row;
 	const id = asSessionId(session);
 	if (!isMachineId(machine) || id === undefined)
@@ -137,9 +149,6 @@ function parsed(text: unknown): unknown {
 	}
 }
 
-/** Which session of which CLI, where. */
-export type SessionKey = Pick<UsageRecord, "machine" | "cli" | "session">;
-
 /** How far a transcript was read, and what its lines said besides usage. */
 export interface ReadFile {
 	/** The byte after the last whole line read. */
@@ -148,16 +157,20 @@ export interface ReadFile {
 }
 
 /** What is known of a session besides its requests. */
-export interface AboutSession {
-	readonly cwd?: string;
-	readonly subagent?: string;
-	readonly label?: string;
-}
+export type AboutSession = Pick<
+	UsageRecord,
+	"cwd" | "subagent" | "subagentLabel"
+>;
 
-interface Session extends SessionKey {
+interface StoredUsageSession extends SessionKey {
 	readonly id: number;
 	cwd: string | undefined;
 	owner: SessionOwner | undefined;
+}
+
+/** A session, and who ran it. */
+export interface OwnedSession extends SessionKey {
+	readonly owner: SessionOwner;
 }
 
 const nameOf = ({ machine, cli, session }: SessionKey) =>
@@ -168,15 +181,11 @@ const LOST = "使用したトークンは、残っているトランスクリプ
 
 export class UsageStore {
 	readonly #db: DatabaseSync;
-	readonly #sessions = new Map<string, Session>();
-	readonly #byId = new Map<number, Session>();
+	readonly #sessions = new Map<string, StoredUsageSession>();
+	readonly #byId = new Map<number, StoredUsageSession>();
 	readonly #statements = new Map<string, StatementSync>();
 	/** The rows of `sessions` that do not read, none of whose requests is counted. */
-	#unread: readonly {
-		readonly id: number;
-		readonly record: string;
-		readonly why: string;
-	}[] = [];
+	#unread: readonly SessionLeftOut[] = [];
 
 	private constructor(db: DatabaseSync) {
 		this.#db = db;
@@ -305,13 +314,13 @@ export class UsageStore {
 		return saidWithoutSome(path, unread, copy);
 	}
 
-	#known(session: Session): Session {
+	#known(session: StoredUsageSession): StoredUsageSession {
 		this.#sessions.set(nameOf(session), session);
 		this.#byId.set(session.id, session);
 		return session;
 	}
 
-	#session(key: SessionKey): Session {
+	#session(key: SessionKey): StoredUsageSession {
 		const known = this.#sessions.get(nameOf(key));
 		if (known !== undefined) return known;
 		const { lastInsertRowid } = this.#sql(
@@ -326,14 +335,8 @@ export class UsageStore {
 	}
 
 	/** Who ran a session, once DevHub saw it. */
-	ownerOf(
-		machine: MachineId,
-		cli: string,
-		session: SessionId,
-	): SessionOwner | undefined {
-		return this.#sessions.get(
-			nameOf({ machine, cli: cli as TokenCli, session }),
-		)?.owner;
+	ownerOf(key: SessionKey): SessionOwner | undefined {
+		return this.#sessions.get(nameOf(key))?.owner;
 	}
 
 	#own(key: SessionKey, owner: SessionOwner): void {
@@ -348,9 +351,7 @@ export class UsageStore {
 	}
 
 	/** DevHub sees these sessions run by these. */
-	owned(
-		sessions: readonly (SessionKey & { readonly owner: SessionOwner })[],
-	): void {
+	owned(sessions: readonly OwnedSession[]): void {
 		if (sessions.length === 0) return;
 		this.#whole(() => {
 			for (const { owner, ...key } of sessions) this.#own(key, owner);
@@ -362,7 +363,10 @@ export class UsageStore {
 		this.#whole(() => this.#about(this.#session(key), said));
 	}
 
-	#about(session: Session, { cwd, subagent, label }: AboutSession): void {
+	#about(
+		session: StoredUsageSession,
+		{ cwd, subagent, subagentLabel }: AboutSession,
+	): void {
 		if (cwd !== undefined && cwd !== session.cwd) {
 			this.#sql("UPDATE sessions SET cwd = ? WHERE id = ?").run(
 				cwd,
@@ -370,21 +374,21 @@ export class UsageStore {
 			);
 			session.cwd = cwd;
 		}
-		if (subagent !== undefined && label !== undefined)
+		if (subagent !== undefined && subagentLabel !== undefined)
 			this.#sql("INSERT OR REPLACE INTO subagents VALUES (?, ?, ?)").run(
 				session.id,
 				subagent,
-				label,
+				subagentLabel,
 			);
 	}
 
 	/** Requests heard as they were answered. */
 	heard(
-		requests: readonly (SessionKey & {
-			readonly owner?: SessionOwner;
-			readonly request: UsageEvent;
-			readonly api: boolean;
-		})[],
+		requests: readonly (SessionKey &
+			Partial<Pick<OwnedSession, "owner">> & {
+				readonly request: UsageEvent;
+				readonly api: boolean;
+			})[],
 	): void {
 		this.#whole(() => {
 			for (const { owner, request, api, ...key } of requests) {
@@ -396,12 +400,12 @@ export class UsageStore {
 
 	/** What was read of a transcript, and how far that is. */
 	read(
-		file: SessionKey & { readonly path: string; readonly subagent?: string },
-		read: ReadFile & {
-			readonly mtimeMs: number;
-			readonly label?: string;
-			readonly events: readonly UsageEvent[];
-		},
+		file: SessionKey & TranscriptOf & Pick<ListedFile, "path">,
+		read: ReadFile &
+			Pick<ListedFile, "mtimeMs"> &
+			Pick<AboutSession, "subagentLabel"> & {
+				readonly events: readonly UsageEvent[];
+			},
 		billed: (request: UsageEvent) => boolean,
 	): void {
 		this.#whole(() => {
@@ -413,9 +417,9 @@ export class UsageStore {
 				(file.subagent !== undefined && session.cwd !== undefined)
 					? {}
 					: { cwd }),
-				...(file.subagent === undefined || read.label === undefined
+				...(file.subagent === undefined || read.subagentLabel === undefined
 					? {}
-					: { subagent: file.subagent, label: read.label }),
+					: { subagent: file.subagent, subagentLabel: read.subagentLabel }),
 			});
 			for (const event of read.events) {
 				const subagent = event.subagent ?? file.subagent;
@@ -442,7 +446,7 @@ export class UsageStore {
 	 * heard live, only as they were known then.
 	 */
 	#put(
-		session: Session,
+		session: StoredUsageSession,
 		event: UsageEvent,
 		api: boolean,
 		from: "live" | "transcript",

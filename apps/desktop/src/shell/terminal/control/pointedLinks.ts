@@ -55,7 +55,7 @@ export class PointedLinks {
    * a time and not remembered, so there is no batch of them to ask
    * (`AskedInBatches`), and one that could not be asked is asked again.
    */
-  readonly #files = new Map<string, boolean | "asked">();
+  readonly #files = new Map<string, boolean | Promise<void>>();
 
   constructor(
     surfaceKey: string,
@@ -130,11 +130,10 @@ export class PointedLinks {
     const files = this.#files;
     const known = files.get(span.path);
     if (known === undefined) {
-      files.set(span.path, "asked");
-      surfaceBridge()
+      const asked: Promise<void> = surfaceBridge()
         .terminalFileThere(this.#surfaceKey, span.path)
         .then((there) => {
-          if (files.get(span.path) !== "asked") return;
+          if (files.get(span.path) !== asked) return;
           files.set(span.path, there);
           if (there && this.#hoverAt !== undefined)
             this.setHover(this.#hoverAt);
@@ -146,6 +145,7 @@ export class PointedLinks {
             detail: failureWords(error),
           });
         });
+      files.set(span.path, asked);
     }
     return known === true ? span : undefined;
   }
@@ -168,24 +168,36 @@ export class PointedLinks {
    * whether there was one.
    */
   click(event: MouseEvent, at: Cell): boolean {
+    const link = this.#leadsAt(at);
+    if (link === undefined) return false;
+    this.#followLink(link, event.altKey);
+    return true;
+  }
+
+  /** Where the text at `at` leads: a link, else a file main said is there. */
+  #leadsAt(at: Cell): TerminalLinkWire | undefined {
     const span = this.#linkAt(at, true);
-    if (span !== undefined) {
-      this.#followLink({ kind: "url", url: span.uri }, event.altKey);
-      return true;
-    }
+    if (span !== undefined) return { kind: "url", url: span.uri };
     const file = this.#fileAt(at);
-    if (file !== undefined) {
-      this.#followLink(
-        {
+    return file === undefined
+      ? undefined
+      : {
           kind: "file",
           path: file.path,
           ...(file.range === undefined ? {} : { range: file.range }),
-        },
-        event.altKey,
-      );
-      return true;
-    }
-    return false;
+        };
+  }
+
+  /** What main is being asked of the text at `at`, once it has answered; nothing when it is asked nothing. */
+  #askedOf(at: Cell): Promise<unknown> | undefined {
+    if (this.#issueContext === undefined && this.#issueAsked !== undefined)
+      return this.#issueAsked.then(() => this.#issueContext);
+    const rows = this.#rowsAt(at);
+    const path = rows && plainPathAt(rows, at)?.path;
+    const asked = path === undefined ? undefined : this.#files.get(path);
+    return typeof asked === "object"
+      ? asked.then<unknown>(() => this.#files.get(path as string))
+      : undefined;
   }
 
   /** The pointer over a cell, or over none: the link there underlined. */
@@ -239,29 +251,30 @@ export class PointedLinks {
       this.setHover(this.#hoverAt);
   }
 
-  /** Cmd+Shift+O (Ctrl+Shift+O on Linux): the link at the cursor. */
+  /** Cmd+Shift+O (Ctrl+Shift+O on Linux): what a click at the cursor opens. */
   openAtCursor(): void {
     const at = this.#display.view.cursor;
-    const span = at === undefined ? undefined : this.#linkAt(at, true);
-    // A reference there may be: main is being asked what it means.
-    if (
-      span === undefined &&
-      this.#issueContext === undefined &&
-      this.#issueAsked
-    ) {
-      void this.#issueAsked.then(() => {
-        if (this.#issueContext !== undefined) this.openAtCursor();
+    const link = at === undefined ? undefined : this.#leadsAt(at);
+    // It may lead somewhere: main is being asked what it means. What it could
+    // not be asked is said already.
+    const asked =
+      at === undefined || link !== undefined ? undefined : this.#askedOf(at);
+    if (asked !== undefined) {
+      void asked.then((told) => {
+        if (told !== undefined) this.openAtCursor();
       });
       return;
     }
-    if (span === undefined) {
+    // Asked for this press alone: a file made since is found by the next.
+    if (this.#hoverAt === undefined) this.leave();
+    if (link === undefined) {
       this.#say({
         summary: "カーソル位置にリンクがありません。",
         level: "info",
       });
       return;
     }
-    this.#followLink({ kind: "url", url: span.uri }, false);
+    this.#followLink(link, false);
   }
 
   dispose(): void {

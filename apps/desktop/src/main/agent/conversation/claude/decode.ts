@@ -22,6 +22,7 @@
  * and they never raise the "DevHub does not know this event" notice.
  */
 
+import { Place } from "../../../../model/place.js";
 import { listIn } from "../../../../model/record.js";
 import { grouped } from "../../../../model/amounts.js";
 import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
@@ -33,12 +34,15 @@ import {
 	type JsonValue,
 } from "../../../../model/jsonValue.js";
 import { claudeWindow, inWindowOrder } from "./usageWindows.js";
-import type { CacheSample } from "./promptCache.js";
-import { type ClaudeAsk, readAsk } from "./control.js";
 import { SoftFields, UNREADABLE, Fields } from "./fields.js";
 import { textBlock } from "./cliText.js";
 import { taskEvent, type TaskEvent } from "./taskEvents.js";
-import { readControl, type ClaudeControl } from "./control.js";
+import {
+	type ClaudeAsk,
+	readAsk,
+	readControl,
+	type ClaudeControl,
+} from "./control.js";
 import { elicited, formFields, type Elicitation } from "../elicitation.js";
 import {
 	CLAUDE_USAGE,
@@ -52,17 +56,25 @@ import {
 } from "../../../../model/noticeWords.js";
 import type { AgentGoal } from "../../../../model/goal.js";
 import {
+	type MessageWords,
 	sentOrigin,
+	imageAtPath,
+	imageAtUrl,
+	imageOfBytes,
 	type ImageRef,
 	isSentImage,
 	type SentImage,
 	type Question,
-	type SentOrigin,
 	type PluginLoadError,
 	type SlashCommand,
 	type EntryLevel,
+	type CompactionEntry,
+	type FileDiff,
+	type ToolOutputPart,
+	type ProseKind,
 } from "../../../../model/conversation.js";
-import type { UsageWindow } from "../../../../model/usage.js";
+import type { UsageWindow, Usage } from "../../../../model/usage.js";
+import type { QuestionAnswers } from "../../../../model/questionAnswer.js";
 
 export type ClaudeLine =
 	| {
@@ -152,9 +164,13 @@ export type ClaudeLine =
 			 * written, cache read) and what it wrote back.
 			 */
 			readonly contextTokens: number | undefined;
-			/** The message's usage, as the prompt cache reads it (`promptCache.ts`). */
-			readonly cache: CacheSample | undefined;
-			/** The same, as what its request used; undefined: the line has none. */
+			/**
+			 * The message says what it read of the cache or wrote to it, which
+			 * `used` counts (`promptCache.ts`); `ttlSaid`: and how long what it
+			 * wrote is kept. Undefined: it says nothing about a cache.
+			 */
+			readonly cache: { readonly ttlSaid: boolean } | undefined;
+			/** What its request used; undefined: the line has no usage. */
 			readonly used: Pick<UsedTokens, "counts" | "fast"> | undefined;
 	  }
 	| {
@@ -202,12 +218,9 @@ export type ClaudeLine =
 			readonly errorStatus: number | undefined;
 			readonly raw: JsonObject;
 	  }
-	| {
+	| ({
 			readonly type: "compact_boundary";
-			readonly trigger: string | undefined;
-			readonly preTokens: number | undefined;
-			readonly postTokens: number | undefined;
-	  }
+	  } & Pick<CompactionEntry, "trigger" | "preTokens" | "postTokens">)
 	/**
 	 * What the CLI is doing apart from the model's words (`SDKStatusMessage`):
 	 * `compacting` while it compacts the conversation, and how a compaction
@@ -363,10 +376,17 @@ export interface McpServerState {
 	readonly scope: string | undefined;
 }
 
-export interface ResultUsage {
-	readonly inputTokens: number | undefined;
-	readonly outputTokens: number | undefined;
-	readonly cacheReadTokens: number | undefined;
+/** The tokens a turn used, as its result counts them. */
+export type ResultUsage = Pick<
+	Usage,
+	"inputTokens" | "outputTokens" | "cachedInputTokens"
+>;
+
+/** A part of a line of a kind DevHub does not know, by the kind's name. */
+export interface UnknownPart {
+	readonly kind: "unknown";
+	readonly key: string;
+	readonly raw: JsonObject;
 }
 
 export type StreamEvent =
@@ -384,25 +404,18 @@ export type StreamEvent =
 	  }
 	| { readonly kind: "message_stop" }
 	| { readonly kind: "unused" }
-	| {
-			readonly kind: "unknown";
-			readonly key: string;
-			readonly raw: JsonObject;
-	  };
+	| UnknownPart;
 
-export type Delta =
-	| { readonly kind: "text"; readonly text: string }
-	| { readonly kind: "thinking"; readonly text: string }
-	| { readonly kind: "unused" }
-	| {
-			readonly kind: "unknown";
-			readonly key: string;
-			readonly raw: JsonObject;
-	  };
+/** What the model writes: its words, or its thinking. */
+interface Written {
+	readonly kind: ProseKind;
+	readonly text: string;
+}
+
+export type Delta = Written | { readonly kind: "unused" } | UnknownPart;
 
 export type ContentBlock =
-	| { readonly kind: "text"; readonly text: string }
-	| { readonly kind: "thinking"; readonly text: string }
+	| Written
 	| {
 			readonly kind: "tool_use";
 			readonly id: string;
@@ -412,11 +425,7 @@ export type ContentBlock =
 	/** What a call the API ran itself answered, in the assistant's own message. */
 	| ToolResultBlock
 	| { readonly kind: "unused" }
-	| {
-			readonly kind: "unknown";
-			readonly key: string;
-			readonly raw: JsonObject;
-	  };
+	| UnknownPart;
 
 /**
  * What a tool says of its own result (`tool_use_result`), beside the blocks
@@ -447,7 +456,7 @@ export interface ToolUseResult {
 	 */
 	readonly backgroundTask: string | undefined;
 	/** The edit a file tool made (Edit, MultiEdit, Write), as unified-diff hunks. */
-	readonly patch: { readonly path: string; readonly hunks: string } | undefined;
+	readonly patch: FileDiff | undefined;
 	/** Where the CLI saved output too large for the conversation. */
 	readonly persistedPath: string | undefined;
 	/**
@@ -459,11 +468,9 @@ export interface ToolUseResult {
 	readonly answered: AnsweredQuestions | undefined;
 }
 
-export interface AnsweredQuestions {
+/** A multi-select answer is its labels joined with `", "`, or a list of them. */
+export interface AnsweredQuestions extends Omit<QuestionAnswers, "kind"> {
 	readonly questions: readonly Question[];
-	/** A multi-select answer is its labels joined with `", "`, or a list of them. */
-	readonly answers: Readonly<Record<string, string | readonly string[]>>;
-	readonly notes: Readonly<Record<string, string>>;
 }
 
 export const NO_TOOL_RESULT: ToolUseResult = {
@@ -487,15 +494,14 @@ export interface ToolResultBlock {
 
 /** A block of a tool result's content. */
 export type ResultPart =
-	| { readonly kind: "text"; readonly text: string }
-	| { readonly kind: "image"; readonly image: ImageRef }
-	/** A tool the result made available to the model (a tool search's find). */
-	| { readonly kind: "reference"; readonly name: string }
-	| {
-			readonly kind: "unknown";
-			readonly key: string;
-			readonly raw: JsonObject;
-	  };
+	| Extract<ToolOutputPart, { kind: "text" | "image" | "reference" }>
+	| UnknownPart;
+
+/** A word of the team protocol's, and the failure an idle notification names. */
+export interface TeamSignal {
+	readonly type: string;
+	readonly failure: string | undefined;
+}
 
 export type UserBlock =
 	| { readonly kind: "text"; readonly text: string }
@@ -514,9 +520,7 @@ export type UserBlock =
 			readonly kind: "teammate_message";
 			readonly from: string;
 			readonly text: string;
-			readonly signal:
-				| { readonly type: string; readonly failure: string | undefined }
-				| undefined;
+			readonly signal: TeamSignal | undefined;
 	  }
 	/** What such a command printed. */
 	| {
@@ -532,11 +536,7 @@ export type UserBlock =
 	  }
 	| ToolResultBlock
 	| { readonly kind: "unused" }
-	| {
-			readonly kind: "unknown";
-			readonly key: string;
-			readonly raw: JsonObject;
-	  };
+	| UnknownPart;
 
 /** What the text blocks of a line say, in order. */
 export function textsOf(
@@ -557,13 +557,10 @@ export type SentAnswer =
 
 /** What DevHub writes, read back: the lines of `in.log`. */
 export type SentLine =
-	| {
+	| ({
 			readonly type: "user";
 			readonly uuid: string | undefined;
-			readonly text: string;
-			readonly images: readonly SentImage[];
-			readonly origin: SentOrigin;
-	  }
+	  } & MessageWords)
 	| {
 			readonly type: "control_request";
 			readonly controlId: string;
@@ -604,31 +601,38 @@ function decodeGoal(
 	f: Fields,
 ): AgentGoal | undefined {
 	if (value === null || value === undefined) return undefined;
-	const goal = f.object(value, "active_goal.value");
+	const goal = f.object(value, Place.of("active_goal.value"));
 	return {
-		objective: f.string(goal.condition, "active_goal.value.condition"),
+		objective: f.string(
+			goal.condition,
+			Place.of("active_goal.value.condition"),
+		),
 		status: "active",
 		tokensUsed: undefined,
 		tokenBudget: undefined,
 		timeUsedSeconds: undefined,
-		checks: f.number(goal.iterations, "active_goal.value.iterations"),
+		checks: f.number(goal.iterations, Place.of("active_goal.value.iterations")),
 		lastReason: f.optionalString(
 			goal.last_reason,
-			"active_goal.value.last_reason",
+			Place.of("active_goal.value.last_reason"),
 		),
 	};
 }
 
-function parse(line: string, fields: Fields, side: string): JsonObject {
+function parse(
+	line: string,
+	fields: Fields,
+	side: "line" | "sent line",
+): JsonObject {
 	let value: JsonValue;
 	try {
 		value = JSON.parse(line) as JsonValue;
 	} catch {
 		// Not JSON is itself the finding; the parser's message adds nothing
 		// the path does not already say.
-		return fields.fail(side, "a line of JSON");
+		return fields.fail(Place.of(side), "a line of JSON");
 	}
-	return fields.object(value, side);
+	return fields.object(value, Place.of(side));
 }
 
 export function decodeReceived(
@@ -637,7 +641,7 @@ export function decodeReceived(
 ): ClaudeLine {
 	const f = new Fields(version);
 	const raw = parse(line, f, "line");
-	const type = f.string(raw.type, "type");
+	const type = f.string(raw.type, Place.of("type"));
 	switch (type) {
 		case "control_response":
 			return decodeControlResponse(raw, f);
@@ -648,7 +652,7 @@ export function decodeReceived(
 				type: "control_cancel_request",
 				controlId: f.string(
 					raw.request_id,
-					"control_cancel_request.request_id",
+					Place.of("control_cancel_request.request_id"),
 				),
 			};
 		case "system":
@@ -657,10 +661,16 @@ export function decodeReceived(
 			return {
 				type: "stream",
 				parent: f.parent(raw, "stream_event"),
-				event: decodeStreamEvent(f.object(raw.event, "stream_event.event"), f),
+				event: decodeStreamEvent(
+					f.object(raw.event, Place.of("stream_event.event")),
+					f,
+				),
 			};
 		case "assistant":
-			return decodeRanCommand(raw, "assistant", f) ?? decodeAssistant(raw, f);
+			return (
+				decodeRanCommand(raw, Place.of("assistant"), f) ??
+				decodeAssistant(raw, f)
+			);
 		case "user":
 			return decodeUser(raw, f);
 		case "result":
@@ -723,14 +733,14 @@ export function decodeReceived(
 
 /** A session file's message, in the shape stream-json prints the same message. */
 function decodeHistory(raw: JsonObject, f: Fields): ClaudeLine {
-	const record = f.object(raw.record, "devhub_history.record");
-	const type = f.string(record.type, "devhub_history.record.type");
+	const record = f.object(raw.record, Place.of("devhub_history.record"));
+	const type = f.string(record.type, Place.of("devhub_history.record.type"));
 	switch (type) {
 		case "assistant":
 			return {
 				type: "history",
 				message:
-					decodeRanCommand(record, "devhub_history.record", f) ??
+					decodeRanCommand(record, Place.of("devhub_history.record"), f) ??
 					decodeAssistant(record, f),
 			};
 		case "user":
@@ -742,12 +752,15 @@ function decodeHistory(raw: JsonObject, f: Fields): ClaudeLine {
 		}
 		case "attachment":
 			return decodeAttachment(
-				f.object(record.attachment, "devhub_history.record.attachment"),
+				f.object(
+					record.attachment,
+					Place.of("devhub_history.record.attachment"),
+				),
 				f,
 			);
 		default:
 			return f.fail(
-				"devhub_history.record.type",
+				Place.of("devhub_history.record.type"),
 				"assistant, user, system or attachment",
 			);
 	}
@@ -759,16 +772,16 @@ function decodeHistory(raw: JsonObject, f: Fields): ClaudeLine {
  * file changed outside the conversation. No other is drawn (`history.ts`).
  */
 const ATTACHMENTS: Readonly<
-	Record<string, (attachment: JsonObject, at: string, f: Fields) => NoticeLine>
+	Record<string, (attachment: JsonObject, at: Place, f: Fields) => NoticeLine>
 > = {
 	file: (attachment, at, f) =>
 		NOTICE_WORDS.attached(
-			f.optionalString(attachment.displayPath, `${at}.displayPath`) ??
-				f.string(attachment.filename, `${at}.filename`),
+			f.optionalString(attachment.displayPath, at.at("displayPath")) ??
+				f.string(attachment.filename, at.at("filename")),
 		),
 	edited_text_file: (attachment, at, f) =>
 		NOTICE_WORDS.changedOutside(
-			f.string(attachment.filename, `${at}.filename`),
+			f.string(attachment.filename, at.at("filename")),
 		),
 };
 
@@ -777,11 +790,11 @@ export const drawsAttachment = (type: unknown): boolean =>
 	typeof type === "string" && Object.hasOwn(ATTACHMENTS, type);
 
 function decodeAttachment(attachment: JsonObject, f: Fields): ClaudeLine {
-	const at = "devhub_history.record.attachment";
-	const type = f.string(attachment.type, `${at}.type`);
+	const at = Place.of("devhub_history.record.attachment");
+	const type = f.string(attachment.type, at.at("type"));
 	if (!drawsAttachment(type))
 		return f.fail(
-			`${at}.type`,
+			at.at("type"),
 			`one of ${Object.keys(ATTACHMENTS).join(", ")}`,
 		);
 	return {
@@ -793,14 +806,17 @@ function decodeAttachment(attachment: JsonObject, f: Fields): ClaudeLine {
 }
 
 function decodeControlResponse(raw: JsonObject, f: Fields): ClaudeLine {
-	const response = f.object(raw.response, "control_response.response");
+	const response = f.object(
+		raw.response,
+		Place.of("control_response.response"),
+	);
 	const requestId = f.string(
 		response.request_id,
-		"control_response.response.request_id",
+		Place.of("control_response.response.request_id"),
 	);
 	const subtype = f.string(
 		response.subtype,
-		"control_response.response.subtype",
+		Place.of("control_response.response.subtype"),
 	);
 	if (subtype === "success") {
 		const payload = response.response;
@@ -811,7 +827,7 @@ function decodeControlResponse(raw: JsonObject, f: Fields): ClaudeLine {
 				ok: true,
 				payload: f.optionalObject(
 					payload,
-					"control_response.response.response",
+					Place.of("control_response.response.response"),
 				),
 			},
 		};
@@ -823,24 +839,27 @@ function decodeControlResponse(raw: JsonObject, f: Fields): ClaudeLine {
 			outcome: {
 				ok: false,
 				error: programSaid(
-					f.string(response.error, "control_response.response.error"),
+					f.string(response.error, Place.of("control_response.response.error")),
 				),
 			},
 		};
 	}
 	return f.fail(
-		"control_response.response.subtype",
+		Place.of("control_response.response.subtype"),
 		`"success" or "error", not ${JSON.stringify(subtype)}`,
 	);
 }
 
 /** What every control request has: the id its answer names, and what is asked. */
 function controlRequest(raw: JsonObject, f: Fields) {
-	const request = f.object(raw.request, "control_request.request");
+	const request = f.object(raw.request, Place.of("control_request.request"));
 	return {
-		requestId: f.string(raw.request_id, "control_request.request_id"),
+		requestId: f.string(raw.request_id, Place.of("control_request.request_id")),
 		request,
-		subtype: f.string(request.subtype, "control_request.request.subtype"),
+		subtype: f.string(
+			request.subtype,
+			Place.of("control_request.request.subtype"),
+		),
 	};
 }
 
@@ -854,7 +873,7 @@ function decodeControlRequest(raw: JsonObject, f: Fields): ClaudeLine {
 			subtype,
 			raw,
 		};
-	const at = "control_request.request";
+	const at = Place.of("control_request.request");
 	if (ask.subtype === "elicitation")
 		return {
 			type: "elicitation",
@@ -869,7 +888,7 @@ function decodeControlRequest(raw: JsonObject, f: Fields): ClaudeLine {
 		input,
 		questions:
 			toolName === ASK_USER_QUESTION
-				? decodeQuestions(input, `${at}.input`, f)
+				? decodeQuestions(input, at.at("input"), f)
 				: undefined,
 		suggestions: ask.permission_suggestions ?? [],
 		// A sentence is shown; anything else is left to the input it is about.
@@ -885,7 +904,7 @@ function decodeControlRequest(raw: JsonObject, f: Fields): ClaudeLine {
  */
 function elicitationOf(
 	ask: Extract<ClaudeAsk, { subtype: "elicitation" }>,
-	at: string,
+	at: Place,
 	f: Fields,
 ): Elicitation {
 	const { requested_schema: schema } = ask;
@@ -896,7 +915,7 @@ function elicitationOf(
 		fields: () =>
 			schema === undefined
 				? []
-				: formFields(f, schema, `${at}.requested_schema`),
+				: formFields(f, schema, at.at("requested_schema")),
 		remember: () => [],
 	});
 }
@@ -907,36 +926,39 @@ function elicitationOf(
  */
 function decodeQuestions(
 	input: JsonObject,
-	at: string,
+	at: Place,
 	f: Fields,
 ): readonly Question[] {
-	return f.objects(input.questions, `${at}.questions`, (question, path) => {
-		const text = f.string(question.question, `${path}.question`);
+	return f.objects(input.questions, at.at("questions"), (question, path) => {
+		const text = f.string(question.question, path.at("question"));
 		return {
 			id: text,
-			header: f.optionalString(question.header, `${path}.header`) ?? "",
+			header: f.optionalString(question.header, path.at("header")) ?? "",
 			text,
 			options: f
-				.array(question.options, `${path}.options`)
+				.array(question.options, path.at("options"))
 				.map((option, at) => {
-					const read = f.object(option, `${path}.options[${at}]`);
+					const read = f.object(option, path.at("options").item(at));
 					return {
-						label: f.string(read.label, `${path}.options[${at}].label`),
+						label: f.string(
+							read.label,
+							path.at("options").item(at).at("label"),
+						),
 						description:
 							f.optionalString(
 								read.description,
-								`${path}.options[${at}].description`,
+								path.at("options").item(at).at("description"),
 							) ?? "",
 						preview: f.optionalString(
 							read.preview,
-							`${path}.options[${at}].preview`,
+							path.at("options").item(at).at("preview"),
 						),
 					};
 				}),
 			multiSelect:
 				question.multiSelect === undefined
 					? false
-					: f.boolean(question.multiSelect, `${path}.multiSelect`),
+					: f.boolean(question.multiSelect, path.at("multiSelect")),
 			allowsOther: true,
 		};
 	});
@@ -965,62 +987,62 @@ export function decodeInitialize(
 	version: string | undefined,
 ): InitializeFacts {
 	const f = new Fields(version);
-	const at = "control_response(initialize).response.response";
+	const at = Place.of("control_response(initialize).response.response");
 	const body = f.object(payload, at);
 	return {
 		commands: f.optionalObjects(
 			body.commands,
-			`${at}.commands`,
+			at.at("commands"),
 			(command, path) => {
 				const hint = f.optionalString(
 					command.argumentHint,
-					`${path}.argumentHint`,
+					path.at("argumentHint"),
 				);
 				return {
-					name: f.string(command.name, `${path}.name`),
+					name: f.string(command.name, path.at("name")),
 					description:
-						f.optionalString(command.description, `${path}.description`) ?? "",
+						f.optionalString(command.description, path.at("description")) ?? "",
 					argumentHint: hint === "" ? undefined : hint,
 				};
 			},
 		),
-		models: f.optionalObjects(body.models, `${at}.models`, (model, path) => {
+		models: f.optionalObjects(body.models, at.at("models"), (model, path) => {
 			return {
-				id: f.string(model.value, `${path}.value`),
-				label: f.string(model.displayName, `${path}.displayName`),
+				id: f.string(model.value, path.at("value")),
+				label: f.string(model.displayName, path.at("displayName")),
 				resolved: f.optionalString(
 					model.resolvedModel,
-					`${path}.resolvedModel`,
+					path.at("resolvedModel"),
 				),
 				efforts: (model.supportedEffortLevels === undefined
 					? []
 					: f.array(
 							model.supportedEffortLevels,
-							`${path}.supportedEffortLevels`,
+							path.at("supportedEffortLevels"),
 						)
 				).map((level, at) =>
-					f.string(level, `${path}.supportedEffortLevels[${at}]`),
+					f.string(level, path.at("supportedEffortLevels").item(at)),
 				),
 			};
 		}),
 		currentMode: f.optionalString(
 			body.current_permission_mode,
-			`${at}.current_permission_mode`,
+			at.at("current_permission_mode"),
 		),
 	};
 }
 
 function decodeMcpServers(
 	value: JsonValue | undefined,
-	at: string,
+	at: Place,
 	f: Fields,
 ): readonly McpServerState[] {
 	return f.objects(value, at, (server, path) => {
 		return {
-			name: f.string(server.name, `${path}.name`),
-			status: f.string(server.status, `${path}.status`),
-			error: f.optionalString(server.error, `${path}.error`),
-			scope: f.optionalString(server.scope, `${path}.scope`),
+			name: f.string(server.name, path.at("name")),
+			status: f.string(server.status, path.at("status")),
+			error: f.optionalString(server.error, path.at("error")),
+			scope: f.optionalString(server.scope, path.at("scope")),
 		};
 	});
 }
@@ -1031,9 +1053,9 @@ export function decodeMcpStatus(
 	version: string | undefined,
 ): readonly McpServerState[] {
 	const f = new Fields(version);
-	const at = "control_response(mcp_status).response.response";
+	const at = Place.of("control_response(mcp_status).response.response");
 	const body = f.object(payload, at);
-	return decodeMcpServers(body.mcpServers, `${at}.mcpServers`, f);
+	return decodeMcpServers(body.mcpServers, at.at("mcpServers"), f);
 }
 
 /**
@@ -1050,46 +1072,43 @@ function onKeyOf(source: string | undefined): boolean | undefined {
 }
 
 function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
-	const subtype = f.string(raw.subtype, "system.subtype");
-	const at = `system/${subtype}`;
+	const subtype = f.string(raw.subtype, Place.of("system.subtype"));
+	const at = Place.of(`system/${subtype}`);
 	switch (subtype) {
 		case "init":
 			return {
 				type: "init",
-				sessionId: f.sessionId(raw.session_id, `${at}.session_id`),
-				cwd: f.string(raw.cwd, `${at}.cwd`),
-				model: f.string(raw.model, `${at}.model`),
+				sessionId: f.sessionId(raw.session_id, at.at("session_id")),
+				cwd: f.string(raw.cwd, at.at("cwd")),
+				model: f.string(raw.model, at.at("model")),
 				permissionMode: f.optionalString(
 					raw.permissionMode,
-					`${at}.permissionMode`,
+					at.at("permissionMode"),
 				),
 				slashCommands: f.optionalStrings(
 					raw.slash_commands,
-					`${at}.slash_commands`,
+					at.at("slash_commands"),
 				),
-				tools: f.optionalStrings(raw.tools, `${at}.tools`),
+				tools: f.optionalStrings(raw.tools, at.at("tools")),
 				version: f.optionalString(
 					raw.claude_code_version,
-					`${at}.claude_code_version`,
+					at.at("claude_code_version"),
 				),
 				onKey: onKeyOf(
-					f.optionalString(raw.apiKeySource, `${at}.apiKeySource`),
+					f.optionalString(raw.apiKeySource, at.at("apiKeySource")),
 				),
-				effort:
-					raw.effort === null
-						? undefined
-						: f.optionalString(raw.effort, `${at}.effort`),
+				effort: f.optionalString(raw.effort, at.at("effort")),
 				mcpServers:
 					raw.mcp_servers === undefined
 						? undefined
-						: decodeMcpServers(raw.mcp_servers, `${at}.mcp_servers`, f),
+						: decodeMcpServers(raw.mcp_servers, at.at("mcp_servers"), f),
 				pluginErrors: f.optionalObjects(
 					raw.plugin_errors,
-					`${at}.plugin_errors`,
+					at.at("plugin_errors"),
 					(error, path) => {
 						return {
-							plugin: f.string(error.plugin, `${path}.plugin`),
-							message: f.string(error.message, `${path}.message`),
+							plugin: f.string(error.plugin, path.at("plugin")),
+							message: f.string(error.message, path.at("message")),
 						};
 					},
 				),
@@ -1097,31 +1116,31 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 		case "api_retry":
 			return {
 				type: "api_retry",
-				attempt: f.optionalNumber(raw.attempt, `${at}.attempt`),
-				maxRetries: f.optionalNumber(raw.max_retries, `${at}.max_retries`),
+				attempt: f.optionalNumber(raw.attempt, at.at("attempt")),
+				maxRetries: f.optionalNumber(raw.max_retries, at.at("max_retries")),
 				retryDelayMs: f.optionalNumber(
 					raw.retry_delay_ms,
-					`${at}.retry_delay_ms`,
+					at.at("retry_delay_ms"),
 				),
-				errorStatus: f.optionalNumber(raw.error_status, `${at}.error_status`),
+				errorStatus: f.optionalNumber(raw.error_status, at.at("error_status")),
 				raw,
 			};
 		case "compact_boundary": {
 			const metadata =
-				f.optionalObject(raw.compact_metadata, `${at}.compact_metadata`) ?? {};
+				f.optionalObject(raw.compact_metadata, at.at("compact_metadata")) ?? {};
 			return {
 				type: "compact_boundary",
 				trigger: f.optionalString(
 					metadata.trigger,
-					`${at}.compact_metadata.trigger`,
+					at.at("compact_metadata").at("trigger"),
 				),
 				preTokens: f.optionalNumber(
 					metadata.pre_tokens,
-					`${at}.compact_metadata.pre_tokens`,
+					at.at("compact_metadata").at("pre_tokens"),
 				),
 				postTokens: f.optionalNumber(
 					metadata.post_tokens,
-					`${at}.compact_metadata.post_tokens`,
+					at.at("compact_metadata").at("post_tokens"),
 				),
 			};
 		}
@@ -1129,28 +1148,28 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 			const status =
 				raw.status === null || raw.status === undefined
 					? raw.status
-					: f.string(raw.status, `${at}.status`);
+					: f.string(raw.status, at.at("status"));
 			const result = f.optionalString(
 				raw.compact_result,
-				`${at}.compact_result`,
+				at.at("compact_result"),
 			);
 			return {
 				type: "status",
 				permissionMode: f.optionalString(
 					raw.permissionMode,
-					`${at}.permissionMode`,
+					at.at("permissionMode"),
 				),
 				// Not said: a status about something else leaves it as it was.
 				compacting: status === undefined ? undefined : status === "compacting",
 				compactFailure:
 					result === "failed"
-						? (f.optionalString(raw.compact_error, `${at}.compact_error`) ??
+						? (f.optionalString(raw.compact_error, at.at("compact_error")) ??
 							"the CLI did not say why")
 						: undefined,
 			};
 		}
 		case "permission_denied": {
-			const text = (key: string) => f.optionalString(raw[key], `${at}.${key}`);
+			const text = (key: string) => f.optionalString(raw[key], at.at(key));
 			return {
 				type: "permission_denied",
 				toolUseId: text("tool_use_id"),
@@ -1166,14 +1185,16 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 			return {
 				type: "said",
 				level: "info",
-				words: NOTICE_WORDS.awaySummary(f.string(raw.content, `${at}.content`)),
+				words: NOTICE_WORDS.awaySummary(
+					f.string(raw.content, at.at("content")),
+				),
 				detail: undefined,
 			};
 		case "informational":
 			return {
 				type: "said",
-				level: noticeLevel(raw.level, `${at}.level`, f),
-				words: NOTICE_WORDS.agentSaid(f.string(raw.content, `${at}.content`)),
+				level: noticeLevel(raw.level, at.at("level"), f),
+				words: NOTICE_WORDS.agentSaid(f.string(raw.content, at.at("content"))),
 				detail: undefined,
 			};
 		// A model switch. Every field is snake_case on the wire, as the CLI's
@@ -1184,18 +1205,15 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 				reason: "refusal",
 				// Absent from older CLIs, which swapped the session model.
 				scope: raw.scope === "local" ? "local" : "session",
-				why:
-					raw.api_refusal_category === null
-						? undefined
-						: f.optionalString(
-								raw.api_refusal_category,
-								`${at}.api_refusal_category`,
-							),
-				originalModel: f.string(raw.original_model, `${at}.original_model`),
-				fallbackModel: f.string(raw.fallback_model, `${at}.fallback_model`),
+				why: f.optionalString(
+					raw.api_refusal_category,
+					at.at("api_refusal_category"),
+				),
+				originalModel: f.string(raw.original_model, at.at("original_model")),
+				fallbackModel: f.string(raw.fallback_model, at.at("fallback_model")),
 				retracted: f.optionalStrings(
 					raw.retracted_message_uuids,
-					`${at}.retracted_message_uuids`,
+					at.at("retracted_message_uuids"),
 				),
 				past: false,
 				raw,
@@ -1205,9 +1223,9 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 				type: "model_switch",
 				reason: "failure",
 				scope: "turn",
-				why: f.optionalString(raw.trigger, `${at}.trigger`),
-				originalModel: f.string(raw.original_model, `${at}.original_model`),
-				fallbackModel: f.string(raw.fallback_model, `${at}.fallback_model`),
+				why: f.optionalString(raw.trigger, at.at("trigger")),
+				originalModel: f.string(raw.original_model, at.at("original_model")),
+				fallbackModel: f.string(raw.fallback_model, at.at("fallback_model")),
 				retracted: [],
 				past: false,
 				raw,
@@ -1217,29 +1235,26 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 				type: "model_switch",
 				reason: "consent",
 				scope: "session",
-				why: f.optionalString(raw.choice, `${at}.choice`),
-				originalModel: f.string(raw.original_model, `${at}.original_model`),
-				fallbackModel: f.string(raw.fallback_model, `${at}.fallback_model`),
+				why: f.optionalString(raw.choice, at.at("choice")),
+				originalModel: f.string(raw.original_model, at.at("original_model")),
+				fallbackModel: f.string(raw.fallback_model, at.at("fallback_model")),
 				retracted: [],
 				past: false,
 				raw,
 			};
 		case "model_refusal_no_fallback": {
-			const why =
-				raw.api_refusal_explanation === null
-					? undefined
-					: f.optionalString(
-							raw.api_refusal_explanation,
-							`${at}.api_refusal_explanation`,
-						);
+			const why = f.optionalString(
+				raw.api_refusal_explanation,
+				at.at("api_refusal_explanation"),
+			);
 			return {
 				type: "said",
 				level: "error",
 				words:
 					why === undefined
-						? NOTICE_WORDS.agentSaid(f.string(raw.content, `${at}.content`))
+						? NOTICE_WORDS.agentSaid(f.string(raw.content, at.at("content")))
 						: NOTICE_WORDS.agentSaidWhy(
-								f.string(raw.content, `${at}.content`),
+								f.string(raw.content, at.at("content")),
 								why,
 							),
 				detail: undefined,
@@ -1252,18 +1267,18 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 				type: "said",
 				level: "info",
 				...vcsChange(
-					f.string(raw.kind, `${at}.kind`),
-					f.optionalString(raw.branch, `${at}.branch`),
+					f.string(raw.kind, at.at("kind")),
+					f.optionalString(raw.branch, at.at("branch")),
 				),
 			};
 		case "local_command": {
-			const content = f.string(raw.content, `${at}.content`);
+			const content = f.string(raw.content, at.at("content"));
 			return { type: "local_command", blocks: textBlock(content) };
 		}
 		// A stop hook's round, drawn only when a hook failed: hooks are the
 		// owner's configuration (below), and one that ran well says nothing.
 		case "stop_hook_summary": {
-			const errors = f.optionalStrings(raw.hookErrors, `${at}.hookErrors`);
+			const errors = f.optionalStrings(raw.hookErrors, at.at("hookErrors"));
 			return errors.length === 0
 				? { type: "unused" }
 				: {
@@ -1486,7 +1501,7 @@ function decodeOtherSystem(subtype: string, raw: JsonObject): ClaudeLine {
 function vcsChange(
 	kind: string,
 	branch: string | undefined,
-): { readonly words: NoticeLine; readonly detail: string | undefined } {
+): Pick<Extract<ClaudeLine, { type: "said" }>, "words" | "detail"> {
 	const detail = `vcs_state_changed: ${kind}${branch === undefined ? "" : ` on ${branch}`}`;
 	if (branch === undefined)
 		return { words: NOTICE_WORDS.repositoryChanged(), detail };
@@ -1507,7 +1522,7 @@ function vcsChange(
 /** A system event's `level`, as a notice's: anything but a warning or an error is information. */
 function noticeLevel(
 	value: JsonValue | undefined,
-	at: string,
+	at: Place,
 	f: Fields,
 ): EntryLevel {
 	const level = f.optionalString(value, at);
@@ -1515,45 +1530,45 @@ function noticeLevel(
 }
 
 function decodeStreamEvent(event: JsonObject, f: Fields): StreamEvent {
-	const type = f.string(event.type, "stream_event.event.type");
-	const at = `stream_event.event(${type})`;
+	const type = f.string(event.type, Place.of("stream_event.event.type"));
+	const at = Place.of(`stream_event.event(${type})`);
 	switch (type) {
 		case "message_start": {
-			const message = f.object(event.message, `${at}.message`);
+			const message = f.object(event.message, at.at("message"));
 			return {
 				kind: "message_start",
-				messageId: f.string(message.id, `${at}.message.id`),
+				messageId: f.string(message.id, at.at("message").at("id")),
 			};
 		}
 		case "content_block_start":
 			return {
 				kind: "block_start",
-				index: f.number(event.index, `${at}.index`),
+				index: f.number(event.index, at.at("index")),
 				block: decodeContentBlock(
-					f.object(event.content_block, `${at}.content_block`),
-					`${at}.content_block`,
+					f.object(event.content_block, at.at("content_block")),
+					at.at("content_block"),
 					f,
 				),
 			};
 		case "content_block_delta":
 			return {
 				kind: "delta",
-				index: f.number(event.index, `${at}.index`),
+				index: f.number(event.index, at.at("index")),
 				delta: decodeDelta(
-					f.object(event.delta, `${at}.delta`),
-					`${at}.delta`,
+					f.object(event.delta, at.at("delta")),
+					at.at("delta"),
 					f,
 				),
 			};
 		case "message_stop":
 			return { kind: "message_stop" };
 		case "message_delta": {
-			const usage = f.optionalObject(event.usage, `${at}.usage`);
+			const usage = f.optionalObject(event.usage, at.at("usage"));
 			return {
 				kind: "message_delta",
 				outputTokens: f.optionalNumber(
 					usage?.[CLAUDE_USAGE.output],
-					`${at}.usage.${CLAUDE_USAGE.output}`,
+					at.at("usage").at(CLAUDE_USAGE.output),
 				),
 			};
 		}
@@ -1566,15 +1581,15 @@ function decodeStreamEvent(event: JsonObject, f: Fields): StreamEvent {
 	}
 }
 
-function decodeDelta(delta: JsonObject, at: string, f: Fields): Delta {
-	const type = f.string(delta.type, `${at}.type`);
+function decodeDelta(delta: JsonObject, at: Place, f: Fields): Delta {
+	const type = f.string(delta.type, at.at("type"));
 	switch (type) {
 		case "text_delta":
-			return { kind: "text", text: f.string(delta.text, `${at}.text`) };
+			return { kind: "text", text: f.string(delta.text, at.at("text")) };
 		case "thinking_delta":
 			return {
 				kind: "thinking",
-				text: f.string(delta.thinking, `${at}.thinking`),
+				text: f.string(delta.thinking, at.at("thinking")),
 			};
 		// A tool's input arrives whole in the complete message; a thinking
 		// block's signature and a text's citations are not drawn.
@@ -1589,38 +1604,38 @@ function decodeDelta(delta: JsonObject, at: string, f: Fields): Delta {
 
 function decodeContentBlock(
 	block: JsonObject,
-	at: string,
+	at: Place,
 	f: Fields,
 ): ContentBlock {
-	const type = f.string(block.type, `${at}.type`);
+	const type = f.string(block.type, at.at("type"));
 	switch (type) {
 		case "text":
-			return { kind: "text", text: f.string(block.text, `${at}.text`) };
+			return { kind: "text", text: f.string(block.text, at.at("text")) };
 		case "thinking":
 			return {
 				kind: "thinking",
-				text: f.string(block.thinking, `${at}.thinking`),
+				text: f.string(block.thinking, at.at("thinking")),
 			};
 		case "tool_use":
 			return {
 				kind: "tool_use",
-				id: f.string(block.id, `${at}.id`),
-				name: f.string(block.name, `${at}.name`),
-				input: f.object(block.input, `${at}.input`),
+				id: f.string(block.id, at.at("id")),
+				name: f.string(block.name, at.at("name")),
+				input: f.object(block.input, at.at("input")),
 			};
 		// The advisor (`--advisor`) is a tool the API runs itself: the call and
 		// its answer are both blocks of the assistant's message. Observed from
 		// 2.1.326. Claude Code asks the API for no other such tool in its own
 		// messages, so any other one is still said to be unknown.
 		case "server_tool_use": {
-			const name = f.string(block.name, `${at}.name`);
+			const name = f.string(block.name, at.at("name"));
 			if (name !== "advisor")
 				return { kind: "unknown", key: `content/${type}`, raw: block };
 			return {
 				kind: "tool_use",
-				id: f.string(block.id, `${at}.id`),
+				id: f.string(block.id, at.at("id")),
 				name,
-				input: f.object(block.input, `${at}.input`),
+				input: f.object(block.input, at.at("input")),
 			};
 		}
 		case "advisor_tool_result":
@@ -1639,14 +1654,14 @@ function decodeContentBlock(
  */
 function decodeAdvisorResult(
 	block: JsonObject,
-	at: string,
+	at: Place,
 	f: Fields,
 ): ToolResultBlock {
-	const content = f.object(block.content, `${at}.content`);
-	const type = f.string(content.type, `${at}.content.type`);
+	const content = f.object(block.content, at.at("content"));
+	const type = f.string(content.type, at.at("content").at("type"));
 	const answered = (part: ResultPart, isError = false): ToolResultBlock => ({
 		kind: "tool_result",
-		toolUseId: f.string(block.tool_use_id, `${at}.tool_use_id`),
+		toolUseId: f.string(block.tool_use_id, at.at("tool_use_id")),
 		isError,
 		parts: [part],
 	});
@@ -1654,7 +1669,7 @@ function decodeAdvisorResult(
 		case "advisor_result":
 			return answered({
 				kind: "text",
-				text: f.string(content.text, `${at}.content.text`),
+				text: f.string(content.text, at.at("content").at("text")),
 			});
 		case "advisor_redacted_result":
 			return answered({
@@ -1665,7 +1680,7 @@ function decodeAdvisorResult(
 			return answered(
 				{
 					kind: "text",
-					text: f.string(content.error_code, `${at}.content.error_code`),
+					text: f.string(content.error_code, at.at("content").at("error_code")),
 				},
 				true,
 			);
@@ -1692,21 +1707,24 @@ function decodeAdvisorResult(
  */
 function decodeRanCommand(
 	raw: JsonObject,
-	at: string,
+	at: Place,
 	f: Fields,
 ): Extract<ClaudeLine, { type: "user" }> | undefined {
 	if (raw.local_command_run === undefined) return undefined;
-	const run = f.object(raw.local_command_run, `${at}.local_command_run`);
-	const command = f.string(run.command, `${at}.local_command_run.command`);
-	const args = f.string(run.args, `${at}.local_command_run.args`).trim();
+	const run = f.object(raw.local_command_run, at.at("local_command_run"));
+	const command = f.string(
+		run.command,
+		at.at("local_command_run").at("command"),
+	);
+	const args = f.string(run.args, at.at("local_command_run").at("args")).trim();
 	const source = f.string(
 		raw.local_command_source,
-		`${at}.local_command_source`,
+		at.at("local_command_source"),
 	);
 	return {
 		type: "user",
 		parent: f.parent(raw, "assistant"),
-		uuid: f.optionalString(raw.uuid, `${at}.uuid`),
+		uuid: f.optionalString(raw.uuid, at.at("uuid")),
 		replay: false,
 		authoredByCli: true,
 		content: [
@@ -1725,26 +1743,26 @@ function decodeAssistant(
 	raw: JsonObject,
 	f: Fields,
 ): Extract<ClaudeLine, { type: "assistant" }> {
-	const message = f.object(raw.message, "assistant.message");
+	const message = f.object(raw.message, Place.of("assistant.message"));
 	const usage = messageUsage(message.usage, f);
 	return {
 		type: "assistant",
 		parent: f.parent(raw, "assistant"),
-		uuid: f.optionalString(raw.uuid, "assistant.uuid"),
-		messageId: f.string(message.id, "assistant.message.id"),
+		uuid: f.optionalString(raw.uuid, Place.of("assistant.uuid")),
+		messageId: f.string(message.id, Place.of("assistant.message.id")),
 		content: f
-			.array(message.content, "assistant.message.content")
+			.array(message.content, Place.of("assistant.message.content"))
 			.map((block, index) =>
 				decodeContentBlock(
-					f.object(block, `assistant.message.content[${index}]`),
-					`assistant.message.content[${index}]`,
+					f.object(block, Place.of("assistant.message.content").item(index)),
+					Place.of("assistant.message.content").item(index),
 					f,
 				),
 			),
-		error: f.optionalString(raw.error, "assistant.error"),
-		model: f.optionalString(message.model, "assistant.message.model"),
+		error: f.optionalString(raw.error, Place.of("assistant.error")),
+		model: f.optionalString(message.model, Place.of("assistant.message.model")),
 		contextTokens: contextTokens(usage),
-		cache: cacheSample(usage, f),
+		cache: cacheSaid(usage, f),
 		used:
 			message.usage === undefined || message.usage === null
 				? undefined
@@ -1752,15 +1770,15 @@ function decodeAssistant(
 						counts: claudeCounts(usage.raw),
 						...(usage.raw.speed === "fast" ? { fast: true as const } : {}),
 					},
-		timestamp: f.optionalTime(raw.timestamp, "assistant.timestamp"),
+		timestamp: f.optionalTime(raw.timestamp, Place.of("assistant.timestamp")),
 	};
 }
 
 /** A message's `usage`, as it is counted: undefined where the CLI gave no such count. */
 function messageUsage(value: JsonValue | undefined, f: Fields) {
-	const at = "assistant.message.usage";
+	const at = Place.of("assistant.message.usage");
 	const usage = f.optionalObject(value, at) ?? {};
-	const count = (key: string) => f.optionalNumber(usage[key], `${at}.${key}`);
+	const count = (key: string) => f.optionalNumber(usage[key], at.at(key));
 	return {
 		at,
 		raw: usage,
@@ -1780,35 +1798,18 @@ function contextTokens(usage: MessageUsage): number | undefined {
 		: (input ?? 0) + (write ?? 0) + (read ?? 0) + (output ?? 0);
 }
 
-function cacheSample(
-	{ at, raw: usage, input, write, read, output }: MessageUsage,
+function cacheSaid(
+	{ at, raw: usage, write, read }: MessageUsage,
 	f: Fields,
-): CacheSample | undefined {
+): { readonly ttlSaid: boolean } | undefined {
 	// A provider that reports no cache counts at all says nothing about a cache.
 	if (write === undefined && read === undefined) return undefined;
-	const splitAt = `${at}.${CLAUDE_USAGE.split}`;
-	const given = usage[CLAUDE_USAGE.split];
-	const split = f.optionalObject(given, splitAt);
-	return {
-		inputTokens: input ?? 0,
-		outputTokens: output ?? 0,
-		cacheWriteTokens: write ?? 0,
-		cacheReadTokens: read ?? 0,
-		write5mTokens:
-			split === undefined
-				? undefined
-				: f.optionalNumber(
-						split[CLAUDE_USAGE.write5m],
-						`${splitAt}.${CLAUDE_USAGE.write5m}`,
-					),
-		write1hTokens:
-			split === undefined
-				? undefined
-				: f.optionalNumber(
-						split[CLAUDE_USAGE.write1h],
-						`${splitAt}.${CLAUDE_USAGE.write1h}`,
-					),
-	};
+	const splitAt = at.at(CLAUDE_USAGE.split);
+	const split = f.optionalObject(usage[CLAUDE_USAGE.split], splitAt) ?? {};
+	const kept = [CLAUDE_USAGE.write5m, CLAUDE_USAGE.write1h].map((key) =>
+		f.optionalNumber(split[key], splitAt.at(key)),
+	);
+	return { ttlSaid: kept.some((tokens) => (tokens ?? 0) > 0) };
 }
 
 function contextWindows(
@@ -1816,13 +1817,13 @@ function contextWindows(
 	f: Fields,
 ): Readonly<Record<string, number>> {
 	if (value === undefined || value === null) return {};
-	const models = f.object(value, "result.modelUsage");
+	const models = f.object(value, Place.of("result.modelUsage"));
 	const windows: Record<string, number> = {};
 	for (const [model, usage] of Object.entries(models)) {
-		const path = `result.modelUsage.${model}`;
+		const path = Place.of("result.modelUsage").at(model);
 		const window = f.optionalNumber(
 			f.object(usage, path).contextWindow,
-			`${path}.contextWindow`,
+			path.at("contextWindow"),
 		);
 		if (window !== undefined) windows[model] = window;
 	}
@@ -1836,30 +1837,36 @@ function contextWindows(
  */
 function originKind(raw: JsonObject, f: Fields): string {
 	if (raw.origin === undefined || raw.origin === null) return "human";
-	return f.string(f.object(raw.origin, "user.origin").kind, "user.origin.kind");
+	return f.string(
+		f.object(raw.origin, Place.of("user.origin")).kind,
+		Place.of("user.origin.kind"),
+	);
 }
 
 function decodeUser(
 	raw: JsonObject,
 	f: Fields,
 ): Extract<ClaudeLine, { type: "user" }> {
-	const message = f.object(raw.message, "user.message");
+	const message = f.object(raw.message, Place.of("user.message"));
 	const content = message.content;
 	return {
 		type: "user",
 		parent: f.parent(raw, "user"),
-		uuid: f.optionalString(raw.uuid, "user.uuid"),
-		echoOf: f.optionalString(raw[ECHO_OF_KEY], `user.${ECHO_OF_KEY}`),
+		uuid: f.optionalString(raw.uuid, Place.of("user.uuid")),
+		echoOf: f.optionalString(
+			raw[ECHO_OF_KEY],
+			Place.of("user").at(ECHO_OF_KEY),
+		),
 		replay: raw.isReplay === true,
 		authoredByCli: raw.isSynthetic === true || originKind(raw, f) !== "human",
 		content: (typeof content === "string"
 			? [textBlock(content)]
 			: f
-					.array(content, "user.message.content")
+					.array(content, Place.of("user.message.content"))
 					.map((block, index) =>
 						decodeUserBlock(
-							f.object(block, `user.message.content[${index}]`),
-							`user.message.content[${index}]`,
+							f.object(block, Place.of("user.message.content").item(index)),
+							Place.of("user.message.content").item(index),
 							f,
 						),
 					)
@@ -1882,42 +1889,42 @@ function decodeToolUseResult(
 		Array.isArray(value)
 	)
 		return NO_TOOL_RESULT;
-	const at = "user.tool_use_result";
+	const at = Place.of("user.tool_use_result");
 	const result = f.object(value, at);
-	const text = (key: string) => f.optionalString(result[key], `${at}.${key}`);
+	const text = (key: string) => f.optionalString(result[key], at.at(key));
 	const path = text("filePath");
 	const hunks =
 		result.structuredPatch === undefined || result.structuredPatch === null
 			? []
 			: f
-					.array(result.structuredPatch, `${at}.structuredPatch`)
+					.array(result.structuredPatch, at.at("structuredPatch"))
 					.map((each, index) =>
 						unifiedHunk(
-							f.object(each, `${at}.structuredPatch[${index}]`),
-							`${at}.structuredPatch[${index}]`,
+							f.object(each, at.at("structuredPatch").item(index)),
+							at.at("structuredPatch").item(index),
 							f,
 						),
 					);
 	return {
 		launchedTask:
 			result.status === "async_launched" || result.status === "remote_launched"
-				? (text("agentId") ?? f.string(result.taskId, `${at}.taskId`))
+				? (text("agentId") ?? f.string(result.taskId, at.at("taskId")))
 				: undefined,
 		teammate:
 			result.status === "teammate_spawned"
-				? f.string(result.name, `${at}.name`)
+				? f.string(result.name, at.at("name"))
 				: undefined,
 		stdout: text("stdout"),
 		stderr: text("stderr"),
 		interrupted:
 			result.interrupted === undefined
 				? false
-				: f.boolean(result.interrupted, `${at}.interrupted`),
+				: f.boolean(result.interrupted, at.at("interrupted")),
 		backgroundTask: text("backgroundTaskId"),
 		patch:
 			path === undefined || hunks.length === 0
 				? undefined
-				: { path, hunks: hunks.join("\n") },
+				: { path, unifiedDiff: hunks.join("\n") },
 		persistedPath: text("persistedOutputPath"),
 		answered:
 			result.answers === undefined
@@ -1928,26 +1935,26 @@ function decodeToolUseResult(
 
 function answeredQuestions(
 	result: JsonObject,
-	at: string,
+	at: Place,
 	f: Fields,
 ): AnsweredQuestions {
-	const answers = f.object(result.answers, `${at}.answers`);
+	const answers = f.object(result.answers, at.at("answers"));
 	const annotations =
-		f.optionalObject(result.annotations, `${at}.annotations`) ?? {};
+		f.optionalObject(result.annotations, at.at("annotations")) ?? {};
 	const notes: Record<string, string> = {};
 	for (const [question, annotation] of Object.entries(annotations)) {
-		const path = `${at}.annotations[${JSON.stringify(question)}]`;
+		const path = at.at(`annotations[${JSON.stringify(question)}]`);
 		const note = f.optionalString(
 			f.object(annotation, path).notes,
-			`${path}.notes`,
+			path.at("notes"),
 		);
 		if (note !== undefined && note !== "") notes[question] = note;
 	}
 	return {
 		questions: decodeQuestions(result, at, f),
-		answers: Object.fromEntries(
+		values: Object.fromEntries(
 			Object.entries(answers).map(([question, answer]) => {
-				const path = `${at}.answers[${JSON.stringify(question)}]`;
+				const path = at.at(`answers[${JSON.stringify(question)}]`);
 				return [
 					question,
 					Array.isArray(answer)
@@ -1961,9 +1968,9 @@ function answeredQuestions(
 }
 
 /** One hunk of a `structuredPatch`, as a unified diff writes it. */
-function unifiedHunk(hunk: JsonObject, at: string, f: Fields): string {
-	const n = (key: string) => f.number(hunk[key], `${at}.${key}`);
-	const lines = f.strings(hunk.lines, `${at}.lines`);
+function unifiedHunk(hunk: JsonObject, at: Place, f: Fields): string {
+	const n = (key: string) => f.number(hunk[key], at.at(key));
+	const lines = f.strings(hunk.lines, at.at("lines"));
 	return [
 		`@@ -${n("oldStart")},${n("oldLines")} +${n("newStart")},${n("newLines")} @@`,
 		...lines,
@@ -1972,22 +1979,22 @@ function unifiedHunk(hunk: JsonObject, at: string, f: Fields): string {
 
 function decodeUserBlock(
 	block: JsonObject,
-	at: string,
+	at: Place,
 	f: Fields,
 ): UserBlock | UserBlock[] {
-	const type = f.string(block.type, `${at}.type`);
+	const type = f.string(block.type, at.at("type"));
 	switch (type) {
 		case "text":
-			return textBlock(f.string(block.text, `${at}.text`));
+			return textBlock(f.string(block.text, at.at("text")));
 		case "tool_result":
 			return {
 				kind: "tool_result",
-				toolUseId: f.string(block.tool_use_id, `${at}.tool_use_id`),
+				toolUseId: f.string(block.tool_use_id, at.at("tool_use_id")),
 				isError:
 					block.is_error === undefined
 						? false
-						: f.boolean(block.is_error, `${at}.is_error`),
-				parts: toolResultParts(block.content, `${at}.content`, f),
+						: f.boolean(block.is_error, at.at("is_error")),
+				parts: toolResultParts(block.content, at.at("content"), f),
 			};
 		case "image":
 			return { kind: "image", image: decodeImage(block, at, f) };
@@ -1999,22 +2006,22 @@ function decodeUserBlock(
 /** A tool result's content: a string, or blocks, each read as a message's blocks are. */
 function toolResultParts(
 	content: JsonValue | undefined,
-	at: string,
+	at: Place,
 	f: Fields,
 ): readonly ResultPart[] {
 	if (content === undefined || content === null) return [];
 	if (typeof content === "string") return [{ kind: "text", text: content }];
 	return f.objects(content, at, (block, path): ResultPart => {
-		const type = f.string(block.type, `${path}.type`);
+		const type = f.string(block.type, path.at("type"));
 		switch (type) {
 			case "text":
-				return { kind: "text", text: f.string(block.text, `${path}.text`) };
+				return { kind: "text", text: f.string(block.text, path.at("text")) };
 			case "image":
 				return { kind: "image", image: decodeImage(block, path, f) };
 			case "tool_reference":
 				return {
 					kind: "reference",
-					name: f.string(block.tool_name, `${path}.tool_name`),
+					name: f.string(block.tool_name, path.at("tool_name")),
 				};
 			default:
 				return { kind: "unknown", key: `tool_result/${type}`, raw: block };
@@ -2023,39 +2030,25 @@ function toolResultParts(
 }
 
 /** An image block: its pixels inline (base64), or where they are (url). */
-function decodeImage(block: JsonObject, at: string, f: Fields): ImageRef {
-	const source = f.object(block.source, `${at}.source`);
-	const type = f.string(source.type, `${at}.source.type`);
+function decodeImage(block: JsonObject, at: Place, f: Fields): ImageRef {
+	const source = f.object(block.source, at.at("source"));
+	const type = f.string(source.type, at.at("source").at("type"));
 	switch (type) {
 		case "base64":
-			return {
-				mediaType: f.string(source.media_type, `${at}.source.media_type`),
-				source: {
-					kind: "data",
-					base64: f.string(source.data, `${at}.source.data`),
-				},
-				label: "image",
-			};
-		case "url": {
-			const url = f.string(source.url, `${at}.source.url`);
-			return {
-				mediaType: "image/*",
-				source: { kind: "url", url },
-				label: url,
-			};
-		}
+			return imageOfBytes(
+				f.string(source.media_type, at.at("source").at("media_type")),
+				f.string(source.data, at.at("source").at("data")),
+			);
+		case "url":
+			return imageAtUrl(f.string(source.url, at.at("source").at("url")));
 		// An image the API's file store holds: named by its id, not drawable here.
-		case "file": {
-			const id = f.string(source.file_id, `${at}.source.file_id`);
-			return {
-				mediaType: "image/*",
-				source: { kind: "file", path: id },
-				label: id,
-			};
-		}
+		case "file":
+			return imageAtPath(
+				f.string(source.file_id, at.at("source").at("file_id")),
+			);
 		default:
 			return f.fail(
-				`${at}.source.type`,
+				at.at("source").at("type"),
 				`"base64", "url" or "file", not ${JSON.stringify(type)}`,
 			);
 	}
@@ -2065,17 +2058,26 @@ function decodeResult(
 	raw: JsonObject,
 	f: Fields,
 ): Extract<ClaudeLine, { type: "result" }> {
-	const usage = f.optionalObject(raw.usage, "result.usage");
+	const usage = f.optionalObject(raw.usage, Place.of("result.usage"));
 	return {
 		type: "result",
-		isError: f.boolean(raw.is_error, "result.is_error"),
-		subtype: f.string(raw.subtype, "result.subtype"),
-		durationMs: f.optionalNumber(raw.duration_ms, "result.duration_ms"),
-		result: f.optionalString(raw.result, "result.result"),
-		modelTurns: f.optionalNumber(raw.num_turns, "result.num_turns"),
-		localCommand: f.optionalString(raw.local_command, "result.local_command"),
-		errors: f.optionalStrings(raw.errors, "result.errors"),
-		costUsd: f.optionalNumber(raw.total_cost_usd, "result.total_cost_usd"),
+		isError: f.boolean(raw.is_error, Place.of("result.is_error")),
+		subtype: f.string(raw.subtype, Place.of("result.subtype")),
+		durationMs: f.optionalNumber(
+			raw.duration_ms,
+			Place.of("result.duration_ms"),
+		),
+		result: f.optionalString(raw.result, Place.of("result.result")),
+		modelTurns: f.optionalNumber(raw.num_turns, Place.of("result.num_turns")),
+		localCommand: f.optionalString(
+			raw.local_command,
+			Place.of("result.local_command"),
+		),
+		errors: f.optionalStrings(raw.errors, Place.of("result.errors")),
+		costUsd: f.optionalNumber(
+			raw.total_cost_usd,
+			Place.of("result.total_cost_usd"),
+		),
 		contextWindows: contextWindows(raw.modelUsage, f),
 		usage:
 			usage === undefined
@@ -2083,15 +2085,15 @@ function decodeResult(
 				: {
 						inputTokens: f.optionalNumber(
 							usage[CLAUDE_USAGE.input],
-							`result.usage.${CLAUDE_USAGE.input}`,
+							Place.of(`result.usage.${CLAUDE_USAGE.input}`),
 						),
 						outputTokens: f.optionalNumber(
 							usage[CLAUDE_USAGE.output],
-							`result.usage.${CLAUDE_USAGE.output}`,
+							Place.of(`result.usage.${CLAUDE_USAGE.output}`),
 						),
-						cacheReadTokens: f.optionalNumber(
+						cachedInputTokens: f.optionalNumber(
 							usage[CLAUDE_USAGE.cacheRead],
-							`result.usage.${CLAUDE_USAGE.cacheRead}`,
+							Place.of(`result.usage.${CLAUDE_USAGE.cacheRead}`),
 						),
 					},
 	};
@@ -2181,44 +2183,52 @@ export function fallbackLine(line: string): ClaudeLine | undefined {
  * (Ultra) reports the windows it has, and those are the reading.
  */
 function decodeRateLimit(raw: JsonObject, f: Fields): ClaudeLine {
-	const at = "rate_limit_event.rate_limit_info";
+	const at = Place.of("rate_limit_event.rate_limit_info");
 	const info = f.object(raw.rate_limit_info, at);
 	// The limiting window is named only when the CLI knows it
 	// (`rateLimitType` is optional): an event that names none says nothing
 	// about any one window.
-	const limiting = f.optionalString(info.rateLimitType, `${at}.rateLimitType`);
-	const resetsAt = f.optionalNumber(info.resetsAt, `${at}.resetsAt`);
+	const limiting = f.optionalString(info.rateLimitType, at.at("rateLimitType"));
 	const windows =
 		info.unifiedWindows === undefined
 			? limiting === undefined
 				? []
 				: [[limiting, info, at] as const]
 			: inWindowOrder(
-					Object.entries(f.object(info.unifiedWindows, `${at}.unifiedWindows`)),
+					Object.entries(
+						f.object(info.unifiedWindows, at.at("unifiedWindows")),
+					),
 				).map(([key, value]) => {
-					const path = `${at}.unifiedWindows.${key}`;
+					const path = at.at("unifiedWindows").at(key);
 					return [key, f.object(value, path), path] as const;
 				});
 	return {
 		type: "rate_limit",
-		status: f.optionalString(info.status, `${at}.status`),
-		// Epoch seconds on the wire; milliseconds in the model.
-		resetsAt: resetsAt === undefined ? undefined : resetsAt * 1000,
+		status: f.optionalString(info.status, at.at("status")),
+		resetsAt: resetsAtOf(info, at, f),
 		windows: windows.map(([key, window, path]) => {
 			const utilization = f.optionalNumber(
 				window.utilization,
-				`${path}.utilization`,
+				path.at("utilization"),
 			);
-			const resetsAt = f.optionalNumber(window.resetsAt, `${path}.resetsAt`);
 			return {
 				...claudeWindow(key),
 				// A fraction on the wire; a percentage in the model.
 				usedPercent: utilization === undefined ? undefined : utilization * 100,
-				// Epoch seconds on the wire; milliseconds in the model.
-				resetsAt: resetsAt === undefined ? undefined : resetsAt * 1000,
+				resetsAt: resetsAtOf(window, path, f),
 			};
 		}),
 	};
+}
+
+/** `resetsAt`: epoch seconds on the wire; milliseconds in the model. */
+function resetsAtOf(
+	from: JsonObject,
+	path: Place,
+	f: Fields,
+): number | undefined {
+	const seconds = f.optionalNumber(from.resetsAt, path.at("resetsAt"));
+	return seconds === undefined ? undefined : seconds * 1000;
 }
 
 /**
@@ -2229,33 +2239,33 @@ function decodeRateLimit(raw: JsonObject, f: Fields): ClaudeLine {
 export function decodeSent(line: string): SentLine {
 	const f = new Fields(undefined);
 	const raw = parse(line, f, "sent line");
-	const type = f.string(raw.type, "sent line.type");
+	const type = f.string(raw.type, Place.of("sent line.type"));
 	switch (type) {
 		case "user": {
-			const message = f.object(raw.message, "sent user.message");
-			const uuid = f.optionalString(raw.uuid, "sent user.uuid");
+			const message = f.object(raw.message, Place.of("sent user.message"));
+			const uuid = f.optionalString(raw.uuid, Place.of("sent user.uuid"));
 			const origin = sentOrigin(
-				f.string(raw[ORIGIN_KEY], `sent user.${ORIGIN_KEY}`),
+				f.string(raw[ORIGIN_KEY], Place.of("sent user").at(ORIGIN_KEY)),
 			);
 			const content = message.content;
 			if (typeof content === "string")
 				return { type: "user", uuid, text: content, images: [], origin };
 			const blocks = f
-				.array(content, "sent user.message.content")
+				.array(content, Place.of("sent user.message.content"))
 				.map((each, index): { text: string } | { image: SentImage } => {
-					const at = `sent user.message.content[${index}]`;
+					const at = Place.of("sent user.message.content").item(index);
 					const block = f.object(each, at);
-					switch (f.string(block.type, `${at}.type`)) {
+					switch (f.string(block.type, at.at("type"))) {
 						case "text":
-							return { text: f.string(block.text, `${at}.text`) };
+							return { text: f.string(block.text, at.at("text")) };
 						case "image": {
 							const image = decodeImage(block, at, f);
 							if (!isSentImage(image))
-								return f.fail(`${at}.source.type`, `"base64"`);
+								return f.fail(at.at("source").at("type"), `"base64"`);
 							return { image };
 						}
 						default:
-							return f.fail(`${at}.type`, `"text" or "image"`);
+							return f.fail(at.at("type"), `"text" or "image"`);
 					}
 				});
 			return {
@@ -2269,39 +2279,50 @@ export function decodeSent(line: string): SentLine {
 			};
 		}
 		case "control_request": {
-			const request = f.object(raw.request, "sent control_request.request");
+			const request = f.object(
+				raw.request,
+				Place.of("sent control_request.request"),
+			);
 			return {
 				type: "control_request",
-				controlId: f.string(raw.request_id, "sent control_request.request_id"),
+				controlId: f.string(
+					raw.request_id,
+					Place.of("sent control_request.request_id"),
+				),
 				request:
 					readControl(request, f) ??
 					f.fail(
-						"sent control_request.request.subtype",
+						Place.of("sent control_request.request.subtype"),
 						"a control request DevHub writes",
 					),
 			};
 		}
 		case "control_response": {
-			const response = f.object(raw.response, "sent control_response.response");
+			const response = f.object(
+				raw.response,
+				Place.of("sent control_response.response"),
+			);
 			const requestId = f.string(
 				response.request_id,
-				"sent control_response.response.request_id",
+				Place.of("sent control_response.response.request_id"),
 			);
 			if (
-				f.string(response.subtype, "sent control_response.response.subtype") ===
-				"error"
+				f.string(
+					response.subtype,
+					Place.of("sent control_response.response.subtype"),
+				) === "error"
 			) {
 				return { type: "control_refusal", controlId: requestId };
 			}
 			const inner = f.object(
 				response.response,
-				"sent control_response.response.response",
+				Place.of("sent control_response.response.response"),
 			);
 			// A permission's answer says how it behaves; an elicitation's, what
 			// the person did with it.
 			const key = inner.behavior !== undefined ? "behavior" : "action";
 			const answers: readonly SentAnswer[] = SENT_ANSWERS[key];
-			const path = `sent control_response.response.response.${key}`;
+			const path = Place.of("sent control_response.response.response").at(key);
 			const said = f.string(inner[key], path);
 			const answer = answers.find((each) => each === said);
 			if (answer === undefined) {
@@ -2318,7 +2339,7 @@ export function decodeSent(line: string): SentLine {
 		}
 		default:
 			return f.fail(
-				"sent line.type",
+				Place.of("sent line.type"),
 				`a line DevHub writes, not ${JSON.stringify(type)}`,
 			);
 	}

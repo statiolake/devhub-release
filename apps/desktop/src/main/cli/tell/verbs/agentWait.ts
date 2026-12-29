@@ -4,7 +4,7 @@
  */
 
 import type { AgentId } from "../../../../model/ids.js";
-import { liveLoop } from "../../../../model/agentLoop.js";
+import { loopGoesOn } from "../../../../model/agentLoop.js";
 import { isWhere } from "../../../../model/agentStatus.js";
 import { type AgentWaitUntil } from "../../../../model/verbCards.js";
 import type { Agent } from "../../../../model/agent.js";
@@ -24,10 +24,12 @@ import {
 	newsLine,
 	openRequestsNote,
 	unfollowedTold,
+	type AgentNews,
 	failureKey,
 } from "../words/agent.js";
 import { openAgent, openAgents } from "../agents.js";
 import type { TaskAgent } from "../../../../model/taskAgents.js";
+import { nameAndId } from "../../../../model/idNames.js";
 
 type Ports = Pick<TellPorts, "workspaces" | "drawn" | "conversation" | "moves">;
 
@@ -56,8 +58,8 @@ export function agentWaitVerbs(
 /** When `agent`'s loop comes next: idle now is not done. */
 async function loopOf(ports: Ports, agent: Agent): Promise<number | undefined> {
 	// Not read now: the state it is waited for is the Agent's own.
-	const loop = liveLoop((await readableConversation(ports, agent))?.loopNow());
-	return loop?.paused === undefined ? loop?.next : undefined;
+	const loop = (await readableConversation(ports, agent))?.loopNow();
+	return loopGoesOn(loop) ? loop.next : undefined;
 }
 
 async function wait(
@@ -177,7 +179,8 @@ function waitTargets(
 /**
  * What `agent` has for this caller that it has not read (`TellMemory`):
  * output after its last read while the turn is over, a request it has not
- * been shown, a failure it has not been shown. Nothing: undefined.
+ * been shown, a failure it has not been shown. Nothing: undefined. Of a
+ * conversation that cannot be read now, the Agent's own failure is all there is.
  */
 async function newsOf(
 	ports: Ports,
@@ -185,25 +188,27 @@ async function newsOf(
 	call: TellCall,
 	agent: Agent,
 	until: AgentWaitUntil,
-) {
+): Promise<AgentNews | undefined> {
 	const conversation = await readableConversation(ports, agent);
-	if (conversation === undefined) return undefined;
+	if (!turnReadable(agent)) return undefined;
 	const seen = memory.seen(callerKey(call.caller), agent.id);
-	const entries = conversation.entries();
+	const entries = conversation?.entries() ?? [];
 	const unread = unreadOutput(entries, seen?.cursor);
-	const requests = conversation
-		.requests()
-		.filter((request) => seen?.requests.has(request.id) !== true);
+	const requests = (conversation?.requests() ?? []).filter(
+		(request) => seen?.requests.has(request.id) !== true,
+	);
 	const failure = failureKey(agent, conversation);
 	const newFailure = failure !== undefined && failure !== seen?.failure;
 	// The conversation's own turn, not the Sidebar's status: that is read
 	// a round later, and output streamed in the meantime is not the end.
-	const turn = conversation.turn();
+	const turn = conversation?.turn() ?? null;
 	const over = turn === "none" || turn === "broken";
-	const reasons = [
-		...(until !== "waiting" && over && unread.length > 0 ? ["output"] : []),
-		...(until !== "idle" && requests.length > 0 ? ["request"] : []),
-		...(until !== "waiting" && newFailure ? ["failure"] : []),
+	const reasons: AgentNews["reasons"] = [
+		...(until !== "waiting" && over && unread.length > 0
+			? (["output"] as const)
+			: []),
+		...(until !== "idle" && requests.length > 0 ? (["request"] as const) : []),
+		...(until !== "waiting" && newFailure ? (["failure"] as const) : []),
 	];
 	if (reasons.length === 0) return undefined;
 	return {
@@ -235,7 +240,7 @@ async function waitAny(
 	const deadline = clock.now() + command.timeoutSeconds * 1000;
 	for (;;) {
 		const mark = ports.moves.mark();
-		const ready: NonNullable<Awaited<ReturnType<typeof newsOf>>>[] = [];
+		const ready: AgentNews[] = [];
 		const gone: Pick<TaskAgent, "agentId" | "name">[] = [];
 		for (const target of targets) {
 			const agent = openAgent(ports, target.id);
@@ -251,7 +256,7 @@ async function waitAny(
 			const lines = [
 				...ready.map((one) => newsLine(one)),
 				...gone.map(
-					(one) => `${one.name} (${one.agentId}) はいなくなりました。`,
+					(one) => `${nameAndId(one.name, one.agentId)} はいなくなりました。`,
 				),
 			];
 			return {
@@ -315,7 +320,7 @@ async function waitAll(
 							]),
 					...states.map(
 						(state) =>
-							`${state.reached ? " " : "-"} ${state.name} (${state.agentId}): ${state.status}${openRequestsNote(state.requests)}`,
+							`${state.reached ? " " : "-"} ${nameAndId(state.name, state.agentId)}: ${state.status}${openRequestsNote(state.requests)}`,
 					),
 				].join("\n"),
 				data: { reached, mode: "all", until: command.until, agents: states },

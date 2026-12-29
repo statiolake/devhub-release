@@ -25,6 +25,7 @@
  * only read them.
  */
 
+import type { SidebarSnapshot } from "./appModel.js";
 import { clamp } from "./clamp.js";
 import { byCodeUnit } from "./nameOrder.js";
 import type { BrowserTabId } from "./browserTabId.js";
@@ -45,13 +46,15 @@ import {
   focusedPane,
 } from "./layoutShape.js";
 import { layOutPixels, pathKey, type DividedSplit } from "./layoutPlaces.js";
-import { renderings } from "./layoutRenderings.js";
+import { drawnElsewhere } from "./layoutRenderings.js";
 import {
   pageHeld,
   pageKey,
   type PageKind,
   type PlacedPage,
-  browserTabOfPage,
+  kindPage,
+  type PageName,
+  VIEWS,
 } from "./pageKinds.js";
 
 /**
@@ -136,24 +139,17 @@ export type SurfaceArrangement =
 /**
  * Which child the keyboard belongs to.
  *
- * The other half of the question the page's one word used to answer, and the
- * reason it had to be two: in a split both panes are drawn, and the one the
- * person selected is the Agent — a split is only ever entered by asking for an
- * Agent beside its editor. Reading visibility gave the keys to the editor
- * every time.
- *
- * It used to be two words, `editor` and `page`, and `page` named the Sidebar
- * and the Agent's pane at once, left for the page to sort out. Each is a
- * region of the window's document, so the answer names one of them.
+ * Visibility does not answer it: in a split both panes are drawn, and the one
+ * the person selected is the Agent — a split is only ever entered by asking
+ * for an Agent beside its editor. Each is a region of the window's document,
+ * so the answer names one of them.
  */
 export type KeyboardHalf = "editor" | "agents" | "sidebar";
 
 /** Everything about the arrangement that is not the window's own size. */
 export interface LayoutState {
   readonly titleBar: TitleBarMode;
-  readonly sidebar: {
-    readonly width: number;
-    readonly collapsed: boolean;
+  readonly sidebar: SidebarSnapshot & {
     /**
      * The page is floating the expanded Sidebar over the content: compact
      * mode under the pointer, or the moment it lands as compact mode is
@@ -166,9 +162,13 @@ export interface LayoutState {
   readonly keyboard: KeyboardHalf;
 }
 
-export interface LayoutInput {
+/** The window as its columns and bars are laid out from. */
+export interface LaidWindow {
   readonly windowSize: Size;
   readonly state: LayoutState;
+}
+
+export interface LayoutInput extends LaidWindow {
   /** Whether a question is standing: it covers the window. */
   readonly picker: boolean;
   /**
@@ -339,7 +339,7 @@ export function sidebarColumnWidth(state: LayoutState): number {
  * edge; without it the Sidebar keeps that band clear at its own top instead
  * and the area is the whole window's height.
  */
-export function surfaceRect(windowSize: Size, state: LayoutState): LayoutRect {
+export function surfaceRect({ windowSize, state }: LaidWindow): LayoutRect {
   const bar = state.titleBar === "shown" ? TITLE_BAR_HEIGHT : 0;
   const x = sidebarColumnWidth(state);
   return {
@@ -358,16 +358,13 @@ export function surfaceRect(windowSize: Size, state: LayoutState): LayoutRect {
  * cards as from the window's edge. Always there, so nothing above it
  * changes size with what has the keys.
  */
-export function statusBarRect(
-  windowSize: Size,
-  state: LayoutState,
-): LayoutRect {
-  const above = surfaceRect(windowSize, state);
+export function statusBarRect(window: LaidWindow): LayoutRect {
+  const above = surfaceRect(window);
   return {
     x: above.x,
     y: above.y + above.height - PANE_INSET / 2,
     width: above.width,
-    height: Math.min(STATUS_BAR_HEIGHT, windowSize.height),
+    height: Math.min(STATUS_BAR_HEIGHT, window.windowSize.height),
   };
 }
 
@@ -415,7 +412,7 @@ export function statusPage(input: LayoutInput): string | undefined {
  * does not change, so the editor and the Agent keep their rectangles to the
  * pixel.
  */
-export function sidebarRect(windowSize: Size, state: LayoutState): LayoutRect {
+export function sidebarRect({ windowSize, state }: LaidWindow): LayoutRect {
   const band = TITLE_BAR_HEIGHT;
   const column = sidebarColumnWidth(state);
   const width =
@@ -446,10 +443,7 @@ export function sidebarRect(windowSize: Size, state: LayoutState): LayoutRect {
  * rest. A tooltip is only ever about a row in this column, so this is the line
  * no tooltip may be placed across (`tooltipRect`).
  */
-export function sidebarTrailingEdge(
-  windowSize: Size,
-  state: LayoutState,
-): number {
+export function sidebarTrailingEdge({ windowSize, state }: LaidWindow): number {
   const column = sidebarColumnWidth(state);
   if (state.sidebar.overlay !== true) return column;
   return Math.max(
@@ -470,21 +464,20 @@ export function sidebarTrailingEdge(
  */
 export function sidebarOverlayHolds(
   point: Point,
-  windowSize: Size,
-  state: LayoutState,
+  window: LaidWindow,
   tooltip: TooltipPlacement | undefined,
 ): boolean {
-  const view = sidebarRect(windowSize, state);
+  const view = sidebarRect(window);
   const card: LayoutRect = {
     ...view,
-    width: Math.min(view.width, Math.round(state.sidebar.width)),
+    width: Math.min(view.width, sidebarTrailingEdge(window)),
   };
   if (within(point, card)) return true;
   return (
     tooltip !== undefined &&
     within(
       point,
-      tooltipRect(windowSize, tooltip, sidebarTrailingEdge(windowSize, state)),
+      tooltipRect(window.windowSize, tooltip, sidebarTrailingEdge(window)),
     )
   );
 }
@@ -513,7 +506,7 @@ function treeChild(input: LayoutInput, editorKey: string): ChildIdentity {
     tree === undefined ||
     layout === undefined ||
     pane === undefined ||
-    renderings(layout).get(pane.id)?.kind !== "live"
+    drawnElsewhere(layout).has(pane.id)
   )
     return own;
   return pageOfPane(tree.workspaceId, pane);
@@ -545,10 +538,7 @@ export function tooltipRoom(windowSize: Size): Size {
  * one is a box over the next: the thing a person's pointer is already moving
  * towards is covered by the answer to what they just pointed at, and they have
  * to dodge it to click. Out to the side there is an editor, which is the one
- * direction in this window with room to spare. It used to be a question the
- * row answered — beside a glyph on the rail, under a line of text in the
- * expanded column — and the expanded column's answer was the one that covered
- * the next row.
+ * direction in this window with room to spare.
  *
  * Two rules, in order:
  *
@@ -570,7 +560,7 @@ export function tooltipRoom(windowSize: Size): Size {
  * **Outside the Sidebar, and never over its rows.** Given the Sidebar's
  * visible trailing edge (`column`, see `sidebarTrailingEdge`), the box starts
  * past it, whatever inside the row it is about — an Issue mark half way along
- * a row used to put its sentence over the rest of that row and the rows below.
+ * a row would put its sentence over the rest of that row and the rows below.
  * There is no flip then: the leading side is the rows. Only the window's own
  * edge can bring it back over them, in a window too narrow for both.
  */
@@ -685,7 +675,7 @@ function agentsVisible(state: LayoutState): boolean {
  */
 export function windowRegions(input: LayoutInput): readonly PlacedChild[] {
   const { windowSize, state } = input;
-  const editorRect = surfaceRect(windowSize, state);
+  const editorRect = surfaceRect(input);
   const children: PlacedChild[] = [
     {
       identity: { kind: "shell" },
@@ -694,14 +684,14 @@ export function windowRegions(input: LayoutInput): readonly PlacedChild[] {
     },
     {
       identity: { kind: "sidebar" },
-      rect: sidebarRect(windowSize, state),
+      rect: sidebarRect(input),
       visible: true,
     },
     // The Orchestrator's row before a Workspace is open at its folder: its
     // board and Start. Every Agent is at its pane, a page of a tree.
     {
       identity: { kind: "agents" },
-      rect: surfaceRect(windowSize, state),
+      rect: surfaceRect(input),
       visible: agentsVisible(state),
     },
   ];
@@ -752,7 +742,7 @@ export function windowRegions(input: LayoutInput): readonly PlacedChild[] {
     const tree = treeRegions.get(workspaceId);
     children.push({
       identity: { kind: "editor", workspaceId },
-      rect: tree?.rect ?? surfaceRect(windowSize, state),
+      rect: tree?.rect ?? surfaceRect(input),
       visible: tree?.visible === true,
     });
   }
@@ -830,11 +820,11 @@ function pageRegions(
   if (layout === undefined) return [];
   const dividing = dividingIn(input, tree.workspaceId);
   const panes = treePanes(layout, rect, dividing);
-  const rendered = renderings(layout);
+  const elsewhere = drawnElsewhere(layout);
   const out: PlacedChild[] = [];
   layout.tabs.forEach((tab, index) => {
     for (const pane of panesOfTab(tab)) {
-      if (rendered.get(pane.id)?.kind !== "live") continue;
+      if (elsewhere.has(pane.id)) continue;
       const at = panes[index]!.panes.get(pane.id);
       out.push({
         identity: pageOfPane(tree.workspaceId, pane),
@@ -842,8 +832,8 @@ function pageRegions(
         visible:
           treeVisible &&
           index === layout.active &&
-          at !== undefined &&
-          (tab.zoomed === undefined || tab.zoomed === pane.id),
+          // A pane a zoom hides has no place.
+          at !== undefined,
       });
     }
   });
@@ -858,8 +848,7 @@ export function pageOfPane(
   return {
     kind: "page",
     workspaceId,
-    of: pane.of,
-    page: pageHeld(pane),
+    ...kindPage(pane.of, pageHeld(pane)),
     pane: pane.id,
   };
 }
@@ -875,8 +864,8 @@ export function pageOfPane(
  */
 export function regionPage(
   identity: Extract<ChildIdentity, { readonly kind: "page" }>,
-): string {
-  return identity.of === "browser" ? identity.pane : identity.page;
+): PageName {
+  return VIEWS[identity.of] ? identity.pane : identity.page;
 }
 
 /** The browser tab a region shows, by its number; none for any other region. */
@@ -884,8 +873,20 @@ export function browserTabNumber(
   identity: ChildIdentity,
 ): BrowserTabId | undefined {
   return identity.kind === "page" && identity.of === "browser"
-    ? browserTabOfPage(identity.page)
+    ? identity.page
     : undefined;
+}
+
+/** Whether a region shows tab `tab` of the Workspace's browser. */
+export function showsBrowserTab(
+  identity: ChildIdentity,
+  at: { readonly workspaceId: WorkspaceId; readonly tab: BrowserTabId },
+): boolean {
+  return (
+    identity.kind === "page" &&
+    identity.workspaceId === at.workspaceId &&
+    browserTabNumber(identity) === at.tab
+  );
 }
 
 /**

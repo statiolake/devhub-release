@@ -19,8 +19,8 @@
  *
  * **Positions are DevHub's**, the Editor's: one-based lines, one-based
  * columns counting UTF-16 code units, a range's end exclusive (Monaco's
- * `IPosition`/`IRange`). LSP's are zero-based; `@devhub/api/std/lsp`
- * converts.
+ * `IPosition`/`IRange`). LSP's, which `languages` carries as they are, are
+ * zero-based.
  *
  * **Files are named in the part's own place**: a `toolchain` part names
  * the container's paths, a `machine` part the machine's, and DevHub maps
@@ -876,14 +876,21 @@ export interface Editor {
   documents(): Promise<readonly DocumentInfo[]>;
   /**
    * The buffer's text, else the file's (`version` then `undefined`), read as
-   * the Editor would open it. The whole of it, or it rejects with why: a file
+   * the Editor would open it. A buffer's is its lines, every one ended, the
+   * last one too, and that is the text its version, its edits and its changes
+   * count: applying what `onDidChange` tells to it keeps it. `finalLineEnd`
+   * says whether the file has the last line's end: not when it is empty, nor
+   * when it was read without one and `editor.fix_end_of_line` is off. A file
+   * with no buffer is told as it is on the disk. The whole of it, or it rejects with why: a file
    * that is not in the Workspace's folder, or with no buffer and not there,
    * over 256 MiB, or binary or in no encoding the Editor reads.
    * `editor.read`.
    */
-  read(
-    file: string,
-  ): Promise<{ readonly text: string; readonly version: number | undefined }>;
+  read(file: string): Promise<{
+    readonly text: string;
+    readonly version: number | undefined;
+    readonly finalLineEnd: boolean;
+  }>;
   /**
    * One undo step. Rejects when the buffer is not at `at.version`, or is
    * read-only (E21). `editor.write`.

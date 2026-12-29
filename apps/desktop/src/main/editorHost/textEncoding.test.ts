@@ -140,7 +140,7 @@ describe("encodeText", () => {
 		expect(encodeText("一\n二😀", "shift_jis", false)).toEqual({
 			kind: "refused",
 			reason:
-				"Shift_JIS で書けない文字「😀」（U+1F600、2 行 2 列）があるため書き込みません",
+				"Shift_JIS で書けない文字「😀」（U+1F600、2 行目、2 列目）があるため書き込みません",
 		});
 		// iconv-lite would write `?` for `¬` (CP932 has only the full-width ￢).
 		expect(encodeText("¬", "shift_jis", false).kind).toBe("refused");

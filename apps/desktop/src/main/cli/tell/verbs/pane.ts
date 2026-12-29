@@ -2,7 +2,7 @@
  * `pane …` and `term …`: the panes of DevHub's window and their terminals.
  */
 
-import type { TellCommand } from "../command.js";
+import type { TellCommand, PaneVerb } from "../command.js";
 import type { PaneCommandName } from "../../../../model/paneCommands.js";
 import type { PaneActor, PaneCaller } from "../../../pane/paneCall.js";
 import type { TellCall, VerbTable } from "../call.js";
@@ -13,9 +13,7 @@ import { Refusal } from "../../../../model/refusal.js";
 
 type Ports = Pick<TellPorts, "panes" | "orchestrator">;
 
-export function paneVerbs(
-	ports: Ports,
-): VerbTable<"pane" | "pane-read" | "term" | "term-read"> {
+export function paneVerbs(ports: Ports): VerbTable<PaneVerb> {
 	return {
 		pane: (command, call) => pane(ports, call, command),
 		"pane-read": (command, call) => pane(ports, call, command),
@@ -24,10 +22,7 @@ export function paneVerbs(
 	};
 }
 
-type PaneLineCommand = Extract<
-	TellCommand,
-	{ verb: "pane" | "pane-read" | "term" | "term-read" }
->;
+type PaneLineCommand = Extract<TellCommand, { verb: PaneVerb }>;
 
 /**
  * Who asks a `pane` / `term` line, as the pane service tells callers apart:
@@ -57,10 +52,18 @@ export function paneCaller(
 			: { selfTty: command.tty }),
 		...(command.stdin === undefined ? {} : { stdin: command.stdin }),
 		...(command.cwd === undefined ? {} : { cwd: command.cwd }),
-		...(caller?.gone === undefined ? {} : { gone: caller.gone }),
+		...(caller?.asker === undefined ? {} : { asker: caller.asker }),
 		...(caller?.proof === undefined ? {} : { proof: caller.proof }),
 	};
 }
+
+/** Which command a line of `pane …` / `term …` is. */
+const PANE_WORDS: Readonly<Record<PaneLineCommand["verb"], PaneCommandName>> = {
+	pane: "pane",
+	"pane-read": "pane",
+	term: "term",
+	"term-read": "term",
+};
 
 /** `pane …` / `term …`, for whoever asks: guarded for any caller but the person. */
 async function pane(
@@ -68,9 +71,7 @@ async function pane(
 	call: TellCall,
 	command: PaneLineCommand,
 ): Promise<TellAnswer> {
-	const name: PaneCommandName = command.verb.startsWith("pane")
-		? "pane"
-		: "term";
+	const name: PaneCommandName = PANE_WORDS[command.verb];
 	const { declined, ...answer } = await ports.panes.runWords(
 		name,
 		command.words,

@@ -5,11 +5,9 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { scratchModel } from "./workspaces.testKit.js";
+import { scratchModel, localWorkspace } from "./workspaces.testKit.js";
 import { hydrateModel } from "./stateProjection.js";
-import { Workspace } from "./workspace.js";
 import { workspaceId } from "./ids.js";
-import { workspaceLocation } from "./location.js";
 import { stateFromSnapshot } from "./state.testKit.js";
 
 describe("Keep awake", () => {
@@ -31,10 +29,7 @@ describe("Keep awake", () => {
     const state = stateFromSnapshot(m.snapshot());
     const restored = hydrateModel(
       JSON.parse(JSON.stringify(state)) as typeof state,
-      new Workspace(
-        workspaceId("550e8400-e29b-41d4-a716-4466554400ff"),
-        workspaceLocation({ kind: "local", path: "/x" }),
-      ),
+      localWorkspace("/x", workspaceId("550e8400-e29b-41d4-a716-4466554400ff")),
     );
     expect(restored.snapshot().keepAwake).toBe(false);
   });

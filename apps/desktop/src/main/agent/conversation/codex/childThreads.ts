@@ -19,6 +19,12 @@ import {
 	isSpawn,
 } from "../../../../model/conversation.js";
 
+/** An item, by its thread too: what Codex says of one names both. */
+export interface ItemOfThread {
+	readonly threadId: string;
+	readonly itemId: string;
+}
+
 /** The entry of an item: by its thread too, since a child thread numbers its items afresh. */
 export function itemEntryId(threadId: string, itemId: string): EntryId {
 	return entryId(`${threadId}/${itemId}`);

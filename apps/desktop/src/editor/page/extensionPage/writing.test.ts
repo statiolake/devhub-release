@@ -41,34 +41,35 @@ const TABLE: PageNode = {
 const CODE: PageNode = {
   type: "codeView",
   id: "code",
-  content: { text: "a" },
-} as unknown as PageNode;
-const diff = (value = "", id = "c1"): PageNode =>
-  ({
-    type: "diffView",
-    id: "diff",
-    layout: "inline",
-    composer: {
-      id,
-      line: 1,
-      side: "new",
-      value,
-      change: "wrote",
-      submit: { name: "submit", label: "Submit" },
-      cancel: { name: "cancel", label: "Cancel" },
-    },
-  }) as unknown as PageNode;
+  source: { text: "a" },
+};
+const diff = (value = "", id = "c1"): PageNode => ({
+  type: "diffView",
+  id: "diff",
+  layout: "inline",
+  old: { text: "a" },
+  new: { text: "b" },
+  composer: {
+    id,
+    line: 1,
+    side: "new",
+    value,
+    change: "wrote",
+    submit: { name: "submit", label: "Submit" },
+    cancel: { name: "cancel", label: "Cancel" },
+  },
+});
 
 /** One run of the UI host: what it is told, and its part's renders. */
 function aHost() {
-  const heard = new Map<string, (params: never) => void>();
+  const heard = new Map<string, (params: unknown) => void>();
   const told: string[] = [];
   const state = { closed: false };
   const rpc = fakeOf<RpcPeer>("RpcPeer", {
     get closed() {
       return state.closed;
     },
-    on: (method: string, listener: (params: never) => void) => {
+    on: (method: string, listener: (params: unknown) => void) => {
       heard.set(method, listener);
     },
     notify: (_method: string, params: unknown) => {
@@ -92,7 +93,7 @@ function aHost() {
     rpc,
     told,
     render: (regions: readonly PageNode[]) =>
-      heard.get("page/render")?.({ surfacePage: "p", regions } as never),
+      heard.get("page/render")?.({ surfacePage: "p", regions }),
     end: () => {
       state.closed = true;
     },

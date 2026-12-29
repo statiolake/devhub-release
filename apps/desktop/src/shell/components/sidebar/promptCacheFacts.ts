@@ -1,6 +1,8 @@
+import { MINUTE_MS } from "../../../model/clock";
 import { formatRate } from "../../../model/tokenFigures";
 import type { PromptCacheWire } from "../../../ipc/appShell";
 import { timeLength, tokenCount } from "../../../model/amounts";
+import { promptCacheLeft } from "../../../model/usage";
 import type { RowFact } from "./rowDescription";
 
 /** Below this share of its TTL left, the cache line is drawn in the waiting colour. */
@@ -8,7 +10,7 @@ const LOW_FRACTION = 0.2;
 
 /** Time left as a countdown says it: never less than there is, in minutes until the last one. */
 export function timeLeft(ms: number): string {
-  const unit = ms <= 60_000 ? 1_000 : 60_000;
+  const unit = ms <= MINUTE_MS ? 1_000 : MINUTE_MS;
   return timeLength(Math.ceil(ms / unit) * unit);
 }
 
@@ -30,7 +32,7 @@ export function promptCacheFacts(
       : `ヒット ${formatRate(cache.hitRatio)}`,
     `ミス ${cache.misses}`,
   ].filter((part): part is string => part !== undefined);
-  const left = cache.expiresAt === undefined ? 0 : cache.expiresAt - now;
+  const left = promptCacheLeft(cache, now) ?? 0;
   if (left > 0) {
     const low = left < cache.ttlSeconds * 1000 * LOW_FRACTION;
     const lifetime = `TTL ${timeLength(cache.ttlSeconds * 1000)}${cache.ttlKnown ? "" : "（推定）"}`;

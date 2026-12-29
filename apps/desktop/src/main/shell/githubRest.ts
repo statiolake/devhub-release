@@ -23,7 +23,7 @@
  * - a `retry-after` is waited out; an exhausted primary limit
  *   (`x-ratelimit-remaining: 0`) waits for `x-ratelimit-reset`; a secondary
  *   limit said without either waits at least a minute, doubling each time it
- *   is hit again (up to `REST_MAX_BACKOFF_MS`), and success forgets it. While it
+ *   is hit again (up to `GITHUB_MAX_BACKOFF_MS`), and success forgets it. While it
  *   waits, a request is refused at once with when it may go again — never
  *   queued for minutes, never sent;
  * - every answer's rate headers feed what the board shows
@@ -44,11 +44,11 @@
 
 import { later } from "../../model/later.js";
 import { limitLength } from "../../model/amounts.js";
-import { holdOn, usedUp } from "../../model/githubBudget.js";
+import { usedUp, rateSpent } from "../../model/githubBudget.js";
 import {
 	answeredWith,
 	answerUnreadable,
-	credentialsRefused,
+	refusedWith,
 	type GitHubUnavailable,
 	isRateRefusal,
 	limitReached,
@@ -58,18 +58,22 @@ import {
 	refusalSentence,
 	GITHUB_API,
 	GITHUB_TIMEOUT_MS,
-	gitHubBudgets,
+	heldUntil,
 	noteHold,
 	refuseWhileHeld,
 	gitHubHeaders,
+	GITHUB_PAGE,
 } from "./githubHttp.js";
+import { KeptByKey } from "../../model/keptByKey.js";
 import type { ProjectReference } from "../../model/projectRef.js";
 import type { IssueReference } from "../../model/github.js";
+import { oneAtATime } from "../../model/inTurn.js";
+import { withoutQuery } from "../../model/urlText.js";
 
 /** The least a secondary limit said without `retry-after` is waited out. */
 export const SECONDARY_BACKOFF_MS = 60_000;
-/** The most it is backed off to. */
-export const REST_MAX_BACKOFF_MS = 15 * 60_000;
+/** The longest GitHub is left alone after it refused or failed. */
+export const GITHUB_MAX_BACKOFF_MS = 15 * 60_000;
 /** The most requests sent in a minute, whoever asks. */
 export const REST_PER_MINUTE = 300;
 /** The least time between two writes (GitHub: "at least one second"). */
@@ -146,7 +150,7 @@ export class GitHubRest {
 	readonly #sleep: (ms: number) => Promise<void>;
 	readonly #maxConcurrent: number;
 	readonly #perMinute: number;
-	readonly #cache = new Map<string, Entry>();
+	readonly #cache = new KeptByKey<Entry>(MAX_ENTRIES);
 	/** How many pages the last paged read of a first URL had. */
 	readonly #pageCounts = new Map<string, number>();
 	#inFlight = 0;
@@ -157,7 +161,7 @@ export class GitHubRest {
 	#sent = 0;
 	#notModified = 0;
 	/** The writes, one after another; when the last was sent. */
-	#writing: Promise<unknown> = Promise.resolve();
+	readonly #inTurn = oneAtATime();
 	#lastWriteAt: number | undefined;
 
 	constructor(options: GitHubRestOptions = {}) {
@@ -263,7 +267,7 @@ export class GitHubRest {
 					...entry,
 					...(notBefore === undefined ? {} : { notBefore }),
 				};
-				this.#remember(url, kept);
+				this.#cache.set(url, kept);
 				noteGitHubCall("rest", undefined, now);
 				return unchanged(entry);
 			}
@@ -283,7 +287,7 @@ export class GitHubRest {
 				...(next === undefined ? {} : { next }),
 				...(notBefore === undefined ? {} : { notBefore }),
 			};
-			this.#remember(url, fresh);
+			this.#cache.set(url, fresh);
 			noteGitHubCall("rest", undefined, now);
 			return {
 				body,
@@ -310,12 +314,7 @@ export class GitHubRest {
 		token: string,
 		body?: unknown,
 	): Promise<unknown> {
-		const run = this.#writing.then(
-			() => this.#writeOne(method, path, token, body),
-			() => this.#writeOne(method, path, token, body),
-		);
-		this.#writing = run.catch(() => undefined);
-		return run;
+		return this.#inTurn(() => this.#writeOne(method, path, token, body));
 	}
 
 	async #writeOne(
@@ -379,10 +378,6 @@ export class GitHubRest {
 		},
 	): Promise<Response> {
 		const entry = request.entry;
-		const controller = new AbortController();
-		const timer = setTimeout(() => {
-			controller.abort();
-		}, GITHUB_TIMEOUT_MS);
 		this.#sent += 1;
 		this.#sentAt.push(this.#now());
 		try {
@@ -401,12 +396,12 @@ export class GitHubRest {
 				...(request.body === undefined
 					? {}
 					: { body: JSON.stringify(request.body) }),
-				signal: controller.signal,
+				// The answer's body too: one that stalls must fail, not hold a
+				// place among the requests (`#slot`).
+				signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
 			});
 		} catch (error: unknown) {
 			throw this.#failed(notReached(error), this.#now());
-		} finally {
-			clearTimeout(timer);
 		}
 	}
 
@@ -447,19 +442,17 @@ export class GitHubRest {
 	): Promise<GitHubUnavailable> {
 		const said = await refusalSentence(response);
 		const status = response.status;
-		const where = url.startsWith(this.#base)
+		const asked = url.startsWith(this.#base)
 			? url.slice(this.#base.length)
 			: url;
-		if (status === 401) return credentialsRefused(status);
-		const answered = answeredWith(status, said, where.split("?")[0] ?? where);
+		const where = withoutQuery(asked);
 		if (!isRateRefusal(status, response.headers, said))
-			return status === 403 && said === undefined
-				? credentialsRefused(status)
-				: answered;
+			return refusedWith(status, said, where);
+		const answered = answeredWith(status, said, where);
 		// What the answer itself says to wait for; one that does not is
 		// waited out longer each time in a row.
 		const { rate } = seen;
-		if (rate?.remaining === 0 && rate.resetAt > now)
+		if (rate !== undefined && rateSpent(rate, now))
 			noteHold("rest", usedUp("rest", rate.resetAt));
 		else if (seen.hold === undefined) {
 			noteHold("rest", {
@@ -469,11 +462,11 @@ export class GitHubRest {
 					shown: "GitHub の短い時間あたりの要求数の上限に達しました",
 				},
 			});
-			this.#backoffMs = Math.min(REST_MAX_BACKOFF_MS, this.#backoffMs * 2);
+			this.#backoffMs = Math.min(GITHUB_MAX_BACKOFF_MS, this.#backoffMs * 2);
 		}
 		return limitReached(
 			answered.reason.message,
-			holdOn(gitHubBudgets().rest, now)?.until,
+			heldUntil("rest", now),
 			status,
 			now,
 		);
@@ -498,16 +491,6 @@ export class GitHubRest {
 	#release(): void {
 		this.#inFlight -= 1;
 		this.#waiting.shift()?.();
-	}
-
-	#remember(url: string, entry: Entry): void {
-		this.#cache.delete(url);
-		this.#cache.set(url, entry);
-		while (this.#cache.size > MAX_ENTRIES) {
-			const oldest = this.#cache.keys().next().value;
-			if (oldest === undefined) break;
-			this.#cache.delete(oldest);
-		}
 	}
 }
 
@@ -550,7 +533,7 @@ export async function checkStamps(
 ): Promise<readonly string[]> {
 	const commit = `${repo}/commits/${encodeURIComponent(sha)}`;
 	const read = await Promise.all([
-		get(`${commit}/check-runs?per_page=100`),
+		get(`${commit}/check-runs?per_page=${String(GITHUB_PAGE)}`),
 		get(`${commit}/status`),
 	]);
 	return read.map((one) => one.stamp);

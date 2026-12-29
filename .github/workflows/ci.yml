@@ -11,12 +11,12 @@ name: CI
 #
 #   Test: static checks and unit tests (Linux) ──────────────────────┐
 #   Tools ──┬─> Test: host tools on a baseline CPU (Linux) ──────────┤  in parallel
-#           ├─> Test: desktop tests (macOS) ─────────────────────────┤
-#           └─> Build: DevHub.app (macOS) ──> Test: app (macOS) ─────┘
+#           └─> Test: app and desktop unit tests (macOS) ────────────┘
 #
-# Tools (tools.yml) builds tmux, bash and OpenSSH for the three targets, or
-# takes them from the Actions cache when their inputs are unchanged, and
-# every job that builds the app takes them from it.
+# Tools (tools.yml) builds tmux and bash for the Linux targets, or takes them
+# from the Actions cache when their inputs are unchanged; the macOS job makes
+# its own (.github/actions/mac-tools). It is the run's only macOS job, so that
+# one macOS runner is all the run needs (docs/ci.md).
 #
 # Together the jobs run exactly what `pnpm run check` runs, plus a test build
 # of the app and the app-level tests on it. Nothing here touches the `vscode`
@@ -46,7 +46,7 @@ env:
   CI: "true"
 
 jobs:
-  # The tools this tree bundles, built for this run (tools.yml).
+  # The Linux tools this tree bundles, built for this run (tools.yml).
   tools:
     name: Tools
     if: endsWith(github.repository, '-release')
@@ -162,14 +162,16 @@ jobs:
             "$dir"/node-*/bin/node apps/desktop/scripts/node-permission-probe.mjs
           done
 
-  # The desktop app's tests on the platform it ships for: vitest, and the
-  # terminal tests that load node-pty in DevHub's own Electron.
-  test-desktop:
-    name: "Test: desktop unit tests (macOS)"
+  # Everything that needs a Mac, in one job: one more macOS job is one more
+  # runner GitHub may not have (docs/ci.md). A test build of the app without
+  # the speech recogniser and the zip (the nightly builds and tests those for
+  # real), the tests that start it, then the desktop app's own tests.
+  test-mac:
+    name: "Test: app and desktop unit tests (macOS)"
     needs: tools
     if: endsWith(github.repository, '-release')
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -177,91 +179,39 @@ jobs:
           fetch-depth: 1
 
       - name: Set up Node.js and pnpm
+        id: setup
         uses: ./.github/actions/setup-node-pnpm
 
-      - name: Collect the tools
-        uses: ./.github/actions/collect-tools
-
-      # `test` fetches the binaries DevHub bundles (build:binaries) first: the
-      # tests that need a real tmux or bash run those, never the runner's own.
-      - name: Desktop unit tests (vitest, node-pty under Electron)
-        run: pnpm --filter @devhub/desktop test
-
-  # A test build of the app: only what the app-level tests need. No speech
-  # recogniser and no zip; the nightly builds and tests those for real.
-  build-app:
-    name: "Build: DevHub.app test build (macOS)"
-    needs: tools
-    if: endsWith(github.repository, '-release')
-    runs-on: macos-15
-    timeout-minutes: 60
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Set up Node.js and pnpm
-        uses: ./.github/actions/setup-node-pnpm
-
-      - name: Collect the tools
-        uses: ./.github/actions/collect-tools
+      - name: Put the tools in place
+        id: tools
+        uses: ./.github/actions/mac-tools
 
       - name: Build DevHub.app
         run: scripts/build-app.sh --without-whisper --no-zip
 
-      # One tar rather than the bundle's thousands of files: the artifact
-      # service uploads file by file and drops symlinks and modes, which a
-      # signed app bundle needs.
-      - name: Pack the bundle
-        run: tar -cf dist/DevHub.app.tar -C dist DevHub.app
-
-      - name: Hand the app to the app tests
-        uses: actions/upload-artifact@v4
-        with:
-          name: DevHub-app-test-build
-          path: dist/DevHub.app.tar
-          compression-level: 1
-          retention-days: 1
-          if-no-files-found: error
-
-  # Tests that start the app. A macOS runner has a GUI session, so this is
-  # where the end-to-end suite goes when there is one; today it is the smoke
-  # test: start the bundle under a throwaway profile, make it answer on its
-  # control socket and open a file in its editor.
-  test-app:
-    name: "Test: app (macOS)"
-    needs: build-app
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      # For the test scripts only; the app comes from the build job.
-      - name: Check out source
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Collect the app
-        uses: actions/download-artifact@v4
-        with:
-          name: DevHub-app-test-build
-          path: dist
-
-      - name: Unpack the bundle
-        run: tar -xf dist/DevHub.app.tar -C dist
-
-      # Nothing to install: the terminal of the folder the smoke test opens
-      # runs the tmux inside the bundle (out/tmux), and the test checks that
-      # the server is that tmux.
+      # Tests that start the app. A macOS runner has a GUI session, so this is
+      # where the end-to-end suite goes when there is one; today it is the
+      # smoke test: start the bundle under a throwaway profile, make it answer
+      # on its control socket and open a file in its editor. Nothing to
+      # install: the terminal of the folder it opens runs the tmux inside the
+      # bundle (out/tmux), and the test checks that the server is that tmux.
       - name: Smoke-test the app
         run: scripts/smoke_packaged_app.py dist/DevHub.app
+
+      # vitest, and the Electron suites under DevHub's own Electron. They run
+      # whatever became of the app above: each answers for itself. `test`
+      # fetches the binaries DevHub bundles (build:binaries) first: the tests
+      # that need a real tmux or bash run those, never the runner's own.
+      - name: Desktop unit tests (vitest, node-pty under Electron)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.tools.outcome == 'success' }}
+        run: pnpm --filter @devhub/desktop test
 
   # What the jobs handed each other is of no use once they are done
   # (discard-artifacts). A failed job run again alone finds nothing to
   # collect: run the whole workflow again instead.
   discard:
     name: "Clean up: artifacts of this run"
-    needs: [tools, baseline-cpu, test-desktop, build-app, test-app]
+    needs: [tools, baseline-cpu, test-mac]
     if: always() && endsWith(github.repository, '-release')
     runs-on: ubuntu-latest
     timeout-minutes: 5

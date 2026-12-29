@@ -8,14 +8,20 @@
  * `terminalCommands.ts`; what arranges panes is here.
  */
 
-import type { ClosedPane } from "../shell/recentlyClosed.js";
+import {
+	NEW_TAB_PLACE,
+	tabNumber,
+	tabPlace,
+	actedTab,
+} from "../../model/tabNames.js";
+import type { ClosedPane, RecentlyClosed } from "../shell/recentlyClosed.js";
 import {
 	type AgentId,
 	agentIdWritten,
 	type WorkspaceId,
 } from "../../model/ids.js";
 import type { PageId } from "../../model/pageId.js";
-import type { PaneSize } from "../../model/layoutPlaces.js";
+import { DIRECTION_WORDS, type PaneSize } from "../../model/layoutPlaces.js";
 import type { Clock } from "../../model/clock.js";
 import {
 	CLOSE_ANSWERS,
@@ -29,13 +35,9 @@ import {
 	type Invocation,
 	readArgs,
 } from "../../model/commandLine.js";
-import {
-	grantLabel,
-	grantsOrigin,
-	type TerminalGrant,
-} from "../../model/grants.js";
+import { grantsOrigin, type TerminalGrant } from "../../model/grants.js";
 import { type MoveTo, swapPartner } from "../../model/layoutTree.js";
-import { pageKindWords } from "../../model/pageKinds.js";
+import { agentOnPage, pageKindWords } from "../../model/pageKinds.js";
 import type { WorkspaceLayout } from "../../model/layoutShape.js";
 import {
 	type CloseScope,
@@ -47,20 +49,24 @@ import {
 	type PaneSelector,
 	type SizeSpec,
 	workspaceOf,
+	type ShownPage,
 } from "../../model/paneCommands.js";
-import { Refusal } from "../../model/refusal.js";
-import { terminalAccessLine } from "../../model/terminalAccess.js";
+import { Declined, Refusal } from "../../model/refusal.js";
+import {
+	terminalAccessLine,
+	terminalGrantWords,
+} from "../../model/terminalAccess.js";
 import {
 	findWorkspace,
 	type NamedWorkspace,
 	noDefaultWorkspace,
 	workspaceNameAsRead,
 } from "../../model/workspaceNames.js";
+import type { AskingCommand } from "../cli/controlServer.js";
 import type { PtyServer } from "../pty/ptyServer.js";
 import { type Questions, THE_PERSON } from "../questions/questions.js";
 import { NewPanes, readApart, withFolder } from "./newPanes.js";
 import {
-	actorKey,
 	done,
 	onMachine,
 	type PaneAnswer,
@@ -68,13 +74,14 @@ import {
 	refuseUnproven,
 } from "./paneCall.js";
 import { paneList } from "./paneList.js";
-import { type AskRow, Declined, PaneQuestions } from "./paneQuestions.js";
+import { type AskOf, type AskRow, PaneQuestions } from "./paneQuestions.js";
 import {
 	PaneRights,
 	type PaneRightsPorts,
 	type DoneToAgents,
+	type ActedOnAgent,
 } from "./paneRights.js";
-import { moveText, paneName } from "./paneWords.js";
+import { moveText, paneLabel, paneName } from "./paneWords.js";
 import { PanesNow } from "./panesNow.js";
 import { panesTold } from "./panesTold.js";
 import {
@@ -132,15 +139,28 @@ export interface PaneServicePorts
 	 */
 	showPage(
 		workspaceId: WorkspaceId,
-		page: "terminal" | "browser" | "editor",
+		page: ShownPage,
 		focus: boolean,
 	): Promise<void>;
+	/**
+	 * Settled once the Workspace's tree takes what `asker` does (`act`, in
+	 * words) at once: an Agent being started may have it until the person
+	 * answers, which `asker` is told (`shell/panesWait.ts`).
+	 */
+	free(
+		workspaceId: WorkspaceId,
+		act: string,
+		asker: AskingCommand,
+	): Promise<void>;
 	/** The person closed these pages by their own hand: each can be opened again. */
-	closed(workspaceId: WorkspaceId, pages: readonly ClosedPane[]): void;
+	readonly closed: RecentlyClosed["rememberPages"];
 	/** Every question DevHub puts to the person (`questions/questions.ts`). */
 	readonly questions: Pick<Questions, "act" | "put" | "standing" | "answer">;
 	readonly clock?: Clock;
 }
+
+/** What the person answers to panes about to lose something. */
+type CloseAnswer = "save" | "close" | "cancel";
 
 /**
  * The question before closing what would lose or stop something (the person's
@@ -150,12 +170,12 @@ export interface PaneServicePorts
 function closeQuestion(
 	panes: readonly Pane[],
 	refusals: readonly EndRefusal[],
-) {
+): Pick<AskOf<CloseAnswer>, "question" | "facts" | "rows"> {
 	const closes = closesOf(refusals);
 	const { saves, close } = closeAnswers(closes);
 	const [only] = panes;
 	const says = closeSays(closes);
-	const rows: readonly AskRow<"save" | "close" | "cancel">[] = [
+	const rows: readonly AskRow<CloseAnswer>[] = [
 		...(saves === false
 			? []
 			: [
@@ -215,6 +235,13 @@ function layoutPartner(
 	return layout === undefined ? undefined : swapPartner(layout, pane);
 }
 
+/** What a line does, by its first words (`pane split`), without what it was given. */
+function lineHead({ command, arguments: given }: Invocation): string {
+	return typeof given["action"] === "string"
+		? `${command.name} ${given["action"]}`
+		: command.name;
+}
+
 export class PaneService {
 	/** Who may do what in a pane, and whose each is. */
 	readonly rights: PaneRights;
@@ -246,10 +273,7 @@ export class PaneService {
 	 */
 	async permitOverAgents(
 		asking: PaneCaller,
-		agents: readonly {
-			readonly workspace: NamedWorkspace;
-			readonly agentId: AgentId;
-		}[],
+		agents: readonly Omit<ActedOnAgent, "pane">[],
 		what: (names: string) => string,
 		how: DoneToAgents,
 	): Promise<void> {
@@ -261,7 +285,7 @@ export class PaneService {
 				agentId,
 				pane: this.ports.layout
 					.known(workspace.id)
-					?.find((one) => one.of === "agent" && one.page === agentId),
+					?.find((one) => agentOnPage(one) === agentId),
 			})),
 			what,
 			how,
@@ -302,6 +326,12 @@ export class PaneService {
 			asked,
 		);
 		const caller = onMachine(asked, workspace.machine);
+		if (caller.asker !== undefined)
+			await this.ports.free(
+				workspace.id,
+				`\`${lineHead(invocation)}\` を実行する`,
+				caller.asker,
+			);
 		try {
 			return await this.perform(
 				withFolder(withStdin(request, caller.stdin), caller, workspace),
@@ -371,17 +401,14 @@ export class PaneService {
 				throw new Declined(
 					`${only.id} を閉じてよいか、マスターに尋ねています。まだ何も閉じていません。`,
 				);
-			const word = await this.questions.pick<"save" | "close" | "cancel">(
-				caller,
-				{
-					who: THE_PERSON,
-					workspaceId: workspace.id,
-					about: ids.join(" "),
-					what: "閉じると失われるか止まるものがあるペーンを閉じる",
-					title: `${workspace.name}: ペーンを閉じる`,
-					...closeQuestion(panes, failure.refusals),
-				},
-			);
+			const word = await this.questions.pick<CloseAnswer>(caller, {
+				who: THE_PERSON,
+				workspaceId: workspace.id,
+				about: ids,
+				what: "閉じると失われるか止まるものがあるペーンを閉じる",
+				title: `${workspace.name}: ペーンを閉じる`,
+				...closeQuestion(panes, failure.refusals),
+			});
 			if (word === "cancel")
 				throw new Declined(
 					"何も閉じていません。マスターはペーンを残しました。",
@@ -391,25 +418,23 @@ export class PaneService {
 			const there = ids.filter((id) => known.some((pane) => pane.id === id));
 			const close = (forced: boolean) =>
 				this.ports.layout.close(workspace.id, there, forced, top, alone);
-			if (word === "close") await close(true);
-			else {
+			if (word === "save")
 				for (const { reason } of failure.refusals)
 					await reason.unsaved?.save?.();
-				// Not forced: what was changed since, or not written, is not lost.
-				// What the person was told stops does.
-				await close(false).catch((left: unknown) => {
-					if (
-						!(left instanceof EndRefused) ||
-						left.refusals.some(
-							({ pane, reason }) =>
-								reason.unsaved !== undefined ||
-								!failure.refusals.some((told) => told.pane === pane),
-						)
-					)
-						throw left;
-					return close(true);
-				});
-			}
+			// Unforced first: what came up while the question stood, or was
+			// not written, is not lost. What the person was told goes.
+			const told = ({ pane, reason }: EndRefusal) =>
+				failure.refusals.some(
+					(one) =>
+						one.pane === pane &&
+						(reason.unsaved === undefined ||
+							(word === "close" && one.reason.unsaved !== undefined)),
+				);
+			await close(false).catch((left: unknown) => {
+				if (!(left instanceof EndRefused) || !left.refusals.every(told))
+					throw left;
+				return close(true);
+			});
 		}
 		for (const id of ids) this.ports.owners.forget(id);
 		this.ports.closed(workspace.id, closed);
@@ -419,7 +444,10 @@ export class PaneService {
 	 * What opening the pages of `panes` again needs. A page comes back as a
 	 * tab: where its tab was when the whole tab goes, else after that tab.
 	 */
-	private closedPages(workspaceId: WorkspaceId, panes: readonly Pane[]) {
+	private closedPages(
+		workspaceId: WorkspaceId,
+		panes: readonly Pane[],
+	): ClosedPane[] {
 		const all = this.ports.layout.known(workspaceId) ?? panes;
 		return panes.flatMap((pane) => {
 			const page = this.ports.layout.kinds.closed(workspaceId, pane);
@@ -427,7 +455,7 @@ export class PaneService {
 			const gone = panesOfTab(all, pane.tab).every((one) =>
 				panes.some((each) => each.id === one.id),
 			);
-			return [{ page, label: pane.label, tab: gone ? pane.tab - 1 : pane.tab }];
+			return [{ page, label: pane.label, tab: gone ? pane.tab : pane.tab + 1 }];
 		});
 	}
 
@@ -457,12 +485,22 @@ export class PaneService {
 			return done(`${id} にキーボードを渡しました。`, id);
 		};
 		const moved = async (pane: Pane, to: MoveTo) => {
+			// A tab by its number is the one there now, whatever is asked first.
+			const tab =
+				typeof to === "object" && "tab" in to
+					? this.panes.tabStands(
+							workspace,
+							to.tab,
+							panesOfTab(port.known(ws) ?? [], to.tab),
+						)
+					: undefined;
 			await this.rights.permit(
 				caller,
 				workspace,
 				pane,
 				`ペーンを${moveText(to)}動かす`,
 			);
+			tab?.look();
 			await port.move(ws, pane.id, to);
 			return done(`${pane.id} を${moveText(to)}動かしました。`, pane.id);
 		};
@@ -497,38 +535,48 @@ export class PaneService {
 			case "tab-select":
 				await panesOf();
 				await port.selectTab(ws, request.tab);
-				return done(`タブ ${String(request.tab)} を表示しました。`);
+				return done(
+					request.tab === "next"
+						? "次のタブを表示しました。"
+						: request.tab === "prev"
+							? "前のタブを表示しました。"
+							: `${tabPlace(request.tab)} を表示しました。`,
+				);
 			case "tab-move":
 				await panesOf();
 				await port.moveTab(ws, request.to);
 				return done(
 					typeof request.to === "number"
-						? `画面のタブを ${String(request.to)} 番目にしました。`
+						? `画面のタブを ${String(tabNumber(request.to))} 番目にしました。`
 						: `画面のタブを 1 つ${request.to === "next" ? "先" : "後"}に動かしました。`,
 				);
 			case "tab-join": {
 				const panes = await this.panes.panesOf(workspace);
 				const of = request.of === undefined ? undefined : await one(request.of);
+				const joined = panes.filter((p) => p.tab === request.tab);
+				const tab = this.panes.tabStands(workspace, request.tab, joined);
 				// Its panes all move: each is asked for as a move is.
-				for (const pane of panes.filter((p) => p.tab === request.tab))
-					await this.rights.permit(
-						caller,
-						workspace,
-						pane,
-						`タブ ${String(request.tab)} を別のタブへまとめる`,
+				for (const pane of joined)
+					tab.after(
+						await this.rights.permit(
+							caller,
+							workspace,
+							pane,
+							`${tabPlace(request.tab)} を別のタブへまとめる`,
+						),
 					);
 				await port.joinTab(ws, request.tab, request.side, of?.id);
 				return done(
 					of === undefined
-						? `タブ ${String(request.tab)} を画面のタブの ${request.side} の端に入れました。`
-						: `タブ ${String(request.tab)} を ${of.id} の ${request.side} に入れました。`,
+						? `${tabPlace(request.tab)} を画面のタブの${DIRECTION_WORDS[request.side]}端に入れました。`
+						: `${tabPlace(request.tab)} を${moveText({ beside: of.id, side: request.side })}入れました。`,
 				);
 			}
 			case "focus-choose": {
 				const panes = await panesOf();
 				const what = "移動先のペーンを選ぶ";
 				const labelOf = (pane: Pane) =>
-					`タブ ${String(pane.tab)}: ${paneName(pane)}`;
+					`${tabPlace(pane.tab)}: ${paneName(pane)}`;
 				const told = panesTold(panes, labelOf, workspace.root);
 				const word = await this.questions.pick(caller, {
 					who: this.rights.asker(caller),
@@ -557,11 +605,12 @@ export class PaneService {
 				const tabs = [...new Set(panes.map((each) => each.tab))]
 					.filter((tab) => tab !== pane.tab)
 					.sort((a, b) => a - b);
+				const tabWord = (tab: number) => `t${String(tabNumber(tab))}` as const;
 				const what = `${paneName(pane)}の移動先のタブを選ぶ`;
 				const word = await this.questions.pick(caller, {
 					who: this.rights.asker(caller),
 					workspaceId: ws,
-					about: pane.id,
+					about: [pane.id],
 					what,
 					title: `${workspace.name}: ${what}`,
 					question: `${workspace.name} の${paneName(pane)}を移すタブ`,
@@ -569,17 +618,18 @@ export class PaneService {
 						...tabs.map((tab) => {
 							const held = panes.filter((each) => each.tab === tab);
 							return {
-								word: `t${String(tab)}`,
-								label: `タブ ${String(tab)}: ${held.map(paneName).join(" ")}`,
+								word: tabWord(tab),
+								label: `${tabPlace(tab)}: ${held.map(paneName).join(" ")}`,
 								of: port.kinds.lookOf(ws, held[0]!.of, held[0]!.page),
 							};
 						}),
-						{ word: "new-tab", label: "新しいタブ", english: "New Tab" },
+						{ word: "new-tab", label: NEW_TAB_PLACE, english: "New Tab" },
 					],
 				});
-				const to: MoveTo =
-					word === "new-tab" ? "new-tab" : { tab: Number(word.slice(1)) };
-				return moved(pane, to);
+				if (word === "new-tab") return moved(pane, "new-tab");
+				const tab = tabs.find((one) => tabWord(one) === word)!;
+				this.panes.tabStands(workspace, tab, panesOfTab(panes, tab));
+				return moved(pane, { tab });
 			}
 			case "focus": {
 				const pane = await one(request.pane);
@@ -646,12 +696,15 @@ export class PaneService {
 				return done(`${pane.id} の大きさを変えました。`, pane.id);
 			}
 			case "equalize": {
-				const panes = await panesOf();
-				await this.rights.permitTab(
-					caller,
-					workspace,
-					panesOfTab(panes),
-					"タブのペーンを等分する",
+				const inTab = panesOfTab(await panesOf());
+				const tab = this.panes.tabStands(workspace, undefined, inTab);
+				tab.after(
+					await this.rights.permitTab(
+						caller,
+						workspace,
+						inTab,
+						"タブのペーンを等分する",
+					),
 				);
 				await port.equalize(ws);
 				return done("画面のタブのペーンを等しくしました。");
@@ -675,17 +728,19 @@ export class PaneService {
 			case "broadcast": {
 				const panes = await panesOf();
 				const inTab = panesOfTab(panes, request.tab);
-				await this.rights.permitTab(
-					caller,
-					workspace,
-					inTab,
-					"タブのターミナルへの同時入力を切り替える",
+				// Turned on for the tab they were asked about, never for the one
+				// they went to meanwhile: what they type there would go to all.
+				const tab = this.panes.tabStands(workspace, request.tab, inTab);
+				tab.after(
+					await this.rights.permitTab(
+						caller,
+						workspace,
+						inTab,
+						"タブのターミナルへの同時入力を切り替える",
+					),
 				);
 				const on = await port.broadcast(ws, request.tab, request.to);
-				const which =
-					request.tab === undefined
-						? "画面のタブ"
-						: `タブ ${String(request.tab)}`;
+				const which = actedTab(request.tab);
 				return done(
 					on
 						? `${which} のブロードキャストをオンにしました。1 つのターミナルに打ったものがすべてに送られます。`
@@ -737,17 +792,22 @@ export class PaneService {
 				const pane = await one(request.pane);
 				const all = await panesOf();
 				const closing = closeSet(all, pane, request.scope);
-				if (closing.length === 0)
-					throw new Refusal(
-						`${pane.id} のタブは 1 つだけで、ほかに閉じるものがありません。`,
-					);
+				let asked = false;
 				for (const one of closing)
-					await this.rights.permit(
-						caller,
-						workspace,
-						one,
-						this.rights.closing(one),
-					);
+					if (
+						await this.rights.permit(
+							caller,
+							workspace,
+							one,
+							this.rights.closing(one),
+						)
+					)
+						asked = true;
+				// Unforced, what came up since refuses by itself.
+				if (asked && request.force)
+					for (const one of closing)
+						if (one.program !== undefined)
+							await this.panes.asAsked(workspace, one);
 				await this.closePanes(
 					caller,
 					workspace,
@@ -756,9 +816,10 @@ export class PaneService {
 					request.top,
 					request.alone,
 				);
-				return closing.length === 1
-					? done(`${closing[0]!.id} を閉じました。`, closing[0]!.id)
-					: done(`${closing.map((one) => one.id).join(", ")} を閉じました。`);
+				return done(
+					`${closing.map((one) => one.id).join(", ")} を閉じました。`,
+					closing.length === 1 ? closing[0]!.id : undefined,
+				);
 			}
 			case "share": {
 				if (caller.actor.kind === "agent")
@@ -773,7 +834,7 @@ export class PaneService {
 						`エージェント ${request.with} はいません (devhub --tell agent list で一覧できます)。`,
 					);
 				const pane = await one(request.pane);
-				const agent = actorKey({ kind: "agent", agentId });
+				const agent = { kind: "agent", agentId } as const;
 				this.ports.owners.grant(ws, pane.id, agent);
 				return done(
 					`${this.rights.ownerText(agent)} が ${pane.id} でものを動かしたり止めたりできるようにしました。`,
@@ -790,13 +851,12 @@ export class PaneService {
 				if (changes && caller.actor.kind === "agent") {
 					const wanted = request.set
 						.filter((one) => one.on)
-						.map((one) => `「${grantLabel(one.grant)}」`)
-						.join("と");
+						.map((one) => one.grant);
 					throw new Refusal(
 						`ターミナルの許可を変えられるのはマスターだけです (何も変えていません)。${
-							wanted === ""
+							wanted.length === 0
 								? "変えたいことは、マスターに会話で頼んでください。"
-								: `必要な許可は、マスターに一度こう頼んでください: 「ターミナル${paneName(pane)}でエージェントに${wanted}を許可してください: そのターミナルを選び、ステータスバー右のターミナルの項目でチェックを付けます。」`
+								: `必要な許可は、マスターに一度こう頼んでください: 「${terminalGrantWords(pane.id, paneLabel(pane), wanted)}」`
 						}いまの許可は pane access ${pane.id} (フラグなし) か pane list で見えます。`,
 					);
 				}
@@ -822,12 +882,5 @@ export class PaneService {
 }
 
 function sized(spec: SizeSpec, now: number): PaneSize {
-	switch (spec.kind) {
-		case "cells":
-			return { cells: spec.cells };
-		case "percent":
-			return { percent: spec.percent };
-		case "step":
-			return { cells: Math.max(1, now + spec.cells) };
-	}
+	return "step" in spec ? { cells: Math.max(1, now + spec.step) } : spec;
 }

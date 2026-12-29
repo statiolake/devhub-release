@@ -1,22 +1,7 @@
 /** What is kept of what was drawn (`kept.ts`): how much, and what is made anew. */
 
 import { describe, expect, it, vi } from "vitest";
-import { KeptByKey, KeptDrawings } from "./kept";
-
-describe("Kept", () => {
-  it("lets go of the one unused the longest", () => {
-    const kept = new KeptByKey<number>(2);
-    kept.set("a", 1);
-    kept.set("b", 2);
-    kept.get("a");
-    kept.set("c", 3);
-    expect([kept.get("a"), kept.get("b"), kept.get("c")]).toEqual([
-      1,
-      undefined,
-      3,
-    ]);
-  });
-});
+import { KeptDrawings } from "./kept";
 
 describe("KeptDrawings", () => {
   it("draws a key once, and has it at once from then on", async () => {

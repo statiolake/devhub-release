@@ -7,7 +7,8 @@
 import type { BrowserTabId } from "../model/browserTabId.js";
 import type { WorkspaceId } from "../model/ids.js";
 import type {
-	PageDialogType,
+	PageAddress,
+	PageDialogAsk,
 	DownloadState,
 	ShownBrowser,
 	BrowserHold,
@@ -33,6 +34,7 @@ import {
 	type QuestionAnswerWire,
 	type QuickPickRequestWire,
 } from "./quickPick.js";
+import type { PickedElement } from "../../../../packages/extension-api/devhub.js";
 
 export const NO_COMMENTS_TO = "送信先が決まりません。";
 
@@ -88,15 +90,8 @@ export type BrowserPromptSubject =
  * (`main/browser/pageDialogs.ts`): never a native box. Answered here by the
  * person, or by the Agent whose page it is, whichever comes first.
  */
-export interface BrowserDialogSubject {
+export interface BrowserDialogSubject extends PageDialogAsk {
 	readonly kind: "dialog";
-	readonly dialogType: PageDialogType;
-	/** The site that asks. */
-	readonly origin: string;
-	/** The page's words (empty for `beforeunload` and `resend`). */
-	readonly message: string;
-	/** A prompt's field at first. */
-	readonly defaultText?: string;
 	/** The Agent whose page it is, by name: it may answer it too. */
 	readonly agent?: string;
 }
@@ -122,14 +117,10 @@ export interface BrowserCommentsWire {
 }
 
 /** One comment in the drawer: its number is its pin's. */
-export interface BrowserCommentWire {
+export interface BrowserCommentWire
+	extends Pick<PickedElement, "url" | "title" | "tag" | "text" | "selector"> {
 	readonly id: string;
 	readonly n: number;
-	readonly url: string;
-	readonly title: string;
-	readonly tag: string;
-	readonly text: string;
-	readonly selector: string;
 	readonly comment: string;
 	/**
 	 * `here`: on the page in front and drawn there (its pin is where it is);
@@ -177,10 +168,7 @@ const hostAction = kinds("kind", {
 export type PageHostAction = Taken<typeof hostAction>;
 
 /** A page DevHub already holds, offered while an address is typed. */
-export interface KnownAddressWire {
-	readonly url: string;
-	/** `""` when it is not known. */
-	readonly title: string;
+export interface KnownAddressWire extends PageAddress {
 	/** Another tab is on it, a tab went through it (its Back and Forward), or a tab on it was closed. */
 	readonly from: "open" | "trail" | "closed";
 }

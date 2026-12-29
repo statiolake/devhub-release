@@ -31,10 +31,11 @@
  * every element and its state.
  */
 
+import { keyedPage } from "./pageAbout";
 import { isNowhere } from "./focusAt";
 import type { RegionInstanceWire } from "../../ipc/window";
 import type { WorkspaceId } from "../../model/ids";
-import { pageKey, browserTabOfPage } from "../../model/pageKinds";
+import { kindPage, pageKey } from "../../model/pageKinds";
 import {
   memo,
   useEffect,
@@ -44,7 +45,10 @@ import {
   useState,
 } from "react";
 import type { PlacedChild } from "../../model/windowLayout";
-import { sidebarTrailingEdge } from "../../model/windowLayout";
+import {
+  sidebarTrailingEdge,
+  browserTabNumber,
+} from "../../model/windowLayout";
 import { AppShell } from "../AppShell";
 import { PageBoundary } from "../PageBoundary";
 import { SidebarApp } from "../sidebar/SidebarApp";
@@ -86,6 +90,9 @@ import { editorTreeOptions } from "./editorTree";
 import { StatusPageCard } from "../pageHost/PageHostPages";
 import { documentModel, useModel } from "../model/documentModel";
 import { usePressGuard, Waits } from "./byItself";
+import { monospaceFontOf } from "../../model/fontFamily";
+import type { Size } from "../../model/geometry";
+import { terminalCell } from "../grid/cellFont";
 import { floatLayer } from "./floats";
 import { createPortal } from "react-dom";
 import "./document.css";
@@ -96,6 +103,15 @@ function usePaneZoom(): number {
     ["appearance"],
     (model) => model.appearance?.terminalZoom ?? 1,
   );
+}
+
+/** A terminal pane's cell, in the window's pixels. */
+function useTerminalCell(zoom: number): Size {
+  const font = useModel(
+    ["appearance"],
+    ({ appearance }) => appearance && monospaceFontOf(appearance),
+  );
+  return useMemo(() => terminalCell(font, zoom), [font, zoom]);
 }
 
 /** Which instance each Workspace's pages are in, by the Workspace. */
@@ -136,7 +152,13 @@ function EditorRegion({ instance, workspaceId }: RegionInstanceWire) {
     const stop = mountEditor(own, bridge.editor(instance), {
       instance,
       ...editorTreeOptions(bridge, workspaceId),
-      statusKey: (window) => pageKey(workspaceId, "editor", String(window)),
+      statusKey: (window) =>
+        keyedPage(pageKey(workspaceId, "editor", window), {
+          kind: "page",
+          workspaceId,
+          of: "editor",
+          page: window,
+        }),
       pageCard: (repository, title) => (
         <StatusPageCard
           workspaceId={workspaceId}
@@ -254,10 +276,10 @@ function useBrowserPlaces(): BrowserPlaces | undefined {
       lifted: () =>
         windowLayout(documentModel().get()).state?.sidebar.overlay === true,
     });
-    setBrowserPages((workspaceId, tab) => made.page(workspaceId, tab));
+    setBrowserPages((page) => made.page(page));
     // A browser tab's page is laid over its pane's slot (`slots.ts`).
     const off = watchSlots("browser", (workspaceId, tab, element) => {
-      made.slot(workspaceId, browserTabOfPage(tab), element);
+      made.slot({ workspaceId, tab }, element);
     });
     setPlaces(made);
     return () => {
@@ -311,22 +333,16 @@ const LaidRegion = memo(function LaidRegion({
       if (workspaceId === undefined) return null;
       return (
         <Region child={child}>
-          <PaneApp
-            workspaceId={workspaceId}
-            width={child.rect.width}
-            height={child.rect.height}
-            zoom={zoom}
-          />
+          <PaneApp workspaceId={workspaceId} size={child.rect} zoom={zoom} />
         </Region>
       );
     case "page":
       return (
         <Region child={child} zoom={zoom} leaving={leaving}>
-          <StatusPage.Provider value={key}>
+          <StatusPage.Provider value={keyedPage(key, identity)}>
             <PageApp
               workspaceId={identity.workspaceId}
-              of={identity.of}
-              page={identity.page}
+              {...kindPage(identity.of, identity.page)}
               visible={child.visible}
               // The Workspace's port for its pages, browser and group chat.
               instance={instance}
@@ -440,7 +456,7 @@ export function ShellDocument() {
     browserPages?.place();
   }, [browserPages, regions, size, state]);
 
-  usePaneMotion(regions, layout.input, ghosts);
+  usePaneMotion(regions, layout.input, ghosts, useTerminalCell(zoom));
   // A glance that leaves: its page's region stays, inert, for its leaving
   // over the page that was under it, and then goes. Any other region that
   // goes is gone at once; so is a browser's page, whose picture is a native
@@ -453,7 +469,8 @@ export function ShellDocument() {
   ).filter(
     ({ item, leaving }) =>
       !leaving ||
-      (item.identity.kind === "page" && item.identity.of !== "browser"),
+      (item.identity.kind === "page" &&
+        browserTabNumber(item.identity) === undefined),
   );
 
   const sideInstances = useMemo(
@@ -517,7 +534,7 @@ export function ShellDocument() {
       {state === undefined ? null : (
         <PageBoundary>
           <StatusBar
-            rect={statusBarRect(size, state)}
+            rect={statusBarRect({ windowSize: size, state })}
             page={
               layout.input === undefined ? undefined : statusPage(layout.input)
             }
@@ -538,7 +555,11 @@ export function ShellDocument() {
         <PageBoundary>
           <TooltipApp
             windowSize={size}
-            column={state === undefined ? 0 : sidebarTrailingEdge(size, state)}
+            column={
+              state === undefined
+                ? 0
+                : sidebarTrailingEdge({ windowSize: size, state })
+            }
           />
         </PageBoundary>,
         floatLayer(document),

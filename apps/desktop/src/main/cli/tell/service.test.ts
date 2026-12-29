@@ -4,12 +4,16 @@
  * first. What each verb answers is tested beside it (`verbs/`).
  */
 
+import { hushed } from "../../../model/console.testKit.js";
 import { nextMoment } from "../../../model/waiting.testKit.js";
-import { escalationsShown } from "../../orchestrator/boardWire.testKit.js";
+import {
+	escalationsShown,
+	taskWireOf,
+} from "../../orchestrator/boardWire.testKit.js";
 import { anAgentId, aWorkspaceId } from "../../../model/ids.testKit.js";
 import { taskId, escalationId } from "../../../model/orchestrationIds.js";
 import { escalationState } from "../../../model/escalations.js";
-import { knownItem } from "../../../model/github.testKit.js";
+import { itemAt, knownItem } from "../../../model/github.testKit.js";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetLifecycleForTests, shutdown } from "../../shell/lifecycle.js";
@@ -33,6 +37,7 @@ import {
 } from "./service.testKit.js";
 import { limitReached } from "../../shell/githubHttp.js";
 import { THIS_MACHINE } from "../../../model/machineId.js";
+import type { AgentGrant } from "../../../model/grants.js";
 
 describe("direct talk", () => {
 	it("in direct talk, refuses the orchestrator's acts on the agent and the agent's escalations, and no one else's", async () => {
@@ -123,7 +128,7 @@ describe("the verbs that are the person's alone (their cards' `by`)", () => {
 		const askpass = {
 			verb: "secrets-askpass",
 			prompt: "alice@build.example.com's password: ",
-		} as never;
+		} as const;
 		const terminal = {
 			machine: THIS_MACHINE,
 			agentId: undefined,
@@ -186,13 +191,12 @@ describe("what gives a permission or answers for the person (VerbCard.gives)", (
 		return { ...made, set, approved };
 	};
 
-	const access = (...set: readonly [string, boolean][]) =>
+	const access = (...set: readonly [AgentGrant, boolean][]) =>
 		({
 			verb: "agent-access",
 			agent: "aaaa",
-			settings: false,
 			set: set.map(([grant, on]) => ({ grant, on })),
-		}) as unknown as TellCommand;
+		}) as const;
 
 	const ANSWER = {
 		verb: "agent-answer",
@@ -229,7 +233,7 @@ describe("what gives a permission or answers for the person (VerbCard.gives)", (
 		] as const)
 			for (const caller of [
 				NOT_KNOWN,
-				tellCaller(undefined, THIS_MACHINE, "script"),
+				tellCaller({ origin: undefined, machine: THIS_MACHINE }, "script"),
 			]) {
 				const said = service.run(command, caller);
 				await expect(said, command.verb).rejects.toThrow(says);
@@ -254,10 +258,7 @@ describe("what gives a permission or answers for the person (VerbCard.gives)", (
 			} as TellCommand,
 			KNOWN,
 		);
-		await service.run(
-			{ verb: "secrets-approve", request: "q1" } as never,
-			KNOWN,
-		);
+		await service.run({ verb: "secrets-approve", request: "q1" }, KNOWN);
 		await service.run(ANSWER, KNOWN);
 		await service.run(ANSWER, coordinator);
 		expect({ set, approved }).toEqual({
@@ -346,7 +347,7 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 		await expect(
 			run(["task", "link", "1", "https://github.com/acme/app/pull/43"]),
 		).rejects.toThrow(/を読めませんでした/u);
-		expect(ports.store.tasks()[0]!.issue).toBe(CARD);
+		expect(ports.store.tasks()[0]!.issue).toEqual(itemAt(CARD));
 	});
 
 	it("reads an unread card for a gate, then the gate rule runs on what was read", async () => {
@@ -421,8 +422,7 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 		);
 		expect(error?.message).toContain("トークンのスコープ");
 		expect(error?.message).not.toContain("AAAAAAAAAAAAAAAAAAAAAAAA");
-		const cardsHold = () =>
-			ports.service.board.taskWire(ports.store.task(taskId(1))!).cardsHold;
+		const cardsHold = () => taskWireOf(ports, taskId(1)).cardsHold;
 		const said = () => {
 			expect(cardsHold()).toBe("カード未読");
 			// A notice is for a card that no task has.
@@ -466,7 +466,7 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 			return Promise.resolve();
 		};
 		const service = new TellService(ports, { now: () => 0 }, new TellMemory());
-		ports.service.tasks.newTask({ title: "待つ", issue: CARD });
+		ports.service.tasks.newTask({ title: "待つ", issue: itemAt(CARD) });
 		const answer = await viaSocket(service, gate, agent);
 		// The operation's read; the pass may read the task's cards again
 		// before telling the leader of it (its start_member: "re-read before
@@ -565,10 +565,9 @@ describe("devhub --tell while DevHub quits", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("refuses a change, saying why, and still answers a reading", async () => {
-		const { service } = setup();
-		vi.spyOn(console, "log").mockImplementation(() => undefined);
-		// DevHub held in its shutdown's first step (`shell/lifecycle.ts`).
+	/** DevHub held in its shutdown's first step (`shell/lifecycle.ts`). */
+	const quit = () => {
+		hushed("log");
 		void shutdown(
 			{
 				stopping: [{ name: "held", run: () => new Promise(() => undefined) }],
@@ -579,6 +578,37 @@ describe("devhub --tell while DevHub quits", () => {
 				clock: { after: () => () => undefined },
 			},
 		);
+	};
+
+	it("refuses a change whose cards GitHub gave only after the quit began", async () => {
+		const { service, ports } = setup();
+		const issue = "https://github.com/acme/app/issues/42";
+		let read = 0;
+		ports.readCard = (url) => {
+			read += 1;
+			readBlocked(ports, url);
+			quit();
+			return Promise.resolve();
+		};
+		const parsed = parseTellArguments([
+			"task",
+			"new",
+			"--title",
+			"A",
+			"--issue",
+			issue,
+		]);
+		if (parsed.kind !== "tell") throw new Error(JSON.stringify(parsed));
+		await expect(service.run(parsed.command, undefined)).rejects.toThrow(
+			"DevHub は終了中なので、何も変えていません。",
+		);
+		expect(read).toBe(1);
+		expect(ports.store.tasks()).toEqual([]);
+	});
+
+	it("refuses a change, saying why, and still answers a reading", async () => {
+		const { service } = setup();
+		quit();
 		const parsed = parseTellArguments(["task", "new", "--title", "A"]);
 		if (parsed.kind !== "tell") throw new Error(JSON.stringify(parsed));
 		await expect(service.run(parsed.command, undefined)).rejects.toThrow(

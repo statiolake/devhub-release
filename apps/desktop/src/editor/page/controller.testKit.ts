@@ -33,17 +33,14 @@ import type { PageNotice } from "../../shell/pageNotices/registry";
 import { monacoUnderJsdom } from "../monaco/jsdom.testKit";
 import { monaco } from "../monaco/load";
 import type { CmdlineKind } from "../core/cmdline";
-import type { Key } from "../core/types";
-import {
-  bufferOf,
-  type BufferNumber,
-  type WindowId,
-  isModified,
-} from "../session/model";
+import type { BufferId, Key } from "../core/types";
+import { bufferOf, type WindowId, isModified } from "../session/model";
 import type { LineContext, LineTarget, OpenLine } from "./CommandLine";
 import { EditorController, type EditorPagePorts } from "./controller";
 import { backupDelayMs } from "./hotExit";
 import { noticeLevelOf } from "../../model/notice";
+import { builtin } from "../../model/themes/catalog.testKit";
+import { editorTheme } from "../../model/themes/monacoTheme";
 
 /** A text's hash on the fake disk: its lines, so an expectation reads (`#one|two|`). */
 export const hashOf = (text: string): string =>
@@ -79,8 +76,13 @@ class Gate {
   }
 
   release(): void {
+    this.passLater()();
+  }
+
+  /** What comes from here on passes; what is held already does by the answer. */
+  passLater(): () => void {
     this.held = undefined;
-    this.open();
+    return this.open;
   }
 
   async pass<T>(answer: () => T): Promise<T> {
@@ -148,7 +150,7 @@ export class TestEditor {
         ...options.start,
       },
       {
-        theme: {} as never,
+        theme: editorTheme(builtin("DevHub Dark")),
         font: { family: "monospace", size: 13, lineHeight: 20 },
       },
       this.ports(options.answer ?? (() => null), options.named),
@@ -397,8 +399,8 @@ export class TestEditor {
         {
           panes: this.windows.map((one) => ({
             id: aPageId(`p${String(one)}`),
-            of: "editor",
-            page: String(one),
+            of: "editor" as const,
+            page: one,
             label: "",
           })),
           focused: aPageId(`p${String(window)}`),
@@ -464,7 +466,7 @@ export class TestEditor {
   }
 
   /** Whether buffer `number` (the current window's) is modified, as the session says. */
-  modified(number: BufferNumber = this.controller.current().buffer): boolean {
+  modified(number: BufferId = this.controller.current().buffer): boolean {
     return isModified(bufferOf(this.controller.session, number));
   }
 
@@ -474,7 +476,7 @@ export class TestEditor {
   }
 
   /** What stands about buffer `buffer`'s file, over its windows' text. */
-  asks(buffer: BufferNumber = 1): readonly PageNotice[] {
+  asks(buffer: BufferId = 1): readonly PageNotice[] {
     return this.controller.files.asks(buffer);
   }
 
@@ -548,10 +550,10 @@ const MARKDOWN = { name: "marksman", languages: ["*"], state: "running" };
 function docMessage(method: string, params: unknown): string | undefined {
   switch (method) {
     case "doc/open":
-      return `host open ${JSON.stringify((params as unknown as DocOpen).text)}`;
+      return `host open ${JSON.stringify((params as DocOpen).text)}`;
     case "doc/change":
       return `host change ${JSON.stringify(
-        (params as unknown as DocChange).changes.map((one) => one.text),
+        (params as DocChange).changes.map((one) => one.text),
       )}`;
     case "doc/save":
       return "host save";

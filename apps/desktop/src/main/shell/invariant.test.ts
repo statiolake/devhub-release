@@ -1,3 +1,4 @@
+import { hushed } from "../../model/console.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InvariantViolation } from "../../model/invariant.js";
 import { StaleCompletion, operationId } from "../../model/intents.js";
@@ -36,7 +37,7 @@ describe("crashing on one", () => {
 
 	it("throws where nothing in DevHub can catch it", () => {
 		vi.useFakeTimers();
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		const violation = new InvariantViolation("the adapter was not wired");
 
 		// The call itself returns: every caller is inside a `catch` that was
@@ -54,9 +55,7 @@ describe("crashing on one", () => {
 
 	it("says what broke, with the stack, before it goes", () => {
 		vi.useFakeTimers();
-		const logged = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
+		const logged = hushed("error");
 
 		crash(new InvariantViolation("an operation nobody started was completed"));
 

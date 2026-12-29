@@ -1,5 +1,6 @@
 /** What a root watcher does of a directory it cannot watch, and of a root that is replaced. */
 
+import { hushed } from "../../model/console.testKit.js";
 import {
   mkdirSync,
   mkdtempSync,
@@ -53,7 +54,7 @@ let close: (() => void) | undefined;
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "devhub-unfollowed-")));
-  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  hushed("error");
 });
 afterEach(() => {
   close?.();

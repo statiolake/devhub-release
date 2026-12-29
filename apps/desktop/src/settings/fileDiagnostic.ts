@@ -6,9 +6,9 @@
  * (`diagnosticTechnical`).
  */
 
+import type { ConfigDiagnostic } from "../model/configError";
 import { RUNS_ON_LAST_READ } from "../model/configPermissions";
 import { SETTINGS_FILE_NAME } from "../model/workspaceSettings";
-import { type SettingsDiagnosticWire } from "../ipc/settings";
 import {
   diagnosticReason,
   diagnosticText,
@@ -21,7 +21,7 @@ export function diagnosticTechnical({
   code,
   path,
   location,
-}: SettingsDiagnosticWire): string {
+}: ConfigDiagnostic): string {
   return [
     code,
     path === undefined ? undefined : spelled(path),
@@ -40,9 +40,7 @@ export function diagnosticTechnical({
  * "that change was not saved" would name an act nobody performed. What is true
  * is that DevHub is running on the last file that parsed.
  */
-export function fileDiagnosticMessage(
-  diagnostic: SettingsDiagnosticWire,
-): string {
+export function fileDiagnosticMessage(diagnostic: ConfigDiagnostic): string {
   return `${SETTINGS_FILE_NAME} を読み込めません。${RUNS_ON_LAST_READ}${diagnosticText(diagnostic)}`;
 }
 
@@ -51,7 +49,7 @@ export function fileDiagnosticMessage(
  * why, and what to do. A key DevHub does not know has no effect, which is no
  * failure: that is all there is to say of it (`unknownKeyText`).
  */
-export function leftOutText(leftOut: SettingsDiagnosticWire): string {
+export function leftOutText(leftOut: ConfigDiagnostic): string {
   return (
     unknownKeyText(leftOut) ??
     `${leftOut.entry === undefined ? diagnosticReason(leftOut) : diagnosticText(leftOut)}${waysOut(leftOut)}`
@@ -59,7 +57,7 @@ export function leftOutText(leftOut: SettingsDiagnosticWire): string {
 }
 
 /** What the person can do about a value DevHub cannot read: what its row offers. */
-function waysOut({ deletes, goes, now }: SettingsDiagnosticWire): string {
+function waysOut({ deletes, goes, now }: ConfigDiagnostic): string {
   if (deletes === undefined) return `${SETTINGS_FILE_NAME} で直してください。`;
   const deleted = "削除するとデフォルトに戻ります。";
   if (goes !== undefined)

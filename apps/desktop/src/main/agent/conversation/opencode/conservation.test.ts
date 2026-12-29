@@ -7,22 +7,17 @@ import {
 	conservationProblems,
 	sendAccount,
 	PageFold,
-	ledgerProblems,
 } from "../conservation.testKit.js";
-import { AcpAdapter } from "../acp/adapter.js";
 import { answering, capture } from "./crossed.testKit.js";
+import { aSend } from "../commands.testKit.js";
+import { acpAdapter } from "../acp/adapter.testKit.js";
+import { ledgerProblems } from "../../../../model/sendLedger.testKit.js";
 
 const TURN = capture("turn.capture.ndjson");
 const RESUME = capture("resume.capture.ndjson");
 const OPEN = beforePrompt(TURN);
 
-const fresh = () =>
-	new AcpAdapter({
-		clientVersion: "0.1.0",
-		cwd: "/home/user/project",
-		resumeSessionId: undefined,
-		kind: "opencode",
-	});
+const fresh = () => acpAdapter("opencode");
 
 /**
  * A conversation with OpenCode played at random: prompts written, each
@@ -68,12 +63,7 @@ class Walk {
 	send(text: string): void {
 		const { state } = this.adapter.transcript;
 		if (state.phase !== "ready" || state.turn !== "none") return;
-		const [prompt] = this.adapter.encode({
-			kind: "send",
-			text,
-			images: [],
-			origin: "person",
-		});
+		const [prompt] = this.adapter.encode(aSend(text));
 		this.sent(prompt!);
 	}
 

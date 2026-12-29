@@ -20,15 +20,15 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshotWire } from "../../../ipc/appShell";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
-import { Sidebar } from "./Sidebar";
 import {
   agentRow,
   workspaceRow,
   SCRATCH_ID,
   scratchWorkspace,
 } from "../../../ipc/appShell.testKit";
-import { fakeOf } from "../../../model/fake.testKit";
+import { sidebarBridge, sidebarValue, SidebarOf } from "./mount.testKit.js";
+import { rootedAt } from "../../../ipc/appShell.testKit.js";
+import type { AgentStatus } from "../../../model/agentStatus.js";
 
 const drawn = vi.hoisted(() => ({
   workspaces: [] as string[],
@@ -52,17 +52,7 @@ vi.mock("./rowDescription", async (original) => {
   };
 });
 
-window.devhub = {
-  openModal: vi.fn(() => Promise.resolve("")),
-  focusSurface: vi.fn(() => Promise.resolve()),
-  onFocusSidebar: () => () => undefined,
-  onSidebarArea: () => () => undefined,
-  onPromptCaches: () => () => undefined,
-  onChordKeys: () => () => undefined,
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
-} as unknown as typeof window.devhub;
+window.devhub = sidebarBridge();
 
 beforeEach(() => {
   drawn.workspaces.length = 0;
@@ -76,18 +66,20 @@ afterEach(() => {
 
 const WORKSPACES = 20;
 
-function agent(id: string, workspaceId: WorkspaceId, status = "idle") {
+function agent(
+  id: string,
+  workspaceId: WorkspaceId,
+  status: AgentStatus = "idle",
+) {
   return agentRow(id, workspaceId, {
     drawn: { status: status, unread: undefined },
   });
 }
 
-function workspace(n: number, status = "idle") {
+function workspace(n: number, status: AgentStatus = "idle") {
   const id = aWorkspaceId(`w-${String(n)}`);
   return workspaceRow(id, `project-${String(n)}`, {
-    root: `/home/example/project-${String(n)}`,
-    displayRoot: `~/project-${String(n)}`,
-    key: `/home/example/project-${String(n)}`,
+    ...rootedAt(`/home/example/project-${String(n)}`, `~/project-${String(n)}`),
     agents: [agent(`a-${String(n)}`, id, status)],
   });
 }
@@ -98,42 +90,25 @@ function snapshot(working?: number, revision = 1): AppSnapshotWire {
     bareSnapshot({
       revision,
       workspaces: [
-        scratchWorkspace({ agents: [] as never }),
+        scratchWorkspace({ agents: [] }),
         ...Array.from({ length: WORKSPACES }, (_, index) =>
           workspace(index + 1, index + 1 === working ? "working" : "idle"),
         ),
       ],
     }),
-  ) as unknown as AppSnapshotWire;
+  );
 }
 
-const context = fakeOf<SidebarValue>("SidebarValue", {
-  dispatch: vi.fn().mockResolvedValue(undefined),
-  openLink: vi.fn(),
-  closeWorkspace: vi.fn(),
+const context = sidebarValue({
   openCliInTerminal: vi.fn(),
   attachContainer: vi.fn(),
-  reportFailure: vi.fn(),
-  agentProfiles: { availability: "available", profiles: [] },
-  usageLimits: { clis: [] },
-  repositoryStatus: { workspaces: [] },
-  appearance: undefined,
-  board: undefined,
 });
 
 function mount(first: AppSnapshotWire) {
-  const view = render(
-    <SidebarContext.Provider value={context}>
-      <Sidebar snapshot={first} />
-    </SidebarContext.Provider>,
-  );
+  const view = render(<SidebarOf value={context} snapshot={first} />);
   return (next: AppSnapshotWire, value: SidebarValue = context) => {
     act(() => {
-      view.rerender(
-        <SidebarContext.Provider value={value}>
-          <Sidebar snapshot={next} />
-        </SidebarContext.Provider>,
-      );
+      view.rerender(<SidebarOf value={value} snapshot={next} />);
     });
   };
 }
@@ -189,24 +164,13 @@ describe("the column", () => {
     forget();
     // The usage limits and the repository status come and go on their own
     // clocks; neither is a row's (the status reaches a row as its entry).
-    next(
-      first,
-      fakeOf<SidebarValue>("SidebarValue", {
-        ...context,
-        usageLimits: { clis: [] },
-        repositoryStatus: { workspaces: [] },
-      }),
-    );
+    next(first, sidebarValue({ ...context }));
     expect(drawn.workspaces).toEqual([]);
     expect(drawn.agents).toEqual([]);
   });
 
   it("taking the keys draws only the row that holds the selection", () => {
-    const view = render(
-      <SidebarContext.Provider value={context}>
-        <Sidebar snapshot={snapshot()} />
-      </SidebarContext.Provider>,
-    );
+    const view = render(<SidebarOf value={context} snapshot={snapshot()} />);
     forget();
     act(() => {
       view.container

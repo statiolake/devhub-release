@@ -5,6 +5,7 @@
  * `model/recentlyClosed.test.ts`'s; the folder's open is `folderOpens.test.ts`'s.
  */
 
+import { anOutcome } from "./operations.testKit.js";
 import { aTaskAgent } from "../../model/taskAgents.testKit.js";
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import { OWN_SESSION_KEY } from "../../model/ownSessions.js";
@@ -115,6 +116,7 @@ function world(ports: Partial<RecentlyClosedPorts> = {}) {
 		conversationGone: () => undefined,
 		dispatch: async (intent) => {
 			dispatched.push(intent);
+			return anOutcome;
 		},
 		openFolder: async (location, worktree) => {
 			opened.push(location.path);
@@ -235,15 +237,25 @@ describe("an entry", () => {
 		});
 		const one = addAgent(model.scratchWorkspaceId);
 		closed.rememberClosedEntry((await closed.closedAgentEntry(one.id))!);
-		expect(closed.carriedInto("codex", sessionId("session-1"))).toEqual([line]);
-		expect(closed.carriedInto("claude", sessionId("session-1"))).toEqual([]);
+		expect(
+			closed.carriedInto({ cli: "codex", session: sessionId("session-1") }),
+		).toEqual([line]);
+		expect(
+			closed.carriedInto({ cli: "claude", session: sessionId("session-1") }),
+		).toEqual([]);
 		await closed.reopenClosed();
-		expect(closed.carriedInto("codex", sessionId("session-1"))).toEqual([line]);
-		expect(closed.carriedInto("codex", sessionId("session-1"))).toEqual([line]);
+		expect(
+			closed.carriedInto({ cli: "codex", session: sessionId("session-1") }),
+		).toEqual([line]);
+		expect(
+			closed.carriedInto({ cli: "codex", session: sessionId("session-1") }),
+		).toEqual([line]);
 		carries = [];
 		const two = addAgent(model.scratchWorkspaceId);
 		closed.rememberClosedEntry((await closed.closedAgentEntry(two.id))!);
-		expect(closed.carriedInto("codex", sessionId("session-1"))).toEqual([]);
+		expect(
+			closed.carriedInto({ cli: "codex", session: sessionId("session-1") }),
+		).toEqual([]);
 	});
 
 	it("of an Agent whose session cannot be told has none", async () => {
@@ -474,7 +486,7 @@ describe("a closed Workspace", () => {
 		const made = await reopened();
 		expect(made.opened).toEqual([FOLDER]);
 		expect(made.wanted).toEqual([
-			sessionWorktree("/home/user/clone", { root: FOLDER, branch: "topic" }),
+			sessionWorktree("/home/user/clone", { path: FOLDER, branch: "topic" }),
 		]);
 		expect(made.state.recently_closed).toEqual([]);
 
@@ -519,7 +531,7 @@ describe("a closed Workspace", () => {
 	it("brings back what it can, and says which Agent did not come", async () => {
 		const { state, started, said, closed } = world();
 		present.mockImplementation(
-			async (_runtime, _profile, _folder, session) => session !== "session-b",
+			async (_at, _folder, session) => session !== "session-b",
 		);
 		state.recently_closed = [workspaceEntry(FOLDER, [agent("a"), agent("b")])];
 		await closed.reopenClosed();
@@ -546,7 +558,7 @@ describe("a closed Agent", () => {
 		expect(opened).toEqual([]);
 		expect(started).toEqual([]);
 		expect(state.recently_closed).toEqual([]);
-		expect(said()[0]?.detail).toContain("再開できるセッションがありません。");
+		expect(said()[0]?.detail).toContain("続ける会話がありません。");
 	});
 
 	it("that is a member of an open task goes on as that task's", async () => {

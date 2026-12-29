@@ -13,28 +13,26 @@ import { failureStack } from "../../../model/failure";
 import { colourCode } from "./colourCode";
 import { markdownToHast } from "./markdownHast";
 import { nextTask } from "../nextTask";
-import type { RenderAnswer, RenderRequest } from "./renderService";
+import type { RenderAnswer, RenderAsk } from "./renderService";
+import { oneAtATime } from "../../../model/inTurn";
 
 const scope = globalThis as unknown as {
   addEventListener(
     type: "message",
-    listener: (
-      event: MessageEvent<{ id: number; request: RenderRequest }>,
-    ) => void,
+    listener: (event: MessageEvent<RenderAsk>) => void,
   ): void;
   postMessage(answer: RenderAnswer): void;
 };
 
-/** The colourings asked for, up to the last one. */
-let coloured: Promise<unknown> = Promise.resolve();
+/** The colourings, one after another. */
+const coloured = oneAtATime();
 
 /** `colour` after the colourings before it, in a task of its own. */
 function inTurn<T>(colour: () => Promise<T>): Promise<T> {
-  const mine = coloured
-    .then(() => new Promise<void>((resolve) => nextTask(resolve)))
-    .then(colour);
-  coloured = mine.catch(() => undefined);
-  return mine;
+  return coloured(async () => {
+    await new Promise<void>((resolve) => nextTask(resolve));
+    return colour();
+  });
 }
 
 scope.addEventListener("message", (event) => {

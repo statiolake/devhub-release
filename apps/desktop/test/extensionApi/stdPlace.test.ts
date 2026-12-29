@@ -13,6 +13,7 @@
  */
 
 import {
+  fakeSsh,
   FAKE_ENVIRONMENT,
   fakeRuntime,
 } from "../../src/main/runtime/sshRuntime.testKit.js";
@@ -184,7 +185,7 @@ describe("std in a machine part's Node", () => {
     const runtime = fakeRuntime({
       host: HOST,
       controlDirectory: join(sockets, "c"),
-      sshPath: join(scratch, "bin", "ssh"),
+      ssh: fakeSsh(join(scratch, "bin", "ssh")),
       // The "host" is this machine: its login shell gives what it is given here.
       localEnvironment: {
         ...FAKE_ENVIRONMENT,

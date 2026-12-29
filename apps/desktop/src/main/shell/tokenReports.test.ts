@@ -10,12 +10,13 @@ import { AgentProfile } from "../../model/agentProfile.js";
 import { agentId, agentProfileId, sessionId } from "../../model/ids.js";
 import { machineOfHost, THIS_MACHINE } from "../../model/machineId.js";
 import { addRunningAgent } from "../../model/agents.testKit.js";
-import { scratchModel } from "../../model/workspaces.testKit.js";
 import type { TokenUsagePorts } from "../tokenUsage/tokenUsageWiring.js";
 import { claudeWindow } from "../agent/conversation/claude/usageWindows.js";
 import { servicesWith } from "./lateServices.testKit.js";
 import { UsageLimits } from "./usageLimits.js";
 import type { TokenReportsPorts } from "./tokenReports.js";
+import { modelWithAgent } from "../../model/state.testKit.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 const started: TokenUsagePorts[] = [];
 vi.mock("../tokenUsage/tokenUsageWiring.js", async (original) => ({
@@ -54,13 +55,7 @@ const TASKS = [
 ];
 
 function world(config: Config = defaultConfig()) {
-	const model = scratchModel();
-	addRunningAgent(
-		model,
-		model.scratchWorkspaceId,
-		ORCHESTRATOR,
-		profile("claude"),
-	);
+	const model = modelWithAgent(ORCHESTRATOR, profile("claude"));
 	addRunningAgent(model, model.scratchWorkspaceId, OWN, profile("claude"));
 	addRunningAgent(model, model.scratchWorkspaceId, SHELL, profile("opencode"));
 	const limits = new UsageLimits();
@@ -87,12 +82,12 @@ function world(config: Config = defaultConfig()) {
 			billing: { apiFallback: { billedAt, billedTo } },
 			tokenUsage: { heard },
 		}),
-		usage: {
+		usage: fakeOf<TokenReportsPorts["usage"]>("usage", {
 			limits,
 			spend: { current: () => ({ spendUsd: 3 }), used },
-		} as unknown as TokenReportsPorts["usage"],
+		}),
 		sessionNow: async (id) => (id === OWN ? sessionId("live-1") : undefined),
-		recordOf: (_cli, session) =>
+		recordOf: ({ session }) =>
 			session === "closed-1"
 				? ({ name: "Helper", managed: true } as ReturnType<
 						TokenReportsPorts["recordOf"]
@@ -128,7 +123,11 @@ describe("a token report", () => {
 	it("finds whose a session was by its task, and then by what was written down of it", () => {
 		const context = world().ports.context();
 		expect(
-			context.ownerOf?.(THIS_MACHINE, "claude", sessionId("ended-1")),
+			context.ownerOf?.({
+				machine: THIS_MACHINE,
+				cli: "claude",
+				session: sessionId("ended-1"),
+			}),
 		).toEqual({
 			agentId: GONE,
 			name: "Builder",
@@ -136,22 +135,30 @@ describe("a token report", () => {
 			role: "worker",
 		});
 		expect(
-			context.ownerOf?.(THIS_MACHINE, "claude", sessionId("closed-1")),
+			context.ownerOf?.({
+				machine: THIS_MACHINE,
+				cli: "claude",
+				session: sessionId("closed-1"),
+			}),
 		).toEqual({
 			name: "Helper",
 			machine: THIS_MACHINE,
 			role: "worker",
 		});
 		expect(
-			context.ownerOf?.(THIS_MACHINE, "claude", sessionId("nobody")),
+			context.ownerOf?.({
+				machine: THIS_MACHINE,
+				cli: "claude",
+				session: sessionId("nobody"),
+			}),
 		).toBeUndefined();
 		// The same session id on another machine is another session.
 		expect(
-			context.ownerOf?.(
-				machineOfHost("build.example.com"),
-				"claude",
-				sessionId("ended-1"),
-			),
+			context.ownerOf?.({
+				machine: machineOfHost("build.example.com"),
+				cli: "claude",
+				session: sessionId("ended-1"),
+			}),
 		).toBeUndefined();
 		expect(context.tasks).toEqual([
 			{
@@ -161,7 +168,7 @@ describe("a token report", () => {
 				agents: TASKS[0]!.agents,
 			},
 		]);
-		expect(context.windows).toEqual({ fiveHourResetsAt: RESET });
+		expect(context.resets).toEqual({ "five-hour": RESET });
 	});
 
 	it("tells what the API was billed only where the API is used", () => {

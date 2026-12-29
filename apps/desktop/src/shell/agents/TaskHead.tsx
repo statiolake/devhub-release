@@ -2,6 +2,7 @@
  * A task's head, and its pin.
  */
 
+import { IconButton } from "../components/IconButton";
 import type { TaskWire } from "../../ipc/orchestratorBoard";
 import { useAgentsPart } from "./AgentsContext";
 import { shellBridge } from "../window/bridge";
@@ -10,7 +11,7 @@ import { MaximizeIcon } from "../conversation/icons";
 import { taskMenuHandlers } from "./taskMenu";
 import { LinkedWords } from "./OrchestratorLinks";
 import { workflowStep, stepWords } from "./NodeState";
-import { named } from "../components/named";
+import type { TaskOpens } from "./TaskPopover";
 
 /**
  * A task's pin, on its node's corner and in its head: pinned, its
@@ -28,21 +29,20 @@ export function PinToggle({
   const pinned = task.pinned === true;
   const words = pinned ? "ピン留めを解除" : "ピン留め";
   return (
-    <button
-      type="button"
-      className={`mac-icon-button ${className}`}
-      data-size="small"
-      aria-pressed={pinned}
-      aria-label={words}
-      title={`${words}: ピン留めしたタスクは、Orchestrator が Off や Saving でも、同時実行数の上限にかかわらず開始する。`}
-      onClick={() => {
+    <IconButton
+      small
+      className={className}
+      pressed={pinned}
+      label={words}
+      tip={`${words}: ピン留めしたタスクは、Orchestrator が Off や Saving でも、同時実行数の上限にかかわらず開始する。`}
+      onPress={() => {
         void shellBridge()
           .setOrchestratorTaskPinned(task.id, !pinned)
           .catch(reportFailure);
       }}
     >
       <PinMark />
-    </button>
+    </IconButton>
   );
 }
 
@@ -72,7 +72,7 @@ export function TaskHead({
   /** The title's heading level: the page's, or the details'. */
   readonly level: "h2" | "h3";
   /** Shows the task whole; absent where it already is. */
-  readonly onOpenTask?: (task: TaskWire) => void;
+  readonly onOpenTask?: TaskOpens["onOpenTask"];
 }) {
   const Title = level;
   const reportFailure = useAgentsPart("reportFailure");
@@ -96,18 +96,16 @@ export function TaskHead({
       <span className="orchestrator-task-actions">
         <PinToggle task={task} className="orchestrator-popover-pin" />
         {onOpenTask === undefined ? null : (
-          <button
-            type="button"
-            className="mac-icon-button"
-            data-size="small"
+          <IconButton
+            small
+            label="全体を表示"
             data-open-task=""
-            {...named("全体を表示")}
-            onClick={() => {
+            onPress={() => {
               onOpenTask(task);
             }}
           >
             <MaximizeIcon />
-          </button>
+          </IconButton>
         )}
       </span>
     </header>

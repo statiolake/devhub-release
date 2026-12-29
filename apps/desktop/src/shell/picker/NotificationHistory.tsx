@@ -18,6 +18,7 @@
  * (`clear_notification_history`) and puts the float away.
  */
 
+import type { ModalShows } from "../../ipc/modals";
 import { Panel } from "../components/shell/Panel";
 import { NoticeParts } from "../toasts/NoticeParts";
 import type { LayoutRect } from "../../model/geometry";
@@ -25,15 +26,13 @@ import {
   historyPress,
   NOTIFICATION_HISTORY,
   NOTIFICATION_HISTORY_CLEAR,
-  type NotificationHistoryEntry,
-  type HistoryPress,
 } from "../../model/notificationHistory";
 import { agoWords } from "../../model/clockTime";
 import { runCommandLine } from "../window/runCommandLine";
 import { noticeLevelOf } from "../../model/notice";
 
-export interface NotificationHistoryProps {
-  readonly rows: readonly NotificationHistoryEntry[];
+export interface NotificationHistoryProps
+  extends Omit<ModalShows<"notification-history">, "atBell"> {
   /** The title bar's bell, which the float hangs from; none, a sheet. */
   readonly anchor?: LayoutRect;
   /**
@@ -42,8 +41,6 @@ export interface NotificationHistoryProps {
    * command first).
    */
   readonly onDismiss: (pressed?: number) => void;
-  /** The button just pressed that left its entry as it was: it says so. */
-  readonly confirmed?: HistoryPress;
 }
 
 export function NotificationHistory({

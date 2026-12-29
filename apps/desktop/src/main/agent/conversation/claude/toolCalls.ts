@@ -5,7 +5,7 @@
 
 import type { JsonObject } from "../../../../model/jsonValue.js";
 import type { AnsweredQuestions, ToolUseResult, UserBlock } from "./decode.js";
-import { SUBAGENT_TOOLS, todoPlan } from "./tools.js";
+import { BASH_TOOL, SUBAGENT_TOOLS, todoPlan, TODO_WRITE } from "./tools.js";
 import { FILE_TOOLS, toolInputDiff } from "./toolInputDiff.js";
 import {
 	answerTo,
@@ -25,20 +25,12 @@ export function toolEntryId(toolUseId: string): EntryId {
 	return entryId(`tool:${toolUseId}`);
 }
 
-/** The `tool_use` id a call's entry is named by (`toolEntryId`). */
-export function toolUseIdOf(call: EntryId): string {
-	if (!call.startsWith("tool:")) {
-		throw new Error(`${call} is not a call's entry`);
-	}
-	return call.slice("tool:".length);
-}
-
 /** The plan a call sets: TodoWrite's. */
 export function plannedSteps(
 	name: string,
 	input: JsonObject,
 ): readonly PlanStep[] | undefined {
-	return name === "TodoWrite" ? todoPlan(input) : undefined;
+	return name === TODO_WRITE ? todoPlan(input) : undefined;
 }
 
 export function spawnsOf(
@@ -69,8 +61,7 @@ export function changeOf(
 	patch: ToolUseResult["patch"],
 ): readonly FileDiff[] | undefined {
 	if (!FILE_TOOLS.has(name)) return undefined;
-	if (patch !== undefined)
-		return [{ path: patch.path, unifiedDiff: patch.hunks }];
+	if (patch !== undefined) return [patch];
 	const diff = toolInputDiff(name, input);
 	return diff === undefined ? undefined : [diff];
 }
@@ -104,7 +95,7 @@ export function claudeToolOutput(
 		.flatMap((part) => (part.kind === "text" ? [part.text] : []))
 		.join("\n");
 	const others = parts.filter((part) => part.kind !== "text");
-	if (tool.tool === "Bash") {
+	if (tool.tool === BASH_TOOL) {
 		const exit = block.isError ? EXIT_CODE.exec(text) : null;
 		if (exit !== null) {
 			return [
@@ -168,8 +159,8 @@ export function askedOf(answered: AnsweredQuestions): readonly AskedQuestion[] {
 		question,
 		answer: answerTo(
 			question,
-			givenAnswers(question, answered.answers[question.id] ?? UNANSWERED),
-			answered.notes[question.id],
+			givenAnswers(question, answered.values[question.id] ?? UNANSWERED),
+			answered.notes?.[question.id],
 			false,
 		),
 	}));

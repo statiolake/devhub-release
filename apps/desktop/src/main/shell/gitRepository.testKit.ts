@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach } from "vitest";
 import { localRuntime } from "../runtime/registry.js";
 import { runGit, type GitCommand, type GitTrust } from "./git.js";
+import type { Runtime } from "../runtime/runtime.js";
 
 /** The git these tests run: nobody's own identity, configuration or hooks. */
 export const command: GitCommand = {
@@ -14,6 +15,12 @@ export const command: GitCommand = {
 	git: "git",
 	addedEnvironment: GIT_ENVIRONMENT,
 };
+
+/** The git found on `runtime`, for a test that runs none. */
+export const aGitCommand = (runtime: Runtime): GitCommand => ({
+	runtime,
+	git: "git",
+});
 
 /** The person has trusted every folder. */
 export const TRUSTING: GitTrust = {

@@ -29,7 +29,7 @@ import {
 	previewPastSession,
 } from "../agent/conversation/resume.js";
 import { listsSessions } from "../agent/conversation/sessionReading.js";
-import { type MachineId } from "../../model/machineId.js";
+import type { MachineFolder } from "../../model/machineId.js";
 
 export interface PastSessionsPorts {
 	readonly model: () => AppModel;
@@ -45,18 +45,17 @@ export class PastSessions {
 		this.#ports = ports;
 	}
 
-	/** Whether the CLI of `profileId` still keeps `session`, which ran in `folder`. */
+	/** Whether the CLI of `profileId` still keeps `session`, which ran in the folder. */
 	async kept(
-		folder: string,
-		machine: MachineId,
+		{ machine, root }: MachineFolder,
 		profileId: AgentProfileId,
 		session: SessionId,
 	): Promise<boolean> {
-		const { runtime, profile } = await this.#ports.profiles.forSessions(
-			requestedOnMachine(machine, folder),
+		const on = await this.#ports.profiles.forSessions(
+			requestedOnMachine(machine, root),
 			profileId,
 		);
-		return sessionPresent(runtime, profile, folder, session);
+		return sessionPresent(on, root, session);
 	}
 
 	/**
@@ -151,16 +150,12 @@ export class PastSessions {
 		profileId: AgentProfileId,
 		scope: SessionScope = "here",
 	): Promise<readonly PastSession[]> {
-		const { runtime, profile } = await this.#ports.profiles.forSessions(
-			place,
-			profileId,
-		);
+		const on = await this.#ports.profiles.forSessions(place, profileId);
 		return listPastSessions(
-			runtime,
-			profile,
+			on,
 			place.path,
 			scope,
-			await this.#ports.listing(runtime, place.path, profile.kind),
+			await this.#ports.listing(on.runtime, place.path, on.profile.kind),
 		);
 	}
 
@@ -171,10 +166,7 @@ export class PastSessions {
 		session: SessionId,
 		cwd: string,
 	): Promise<readonly PreviewLine[]> {
-		const { runtime, profile } = await this.#ports.profiles.forSessions(
-			place,
-			profileId,
-		);
-		return previewPastSession(runtime, profile, session, cwd);
+		const on = await this.#ports.profiles.forSessions(place, profileId);
+		return previewPastSession(on, session, cwd);
 	}
 }

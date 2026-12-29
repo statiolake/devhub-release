@@ -15,7 +15,7 @@
  */
 
 import { clamp } from "../../../model/clamp.js";
-import { UNIT_MS } from "../../../model/interval.js";
+import { parseInterval } from "../../../model/interval.js";
 import { typedMoment } from "../../../model/clockTime.js";
 import type {
 	TokenTotals,
@@ -29,6 +29,7 @@ import { namesOfMachine } from "../../../model/machineId.js";
 import { machineWhere } from "../../../model/machineName.js";
 import type { TokenView } from "../../../model/tokenGroupings.js";
 import {
+	FIRST_SORTED_BY,
 	TOKEN_FIGURES,
 	type TokenFigureKey,
 } from "../../../model/tokenFigures.js";
@@ -58,11 +59,8 @@ const NAMED: Readonly<Record<string, Exclude<TokenRangeKind, "custom">>> = {
 export function parseSince(value: string): TokenSince | undefined {
 	const named = NAMED[value.toLowerCase()];
 	if (named !== undefined) return { range: named };
-	const ago = /^(\d+(?:\.\d+)?)(m|h|d)$/u.exec(value);
-	if (ago) {
-		const unit = UNIT_MS[ago[2] as "m" | "h" | "d"];
-		return { agoMs: Number(ago[1]) * unit };
-	}
+	const agoMs = parseInterval(value);
+	if (agoMs !== undefined) return { agoMs };
 	const at = typedMoment(value);
 	return at === undefined ? undefined : { at };
 }
@@ -147,10 +145,9 @@ export function tokensText(
 	const columns = TOKEN_FIGURES[cache];
 	const cellsOf = (totals: TokenTotals) =>
 		columns.map((one) => one.text(totals, "no price"));
+	const by = columns.find((one) => one.key === FIRST_SORTED_BY[cache])!.value;
 	const sorted = (rows: readonly TokenRow[]) =>
-		cache === "weighted"
-			? [...rows].sort((a, b) => b.totals.cost - a.totals.cost)
-			: rows;
+		[...rows].sort((a, b) => by(b.totals) - by(a.totals));
 	const lines: [string, string[]][] = [];
 	for (const row of sorted(report.rows)) {
 		lines.push([nameOf(row), cellsOf(row.totals)]);

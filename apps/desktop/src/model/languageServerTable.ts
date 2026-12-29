@@ -3,8 +3,6 @@
  * the settings that check it and the extension host that goes by it.
  */
 
-import { isOneOf } from "./oneOf.js";
-
 /**
  * A feature a server's `disable` may name (`[editor.language_servers.*]`):
  * LSP's `textDocument` client capabilities, synchronisation and diagnostics
@@ -47,14 +45,11 @@ export const LSP_CLIENT_FEATURES = [
 export type LspClientFeature = (typeof LSP_CLIENT_FEATURES)[number];
 
 /**
- * Whether a `root_markers` entry is a glob (`*.csproj`): it holds one of
- * `*?[{`. It is one name, matched against a directory's entries with
- * `extensionHost/lsp/glob.ts` (LSP's glob syntax).
+ * Whether `text` is a glob of LSP's (`extensionHost/lsp/glob.ts`), not a name
+ * as it is: it holds one of the characters that begin a pattern, `*?[{`. A
+ * `root_markers` entry that is one (`*.csproj`) is one name, matched against
+ * a directory's entries.
  */
-export function isRootMarkerGlob(marker: string): boolean {
-  return /[*?[{]/u.test(marker);
-}
-
-export function isLspClientFeature(name: string): name is LspClientFeature {
-  return isOneOf(LSP_CLIENT_FEATURES, name);
+export function isGlob(text: string): boolean {
+  return /[*?[{]/u.test(text);
 }

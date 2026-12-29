@@ -19,7 +19,8 @@ import {
   type DraftFor,
   type DraftLeft,
 } from "../model/draft";
-import { wordsWritten } from "./draftBook";
+import { wordsWritten, writtenKey, type WrittenIn } from "./draftBook";
+import { useSame } from "./useSame";
 import { shellBridge } from "./window/bridge";
 
 /**
@@ -45,7 +46,7 @@ export interface Beginning {
 }
 
 /** A name for a field, for main to know its words by. */
-const newField = newDraftPictureId;
+const newField = () => ({ kind: "field", name: newDraftPictureId() }) as const;
 
 /**
  * Tell main a composer's draft (`save`): a change at once, or `DRAFT_REPORT_MS`
@@ -55,7 +56,7 @@ const newField = newDraftPictureId;
  * about to be given; what is typed by then is said to come after it (`begin`),
  * and `bring` is given what it comes after, once, from whichever answers. Nothing
  * that main already has is reported again. What the field holds is in the page's
- * book from the moment it is typed (`draftBook.ts`), under `key`. `flushNext` makes the next change go at once. `over` ends
+ * book from the moment it is typed (`draftBook.ts`), at `written`. `flushNext` makes the next change go at once. `over` ends
  * the draft at once, drawn still or not: what was in the field is not reported
  * as it goes away. The field is the caller's to empty.
  *
@@ -66,11 +67,11 @@ const newField = newDraftPictureId;
  * replaces words that were not in the field.
  */
 export function useDraftReport(
-  /** The draft's in the page's book (`draftKey`). */
-  key: string,
+  /** Whose it is in the page's book. */
+  written: WrittenIn,
   words: string,
   known: string | undefined,
-  save: (words: string) => Promise<unknown>,
+  save: DraftPlace["save"],
   failed: (error: unknown) => void,
   elsewhere?: Elsewhere,
   beginning?: Beginning,
@@ -81,6 +82,7 @@ export function useDraftReport(
   /** The draft main is to have once a message took the rest: `rest` (`Drafts.sending`). */
   readonly left: (rest: string) => DraftLeft;
 } {
+  const at = useSame(written, writtenKey);
   const latest = useRef(words);
   latest.current = words;
   /** What main was last told, or `undefined` before its copy is known. */
@@ -102,14 +104,14 @@ export function useDraftReport(
       if (begins.current !== undefined) {
         // The field's words are the draft's, whether or not it is still drawn.
         wordsWritten(field, "");
-        wordsWritten(key, draftOf([kept, latest.current]));
+        wordsWritten(at, draftOf([kept, latest.current]));
         if (kept !== "") begins.current.bring(kept);
       }
       const since = early.current;
       early.current = undefined;
       if (since !== undefined && !kept.includes(since)) wentOn.current(since);
     },
-    [key, field],
+    [at, field],
   );
   const copy = useRef(known);
   useLayoutEffect(() => {
@@ -137,7 +139,7 @@ export function useDraftReport(
   const tell = useCallback(
     (text: string) => {
       told.current = text;
-      wordsWritten(key, text);
+      wordsWritten(at, text);
       wait();
       saving.current += 1;
       void save(text)
@@ -146,7 +148,7 @@ export function useDraftReport(
           saving.current -= 1;
         });
     },
-    [key, save, failed, wait],
+    [at, save, failed, wait],
   );
   const flush = useCallback(() => {
     due.current = false;
@@ -157,7 +159,7 @@ export function useDraftReport(
       if (begin === undefined || text === (begun.current ?? "")) return;
       begun.current = text;
       wait();
-      begin(field, text).then(
+      begin(field.name, text).then(
         (kept) => {
           // Drawn in the field at once: told in between, the words there
           // would be the whole draft, without what they come after.
@@ -179,16 +181,16 @@ export function useDraftReport(
   useLayoutEffect(() => {
     flushDue.current = flush;
   }, [flush]);
-  const written = useRef(words);
+  const drawn = useRef(words);
   useLayoutEffect(() => {
     // As the field is first drawn, the book has more than it.
-    if (written.current === words) return;
-    written.current = words;
+    if (drawn.current === words) return;
+    drawn.current = words;
     // What main has is not known: they are not the draft, but come after it.
     const joined = told.current !== undefined || begins.current === undefined;
     if (joined) wordsWritten(field, "");
-    wordsWritten(joined ? key : field, words);
-  }, [key, field, words]);
+    wordsWritten(joined ? at : field, words);
+  }, [at, field, words]);
   const seen = useRef(words);
   useEffect(() => {
     // Main's copy being known changes no word: what it brings is drawn next.
@@ -258,7 +260,7 @@ export function useDraftReport(
   const left = useCallback(
     (rest: string): DraftLeft =>
       told.current === undefined && begins.current !== undefined
-        ? { words: rest, field }
+        ? { words: rest, field: field.name }
         : { words: rest },
     [field],
   );
@@ -267,8 +269,8 @@ export function useDraftReport(
 
 /** Where main has one draft: how it is read, and told. */
 export interface DraftPlace {
-  /** Which it is in the page's book (`draftKey`). */
-  readonly key: string;
+  /** Whose it is in the page's book. */
+  readonly of: WrittenIn;
   readonly get: () => Promise<string>;
   readonly begin: Beginning["begin"];
   readonly save: (words: string) => Promise<unknown>;
@@ -279,7 +281,7 @@ export interface DraftPlace {
 export function draftPlaceOf(of: DraftFor): DraftPlace {
   const key = draftKey(of);
   return {
-    key,
+    of,
     get: () => shellBridge().getDraft(of),
     begin: (field, words) => shellBridge().beginDraft(of, field, words),
     save: (words) => shellBridge().saveDraft(of, words),
@@ -317,7 +319,7 @@ export function useKeptDraft(
     [],
   );
   return useDraftReport(
-    place.key,
+    place.of,
     words,
     known,
     place.save,

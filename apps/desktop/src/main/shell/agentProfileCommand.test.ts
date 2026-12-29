@@ -28,7 +28,6 @@ describe("an Agent profile's command", () => {
 				await resolveAgentProfile(
 					new LocalRuntime(),
 					{ ...profile, command: "local-agent" },
-					[],
 					bin,
 				),
 			).toEqual({

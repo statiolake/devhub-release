@@ -4,8 +4,8 @@
  * about its task; once it is over, the leader is told to catch up.
  */
 
-import { subjectKey } from "../../model/subject.js";
-import { shortId } from "../../model/idNames.js";
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
+import { shortId, agentMark } from "../../model/idNames.js";
 import type { Agent } from "../../model/agent.js";
 import type { AgentId } from "../../model/ids.js";
 import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
@@ -16,7 +16,12 @@ import type { Task } from "../../model/tasks.js";
 import { recordTaking } from "../../model/taskPresence.js";
 import type { TaskAgent } from "../../model/taskAgents.js";
 import type { TaskStore } from "./taskStore.js";
-import { isScriptLine, type OrchestratorEvent } from "./events.js";
+import {
+	isDevhubs,
+	isPersonInput,
+	isScriptLine,
+	type OrchestratorEvent,
+} from "./events.js";
 import { injected } from "../../model/injectedTexts.js";
 import { forkSubjects } from "./forkDelivery.js";
 import { Refusal } from "../../model/refusal.js";
@@ -29,23 +34,21 @@ import type { Ledger } from "./ledger.js";
 import type { LeaderTurns } from "./leaderTurns.js";
 import { talkedWith } from "../../model/taskAgents.js";
 
-export interface DirectTalkPorts {
+export interface DirectTalkPorts
+	extends Pick<OrchestratorLoop, "now" | "publish" | "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "agent" | "agents" | "log">;
 	readonly store: Pick<
 		TaskStore,
-		"orchestratorAgentId" | "setDirectTalk" | "task" | "tasks" | "worked"
+		"setDirectTalk" | "task" | "tasks" | "worked"
 	>;
 	readonly memory: LeaderMemory;
-	readonly now: () => number;
 	readonly members: Members;
 	readonly memberWords: MemberWords;
 	readonly ledger: Ledger;
 	readonly leaderTurns: LeaderTurns;
 	readonly heads: CardHeads;
 	readonly reviews: PlanReview;
-	readonly publish: () => void;
-	readonly observe: () => void;
 }
 
 /**
@@ -87,17 +90,9 @@ export class DirectTalk {
 	 */
 	orchestrated(agentId: AgentId): boolean {
 		return (
-			!this.#leaders(agentId) &&
+			!this.ports.leaderTurns.leads(agentId) &&
 			(this.ports.members.taskOf(agentId) !== undefined ||
 				this.ports.members.managed(agentId))
-		);
-	}
-
-	/** Whether `agentId` is the orchestrator itself, a fork of it included. */
-	#leaders(agentId: AgentId): boolean {
-		return (
-			agentId === this.ports.store.orchestratorAgentId ||
-			this.ports.leaderTurns.forkContext(agentId) !== undefined
 		);
 	}
 
@@ -111,7 +106,7 @@ export class DirectTalk {
 		roster: readonly Agent[] = this.ports.host.agents(),
 	): boolean {
 		return (
-			!this.#leaders(agentId) &&
+			!this.ports.leaderTurns.leads(agentId) &&
 			this.ports.members.taskOf(agentId, roster) !== undefined
 		);
 	}
@@ -166,11 +161,7 @@ export class DirectTalk {
 	 * instead (`holds`), so what was said is not said again after.
 	 */
 	heldByDirectTalk(event: OrchestratorEvent): boolean {
-		if (
-			event.type.startsWith("person.") ||
-			event.type.startsWith("devhub.") ||
-			isScriptLine(event)
-		)
+		if (isPersonInput(event) || isDevhubs(event) || isScriptLine(event))
 			return false;
 		const direct = this.ports.store.tasks().flatMap((task) =>
 			talkedWith(task).map((one) => ({
@@ -179,16 +170,16 @@ export class DirectTalk {
 			})),
 		);
 		if (direct.length === 0) return false;
-		const agents = new Set(
-			direct.map((one) => subjectKey({ kind: "agent", id: one.agentId })),
-		);
-		const tasks = new Set(
-			direct.map((one) => subjectKey({ kind: "task", id: one.taskId })),
-		);
-		const subjects = [...forkSubjects([event])];
+		const agents = new Set(direct.map((one) => one.agentId));
+		const tasks = new Set(direct.map((one) => one.taskId));
+		const subjects = forkSubjects([event]);
 		return (
 			subjects.length > 0 &&
-			subjects.every((one) => agents.has(one) || tasks.has(one))
+			subjects.every(
+				(one) =>
+					(one.kind === "agent" && agents.has(one.id)) ||
+					(one.kind === "task" && tasks.has(one.id)),
+			)
 		);
 	}
 
@@ -222,19 +213,25 @@ export class DirectTalk {
 		if (found === undefined) {
 			if (this.ports.members.managed(agentId))
 				throw new Refusal(
-					"直接の会話にはタスクに付いたエージェントが要ります。リーダーが止めておくものがありません。",
+					`${DIRECT_TALK}にはタスクに付いたエージェントが要ります。リーダーが止めておくものがありません。`,
 				);
 			throw new Refusal("このエージェントは Orchestrator の管理下にありません");
 		}
 		const { task } = found;
 		this.ports.store.setDirectTalk(found.record.agentId, this.ports.now());
 		this.ports.host.log(
-			`[direct] ${taskMark(task.id)}: the person talks with agent=${shortId(agentId)} directly: its deliveries held`,
+			`[direct] ${taskMark(task.id)}: the person talks with ${agentMark(agentId)} directly: its deliveries held`,
 		);
 		if (options.byInput !== true)
-			this.ports.memory.deliver(agentId, directEnterMessage());
+			this.ports.memory.deliver(
+				agentId,
+				{ text: directEnterMessage(task.id) },
+				{
+					ofDirectTalk: true,
+				},
+			);
 		this.ports.publish();
-		return directEnterMessage();
+		return directEnterMessage(task.id);
 	}
 
 	/** Direct talk over: the fact cleared, the agent told, the leader to catch up. */
@@ -244,7 +241,7 @@ export class DirectTalk {
 			undefined,
 		);
 		this.ports.host.log(
-			`[direct] ${taskMark(task.id)}: the person ended direct talk with agent=${shortId(agentId)}`,
+			`[direct] ${taskMark(task.id)}: the person ended direct talk with ${agentMark(agentId)}`,
 		);
 		this.#directTalkOver(agentId, task.id);
 		this.ports.observe();

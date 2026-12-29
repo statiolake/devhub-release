@@ -164,6 +164,17 @@ describe("restoring a kept file", () => {
     });
   });
 
+  it("the disk has the kept text already: it is saved, no conflict", () => {
+    const kept = file(1, "/work/a", { text: "one\ntwo" });
+    expect(restoreFile(kept, text("one\ntwo\n", "h2"))).toEqual({
+      kind: "written",
+      hash: "h2",
+    });
+    expect(
+      restoreFile({ ...kept, bom: true }, text("one\ntwo\n", "h2")),
+    ).toEqual({ kind: "conflict", diskHash: "h2" });
+  });
+
   it("the disk changed meanwhile: W12's conflict", () => {
     expect(restoreFile(file(1, "/work/a"), text("agent\n", "h2"))).toEqual({
       kind: "conflict",

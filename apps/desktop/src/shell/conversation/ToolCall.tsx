@@ -3,6 +3,7 @@
  * under it, is `ToolView` (`EntryView.tsx`).
  */
 
+import { AskButton } from "../components/AskButton";
 import {
   type Denial,
   type EntryId,
@@ -105,19 +106,15 @@ function ToolTitle({ entry }: { readonly entry: ToolEntry }) {
 function RunInBackground({ call }: { readonly call: EntryId }) {
   const { runInBackground, reportFailure } = useConversationActions();
   return (
-    <button
-      type="button"
-      className="mac-button conversation-tool-run-in-background"
+    <AskButton
+      className="conversation-tool-run-in-background"
       data-size="small"
       title="これをバックグラウンドに移してターンを続ける"
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        void runInBackground(call).catch(reportFailure);
-      }}
+      ask={() => runInBackground(call)}
+      failed={reportFailure}
     >
       バックグラウンドで実行
-    </button>
+    </AskButton>
   );
 }
 

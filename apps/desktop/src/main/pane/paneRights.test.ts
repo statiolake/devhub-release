@@ -1,3 +1,4 @@
+import { kindPage } from "../../model/pageKinds.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
 import type { PageId } from "../../model/pageId.js";
 import type { AgentId } from "../../model/ids.js";
@@ -19,6 +20,13 @@ import {
 } from "./paneService.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import { settingsPath } from "../../model/menuPath.js";
+
+const ownPane = async (service: PaneService) =>
+	(
+		(await service.runWords("pane", ["split", "down"], agent)).data as {
+			pane: string;
+		}
+	).pane;
 
 describe("an Agent in the person's pane", () => {
 	it("types text that is only text without asking", async () => {
@@ -190,6 +198,41 @@ describe("an Agent in the person's pane", () => {
 		expect(panes.acts).toContain("signal %1 INT");
 	});
 
+	it("is sent though a program was in front for a moment as the answer came, as a prompt's is", async () => {
+		const { panes, service } = setup(() => {
+			const before = panes.panes!;
+			panes.panes = before.map((one) => ({
+				...one,
+				program: { ...one.program!, command: "git", running: "git" },
+			}));
+			setTimeout(() => {
+				panes.panes = before;
+			}, 100);
+			return Promise.resolve(0);
+		});
+		await service.runWords("term", ["keys", "left", "<CR>"], agent);
+		expect(panes.panes![0]!.program!.command).toBe("zsh");
+	});
+
+	it("is for the program the question named: with another in front by the answer, nothing is sent", async () => {
+		for (const words of [
+			["keys", "left", "<CR>"],
+			["signal", "left", "INT"],
+		]) {
+			const { panes, service } = setup(() => {
+				panes.panes = panes.panes!.map((one) => ({
+					...one,
+					program: { ...one.program!, command: "psql", running: "psql" },
+				}));
+				return Promise.resolve(0);
+			});
+			await expect(service.runWords("term", words, agent)).rejects.toThrow(
+				/zsh から psql に変わったため、何もしていません/u,
+			);
+			expect(panes.acts).toEqual([]);
+		}
+	});
+
 	it("is not answered from the CLI when the question says so (a secret's fill)", async () => {
 		const { service, questions, register } = setup();
 		register.put({
@@ -312,15 +355,14 @@ describe("an Agent in the person's pane", () => {
 			machine: THIS_MACHINE,
 			scratch: false,
 		};
-		const shows = (page: string) => ({
+		const shows = (page: AgentId) => ({
 			...pane(aPageId("ragent001"), "%9", {
 				left: 0,
 				top: 0,
 				width: 80,
 				height: 40,
 			}),
-			of: "agent" as const,
-			page,
+			...kindPage("agent", page),
 		});
 		const asked = async (page: AgentId, answer: number, placed = true) => {
 			const { service, questions, panes } = setup(() =>
@@ -385,8 +427,7 @@ describe("an Agent in the person's pane", () => {
 					width: 80,
 					height: 40,
 				}),
-				of: "agent" as const,
-				page: "a3",
+				...kindPage("agent", anAgentId("a3")),
 			},
 		];
 		const over = (ids: readonly AgentId[], how: "ends" | "over") =>
@@ -450,7 +491,10 @@ describe("an Agent's own panes", () => {
 		);
 		const made = await service.runWords("pane", ["split", "down"], agent);
 		const id = (made.data as { pane: PageId }).pane;
-		expect(saved().get(id)).toEqual({ workspaceId: W, owner: "agent:a1" });
+		expect(saved().get(id)).toEqual({
+			workspaceId: W,
+			owner: { kind: "agent", agentId: "a1" },
+		});
 		await service.runWords("term", ["keys", id, "<BS>", "x"], agent);
 		await service.runWords("term", ["type", id, "make", "test"], agent);
 		await service.runWords("term", ["signal", id, "INT"], agent);
@@ -484,7 +528,10 @@ describe("an Agent's own panes", () => {
 		panes.panes = all.filter((one) => one.id !== id);
 		panes.under = [id];
 		await service.runWords("pane", ["list"], agent);
-		expect(saved().get(id)).toEqual({ workspaceId: W, owner: "agent:a1" });
+		expect(saved().get(id)).toEqual({
+			workspaceId: W,
+			owner: { kind: "agent", agentId: "a1" },
+		});
 		// The window ended: the terminal shows again, under its own id.
 		panes.panes = all;
 		panes.under = [];
@@ -528,13 +575,6 @@ describe("an Agent's own panes", () => {
 });
 
 describe("running something in a terminal needs the person's word, an Agent's own pane included", () => {
-	const ownPane = async (service: PaneService) =>
-		(
-			(await service.runWords("pane", ["split", "down"], agent)).data as {
-				pane: string;
-			}
-		).pane;
-
 	it("term run asks before the tab is made, and makes nothing on no", async () => {
 		const { service, panes, questions } = setup(() => Promise.resolve(2));
 		await expect(
@@ -650,9 +690,9 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 		expect(questions).toHaveLength(1);
 		expect(saved().get(id)).toEqual({
 			workspaceId: W,
-			owner: "agent:a1",
+			owner: { kind: "agent", agentId: "a1" },
 			usedByOthers: true,
-			granted: ["agent:a1"],
+			granted: [{ kind: "agent", agentId: "a1" }],
 		});
 		await service.runWords("term", ["keys", id, "<CR>"], agent);
 		expect(questions).toHaveLength(1);
@@ -773,7 +813,7 @@ describe("a terminal that only the person has used", () => {
 			["pane", ["split", "right"]],
 		] as const)
 			for (const [caller, used] of [
-				[unproven, words.includes("make" as never)],
+				[unproven, words.some((word) => word === "make")],
 				[person, false],
 			] as const) {
 				const { service, panes } = setup();
@@ -798,13 +838,6 @@ describe("a terminal that only the person has used", () => {
 });
 
 describe("a terminal's grants decide what anyone but the person does with it", () => {
-	const ownPane = async (service: PaneService) =>
-		(
-			(await service.runWords("pane", ["split", "down"], agent)).data as {
-				pane: string;
-			}
-		).pane;
-
 	it("read and type, the default, is a gate: text goes, running asks", async () => {
 		const { service, panes, questions } = setup(() => Promise.resolve(2));
 		const id = await ownPane(service);

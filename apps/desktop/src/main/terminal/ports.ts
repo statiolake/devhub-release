@@ -12,13 +12,19 @@
  * in and reads inspections out.
  */
 
+import type { ChildError } from "./childRun.js";
 import type { PtyId } from "../../model/ptyId.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import { existsSync } from "node:fs";
 import type { PageId } from "../../model/pageId.js";
-import type { MachineId } from "../../model/machineId.js";
+import type {
+	MachineId,
+	MachineFolder,
+	AgentOnMachine,
+} from "../../model/machineId.js";
 import { Listeners } from "../../model/listeners.js";
 import type { AppErrorCode } from "../../model/appError.js";
+import { isByPath } from "../../model/pathNames.js";
 import { isValidSocketName } from "../../model/configTables/runtimes.js";
 import {
 	failureText,
@@ -54,6 +60,16 @@ export type PortErrorCode =
 	| "socket_path_too_long"
 	| "socket_unusable"
 	| "failed";
+
+/**
+ * The failures that are the runtime not being reachable at all, a socket tmux
+ * cannot use among them: the failure's own reason says which socket, and why.
+ */
+export const NOT_REACHABLE = [
+	"unavailable",
+	"socket_path_too_long",
+	"socket_unusable",
+] as const satisfies readonly PortErrorCode[];
 
 /** What each kind of runtime failure is drawn as, outside an Agent's pane. */
 const PORT_FAILURE_SHOWN_AS: Readonly<Record<PortErrorCode, AppErrorCode>> = {
@@ -193,7 +209,7 @@ export function untilCancelled<T>(
  * ENOENT.
  */
 export function notOnPath(file: string, code: string | undefined): boolean {
-	return !file.includes("/") && noProgram(code);
+	return !isByPath(file) && noProgram(code);
 }
 
 /**
@@ -203,7 +219,7 @@ export function notOnPath(file: string, code: string | undefined): boolean {
  */
 export function spawnFailure(
 	file: string,
-	error: { readonly code?: string | undefined; readonly message: string },
+	error: Pick<ChildError, "message"> & Partial<ChildError>,
 	cause: unknown = error,
 	cwd?: string,
 ): PortFailure {
@@ -308,19 +324,6 @@ export function socketName(value: string): SocketName {
 }
 
 /**
- * Where a terminal is, as a value.
- *
- * A path is a path on one computer: `/srv/app` on two hosts is two folders and
- * two tmux servers, and a target that carried only the path would be answered
- * by whichever server was asked. So every target names its machine, and every
- * consumer takes its tmux adapter from that name rather than from whichever
- * one it happens to hold.
- */
-export interface TerminalMachine {
-	readonly machine: MachineId;
-}
-
-/**
  * An Agent's session: one workspace's folder, named by the Agent's own id.
  *
  * An Agent is a tmux session like any other, and that is the entire point of
@@ -330,27 +333,29 @@ export interface TerminalMachine {
  * demand and outlives whatever runs in it, while an Agent session runs one
  * command and ends when that command ends.
  */
-export interface AgentTerminalTarget extends TerminalMachine {
-	readonly agentId: AgentId;
+export interface AgentTerminalTarget extends MachineFolder, AgentOnMachine {
 	readonly workspaceId: WorkspaceId;
-	/** Absolute, canonical: the workspace root the Agent runs in. */
-	readonly root: string;
 }
 
 /**
  * Which terminal a request is about: an Agent's PTY, or a pane of a
- * Workspace's layout. Each is one PTY of its machine's PTY server.
+ * Workspace's layout. Each is one PTY of its machine's PTY server, in the
+ * root of its Workspace (absolute, canonical).
+ *
+ * A path is a path on one computer: `/srv/app` on two hosts is two folders and
+ * two tmux servers, and a target that carried only the path would be answered
+ * by whichever server was asked. So every target names its machine, and every
+ * consumer takes its tmux adapter from that name rather than from whichever
+ * one it happens to hold.
  */
 export type TerminalTarget =
 	| ({ readonly kind: "agent" } & AgentTerminalTarget)
 	| ({ readonly kind: "page" } & PageTerminalTarget);
 
 /** A pane of a Workspace's layout (`model/layoutTree.ts`): its PTY, by its id. */
-export interface PageTerminalTarget extends TerminalMachine {
+export interface PageTerminalTarget extends MachineFolder {
 	readonly workspaceId: WorkspaceId;
 	readonly pageId: PageId;
-	/** Absolute, canonical: the root of the Workspace it belongs to. */
-	readonly root: string;
 }
 
 export function pageTarget(
@@ -419,39 +424,37 @@ export interface AgentSessionCommand extends MachineCommand {
  * read to adopt their programs and to sweep what is left
  * (`pty/tmux/legacySessions.ts`).
  */
-export type OwnedSessionRecord =
-	| { readonly kind: "scratch"; readonly sessionName: string }
+export type OwnedSessionRecord = { readonly sessionName: string } & (
+	| { readonly kind: "scratch" }
 	| {
 			readonly kind: "workspace";
 			readonly workspaceId: WorkspaceId;
-			readonly sessionName: string;
 	  }
 	| {
 			readonly kind: "agent";
 			readonly agentId: AgentId;
 			readonly workspaceId: WorkspaceId;
-			readonly sessionName: string;
 	  }
 	| {
 			readonly kind: "terminal";
 			readonly terminalId: string;
 			readonly workspaceId: WorkspaceId;
-			readonly sessionName: string;
 	  }
 	/**
 	 * The session every PTY behind the PTY server is a window of
-	 * (`pty/ptyServer.ts`): the server's, never closed by a sweep (its
-	 * windows are what is accounted for), closed only by a socket change
-	 * (`shell/socketChange.ts`).
+	 * (`pty/ptyServer.ts`): the server's, every DevHub's there, and never
+	 * closed as one: its windows are what is accounted for.
 	 */
-	| { readonly kind: "pty-session"; readonly sessionName: string }
+	| { readonly kind: "pty-session" }
 	/** One PTY: a window of that session, named by DevHub's id for it. */
 	| {
 			readonly kind: "pty";
 			readonly ptyId: PtyId;
+			/** A terminal, which is its Workspace's; else an Agent's, by its id. */
+			readonly terminal: boolean;
 			readonly workspaceId: WorkspaceId | undefined;
-			readonly sessionName: string;
-	  };
+	  }
+);
 
 /**
  * What this DevHub's state names, read fresh at each use: its Workspaces and
@@ -492,23 +495,6 @@ export function terminalPreflight(
 	};
 }
 
-export interface TerminalOwnedSessions {
-	readonly sessions: readonly OwnedSessionRecord[];
-	readonly unknownSessionCount: number;
-}
-
-export function terminalOwnedSessions(
-	sessions: readonly OwnedSessionRecord[],
-	unknownSessionCount: number,
-): TerminalOwnedSessions {
-	const names = new Set<string>();
-	for (const session of sessions) {
-		if (names.has(session.sessionName)) throw portFailure("failed");
-		names.add(session.sessionName);
-	}
-	return { sessions, unknownSessionCount };
-}
-
 /** One tmux client, attached to one session. */
 export interface ClientInfo {
 	/** The terminal it draws on; "" for a control client, which has none. */
@@ -537,18 +523,20 @@ export interface SessionKeeping {
 		record: OwnedSessionRecord,
 		cancel?: CancellationToken,
 	): Promise<void>;
-	/** Exclusive access for a socket change; the two below run inside it. */
+	/** Exclusive access for a socket change; `transitionEndOwn` runs inside it. */
 	beginTransition(cancel?: CancellationToken): Promise<() => void>;
-	transitionInspectOwnedSessions(
+	transitionEndOwn(
 		socket: SocketName,
-		cancel: CancellationToken,
-	): Promise<TerminalOwnedSessions>;
-	transitionCloseOwnedSession(
-		socket: SocketName,
-		session: OwnedSessionRecord,
 		cancel: CancellationToken,
 	): Promise<void>;
 }
+
+/**
+ * Where an anomaly nobody is waiting for goes: a file DevHub could not
+ * remove, a sweep that did not run. `what` names the work that failed as the
+ * person reads it, a noun (`errorWire`).
+ */
+export type ReportAnomaly = (failure: unknown, what: string) => void;
 
 /**
  * The environment and home every DevHub child is launched with.
@@ -563,7 +551,9 @@ export interface RuntimeLaunchContext {
 }
 
 /** An operation that had no answer in the time it was given. */
-export function isTimedOut(failure: unknown): failure is PortFailure {
+export function isTimedOut(
+	failure: unknown,
+): failure is PortFailure & { readonly code: "timed_out" } {
 	return failure instanceof PortFailure && failure.code === "timed_out";
 }
 

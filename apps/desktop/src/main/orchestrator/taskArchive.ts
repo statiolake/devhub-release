@@ -4,7 +4,7 @@
  * a reference shown, a command naming it —, never by the loop.
  */
 
-import { gitHubUrlKey } from "../../model/github.js";
+import { type GitHubItemId, itemId } from "../../model/github.js";
 import {
 	closedTrouble,
 	closedEscalation,
@@ -13,7 +13,11 @@ import {
 	type Numbered,
 	closedKey,
 } from "../../model/archive.js";
-import { archiveLine, readArchive } from "../../model/tasksStorage/archive.js";
+import {
+	type ArchiveRead,
+	archiveLine,
+	readArchive,
+} from "../../model/tasksStorage/archive.js";
 import type { TasksFile } from "../../model/tasksFile.js";
 import type { TaskAgent } from "../../model/taskAgents.js";
 
@@ -27,9 +31,7 @@ export class TaskArchive {
 	/** What left the tasks file and is not in the archive yet, oldest first. */
 	readonly #due: Closed[] = [];
 	/** The archive as read the first time a lookup asked (never by the loop). */
-	#read:
-		| { readonly records: Map<string, Closed>; readonly unread: number }
-		| undefined;
+	#read: ArchiveRead | undefined;
 
 	constructor(private readonly kept: ArchiveText) {}
 
@@ -78,14 +80,13 @@ export class TaskArchive {
 	}
 
 	/**
-	 * The task closed last that tracked the Issue of key `item`
-	 * (`gitHubUrlKey`), or undefined. A lookup, as `closed` is.
+	 * The task closed last that tracked the Issue `item`, or undefined. A lookup, as `closed` is.
 	 */
-	lastClosedOn(item: string): Closed | undefined {
+	lastClosedOn(item: GitHubItemId): Closed | undefined {
 		return [...this.#records().values(), ...this.#due]
 			.filter((one) => {
 				const issue = one.kind === "task" ? one.was?.issue : undefined;
-				return issue !== undefined && gitHubUrlKey(issue) === item;
+				return issue !== undefined && itemId(issue) === item;
 			})
 			.reduce<Closed | undefined>(
 				(last, one) => (last === undefined || one.at >= last.at ? one : last),
@@ -101,13 +102,7 @@ export class TaskArchive {
 
 	/** The archive's records, read the first time they are asked for. */
 	#records(): ReadonlyMap<string, Closed> {
-		if (this.#read === undefined) {
-			const read = readArchive(this.kept.read());
-			this.#read = {
-				records: new Map(read.records),
-				unread: read.unread,
-			};
-		}
+		this.#read ??= readArchive(this.kept.read());
 		return this.#read.records;
 	}
 

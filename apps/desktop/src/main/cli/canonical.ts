@@ -16,15 +16,14 @@
  */
 
 import { posix } from "node:path";
-import type { DeepestExisting, Runtime } from "../runtime/runtime.js";
+import type { DeepestExisting, FileKind, Runtime } from "../runtime/runtime.js";
 import { Refusal } from "../../model/refusal.js";
-import { selfAndAncestors } from "../../model/pathNames.js";
+import { selfAndAncestors, wholePath } from "../../model/pathNames.js";
 
 export interface ResolvedPath {
 	/** Canonical as far as the filesystem goes; see below for what that means. */
 	readonly path: string;
-	readonly exists: boolean;
-	readonly isDirectory: boolean;
+	readonly kind: FileKind;
 }
 
 /**
@@ -37,7 +36,7 @@ export type CanonicalMachine = Pick<
 >;
 
 /** How many links to nothing are followed one after another before they are a loop (Linux's own bound). */
-const MAX_LINKS = 40;
+export const MAX_LINKS = 40;
 
 /**
  * Canonicalise a path that may not exist yet.
@@ -58,14 +57,10 @@ export async function canonicalise(
 	machine: CanonicalMachine,
 	path: string,
 ): Promise<ResolvedPath> {
-	const deepest = (chain: readonly string[]) =>
-		machine.deepestExisting === undefined
-			? deepestByStep(machine, chain)
-			: machine.deepestExisting(chain);
 	let asked = path;
 	for (let links = 0; links <= MAX_LINKS; links += 1) {
 		const chain = selfAndAncestors(asked);
-		const found = await deepest(chain);
+		const found = await deepestExisting(machine, chain);
 		if (found === undefined) {
 			throw new Refusal(`cannot resolve ${path}`, `${path} が見つかりません。`);
 		}
@@ -75,23 +70,31 @@ export async function canonicalise(
 			.map((child) => posix.basename(child));
 		if ("link" in found) {
 			// Not normalised: a `..` after a link in it is the machine's to take.
-			const at = found.link.startsWith("/")
-				? found.link
-				: `${posix.dirname(chain[found.index]!)}/${found.link}`;
+			const at = wholePath(posix.dirname(chain[found.index]!), found.link);
 			asked = [at, ...missing].join("/");
 			continue;
 		}
 		return {
 			path: posix.join(found.path, ...missing),
-			exists: found.index === 0,
 			// What a symlink points at is what the caller is about to open.
-			isDirectory: found.index === 0 && found.isDirectory,
+			kind:
+				found.index > 0 ? "absent" : found.isDirectory ? "directory" : "file",
 		};
 	}
 	throw new Refusal(
 		`cannot resolve ${path}: its links lead round to themselves`,
 		`${path} のリンクをたどると元に戻るため、どのファイルか分かりません。`,
 	);
+}
+
+/** The first of `chain` (`selfAndAncestors`) that is there (`Runtime.deepestExisting`), whichever way the machine is asked. */
+export function deepestExisting(
+	machine: CanonicalMachine,
+	chain: readonly string[],
+): Promise<DeepestExisting | undefined> {
+	return machine.deepestExisting === undefined
+		? deepestByStep(machine, chain)
+		: machine.deepestExisting(chain);
 }
 
 /** `Runtime.deepestExisting` on a machine asked one thing at a time. */

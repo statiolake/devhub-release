@@ -16,6 +16,7 @@ import {
 	PICTURE_PLACED,
 	VISUALS_COUNTED,
 } from "../../model/figureGuide.js";
+import { pictureReference } from "../../model/escalationVisuals.js";
 
 /**
  * The refusal of `command`'s body with no visual, complete on its own: what
@@ -39,6 +40,6 @@ export function noVisualRefusal(command: string): string {
 export function unreferencedRefusal(names: readonly string[]): string {
 	return [
 		`添付 ${names.join("、")} が本文のどこにも置かれていません。添付は本文の見せたい箇所に埋め込むものです (本文の下に並べることはしません)。`,
-		`本文のその箇所に ${names.map((name) => `![説明](${name})`).join("、")} と書き (添付のファイル名そのもので指す。コードブロックやインラインコードの中は数えません)、それが何を示すかを言葉でも説明して、やり直してください。要らない添付なら --attach から外してください。`,
+		`本文のその箇所に ${names.map((name) => pictureReference(name, "説明")).join("、")} と書き (添付のファイル名そのもので指す。コードブロックやインラインコードの中は数えません)、それが何を示すかを言葉でも説明して、やり直してください。要らない添付なら --attach から外してください。`,
 	].join("\n");
 }

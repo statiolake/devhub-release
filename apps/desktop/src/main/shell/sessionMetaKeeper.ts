@@ -27,6 +27,7 @@ import { NO_META, withMeta, type AgentMeta } from "../../model/agentMeta.js";
 import {
 	isFollowedKind,
 	type SessionNameKind,
+	type AgentProfileKind,
 } from "../../model/agentProfile.js";
 import type { Agent } from "../../model/agent.js";
 import type { AgentId, SessionId, AgentProfileId } from "../../model/ids.js";
@@ -40,17 +41,19 @@ import { resumedSession } from "../agent/conversation/sessionArgs.js";
 import type { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
 import { Refusal } from "../../model/refusal.js";
 import type { CliSession } from "../../model/draft.js";
+import type { OpenSessions } from "./openSessions.js";
+import type { AppModel } from "../../model/appModel.js";
 
 export interface SessionMetaKeeperPorts {
 	/** Every Agent open now. */
 	agents(): readonly Agent[];
 	/** Agent `agentId` runs `session` (`Agent.session`). */
-	runs(agentId: AgentId, session: SessionId): void;
+	readonly runs: AppModel["setAgentSession"];
 	/**
 	 * The CLI session an Agent runs, as its CLI names it; undefined: not yet.
 	 * Asked by `set` alone; everything else goes by `sessionNamed`.
 	 */
-	sessionOf(agentId: AgentId): Promise<SessionId | undefined>;
+	readonly sessionOf: OpenSessions["now"];
 	/** Give an Agent what its session was known by (after the save that found it). */
 	giveBack(agentId: AgentId, given: GivenBack): void;
 	/**
@@ -91,7 +94,7 @@ export class SessionMetaKeeper {
 		for (const agent of agents) {
 			const kind = cliKind(agent.profile.kind);
 			if (kind === undefined) continue;
-			const resumed = resumedSession(kind, agent.profile.args);
+			const resumed = resumedSession({ kind, args: agent.profile.args });
 			// What its CLI named (`sessionNamed`) over what it was started on.
 			if (resumed !== undefined && agent.session === undefined)
 				this.#runs(agent, resumed);
@@ -154,7 +157,7 @@ export class SessionMetaKeeper {
 	 * from now on.
 	 */
 	#givesBack(agent: Agent, kind: SessionNameKind, session: SessionId): boolean {
-		const given = givenBack(this.index.of(kind, session), agent);
+		const given = givenBack(this.index.of({ cli: kind, session }), agent);
 		if (given === undefined) return false;
 		if (agent.named) this.#write(agent, kind, session, given);
 		// Seen as it will be: having it again is no change of the Agent's own.
@@ -205,7 +208,7 @@ export class SessionMetaKeeper {
 	 * now; answers its pairs.
 	 */
 	async set(
-		kind: string,
+		kind: AgentProfileKind,
 		session: SessionId,
 		key: string,
 		value: string | undefined,
@@ -236,18 +239,9 @@ export class SessionMetaKeeper {
 					"このセッションは動いているエージェントのものです。エージェントのほうで変えてください。",
 				);
 		}
-		const record = this.index.of(cli, session);
+		const record = this.index.of({ cli, session });
 		const meta = withMeta(record?.meta ?? NO_META, key, value);
-		this.index.remember(
-			cli,
-			session,
-			meta,
-			record?.name === undefined
-				? undefined
-				: { name: record.name, named: record.named === true },
-			record?.managed === true,
-			record?.model,
-		);
+		this.index.remember({ ...record, kind: cli, session, meta });
 		return meta;
 	}
 
@@ -263,18 +257,20 @@ export class SessionMetaKeeper {
 		session: SessionId,
 		carries: Pick<GivenBack, "meta" | "managed"> = agent,
 	): void {
-		this.index.remember(
+		const model = this.modelOf(agent);
+		this.index.remember({
 			kind,
 			session,
-			carries.meta,
-			{ name: agent.name, named: agent.named },
-			carries.managed,
-			this.modelOf(agent),
-		);
+			meta: carries.meta,
+			...(carries.managed ? { managed: true } : {}),
+			...(model === undefined ? {} : { model }),
+			name: agent.name,
+			...(agent.named ? { named: true } : {}),
+		});
 	}
 }
 
-function cliKind(kind: string): SessionNameKind | undefined {
+function cliKind(kind: AgentProfileKind): SessionNameKind | undefined {
 	return isFollowedKind(kind) ? kind : undefined;
 }
 

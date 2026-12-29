@@ -1,3 +1,4 @@
+import { MAX_LINK_LENGTH } from "../../model/devhubLink.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { aBrokerExtension } from "../../ipc/extensionBroker.testKit.js";
@@ -5,7 +6,7 @@ import { readFileSync } from "node:fs";
 import type { Capability } from "../../../../../packages/extension-api/devhub.js";
 import type {
 	BrokerExtension,
-	OpenWorkspace,
+	OpenWorkspaceInfo,
 } from "../../ipc/extensionBroker.js";
 import { RPC_ERRORS } from "../../ipc/extensionHost.js";
 import {
@@ -20,22 +21,19 @@ import { publishedThemeOf } from "../../model/publishedTheme.js";
 import { ThemeCatalog } from "../../model/themes/theme.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 import type { FileAsk, FileFound } from "../runtime/wholeFile.js";
-import {
-	ExtensionServices,
-	MAX_LINK_LENGTH,
-	type ExtensionServicesPorts,
-} from "./services.js";
+import { ExtensionServices, type ExtensionServicesPorts } from "./services.js";
 
 import { ExtensionSecrets } from "./secrets.js";
-import { SecretResolver } from "../secrets/resolver.js";
-import { OpSource } from "../secrets/sources/op.js";
 import { ExtensionStorage } from "./storage.js";
 import { anAct, questionsFor } from "../questions/questions.testKit.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { IDENTITY_PATH_MAP, pathMapFromMounts } from "../runtime/pathMap.js";
+import { resolverWith } from "../secrets/resolver.testKit.js";
+import { manifestText } from "../../model/extensions/manifest.testKit.js";
+import type { JsonValue } from "../../model/jsonValue.js";
 
-const info: OpenWorkspace = {
+const info: OpenWorkspaceInfo = {
 	id: aWorkspaceId("w1"),
 	label: "app",
 	folder: "/Users/me/app",
@@ -49,12 +47,7 @@ function sample(
 ): BrokerExtension {
 	const part = (name: string) => ({ main: `dist/${name}.js`, capabilities });
 	const parsed = parseManifest(
-		JSON.stringify({
-			name: "sample",
-			title: "Sample",
-			version: "1.0.0",
-			apiVersion: 5,
-			activation: [],
+		manifestText({
 			parts: {
 				ui: part("ui"),
 				machine: part("machine"),
@@ -127,7 +120,7 @@ function make(
 		readFile: (p: string, ask: FileAsk): Promise<FileFound> => {
 			switch (posix.basename(p)) {
 				case "huge.log":
-					return Promise.resolve({ kind: "large", size: ask.atMost + 1 });
+					return Promise.resolve({ kind: "large", bytes: ask.atMost + 1 });
 				case "none.rs":
 					return Promise.resolve({ kind: "absent" });
 				case "image.png":
@@ -150,23 +143,13 @@ function make(
 	const kept = new Map<string, string>();
 	const ports: ExtensionServicesPorts = {
 		secrets: new ExtensionSecrets(
-			new SecretResolver({
+			resolverWith({
 				store: {
 					label: "file",
 					get: (ref) => Promise.resolve(kept.get(ref.uri)),
 					whyAbsent: () => Promise.resolve(undefined),
 					has: (ref) => Promise.resolve(kept.has(ref.uri)),
 				},
-				// No `op` here: 1Password is refused as missing, never run.
-				op: new OpSource({
-					program: () =>
-						Promise.resolve({
-							kind: "unavailable",
-							configured: "op",
-							lookup: { kind: "path", directories: [] },
-						}),
-				}),
-				rememberUntilQuit: () => [],
 			}),
 			{
 				set: (ref, value) => {
@@ -275,7 +258,7 @@ function make(
 	};
 	const call = (
 		member: string,
-		args: unknown[],
+		args: JsonValue[],
 		role: "ui" | "machine" | "toolchain" = "machine",
 		workspace: WorkspaceId | null = aWorkspaceId("w1"),
 		place: PartPlace | undefined = { kind: "local" },
@@ -287,7 +270,7 @@ function make(
 				workspace,
 				reach: workspace === null ? [] : [workspace],
 				member,
-				args: args as never,
+				args: args,
 			},
 			place,
 		);
@@ -455,7 +438,7 @@ describe("main's services", () => {
 			text: "Save",
 			box: { x: 100, y: 120, width: 140, height: 40 },
 		});
-		expect(picks).toEqual([["w1", "sample"]]);
+		expect(picks).toEqual([["w1", "Sample"]]);
 		const other = make();
 		await expect(
 			other.call("browser.pickElement", ["w2"], "ui", aWorkspaceId("w2")),
@@ -466,7 +449,7 @@ describe("main's services", () => {
 		await expect(call("browser.pickElement", [3])).rejects.toThrow(
 			/must be text/u,
 		);
-		expect(picks).toEqual([["w1", "sample"]]);
+		expect(picks).toEqual([["w1", "Sample"]]);
 	});
 
 	it("follows devhub: links alone, refusing another scheme, a long one and one that is not a link, with the reason", async () => {
@@ -606,7 +589,7 @@ describe("main's services", () => {
 		await expect(
 			call("workspace.attachContainer", ["w1", { by: "image" }]),
 		).rejects.toThrow(/named by/u);
-		expect(drawn[0]?.title).toContain("sample");
+		expect(drawn[0]?.title).toContain("Sample");
 		expect(drawn[0]?.question).toContain("app?");
 	});
 
@@ -749,9 +732,11 @@ describe("main's services", () => {
 			await call("workspace.editor.read", ["w1", file], role);
 		expect(await read("/workspace/a.rs", "toolchain")).toEqual({
 			text: "on disk: /Users/me/app/a.rs",
+			finalLineEnd: false,
 		});
 		expect(await read("/Users/me/app/linked.rs")).toEqual({
 			text: "on disk: /Users/me/app/src/real.rs",
+			finalLineEnd: false,
 		});
 		await expect(read("/etc/passwd")).rejects.toThrow(
 			"/etc/passwd is not in the Workspace's folder /Users/me/app",

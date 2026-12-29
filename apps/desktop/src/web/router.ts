@@ -8,6 +8,7 @@
  * selection: what the window at the desk shows is the window's own.
  */
 
+import type { NodeText } from "../model/plan";
 import { agentIdWritten, type AgentId } from "../model/ids";
 import { parseTaskId, type TaskId } from "../model/orchestrationIds";
 import { Listeners } from "../model/listeners";
@@ -16,7 +17,7 @@ export type Route =
   | { readonly kind: "agents" }
   | { readonly kind: "agent"; readonly agentId: AgentId }
   /** `popover`: the node whose popover is open over the diagram, the entry's state and no part of the address. */
-  | { readonly kind: "orchestrator"; readonly popover?: string }
+  | { readonly kind: "orchestrator"; readonly popover?: NodeText }
   | { readonly kind: "task"; readonly id: TaskId }
   /** An address that names nothing: the Sidebar is shown, and says so. */
   | { readonly kind: "unknown"; readonly path: string };
@@ -90,7 +91,7 @@ export interface Router {
    */
   up(): void;
   /** Open, move or close (`undefined`) the diagram's popover: this entry's state, never a step. */
-  keepPopover(ref: string | undefined): void;
+  keepPopover(ref: NodeText | undefined): void;
   subscribe(listener: (route: Route) => void): () => void;
 }
 
@@ -100,7 +101,7 @@ interface EntryState {
   /** The path of the entry behind this one, when the page pushed it. */
   readonly from?: string;
   /** The popover open over the diagram, when the entry is the Orchestrator's. */
-  readonly popover?: string;
+  readonly popover?: NodeText;
 }
 
 export function createRouter(window: Window): Router {

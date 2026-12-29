@@ -9,7 +9,7 @@
 import { anAgentId } from "../../model/ids.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { browserWith } from "../../model/browserChrome.testKit.js";
-import { codex, addRunningAgent } from "../../model/agents.testKit.js";
+import { codex } from "../../model/agents.testKit.js";
 import { agentId } from "../../model/ids.js";
 import type { AppModel } from "../../model/appModel.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
@@ -18,6 +18,7 @@ import { servicesWith } from "./lateServices.testKit.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { modelWithAgent } from "../../model/state.testKit.js";
 
 const window = vi.hoisted(() => ({
 	modals: { isAsking: vi.fn(() => false), openModal: vi.fn() },
@@ -35,8 +36,7 @@ const ON_SCRATCH = scratchModel();
 const W = ON_SCRATCH.scratchWorkspaceId;
 /** The same with an Agent in it, on screen. */
 const ON_AGENT = (() => {
-	const model = scratchModel();
-	addRunningAgent(model, model.scratchWorkspaceId, agentId(AGENT), codex);
+	const model = modelWithAgent(agentId(AGENT), codex);
 	model.selectContext({ kind: "agent", agentId: AGENT });
 	return model;
 })();

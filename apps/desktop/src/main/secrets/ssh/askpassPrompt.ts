@@ -31,6 +31,8 @@
  * Anything else (a PIN, a confirmation) is unknown and refused.
  */
 
+import { saysHostKeyChanged } from "../../runtime/sshFailures.js";
+
 /** The host as `<user>@<host>` names it: no spaces, no quotes. */
 const NAME = "[^\\s@'()]+";
 
@@ -46,8 +48,6 @@ const HOST_KEY =
 /** A new host's question, whole, as `sshconnect.c` composes it. */
 const NEW_HOST =
 	/^The authenticity of host '([^'\s]+) \(([^)\s]+)\)' can't be established\.\n([A-Za-z0-9-]+) key fingerprint is ((?:SHA256:[A-Za-z0-9+/]{43}|MD5:(?:[0-9a-f]{2}:){15}[0-9a-f]{2}))\.\n(?:[^\n]*\n)*Are you sure you want to continue connecting \(yes\/no(?:\/\[fingerprint\])?\)\? ?$/u;
-const CHANGED =
-	/REMOTE HOST IDENTIFICATION HAS CHANGED|host key .* has changed|Offending .*key/iu;
 const GIT_HTTPS = /^(Username|Password) for '(https?:\/\/[^'\s]+)': ?$/u;
 
 /** A prompt, read. */
@@ -117,7 +117,7 @@ export function readAskpassPrompt(prompt: string): AskpassPrompt {
 			host: interactive[2]!,
 			text: interactive[3]!,
 		};
-	const changed = CHANGED.test(text);
+	const changed = saysHostKeyChanged(text) || /Offending .*key/iu.test(text);
 	const fresh = changed ? null : NEW_HOST.exec(text);
 	if (fresh !== null)
 		return {

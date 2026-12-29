@@ -3,6 +3,7 @@
  * member of a task works.
  */
 
+import { itemAt } from "../../../../model/github.testKit.js";
 import {
 	agentProfileId,
 	type WorkspaceId,
@@ -13,8 +14,8 @@ import { workspaceRoot } from "../../../../model/location.js";
 import { aWorkspaceId, anAgentId } from "../../../../model/ids.testKit.js";
 import { fakeOf } from "../../../../model/fake.testKit.js";
 import type { TaskId } from "../../../../model/orchestrationIds.js";
-import { bothRead } from "../../../../model/refusal.js";
-import { describe, expect, it } from "vitest";
+import { bothRead, Refusal } from "../../../../model/refusal.js";
+import { describe, expect, it, vi } from "vitest";
 import { parsePaneOrigin } from "../../../../model/paneOrigin.js";
 import type { WorkspaceOpener } from "../ports.js";
 import { type IssueAssignRequest } from "../../../shell/issueAssignments.js";
@@ -31,8 +32,14 @@ import {
 	FULL_ASSIGN,
 	carriedOut,
 	carryOut,
+	outside,
 } from "../service.testKit.js";
 import { machineOfHost, type MachineId } from "../../../../model/machineId.js";
+import { taskWireOf } from "../../../orchestrator/boardWire.testKit.js";
+
+/** The task a member is started on here. */
+const loginTask = (ports: Pick<FakePorts, "service">, issue: string) =>
+	ports.service.tasks.newTask({ title: "Fix login", issue: itemAt(issue) });
 
 /** An Agent of `profile` in `workspaceId` whose start waits on the person's trust answer. */
 function heldAgent(
@@ -199,6 +206,72 @@ describe("agent new", () => {
 		);
 	});
 
+	it("waits for the panes another Agent's start has, telling the command so, and makes nothing when it is given up", async () => {
+		const { service, ports } = setup();
+		const asker = {
+			gone: new AbortController().signal,
+			held: () => undefined,
+		};
+		const line = {
+			verb: "agent-new" as const,
+			workspace: "/src/app/",
+			profile: "codex",
+			managed: false,
+		};
+		const person = { ...outside, asker };
+		ports.waitRefused = new Refusal("取りやめられました。");
+		await expect(service.run(line, person)).rejects.toThrow("取りやめられ");
+		expect(ports.panesWaited).toEqual([["w1", "エージェントを始める", asker]]);
+		expect(ports.calls).toEqual([]);
+		// A retry of the start that waits itself is refused, not held behind it.
+		ports.awaitingTrust = [heldAgent(aWorkspaceId("w1"), "codex", undefined)];
+		await expect(service.run(line, person)).rejects.toThrow(
+			/マスターの信頼の答えを待っています/u,
+		);
+		expect(ports.panesWaited).toHaveLength(1);
+	});
+
+	it("has the command told what the start of the Agent it made waits for", async () => {
+		const { service, ports } = setup();
+		const asker = { gone: new AbortController().signal, held: () => undefined };
+		const create = vi.spyOn(ports, "createAgent");
+		await service.run(
+			{
+				verb: "agent-new",
+				workspace: "/src/app/",
+				profile: "codex",
+				managed: false,
+			},
+			{ ...outside, asker },
+		);
+		expect((create.mock.lastCall as readonly unknown[]).at(-1)).toBe(
+			asker.held,
+		);
+	});
+
+	it("a task's start is not given up because the command that asked has its answer and is gone", async () => {
+		const { service, ports } = setup();
+		const task = ports.service.tasks.newTask({ title: "API" });
+		const command = new AbortController();
+		const asker = { gone: command.signal, held: () => undefined };
+		await service.run(
+			{
+				verb: "agent-new",
+				workspace: "/src/app/",
+				profile: "codex",
+				name: "API",
+				managed: true,
+				task: task.id,
+			},
+			{ ...coordinator!, asker },
+		);
+		command.abort();
+		ports.waitRefused = new Refusal("取りやめられました。");
+		await carryOut(ports, service);
+		expect(ports.panesWaited).toEqual([]);
+		expect(ports.calls).toContain("create w1 codex gui name API");
+	});
+
 	it("starts an agent, names it and queues its prompt", async () => {
 		const { service, ports } = setup();
 		const task = ports.service.tasks.newTask({ title: "API" });
@@ -307,7 +380,10 @@ describe("a start's task and its model", () => {
 		expect(ports.calls).toContain("create w1 claude gui model haiku");
 		expect(made.message).toContain("(claude、GUI、モデル haiku)");
 		expect(made.data).toMatchObject({ model: "haiku" });
-		const task = ports.service.tasks.newTask({ title: "T", issue: ISSUE });
+		const task = ports.service.tasks.newTask({
+			title: "T",
+			issue: itemAt(ISSUE),
+		});
 		const assigned = await carriedOut(
 			ports,
 			service,
@@ -781,10 +857,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 
 	it("agent new --task for a task with an Issue is refused, pointing to issue assign in the task's clone", async () => {
 		const { ports, service } = world();
-		const task = ports.service.tasks.newTask({
-			title: "Fix login",
-			issue: ISSUE,
-		});
+		const task = loginTask(ports, ISSUE);
 		await expect(
 			viaSocket(service, agentNew(task.id), coordinator),
 		).rejects.toThrow(
@@ -795,10 +868,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 
 	it("a tracker's Issue: the refusal names the task's code repository, and leaves every name to the caller", async () => {
 		const { ports, service } = world();
-		const task = ports.service.tasks.newTask({
-			title: "Fix login",
-			issue: TRACKER,
-		});
+		const task = loginTask(ports, TRACKER);
 		await expect(
 			viaSocket(service, agentNew(task.id), coordinator),
 		).rejects.toThrow(
@@ -806,15 +876,21 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		);
 	});
 
+	it("a tracker's Issue: the refusal knows the Workspace by its folder as every command does, a slash after it too", async () => {
+		const { ports, service } = world();
+		const task = loginTask(ports, TRACKER);
+		const { root } = ports.spaces.find((one) => one.id === "w1")!;
+		await expect(
+			viaSocket(service, agentNew(task.id, `${root}/`), coordinator),
+		).rejects.toThrow(/--repo https:\/\/github\.com\/o\/app --workspace w1 /u);
+	});
+
 	it("no code repository (the Scratch as --workspace): refused, saying one is needed", async () => {
 		const { ports, service } = world();
 		ports.spaces = ports.spaces.map((one) =>
 			one.id === "w1" ? { ...one, repositoryUrl: undefined } : one,
 		);
-		const task = ports.service.tasks.newTask({
-			title: "Fix login",
-			issue: TRACKER,
-		});
+		const task = loginTask(ports, TRACKER);
 		await expect(
 			viaSocket(service, agentNew(task.id), coordinator),
 		).rejects.toThrow(
@@ -839,10 +915,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 
 	it("an accepted agent new for such a task is refused too when carried out", async () => {
 		const { ports, service } = world();
-		const task = ports.service.tasks.newTask({
-			title: "Fix login",
-			issue: ISSUE,
-		});
+		const task = loginTask(ports, ISSUE);
 		await expect(
 			service.runStart({
 				command: {
@@ -860,10 +933,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 
 	it("issue assign --task links the Issue and starts in a worktree", async () => {
 		const { ports, service } = world();
-		const task = ports.service.tasks.newTask({
-			title: "Fix login",
-			issue: ISSUE,
-		});
+		const task = loginTask(ports, ISSUE);
 		const answer = await carriedOut(
 			ports,
 			service,
@@ -876,23 +946,20 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			coordinator,
 		);
 		expect(assigned(ports)).toMatchObject({
-			url: ISSUE,
+			item: itemAt(ISSUE),
 			repository: { owner: "o", repository: "app" },
 			branch: "feature/123-fix-login",
 			place: "worktree",
 		});
 		expect(answer.data).toMatchObject({ task: task.id });
-		expect(ports.store.tasks()[0]!.issue).toBe(ISSUE);
+		expect(ports.store.tasks()[0]!.issue).toEqual(itemAt(ISSUE));
 		// Same repository: nothing said about a tracker.
 		expect(ports.queued).toEqual([]);
 	});
 
 	it("a tracker's Issue with the code repository as --repo: accepted, worktree in the code clone, the worker told where the PR goes", async () => {
 		const { ports, service } = world();
-		const task = ports.service.tasks.newTask({
-			title: "Fix login",
-			issue: TRACKER,
-		});
+		const task = loginTask(ports, TRACKER);
 		await carriedOut(
 			ports,
 			service,
@@ -908,11 +975,11 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			coordinator,
 		);
 		expect(assigned(ports)).toMatchObject({
-			url: TRACKER,
+			item: itemAt(TRACKER),
 			repository: { owner: "o", repository: "app" },
 			place: "worktree",
 		});
-		expect(ports.store.tasks()[0]!.issue).toBe(TRACKER);
+		expect(ports.store.tasks()[0]!.issue).toEqual(itemAt(TRACKER));
 		const told = ports.queued[0]!;
 		expect(told[0]).toBe("issue-agent");
 		expect(told[1]).toMatch(
@@ -925,10 +992,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		// In o/app, `feature/9-kanban-…` reads as o/app#9: the worktree would
 		// be shown as another Issue's, and whose Issue it is could not be read.
 		const { ports, service } = world();
-		const task = ports.service.tasks.newTask({
-			title: "Fix login",
-			issue: TRACKER,
-		});
+		const task = loginTask(ports, TRACKER);
 		for (const branch of ["feature/9-kanban-fix-login", "feature/o/app#9-x"])
 			await expect(
 				service.run(
@@ -940,7 +1004,10 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			);
 		expect(ports.calls.some((one) => one.startsWith("assign "))).toBe(false);
 		// In the Issue's own repository a bare number is its own: not asked.
-		const own = ports.service.tasks.newTask({ title: "Own", issue: ISSUE });
+		const own = ports.service.tasks.newTask({
+			title: "Own",
+			issue: itemAt(ISSUE),
+		});
 		await carriedOut(
 			ports,
 			service,
@@ -952,14 +1019,9 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 
 	it("starts issue assign --task on a task whose card is in a blocked lane", async () => {
 		const { ports, service } = world();
-		const task = ports.service.tasks.newTask({
-			title: "Fix login",
-			issue: ISSUE,
-		});
+		const task = loginTask(ports, ISSUE);
 		readBlocked(ports, ISSUE);
-		expect(
-			ports.service.board.taskWire(ports.store.task(task.id)!).cardsHold,
-		).toBe("ブロック中");
+		expect(taskWireOf(ports, task.id).cardsHold).toBe("ブロック中");
 		await carriedOut(
 			ports,
 			service,
@@ -978,10 +1040,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 
 	it("a queued issue assign keeps the Issue, the clone and the branch", async () => {
 		const { ports, service } = world();
-		const task = ports.service.tasks.newTask({
-			title: "Fix login",
-			issue: ISSUE,
-		});
+		const task = loginTask(ports, ISSUE);
 		await service.runStart({
 			command: assign(
 				ISSUE,
@@ -993,7 +1052,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			asker: "leader",
 		});
 		expect(assigned(ports)).toMatchObject({
-			url: ISSUE,
+			item: itemAt(ISSUE),
 			repository: { owner: "o", repository: "app" },
 			branch: "feature/123-fix-login",
 			place: "worktree",
@@ -1033,10 +1092,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 
 	it("the person's own agent new stays where they asked", async () => {
 		const { ports, service } = world();
-		const task = ports.service.tasks.newTask({
-			title: "Fix login",
-			issue: ISSUE,
-		});
+		const task = loginTask(ports, ISSUE);
 		await carriedOut(
 			ports,
 			service,
@@ -1106,10 +1162,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 
 	it("an issue assign from the orchestrator's side without its folder or the agent's name is refused, naming each; the person's own still derives them", async () => {
 		const { ports, service } = world();
-		const task = ports.service.tasks.newTask({
-			title: "Fix login",
-			issue: ISSUE,
-		});
+		const task = loginTask(ports, ISSUE);
 		const {
 			worktreeName: _folder,
 			name: _name,

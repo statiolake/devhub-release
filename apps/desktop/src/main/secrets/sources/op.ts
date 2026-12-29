@@ -32,7 +32,7 @@
  * **One call at a time.** Each call may make 1Password ask the person
  * (Touch ID); two at once would be two prompts the person cannot tell
  * apart, so calls wait for each other. A call that gets no answer within
- * `OP_TIMEOUT_MS` (a 1Password prompt nobody answered) is stopped and
+ * `PROMPT_WAIT_MS` (a 1Password prompt nobody answered) is stopped and
  * refused.
  *
  * Every refusal is an `OpRefused`, complete on its own in Japanese. What
@@ -42,14 +42,18 @@
  * `op` said.
  */
 
+import { PROMPT_WAIT_MS } from "../promptWait.js";
+import type { Login } from "../../../model/login.js";
 import { limitLength } from "../../../model/amounts.js";
 import { stringsIn } from "../../../model/record.js";
-import { exitCodeWords } from "../../../model/endedWords.js";
+import { exitCodeWords, type ProgramRan } from "../../../model/endedWords.js";
 import type { ConfiguredProgram } from "../../../model/configuredProgram.js";
 import { cutTo, withoutStop } from "../../../model/cutText.js";
 import { programSaid } from "../../../model/programSaid.js";
 import { runtimeUnavailableInJapanese } from "../../../model/runtimeMissing.js";
 import { failureText } from "../../../model/failure.js";
+import { menuPath, settingsPath } from "../../../model/menuPath.js";
+import { SETTINGS_HEADINGS } from "../../../model/settingsSections.js";
 import type { OpRef } from "../../../model/secretRef.js";
 import { activityCounters, COUNTER } from "../../diagnostics/counters.js";
 import { parseLoginOrigin } from "../logins.js";
@@ -64,18 +68,12 @@ import {
 	RETRY_CHANGES_NOTHING,
 	ASK_WHY_FIRST,
 } from "../../../model/refusal.js";
-
-/** How long one call of `op` may take: a 1Password prompt waits for the person. */
-export const OP_TIMEOUT_MS = 2 * 60_000;
+import { oneAtATime } from "../../../model/inTurn.js";
 
 /** What one run of `op` gave. */
 export type OpRunResult =
-	| { readonly kind: "output"; readonly stdout: string }
-	| {
-			readonly kind: "failed";
-			readonly stderr: string;
-			readonly code: number | null;
-	  }
+	| ({ readonly kind: "output" } & Pick<ProgramRan, "stdout">)
+	| ({ readonly kind: "failed" } & Pick<ProgramRan, "stderr" | "code">)
 	| { readonly kind: "timeout" }
 	/** It could not be started at all (`ENOENT`, `EACCES`). */
 	| { readonly kind: "unstartable"; readonly reason: string };
@@ -87,16 +85,15 @@ export type OpRun = (
 	timeoutMs: number,
 ) => Promise<OpRunResult>;
 
-/** A 1Password Login item, as `op item list` gives it. Nothing in it is secret. */
-export interface OpLogin {
+/**
+ * A 1Password Login item, as `op item list` gives it. Nothing in it is
+ * secret. `origins`: its websites, one without a scheme taken as `https`;
+ * `user`: its username (`additional_information`), `""` where it has none;
+ * `hints`: its tags.
+ */
+export interface OpLogin extends Login {
 	readonly id: string;
 	readonly title: string;
-	/** Its username (`additional_information`); `""`: none. */
-	readonly user: string;
-	/** Its websites, as origins; one without a scheme is taken as `https`. */
-	readonly origins: readonly string[];
-	/** Its tags: what the Agent chooses by, as a DevHub entry's hints. */
-	readonly tags: readonly string[];
 }
 
 /** A refusal of 1Password: the message says what happened, why, and what to do. */
@@ -174,11 +171,17 @@ export function classifyOp(stderr: string, otp = false): OpFailure {
 	return "other";
 }
 
+/** Where the 1Password app keeps whether its CLI may ask it (`CLI_SETTING`), and its SSH agent. */
+export const DEVELOPER_SETTINGS = menuPath("設定", "開発者");
+
+const CLI_SETTING = "1Password CLI と連携";
+
+/** Where the Settings window keeps `[runtimes] op`. */
+const OP_SETTING = settingsPath("Advanced", SETTINGS_HEADINGS.programs);
+
 const INSTALL: Reason = {
-	message:
-		"マスターに、1Password CLI を入れて (macOS なら `brew install 1password-cli`。手順は https://developer.1password.com/docs/cli/get-started/)、1Password アプリの 設定 > 開発者 で「1Password CLI と連携」をオンにしてもらってから、もう一度試してください。入っているのに見つからないなら、設定の [runtimes] op (設定ウインドウの 詳細設定 > プログラム) に op の絶対パスを書いてもらってください (名前だけなら、DevHub が起動時に読み込むログインシェルの PATH から探します)。",
-	shown:
-		"1Password CLI を入れて（macOS なら `brew install 1password-cli`）、1Password アプリの 設定 > 開発者 で「1Password CLI と連携」をオンにしてから、もう一度試してください。入っているのに見つからないなら、設定の 詳細設定 > プログラム（[runtimes] op）に op の絶対パスを書いてください。",
+	message: `マスターに、1Password CLI を入れて (macOS なら \`brew install 1password-cli\`。手順は https://developer.1password.com/docs/cli/get-started/)、1Password アプリの${DEVELOPER_SETTINGS}で「${CLI_SETTING}」をオンにしてもらってから、もう一度試してください。入っているのに見つからないなら、設定の [runtimes] op (${OP_SETTING}) に op の絶対パスを書いてもらってください (名前だけなら、DevHub が起動時に読み込むログインシェルの PATH から探します)。`,
+	shown: `1Password CLI を入れて（macOS なら \`brew install 1password-cli\`）、1Password アプリの${DEVELOPER_SETTINGS}で「${CLI_SETTING}」をオンにしてから、もう一度試してください。入っているのに見つからないなら、${OP_SETTING}（[runtimes] op）に op の絶対パスを書いてください。`,
 };
 
 /** The refusal of `op` missing. */
@@ -234,7 +237,7 @@ export function opRefusal(
 			);
 		case "signedOut":
 			return refused(
-				`1Password の CLI (op) が 1Password にサインインしていないため (1Password アプリが起動していないかロックされているか、アプリの 設定 > 開発者 の「1Password CLI と連携」がオフ)、${what} を読めませんでした${quoted}。`,
+				`1Password の CLI (op) が 1Password にサインインしていないため (1Password アプリが起動していないかロックされているか、アプリの${DEVELOPER_SETTINGS}の「${CLI_SETTING}」がオフ)、${what} を読めませんでした${quoted}。`,
 				"マスターに、1Password アプリを開いてロックを解除し、その連携をオンにしてもらってから、もう一度試してください。",
 				"1Password アプリを開いてロックを解除し、その連携をオンにしてから、もう一度試してください。",
 			);
@@ -290,7 +293,7 @@ export function parseItemList(stdout: string): readonly OpLogin[] {
 				title: typeof title === "string" ? title : "",
 				user: typeof user === "string" ? user : "",
 				origins: [...new Set(origins)],
-				tags: stringsIn(tags).filter((one) => one !== ""),
+				hints: stringsIn(tags).filter((one) => one !== ""),
 			},
 		];
 	});
@@ -348,15 +351,15 @@ export const spawnOp: OpRun = (program, args, timeoutMs) =>
 	});
 
 export class OpSource {
-	readonly #program: () => Promise<ConfiguredProgram>;
+	readonly #program: OpSourceOptions["program"];
 	readonly #run: OpRun;
 	readonly #timeoutMs: number;
-	#queue: Promise<unknown> = Promise.resolve();
+	readonly #inTurn = oneAtATime();
 
 	constructor(options: OpSourceOptions) {
 		this.#program = options.program;
 		this.#run = options.run ?? spawnOp;
-		this.#timeoutMs = options.timeoutMs ?? OP_TIMEOUT_MS;
+		this.#timeoutMs = options.timeoutMs ?? PROMPT_WAIT_MS;
 	}
 
 	/** The value `ref` names, from `op read`. */
@@ -367,11 +370,13 @@ export class OpSource {
 			what,
 			false,
 		);
-		if (stdout === "")
+		if (stdout === "") {
+			const why = `1Password の ${ref.uri} は空のため、使いませんでした。`;
 			throw new OpRefused({
-				message: `1Password の ${ref.uri} は空のため、使いませんでした。マスターに、その項目のフィールドに値を入れてもらうか、設定の参照を直してもらってください。`,
-				shown: `1Password の ${ref.uri} は空のため、使いませんでした。その項目のフィールドに値を入れるか、設定の参照を直してください。`,
+				message: `${why}マスターに、その項目のフィールドに値を入れてもらうか、設定の参照を直してもらってください。`,
+				shown: `${why}その項目のフィールドに値を入れるか、設定の参照を直してください。`,
 			});
+		}
 		return new SecretValue(stdout);
 	}
 
@@ -416,9 +421,7 @@ export class OpSource {
 
 	/** One run of `op`, after the one before it: its stdout, or an `OpRefused`. */
 	#call(args: readonly string[], what: string, otp: boolean): Promise<string> {
-		const run = this.#queue.then(() => this.#once(args, what, otp));
-		this.#queue = run.catch(() => undefined);
-		return run;
+		return this.#inTurn(() => this.#once(args, what, otp));
 	}
 
 	async #once(

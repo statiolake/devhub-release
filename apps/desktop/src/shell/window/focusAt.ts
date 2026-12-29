@@ -19,6 +19,12 @@ export function isWithin(
   return target instanceof Node && container?.contains(target) === true;
 }
 
+/** Whether the focus is where `pane` may move it: inside it, or nowhere. */
+export function focusIsOurs(pane: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  return pane !== null && (isNowhere(active) || pane.contains(active));
+}
+
 /** The focus an event says moves is in `container` on its other side too: it did not leave, or come. */
 export function staysIn(
   container: Element | null,
@@ -60,9 +66,9 @@ export function mayHaveKeys(element: Element): boolean {
   return !element.matches(":disabled") && !isInert(element);
 }
 
-/** Whether `element` is drawn where it can be seen: not in a place kept behind another. (jsdom draws nothing, and has no such question.) */
+/** Whether `element` is drawn where it can be seen: not in a place kept behind another. */
 export function isSeen(element: Element): boolean {
-  return element.checkVisibility?.({ visibilityProperty: true }) ?? true;
+  return element.checkVisibility({ visibilityProperty: true });
 }
 
 /** Whether `element` is in its document and has a box there. */

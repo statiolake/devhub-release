@@ -31,7 +31,7 @@ describe("> and <", () => {
 
   it("a count shifts that many lines; empty lines stay", () => {
     vim("|a\n\nb\nc").keys("3>>").is("|    a\n\n    b\nc");
-    vim("a\n|b").keys("5>>").is("a\n|    b");
+    vim("a\n|b\nc").keys("5>>").is("a\n|    b\n    c");
   });
 
   it("noexpandtab makes tabs and spaces from editor.tab_width", () => {

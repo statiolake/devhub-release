@@ -31,8 +31,10 @@ import {
   AG_B,
   populatedModel,
   stateFromSnapshot,
+  freshDocument,
 } from "./state.testKit.js";
 import { machineOfHost } from "./machineId.js";
+import { wrong } from "./fake.testKit.js";
 
 describe("projection", () => {
   it("round-trips a populated model through records", () => {
@@ -399,8 +401,9 @@ describe("projection", () => {
     // It is not read and not validated, so it neither refuses the file nor
     // survives into the next one.
     const state = stateFromSnapshot(populatedModel().snapshot());
-    (state.workspaces[0] as unknown as Record<string, unknown>)["issue_url"] =
-      "https://example.com/not-an-issue";
+    Object.assign(state.workspaces[0], {
+      issue_url: "https://example.com/not-an-issue",
+    });
     expect(() => {
       validateState(state);
     }).not.toThrow();
@@ -871,7 +874,7 @@ describe("projecting a state file that will not project", () => {
     const state = stateFromSnapshot(populatedModel().snapshot());
     // Valid as a document — absolute, no NUL — and not a path the domain will
     // accept, because it climbs out above the root.
-    state.workspaces[0].canonical_path = "/dev/../.." as never;
+    state.workspaces[0].canonical_path = "/dev/../..";
     try {
       hydrateModel(state, today());
       throw new Error("the projection should have refused");
@@ -888,7 +891,7 @@ describe("projecting a state file that will not project", () => {
     // Not a Workspace. A caller that hands this over has a bug, and a bug is a
     // crash with the cause attached — not a state file declared corrupt and
     // moved out of the way.
-    const notToday = undefined as unknown as Workspace;
+    const notToday = wrong<Workspace>(undefined);
     expect(() => hydrateModel(state, notToday)).toThrow(TypeError);
   });
 });
@@ -1137,10 +1140,7 @@ describe("a Workspace's container across a restart", () => {
 
   it("refuses a file from a DevHub newer than this one, as newer and not corrupt", async () => {
     // What a version-13 DevHub does with this build's files, one version on.
-    const document = JSON.parse(JSON.stringify(freshState())) as Record<
-      string,
-      unknown
-    >;
+    const document = freshDocument();
     document["schema_version"] = STATE_SCHEMA_VERSION + 1;
     const directory = makeScratchDir("state");
     const path = join(directory, "state.json");
@@ -1163,8 +1163,7 @@ describe("a Workspace's container across a restart", () => {
     [{ ref: { by: "name", name: "api" }, user: "a b" }],
   ])("refuses a container record that does not read: %j", (container) => {
     const state = stateFromSnapshot(populatedModel().snapshot());
-    (state.workspaces[1] as unknown as Record<string, unknown>)["container"] =
-      container;
+    state.workspaces[1]!.container = wrong(container);
     expect(() => hydrateModel(state, today())).toThrow(StateError);
   });
 });
@@ -1172,6 +1171,7 @@ describe("a Workspace's container across a restart", () => {
 describe("a pinned Workspace across a restart", () => {
   it("keeps the pin through the file", async () => {
     const model = populatedModel();
+    model.workspace(WS_A)?.setPinned(false);
     model.workspace(WS_B)?.setPinned(true);
     const directory = makeScratchDir("state");
     const store = new JsonStateStore(join(directory, "state.json"));

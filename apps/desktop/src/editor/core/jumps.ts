@@ -4,40 +4,48 @@
  * `actions/jumps.ts` and `ex/commands/jumps.ts` keep it in.
  *
  * Everything here is pure and immutable. The jump list is a window's: it
- * holds positions in any buffer (`JumpEntry.buffer`). The change list is a
+ * holds positions in any buffer (`BufferPlace.buffer`). The change list is a
  * buffer's, and the position in it is kept with it.
  */
 
-import { bufferName, bufferOf } from "../session/model";
+import { lineWithin } from "./buffer";
+import { bufferName } from "../session/model";
 import type { ExContext } from "./context";
-import { vimError } from "../../model/vimErrors";
+import { type EditorFailure, vimError } from "../../model/vimErrors";
 import { defineState } from "./registry";
+import { withoutIndent } from "./text";
 import type { BufferId, Pos } from "./types";
 
 /** Vim's `JUMPLISTSIZE` and the change list's size. */
 export const MAX_JUMPS = 100;
 export const MAX_CHANGES = 100;
 
-export interface JumpEntry {
+/** A place in a buffer: where a jump or an uppercase mark leads. */
+export interface BufferPlace {
   readonly buffer: BufferId;
   readonly pos: Pos;
 }
 
-/** A place as a list shows it (`:marks`, `:jumps`, `:changes`): in the window's own buffer its line's text, else that buffer's name. */
-export function describePlace(ctx: ExContext, place: JumpEntry): string {
+/** A place as a list shows it (`:marks`, `:jumps`, `:changes`): in the window's own buffer its line's text, else that buffer's name; or that the buffer is gone (`:bw`). */
+export function describePlace(ctx: ExContext, place: BufferPlace): string {
   if (place.buffer !== ctx.buffer.id) {
     const { state } = ctx.session;
-    return bufferName(state, bufferOf(state, place.buffer));
+    const entry = state.buffers.get(place.buffer);
+    return entry ? bufferName(state, entry) : "（バッファはもうありません）";
   }
-  const line = Math.min(place.pos.lineNumber, ctx.buffer.getLineCount());
-  return ctx.buffer.getLineContent(line).trimStart();
+  const line = lineWithin(ctx.buffer, place.pos.lineNumber);
+  return withoutIndent(ctx.buffer.getLineContent(line));
 }
 
-export interface JumpList {
-  readonly entries: readonly JumpEntry[];
-  /** Where `CTRL-O` / `CTRL-I` are; `entries.length` when no jump moved back since the last jump. */
+/** Places, the oldest first, and where in them the person is. */
+interface PlaceList<E> {
+  readonly entries: readonly E[];
+  /** Where the keys that go through them are; `entries.length` when none moved back since the last was added. */
   readonly idx: number;
 }
+
+/** What `CTRL-O` and `CTRL-I` go through. */
+export type JumpList = PlaceList<BufferPlace>;
 
 export const emptyJumps: JumpList = { entries: [], idx: 0 };
 
@@ -55,7 +63,7 @@ export const jumpList = defineState<JumpList>({
 
 /** Vim's `cleanup_jumplist`: of the entries on one line of one buffer only the last stays. */
 export function cleanJumps(list: JumpList): JumpList {
-  const kept: JumpEntry[] = [];
+  const kept: BufferPlace[] = [];
   let idx = list.idx;
   list.entries.forEach((entry, i) => {
     const later = list.entries
@@ -75,13 +83,13 @@ export function cleanJumps(list: JumpList): JumpList {
 }
 
 /** `setpcmark`: `entry` goes to the end of the list, and the list is at its end. */
-export function pushJump(list: JumpList, entry: JumpEntry): JumpList {
+export function pushJump(list: JumpList, entry: BufferPlace): JumpList {
   const entries = [...list.entries, entry].slice(-MAX_JUMPS);
   return { entries, idx: entries.length };
 }
 
 export type JumpMove =
-  | { readonly list: JumpList; readonly entry: JumpEntry }
+  | { readonly list: JumpList; readonly entry: BufferPlace }
   | undefined;
 
 /**
@@ -93,7 +101,7 @@ export type JumpMove =
 export function moveJump(
   list: JumpList,
   count: number,
-  here: JumpEntry,
+  here: BufferPlace,
 ): JumpMove {
   let l = cleanJumps(list);
   if (l.entries.length === 0) return undefined;
@@ -108,10 +116,8 @@ export function moveJump(
   return { list: { entries: l.entries, idx }, entry: l.entries[idx] };
 }
 
-export interface ChangeList {
-  readonly entries: readonly Pos[];
-  /** Where `g;` / `g,` are; `entries.length` after a change. */
-  readonly idx: number;
+/** What `g;` and `g,` go through. */
+export interface ChangeList extends PlaceList<Pos> {
   /** The next change starts a new undo step, so it may begin a new entry. */
   readonly newStep: boolean;
 }
@@ -157,7 +163,7 @@ export function noteChange(
 
 export type ChangeMove =
   | { readonly list: ChangeList; readonly pos: Pos }
-  | { readonly error: string };
+  | EditorFailure;
 
 /** `g;` (`count` < 0) and `g,` (`count` > 0), as `nv_pcmark` clamps them. */
 export function moveChange(list: ChangeList, count: number): ChangeMove {
@@ -184,7 +190,7 @@ const pad = (n: number, width: number) => String(n).padStart(width, " ");
 function listed<E>(
   heading: string,
   steps: number,
-  list: { readonly entries: readonly E[]; readonly idx: number },
+  list: PlaceList<E>,
   of: (entry: E) => { readonly pos: Pos; readonly said: string },
 ): string {
   const lines = [heading];
@@ -201,7 +207,7 @@ function listed<E>(
 /** What `:jumps` shows (`ex_jumps`): `describe` is the line's text in this buffer, the buffer's name in another. */
 export function formatJumps(
   list: JumpList,
-  describe: (entry: JumpEntry) => string,
+  describe: (entry: BufferPlace) => string,
 ): string {
   return listed(" jump line  col file/text", 2, list, (entry) => ({
     pos: entry.pos,

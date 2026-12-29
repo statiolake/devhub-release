@@ -10,6 +10,8 @@ import {
   memberAgentOf,
   memberInTheWay,
   earlierRuns,
+  isMember,
+  agentNow,
   succeedAgent,
   withoutSuperseded,
   TASK_AGENTS_MAX,
@@ -51,6 +53,19 @@ describe("the task's member (memberAgentOf)", () => {
     );
     expect(memberAgentOf(again)!.agent.agentId).toBe("b");
     expect(again.agents.map((one) => one.agentId)).toEqual(["a", "c", "b"]);
+  });
+
+  it("is the same agent by the id it had before a resume (agentNow)", () => {
+    const now = { agentId: anAgentId("d"), name: "agent c" };
+    const task = succeedAgent(withAgents(), anAgentId("c"), now, 200);
+    expect(agentNow([task], "c")).toBe("d");
+    expect(agentNow([task], "d")).toBeUndefined();
+    // An id somebody goes by now is theirs, whoever had it before.
+    const other = bindAgent(made(), { agentId: anAgentId("c"), name: "c" }, 1);
+    expect(agentNow([task, other], "c")).toBeUndefined();
+    expect(isMember(task, anAgentId("d"))).toBe(true);
+    expect(isMember(task, anAgentId("a"))).toBe(false);
+    expect(isMember(made(), anAgentId("a"))).toBe(false);
   });
 
   it("is none when none is recorded, and none when `among` does not allow it", () => {

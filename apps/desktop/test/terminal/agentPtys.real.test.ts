@@ -555,7 +555,7 @@ describe(
       expect(await paneWrote(marker)).toBe("carried");
 
       // Terminating is the exact-record kill, and it takes the pane with it.
-      await sessions.terminate(THIS_MACHINE, agentId);
+      await sessions.terminate({ machine: THIS_MACHINE, agentId });
       expect(await sessions.list(THIS_MACHINE)).toEqual([]);
     });
 

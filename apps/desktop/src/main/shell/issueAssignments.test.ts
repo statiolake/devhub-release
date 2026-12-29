@@ -3,6 +3,7 @@
  * is opened, and what the sheet's and the command line's ways share.
  */
 
+import { itemAt } from "../../model/github.testKit.js";
 import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { codex } from "../../model/agents.testKit.js";
 import { describe, expect, it } from "vitest";
@@ -62,7 +63,7 @@ function config(template = "Work on {{ISSUE_URL}}"): Config {
 	};
 }
 
-function world(template?: string) {
+function world(template?: string, opened = Promise.resolve(WS)) {
 	const model = scratchModel();
 	model.addWorkspace(localWorkspace("/dev/widget", WS));
 	const did: string[] = [];
@@ -72,6 +73,7 @@ function world(template?: string) {
 	const said: { readonly review: boolean; readonly issue: string }[] = [];
 	const started = Promise.resolve({} as IntentOutcome);
 	const issues = new IssueAssignments({
+		itemNow: (item) => item,
 		config: () => config(template),
 		model: () => model,
 		launchEnvironment: () => ({}),
@@ -83,7 +85,7 @@ function world(template?: string) {
 		openFolder: ({ to, by, worktree }) => {
 			did.push(`opened: ${to}`);
 			if (worktree !== undefined) worktrees.push({ ...worktree, who: by });
-			return Promise.resolve({ id: WS, opened: Promise.resolve(WS) });
+			return Promise.resolve({ id: WS, opened });
 		},
 		sayEnd: () => {
 			did.push("said");
@@ -108,7 +110,7 @@ describe("an Issue assigned", () => {
 	it("opens its folder, starts the Agent chosen, links it and tells it", async () => {
 		const { issues, did, asked, dispatched, said } = world();
 		const done = await issues.assign({
-			issueUrl: ISSUE,
+			item: itemAt(ISSUE),
 			place: PLACE,
 			profileId: anAgentProfileId("codex"),
 			actionId: "start",
@@ -126,7 +128,7 @@ describe("an Issue assigned", () => {
 		const { issues, did, asked, said } = world();
 		await issues.assign(
 			{
-				issueUrl: ISSUE,
+				item: itemAt(ISSUE),
 				place: PLACE,
 				profileId: anAgentProfileId("codex"),
 				actionId: "start",
@@ -141,7 +143,7 @@ describe("an Issue assigned", () => {
 	it("with the editor only starts no Agent", async () => {
 		const { issues, did, asked } = world();
 		const done = await issues.assign({
-			issueUrl: ISSUE,
+			item: itemAt(ISSUE),
 			place: PLACE,
 			editorOnly: true,
 		});
@@ -154,7 +156,7 @@ describe("an Issue assigned", () => {
 		const { issues, did, asked } = world();
 		await expect(
 			issues.assign({
-				issueUrl: ISSUE,
+				item: itemAt(ISSUE),
 				place: PLACE,
 				profileId: anAgentProfileId("mine"),
 				actionId: "start",
@@ -163,25 +165,32 @@ describe("an Issue assigned", () => {
 		expect([did, asked]).toEqual([[], []]);
 	});
 
-	it("is refused for what is neither an Issue nor a pull request", async () => {
-		const { issues, did } = world();
-		await expect(
-			issues.assign({
-				issueUrl: "https://example.com/7",
-				place: PLACE,
-				profileId: anAgentProfileId("codex"),
+	it("is refused when another assignment put an Agent on it while the folder opened", async () => {
+		let open: () => void = () => undefined;
+		const { model, issues, asked } = world(
+			undefined,
+			new Promise((resolve) => {
+				open = () => {
+					resolve(WS);
+				};
 			}),
-		).rejects.toThrow();
-		await expect(
-			issues.prepareFolder({ issueUrl: "https://example.com/7", place: PLACE }),
-		).rejects.toThrow();
-		expect(did).toEqual([]);
+		);
+		const assigning = issues.assign({
+			item: itemAt(ISSUE),
+			place: PLACE,
+			profileId: anAgentProfileId("codex"),
+		});
+		model.addAgent(WS, AGENT, codex);
+		model.setAgentMeta(AGENT, "issue", ISSUE);
+		open();
+		await expect(assigning).rejects.toThrow("にはもうエージェント");
+		expect(asked).toEqual([]);
 	});
 
 	it("without a branch works in the clone as it stands", async () => {
 		const { issues } = world();
 		await expect(
-			issues.prepareFolder({ issueUrl: ISSUE, place: PLACE }),
+			issues.prepareFolder({ item: itemAt(ISSUE), place: PLACE }),
 		).resolves.toEqual({ place: PLACE, origin: undefined });
 	});
 
@@ -189,7 +198,7 @@ describe("an Issue assigned", () => {
 		const { issues, did, worktrees } = world();
 		await expect(
 			issues.prepareFolder({
-				issueUrl: ISSUE,
+				item: itemAt(ISSUE),
 				place: PLACE,
 				branch: "feature/7-wip",
 			}),
@@ -214,7 +223,7 @@ describe("the first message of an Issue's agent", () => {
 	it("with a variable that has no value is refused before anything is started, where no sheet is drawn", async () => {
 		const { issues, did, asked, said } = world("Work on {{BRANCH}}");
 		const request = {
-			issueUrl: ISSUE,
+			item: itemAt(ISSUE),
 			place: PLACE,
 			profileId: anAgentProfileId("codex"),
 			actionId: "start",

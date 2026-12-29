@@ -13,12 +13,12 @@
  * Pure.
  */
 
-import { type TaskId } from "./orchestrationIds.js";
+import type { TaskId } from "./orchestrationIds.js";
 import type { AgentId } from "./ids.js";
-import { readUsageLimitMarks, type RowKind } from "./condition.js";
-import { type ResumeObstacle } from "./resumeObstacle.js";
+import type { RowKind } from "./condition.js";
+import type { ResumeObstacle } from "./resumeObstacle.js";
 import { type WorkflowReading, stateIn } from "./projectWorkflow.js";
-import { type CardsState } from "./cardTree.js";
+import type { CardsState } from "./cardTree.js";
 import type { Agent } from "./agent.js";
 import { mutes } from "./escalationKinds.js";
 import { isChildAgent, PARENT_KEY } from "./ownSessions.js";
@@ -27,6 +27,7 @@ import {
   isDraft,
   type Escalation,
   isScreened,
+  awaitsScreener,
 } from "./escalations.js";
 import {
   failedAct,
@@ -55,7 +56,6 @@ import {
   lastRungFailed,
   isEvent,
 } from "./row.js";
-import { taskSubject } from "./subject.js";
 import { holderOf, recordOf, type TaskHolder } from "./taskPresence.js";
 import { turnReadable } from "./turns.js";
 import {
@@ -64,11 +64,16 @@ import {
   type Task,
   type TaskWords,
 } from "./tasks.js";
-import { holdsNothing, troubleOn, type Trouble } from "./troubles.js";
+import {
+  holdsNothing,
+  troubleOn,
+  type Trouble,
+  troubleRaisedOn,
+} from "./troubles.js";
 import {
   isStep,
   stepRule,
-  waitMarks,
+  waitKey,
   type Due,
   type Hold,
   type NextStep,
@@ -167,7 +172,7 @@ export interface Reread {
 
 /** How long the passes have found one step due and not done. */
 export interface Stood {
-  /** The step (`waitMarks`). */
+  /** The step (`waitKey`). */
   readonly on: string;
   /** For how long, as the passes counted it. */
   readonly ms: number;
@@ -520,7 +525,7 @@ function ownHold(moment: TaskMoment): Hold | undefined {
   if (limit !== undefined)
     return {
       kind: "usage",
-      cli: readUsageLimitMarks(limit.marks)?.cli ?? "?",
+      cli: limit.marks.cli,
       ...(limit.until === undefined ? {} : { resetsAt: limit.until }),
     };
   const stopped = stoppedAmong(taken);
@@ -590,17 +595,14 @@ export function questionQueued(moment: TaskMoment): boolean {
 
 /**
  * Something of it is before the person: what stands on it (`forMaster`), or
- * its member's CLI asks them. A question asked in off is queued, not theirs
- * to answer yet; a permission prompt is theirs in every mode.
+ * its member's CLI asks them (`MemberState.waits`).
  */
 export function beforePerson(
   moment: TaskMoment,
   { trying = false }: Supposing = {},
 ): boolean {
-  const { asks } = memberOf(moment);
   return (
-    (!isEnding(moment) &&
-      (asks.prompt || (asks.question && !questionQueued(moment)))) ||
+    (!isEnding(moment) && memberOf(moment).waits) ||
     awaitsMaster(
       forMaster(moment.task.id, moment.escalations, reportsOn(moment, trying)),
     )
@@ -657,7 +659,7 @@ function escalationStep(moment: TaskMoment): NextStep | undefined {
   if (one === undefined) return undefined;
   if (isDraft(one)) return { kind: "draft" };
   // The screener's to read first; what it hands on is the leader's to judge.
-  return one.screener === undefined || moment.now.leader !== undefined
+  return awaitsScreener(one) || moment.now.leader !== undefined
     ? { kind: "screening" }
     : { kind: "no_leader", screening: true };
 }
@@ -684,8 +686,8 @@ export function nextOf(
     on,
     overdue:
       stood !== undefined &&
-      stood.on === waitMarks(on) &&
-      stood.ms >= stepRule(on).limit,
+      stood.on === waitKey(on) &&
+      stood.ms >= stepRule(on).limitMs,
   });
   if (failed !== undefined && needsPerson(failed)) return retry(failed);
   if (moment.leaderTurn === "no_profile" && !isEnding(moment))
@@ -733,8 +735,6 @@ export function nextOf(
 function reportedElsewhere(moment: TaskMoment, trying: boolean): boolean {
   const { task } = moment;
   return reportsOn(moment, trying).some(
-    (one) =>
-      !troubleOn(one, task.id) &&
-      one.condition?.subject === taskSubject(task.id),
+    (one) => !troubleOn(one, task.id) && troubleRaisedOn(one, task.id),
   );
 }

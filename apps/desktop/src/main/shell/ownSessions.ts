@@ -15,18 +15,19 @@ import {
 import { OWN_SESSION_KEY } from "../../model/ownSessions.js";
 import { reasonOf } from "../../model/failure.js";
 import type { AnsweredCloses } from "./answeredCloses.js";
+import type { OrchestratorForks } from "./orchestratorForks.js";
 
 export interface OwnSessionsPorts {
 	readonly model: () => AppModel;
 	readonly closeAgent: AnsweredCloses["closeAgent"];
 	readonly notices: Notices;
 	/** A session is gone: what was kept about it as a fork goes with it. */
-	readonly forget: (agentId: AgentId) => void;
+	readonly forget: OrchestratorForks["forget"];
 }
 
 export class OwnSessions {
 	readonly #ports: OwnSessionsPorts;
-	/** The ids of DevHub's own sessions whose calls are running (`OwnSessionPorts.hold`). */
+	/** The ids of DevHub's own sessions whose calls are running (`hold`). */
 	readonly #held = new Set<AgentId>();
 	/** The last failure said of closing each own session, so a retry that fails alike is not said again. */
 	readonly #failures = new Map<AgentId, string>();
@@ -92,7 +93,7 @@ export class OwnSessions {
 		}
 	}
 
-	/** A call has started this one: it is that call's until it closes it. */
+	/** A call has started this one: it is that call's until it closes it, and no reaping pass closes it meanwhile. */
 	hold(agentId: AgentId): void {
 		this.#held.add(agentId);
 	}

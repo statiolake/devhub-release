@@ -19,10 +19,12 @@
  * nothing (`main/shell/slideExport.ts`).
  */
 
-import { errorLine, SVG_NS } from "./diagramSvg";
+import type { Undrawn } from "./diagramSvg";
+import type { Size } from "../../model/geometry";
+import { errorLine, SVG_NS, tooLargeToDraw } from "./diagramSvg";
 import { KeptDrawings } from "./kept";
 import { Library } from "./library";
-import { svgSays, type SvgSize } from "./svgSays";
+import { svgSays } from "./svgSays";
 
 /** A deck past this many characters is drawn as its source, with why. */
 export const MAX_MARP_SOURCE = 200_000;
@@ -31,14 +33,14 @@ export interface MarpDeck {
   /** Each slide, as one standalone SVG to draw as an image. */
   readonly slides: readonly string[];
   /** A slide's size in CSS pixels: 1280×720 unless the deck says `size:`. */
-  readonly size: SvgSize;
+  readonly size: Size;
   /** The deck as one document, a slide a page, for `saveSlidesPdf`. */
   readonly printHtml: string;
 }
 
 export type MarpResult =
   | { readonly ok: true; readonly deck: MarpDeck }
-  | { readonly ok: false; readonly error: string };
+  | Undrawn;
 
 /** The options Marp renders with: no HTML, no script, nothing fetched. */
 export const MARP_OPTIONS = {
@@ -58,7 +60,7 @@ export function offlineCss(css: string): string {
   return css.replace(/@import\s+(?:url\([^)]*\)|"[^"]*"|'[^']*')[^;]*;/giu, "");
 }
 
-function sizeOf(slide: Element): SvgSize {
+function sizeOf(slide: Element): Size {
   const { box } = svgSays((name) => slide.getAttribute(name));
   return box ?? { width: 1280, height: 720 };
 }
@@ -68,7 +70,7 @@ function sizeOf(slide: Element): SvgSize {
  * container (`div.marpit`, which every rule of its CSS is scoped to) holding
  * the CSS and that one slide, inside an SVG of the slide's size.
  */
-export function slideSvg(slide: Element, css: string, size: SvgSize): string {
+export function slideSvg(slide: Element, css: string, size: Size): string {
   const document = slide.ownerDocument;
   const root = document.createElementNS(SVG_NS, "svg");
   root.setAttribute("width", String(size.width));
@@ -88,7 +90,7 @@ export function slideSvg(slide: Element, css: string, size: SvgSize): string {
 }
 
 /** The deck as one document to print, a slide a page of the slide's size. */
-export function printHtmlOf(html: string, css: string, size: SvgSize): string {
+export function printHtmlOf(html: string, css: string, size: Size): string {
   const page = `${size.width}px ${size.height}px`;
   return [
     '<!doctype html><html><head><meta charset="utf-8">',
@@ -127,7 +129,7 @@ async function draw(source: string): Promise<MarpResult> {
   if (source.length > MAX_MARP_SOURCE) {
     return {
       ok: false,
-      error: `スライドが大きすぎて描画できません（${source.length} 文字）。`,
+      error: tooLargeToDraw("スライド", `${source.length} 文字`),
     };
   }
   const { Marp } = await library.get();

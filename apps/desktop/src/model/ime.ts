@@ -10,6 +10,8 @@
  * keyCode 229 without one) is a commit of its own.
  */
 
+import type { KeyInput } from "./vimKeys.js";
+
 /**
  * Whether a keydown is the input method's, not a key of the page's: Enter
  * and Escape end a composition, and do nothing else. The browser reports
@@ -18,7 +20,7 @@
  * the composition itself.
  */
 export function isImeComposing(
-  event: { readonly isComposing?: boolean; readonly keyCode?: number },
+  event: Pick<KeyInput, "isComposing" | "keyCode">,
   compositionActive = false,
 ): boolean {
   return (

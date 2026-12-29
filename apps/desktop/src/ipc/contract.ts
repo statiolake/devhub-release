@@ -45,6 +45,7 @@ import type { PAGE_HOST_CALLS, PAGE_HOST_PAGE_CALLS } from "./pageHost.js";
 import type { PAGE_NOTICE_CALLS } from "./pageNotices.js";
 import type { PICKER_CALLS } from "./picker.js";
 import type { SLIDE_CALLS } from "./slides.js";
+import type { WEB_PICTURE_CALLS } from "./webPicture.js";
 import type { WebFramesBridge } from "./webFrames.js";
 import type { WINDOW_CALLS } from "./window.js";
 import type { WORKSPACE_OPENING_CALLS } from "./workspaceOpening.js";
@@ -118,6 +119,7 @@ export interface AgentsBridge
 			"writeClipboard" | "writeClipboardImage" | "writeClipboardRich"
 		>,
 		Bridge<typeof SLIDE_CALLS>,
+		Bridge<typeof WEB_PICTURE_CALLS>,
 		Bridge<typeof LIGHTBOX_CALLS>,
 		ProjectionBridge,
 		Bridge<typeof APPEARANCE_CALLS>,
@@ -134,9 +136,7 @@ export interface AgentsBridge
 	/**
 	 * The Surface runtime.
 	 *
-	 * There is one, and there used to be two. An Agent had its own namespace
-	 * because it had its own provider, its own framing and its own idea of a
-	 * screen; now an Agent is a PTY like a pane of a Workspace's layout, so
+	 * There is one: an Agent is a PTY like a pane of a Workspace's layout, so
 	 * `agent:<uuid>` is simply another surface key this API answers about,
 	 * alongside `page:<workspace>:<pane>`. What the key names is the
 	 * resolver's business, not the page's.

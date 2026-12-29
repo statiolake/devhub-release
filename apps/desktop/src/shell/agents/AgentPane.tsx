@@ -10,14 +10,11 @@ import {
   type AgentPresentation,
 } from "../../model/agentProfile";
 import { agentSurfaceKey } from "../../ipc/terminal";
-import type {
-  AgentWire,
-  AppSnapshotWire,
-  SmartButtonsSpotWire,
-} from "../../ipc/appShell";
-import type { CommandId } from "../../model/commands";
+import type { AgentWire, AppSnapshotWire } from "../../ipc/appShell";
+import type { MayRun } from "../../model/commands";
 import { runningAgentSurfaces } from "../components/shell/surfacePool";
 import { useModel } from "../model/documentModel";
+import { onlyNotStarted } from "../../model/agentFailure";
 import {
   agentFailureKey,
   agentFailureNotice,
@@ -26,7 +23,7 @@ import {
 import { useAgentsPart } from "./AgentsContext";
 import { TerminalSurface } from "../terminal/TerminalSurface";
 import { MachineSilent } from "../components/shell/MachineSilent";
-import { SmartButtons } from "./SmartButtons";
+import { SmartButtons, type SmartButtonsProps } from "./SmartButtons";
 import { ConversationPane } from "./ConversationPane";
 import { shownIn, type ConversationAgent } from "./childAgents";
 import { AgentStopped } from "../components/shell/AgentStopped";
@@ -43,8 +40,8 @@ import { shellBridge } from "../window/bridge";
  *
  * Whether this is the whole content area or the trailing share of a split is
  * not a question this component has any part in: the region it is drawn in
- * *is* the rectangle the owner decided, and the two presentations that used to be a
- * `data-` attribute here are two rectangles in `model/windowLayout.ts`.
+ * *is* the rectangle the owner decided, and the two presentations are two
+ * rectangles in `model/windowLayout.ts`.
  *
  * The pool is why switching between two Agents does not restart either of
  * them: a parked surface keeps its attachment and its scrollback, and coming
@@ -83,7 +80,7 @@ export function AgentPane({
    */
   readonly holds: readonly AgentId[];
   /** As the Sidebar's: whether the page may run a command. Absent: every one. */
-  readonly mayRun?: (command: CommandId) => boolean;
+  readonly mayRun?: MayRun;
 }) {
   // What the pane draws of the Model, and nothing else: a snapshot in which
   // none of it moved draws nothing here.
@@ -106,6 +103,7 @@ export function AgentPane({
                     drawn: child.drawn,
                     standing: child.standing,
                     launch: child.launch,
+                    failure: child.failure,
                   },
                 ];
           }),
@@ -125,7 +123,7 @@ export function AgentPane({
             );
           return {
             ...surface,
-            ...conversationOf(agent, snapshot, surface.workspaceId),
+            agent: conversationOf(agent, snapshot, surface.workspaceId),
             shown: shownOf(agent.id),
             silent:
               workspaceById(snapshot, surface.workspaceId)?.silence !==
@@ -134,16 +132,14 @@ export function AgentPane({
         });
       // What floats over the pane belongs to the Agent on screen and to no
       // other.
-      const active = agents.find(
-        (agent) =>
-          agentSurfaceKey(agent.id) === activeKey &&
-          agent.presentation === presentation,
-      );
-      const owner = agents.find(
-        (agent) =>
-          agentSurfaceKey(agent.id) === page &&
-          agent.presentation === presentation,
-      );
+      const agentOf = (surfaceKey: string | undefined) =>
+        agents.find(
+          (agent) =>
+            agentSurfaceKey(agent.id) === surfaceKey &&
+            agent.presentation === presentation,
+        );
+      const active = agentOf(activeKey);
+      const owner = agentOf(page);
       return {
         pool,
         active,
@@ -172,33 +168,24 @@ export function AgentPane({
               failure drawn over it — is the same pane. */}
           {surface.presentation === "gui" ? (
             <ConversationPane
-              agentId={surface.id}
-              workspaceId={surface.workspaceId}
-              label={surface.name}
-              cli={surface.cli}
-              apiBilling={surface.billingVia}
-              apiAsk={surface.apiAsk}
-              credentialQuestions={surface.credentialQuestions}
+              agent={surface.agent}
               shown={surface.shown}
               hidden={surface.key !== activeKey}
               ownsNotices={surface.key === page}
-              filesHere={surface.filesHere}
-              notStarted={surface.notStarted}
-              failure={surface.notice}
             />
-          ) : surface.notStarted !== undefined ? (
+          ) : surface.agent.notStarted !== undefined ? (
             // Its terminal is there once its launch has made it.
-            surface.notStarted.wait !== undefined ? (
+            surface.agent.notStarted.wait !== undefined ? (
               <Waiting
-                key={surface.notStarted.wait}
-                label={surface.notStarted.wait}
+                key={surface.agent.notStarted.wait}
+                label={surface.agent.notStarted.wait}
               />
-            ) : surface.notice !== undefined ? (
+            ) : surface.agent.notice !== undefined ? (
               <AgentStopped
                 stopped={{
-                  ...surface.notice,
+                  ...surface.agent.notice,
                   answer: (remedy) => {
-                    answer(surface.id, remedy).catch(reportFailure);
+                    answer(surface.agentId, remedy).catch(reportFailure);
                   },
                 }}
               />
@@ -206,7 +193,7 @@ export function AgentPane({
           ) : (
             <TerminalSurface
               surfaceKey={surface.key}
-              surfaceLabel={surface.name}
+              surfaceLabel={surface.agent.name}
               appearance={appearance}
               hidden={surface.key !== activeKey}
               silent={surface.silent}
@@ -235,12 +222,13 @@ export function AgentPane({
  * Why the page's Agent stopped, with what can be done about it: the trouble
  * of its page, its page notice (`model/agentFailureNotice.ts`), declared
  * while the page is made, in view or not; its Sidebar row marks it too
- * (`agentNote`).
+ * (`agentNote`). Not one that only has not started: nothing of it failed, and
+ * its page says so.
  */
 function FailureNotice({ agent }: { readonly agent: AgentWire }) {
   const answer = useAgentsPart("answerAgentFailure");
   const reportFailure = useAgentsPart("reportFailure");
-  const failure = failureOf(agent);
+  const failure = onlyNotStarted(agent.failure) ? undefined : failureOf(agent);
   const { remedies = [], ...words } = failure ?? { summary: "" };
   usePageNotices(
     // The part of the page that says them, not the page's key.
@@ -269,23 +257,18 @@ function FailureNotice({ agent }: { readonly agent: AgentWire }) {
 /**
  * What floats over the pane, all of it the Agent on screen's: one subtree
  * keyed by that Agent, so switching Agents draws it afresh, and no two of its
- * parts can share a key among the pane's children — which the Smart Buttons
- * and the Continue button once did, both keyed by the Agent's id, and React
- * left the old box behind and mounted a new one on every snapshot after a
- * drag.
+ * parts can share a key among the pane's children: of two that do, React
+ * leaves the old one behind and mounts another on every snapshot.
  */
 function OverThePane({
   agent: active,
   workspaceId,
   stored,
   mayRun,
-}: {
-  readonly agent: AgentWire;
+}: SmartButtonsProps & {
   /** The Workspace the Agent is in. */
   readonly workspaceId: WorkspaceId | undefined;
-  /** Where main remembers the Smart Buttons were put. */
-  readonly stored: SmartButtonsSpotWire | undefined;
-  readonly mayRun: ((command: CommandId) => boolean) | undefined;
+  readonly mayRun: MayRun | undefined;
 }) {
   // What is dropped on the Agent's page: files go into its input, the OS's
   // asked about first (`pageDrops/agentDrop.ts`); another Agent makes a

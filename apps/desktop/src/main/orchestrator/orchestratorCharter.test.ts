@@ -1,11 +1,33 @@
 import { NO_OWN_BROWSER } from "../../model/grants.js";
 import { anAgentId } from "../../model/ids.testKit.js";
-import { gateId } from "../../model/orchestrationIds.js";
+import { escalationId, gateId, taskId } from "../../model/orchestrationIds.js";
+import type { VerbCard } from "../../model/verbCards.js";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { SCREENER_CRITERIA } from "../../model/ruleCards.js";
+import { GATEABLE } from "../../model/gateTerms.js";
+import {
+	DECIDE_FIRST,
+	LEADER_MEMORY_MENDED,
+	ASKED_PR_OVER,
+	RECHECKED_WHEN,
+	SCREENER_CRITERIA,
+	settlesOthers,
+} from "../../model/ruleCards.js";
+import {
+	QUESTION_TAG,
+	TROUBLE_SCREENING_TAG,
+} from "../../model/orchestratorEvents.js";
+import {
+	INJECTED_TEXTS,
+	type InjectedText,
+} from "../../model/injectedTexts.js";
+import { KIND_CARDS } from "../../model/escalationKinds.js";
+import { ORCHESTRATOR } from "../../model/configTables/orchestrator.js";
+import { DEFAULT_ACTION_ID } from "../../model/agentActions.js";
+import { ROW_RULES } from "../../model/row.js";
+import { EVENT_TYPES } from "./events.js";
 import { devhubCommandIs } from "../agent/devhubCommand.js";
 import { NO_BACKGROUND_WAIT } from "./backgroundWait.js";
 import {
@@ -15,7 +37,7 @@ import {
 } from "./orchestratorCharter.js";
 import { forkMessage, gateCheckMessage } from "./forkDelivery.js";
 import { TELL_USAGE } from "../cli/tell/command.js";
-import { reviewGatesWords } from "./eventWords.js";
+import { answerAbout, reviewGatesWords } from "./eventWords.js";
 import {
 	orchestratorLaunchSkill,
 	orchestratorSkillPaths,
@@ -125,7 +147,7 @@ describe("the charter, by role", () => {
 			"**fork の結果はメインリーダーに届かない** (報告はない)",
 		);
 		expect(text).toContain(
-			"メインリーダーの文脈に DevHub が自分から入れるのは、マスターがエスカレーションに答えたときのその答え (1 度だけ届く) と「■ リーダーの記憶」だけ",
+			"メインリーダーの Context に DevHub が自分から入れるのは、マスターがエスカレーションに答えたときのその答え (1 度だけ届く) と「■ リーダーの記憶」だけ",
 		);
 		expect(text).toContain("ほかのリーダーの結果は届かないので、今の状態は");
 		// No line asks the main leader to act, and no batch of summaries.
@@ -158,19 +180,20 @@ describe("the charter, by role", () => {
 				"マスターの代わりに判断する (あなたの役目)",
 				"タスクをまたいだ一貫した判断",
 				"中継だけは無価値",
-				"取り消せることはすべて自分で決めて先に実行し",
+				DECIDE_FIRST,
 				"**エスカレーションはメンバーが上げる**",
 				"**あなたに回ったメンバーのエスカレーションは代理回答する**",
 				"あなたが答えるのは代理判断の escalation screen N answer … だけ",
-				"他人への連絡や本番反映",
+				"違うのは、マスターにしか決められないこと (4) と完了の確認だけ",
 				"**通知はひとつの梯子を上る**",
 				"同じ段に 2 度は届かない",
 				"「再試行」(失敗したことをもう一度する: 通知なら事実を読み直して最初の受け手から、止まったメンバーなら同じセッションで起動し直して続けさせる",
 				"**DevHub の通知は事実と次の一手を述べる**",
-				"**そしてマスターが作業を再開して一括で再確認したとき**",
+				RECHECKED_WHEN,
+				ASKED_PR_OVER,
 				"**決める前に「■ リーダーの記憶」に沿う**",
-				"**あなたも読み・直し・消せる**: devhub --tell memory show",
-				"ほかの開いている件にも同じ番で当てはめる",
+				LEADER_MEMORY_MENDED,
+				settlesOthers("!M"),
 			])
 				expect({ role, words, found: text.includes(words) }).toEqual({
 					role,
@@ -185,18 +208,48 @@ describe("the charter, by role", () => {
 			expect(text).not.toContain("--reversible|--irreversible");
 			expect(text).not.toContain("DevHub が起票したものはマスターに残す");
 		}
-		expect(charterFor("fork", CLI)).toContain(
-			"マスターの答えは、同じ理由が当てはまるほかの開いている件にも同じ番で当てはめる",
-		);
 		expect(charterFor("fork", CLI)).toContain("担当がいない作業は");
+	});
+
+	it("names no event, notice, kind or setting that DevHub does not have", () => {
+		const known = new Set<string>([
+			...EVENT_TYPES,
+			...Object.keys(ROW_RULES),
+			...Object.values<InjectedText>(INJECTED_TEXTS).flatMap(({ inside }) =>
+				inside?.name === "leader_notice" ? [inside.kind] : [],
+			),
+			QUESTION_TAG,
+			TROUBLE_SCREENING_TAG,
+			...Object.keys(KIND_CARDS),
+			...Object.keys(ORCHESTRATOR.keys).flatMap((key) => [
+				key,
+				`orchestrator.${key}`,
+			]),
+			DEFAULT_ACTION_ID,
+			// A workflow state's key, an own session's purpose, Claude's Agent
+			// tool's argument and a file of the person's.
+			"exit_approval",
+			"gate_checker",
+			"subagent_type",
+			"decisions.md",
+		]);
+		const named = CHARTER_ROLES.flatMap((role) =>
+			[
+				...charterFor(role, CLI).matchAll(
+					/(?<![\w/.-])[a-z]+(?:[._][a-z]+)+(?![\w/])/gu,
+				),
+			].map((one) => one[0]),
+		);
+		expect(named).toContain(QUESTION_TAG);
+		expect(named.filter((name) => !known.has(name))).toEqual([]);
 	});
 
 	it("asks of every gate whether it is still right, in the gates and in the plan review", () => {
 		for (const role of ["fork"] as const) {
 			const text = charterFor(role, CLI);
-			expect(text).toContain("計画の見直し ([timer.review_plan]) で問う");
+			expect(text).toContain("ゲートがまだ適切かは、計画の見直し (12) で問う");
 			for (const words of [
-				'ゲートを付けられるのは、タスクが blocked (Issue のワークフロー工程が work = "waiting" か "deferred") か、カードがないときだけ',
+				`ゲートを付けられるのは、${GATEABLE}だけ`,
 				"ゲートはすぐ作られ、そのあとに見直しを求められる",
 			])
 				expect(text).toContain(words);
@@ -239,20 +292,15 @@ describe("the charter, by role", () => {
 			"情報が足りないと感じても差し戻さない (それはスクリーナーの役目)",
 		);
 		expect(text).toContain(
-			SCREENER_CRITERIA.toMaster.ja.replace(
-				/^マスターにしか決められない: /u,
-				"",
-			),
+			`マスターにしか決められないのは、${SCREENER_CRITERIA.toMaster.ja.slice("マスターにしか決められない: ".length)}`,
 		);
 		expect(text).not.toContain("審査");
 		expect(text).not.toContain("send-back");
 		expect(text).toContain(
-			"メンバーが困ったこと (うまくいかない、断られた、通知や断りが不適当で何もできない) はエスカレーションではなく、メンバーに devhub --tell trouble new … で上げさせる",
+			"メンバーが困ったこと (行き詰まった、動かない、断られた、通知や断りが不適当で何もできない) はエスカレーションではなく、メンバーに devhub --tell trouble new … で上げさせる",
 		);
 		// DevHub's rule-based kinds stay as they are.
-		expect(text).toContain(
-			"DevHub が規則で上げるもの (使用量の上限、ブラウザの引き継ぎ、CLI の権限の確認・質問) はあなたに回らない",
-		);
+		expect(text).toContain("DevHub が規則で上げるもの (5) はあなたに回らない");
 		expect(text).toContain("**方針の確認はあなたが答える**");
 		expect(text).not.toContain("plan_first");
 		expect(text).toContain("**マスターに release しない**");
@@ -293,11 +341,22 @@ describe("the charter, by role", () => {
 		}
 	});
 
+	it("says the master's answer in the form it comes in", () => {
+		const said = answerAbout(
+			{ id: taskId(1), title: "" },
+			escalationId(2),
+			"<題>",
+		)
+			.replace("%1", "%T")
+			.replace("!2", "!M");
+		expect(charterFor("fork", CLI)).toContain(`次の行に「${said}」が付く`);
+	});
+
 	it("gives the leader its own route to the person, and says an answer's supplement comes with its option", () => {
 		const text = charterFor("fork", CLI);
 		for (const words of [
 			"**あなた自身がマスターに上げる**",
-			"devhub --tell escalation new --task T [--step S] --title",
+			"devhub --tell escalation new --task T --agent <タスクのエージェント。いれば必須> [--step S] --title",
 			"本文にはメンバーの報告",
 			"なぜマスターのものかを書く",
 			"あなたの番が終わり、そのタスクのメンバーが止まっていれば",
@@ -494,5 +553,51 @@ describe("what agents read names only flags the CLI takes", () => {
 			}).toEqual({ where, found: [] });
 		// 「閉じて開き直す」 hands the next start to the leader's choice.
 		expect(charterFor("fork", CLI)).not.toContain("同じ用途");
+	});
+
+	it("gives every command only flags it takes, and names no command there is not", async () => {
+		const { VERB_CARDS } = await import("../../model/verbCards.js");
+		// The flags of a spelling (`agent wait --any`) are the command's as well.
+		const flags = new Map(
+			(Object.values(VERB_CARDS) as VerbCard[]).map((card) => [
+				card.spelled,
+				[
+					...[...card.spelled.matchAll(/ --([a-z-]+)/gu)].map((one) => one[1]!),
+					...("takes" in card ? (card.takes.flags ?? []) : []).map(
+						(one) => one.name,
+					),
+				],
+			]),
+		);
+		const wrong: string[] = [];
+		for (const [where, text] of await readTexts()) {
+			if (where === "help") continue;
+			// A command and its words, up to the next Japanese word or mark.
+			for (const [, asked, words] of text.matchAll(
+				/(?<![\w./"-])(devhub --tell (?:--json )?)?([a-z][a-z-]+(?: (?![/|<]|\p{Lo})[^\s。、`)」(（）|]+| <[^>\n]*>)+)/gu,
+			)) {
+				// `pane` and `term` read their words by a grammar of their own.
+				if (/^(?:(?:pane|term) |[a-z]+ <)/u.test(words!)) continue;
+				const named = [...flags.keys()].filter((one) =>
+					`${words!} `.startsWith(`${one} `),
+				);
+				if (named.length === 0) {
+					// Without `devhub --tell` it may be any words.
+					if (
+						asked !== undefined &&
+						![...flags.keys()].some((one) => one.startsWith(`${words!} `))
+					)
+						wrong.push(`${where}: no command: ${words!}`);
+					continue;
+				}
+				const takes = ["json", "help"].concat(
+					named.flatMap((one) => flags.get(one)!),
+				);
+				for (const [, flag] of words!.matchAll(/ \[?--([a-z-]+)/gu))
+					if (!takes.includes(flag!))
+						wrong.push(`${where}: ${named.join(" / ")} takes no --${flag!}`);
+			}
+		}
+		expect(wrong).toEqual([]);
 	});
 });

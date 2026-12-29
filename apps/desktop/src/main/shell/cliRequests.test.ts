@@ -18,6 +18,7 @@ import { tellCaller } from "../cli/tell/caller.js";
 import { setup, workspace } from "../cli/tell/service.testKit.js";
 import type { AskForAgent } from "./askedAgent.js";
 import type { CliRequestsPorts } from "./cliRequests.js";
+import { Refusal } from "../../model/refusal.js";
 import { quietNotices } from "./notices.testKit.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 
@@ -99,14 +100,29 @@ describe("`devhub --agent`", () => {
 		});
 		const model = new AppModel(localWorkspace(ROOT, WORKSPACE));
 		const asked: AskForAgent[] = [];
+		const waited: string[] = [];
+		/** What the start is told to tell the command by (`AskedAgents.ask`). */
+		const told: unknown[] = [];
+		const held = () => undefined;
+		/** What the wait for the Workspace's panes ends with. */
+		const wait: { refused?: Refusal } = {};
 		const cli = new CliRequests({
 			config: defaultConfig,
 			model: () => model,
 			notices: quietNotices(),
 			bringToFront: () => undefined,
+			panes: () => ({
+				free: (id, act) => {
+					waited.push(`${id} ${act}`);
+					return wait.refused === undefined
+						? Promise.resolve()
+						: Promise.reject(wait.refused);
+				},
+			}),
 			askedAgents: () => ({
-				ask: (start) => {
+				ask: (start, _context, _asked, held) => {
 					asked.push(start);
+					told.push(held);
 					return Promise.resolve({
 						id: parseAgentId(randomUUID()),
 						started: Promise.resolve({
@@ -120,7 +136,7 @@ describe("`devhub --agent`", () => {
 				caller: ({ origin, machine }) =>
 					Promise.resolve(
 						settledCaller(
-							tellCaller(origin, machine),
+							tellCaller({ origin, machine }),
 							connected,
 							() => WORKSPACE,
 						),
@@ -132,12 +148,16 @@ describe("`devhub --agent`", () => {
 		return {
 			ports,
 			asked,
+			waited,
+			wait,
+			told,
+			held,
 			by: (who: Connected, args: string[] = [], profileId = "claude") => {
 				connected = who;
 				return cli.addAgent(
 					{ kind: "add-agent", profileId, args, cwd: ROOT },
 					THIS_MACHINE,
-					new AbortController().signal,
+					{ gone: new AbortController().signal, held },
 					undefined,
 				);
 			},
@@ -189,6 +209,20 @@ describe("`devhub --agent`", () => {
 		expect(asked.map((one) => one.extraArgs)).toEqual([["--model", "x"], []]);
 		expect(asked[0]!.focus).toBeUndefined();
 		expect(ports.calls).toEqual([]);
+	});
+
+	it("waits for the panes another Agent's start has before it asks for one, and asks for none when it is given up", async () => {
+		const { by, asked, waited, wait } = starts();
+		wait.refused = new Refusal("取りやめられました。");
+		await expect(by({ kind: "terminal" })).rejects.toThrow("取りやめられ");
+		expect(waited).toEqual([`${WORKSPACE} エージェントを始める`]);
+		expect(asked).toEqual([]);
+	});
+
+	it("tells the command what the start of its Agent waits for", async () => {
+		const { by, told, held } = starts();
+		await by({ kind: "terminal" });
+		expect(told).toEqual([held]);
 	});
 
 	it("names the profiles there are when the one asked for is not", async () => {

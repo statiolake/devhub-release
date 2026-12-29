@@ -66,8 +66,12 @@ export function troubleReadingSection(reading: string): string {
   ].join("\n");
 }
 
-/** The reading a report carries (`troubleReadingSection`), as it stands in it; "" when none. */
-export function readingIn(markdown: string): string {
-  const at = markdown.indexOf(`\n\n${READING_HEADING}\n`);
-  return at < 0 ? "" : markdown.slice(at);
+/** A report's body as the file has it (`troubleJson`), its reading apart. */
+export function readTroubleBody(
+  body: string,
+): Pick<Trouble, "markdown" | "reading"> {
+  const at = body.indexOf(`\n\n${READING_HEADING}\n`);
+  return at < 0
+    ? { markdown: body }
+    : { markdown: body.slice(0, at), reading: body.slice(at) };
 }

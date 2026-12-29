@@ -32,7 +32,7 @@
 
 import { KeptChunks } from "../terminal/keptChunks.js";
 import { endedAs } from "../../model/endedWords.js";
-import { GIVEN_UP_WORDS } from "../../model/restartBudget.js";
+import { GIVEN_UP_WORDS, GOES_ON_SLOWER } from "../../model/restartBudget.js";
 import { HELPERS } from "../process/helpers.js";
 import {
 	helperEntry,
@@ -47,6 +47,7 @@ import {
 	type StreamExit,
 	type StreamRun,
 	type StreamRunner,
+	readByCaller,
 } from "../terminal/streamRun.js";
 import {
 	RUN_HERE,
@@ -80,8 +81,8 @@ export const electronHostLauncher: ProcessHostLauncher = utilityProcess(
  */
 export const PROCESS_HOST_GIVEN_UP = {
 	key: "process-host-given-up",
-	summary: "DevHub のコマンド起動プロセスが停止しました。",
-	detail: `${GIVEN_UP_WORDS}コマンドは DevHub 本体から起動するので、ターミナル、Git、エージェントはそのまま使えますが、キー入力への反応が遅くなることがあります。プロセスを再起動すると元に戻ります。`,
+	summary: `DevHub の${HELPERS.processHost.label}が停止しました。`,
+	detail: `${GIVEN_UP_WORDS}コマンドは DevHub 本体から起動するので、ターミナル、Git、エージェントは${GOES_ON_SLOWER}プロセスを再起動すると元に戻ります。`,
 	restart: "プロセスを再起動",
 } as const;
 
@@ -238,7 +239,7 @@ export function processHostRunner(
 		},
 		open(spawn: CommandSpec, ends: StreamEnds): StreamRun {
 			if (!host.available) return RUN_STREAM_HERE.open(spawn, ends);
-			const reading = ends.sink === undefined && ends.link === undefined;
+			const reading = readByCaller(ends);
 			const id = nextId++;
 			let settle: (exit: StreamExit) => void = () => undefined;
 			const exit = new Promise<StreamExit>((resolve) => {

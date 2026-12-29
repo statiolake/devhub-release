@@ -36,7 +36,12 @@
 
 import { mayHaveKeys, staysIn } from "../window/focusAt";
 import { typesText } from "../typesText";
-import { isChord, pressesControl } from "../../model/keyPress";
+import {
+  chordKey,
+  isAlone,
+  isChord,
+  pressesControl,
+} from "../../model/keyPress";
 import { isImeComposing } from "../../model/ime";
 
 import { movedTo } from "../../model/picker";
@@ -51,17 +56,25 @@ const ARROWS: Readonly<Record<string, readonly [Axis, 1 | -1]>> = {
   ArrowLeft: ["horizontal", -1],
 };
 
+/** What of a pressed key its reader reads: a page's event, or React's. */
+export type Pressed = Pick<
+  KeyboardEvent,
+  "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey"
+>;
+
 /**
  * Where a key leads from `at` (-1: none is current) among `count` in a row,
- * round and round, Home and End its ends; nothing: not one of its keys.
+ * round and round, Home and End its ends; nothing: not one of its keys, which
+ * are pressed alone (⌘← is the browser's, ⌃↑ the system's).
  */
 export function stepTo(
-  key: string,
+  event: Pressed,
   at: number,
   count: number,
   axis: Axis = "vertical",
 ): number | undefined {
-  if (count === 0) return undefined;
+  if (count === 0 || !isAlone(event)) return undefined;
+  const { key } = event;
   if (key === "Home") return 0;
   if (key === "End") return count - 1;
   const [along, by] = ARROWS[key] ?? [];
@@ -75,12 +88,6 @@ const LETTERS: Readonly<Record<string, string>> = {
   p: "ArrowUp",
 };
 
-/** What of a pressed key the steps read: a page's event, or React's. */
-type Pressed = Pick<
-  KeyboardEvent,
-  "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey"
->;
-
 /**
  * Where a key leads in the list under an extension's field that keeps the
  * caret: ↑ ↓, and Ctrl+N and Ctrl+P. Home, End and an arrow with Shift are
@@ -90,14 +97,15 @@ type Pressed = Pick<
  * instead (`rowKey`, `components/OptionList.tsx`).
  */
 function fieldStep(
-  event: Pressed,
+  event: Pressed & Pick<KeyboardEvent, "code">,
   at: number,
   count: number,
 ): number | undefined {
   if (event.metaKey || event.altKey || event.shiftKey) return undefined;
-  const key = event.ctrlKey ? LETTERS[event.key] : event.key;
-  return key === "ArrowDown" || key === "ArrowUp"
-    ? stepTo(key, at, count)
+  const key = event.ctrlKey ? LETTERS[chordKey(event)] : event.key;
+  const [along, by] = ARROWS[key ?? ""] ?? [];
+  return along === "vertical" && by !== undefined && count > 0
+    ? movedTo(at, count, by)
     : undefined;
 }
 
@@ -113,14 +121,15 @@ export interface ShownTreeRow {
  * to a row, or opens or closes the one it is at. Nothing: not its key.
  */
 export function treeStep(
-  key: string,
+  event: Pressed,
   at: number,
   rows: readonly ShownTreeRow[],
 ): number | "toggle" | undefined {
-  const to = stepTo(key, at, rows.length);
+  const to = stepTo(event, at, rows.length);
   if (to !== undefined) return to;
   const row = rows[at];
-  if (row === undefined) return undefined;
+  if (row === undefined || !isAlone(event)) return undefined;
+  const { key } = event;
   if (key === "ArrowRight") {
     if (row.open === false) return "toggle";
     return (rows[at + 1]?.depth ?? 0) > row.depth ? at + 1 : at;
@@ -135,7 +144,7 @@ export function treeStep(
 }
 
 /** Each set's role, and what its members are. */
-const MEMBERS = {
+export const MEMBERS = {
   radiogroup: '[role="radio"]',
   tablist: '[role="tab"]',
   menu: '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]',
@@ -259,15 +268,19 @@ function treeRows(
   });
 }
 
-/** Moves in `set` from `member` by `key`; false: not one of its keys. */
-function moved(set: Element, member: HTMLElement | null, key: string): boolean {
+/** Moves in `set` from `member` by the key pressed; false: not one of its keys. */
+function moved(
+  set: Element,
+  member: HTMLElement | null,
+  event: Pressed,
+): boolean {
   const role = roleOf(set);
   const members = membersOf(set);
   const at = member === null ? -1 : members.indexOf(member);
   const to =
     role === "tree"
-      ? treeStep(key, at, treeRows(set, members))
-      : stepTo(key, at, members.length, axisOf(set, role));
+      ? treeStep(event, at, treeRows(set, members))
+      : stepTo(event, at, members.length, axisOf(set, role));
   if (to === undefined) return false;
   if (to === "toggle") {
     press(members[at]!);
@@ -355,7 +368,7 @@ export function installRoleKeys(document: Document): () => void {
       if (set !== null) leaveBy(set);
       return;
     }
-    if (!plain || event.shiftKey) return;
+    if (!isAlone(event)) return;
     if (set !== null) {
       // Typing in a field inside a member (a rename) is the field's, and a
       // slider's arrows are the slider's; a toolbar's popup gives up ← and →,
@@ -364,7 +377,7 @@ export function installRoleKeys(document: Document): () => void {
         return;
       // So are the keys of a control beside the members (a tab's ×).
       const member = memberAt(set, target);
-      if (member !== null && moved(set, member, event.key)) {
+      if (member !== null && moved(set, member, event)) {
         event.preventDefault();
         return;
       }
@@ -375,7 +388,7 @@ export function installRoleKeys(document: Document): () => void {
       if (opener.getAttribute("aria-expanded") !== "true") {
         event.preventDefault();
         if (!event.repeat) opener.click();
-      } else if (menu !== null && moved(menu, null, event.key))
+      } else if (menu !== null && moved(menu, null, event))
         event.preventDefault();
       return;
     }

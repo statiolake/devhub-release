@@ -23,12 +23,13 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspacePickerCandidate } from "../../../ipc/workspaceOpening";
-import type { PickerValue } from "../../picker/PickerContext";
 import { PickerContext } from "../../picker/PickerContext";
 import { WorkspacePicker } from "./WorkspacePicker";
-import { fakeOf } from "../../../model/fake.testKit";
+import {
+  aPickerValue,
+  aWorkspaceSearch,
+} from "../../picker/pickerValue.testKit";
 
-Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
 const TODAY = "/work/junk/20261213";
@@ -65,7 +66,7 @@ function candidate(path: string, sequence: number): WorkspacePickerCandidate {
     searchId: "op-1",
     sequence,
     label: path.slice(path.lastIndexOf("/") + 1),
-    searchText: path,
+    names: [path],
     written: path,
     path,
     score: 1,
@@ -80,30 +81,20 @@ function mount() {
   const dispatch = vi.fn().mockResolvedValue(undefined);
   const selectWorkspacePicker = vi.fn().mockResolvedValue(undefined);
   const openSshWorkspace = vi.fn().mockResolvedValue(undefined);
-  const value = fakeOf<PickerValue>("PickerValue", {
+  const value = aPickerValue({
     state: { status: "ready", snapshot: SNAPSHOT },
     dispatch,
     // What the sources found on this Mac: a folder of the same name as the
     // NAS's, the local project that is already open, and one that is not.
-    pickerCandidates: [
-      candidate("/work/src/devhub", 1),
-      candidate("/work/app", 2),
-      candidate("/work/src/other", 3),
-    ],
-    pickerBusy: false,
-    pickerSourceCount: 1,
-    startWorkspacePicker: vi.fn().mockResolvedValue(undefined),
-    cancelWorkspacePicker: vi.fn().mockResolvedValue(undefined),
+    workspaceSearch: aWorkspaceSearch({
+      candidates: [
+        candidate("/work/src/devhub", 1),
+        candidate("/work/app", 2),
+        candidate("/work/src/other", 3),
+      ],
+    }),
     selectWorkspacePicker,
-    chooseWorkspaceFolder: vi.fn(),
-    listSshHosts: vi.fn().mockResolvedValue([]),
     openSshWorkspace,
-    listSelectionBranches: vi.fn().mockResolvedValue(undefined),
-    reportFailure: vi.fn(),
-    agentProfiles: undefined,
-    pickerLeftOut: undefined,
-    pickerUnanswered: undefined,
-    pendingConfirmation: undefined,
   });
   render(
     <PickerContext.Provider value={value}>

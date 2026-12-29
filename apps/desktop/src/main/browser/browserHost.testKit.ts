@@ -12,11 +12,11 @@ import {
 } from "../../model/grants.js";
 import { questionsFor } from "../questions/questions.testKit.js";
 import type { Credentials } from "../secrets/credentials.js";
-import type { RegionInstance } from "../shell/regionInstances.js";
 import { BrowserHost, type BrowserHostPorts } from "./browserHost.js";
 import { BrowserControl } from "./control.js";
 import type { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import type { RegionInstance } from "../shell/regionInstances.js";
 
 /** A Workspace's browser's control, asking on `questions`. */
 export function controlOf(
@@ -33,6 +33,13 @@ export function controlOf(
 export const noCredentials = fakeOf<Credentials>("Credentials", {
 	forget: () => undefined,
 });
+
+/** `host` with `browser` as the one of the Workspace `id`. */
+export const holding = (
+	host: BrowserHost,
+	browser: WorkspaceBrowserImpl,
+	id = aWorkspaceId("w1"),
+) => host["browsers"].set(id, browser);
 
 export function hostFor(
 	userData: string,
@@ -52,11 +59,11 @@ export function hostFor(
 	const pages = new Map(
 		["w1", "w2"].map((id) => [
 			id,
-			{
+			fakeOf<RegionInstance>("RegionInstance", {
 				isDestroyed: () => false,
 				tell: ({ channel }: { channel: string }, wire: unknown) =>
 					told.push([channel, wire]),
-			},
+			}),
 		]),
 	);
 	return new BrowserHost({
@@ -74,8 +81,7 @@ export function hostFor(
 			}),
 			document: { isDestroyed: () => false, tell: () => undefined },
 			// A page host's instance: what is sent to it, by its Workspace.
-			pageHost: (id: string) =>
-				pages.get(id) as unknown as RegionInstance | undefined,
+			pageHost: (id: string) => pages.get(id),
 			pageHostInstance: () => {
 				throw new Error("not in this test");
 			},

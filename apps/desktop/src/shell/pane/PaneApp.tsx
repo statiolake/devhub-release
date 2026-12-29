@@ -13,8 +13,7 @@
  * # Where this region is
  *
  * The Workspace's editor area while its tree is what it shows, the
- * Orchestrator's Terminal tab, or the page host's ターミナル (main's
- * `terminalShown`).
+ * Orchestrator's Terminal tab, or the page host's ターミナル.
  *
  * # Its contract with main
  *
@@ -33,13 +32,14 @@
  * (`[[keybindings]]`), the `:` line and `devhub pane …` do the same.
  */
 
+import { type PageTouches, touching } from "../../model/appModel";
 import { ringPlace } from "../../model/ringPlace";
 import { hasNoArea, wholeOf } from "../../model/geometry";
 import { onResize } from "../onResize";
 import type { PageId } from "../../model/pageId";
 import { agentsOf, workspaceById } from "../../ipc/snapshotReading";
-import type { WorkspaceId, AgentId } from "../../model/ids";
-import { commandTitle } from "../../model/commands";
+import type { WorkspaceId } from "../../model/ids";
+import { commandLabel, commandTitle } from "../../model/commands";
 import { usePageMarks } from "../pageMarks";
 import { startupMark } from "../startupMarks";
 import {
@@ -51,9 +51,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { agentStatus, type SaidStatus } from "../components/StatusMark";
+import { agentStatus } from "../components/StatusMark";
 import { agentWord } from "../components/sidebar/status";
-import type { AgentWire, AppAppearanceWire } from "../../ipc/appShell";
+import type { AgentWire } from "../../ipc/appShell";
 import { shellBridge } from "../window/bridge";
 import { PaneSeam } from "./PaneSeam";
 import {
@@ -62,6 +62,7 @@ import {
   useWindowLayout,
 } from "../window/arrangement";
 import { documentModel, useModel } from "../model/documentModel";
+import { monospaceFontOf, type MonospaceFont } from "../../model/fontFamily";
 import { APPEARANCE } from "../../model/configTables/appearance";
 import {
   type WorkspaceLayout,
@@ -69,17 +70,25 @@ import {
   type PaneNode,
   panesOfTab,
   focusedInTab,
+  panesSeen,
+  tabOnScreen,
 } from "../../model/layoutShape";
-import { lockedAt, receivesBroadcast, unitOf } from "../../model/layoutTree";
 import {
+  lockedAt,
+  receivesBroadcast,
+  unitOf,
+  maySitAt,
+} from "../../model/layoutTree";
+import {
+  agentOfPage,
   pageHeld,
   pageKey,
   pageOfRef,
   type PageLook,
   agentOnPage,
 } from "../../model/pageKinds";
-import { tabName, tabTitle, toldApart } from "../../model/tabNames";
-import { renderings } from "../../model/layoutRenderings";
+import { tabNumber, tabName, tabTitle, toldApart } from "../../model/tabNames";
+import { drawnElsewhere } from "../../model/layoutRenderings";
 import { PANE_LEAST_WIDTH, pathKey } from "../../model/layoutPlaces";
 import { GROUP_COLOUR_COUNT } from "../../model/innerTabs";
 import { placedAt, type Size } from "../../model/geometry";
@@ -106,8 +115,7 @@ import { handleCorner } from "./handleZone";
 import { useHandleAsk } from "./useHandleAsk";
 import { usePaneDrag } from "./usePaneDrag";
 import { Empty, Failure } from "../components/shell/SurfaceState";
-import { measureFont } from "../grid/painter";
-import { terminalCellFont } from "../grid/cellFont";
+import { terminalCell } from "../grid/cellFont";
 import { cellsHeld } from "../../ipc/terminal";
 import { operatedBy } from "../pageHost/pageName";
 
@@ -133,14 +141,12 @@ function tabMarks(
   tab: LayoutTab,
   agents: readonly TabAgent[],
   shown: boolean,
-): { readonly state?: SaidStatus & { readonly whose: string } } {
+): { readonly state?: StripTab["state"] } {
   const here = panesOfTab(tab)
-    .filter((pane) => pane.of === "agent")
-    .map((pane) => agents.find((one) => one.id === pageHeld(pane)))
-    .filter((one) => one !== undefined)
+    .flatMap((pane) => agentOfPage(pane, agents) ?? [])
     .map((one) => ({
-      status: agentStatus(one.drawn.status, one.drawn.unread),
-      word: agentWord(one.drawn.status, one.drawn.unread),
+      status: agentStatus(one.drawn),
+      word: agentWord(one.drawn),
       whose: one.name,
     }));
   for (const status of TAB_STATES) {
@@ -159,10 +165,10 @@ function tabMarks(
  */
 function toucher(
   pane: PaneNode,
-  touches: Readonly<Record<string, AgentId>> | undefined,
+  touches: PageTouches | undefined,
   agents: readonly TabAgent[],
 ): NonNullable<StripTab["touched"]> | undefined {
-  const id = touches?.[pageOfRef(pane)];
+  const id = touching(touches ?? [], pane.of, pageHeld(pane));
   const agent =
     id === undefined ? undefined : agents.find((one) => one.id === id);
   if (agent === undefined) return undefined;
@@ -175,14 +181,12 @@ function toucher(
 
 export const PaneApp = memo(function PaneApp({
   workspaceId,
-  width,
-  height,
+  size,
   zoom,
 }: {
   readonly workspaceId: WorkspaceId;
   /** The region's size (`windowRegions`): what its panes tile. */
-  readonly width: number;
-  readonly height: number;
+  readonly size: Size;
   /** The terminals' zoom, which a cell's size is measured at. */
   readonly zoom: number;
 }) {
@@ -197,27 +201,22 @@ export const PaneApp = memo(function PaneApp({
       // takes the region away once the Workspace is gone from the model.
       if (workspace === undefined) return null;
       // The Agents acting on its pages, wherever they are.
-      const touching = new Set(Object.values(workspace.touches ?? {}));
+      const touching = new Set(
+        (workspace.touches ?? []).map((one) => one.agentId),
+      );
       return {
         label: workspace.label,
         agents: workspace.agents.map(tabAgent),
         touches: workspace.touches,
-        touching: agentsOf(snapshot)
+        everyAgent: agentsOf(snapshot)
           .filter((agent) => touching.has(agent.id))
           .map(tabAgent),
         layout: treeOf(arrangement, workspace.id),
         labels: workspace.terminalLabels,
         looks: workspace.pageLooks,
         ended: workspace.terminalEnded,
-        font:
-          appearance === undefined
-            ? undefined
-            : {
-                terminalFontFamily: appearance.terminalFontFamily,
-                terminalFontSize: appearance.terminalFontSize,
-                terminalLineHeight: appearance.terminalLineHeight,
-                terminalMargin: appearance.terminalMargin,
-              },
+        font: appearance && monospaceFontOf(appearance),
+        margin: appearance?.terminalMargin,
       };
     },
   );
@@ -230,16 +229,8 @@ export const PaneApp = memo(function PaneApp({
       bridge={bridge}
       reportFailure={reportFailure}
       workspaceId={workspaceId}
-      label={view.label}
-      agents={view.agents}
-      touches={view.touches}
-      everyAgent={view.touching}
-      layout={view.layout}
-      labels={view.labels}
-      looks={view.looks}
-      ended={view.ended}
-      appearance={view.font}
-      size={{ width, height }}
+      {...view}
+      size={size}
       zoom={zoom}
     />
   );
@@ -257,7 +248,8 @@ function TreeView({
   labels,
   looks,
   ended,
-  appearance,
+  font,
+  margin = APPEARANCE.keys.terminal_margin.default,
   size,
   zoom,
 }: {
@@ -268,7 +260,7 @@ function TreeView({
   /** The Workspace's Agents: a tab wears the marks of the ones it shows. */
   readonly agents: readonly TabAgent[];
   /** The pages Agents act on now (`AppModel.touchPage`): a tab and a pane wear the Agent's colour. */
-  readonly touches: Readonly<Record<string, AgentId>> | undefined;
+  readonly touches: PageTouches | undefined;
   /** The Agents acting here (one may be another Workspace's). */
   readonly everyAgent: readonly TabAgent[];
   readonly layout: WorkspaceLayout | undefined;
@@ -281,15 +273,9 @@ function TreeView({
   readonly looks: Readonly<Record<string, PageLook>> | undefined;
   /** Its panes were lost, why (`terminalEnded`): said, nothing started. */
   readonly ended: string | undefined;
-  readonly appearance:
-    | Pick<
-        AppAppearanceWire,
-        | "terminalFontFamily"
-        | "terminalFontSize"
-        | "terminalLineHeight"
-        | "terminalMargin"
-      >
-    | undefined;
+  /** The terminals' font and margin; undefined: the appearance is not here yet. */
+  readonly font: MonospaceFont | undefined;
+  readonly margin: number | undefined;
   readonly size: Size;
   readonly zoom: number;
 }) {
@@ -312,21 +298,7 @@ function TreeView({
 
   // The area in cells, told to main whenever it changes: what a new pane
   // is made at, and what starts a terminal when nothing is laid out.
-  const fontFamily = appearance?.terminalFontFamily;
-  const fontSize = appearance?.terminalFontSize;
-  const lineHeight = appearance?.terminalLineHeight;
-  const margin =
-    appearance?.terminalMargin ?? APPEARANCE.keys.terminal_margin.default;
-  const cell = useMemo(() => {
-    const font = measureFont(
-      terminalCellFont({
-        terminalFontFamily: fontFamily,
-        terminalFontSize: fontSize,
-        terminalLineHeight: lineHeight,
-      }),
-    );
-    return { width: font.width * zoom, height: font.height * zoom };
-  }, [fontFamily, fontSize, lineHeight, zoom]);
+  const cell = useMemo(() => terminalCell(font, zoom), [font, zoom]);
   const tabs = layout?.tabs.length ?? 1;
   useEffect(() => {
     const body = bodyRef.current;
@@ -368,12 +340,12 @@ function TreeView({
   const panes =
     layout === undefined ? undefined : treePanes(layout, whole, dividing);
   const shown = layout === undefined ? undefined : panes?.[layout.active];
-  const active = layout?.tabs[layout.active];
-  const rendered = layout === undefined ? undefined : renderings(layout);
+  const active = tabOnScreen(layout);
+  const elsewhere = layout === undefined ? undefined : drawnElsewhere(layout);
   const onTab =
     layout === undefined || active === undefined ? [] : panesOfTab(active);
   // More than one pane on screen: the one with the keys is marked.
-  const many = active?.zoomed === undefined && onTab.length > 1;
+  const many = active !== undefined && panesSeen(active).length > 1;
 
   // A pane keeps two cells at least, along either axis.
   const least = {
@@ -480,7 +452,7 @@ function TreeView({
         tabs={strip.map((tab, index) => {
           const title = tabName(tab, labels);
           const { lead, number: of } = told[index]!;
-          const number = String(index + 1);
+          const number = String(tabNumber(index));
           const kind = focusedInTab(tab)?.of ?? "terminal";
           return {
             key: tabsKeyed[index]!.key,
@@ -519,11 +491,14 @@ function TreeView({
           };
         })}
         onSelect={(index) => {
-          act(["tab", String(index + 1)]);
+          act(["tab", String(tabNumber(index))]);
         }}
         onMove={(from, to) => {
           // `tab move` moves the tab on screen: the dragged one is shown first.
-          void acts(["tab", String(from + 1)], ["tab", "move", String(to + 1)]);
+          void acts(
+            ["tab", String(tabNumber(from))],
+            ["tab", "move", String(tabNumber(to))],
+          );
         }}
         // The prefix's `X`, on the tab pressed: named by the pane that has
         // its keys.
@@ -546,8 +521,8 @@ function TreeView({
           openRowMenu(
             tabMenu(menuPorts, tab.focused, {
               locked: tab.locked === true,
-              first: index === 0 || strip[index - 1]?.locked === true,
-              last: index === strip.length - 1,
+              first: layout === undefined || !maySitAt(layout, index - 1),
+              last: layout === undefined || !maySitAt(layout, index + 1),
             }),
             at,
           );
@@ -600,7 +575,7 @@ function TreeView({
                 },
                 {
                   // Named, not run: no 「…」 of what asks further.
-                  name: commandTitle("open_command_line").replace(/…$/u, ""),
+                  name: commandLabel("open_command_line"),
                   keys: keys?.["open_command_line"]?.[0],
                 },
                 {
@@ -613,11 +588,11 @@ function TreeView({
         ) : null}
       </div>
       {onTab.map((pane) => {
-        const there = rendered?.get(pane.id);
+        const drawnAt = elsewhere?.get(pane.id);
         const box = shown?.panes.get(pane.id);
-        if (there?.kind !== "dimmed" || box === undefined) return null;
+        if (drawnAt === undefined || box === undefined) return null;
         const name = labels?.[pane.id] ?? "";
-        const live = labels?.[there.at] ?? "";
+        const live = labels?.[drawnAt] ?? "";
         // An empty slot: not a card. The whole slot is the press target.
         return (
           <button

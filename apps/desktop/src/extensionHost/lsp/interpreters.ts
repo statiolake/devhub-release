@@ -107,7 +107,10 @@ export function settingsProgram(
   }
   const [interpreter] = texts(settingsSection(workspace, "ruff.interpreter"));
   if (interpreter !== undefined) {
-    const beside = programTarget("ruff.interpreter", interpreter, folder);
+    const beside = programTarget(
+      { key: "ruff.interpreter", value: interpreter },
+      folder,
+    );
     if (isRunnable(beside))
       return { kind: "program", path: beside, why: "ruff.interpreter" };
   }

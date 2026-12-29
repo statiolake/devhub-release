@@ -14,9 +14,9 @@ import {
   lineBottom,
   lineTop,
   lastCell,
+  type CellRange,
 } from "../../../model/terminalSelection";
 import { findUrls } from "../../../model/urlText";
-import type { FileRange } from "../../../ipc/conversation";
 import {
   issueMentions,
   issueReferenceUrl,
@@ -24,14 +24,12 @@ import {
   type IssueContext,
 } from "../../../model/issueReferences";
 import { issueName } from "../../../model/github";
-import { linkSpans } from "../../conversation/textLinks";
+import { type PathCandidate, linkSpans } from "../../conversation/textLinks";
 import type { Cell, Rows } from "./selection";
 
-/** A link's cells, both ends inclusive, in reading order, and its URI. */
-export interface CellLink {
+/** A link's cells, in reading order, and its URI. */
+export interface CellLink extends CellRange {
   readonly uri: string;
-  readonly start: Cell;
-  readonly end: Cell;
   /** `owner/repo#12`, for a reference resolved from its context (`plainIssueAt`). */
   readonly names?: string;
 }
@@ -94,12 +92,7 @@ export function plainUrlAt(rows: Rows, at: Cell): CellLink | undefined {
 }
 
 /** A file path written as text, its cells, and where in the file it points. */
-export interface PathSpanCells {
-  readonly path: string;
-  readonly range: FileRange | undefined;
-  readonly start: Cell;
-  readonly end: Cell;
-}
+export type PathSpanCells = PathCandidate & CellRange;
 
 /**
  * A file path written as text over the cell `at`: a word that could name a
@@ -193,17 +186,11 @@ function cellsOf(
   start: number,
   endAt: number,
   at: Cell,
-): { readonly start: Cell; readonly end: Cell } | undefined {
+): CellRange | undefined {
   const first = line.from[start];
   const lastAt = line.from[endAt - 1];
   if (first === undefined || lastAt === undefined) return undefined;
-  const inside =
-    !before(at, first) &&
-    (!before(lastAt, at) ||
-      (at.y === lastAt.y &&
-        at.x === lastAt.x + 1 &&
-        rows.cell(at.x, at.y) === ""));
-  if (!inside) return undefined;
   const end = lastCell(rows, lastAt);
+  if (before(at, first) || before(end, at)) return undefined;
   return { start: first, end };
 }

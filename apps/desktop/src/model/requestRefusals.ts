@@ -17,7 +17,7 @@ import type { AgentFailureCode } from "./agentFailure.js";
 import { type AppErrorCode, type AppError } from "./appError.js";
 import type { ConfigDiagnostic } from "./configError.js";
 import { diagnosticText } from "./diagnosticReason.js";
-import type { Reason } from "./refusal.js";
+import type { PortRefusal } from "./intents.js";
 import { spelled } from "./tomlPath.js";
 
 /**
@@ -41,6 +41,7 @@ function agentRefusalCode(failure: AgentFailureCode): AppErrorCode {
     case "workspace_unavailable":
       return "workspace_unavailable";
     case "request_refused":
+    case "declined":
       return "request_refused";
     case "agent_profile_unavailable":
       return "agent_profile_unavailable";
@@ -162,14 +163,17 @@ function domainRefusalCode(code: DomainErrorCode): AppErrorCode {
  * are two different things to go and do, and both used to arrive as "the
  * agent runtime is unavailable".
  */
-export function agentRefusal(
-  code: AgentFailureCode,
-  reason?: Reason,
-  /** The reference of the secret it was refused for the want of (`AppError.secret`). */
-  secret?: string,
-): NamedFailure {
-  const wire = withReason(errorWireAt(agentRefusalCode(code)), reason);
-  return new NamedFailure(secret === undefined ? wire : { ...wire, secret });
+export function agentRefusal({
+  code,
+  reason,
+  secret,
+}: PortRefusal): NamedFailure {
+  return new NamedFailure({
+    ...withReason(errorWireAt(agentRefusalCode(code)), reason),
+    ...(secret === undefined ? {} : { secret }),
+    // They know (`Declined`): whoever asked is told, and it is no notice.
+    ...(code === "declined" ? { reported: true } : {}),
+  });
 }
 
 /**

@@ -5,7 +5,11 @@
  * what each lets through, is `main/orchestrator/mode.ts`'s.
  */
 
-export type OrchestratorMode = "full" | "saving" | "off";
+const MODES = ["full", "saving", "off"] as const;
+export type OrchestratorMode = (typeof MODES)[number];
+
+/** The mode every launch starts in: nothing of it is persisted. */
+export const LAUNCH_MODE = "off" satisfies OrchestratorMode;
 
 /** The most leader turns running at once; the rest wait, in order. */
 export const FORK_CAP = 5;
@@ -59,7 +63,7 @@ export function modeDoes(mode: OrchestratorMode, you: boolean): string {
     case "saving":
       return `リーダーのターンを同時に ${String(SAVING_FORK_CAP)} つ、実行中のタスクを ${String(SAVING_MAX_RUNNING)} つまでにした Full。`;
     case "off":
-      return `${you ? "あなた" : "マスター"}の言葉とピン留めしたタスクのことだけを送り、ほかは送らない。GitHub は読み続ける。起動時はいつも Off。`;
+      return `${you ? "あなた" : "マスター"}の言葉とピン留めしたタスクのことだけを送り、ほかは送らない。GitHub は読み続ける。起動時はいつも ${LABELS[LAUNCH_MODE]}。`;
   }
 }
 
@@ -71,7 +75,7 @@ const LABELS: Readonly<Record<OrchestratorMode, string>> = {
 
 export const ORCHESTRATOR_MODES: readonly (OrchestratorModeWords & {
   readonly mode: OrchestratorMode;
-})[] = (["full", "saving", "off"] as const).map((mode) => ({
+})[] = MODES.map((mode) => ({
   mode,
   ...modeWords(mode),
 }));

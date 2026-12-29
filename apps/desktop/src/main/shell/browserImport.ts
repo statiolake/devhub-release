@@ -17,6 +17,7 @@ import { homedir } from "node:os";
 import { shellWindow } from "./shellWindow.js";
 import {
 	chromiumProfiles,
+	IMPORT_PLATFORM_NAMES,
 	isImportPlatform,
 	readCookieStore,
 	readLoginStore,
@@ -29,7 +30,7 @@ import {
 } from "../browser/cookieImport.js";
 import type { Config } from "../../model/config.js";
 import type { BrowserHost } from "../browser/browserHost.js";
-import type { Questions } from "../questions/questions.js";
+import { pickedOf, rowWord, type Questions } from "../questions/questions.js";
 import type { Notices } from "./notices.js";
 import type { SecretsWiring } from "./secretsWiring.js";
 
@@ -77,8 +78,7 @@ export class BrowserImport {
 		const platform = process.platform;
 		if (!isImportPlatform(platform)) {
 			this.#ports.notices.answer({
-				summary:
-					"Cookie とパスワードの取り込みは macOS と Linux でだけ使えます。",
+				summary: `Cookie とパスワードの取り込みは ${IMPORT_PLATFORM_NAMES} でだけ使えます。`,
 			});
 			return;
 		}
@@ -92,7 +92,7 @@ export class BrowserImport {
 					title: IMPORT_HEADING,
 					question: `どのプロファイルから取り込みますか？\n${keyNote}`,
 					rows: profiles.map((profile, index) => ({
-						word: String(index),
+						word: rowWord(index),
 						label: sourceLabel(profile),
 						detail:
 							profile.account === undefined
@@ -100,7 +100,7 @@ export class BrowserImport {
 								: `${profile.account} · ${profile.directory}`,
 					})),
 				});
-				return chosen === undefined ? undefined : profiles[Number(chosen)];
+				return pickedOf(profiles, chosen);
 			},
 			readStore: (file) => readCookieStore(file),
 			readLogins: (file) => readLoginStore(file),
@@ -112,11 +112,11 @@ export class BrowserImport {
 					logins,
 					passwordOf,
 				),
-			chooseSites: ({ source, rows: sites, same, keptOut }) =>
+			chooseSites: (offered) =>
 				new Promise((resolve) => {
 					const importId = randomUUID();
 					const sheet = shellWindow().modals.openWatched(
-						{ kind: "cookie-import", importId, source, sites, same, keptOut },
+						{ kind: "cookie-import", importId, ...offered },
 						act,
 						() => {
 							if (this.#cookieSheet?.importId === importId)
@@ -127,7 +127,7 @@ export class BrowserImport {
 					this.#cookieSheet = {
 						sheet,
 						importId,
-						offered: importOffer(sites),
+						offered: importOffer(offered.sites),
 						settle: resolve,
 					};
 				}),

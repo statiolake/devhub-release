@@ -174,9 +174,25 @@ describe("the groups' files", () => {
 		mkdirSync(join(folder, "groups"));
 		const gone = "0b9f2c1e-5d3a-4c77-9e21-7f0a6b8c4d12.jsonl";
 		const others = ["notes.jsonl", "%.jsonl", "a b.jsonl", "notes.txt"];
+		// A groups.json that reads, of no group.
+		const before = groupsOnDisk(folder, open, NO_DRAFTS);
+		before.load();
+		before.save(W, emptyGroup(3));
+		before.save(W, undefined);
 		for (const name of [gone, ...others])
 			writeFileSync(join(folder, "groups", name), "x\n");
 		expect(groupsOnDisk(folder, open, NO_DRAFTS).load().refused).toEqual([]);
 		expect(readdirSync(join(folder, "groups")).sort()).toEqual(others.sort());
+	});
+
+	it("sets aside every log where the file that names them is not there, and says so", () => {
+		const folder = makeTempDir("devhub-groups-");
+		mkdirSync(join(folder, "groups"));
+		const log = "0b9f2c1e-5d3a-4c77-9e21-7f0a6b8c4d12.jsonl";
+		writeFileSync(join(folder, "groups", log), "x\n");
+		const { refused } = groupsOnDisk(folder, open, NO_DRAFTS).load();
+		expect(refused).toHaveLength(1);
+		expect(refused[0]?.summary).toContain("groups.json");
+		expect(readdirSync(join(folder, "groups"))).toEqual([`${log}.corrupt`]);
 	});
 });

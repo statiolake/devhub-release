@@ -23,6 +23,7 @@ import {
 	runStreamHere,
 	type StreamEnds,
 	type StreamRun,
+	readByCaller,
 } from "../terminal/streamRun.js";
 import { streamEndsOf, type FromHost, type ToHost } from "./protocol.js";
 
@@ -35,7 +36,7 @@ tellOwnSshTo(say);
 
 function stream(id: number, run: StreamRun, ends: StreamEnds) {
 	streams.set(id, run);
-	if (ends.sink === undefined && ends.link === undefined) {
+	if (readByCaller(ends)) {
 		void (async () => {
 			for await (const chunk of run.stdout)
 				say({ type: "stream-data", id, chunk: new Uint8Array(chunk) });

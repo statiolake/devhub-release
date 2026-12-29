@@ -7,6 +7,7 @@
 import { joined } from "./japaneseSpacing.js";
 import { hostPlatform, type Platform } from "./keyNotation.js";
 import { sshHostOf, type MachineId } from "./machineId.js";
+import { sshHostWords } from "./location.js";
 
 /**
  * What shows files outside DevHub, with what is said around it
@@ -38,9 +39,12 @@ export interface MachineNames {
  */
 export function machineLabel(machine: MachineId, hostname = ""): string {
   const host = sshHostOf(machine);
-  if (host !== undefined) return `${host}（SSH）`;
+  if (host !== undefined) return sshHostWords(host);
   return `${machineCalled({})}${hostname === "" ? "" : `（${hostname}）`}`;
 }
+
+/** A container by its name, in a sentence of the person's. */
+export const containerCalled = (name: string): string => `コンテナ ${name}`;
 
 /**
  * A machine, named for a Japanese sentence: `""` for this machine, `<host>` for
@@ -48,7 +52,7 @@ export function machineLabel(machine: MachineId, hostname = ""): string {
  */
 export function machineName({ host, container }: MachineNames): string {
   if (container === undefined) return host ?? "";
-  return `${host === undefined ? "" : `${host} の`}コンテナ ${container}`;
+  return `${host === undefined ? "" : `${host} の`}${containerCalled(container)}`;
 }
 
 /**

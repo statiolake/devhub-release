@@ -4,6 +4,7 @@
  * the mode the line was opened in.
  */
 
+import { coded } from "../../model/vimErrors";
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "./builtins";
 import { actionLine } from "./ex/parse";
@@ -32,10 +33,10 @@ describe("actionLine", () => {
 
   it("refuses another range or an argument, and leaves other lines alone", () => {
     expect(actionLine("%action:foldOpen")).toEqual({
-      error: "E481: このコマンドには範囲を付けられません",
+      error: coded("E481", "このコマンドには範囲を付けられません"),
     });
     expect(actionLine("action:foldOpen x")).toEqual({
-      error: "E488: 余分な文字があります: x",
+      error: coded("E488", "余分な文字があります: x"),
     });
     expect(actionLine("s/a/action:x/")).toBeUndefined();
     expect(actionLine("set editor.tab_width=4")).toBeUndefined();

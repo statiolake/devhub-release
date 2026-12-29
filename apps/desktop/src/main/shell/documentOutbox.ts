@@ -53,9 +53,14 @@ export class DocumentOutbox implements DocumentTarget, StateOutbox {
 		private readonly contents: () => Electron.WebContents | undefined,
 	) {}
 
-	isDestroyed(): boolean {
+	/** The document's, while it is there. */
+	#live(): Electron.WebContents | undefined {
 		const contents = this.contents();
-		return contents === undefined || contents.isDestroyed();
+		return contents?.isDestroyed() === true ? undefined : contents;
+	}
+
+	isDestroyed(): boolean {
+		return this.#live() === undefined;
 	}
 
 	/** Said with whatever else this turn says, at its end. */
@@ -102,9 +107,7 @@ export class DocumentOutbox implements DocumentTarget, StateOutbox {
 		transfer?: Electron.MessagePortMain[],
 	): void {
 		this.flush();
-		const contents = this.contents();
-		if (contents === undefined || contents.isDestroyed()) return;
-		contents.postMessage(channel, message, transfer);
+		this.#live()?.postMessage(channel, message, transfer);
 	}
 
 	/** Send what is held, as one message. */
@@ -120,9 +123,8 @@ export class DocumentOutbox implements DocumentTarget, StateOutbox {
 			if (now !== undefined)
 				held.push([one.channel, one.to === undefined ? [now] : [one.to, now]]);
 		}
-		const contents = this.contents();
-		if (held.length === 0 || contents === undefined || contents.isDestroyed())
-			return;
+		const contents = this.#live();
+		if (held.length === 0 || contents === undefined) return;
 		if (held.length === 1) {
 			const [channel, args] = held[0]!;
 			contents.send(channel, ...args);

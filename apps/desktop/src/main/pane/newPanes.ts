@@ -4,17 +4,18 @@
  * whether that may run, and whose it is once it is there.
  */
 
+import { NEW_TAB_PLACE, tabNumber } from "../../model/tabNames.js";
 import type { PageId } from "../../model/pageId.js";
-import { type PaneSize, DIRECTION_WORDS } from "../../model/layoutPlaces.js";
+import { DIRECTION_WORDS } from "../../model/layoutPlaces.js";
 import { posix } from "node:path";
 import { allowed } from "../../model/layoutTree.js";
-import { pageKindWords } from "../../model/pageKinds.js";
+import { pageKindWords, pageText, kindPage } from "../../model/pageKinds.js";
 import type { NewPage, PaneRequest } from "../../model/paneCommands.js";
 import { Refusal } from "../../model/refusal.js";
 import type { NamedWorkspace } from "../../model/workspaceNames.js";
 import { failureReason } from "../failureReason.js";
-import type { PaneOwners } from "./owners.js";
-import { actorKey, type PaneAnswer, type PaneCaller } from "./paneCall.js";
+import { ownerOf, type PaneOwners } from "./owners.js";
+import { type PaneAnswer, type PaneCaller } from "./paneCall.js";
 import type { AskRow, PaneQuestions } from "./paneQuestions.js";
 import { consented, type PaneRights } from "./paneRights.js";
 import { KIND_ENGLISH, paneName } from "./paneWords.js";
@@ -33,6 +34,7 @@ import {
 	isFocused,
 	type NewPaneOptions,
 } from "./ports.js";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
 export interface NewPanesPorts {
 	readonly layout: PaneLayout;
@@ -42,7 +44,7 @@ export interface NewPanesPorts {
 	readonly panes: PanesNow;
 }
 
-/** The answer that a pane was made: its id and its tab. */
+/** The answer that a pane was made: its id and its tab, as it is typed. */
 type OpenedPane = PaneAnswer & {
 	readonly data: { readonly pane: PageId; readonly tab: number };
 };
@@ -83,14 +85,8 @@ export class NewPanes {
 			false,
 		);
 		if (made === undefined) return WENT;
-		const size: PaneSize | undefined =
-			request.size === undefined
-				? undefined
-				: request.size.kind === "percent"
-					? { percent: request.size.percent }
-					: { cells: (request.size as { cells: number }).cells };
 		const id = await this.#ports.layout.split(ws, of.id, request.direction, {
-			...(size === undefined ? {} : { size }),
+			...(request.size === undefined ? {} : { size: request.size }),
 			focus: request.focus,
 			...(request.bound === true ? { bound: true } : {}),
 			...made.shown,
@@ -114,7 +110,7 @@ export class NewPanes {
 			request.page,
 			caller,
 			from,
-			"新しいタブ",
+			NEW_TAB_PLACE,
 			true,
 		);
 		if (made === undefined) return WENT;
@@ -188,7 +184,7 @@ export class NewPanes {
 			caller,
 			workspace,
 			what,
-			"新しいタブ",
+			NEW_TAB_PLACE,
 		);
 		const id = await this.#ports.layout.newTab(workspace.id, {
 			focus: false,
@@ -237,7 +233,7 @@ export class NewPanes {
 				// The one page of its kind (the group) is named by the kind.
 				const only = one.label === kind;
 				return {
-					word: `${one.of}:${one.page}`,
+					word: `${one.of}:${pageText(one.page)}`,
 					label: only ? kind : `${kind}: ${one.label}`,
 					english: only
 						? KIND_ENGLISH[one.of]
@@ -269,7 +265,7 @@ export class NewPanes {
 		const { word, text: file } = await this.#ports.questions.picked(caller, {
 			who: this.#ports.rights.asker(caller),
 			workspaceId: workspace.id,
-			about: pane,
+			...(pane === undefined ? {} : { about: [pane] }),
 			what,
 			title: `${workspace.name}: ${what}`,
 			question: `${workspace.name} の${where}に開くもの`,
@@ -290,9 +286,11 @@ export class NewPanes {
 		);
 		if (variant !== undefined)
 			return variant.goes?.() === true ? undefined : variant.what;
-		const one = shown.find((each) => `${each.of}:${each.page}` === word);
+		const one = shown.find(
+			(each) => `${each.of}:${pageText(each.page)}` === word,
+		);
 		if (one !== undefined)
-			return { kind: "existing", of: one.of, page: one.page };
+			return { kind: "existing", ...kindPage(one.of, one.page) };
 		// A row that says why it cannot be chosen, answered from the CLI.
 		const why = made.find((one) => variantWord(one) === word)?.unavailable;
 		throw new Refusal(
@@ -425,7 +423,7 @@ export class NewPanes {
 		const command =
 			(what.kind === "new" ? what.terminal?.command : undefined) ?? [];
 		return (pane) => {
-			const owner = actorKey(caller.actor);
+			const owner = ownerOf(caller.actor);
 			if (owner !== undefined)
 				this.#ports.owners.setOwner(workspace.id, pane, owner);
 			this.#ports.rights.startedWith(workspace.id, pane, command, caller);
@@ -452,22 +450,30 @@ export class NewPanes {
 		if (grant) this.#ports.rights.grantOpened(caller, workspace, pane.id);
 		return {
 			message: `${pane.id}: 新しい${how === "split" ? "ペーン" : "タブ"} (${pane.program?.command ?? pane.of})。`,
-			data: { pane: pane.id, tab: pane.tab },
+			data: { pane: pane.id, tab: tabNumber(pane.tab) },
 			output: false,
 		};
 	}
 }
 
-/** `what`, a new Agent in it recorded as `caller`'s start (`PaneCaller.startRecord`). */
+/**
+ * `what`, a new Agent in it recorded as `caller`'s start
+ * (`PaneCaller.startRecord`), whose wait the asking command is told.
+ */
 function startedBy(caller: PaneCaller, what: PaneWhat): PaneWhat {
 	if (what.kind !== "new" || what.of !== "agent") return what;
 	const meta =
 		caller.startRecord?.(
 			what.agent?.resume === undefined ? "started" : "resumed",
 		) ?? {};
-	return Object.keys(meta).length === 0
+	const held = caller.asker?.held;
+	const more = {
+		...(Object.keys(meta).length === 0 ? {} : { meta }),
+		...(held === undefined ? {} : { held }),
+	};
+	return Object.keys(more).length === 0
 		? what
-		: { ...what, agent: { ...what.agent, meta } };
+		: { ...what, agent: { ...what.agent, ...more } };
 }
 
 /**
@@ -513,7 +519,7 @@ export function terminalFolder(
 			? caller.cwd
 			: undefined;
 	if (requested === undefined) return here;
-	if (posix.isAbsolute(requested)) return requested;
+	if (isAbsolutePath(requested)) return requested;
 	if (here === undefined)
 		throw new Refusal(
 			`--cwd ${requested}: 相対パスには頼んだコマンド自身のフォルダ (${workspace.name} のマシンの) が要ります。絶対パスで渡してください。`,

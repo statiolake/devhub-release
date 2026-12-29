@@ -1,5 +1,6 @@
-import type { JsonValue } from "./jsonValue.js";
+import type { JsonObject } from "./jsonValue.js";
 import type { LspClientFeature } from "./languageServerTable.js";
+import type { SettingsTree } from "./workspaceSettings.js";
 
 /**
  * A language server as a host runs it: `[editor.language_servers.<name>]`
@@ -10,7 +11,7 @@ export interface HostedServer {
   readonly name: string;
   readonly source:
     | { readonly kind: "settings" }
-    | { readonly kind: "part"; readonly extension: string };
+    | { readonly kind: "part"; readonly repository: string };
   /** The argv; the program is resolved where the host runs. */
   readonly command: readonly string[];
   /** Monaco language ids; `"*"` takes every language. */
@@ -30,13 +31,13 @@ export interface HostedServer {
    * server), under `HostConfiguration.workspaceSettings`;
    * together they answer `workspace/configuration`.
    */
-  readonly settings: { readonly [key: string]: JsonValue };
+  readonly settings: SettingsTree;
   /**
    * Its `initializationOptions`' defaults (a part's
    * `servers[].initializationOptions`; `{}` for a settings server): the
    * lowest layer of `initOptionsSection`, or all of them without one.
    */
-  readonly initOptions: { readonly [key: string]: JsonValue };
+  readonly initOptions: JsonObject;
   /**
    * The section of the settings tree the server takes
    * as its `initializationOptions`, over `initOptions`

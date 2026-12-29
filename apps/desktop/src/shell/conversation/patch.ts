@@ -9,6 +9,8 @@
  * not a change and is left out of the drawing (it stays in the source).
  */
 
+import type { MergedKind } from "../../model/lineDiff";
+
 export type PatchStatus = "modified" | "added" | "deleted" | "renamed";
 
 export interface PatchFile {
@@ -19,17 +21,16 @@ export interface PatchFile {
   readonly status: PatchStatus;
   /** The hunks, as unified diff lines (`@@`, ` `, `-`, `+`). */
   readonly hunks: string;
-  /** `Binary files … differ`: a change with no lines to show. */
+  /** `Binary files … differ`, `GIT binary patch`: a change with no lines to show. */
   readonly binary: boolean;
 }
 
-/** Whether `text` has a change in it to draw: a hunk, or a changed line. */
+/** A hunk's first line: the line it begins at before the change, and after it. */
+const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/mu;
+
+/** Whether `text` has a change in it to draw: a file it names, or a hunk. */
 export function isPatch(text: string): boolean {
-  return (
-    /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/mu.test(text) ||
-    (/^--- \S/mu.test(text) && /^\+\+\+ \S/mu.test(text)) ||
-    /^diff --git /mu.test(text)
-  );
+  return parsePatch(text).length > 0;
 }
 
 /** `a/src/x.ts` → `src/x.ts`; `/dev/null` → undefined. */
@@ -58,9 +59,7 @@ const blank = (): Draft => ({
   binary: false,
 });
 
-function finish(draft: Draft): PatchFile | undefined {
-  if (draft.lines.length === 0 && !draft.binary && draft.from === undefined)
-    return undefined;
+function finish(draft: Draft): PatchFile {
   const status: PatchStatus =
     draft.status !== "modified"
       ? draft.status
@@ -83,28 +82,36 @@ function finish(draft: Draft): PatchFile | undefined {
   };
 }
 
+const GIT_HEADER = "diff --git ";
+
+/**
+ * The two names after `diff --git`: one path twice, whatever blanks it has;
+ * else a rename, whose own lines name both, read as far as the blanks tell.
+ */
+function gitNames(names: string): (string | undefined)[] {
+  const same = /^("?)a\/(.+)\1 \1b\/\2\1$/u.exec(names);
+  return same === null ? names.split(" ", 2).map(pathOf) : [same[2], same[2]];
+}
+
 /** The files a patch changes, in order. */
 export function parsePatch(text: string): PatchFile[] {
   const files: PatchFile[] = [];
   let draft: Draft | undefined;
   let inHunk = false;
   const close = () => {
-    if (draft !== undefined) {
-      const file = finish(draft);
-      if (file !== undefined) files.push(file);
-    }
+    if (draft !== undefined) files.push(finish(draft));
     draft = undefined;
     inHunk = false;
   };
   const lines = text.replace(/\r\n/gu, "\n").split("\n");
   for (let at = 0; at < lines.length; at++) {
     const line = lines[at]!;
-    const git = /^diff --git (\S+) (\S+)/u.exec(line);
-    if (git !== null) {
+    if (line.startsWith(GIT_HEADER)) {
       close();
       draft = blank();
-      draft.oldPath = pathOf(git[1]!);
-      draft.newPath = pathOf(git[2]!);
+      const [old, now] = gitNames(line.slice(GIT_HEADER.length));
+      draft.oldPath = old;
+      draft.newPath = now;
       continue;
     }
     // `--- a` followed by `+++ b` starts a file (a second one in a `diff -u`
@@ -149,7 +156,11 @@ export function parsePatch(text: string): PatchFile[] {
       draft.from = line.slice("rename from ".length);
     } else if (line.startsWith("rename to "))
       draft.newPath = line.slice("rename to ".length);
-    else if (/^Binary files .* differ$/u.test(line)) draft.binary = true;
+    else if (
+      /^Binary files .* differ$/u.test(line) ||
+      line === "GIT binary patch"
+    )
+      draft.binary = true;
   }
   close();
   // Trailing blank context an editor added after the last hunk.
@@ -159,18 +170,23 @@ export function parsePatch(text: string): PatchFile[] {
   }));
 }
 
-type LineKind = "add" | "remove" | "hunk" | "context";
+/** A line of the two sides merged, or a hunk's header. */
+type LineKind = MergedKind | "hunk";
 
-function lineKind(line: string): LineKind {
+/** `---` and `+++` name the files before the first hunk; in one they are lines like any (`-- a comment` taken out). */
+function lineKind(line: string, inHunk: boolean): LineKind {
   if (line.startsWith("@@")) return "hunk";
-  if (line.startsWith("+") && !line.startsWith("+++")) return "add";
-  if (line.startsWith("-") && !line.startsWith("---")) return "remove";
-  return "context";
+  if (!inHunk && /^(?:\+\+\+|---)/u.test(line)) return "same";
+  if (line.startsWith("+")) return "added";
+  if (line.startsWith("-")) return "removed";
+  return "same";
 }
 
 export interface DiffRow {
   readonly kind: LineKind;
   readonly text: string;
+  /** Whether it is a line of the file at all: a hunk's header and diff's own words (`\ No newline at end of file`) are not. */
+  readonly inFile: boolean;
   /** The line's number in the file before and after, where the hunk says. */
   readonly old: number | undefined;
   readonly new: number | undefined;
@@ -185,22 +201,27 @@ export interface DiffRow {
 export function diffRows(unifiedDiff: string): readonly DiffRow[] {
   let old: number | undefined;
   let next: number | undefined;
+  let inHunk = false;
   return unifiedDiff.split("\n").map((text): DiffRow => {
-    const kind = lineKind(text);
+    const kind = lineKind(text, inHunk);
     if (kind === "hunk") {
-      const numbers = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/u.exec(text);
+      inHunk = true;
+      const numbers = HUNK.exec(text);
       old = numbers === null ? undefined : Number(numbers[1]);
       next = numbers === null ? undefined : Number(numbers[2]);
-      return { kind, text, old: undefined, new: undefined };
+      return { kind, text, inFile: false, old: undefined, new: undefined };
     }
+    if (text.startsWith("\\"))
+      return { kind, text, inFile: false, old: undefined, new: undefined };
     const row: DiffRow = {
       kind,
       text,
-      old: kind === "add" ? undefined : old,
-      new: kind === "remove" ? undefined : next,
+      inFile: true,
+      old: kind === "added" ? undefined : old,
+      new: kind === "removed" ? undefined : next,
     };
-    if (kind !== "add" && old !== undefined) old += 1;
-    if (kind !== "remove" && next !== undefined) next += 1;
+    if (kind !== "added" && old !== undefined) old += 1;
+    if (kind !== "removed" && next !== undefined) next += 1;
     return row;
   });
 }
@@ -230,12 +251,12 @@ export function patchSides(hunks: string): {
     const body = row.text.slice(1);
     let oldAt: number | undefined;
     let newAt: number | undefined;
-    if (row.kind === "context" && !row.text.startsWith("\\")) {
+    if (row.kind === "same" && row.inFile) {
       oldAt = oldLines.push(body) - 1;
       newAt = newLines.push(body) - 1;
-    } else if (row.kind === "remove") {
+    } else if (row.kind === "removed") {
       oldAt = oldLines.push(body) - 1;
-    } else if (row.kind === "add") {
+    } else if (row.kind === "added") {
       newAt = newLines.push(body) - 1;
     }
     return { ...row, oldAt, newAt };
@@ -267,10 +288,10 @@ export function splitRows(rows: readonly PatchRow[]): SplitRow[] {
     added = [];
   };
   for (const row of rows) {
-    if (row.kind === "remove") {
+    if (row.kind === "removed") {
       if (added.length > 0) flush();
       removed.push(row);
-    } else if (row.kind === "add") added.push(row);
+    } else if (row.kind === "added") added.push(row);
     else {
       flush();
       if (row.kind === "hunk") out.push({ hunk: row.text });

@@ -12,8 +12,7 @@ import { SLEEP_OFF } from "./sleepPlan.js";
 import { conversationWith } from "./ports.testKit.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { newPendingId, type SentOrigin } from "../../../model/conversation.js";
-import { AcpAdapter } from "./acp/adapter.js";
+import { newPendingId } from "../../../model/conversation.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import type { AgentConversation } from "./conversation.js";
 import {
@@ -26,6 +25,8 @@ import { FakeHost } from "./fakeHost.testKit.js";
 import { SLEEP_MARK } from "./conversationHost.js";
 import type { GoalJudge } from "./goalKeeper.js";
 import type { ProtocolAdapter } from "./protocolAdapter.js";
+import { acpAdapter } from "./acp/adapter.testKit.js";
+import { saidToClaude } from "./claudeHost.testKit.js";
 
 const MINUTE = 60_000;
 const CAPS = () => ({ maxRuns: 100, maxDays: 7 });
@@ -69,20 +70,8 @@ async function claude() {
 	return { host, cli, clock, conversation };
 }
 
-/** The user messages written to Claude, with whom they were written for. */
-const written = (host: FakeHost) =>
-	host.inLog.flatMap(({ line }) => {
-		const message = JSON.parse(line) as {
-			type: string;
-			devhub_origin?: SentOrigin;
-			message?: { content: string };
-		};
-		return message.type === "user"
-			? [`${String(message.devhub_origin)}: ${message.message!.content}`]
-			: [];
-	});
 const origins = (host: FakeHost) =>
-	written(host).map((each) => each.slice(0, each.indexOf(":")));
+	saidToClaude(host).map((each) => each.slice(0, each.indexOf(":")));
 
 const devhubs = (text: string) => ({
 	id: newPendingId(),
@@ -110,10 +99,10 @@ describe("a loop's words that come due during a turn", () => {
 
 		endTurn(host);
 		await settle();
-		expect(written(host).at(-1)).toBe("person: and this");
+		expect(saidToClaude(host).at(-1)).toBe("person: and this");
 		endTurn(host);
 		await settle();
-		expect(written(host).at(-1)).toBe("orchestrator: a report came");
+		expect(saidToClaude(host).at(-1)).toBe("orchestrator: a report came");
 		endTurn(host);
 		await settle();
 		expect(origins(host)).toEqual([
@@ -275,23 +264,13 @@ describe("a loop beside a goal DevHub keeps", () => {
 		const agent = acpAgent(host);
 		const clock = new HandClock(Date.parse("2026-01-05T09:00:00Z"));
 		let asked = 0;
-		const conversation = await followed(
-			host,
-			new AcpAdapter({
-				clientVersion: "0.1.0",
-				cwd: "/home/user/project",
-				resumeSessionId: undefined,
-				kind: "acp",
-			}),
-			clock,
-			{
-				ready: () => Promise.resolve(),
-				ask: () => {
-					asked += 1;
-					return Promise.resolve("NOT_YET: one is left");
-				},
+		const conversation = await followed(host, acpAdapter("acp"), clock, {
+			ready: () => Promise.resolve(),
+			ask: () => {
+				asked += 1;
+				return Promise.resolve("NOT_YET: one is left");
 			},
-		);
+		});
 		await conversation.command({
 			kind: "goal",
 			request: { action: "set", objective: "work", tokenBudget: undefined },

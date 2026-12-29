@@ -7,6 +7,27 @@ import {
 	type ViewIdentity,
 } from "./metrics.js";
 
+/** The report of a DevHub that has just started and measured nothing, but for what is `given`. */
+function reportOf(given: Partial<Parameters<typeof metricsReport>[0]> = {}) {
+	return metricsReport({
+		takenAt: 0,
+		uptimeMs: 0,
+		titleBar: "shown",
+		mainProcessCpu: noCpu,
+		processMetrics: [],
+		views: [],
+		counters: noCounters,
+		terminalLauncher: [],
+		pendingSweeps: [],
+		notices: noNotices,
+		terminalClients: [],
+		repositoryRounds: [],
+		roundsLastMinute: noRounds,
+		runtimes: [],
+		...given,
+	});
+}
+
 const noCounters: CountersReading = { elapsedMs: 0, counters: [] };
 /** No loop has run a round, which is what a report with no runtimes means. */
 const noRounds = (): number => 0;
@@ -39,21 +60,10 @@ function view(
 
 describe("metricsReport", () => {
 	it("names the renderer processes DevHub recognises and leaves the rest alone", () => {
-		const report = metricsReport({
-			takenAt: 0,
+		const report = reportOf({
 			uptimeMs: 1_000,
-			titleBar: "shown",
-			mainProcessCpu: noCpu,
 			processMetrics: [metric(1, "Browser", 2), metric(7, "Tab", 5)],
 			views: [view(7, 42, "workspace:one", true)],
-			counters: noCounters,
-			terminalLauncher: [],
-			pendingSweeps: [],
-			notices: noNotices,
-			terminalClients: [],
-			repositoryRounds: [],
-			roundsLastMinute: noRounds,
-			runtimes: [],
 		});
 
 		expect(report.processes.map((one) => one.pid)).toEqual([7, 1]);
@@ -64,49 +74,24 @@ describe("metricsReport", () => {
 	});
 
 	it("orders processes by CPU so the heaviest is the first line read", () => {
-		const report = metricsReport({
-			takenAt: 0,
-			uptimeMs: 0,
-			titleBar: "shown",
-			mainProcessCpu: noCpu,
+		const report = reportOf({
 			processMetrics: [
 				metric(1, "Tab", 0.5),
 				metric(2, "GPU", 9),
 				metric(3, "Tab", 3),
 			],
-			views: [],
-			counters: noCounters,
-			terminalLauncher: [],
-			pendingSweeps: [],
-			notices: noNotices,
-			terminalClients: [],
-			repositoryRounds: [],
-			roundsLastMinute: noRounds,
-			runtimes: [],
 		});
 		expect(report.processes.map((one) => one.cpuPercent)).toEqual([9, 3, 0.5]);
 		expect(report.totalCpuPercent).toBeCloseTo(12.5);
 	});
 
 	it("names a shared renderer after the workbench that is on screen", () => {
-		const report = metricsReport({
-			takenAt: 0,
-			uptimeMs: 0,
-			titleBar: "shown",
-			mainProcessCpu: noCpu,
+		const report = reportOf({
 			processMetrics: [metric(7, "Tab", 1)],
 			views: [
 				view(7, 1, "workspace:hidden", false),
 				view(7, 2, "workspace:shown", true),
 			],
-			counters: noCounters,
-			terminalLauncher: [],
-			pendingSweeps: [],
-			notices: noNotices,
-			terminalClients: [],
-			repositoryRounds: [],
-			roundsLastMinute: noRounds,
-			runtimes: [],
 		});
 		expect(report.processes[0]?.view?.surfaceKey).toBe("workspace:shown");
 	});
@@ -118,21 +103,11 @@ describe("metricsReport", () => {
 				{ name: "process.tmux", total: 600, perMinuteSinceStart: 600 },
 			],
 		};
-		const report = metricsReport({
+		const report = reportOf({
 			takenAt: Date.UTC(2026, 0, 2, 3, 4, 5),
 			uptimeMs: 60_000,
-			titleBar: "shown",
 			mainProcessCpu: { userMs: 12_000, systemMs: 8_000 },
-			processMetrics: [],
-			views: [],
 			counters,
-			terminalLauncher: [],
-			pendingSweeps: [],
-			notices: noNotices,
-			terminalClients: [],
-			repositoryRounds: [],
-			roundsLastMinute: noRounds,
-			runtimes: [],
 		});
 		expect(report.takenAt).toBe("2026-01-02T03:04:05.000Z");
 		expect(report.mainProcessCpu).toEqual({ userMs: 12_000, systemMs: 8_000 });
@@ -145,20 +120,7 @@ describe("the tmux clients a reading carries", () => {
 	// The count is the whole point: one client per terminal on screen, and a
 	// reading that shows more is a client that outlived its terminal.
 	it("reports every attached client, so a leak has somewhere to show", () => {
-		const report = metricsReport({
-			takenAt: 0,
-			uptimeMs: 0,
-			titleBar: "shown",
-			mainProcessCpu: noCpu,
-			processMetrics: [],
-			views: [],
-			counters: noCounters,
-			terminalLauncher: [],
-			pendingSweeps: [],
-			notices: noNotices,
-			runtimes: [],
-			repositoryRounds: [],
-			roundsLastMinute: noRounds,
+		const report = reportOf({
 			terminalClients: [
 				{ tty: "/dev/ttys001", session: "scratch" },
 				{ tty: "/dev/ttys002", session: "ws-abc" },
@@ -189,22 +151,7 @@ describe("what a round costs on each machine", () => {
 	};
 
 	it("divides a machine's commands into its rounds, which is the number", () => {
-		const report = metricsReport({
-			takenAt: 0,
-			uptimeMs: 0,
-			titleBar: "shown",
-			mainProcessCpu: noCpu,
-			processMetrics: [],
-			views: [],
-			counters: noCounters,
-			terminalLauncher: [],
-			pendingSweeps: [],
-			notices: noNotices,
-			terminalClients: [],
-			runtimes: [local],
-			repositoryRounds: [],
-			roundsLastMinute: () => 200,
-		});
+		const report = reportOf({ runtimes: [local], roundsLastMinute: () => 200 });
 
 		expect(report.runtimes[0]?.roundsPerMin).toBe(200);
 		// One command per round is what the batch is for. It was the Agent
@@ -214,22 +161,7 @@ describe("what a round costs on each machine", () => {
 	});
 
 	it("says nothing rather than infinity when no round has run", () => {
-		const report = metricsReport({
-			takenAt: 0,
-			uptimeMs: 0,
-			titleBar: "shown",
-			mainProcessCpu: noCpu,
-			processMetrics: [],
-			views: [],
-			counters: noCounters,
-			terminalLauncher: [],
-			pendingSweeps: [],
-			notices: noNotices,
-			terminalClients: [],
-			runtimes: [local],
-			repositoryRounds: [],
-			roundsLastMinute: noRounds,
-		});
+		const report = reportOf({ runtimes: [local] });
 
 		expect(report.runtimes[0]?.roundsPerMin).toBe(0);
 		expect(report.runtimes[0]?.execPerRound).toBe(0);
@@ -242,20 +174,7 @@ describe("what a round costs on each machine", () => {
 // the packaged app opened every window without one.
 describe("whether each machine has a devhub command", () => {
 	it("says where it is, per machine, installed or not", () => {
-		const report = metricsReport({
-			takenAt: 0,
-			uptimeMs: 0,
-			titleBar: "shown",
-			mainProcessCpu: noCpu,
-			processMetrics: [],
-			views: [],
-			counters: noCounters,
-			terminalClients: [],
-			runtimes: [],
-			repositoryRounds: [],
-			roundsLastMinute: noRounds,
-			pendingSweeps: [],
-			notices: noNotices,
+		const report = reportOf({
 			terminalLauncher: [
 				{
 					machine: THIS_MACHINE,

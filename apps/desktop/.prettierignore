@@ -1,16 +1,3 @@
 # Build output.
 dist
 out
-
-# Near-verbatim copies of VS Code's entry points. They are kept diffable against
-# upstream, which means they are not reformatted.
-src/main/main.ts
-src/main/codeMain.ts
-
-# The vendored Codex protocol types: upstream's generated code, kept diffable
-# against upstream. See its README.
-src/main/agent/conversation/codex/protocol
-
-# The design book's pages: mocks drawn by hand, whose markup is laid out to
-# be read beside the page it draws. The Markdown under docs/ is checked.
-../../docs/design/book

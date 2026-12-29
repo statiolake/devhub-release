@@ -15,13 +15,13 @@ import { TITLE_LIMIT } from "../../escalationChecks.js";
 import { TASK_CLOSED_NOTE } from "../../escalations.js";
 import { defaultPriority } from "../../priority.js";
 import { ROW_RULES } from "../../row.js";
-import { parseSubject } from "../../subject.js";
+import { readSubject } from "../../subject.js";
 import { createTask, type Task, trackingTitle } from "../../tasks.js";
 import { escalationFrom } from "../current/escalation.js";
 import { nextNumber, tasksFromJson } from "../current/file.js";
 import { unparsedRows } from "../current/ledger.js";
-import {} from "./values.js";
 import type { ToldTasks } from "../../tasksFile.js";
+import type { ToldStored } from "./values.js";
 
 /**
  * The kinds of a version 6 ledger that went to the person after the
@@ -94,7 +94,7 @@ function rowEscalation(
   const kind = String(row["kind"]);
   const subject = String(row["subject"]);
   const at = finiteNumber(row["at"]) ?? 0;
-  const about = parseSubject(subject);
+  const about = readSubject(subject);
   const text = String(row["text"] ?? "");
   const turned = V6_TURNED[kind];
   // What 「リトライ」 runs again (`retryable`): a failure, deliveries held
@@ -194,10 +194,7 @@ function rowEscalation(
  * left out, said; a title made one line. A report's `workflowState` (its
  * withdrawal on a workflow move) and a withdrawal's `stale` are gone.
  */
-export function migrateTasksV6(value: Record<string, unknown>): {
-  readonly value: Record<string, unknown>;
-  readonly said: readonly string[];
-} {
+export function migrateTasksV6(value: Record<string, unknown>): ToldStored {
   const said: string[] = [];
   const escalations: Record<string, unknown>[] = recordsIn(
     value["escalations"],

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Lines } from "./buffer";
-import { findMatch, matchesIn, mayCrossLines, type FoundMatch } from "./search";
-import type { Pos } from "./types";
+import { findMatch, matchesIn, mayCrossLines } from "./search";
 
 function linesOf(text: string): Lines & { getVersionId(): number } {
   const lines = text.split("\n");
@@ -12,52 +11,8 @@ function linesOf(text: string): Lines & { getVersionId(): number } {
   };
 }
 
-/** The search as it was, over the whole text joined: the reference the line-by-line one must agree with. */
-function wholeText(
-  text: string,
-  pattern: string,
-  from: Pos,
-  backwards: boolean,
-  wrap: boolean,
-): FoundMatch | undefined {
-  const starts = [0];
-  for (let i = 0; i < text.length; i++)
-    if (text[i] === "\n") starts.push(i + 1);
-  const pos = (offset: number): Pos => {
-    let l = 0;
-    while (l + 1 < starts.length && starts[l + 1] <= offset) l++;
-    return { lineNumber: l + 1, column: offset - starts[l] + 1 };
-  };
-  const here = starts[from.lineNumber - 1] + from.column - 1;
-  const at = (i: number) => {
-    const code = text.codePointAt(i);
-    return i + (code !== undefined && code > 0xffff ? 2 : 1);
-  };
-  const regex = new RegExp(pattern, "gmu");
-  const found = (m: RegExpExecArray, wrapped: boolean): FoundMatch => ({
-    match: { start: pos(m.index), end: pos(m.index + m[0].length) },
-    wrapped,
-  });
-  if (!backwards) {
-    regex.lastIndex = at(here);
-    const next = regex.exec(text);
-    if (next) return found(next, false);
-    if (!wrap) return undefined;
-    regex.lastIndex = 0;
-    const first = regex.exec(text);
-    return first ? found(first, true) : undefined;
-  }
-  let before: RegExpExecArray | undefined;
-  let last: RegExpExecArray | undefined;
-  for (let m = regex.exec(text); m; m = regex.exec(text)) {
-    if (m.index < here) before = m;
-    last = m;
-    regex.lastIndex = at(m.index);
-  }
-  if (before) return found(before, false);
-  if (!wrap) return undefined;
-  return last && found(last, true);
-}
+/** `pattern`, finding the same, as one that may cross a line break: searched over the whole text. */
+const overWhole = (pattern: string) => `(?:${pattern}|(?!)\\n)`;
 
 const TEXTS = [
   "foo bar\nbaz foo\n\nfoo",
@@ -113,6 +68,7 @@ describe("search, line by line", () => {
     for (const text of TEXTS) {
       const lines = linesOf(text);
       for (const pattern of ONE_LINE) {
+        expect(mayCrossLines(overWhole(pattern))).toBe(true);
         for (let l = 1; l <= lines.getLineCount(); l++) {
           const length = lines.getLineContent(l).length;
           for (let c = 1; c <= length + 1; c++) {
@@ -120,9 +76,23 @@ describe("search, line by line", () => {
               for (const wrap of [false, true]) {
                 const from = { lineNumber: l, column: c };
                 expect(
-                  findMatch(lines, pattern, true, from, backwards, wrap),
+                  findMatch(
+                    lines,
+                    { pattern, matchCase: true },
+                    from,
+                    backwards,
+                    wrap,
+                  ),
                   `${pattern} in ${JSON.stringify(text)} from ${String(l)}:${String(c)}${backwards ? " back" : ""}${wrap ? " wrap" : ""}`,
-                ).toEqual(wholeText(text, pattern, from, backwards, wrap));
+                ).toEqual(
+                  findMatch(
+                    lines,
+                    { pattern: overWhole(pattern), matchCase: true },
+                    from,
+                    backwards,
+                    wrap,
+                  ),
+                );
               }
             }
           }
@@ -133,11 +103,10 @@ describe("search, line by line", () => {
 
   it("lists the matches on some lines only, a multi-line pattern's too", () => {
     const lines = linesOf("foo\nfoo foo\nbar\nfoo");
-    const at = (pattern: string, first: number, last: number) =>
-      matchesIn(lines, pattern, true, first, last).map((m) => [
-        m.start.lineNumber,
-        m.start.column,
-      ]);
+    const at = (pattern: string, start: number, end: number) =>
+      matchesIn(lines, { pattern, matchCase: true }, { start, end }).map(
+        (m) => [m.startLineNumber, m.startColumn],
+      );
     expect(at("foo", 2, 3)).toEqual([
       [2, 1],
       [2, 5],

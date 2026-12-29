@@ -27,25 +27,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { readSheet, stylesheets } from "../../../test/sheet";
+import { readSheet, rulesOf, stylesheets } from "../../../test/sheet";
 
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
 
 const read = (relative: string): string => readSheet(join(SRC, relative));
 
-/** Every rule in a stylesheet, comments dropped: its selector and its body. */
-function rules(css: string): readonly { selector: string; body: string }[] {
-  const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  return [...bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
-    ([, selector, body]) => ({
-      selector: selector.replace(/\s+/g, " ").trim(),
-      body,
-    }),
-  );
-}
-
 function ruleFor(css: string, selector: string): string {
-  const found = rules(css).filter((rule) => rule.selector === selector);
+  const found = rulesOf(css).filter((rule) => rule.selector === selector);
   expect(found, selector).toHaveLength(1);
   return found[0].body;
 }
@@ -77,7 +66,7 @@ describe("text spacing", () => {
   it("is turned on at the root of every window", () => {
     for (const { file, selector } of ROOTS) {
       const css = read(file);
-      const roots = rules(css).filter((rule) => rule.selector === selector);
+      const roots = rulesOf(css).filter((rule) => rule.selector === selector);
       expect(
         roots.some((rule) => TYPESETTING.test(rule.body)),
         `${file}: ${selector}`,
@@ -95,7 +84,7 @@ describe("text spacing", () => {
   it("is left on in the fields a person types into", () => {
     for (const { file } of ROOTS)
       expect(
-        rules(read(file)).filter(
+        rulesOf(read(file)).filter(
           (rule) =>
             /\b(input|textarea)\b/.test(rule.selector) && OFF.test(rule.body),
         ),
@@ -106,7 +95,7 @@ describe("text spacing", () => {
   it("is turned off by every rule that sets a monospace face, and for code", () => {
     let monospaced = 0;
     for (const path of stylesheets(SRC)) {
-      for (const rule of rules(readFileSync(path, "utf8"))) {
+      for (const rule of rulesOf(readFileSync(path, "utf8"))) {
         if (!MONO_FACE.test(rule.body)) continue;
         monospaced += 1;
         if (rule.selector.split(",").every((one) => CODE_ELEMENT.test(one)))
@@ -137,7 +126,7 @@ describe("text spacing", () => {
 
   it("is turned on nowhere but the roots, and where the UI face is set back inside code", () => {
     for (const path of stylesheets(SRC)) {
-      for (const rule of rules(readFileSync(path, "utf8"))) {
+      for (const rule of rulesOf(readFileSync(path, "utf8"))) {
         if (
           !/text-autospace:\s*normal|text-spacing-trim:\s*trim-start/.test(
             rule.body,

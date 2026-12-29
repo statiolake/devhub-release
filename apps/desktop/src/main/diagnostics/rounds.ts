@@ -26,7 +26,7 @@ export class ReconcileRounds {
 	readonly #rounds: RollingTally;
 
 	constructor(clock: () => number = Date.now) {
-		this.#rounds = new RollingTally(MINUTE_MS, 60, clock);
+		this.#rounds = new RollingTally(MINUTE_MS, undefined, clock);
 	}
 
 	record(id: MachineId): void {

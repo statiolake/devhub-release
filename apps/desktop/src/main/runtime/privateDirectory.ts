@@ -1,59 +1,123 @@
 /**
- * A directory DevHub keeps its own files in on a machine — the launch
- * scripts' scratch, the copies of secrets — as lines for `sh`: made if it is
- * not there (`mkdir -p -m 700`), and refused unless it is a directory (not a
- * symlink to one), this login's own, and no one else's to read or write.
+ * A folder DevHub keeps its own files in on a machine, for this login alone,
+ * under the login's own home or data folder (`machineHome.ts`), never in a
+ * place others may write (`/tmp`).
  *
- * Its mode is 0700, or 2700: a parent with setgid on gives a new directory
- * its bit, and the bit lets no one else in. Anything looser is refused with
- * what it is and how to make it right, and never loosened past or tightened
- * behind the person's back.
+ * One that is not there is made, 0700. What is there must be a folder, taken by
+ * what it is for (`FolderFor`), or it is refused: what stands there, whose it
+ * is and what to do. A setgid bit a parent gave it may stay: it lets no one in.
+ *
+ * Said in `sh` for a program that runs on the machine, and here for the
+ * folders of this process's sockets (`privateDirectory`).
  */
 
-import { PRIVATE_FOLDER, isOpenToOthers } from "../../model/atomicFile.js";
-import { chmodSync, mkdirSync, statSync } from "node:fs";
+import {
+	PRIVATE_FOLDER,
+	PRIVATE_FOLDER_MODE,
+	isOpenToOthers,
+} from "../../model/atomicFile.js";
+import { chmodSync, lstatSync, mkdirSync, statSync } from "node:fs";
 import { Refusal } from "../../model/refusal.js";
 
 const OWN_FOLDER_ONLY =
 	"DevHub は自分のファイルを、このログイン自身のフォルダにだけ置きます。";
 const MOVE_IT_AWAY = "これをほかへ移せば、DevHub がフォルダを作ります。";
 
+/** Why what is at `path` is not taken; `seen`: what stands there. */
+const notAFolder = (path: string, seen: string) =>
+	`${OWN_FOLDER_ONLY}${path} にあるのはファイルか、フォルダに届かないリンクです（${seen}）。${MOVE_IT_AWAY}`;
+const notOwn = (path: string, login: string, seen: string) =>
+	`${OWN_FOLDER_ONLY}${path} は、このログイン（${login}）が作ったものではありません（${seen}）。${MOVE_IT_AWAY}`;
+/** `why`: what came of shutting it. */
+const notShut = (path: string, login: string, why: string, seen: string) =>
+	`${OWN_FOLDER_ONLY}${path} を、このログイン（${login}）だけが使えるフォルダ (mode ${PRIVATE_FOLDER_MODE}) にできませんでした（${why}、${seen}）。${MOVE_IT_AWAY}`;
+
+const NOT_THROUGH_A_LINK =
+	"シークレットを扱うフォルダなので、リンクの先は使いません。";
+
 /**
- * The lines, for a directory named by `path`: one shell word, quoted
- * (`shellQuote`) or a `"$var"`. It is read once into a variable of its own,
- * and only that variable, in double quotes, is used after: a path with a
- * space, a `$` or a backquote in it is a name, never run.
+ * What a folder is for. One `secrets` are written into or read from is taken
+ * only as DevHub makes it, this login's own, 0700 and no link: one found
+ * otherwise may hold what others put there, which shutting it now would not
+ * undo. Any `other` is taken if this login can shut it to the others: its
+ * owner, or root. Root may use a home that is another uid's (a container,
+ * `sudo` keeping HOME, a mounted home): whoever owns the home could change
+ * what is in it anyway, so refusing would gain nothing. One DevHub has just
+ * made there is taken whatever owner the file system shows, and a link to a
+ * folder (on a larger disk) is that folder.
  */
-export function privateDirectoryLines(path: string): string[] {
+export type FolderFor = "secrets" | "other";
+
+/**
+ * The rule as lines for `sh`, which end it with 1 where it refuses, for a
+ * folder `holds` says the use of, named by `path`: one shell word, quoted (`shellQuote`) or a `"$var"`.
+ * It is read once into a variable of its own, and only that variable, in
+ * double quotes, is used after: a path with a space, a `$` or a backquote in
+ * it is a name, never run.
+ */
+export function privateDirectoryLines(
+	path: string,
+	holds: FolderFor,
+): string[] {
+	const refuse = (why: string) => `{ printf '%s\\n' "${why}" >&2; exit 1; }`;
+	// `find` looks at a link itself, and with `-H` at what it leads to.
+	const own = (follow: string) =>
+		`[ -n "$(find ${follow}"$devhub_dir" -prune -user "$(id -u)")" ]`;
+	const seen = '$(ls -ld -- "$devhub_dir")';
+	const seenThrough = `${seen}$([ ! -L "$devhub_dir" ] || printf ' → %s' "$(ls -ldL -- "$devhub_dir")")`;
+	const login = "$(id -un)";
 	return [
 		`devhub_dir=${path}`,
-		`mkdir -p -m 700 -- "$devhub_dir" || exit 1`,
-		`if [ -L "$devhub_dir" ] || [ ! -d "$devhub_dir" ]; then`,
-		`  printf '%s\\n' "${OWN_FOLDER_ONLY}フォルダの場所にあるのはリンクかファイルです: $(ls -ld -- "$devhub_dir")。${MOVE_IT_AWAY}" >&2`,
-		`  exit 1`,
-		`fi`,
-		`if [ -z "$(find "$devhub_dir" -prune -user "$(id -u)" \\( -perm 700 -o -perm 2700 \\))" ]; then`,
-		// The name in the command quoted as one shell word, a quote in it too.
-		`  devhub_quoted=$(printf '%s' "$devhub_dir" | sed "s/'/'\\\\\\\\''/g")`,
-		`  printf '%s\\n' "DevHub は自分のファイルを、このログイン自身の、ほかの人が読み書きできないフォルダ (mode 0700) にだけ置きます。このフォルダはそうなっていません: $(ls -ld -- "$devhub_dir")。このログイン自身のフォルダなら、chmod 700 '$devhub_quoted' で権限を直してください。" >&2`,
-		`  exit 1`,
-		`fi`,
+		`if [ ! -d "$devhub_dir" ]; then`,
+		`  if [ -e "$devhub_dir" ] || [ -L "$devhub_dir" ]; then ${refuse(notAFolder("${devhub_dir}", seen))}; fi`,
+		`  mkdir -p -m 700 -- "$devhub_dir" || exit 1`,
+		...(holds === "secrets"
+			? [
+					`fi`,
+					`${own("")} && ${own("-H ")} || ${refuse(notOwn("${devhub_dir}", login, seenThrough))}`,
+					`[ ! -L "$devhub_dir" ] || ${refuse(
+						`${OWN_FOLDER_ONLY}\${devhub_dir} にあるのはリンクです（${seen}）。${NOT_THROUGH_A_LINK}${MOVE_IT_AWAY}`,
+					)}`,
+					`if [ -z "$(find "$devhub_dir" -prune \\( -perm 700 -o -perm 2700 \\))" ]; then`,
+					// The name in the commands quoted as one shell word, a quote in it too.
+					`  devhub_quoted=$(printf '%s' "$devhub_dir" | sed "s/'/'\\\\\\\\''/g")`,
+					`  ${refuse(
+						`\${devhub_dir} は、このログインだけが読み書きできるフォルダ (mode ${PRIVATE_FOLDER_MODE}) ではありません（${seen}）。シークレットを扱うフォルダなので、ほかの人が何かを置いたかもしれないまま使うことはしません。ls -lA '\${devhub_quoted}' で中身を確かめてください。覚えのないファイルがなければ、chmod 700 '\${devhub_quoted}' で権限を直してから、もう一度試してください。あれば、フォルダごとほかへ移してください。DevHub が作り直します。`,
+					)}`,
+					`fi`,
+				]
+			: [
+					`else`,
+					`  devhub_why=$(chmod 700 "$devhub_dir" 2>&1) || ${refuse(notShut("${devhub_dir}", login, "${devhub_why}", seenThrough))}`,
+					`fi`,
+				]),
 	];
 }
 
 /**
- * The same directory on this machine, for what is DevHub's alone: a socket is
- * reached by whoever reaches its directory. Made if it is not there; one that
- * is must be this login's own, and is shut to everybody else if it was not. A
- * link the person made to a folder of their own is that folder. For a path
- * whose last folder is DevHub's.
+ * The rule in this process, for a folder that holds sockets (the control
+ * one's, the ssh and agent ones'). Whoever has such a folder can put a socket
+ * of their own where DevHub's is looked for, and be spoken to as DevHub: it
+ * must be this login's own, root's too. Shut to the others if it was not, for
+ * what is in it is made anew; a link to a folder of its own is that folder.
  */
 export function privateDirectory(path: string): void {
-	mkdirSync(path, { recursive: true, mode: PRIVATE_FOLDER });
-	const found = statSync(path);
-	if (found.uid !== process.getuid?.())
+	const found = statSync(path, { throwIfNoEntry: false });
+	const named = lstatSync(path, { throwIfNoEntry: false });
+	if (found === undefined ? named !== undefined : !found.isDirectory())
 		throw new Refusal(
-			`${OWN_FOLDER_ONLY}${path} は別のユーザーのものです。${MOVE_IT_AWAY}`,
+			notAFolder(path, named?.isSymbolicLink() ? "リンク" : "ファイル"),
 		);
-	if (isOpenToOthers(found.mode)) chmodSync(path, PRIVATE_FOLDER);
+	mkdirSync(path, { recursive: true, mode: PRIVATE_FOLDER });
+	const uid = process.getuid?.();
+	const { mode, uid: owner } = statSync(path);
+	if (owner !== uid)
+		throw new Refusal(
+			notOwn(
+				path,
+				`uid ${String(uid)}`,
+				`フォルダの持ち主は uid ${String(owner)}`,
+			),
+		);
+	if (isOpenToOthers(mode)) chmodSync(path, PRIVATE_FOLDER);
 }

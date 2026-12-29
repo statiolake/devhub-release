@@ -10,10 +10,12 @@ import {
   isOwnEntry,
   ranInBackground,
   answerLine,
+  callTitleText,
 } from "./conversation.js";
 
-const personLine = (text: string): string | undefined =>
-  text.trim() === "" ? undefined : `[user] ${text.trim()}`;
+/** What one of the two said, as an excerpt marks whose words they are; none for no words. */
+const saidLine = (by: "user" | "assistant", text: string) =>
+  text.trim() === "" ? undefined : `[${by}] ${text.trim()}`;
 
 /**
  * The transcript excerpts DevHub adds to what it raises (an escalation of
@@ -44,13 +46,11 @@ export function transcriptExcerpt(
   const said = (one: TranscriptEntry): string | undefined => {
     switch (one.kind) {
       case "user":
-        return personLine(one.text);
+        return saidLine("user", one.text);
       case "answer":
-        return personLine(one.answers.map(answerLine).join("\n"));
-      case "assistant": {
-        const text = saidIn(one).trim();
-        return text === "" ? undefined : `[assistant] ${text}`;
-      }
+        return saidLine("user", one.answers.map(answerLine).join("\n"));
+      case "assistant":
+        return saidLine("assistant", saidIn(one));
       default:
         return undefined;
     }
@@ -64,7 +64,7 @@ export function transcriptExcerpt(
     switch (one.kind) {
       case "tool":
         return one.status === "failed" || one.status === "denied"
-          ? `[tool error] ${firstLine(one.title)}: ${one.status === "denied" ? "denied" : firstLine(toolErrorText(one) ?? "failed")}`
+          ? `[tool error] ${firstLine(callTitleText(one.title))}: ${one.status === "denied" ? "denied" : firstLine(toolErrorText(one) ?? "failed")}`
           : undefined;
       default:
         return faultLine(one);
@@ -72,7 +72,7 @@ export function transcriptExcerpt(
   };
   const lines = main.flatMap((one, at) => {
     const line = said(one) ?? (at > lastWords ? cause(one) : undefined);
-    return line === undefined ? [] : [line.slice(0, EXCERPT_LINE_CHARS)];
+    return line === undefined ? [] : [cutTo(line, EXCERPT_LINE_CHARS)];
   });
   return lines.length === 0 ? undefined : lines.join("\n");
 }
@@ -134,20 +134,16 @@ export function accountAfter(
     if (!isOwnEntry(one)) return [];
     switch (one.kind) {
       case "user":
-        return [personLine(one.text) ?? []].flat();
+        return [saidLine("user", one.text) ?? []].flat();
       case "command":
-        return [personLine(one.line ?? "") ?? []].flat();
-      case "assistant": {
-        const text = saidIn(one).trim();
-        return text === "" ? [] : [`[assistant] ${text}`];
-      }
+        return [saidLine("user", one.line ?? "") ?? []].flat();
+      case "assistant":
+        return [saidLine("assistant", saidIn(one)) ?? []].flat();
       case "tool": {
         const failure =
-          one.status === "failed"
-            ? `: ${firstLine(toolErrorText(one) ?? "")}`.replace(/: $/u, "")
-            : "";
+          one.status === "failed" ? firstLine(toolErrorText(one) ?? "") : "";
         return [
-          `[tool] ${lineTo(calledFor(one), ACCOUNT_CALL_CHARS)} (${one.status}${failure})`,
+          `[tool] ${lineTo(calledFor(one), ACCOUNT_CALL_CHARS)} (${one.status}${failure === "" ? "" : `: ${failure}`})`,
         ];
       }
       default: {
@@ -158,7 +154,7 @@ export function accountAfter(
   });
   return lines.length === 0
     ? undefined
-    : lines.map((line) => line.slice(0, EXCERPT_LINE_CHARS)).join("\n");
+    : lines.map((line) => cutTo(line, EXCERPT_LINE_CHARS)).join("\n");
 }
 
 /** How many of the latest entries a member's activity excerpt reads. */
@@ -183,11 +179,10 @@ export function activityExcerpt(
   const cut = (text: string): string => lineTo(text, ACTIVITY_FIELD_CHARS);
   const main = entries.filter(isOwnEntry).slice(-ACTIVITY_ENTRIES);
   const lines = main.flatMap((one): string[] => {
-    if (one.kind === "assistant") {
-      const text = saidIn(one).trim();
-      return text === "" ? [] : [`[assistant] ${cut(text)}`];
-    }
-    if (one.kind === "user") return [`[user] ${cut(one.text)}`];
+    if (one.kind === "assistant")
+      return [saidLine("assistant", cut(saidIn(one))) ?? []].flat();
+    if (one.kind === "user")
+      return [saidLine("user", cut(one.text)) ?? []].flat();
     if (one.kind !== "tool") return [];
     const background = ranInBackground(one);
     const ran = runningFor(one);
@@ -217,5 +212,7 @@ export function activityExcerpt(
 
 /** What a call did, in a line: the command it ran, else its title. */
 export function calledFor(call: ToolEntry): string {
-  return call.target?.as === "command" ? call.target.text : call.title;
+  return call.target?.as === "command"
+    ? call.target.text
+    : callTitleText(call.title);
 }

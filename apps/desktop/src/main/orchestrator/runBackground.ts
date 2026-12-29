@@ -37,6 +37,7 @@ import { type WorkspaceId } from "../../model/ids.js";
 import type { MemberRunField } from "../../model/taskMoment.js";
 import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import { Handovers, type HandoverPorts, type WriteAt } from "./handover.js";
+import type { TaskPlan } from "./taskPlan.js";
 
 /** A start or resume of the task's agent, or words sent into its open one. */
 export type MemberRunKind = "start" | "send";
@@ -44,9 +45,7 @@ export type MemberRunKind = "start" | "send";
 /** The task's words a run carries to its member (`resume`: after a usage limit reset). */
 
 export interface MemberRunPorts extends HandoverPorts {
-	/** Whether a task is open: a run of one done, gone or being closed never starts. */
-	readonly open: (task: TaskId) => boolean;
-	/** The limit now (`max_running`, at most 2 unless full). */
+	/** The limit now (`runningCap`). */
 	readonly limit: () => number;
 	/** The open tasks an agent of which is at work now. */
 	readonly busy: () => ReadonlySet<TaskId>;
@@ -59,14 +58,14 @@ export interface MemberRunPorts extends HandoverPorts {
 	 */
 	readonly waits: () => (task: TaskId) => boolean;
 	/** Whether a task is pinned: its runs start past the limit. */
-	readonly pinned: (task: TaskId) => boolean;
+	readonly pinned: TaskPlan["pinned"];
 	/** The task's place in the plan order (lower: first). */
 	readonly order: (task: TaskId) => number;
 	/** Something started or finished: the loop looks again. */
 	readonly changed: () => void;
 }
 
-interface Run {
+export interface Run {
 	readonly seq: number;
 	readonly task: TaskId;
 	readonly label: string;
@@ -106,7 +105,7 @@ export class MemberRuns {
 	accept(
 		task: TaskId,
 		label: string,
-		start: () => Promise<boolean | WriteAt>,
+		start: Run["start"],
 		kind: MemberRunKind = "send",
 		carries: Partial<Pick<Run, "field" | "pastLimit" | "workspace">> = {},
 	): boolean {
@@ -244,8 +243,8 @@ export class MemberRuns {
 	}
 
 	/** The runs waiting for a slot, in the order they start: for the logs. */
-	waiting(): readonly { readonly task: TaskId; readonly label: string }[] {
-		return this.#waiting().map((one) => ({ task: one.task, label: one.label }));
+	waiting(): readonly Pick<Run, "task" | "label">[] {
+		return this.#waiting();
 	}
 
 	#waiting(): Run[] {
@@ -293,12 +292,7 @@ export class MemberRuns {
 			if (at >= 0) this.#runs.splice(at, 1);
 			// Taken: held until its agent's facts read it (`handover.ts`).
 			if (handed !== false)
-				this.#handed.hold(
-					run.task,
-					run.label,
-					run.kind,
-					handed === true ? undefined : handed,
-				);
+				this.#handed.hold(run, handed === true ? undefined : handed);
 			this.pump();
 			this.ports.changed();
 		};

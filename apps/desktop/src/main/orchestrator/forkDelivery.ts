@@ -5,7 +5,8 @@
  * When a delivery starts, and who carries it, is the pool's (`forks.ts`).
  */
 
-import { shortId } from "../../model/idNames.js";
+import type { Purpose } from "../../model/orchestratorPurposes.js";
+import { agentMark } from "../../model/idNames.js";
 import { cutTo, linesJoined } from "../../model/cutText.js";
 import {
 	gateMark,
@@ -13,8 +14,7 @@ import {
 	type EscalationId,
 	type TaskId,
 } from "../../model/orchestrationIds.js";
-import { parseSubject, subjectKey } from "../../model/subject.js";
-import { type AgentId } from "../../model/ids.js";
+import type { AgentId } from "../../model/ids.js";
 import { escalationRef } from "../../model/raised.js";
 import { injected } from "../../model/injectedTexts.js";
 import {
@@ -22,6 +22,8 @@ import {
 	isStateEvent,
 	subjectOf,
 	type OrchestratorEvent,
+	type TurnSubject,
+	turnSubjectKey,
 } from "./events.js";
 
 /** The most of a fork's last message kept as its summary. */
@@ -65,17 +67,16 @@ export function forkSubject(events: readonly OrchestratorEvent[]): {
 				};
 			case "person.manage_agent":
 				return {
-					key: `agent=${shortId(only.agent.id)}`,
-					label: `agent=${shortId(only.agent.id)} の引き取り`,
+					key: agentMark(only.agent.id),
+					label: `${agentMark(only.agent.id)} の引き取り`,
 				};
 			case "timer.review_plan":
 				return { key: "timer.review_plan", label: "計画の見直し" };
 			default: {
 				// About one task or gate: named by it; a check of several
 				// gates, by its type alone.
-				const subjects = [...forkSubjects([only])];
-				const node =
-					subjects.length === 1 ? parseSubject(subjects[0]!) : undefined;
+				const subjects = forkSubjects([only]);
+				const node = subjects.length === 1 ? subjects[0] : undefined;
 				const key =
 					node?.kind === "task"
 						? `${taskMark(node.id)} [${only.type}]`
@@ -98,15 +99,15 @@ export function forkSubject(events: readonly OrchestratorEvent[]): {
  */
 export function forkSubjects(
 	events: readonly OrchestratorEvent[],
-): ReadonlySet<string> {
-	const subjects = new Set<string>();
-	for (const event of events) {
-		if (event.type === "gate.check")
-			for (const id of gatesAsked(event))
-				subjects.add(subjectKey({ kind: "gate", id }));
-		else subjects.add(subjectOf(event));
-	}
-	return subjects;
+): readonly TurnSubject[] {
+	const subjects = events.flatMap((event): readonly TurnSubject[] =>
+		event.type === "gate.check"
+			? gatesAsked(event).map((id) => ({ kind: "gate", id }))
+			: [subjectOf(event)],
+	);
+	return [
+		...new Map(subjects.map((one) => [turnSubjectKey(one), one])).values(),
+	];
 }
 
 /**
@@ -120,15 +121,15 @@ export function stateKey(
 	const [only] = events;
 	if (events.length !== 1 || only === undefined || !isStateEvent(only))
 		return undefined;
-	return `${only.type} ${subjectOf(only)}`;
+	return `${only.type} ${turnSubjectKey(subjectOf(only))}`;
 }
 
 export function haveCommon(
-	a: ReadonlySet<string>,
-	b: ReadonlySet<string>,
+	a: readonly TurnSubject[],
+	b: readonly TurnSubject[],
 ): boolean {
-	for (const one of a) if (b.has(one)) return true;
-	return false;
+	const those = new Set(b.map(turnSubjectKey));
+	return a.some((one) => those.has(turnSubjectKey(one)));
 }
 
 /**
@@ -149,7 +150,7 @@ export function forkMessage(
 }
 
 /** Whether a delivery goes to the gate checker, not a fork (`gate_checker`). */
-export function isGateCheck(purpose: string | undefined): boolean {
+export function isGateCheck(purpose: Purpose | undefined): boolean {
 	return purpose === "gate_checker";
 }
 
@@ -158,7 +159,7 @@ export function isGateCheck(purpose: string | undefined): boolean {
  * checker), not a fork of the router: it waits for no router session, and
  * its end tells the router nothing.
  */
-export function isFreshSession(purpose: string | undefined): boolean {
+export function isFreshSession(purpose: Purpose | undefined): boolean {
 	return isGateCheck(purpose);
 }
 
@@ -184,11 +185,8 @@ export function summaryLine(key: string, text: string | undefined): string {
 	return `[リーダー] ${key}: ${body}`;
 }
 
-export function tasksOf(subjects: ReadonlySet<string>): readonly TaskId[] {
-	return [...subjects].flatMap((one) => {
-		const subject = parseSubject(one);
-		return subject?.kind === "task" ? [subject.id] : [];
-	});
+export function tasksOf(subjects: readonly TurnSubject[]): readonly TaskId[] {
+	return subjects.flatMap((one) => (one.kind === "task" ? [one.id] : []));
 }
 
 /** The tasks a delivery of these events is about (`forkSubjects`). */

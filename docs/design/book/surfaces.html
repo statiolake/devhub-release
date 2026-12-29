@@ -4,9 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Surfaces and separation — DevHub design book</title>
-    <link rel="stylesheet" href="tokens.css" />
-    <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="book.css" />
+    <link rel="stylesheet" href="drawn.css" />
+    <script src="drawn.js"></script>
     <script src="book.js"></script>
   </head>
   <body>
@@ -49,8 +49,8 @@
 
       <h2>Do and don’t</h2>
       <div class="pair">
-        <figure><div class="stage" data-pad="none"><div class="dh" style="width:100%;background:var(--chrome);padding-top:8px"><script>DH.put(DH.strip(DH.tabsWith(0).slice(0,2)))</script><div class="dh-body" style="height:150px"><script>DH.put(DH.split("row",[DH.pane(DH.term("git")),DH.pane(DH.term("logs"))]))</script></div></div></div><figcaption><b>Do</b>One chrome; cards on it; the gap parts them.</figcaption></figure>
-        <figure data-dont><div class="stage" data-pad="none"><div class="dh" style="width:100%;background:var(--chrome);padding-top:8px"><div style="border-bottom:1px solid var(--line-strong)"><script>DH.put(DH.strip(DH.tabsWith(0).slice(0,2)))</script></div><div class="dh-body" style="height:150px;padding:0;background:var(--surface)"><div class="dh-pane" style="border-radius:0"><script>DH.put(DH.term("git"))</script></div><div style="width:1px;background:var(--line-strong)"></div><div class="dh-pane" style="border-radius:0"><script>DH.put(DH.term("logs"))</script></div></div></div></div><figcaption><b>Don’t</b>Rule the window into boxes: a line under the strip, a line between panes, panes flush to the edges.</figcaption></figure>
+        <figure><div class="stage" data-pad="none"><div class="shown" style="width:100%;background:var(--chrome);padding-top:8px"><script>DH.put(DH.strip(DH.tabsWith(0).slice(0,2)))</script><div class="book-body" style="height:150px"><script>DH.put(DH.split("row",[DH.pane(DH.term("git")),DH.pane(DH.term("logs"))]))</script></div></div></div><figcaption><b>Do</b>One chrome; cards on it; the gap parts them.</figcaption></figure>
+        <figure data-dont><div class="stage" data-pad="none"><div class="shown" style="width:100%;background:var(--chrome);padding-top:8px"><div data-wrong="ruled-off"><script>DH.put(DH.strip(DH.tabsWith(0).slice(0,2)))</script></div><div class="book-body" data-wrong="boxes" style="height:150px"><script>DH.put(DH.split("row",[DH.pane(DH.term("git")),DH.pane(DH.term("logs"))]))</script></div></div></div><figcaption><b>Don’t</b>Rule the window into boxes: a line under the strip, a line between panes, panes flush to the edges.</figcaption></figure>
       </div>
 
       <h2>Every line there is</h2>
@@ -65,8 +65,8 @@
 
       <h2>Floats</h2>
       <div class="pair">
-        <figure><div class="stage"><div class="dh dh-float dh-picker" data-height="modal" style="width:100%"><div class="dh-picker-input"><i data-i="search"></i><span class="dh-placeholder-text">移動先</span><em>3</em></div><div class="dh-list"><script>DH.put(DH.row({glyph:"terminal",label:"Scratch",detail:"~/junk/20261213",state:"current"})+DH.row({glyph:"folder",label:"alpha",detail:"~/work/alpha"})+DH.row({glyph:"folder",label:"beta",detail:"~/work/beta"}))</script></div><div class="dh-picker-foot"><span><script>DH.put(DH.kbd("⌥","↵"))</script> エージェントをエディタの横に開く</span></div></div></div><figcaption><b>Do</b>One ground, soft dividers, one elevation. No scrim under a picker.</figcaption></figure>
-        <figure data-dont><div class="stage"><div class="dh dh-float dh-picker" data-height="modal" style="width:100%;border:1px solid var(--line-strong)"><div class="dh-picker-input" style="background:var(--chrome);border-bottom:1px solid var(--line)"><i data-i="search"></i><span class="dh-placeholder-text">移動先</span></div><div class="dh-list" style="background:var(--surface)"><script>DH.put(DH.row({glyph:"terminal",label:"Scratch",detail:"~/junk/20261213",state:"current"})+DH.row({glyph:"folder",label:"alpha",detail:"~/work/alpha"}))</script></div><div class="dh-picker-foot" style="background:var(--chrome);border-top:1px solid var(--line)"><span>エージェントをエディタの横に開く</span></div></div></div><figcaption><b>Don’t</b>Three grounds in one float, each parted by a line, with a border as well as the elevation.</figcaption></figure>
+        <figure><div class="stage"><div><script>DH.put(DH.picker({title:"移動先",placeholder:"移動先",items:[{glyph:"terminal",label:"Scratch",detail:"~/junk/20260923"},{glyph:"folder",label:"alpha",detail:"~/work/alpha"},{glyph:"folder",label:"beta",detail:"~/work/beta"}],note:"⌥↵ エージェントをエディタの横に開く"}))</script></div></div><figcaption><b>Do</b>One ground, soft dividers, one elevation. No scrim under a picker.</figcaption></figure>
+        <figure data-dont><div class="stage"><div data-wrong="grounds"><script>DH.put(DH.picker({title:"移動先",placeholder:"移動先",items:[{glyph:"terminal",label:"Scratch",detail:"~/junk/20260923"},{glyph:"folder",label:"alpha",detail:"~/work/alpha"},{glyph:"folder",label:"beta",detail:"~/work/beta"}],note:"⌥↵ エージェントをエディタの横に開く"}))</script></div></div><figcaption><b>Don’t</b>Three grounds in one float, each parted by a line, with a border as well as the elevation.</figcaption></figure>
       </div>
     </main>
   </body>

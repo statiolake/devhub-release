@@ -21,7 +21,7 @@
 import { leavesBy } from "../components/shell/leavesBy";
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { buttonOf, isOneLine, noticeLevelOf } from "../../model/notice";
-import { NoticeClose, NoticeParts } from "../toasts/NoticeParts";
+import { NoticeClose, NoticeParts, noticeRole } from "../toasts/NoticeParts";
 import {
   allPageNotices,
   noticePage,
@@ -105,7 +105,7 @@ function PageNoticeView({ notice }: { readonly notice: PageNotice }) {
       data-quiet={isOneLine(notice) ? "" : undefined}
       // A failure interrupts, since the person may be waiting on what it is
       // about; the rest does not.
-      role={level === "error" ? "alert" : "status"}
+      role={noticeRole(notice)}
       onKeyDown={(event) => {
         if (close !== undefined && leavesBy(event)) close();
       }}

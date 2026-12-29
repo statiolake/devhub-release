@@ -43,7 +43,14 @@ describe("devhub --tell usage", () => {
 					cli: "claude",
 					plan: "limits",
 					ageSeconds: 60,
-					windows: [{ window: "5-hour", usedPercent: 16, ageSeconds: 60 }],
+					windows: [
+						{
+							window: "5-hour",
+							durationMinutes: 300,
+							usedPercent: 16,
+							ageSeconds: 60,
+						},
+					],
 				},
 				{ cli: "codex", plan: "no_plan_limits", windows: [], problem: null },
 			],

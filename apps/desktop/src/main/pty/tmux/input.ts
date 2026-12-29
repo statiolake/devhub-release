@@ -13,7 +13,9 @@
  * -p` brackets exactly when it did).
  */
 
+import { splitsPair } from "../../../model/splitsPair.js";
 import { hexPairs } from "../../../model/hexText.js";
+import { tmuxArgument } from "../../terminal/tmuxWords.js";
 import { PASTE_BUFFER_PREFIX } from "./names.js";
 import { randomBytes } from "node:crypto";
 import { Refusal } from "../../../model/refusal.js";
@@ -45,12 +47,11 @@ function nulRefused(): Refusal {
 }
 
 /**
- * A word for tmux's argv: a trailing `;` ends a command there, so it is
- * written `\;` (tmux takes the backslash back off). A NUL cannot pass.
+ * A word for tmux's argv (`tmuxArgument`). A NUL cannot pass.
  */
 export function tmuxWord(text: string): string {
 	if (text.includes("\0")) throw nulRefused();
-	return text.endsWith(";") ? `${text.slice(0, -1)}\\;` : text;
+	return tmuxArgument(text);
 }
 
 function wordIn(form: WordForm, text: string): string {
@@ -167,8 +168,7 @@ function pasteSends(text: string, form: WordForm): string[][] {
 	for (let at = 0, end = 0; at < text.length; at = end) {
 		end = at + PASTE_CHUNK;
 		// Each word is encoded by itself: a character is never cut in two.
-		if (/[\uD800-\uDBFF]/u.test(text.charAt(end - 1)) && end < text.length)
-			end -= 1;
+		if (splitsPair(text, end)) end -= 1;
 		const chunk = text.slice(at, end);
 		sends.push([
 			"set-buffer",

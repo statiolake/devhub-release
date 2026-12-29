@@ -6,9 +6,8 @@
  * passed over or is late to take.
  */
 
-import { textsOf } from "./decode.js";
 import { firstSaid, named } from "../../../../model/cutText.js";
-import type { ClaudeLine, SentLine } from "./decode.js";
+import { textsOf, type ClaudeLine, type SentLine } from "./decode.js";
 import type { TranscriptWriter } from "../transcriptWriter.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 import {
@@ -68,6 +67,12 @@ export function effortOf(text: string): string | undefined {
 /** The entry that says message `send` is overdue. */
 const overdueNotice = (send: string): EntryId =>
 	entryId(`notice:overdue:${send}`);
+
+/** Whom a turn's end answers, and what about it is to be said. */
+interface TurnAnswered {
+	readonly answered: readonly UnansweredMessage[];
+	readonly problem: string | undefined;
+}
 
 export class ClaudeSentMessages {
 	/** How many user messages DevHub has written: what names each while it is sending. */
@@ -299,10 +304,7 @@ export class ClaudeSentMessages {
 	 * once the turn's end is in the transcript (`answered`), and says
 	 * `problem`.
 	 */
-	answeredBy(line: Extract<ClaudeLine, { type: "result" }>): {
-		readonly answered: readonly UnansweredMessage[];
-		readonly problem: string | undefined;
-	} {
+	answeredBy(line: Extract<ClaudeLine, { type: "result" }>): TurnAnswered {
 		const taken = this.unanswered.filter((each) => each.taken);
 		if (taken.length > 0) return { answered: taken, problem: undefined };
 		return this.localCommandOf(line);
@@ -321,10 +323,9 @@ export class ClaudeSentMessages {
 	 * asked the model — the CLI started it — and a command waits for its own
 	 * end.
 	 */
-	private localCommandOf(line: Extract<ClaudeLine, { type: "result" }>): {
-		readonly answered: readonly UnansweredMessage[];
-		readonly problem: string | undefined;
-	} {
+	private localCommandOf(
+		line: Extract<ClaudeLine, { type: "result" }>,
+	): TurnAnswered {
 		const waiting = this.commands();
 		if (line.localCommand !== undefined) {
 			const name = `/${line.localCommand}`;
@@ -369,6 +370,11 @@ export class ClaudeSentMessages {
 							send: message.id,
 						},
 		});
+		this.sayWhyRan(message);
+	}
+
+	/** Under a command the person did not ask for: why it ran. */
+	sayWhyRan(message: SendingMessage): void {
 		if (message.origin === "auto-compact")
 			this.writer.notice("info", NOTICE_WORDS.autoCompacted(), undefined);
 	}

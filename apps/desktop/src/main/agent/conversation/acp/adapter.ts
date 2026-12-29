@@ -41,12 +41,14 @@
  * describes it, and is said so in `docs/agent-gui.md`.
  */
 
+import { Place } from "../../../../model/place.js";
 import { listIn } from "../../../../model/record.js";
 import { isSessionId, type SessionId } from "../../../../model/ids.js";
 import { AGENT_KIND_NAMES, programOf } from "../../../../model/agentProfile.js";
 import { callTarget } from "../toolTitle.js";
 import {
 	isJsonObject,
+	jsonIn,
 	type JsonObject,
 	type JsonValue,
 } from "../../../../model/jsonValue.js";
@@ -75,6 +77,7 @@ import {
 	acpToolOutput,
 	callEntry,
 	toolStatus,
+	callTitleIn,
 } from "./toolCalls.js";
 import { AcpSettings } from "./settings.js";
 import {
@@ -88,11 +91,7 @@ import {
 } from "./requests.js";
 import { TranscriptWriter } from "../transcriptWriter.js";
 import type { TranscriptFold } from "../../../../model/transcriptFold.js";
-import {
-	FORK_AT,
-	isOpencodeMessage,
-	OPENCODE_FORK_ARG,
-} from "../opencode/launch.js";
+import { forkCut, isOpencodeMessage, type ForkAt } from "../opencode/launch.js";
 import {
 	markOf,
 	RESTART_MARK,
@@ -133,6 +132,7 @@ import {
 	choiceLabel,
 	type SlashCommand,
 	type Transcript,
+	type ProseKind,
 } from "../../../../model/conversation.js";
 import { signInHow } from "../../../../model/providerWords.js";
 import { NO_USAGE, type Usage } from "../../../../model/usage.js";
@@ -216,10 +216,10 @@ interface Asked {
 interface CliScope {
 	/** DevHub's calls it has not answered, by id. */
 	readonly calls: Map<string, ClientMethod>;
-	/** The setting each `set_*` call asked for, by its id, until it is answered. */
+	/** What each `set_*` call asked for, by its id, until it is answered: the agent's option (none: the mode) and its value. */
 	readonly asked: Map<
 		string,
-		{ readonly which: SettingName; readonly value: string }
+		{ readonly option: string | undefined; readonly value: string }
 	>;
 	/** What it asked the person and DevHub has not answered. */
 	readonly open: OpenRequests<Asked>;
@@ -275,11 +275,11 @@ export class AcpAdapter implements ProtocolAdapter {
 	private prompts = 0;
 	/**
 	 * The person's messages of the session, in order, each with where a
-	 * rewind cuts it (`FORK_AT`) once
+	 * rewind cuts it (`ForkAt`) once
 	 * OpenCode has named one: the message's own id on a replay, its first
 	 * reply's in a live turn.
 	 */
-	private readonly said: { id: EntryId; cut: string | undefined }[] = [];
+	private readonly said: { id: EntryId; cut: ForkAt | undefined }[] = [];
 	/** The message a rewind takes the conversation back to before, until its fork is known. */
 	private rewinding: EntryId | undefined;
 
@@ -315,7 +315,7 @@ export class AcpAdapter implements ProtocolAdapter {
 	private commands: readonly SlashCommand[] = [];
 	/** The entry streaming now, and the kind of block it streams. */
 	private streaming:
-		| { readonly id: EntryId; readonly kind: "text" | "thinking" }
+		| { readonly id: EntryId; readonly kind: ProseKind }
 		| undefined;
 	private loading = false;
 	private turnStarted: number | undefined;
@@ -331,10 +331,7 @@ export class AcpAdapter implements ProtocolAdapter {
 	constructor(private readonly options: AcpAdapterOptions) {
 		this.beyond = BEYOND_ACP[options.kind];
 		this.countsTokens = this.beyond.countsTokens;
-		this.reopen =
-			options.resumeSessionId === undefined
-				? { how: "load", session: undefined }
-				: { how: "load", session: options.resumeSessionId };
+		this.reopen = { how: "load", session: options.resumeSessionId };
 	}
 
 	get fold(): TranscriptFold {
@@ -467,7 +464,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		}
 		return {
 			kind: "restart",
-			session: [OPENCODE_FORK_ARG, this.session, cut!],
+			session: forkCut(this.session, cut!),
 			mark: [rewindMark(message, false)],
 		};
 	}
@@ -675,18 +672,11 @@ export class AcpAdapter implements ProtocolAdapter {
 				method === "session/set_mode") &&
 			isJsonObject(params)
 		) {
-			const which: SettingName =
-				method === "session/set_mode"
-					? "mode"
-					: stringField(params, "configId") === "model"
-						? "model"
-						: "effort";
-			const value =
-				stringField(
-					params,
-					method === "session/set_mode" ? "modeId" : "value",
-				) ?? "";
-			this.cli.asked.set(String(id), { which, value });
+			const mode = method === "session/set_mode";
+			this.cli.asked.set(String(id), {
+				option: mode ? undefined : (stringField(params, "configId") ?? ""),
+				value: stringField(params, mode ? "modeId" : "value") ?? "",
+			});
 		}
 	}
 
@@ -697,7 +687,9 @@ export class AcpAdapter implements ProtocolAdapter {
 	 */
 	private asked(): readonly SessionAsk[] {
 		const settings = new Set(
-			[...this.cli.asked.values()].map((each) => each.which),
+			[...this.cli.asked.values()].map((each) =>
+				this.settings.settingOf(each.option),
+			),
 		);
 		const { stopping } = this.cli;
 		return [
@@ -729,13 +721,11 @@ export class AcpAdapter implements ProtocolAdapter {
 	}
 
 	private dispatch(line: string): void {
-		let message: unknown;
-		try {
-			message = JSON.parse(line);
-		} catch {
+		const message = jsonIn(line);
+		if (message === undefined)
 			return this.writer.unreadable(line, "it is not JSON");
-		}
-		if (!isJsonObject(message)) return;
+		if (!isJsonObject(message))
+			return this.writer.unreadable(line, "it is not a JSON object");
 		try {
 			const method = stringField(message, "method");
 			const id = field(message, "id");
@@ -745,11 +735,8 @@ export class AcpAdapter implements ProtocolAdapter {
 				if (method === "session/update" && this.asides.notified(params)) return;
 				return this.onNotification(method, params);
 			}
-			if (
-				(typeof id === "string" || typeof id === "number") &&
-				this.asides.asks(method, id, params)
-			)
-				return;
+			if (typeof id !== "string" && typeof id !== "number") return;
+			if (this.asides.asks(method, id, params)) return;
 			return this.onRequest(method, id, params, message);
 		} catch (error) {
 			if (!(error instanceof ProtocolMismatch)) throw error;
@@ -859,10 +846,20 @@ export class AcpAdapter implements ProtocolAdapter {
 		const method = this.cli.calls.get(key);
 		if (method === undefined) return;
 		this.cli.calls.delete(key);
-		const error = field(message, "error");
-		if (error !== undefined) return this.onError(method, key, error);
+		if (refused !== undefined) return this.onError(method, key, refused);
 		const result = field(message, "result");
-		const body = isJsonObject(result) ? result : {};
+		try {
+			this.onResult(method, key, isJsonObject(result) ? result : {});
+		} catch (error) {
+			if (!(error instanceof ProtocolMismatch)) throw error;
+			// An answer DevHub cannot read is the request failing.
+			this.onError(method, key, {
+				message: error.asRefusal,
+			});
+		}
+	}
+
+	private onResult(method: ClientMethod, key: string, body: JsonObject): void {
 		switch (method) {
 			case "initialize": {
 				const info = agentInfoOf(body);
@@ -962,7 +959,7 @@ export class AcpAdapter implements ProtocolAdapter {
 				if (field(body, "configOptions") !== undefined)
 					this.settings.read(field(body, "configOptions"), undefined);
 				else if (asked !== undefined) {
-					this.settings.set(asked.which, asked.value);
+					this.settings.set(this.settings.settingOf(asked.option), asked.value);
 				}
 				this.publishSession();
 				return;
@@ -1139,11 +1136,10 @@ export class AcpAdapter implements ProtocolAdapter {
 
 	private onRequest(
 		method: string,
-		id: JsonValue,
+		id: string | number,
 		params: JsonValue | undefined,
 		message: JsonObject,
 	): void {
-		if (typeof id !== "string" && typeof id !== "number") return;
 		if (method === ASK_PERMISSION && isJsonObject(params)) {
 			return this.ask(
 				"permission",
@@ -1182,7 +1178,7 @@ export class AcpAdapter implements ProtocolAdapter {
 	}
 
 	/** Show the person what the CLI asked with `rpc`. */
-	private ask(name: string, rpc: string | number, card: AcpRequestCard): void {
+	private ask(name: string, rpc: Asked["rpc"], card: AcpRequestCard): void {
 		const { subject, choices, reply, call } = card;
 		this.endStreaming();
 		this.cli.open.asked(
@@ -1285,7 +1281,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		this.writer.emit({ type: "entry", entry: { ...entry, streaming: false } });
 	}
 
-	private chunk(kind: "text" | "thinking", update: JsonObject): void {
+	private chunk(kind: ProseKind, update: JsonObject): void {
 		const words = contentText(field(update, "content"));
 		if (words === undefined || words.length === 0) return;
 		const message = stringField(update, "messageId");
@@ -1345,7 +1341,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		if (this.loading || this.prompt === undefined) return;
 		const last = this.said.at(-1);
 		if (last === undefined || last.cut !== undefined) return;
-		last.cut = `${FORK_AT.reply}${message}`;
+		last.cut = { by: "reply", message };
 		const entry = this.writer.entry(last.id);
 		if (entry?.kind === "user" && !entry.rewindable)
 			this.writer.emit({
@@ -1370,7 +1366,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		const said = existing?.kind === "user" ? existing : undefined;
 		const cut =
 			message !== undefined && isOpencodeMessage(message)
-				? `${FORK_AT.user}${message}`
+				? { by: "user" as const, message }
 				: undefined;
 		if (!this.said.some((each) => each.id === id)) this.said.push({ id, cut });
 		this.writer.emit({
@@ -1389,15 +1385,12 @@ export class AcpAdapter implements ProtocolAdapter {
 	}
 
 	private toolCall(update: JsonObject, first: boolean): void {
-		const callId = needText(update, "toolCallId", "tool_call");
+		const callId = needText(update, "toolCallId", Place.of("tool_call"));
 		const id = callEntry(callId);
 		const existing = this.writer.entry(id);
-		if (!first && existing?.kind !== "tool") {
-			// An update of a call DevHub never saw start: drawn from what it says.
-		} else if (first || existing === undefined) {
-			this.endStreaming();
-		}
 		const was = existing?.kind === "tool" ? existing : undefined;
+		// An update of a call DevHub never saw start is drawn from what it says.
+		if (first || was === undefined) this.endStreaming();
 		const rawInput = field(update, "rawInput");
 		const input: JsonValue =
 			isJsonObject(rawInput) && Object.keys(rawInput).length > 0
@@ -1417,7 +1410,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			id,
 			parent: null,
 			tool: stringField(update, "kind") ?? was?.tool ?? "other",
-			title: stringField(update, "title") ?? was?.title ?? "tool",
+			title: callTitleIn(update) ?? was?.title ?? { target: "tool" },
 			input,
 			target: callTarget(input),
 			status,

@@ -29,7 +29,7 @@ import {
 } from "../../model/figures";
 import { fenceWord } from "../../model/markdownCode";
 import { baseName, cutExtension } from "../../model/pathNames";
-import { FIGURE_KINDS } from "../../model/figures";
+import { FIGURE_KINDS, TEXT_FILES } from "../../model/figures";
 import { isPatch } from "./patch";
 
 export type PreviewKindId =
@@ -63,9 +63,6 @@ export interface PreviewKind extends Omit<FigureKind, "id" | "shows"> {
  * document that quotes itself is not drawn forever.
  */
 export const MAX_PREVIEW_DEPTH = 2;
-
-/** What a Markdown file's name ends in. */
-const MARKDOWN_FILES = [".md", ".markdown"];
 
 const FRONT_MATTER =
   /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/u;
@@ -105,7 +102,7 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
   {
     id: "diff",
     languages: ["diff", "patch"],
-    extensions: [".diff", ".patch"],
+    extensions: TEXT_FILES.diff,
     accepts: isPatch,
     showLabel: "変更を表示",
     defaultView: "preview",
@@ -118,7 +115,7 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
   {
     id: "html",
     languages: ["html", "htm"],
-    extensions: [".html", ".htm"],
+    extensions: TEXT_FILES.html,
     accepts: hasText,
     showLabel: "ページを表示",
     defaultView: "preview",
@@ -126,7 +123,7 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
   {
     id: "marp",
     languages: ["marp", "markdown", "md"],
-    extensions: MARKDOWN_FILES,
+    extensions: TEXT_FILES.markdown,
     // Under ```marp it is a deck whatever its front matter says; under
     // ```markdown, or as a file, only when it says so itself.
     accepts: (code, word) =>
@@ -137,7 +134,7 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
   {
     id: "markdown",
     languages: ["markdown", "md"],
-    extensions: MARKDOWN_FILES,
+    extensions: TEXT_FILES.markdown,
     accepts: hasText,
     showLabel: "プレビューを表示",
     defaultView: "preview",
@@ -176,6 +173,11 @@ export function extensionOf(path: string): string {
 /** The kinds a file may be by its name, in the order they are tried. */
 export function previewKindsOfPath(path: string): readonly PreviewKind[] {
   return PREVIEW_KINDS.filter((kind) => hasExtension(path, kind.extensions));
+}
+
+/** The kind a file of bytes (a PNG) is by its name; `undefined`: it is text, or not drawn. */
+export function bytesKindOfPath(path: string): PreviewKind | undefined {
+  return previewKindsOfPath(path).find((kind) => kind.binary === true);
 }
 
 /** The kind a file's contents are drawn as, or `undefined` when none fits. */

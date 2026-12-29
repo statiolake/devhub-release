@@ -31,10 +31,11 @@ import {
   TypeDefinitionRequest,
 } from "vscode-languageserver-protocol/node";
 import type { LspTriggers } from "../../ipc/extensionHost.js";
-import type {
-  Feature,
-  RequestFeature,
-  TriggeredFeature,
+import {
+  type Feature,
+  type RequestFeature,
+  type TriggeredFeature,
+  TRIGGERED_FEATURES,
 } from "../../model/languageRequests.js";
 
 /** What the package declares of a request. */
@@ -120,6 +121,11 @@ function pathOf(capability: string | undefined): string[] {
 function offers({ option }: Offered, options: unknown): boolean {
   if (option === undefined) return true;
   const value = isRecord(options) ? options[option] : undefined;
+  return isOffered(value);
+}
+
+/** Whether the value a server gives an option it may give options of its own offers it: `true` or `{…}`. */
+export function isOffered(value: unknown): boolean {
   return value === true || isRecord(value);
 }
 
@@ -148,9 +154,6 @@ export function featuresOfRegistration(
   ).map((one) => one.feature);
 }
 
-/** The features whose capability and registration carry trigger characters. */
-const TRIGGERED: readonly TriggeredFeature[] = ["completion", "signatureHelp"];
-
 function triggerList(options: unknown): string[] | undefined {
   if (!isRecord(options)) return undefined;
   // Signature help's `retriggerCharacters` (`,` `)`) ask again while it shows: one list here.
@@ -168,7 +171,7 @@ function triggerList(options: unknown): string[] | undefined {
 /** Each triggered feature's characters in the options `optionsOf` finds for it. */
 function triggersIn(optionsOf: (one: Offered) => unknown): LspTriggers {
   const triggers: Partial<Record<TriggeredFeature, string[]>> = {};
-  for (const feature of TRIGGERED) {
+  for (const feature of TRIGGERED_FEATURES) {
     const one = OFFERED.find((offered) => offered.feature === feature);
     const list = one && triggerList(optionsOf(one));
     if (list) triggers[feature] = list;

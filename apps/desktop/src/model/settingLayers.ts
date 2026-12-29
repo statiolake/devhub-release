@@ -17,6 +17,16 @@ import { checkValue, type Schema } from "./schema.js";
 /** What a setting is set to. */
 export type SettingValue = boolean | number | string;
 
+/**
+ * A setting being given a value: which, what (`null`: what it has there is
+ * dropped), and the language it is for (`null`: every one).
+ */
+export type SettingGiven = readonly [
+  key: string,
+  value: SettingValue | null,
+  language: string | null,
+];
+
 export function isSettingValue(value: unknown): value is SettingValue {
   return (
     typeof value === "boolean" ||
@@ -82,7 +92,7 @@ export function layered(under: LayerValues, over: LayerValues): LayerValues {
  * that language's: this run's over the file's. `undefined`: neither has one.
  */
 export function heldAt(
-  layers: { readonly run: LayerValues; readonly file: LayerValues },
+  layers: Pick<GlobalLayers, "file" | "run">,
   key: string,
   language?: string,
 ): { readonly value: SettingValue; readonly from: "run" | "file" } | undefined {
@@ -133,9 +143,9 @@ export const LANGUAGE_SECTION = "language";
 /** A language id a section may be keyed by: Monaco's ids (`go`, `objective-c`, `terraform-vars`). */
 export const LANGUAGE_ID = /^[A-Za-z0-9_+-]+$/u;
 
-/** A setting's path in its file for `language`: `language.<id>.<key>`. */
-export function languagePath(language: string, key: string): string[] {
-  return [LANGUAGE_SECTION, language, ...key.split(".")];
+/** A setting's key in its file for `language`: `language.<id>.<key>`. */
+export function languageKey(language: string, key: string): string {
+  return `${LANGUAGE_SECTION}.${language}.${key}`;
 }
 
 /** The two layers main keeps, each global and per language: the file's values and the run-time ones. */
@@ -158,14 +168,14 @@ export interface GlobalLayers {
   readonly declarations?: readonly SettingDeclaration[];
 }
 
+/** One buffer's, or one window's. */
+interface OwnValues {
+  readonly id: number;
+  readonly values: Readonly<Record<string, SettingValue>>;
+}
+
 /** A buffer's and a window's own values, by id (`OptionStore.locals`). */
 export interface LocalValues {
-  readonly buffers: readonly {
-    readonly id: number;
-    readonly values: Readonly<Record<string, SettingValue>>;
-  }[];
-  readonly windows: readonly {
-    readonly id: number;
-    readonly values: Readonly<Record<string, SettingValue>>;
-  }[];
+  readonly buffers: readonly OwnValues[];
+  readonly windows: readonly OwnValues[];
 }

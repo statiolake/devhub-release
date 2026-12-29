@@ -4,11 +4,17 @@
  * second time.
  */
 
+import { headOf } from "./cutText.js";
 import { fencedCode } from "./markdownCode.js";
 import { sameList } from "./sameList.js";
-import type { AgentStop } from "./agentReading.js";
-import { keyOfContext } from "./contextKey.js";
+import type { AgentLimitStop, AgentStop } from "./agentReading.js";
+import type { ModelContext } from "./modelContext.js";
 import { toolCallLine } from "./toolCallWords.js";
+import { denialWithWords } from "./requestChoices.js";
+import { usageLimitSaid } from "./providerWords.js";
+import { type UsageWindow, usedUpReset } from "./usage.js";
+import type { AgentStatus } from "./agentStatus.js";
+import { clearOf, standingOf, mayStop } from "./conversationStanding.js";
 import {
   type AssistantEntry,
   type Transcript,
@@ -25,17 +31,14 @@ import {
   type RequestAnswer,
   type RequestSubject,
   type PlanStep,
+  type PendingMessage,
   isGoing,
   isTold,
   originOf,
   type RequestId,
+  isRunning,
 } from "./conversation.js";
-import { denialWithWords } from "./requestChoices.js";
-import { usageLimitSaid } from "./providerWords.js";
-import { type UsageWindow, usedUpReset } from "./usage.js";
-import type { AgentStatus } from "./agentStatus.js";
-import { clearOf, standingOf, mayStop } from "./conversationStanding.js";
-import { isRunning } from "./conversation.js";
+import { countedWords } from "./amounts.js";
 
 // ---------------------------------------------------------------------------
 // Readings. Pure derivations the reconcile round and the page both take from
@@ -86,14 +89,9 @@ export function childrenOf(
  * a rewind, another session — ends it, which is the one rule that ends a
  * `LimitResume`.
  */
-export function limitStop(transcript: Transcript):
-  | {
-      readonly entry: EntryId;
-      readonly resetsAt: number | undefined;
-      /** What the CLI said of the failure (`TurnEndEntry.detail`). */
-      readonly detail?: string;
-    }
-  | undefined {
+export function limitStop(
+  transcript: Transcript,
+): Omit<AgentLimitStop, "over"> | undefined {
   if (!clearOf("written", standingOf(transcript))) return undefined;
   const { entries } = transcript;
   for (let index = entries.length - 1; index >= 0; index -= 1) {
@@ -155,7 +153,7 @@ export function turnStop(transcript: Transcript): TurnStop | undefined {
  */
 export function signInStop(
   transcript: Pick<Transcript, "state">,
-): { readonly detail: string } | undefined {
+): Pick<TurnStop, "detail"> | undefined {
   const { state } = transcript;
   return state.phase === "broken" && state.failure.code === "not_signed_in"
     ? { detail: state.failure.detail }
@@ -171,7 +169,7 @@ export function signInStop(
  * first answer stays, but for the CLI's own word come later.
  */
 export function limitReset(
-  stop: { readonly resetsAt: number | undefined },
+  stop: Pick<AgentLimitStop, "resetsAt">,
   windows: readonly UsageWindow[] | undefined,
   now: number | undefined,
   known?: number,
@@ -185,7 +183,7 @@ export function limitReset(
  * nothing. Undefined: nothing says.
  */
 export function limitResetAt(
-  stop: { readonly resetsAt: number | undefined; readonly detail?: string },
+  stop: Pick<AgentLimitStop, "resetsAt" | "detail">,
   windows: readonly UsageWindow[] | undefined,
   now: number | undefined,
 ): number | undefined {
@@ -228,6 +226,12 @@ export function limitOver(resetsAt: number | undefined, now: number): boolean {
 /** Whether the last turn that ended failed. */
 export const endedFailed = (transcript: Transcript): boolean =>
   lastEnd(transcript)?.outcome === "failed";
+
+/** Whether a held message waits for a turn that ends well: one of DevHub's, once a turn has `failed` (`endedFailed`). */
+export const waitsForGoodTurn = (
+  message: Pick<PendingMessage, "devhub">,
+  failed: boolean,
+): boolean => message.devhub !== undefined && failed;
 
 /** How the last turn ended, whether another runs since or not; undefined while none has. */
 export function lastEnd(transcript: Transcript): TurnEndEntry | undefined {
@@ -317,7 +321,7 @@ const ASK_LIMIT = 4000;
 function cut(text: string): string {
   return text.length <= ASK_LIMIT
     ? text
-    : `${text.slice(0, ASK_LIMIT)}\n… (${String(text.length - ASK_LIMIT)} 文字省略)`;
+    : `${headOf(text, ASK_LIMIT)}\n… (${String(text.length - ASK_LIMIT)} 文字省略)`;
 }
 
 /** `text` as a code block, cut to what the board takes: its Markdown is not read. */
@@ -335,9 +339,19 @@ export interface QuestionAsk {
   readonly questions: readonly Question[];
 }
 
+/** The heading of a question its CLI gave none. */
+export const A_QUESTION = "質問";
+
+/** What a question is called: its heading, which is "" where the CLI sent none (`Question.header`). */
+export function questionHeading(
+  question: Pick<Question, "header"> | undefined,
+): string {
+  return question?.header || A_QUESTION;
+}
+
 /** What an Agent's question is about, in a word or two: its first question's heading. */
 export function askHeading(ask: Pick<QuestionAsk, "questions">): string {
-  return ask.questions[0]?.header ?? "質問";
+  return questionHeading(ask.questions[0]);
 }
 
 /** The first open request that is a question (never a permission prompt). */
@@ -502,9 +516,12 @@ export function conversationStatus(transcript: Transcript): AgentStatus {
   }
 }
 
-/** A `/compact`, with or without its instructions: the CLI's own compaction. */
+/** What a CLI is sent to compact its conversation. */
+export const COMPACT_COMMAND = "/compact";
+
+/** Whether `text` is that command, with or without its instructions. */
 export function isCompactCommand(text: string | undefined): boolean {
-  return text !== undefined && /^\s*\/compact(?:\s|$)/u.test(text);
+  return text?.trimStart().split(/\s/u, 1)[0] === COMPACT_COMMAND;
 }
 
 /** What began a turn: whose it is, and its line where it may be a command. */
@@ -516,7 +533,7 @@ interface TurnStarter {
 /** What the Agent left running beside its turns. */
 export const BACKGROUND_TASKS = "バックグラウンドタスク";
 export const backgroundTasksCounted = (count: number): string =>
-  `${BACKGROUND_TASKS} ${String(count)} 件`;
+  countedWords(BACKGROUND_TASKS, count);
 
 /**
  * What has been written since the last turn ended, the newest first; with
@@ -603,7 +620,7 @@ const isOwnCompaction = (entry: TranscriptEntry): boolean =>
   entry.kind === "compaction" && entry.parent === null;
 
 /**
- * Which context a message sent now lands in, as a key that changes exactly
+ * Which context a message sent now lands in, which changes exactly
  * when the model's context starts afresh: another session (a `/resume` to
  * another conversation, a new CLI) or a compaction. A compaction is counted
  * once a `/compact` turn runs (`isMaintenanceTurn`: whatever is sent during
@@ -611,9 +628,9 @@ const isOwnCompaction = (entry: TranscriptEntry): boolean =>
  * entry is written. A compaction the CLI does by itself (Claude's auto
  * compact, Codex's `contextCompaction`) counts once its entry is written;
  * a subagent's own compaction (`parent`) is not the conversation's. The
- * orchestrator's skill text goes once per key (`EventDispatcher`).
+ * orchestrator's skill text goes once per context (`EventDispatcher`).
  */
-export function contextKey(transcript: Transcript): string {
+export function modelContext(transcript: Transcript): ModelContext {
   const { state, entries } = transcript;
   let compactions = 0;
   for (const entry of entries) if (isOwnCompaction(entry)) compactions += 1;
@@ -621,10 +638,11 @@ export function contextKey(transcript: Transcript): string {
     turnOf(state) === "running" &&
     isMaintenanceTurn(transcript) &&
     ![...ofThisTurn(transcript)].some(isOwnCompaction);
-  return keyOfContext({
-    session: transcript.session.sessionId,
+  const session = transcript.session.sessionId;
+  return {
+    ...(session === undefined ? {} : { session }),
     compactions: compactions + (compacting ? 1 : 0),
-  });
+  };
 }
 
 /**

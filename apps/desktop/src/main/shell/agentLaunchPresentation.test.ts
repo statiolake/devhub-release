@@ -7,7 +7,10 @@
  * `custom` profile) runs as it is.
  */
 
-import { anExecResult } from "../runtime/runtime.testKit.js";
+import { SCHEDULE_TOOLS } from "../agent/conversation/claude/tools.js";
+import { hushed } from "../../model/console.testKit.js";
+import { savesTexts } from "../runtime/textFile.testKit.js";
+import { aMachine, anExecResult } from "../runtime/runtime.testKit.js";
 import { aPtySpec } from "../pty/ptyServer.testKit.js";
 import { withCommandEnvironment } from "../agent/conversation/codex/commandEnvironment.js";
 import {
@@ -23,44 +26,35 @@ import {
 	type AgentProfileKind,
 } from "../../model/agentProfile.js";
 import { Workspace } from "../../model/workspace.js";
-import { workspaceLocation } from "../../model/location.js";
-import { FolderTrustRefused, type TrustOutcome } from "../trust/folderTrust.js";
+import type { TrustOutcome } from "../trust/folderTrust.js";
 import { addRunningAgent } from "../../model/agents.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppModel } from "../../model/appModel.js";
 import {
 	CLAUDE_STRUCTURED_FLAGS,
 	NO_SCHEDULES_VARIABLE,
-	SCHEDULE_TOOLS,
 	SESSION_STATE_VARIABLE,
 } from "../agent/conversation/claude/argv.js";
 import { CLAUDE_BARE_FLAGS } from "../agent/conversation/claude/bare.js";
 import { guiAgentInstructions } from "../agent/conversation/linkInstructions.js";
 import { HOST_NAME, HOST_SCRIPT } from "../agent/conversation/hostScript.js";
-import type { Runtime } from "../runtime/runtime.js";
 import { join } from "node:path";
 import { installSecretResolver } from "../secrets/secretLaunch.js";
-import { SecretResolver } from "../secrets/resolver.js";
 import { SECRETS_PAGE } from "../../model/secretRef.js";
 import type { OrchestratorLaunchSkill } from "../orchestrator/orchestratorSkill.js";
 import { FakePtyServer } from "../pty/fakePtyServer.testKit.js";
 import type { PtySpec } from "../pty/ptyServer.js";
-import { NO_GOAL_JUDGE } from "../agent/conversation/ports.testKit.js";
-import {
-	memoryRecords,
-	AGENTS_OFF,
-} from "../agent/conversation/limitResume.testKit.js";
-import { engineOn } from "../agentEngine/inMain.testKit.js";
 import type { Wording } from "../../model/notice.js";
-import { wireAgents } from "./agentWiring.js";
 import { SessionNotResumable } from "../agent/conversation/failures.js";
 import { terminalSession } from "../agent/conversation/terminalSession.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
-import { OpSource } from "../secrets/sources/op.js";
-import { bothRead, Refusal } from "../../model/refusal.js";
+import { bothRead, Declined, Refusal } from "../../model/refusal.js";
 import { errorWire, failureLine } from "../../model/failure.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import { wireAgentsWith } from "./agentWiring.testKit.js";
+import { resolverWith } from "../secrets/resolver.testKit.js";
+import { localWorkspace } from "../../model/workspaces.testKit.js";
 
 // Which session a CLI in a terminal is in is read from its pane's processes
 // (`resume.test.ts` covers that); moving it into a conversation only asks.
@@ -96,12 +90,7 @@ function wired(
 		readonly earlier?: readonly AgentId[];
 	} = {},
 ) {
-	const model = new AppModel(
-		new Workspace(
-			WORKSPACE,
-			workspaceLocation({ kind: "local", path: "/srv/api" }),
-		),
-	);
+	const model = new AppModel(localWorkspace("/srv/api", WORKSPACE));
 	const spawn = vi.fn((_spec: PtySpec, _cancel?: unknown) => Promise.resolve());
 	const respawn = vi.fn((_spec: PtySpec, _cancel?: unknown) =>
 		Promise.resolve(),
@@ -127,13 +116,15 @@ function wired(
 		);
 	server.spawn = spawn;
 	server.respawn = respawn;
-	const makeDirectory = vi.fn(() => Promise.resolve());
+	const makePrivateDirectory = vi.fn(() => Promise.resolve());
 	const askedForShell = vi.fn(claudeShell);
 	const machineRuntime = () =>
-		fakeOf<Runtime>("Runtime", {
+		aMachine({
 			id: "local",
 			home: () => Promise.resolve(HOME),
-			makeDirectory,
+			environment: () => Promise.resolve({ HOME }),
+			saveFile: savesTexts(() => undefined),
+			makePrivateDirectory,
 			stat: () => Promise.resolve(trust.hostFiles ? "file" : "absent"),
 			claudeShell: askedForShell,
 			names: {},
@@ -144,11 +135,8 @@ function wired(
 						stdout: `${HOME}/.devhub/secrets/${request.argv[4] ?? ""}\n`,
 					}),
 				),
-			ptyPlan: undefined,
-			deepestExisting: undefined,
-			linkAt: () => Promise.resolve(undefined),
 		});
-	const wiring = wireAgents({
+	const wiring = wireAgentsWith({
 		ptys: () => Promise.resolve(server),
 		model: () => model,
 		machineRuntime,
@@ -157,9 +145,6 @@ function wired(
 			(() => {
 				throw new Error("nothing ended in these tests");
 			}),
-		observed: () => undefined,
-		clientVersion: "0.0.0-test",
-		profileTag: "0123456789ab",
 		...(trust.orchestratorSkill === undefined
 			? {}
 			: { orchestratorSkill: () => trust.orchestratorSkill }),
@@ -168,10 +153,6 @@ function wired(
 		setProfile: (id, profile) => {
 			model.switchAgentProfile(id, profile);
 		},
-		settings: AGENTS_OFF,
-		heldMessages: memoryRecords(),
-		goalJudge: NO_GOAL_JUDGE,
-		engine: engineOn(machineRuntime),
 		folderTrust: {
 			check:
 				trust.check ??
@@ -205,7 +186,7 @@ function wired(
 		server,
 		spawn,
 		respawn,
-		makeDirectory,
+		makePrivateDirectory,
 		askedForShell,
 	};
 }
@@ -223,13 +204,13 @@ function profile(kind: AgentProfileKind): AgentProfile {
 
 describe("launching a Claude Agent", () => {
 	it("runs claude in structured mode under the host, in a directory made for it first", async () => {
-		const { launch, spawn, makeDirectory } = wired();
+		const { launch, spawn, makePrivateDirectory } = wired();
 
 		const result = await launch(profile("claude"), "Claude 1");
 
 		expect(result).toMatchObject({ kind: "started" });
 		const directory = `${HOME}/.devhub/agents-0123456789ab/${AGENT}`;
-		expect(makeDirectory).toHaveBeenCalledWith(directory);
+		expect(makePrivateDirectory).toHaveBeenCalledWith(directory);
 		expect(spawn).toHaveBeenCalledWith(
 			expect.objectContaining({
 				id: AGENT,
@@ -275,7 +256,7 @@ describe("resuming an Agent whose session under an earlier id still runs", () =>
 	);
 
 	it("ends that session before the new one starts, and says so on the log", async () => {
-		const said = vi.spyOn(console, "log").mockImplementation(() => undefined);
+		const said = hushed("log");
 		const { launch, server, spawn } = wired(undefined, { earlier: [LEFT] });
 		spawn.mockImplementation(() => {
 			expect(server.killed).toEqual([LEFT]);
@@ -289,7 +270,6 @@ describe("resuming an Agent whose session under an earlier id still runs", () =>
 		expect(said.mock.calls.flat().join("\n")).toContain(
 			`agent ${AGENT}: ended its earlier session ${LEFT}`,
 		);
-		said.mockRestore();
 	});
 
 	it("leaves what an Agent DevHub has open runs, and what a start afresh finds", async () => {
@@ -308,9 +288,7 @@ describe("resuming an Agent whose session under an earlier id still runs", () =>
 	});
 
 	it("does not start beside one that could not be ended, and says so", async () => {
-		const warned = vi
-			.spyOn(console, "warn")
-			.mockImplementation(() => undefined);
+		hushed("warn");
 		const { launch, server, spawn } = wired(undefined, { earlier: [LEFT] });
 		server.kill = () => Promise.reject(new Error("the server is gone"));
 
@@ -322,7 +300,6 @@ describe("resuming an Agent whose session under an earlier id still runs", () =>
 		expect(reason?.message).toContain("the server is gone");
 		expect(reason?.shown).toContain("終了できなかったため、再開しませんでした");
 		expect(spawn).not.toHaveBeenCalled();
-		warned.mockRestore();
 	});
 });
 
@@ -393,23 +370,13 @@ describe("an Agent whose profile names secrets", () => {
 		);
 	const VALUE = "sk-never-in-a-command";
 	const resolverOf = (value: string | undefined) =>
-		new SecretResolver({
+		resolverWith({
 			store: {
 				label: "file",
 				get: () => Promise.resolve(value),
 				whyAbsent: () => Promise.resolve(undefined),
 				has: () => Promise.resolve(value !== undefined),
 			},
-			// No `op` here: 1Password is refused as missing, never run.
-			op: new OpSource({
-				program: () =>
-					Promise.resolve({
-						kind: "unavailable",
-						configured: "op",
-						lookup: { kind: "path", directories: [] },
-					}),
-			}),
-			rememberUntilQuit: () => [],
 		});
 	const placed = `${HOME}/.devhub/secrets/${AGENT}.OPENAI_API_KEY`;
 	beforeEach(() => {
@@ -423,7 +390,7 @@ describe("an Agent whose profile names secrets", () => {
 		const { launch, spawn } = wired();
 		const result = await launch(withSecret("custom"), "Keyed 1");
 		expect(result).toMatchObject({ kind: "started" });
-		const command = (spawn.mock.calls[0] as unknown as [PtySpec])[0].command;
+		const command = spawn.mock.calls[0][0].command;
 		expect(command).toMatchObject({
 			secrets: { OPENAI_API_KEY: placed },
 		});
@@ -434,8 +401,7 @@ describe("an Agent whose profile names secrets", () => {
 		const { launch, spawn } = wired();
 		const result = await launch(withSecret("claude"), "Keyed 1");
 		expect(result).toMatchObject({ kind: "started" });
-		const command = (spawn.mock.calls[0] as unknown as [PtySpec])[0]
-			.command as {
+		const command = spawn.mock.calls[0][0].command as {
 			readonly env: Readonly<Record<string, string>>;
 		};
 		expect(command.env.DEVHUB_SECRET_READER).toContain(placed);
@@ -491,7 +457,7 @@ describe("an Agent whose profile names secrets", () => {
 
 describe("trust before a GUI Agent's CLI runs", () => {
 	it("asks for it by the name the person sees it under, not its id", async () => {
-		const check = vi.fn(() =>
+		const check = vi.fn((..._asked: unknown[]) =>
 			Promise.resolve({
 				servers: [],
 				leftOut: [],
@@ -502,7 +468,7 @@ describe("trust before a GUI Agent's CLI runs", () => {
 		);
 		const { launch } = wired(undefined, { check });
 		await launch(profile("claude"), "API 500 investigation");
-		const asker = (check.mock.calls[0] as unknown as unknown[])[3];
+		const asker = check.mock.calls[0]![2];
 		expect(asker).toMatchObject({ name: "API 500 investigation" });
 	});
 
@@ -510,13 +476,13 @@ describe("trust before a GUI Agent's CLI runs", () => {
 		const { launch, spawn } = wired(undefined, {
 			check: () =>
 				Promise.reject(
-					new FolderTrustRefused(
+					new Declined(
 						"the repository /srv/api is not trusted, so no Agent was started in /srv/api.",
 					),
 				),
 		});
 		const result = await launch(profile("claude"), "Claude 1");
-		expect(result).toMatchObject({ kind: "failed" });
+		expect(result).toMatchObject({ kind: "failed", code: "declined" });
 		expect(JSON.stringify(result)).toContain("is not trusted");
 		expect(spawn).not.toHaveBeenCalled();
 	});
@@ -530,6 +496,7 @@ describe("trust before a GUI Agent's CLI runs", () => {
 				transport: "stdio" as const,
 				command: "npx",
 				args: ["-y", "@acme/docs"],
+				env: [],
 			},
 		};
 		const { launch, spawn } = wired(undefined, {
@@ -544,9 +511,7 @@ describe("trust before a GUI Agent's CLI runs", () => {
 			report: (said) => reported.push(said),
 		});
 		await launch(profile("claude"), "Claude 1");
-		const args = (
-			spawn.mock.calls[0] as unknown as [{ command: { args: string[] } }]
-		)[0].command.args;
+		const args = spawn.mock.calls[0]![0].command!.args;
 		expect(args).toContain('{"disabledMcpjsonServers":["docs"]}');
 		// A fact to know, naming the Agent; which servers is under it.
 		expect(reported).toEqual([
@@ -563,7 +528,7 @@ describe("trust before a GUI Agent's CLI runs", () => {
 
 describe("launching a Codex Agent", () => {
 	it("runs codex's app-server under the host, after the profile's own arguments", async () => {
-		const { launch, spawn, makeDirectory } = wired();
+		const { launch, spawn, makePrivateDirectory } = wired();
 
 		const result = await launch(profile("codex"), "Claude 1");
 
@@ -581,7 +546,7 @@ describe("launching a Codex Agent", () => {
 			env: {},
 		});
 		const directory = `${HOME}/.devhub/agents-0123456789ab/${AGENT}`;
-		expect(makeDirectory).toHaveBeenCalledWith(directory);
+		expect(makePrivateDirectory).toHaveBeenCalledWith(directory);
 		expect(spawn).toHaveBeenCalledWith(
 			expect.objectContaining({
 				command: {
@@ -604,7 +569,7 @@ describe("launching a Codex Agent", () => {
 
 describe("an Agent that runs the person's own command", () => {
 	it("runs it as it is, with no directory and nothing added", async () => {
-		const { launch, spawn, makeDirectory } = wired();
+		const { launch, spawn, makePrivateDirectory } = wired();
 
 		const result = await launch(profile("custom"), "Mine 1");
 
@@ -619,7 +584,7 @@ describe("an Agent that runs the person's own command", () => {
 			}),
 			expect.anything(),
 		);
-		expect(makeDirectory).not.toHaveBeenCalled();
+		expect(makePrivateDirectory).not.toHaveBeenCalled();
 	});
 
 	it("is of unknown state, says its terminal's title, and is refused what would be queued for it", async () => {

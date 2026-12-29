@@ -59,6 +59,13 @@ function readout(kinds: Record<string, AgentProfileKind>) {
 	return { limits, published, feed };
 }
 
+const w = (usedPercent: number, resetsAt: number) => ({
+	window: "5-hour",
+	durationMinutes: 300,
+	usedPercent,
+	resetsAt,
+});
+
 describe("the usage-limits readout", () => {
 	it("says nothing is known for a CLI no Agent has reported for", () => {
 		expect(new UsageLimits().wire()).toEqual({
@@ -125,12 +132,6 @@ describe("the usage-limits readout", () => {
 		// a later window, or more used of the same one, is what makes a
 		// reading newer.
 		const limits = new UsageLimits();
-		const w = (usedPercent: number, resetsAt: number) => ({
-			window: "5-hour",
-			durationMinutes: 300,
-			usedPercent,
-			resetsAt,
-		});
 		// Windows of one limit are a window apart.
 		const W = 5 * 60 * 60_000;
 		expect(limits.observe("claude", w(40, 2 * W))).toBe(true);
@@ -209,12 +210,6 @@ describe("the usage-limits readout", () => {
 	it("takes resets a moment apart as one window, so a reset said with another fraction or in whole seconds never holds it", () => {
 		const limits = new UsageLimits();
 		const reset = Date.parse("2026-09-28T15:00:00Z");
-		const w = (usedPercent: number, resetsAt: number) => ({
-			window: "5-hour",
-			durationMinutes: 300,
-			usedPercent,
-			resetsAt,
-		});
 		// The stream's whole second, then the endpoint's fractions: more used
 		// is newer whichever says the reset later.
 		expect(limits.observe("claude", w(40, reset))).toBe(true);
@@ -346,8 +341,8 @@ describe("the windows shown", () => {
 		);
 		listen("agent" as AgentId, 1, {
 			type: "usage",
-			usage: { rateLimits: [{ ...week, usedPercent: 25 }] },
-		} as unknown as ConversationEvent);
+			usage: aUsage({ rateLimits: [{ ...week, usedPercent: 25 }] }),
+		});
 		expect(shown(limits)).toEqual(["5-hour", "7-day"]);
 	});
 });

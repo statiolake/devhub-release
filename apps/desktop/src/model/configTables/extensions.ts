@@ -1,6 +1,6 @@
 import { SECRET_REF_FORMS } from "../secretRef.js";
 import { parseRepositoryName } from "../github.js";
-import { parseHostGrants } from "../extensions/capabilities.js";
+import { parseHostGrants, CONTAINERS } from "../extensions/capabilities.js";
 import { settingsFilesWhere, USER_SETTINGS } from "../workspaceSettings.js";
 import {
   setting,
@@ -92,8 +92,7 @@ export const EXTENSIONS = {
           { means: "", example: ["clipboard.read"] },
         ),
         type: "table of host = array of capabilities",
-        means:
-          "リモートのホスト（`local` か SSH ホストの名前。コンテナには `/toolchain` を付ける）で拡張機能の部品に与える、ホストによって危うい capabilities。既定ではなし。",
+        means: `リモートのホスト（\`local\` か SSH ホストの名前。コンテナには \`${CONTAINERS}\` を付ける）で拡張機能の部品に与える、ホストによって危うい capabilities。既定ではなし。`,
         example: { "build-box": ["clipboard.read"] },
       },
       // An extension's settings are the settings tree's, as a server's are.

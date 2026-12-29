@@ -40,6 +40,7 @@
  * something to push.
  */
 
+import type { ConfiguredAgentAction } from "./configTables/agentActions.js";
 import { agentTurnDone } from "./agentStatus.js";
 import type { AgentId } from "./ids.js";
 import type { Agent } from "./agent.js";
@@ -48,17 +49,22 @@ import {
   type AgentActionTrigger,
   type SmartButtonRepository,
 } from "./agentActions.js";
+import { isOneOf } from "./oneOf.js";
 
 /** The triggers an action may be automatic for. See the module comment. */
-export const AUTOMATIC_TRIGGERS: readonly AgentActionTrigger[] = [
+export const AUTOMATIC_TRIGGERS = [
   "commit",
   "push",
   "unresolved_review_comments",
   "ci_failing",
-];
+] as const satisfies readonly AgentActionTrigger[];
 
-export function isAutomaticTrigger(trigger: AgentActionTrigger): boolean {
-  return AUTOMATIC_TRIGGERS.includes(trigger);
+export type AutomaticTrigger = (typeof AUTOMATIC_TRIGGERS)[number];
+
+export function isAutomaticTrigger(
+  trigger: AgentActionTrigger,
+): trigger is AutomaticTrigger {
+  return isOneOf(AUTOMATIC_TRIGGERS, trigger);
 }
 
 /** An Agent, and what its Workspace's repository stands at. */
@@ -68,10 +74,10 @@ export interface AgentAtRepository {
 }
 
 /** An action as far as firing it goes. */
-export interface AutomaticActionChoice {
-  readonly id: string;
-  readonly trigger: AgentActionTrigger;
-}
+export type AutomaticActionChoice = Pick<
+  ConfiguredAgentAction,
+  "id" | "trigger"
+>;
 
 /** One action to send to one Agent, now. */
 export interface AutomaticFiring {

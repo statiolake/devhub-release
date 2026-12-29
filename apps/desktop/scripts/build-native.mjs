@@ -51,7 +51,7 @@ copyFileSync(
 // `devhub-exec-clean`, which starts a program with nothing of its parent's
 // open but stdio, and ties a child to its owner's life (`--die-with`)
 // (`src/main/native/execClean.c`, see `src/main/terminal/cleanSpawn.ts`).
-// Linux and macOS. Without it children are started directly, as before, and
+// Linux and macOS. Without it children are started directly, and
 // a tmux control client can outlive the pty host that started it.
 if (process.platform === "linux" || process.platform === "darwin") {
   try {

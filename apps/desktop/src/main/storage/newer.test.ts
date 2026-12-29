@@ -4,7 +4,11 @@
  * changed meanwhile, the file is as the newer DevHub left it.
  */
 
-import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	aWorkspaceId,
+	aSessionId,
+} from "../../model/ids.testKit.js";
 import {
 	chmodSync,
 	existsSync,
@@ -44,6 +48,7 @@ import { readFolderTrust, writeFolderTrust } from "./folderTrustFile.js";
 import { JsonStateStore } from "./stateStore.js";
 import { flushUnwrittenFiles } from "./unwrittenFiles.js";
 import { hotExitPlace, WRITTEN } from "./written.testKit.js";
+import { taskId } from "../../model/orchestrationIds.js";
 
 const made: string[] = [];
 afterEach(() => {
@@ -107,7 +112,7 @@ const STORES: readonly (readonly [written: string, at: string, Use])[] = [
 			);
 			store.setReviewedAt(5);
 			store.writeThrough();
-			expect(store.foldersHeld().holds({ kind: "task", id: 1 as never })).toBe(
+			expect(store.foldersHeld().holds({ kind: "task", id: taskId(1) })).toBe(
 				true,
 			);
 			return refused;
@@ -131,12 +136,12 @@ const STORES: readonly (readonly [written: string, at: string, Use])[] = [
 	[
 		"2026-12-23/claude-backend.json",
 		"claude-backend.json",
-		records(API_BILLING_RECORDS, {} as never),
+		records(API_BILLING_RECORDS, { since: 1, until: undefined }),
 	],
 	[
 		"2026-12-23/claude-accounts.json",
 		"claude-accounts.json",
-		records(ACCOUNT_RECORDS, {} as never),
+		records(ACCOUNT_RECORDS, { account: "a", since: 1 }),
 	],
 	[
 		"2026-12-23/unsent.json",
@@ -156,7 +161,10 @@ const STORES: readonly (readonly [written: string, at: string, Use])[] = [
 		"session-meta.json",
 		(path) => {
 			const { index, refused } = SessionMetaFile.load(path);
-			index.remember("claude", "s" as never, { description: "d" } as never, {
+			index.remember({
+				kind: "claude",
+				session: aSessionId("s"),
+				meta: { description: "d" },
 				name: "n",
 				named: true,
 			});
@@ -286,7 +294,9 @@ describe("a file of a newer DevHub", () => {
 		});
 		const { refused } = store.load();
 		expect(refused[0]?.summary).toContain("新しい DevHub が書いた");
-		store.append(aWorkspaceId("w1"), [{} as never]);
+		store.append(aWorkspaceId("w1"), [
+			{ n: 1, at: 1, kind: "note", text: "t" },
+		]);
 		store.save(aWorkspaceId("w1"), undefined);
 		expect(readFileSync(log, "utf8")).toBe("{}\n");
 		expect(readFileSync(path, "utf8")).toContain('"version":2');

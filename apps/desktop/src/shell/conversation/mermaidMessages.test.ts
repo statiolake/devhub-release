@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * The diagrams frame and the window that holds it hear only each other
  * (`mermaid.ts`, `mermaidAsk.ts`): a message from another window is not
@@ -5,9 +6,10 @@
  * navigated elsewhere) is a fault, in both directions.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DIAGRAMS_ORIGIN, SHELL_ORIGIN } from "../../model/origins";
-import { fromTheFrame } from "./mermaid";
+import type { DiagramTheme } from "./diagramTheme";
+import { frameDrawer, fromTheFrame } from "./mermaid";
 import { askOf } from "./mermaidAsk";
 
 const frame = {} as Window;
@@ -76,5 +78,18 @@ describe("what the diagrams frame hears", () => {
         parent,
       ),
     ).toThrow("the diagrams frame was asked from https://example.com");
+  });
+});
+
+describe("the diagrams frame", () => {
+  it("that never loads fails a drawing in time, to be tried again", async () => {
+    vi.useFakeTimers();
+    try {
+      const drawn = frameDrawer()("graph TD; a-->b", {} as DiagramTheme);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await drawn).toMatchObject({ ok: false, unloaded: true });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

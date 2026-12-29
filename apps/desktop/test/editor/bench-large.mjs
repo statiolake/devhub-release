@@ -163,8 +163,7 @@ const local = new LocalRuntime();
 const ssh = new SshRuntime({
   host: "bench.example.com",
   controlDirectory: join(scratch, "ssh"),
-  sshPath: join(bin, "ssh"),
-  sshVersion: FAKE_SSH_VERSION,
+  ssh: { path: join(bin, "ssh"), version: FAKE_SSH_VERSION },
   localEnvironment: { ...process.env, SHELL: "/bin/sh" },
   tmux: {
     tool: "tmux",
@@ -492,7 +491,7 @@ async function main() {
     const t = await inPage(`
       const t0 = performance.now();
       probe.open(${JSON.stringify(path)});
-      const done = () => probe.size().lines === ${String(lines)} || /^E|refused|not opened/u.test(probe.message() ?? "");
+      const done = () => probe.size().lines === ${String(lines)} || probe.error() !== undefined || /refused|not opened/u.test(probe.message() ?? "");
       while (!done()) await sleep(0);
       const text = performance.now();
       await frame();
@@ -536,7 +535,7 @@ async function main() {
         await key("x");
         await step(file, runtime, ":w", async () => {
           const ms = await inPage(`
-            return timed(() => probe.ex("w"), () => !probe.buffer().modified || /^E/u.test(probe.message() ?? ""));
+            return timed(() => probe.ex("w"), () => !probe.buffer().modified || probe.error() !== undefined);
           `);
           await written();
           return { ms, note: `main ${mainTime.write.toFixed(0)} ms` };
@@ -618,7 +617,7 @@ async function main() {
 
       await step(file, runtime, ":w", async () => {
         const ms = await inPage(`
-          return timed(() => probe.ex("w"), () => !probe.buffer().modified || /^E/u.test(probe.message() ?? ""));
+          return timed(() => probe.ex("w"), () => !probe.buffer().modified || probe.error() !== undefined);
         `);
         await written();
         return { ms, note: `main ${mainTime.write.toFixed(0)} ms` };

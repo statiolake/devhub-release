@@ -14,9 +14,10 @@
  *   opened where it does not take the window from them.
  */
 
-import type { ModalRequest } from "../../ipc/modals.js";
+import type { OpenModal } from "../../ipc/modals.js";
 import { cloneDirectoryName } from "../../model/projects.js";
 import {
+	errorWords,
 	NamedFailure,
 	namedFailure,
 	withSummary,
@@ -26,10 +27,7 @@ import { noticeOf } from "./notices.js";
 
 export interface SheetActsPorts {
 	/** The sheets that have the keyboard, newest last (`Modals.shown`). */
-	readonly sheets: () => readonly {
-		readonly id: string;
-		readonly request: ModalRequest;
-	}[];
+	readonly sheets: () => readonly Pick<OpenModal, "id" | "request">[];
 	readonly report: (notice: BoardNotice) => void;
 }
 
@@ -117,7 +115,7 @@ export class SheetActs {
 				...wire,
 				// Its title says what was being done and did not come about.
 				code: wire.code === "request_refused" ? "operation_failed" : wire.code,
-				detail: wire.detail ?? wire.summary,
+				detail: errorWords(failure),
 			},
 			words.failed,
 		);

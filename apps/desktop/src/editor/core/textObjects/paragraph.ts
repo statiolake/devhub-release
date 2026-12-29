@@ -63,8 +63,8 @@ export const paragraph = defineTextObject({
         }
       }
       return dir === -1
-        ? { type: "line" as const, startLine: start, endLine: anchorLine }
-        : { type: "line" as const, startLine: anchorLine, endLine: start };
+        ? { type: "line" as const, lines: { start, end: anchorLine } }
+        : { type: "line" as const, lines: { start: anchorLine, end: start } };
     };
 
     if (visual && start !== anchorLine) return extend();
@@ -104,6 +104,6 @@ export const paragraph = defineTextObject({
     // `Vipip` on a single line must not get stuck.
     if (visual && ctx.mode === "visualLine" && start === cursor.head.lineNumber)
       return extend();
-    return { type: "line", startLine: start, endLine: end };
+    return { type: "line", lines: { start, end } };
   },
 });

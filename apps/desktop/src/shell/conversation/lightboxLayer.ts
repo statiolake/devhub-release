@@ -4,6 +4,7 @@
  * 分かりづらい」).
  */
 
+import type { ShellBridge } from "../../ipc/contract";
 import { Listeners } from "../../model/listeners";
 
 type Listener = (open: boolean) => void;
@@ -63,10 +64,9 @@ export function closeTopLightbox(): boolean {
  * when main asks (a Back or a Forward while it is open). Installed once,
  * where a page that draws lightboxes starts.
  */
-export function reportLightboxes(bridge: {
-  readonly lightboxOpen: (open: boolean) => Promise<void>;
-  readonly onCloseLightbox: (listener: () => void) => () => void;
-}): () => void {
+export function reportLightboxes(
+  bridge: Pick<ShellBridge, "lightboxOpen" | "onCloseLightbox">,
+): () => void {
   const stopWatching = watchLightboxes((open) => {
     // Not caught: main not hearing it is Back walking the history under
     // a picture, which nothing here can put right (the page's root

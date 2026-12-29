@@ -14,33 +14,51 @@ import { ConversationActionsProvider } from "./ConversationContext";
 import { EMBED_POLL_MS, isLocalSource } from "./FileEmbed";
 import { Markdown } from "./Markdown";
 import { fakeActions, type FakeActions } from "./surface.testKit";
+import { fakeOf } from "../../model/fake.testKit";
 
 const SVG = (word: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><text>${word}</text></svg>`;
 
 function file(text: string | Uint8Array, signature = "1"): EmbedFileWire {
   return {
-    mediaType: "",
+    // As main types it, by its name's ending (`embedType`).
+    mediaType:
+      typeof text !== "string"
+        ? "image/png"
+        : text.startsWith("<svg")
+          ? "image/svg+xml"
+          : "text/markdown",
     bytes: typeof text === "string" ? new TextEncoder().encode(text) : text,
     signature,
   };
 }
 
 /** Every element is on screen: jsdom lays nothing out. */
-class Observer {
+class Observer implements IntersectionObserver {
+  readonly root = null;
+  readonly rootMargin = "";
+  readonly scrollMargin = "";
+  readonly thresholds = [];
   constructor(private readonly callback: IntersectionObserverCallback) {}
   observe() {
     this.callback(
-      [{ isIntersecting: true } as IntersectionObserverEntry],
-      this as unknown as IntersectionObserver,
+      [
+        fakeOf<IntersectionObserverEntry>("IntersectionObserverEntry", {
+          isIntersecting: true,
+        }),
+      ],
+      this,
     );
   }
+  unobserve() {}
   disconnect() {}
+  takeRecords() {
+    return [];
+  }
 }
 
 beforeEach(() => {
-  globalThis.IntersectionObserver =
-    Observer as unknown as typeof IntersectionObserver;
+  globalThis.IntersectionObserver = Observer;
 });
 afterEach(() => {
   cleanup();
@@ -135,6 +153,26 @@ describe("a file an answer embeds", () => {
     expect(actions.readEmbedFile).not.toHaveBeenCalledWith(
       expect.stringContaining("data.csv"),
     );
+  });
+
+  it("is drawn once it is there: named before it was written, or written anew", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const files: Record<string, EmbedFileWire> = {};
+    draw("![](arch.svg)\n", filesAt(files));
+    const look = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(EMBED_POLL_MS + 10);
+      });
+    await screen.findByText(/がありません/);
+    files["/w/arch.svg"] = file(SVG("one"), "1");
+    await look();
+    expect(await screen.findByRole("img", { name: "SVG 画像" })).toBeVisible();
+    delete files["/w/arch.svg"];
+    await look();
+    expect(await screen.findByText(/がありません/)).toBeVisible();
+    files["/w/arch.svg"] = file(SVG("two"), "2");
+    await look();
+    expect(await screen.findByRole("img", { name: "SVG 画像" })).toBeVisible();
   });
 
   it("is drawn again when the file changes", async () => {

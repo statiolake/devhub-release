@@ -2,6 +2,7 @@
  * What a key press is, apart from which key: the page's rules for all of them.
  */
 
+import { graphemes } from "./graphemes.js";
 import { hostPlatform } from "./keyNotation.js";
 import type { KeyInput } from "./vimKeys.js";
 
@@ -27,9 +28,9 @@ export function pressesControl(key: string): boolean {
   return key === "Enter" || key === " ";
 }
 
-/** Whether a key's name is a function key's: `F1` … `F24`. */
-export function isFunctionKey(name: string): boolean {
-  return /^F\d{1,2}$/u.test(name);
+/** Whether `key` is what a key press types, one character, and not a key's name (`Enter`). */
+export function typesCharacter(key: string): boolean {
+  return graphemes(key).length === 1;
 }
 
 /** Whether what a key press types is one character of ASCII that shows. */
@@ -62,6 +63,16 @@ export function chordKey(event: Pick<KeyInput, "key" | "code">): string {
     : (letterOfCode(event.code)?.toLowerCase() ?? event.key);
 }
 
+/** Whether `event` is on `letter`'s key, with neither Option nor Shift. */
+function onLetter(
+  event: Pick<KeyInput, "key" | "code" | "altKey" | "shiftKey">,
+  letter: string,
+): boolean {
+  return (
+    !event.altKey && !event.shiftKey && chordKey(event).toLowerCase() === letter
+  );
+}
+
 /** Whether `event` is the platform's own chord on `letter`: its Copy (`c`), its Find (`f`). */
 export function platformChord(
   event: Pick<
@@ -70,10 +81,15 @@ export function platformChord(
   >,
   letter: string,
 ): boolean {
-  return (
-    commandHeld(event) &&
-    !event.altKey &&
-    !event.shiftKey &&
-    chordKey(event).toLowerCase() === letter
-  );
+  return commandHeld(event) && onLetter(event, letter);
+}
+
+/** Whether `event` is Control+C, which stops what runs, as in a terminal: on every platform. */
+export function interrupts(
+  event: Pick<
+    KeyInput,
+    "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"
+  >,
+): boolean {
+  return event.ctrlKey && !event.metaKey && onLetter(event, "c");
 }

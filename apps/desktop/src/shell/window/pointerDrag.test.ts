@@ -15,7 +15,6 @@ const ended = vi.fn();
 let button: HTMLButtonElement;
 
 beforeEach(() => {
-  vi.useFakeTimers();
   vi.clearAllMocks();
   button = document.createElement("button");
   // jsdom has no pointer capture.
@@ -29,7 +28,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.useRealTimers();
   button.remove();
 });
 
@@ -64,19 +62,18 @@ it("the click a drag ends in presses nothing, and the one after it does", () => 
   to(40);
   to(11);
   up();
-  fireEvent.click(button);
+  fireEvent.click(button, { detail: 1 });
   expect(moved).toHaveBeenCalledTimes(2);
   expect(ended).toHaveBeenCalledWith("let-go", true);
   expect(pressed).not.toHaveBeenCalled();
-  fireEvent.click(button);
+  fireEvent.click(button, { detail: 1 });
   expect(pressed).toHaveBeenCalledTimes(1);
 });
 
-it("a drag no click followed takes none that comes later", () => {
+it("a click no pointer made is not the drag's: a key presses at once", () => {
   down();
   to(40);
   up();
-  vi.runAllTimers();
   fireEvent.click(button);
   expect(pressed).toHaveBeenCalledTimes(1);
 });
@@ -86,9 +83,8 @@ it("a drag given up with the button still down presses nothing as it comes up", 
   to(40);
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(ended).toHaveBeenCalledWith("given-up", true);
-  vi.runAllTimers();
   up();
-  fireEvent.click(button);
+  fireEvent.click(button, { detail: 1 });
   expect(pressed).not.toHaveBeenCalled();
 });
 
@@ -98,6 +94,6 @@ it("a drag given up whose release is never heard takes no click of the next pres
   fireEvent.keyDown(document.body, { key: "Escape" });
   down();
   up();
-  fireEvent.click(button);
+  fireEvent.click(button, { detail: 1 });
   expect(pressed).toHaveBeenCalledTimes(1);
 });

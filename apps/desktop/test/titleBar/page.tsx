@@ -7,9 +7,7 @@
  */
 
 import { readyWhen } from "./ready";
-import { standing } from "../../src/ipc/standing";
 import { createRoot } from "react-dom/client";
-import type { ShellPageBridge } from "../../src/ipc/contract";
 import type { ChordKeysWire } from "../../src/ipc/window";
 import { ShellPageProvider } from "../../src/shell/ShellPageContext";
 import { TitleBar } from "../../src/shell/components/shell/TitleBar";
@@ -17,6 +15,7 @@ import "../../src/shell/styles/tokens.css";
 import "../../src/shell/styles/windowBackground.css";
 import "../../src/shell/styles/shell.css";
 import "../../src/shell/styles/macos.css";
+import { titleBarBridge } from "./bridge";
 
 const query = new URLSearchParams(location.search);
 const title = query.get("title") ?? "";
@@ -26,23 +25,7 @@ const awake = query.get("awake") !== "0";
 const typed = query.get("keys");
 const keys: ChordKeysWire | undefined =
   typed === null ? undefined : { keys: typed, digits: [] };
-const snapshot = {
-  revision: 1,
-  readiness: "ready",
-  workspaces: [],
-};
-
-window.devhub = {
-  dispatch: async () => ({ kind: "updated", snapshot }),
-  onSnapshot: standing(snapshot),
-  onTheme: () => () => undefined,
-  onAppearance: standing({ titleBar: "shown" }),
-  onWindowTitle: standing(title),
-  onChordKeys: standing(keys),
-  onAgentProfiles: standing({ profiles: [] }),
-  onWorkspacePicker: () => () => undefined,
-  onRepositoryStatus: standing({ workspaces: [] }),
-} as unknown as ShellPageBridge;
+window.devhub = titleBarBridge({ title, keys });
 
 createRoot(document.getElementById("root")!).render(
   <div className="app-shell" data-title-bar="shown">

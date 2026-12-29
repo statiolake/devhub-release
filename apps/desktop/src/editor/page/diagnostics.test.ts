@@ -57,7 +57,7 @@ describe("statusCounts", () => {
       diagnostics: {
         errors: 2,
         warnings: 1,
-        detail: "2 errors, 1 warning, 1 hint",
+        detail: "エラー 2 件、警告 1 件、ヒント 1 件",
       },
     });
   });

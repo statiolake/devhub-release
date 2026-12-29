@@ -16,6 +16,7 @@
  * folder's, which the person trusts, and are not what the question tells.
  */
 
+import type { BuiltContainer } from "./buildLog.js";
 import { isBelow } from "../../model/pathWithin.js";
 import { byCodeUnit } from "../../model/nameOrder.js";
 import { sha256Hex } from "../../model/sha256.js";
@@ -27,6 +28,8 @@ import { CancellationToken, portFailure } from "../terminal/ports.js";
 import { machineScript, whyFailed } from "./machineScript.js";
 import type { ExecLimits, Runtime } from "./runtime.js";
 import { withFolder } from "./worktreeMount.js";
+import { isAbsolutePath } from "../../model/pathNames.js";
+import { STDERR_KEPT } from "../../model/programSaid.js";
 
 export interface DrawnIn {
 	/** The definition's text; `undefined` when it cannot be read. */
@@ -49,7 +52,7 @@ const READ_TIMEOUT_MS = 60_000;
 const LIMITS: ExecLimits = {
 	// Base64, with the paths.
 	stdoutBytes: 2 * ALL_BYTES,
-	stderrBytes: 16 * 1024,
+	stderrBytes: STDERR_KEPT,
 	overflow: {
 		kind: "fail",
 		failure: () =>
@@ -88,7 +91,7 @@ const WORD = /[^\s"'`;&|()<>{}[\],=:]+/gu;
 function* named(
 	text: string,
 	path: string,
-	{ folder, configFile }: { folder: string; configFile: string },
+	{ root: folder, configFile }: Omit<BuiltContainer, "machine">,
 ): Generator<string> {
 	const from = new Set([
 		posix.dirname(path),
@@ -125,7 +128,7 @@ function* named(
 		)
 			continue;
 		// By an absolute path only what is in the folder: `/bin/sh` is the machine's.
-		if (word.startsWith("/")) {
+		if (isAbsolutePath(word)) {
 			const path = posix.normalize(word);
 			if (isBelow(path, folder)) yield path;
 		} else for (const base of from) yield posix.join(base, word);
@@ -188,7 +191,7 @@ export async function drawnIn(
 			files.set(path, sha256Hex(content));
 			const text = content.toString("utf8");
 			if (path === configFile) definition = text;
-			for (const one of named(text, path, { folder, configFile }))
+			for (const one of named(text, path, { root: folder, configFile }))
 				if (!asked.has(one)) {
 					asked.add(one);
 					next.push(one);

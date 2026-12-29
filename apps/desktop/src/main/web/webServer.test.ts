@@ -1,3 +1,5 @@
+import { linesSelected } from "../../model/editorFileAt.js";
+import { wrong } from "../../model/fake.testKit.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import type { AgentId } from "../../model/ids.js";
 import { SETTINGS_HEADINGS } from "../../model/settingsSections.js";
@@ -80,6 +82,8 @@ import { PAGE_CALLS } from "../../ipc/page.js";
 import { PHONE_CALLS } from "../../ipc/phone.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import type { ConversationHandle } from "../agent/conversation/handle.js";
+import { delta, aToolEntry } from "../../model/conversation.testKit.js";
+import { entryId } from "../../model/conversation.js";
 
 /** Main's port to the engine, answered as the engine does: each conversation is empty, at its seventh event. */
 const enginePort = vi.hoisted(() => ({
@@ -138,7 +142,7 @@ let fail: (failure: AppError) => void;
 let push: (channel: string, payload: unknown) => void = () => undefined;
 let palette: ShellPalette | undefined;
 /** What went wrong that the desktop says. */
-const wrong: unknown[] = [];
+const defects: unknown[] = [];
 const conversationEvent = (
 	agentId: AgentId,
 	revision: number,
@@ -171,7 +175,7 @@ beforeEach(() => {
 	drafts.length = 0;
 	ran.length = 0;
 	palette = undefined;
-	wrong.length = 0;
+	defects.length = 0;
 	standing.clear();
 	refuses.clear();
 	read = () => kinds;
@@ -294,7 +298,7 @@ async function start(
 			fail = listener;
 			return () => undefined;
 		},
-		onError: (error) => wrong.push(error),
+		onError: (error) => defects.push(error),
 	});
 	const base = `http://127.0.0.1:${String(server.listening().port)}`;
 	signed = await secretsIn(await signIn(base));
@@ -423,7 +427,7 @@ describe("the web server", () => {
 				expect(error.detail).toContain("ページを再読み込みして");
 			}
 		expect(asked).toEqual([]);
-		expect(wrong).toEqual([]);
+		expect(defects).toEqual([]);
 		// The sign-in stands, and the code is still good for once.
 		const session = `${base}/api/session?${OF_THIS_BUILD}`;
 		expect((await fetch(session, { headers: signed })).status).toBe(200);
@@ -479,10 +483,10 @@ describe("the web server", () => {
 				detail: "DevHub の QR コードを読み取ってサインインしてください。",
 			},
 		});
-		const wrong = await fetch(`${base}/api/events?${OF_THIS_BUILD}`, {
+		const forged = await fetch(`${base}/api/events?${OF_THIS_BUILD}`, {
 			headers: { ...signed, cookie: "devhub_web=wrong" },
 		});
-		expect(wrong.status).toBe(401);
+		expect(forged.status).toBe(401);
 		expect(asked).toEqual([]);
 	});
 
@@ -755,7 +759,7 @@ describe("what a phone may call", () => {
 		expect(await refused.json()).toMatchObject({
 			error: { code: "request_refused", detail: "その Agent はもういません。" },
 		});
-		expect(wrong).toEqual([]);
+		expect(defects).toEqual([]);
 	});
 
 	it("runs on the desktop what only the desktop shows: never refused for coming from a phone", async () => {
@@ -764,7 +768,7 @@ describe("what a phone may call", () => {
 			[
 				LINK_CALLS.openLinkedFile.channel,
 				LINK_CALLS.openLinkedFile.channel,
-				["W", "/w/a.ts", { kind: "lines", from: 1, to: 2 }],
+				["W", "/w/a.ts", linesSelected(1, 2)],
 			],
 			[
 				LINK_CALLS.openOrchestratorFile.channel,
@@ -1140,15 +1144,15 @@ describe("the page's stream", () => {
 			revision: 7,
 			draft: "half a thought",
 		});
-		conversationEvent(anAgentId("A2"), 1, { kind: "x" } as never);
-		conversationEvent(A1, 8, { kind: "y" } as never);
+		conversationEvent(anAgentId("A2"), 1, delta("e", 0, "x"));
+		conversationEvent(A1, 8, delta("e", 0, "y"));
 		expect(await stream.next()).toEqual({
 			channel: "conversation.events",
-			payload: [[A1, 8, { kind: "y" }]],
+			payload: [[A1, 8, delta("e", 0, "y")]],
 		});
 		await stream.close();
 		// On its next stream it says what it has, and is given the rest.
-		conversationEvent(A1, 9, { kind: "z" } as never);
+		conversationEvent(A1, 9, delta("e", 0, "z"));
 		const again = await openStream(base);
 		const rest = await call(
 			base,
@@ -1157,7 +1161,7 @@ describe("the page's stream", () => {
 			{ stream: again.id },
 		);
 		expect(await rest.json()).toEqual({
-			value: { kind: "rest", events: [[A1, 9, { kind: "z" }]] },
+			value: { kind: "rest", events: [[A1, 9, delta("e", 0, "z")]] },
 		});
 		await again.close();
 	});
@@ -1175,7 +1179,7 @@ describe("the page's stream", () => {
 				(await call(base, name, [A1, asked], { stream: stream.id })).status,
 			).toBe(500);
 		// DevHub's own page never asks so: it is a defect, said on the desktop.
-		expect(wrong).toHaveLength(4);
+		expect(defects).toHaveLength(4);
 		await stream.close();
 	});
 
@@ -1193,14 +1197,18 @@ describe("the page's stream", () => {
 			stream: stream.id,
 		});
 		conversationEvent(A1, 8, {
-			kind: "y",
-			bytes: Buffer.from([78, 71]),
-		} as never);
+			type: "entry",
+			entry: aToolEntry({
+				id: entryId("t"),
+				input: { bytes: wrong(Buffer.from([78, 71])) },
+			}),
+		});
 		const events = (await stream.next()).payload as [
-			[string, number, { bytes: unknown }],
+			[string, number, { entry: { input: { bytes: unknown } } }],
 		];
-		expect(events[0][2].bytes).toBeInstanceOf(Uint8Array);
-		expect([...(events[0][2].bytes as Uint8Array)]).toEqual([78, 71]);
+		const { bytes } = events[0][2].entry.input;
+		expect(bytes).toBeInstanceOf(Uint8Array);
+		expect([...(bytes as Uint8Array)]).toEqual([78, 71]);
 		await stream.close();
 	});
 
@@ -1218,7 +1226,7 @@ describe("the page's stream", () => {
 			// The phone reads nothing more: far more than any socket buffer.
 			const big = "x".repeat(256 * 1024);
 			for (let i = 0; i < 200; i += 1)
-				conversationEvent(A1, i, { kind: big } as never);
+				conversationEvent(A1, i, delta("e", 0, big));
 			expect(said).toEqual([
 				expect.stringMatching(
 					/^\[devhub\] web stream .*: closed, .*never dropped$/u,

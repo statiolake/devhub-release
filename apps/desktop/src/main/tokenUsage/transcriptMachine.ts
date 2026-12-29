@@ -29,13 +29,14 @@ import { CancellationToken } from "../terminal/ports.js";
 import type { ExecOverflow, Runtime } from "../runtime/runtime.js";
 import { Refusal } from "../../model/refusal.js";
 import type { TokenSourceState } from "../../model/tokenUsage.js";
+import { STDERR_KEPT } from "../../model/programSaid.js";
 
 /** One CLI's folder on one machine: Claude's config dir, `CODEX_HOME`. */
 export type TranscriptRoot = Pick<TokenSourceState, "machine" | "cli" | "root">;
 
 export interface ListedFile {
 	readonly path: string;
-	readonly size: number;
+	readonly bytes: number;
 	readonly mtimeMs: number;
 }
 
@@ -91,7 +92,7 @@ export function parseListing(output: string): ListedFile[] {
 		if (!match) continue;
 		files.push({
 			path: match[3]!,
-			size: Number(match[1]),
+			bytes: Number(match[1]),
 			mtimeMs: Number(match[2]) * 1000,
 		});
 	}
@@ -132,7 +133,7 @@ export function runtimeTranscriptMachine(runtime: Runtime): TranscriptMachine {
 			cancel: new CancellationToken(),
 			limits: {
 				stdoutBytes: maxBytes,
-				stderrBytes: 16 * 1024,
+				stderrBytes: STDERR_KEPT,
 				overflow,
 			},
 		});

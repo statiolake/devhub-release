@@ -2,12 +2,14 @@
  * The stand-in document for `shell-focus-under-electron.mjs`: a Sidebar
  * with a row and empty space under it, and an Agent with a composer, each a
  * region of the window's real keyboard rules (`shell/window/keyboard.ts`).
+ * Beside them a button that is also dragged by (`shell/window/pointerDrag.ts`).
  */
 
 import {
   installPageKeyboard,
   registerRegion,
 } from "../../src/shell/window/keyboard";
+import { followDrag } from "../../src/shell/window/pointerDrag";
 import type {
   ContentFocusWire,
   KeyboardCheckWire,
@@ -44,3 +46,22 @@ installPageKeyboard({
   onBrowserPageFocus: () => () => undefined,
   documentTookKeys: () => undefined,
 });
+
+/** What became of each press on the pill: `click`, and a drag's end. */
+const heard: string[] = [];
+Object.assign(window, { heard });
+const pill = document.createElement("button");
+pill.id = "pill";
+pill.style.cssText =
+  "position:absolute;left:900px;top:300px;width:200px;height:60px;touch-action:none";
+pill.addEventListener("pointerdown", (event) => {
+  followDrag(event, {
+    on: pill,
+    moved: () => undefined,
+    ended: (how, moved) => {
+      if (moved) heard.push(how);
+    },
+  });
+});
+pill.addEventListener("click", () => heard.push("click"));
+document.body.append(pill);

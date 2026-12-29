@@ -6,7 +6,7 @@
  * to another Workspace, and wants the row to say two things an Agent's row
  * already says: *something is still going there*, and *it finished while you
  * were away*. So the reading is an `AgentStatus` and the mark is an
- * `UnreadReason`, and the Sidebar draws them with the Agents' own
+ * `AgentStatus`, and the Sidebar draws them with the Agents' own
  * `StatusMark` — one vocabulary, not a second one that could drift from it.
  *
  * Only two of the statuses are ever used: `working` while any terminal is
@@ -42,7 +42,7 @@
 import { sameList } from "./sameList.js";
 import type { PageId } from "./pageId.js";
 import type { WorkspaceId } from "./ids.js";
-import type { AgentStatus, UnreadReason } from "./agentStatus.js";
+import type { AgentStatus } from "./agentStatus.js";
 
 /** One terminal, as one round saw it. */
 export interface TerminalPaneObservation {
@@ -62,11 +62,9 @@ export interface TerminalPaneObservation {
 }
 
 /** A terminal with a program in it a close would end. */
-export interface RunningProgram {
-  /** The terminal's id. */
-  readonly terminal: PageId;
-  readonly program: string;
-}
+export type RunningProgram = Required<
+  Pick<TerminalPaneObservation, "id" | "program">
+>;
 
 /** Every terminal of one Workspace, from one round. */
 export interface WorkspaceTerminalObservation {
@@ -78,7 +76,7 @@ export interface WorkspaceTerminalObservation {
 /** A Workspace's terminals, rolled up, in the Agents' types. */
 export interface TerminalActivity {
   readonly status: Extract<AgentStatus, "working" | "idle">;
-  readonly unread: UnreadReason | undefined;
+  readonly unread: AgentStatus | undefined;
 }
 
 export const TERMINALS_IDLE: TerminalActivity = {
@@ -86,10 +84,8 @@ export const TERMINALS_IDLE: TerminalActivity = {
   unread: undefined,
 };
 
-interface PaneState {
-  readonly running: boolean;
+interface PaneState extends TerminalPaneObservation {
   readonly unread: boolean;
-  readonly program: string | undefined;
 }
 
 /**
@@ -119,8 +115,7 @@ export class TerminalPanes {
       const previous = this.panes.get(pane.id);
       const finished = previous?.running === true && !pane.running;
       next.set(pane.id, {
-        running: pane.running,
-        program: pane.program,
+        ...pane,
         unread: onScreen.has(pane.id)
           ? false
           : (previous?.unread ?? false) || finished,
@@ -149,8 +144,8 @@ export class TerminalPanes {
 
   /** The terminals with a program in them a close would end. */
   get programs(): readonly RunningProgram[] {
-    return [...this.panes].flatMap(([terminal, { program }]) =>
-      program === undefined ? [] : [{ terminal, program }],
+    return [...this.panes].flatMap(([id, { program }]) =>
+      program === undefined ? [] : [{ id, program }],
     );
   }
 
@@ -176,8 +171,7 @@ function samePrograms(
   return sameList(
     a,
     b,
-    (one, other) =>
-      one.terminal === other.terminal && one.program === other.program,
+    (one, other) => one.id === other.id && one.program === other.program,
   );
 }
 

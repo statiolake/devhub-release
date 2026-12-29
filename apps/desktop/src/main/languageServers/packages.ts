@@ -34,7 +34,7 @@ import { sha256Hex } from "../../model/sha256.js";
 import type { HostedServer } from "../../model/hostedServer.js";
 import { deliveredDirectory } from "../runtime/machineHome.js";
 import { Listeners } from "../../model/listeners.js";
-import { THIS_MACHINE } from "../../model/machineId.js";
+import { isThisMachine } from "../../model/machineId.js";
 import {
 	existsSync,
 	readFileSync,
@@ -47,6 +47,7 @@ import { join, posix } from "node:path";
 import type { LanguageServerConfig } from "../../model/configTables/editor.js";
 import { deliverArchive, type ArchiveKind } from "../extensions/deliver.js";
 import { type NodeProgram, type ToolchainRuntime } from "../runtime/runtime.js";
+import { safePath } from "../tar.js";
 import { machinePrefix, machineWhere } from "../../model/machineName.js";
 import { joined } from "../../model/japaneseSpacing.js";
 import {
@@ -56,13 +57,7 @@ import {
 	unpackDownload,
 	writeEntries,
 } from "./archive.js";
-import {
-	download,
-	PYPI_INDEX,
-	PYTHON,
-	type PackageFetcher,
-	type PythonPin,
-} from "./fetch.js";
+import { download, PYPI_INDEX, PYTHON, type PythonPin } from "./fetch.js";
 import { LocalRuntime } from "../runtime/local.js";
 import { pipInstall, pythonBin } from "./pip.js";
 import {
@@ -87,9 +82,9 @@ import {
 	readBin,
 	type PlannedPackage,
 } from "./registry.js";
-import { RegistryFeed } from "./registryFeed.js";
+import { RegistryFeed, type RegistryFeedOptions } from "./registryFeed.js";
 import { probeTarget, type PlaceTarget } from "./target.js";
-import { Refusal } from "../../model/refusal.js";
+import { Refusal, reasonIn } from "../../model/refusal.js";
 import { failureText, reasonOf } from "../../model/failure.js";
 import { replaceDirectory, replaceFile } from "../../model/atomicFile.js";
 import { isWithin } from "../../model/pathWithin.js";
@@ -126,10 +121,17 @@ export interface InstalledPackage
 	readonly directory: string;
 }
 
-export interface LanguageServerPackagesOptions {
-	/** `<userData>/devhub/language-servers`. */
-	readonly root: string;
-	readonly fetcher: PackageFetcher;
+/** What the package's own directory says of it (`PACKAGE_MANIFEST`). */
+type PackageManifest = Omit<InstalledPackage, "directory">;
+
+const manifestOf = (
+	{ package: name, version, target }: PackagePlan,
+	registry: string,
+	bins: PackageManifest["bins"],
+): PackageManifest => ({ package: name, version, target, registry, bins });
+
+export interface LanguageServerPackagesOptions
+	extends Pick<RegistryFeedOptions, "root" | "fetcher" | "now" | "log"> {
 	/** npm, to run here (`npm.ts`); asked only for an npm package. */
 	npm(): Promise<NpmProgram>;
 	/** The Python a pypi package runs on; default `PYTHON`. */
@@ -140,8 +142,6 @@ export interface LanguageServerPackagesOptions {
 	readonly local?: PackagePlace;
 	/** How often mason-registry's latest release is asked for (`REGISTRY_CHECK_MS`). */
 	readonly registryCheckEveryMs?: number;
-	now(): Date;
-	log(line: string): void;
 }
 
 /** A package had on a place: installed, and the directory it is in there. */
@@ -179,6 +179,12 @@ export type PackagePlace = Pick<
 	| "resolveProgram"
 >;
 
+/** An installed tree as one gzipped tar, and the tar's digest. */
+interface PackageArchive {
+	readonly sha256: string;
+	readonly tgz: Uint8Array;
+}
+
 export class LanguageServerPackages {
 	readonly #options: LanguageServerPackagesOptions;
 	readonly #lock: PackageLock;
@@ -200,10 +206,7 @@ export class LanguageServerPackages {
 	readonly #attempts = new WeakMap<PackagePlace, Map<string, Attempt>>();
 	#round = 0;
 	readonly #changed = new Listeners<() => void>();
-	readonly #archives = new Map<
-		string,
-		Promise<{ sha256: string; tgz: Uint8Array }>
-	>();
+	readonly #archives = new Map<string, Promise<PackageArchive>>();
 
 	constructor(options: LanguageServerPackagesOptions) {
 		this.#options = options;
@@ -376,7 +379,7 @@ export class LanguageServerPackages {
 			installed,
 			target,
 			directory:
-				place.id === THIS_MACHINE || plan.kind === "golang"
+				isThisMachine(place.id) || plan.kind === "golang"
 					? installed.directory
 					: (await this.deliver(installed, place)).directory,
 		};
@@ -407,10 +410,12 @@ export class LanguageServerPackages {
 		if (!bin.node) return { command: [file, ...rest], delivered: 1 };
 		const node: NodeProgram = await place.nodeProgram();
 		if (node.kind === "unavailable") {
-			throw new Refusal(
-				`実行ファイル ${program} は JavaScript ですが、DevHub の Node がありません: ${node.reason.message}`,
-				`実行ファイル ${program} は JavaScript ですが、DevHub の Node がありません: ${node.reason.shown}`,
+			const { message, shown } = reasonIn(
+				node.reason,
+				(why) =>
+					`実行ファイル ${program} は JavaScript ですが、DevHub の Node がありません: ${why}`,
 			);
+			throw new Refusal(message, shown);
 		}
 		return {
 			command: [node.path, file, ...rest],
@@ -452,14 +457,11 @@ export class LanguageServerPackages {
 		const manifest = join(directory, PACKAGE_MANIFEST);
 		if (existsSync(manifest)) {
 			return {
-				...(JSON.parse(readFileSync(manifest, "utf8")) as Omit<
-					InstalledPackage,
-					"directory"
-				>),
+				...(JSON.parse(readFileSync(manifest, "utf8")) as PackageManifest),
 				directory,
 			};
 		}
-		const said = `${plan.package} ${plan.version} (${plan.target})`;
+		const said = planSaid(plan);
 		try {
 			const record = await replaceDirectory(directory, async (staging) => {
 				let artifacts: LockedArtifact[];
@@ -481,7 +483,11 @@ export class LanguageServerPackages {
 								{ cause: failure },
 							);
 						}
-						writeEntries(join(staging, posix.dirname(one.out)), entries);
+						// The registry's word, held to the package's own folder.
+						writeEntries(
+							join(staging, posix.dirname(safePath(one.out))),
+							entries,
+						);
 					}
 				} else if (plan.kind === "pypi") {
 					const here = await this.target(this.#local);
@@ -517,6 +523,8 @@ export class LanguageServerPackages {
 				} else {
 					throw new Error(`a ${plan.kind} package is not installed here`);
 				}
+				// First: a version that cannot be run is not the one kept.
+				const bins = resolveBins(staging, plan);
 				this.#lock.verifyAndRecord(
 					plan.package,
 					plan.version,
@@ -526,13 +534,7 @@ export class LanguageServerPackages {
 					registry,
 					this.#options.now(),
 				);
-				const record: Omit<InstalledPackage, "directory"> = {
-					package: plan.package,
-					version: plan.version,
-					target: plan.target,
-					registry,
-					bins: resolveBins(staging, plan),
-				};
+				const record = manifestOf(plan, registry, bins);
 				writeFileSync(
 					join(staging, PACKAGE_MANIFEST),
 					`${JSON.stringify(record, null, 2)}\n`,
@@ -575,9 +577,9 @@ export class LanguageServerPackages {
 		place: PackagePlace,
 		registry: string,
 	): Promise<InstalledPackage> {
-		const said = `${plan.package} ${plan.version} (${plan.target})`;
+		const said = planSaid(plan);
 		try {
-			const here = place.id === THIS_MACHINE;
+			const here = isThisMachine(place.id);
 			const base = here
 				? this.#options.root
 				: posix.join(
@@ -591,7 +593,7 @@ export class LanguageServerPackages {
 			const kept = await builtManifest(place, directory, PACKAGE_MANIFEST);
 			if (kept !== undefined)
 				return {
-					...(JSON.parse(kept) as Omit<InstalledPackage, "directory">),
+					...(JSON.parse(kept) as PackageManifest),
 					bins,
 					directory,
 				};
@@ -601,13 +603,7 @@ export class LanguageServerPackages {
 				{ directory, go: posix.join(base, "go") },
 				bins,
 			);
-			const record: Omit<InstalledPackage, "directory"> = {
-				package: plan.package,
-				version: plan.version,
-				target: plan.target,
-				registry,
-				bins,
-			};
+			const record = manifestOf(plan, registry, bins);
 			try {
 				this.#lock.verifyAndRecord(
 					plan.package,
@@ -640,9 +636,7 @@ export class LanguageServerPackages {
 	}
 
 	/** The installed tree as one gzipped tar, by its digest; kept beside it. */
-	archive(
-		installed: InstalledPackage,
-	): Promise<{ sha256: string; tgz: Uint8Array }> {
+	archive(installed: InstalledPackage): Promise<PackageArchive> {
 		return keptUnlessFailed(this.#archives, installed.directory, async () => {
 			const path = `${installed.directory}.tgz`;
 			if (
@@ -697,6 +691,10 @@ function failedWords(
 	};
 }
 
+/** The package a plan installs, as the log and a failure name it. */
+const planSaid = (plan: PackagePlan): string =>
+	`${plan.package} ${plan.version} (${plan.target})`;
+
 /** A failure of `said` (a package at a version for a target), naming it. */
 function about(said: string, failure: unknown): Refusal {
 	const { message, shown } = reasonOf(failure);
@@ -730,10 +728,7 @@ export function resolveBins(
 				throw new PackageRefused(
 					`${plan.package} の実行ファイル ${name} は ${kind} のプログラム (${expression}) ですが、パッケージが pypi のものではありません`,
 				);
-			const made = pythonBin(directory, plan.package, name, kind, target);
-			bin = made.python
-				? { path: made.path, node: false, python: true }
-				: { path: made.path, node: false };
+			bin = pythonBin(directory, plan.package, name, kind, target);
 		} else if (kind === "exec") {
 			bin = { path: posix.normalize(target), node: false };
 		} else if (kind === "node") {

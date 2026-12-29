@@ -12,14 +12,17 @@
 
 import { openAgentIds } from "./openIds.js";
 import { machineOf } from "./workspaceMachines.js";
-import { isThisMachine } from "../../model/machineId.js";
+import { isThisMachine, type AgentOnMachine } from "../../model/machineId.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { Workspace } from "../../model/workspace.js";
 import type { SessionId, AgentId, WorkspaceId } from "../../model/ids.js";
 import type { AgentProfile } from "../../model/agentProfile.js";
 import type { AgentLaunchResult } from "../../model/intents.js";
 import { failureText, reasonOf } from "../../model/failure.js";
-import { seedJournal } from "../agent/conversation/hostCommand.js";
+import {
+	markHostOwner,
+	seedJournal,
+} from "../agent/conversation/hostCommand.js";
 import type { ConversationRegistry } from "../agent/conversation/registry.js";
 import { sessionHistory } from "../agent/conversation/resume.js";
 import {
@@ -29,7 +32,10 @@ import {
 import type { AgentSessions } from "../agent/sessions.js";
 import { signInReason, untilSignInStands } from "../runtime/tailscaleCheck.js";
 import { failureWithoutLinks } from "../../model/withoutLinks.js";
-import { CancellationToken } from "../terminal/ports.js";
+import {
+	type AgentTerminalTarget,
+	CancellationToken,
+} from "../terminal/ports.js";
 import type { AgentLaunchSays } from "./adapters.js";
 import { portRefusal } from "./agentFailure.js";
 import type { AgentHosts, AgentPlace } from "./agentHosts.js";
@@ -44,6 +50,7 @@ export type AgentStartsOptions = Pick<
 	| "locateProfile"
 	| "machineRuntime"
 	| "model"
+	| "owner"
 	| "report"
 >;
 
@@ -122,11 +129,8 @@ export class AgentStarts {
 				await this.#undo(agentId, entry);
 				entry.machine = machine;
 				return this.#startAgent(
-					machine,
-					at.id,
-					agentId,
+					{ machine, agentId, workspaceId: at.id, root: at.root },
 					profile,
-					at.root,
 					entry,
 				);
 			};
@@ -191,20 +195,10 @@ export class AgentStarts {
 
 	/** Start `profile` in the place of the program the Agent's PTY runs. */
 	startAgain(
-		machine: MachineId,
-		workspaceId: WorkspaceId,
-		agentId: AgentId,
+		at: AgentTerminalTarget,
 		profile: AgentProfile,
-		root: string,
 	): Promise<AgentProfile> {
-		return this.#startAgent(
-			machine,
-			workspaceId,
-			agentId,
-			profile,
-			root,
-			undefined,
-		);
+		return this.#startAgent(at, profile, undefined);
 	}
 
 	/**
@@ -288,12 +282,13 @@ export class AgentStarts {
 		const { machine } = entry;
 		this.#hosts.forget(agentId);
 		if (machine === undefined) return;
+		const at = { agentId, machine };
 		if (entry.left) {
-			entry.directory = await this.#hosts.stateDirectory(machine, agentId);
+			entry.directory = await this.#hosts.stateDirectory(at);
 			entry.left = false;
 		}
 		if (entry.session) {
-			await this.#sessions.terminate(machine, agentId);
+			await this.#sessions.terminate(at);
 			entry.session = false;
 		}
 		if (entry.directory !== undefined) {
@@ -311,31 +306,27 @@ export class AgentStarts {
 	 * new one, two CLIs on one conversation. One the model has is an Agent of
 	 * its own. One that cannot be ended refuses it.
 	 */
-	async endEarlier(
-		machine: MachineId,
-		agentId: AgentId,
-		session: SessionId,
-	): Promise<void> {
+	async endEarlier(at: AgentOnMachine, session: SessionId): Promise<void> {
 		const open = openAgentIds(this.#options.model());
 		const earlier = new Set(
 			this.#options
-				.earlierRuns?.(agentId, session)
+				.earlierRuns?.(at.agentId, session)
 				.filter((id) => !open.has(id)),
 		);
 		if (earlier.size === 0) return;
-		for (const { agentId: left } of await this.#sessions.list(machine)) {
+		for (const { agentId: left } of await this.#sessions.list(at.machine)) {
 			if (!earlier.has(left)) continue;
 			try {
-				await this.#sessions.terminate(machine, left);
+				await this.#sessions.terminate({ machine: at.machine, agentId: left });
 			} catch (failure: unknown) {
 				throw new Refusal(
-					`Agent ${agentId} did not go on with session ${session}: it still runs under the Agent's earlier id ${left} on ${machine}, and that could not be ended: ${failureText(failure)}. Ask for it again; DevHub also ends it when it next starts.`,
+					`Agent ${at.agentId} did not go on with session ${session}: it still runs under the Agent's earlier id ${left} on ${at.machine}, and that could not be ended: ${failureText(failure)}. Ask for it again; DevHub also ends it when it next starts.`,
 					"この会話は前のセッションでまだ動いていて、終了できなかったため、再開しませんでした。もう一度試してください。残っているセッションは、DevHub を次に起動したときにも終了します。",
 					{ cause: failure },
 				);
 			}
 			console.log(
-				`[devhub] agent ${agentId}: ended its earlier session ${left} on ${machine}, still running, before it goes on with ${session}`,
+				`[devhub] agent ${at.agentId}: ended its earlier session ${left} on ${at.machine}, still running, before it goes on with ${session}`,
 			);
 		}
 	}
@@ -346,31 +337,26 @@ export class AgentStarts {
 	 * Agent closed meanwhile goes no further than the step it was at.
 	 */
 	async #startAgent(
-		machine: MachineId,
-		workspaceId: WorkspaceId,
-		agentId: AgentId,
+		at: AgentTerminalTarget,
 		configured: AgentProfile,
-		workspaceRoot: string,
 		/**
 		 * Its launch; undefined: it takes the place of the program its PTY
 		 * runs (`startAgain`).
 		 */
 		entry: StartUnderWay | undefined,
 	): Promise<AgentProfile> {
+		const { machine, agentId } = at;
 		const profile =
 			this.#options.locateProfile === undefined
 				? configured
 				: await this.#options.locateProfile(machine, configured);
 		entry?.closed.check();
-		const at = { agentId, machine, root: workspaceRoot };
 		// A CLI DevHub draws the conversation of runs under the host, in
 		// structured mode; the person's own command runs as it is. Everything
 		// else about the session — its markers, its tmux, its Stop — is the
 		// same session.
 		const gui = profile.presentation === "gui";
-		const directory = gui
-			? await this.#hosts.stateDirectory(machine, agentId)
-			: undefined;
+		const directory = gui ? await this.#hosts.stateDirectory(at) : undefined;
 		const cli = await this.#hosts.launched(at, profile, {
 			closed: entry?.closed,
 			ready: async () => {
@@ -380,10 +366,7 @@ export class AgentStarts {
 			},
 		});
 		const spec = {
-			machine,
-			agentId,
-			workspaceId,
-			root: workspaceRoot,
+			...at,
 			command:
 				directory === undefined
 					? this.#hosts.inSession(at, cli)
@@ -406,32 +389,37 @@ export class AgentStarts {
 	 * its CLI does not print of its past.
 	 */
 	async #furnish(
-		{ agentId, machine, root }: AgentPlace,
+		at: AgentPlace,
 		profile: AgentProfile,
 		directory: string,
 		entry: StartUnderWay | undefined,
 	): Promise<void> {
+		const { agentId, machine, root } = at;
 		const runtime = this.#options.machineRuntime(machine);
 		if (entry !== undefined) entry.directory = directory;
-		await runtime.makeDirectory(directory);
-		const resumed = resumedSession(profile.kind, profile.args);
+		await runtime.makePrivateDirectory(directory);
+		await markHostOwner(runtime, directory, this.#options.owner);
+		const resumed = resumedSession(profile);
 		if (resumed === undefined) {
-			const word = resumedWord(profile.kind, profile.args);
+			const word = resumedWord(profile);
 			if (word === undefined) return;
 			throw new Refusal(
 				`Agent ${agentId} did not start: its profile's arguments go on with ${JSON.stringify(word)}, which is no session's id. Take it out of the profile's \`args\`, or put a session's id there.`,
 				`プロファイルの引数が続きから始めるセッションに ${JSON.stringify(word)} を指していますが、これはセッションの ID ではないため、始められませんでした。設定の \`args\` から外すか、セッションの ID にしてください。`,
 			);
 		}
-		await this.endEarlier(machine, agentId, resumed);
+		await this.endEarlier(at, resumed);
 		await seedJournal(
 			runtime,
 			directory,
-			await sessionHistory(runtime, profile, root, resumed),
+			await sessionHistory({ runtime, profile }, root, resumed),
 			// An Agent started already has them where it left them.
 			entry === undefined
 				? []
-				: (this.#options.carriedInto?.(profile.kind, resumed) ?? []),
+				: (this.#options.carriedInto?.({
+						cli: profile.kind,
+						session: resumed,
+					}) ?? []),
 		);
 	}
 }

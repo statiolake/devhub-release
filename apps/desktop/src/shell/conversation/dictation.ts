@@ -34,6 +34,7 @@
  * part with the microphone.
  */
 
+import type { TextSpan } from "../../model/textParts";
 import { clamp } from "../../model/clamp";
 import { VOICE_SAMPLE_RATE } from "../../ipc/voice";
 import {
@@ -46,7 +47,8 @@ import type { AppError } from "../../model/appError";
 import { failureWords, operationFailed } from "../failure";
 import type { CaretText } from "../../model/draft";
 import { sharedEnds } from "../../model/lineDiff";
-import { PRIVACY_SETTINGS } from "../../model/privacyPanes";
+import { privacyPath } from "../../model/privacyPanes";
+import { ringPlace } from "../../model/ringPlace";
 
 export const MICROPHONE_DENIED_TITLE = "マイクへのアクセスが拒否されています。";
 export const VOICE_FAILED_TITLE = "音声入力に失敗しました。";
@@ -73,7 +75,7 @@ export function dictationFailure(
   if (denied) {
     return operationFailed(
       MICROPHONE_DENIED_TITLE,
-      `マイクを開けませんでした。${PRIVACY_SETTINGS} ▸ マイク で DevHub を許可してから再試行してください。`,
+      `マイクを開けませんでした。${privacyPath("マイク")} で DevHub を許可してから再試行してください。`,
       { actions: ["open_microphone_settings"], cause: error },
     );
   }
@@ -84,40 +86,6 @@ export function dictationFailure(
       : failureWords(error),
     { cause: error },
   );
-}
-
-function neverUpsampled(fromRate: number, toRate: number): void {
-  if (fromRate < toRate)
-    throw new Error(`cannot upsample from ${fromRate} Hz to ${toRate} Hz`);
-}
-
-/**
- * `samples` at `fromRate`, at 16 kHz.
- *
- * The microphone runs at whatever the hardware runs at — 48 kHz on a MacBook,
- * 44.1 on many headsets — and Whisper wants 16. Each output sample is the mean
- * of the input samples its interval covers: a box filter, which is enough of
- * a low-pass for speech (whose energy is well under the 8 kHz the new rate
- * keeps) and costs one pass.
- */
-export function downsample(
-  samples: Float32Array,
-  fromRate: number,
-  toRate: number = VOICE_SAMPLE_RATE,
-): Float32Array {
-  if (fromRate === toRate) return samples;
-  neverUpsampled(fromRate, toRate);
-  const ratio = fromRate / toRate;
-  const length = Math.floor(samples.length / ratio);
-  const out = new Float32Array(length);
-  for (let i = 0; i < length; i++) {
-    const start = Math.floor(i * ratio);
-    const end = Math.min(samples.length, Math.floor((i + 1) * ratio));
-    let sum = 0;
-    for (let j = start; j < end; j++) sum += samples[j]!;
-    out[i] = end > start ? sum / (end - start) : 0;
-  }
-  return out;
 }
 
 /** Float samples in [-1, 1] as 16-bit little-endian PCM bytes, clipped. */
@@ -151,7 +119,8 @@ export class StreamingDownsampler {
     private readonly fromRate: number,
     private readonly toRate: number = VOICE_SAMPLE_RATE,
   ) {
-    neverUpsampled(fromRate, toRate);
+    if (fromRate < toRate)
+      throw new Error(`cannot upsample from ${fromRate} Hz to ${toRate} Hz`);
   }
 
   push(samples: Float32Array): Float32Array {
@@ -194,9 +163,7 @@ export function shiftAnchor(before: string, after: string, at: number): number {
  * when the last went in — so whatever was typed since can be allowed for.
  * `start` to `end` is replaced: the selection, the first time; empty after.
  */
-export interface DictationAnchor {
-  readonly start: number;
-  readonly end: number;
+export interface DictationAnchor extends TextSpan {
   readonly text: string;
 }
 
@@ -205,11 +172,7 @@ export function placeDictation(
   text: string,
   anchor: DictationAnchor,
   words: string,
-): {
-  readonly text: string;
-  readonly caret: number;
-  readonly anchor: DictationAnchor;
-} {
+): CaretText & { readonly anchor: DictationAnchor } {
   const start = Math.min(
     text.length,
     shiftAnchor(anchor.text, text, anchor.start),
@@ -265,7 +228,7 @@ export function insertDictation(
 /** The language after `language`, for the label that cycles through them. */
 export function nextLanguage(language: VoiceLanguage): VoiceLanguage {
   const index = VOICE_LANGUAGES.indexOf(language);
-  return VOICE_LANGUAGES[(index + 1) % VOICE_LANGUAGES.length]!;
+  return VOICE_LANGUAGES[ringPlace(index + 1, VOICE_LANGUAGES.length)]!;
 }
 
 export const LANGUAGE_LABELS: Readonly<Record<VoiceLanguage, string>> = {

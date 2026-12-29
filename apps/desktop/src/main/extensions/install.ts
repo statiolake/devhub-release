@@ -31,7 +31,7 @@ import {
 	readFileSync,
 	rmSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 import {
 	manifestRefusal,
 	parseManifest,
@@ -39,6 +39,7 @@ import {
 import {
 	MANIFEST_FILE,
 	type ExtensionManifest,
+	type ExtensionRelease,
 } from "../../model/extensions/manifest.js";
 import { failureText } from "../../model/failure.js";
 import { extensionConflict, type InstalledBeside } from "./checks.js";
@@ -49,7 +50,7 @@ import {
 } from "./installed.js";
 import type { ExtensionLock } from "./lock.js";
 import { readTgz, writeFiles } from "./tgz.js";
-import { credentialsMissing, runGh } from "../shell/ghCli.js";
+import { credentialsMissing, GH_SIGNED_OUT, runGh } from "../shell/ghCli.js";
 import { replaceDirectory, writeFileAtomic } from "../../model/atomicFile.js";
 import { Refusal } from "../../model/refusal.js";
 import { programWhy } from "../../model/programSaid.js";
@@ -67,9 +68,6 @@ const TAG = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/u;
 export type RunGh = (args: readonly string[]) => Promise<ProgramSaid>;
 
 const GH_TIMEOUT_MS = 120_000;
-
-/** How `gh` ends when it is not signed in (`gh help exit-codes`). */
-const GH_SIGNED_OUT = 4;
 
 /**
  * The person's `gh`, run with DevHub's environment. DevHub's words stand where
@@ -125,10 +123,10 @@ export interface InstallEnvironment {
  * unpacked or locked. Throws `InstallRefused`.
  */
 export function validateAsset(
-	repository: string,
-	tag: string,
+	release: ExtensionRelease,
 	files: readonly TarFile[],
 ): ExtensionManifest {
+	const { repository, tag } = release;
 	const manifestFile = files.find((file) => file.path === MANIFEST_FILE);
 	if (manifestFile === undefined) {
 		throw new InstallRefused(
@@ -146,7 +144,7 @@ export function validateAsset(
 	const manifest = parsed.manifest;
 	const paths = new Set(files.map((file) => file.path));
 	for (const [role, part] of Object.entries(manifest.parts)) {
-		if (part !== undefined && !paths.has(part.main.replace(/^\.\//u, ""))) {
+		if (part !== undefined && !paths.has(normalize(part.main))) {
 			throw new InstallRefused(
 				`${repository} ${tag}: ${role} パートのファイル "${part.main}" がアセットにありません`,
 				"invalid",
@@ -164,9 +162,9 @@ export function validateAsset(
 
 export async function installExtension(
 	environment: InstallEnvironment,
-	repository: string,
-	tag: string,
+	release: ExtensionRelease,
 ): Promise<InstalledVersion> {
+	const { repository, tag } = release;
 	if (parseRepositoryName(repository) === undefined) {
 		throw new InstallRefused(notRepositoryName(repository), "invalid");
 	}
@@ -176,7 +174,7 @@ export async function installExtension(
 			"invalid",
 		);
 	}
-	await requireImmutable(environment.gh, repository, tag);
+	await requireImmutable(environment.gh, release);
 	mkdirSync(environment.root, { recursive: true });
 	const scratch = mkdtempSync(join(environment.root, ".download-"));
 	try {
@@ -202,12 +200,11 @@ export async function installExtension(
 		const bytes = new Uint8Array(readFileSync(assetPath));
 		await verifyAttestation(
 			environment.gh,
-			repository,
-			tag,
+			release,
 			assetPath,
 			sha256Hex(bytes),
 		);
-		return await install(environment, repository, tag, bytes);
+		return await install(environment, release, bytes);
 	} finally {
 		rmSync(scratch, { recursive: true, force: true });
 	}
@@ -220,9 +217,9 @@ export async function installExtension(
  */
 async function requireImmutable(
 	gh: RunGh,
-	repository: string,
-	tag: string,
+	release: ExtensionRelease,
 ): Promise<void> {
+	const { repository, tag } = release;
 	const path = `repos/${repository}/releases/tags/${tag}`;
 	const result = await gh(["api", path]);
 	if (result.code !== 0) {
@@ -231,9 +228,9 @@ async function requireImmutable(
 			"gh",
 		);
 	}
-	let release: unknown;
+	let answered: unknown;
 	try {
-		release = JSON.parse(result.stdout) as unknown;
+		answered = JSON.parse(result.stdout) as unknown;
 	} catch {
 		throw new InstallRefused(
 			`${repository} ${tag}: リリースについての GitHub の応答を JSON として読めませんでした。`,
@@ -241,8 +238,8 @@ async function requireImmutable(
 		);
 	}
 	if (
-		!isRecord(release) ||
-		(release as { immutable?: unknown }).immutable !== true
+		!isRecord(answered) ||
+		(answered as { immutable?: unknown }).immutable !== true
 	) {
 		throw new InstallRefused(
 			`${repository} ${tag} はイミュータブルリリースではないため、アセットが置き換えられる可能性があります: DevHub がインストールするのはイミュータブルリリースだけです。作者が ${repository} のリリースのイミュータビリティをオンにし、新しいリリースを公開する必要があります。`,
@@ -271,11 +268,11 @@ interface AttestedStatement {
  */
 async function verifyAttestation(
 	gh: RunGh,
-	repository: string,
-	tag: string,
+	release: ExtensionRelease,
 	assetPath: string,
 	sha256: string,
 ): Promise<void> {
+	const { tag, repository } = release;
 	const result = await gh([
 		"release",
 		"verify-asset",
@@ -355,12 +352,12 @@ async function verifyAttestation(
 
 async function install(
 	environment: InstallEnvironment,
-	repository: string,
-	tag: string,
+	release: ExtensionRelease,
 	bytes: Uint8Array,
 ): Promise<InstalledVersion> {
+	const { repository, tag } = release;
 	const sha256 = sha256Hex(bytes);
-	const checked = environment.lock.check(repository, tag, sha256);
+	const checked = environment.lock.check(release, sha256);
 	if (checked.kind === "moved") {
 		throw new InstallRefused(checked.message, "moved");
 	}
@@ -373,7 +370,7 @@ async function install(
 			"invalid",
 		);
 	}
-	const manifest = validateAsset(repository, tag, files);
+	const manifest = validateAsset(release, files);
 	const conflict = extensionConflict(
 		repository,
 		manifest,
@@ -381,7 +378,7 @@ async function install(
 	);
 	if (conflict !== undefined)
 		throw new InstallRefused(`${repository} ${tag}: ${conflict}`, "conflict");
-	const directory = versionDirectory(environment.root, repository, tag, sha256);
+	const directory = versionDirectory(environment.root, release, sha256);
 	if (!existsSync(join(directory, MANIFEST_FILE))) {
 		await replaceDirectory(directory, (staging) => {
 			writeFiles(staging, files);

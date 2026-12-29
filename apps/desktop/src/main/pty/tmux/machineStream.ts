@@ -6,9 +6,11 @@
  * their keys back, with no round trip through main.
  *
  * - Output is tmux's `%output %N`, routed by pane to DevHub's id for the
- *   PTY (the window's `@devhub-pty`). A pane nothing watches is switched
- *   off (`refresh-client -A %N:off`): an Agent writing in a Workspace
- *   nobody looks at costs nothing on the wire.
+ *   PTY (the window's `@devhub-pty`). A pane nothing watches is paused for
+ *   this client (`refresh-client -A %N:pause`): an Agent writing in a
+ *   Workspace nobody looks at costs nothing on the wire. Never `off`: with
+ *   every client's output off, tmux stops reading the pane, and its program
+ *   stands still at its next write.
  * - A watch starts with a snapshot (`restore.ts`): the pane's state and its
  *   capture, read in order on this one connection, so the output that came
  *   before the capture's answer is in it and is dropped, and what came after
@@ -17,12 +19,14 @@
  *   moment it happens, for a PTY kept after its exit; one that goes with
  *   its program is its window closing (`%window-close`).
  * - A pane that writes faster than it is read is paused by tmux
- *   (`pause-after`): it is continued, and its watchers told to resync.
+ *   (`pause-after`): while it is watched it is continued, and its watchers
+ *   told to resync.
  *
  * Never a layout of tmux's: every window is the size DevHub gives it
  * (`window-size manual`), and nothing of tmux's is drawn.
  */
 
+import type { GridSize } from "../../../model/geometry.js";
 import { ptyGone } from "../../terminal/ports.js";
 import { ptyIdWritten, type PtyId } from "../../../model/ptyId.js";
 import { joinBytes } from "../../../model/joinBytes.js";
@@ -47,7 +51,6 @@ import {
 import type {
 	PtyEvent,
 	PtyInput,
-	PtySize,
 	PtySnapshot,
 	PtyStream,
 	PtyWatch,
@@ -56,6 +59,7 @@ import { captureWords, paneSnapshot, PANE_STATE_FIELDS } from "./restore.js";
 import { sendsFor, filledIn } from "./input.js";
 import type { PageFacts } from "../../../model/pageLabel.js";
 import { FIELD_SEPARATOR } from "../../terminal/command.js";
+import { resizeWindow } from "../../terminal/tmuxWords.js";
 
 /** The control client's child, on pipes (`ptyHost/host.ts` starts it). */
 export interface StreamProcess {
@@ -70,7 +74,7 @@ export interface MachineStreamOptions {
 	/** It ended: tmux exited, the session ended, or the connection did. */
 	readonly ended: (reason: string) => void;
 	/** Seconds behind before tmux pauses a pane (`pause-after`). */
-	readonly pauseAfter?: number;
+	readonly pauseAfterSeconds?: number;
 	/** Something tmux said that DevHub did not ask for: never dropped. */
 	readonly anomaly: (text: string) => void;
 }
@@ -107,7 +111,10 @@ interface PaneWatcher {
 	after: Uint8Array[] | undefined;
 }
 
-type Reply = { readonly ok: boolean; readonly lines: readonly string[] };
+type Reply = Pick<
+	Extract<ControlEvent, { readonly type: "reply" }>,
+	"ok" | "lines"
+>;
 
 export class TmuxMachineStream implements PtyStream {
 	readonly #o: MachineStreamOptions;
@@ -168,7 +175,7 @@ export class TmuxMachineStream implements PtyStream {
 			if (watchers.size > 0 || this.#watchers.get(id) !== watchers) return;
 			this.#watchers.delete(id);
 			const still = this.#byId.get(id);
-			if (still !== undefined) void this.#output(still.pane, false);
+			if (still !== undefined) void this.#output(still.pane, "pause");
 		};
 		try {
 			const snapshot = await this.#snapshot(placed.pane, watcher);
@@ -218,18 +225,12 @@ export class TmuxMachineStream implements PtyStream {
 		return this.#ended || this.#went.has(id);
 	}
 
-	resize(id: PtyId, size: PtySize): Promise<void> {
+	resize(id: PtyId, size: GridSize): Promise<void> {
 		const placed = this.#byId.get(id);
 		if (placed === undefined || this.#ended) return Promise.resolve();
-		return this.#command([
-			"resize-window",
-			"-t",
-			`@${String(placed.window)}`,
-			"-x",
-			String(size.cols),
-			"-y",
-			String(size.rows),
-		]).then(() => undefined);
+		return this.#command(resizeWindow(`@${String(placed.window)}`, size)).then(
+			() => undefined,
+		);
 	}
 
 	/** Detach and end. */
@@ -248,7 +249,7 @@ export class TmuxMachineStream implements PtyStream {
 		await this.#command([
 			"refresh-client",
 			"-f",
-			`pause-after=${String(this.#o.pauseAfter ?? 2)}`,
+			`pause-after=${String(this.#o.pauseAfterSeconds ?? 2)}`,
 		]);
 		await this.#command([
 			"refresh-client",
@@ -300,8 +301,14 @@ export class TmuxMachineStream implements PtyStream {
 					this.#byPane.set(pane, id);
 					this.#byWindow.set(window, id);
 					if (before === undefined && !this.#watchers.has(id))
-						void this.#output(pane, false);
-					if (before === undefined) this.#tell({ kind: "placed", id });
+						void this.#output(pane, "pause");
+					if (before === undefined) {
+						// An id is used again (a page brought back, an Agent started
+						// again): what was said of the one that went is not of this.
+						this.#went.delete(id);
+						this.#exited.delete(id);
+						this.#tell({ kind: "placed", id });
+					}
 				}
 				for (const [id, placed] of [...this.#byId]) {
 					if (seen.has(id)) continue;
@@ -315,21 +322,25 @@ export class TmuxMachineStream implements PtyStream {
 	}
 
 	/** Its output to this client, or not: only what someone watches comes. */
-	async #output(pane: TmuxId, on: boolean): Promise<void> {
-		await this.#command([
+	async #output(pane: TmuxId, to: "pause" | "continue"): Promise<void> {
+		const reply = await this.#command([
 			"refresh-client",
 			"-A",
-			`%${String(pane)}:${on ? "on" : "off"}`,
+			`%${String(pane)}:${to}`,
 		]);
+		if (!reply.ok && !this.#ended)
+			this.#o.anomaly(
+				`tmux did not ${to} pane %${String(pane)}: ${reply.lines.join(" ")}`,
+			);
 	}
 
 	async #snapshot(pane: TmuxId, watcher: PaneWatcher): Promise<PtySnapshot> {
 		watcher.syncing = true;
 		watcher.after = undefined;
 		const target = `%${String(pane)}`;
-		// Switched on in the same order as the reads: output from here on
+		// Continued in the same order as the reads: output from here on
 		// comes, and what came before the capture's answer is in it.
-		void this.#output(pane, true);
+		void this.#output(pane, "continue");
 		const state = await this.#command([
 			"display-message",
 			"-p",
@@ -373,12 +384,9 @@ export class TmuxMachineStream implements PtyStream {
 			}
 			case "pause": {
 				const id = this.#byPane.get(event.pane);
-				void this.#command([
-					"refresh-client",
-					"-A",
-					`%${String(event.pane)}:continue`,
-				]);
-				if (id !== undefined) this.#emit(id, { kind: "resync", id });
+				if (id === undefined || !this.#watchers.has(id)) return;
+				void this.#output(event.pane, "continue");
+				this.#emit(id, { kind: "resync", id });
 				return;
 			}
 			case "window-add":
@@ -467,7 +475,7 @@ export class TmuxMachineStream implements PtyStream {
 		if (this.#byWindow.get(placed.window) === id)
 			this.#byWindow.delete(placed.window);
 		if (this.#exited.delete(id)) return;
-		this.#emit(id, { kind: "exited", id, exit: {} });
+		this.#emit(id, { kind: "exited", id, exit: { code: null, signal: null } });
 	}
 
 	/** Said to the subscribers only: nothing a view of the PTY draws. */

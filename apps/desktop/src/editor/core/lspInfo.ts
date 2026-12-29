@@ -5,7 +5,7 @@
 
 import { columns } from "./columns";
 import type { LspInfoView } from "./context";
-import { ADD_SERVER } from "./languageFeatures";
+import { ADD_SERVER, SERVER_INFO } from "./languageFeatures";
 
 /** `:lsp info` with no server anywhere and nothing keeping one away. */
 export const NO_LANGUAGE_SERVERS = `このワークスペースには言語サーバーが設定されていません。:${ADD_SERVER} で、このファイルの言語のものを設定に追加できます`;
@@ -74,4 +74,4 @@ export function lspInfoText(view: LspInfoView): string {
  * The output buffer `:lsp info` writes: the page keeps it up to date while
  * it is open (`controller.ts`, `refreshOutput`).
  */
-export const LSP_INFO = ":lsp info";
+export const LSP_INFO = `:${SERVER_INFO}`;

@@ -37,6 +37,7 @@
 
 import { limitLength } from "../../model/amounts.js";
 import { doctypeApart } from "../../model/htmlPolicy.js";
+import { MODIFIER_KEYS } from "../../model/vimKeys.js";
 import { servedTypeOf } from "../contentTypes.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -51,6 +52,7 @@ import {
 } from "../../ipc/webFrames.js";
 import { failureText } from "../../model/failure.js";
 import { electron } from "../electron.js";
+import { documentsHeld } from "../pageDocument.js";
 import { answerCalls, pageIpc } from "../pageIpc.js";
 import { builtPath } from "./appRoot.js";
 import { PAGE_REQUEST_TIMEOUT_MS } from "../../ipc/extensionHost.js";
@@ -155,6 +157,7 @@ export const FRAME_SCRIPT = `(() => {
       requestAnimationFrame(() => delete root.dataset.recoloring);
     }
   });
+  const modifiers = ${JSON.stringify([...MODIFIER_KEYS])};
   let escaped = false;
   window.addEventListener("keydown", (event) => {
     const plain = !event.metaKey && !event.altKey && !event.shiftKey;
@@ -169,7 +172,7 @@ export const FRAME_SCRIPT = `(() => {
       escaped = true;
       return;
     }
-    if (!["Shift", "Control", "Alt", "Meta"].includes(event.key)) escaped = false;
+    if (!modifiers.includes(event.key)) escaped = false;
   }, true);
   const described = (value) =>
     value instanceof Error
@@ -226,6 +229,16 @@ const waiting = new Map<
 	}
 >();
 let nextRead = 1;
+/** The frames of a page's document go as it ends. */
+const heldBy = documentsHeld((page) => {
+	const { session } = page;
+	return () => {
+		for (const [each, frame] of registered)
+			if (frame.page === page) forget(each, session);
+		for (const [id, one] of waiting)
+			if (one.contents === page) one.done({ id, error: FRAME_GONE });
+	};
+});
 
 /** Whether `url` is a frame `contents` registered (a navigation it may make). */
 export function isFrameOf(
@@ -340,11 +353,8 @@ export function installWebFrames(): void {
 		register: (page, token, theme) => {
 			if (registered.has(token))
 				throw new Error(`frame ${token} is registered already`);
-			const { session } = page;
 			registered.set(token, { page, theme });
-			page.once("destroyed", () => {
-				unregister(page, token, session);
-			});
+			heldBy(page);
 		},
 		unregister: (page, token) => {
 			unregister(page, token, page.session);

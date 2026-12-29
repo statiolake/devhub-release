@@ -29,7 +29,7 @@ export function sourceWith(
 		rate: () => rate,
 		items: new GitHubItemKeeper(),
 		linked: () => [],
-		token: () => Promise.resolve({ token: "t" }),
+		token: () => Promise.resolve({ kind: "token" as const, token: "t" }),
 		rest: UNANSWERED,
 		pace: { after },
 		polled: () => undefined,
@@ -55,7 +55,7 @@ export function freshnessWith(
 ): GitHubFreshness {
 	return new GitHubFreshness({
 		stands: () => undefined,
-		token: () => Promise.resolve({ token: "t" }),
+		token: () => Promise.resolve({ kind: "token" as const, token: "t" }),
 		boards: () => [],
 		refresh: () => Promise.resolve(),
 		wake: () => undefined,

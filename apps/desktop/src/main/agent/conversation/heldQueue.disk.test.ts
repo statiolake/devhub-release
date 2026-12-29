@@ -1,5 +1,6 @@
 /** A disk that refuses what became of a held message, once its line is written. */
 
+import { hushed } from "../../../model/console.testKit.js";
 import { HandClock } from "../../../model/clock.testKit.js";
 import { agentIdWritten } from "../../../model/ids.js";
 import { anAgentId } from "../../../model/ids.testKit.js";
@@ -36,7 +37,7 @@ const said = (host: FakeHost) =>
 
 /** A conversation whose disk refuses once a message is written, until `mended`. */
 async function onAFullDisk() {
-	vi.spyOn(console, "error").mockImplementation(() => undefined);
+	hushed("error");
 	const file = heldFile();
 	const clock = new HandClock(1_800_000_000_000);
 	const disk = { full: true };
@@ -110,6 +111,7 @@ it("a record that could not be written is not taken for kept: set again, it is w
 		called: "",
 		lost: "",
 		id: agentIdWritten,
+		written: (id: string) => id,
 		decode: (value: unknown) => value,
 	};
 	const { records } = AgentRecords.load(

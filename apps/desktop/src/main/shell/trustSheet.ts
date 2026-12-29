@@ -5,7 +5,7 @@
  * Each Agent about to start puts a question of its own in the one register
  * (`askTrust`, `questions/questions.ts`), and it stands there for as long as
  * the start waits: who waits for the person's trust is read from the register
- * (`waitsForTrust`) and kept nowhere else.
+ * (`trustAwaited`) and kept nowhere else.
  *
  * All that stand are drawn on one sheet (`TrustSheet`, the picker page's
  * `trust-review`). A question put while the sheet is up joins it as more
@@ -27,6 +27,7 @@
  * question's word without rows trusts nothing.
  */
 
+import type { Mutable } from "../../model/mutable.js";
 import type { AgentId } from "../../model/ids.js";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
@@ -45,10 +46,17 @@ import {
 	type TrustReply,
 	type TrustRequest,
 } from "../trust/folderTrust.js";
-import type { Questions, StandingQuestion } from "../questions/questions.js";
+import {
+	answeredInWindow,
+	type Questions,
+	type StandingQuestion,
+} from "../questions/questions.js";
 import type { Modals } from "./modals.js";
 
-const ONLY_ON_THE_SHEET = `信頼するかどうかの質問には pane answer では答えられません。答えるのはマスターで、DevHub のウインドウに出ている質問「${TRUST_HEADING}」で、信頼するものを選んで答えます。`;
+const ONLY_ON_THE_SHEET = answeredInWindow(
+	"信頼するかどうかの質問",
+	`「${TRUST_HEADING}」で、信頼するものを選んで`,
+);
 
 /** Put what `request` needs trusted to the person, and wait for what became of it. */
 export async function askTrust(
@@ -95,14 +103,14 @@ function itemName(item: TrustItem): string {
 		: `MCP サーバー ${item.server.name}`;
 }
 
-/** Whether Agent `agentId`'s start waits for the person's trust now. */
-export function waitsForTrust(
+/** The question of trust Agent `agentId`'s start waits for now. */
+export function trustAwaited(
 	questions: Pick<Questions, "standing">,
 	agentId: AgentId,
-): boolean {
+): StandingQuestion | undefined {
 	return questions
 		.standing()
-		.some(
+		.find(
 			({ trust }) =>
 				trust?.asker.waits === "agent" && trust.asker.agentId === agentId,
 		);
@@ -254,7 +262,9 @@ export class TrustSheet {
 function entriesOf(asked: readonly TrustQuestion[]): readonly TrustEntry[] {
 	const entries = new Map<
 		string,
-		{ item: TrustItem; readonly requesters: TrustAsker[] }
+		Mutable<Pick<TrustEntry, "item">> & {
+			readonly requesters: TrustAsker[];
+		}
 	>();
 	for (const { trust } of asked) {
 		const { asker, items } = trust;

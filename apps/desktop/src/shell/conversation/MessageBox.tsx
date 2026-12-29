@@ -16,6 +16,7 @@
  * answer when the task asks, an instruction otherwise).
  */
 
+import { IconButton } from "../components/IconButton";
 import { goOnAt } from "../fieldCaret";
 import { busyMarks } from "../components/busyMarks";
 import type { WorkspaceId } from "../../model/ids";
@@ -27,9 +28,8 @@ import {
   type ReactNode,
   type TextareaHTMLAttributes,
 } from "react";
-import type { SentImage } from "../../model/conversation";
 import { PICTURE_KINDS } from "../../model/pictures";
-import { Attachments } from "./attachedImages";
+import { Attachments, type AttachedPictures } from "./attachedImages";
 import { DictationWaveform } from "./DictationWaveform";
 import {
   DictationControls,
@@ -41,7 +41,7 @@ import { pressFocusesField } from "./fieldClick";
 import { PictureIcon, SendIcon } from "./icons";
 import { useMessageKeys } from "./messageKeys";
 import { submitKeys } from "../../editor/page/personKeymap";
-import { useDropInput } from "../pageDrops/registry";
+import { useDropInput, type DropInput } from "../pageDrops/registry";
 import { Refusal } from "../../model/refusal";
 import { named } from "../components/named";
 
@@ -75,13 +75,7 @@ export function MessageBox({
    * a paste or a drop attaches nothing.
    */
   readonly pictures?:
-    | {
-        readonly images: readonly SentImage[];
-        readonly attach: (files: readonly File[]) => void;
-        readonly remove: (image: SentImage) => void;
-        /** What is said of those that are not kept with the draft. */
-        readonly notKept: readonly string[];
-      }
+    | (AttachedPictures & Required<Pick<DropInput, "attach">>)
     | undefined;
   readonly label: string;
   readonly placeholder: string;
@@ -230,15 +224,14 @@ export function MessageBox({
               shows this; the window attaches by paste and drop. */}
           {pictures === undefined ? null : (
             <>
-              <button
-                type="button"
-                className="mac-icon-button conversation-attach-picture"
-                {...named("画像を添付")}
+              <IconButton
+                className="conversation-attach-picture"
+                label="画像を添付"
                 disabled={refused}
-                onClick={() => picker.current?.click()}
+                onPress={() => picker.current?.click()}
               >
                 <PictureIcon />
-              </button>
+              </IconButton>
               <input
                 ref={picker}
                 type="file"
@@ -259,8 +252,7 @@ export function MessageBox({
             type="button"
             className="mac-button conversation-send"
             data-kind={refused || !canSend ? undefined : "primary"}
-            aria-label={sendLabel}
-            title={withKeys(sendLabel, submitKeys())}
+            {...named(sendLabel, withKeys(sendLabel, submitKeys()))}
             {...busyMarks(busy)}
             disabled={refused || !canSend}
             onClick={onSend}

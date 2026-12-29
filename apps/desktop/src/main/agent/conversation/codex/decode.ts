@@ -29,6 +29,7 @@
  * past, it reports — never silently.
  */
 
+import { Place } from "../../../../model/place.js";
 import { listedId } from "../sessionReading.js";
 import type { SessionId } from "../../../../model/ids.js";
 import { programSaid, quotedStart } from "../../../../model/programSaid.js";
@@ -43,6 +44,7 @@ import type { WarningNotification } from "./protocol/v2/WarningNotification.js";
 import type { TurnPlanUpdatedNotification } from "./protocol/v2/TurnPlanUpdatedNotification.js";
 import type { TurnPlanStep } from "./protocol/v2/TurnPlanStep.js";
 import type { Turn } from "./protocol/v2/Turn.js";
+import type { ToolRequestUserInputOption } from "./protocol/v2/ToolRequestUserInputOption.js";
 import type { ToolRequestUserInputQuestion } from "./protocol/v2/ToolRequestUserInputQuestion.js";
 import type { ToolRequestUserInputParams } from "./protocol/v2/ToolRequestUserInputParams.js";
 import type { TokenUsageBreakdown } from "./protocol/v2/TokenUsageBreakdown.js";
@@ -83,6 +85,7 @@ import {
 	formFields,
 	type Elicitation,
 	type Remember,
+	REMEMBERS,
 } from "../elicitation.js";
 import type { AgentGoal, GoalStatus } from "../../../../model/goal.js";
 import { usageWindow, type UsageWindow } from "../../../../model/usage.js";
@@ -123,38 +126,45 @@ export function decodeLine(r: Reader, line: string): CodexMessage {
 		value = JSON.parse(line);
 	} catch (error) {
 		return r.fail(
-			"line",
+			Place.of("line"),
 			`JSON, got ${quotedStart(line)} (${failureText(error)})`,
 		);
 	}
-	const o = r.fields(value, "message");
+	const o = r.fields(value, Place.of("message"));
 	if ("method" in o) {
-		const method = r.string(o, "method", "message");
+		const method = r.string(o, "method", Place.of("message"));
 		const params = o["params"];
 		return "id" in o
-			? { kind: "request", id: r.rpcId(o, "id", "message"), method, params }
+			? {
+					kind: "request",
+					id: r.rpcId(o, "id", Place.of("message")),
+					method,
+					params,
+				}
 			: { kind: "notification", method, params };
 	}
 	if ("error" in o) {
-		const error = r.fields(o["error"], "message.error");
-		const id = o["id"] === null ? null : r.rpcId(o, "id", "message");
+		const error = r.fields(o["error"], Place.of("message.error"));
+		const id = o["id"] === null ? null : r.rpcId(o, "id", Place.of("message"));
 		return {
 			kind: "error",
 			id,
-			code: r.number(error, "code", "message.error"),
-			message: programSaid(r.string(error, "message", "message.error")),
+			code: r.number(error, "code", Place.of("message.error")),
+			message: programSaid(
+				r.string(error, "message", Place.of("message.error")),
+			),
 			data: r.json(error, "data"),
 		};
 	}
 	if ("result" in o) {
 		return {
 			kind: "response",
-			id: r.rpcId(o, "id", "message"),
+			id: r.rpcId(o, "id", Place.of("message")),
 			result: o["result"],
 		};
 	}
 	return r.fail(
-		"message",
+		Place.of("message"),
 		`a request, notification or response, got ${quotedStart(line)}`,
 	);
 }
@@ -166,10 +176,10 @@ export type Initialized = Pick<InitializeResponse, "userAgent">;
 
 /** `initialize`'s answer. A user agent DevHub cannot read only leaves the version unsaid. */
 export function initializeResponse(r: Reader, value: unknown): Initialized {
-	const o = r.fields(value, "result");
+	const o = r.fields(value, Place.of("result"));
 	return {
 		userAgent: r.tolerant(
-			() => r.string(o, "userAgent", "result"),
+			() => r.string(o, "userAgent", Place.of("result")),
 			() => "",
 		),
 	};
@@ -188,16 +198,20 @@ export type AccountReading = {
 };
 
 export function accountResponse(r: Reader, value: unknown): AccountReading {
-	const o = r.fields(value, "result");
+	const o = r.fields(value, Place.of("result"));
 	const given = o["account"];
 	const account =
 		given === null || given === undefined
 			? null
-			: r.string(r.fields(given, "result.account"), "type", "result.account");
+			: r.string(
+					r.fields(given, Place.of("result.account")),
+					"type",
+					Place.of("result.account"),
+				);
 	return {
 		account,
 		onPlan: account === "chatgpt",
-		requiresOpenaiAuth: r.boolean(o, "requiresOpenaiAuth", "result"),
+		requiresOpenaiAuth: r.boolean(o, "requiresOpenaiAuth", Place.of("result")),
 	};
 }
 
@@ -220,7 +234,7 @@ export type ThreadFacts = Pick<
 	readonly ephemeral: boolean;
 };
 
-function thread(r: Reader, value: unknown, path: string): ThreadFacts {
+function thread(r: Reader, value: unknown, path: Place): ThreadFacts {
 	const o = r.fields(value, path);
 	return {
 		id: r.sessionId(o, "id", path),
@@ -265,19 +279,19 @@ export type ThreadOpened = Pick<ThreadStartResponse, "model" | "cwd"> & {
  * give in the shape DevHub reads is reported, and read from the thread.
  */
 export function threadOpenedResponse(r: Reader, value: unknown): ThreadOpened {
-	const o = r.fields(value, "result");
-	const opened = thread(r, o["thread"], "result.thread");
+	const o = r.fields(value, Place.of("result"));
+	const opened = thread(r, o["thread"], Place.of("result.thread"));
 	return {
 		thread: opened,
 		model: r.tolerant(
-			() => r.string(o, "model", "result"),
+			() => r.string(o, "model", Place.of("result")),
 			() => opened.model ?? "",
 		),
 		cwd: r.tolerant(
-			() => r.string(o, "cwd", "result"),
+			() => r.string(o, "cwd", Place.of("result")),
 			() => opened.cwd ?? "",
 		),
-		reasoningEffort: r.nullableString(o, "reasoningEffort", "result"),
+		reasoningEffort: r.nullableString(o, "reasoningEffort", Place.of("result")),
 		approvalPolicy: r.json(o, "approvalPolicy"),
 		sandbox: r.json(o, "sandbox"),
 	};
@@ -299,12 +313,12 @@ export function threadListResponse(
 	r: Reader,
 	value: unknown,
 ): readonly ListedThread[] {
-	const o = r.fields(value, "result");
-	const listed = r.array(o, "data", "result", (each, at) => {
+	const o = r.fields(value, Place.of("result"));
+	const listed = r.array(o, "data", Place.of("result"), (each, at) => {
 		const t = r.fields(each, at);
 		const id = listedId("codex", r.string(t, "id", at));
 		if (id === undefined) return undefined;
-		const git = `${at}.gitInfo`;
+		const git = at.at("gitInfo");
 		return {
 			id,
 			preview: r.string(t, "preview", at),
@@ -340,8 +354,8 @@ export function modelListResponse(
 	r: Reader,
 	value: unknown,
 ): { readonly models: readonly ModelChoice[]; readonly next: string | null } {
-	const o = r.fields(value, "result");
-	const models = r.array(o, "data", "result", (item, path) => {
+	const o = r.fields(value, Place.of("result"));
+	const models = r.array(o, "data", Place.of("result"), (item, path) => {
 		const m = r.fields(item, path);
 		return {
 			model: r.string(m, "model", path),
@@ -354,7 +368,10 @@ export function modelListResponse(
 			defaultEffort: r.string(m, "defaultReasoningEffort", path),
 		};
 	});
-	return { models, next: r.nullableString(o, "nextCursor", "result") };
+	return {
+		models,
+		next: r.nullableString(o, "nextCursor", Place.of("result")),
+	};
 }
 
 /**
@@ -381,8 +398,8 @@ export function mcpServerStatusListResponse(
 	readonly servers: readonly CodexMcpServer[];
 	readonly next: string | null;
 } {
-	const o = r.fields(value, "result");
-	const servers = r.array(o, "data", "result", (item, path) => {
+	const o = r.fields(value, Place.of("result"));
+	const servers = r.array(o, "data", Place.of("result"), (item, path) => {
 		const m = r.fields(item, path);
 		return {
 			name: r.string(m, "name" satisfies keyof McpServerStatus, path),
@@ -392,7 +409,10 @@ export function mcpServerStatusListResponse(
 			toolsError: r.nullableString(m, "toolsError", path),
 		};
 	});
-	return { servers, next: r.nullableString(o, "nextCursor", "result") };
+	return {
+		servers,
+		next: r.nullableString(o, "nextCursor", Place.of("result")),
+	};
 }
 
 /**
@@ -415,14 +435,14 @@ export function skillsListResponse(
 	r: Reader,
 	value: unknown,
 ): readonly SkillChoice[] {
-	const o = r.fields(value, "result");
-	const entries = r.array(o, "data", "result", (entry, path) =>
+	const o = r.fields(value, Place.of("result"));
+	const entries = r.array(o, "data", Place.of("result"), (entry, path) =>
 		r.array(r.fields(entry, path), "skills", path, (skill, at) => {
 			const s = r.fields(skill, at);
 			const face =
 				s["interface"] === undefined
 					? undefined
-					: r.fields(s["interface"], `${at}.interface`);
+					: r.fields(s["interface"], at.at("interface"));
 			return {
 				enabled: r.boolean(s, "enabled", at),
 				skill: {
@@ -433,7 +453,7 @@ export function skillsListResponse(
 							: r.nullableString(
 									face,
 									"shortDescription",
-									`${at}.interface`,
+									at.at("interface"),
 								)) ??
 						r.nullableString(s, "shortDescription", at) ??
 						r.string(s, "description", at),
@@ -447,7 +467,7 @@ export function skillsListResponse(
 
 /** A response whose content DevHub does not read still has to be an object. */
 export function anyObjectResponse(r: Reader, value: unknown): void {
-	r.fields(value, "result");
+	r.fields(value, Place.of("result"));
 }
 
 /**
@@ -460,10 +480,14 @@ export function messageTurn(
 	method: "turn/start" | "turn/steer",
 	value: unknown,
 ): string {
-	const o = r.fields(value, "result");
+	const o = r.fields(value, Place.of("result"));
 	return method === "turn/start"
-		? r.string(r.fields(o["turn"], "result.turn"), "id", "result.turn")
-		: r.string(o, "turnId", "result");
+		? r.string(
+				r.fields(o["turn"], Place.of("result.turn")),
+				"id",
+				Place.of("result.turn"),
+			)
+		: r.string(o, "turnId", Place.of("result"));
 }
 
 /** Codex's goal statuses, in DevHub's vocabulary (`model/goal.ts`). */
@@ -485,9 +509,9 @@ export function goalUpdated(
 	r: Reader,
 	params: unknown,
 ): { readonly threadId: string; readonly goal: AgentGoal } {
-	const o = r.fields(params, "params");
-	const g = r.fields(o["goal"], "params.goal");
-	const path = "params.goal";
+	const o = r.fields(params, Place.of("params"));
+	const g = r.fields(o["goal"], Place.of("params.goal"));
+	const path = Place.of("params.goal");
 	const status = r.known(
 		g,
 		"status",
@@ -496,7 +520,7 @@ export function goalUpdated(
 		"active" as const,
 	);
 	return {
-		threadId: r.string(o, "threadId", "params"),
+		threadId: r.string(o, "threadId", Place.of("params")),
 		goal: {
 			objective: r.string(g, "objective", path),
 			status: GOAL_STATUSES[status],
@@ -511,18 +535,30 @@ export function goalUpdated(
 
 /** `thread/goal/cleared` (`ThreadGoalClearedNotification`): whose goal went. */
 export function goalCleared(r: Reader, params: unknown): string {
-	return r.string(r.fields(params, "params"), "threadId", "params");
+	return r.string(
+		r.fields(params, Place.of("params")),
+		"threadId",
+		Place.of("params"),
+	);
 }
 
 /** `thread/goal/clear`'s answer (`ThreadGoalClearResponse`): whether there was a goal to clear. */
 export function goalClearResponse(r: Reader, value: unknown): boolean {
-	return r.boolean(r.fields(value, "result"), "cleared", "result");
+	return r.boolean(
+		r.fields(value, Place.of("result")),
+		"cleared",
+		Place.of("result"),
+	);
 }
 
 /** `thread/revert`'s answer. What it took back is the request's to say; the thread is only checked. */
 export function threadRevertResponse(r: Reader, value: unknown): void {
-	const o = r.fields(value, "result");
-	r.string(r.fields(o["thread"], "result.thread"), "id", "result.thread");
+	const o = r.fields(value, Place.of("result"));
+	r.string(
+		r.fields(o["thread"], Place.of("result.thread")),
+		"id",
+		Place.of("result.thread"),
+	);
 }
 
 // ---------------------------------------------------------------------------
@@ -537,8 +573,9 @@ export type TurnFacts = Pick<Turn, "id" | "status" | "durationMs"> & {
 /** The `codexErrorInfo` of a turn the provider refused as unauthenticated. */
 const UNAUTHORIZED = "unauthorized" satisfies CodexErrorInfo;
 
-/** The `codexErrorInfo` of a turn stopped by the plan's usage limit. */
-const USAGE_LIMIT_EXCEEDED = "usageLimitExceeded" satisfies CodexErrorInfo;
+/** The `codexErrorInfo` of a turn, or an image, stopped by the plan's usage limit. */
+export const USAGE_LIMIT_EXCEEDED =
+	"usageLimitExceeded" satisfies CodexErrorInfo;
 
 const TURN_STATUSES = [
 	"completed",
@@ -572,7 +609,7 @@ export interface TurnErrorFacts {
 export function turnError(
 	r: Reader,
 	value: unknown,
-	path: string,
+	path: Place,
 ): TurnErrorFacts {
 	const e = r.fields(value, path);
 	const details = r.nullableString(e, "additionalDetails", path);
@@ -597,14 +634,14 @@ export function turnError(
 	};
 }
 
-function turn(r: Reader, value: unknown, path: string): TurnFacts {
+function turn(r: Reader, value: unknown, path: Place): TurnFacts {
 	const o = r.fields(value, path);
 	const error = o["error"];
 	const facts =
 		error === null || error === undefined
 			? null
 			: r.tolerant(
-					() => turnError(r, error, `${path}.error`),
+					() => turnError(r, error, path.at("error")),
 					() => null,
 				);
 	return {
@@ -642,10 +679,10 @@ export type TurnNotification = {
 };
 
 export function turnNotification(r: Reader, params: unknown): TurnNotification {
-	const o = r.fields(params, "params");
+	const o = r.fields(params, Place.of("params"));
 	return {
-		threadId: r.string(o, "threadId", "params"),
-		turn: turn(r, o["turn"], "params.turn"),
+		threadId: r.string(o, "threadId", Place.of("params")),
+		turn: turn(r, o["turn"], Place.of("params.turn")),
 	};
 }
 
@@ -659,12 +696,12 @@ export type ItemNotification = Pick<
 };
 
 export function itemNotification(r: Reader, params: unknown): ItemNotification {
-	const o = r.fields(params, "params");
+	const o = r.fields(params, Place.of("params"));
 	return {
-		threadId: r.string(o, "threadId", "params"),
-		turnId: r.string(o, "turnId", "params"),
-		item: item(r, o["item"], "params.item"),
-		startedAtMs: r.nullableNumber(o, "startedAtMs", "params"),
+		threadId: r.string(o, "threadId", Place.of("params")),
+		turnId: r.string(o, "turnId", Place.of("params")),
+		item: item(r, o["item"], Place.of("params.item")),
+		startedAtMs: r.nullableNumber(o, "startedAtMs", Place.of("params")),
 	};
 }
 
@@ -683,11 +720,11 @@ export type TextDelta = Pick<
 
 /** `item/agentMessage/delta`, `item/plan/delta`, `item/commandExecution/outputDelta`. */
 export function textDelta(r: Reader, params: unknown): TextDelta {
-	const o = r.fields(params, "params");
+	const o = r.fields(params, Place.of("params"));
 	return {
-		threadId: r.string(o, "threadId", "params"),
-		itemId: r.string(o, "itemId", "params"),
-		delta: r.string(o, "delta", "params"),
+		threadId: r.string(o, "threadId", Place.of("params")),
+		itemId: r.string(o, "itemId", Place.of("params")),
+		delta: r.string(o, "delta", Place.of("params")),
 	};
 }
 
@@ -701,8 +738,8 @@ export function reasoningSummaryDelta(
 	params: unknown,
 ): ReasoningDelta &
 	Pick<ReasoningSummaryTextDeltaNotification, "summaryIndex"> {
-	const o = r.fields(params, "params");
-	const summaryIndex = r.number(o, "summaryIndex", "params");
+	const o = r.fields(params, Place.of("params"));
+	const summaryIndex = r.number(o, "summaryIndex", Place.of("params"));
 	return { ...textDelta(r, params), index: summaryIndex, summaryIndex };
 }
 
@@ -710,8 +747,8 @@ export function reasoningTextDelta(
 	r: Reader,
 	params: unknown,
 ): ReasoningDelta & Pick<ReasoningTextDeltaNotification, "contentIndex"> {
-	const o = r.fields(params, "params");
-	const contentIndex = r.number(o, "contentIndex", "params");
+	const o = r.fields(params, Place.of("params"));
+	const contentIndex = r.number(o, "contentIndex", Place.of("params"));
 	return { ...textDelta(r, params), index: contentIndex, contentIndex };
 }
 
@@ -721,11 +758,11 @@ export type SummaryPartAdded = Pick<
 >;
 
 export function summaryPartAdded(r: Reader, params: unknown): SummaryPartAdded {
-	const o = r.fields(params, "params");
+	const o = r.fields(params, Place.of("params"));
 	return {
-		threadId: r.string(o, "threadId", "params"),
-		itemId: r.string(o, "itemId", "params"),
-		summaryIndex: r.number(o, "summaryIndex", "params"),
+		threadId: r.string(o, "threadId", Place.of("params")),
+		itemId: r.string(o, "itemId", Place.of("params")),
+		summaryIndex: r.number(o, "summaryIndex", Place.of("params")),
 	};
 }
 
@@ -737,11 +774,11 @@ export type PatchUpdated = Pick<
 };
 
 export function patchUpdated(r: Reader, params: unknown): PatchUpdated {
-	const o = r.fields(params, "params");
+	const o = r.fields(params, Place.of("params"));
 	return {
-		threadId: r.string(o, "threadId", "params"),
-		itemId: r.string(o, "itemId", "params"),
-		changes: r.array(o, "changes", "params", (value, at) =>
+		threadId: r.string(o, "threadId", Place.of("params")),
+		itemId: r.string(o, "itemId", Place.of("params")),
+		changes: r.array(o, "changes", Place.of("params"), (value, at) =>
 			fileChange(r, value, at),
 		),
 	};
@@ -758,11 +795,11 @@ export type PlanUpdated = Pick<
 };
 
 export function planUpdated(r: Reader, params: unknown): PlanUpdated {
-	const o = r.fields(params, "params");
+	const o = r.fields(params, Place.of("params"));
 	return {
-		threadId: r.string(o, "threadId", "params"),
-		turnId: r.string(o, "turnId", "params"),
-		plan: r.array(o, "plan", "params", (value, path) => {
+		threadId: r.string(o, "threadId", Place.of("params")),
+		turnId: r.string(o, "turnId", Place.of("params")),
+		plan: r.array(o, "plan", Place.of("params"), (value, path) => {
 			const s = r.fields(value, path);
 			return {
 				step: r.string(s, "step", path),
@@ -784,10 +821,10 @@ export type RequestResolved = Pick<
 >;
 
 export function requestResolved(r: Reader, params: unknown): RequestResolved {
-	const o = r.fields(params, "params");
+	const o = r.fields(params, Place.of("params"));
 	return {
-		threadId: r.string(o, "threadId", "params"),
-		requestId: r.rpcId(o, "requestId", "params"),
+		threadId: r.string(o, "threadId", Place.of("params")),
+		requestId: r.rpcId(o, "requestId", Place.of("params")),
 	};
 }
 
@@ -805,7 +842,7 @@ type Tokens = Pick<
 	"totalTokens" | "inputTokens" | "cachedInputTokens" | "outputTokens"
 >;
 
-function tokens(r: Reader, value: unknown, path: string): Tokens {
+function tokens(r: Reader, value: unknown, path: Place): Tokens {
 	const o = r.fields(value, path);
 	return {
 		totalTokens: r.number(o, "totalTokens", path),
@@ -816,17 +853,17 @@ function tokens(r: Reader, value: unknown, path: string): Tokens {
 }
 
 export function tokenUsage(r: Reader, params: unknown): CodexTokenUsage {
-	const o = r.fields(params, "params");
-	const usage = r.fields(o["tokenUsage"], "params.tokenUsage");
+	const o = r.fields(params, Place.of("params"));
+	const usage = r.fields(o["tokenUsage"], Place.of("params.tokenUsage"));
 	return {
-		threadId: r.string(o, "threadId", "params"),
-		turnId: r.string(o, "turnId", "params"),
-		total: tokens(r, usage["total"], "params.tokenUsage.total"),
-		last: tokens(r, usage["last"], "params.tokenUsage.last"),
+		threadId: r.string(o, "threadId", Place.of("params")),
+		turnId: r.string(o, "turnId", Place.of("params")),
+		total: tokens(r, usage["total"], Place.of("params.tokenUsage.total")),
+		last: tokens(r, usage["last"], Place.of("params.tokenUsage.last")),
 		modelContextWindow: r.nullableNumber(
 			usage,
 			"modelContextWindow",
-			"params.tokenUsage",
+			Place.of("params.tokenUsage"),
 		),
 	};
 }
@@ -842,21 +879,22 @@ export type RateLimits = {
 
 /**
  * The `rateLimits` snapshot of `account/rateLimits/updated`'s params, or —
- * `at` "result" — of `account/rateLimits/read`'s result: the same
+ * `of` "result" — of `account/rateLimits/read`'s result: the same
  * `RateLimitSnapshot` under the same key.
  */
 export function rateLimits(
 	r: Reader,
 	params: unknown,
-	at: "params" | "result" = "params",
+	of: "params" | "result" = "params",
 ): RateLimits {
+	const at = Place.of(of);
 	const o = r.fields(params, at);
-	const snapshot = r.fields(o["rateLimits"], `${at}.rateLimits`);
+	const snapshot = r.fields(o["rateLimits"], at.at("rateLimits"));
 	return {
 		windows: (["primary", "secondary"] as const).flatMap((slot) => {
 			const value = snapshot[slot];
 			if (value === null || value === undefined) return [];
-			const path = `${at}.rateLimits.${slot}`;
+			const path = at.at("rateLimits").at(slot);
 			const w = r.fields(value, path);
 			const minutes = r.nullableNumber(w, "windowDurationMins", path);
 			const resetsAt = r.nullableNumber(w, "resetsAt", path);
@@ -884,12 +922,12 @@ export type TurnErrorNotice = Pick<
  * `turn/completed` then reports as failed.
  */
 export function errorNotification(r: Reader, params: unknown): TurnErrorNotice {
-	const o = r.fields(params, "params");
+	const o = r.fields(params, Place.of("params"));
 	return {
-		threadId: r.string(o, "threadId", "params"),
-		turnId: r.string(o, "turnId", "params"),
-		willRetry: r.nullableBoolean(o, "willRetry", "params") ?? false,
-		...turnError(r, o["error"], "params.error"),
+		threadId: r.string(o, "threadId", Place.of("params")),
+		turnId: r.string(o, "turnId", Place.of("params")),
+		willRetry: r.nullableBoolean(o, "willRetry", Place.of("params")) ?? false,
+		...turnError(r, o["error"], Place.of("params.error")),
 	};
 }
 
@@ -897,10 +935,10 @@ export type Warning = Pick<WarningNotification, "threadId" | "message">;
 
 /** `warning` and `guardianWarning`: a message for the user and nothing else. */
 export function warning(r: Reader, params: unknown): Warning {
-	const o = r.fields(params, "params");
+	const o = r.fields(params, Place.of("params"));
 	return {
-		threadId: r.nullableString(o, "threadId", "params"),
-		message: r.string(o, "message", "params"),
+		threadId: r.nullableString(o, "threadId", Place.of("params")),
+		message: r.string(o, "message", Place.of("params")),
 	};
 }
 
@@ -911,10 +949,10 @@ export type ReviewStarted = Pick<
 
 /** `item/autoApprovalReview/started`: which review, on which thread. */
 export function reviewStarted(r: Reader, params: unknown): ReviewStarted {
-	const o = r.fields(params, "params");
+	const o = r.fields(params, Place.of("params"));
 	return {
-		threadId: r.string(o, "threadId", "params"),
-		reviewId: r.string(o, "reviewId", "params"),
+		threadId: r.string(o, "threadId", Place.of("params")),
+		reviewId: r.string(o, "reviewId", Place.of("params")),
 	};
 }
 
@@ -926,17 +964,17 @@ export type ReviewCompleted = ReviewStarted & {
 
 /** `item/autoApprovalReview/completed`: the review's outcome and its reason. */
 export function reviewCompleted(r: Reader, params: unknown): ReviewCompleted {
-	const o = r.fields(params, "params");
-	const review = r.fields(o["review"], "params.review");
+	const o = r.fields(params, Place.of("params"));
+	const review = r.fields(o["review"], Place.of("params.review"));
 	return {
 		...reviewStarted(r, params),
-		status: r.oneOf(review, "status", "params.review", [
+		status: r.oneOf(review, "status", Place.of("params.review"), [
 			"approved",
 			"denied",
 			"timedOut",
 			"aborted",
 		]),
-		rationale: r.nullableString(review, "rationale", "params.review"),
+		rationale: r.nullableString(review, "rationale", Place.of("params.review")),
 	};
 }
 
@@ -948,10 +986,10 @@ export type Summary = Pick<
 
 /** `deprecationNotice` and `configWarning`: a summary for the user and its details. */
 export function summaryNotice(r: Reader, params: unknown): Summary {
-	const o = r.fields(params, "params");
+	const o = r.fields(params, Place.of("params"));
 	return {
-		summary: r.string(o, "summary", "params"),
-		details: r.nullableString(o, "details", "params"),
+		summary: r.string(o, "summary", Place.of("params")),
+		details: r.nullableString(o, "details", Place.of("params")),
 	};
 }
 
@@ -966,12 +1004,12 @@ export type Rerouted = Pick<
 };
 
 export function rerouted(r: Reader, params: unknown): Rerouted {
-	const o = r.fields(params, "params");
+	const o = r.fields(params, Place.of("params"));
 	const reason = o["reason"];
 	return {
-		threadId: r.string(o, "threadId", "params"),
-		fromModel: r.string(o, "fromModel", "params"),
-		toModel: r.string(o, "toModel", "params"),
+		threadId: r.string(o, "threadId", Place.of("params")),
+		fromModel: r.string(o, "fromModel", Place.of("params")),
+		toModel: r.string(o, "toModel", Place.of("params")),
 		reason: textOrJson(reason),
 	};
 }
@@ -982,7 +1020,11 @@ export function threadClosed(
 	params: unknown,
 ): Pick<ThreadClosedNotification, "threadId"> {
 	return {
-		threadId: r.string(r.fields(params, "params"), "threadId", "params"),
+		threadId: r.string(
+			r.fields(params, Place.of("params")),
+			"threadId",
+			Place.of("params"),
+		),
 	};
 }
 
@@ -993,7 +1035,11 @@ export function threadOf(params: unknown): string | undefined {
 }
 
 export function threadStarted(r: Reader, params: unknown): ThreadFacts {
-	return thread(r, r.fields(params, "params")["thread"], "params.thread");
+	return thread(
+		r,
+		r.fields(params, Place.of("params"))["thread"],
+		Place.of("params.thread"),
+	);
 }
 
 // ---------------------------------------------------------------------------
@@ -1013,38 +1059,38 @@ export type CommandApproval = Pick<
 };
 
 export function commandApproval(r: Reader, params: unknown): CommandApproval {
-	const o = r.fields(params, "params");
+	const o = r.fields(params, Place.of("params"));
 	const network = o["networkApprovalContext"];
 	return {
-		threadId: r.string(o, "threadId", "params"),
-		turnId: r.string(o, "turnId", "params"),
-		itemId: r.string(o, "itemId", "params"),
+		threadId: r.string(o, "threadId", Place.of("params")),
+		turnId: r.string(o, "turnId", Place.of("params")),
+		itemId: r.string(o, "itemId", Place.of("params")),
 		kind:
 			"kind" in o
-				? r.oneOf(o, "kind", "params", ["command", "writeStdin"])
+				? r.oneOf(o, "kind", Place.of("params"), ["command", "writeStdin"])
 				: "command",
-		reason: r.nullableString(o, "reason", "params"),
-		command: r.nullableString(o, "command", "params"),
-		cwd: r.nullableString(o, "cwd", "params"),
+		reason: r.nullableString(o, "reason", Place.of("params")),
+		command: r.nullableString(o, "command", Place.of("params")),
+		cwd: r.nullableString(o, "cwd", Place.of("params")),
 		networkHost:
 			network === null || network === undefined
 				? null
 				: r.string(
-						r.fields(network, "params.networkApprovalContext"),
+						r.fields(network, Place.of("params.networkApprovalContext")),
 						"host",
-						"params.networkApprovalContext",
+						Place.of("params.networkApprovalContext"),
 					),
 		execpolicyAmendment: r.nullableArray(
 			o,
 			"proposedExecpolicyAmendment",
-			"params",
+			Place.of("params"),
 			r.stringItem,
 		),
 		networkAmendments: (
 			r.nullableArray(
 				o,
 				"proposedNetworkPolicyAmendments",
-				"params",
+				Place.of("params"),
 				(value, path) => {
 					const a = r.fields(value, path);
 					return {
@@ -1069,12 +1115,12 @@ export function fileChangeApproval(
 	r: Reader,
 	params: unknown,
 ): FileChangeApproval {
-	const o = r.fields(params, "params");
+	const o = r.fields(params, Place.of("params"));
 	return {
-		threadId: r.string(o, "threadId", "params"),
-		turnId: r.string(o, "turnId", "params"),
-		itemId: r.string(o, "itemId", "params"),
-		reason: r.nullableString(o, "reason", "params"),
+		threadId: r.string(o, "threadId", Place.of("params")),
+		turnId: r.string(o, "turnId", Place.of("params")),
+		itemId: r.string(o, "itemId", Place.of("params")),
+		reason: r.nullableString(o, "reason", Place.of("params")),
 	};
 }
 
@@ -1093,14 +1139,17 @@ export function permissionsApproval(
 	r: Reader,
 	params: unknown,
 ): PermissionsApproval {
-	const o = r.fields(params, "params");
-	const permissions = r.fields(o["permissions"], "params.permissions");
+	const o = r.fields(params, Place.of("params"));
+	const permissions = r.fields(
+		o["permissions"],
+		Place.of("params.permissions"),
+	);
 	return {
-		threadId: r.string(o, "threadId", "params"),
-		turnId: r.string(o, "turnId", "params"),
-		itemId: r.string(o, "itemId", "params"),
-		cwd: r.string(o, "cwd", "params"),
-		reason: r.nullableString(o, "reason", "params"),
+		threadId: r.string(o, "threadId", Place.of("params")),
+		turnId: r.string(o, "turnId", Place.of("params")),
+		itemId: r.string(o, "itemId", Place.of("params")),
+		cwd: r.string(o, "cwd", Place.of("params")),
+		reason: r.nullableString(o, "reason", Place.of("params")),
 		permissions: {
 			network: r.json(permissions, "network"),
 			fileSystem: r.json(permissions, "fileSystem"),
@@ -1116,17 +1165,17 @@ export type UserInputRequest = Pick<
 		ToolRequestUserInputQuestion,
 		"id" | "header" | "question" | "isOther" | "isSecret"
 	> & {
-		readonly options: readonly { label: string; description: string }[];
+		readonly options: readonly ToolRequestUserInputOption[];
 	})[];
 };
 
 export function userInputRequest(r: Reader, params: unknown): UserInputRequest {
-	const o = r.fields(params, "params");
+	const o = r.fields(params, Place.of("params"));
 	return {
-		threadId: r.string(o, "threadId", "params"),
-		turnId: r.string(o, "turnId", "params"),
-		itemId: r.string(o, "itemId", "params"),
-		questions: r.array(o, "questions", "params", (value, path) => {
+		threadId: r.string(o, "threadId", Place.of("params")),
+		turnId: r.string(o, "turnId", Place.of("params")),
+		itemId: r.string(o, "itemId", Place.of("params")),
+		questions: r.array(o, "questions", Place.of("params"), (value, path) => {
 			const q = r.fields(value, path);
 			return {
 				id: r.string(q, "id", path),
@@ -1163,15 +1212,16 @@ export function elicitation(
 ): Pick<McpServerElicitationRequestParams, "threadId"> & {
 	readonly elicitation: Elicitation;
 } {
-	const o = r.fields(params, "params");
-	const mode = r.oneOf(o, "mode", "params", ["form", "url"]);
+	const o = r.fields(params, Place.of("params"));
+	const mode = r.oneOf(o, "mode", Place.of("params"), ["form", "url"]);
 	return {
-		threadId: r.string(o, "threadId", "params"),
+		threadId: r.string(o, "threadId", Place.of("params")),
 		elicitation: elicited({
-			server: r.string(o, "serverName", "params"),
-			message: r.string(o, "message", "params"),
-			url: mode === "url" ? r.string(o, "url", "params") : undefined,
-			fields: () => formFields(r, o.requestedSchema, "params.requestedSchema"),
+			server: r.string(o, "serverName", Place.of("params")),
+			message: r.string(o, "message", Place.of("params")),
+			url: mode === "url" ? r.string(o, "url", Place.of("params")) : undefined,
+			fields: () =>
+				formFields(r, o.requestedSchema, Place.of("params.requestedSchema")),
 			remember: () => persistModes(r, o._meta),
 		}),
 	};
@@ -1180,14 +1230,12 @@ export function elicitation(
 /** The ways of remembering an acceptance `_meta.persist` offers, in DevHub's order. */
 function persistModes(r: Reader, meta: unknown): Remember[] {
 	if (meta === undefined || meta === null) return [];
-	const m = r.fields(meta, "params._meta");
+	const m = r.fields(meta, Place.of("params._meta"));
 	const persist = m.persist;
 	if (persist === undefined || persist === null) return [];
 	const offered =
 		typeof persist === "string"
 			? [persist]
-			: r.array(m, "persist", "params._meta", r.stringItem);
-	return REMEMBER_ORDER.filter((mode) => offered.includes(mode));
+			: r.array(m, "persist", Place.of("params._meta"), r.stringItem);
+	return REMEMBERS.filter((mode) => offered.includes(mode));
 }
-
-const REMEMBER_ORDER: readonly Remember[] = ["session", "always"];

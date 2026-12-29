@@ -8,7 +8,7 @@
  * (`refusal.guard.test.ts` looks for those that are not).
  */
 
-import { cutTo } from "./cutText.js";
+import { tailOf, cutTo } from "./cutText.js";
 import { saidWhy } from "./saidWhy.js";
 import { scrubCredentials, scrubSecrets } from "./secretShapes.js";
 
@@ -32,12 +32,19 @@ export function programJson(who: string, output: string): unknown {
   }
 }
 
-/** How much of the end of a program's stderr is kept while it runs, to say why it ended. */
-export const STDERR_KEPT = 8_192;
+/**
+ * How much is kept of a stderr that is read for the one line that says why its
+ * program failed (`programWhy`). That line may be the first of a long trace,
+ * or come after all that a login shell wrote: room for both.
+ */
+export const STDERR_KEPT = 64 * 1024;
+
+/** How much of the end is kept of one that is followed, and may be shown whole. */
+const STDERR_END = 8 * 1024;
 
 /** The end of a program's stderr, with the `chunk` it wrote now. */
 export function stderrEnd(kept: string, chunk: string): string {
-  return (kept + chunk).slice(-STDERR_KEPT);
+  return tailOf(kept + chunk, STDERR_END);
 }
 
 /** The one line of `output` that says why a program failed (`saidWhy`), to be quoted. */

@@ -12,6 +12,7 @@
  */
 
 import type { Brand } from "./brand.js";
+import type { AgentId } from "./ids.js";
 import type { MachineNames } from "./machineName.js";
 
 export type MachineId = Brand<string, "MachineId">;
@@ -21,14 +22,26 @@ export const THIS_MACHINE = "local" as MachineId;
 
 const SSH = "ssh:";
 
-/** Whether it is the one DevHub runs on, not a host. */
-export function isThisMachine(id: MachineId): boolean {
+/** Whether it is the one DevHub runs on, not a host, nor (of a `ToolchainId`) a container on either. */
+export function isThisMachine(id: MachineId | `container:${string}`): boolean {
   return id === THIS_MACHINE;
+}
+
+/** A folder of a machine. */
+export interface MachineFolder {
+  readonly machine: MachineId;
+  readonly root: string;
+}
+
+/** An Agent, and the machine it runs on. */
+export interface AgentOnMachine {
+  readonly agentId: AgentId;
+  readonly machine: MachineId;
 }
 
 /** The folder of a Workspace on this machine; undefined for a host's, and for none. */
 export function rootHere(
-  workspace: { readonly machine: MachineId; readonly root: string } | undefined,
+  workspace: MachineFolder | undefined,
 ): string | undefined {
   return workspace !== undefined && isThisMachine(workspace.machine)
     ? workspace.root

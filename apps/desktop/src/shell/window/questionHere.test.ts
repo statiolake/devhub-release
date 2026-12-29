@@ -3,51 +3,40 @@
 /** Which surface's question `focus_question` goes to, and what main is told of it. */
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import {
-  installPageKeyboard,
-  registerRegion,
-  resetKeyboardForTests,
-} from "./keyboard";
+import { registerRegion, resetKeyboardForTests } from "./keyboard";
 import type { KeyboardPlacementWire } from "../../ipc/window";
 import { installQuestions, registerQuestion } from "./questionHere";
+import { pageKeyboard } from "./keyboard.testKit.js";
+import { aPageId } from "../../model/ids.testKit.js";
+import { agentPane } from "../conversation/windowPane.testKit.js";
 
 let place: (placement: KeyboardPlacementWire) => void;
 let press: () => void;
 const questionHere = vi.fn();
 let ends: (() => void)[] = [];
 
-const identity = (id: string) => ({
-  kind: "page",
-  workspaceId: "w",
-  of: "agent",
-  page: id,
-});
+const identity = (id: string) => agentPane(aPageId(id));
 function page(id: string): HTMLElement {
   const element = document.createElement("div");
   document.body.append(element);
-  ends.push(registerRegion(identity(id) as never, element));
+  ends.push(registerRegion(identity(id), element));
   return element;
 }
 const on = (id: string, sequence: number) =>
-  place({ identity: identity(id), sequence } as never);
+  place({ identity: identity(id), sequence });
 
 beforeEach(() => {
   questionHere.mockClear();
   ends = [
-    installPageKeyboard({
+    pageKeyboard({
       onPlaceKeyboard: (listener) => {
         place = listener;
         return () => undefined;
       },
-      onBrowserPageFocus: () => () => undefined,
-      documentTookKeys: () => undefined,
-      contentFocused: () => undefined,
-      keyboardLanded: () => undefined,
-      keyboardChecked: () => undefined,
     }),
     installQuestions({
       onFocusQuestion: (listener) => {
-        press = listener;
+        press = () => listener(undefined);
         return () => undefined;
       },
       questionHere,

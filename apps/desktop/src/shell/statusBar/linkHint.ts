@@ -14,6 +14,7 @@
  * `data-destination`.
  */
 
+import { KEYS, POINTER } from "./hintSource";
 import { setStatusHint } from "./registry";
 import { spelledAddress } from "../../model/outsideLinks";
 
@@ -61,22 +62,22 @@ export function hintParts(destination: string): {
 /** The document's links say where they lead in the status bar. */
 export function installLinkHint(doc: Document): void {
   doc.addEventListener("mouseover", (event) => {
-    setStatusHint("pointer", linkDestination(event.target));
+    setStatusHint(POINTER, linkDestination(event.target));
   });
   doc.documentElement.addEventListener("mouseleave", () => {
-    setStatusHint("pointer", undefined);
+    setStatusHint(POINTER, undefined);
   });
   // The keys on a link (Tab, not a press: a pressed link keeps the focus
   // after the pointer has left it).
   doc.addEventListener("focusin", (event) => {
     setStatusHint(
-      "keys",
+      KEYS,
       event.target instanceof Element && event.target.matches(":focus-visible")
         ? linkDestination(event.target)
         : undefined,
     );
   });
   doc.addEventListener("focusout", () => {
-    setStatusHint("keys", undefined);
+    setStatusHint(KEYS, undefined);
   });
 }

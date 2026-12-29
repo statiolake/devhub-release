@@ -10,7 +10,9 @@ import { useSyncExternalStore } from "react";
 import type { GitFileState } from "../model/gitChanges";
 
 export interface PageMark {
+  /** Something in it is not saved: a dot where its tab's close button is. */
   readonly modified?: boolean;
+  /** How git has its file: its name's colour, and a word in its tab's tooltip. */
   readonly git?: GitFileState;
 }
 

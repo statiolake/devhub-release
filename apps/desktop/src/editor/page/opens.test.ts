@@ -20,16 +20,10 @@ import { followOpens, stillOpen, type OpenTarget } from "./opens";
 class FakeTarget implements OpenTarget {
   /** The pane commands sent, as their words. */
   readonly sent: string[][] = [];
-  store: { state: Session };
   focused = 0;
   jumps: number[] = [];
   private readonly listeners = new Set<() => void>();
-  constructor(session: Session) {
-    this.store = { state: session };
-  }
-  get session(): Session {
-    return this.store.state;
-  }
+  constructor(public session: Session) {}
   /** No tab of the tree's here: the current window stands for the one last used. */
   textWindow(): undefined {
     return undefined;
@@ -37,12 +31,13 @@ class FakeTarget implements OpenTarget {
   markJump(window: number): void {
     this.jumps.push(window);
   }
-  apply(step: SessionStep): void {
+  apply(step: SessionStep): Promise<void> {
     expect(step.error).toBeUndefined();
     for (const effect of step.effects)
       if (effect.type === "pane") this.sent.push([...effect.words]);
-    this.store.state = step.session;
+    this.session = step.session;
     for (const listener of this.listeners) listener();
+    return Promise.resolve();
   }
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -56,7 +51,7 @@ class FakeTarget implements OpenTarget {
     const words = this.sent[this.sent.length - 1] ?? [];
     expect(words.slice(0, 2)).toEqual(["tab", "new"]);
     const buffer = Number(words[words.indexOf("--buffer") + 1]);
-    const made = openWindow(this.store.state, { buffer });
+    const made = openWindow(this.session, { buffer });
     this.apply(goToWindow(made.step.session, made.window, { place: false }));
   }
 }
@@ -87,7 +82,7 @@ describe("the Editor page's opens", () => {
     const { target } = await started([
       { path: "/work/a.ts", line: 12, column: 3, wait: false },
     ]);
-    const s = target.store.state;
+    const s = target.session;
     const win = currentWindow(s);
     expect(bufferOf(s, win.buffer)).toMatchObject({
       file: machineFile("/work/a.ts"),
@@ -105,7 +100,7 @@ describe("the Editor page's opens", () => {
     const apply = target.apply.bind(target);
     target.apply = (step) => {
       effects.push(...step.effects);
-      apply(step);
+      return apply(step);
     };
     const range = { line: 3, column: 1, end: { line: 5, column: 9 } };
     send({ path: "/work/a.ts", ...range, wait: false });
@@ -133,7 +128,7 @@ describe("the Editor page's opens", () => {
     send({ path: "/work/c.ts", wait: false, split: "vertical" });
     expect(target.sent[from + 1]?.slice(0, 2)).toEqual(["split", "right"]);
     send({ path: "/work/d.ts", wait: false, split: "tab" });
-    const s = target.store.state;
+    const s = target.session;
     expect(target.sent[from + 2]).toEqual([
       ...TAB_NEW,
       String(bufferOfFile(s, machineFile("/work/d.ts"))),
@@ -145,11 +140,11 @@ describe("the Editor page's opens", () => {
     const { target, send } = await started([
       { path: "/work/a.ts", wait: false },
     ]);
-    const s0 = target.store.state;
+    const s0 = target.session;
     const window = currentWindow(s0).id;
     const from = target.sent.length;
     send({ path: "/work/b.ts", wait: false });
-    const s = target.store.state;
+    const s = target.session;
     expect(currentWindow(s).id).toBe(window);
     expect(bufferOf(s, currentWindow(s).buffer).file?.path).toBe("/work/b.ts");
     expect(target.sent.slice(from).some((w) => w[0] === "split")).toBe(false);
@@ -160,7 +155,7 @@ describe("the Editor page's opens", () => {
     const { target, send } = await started([]);
     const before = target.focused;
     send({ path: "/work/b.ts", wait: false, focus: false });
-    const s = target.store.state;
+    const s = target.session;
     expect(bufferOf(s, currentWindow(s).buffer).file?.path).toBe("/work/b.ts");
     expect(target.focused).toBe(before);
     expect(target.sent.some((w) => w[0] === "focus")).toBe(false);
@@ -169,7 +164,7 @@ describe("the Editor page's opens", () => {
   it("opens one sent later the same way", async () => {
     const { target, send } = await started([]);
     send({ path: "/work/b.ts", wait: false });
-    const s = target.store.state;
+    const s = target.session;
     expect(bufferOf(s, currentWindow(s).buffer).file?.path).toBe("/work/b.ts");
   });
 
@@ -179,10 +174,10 @@ describe("the Editor page's opens", () => {
       [],
       emptySession("/work").session,
     );
-    const buffer = bufferOfFile(target.store.state, machineFile("/work/a.ts"));
+    const buffer = bufferOfFile(target.session, machineFile("/work/a.ts"));
     expect(target.sent).toEqual([[...TAB_NEW, String(buffer), "--focus"]]);
     target.tabMade();
-    const s = target.store.state;
+    const s = target.session;
     expect(cursorsFor(s, currentWindow(s).id)?.cursors[0]?.head).toEqual({
       lineNumber: 3,
       column: 2,
@@ -195,15 +190,15 @@ describe("the Editor page's opens", () => {
     ]);
     expect(target.sent[0]?.slice(0, 2)).toEqual(["tab", "new"]);
     // Waiting for the tree's window: not closed.
-    target.apply({ session: target.store.state, effects: [] });
+    target.apply({ session: target.session, effects: [] });
     expect(closed).toEqual([]);
     target.tabMade();
     expect(closed).toEqual([]);
-    const shown = target.store.state.current ?? 0;
-    target.apply(closeWindows(target.store.state, [shown], false));
+    const shown = target.session.current ?? 0;
+    target.apply(closeWindows(target.session, [shown], false));
     expect(closed).toEqual(["/work/COMMIT_EDITMSG"]);
     // Told once: a later change says nothing more.
-    target.apply({ session: target.store.state, effects: [] });
+    target.apply({ session: target.session, effects: [] });
     expect(closed).toEqual(["/work/COMMIT_EDITMSG"]);
   });
 
@@ -212,7 +207,7 @@ describe("the Editor page's opens", () => {
       { path: "/work/notes.md", wait: true },
     ]);
     target.tabMade();
-    const s = target.store.state;
+    const s = target.session;
     target.apply(deleteBuffers(s, { buffers: [currentWindow(s).buffer] }));
     expect(closed).toEqual(["/work/notes.md"]);
   });

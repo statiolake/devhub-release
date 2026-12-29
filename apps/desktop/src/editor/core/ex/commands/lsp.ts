@@ -24,10 +24,10 @@
  */
 
 import { isOneOf } from "../../../../model/oneOf";
-import { vimError } from "../../../../model/vimErrors";
+import { vimError, uncoded } from "../../../../model/vimErrors";
 import { LSP_INFO, lspInfoText } from "../../lspInfo";
 import { applyFormatting, formatOptions } from "../../formatting";
-import { serves, serversUntrusted } from "../../languageFeatures";
+import { serves, serversUntrusted, ADD_SERVER } from "../../languageFeatures";
 import { askLater, DEADLINE_MS } from "../../pending";
 import { defineEx } from "../../registry";
 import { lineWords } from "../../../../model/commandLineEntries";
@@ -78,7 +78,9 @@ export const lsp = defineEx({
     const [sub = "info", name, ...rest] = words;
     if (!isOneOf(SUBCOMMANDS, sub)) {
       ctx.error(
-        `E: :lsp ${sub}: ${SUBCOMMANDS.join("、")} のいずれでもありません`,
+        uncoded(
+          `:lsp ${sub}: ${SUBCOMMANDS.join("、")} のいずれでもありません`,
+        ),
       );
       return;
     }
@@ -105,7 +107,7 @@ export const lsp = defineEx({
         return;
       case "add":
         ctx.awaitResult(
-          askLater("lsp add", () => host.add(ctx.language.id)),
+          askLater(ADD_SERVER, () => host.add(ctx.language.id)),
           () => undefined,
           wait,
         );

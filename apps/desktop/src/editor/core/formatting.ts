@@ -7,11 +7,12 @@
  * edits of all of them in its own undo step.
  */
 
-import { byStart } from "../../model/languageRequests";
+import { uncoded } from "../../model/vimErrors";
 import { wholeLines } from "./lineSpans";
 import type { LineSpan } from "./lineSpans";
 import type { ChangeContext, CommandContext, ExContext } from "./context";
-import type { TextEdit, Range } from "./types";
+import { overlapIn } from "./cursors";
+import type { TextEdit } from "./types";
 import { allPending, DEADLINE_MS } from "./pending";
 import { fromDocument } from "./buffer";
 import { expandtab, shiftwidth } from "./options/indent";
@@ -20,14 +21,10 @@ import type { Indentation } from "../../model/languageRequests";
 /** What a formatter is told of the indentation (Neovim's `make_formatting_params`). */
 export function formatOptions(ctx: CommandContext): Indentation {
   return {
-    tabSize: ctx.option(shiftwidth),
+    indentSize: ctx.option(shiftwidth),
     insertSpaces: ctx.option(expandtab),
   };
 }
-
-const before = (a: Range, b: Range) =>
-  a.endLineNumber < b.startLineNumber ||
-  (a.endLineNumber === b.startLineNumber && a.endColumn <= b.startColumn);
 
 /**
  * Format `spans` (distinct runs of lines) with the buffer's servers' range
@@ -43,7 +40,7 @@ export function formatSpans(
   const pending = allPending(
     spans.map((span) =>
       ctx.features.request("rangeFormatting", {
-        range: wholeLines(ctx.buffer, span.start, span.end),
+        range: wholeLines(ctx.buffer, span),
         ...options,
       }),
     ),
@@ -67,14 +64,10 @@ export function applyFormatting(
   ctx: ChangeContext,
   edits: readonly TextEdit[],
 ): boolean {
-  const sorted = edits
-    .map((edit) => fromDocument(ctx.buffer, edit))
-    .sort(byStart);
-  for (let i = 1; i < sorted.length; i++) {
-    if (!before(sorted[i - 1].range, sorted[i].range)) {
-      ctx.error("E: フォーマッタの編集が重なっています");
-      return false;
-    }
+  const sorted = fromDocument(ctx.buffer, edits);
+  if (overlapIn(sorted.map((edit) => edit.range)) !== undefined) {
+    ctx.error(uncoded("フォーマッタの編集が重なっています"));
+    return false;
   }
   for (const edit of sorted) ctx.edit(edit.range, edit.text);
   return true;

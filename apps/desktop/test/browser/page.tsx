@@ -163,9 +163,9 @@ function SlotView({ slot }: { readonly slot: Slot }) {
   const { workspaceId, tab } = slot;
   useLayoutEffect(() => {
     if (tab === undefined) return undefined;
-    layer.slot(workspaceId, tab, element.current ?? undefined);
+    layer.slot({ workspaceId, tab }, element.current ?? undefined);
     return () => {
-      layer.slot(workspaceId, tab, undefined);
+      layer.slot({ workspaceId, tab }, undefined);
     };
   }, [workspaceId, tab]);
   useLayoutEffect(() => {

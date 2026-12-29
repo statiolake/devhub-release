@@ -28,7 +28,6 @@ import {
   stopFixtures,
   fixture,
   serverUp,
-  deadline,
   localAdapter,
   listAgents,
   FIRST_PTY,
@@ -48,18 +47,27 @@ describe(
   () => {
     /**
      * What a socket change does with the socket it leaves
-     * (`shell/socketChange.ts`): it closes every session of DevHub's there —
-     * the PTY session among them — and nothing else.
+     * (`shell/socketChange.ts`): this DevHub's PTYs end, and nothing else,
+     * though another DevHub's are windows of the same session.
      */
-    it("counts a foreign session, never names it, and never kills it", async () => {
-      const test = fixture("foreign-count");
+    it("leaving a socket, ends its own there and no other's", async () => {
+      const test = fixture("leaving");
       await serverUp(test);
-      await test.runtime.client.run(
-        test.socket,
-        ["new-session", "-d", "-s", "foreign", "-c", test.home],
-        test.cancel,
-        deadline(test.runtime),
+      const other = aTmuxRuntime(
+        { home: test.home, socket: test.socket, tmux: TMUX as string },
+        { owner: OTHER_OWNER, scratchDirectory: fixture("leaving2").home },
       );
+      const theirs = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaac1");
+      await launchAgent(
+        other,
+        {
+          agentId: theirs,
+          workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000c1"),
+          root: realpathSync(test.home),
+        },
+        { file: "/bin/sh", args: ["-c", "exec sleep 600"], env: {} },
+      );
+      tmuxOutside(test.socket, ["new-session", "-d", "-s", "foreign"]);
 
       const preflight = await test.runtime.owned.preflight(test.socket);
       expect(preflight.state).toBe("marked_sessions");
@@ -68,39 +76,20 @@ describe(
 
       const release = await test.runtime.owned.beginTransition();
       try {
-        const inventory =
-          await test.runtime.owned.transitionInspectOwnedSessions(
-            test.socket,
-            test.cancel,
-          );
-        expect(inventory.sessions).toEqual([
-          { kind: "pty-session", sessionName: PTY_SESSION },
-        ]);
-        expect(inventory.unknownSessionCount).toBe(1);
-
-        await test.runtime.owned.transitionCloseOwnedSession(
-          test.socket,
-          { kind: "pty-session", sessionName: PTY_SESSION },
-          test.cancel,
-        );
-        const { sessions: remaining } = await test.runtime.server.look(
-          test.runtime.server.calls(test.socket, test.cancel),
-        );
-        // The unknown session is somebody else's work. Cleaning up after
-        // ourselves must never take it with us.
-        expect(remaining.map((session) => session.name)).toEqual(["foreign"]);
-
-        // Releasing an already released record is complete, not an error.
-        await expect(
-          test.runtime.owned.transitionCloseOwnedSession(
-            test.socket,
-            { kind: "pty-session", sessionName: PTY_SESSION },
-            test.cancel,
-          ),
-        ).resolves.toBeUndefined();
+        // Again, with nothing of its own left, is no error.
+        for (let again = 0; again < 2; again += 1)
+          await test.runtime.owned.transitionEndOwn(test.socket, test.cancel);
       } finally {
         release();
       }
+      const { sessions, windows } = await other.server.look(
+        other.server.calls(test.socket, test.cancel),
+      );
+      expect(sessions.map((session) => session.name).sort()).toEqual([
+        PTY_SESSION,
+        "foreign",
+      ]);
+      expect(windows.map((window) => window.id)).toEqual([theirs]);
     });
 
     /**
@@ -337,18 +326,11 @@ describe(
       await serverUp(test);
       const rebound = anotherSocket(test, "rebind");
 
-      // A transition holds the gate: inventory the old socket, close what
-      // is DevHub's there, then commit the effective name.
+      // A transition holds the gate: end what is this DevHub's on the
+      // old socket, then commit the effective name.
       const release = await test.runtime.owned.beginTransition();
       try {
-        const inventory =
-          await test.runtime.owned.transitionInspectOwnedSessions(
-            test.socket,
-            test.cancel,
-          );
-        expect(inventory.sessions).toEqual([
-          { kind: "pty-session", sessionName: PTY_SESSION },
-        ]);
+        await test.runtime.owned.transitionEndOwn(test.socket, test.cancel);
         test.runtime.server.setSocket(rebound);
       } finally {
         release();

@@ -12,7 +12,10 @@ import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { mine, addRunningAgent } from "../../model/agents.testKit.js";
 import type { AppModel } from "../../model/appModel.js";
-import { scratchModel } from "../../model/workspaces.testKit.js";
+import {
+	scratchModel,
+	localWorkspace,
+} from "../../model/workspaces.testKit.js";
 import { agentId, workspaceId, type WorkspaceId } from "../../model/ids.js";
 import { Workspace } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
@@ -29,9 +32,7 @@ const terminalOf = (workspace: WorkspaceId) => pageSurfaceKey(workspace, PANE);
 
 function modelWithWorkspace(): AppModel {
 	const model = scratchModel();
-	model.addWorkspace(
-		new Workspace(WS, workspaceLocation({ kind: "local", path: ROOT })),
-	);
+	model.addWorkspace(localWorkspace(ROOT, WS));
 	addRunningAgent(model, WS, AG, mine);
 	return model;
 }

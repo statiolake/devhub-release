@@ -38,15 +38,10 @@ import { shellBridge } from "../window/bridge";
 import { documentModel, useModel } from "../model/documentModel";
 import { TerminalSurface } from "../terminal/TerminalSurface";
 import { agentSurfaceKey, pageSurfaceKey } from "../../ipc/terminal";
-import { allPanes, panesOfTab, focusedPane } from "../../model/layoutShape";
+import { panesOfTab, tabOnScreen, focusedOf } from "../../model/layoutShape";
 import { lockedAt, receivesBroadcast } from "../../model/layoutTree";
-import { renderings } from "../../model/layoutRenderings";
-import {
-  holdsPage,
-  type PlacedPage,
-  agentOnPage,
-  browserTabOfPage,
-} from "../../model/pageKinds";
+import { paneDrawing } from "../../model/layoutRenderings";
+import { type PlacedPage, agentOnPage } from "../../model/pageKinds";
 import { StatusPage, useStatusItems } from "../statusBar/registry";
 import { dropPageProps } from "../pageDrops/registry";
 import {
@@ -55,6 +50,7 @@ import {
 } from "../statusBar/agentAccess";
 import {
   BROADCASTING_STOPS,
+  STOP_BROADCASTING,
   BroadcastGlyph,
   PageKindGlyph,
 } from "./PaneHandle";
@@ -74,11 +70,9 @@ import { GroupChatPage } from "../pageHost/GroupPage";
 import { BrowserPage } from "../pageHost/BrowserPage";
 
 export const PageApp = memo(function PageApp({
-  workspaceId,
-  of,
-  page,
   visible,
   instance,
+  ...placed
 }: PlacedPage & {
   readonly visible: boolean;
   /**
@@ -88,8 +82,9 @@ export const PageApp = memo(function PageApp({
    */
   readonly instance: number | undefined;
 }) {
+  const { workspaceId, of, page } = placed;
   const bridge = useMemo(() => shellBridge(), []);
-  const agentId = agentOnPage({ of, page });
+  const agentId = agentOnPage(placed);
   // The page's key: what a drop on it is handed to (`pageDrops/router.ts`).
   const pageKey = useContext(StatusPage);
   // Where the kind's own renderer draws in this region (`slots.ts`).
@@ -111,16 +106,12 @@ export const PageApp = memo(function PageApp({
       // a split was lost on it).
       const layout = treeOf(arrangement, workspaceId);
       if (workspace === undefined || layout === undefined) return undefined;
-      const rendered = renderings(layout);
-      const pane = allPanes(layout).find(
-        (one) =>
-          holdsPage(one, of, page) && rendered.get(one.id)?.kind === "live",
-      );
+      const pane = paneDrawing(layout, of, page);
       if (pane === undefined) return undefined;
-      const tab = layout.tabs[layout.active];
+      const tab = tabOnScreen(layout);
       return {
         pane: pane.id,
-        focused: visible && focusedPane(layout)?.id === pane.id,
+        focused: visible && focusedOf(layout) === pane.id,
         leader: of === "agent" && lockedAt(layout, pane.id),
         locked: lockedAt(layout, pane.id),
         alone: tab !== undefined && panesOfTab(tab).length === 1,
@@ -173,12 +164,12 @@ export const PageApp = memo(function PageApp({
           visible={visible}
           presentation={view.presentation ?? "tui"}
         />
-      ) : of === "page" ? (
+      ) : placed.of === "page" ? (
         instance === undefined ? null : (
           <PageHostProvider instance={instance}>
             <ExtensionPageFrame
-              repository={page}
-              title={view.title ?? page}
+              repository={placed.page}
+              title={view.title ?? placed.page}
               visible={visible}
             />
           </PageHostProvider>
@@ -189,11 +180,11 @@ export const PageApp = memo(function PageApp({
             <GroupChatPage workspaceId={workspaceId} visible={visible} />
           </PageHostProvider>
         )
-      ) : of === "browser" ? (
+      ) : placed.of === "browser" ? (
         instance === undefined ? null : (
           <PageHostProvider instance={instance}>
             <BrowserPage
-              tab={browserTabOfPage(page)}
+              tab={placed.page}
               pane={view.pane}
               focused={focused}
               slot={slot}
@@ -215,7 +206,7 @@ export const PageApp = memo(function PageApp({
             broadcast={view.broadcast}
             stop={() => {
               bridge
-                .paneAct(workspaceId, ["broadcast", "off"])
+                .paneAct(workspaceId, STOP_BROADCASTING)
                 .catch(reportFailure);
             }}
             grant={(grant, on) => {
@@ -236,7 +227,7 @@ export const PageApp = memo(function PageApp({
           />
           <TerminalSurface
             surfaceKey={pageSurfaceKey(workspaceId, page)}
-            surfaceLabel={`${view.label} terminal`}
+            surfaceLabel={view.label}
             appearance={view.appearance}
             hideTitle
             hidden={!visible}

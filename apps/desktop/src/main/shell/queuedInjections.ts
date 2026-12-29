@@ -14,7 +14,6 @@ import {
 	WAITING,
 	type SentImage,
 	type PendingMessage,
-	type InjectedOrigin,
 } from "../../model/conversation.js";
 import { agentIdWritten, type AgentId } from "../../model/ids.js";
 import type { AppModel } from "../../model/appModel.js";
@@ -25,32 +24,36 @@ import {
 	RecordRefused,
 	type AgentRecordsKind,
 	type KeptIds,
+	WORDS_KEPT,
 } from "../agent/conversation/agentRecords.js";
 import { MAYBE_SENT } from "../agent/conversation/heldMessages.js";
 import { electron } from "../electron.js";
 import { readPersonPicture } from "../orchestrator/personPictures.js";
 import type { Notices } from "./notices.js";
+import type { WordsToSay } from "../agent/conversation/heldRecord.js";
 
-interface QueuedInjection {
+interface QueuedInjection extends Pick<WordsToSay, "text" | "origin"> {
 	readonly id: string;
-	readonly text: string;
-	readonly origin: InjectedOrigin;
 	/** Paths of the person's pictures with it. */
 	readonly pictures: readonly string[];
 	/** It was being sent as that DevHub ended. */
 	readonly sending: boolean;
 }
 
+/** The texts an Agent is to be told. */
+const TO_TELL = "伝えるために並べていた";
+
 const QUEUED: AgentRecordsKind<readonly QueuedInjection[]> = {
 	id: agentIdWritten,
+	written: (id) => id,
 	key: "injections",
-	called: "エージェントに伝えるために並べていた内容",
-	lost: "DevHub がエージェントに伝えるために並べていた内容は伝えません（本文は元のファイルにあります）",
+	called: `エージェントに${TO_TELL}内容`,
+	lost: `DevHub がエージェントに${TO_TELL}内容は伝えません${WORDS_KEPT}`,
 	decode: (value, agentId, leaveOut) => {
 		if (!Array.isArray(value))
 			throw new RecordRefused(`the queue of ${agentId} is not a list`);
 		const named = ([index]: [number, unknown]) =>
-			`エージェント ${agentId} に伝えるために並べていた ${String(index + 1)} 件目の内容`;
+			`エージェント ${agentId} に${TO_TELL} ${String(index + 1)} 件目の内容`;
 		return eachRead(value.entries(), leaveOut, named, ([index, each]) => {
 			const {
 				id,
@@ -82,7 +85,7 @@ export interface QueuedInjectionsParts {
 	readonly model: () => AppModel;
 	readonly notices: Notices;
 	/** An Agent as the person knows it. */
-	readonly agentCalled: (agentId: AgentId) => string;
+	readonly agentCalled: AppModel["agentCalled"];
 }
 
 /** Before any conversation is opened. */

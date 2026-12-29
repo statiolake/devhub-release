@@ -27,12 +27,20 @@ import { wrapscan } from "../options/search";
 import { defineAction, defineTextObject } from "../registry";
 import {
   findMatch,
+  matchBegunBy,
   moveChars,
   patternOf,
-  matchCaseFor,
-  type Match,
+  patternShown,
+  casedFor,
 } from "../search";
-import { comparePos, isVisual } from "../types";
+import {
+  comparePos,
+  isEmptyRange,
+  isVisual,
+  rangeEnd,
+  rangeStart,
+  type Range,
+} from "../types";
 import { charRange } from "../targets";
 
 /** The `count`-th match from `from` for `gn` (`backwards`: `gN`), the one under it first; `undefined` with the error given. */
@@ -41,51 +49,35 @@ export function matchAt(
   from: Pos,
   count: number,
   backwards: boolean,
-): Match | undefined {
+): Range | undefined {
   const last = patternOf(ctx);
   if ("error" in last) {
     ctx.error(last.error);
     return undefined;
   }
-  const { pattern } = last;
-  const matchCase = matchCaseFor(ctx, last);
+  const search = casedFor(ctx, last);
   const wrap = ctx.option(wrapscan);
   const notFound = () => {
-    ctx.error(vimError.notFound(pattern));
+    ctx.error(vimError.notFound(patternShown(last)));
     return undefined;
   };
-  // The match the cursor is on: the last one starting at or before it
-  // (`findMatch` looks before an offset; one past the cursor is enough).
-  const onIt = findMatch(
-    ctx.buffer,
-    pattern,
-    matchCase,
-    { lineNumber: from.lineNumber, column: from.column + 1 },
-    true,
-    false,
-  );
-  let match: Match | undefined =
-    onIt !== undefined && comparePos(onIt.match.end, from) > 0
-      ? onIt.match
+  // The match the cursor is on.
+  const onIt = matchBegunBy(ctx.buffer, search, from);
+  let match: Range | undefined =
+    onIt !== undefined && comparePos(rangeEnd(onIt), from) > 0
+      ? onIt
       : undefined;
   let remaining = count;
   if (match !== undefined) remaining--;
-  let at = match?.start ?? from;
+  let at = match === undefined ? from : rangeStart(match);
   for (; remaining > 0; remaining--) {
-    const found = findMatch(
-      ctx.buffer,
-      pattern,
-      matchCase,
-      at,
-      backwards,
-      wrap,
-    );
+    const found = findMatch(ctx.buffer, search, at, backwards, wrap);
     if (found === undefined) return notFound();
     match = found.match;
-    at = match.start;
+    at = rangeStart(match);
   }
   if (match === undefined) return notFound();
-  if (comparePos(match.start, match.end) === 0) {
+  if (isEmptyRange(match)) {
     ctx.fail();
     return undefined;
   }
@@ -106,16 +98,14 @@ function defineObject(id: string, key: string, backwards: boolean) {
           : cursor.head;
       const match = matchAt(ctx, from, count, backwards);
       if (match === undefined) return undefined;
-      if (!isVisual(ctx.mode)) {
-        return charRange(match.start, match.end);
-      }
+      const matchStart = rangeStart(match);
+      const matchEnd = rangeEnd(match);
+      if (!isVisual(ctx.mode)) return charRange(matchStart, matchEnd);
       // the selection extends from its anchor to the match
       const anchorEnd = moveChars(ctx.buffer, cursor.anchor, 1);
       const start =
-        comparePos(cursor.anchor, match.start) < 0
-          ? cursor.anchor
-          : match.start;
-      const end = comparePos(anchorEnd, match.end) > 0 ? anchorEnd : match.end;
+        comparePos(cursor.anchor, matchStart) < 0 ? cursor.anchor : matchStart;
+      const end = comparePos(anchorEnd, matchEnd) > 0 ? anchorEnd : matchEnd;
       return charRange(start, end);
     },
   });
@@ -145,8 +135,8 @@ function defineSelect(
         const match = matchAt(ctx, c.head, count, backwards);
         if (match === undefined) return undefined;
         return {
-          anchor: match.start,
-          head: moveChars(ctx.buffer, match.end, -1),
+          anchor: rangeStart(match),
+          head: moveChars(ctx.buffer, rangeEnd(match), -1),
         };
       });
       if (places.every((p) => p === undefined)) {

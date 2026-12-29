@@ -8,16 +8,22 @@ import type { PageId } from "../../model/pageId.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { hasControlCharacter } from "../../model/controlCharacters.js";
 import { sleep, SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
-import type {
-	PaneRequest,
-	PaneSelector,
-	TextRange,
+import {
+	isEditKey,
+	type PaneRequest,
+	type PaneSelector,
+	type TextRange,
 } from "../../model/paneCommands.js";
 import { keyCap } from "../../model/keyNotation.js";
 import { Refusal } from "../../model/refusal.js";
-import { keyParts, parseKeys, type Key } from "../../model/vimKeys.js";
+import {
+	isEntryMark,
+	keyParts,
+	parseKeys,
+	type Key,
+} from "../../model/vimKeys.js";
 import type { NamedWorkspace } from "../../model/workspaceNames.js";
-import type { PtyInput, PtyServer } from "../pty/ptyServer.js";
+import type { PtyInput } from "../pty/ptyServer.js";
 import type { NewPanes } from "./newPanes.js";
 import type { PaneOwners } from "./owners.js";
 import {
@@ -26,10 +32,11 @@ import {
 	type PaneCaller,
 	personHand,
 } from "./paneCall.js";
-import type { PaneRights } from "./paneRights.js";
-import { endText, paneProgram, visible } from "./paneWords.js";
+import type { PaneAct, PaneRights } from "./paneRights.js";
+import { endData, endText, paneProgram, visible } from "./paneWords.js";
 import type { PanesNow } from "./panesNow.js";
 import type { NewTerminal, Pane, PaneLayout, PaneProgram } from "./ports.js";
+import type { PaneServicePorts } from "./paneService.js";
 
 const POLL_MS = 250;
 
@@ -56,7 +63,7 @@ export function isTerminalRequest(
 
 export interface TerminalCommandsPorts {
 	readonly layout: Pick<PaneLayout, "list" | "close">;
-	ptys(workspaceId: WorkspaceId): Promise<PtyServer>;
+	readonly ptys: PaneServicePorts["ptys"];
 	readonly owners: Pick<PaneOwners, "forget">;
 	readonly rights: PaneRights;
 	readonly panes: PanesNow;
@@ -89,7 +96,7 @@ export class TerminalCommands {
 		switch (request.kind) {
 			case "type": {
 				const pane = this.live(await one(request.pane));
-				await this.#ports.rights.permit(
+				await this.permit(
 					caller,
 					workspace,
 					pane,
@@ -108,7 +115,7 @@ export class TerminalCommands {
 				if (keys.length === 0)
 					throw new Refusal("keys にはキーを 1 つ以上付けてください。");
 				const risky = keys.filter((key) => !harmless(key));
-				await this.#ports.rights.permit(
+				await this.permit(
 					caller,
 					workspace,
 					pane,
@@ -123,7 +130,7 @@ export class TerminalCommands {
 			}
 			case "paste": {
 				const pane = this.live(await one(request.pane));
-				await this.#ports.rights.permit(
+				await this.permit(
 					caller,
 					workspace,
 					pane,
@@ -152,7 +159,7 @@ export class TerminalCommands {
 			}
 			case "signal": {
 				const pane = this.live(await one(request.pane));
-				await this.#ports.rights.permit(
+				await this.permit(
 					caller,
 					workspace,
 					pane,
@@ -169,6 +176,24 @@ export class TerminalCommands {
 			case "run":
 				return this.runCommand(workspace, request, caller);
 		}
+	}
+
+	/**
+	 * `PaneRights.permit` for what reaches the program in front of a
+	 * terminal: where the person was asked, it is still the one they were
+	 * asked about, and the caller still has the grant.
+	 */
+	private async permit(
+		caller: PaneCaller,
+		workspace: NamedWorkspace,
+		pane: Pane,
+		what: string,
+		act: PaneAct = "arrange",
+	): Promise<void> {
+		const { rights, panes } = this.#ports;
+		if (!(await rights.permit(caller, workspace, pane, what, act))) return;
+		this.live(await panes.asAsked(workspace, pane));
+		rights.refuseUngranted(caller, pane, act);
 	}
 
 	/** Input for a terminal: the one road `term`'s takes to its PTY. */
@@ -197,7 +222,10 @@ export class TerminalCommands {
 		const { screen } = await (
 			await this.#ports.ptys(workspaceId)
 		).text(id, range, ansi);
-		const lines = screen.replace(/\n$/u, "").split("\n").map(trimEnd);
+		const lines = screen
+			.replace(/\n$/u, "")
+			.split("\n")
+			.map((line) => line.trimEnd());
 		while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
 		const kept = typeof range === "object" ? lines.slice(-range.lines) : lines;
 		return kept.join("\n");
@@ -206,9 +234,9 @@ export class TerminalCommands {
 	/** A pane whose program runs: what `term` types into and signals. */
 	private live(pane: Pane): Pane & { readonly program: PaneProgram } {
 		const program = paneProgram(pane);
-		if (program.dead)
+		if (program.ended !== undefined)
 			throw new Refusal(
-				`${pane.id} のプログラムは終わっていて (${endText(program)})、送っても読むものがありません。`,
+				`${pane.id} のプログラムは終わっていて (${endText(program.ended)})、送っても読むものがありません。`,
 			);
 		return { ...pane, program };
 	}
@@ -234,7 +262,7 @@ export class TerminalCommands {
 		let last: string | undefined;
 		let quietSince = this.#clock.now();
 		for (;;) {
-			if (caller.gone?.aborted === true)
+			if (caller.asker?.gone.aborted === true)
 				throw new Refusal("頼んだコマンドがなくなりました。");
 			// Each look, so 画面を読む taken away while it waits ends the wait.
 			this.#ports.rights.refuseUngranted(caller, first, "read");
@@ -243,14 +271,13 @@ export class TerminalCommands {
 			);
 			if (request.until.kind === "exit") {
 				const program = pane === undefined ? undefined : paneProgram(pane);
-				if (program === undefined || program.dead)
+				if (program === undefined || program.ended !== undefined)
 					return {
-						message: `${first.id} は終わりました${program === undefined ? " (閉じました)" : ` (${endText(program)})`}。`,
+						message: `${first.id} は終わりました${program?.ended === undefined ? " (閉じました)" : ` (${endText(program.ended)})`}。`,
 						data: {
 							pane: first.id,
 							ended: true,
-							exitStatus: program?.exitStatus ?? null,
-							exitSignal: program?.exitSignal ?? null,
+							...endData(program?.ended),
 						},
 						output: true,
 					};
@@ -311,7 +338,7 @@ export class TerminalCommands {
 		const id = await this.#ports.newPanes.run(workspace, terminal, caller);
 		if (request.detach)
 			return {
-				message: `${id}: ${request.command.join(" ")} を自分のタブで動かしています (term capture ${id}、term wait ${id} --exit、pane close ${id})。`,
+				message: `${id}: ${request.command.join(" ")} を自分のタブで動かしています (${goOnWith(id)})。`,
 				data: { pane: id, detached: true },
 				output: true,
 			};
@@ -325,57 +352,44 @@ export class TerminalCommands {
 					`${id} はコマンドが終わる前に閉じたので、出力はもうありません。`,
 				);
 			const program = paneProgram(pane);
-			if (program.dead) {
-				const output = trimEnd(
-					await this.capture(workspace.id, pane.id, "all", false),
-				);
+			if (program.ended !== undefined) {
+				const output = (
+					await this.capture(workspace.id, pane.id, "all", false)
+				).trimEnd();
 				if (!request.keep) {
 					// Its command ended: nothing of it is lost.
 					await port.close(workspace.id, [id], false);
 					this.#ports.owners.forget(id);
 				}
 				return {
-					message: `${output}\n[${endText(program)}${request.keep ? `。${id} として残しました` : ""}]`,
+					message: `${output}\n[${endText(program.ended)}${request.keep ? `。${id} として残しました` : ""}]`,
 					data: {
 						pane: request.keep ? id : null,
 						output,
-						exitStatus: program.exitStatus ?? null,
-						exitSignal: program.exitSignal ?? null,
+						...endData(program.ended),
 					},
 					output: true,
 				};
 			}
-			if (caller.gone?.aborted === true || this.#clock.now() >= until)
+			if (caller.asker?.gone.aborted === true || this.#clock.now() >= until)
 				throw new Refusal(
-					`${request.command.join(" ")} は ${String(request.timeoutSeconds)} 秒たっても ${id} で動いています (term wait ${id} --exit、term capture ${id}、pane close ${id})。`,
+					`${request.command.join(" ")} は ${String(request.timeoutSeconds)} 秒たっても ${id} で動いています (${goOnWith(id)})。`,
 				);
 			await sleep(this.#clock, POLL_MS);
 		}
 	}
 }
 
-/** Keys that only edit or move, never run or stop anything. */
-const HARMLESS_NAMES: ReadonlySet<string> = new Set([
-	"Up",
-	"Down",
-	"Left",
-	"Right",
-	"Home",
-	"End",
-	"PageUp",
-	"PageDown",
-	"BS",
-	"Del",
-	"Tab",
-	"Esc",
-	"Insert",
-]);
+/** What a caller does next with terminal `id`, whose command runs on. */
+const goOnWith = (id: PageId): string =>
+	`term wait ${id} --exit、term capture ${id}、pane close ${id}`;
 
+/** Whether pressing it runs or stops nothing: a character, or a key that only edits or moves. */
 function harmless(key: Key): boolean {
 	const { modifiers, name, char } = keyParts(key);
 	if (modifiers.has("C") || modifiers.has("M")) return false;
 	return char === undefined
-		? HARMLESS_NAMES.has(name ?? "")
+		? name !== undefined && isEditKey(name)
 		: !hasControlCharacter(char);
 }
 
@@ -394,12 +408,11 @@ export function parsedKeys(words: readonly string[]): readonly Key[] {
 			);
 	const keys = words.flatMap(parseKeys);
 	for (const key of keys) {
-		const { modifiers, name } = keyParts(key);
-		if (modifiers.has("D"))
+		if (keyParts(key).modifiers.has("D"))
 			throw new Refusal(
 				`${key}: ターミナルに Cmd キーはありません (C- は Control、M- は Alt)`,
 			);
-		if (name === "Char" || name === "Commit")
+		if (isEntryMark(key))
 			throw new Refusal(`${key} は押せるキーではありません`);
 	}
 	return keys;
@@ -419,8 +432,4 @@ export function withStdin<R extends PaneRequest>(
 		...request,
 		text: request.kind === "type" ? stdin.replace(/\n$/u, "") : stdin,
 	};
-}
-
-function trimEnd(text: string): string {
-	return text.replace(/\s+$/u, "");
 }

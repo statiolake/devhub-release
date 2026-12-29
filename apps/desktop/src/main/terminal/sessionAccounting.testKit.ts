@@ -1,5 +1,9 @@
 import { OWNER, OTHER_OWNER } from "./tmux.testKit.js";
-import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
+import {
+	aWorkspaceId,
+	anAgentId,
+	anAgentProfileId,
+} from "../../model/ids.testKit.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import { freshState } from "../../model/stateRecord.js";
 import type { MarkedSession } from "./ports.js";
@@ -63,28 +67,28 @@ export const before = (record: OwnedSessionRecord): MarkedSession => ({
 /** A state whose second Agent's snapshot still gives a key as plain text. */
 export function heldState() {
 	const state = freshState();
-	const agent = (agent_id: string, env: Record<string, string>) => ({
+	const agent = (agent_id: AgentId, env: Record<string, string>) => ({
 		agent_id,
 		workspace_id: WORKSPACE_ONE,
-		profile_id: "codex",
+		profile_id: anAgentProfileId("codex"),
+		profile_kind: "codex" as const,
+		profile_display_name: "Codex",
 		profile_env: env,
-		presentation: "tui" as const,
 		ordinal: 1,
 		temporary_name: "Codex",
-		status: "waiting" as const,
-		unread: { kind: "none" as const },
 	});
 	state.workspaces = [
 		{
 			workspace_id: WORKSPACE_ONE,
 			canonical_path: "/w",
+			location: { kind: "local" },
 			pinned: false,
 			lifecycle: { kind: "available" },
 			agents: [
 				agent(AGENT_ONE, {}),
 				agent(AGENT_TWO, { OPENAI_API_KEY: "sk-held" }),
 			],
-		} as unknown as (typeof state.workspaces)[number],
+		},
 	];
 	return state;
 }

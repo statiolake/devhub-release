@@ -1,3 +1,6 @@
+import { SETTINGS_FILE_NAME } from "./workspaceSettings.js";
+import { byCodeUnit } from "./nameOrder.js";
+import type { SetAsideProfile } from "./config.js";
 import { sameList } from "./sameList.js";
 import { isOneOf } from "./oneOf.js";
 import { checkedAgentName } from "./agentName.js";
@@ -90,6 +93,9 @@ const PROGRAMS = {
 /** A kind whose program DevHub knows. */
 export type KnownCliKind = keyof typeof PROGRAMS;
 
+export const isKnownCli = (kind: AgentProfileKind): kind is KnownCliKind =>
+  Object.hasOwn(PROGRAMS, kind);
+
 /** Every program a kind has of its own. */
 export const KIND_PROGRAMS: readonly string[] = Object.values(PROGRAMS);
 
@@ -99,11 +105,9 @@ export const KIND_PROGRAMS: readonly string[] = Object.values(PROGRAMS);
  * this").
  */
 export function programOf(kind: KnownCliKind): string;
-export function programOf(kind: string): string | undefined;
-export function programOf(kind: string): string | undefined {
-  return Object.hasOwn(PROGRAMS, kind)
-    ? PROGRAMS[kind as KnownCliKind]
-    : undefined;
+export function programOf(kind: AgentProfileKind): string | undefined;
+export function programOf(kind: AgentProfileKind): string | undefined {
+  return isKnownCli(kind) ? PROGRAMS[kind] : undefined;
 }
 
 /**
@@ -122,6 +126,14 @@ export function isFollowedKind(
   return FOLLOWED_KINDS.has(kind ?? "");
 }
 
+/** What the CLI an Agent is recorded to have run is called, in a sentence, whether or not DevHub knows it. */
+export function cliNamed(kind: string | undefined): string {
+  return (
+    Object.entries(AGENT_KIND_NAMES).find(([one]) => one === kind)?.[1] ??
+    "この CLI"
+  );
+}
+
 /**
  * The kinds DevHub can draw a conversation for (a GUI Agent): those whose
  * CLI has a structured protocol DevHub reads. `acp` is any agent that speaks
@@ -137,6 +149,13 @@ export const GUI_AGENT_KINDS = [
 ] as const satisfies readonly AgentProfileKind[];
 
 export type GuiAgentKind = (typeof GUI_AGENT_KINDS)[number];
+
+/** Those DevHub speaks the Agent Client Protocol to. */
+export type AcpKind = Exclude<GuiAgentKind, "claude" | "codex">;
+
+export function isAcpKind(kind: AgentProfileKind): kind is AcpKind {
+  return isGuiAgentKind(kind) && kind !== "claude" && kind !== "codex";
+}
 
 export function isGuiAgentKind(kind: string): kind is GuiAgentKind {
   return isOneOf(GUI_AGENT_KINDS, kind);
@@ -162,15 +181,21 @@ export type AgentPresentation = (typeof PRESENTATIONS)[number];
 export function isAgentPresentation(
   value: unknown,
 ): value is AgentPresentation {
-  return PRESENTATIONS.some((one) => one === value);
+  return isOneOf(PRESENTATIONS, value);
 }
 
-/** What decides how an Agent is shown, in the words Agents read. */
-export const SURFACE_BY_KIND =
-  "GUI か TUI かは選ばない: DevHub がプロファイルの種類で決め、GUI のある種類は GUI で始める (custom だけが TUI)";
-/** The same, in the help of the settings that start one. */
-export const GUI_BY_KIND =
-  "エージェントは、種類が GUI を持つかぎり GUI で起動します（`custom` だけがターミナルです）。";
+/** The kinds no GUI is drawn for, as a sentence names them. */
+export const TERMINAL_KINDS = AGENT_PROFILE_KINDS.filter(
+  (kind) => !isGuiAgentKind(kind),
+).join("、");
+/** Who is shown as a terminal, in the words Agents read. */
+export const TUI_BY_KIND = `${TERMINAL_KINDS} だけが TUI`;
+/** What decides how an Agent is shown, in the same words. */
+export const SURFACE_BY_KIND = `GUI か TUI かは選ばない: DevHub がプロファイルの種類で決め、GUI のある種類は GUI で始める (${TUI_BY_KIND})`;
+/** What a profile is chosen by, wherever one has to be named. */
+export const PROFILE_CHOSEN_BY = "得手不得手とプランの残り";
+/** The same as `SURFACE_BY_KIND`, in the help of the settings that start one. */
+export const GUI_BY_KIND = `エージェントは、種類が GUI を持つかぎり GUI で起動します（\`${TERMINAL_KINDS}\` だけがターミナルです）。`;
 
 /**
  * How an Agent of `kind` is shown: a GUI wherever DevHub speaks the CLI's
@@ -207,25 +232,37 @@ export function reservedProfileIdRule(): string {
   return `「${ORCHESTRATOR_LAUNCH_ID}」は DevHub が Orchestrator 自身のセッションに付ける ID なので、エージェントプロファイルには使えません。`;
 }
 
+/** What the person does with a profile under that id. */
+export const GIVE_ANOTHER_ID =
+  "別の ID を付けてください。ほかの設定は有効です。";
+
+/** The setting that lists the Claude accounts, as a sentence and a window of them name it. */
+export const CLAUDE_ACCOUNTS = "[claude] accounts";
+
 /**
  * The standing notice of a profile the file gives that id
  * (`withoutReservedProfile`), naming the purposes and accounts it was taken
  * out of with it.
  */
-export function reservedProfileProblem(setAside: {
-  readonly displayName: string;
-  readonly purposes: readonly string[];
-  readonly account: boolean;
-}): string {
+export function reservedProfileProblem(setAside: SetAsideProfile): string {
   const from = [
     ...(setAside.purposes.length === 0
       ? []
       : [`[orchestrator.purposes] (${setAside.purposes.join(", ")})`]),
-    ...(setAside.account ? ["[claude] accounts"] : []),
+    ...(setAside.account ? [CLAUDE_ACCOUNTS] : []),
   ];
   const also =
     from.length === 0 ? "" : ` ${from.join(" と ")} からも除外します。`;
-  return `プロファイル ${setAside.displayName} は使われていません: ${reservedProfileIdRule()}${also} settings.toml で別の ID を付けてください。ほかの設定は有効です。`;
+  return `プロファイル ${setAside.profile.display_name} は使われていません: ${reservedProfileIdRule()}${also} ${SETTINGS_FILE_NAME} で${GIVE_ANOTHER_ID}`;
+}
+
+/** `variables`, always in one order: two profiles that say the same are the same. */
+function inNameOrder<T>(
+  variables: ReadonlyMap<string, T>,
+): ReadonlyMap<string, T> {
+  return new Map(
+    [...variables].sort(([left], [right]) => byCodeUnit(left, right)),
+  );
 }
 
 /**
@@ -292,7 +329,7 @@ export class AgentProfile {
     if (
       !args.every(isArgument) ||
       [...env].some(
-        ([key, value]) => !isEnvironmentName(key) || value.includes("\0"),
+        ([key, value]) => !isEnvironmentName(key) || !isArgument(value),
       ) ||
       [...secretEnv].some(
         ([key, ref]) =>
@@ -309,11 +346,9 @@ export class AgentProfile {
       kind,
       command,
       [...args],
-      new Map([...env].sort(([left], [right]) => (left < right ? -1 : 1))),
+      inNameOrder(env),
       chosenModel,
-      new Map(
-        [...secretEnv].sort(([left], [right]) => (left < right ? -1 : 1)),
-      ),
+      inNameOrder(secretEnv),
       bare,
     );
   }

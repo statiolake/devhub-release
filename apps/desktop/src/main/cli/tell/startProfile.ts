@@ -21,6 +21,7 @@ import { modelKindProblem } from "../../../model/agentModel.js";
 import { turnReadable, terminalAgentRefusal } from "../../../model/turns.js";
 import { UNMANAGED_IS_THE_PERSONS, unfollowedTold } from "./words/agent.js";
 import { profileNames } from "../../../model/configuredProfiles.js";
+import { PROFILE_CHOSEN_BY } from "../../../model/agentProfile.js";
 
 type Ports = Pick<TellPorts, "profiles">;
 
@@ -84,7 +85,7 @@ export function requiredManaged(
 	// filled in (the CLI is strict).
 	else if (managed && task === undefined && !terminal && !issueTask)
 		missing.push(
-			"--managed には --task <t> を付けてください: 管理下のエージェントはタスクの作業をします (メンバーの下請けなら --task <そのタスク>、新しい作業なら先に task new)",
+			"--managed には --task <t> を付けてください: 管理下のエージェントはタスクの作業をします (新しい作業なら先に task new、手伝いを頼むなら agent child)",
 		);
 }
 
@@ -107,7 +108,7 @@ export function requiredProfile(
 	if (id === undefined) {
 		missing.push(
 			call.callerIsOrchestratorSide()
-				? `--profile を付けてください: それぞれの得手不得手とプランの残りを見て、メンバーのプロファイルを自分で選んでください。${memberCandidates(ports, clock)}`
+				? `--profile を付けてください: それぞれの${PROFILE_CHOSEN_BY}を見て、メンバーのプロファイルを自分で選んでください。${memberCandidates(ports, clock)}`
 				: `--profile を付けてください: ${names} (devhub --tell profile list で確かめられます)`,
 		);
 		return undefined;
@@ -137,7 +138,7 @@ export function startableProfile(
 	);
 	if (problem === undefined) return;
 	missing.push(
-		`${profile.id} ではいまメンバーを動かせません: ${memberProblemWords(profile, problem, clock.now())}。得手不得手とプランの残りを見て、別のものを選んでください。${memberCandidates(ports, clock)}`,
+		`${profile.id} ではいまメンバーを動かせません: ${memberProblemWords(profile, problem, clock.now())}。${PROFILE_CHOSEN_BY}を見て、別のものを選んでください。${memberCandidates(ports, clock)}`,
 	);
 }
 

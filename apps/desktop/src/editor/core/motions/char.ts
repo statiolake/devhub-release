@@ -22,11 +22,12 @@
 import { lineEnd } from "../buffer";
 import type { MotionContext, MotionResult } from "../context";
 import { positionAtWantX } from "../change";
-import { shownAsOne } from "../closedFold";
+import { lineStep } from "../closedFold";
 import { defineMotion } from "../registry";
+import { clampPos } from "../cursors";
 import { wraps } from "../options/whichwrap";
-import { columnAfter, columnBefore, lastGraphemeStart } from "../text";
-import { isVisual, type Cursor, type Pos, takesText } from "../types";
+import { columnAfter, columnBefore } from "../text";
+import { type Cursor, type Pos, type WantX, takesText } from "../types";
 
 /** `d` and `c` are waiting (`d<BS>` at a line start). */
 function deletes(ctx: MotionContext): boolean {
@@ -60,10 +61,8 @@ export function stepLeft(
       // does `d<BS>` (but onto an empty line, where the usual rule deletes it).
       const join = deletes(ctx) && text !== "";
       if (join) noExclusiveAdjust = true;
-      column =
-        isVisual(ctx.mode) || join
-          ? text.length + 1
-          : lastGraphemeStart(text) + 1;
+      const end = lineEnd(ctx.buffer, lineNumber);
+      column = join ? end.column : clampPos(ctx.buffer, end, ctx.mode).column;
     } else {
       break;
     }
@@ -112,34 +111,12 @@ export function stepRight(
 export function positionOnLine(
   ctx: MotionContext,
   lineNumber: number,
-  wantX: number | "eol",
+  wantX: WantX,
 ): Pos {
   if (wantX === "eol") {
     return lineEnd(ctx.buffer, lineNumber);
   }
   return positionAtWantX(ctx.view, lineNumber, wantX);
-}
-
-/**
- * The line `lines` below `from` (negative: above), as far as there are;
- * `undefined` when already on the edge line (Vim's `cursor_down`). A closed
- * fold is one line, its first.
- */
-export function lineStep(
-  ctx: MotionContext,
-  from: number,
-  lines: number,
-): number | undefined {
-  const foldAt = (line: number) => shownAsOne(ctx.view, ctx.buffer, line);
-  const last = ctx.buffer.getLineCount();
-  let to = from;
-  for (let n = Math.abs(lines); n > 0; n--) {
-    const next = lines > 0 ? foldAt(to).endLine + 1 : foldAt(to).startLine - 1;
-    if (next < 1 || next > last) break;
-    to = next;
-  }
-  to = foldAt(to).startLine;
-  return to === from ? undefined : to;
 }
 
 /** `lineStep` from the cursor, at its curswant. */

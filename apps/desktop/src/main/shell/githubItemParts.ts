@@ -4,24 +4,19 @@
  * each, whoever sends the request, so that two askers' answers compare.
  */
 
+import { isOneOf } from "../../model/oneOf.js";
 import { STATUS_FIELD } from "../../model/projectStatus.js";
-import type {
-	Checks,
-	Conversations,
-	ItemBoard,
-	ItemBoards,
-	ItemState,
-	ItemSummary,
-	PullSummary,
+import {
+	type Checks,
+	type Conversations,
+	type ItemBoard,
+	type ItemBoards,
+	type ItemState,
+	type ItemSummary,
+	type PullSummary,
+	CLOSE_REASONS,
 } from "../../model/github.js";
-import { GitHubUnavailable } from "./githubHttp.js";
-
-/**
- * How many of a pull request's review threads are read to count the unresolved
- * ones, oldest first. GitHub's own ceiling for one page; more is rare, and
- * paging through the rest would be a second request per branch per minute.
- */
-const MAX_REVIEW_THREADS = 100;
+import { GITHUB_PAGE, GitHubUnavailable } from "./githubHttp.js";
 
 /** The head commit and GitHub's verdict on it. */
 export const HEAD_COMMIT = `commits(last:1){ nodes{ commit{ oid statusCheckRollup{
@@ -29,9 +24,13 @@ export const HEAD_COMMIT = `commits(last:1){ nodes{ commit{ oid statusCheckRollu
       contexts{ totalCount checkRunCountsByState{ state count } statusContextCountsByState{ state count } }
     } } } }`;
 
-/** What `pullSummaryOf` reads. */
+/**
+ * What `pullSummaryOf` reads. The unresolved review threads are counted on one
+ * page, oldest first: more is rare, and paging through the rest would be a
+ * second request per branch per minute.
+ */
 export const PULL_SUMMARY = `reviewDecision
-    reviewThreads(first:${String(MAX_REVIEW_THREADS)}){ totalCount nodes{ isResolved } }
+    reviewThreads(first:${String(GITHUB_PAGE)}){ totalCount nodes{ isResolved } }
     ${HEAD_COMMIT}`;
 
 /** How many Projects an item's lanes are read on. */
@@ -310,10 +309,7 @@ function summaryOf(said: SaidSummary): ItemSummary | undefined {
 		nodeId,
 		title,
 		state: now,
-		...(now === "closed" &&
-		(reason === "completed" ||
-			reason === "not_planned" ||
-			reason === "duplicate")
+		...(now === "closed" && isOneOf(CLOSE_REASONS, reason)
 			? { stateReason: reason }
 			: {}),
 	};

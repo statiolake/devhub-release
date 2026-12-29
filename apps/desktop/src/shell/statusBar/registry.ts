@@ -15,6 +15,8 @@
  * for a page of a tree (a browser's: its pane, `regionPage`), `agents` for the Orchestrator row.
  */
 
+import type { SegmentedProps } from "../components/Segmented";
+import { hintKey, type HintSource } from "./hintSource";
 import { Listeners } from "../../model/listeners";
 import { PageParts } from "../pageParts";
 import {
@@ -26,14 +28,6 @@ import {
 } from "react";
 
 export type StatusTone = "warning" | "error" | "accent";
-
-/** One of an item's exclusive choices. */
-export interface StatusChoice {
-  readonly id: string;
-  readonly label: string;
-  /** What choosing it does. */
-  readonly tooltip?: string;
-}
 
 export interface StatusItem {
   readonly id: string;
@@ -71,19 +65,10 @@ export interface StatusItem {
    * page shows more than one set (no text, command, switch or card); the
    * tooltip names the set.
    */
-  readonly choices?: {
-    readonly options: readonly StatusChoice[];
-    /** The id of the one in force. */
-    readonly chosen: string;
-    readonly choose: (id: string) => void;
-    /**
-     * Drawn as the shared select (`mac-popup`) instead: the one in force
-     * shown, the others in its menu, led by the item's `text` saying what
-     * they are of. For choices whose words must be whole sentences to say
-     * what happens, which side by side would take the bar's width.
-     */
-    readonly popup?: true;
-  };
+  readonly choices?: Pick<
+    SegmentedProps<string>,
+    "options" | "chosen" | "onChoose"
+  >;
 }
 
 const registered = new PageParts<StatusItem>("status items", (one) => one.id);
@@ -123,27 +108,31 @@ export function resetStatus(): void {
  * Each source (the document's links, a terminal, a browser tab) sets its
  * own and clears it (`undefined`) when the pointer leaves; the bar shows
  * the one set last. It is the destination itself, never the link's text.
+ * By `hintKey`.
  */
 const hints = new Map<string, string>();
 /** The one reader of each source's hint as it changes (`linkRest.ts`). */
-let hintMoved: (source: string, destination: string | undefined) => void = () =>
-  undefined;
+let hintMoved: (
+  source: HintSource,
+  destination: string | undefined,
+) => void = () => undefined;
 
 export function setStatusHint(
-  source: string,
+  source: HintSource,
   destination: string | undefined,
 ): void {
-  if (hints.get(source) === destination) return;
-  hints.delete(source);
+  const key = hintKey(source);
+  if (hints.get(key) === destination) return;
+  hints.delete(key);
   if (destination !== undefined && destination !== "")
-    hints.set(source, destination);
-  hintMoved(source, hints.get(source));
+    hints.set(key, destination);
+  hintMoved(source, hints.get(key));
   told();
 }
 
 /** Hear each source's hint as it changes. Returns the unwatching. */
 export function watchHint(
-  listener: (source: string, destination: string | undefined) => void,
+  listener: (source: HintSource, destination: string | undefined) => void,
 ): () => void {
   hintMoved = listener;
   return () => {
@@ -204,8 +193,8 @@ export function useStatusItems(
           : {
               choices: {
                 ...one.choices,
-                choose: (id: string) =>
-                  latest.current[index]?.choices?.choose(id),
+                onChoose: (id: string) =>
+                  latest.current[index]?.choices?.onChoose(id),
               },
             }),
       })),

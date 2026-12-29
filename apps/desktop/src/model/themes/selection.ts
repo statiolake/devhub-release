@@ -33,7 +33,7 @@ export function parseThemeSelection(
   if (value === "") return { problem: "テーマが指定されていません" };
   const pair = /^(light|dark)\s*:/iu.test(value);
   if (!pair) return { light: value, dark: value };
-  const halves: Partial<Record<"light" | "dark", string>> = {};
+  const halves: Partial<Record<keyof ThemeSelection, string>> = {};
   for (const part of value.split(",")) {
     const match = /^\s*(light|dark)\s*:\s*(.*?)\s*$/iu.exec(part);
     if (!match?.[1]) {
@@ -41,7 +41,7 @@ export function parseThemeSelection(
         problem: `'${part.trim()}' は light:<name> でも dark:<name> でもありません`,
       };
     }
-    const half = match[1].toLowerCase() as "light" | "dark";
+    const half = match[1].toLowerCase() as keyof ThemeSelection;
     if (halves[half] !== undefined) {
       return { problem: `${half} のテーマが 2 回指定されています` };
     }
@@ -50,7 +50,7 @@ export function parseThemeSelection(
   }
   if (halves.light === undefined || halves.dark === undefined) {
     return {
-      problem: "light:<name>,dark:<name> には両方が必要です",
+      problem: `${THEME_PAIR_FORM} には両方が必要です`,
     };
   }
   return { light: halves.light, dark: halves.dark };
@@ -60,5 +60,12 @@ export function parseThemeSelection(
 export function formatThemeSelection(selection: ThemeSelection): string {
   return selection.light === selection.dark
     ? selection.light
-    : `light:${selection.light},dark:${selection.dark}`;
+    : pairOf(selection.light, selection.dark);
 }
+
+function pairOf(light: string, dark: string): string {
+  return `light:${light},dark:${dark}`;
+}
+
+/** A selection of two themes, as it is spelled. */
+export const THEME_PAIR_FORM = pairOf("<name>", "<name>");

@@ -4,9 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>A browser page — DevHub design book</title>
-    <link rel="stylesheet" href="tokens.css" />
-    <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="book.css" />
+    <link rel="stylesheet" href="drawn.css" />
+    <script src="drawn.js"></script>
     <script src="book.js"></script>
   </head>
   <body data-full>
@@ -27,7 +27,7 @@
       document.getElementById("window").innerHTML = win({
         tabs: tabsWith(3),
         status: DH.items.browser(),
-        body: split("row", [pane(browser({ groups: [{ kind: "full", tabs: ["Settings — localhost", "Electron — WebContentsView", "vitest.dev"] }, { kind: "private", name: "Private 1", tabs: ["Sign in — localhost"] }] }), { focused: true, grow: 1.5, handle: { shared: true } }), split("column", [pane(term("logs")), pane(term("git"))])]),
+        body: split("row", [pane(browser({ groups: [{ kind: "full", tabs: ["Settings — localhost", "Electron — WebContentsView", "vitest.dev"] }, { kind: "secret", name: "Private 1", tabs: ["Sign in — localhost"] }] }), { focused: true, grow: 1.5, handle: { shared: true } }), split("column", [pane(term("logs")), pane(term("git"))])]),
       });
     </script>
   </body>

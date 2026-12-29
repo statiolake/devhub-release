@@ -25,16 +25,16 @@
  * not know.
  */
 
+import type { WebContentsDidStartNavigationEventParams } from "electron";
 import type { Modifier } from "../../model/browserVerbCards.js";
 import { Refusal } from "../../model/refusal.js";
-import { modifiersIn } from "./keys.js";
+import { modifiersIn, TYPING_METHODS } from "./keys.js";
 import { electronKeyName } from "../../model/electronKeys.js";
+import { typesCharacter } from "../../model/keyPress.js";
 
 /** The methods that never reach a guest's debugger. */
 export const GUEST_METHODS: ReadonlySet<string> = new Set([
-	"Input.dispatchKeyEvent",
-	"Input.insertText",
-	"Input.imeSetComposition",
+	...TYPING_METHODS,
 	"Page.reload",
 ]);
 
@@ -102,7 +102,7 @@ function keyCodeOf(
 		return undefined;
 	// A character no key of a US keyboard spells (`日`): its text is all
 	// there is to type.
-	if ([...key].length === 1 && key.codePointAt(0)! > 0x7e) return undefined;
+	if (typesCharacter(key) && key.codePointAt(0)! > 0x7e) return undefined;
 	return electronKeyName(key);
 }
 
@@ -174,7 +174,12 @@ export async function readAgain(
 	const begins = new Promise<boolean>((resolve) => {
 		began = resolve;
 	});
-	const goes = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
+	const goes = (
+		details: Pick<
+			WebContentsDidStartNavigationEventParams,
+			"isMainFrame" | "isSameDocument"
+		>,
+	) => {
 		if (details.isMainFrame && !details.isSameDocument) began(true);
 	};
 	const stays = () => began(true);

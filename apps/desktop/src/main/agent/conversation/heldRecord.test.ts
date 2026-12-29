@@ -1,5 +1,6 @@
 /** What main keeps of what a conversation holds, beside an engine and without one. */
 
+import { hushed } from "../../../model/console.testKit.js";
 import { anAgentId } from "../../../model/ids.testKit.js";
 import { aPendingMessage } from "../../../model/conversation.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -75,7 +76,9 @@ describe("with no engine", () => {
 		});
 		const other = held.say({ text: "other", origin: "event", settled }).id;
 		expect(kept()).toEqual([]);
+		expect(() => held.agree(id, " \n")).toThrow();
 		expect(held.agree(id, "agreed")).toBe(true);
+		expect(held.agree(id, "again")).toBe(false);
 		expect(kept()).toEqual(["agreed"]);
 		expect(held.withdraw(other)).toBe(true);
 		expect(held.withdraw(other)).toBe(false);
@@ -138,7 +141,7 @@ describe("a change the engine makes", () => {
 });
 
 it("goes with its Agent, saying what was never delivered", () => {
-	const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	const said = hushed("error");
 	const { held, kept, outcomes, settled } = world();
 	held.hold(mine);
 	held.say({ text: "words", origin: "event", settled });

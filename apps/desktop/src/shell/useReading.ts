@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { failureWords } from "./failure";
 
+/** Why something could not be read, and what reads it again. */
+export interface Unread {
+  readonly failure: string;
+  /** Absent: another reading would fail alike, or there is nothing to read any more. */
+  readonly again?: () => void;
+}
+
 /** How a page's reading of main went, while it has no answer. */
-export interface PageReading {
+export interface PageReading extends Pick<Required<Unread>, "again"> {
   /** Why it did not come; nothing while it is read. */
   readonly failure: string | undefined;
-  /** Read it again: it is waited for as at first. */
-  readonly again: () => void;
 }
 
 /**
@@ -71,7 +76,7 @@ export function useReading<T>(
 export type ReadingOf<T> =
   | { readonly kind: "reading" }
   | { readonly kind: "read"; readonly answer: T }
-  | { readonly kind: "failed"; readonly reason: string };
+  | ({ readonly kind: "failed" } & Unread);
 
 const READING = { kind: "reading" } as const;
 
@@ -97,7 +102,7 @@ export function useReadings<Id extends string, T>(
     };
     const stops = ids.map((id) =>
       whileAsked(read(id), (answer) => settle(id, { kind: "read", answer }), {
-        draw: (reason) => settle(id, { kind: "failed", reason }),
+        draw: (failure) => settle(id, { kind: "failed", failure }),
       }),
     );
     return () => {

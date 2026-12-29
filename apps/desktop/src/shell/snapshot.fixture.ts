@@ -7,8 +7,7 @@ import {
 
 /**
  * What main sends a page that has nothing to say of but Scratch, which is
- * selected, and what `given` says instead. A Workspace or an Agent in it may be
- * said by the fields the test reads alone.
+ * selected, and what `given` says instead.
  */
 export function bareSnapshot(
   given: { readonly [K in keyof AppSnapshotWire]?: unknown } = {},
@@ -17,7 +16,7 @@ export function bareSnapshot(
     revision: 1,
     readiness: "ready",
     selection: { context: ON_SCRATCH },
-    sidebar: { width: 248 },
+    sidebar: { width: 248, collapsed: false },
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [scratchWorkspace()],

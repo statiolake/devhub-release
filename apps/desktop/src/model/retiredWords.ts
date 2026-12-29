@@ -25,17 +25,16 @@ const CLOSED_BY_DEVHUB =
   "Issue と PR が閉じたかマージされたタスクは、DevHub の完了判定が後片付けとともに閉じます (何も知らせません)";
 const MANAGED_STOPS =
   "管理下のエージェントが何も片付かないまま止まったときは DevHub が扱います: タスクがあれば `no_progress` か `start_member`、なければ `agent.untasked`";
-const FREED_BY_THE_PLAN =
-  "計画で空いたタスクは DevHub が扱います: 誰も担当していなければ、リーダーにメンバーを求めます (`task.notice`)";
+const ASKS_FOR_A_MEMBER = "リーダーにメンバーを求めます (`task.notice`)";
+const FREED_BY_THE_PLAN = `計画で空いたタスクは DevHub が扱います: 誰も担当していなければ、${ASKS_FOR_A_MEMBER}`;
 const WAITING_IS_THE_PLAN = `待つのは計画の役目になりました。${FREED_BY_THE_PLAN}`;
 const DIRECT_TALK =
   "マスターがタスクのメンバーと話すと、タスクにリーダー向けの規則の種類 `direct_talk` が立ちます: 会話に追いついてから答えます";
 const PREMISE_AT_ANSWER =
   "前提が変わった質問を DevHub が取り下げることはなくなりました: 質問は答えを待ち続け、マスターの答えはいつもそのまま `person.answered` で届きます";
-const UNTRACKED_GETS_A_TASK =
-  "あなたに割り当てられた、誰も担当していない開いた Issue には、DevHub が専用のタスクを作ります";
-const PR_IS_AN_ITEM =
-  "あなたに割り当てられた PR は Issue と同じ項目です: どのタスクにも入っていないものには DevHub が専用のタスクを作ります";
+const GETS_ITS_TASK = "DevHub が専用のタスクを作ります";
+const UNTRACKED_GETS_A_TASK = `あなたに割り当てられた、誰も担当していない開いた Issue には、${GETS_ITS_TASK}`;
+const PR_IS_AN_ITEM = `あなたに割り当てられた PR は Issue と同じ項目です: どのタスクにも入っていないものには ${GETS_ITS_TASK}`;
 const WORKSPACE_SHOW = "ワークスペースの状態は `workspace show` で読みます";
 const DEVHUB_LINE = (now: string): string =>
   `${renamed(now)}: DevHub 自身の行は \`devhub.*\` で、\`events\` では絞れません (\`custom.*\` はスクリプトの \`orchestrator emit\` のもの)`;
@@ -46,6 +45,8 @@ const CHECKS_ARE_TOLD =
   "PR のチェックはゲートがあってもなくても決まると通知されるので、待たないでください。";
 const CHANGES_ARE_TOLD =
   "Issue や PR の変化 (閉じた、マージした、レビュー) はゲートがあってもなくても通知されるので、待たないでください。";
+
+const WORKFLOWS_DOC = "(docs/orchestrator.md「Workflows」)。";
 
 export const RETIRED_WORDS = {
   /**
@@ -69,13 +70,13 @@ export const RETIRED_WORDS = {
     "gate.stalled":
       "予定の時刻を過ぎたゲートは、そのゲートについての専用の番 (`devhub.gate_overdue`) で、止めているタスクを添えてリーダーに 1 度伝えます",
     "task.human_direct": DIRECT_TALK,
-    "escalation.withdrawn": `DevHub は、メンバーが動き出したときやマスターが一括で確かめ直したとき (「${commandTitle("orchestrator_recheck")}」) にエージェントのエスカレーションを取り下げ、上げた者に見直すよう伝えます`,
+    "escalation.withdrawn": `DevHub は、メンバーが動き出したとき、問うていた PR が終わったとき、マスターが一括で確かめ直したとき (「${commandTitle("orchestrator_recheck")}」) にエージェントのエスカレーションを取り下げ、上げた者に見直すよう伝えます`,
     "task.unowned": THE_LOOP,
     "task.stalled": THE_LOOP,
     "task.runnable": FREED_BY_THE_PLAN,
     "task.obsolete": CLOSED_BY_DEVHUB,
     "usage.threshold":
-      "使用量で Orchestrator を起こすことはなくなりました: `saving_threshold` で節約にひとりでに切り替わり",
+      "使用量で Orchestrator を起こすことはなくなりました: `saving_threshold` で節約にひとりでに切り替わります",
     "plan.unplaced":
       "未配置のタスクはなくなりました: 期限は任意で、はっきり与えられたときだけ設定し、期限のないタスクを断ることも印を付けることもありません",
     "plan.scope_conflict":
@@ -109,8 +110,7 @@ export const RETIRED_WORDS = {
     "github.reply": PR_IS_AN_ITEM,
     "github.*":
       "GitHub 自体からは何も知らせません: どのタスクにも入っていない項目には DevHub がタスクを作り、その状態はタスクのカードに出ます",
-    "item.unowned":
-      "なくなりました: 登録した Project にある、あなたに割り当てられた開いた項目で、どのタスクのカードにも入っていないものには、DevHub が専用のタスクを作ります (その題で、項目を結びつけて)",
+    "item.unowned": `なくなりました: 登録した Project にある、あなたに割り当てられた開いた項目で、どのタスクのカードにも入っていないものには、${GETS_ITS_TASK} (その題で、項目を結びつけて)`,
     "workspace.*": WORKSPACE_SHOW,
     "workspace.opened": WORKSPACE_SHOW,
     "workspace.closed": WORKSPACE_SHOW,
@@ -121,8 +121,7 @@ export const RETIRED_WORDS = {
     "agent.asked": MANAGED_STOPS,
     "agent.permission_requested": MANAGED_STOPS,
     "agent.started": MANAGED_STOPS,
-    "agent.exited":
-      "エージェントのいなくなったタスクは DevHub が扱います: リーダーにメンバーを求めます (`task.notice`)",
+    "agent.exited": `エージェントのいなくなったタスクは DevHub が扱います: ${ASKS_FOR_A_MEMBER}`,
     "agent.failed": MANAGED_STOPS,
     "task.needs_handling":
       "なくなりました: タスクの事実は 1 つずつ同じ段で伝えます (リーダーへの `task.notice`: `wait_unrecorded`、`workflow_unmatched`、メンバーのあとの `no_progress` …)。予定の時刻を過ぎたゲートは `devhub.gate_overdue` です",
@@ -139,22 +138,17 @@ export const RETIRED_WORDS = {
   },
   /** A key of a workflow's state. */
   "workflow state": {
-    done_allowed:
-      'done_allowed はなくなりました: done_allowed = true なら done = "confirm"、done_allowed = true と done_confirm = false なら done = "self" と書き、done_allowed を消してください (docs/orchestrator.md「Workflows」)。',
-    done_confirm:
-      'done_confirm はなくなりました: done_allowed = true と done_confirm = false なら done = "self"、done_confirm = true なら done = "confirm" と書き、done_allowed と done_confirm を消してください (docs/orchestrator.md「Workflows」)。',
-    requires_review:
-      'requires_review はなくなりました: マスターの承認はワークフローの工程になりました。マスターがその工程を承認してから入れる状態 (レビューのあとの状態) に approval = "<step>" と書き、requires_review を消してください (docs/orchestrator.md「Workflows」)。',
+    done_allowed: `done_allowed はなくなりました: done_allowed = true なら done = "confirm"、done_allowed = true と done_confirm = false なら done = "self" と書き、done_allowed を消してください ${WORKFLOWS_DOC}`,
+    done_confirm: `done_confirm はなくなりました: done_allowed = true と done_confirm = false なら done = "self"、done_confirm = true なら done = "confirm" と書き、done_allowed と done_confirm を消してください ${WORKFLOWS_DOC}`,
+    requires_review: `requires_review はなくなりました: マスターの承認はワークフローの工程になりました。マスターがその工程を承認してから入れる状態 (レビューのあとの状態) に approval = "<step>" と書き、requires_review を消してください ${WORKFLOWS_DOC}`,
   },
   /** The `work` of a workflow's state. */
   "workflow work": {
-    complete:
-      'work = "complete" はなくなりました: 代わりに done = "auto" と書き (work はなし。タスクがその状態に入るとすぐ DevHub が閉じます)、complete がほかに待っていたもの (タスクの Issue とすべての PR が閉じたかマージ済み) のために、when に { fact = "cards.all_closed", equals = true } を足してください (docs/orchestrator.md「Workflows」)。',
+    complete: `work = "complete" はなくなりました: 代わりに done = "auto" と書き (work はなし。タスクがその状態に入るとすぐ DevHub が閉じます)、complete がほかに待っていたもの (タスクの Issue とすべての PR が閉じたかマージ済み) のために、when に { fact = "cards.all_closed", equals = true } を足してください ${WORKFLOWS_DOC}`,
   },
   /** A `fact` of a state's `when`. */
   "workflow fact": {
-    "report.accepted":
-      'report.accepted はなくなりました: マスターの承認が要る状態は approval = "<step>" で自分でそう言います (その工程が承認されてから当てはまる)。この条件を消し、状態に approval を書いてください (docs/orchestrator.md「Workflows」)。',
+    "report.accepted": `report.accepted はなくなりました: マスターの承認が要る状態は approval = "<step>" で自分でそう言います (その工程が承認されてから当てはまる)。この条件を消し、状態に approval を書いてください ${WORKFLOWS_DOC}`,
   },
   /** The kind of a gate's condition (`task gate new --until`). */
   "gate --until": {
@@ -172,6 +166,13 @@ export const RETIRED_WORDS = {
       "ほかのタスクはゲートの条件ではなく計画の辺です: task after <このタスク> <そのタスク> を使ってください。",
   },
 } as const satisfies Readonly<Record<string, Readonly<Record<string, string>>>>;
+
+/** The places of a workflow of the settings, each with words of its own. */
+export const RETIRED_WORKFLOW_PLACES = [
+  "workflow state",
+  "workflow work",
+  "workflow fact",
+] as const satisfies readonly (keyof typeof RETIRED_WORDS)[];
 
 /** What is said of `word` written at `place`; undefined: it is not a retired one. */
 export function retiredWord(

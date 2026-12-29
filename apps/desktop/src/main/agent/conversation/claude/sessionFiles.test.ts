@@ -22,14 +22,11 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { claudeProjectName } from "./sessionFiles.js";
 import { localSessionFiles } from "./sessionFiles.js";
+import { SCRATCH_ROOT } from "../hostedAgent.testKit.js";
 
 const SESSION = sessionId("00000000-0000-4000-8000-00000000000a");
 const FIXTURE = fileURLToPath(
 	new URL("../fixtures/claude-session-file.handwritten.jsonl", import.meta.url),
-);
-/** The gitignored scratch root; never the OS temp directory. */
-const SCRATCH_ROOT = fileURLToPath(
-	new URL("../../../../../../../.spike/", import.meta.url),
 );
 
 let scratch: string | undefined;

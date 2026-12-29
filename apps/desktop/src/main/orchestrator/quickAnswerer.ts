@@ -5,18 +5,21 @@
  * does, with what to set and where. `main/shell/quickText.ts` runs it.
  */
 
+import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
 import { kindTakes } from "../../model/agentProfile.js";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import {
 	PURPOSE_NAMES,
 	type PurposePick,
+	purposePlace,
 	purposeRow,
 	type QuickStep,
 	skippedWords,
 } from "../../model/orchestratorPurposes.js";
 import { Refusal } from "../../model/refusal.js";
 import type { OneShotKind } from "../agent/conversation/bareOneShot.js";
+import type { AgentProfiles } from "../shell/agentProfiles.js";
 
 export const LEADER_WORKSPACE_CLOSED =
 	"リーダーのワークスペースが開いていません";
@@ -41,7 +44,7 @@ export type Answerer =
 export interface AnswererFacts {
 	/** The step's profile (`ProfileUsability.pickPurpose`). */
 	readonly pick: PurposePick;
-	readonly configured: (profile: string) => ConfiguredAgentProfile | undefined;
+	readonly configured: AgentProfiles["configured"];
 	/** The leader's Workspace, while it is open. */
 	readonly workspaceId: WorkspaceId | undefined;
 }
@@ -55,7 +58,7 @@ export function quickAnswerer(
 	step: QuickStep,
 	{ pick, configured, workspaceId }: AnswererFacts,
 ): Answerer {
-	const where = `設定ウインドウの Orchestrator の「${purposeRow(step)}」`;
+	const where = purposePlace(step);
 	if (pick.kind === "exhausted") {
 		return {
 			kind: "none",
@@ -71,7 +74,7 @@ export function quickAnswerer(
 		return {
 			kind: "none",
 			reason: new Refusal(
-				`no profile is set for ${step}: name one in [orchestrator.purposes] ${step} (settings.toml, or the Orchestrator section of Settings) and try again`,
+				`no profile is set for ${step}: name one in [orchestrator.purposes] ${step} (${SETTINGS_FILE_NAME}, or the Orchestrator section of Settings) and try again`,
 				`${purposeRow(step)}が選ばれていません。${where}で選んでから、もう一度試してください。`,
 			),
 		};
@@ -85,7 +88,7 @@ export function quickAnswerer(
 		if (pick.route === "api")
 			throw new Refusal(
 				`${name}: its plan is out and only the API key is left, which a bare profile's one-shot run does not use (it runs on the CLI's own sign-in). Add a profile with room to [orchestrator.purposes] ${step}`,
-				`プロファイル「${profile.display_name}」はプランの上限に達しています。設定ウインドウの Orchestrator で、「${purposeRow(step)}」に余裕のあるプロファイルを足してください。`,
+				`プロファイル「${profile.display_name}」は使用上限に達しています。${where}に余裕のあるプロファイルを足してください。`,
 			);
 		return { kind: "one-shot", profile, cli: profile.kind };
 	}

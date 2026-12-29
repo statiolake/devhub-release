@@ -21,10 +21,7 @@ describe("cleanSpawnArgs", () => {
 		setExecCleanHelper("/opt/helper");
 		expect(
 			cleanSpawnArgs(
-				"/bin/sh",
-				["-c", "true"],
-				undefined,
-				process.env,
+				{ file: "/bin/sh", args: ["-c", "true"], env: process.env },
 				"darwin",
 			),
 		).toEqual({ file: "/bin/sh", args: ["-c", "true"] });
@@ -34,10 +31,7 @@ describe("cleanSpawnArgs", () => {
 		setExecCleanHelper("/opt/helper");
 		expect(
 			cleanSpawnArgs(
-				"sh",
-				["-c", "true"],
-				undefined,
-				{ PATH: "/nowhere:/bin" },
+				{ file: "sh", args: ["-c", "true"], env: { PATH: "/nowhere:/bin" } },
 				"linux",
 			),
 		).toEqual({ file: "/opt/helper", args: ["/bin/sh", "sh", "-c", "true"] });
@@ -47,20 +41,19 @@ describe("cleanSpawnArgs", () => {
 		setExecCleanHelper("/opt/helper");
 		expect(
 			cleanSpawnArgs(
-				"no-such-program-anywhere",
-				[],
-				undefined,
-				{ PATH: "/bin" },
+				{ file: "no-such-program-anywhere", args: [], env: { PATH: "/bin" } },
 				"linux",
 			),
 		).toEqual({ file: "no-such-program-anywhere", args: [] });
-		expect(executedFile("/bin/no-such-program", undefined, {})).toBeUndefined();
+		expect(
+			executedFile({ file: "/bin/no-such-program", env: {} }),
+		).toBeUndefined();
 	});
 
 	it("does nothing without a helper", () => {
 		setExecCleanHelper(undefined);
 		expect(
-			cleanSpawnArgs("/bin/sh", [], undefined, process.env, "linux"),
+			cleanSpawnArgs({ file: "/bin/sh", args: [], env: process.env }, "linux"),
 		).toEqual({
 			file: "/bin/sh",
 			args: [],
@@ -74,10 +67,7 @@ describe("ownedSpawnArgs", () => {
 		for (const platform of ["linux", "darwin"] as const) {
 			expect(
 				ownedSpawnArgs(
-					"sh",
-					["-c", "true"],
-					undefined,
-					{ PATH: "/nowhere:/bin" },
+					{ file: "sh", args: ["-c", "true"], env: { PATH: "/nowhere:/bin" } },
 					4242,
 					platform,
 				),
@@ -91,29 +81,37 @@ describe("ownedSpawnArgs", () => {
 	it("is this process's by default", () => {
 		setExecCleanHelper("/opt/helper");
 		expect(
-			ownedSpawnArgs("/bin/sh", [], undefined, process.env, undefined, "linux")
-				.args,
+			ownedSpawnArgs(
+				{ file: "/bin/sh", args: [], env: process.env },
+				undefined,
+				"linux",
+			).args,
 		).toEqual(["--die-with", String(process.pid), "/bin/sh", "/bin/sh"]);
 	});
 
 	it("starts the child directly elsewhere, without a helper, or for a program it cannot find", () => {
 		setExecCleanHelper("/opt/helper");
 		expect(
-			ownedSpawnArgs("/bin/sh", [], undefined, process.env, 1, "win32"),
+			ownedSpawnArgs(
+				{ file: "/bin/sh", args: [], env: process.env },
+				1,
+				"win32",
+			),
 		).toEqual({ file: "/bin/sh", args: [] });
 		expect(
 			ownedSpawnArgs(
-				"no-such-program-anywhere",
-				[],
-				undefined,
-				{ PATH: "/bin" },
+				{ file: "no-such-program-anywhere", args: [], env: { PATH: "/bin" } },
 				1,
 				"linux",
 			),
 		).toEqual({ file: "no-such-program-anywhere", args: [] });
 		setExecCleanHelper(undefined);
 		expect(
-			ownedSpawnArgs("/bin/sh", [], undefined, process.env, 1, "darwin"),
+			ownedSpawnArgs(
+				{ file: "/bin/sh", args: [], env: process.env },
+				1,
+				"darwin",
+			),
 		).toEqual({ file: "/bin/sh", args: [] });
 	});
 });
@@ -158,12 +156,11 @@ describe(
 			// before the dynamic loader has opened and closed its own files
 			// (ld.so.cache, libc), so a listing taken on the name alone could
 			// hold the loader's 3 on a loaded machine.
-			const program = cleanSpawnArgs(
-				"sh",
-				["-c", "echo ready; read -r line"],
-				undefined,
-				process.env,
-			);
+			const program = cleanSpawnArgs({
+				file: "sh",
+				args: ["-c", "echo ready; read -r line"],
+				env: process.env,
+			});
 			const child = spawn(
 				"/bin/sh",
 				[

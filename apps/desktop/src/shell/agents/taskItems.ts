@@ -4,11 +4,13 @@
  */
 
 import {
+  type GitHubItemId,
+  itemId,
+  linkId,
   type NamedItem,
-  gitHubItemUrl,
-  itemIdentity,
 } from "../../model/github";
 import type { TaskPullWire, TaskWire } from "../../ipc/orchestratorBoard";
+import { cardItemsOf } from "../../model/tasks.js";
 
 /**
  * A task's Issue and pull requests, as it shows them: its one controlling
@@ -20,26 +22,21 @@ import type { TaskPullWire, TaskWire } from "../../ipc/orchestratorBoard";
 export function taskItems(task: TaskWire): {
   readonly issue: NamedItem | undefined;
   readonly pulls: readonly TaskPullWire[];
-  readonly keys: ReadonlySet<string>;
+  readonly keys: ReadonlySet<GitHubItemId>;
 } {
   const pulls = task.pulls ?? [];
-  const keys = new Set(
-    [...(task.issue === undefined ? [] : [task.issue]), ...pulls].map(
-      (one) => itemIdentity(gitHubItemUrl(one)) ?? gitHubItemUrl(one),
-    ),
-  );
+  const keys = new Set(cardItemsOf(task).map(itemId));
   return { issue: task.issue, pulls, keys };
 }
 
 /** Links but those naming one of `keys` (`taskItems`): said once. */
 export function linksBesides(
   links: readonly string[],
-  keys: ReadonlySet<string>,
+  keys: ReadonlySet<GitHubItemId>,
 ): readonly string[] {
-  const seen = new Set<string>();
+  const seen = new Set<GitHubItemId>();
   return links.filter((link) => {
-    const key = itemIdentity(link);
-    if (key === undefined) return true;
+    const key = linkId(link);
     if (keys.has(key) || seen.has(key)) return false;
     seen.add(key);
     return true;

@@ -64,9 +64,12 @@
  */
 
 import { sha256Hex } from "../../model/sha256.js";
-import { mainCheckout } from "../../model/worktrees.js";
+import { commonDirOf, mainCheckout } from "../../model/worktrees.js";
 import { asRecord } from "../../model/record.js";
-import { readWorkTreeAnswer } from "../shell/folderInGit.js";
+import {
+	readWorkTreeAnswer,
+	type WorkTreePlace,
+} from "../shell/folderInGit.js";
 import { type SavingMachine, writeText } from "./wholeText.js";
 import { posix } from "node:path";
 import { failureText } from "../../model/failure.js";
@@ -74,6 +77,7 @@ import type { Runtime } from "./runtime.js";
 import { isWithin, pathBelow } from "../../model/pathWithin.js";
 import { plainJson } from "../../model/jsonc.js";
 import { gitdirLink } from "../../model/gitdirLink.js";
+import { isAbsolutePath, tidyPath } from "../../model/pathNames.js";
 
 /** Where common dirs are mounted in a container. */
 export const CONTAINER_GIT_ROOT = "/opt/devhub/git";
@@ -124,10 +128,7 @@ export function isLinkedWorktree(
 }
 
 /** Where the folder is in git (`shell/folderInGit.ts`), and its link. */
-export interface WorktreeFacts {
-	readonly toplevel: string;
-	readonly gitDir: string;
-	readonly commonDir: string;
+export interface WorktreeFacts extends Omit<WorkTreePlace, "prefix"> {
 	/** The contents of `<toplevel>/.git`, if it is a file. */
 	readonly dotGit: string | undefined;
 }
@@ -150,20 +151,11 @@ export function worktreeFacts(
 	const place = readWorkTreeAnswer(output);
 	return (
 		place && {
-			toplevel: canonicalPath(place.toplevel),
-			gitDir: canonicalPath(place.gitDir),
-			commonDir: canonicalPath(place.commonDir),
+			toplevel: tidyPath(place.toplevel),
+			gitDir: tidyPath(place.gitDir),
+			commonDir: tidyPath(place.commonDir),
 		}
 	);
-}
-
-/**
- * One spelling of an absolute path, so git's answer and docker's compare:
- * `rev-parse` can print the common dir with a trailing slash and `docker
- * inspect` never does.
- */
-export function canonicalPath(path: string): string {
-	return posix.resolve("/", path);
 }
 
 /**
@@ -205,6 +197,11 @@ function mountFields(mount: string): { source?: string; target?: string } {
 	};
 }
 
+/** Whether a definition's container is one of Compose's services. */
+export const isCompose = (
+	configuration: Readonly<Record<string, unknown>>,
+): boolean => configuration["dockerComposeFile"] !== undefined;
+
 /**
  * Where the worktree lands in its container, from `read-configuration`'s
  * merged configuration and `workspace.workspaceFolder`.
@@ -220,15 +217,20 @@ export function containerLayout(
 	configuration: Record<string, unknown>,
 	workspaceFolder: string | undefined,
 ): ContainerLayout {
-	if (configuration["dockerComposeFile"] !== undefined) {
+	if (isCompose(configuration)) {
 		return { kind: "compose" };
 	}
-	const host = canonicalPath(hostFolder);
+	const host = tidyPath(hostFolder);
 	const stated = configuration["workspaceMount"];
 	if (typeof stated === "string" && stated.trim().length > 0) {
 		const { source, target } = mountFields(withFolder(stated, host));
-		if (source?.startsWith("/") === true && target?.startsWith("/") === true) {
-			const from = canonicalPath(source);
+		if (
+			source !== undefined &&
+			target !== undefined &&
+			isAbsolutePath(source) &&
+			isAbsolutePath(target)
+		) {
+			const from = tidyPath(source);
 			if (isWithin(toplevel, from)) {
 				return {
 					kind: "single",
@@ -240,7 +242,7 @@ export function containerLayout(
 			}
 		}
 	}
-	if (workspaceFolder?.startsWith("/") === true) {
+	if (workspaceFolder !== undefined && isAbsolutePath(workspaceFolder)) {
 		return {
 			kind: "single",
 			containerToplevel: posix.resolve(
@@ -273,6 +275,8 @@ export function containerCommonDir(commonDir: string): string {
 	return `${CONTAINER_GIT_ROOT}/${safe}-${hash}.git`;
 }
 
+const REPOSITORY_GIT = "the repository's .git";
+
 /** What it is to have no `git` directory mounted. */
 const noGitInside = (directory: string) =>
 	`${directory} is not mounted and git will not work inside the container.`;
@@ -286,7 +290,7 @@ const noGitInside = (directory: string) =>
 export function planWorktreeMount(
 	facts: WorktreeFacts | undefined,
 	layout: ContainerLayout | undefined,
-	workspace?: WorkspaceOverride | { readonly unsupported: string },
+	workspace?: WorkspaceOverride | NotPlaced,
 ): WorktreeMount {
 	if (facts === undefined || !isLinkedWorktree(facts)) {
 		return { kind: "none" };
@@ -300,18 +304,19 @@ export function planWorktreeMount(
 	const { commonDir, gitDir } = facts;
 	// The record must be `<common>/worktrees/<name>` for the fixed path to
 	// name it; anything else is a layout DevHub leaves alone.
-	if (posix.dirname(gitDir) !== posix.join(commonDir, "worktrees")) {
+	if (commonDirOf(gitDir) !== commonDir) {
 		return { kind: "none" };
 	}
 	const fixed = containerCommonDir(commonDir);
-	const name = posix.basename(gitDir);
+	const theGit = `${REPOSITORY_GIT} (${commonDir})`;
+	const linkLine = `gitdir: ${fixed}/worktrees/${posix.basename(gitDir)}`;
 	if (layout === undefined) {
 		return {
 			kind: "unsupported",
 			commonDir,
 			reason:
 				`DevHub could not read where the definition puts the folder, so ` +
-				noGitInside(`the repository's .git (${commonDir})`),
+				noGitInside(theGit),
 		};
 	}
 	if (layout.kind === "compose") {
@@ -320,12 +325,12 @@ export function planWorktreeMount(
 			commonDir,
 			reason:
 				`its definition uses Docker Compose, where DevHub does not add ` +
-				`mounts to the service, so the repository's .git (${commonDir}) is ` +
+				`mounts to the service, so ${theGit} is ` +
 				`not mounted and git will not work inside the container. Add two ` +
 				`volumes to the service in the compose file: ${commonDir}:${fixed} ` +
 				`and ${posix.join(gitDir, CONTAINER_DOT_GIT_FILE)}:<the worktree's ` +
 				`folder in the container>/.git:ro, the second a file containing ` +
-				`"gitdir: ${fixed}/worktrees/${name}".`,
+				`"${linkLine}".`,
 		};
 	}
 	const overlay = {
@@ -333,7 +338,7 @@ export function planWorktreeMount(
 		commonDir,
 		containerCommonDir: fixed,
 		dotGitFile: posix.join(gitDir, CONTAINER_DOT_GIT_FILE),
-		dotGitContent: `gitdir: ${fixed}/worktrees/${name}\n`,
+		dotGitContent: `${linkLine}\n`,
 		containerDotGit: posix.join(layout.containerToplevel, ".git"),
 		...(workspace === undefined
 			? {}
@@ -350,7 +355,7 @@ export function planWorktreeMount(
 				kind: "unsupported",
 				commonDir,
 				reason:
-					`${mounts.unsupported} So ${noGitInside(`the repository's .git (${commonDir})`)} ` +
+					`${mounts.unsupported} So ${noGitInside(theGit)} ` +
 					`Take the " out of that path: rename the folder, or change the ` +
 					`path in the definition if it is the container's.`,
 			}
@@ -383,10 +388,13 @@ const bind = (source: string, target: string, ...options: string[]): string =>
 		...options,
 	].join(",");
 
+/** Why the worktree is not placed as asked, as a sentence. */
+export interface NotPlaced {
+	readonly unsupported: string;
+}
+
 /** What `make` makes, or why it cannot: a path of it cannot be in a mount. */
-function mountable<T extends object>(
-	make: () => T,
-): T | { readonly unsupported: string } {
+function mountable<T extends object>(make: () => T): T | NotPlaced {
 	try {
 		return make();
 	} catch (failure: unknown) {
@@ -457,7 +465,7 @@ export async function writeWorktreeFiles(
 	} catch (failure: unknown) {
 		return {
 			mount: { kind: "none" },
-			unwritten: `${notWritten(mount.dotGitFile, failure)}, so ${noGitInside("the repository's .git")}`,
+			unwritten: `${notWritten(mount.dotGitFile, failure)}, so ${noGitInside(REPOSITORY_GIT)}`,
 		};
 	}
 	return unwritten === undefined
@@ -538,29 +546,22 @@ function withSource(mount: string, source: string): string {
 
 /**
  * Where the worktree goes in its container, from the definition as written
- * (`raw`), the folder `devcontainer` is given, the worktree's top level, the
- * main checkout and the worktree's record. Pure; see the comment above.
+ * (`raw`), the folder `devcontainer` is given, where the worktree is in git
+ * and the main checkout. Pure; see the comment above.
  */
 export function planWorkspace(
-	raw: Record<string, unknown>,
-	hostFolder: string,
-	toplevel: string,
-	main: string,
-	gitDir: string,
-): WorkspaceOverride | { readonly unsupported: string } {
-	return mountable(() =>
-		workspacePlan(raw, hostFolder, toplevel, main, gitDir),
-	);
+	...of: Parameters<typeof workspacePlan>
+): ReturnType<typeof workspacePlan> {
+	return mountable(() => workspacePlan(...of));
 }
 
 function workspacePlan(
 	raw: Record<string, unknown>,
 	hostFolder: string,
-	toplevel: string,
+	{ toplevel, gitDir }: Pick<WorktreeFacts, "toplevel" | "gitDir">,
 	main: string,
-	gitDir: string,
-): WorkspaceOverride | { readonly unsupported: string } {
-	const sub = pathBelow(canonicalPath(hostFolder), toplevel);
+): WorkspaceOverride | NotPlaced {
+	const sub = pathBelow(tidyPath(hostFolder), toplevel);
 	if (sub === undefined) {
 		return { unsupported: `${hostFolder} is not inside ${toplevel}.` };
 	}
@@ -580,7 +581,12 @@ function workspacePlan(
 		quoted(mainFolder);
 		const resolved = asMain(stated);
 		const { source, target } = mountFields(resolved);
-		if (source?.startsWith("/") !== true || target?.startsWith("/") !== true) {
+		if (
+			source === undefined ||
+			target === undefined ||
+			!isAbsolutePath(source) ||
+			!isAbsolutePath(target)
+		) {
 			return {
 				unsupported:
 					`its workspaceMount (${stated}) is not a bind of a host folder, so ` +
@@ -588,7 +594,7 @@ function workspacePlan(
 					`name follow the worktree's (${posix.basename(toplevel)}).`,
 			};
 		}
-		const from = canonicalPath(source);
+		const from = tidyPath(source);
 		if (!isWithin(main, from)) {
 			return {
 				unsupported:

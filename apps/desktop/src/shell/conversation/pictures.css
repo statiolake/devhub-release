@@ -72,6 +72,14 @@
   cursor: zoom-in;
 }
 
+/* The place of a picture nobody has asked for yet, stepped to. */
+.conversation-lightbox-dialog > .conversation-remote-picture {
+  width: calc(12 * var(--space-8));
+  max-width: var(--lightbox-width);
+  background: var(--surface);
+  box-shadow: var(--elevation-float);
+}
+
 /* Where it is among the pictures it steps through (←/→): quiet, under it. */
 .conversation-lightbox-count {
   position: absolute;
@@ -157,8 +165,18 @@
   object-fit: scale-down;
 }
 
+/* The place of a thumbnail nobody has asked for yet is the thumbnail's. */
+.conversation-image > .conversation-remote-picture {
+  height: calc(4 * var(--space-8));
+}
+
+.conversation-image .conversation-remote-picture-address {
+  -webkit-line-clamp: 2;
+}
+
 /* A thumbnail's caption: under it, at its width, one or two lines. */
 .conversation-image-open > img,
+.conversation-image > .conversation-remote-picture,
 .conversation-image-caption {
   width: calc(6 * var(--space-8));
 }

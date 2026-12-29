@@ -6,10 +6,14 @@
  * `agent/apiKeyPool.test.ts`'s.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { entryId } from "../../model/conversation.js";
 import { anAgentProfileId, aSessionId } from "../../model/ids.testKit.js";
 import { anApiCredit } from "../../model/tokenUsage.testKit.js";
-import { aClaudeRound } from "../agent/claudeBilling.testKit.js";
+import {
+	aClaudeRound,
+	type ClaudeRoundSaid,
+} from "../agent/claudeBilling.testKit.js";
 import { agentAs } from "../../model/agents.testKit.js";
 import {
 	existsSync,
@@ -31,6 +35,7 @@ import { SecretValue } from "../secrets/secretValue.js";
 import type { AgentBillingPorts } from "./agentBilling.js";
 import { machineId, THIS_MACHINE } from "../../model/machineId.js";
 import type { Runtime } from "../runtime/runtime.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 const placed = vi.hoisted(() => vi.fn());
 vi.mock("../secrets/secretLaunch.js", async (original) => ({
@@ -53,7 +58,7 @@ const KEYED: Partial<ClaudeConfig> = {
 };
 const HOUR = 3_600_000;
 
-const seen = (more: Partial<ClaudeRound> = {}): ClaudeRound =>
+const seen = (more: Partial<ClaudeRoundSaid> = {}): ClaudeRound =>
 	aClaudeRound({
 		agent: agentAs({ id: AGENT, name: "Worker" }),
 		machine: THIS_MACHINE,
@@ -73,7 +78,7 @@ beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "devhub-billing-"));
 	agents = new Set([AGENT]);
 	placed.mockReset().mockResolvedValue("/home/user/.devhub/secrets/key");
-	vi.spyOn(console, "log").mockImplementation(() => undefined);
+	hushed("log");
 });
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -91,7 +96,12 @@ function onApi(
 		{ ...here(), ...ports },
 	);
 	made.usageLimits.observe("claude", full());
-	expect(made.billing.startsOnApi(AGENT, anAgentProfileId(PROFILE))).toBe(true);
+	expect(
+		made.billing.startsOnApi({
+			agentId: AGENT,
+			profile: anAgentProfileId(PROFILE),
+		}),
+	).toBe(true);
 	made.billing.apiFallback.keyGiven(AGENT, made.billing.apiKeys.source()!.uri);
 	return made;
 }
@@ -111,13 +121,19 @@ describe("a new Claude Agent", () => {
 		);
 		usageLimits.observe("claude", full());
 		billing.claudeAccounts.reading("a", [full()]);
-		expect(billing.startsOnApi(AGENT, anAgentProfileId("a"))).toBe(false);
+		expect(
+			billing.startsOnApi({ agentId: AGENT, profile: anAgentProfileId("a") }),
+		).toBe(false);
 
 		billing.claudeAccounts.reading("b", [full()]);
-		expect(billing.startsOnApi(AGENT, anAgentProfileId("a"))).toBe(true);
+		expect(
+			billing.startsOnApi({ agentId: AGENT, profile: anAgentProfileId("a") }),
+		).toBe(true);
 		// Not before its start has the key.
 		expect(billing.apiFallback.onApi(AGENT)).toBe(false);
-		expect(await billing.claudeBackend(AGENT, THIS_MACHINE)).toBeDefined();
+		expect(
+			await billing.claudeBackend({ agentId: AGENT, machine: THIS_MACHINE }),
+		).toBeDefined();
 		expect(billing.apiFallback.onApi(AGENT)).toBe(true);
 	});
 
@@ -133,22 +149,36 @@ describe("a new Claude Agent", () => {
 			},
 			here(),
 		);
-		expect(billing.reported(AGENT, anAgentProfileId("a"), [full()])).toBe(true);
-		expect(billing.reported(AGENT, anAgentProfileId("b"), [full()])).toBe(
-			false,
-		);
+		expect(
+			billing.reported({ agentId: AGENT, profile: anAgentProfileId("a") }, [
+				full(),
+			]),
+		).toBe(true);
+		expect(
+			billing.reported({ agentId: AGENT, profile: anAgentProfileId("b") }, [
+				full(),
+			]),
+		).toBe(false);
 		usageLimits.observe("claude", full());
-		expect(billing.startsOnApi(AGENT, anAgentProfileId("b"))).toBe(false);
-		expect(billing.startsOnApi(AGENT, anAgentProfileId("a"))).toBe(true);
+		expect(
+			billing.startsOnApi({ agentId: AGENT, profile: anAgentProfileId("b") }),
+		).toBe(false);
+		expect(
+			billing.startsOnApi({ agentId: AGENT, profile: anAgentProfileId("a") }),
+		).toBe(true);
 	});
 
 	it("is of its account's windows when it is the Orchestrator's own, which no profile of the settings is", () => {
 		const { billing, usageLimits } = billingIn(dir, { claude: KEYED }, here());
-		expect(billing.reported(AGENT, ORCHESTRATOR_LAUNCH_ID, [full()])).toBe(
-			true,
-		);
+		expect(
+			billing.reported({ agentId: AGENT, profile: ORCHESTRATOR_LAUNCH_ID }, [
+				full(),
+			]),
+		).toBe(true);
 		usageLimits.observe("claude", full());
-		expect(billing.startsOnApi(AGENT, ORCHESTRATOR_LAUNCH_ID)).toBe(true);
+		expect(
+			billing.startsOnApi({ agentId: AGENT, profile: ORCHESTRATOR_LAUNCH_ID }),
+		).toBe(true);
 	});
 
 	it("puts out the account an Agent is on by what it reports, not the profile it was started from", () => {
@@ -164,17 +194,27 @@ describe("a new Claude Agent", () => {
 			here(),
 		);
 		billing.claudeAccounts.reading("a", [full()]);
-		billing.claudeLaunchEnv(AGENT, anAgentProfileId("a"), undefined);
-		expect(billing.claudeAccounts.isOut("b")).toBe(false);
-		expect(billing.reported(AGENT, anAgentProfileId("a"), [full()])).toBe(
-			false,
+		billing.claudeLaunchEnv(
+			{ agentId: AGENT, profile: anAgentProfileId("a") },
+			undefined,
 		);
+		expect(billing.claudeAccounts.isOut("b")).toBe(false);
+		expect(
+			billing.reported({ agentId: AGENT, profile: anAgentProfileId("a") }, [
+				full(),
+			]),
+		).toBe(false);
 		expect(billing.claudeAccounts.isOut("b")).toBe(true);
 	});
 
 	it("stays on a plan that has room", () => {
 		const { billing } = billingIn(dir, { claude: KEYED }, here());
-		expect(billing.startsOnApi(AGENT, anAgentProfileId(PROFILE))).toBe(false);
+		expect(
+			billing.startsOnApi({
+				agentId: AGENT,
+				profile: anAgentProfileId(PROFILE),
+			}),
+		).toBe(false);
 		expect(billing.apiFallback.onApi(AGENT)).toBe(false);
 	});
 
@@ -191,20 +231,30 @@ describe("a new Claude Agent", () => {
 			{ ...here(), launchEnvironment: () => ({ CLAUDE_CONFIG_DIR: "/env" }) },
 		);
 		const start = () =>
-			billing.claudeLaunchEnv(AGENT, anAgentProfileId("a"), undefined);
+			billing.claudeLaunchEnv(
+				{ agentId: AGENT, profile: anAgentProfileId("a") },
+				undefined,
+			);
 		expect(start()).toEqual({ CLAUDE_CONFIG_DIR: "/env" });
-		expect(billing.claudeAccount(AGENT, anAgentProfileId("a"))).toBe("a");
+		expect(
+			billing.claudeAccount({ agentId: AGENT, profile: anAgentProfileId("a") }),
+		).toBe("a");
 
 		billing.claudeAccounts.reading("a", [full()]);
 		expect(start()).toEqual({
 			CLAUDE_CONFIG_DIR: join(homedir(), ".claude-b"),
 		});
-		expect(billing.claudeAccount(AGENT, anAgentProfileId("a"))).toBe("b");
+		expect(
+			billing.claudeAccount({ agentId: AGENT, profile: anAgentProfileId("a") }),
+		).toBe("b");
 		expect(JSON.stringify(said)).toContain(
 			"Worker は Claude アカウント「b」で続行します",
 		);
 		expect(
-			billing.claudeAccount(AGENT, anAgentProfileId("another")),
+			billing.claudeAccount({
+				agentId: AGENT,
+				profile: anAgentProfileId("another"),
+			}),
 		).toBeUndefined();
 	});
 });
@@ -262,7 +312,9 @@ describe("whether one of the listed accounts has room again", () => {
 		);
 		expect(billing.claudeAccounts.isOut("a")).toBe(true);
 		await new Promise((resolve) => setTimeout(resolve, 5));
-		billing.reported(AGENT, anAgentProfileId("a"), [low()]);
+		billing.reported({ agentId: AGENT, profile: anAgentProfileId("a") }, [
+			low(),
+		]);
 		expect(billing.claudeAccounts.isOut("a")).toBe(true);
 		billing.claudeAccounts.reading("a", [low()]);
 		expect(billing.claudeAccounts.isOut("a")).toBe(false);
@@ -275,8 +327,16 @@ describe("whether one of the listed accounts has room again", () => {
 				first.billing.claudeAccounts.reading(id, [full()]),
 			);
 		both();
-		expect(first.billing.startsOnApi(AGENT, anAgentProfileId("a"))).toBe(true);
-		await first.billing.claudeBackend(AGENT, THIS_MACHINE);
+		expect(
+			first.billing.startsOnApi({
+				agentId: AGENT,
+				profile: anAgentProfileId("a"),
+			}),
+		).toBe(true);
+		await first.billing.claudeBackend({
+			agentId: AGENT,
+			machine: THIS_MACHINE,
+		});
 		first.billing.claudeStarted(AGENT);
 
 		const { billing, did } = two();
@@ -299,7 +359,9 @@ describe("whether one of the listed accounts has room again", () => {
 describe("the start of an Agent on the API", () => {
 	it("is given its key in a file, never the key", async () => {
 		const { billing } = onApi();
-		expect(await billing.claudeBackend(AGENT, THIS_MACHINE)).toEqual({
+		expect(
+			await billing.claudeBackend({ agentId: AGENT, machine: THIS_MACHINE }),
+		).toEqual({
 			keyFile: "/home/user/.devhub/secrets/key",
 		});
 		expect(placed.mock.calls[0]?.[1]).toBe(`${AGENT}.ANTHROPIC_API_KEY`);
@@ -307,19 +369,23 @@ describe("the start of an Agent on the API", () => {
 
 	it("is given its key on the machine it runs on", async () => {
 		const far = machineId("ssh:example-host");
-		const there = { exec: vi.fn() } as unknown as Runtime;
+		const there = fakeOf<Runtime>("Runtime", { exec: vi.fn() });
 		const { billing } = onApi(
 			{},
 			{ machineRuntime: (machine) => (machine === far ? there : undefined!) },
 		);
-		expect(await billing.claudeBackend(AGENT, far)).toBeDefined();
+		expect(
+			await billing.claudeBackend({ agentId: AGENT, machine: far }),
+		).toBeDefined();
 		expect(placed.mock.calls[0]?.[0]).toBe(there);
 		expect(billing.apiFallback.onApi(AGENT)).toBe(true);
 	});
 
 	it("asks for no key for an Agent on the plan", async () => {
 		const { billing } = billingIn(dir, { claude: KEYED }, here());
-		expect(await billing.claudeBackend(AGENT, THIS_MACHINE)).toBeUndefined();
+		expect(
+			await billing.claudeBackend({ agentId: AGENT, machine: THIS_MACHINE }),
+		).toBeUndefined();
 		expect(placed).not.toHaveBeenCalled();
 	});
 
@@ -332,7 +398,9 @@ describe("the start of an Agent on the API", () => {
 				}),
 			},
 		);
-		expect(await billing.claudeBackend(AGENT, THIS_MACHINE)).toBeUndefined();
+		expect(
+			await billing.claudeBackend({ agentId: AGENT, machine: THIS_MACHINE }),
+		).toBeUndefined();
 		billing.claudeStarted(AGENT);
 		expect(billing.apiFallback.onApi(AGENT)).toBe(false);
 		expect(did).toEqual([`register ${WORK}`]);
@@ -353,7 +421,9 @@ describe("the start of an Agent on the API", () => {
 				}),
 			},
 		);
-		expect(await billing.claudeBackend(AGENT, THIS_MACHINE)).toBeUndefined();
+		expect(
+			await billing.claudeBackend({ agentId: AGENT, machine: THIS_MACHINE }),
+		).toBeUndefined();
 		expect(did).toEqual([]);
 		expect(said).toHaveLength(1);
 		expect(JSON.stringify(said)).toContain("1Password is locked: unlock it");
@@ -373,7 +443,9 @@ describe("the start of an Agent on the API", () => {
 				}),
 			},
 		);
-		expect(await billing.claudeBackend(AGENT, THIS_MACHINE)).toBeUndefined();
+		expect(
+			await billing.claudeBackend({ agentId: AGENT, machine: THIS_MACHINE }),
+		).toBeUndefined();
 		billing.claudeStarted(AGENT);
 		expect(billing.apiFallback.onApi(AGENT)).toBe(false);
 		expect(did).toEqual([]);
@@ -405,7 +477,10 @@ describe("a key that could not be read", () => {
 			},
 		);
 		expect(
-			await made.billing.claudeBackend(AGENT, THIS_MACHINE),
+			await made.billing.claudeBackend({
+				agentId: AGENT,
+				machine: THIS_MACHINE,
+			}),
 		).toBeUndefined();
 		made.billing.claudeStarted(AGENT);
 		return { ...made, asked: () => asked };
@@ -507,12 +582,15 @@ describe("a round's reading of an Agent on the API", () => {
 						await new Promise<void>((resolve) => {
 							restarted = resolve;
 						});
-						await billing.claudeBackend(AGENT, THIS_MACHINE);
+						await billing.claudeBackend({
+							agentId: AGENT,
+							machine: THIS_MACHINE,
+						});
 					},
 				}),
 			},
 		);
-		await billing.claudeBackend(AGENT, THIS_MACHINE);
+		await billing.claudeBackend({ agentId: AGENT, machine: THIS_MACHINE });
 
 		billing.observeBilling(
 			seen({ stopped: { kind: "credit", entry: entryId("t1") } }),
@@ -594,18 +672,20 @@ describe("a side question of an Agent", () => {
 			{ ...here(), asideUsed },
 		);
 		billing.claudeAccounts.reading("a", [full()]);
-		const beside = await billing.claudeBeside(
-			AGENT,
-			anAgentProfileId("a"),
-			THIS_MACHINE,
-		);
+		const beside = await billing.claudeBeside({
+			agentId: AGENT,
+			profile: anAgentProfileId("a"),
+			machine: THIS_MACHINE,
+		});
 		expect(beside.env).toEqual({
 			CLAUDE_CONFIG_DIR: join(homedir(), ".claude-a"),
 		});
 		expect(beside.apiKey).toBeUndefined();
 		await beside.ended({ used, creditRefused: false });
 		expect(asideUsed.mock.calls).toEqual([[AGENT, used, false]]);
-		expect(billing.claudeAccount(AGENT, anAgentProfileId("a"))).toBe("a");
+		expect(
+			billing.claudeAccount({ agentId: AGENT, profile: anAgentProfileId("a") }),
+		).toBe("a");
 		expect(said).toEqual([]);
 	});
 
@@ -613,11 +693,11 @@ describe("a side question of an Agent", () => {
 		const asideUsed = vi.fn();
 		const { billing } = onApi({}, { asideUsed });
 		const before = kept();
-		const beside = await billing.claudeBeside(
-			AGENT,
-			anAgentProfileId("claude"),
-			THIS_MACHINE,
-		);
+		const beside = await billing.claudeBeside({
+			agentId: AGENT,
+			profile: anAgentProfileId("claude"),
+			machine: THIS_MACHINE,
+		});
 		expect(placed.mock.calls[0]?.[1]).toBe(`${AGENT}-aside.ANTHROPIC_API_KEY`);
 		expect(beside.apiKey).toEqual({ keyFile: join(dir, "key") });
 		await beside.ended({ used, creditRefused: false });
@@ -627,11 +707,11 @@ describe("a side question of an Agent", () => {
 
 	it("counts nothing that says nothing, and takes its key's file away however it ended", async () => {
 		const { billing, ran, did } = onApi();
-		const beside = await billing.claudeBeside(
-			AGENT,
-			anAgentProfileId("claude"),
-			THIS_MACHINE,
-		);
+		const beside = await billing.claudeBeside({
+			agentId: AGENT,
+			profile: anAgentProfileId("claude"),
+			machine: THIS_MACHINE,
+		});
 		await beside.ended({ used: undefined, creditRefused: false });
 		expect(did).toEqual([]);
 		expect(ran).toEqual([["rm", "-f", "--", join(dir, "key")]]);
@@ -640,11 +720,11 @@ describe("a side question of an Agent", () => {
 	it("refused for want of credit puts the API out for every Agent, as a stopped turn does, and moves nothing", async () => {
 		const { billing, did } = onApi();
 		const before = kept();
-		const beside = await billing.claudeBeside(
-			AGENT,
-			anAgentProfileId("claude"),
-			THIS_MACHINE,
-		);
+		const beside = await billing.claudeBeside({
+			agentId: AGENT,
+			profile: anAgentProfileId("claude"),
+			machine: THIS_MACHINE,
+		});
 		await beside.ended({ used: undefined, creditRefused: true });
 		expect(did).toEqual(["readout"]);
 		expect(billing.apiFallback.apiUsable()).toBe(false);
@@ -654,12 +734,12 @@ describe("a side question of an Agent", () => {
 
 	it("refused for want of credit puts its key out, and the next one asked is on the next key", async () => {
 		const { billing, did } = onApi({ api_keys: [WORK, PERSONAL] });
-		await billing.claudeBackend(AGENT, THIS_MACHINE);
-		const beside = await billing.claudeBeside(
-			AGENT,
-			anAgentProfileId("claude"),
-			THIS_MACHINE,
-		);
+		await billing.claudeBackend({ agentId: AGENT, machine: THIS_MACHINE });
+		const beside = await billing.claudeBeside({
+			agentId: AGENT,
+			profile: anAgentProfileId("claude"),
+			machine: THIS_MACHINE,
+		});
 		await beside.ended({ used: undefined, creditRefused: true });
 		expect(billing.apiKeys.currentLabel()).toBe(PERSONAL);
 		expect(billing.apiFallback.apiUsable()).toBe(true);
@@ -690,7 +770,11 @@ describe("a side question of an Agent", () => {
 		const before = kept();
 		countedUsd = 10;
 		await expect(
-			billing.claudeBeside(AGENT, anAgentProfileId("claude"), THIS_MACHINE),
+			billing.claudeBeside({
+				agentId: AGENT,
+				profile: anAgentProfileId("claude"),
+				machine: THIS_MACHINE,
+			}),
 		).rejects.toThrow(
 			/月間の上限 \$10\.00 に達しました.*「月間の API 上限」を上げるか.*もう一度聞いてください/u,
 		);
@@ -715,7 +799,11 @@ describe("a side question of an Agent", () => {
 			},
 		);
 		await expect(
-			billing.claudeBeside(AGENT, anAgentProfileId("claude"), THIS_MACHINE),
+			billing.claudeBeside({
+				agentId: AGENT,
+				profile: anAgentProfileId("claude"),
+				machine: THIS_MACHINE,
+			}),
 		).rejects.toThrow("the Keychain is locked");
 		expect(billing.apiFallback.onApi(AGENT)).toBe(true);
 	});

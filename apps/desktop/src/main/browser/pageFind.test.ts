@@ -6,6 +6,7 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { PageFinds, type FoundContents } from "./pageFind.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 class Page extends EventEmitter {
 	asked: unknown[] = [];
@@ -21,7 +22,7 @@ class Page extends EventEmitter {
 
 function searched(query = "word") {
 	const page = new Page();
-	const tab = { contents: page as unknown as FoundContents };
+	const tab = { contents: fakeOf<FoundContents>("FoundContents", page) };
 	const changed = vi.fn();
 	const finds = new PageFinds<FoundContents>(changed);
 	finds.find(tab, query, true);

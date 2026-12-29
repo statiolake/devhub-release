@@ -28,6 +28,12 @@ import { cancelledIn } from "../ipc/cancelledAnswer.js";
 import { HeardState } from "../ipc/heardState.js";
 import { SAID_CALLS } from "../ipc/said.js";
 
+/** The document's port to a host process main started, and which start of it. */
+export interface HostPort {
+	readonly port: MessagePort;
+	readonly generation: number;
+}
+
 /** Who in this document listens to each channel main pushes on. */
 const heard = new Map<string, Listeners<(...said: unknown[]) => void>>();
 

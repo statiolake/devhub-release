@@ -35,9 +35,11 @@
  * runtime's exact-record rule, which re-reads the marker, the listing and the
  * owner immediately before destroying anything.
  *
- * **A GUI Agent's host files** (`~/.devhub/agents-<profile>/<id>`, this profile's own) follow the same
+ * **A GUI Agent's host files** (`~/.devhub/agents-<profile>/<id>`) follow the same
  * rule: its stop or its ending removes them, and one whose Agent went while
- * no DevHub was there to see it is removed here, once its session is gone.
+ * no DevHub was there to see it is removed here, once its session is gone,
+ * when it says it is this DevHub's (`HostDirectory.owner`). One that says
+ * nothing is made this DevHub's when its model names its Agent.
  *
  * **Asked at startup: every machine, each on its own.** A machine a
  * Workspace is on is opened as anything there is. A machine only the
@@ -64,12 +66,13 @@
  * classification of failures that could disagree with `sessionsLeftRunning`.
  */
 
-import { type MachineId } from "../../model/machineId.js";
+import { type MachineId, isThisMachine } from "../../model/machineId.js";
 import { whileOnMachine } from "../runtime/machineHolds.js";
 import {
 	CancellationToken,
 	type MarkedSession,
 	type SessionKeeping,
+	socketName,
 } from "../terminal/ports.js";
 import {
 	sweepPlan,
@@ -81,6 +84,7 @@ import {
 	failureStack,
 	isCancellation,
 } from "../../model/failure.js";
+import type { AgentId } from "../../model/ids.js";
 import type { AgentHostFiles } from "../agent/conversation/hostCommand.js";
 import { causesOf } from "../../model/causesOf.js";
 
@@ -93,6 +97,8 @@ export type SweepAdapter = Pick<
 	| "closeMarkedSession"
 	| "personCommand"
 	| "adoptMarkedSession"
+	| "beginTransition"
+	| "transitionEndOwn"
 >;
 
 export interface SessionSweepWorld {
@@ -101,6 +107,11 @@ export interface SessionSweepWorld {
 	/** One machine's GUI Agent host directories. Rejects like `adapterFor`. */
 	hostFilesFor(machine: MachineId): Promise<AgentHostFiles>;
 	accounted(): SweepAccounting;
+	/**
+	 * Why what carries this DevHub's id on another machine is not known to be
+	 * its own (`terminal/owner.ts`); no other machine is swept then.
+	 */
+	readonly doubted?: string | undefined;
 	/**
 	 * Open a machine no Workspace is on, without asking the person anything:
 	 * true once it is open. A host whose master is up is open; one that asks
@@ -114,6 +125,10 @@ export interface SessionSweepWorld {
 	remembered(): readonly MachineId[];
 	/** Take one machine out of the persisted set, and save. */
 	forget(machine: MachineId): void;
+	/** The sockets DevHub left while `machine` was not asked (`model/stateRecord.ts` `tmux.left`). */
+	leftSockets(machine: MachineId): readonly string[];
+	/** Nothing of DevHub's is on `socket` there any more: it is not looked at again. */
+	socketEmptied(machine: MachineId, socket: string): void;
 	/**
 	 * One machine's sweep could not finish (`reason`), so what it would have
 	 * closed is still running until that machine next connects: for the
@@ -185,7 +200,18 @@ export class SessionSweeper {
 		);
 	}
 
-	#sweepQuietly(machine: MachineId): Promise<SweepOutcome> {
+	/** `machine` is not swept in this run, and why; undefined: it is. */
+	#left(machine: MachineId): SweepOutcome | undefined {
+		const { doubted } = this.#world;
+		if (doubted === undefined || isThisMachine(machine)) return undefined;
+		this.#pending.add(machine);
+		console.warn(`[devhub] sweep: ${machine} is not swept: ${doubted}`);
+		return { kind: "postponed", reason: doubted };
+	}
+
+	async #sweepQuietly(machine: MachineId): Promise<SweepOutcome> {
+		const left = this.#left(machine);
+		if (left !== undefined) return left;
 		return whileOnMachine(machine, () => this.#openedAndSwept(machine));
 	}
 
@@ -227,6 +253,8 @@ export class SessionSweeper {
 	}
 
 	async sweep(machine: MachineId): Promise<SweepOutcome> {
+		const left = this.#left(machine);
+		if (left !== undefined) return left;
 		const running = this.#running.get(machine);
 		if (running) return running;
 		// One no Workspace is on is held for the sweep alone. One whose
@@ -243,6 +271,33 @@ export class SessionSweeper {
 		return sweep;
 	}
 
+	/**
+	 * End what is DevHub's on the sockets it left while `machine` was not
+	 * asked: no Workspace was on it, so nothing there is anything's. Read again
+	 * under the permit no session is made without: a socket gone back to
+	 * meanwhile is not a left one.
+	 */
+	async #endLeft(
+		machine: MachineId,
+		adapter: SweepAdapter,
+		cancel: CancellationToken,
+	): Promise<void> {
+		const { whole } = this.#world.accounted();
+		if (!whole || this.#world.leftSockets(machine).length === 0) return;
+		const release = await adapter.beginTransition(cancel);
+		try {
+			for (const socket of this.#world.leftSockets(machine)) {
+				await adapter.transitionEndOwn(socketName(socket), cancel);
+				this.#world.socketEmptied(machine, socket);
+				console.info(
+					`[devhub] sweep: ${machine}: ended what was DevHub's on the socket ${socket}, left before`,
+				);
+			}
+		} finally {
+			release();
+		}
+	}
+
 	async #sweep(machine: MachineId): Promise<SweepOutcome> {
 		let reaped = 0;
 		let removed = 0;
@@ -253,6 +308,7 @@ export class SessionSweeper {
 			// DevHub sessions: a clean answer, not an unreachable one.
 			if (adapter.adapterAvailable) {
 				const cancel = this.#cancel.child();
+				await this.#endLeft(machine, adapter, cancel);
 				const plan = sweepPlan(
 					await adapter.markedSessions(cancel),
 					this.#world.accounted(),
@@ -283,8 +339,16 @@ export class SessionSweeper {
 			const files = await this.#world.hostFilesFor(machine);
 			const listed = await files.list();
 			const { agents, whole } = this.#world.accounted();
-			for (const agentId of listed) {
-				if (agents.has(agentId)) continue;
+			const others: AgentId[] = [];
+			for (const { agentId, owner } of listed) {
+				if (agents.has(agentId)) {
+					if (owner === undefined) await files.adopt(agentId, adapter.owner);
+					continue;
+				}
+				if (owner !== adapter.owner) {
+					others.push(agentId);
+					continue;
+				}
 				if (!whole) {
 					left += 1;
 					continue;
@@ -292,6 +356,10 @@ export class SessionSweeper {
 				await files.remove(agentId);
 				removed += 1;
 			}
+			if (others.length > 0)
+				console.info(
+					`[devhub] sweep: ${machine}: left the host directories of ${String(others.length)} Agent(s) that are not known to be this DevHub's: ${others.join(", ")}`,
+				);
 		} catch (error: unknown) {
 			const reason = failureText(error);
 			// Stopped on purpose (`stop`, DevHub going), and ended by that stop:

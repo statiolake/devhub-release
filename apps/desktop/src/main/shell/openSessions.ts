@@ -1,5 +1,7 @@
 /** Which session of its CLI each open Agent is in. */
 
+import { turnReadable } from "../../model/turns.js";
+import { lastSession } from "../../model/taskAgents.js";
 import { openWorkRecords } from "../../model/workAgents.js";
 import { withDeadline } from "../withDeadline.js";
 import type { Agent } from "../../model/agent.js";
@@ -73,7 +75,7 @@ export class OpenSessions {
 		const agent = this.#ports.model().agent(agentId);
 		if (
 			agent === undefined ||
-			agent.presentation !== "gui" ||
+			!turnReadable(agent) ||
 			!isFollowedKind(agent.profile.kind)
 		)
 			return { session: undefined, carries: [] };
@@ -111,11 +113,11 @@ export class OpenSessions {
 	 * names (what `agent resume` goes on with). Undefined: none recorded.
 	 */
 	recorded(agentId: AgentId): SessionId | undefined {
+		const kept = openWorkRecords(this.#ports.services.tasks.tasks()).findLast(
+			(one) => one.agentId === agentId,
+		);
 		return (
-			this.#ports.model().agent(agentId)?.session ??
-			openWorkRecords(this.#ports.services.tasks.tasks())
-				.findLast((one) => one.agentId === agentId)
-				?.sessions.at(-1)
+			this.#ports.model().agent(agentId)?.session ?? (kept && lastSession(kept))
 		);
 	}
 }

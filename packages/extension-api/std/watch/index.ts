@@ -164,6 +164,7 @@ interface NodeModules {
   };
   readonly fsPromises: {
     lstat(path: string): Promise<Stats>;
+    stat(path: string): Promise<Stats>;
     readdir(
       path: string,
       options: { readonly withFileTypes: true },
@@ -286,12 +287,13 @@ async function walk(
   }
 }
 
+/** What is at `path`, a link followed: `.git` may be one. */
 async function kind(
   node: NodeModules,
   path: string,
 ): Promise<"directory" | "file" | "absent"> {
   try {
-    const stats = await node.fsPromises.lstat(path);
+    const stats = await node.fsPromises.stat(path);
     return stats.isDirectory() ? "directory" : "file";
   } catch (error: unknown) {
     if (code(error) === "ENOENT") return "absent";

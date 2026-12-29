@@ -1,5 +1,6 @@
 /** What the invariant is read off (`readInvariant`), where a test does not say. */
 
+import { itemAt } from "../../model/github.testKit.js";
 import { cardTreeOf } from "../../model/cardTree.js";
 import { NOW } from "../../model/taskMoment.testKit.js";
 import type { WorkflowReading } from "../../model/projectWorkflow.js";
@@ -29,7 +30,7 @@ export function inWorkflow(reading: WorkflowReading): TaskWorkflow {
 		reading,
 		facts: {},
 		states: [],
-		url: "https://github.com/acme/app/issues/123",
+		issue: itemAt("https://github.com/acme/app/issues/123"),
 		signature: "",
 		onProject: true,
 		placement: { lane: "Todo", assignees: [] },

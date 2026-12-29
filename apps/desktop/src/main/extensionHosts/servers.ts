@@ -30,6 +30,7 @@ import { machineName, machinePrefix } from "../../model/machineName.js";
 import { joined } from "../../model/japaneseSpacing.js";
 import { failureReason } from "../failureReason.js";
 import { isWithin } from "../../model/pathWithin.js";
+import { timeOfDay } from "../../model/clockTime.js";
 import type { LspServerInfo } from "../../ipc/extensionHost.js";
 
 /** What installs a server's `package`. */
@@ -63,7 +64,7 @@ export async function languageServersWire(
 	packages: Pick<SettingsPackages, "installed">,
 	installed: () => void = () => undefined,
 	waitMs = INSTALL_WAIT_MS,
-	now: () => Date = () => new Date(),
+	now: () => number = Date.now,
 ): Promise<HostedServer[]> {
 	if (!roles.includes("toolchain")) return [];
 	return Promise.all(
@@ -96,7 +97,7 @@ export async function languageServersWire(
 				void wire.then(installed);
 				return {
 					...base,
-					installing: `${joined("DevHub が", machinePrefix(place.names), "パッケージ")} ${server.package}${server.version === undefined ? "" : ` ${server.version}`} をインストールしています（${since.toTimeString().slice(0, 8)} から）。終わると言語サーバーが起動します`,
+					installing: `${joined("DevHub が", machinePrefix(place.names), "パッケージ")} ${server.package}${server.version === undefined ? "" : ` ${server.version}`} をインストールしています（${timeOfDay(since, "seconds")} から）。終わると言語サーバーが起動します`,
 				};
 			});
 		}),
@@ -345,7 +346,7 @@ function declaredServer(
 ): HostedServer {
 	return {
 		name: server.id,
-		source: { kind: "part", extension: repository },
+		source: { kind: "part", repository },
 		command: [...server.command],
 		languages: [...server.languages],
 		rootMarkers: [],

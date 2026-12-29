@@ -5,11 +5,8 @@
  * is being asked, a search field, and a ranked list. Typing filters,
  * the arrows move, Return chooses, Escape cancels or goes back a question —
  * and Command-Return and Command-Shift-Return choose the same row the other way,
- * which are the only things a caller may vary. There used to be two of these, a searchable one
- * for workspaces and a plain list for agent profiles, and the second was a
- * different control answering the same question with different keys. A person
- * should not have to know which list they are looking at to know what Return
- * does.
+ * which are the only things a caller may vary. A person does not have to know
+ * which list they are looking at to know what Return does.
  *
  * **One list, everywhere.** This is the only list DevHub narrows by typing
  * and chooses from: the window's questions, a page's quick pick, and the
@@ -67,11 +64,9 @@
  * same kind of question is a place where Return, Escape and Command-Return
  * quietly mean something else, and the person finds out by losing something.
  *
- * **No button under the list.** There was a footer Cancel, and before it a
- * second button beside it for the answer no list could carry — "Other…", the
- * native folder chooser. Both were `tabIndex={-1}`, which in a control that
- * keeps focus in its field means they could only ever be clicked: a band
- * spent on a mouse-only copy of Escape. An answer is a row — the arrows reach
+ * **No button under the list.** This control keeps the focus in its field, so
+ * a button there could only ever be clicked: a band spent on a mouse-only
+ * copy of Escape. An answer is a row — the arrows reach
  * a row, Return takes it, and the pinned rows are where the answers that *do*
  * something rather than name something live — and leaving is Escape or the
  * scrim, as in VS Code's quick pick. The footer is drawn only for a `note`.
@@ -80,13 +75,14 @@
  * control too: it is narrowed by typing, and Return does what the row says.
  */
 
+import { SETTLED_MS } from "../../../model/hand";
 import { clamp } from "../../../model/clamp";
 import { caretToEnd } from "../../fieldCaret";
 import { grouped } from "../../../model/amounts";
 import { overflows, roomBelow } from "../../scrollRoom";
 import { useComposing } from "../../useComposing";
 import { isNowhere } from "../../window/focusAt";
-import { Segmented } from "../Segmented";
+import { Segmented, type SegmentedProps } from "../Segmented";
 import { withKeys } from "../../../model/keyNotation";
 import {
   useContext,
@@ -108,18 +104,18 @@ import {
   setItems,
   setPinned,
   setQuery,
-  searchTextOf,
+  namesOf,
   type Candidate,
+  type Ranked,
   type PickerState,
+  nothingTyped,
 } from "../../../model/picker";
+import type { PickRow } from "../../../model/pickRow";
 import { readKey, keyParts, type KeyInput } from "../../../model/vimKeys";
+import { type PickerCommandId } from "../../../model/pagePlaces";
 import {
-  pageCommandName,
-  type PickerCommandId,
-} from "../../../model/pagePlaces";
-import {
-  placeCommandOfKey,
-  placeBindings,
+  placeCommandOf,
+  placeSequences,
   placeKeys,
 } from "../../../editor/page/personKeymap";
 import { BaseKeys } from "../../surfaces/baseKeys";
@@ -144,7 +140,11 @@ import {
 } from "./PickerParts";
 import { ListRow, rowsPerPage, rowId, walks } from "../ListRow";
 import { Waiting } from "./SurfaceState";
-import type { LayoutRect, Point } from "../../../model/geometry";
+import {
+  type LayoutRect,
+  type Point,
+  samePoint,
+} from "../../../model/geometry";
 import { PickerResume } from "../../picker/resume";
 import { SheetLeave } from "../../picker/sheetLeave";
 import {
@@ -152,6 +152,7 @@ import {
   type PickerPreviewColumn,
   RowPreview,
 } from "./PickerPreview";
+import { ringPlace } from "../../../model/ringPlace";
 
 /** When what `waiting` names began to be waited for (`performance.now()`). */
 function useBeganAt(waiting: string | undefined): number {
@@ -163,9 +164,7 @@ function useBeganAt(waiting: string | undefined): number {
   return now.at;
 }
 
-export interface PickerItem extends Candidate {
-  readonly id: string;
-  readonly label: string;
+export interface PickerItem extends Candidate, Pick<PickRow, "unavailable"> {
   /** The label is a file's name (`CutName`). */
   readonly file?: boolean;
   /**
@@ -177,26 +176,12 @@ export interface PickerItem extends Candidate {
   /**
    * More about the row on its own line, dimmed, after the name: a file's
    * folder, a symbol's kind. Its characters the query matched are marked
-   * where they are in the search text, as the label's are.
+   * where they are in its names, as the label's are.
    */
   readonly description?: string;
   /** The second line, when a row has more to say than its name. */
   readonly detail?: ReactNode;
-  /** What the query matches: its names, one per line (`model/fuzzy.ts` `searchText`). The label, when a row is only its name. */
-  readonly searchText?: string;
   readonly glyph?: ReactNode;
-  /**
-   * A pinned row that means *what was typed*, and so is not offered until
-   * something has been.
-   *
-   * "Clone into the folder typed above" with an empty field is a row that can
-   * only fail, and pinned rows lead the list while nothing is typed — so
-   * without this it is the row Return takes the instant the sheet opens, ahead
-   * of every real answer. With it the list opens on its candidates, and the row
-   * appears the moment the field stops being empty, which is the moment it
-   * starts meaning something.
-   */
-  readonly needsQuery?: boolean;
   /**
    * What `picker:complete` puts in the field for this row, to type on from: a
    * folder's path, whose folders are then listed.
@@ -210,49 +195,6 @@ export interface PickerItem extends Candidate {
    * would be two answers where the person asked for one.
    */
   readonly accessory?: (alternate: boolean) => ReactNode;
-  /**
-   * Why this row cannot be taken, when it cannot: it is listed with the
-   * reason under its name, and Return or a click on it does nothing. A row
-   * the person expects that is missing would take the reason with it.
-   */
-  readonly unavailable?: string;
-  /**
-   * The row is a git worktree — a second checkout cut from a repository.
-   *
-   * Only rows about folders say either way, and a row that does not say is not
-   * one. It decides nothing but a tie: of two rows the query matches equally
-   * well, the repository comes before a worktree of it, because the checkout a
-   * person keeps is the one they usually mean and a worktree is the one made
-   * for a single piece of work. A worktree the query matches better still
-   * leads — this orders rows the scorer cannot tell apart, never overrules it.
-   */
-  readonly worktree?: boolean;
-  /**
-   * The row makes a branch — "New Branch", "Create feature/128-wip in a new
-   * worktree" — rather than naming somewhere that already is.
-   *
-   * It goes last, after every other row, pinned or not and however well the
-   * query matches it, and so it is never the row the list opens on or the
-   * row a keystroke resets the selection to while there is any other. The
-   * New Branch row is the very name typed, so the scorer ranks it above
-   * every branch the typing only begins — and a row that leads the list is
-   * the row Return takes, which made "type a little, press Return" cut a
-   * branch nobody asked for. Last, it is still one arrow (Up, from the top)
-   * away, and still the row Return takes when it is the only one.
-   */
-  readonly creates?: boolean;
-  /**
-   * The row names something that is already open — a Workspace on the
-   * Sidebar — rather than something choosing it would open or make.
-   *
-   * It leads, before every other row, pinned or not and however well the
-   * query matches the others: going to what is there comes before opening
-   * something new, so a folder open on another machine is never outranked by
-   * a local folder of the same name that choosing would open beside it.
-   * Among themselves such rows keep the order the query and the caller give
-   * them. The mirror of `creates`.
-   */
-  readonly open?: boolean;
 }
 
 /**
@@ -264,8 +206,9 @@ export interface PickerItem extends Candidate {
  * with it. One key means one thing everywhere; a picker that quietly dropped
  * the modifier would teach that it sometimes does nothing.
  */
-export interface PickerChoice {
-  readonly id: string;
+export interface PickerChoice<I extends PickerItem = PickerItem> {
+  /** The row taken, as the caller made it. */
+  readonly row: I;
   readonly split: boolean;
   /**
    * The Command modifier — Command-Return or Command-click: the other
@@ -286,15 +229,12 @@ export interface PickerChoice {
 }
 
 /** The scopes a list can be of, and the one it is of (`PickerProps.scope`). */
-export interface PickerScope {
-  /** What is chosen among, for assistive technology. */
-  readonly name: string;
-  readonly options: readonly { readonly id: string; readonly label: string }[];
-  readonly chosen: string;
-  readonly onChoose: (id: string) => void;
-}
+export type PickerScope = Pick<
+  SegmentedProps<string>,
+  "label" | "options" | "chosen" | "onChoose"
+>;
 
-export interface PickerProps {
+export interface PickerProps<I extends PickerItem = PickerItem> {
   /** What is being chosen, drawn across the top and read as the dialog's name. */
   readonly title: string;
   /**
@@ -341,7 +281,7 @@ export interface PickerProps {
   readonly initialQuery?: string;
   /** The row to start on, by id (a picker opened again as it was left). */
   readonly initialActive?: string;
-  readonly items: readonly PickerItem[];
+  readonly items: readonly I[];
   /**
    * The source ranks the rows itself (live grep: its rows are the search's
    * answer for the query): they are drawn in the order given, nothing
@@ -359,10 +299,10 @@ export interface PickerProps {
    * because that is the menu of what one can do here; last once something is,
    * because then the list is an answer to a question and these are not part of
    * the answer. In every other respect they are rows — the arrows reach them,
-   * Return takes them, the caller tells them apart by their id. The one row
+   * Return takes them, the caller has back the one taken (`PickerChoice.row`). The one row
    * that comes after them is one that makes a branch (`PickerItem.creates`).
    */
-  readonly pinned?: readonly PickerItem[];
+  readonly pinned?: readonly I[];
   /**
    * The source is still answering, in the wait's words: 「ファイルの一覧を
    * 読み込み中…」 (`Waiting`). It stands in the rows' place while there are
@@ -393,7 +333,7 @@ export interface PickerProps {
   readonly onQueryChange?: (query: string) => void;
   /** How long to sit on a keystroke before `onQueryChange`. */
   readonly queryDelayMs?: number;
-  readonly onChoose: (choice: PickerChoice) => void;
+  readonly onChoose: (choice: PickerChoice<I>) => void;
   /** Escape, Ctrl-C, the scrim, a confirmation's safe row: with what was in the field. */
   readonly onCancel: (query: string) => void;
   /** Command-L: the query sent on as it stands (the Editor's live grep, to a result list). */
@@ -405,7 +345,7 @@ export interface PickerProps {
    */
   readonly scope?: PickerScope;
   /** Told which row the arrows or the pointer are on, for an `aside` about it. */
-  readonly onActiveChange?: (item: PickerItem | undefined) => void;
+  readonly onActiveChange?: (item: I | undefined) => void;
   /**
    * Whether the source has a preview column beside its list, and what fills
    * it (`PickerPreviewColumn`). Required: every source says, where it opens
@@ -461,8 +401,11 @@ const PICKER_ACTIONS: Readonly<
 };
 
 /** The list's own action on `key`: the `picker` place's binding, or none (the field's). */
-function pickerAction(key: Key): PickerAction | undefined {
-  const id = placeCommandOfKey("picker", key);
+function pickerAction(
+  event: KeyInput,
+  layout: BaseKeys,
+): PickerAction | undefined {
+  const id = placeCommandOf("picker", event, layout);
   return id === undefined ? undefined : PICKER_ACTIONS[id];
 }
 
@@ -476,9 +419,7 @@ function chordHeld(
   id: "alternate" | "split",
   event: Pick<KeyInput, "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
 ): boolean {
-  const key = placeBindings("picker").find(
-    (b) => b.command === pageCommandName("picker", id),
-  )?.keys[0];
+  const key = placeSequences("picker", id)[0]?.[0];
   if (key === undefined) return false;
   const { modifiers: held } = keyParts(key);
   if (held.size === 0) return false;
@@ -499,14 +440,32 @@ const NO_LINE_ENV: CmdlineEnv = {
   register: () => undefined,
 };
 
-const NO_PINNED: readonly PickerItem[] = [];
+const NO_PINNED: readonly never[] = [];
 
 /** Rows drawn at first, and added each time the list is scrolled near its end. */
 const ROWS_DRAWN = 120;
 
 const INLINE: CSSProperties = { display: "inline" };
 
-/** `text` (at `offset` in the search text) with the characters the query matched marked. */
+/** Where in one of `item`'s names `part` is, the last that has it, and what of that name was matched. */
+function foundIn(
+  { item, positions }: Ranked<PickerItem>,
+  part: string,
+): { readonly at: number; readonly matched: readonly number[] } {
+  const name = [...namesOf(item)].reverse().find((one) => one.includes(part));
+  return {
+    at: name?.lastIndexOf(part) ?? -1,
+    matched: (name === undefined ? undefined : positions.get(name)) ?? [],
+  };
+}
+
+/** `part` of a row, the characters of it the query matched marked. */
+function drawFound(row: Ranked<PickerItem>, part: string): ReactNode {
+  const { at, matched } = foundIn(row, part);
+  return marked(part, at, matched);
+}
+
+/** `text` (at `offset` in the name matched) with the characters the query matched marked. */
 export function marked(
   text: string,
   offset: number,
@@ -551,7 +510,7 @@ export function marked(
  */
 let interrupted: HTMLElement | undefined;
 
-export function Picker({
+export function Picker<I extends PickerItem>({
   title,
   question,
   step,
@@ -568,7 +527,7 @@ export function Picker({
   note,
   problem,
   onQueryChange,
-  queryDelayMs = 150,
+  queryDelayMs = SETTLED_MS,
   onChoose,
   onCancel,
   onSend,
@@ -578,7 +537,7 @@ export function Picker({
   anchor,
   inPlace = false,
   lineEnv = NO_LINE_ENV,
-}: PickerProps) {
+}: PickerProps<I>) {
   // Reopened by the resume key, it starts as it was closed (`resume.ts`).
   const resume = useContext(PickerResume);
   const initialQuery = givenQuery ?? resume?.initial?.query ?? "";
@@ -623,7 +582,7 @@ export function Picker({
    * is. What the caller hands over is joined to it as it is drawn — the
    * candidates a search adds are merged into the ranking, not ranked again.
    */
-  const [held, setHeld] = useState<PickerState<PickerItem>>(() =>
+  const [held, setHeld] = useState<PickerState<I>>(() =>
     openPicker(items, {
       query: initialQuery,
       pinned,
@@ -639,9 +598,7 @@ export function Picker({
   const query = state.query;
   const rows = state.rows;
   const active = state.active;
-  const update = (
-    change: (now: PickerState<PickerItem>) => PickerState<PickerItem>,
-  ) => {
+  const update = (change: (now: PickerState<I>) => PickerState<I>) => {
     setHeld((now) => change(now));
   };
 
@@ -721,10 +678,9 @@ export function Picker({
   const pointerAt = useRef<Point | null>(null);
   const pointerMoved = (event: React.MouseEvent): boolean => {
     const last = pointerAt.current;
-    pointerAt.current = { x: event.screenX, y: event.screenY };
-    return (
-      last !== null && (last.x !== event.screenX || last.y !== event.screenY)
-    );
+    const at = { x: event.screenX, y: event.screenY };
+    pointerAt.current = at;
+    return last !== null && !samePoint(last, at);
   };
 
   /**
@@ -755,7 +711,7 @@ export function Picker({
       scroller = scroller.parentElement;
     }
     if (!scroller || scroller === document.body) {
-      row.scrollIntoView?.({ block: "nearest" });
+      row.scrollIntoView({ block: "nearest" });
       return;
     }
     const box = scroller.getBoundingClientRect();
@@ -765,18 +721,16 @@ export function Picker({
     else if (at.bottom > box.bottom) {
       scroller.scrollTop += at.bottom - box.bottom;
     }
-    row.scrollIntoView?.({ block: "nearest" });
+    row.scrollIntoView({ block: "nearest" });
   }, [active, activeId]);
 
   /**
    * The row that was taken, once one has been.
    *
    * A choice is not instant: the caller goes away and clones, or makes a
-   * worktree, and the sheet stands there for that second or two. It used to
-   * stand there *live* — the arrows still moved the selection, Return still
-   * fired — so the person who pressed Return twice had asked for two things,
-   * and the row they were looking at when it finally closed was not the row
-   * they had chosen. Once a row is taken the sheet stops listening: no second
+   * worktree, and the sheet stands there for that second or two. Live, it
+   * would take a second Return as a second thing asked for, and the arrows
+   * would leave another row under the answer than the one chosen. Once a row is taken the sheet stops listening: no second
    * choice, no moving underneath the answer. It can only be left.
    *
    * It stays on screen rather than closing, because a caller that fails
@@ -815,16 +769,10 @@ export function Picker({
     };
   }, []);
 
-  const choose = (id: string, split: boolean, alternateChoice: boolean) => {
-    if (taken !== undefined) return;
-    if (
-      rows.some(
-        (row) => row.item.id === id && row.item.unavailable !== undefined,
-      )
-    )
-      return;
-    setTaken(id);
-    onChoose({ id, split, alternate: alternateChoice, query });
+  const choose = (row: I, split: boolean, alternateChoice: boolean) => {
+    if (taken !== undefined || row.unavailable !== undefined) return;
+    setTaken(row.id);
+    onChoose({ row, split, alternate: alternateChoice, query });
   };
 
   /** The query typed or edited: the pipeline ranks again. */
@@ -845,7 +793,7 @@ export function Picker({
       if (scope === undefined) return;
       const { options, chosen } = scope;
       const at = options.findIndex((one) => one.id === chosen);
-      const next = options[(at + 1) % options.length];
+      const next = options[ringPlace(at + 1, options.length)];
       if (next !== undefined) scope.onChoose(next.id);
       return;
     }
@@ -861,7 +809,7 @@ export function Picker({
     }
     if (typeof action === "object") {
       const candidate = rows[active];
-      if (candidate) choose(candidate.item.id, action.split, action.alternate);
+      if (candidate) choose(candidate.item, action.split, action.alternate);
       return;
     }
     if (rows.length === 0) return;
@@ -883,8 +831,7 @@ export function Picker({
     // Answered: every key is this sheet's, and the only one it acts on leaves.
     if (taken !== undefined) {
       event.preventDefault();
-      const chord = readKey(native, true, layout.current);
-      if (chord.kind === "key" && pickerAction(chord.key) === "cancel") {
+      if (pickerAction(native, layout.current) === "cancel") {
         event.stopPropagation();
         leave();
       }
@@ -898,15 +845,12 @@ export function Picker({
       return;
     }
     // The list's own keys, Option read as a modifier.
-    const chord = readKey(native, true, layout.current);
-    if (chord.kind === "key") {
-      const action = pickerAction(chord.key);
-      if (action !== undefined) {
-        event.preventDefault();
-        event.stopPropagation();
-        act(action);
-        return;
-      }
+    const action = pickerAction(native, layout.current);
+    if (action !== undefined) {
+      event.preventDefault();
+      event.stopPropagation();
+      act(action);
+      return;
     }
     // Anything else is typing, and typing belongs in the field.
     const field = input.current;
@@ -955,9 +899,9 @@ export function Picker({
     );
   const emptyMessage = waitsForRows
     ? waits
-    : query.length > 0
-      ? emptyNoMatch
-      : emptyNoItems;
+    : nothingTyped(query)
+      ? emptyNoItems
+      : emptyNoMatch;
   // Both the rows and the message can be missing, and then the band is empty
   // rather than holding a paragraph with nothing in it.
   const showEmpty = state.ranked.length === 0 && emptyMessage !== undefined;
@@ -1061,12 +1005,12 @@ export function Picker({
                 }
               }}
             >
-              {rows.slice(0, drawCount).map(({ item, positions }, index) => {
-                const text = searchTextOf(item);
+              {rows.slice(0, drawCount).map((row, index) => {
+                const { item } = row;
                 const heading = headingAt(state, index);
-                const labelAt = text.lastIndexOf(item.label);
+                const { at, matched } = foundIn(row, item.label);
                 const drawLabel = (part: string, from: number) =>
-                  marked(part, labelAt < 0 ? -1 : labelAt + from, positions);
+                  marked(part, at < 0 ? -1 : at + from, matched);
                 return (
                   <li key={item.id} role="presentation">
                     {heading === undefined ? null : (
@@ -1091,7 +1035,7 @@ export function Picker({
                         // one was clicked while another was under the arrows.
                         update((now) => selectRow(now, index));
                         choose(
-                          item.id,
+                          item,
                           chordHeld("split", event),
                           chordHeld("alternate", event),
                         );
@@ -1110,11 +1054,7 @@ export function Picker({
                             </span>
                             {item.description === undefined ? null : (
                               <span className="picker-description mac-caption">
-                                {marked(
-                                  item.description,
-                                  text.indexOf(item.description),
-                                  positions,
-                                )}
+                                {drawFound(row, item.description)}
                               </span>
                             )}
                           </>
@@ -1181,7 +1121,7 @@ function ScopeBar({ scope }: { readonly scope: PickerScope }) {
   return (
     <div className="picker-toolbar">
       <Segmented
-        label={scope.name}
+        label={scope.label}
         options={scope.options.map(({ id, label }) => ({
           id,
           label,

@@ -10,11 +10,11 @@ import { describe, expect, it, vi } from "vitest";
 import {
   TERMINAL_PROTOCOL_VERSION,
   TerminalFailure,
+  type DevhubTerminalApi,
 } from "../../src/ipc/terminal";
 import {
   createTerminalClient,
   terminalErrorSummary,
-  type TerminalTransport,
 } from "../../src/shell/terminal/client";
 import { fakeOf } from "../../src/model/fake.testKit";
 
@@ -44,7 +44,7 @@ function transportHarness(refuse?: TerminalFailure) {
           : undefined,
       );
     };
-  const transport = fakeOf<TerminalTransport>("DevhubTerminalApi", {
+  const transport = fakeOf<DevhubTerminalApi>("DevhubTerminalApi", {
     attach: vi.fn(record("attach")),
     control: vi.fn(record("control")),
     detach: vi.fn(record("detach")),
@@ -117,7 +117,7 @@ describe("terminal client transport", () => {
     ).rejects.toThrowError(
       expect.objectContaining({
         code: "surface_unavailable",
-      }) as unknown as Error,
+      }),
     );
   });
 
@@ -163,7 +163,7 @@ describe("terminal client transport", () => {
       expect.objectContaining({
         code: "runtime_unavailable",
         summary: named,
-      }) as unknown as Error,
+      }),
     );
   });
 });

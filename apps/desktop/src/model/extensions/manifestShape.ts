@@ -6,6 +6,7 @@
  * `docs/extensions.md` ("What an extension is").
  */
 
+import { isOneOf } from "../oneOf.js";
 import {
   type Capability,
   type PartRole,
@@ -52,9 +53,15 @@ import {
   where,
   type Shape,
   type ShapeOf,
+  mustBe,
 } from "./shape.js";
 import { SETTINGS_SECTION_NAMES } from "../settingsSections.js";
-import { isAbsoluteOrBelowHome } from "../homePath.js";
+import {
+  isAbsoluteOrBelowHome,
+  ABSOLUTE_OR_BELOW_HOME_WORDS,
+} from "../homePath.js";
+import { goesUp, isAbsolutePath } from "../pathNames.js";
+import { isWithin, staysInside } from "../pathWithin.js";
 
 const NO_LONGER_WRITTEN = "マニフェストにはもう書けません。";
 
@@ -77,19 +84,19 @@ function otherVariable(
 
 /** `main` and every packaged path: relative, inside the extension's directory. */
 const packagePath = text((path) =>
-  path.startsWith("/") || path.split(/[\\/]/u).includes("..")
-    ? "拡張機能の中のパスにしてください（`..` は使えません）"
-    : undefined,
+  staysInside(path)
+    ? undefined
+    : "拡張機能の中のパスにしてください（`..` と `\\` は使えません）",
 );
 
 /** A path in the part's place: absolute, or from the Workspace's folder or the extension's directory. */
-function placePath(path: string): string | undefined {
+function partPath(path: string): string | undefined {
   if (path.includes(GIT_DIRECTORIES))
     return `${GIT_DIRECTORIES} は node.fs.read の 1 項目全体としてだけ使えます`;
   const taken = [WORKSPACE_FOLDER, EXTENSION_DIRECTORY];
   const other = otherVariable(path, taken);
   if (other !== undefined) return other;
-  return ["/", ...taken].some((start) => path.startsWith(start))
+  return isAbsolutePath(path) || taken.some((start) => isWithin(path, start))
     ? undefined
     : `絶対パスにするか、${taken.join(" か ")} で始めてください`;
 }
@@ -98,7 +105,7 @@ function placePath(path: string): string | undefined {
 const macPath = (path: string): string | undefined =>
   !path.includes("${") && isAbsoluteOrBelowHome(path)
     ? undefined
-    : "このマシンのパス（絶対パスか ~/ の下）にしてください";
+    : `このマシンのパス（${ABSOLUTE_OR_BELOW_HOME_WORDS}）にしてください`;
 
 /** Lists of paths to read and to write, none of either when left out. */
 const fsLists = (
@@ -125,12 +132,12 @@ const fsLists = (
  */
 export const nodeFlags = record({
   fs: fsLists(
-    (path) => (path === GIT_DIRECTORIES ? undefined : placePath(path)),
-    placePath,
+    (path) => (path === GIT_DIRECTORIES ? undefined : partPath(path)),
+    partPath,
   ),
   /** Programs it runs, by a name or by a path of its place: `--allow-child-process` when not empty. Shown, not enforced. */
   exec: or(
-    texts(text((one) => (/[/$]/u.test(one) ? placePath(one) : undefined))),
+    texts(text((one) => (/[/$]/u.test(one) ? partPath(one) : undefined))),
     [],
   ),
   /** `--allow-worker`. */
@@ -178,7 +185,7 @@ export const server = record({
       // A word in the extension's directory is DevHub's own
       // (`extensionWords`): one that climbs out of it is not.
       text((word) =>
-        word.startsWith(EXTENSION_DIRECTORY) && word.split("/").includes("..")
+        word.startsWith(EXTENSION_DIRECTORY) && goesUp(word)
           ? `${EXTENSION_DIRECTORY} に \`..\` を付けています。拡張機能のフォルダの外に出るおそれがあります`
           : undefined,
       ),
@@ -376,7 +383,7 @@ export const secret = record({
   slot: textLike(ID, "スロット名"),
   description: text(),
   part: textOf<PartRole>(
-    (role): role is PartRole => PART_ROLES.some((one) => one === role),
+    (role): role is PartRole => isOneOf(PART_ROLES, role),
     () => NO_SUCH_PART,
   ),
 });
@@ -398,9 +405,7 @@ const EXTENSION_SCOPES: readonly SettingScope[] = BUFFER_SCOPES;
 
 const scopes = made(
   where(texts(text()), (names) => {
-    const other = names.find(
-      (name) => !EXTENSION_SCOPES.some((one) => one === name),
-    );
+    const other = names.find((name) => !isOneOf(EXTENSION_SCOPES, name));
     if (other !== undefined)
       return `${JSON.stringify(other)} は範囲ではありません（使える範囲: ${EXTENSION_SCOPES.join(", ")}）`;
     return names.includes("global")
@@ -425,10 +430,10 @@ export const setting: Shape<Omit<SettingDeclaration, "key">> = made(
   }),
   ({ type, default: given, description, scopes }, path, found) => {
     if (type === undefined || description === undefined) return undefined;
-    const schema: Schema = { ...SETTING_TYPES[type], description };
+    const schema: Schema = SETTING_TYPES[type];
     const checked = checkValue(schema, given?.value);
     if ("error" in checked) {
-      found.refuse(`${path}.default`, joined(type, "にしてください"));
+      found.refuse(path.at("default"), mustBe(type));
       return undefined;
     }
     if (scopes === undefined) return undefined;

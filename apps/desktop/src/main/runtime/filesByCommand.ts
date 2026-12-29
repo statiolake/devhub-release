@@ -5,9 +5,8 @@
  * while its disk does not answer (`fileThreads.ts`).
  */
 
-import { endedAs } from "../../model/endedWords.js";
 import { isSha256Hex } from "../../model/sha256.js";
-import { machineScript } from "./machineScript.js";
+import { machineScript, whyFailed } from "./machineScript.js";
 import { Buffer } from "node:buffer";
 import type { ExecRequest, ExecResult } from "./runtime.js";
 import {
@@ -112,7 +111,7 @@ export async function saveFileBy(
 			// The script ends in 0 or 1: this is the way to it (ssh's 255).
 			return {
 				kind: "unanswered",
-				reason: said || endedAs(result),
+				reason: whyFailed(result),
 			};
 	}
 }

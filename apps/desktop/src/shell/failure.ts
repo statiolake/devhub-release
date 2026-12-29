@@ -22,6 +22,7 @@ import {
   failureLine,
   failureText,
   fileNotFound,
+  isUnexpected,
   wireIn,
   withDetail,
   withSummary,
@@ -108,7 +109,7 @@ export function toPageCrashError(error: unknown): AppError {
 export function spokenFailure(error: unknown): AppError | undefined {
   const wire =
     wireIn(error) ?? (error instanceof Refusal ? errorWire(error) : undefined);
-  return wire?.code === "unexpected_failure" ? undefined : wire;
+  return wire === undefined || isUnexpected(wire) ? undefined : wire;
 }
 
 /**

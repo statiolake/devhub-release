@@ -34,6 +34,7 @@
  * an event said again while it was on screen (a key pressed again).
  */
 
+import type { Mutable } from "../../model/mutable.js";
 import { MINUTE_MS } from "../../model/clock.js";
 import { RollingTally } from "./rollingTally.js";
 
@@ -54,7 +55,7 @@ export type NoticeTransition = "raise" | "retract";
  * host keeps failing".
  */
 export interface NoticeEvent {
-	/** What kind of notice: its key's first part, or `event`. */
+	/** What kind of notice: `BoardNotice.kind`, else its key, or `event`. */
 	readonly code: string;
 	readonly subject: string;
 	readonly source: string;
@@ -106,12 +107,12 @@ export class NoticeJournal {
 	constructor(options: NoticeJournalOptions = {}) {
 		this.#clock = options.clock ?? Date.now;
 		const clock = this.#clock;
-		this.#raises = new RollingTally(MINUTE_MS, 60, clock);
-		this.#retractions = new RollingTally(MINUTE_MS, 60, clock);
+		this.#raises = new RollingTally(MINUTE_MS, undefined, clock);
+		this.#retractions = new RollingTally(MINUTE_MS, undefined, clock);
 		// Four buckets over the second the threshold is stated in: fine enough
 		// that a burst is not split across the edge, coarse enough to be free.
 		this.#raisedRecently = new RollingTally(A_SECOND, 4, clock);
-		this.#reportedFlickering = new RollingTally(MINUTE_MS, 60, clock);
+		this.#reportedFlickering = new RollingTally(MINUTE_MS, undefined, clock);
 		this.#reportedJustNow = new RollingTally(A_SECOND, 4, clock);
 		this.#write =
 			options.write ??
@@ -134,8 +135,7 @@ export class NoticeJournal {
 	}
 
 	reading(): NoticesReading {
-		const lastMinute: Record<string, { raised: number; retracted: number }> =
-			{};
+		const lastMinute: Record<string, Mutable<NoticeCount>> = {};
 		const count = (code: string) =>
 			(lastMinute[code] ??= { raised: 0, retracted: 0 });
 		for (const [code, raised] of this.#raises.totals()) {

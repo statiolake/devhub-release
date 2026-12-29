@@ -8,13 +8,15 @@
 import type { JsonValue } from "../../model/jsonValue.js";
 import { type RpcPeer, refused } from "../../ipc/extensionHost.js";
 import {
-  BROKER_MESSAGES,
+  messagesFor,
   type ApiMemberName,
 } from "../../model/extensions/apiMembers.js";
-import { PART_CALL_TIMEOUT_MS } from "../../ipc/extensionBroker.js";
-import type { PlacedPart } from "../../ipc/extensionBroker.js";
+import {
+  PART_CALL_TIMEOUT_MS,
+  type PlacedPart,
+} from "../../ipc/extensionBroker.js";
 import { placedPartKey } from "./placedPart.js";
-import type { Service } from "./access.js";
+import type { Broker } from "./broker.js";
 
 /**
  * A subscription's key: a part's ids are its own, so the same extension's
@@ -47,9 +49,7 @@ export interface SubscriptionsPorts {
 }
 
 function messageFor(member: ApiMemberName): string {
-  const message = Object.entries(BROKER_MESSAGES).find(
-    ([, entry]) => entry.for === member,
-  )?.[0];
+  const [message] = messagesFor(member);
   if (message === undefined) throw new Error(`${member} has no message`);
   return message;
 }
@@ -57,7 +57,7 @@ function messageFor(member: ApiMemberName): string {
 /** What every group of members' services is made of: how it serves a member, and what it tells the parts. */
 export interface MemberServices
   extends Pick<Subscriptions, "ask" | "publish" | "subscriptionsOf"> {
-  serve(member: ApiMemberName, service: Service): void;
+  readonly serve: Broker["serve"];
 }
 
 export class Subscriptions {
@@ -80,7 +80,7 @@ export class Subscriptions {
   /** The part's `Disposable`: on the port it was made on alone. */
   end(
     connection: Subscription["connection"],
-    one: Pick<Subscription, "repository" | "role" | "workspace" | "id">,
+    one: PlacedPart & Pick<Subscription, "id">,
   ): void {
     const key = keyOf(one);
     const subscription = this.#held.get(key);
@@ -94,6 +94,13 @@ export class Subscriptions {
     member: ApiMemberName,
     filter: (subscription: SubscriptionView) => boolean,
   ): readonly SubscriptionView[] {
+    return this.#of(member, filter);
+  }
+
+  #of(
+    member: ApiMemberName,
+    filter: (subscription: SubscriptionView) => boolean,
+  ): readonly Subscription[] {
     return [...this.#held.values()].filter(
       (subscription) => subscription.member === member && filter(subscription),
     );
@@ -111,14 +118,12 @@ export class Subscriptions {
     filter: (subscription: SubscriptionView) => boolean,
     what: string,
   ): Promise<JsonValue> {
-    const subscription = [...this.#held.values()].find(
-      (one) => one.member === member && filter(one),
-    );
+    const [subscription] = this.#of(member, filter);
     if (subscription === undefined) throw refused(`${what} is not registered`);
     return subscription.connection.rpc.request(
       "part/event",
       {
-        extension: subscription.repository,
+        repository: subscription.repository,
         role: subscription.role,
         message,
         subscription: subscription.id,
@@ -141,13 +146,12 @@ export class Subscriptions {
     failed?: (failure: unknown) => void,
   ): void {
     const message = messageFor(member);
-    for (const subscription of this.#held.values()) {
-      if (subscription.member !== member || !filter(subscription)) continue;
+    for (const subscription of this.#of(member, filter)) {
       subscription.connection.rpc
         .request(
           "part/event",
           {
-            extension: subscription.repository,
+            repository: subscription.repository,
             role: subscription.role,
             message,
             subscription: subscription.id,

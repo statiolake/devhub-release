@@ -18,14 +18,12 @@
  * key, never counted from the end.
  */
 
-import type { EntryId, TranscriptEntry } from "../../model/conversation";
+import type { EntryId } from "../../model/conversation";
+import type { EntryChunk } from "./entryChunks";
 import { afterPaint } from "./nextTask";
 
 /** What the order is read from. */
-export interface Chunk {
-  readonly key: EntryId;
-  readonly entries: readonly TranscriptEntry[];
-}
+export type Chunk = Pick<EntryChunk, "key" | "entries">;
 
 /** What is filled next, together. */
 export interface Slice<C> {
@@ -105,7 +103,7 @@ export class ChunkFilling<C extends Chunk> {
       };
     }
     const left = chunks.filter((chunk) => !this.has(chunk));
-    const near = left.filter((chunk) => this.#near.has(chunk.key));
+    const near = left.filter((chunk) => this.sees(chunk));
     return near.length > 0
       ? { chunks: near, looked: true }
       : { chunks: left.slice(-1), looked: false };

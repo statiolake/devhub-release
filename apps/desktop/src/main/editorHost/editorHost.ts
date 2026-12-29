@@ -21,6 +21,8 @@
  * (`workspaceClosed`).
  */
 
+import { commandTitle } from "../../model/commands.js";
+import type { WindowId } from "../../model/editorIds.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import type { EditorKeybindings } from "../../model/keybindings.js";
 import type { MonospaceFont } from "../../model/fontFamily.js";
@@ -29,8 +31,7 @@ import { containerRefName } from "../runtime/container.js";
 import type { Workspace } from "../../model/workspace.js";
 import { outsideTree } from "./treeActs.js";
 import type { ShellOutcome, ShellRequest } from "../../model/shellRequest.js";
-import type { FileTreeCommandContext } from "../../../../../packages/extension-api/devhub.js";
-import type { SettingValue } from "../../model/settingLayers.js";
+import type { SettingGiven } from "../../model/settingLayers.js";
 import { Listeners } from "../../model/listeners.js";
 import { EDITOR_GIT_CALLS } from "../../ipc/editorGit.js";
 import type { FileSaid } from "../storage/fileSaid.js";
@@ -42,10 +43,13 @@ import {
 	type EditorTreeDoneWire,
 } from "../../ipc/editorFiles.js";
 import { posix } from "node:path";
-import { DROPPED_FILES, droppedElsewhere } from "../../model/droppedPaths.js";
+import {
+	DROPPED_FILES,
+	droppedElsewhere,
+	workspaceElsewhere,
+} from "../../model/droppedPaths.js";
 import { prepareDevhubFolder } from "../shell/devhubFolder.js";
 import type { EditorCommandWire } from "../../ipc/extensionBroker.js";
-import type { FileTreeCommandsWire } from "../../ipc/extensionCommands.js";
 import { isWithin } from "../../model/pathWithin.js";
 import {
 	EDITOR_CALLS,
@@ -82,6 +86,8 @@ import {
 } from "../../model/editorSession.js";
 import { EditorSearch } from "./search.js";
 import { EditorHotExit } from "./hotExit.js";
+import type { WorkspaceLocation } from "../../model/location.js";
+import { machineIdOf, type MachineFolder } from "../../model/machineId.js";
 import { EditorSessions, sessionKey } from "./session.js";
 import { ShellJobs } from "./shell.js";
 import { resolvePathCandidates } from "../agent/conversation/pathLinks.js";
@@ -101,10 +107,16 @@ import { WorkspaceNotOpen } from "../../model/notOpen.js";
 import { changed } from "../pageStates.js";
 import { sshHostOf, isThisMachine } from "../../model/machineId.js";
 import type { CheckoutChanges } from "../shell/checkoutChanges.js";
+import type { EnabledExtensions } from "../shell/enabledExtensions.js";
+import type { Notices } from "../shell/notices.js";
+import type { Panes } from "../shell/panes.js";
+import type { EditorSettings } from "../shell/editorSettings.js";
+import type { ExtensionCommands } from "../shell/extensionCommands.js";
+import type { AppModel } from "../../model/appModel.js";
 
 export interface EditorHostPorts {
 	readonly userData: string;
-	workspace(workspaceId: WorkspaceId): Workspace | undefined;
+	readonly workspace: AppModel["workspace"];
 	/** The Workspace's machine, where `:machine` commands run. */
 	runtime(workspaceId: WorkspaceId): Runtime | undefined;
 	/**
@@ -129,11 +141,7 @@ export interface EditorHostPorts {
 	 * `runCommand`, an extension's through the broker), for the Workspace
 	 * whose Editor it is; rejects in its own words.
 	 */
-	runBoundCommand(
-		workspaceId: WorkspaceId,
-		command: string,
-		args: readonly string[],
-	): Promise<void>;
+	readonly runBoundCommand: ExtensionCommands["runCommandFromEditor"];
 	/**
 	 * A pane command of the Workspace's (`EditorBridge.runEditorPane`):
 	 * settles once the tree has answered.
@@ -158,17 +166,9 @@ export interface EditorHostPorts {
 	/** The settings' layers main keeps: the extensions' declarations, the files' values and the run-time ones. */
 	settings(): EditorSettingsWire;
 	/** `:setglobal`, `:setlanguage` in a page: a run-time value (`null`: dropped), global or that language's, for every page; the `runRevision` that has it, or throws why not. */
-	setRunSetting(
-		key: string,
-		value: SettingValue | null,
-		language: string | null,
-	): number;
+	setRunSetting(...setting: SettingGiven): number;
 	/** `--persist`: written to the setting's file as the Settings window writes it (its language's section for a language). */
-	persistSetting(
-		key: string,
-		value: SettingValue | null,
-		language: string | null,
-	): Promise<void>;
+	readonly persistSetting: EditorSettings["persist"];
 	/** The enabled Editor extensions' ex commands: a page defines one `:Name` each. */
 	extensionCommands(): readonly EditorCommandWire[];
 	/** A question in DevHub's quick pick (the file tree's): the row's index, the text, or -1. */
@@ -179,9 +179,9 @@ export interface EditorHostPorts {
 	 */
 	pageWanted(workspaceId: WorkspaceId): void;
 	/** `workspaceId`'s page said its windows anew: the tree agrees with them. */
-	windowsChanged(workspaceId: WorkspaceId): void;
+	readonly windowsChanged: Panes["editorWindowsChanged"];
 	/** Say it in DevHub's notices (`NoticeBoard.report`). */
-	report(notice: BoardNotice): number;
+	readonly report: Notices["report"];
 	/** The fact `key` no longer holds (`NoticeBoard.resolve`). */
 	resolve(key: string): void;
 	/**
@@ -204,19 +204,14 @@ export interface EditorHostPorts {
 	/** Show a path of this Mac in Finder (`shell.showItemInFolder`). */
 	revealInFinder(path: string): void;
 	/** The enabled extensions' file tree entries (`command.fileTree`), in the configuration's order. */
-	fileTreeEntries(): readonly FileTreeCommandsWire[];
+	readonly fileTreeEntries: EnabledExtensions["fileTreeCommands"];
 	/**
 	 * A file tree entry of `repository` chosen in `workspaceId`'s tree: its
 	 * subcommand through the broker with the paths
 	 * (`ExtensionCommands.runFileTreeCommand`); an entry no enabled extension
 	 * has is refused.
 	 */
-	runFileTreeEntry(
-		workspaceId: WorkspaceId,
-		repository: string,
-		id: string,
-		context: FileTreeCommandContext,
-	): Promise<void>;
+	readonly runFileTreeEntry: ExtensionCommands["runFileTreeCommand"];
 }
 
 export class EditorHost {
@@ -324,10 +319,10 @@ export class EditorHost {
 				},
 				runEditorPane: (page, words, byKey) =>
 					this.ports.runPane(page.workspaceId, words, byKey),
-				setEditorSetting: (_page, key, value, language) =>
-					this.ports.setRunSetting(key, value, language),
-				persistEditorSetting: (_page, key, value, language) =>
-					this.ports.persistSetting(key, value, language),
+				setEditorSetting: (_page, ...setting) =>
+					this.ports.setRunSetting(...setting),
+				persistEditorSetting: (_page, ...setting) =>
+					this.ports.persistSetting(...setting),
 				saveEditorSession: (page, session) => {
 					this.sessions.set(this.keyOf(page), session);
 				},
@@ -449,7 +444,10 @@ export class EditorHost {
 					if (host !== undefined)
 						return {
 							kind: "failed",
-							reason: `このワークスペースは ${host} にあるため、${fileManager("では表示")}できません`,
+							reason: workspaceElsewhere(
+								host,
+								`${fileManager("では表示")}できません`,
+							),
 						};
 					this.ports.revealInFinder(path);
 					return { kind: "done" };
@@ -479,8 +477,8 @@ export class EditorHost {
 				followEditorGit: (page, follow) => {
 					this.followGit(page, follow);
 				},
-				readEditorGitBase: (page, path) =>
-					this.ports.git.base(page.workspaceId, path),
+				readEditorGitBase: (page, path, decoding) =>
+					this.ports.git.base(page.workspaceId, path, decoding),
 			},
 			editor,
 		);
@@ -509,9 +507,12 @@ export class EditorHost {
 
 	/** What an Editor starts from: its Workspace, and what main kept of it. */
 	private async start(page: RegionInstance): Promise<EditorStartWire> {
-		const workspace = this.workspaceOf(page);
 		const runtime = this.runtimeOf(page);
 		const { host } = runtime.names;
+		// Before what is kept is read, and the views taken: a machine that does
+		// not answer loses none of it.
+		const home = await runtime.home();
+		const workspace = this.workspaceOf(page);
 		const key = this.keyOf(page);
 		const session = this.sessions.get(key);
 		const hotExit = this.hotExit.get(key);
@@ -520,7 +521,7 @@ export class EditorHost {
 		return {
 			workspace: page.workspaceId,
 			root: workspace.root,
-			home: await runtime.home(),
+			home,
 			...(host === undefined ? {} : { remote: host }),
 			commands: this.ports.extensionCommands(),
 			...(session === undefined ? {} : { session }),
@@ -547,7 +548,10 @@ export class EditorHost {
 			this.ports.toolchain(page.workspaceId) ??
 			Promise.reject(new WorkspaceNotOpen(page.workspaceId));
 		if (machine === undefined)
-			return { error: "E: the Workspace's machine is not available" };
+			return {
+				error:
+					"ワークスペースのマシンに接続していないため、実行しませんでした。接続してから、もう一度実行してください",
+			};
 		if (!this.watched.has(page.id)) {
 			this.watched.add(page.id);
 			page.once("destroyed", () => {
@@ -595,8 +599,8 @@ export class EditorHost {
 		const onBoard = noticeKey(key);
 		const holders = this.notices.get(onBoard) ?? new Map<number, BoardNotice>();
 		this.notices.set(onBoard, holders);
-		holders.set(page.id, { key: onBoard, ...told });
-		this.ports.report({ key: onBoard, ...told });
+		holders.set(page.id, { key: onBoard, kind: "editor", ...told });
+		this.ports.report({ key: onBoard, kind: "editor", ...told });
 	}
 
 	/** `workspaceId`'s Editor pages that are there. */
@@ -643,7 +647,7 @@ export class EditorHost {
 		if (said !== undefined) return said;
 		const workspace = this.ports.workspace(workspaceId);
 		if (workspace === undefined) return [];
-		const key = sessionKey(workspace.machine, workspace.root);
+		const key = sessionKey(workspace);
 		return keptWindows(
 			this.sessions.get(key),
 			workspace.root,
@@ -730,7 +734,7 @@ export class EditorHost {
 	async openWindow(
 		workspaceId: WorkspaceId,
 		request: NewEditorWindow,
-	): Promise<string> {
+	): Promise<WindowId> {
 		const answer = await this.asked(workspaceId, { kind: "open", ...request });
 		if (!("window" in answer))
 			throw new Error("the Editor answered an open with no window");
@@ -740,7 +744,7 @@ export class EditorHost {
 	/** Write the files of these windows (`:w`); rejects, with which, when one was not. */
 	saveWindows(
 		workspaceId: WorkspaceId,
-		windows: readonly string[],
+		windows: readonly WindowId[],
 	): Promise<void> {
 		return this.save(workspaceId, { windows });
 	}
@@ -752,7 +756,7 @@ export class EditorHost {
 
 	private async save(
 		workspaceId: WorkspaceId,
-		what: { readonly windows?: readonly string[] },
+		what: { readonly windows?: readonly WindowId[] },
 	): Promise<void> {
 		await this.asked(workspaceId, { kind: "save", ...what });
 	}
@@ -760,7 +764,7 @@ export class EditorHost {
 	/** Windows whose places the tree closed: the page lets them go. */
 	async closeWindows(
 		workspaceId: WorkspaceId,
-		windows: readonly string[],
+		windows: readonly WindowId[],
 		force: boolean,
 	): Promise<void> {
 		await this.asked(workspaceId, { kind: "close", windows, force });
@@ -772,11 +776,11 @@ export class EditorHost {
 	 */
 	showExtension(
 		workspaceId: WorkspaceId,
-		extension: string,
+		repository: string,
 		what: EditorShowExtensionWire["what"],
 	): void {
-		for (const page of this.readyPages(workspaceId, `${extension}'s ${what}`))
-			page.tell(EDITOR_CALLS.onEditorShowExtension, { extension, what });
+		for (const page of this.readyPages(workspaceId, `${repository}'s ${what}`))
+			page.tell(EDITOR_CALLS.onEditorShowExtension, { repository, what });
 	}
 
 	/**
@@ -797,7 +801,7 @@ export class EditorHost {
 		const pages = this.pagesOf(workspaceId);
 		if (pages.length === 0)
 			throw new Refusal(
-				"このワークスペースのエディタが開いていないため、開くファイルがありません。",
+				"このワークスペースのエディタが開いていないため、開くファイルがありません。ファイルをエディタで開いてから、もう一度実行してください。",
 			);
 		for (const page of pages)
 			page.tell(EDITOR_CALLS.onEditorOpenInBrowser, where);
@@ -923,6 +927,25 @@ export class EditorHost {
 	}
 
 	/**
+	 * A Workspace's folder is `to` now, where it was `from` (the person said
+	 * where it went): what is kept of its Editor by its folder goes along, its
+	 * unsaved text above all.
+	 */
+	workspaceMoved(from: WorkspaceLocation, to: WorkspaceLocation): void {
+		const folder = (one: WorkspaceLocation): MachineFolder => ({
+			machine: machineIdOf(one),
+			root: one.path,
+		});
+		const was = folder(from);
+		const is = folder(to);
+		this.sessions.move(was, is);
+		this.hotExit.move(was, is);
+		const key = sessionKey(was);
+		for (const [id, one] of this.keys)
+			if (one === key) this.keys.set(id, sessionKey(is));
+	}
+
+	/**
 	 * The Workspace was closed, its modified buffers asked about in its
 	 * close's question (`docs/editor.md` "Closing with unsaved buffers"):
 	 * hot exit keeps nothing of them.
@@ -951,7 +974,7 @@ export class EditorHost {
 
 	/** `workspaceId`'s session key, kept for `workspaceClosed`. */
 	private keyIn(workspaceId: WorkspaceId, workspace: Workspace): string {
-		const key = sessionKey(workspace.machine, workspace.root);
+		const key = sessionKey(workspace);
 		this.keys.set(workspaceId, key);
 		return key;
 	}
@@ -981,6 +1004,7 @@ export class EditorHost {
 		if (kept !== undefined) return kept;
 		const workspace = this.workspaceOf(contents);
 		const workspaceId = contents.workspaceId;
+		const host = sshHostOf(workspace.machine);
 		this.followPage(contents);
 		const changed = (on: FileRef["on"]) => (change: FileChange) => {
 			if (on === "machine") this.fileChanged(workspaceId, change.path);
@@ -1002,9 +1026,9 @@ export class EditorHost {
 					if (!contents.isDestroyed())
 						contents.tell(EDITOR_FILE_CALLS.onEditorDirectoryChanged, change);
 				},
-				// The Trash is this Mac's: a Workspace elsewhere has none to offer.
+				// The Trash is this Mac's: a Workspace elsewhere is told it has none.
 				// So are macOS's privacy settings (`privacyRefusals.ts`).
-				...(isThisMachine(workspace.machine)
+				...(host === undefined
 					? {
 							trash: (path: string) => this.ports.trash(path),
 							unfollowed: (act: FilesAct, folder: string) =>
@@ -1017,7 +1041,12 @@ export class EditorHost {
 								);
 							},
 						}
-					: {}),
+					: {
+							trash: workspaceElsewhere(
+								host,
+								"ゴミ箱に入れられません（完全には削除しません）",
+							),
+						}),
 			}),
 			toolchain: new EditorFiles(
 				() => containerFiles(this.ports, workspaceId),
@@ -1138,8 +1167,11 @@ export class EditorHost {
 /** How long a page about to be discarded has to send its buffers. */
 export const RETIRE_FLUSH_MS = 5_000;
 
-/** What a container file is refused with when no container is attached. */
-export const NO_CONTAINER = "this Workspace has no container";
+/** How a Workspace gets a container that runs already. */
+export const CHOOSE_A_CONTAINER = `「${commandTitle("attach_container")}」で実行中のコンテナを選んでください。`;
+
+/** What needs the Workspace's container is refused with when none is attached. */
+export const NO_CONTAINER = `このワークスペースにはコンテナがありません。先に${CHOOSE_A_CONTAINER}`;
 
 /**
  * The Workspace's container's toolchain, where its container files are

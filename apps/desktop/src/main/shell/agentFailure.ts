@@ -17,18 +17,24 @@
  * they were about.
  */
 
+import { isOneOf } from "../../model/oneOf.js";
 import { agentRefusal } from "../../model/requestRefusals.js";
 import type { MachineId } from "../../model/machineId.js";
 import { SessionNotResumable } from "../agent/conversation/failures.js";
 import type { AppErrorCode, AppError } from "../../model/appError.js";
 import type { AgentFailureCode } from "../../model/agentFailure.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
-import type { DiagnosticCode } from "../../model/close.js";
+import { type DiagnosticCode, ROOT_UNREADABLE } from "../../model/close.js";
 import { agentFailureSummary } from "../../model/agentFailureWords.js";
 import { errorWireAt, reasonOf, withReason } from "../../model/failure.js";
 import { SecretMissing, SecretRefused } from "../secrets/resolver.js";
-import { PortFailure } from "../terminal/ports.js";
-import { bothRead, type Reason, Refusal } from "../../model/refusal.js";
+import { isTimedOut, PortFailure, NOT_REACHABLE } from "../terminal/ports.js";
+import {
+	bothRead,
+	Declined,
+	type Reason,
+	Refusal,
+} from "../../model/refusal.js";
 import type { PortRefusal } from "../../model/intents.js";
 
 /**
@@ -48,18 +54,16 @@ import type { PortRefusal } from "../../model/intents.js";
  * error rather than a sentence nobody can draw.
  */
 export type RefusedOperation =
-	| {
+	| (Omit<PortRefusal, "secret"> & {
 			readonly subject: "agent";
 			readonly id: AgentId;
-			readonly code: AgentFailureCode;
-			readonly reason?: Reason;
-	  }
+	  })
 	| {
 			readonly subject: "workspace";
 			readonly id: WorkspaceId;
 			readonly code: DiagnosticCode;
 	  }
-	| {
+	| (Omit<PortRefusal, "secret"> & {
 			/**
 			 * A machine that would not answer a round asked about all of its
 			 * Agents.
@@ -72,9 +76,7 @@ export type RefusedOperation =
 			 */
 			readonly subject: "machine";
 			readonly id: MachineId;
-			readonly code: AgentFailureCode;
-			readonly reason?: Reason;
-	  }
+	  })
 	| {
 			readonly subject: "app";
 			readonly code: AppErrorCode;
@@ -116,26 +118,23 @@ export function portRefusal(error: unknown): PortRefusal {
 				: { reason: bothRead(detail) }),
 		};
 	}
-	// Declined, by DevHub or by the person: no runtime was asked for anything.
+	if (error instanceof Declined)
+		return { code: "declined", reason: reasonOf(error) };
+	// Declined by DevHub: no runtime was asked for anything.
 	if (error instanceof Refusal) {
 		return { code: "request_refused", reason: reasonOf(error) };
 	}
 	if (!(error instanceof PortFailure)) {
-		return { code: "tmux_command_failed" };
+		return { code: "tmux_command_failed", reason: reasonOf(error) };
 	}
 	const code: AgentFailureCode =
-		// A socket tmux cannot use is the runtime not being reachable at all,
-		// and its reason says which socket and why.
-		error.code === "unavailable" ||
-		error.code === "incompatible" ||
-		error.code === "socket_path_too_long" ||
-		error.code === "socket_unusable"
+		isOneOf(NOT_REACHABLE, error.code) || error.code === "incompatible"
 			? "agent_runtime_unavailable"
-			: error.code === "timed_out"
+			: isTimedOut(error)
 				? "tmux_command_timed_out"
 				: error.code === "conflict"
 					? "tmux_session_conflict"
-					: error.code === "root_missing" || error.code === "root_inaccessible"
+					: isOneOf(ROOT_UNREADABLE, error.code)
 						? "workspace_unavailable"
 						: "tmux_command_failed";
 	const reason =
@@ -167,7 +166,7 @@ export class ProfileUnavailable extends Refusal {
  */
 export function agentSubject(
 	agentId: AgentId | undefined,
-	refusal: { readonly code: AgentFailureCode; readonly reason?: Reason },
+	refusal: Omit<PortRefusal, "secret">,
 	machine?: MachineId,
 ): OperationRefusal {
 	if (agentId !== undefined)
@@ -201,5 +200,5 @@ export type OperationRefusal = Exclude<
 export function refusalWire(failure: OperationRefusal): AppError {
 	return failure.subject === "app"
 		? withReason(errorWireAt(failure.code), failure.reason)
-		: agentRefusal(failure.code, failure.reason).wire;
+		: agentRefusal(failure).wire;
 }

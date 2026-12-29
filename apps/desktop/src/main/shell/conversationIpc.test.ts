@@ -45,22 +45,21 @@ afterEach(() => {
 /** The window's document: what it was sent, and its lifecycle events, never fired. */
 function fakePage() {
 	const sent: unknown[][] = [];
-	const page = {
-		sent,
+	const page: WebContents = fakeOf<WebContents>("WebContents", {
 		send: (...args: unknown[]) => {
 			sent.push(args);
 		},
 		isDestroyed: () => false,
 		once: () => page,
 		on: () => page,
-	};
-	return page;
+	});
+	return { page, sent };
 }
 
 function harness() {
 	const pages = heardIpc();
 	const phones = heardIpc();
-	const page = fakePage();
+	const { page, sent } = fakePage();
 	/** Each time the page's Retry reached the conversation. */
 	const followedAgain: AgentId[] = [];
 	const folder = makeScratchDir("conversation-ipc");
@@ -138,7 +137,7 @@ function harness() {
 			},
 		},
 		cliOf: () => "claude",
-		page: () => page as unknown as WebContents,
+		page: () => page,
 		restart: unused,
 		profileChoices: () => {
 			throw new Error("not in this test");
@@ -174,6 +173,7 @@ function harness() {
 	) => phones.ask(null, member, ...args);
 	return {
 		page,
+		sent,
 		pages,
 		phones,
 		invokeFromPhone,
@@ -197,14 +197,14 @@ function harness() {
 
 describe("a page that attaches", () => {
 	it("is given its port to the engine and the draft, and attaches again when the engine was replaced", async () => {
-		const { page, invoke, ports, replace } = harness();
+		const { page, sent, invoke, ports, replace } = harness();
 		expect(await invoke(CONVERSATION_STREAM_CALLS.attach, AGENT)).toEqual({
 			port: 1,
 			draft: "",
 		});
 		expect(ports).toEqual([page]);
 		replace();
-		expect(page.sent).toEqual([[CONVERSATION_STREAM_CALLS.restarted.channel]]);
+		expect(sent).toEqual([[CONVERSATION_STREAM_CALLS.restarted.channel]]);
 	});
 });
 

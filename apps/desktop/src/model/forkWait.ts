@@ -10,41 +10,70 @@ import { clockTime } from "./clockTime.js";
 import type { AgentId } from "./ids.js";
 import type { Reason } from "./refusal.js";
 
-/**
- * A fork DevHub made of the orchestrator's session for one delivery
- * (`main/orchestrator/forks.ts`). Made anew from the pool at each reading and
- * never kept: the pool alone says how a fork stands.
- */
-export interface Fork {
-  /** `fork-N`: what `routeOrchestratorFork` names it by. */
+/** The key of the `n`th delivery the pool took: `fork-12`. */
+export const forkKey = (n: number): string => `fork-${String(n)}`;
+
+/** Whether `key` is one `forkKey` makes. */
+export const isForkKey = (key: string): boolean => /^fork-\d+$/u.test(key);
+
+export interface ForkedDelivery {
+  /** `fork-N`, N its place in the order they came: what `routeOrchestratorFork` names it by. */
   readonly key: string;
-  /** Its agent, while it has one: its transcript is shown in the leader's conversation. */
-  readonly agentId?: AgentId;
   /** 「!12 の対応」. */
   readonly label: string;
-  readonly state: "queued" | "starting" | "working" | "done" | "failed";
   /** The tasks it is about. */
   readonly tasks: readonly TaskId[];
+  /** When DevHub took it. */
   readonly queuedAt: number;
-  readonly startedAt?: number;
-  readonly endedAt?: number;
-  /** Working: the tool it runs or the last line it wrote. */
-  readonly activity?: string;
-  /** Done: its summary, as the orchestrator is told it. */
-  readonly summary?: string;
-  /** Failed: why. */
-  readonly failure?: Reason;
-  /** Failed: whether the orchestrator itself has its delivery now. */
-  readonly routed?: boolean;
-  /** Failed or waiting: the person dropped it (取り消し), and it went nowhere. */
-  readonly dropped?: boolean;
   /** The person's own words: dropped only when they confirm it. */
   readonly person?: boolean;
   /** The purpose it runs on, when one chose its profile (`gate_checker`). */
   readonly model?: string;
-  /** Queued: why it does not start now (the pump's own reason). */
-  readonly held?: ForkWait;
 }
+
+export interface QueuedFork extends ForkedDelivery {
+  readonly state: "queued";
+  /** Why it does not start now (the pump's own reason). */
+  readonly held: ForkWait;
+}
+
+interface StartedFork extends ForkedDelivery {
+  readonly startedAt: number;
+}
+
+/** Its agent is being started. */
+export interface StartingFork extends StartedFork {
+  readonly state: "starting";
+}
+
+export interface WorkingFork extends StartedFork {
+  readonly state: "working";
+  /** Its agent: its transcript is shown in the leader's conversation. The leader itself, for one it carries. */
+  readonly agentId: AgentId;
+  /** The tool it runs or the last line it wrote. */
+  readonly activity?: string;
+}
+
+/** Its turn failed, and its delivery is held for the person: to give to the leader, or to drop. */
+export interface FailedFork extends StartedFork {
+  readonly state: "failed";
+  /** Its agent, when one had started: its transcript says why. */
+  readonly agentId?: AgentId;
+  readonly endedAt: number;
+  readonly failure: Reason;
+}
+
+/**
+ * A fork DevHub made of the orchestrator's session for one delivery
+ * (`main/orchestrator/forks.ts`). Made anew from the pool at each reading and
+ * never kept: the pool alone says how a fork stands. One that is done, or
+ * whose delivery went to the leader or was dropped, is not told any more.
+ */
+export type Fork = QueuedFork | StartingFork | WorkingFork | FailedFork;
+
+/** `fork`'s agent, while it has one. */
+export const agentOfFork = (fork: Fork): AgentId | undefined =>
+  "agentId" in fork ? fork.agentId : undefined;
 
 export type ForkWait =
   /** No profile can run a leader before `until` (ms since the epoch). */

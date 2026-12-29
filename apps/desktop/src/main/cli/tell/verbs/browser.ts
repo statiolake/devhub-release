@@ -36,7 +36,7 @@ export function browserVerbs(
 		const agent = call.callerAgent(
 			BROWSER_VERB_CARDS[command.verb].spelled.split(" "),
 		);
-		const gone = call.caller?.gone;
+		const gone = call.caller?.asker?.gone;
 		return ports.browser.run(agent.id, toBrowser(command), {
 			local: isThisMachine(call.callerMachine()),
 			cwd: command.cwd ?? "/",

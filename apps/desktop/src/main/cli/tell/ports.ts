@@ -6,6 +6,9 @@
  * disagree about what an operation means.
  */
 
+import { isOwnRow } from "../../../model/workspaceNames.js";
+import type { MachineFolder } from "../../../model/machineId.js";
+import type { NamedWorkspace } from "../../../model/workspaceNames.js";
 import type { TokenQuery, TokenReport } from "../../../model/tokenUsage.js";
 import type { WorkspaceRepository } from "../../../model/workspaceRepository.js";
 import type { GitHubStanding } from "../../../model/githubHealth.js";
@@ -44,12 +47,15 @@ import type { SettingsProblem } from "../../../model/settingsProblems.js";
 import type { TaskStore } from "../../orchestrator/taskStore.js";
 import type { EndedTaskAgents } from "../../shell/endedTaskAgents.js";
 import type { OrchestratorForks } from "../../shell/orchestratorForks.js";
+import type { InjectionRequest } from "../../shell/adapters.js";
+import type { StartAwaitingTrust } from "../../shell/askedAgent.js";
 import type { ChildAgents } from "../../shell/childAgents.js";
 import type { SessionMetaKeeper } from "../../shell/sessionMetaKeeper.js";
 import type { EscalationFolders } from "../../shell/escalationFolders.js";
 import type { OrchestratorHome } from "../../shell/orchestratorHome.js";
 import type { OrchestratorService } from "../../orchestrator/orchestratorService.js";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
+import type { AgentStart } from "../../../model/paneCommands.js";
 import type { Runtime } from "../../runtime/runtime.js";
 import type { RepositoryStatusWatcher } from "../../shell/repositoryStatus.js";
 import type { UsageReport } from "../../shell/usageLimits.js";
@@ -57,9 +63,10 @@ import type { CheckoutAnswer } from "../../shell/gitReadings.js";
 import type { ResumeFolders } from "../../orchestrator/resumeFolders.js";
 import type { SecretsWiring } from "../../shell/secretsWiring.js";
 import type { EnabledExtensions } from "../../shell/enabledExtensions.js";
-import type { PaneService } from "../../pane/paneService.js";
+import type { PaneService, PaneServicePorts } from "../../pane/paneService.js";
 import type { AskBeyondHost } from "./beyondHost.js";
 import type { BrowserAgents } from "../../browser/browserAgents.js";
+import type { TellParts } from "../../shell/tell/tellPorts.js";
 
 /**
  * Who a `devhub --tell` open is for (`TellPorts.openWorkspace`): the
@@ -75,14 +82,8 @@ export type WorkspaceOpener = "orchestrator" | "person";
  * (`model/workspace.ts`) and the repository status are where these facts live.
  */
 export interface TellWorkspace
-	extends Readonly<
-		Pick<Workspace, "id" | "root" | "machine" | "managed" | "agents">
-	> {
-	/** Its label, as its row has it. */
-	readonly name: string;
-	readonly scratch: boolean;
-	/** The Orchestrator row's Workspace (addressed as "orchestrator"). */
-	readonly orchestrator?: boolean;
+	extends NamedWorkspace,
+		Readonly<Pick<Workspace, "managed" | "agents">> {
 	readonly selected: boolean;
 	/** Its branch and what is out from it; undefined: not read yet. */
 	readonly repository: WorkspaceRepository | undefined;
@@ -94,7 +95,7 @@ export interface TellWorkspace
 export function codeRepositoryOf(
 	space: TellWorkspace | undefined,
 ): string | undefined {
-	return space === undefined || space.scratch || space.orchestrator === true
+	return space === undefined || isOwnRow(space)
 		? undefined
 		: space.repository?.repositoryUrl;
 }
@@ -106,7 +107,7 @@ export function codeRepositoryOf(
 export interface TellPorts
 	extends Omit<TellActs, "focusOrchestrator">,
 		TellSessions {
-	workspaces(): readonly TellWorkspace[];
+	readonly workspaces: TellParts["workspaces"];
 	/** An Agent as its row in the Sidebar draws it to who looks at DevHub. */
 	drawn(agent: Agent): DrawnAgent;
 	readonly profileModel: AgentProfiles["profileModel"];
@@ -141,6 +142,7 @@ export interface TellPorts
 		| "off"
 		| "unbind"
 		| "planOrder"
+		| "presentItem"
 		| "task"
 		| "tasks"
 		| "troubles"
@@ -203,7 +205,7 @@ export interface TellPorts
 	 */
 	checkoutOf(workspaceId: WorkspaceId): Promise<CheckoutAnswer>;
 	/** The same, of a folder no Workspace has open, on `machine`. */
-	checkoutAt(root: string, machine: MachineId): Promise<CheckoutAnswer>;
+	checkoutAt(place: MachineFolder): Promise<CheckoutAnswer>;
 	/**
 	 * Start an Agent; answers its id once it is running. `model`: over the
 	 * profile's own. `name`: the name it starts with, as a person's — what
@@ -216,22 +218,21 @@ export interface TellPorts
 		name?: string,
 		/** What its session is for (`DEVHUB_CONTEXT`); absent: nothing in particular. */
 		context?: SessionContext,
+		/** Told what the start waits for, where that is the person's answer (`sayStartWaits`). */
+		held?: AgentStart["held"],
 	): Promise<AgentId>;
 	/**
 	 * The Agents whose launch waits on the person's trust answer now
 	 * (`trustSheet.ts`): `launching` in `agent list`.
 	 */
-	startsAwaitingTrust(): readonly { readonly agent: Agent }[];
+	startsAwaitingTrust(): readonly Pick<StartAwaitingTrust, "agent">[];
 	/**
 	 * Queue words for an Agent: sent once it is idle, through the same queue
 	 * DevHub's own injections go through. Refused for an Agent whose state is
 	 * never known (`unfollowedRefusal`).
 	 */
 	queueText(
-		agentId: AgentId,
-		text: string,
-		/** The person's pictures (`personPictures.ts`): its image blocks. */
-		pictures?: readonly string[],
+		words: Pick<InjectionRequest, "agentId" | "text" | "pictures">,
 	): void;
 	readonly prepareIssue: IssueAssignments["prepareFromCli"];
 	readonly assignIssue: IssueAssignments["assignFromCli"];
@@ -276,7 +277,8 @@ export interface TellPorts
 	 */
 	tokens(query: TokenQuery): Promise<TokenReport>;
 	/** `pane` and `term` (`main/pane/paneService.ts`): a line's words, as the `:` line and key bindings run them. */
-	readonly panes: Pick<PaneService, "runWords" | "permitOverAgents">;
+	readonly panes: Pick<PaneService, "runWords" | "permitOverAgents"> &
+		Pick<PaneServicePorts, "free">;
 	/** The person's word for what an ssh host asks past itself (`beyondHost.ts`). */
 	readonly askBeyondHost: AskBeyondHost;
 	/** The Workspaces' browsers, and what each Agent may do in them and outside (`main/browser/`). */
@@ -348,6 +350,7 @@ export type TellOrchestrator = Pick<
 			| "plan"
 			| "setPriorityOrder"
 			| "pickAgent"
+			| "agentNow"
 			| "resumeTarget";
 		gates:
 			| "newGate"
@@ -367,7 +370,7 @@ export type TellOrchestrator = Pick<
 			| "reraiseEscalation"
 			| "returnsAnswered"
 			| "recheck";
-		answers: "answerFor" | "acknowledge";
+		answers: "answerFor";
 		endings: "finishTask" | "dropTask" | "cleanupTask";
 		troubles:
 			| "raiseTrouble"

@@ -21,7 +21,7 @@
 import { readFile } from "node:fs/promises";
 import { glob } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
 	collectSshHosts,
 	parseSshConfig,
@@ -29,6 +29,9 @@ import {
 	type SshConfigHost,
 } from "../../model/sshConfig.js";
 import { expandHome } from "../../model/homePath.js";
+import { failureText } from "../../model/failure.js";
+import { isMissing } from "../../model/isMissing.js";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
 /** How deep `Include` may nest. OpenSSH's own limit is 16. */
 const MAX_INCLUDE_DEPTH = 16;
@@ -74,17 +77,27 @@ async function readInto(
 	seen: Set<string>,
 	files: SshConfigContents[],
 ): Promise<void> {
-	if (depth > MAX_INCLUDE_DEPTH || files.length >= MAX_FILES) return;
 	const canonical = resolve(path);
 	if (seen.has(canonical)) return;
+	if (depth > MAX_INCLUDE_DEPTH || files.length >= MAX_FILES) {
+		console.warn(
+			`[devhub] ${canonical} was not read for SSH hosts: at most ${String(MAX_FILES)} files, ${String(MAX_INCLUDE_DEPTH)} includes deep, are`,
+		);
+		return;
+	}
 	seen.add(canonical);
 
 	let text: string;
 	try {
 		text = await readFile(canonical, "utf8");
-	} catch {
+	} catch (error: unknown) {
 		// A config that is not there, or that this process may not read, is a
-		// machine with no SSH rows — not a picker that refuses to open.
+		// machine with no SSH rows — not a picker that refuses to open. One that
+		// is there is on the log.
+		if (!isMissing(error))
+			console.warn(
+				`[devhub] ${canonical} was not read for SSH hosts: ${failureText(error)}`,
+			);
 		return;
 	}
 
@@ -103,7 +116,7 @@ async function matchInclude(
 	home: string,
 ): Promise<readonly string[]> {
 	const expanded = expandHome(pattern, home);
-	const absolute = isAbsolute(expanded)
+	const absolute = isAbsolutePath(expanded)
 		? expanded
 		: join(includeRoot(home), expanded);
 	const matched: string[] = [];

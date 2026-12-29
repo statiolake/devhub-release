@@ -2,14 +2,14 @@
  * The AppKit shapes DevHub's own surfaces are built from (`docs/design/primitives.md`),
  * one sheet per kind, in the order they rule, and the pickers' among them.
  *
- * The main panel — Sidebar, Activities, viewport — was designed for DevHub and
+ * The main panel — the Sidebar and the panes — was designed for DevHub and
  * stays as it is. Everything a Mac already has a well-known shape for is built
  * to that shape here instead of invented: an alert looks like NSAlert, a
  * settings window looks like System Settings, the workspace picker looks like
  * Open Quickly. A person should not have to learn DevHub's version of a dialog.
  *
- * Everything below is built from the shared tokens, so it follows the system
- * accent, both appearances, and the reduced-transparency and reduced-motion
+ * Everything below is built from the shared tokens, so it follows the
+ * theme, both appearances, and the reduced-transparency and reduced-motion
  * settings without a second palette.
  */
 @import "./buttons.css";

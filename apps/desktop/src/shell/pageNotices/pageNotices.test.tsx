@@ -8,6 +8,7 @@
  * reported rather than vanishing.
  */
 
+import { hushed } from "../../model/console.testKit";
 import { loopTurn } from "../../model/waiting.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -23,7 +24,7 @@ import type {
   PageNoticePressWire,
   PageNoticeSaidWire,
 } from "../../ipc/pageNotices";
-import { COPIED_LABEL, COPY_DETAIL_LABEL } from "../../model/noticeWords";
+import { COPIED_LABEL } from "../../model/noticeWords";
 import { subscribeToUnhandled } from "../failure";
 import { StatusPage } from "../statusBar/registry";
 import { PageNoticesHere } from "./PageNoticesHere";
@@ -34,6 +35,8 @@ import {
   usePageNotices,
   type PageNotice,
 } from "./registry";
+import { shellBridgeOf } from "../bridge.testKit.js";
+import { COPY_DETAIL_LABEL } from "../../model/notice";
 
 afterEach(() => {
   cleanup();
@@ -44,17 +47,20 @@ afterEach(() => {
 function outlet() {
   const told: (readonly PageNoticeSaidWire[])[] = [];
   let pressed: ((press: PageNoticePressWire) => void) | undefined;
-  connectPageNotices({
-    tellPageNotices: (notices) => {
-      told.push(notices);
+  connectPageNotices(
+    {
+      tellPageNotices: (notices) => {
+        told.push(notices);
+      },
+      onPageNoticePress: (listener) => {
+        pressed = listener;
+        return () => {
+          pressed = undefined;
+        };
+      },
     },
-    onPageNoticePress: (listener) => {
-      pressed = listener;
-      return () => {
-        pressed = undefined;
-      };
-    },
-  });
+    () => undefined,
+  );
   return {
     told,
     last: () => told.at(-1) ?? [],
@@ -98,12 +104,12 @@ describe("a document that says its failures itself", () => {
 
   it("offers 「詳細をコピー」 first, which copies the sentences with the program's words, and says it did", async () => {
     const copied: string[] = [];
-    window.devhub = {
+    window.devhub = shellBridgeOf({
       writeClipboard: (text: string) => {
         copied.push(text);
         return Promise.resolve();
       },
-    };
+    });
     const again = vi.fn();
     render(
       <Page page="settings">
@@ -297,7 +303,7 @@ describe("a page's notices", () => {
         return this.state.failed ? null : this.props.children;
       }
     }
-    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    hushed("error");
     render(
       <Catch>
         <Declares notices={[failed("どこにも")]} />
@@ -310,7 +316,6 @@ describe("a page's notices", () => {
         </Page>
       </Catch>,
     );
-    quiet.mockRestore();
     expect(String(thrown[0])).toMatch(/has no page/u);
     expect(String(thrown[1])).toMatch(/share an id/u);
   });

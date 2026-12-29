@@ -8,39 +8,38 @@
 
 import type {
 	BranchListWire,
-	AgentLaunch,
+	AgentToStart,
 } from "../../ipc/workspaceOpening.js";
 import type { AppModel } from "../../model/appModel.js";
 import {
 	locationKey,
 	workspaceLocation,
 	type RequestedLocation,
+	abbreviateHome,
 } from "../../model/location.js";
 import {
 	requestedLocation,
 	type RequestedWorkspaceLocation,
 } from "../../model/intents.js";
-import { failureText } from "../../model/failure.js";
 import { baseName } from "../../model/pathNames.js";
 import { type WorktreeWanted } from "../../model/worktrees.js";
 import { runtimeFor } from "../runtime/registry.js";
-import type { Runtime } from "../runtime/runtime.js";
-import type { AskForAgent, AskedAgent } from "./askedAgent.js";
+import type { AskedAgents } from "./askedAgent.js";
 import { listBranchCandidates } from "./gitReadings.js";
-import { type GitCommand } from "./git.js";
+import { saysNoRepository, gitIn, type GitCommandOn } from "./git.js";
 import type { KeyboardPlace } from "./keyboardPlace.js";
 import type { Notices } from "./notices.js";
 import type { OpenedFolders } from "./openedFolder.js";
 import { repositoryWorktrees } from "./sessionWorktree.js";
 import type { SheetAct } from "./sheetActs.js";
 import type { HomeOf } from "./snapshotWire.js";
-import { abbreviateHome } from "../../model/location.js";
 import {
 	BY_PERSON,
 	type WorkspaceOpenings,
 	type AskedWorkspace,
 	type WorkspaceOpenedBy,
 	type WorkspacePlacement,
+	type AskForWorkspace,
 } from "./workspaceOpenings.js";
 
 export interface FolderOpensPorts {
@@ -49,22 +48,19 @@ export interface FolderOpensPorts {
 	readonly openings: WorkspaceOpenings;
 	readonly keyboard: Pick<KeyboardPlace, "inSidebar">;
 	readonly notices: Notices;
-	/** `AskedAgents.ask`. */
-	readonly askForAgent: (start: AskForAgent) => Promise<AskedAgent>;
+	readonly askForAgent: AskedAgents["ask"];
 	/** The person went to a place on this machine: what stands there is theirs to see. */
 	readonly wentTo: (location: RequestedWorkspaceLocation) => void;
-	/** `git` on a machine; none given, this one. */
-	readonly gitCommand: (runtime?: Runtime) => Promise<GitCommand>;
+	/** `git` on a machine. */
+	readonly gitCommand: GitCommandOn;
 	/** Where a worktree is to be expected, before git has said. */
 	readonly worktrees: Pick<OpenedFolders, "expected">;
 	readonly homeOf: HomeOf;
 }
 
 /** A folder to open, and what opening it does to whoever asks. */
-export interface FolderWanted {
-	readonly location: RequestedWorkspaceLocation;
-	/** The folder is this worktree's, found or made first. */
-	readonly worktree?: WorktreeWanted | undefined;
+export interface FolderWanted
+	extends Pick<AskForWorkspace, "location" | "worktree"> {
 	/** Where its row goes; none given, `automatic`. */
 	readonly placement?: WorkspacePlacement;
 	/**
@@ -82,9 +78,8 @@ export interface FolderWanted {
 	 * (`AppModel.addAgent`).
 	 *
 	 * `nowhere`: the Workspace is made (or found) and appears in the Sidebar,
-	 * and nothing else happens: no selection, so nothing shown, no keyboard
-	 * moved and no workbench asked for (it starts in the background, as any
-	 * Workspace not on screen does).
+	 * and nothing else happens: no selection, so nothing shown and no keyboard
+	 * moved.
 	 */
 	readonly to: "workspace" | "agent" | "nowhere";
 	/** Whose it is (`openerOf`). */
@@ -155,7 +150,7 @@ export class FolderOpens {
 	 */
 	async open(
 		wanted: Pick<FolderWanted, "location" | "placement" | "worktree">,
-		withAgent?: AgentLaunch,
+		withAgent?: AgentToStart,
 	): Promise<AskedWorkspace> {
 		const asked = await this.ask({
 			...wanted,
@@ -186,7 +181,7 @@ export class FolderOpens {
 		act: SheetAct,
 		done: string,
 		path: string,
-		withAgent: AgentLaunch | undefined,
+		withAgent: AgentToStart | undefined,
 	): Promise<AskedWorkspace> {
 		const location = requestedLocation({ kind: "local", path });
 		if (!act.left)
@@ -211,8 +206,8 @@ export class FolderOpens {
 
 	/**
 	 * The branches of the repository the selection's Workspace is in, for the
-	 * workspace picker: nothing for Scratch, a folder git does not know, or a
-	 * git that cannot be asked.
+	 * workspace picker: nothing for Scratch and a folder in no repository. A
+	 * git that did not answer is refused with why, which the picker says.
 	 */
 	async selectionBranches(): Promise<BranchListWire | undefined> {
 		const model = this.#ports.model();
@@ -223,9 +218,9 @@ export class FolderOpens {
 		const place = workspace.location;
 		try {
 			const runtime = runtimeFor(workspaceLocation(place));
-			const command = await this.#ports.gitCommand(runtime);
-			const branches = await listBranchCandidates(command, place.path);
-			const repository = await repositoryWorktrees(command, place.path);
+			const git = gitIn(await this.#ports.gitCommand(runtime), place.path);
+			const branches = await listBranchCandidates(git);
+			const repository = await repositoryWorktrees(git);
 			const open = new Set(
 				model.rows.map((each) => locationKey(each.location)),
 			);
@@ -266,10 +261,8 @@ export class FolderOpens {
 				})),
 			};
 		} catch (error: unknown) {
-			console.warn(
-				`[devhub] the branches of ${place.path} could not be listed: ${failureText(error)}`,
-			);
-			return undefined;
+			if (saysNoRepository(error)) return undefined;
+			throw error;
 		}
 	}
 
@@ -283,7 +276,7 @@ export class FolderOpens {
 		place: RequestedLocation,
 		branch: string,
 		create: boolean,
-		withAgent: AgentLaunch | undefined,
+		withAgent: AgentToStart | undefined,
 		/** The folder the row had it checked out in. */
 		listed: string | undefined,
 	): Promise<AskedWorkspace> {

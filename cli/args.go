@@ -59,10 +59,11 @@ const Usage = `devhub — 動いている DevHub をターミナルから操作�
                                    このマシン。stdin・stdout・stderr と終了
                                    ステータスはそのまま通ります。語はシェル
                                    文字列ではなくコマンドの argv です
-  devhub clipboard copy            パイプで渡されたものを DevHub の Mac の
-                                   クリップボードに入れます。ホストのペーン
-                                   からでも Mac のペーンからと同じです
-  devhub clipboard paste           Mac のクリップボードを出力します
+  devhub clipboard copy            パイプで渡されたものを DevHub の
+                                   あるマシンのクリップボードに入れます。
+                                   ホストのペーンからでも同じです
+  devhub clipboard paste           DevHub のあるマシンのクリップボードを
+                                   出力します
   devhub clipboard --as <tool> [--] <args>
                                    同じことを pbcopy・pbpaste・xclip・xsel・
                                    wl-copy・wl-paste のオプションで行います
@@ -148,10 +149,14 @@ func AsksForHelp(argv []string) bool {
 	return false
 }
 
-// `--option=value` is `--option value`.
+// `--option=value` is `--option value`, up to a `--`: the words after it are
+// another program's, as they were typed.
 func splitAssignments(argv []string) []string {
 	out := make([]string, 0, len(argv))
-	for _, arg := range argv {
+	for index, arg := range argv {
+		if arg == "--" {
+			return append(out, argv[index:]...)
+		}
 		equals := -1
 		if strings.HasPrefix(arg, "--") {
 			equals = strings.Index(arg, "=")

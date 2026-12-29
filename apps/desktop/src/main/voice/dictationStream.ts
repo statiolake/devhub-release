@@ -286,7 +286,10 @@ export class DictationStream {
 	private committed = "";
 	private tentative = "";
 	private busy: Promise<void> | undefined;
+	/** Nothing more is taken in. */
 	private closed = false;
+	/** Thrown away: nothing more is said either. */
+	private cancelled = false;
 	private failure: unknown;
 
 	constructor(
@@ -345,14 +348,13 @@ export class DictationStream {
 		} else if (this.first !== undefined) {
 			await this.final({ start: this.first, end: this.last });
 		}
-		this.tentative = "";
-		this.onUpdate({ committed: this.committed, tentative: "" });
 		return this.committed;
 	}
 
 	/** Throw it away: nothing more is transcribed or reported. */
 	cancel(): void {
 		this.closed = true;
+		this.cancelled = true;
 	}
 
 	private found(
@@ -382,7 +384,9 @@ export class DictationStream {
 				// only what comes after it.
 				this.committed = joinSpoken(this.committed, words);
 				this.tentative = "";
-				if (!this.closed) this.report();
+				// Said at once: what comes after it may fail, and these are the
+				// person's words all the same.
+				if (!this.cancelled) this.report();
 			});
 	}
 

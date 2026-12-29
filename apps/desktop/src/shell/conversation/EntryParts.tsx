@@ -3,23 +3,22 @@
  * wire, an image, a tool's output.
  */
 
+import { named } from "../components/named";
 import { dataUrl } from "../../model/bytes";
 import { exitCodeWords } from "../../model/endedWords";
 import type { JsonValue } from "../../model/jsonValue";
-import type {
-  ImageRef,
-  ToolOutput,
-  ToolOutputPart,
+import {
+  persistedNote,
+  type ImageRef,
+  type ToolOutput,
+  type ToolOutputPart,
 } from "../../model/conversation";
-import { cutExtension } from "../../model/pathNames";
 import { useState } from "react";
-import { useConversationActions } from "./ConversationContext";
-import { Lightbox, LightboxPicture } from "./Lightbox";
-import { imageMenu, linkMenuHandlers } from "./linkMenu";
-import { pngOf } from "./diagramCopy";
+import { useEnlarged } from "./Lightbox";
+import { ImageLightbox, openLabel, usePictureMenu } from "./OpenPicture";
+import { RemotePicture, RemotePictures } from "./RemotePicture";
 import { LinkedText } from "./LinkedText";
 import { valueWords } from "../../model/noticeWords";
-import { stepTo } from "../accessibility/roleKeys";
 
 export function JsonView({ value }: { readonly value: JsonValue }) {
   return (
@@ -46,6 +45,10 @@ export function imageUrl(image: ImageRef): string | undefined {
   }
 }
 
+/** What a picture is called where its address may stand beside it: its caption, else its name, unless that is the address. */
+const placeAlt = (image: ImageRef, caption: string | undefined): string =>
+  caption ?? (image.source.kind === "url" ? "" : image.label);
+
 /**
  * A picture where an answer, a message or a question shows one: a
  * thumbnail at its one size, always (the person: 「拡大した画像を縮小でき
@@ -69,103 +72,46 @@ export function ImageView({
   /** Opens it in its row's lightbox; absent, its own. */
   readonly onOpen?: () => void;
 }) {
-  const url = imageUrl(image);
-  const {
-    showContextMenu,
-    writeClipboardImage,
-    saveSlideImages,
-    reportFailure,
-  } = useConversationActions();
-  const [open, setOpen] = useState(false);
-  if (url === undefined) {
+  const { enlarged, enlarge, close } = useEnlarged();
+  const src = imageUrl(image);
+  const called = caption ?? image.label;
+  const show = onOpen ?? enlarge;
+  const menu = usePictureMenu(src ?? "", image.label, show);
+  if (src === undefined) {
     return (
       <div className="conversation-image-missing" title={image.label}>
         ここには表示しない画像: {image.label}
       </div>
     );
   }
-  const alt = caption ?? image.label;
-  const show = onOpen ?? (() => setOpen(true));
-  const menu = linkMenuHandlers(
-    () =>
-      imageMenu({
-        open: show,
-        copyImage: () => writeClipboardImage(pngOf(url)),
-        saveImage: async () =>
-          saveSlideImages({
-            images: [await pngOf(url)],
-            name: cutExtension(image.label)[0] || "image",
-          }),
-      }),
-    showContextMenu,
-    reportFailure,
-  );
+  const alt = placeAlt(image, caption);
   return (
     <figure className="conversation-image">
-      <button
-        type="button"
-        className="conversation-image-open"
-        title={alt}
-        aria-label={`${alt} を開く`}
-        onClick={show}
-        onContextMenu={menu.onContextMenu}
-        onKeyDown={menu.onKeyDown}
-      >
-        <img src={url} alt="" />
-      </button>
+      {/* Its caption is under its place already. */}
+      <RemotePicture src={src} alt="">
+        {({ onError, takesKeys }) => (
+          <button
+            ref={takesKeys}
+            type="button"
+            className="conversation-image-open"
+            {...named(openLabel(called), called)}
+            onClick={show}
+            onContextMenu={menu.onContextMenu}
+            onKeyDown={menu.onKeyDown}
+          >
+            <img src={src} alt="" onError={onError} />
+          </button>
+        )}
+      </RemotePicture>
       {caption === undefined ? null : (
         <figcaption className="conversation-image-caption">
           {caption}
         </figcaption>
       )}
-      {open ? (
-        <ImageLightbox
-          images={[{ src: url, alt }]}
-          start={0}
-          onClose={() => setOpen(false)}
-        />
+      {enlarged ? (
+        <ImageLightbox images={[{ src, alt }]} start={0} onClose={close} />
       ) : null}
     </figure>
-  );
-}
-
-/**
- * Pictures opened large, one at a time: ←/→ step between them (the row
- * they are in), with where it is said (`2 / 3`).
- */
-export function ImageLightbox({
-  images,
-  start,
-  onClose,
-}: {
-  readonly images: readonly { readonly src: string; readonly alt: string }[];
-  readonly start: number;
-  readonly onClose: () => void;
-}) {
-  const [at, setAt] = useState(start);
-  const shown = images[at] ?? images[0]!;
-  return (
-    <Lightbox
-      label={shown.alt}
-      onClose={onClose}
-      onKeyDown={(event) => {
-        if (images.length < 2) return;
-        const to = stepTo(event.key, at, images.length, "horizontal");
-        if (to === undefined) return;
-        event.preventDefault();
-        setAt(to);
-      }}
-    >
-      <LightboxPicture key={at} src={shown.src} alt={shown.alt} />
-      {images.length < 2 ? null : (
-        <span
-          className="mac-float conversation-lightbox-count"
-          aria-live="polite"
-        >
-          {at + 1} / {images.length}
-        </span>
-      )}
-    </Lightbox>
   );
 }
 
@@ -188,37 +134,39 @@ export function ImageStrip({
 }) {
   const [open, setOpen] = useState<number | undefined>(undefined);
   if (images.length === 0) return null;
-  const shown = images.flatMap((image, index) => {
+  const drawn = images.flatMap((image, index) => {
     const src = imageUrl(image);
     return src === undefined
       ? []
-      : [{ index, src, alt: captions?.[index] ?? image.label }];
+      : [{ index, src, alt: placeAlt(image, captions?.[index]) }];
   });
   return (
-    <div
-      className="conversation-images"
-      role={label === undefined ? undefined : "group"}
-      aria-label={label}
-    >
-      {images.map((image, index) => (
-        <ImageView
-          key={index}
-          image={image}
-          caption={captions?.[index]}
-          onOpen={() => setOpen(index)}
-        />
-      ))}
-      {open === undefined ? null : (
-        <ImageLightbox
-          images={shown}
-          start={Math.max(
-            0,
-            shown.findIndex((one) => one.index === open),
-          )}
-          onClose={() => setOpen(undefined)}
-        />
-      )}
-    </div>
+    <RemotePictures>
+      <div
+        className="conversation-images"
+        role={label === undefined ? undefined : "group"}
+        aria-label={label}
+      >
+        {images.map((image, index) => (
+          <ImageView
+            key={index}
+            image={image}
+            caption={captions?.[index]}
+            onOpen={() => setOpen(index)}
+          />
+        ))}
+        {open === undefined ? null : (
+          <ImageLightbox
+            images={drawn}
+            start={Math.max(
+              0,
+              drawn.findIndex((one) => one.index === open),
+            )}
+            onClose={() => setOpen(undefined)}
+          />
+        )}
+      </div>
+    </RemotePictures>
   );
 }
 
@@ -279,16 +227,17 @@ function PartView({ part }: { readonly part: ToolOutputPart }) {
           ) : null}
         </>
       );
-    case "persisted":
+    case "persisted": {
+      const { note, path } = persistedNote(part);
       return (
         <>
           <div className="conversation-output-note" data-persisted="">
-            {part.note}
-            {part.path !== undefined && !part.note.includes(part.path) ? (
+            {note}
+            {path !== undefined ? (
               <>
                 {" "}
                 <code>
-                  <LinkedText text={part.path} />
+                  <LinkedText text={path} />
                 </code>
               </>
             ) : null}
@@ -302,15 +251,16 @@ function PartView({ part }: { readonly part: ToolOutputPart }) {
           ) : null}
         </>
       );
+    }
   }
 }
 
 export function OutputView({ output }: { readonly output: ToolOutput }) {
   return (
-    <>
+    <RemotePictures>
       {output.map((part, index) => (
         <PartView key={index} part={part} />
       ))}
-    </>
+    </RemotePictures>
   );
 }

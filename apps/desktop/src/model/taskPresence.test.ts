@@ -185,7 +185,7 @@ describe("the holder of a task (holderOf)", () => {
       { agentId: anAgentId("a"), kind: "claude", sessions: [sessionId("s")] },
     ]);
     const obstacles = new Map([
-      [anAgentId("a"), { kind: "no_folder" } as never],
+      [anAgentId("a"), { kind: "no_session" as const, agent: "a" }],
     ]);
     expect(
       holderOf(task, { agents: [], sessionsRead: true, obstacles }).kind,

@@ -22,7 +22,10 @@
  */
 
 import { textOf } from "./spoken.js";
-import { CLAUDE_FLAGS } from "../../../../model/cliDefaults.js";
+import {
+	CLAUDE_FLAGS,
+	CLAUDE_SETTINGS,
+} from "../../../../model/cliDefaults.js";
 import type { ProgramRan } from "../../../../model/endedWords.js";
 import { asRecord, listIn } from "../../../../model/record.js";
 import { programSaid } from "../../../../model/programSaid.js";
@@ -30,6 +33,7 @@ import {
 	ASIDE_TIMEOUT_MS,
 	type AsideOutcome,
 	ASK_IT_AGAIN,
+	ASIDES_NAME,
 } from "../../../../model/aside.js";
 import { creditRefusal } from "../../../../model/providerWords.js";
 import { withArgument, withModel } from "../../../../model/agentModel.js";
@@ -41,7 +45,7 @@ import {
 	claudeUsed,
 	UNNAMED_MODEL,
 } from "../../../../model/tokenTranscripts.js";
-import type { ExecLimits } from "../../../runtime/runtime.js";
+import { ranAsText, type ExecLimits } from "../../../runtime/runtime.js";
 import { withSecretReader } from "../../../secrets/secretLaunch.js";
 import { OperationDeadline } from "../../../terminal/command.js";
 import { CancellationToken } from "../../../terminal/ports.js";
@@ -50,7 +54,8 @@ import {
 	ASIDE_EMPTY,
 	ASIDE_NEEDS_TOOLS,
 	type AsideFork,
-	type ForkPorts,
+	type SessionForkPorts,
+	ASK_IN_THE_CONVERSATION,
 } from "../aside.js";
 import { messagesOf } from "../bare.js";
 import { resultOf } from "./decode.js";
@@ -76,7 +81,7 @@ const OUTPUT: ExecLimits = {
 /** Forks the session, asks, and ends the fork (`AsidePorts.fork`). */
 export async function claudeAside(
 	{ session, message, ...runsOn }: AsideFork,
-	{ runtime, cwd, composed }: ForkPorts,
+	{ runtime, cwd, composed }: SessionForkPorts,
 ): Promise<AsideOutcome> {
 	const own = await runtime.environment();
 	const { cli, ended } = await composed(session, (args) =>
@@ -86,7 +91,7 @@ export async function claudeAside(
 	const heard: Buffer[] = [];
 	let written: Buffer | undefined;
 	try {
-		const { stdout, stderr, code, signal } = await runtime.exec({
+		const ran = await runtime.exec({
 			argv: withSecretReader([cli.file, ...cli.args], cli.secrets ?? {}),
 			cwd,
 			env: { ...own, ...cli.env },
@@ -96,13 +101,8 @@ export async function claudeAside(
 			limits: OUTPUT,
 			onOutput: (chunk) => heard.push(chunk),
 		});
-		written = stdout;
-		return claudeAsideOutcome({
-			stdout: stdout.toString("utf8"),
-			stderr: stderr.toString("utf8"),
-			code,
-			signal,
-		});
+		written = ran.stdout;
+		return claudeAsideOutcome(ranAsText(ran));
 	} finally {
 		await ended(
 			claudeAsideRan((written ?? Buffer.concat(heard)).toString("utf8")),
@@ -111,8 +111,7 @@ export async function claudeAside(
 }
 
 /** What the hook says to the model of a call it blocks, and with what it blocks it. */
-const REFUSE_TOOL =
-	"echo 'DevHub: 横の質問ではツールを使えません。会話から分かることだけで答えてください。' >&2; exit 2";
+const REFUSE_TOOL = `echo 'DevHub: ${ASIDES_NAME}ではツールを使えません。会話から分かることだけで答えてください。' >&2; exit 2`;
 
 /**
  * The Agent's arguments (its profile's, its session's not among them) as the
@@ -127,7 +126,7 @@ export function claudeAsideArgs(
 	if (settings === undefined)
 		throw new Refusal(
 			"the profile gives Claude a settings file in --settings, and the hook that refuses every tool of a side question has to be in the one --settings Claude reads",
-			"このプロファイルは Claude Code に設定ファイルを --settings で渡しているため、ツールを止めたまま横の質問をすることができません。設定をファイルではなく JSON で渡すか、メインの会話で聞いてください。",
+			`このプロファイルは Claude Code に設定ファイルを --settings で渡しているため、ツールを止めたまま${ASIDES_NAME}をすることができません。設定をファイルではなく JSON で渡すか、${ASK_IN_THE_CONVERSATION}`,
 		);
 	const hooks = settings["hooks"];
 	const before = (hooks as Readonly<Record<string, unknown>> | undefined) ?? {};
@@ -138,7 +137,7 @@ export function claudeAsideArgs(
 			effort === undefined
 				? named
 				: withArgument(named, CLAUDE_FLAGS.effort, effort),
-			"--settings",
+			CLAUDE_SETTINGS,
 			JSON.stringify({
 				...settings,
 				hooks: {

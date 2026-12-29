@@ -48,14 +48,18 @@ const r = (l: number, c: number, el: number, ec: number) => ({
 describe("allMatches", () => {
   it("lists non-overlapping, non-empty matches across lines", () => {
     const v = harness("|foo foo\nfoo");
-    const found = allMatches(v.buffer, "foo", true);
-    expect(found.map((m) => [m.start.lineNumber, m.start.column])).toEqual([
+    const found = allMatches(v.buffer, { pattern: "foo", matchCase: true });
+    expect(found.map((m) => [m.startLineNumber, m.startColumn])).toEqual([
       [1, 1],
       [1, 5],
       [2, 1],
     ]);
-    expect(allMatches(v.buffer, "x*", true)).toEqual([]);
-    expect(allMatches(v.buffer, "o\\nf", true)).toHaveLength(1);
+    expect(allMatches(v.buffer, { pattern: "x*", matchCase: true })).toEqual(
+      [],
+    );
+    expect(
+      allMatches(v.buffer, { pattern: "o\\nf", matchCase: true }),
+    ).toHaveLength(1);
   });
 });
 

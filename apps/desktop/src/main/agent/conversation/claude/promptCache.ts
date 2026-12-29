@@ -20,24 +20,17 @@
  * - the hit ratio is cache reads over reads, writes and fresh input.
  */
 
+import type { TokenCounts } from "../../../../model/tokenPrices.js";
 import type { PromptCache } from "../../../../model/usage.js";
 
-export interface CacheSample {
-	readonly inputTokens: number;
-	readonly outputTokens: number;
-	readonly cacheWriteTokens: number;
-	readonly cacheReadTokens: number;
-	/** The write's split by TTL, when the response gave one. */
-	readonly write5mTokens: number | undefined;
-	readonly write1hTokens: number | undefined;
-}
-
-const DEFAULT_TTL_SECONDS = 300;
+/** How long each kind of cache write lives. */
+const TTL_5M_SECONDS = 5 * 60;
+const TTL_1H_SECONDS = 60 * 60;
 const MISS_MIN_TOKENS = 2000;
 const MISS_MIN_FRACTION = 0.05;
 
 export class PromptCacheTracker {
-	private ttlSeconds = DEFAULT_TTL_SECONDS;
+	private ttlSeconds = TTL_5M_SECONDS;
 	private ttlKnown = false;
 	private expiresAt: number | undefined;
 	private requests = 0;
@@ -49,20 +42,24 @@ export class PromptCacheTracker {
 	private explained = false;
 	private seen = false;
 
-	/** One main-conversation response, received (or written) at `at`. */
-	record(sample: CacheSample, at: number): PromptCache {
+	/**
+	 * One main-conversation response, received (or written) at `at`.
+	 * `ttlSaid`: it gave its write's split by TTL; without one, `counts` has
+	 * the write at five minutes, which says nothing of the TTL.
+	 */
+	record(counts: TokenCounts, ttlSaid: boolean, at: number): PromptCache {
 		this.seen = true;
 		this.requests += 1;
-		const cached = sample.cacheWriteTokens + sample.cacheReadTokens;
-		const prompt = sample.inputTokens + cached;
+		const { cacheRead, cacheWrite5m, cacheWrite1h } = counts;
+		const cached = cacheWrite5m + cacheWrite1h + cacheRead;
+		const prompt = counts.input + cached;
 		if (
 			!this.explained &&
 			this.cachedPrefix !== undefined &&
 			this.expiresAt !== undefined &&
 			at <= this.expiresAt
 		) {
-			const shortfall =
-				Math.min(this.cachedPrefix, prompt) - sample.cacheReadTokens;
+			const shortfall = Math.min(this.cachedPrefix, prompt) - cacheRead;
 			if (
 				shortfall >= MISS_MIN_TOKENS &&
 				shortfall > this.cachedPrefix * MISS_MIN_FRACTION
@@ -70,17 +67,14 @@ export class PromptCacheTracker {
 				this.misses += 1;
 		}
 		this.explained = false;
-		if ((sample.write1hTokens ?? 0) > 0) {
-			this.ttlSeconds = 3600;
-			this.ttlKnown = true;
-		} else if ((sample.write5mTokens ?? 0) > 0) {
-			this.ttlSeconds = 300;
+		if (ttlSaid && cacheWrite5m + cacheWrite1h > 0) {
+			this.ttlSeconds = cacheWrite1h > 0 ? TTL_1H_SECONDS : TTL_5M_SECONDS;
 			this.ttlKnown = true;
 		}
 		this.expiresAt = cached > 0 ? at + this.ttlSeconds * 1000 : undefined;
-		this.reads += sample.cacheReadTokens;
+		this.reads += cacheRead;
 		this.all += prompt;
-		this.cachedPrefix = prompt + sample.outputTokens;
+		this.cachedPrefix = prompt + counts.output;
 		return this.state()!;
 	}
 

@@ -18,9 +18,13 @@
  * is a page by the same rule: opening it again brings its tab forward.
  */
 
+import { stripSlashes } from "../../model/pathNames.js";
 import type { BrowserTabId } from "../../model/browserTabId.js";
 import { isWebAddress } from "../../model/outsideLinks.js";
-import type { BrowserContainer } from "../../model/browserContainer.js";
+import {
+	type BrowserContainer,
+	sameContainer,
+} from "../../model/browserContainer.js";
 import type { BrowserTab } from "./types.js";
 
 /** A tab as the rule sees it: its container and the page it is for. */
@@ -52,9 +56,14 @@ export function samePageKey(url: string): string | undefined {
 	}
 	if (!isWebAddress(parsed) && parsed.protocol !== "file:") return undefined;
 	parsed.hash = "";
-	if (parsed.pathname.length > 1 && parsed.pathname.endsWith("/"))
-		parsed.pathname = parsed.pathname.replace(/\/+$/, "") || "/";
+	parsed.pathname = stripSlashes(parsed.pathname);
 	return parsed.href;
+}
+
+/** Whether two addresses are the same page (`samePageKey`); what is no page is never one. */
+export function samePage(one: string, other: string): boolean {
+	const key = samePageKey(one);
+	return key !== undefined && key === samePageKey(other);
 }
 
 function fragmentOf(url: string): string {
@@ -78,11 +87,8 @@ export function linkTabAction(
 	url: string,
 	container: BrowserContainer,
 ): LinkTabAction {
-	const key = samePageKey(url);
-	if (key === undefined) return { kind: "open" };
 	const matches = tabs.filter(
-		(tab) =>
-			tab.container.number === container.number && samePageKey(tab.url) === key,
+		(tab) => sameContainer(tab.container, container) && samePage(tab.url, url),
 	);
 	const tab = matches.find((one) => one.id === activeId) ?? matches[0];
 	if (tab === undefined) return { kind: "open" };

@@ -9,7 +9,11 @@ import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { lessMotion } from "../motion.testKit";
 import { anAgentId } from "../../model/ids.testKit";
 import { taskId, troubleId } from "../../model/orchestrationIds";
-import { regrouped, tasksIn } from "../../ipc/orchestratorBoard.testKit";
+import {
+  withQuestions,
+  regrouped,
+  tasksIn,
+} from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -27,8 +31,8 @@ import { draftHere } from "../draftBook";
 import { memory } from "./orchestratorMemory";
 import { askingTask, questionWire } from "./task.fixture";
 import {
+  openPopover,
   BOARD,
-  LOCAL,
   NOW,
   answerEscalation,
   endDirectTalk,
@@ -36,9 +40,11 @@ import {
   openFull,
   sendOrchestratorInstruction,
   toGraph,
+  gateButton,
 } from "./orchestratorBoard.testKit";
 import { PLAN, richQuestion } from "./orchestratorPlan.testKit";
 import { readSheet } from "../../../test/sheet";
+import { openAt } from "../../ipc/appShell.testKit";
 
 describe("the Orchestrator board", () => {
   it("sends an option pressed with words written as both: the option, and the words as its supplement", async () => {
@@ -80,19 +86,16 @@ describe("the answer composer", () => {
    */
   it("offers 「OK」 as the one quick reply of a question with no options", () => {
     lessMotion();
-    mount({
-      ...BOARD,
-      tasks: regrouped(BOARD, {
-        answer: [
-          askingTask(taskId(1), {
-            title: "本番マイグレーションの実行承認",
-            escalations: [
-              questionWire({ question: { markdown: "どうする?", at: NOW } }),
-            ],
-          }),
-        ],
-      }),
-    });
+    mount(
+      withQuestions(BOARD, [
+        askingTask(taskId(1), {
+          title: "本番マイグレーションの実行承認",
+          escalations: [
+            questionWire({ question: { markdown: "どうする?", at: NOW } }),
+          ],
+        }),
+      ]),
+    );
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     const row = document.querySelector(
       ".orchestrator-composer > .orchestrator-options",
@@ -111,36 +114,33 @@ describe("the answer composer", () => {
 
   it("offers one obvious button for what is recommended: the option itself, marked 推奨, never a separate yes beside すすめてよい", () => {
     lessMotion();
-    mount({
-      ...BOARD,
-      tasks: regrouped(BOARD, {
-        answer: [
-          askingTask(taskId(1), {
-            title: "ログイン修正のレビュー公開",
-            escalations: [
-              questionWire({
-                kind: "question",
-                recommendation: {
-                  text: "レビューに公開する",
-                  option: "すすめてよい",
-                  reversible: true,
-                },
-                question: {
-                  markdown: "公開してよいか",
-                  at: NOW,
-                  options: ["すすめてよい", "直してほしい"],
-                },
-              }),
-            ],
-          }),
-        ],
-      }),
-    });
+    mount(
+      withQuestions(BOARD, [
+        askingTask(taskId(1), {
+          title: "ログイン修正のレビュー公開",
+          escalations: [
+            questionWire({
+              kind: "question",
+              recommendation: {
+                text: "レビューに公開する",
+                option: "すすめてよい",
+                reversible: true,
+              },
+              question: {
+                markdown: "公開してよいか",
+                at: NOW,
+                options: ["すすめてよい", "直してほしい"],
+              },
+            }),
+          ],
+        }),
+      ]),
+    );
     openFull(
       screen.getByRole("button", { name: /ログイン修正のレビュー公開/u }),
     );
     const row = screen.getByLabelText("クイック返信");
-    // The recommended option is the default answer: last (`Answers`).
+    // The recommended option is the default answer: last (`AnswerRow`).
     expect([...row.children].map((one) => one.textContent)).toEqual([
       "直してほしい",
       "すすめてよい",
@@ -157,28 +157,25 @@ describe("the answer composer", () => {
 
   it("offers an approval its approving answer as the one that goes on, on its page and in its details", () => {
     lessMotion();
-    mount({
-      ...BOARD,
-      tasks: regrouped(BOARD, {
-        answer: [
-          askingTask(taskId(1), {
-            title: "本番に出してよいか",
-            escalations: [
-              questionWire({
-                kind: "approval",
-                recommendation: undefined,
-                question: {
-                  markdown: "出してよいか",
-                  at: NOW,
-                  // Its kind's buttons, as a release gives them.
-                  options: ["すすめてよい", "直してほしい"],
-                },
-              }),
-            ],
-          }),
-        ],
-      }),
-    });
+    mount(
+      withQuestions(BOARD, [
+        askingTask(taskId(1), {
+          title: "本番に出してよいか",
+          escalations: [
+            questionWire({
+              kind: "approval",
+              recommendation: undefined,
+              question: {
+                markdown: "出してよいか",
+                at: NOW,
+                // Its kind's buttons, as a release gives them.
+                options: ["すすめてよい", "直してほしい"],
+              },
+            }),
+          ],
+        }),
+      ]),
+    );
     const node = () =>
       screen.getByRole("button", { name: /本番に出してよいか/u });
     const labels = () =>
@@ -188,7 +185,7 @@ describe("the answer composer", () => {
     // In its details over the diagram.
     fireEvent.click(node());
     expect(labels()).toEqual(["直してほしい", "すすめてよい"]);
-    fireEvent.keyDown(document.querySelector(".orchestrator-graph-popover")!, {
+    fireEvent.keyDown(openPopover()!, {
       key: "Escape",
     });
     // And on its page.
@@ -214,17 +211,14 @@ describe("the answer composer", () => {
       ...(directTalk === undefined ? {} : { directTalk }),
     });
     for (const talking of [true, false]) {
-      mount({
-        ...BOARD,
-        tasks: regrouped(BOARD, {
-          answer: [
-            askingTask(taskId(1), {
-              title: "直接話している",
-              agents: [agent(talking ? NOW : undefined)] as TaskWire["agents"],
-            }),
-          ],
-        }),
-      });
+      mount(
+        withQuestions(BOARD, [
+          askingTask(taskId(1), {
+            title: "直接話している",
+            agents: [agent(talking ? NOW : undefined)] as TaskWire["agents"],
+          }),
+        ]),
+      );
       fireEvent.click(screen.getByRole("button", { name: /直接話している/u }));
       const popover = screen.getByRole("dialog", { name: /直接話している/u });
       const end = within(popover).queryByRole("button", {
@@ -247,29 +241,26 @@ describe("the answer composer", () => {
 
   it("reads a completion's buttons as 完了 and 直してほしい: never 承認 nor approve", () => {
     lessMotion();
-    mount({
-      ...BOARD,
-      tasks: regrouped(BOARD, {
-        answer: [
-          askingTask(taskId(1), {
-            title: "ログイン修正の完了の報告",
-            escalations: [
-              questionWire({
-                kind: "done",
-                question: {
-                  markdown: "直した。証拠は PR に",
-                  at: NOW,
-                  options: ["完了", "直してほしい"],
-                },
-              }),
-            ],
-          }),
-        ],
-      }),
-    });
+    mount(
+      withQuestions(BOARD, [
+        askingTask(taskId(1), {
+          title: "ログイン修正の完了の報告",
+          escalations: [
+            questionWire({
+              kind: "done",
+              question: {
+                markdown: "直した。証拠は PR に",
+                at: NOW,
+                options: ["完了", "直してほしい"],
+              },
+            }),
+          ],
+        }),
+      ]),
+    );
     openFull(screen.getByRole("button", { name: /ログイン修正の完了の報告/u }));
     const row = screen.getByLabelText("クイック返信");
-    // 「完了」 approves it: the answer that goes on, last (`Answers`).
+    // 「完了」 approves it: the answer that goes on, last (`AnswerRow`).
     expect([...row.children].map((one) => one.textContent)).toEqual([
       "直してほしい",
       "完了",
@@ -281,26 +272,23 @@ describe("the answer composer", () => {
 
   it("promises no pictures on 完了 or a DevHub rule's リトライ, and says why on a press, sending nothing", async () => {
     lessMotion();
-    mount({
-      ...BOARD,
-      tasks: regrouped(BOARD, {
-        answer: [
-          askingTask(taskId(1), {
-            title: "ログイン修正の完了の報告",
-            escalations: [
-              questionWire({
-                kind: "done",
-                question: {
-                  markdown: "直した。証拠は PR に",
-                  at: NOW,
-                  options: ["完了", "直してほしい"],
-                },
-              }),
-            ],
-          }),
-        ],
-      }),
-    });
+    mount(
+      withQuestions(BOARD, [
+        askingTask(taskId(1), {
+          title: "ログイン修正の完了の報告",
+          escalations: [
+            questionWire({
+              kind: "done",
+              question: {
+                markdown: "直した。証拠は PR に",
+                at: NOW,
+                options: ["完了", "直してほしい"],
+              },
+            }),
+          ],
+        }),
+      ]),
+    );
     openFull(screen.getByRole("button", { name: /ログイン修正の完了の報告/u }));
     const field = screen.getByRole("textbox", { name: /!1 への回答/u });
     fireEvent.paste(field, {
@@ -333,25 +321,22 @@ describe("the answer composer", () => {
 
   it("names a yes with no options by what it does", () => {
     lessMotion();
-    mount({
-      ...BOARD,
-      tasks: regrouped(BOARD, {
-        answer: [
-          askingTask(taskId(1), {
-            title: "本番マイグレーションの実行承認",
-            escalations: [
-              questionWire({
-                recommendation: {
-                  text: "金曜の夜にマイグレーションを流す",
-                  reversible: true,
-                },
-                question: { markdown: "どうする?", at: NOW },
-              }),
-            ],
-          }),
-        ],
-      }),
-    });
+    mount(
+      withQuestions(BOARD, [
+        askingTask(taskId(1), {
+          title: "本番マイグレーションの実行承認",
+          escalations: [
+            questionWire({
+              recommendation: {
+                text: "金曜の夜にマイグレーションを流す",
+                reversible: true,
+              },
+              question: { markdown: "どうする?", at: NOW },
+            }),
+          ],
+        }),
+      ]),
+    );
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     const row = screen.getByLabelText("クイック返信");
     expect([...row.children].map((one) => one.textContent)).toEqual([
@@ -425,21 +410,9 @@ const lastOf = (popover: HTMLElement) =>
 describe("the グラフ tab", () => {
   it("holds the answer — its options and its words together — at the popover's foot while the question scrolls above it", () => {
     lessMotion();
-    mount(richQuestion(), [
-      {
-        id: "w-pay",
-        label: "payments",
-        root: "/w/payments",
-        location: LOCAL,
-        agents: [{ id: "a1" }],
-      },
-    ]);
+    mount(richQuestion(), [openAt("w-pay", "/w/payments", "a1")]);
     toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認/u,
-      }),
-    );
+    fireEvent.click(gateButton());
     const popover = screen.getByRole("dialog");
     const footer = popover.querySelector<HTMLElement>(
       ".orchestrator-popover-foot",
@@ -563,9 +536,8 @@ describe("the グラフ tab", () => {
       "この画面の崩れを先に\n\n![shot](shot.png)",
       [{ name: "shot.png", bytes: expect.any(Uint8Array) }],
     );
-    const [[, , pictures]] = sendOrchestratorInstruction.mock
-      .calls as unknown as [[number, string, { bytes: Uint8Array }[]]];
-    expect([...pictures[0]!.bytes.subarray(0, 4)]).toEqual([
+    const [[, , pictures]] = sendOrchestratorInstruction.mock.calls;
+    expect([...pictures![0]!.bytes.subarray(0, 4)]).toEqual([
       0x89, 0x50, 0x4e, 0x47,
     ]);
     expect(within(foot).getByRole("status")).toHaveTextContent("送信しました");
@@ -711,11 +683,7 @@ describe("the グラフ tab", () => {
   it("with a question pending, ends the popover in its answer alone: no modes, no instruction", () => {
     mount(richQuestion());
     toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認/u,
-      }),
-    );
+    fireEvent.click(gateButton());
     const foot = screen
       .getByRole("dialog")
       .querySelector<HTMLElement>(".orchestrator-popover-foot")!;
@@ -746,11 +714,7 @@ describe("the グラフ tab", () => {
       }),
     } as OrchestratorBoardWire);
     toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認/u,
-      }),
-    );
+    fireEvent.click(gateButton());
     const foot = document.querySelector<HTMLElement>(
       ".orchestrator-popover-foot",
     )!;
@@ -796,11 +760,7 @@ describe("the グラフ tab", () => {
       memory.instructed.set(taskId(1), new Set([troubleId(21)]));
       mount(board(troubles));
       toGraph();
-      fireEvent.click(
-        screen.getByRole("button", {
-          name: /%1 本番マイグレーションの実行承認/u,
-        }),
-      );
+      fireEvent.click(gateButton());
       const there = screen.queryByText("送信しました") !== null;
       cleanup();
       return there;
@@ -813,11 +773,7 @@ describe("the グラフ tab", () => {
   it("sends an option pressed with only pictures attached: the option, the pictures placed as its supplement", async () => {
     mount(richQuestion());
     toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認/u,
-      }),
-    );
+    fireEvent.click(gateButton());
     const foot = document.querySelector<HTMLElement>(
       ".orchestrator-popover-foot",
     )!;
@@ -830,9 +786,7 @@ describe("the グラフ tab", () => {
       within(foot).getByLabelText("クイック返信"),
     ).getAllByRole("button")[0]!;
     fireEvent.click(option);
-    const [call] = answerEscalation.mock.calls as unknown as [
-      [number, string, string, { name: string }[]],
-    ];
+    const [call] = answerEscalation.mock.calls;
     expect(call[0]).toBe(1);
     // The words are the picture's place; the option goes as the answer.
     expect(call[1]).toBe("![shot](shot.png)\n");

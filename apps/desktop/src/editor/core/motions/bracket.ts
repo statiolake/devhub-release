@@ -11,15 +11,24 @@
  * an escaped one.
  */
 
-import { clamp } from "../../../model/clamp";
+import { BRACKETS, type BracketPair } from "../brackets";
+import { type Lines, lineWithin } from "../buffer";
 import type { MotionContext, MotionResult } from "../context";
 import { defineMotion } from "../registry";
-import type { Pos } from "../types";
+import type { Cursor, Pos } from "../types";
 import { toLine } from "../options/startofline";
 import { isEscaped } from "../text";
 
-const OPEN = "([{";
-const CLOSE = ")]}";
+/** Those `%` matches. */
+const PAIRS: readonly BracketPair[] = [
+  BRACKETS.paren,
+  BRACKETS.bracket,
+  BRACKETS.brace,
+];
+
+/** The pair `%` matches that `char` is one of. */
+const pairAt = (char: string): BracketPair | undefined =>
+  PAIRS.find(({ open, close }) => char === open || char === close);
 
 /** Per column (0-based) of `text`: is it inside double quotes or a char literal. */
 function quotedColumns(text: string): boolean[] {
@@ -54,9 +63,7 @@ function quotedColumns(text: string): boolean[] {
   return quoted;
 }
 
-interface Scan {
-  readonly open: string;
-  readonly close: string;
+interface Scan extends BracketPair {
   readonly forward: boolean;
   /** The search started in quotes: brackets in quotes on its line count too. */
   readonly inQuote: boolean;
@@ -69,18 +76,14 @@ interface Scan {
  * start: the first closing bracket that is not matched by one opened since),
  * or `undefined`. `from` itself is not looked at.
  */
-function findUnmatched(
-  ctx: MotionContext,
-  from: Pos,
-  scan: Scan,
-): Pos | undefined {
-  const last = ctx.buffer.getLineCount();
+function findUnmatched(lines: Lines, from: Pos, scan: Scan): Pos | undefined {
+  const last = lines.getLineCount();
   const step = scan.forward ? 1 : -1;
   const same = scan.forward ? scan.close : scan.open;
   const other = scan.forward ? scan.open : scan.close;
   let depth = 0;
   for (let line = from.lineNumber; line >= 1 && line <= last; line += step) {
-    const text = ctx.buffer.getLineContent(line);
+    const text = lines.getLineContent(line);
     const quoted = quotedColumns(text);
     let i =
       line === from.lineNumber
@@ -102,28 +105,40 @@ function findUnmatched(
 }
 
 /** The scan for the bracket at 0-based `at` of `text`, going to its match. */
-function scanFor(text: string, at: number): Scan {
-  const c = text[at];
-  const o = OPEN.indexOf(c);
-  const forward = o >= 0;
-  const k = forward ? o : CLOSE.indexOf(c);
-  return { ...scanAround(text, at, k, forward), escaped: isEscaped(text, at) };
+function scanFor(text: string, at: number, pair: BracketPair): Scan {
+  return {
+    ...scanAround(text, at, pair, text[at] === pair.open),
+    escaped: isEscaped(text, at),
+  };
 }
 
 /** The scan for the unmatched `open` (or `close`) around a cursor at 0-based `at`. */
 function scanAround(
   text: string,
   at: number,
-  k: number,
+  pair: BracketPair,
   forward: boolean,
 ): Scan {
   return {
-    open: OPEN[k],
-    close: CLOSE[k],
+    ...pair,
     forward,
     inQuote: quotedColumns(text)[at] ?? false,
     escaped: false,
   };
+}
+
+/** The bracket that closes the one at `open`, as `%` finds it (a text object's end too). */
+export function closeOf(
+  lines: Lines,
+  open: Pos,
+  pair: BracketPair,
+): Pos | undefined {
+  const text = lines.getLineContent(open.lineNumber);
+  return findUnmatched(
+    lines,
+    open,
+    scanAround(text, open.column - 1, pair, true),
+  );
 }
 
 export const matchPair = defineMotion({
@@ -137,11 +152,9 @@ export const matchPair = defineMotion({
   run(ctx, cursor, count): Pos | MotionResult | undefined {
     if (ctx.count !== undefined) {
       if (count > 100) return undefined;
-      const lines = ctx.buffer.getLineCount();
-      const lineNumber = clamp(
-        Math.floor((count * lines + 99) / 100),
-        1,
-        lines,
+      const lineNumber = lineWithin(
+        ctx.buffer,
+        Math.ceil((count * ctx.buffer.getLineCount()) / 100),
       );
       return {
         ...toLine(ctx, cursor, lineNumber),
@@ -151,26 +164,23 @@ export const matchPair = defineMotion({
     const { lineNumber, column } = cursor.head;
     const text = ctx.buffer.getLineContent(lineNumber);
     // The first bracket at or after the cursor on the line.
-    let at = column - 1;
-    while (
-      at < text.length &&
-      !OPEN.includes(text[at]) &&
-      !CLOSE.includes(text[at])
-    )
-      at++;
-    if (at >= text.length) return undefined;
-    return findUnmatched(
-      ctx,
-      { lineNumber, column: at + 1 },
-      scanFor(text, at),
-    );
+    for (let at = column - 1; at < text.length; at++) {
+      const pair = pairAt(text[at]);
+      if (pair === undefined) continue;
+      return findUnmatched(
+        ctx.buffer,
+        { lineNumber, column: at + 1 },
+        scanFor(text, at, pair),
+      );
+    }
+    return undefined;
   },
 });
 
-function unmatched(k: number, forward: boolean) {
+function unmatched(pair: BracketPair, forward: boolean) {
   return (
     ctx: MotionContext,
-    cursor: { readonly head: Pos },
+    cursor: Pick<Cursor, "head">,
     count: number,
   ): Pos | undefined => {
     let pos = cursor.head;
@@ -178,9 +188,9 @@ function unmatched(k: number, forward: boolean) {
     for (let n = 0; n < count; n++) {
       const text = ctx.buffer.getLineContent(pos.lineNumber);
       const next = findUnmatched(
-        ctx,
+        ctx.buffer,
         pos,
-        scanAround(text, pos.column - 1, k, forward),
+        scanAround(text, pos.column - 1, pair, forward),
       );
       // A count past the outermost bracket goes to the outermost one.
       if (next === undefined) break;
@@ -195,26 +205,26 @@ export const unmatchedParenBackward = defineMotion({
   keys: ["[("],
   type: "exclusive",
   jump: true,
-  run: unmatched(0, false),
+  run: unmatched(BRACKETS.paren, false),
 });
 export const unmatchedBraceBackward = defineMotion({
   id: "unmatchedBraceBackward",
   keys: ["[{"],
   type: "exclusive",
   jump: true,
-  run: unmatched(2, false),
+  run: unmatched(BRACKETS.brace, false),
 });
 export const unmatchedParenForward = defineMotion({
   id: "unmatchedParenForward",
   keys: ["])"],
   type: "exclusive",
   jump: true,
-  run: unmatched(0, true),
+  run: unmatched(BRACKETS.paren, true),
 });
 export const unmatchedBraceForward = defineMotion({
   id: "unmatchedBraceForward",
   keys: ["]}"],
   type: "exclusive",
   jump: true,
-  run: unmatched(2, true),
+  run: unmatched(BRACKETS.brace, true),
 });

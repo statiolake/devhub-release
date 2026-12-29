@@ -4,6 +4,7 @@
  */
 
 import { defineState } from "../registry";
+import type { Pattern } from "../search";
 
 export interface SubstituteFlags {
   readonly all: boolean;
@@ -31,11 +32,9 @@ export const NO_FLAGS: SubstituteFlags = {
 };
 
 /** The last `:s`: its pattern (`\&`, `:&`), replacement and flags (`:&&`). */
-export interface LastSubstitute {
-  readonly pattern: string;
-  /** The pattern was the last search's: `editor.smart_case` is off for it. */
-  readonly noSmartcase: boolean;
-  readonly replacement: string;
+export interface LastSubstitute extends Pattern {
+  /** `undefined` where only `:g` named the pattern: there is nothing to repeat. */
+  readonly replacement: string | undefined;
   readonly flags: SubstituteFlags;
 }
 

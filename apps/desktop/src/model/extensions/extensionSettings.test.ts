@@ -91,7 +91,6 @@ describe("an extension's settings in the settings tree", () => {
         schema: {
           type: "number",
           integer: true,
-          description: "Poll while shown, ms",
         },
         default: 5000,
         scopes: ["global"],
@@ -99,7 +98,7 @@ describe("an extension's settings in the settings tree", () => {
       },
       {
         key: "docker.enabled",
-        schema: { type: "boolean", description: "on" },
+        schema: { type: "boolean" },
         default: true,
         scopes: ["global", "language", "buffer"],
         description: "on",

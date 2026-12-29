@@ -16,6 +16,7 @@ import { endActs } from "./reactActs.js";
 import { configure } from "@testing-library/react";
 import { afterAll, afterEach, vi } from "vitest";
 import { followMouse, releaseMouse } from "./reactMouse.js";
+import { mediaWhere } from "../src/shell/media.testKit.js";
 
 type Restore = () => void;
 
@@ -121,16 +122,11 @@ function fromLibrary(): boolean {
   (globalThis as { CSS?: unknown }).CSS ??= {
     escape: (v: string) => v,
   };
-  window.matchMedia ??= (() => ({
-    matches: false,
-    addEventListener() {},
-    removeEventListener() {},
-    addListener() {},
-    removeListener() {},
-  })) as unknown as typeof window.matchMedia;
+  window.matchMedia ??= mediaWhere(() => false);
   // A pointer event is a mouse event with its pointer: without one of its own
   // the testing library makes a bare `Event`, and the page hears a press of no
-  // button.
+  // button. It has the members the pages read, not a pen's.
+  // eslint-disable-next-line no-restricted-syntax -- a pen is not in it, as said above
   globalThis.PointerEvent ??= class extends MouseEvent {
     readonly pointerId: number;
     readonly pointerType: string;
@@ -145,6 +141,13 @@ function fromLibrary(): boolean {
     unobserve() {}
     disconnect() {}
   };
+  // Nor does it scroll, hide or hold a pointer: what is asked for is in sight,
+  // and no element has the pointer. A test that tells of one gives its own.
+  Element.prototype.scrollIntoView ??= () => undefined;
+  Element.prototype.checkVisibility ??= () => true;
+  Element.prototype.setPointerCapture ??= () => undefined;
+  Element.prototype.releasePointerCapture ??= () => undefined;
+  Element.prototype.hasPointerCapture ??= () => false;
 
   // Listeners and timers, taken back when the file ends.
   const listeners: [EventTarget, string, unknown, unknown][] = [];

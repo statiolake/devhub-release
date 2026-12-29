@@ -54,13 +54,14 @@ import {
 	type PendingMessage,
 } from "../../../model/conversation.js";
 import { failureText } from "../../../model/failure.js";
-import { RecordRefused, type AgentRecordsKind } from "./agentRecords.js";
+import {
+	RecordRefused,
+	type AgentRecordsKind,
+	WORDS_KEPT,
+} from "./agentRecords.js";
 
 /** One held message as the file has it. */
-interface StoredMessage {
-	readonly id: PendingId;
-	readonly text: string;
-	readonly images: readonly SentImage[];
+interface StoredMessage extends Pick<PendingMessage, "id" | "text" | "images"> {
 	/** Why it did not go: it stands. */
 	readonly failure?: string;
 	/** Its write to the CLI had begun and not been seen to end. */
@@ -99,9 +100,10 @@ export const ENDED_WRITE = maybeSent(
 
 export const HELD_RECORDS: AgentRecordsKind<readonly PendingMessage[]> = {
 	id: agentIdWritten,
+	written: (id) => id,
 	key: "held",
 	called: "エージェントに送るために預かっていたメッセージ",
-	lost: "各 GUI エージェントが後で送るために預かっていたメッセージは送りません（本文は元のファイルにあります）",
+	lost: `各 GUI エージェントが後で送るために預かっていたメッセージは送りません${WORDS_KEPT}`,
 	decode: (value, agentId, leaveOut) => {
 		if (!Array.isArray(value))
 			throw new RecordRefused(`the held messages of ${agentId} are not a list`);
@@ -201,35 +203,49 @@ export function writesLeft(
 	);
 }
 
-/** `held` with `message` in its place: the person's before DevHub's, each behind those that came before it. */
+/**
+ * `held` with `message` in its place: the person's before DevHub's, each
+ * behind those of its kind but the ones `later` than it (none, when it is new).
+ */
 export function withGiven(
 	held: readonly PendingMessage[],
 	message: PendingMessage,
+	later: (each: PendingMessage) => boolean = () => false,
 ): readonly PendingMessage[] {
-	const at =
-		message.devhub === undefined
-			? held.findIndex((each) => each.devhub !== undefined)
-			: -1;
+	const at = held.findIndex((each) =>
+		(each.devhub === undefined) === (message.devhub === undefined)
+			? later(each)
+			: message.devhub === undefined,
+	);
 	return at === -1
 		? [...held, message]
 		: [...held.slice(0, at), message, ...held.slice(at)];
 }
 
-/** `held` with DevHub's words `id`, which were under review, agreed to as `text`. */
+/** DevHub's words for an Agent, first said or as agreed to, are some. */
+export function refuseEmpty(text: string): void {
+	if (text.trim() === "") throw new Error("an Agent cannot be sent empty text");
+}
+
+/**
+ * `held` with DevHub's words `id`, which were under review, agreed to as
+ * `text`; undefined: none such is held.
+ */
 export function withAgreed(
 	held: readonly PendingMessage[],
 	id: PendingId,
 	text: string,
-): readonly PendingMessage[] {
+): readonly PendingMessage[] | undefined {
+	const agreed = held.find((each) => each.id === id && underReview(each));
+	if (agreed === undefined) return undefined;
+	refuseEmpty(text);
 	return held.map((each) =>
-		each.id === id && underReview(each)
-			? { ...each, text, state: WAITING }
-			: each,
+		each === agreed ? { ...each, text, state: WAITING } : each,
 	);
 }
 
 /** A message let go of the list. */
-export interface LetGo {
+export interface LetGoMessage {
 	readonly id: PendingId;
 	/** It was written to the CLI, this being the conversation's count after it (`WriteReceipt`); absent: it was taken back. */
 	readonly written?: number;
@@ -247,6 +263,6 @@ export interface HeldKeeping {
 	 */
 	keep(
 		messages: readonly PendingMessage[],
-		gone: readonly LetGo[],
+		gone: readonly LetGoMessage[],
 	): Promise<void>;
 }

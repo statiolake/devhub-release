@@ -24,7 +24,7 @@
 
 import type { DrawnPin } from "../../model/pinMark.js";
 import { onPage, type BrowserComment } from "./comments.js";
-import { samePageKey } from "./tabReuse.js";
+import { samePage } from "./tabReuse.js";
 import type { BrowserTab } from "./types.js";
 
 export class CommentPins {
@@ -112,7 +112,7 @@ export class CommentPins {
 		if (
 			measured === undefined ||
 			measured.tab !== tab ||
-			samePageKey(measured.url) !== samePageKey(url)
+			!samePage(measured.url, url)
 		)
 			return [];
 		return this.comments.flatMap((one, index) => {

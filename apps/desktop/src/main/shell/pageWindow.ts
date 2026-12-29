@@ -25,6 +25,8 @@ import { supervisePage } from "./pageRecovery.js";
 import { SHELL_ORIGIN } from "./shellPageProtocol.js";
 import { shellThemeIfInstalled } from "./shellTheme.js";
 import { WindowPlace } from "./windowPlace.js";
+import { PAGE_CONFINES } from "../pageConfines.js";
+import { toFront } from "../onWindowSeen.js";
 
 export interface PageWindowKind {
 	/** Its page's entry (`<page>.html`), and what the log calls it. */
@@ -94,9 +96,7 @@ export class PageWindow {
 			this.#make(preloadPath, fragment);
 			return;
 		}
-		if (window.isMinimized()) window.restore();
-		window.show();
-		window.focus();
+		toFront(window);
 	}
 
 	close(): void {
@@ -145,9 +145,7 @@ export class PageWindow {
 			show: false,
 			webPreferences: {
 				preload: preloadPath,
-				sandbox: true,
-				contextIsolation: true,
-				nodeIntegration: false,
+				...PAGE_CONFINES,
 			},
 		});
 		this.#window = window;

@@ -13,7 +13,12 @@
  * has got on its own, which decides whether the person steps in.
  */
 
-import { RESUME_LABEL } from "../../model/ongoingWork";
+import { AskButton } from "../components/AskButton";
+import {
+  RESUME_LABEL,
+  PAUSE_LABEL,
+  STANDING_NAMES,
+} from "../../model/ongoingWork";
 import { useMemo } from "react";
 import {
   loopActions,
@@ -40,7 +45,7 @@ import {
 } from "./ConversationContext";
 
 const ACTION_WORDS = {
-  pause: "一時停止",
+  pause: PAUSE_LABEL,
   resume: RESUME_LABEL,
   retry: RETRY_LABEL,
   clear: "外す",
@@ -95,17 +100,14 @@ function StandingRow({
         )}
         {mayAsk
           ? buttons.map(({ label, press }) => (
-              <button
+              <AskButton
                 key={label}
-                type="button"
-                className="mac-button"
                 data-size="small"
-                onClick={() => {
-                  void press().catch(reportFailure);
-                }}
+                ask={press}
+                failed={reportFailure}
               >
                 {label}
-              </button>
+              </AskButton>
             ))
           : null}
       </div>
@@ -141,7 +143,7 @@ function LoopRow({
   const { loop: ask } = useConversationActions();
   return (
     <StandingRow
-      name="繰り返し"
+      name={STANDING_NAMES.loop}
       status={loopStatusWords(loop)}
       mark={
         loop.ended !== undefined
@@ -152,7 +154,11 @@ function LoopRow({
       }
       facts={loopFacts(loop, now)}
       words={loop.instruction}
-      why={loopWhy(loop, loop.due ? loopHeldBy(transcript) : undefined)}
+      why={loopWhy(
+        loop,
+        loop.due ? loopHeldBy(transcript, loop.limit) : undefined,
+        now,
+      )}
       buttons={loopActions(loop).map((action) => ({
         label: ACTION_WORDS[loop.ended === undefined ? action : "dismiss"],
         press: () => ask({ action }),
@@ -182,7 +188,7 @@ export function StandingBar({
           : [
               <StandingRow
                 key="goal"
-                name="目標"
+                name={STANDING_NAMES.goal}
                 status={goalStatusWords(goal.status)}
                 mark={goalMark(goal)}
                 facts={goalFacts(goal, session.goals, now)}

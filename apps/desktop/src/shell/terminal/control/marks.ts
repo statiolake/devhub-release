@@ -6,10 +6,14 @@
  * (`pointedLinks.ts`). Never a DOM selection.
  */
 
-import { rowsOfRange } from "../../../model/terminalSelection";
+import {
+  rowsOfRange,
+  type CellRange,
+  sameCell,
+} from "../../../model/terminalSelection";
 import type { ControlToPage } from "../../../ipc/terminalControl";
-import { foundOnRows, type FoundAt } from "../../../model/terminalFind";
-import type { FindOptions } from "../../../model/find";
+import { foundOnRows } from "../../../model/terminalFind";
+import type { Search } from "../../../model/find";
 import type { FindHears } from "../../find/engine";
 import { surfaceBridge } from "../surfaceBridge";
 import type { TerminalDisplay } from "./display";
@@ -22,7 +26,6 @@ import {
   terminalMode,
   type ScrollMode,
   type ScrollStep,
-  type TerminalMode,
 } from "./scrollMode";
 import {
   onScreen,
@@ -32,13 +35,14 @@ import {
   type Selection,
 } from "./selection";
 import type { ViewPort } from "./viewPort";
+import type { TerminalSays } from "./terminalController";
 
 export class TerminalMarks {
   readonly #input: HTMLTextAreaElement;
   readonly #display: TerminalDisplay;
   readonly #port: ViewPort;
-  readonly #setMode: (mode: TerminalMode) => void;
-  readonly #openFind: () => void;
+  readonly #setMode: TerminalSays["setMode"];
+  readonly #openFind: TerminalSays["openFind"];
   readonly #offScrollMode: () => void;
   /**
    * DevHub's selection (`selection.ts`), in the engine's rows: a screen
@@ -53,16 +57,12 @@ export class TerminalMarks {
   #scrollMode: ScrollMode | undefined;
   /** What the find bar searches, while it does: what of it is on the screen is marked. */
   #finding:
-    | {
-        readonly query: string;
-        readonly options: FindOptions;
-        readonly shown: FindHears["shown"];
-      }
+    | { readonly search: Search; readonly shown: FindHears["shown"] }
     | undefined;
   /** Its current match, in the engine's rows. */
-  #found: FoundAt | undefined;
+  #found: CellRange | undefined;
   /** A match just made current, until it is on screen. */
-  #coming: FoundAt | undefined;
+  #coming: CellRange | undefined;
   /** The link under the pointer, underlined. */
   #hover: CellLink | undefined;
 
@@ -71,8 +71,8 @@ export class TerminalMarks {
     input: HTMLTextAreaElement,
     display: TerminalDisplay,
     port: ViewPort,
-    setMode: (mode: TerminalMode) => void,
-    openFind: () => void,
+    setMode: TerminalSays["setMode"],
+    openFind: TerminalSays["openFind"],
   ) {
     this.#input = input;
     this.#display = display;
@@ -121,7 +121,7 @@ export class TerminalMarks {
   #drawMarks(): void {
     const r = this.#display.rows();
     const { viewTop } = this.#display.scroll;
-    const spans = ({ start, end }: FoundAt, top: number) =>
+    const spans = ({ start, end }: CellRange, top: number) =>
       r === undefined
         ? []
         : selectionSpans(
@@ -131,9 +131,11 @@ export class TerminalMarks {
     this.#display.mark({
       found:
         this.#finding !== undefined && r !== undefined
-          ? foundOnRows(r, this.#finding.query, this.#finding.options).flatMap(
-              (each) => spans(each, 0),
-            )
+          ? foundOnRows(
+              r,
+              this.#finding.search.query,
+              this.#finding.search,
+            ).flatMap((each) => spans(each, 0))
           : [],
       current: this.#found === undefined ? [] : spans(this.#found, viewTop),
       selection:
@@ -159,17 +161,17 @@ export class TerminalMarks {
   }
 
   /** The find bar's query: its matches on the screen are marked from now on. */
-  find(query: string, options: FindOptions, shown: FindHears["shown"]): void {
-    this.#finding = query === "" ? undefined : { query, options, shown };
+  find(search: Search, shown: FindHears["shown"]): void {
+    this.#finding = search.query === "" ? undefined : { search, shown };
     this.#found = undefined;
     this.#drawMarks();
   }
 
   /** The find bar's current match, as the pty host says it. */
-  foundAt(at: FoundAt | undefined): void {
+  foundAt(at: CellRange | undefined): void {
     const was = this.#found?.start;
     this.#found = at;
-    if (at !== undefined && (was?.x !== at.start.x || was.y !== at.start.y))
+    if (at !== undefined && (was === undefined || !sameCell(was, at.start)))
       this.#coming = at;
     this.#toMatch();
     this.#drawMarks();
@@ -271,12 +273,7 @@ export class TerminalMarks {
     this.#scrollModeStep(
       r === undefined
         ? {}
-        : scrollModeKey(
-            mode,
-            { key: event.key, ctrl: event.ctrlKey },
-            r,
-            this.#display.scroll.viewTop,
-          ),
+        : scrollModeKey(mode, event, r, this.#display.scroll.viewTop),
     );
   }
 

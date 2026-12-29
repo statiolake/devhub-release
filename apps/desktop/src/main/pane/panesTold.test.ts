@@ -21,7 +21,7 @@ describe("what tells panes of one name apart", () => {
 					{ left: 80, top: 0, ...half },
 					{ label: "vim · w" },
 				),
-				pane(aPageId("c"), "%3", { left: 0, top: 0, ...half }, { tab: 2 }),
+				pane(aPageId("c"), "%3", { left: 0, top: 0, ...half }, { tab: 1 }),
 			]),
 		).toEqual([]);
 	});

@@ -18,7 +18,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   requestId,
   type Question,
@@ -26,7 +26,6 @@ import {
 } from "../../model/conversation";
 import { submitKeys } from "../../editor/page/personKeymap";
 import {
-  installPageKeyboard,
   place,
   registerRegion,
   resetKeyboardForTests,
@@ -37,13 +36,11 @@ import {
   draw,
   fakeActions,
   NOT_YET,
+  composerField,
 } from "./surface.testKit";
 import { opened, toolRequest, foldedTranscript } from "./transcripts.fixture";
 import { agentPane } from "./windowPane.testKit";
-
-beforeAll(() => {
-  Element.prototype.checkVisibility ??= () => true;
-});
+import { pageKeyboard } from "../window/keyboard.testKit.js";
 
 afterEach(() => {
   cleanup();
@@ -54,19 +51,10 @@ afterEach(() => {
 const WAITS = foldedTranscript([opened(toolRequest("p1", undefined))]);
 const card = () =>
   document.querySelector<HTMLElement>('[data-request-id="p1"]')!;
-const composer = () =>
-  screen.getByRole<HTMLTextAreaElement>("textbox", { name: /メッセージ/u });
 
 /** Two panes side by side, the conversation's and another; the keyboard in the other. */
 function beside(transcript: Transcript, actions = fakeActions()) {
-  installPageKeyboard({
-    onPlaceKeyboard: () => () => undefined,
-    onBrowserPageFocus: () => () => undefined,
-    documentTookKeys: () => undefined,
-    contentFocused: () => undefined,
-    keyboardLanded: () => undefined,
-    keyboardChecked: () => undefined,
-  });
+  pageKeyboard();
   const drawn = draw(transcript, actions);
   registerRegion(agentPane(aPageId("1")), drawn.container);
   const other = document.body.appendChild(document.createElement("div"));
@@ -123,7 +111,7 @@ describe("arriving at an Agent that waits", () => {
     fireEvent.keyDown(document.activeElement!, { key: "Enter" });
     expect(keysOn()).toBe(card());
     fireEvent.keyDown(document.activeElement!, { key: "1" });
-    expect(keysOn()).toBe(composer());
+    expect(keysOn()).toBe(composerField());
     expect(actions.answer).not.toHaveBeenCalled();
   });
 
@@ -131,23 +119,23 @@ describe("arriving at an Agent that waits", () => {
     const { go } = beside(WAITS);
     go("1");
     expect(keysOn()).toBe(card());
-    fireEvent.pointerDown(composer());
-    fireEvent.pointerUp(composer());
-    act(() => composer().blur());
+    fireEvent.pointerDown(composerField());
+    fireEvent.pointerUp(composerField());
+    act(() => composerField().blur());
     act(() => place({ identity: { kind: "picker" }, sequence: 90 }));
     go("1");
-    expect(keysOn()).toBe(composer());
+    expect(keysOn()).toBe(composerField());
   });
 
   it("leaves it with the composer while words or pictures are in it", () => {
     const { go } = beside(WAITS);
     go("1");
-    act(() => composer().focus());
-    fireEvent.change(composer(), { target: { value: "wait" } });
+    act(() => composerField().focus());
+    fireEvent.change(composerField(), { target: { value: "wait" } });
     go("2");
     go("1");
-    expect(keysOn()).toBe(composer());
-    fireEvent.change(composer(), { target: { value: "" } });
+    expect(keysOn()).toBe(composerField());
+    fireEvent.change(composerField(), { target: { value: "" } });
     go("2");
     go("1");
     expect(keysOn()).toBe(card());
@@ -157,15 +145,15 @@ describe("arriving at an Agent that waits", () => {
     const { answerDraft } = draw(WAITS, fakeActions(), false, NOT_YET);
     expect(keysOn()).toBe(card());
     answerDraft("half a thought");
-    expect(composer()).toHaveValue("half a thought");
-    expect(keysOn()).toBe(composer());
+    expect(composerField()).toHaveValue("half a thought");
+    expect(keysOn()).toBe(composerField());
   });
 
   it("never when the card appears under the person's hands", () => {
     const { redraw } = draw(foldedTranscript([]));
-    expect(keysOn()).toBe(composer());
+    expect(keysOn()).toBe(composerField());
     redraw(WAITS);
-    expect(keysOn()).toBe(composer());
+    expect(keysOn()).toBe(composerField());
   });
 
   it("keeps it there when the composer takes words again", () => {
@@ -205,7 +193,7 @@ describe("arriving at an Agent that waits", () => {
     const { go } = beside(WAITS);
     longOne().removeAttribute("data-following");
     go("1");
-    expect(keysOn()).toBe(composer());
+    expect(keysOn()).toBe(composerField());
   });
 
   it("on the card at the end of a long conversation drawn just now, which opens at its end", () => {
@@ -220,7 +208,7 @@ describe("an input method's keys while a card has the keyboard", () => {
   /** The key that starts a composition, and what it composes, as Chromium says them. */
   const compose = (key: string, words: string) => {
     const field = document.activeElement as HTMLTextAreaElement;
-    expect(field).toBe(composer());
+    expect(field).toBe(composerField());
     const left = fireEvent.keyDown(field, { key, keyCode: 229 });
     fireEvent.compositionStart(field);
     fireEvent.compositionUpdate(field, { data: words });
@@ -233,8 +221,8 @@ describe("an input method's keys while a card has the keyboard", () => {
     aMomentLater();
     expect(keysOn()).toBe(card());
     expect(compose("k", "ｋ")).toBe(true);
-    expect(keysOn()).toBe(composer());
-    expect(composer()).toHaveValue("ｋ");
+    expect(keysOn()).toBe(composerField());
+    expect(composerField()).toHaveValue("ｋ");
   });
 
   it("answer nothing: a digit composed, Return and Esc of its conversion", () => {
@@ -242,14 +230,14 @@ describe("an input method's keys while a card has the keyboard", () => {
     aMomentLater();
     compose("1", "１");
     for (const key of ["1", "Enter", "Escape"]) {
-      fireEvent.keyDown(composer(), { key, isComposing: true });
-      fireEvent.keyDown(composer(), { key, keyCode: 229 });
+      fireEvent.keyDown(composerField(), { key, isComposing: true });
+      fireEvent.keyDown(composerField(), { key, keyCode: 229 });
     }
-    fireEvent.compositionEnd(composer(), { data: "１" });
-    fireEvent.keyDown(composer(), { key: "1" });
+    fireEvent.compositionEnd(composerField(), { data: "１" });
+    fireEvent.keyDown(composerField(), { key: "1" });
     expect(actions.answer).not.toHaveBeenCalled();
     expect(actions.interrupt).not.toHaveBeenCalled();
-    expect(composer()).toHaveValue("１");
+    expect(composerField()).toHaveValue("１");
   });
 
   it("compose from an option of a question as well, clicked or come to", () => {
@@ -271,7 +259,7 @@ describe("an input method's keys while a card has the keyboard", () => {
     expect(option).toBeChecked();
     expect(keysOn()).toBe(option);
     compose("a", "あ");
-    expect(keysOn()).toBe(composer());
+    expect(keysOn()).toBe(composerField());
   });
 
   it("are not asked for while the card's words are being selected", () => {
@@ -350,7 +338,7 @@ describe("a question's keys", () => {
     expect(box("two-B")).not.toBeChecked();
     press(" ");
     expect(box("two-B")).toBeChecked();
-    expect(composer()).toHaveValue("");
+    expect(composerField()).toHaveValue("");
   });
 
   it("draw the digit on each row, and the send key on the answer", () => {

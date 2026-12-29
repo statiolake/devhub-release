@@ -6,6 +6,7 @@
  * in git: `u` undoes it.
  */
 
+import { uncoded } from "../../../model/vimErrors";
 import type { LineSpan } from "../lineSpans";
 import type { LineChange } from "../../../model/lineDiff";
 import type { ChangeContext } from "../context";
@@ -20,11 +21,11 @@ export function putBackIn(
   const changes = changesOr(ctx);
   if (changes === undefined) return;
   const back = new Set<LineChange>();
-  for (const { start, end } of spans)
-    for (const change of changesIn(changes, start, end)) back.add(change);
+  for (const span of spans)
+    for (const change of changesIn(changes, span)) back.add(change);
   if (back.size === 0) {
     ctx.error(
-      "E: この行に Git の変更はありません。]c で次の変更へ移動できます",
+      uncoded("この行に Git の変更はありません。]c で次の変更へ移動できます"),
     );
     return;
   }

@@ -1,8 +1,16 @@
+import {
+	EACH_HANDED,
+	NO_OWN_BROWSER,
+	SSH_GRANT_OFF_SAYS,
+} from "../../model/grants.js";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { guiAgentInstructions } from "./conversation/linkInstructions.js";
+import {
+	guiAgentInstructions,
+	PAGES_LOOKED_AT,
+} from "./conversation/linkInstructions.js";
 import { parseTellArguments } from "../cli/tell/command.js";
 import {
 	DEVHUB_SKILLS,
@@ -145,9 +153,9 @@ describe("the /devhub skill", () => {
 		// to a screenshot first, and a finished deliverable's screenshots the
 		// first use named.
 		expect(text).toContain(
-			"**Web ページやローカルの開発サーバーを見る・スクリーンショットを撮るには、これを使う。**",
+			`**${PAGES_LOOKED_AT}・スクリーンショットを撮るには、これを使う。**`,
 		);
-		expect(text).toContain("Playwright や puppeteer を入れない");
+		expect(text).toContain(NO_OWN_BROWSER);
 		expect(text).toMatch(
 			/description: 成果物のスクリーンショットを撮りたいとき.*ローカルの開発サーバー.*Playwright・puppeteer・ヘッドレスブラウザを入れたり使ったり/u,
 		);
@@ -230,9 +238,7 @@ describe("the /devhub skill", () => {
 		expect(member).toContain(
 			"成果物のスクリーンショットを撮りたいとき: 見た目のある成果物 (UI や Web ページの変更) が完成したら、報告にスクリーンショットを添える。",
 		);
-		expect(member).toContain(
-			"Playwright・puppeteer・ヘッドレスブラウザ、自分で書いたブラウザのスクリプトは使わない",
-		);
+		expect(member).toContain(NO_OWN_BROWSER);
 		expect(devhubSkillText(skill.cli)).toContain(
 			"ブラウザは /devhub-browser (成果物のスクリーンショットを撮る、Web ページやローカルの開発サーバーを見る・試す。Playwright・puppeteer・ヘッドレスブラウザは使わない)",
 		);
@@ -317,7 +323,7 @@ describe("the /devhub skill's secrets for programs", () => {
 		expect(text).toContain("鍵のパスフレーズは ssh には決して渡らない");
 		expect(text).toContain("パスワードの承認は覚えられず");
 		expect(text).toContain("「SSH を使う」の許可が要る");
-		expect(text).toContain('DevHub: no "SSH" grant');
+		expect(text).toContain(SSH_GRANT_OFF_SAYS);
 		expect(text).toContain("IdentityAgent");
 	});
 
@@ -329,7 +335,7 @@ describe("the /devhub skill's secrets for programs", () => {
 		expect(text).toContain("-H @-");
 		expect(text).toContain("[secrets] for_agents");
 		expect(text).toContain("値は引数に入れない");
-		expect(text).toContain("実行のたびにマスターが承認する");
+		expect(text).toContain(EACH_HANDED);
 	});
 
 	it("says what a refusal means and how the grant is asked for", () => {

@@ -62,6 +62,14 @@ const ok = (result, what) => {
   return result.out;
 };
 
+/** One act of `pane-test`, a program outside DevHub, answered in JSON. */
+const told = (words) =>
+  devhub(["--tell", "--json", "--as", "pane-test", ...words]);
+
+/** The panes of the Workspace's tab, as `pane list` has them. */
+const listed = async (what) =>
+  JSON.parse(ok(await told(["pane", "list", ...WS]), what));
+
 /** The question waiting for the person, by its id, once there is one. */
 async function question(what) {
   let asked;
@@ -109,37 +117,12 @@ try {
   await until("the panes are listed", async () =>
     ok(await outside("pane", "list"), "pane list"),
   );
-  const before = JSON.parse(
-    ok(
-      await devhub([
-        "--tell",
-        "--json",
-        "--as",
-        "pane-test",
-        "pane",
-        "list",
-        ...WS,
-      ]),
-      "pane list --json",
-    ),
-  );
+  const before = await listed("pane list --json");
   console.log("panes:", JSON.stringify(before));
 
   // A pane of its own: split, type, Return, wait, read.
   const split = JSON.parse(
-    ok(
-      await devhub([
-        "--tell",
-        "--json",
-        "--as",
-        "pane-test",
-        "pane",
-        "split",
-        "right",
-        ...WS,
-      ]),
-      "pane split right",
-    ),
+    ok(await told(["pane", "split", "right", ...WS]), "pane split right"),
   );
   const mine = split.pane;
   assert.match(mine, /^r[a-z0-9]{8}$/, `a page id: ${JSON.stringify(split)}`);
@@ -168,7 +151,7 @@ try {
   assert.match(
     ran,
     /^ran\n\[終了 3\]\n$/,
-    `term run's output and status: ${JSON.stringify(ran.out)}`,
+    `term run's output and status: ${JSON.stringify(ran)}`,
   );
 
   // Return in the person's pane asks the person; no process gives their
@@ -197,11 +180,7 @@ try {
   // A tab nobody has looked at: its strip says what its program titles it.
   const unseen = JSON.parse(
     await allowed(
-      devhub([
-        "--tell",
-        "--json",
-        "--as",
-        "pane-test",
+      told([
         "pane",
         "tab",
         "new",
@@ -247,11 +226,7 @@ try {
   // by its place's close.
   const placed = JSON.parse(
     ok(
-      await devhub([
-        "--tell",
-        "--json",
-        "--as",
-        "pane-test",
+      await told([
         "pane",
         "split",
         "right",
@@ -266,20 +241,7 @@ try {
       "pane split right --kind agent",
     ),
   ).pane;
-  const withAgent = JSON.parse(
-    ok(
-      await devhub([
-        "--tell",
-        "--json",
-        "--as",
-        "pane-test",
-        "pane",
-        "list",
-        ...WS,
-      ]),
-      "pane list with the Agent",
-    ),
-  );
+  const withAgent = await listed("pane list with the Agent");
   const agentPane = withAgent.panes.find((one) => one.id === placed);
   assert.equal(
     agentPane?.kind,

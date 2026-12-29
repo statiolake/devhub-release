@@ -3,17 +3,19 @@
  * each is without the person's own.
  */
 
+import { sequenceId } from "../model/keySequence";
+import { SETTINGS_FILE_NAME } from "../model/workspaceSettings";
 import { sameList } from "../model/sameList";
 import { useEffect, useState } from "react";
 import {
   type CommandDefinition,
   NEEDS_PHRASE,
-  COMMANDS,
+  commandById,
 } from "../model/commands";
 import type { Config } from "../model/config";
 import { listEdits } from "../model/settingsChange";
 import { keyLineName } from "../model/keyLineName";
-import { displayKeys, hostPlatform } from "../model/keyNotation";
+import { displayKeys, hostPlatform, NO_KEYS } from "../model/keyNotation";
 import {
   type Binding,
   checkKeybindings,
@@ -26,7 +28,14 @@ import {
   resetLine,
   lineText,
 } from "../model/keybindings";
-import { type Key, printKeys, readKey } from "../model/vimKeys";
+import {
+  type Key,
+  type KeyInput,
+  keyParts,
+  NAVIGATION_SAID,
+  printKeys,
+  readKey,
+} from "../model/vimKeys";
 import type { SettingsPartProps } from "./SettingRow";
 import {
   Form,
@@ -37,20 +46,22 @@ import {
   WideRow,
 } from "./controls";
 import { spelled } from "../model/tomlPath";
-import { takesOneKey } from "../model/pagePlaces";
+import { optionIsMeta, takesOneKey } from "../model/pagePlaces";
+import { isChord, typesCharacter } from "../model/keyPress";
+import { US_ONLY } from "../shell/surfaces/baseKeys";
 
 const definitionOf = (line: KeyLine): CommandDefinition | undefined =>
-  COMMANDS.find((one) => one.id === line.command);
+  commandById(line.command);
 
 /** The heading a line is under: its first place; what is no command of DevHub's has one of its own among what works everywhere. */
 function headingOf(line: KeyLine): string {
   const place = line.places[0] ?? "global";
   return place === "global" && definitionOf(line) === undefined
-    ? "どこでも: ペーンの操作、拡張機能や自分のコマンド"
+    ? `${PLACE_NAMES[place]}: ペーンの操作、拡張機能や自分のコマンド`
     : PLACE_NAMES[place];
 }
 
-const bindingId = (b: { keys: readonly Key[]; place: string }) =>
+const bindingId = (b: Pick<Binding, "keys" | "place">) =>
   `${b.place}\u0000${printKeys(b.keys)}`;
 
 /** Whether a line is bound to exactly what DevHub ships it bound to. */
@@ -74,17 +85,49 @@ function keysOf(
   return [...at].map(([keys, on]) =>
     on.length === places.length && on.every((one) => places.includes(one))
       ? keys
-      : `${keys}（${on.map((one) => PLACE_NAMES[one]).join("、")}）`,
+      : `${keys}（${on.map((one) => `「${PLACE_NAMES[one]}」`).join("、")}）`,
   );
+}
+
+/**
+ * What a press is recorded as for a line of `places`: the key as those places
+ * read it, or why it can be no key there; undefined while it is none (a
+ * modifier on its own). Where Option types, a key it changes nothing of
+ * (Return, any on Windows and Linux) would be recorded, and work, as that key
+ * without it.
+ */
+function pressed(
+  event: KeyInput,
+  places: readonly BindingPlace[],
+): { readonly key: Key } | { readonly refused: string } | undefined {
+  const meta = places.every(optionIsMeta);
+  const read = readKey(event, meta, US_ONLY);
+  if (read.kind !== "key") return undefined;
+  const lost =
+    event.altKey &&
+    !keyParts(read.key).modifiers.has("M") &&
+    (!typesCharacter(event.key) || hostPlatform() !== "mac");
+  if (!lost) return { key: read.key };
+  const wanted = readKey(event, true, US_ONLY);
+  const said = displayKeys(
+    describeKeys([wanted.kind === "key" ? wanted.key : read.key]),
+  );
+  const option = hostPlatform() === "mac" ? "Option" : "Alt";
+  return {
+    refused: `${said} は割り当てられません。${places
+      .map((one) => `「${PLACE_NAMES[one]}」`)
+      .join(
+        "",
+      )}では、${option} との組み合わせとして届くのは${NAVIGATION_SAID} だけです。別のキーを押してください。`,
+  };
 }
 
 /**
  * One row: the line, its keys, and the three things that can be done to it.
  *
- * Recording is keypresses, not typing: each key down is read by the same
- * reader main's layer and the Editor use (`model/vimKeys.ts`' `readKey`),
- * so what is recorded is what will match; Return ends the sequence and
- * Escape abandons it. Where one key is all there can be (a picker, a field),
+ * Recording is keypresses, not typing: each key down is read as the line's
+ * places read it (`pressed`), so what is recorded is what will match; Return
+ * alone ends the sequence and Escape abandons it. Where one key is all there can be (a picker, a field),
  * the first is the whole, Return too. A modifier on its own is no key. Main is told while it
  * records (`onRecording`): else main's layer, which is in front of every
  * page, would take the prefix and run the chord that was to be recorded.
@@ -108,7 +151,8 @@ function KeyboardRow({
   const [recorded, setRecorded] = useState<readonly Key[] | undefined>(
     undefined,
   );
-  const [conflict, setConflict] = useState<string | undefined>(undefined);
+  /** What the last press came to that the row does not show: the keys were another's, or can be none here. */
+  const [note, setNote] = useState<string | undefined>(undefined);
   const said = keyLineName(line.command, line.args);
   const { name } = said;
   const needs = definitionOf(line)?.needs;
@@ -123,13 +167,20 @@ function KeyboardRow({
     };
   }, [recording, onRecording]);
 
+  /** Ends a recording with nothing recorded, and what was said to it. */
+  const leave = () => {
+    if (!recording) return;
+    setRecorded(undefined);
+    setNote(undefined);
+  };
+
   const save = (keys: readonly Key[]) => {
     setRecorded(undefined);
     const owner = takenBy(keys);
     // Said before the save, not after it: taking keys from another
     // command is a real thing to want, and also the mistake this
     // control makes easiest.
-    setConflict(
+    setNote(
       owner !== undefined
         ? `${displayKeys(describeKeys(keys))} は「${owner}」に割り当てられていました。これからはこちらに割り当てます。`
         : undefined,
@@ -171,33 +222,34 @@ function KeyboardRow({
             className={`mac-button keyboard-record${recording ? " is-recording" : ""}`}
             aria-label={`${name} のキーを変更`}
             onClick={() => {
-              setConflict(undefined);
+              setNote(undefined);
               setRecorded([]);
             }}
-            onBlur={() => {
-              setRecorded(undefined);
-            }}
+            onBlur={leave}
             onKeyDown={(event) => {
               if (recorded === undefined) return;
               event.preventDefault();
+              // A key held is one key, and the Return that began it, held,
+              // does not end it.
+              if (event.repeat) return;
               if (event.code === "Escape") {
-                setRecorded(undefined);
+                leave();
                 return;
               }
-              if (
-                !single &&
-                event.key === "Enter" &&
-                !event.metaKey &&
-                !event.ctrlKey
-              ) {
-                if (recorded.length === 0) setRecorded(undefined);
+              if (!single && event.key === "Enter" && !isChord(event)) {
+                if (recorded.length === 0) leave();
                 else save(recorded);
                 return;
               }
-              const read = readKey(event, false, { base: () => undefined });
-              if (read.kind !== "key") return;
-              if (single) save([read.key]);
-              else setRecorded([...recorded, read.key]);
+              const press = pressed(event.nativeEvent, line.places);
+              if (press === undefined) return;
+              if ("refused" in press) {
+                setNote(press.refused);
+                return;
+              }
+              setNote(undefined);
+              if (single) save([press.key]);
+              else setRecorded([...recorded, press.key]);
             }}
           >
             <span className="keyboard-keys">
@@ -208,12 +260,12 @@ function KeyboardRow({
                     ? "キーを押して Return…"
                     : `${displayKeys(describeKeys(recorded))}…（Return で確定）`
                 : bound.length === 0
-                  ? "未割り当て"
+                  ? NO_KEYS
                   : bound.map((one) => <span key={one}>{one}</span>)}
             </span>
           </button>
         </div>
-        {conflict ? <p className="mac-field-note">{conflict}</p> : null}
+        {note ? <p className="mac-field-note">{note}</p> : null}
       </div>
     </Row>
   );
@@ -272,7 +324,7 @@ export function KeyboardSection({
           heading={heading}
           note={
             index === 0
-              ? "記録したキーは、見出しの場所で効く。エディタの各モードがはじめから持つキーはエディタだけが読むので、ここには並ばない。変えるときは settings.toml の `[[keybindings]]` に書く。"
+              ? `記録したキーは、見出しの場所で効く。エディタの各モードがはじめから持つキーはエディタだけが読むので、ここには並ばない。変えるときは ${SETTINGS_FILE_NAME} の \`[[keybindings]]\` に書く。`
               : undefined
           }
         >
@@ -289,7 +341,7 @@ export function KeyboardSection({
                       one.bindings.some(
                         (b) =>
                           line.places.includes(b.place) &&
-                          printKeys(b.keys) === printKeys(keys),
+                          sequenceId(b.keys) === sequenceId(keys),
                       ),
                   );
                   return owner === undefined

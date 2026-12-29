@@ -47,7 +47,7 @@ function format(server: Server) {
     run(ctx, targets) {
       const first = targets[0];
       const top =
-        first.type === "char" ? first.range.startLineNumber : first.startLine;
+        first.type === "char" ? first.range.startLineNumber : first.lines.start;
       const end = ctx.buffer.getLineMaxColumn(top);
       ctx.edit(
         {
@@ -61,7 +61,7 @@ function format(server: Server) {
       const lines = targets.flatMap((t) => {
         if (t.type === "char") return [t.range.startLineNumber];
         const out: number[] = [];
-        for (let l = t.startLine; l <= t.endLine; l++) out.push(l);
+        for (let l = t.lines.start; l <= t.lines.end; l++) out.push(l);
         return out;
       });
       ctx.awaitResult(
@@ -222,7 +222,7 @@ describe("a waiting command", () => {
     expect(server.last().cancelled).toBe(1);
     expect(v.engine.waiting).toBe(false);
     expect(said(v)).toBe(
-      "E: fake-ls が textDocument/formatting に 30 秒以内に応答しませんでした (待機中に入力した 1 個のキーを破棄しました)",
+      "fake-ls が textDocument/formatting に 30 秒以内に応答しませんでした (待機中に入力した 1 個のキーを破棄しました)",
     );
     expect(v.clock.waits).toEqual([]);
   });
@@ -247,7 +247,7 @@ describe("a waiting command", () => {
       () => v.cursors,
     );
     await server.last<string>().answer("> ");
-    expect(said(v)).toBe("E: fake-ls を待つ間にバッファが変更されました");
+    expect(said(v)).toBe("fake-ls を待つ間にバッファが変更されました");
     v.is("|a!\nB");
   });
 
@@ -323,7 +323,7 @@ describe("a waiting command", () => {
     const { v, server } = waitingVim("|a\nb");
     v.keys("=j");
     await server.last<string>().fail("no formatter for this file");
-    expect(said(v)).toBe("E: fake-ls: no formatter for this file");
+    expect(said(v)).toBe("fake-ls: no formatter for this file");
     expect(v.engine.lastFailed).toBe(true);
     expect(v.engine.waiting).toBe(false);
   });
@@ -342,6 +342,23 @@ describe("a waiting command", () => {
     });
     await server.last<string>().answer("");
     v.is("|a!\nb");
+  });
+
+  it("types an IME's commit once, after the answer, in insert mode", async () => {
+    const server = new Server();
+    const v = vim("|a", {
+      entries: [format(server)],
+      bindings: [
+        { keys: "<C-g>", in: "insert", command: "keys", args: ["<C-o>=="] },
+      ],
+    });
+    v.keys("i<C-g>");
+    expect(v.engine.waiting).toBe(true);
+    expect(v.engine.typesText).toBe(false);
+    v.commit("あ");
+    v.is("|a!");
+    await server.last<string>().answer("");
+    v.is("あ|a!");
   });
 
   it("a held : opens the command line, the held keys typing it", async () => {
@@ -432,7 +449,7 @@ describe("repeating and replaying", () => {
     await server.last<string>().fail("down");
     expect(server.requests).toHaveLength(2);
     expect(said(v)).toBe(
-      "E: fake-ls: down (待機中に入力した 1 個のキーを破棄しました)",
+      "fake-ls: down (待機中に入力した 1 個のキーを破棄しました)",
     );
     // the macro's `j` did not run
     expect(v.cursors.cursors[0].head.lineNumber).toBe(1);
@@ -475,11 +492,11 @@ describe("where it may not wait", () => {
   it(":normal and :g/x/normal refuse", () => {
     const { v, server } = waitingVim("|ax\nb");
     v.keys(":normal =j<CR>");
-    expect(said(v)).toBe(CANNOT_WAIT);
+    expect(said(v)).toBe(CANNOT_WAIT.words);
     expect(server.last().cancelled).toBe(1);
     expect(v.engine.waiting).toBe(false);
     v.keys(":g/x/normal =j<CR>");
-    expect(said(v)).toBe(CANNOT_WAIT);
+    expect(said(v)).toBe(CANNOT_WAIT.words);
     expect(v.engine.waiting).toBe(false);
   });
 
@@ -497,7 +514,7 @@ describe("where it may not wait", () => {
     await server.last<string>().answer("again");
     v.is("|b");
     v.keys(":g/b/lspwait<CR>");
-    expect(said(v)).toBe(CANNOT_WAIT);
+    expect(said(v)).toBe(CANNOT_WAIT.words);
   });
 
   it("a macro's ex line waits and goes on", async () => {

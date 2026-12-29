@@ -36,6 +36,7 @@ import {
 } from "./usageReaders.js";
 import { Refusal } from "../../model/refusal.js";
 import { type LineProcess, ProcessEnded } from "../process/lineProcess.js";
+import { wrong } from "../../model/fake.testKit.js";
 
 // ---------------------------------------------------------------------------
 // Scripted CLIs.
@@ -207,7 +208,7 @@ function codex(
 }
 
 function profile(
-	kind: "claude" | "codex",
+	kind: ConfiguredAgentProfile["kind"],
 	display_name = kind === "claude" ? "Claude" : "Codex",
 ): ConfiguredAgentProfile {
 	return {
@@ -717,8 +718,7 @@ describe("decoding a usage reading", () => {
 	});
 
 	it("refuses a Claude answer in any other shape, saying where", () => {
-		const bad = (payload: object) => () =>
-			decodeUsage(payload as never, "2.1.0");
+		const bad = (payload: object) => () => decodeUsage(wrong(payload), "2.1.0");
 		expect(bad({ rate_limits: {} })).toThrow(ProtocolMismatch);
 		expect(bad({ rate_limits: {} })).toThrow(
 			/rate_limits_available: expected a boolean/u,
@@ -944,7 +944,7 @@ describe("the background usage readers", () => {
 	it("read each kind once, with its first profile", async () => {
 		const h = harness({
 			profiles: [
-				profile("cursor" as never),
+				profile("cursor"),
 				profile("claude", "First"),
 				profile("claude", "Second"),
 				profile("codex"),

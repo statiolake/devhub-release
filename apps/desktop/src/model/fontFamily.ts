@@ -2,7 +2,7 @@
  * The one rule for a terminal font family.
  *
  * Three places have an opinion about this value — the config loader that reads
- * `config.toml`, the appearance projection the shell renders from, and the
+ * `settings.toml`, the appearance projection the shell renders from, and the
  * field in the Settings window someone types into. When each states the rule in
  * its own words they drift, and the first symptom is a value one of them
  * accepts and another refuses, with a message that names neither.
@@ -18,6 +18,7 @@
  * through TOML.
  */
 
+import { textLength } from "./textLimits.js";
 import { hasControlCharacter } from "./controlCharacters.js";
 
 /**
@@ -32,7 +33,7 @@ export const MAX_FONT_FAMILY_LENGTH = 128;
 export function isValidFontFamily(value: string): boolean {
   return (
     value.trim().length > 0 &&
-    [...value].length <= MAX_FONT_FAMILY_LENGTH &&
+    textLength(value) <= MAX_FONT_FAMILY_LENGTH &&
     !hasControlCharacter(value)
   );
 }
@@ -53,12 +54,16 @@ export interface MonospaceFont {
   readonly lineHeight: number;
 }
 
-/** The monospace font every page wears: the terminal panes' own. */
-export const monospaceFontOf = (appearance: {
+/** The terminal panes' font as every window has it. */
+export interface TerminalFont {
   readonly terminalFontFamily: string;
+  /** `[appearance] terminal_font_size`, unzoomed: the zoom is `terminalZoom`. */
   readonly terminalFontSize: number;
   readonly terminalLineHeight: number;
-}): MonospaceFont => ({
+}
+
+/** The monospace font every page wears: the terminal panes' own. */
+export const monospaceFontOf = (appearance: TerminalFont): MonospaceFont => ({
   family: appearance.terminalFontFamily,
   size: appearance.terminalFontSize,
   lineHeight: appearance.terminalLineHeight,

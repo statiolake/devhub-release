@@ -9,7 +9,8 @@
  * (`Refusal`). Pure.
  */
 
-import { isWhole } from "./jsonValue.js";
+import { moreThanOnce } from "./commandLine.js";
+import { isWhole } from "./wholeNumber.js";
 import { isOneOf } from "./oneOf.js";
 import { numberTyped } from "./numberTyped.js";
 import { splitList } from "./argumentWords.js";
@@ -29,7 +30,7 @@ import { AGENT_NAME_PROBLEMS, agentNameProblem } from "./agentName.js";
 import type { FlagParameter, Parameter, Signature } from "./commandLine.js";
 import { readRaised } from "./raised.js";
 import { GateTermError, parseGateTerm, type GateTerm } from "./gateTerms.js";
-import { parseNodeRef, type NodeRef } from "./plan.js";
+import { type ExpectationFields, parseNodeRef, type NodeRef } from "./plan.js";
 import type { Schema } from "./schema.js";
 import { Refusal } from "./refusal.js";
 import type { LabelledLinks } from "./escalationChecks.js";
@@ -221,14 +222,23 @@ export function gateId(text: string): GateId {
   return id;
 }
 
+/** An argument of `spelled` that names `what` and does not read: `said`, and `list` says them all. */
+const wantsNumber = (
+  spelled: string,
+  what: string,
+  said: string,
+  list: string,
+): Refusal =>
+  new Refusal(
+    `${spelled} には${what}の番号を渡してください (${JSON.stringify(said)} ではなく。番号は ${list} で見られます)。`,
+  );
+
 /** A trouble's number, as `trouble <verb>` takes it. */
 export function typedTroubleId(verb: string): ReadsText<TroubleId> {
   return (text) => {
     const id = readRaised(text, "trouble")?.id;
     if (id === undefined)
-      throw new Refusal(
-        `trouble ${verb} には困りごとの番号を渡してください (${JSON.stringify(text)} ではなく。番号は trouble list で見られます)。`,
-      );
+      throw wantsNumber(`trouble ${verb}`, "困りごと", text, "trouble list");
     return id;
   };
 }
@@ -238,9 +248,7 @@ export function memoryLine(verb: string): ReadsText<number> {
   return (text) => {
     const n = Number(text);
     if (!isWhole(n, 1))
-      throw new Refusal(
-        `memory ${verb} には記憶の行の番号を渡してください (${JSON.stringify(text)} ではなく。番号は memory show で見られます)。`,
-      );
+      throw wantsNumber(`memory ${verb}`, "記憶の行", text, "memory show");
     return n;
   };
 }
@@ -285,10 +293,12 @@ export function priorityValue(text: string): number {
 }
 
 /** `3d` (from when the gate is armed) or `2026-11-20T09:00`. */
-export function expectation(
-  text: string,
-): { readonly expectMs: number } | { readonly expectAt: number } {
+export function expectation(text: string): ExpectationFields {
   const ms = parseInterval(text);
+  if (ms === 0)
+    throw new Refusal(
+      `--expect の期間は 0 より長くしてください (90m、2h、3d)。${JSON.stringify(text)} は 0 になり、ゲートが有効になったとたんに予定を過ぎます。`,
+    );
   if (ms !== undefined) return { expectMs: ms };
   try {
     return { expectAt: isoTime(text, "--expect") };
@@ -356,14 +366,15 @@ export const links: GathersTexts<LabelledLinks> = (texts) => {
   };
 };
 
+/** A file to attach, named where the command is typed. */
+export interface AttachedPath {
+  readonly kind: "path";
+  readonly path: string;
+  readonly caption?: string;
+}
+
 /** Files, each `PATH[=CAPTION]`, as typed (made absolute later). */
-export const attachments: GathersTexts<
-  readonly {
-    readonly kind: "path";
-    readonly path: string;
-    readonly caption?: string;
-  }[]
-> = (texts) =>
+export const attachments: GathersTexts<readonly AttachedPath[]> = (texts) =>
   texts.map((text) => {
     const equals = text.indexOf("=");
     const path = equals < 0 ? text : text.slice(0, equals);
@@ -402,9 +413,7 @@ export const metaPairs: GathersTexts<readonly AgentMetaPair[]> = (texts) => {
     const pair = parseMetaPair(text);
     if (typeof pair === "string") throw new Refusal(pair);
     if (pairs.some((one) => one.key === pair.key))
-      throw new Refusal(
-        `--meta ${pair.key} が 2 回以上あります。1 回にしてください。`,
-      );
+      throw new Refusal(`${moreThanOnce(`--meta ${pair.key}`)}。`);
     pairs.push(pair);
   }
   return pairs;

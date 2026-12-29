@@ -18,7 +18,9 @@
  * Pure but for `node:url` and `node:path`.
  */
 
-import { fencedCode } from "../../model/markdownCode.js";
+import type { DocText } from "./docText.js";
+import { fencedCode, plainMarkdown } from "../../model/markdownCode.js";
+import { rangeEnd, rangeStart } from "../../model/rangeInLine.js";
 import { machineFile } from "../../model/workspaceFile.js";
 import { hoverSections } from "../../model/languageRequests.js";
 import { valueShown } from "../../model/jsonValue.js";
@@ -30,7 +32,6 @@ import {
   RpcError,
   SEMANTIC_TOKEN_MODIFIERS,
   SEMANTIC_TOKEN_TYPES,
-  type PathMountWire,
 } from "../../ipc/extensionHost.js";
 import { posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -66,6 +67,7 @@ import type {
   Range,
   TextEdit,
 } from "../../../../../packages/extension-api/devhub.js";
+import type { ContainerMount } from "../../main/runtime/dockerJson.js";
 import { pathMapFromMounts, type PathMap } from "../../main/runtime/pathMap.js";
 import {
   CodeActionTriggerKind,
@@ -82,16 +84,14 @@ import {
 } from "vscode-languageserver-protocol/node";
 import { ResponseError } from "./connection.js";
 import { methodOf } from "./features.js";
+import type {
+  Position,
+  Range as ProtocolRange,
+} from "vscode-languageserver-protocol/node";
 
-export interface LspPosition {
-  readonly line: number;
-  readonly character: number;
-}
+export type LspPosition = Readonly<Position>;
 
-export interface LspRange {
-  readonly start: LspPosition;
-  readonly end: LspPosition;
-}
+export type LspRange = { readonly [end in keyof ProtocolRange]: LspPosition };
 
 export function toLspPosition(pos: Pos): LspPosition {
   return { line: pos.lineNumber - 1, character: pos.column - 1 };
@@ -99,11 +99,8 @@ export function toLspPosition(pos: Pos): LspPosition {
 
 export function toLspRange(range: Range): LspRange {
   return {
-    start: {
-      line: range.startLineNumber - 1,
-      character: range.startColumn - 1,
-    },
-    end: { line: range.endLineNumber - 1, character: range.endColumn - 1 },
+    start: toLspPosition(rangeStart(range)),
+    end: toLspPosition(rangeEnd(range)),
   };
 }
 
@@ -164,7 +161,7 @@ export interface Paths {
 }
 
 /** `mounts` `null`: the toolchain is the machine. */
-export function pathsOf(mounts: readonly PathMountWire[] | null): Paths {
+export function pathsOf(mounts: readonly ContainerMount[] | null): Paths {
   if (mounts === null) {
     return {
       toServer: (file) => file.path,
@@ -180,7 +177,7 @@ export function pathsOf(mounts: readonly PathMountWire[] | null): Paths {
       const machine = map.toMachine(path);
       return machine === undefined
         ? { on: "toolchain", path }
-        : { on: "machine", path: machine };
+        : machineFile(machine);
     },
     machineToServer: (path) => map.toToolchain(path),
   };
@@ -190,9 +187,8 @@ export function pathToUri(path: string): string {
   return pathToFileURL(path).href;
 }
 
-/** A `file:` URI's path; `undefined` for any other scheme. */
+/** A `file:` URI's path; `undefined` for any other scheme, which Node refuses. */
 export function uriToPath(uri: string): string | undefined {
-  if (!uri.startsWith("file:")) return undefined;
   try {
     return posix.normalize(fileURLToPath(uri));
   } catch {
@@ -216,6 +212,9 @@ const TAGS: Readonly<Record<LspDiagnosticTag, DiagnosticTag>> = {
   [LspDiagnosticTag.Unnecessary]: "unnecessary",
   [LspDiagnosticTag.Deprecated]: "deprecated",
 };
+
+/** How DevHub takes a text of a server's, the best first. */
+const TEXT_FORMATS = ["markdown", "plaintext"] as const;
 
 /**
  * What this client tells a server it does: `utf-16` alone, no snippets
@@ -255,7 +254,7 @@ export const CLIENT_CAPABILITIES: ClientCapabilities = {
       dynamicRegistration: true,
       completionItem: {
         snippetSupport: false,
-        documentationFormat: ["markdown", "plaintext"],
+        documentationFormat: [...TEXT_FORMATS],
         insertReplaceSupport: false,
         deprecatedSupport: true,
         resolveSupport: {
@@ -266,7 +265,7 @@ export const CLIENT_CAPABILITIES: ClientCapabilities = {
     },
     hover: {
       dynamicRegistration: true,
-      contentFormat: ["markdown", "plaintext"],
+      contentFormat: [...TEXT_FORMATS],
     },
     inlineCompletion: { dynamicRegistration: true },
     semanticTokens: {
@@ -283,7 +282,7 @@ export const CLIENT_CAPABILITIES: ClientCapabilities = {
     signatureHelp: {
       dynamicRegistration: true,
       signatureInformation: {
-        documentationFormat: ["markdown", "plaintext"],
+        documentationFormat: [...TEXT_FORMATS],
         parameterInformation: { labelOffsetSupport: true },
         activeParameterSupport: true,
       },
@@ -352,7 +351,7 @@ export function clientCapabilitiesWithout(
 export type VersionOf = (file: FileRef) => number | undefined;
 
 /** What an exchange has of the document and its server (`LanguageServer.request`). */
-export interface Asking {
+export interface Asking extends Pick<DocText, "textIn" | "wordAt"> {
   readonly uri: string;
   /** The document's version, which an inline completion names. */
   readonly version: number;
@@ -361,10 +360,6 @@ export interface Asking {
   readonly paths: Paths;
   /** The versions the server has now of the documents open in it: taken before asking for an edit. */
   versions(): VersionOf;
-  /** The document's text in a range, for a prepareRename that gives none. */
-  textIn(range: Range): string;
-  /** The word at a position, for prepareRename's `defaultBehavior`. */
-  wordAt(pos: Pos): { range: Range; text: string } | null;
   /** The server's semantic token legend, when it has one. */
   legend(): SemanticLegend | undefined;
   /** Send `method` and wait for the server's own answer. */
@@ -394,9 +389,9 @@ async function locationsAt(
   return locationsOf(await ask(atPos(at, by)), by.paths);
 }
 
-/** Formatting's options, as the page sends them (the buffer's 'shiftwidth' and 'expandtab'). */
+/** Formatting's options, as the protocol names them: its `tabSize` is one indent's width. */
 function formatting(at: Indentation) {
-  return { tabSize: at.tabSize, insertSpaces: at.insertSpaces };
+  return { tabSize: at.indentSize, insertSpaces: at.insertSpaces };
 }
 
 const EXCHANGES: { readonly [F in RequestFeature]: Exchange<F> } = {
@@ -556,11 +551,7 @@ function overlaps(value: unknown, range: LspRange): boolean {
  * DevHub asks for none of, is its plain text (`snippetText`).
  */
 function inlineCompletionsOf(result: unknown): InlineCompletions {
-  const items = Array.isArray(result)
-    ? result
-    : isRecord(result)
-      ? list(result["items"], "inline completion items")
-      : [];
+  const items = itemsOf(result, "inline completion items");
   return {
     items: items.map((item) => {
       if (!isRecord(item))
@@ -587,16 +578,7 @@ function inlineCompletionsOf(result: unknown): InlineCompletions {
           ? { range: fromLspRange(item["range"]) }
           : {}),
         ...(isRecord(command) && typeof command["command"] === "string"
-          ? {
-              command: {
-                title:
-                  typeof command["title"] === "string" ? command["title"] : "",
-                command: command["command"],
-                ...(Array.isArray(command["arguments"])
-                  ? { arguments: command["arguments"] }
-                  : {}),
-              },
-            }
+          ? { command: commandOf(command) }
           : {}),
         ...(typeof item["filterText"] === "string"
           ? { filterText: item["filterText"] }
@@ -689,6 +671,12 @@ function list(value: unknown, what: string): readonly unknown[] {
   return value;
 }
 
+/** The items of an answer that is a list of them or an object holding one (`items`). */
+function itemsOf(result: unknown, what: string): readonly unknown[] {
+  if (Array.isArray(result)) return result;
+  return isRecord(result) ? list(result["items"], what) : [];
+}
+
 function locationsOf(result: unknown, paths: Paths): Location[] {
   const many = result === null ? [] : Array.isArray(result) ? result : [result];
   return many.map((one) => {
@@ -721,7 +709,7 @@ export function markdownOf(contents: unknown): string {
     )
       return contents["kind"] === "markdown"
         ? contents["value"]
-        : plainAsMarkdown(contents["value"]);
+        : plainMarkdown(contents["value"]);
     if (
       typeof contents["language"] === "string" &&
       typeof contents["value"] === "string"
@@ -731,10 +719,6 @@ export function markdownOf(contents: unknown): string {
   throw new AnswerError(
     `hover contents that are not LSP's: ${valueShown(contents)}`,
   );
-}
-
-function plainAsMarkdown(text: string): string {
-  return text.replace(/[\\`*_{}[\]()#+\-.!<>|]/gu, (c) => `\\${c}`);
 }
 
 function documentationOf(value: unknown): string | undefined {
@@ -1037,11 +1021,7 @@ function documentSymbolsOf(result: unknown): DocumentSymbol[] {
 }
 
 function completionOf(result: unknown): Completion {
-  const items = Array.isArray(result)
-    ? result
-    : isRecord(result)
-      ? list(result["items"], "completion items")
-      : [];
+  const items = itemsOf(result, "completion items");
   const incomplete = isRecord(result) && result["isIncomplete"] === true;
   return { incomplete, items: items.map(completionItemOf) };
 }

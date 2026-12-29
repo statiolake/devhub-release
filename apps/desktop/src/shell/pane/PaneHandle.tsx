@@ -14,6 +14,7 @@
  * menu.
  */
 
+import { IconButton } from "../components/IconButton";
 import { staysIn } from "../window/focusAt";
 import { keepFocus } from "../window/keyboard";
 import type { PageId } from "../../model/pageId";
@@ -23,7 +24,6 @@ import type { PageLook } from "../../model/pageKinds";
 import { GripGlyph } from "../components/GripGlyph";
 import { Glyph } from "../components/sidebar/icons";
 import { openRowMenu, type RowMenuItem } from "../components/sidebar/rowMenu";
-import { named } from "../components/named";
 
 const LAYERS = (
   <LineSign>
@@ -49,13 +49,15 @@ const SHARED = (
     <path d="M6.5 5.5v-1A1.5 1.5 0 0 1 8 3h4A1.5 1.5 0 0 1 13.5 4.5v4A1.5 1.5 0 0 1 12 10h-1" />
   </LineSign>
 );
-/** Broadcast: one source, its waves going out both ways. */
 /** What the mark of a tab typed into as a whole says, wherever it is drawn. */
 export const BROADCASTING =
   "同時入力中: このタブのどのターミナルに入力しても、すべてのターミナルに入力されます";
 /** The same where a press stops it. */
 export const BROADCASTING_STOPS = `${BROADCASTING}。押すと止めます`;
+/** The pane line that stops it. */
+export const STOP_BROADCASTING = ["broadcast", "off"] as const;
 
+/** Broadcast: one source, its waves going out both ways. */
 export function BroadcastGlyph() {
   return (
     <LineSign>
@@ -74,6 +76,8 @@ const UNZOOM = (
     <path d="M13 6.5H9.5V3M3 9.5h3.5V13M9.5 6.5 13 3M6.5 9.5 3 13" />
   </LineSign>
 );
+const DRAG_TO_MOVE = "ドラッグして移動";
+
 const CLOSE = <LineSign>{CLOSE_SIGN}</LineSign>;
 
 /** The glyph of a page: its kind's, the Sidebar's where it has one, or the file tree's. */
@@ -200,19 +204,18 @@ export function PaneHandle({
     words: readonly string[],
     more: Record<string, string | undefined> = {},
   ) => (
-    <button
-      type="button"
-      className="mac-icon-button pane-handle-button"
-      data-size="small"
+    <IconButton
+      small
+      className="pane-handle-button"
+      label={title}
       data-act={name}
-      {...named(title)}
       {...more}
-      onClick={() => {
+      onPress={() => {
         act(words);
       }}
     >
       {glyph}
-    </button>
+    </IconButton>
   );
   return (
     <div
@@ -282,7 +285,7 @@ export function PaneHandle({
             "broadcast",
             BROADCASTING_STOPS,
             <BroadcastGlyph />,
-            ["broadcast", "off"],
+            STOP_BROADCASTING,
             { "data-says": "", "data-tone": "warning", "aria-pressed": "true" },
           )
         : null}
@@ -305,8 +308,8 @@ export function PaneHandle({
         <span
           className="pane-handle-grip"
           role="img"
-          aria-label="ドラッグして移動"
-          title={bound ? "ドラッグして 2 つとも移動" : "ドラッグして移動"}
+          aria-label={DRAG_TO_MOVE}
+          title={bound ? "ドラッグして 2 つとも移動" : DRAG_TO_MOVE}
           onPointerDown={onGrip}
         >
           <GripGlyph />

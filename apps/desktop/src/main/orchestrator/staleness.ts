@@ -1,9 +1,13 @@
 import {
-	gitHubUrlKey,
-	isItemOpen,
-	issueName,
+	type GitHubItem,
+	type GitHubItemId,
+	ITEM_KIND_WORDS,
 	ITEM_STATE_WORDS,
 	type KnownItem,
+	distinctItems,
+	isItemOpen,
+	issueName,
+	itemId,
 } from "../../model/github.js";
 /**
  * Whether an open task may no longer match reality, worked out by DevHub
@@ -18,52 +22,21 @@ import {
  * board shows a quiet chip with the reasons; closing the task is the
  * completion evaluator's (`docs/orchestrator.md`, "Completion").
  *
- * Pure: the facts come in, the reasons go out.
+ * Pure: what was read comes in, what is no longer open goes out.
  */
 
-/** Why a task may be stale. */
-export interface StaleReason {
-	readonly kind: "pr_merged" | "pr_closed" | "issue_closed";
-	/** `acme/app#9`. */
-	readonly ref: string;
-	readonly url: string;
+/** What a task with these links may be stale for now, in link order: its items that are no longer open. */
+export function staleItems(
+	links: readonly GitHubItem[],
+	item: (id: GitHubItemId) => KnownItem | undefined,
+): readonly KnownItem[] {
+	return distinctItems(links).flatMap((link) => {
+		const read = item(itemId(link));
+		return read === undefined || isItemOpen(read.state) ? [] : [read];
+	});
 }
 
-/** Every reason a task with these links may be stale now, in link order. */
-export function staleReasons(
-	links: readonly string[],
-	item: (urlKey: string) => KnownItem | undefined,
-): StaleReason[] {
-	const reasons: StaleReason[] = [];
-	const seen = new Set<string>();
-	for (const link of links) {
-		const key = gitHubUrlKey(link);
-		if (key === undefined || seen.has(key)) continue;
-		seen.add(key);
-		const read = item(key);
-		if (read === undefined || isItemOpen(read.state)) continue;
-		reasons.push({
-			kind:
-				read.kind === "issue"
-					? "issue_closed"
-					: read.state === "merged"
-						? "pr_merged"
-						: "pr_closed",
-			ref: issueName(read),
-			url: link.trim(),
-		});
-	}
-	return reasons;
-}
-
-/** A reason in a line, as the board says it. */
-export function staleWords(reason: StaleReason): string {
-	switch (reason.kind) {
-		case "pr_merged":
-			return `PR ${reason.ref} は${ITEM_STATE_WORDS.merged}`;
-		case "pr_closed":
-			return `PR ${reason.ref} は${ITEM_STATE_WORDS.closed}`;
-		case "issue_closed":
-			return `Issue ${reason.ref} は${ITEM_STATE_WORDS.closed}`;
-	}
+/** One of them in a line, as the board says it. */
+export function staleWords(item: KnownItem): string {
+	return `${ITEM_KIND_WORDS[item.kind]} ${issueName(item)} は${ITEM_STATE_WORDS[item.state]}`;
 }

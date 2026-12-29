@@ -89,10 +89,15 @@ export type NodeBuild =
 const GLIBC_OFFICIAL: readonly [number, number] = [2, 28];
 const GLIBC_OLDEST: readonly [number, number] = [2, 17];
 const MUSL_OLDEST: readonly [number, number, number] = [1, 2, 3];
+/** The first Alpine with `MUSL_OLDEST`. */
+const ALPINE_OLDEST = "3.16";
+
+/** What the name of the x64 build for an old glibc ends with. */
+const OLD_GLIBC_SUFFIX = "-glibc-217";
 
 /** The build every glibc host of `architecture` is given: the manifest's key. */
 export function glibcBuild(architecture: string): string {
-	return `linux-${architecture}${architecture === "x64" ? "-glibc-217" : ""}`;
+	return `linux-${architecture}${architecture === "x64" ? OLD_GLIBC_SUFFIX : ""}`;
 }
 
 /**
@@ -107,14 +112,14 @@ export function nodeBuildFor(architecture: string, libc: HostLibc): NodeBuild {
 		case "glibc": {
 			const [major, minor] = libc.version;
 			const said = `glibc ${String(major)}.${String(minor)}`;
-			const tooOld = (machine: string, needed: readonly number[]) =>
-				`${machine}の ${said} では Node.js が動きません（glibc ${needed.join(".")} 以降が必要です）。`;
+			const tooOld = (on: string, needed: readonly number[]) =>
+				`${on}${said} では Node.js が動きません（glibc ${needed.join(".")} 以降が必要です）。`;
 			if (!numbersAtLeast(libc.version, GLIBC_OLDEST)) {
 				return {
 					kind: "unavailable",
 					reason: {
 						message: `Node needs glibc ${GLIBC_OLDEST.join(".")} or later, and this host has ${said}`,
-						shown: tooOld("このマシン", GLIBC_OLDEST),
+						shown: tooOld("", GLIBC_OLDEST),
 					},
 				};
 			}
@@ -122,7 +127,7 @@ export function nodeBuildFor(architecture: string, libc: HostLibc): NodeBuild {
 				return {
 					kind: "build",
 					platform: glibcBuild(architecture),
-					suffix: "-glibc-217",
+					suffix: OLD_GLIBC_SUFFIX,
 					libraryDirectory: undefined,
 				};
 			}
@@ -133,7 +138,7 @@ export function nodeBuildFor(architecture: string, libc: HostLibc): NodeBuild {
 						message:
 							`Node.js publishes no ${base} build for a glibc older than ${GLIBC_OFFICIAL.join(".")} ` +
 							`(only linux-x64 has one, for glibc ${GLIBC_OLDEST.join(".")}), and this host has ${said}`,
-						shown: tooOld(`このマシン（${base}）`, GLIBC_OFFICIAL),
+						shown: tooOld(`${base} の `, GLIBC_OFFICIAL),
 					},
 				};
 			}
@@ -153,9 +158,9 @@ export function nodeBuildFor(architecture: string, libc: HostLibc): NodeBuild {
 					kind: "unavailable",
 					reason: {
 						message:
-							`Node's musl build needs musl ${MUSL_OLDEST.join(".")} or later (Alpine 3.16), and ` +
+							`Node's musl build needs musl ${MUSL_OLDEST.join(".")} or later (Alpine ${ALPINE_OLDEST}), and ` +
 							`this host has musl ${libc.version.join(".")}`,
-						shown: `このマシンの musl ${libc.version.join(".")} では Node.js が動きません（musl ${MUSL_OLDEST.join(".")} 以降、Alpine なら 3.16 以降が必要です）。`,
+						shown: `musl ${libc.version.join(".")} では Node.js が動きません（musl ${MUSL_OLDEST.join(".")} 以降、Alpine なら ${ALPINE_OLDEST} 以降が必要です）。`,
 					},
 				};
 			}
@@ -175,7 +180,7 @@ export function nodeBuildFor(architecture: string, libc: HostLibc): NodeBuild {
 						"Node runs there (getconf GNU_LIBC_VERSION and ldd --version said " +
 						`${libc.said.length === 0 ? "nothing" : JSON.stringify(libc.said)})`,
 					shown:
-						"このマシンの C ライブラリの種類がわからないため、動く Node.js を選べません（getconf GNU_LIBC_VERSION と ldd --version が答えません）。",
+						"C ライブラリの種類がわからないため、動く Node.js を選べません（getconf GNU_LIBC_VERSION と ldd --version が答えません）。",
 				},
 			};
 	}

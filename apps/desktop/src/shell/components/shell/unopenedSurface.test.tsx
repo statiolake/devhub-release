@@ -7,23 +7,23 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceWire } from "../../../ipc/appShell";
 import { Unavailable } from "./SurfaceViewport";
+import { workspaceRow, rootedAt } from "../../../ipc/appShell.testKit";
+import { sshHost } from "../../../model/location";
 
-const WORKSPACE = {
-  id: "workspace-1",
-  label: "api",
-  root: "/srv/api",
-  displayRoot: "/srv/api",
-  location: { kind: "ssh", host: "build.example.com" },
-  close: { kind: "idle" },
-  agents: [],
-};
+const WORKSPACE = workspaceRow("workspace-1", "api", {
+  ...rootedAt("/srv/api"),
+  location: { kind: "ssh", host: sshHost("build.example.com") },
+});
 
-function mount(state: WorkspaceWire["state"], silence?: object) {
+function mount(
+  state: WorkspaceWire["state"],
+  silence?: WorkspaceWire["silence"],
+) {
   const retry = vi.fn();
   const close = vi.fn();
   render(
     <Unavailable
-      workspace={{ ...WORKSPACE, state, silence } as unknown as WorkspaceWire}
+      workspace={{ ...WORKSPACE, state, silence }}
       actions={{ primary: { label: "再試行", run: retry } }}
       onClose={close}
     />,

@@ -11,10 +11,14 @@
  * error.
  */
 
-import { isWhole } from "./jsonValue.js";
+import type { CursorPlaces } from "./cursorPlaces.js";
+import type { BufferId, WindowId } from "./editorIds.js";
+import { isWhole } from "./wholeNumber.js";
 import type { Pos } from "../../../../packages/extension-api/devhub.js";
+import { pathMoved } from "./pathWithin.js";
 import { isRecord, listIn } from "./record.js";
 import { machineFile, type FileRef } from "./workspaceFile.js";
+import { isAbsolutePath } from "./pathNames.js";
 
 /**
  * A file as what is kept on disk names it (this file, a hot exit's backup):
@@ -42,7 +46,7 @@ export function fileOfStored(stored: {
 }): FileRef | "unsound" | undefined {
   const { path, on } = stored;
   if (path === undefined) return on === undefined ? undefined : "unsound";
-  if (typeof path !== "string" || !path.startsWith("/")) return "unsound";
+  if (typeof path !== "string" || !isAbsolutePath(path)) return "unsound";
   if (on === undefined) return machineFile(path);
   return on === "toolchain" ? { on, path } : "unsound";
 }
@@ -53,15 +57,6 @@ export function fileOfStored(stored: {
  * left; an older DevHub starts afresh from a version-3 one.
  */
 export const EDITOR_SESSION_VERSION = 3;
-
-/** At least one cursor, and which is the primary. */
-interface StoredCursors {
-  readonly cursors: readonly {
-    readonly head: Pos;
-    readonly anchor: Pos;
-  }[];
-  readonly primary: number;
-}
 
 /** How a list buffer of an extension's is drawn; the session file does not keep it. */
 export interface ListDrawn {
@@ -85,7 +80,7 @@ export interface StoredList {
  * (`docs/editor.md` "Markdown preview"), read-only, drawn by the page from the
  * window it is bound to (`previewOf`). `lspTrace`: the LSP trace
  * (`docs/language-servers.md` "The LSP trace"), read-only, drawn by the page
- * from the hosts' records. `files`: the file tree (`fileTree.ts`), drawn by
+ * from the hosts' records. `files`: the file tree (`editor/page/fileTree/`), drawn by
  * the page.
  */
 export type BufferKind = (typeof BUFFER_KINDS)[number];
@@ -106,6 +101,13 @@ export function isWrittenKind(kind: BufferKind): kind is WrittenKind {
   return kind === "file" || kind === "untitled";
 }
 
+/** A buffer without a text: its window draws something of its own over the editor, whose nothing is no line to stand on and nothing to search. */
+export type DrawnKind = Exclude<BufferKind, WrittenKind | "list">;
+
+export function isDrawnKind(kind: BufferKind): kind is DrawnKind {
+  return !isWrittenKind(kind) && kind !== "list";
+}
+
 export interface StoredBuffer {
   readonly number: number;
   readonly kind: BufferKind;
@@ -120,22 +122,29 @@ export interface StoredBuffer {
   /** The primary cursor, last known (`:ls`'s `line N`, where a new window starts). */
   readonly lastCursor?: Pos;
   readonly list?: StoredList;
-  readonly previewOf?: number;
+  /**
+   * A `preview`: the Editor window it is bound to, whose Markdown buffer
+   * it draws (`session/preview.ts`). It belongs to no buffer.
+   */
+  readonly previewOf?: WindowId;
 }
 
 export interface StoredWindow {
-  readonly id: number;
-  readonly buffer: number;
-  readonly alternate?: number;
+  readonly id: WindowId;
+  readonly buffer: BufferId;
+  readonly alternate?: BufferId;
   readonly cursors: readonly {
-    readonly buffer: number;
-    readonly places: StoredCursors;
+    readonly buffer: BufferId;
+    readonly places: CursorPlaces;
   }[];
 }
 
 export interface StoredSession {
   /** The numbers the next buffer and window get. */
-  readonly next: { readonly buffer: number; readonly window: number };
+  readonly next: {
+    readonly buffer: BufferId;
+    readonly window: WindowId;
+  };
   readonly buffers: readonly StoredBuffer[];
   readonly windows: readonly StoredWindow[];
 }
@@ -170,7 +179,7 @@ function asList(v: unknown): StoredList | undefined {
   };
 }
 
-function asPlaces(v: unknown): StoredCursors | undefined {
+function asPlaces(v: unknown): CursorPlaces | undefined {
   if (!isRecord(v) || !Array.isArray(v.cursors) || v.cursors.length === 0) {
     return undefined;
   }
@@ -186,6 +195,27 @@ function asPlaces(v: unknown): StoredCursors | undefined {
     return undefined;
   }
   return { cursors, primary };
+}
+
+/** `file` once the folder it may be in went from `from` to `to`: a container's own paths stay. */
+export function fileMoved(file: FileRef, from: string, to: string): FileRef {
+  const path =
+    file.on === "machine" ? pathMoved(file.path, from, to) : undefined;
+  return path === undefined ? file : machineFile(path);
+}
+
+/** The session `raw` holds, its files where they are once its folder went from `from` to `to`. */
+export function storedMoved(raw: string, from: string, to: string): string {
+  const session = readStored(raw);
+  if (session === undefined) return raw;
+  return storedText({
+    ...session,
+    buffers: session.buffers.map((buffer) =>
+      buffer.file === undefined
+        ? buffer
+        : { ...buffer, file: fileMoved(buffer.file, from, to) },
+    ),
+  });
 }
 
 /** The session `raw` holds; undefined when there is none, or it is no session. */
@@ -234,7 +264,7 @@ export function readStored(raw: string | undefined): StoredSession | undefined {
   for (const w of listIn(parsed.windows)) {
     if (!isRecord(w) || !isWhole(w.id, 1) || windows.has(w.id)) continue;
     if (!isWhole(w.buffer, 1) || !buffers.has(w.buffer)) continue;
-    const cursors = new Map<number, StoredCursors>();
+    const cursors = new Map<number, CursorPlaces>();
     for (const c of listIn(w.cursors)) {
       const places = isRecord(c) ? asPlaces(c.places) : undefined;
       if (

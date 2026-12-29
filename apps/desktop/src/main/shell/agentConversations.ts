@@ -8,14 +8,15 @@
  * (`#replaceHost`).
  */
 
+import { turnReadable, hasConversation } from "../../model/turns.js";
+import { standing } from "../standing.js";
 import { HoldCounts } from "../holdCounts.js";
 import type {
 	PastSession,
 	SessionScope,
 	PreviewLine,
 } from "../../model/pastSession.js";
-import { isThisMachine } from "../../model/machineId.js";
-import type { MachineId } from "../../model/machineId.js";
+import { isThisMachine, type AgentOnMachine } from "../../model/machineId.js";
 import type { SessionId, AgentId } from "../../model/ids.js";
 import { type AgentProfile, guiAgentKind } from "../../model/agentProfile.js";
 import { withDeadline } from "../withDeadline.js";
@@ -247,12 +248,11 @@ export class AgentConversations implements GuiConversations {
 	 * its pane, rather than a failure of whoever asked.
 	 */
 	on(
-		machine: MachineId,
-		agentId: AgentId,
+		at: AgentPlace,
 		/** Its profile when the conversation is made: what fixes its CLI's kind. */
 		opened: AgentProfile,
-		root: string,
 	): ConversationHandle {
+		const { agentId, machine, root } = at;
 		/**
 		 * Its profile now, read at each start of its CLI: a switch of profile
 		 * (`restart_agent` with one) is a restart from the profile the model
@@ -261,7 +261,6 @@ export class AgentConversations implements GuiConversations {
 		 */
 		const profileNow = (): AgentProfile =>
 			this.#options.model().agent(agentId)?.profile ?? opened;
-		const at = { agentId, machine, root };
 		let hosted = false;
 		/**
 		 * Where its host is, for its conversation to be read: once it has
@@ -274,7 +273,7 @@ export class AgentConversations implements GuiConversations {
 			// instructions when it opens a thread, which is after that.
 			await this.#hosts.skillFor(at, profileNow());
 			hosted = true;
-			return this.#hosts.stateDirectory(machine, agentId);
+			return this.#hosts.stateDirectory(at);
 		};
 		const startModes = () =>
 			acpStartModes(this.#options.settings.config.agents.antigravity);
@@ -347,7 +346,7 @@ export class AgentConversations implements GuiConversations {
 					await this.#starts.untilStarted(agentId);
 					return {
 						runtime: this.#options.machineRuntime(machine),
-						directory: await this.#hosts.stateDirectory(machine, agentId),
+						directory: await this.#hosts.stateDirectory(at),
 					};
 				},
 				goalJudge: this.#options.goalJudge,
@@ -363,8 +362,7 @@ export class AgentConversations implements GuiConversations {
 	) => {
 		const { agent, workspace, runtime } = this.#hosts.placeOf(agentId);
 		return listPastSessions(
-			runtime,
-			agent.profile,
+			{ runtime, profile: agent.profile },
 			workspace.root,
 			scope,
 			(await this.#options.listingContext?.(
@@ -381,16 +379,19 @@ export class AgentConversations implements GuiConversations {
 		cwd,
 	) => {
 		const { agent, runtime } = this.#hosts.placeOf(agentId);
-		return previewPastSession(runtime, agent.profile, session, cwd);
+		return previewPastSession(
+			{ runtime, profile: agent.profile },
+			session,
+			cwd,
+		);
 	};
 
 	readonly resume: GuiConversations["resume"] = async (agentId, session) => {
 		const conversation = await this.of(agentId);
 		const { agent, workspace, machine, runtime } = this.#hosts.placeOf(agentId);
-		await this.#starts.endEarlier(machine, agentId, session);
+		await this.#starts.endEarlier({ machine, agentId }, session);
 		const history = await sessionHistory(
-			runtime,
-			agent.profile,
+			{ runtime, profile: agent.profile },
 			workspace.root,
 			session,
 		);
@@ -400,10 +401,13 @@ export class AgentConversations implements GuiConversations {
 	readonly signIn: GuiConversations["signIn"] = async (agentId, server) => {
 		const conversation = await this.of(agentId);
 		const { agent, workspace, machine, runtime } = this.#hosts.placeOf(agentId);
-		const running = this.#signIns.get(agentId);
-		if (running?.state.phase === "running") {
-			throw new ConversationRefused(signInGoesOn(running.server));
-		}
+		// Its Agent open, and no other sign-in of it under way.
+		const free = standing(() => {
+			this.#refuseIfEnded(agentId, agent.name);
+			const running = this.#signIns.get(agentId);
+			if (running?.state.phase === "running")
+				throw new ConversationRefused(signInGoesOn(running.server));
+		});
 		const listed = conversation
 			.facts()
 			.mcpServers?.find((each) => each.name === server);
@@ -415,9 +419,8 @@ export class AgentConversations implements GuiConversations {
 		// Declared before it is made: the run shows itself as it starts,
 		// and a run that is no longer the Agent's shows nothing.
 		let run: McpSignInRun | undefined = undefined;
-		const { env, secrets } = await this.#hosts.commandBeside(
-			{ agentId, machine },
-			agent.profile,
+		const { env, secrets } = free.after(
+			await this.#hosts.commandBeside({ agentId, machine }, agent.profile),
 		);
 		run = new McpSignInRun({
 			machine: runtime,
@@ -497,33 +500,39 @@ export class AgentConversations implements GuiConversations {
 	readonly of: GuiConversations["of"] = async (agentId) => {
 		const agent = openAgent(this.#options.model(), agentId);
 		const { name } = agent;
-		if (agent.presentation !== "gui") {
+		if (!turnReadable(agent)) {
 			throw new Refusal(
 				`${name} is a terminal Agent, so it has no conversation`,
 				`「${name}」はターミナルのエージェントなので、表示する会話はありません。`,
 			);
 		}
-		// Its conversation went with its ending, and its host files with
-		// it: a new one would follow files that are gone, and nothing
-		// would end it again.
-		if (this.#ended.has(agentId) || this.#endings.has(agentId)) {
-			throw new ConversationStopped(
-				`${name} は閉じられたため、表示する会話はありません。`,
-			);
-		}
+		this.#refuseIfEnded(agentId, name);
 		const machine = this.#hosts.machineOfAgent(agentId);
 		const workspace = this.#options.model().workspaceForAgent(agentId);
 		if (machine === undefined || workspace === undefined) {
 			throw new AgentNotOpen(agentId);
 		}
-		await this.#moves.movedOver(machine, agentId);
+		const at = { agentId, machine, root: workspace.root };
+		await this.#moves.movedOver(at);
 		// Read again: a move puts the session it goes on with in its profile.
 		const now = this.#options.model().agent(agentId)?.profile ?? agent.profile;
-		return this.on(machine, agentId, now, workspace.root);
+		return this.on(at, now);
 	};
 
+	/**
+	 * Its conversation went with its ending, and its host files with it: a
+	 * new one would follow files that are gone, and nothing would end it
+	 * again; nor would anything end what is started beside it.
+	 */
+	#refuseIfEnded(agentId: AgentId, name: string): void {
+		if (this.#ended.has(agentId) || this.#endings.has(agentId))
+			throw new ConversationStopped(
+				`${name} は閉じられたため、表示する会話はありません。`,
+			);
+	}
+
 	readonly find: GuiConversations["find"] = async (agentId) =>
-		this.#options.model().agent(agentId)?.presentation === "gui"
+		hasConversation(this.#options.model().agent(agentId))
 			? this.of(agentId)
 			: undefined;
 
@@ -558,32 +567,32 @@ export class AgentConversations implements GuiConversations {
 	 * Once per Agent: a second asker waits for the ending under way
 	 * (`#endings`), and one after it is over finds it over (`#ended`).
 	 */
-	end(machine: MachineId, agentId: AgentId): Promise<void> {
-		if (this.#ended.has(agentId)) return Promise.resolve();
-		const under = this.#endings.get(agentId);
+	end(at: AgentOnMachine): Promise<void> {
+		if (this.#ended.has(at.agentId)) return Promise.resolve();
+		const under = this.#endings.get(at.agentId);
 		if (under !== undefined) return under;
 		// Over only once it got to the end: one that failed on the way (a
 		// machine that cannot be asked where the files are) is tried again.
-		const ending = this.#endOnce(machine, agentId)
+		const ending = this.#endOnce(at)
 			.then(() => {
-				this.#ended.add(agentId);
+				this.#ended.add(at.agentId);
 			})
 			.finally(() => {
-				this.#endings.delete(agentId);
+				this.#endings.delete(at.agentId);
 			});
-		this.#endings.set(agentId, ending);
+		this.#endings.set(at.agentId, ending);
 		return ending;
 	}
 
 	/** The one ending of a GUI Agent (`end`, which makes sure it is one). */
-	async #endOnce(machine: MachineId, agentId: AgentId): Promise<void> {
-		const name = this.#hosts.agentName(agentId);
-		await this.registry.close(agentId);
-		this.#hosts.forget(agentId);
-		this.#signIns.get(agentId)?.cancel();
-		this.#signIns.delete(agentId);
-		const runtime = this.#options.machineRuntime(machine);
-		const directory = await this.#hosts.stateDirectory(machine, agentId);
+	async #endOnce(at: AgentOnMachine): Promise<void> {
+		const name = this.#hosts.agentName(at.agentId);
+		await this.registry.close(at.agentId);
+		this.#hosts.forget(at.agentId);
+		this.#signIns.get(at.agentId)?.cancel();
+		this.#signIns.delete(at.agentId);
+		const runtime = this.#options.machineRuntime(at.machine);
+		const directory = await this.#hosts.stateDirectory(at);
 		try {
 			await runtime.removeTree(directory);
 		} catch (failure: unknown) {
@@ -616,7 +625,7 @@ export class AgentConversations implements GuiConversations {
 		const workspace = this.#options.model().workspaceForAgent(agentId);
 		if (workspace === undefined) throw new AgentNotOpen(agentId);
 		const runtime = this.#options.machineRuntime(machine);
-		const directory = await this.#hosts.stateDirectory(machine, agentId);
+		const directory = await this.#hosts.stateDirectory(at);
 		const command = this.#hosts.hosted(at, directory, cli);
 		const link = new HostLink(runtime, directory);
 		/**
@@ -680,7 +689,6 @@ export class AgentConversations implements GuiConversations {
 		);
 	}
 
-	/** Stop an Agent's session; a GUI Agent's conversation and host files go with it. */
 	/**
 	 * A goal the CLI would go on with by itself as soon as its session is
 	 * opened again is paused before the CLI is ended: nobody asked for that
@@ -710,18 +718,19 @@ export class AgentConversations implements GuiConversations {
 		}
 	}
 
-	async stop(machine: MachineId, agentId: AgentId): Promise<void> {
+	/** Stop an Agent's session; a GUI Agent's conversation and host files go with it. */
+	async stop(at: AgentOnMachine): Promise<void> {
 		// Not moved out of its terminal yet: its PTY is ended as any other,
 		// and whoever waited for its conversation finds the Agent gone.
-		this.#moves.end(agentId);
-		const gui = this.#options.model().agent(agentId)?.presentation === "gui";
-		if (gui) this.#stopping.hold(agentId);
+		this.#moves.end(at.agentId);
+		const gui = hasConversation(this.#options.model().agent(at.agentId));
+		if (gui) this.#stopping.hold(at.agentId);
 		try {
-			if (gui) await this.#pauseGoal(agentId);
-			await this.#sessions.terminate(machine, agentId);
-			if (gui) await this.end(machine, agentId);
+			if (gui) await this.#pauseGoal(at.agentId);
+			await this.#sessions.terminate(at);
+			if (gui) await this.end(at);
 		} finally {
-			if (gui) this.#stopping.letGo(agentId);
+			if (gui) this.#stopping.letGo(at.agentId);
 		}
 	}
 }

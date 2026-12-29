@@ -7,6 +7,7 @@
  * `docs/window-and-pages.md`, "Whose words a failure is".
  */
 
+import { STATE_FILE } from "./stateFile.js";
 import { isRecord } from "./record.js";
 import { cutTo } from "./cutText.js";
 import { scrubCredentials, scrubSecrets } from "./secretShapes.js";
@@ -22,8 +23,8 @@ import {
   STATE_NOT_SAVED,
 } from "./failureCatalogue.js";
 import { drawnLine, because, type Wording } from "./notice.js";
-import { type Reason, Refusal } from "./refusal.js";
-import { errnoSaid } from "./errnoSaid.js";
+import { type Reason, Declined, Refusal } from "./refusal.js";
+import { errnoSaid, type Errno } from "./errnoSaid.js";
 
 /** A disk that gave no answer in time. */
 export const DISK_UNANSWERED = "ディスクが時間内に応答しませんでした";
@@ -61,13 +62,13 @@ function defaultErrorModule(code: AppErrorCode): AppErrorModule {
   }
 }
 
-const RUNTIME_VERSION_FALLBACK = "0.1.0";
-let runtimeVersion = RUNTIME_VERSION_FALLBACK;
+/** What a process that was not told DevHub's version says: a page, whose own errors the app never stamped. */
+const VERSION_NOT_TOLD = "version not told";
+let runtimeVersion = VERSION_NOT_TOLD;
 
 /** Stamped once at startup so every error carries the same build identity. */
 export function setRuntimeVersion(version: string): void {
-  runtimeVersion =
-    version.length > 0 ? version.slice(0, 64) : RUNTIME_VERSION_FALLBACK;
+  runtimeVersion = version.length > 0 ? version.slice(0, 64) : VERSION_NOT_TOLD;
 }
 
 export function errorWireAt(code: AppErrorCode, timestampMs = 0): AppError {
@@ -85,6 +86,11 @@ export function errorWireAt(code: AppErrorCode, timestampMs = 0): AppError {
     runtimeVersion,
     actions,
   };
+}
+
+/** Whether a failure is one nobody named: DevHub's own fault, for its log. */
+export function isUnexpected(wire: Pick<AppError, "code">): boolean {
+  return wire.code === "unexpected_failure";
 }
 
 /**
@@ -127,10 +133,10 @@ export function withReason(
 }
 
 export function withSummary(error: AppError, summary: string): AppError {
-  return {
-    ...error,
-    summary: summary.length === 0 ? APP_ERROR_SUMMARY[error.code] : summary,
-  };
+  const { titled: _titled, ...untitled } = error;
+  return summary.length === 0
+    ? { ...untitled, summary: APP_ERROR_SUMMARY[error.code] }
+    : { ...untitled, summary, titled: true };
 }
 
 /** `wire` with what can be nothing but a credential cut from its words; itself where there is none. */
@@ -182,6 +188,13 @@ export class NamedFailure extends Error {
   }
 }
 
+/** A failure's words, to quote in another message: its own detail, else its summary or message. */
+export function errorWords(error: unknown): string {
+  return error instanceof NamedFailure
+    ? (error.wire.detail ?? error.wire.summary)
+    : failureText(error);
+}
+
 /**
  * What the person is given of a failure, wherever it is drawn: the one place
  * that decides which of its words are theirs, and how grave it is. A notice draws these, a page
@@ -221,7 +234,7 @@ export function atItsRow(error: AppError): AppError {
  * place.
  */
 export function failureLine(error: AppError): string {
-  return titled(error.code, drawnFailure(error));
+  return onOneLine(error, drawnFailure(error));
 }
 
 /**
@@ -238,11 +251,14 @@ function isRefused(code: AppErrorCode): boolean {
   return code === "request_refused";
 }
 
-/** What is said of a failure of `code`, on one line: a refusal without its code's title. */
-function titled(code: AppErrorCode, said: Wording): string {
+/** `said` of `error` on one line: a refusal without its code's title. */
+function onOneLine(
+  error: Pick<AppError, "code" | "titled">,
+  said: Wording,
+): string {
   return said.detail !== undefined &&
-    isRefused(code) &&
-    said.summary === APP_ERROR_SUMMARY.request_refused
+    isRefused(error.code) &&
+    error.titled !== true
     ? said.detail
     : drawnLine(said);
 }
@@ -274,7 +290,7 @@ export function asError(thrown: unknown): Error {
 function textOf(value: unknown, depth: number): string {
   const wire = wireIn(value);
   if (wire !== undefined) {
-    const said = titled(wire.code, {
+    const said = onOneLine(wire, {
       summary: wire.summary,
       detail: wire.detail ?? undefined,
     });
@@ -408,12 +424,47 @@ export function reasonOf(failure: unknown): Reason {
   const plain = plainReason(message);
   return {
     message,
-    shown:
-      wire.code === "unexpected_failure" && plain !== message
-        ? plain
-        : failureLine(wire),
+    shown: isUnexpected(wire) && plain !== message ? plain : failureLine(wire),
   };
 }
+
+/**
+ * Several things were done, each whatever became of the others, and `failures`
+ * is what some of them ended in: thrown as it is when it is one, said together
+ * when there are more, and nothing when none failed.
+ */
+export function throwFailures(failures: readonly unknown[]): void {
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1)
+    throw new Refusal(
+      failures.map(failureText).join("; "),
+      [...new Set(failures.map((one) => reasonOf(one).shown))].join("\n"),
+    );
+}
+
+/** `throwFailures` of those of `settled` (`Promise.allSettled`) that failed. */
+export function throwRejected(
+  settled: readonly PromiseSettledResult<unknown>[],
+): void {
+  throwFailures(
+    settled.flatMap((one) =>
+      one.status === "rejected" ? [one.reason as unknown] : [],
+    ),
+  );
+}
+
+/**
+ * Thrown outside any handler, so it is said as every unhandled failure of the
+ * program is: for one met where nothing is left to refuse.
+ */
+export function throwUnhandled(failure: unknown): void {
+  queueMicrotask(() => {
+    throw failure;
+  });
+}
+
+/** What is said where nobody said why. */
+export const UNKNOWN_REASON = "理由は分かりません";
 
 /**
  * What a file system answers most (a shell's `Permission denied`, Node's
@@ -421,36 +472,41 @@ export function reasonOf(failure: unknown): Reason {
  * said is a reason nobody knows.
  */
 export function plainReason(said: string | undefined): string {
-  if (said === undefined) return "理由は分かりません";
-  return FILE_SYSTEM_WORDS.get(errnoSaid(said)) ?? said;
+  if (said === undefined) return UNKNOWN_REASON;
+  const errno = errnoSaid(said);
+  return errno === undefined ? said : FILE_SYSTEM_WORDS[errno];
 }
+
+/** What a path that is a folder is, where a file was wanted: the end of a sentence. */
+export const IS_A_FOLDER = "フォルダです";
+
+/** `named` is no folder, where one was wanted: a sentence without its stop. */
+export const notAFolder = (named: string): string =>
+  `${named} はフォルダではありません`;
 
 const NOT_PERMITTED = "権限がありません";
 
 /** Each errno in plain Japanese. */
-const FILE_SYSTEM_WORDS: ReadonlyMap<string | undefined, string> = new Map([
-  ["EACCES", NOT_PERMITTED],
-  ["EPERM", NOT_PERMITTED],
-  ["ENOSPC", "ディスクに空きがありません"],
-  ["EROFS", "読み取り専用のファイルシステムです"],
-  ["EISDIR", "フォルダです"],
-  ["ENOTDIR", "途中のパスがフォルダではありません"],
-  ["ENOENT", "ファイルかフォルダがありません"],
-  ["EEXIST", "すでにあります"],
-  ["EDQUOT", "使えるディスクの量（quota）を超えます"],
-  ["EFBIG", "この場所に置けるファイルの大きさを超えます"],
-  ["ETXTBSY", "実行中のプログラムのファイルです"],
-  ["ENOTEMPTY", "フォルダが空ではありません"],
-  ["ENAMETOOLONG", "パスか名前が長すぎます"],
-  ["ELOOP", "シンボリックリンクが循環しています"],
-  ["EMFILE", "開けるファイルの数の上限に達しています"],
-  ["ENFILE", "開けるファイルの数の上限に達しています"],
-  ["EIO", "ディスクの読み書きに失敗しました"],
-  [
-    "ETIMEDOUT",
-    `${DISK_UNANSWERED}。ネットワークドライブならその接続を、アクセスの許可を求めるダイアログが出ていればその返事を済ませてから、もう一度試してください`,
-  ],
-]);
+const FILE_SYSTEM_WORDS: Readonly<Record<Errno, string>> = {
+  EACCES: NOT_PERMITTED,
+  EPERM: NOT_PERMITTED,
+  ENOSPC: "ディスクに空きがありません",
+  EROFS: "読み取り専用のファイルシステムです",
+  EISDIR: IS_A_FOLDER,
+  ENOTDIR: "途中のパスがフォルダではありません",
+  ENOENT: "ファイルかフォルダがありません",
+  EEXIST: "すでにあります",
+  EDQUOT: "使えるディスクの量（quota）を超えます",
+  EFBIG: "この場所に置けるファイルの大きさを超えます",
+  ETXTBSY: "実行中のプログラムのファイルです",
+  ENOTEMPTY: "フォルダが空ではありません",
+  ENAMETOOLONG: "パスか名前が長すぎます",
+  ELOOP: "シンボリックリンクが循環しています",
+  EMFILE: "開けるファイルの数の上限に達しています",
+  ENFILE: "開けるファイルの数の上限に達しています",
+  EIO: "ディスクの読み書きに失敗しました",
+  ETIMEDOUT: `${DISK_UNANSWERED}。ネットワークドライブならその接続を、アクセスの許可を求めるダイアログが出ていればその返事を済ませてから、もう一度試してください`,
+};
 
 /**
  * What to do about a file that could not be written, by why it was not:
@@ -482,7 +538,7 @@ export function stateNotSaved(reason: string): AppError {
             errorWireAt("persistence_degraded"),
             `${STATE_NOT_SAVED}（${plain}）。`,
           ),
-      `${writeAdvice(reason, "DevHub のデータの state.json とそのフォルダ")}保存できないまま終了すると、最後に保存したあとの変更は失われます。`,
+      `${writeAdvice(reason, `DevHub のデータの ${STATE_FILE} とそのフォルダ`)}保存できないまま終了すると、最後に保存したあとの変更は失われます。`,
     ),
     technical: truncateDetail(reason),
   };
@@ -539,13 +595,17 @@ function wireOf(error: unknown, what?: string): AppError {
           ),
       { message: failureText(error), shown: error.shown },
     );
-    return error.atRow === undefined
-      ? wire
-      : { ...wire, atRow: truncateDetail(error.atRow) };
+    return {
+      ...wire,
+      ...(error.atRow === undefined
+        ? {}
+        : { atRow: truncateDetail(error.atRow) }),
+      // The person's own no: they know.
+      ...(error instanceof Declined ? { reported: true } : {}),
+    };
   }
   if (error instanceof NamedFailure) {
-    if (what === undefined || error.wire.code !== "unexpected_failure")
-      return error.wire;
+    if (what === undefined || !isUnexpected(error.wire)) return error.wire;
     return withSummary(error.wire, failedAt(what));
   }
   const wire = withDetail(

@@ -23,24 +23,31 @@
  * (`activityExcerpt`).
  */
 
-import { isOneOf } from "../../model/oneOf.js";
-import { openingOf } from "../../model/replyWord.js";
+import { openingOf, wordAmong } from "../../model/replyWord.js";
 import { fencedCode } from "../../model/markdownCode.js";
+import { endTo } from "../../model/cutText.js";
 import {
+	WAIT_CHECK_MS,
 	WAIT_VERDICTS,
 	type OnlyWaits,
 	type WaitVerdict,
 } from "../../model/waitVerdict.js";
 import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
+import { WAITABLE } from "../../model/injectedTexts.js";
 
 /** The most of the transcript's end the question carries. */
 export const WAIT_EXCERPT_CHARS = 4_000;
 
+/** The verdicts as the question asks for one: `BACKGROUND, … or UNCLEAR`. */
+const VERDICT_WORDS = WAIT_VERDICTS.map((one) => one.toUpperCase())
+	.join(", ")
+	.replace(/, (\w+)$/u, " or $1");
+
 /** The question one member's activity is judged with (`activityExcerpt`). */
 export function waitPrompt(excerpt: string): string {
 	return [
-		"You classify. Reply with one word: BACKGROUND, FOREGROUND, NEEDED, PROGRESS or UNCLEAR.",
-		"Below are the latest entries of a coding agent working on a task: its words, its tool calls (command, foreground or background, status, how long it has run) and the CLI's background task list. DevHub looks at it every 10 minutes: BACKGROUND and FOREGROUND interrupt the agent and tell it not to wait, every other answer leaves it alone until the next look.",
+		`You classify. Reply with one word: ${VERDICT_WORDS}.`,
+		`Below are the latest entries of a coding agent working on a task: its words, its tool calls (command, foreground or background, status, how long it has run) and the CLI's background task list. DevHub looks at it every ${String(WAIT_CHECK_MS / 60_000)} minutes: BACKGROUND and FOREGROUND interrupt the agent and tell it not to wait, every other answer leaves it alone until the next look.`,
 		"First decide whether it only waits, or works. PROGRESS: it is doing the task's work (reading, editing, testing, asking, reporting).",
 		'A call of `devhub --tell agent child --text "…"` is no wait, in the foreground or the background: another agent does part of the task\'s work in it. Judge it PROGRESS.',
 		"If it only waits, decide whether the wait is legitimate. NEEDED: it waits for something the task cannot do without, that is running now and ends by itself: a training run or a batch job it started, a long build or test run, CI, a workflow or a deployment. It is legitimate however long it has taken, in the foreground or the background, as long as there is no sign that it died or hangs.",
@@ -48,15 +55,17 @@ export function waitPrompt(excerpt: string): string {
 		"BACKGROUND: such an illegitimate wait on background work: its turn runs only to check on it, or ended with it left running and nothing else being done. FOREGROUND: such an illegitimate wait inside a running tool call (a long sleep, a poll or watch loop).",
 		"UNCLEAR: it cannot be told.",
 		"---",
-		excerpt.slice(-WAIT_EXCERPT_CHARS),
+		endTo(excerpt, WAIT_EXCERPT_CHARS),
 	].join("\n");
 }
 
 /** The verdict a reply gives; undefined when it opens with none. */
 export function waitVerdict(reply: string): WaitVerdict | undefined {
-	const word = openingOf(reply)?.word.toLowerCase();
-	return isOneOf(WAIT_VERDICTS, word) ? word : undefined;
+	return wordAmong(WAIT_VERDICTS, openingOf(reply)?.word);
 }
+
+/** What makes a wait, or the work waited for, a wrong one. */
+const NEEDLESS = "終わる見込みのない、またはタスクに要らない";
 
 /**
  * What DevHub saw, as `illegal_wait` opens with it (`{WHY}`): the wait,
@@ -64,10 +73,10 @@ export function waitVerdict(reply: string): WaitVerdict | undefined {
  */
 export function waitWhy(verdict: OnlyWaits, interrupted: boolean): string {
 	if (verdict === "foreground")
-		return `終わる見込みのない、またはタスクに要らない待ち (sleep やポーリング) だけ${interrupted ? "の呼び出しに見えたので、番を中断しました" : "になっているように見えます"}`;
+		return `${NEEDLESS}待ち (sleep やポーリング) だけ${interrupted ? "の呼び出しに見えたので、番を中断しました" : "になっているように見えます"}`;
 	return interrupted
-		? "終わる見込みのない、またはタスクに要らないバックグラウンドの作業を待つだけの番に見えたので、番を中断しました"
-		: "番を終えたあと、終わる見込みのない、またはタスクに要らないバックグラウンドの作業を待つだけになっているように見えます";
+		? `${NEEDLESS}バックグラウンドの作業を待つだけの番に見えたので、番を中断しました`
+		: `番を終えたあと、${NEEDLESS}バックグラウンドの作業を待つだけになっているように見えます`;
 }
 
 /** How many characters of the transcript's end a repeated wait's report carries. */
@@ -92,11 +101,11 @@ export function waitAgainReport(
 	return [
 		`メンバー ${name} (${taskMark(task)}) は${how}が、終わる見込みがないか、タスクに要らない待ちに見えるので、間違った待ち方だと思います。待たないように一度伝えたあとも、同じ待ち方に戻りました。DevHub は二度目の中断はしていません。`,
 		"",
-		"学習・ビルド・CI・ワークフローのように、タスクに必要でひとりでに終わるものを待っているなら、DevHub の判定の誤りです。リーダーとマスターで確かめてください。",
+		`${WAITABLE} を待っているなら、DevHub の判定の誤りです。リーダーとマスターで確かめてください。`,
 		"",
 		`判定: ${verdict.toUpperCase()}`,
 		"",
 		"直近のようす:",
-		fencedCode(excerpt.slice(-WAIT_REPORT_EXCERPT_CHARS)),
+		fencedCode(endTo(excerpt, WAIT_REPORT_EXCERPT_CHARS)),
 	].join("\n");
 }

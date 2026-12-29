@@ -27,7 +27,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { SettingsRead } from "../ipc/settings";
 import type { SettingsApi } from "../ipc/settings";
 import { SettingsApp } from "./SettingsApp";
@@ -36,8 +36,6 @@ import { testClient, testConfig, testSnapshot } from "./settings.testKit";
 import { Refusal } from "../model/refusal";
 import { ConfigError, type ConfigDiagnostic } from "../model/configError";
 import { namedFailure } from "../model/failure";
-
-Element.prototype.scrollIntoView = vi.fn();
 
 afterEach(cleanup);
 

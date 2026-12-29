@@ -166,6 +166,11 @@ describe("tmux control mode", () => {
 		expect(quoteArg("$")).toBe("'$'");
 		expect(quoteArg("M-$")).toBe("'M-$'");
 		expect(quoteArg("$HOME")).toBe("'$HOME'");
+		// A word that begins with `%` is one of its directives (`%if`), but for an id.
+		expect(quoteArg("%")).toBe("%");
+		expect(quoteArg("%-")).toBe("'%-'");
+		expect(quoteArg("%1a")).toBe("'%1a'");
+		expect(quoteArg("%20/x")).toBe("'%20/x'");
 		expect(() => quoteArg("a\nb")).toThrow();
 		expect(tmuxCommandLine(["send-keys", "-t", "%1", "x y"])).toBe(
 			"send-keys -t %1 'x y'",

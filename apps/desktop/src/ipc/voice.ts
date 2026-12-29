@@ -58,10 +58,9 @@ export const VOICE_MAX_SECONDS = 300;
  * What the confirmation states before anything is downloaded: which model,
  * how big, from where, and where it goes.
  */
-export interface VoiceConsentWire extends Omit<VoiceModel, "id" | "state"> {
-	readonly model: VoiceModelId;
-	readonly directory: string;
-}
+export interface VoiceConsentWire
+	extends Omit<VoiceModel, "state">,
+		Pick<VoiceStanding, "directory"> {}
 
 /**
  * What turning voice input on comes to: it is on, or, where that downloads a
@@ -80,10 +79,10 @@ export interface VoiceUpdate {
 	readonly tentative: string;
 }
 
-/** Dictation, as the window's document has it: `window.devhub.voice`. */
 /** A piece of the recording: 16-bit samples, two bytes each. */
 const pcm16 = such(bytes, (pcm) => pcm.byteLength % 2 === 0, "16-bit audio");
 
+/** Dictation, as the window's document has it: `window.devhub.voice`. */
 export const VOICE_CALLS = family(
 	"voice",
 	{

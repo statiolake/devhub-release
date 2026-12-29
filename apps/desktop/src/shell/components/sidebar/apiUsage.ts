@@ -8,6 +8,8 @@
  *     ~$23.40 / $100.00 this month (DevHub)
  */
 
+import { CREDIT_REFUSED } from "../../../model/apiKey";
+import { timeLength } from "../../../model/amounts";
 import type { TooltipMeterLine } from "../../tooltip/lines";
 import type { ApiUsageLineWire } from "../../../ipc/usageLimits";
 import { formatCost } from "../../../model/tokenFigures";
@@ -76,7 +78,7 @@ export function apiExplain(line: ApiUsageLineWire): string | undefined {
     case "spend":
       return `DevHub 自身が記録した今月の API 使用量 ~${formatCost(line.spendUsd)} / ${formatCost(line.limitUsd)}: このキーの DevHub での使用分だけを数え、他での使用は含まない${unpriced(line, "。")}${unread(line, "。")}`;
     case "credit-exhausted":
-      return `API がリクエストを拒否: 組織のクレジット残高不足。${String(CREDIT_RECHECK_MS / 3_600_000)} 時間後、リクエストが成功したとき、またはキーを登録し直した後に再試行`;
+      return `${CREDIT_REFUSED}。${timeLength(CREDIT_RECHECK_MS)}後、リクエストが成功したとき、またはキーを登録し直した後に再試行`;
     case "no-api-key":
       return line.hint;
     default:

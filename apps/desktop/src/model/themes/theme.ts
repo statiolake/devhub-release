@@ -18,6 +18,7 @@
  * window and pages, and the Editor. Its terminals wear the theme itself.
  */
 
+import type { CustomThemeConfig } from "../configTables/themes.js";
 import type { ShellPalette } from "../palette.js";
 import { BUILTIN_THEME_ROWS } from "./builtinThemes.generated.js";
 import {
@@ -141,16 +142,7 @@ export class ThemeCatalog {
  * background, the selection a quarter of the way from the background to the
  * foreground.
  */
-export function completeTheme(fields: {
-  readonly name: string;
-  readonly background: string;
-  readonly foreground: string;
-  readonly cursor?: string | undefined;
-  readonly cursor_text?: string | undefined;
-  readonly selection_background?: string | undefined;
-  readonly selection_foreground?: string | undefined;
-  readonly palette: readonly string[];
-}): Theme {
+export function completeTheme(fields: CustomThemeConfig): Theme {
   const background = normalizeHex(fields.background);
   const foreground = normalizeHex(fields.foreground);
   const selectionForeground =

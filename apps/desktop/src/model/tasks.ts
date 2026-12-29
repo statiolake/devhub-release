@@ -40,7 +40,12 @@
 
 import { sameJson } from "./jsonValue.js";
 import { isOneOf } from "./oneOf.js";
-import { refuse } from "./escalationChecks.js";
+import {
+  refuse,
+  checkMarkdown,
+  checkTitle,
+  TITLE_LIMIT,
+} from "./escalationChecks.js";
 import { cutTo } from "./cutText.js";
 import { type AgentId } from "./ids.js";
 import type {
@@ -54,8 +59,17 @@ import {
   type TaskId,
 } from "./orchestrationIds.js";
 import type { FailedAct } from "./failedAct.js";
-import { gitHubItemUrl, parseGitHubItemUrl, gitHubUrlKey } from "./github.js";
-import { checkMarkdown, checkTitle, TITLE_LIMIT } from "./escalationChecks.js";
+import type { WorkflowPlacement } from "./projectWorkflow.js";
+import {
+  type GitHubItem,
+  distinctItems,
+  gitHubItemUrl,
+  itemAlone,
+  parseGitHubItemUrl,
+  sameItem,
+  ISSUE_URL_FORM,
+  PULL_URL_FORM,
+} from "./github.js";
 import type { SuppressedEvent } from "./escalationKinds.js";
 import {
   ESTIMATES,
@@ -67,7 +81,11 @@ import {
 } from "./plan.js";
 import type { TaskAgent } from "./taskAgents.js";
 import { workspaceAt } from "./location.js";
-import type { MachineId } from "./machineId.js";
+import type { MachineFolder } from "./machineId.js";
+
+/** When a task gets its Issue. */
+export const TASK_ISSUE =
+  "タスクの Issue は作るときに決めた 1 つだけで、あとから付けたり替えたりしない";
 
 export interface Task {
   /** A small number, shown as `#12` and said `%12`; never reused. */
@@ -97,19 +115,19 @@ export interface Task {
   /** Its own deadline, with the denominators frozen when it was set. */
   readonly deadline?: Deadline;
   /**
-   * Its controlling Issue's URL (`docs/orchestrator.md`, "One controlling
+   * Its controlling Issue (`docs/orchestrator.md`, "One controlling
    * Issue"): set when it is made (`task new --issue`, `issue assign`,
    * adoption, a GitHub blocker's task) and never changed. Absent: a task
    * with no Issue, which has no cards and reads nothing from GitHub.
    */
-  readonly issue?: string;
+  readonly issue?: GitHubItem;
   /**
-   * Its pull requests, by URL: the task's own record, and the one fact for
+   * Its pull requests: the task's own record, and the one fact for
    * "this pull request is this task's". Attached by `task link T <pr>`, or
    * by DevHub for one GitHub relates to the Issue (a closing reference, a
    * Development connection: `#syncPulls`); taken off by `task unlink`.
    */
-  readonly pulls: readonly string[];
+  readonly pulls: readonly GitHubItem[];
   /** Oldest first: its member and the ones that were it before. */
   readonly agents: readonly TaskAgent[];
   /**
@@ -216,15 +234,11 @@ export interface Task {
 }
 
 /** Where a task was last read legitimately (`Task.placed`). */
-export interface TaskPlacement {
+export interface TaskPlacement extends WorkflowPlacement {
   /** The workflow's Project, `OWNER/N`. */
   readonly project: string;
   /** The state's name. */
   readonly state: string;
-  /** Its Status lane then; null: none. */
-  readonly lane: string | null;
-  /** Its assignees then, lower-cased and sorted. */
-  readonly assignees: readonly string[];
   readonly at: number;
 }
 
@@ -265,7 +279,7 @@ const WORDS_FROM = ["person", "leader", "devhub"] as const;
 export type WordsFrom = (typeof WORDS_FROM)[number];
 
 export function isWordsFrom(value: unknown): value is WordsFrom {
-  return WORDS_FROM.some((one) => one === value);
+  return isOneOf(WORDS_FROM, value);
 }
 
 /** Whether any of `words` are the person's own. */
@@ -328,14 +342,11 @@ const TASK_ENDS = ["完了", "外す"] as const;
 export type TaskEnd = (typeof TASK_ENDS)[number];
 
 export function isTaskEnd(value: unknown): value is TaskEnd {
-  return TASK_ENDS.some((one) => one === value);
+  return isOneOf(TASK_ENDS, value);
 }
 
-/** A worktree a task's cleanup removes (`CleanupHold.worktrees`). */
-export interface TaskWorktree {
-  /** The machine it is on, as its agents record it (`TaskAgent.machine`). */
-  readonly machine: MachineId;
-  readonly root: string;
+/** A worktree a task's cleanup removes (`CleanupHold.worktrees`), on the machine its agents record (`TaskAgent.machine`). */
+export interface TaskWorktree extends MachineFolder {
   /** The clone it is a worktree of, whose git removes it. */
   readonly mainWorktree: string;
   /**
@@ -390,12 +401,10 @@ export interface CleanupHold {
  * that replaces what was decided before is made without.
  */
 export function cleanupHoldOf(
-  decided: Pick<CleanupHold, "what" | "why" | "at"> & {
-    readonly note?: string | undefined;
-    readonly leftovers?: readonly Leftover[];
-    readonly keepWorktrees?: boolean;
-    readonly worktrees?: readonly TaskWorktree[] | undefined;
-  },
+  decided: Omit<CleanupHold, "leftovers" | "keepWorktrees"> &
+    Partial<Pick<CleanupHold, "leftovers">> & {
+      readonly keepWorktrees?: boolean;
+    },
   was?: CleanupHold,
 ): CleanupHold {
   const { what, why, at, note, leftovers = [] } = decided;
@@ -435,10 +444,7 @@ export function withWorktrees(
   a: readonly TaskWorktree[],
   b: readonly TaskWorktree[],
 ): readonly TaskWorktree[] {
-  return [
-    ...a,
-    ...b.filter((one) => workspaceAt(a, one.machine, one.root) === undefined),
-  ];
+  return [...a, ...b.filter((one) => workspaceAt(a, one) === undefined)];
 }
 
 /**
@@ -488,7 +494,7 @@ export function checkEstimate(text: string): Estimate {
   const upper = text.trim().toUpperCase();
   if (!isOneOf(ESTIMATES, upper))
     refuse(
-      `--estimate には S、M、L を渡してください (${ESTIMATE_SIZES}。${UNIT_WORDS})。${JSON.stringify(text)} は使えません。`,
+      `--estimate には ${ESTIMATES.join("、")} を渡してください (${ESTIMATE_SIZES}。${UNIT_WORDS})。${JSON.stringify(text)} は使えません。`,
     );
   return upper;
 }
@@ -523,37 +529,35 @@ export type NewTask = Pick<
   readonly request?: string;
 };
 
+/** How a task comes to its pull requests. */
+export const PULLS_ARE_LINKED =
+  "pull request は task link で付けます (GitHub がその Issue に関連付けたものは DevHub も付けます)";
+
 /**
- * A GitHub Issue's URL, as a task keeps it (`https://github.com/o/r/issues/n`);
+ * The Issue `url` is the page of (`https://github.com/o/r/issues/n`);
  * anything else is refused, naming what it is.
  */
-export function checkIssueUrl(url: string): string {
+export function checkIssueUrl(url: string): GitHubItem {
   const item = parseGitHubItemUrl(url);
   if (item === undefined)
     refuse(
-      `${JSON.stringify(url)} は GitHub の Issue の URL ではありません。タスクの Issue は https://github.com/<owner>/<repo>/issues/<n> です。タスクがリンクするのは、その Issue とその Issue の pull request だけです。`,
+      `${JSON.stringify(url)} は GitHub の Issue の URL ではありません。タスクの Issue は ${ISSUE_URL_FORM} です。タスクがリンクするのは、その Issue とその Issue の pull request だけです。`,
     );
   if (item.kind === "pull")
     refuse(
-      `${url} は pull request で、Issue ではありません。タスクは Issue のために作り (task new --title "<題>" --issue <Issue の URL>)、pull request は task link で付けます (GitHub が Issue に関連付けたものは DevHub も付けます)。Issue のない pull request なら、先に Issue を作り (gh issue create)、pull request でそれを閉じてください (Fixes #n)。`,
+      `${url} は pull request で、Issue ではありません。タスクは Issue のために作り (task new --title "<題>" --issue <Issue の URL>)、${PULLS_ARE_LINKED}。Issue のない pull request なら、先に Issue を作り (gh issue create)、pull request でそれを閉じてください (Fixes #n)。`,
     );
-  return gitHubItemUrl(item);
+  return item;
 }
 
-/** A GitHub pull request's URL, as a task keeps it; anything else refused. */
-export function checkPullUrl(url: string): string {
+/** The pull request `url` is a page of; anything else refused. */
+export function checkPullUrl(url: string): GitHubItem {
   const item = parseGitHubItemUrl(url);
   if (item === undefined || item.kind !== "pull")
     refuse(
-      `${JSON.stringify(url)} は GitHub の pull request の URL ではありません。タスクの pull request は https://github.com/<owner>/<repo>/pull/<n> です。`,
+      `${JSON.stringify(url)} は GitHub の pull request の URL ではありません。タスクの pull request は ${PULL_URL_FORM} です。`,
     );
-  return gitHubItemUrl(item);
-}
-
-/** Whether two URLs name one Issue or pull request. */
-function sameCard(a: string, b: string): boolean {
-  const key = gitHubUrlKey(a);
-  return key !== undefined && key === gitHubUrlKey(b);
+  return item;
 }
 
 /**
@@ -565,20 +569,30 @@ export function trackingTitle(title: string): string {
   return `${cutTo(title.trim(), TITLE_LIMIT - [...tail].length)}${tail}`;
 }
 
+/**
+ * Whether a task is the person's to see: a timer's scratch task
+ * (`Task.ephemeral`) is the leader's own, never on the board, nor told of,
+ * nor what keeps a Workspace open.
+ */
+export function onBoard(task: Pick<Task, "ephemeral">): boolean {
+  return task.ephemeral !== true;
+}
+
+/** `title` as a task's, checked as an escalation's and a trouble's are. */
+const taskTitle = (title: string): string => checkTitle(title, "タスク");
+
 export function createTask(id: TaskId, request: NewTask, now: number): Task {
   const scope = checkScopes(request.scope ?? []);
   return {
     id,
-    title: checkTitle(request.title, "タスク"),
+    title: taskTitle(request.title),
     rev: 1,
     premiseRev: 1,
     ...(request.estimate === undefined ? {} : { estimate: request.estimate }),
     ...(scope.length === 0 ? {} : { scope }),
     ...(request.ephemeral === true ? { ephemeral: true as const } : {}),
     ...(request.tracking === true ? { tracking: true as const } : {}),
-    ...(request.issue === undefined
-      ? {}
-      : { issue: checkIssueUrl(request.issue) }),
+    ...(request.issue === undefined ? {} : { issue: itemAlone(request.issue) }),
     pulls: [],
     agents: [],
     createdAt: now,
@@ -622,7 +636,7 @@ export function editTask(task: Task, edit: TaskEdit, now: number): Task {
   // The title and the scope are its substance; the estimate is the plan's.
   let substance = false;
   if (edit.title !== undefined) {
-    const title = checkTitle(edit.title, "タスク");
+    const title = taskTitle(edit.title);
     substance ||= title !== task.title;
     next = { ...next, title };
   }
@@ -653,25 +667,23 @@ export function setDeadline(
 }
 
 /**
- * Its pull requests, as DevHub read them related to its Issue (`pulls`,
- * by URL): attached and detached to match. Its substance when they moved;
+ * Its pull requests, as DevHub read them related to its Issue (`pulls`):
+ * attached and detached to match. Its substance when they moved;
  * the same task when they did not. A task with no Issue has none.
  */
 export function syncPulls(
   task: Task,
-  pulls: readonly string[],
+  pulls: readonly GitHubItem[],
   now: number,
 ): Task {
   if (task.issue === undefined && pulls.length > 0)
     refuse(
       `${taskMark(task.id)} には Issue がありません。タスクの pull request はその Issue のものです。`,
     );
-  const next: string[] = [];
-  for (const one of pulls.map(checkPullUrl))
-    if (!next.some((each) => sameCard(each, one))) next.push(one);
+  const next = distinctItems(pulls).map(itemAlone);
   const same =
     next.length === task.pulls.length &&
-    next.every((one) => task.pulls.some((each) => sameCard(each, one)));
+    next.every((one) => task.pulls.some((each) => sameItem(each, one)));
   return same ? task : substantive({ ...task, pulls: next }, now);
 }
 
@@ -679,28 +691,25 @@ export function syncPulls(
  * `task link T <pr>`: a pull request of T's work, attached to its record.
  * The record is the fact: nothing asks whether GitHub relates the pull
  * request to the Issue (GitHub has no API to make that relation).
- *
  */
-export function linkPull(task: Task, pull: string, now: number): Task {
-  const url = checkPullUrl(pull);
+export function linkPull(task: Task, pull: GitHubItem, now: number): Task {
   if (task.issue === undefined)
     refuse(
       `${taskMark(task.id)} には Issue がないので、pull request もありません。タスクの pull request はその Issue の作業のもので、Issue はタスクを作るときに渡します (task new --title "<題>" --issue <Issue の URL>)。この pull request の Issue のタスクを作るか、先に Issue を作ってください (gh issue create)。`,
     );
-  if (task.pulls.some((one) => sameCard(one, url))) return task;
-  return syncPulls(task, [...task.pulls, url], now);
+  if (task.pulls.some((one) => sameItem(one, pull))) return task;
+  return syncPulls(task, [...task.pulls, pull], now);
 }
 
 /** `task unlink T <pr>`: a pull request taken off T's record; refused for one not on it. */
-export function unlinkPull(task: Task, pull: string, now: number): Task {
-  const url = checkPullUrl(pull);
-  if (!task.pulls.some((one) => sameCard(one, url)))
+export function unlinkPull(task: Task, pull: GitHubItem, now: number): Task {
+  if (!task.pulls.some((one) => sameItem(one, pull)))
     refuse(
-      `${url} は ${taskMark(task.id)} の pull request ではありません。何も変えていません。`,
+      `${gitHubItemUrl(pull)} は ${taskMark(task.id)} の pull request ではありません。何も変えていません。`,
     );
   return syncPulls(
     task,
-    task.pulls.filter((one) => !sameCard(one, url)),
+    task.pulls.filter((one) => !sameItem(one, pull)),
     now,
   );
 }
@@ -708,4 +717,15 @@ export function unlinkPull(task: Task, pull: string, now: number): Task {
 /** The person's request of `task` the orchestrator has not been given yet; undefined: none waits. */
 export function unsentRequest(task: Pick<Task, "request">): Task["request"] {
   return task.request?.sentAt === undefined ? task.request : undefined;
+}
+
+/** A task's cards: its Issue, then its pull requests; as the board has the task, too. */
+export function cardItemsOf<I extends GitHubItem, P extends GitHubItem>(task: {
+  readonly issue?: I;
+  readonly pulls?: readonly P[];
+}): readonly (I | P)[] {
+  return [
+    ...(task.issue === undefined ? [] : [task.issue]),
+    ...(task.pulls ?? []),
+  ];
 }

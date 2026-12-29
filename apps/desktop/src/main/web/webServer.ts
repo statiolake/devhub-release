@@ -27,8 +27,8 @@ import {
 	type ServerResponse,
 } from "node:http";
 import type { AddressInfo } from "node:net";
-import { extname, join, normalize } from "node:path";
-import { contentTypeOf } from "../contentTypes.js";
+import { extname } from "node:path";
+import { contentTypeOf, servedTypeOf } from "../contentTypes.js";
 import type { ShellPalette } from "../../model/palette.js";
 import { PHONE_STATES } from "../../ipc/phone.js";
 import {
@@ -61,7 +61,11 @@ import {
 	PAGE_OF_ANOTHER_BUILD,
 	SCAN_ANOTHER_CODE,
 } from "../../ipc/webWire.js";
-import { failureText, failureStack } from "../../model/failure.js";
+import {
+	failureText,
+	failureStack,
+	isUnexpected,
+} from "../../model/failure.js";
 import { withPhoneAsks } from "../shell/phoneAsks.js";
 import { served } from "../shell/shellPageProtocol.js";
 import { AskedCalls, type CallReply } from "./askedCalls.js";
@@ -88,6 +92,9 @@ import {
 import { SseWriter } from "./sseWriter.js";
 import { requestFailure } from "../pageIpc.js";
 import { isWithin } from "../../model/pathWithin.js";
+import { servedPath } from "../servedPath.js";
+import { isAddress, isTailscaleName } from "../../model/webHost.js";
+import type { stateNow, onPhoneState } from "../pageStates.js";
 
 /** Where the server answers now. */
 export interface WebListening {
@@ -121,7 +128,7 @@ const SHORT_BODY_MS = 30_000;
  * How often the machine's addresses are read again: Tailscale comes up, goes
  * down and changes its address while DevHub runs, and Node tells of none.
  */
-const RECHECK_MS = 5_000;
+export const RECHECK_MS = 5_000;
 /** The characters of a state's version: enough of its hash to be of no other. */
 const VERSION_LENGTH = 16;
 /** What a stream's socket may hold before pushes wait (`sseWriter.ts`). */
@@ -169,9 +176,8 @@ export function hostAllowed(hostHeader: string | undefined): boolean {
 	const lower = name.toLowerCase();
 	return (
 		lower === "localhost" ||
-		/^\d{1,3}(\.\d{1,3}){3}$/.test(lower) ||
-		/^\[[0-9a-f:.]+\]$/.test(lower) ||
-		lower.endsWith(".ts.net")
+		isAddress(lower.replace(/^\[(.*)\]$/u, "$1")) ||
+		isTailscaleName(lower)
 	);
 }
 
@@ -199,7 +205,7 @@ function signedInAs(
 		cookie === undefined && page === undefined
 			? SIGN_IN_BY_CODE
 			: page === undefined
-				? "このスマートフォンのサインインには、ページだけが持つ鍵がありません（DevHub の更新や、ブラウザのデータの消去のあとに起こります）。DevHub で新しい QR コードを読み取って、もう一度サインインしてください。"
+				? `このスマートフォンのサインインには、ページだけが持つ鍵がありません（DevHub の更新や、ブラウザのデータの消去のあとに起こります）。${SCAN_ANOTHER_CODE}`
 				: // A session that ended leaves nothing behind that says how.
 					`このスマートフォンのサインインは終わっています（DevHub でサインアウトされたか、期限が切れました）。${SCAN_ANOTHER_CODE}`,
 	);
@@ -319,8 +325,6 @@ function record(value: unknown): Record<string, unknown> {
 
 /** One open page's stream: where its pushes go, and what it attached. */
 interface Stream extends PhoneStream {
-	/** The sign-in the stream was opened with (`WebSession.id`): it ends with it. */
-	readonly session: WebSessionId;
 	/** `key`: what a newer one supersedes (`SseWriter`); absent, it must arrive. */
 	send(channel: string, payloadJson: string, key?: string): void;
 	/** Say how a state stands, unless the page has it so. */
@@ -329,13 +333,12 @@ interface Stream extends PhoneStream {
 	stands(): boolean;
 }
 
-interface Context {
-	readonly sessions: WebSessions;
-	readonly build: string;
-	readonly shellRoot: string;
-	readonly palette: () => ShellPalette | undefined;
+interface Context
+	extends Pick<
+		WebServerOptions,
+		"sessions" | "build" | "shellRoot" | "palette" | "handler"
+	> {
 	readonly files: WebFiles;
-	readonly handler: PhoneHandler;
 	readonly asked: AskedCalls;
 	readonly streams: Map<string, Stream>;
 	readonly openStream: (
@@ -367,7 +370,7 @@ async function sendPage(
 		WEB_PAGE,
 		Buffer.from(served(html, context.palette()).replaceAll('="./', '="/')),
 		{
-			"content-type": "text/html; charset=utf-8",
+			"content-type": servedTypeOf(WEB_PAGE),
 			"x-frame-options": "DENY",
 		},
 	);
@@ -407,13 +410,14 @@ async function sendFile(
 		: undefined;
 	if (type === undefined) throw notFound();
 	const root = await realpath(context.shellRoot);
-	let real: string;
+	let real: string | undefined;
 	try {
-		real = await realpath(normalize(join(root, decodeURIComponent(path))));
+		const served = servedPath(root, path);
+		real = served === undefined ? undefined : await realpath(served);
 	} catch {
 		throw notFound();
 	}
-	if (!isWithin(real, root)) throw notFound();
+	if (real === undefined || !isWithin(real, root)) throw notFound();
 	await sendKept(
 		request,
 		response,
@@ -642,11 +646,9 @@ export interface WebServerOptions {
 	/** The conversations a page follows. */
 	readonly conversations: WebConversations;
 	/** How a state a phone hears stands now (`stateNow`, `main/pageStates.ts`). */
-	readonly stateNow: (channel: string) => unknown;
+	readonly stateNow: typeof stateNow;
 	/** Each state a phone hears, as it changed: it goes to every stream. */
-	readonly onPhoneState: (
-		listener: (channel: string, payload: unknown) => void,
-	) => () => void;
+	readonly onPhoneState: typeof onPhoneState;
 	/** What failed that no page asked about: said by every page there is. */
 	readonly onPhoneFailure: (
 		listener: (failure: AppError) => void,
@@ -792,7 +794,7 @@ export async function startWebServer(
 			const { wire } = requestFailure(error, "phone");
 			// What was refused, or failed as it may, is the page's to say, whoever
 			// named it: this server, or the handler that answered.
-			const unexpected = wire.code === "unexpected_failure";
+			const unexpected = isUnexpected(wire);
 			if (unexpected) options.onError?.(error);
 			return {
 				status:

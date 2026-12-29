@@ -322,14 +322,14 @@ describe("the /devhub-config reference", () => {
         'version = 4\n[orchestrator]\nin_progress_lane = "Doing"\n',
       ).leftOut?.[0],
     ).toMatch(
-      /^orchestrator\.in_progress_lane .*DevHub はもうカードを動かしません.*（retired_key）$/u,
+      /^orchestrator\.in_progress_lane .*`entry` の `lane` に.*（retired_key）$/u,
     );
     expect(
       checkSettingsText(
         'version = 4\n[orchestrator.github]\nin_progress_lanes = [{ project = "my-org/7", status = "In Progress" }]\n',
       ).leftOut?.[0],
     ).toMatch(
-      /^orchestrator\.github\.in_progress_lanes .*DevHub はもうカードを動かさない.*（retired_key）$/u,
+      /^orchestrator\.github\.in_progress_lanes .*`entry` の `lane` に.*（retired_key）$/u,
     );
   });
 

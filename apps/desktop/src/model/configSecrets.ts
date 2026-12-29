@@ -161,11 +161,8 @@ function addedAt(
       return { code: "plaintext_secret", path: [name] };
   }
   if (args.some(isMark)) return { code: "plaintext_secret", path: [] };
-  const now = plaintextSecrets({ env: Object.entries(env), args });
-  const had = plaintextSecrets({
-    env: Object.entries(before.env),
-    args: before.args,
-  });
+  const now = plaintextSecrets({ env, args });
+  const had = plaintextSecrets(before);
   const variable = now.variables.find(
     (name) => !had.variables.includes(name) || before.env[name] !== env[name],
   );
@@ -201,13 +198,11 @@ function isMark(argument: string): boolean {
 export function unmaskConfig(config: Config, written: Config): Config {
   const before = heldIn(written);
   return withHolders(config, ({ place, words }) =>
-    unmaskPlaintext(words.env, words.args, before.get(place.known)),
+    unmaskPlaintext(words, before.get(place.known)),
   );
 }
 
 /** `config` as the Settings window is sent it: no key of the file in plain text (`maskPlaintext`). */
 export function maskConfig(config: Config): Config {
-  return withHolders(config, ({ words }) =>
-    maskPlaintext(words.env, words.args),
-  );
+  return withHolders(config, ({ words }) => maskPlaintext(words));
 }

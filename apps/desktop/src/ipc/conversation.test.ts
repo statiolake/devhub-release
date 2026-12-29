@@ -25,11 +25,18 @@ describe("what is asked about a conversation", () => {
 			CONVERSATION_STREAM_CALLS,
 		];
 		for (const member of families.flatMap(
-			(family): { kind: string; channel: string }[] => Object.values(family),
+			(
+				family,
+			): {
+				kind: string;
+				channel: string;
+				heard?: (given: readonly unknown[]) => unknown;
+			}[] => Object.values(family),
 		)) {
-			if (member.kind !== "call") continue;
+			const { heard } = member;
+			if (member.kind !== "call" || heard === undefined) continue;
 			for (const agent of [undefined, null, "", 7, "A"])
-				expect(() => hear(member as never, agent), member.channel).toThrow(
+				expect(() => hear({ heard }, agent), member.channel).toThrow(
 					/agentId is not (text|an Agent's id)/,
 				);
 		}
@@ -110,7 +117,7 @@ describe("what is asked about a conversation", () => {
 		] as const) {
 			let said = "";
 			try {
-				hear(member as never, A, ...given);
+				hear(member, A, ...given);
 			} catch (error: unknown) {
 				said = String(error);
 			}

@@ -17,15 +17,7 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import {
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  type Mock,
-  vi,
-} from "vitest";
+import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import {
   NO_MCP,
   type McpServer,
@@ -35,11 +27,6 @@ import {
 import { McpPanel, type McpPanelActions } from "./McpPanel";
 import { Refusal } from "../../model/refusal";
 
-beforeAll(() => {
-  // jsdom lays nothing out: the highlighted option is kept in sight as in
-  // the window.
-  Element.prototype.scrollIntoView ??= () => undefined;
-});
 afterEach(cleanup);
 
 function actions(): McpPanelActions & {

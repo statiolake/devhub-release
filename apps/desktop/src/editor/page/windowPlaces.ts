@@ -5,24 +5,22 @@
  * the tree's port is told of the windows.
  */
 
-import type { Session, SessionStep, WindowId } from "../session/model";
+import type { WindowId } from "../session/model";
 import { editorWindowOf } from "../session/open";
-import { NO_TABS, type TreeTabs } from "../session/treeTabs";
+import { NO_TABS, type TreeTabs, windowOfPane } from "../session/treeTabs";
 import { goToWindow, windowsTold } from "../session/windows";
 import type { EditorPagePorts } from "./controller";
+import type { EditorController } from "./controller";
+import { tabOnScreen } from "../../model/layoutShape";
 
 /** The Editor's windows in a tab of the tree: its editor panes' pages. */
 const windowsIn = (tab: TreeTabs["tabs"][number] | undefined): WindowId[] =>
-  (tab?.panes ?? [])
-    .filter((one) => one.of === "editor")
-    .map((one) => Number(one.page));
+  (tab?.panes ?? []).flatMap((one) => windowOfPane(one) ?? []);
 
 /** What this needs of the controller (`EditorController.placesTarget`). */
-export interface WindowPlacesTarget {
-  readonly session: Session;
+export interface WindowPlacesTarget
+  extends Pick<EditorController, "session" | "apply"> {
   readonly ports: Pick<EditorPagePorts, "tellWindows">;
-  /** A step from outside a command, carried out. */
-  apply(step: SessionStep): void;
   changed(): void;
 }
 
@@ -50,10 +48,10 @@ export class WindowPlaces {
    */
   set(tree: TreeTabs): void {
     this.tree = tree;
-    const tab = tree.tabs[tree.active];
+    const tab = tabOnScreen(tree);
     const place = tab?.panes.find((one) => one.id === tab.focused);
     const s = this.editor.session;
-    const window = place?.of === "editor" ? Number(place.page) : undefined;
+    const window = windowOfPane(place);
     if (window !== undefined && s.windows.has(window) && s.current !== window) {
       this.editor.apply(goToWindow(s, window, { place: false }));
       return;
@@ -85,8 +83,7 @@ export class WindowPlaces {
    */
   textWindow(): WindowId | undefined {
     const s = this.editor.session;
-    const { tabs, active } = this.tree;
-    const here = new Set(windowsIn(tabs[active]));
+    const here = new Set(windowsIn(tabOnScreen(this.tree)));
     const text = (window: WindowId | undefined) =>
       editorWindowOf(s, window) !== undefined;
     if (text(s.current)) this.textCurrent = s.current;
@@ -101,15 +98,17 @@ export class WindowPlaces {
    * page has heard no tree, every window is on screen.
    */
   onScreen(window: WindowId): boolean {
-    const { tabs, active } = this.tree;
-    if (tabs.length === 0) return true;
-    return windowsIn(tabs[active]).includes(window);
+    if (this.tree.tabs.length === 0) return true;
+    return windowsIn(tabOnScreen(this.tree)).includes(window);
   }
 
   /** The windows of the tree's places, the tab on screen's first. */
   private windows(): WindowId[] {
     const { tabs, active } = this.tree;
-    const order = [tabs[active], ...tabs.filter((_, i) => i !== active)];
+    const order = [
+      tabOnScreen(this.tree),
+      ...tabs.filter((_, i) => i !== active),
+    ];
     return order.flatMap(windowsIn);
   }
 

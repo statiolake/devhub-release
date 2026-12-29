@@ -1,7 +1,8 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { ADD_A_PROFILE } from "../../model/waitReports.js";
 import { skippedList } from "../../model/orchestratorPurposes.js";
 import { clockTime } from "../../model/clockTime.js";
-import { because, type Wording } from "../../model/notice.js";
+import { because, type Wording, sameWording } from "../../model/notice.js";
 import type { Reason } from "../../model/refusal.js";
 import type { PlanReview } from "./planReview.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
@@ -13,12 +14,15 @@ export interface OwnFailure extends Wording {
 	readonly retry?: () => void;
 }
 
-export interface OwnFailuresPorts {
+/** What a failure's key is under among the アプリ内通知's sources. */
+const SOURCE = "orchestrator:";
+
+export interface OwnFailuresPorts
+	extends Pick<OrchestratorLoop, "now" | "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log" | "report" | "resolve">;
 	readonly leaderTurns: Pick<LeaderTurns, "forks">;
 	readonly reviews: () => PlanReview;
-	readonly observe: () => void;
 }
 
 /**
@@ -36,7 +40,7 @@ export class OwnFailures {
 	 * swallowed. `failureOver` takes it down.
 	 */
 	failure(key: string, said: Wording, retry?: () => void): void {
-		const source = `orchestrator:${key}`;
+		const source = `${SOURCE}${key}`;
 		const was = this.#failures.get(source);
 		this.#failures.set(source, {
 			...said,
@@ -44,9 +48,7 @@ export class OwnFailures {
 		});
 		if (
 			was !== undefined &&
-			was.summary === said.summary &&
-			was.detail === said.detail &&
-			was.technical === said.technical &&
+			sameWording(was, said) &&
 			(was.retry === undefined) === (retry === undefined)
 		)
 			return;
@@ -72,7 +74,7 @@ export class OwnFailures {
 
 	/** DevHub's own failure `key` over: its notice taken down. */
 	failureOver(key: string): void {
-		const source = `orchestrator:${key}`;
+		const source = `${SOURCE}${key}`;
 		if (!this.#failures.delete(source)) return;
 		this.ports.host.log(`[devhub] ${key}: over`);
 		this.ports.host.resolve(source);
@@ -136,7 +138,7 @@ export class OwnFailures {
 			this.failureOver("no_profile");
 			return;
 		}
-		const now = Date.now();
+		const now = this.ports.now();
 		this.failure(
 			"no_profile",
 			{
@@ -150,15 +152,6 @@ export class OwnFailures {
 			() => {
 				this.ports.leaderTurns.forks.retryHeld();
 			},
-		);
-	}
-
-	/** The keys of those that stand now and begin with `prefix`. */
-	keys(prefix: string): readonly string[] {
-		return [...this.#failures.keys()].flatMap((source) =>
-			source.startsWith(`orchestrator:${prefix}`)
-				? [source.slice("orchestrator:".length)]
-				: [],
 		);
 	}
 }

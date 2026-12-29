@@ -150,12 +150,12 @@ describe("a page that could not be opened", () => {
   });
 
   it("says why its part failed before it drew it, and not once it is drawn", async () => {
-    const heard = new Map<string, (params: never) => void>();
+    const heard = new Map<string, (params: unknown) => void>();
     const surface = new PageSurface();
     surface.connect(
       fakeOf<RpcPeer>("RpcPeer", {
         closed: false,
-        on: (method: string, listener: (params: never) => void) => {
+        on: (method: string, listener: (params: unknown) => void) => {
           heard.set(method, listener);
         },
         notify: () => undefined,
@@ -164,7 +164,7 @@ describe("a page that could not be opened", () => {
       }),
     );
     const say = (method: string, params: unknown) =>
-      heard.get(method)?.(params as never);
+      heard.get(method)?.(params);
     const failed = { message: "the host is down", refused: true };
     const page = surface.open("review", "review");
     await Promise.resolve();

@@ -277,27 +277,36 @@ export interface InlineCompletions {
 
 // ---- the questions -----------------------------------------------------------------
 
-/** What a formatter is told of a buffer's indentation. */
+/** How a buffer is indented (`editor.indent_width`, `editor.insert_spaces`). */
 export interface Indentation {
-  readonly tabSize: number;
+  readonly indentSize: number;
   readonly insertSpaces: boolean;
+}
+
+/** The places the symbol at `pos` is said to be at. */
+interface PlacesRequest {
+  at: { pos: Pos };
+  answer: readonly Location[];
+}
+
+/** Where a feature a typed character can ask for is asked, and that character (`TriggeredFeature`). */
+interface TriggeredAt {
+  pos: Pos;
+  trigger?: string;
 }
 
 /** Where each request is made, and what it answers. */
 export interface Requests {
-  definition: { at: { pos: Pos }; answer: readonly Location[] };
-  declaration: { at: { pos: Pos }; answer: readonly Location[] };
-  typeDefinition: { at: { pos: Pos }; answer: readonly Location[] };
-  implementation: { at: { pos: Pos }; answer: readonly Location[] };
+  definition: PlacesRequest;
+  declaration: PlacesRequest;
+  typeDefinition: PlacesRequest;
+  implementation: PlacesRequest;
   references: {
     at: { pos: Pos; includeDeclaration?: boolean };
     answer: readonly Location[];
   };
   hover: { at: { pos: Pos }; answer: Hover | null };
-  signatureHelp: {
-    at: { pos: Pos; trigger?: string };
-    answer: SignatureHelp | null;
-  };
+  signatureHelp: { at: TriggeredAt; answer: SignatureHelp | null };
   rename: { at: { pos: Pos; newName: string }; answer: WorkspaceEdit };
   prepareRename: { at: { pos: Pos }; answer: PrepareRename };
   codeAction: { at: { range: Range }; answer: readonly CodeAction[] };
@@ -306,7 +315,6 @@ export interface Requests {
     at: { server: string; command: ServerCommand };
     answer: null;
   };
-  /** `tabSize` and `insertSpaces` are the buffer's (`editor.indent_width`, `editor.insert_spaces`). */
   rangeFormatting: {
     at: { range: Range } & Indentation;
     answer: readonly TextEdit[];
@@ -319,7 +327,7 @@ export interface Requests {
     at: Record<string, never>;
     answer: readonly DocumentSymbol[];
   };
-  completion: { at: { pos: Pos; trigger?: string }; answer: Completion };
+  completion: { at: TriggeredAt; answer: Completion };
   /**
    * An item's documentation, detail and additional edits, asked of the
    * `server` that offered it when it is focused (`completionItem/resolve`):
@@ -331,11 +339,10 @@ export interface Requests {
   };
   /**
    * Ghost text at the primary cursor. `invoked`: a person asked
-   * (`<M-]>`), else typing did; `tabSize` and `insertSpaces` are the
-   * buffer's, as for formatting.
+   * (`<M-]>`), else typing did.
    */
   inlineCompletion: {
-    at: { pos: Pos; invoked: boolean; tabSize: number; insertSpaces: boolean };
+    at: { pos: Pos; invoked: boolean } & Indentation;
     answer: InlineCompletions;
   };
   /**
@@ -375,4 +382,14 @@ export type RequestAt<F extends RequestFeature> = Requests[F]["at"];
 export type FeatureAnswer<F extends RequestFeature> = Requests[F]["answer"];
 
 /** The features a typed character can ask for (`LanguageFeatures.triggerCharacters`). */
-export type TriggeredFeature = "completion" | "signatureHelp";
+export const TRIGGERED_FEATURES = [
+  "completion",
+  "signatureHelp",
+] as const satisfies readonly RequestFeature[];
+export type TriggeredFeature = (typeof TRIGGERED_FEATURES)[number];
+
+/** One file's diagnostics (`LspHost.diagnostics`). */
+export interface FileDiagnostics {
+  readonly file: FileRef;
+  readonly diagnostics: readonly Diagnostic[];
+}

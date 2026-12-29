@@ -5,6 +5,7 @@
  * `shownEscalations.ts`'s.
  */
 
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { idAndName } from "../../model/taskAgents.js";
 import { shortId } from "../../model/idNames.js";
 import { pullKeysOf } from "../../model/cardTree.js";
@@ -16,11 +17,10 @@ import {
 	type EscalationId,
 } from "../../model/orchestrationIds.js";
 import {
-	gitHubUrlKey,
-	linkName,
-	isPullKey,
-	isItemOpen,
 	ITEM_STATE_WORDS,
+	gitHubItemUrl,
+	isItemOpen,
+	linkName,
 } from "../../model/github.js";
 import type { PlanReview } from "./planReview.js";
 import { hasVisual, type VisualRule } from "../../model/escalationVisuals.js";
@@ -36,6 +36,7 @@ import {
 	isHeld,
 	standsForCondition,
 	checkSuppression,
+	STEP_NEEDED,
 	type Escalation,
 	type EscalationCause,
 	type NewEscalation,
@@ -45,18 +46,19 @@ import {
 	isScreened,
 } from "../../model/escalations.js";
 import {
+	muteWords,
 	sameMute,
 	optionsProblem,
 	problemsText,
 	screenedKind,
 	mutes,
-	type EventSuppression,
+	type Suppressing,
 	type EscalationKind,
 } from "../../model/escalationKinds.js";
 import type { Task } from "../../model/tasks.js";
 import { rowsOf } from "../../model/row.js";
 import { RUNNING_NOTE } from "../../model/forMaster.js";
-import { CONTACT_RULE } from "../../model/ruleCards.js";
+import { BOARD_IS_THE_MASTERS, CONTACT_RULE } from "../../model/ruleCards.js";
 import {
 	type WordsChanges,
 	reattachWords,
@@ -66,12 +68,16 @@ import {
 import type { TaskStore } from "./taskStore.js";
 import { injected } from "../../model/injectedTexts.js";
 import { Refusal } from "../../model/refusal.js";
+import type { ScreenRelease } from "../../model/screening.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { TaskCards } from "./taskCards.js";
 import type { Ledger } from "./ledger.js";
 import type { LeaderLines } from "./leaderLines.js";
 import type { LeaderTurns } from "./leaderTurns.js";
 import type { MemberWords } from "./memberWords.js";
+import { type SpelledVerb } from "../../model/verbCards.js";
+
+const AS_A_QUESTION = "--step を外してふつうの問いとして上げてください。";
 
 /** The note on an escalation the person's 「一括再確認」 withdrew ("Re-checking at once"). */
 export const RECHECK_NOTE = "一括再確認: 状況を確かめ直す";
@@ -83,7 +89,28 @@ type WithdrawnWhy =
 	/** What it asked about is over: `fact` says what DevHub read. */
 	| { readonly kind: "settled"; readonly fact: string };
 
-export interface EscalationsPorts {
+/** Whether `markdown`, whose raiser owes it a visual, has none. */
+function lacksVisual(
+	visual: EscalationAsked["visual"],
+	markdown: string,
+): boolean {
+	return visual === "required" && !hasVisual(markdown);
+}
+
+/** An escalation as it is asked for (`Escalations.raise`). */
+export interface EscalationAsked
+	extends Omit<NewEscalation, "screening" | "noVisualAppropriate"> {
+	/**
+	 * An Agent's body, held to the rule that it shows
+	 * (`model/escalationVisuals.ts`): `required`, refused with no
+	 * visual; `not-appropriate`, its raiser's opt-out, recorded.
+	 * Absent: not held to it (what a caller writes for itself).
+	 */
+	readonly visual?: VisualRule;
+}
+
+export interface EscalationsPorts
+	extends Pick<OrchestratorLoop, "now" | "publish" | "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log" | "answering">;
 	readonly store: Pick<
@@ -105,15 +132,12 @@ export interface EscalationsPorts {
 		| "task"
 		| "withdraw"
 	>;
-	readonly now: () => number;
 	readonly cards: TaskCards;
 	readonly leaderTurns: LeaderTurns;
 	readonly reviews: PlanReview;
 	readonly ledger: Ledger;
 	readonly memberWords: MemberWords;
 	readonly lines: Pick<LeaderLines, "tellLeader">;
-	readonly publish: () => void;
-	readonly observe: () => void;
 }
 
 /**
@@ -135,17 +159,7 @@ export class Escalations {
 	 * agents it names its contact agent, one of them: the agent it is from,
 	 * whose pill it shows, and whom the answer is for.
 	 */
-	raise(
-		request: Omit<NewEscalation, "screening" | "noVisualAppropriate"> & {
-			/**
-			 * An Agent's body, held to the rule that it shows
-			 * (`model/escalationVisuals.ts`): `required`, refused with no
-			 * visual; `not-appropriate`, its raiser's opt-out, recorded.
-			 * Absent: not held to it (what a caller writes for itself).
-			 */
-			readonly visual?: VisualRule;
-		},
-	): Escalation {
+	raise(request: EscalationAsked): Escalation {
 		const { visual, ...given } = request;
 		const { raisedBy } = given;
 		const taskId = given.taskId;
@@ -153,12 +167,12 @@ export class Escalations {
 		// the visual, the step, the
 		// buttons, the contact.
 		const problems: string[] = [];
-		if (visual === "required" && !hasVisual(given.markdown))
+		if (lacksVisual(visual, given.markdown))
 			problems.push(
 				noVisualRefusal(
 					given.kind === "done"
 						? `task done ${String(taskId)}`
-						: "escalation new",
+						: ("escalation new" satisfies SpelledVerb),
 				),
 			);
 		// A step asked about names a step of its task's workflow; one that
@@ -173,14 +187,11 @@ export class Escalations {
 				return undefined;
 			}
 		})();
-		const { step: _given, suppress: _suppress, ...rest } = given;
+		const { step: _given, ...rest } = given;
 		void _given;
-		void _suppress;
 		const kind = given.kind;
 		if (kind === "approval" && given.step === undefined)
-			problems.push(
-				"工程の承認には --step <工程> が要ります。工程の承認でなければ、ふつうの問いとして上げてください。",
-			);
+			problems.push(STEP_NEEDED);
 		// A kind with buttons of its own takes no others (`optionsProblem`).
 		const buttons = optionsProblem(kind, given.options);
 		if (buttons !== undefined) problems.push(buttons);
@@ -208,7 +219,6 @@ export class Escalations {
 			// (`screenedKind`): a step's approval, the step checked.
 			...(screenedKind(kind) ? { screening: {} } : {}),
 			...(step === undefined ? {} : { step }),
-			...(suppressed === undefined ? {} : { suppress: suppressed.suppress }),
 			...(suppressed?.notStanding === true ? { notStanding: true } : {}),
 			...optionalCause(this.ports.leaderTurns.causeOf(raisedBy)),
 			...(checks.length === 0 ? {} : { checks }),
@@ -226,9 +236,7 @@ export class Escalations {
 
 	/**
 	 * A `suppress_event`'s event and subject, checked against task
-	 * `taskId`: the event a kind of the ledger (`checkSuppression`), the
-	 * subject, when given, a pull request's URL as its card key (none: the
-	 * kind about anything of the task). How it is written is refused; what
+	 * `taskId`: how it is written is refused (`checkSuppression`); what
 	 * the task's state says of it — a pull request not the task's, an event
 	 * not standing now, one muted already — is said (`checks`) and asked
 	 * all the same: the screener and the master decide.
@@ -236,46 +244,35 @@ export class Escalations {
 	#suppressSubject(
 		taskId: TaskId,
 		kind: EscalationKind,
-		given: EventSuppression,
-	): Required<Pick<NewEscalation, "suppress">> &
-		Pick<NewEscalation, "notStanding"> & { readonly checks: string[] } {
+		given: Suppressing,
+	): Pick<NewEscalation, "notStanding"> & { readonly checks: string[] } {
 		const checked = checkSuppression(kind, given).suppress;
-		if (checked === undefined) return { suppress: given, checks: [] };
+		if (checked === undefined) return { checks: [] };
 		const checks: string[] = [];
 		const task = this.ports.store.task(taskId);
-		let subject = "";
-		if (checked.subject !== "") {
-			const key = gitHubUrlKey(checked.subject);
-			if (key === undefined || !isPullKey(key))
-				throw new EscalationError(
-					`--pr ${JSON.stringify(checked.subject)} は pull request の URL ではありません (https://github.com/OWNER/REPO/pull/N)。`,
-				);
-			subject = key;
-			if (task !== undefined) {
-				const pulls = pullKeysOf(task);
-				if (!pulls.includes(key))
-					checks.push(
-						`${key} は ${taskMark(taskId)} の PR ではありません${pulls.length === 0 ? " (PR がありません)" : ` (${pulls.join(", ")})`}。止めたい通知はこのタスクのものですか？`,
-					);
-			}
-		}
-		const what = `${checked.event}${subject === "" ? "" : ` (${subject})`}`;
+		const { subject } = checked;
+		if (
+			task !== undefined &&
+			subject !== "" &&
+			!pullKeysOf(task).includes(subject)
+		)
+			checks.push(
+				`${given.subject.trim()} は ${taskMark(taskId)} の PR ではありません${task.pulls.length === 0 ? " (PR がありません)" : ` (${task.pulls.map(gitHubItemUrl).join(", ")})`}。止めたい通知はこのタスクのものですか？`,
+			);
+		const what = muteWords(checked);
 		const notStanding =
 			task !== undefined &&
 			!rowsOf(this.ports.store.rows(), task.id).some((row) =>
-				mutes({ event: checked.event, subject }, row),
+				mutes(checked, row),
 			);
 		if (notStanding)
 			checks.push(
 				`${what} はいま ${taskMark(taskId)} で知らせていません。止める通知が合っているか確かめてください。`,
 			);
-		const muted = task?.suppressed?.find((one) =>
-			sameMute(one, { event: checked.event, subject }),
-		);
+		const muted = task?.suppressed?.find((one) => sameMute(one, checked));
 		if (muted !== undefined)
 			checks.push(`${what} はすでに止めてあります (${raisedRef(muted.by)})。`);
 		return {
-			suppress: { ...checked, subject },
 			checks,
 			...(notStanding ? { notStanding: true as const } : {}),
 		};
@@ -288,17 +285,15 @@ export class Escalations {
 	 */
 	editEscalation(
 		id: EscalationId,
-		change: Omit<WordsChanges, "noVisualAppropriate"> & {
-			readonly agentId?: AgentId;
-			/** A new body's rule on a visual (`raise`); absent, not held to it. */
-			readonly visual?: VisualRule;
-			/**
-			 * A new body's pictures taken in (the caller's: `--attach` and
-			 * the local images it names), once the draft is known to be
-			 * `by`'s to amend — so a refused edit writes nothing.
-			 */
-			readonly place?: (markdown: string) => string;
-		},
+		change: Omit<WordsChanges, "noVisualAppropriate"> &
+			Pick<EscalationAsked, "agentId" | "visual"> & {
+				/**
+				 * A new body's pictures taken in (the caller's: `--attach` and
+				 * the local images it names), once the draft is known to be
+				 * `by`'s to amend — so a refused edit writes nothing.
+				 */
+				readonly place?: (markdown: string) => string;
+			},
 		by?: AgentId,
 	): Escalation {
 		const one = this.ports.store.requireEscalation(id);
@@ -311,11 +306,7 @@ export class Escalations {
 			given.markdown === undefined || place === undefined
 				? given
 				: { ...given, markdown: place(given.markdown) };
-		if (
-			words.markdown !== undefined &&
-			visual === "required" &&
-			!hasVisual(words.markdown)
-		)
+		if (words.markdown !== undefined && lacksVisual(visual, words.markdown))
 			throw new EscalationError(
 				noVisualRefusal(`escalation edit ${String(id)} --body`),
 			);
@@ -399,13 +390,7 @@ export class Escalations {
 	): Escalation {
 		const asked = this.ports.store.escalation(id);
 		const refused =
-			asked === undefined
-				? undefined
-				: withdrawRefusal(
-						asked,
-						by,
-						this.ports.store.task(asked.taskId)?.agents ?? [],
-					);
+			asked === undefined ? undefined : withdrawRefusal(asked, by);
 		if (refused !== undefined) throw new EscalationError(refused);
 		this.checkNotTyping(id);
 		return this.ports.store.withdraw(id, note, this.ports.now()).escalation;
@@ -420,7 +405,7 @@ export class Escalations {
 	 */
 	screen(
 		id: EscalationId,
-		given: { readonly by: AgentId; readonly reason: string },
+		given: Omit<ScreenRelease, "at"> & { readonly by: AgentId },
 	): Escalation {
 		this.checkNotTyping(id);
 		const store = this.ports.store;
@@ -433,7 +418,7 @@ export class Escalations {
 			);
 		if (!isScreened(asked))
 			throw new EscalationError(
-				`${escalationRef(id)} は ${escalationState(asked)} で、代理判断待ちではありません。ボードにあるものに答えるのはマスターだけです。`,
+				`${escalationRef(id)} は ${escalationState(asked)} で、代理判断待ちではありません。${BOARD_IS_THE_MASTERS}`,
 			);
 		const own = ownScreeningRefusal(asked);
 		if (own !== undefined) throw new EscalationError(own);
@@ -477,8 +462,8 @@ export class Escalations {
 		if (steps.includes(step)) return step;
 		throw new EscalationError(
 			steps.length === 0
-				? `${name} は工程 (承認の段) のないタスクなので、--step ${step} は付けられません。--step を外して、ふつうの問いとして上げてください。`
-				: `--step ${step} は ${name} のワークフローの工程 (${steps.join(", ")}) ではありません。そのどれかを --step に付けるか、工程の承認でなければ --step を外してふつうの問いとして上げてください。`,
+				? `${name} は工程 (承認の段) のないタスクなので、--step ${step} は付けられません。${AS_A_QUESTION}`
+				: `--step ${step} は ${name} のワークフローの工程 (${steps.join(", ")}) ではありません。そのどれかを --step に付けるか、工程の承認でなければ ${AS_A_QUESTION}`,
 		);
 	}
 
@@ -622,11 +607,8 @@ export class Escalations {
 	 * Escalation `one` on task `task` withdrawn: its member runs
 	 * (`ShownEscalations.watchOverridden`), the person re-checks (`recheck`), or
 	 * what it asked about is over (`withdrawSettled`). Its raiser
-	 * is told, durably, to look again and raise it again if it still needs
-	 * the master: a member by its task's `instruction` (`MemberWords.words`, sent by
-	 * the loop like any), the leader by a one-off (`report_withdrawn`);
-	 * DevHub's own is told to nobody — its rule raises it again while its
-	 * condition holds.
+	 * is told to look again and raise it again if it still needs the master
+	 * (`tellRaiser`).
 	 */
 	withdrawToRaiser(
 		task: Task,
@@ -646,7 +628,6 @@ export class Escalations {
 		this.ports.host.log(
 			`[escalation] ${escalationRef(one.id)} (${taskMark(task.id)}) withdrawn${isHeld(one) ? " (held)" : ""}: ${why.kind === "running" ? "its member runs" : why.kind === "recheck" ? "the person re-checks" : why.fact}`,
 		);
-		if (one.origin === "devhub") return;
 		this.tellRaiser(
 			one,
 			why.kind === "settled"

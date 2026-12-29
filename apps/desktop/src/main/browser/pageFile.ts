@@ -39,6 +39,9 @@ export async function pageFile(named: string): Promise<PageFile> {
 	return { path, named, dev: stat.dev, ino: stat.ino };
 }
 
+/** What every refusal to hand files over says of them. */
+export const SENT_NOTHING = "何も送っていない。";
+
 /** The paths of `files`, each still the file it was; asked right before a page is handed them. */
 export async function filesToHand(
 	files: readonly PageFile[],

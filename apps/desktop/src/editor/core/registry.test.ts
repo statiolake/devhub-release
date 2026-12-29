@@ -506,12 +506,14 @@ describe("the samples", () => {
     const far = vim("|a\nb").keys(":-5<CR>");
     far.is("|a\nb");
     expect(far.engine.message).toEqual({
-      text: "E16: 範囲が正しくありません",
+      text: "範囲が正しくありません",
+      code: "E16",
       error: true,
     });
     const unknown = vim("|a").keys(":frob<CR>");
     expect(unknown.engine.message).toEqual({
-      text: "E492: frob というコマンドはありません",
+      text: "frob というコマンドはありません",
+      code: "E492",
       error: true,
     });
     expect(unknown.engine.lastFailed).toBe(true);
@@ -616,8 +618,7 @@ describe("aliases, hooks and state", () => {
       keys: ["<F8>"],
       run: (_ctx, c) => ({
         type: "line",
-        startLine: c.head.lineNumber,
-        endLine: c.head.lineNumber + 1,
+        lines: { start: c.head.lineNumber, end: c.head.lineNumber + 1 },
       }),
     });
     vim("foo b[|a]r baz").keys("iw").isMode("visual").is("foo [ba|r] baz");

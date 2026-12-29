@@ -5,6 +5,7 @@
  * node, nor the popover open over them.
  */
 
+import type { NodeText } from "../../model/plan";
 import { memo, useImperativeHandle, useState, type Ref } from "react";
 import { LingeringList } from "../motion";
 import type { PlanGraph } from "./planGraph";
@@ -12,9 +13,9 @@ import type { PlanGraph } from "./planGraph";
 /** What a node tells the lines. */
 export interface GraphLinesHandle {
   /** The node `ref` is pointed at or focused. */
-  readonly light: (ref: string) => void;
+  readonly light: (ref: NodeText) => void;
   /** It is no more. */
-  readonly dim: (ref: string) => void;
+  readonly dim: (ref: NodeText) => void;
 }
 
 export const GraphLines = memo(function GraphLines({
@@ -24,7 +25,7 @@ export const GraphLines = memo(function GraphLines({
   readonly graph: PlanGraph;
   readonly ref: Ref<GraphLinesHandle>;
 }) {
-  const [lit, setLit] = useState<string | undefined>(undefined);
+  const [lit, setLit] = useState<NodeText | undefined>(undefined);
   useImperativeHandle(
     ref,
     () => ({

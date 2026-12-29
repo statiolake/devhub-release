@@ -7,7 +7,6 @@
 import type { AppModel } from "../../model/appModel.js";
 import { access, writeFile } from "node:fs/promises";
 import { PROJECTION_CALLS } from "../../ipc/appShell.js";
-import type { RegionKind } from "../../ipc/calls.js";
 import { CLIPBOARD_CALLS } from "../../ipc/clipboard.js";
 import { CONTEXT_MENU_CALLS } from "../../ipc/contextMenu.js";
 import { LIGHTBOX_CALLS } from "../../ipc/lightbox.js";
@@ -17,6 +16,7 @@ import { PAGE_DROP_CALLS } from "../../ipc/pageDrops.js";
 import { PAGE_HOST_PAGE_CALLS } from "../../ipc/pageHost.js";
 import { SLIDE_CALLS } from "../../ipc/slides.js";
 import { SAID_CALLS } from "../../ipc/said.js";
+import { WEB_PICTURE_CALLS } from "../../ipc/webPicture.js";
 import { WINDOW_CALLS } from "../../ipc/window.js";
 
 import type { EditorHost } from "../editorHost/editorHost.js";
@@ -31,7 +31,7 @@ import { documentRegionOf } from "./keySurface.js";
 import type { KeyboardPlace } from "./keyboardPlace.js";
 import { noticeOf, type Notices } from "./notices.js";
 import type { Projection } from "./projection.js";
-import type { RegionInstance } from "./regionInstances.js";
+import type { RegionInstances } from "./regionInstances.js";
 import { shellThemeIfInstalled } from "./shellTheme.js";
 import { shellWindow, shellDocument } from "./shellWindow.js";
 import {
@@ -39,6 +39,7 @@ import {
 	saveSlidesPdf,
 	type SlideExportHost,
 } from "./slideExport.js";
+import { askWeb, readWebPicture } from "./webPicture.js";
 
 /** What the window's questions are answered from. */
 export interface WindowCallParts {
@@ -53,7 +54,7 @@ export interface WindowCallParts {
 export function answerWindowCalls(
 	ipc: PageAnswers,
 	/** The region's instance a request names; an ended one is refused. */
-	region: (id: unknown, kind: RegionKind) => RegionInstance,
+	region: RegionInstances["get"],
 	parts: WindowCallParts,
 ): void {
 	const { projection, model, notices, questions, keyboard, editors } = parts;
@@ -202,5 +203,8 @@ export function answerWindowCalls(
 	answerCalls(ipc, SLIDE_CALLS, {
 		saveSlidesPdf: (request) => saveSlidesPdf(slideExport, request),
 		saveSlideImages: (request) => saveSlideImages(slideExport, request),
+	});
+	answerCalls(ipc, WEB_PICTURE_CALLS, {
+		readWebPicture: (url) => readWebPicture(askWeb(electron.net), url),
 	});
 }

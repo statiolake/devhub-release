@@ -28,10 +28,12 @@ import {
 	setup,
 	tidyAfterEach,
 	VALUE,
+	socketOf,
 } from "./ssh/sshSecrets.testKit.js";
 import { SIGN_RESPONSE } from "./ssh/sshAgent.js";
 import { join } from "node:path";
 import { hostKey } from "./ssh/sshKeys.testKit.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 // The clipboard of an app that does not run here (`clipboardKept.test.ts`).
 vi.mock("../browser/clipboardKept.js", () => ({
@@ -64,7 +66,7 @@ function page(typed: string[]): BrowserTab {
 				return {};
 		}
 	};
-	return {
+	return fakeOf<BrowserTab>("BrowserTab", {
 		id: 1,
 		contents: { getURL: () => PAGE, isDestroyed: () => false },
 		mux: {
@@ -73,7 +75,7 @@ function page(typed: string[]): BrowserTab {
 			devhub: (method: string, params?: { text?: string }) =>
 				Promise.resolve(devhub(method, params)),
 		},
-	} as unknown as BrowserTab;
+	});
 }
 
 function fill(fake: Fake, typed: string[]): FillContext {
@@ -105,9 +107,7 @@ interface Road {
 
 /** One signature on a connection bound to its host, with the last key listed. */
 async function signature(fake: Fake, host: ReturnType<typeof hostKey>) {
-	const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
-		"SSH_AUTH_SOCK"
-	]!;
+	const path = socketOf(fake);
 	const id = Buffer.from("s");
 	const bound = await session(path);
 	await bound.bind(host, id);
@@ -276,4 +276,17 @@ describe.each(ROADS)("$name", (road) => {
 			expect(logged(fake)).toEqual(["refused"]);
 		}
 	});
+
+	if (road.reads.length > 0)
+		it("is not given when the grant is taken away as it is read", async () => {
+			const fake = made(() => "1");
+			const { resolved } = fake;
+			resolved.push = (...refs) => {
+				if (fake.questions.length > 0) fake.grants = [];
+				return Array.prototype.push.apply(resolved, refs);
+			};
+			await expect(road.use(fake)).rejects.toThrow();
+			expect(resolved.slice()).toEqual(road.reads);
+			expect(logged(fake)).not.toContain("ok");
+		});
 });

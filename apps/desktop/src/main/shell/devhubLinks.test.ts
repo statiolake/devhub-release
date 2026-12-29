@@ -5,6 +5,7 @@
  * `ipc/devhubLinkNavigation.test.ts`'s.
  */
 
+import { anOutcome } from "./operations.testKit.js";
 import {
 	anAgentId,
 	anAgentProfileId,
@@ -29,8 +30,8 @@ import type { UserIntent } from "../../model/intents.js";
 import { COPIED_SHOWN_MS } from "../../model/noticeWords.js";
 import type { ClosedEntryRecord } from "../../model/recentlyClosed.js";
 import { failureText } from "../../model/failure.js";
-import { snapshotWire } from "./snapshotWire.js";
 import {
+	wireOf,
 	localWorkspace,
 	scratchModel,
 } from "../../model/workspaces.testKit.js";
@@ -72,6 +73,8 @@ function world(
 	given: {
 		readonly board?: OrchestratorBoardWire;
 		readonly closed?: Closed;
+		/** Who a task's Agent of an earlier id is now. */
+		readonly now?: AgentId;
 		readonly sessions?: Readonly<Record<string, string>>;
 	} = {},
 ) {
@@ -91,22 +94,17 @@ function world(
 	const bringToFront = vi.fn();
 	const links = new DevhubLinks({
 		model: () => model,
-		snapshot: () =>
-			snapshotWire(
-				model.snapshot(),
-				"ready",
-				() => undefined,
-				() => undefined,
-				() => false,
-			),
+		snapshot: () => wireOf(model),
 		orchestrator: () => ({
 			board: { wire: () => given.board ?? EMPTY_BOARD },
+			tasks: { agentNow: () => given.now },
 			closed: () => given.closed,
 		}),
 		notices,
 		state: () => state,
 		dispatch: async (intent) => {
 			dispatched.push(intent);
+			return anOutcome;
 		},
 		openLinkedFile: async (...file) => {
 			opened.push(file);
@@ -191,7 +189,7 @@ describe("a link followed from outside a page", () => {
 			"このタスクはありません。",
 		);
 		expect(await why(links.openDevhubUrl(`devhub:agent/${GONE}`))).toContain(
-			"最近閉じたものにもありません",
+			"最近閉じた項目にもありません",
 		);
 		expect(dispatched).toEqual([]);
 	});
@@ -202,7 +200,7 @@ describe("a link followed from outside a page", () => {
 				kind: "task",
 				id: taskId(9),
 				title: "列の追加",
-				how: "完了",
+				what: "完了",
 				at: 0,
 				record: {},
 			},
@@ -210,6 +208,13 @@ describe("a link followed from outside a page", () => {
 		const said = await why(links.openDevhubUrl("devhub:task/9"));
 		expect(said).toContain("列の追加");
 		expect(said).toContain("閉じたものは読むだけです");
+	});
+
+	it("to a task's Agent resumed since selects the one it goes by now", async () => {
+		const { links, dispatched, reopened } = world({ now: AGENT });
+		await links.openDevhubUrl(`devhub:agent/${GONE}`);
+		expect(dispatched).toMatchObject([selects(AGENT)]);
+		expect(reopened).toEqual([]);
 	});
 
 	it("to an Agent reopened since selects the one it came back as", async () => {

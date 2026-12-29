@@ -12,7 +12,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Wizard } from "./Wizard";
 import type { WizardStep } from "./wizardFlow";
 
-Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
 function prompt(title: string, ...labels: string[]) {
@@ -30,11 +29,11 @@ describe("the wizard on screen", () => {
   it("asks each question in turn and ends when the flow does", async () => {
     const chosen: string[] = [];
     const second: WizardStep = async (input) => {
-      chosen.push((await input.ask(prompt("ブランチ", "main"))).id);
+      chosen.push((await input.ask(prompt("ブランチ", "main"))).row.id);
       return undefined;
     };
     const first: WizardStep = async (input) => {
-      chosen.push((await input.ask(prompt("エージェント", "Claude"))).id);
+      chosen.push((await input.ask(prompt("エージェント", "Claude"))).row.id);
       return second;
     };
     const onFinished = vi.fn();

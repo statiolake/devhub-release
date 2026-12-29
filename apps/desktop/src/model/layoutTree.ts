@@ -38,7 +38,7 @@
  * tab, an extension's page, the group chat, an Orchestrator's board — lives
  * in its Workspace, and panes show it: one live rendering, every other
  * pane showing it a dimmed placeholder until the rendering comes back to
- * it (`renderings`).
+ * it (`drawnElsewhere`).
  *
  * A pane holds a stack of pages and shows the top one (`pushPage`, `pop`;
  * the leaf is its top, `under` what it covers): `devhub <file>` typed in a
@@ -47,6 +47,7 @@
  * its id is its top's.
  */
 
+import { tabPlace } from "./tabNames.js";
 import { clamp } from "./clamp.js";
 import { moved } from "./moved.js";
 import { ringPlace } from "./ringPlace.js";
@@ -83,6 +84,9 @@ import {
   type WorkspaceLayout,
   panesOfTab,
   flowsInto,
+  sizeAlong,
+  tabOnScreen,
+  isPane,
 } from "./layoutShape.js";
 import {
   asChildren,
@@ -103,6 +107,8 @@ import {
   pageHeld,
   type PageRef,
   VIEWS,
+  type PageName,
+  pageRef,
 } from "./pageKinds.js";
 import { Refusal } from "./refusal.js";
 
@@ -255,6 +261,8 @@ export function lockedPair(
     const want = pages[at];
     if (want === undefined) return;
     const base = pane.under?.[0] ?? pane;
+    // One with no page to show yet is matched by that, not by its id
+    // (`holdsPage`): the pane there stays.
     if (base.of === want.of && base.page === want.page) return;
     // A pane's page is never replaced: the page it is for now is a new
     // pane in its place (`replaced` hands it the keys, if it had them).
@@ -286,12 +294,9 @@ export function lockedAt(layout: WorkspaceLayout, id: PageId): boolean {
 }
 
 /** The node an operation on pane `id` acts on: its bound pair, else itself. */
-function unitNode(root: LayoutNode, id: string): LayoutNode | undefined {
+function unitNode(root: LayoutNode, id: PageId): LayoutNode | undefined {
   if (root.kind === "pane") return root.id === id ? root : undefined;
-  if (
-    root.bound === true &&
-    root.children.some((c) => c.node.kind === "pane" && c.node.id === id)
-  )
+  if (root.bound === true && root.children.some((c) => isPane(c.node, id)))
     return root;
   for (const child of root.children) {
     const found = unitNode(child.node, id);
@@ -352,7 +357,13 @@ export function putInNewTab(
   const next = newTab(layout, page, focus);
   if (at === undefined || !focus) return next;
   const to = Math.min(at, next.tabs.length - 1);
-  return next.tabs[to]?.locked === true ? next : moveTab(next, to);
+  return maySitAt(next, to) ? moveTab(next, to) : next;
+}
+
+/** Whether a tab may be moved to index `to`: there is one there, and it is not the locked tab. */
+export function maySitAt(layout: WorkspaceLayout, to: number): boolean {
+  const there = layout.tabs[to];
+  return there !== undefined && there.locked !== true;
 }
 
 /** Where a new pane is laid out, and whether it has the keys there. */
@@ -401,7 +412,7 @@ export function laidAt(
   const beside = landingPane(layout, place.pane) ?? place.pane;
   const from = layOut(layout, area).find((one) => one.id === beside);
   if (from === undefined) noPane(place.pane);
-  const extent = axisOf(direction) === "row" ? from.width : from.height;
+  const extent = from[sizeAlong(axisOf(direction))];
   return split(layout, place.pane, direction, page, {
     ...(size === undefined
       ? {}
@@ -429,8 +440,8 @@ export function noPane(id: PageId): never {
 }
 
 /** No tab of the layout is number `number`, as the person counts them: from 1. */
-export function noTab(number: number): never {
-  refuse(`タブ ${String(number)} はありません。`);
+export function noTab(index: number): never {
+  refuse(`${tabPlace(index)} はありません。`);
 }
 
 /**
@@ -494,9 +505,7 @@ function replaced(
   // Not `withTab`: the keyboard did not move, the pane it is on was renamed.
   const next: LayoutTab = {
     ...tab,
-    root: withReplaced(tab.root, (node) =>
-      node.kind === "pane" && node.id === id ? by : undefined,
-    ),
+    root: withReplaced(tab.root, (node) => (isPane(node, id) ? by : undefined)),
     focused: named(tab.focused),
     ...(tab.previous === undefined ? {} : { previous: named(tab.previous) }),
     ...(tab.zoomed === undefined ? {} : { zoomed: named(tab.zoomed) }),
@@ -867,30 +876,33 @@ export function remove(
   });
 }
 
+/** The index `to` names: itself, or the tab after or before the one on screen (round). */
+const tabTo = (layout: WorkspaceLayout, to: number | TabStep): number =>
+  typeof to === "number"
+    ? to
+    : ringPlace(layout.active + (to === "next" ? 1 : -1), layout.tabs.length);
+
 /** Show a tab: by index, or the next or previous one (round). */
 export function selectTab(
   layout: WorkspaceLayout,
   tab: number | TabStep,
 ): WorkspaceLayout {
-  const count = layout.tabs.length;
-  const active =
-    typeof tab === "number"
-      ? tab
-      : ringPlace(layout.active + (tab === "next" ? 1 : -1), count);
-  if (active < 0 || active >= count) noTab(active + 1);
+  const active = tabTo(layout, tab);
+  if (active < 0 || active >= layout.tabs.length) noTab(active);
   return { ...layout, active };
 }
 
-/** Move the tab on screen to index `to`. */
-export function moveTab(layout: WorkspaceLayout, to: number): WorkspaceLayout {
-  if (
-    layout.tabs[layout.active]?.locked === true ||
-    layout.tabs[to]?.locked === true
-  )
+/** Move the tab on screen to a place: an index, or the next or previous one's (round). */
+export function moveTab(
+  layout: WorkspaceLayout,
+  place: number | TabStep,
+): WorkspaceLayout {
+  const to = tabTo(layout, place);
+  if (tabOnScreen(layout)?.locked === true || layout.tabs[to]?.locked === true)
     throw new LockedRefusal(LOCKED["tab-move"]);
   if (to < 0 || to >= layout.tabs.length)
     refuse(
-      `タブ ${String(to + 1)} はありません。タブは ${String(layout.tabs.length)} 個です。`,
+      `${tabPlace(to)} はありません。タブは ${String(layout.tabs.length)} 個です。`,
     );
   return { tabs: moved(layout.tabs, layout.active, to), active: to };
 }
@@ -943,7 +955,7 @@ export function equalize(layout: WorkspaceLayout): WorkspaceLayout {
             node.axis,
           ),
         };
-  const tab = layout.tabs[layout.active]!;
+  const tab = tabOnScreen(layout)!;
   return withTab(layout, layout.active, { ...tab, root: even(tab.root) });
 }
 
@@ -959,7 +971,7 @@ export function divide(
   sizes: readonly number[],
 ): WorkspaceLayout {
   const at = layout.tabs[tab];
-  if (at === undefined) noTab(tab + 1);
+  if (at === undefined) noTab(tab);
   const weigh = (node: LayoutNode, rest: readonly number[]): LayoutNode => {
     if (node.kind === "pane") refuse(LAYOUT_MOVED_ON);
     if (rest.length === 0) return sized(node, sizes) ?? refuse(LAYOUT_MOVED_ON);
@@ -982,7 +994,7 @@ export function go(
   direction: LayoutDirection,
   area: LayoutArea,
 ): WorkspaceLayout {
-  const tab = layout.tabs[layout.active]!;
+  const tab = tabOnScreen(layout)!;
   if (tab.zoomed !== undefined)
     nothingThere(
       "タブがズームされているため、画面のペーンの隣にペーンはありません。",
@@ -1044,12 +1056,12 @@ export function joinTab(
   to: Required<Exclude<MoveTo, string>>,
 ): WorkspaceLayout {
   const tab = layout.tabs[from];
-  if (tab === undefined) noTab(from + 1);
+  if (tab === undefined) noTab(from);
   const ids = paneIdsOf(tab.root);
   allowed(layout, "arrange", ids);
   const target = "beside" in to ? mustTab(layout, to.beside) : to.tab;
   const into = layout.tabs[target];
-  if (into === undefined) noTab(target + 1);
+  if (into === undefined) noTab(target);
   if (target === from) refuse("タブを自分自身の中には移せません。");
   const anchor = "beside" in to ? to.beside : into.focused;
   allowed(layout, "add", [anchor]);
@@ -1112,9 +1124,9 @@ export function move(
   }
   if (typeof to === "object") {
     if (to.tab === index)
-      refuse(`このペーンはすでにタブ ${String(to.tab + 1)} にあります。`);
+      refuse(`このペーンはすでに${tabPlace(to.tab)} にあります。`);
     const target = layout.tabs[to.tab];
-    if (target === undefined) noTab(to.tab + 1);
+    if (target === undefined) noTab(to.tab);
     const anchor = target.focused;
     allowed(layout, "add", [anchor]);
     if (to.side !== undefined) {
@@ -1199,9 +1211,8 @@ export function swap(
         : here.includes(swapped(tab.zoomed))
           ? swapped(tab.zoomed)
           : tab.zoomed;
-    const { zoomed: _zoomed, ...rest } = tab;
     return {
-      ...rest,
+      ...withoutZoom(tab),
       root,
       focused,
       ...(zoomed === undefined ? {} : { zoomed }),
@@ -1378,9 +1389,7 @@ export function fixSize(
     if (here.kind === "pane") return here.id === id ? free : here;
     const row = here.axis === "row";
     const sizes = splitCells(here, row ? width : height, area);
-    const holds = here.children.some(
-      (child) => child.node.kind === "pane" && child.node.id === id,
-    );
+    const holds = here.children.some((child) => isPane(child.node, id));
     return {
       ...here,
       children: here.children.map((child, i) => {
@@ -1407,7 +1416,7 @@ export function renameTab(
   layout: WorkspaceLayout,
   name: string,
 ): WorkspaceLayout {
-  const tab = layout.tabs[layout.active]!;
+  const tab = tabOnScreen(layout)!;
   const { name: _old, ...rest } = tab;
   const trimmed = name.trim();
   return withTab(
@@ -1427,7 +1436,7 @@ export function setBroadcast(
   to: SwitchWord,
 ): WorkspaceLayout {
   const tab = layout.tabs[index];
-  if (tab === undefined) noTab(index + 1);
+  if (tab === undefined) noTab(index);
   const on = to === "toggle" ? tab.broadcast !== true : to === "on";
   if (on === (tab.broadcast === true)) return layout;
   const { broadcast: _was, ...rest } = tab;
@@ -1476,7 +1485,7 @@ export function receivesBroadcast(
 export function showInView(
   layout: WorkspaceLayout,
   id: PageId,
-  page: string,
+  page: PageName,
 ): WorkspaceLayout {
   allowed(layout, "switch", [id]);
   const node = nodeOf(layout, id);
@@ -1484,9 +1493,11 @@ export function showInView(
     refuse(
       `${pageKindWords(node.of)}のペーンは自分のページだけを表示します。別のものには替えられません。`,
     );
+  const { under, fixed } = node;
   return replaced(layout, id, {
-    ...node,
-    page,
+    ...leaf(pageRef(id, node.of, page)),
+    ...(under === undefined ? {} : { under }),
+    ...(fixed === undefined ? {} : { fixed }),
     given: highestGiven(layout) + 1,
   });
 }

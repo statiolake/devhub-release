@@ -60,14 +60,14 @@ function harness() {
 		service: {
 			status,
 			local: (name) => rows.get(name),
-			install: async (name, tag) => {
-				await step(`install ${name} ${tag}`);
-				rows.set(name, row(name, "not-allowed"));
+			install: async (release) => {
+				await step(`install ${release.repository} ${release.tag}`);
+				rows.set(release.repository, row(release.repository, "not-allowed"));
 				return { title: "A", asks: ASKS };
 			},
-			allow: async (name, tag) => {
-				await step(`allow ${name} ${tag}`);
-				rows.set(name, row(name, "installed"));
+			allow: async (release) => {
+				await step(`allow ${release.repository} ${release.tag}`);
+				rows.set(release.repository, row(release.repository, "installed"));
 			},
 			retry: (name) => step(`restart ${name}`),
 		},

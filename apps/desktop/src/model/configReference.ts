@@ -56,9 +56,12 @@ export function configKeyReferences(): ConfigKeyReference[] {
   return CONFIG_REFERENCE.flatMap((section) => section.keys);
 }
 
+/** `T` with a header of its own. */
+type Headed<T> = T & Pick<ConfigSectionReference, "header">;
+
 /** The section of `one`, which is at `path`, and after it those of what is in it with a header of its own. */
 function sectionsOf(
-  { header, docs, note }: Section & { readonly header: string },
+  { header, docs, note }: Headed<Section>,
   one: DeclaredKey,
   path: KeyPath,
 ): readonly ConfigSectionReference[] {
@@ -81,10 +84,7 @@ function sectionsOf(
 function entriesOf(
   one: DeclaredKey | RefusedKey,
   path: KeyPath,
-  apart: (
-    part: DeclaredKey & { readonly header: string },
-    path: KeyPath,
-  ) => void,
+  apart: (part: Headed<DeclaredKey>, path: KeyPath) => void,
 ): readonly ConfigKeyReference[] {
   if (isRefusedKey(one)) return [];
   if ("schema" in one) return [settingReference(path, one)];
@@ -107,9 +107,7 @@ function entriesOf(
   });
 }
 
-function hasSection(
-  one: DeclaredKey | RefusedKey,
-): one is DeclaredKey & { readonly header: string } {
+function hasSection(one: DeclaredKey | RefusedKey): one is Headed<DeclaredKey> {
   return "header" in one && one.header !== undefined;
 }
 

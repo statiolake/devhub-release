@@ -62,7 +62,7 @@ export function embedCalls<
 		>(["cwd", optional(text)], ["paths", listOf(text)]),
 		/**
 		 * The bytes of one: an absolute path `resolvePaths` answered, of a type an
-		 * embed draws, at most 20 MB, which is checked where it is read. `null`
+		 * embed draws, at most `MAX_EMBED_BYTES`, which is checked where it is read. `null`
 		 * when there is no such file; rejects with the reason it may not be read.
 		 */
 		readEmbedFile: asked<[path: string], EmbedFileWire | null>([

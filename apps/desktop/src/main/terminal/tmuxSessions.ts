@@ -5,7 +5,6 @@
  * by its name.
  */
 
-import { isAbsolute } from "node:path";
 import {
 	SCRATCH_SESSION,
 	isWorkspaceSessionName,
@@ -22,6 +21,7 @@ import {
 } from "./command.js";
 import type { OwnedSessionRecord } from "./ports.js";
 import { isWorkspaceId, isAgentId } from "../../model/ids.js";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
 export const CONTEXT_OPTION = "@devhub-context";
 export const WORKSPACE_ID_OPTION = "@devhub-workspace-id";
@@ -60,7 +60,7 @@ export const PTY_CONTEXT = "pty";
 export const GLOBAL_ID = "global";
 
 /** The marker value a session that is not an Agent carries: a mark on tmux's session, not a pane's origin (`model/paneOrigin.ts`), whose word happens to be the same. */
-export const NO_AGENT = "none";
+export const NO_AGENT_MARK = "none";
 
 const SESSION_RECORD = "session";
 
@@ -96,7 +96,7 @@ export interface SessionInfo {
 	/** `@devhub-workspace-id` as it reads: a Workspace's id, or a word (`GLOBAL_ID`). */
 	readonly workspaceMark: string | undefined;
 	readonly root: string | undefined;
-	/** `@devhub-agent-id` as it reads: an Agent's id, or a word (`NO_AGENT`). */
+	/** `@devhub-agent-id` as it reads: an Agent's id, or a word (`NO_AGENT_MARK`). */
 	readonly agentMark: string | undefined;
 	/** The DevHub that made it (`OWNER_OPTION`); undefined for one from before. */
 	readonly owner: string | undefined;
@@ -107,8 +107,8 @@ export interface SessionInfo {
  * marker, so empty is how an unset one arrives — the same answer the
  * per-field `show-options` gave by returning no output at all.
  */
-function markerValue(raw: string): string | undefined {
-	return raw.length === 0 ? undefined : raw;
+export function markerValue(raw: string | undefined): string | undefined {
+	return raw === "" ? undefined : raw;
 }
 
 /**
@@ -133,7 +133,7 @@ function markerValue(raw: string): string | undefined {
  * with no marker stays unowned exactly as before.
  */
 function agentIdMarker(raw: string | undefined): string {
-	return raw === undefined ? NO_AGENT : raw;
+	return raw === undefined ? NO_AGENT_MARK : raw;
 }
 
 /**
@@ -168,8 +168,7 @@ export function isRootMetadata(value: string): boolean {
 	return (
 		value.length > 0 &&
 		value.length <= MAX_ROOT_METADATA_BYTES &&
-		!value.includes("\0") &&
-		isAbsolute(value)
+		isAbsolutePath(value)
 	);
 }
 
@@ -204,7 +203,7 @@ export function markedRecord(
 				}
 			: undefined;
 	// No other session is an Agent's.
-	if (agentMark !== NO_AGENT) return undefined;
+	if (agentMark !== NO_AGENT_MARK) return undefined;
 	switch (context) {
 		// The anchor an older build's bootstrap made.
 		case GLOBAL_CONTEXT:
@@ -239,4 +238,9 @@ export function markedRecord(
 
 export function isMarked(session: SessionMarking, home: string): boolean {
 	return markedRecord(session, home) !== undefined;
+}
+
+/** Whether the session every PTY is a window of is there. */
+export function hasPtySession(sessions: readonly SessionInfo[]): boolean {
+	return sessions.some((session) => session.name === PTY_SESSION);
 }

@@ -20,13 +20,14 @@
  * did, `!` stderr and anomalies; the time is seconds since the first line;
  * `#7` the JSON-RPC id. What the server says in words (`window/logMessage`,
  * `showMessage`, `showMessageRequest`, an error's message) and a system
- * line follow whole (as the host kept them, cut past 4,096 characters) on
+ * line follow whole (as the host kept them, cut past `TRACE_STRING`) on
  * `    | ` lines when the line does not hold them (cut, or several lines).
  * An anomaly said again is one line, `× N, last +t`. A message expanded in
  * the view (or chosen to be copied whole) is followed by its payload,
  * indented, as JSON.
  */
 
+import { REDACTED } from "../../../model/secretShapes";
 import { firstSaid } from "../../../model/cutText";
 import { limitLength } from "../../../model/amounts";
 import { asRecord } from "../../../model/record";
@@ -177,7 +178,7 @@ export function transcript(
   ];
   for (const stream of shown) lines.push(...headerOf(stream, versions));
   lines.push(
-    "# → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly (× N: said N times); time in seconds since the first line; | the line's words whole; secrets are [redacted]",
+    `# → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly (× N: said N times); time in seconds since the first line; | the line's words whole; secrets are ${REDACTED}`,
   );
   if (rows.length === 0) {
     lines.push("(no messages)");

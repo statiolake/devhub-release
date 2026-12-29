@@ -22,6 +22,8 @@
  *   DOM, each row's height measured once drawn.
  */
 
+import type { FloatPorts } from "../Float";
+import type { FlagTone } from "../extensionPage/tone";
 import { toggled } from "../../../model/toggled";
 import { firstHolding } from "../../../model/firstHolding";
 import { useNow } from "../../../shell/useNow";
@@ -29,7 +31,7 @@ import { grouped, timeLength, limitLength } from "../../../model/amounts";
 import { entersBy } from "../../../shell/components/shell/entersBy";
 import { onResize } from "../../../shell/onResize";
 import { timeOfDay } from "../../../model/clockTime";
-import { OverWindows } from "../OverWindows";
+import { InWindow, OverWindows } from "../OverWindows";
 import { ownBuffer } from "../../session/ownBuffers";
 import {
   useEffect,
@@ -58,12 +60,6 @@ import { useFollowScroll } from "../../../shell/conversation/followScroll";
 import { jsonLines, transcript, versionsOf } from "./transcript";
 import { commandHeld } from "../../../model/keyPress";
 
-/** What the view asks of the page. */
-export interface TracePorts {
-  readonly writeClipboard: (text: string) => Promise<void>;
-  readonly reportFailure: (error: unknown) => void;
-}
-
 /** A row's height before it is drawn. */
 const ESTIMATE = 46;
 /** Drawn beyond the edges of the view. */
@@ -79,7 +75,7 @@ const KIND_LABELS: readonly [TraceKind, string][] = [
 /** How a request stands, as a flag beside it (`.mac-flag`): its words and its tone. */
 function stateFlag(state: RequestState | undefined): {
   text: string;
-  tone?: "warning" | "danger";
+  tone?: FlagTone;
 } | null {
   if (state === undefined) return null;
   switch (state.kind) {
@@ -148,7 +144,7 @@ function Bubble({
             × {entry.repeats}
             {entry.lastAt === undefined
               ? ""
-              : `, last ${timeOfDay(entry.lastAt, "milliseconds")}`}
+              : `、最後は ${timeOfDay(entry.lastAt, "milliseconds")}`}
           </span>
         )}
       </div>
@@ -251,7 +247,7 @@ export function TraceView({
   ports,
 }: {
   readonly store: LspTraceStore;
-  readonly ports: TracePorts;
+  readonly ports: FloatPorts;
 }) {
   const streams = useSyncExternalStore(
     (listener) => store.subscribe(listener),
@@ -387,7 +383,7 @@ export function TraceView({
   const copy = (what: string, text: string, count: number) => {
     ports.writeClipboard(text).then(
       () => {
-        setSaid(`${what}をコピーしました（${String(count)} 行）`);
+        setSaid(`${what}をコピーしました（${grouped(count)} 行）`);
       },
       (failure: unknown) => {
         ports.reportFailure(failure);
@@ -401,10 +397,14 @@ export function TraceView({
       chosen.length,
     );
   };
+  // Of what is shown: one the filters hide is picked still, and not copied.
+  const picked = useMemo(
+    () => rows.filter((row) => selected.has(row.key)),
+    [rows, selected],
+  );
+  const seconds = Number(lastSeconds);
   const lastRows = (): readonly TraceRow[] => {
-    const seconds = Number(lastSeconds);
     const newest = rows.at(-1)?.entry.at ?? 0;
-    if (!Number.isFinite(seconds) || seconds <= 0) return rows;
     return rows.filter((row) => row.entry.at >= newest - seconds * 1000);
   };
   const applyFull = () => {
@@ -508,15 +508,12 @@ export function TraceView({
           <button
             type="button"
             className="mac-button"
-            disabled={selected.size === 0}
+            disabled={picked.length === 0}
             onClick={() => {
-              copyRows(
-                "選択",
-                rows.filter((row) => selected.has(row.key)),
-              );
+              copyRows("選択", picked);
             }}
           >
-            選択をコピー（{String(selected.size)}）
+            選択をコピー（{grouped(picked.length)}）
           </button>
           <button
             type="button"
@@ -531,6 +528,7 @@ export function TraceView({
             <button
               type="button"
               className="mac-button"
+              disabled={!Number.isFinite(seconds) || seconds <= 0}
               onClick={() => {
                 copyRows(`直近 ${lastSeconds} 秒`, lastRows());
               }}
@@ -571,7 +569,7 @@ export function TraceView({
             クリア
           </button>
           <span className="lsp-trace-dim">
-            {String(rows.length)} 行{said === "" ? "" : ` · ${said}`}
+            {grouped(rows.length)} 行{said === "" ? "" : ` · ${said}`}
           </span>
         </div>
       </div>
@@ -636,20 +634,19 @@ export function LspTraceWindows({
 }: {
   readonly controller: EditorController;
   readonly store: LspTraceStore;
-  readonly ports: TracePorts;
+  readonly ports: FloatPorts;
 }) {
   return (
     <OverWindows controller={controller}>
       {(m) =>
         m.buffer === ownBuffer(controller.session, "lspTrace") ? (
-          <div
+          <InWindow
+            controller={controller}
+            window={m.window}
             className="lsp-trace-window"
-            onPointerDown={() => {
-              controller.goToWindowOf(m.window);
-            }}
           >
             <TraceView store={store} ports={ports} />
-          </div>
+          </InWindow>
         ) : null
       }
     </OverWindows>

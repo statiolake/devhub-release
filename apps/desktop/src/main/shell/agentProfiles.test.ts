@@ -4,6 +4,7 @@
  * one an Agent can be switched to.
  */
 
+import { PLAIN_ASK } from "../../model/agentLaunch.js";
 import { type ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { claudeNamed } from "../../model/configTables/agentProfiles.testKit.js";
@@ -13,7 +14,6 @@ import { agentId, sessionId, type AgentProfileId } from "../../model/ids.js";
 import type { AgentRestoreRecord } from "../../model/agent.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "../../model/agentProfile.js";
 import { workspaceLocation } from "../../model/location.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import { failureText } from "../../model/failure.js";
 import { codexStructuredArgs } from "../agent/conversation/codex/sessionArgs.js";
@@ -22,6 +22,7 @@ import type { AgentProfilesPorts } from "./agentProfiles.js";
 import { basename, dirname } from "node:path";
 import { agentCliMissing } from "../../model/runtimeMissing.js";
 import { bothRead } from "../../model/refusal.js";
+import { modelWithAgent } from "../../model/state.testKit.js";
 
 const resolveProgram = vi.fn();
 vi.mock("../runtime/registry.js", async (original) => ({
@@ -36,8 +37,8 @@ vi.mock("../runtime/registry.js", async (original) => ({
 const keeps = new Set<string>();
 vi.mock("../agent/conversation/resume.js", async (original) => ({
 	...(await original<typeof import("../agent/conversation/resume.js")>()),
-	sessionPresent: async (_runtime: unknown, claudeNamed: { command: string }) =>
-		keeps.has(claudeNamed.command),
+	sessionPresent: async (at: { profile: { command: string } }) =>
+		keeps.has(at.profile.command),
 }));
 
 const { AgentProfiles } = await import("./agentProfiles.js");
@@ -55,13 +56,7 @@ const PROFILES = [
 
 function world(ports: Partial<AgentProfilesPorts> = {}) {
 	const config: Config = { ...defaultConfig(), agent_profiles: [...PROFILES] };
-	const model = scratchModel();
-	addRunningAgent(
-		model,
-		model.scratchWorkspaceId,
-		AGENT,
-		toDomainProfile(PROFILES[0]!),
-	);
+	const model = modelWithAgent(AGENT, toDomainProfile(PROFILES[0]!));
 	return new AgentProfiles({
 		config: () => config,
 		model: () => model,
@@ -195,7 +190,7 @@ describe("what a launch is asked to run", () => {
 					...defaultConfig(),
 					agent_profiles: [claudeNamed(id, { kind, args })],
 				}),
-			}).forLaunch(id, [], undefined, undefined);
+			}).forLaunch(id, PLAIN_ASK);
 			return asked.kind === "failed" ? asked.reason.shown : asked.kind;
 		};
 		expect(ending("claude", "--effort", "low", "--model")).toContain(
@@ -212,15 +207,15 @@ describe("what a launch is asked to run", () => {
 	it("is refused in words when nobody has the profile, or its CLI has no such session or model", () => {
 		const profiles = world();
 		expect(
-			profiles.forLaunch(anAgentProfileId("gone"), [], undefined, undefined),
+			profiles.forLaunch(anAgentProfileId("gone"), PLAIN_ASK),
 		).toMatchObject({
 			kind: "failed",
 			reason: bothRead("「gone」というエージェントプロファイルはありません。"),
 		});
 		expect(
-			profiles.forLaunch(anAgentProfileId("codex"), [], undefined, {
-				name: "m",
-				chosen: true,
+			profiles.forLaunch(anAgentProfileId("codex"), {
+				extraArgs: [],
+				model: { name: "m", chosen: true },
 			}),
 		).toMatchObject({ kind: "failed", code: "agent_profile_unavailable" });
 	});
@@ -230,27 +225,20 @@ describe("what a launch is asked to run", () => {
 			sessionModel: (session) =>
 				session === "session-1" ? "given" : undefined,
 		});
-		const resumed = profiles.forLaunch(
-			anAgentProfileId("claude"),
-			[],
-			sessionId("session-1"),
-			undefined,
-		);
+		const resumed = profiles.forLaunch(anAgentProfileId("claude"), {
+			extraArgs: [],
+			resume: sessionId("session-1"),
+		});
 		if (resumed.kind === "failed") throw new Error(resumed.reason.message);
 		expect(resumed.profile.args.join(" ")).toContain("--model given");
 		expect(resumed.profile.args.join(" ")).not.toContain("--model own");
 		expect(resumed.profile.args.slice(-2)).toEqual(["--resume", "session-1"]);
 		expect(resumed.chosenModel).toBeUndefined();
 
-		const chosen = profiles.forLaunch(
-			anAgentProfileId("claude"),
-			["--extra"],
-			undefined,
-			{
-				name: "chosen",
-				chosen: true,
-			},
-		);
+		const chosen = profiles.forLaunch(anAgentProfileId("claude"), {
+			extraArgs: ["--extra"],
+			model: { name: "chosen", chosen: true },
+		});
 		if (chosen.kind === "failed") throw new Error(chosen.reason.message);
 		expect(chosen.profile.args).toContain("--extra");
 		expect(chosen.profile.args.join(" ")).toContain("--model chosen");
@@ -295,12 +283,10 @@ describe("what a launch is asked to run", () => {
 		const profiles = world({ model: () => model });
 		profiles.profileUnstarted();
 
-		const asked = profiles.forLaunch(
-			anAgentProfileId("codex"),
-			["--extra"],
-			sessionId("session-1"),
-			undefined,
-		);
+		const asked = profiles.forLaunch(anAgentProfileId("codex"), {
+			extraArgs: ["--extra"],
+			resume: sessionId("session-1"),
+		});
 		if (asked.kind === "failed") throw new Error(asked.reason.message);
 		expect(resumed()).toEqual(toDomainProfile(asked.profile));
 		expect(codexStructuredArgs(resumed().args).resumeThreadId).toBe(
@@ -314,12 +300,7 @@ describe("what a launch is asked to run", () => {
 
 	it("runs the command its machine found, or says why there is none", async () => {
 		const profiles = world();
-		const found = await profiles.resolvedOn(
-			HERE,
-			anAgentProfileId("second"),
-			[],
-			undefined,
-		);
+		const found = await profiles.resolvedOn(HERE, anAgentProfileId("second"));
 		expect(found).toMatchObject({
 			kind: "resolved",
 			profile: { command: "/opt/bin/second" },
@@ -342,7 +323,8 @@ describe("what a launch is asked to run", () => {
 describe("switching an Agent's profile", () => {
 	it("offers its CLI's own, the one it runs from marked, with what is left", () => {
 		const choices = world({
-			left: (id) => (id === "second" ? { left: { kind: "none" } } : {}),
+			left: (id) =>
+				id === "second" ? { left: { kind: "no_plan_limits" } } : {},
 		}).choicesFor(AGENT);
 		expect(choices).toEqual([
 			{ id: "claude", label: "claude", current: true, left: {} },
@@ -351,7 +333,7 @@ describe("switching an Agent's profile", () => {
 				label: "second",
 				current: false,
 				description: "for long work",
-				left: { left: { kind: "none" } },
+				left: { left: { kind: "no_plan_limits" } },
 			},
 		]);
 	});

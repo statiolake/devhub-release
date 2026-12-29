@@ -19,6 +19,7 @@
  * of the box's `--dictation-level`, and costs nothing.
  */
 
+import type { LayoutRect } from "../../model/geometry";
 import { clamp } from "../../model/clamp";
 import { devicePixels } from "../cssZoom";
 import { useEffect, useRef } from "react";
@@ -52,11 +53,7 @@ export function loudnessOf(samples: Float32Array): number {
 }
 
 /** A bar for each kept level, newest at the right edge; what is off the left edge is not drawn. */
-export interface Bar {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
+export interface Bar extends LayoutRect {
   /** Older bars fade toward the left edge. */
   readonly alpha: number;
 }

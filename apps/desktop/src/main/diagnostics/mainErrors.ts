@@ -43,14 +43,14 @@ export interface MainErrorRecord {
 	readonly at: string;
 }
 
-function describe(reason: unknown): { message: string; stack?: string } {
+function describe(reason: unknown): Pick<MainErrorRecord, "message" | "stack"> {
 	if (reason instanceof Error) {
 		return {
 			message: `${reason.name}: ${reason.message}`,
-			...(reason.stack === undefined ? {} : { stack: reason.stack }),
+			stack: reason.stack,
 		};
 	}
-	return { message: String(reason) };
+	return { message: String(reason), stack: undefined };
 }
 
 /** Builds the record; exported for its test. */
@@ -60,8 +60,7 @@ export function mainErrorRecord(
 	phase: string,
 	now: Date = new Date(),
 ): MainErrorRecord {
-	const { message, stack } = describe(reason);
-	return { kind, phase, message, stack, at: now.toISOString() };
+	return { kind, phase, ...describe(reason), at: now.toISOString() };
 }
 
 const KIND_SAID: Record<MainErrorKind, string> = {

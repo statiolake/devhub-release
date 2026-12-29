@@ -13,11 +13,7 @@
  * folds to the same account.
  */
 import { isDeepStrictEqual } from "node:util";
-import {
-	sendOf,
-	sendAccountOf,
-	type SendAccount,
-} from "../../../model/sendLedger.js";
+import { sendOf } from "../../../model/sendLedger.js";
 import { TranscriptFold } from "../../../model/transcriptFold.js";
 import type {
 	ConversationEvent,
@@ -109,25 +105,6 @@ export function sendAccount(transcript: Transcript): unknown {
 		dropped: transcript.dropped,
 		turnOpen: transcript.turnOpen,
 	};
-}
-
-/**
- * Whether `fold`'s account, kept a step at a time (`SendLedger`), is the one
- * its transcript gives read whole (`sendAccountOf`): every settlement, the
- * messages taken in any order.
- */
-export function ledgerProblems(fold: TranscriptFold): string[] {
-	const plain = (account: SendAccount) => ({
-		...account,
-		taken: [...account.taken].sort(),
-	});
-	const kept = plain(fold.account());
-	const whole = plain(sendAccountOf(fold.current));
-	return isDeepStrictEqual(kept, whole)
-		? []
-		: [
-				`the account kept, ${JSON.stringify(kept)}, is not the transcript's, ${JSON.stringify(whole)}`,
-			];
 }
 
 /**

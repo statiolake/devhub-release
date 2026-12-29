@@ -38,6 +38,7 @@
  * what did not match: a number is never guessed.
  */
 
+import { Place } from "../../../../model/place.js";
 import { momentIn } from "../../../../model/clockTime.js";
 import { programJson } from "../../../../model/programSaid.js";
 import { isRecord } from "../../../../model/record.js";
@@ -82,7 +83,7 @@ const WINDOWS: Readonly<Record<string, number>> = {
 	weekly: WEEK_MINUTES,
 };
 
-function mismatch(where: string, what: string): Error {
+function mismatch(where: Place, what: string): Error {
 	return new Error(
 		`agy usage --json answered in a shape DevHub does not read: ${where} ${what}`,
 	);
@@ -92,32 +93,37 @@ function mismatch(where: string, what: string): Error {
 export function decodeAntigravityUsage(output: string): readonly UsageWindow[] {
 	const root = programJson("agy usage --json", output);
 	const command = isRecord(root) ? root["command"] : undefined;
-	if (!isRecord(command)) throw mismatch("command", "is not an object");
+	if (!isRecord(command))
+		throw mismatch(Place.of("command"), "is not an object");
 	if (command["name"] !== "usage")
-		throw mismatch("command.name", `is ${JSON.stringify(command["name"])}`);
+		throw mismatch(
+			Place.of("command.name"),
+			`is ${JSON.stringify(command["name"])}`,
+		);
 	const data = command["data"];
-	if (!isRecord(data)) throw mismatch("command.data", "is not an object");
+	if (!isRecord(data))
+		throw mismatch(Place.of("command.data"), "is not an object");
 	const groups = data["groups"];
 	if (!Array.isArray(groups))
-		throw mismatch("command.data.groups", "is not a list");
+		throw mismatch(Place.of("command.data.groups"), "is not a list");
 	const windows: UsageWindow[] = [];
 	for (const [g, group] of groups.entries()) {
-		const at = `command.data.groups[${String(g)}]`;
+		const at = Place.of("command.data.groups").item(g);
 		if (!isRecord(group)) throw mismatch(at, "is not an object");
 		const pool = group["name"];
 		if (typeof pool !== "string" || pool.trim() === "")
-			throw mismatch(`${at}.name`, "is not a name");
+			throw mismatch(at.at("name"), "is not a name");
 		const buckets = group["buckets"];
 		// No buckets: an informational group, with no window to show.
 		if (buckets === undefined || buckets === null) continue;
 		if (!Array.isArray(buckets))
-			throw mismatch(`${at}.buckets`, "is not a list");
+			throw mismatch(at.at("buckets"), "is not a list");
 		for (const [b, bucket] of buckets.entries()) {
-			const here = `${at}.buckets[${String(b)}]`;
+			const here = at.at("buckets").item(b);
 			if (!isRecord(bucket)) throw mismatch(here, "is not an object");
 			const window = bucket["window"];
 			if (typeof window !== "string" || window === "")
-				throw mismatch(`${here}.window`, "is not a window");
+				throw mismatch(here.at("window"), "is not a window");
 			// A pool of models each, never the account's own.
 			const which = usageWindow(WINDOWS[window] ?? window, pool.trim());
 			if (windows.some((one) => one.window === which.window))
@@ -128,7 +134,7 @@ export function decodeAntigravityUsage(output: string): readonly UsageWindow[] {
 				(typeof remaining !== "number" || remaining < 0 || remaining > 1)
 			)
 				throw mismatch(
-					`${here}.remaining_fraction`,
+					here.at("remaining_fraction"),
 					`is ${JSON.stringify(remaining)}, not 0–1`,
 				);
 			const reset = bucket["reset_time"];
@@ -137,7 +143,7 @@ export function decodeAntigravityUsage(output: string): readonly UsageWindow[] {
 				const parsed = momentIn(reset);
 				if (parsed === undefined)
 					throw mismatch(
-						`${here}.reset_time`,
+						here.at("reset_time"),
 						`is ${JSON.stringify(reset)}, not a time`,
 					);
 				// The epoch itself stands for "no reset" on an unused bucket.

@@ -1,20 +1,20 @@
 /** A task as it stands at one moment (`TaskMoment`), for the tests of the rules that decide on it. */
 
-import { requestId } from "./conversation.js";
+import { SOME_MARKS } from "./condition.testKit.js";
+import { entryId, requestId } from "./conversation.js";
 import { aSuppressedEvent } from "./escalationKinds.testKit.js";
 import { aCleanupHold } from "./tasks.testKit.js";
 import { aGate } from "./plan.testKit.js";
 import { anEscalationRecord } from "./escalations.testKit.js";
 import { gateId, escalationId, taskId, troubleId } from "./orchestrationIds.js";
-import { type Hold } from "./wait.js";
-import { usageLimitMarks, type Condition, type RowKind } from "./condition.js";
+import type { Hold } from "./wait.js";
+import { type Condition, type RowKind, taskCondition } from "./condition.js";
 import { sessionId } from "./ids.js";
 import type { Agent } from "./agent.js";
 import { anAgentId } from "./ids.testKit.js";
 import { agentAs } from "./agents.testKit.js";
 import type { Escalation } from "./escalations.js";
 import { ROW_RULES, withRung, type Rung, type Row } from "./row.js";
-import { taskSubject } from "./subject.js";
 import type { Moment, TaskMoment } from "./taskMoment.js";
 import type { EventSuppression } from "./escalationKinds.js";
 import type { FailedAct } from "./failedAct.js";
@@ -50,9 +50,7 @@ export function aTask(over: Partial<Task> = {}): Task {
 /** Task 1's row of `kind`, due on `rung` next. */
 export function aRow(kind: RowKind, rung?: Rung): Row {
   const row: Row = {
-    subject: taskSubject(taskId(1)),
-    kind,
-    marks: "m",
+    ...taskCondition(kind, taskId(1), SOME_MARKS[kind]),
     text: "事実",
     at: 0,
   };
@@ -74,6 +72,13 @@ export function anEscalation(over: Partial<Escalation> = {}): Escalation {
     ...over,
   });
 }
+
+/** What the screener said of one the leader is to answer. */
+export const SCREENED: NonNullable<Escalation["screener"]> = {
+  at: 0,
+  verdict: "failed",
+  reason: { message: "", shown: "" },
+};
 
 /** An open report on task 1, with `over`. */
 export function aTrouble(
@@ -192,12 +197,13 @@ function holding(hold: OwnHold | undefined): {
       return {
         rows: [
           {
-            ...aRow("usage_limit"),
-            marks: usageLimitMarks({
+            ...taskCondition("usage_limit", taskId(1), {
               agentId: anAgentId("a1"),
               cli: hold.cli,
-              entry: "e1",
+              entry: entryId("e1"),
             }),
+            text: "事実",
+            at: 0,
             ...(hold.resetsAt === undefined ? {} : { until: hold.resetsAt }),
           },
         ],

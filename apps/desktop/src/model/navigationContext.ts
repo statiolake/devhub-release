@@ -1,3 +1,4 @@
+import type { AppSnapshot } from "./appModel.js";
 import type { AgentId, WorkspaceId } from "./ids.js";
 
 /**
@@ -41,12 +42,7 @@ export function sameContext(
 export function boardAlone({
   selection,
   showing,
-}: {
-  readonly selection: {
-    readonly context: Pick<NavigationContext, "kind">;
-  };
-  /** The Workspace the content area holds. */
-  readonly showing?: WorkspaceId | undefined;
-}): boolean {
+}: Pick<AppSnapshot, "selection"> &
+  Partial<Pick<AppSnapshot, "showing">>): boolean {
   return selection.context.kind === "orchestrator" && showing === undefined;
 }

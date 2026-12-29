@@ -32,6 +32,8 @@
  * that nothing is there, and why (`whyAbsent`).
  */
 
+import { PROMPT_WAIT_MS } from "./promptWait.js";
+import { ranAsText } from "../runtime/runtime.js";
 import { meansAbsent } from "../../model/meansAbsent.js";
 import { byCodeUnit } from "../../model/nameOrder.js";
 import { isTaken } from "../whereReally.js";
@@ -62,14 +64,19 @@ import {
 	SECRETS_PAGE,
 	type DevhubRef,
 } from "../../model/secretRef.js";
-import { PRIVATE_FOLDER, writeFileAtomic } from "../../model/atomicFile.js";
+import {
+	PRIVATE_FILE,
+	PRIVATE_FOLDER,
+	writeFileAtomic,
+	PRIVATE_FOLDER_MODE,
+} from "../../model/atomicFile.js";
 import {
 	isNotThere,
 	valueIn,
 	whyRefused,
 	type SecurityEnd,
 } from "./keychainStatus.js";
-import { readSecretFile, SECRET_FILE_BYTES } from "./secretFile.js";
+import { modeSaid, readSecretFile, SECRET_FILE_BYTES } from "./secretFile.js";
 import type { LoginBook } from "./logins.js";
 import type { SecretValue } from "./secretValue.js";
 import { STATE_FOLDERS } from "../storage/recordFiles.js";
@@ -163,15 +170,21 @@ export interface StoreToMove extends SecretStore {
 	readonly legacy: LegacySecrets;
 }
 
+/** What a person need not fear of the migration. */
+const SAFE_TO_RUN = "値は表示されず、何度実行しても同じです";
+
+/** What a secret's file that DevHub refuses to read has to be. */
+const OWN_FILE = `このファイルを自分だけが読み書きできる（${modeSaid(PRIVATE_FILE)}）ふつうのファイル`;
+
 /**
  * Why a `devhub://local/<name>` has no value while the store before
  * references still holds `<name>`: it has not been moved yet.
  */
 function notMoved(ref: DevhubRef, label: StoreLabel): Reason {
-	const why = `${ref.uri} はまだ DevHub の保存先 (${label}) に移されていないため、使えませんでした。参照より前の項目 devhub.${ref.name} が残っています。`;
+	const why = `${ref.uri} はまだ DevHub の保存先 (${label}) に移されていないため、使えませんでした。参照より前の項目 ${LEGACY_PREFIX}${ref.name} が残っています。`;
 	return {
-		message: `${why}マスターに、DevHub のコマンドラインの「${MIGRATE_SECRETS}」を実行してもらってください (ターミナルからなら \`devhub --tell secrets migrate\`。値は表示されず、何度実行しても同じです)。実行したあと、もう一度試してください。`,
-		shown: `${why}DevHub のコマンドラインの「${MIGRATE_SECRETS}」を実行したあと、もう一度試してください（値は表示されず、何度実行しても同じです）。`,
+		message: `${why}マスターに、DevHub のコマンドラインの「${MIGRATE_SECRETS}」を実行してもらってください (ターミナルからなら \`devhub --tell secrets migrate\`。${SAFE_TO_RUN})。実行したあと、もう一度試してください。`,
+		shown: `${why}DevHub のコマンドラインの「${MIGRATE_SECRETS}」を実行したあと、もう一度試してください（${SAFE_TO_RUN}）。`,
 	};
 }
 
@@ -274,7 +287,7 @@ export class FileSecretStore implements StoreToMove {
 	get(ref: DevhubRef): Promise<string | undefined> {
 		return readText(
 			this.#path(ref),
-			`使うには、このファイルを自分だけが読み書きできる（0600）ふつうのファイルに直すか、${SECRETS_PAGE}で ${ref.uri} を削除してから登録し直してください。`,
+			`使うには、${OWN_FILE}に直すか、${SECRETS_PAGE}で ${ref.uri} を削除してから登録し直してください。`,
 		);
 	}
 
@@ -321,7 +334,7 @@ export class FileSecretStore implements StoreToMove {
 		} catch (error: unknown) {
 			if (meansAbsent(error)) return [];
 			throw new Refusal(
-				`DevHub がシークレットを保存しているフォルダ ${directory} を読めませんでした（${failureText(error)}）。中のものには手を付けていません。このフォルダを、自分だけが読み書きできる（0700）ように直してから、もう一度試してください。`,
+				`DevHub がシークレットを保存しているフォルダ ${directory} を読めませんでした（${failureText(error)}）。中のものには手を付けていません。このフォルダを、自分だけが読み書きできる（${PRIVATE_FOLDER_MODE}）ように直してから、もう一度試してください。`,
 			);
 		}
 	}
@@ -343,7 +356,7 @@ export class FileSecretStore implements StoreToMove {
 			checkLegacyName(name);
 			return readText(
 				join(this.directory, name),
-				"移すには、このファイルを自分だけが読み書きできる（0600）ふつうのファイルに直してから、もう一度実行してください。",
+				`移すには、${OWN_FILE}に直してから、もう一度実行してください。`,
 			);
 		},
 		delete: async (name) => {
@@ -374,9 +387,6 @@ const ACCOUNT = "devhub";
 /** The service of an item of the store before references. */
 export const LEGACY_PREFIX = "devhub.";
 
-/** Long enough for the person to answer what macOS asks before it unlocks the Keychain. */
-const ANSWER_MS = 120_000;
-
 /**
  * The longest line, its end not counted, that `security -i` reads as one
  * command (`MAX_LINE_LEN` in its `security.c`, and `readline.c`).
@@ -398,16 +408,18 @@ export async function runProgram(
 	stdin?: string,
 ): ReturnType<SecurityRunner> {
 	try {
-		const { code, signal, stdout, stderr } = await runToEnd({
-			file: program,
-			args,
-			...(stdin === undefined ? {} : { stdin }),
-			timeoutMs: ANSWER_MS,
-		});
+		const { code, signal, stdout, stderr } = ranAsText(
+			await runToEnd({
+				file: program,
+				args,
+				...(stdin === undefined ? {} : { stdin }),
+				timeoutMs: PROMPT_WAIT_MS,
+			}),
+		);
 		return {
 			code: code ?? 1,
-			stdout: stdout.toString("utf8"),
-			stderr: stderr.toString("utf8"),
+			stdout,
+			stderr,
 			...(code === null
 				? {
 						failure: programEnded(program, { code, signal }),

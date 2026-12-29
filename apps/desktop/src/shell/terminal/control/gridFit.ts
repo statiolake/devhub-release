@@ -9,10 +9,7 @@
  *
  */
 
-export interface GridSize {
-  readonly cols: number;
-  readonly rows: number;
-}
+import { type GridSize, sameGrid } from "../../../model/geometry";
 
 export class GridFit<Size extends GridSize> {
   #told: GridSize = { cols: 0, rows: 0 };
@@ -35,7 +32,7 @@ export class GridFit<Size extends GridSize> {
   fit(): void {
     if (!this.ready()) return;
     const { cols, rows } = this.measure();
-    if (cols === this.#told.cols && rows === this.#told.rows) return;
+    if (sameGrid({ cols, rows }, this.#told)) return;
     this.#told = { cols, rows };
     this.resize({ cols, rows });
   }

@@ -11,7 +11,12 @@
 
 import { Listeners } from "../../model/listeners";
 import type { TooltipLine } from "./lines";
-import type { LayoutRect, Size } from "../../model/geometry";
+import {
+  type LayoutRect,
+  type Size,
+  hasNoArea,
+  sameSize,
+} from "../../model/geometry";
 import type { TooltipPlacement } from "../../model/windowLayout";
 import { SETTLED_MS } from "../../model/hand";
 
@@ -42,7 +47,7 @@ const listeners = new Listeners<Listener>();
 
 function changed(): void {
   placement =
-    request !== undefined && size.width > 0 && size.height > 0
+    request !== undefined && !hasNoArea(size)
       ? { anchor: request.anchor, size }
       : undefined;
   listeners.tell();
@@ -103,7 +108,7 @@ export function setTooltipSize(next: Size): void {
     width: upToWhole(next.width),
     height: upToWhole(next.height),
   };
-  if (whole.width === size.width && whole.height === size.height) return;
+  if (sameSize(whole, size)) return;
   size = whole;
   changed();
 }

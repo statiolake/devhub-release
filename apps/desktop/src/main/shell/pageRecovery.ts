@@ -7,17 +7,15 @@
  * process dies across a sleep and takes a renderer with it. A `WebContents`
  * whose renderer is gone is not destroyed — it stays in the window, keeps its
  * bounds, and draws nothing, which is the whole window gone white with nothing
- * left that could notice. Only the Sidebar's floating-width cleanup used to
- * listen, and it cleaned up and left the page dead.
+ * left that could notice.
  *
- * So every page DevHub owns — the App Shell page, the Sidebar, the Agents, the
- * notices, the questions, the tooltip, every terminal pane, Settings and the
- * Task Manager — is put under `supervisePage`, and a renderer that is gone, or
- * that has hung for long, is answered by loading the page again. A reload is
- * a normal load as far as the page and main are concerned: the page asks for
- * what it shows the way it does at launch, and main's own "the page started
- * over" listeners (`onSidebarRestarted`, the picker's republish, the
- * conversation detach) run as they do for any load.
+ * So every page DevHub owns — the window's one document, and each window of
+ * its own (`pageWindow.ts`: Settings, the Task Manager) — is put under
+ * `supervisePage`, and a renderer that is gone, or that has hung for long, is
+ * answered by loading the page again. A reload is a normal load as far as the
+ * page and main are concerned: the page asks for what it shows the way it
+ * does at launch, and what main holds for its document goes with it
+ * (`onDocumentGone`) as it does for any load.
  *
  * A page DevHub reloads is not healed silently, though: a renderer that died
  * or hung is a DevHub bug, and each one is said on the toast as it is
@@ -47,11 +45,11 @@ export const WAKE_REPAINT_DELAY_MS = 1_000;
 
 /** What happened to a page, as far as its recovery is concerned. */
 export type PageSignal =
-	| {
-			readonly kind: "gone";
-			readonly reason: string;
-			readonly exitCode?: number;
-	  }
+	| ({ readonly kind: "gone" } & Pick<
+			Electron.RenderProcessGoneDetails,
+			"reason"
+	  > &
+			Partial<Pick<Electron.RenderProcessGoneDetails, "exitCode">>)
 	| { readonly kind: "unresponsive" }
 	| { readonly kind: "responsive" }
 	/** The wait armed by `unresponsive` ran out with no `responsive`. */
@@ -144,7 +142,7 @@ export type GpuGoneAction =
  * has nothing new to draw can stay blank until something invalidates it.
  */
 export function gpuGoneAction(
-	details: { readonly type: string; readonly reason: string },
+	details: Pick<Electron.Details, "type" | "reason">,
 	quitting: boolean,
 ): GpuGoneAction {
 	if (quitting) return { kind: "nothing" };

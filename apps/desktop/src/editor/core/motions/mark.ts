@@ -8,17 +8,16 @@
  * it is E20, as Vim's.
  */
 
+import type { BufferPlace } from "../jumps";
 import { vimError } from "../../../model/vimErrors";
 import type { MotionContext, MotionResult } from "../context";
 import { markAt, markName } from "../actions/marks";
 import { clampPos } from "../cursors";
 import { defineMotion } from "../registry";
 import { firstNonBlankOf } from "../targets";
-import { type BufferId, type Pos, takesText } from "../types";
+import { type Pos, takesText } from "../types";
 
-function markPos(
-  ctx: MotionContext,
-): Pos | { pos: Pos; buffer: BufferId } | undefined {
+function markPos(ctx: MotionContext): Pos | BufferPlace | undefined {
   const char = ctx.chars[0];
   const name = markName(char);
   if (name === undefined) {

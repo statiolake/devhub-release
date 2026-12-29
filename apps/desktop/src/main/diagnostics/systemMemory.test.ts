@@ -54,7 +54,8 @@ describe("macOS", () => {
 			),
 		).toEqual({
 			totalBytes: 17179869184,
-			swap: { totalBytes: 3072 * 1024 ** 2, usedBytes: 2310.75 * 1024 ** 2 },
+			swapTotalBytes: 3072 * 1024 ** 2,
+			swapUsedBytes: 2310.75 * 1024 ** 2,
 			pressure: "warning",
 		});
 	});
@@ -141,7 +142,7 @@ describe("Linux", () => {
 		expect(psiLevel(psi(12.3, 2)).pressure).toBe("warning");
 		expect(psiLevel(psi(45, 3)).pressure).toBe("critical");
 		expect(psiLevel(psi(20, 11)).pressure).toBe("critical");
-		expect(psiLevel(psi(12.3, 2)).source).toBe(
+		expect(psiLevel(psi(12.3, 2)).pressureSource).toBe(
 			"PSI memory: some 12.3%, full 2% (10 s)",
 		);
 		expect(psiLevel(undefined).pressure).toBe("unknown");

@@ -12,7 +12,15 @@
  * (`fakeView.testKit.ts`) is monospace with a fixed wrap width for vitest.
  */
 
-import type { CursorPlaces, CursorSet, Mode, Pos, Range } from "./types";
+import type { LineSpan } from "./lineSpans";
+import type {
+  Cursor,
+  CursorPlaces,
+  CursorSet,
+  Mode,
+  Pos,
+  Range,
+} from "./types";
 
 /** A position in view coordinates: a view line (a screen row) and a column on it. */
 export interface RowPos {
@@ -25,6 +33,12 @@ export interface RowPos {
   readonly column: number;
 }
 
+/** View lines, from the first to the last of them. */
+export interface ViewLines {
+  readonly first: number;
+  readonly last: number;
+}
+
 /** Display geometry of one window. Lines here are VIEW lines (after wrapping and folding). */
 export interface View {
   /** The view position showing a model position (a position in a fold: the fold's row). */
@@ -34,7 +48,7 @@ export interface View {
   /** The model range a view line shows (one screen row of a wrapped line, end exclusive). */
   viewLineRange(viewLine: number): Range;
   /** The fully visible rows. */
-  visibleViewLines(): { readonly first: number; readonly last: number };
+  visibleViewLines(): ViewLines;
   /**
    * How many rows the window has, by its height: not fewer near the end of
    * the file, where `visibleViewLines` has fewer (`CTRL-D`'s half window).
@@ -62,7 +76,7 @@ export interface View {
 /** The view line a cursor's head is on. */
 export function rowOf(
   view: Pick<View, "modelToView">,
-  cursor: { readonly head: Pos },
+  cursor: Pick<Cursor, "head">,
 ): number {
   return view.modelToView(cursor.head).viewLine;
 }
@@ -77,7 +91,7 @@ export function rowOf(
  * the reveal would undo the scroll, or scroll after the jump.
  */
 export function cursorRows(
-  shown: { readonly first: number; readonly last: number },
+  shown: ViewLines,
   total: number,
   scrollOff: number,
 ): { readonly from: number; readonly to: number; readonly margin: number } {
@@ -94,12 +108,8 @@ export function cursorRows(
 /** The lines a place opened has on each side to be comfortably in view (`WindowView.reveal`). */
 export const PLACE_LINES = 5;
 
-/** One fold: a stretch of lines the window can show as its first line alone. */
-export interface FoldRegion {
-  /** 1-based model line of the fold's first line (the line a closed fold shows). */
-  readonly startLine: number;
-  /** 1-based model line of its last line, inclusive; always after `startLine`. */
-  readonly endLine: number;
+/** One fold: lines (always more than one) the window can show as the first of them alone. */
+export interface FoldRegion extends LineSpan {
   readonly collapsed: boolean;
 }
 
@@ -112,7 +122,7 @@ export interface FoldRegion {
  * core's, from this list.
  */
 export interface Folding {
-  /** Every region, by `startLine` (an outer region before the ones in it), start lines all distinct. */
+  /** Every region, by its first line (an outer region before the ones in it), start lines all distinct. */
   regions(): readonly FoldRegion[];
   /** Close or open the regions that start on these lines. The view's rows follow at once. */
   setCollapsed(startLines: readonly number[], collapsed: boolean): void;
@@ -129,7 +139,11 @@ export type HighlightKind = "search" | "incsearch" | "substitute" | "yank";
 export interface InsertPrimitives {
   /** Monaco's `type`: `text` at every cursor ("\n" is not for this: use `newline`). */
   type(text: string): void;
-  /** A line break at every cursor, with Monaco's auto-indent. */
+  /**
+   * A line break at every cursor in the place of the blanks after it (as
+   * Neovim's 'autoindent' leaves them out), with Monaco's auto-indent, as wide
+   * as the indent it goes on from and written by the buffer's options.
+   */
   newline(): void;
   /** Monaco's `deleteLeft` (joins with the line above at column 1). */
   deleteLeft(): void;
@@ -146,10 +160,10 @@ export interface InsertPrimitives {
 /** How a position comes into view (`WindowView.reveal`). */
 export type Reveal = "minimal" | "place" | "centerIfOutside";
 
-/** A window on screen: its geometry and what the engine tells it to do. */
 /** Where in the window a line is put. */
 export type ScrollPlace = "top" | "center" | "bottom";
 
+/** A window on screen: its geometry and what the engine tells it to do. */
 export interface WindowView extends View {
   /**
    * Draw these cursors. Outside insert and replace mode they are DevHub's

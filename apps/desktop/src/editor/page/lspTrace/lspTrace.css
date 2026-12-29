@@ -35,6 +35,11 @@
   gap: var(--space-1) var(--space-2);
 }
 
+/* The first is across the page's top. */
+.lsp-trace-bar:first-child {
+  padding-inline-end: var(--handle-room);
+}
+
 .lsp-trace-chip {
   display: inline-flex;
   align-items: center;

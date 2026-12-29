@@ -29,6 +29,30 @@ import type { Runtime } from "../runtime/runtime.js";
 import type { Workspace } from "../../model/workspace.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
+import { aMachine } from "../runtime/runtime.testKit.js";
+import { aGitCommand } from "./gitRepository.testKit.js";
+import type { GitCommand } from "./git.js";
+
+/** A watcher of the one Workspace here, but for what is `given`. */
+function watching(
+	given: Partial<ConstructorParameters<typeof RepositoryStatusWatcher>[0]> &
+		Pick<
+			ConstructorParameters<typeof RepositoryStatusWatcher>[0],
+			"workspaces"
+		>,
+) {
+	return new RepositoryStatusWatcher({
+		order: () => [],
+		selected: () => undefined,
+		reordered: () => undefined,
+		items: new GitHubItemKeeper(),
+		gitCommand: (runtime) => Promise.resolve(aGitCommand(runtime)),
+		environment: () => ({}),
+		runtimeOf: runtimeOf,
+		publish: () => undefined,
+		...given,
+	});
+}
 
 const readRepository = vi.fn();
 const readBranch = vi.fn();
@@ -127,15 +151,12 @@ function machine(
 	repositoryPollMs = LOCAL_CADENCE.repositoryPollMs,
 	answers = true,
 ): Runtime {
-	const made = fakeOf<Runtime>("Runtime", {
+	const made = aMachine({
 		id,
 		cadence: { ...LOCAL_CADENCE, repositoryPollMs },
 		// The focus trigger asks this before it spends a round: a host that is
 		// not answering is a host the round would spend its timeout on.
 		silence: () => (answers ? undefined : { since: 0, doing: "asking" }),
-		ptyPlan: undefined,
-		deepestExisting: undefined,
-		linkAt: () => Promise.resolve(undefined),
 	});
 	MACHINES.set(id, made);
 	return made;
@@ -180,14 +201,7 @@ function checkedOut(branch: string | undefined) {
 let said: readonly RepositoryTrouble[] = [];
 
 function watcher(published: WorkspaceRepositories[]) {
-	return new RepositoryStatusWatcher({
-		order: () => [],
-		selected: () => undefined,
-		reordered: () => undefined,
-		items: new GitHubItemKeeper(),
-		gitCommand: () => Promise.resolve({} as never),
-		environment: () => ({}),
-		runtimeOf,
+	return watching({
 		workspaces: () => [WORKSPACE],
 		publish: (status, troubles) => {
 			published.push(status);
@@ -217,16 +231,16 @@ beforeEach(() => {
 			owner: string;
 			repository: string;
 			branch: string;
-			issueNumber?: number;
+			issue?: { readonly number: number };
 		}) => ({
 			issue:
-				reference.issueNumber === undefined
+				reference.issue?.number === undefined
 					? undefined
 					: {
-							number: reference.issueNumber,
-							title: `Issue ${String(reference.issueNumber)}`,
+							number: reference.issue?.number,
+							title: `Issue ${String(reference.issue?.number)}`,
 							state: "open",
-							url: `https://github.com/${reference.owner}/${reference.repository}/issues/${String(reference.issueNumber)}`,
+							url: `https://github.com/${reference.owner}/${reference.repository}/issues/${String(reference.issue?.number)}`,
 						},
 		}),
 	);
@@ -276,7 +290,7 @@ describe("what a workspace is about", () => {
 				headOwner: "example",
 				branch: "step/feature/#1234-issue-body",
 				remoteBranch: "step/feature/#1234-issue-body",
-				issueNumber: 1234,
+				issue: { number: 1234 },
 			},
 			"token",
 		);
@@ -331,9 +345,8 @@ describe("what a workspace is about", () => {
 		const status = await round();
 		const reason = status.workspaces[0]?.unavailable?.reason;
 		expect(reason?.shown).toBe("GitHub CLI（gh）が見つかりません。");
-		expect(reason?.message).toMatch(/no `gh` on DevHub's PATH/u);
-		expect(reason?.message).toMatch(/Install the GitHub CLI/u);
-		expect(reason?.message).not.toMatch(/gh auth login/u);
+		// Whoever prints it says what the row does.
+		expect(reason?.message).toBe(reason?.shown);
 		// Said once, on the row.
 		expect(status.troubles).toEqual([]);
 	});
@@ -348,14 +361,7 @@ describe("what a workspace is about", () => {
 		checkedOut("feature/128-tidy");
 		const published: WorkspaceRepositories[] = [];
 		let watched: readonly Workspace[] = [WORKSPACE];
-		const running = new RepositoryStatusWatcher({
-			order: () => [],
-			selected: () => undefined,
-			reordered: () => undefined,
-			items: new GitHubItemKeeper(),
-			gitCommand: () => Promise.resolve({} as never),
-			environment: () => ({}),
-			runtimeOf,
+		const running = watching({
 			workspaces: () => watched,
 			publish: (status, troubles) => {
 				published.push(status);
@@ -703,7 +709,7 @@ describe("the pull request out from a branch", () => {
 				headOwner: "contributor",
 				branch: "feature/128-tidy",
 				remoteBranch: "feature/128-tidy",
-				issueNumber: 128,
+				issue: { number: 128 },
 			},
 			"token",
 		);
@@ -731,8 +737,10 @@ describe("the pull request out from a branch", () => {
 				headOwner: "example",
 				branch: "feature/acme/tracker#128-tidy",
 				remoteBranch: "feature/acme/tracker#128-tidy",
-				issueNumber: 128,
-				issueIn: { owner: "acme", repository: "tracker" },
+				issue: {
+					number: 128,
+					in: { owner: "acme", repository: "tracker" },
+				},
 			},
 			"token",
 		);
@@ -785,14 +793,7 @@ describe("the pull request out from a branch", () => {
 		);
 		readDirty.mockResolvedValue(false);
 		const published: WorkspaceRepositories[] = [];
-		const running = new RepositoryStatusWatcher({
-			order: () => [],
-			selected: () => undefined,
-			reordered: () => undefined,
-			items: new GitHubItemKeeper(),
-			gitCommand: () => Promise.resolve({} as never),
-			environment: () => ({}),
-			runtimeOf,
+		const running = watching({
 			workspaces: () => [WORKSPACE, second],
 			publish: (status) => published.push(status),
 		});
@@ -915,17 +916,11 @@ describe("checkouts on more than one machine", () => {
 		checkedOut("main");
 		const asked: string[] = [];
 		const published: WorkspaceRepositories[] = [];
-		const running = new RepositoryStatusWatcher({
-			order: () => [],
-			selected: () => undefined,
-			reordered: () => undefined,
-			items: new GitHubItemKeeper(),
+		const running = watching({
 			gitCommand: (runtime) => {
 				asked.push(runtime.id);
-				return Promise.resolve({ runtime, git: "git" } as never);
+				return Promise.resolve({ runtime, git: "git" });
 			},
-			environment: () => ({}),
-			runtimeOf,
 			workspaces: () => [WORKSPACE, REMOTE],
 			publish: (status) => published.push(status),
 		});
@@ -955,14 +950,8 @@ describe("checkouts on more than one machine", () => {
 		// from, which is the point: the answer is the same shape either way.
 		checkedOut("feature/128-tidy");
 		const published: WorkspaceRepositories[] = [];
-		const running = new RepositoryStatusWatcher({
-			order: () => [],
-			selected: () => undefined,
-			reordered: () => undefined,
-			items: new GitHubItemKeeper(),
-			gitCommand: (runtime) => Promise.resolve({ runtime } as never),
-			environment: () => ({}),
-			runtimeOf,
+		const running = watching({
+			gitCommand: (runtime) => Promise.resolve(aGitCommand(runtime)),
 			workspaces: () => [REMOTE],
 			publish: (status) => published.push(status),
 		});
@@ -986,19 +975,12 @@ describe("checkouts on more than one machine", () => {
 				LOCAL_CADENCE.repositoryPollMs * 10,
 			);
 			const rounds: string[] = [];
-			const running = new RepositoryStatusWatcher({
-				order: () => [],
-				selected: () => undefined,
-				reordered: () => undefined,
-				items: new GitHubItemKeeper(),
+			const running = watching({
 				gitCommand: (runtime) => {
 					rounds.push(runtime.id);
-					return Promise.resolve({ runtime } as never);
+					return Promise.resolve(aGitCommand(runtime));
 				},
-				environment: () => ({}),
-				runtimeOf,
 				workspaces: () => [WORKSPACE, open("w-3", "/srv/slow", slow)],
-				publish: () => undefined,
 			});
 			running.start();
 			await vi.advanceTimersByTimeAsync(0);
@@ -1020,21 +1002,14 @@ describe("checkouts on more than one machine", () => {
 		const OPENED = open("w-2", "/projects/other", HERE);
 		let watched = [WORKSPACE];
 		let read: (() => void) | undefined;
-		const git = new Promise<never>((resolve) => {
+		const git = new Promise<GitCommand>((resolve) => {
 			read = () => {
-				resolve({} as never);
+				resolve(aGitCommand(aMachine({})));
 			};
 		});
-		const running = new RepositoryStatusWatcher({
-			order: () => [],
-			selected: () => undefined,
-			reordered: () => undefined,
-			items: new GitHubItemKeeper(),
+		const running = watching({
 			gitCommand: () => git,
-			environment: () => ({}),
-			runtimeOf,
 			workspaces: () => watched,
-			publish: () => undefined,
 		});
 		running.start();
 		watched = [WORKSPACE, OPENED];
@@ -1055,19 +1030,12 @@ describe("checkouts on more than one machine", () => {
 		// there: a git looked for then is looked for on the launcher's PATH.
 		checkedOut("main");
 		const asked: string[] = [];
-		const running = new RepositoryStatusWatcher({
-			order: () => [],
-			selected: () => undefined,
-			reordered: () => undefined,
-			items: new GitHubItemKeeper(),
+		const running = watching({
 			gitCommand: (runtime) => {
 				asked.push(runtime.id);
-				return Promise.resolve({ runtime } as never);
+				return Promise.resolve(aGitCommand(runtime));
 			},
-			environment: () => ({}),
-			runtimeOf,
 			workspaces: () => [WORKSPACE],
-			publish: () => undefined,
 		});
 		running.observe();
 		expect(asked).toEqual([]);
@@ -1087,19 +1055,12 @@ describe("checkouts on more than one machine", () => {
 			checkedOut("main");
 			let watched = [WORKSPACE, REMOTE];
 			const rounds: string[] = [];
-			const running = new RepositoryStatusWatcher({
-				order: () => [],
-				selected: () => undefined,
-				reordered: () => undefined,
-				items: new GitHubItemKeeper(),
+			const running = watching({
 				gitCommand: (runtime) => {
 					rounds.push(runtime.id);
-					return Promise.resolve({ runtime } as never);
+					return Promise.resolve(aGitCommand(runtime));
 				},
-				environment: () => ({}),
-				runtimeOf,
 				workspaces: () => watched,
-				publish: () => undefined,
 			});
 			running.start();
 			await vi.advanceTimersByTimeAsync(0);
@@ -1130,19 +1091,12 @@ describe("coming back to the window", () => {
 	/** A watcher over one machine, with every round it starts recorded. */
 	function counting(workspaces = [WORKSPACE]) {
 		const rounds: string[] = [];
-		const running = new RepositoryStatusWatcher({
-			order: () => [],
-			selected: () => undefined,
-			reordered: () => undefined,
-			items: new GitHubItemKeeper(),
+		const running = watching({
 			gitCommand: (which) => {
 				rounds.push(which.id);
-				return Promise.resolve({ runtime: which } as never);
+				return Promise.resolve(aGitCommand(which));
 			},
-			environment: () => ({}),
-			runtimeOf,
 			workspaces: () => workspaces,
-			publish: () => undefined,
 		});
 		return { rounds, running };
 	}
@@ -1340,22 +1294,15 @@ describe("the last reading", () => {
 		checkedOut("main");
 		const reordered = vi.fn();
 		const told: (string | undefined)[] = [];
-		const running: InstanceType<typeof RepositoryStatusWatcher> =
-			new RepositoryStatusWatcher({
-				items: new GitHubItemKeeper(),
-				gitCommand: () => Promise.resolve({} as never),
-				environment: () => ({}),
-				runtimeOf,
-				workspaces: () => [WORKSPACE],
-				publish: () => {
-					// Whoever is told reads the new reading, not the one before it.
-					told.push(running.of(aWorkspaceId("w-1"))?.branch);
-				},
-				selected: () => undefined,
-				// The rows follow the repository a Workspace is a checkout of.
-				order: () => [String(running.repositoryOf(aWorkspaceId("w-1")))],
-				reordered,
-			});
+		const running: InstanceType<typeof RepositoryStatusWatcher> = watching({
+			workspaces: () => [WORKSPACE],
+			publish: () => {
+				// Whoever is told reads the new reading, not the one before it.
+				told.push(running.of(aWorkspaceId("w-1"))?.branch);
+			}, // The rows follow the repository a Workspace is a checkout of.
+			order: () => [String(running.repositoryOf(aWorkspaceId("w-1")))],
+			reordered,
+		});
 		expect(running.last).toEqual({ workspaces: [] });
 		expect(running.of(aWorkspaceId("w-1"))).toBeUndefined();
 		running.start();
@@ -1399,13 +1346,7 @@ describe("every branch, however many are open", () => {
 	}
 
 	function many(selected?: WorkspaceId) {
-		return new RepositoryStatusWatcher({
-			order: () => [],
-			reordered: () => undefined,
-			items: new GitHubItemKeeper(),
-			gitCommand: () => Promise.resolve({} as never),
-			environment: () => ({}),
-			runtimeOf,
+		return watching({
 			workspaces: () => MANY,
 			selected: () => selected,
 			publish: (_, troubles) => {
@@ -1435,8 +1376,8 @@ describe("every branch, however many are open", () => {
 	it("is answered first where the selection is", async () => {
 		eachOnItsOwn();
 		const others = new Promise(() => undefined);
-		lookAtBranch.mockImplementation(({ issueNumber }: BranchReference) =>
-			issueNumber === 33
+		lookAtBranch.mockImplementation(({ issue }: BranchReference) =>
+			issue?.number === 33
 				? {
 						issue: knownItem("https://github.com/example/widget/issues/33", {
 							title: "t",

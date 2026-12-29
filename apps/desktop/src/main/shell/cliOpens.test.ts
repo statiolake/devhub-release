@@ -6,8 +6,12 @@
  * `cli/waitReturn.test.ts`'s, the panes' `pane/*.test.ts`'s.
  */
 
+import { anOutcome } from "./operations.testKit.js";
+import { inTurn, turnsOver, type Turns } from "../../model/inTurn.js";
+import { Questions } from "../questions/questions.js";
+import { askTrust } from "./trustSheet.js";
 import { codex } from "../../model/agents.testKit.js";
-import { aPageId } from "../../model/ids.testKit.js";
+import { aPageId, aWorkspaceId } from "../../model/ids.testKit.js";
 import type { PageId } from "../../model/pageId.js";
 import { Refusal } from "../../model/refusal.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
@@ -72,9 +76,6 @@ const program = (
 	title: "",
 	cwd,
 	tty: TTY,
-	dead: false,
-	exitStatus: undefined,
-	exitSignal: undefined,
 	running: undefined,
 	...more,
 });
@@ -101,10 +102,26 @@ function world(ports: Partial<CliOpensPorts> = {}) {
 	const links: { url: string; target: LinkTarget | undefined }[] = [];
 	const told: { agentId: AgentId; path: string; over: boolean }[] = [];
 	const bringToFront = vi.fn();
+	const quit = new AbortController();
+	const questions = new Questions({
+		window: () => {
+			throw new Error("a question of trust is drawn on its sheet");
+		},
+	});
 	const opens = new CliOpens({
 		model: () => model,
+		questions,
+		quit: () => quit.signal,
+		trusted: async () => false,
 		notices: quietNotices(),
 		layout: () => ({
+			busy: () => false,
+			settled: async () => undefined,
+			has: async (workspaceId, of, is) =>
+				pages.some(
+					(one) =>
+						one.workspaceId === workspaceId && one.of === of && is(one.page),
+				),
 			holder: async (workspaceId, of, is) =>
 				pages.find(
 					(one) =>
@@ -126,6 +143,7 @@ function world(ports: Partial<CliOpensPorts> = {}) {
 		}),
 		dispatch: async (intent) => {
 			if (intent.type === "select_context") model.selectContext(intent.context);
+			return anOutcome;
 		},
 		bringToFront,
 		openFolder: async (location) => {
@@ -135,7 +153,7 @@ function world(ports: Partial<CliOpensPorts> = {}) {
 			links.push({ url, target });
 		},
 		openFromConversation: async (agent, path, _selection, over) => {
-			told.push({ agentId: agent, path, over });
+			told.push({ agentId: agent, path, over: over === true });
 		},
 		checkLinked: (machine, path) =>
 			checkLinkedFile(runtimeById(machine), path, "this Mac"),
@@ -172,6 +190,8 @@ function world(ports: Partial<CliOpensPorts> = {}) {
 		model,
 		workspace,
 		opens,
+		questions,
+		quit,
 		pages,
 		pushed,
 		shown,
@@ -189,6 +209,163 @@ function world(ports: Partial<CliOpensPorts> = {}) {
 
 const open = (path: string, more: object = {}) =>
 	({ kind: "open", path, cwd: "/", ...more }) as const;
+
+describe("`devhub <file>` where an Agent's start has the panes", () => {
+	const OTHER_TTY = "/dev/ttys002";
+	/** An Agent of the Workspace's starts, and waits for the person's trust. */
+	function starting() {
+		const turns: Turns<WorkspaceId> = new Map();
+		const pushedInto: WorkspaceId[] = [];
+		const at: ReturnType<typeof world> = world({
+			layout: () => ({
+				busy: (workspaceId) => turns.has(workspaceId),
+				settled: (workspaceId) => turnsOver(turns, workspaceId),
+				has: async (workspaceId, _of, is) =>
+					at.pages.some(
+						(one) => one.workspaceId === workspaceId && is(one.page),
+					),
+				holder: async (workspaceId, _of, is) =>
+					at.pages.find(
+						(one) => one.workspaceId === workspaceId && is(one.page),
+					)?.pane,
+				push: async (workspaceId) => {
+					pushedInto.push(workspaceId);
+					return aPageId("window");
+				},
+			}),
+		});
+		at.agent();
+		const unit = {
+			kind: "folder",
+			machine: THIS_MACHINE,
+			path: app,
+			reason: "not-a-repository",
+		} as const;
+		const asked = askTrust(at.questions, {
+			asker: { waits: "agent", agentId: AGENT, name: "Fake" },
+			items: [
+				{
+					kind: "unit",
+					key: "folder",
+					unit,
+					folder: app,
+					realFolder: app,
+					ancestors: [],
+				},
+			],
+		});
+		void inTurn(turns, at.workspace.id, () => asked);
+		const said: (string | undefined)[] = [];
+		const command = new AbortController();
+		const devhub = (path: string, tty?: string) =>
+			at.opens.open(open(path, { tty }), THIS_MACHINE, {
+				gone: command.signal,
+				held: (why) => said.push(why),
+			});
+		const answer = () => {
+			at.questions.answer(at.questions.standing()[0]!.id, { word: "trust" });
+		};
+		/** Another Workspace, with a terminal of its own. */
+		const other = localWorkspace(join(root, "other"));
+		mkdirSync(other.root);
+		at.model.addWorkspace(other);
+		at.pages.push({
+			workspaceId: other.id,
+			of: "terminal",
+			pane: aPageId("pane-other"),
+			page: {
+				id: "rbbbbbbbb",
+				label: "zsh",
+				program: program(other.root, { tty: OTHER_TTY }),
+			},
+		});
+		return { ...at, said, command, devhub, answer, other, pushedInto };
+	}
+
+	it("two commands wait for one answer, and both open after it", async () => {
+		const { said, devhub, answer, edited } = starting();
+		const opening = [devhub(file), devhub(join(app, "second.ts"))];
+		await vi.waitFor(() => {
+			expect(said).toHaveLength(2);
+		});
+		answer();
+		await Promise.all(opening);
+		expect(edited).toHaveLength(2);
+	});
+
+	it("says what it waits for, once, and opens after the answer", async () => {
+		const { said, devhub, answer, edited } = starting();
+		const opening = devhub(file);
+		await vi.waitFor(() => {
+			expect(said).toHaveLength(1);
+		});
+		expect(said[0]).toContain(file);
+		expect(said[0]).toContain(`${app} を信頼するか`);
+		expect(said[0]).toContain("Fake");
+		expect(edited).toEqual([]);
+		answer();
+		// The answer was no: the file opens, and what that leaves out is said.
+		expect((await opening).message).toContain("信頼されていない");
+		expect(edited).toHaveLength(1);
+		expect(said).toHaveLength(1);
+	});
+
+	it("opens nothing for a command that went away, whatever the answer", async () => {
+		const { said, command, devhub, answer, edited, shown } = starting();
+		const opening = devhub(file);
+		opening.catch(() => undefined);
+		await vi.waitFor(() => {
+			expect(said).toHaveLength(1);
+		});
+		command.abort();
+		await expect(opening).rejects.toThrow("取りやめられた");
+		answer();
+		await new Promise((later) => setTimeout(later, 0));
+		expect([edited, shown]).toEqual([[], []]);
+	});
+
+	it("is refused, with nothing opened, when DevHub quits", async () => {
+		const { said, quit, devhub, edited } = starting();
+		const opening = devhub(file);
+		opening.catch(() => undefined);
+		await vi.waitFor(() => {
+			expect(said).toHaveLength(1);
+		});
+		quit.abort();
+		await expect(opening).rejects.toThrow(
+			/DevHub が終了するため.*開くのをやめました/u,
+		);
+		expect(edited).toEqual([]);
+	});
+
+	it("holds one typed in a terminal of that Workspace, and none typed in another's", async () => {
+		const { said, devhub, answer, terminal, workspace, other, pushedInto } =
+			starting();
+		terminal(program(app));
+		// The other Workspace's terminal: at once, with nobody answering.
+		await devhub(file, OTHER_TTY);
+		expect(pushedInto).toEqual([other.id]);
+		expect(said).toEqual([]);
+
+		const here = devhub(file, TTY);
+		await vi.waitFor(() => {
+			expect(said).toHaveLength(1);
+		});
+		expect(pushedInto).toEqual([other.id]);
+		answer();
+		await here;
+		expect(pushedInto).toEqual([other.id, workspace.id]);
+	});
+
+	it("holds none for a file of another Workspace, typed outside DevHub", async () => {
+		const { said, devhub, other, edited } = starting();
+		const note = join(other.root, "note.md");
+		writeFileSync(note, "");
+		await devhub(note, "/dev/ttys009");
+		expect(edited.map((one) => one.workspaceId)).toEqual([other.id]);
+		expect(said).toEqual([]);
+	});
+});
 
 describe("`devhub <path>`", () => {
 	it("opens a folder as a Workspace, and refuses a position or a wait on one", async () => {
@@ -397,7 +574,7 @@ describe("a link in a terminal's output", () => {
 		const link = {
 			kind: "file",
 			path: "main.ts",
-			range: { kind: "line", line: 4, column: 2 },
+			range: { line: 4, column: 2 },
 		} as const;
 
 		await opens.openTerminalLink(surface, link, false);
@@ -522,17 +699,12 @@ describe("an Issue reference in a terminal's output", () => {
 		const own = { owner: "alice", repository: "app" };
 		const other = { owner: "alice", repository: "tools" };
 		const heard = heardIpc();
-		answerTerminalLinks(
-			heard.ipc,
-			opens,
-			() =>
-				({
-					workspaces: [
-						{ workspaceId: workspace.id, issueRepository: own },
-						{ workspaceId: "another", issueRepository: other },
-					],
-				}) as unknown as ReturnType<Parameters<typeof answerTerminalLinks>[2]>,
-		);
+		answerTerminalLinks(heard.ipc, opens, () => ({
+			workspaces: [
+				{ workspaceId: workspace.id, issueRepository: own },
+				{ workspaceId: aWorkspaceId("another"), issueRepository: other },
+			],
+		}));
 		const asked = (surface: string) =>
 			heard.ask({}, TERMINAL_SURFACE_CALLS.terminalIssueContext, surface);
 		expect(await asked(pageSurfaceKey(workspace.id, PAGE))).toEqual({

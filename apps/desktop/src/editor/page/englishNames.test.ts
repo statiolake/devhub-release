@@ -21,7 +21,7 @@ import {
 } from "../../model/commandLineEntries";
 import { COMMANDS } from "../../model/commands";
 import { defaultBindings } from "../../model/keybindings";
-import { openPicker, searchTextOf } from "../../model/picker";
+import { openPicker, namesOf } from "../../model/picker";
 import { isTestSupport } from "../../model/testSupport.testKit";
 
 const JAPANESE = /[぀-ヿ一-鿿]/u;
@@ -88,7 +88,7 @@ describe("English names", () => {
         english: "Clone Project…",
       },
     ];
-    expect(searchTextOf(rows[0]!)).toBe("New Project…\n新しいプロジェクト…");
+    expect(namesOf(rows[0]!)).toEqual(["New Project…", "新しいプロジェクト…"]);
     const found = (query: string) =>
       openPicker(rows, { query }).rows.map((one) => one.item.id);
     expect(found("clone")).toEqual(["clone"]);
@@ -124,6 +124,8 @@ describe("English names", () => {
       lines.forEach((line, index) => {
         if (!/^\s*(\{ )?(word: "[^"]*", )?label: ["`]/u.test(line)) return;
         if (!JAPANESE.test(line)) return;
+        // What the bar of a list's scopes is called to a screen reader: no row.
+        if (lines[index - 1]?.trim() === "scope={{") return;
         // The label may run over a few lines; `english` follows it, or
         // `of`: what is there now, called by its own name.
         const near = lines.slice(index, index + 6);

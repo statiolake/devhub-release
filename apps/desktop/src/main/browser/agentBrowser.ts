@@ -11,7 +11,7 @@ import {
 	type BrowserGrant,
 } from "../../model/grants.js";
 import type { PageFile } from "./pageFile.js";
-import type { PageDialog } from "./pageDialogs.js";
+import { PERSON_ANSWERS, type PageDialog } from "./pageDialogs.js";
 import { navigationRefusal, NotAllowed } from "./policy.js";
 import type {
 	BrowserDownload,
@@ -21,7 +21,7 @@ import type {
 	WorkspaceBrowser,
 	OpenTabOptions,
 } from "./types.js";
-import type { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
+import type { FileApproval, WorkspaceBrowserImpl } from "./workspaceBrowser.js";
 import {
 	CONTAINER_NAME_RULE,
 	FULL_SESSION,
@@ -59,7 +59,7 @@ export class AgentBrowser implements WorkspaceBrowser {
 		private readonly browser: WorkspaceBrowserImpl,
 		private readonly grants: () => readonly AgentGrant[],
 		/** The Agent: its id, and how the Sidebar names it. */
-		private readonly agent: { readonly id: AgentId; readonly label: string },
+		private readonly agent: FileApproval["agent"],
 		/** Why it may not act, for want of `needed` (any container grant when undefined). */
 		private readonly refusal: (needed?: BrowserGrant) => string = (needed) =>
 			`not granted: ${needed ?? "full_session or private"}`,
@@ -248,7 +248,7 @@ export class AgentBrowser implements WorkspaceBrowser {
 		const open = this.browser.dialogs.of(tab);
 		if (open !== undefined && open.agentId !== this.agent.id)
 			throw new NotTheAgentsTurn(
-				"このダイアログはあなたの操作で開いたものではない (マスターが操作しているページか、ほかのエージェントのページ)。答えるのはマスターだけ: ペーンでの答えを待つ。",
+				`このダイアログはあなたの操作で開いたものではない (マスターが操作しているページか、ほかのエージェントのページ)。${PERSON_ANSWERS}。`,
 			);
 		return this.browser.dialogs.answer(tab, accept, text, {
 			kind: "agent",

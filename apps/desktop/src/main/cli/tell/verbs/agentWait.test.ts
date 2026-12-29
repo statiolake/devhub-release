@@ -21,6 +21,13 @@ import {
 	outside,
 } from "../service.testKit.js";
 
+/** `devhub --tell agent wait --any`, given up after a second. */
+const waitsForAny = (
+	service: Parameters<typeof viaSocket>[0],
+	coordinator: Parameters<typeof viaSocket>[2],
+) =>
+	viaSocket(service, ["agent", "wait", "--any", "--timeout", "1"], coordinator);
+
 describe("agent wait", () => {
 	it("waits until the agent is waiting, or gives up at the timeout", async () => {
 		const { service, ports, conversation } = setup();
@@ -157,15 +164,9 @@ describe("agent wait --any", () => {
 		const { service, conversation } = setup();
 		conversation.pending = [];
 		// Streaming in a turn that runs is not news yet.
-		expect(
-			(
-				await viaSocket(
-					service,
-					["agent", "wait", "--any", "--timeout", "1"],
-					coordinator,
-				)
-			).data,
-		).toMatchObject({ reached: false });
+		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+			reached: false,
+		});
 		conversation.state = "none";
 		const done = await viaSocket(
 			service,
@@ -180,26 +181,14 @@ describe("agent wait --any", () => {
 		);
 		// Read: nothing is owed any more.
 		await viaSocket(service, ["agent", "read", "aaaa"], coordinator);
-		expect(
-			(
-				await viaSocket(
-					service,
-					["agent", "wait", "--any", "--timeout", "1"],
-					coordinator,
-				)
-			).data,
-		).toMatchObject({ reached: false });
+		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+			reached: false,
+		});
 		// What the orchestrator itself sent is not news.
 		conversation.log = [...conversation.log, told("e4")];
-		expect(
-			(
-				await viaSocket(
-					service,
-					["agent", "wait", "--any", "--timeout", "1"],
-					coordinator,
-				)
-			).data,
-		).toMatchObject({ reached: false });
+		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+			reached: false,
+		});
 	});
 
 	it("misses nothing that happens between two calls", async () => {
@@ -215,25 +204,15 @@ describe("agent wait --any", () => {
 		conversation.log = [...conversation.log, said("e5")];
 		conversation.state = "none";
 		conversation.log = [...conversation.log, said("e6")];
-		const next = await viaSocket(
-			service,
-			["agent", "wait", "--any", "--timeout", "1"],
-			coordinator,
-		);
+		const next = await waitsForAny(service, coordinator);
 		expect(next.data).toMatchObject({
 			reached: true,
 			ready: [{ reasons: ["output"], unread: 2, since: "e3", cursor: "e6" }],
 		});
 		// It stays news until it is read, however many waits come first...
-		expect(
-			(
-				await viaSocket(
-					service,
-					["agent", "wait", "--any", "--timeout", "1"],
-					coordinator,
-				)
-			).data,
-		).toMatchObject({ reached: true });
+		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+			reached: true,
+		});
 		// ...and another caller has its own reading.
 		expect(
 			(
@@ -256,15 +235,33 @@ describe("agent wait --any", () => {
 				(entry) => entry.id,
 			),
 		).toEqual(["e4", "e5", "e6"]);
-		expect(
-			(
-				await viaSocket(
-					service,
-					["agent", "wait", "--any", "--timeout", "1"],
-					coordinator,
-				)
-			).data,
-		).toMatchObject({ reached: false });
+		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+			reached: false,
+		});
+	});
+
+	it("owes only what follows the cursor a caller read from while the past was still being read back", async () => {
+		const { service, conversation } = setup();
+		conversation.pending = [];
+		conversation.state = "none";
+		const past = conversation.log;
+		conversation.log = [];
+		const early = await viaSocket(
+			service,
+			["agent", "read", "aaaa", "--since", "e3"],
+			coordinator,
+		);
+		expect(early.data).toMatchObject({ cursor: "e3", entries: [] });
+		// One with no cursor moves nothing: the caller has read as far as it had.
+		await viaSocket(service, ["agent", "read", "aaaa"], coordinator);
+		conversation.log = past;
+		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+			reached: false,
+		});
+		conversation.log = [...past, said("e4")];
+		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+			ready: [{ reasons: ["output"], unread: 1, since: "e3", cursor: "e4" }],
+		});
 	});
 
 	it("waits until an agent has news, looking again as it moves, within the timeout", async () => {
@@ -313,6 +310,24 @@ describe("agent wait --any", () => {
 					failure: expect.stringMatching(/^conversation_failed: /u) as unknown,
 				},
 			],
+		});
+	});
+
+	it("tells the failure of one whose conversation cannot be read, until a read said it", async () => {
+		const { service, ports } = setup();
+		withAgent(ports, "aaaa1111-0000", {
+			status: "error",
+			failure: { code: "conversation_failed" },
+		});
+		ports.conversation = () => Promise.reject(new Error("no host"));
+		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+			ready: [{ reasons: ["failure"], turn: null, cursor: null }],
+		});
+		await expect(
+			viaSocket(service, ["agent", "read", "aaaa"], coordinator),
+		).rejects.toThrow("no host");
+		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+			reached: false,
 		});
 	});
 

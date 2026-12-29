@@ -52,13 +52,15 @@
  * taken as it is written: the line's quoting is the line's. Pure.
  */
 
+import type { TextSpan } from "./textParts.js";
+import { othersWords } from "./cutText.js";
 import {
   asksForHelp,
   END_OF_OPTIONS,
   optionShaped,
   STDIN_TEXT,
 } from "./argumentWords.js";
-import { searchText } from "./fuzzy.js";
+import { searchNames } from "./fuzzy.js";
 import { displayKeys } from "./keyNotation.js";
 import {
   coerceString,
@@ -71,9 +73,21 @@ import {
   type Schema,
 } from "./schema.js";
 import { joined } from "./japaneseSpacing.js";
-import { commandNameRefusal, namedBy, readLineHead } from "./lineHead.js";
+import {
+  type LineHead,
+  commandNameRefusal,
+  namedBy,
+  type NamedCommand,
+  readLineHead,
+} from "./lineHead.js";
 import { noSuchCommand } from "./noSuchCommand.js";
-import { bestFirst, matching, movedTo, type ListReader } from "./picker.js";
+import {
+  bestFirst,
+  matching,
+  movedTo,
+  type ListReader,
+  nothingTyped,
+} from "./picker.js";
 
 /** What a line with no command in it is refused with. */
 const NO_COMMAND = "コマンドがありません";
@@ -112,8 +126,7 @@ export interface Signature {
   readonly title?: string;
 }
 
-export interface CommandDeclaration {
-  readonly name: string;
+export interface CommandDeclaration extends NamedCommand {
   /** What it does. None declared: its help and its completion say its usage only. */
   readonly title?: string;
   /**
@@ -125,8 +138,6 @@ export interface CommandDeclaration {
   readonly category?: string;
   /** The keys in effect that reach it, written out (`⌘Q f`): the binding table's. */
   readonly keys?: readonly string[];
-  /** The shortest prefix of `name` that names it (Vim's `:s`). */
-  readonly abbreviation?: string;
   /** Whose it is: DevHub's (`nothing`), the Editor's, or its file tree's. */
   readonly needs: "nothing" | "editor" | "tree";
   /** It may be preceded by a range of lines. */
@@ -196,14 +207,15 @@ export type ReadResult =
 const NAME_WORD = /^[^\s]+/u;
 
 /** How a line begins, over the table. */
-interface Head {
+interface Head
+  extends Pick<
+    LineHead<CommandDeclaration>,
+    "nameStart" | "nameEnd" | "typed"
+  > {
   readonly command: CommandDeclaration | undefined;
   readonly range: string | undefined;
-  readonly nameStart: number;
-  readonly nameEnd: number;
   /** Up to here a name is still being typed: `:key` may become one, though `:k` reads it. */
   readonly nameTo: number;
-  readonly typed: string;
   /** Why no command is named: no such one, more than one, a range that is none. */
   readonly refused?: string;
 }
@@ -243,7 +255,7 @@ export function readHead(table: CommandTable, line: string): Head {
     nameTo: start + word.length,
     typed: word,
     refused:
-      error ??
+      error?.words ??
       (word === ""
         ? NO_COMMAND
         : commandNameRefusal(
@@ -267,27 +279,23 @@ export function mayNameAnother(table: CommandTable, line: string): boolean {
 
 // ---- parts: what stands next, one after another ----------------------------------------------
 
-type Refusal = { readonly error: string; readonly at: number };
+type Refusal = Omit<Extract<ReadResult, { kind: "refused" }>, "kind">;
 
-const isRefusal = (x: object): x is Refusal => "error" in x;
+const isRefusal = (x: object): x is Refusal => "message" in x;
 
 /** An option, taken: its value, when it has one, is the next `value`. */
-interface Option {
+interface Option extends TextSpan {
   readonly long: boolean;
   readonly name: string;
   /** `--name=`: its value is written on it. */
   readonly assigned: boolean;
-  readonly start: number;
-  readonly end: number;
 }
 
 /** A value, taken as its schema writes one. */
-export interface Value {
+export interface Value extends TextSpan {
   readonly read: Checked;
   /** As a message quotes it. */
   readonly text: string;
-  readonly start: number;
-  readonly end: number;
 }
 
 /**
@@ -401,7 +409,7 @@ class LineParts implements Parts {
   }
 }
 
-function optionNamed(word: string): { long: boolean; name: string } {
+function optionNamed(word: string): Pick<Option, "long" | "name"> {
   const long = word.startsWith("--");
   return { long, name: word.slice(long ? 2 : 1) };
 }
@@ -728,9 +736,15 @@ export function takeArgs(
 
 /** Why a flag given again is refused, for whoever reads a line by these signatures. */
 export function givenTwice(flag: FlagParameter): string {
-  return `--${flag.name} が 2 回以上あります。${
-    flag.schema === undefined ? "" : "どの値を使うのか決められないので、"
-  }1 回にしてください`;
+  return moreThanOnce(
+    `--${flag.name}`,
+    flag.schema === undefined ? "" : "どの値を使うのか決められないので、",
+  );
+}
+
+/** What is given again where it goes once. */
+export function moreThanOnce(given: string, why = ""): string {
+  return `${given} が 2 回以上あります。${why}1 回にしてください`;
 }
 
 /** What a parameter that was not given takes: what it is said to be, where its type says only that it is text. */
@@ -818,7 +832,7 @@ function listed(items: readonly string[]): string {
   const unique = [...new Set(items)];
   return unique.length <= LISTED_WHOLE
     ? unique.join("、")
-    : `${unique.slice(0, LISTED).join("、")} ほか ${String(unique.length - LISTED)} 個`;
+    : `${unique.slice(0, LISTED).join("、")} ${othersWords(unique.length - LISTED, "個")}`;
 }
 
 type Accepted = {
@@ -839,7 +853,7 @@ function resolve(
   if (accepted.length === 1) return accepted[0];
   if (accepted.length > 1)
     return {
-      error: `どの形か決まりません: この行は ${command.name} の ${String(accepted.length)} 通りの形に当てはまります: ${accepted
+      message: `どの形か決まりません: この行は ${command.name} の ${String(accepted.length)} 通りの形に当てはまります: ${accepted
         .map((r) => signatureText(command, r.signature))
         .join("; ")}`,
       at: 0,
@@ -864,7 +878,7 @@ function resolve(
     const { text } = wanted[0].value;
     const names = [...new Set(wanted.map((w) => w.name))].join(" / ");
     return {
-      error: `${names}: ${joined(
+      message: `${names}: ${joined(
         ...(text === "" ? [] : [text, "は"]),
         listed(wanted.map((w) => describeSchema(w.schema))),
         "のいずれでもありません",
@@ -878,7 +892,7 @@ function resolve(
   if (candidates.length > 1 && absent.length === candidates.length) {
     const names = [...new Set(absent.map((p) => p.name))].join(" / ");
     return {
-      error: joined(
+      message: joined(
         command.name,
         "の",
         names,
@@ -888,7 +902,7 @@ function resolve(
     };
   }
   return {
-    error: said(command, first.signature, first.problem),
+    message: said(command, first.signature, first.problem),
     at: first.problem.at,
   };
 }
@@ -953,6 +967,13 @@ export function readLine(table: CommandTable, line: string): ReadResult {
   });
 }
 
+/** Output of more than one line. */
+export interface CommandOutput {
+  /** The command (`:ls`); a message no command named is `メッセージ`'s. */
+  readonly command: string;
+  readonly text: string;
+}
+
 /**
  * What a line DevHub ran says back, nothing when it ran: refused, with why
  * (the line opens again with it), or a command's usage (`--help`), the
@@ -961,7 +982,7 @@ export function readLine(table: CommandTable, line: string): ReadResult {
  */
 export type LineAnswer =
   | { readonly kind: "refused"; readonly reason: string }
-  | { readonly kind: "help"; readonly command: string; readonly text: string };
+  | ({ readonly kind: "help" } & CommandOutput);
 
 /**
  * Who runs a typed line: what its head names decides, the same wherever the
@@ -981,7 +1002,7 @@ export type LineRunner =
       readonly command: CommandDeclaration;
       readonly read: ReadResult;
     }
-  | { readonly kind: "refused"; readonly message: string };
+  | Extract<LineAnswer, { kind: "refused" }>;
 
 export function whoRuns(
   table: CommandTable,
@@ -1002,7 +1023,7 @@ export function whoRuns(
     if (head.range !== undefined || (rest !== "" && !forced))
       return {
         kind: "refused",
-        message: `${command.name} の範囲と引数はエディタのものです: ここにエディタはありません`,
+        reason: `${command.name} の範囲と引数はエディタのものです: ここにエディタはありません`,
       };
     return {
       kind: "devhub",
@@ -1014,8 +1035,8 @@ export function whoRuns(
     };
   }
   if (command !== undefined)
-    return { kind: "refused", message: needsAnEditor(command.name) };
-  return { kind: "refused", message: head.refused ?? NO_COMMAND };
+    return { kind: "refused", reason: needsAnEditor(command.name) };
+  return { kind: "refused", reason: head.refused ?? NO_COMMAND };
 }
 
 /**
@@ -1045,11 +1066,10 @@ export function needsAnEditor(name: string): string {
 function readParts(
   command: CommandDeclaration,
   parts: () => Parts,
-  rest: { readonly range?: string; readonly text: string },
+  rest: Pick<Invocation, "range" | "text">,
 ): ReadResult {
   const resolved = resolve(command, parts);
-  if (isRefusal(resolved))
-    return { kind: "refused", message: resolved.error, at: resolved.at };
+  if (isRefusal(resolved)) return { kind: "refused", ...resolved };
   return run({
     command,
     signature: resolved.signature,
@@ -1060,15 +1080,9 @@ function readParts(
   });
 }
 
-function run(invocation: {
-  command: CommandDeclaration;
-  signature?: Signature;
-  range: string | undefined;
-  flags: Record<string, unknown>;
-  arguments: Record<string, unknown>;
-  stdin?: true;
-  text: string;
-}): ReadResult {
+function run(
+  invocation: Omit<Invocation, "range"> & { range: string | undefined },
+): ReadResult {
   const { range, signature, ...rest } = invocation;
   return {
     kind: "run",
@@ -1193,7 +1207,7 @@ export interface LineCompletion {
   /** What the row reads: what it inserts (a command's name), as an Editor completion's label. */
   readonly label: string;
   /** What typing is matched against (none: the label): a command's name and its words. */
-  readonly match?: string;
+  readonly names?: readonly string[];
   /**
    * What it is, as LSP names a completion's kind (`function`, `property`,
    * `enummember`, `field`, `keyword`, `file`, `folder`, ...): the menu's
@@ -1217,11 +1231,9 @@ export interface LineCompletion {
   readonly disabled?: true;
 }
 
-export interface Completions {
-  /** The part of the line the items replace. */
-  readonly from: number;
+export interface Completions extends LineOffer {
+  /** Where the part of the line the items replace ends; it starts at `from`. */
   readonly to: number;
-  readonly items: readonly LineCompletion[];
 }
 
 /** Nothing to offer at `caret`. */
@@ -1239,7 +1251,7 @@ export type CandidateLookup = (
 
 /** A name is measured by itself, whatever else it is matched by. */
 const OF_COMPLETIONS: ListReader<LineCompletion> = {
-  text: (item) => item.match ?? item.label,
+  names: (item) => item.names ?? [item.label],
   name: (item) => item.label,
 };
 
@@ -1260,7 +1272,7 @@ function ranked(
  * The commands, as they are completed. A row is an Editor completion's: its name as
  * inserted, then what it does (its title) small and dim at the right; its
  * usage and help (where it belongs, its keys) in the details beside the
- * menu. Matched by its names (`searchText`): its name, the shortest it may
+ * menu. Matched by its names (`searchNames`): its name, the shortest it may
  * be typed as, what it does, the same in English, and where it belongs.
  */
 function commandItems(table: CommandTable): readonly LineCompletion[] {
@@ -1269,7 +1281,7 @@ function commandItems(table: CommandTable): readonly LineCompletion[] {
     return {
       insert: c.name,
       label: c.name,
-      match: searchText([
+      names: searchNames([
         c.name,
         c.abbreviation ?? "",
         c.title ?? "",
@@ -1327,7 +1339,7 @@ export function lineRows(
   const newest = [...new Set([...history].reverse())].filter(
     (line) => line !== "",
   );
-  if (typed.trim() === "") return newest.map((line) => row(line));
+  if (nothingTyped(typed)) return newest.map((line) => row(line));
   const head = readHead(table, typed);
   const before = typed.slice(0, head.nameStart);
   const run = new Set(newest);
@@ -1336,7 +1348,7 @@ export function lineRows(
     ...matching(
       typed,
       newest.map((line) => ({ line, named: line })),
-      { text: (one) => one.line, standing: () => "recent" },
+      { names: (one) => [one.line], standing: () => "recent" },
     ),
     ...(naming
       ? matching(
@@ -1349,7 +1361,7 @@ export function lineRows(
             }))
             .filter((one) => !run.has(one.line)),
           {
-            text: ({ item }) => OF_COMPLETIONS.text(item),
+            names: ({ item }) => OF_COMPLETIONS.names(item),
             name: (one) => one.named,
           },
         )
@@ -1409,8 +1421,7 @@ function keyItems(
     [...partial.matchAll(/"([^"\\]*)"\s*:/gu)].map((m) => m[1]),
   );
   const last = Math.max(partial.lastIndexOf("{"), partial.lastIndexOf(","));
-  let offset = last + 1;
-  while (offset < partial.length && /\s/u.test(partial[offset])) offset++;
+  const offset = afterBlanks(partial, last + 1);
   return {
     offset,
     items: Object.entries(schema.keys)

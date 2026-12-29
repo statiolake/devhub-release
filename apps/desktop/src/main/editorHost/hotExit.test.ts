@@ -1,3 +1,4 @@
+import { hushed } from "../../model/console.testKit.js";
 import { anEditorHotExitBufferWire } from "../../ipc/editorHotExit.testKit.js";
 import { drawnLine } from "../../model/notice.js";
 import { storedFile } from "../../model/editorSessionFile.js";
@@ -10,6 +11,7 @@ import fs, {
 	readFileSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -64,12 +66,12 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 
 	/** What the log says of the files that do not read: what is wrong in each. */
 	const logged = () => {
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const warn = hushed("warn");
 		return () => warn.mock.calls.map(([line]) => String(line)).join("\n");
 	};
 
-	const A = sessionKey(THIS_MACHINE, "/work/a");
-	const B = sessionKey(machineOfHost("host"), "/work/a");
+	const A = sessionKey({ machine: THIS_MACHINE, root: "/work/a" });
+	const B = sessionKey({ machine: machineOfHost("host"), root: "/work/a" });
 	const root = () => join(dir, HOT_EXIT_DIRECTORY);
 	const folderOf = (key: string) => join(root(), sha256Hex(key, 32));
 	/** Every file under the directory, as `folder/name`. */
@@ -124,7 +126,9 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		expect(again.refused).toEqual([]);
 		expect(again.get(A)).toEqual([notes, untitled]);
 		expect(again.get(B)).toEqual([untitled]);
-		expect(again.get(sessionKey(THIS_MACHINE, "/work/b"))).toEqual([]);
+		expect(
+			again.get(sessionKey({ machine: THIS_MACHINE, root: "/work/b" })),
+		).toEqual([]);
 	});
 
 	it("writes a header of what the buffer is, then its text, for its owner only", () => {
@@ -304,6 +308,50 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		again.drop(B);
 		expect(files().filter((f) => f.endsWith(".corrupt"))).toHaveLength(3);
 		expect(files().filter((f) => f.endsWith(".backup"))).toEqual([]);
+	});
+
+	it("goes along when the Workspace's folder moved, beside what is kept there", () => {
+		const kept = new EditorHotExit(dir);
+		const inA = { ...notes, file: machineFile("/work/a/notes.md") };
+		kept.backup(A, sent(inA));
+		kept.backup(A, sent(untitled));
+		const there = sessionKey({ machine: THIS_MACHINE, root: "/new/a" });
+		kept.backup(there, sent({ ...untitled, text: "theirs" }));
+		kept.move(
+			{ machine: THIS_MACHINE, root: "/work/a" },
+			{ machine: THIS_MACHINE, root: "/new/a" },
+		);
+		const again = new EditorHotExit(dir);
+		expect(again.get(A)).toEqual([]);
+		expect(again.get(there)).toEqual([
+			{ ...inA, file: machineFile("/new/a/notes.md") },
+			{ ...untitled, text: "theirs" },
+			{ ...untitled, number: untitled.number + 1 },
+		]);
+	});
+
+	it("refuses a buffer whose file a newer DevHub wrote, and leaves that as it is", () => {
+		new EditorHotExit(dir).backup(A, sent(notes));
+		const [one] = files().map((file) => join(root(), file));
+		const newer = readFileSync(one!, "utf8").replace(
+			/"version":\d+/u,
+			'"version":999',
+		);
+		writeFileSync(one!, newer);
+		logged();
+		const kept = new EditorHotExit(dir);
+		expect(() => {
+			kept.backup(A, sent(notes));
+		}).toThrow(/is not kept/u);
+		expect(readFileSync(one!, "utf8")).toBe(newer);
+	});
+
+	it("goes on with every other Workspace's where one's folder cannot be looked at", () => {
+		new EditorHotExit(dir).backup(B, sent(notes));
+		symlinkSync(join(dir, "nowhere"), folderOf(A));
+		const kept = new EditorHotExit(dir);
+		expect(kept.get(B)).toEqual([notes]);
+		expect(kept.refused.map(drawnLine).join("\n")).toContain(folderOf(A));
 	});
 
 	it("moves the first format's file into backups once, then deletes it", () => {

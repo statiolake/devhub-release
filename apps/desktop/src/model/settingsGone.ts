@@ -5,18 +5,13 @@
  * answered (`docs/decisions/settings.md`).
  */
 
+import type { ChangedEntry } from "./configPermissions.js";
 import { configDocument, defaultConfig, type Config } from "./config.js";
 import { isTable, isTableList } from "./tomlValue.js";
-import { entryName, tableHeading, type TomlPath } from "./tomlPath.js";
+import { entryName, tableHeading } from "./tomlPath.js";
 
-/** Something made in the settings, that a reset of `path` deletes. */
-export interface GoneByReset {
-  readonly path: TomlPath;
-  /** Its header in the file, and what it is called. */
-  readonly line: string;
-}
-
-export function goneByReset(config: Config): readonly GoneByReset[] {
+/** What was made in the settings and a reset deletes, each by its header in the file and what it is called. */
+export function goneByReset(config: Config): readonly ChangedEntry[] {
   return madeIn(configDocument(config), configDocument(defaultConfig()), []);
 }
 
@@ -25,29 +20,31 @@ function madeIn(
   own: Readonly<Record<string, unknown>>,
   shipped: Readonly<Record<string, unknown>>,
   at: readonly string[],
-): readonly GoneByReset[] {
-  return Object.entries(own).flatMap(([key, value]): readonly GoneByReset[] => {
-    const path = [...at, key];
-    const there = shipped[key];
-    if (isTableList(value)) {
-      const known = isTableList(there) ? there.map(entryName) : [];
-      return value
-        .filter((one) => {
-          const name = entryName(one);
-          return name === undefined || !known.includes(name);
-        })
-        .map((one) => ({
-          path,
-          line: called(tableHeading(path, true), calledBy(one)),
-        }));
-    }
-    if (!isTable(value)) return [];
-    if (isTable(there)) return madeIn(value, there, path);
-    // A place that holds only tables is not itself something made: each in it is.
-    return Object.values(value).every(isTable)
-      ? madeIn(value, {}, path)
-      : [{ path, line: called(tableHeading(path), calledBy(value)) }];
-  });
+): readonly ChangedEntry[] {
+  return Object.entries(own).flatMap(
+    ([key, value]): readonly ChangedEntry[] => {
+      const path = [...at, key];
+      const there = shipped[key];
+      if (isTableList(value)) {
+        const known = isTableList(there) ? there.map(entryName) : [];
+        return value
+          .filter((one) => {
+            const name = entryName(one);
+            return name === undefined || !known.includes(name);
+          })
+          .map((one) => ({
+            path,
+            line: called(tableHeading(path, true), calledBy(one)),
+          }));
+      }
+      if (!isTable(value)) return [];
+      if (isTable(there)) return madeIn(value, there, path);
+      // A place that holds only tables is not itself something made: each in it is.
+      return Object.values(value).every(isTable)
+        ? madeIn(value, {}, path)
+        : [{ path, line: called(tableHeading(path), calledBy(value)) }];
+    },
+  );
 }
 
 function called(header: string, name: string): string {

@@ -18,17 +18,18 @@
  * in the note, a preview that could not be read in the preview's place.
  */
 
-import type {
-  PastSession,
-  SessionScope,
-  PreviewLine,
+import type { PickerProps } from "./Picker";
+import {
+  elsewhereOf,
+  type PastSession,
+  type SessionElsewhere,
+  type SessionScope,
+  type PreviewLine,
 } from "../../../model/pastSession";
 import type { SessionId } from "../../../model/ids";
 import { useCallback, useMemo, useState } from "react";
-import type { SessionElsewhere } from "../../../ipc/sessions";
 import { Picker, type PickerItem } from "./Picker";
 import {
-  elsewhereOf,
   sessionItem,
   SessionPreview,
   useSessionPreview,
@@ -45,9 +46,8 @@ export interface SessionSource {
   ) => Promise<readonly PreviewLine[]>;
 }
 
-export interface SessionPickerProps {
-  readonly title: string;
-  readonly question: string;
+export interface SessionPickerProps
+  extends Pick<PickerProps, "title" | "question" | "onCancel"> {
   /** The CLI's name, for what the sheet says about its sessions ("Claude"). */
   readonly cli: string;
   readonly source: SessionSource;
@@ -56,7 +56,6 @@ export interface SessionPickerProps {
   readonly onChoose: (session: SessionId) => void;
   /** A session of another worktree of the repository, gone on with there. */
   readonly onChooseElsewhere?: (session: SessionElsewhere) => void;
-  readonly onCancel: () => void;
 }
 
 const NO_SESSIONS: readonly PastSession[] = [];
@@ -109,7 +108,7 @@ export function SessionPicker({
             : there || session.resumableHere
               ? {}
               : {
-                  unavailable: `${cli} がこのセッションを続けられるのは ${session.cwd ?? "実行していたディレクトリ"} の中だけです。`,
+                  unavailable: `${cli} がこのセッションを続けられるのは ${session.cwd ?? "実行していたフォルダ"} の中だけです。`,
                 }),
         };
       }),
@@ -142,7 +141,7 @@ export function SessionPicker({
           : undefined
       }
       scope={{
-        name: "表示するセッション",
+        label: "表示するセッション",
         options: [
           { id: "here", label: "このプロジェクト" },
           { id: "everywhere", label: "すべてのプロジェクト" },
@@ -162,11 +161,11 @@ export function SessionPicker({
           ? "セッションの一覧を取得できませんでした。"
           : scope === "here"
             ? `このワークスペースには以前の ${cli} セッションがありません。`
-            : `このマシンには以前の ${cli} セッションがありません。`
+            : `すべてのプロジェクトに以前の ${cli} セッションはありません。`
       }
       emptyNoMatch="一致する以前のセッションはありません。"
       onChoose={(choice) => {
-        const session = byId.get(choice.id);
+        const session = byId.get(choice.row.id);
         if (session === undefined) return;
         const elsewhere = elsewhereOf(session);
         if (elsewhere !== undefined && onChooseElsewhere !== undefined) {

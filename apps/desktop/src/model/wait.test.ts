@@ -1,3 +1,6 @@
+import { DEVHUB_SUBJECT } from "./subject.js";
+import { conditionOn } from "./condition.js";
+import { linkId } from "./github.js";
 import { aFailedAct } from "./failedAct.testKit.js";
 import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
@@ -15,14 +18,13 @@ import {
   causeCondition,
   causeOf,
   causeReported,
-  failedActIn,
   isStep,
   stepRule,
-  waitMarks,
   waitWords,
   type Cause,
   type NextStep,
   type Wait,
+  waitKey,
 } from "./wait.js";
 import { CAUSES, STEPS } from "./wait.testKit.js";
 
@@ -31,7 +33,7 @@ const failed = (act: TaskAct, card?: string): FailedAct =>
     act,
     reason: { message: "HTTP 502", shown: "502" },
     tries: REPORT_AFTER_TRIES,
-    ...(card === undefined ? {} : { card }),
+    ...(card === undefined ? {} : { card: linkId(card) }),
   });
 const retry = (act: TaskAct, card?: string): Wait => ({
   kind: "retry",
@@ -47,15 +49,7 @@ describe("the marks of a wait", () => {
       ...ACTS.map((act) => retry(act)),
       ...CAUSES,
     ];
-    expect(new Set(all.map(waitMarks)).size).toBe(all.length);
-  });
-
-  it("give back the act that keeps failing, and none of a step that stood", () => {
-    for (const act of ACTS)
-      expect(failedActIn(waitMarks(retry(act)))).toBe(act);
-    for (const step of STEPS)
-      expect(failedActIn(waitMarks(step))).toBeUndefined();
-    expect(failedActIn("failed something_else")).toBeUndefined();
+    expect(new Set(all.map(waitKey)).size).toBe(all.length);
   });
 
   it.each(CAUSES)(
@@ -65,9 +59,8 @@ describe("the marks of a wait", () => {
       expect(causeReported(condition)).toEqual(cause);
       expect(holdsNothing({ condition }, taskId(3))).toBe(true);
       expect(
-        causeReported({ ...condition, kind: "unseen_words" }),
+        causeReported(conditionOn(DEVHUB_SUBJECT, "task_stalled", cause)),
       ).toBeUndefined();
-      expect(causeReported({ ...condition, marks: "another" })).toBeUndefined();
     },
   );
 });
@@ -123,7 +116,7 @@ describe("a wait in words", () => {
     expect(new Set(STEPS.map(waitWords)).size).toBe(STEPS.length);
     for (const step of STEPS) {
       expect(isStep(step)).toBe(true);
-      expect(stepRule(step).limit).toBeGreaterThan(0);
+      expect(stepRule(step).limitMs).toBeGreaterThan(0);
     }
   });
 });

@@ -7,6 +7,7 @@
  * fold would have refused.
  */
 
+import { callTitleIn } from "../../main/agent/conversation/acp/toolCalls";
 import { aUsage } from "../../model/usage.testKit";
 import {
   READY,
@@ -16,25 +17,17 @@ import {
   aRequestChoice,
   aSubagentInfo,
 } from "../../model/conversation.testKit";
-import type { JsonValue } from "../../model/jsonValue";
 import {
-  type Denial,
-  type AskedQuestion,
-  type FileDiff,
   type UserOrigin,
-  type TurnStopped,
+  type TurnEndEntry,
   EMPTY_TRANSCRIPT,
   entryId,
   requestId,
   type AssistantBlock,
   type ConversationEvent,
   type PendingRequest,
-  type PlanStep,
   type RequestChoice,
-  type BackgroundTask,
-  type SubagentInfo,
   type ToolEntry,
-  type ToolOutput,
   type Transcript,
   type TranscriptEntry,
   type EntryLevel,
@@ -105,25 +98,29 @@ export function tool(
     asked,
   }: {
     name?: string;
-    input?: JsonValue;
-    status?: ToolEntry["status"];
-    output?: ToolOutput;
-    spawns?: SubagentInfo;
-    background?: BackgroundTask;
     parent?: string | null;
-    outsideSandbox?: boolean;
-    plan?: readonly PlanStep[];
-    denial?: Denial;
-    change?: readonly FileDiff[];
-    asked?: readonly AskedQuestion[];
-  } = {},
+  } & Partial<
+    Pick<
+      ToolEntry,
+      | "input"
+      | "status"
+      | "output"
+      | "spawns"
+      | "background"
+      | "outsideSandbox"
+      | "plan"
+      | "denial"
+      | "change"
+      | "asked"
+    >
+  > = {},
 ): TranscriptEntry {
   return {
     kind: "tool",
     id: entryId(id),
     parent: parent === null ? null : entryId(parent),
     tool: name,
-    title,
+    title: callTitleIn({ title }) ?? { target: name },
     input,
     status,
     output,
@@ -167,12 +164,9 @@ export function turnEnd(
     durationMs = 4_200,
     usage = USAGE,
     stopped,
-  }: {
-    detail?: string;
-    durationMs?: number;
-    usage?: Usage;
-    stopped?: TurnStopped;
-  } = {},
+  }: Partial<
+    Pick<TurnEndEntry, "detail" | "durationMs" | "usage" | "stopped">
+  > = {},
 ): TranscriptEntry {
   return aTurnEndEntry({
     id: entryId(id),

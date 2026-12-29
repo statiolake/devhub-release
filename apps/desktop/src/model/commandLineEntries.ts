@@ -19,9 +19,12 @@
  * Pure, so what is offered and how it reads are tested without a window.
  */
 
-import type { AgentProfileId } from "./ids.js";
+import type { AgentProfileChoice } from "./profileChoices.js";
+import type { RegisteredCommand } from "./registeredCommand.js";
 import { PANE_DECLARATIONS, PANE_EX } from "./paneCommands.js";
 import { taskMark, type TaskId } from "./orchestrationIds.js";
+import type { PaletteEntryManifest } from "./extensions/manifest.js";
+import type { TaskCommandOffer } from "./taskCommands.js";
 import { settingsPath } from "./menuPath.js";
 import type { CommandDeclaration, CommandTable } from "./commandLine.js";
 import {
@@ -31,6 +34,8 @@ import {
   type CommandId,
   extensionRowId,
   showPageCommand,
+  forgetApprovalTitle,
+  englishBeside,
 } from "./commands.js";
 import {
   PLACE_NAMES,
@@ -59,6 +64,12 @@ const NOT_ON_THE_LINE: ReadonlySet<string> = new Set<string>([
 // list of its own (`actsOutsideCommands.ts`), which a test holds every
 // button and menu item to: every other act is one of the entries above.
 
+/** An extension, or its page, as whatever offers what it brings names it. */
+export interface ExtensionPageNamed {
+  readonly repository: string;
+  readonly title: string;
+}
+
 /** A configured, enabled extension that does not run, and why. */
 export interface NotRunningExtension {
   readonly repository: string;
@@ -78,23 +89,15 @@ export function commandLineEntries(input: {
   readonly bindings: readonly Binding[];
   readonly available: (commandId: CommandId) => boolean;
   /** The enabled extensions' pages, each a `show_page` entry. */
-  readonly pages?: readonly {
-    readonly repository: string;
-    readonly title: string;
-  }[];
+  readonly pages?: readonly ExtensionPageNamed[];
   /**
    * The enabled extensions' commands: each `palette` entry of its manifest
    * is an `ext:` entry titled as the manifest says (`Review: Open Current
    * File`), and each extension has an info and a log entry.
    */
-  readonly extensions?: readonly {
-    readonly repository: string;
-    readonly title: string;
-    readonly palette: readonly {
-      readonly id: string;
-      readonly title: string;
-    }[];
-  }[];
+  readonly extensions?: readonly (ExtensionPageNamed & {
+    readonly palette: readonly PaletteEntryManifest[];
+  })[];
   /**
    * The configured, enabled extensions that do not run (not installed at
    * their version, not allowed, damaged, another API), with why
@@ -107,22 +110,16 @@ export function commandLineEntries(input: {
    * The commands the person's `commands.ts` registers: each a `user:`
    * entry, titled when its `register` gave one (`CommandOptions.title`).
    */
-  readonly user?: readonly { readonly id: string; readonly title?: string }[];
+  readonly user?: readonly RegisteredCommand[];
   /**
    * The profiles the selected Agent can be switched to, its own left out
    * (`AgentProfiles.choicesFor`): each an `agent_profile:` entry.
    */
-  readonly profiles?: readonly {
-    readonly id: AgentProfileId;
-    readonly label: string;
-  }[];
+  readonly profiles?: readonly Pick<AgentProfileChoice, "id" | "label">[];
   /** The task entries offered on the task in view (`taskCommandOffers`). */
   readonly task?: {
     readonly id: TaskId;
-    readonly offers: readonly {
-      readonly repository: string;
-      readonly entry: { readonly id: string; readonly title: string };
-    }[];
+    readonly offers: readonly TaskCommandOffer[];
   };
 }): readonly CommandDeclaration[] {
   const entries: CommandDeclaration[] = [];
@@ -136,8 +133,7 @@ export function commandLineEntries(input: {
     entries.push({
       name,
       ...(title === undefined ? {} : { title }),
-      // A title already in English says it once.
-      ...(english === undefined || english === title ? {} : { english }),
+      english: englishBeside({ title, english }),
       category,
       keys: keysForCommand(input.bindings, name),
       needs: "nothing",
@@ -146,12 +142,12 @@ export function commandLineEntries(input: {
   };
   // The approval and pinned bytes of an extension, let go: its next
   // install asks again (a release whose tag moved is installed only so).
-  const forget = (repository: string, title: string) => {
+  const forget = (repository: string) => {
     add(
       extensionRowId(repository, { kind: "forget" }),
       "拡張機能",
-      `${title} の承認を取り消す`,
-      { english: `Forget ${title} Approval` },
+      forgetApprovalTitle(repository),
+      { english: `Forget ${repository} Approval` },
     );
   };
   for (const command of COMMANDS) {
@@ -199,7 +195,7 @@ export function commandLineEntries(input: {
       `${extension.title} のログを表示`,
       { english: `Show ${extension.title} Log` },
     );
-    forget(extension.repository, extension.title);
+    forget(extension.repository);
   }
   for (const extension of input.notRunning ?? []) {
     add(
@@ -207,7 +203,7 @@ export function commandLineEntries(input: {
       "拡張機能",
       `${extension.reason}（${settingsPath("Extensions")} で使えるようにする）`,
     );
-    forget(extension.repository, extension.repository);
+    forget(extension.repository);
   }
   for (const command of input.user ?? []) {
     add(
@@ -240,12 +236,6 @@ export function commandLineTable(
 }
 
 /**
- * One of the Editor's ex commands (`:substitute`, `:s`), or an extension's,
- * as the line names it. It reads its own line. `here`: the line is in an
- * Editor; where there is none it would do nothing (`whoRuns` refuses it,
- * saying so), but one that is every pane's (`PANE_EX`) does it there too.
- */
-/**
  * What names an Ex command: the full name (`"substitute"`; `""` is the
  * command of a line that is only a range, `:5`), the shortest abbreviation
  * (`"s"`; without one, the full name), what it does in one line as DevHub's
@@ -264,6 +254,12 @@ export interface ExNaming
   readonly range?: boolean | "number";
 }
 
+/**
+ * One of the Editor's ex commands (`:substitute`, `:s`), or an extension's,
+ * as the line names it. It reads its own line. `here`: the line is in an
+ * Editor; where there is none it would do nothing (`whoRuns` refuses it,
+ * saying so), but one that is every pane's (`PANE_EX`) does it there too.
+ */
 export function exCommand(
   { name, title, english, abbreviation, range }: ExNaming,
   here: boolean,

@@ -4,6 +4,7 @@
  * keys that say there is no server until their tasks land.
  */
 
+import { uncoded } from "../../model/vimErrors";
 import { VIM_DISPLACED_ENTRIES } from "./vimKeys.testKit";
 import { VIM_WINDOW_ENTRIES } from "./windowKeys.testKit";
 import { describe, expect, it } from "vitest";
@@ -262,11 +263,11 @@ describe("the LSP keys until their tasks land", () => {
       untrusted: [],
     };
     expect(said("K", features)).toBe(
-      "E: 言語サーバー rust-analyzer を起動しています。起動してから、もう一度実行してください",
+      "言語サーバー rust-analyzer を起動しています。起動してから、もう一度実行してください",
     );
     features.away = { coming: [""], down: [], untrusted: [] };
     expect(said("K", features)).toBe(
-      "E: 言語サーバーを起動しています。起動してから、もう一度実行してください",
+      "言語サーバーを起動しています。起動してから、もう一度実行してください",
     );
     features.away = {
       coming: [],
@@ -274,7 +275,7 @@ describe("the LSP keys until their tasks land", () => {
       untrusted: [],
     };
     expect(said("K", features)).toBe(
-      "E: 言語サーバー rust-analyzer、other が動いていません。理由は :lsp info で確認できます",
+      "言語サーバー rust-analyzer、other が動いていません。理由は :lsp info で確認できます",
     );
   });
 
@@ -288,48 +289,48 @@ describe("the LSP keys until their tasks land", () => {
     const says =
       "フォルダを信頼していないため、言語サーバー rust-analyzer を起動していません。ステータスバーの「未信頼」を押して信頼すると、すぐに起動します";
     for (const keys of ["K", "gd", "<C-]>"])
-      expect(said(keys, features)).toBe(`E: ${says}`);
+      expect(said(keys, features)).toBe(`${says}`);
   });
 
   it("say no server of the language offers the feature", () => {
     expect(said("K")).toBe(
-      "E: rust の言語サーバーはどれもホバーを提供していません",
+      "rust の言語サーバーはどれもホバーを提供していません",
     );
     expect(said("<C-]>")).toBe(
-      "E: rust の言語サーバーはどれも定義を提供していません",
+      "rust の言語サーバーはどれも定義を提供していません",
     );
     expect(said("<C-w>]")).toBe(
-      "E: rust の言語サーバーはどれも定義を提供していません",
+      "rust の言語サーバーはどれも定義を提供していません",
     );
     expect(said("gy")).toBe(
-      "E: rust の言語サーバーはどれも型定義を提供していません",
+      "rust の言語サーバーはどれも型定義を提供していません",
     );
     expect(said("gI")).toBe(
-      "E: rust の言語サーバーはどれも実装を提供していません",
+      "rust の言語サーバーはどれも実装を提供していません",
     );
     expect(said("gr")).toBe(
-      "E: rust の言語サーバーはどれも参照を提供していません",
+      "rust の言語サーバーはどれも参照を提供していません",
     );
     expect(said("gR")).toBe(
-      "E: rust の言語サーバーはどれも名前の変更を提供していません",
+      "rust の言語サーバーはどれも名前の変更を提供していません",
     );
     expect(said("g.")).toBe(
-      "E: rust の言語サーバーはどれもコードアクションを提供していません",
+      "rust の言語サーバーはどれもコードアクションを提供していません",
     );
     expect(said("vg.")).toBe(
-      "E: rust の言語サーバーはどれもコードアクションを提供していません",
+      "rust の言語サーバーはどれもコードアクションを提供していません",
     );
     expect(said("gO")).toBe(
-      "E: rust の言語サーバーはどれもドキュメントのシンボルを提供していません",
+      "rust の言語サーバーはどれもドキュメントのシンボルを提供していません",
     );
     expect(said("]d")).toBe(
-      "E: rust の言語サーバーはどれも診断を提供していません",
+      "rust の言語サーバーはどれも診断を提供していません",
     );
     expect(said("a<C-x><C-o>")).toBe(
-      "E: rust の言語サーバーはどれも補完を提供していません",
+      "rust の言語サーバーはどれも補完を提供していません",
     );
     expect(said("a<C-n>")).toBe(
-      "E: rust の言語サーバーはどれも補完を提供していません",
+      "rust の言語サーバーはどれも補完を提供していません",
     );
   });
 
@@ -339,7 +340,7 @@ describe("the LSP keys until their tasks land", () => {
         vim("|ab", { options: { "editor.language": "rust" } }).keys(keys).engine
           .message?.text,
       ).toBe(
-        "E: rust の言語サーバーが設定されていません。:lsp add で追加できます",
+        "rust の言語サーバーが設定されていません。:lsp add で追加できます",
       );
   });
 
@@ -354,7 +355,7 @@ describe("the LSP keys until their tasks land", () => {
         language: { features: new FakeLanguageFeatures() },
       }).keys(keys).engine.message?.text;
     const none = (what: string) =>
-      `E: rust の言語サーバーはどれも${what}を提供していません`;
+      `rust の言語サーバーはどれも${what}を提供していません`;
     expect(own("gh")).toBe(none("ホバー"));
     expect(own("go")).toBe(none("定義"));
     expect(own("gy")).toBe(none("型定義"));
@@ -399,9 +400,9 @@ describe("the fake LanguageFeatures", () => {
     other.cancel();
     expect(features.requests[1].cancelled).toBe(true);
     await expect(other.settled).rejects.toThrow("cancelled");
-    expect(() => features.request("hover", { pos: other as never })).toThrow(
-      /not provided/u,
-    );
+    expect(() =>
+      features.request("hover", { pos: { lineNumber: 1, column: 1 } }),
+    ).toThrow(/not provided/u);
   });
 });
 
@@ -418,7 +419,7 @@ describe("ctx.edits", () => {
           pending,
           (then, edit) => {
             const error = then.edits.apply(edit, then);
-            if (error !== undefined) then.error(error);
+            if (error !== undefined) then.error(uncoded(error));
           },
           { deadlineMs: DEADLINE_MS.long },
         );
@@ -462,7 +463,7 @@ describe("ctx.edits", () => {
     v.keys("<F2>");
     await pending.answer(step("/w/a.rs"));
     expect(v.engine.message?.text).toBe(
-      "E: ここには言語サーバーの編集を適用する仕組みがありません",
+      "ここには言語サーバーの編集を適用する仕組みがありません",
     );
     v.is("fo|o");
   });

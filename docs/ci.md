@@ -5,12 +5,11 @@ Two workflows answer two different questions, and nothing is done twice:
 - **CI** (`.github/workflows/ci.yml`), once a day, on the snapshot of `main`
   pushed to the public mirror (or by hand): _is this tree broken?_ It
   packages nothing anyone downloads.
-- **Nightly** (`.github/workflows/nightly.yml`), once a day when `main` has
+- **Nightly** (`.github/workflows/nightly.yml`), one a day when `main` has
   moved (or by hand): _build the product._ The tools, the speech recogniser,
   the zip, the tests against that packaged app, and the release.
 
-Both build DevHub's tools (tmux, bash, OpenSSH) in the same run, through
-`tools.yml`, and nothing else is published than the nightly release.
+Both build DevHub's tools (tmux, bash, OpenSSH) in the same run, and nothing else is published than the nightly release.
 
 Every job's set-up is `pnpm install`.
 
@@ -42,7 +41,7 @@ would replace it), and the mirror takes no pull requests.
 
 Each repository builds from its own tree alone. Nothing in a build asks
 which repository it runs in or fetches anything from the other one: the
-tools are built in the run that needs them (`tools.yml`), and the only
+tools are built in the run that needs them, and the only
 release, the nightly, is published by the repository that built it. The
 snapshot is the one thing that goes from one repository to the other.
 
@@ -51,20 +50,17 @@ snapshot is the one thing that goes from one repository to the other.
 ```
 Test: static checks and script tests (Linux) ───────────────────────┐
 Tools ──┬─> Test: host tools run on a baseline CPU (Linux) ─────────┤  in parallel
-        ├─> Test: desktop unit tests (macOS) ───────────────────────┤
-        └─> Build: DevHub.app test build (macOS) ──> Test: app ─────┘
+        └─> Test: app and desktop unit tests (macOS) ───────────────┘
 ```
 
-`Tools` (`tools.yml`, below) builds the tools for the three targets, or
-takes them from the Actions cache when their inputs are unchanged; each job
-that builds the app takes them from it.
+`Tools` (`tools.yml`, below) builds the tools for the two Linux targets, or
+takes them from the Actions cache when their inputs are unchanged; the macOS
+job takes them from it and makes the Mac's own.
 
-| Job            | Runner        | What it runs                                                                                                                                                                                                                                                                                                                                    |
-| -------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `checks`       | ubuntu-latest | `pnpm run fmt`, `pnpm run lint`, `pnpm run typecheck`, `pnpm run test:scripts`, `pnpm run test:cli`                                                                                                                                                                                                                                             |
-| `test-desktop` | macos-15      | `@devhub/desktop` tests: vitest, and the Electron suites under DevHub's own Electron (`test:pty`, `apps/desktop/test/electron-suites.sh`); the real-tmux tests run the bundled tmux (`build:binaries`)                                                                                                                                          |
-| `build-app`    | macos-15      | `scripts/build-app.sh --without-whisper --no-zip`; hands `DevHub.app` on as a tar                                                                                                                                                                                                                                                               |
-| `test-app`     | macos-15      | the app-level tests against that bundle: today `scripts/smoke_packaged_app.py`, which makes the app answer on its control socket and open a folder (a Workspace, its terminal's tmux session started by the tmux inside the bundle), runs that tmux, and checks that the app's tmux server is the bundled tmux and that a pane's `tmux` runs it |
+| Job        | Runner        | What it runs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `checks`   | ubuntu-latest | `pnpm run fmt`, `pnpm run lint`, `pnpm run typecheck`, `pnpm run test:scripts`, `pnpm run test:cli`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `test-mac` | macos-15      | Three steps. `scripts/build-app.sh --without-whisper --no-zip`. The app-level tests against that bundle: today `scripts/smoke_packaged_app.py`, which makes the app answer on its control socket and open a folder (a Workspace, its terminal's tmux session started by the tmux inside the bundle), runs that tmux, and checks that the app's tmux server is the bundled tmux and that a pane's `tmux` runs it. Then, whether or not those passed, the `@devhub/desktop` tests: vitest, and the Electron suites under DevHub's own Electron (`test:pty`, `apps/desktop/test/electron-suites.sh`); the real-tmux tests run the bundled tmux (`build:binaries`) |
 
 Together the jobs run everything `pnpm run check` runs, plus a test build and
 the tests that start it.
@@ -75,7 +71,7 @@ Its header (`--help`) lists the stages and the job each stands for. A run
 keeps of the environment it is started in only what
 `apps/desktop/test/harness/passed.mjs` names, so no test meets a credential or
 the session of whoever started it. The bundle
-is macOS-only, so on Linux `Test: app` is a smoke test of the packaged layout.
+is macOS-only, so on Linux the `app` stage is a smoke test of the packaged layout.
 It runs the same checks as CI, but not in CI's shape: vitest in several
 processes, each running a share of the files (`DEVHUB_VITEST_SHARD`,
 `apps/desktop/vite.config.ts`; without it the config is exactly what CI
@@ -84,9 +80,9 @@ loop between edits (only what the change reaches, no Electron suites, no
 app), not a substitute for the full run.
 
 - `concurrency` cancels an older run as soon as a newer snapshot lands.
-- `Test: app` is the home of app-level tests. macOS runners have a GUI
+- `test-mac` is the home of app-level tests. macOS runners have a GUI
   session, so an end-to-end suite adds its steps there, against the bundle
-  `build-app` handed on.
+  it built.
 - The local `app` stage also runs a Workspace terminal's scroll
   (`test/app/terminal-scroll.mjs`) against the source build, not a bundle,
   beside the smoke test, and then, on Linux, where the keys go after
@@ -123,31 +119,30 @@ app), not a substitute for the full run.
   marked clean, a Workspace or an Agent lost by a quit of the start, or a run with
   nothing under way at the quit. It runs alone because beside
   vitest its apps took the cores that vitest's clock-timed tests need.
-  Neither test runs in CI yet: `test-app` has the bundle, not a source
-  build.
+  Neither test runs in CI yet.
 
 ## Nightly: the product build
 
 ```
-Decide ──> Tools ──> Build: DevHub.app ──> Test: packaged app ──> Publish: nightly release
+Decide ──> Tools ──> Build and test: DevHub.app ──> Publish: nightly release
 ```
 
 where Tools (`tools.yml`, called by CI and the nightly alike) is:
 
 ```
-Build: tools darwin-arm64 (macos-15)          ─┐
-Build: tools linux-x64 (ubuntu-24.04)         ─┼─> artifacts tools-<target>
+Build: tools linux-x64 (ubuntu-24.04)         ─┬─> artifacts tools-<target>
 Build: tools linux-arm64 (ubuntu-24.04-arm)   ─┘
 ```
 
 - **Decide** stops a scheduled run when `main` has not moved since the last
-  nightly, the latest release (`scripts/nightly-build-needed.sh`). A run started by hand always
-  builds.
-- **Build: DevHub.app** (macos-15): builds the speech recogniser (cached),
-  runs `pnpm run build` — the same entry point a developer uses — and hands
-  the zip on.
-- **Test: packaged app** (macos-15) unpacks that zip, exactly what will be
-  released, and tests it: today the smoke test.
+  nightly, the latest release (`scripts/nightly-build-needed.sh`): so of the
+  two scheduled runs a day, the second builds only when the first published
+  nothing. A run started by hand always builds.
+- **Build and test: DevHub.app** (macos-15): makes the Mac's tools and
+  builds the speech recogniser (both cached), runs `pnpm run build` — the same
+  entry point a developer uses — and unpacks the zip that makes, exactly what
+  will be released, in a folder of its own to test it: today the smoke test.
+  Only a zip that passed is handed on.
 - **Publish: nightly release**, only after the tests pass, publishes a
   release of its own, tagged `nightly-<date in JST>` (`-2`, `-3`, ... for
   another build that day), and marks it the repository's latest. Releases
@@ -159,19 +154,20 @@ Build: tools linux-arm64 (ubuntu-24.04-arm)   ─┘
 - **Tools** (`.github/workflows/tools.yml`) is a reusable workflow that CI
   and the nightly call first. It builds DevHub's tools
   (`scripts/build_tools.py`: tmux, bash and the OpenSSH client) for
-  darwin-arm64, linux-x64 and linux-arm64, each on a runner of its own
+  linux-x64 and linux-arm64, each on a runner of its own
   architecture (a macOS runner has no Docker, so it could not build the
-  Linux ones itself), checks the Linux binaries on a baseline CPU, and hands
-  each target's tools on as an artifact. Every job that builds the app
-  downloads the three into the tools cache, `~/.cache/devhub/tools`, where
+  Linux ones itself), checks the binaries on a baseline CPU, and hands
+  each target's tools on as an artifact. The job that builds the app makes
+  darwin-arm64's itself and downloads the two
+  (`.github/actions/mac-tools`) into the tools cache, `~/.cache/devhub/tools`, where
   `build:binaries` finds them and builds nothing. Each target's build is
   kept in the Actions cache under its key
   (`scripts/build_tools.py --print-key TARGET`: the digest of what is run to
   build that target's tools, and of the baseline check they pass here), so a
   run that would run the same takes it in seconds, and a change to a pin, a
   patch or an option builds it again (3 to 6 minutes per target). A change to
-  a comment does not (`docs/bundled-binaries.md`). The cache is saved only
-  when every step of the job succeeded, so what a later run takes has passed
+  a comment does not (`docs/bundled-binaries.md`). A Linux target's cache is saved only
+  when every step of its job succeeded, so what a later run takes has passed
   the baseline check: that run installs no compiler, builds nothing
   (`build_tools.py --cached`) and does not check it again.
   Nothing is published, tagged or versioned for the tools.
@@ -199,6 +195,25 @@ compressed, in `out/host-tools`. The downloads are cached in
 run the bundled ones. The OS's `sshd` is a test fixture
 (`runtime/realSshd.test.ts`: Apple's on the macOS runner, openssh-server
 under `scripts/test-local.sh` on Linux), never what DevHub runs.
+
+## One macOS job in a run
+
+GitHub's arm64 macOS runners are short, whichever image is named (`macos-15`,
+`macos-26`): a job that gets none within 15 minutes is cancelled with no step
+run ("The job was not acquired by Runner of type hosted"), and what needs it is
+skipped. `timeout-minutes` does not count that wait. So:
+
+- **A run has one macOS job**, and needs one runner once. Work that needs a
+  Mac is a step of that job, never a job of its own; what a Mac is not needed
+  for runs on Linux.
+- **The nightly is scheduled twice**, twelve hours apart (03:17 and 15:17
+  JST; GitHub starts a schedule hours late when it is busy). `Decide` ends
+  the second when the first published. CI is not: a snapshot's CI that got no
+  runner is run again by hand (Actions > CI > Run workflow), or waits for the
+  next snapshot.
+
+An Intel image (`macos-15-intel`) is no way out: the app is built and started
+on Apple Silicon only.
 
 ## Shared setup
 

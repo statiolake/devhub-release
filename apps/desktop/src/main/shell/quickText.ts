@@ -19,7 +19,6 @@ import { failureText } from "../../model/failure.js";
 import type { AgentMovesPort } from "../agent/agentMoves.js";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { IntentOutcome, UserIntent } from "../../model/intents.js";
 import type { LateServices } from "./lateServices.js";
 import type { OwnSessions } from "./ownSessions.js";
 import type { ProfileUsability } from "./profileUsability.js";
@@ -50,9 +49,10 @@ import { runtimeFor } from "../runtime/registry.js";
 import type { AgentProfiles } from "./agentProfiles.js";
 import {
 	PURPOSE_NAMES,
-	purposeRow,
+	purposePlace,
 	type QuickStep,
 } from "../../model/orchestratorPurposes.js";
+import type { Operations } from "./operations.js";
 
 export interface QuickTextPorts {
 	readonly model: () => AppModel;
@@ -62,7 +62,7 @@ export interface QuickTextPorts {
 	readonly usability: Pick<ProfileUsability, "pickPurpose">;
 	readonly ownSessions: Pick<OwnSessions, "hold" | "close">;
 	readonly askForAgent: AskedAgents["ask"];
-	readonly dispatch: (intent: UserIntent) => Promise<IntentOutcome>;
+	readonly dispatch: Operations["dispatch"];
 	/** What DevHub keeps about each CLI's sessions. */
 	readonly sessions: () => Pick<SessionMetaFile, "remember">;
 	/** DevHub's own folder, where a one-shot run has its own. */
@@ -185,8 +185,6 @@ export class QuickText {
 		const resolved = await this.#ports.profiles.resolvedOn(
 			local,
 			configured.id,
-			[],
-			undefined,
 		);
 		if (resolved.kind === "failed")
 			throw new Refusal(
@@ -237,7 +235,7 @@ export class QuickText {
 			console.warn(`[devhub] ${name}: failed after ${took()}: ${why}`);
 			throw new Refusal(
 				`${name} の一発の実行が失敗しました: ${why}`,
-				`プロファイル「${configured.display_name}」での${PURPOSE_NAMES[step]}の実行に失敗しました。${error instanceof Refusal ? error.shown : ""}もう一度試しても続くときは、設定ウインドウの Orchestrator の「${purposeRow(step)}」で別のプロファイルを選んでください。`,
+				`プロファイル「${configured.display_name}」での${PURPOSE_NAMES[step]}の実行に失敗しました。${error instanceof Refusal ? error.shown : ""}もう一度試しても続くときは、${purposePlace(step)}で別のプロファイルを選んでください。`,
 				{ cause: error },
 			);
 		}
@@ -255,10 +253,7 @@ export class QuickText {
 			step,
 			this.#ports.services.orchestrator.orchestratorAgentId,
 		);
-		this.#ports.sessions().remember(kind, session, meta, {
-			name: step,
-			named: false,
-		});
+		this.#ports.sessions().remember({ kind, session, meta, name: step });
 	}
 
 	/**

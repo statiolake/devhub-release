@@ -28,7 +28,7 @@ import {
   type DefaultColours,
 } from "../../grid/state";
 import type { UnderlineKind } from "../../grid/strokes";
-import type { CopySpan } from "../../../model/terminalSelection";
+import type { CellSpan } from "../../../model/terminalSelection";
 
 /** The engine's number for an underline (`VtStyle.underline`). */
 const UNDERLINES: Readonly<Record<number, UnderlineKind>> = {
@@ -43,10 +43,7 @@ const UNDERLINES: Readonly<Record<number, UnderlineKind>> = {
  * A terminal's style as a grid style. `defaults` are the terminal's own
  * colours, which hidden and faint text are drawn against.
  */
-export function hlOf(
-  style: VtStyle,
-  defaults: Pick<DefaultColours, "foreground" | "background">,
-): HlAttr {
+export function hlOf(style: VtStyle, defaults: OwnColours): HlAttr {
   const hl: { -readonly [K in keyof HlAttr]: HlAttr[K] } = {};
   if (style.fg !== undefined) hl.foreground = style.fg;
   if (style.bg !== undefined) hl.background = style.bg;
@@ -95,11 +92,11 @@ export interface TerminalView extends GridView {
 
 /** DevHub's own marks on the terminal (`setMarks`). */
 export interface ViewMarks {
-  readonly selection: readonly CopySpan[];
+  readonly selection: readonly CellSpan[];
   /** What the find bar found, and which of it is current. */
-  readonly found: readonly CopySpan[];
-  readonly current: readonly CopySpan[];
-  readonly underline: readonly CopySpan[];
+  readonly found: readonly CellSpan[];
+  readonly current: readonly CellSpan[];
+  readonly underline: readonly CellSpan[];
 }
 
 /** What DevHub's marks are drawn in (`colorsOf`). */
@@ -111,19 +108,20 @@ export interface MarkColors {
   readonly currentText: number;
 }
 
+/** The colours a terminal is drawn in where nothing says another. */
+type OwnColours = Omit<DefaultColours, "special">;
+
 /** What a cell with no colours of its own is drawn in. */
 export const defaultsOf = ({
   foreground,
   background,
-}: Pick<DefaultColours, "foreground" | "background">): DefaultColours => ({
+}: OwnColours): DefaultColours => ({
   foreground,
   background,
   special: foreground,
 });
 
-export function newTerminalView(
-  colors: MarkColors & Pick<DefaultColours, "foreground" | "background">,
-): TerminalView {
+export function newTerminalView(colors: MarkColors & OwnColours): TerminalView {
   return {
     state: initialGridState(defaultsOf(colors)),
     cols: 0,
@@ -299,7 +297,7 @@ function over(
 export function setMarks(view: TerminalView, marks: ViewMarks): void {
   if (sameJson(view.marks ?? null, marks)) return;
   view.marks = Object.values(marks).every(
-    (spans: readonly CopySpan[]) => spans.length === 0,
+    (spans: readonly CellSpan[]) => spans.length === 0,
   )
     ? undefined
     : marks;
@@ -313,11 +311,11 @@ function drawMarks(view: TerminalView): void {
   if (marks === undefined || grid === undefined) return;
   const grounds = new Map<number, number>();
   const underlined = new Set<number>();
-  const each = (spans: readonly CopySpan[], fn: (cell: number) => void) => {
-    for (const { y, x0, x1 } of spans) {
-      if (y < 0 || y >= grid.height) continue;
-      for (let x = Math.max(0, x0); x <= x1 && x < grid.width; x++)
-        fn(y * grid.width + x);
+  const each = (spans: readonly CellSpan[], fn: (cell: number) => void) => {
+    for (const { row, col0, col1 } of spans) {
+      if (row < 0 || row >= grid.height) continue;
+      for (let x = Math.max(0, col0); x < col1 && x < grid.width; x++)
+        fn(row * grid.width + x);
     }
   };
   const { colors } = view;

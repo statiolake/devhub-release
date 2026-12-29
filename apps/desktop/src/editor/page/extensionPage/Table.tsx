@@ -25,7 +25,7 @@ export function TableView({
   const rows = sortedRows(node, table);
   const scroller = useRef<HTMLDivElement | null>(null);
   const at = focusedRowAt(rows, table);
-  useRows(page, scroller, { at, count: rows.length, keyed: focused });
+  useRows(page, scroller, { at, length: rows.length, keyed: focused });
   return (
     <div ref={scroller} className="devhub-extension-page-tablewrap">
       <table className="devhub-extension-page-table" role="grid">

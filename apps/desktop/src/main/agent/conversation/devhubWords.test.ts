@@ -17,7 +17,7 @@ import { conversationStatus } from "../../../model/conversationReadings.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import { FakeClaudeHost } from "./claudeHost.testKit.js";
 import type { AgentConversation } from "./conversation.js";
-import { heldFile, settle } from "./conversation.testKit.js";
+import { wordsWaiting, heldFile, settle } from "./conversation.testKit.js";
 import { MAYBE_SENT, writesLeft } from "./heldMessages.js";
 import { RESAY_MS } from "./heldQueue.js";
 import { HostLinkFailure } from "./hostFailure.js";
@@ -58,8 +58,7 @@ async function agent(kept: readonly PendingMessage[] = []) {
 		clock,
 		conversation,
 		transcript: () => conversation.reading().transcript,
-		texts: () =>
-			conversation.reading().transcript.pending.map((each) => each.text),
+		texts: () => wordsWaiting(conversation.reading().transcript),
 		person: async (text: string) => {
 			const id = newPendingId();
 			await conversation.send({ id, text, images: [] });

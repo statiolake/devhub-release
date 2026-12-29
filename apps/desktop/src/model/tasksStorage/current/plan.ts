@@ -3,13 +3,27 @@
 import { finiteNumber } from "../../jsonValue.js";
 import { isRecord, stringsIn } from "../../record.js";
 import { agentIdWritten } from "../../ids.js";
+import {
+  CHECKS_STATES,
+  gitHubItemUrl,
+  isItemState,
+  parseGitHubItemUrl,
+  REVIEW_DECISIONS,
+  stateSansDraft,
+} from "../../github.js";
+import { isOneOf } from "../../oneOf.js";
 import { gateId, isNumbered, taskId } from "../../orchestrationIds.js";
 import {
   type GateTerm,
   type ItemChange,
   type Satisfier,
 } from "../../gateTerms.js";
-import { type Gate, parseNodeRef, type PlanEdge } from "../../plan.js";
+import {
+  type Gate,
+  expectationOf,
+  parseNodeRef,
+  type PlanEdge,
+} from "../../plan.js";
 
 /**
  * A gate read back; undefined when it, or any of its conditions, does not
@@ -23,13 +37,17 @@ export function gateFrom(value: unknown): Gate | undefined {
   if (!isNumbered(id)) return undefined;
   if (!Array.isArray(record["conditions"])) return undefined;
   const conditions = record["conditions"].map((one: unknown) =>
-    conditionFrom(one),
+    gateTermFrom(one),
   );
   if (conditions.some((one) => one === undefined)) return undefined;
   const by = satisfierFrom(record["by"]);
   const createdAt = finiteNumber(record["createdAt"]);
   if (conditions.length === 0 || by === undefined) return undefined;
   if (createdAt === undefined) return undefined;
+  const expect = expectationOf({
+    expectMs: finiteNumber(record["expectMs"]),
+    expectAt: finiteNumber(record["expectAt"]),
+  });
   const num = (key: string) =>
     finiteNumber(record[key]) === undefined ? {} : { [key]: record[key] };
   return {
@@ -39,8 +57,7 @@ export function gateFrom(value: unknown): Gate | undefined {
     ...(typeof record["note"] === "string" && record["note"] !== ""
       ? { note: record["note"] }
       : {}),
-    ...num("expectMs"),
-    ...num("expectAt"),
+    ...(expect === undefined ? {} : { expect }),
     ...num("conditionsAt"),
     ...num("freedAt"),
     // A per-gate `checkEveryMs` stored before is the loader's to drop, said
@@ -61,6 +78,24 @@ export function gateFrom(value: unknown): Gate | undefined {
 }
 
 /**
+ * `gate` as it is stored: the item of a `changed:` condition by URL, and when
+ * it is expected as `expectMs` or `expectAt`.
+ */
+export function gateJson({ expect, ...gate }: Gate): object {
+  return {
+    ...gate,
+    ...(expect === undefined
+      ? {}
+      : expect.kind === "within"
+        ? { expectMs: expect.ms }
+        : { expectAt: expect.at }),
+    conditions: gate.conditions.map((one) =>
+      one.kind === "changed" ? { ...one, item: gitHubItemUrl(one.item) } : one,
+    ),
+  };
+}
+
+/**
  * An edge read back; undefined when it does not read (no node at an end,
  * or one node at both). Never left out by the reader: an edge dropped
  * would let the node after it go.
@@ -75,7 +110,7 @@ export function edgeFrom(value: unknown): PlanEdge | undefined {
 }
 
 /** One condition read back from the file; undefined when it does not read. */
-export function conditionFrom(value: unknown): GateTerm | undefined {
+export function gateTermFrom(value: unknown): GateTerm | undefined {
   if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
   const kind = record["kind"];
@@ -91,9 +126,8 @@ export function conditionFrom(value: unknown): GateTerm | undefined {
   }
   // Its change counted from the first reading of the item once it is armed.
   if (kind === "changed") {
-    const item = record["item"];
-    if (typeof item !== "string" || !/^https:\/\/github\.com\//u.test(item))
-      return undefined;
+    const item = parseGitHubItemUrl(String(record["item"]));
+    if (item === undefined) return undefined;
     const since = changeFrom(record["since"]);
     return { kind, item, ...(since === undefined ? {} : { since }) };
   }
@@ -104,21 +138,21 @@ function changeFrom(value: unknown): ItemChange | undefined {
   if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
   const strings = (one: unknown) => stringsIn(one);
-  if (typeof record["state"] !== "string") return undefined;
+  const { state, review, checks } = record;
+  if (!isItemState(state)) return undefined;
   return {
-    state: record["state"],
+    // A file kept by an older DevHub has a draft pull request's own state.
+    state: stateSansDraft(state),
     ...(typeof record["updatedAt"] === "string"
       ? { updatedAt: record["updatedAt"] }
       : {}),
-    ...(typeof record["review"] === "string"
-      ? { review: record["review"] }
+    ...(isOneOf([...REVIEW_DECISIONS, "none"] as const, review)
+      ? { review }
       : {}),
     ...(typeof record["unresolved"] === "number"
       ? { unresolved: record["unresolved"] }
       : {}),
-    ...(typeof record["checks"] === "string"
-      ? { checks: record["checks"] }
-      : {}),
+    ...(isOneOf([...CHECKS_STATES, "none"] as const, checks) ? { checks } : {}),
     assignees: strings(record["assignees"]),
     lanes: strings(record["lanes"]),
   };

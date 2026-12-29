@@ -34,7 +34,7 @@ describe("the one picker's candidates", () => {
     ]);
     s = setQuery(s, "main");
     expect(rows(s)).toEqual(["src/editor/page/main.tsx", "src/main/editor.ts"]);
-    expect(s.rows[0].positions).toEqual([16, 17, 18, 19]);
+    expect([...s.rows[0].positions.values()]).toEqual([[16, 17, 18, 19]]);
   });
 
   it("refines the last ranking when the query extends it, and ranks everything again when it does not", () => {
@@ -101,6 +101,8 @@ describe("the one picker's candidates", () => {
     expect(rows(s)).toEqual(["new", "alpha", "beta"]);
     s = setQuery(s, "al");
     expect(rows(s)).toEqual(["alpha", "new", "typed"]);
+    // Blanks ask for nothing: the list stands as it was opened.
+    expect(rows(setQuery(s, "  "))).toEqual(["new", "alpha", "beta"]);
   });
 
   it("puts an open row first and a row that makes a branch last, whatever the query scores", () => {
@@ -163,7 +165,7 @@ describe("the one picker's candidates", () => {
   it("orders rows the query scores the same: a worktree after, then the shorter, then as given", () => {
     const s = setQuery(
       openPicker([
-        row("/w/devhub-wt", { searchText: "/w/devhub", worktree: true }),
+        row("/w/devhub-wt", { names: ["/w/devhub"], worktree: true }),
         row("/x/devhub"),
         row("/w/devhub"),
       ]),

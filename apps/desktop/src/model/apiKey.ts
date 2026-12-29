@@ -1,8 +1,29 @@
 /** An API key as it is told, never the key itself: whether it is there, and what the person does or is asked about it. */
 
+import type { AgentId } from "./ids.js";
+
+/** The variable Claude Code bills its requests to the key of. */
+export const API_KEY_VARIABLE = "ANTHROPIC_API_KEY";
+
+/** The variable of a bearer token (a gateway's, say), which Claude Code uses before the key. */
+export const AUTH_TOKEN_VARIABLE = "ANTHROPIC_AUTH_TOKEN";
+
+/**
+ * The variables that make Claude Code bill a key rather than the plan it is
+ * signed in to: the Console API key, and a bearer token (a gateway's, say).
+ * Claude Code in `-p` stream-json mode, a GUI Agent's CLI, uses either one
+ * when its environment has it. (`CLAUDE_CODE_OAUTH_TOKEN` is the plan's.)
+ */
+export const CLAUDE_KEY_VARIABLES: readonly string[] = [
+  API_KEY_VARIABLE,
+  AUTH_TOKEN_VARIABLE,
+];
+
 /** The two answers to a used-up window. */
 export const GO_ON_BY_API_LABEL = "API で続ける";
 export const WAIT_FOR_RESET_LABEL = "待つ";
+/** The API said its account has no credit left. */
+export const CREDIT_REFUSED = "API がリクエストを拒否: クレジットの残高不足";
 /** A provider's API key that is not in the store. */
 export const NO_KEY_REGISTERED = "API キーが登録されていません";
 /**
@@ -29,8 +50,8 @@ export type KeyRemedy =
 export interface ApiAsk {
   /** When the limit resets; undefined: the CLI did not say. */
   readonly resetsAt?: number | undefined;
-  /** The names of every Agent the answer covers. */
-  readonly agents: readonly string[];
+  /** Every Agent the answer covers. */
+  readonly agents: readonly AgentId[];
   /**
    * No API key can be read now: 「API で続ける」 is not offered, and this
    * is what the person does about it instead (never the key).

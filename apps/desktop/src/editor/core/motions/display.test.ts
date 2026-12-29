@@ -12,9 +12,9 @@ const del = defineOperator({
       else if (t.type === "line") {
         ctx.edit(
           {
-            startLineNumber: t.startLine,
+            startLineNumber: t.lines.start,
             startColumn: 1,
-            endLineNumber: t.endLine + 1,
+            endLineNumber: t.lines.end + 1,
             endColumn: 1,
           },
           "",

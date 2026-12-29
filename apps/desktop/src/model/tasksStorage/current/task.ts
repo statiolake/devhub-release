@@ -1,5 +1,6 @@
 /** A stored task read back, with its agents and what waits on it. */
 
+import { gitHubItemUrl, linkId } from "../../github.js";
 import { finiteNumber } from "../../jsonValue.js";
 import { isOneOf } from "../../oneOf.js";
 import { refuse, checkNumbered } from "../../escalationChecks.js";
@@ -197,9 +198,19 @@ function folderGoneFrom(
   return {};
 }
 
-/** `task` as it is stored: its member under `primary` (`memberFrom` reads it back). */
-export function taskJson({ member, ...task }: Task): Record<string, unknown> {
-  return { ...task, ...(member === undefined ? {} : { primary: member }) };
+/** `task` as it is stored: its member under `primary` (`memberFrom` reads it back), its Issue and pull requests by URL. */
+export function taskJson({
+  member,
+  issue,
+  pulls,
+  ...task
+}: Task): Record<string, unknown> {
+  return {
+    ...task,
+    ...(issue === undefined ? {} : { issue: gitHubItemUrl(issue) }),
+    pulls: pulls.map(gitHubItemUrl),
+    ...(member === undefined ? {} : { primary: member }),
+  };
 }
 
 /**
@@ -242,7 +253,7 @@ function suppressedFrom(value: unknown): { suppressed?: Task["suppressed"] } {
     return [
       {
         event,
-        subject,
+        subject: subject === "" ? "" : linkId(subject),
         by,
         at,
       },

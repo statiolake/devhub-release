@@ -11,6 +11,7 @@ import { aWorkspaceId, anAgentId } from "../../model/ids.testKit";
 import type { WorkspaceId, AgentId } from "../../model/ids";
 import { knownItem, pullState } from "../../model/github.testKit";
 import {
+  withQuestions,
   regrouped,
   tasksIn,
   aTaskAgentWire,
@@ -24,12 +25,10 @@ import {
   within,
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../ipc/appShell";
-import type { TaskAgentWire, TaskWire } from "../../ipc/orchestratorBoard";
+import type { TaskWire } from "../../ipc/orchestratorBoard";
 import { shownAgents, taskLinkTarget } from "../../ipc/taskPlaces";
 import {
   BOARD,
-  LOCAL,
   NOW,
   cardsOf,
   mount,
@@ -39,8 +38,11 @@ import {
   reportFailure,
   resumeAgent,
   toGraph,
+  gateButton,
 } from "./orchestratorBoard.testKit";
 import { contactPlan } from "./orchestratorPlan.testKit";
+import { openAt } from "../../ipc/appShell.testKit";
+import { taskWire } from "./task.fixture";
 
 describe("the Orchestrator board", () => {
   it("jumps to an escalation's agent as a deliberate move, for Back and Forward", () => {
@@ -126,7 +128,7 @@ describe("the Orchestrator board", () => {
   });
 
   it("shows a stopped agent whose resume would be refused as stopped, saying what is in the way, and a press asks main, which says it", async () => {
-    resumeAgent.mockResolvedValue(undefined as never);
+    resumeAgent.mockResolvedValue(undefined);
     lessMotion();
     mount({
       ...BOARD,
@@ -185,11 +187,7 @@ describe("an Agent being stopped", () => {
     lessMotion();
     mount(contactPlan({ live: true, closing: true }));
     toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認: 回答待ち/u,
-      }),
-    );
+    fireEvent.click(gateButton("回答待ち"));
     expect(
       within(screen.getByRole("dialog")).getByRole("link", {
         name: /payments-migration/u,
@@ -210,11 +208,7 @@ describe("a stopped Agent with nothing to go on with", () => {
       }),
     );
     toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認: 回答待ち/u,
-      }),
-    );
+    fireEvent.click(gateButton("回答待ち"));
     fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("link", {
         name: /payments-migration/u,
@@ -246,39 +240,28 @@ describe("a stopped Agent with nothing to go on with", () => {
 
 describe("going to a Workspace from a task", () => {
   const WORKSPACES = [
-    {
-      id: "w-pay",
-      label: "payments",
-      root: "/w/payments",
-      location: LOCAL,
-      agents: [{ id: "a1" }],
-    },
-    { id: "w-ops", label: "ops", root: "/w/ops", location: LOCAL, agents: [] },
+    openAt("w-pay", "/w/payments", "a1"),
+    openAt("w-ops", "/w/ops"),
   ];
 
   it("offers each agent's Workspace — a stopped one's by its folder's — by name with a folder, no tooltip", () => {
     lessMotion();
     mountScreen(
-      {
-        ...BOARD,
-        tasks: regrouped(BOARD, {
-          answer: [
+      withQuestions(BOARD, [
+        {
+          ...tasksIn(BOARD, "answer")[0]!,
+          agents: [
+            ...tasksIn(BOARD, "answer")[0]!.agents,
             {
-              ...tasksIn(BOARD, "answer")[0]!,
-              agents: [
-                ...tasksIn(BOARD, "answer")[0]!.agents,
-                {
-                  agentId: anAgentId("gone"),
-                  name: "ops-fix",
-                  live: false,
-                  resumable: true,
-                  workspaceId: aWorkspaceId("w-ops"),
-                },
-              ],
+              agentId: anAgentId("gone"),
+              name: "ops-fix",
+              live: false,
+              resumable: true,
+              workspaceId: aWorkspaceId("w-ops"),
             },
           ],
-        }),
-      },
+        },
+      ]),
       WORKSPACES,
     );
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
@@ -338,11 +321,7 @@ describe("going to a Workspace from a task", () => {
     lessMotion();
     const screenNow = mountScreen(BOARD, WORKSPACES);
     toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認: 回答待ち/u,
-      }),
-    );
+    fireEvent.click(gateButton("回答待ち"));
     const popover = screen.getByRole("dialog");
     const places = popover.querySelector<HTMLElement>(
       ".orchestrator-popover-places",
@@ -402,39 +381,36 @@ describe("a question's view: its contact agent and its pull requests", () => {
   it("shows the contact agent first of the task's, and each pull request on a row of its own", () => {
     lessMotion();
     const asking = tasksIn(BOARD, "answer")[0]!;
-    mount({
-      ...BOARD,
-      tasks: regrouped(BOARD, {
-        answer: [
-          {
-            ...asking,
-            agents: [
-              ...asking.agents,
-              aTaskAgentWire({
-                agentId: anAgentId("a2"),
-                name: "payments-review",
-                status: "idle",
-                live: true,
-              }),
-            ],
-            escalations: asking.escalations.map((one) => ({
-              ...one,
+    mount(
+      withQuestions(BOARD, [
+        {
+          ...asking,
+          agents: [
+            ...asking.agents,
+            aTaskAgentWire({
               agentId: anAgentId("a2"),
-            })),
-            pulls: [
-              knownItem("https://github.com/acme/app/pull/7", {
-                title: "列 c を追加",
-                pull: pullState({
-                  checks: "failing",
-                  additions: 120,
-                  deletions: 8,
-                }),
+              name: "payments-review",
+              status: "idle",
+              live: true,
+            }),
+          ],
+          escalations: asking.escalations.map((one) => ({
+            ...one,
+            agentId: anAgentId("a2"),
+          })),
+          pulls: [
+            knownItem("https://github.com/acme/app/pull/7", {
+              title: "列 c を追加",
+              pull: pullState({
+                checks: "failing",
+                additions: 120,
+                deletions: 8,
               }),
-            ],
-          },
-        ],
-      }),
-    });
+            }),
+          ],
+        },
+      ]),
+    );
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     expect(
       [
@@ -462,14 +438,13 @@ describe("the グラフ tab", () => {
       agentId: AgentId,
       live: boolean,
       workspaceId?: WorkspaceId,
-    ) => ({ agentId, live, workspaceId }) as TaskAgentWire;
-    const task = (over: Partial<TaskWire>) =>
-      ({ agents: [], ...over }) as unknown as TaskWire;
+    ) => aTaskAgentWire({ agentId, live, workspaceId });
+    const task = (over: Partial<TaskWire>) => taskWire({ ...over });
     const workspaces = [
-      { id: "wa", agents: [{ id: "a" }] },
-      { id: "wb", agents: [{ id: "b" }] },
-      { id: "wc", agents: [] },
-    ] as unknown as AppSnapshotWire["workspaces"];
+      openAt("wa", "/w/a", "a"),
+      openAt("wb", "/w/b", "b"),
+      openAt("wc", "/w/c"),
+    ];
     const none = { workspaces: [] };
     const agents = [
       agent(anAgentId("a"), true),
@@ -538,15 +513,11 @@ describe("the グラフ tab", () => {
   it("opens a question popover's link chip in its task's Workspace though no agent of it is open", () => {
     lessMotion();
     mount(contactPlan({ live: false, workspaceId: aWorkspaceId("w2") }), [
-      { id: "w1", root: "/w/one", location: LOCAL, agents: [] },
-      { id: "w2", root: "/w/two", location: LOCAL, agents: [] },
+      openAt("w1", "/w/one"),
+      openAt("w2", "/w/two"),
     ]);
     toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認: 回答待ち/u,
-      }),
-    );
+    fireEvent.click(gateButton("回答待ち"));
     const popover = screen.getByRole("dialog");
     fireEvent.click(
       within(popover).getByRole("link", { name: /Issue app#5/u }),
@@ -562,24 +533,16 @@ describe("the グラフ tab", () => {
     const board = contactPlan({ live: false, workspaceId: aWorkspaceId("w2") });
     const task = tasksIn(board, "answer")[0]!;
     mount(
-      {
-        ...board,
-        tasks: regrouped(board, {
-          answer: [
-            {
-              ...task,
-              escalations: [],
-              issue: knownItem("https://github.com/acme/app/issues/7", {
-                title: "行の Issue",
-              }),
-            },
-          ],
-        }),
-      },
-      [
-        { id: "w1", root: "/w/one", location: LOCAL, agents: [] },
-        { id: "w2", root: "/w/two", location: LOCAL, agents: [] },
-      ],
+      withQuestions(board, [
+        {
+          ...task,
+          escalations: [],
+          issue: knownItem("https://github.com/acme/app/issues/7", {
+            title: "行の Issue",
+          }),
+        },
+      ]),
+      [openAt("w1", "/w/one"), openAt("w2", "/w/two")],
     );
     toGraph();
     fireEvent.click(
@@ -596,12 +559,10 @@ describe("the グラフ tab", () => {
   it("opens the popover's pills as everywhere: the contact agent jumps, a link opens in its Workspace's browser, and the popover stays its entry's", () => {
     lessMotion();
     const dispatch = mount(contactPlan({ live: true }), [
-      { id: "w2", root: "/w/two", location: LOCAL, agents: [{ id: "a1" }] },
+      openAt("w2", "/w/two", "a1"),
     ]);
     toGraph();
-    const asking = screen.getByRole("button", {
-      name: /%1 本番マイグレーションの実行承認: 回答待ち/u,
-    });
+    const asking = gateButton("回答待ち");
     fireEvent.click(asking);
     const popover = screen.getByRole("dialog");
     fireEvent.click(
@@ -637,11 +598,7 @@ describe("the グラフ tab", () => {
     );
     mount(contactPlan({ live: false, resumable: true, status: undefined }));
     toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認: 回答待ち/u,
-      }),
-    );
+    fireEvent.click(gateButton("回答待ち"));
     // The contact's pill, once: in the head, as who the question is for.
     const pill = within(screen.getByRole("dialog")).getByRole("link", {
       name: /payments-migration/u,
@@ -672,9 +629,7 @@ describe("the グラフ tab", () => {
     lessMotion();
     mount(contactPlan({ runs: { model: "Opus 4.5", effort: "high" } }));
     toGraph();
-    const node = screen.getByRole("button", {
-      name: /%1 本番マイグレーションの実行承認: 回答待ち/u,
-    });
+    const node = gateButton("回答待ち");
     // The node's pill is the name alone; the facts are its tooltip's.
     const small = node.querySelector('.mac-place-chip[data-size="small"]')!;
     expect(small.querySelector(".mac-place-chip-fact")).toBeNull();
@@ -707,11 +662,7 @@ describe("the グラフ tab", () => {
     lessMotion();
     mount(contactPlan({ runs: { model: "gpt-5" } }));
     toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認: 回答待ち/u,
-      }),
-    );
+    fireEvent.click(gateButton("回答待ち"));
     const pill = within(screen.getByRole("dialog")).getByRole("link", {
       name: /payments-migration/u,
     });
@@ -727,11 +678,7 @@ describe("the グラフ tab", () => {
     resumeAgent.mockRejectedValue(failure);
     mount(contactPlan({ live: false, resumable: true, status: undefined }));
     toGraph();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /%1 本番マイグレーションの実行承認: 回答待ち/u,
-      }),
-    );
+    fireEvent.click(gateButton("回答待ち"));
     // The contact's pill, once: in the head, as who the question is for.
     const pill = within(screen.getByRole("dialog")).getByRole("link", {
       name: /payments-migration/u,

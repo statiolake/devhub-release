@@ -4,6 +4,7 @@ import { programJson } from "../../../../model/programSaid.js";
 import type { LineProcess } from "../../../process/lineProcess.js";
 import { isJsonObject, type JsonValue } from "../../../../model/jsonValue.js";
 import { acpInitialize, agentInfoOf, type AcpAgentInfo } from "./initialize.js";
+import { rpcErrorWords } from "./wire.js";
 
 /**
  * Ask an ACP server what it is: `initialize` alone, whose answer names the
@@ -37,7 +38,7 @@ export function acpAgentInfo(
 			if (error !== undefined) {
 				reject(
 					new Error(
-						`the ACP server refused initialize: ${JSON.stringify(error)}`,
+						`the ACP server refused initialize: ${rpcErrorWords(error)}`,
 					),
 				);
 				return;

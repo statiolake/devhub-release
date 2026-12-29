@@ -3,6 +3,8 @@
  * over a session.
  */
 
+import { coded } from "../../model/vimErrors";
+import type { BufferId } from "../core/types";
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import {
@@ -20,12 +22,7 @@ import {
   updateBuffer,
 } from "./buffers";
 import { setModified } from "./session.testKit";
-import {
-  bufferOf,
-  currentWindow,
-  type BufferNumber,
-  type Session,
-} from "./model";
+import { bufferOf, currentWindow, type Session } from "./model";
 import { openPath } from "./open";
 import { goToWindow, openWindow } from "./windows";
 import { must, oneWindow } from "../core/tree.testKit";
@@ -33,7 +30,7 @@ import { must, oneWindow } from "../core/tree.testKit";
 const start = (): Session => oneWindow();
 
 /** A window the tree made on `buffer` from the current one, with the keyboard. */
-function windowOn(s: Session, buffer: BufferNumber | "new"): Session {
+function windowOn(s: Session, buffer: BufferId | "new"): Session {
   const made = openWindow(s, { buffer, from: currentWindow(s).id });
   return must(goToWindow(must(made.step), made.window, { place: false }));
 }
@@ -54,7 +51,7 @@ function cursorAt(s: Session, line: number): Session {
  */
 function theList(): Session {
   let s = start();
-  s = must(openPath(s, { file: machineFile("src/main.ts") })); // the [No Name] buffer 1 takes it
+  s = must(openPath(s, { file: machineFile("src/main.ts") })); // the [無名] buffer 1 takes it
   s = must(openPath(s, { file: machineFile("src/util.ts") }));
   s = cursorAt(s, 3);
   s = setModified(s, 2, true);
@@ -84,7 +81,7 @@ describe("session buffers: numbers and names", () => {
   it("numbers are given once and never again; the same path is the same buffer", () => {
     let s = start();
     s = must(openPath(s, { file: machineFile("a.ts") }));
-    expect(currentWindow(s).buffer).toBe(1); // the empty [No Name] took the file
+    expect(currentWindow(s).buffer).toBe(1); // the empty [無名] took the file
     s = must(openPath(s, { file: machineFile("b.ts") }));
     expect(currentWindow(s).buffer).toBe(2);
     s = must(openPath(s, { file: machineFile("./x/../a.ts") }));
@@ -152,6 +149,10 @@ describe("session buffers: numbers and names", () => {
     expect(nrs(false, "h")).toEqual([2, 6]);
     expect(nrs(false, "a")).toEqual([1]);
     expect(nrs(true, "u")).toEqual([3]);
+    // `u` asks for them itself, and what is no flag keeps all.
+    expect(nrs(false, "u")).toEqual([3]);
+    expect(nrs(false, "=")).toEqual([6]);
+    expect(nrs(false, "x+ ")).toEqual([2]);
     expect(nrs(false, "%")).toEqual([1]);
     expect(nrs(false, "#")).toEqual([2]);
     expect(nrs(false, "h+")).toEqual([2]);
@@ -171,36 +172,35 @@ describe("session buffers: numbers and names", () => {
 describe("session buffers: :b, :bn, :bp, CTRL-^", () => {
   it(":b {N}, %, #, and a name as Vim matches it: anywhere, then at the start, at the end, whole; listed before unlisted; E86 E93 E94 E23", () => {
     const s = theList();
-    const find = (arg: string, ignoreCase = false) => {
-      const found = findBuffer(s, arg, { ignoreCase });
-      return found.error ?? found.buffer;
+    const find = (arg: string) => {
+      const found = findBuffer(s, arg);
+      return found.error?.code ?? found.buffer;
     };
     expect(find("5")).toBe(5);
-    expect(find("4")).toBe("E86: バッファ 4 はありません");
+    expect(find("4")).toBe("E86");
     expect(find("%")).toBe(1);
     expect(find("#")).toBe(2);
     expect(find("util")).toBe(2);
     // "main" is in two names: the start does not decide, nor the end; the whole name does not match
-    expect(find("main")).toBe("E93: main に当たるバッファが複数あります");
+    expect(find("main")).toBe("E93");
     expect(find("main.ts")).toBe(1);
     expect(find("test")).toBe(5);
     expect(find("src/*test*")).toBe(5);
     expect(find("/work/src/util")).toBe(2);
     // an unlisted buffer only when no listed one matches
     expect(find("README")).toBe(3);
-    expect(find("readme")).toBe("E94: readme に当たるバッファはありません");
-    expect(find("readme", true)).toBe(3);
+    expect(find("readme")).toBe("E94");
     // a buffer without a file has no name to match
-    expect(find("No Name")).toBe("E94: No Name に当たるバッファはありません");
+    expect(find("No Name")).toBe("E94");
     const lone = start();
     expect(findBuffer(lone, "#")).toEqual({
-      error: "E23: 直前のファイルがありません",
+      error: coded("E23", "直前のファイルがありません"),
     });
   });
 
   it(":bn :bp [N] go round the listed buffers in number order; :bf :bl; E85 with none", () => {
     const s = theList(); // listed 1 2 5 6, current 1
-    const from = (b: BufferNumber, by: number) =>
+    const from = (b: BufferId, by: number) =>
       stepBuffer(must(editBuffer(s, { buffer: b })), by).buffer;
     expect(from(1, 1)).toBe(2);
     expect(from(2, 1)).toBe(5);
@@ -227,10 +227,10 @@ describe("session buffers: :b, :bn, :bp, CTRL-^", () => {
       ),
     };
     expect(stepBuffer(none, 1)).toEqual({
-      error: "E85: バッファがありません",
+      error: coded("E85", "バッファがありません"),
     });
     expect(edgeBuffer(none, true)).toEqual({
-      error: "E85: バッファがありません",
+      error: coded("E85", "バッファがありません"),
     });
   });
 
@@ -253,8 +253,8 @@ describe("session buffers: :b, :bn, :bp, CTRL-^", () => {
     // the other window kept its own
     const other = [...s.windows.values()].find((w) => w.id !== top);
     expect(other).toMatchObject({ buffer: 2, alternate: 1 });
-    expect(alternateBuffer(start()).error).toBe(
-      "E23: 直前のファイルがありません",
+    expect(alternateBuffer(start()).error).toEqual(
+      coded("E23", "直前のファイルがありません"),
     );
   });
 
@@ -286,8 +286,11 @@ describe("session buffers: :bd :bw", () => {
     s = must(openPath(s, { file: machineFile("a") }));
     s = must(openPath(s, { file: machineFile("b") }));
     s = setModified(s, 1, true);
-    expect(deleteBuffers(s, { buffers: [1] }).error).toBe(
-      'E89: "a" に保存していない変更があります（! を付けると変更を破棄します）',
+    expect(deleteBuffers(s, { buffers: [1] }).error).toEqual(
+      coded(
+        "E89",
+        '"a" に保存していない変更があります（! を付けると変更を破棄します）',
+      ),
     );
     const done = deleteBuffers(s, { buffers: [1], force: true });
     expect(done.effects).toEqual([
@@ -299,8 +302,8 @@ describe("session buffers: :bd :bw", () => {
       loaded: false,
       text: undefined,
     });
-    expect(deleteBuffers(s, { buffers: [1] }).error).toBe(
-      "E516: 削除するバッファがありません",
+    expect(deleteBuffers(s, { buffers: [1] }).error).toEqual(
+      coded("E516", "削除するバッファがありません"),
     );
   });
 
@@ -353,7 +356,7 @@ describe("session buffers: :bd :bw", () => {
       s = must(openPath(s, { file: machineFile(p) }));
     s = setModified(s, 2, true);
     const step = deleteBuffers(s, { buffers: [1, 2, 3] });
-    expect(step.error).toMatch(/^E89: "b" /u);
+    expect(step.error?.words).toMatch(/^"b" /u);
     expect(bufferOf(step.session, 1).listed).toBe(false);
     expect(bufferOf(step.session, 3).listed).toBe(true);
   });

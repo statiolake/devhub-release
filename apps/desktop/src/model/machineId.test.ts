@@ -59,7 +59,7 @@ describe("a machine's id", () => {
 it("is called one thing in a list", () => {
   expect(namesOfMachine(THIS_MACHINE)).toEqual({});
   expect(namesOfMachine(BOX)).toEqual({ host: "build-box" });
-  expect(machineLabel(BOX, "laptop")).toBe("build-box（SSH）");
+  expect(machineLabel(BOX, "laptop")).toBe("SSH: build-box");
   expect(machineLabel(THIS_MACHINE, "laptop")).toBe("このマシン（laptop）");
   expect(machineLabel(THIS_MACHINE)).toBe("このマシン");
 });

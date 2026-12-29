@@ -1,7 +1,4 @@
 import { nextMoment } from "../model/waiting.testKit";
-import { within } from "@testing-library/react";
-import { screen } from "@testing-library/react";
-import { fireEvent } from "@testing-library/react";
 /**
  * A Settings window with a transport that answers, for the tests.
  *
@@ -14,21 +11,32 @@ import { fireEvent } from "@testing-library/react";
  * what a real one would — a snapshot that reflects the write.
  */
 
-import { act } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { createElement } from "react";
 import { ConfigError, type ConfigDiagnostic } from "../model/configError";
 import { namedFailure } from "../model/failure";
 import { withDefault } from "../model/settingsReset";
 import { type SettingsChange, withEdits } from "../model/settingsChange";
 import type {
+  SettingsSnapshotWire,
   SettingsAnswer,
   SettingsApi,
   SettingsRead,
-  SettingsSnapshot,
 } from "../ipc/settings";
 import { spelled } from "../model/tomlPath";
 import { type Config, defaultConfig } from "../model/config";
 import { DEFAULT_ACTION_ID } from "../model/agentActions";
 import { fakeOf } from "../model/fake.testKit";
+import { SettingsApp } from "./SettingsApp";
+
+/** The window on `client`, drawn and gone to the section called `section`. */
+export async function openSettings(
+  client: SettingsApi,
+  section: string,
+): Promise<void> {
+  render(createElement(SettingsApp, { client }));
+  fireEvent.click(await screen.findByRole("tab", { name: section }));
+}
 
 export function testConfig(patch: Partial<Config> = {}): Config {
   const fresh = defaultConfig();
@@ -54,8 +62,8 @@ const RESOLVED = { kind: "command_name" as const, value: "x" };
 
 export function testSnapshot(
   config: Config,
-  agentPrograms: SettingsSnapshot["runtime"]["agentPrograms"] = {},
-): SettingsSnapshot {
+  agentPrograms: SettingsSnapshotWire["runtime"]["agentPrograms"] = {},
+): SettingsSnapshotWire {
   return {
     config,
     runtime: {
@@ -66,17 +74,10 @@ export function testSnapshot(
         tmux: RESOLVED,
       },
       agentPrograms,
-      health: {
-        shell: "healthy",
-        git: "healthy",
-        tmux: "healthy",
-        inspectionAvailable: true,
-      },
       loginEnvironment: "Imported from /bin/zsh.",
     },
     diagnostics: {
       runId: "session",
-      logDirectory: "logs",
       previousExit: "clean",
     },
     leftOut: [],
@@ -87,7 +88,7 @@ export function testSnapshot(
 }
 
 /** Main's telling of the settings to a window: as they are, and after each request of its. */
-export function toldSettings(snapshot: () => SettingsSnapshot) {
+export function toldSettings(snapshot: () => SettingsSnapshotWire) {
   const listeners = new Set<(read: SettingsRead) => void>();
   let revision = 0;
   const read = (): SettingsRead => ({ revision, value: snapshot() });
@@ -139,7 +140,7 @@ const quiet = () => () => undefined;
 
 export function testClient(
   initial: Config,
-  agentPrograms?: SettingsSnapshot["runtime"]["agentPrograms"],
+  agentPrograms?: SettingsSnapshotWire["runtime"]["agentPrograms"],
 ): {
   /** The settings after each change it asked for. */
   readonly saves: Config[];
@@ -226,7 +227,7 @@ export function fakeMain(initial: Config) {
   let closed = 0;
   let stayed = 0;
   let showPage: (place: string) => void = () => undefined;
-  const snapshot = (): SettingsSnapshot => ({
+  const snapshot = (): SettingsSnapshotWire => ({
     ...testSnapshot(config),
     ...(outside === undefined
       ? {}

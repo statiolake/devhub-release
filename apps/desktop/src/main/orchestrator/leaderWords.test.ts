@@ -21,36 +21,18 @@ import {
 	type UnreadWords,
 	type WordsVerdict,
 } from "./leaderWords.js";
+import {
+	aTurnEndEntry,
+	agentSaid,
+	theySaid,
+} from "../../model/conversation.testKit.js";
 
-function user(id: string, text: string, origin: UserOrigin): TranscriptEntry {
-	return {
-		kind: "user",
-		id,
-		parent: null,
-		text,
-		images: [],
-		origin,
-		rewindable: true,
-	} as unknown as TranscriptEntry;
-}
-
-function said(id: string, markdown: string): TranscriptEntry {
-	return {
-		kind: "assistant",
-		id,
-		parent: null,
-		blocks: [{ kind: "text", markdown }],
-		streaming: false,
-	} as unknown as TranscriptEntry;
-}
-
-function ended(id: string): TranscriptEntry {
-	return {
-		kind: "turn-end",
-		id,
-		outcome: "succeeded",
-	} as unknown as TranscriptEntry;
-}
+const user = (id: string, text: string, origin: UserOrigin): TranscriptEntry =>
+	theySaid(text, { id: entryId(id), origin });
+const said = (id: string, markdown: string): TranscriptEntry =>
+	agentSaid(markdown, { id: entryId(id) });
+const ended = (id: string): TranscriptEntry =>
+	aTurnEndEntry({ id: entryId(id) });
 
 describe("the step on a leader's last words", () => {
 	it("asks with the words, and reads YES / NO off its first line", () => {
@@ -263,7 +245,7 @@ describe("the trouble on words not checked", () => {
 			0,
 		);
 		expect(report.condition).toEqual({
-			subject: "devhub",
+			subject: { kind: "devhub" },
 			kind: "unseen_words",
 			marks: "unclear",
 		});

@@ -14,6 +14,9 @@
   max-width: calc(100% - var(--subagent-conversation-least));
   flex: none;
   flex-direction: column;
+  /* Its first header starts where the transcript beside it does: under the
+     pane's handle's line. */
+  padding-top: var(--handle-line);
   border-left: var(--hairline) solid var(--line-soft);
   background: var(--surface);
 }
@@ -92,9 +95,11 @@
   padding: var(--space-3) var(--space-4) var(--space-5);
 }
 
-/* Filling the pane, its header is a bar over its transcript. */
+/* Filling the pane, its header is a bar over its transcript, and ends before
+   the pane's handle. */
 .conversation-subagent-pane[data-place="maximized"]
   .conversation-subagent-pane-header {
+  padding-inline-end: var(--handle-room);
   border-bottom: var(--hairline) solid var(--line-soft);
 }
 
@@ -160,14 +165,15 @@
   margin-top: var(--space-1);
 }
 
-/* The indentation stops growing at the third level; deeper levels line up
-   with it. The card's edge still says there is a level. */
-.conversation-subagent-entries[data-indent="3"] .conversation-subagent-entries {
+/* The indentation stops growing at the deepest level that indents
+   (`MAX_INDENT`, `EntryView.tsx`); deeper levels line up with it. The card's edge still says there is a level. */
+.conversation-subagent-entries[data-indented="full"]
+  .conversation-subagent-entries {
   padding-right: 0;
   padding-left: 0;
 }
 
-.conversation-subagent-entries[data-indent="3"] .conversation-subagent {
+.conversation-subagent-entries[data-indented="full"] .conversation-subagent {
   padding-right: 0;
   padding-left: 0;
   box-shadow: none;

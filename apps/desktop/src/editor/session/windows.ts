@@ -16,13 +16,16 @@
  * of reach, and `!` (`--force`) drops them.
  */
 
+import type { BufferId } from "../core/types";
 import { isOneOf } from "../../model/oneOf";
 import { tidyPath } from "../../model/pathNames";
 import type { LayoutDirection } from "../../model/layoutPlaces";
 import { closeLoses, windowTold } from "../../model/editorSession";
 import { addList, readied } from "./buffers";
 import {
+  unloaded,
   addWindow,
+  afterWrites,
   bufferOf,
   currentWindowId,
   currentWindowIfAny,
@@ -31,9 +34,7 @@ import {
   pane,
   paneOf,
   windowOf,
-  windowsShowing,
-  withBuffer,
-  type BufferNumber,
+  isShown,
   type SessionEffect,
   type Session,
   type SessionStep,
@@ -69,7 +70,7 @@ export function sideOf(direction: LayoutDirection): SplitSide {
  */
 export function openWindow(
   session: Session,
-  args: { readonly from?: WindowId; readonly buffer?: BufferNumber | "new" },
+  args: { readonly from?: WindowId; readonly buffer?: BufferId | "new" },
 ): { readonly step: SessionStep; readonly window: WindowId } {
   const from =
     args.from === undefined ? undefined : session.windows.get(args.from);
@@ -106,7 +107,7 @@ export function splitWindow(
   args: {
     readonly side: SplitSide;
     readonly window?: WindowId;
-    readonly buffer?: BufferNumber | "new";
+    readonly buffer?: BufferId | "new";
     readonly size?: number;
     /** The new window takes the keyboard (default); false: it stays where it is. */
     readonly focus?: boolean;
@@ -147,7 +148,7 @@ export function listBelow(
   session: Session,
   list: Parameters<typeof addList>[1],
   args: { readonly window?: WindowId; readonly focus?: boolean } = {},
-): { readonly step: SessionStep; readonly buffer: BufferNumber } {
+): { readonly step: SessionStep; readonly buffer: BufferId } {
   const { session: added, buffer } = addList(session, list);
   const window = args.window ?? currentWindowIfAny(session)?.id;
   return {
@@ -171,7 +172,7 @@ export function listBelow(
 export function tabWindow(
   session: Session,
   args: {
-    readonly buffer: BufferNumber | "new";
+    readonly buffer: BufferId | "new";
     /** False: the new tab's window does not take the keys (an Agent's open). */
     readonly focus?: boolean;
   },
@@ -204,29 +205,15 @@ export function closeWindow(
 ): SessionStep {
   const window = args.window ?? currentWindowId(session);
   const win = windowOf(session, window);
-  const writing = bufferOf(session, win.buffer).writing === true;
-  const refused = args.force === true ? undefined : closing(session, [window]);
-  if (refused !== undefined && !writing)
-    return failedUnsaved(session, refused, "close");
-  if (writing) {
-    return ok(session, [
-      {
-        type: "quitAfterWrites",
-        all: false,
-        window,
-        force: args.force === true,
-      },
-    ]);
-  }
+  const force = args.force === true;
+  if (bufferOf(session, win.buffer).writing === true)
+    return afterWrites(session, { kind: "closeWindow", window, force });
+  const refused = force ? undefined : closing(session, [window]);
+  if (refused !== undefined) return failedUnsaved(session, refused, "close");
   return ok(session, [
     // `--top`: a window opened over something (`devhub <file>` in a
     // terminal) gives its place back to it.
-    pane(
-      "close",
-      paneOf(window),
-      "--top",
-      ...(args.force === true ? ["--force"] : []),
-    ),
+    pane("close", paneOf(window), "--top", ...(force ? ["--force"] : [])),
   ]);
 }
 
@@ -255,11 +242,10 @@ export function windowsTold(
 export function closing(
   session: Session,
   windows: readonly WindowId[],
-): BufferNumber | undefined {
+): BufferId | undefined {
   const told = windowsTold(session);
-  const ids = windows.map(String);
-  for (const id of ids) {
-    const lost = closeLoses(told, id, ids);
+  for (const id of windows) {
+    const lost = closeLoses(told, id, windows);
     if (lost !== undefined) return lost.buffer;
   }
   return undefined;
@@ -292,16 +278,9 @@ export function closeWindows(
   if (force) {
     for (const window of windows) {
       const win = session.windows.get(window);
-      if (win === undefined || windowsShowing(s, win.buffer).length > 0)
-        continue;
+      if (win === undefined || isShown(s, win.buffer)) continue;
       const entry = bufferOf(s, win.buffer);
-      if (!entry.loaded || !isModified(entry)) continue;
-      effects.push({
-        type: "unloadBuffer",
-        buffer: entry.number,
-        discard: true,
-      });
-      s = withBuffer(s, { ...entry, loaded: false, text: undefined });
+      if (isModified(entry)) s = unloaded(s, entry.number, effects);
     }
   }
   return ok(s, effects);

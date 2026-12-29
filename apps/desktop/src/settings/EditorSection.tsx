@@ -2,6 +2,8 @@
  * The Editor's settings, a control for each `[editor]` takes.
  */
 
+import { SERVERS_GIVE } from "../model/languageServerStanding";
+import { SETTINGS_FILE_NAME } from "../model/workspaceSettings";
 import { Fragment, useState } from "react";
 import { putAt, setTo } from "../model/settingsChange";
 import {
@@ -32,6 +34,9 @@ import {
   rowName,
   TextField,
 } from "./controls";
+import { numberTyped } from "../model/numberTyped";
+
+const LANGUAGE = "言語 ID";
 
 const ADDABLE_SERVERS = "追加できる言語サーバー";
 
@@ -57,14 +62,14 @@ export function EditorSection({ config, change }: SettingsPartProps) {
           name === known.name || server.package === known.name,
       ),
   );
-  const values = config.editor.settings;
+  const values = config.editor.global;
   const defaultOf = (key: string) =>
     FILE_SETTINGS.find((one) => one.key === key)?.default;
   const set = (key: string, value: SettingValue) => {
     // The default is no value: the key leaves the file.
     change([
       putAt(
-        ["editor", "settings", key],
+        ["editor", "global", key],
         value === defaultOf(key) ? undefined : value,
       ),
     ]);
@@ -119,19 +124,19 @@ export function EditorSection({ config, change }: SettingsPartProps) {
       ))}
       <Group
         heading="言語ごとの設定"
-        note="言語 ID（Monaco の editor.language、例: go, markdown, gitcommit）ごとに、上の設定の一部を変える。"
+        note={`${LANGUAGE}（Monaco の editor.language、例: go, markdown, gitcommit）ごとに、上の設定の一部を変える。`}
       >
         {adding ? (
-          <Row label="言語 ID">
+          <Row label={LANGUAGE}>
             <TextField
-              label="言語 ID"
+              label={LANGUAGE}
               value=""
               placeholder="go"
               mono
               autoFocus
               validate={(next) =>
                 !LANGUAGE_ID.test(next.trim())
-                  ? "言語 ID は英数字と _ + - だけ"
+                  ? `${LANGUAGE} は英数字と _ + - だけ`
                   : Object.hasOwn(languages, next.trim())
                     ? `${next.trim()} はもうある`
                     : undefined
@@ -161,7 +166,7 @@ export function EditorSection({ config, change }: SettingsPartProps) {
       </Group>
       <Group
         heading="言語サーバー"
-        note="補完、診断、定義へのジャンプは言語サーバーが行う。くわしい設定は settings.toml の [editor.language_servers.<名前>] で。変更はすぐに反映する。"
+        note={`${SERVERS_GIVE}は言語サーバーが行う。くわしい設定は ${SETTINGS_FILE_NAME} の [editor.language_servers.<名前>] で。変更はすぐに反映する。`}
       >
         {servers.length === 0 ? (
           <EmptyLine>まだひとつもない。下から追加できる。</EmptyLine>
@@ -203,7 +208,7 @@ export function EditorSection({ config, change }: SettingsPartProps) {
       {addable.length === 0 ? null : (
         <Group
           heading={ADDABLE_SERVERS}
-          note="追加すると settings.toml に書き、その言語のファイルを開いたときに DevHub が mason-registry からダウンロードして動かす。"
+          note={`追加すると ${SETTINGS_FILE_NAME} に書き、その言語のファイルを開いたときに DevHub が mason-registry からダウンロードして動かす。`}
         >
           {addable.map((known) => (
             <Row
@@ -259,7 +264,7 @@ function EditorSettingRow({
           return `${label}: ${joined(describeSchema(schema), "を入力してください")}`;
         const checked = checkValue(
           schema,
-          schema.type === "number" ? Number(typed.trim()) : typed,
+          schema.type === "number" ? numberTyped(typed) : typed,
         );
         return "error" in checked ? `${label}: ${checked.error}` : undefined;
       }}

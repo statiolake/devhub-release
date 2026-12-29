@@ -8,6 +8,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { FRAME_SCHEME } from "../../ipc/webFrames";
 
 const APP = new URL("../../../", import.meta.url);
 
@@ -43,7 +44,7 @@ describe("the window's document's policy", () => {
 
   it("hands every frame navigation to main's rule, which keeps the frame, and holds the diagrams frame", () => {
     expect(policy.get("frame-src")).toBe(
-      "devhub-frame: devhub-app://diagrams http: https:",
+      `${FRAME_SCHEME}: devhub-app://diagrams http: https:`,
     );
   });
 

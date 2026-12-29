@@ -1,7 +1,9 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { agentAtWork } from "../../model/agentStatus.js";
+import { LetGo, standing, unlessLetGo } from "../standing.js";
 import { limitLength } from "../../model/amounts.js";
-import { shortId } from "../../model/idNames.js";
-import { agentCondition, agentMarks } from "../../model/condition.js";
+import { shortId, agentMark } from "../../model/idNames.js";
+import { agentCondition } from "../../model/condition.js";
 import type { Agent } from "../../model/agent.js";
 import type { AgentId } from "../../model/ids.js";
 import { reasonOf } from "../../model/failure.js";
@@ -23,16 +25,14 @@ import type { OrchestratorServicePorts } from "./orchestratorService.js";
 /** How often a leader's session at work is read. */
 const LOOK_MS = BACKGROUND_WAIT_MS / 2;
 
-export interface LeaderWaitsPorts {
+export interface LeaderWaitsPorts
+	extends Pick<OrchestratorLoop, "now" | "leader"> {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
 		"log" | "runningWork" | "stopWork"
 	>;
-	readonly now: () => number;
 	readonly network: NetworkWatch;
-	/** The orchestrator's agent, while it is on the roster. */
-	readonly leader: () => AgentId | undefined;
 	readonly forks: ForkPool;
 	readonly directTalk: () => DirectTalk;
 	readonly memory: LeaderMemory;
@@ -101,34 +101,36 @@ export class LeaderWaits {
 			if (look.reading || now < look.at + LOOK_MS) continue;
 			look.at = now;
 			look.reading = true;
-			void this.#look(id, look).finally(() => {
+			void unlessLetGo(() => this.#look(id, look)).finally(() => {
 				look.reading = false;
 			});
 		}
 	}
 
 	async #look(id: AgentId, look: Look): Promise<void> {
-		const short = shortId(id);
+		// Its turn over, or its session gone: nothing of it is looked at.
+		const running = standing(() => {
+			if (this.#looks.get(id) !== look) throw new LetGo();
+		});
 		let works: readonly RunningWork[];
 		try {
-			works = await this.ports.host.runningWork(id);
+			works = running.after(await this.ports.host.runningWork(id));
 		} catch (error) {
+			running.look();
 			// Read again at the next look; a session that cannot be read is
 			// said where its conversation stands broken.
 			this.ports.host.log(
-				`[devhub] agent=${short}: what this leader runs could not be read: ${reasonOf(error).message}`,
+				`[devhub] ${agentMark(id)}: what this leader runs could not be read: ${reasonOf(error).message}`,
 			);
 			return;
 		}
-		// Its turn over, or its session gone, meanwhile.
-		if (this.#looks.get(id) !== look) return;
 		const { stop, report } = look.work.observe(works, this.ports.now());
 		if (stop.length > 0) {
 			// Told first: a leader turn whose words are on their way is not over
 			// (`ForkPool`), so stopping it does not close it before it reads them.
-			void this.ports.memory.deliver(id, stoppedMessage(stop));
+			void this.ports.memory.deliver(id, { text: stoppedMessage(stop) });
 			this.ports.host.log(
-				`[devhub] agent=${short}, a leader, ran ${stop.map((one) => `${one.where} "${one.title}"`).join(", ")} for ${limitLength(BACKGROUND_WAIT_MS, "en")}: stopped, and told why`,
+				`[devhub] ${agentMark(id)}, a leader, ran ${stop.map((one) => `${one.where} "${one.title}"`).join(", ")} for ${limitLength(BACKGROUND_WAIT_MS, "en")}: stopped, and told why`,
 			);
 			await Promise.all(stop.map((work) => this.#stop(id, work)));
 		}
@@ -141,22 +143,21 @@ export class LeaderWaits {
 		} catch (error) {
 			// Running on, it is the 困りごと of the look one interval from now.
 			this.ports.host.log(
-				`[devhub] agent=${shortId(id)}: ${work.where} "${work.title}" could not be stopped: ${reasonOf(error).message}`,
+				`[devhub] ${agentMark(id)}: ${work.where} "${work.title}" could not be stopped: ${reasonOf(error).message}`,
 			);
 		}
 	}
 
 	/** The 困りごと on session `id`, whose stopped work runs on; a leader turn already over is closed with it. */
 	#report(id: AgentId, works: readonly RunningWork[]): void {
-		const short = shortId(id);
 		const raised = this.ports.troubles().raiseByDevhub({
 			taskId: 0,
 			blocking: false,
 			origin: "devhub",
-			condition: agentCondition("leader_wait", id, agentMarks(id)),
+			condition: agentCondition("leader_wait", id, id),
 			title: "リーダーの長い処理を停止できない",
 			markdown: [
-				`リーダーのセッション ${short} の${works.map(workWords).join("、")}が、DevHub が停止を求めたあとも動いています。`,
+				`リーダーのセッション ${shortId(id)} の${works.map(workWords).join("、")}が、DevHub が停止を求めたあとも動いています。`,
 				"動いているあいだ、このリーダーはほかのイベントを処理できません。リーダーの画面で処理を止めるか、リーダーを再起動してください。",
 			].join("\n\n"),
 		});
@@ -164,7 +165,7 @@ export class LeaderWaits {
 			works.every((one) => one.where === "background") &&
 			this.ports.forks.endStalled(id);
 		this.ports.host.log(
-			`[devhub] agent=${short} runs on what DevHub stopped: ${raisedByDevhubWords(raised)}; ${closed ? "its fork's turn is over: closed, its slot freed" : "left as it is"}`,
+			`[devhub] ${agentMark(id)} runs on what DevHub stopped: ${raisedByDevhubWords(raised)}; ${closed ? "its fork's turn is over: closed, its slot freed" : "left as it is"}`,
 		);
 	}
 

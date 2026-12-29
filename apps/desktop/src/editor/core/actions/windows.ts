@@ -28,6 +28,7 @@
  * taken: places are not numbered.
  */
 
+import type { BufferId } from "../types";
 import type { LayoutDirection } from "../../../model/layoutPlaces";
 import {
   closeWindow,
@@ -36,10 +37,10 @@ import {
   splitWindow,
   type SplitSide,
 } from "../../session/windows";
-import { paneOf, type BufferNumber } from "../../session/model";
+import { paneOf } from "../../session/model";
 import type { ChangeContext } from "../context";
 import { defineAction } from "../registry";
-import { type Relative } from "../../../model/paneCommands";
+import { paneActTitle, type Relative } from "../../../model/paneCommands";
 
 function focus(ctx: ChangeContext, target: Relative | LayoutDirection): void {
   ctx.session.apply(focusPane(ctx.session.state, target));
@@ -53,7 +54,7 @@ function onPlace(ctx: ChangeContext, verb: string, ...words: string[]): void {
 
 export const nextWindow = defineAction({
   id: "nextWindow",
-  title: "次のペーンへ",
+  title: paneActTitle("focus", "next"),
   english: "Next Window",
   keys: [],
   apart: true,
@@ -62,7 +63,7 @@ export const nextWindow = defineAction({
 
 export const previousWindow = defineAction({
   id: "previousWindow",
-  title: "前のペーンへ",
+  title: "前のペーンに移る",
   english: "Previous Window",
   keys: [],
   apart: true,
@@ -71,7 +72,7 @@ export const previousWindow = defineAction({
 
 export const lastAccessedWindow = defineAction({
   id: "lastAccessedWindow",
-  title: "直前のペーンへ",
+  title: "直前のペーンに移る",
   english: "Last Accessed Window",
   keys: [],
   apart: true,
@@ -80,7 +81,7 @@ export const lastAccessedWindow = defineAction({
 
 export const topWindow = defineAction({
   id: "topWindow",
-  title: "最初のペーンへ",
+  title: "最初のペーンに移る",
   english: "First Window",
   keys: [],
   apart: true,
@@ -89,7 +90,7 @@ export const topWindow = defineAction({
 
 export const bottomWindow = defineAction({
   id: "bottomWindow",
-  title: "最後のペーンへ",
+  title: "最後のペーンに移る",
   english: "Last Window",
   keys: [],
   apart: true,
@@ -99,7 +100,7 @@ export const bottomWindow = defineAction({
 function split(
   ctx: ChangeContext,
   side: SplitSide,
-  buffer?: BufferNumber | "new",
+  buffer?: BufferId | "new",
 ): void {
   ctx.session.apply(
     splitWindow(ctx.session.state, {
@@ -148,7 +149,7 @@ export const closeThisWindow = defineAction({
 
 export const equalWindows = defineAction({
   id: "equalWindows",
-  title: "ペーンの大きさをそろえる",
+  title: paneActTitle("equalize"),
   english: "Make Windows Equal Size",
   keys: [],
   apart: true,
@@ -158,7 +159,7 @@ export const equalWindows = defineAction({
 
 export const exchangeWindows = defineAction({
   id: "exchangeWindows",
-  title: "ペーンを次のペーンと入れ替える",
+  title: paneActTitle("swap", "focused"),
   english: "Exchange Windows",
   keys: [],
   apart: true,
@@ -167,7 +168,7 @@ export const exchangeWindows = defineAction({
 
 export const rotateWindowsDown = defineAction({
   id: "rotateWindowsDown",
-  title: "ペーンを下 / 右へ回す",
+  title: paneActTitle("rotate"),
   english: "Rotate Windows Down",
   keys: [],
   apart: true,
@@ -176,22 +177,17 @@ export const rotateWindowsDown = defineAction({
 
 export const rotateWindowsUp = defineAction({
   id: "rotateWindowsUp",
-  title: "ペーンを上 / 左へ回す",
+  title: paneActTitle("rotate", "--reverse"),
   english: "Rotate Windows Up",
   keys: [],
   apart: true,
   run: (ctx) => onPlace(ctx, "rotate", "--reverse"),
 });
 
-function toEdge(
-  id: string,
-  edge: LayoutDirection,
-  title: string,
-  english: string,
-) {
+function toEdge(id: string, edge: LayoutDirection, english: string) {
   return defineAction({
     id,
-    title,
+    title: paneActTitle("move", "focused", edge),
     english,
     keys: [],
     apart: true,
@@ -202,46 +198,33 @@ function toEdge(
 export const windowToLeft = toEdge(
   "windowToLeft",
   "left",
-  "ペーンを左端へ移す",
   "Move Window to Far Left",
 );
 export const windowToBottom = toEdge(
   "windowToBottom",
   "down",
-  "ペーンを下端へ移す",
   "Move Window to Bottom",
 );
-export const windowToTop = toEdge(
-  "windowToTop",
-  "up",
-  "ペーンを上端へ移す",
-  "Move Window to Top",
-);
+export const windowToTop = toEdge("windowToTop", "up", "Move Window to Top");
 export const windowToRight = toEdge(
   "windowToRight",
   "right",
-  "ペーンを右端へ移す",
   "Move Window to Far Right",
 );
 
 export const windowToNewTab = defineAction({
   id: "windowToNewTab",
-  title: "このペーンを新しいタブページへ移す",
+  title: paneActTitle("move", "focused", "new-tab"),
   english: "Move Window to New Tab",
   keys: [],
   apart: true,
   run: (ctx) => onPlace(ctx, "move", "new-tab"),
 });
 
-function neighbour(
-  id: string,
-  direction: LayoutDirection,
-  title: string,
-  english: string,
-) {
+function neighbour(id: string, direction: LayoutDirection, english: string) {
   return defineAction({
     id,
-    title,
+    title: paneActTitle("go", direction),
     english,
     keys: [],
     apart: true,
@@ -249,30 +232,10 @@ function neighbour(
   });
 }
 
-export const windowLeft = neighbour(
-  "windowLeft",
-  "left",
-  "左のペーンへ",
-  "Window Left",
-);
-export const windowDown = neighbour(
-  "windowDown",
-  "down",
-  "下のペーンへ",
-  "Window Below",
-);
-export const windowUp = neighbour(
-  "windowUp",
-  "up",
-  "上のペーンへ",
-  "Window Above",
-);
-export const windowRight = neighbour(
-  "windowRight",
-  "right",
-  "右のペーンへ",
-  "Window Right",
-);
+export const windowLeft = neighbour("windowLeft", "left", "Window Left");
+export const windowDown = neighbour("windowDown", "down", "Window Below");
+export const windowUp = neighbour("windowUp", "up", "Window Above");
+export const windowRight = neighbour("windowRight", "right", "Window Right");
 
 /**
  * `pane resize` of the current window's place along `dimension`: by the

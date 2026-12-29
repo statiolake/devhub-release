@@ -17,19 +17,19 @@
 
 import { childError } from "./childRun.js";
 import type { HeardPort } from "../../ipc/eventPort.js";
-import type { ProgramEnded } from "../../model/endedWords.js";
+import type { ProgramBytes } from "../../model/endedWords.js";
 import { spawnPiped } from "./pipedChild.js";
 import { Buffer } from "node:buffer";
 import type { ChildProcess } from "node:child_process";
 
 import { spawnThroughHub, type HubChild } from "./hubChild.js";
-import type { ChildError, CommandSpec } from "./childRun.js";
+import type { ChildOutcome, CommandSpec } from "./childRun.js";
 import { StreamLink, type StreamLinkPorts } from "./streamLink.js";
 
 export type { StreamLinkPorts } from "./streamLink.js";
 
 /** How much of a stream's stderr is kept: the end of it, where a reason is. */
-export const STREAM_STDERR_BYTES = 16 * 1024;
+const STREAM_STDERR_BYTES = 16 * 1024;
 
 /**
  * Where a stream's bytes go instead of its reader: one end of a
@@ -41,15 +41,6 @@ export interface StreamSink {
 	postMessage(message: Uint8Array | null): void;
 	close(): void;
 }
-
-/**
- * Where a stream's stdin comes from: one end of a `MessagePort` whose other
- * end is the process that writes it. Each message is a `Uint8Array` written
- * to stdin as it is; `null`, or the port's close, closes stdin. Anything else
- * is a fault that ends the stream. Electron's `MessagePortMain` is one. It is
- * started where the child runs, so messages sent before then wait in it.
- */
-export type StdinSource = HeardPort;
 
 /**
  * Where a stream's bytes go and come from past its reader, without passing
@@ -71,7 +62,15 @@ export type StreamEnds =
 			 * the port is started where the child runs (the process host, in
 			 * main).
 			 */
-			readonly source?: StdinSource;
+			/**
+			 * Where stdin comes from: one end of a `MessagePort` whose other end
+			 * is the process that writes it. Each message is a `Uint8Array`
+			 * written as it is; `null`, or the port's close, closes stdin.
+			 * Anything else is a fault that ends the stream. Electron's
+			 * `MessagePortMain` is one. It is started where the child runs, so
+			 * messages sent before then wait in it.
+			 */
+			readonly source?: HeardPort;
 			/**
 			 * Where the program's stderr goes, whole and in order, besides the
 			 * last bytes its end keeps: as `sink` gets stdout's. For a caller
@@ -94,6 +93,11 @@ export type StreamEnds =
 			readonly errSink?: undefined;
 	  };
 
+/** Whether who asked for the stream reads its stdout: it goes to no port. */
+export function readByCaller(ends: StreamEnds): boolean {
+	return ends.sink === undefined && ends.link === undefined;
+}
+
 /** A sink, a source or a link's ports that will never be used: let go of. */
 export function dropStreamEnds(ends: StreamEnds): void {
 	ends.sink?.postMessage(null);
@@ -106,14 +110,12 @@ export function dropStreamEnds(ends: StreamEnds): void {
 
 /** How a stream's child ended. */
 export type StreamExit =
-	| (ProgramEnded & {
+	| (Omit<ProgramBytes, "stdout"> & {
 			readonly kind: "closed";
-			readonly stderr: Uint8Array;
 			/** What its source or link found wrong, if anything. */
 			readonly fault?: StreamFault;
 	  })
-	/** It could not be started, or failed on its own (the `error` event). */
-	| { readonly kind: "spawn-error"; readonly error: ChildError };
+	| Extract<ChildOutcome, { readonly kind: "spawn-error" }>;
 
 /**
  * What a stream's source or link found wrong. `broken`: a rule broken while

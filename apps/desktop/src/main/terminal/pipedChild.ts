@@ -14,7 +14,7 @@ import { ownSshChild } from "./ownSsh.js";
 export function spawnPiped(
 	spec: Pick<CommandSpec, "file" | "args" | "cwd" | "env" | "ownSsh">,
 ): ChildProcess {
-	const program = cleanSpawnArgs(spec.file, spec.args, spec.cwd, spec.env);
+	const program = cleanSpawnArgs(spec);
 	const child = spawn(program.file, [...program.args], {
 		cwd: spec.cwd,
 		env: spec.env as NodeJS.ProcessEnv,

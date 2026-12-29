@@ -14,20 +14,16 @@
  * (`linkMenu.ts`).
  */
 
-import type { ClosedKind } from "../../model/archive";
+import type { BoardRef } from "../../model/archive";
 import type { ReactNode } from "react";
-import {
-  resolveDevhubLink,
-  linkTargetName,
-  type DevhubLink,
-} from "../../model/devhubLink";
+import { resolveDevhubLink, linkTargetName } from "../../model/devhubLink";
 import { linkHandlers, useDevhubLinks } from "./DevhubLink";
 
 export function RefLink({
   to,
   children,
 }: {
-  readonly to: Extract<DevhubLink, { kind: ClosedKind }>;
+  readonly to: BoardRef;
   readonly children: ReactNode;
 }) {
   const links = useDevhubLinks();

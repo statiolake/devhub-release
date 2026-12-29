@@ -59,17 +59,17 @@ describe("what navigate says", () => {
 
 describe("what closing a tab says", () => {
 	it("is the number the list had it under, not how many are left", async () => {
-		const tabs = [1, 2, 3].map(
-			(id) =>
-				({
-					id,
-					container: FULL_SESSION,
-					contents: {
-						getURL: () => `https://${String(id)}.example.com/`,
-						getTitle: () => `Page ${String(id)}`,
-						isDestroyed: () => false,
-					},
-				}) as unknown as BrowserTab,
+		const tabs = [1, 2, 3].map((id) =>
+			fakeOf<BrowserTab>("BrowserTab", {
+				id,
+				unloaded: undefined,
+				container: FULL_SESSION,
+				contents: {
+					getURL: () => `https://${String(id)}.example.com/`,
+					getTitle: () => `Page ${String(id)}`,
+					isDestroyed: () => false,
+				},
+			}),
 		);
 		let closed: (tab: BrowserTab) => void = () => undefined;
 		const browser = fakeOf<WorkspaceBrowser>("WorkspaceBrowser", {

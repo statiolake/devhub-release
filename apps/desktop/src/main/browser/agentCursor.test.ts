@@ -1,5 +1,6 @@
 /** The Agent's cursor: where it is, how long it glides, and when it is seen. */
 
+import { hushed } from "../../model/console.testKit.js";
 import type { BrowserTab } from "./types.js";
 import { describe, expect, it, vi } from "vitest";
 import type { CursorState } from "../../ipc/pageOverlay.js";
@@ -13,6 +14,7 @@ import {
 	toPane,
 	type Glide,
 } from "./agentCursor.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 describe("the Agent's cursor", () => {
 	it("reads where each command looks or acts, whichever road sent it", () => {
@@ -66,7 +68,8 @@ describe("the Agent's cursor", () => {
 			method: string,
 			params: Record<string, unknown>,
 		) => Promise<void> | undefined = () => undefined;
-		const tab = {
+		const tab = fakeOf<BrowserTab>("BrowserTab", {
+			zoom: undefined,
 			contents: { isDestroyed: () => false },
 			mux: {
 				onAgentCommand: (
@@ -81,7 +84,7 @@ describe("the Agent's cursor", () => {
 				},
 				internal: () => Promise.resolve({}),
 			},
-		} as unknown as BrowserTab;
+		});
 		const said: { state: CursorState; glide: Glide }[] = [];
 		const cursor = new AgentCursor({
 			driving: () => true,
@@ -137,7 +140,7 @@ describe("the Agent's cursor", () => {
 
 	it("presses without the document's word only past its slack, and says so", async () => {
 		vi.useFakeTimers();
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const warn = hushed("warn");
 		try {
 			const { press } = driven();
 			await press(10, 10).done;

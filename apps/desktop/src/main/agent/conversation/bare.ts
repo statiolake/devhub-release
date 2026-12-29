@@ -64,8 +64,6 @@ export interface OneShotCli {
 	readonly reply: (read: OneShotRead) => OneShotReply;
 }
 
-/** What a one-shot run left: its output and how it ended. */
-
 /** A one-shot run's answer: its final text (trimmed), and the session it kept. */
 export interface OneShotReply {
 	readonly text: string;

@@ -1,3 +1,4 @@
+import { sessionId } from "./ids.js";
 import { anEscalationRecord } from "./escalations.testKit.js";
 import { anAgentId } from "./ids.testKit.js";
 import { escalationId, taskId } from "./orchestrationIds.js";
@@ -87,7 +88,11 @@ describe("the question and its reply", () => {
       asked({
         summary: "移行日をいつにするか",
         screening: {
-          released: { at: 1, by: "o", reason: "本番に触るのでマスターのもの" },
+          released: {
+            at: 1,
+            by: "person",
+            reason: "本番に触るのでマスターのもの",
+          },
         },
       }),
       [
@@ -127,6 +132,8 @@ describe("the question and its reply", () => {
 
   it("reads exactly one line of NONE, ADD: or REPLACE n:, else says why", () => {
     expect(lessonReplyOf("NONE", 0)).toEqual({ kind: "none" });
+    expect(lessonReplyOf("None.", 0)).toEqual({ kind: "none" });
+    expect(lessonReplyOf("add: x", 0)).toEqual({ kind: "add", text: "x" });
     expect(lessonReplyOf("`ADD: 本番は聞く`", 0)).toEqual({
       kind: "add",
       text: "本番は聞く",
@@ -240,32 +247,71 @@ describe("what the main leader is given, and when", () => {
 
   it("is due in a new context, after a compaction and after a change; not again in the same", () => {
     const d = [lesson("a")];
-    const first = memoryCheck(undefined, anAgentId("o"), "s1:0", d);
+    const first = memoryCheck(
+      undefined,
+      anAgentId("o"),
+      { session: sessionId("s1"), compactions: 0 },
+      d,
+    );
     expect(first).toEqual({
       due: "context",
       next: { agentId: "o", session: "s1", compactions: 0, lines: ["a"] },
     });
     expect(
-      memoryCheck(first.next, anAgentId("o"), "s1:0", d).due,
+      memoryCheck(
+        first.next,
+        anAgentId("o"),
+        { session: sessionId("s1"), compactions: 0 },
+        d,
+      ).due,
     ).toBeUndefined();
-    expect(memoryCheck(first.next, anAgentId("o"), "s1:1", d).due).toBe(
-      "compaction",
-    );
-    expect(memoryCheck(first.next, anAgentId("o"), "s2:0", d).due).toBe(
-      "context",
-    );
-    expect(memoryCheck(first.next, anAgentId("p"), "s1:0", d).due).toBe(
-      "context",
-    );
     expect(
-      memoryCheck(first.next, anAgentId("o"), "s1:0", [
-        lesson("a"),
-        lesson("b"),
-      ]),
+      memoryCheck(
+        first.next,
+        anAgentId("o"),
+        { session: sessionId("s1"), compactions: 1 },
+        d,
+      ).due,
+    ).toBe("compaction");
+    expect(
+      memoryCheck(
+        first.next,
+        anAgentId("o"),
+        { session: sessionId("s2"), compactions: 0 },
+        d,
+      ).due,
+    ).toBe("context");
+    expect(
+      memoryCheck(
+        first.next,
+        anAgentId("p"),
+        { session: sessionId("s1"), compactions: 0 },
+        d,
+      ).due,
+    ).toBe("context");
+    expect(
+      memoryCheck(
+        first.next,
+        anAgentId("o"),
+        { session: sessionId("s1"), compactions: 0 },
+        [lesson("a"), lesson("b")],
+      ),
     ).toMatchObject({ due: "changed", held: ["a"] });
     // Given before the session was known: learnt, not due.
-    const early = memoryCheck(undefined, anAgentId("o"), "-:0", d).next;
-    expect(memoryCheck(early, anAgentId("o"), "s1:0", d)).toEqual({
+    const early = memoryCheck(
+      undefined,
+      anAgentId("o"),
+      { compactions: 0 },
+      d,
+    ).next;
+    expect(
+      memoryCheck(
+        early,
+        anAgentId("o"),
+        { session: sessionId("s1"), compactions: 0 },
+        d,
+      ),
+    ).toEqual({
       due: undefined,
       next: { agentId: "o", session: "s1", compactions: 0, lines: ["a"] },
     });

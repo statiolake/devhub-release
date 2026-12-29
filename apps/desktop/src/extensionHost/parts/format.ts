@@ -6,8 +6,9 @@
  * (`main/extensions/uiRunner.ts`).
  */
 
+import { joinPath, selfAndAncestors } from "../../model/pathNames.js";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, sep } from "node:path";
+import { dirname } from "node:path";
 import { compileFunction } from "node:vm";
 
 /** Whether a script is an ES module by its syntax: CommonJS does not parse it. */
@@ -28,10 +29,12 @@ export function hasModuleSyntax(source: string): boolean {
 
 /** The extension's own `package.json` nearest `file`, inside `directory`. */
 function ownPackageJson(file: string, directory: string): string | undefined {
-  for (let at = dirname(file); ; at = dirname(at)) {
-    if (existsSync(`${at}${sep}package.json`)) return `${at}${sep}package.json`;
-    if (at === directory || dirname(at) === at) return undefined;
+  for (const at of selfAndAncestors(dirname(file))) {
+    const own = joinPath(at, "package.json");
+    if (existsSync(own)) return own;
+    if (at === directory) return undefined;
   }
+  return undefined;
 }
 
 /**

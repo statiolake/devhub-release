@@ -18,22 +18,13 @@ import { settled, TestEditor } from "../controller.testKit";
 import { forgetPersonBindings, setPersonBindings } from "../personKeymap";
 import { PreviewWindowsModel } from "./preview";
 import { PreviewWindows, type PreviewWindowPorts } from "./PreviewWindows";
+import { highlightsInJsdom } from "../../../shell/highlight.testKit.js";
 
 beforeAll(() => {
   monacoUnderJsdom();
-  Element.prototype.checkVisibility = () => true;
-  Element.prototype.scrollIntoView = () => undefined;
   Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 10, 10);
   // jsdom has no CSS Custom Highlight API.
-  globalThis.Highlight = class extends Set<Range> {
-    constructor(...ranges: Range[]) {
-      super(ranges);
-    }
-  } as unknown as typeof Highlight;
-  Object.defineProperty(CSS, "highlights", {
-    value: new Map(),
-    configurable: true,
-  });
+  highlightsInJsdom();
 });
 
 // What the page's own waits run on (`settled`); the search is not timed.

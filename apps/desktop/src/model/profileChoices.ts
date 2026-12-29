@@ -14,7 +14,9 @@ import { clockTime, resetsWords } from "./clockTime.js";
 import type { Unusable } from "./orchestratorPurposes.js";
 import {
   NO_PLAN_LIMITS,
+  percentLeft,
   usageShareWords,
+  type UsageReading,
   usageWindowWords,
   windowAt,
 } from "./usage.js";
@@ -38,21 +40,11 @@ export interface AgentProfileChoice {
 export interface ProfileLeft {
   /**
    * What its CLI's plan has left, as the usage readout last read it
-   * (`devhub --tell usage`; nothing is read for this): `windows`, each
-   * plan window's share left (null: not known) and its reset; `none`, the
-   * CLI has no plan limits here (an API key). Absent: not known — nothing
-   * read yet, or a CLI DevHub reads no usage of.
+   * (`devhub --tell usage`; nothing is read for this): its account's own
+   * windows alone. Absent: not known — nothing read yet, or a CLI DevHub
+   * reads no usage of.
    */
-  readonly left?:
-    | {
-        readonly kind: "windows";
-        readonly windows: readonly {
-          readonly window: string;
-          readonly percent: number | null;
-          readonly resetsAt: number | null;
-        }[];
-      }
-    | { readonly kind: "none" };
+  readonly left?: UsageReading;
   /**
    * Why it cannot start a session now, as the purposes' pick and a member's
    * start read it (`purposeUsability`: a window at `[orchestrator]
@@ -74,18 +66,12 @@ export function profileLeftWords(
 ): string | undefined {
   const parts: string[] = [];
   const { left, limited } = read;
-  if (left?.kind === "none") parts.push(NO_PLAN_LIMITS);
+  if (left?.kind === "no_plan_limits") parts.push(NO_PLAN_LIMITS);
   if (left?.kind === "windows")
     for (const one of left.windows) {
-      const { usedPercent, resetsAt } = windowAt(
-        {
-          usedPercent: one.percent === null ? undefined : 100 - one.percent,
-          resetsAt: one.resetsAt ?? undefined,
-        },
-        now,
-      );
+      const { usedPercent, resetsAt } = windowAt(one, now);
       parts.push(
-        `${usageWindowWords(one.window)} 残り ${usageShareWords(usedPercent === undefined ? undefined : 100 - usedPercent)}${resetsAt === undefined ? "" : `（${resetsWords(resetsAt, now)}）`}`,
+        `${usageWindowWords(one)} 残り ${usageShareWords(percentLeft(usedPercent))}${resetsAt === undefined ? "" : `（${resetsWords(resetsAt, now)}）`}`,
       );
     }
   if (

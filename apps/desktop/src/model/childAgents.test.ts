@@ -10,7 +10,7 @@ import { listedAgents, tabOrder } from "./sidebarOrder.js";
 import { agentId, workspaceId, type AgentId } from "./ids.js";
 import { claude, addRunningAgent } from "./agents.testKit.js";
 import { allPanes } from "./layoutShape.js";
-import { pageHeld } from "./pageKinds.js";
+import { pageHeld, type PageName } from "./pageKinds.js";
 import { split } from "./layoutTree.js";
 import { ownSessionMeta, resumedMeta } from "./ownSessions.js";
 import { hydrateModel } from "./stateProjection.js";
@@ -56,7 +56,7 @@ function addFork(model: AppModel, parent: AgentId | undefined = LEADER): void {
 }
 
 /** The Agents with a pane, wherever it is. */
-function placed(model: AppModel): readonly string[] {
+function placed(model: AppModel): readonly PageName[] {
   return model
     .snapshot()
     .workspaces.flatMap((workspace) =>

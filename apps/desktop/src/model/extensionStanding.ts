@@ -5,13 +5,16 @@
 import type { ExtensionState, ExtensionStatus } from "./extensions/status.js";
 import { languageOf } from "./extensions/manifest.js";
 
+/** A press that mends how an extension stands. */
+export type ExtensionNeed = "install" | "allow";
+
 /**
  * What an extension in this state needs before it can run as the settings
  * have it, which is a press of the person's; undefined: no press here helps.
  */
 export function extensionNeeds(
   state: ExtensionState,
-): "install" | "allow" | undefined {
+): ExtensionNeed | undefined {
   switch (state) {
     case "not-installed":
     case "damaged":
@@ -43,6 +46,9 @@ export function extensionInstallWords(
     : `${version} に更新`;
 }
 
+/** The button that allows a version what it asks. */
+export const allowWords = (version: string): string => `${version} を許可`;
+
 /**
  * How a declared, enabled extension does not match what is installed, or
  * `undefined` when it matches: not installed, installed at another tag,
@@ -55,14 +61,14 @@ export function extensionMismatch(row: ExtensionStatus):
   | {
       readonly chip: string;
       readonly action: string;
-      readonly needs: "install" | "allow";
+      readonly needs: ExtensionNeed;
     }
   | undefined {
   const needs = row.enabled ? extensionNeeds(row.state) : undefined;
   if (needs === undefined) return undefined;
   const { version, installedTag } = row;
   if (needs === "allow")
-    return { needs, chip: "許可が必要", action: `${version} を許可` };
+    return { needs, chip: "許可が必要", action: allowWords(version) };
   return {
     needs,
     chip:

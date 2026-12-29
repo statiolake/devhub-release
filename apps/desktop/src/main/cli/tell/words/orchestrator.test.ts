@@ -8,6 +8,7 @@ it("says why saving came by itself in the person's words: whose window, how full
 			autoSaving: {
 				cli: "claude",
 				window: "7-day",
+				durationMinutes: 10080,
 				usedPercent: 81.6,
 				threshold: 80,
 			},

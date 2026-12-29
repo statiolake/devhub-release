@@ -23,6 +23,7 @@ import { Drafts } from "../drafts/drafts.js";
 import type { Notices } from "./notices.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
 import type { CliSession } from "../../model/draft.js";
+import type { SessionMetaKeeper } from "./sessionMetaKeeper.js";
 
 export interface KeptRecordsPorts {
 	/** Where DevHub's state is: `state.json`'s folder. */
@@ -33,7 +34,7 @@ export interface KeptRecordsPorts {
 	readonly heldAgents: () => readonly AgentId[];
 	readonly model: () => AppModel;
 	/** The CLI session an Agent runs, or ran. */
-	readonly sessionOf: (agentId: AgentId) => CliSession | undefined;
+	readonly sessionOf: SessionMetaKeeper["cliSessionOf"];
 	/** Where a file that would not read is said. */
 	readonly notices: Pick<Notices, "fileSaid">;
 }
@@ -110,7 +111,7 @@ function startedOnSessions(model: AppModel): ReadonlyMap<AgentId, CliSession> {
 	return new Map(
 		model.agents.flatMap((agent): [AgentId, CliSession][] => {
 			const cli = agent.profile.kind;
-			const session = resumedSession(cli, agent.profile.args);
+			const session = resumedSession({ kind: cli, args: agent.profile.args });
 			return session === undefined ? [] : [[agent.id, { cli, session }]];
 		}),
 	);

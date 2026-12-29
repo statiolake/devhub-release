@@ -4,6 +4,16 @@ import type { BrowserTabId } from "./browserTabId.js";
 import type { BrowserContainer } from "./browserContainer.js";
 import type { FindStatus } from "./find.js";
 
+/** A web page, as a list says it. */
+export interface PageAddress {
+  readonly url: string;
+  readonly title: string;
+}
+
+/** What a web page is called: its title, or its address while it has none. */
+export const pageName = (page: PageAddress): string =>
+  page.title === "" ? page.url : page.title;
+
 /** Who has it: an Agent, or the person (they took over, or were asked). */
 export type BrowserHolder = "agent" | "person";
 
@@ -38,6 +48,17 @@ export type PageDialogType =
   | "beforeunload"
   | "resend";
 
+/** What a page's dialog asks: main holds it, and the pane's question draws it. */
+export interface PageDialogAsk {
+  readonly type: PageDialogType;
+  /** The page's words (none for `beforeunload` and `resend`). */
+  readonly message: string;
+  /** What a `prompt`'s field holds at first. */
+  readonly defaultText?: string;
+  /** The site that asks: the origin of the frame that opened it, else its address. */
+  readonly site: string;
+}
+
 /**
  * Why a tab's page shows nothing (`docs/browser.md`). Electron draws neither
  * case itself — a failed navigation leaves an empty white document, a
@@ -67,10 +88,8 @@ export type PageProblem =
  * One tab of a Workspace's browser, as its page host's strip draws it
  * (`docs/browser.md`).
  */
-export interface ShownTab {
+export interface ShownTab extends PageAddress {
   readonly id: BrowserTabId;
-  readonly title: string;
-  readonly url: string;
   readonly loading: boolean;
   readonly canGoBack: boolean;
   readonly canGoForward: boolean;
@@ -105,4 +124,25 @@ export interface ShownBrowser {
   readonly activeTab?: BrowserTabId;
   /** Whether an element of the tab in front is being picked. */
   readonly comments?: { readonly picking: boolean };
+}
+
+/** Electron's words for a renderer that went, and `closed`, as a phrase. */
+const PAGE_GONE: Readonly<Record<string, string>> = {
+  closed: "閉じた",
+  "clean-exit": "終了した",
+  "abnormal-exit": "異常終了した",
+  crashed: "クラッシュした",
+  killed: "強制終了された",
+  oom: "メモリ不足で終了した",
+  "launch-failed": "起動できなかった",
+  "integrity-failure": "コードの整合性チェックに失敗して終了した",
+  "memory-eviction": "メモリを空けるために終了された",
+};
+
+/**
+ * How a page went, for a sentence that ends with it: `閉じた`,
+ * `クラッシュした`; a reason DevHub has no words for is named as it came.
+ */
+export function pageGoneWords(reason: string): string {
+  return PAGE_GONE[reason] ?? `なくなった (${reason})`;
 }

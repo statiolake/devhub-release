@@ -3,6 +3,7 @@
  * which nothing under test reads.
  */
 
+import { parseNodeRef, type NodeRef, type NodeText } from "./plan.js";
 import type { AttachmentId } from "../ipc/terminal.js";
 import type { WebSessionId } from "../main/web/webSessions.js";
 import type { BrowserTabId } from "./browserTabId.js";
@@ -22,3 +23,8 @@ export const anAttachmentId = (raw: string): AttachmentId =>
   raw as AttachmentId;
 export const aWebSessionId = (raw: string): WebSessionId => raw as WebSessionId;
 export const aBrowserTabId = (raw: number): BrowserTabId => raw as BrowserTabId;
+
+/** The node of the plan `text` names. */
+export function aNode(text: NodeText): NodeRef {
+  return parseNodeRef(text)!;
+}

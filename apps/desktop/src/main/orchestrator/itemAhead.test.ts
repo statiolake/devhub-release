@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { knownItem, checksOf, pullState } from "../../model/github.testKit.js";
 import type { KnownItem, PullSummary } from "../../model/github.js";
-import type { ItemKnown } from "../shell/githubItemKeeper.js";
+import type { ItemKnown, DatedPart } from "../shell/githubItemKeeper.js";
 import type { PullReading } from "./githubReading.js";
-import { itemAhead, type DatedReading } from "./itemAhead.js";
+import { itemAhead } from "./itemAhead.js";
 
 const ASKED = 1_000;
 
@@ -16,7 +16,7 @@ const ITEM = knownItem("https://github.com/acme/app/pull/9", {
 });
 
 const over = (known: ItemKnown, item: KnownItem = ITEM, askedAt = ASKED) =>
-	itemAhead({ read: item, askedAt }, undefined, known);
+	itemAhead({ said: item, at: askedAt }, undefined, known);
 
 const summary = (
 	at: number,
@@ -83,9 +83,9 @@ describe("a pull request's details laid over it", () => {
 	const details = (
 		askedAt: number,
 		state: KnownItem["state"] = "open",
-	): DatedReading<PullReading> => ({
-		read: { nodeId: ITEM.nodeId, item: ITEM, state, pull: PULL },
-		askedAt,
+	): DatedPart<PullReading> => ({
+		said: { nodeId: ITEM.nodeId, item: ITEM, state, pull: PULL },
+		at: askedAt,
 	});
 	const said = (over: Partial<PullSummary> = {}): PullSummary => ({
 		conversations: { unresolved: 3, uncounted: 0 },
@@ -95,17 +95,14 @@ describe("a pull request's details laid over it", () => {
 		...over,
 	});
 	const ahead = (one: PullSummary) =>
-		itemAhead({ read: ITEM, askedAt: ASKED }, details(ASKED), {
+		itemAhead({ said: ITEM, at: ASKED }, details(ASKED), {
 			pull: { at: ASKED + 1, said: one },
 		}).pull;
 
 	it("say its state where they were asked no earlier than it, and nothing newer is known", () => {
 		const state = (askedAt: number, known: ItemKnown = {}) =>
-			itemAhead(
-				{ read: ITEM, askedAt: ASKED },
-				details(askedAt, "closed"),
-				known,
-			).state;
+			itemAhead({ said: ITEM, at: ASKED }, details(askedAt, "closed"), known)
+				.state;
 		expect(state(ASKED + 5)).toBe("closed");
 		expect(state(ASKED - 5)).toBe("draft");
 		expect(state(ASKED + 5, summary(ASKED + 3, "open"))).toBe("closed");

@@ -3,12 +3,14 @@
  * doing.
  */
 
+import { turnReadable } from "../../../../model/turns.js";
+import { RECHECK_TAKES } from "../../../../model/ruleCards.js";
 import { byName } from "../../../../model/nameOrder.js";
 import { leaderRunningWords } from "../../../../model/orchestratorLaunch.js";
 import { escalationRef } from "../../../../model/raised.js";
 import type { Agent } from "../../../../model/agent.js";
 import { dateTime, timeOfDay } from "../../../../model/clockTime.js";
-import type { TellPorts, TellAnswer } from "../ports.js";
+import type { TellPorts, TellClock, TellAnswer } from "../ports.js";
 import type { VerbTable, TellCall } from "../call.js";
 import {
 	modeLine,
@@ -22,6 +24,7 @@ import { refuseMissing } from "../missing.js";
 import { openAgent } from "../agents.js";
 import { countsWords } from "../words/plan.js";
 import { byState } from "../../../../model/taskState.js";
+import { nameAndId } from "../../../../model/idNames.js";
 
 const DROPPED = "を捨てました (マスターが捨てたと記録しました)。";
 
@@ -32,6 +35,7 @@ type Ports = Pick<
 
 export function orchestratorVerbs(
 	ports: Ports,
+	clock: TellClock,
 	agents: VerbTable<"agent-stop" | "agent-restart">,
 ): VerbTable<
 	| "orchestrator-start"
@@ -52,7 +56,7 @@ export function orchestratorVerbs(
 > {
 	return {
 		"orchestrator-start": (command) => startOrchestrator(ports, command),
-		"orchestrator-status": () => orchestratorStatus(ports),
+		"orchestrator-status": () => orchestratorStatus(ports, clock),
 		"orchestrator-stop": (_command, call) =>
 			agents["agent-stop"](
 				{
@@ -72,9 +76,8 @@ export function orchestratorVerbs(
 		"orchestrator-pause": () => {
 			ports.orchestrator.modes.setMode("off");
 			return {
-				message:
-					"Orchestrator を止めました。届くのはマスターの言葉だけで、ほかは取っておかずに捨てます。GitHub は読み続けるので、ボードは最新のままです。orchestrator mode full (または保存、resume) で再開でき、最初のパスでいま成り立っていることを伝えます。",
-				data: { paused: true, mode: "off" },
+				message: `Orchestrator を止めました。${modeLine(ports.orchestrator.modes)}再開は orchestrator resume か orchestrator mode full です。`,
+				data: modeJson(ports.orchestrator.modes.mode),
 			};
 		},
 		"orchestrator-mode-show": () => modeAnswer(ports),
@@ -86,7 +89,7 @@ export function orchestratorVerbs(
 			ports.orchestrator.modes.setMode("full");
 			return {
 				message: "リーダーへのイベントをまた配信します。",
-				data: { paused: false, mode: "full" },
+				data: modeJson(ports.orchestrator.modes.mode),
 			};
 		},
 		"orchestrator-recheck": () => {
@@ -94,7 +97,7 @@ export function orchestratorVerbs(
 			return {
 				message: [
 					withdrawn.length === 0
-						? "エージェントが自分の言葉で上げた開いているエスカレーションはないので、何も取り下げていません。"
+						? `開いているものに${RECHECK_TAKES}はないので、何も取り下げていません。`
 						: `取り下げ、上げたエージェントそれぞれに見直すよう伝えました: ${withdrawn.map((id) => escalationRef(id)).join(", ")}。`,
 					reviewed
 						? "計画の見直しを送りました。"
@@ -119,7 +122,7 @@ export function orchestratorVerbs(
 						: forks
 								.map(
 									(one) =>
-										`${one.key} ${one.state}${one.person === true ? " (マスターの言葉)" : ""}${one.model === undefined ? "" : ` (model ${one.model})`} ${one.label}${one.held === undefined ? "" : ` — waiting: ${forkWaitEnglish(one.held)}`}${one.failure === undefined ? "" : ` — ${one.failure.message}${one.dropped === true ? " (dropped)" : one.routed === true ? " (メインのリーダーが扱います)" : ""}`}`,
+										`${one.key} ${one.state}${one.person === true ? " (マスターの言葉)" : ""}${one.model === undefined ? "" : ` (model ${one.model})`} ${one.label}${one.state === "queued" ? ` — waiting: ${forkWaitEnglish(one.held)}` : one.state === "failed" ? ` — ${one.failure.message}` : ""}`,
 								)
 								.join("\n"),
 					...(chosen.length === 0
@@ -128,7 +131,13 @@ export function orchestratorVerbs(
 								`decoys chosen: ${chosen.map(([key, count]) => `${key} ×${String(count)}`).join(", ")}`,
 							]),
 				].join("\n"),
-				data: { forks, decoys },
+				data: {
+					forks: forks.map((one) =>
+						// Printed of a failed one: a routed one is not listed.
+						one.state === "failed" ? { ...one, routed: false } : one,
+					),
+					decoys,
+				},
 			};
 		},
 		"orchestrator-forks-stop": (command) => {
@@ -246,7 +255,7 @@ function timerList(ports: Ports): TellAnswer {
 	};
 }
 
-function orchestratorStatus(ports: Ports): TellAnswer {
+function orchestratorStatus(ports: Ports, clock: TellClock): TellAnswer {
 	const board = ports.orchestrator.board.wire();
 	const github = ports.orchestratorRow.github();
 	const mode = ports.orchestrator.modes;
@@ -260,10 +269,10 @@ function orchestratorStatus(ports: Ports): TellAnswer {
 		message: [
 			agent === undefined
 				? "リーダーは動いていません。"
-				: `orchestrator: ${agent.name} (${agent.id}), ${status}${agent.presentation === "gui" ? "" : ", terminal"}`,
+				: `orchestrator: ${nameAndId(agent.name, agent.id)}, ${status}${turnReadable(agent) ? "" : ", terminal"}`,
 			`tasks: ${countsWords(board)}`,
 			modeLine(mode),
-			githubPollingLine(github, leader),
+			githubPollingLine(github, leader, clock.now()),
 		].join("\n"),
 		data: {
 			agentId: agent?.id ?? null,

@@ -9,6 +9,7 @@
  * survive a window close, a Workspace switch, and a restart.
  */
 
+import { isOneOf } from "../../model/oneOf.js";
 import type { PtyId } from "../../model/ptyId.js";
 import { failureText } from "../../model/failure.js";
 import type { MachineId } from "../../model/machineId.js";
@@ -26,11 +27,13 @@ import {
 	CancellationToken,
 	PortFailure,
 	type TerminalTarget,
+	NOT_REACHABLE,
 } from "./ports.js";
 import type { TmuxTerminalRuntime } from "./tmux.js";
 import { ptyName } from "../pty/tmux/names.js";
 import { machineStreamKey } from "./machineWatch.js";
-import type { PtyViewSpec } from "../ptyHost/protocol.js";
+import type { ViewOpenSpec } from "../ptyHost/protocol.js";
+import type { PaneTerminals } from "../shell/paneTerminals.js";
 
 /**
  * A runtime failure as the view sees it.
@@ -54,13 +57,9 @@ export function terminalFailureFromPort(failure: unknown): TerminalFailure {
 	// it names the executable and the search, which is what the code alone
 	// cannot say.
 	const options = { cause: failure, summary: failure.reason?.shown };
+	if (isOneOf(NOT_REACHABLE, failure.code))
+		return new TerminalFailure("runtime_unavailable", options);
 	switch (failure.code) {
-		// A socket tmux cannot use is the runtime not being reachable, and the
-		// reason — which socket, and why — is the summary.
-		case "unavailable":
-		case "socket_path_too_long":
-		case "socket_unusable":
-			return new TerminalFailure("runtime_unavailable", options);
 		// Not "unavailable". A command that ran out of its budget says nothing
 		// about whether the runtime is there — it is usually there and busy —
 		// and a reader told the runtime is unavailable goes looking for a tmux
@@ -105,15 +104,13 @@ export interface TerminalSurfacesOptions {
 	 * True for a PTY made that way which nothing has drawn yet: it is
 	 * running and the target's Workspace's, and is not looked up again.
 	 */
-	readonly made?: (target: TerminalTarget) => Promise<boolean>;
+	readonly made?: PaneTerminals["made"];
 }
 
 export class TerminalSurfaces {
-	private readonly runtimeFor: (
-		machine: MachineId,
-	) => Promise<TmuxTerminalRuntime>;
+	private readonly runtimeFor: TerminalSurfacesOptions["runtimeFor"];
 	private readonly attachments: AttachmentManager;
-	private readonly made: (target: TerminalTarget) => Promise<boolean>;
+	private readonly made: PaneTerminals["made"];
 
 	constructor(options: TerminalSurfacesOptions) {
 		this.runtimeFor = options.runtimeFor;
@@ -151,10 +148,7 @@ export class TerminalSurfaces {
 				target: request.target,
 				plan: (launch) => runtime.ptyPlan(launch),
 				route: request.route,
-				file: client.file,
-				args: client.args,
-				cwd: client.cwd,
-				environment: client.env,
+				client,
 				size: request.size,
 				pool: view.pool,
 				pty: view.pty,
@@ -167,26 +161,6 @@ export class TerminalSurfaces {
 			throw refused;
 		} finally {
 			permit.release();
-		}
-	}
-
-	/**
-	 * Whether `target`'s PTY is running now. A view that ended on its own
-	 * (`onEndedByItself`) asks this to tell a program that ended from a
-	 * page that let go.
-	 */
-	async sessionExists(
-		target: TerminalTarget,
-		cancel = new CancellationToken(),
-	): Promise<boolean> {
-		const runtime = await this.runtimeFor(target.machine);
-		const id = ptyIdOf(target);
-		try {
-			return (await runtime.ptyList(cancel)).some(
-				(window) => window.id === id && window.exited === undefined,
-			);
-		} catch (failure: unknown) {
-			throw terminalFailureFromPort(failure);
 		}
 	}
 
@@ -221,7 +195,7 @@ async function ptyViewOf(
 	target: TerminalTarget,
 	cancel: CancellationToken,
 	here: boolean,
-): Promise<{ readonly pool: string; readonly pty: PtyViewSpec }> {
+): Promise<Pick<ViewOpenSpec, "pool" | "pty">> {
 	const id = ptyIdOf(target);
 	// One the layout made a moment ago for this very pane is running and
 	// this Workspace's: it said so (`made`), and the server is not asked.

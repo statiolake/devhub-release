@@ -6,7 +6,6 @@
 
 import {
 	readFile,
-	chmod,
 	mkdir,
 	mkdtemp,
 	rm,
@@ -38,48 +37,28 @@ import {
 	containerTerminalText,
 	readContainerTerminal,
 } from "../terminal/containerTerminal.js";
+import {
+	type FakeContainer,
+	fakeContainers,
+	fakeDocker,
+} from "../runtime/fakeDocker.fixture.js";
+
+/** What can be attached to from a folder that has no container yet, but for what is `given`. */
+function attachable(
+	runtime: Parameters<typeof listAttachable>[0],
+	given: Partial<Parameters<typeof listAttachable>[1]> = {},
+) {
+	return listAttachable(runtime, {
+		folder: folder,
+		home: undefined,
+		current: undefined,
+		...given,
+	});
+}
 
 const A = "a".repeat(64);
 const B = "b".repeat(64);
 const C = "c".repeat(64);
-
-const SCRIPT = (state: string) => `#!/bin/sh
-state='${state}'
-printf '%s\\n' "$*" >> "$state/log"
-if [ -f "$state/down" ]; then
-  echo 'failed to connect to the docker API at unix:///var/run/docker.sock' >&2
-  exit 1
-fi
-command="$1"; shift
-case "$command" in
-  ps)
-    case "$*" in *--all*) cat "$state/psall" 2>/dev/null;; *) cat "$state/ps" 2>/dev/null;; esac
-    exit 0;;
-  inspect)
-    shift 2
-    printf '['
-    sep=''
-    for id in "$@"; do
-      [ -f "$state/inspect-$id.json" ] || { echo "Error response from daemon: No such container: $id" >&2; exit 1; }
-      printf '%s' "$sep"; cat "$state/inspect-$id.json"; sep=','
-    done
-    printf ']'
-    exit 0;;
-esac
-echo "fake docker: no $command" >&2
-exit 2
-`;
-
-interface Fake {
-	readonly id: string;
-	readonly name: string;
-	readonly labels?: Record<string, string>;
-	readonly mounts?: readonly {
-		Type: string;
-		Source: string;
-		Destination: string;
-	}[];
-}
 
 let state: string;
 let folder: string;
@@ -91,39 +70,20 @@ beforeEach(async () => {
 	state = realpathSync(state);
 	folder = join(state, "src", "app");
 	await mkdir(folder, { recursive: true });
-	const program = join(state, "docker");
-	await writeFile(program, SCRIPT(state), { mode: 0o755 });
-	await chmod(program, 0o755);
-	docker = new DockerOnMachine(new LocalRuntime(), program);
+	docker = new DockerOnMachine(
+		new LocalRuntime(),
+		(await fakeDocker(state)).docker,
+	);
 });
 afterEach(async () => {
 	await rm(state, { recursive: true, force: true });
 });
 
-async function fake(
-	running: readonly Fake[],
-	all: readonly Fake[] = running,
-	filtered: readonly Fake[] = running,
-): Promise<void> {
-	const rows = (list: readonly Fake[]) =>
-		list
-			.map((each) => `${JSON.stringify({ ID: each.id, Names: each.name })}\n`)
-			.join("");
-	await writeFile(join(state, "ps"), rows(running));
-	await writeFile(join(state, "psall"), rows(filtered));
-	for (const each of new Set([...running, ...all])) {
-		await writeFile(
-			join(state, `inspect-${each.id}.json`),
-			JSON.stringify({
-				Id: each.id,
-				Name: `/${each.name}`,
-				State: { Status: "running", Running: true, Paused: false },
-				Config: { User: "", Labels: each.labels ?? {} },
-				Mounts: each.mounts ?? [],
-			}),
-		);
-	}
-}
+const fake = (
+	running: readonly FakeContainer[],
+	all: readonly FakeContainer[] = running,
+	evenStopped: readonly FakeContainer[] = running,
+) => fakeContainers(state, running, [...running, ...all], evenStopped);
 
 const bind = (source: string, destination = "/workspace") => ({
 	Type: "bind",
@@ -138,15 +98,11 @@ describe("the containers a Workspace could attach", () => {
 			{ id: B, name: "exact", mounts: [bind(folder)] },
 			{ id: C, name: "ancestor", mounts: [bind(state)] },
 		]);
-		const choices = await listAttachable(docker, {
-			folder,
-			home: state,
-			current: undefined,
-		});
+		const choices = await attachable(docker, { home: state });
 		expect(choices.map((choice) => [choice.name, choice.unavailable])).toEqual([
 			["exact", undefined],
 			["ancestor", undefined],
-			["elsewhere", "mounts nothing of ~/src/app"],
+			["elsewhere", "~/src/app をマウントしていません"],
 		]);
 	});
 
@@ -154,11 +110,7 @@ describe("the containers a Workspace could attach", () => {
 		const link = join(state, "link");
 		await symlink(state, link);
 		await fake([{ id: A, name: "linked", mounts: [bind(link)] }]);
-		const [choice] = await listAttachable(docker, {
-			folder,
-			home: undefined,
-			current: undefined,
-		});
+		const [choice] = await attachable(docker);
 		expect(choice?.unavailable).toBeUndefined();
 	});
 
@@ -174,38 +126,26 @@ describe("the containers a Workspace could attach", () => {
 				mounts: [bind(folder)],
 			},
 		]);
-		const [choice] = await listAttachable(docker, {
-			folder,
-			home: undefined,
+		const [choice] = await attachable(docker, {
 			current: containerAttachment({
 				ref: { by: "compose", project: "stack", service: "web" },
 			}),
 		});
 		expect(choice?.attached).toBe(true);
 		expect(choiceDetail(choice!)).toBe(
-			`attached · Compose stack/web · ${A.slice(0, 12)}`,
+			`接続中 · Compose stack/web · ${A.slice(0, 12)}`,
 		);
 	});
 
 	it("lists nothing when nothing runs, without inspecting", async () => {
 		await fake([]);
-		expect(
-			await listAttachable(docker, {
-				folder,
-				home: undefined,
-				current: undefined,
-			}),
-		).toEqual([]);
+		expect(await attachable(docker)).toEqual([]);
 	});
 
 	it("says a daemon that does not answer, and never lists nothing for it", async () => {
 		await fake([]);
 		await writeFile(join(state, "down"), "");
-		const failure = await listAttachable(docker, {
-			folder,
-			home: undefined,
-			current: undefined,
-		}).catch((caught: unknown) => caught);
+		const failure = await attachable(docker).catch((caught: unknown) => caught);
 		expect(failure).toMatchObject({
 			code: "unavailable",
 			reason: {
@@ -222,9 +162,7 @@ describe("the containers a Workspace could attach", () => {
 	it("fails when a container vanishes between ps and inspect, rather than dropping it", async () => {
 		await fake([{ id: A, name: "gone", mounts: [bind(folder)] }]);
 		await rm(join(state, `inspect-${A}.json`));
-		await expect(
-			listAttachable(docker, { folder, home: undefined, current: undefined }),
-		).rejects.toThrow(/No such container/u);
+		await expect(attachable(docker)).rejects.toThrow(/No such container/u);
 	});
 });
 
@@ -276,11 +214,7 @@ describe("the ref a chosen container is attached by", () => {
 			mounts: [bind(folder)],
 		};
 		await fake([dev]);
-		const [listed] = await listAttachable(docker, {
-			folder,
-			home: undefined,
-			current: undefined,
-		});
+		const [listed] = await attachable(docker);
 		expect(listed?.refs).toEqual([{ by: "devcontainer", configFile: config }]);
 		expect(choiceDetail(listed!)).toBe(`dev container · ${A.slice(0, 12)}`);
 		expect(await refFor(docker, listed!, folder)).toEqual({
@@ -288,9 +222,8 @@ describe("the ref a chosen container is attached by", () => {
 			configFile: config,
 		});
 		// Another folder's dev container is not this folder's.
-		const [other] = await listAttachable(docker, {
+		const [other] = await attachable(docker, {
 			folder: join(state, "src"),
-			home: undefined,
 			current: containerAttachment({
 				ref: { by: "devcontainer", configFile: config },
 			}),
@@ -506,13 +439,13 @@ describe("the container terminal's command", () => {
 			folder,
 			home: undefined,
 		});
-		expect(window.name).toBe("container app");
+		expect(window.title).toBe("container app");
 		// Only what docker reads, and none of the rest of the environment.
 		expect(window.env).toEqual({
 			DOCKER_HOST: "ssh://me@box",
 			DOCKER_CONTEXT: "colima",
 		});
-		expect(window.argv.slice(0, 10)).toEqual([
+		expect(window.command.slice(0, 10)).toEqual([
 			docker.program,
 			"exec",
 			"-it",

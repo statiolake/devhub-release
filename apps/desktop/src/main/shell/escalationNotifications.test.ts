@@ -35,11 +35,11 @@ const sent: EscalationNotification[] = [];
 /** What an escalation has recorded in each state. */
 const RECORDED: Readonly<Record<State, Partial<Escalation>>> = {
 	open: {},
-	draft: { draft: { since: 0 } },
-	screening: { screening: { since: 0 } },
-	answered: { answer: { at: 0 } },
+	draft: { draft: {} },
+	screening: { screening: {} },
+	answered: { answer: { at: 0, markdown: "" } },
 	withdrawn: { withdrawn: { at: 0 } },
-} as unknown as Record<State, Partial<Escalation>>;
+};
 
 function escalation(
 	id: EscalationId,
@@ -56,7 +56,7 @@ function escalation(
 		kind: "question",
 		createdAt: 0,
 		...RECORDED[state],
-	} as unknown as Escalation;
+	};
 	expect(escalationState(one)).toBe(state);
 	return one;
 }

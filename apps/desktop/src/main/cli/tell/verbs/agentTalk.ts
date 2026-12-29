@@ -3,6 +3,7 @@
  * and what it asks (`requests`, `answer`, `forward`).
  */
 
+import { standing } from "../../../standing.js";
 import {
 	PRESS_GOES_TO_THE_CLI,
 	seeItsRequests,
@@ -16,16 +17,15 @@ import { openAgent } from "../agents.js";
 import { escalationTold } from "../../../orchestrator/boardWire.js";
 import { escalationRef } from "../../../../model/raised.js";
 import type { Agent } from "../../../../model/agent.js";
-import { permissionMarks } from "../../../../model/condition.js";
+import { entryId } from "../../../../model/conversation.js";
 import {
-	LOOP_STOP_LINE,
 	loopFacts,
 	loopStatusWords,
 	type LoopRequest,
 	liveLoop,
 } from "../../../../model/agentLoop.js";
-import type { TellPorts, TellAnswer } from "../ports.js";
-import { type TellConversation } from "../conversation.js";
+import type { TellPorts, TellClock, TellAnswer } from "../ports.js";
+import type { TellConversation } from "../conversation.js";
 import type { TellMemory } from "../memory.js";
 import type { VerbTable, TellCall } from "../call.js";
 import { Refusal } from "../../../../model/refusal.js";
@@ -55,7 +55,14 @@ import {
 import type { PendingRequest } from "../../../../model/conversation.js";
 import { grantToggleName } from "../../../../model/commands.js";
 import { askAgentsRefusal, mayAskAside } from "../../../../model/grants.js";
-import { permitOver } from "../othersAgents.js";
+import { permitOverAgent } from "../othersAgents.js";
+import {
+	PAUSE_LABEL,
+	RESUME_LABEL,
+	STANDING_NAMES,
+} from "../../../../model/ongoingWork.js";
+import { LOOP_STOP_LINE } from "../../../../model/agentLoopForAgents.js";
+import { PERMISSION_ASKED } from "../../../../model/requestChoices.js";
 
 type Ports = Pick<
 	TellPorts,
@@ -70,6 +77,7 @@ type Ports = Pick<
 
 export function agentTalkVerbs(
 	ports: Ports,
+	clock: TellClock,
 	memory: TellMemory,
 ): VerbTable<
 	| "agent-read"
@@ -101,7 +109,7 @@ export function agentTalkVerbs(
 		"agent-ask": (command, call) =>
 			ask(ports, call, command.agent, command.text),
 		"agent-goal": (command, call) => goal(ports, call, command),
-		"agent-loop": (command, call) => loop(ports, call, command),
+		"agent-loop": (command, call) => loop(ports, clock, call, command),
 		"agent-requests": (command, call) =>
 			requests(ports, memory, call, command.agent),
 		"agent-answer": (command, call) => answer(ports, call, command),
@@ -124,10 +132,9 @@ async function guiConversation(
 	ports: Ports,
 	agent: Agent,
 ): Promise<TellConversation> {
-	const conversation =
-		agent.presentation === "gui"
-			? await ports.conversation(agent.id)
-			: undefined;
+	const conversation = turnReadable(agent)
+		? await ports.conversation(agent.id)
+		: undefined;
 	if (!conversation)
 		throw new Refusal(
 			`${agent.name} はターミナルのエージェントです。ここから会話を読んだり答えたりできるのは GUI エージェントだけです。`,
@@ -145,7 +152,15 @@ async function read(
 	full = false,
 ): Promise<TellAnswer> {
 	const agent = call.agent(name);
-	const conversation = await guiConversation(ports, agent);
+	const conversation = await guiConversation(ports, agent).catch(
+		(error: unknown) => {
+			// The refusal says it: `wait --any` does not owe it again.
+			memory.mark(callerKey(call.caller), agent.id, {
+				failure: failureKey(agent, undefined),
+			});
+			throw error;
+		},
+	);
 	const entries = conversation.entries();
 	let from = Math.max(0, entries.length - (last ?? DEFAULT_READ_LAST));
 	if (since !== undefined) {
@@ -155,7 +170,10 @@ async function read(
 		if (last !== undefined) from = Math.max(from, entries.length - last);
 	}
 	const shown = entries.slice(from);
-	const cursor = entries.at(-1)?.id ?? since ?? "";
+	// With no entries (its past is still being read back), the one typed stands.
+	const readTo =
+		entries.at(-1)?.id ?? (since === undefined ? undefined : entryId(since));
+	const cursor = readTo ?? "";
 	const views = shown.map((entry) => ({
 		entry,
 		view: entryView(entry, full, agent.id),
@@ -167,7 +185,7 @@ async function read(
 	const { status } = ports.drawn(agent);
 	// Read to the end: what `wait --any` owes this caller is what came after.
 	memory.mark(callerKey(call.caller), agent.id, {
-		cursor: entries.at(-1)?.id ?? since,
+		...(readTo === undefined ? {} : { cursor: readTo }),
 		requests: new Set(conversation.requests().map((request) => request.id)),
 		failure: failureKey(agent, conversation),
 	});
@@ -277,11 +295,14 @@ async function send(
 		conversation.turn() === "running"
 	)
 		await conversation.interrupt();
-	// Read before it is sent: words sent to an idle agent start a turn at once.
-	const queued = conversation.turn() === "running";
-	await conversation.submit(call.bySpeaker(text, agent.id));
+	const queued =
+		(await conversation.submit(call.bySpeaker(text, agent.id))) === "waits";
+	const held =
+		conversation.turn() === "running"
+			? "番が終わるまで保留"
+			: "受け取れるようになりしだい届きます";
 	return {
-		message: `${agent.name} に送りました${queued ? " (番が終わるまで保留)" : ""}。`,
+		message: `${agent.name} に送りました${queued ? ` (${held})` : ""}。`,
 		data: { agentId: agent.id, queued },
 	};
 }
@@ -293,10 +314,10 @@ async function interrupt(
 ): Promise<TellAnswer> {
 	const agent = call.agent(name);
 	const conversation = await guiConversation(ports, agent);
-	await permitOver(
+	await permitOverAgent(
 		ports,
 		call,
-		[agent],
+		agent,
 		(names) => `エージェント${names}のいまの番を止める`,
 	);
 	await conversation.interrupt();
@@ -387,12 +408,12 @@ async function goal(
 		);
 	const refused = goalRefused(request, controls);
 	if (refused !== undefined) throw new Refusal(refused);
-	await permitOver(
+	await permitOverAgent(
 		ports,
 		call,
-		[agent],
+		agent,
 		(names) =>
-			`エージェント${names}の目標を${request.action === "set" ? `決める: ${request.objective}` : request.action === "clear" ? "外す" : request.action === "pause" ? "一時停止する" : "再開する"}`,
+			`エージェント${names}の${STANDING_NAMES.goal}を${request.action === "set" ? `決める: ${request.objective}` : request.action === "clear" ? "外す" : `${request.action === "pause" ? PAUSE_LABEL : RESUME_LABEL}する`}`,
 	);
 	await conversation.goal(request);
 	return {
@@ -401,7 +422,7 @@ async function goal(
 				? `${agent.name} に目標を伝えました。`
 				: request.action === "clear"
 					? `${agent.name} の目標を外すよう伝えました。`
-					: `${agent.name} の目標を${request.action === "pause" ? "一時停止" : "再開"}するよう伝えました。`,
+					: `${agent.name} の${STANDING_NAMES.goal}を${request.action === "pause" ? PAUSE_LABEL : RESUME_LABEL}するよう伝えました。`,
 		data: { agentId: agent.id, goal: conversation.goalNow() ?? null },
 	};
 }
@@ -412,6 +433,7 @@ async function goal(
  */
 async function loop(
 	ports: Ports,
+	clock: TellClock,
 	call: TellCall,
 	command: Extract<TellCommand, { verb: "agent-loop" }>,
 ): Promise<TellAnswer> {
@@ -435,10 +457,10 @@ async function loop(
 				? { action: "next", every: command.every! }
 				: { action: command.action };
 	const conversation = await guiConversation(ports, agent);
-	await permitOver(
+	await permitOverAgent(
 		ports,
 		call,
-		[agent],
+		agent,
 		(names) =>
 			`エージェント${names}の繰り返しを${request.action === "set" ? `決める: ${request.instruction}` : "変える"}`,
 	);
@@ -455,7 +477,7 @@ async function loop(
 		message:
 			liveLoop(now) === undefined || now === undefined
 				? `${agent.name} の繰り返しを止めました。`
-				: `${agent.name} の繰り返し: ${loopStatusWords(now)} · ${loopFacts(now, Date.now())}。止めるには ${own ? LOOP_STOP_LINE : `devhub --tell agent loop ${agent.id} stop`}。`,
+				: `${agent.name} の繰り返し: ${loopStatusWords(now)} · ${loopFacts(now, clock.now())}。止めるには ${own ? LOOP_STOP_LINE : `devhub --tell agent loop ${agent.id} stop`}。`,
 		data: { agentId: agent.id, loop: now ?? null },
 	};
 }
@@ -493,13 +515,19 @@ async function answer(
 		`エージェントは自分の問いに答えられません。答えるのはマスターかほかのエージェントです。${caller === undefined ? "" : openedTerminalNote(caller)}`,
 	);
 	const conversation = await guiConversation(ports, agent);
-	const request = conversation
-		.requests()
-		.find((each) => each.id === command.request);
-	if (!request)
-		throw new Refusal(
-			`${agent.name} に開いている依頼 ${command.request} はありません。${seeItsRequests(agent.id)}`,
-		);
+	// Answered elsewhere, or taken back by its CLI, while the person was asked:
+	// refused as one that was never there.
+	const asked = standing(() => {
+		const open = conversation
+			.requests()
+			.find((each) => each.id === command.request);
+		if (open === undefined)
+			throw new Refusal(
+				`${agent.name} に開いている依頼 ${command.request} はありません。${seeItsRequests(agent.id)}`,
+			);
+		return open;
+	});
+	const request = asked.look();
 	if (request.subject.kind !== "question")
 		return answerPermission(ports, call, command, agent, conversation, request);
 	// The orchestrator is the person's stand-in: its
@@ -512,11 +540,13 @@ async function answer(
 		command.questions ?? partsOfLoose(questions, command.options, command.text),
 		note,
 	);
-	await permitOver(
-		ports,
-		call,
-		[agent],
-		(names) => `エージェント${names}の質問に、あなたの代わりに答える`,
+	asked.after(
+		await permitOverAgent(
+			ports,
+			call,
+			agent,
+			(names) => `エージェント${names}の質問に、あなたの代わりに答える`,
+		),
 	);
 	await conversation.answer(request.id, answer);
 	return {
@@ -549,19 +579,19 @@ async function answerPermission(
 		);
 	if (call.who() !== "leader")
 		throw new Refusal(
-			`依頼 ${command.request} は許可の確認です。ツールを実行してよいかはマスターが決めます。マスターが DevHub の上げたエスカレーションでボタンを押すと、DevHub がそのまま渡します。`,
+			`依頼 ${command.request} は${PERMISSION_ASKED}です。ツールを実行してよいかはマスターが決めます。マスターが DevHub の上げたエスカレーションでボタンを押すと、DevHub がそのまま渡します。`,
 		);
-	const answered = promptAnswered(
-		ports.orchestrator.escalations.all(),
-		permissionMarks(agent.id, request.id),
-	);
+	const answered = promptAnswered(ports.orchestrator.escalations.all(), {
+		agentId: agent.id,
+		request: request.id,
+	});
 	if (answered === undefined)
 		throw new Refusal(
-			`${agent.name} の許可の確認 ${request.id} にマスターはまだ答えていません。そのままにしてください。待つ間 DevHub がマスターに上げます (メンバーのタスクで、その枠が埋まっていればそのための追跡タスクで)。${PRESS_GOES_TO_THE_CLI}。言葉で答えたときだけあなたに届くので、そのとき agent answer で渡してください。`,
+			`${agent.name} の${PERMISSION_ASKED} ${request.id} にマスターはまだ答えていません。そのままにしてください。待つ間 DevHub がマスターに上げます (エージェントの付いたタスクのエスカレーションとして)。${PRESS_GOES_TO_THE_CLI}。届いたら agent answer で渡してください。`,
 		);
 	if (command.questions !== undefined || command.options.length !== 1)
 		throw new Refusal(
-			`許可の確認には --option <n> を 1 つ付けてください: ${numberedChoices(request.choices).join(", ")}。`,
+			`${PERMISSION_ASKED}には --option <n> を 1 つ付けてください: ${numberedChoices(request.choices).join(", ")}。`,
 		);
 	const choice = request.choices[command.options[0]! - 1];
 	if (choice === undefined)
@@ -583,7 +613,7 @@ async function answerPermission(
 		text: command.text,
 	});
 	return {
-		message: `${agent.name} の許可の確認に「${choice.label}」で答えました (マスターの ${escalationRef(answered.id)} への答えのとおり)。`,
+		message: `${agent.name} の${PERMISSION_ASKED}に「${choice.label}」で答えました (マスターの ${escalationRef(answered.id)} への答えのとおり)。`,
 		data: {
 			agentId: agent.id,
 			request: request.id,

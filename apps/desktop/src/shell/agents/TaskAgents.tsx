@@ -3,14 +3,15 @@
  * a chip each, and the end of a direct talk beside its Agent's.
  */
 
-import { busyMarks } from "../components/busyMarks";
+import { RUNS_ON } from "../../model/conversation";
+import { AskButton } from "../components/AskButton";
 import type { AgentId, WorkspaceId } from "../../model/ids";
 import { TASK_WORKSPACE_KEY } from "../../model/extensions/manifest";
 import type { TaskAgentWire, TaskWire } from "../../ipc/orchestratorBoard";
 import { useAgentsPart } from "./AgentsContext";
 import { shownAgents } from "../../ipc/taskPlaces";
 import type { TaskWorkspace } from "./taskPlaces";
-import { createContext, Fragment, useContext, useState } from "react";
+import { createContext, Fragment, useContext } from "react";
 import {
   DIRECT_TALK,
   DIRECT_TALK_END,
@@ -18,13 +19,21 @@ import {
   HOLDS_THE_REST,
 } from "../../model/directTalk";
 import { shellBridge } from "../window/bridge";
-import { BusyGlyph } from "../components/BusyGlyph";
 import { agentStatusWord } from "../../model/agentStatus";
 import { TASK_MEMBER } from "../../model/taskMember";
 import { PlaceChip, PlaceChipFacts } from "../components/PlaceChip";
 import { CLOSING_WORD, stoppedSaid } from "../../model/stoppedAgent";
+import { SETTING_LABELS } from "../conversation/SettingPicker";
 
-export interface TaskPlaceChipsProps {
+/** What pressing a task's places does. */
+export interface TaskPlacePresses {
+  /** An agent pill: jump to it (a deliberate move). */
+  readonly onFocusAgent: (agentId: AgentId) => void;
+  /** A Workspace's chip: selected, as the sidebar does. */
+  readonly onFocusWorkspace: (workspaceId: WorkspaceId) => void;
+}
+
+export interface TaskPlaceChipsProps extends TaskPlacePresses {
   readonly task: TaskWire;
   /** `useTaskWorkspaces`. */
   readonly workspaces: readonly TaskWorkspace[];
@@ -32,8 +41,6 @@ export interface TaskPlaceChipsProps {
   readonly contact: AgentId | undefined;
   /** `TASK_WORKSPACE_KEY` selects the first Workspace (the task's popover's own key). */
   readonly shortcut?: boolean;
-  readonly onFocusAgent: (agentId: AgentId) => void;
-  readonly onFocusWorkspace: (workspaceId: WorkspaceId) => void;
 }
 
 /**
@@ -102,29 +109,15 @@ export function TaskPlaceChips({
  */
 function EndDirectTalk({ agent }: { readonly agent: TaskAgentWire }) {
   const reportFailure = useAgentsPart("reportFailure");
-  const [ending, setEnding] = useState(false);
   return (
-    <button
-      type="button"
-      className="mac-button"
+    <AskButton
       data-size="small"
-      disabled={ending}
-      {...busyMarks(ending)}
       title={`${agent.name} と${DIRECT_TALK_STATE}: ${HOLDS_THE_REST}。終了しても入力欄の文は送らない。`}
-      onClick={() => {
-        setEnding(true);
-        shellBridge()
-          .endDirectTalk(agent.agentId)
-          .catch((error: unknown) => {
-            reportFailure(error);
-          })
-          .finally(() => {
-            setEnding(false);
-          });
-      }}
+      ask={() => shellBridge().endDirectTalk(agent.agentId)}
+      failed={reportFailure}
     >
-      <BusyGlyph>{DIRECT_TALK_END}</BusyGlyph>
-    </button>
+      {DIRECT_TALK_END}
+    </AskButton>
   );
 }
 
@@ -135,18 +128,15 @@ function EndDirectTalk({ agent }: { readonly agent: TaskAgentWire }) {
  * model alone; nothing known says nothing.
  */
 export function runsFacts(runs: TaskAgentWire["runs"]): readonly string[] {
-  return RUNS_ON.flatMap(([, part]) => runs?.[part] ?? []);
+  return RUNS_ON.flatMap((part) => runs?.[part] ?? []);
 }
-
-const RUNS_ON = [
-  ["モデル", "model"],
-  ["Effort", "effort"],
-] as const;
 
 /** The same, named, for a tooltip: where the pill is too small or cut. */
 function runsTold(runs: TaskAgentWire["runs"]): string {
-  return RUNS_ON.map(([name, part]) =>
-    runs?.[part] === undefined ? "" : ` · ${name} ${runs[part]}`,
+  return RUNS_ON.map((part) =>
+    runs?.[part] === undefined
+      ? ""
+      : ` · ${SETTING_LABELS[part]} ${runs[part]}`,
   ).join("");
 }
 
@@ -205,7 +195,7 @@ export function AgentPill({
   readonly agent: TaskAgentWire;
   /** The task's member (`TaskWire.memberAgentId`): marked 担当. */
   readonly member: boolean;
-  readonly onFocusAgent: (agentId: AgentId) => void;
+  readonly onFocusAgent: TaskPlacePresses["onFocusAgent"];
 }) {
   const openEnded = useContext(OpenEnded);
   const stopped = agent.live ? undefined : stoppedSaid(agent.name, agent);

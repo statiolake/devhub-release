@@ -27,25 +27,25 @@ export function servePart(
     if (context !== undefined)
       throw new Error("this part is activated already");
     const { role } = init;
-    const extension = init.extension.repository;
+    const { repository } = init.extension;
     context = new PartContext(
       init,
       {
         call: (member, args, subscription) =>
           rpc.request("ext/call", {
-            extension,
+            repository,
             role,
             member,
             args,
             ...(subscription === undefined ? {} : { subscription }),
           }),
         notify: (member, args) =>
-          rpc.notify("ext/notify", { extension, role, member, args }),
+          rpc.notify("ext/notify", { repository, role, member, args }),
         unsubscribe: (subscription) =>
-          rpc.notify("ext/unsubscribe", { extension, role, subscription }),
+          rpc.notify("ext/unsubscribe", { repository, role, subscription }),
         callPart: (to, method, args, workspace) =>
           rpc.request("part/call", {
-            extension,
+            repository,
             from: role,
             to,
             method,

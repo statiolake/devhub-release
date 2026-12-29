@@ -59,6 +59,7 @@ const handlers: ControlHandlers = {
 	toolchain: () => Promise.resolve(0),
 	metrics: () => Promise.resolve(""),
 	tell: () => Promise.resolve({ message: "", data: {} }),
+	taskOf: () => Promise.resolve(undefined),
 	clipboardWrite: (text) => {
 		mac.asked.push("copy");
 		mac.text = text;
@@ -111,9 +112,8 @@ beforeAll(async () => {
 	mkdirSync(join(scratch, "bin"));
 	writeFileSync(
 		hostDevhub,
-		remoteCliScript({
-			execPath: DEVHUB,
-			socketPath: hostSocket,
+		remoteCliScript(DEVHUB, {
+			controlSocket: hostSocket,
 			machine: machineOfHost("box"),
 		}),
 	);

@@ -9,11 +9,13 @@
  * nobody can act on, and it is the report DevHub gave.
  */
 
+import { hushed } from "../model/console.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PageBoundary } from "./PageBoundary";
 import { reloadPage } from "./pageReload";
+import { shellBridgeOf } from "./bridge.testKit.js";
 
 vi.mock("./pageReload", () => ({ reloadPage: vi.fn() }));
 
@@ -22,11 +24,18 @@ const raiseFailure = vi.fn();
 // The boundary is on every page and so is `raiseFailure`, which is why the
 // boundary reads the bridge page-agnostically rather than through any one
 // page's client.
-window.devhub = { raiseFailure };
+window.devhub = shellBridgeOf({ raiseFailure });
 
 function Breaks(): never {
   throw new Error("the sidebar could not be drawn");
 }
+
+const brokenPage = () =>
+  render(
+    <PageBoundary>
+      <Breaks />
+    </PageBoundary>,
+  );
 
 afterEach(() => {
   cleanup();
@@ -37,18 +46,11 @@ afterEach(() => {
 describe("a component that threw while rendering", () => {
   it("leaves the page saying what happened rather than saying nothing", () => {
     // React logs the error itself; that is not what is under test.
-    const quiet = vi
-      .spyOn(console, "error")
-      .mockImplementation(() => undefined);
-    render(
-      <PageBoundary>
-        <Breaks />
-      </PageBoundary>,
-    );
+    const heard = hushed("error");
+    brokenPage();
     // The page says the one sentence; the thrown words are what a bug report
     // needs and go to the log (`SurfaceState.tsx`, `technical`).
-    const logged = quiet.mock.calls.map((call) => String(call[0])).join("\n");
-    quiet.mockRestore();
+    const logged = heard.mock.calls.map((call) => String(call[0])).join("\n");
 
     expect(screen.getByLabelText("エラー表示")).toHaveTextContent(
       "このページでエラーが発生しました。",
@@ -57,15 +59,8 @@ describe("a component that threw while rendering", () => {
   });
 
   it("calls an internal error what it is, not the native shell going away", () => {
-    const quiet = vi
-      .spyOn(console, "error")
-      .mockImplementation(() => undefined);
-    render(
-      <PageBoundary>
-        <Breaks />
-      </PageBoundary>,
-    );
-    quiet.mockRestore();
+    hushed("error");
+    brokenPage();
 
     const surface = screen.getByLabelText("エラー表示");
     expect(surface).toHaveTextContent("このページでエラーが発生しました。");
@@ -73,15 +68,8 @@ describe("a component that threw while rendering", () => {
   });
 
   it("tells main, because a page that has stopped keeps no record", () => {
-    const quiet = vi
-      .spyOn(console, "error")
-      .mockImplementation(() => undefined);
-    render(
-      <PageBoundary>
-        <Breaks />
-      </PageBoundary>,
-    );
-    quiet.mockRestore();
+    hushed("error");
+    brokenPage();
 
     expect(raiseFailure).toHaveBeenCalledTimes(1);
     const raised = raiseFailure.mock.calls[0]?.[0] as {
@@ -93,15 +81,8 @@ describe("a component that threw while rendering", () => {
     expect(raised.technical).toContain("Breaks");
   });
   it("offers the way back: loading the page again, the same on every page", () => {
-    const quiet = vi
-      .spyOn(console, "error")
-      .mockImplementation(() => undefined);
-    render(
-      <PageBoundary>
-        <Breaks />
-      </PageBoundary>,
-    );
-    quiet.mockRestore();
+    hushed("error");
+    brokenPage();
 
     expect(reloadPage).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "再読み込み" }));

@@ -33,7 +33,7 @@ import {
 	type PageSender,
 	letGo,
 } from "./pagePoint.js";
-import { thrownWords, type ExceptionDetails } from "./pageThrown.js";
+import { thrownWords, type EvaluateResult } from "./pageThrown.js";
 import { programSaid } from "../../model/programSaid.js";
 import { Refusal } from "../../model/refusal.js";
 
@@ -81,9 +81,8 @@ async function identify(
 			objectId,
 			functionDeclaration: IDENTIFY_SOURCE,
 			returnByValue: true,
-		})) as {
-			result: { value?: ElementIdentity };
-			exceptionDetails?: ExceptionDetails;
+		})) as EvaluateResult & {
+			readonly result: { readonly value?: ElementIdentity };
 		};
 		if (answer.exceptionDetails !== undefined || !answer.result.value)
 			throw new Refusal(
@@ -265,7 +264,7 @@ export function focusedUnreachable(
 					objectId,
 					functionDeclaration: `function () { return this.src || ""; }`,
 					returnByValue: true,
-				})) as { result: { value?: unknown } };
+				})) as Pick<EvaluateResult, "result">;
 				return {
 					src: typeof result.value === "string" ? result.value : "",
 				};

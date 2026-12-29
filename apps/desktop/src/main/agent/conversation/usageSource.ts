@@ -6,6 +6,7 @@
  * the answer, is `main/shell/usageReaders.ts`'s.
  */
 
+import type { CliName } from "../../../model/cliDefaults.js";
 import { saidBy } from "../../process/lineProcess.js";
 import { Refusal } from "../../../model/refusal.js";
 import { AGENT_KIND_NAMES } from "../../../model/agentProfile.js";
@@ -23,7 +24,7 @@ export interface UsageSource {
 
 /** `kind`'s CLI answered the asking of `asked` with a refusal, in its own `words`. */
 export function usageRefused(
-	kind: "claude" | "codex",
+	kind: CliName,
 	asked: string,
 	words: string,
 ): Refusal {

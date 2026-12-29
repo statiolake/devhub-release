@@ -16,6 +16,8 @@
  * own answers. No other extension has an ex command.
  */
 
+import { PART_START_MS } from "../../../ipc/extensionCommands";
+import { uncoded } from "../../../model/vimErrors";
 import { askLater, DEADLINE_MS } from "../../core/pending";
 import { defineEx, type ExEntry } from "../../core/registry";
 import {
@@ -111,7 +113,7 @@ export function extensionCommandEntries(
             }),
             (after, info) => {
               if (info.page === null)
-                after.error(`${info.name} にはページがありません`);
+                after.error(uncoded(`${info.name} にはページがありません`));
             },
             { deadlineMs: DEADLINE_MS.long },
           );
@@ -122,8 +124,7 @@ export function extensionCommandEntries(
             surface.run(one.repository, words),
           ),
           () => undefined,
-          // The part may start, and its approval wait on the person.
-          { deadlineMs: DEADLINE_MS.long * 20 },
+          { deadlineMs: PART_START_MS },
         );
       },
     }),

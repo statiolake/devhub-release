@@ -10,7 +10,7 @@ host". That is the whole of the design: a session survives the SSH connection,
 the app reattaches to it after a restart, and `capture-pane` is how an Agent's
 output is read. A host with no tmux is a host where none of that works.
 
-The owner's own NAS is that host: Synology DSM, no tmux in the image, no
+A NAS is such a host: Synology DSM has no tmux in the image, no
 package manager worth the name and no sudo. Asking people to install one is
 asking them to have root on a box they may not, and telling them "DevHub needs
 tmux" is a sentence they can do nothing with. So DevHub builds tmux itself,

@@ -9,6 +9,7 @@ import {
 	TASK_NOTIFICATION_TAG,
 	textBlock,
 } from "./cliText.js";
+import type { PreviewLine } from "../../../../model/pastSession.js";
 
 type SessionRecord = Readonly<Record<string, unknown>>;
 
@@ -66,14 +67,12 @@ export const MAY_BE_SPOKEN_AWK = [
 ].join(" && ");
 
 /** What somebody said in a record, in words: a command the person ran is its line, as they typed it. */
-export function recordedWords(
-	record: SessionRecord,
-): { readonly who: "person" | "agent"; readonly text: string } | undefined {
+export function recordedWords(record: SessionRecord): PreviewLine | undefined {
 	const message = recordedMessage(record);
 	if (message === undefined || message.who === "task") return undefined;
-	const { who } = message;
+	const { who: role } = message;
 	const text =
-		who === "agent"
+		role === "agent"
 			? message.text
 			: textBlock(message.text)
 					.flatMap((block) =>
@@ -84,7 +83,7 @@ export function recordedWords(
 								: [],
 					)
 					.join("\n");
-	return text.trim() === "" ? undefined : { who, text };
+	return text.trim() === "" ? undefined : { role, text };
 }
 
 export function textOf(content: unknown): string {

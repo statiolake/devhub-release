@@ -4,6 +4,7 @@
  * at a time, through the same navigation an in-app chip uses.
  */
 
+import type { PageIntent } from "../../ipc/appShell.js";
 import { aLinkPlaces } from "../../model/devhubLink.testKit.js";
 import { workspaceRoot } from "../../model/location.js";
 import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
@@ -17,7 +18,6 @@ import {
 	type LinkPlaces,
 } from "../../model/devhubLink.js";
 import { navigateLink } from "../../ipc/devhubLinkNavigation.js";
-import type { AppIntentWire } from "../../ipc/appShell.js";
 
 const AGENT = anAgentId("3f2a9c1e-7b4d-4e2a-9c1e-7b4d4e2a9c1e");
 
@@ -37,7 +37,7 @@ const PLACES: LinkPlaces = aLinkPlaces({
 
 /** `DevhubLinks.openDevhubUrl`'s routing, with the intents recorded. */
 function follower() {
-	const intents: AppIntentWire[] = [];
+	const intents: PageIntent[] = [];
 	const open = async (url: string) => {
 		const parsed = parseExternalDevhubUrl(url);
 		if (!parsed.ok) throw new Error(parsed.problem);

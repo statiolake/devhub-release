@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"strconv"
@@ -18,7 +20,7 @@ const (
 
 // megabytes says a size as the app does (model/amounts.ts, testdata/known.json).
 func megabytes(bytes int64) string {
-	tenths := math.Round(float64(bytes) / (1 << 20) * 10)
+	tenths := math.Ceil(float64(bytes) / (1 << 20) * 10)
 	return strconv.FormatFloat(tenths/10, 'f', -1, 64) + " MB"
 }
 
@@ -31,8 +33,11 @@ func ReadAttachments(paths []string) (map[string]string, error) {
 	total := int64(0)
 	for _, path := range paths {
 		info, err := os.Stat(path)
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("%s がありません。パスを確かめてください", path)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s を読めませんでした: %v", path, err)
 		}
 		if !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("%s はファイルではありません。ファイルを付けてください", path)

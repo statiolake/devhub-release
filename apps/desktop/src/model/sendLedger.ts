@@ -8,6 +8,7 @@
  * indexes it, and `sendAccountOf` reads the same from a transcript whole —
  * the two agree after every event, which the conservation walks check.
  */
+import { isMessage } from "./conversation.js";
 import type {
   DroppedSend,
   EntryId,
@@ -33,9 +34,7 @@ export interface SendAccount {
 
 /** The message DevHub wrote that `entry` is, if it is one. */
 export function sendOf(entry: TranscriptEntry): string | undefined {
-  return entry.kind === "user" || entry.kind === "command"
-    ? entry.send
-    : undefined;
+  return isMessage(entry) ? entry.send : undefined;
 }
 
 /** The account read whole from `transcript`: what `SendLedger.account()` is to equal. */
@@ -70,7 +69,7 @@ export interface WholeRead {
   entered(send: string): boolean;
   dropped(send: string): boolean;
   /** The first turn's end that answered it. */
-  answeredBy(send: string): EntryId | undefined;
+  readonly answeredBy: SendLedger["answeredBy"];
 }
 
 /**
@@ -100,10 +99,7 @@ export function wholeReadOf(transcript: Transcript): WholeRead {
   };
 }
 
-interface HeldEnd {
-  readonly answers: readonly string[];
-  readonly outcome: TurnOutcome;
-}
+type HeldEnd = Omit<SettledEnd, "id">;
 
 /**
  * The fold's account, changed a step at a time. The fold calls it only once

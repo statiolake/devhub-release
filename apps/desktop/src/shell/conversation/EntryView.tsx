@@ -12,13 +12,13 @@
  * and leaves the other two thousand where they are.
  */
 
+import { useDisclosure } from "./useDisclosure";
 import { Notice } from "./Notice";
 import { useWithin } from "./ConversationContext";
 import { WorkflowCard } from "./WorkflowCard";
 import {
   createContext,
   memo,
-  type SyntheticEvent,
   useCallback,
   useLayoutEffect,
   useRef,
@@ -31,6 +31,7 @@ import {
   type PendingRequest,
   type ToolEntry,
   type TranscriptEntry,
+  type TurnEndEntry,
   workState,
 } from "../../model/conversation";
 import {
@@ -112,23 +113,6 @@ function useToolPart(id: EntryId): ToolPart {
 /** The deepest level that still indents. */
 const MAX_INDENT = 3;
 
-/**
- * A `<details>` whose default follows a condition until the person toggles
- * it. A subagent is open while it runs and closes when it finishes; once the
- * person has opened or closed it, their choice stands.
- */
-function useDisclosure(openByDefault: boolean) {
-  const [chosen, setChosen] = useState<boolean | undefined>(undefined);
-  const open = chosen ?? openByDefault;
-  return {
-    open,
-    onToggle: (event: SyntheticEvent<HTMLDetailsElement>) => {
-      const now = event.currentTarget.open;
-      if (now !== open) setChosen(now);
-    },
-  };
-}
-
 const ToolView = memo(function ToolView({
   entry,
   childEntries,
@@ -200,7 +184,7 @@ const ToolView = memo(function ToolView({
           {place === "inline" ? (
             <div
               className="conversation-subagent-entries"
-              data-indent={Math.min(depth + 1, MAX_INDENT)}
+              data-indented={depth + 1 >= MAX_INDENT ? "full" : undefined}
             >
               {spawns.prompt ? (
                 <div className="conversation-subagent-prompt">
@@ -271,12 +255,18 @@ function NoticeView({ entry }: { readonly entry: NoticeEntry }) {
   );
 }
 
+type DrawnEntry =
+  | Exclude<TranscriptEntry, TurnEndEntry>
+  | (TurnEndEntry & {
+      readonly outcome: Exclude<TurnEndEntry["outcome"], "completed">;
+    });
+
 /**
  * Whether the entry draws anything. A completed turn's end is not drawn at
  * all — not even as an empty entry, which would still take the gap between
  * entries (see `TurnEndView`).
  */
-export function isDrawn(entry: TranscriptEntry): boolean {
+export function isDrawn(entry: TranscriptEntry): entry is DrawnEntry {
   return !(entry.kind === "turn-end" && entry.outcome === "completed");
 }
 
@@ -301,7 +291,7 @@ export const EntryView = memo(function EntryView({
   );
 });
 
-function entryBody(entry: TranscriptEntry, depth: number) {
+function entryBody(entry: DrawnEntry, depth: number) {
   switch (entry.kind) {
     case "user":
       return <UserView entry={entry} />;
@@ -318,8 +308,6 @@ function entryBody(entry: TranscriptEntry, depth: number) {
     case "notice":
       return <NoticeView entry={entry} />;
     case "turn-end":
-      return entry.outcome === "completed" ? null : (
-        <TurnEndView entry={entry} outcome={entry.outcome} />
-      );
+      return <TurnEndView entry={entry} outcome={entry.outcome} />;
   }
 }

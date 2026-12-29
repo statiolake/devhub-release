@@ -28,7 +28,11 @@ import type {
 	ReasoningDelta,
 	TextDelta,
 } from "./decode.js";
-import { itemEntryId, type ChildThreads } from "./childThreads.js";
+import {
+	itemEntryId,
+	type ChildThreads,
+	type ItemOfThread,
+} from "./childThreads.js";
 import type { TranscriptWriter } from "../transcriptWriter.js";
 import {
 	callTarget,
@@ -41,6 +45,7 @@ import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 import {
 	toolEntry,
 	entryId,
+	imageAtPath,
 	type AssistantBlock,
 	type EntryId,
 	type SubagentInfo,
@@ -49,6 +54,7 @@ import {
 	type ToolStatus,
 	type TranscriptEntry,
 	isSpawn,
+	type CallTitle,
 } from "../../../../model/conversation.js";
 
 /** Which of the two notifications of an item it is. */
@@ -82,8 +88,8 @@ export class DrawnItems {
 	}
 
 	/** What a `fileChange` item changes, as Codex last said. */
-	changesOf(threadId: string, itemId: string): readonly CodexFileChange[] {
-		return this.fileChanges.get(itemEntryId(threadId, itemId)) ?? [];
+	changesOf(of: ItemOfThread): readonly CodexFileChange[] {
+		return this.fileChanges.get(itemEntryId(of.threadId, of.itemId)) ?? [];
 	}
 
 	/** The turn `threadId` was running is over, and so is all it had running. */
@@ -177,7 +183,7 @@ export class DrawnItems {
 						id,
 						parent,
 						"commandExecution",
-						item.command,
+						{ target: item.command },
 						{ command: item.command, cwd: item.cwd },
 						commandStatus(item.status, streaming),
 						output,
@@ -245,8 +251,8 @@ export class DrawnItems {
 						parent,
 						"webSearch",
 						item.query === "" && item.url !== null
-							? `Open: ${item.url}`
-							: `Search: ${item.query}`,
+							? titled("Open", item.url)
+							: titled("Search", item.query),
 						item.url === null
 							? { query: item.query }
 							: { query: item.query, url: item.url },
@@ -268,21 +274,12 @@ export class DrawnItems {
 						id,
 						parent,
 						"imageView",
-						`画像を見る: ${item.path}`,
+						titled("画像を見る", item.path),
 						{ path: item.path },
 						streaming ? "running" : "succeeded",
 						// A file on the Agent's machine, which the page names
 						// rather than opens.
-						[
-							{
-								kind: "image",
-								image: {
-									mediaType: "image/*",
-									source: { kind: "file", path: item.path },
-									label: item.path,
-								},
-							},
-						],
+						[{ kind: "image", image: imageAtPath(item.path) }],
 					),
 					threadId,
 				);
@@ -305,7 +302,9 @@ export class DrawnItems {
 						id,
 						parent,
 						"sleep",
-						`Sleep ${timeLength(item.durationMs, { language: "en" })}`,
+						{
+							target: `Sleep ${timeLength(item.durationMs, { language: "en" })}`,
+						},
 						{ durationMs: item.durationMs },
 						streaming ? "running" : "succeeded",
 						undefined,
@@ -387,7 +386,7 @@ export class DrawnItems {
 		id: EntryId,
 		parent: EntryId | null,
 		tool: string,
-		title: string,
+		title: CallTitle,
 		input: JsonValue,
 		status: ToolStatus,
 		output: ToolEntry["output"],
@@ -418,8 +417,8 @@ export class DrawnItems {
 	): ToolEntry {
 		const title =
 			changes.length === 1
-				? `Edit: ${changes[0]!.path}`
-				: `Edit ${changes.length} files`;
+				? titled("Edit", changes[0]!.path)
+				: { target: `Edit ${changes.length} files` };
 		return this.tool(
 			id,
 			parent,
@@ -525,7 +524,7 @@ export class DrawnItems {
 						id,
 						parent,
 						"spawnAgent",
-						`${COLLAB_TITLES.spawnAgent}: ${item.agentPath}`,
+						titled(COLLAB_TITLES.spawnAgent, item.agentPath),
 						input,
 						"succeeded",
 						undefined,
@@ -552,7 +551,7 @@ export class DrawnItems {
 						id,
 						parent,
 						tool,
-						`${COLLAB_TITLES[tool]}: ${item.agentPath}`,
+						titled(COLLAB_TITLES[tool], item.agentPath),
 						input,
 						"succeeded",
 						undefined,
@@ -572,15 +571,14 @@ export class DrawnItems {
 	 * completion says it whole, and the delta is read past.
 	 */
 	private streamingEntry(
-		threadId: string,
-		itemId: string,
-		entry: EntryId = itemEntryId(threadId, itemId),
+		of: ItemOfThread,
+		entry: EntryId = itemEntryId(of.threadId, of.itemId),
 	) {
 		const found = this.writer.entry(entry);
 		if (found?.kind !== "assistant" || !found.streaming) {
 			this.readPast(
-				`delta/${threadId}/${itemId}`,
-				`${this.writer.program} streamed into ${itemId}, which is ${found === undefined ? "not a message that started" : found.kind === "assistant" ? "a message that has ended" : `a ${found.kind} entry`}; DevHub read past it.`,
+				`delta/${of.threadId}/${of.itemId}`,
+				`${this.writer.program} streamed into ${of.itemId}, which is ${found === undefined ? "not a message that started" : found.kind === "assistant" ? "a message that has ended" : `a ${found.kind} entry`}; DevHub read past it.`,
 			);
 			return undefined;
 		}
@@ -590,7 +588,7 @@ export class DrawnItems {
 	text({ threadId, itemId, delta }: TextDelta): void {
 		// A thread not yet placed: its item's completion, held, says it whole.
 		if (!this.children.placed(threadId)) return;
-		const entry = this.streamingEntry(threadId, itemId);
+		const entry = this.streamingEntry({ threadId, itemId });
 		if (entry === undefined) return;
 		this.writer.emit({
 			type: "text-delta",
@@ -601,21 +599,16 @@ export class DrawnItems {
 	}
 
 	/** Makes sure the reasoning entry has a thinking block at `index`, adding empty ones up to it. */
-	reasoningBlock(
-		threadId: string,
-		itemId: string,
-		index: number,
-		raw: boolean,
-	) {
-		if (!this.children.placed(threadId)) return undefined;
-		const base = itemEntryId(threadId, itemId);
+	reasoningBlock(of: ItemOfThread, index: number, raw: boolean) {
+		if (!this.children.placed(of.threadId)) return undefined;
+		const base = itemEntryId(of.threadId, of.itemId);
 		const id = raw ? rawEntry(base) : base;
 		if (raw && this.writer.entry(id) === undefined) {
-			const summary = this.streamingEntry(threadId, itemId);
+			const summary = this.streamingEntry(of);
 			if (summary === undefined) return undefined;
-			this.put({ ...summary, id, blocks: [] }, threadId);
+			this.put({ ...summary, id, blocks: [] }, of.threadId);
 		}
-		const entry = this.streamingEntry(threadId, itemId, id);
+		const entry = this.streamingEntry(of, id);
 		if (entry === undefined) return undefined;
 		if (entry.blocks.length <= index) {
 			const blocks: AssistantBlock[] = [...entry.blocks];
@@ -627,12 +620,7 @@ export class DrawnItems {
 	}
 
 	reasoning(delta: ReasoningDelta, raw: boolean): void {
-		const id = this.reasoningBlock(
-			delta.threadId,
-			delta.itemId,
-			delta.index,
-			raw,
-		);
+		const id = this.reasoningBlock(delta, delta.index, raw);
 		if (id === undefined) return;
 		this.writer.emit({
 			type: "text-delta",

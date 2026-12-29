@@ -1,4 +1,5 @@
-import { pullState, knownItem } from "../../model/github.testKit.js";
+import { aNode } from "../../model/ids.testKit.js";
+import { itemAt, pullState, knownItem } from "../../model/github.testKit.js";
 import type { KnownItem } from "../../model/github.js";
 import type { TaskId } from "../../model/orchestrationIds.js";
 import { readTasksFile } from "../../model/tasksStorage/read.js";
@@ -19,12 +20,13 @@ import {
 	issue,
 	H,
 } from "./orchestratorWorld.testKit.js";
+import { taskWireOf } from "./boardWire.testKit.js";
 
 describe("the plan: waiting is derived, a gate names its satisfier", () => {
 	it("makes a task after another wait until it is done, then says what freed it as task.idle's onset", async () => {
 		const run = world();
 		const api = run.service.tasks.newTask({ title: "API" });
-		const ui = run.service.tasks.newTask({ title: "UI", after: ["t1"] });
+		const ui = run.service.tasks.newTask({ title: "UI", after: [aNode("t1")] });
 		expect(filed(run.service, ui.id)).toBe("waiting");
 		expect(
 			tasksIn(run.service.board.wire(), "waiting").map((one) => one.id),
@@ -45,9 +47,12 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 	it("refuses a cycle when the edge is registered", async () => {
 		const run = world();
 		run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.newTask({ title: "B", after: ["t1"] });
+		run.service.tasks.newTask({ title: "B", after: [aNode("t1")] });
 		expect(() => {
-			run.store.addEdges([{ from: "t2", to: "t1" }], run.clock.now());
+			run.store.addEdges(
+				[{ from: aNode("t2"), to: aNode("t1") }],
+				run.clock.now(),
+			);
 		}).toThrow(/%2 の後に %1 を置くと循環になります: %1 → %2 → %1/u);
 	});
 
@@ -56,13 +61,13 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 		run.service.tasks.newTask({ title: "release" });
 		const condition = {
 			kind: "changed" as const,
-			item: "https://github.com/acme/app/pull/9",
+			item: itemAt("https://github.com/acme/app/pull/9"),
 		};
 		expect(() =>
 			run.service.gates.newGate({
 				conditions: [condition],
 				by: undefined,
-				before: ["t1"],
+				before: [aNode("t1")],
 			}),
 		).toThrow(/ゲートには満たす者を付けてください/u);
 		expect(() =>
@@ -76,7 +81,7 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 		const timed = run.service.gates.newGate({
 			conditions: [{ kind: "time", at: run.clock.now() + H }],
 			by: undefined,
-			before: ["t1"],
+			before: [aNode("t1")],
 		});
 		expect(timed.by).toEqual({ kind: "clock" });
 	});
@@ -87,12 +92,12 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 		});
 		const task = run.service.tasks.newTask({ title: "後続" });
 		const gate = run.service.gates.newGate({
-			conditions: [{ kind: "changed", item: ISSUE_URL }],
+			conditions: [{ kind: "changed", item: itemAt(ISSUE_URL) }],
 			by: { kind: "party", name: "upstream maintainer" },
 			before: [taskRef(task.id)],
 		});
 		expect(filed(run.service, task.id)).toBe("waiting");
-		expect(run.service.cardReads.taskItemLinks()).toContain(ISSUE_URL);
+		expect(run.service.cardReads.taskItems()).toContainEqual(itemAt(ISSUE_URL));
 		run.invariant.items = [
 			issue({ state: "closed", assignedToMe: false, assignees: ["carol"] }),
 		];
@@ -192,7 +197,7 @@ describe("a changed: gate: any change to an Issue or pull request meets it", () 
 		const run = world({ items: [pull()] });
 		const task = run.service.tasks.newTask({ title: "後続" });
 		const gate = run.service.gates.newGate({
-			conditions: [{ kind: "changed", item: PULL }],
+			conditions: [{ kind: "changed", item: itemAt(PULL) }],
 			by: { kind: "party", name: "human: review" },
 			before: [taskRef(task.id)],
 		});
@@ -245,7 +250,7 @@ describe("a changed: gate: any change to an Issue or pull request meets it", () 
 		const first = run.service.tasks.newTask({ title: "先" });
 		const task = run.service.tasks.newTask({ title: "後続" });
 		const gate = run.service.gates.newGate({
-			conditions: [{ kind: "changed", item: PULL }],
+			conditions: [{ kind: "changed", item: itemAt(PULL) }],
 			by: { kind: "party", name: "human: review" },
 			before: [taskRef(task.id)],
 			after: [taskRef(first.id)],
@@ -293,10 +298,10 @@ describe("a gate never watches a closed item", () => {
 	it("is met at once when made on an item already closed or merged, with the record", () => {
 		for (const [condition, facts] of [
 			[
-				{ kind: "changed", item: ISSUE_URL },
+				{ kind: "changed", item: itemAt(ISSUE_URL) },
 				issue({ state: "closed", assignedToMe: false, assignees: ["carol"] }),
 			],
-			[{ kind: "changed", item: PULL }, pull("merged")],
+			[{ kind: "changed", item: itemAt(PULL) }, pull("merged")],
 		] as const) {
 			const run = world({ items: [facts as KnownItem] });
 			const task = run.service.tasks.newTask({ title: "後続" });
@@ -316,7 +321,7 @@ describe("a gate never watches a closed item", () => {
 	it("is met when its item closes while it watches it", () => {
 		const run = world({ items: [pull("open")] });
 		const task = run.service.tasks.newTask({ title: "後続" });
-		gateOn(run, task.id, { kind: "changed", item: PULL });
+		gateOn(run, task.id, { kind: "changed", item: itemAt(PULL) });
 		run.service.observe();
 		expect(run.service.gates.all()).toHaveLength(1);
 		run.invariant.items = [pull("merged")];
@@ -327,7 +332,7 @@ describe("a gate never watches a closed item", () => {
 	it("of a kind that is gone, kept in a file from before: off the plan as it is read, with the reason", () => {
 		const before = world({ items: [pull("open")] });
 		const task = before.service.tasks.newTask({ title: "後続" });
-		gateOn(before, task.id, { kind: "changed", item: PULL });
+		gateOn(before, task.id, { kind: "changed", item: itemAt(PULL) });
 		const file = JSON.stringify(tasksJson(before.store.file)).replace(
 			'"kind":"changed"',
 			'"kind":"checks-passed"',
@@ -348,7 +353,7 @@ describe("a gate never watches a closed item", () => {
 		const first = run.service.tasks.newTask({ title: "先" });
 		const task = run.service.tasks.newTask({ title: "後続" });
 		run.service.gates.newGate({
-			conditions: [{ kind: "changed", item: PULL }],
+			conditions: [{ kind: "changed", item: itemAt(PULL) }],
 			by: { kind: "party", name: "human" },
 			before: [taskRef(task.id)],
 			after: [taskRef(first.id)],
@@ -362,7 +367,7 @@ describe("a gate never watches a closed item", () => {
 		// Kept from before (a restart): met on the first reading.
 		const kept = world({ items: [pull("open")] });
 		const later = kept.service.tasks.newTask({ title: "後続" });
-		gateOn(kept, later.id, { kind: "changed", item: PULL });
+		gateOn(kept, later.id, { kind: "changed", item: itemAt(PULL) });
 		const again = world({
 			items: [pull("merged")],
 			store: TaskStore.inMemory(
@@ -389,7 +394,10 @@ describe("a gate's targets, as links", () => {
 		const task = run.service.tasks.newTask({ title: "後続" });
 		run.service.gates.newGate({
 			conditions: [
-				{ kind: "changed", item: "https://github.com/acme/app/issues/9" },
+				{
+					kind: "changed",
+					item: itemAt("https://github.com/acme/app/issues/9"),
+				},
 			],
 			by: { kind: "party", name: "human" },
 			before: [taskRef(task.id)],
@@ -406,8 +414,7 @@ describe("a gate's targets, as links", () => {
 		expect(
 			run.service.board.gateWire(word!).conditions[0]!.urls,
 		).toBeUndefined();
-		const after = run.service.board.taskWire(run.store.task(task.id)!).plan
-			.after;
+		const after = taskWireOf(run, task.id).plan.after;
 		expect(after.map((one) => one.urls)).toEqual([[PULL], undefined]);
 	});
 });

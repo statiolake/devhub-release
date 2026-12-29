@@ -12,7 +12,7 @@
  * for the terminal target and refuses the request when there is none.
  */
 
-import { onDocumentGone } from "../pageDocument.js";
+import { documentsHeld } from "../pageDocument.js";
 import type { MachineId } from "../../model/machineId.js";
 import { randomBytes } from "node:crypto";
 import { failureStack, isCancellation } from "../../model/failure.js";
@@ -30,8 +30,11 @@ import {
 } from "./attachments.js";
 import type { PtyHostClient } from "../ptyHost/client.js";
 import type { TerminalTarget } from "./ports.js";
-import { TerminalSurfaces, terminalFailureFromPort } from "./surfaces.js";
-import type { TmuxTerminalRuntime } from "./tmux.js";
+import {
+	TerminalSurfaces,
+	type TerminalSurfacesOptions,
+	terminalFailureFromPort,
+} from "./surfaces.js";
 import { noteMainActivity } from "../diagnostics/eventLoopLag.js";
 import { onRuntimeConnected } from "../runtime/connectivity.js";
 import { onTailscaleSignInChanged } from "../runtime/tailscaleCheck.js";
@@ -51,16 +54,13 @@ export type SurfaceResolver = (
 	surfaceKey: string,
 ) => TerminalTarget | undefined;
 
-export interface TerminalServiceOptions {
-	/** One tmux adapter per machine; a target says which. */
-	readonly runtimeFor: (machine: MachineId) => Promise<TmuxTerminalRuntime>;
+export interface TerminalServiceOptions
+	extends Pick<TerminalSurfacesOptions, "runtimeFor" | "made"> {
 	readonly resolveSurface: SurfaceResolver;
 	/** A client ended on its own (`AttachmentManagerOptions.onEndedByItself`). */
 	readonly onEndedByItself?: AttachmentManagerOptions["onEndedByItself"];
 	/** Where every client runs (`main/ptyHost/`). */
 	readonly ptyHost: PtyHostClient;
-	/** `TerminalSurfacesOptions.made`. */
-	readonly made?: (target: TerminalTarget) => Promise<boolean>;
 }
 
 export interface TerminalService {
@@ -120,7 +120,6 @@ export function registerTerminalService(
 		attachments,
 		...(options.made === undefined ? {} : { made: options.made }),
 	});
-	const watched = new WeakSet<WebContents>();
 
 	/**
 	 * The page a request came from, and only the page.
@@ -160,20 +159,16 @@ export function registerTerminalService(
 	 * client of a closed window would keep running with nobody reading it — the
 	 * session is unaffected either way.
 	 */
-	const watch = (sender: WebContents) => {
-		if (watched.has(sender)) return;
-		watched.add(sender);
+	const watch = documentsHeld((sender) => () => {
 		// One call: the page is the label, and every surface it held is
 		// released by it. Nothing here keeps a list of mounted surfaces to
 		// fall out of step with the ledger.
 		// The next document of the same web contents attaches afresh, on a new
 		// port to the pty host.
-		onDocumentGone(sender, () => {
-			failed.pageGone(sender);
-			surfaces.detachView(String(sender.id));
-			ptyHost.pageGone(sender);
-		});
-	};
+		failed.pageGone(sender);
+		surfaces.detachView(viewLabel(sender));
+		ptyHost.pageGone(sender);
+	});
 
 	const restart = () => {
 		noteMainActivity("terminal restart");

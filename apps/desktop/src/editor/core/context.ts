@@ -18,6 +18,7 @@
  * A feature never reaches past these: no engine, no Monaco, no page.
  */
 
+import type { EditorError, ErrorCode } from "../../model/vimErrors";
 import type { ResolvedOption } from "./optionStore";
 import type { FeedOptions } from "./engineCore";
 import type { LineSpan } from "./lineSpans";
@@ -33,14 +34,13 @@ import type {
 import type { GitLines } from "./gitLines";
 import type { EditorSettingKey } from "../../model/editorSettings";
 import type {
+  SettingValue,
   SettingDeclaration,
   SettingScope,
-  SettingValue,
   FileScope,
 } from "../../model/settingLayers";
 import type { TextBuffer } from "./buffer";
-import type { FileRef } from "../../model/workspaceFile";
-import type { Diagnostic } from "../../model/languageRequests";
+import type { FileDiagnostics } from "../../model/languageRequests";
 import type {
   CompletionMenu,
   SignaturePopup,
@@ -56,6 +56,9 @@ import type { Gravity } from "./cursors";
 import type { Forced, ObjectKind } from "./parser";
 import type { JumpLocation, PendingAnswer } from "./pending";
 import type {
+  Charwise,
+  ModeChange,
+  WantX,
   BufferId,
   Cursor,
   CursorSet,
@@ -66,6 +69,7 @@ import type {
   RegisterValue,
   TextEdit,
   VisualMode,
+  CursorPlace,
 } from "./types";
 import type { Registers } from "./registers";
 import type { InsertLogItem } from "./repeat";
@@ -100,13 +104,11 @@ export type TextLines = Pick<
 
 // ---- options and state -----------------------------------------------------------
 
-export type OptionValue = SettingValue;
-
 /**
  * An option, as `defineOption` returns it: pass it to `ctx.option` to read
  * the value, typed. (`:set` reaches options by name, `ExContext`.)
  */
-export interface OptionRef<T extends OptionValue> {
+export interface OptionRef<T extends SettingValue> {
   readonly kind: "option";
   readonly key: EditorSettingKey;
   /** Only here for the type: never read. */
@@ -133,7 +135,7 @@ export interface OptionsPort {
    */
   set(
     name: string,
-    value: OptionValue | undefined,
+    value: SettingValue | undefined,
     scope: SettingScope,
   ): string | undefined;
   /**
@@ -144,7 +146,7 @@ export interface OptionsPort {
    */
   persist(
     name: string,
-    value: OptionValue | undefined,
+    value: SettingValue | undefined,
     scope: FileScope,
   ): Promise<void>;
 }
@@ -164,7 +166,7 @@ export interface StateRef<T> {
 // ---- results of motions and text objects ----------------------------------------
 
 /** How an operator treats the text a motion moves over (`:help exclusive`). */
-export type MotionType = "exclusive" | "inclusive" | "linewise";
+export type MotionType = Charwise | "linewise";
 
 /** What a motion may answer instead of a bare position. */
 export interface MotionResult {
@@ -172,7 +174,7 @@ export interface MotionResult {
   /** This time's type, when it is not the entry's (`/foo/e` is inclusive). */
   readonly type?: MotionType;
   /** This time's curswant, when it is not what the entry's `wantX` says. */
-  readonly wantX?: number | "eol";
+  readonly wantX?: WantX;
   /**
    * It stopped short of its count (Vim moves as far as it can, then beeps:
    * `5w` near the end of the buffer, `99gj`): the cursor goes to `pos`, and
@@ -212,21 +214,16 @@ export interface MotionResult {
 
 /**
  * A stretch of text: characters (`range` end exclusive, as Monaco's; it may
- * cover line ends), whole lines (`startLine`..`endLine`, inclusive), or a
- * block (one range per line, from `startLine` to `endLine`).
+ * cover line ends), whole lines, or a block (one range for each of its
+ * lines).
  */
 export type TypedRange =
   | { readonly type: "char"; readonly range: Range }
-  | {
-      readonly type: "line";
-      readonly startLine: number;
-      readonly endLine: number;
-    }
+  | { readonly type: "line"; readonly lines: LineSpan }
   | {
       readonly type: "block";
-      readonly startLine: number;
-      readonly endLine: number;
-      /** One range per line, `startLine` first; empty where a line is too short. */
+      readonly lines: LineSpan;
+      /** One range per line, the first line's first; empty where a line is too short. */
       readonly ranges: readonly Range[];
       /** The block goes to the end of every line (`$`). */
       readonly toEol: boolean;
@@ -237,9 +234,11 @@ export type OperatorTarget = TypedRange & {
   /** The index in `ctx.cursors.cursors` of the cursor it came from (the first, when merged). */
   readonly cursor: number;
   /**
-   * Where the cursor stands at its start. Lines have the column of the
-   * cursor, the motion's landing or the selection's end on the first of
-   * them (`yy`, `yk`, `Vjy`), and column 1 for a text object (`yip`).
+   * Where the cursor stands at its start. The lines of a motion have the
+   * column of the cursor or of the motion's landing, whichever is first
+   * (`gUk`), and a doubled operator's motion lands on the last line's first
+   * non-blank (`gUU`); a selection of lines the cursor did not go up in
+   * (`VU`) and a text object (`yip`) have column 1.
    */
   readonly start: Pos;
   /** The motion that made it (its id), if a motion did: `cw`, `d`'s linewise rule. */
@@ -276,11 +275,11 @@ export interface CommandContext {
   /** The command line typed for it (`:2`, `/foo`), when it takes one. */
   readonly line: string | undefined;
   /** An option's value (in this buffer, for a buffer option). */
-  option<T extends OptionValue>(ref: OptionRef<T>): T;
+  option<T extends SettingValue>(ref: OptionRef<T>): T;
   get<T>(ref: StateRef<T>): T;
   set<T>(ref: StateRef<T>, value: T): void;
-  /** Show a message. */
-  message(text: string): void;
+  /** Show a message; `code`: the error it is all the same (`saysError`). */
+  message(text: string, code?: ErrorCode): void;
   /**
    * Show a command's output, `title` the command (`:ls`, `:lsp info`):
    * more than one line is that command's read-only output buffer in a
@@ -288,8 +287,8 @@ export interface CommandContext {
    * output"); one line is the message line.
    */
   output(text: string, title: string): void;
-  /** Show an error (`E…: …`) and fail the command. */
-  error(text: string): void;
+  /** Show an error and fail the command. */
+  error(error: EditorError): void;
   /** Fail the command with no message (Vim's beep): a macro stops, `.` records nothing. */
   fail(): void;
 
@@ -331,14 +330,20 @@ export interface TextObjectContext extends MotionContext {
  */
 export type AfterChange =
   | Pos
-  | {
-      readonly head: Pos;
-      readonly anchor: Pos;
-      readonly wantX?: number | "eol";
-    }
-  | { readonly lineNumber: number; readonly x: LineX };
+  | (CursorPlace & Partial<Pick<Cursor, "wantX">>)
+  | OnLine;
+/** A line, and where on it. */
+export interface OnLine {
+  readonly lineNumber: number;
+  readonly x: LineX;
+}
 /** Where on a line: at a curswant x of its first row, that row's end, or its first non-blank. */
-export type LineX = number | "eol" | "nonBlank";
+export type LineX = WantX | "nonBlank";
+/** How long an answer is waited for (`ChangeContext.awaitResult`), and whether the text may move meanwhile. */
+export interface AwaitOptions {
+  readonly deadlineMs: number | "person";
+  readonly ignoreChanges?: boolean;
+}
 export type Placement = AfterChange | ((after: AfterEdits) => AfterChange);
 
 /** The text after the change, for placing cursors there. */
@@ -348,6 +353,24 @@ export interface AfterEdits {
   rangeOf(edit: EditRef): Range;
   /** Where a position before the change is now. */
   map(p: Pos, gravity?: Gravity): Pos;
+}
+
+/**
+ * What a command was about, whole (`ChangeContext.markChanged`): in the
+ * coordinates before it, or asked for once its edits are applied.
+ */
+export type ChangedText =
+  | readonly TypedRange[]
+  | ((after: AfterEdits) => readonly TypedRange[]);
+
+/**
+ * The whole lines an edit puts in (`insertLines`, `replaceLines`), which its
+ * range and text do not tell: how many, and whether they begin on the line
+ * its range starts on or, put after the last line, on the next.
+ */
+export interface LinesPut {
+  readonly first: 0 | 1;
+  readonly count: number;
 }
 
 /** One edit of the change, to ask where its text went (`AfterEdits.rangeOf`). */
@@ -387,8 +410,21 @@ export interface ChangeContext extends MotionContext {
    * Replace `range` (in the coordinates before the command) with `text`. The
    * edits of one command are applied together when it returns, so they may
    * not overlap (touching is fine: two inserts at one place land in order).
+   * `lines`: it is of whole lines.
    */
-  edit(range: Range, text: string): EditRef;
+  edit(range: Range, text: string, lines?: LinesPut): EditRef;
+  /**
+   * `'[` and `']` are the first and the last character of `what`. Said by
+   * every command that leaves its text where it is (`y`, `gU`, `>`, `gq`):
+   * the marks are what it was given, however little of that its edits
+   * changed. Unsaid, they are where the edits are. Of whole lines they are
+   * the first line's first character and the last one's last, whatever the
+   * command. (Neovim's column in the line is that of the cursor, 1 or the
+   * end, by the command, which `:help '[` does not tell: only the lines are
+   * the same there.) So they are after `:sort`, `:ret`, `:left` and the like
+   * too, which leave Neovim's where they were.
+   */
+  markChanged(what: ChangedText): void;
   /** Where cursor `index` (of `ctx.cursors`) goes. Unplaced cursors are mapped through the edits. */
   placeCursor(index: number, at: Placement): void;
   /** All the cursors after the change, replacing the set (`primary` indexes `places`). */
@@ -437,10 +473,7 @@ export interface ChangeContext extends MotionContext {
   awaitResult<T>(
     pending: PendingAnswer<T>,
     then: (ctx: ExContext, value: T) => void,
-    options: {
-      readonly deadlineMs: number | "person";
-      readonly ignoreChanges?: boolean;
-    },
+    options: AwaitOptions,
   ): boolean;
   /**
    * The page's edit applier: a language server's `WorkspaceEdit`
@@ -535,16 +568,14 @@ export interface SessionPort {
 /** What ends an undo step in an insert: an edit of its own, or a cursor key. */
 export type BreaksUndo = "edit" | "cursor";
 
-export interface InsertContext extends CommandContext {
-  /** The registers (`i_CTRL-R`). */
-  readonly registers: Registers;
+export interface InsertContext
+  extends CommandContext,
+    Pick<
+      ChangeContext,
+      "registers" | "edit" | "placeCursor" | "placeCursors" | "undo" | "redo"
+    > {
   /** Monaco's typing at every cursor (`view.ts`). */
   readonly insert: InsertPrimitives;
-  /** Edits of the engine's own at the cursors (replace mode, `CTRL-W`), as `ChangeContext.edit`. */
-  edit(range: Range, text: string): EditRef;
-  placeCursor(index: number, at: Placement): void;
-  /** All the cursors, replacing the set (the insert's cursor keys), as `ChangeContext.placeCursors`. */
-  placeCursors(places: readonly Placement[], primary: number): void;
   /** The undo step ends here and another starts, before an edit (`i_CTRL-W`, a paste) or a cursor key's move, where the engine's one rule says it does (`Engine.breakUndo`). */
   breakUndo(by: BreaksUndo): void;
   /**
@@ -555,9 +586,6 @@ export interface InsertContext extends CommandContext {
    * after `CTRL-O` (the GUI keys of insert mode: `<D-s>` is `<C-o><D-s>`).
    */
   oneNormalCommand(then?: readonly Key[]): void;
-  /** Undo inside insert mode (`<D-z>`), as `ChangeContext.undo`. */
-  undo(count: number): void;
-  redo(count: number): void;
   /** What the last insert typed (`i_CTRL-A`, `".`), or `undefined` before any. */
   readonly lastInserted: string | undefined;
 
@@ -636,6 +664,8 @@ export interface ExCommand {
    * one span: `$` (and `%`'s end) is `Infinity`, `%` starts at 1, 0 stays.
    */
   readonly spans: readonly LineSpan[] | undefined;
+  /** The range typed is from one address to another (`:3,3`, `'<,'>`), and no count followed. */
+  readonly fromTo?: boolean;
   /** The register named after the name (`ExSpec.register`). */
   readonly register?: string;
   /** The count typed after the name (`ExSpec.count`). */
@@ -717,12 +747,6 @@ export interface LspHost {
   diagnostics(): Promise<readonly FileDiagnostics[]>;
 }
 
-/** One file's diagnostics (`LspHost.diagnostics`). */
-export interface FileDiagnostics {
-  readonly file: FileRef;
-  readonly diagnostics: readonly Diagnostic[];
-}
-
 /** What an ex command sees of the shell (`ExContext.shell`). */
 export interface ExShell {
   readonly cwd: string;
@@ -750,17 +774,18 @@ export interface ExContext extends ChangeContext {
   readonly lsp: LspHost;
 }
 
-export interface HookContext {
-  readonly buffer: TextLines;
-  /** The window, to draw from the state (the search highlights after `inputDone`). */
-  readonly view: ScreenView;
-  readonly mode: Mode;
-  readonly cursors: CursorSet;
-  option<T extends OptionValue>(ref: OptionRef<T>): T;
-  get<T>(ref: StateRef<T>): T;
-  set<T>(ref: StateRef<T>, value: T): void;
-  /** The buffer's language servers (`CommandContext.features`). */
-  readonly features: LanguageFeatures;
+export interface HookContext
+  extends Pick<
+    CommandContext,
+    | "buffer"
+    | "mode"
+    | "cursors"
+    | "option"
+    | "get"
+    | "set"
+    | "features"
+    | "view"
+  > {
   /** The window's completion menu as shown, even while keys are fed (`InsertContext.menu` reads hidden then). */
   readonly menu: CompletionMenu;
   /** The window's signature help as shown, even while keys are fed. */
@@ -784,14 +809,12 @@ export type HookEvent =
    * for `<Esc>`, `v`, a click and every other cause (Vim keeps the amount
    * of the last *operated* selection for `{count}v` apart from `gv`'s).
    */
-  | {
+  | (ModeChange & {
       readonly type: "mode";
-      readonly from: Mode;
-      readonly to: Mode;
       readonly operator?: string;
-    }
-  /** An insert began, the line it opened (`o`) there: typing goes at the cursors. */
-  | { readonly type: "insertStart" }
+    })
+  /** An insert began, the line it opened (`o`: `opened`) there: typing goes at the cursors. */
+  | { readonly type: "insertStart"; readonly opened: boolean }
   /**
    * The engine has handled one input (a key, an IME commit, a command
    * line, the cursors the view reported) without an error, a command or

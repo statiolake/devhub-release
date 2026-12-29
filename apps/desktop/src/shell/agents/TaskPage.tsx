@@ -2,10 +2,11 @@
  * A task's own page, pushed over the diagram.
  */
 
+import type { TaskPlacePresses } from "./TaskAgents";
 import { leavesBy } from "../components/shell/leavesBy";
-import type { AgentId, WorkspaceId } from "../../model/ids";
-import { taskMark, type TaskId } from "../../model/orchestrationIds";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import type { AgentId } from "../../model/ids";
+import { taskLabel } from "../../model/orchestrationIds";
+import { memo, useEffect, useLayoutEffect, useRef } from "react";
 import type { TaskWire } from "../../ipc/orchestratorBoard";
 import { pendingBefore } from "../../ipc/boardReading";
 import type { AppSnapshotWire } from "../../ipc/appShell";
@@ -15,7 +16,8 @@ import { useAnswerSubject } from "./taskQuestion";
 import { TaskPlaceChips } from "./TaskAgents";
 import { taskItems } from "./taskItems";
 import { memory } from "./orchestratorMemory";
-import { focusIsOurs } from "./navStack";
+import { focusIsOurs } from "../window/focusAt";
+import { raisesKeyboard } from "../window/keyboard";
 import { BackButton, GRAPH } from "./BackButton";
 import { TaskHead } from "./TaskHead";
 import { NodeState, QueuedMark } from "./NodeState";
@@ -34,9 +36,11 @@ import { agoWords } from "../../model/clockTime";
 import { troubleActions, Troubles } from "./OrchestratorTroubles";
 import { raisedMark } from "../../model/raised";
 import { TROUBLE_ENDED } from "../../model/troubles";
-import { QuestionBody, QuestionCard } from "./QuestionReport";
-import { TaskComposer } from "./OrchestratorComposer";
+import { QuestionCard } from "./QuestionReport";
+import { TaskComposer, type AnsweringProps } from "./OrchestratorComposer";
 import { ItemRowsView } from "./ItemRow";
+import { holdsWords } from "../typesText";
+import { useSameShape } from "../useSameShape";
 
 /** Drawn again only when what it shows changed, as `PlanGraphView`. */
 export const TaskView = memo(function TaskView({
@@ -49,7 +53,7 @@ export const TaskView = memo(function TaskView({
   onAnswered,
   onFocusAgent,
   onFocusWorkspace,
-}: {
+}: TaskPlacePresses & {
   readonly task: TaskWire;
   readonly now: number;
   /** Going back to the board: drawn while it slides out, and not used. */
@@ -59,19 +63,13 @@ export const TaskView = memo(function TaskView({
   readonly orchestratorFolder: string | undefined;
   readonly workspaces: AppSnapshotWire["workspaces"];
   /** The person's answer was sent: at the click, not its round trip. */
-  readonly onAnswered: (taskId: TaskId) => void;
-  readonly onFocusAgent: (agentId: AgentId) => void;
-  readonly onFocusWorkspace: (workspaceId: WorkspaceId) => void;
+  readonly onAnswered: AnsweringProps["onAnswered"];
 }) {
   const links = useTaskLinks(task);
   // The same places across the board's revisions, so the thread's links are
   // not asked about again each time the snapshot or the task changes.
-  const placesKey = JSON.stringify(
+  const places: ThreadPlaces = useSameShape(
     taskPlaces(task, workspaces, orchestratorFolder),
-  );
-  const places = useMemo(
-    () => JSON.parse(placesKey) as ThreadPlaces,
-    [placesKey],
   );
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -106,10 +104,10 @@ export const TaskView = memo(function TaskView({
       !focusIsOurs(element?.closest<HTMLElement>(".orchestrator-board") ?? null)
     )
       return;
-    const target =
-      questions.length > 0
-        ? (element?.querySelector("textarea") ?? scroller.current)
-        : scroller.current;
+    const field =
+      questions.length > 0 ? element?.querySelector("textarea") : undefined;
+    // Not the on-screen keyboard over what was opened to be read.
+    const target = field && !raisesKeyboard(field) ? field : scroller.current;
     target?.focus({ preventScroll: true });
     // Once, when the view opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -122,15 +120,8 @@ export const TaskView = memo(function TaskView({
       inert={leaving}
       aria-hidden={leaving ? true : undefined}
       onKeyDown={(event) => {
-        // Esc goes back; in a composer, only while nothing is written.
-        if (
-          !(
-            event.target instanceof HTMLTextAreaElement &&
-            event.target.value !== ""
-          ) &&
-          leavesBy(event)
-        )
-          onBack();
+        // Esc goes back; in a field, only while nothing is written.
+        if (!holdsWords(event.target) && leavesBy(event)) onBack();
       }}
     >
       <div className="orchestrator-reading-head">
@@ -199,7 +190,7 @@ export const TaskView = memo(function TaskView({
             entries: count,
           });
         }}
-        aria-label={`${taskMark(task.id)} ${task.title}`}
+        aria-label={taskLabel(task)}
       >
         {/* What before it is still open, whatever its state: one started all
             the same is at work, and only its head says its state. */}
@@ -250,13 +241,8 @@ export const TaskView = memo(function TaskView({
             reports={task.troubles}
             now={now}
             place="page"
-            body={(markdown) => (
-              <QuestionBody
-                markdown={markdown}
-                places={places}
-                linkTarget={links(undefined)}
-              />
-            )}
+            places={places}
+            linkTarget={links(undefined)}
           >
             {/* Under each, as an escalation's answer is under it: its
                 special actions as quick replies, over the task's bar. */}
@@ -277,7 +263,7 @@ export const TaskView = memo(function TaskView({
             links={one.links}
             now={now}
             places={places}
-            target={links(one.agentId)}
+            linkTarget={links(one.agentId)}
           >
             <TaskComposer
               key={one.id}

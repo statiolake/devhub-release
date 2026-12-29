@@ -12,7 +12,20 @@
  * `conversation/dictation.test.tsx`.
  */
 
-import { QUIET } from "./quietBridge.testKit";
+// @vitest-environment jsdom
+
+/**
+ * Dictation in the Orchestrator's answer to an escalation: the conversation's
+ * own microphone (`FieldDictation.tsx`), on the Agents page's bridge. It is
+ * drawn beside Send, puts the words in at the caret unsent and into the kept
+ * draft, takes ⌘⇧M in the field, and a press on it or on its waveform is
+ * neither a press on the field nor the end of the recording. Esc throws a
+ * recording away and stays in the escalation.
+ *
+ * jsdom has no microphone and no Web Audio, so both are stood in for, as in
+ * `conversation/dictation.test.tsx`.
+ */
+
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { lessMotion } from "../motion.testKit";
 import { anAgentId } from "../../model/ids.testKit";
@@ -34,7 +47,6 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../ipc/appShell";
 import {
   EMPTY_BOARD,
   type OrchestratorBoardWire,
@@ -46,27 +58,20 @@ import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { askingTask, questionWire } from "./task.fixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { agentsValue } from "./agents.fixture";
+import { boardBridge } from "./quietBridge.testKit.js";
+import { bareSnapshot } from "../snapshot.fixture.js";
+import type { OrchestratorViewStateWire } from "../../ipc/appShell.js";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
 
 const answerEscalation = vi.fn(() => Promise.resolve());
 
 function bridge(voice: VoiceApi | undefined) {
-  window.devhub = {
-    ...QUIET,
-    saveDraft: () => Promise.resolve(true),
-    getDraftPictures: () => Promise.resolve([]),
-    addDraftPicture: () => Promise.resolve(null),
-    dropDraftPicture: () => Promise.resolve(),
+  window.devhub = boardBridge({
     answerEscalation,
-    setOrchestratorPaused: vi.fn(() => Promise.resolve()),
     openLink: vi.fn(() => Promise.resolve()),
-    conversation: { resolvePaths: () => Promise.resolve([]) },
-    resolveEscalationPaths: () => Promise.resolve([]),
-    readEscalationEmbed: () => Promise.resolve(null),
-    escalationEmbedSignature: () => Promise.resolve(null),
     ...(voice === undefined ? {} : { voice }),
-  } as unknown as typeof window.devhub;
+  });
 }
 
 const NOW = Date.now();
@@ -96,7 +101,7 @@ const BOARD: OrchestratorBoardWire = {
 function open(voice: VoiceApi | undefined): HTMLTextAreaElement {
   bridge(voice);
   lessMotion();
-  const view = (orchestratorView?: object) => (
+  const view = (orchestratorView?: OrchestratorViewStateWire) => (
     <AgentsValueProvider
       value={agentsValue({
         board: BOARD,
@@ -105,15 +110,13 @@ function open(voice: VoiceApi | undefined): HTMLTextAreaElement {
       })}
     >
       <OrchestratorBoard
-        snapshot={
-          { workspaces: [], orchestratorView } as unknown as AppSnapshotWire
-        }
+        snapshot={bareSnapshot({ workspaces: [], orchestratorView })}
       />
     </AgentsValueProvider>
   );
   const { rerender } = render(view());
   // Its full page, as a link to the question opens it.
-  rerender(view({ view: { kind: "task", id: 1 }, arrived: "open" }));
+  rerender(view({ view: { kind: "task", id: taskId(1) }, arrived: "open" }));
   return answer();
 }
 

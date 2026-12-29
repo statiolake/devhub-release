@@ -30,7 +30,7 @@ import { clamp } from "../../model/clamp";
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { motionMs } from "../motion";
 import { reducedMotion } from "../reducedMotion";
-import type { Point } from "../../model/geometry";
+import type { Edges, Point } from "../../model/geometry";
 
 /**
  * The spring off the edge, per unit mass: about 12% overshoot, at rest in
@@ -50,12 +50,14 @@ export function easeOutCubic(t: number): number {
   return 1 - (1 - clamped) ** 3;
 }
 
+/** Where the spring has something, and how fast that moves. */
+interface Sway {
+  readonly offset: Point;
+  readonly velocity: Point;
+}
+
 /** One step of the spring pulling `offset` to nothing; `dt` in seconds. */
-export function springStep(
-  offset: Point,
-  velocity: Point,
-  dt: number,
-): { readonly offset: Point; readonly velocity: Point } {
+export function springStep({ offset, velocity }: Sway, dt: number): Sway {
   const step = Math.min(dt, MAX_STEP_S);
   const { stiffness, damping } = SNAP_OUT_SPRING;
   const vx = velocity.x + (-stiffness * offset.x - damping * velocity.x) * step;
@@ -67,7 +69,7 @@ export function springStep(
 }
 
 /** Whether the spring has come to rest. */
-export function springAtRest(offset: Point, velocity: Point): boolean {
+export function springAtRest({ offset, velocity }: Sway): boolean {
   return (
     Math.hypot(offset.x, offset.y) < REST.offset &&
     Math.hypot(velocity.x, velocity.y) < REST.speed
@@ -84,25 +86,24 @@ type Motion =
     }
   | {
       readonly kind: "out";
-      offset: Point;
-      velocity: Point;
+      sway: Sway;
       last: number;
     };
 
 /** "on" snapped mid-drag, "off" carried freely, `undefined` not carried. */
-function snapOf(element: HTMLElement): "on" | "off" | undefined {
+type Snap = "on" | "off" | undefined;
+
+function snapOf(element: HTMLElement): Snap {
   if (element.dataset.dragging === undefined) return undefined;
   return element.dataset.anchored === undefined ? "off" : "on";
 }
 
 export function useSnapGlide(own: RefObject<HTMLElement | null>): void {
   const before = useRef<
-    | {
+    | (Pick<Edges, "right" | "bottom"> & {
         readonly element: HTMLElement;
-        readonly right: number;
-        readonly bottom: number;
-        readonly snap: "on" | "off" | undefined;
-      }
+        readonly snap: Snap;
+      })
     | undefined
   >(undefined);
   const motion = useRef<Motion | undefined>(undefined);
@@ -112,7 +113,7 @@ export function useSnapGlide(own: RefObject<HTMLElement | null>): void {
   const current = (now: number): Point => {
     const each = motion.current;
     if (each === undefined) return { x: 0, y: 0 };
-    if (each.kind === "out") return each.offset;
+    if (each.kind === "out") return each.sway.offset;
     const left = 1 - easeOutCubic((now - each.start) / each.over);
     return { x: each.from.x * left, y: each.from.y * left };
   };
@@ -146,19 +147,13 @@ export function useSnapGlide(own: RefObject<HTMLElement | null>): void {
       }
       draw(element, current(now));
     } else {
-      const next = springStep(
-        each.offset,
-        each.velocity,
-        (now - each.last) / 1000,
-      );
-      each.offset = next.offset;
-      each.velocity = next.velocity;
+      each.sway = springStep(each.sway, (now - each.last) / 1000);
       each.last = now;
-      if (springAtRest(each.offset, each.velocity)) {
+      if (springAtRest(each.sway)) {
         stop(element);
         return;
       }
-      draw(element, each.offset);
+      draw(element, each.sway.offset);
     }
     frame.current = requestAnimationFrame(tick(element));
   };
@@ -202,8 +197,7 @@ export function useSnapGlide(own: RefObject<HTMLElement | null>): void {
         ? { kind: "in", from, start: now, over }
         : {
             kind: "out",
-            offset: from,
-            velocity: { x: 0, y: 0 },
+            sway: { offset: from, velocity: { x: 0, y: 0 } },
             last: now,
           };
     element.dataset.snapping = snap === "on" ? "in" : "out";

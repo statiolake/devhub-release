@@ -45,15 +45,16 @@
  *   A trailing full stop or `!` is the sentence's, not the file's.
  */
 
-import { isWhole } from "../../model/jsonValue";
+import type { TextSpan } from "../../model/textParts";
+import { linesSelected } from "../../model/editorFileAt";
+import type { FilePlace } from "../../model/editorFileAt";
+import { isWhole } from "../../model/wholeNumber";
 import { withoutQuery } from "../../model/urlText";
 import {
-  type TaskId,
   taskId,
   escalationId,
-  type EscalationId,
+  typedNumber,
 } from "../../model/orchestrationIds";
-import type { FileRange } from "../../ipc/conversation";
 import {
   issueReferencesInWord,
   LINK_WORD,
@@ -62,48 +63,33 @@ import {
 import { isBelowHome } from "../../model/homePath";
 import { namesFile, isFileUrl } from "../../model/outsideLinks";
 import { positionSuffix } from "../../model/devhubLink";
+import type { BoardRef } from "../../model/archive";
 
 /** A path as the text spells it, and where it points in the file. */
 export interface PathCandidate {
   /** As written: absolute, `~/…`, or relative to the Agent's directory. */
   readonly path: string;
-  readonly range: FileRange | undefined;
+  readonly range: FilePlace | undefined;
 }
 
 /** A candidate, and the characters of the text it covers — its position included. */
-export interface PathSpan extends PathCandidate {
+export interface PathSpan extends PathCandidate, TextSpan {
   readonly kind: "path";
-  readonly start: number;
-  readonly end: number;
 }
 
 /** An Issue or pull request, as the text names it. */
 export type WrittenIssue = Pick<IssueMention, "repository" | "number">;
 
 /** A reference, and the characters of the text it covers. */
-export interface IssueSpan extends WrittenIssue {
+export interface IssueSpan extends WrittenIssue, TextSpan {
   readonly kind: "issue";
-  readonly start: number;
-  readonly end: number;
 }
 
 /**
  * A task (`%12`) or an escalation (`!12`) named by DevHub's notation, and
  * the characters of the text it covers (`docs/orchestrator.md`, Numbers).
  */
-export type SigilSpan =
-  | {
-      readonly kind: "task";
-      readonly id: TaskId;
-      readonly start: number;
-      readonly end: number;
-    }
-  | {
-      readonly kind: "escalation";
-      readonly id: EscalationId;
-      readonly start: number;
-      readonly end: number;
-    };
+export type SigilSpan = TextSpan & BoardRef;
 
 export type TextLinkSpan = PathSpan | IssueSpan | SigilSpan;
 
@@ -116,16 +102,17 @@ export type TextLinkSpan = PathSpan | IssueSpan | SigilSpan;
  * `やった!3回`). `100%` has no number after it and is no task.
  */
 const SIGIL =
-  /(?:(?<![A-Za-z0-9_/.&@#%!-])(?<task>%)|(?<![\p{L}\p{N}_/.&@#%!-])!)(?<id>[1-9]\d{0,8})(?![\p{L}\p{N}_])/gu;
+  /(?:(?<![A-Za-z0-9_/.&@#%!-])(?<task>%)|(?<![\p{L}\p{N}_/.&@#%!-])!)(?<id>[1-9]\d*)(?![\p{L}\p{N}_])/gu;
 
 /** Every `%N` and `!N` in `text`, in order. */
 export function sigilSpans(text: string): readonly SigilSpan[] {
-  return [...text.matchAll(SIGIL)].map((match) => {
-    const id = Number(match.groups!["id"]);
+  return [...text.matchAll(SIGIL)].flatMap((match): readonly SigilSpan[] => {
+    const id = typedNumber(match.groups!["id"]!);
+    if (id === undefined) return [];
     const at = { start: match.index, end: match.index + match[0].length };
     return match.groups!["task"] !== undefined
-      ? { kind: "task", id: taskId(id), ...at }
-      : { kind: "escalation", id: escalationId(id), ...at };
+      ? [{ kind: "task", id: taskId(id), ...at }]
+      : [{ kind: "escalation", id: escalationId(id), ...at }];
   });
 }
 
@@ -222,19 +209,17 @@ function pathSpanOf(word: string, start: number): PathSpan | undefined {
 
 function rangeOf(
   groups: Partial<Record<string, string>>,
-): FileRange | undefined {
+): FilePlace | undefined {
   const line = Number(groups["line"] ?? groups["gLine"]);
   if (!isWhole(line, 1)) return undefined;
   const to = Number(
     groups["gTo"] ?? (groups["sep"] === "-" ? groups["second"] : NaN),
   );
   if (Number.isInteger(to)) {
-    return to > line
-      ? { kind: "lines", from: line, to }
-      : { kind: "line", line, column: 1 };
+    return to > line ? linesSelected(line, to) : { line, column: 1 };
   }
   const column = groups["sep"] === ":" ? Number(groups["second"]) : 1;
-  return { kind: "line", line, column: column >= 1 ? column : 1 };
+  return { line, column: column >= 1 ? column : 1 };
 }
 
 function isCandidate(path: string): boolean {
@@ -286,14 +271,14 @@ export function pathOfHref(href: string): PathCandidate | undefined {
 /** `path`, and `range` after it as a text spells it: `:12`, `:12:5`, `:12-20`. */
 export function pathWithRange(
   path: string,
-  range: FileRange | undefined,
+  range: FilePlace | undefined,
 ): string {
   if (range === undefined) return path;
-  return range.kind === "line"
+  return range.end === undefined
     ? path +
         positionSuffix(
           range.line,
           range.column === 1 ? undefined : range.column,
         )
-    : `${path}:${range.from}-${range.to}`;
+    : `${path}:${String(range.line)}-${String(range.end.line)}`;
 }

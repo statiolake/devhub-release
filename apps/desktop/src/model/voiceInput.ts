@@ -23,7 +23,6 @@ export const DEFAULT_VOICE_LANGUAGE: VoiceLanguage = "ja";
 
 /**
  * The speech models DevHub can download, by the id `[voice] model` names.
- * `small` is the default; `large-v3-turbo` is the heavier, more accurate one
  * (see `docs/agent-gui.md`, "Voice input"). What each is — its file, its
  * pinned URL and hash — is in `product.json` (`whisperModels`).
  */
@@ -32,6 +31,9 @@ export type VoiceModelId = (typeof VOICE_MODEL_IDS)[number];
 export const VOICE_MODEL_IDS = ["small", "large-v3-turbo"] as const;
 
 export const DEFAULT_VOICE_MODEL: VoiceModelId = "small";
+
+/** The heavier, more accurate one. */
+export const ACCURATE_VOICE_MODEL: VoiceModelId = "large-v3-turbo";
 
 /** Whether `value` is one of `VOICE_MODEL_IDS`. */
 export function isVoiceModelId(value: unknown): value is VoiceModelId {
@@ -149,6 +151,7 @@ export type VoiceModelState =
   | { readonly kind: "absent" }
   | {
       readonly kind: "downloading";
+      /** Bytes of the model on disk so far, a resumed part included. */
       readonly received: number;
       /** Bytes in all, when the server said. */
       readonly total: number | undefined;

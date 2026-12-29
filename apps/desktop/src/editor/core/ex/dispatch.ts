@@ -27,10 +27,22 @@
  *   turned around (Vim asks first).
  */
 
-import { lineEnd } from "../buffer";
+import { lineEnd, lineWithin } from "../buffer";
 import { primaryOf } from "../types";
-import { fromEnds, type LineSpan, mergeSharing, spanHas } from "../lineSpans";
-import { vimError } from "../../../model/vimErrors";
+import {
+  fromEnds,
+  type LineSpan,
+  linesSelected,
+  mergeSharing,
+  spanHas,
+  allLines,
+} from "../lineSpans";
+import {
+  type EditorFailure,
+  vimError,
+  uncoded,
+  coded,
+} from "../../../model/vimErrors";
 import { lastVisual } from "../actions/visual";
 import { markAt, markName } from "../actions/marks";
 import type { CommandContext, ExCommand, ExContext } from "../context";
@@ -38,13 +50,13 @@ import { wrapscan } from "../options/search";
 import {
   checkedPattern,
   findMatch,
-  missedText,
+  missedError,
   patternOf,
-  matchCaseFor,
+  casedFor,
   takePattern,
 } from "../search";
 import { lastSubstitute } from "./lastSubstitute";
-import type { Address, ParsedRange } from "../../../model/lineHead";
+import type { LineAddress, ParsedRange } from "../../../model/lineHead";
 import type { ParsedCommand } from "./parse";
 
 export { lineStart, parseExCommand, parseExLine, readExLine } from "./parse";
@@ -57,7 +69,7 @@ interface Slot {
   readonly visual?: LineSpan;
 }
 
-type Resolved = { readonly line: number } | { readonly error: string };
+type Resolved = { readonly line: number } | EditorFailure;
 
 /** The line of a pattern address, from `line`. */
 function patternLine(
@@ -78,41 +90,43 @@ function patternLine(
       ? patternOf(ctx)
       : takePattern(ctx, typed, { backwards, offset: undefined });
   if ("error" in wanted) return wanted;
-  const { pattern } = wanted;
   const from = backwards
     ? { lineNumber: line, column: 1 }
     : lineEnd(ctx.buffer, line);
   const found = findMatch(
     ctx.buffer,
-    pattern,
-    matchCaseFor(ctx, wanted),
+    casedFor(ctx, wanted),
     from,
     backwards,
     ctx.option(wrapscan),
   );
   if (found === undefined) {
-    return { error: missedText(ctx, pattern, backwards) };
+    return { error: missedError(ctx, wanted, backwards) };
   }
-  return { line: found.match.start.lineNumber };
+  return { line: found.match.startLineNumber };
 }
 
-export const MACHINE_SHELL_ONLY =
-  "E: :machine はシェルコマンドだけを受け付けます";
+export const MACHINE_SHELL_ONLY = uncoded(
+  ":machine はシェルコマンドだけを受け付けます",
+);
+
+/** Whether `'<char>` is where the last selection begins or ends. */
+const isVisualMark = (char: string) => char === "<" || char === ">";
 
 function markLine(ctx: CommandContext, char: string, slot: Slot): Resolved {
-  if ((char === "<" || char === ">") && slot.visual) {
+  if (isVisualMark(char) && slot.visual) {
     return { line: char === "<" ? slot.visual.start : slot.visual.end };
   }
   const name = markName(char);
   if (name === undefined) return { error: vimError.notAMark };
   const mark = markAt(ctx, name);
   if (mark?.buffer !== ctx.buffer.id) return { error: vimError.markNotSet };
-  return { line: Math.min(mark.pos.lineNumber, ctx.buffer.getLineCount()) };
+  return { line: lineWithin(ctx.buffer, mark.pos.lineNumber) };
 }
 
 function addressLine(
   ctx: CommandContext,
-  address: Address,
+  address: LineAddress,
   current: number,
   slot: Slot,
 ): Resolved {
@@ -153,9 +167,9 @@ function addressLine(
   return { line: at.line + address.offsets.reduce((a, b) => a + b, 0) };
 }
 
-const relative = (a: Address) => a.base.kind === "current" || a.semicolon;
-const visualMark = (a: Address) =>
-  a.base.kind === "mark" && (a.base.name === "<" || a.base.name === ">");
+const relative = (a: LineAddress) => a.base.kind === "current" || a.semicolon;
+const visualMark = (a: LineAddress) =>
+  a.base.kind === "mark" && isVisualMark(a.base.name);
 
 /** Where each span's addresses count from: one slot, one per cursor, or one per selection. */
 function slotsOf(ctx: CommandContext, range: ParsedRange | undefined): Slot[] {
@@ -164,15 +178,13 @@ function slotsOf(ctx: CommandContext, range: ParsedRange | undefined): Slot[] {
   const primaryLine = lines[primary];
   if (range?.addresses.some(visualMark)) {
     const saved = ctx.get(lastVisual);
-    if (saved && saved.selections.length > 1) {
+    if (saved && saved.cursors.length > 1) {
       const last = ctx.buffer.getLineCount();
-      return saved.selections.map((s, i) => {
-        const a = Math.min(s.anchor.lineNumber, last);
-        const b = Math.min(s.head.lineNumber, last);
+      return saved.cursors.map((s, i) => {
+        const { start, end } = linesSelected(s);
         return {
-          line:
-            lines.length === saved.selections.length ? lines[i] : primaryLine,
-          visual: { start: Math.min(a, b), end: Math.max(a, b) },
+          line: lines.length === saved.cursors.length ? lines[i] : primaryLine,
+          visual: { start: Math.min(start, last), end: Math.min(end, last) },
         };
       });
     }
@@ -194,7 +206,7 @@ function slotSpan(
   ctx: CommandContext,
   range: ParsedRange,
   slot: Slot,
-): LineSpan | { error: string } {
+): LineSpan | EditorFailure {
   let current = slot.line;
   const got: number[] = [];
   for (const address of range.addresses) {
@@ -213,9 +225,7 @@ function slotSpan(
  * and `$` (`Infinity`) with their offsets, the last two of them, in order.
  * Any other address is E14.
  */
-function numberRange(
-  range: ParsedRange,
-): LineSpan | { readonly error: string } {
+function numberRange(range: ParsedRange): LineSpan | EditorFailure {
   const got: number[] = [];
   for (const address of range.addresses) {
     const base = address.base;
@@ -236,7 +246,7 @@ function numberRange(
 export function resolveCommand(
   ctx: CommandContext,
   parsed: ParsedCommand,
-): ExCommand | { readonly error: string } {
+): ExCommand | EditorFailure {
   const entry = parsed.entry;
   if (!entry) throw new Error("ex: resolving a command with no entry");
   const last = ctx.buffer.getLineCount();
@@ -257,7 +267,7 @@ export function resolveCommand(
         end = Math.min(end, last);
       }
       if (Math.min(start, end) < 0 || Math.max(start, end) > last) {
-        return { error: "E16: 範囲が正しくありません" };
+        return { error: coded("E16", "範囲が正しくありません") };
       }
       if (start > end) [start, end] = [end, start];
       if (entry.zero !== true) {
@@ -282,6 +292,9 @@ export function resolveCommand(
     ...(parsed.machine ? { machine: true } : {}),
     args: parsed.args,
     spans: spans && mergeSharing(spans),
+    ...(parsed.count === undefined && (parsed.range?.addresses.length ?? 0) > 1
+      ? { fromTo: true }
+      : {}),
     ...(parsed.register !== undefined ? { register: parsed.register } : {}),
     ...(parsed.count !== undefined ? { count: parsed.count } : {}),
   };
@@ -292,10 +305,9 @@ export function countArgument(
   ctx: ExContext,
   arg: string,
 ): number | undefined | "refused" {
-  const typed = arg.trim();
-  if (typed === "") return undefined;
-  if (/^\d+$/u.test(typed)) return Number(typed);
-  ctx.error(vimError.trailing(typed));
+  if (arg === "") return undefined;
+  if (/^\d+$/u.test(arg)) return Number(arg);
+  ctx.error(vimError.trailing(arg));
   return "refused";
 }
 
@@ -309,7 +321,7 @@ export function exSpans(
   fallback: "." | "%",
 ): readonly LineSpan[] {
   if (command.spans) return command.spans;
-  if (fallback === "%") return [{ start: 1, end: ctx.buffer.getLineCount() }];
+  if (fallback === "%") return [allLines(ctx.buffer)];
   return mergeSharing(
     ctx.cursors.cursors.map((c) => ({
       start: c.head.lineNumber,

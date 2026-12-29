@@ -11,9 +11,10 @@
  *   against the exact operation generation that asked for it.
  */
 
-import type { PageId } from "./pageId.js";
+import type { AgentFailure } from "./agentFailure.js";
 import type { RootUnreadable } from "./close.js";
-import type { MachineId } from "./machineId.js";
+import { machineIdOf, namesOfMachine, type MachineId } from "./machineId.js";
+import { machinePrefix } from "./machineName.js";
 import type { NavigationDirection } from "./navigationHistory.js";
 import {
   type SessionId,
@@ -23,7 +24,6 @@ import {
   uuidId,
 } from "./ids.js";
 import type { AgentProfile } from "./agentProfile.js";
-import type { AgentFailureCode } from "./agentFailure.js";
 import type { AgentLaunchStep } from "./agentLaunch.js";
 import type { AgentObservation } from "./agentReading.js";
 import type { AgentReconciliation, AgentSpot } from "./agent.js";
@@ -40,7 +40,7 @@ import {
 import type { WorktreeStep } from "./workspace.js";
 import { DomainError, DomainErrorCode as Code } from "./domainError.js";
 import type { Brand } from "./brand.js";
-import type { PageKind, PageLook, PlacedPage } from "./pageKinds.js";
+import type { PageKind, PaneLabels, PlacedPage } from "./pageKinds.js";
 import type { WorkspaceLayout } from "./layoutShape.js";
 import type { PanePlace } from "./layoutTree.js";
 import type {
@@ -56,7 +56,6 @@ import type { SmartButtonsSpot } from "./smartButtons.js";
 import type { ZoomStep } from "./terminalZoom.js";
 import type { WorkspaceTerminalObservation } from "./terminalActivity.js";
 import type { WorktreeWanted } from "./worktrees.js";
-import type { Reason } from "./refusal.js";
 
 /**
  * Whether an intent that makes something also goes there.
@@ -84,7 +83,7 @@ export type IntentFocus = "none";
 export type NavigationReason = "explicit";
 
 /**
- * The places a toggle jumps to and back from: Scratch (`Cmd+Q Shift+J`) and
+ * The places a toggle jumps to and back from: Scratch (`Cmd+Q Cmd+Shift+J`) and
  * the Orchestrator screen (`Cmd+Q Shift+O`). See `AppModel.togglePlace`.
  */
 export type TogglePlace = "scratch" | "orchestrator";
@@ -193,16 +192,11 @@ export function requestedLocation(
 }
 
 /**
- * Where a request is, for a Japanese sentence, put before its path: empty
- * when it is this Mac, else `<host> の `.
+ * Where a request is, for a Japanese sentence, put before its path
+ * (`machinePrefix`).
  */
 export function whereRequested(requested: RequestedWorkspaceLocation): string {
-  switch (requested.kind) {
-    case "local":
-      return "";
-    case "ssh":
-      return `${requested.host} の `;
-  }
+  return machinePrefix(namesOfMachine(machineIdOf(requested)));
 }
 
 export type UserIntent =
@@ -237,15 +231,14 @@ export type UserIntent =
       readonly reason?: NavigationReason;
     }
   /**
-   * An escalation's own "back to the board" (its button, Esc, an answer sent), or
-   * a file's back to the tree: Back when Back leads to that page under,
-   * otherwise a navigation to it (`AppModel.leaveOrchestratorView`).
+   * An escalation's own "back to the board" (its button, Esc, an answer sent):
+   * Back when Back leads to that page under, otherwise a navigation to it (`AppModel.leaveOrchestratorView`).
    */
   | { readonly type: "leave_orchestrator_view" }
   /**
    * Scratch or the Orchestrator, and back again.
    *
-   * Raised by the shell, never by the page — `Cmd+Q Shift+J`, `Cmd+Q
+   * Raised by the shell, never by the page — `Cmd+Q Cmd+Shift+J`, `Cmd+Q
    * Shift+O` — and it carries only the place: where to come back to is the
    * one selection the model wrote down the last time this intent jumped out
    * of one to that place.
@@ -310,7 +303,7 @@ export type UserIntent =
    * Zoom the Agent panes' text one step, or forget the zoom.
    *
    * Raised only in main, by the key router: these keys are answered in front
-   * of every surface (`main/shell/terminalZoom.ts`) and there is no page that
+   * of every surface (`main/shell/chords.ts`) and there is no page that
    * can ask for this, which is why it is not on the wire. The zoom is a
    * scale, so the size `settings.toml` names is not needed to take a step.
    */
@@ -560,11 +553,8 @@ export type UserIntent =
   /**
    * Close this Workspace — first attempt or fifth, it is the same request.
    *
-   * There used to be a `retry_close_workspace` beside it, and every caller had
-   * to read the workspace's state to pick between the two. The branch lived in
-   * the callers, so a caller that had not been told sent the wrong one and the
-   * close stopped working the moment one went wrong. A close that failed is
-   * not a different act: it is this one, asked for again.
+   * A close that failed is not a different act: it is this one, asked for
+   * again, so no caller reads the workspace's state to pick between two.
    *
    * `worktree` is the *answer* to the folder question, not a request to ask
    * it. The three-way question is raised before the close is asked for at all
@@ -606,8 +596,7 @@ export type UserIntent =
    */
   | { readonly type: "orchestrator_assigned"; readonly agentId?: AgentId }
   /**
-   * The orchestrator's folder is `root` (canonical, on this Mac; absent:
-   * none is set), and the open Workspace there is the Orchestrator row's
+   * The orchestrator's folder is `root` (canonical, on this Mac), and the open Workspace there is the Orchestrator row's
    * while no orchestrator agent is assigned (`AppModel.orchestratorWorkspaceId`).
    * Raised by main and by nothing else.
    */
@@ -647,13 +636,10 @@ export type UserIntent =
    * (`model/pageLabel.ts`, from the PTY server's facts): main's pane
    * layer is the one writer. Not persisted: the facts are read again.
    */
-  | {
+  | ({
       readonly type: "terminal_labels_set";
       readonly workspaceId: WorkspaceId;
-      readonly labels: ReadonlyMap<PageId, string>;
-      /** What those drawn as other than their kind are drawn as, by the pane's or the page's id. */
-      readonly looks: ReadonlyMap<PageId, PageLook>;
-    }
+    } & PaneLabels)
   /**
    * An Agent acts on a page of its Workspace (`AppModel.touchPage`): a pane
    * named or opened by `pane`/`term`, a browser tab by its verbs. Not
@@ -675,14 +661,7 @@ export type UserIntent =
   | { readonly type: "quit" };
 
 /** What the Agent port refused with (`portRefusal`). */
-export interface PortRefusal {
-  readonly code: AgentFailureCode;
-  /**
-   * What the adapter could say about the failure, to each of its readers.
-   * Absent where it knows nothing more than the code; it never carries user
-   * content — only the runtime's own refusal.
-   */
-  readonly reason?: Reason;
+export interface PortRefusal extends Pick<AgentFailure, "code" | "reason"> {
   /** The reference of the secret it was refused for the want of, when that is why. */
   readonly secret?: string;
 }
@@ -692,8 +671,7 @@ export interface PortRefusal {
  *
  * A failure is the same shape as `AgentLaunchResult`'s — `portRefusal`'s code
  * and the port's own reason — because it is the same port refusing the same
- * kind of call. It used to be `cleanup_failed` alone, and the person read
- * "the agent runtime is unavailable" about a tmux that had answered.
+ * kind of call.
  */
 export type AgentCloseResult =
   | { readonly kind: "closed" }
@@ -712,13 +690,11 @@ export type AgentCloseResult =
  */
 export type AgentProfileResolution =
   | { readonly kind: "resolved"; readonly profile: AgentProfile }
-  | {
-      readonly kind: "failed";
-      /** `agent_profile_unavailable`, or `workspace_unavailable` for one that closed meanwhile. */
-      readonly code: AgentFailureCode;
-      /** Which profile, and what the lookup found. */
-      readonly reason: Reason;
-    };
+  /**
+   * `code`: `agent_profile_unavailable`, or `workspace_unavailable` for one that
+   * closed meanwhile; `reason`: which profile, and what the lookup found.
+   */
+  | (Required<Omit<PortRefusal, "secret">> & { readonly kind: "failed" });
 
 export type AgentLaunchResult =
   /** `profile`: what it runs, its command as its machine has it. */
@@ -757,10 +733,10 @@ export type WorkspaceCloseResult =
   | { readonly kind: "closed" }
   | ({ readonly kind: "failed" } & CloseFailure);
 
-export type ProviderEvent =
+/** What an adapter says of an operation it was asked for, whose `token` it is. */
+export type ProviderEvent = { readonly token: OperationToken } & (
   | {
       readonly type: "workspace_path_resolved";
-      readonly token: OperationToken;
       /**
        * The place, canonical on the machine it is on.
        *
@@ -774,7 +750,6 @@ export type ProviderEvent =
   /** The place could not be found, or made, and why. */
   | {
       readonly type: "workspace_path_unresolved";
-      readonly token: OperationToken;
       /** What whoever asked is refused with. */
       readonly failure: AppError;
       /** Why, as its row says it, which names the Workspace itself. */
@@ -784,60 +759,50 @@ export type ProviderEvent =
     }
   | {
       readonly type: "workspace_inspection_completed";
-      readonly token: OperationToken;
       readonly workspaceId: WorkspaceId;
       readonly inspection: CloseInspectionInputs;
     }
   | {
       readonly type: "agent_close_completed";
-      readonly token: OperationToken;
       readonly agentId: AgentId;
       readonly result: AgentCloseResult;
     }
   /** A GUI Agent's CLI was started again on its session, and is ready. */
   | {
       readonly type: "agent_restart_completed";
-      readonly token: OperationToken;
       readonly agentId: AgentId;
     }
   | {
       readonly type: "workspace_close_completed";
-      readonly token: OperationToken;
       readonly workspaceId: WorkspaceId;
       readonly result: WorkspaceCloseResult;
     }
   | {
       readonly type: "profile_resolution_completed";
-      readonly token: OperationToken;
       readonly workspaceId: WorkspaceId;
       readonly result: AgentProfileResolution;
     }
   | {
       readonly type: "agent_launch_completed";
-      readonly token: OperationToken;
       readonly agentId: AgentId;
       readonly result: AgentLaunchResult;
     }
   | {
       readonly type: "agents_reconciled";
-      readonly token: OperationToken;
       readonly reconciliation: AgentReconciliation;
     }
   | {
       readonly type: "agent_status_changed";
-      readonly token: OperationToken;
       readonly agentId: AgentId;
       readonly status: AgentStatus;
     }
   | {
       readonly type: "agent_exited";
-      readonly token: OperationToken;
       readonly agentId: AgentId;
     }
-  | { readonly type: "state_persisted"; readonly token: OperationToken }
+  | { readonly type: "state_persisted" }
   | {
       readonly type: "state_persistence_failed";
-      readonly token: OperationToken;
       /**
        * What the store said, in the words the reader gets: which file, and
        * what happened to it. It travels with the completion because the
@@ -853,14 +818,14 @@ export type ProviderEvent =
    */
   | {
       readonly type: "operation_failed";
-      readonly token: OperationToken;
       /**
        * The failure as it was already drawn at its subject — code, sentence
        * and detail — for whoever asked for the operation. The request is
        * answered in exactly these words, never in a port's catch-all.
        */
       readonly failure: AppError;
-    };
+    }
+);
 
 /**
  * What a confirmation is about, subject included.
@@ -885,16 +850,14 @@ export type ConfirmationOutcomePurpose =
     }
   | { readonly kind: "agent_restart"; readonly agentId: AgentId };
 
-export type IntentOutcome =
+export type IntentOutcome = { readonly snapshot: AppSnapshot } & (
   | {
       readonly kind: "noop";
-      readonly snapshot: AppSnapshot;
       /** The Workspace that has the folder (`open_folder`). */
       readonly workspaceId?: WorkspaceId;
     }
   | {
       readonly kind: "updated";
-      readonly snapshot: AppSnapshot;
       /** The Agent the operation made (`create_agent`, a continue). */
       readonly agentId?: AgentId;
       /** The Workspace that has the folder (`open_folder`). */
@@ -903,16 +866,15 @@ export type IntentOutcome =
   | {
       readonly kind: "confirmation_required";
       readonly confirmationId: ConfirmationId;
-      readonly snapshot: AppSnapshot;
       readonly purpose: ConfirmationOutcomePurpose;
     }
   | {
       readonly kind: "deferred";
       readonly operationId: OperationId;
-      readonly snapshot: AppSnapshot;
     }
-  | { readonly kind: "detached"; readonly snapshot: AppSnapshot }
-  | { readonly kind: "persistence_degraded"; readonly snapshot: AppSnapshot };
+  | { readonly kind: "detached" }
+  | { readonly kind: "persistence_degraded" }
+);
 
 export type DetachReason = Extract<
   UserIntent["type"],

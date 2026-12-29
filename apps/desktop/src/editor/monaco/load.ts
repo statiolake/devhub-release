@@ -37,9 +37,12 @@
  * `[editor.language_servers.*].languages` matches), and DevHub registers
  * the rest itself (`registerLanguage` below, `docs/language-servers.md`
  * "Languages, roots and feature switches"): `terraform`, `terraform-vars` and `hcl` over Monaco's HCL
- * grammar, and its own `json`, `jsonc`, `toml` and `nim` (`grammars/`).
+ * grammar, and its own `json`, `jsonc`, `toml`, `gitcommit` and `nim`
+ * (`grammars/`).
  */
 
+import { throwUnhandled } from "../../model/failure";
+import type { Size } from "../../model/geometry";
 import type { InlinePart } from "../core/languageFeatures";
 import * as monaco from "monaco-editor/editor/editor.api.js";
 import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
@@ -290,7 +293,7 @@ registerLanguage(
 registerLanguage(
   {
     id: "json",
-    extensions: [".json", ".bowerrc", ".jshintrc", ".jscsrc", ".har"],
+    extensions: [".json", ".bowerrc", ".jscsrc", ".har"],
     filenames: ["composer.lock", ".watchmanconfig"],
     aliases: ["JSON", "json"],
     mimetypes: ["application/json"],
@@ -488,12 +491,6 @@ export interface SuggestInternals {
   onFocus(listener: () => void): monaco.IDisposable;
 }
 
-/** A width and height, as Monaco's `Dimension` is read. */
-interface DetailsSize {
-  readonly width: number;
-  readonly height: number;
-}
-
 /** The suggest details overlay (`suggestWidgetDetails.js`), as `fitDetails` reads it. */
 interface DetailsOverlayInternals {
   readonly widget: {
@@ -504,11 +501,11 @@ interface DetailsOverlayInternals {
     getLayoutInfo(): { readonly borderWidth: number };
     layout(width: number, height: number): void;
   };
-  readonly _resizable: { readonly size: DetailsSize };
-  _userSize: DetailsSize | undefined;
+  readonly _resizable: { readonly size: Size };
+  _userSize: Size | undefined;
   _placeAtAnchor(
     anchorBox: DOMRect,
-    size: DetailsSize,
+    size: Size,
     preferAlignAtTop: boolean,
   ): void;
 }
@@ -636,7 +633,7 @@ interface MenuInternals {
     readonly borderHeight: number;
   };
   _resize(width: number, height: number): void;
-  readonly element: { readonly size: DetailsSize };
+  readonly element: { readonly size: Size };
   readonly _list: {
     layout(height: number, width: number): void;
     /** Its list view's renderers by template (`listView.js`): the rows' is `suggestion`. */
@@ -904,9 +901,7 @@ export function inlineInternals(
       // which is the rule working; anything else is Monaco's own failure,
       // said as the page says every unhandled one.
       if (isMonacoCancellation(error)) return;
-      queueMicrotask(() => {
-        throw error;
-      });
+      throwUnhandled(error);
     });
   };
   return {

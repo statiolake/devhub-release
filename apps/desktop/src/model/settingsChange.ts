@@ -233,12 +233,15 @@ function placed(
   return [...list.slice(0, at), one, ...list.slice(at)];
 }
 
-const named = ({ at }: SettingsEdit): string =>
-  at.map((step) => (typeof step === "string" ? step : step.entry)).join(".");
+/** The names on the way to what `edit` changes: a table's keys, an entry's own name. */
+const stepNames = ({ at }: SettingsEdit): string[] =>
+  at.map((step) => (typeof step === "string" ? step : step.entry));
+
+const named = (edit: SettingsEdit): string => stepNames(edit).join(".");
 
 function gone(edit: SettingsEdit): ConfigError {
   return new ConfigError({
     code: "gone",
-    path: edit.at.map((step) => (typeof step === "string" ? step : step.entry)),
+    path: stepNames(edit),
   });
 }

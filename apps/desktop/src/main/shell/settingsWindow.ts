@@ -11,18 +11,17 @@
  * at it in.
  */
 
-import type { WorkspaceId } from "../../model/ids.js";
-import type { KeyState } from "../../model/apiKey.js";
-import type { SocketPreflight } from "../../model/socketPreflight.js";
-import type { MachineId } from "../../model/machineId.js";
-import type { TrustUnit, UntrustedFolder } from "../../model/trust.js";
 import {
-	type GitFolderWire,
+	type TrustSettingsApi,
 	TRUST_CALLS,
 	type TrustFolderListingWire,
 	type TrustGrantWire,
 	type TrustMachineWire,
 } from "../../ipc/trust.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import type { KeyState } from "../../model/apiKey.js";
+import type { MachineId } from "../../model/machineId.js";
+import type { TrustUnit } from "../../model/trust.js";
 import { SECRET_CALLS } from "../../ipc/secrets.js";
 import type { SecretDesk } from "../secrets/secretDesk.js";
 import { randomUUID } from "node:crypto";
@@ -41,14 +40,11 @@ import {
 import { loosenedByReset } from "../../model/configPermissions.js";
 import { goneByReset } from "../../model/settingsGone.js";
 import { maskConfig } from "../../model/configSecrets.js";
-import {
-	resolveAgentPrograms,
-	resolveRuntimes,
-	runtimeHealth,
-} from "./runtimes.js";
+import { resolveAgentPrograms, resolveRuntimes } from "./runtimes.js";
 import {
 	loginEnvironmentSaid,
 	type LoginEnvironment,
+	type childEnvironmentMade,
 } from "./loginEnvironment.js";
 import type { RunningSettings } from "./runningSettings.js";
 import type { ExtensionPresses } from "../extensions/presses.js";
@@ -75,6 +71,10 @@ import {
 	type SettingsSection,
 	settingsPlace,
 } from "../../model/settingsSections.js";
+import type { TerminalSocket } from "./terminalSocket.js";
+import type { GitTrusts } from "./gitTrust.js";
+import type { WorkspaceSettings } from "../extensionHosts/workspaceSettings.js";
+import type { FolderTrust } from "../trust/folderTrust.js";
 
 interface SettingsHost {
 	/**
@@ -92,12 +92,12 @@ interface SettingsHost {
 	 * runtimes up in exactly this, so what it shows as resolved is what the app
 	 * actually uses — not what a shell would find for the person reading it.
 	 */
-	launchEnvironment(): Promise<Readonly<Record<string, string | undefined>>>;
+	readonly launchEnvironment: typeof childEnvironmentMade;
 	loginEnvironment(): Promise<LoginEnvironment>;
 	/** What the socket a person wants to move to looks like right now. */
-	preflightSocket(socketName: string): Promise<SocketPreflight>;
+	readonly preflightSocket: TerminalSocket["preflight"];
 	/** Move DevHub's terminal sessions onto that socket, or fail loudly. */
-	changeSocket(socketName: string): Promise<void>;
+	readonly changeSocket: TerminalSocket["change"];
 	/** The colour themes; see `themeSettings.ts`. */
 	readonly themes?: SettingsThemesHost;
 	/** Workspace trust's remembered decisions (`trust/folderTrust.ts`). */
@@ -115,11 +115,12 @@ interface SettingsHost {
 	readApiKeyAgain?(): Promise<void>;
 }
 
-export interface SettingsTrustHost {
+export interface SettingsTrustHost
+	extends Pick<TrustSettingsApi, "trustParent" | "askGitFolder"> {
 	grants(): readonly TrustGrantWire[];
 	/** Throws for an id that is not remembered. */
-	revoke(id: string): void;
-	onChanged(listener: () => void): () => void;
+	readonly revoke: FolderTrust["revoke"];
+	readonly onChanged: FolderTrust["onChanged"];
 	/** Where a parent grant can be added. */
 	machines(): readonly TrustMachineWire[];
 	/** A folder of a machine and its subfolders, for the folder picker. */
@@ -127,18 +128,14 @@ export interface SettingsTrustHost {
 		machine: MachineId,
 		path: string | undefined,
 	): Promise<TrustFolderListingWire>;
-	/** Trust everything under a folder of a machine. */
-	trustParent(machine: MachineId, path: string): Promise<void>;
 	/** The open Workspaces whose own settings files are not read, for want of trust. */
-	untrusted(): readonly UntrustedFolder[];
+	readonly untrusted: WorkspaceSettings["untrusted"];
 	onUntrustedChanged(listener: () => void): () => void;
 	/** Trust what `workspace`'s files wait for, when it is still `unit`. */
 	trustWaiting(workspace: WorkspaceId, unit: TrustUnit): void;
 	/** The folders whose repository's own programs DevHub's git does not use. */
-	gitFolders(): readonly GitFolderWire[];
+	readonly gitFolders: GitTrusts["list"];
 	onGitFoldersChanged(listener: () => void): () => void;
-	/** The question whether one of them is trusted, in the shell window. */
-	askGitFolder(machine: MachineId, folder: string): Promise<void>;
 }
 
 /** A part of the host, or why the page cannot have it. */
@@ -285,6 +282,36 @@ async function answered(
 	};
 }
 
+/**
+ * What "Copy Diagnostics" copies. People paste it into issues, so it holds
+ * nothing that can name the person: not the config, whose agent profiles carry
+ * environment values, nor where a program or the log is.
+ */
+export function diagnosticsText({
+	diagnostics: { runId, previousExit },
+	runtime,
+	diagnostic,
+}: Pick<
+	SettingsSnapshotWire,
+	"diagnostics" | "runtime" | "diagnostic"
+>): string {
+	return JSON.stringify(
+		{
+			runId,
+			previousExit,
+			programs: Object.fromEntries(
+				Object.entries(runtime.resolved).map(([name, { kind }]) => [
+					name,
+					kind,
+				]),
+			),
+			configDiagnostic: diagnostic?.code,
+		},
+		undefined,
+		2,
+	);
+}
+
 async function buildSnapshot(): Promise<SettingsSnapshotWire> {
 	const settings = requireHost();
 	const searchPath = (await settings.launchEnvironment())["PATH"] ?? "";
@@ -307,7 +334,6 @@ async function buildSnapshot(): Promise<SettingsSnapshotWire> {
 		runtime: {
 			resolved,
 			agentPrograms,
-			health: runtimeHealth(resolved),
 			loginEnvironment: loginEnvironmentSaid(login).shown,
 			...(() => {
 				const claudeApiKey = settings.claudeApiKeyState?.();
@@ -316,7 +342,6 @@ async function buildSnapshot(): Promise<SettingsSnapshotWire> {
 		},
 		diagnostics: {
 			runId,
-			logDirectory: settings.logDirectory,
 			previousExit: settings.previousExit(),
 		},
 		diagnostic,
@@ -366,22 +391,8 @@ function registerIpc(): void {
 				await openWithSystem(requireHost().logDirectory);
 			},
 			copyDiagnostics: async () => {
-				const settings = requireHost();
-				const snapshot = await buildSnapshot();
-				// Deliberately not the config: agent profiles carry environment values,
-				// and a diagnostics summary is something people paste into issues.
 				await electron.clipboard.writeText(
-					JSON.stringify(
-						{
-							runId: snapshot.diagnostics.runId,
-							previousExit: snapshot.diagnostics.previousExit,
-							runtimeHealth: snapshot.runtime.health,
-							configDiagnostic: snapshot.diagnostic?.code,
-							logDirectory: settings.logDirectory,
-						},
-						undefined,
-						2,
-					),
+					diagnosticsText(await buildSnapshot()),
 				);
 			},
 			socketPreflight: async (requested) => {

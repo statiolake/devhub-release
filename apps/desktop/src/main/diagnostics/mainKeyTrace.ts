@@ -7,4 +7,4 @@
 
 import { KeyTrace } from "../../model/keyTrace.js";
 
-export const mainKeyTrace = new KeyTrace(200);
+export const mainKeyTrace = new KeyTrace();

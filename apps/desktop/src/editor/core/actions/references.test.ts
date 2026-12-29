@@ -53,7 +53,7 @@ describe("gr", () => {
     v.keys("gr");
     features.requests[0].resolve([]);
     await nextMoment();
-    expect(v.engine.message?.text).toBe("E: fake-ls: 参照が見つかりません");
+    expect(v.engine.message?.text).toBe("fake-ls: 参照が見つかりません");
   });
 
   it("a server's error is the error", async () => {
@@ -61,14 +61,14 @@ describe("gr", () => {
     v.keys("gr");
     features.requests[0].reject(new Error("boom"));
     await nextMoment();
-    expect(v.engine.message?.text).toBe("E: fake-ls: boom");
+    expect(v.engine.message?.text).toBe("fake-ls: boom");
   });
 
   it("without a provider says so and asks nothing", () => {
     const { v, features } = setup("fo|o", []);
     v.keys("gr");
     expect(v.engine.message?.text).toBe(
-      "E: rust の言語サーバーはどれも参照を提供していません",
+      "rust の言語サーバーはどれも参照を提供していません",
     );
     expect(features.requests).toHaveLength(0);
   });
@@ -101,12 +101,12 @@ describe("gO", () => {
     v.keys("gO");
     features.requests[0].resolve([]);
     await nextMoment();
-    expect(v.engine.message?.text).toBe("E: fake-ls: シンボルが見つかりません");
+    expect(v.engine.message?.text).toBe("fake-ls: シンボルが見つかりません");
     expect(symbols.opened).toEqual([]);
     const none = setup("fo|o", []);
     none.v.keys("gO");
     expect(none.v.engine.message?.text).toBe(
-      "E: rust の言語サーバーはどれもドキュメントのシンボルを提供していません",
+      "rust の言語サーバーはどれもドキュメントのシンボルを提供していません",
     );
   });
 });

@@ -37,6 +37,7 @@
  *   escalation, and that is notified instead (`escalationNotifications.ts`).
  */
 
+import { turnCut } from "../../model/agentReading.js";
 import { CUT_SENTENCE } from "../../model/stoppedAgent.js";
 import type { DirectOf } from "../../model/drawnOrder.js";
 import { lineTo } from "../../model/cutText.js";
@@ -57,11 +58,15 @@ export const NOTIFICATION_DEBOUNCE_MS = 1500;
 
 export type NotifyKind = "finished" | "waiting" | "background" | "cut";
 
-export interface AgentNotification {
-	readonly agentId: AgentId;
-	readonly kind: NotifyKind;
+/** What the person is told in a notification of the system's. */
+export interface NotificationWords {
 	readonly title: string;
 	readonly body: string;
+}
+
+export interface AgentNotification extends NotificationWords {
+	readonly agentId: AgentId;
+	readonly kind: NotifyKind;
 }
 
 export interface NotifierHost {
@@ -209,7 +214,7 @@ export class AgentNotifier {
 		const model = this.host.model();
 		const agent = model.agent(id);
 		if (agent === undefined || model.isAgentVisible(id)) return;
-		const said = agent.reading.lastTurn?.stopped?.kind === "cut" ? "cut" : kind;
+		const said = turnCut(agent.reading) ? "cut" : kind;
 		this.host.notify({
 			agentId: id,
 			kind: said,

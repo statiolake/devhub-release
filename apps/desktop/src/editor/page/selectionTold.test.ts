@@ -28,7 +28,7 @@ it("is told to extensions whole, its last character and whole lines too, the pri
     {
       post: (message: RpcMessage) => {
         if ("method" in message && message.method === "ui/active")
-          ({ active } = message.params as unknown as {
+          ({ active } = message.params as {
             active: ActiveEditorWire | null;
           });
       },

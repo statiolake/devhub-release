@@ -187,7 +187,7 @@ export function useGlide(
     for (const item of arrivals) {
       const arrival = arrive(item, {
         rises: arrives !== "scale",
-        delay: wait,
+        delayMs: wait,
       });
       if (arrival === undefined) continue;
       track(item, arrival);

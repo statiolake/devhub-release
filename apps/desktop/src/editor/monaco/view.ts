@@ -61,7 +61,9 @@ import {
   type Pos,
   type Range,
 } from "../core/types";
-import { nextGrapheme } from "../core/text";
+import { cellsOf, indentOf, isBlankLine, nextGrapheme } from "../core/text";
+import { indentOfCells } from "../core/textFormat";
+import { rangeInLine } from "../../model/rangeInLine";
 import { selectionTarget } from "../core/targets";
 import {
   cursorRows,
@@ -73,8 +75,14 @@ import {
   type RowPos,
   type ScrollPlace,
   type WindowView,
+  type ViewLines,
 } from "../core/view";
-import { placesToSelections, selectionOf, selectionsToPlaces } from "./buffer";
+import {
+  placesToSelections,
+  selectionOf,
+  selectionsToPlaces,
+  setAutoIndents,
+} from "./buffer";
 import { monaco } from "./load";
 import { inputEditable } from "./options";
 import { InvisibleMarks, type InvisibleMode } from "./invisibles";
@@ -148,7 +156,7 @@ export class MonacoView implements WindowView {
   cellWidth(): number {
     return this.geometry.cellWidth();
   }
-  visibleViewLines(): { first: number; last: number } {
+  visibleViewLines(): ViewLines {
     return this.geometry.visibleViewLines();
   }
   xOf(p: Pos): number {
@@ -206,8 +214,8 @@ export class MonacoView implements WindowView {
         ];
       }
       if (target.type === "line") {
-        const from = { lineNumber: target.startLine, column: 1 };
-        const to = lineEnd(model, target.endLine);
+        const from = { lineNumber: target.lines.start, column: 1 };
+        const to = lineEnd(model, target.lines.end);
         return [backward ? selectionOf(to, from) : selectionOf(from, to)];
       }
       const rows = backward ? [...target.ranges].reverse() : target.ranges;
@@ -340,42 +348,125 @@ export class MonacoView implements WindowView {
   }
 
   /** Run one of Monaco's commands at its cursors, the model writable for it. */
-  private command(handlerId: string, payload?: unknown): void {
+  private writing(write: () => void): void {
     const readOnly = this.editor.getOption(monaco.editor.EditorOption.readOnly);
     if (readOnly) this.editor.updateOptions({ readOnly: false });
     try {
-      this.editor.trigger("keyboard", handlerId, payload);
+      write();
     } finally {
       if (readOnly) this.editor.updateOptions({ readOnly: true });
     }
   }
 
   /**
-   * `command` with none of Monaco's undo stops: its cursor controller asks
+   * `writing` with none of Monaco's undo stops: its cursor controller asks
    * the model for one between words and kinds of edit, with no option not to.
    */
-  private commandWithoutStops(handlerId: string, payload?: unknown): void {
+  private writingWithoutStops(write: () => void): void {
     const model: Partial<monaco.editor.ITextModel> | null =
       this.editor.getModel();
     if (model === null) return;
     // The model's own method again once this one is gone.
     model.pushStackElement = () => undefined;
     try {
-      this.command(handlerId, payload);
+      this.writing(write);
     } finally {
       delete model.pushStackElement;
     }
   }
 
-  private primitives(
-    run: (handlerId: string, payload?: unknown) => void,
-  ): InsertPrimitives {
+  /**
+   * Monaco's Enter, then what is ours of the lines it made, in one more edit
+   * of the same undo step:
+   *
+   * - The blanks after each cursor go: its line is the indent and the text.
+   * - Each line is as wide as was meant. Monaco reads and writes the indent
+   *   as if a tab were as wide as an indent (`normalizeIndentation` takes
+   *   `indentSize` alone), so where the two differ it is given that width,
+   *   written with tabs of the tab width.
+   */
+  private enter(): void {
+    const model = this.editor.getModel();
+    if (model === null) return;
+    const { tabSize, indentSize, insertSpaces } = model.getOptions();
+    const count = model.getLineCount();
+    const broken = (this.editor.getSelections() ?? []).map((s, index) => {
+      const at = s.getStartPosition();
+      const text = model.getLineContent(at.lineNumber).slice(0, at.column - 1);
+      const indent = indentOf(text);
+      return {
+        index,
+        at,
+        below: count - s.endLineNumber,
+        // What Monaco took the indent to be short of what it is.
+        short: cellsOf(indent, tabSize) - cellsOf(indent, indentSize),
+      };
+    });
+    this.editor.trigger("keyboard", "type", { text: "\n" });
+    const now = this.editor.getSelections() ?? [];
+    const places = [...now];
+    const edits: monaco.editor.IIdentifiedSingleEditOperation[] = [];
+    // From the last: the lines made below a cursor are known then.
+    let madeBelow = 0;
+    broken.sort((a, b) => monaco.Position.compare(b.at, a.at));
+    for (const { index, below, short } of broken) {
+      const { lineNumber, column } = now[index].getPosition();
+      // One more line than the cursor's between brackets, for the closing one.
+      const last = model.getLineCount() - below - madeBelow;
+      for (let line = lineNumber; line <= last; line++) {
+        const blanks = indentOf(model.getLineContent(line));
+        const own = line === lineNumber ? blanks.slice(0, column - 1) : blanks;
+        const indent =
+          tabSize === indentSize
+            ? own
+            : indentOfCells(
+                Math.max(0, cellsOf(own, indentSize) + short),
+                tabSize,
+                insertSpaces,
+              );
+        if (indent !== own)
+          edits.push({
+            range: rangeInLine(line, 1, own.length + 1),
+            text: indent,
+          });
+        if (line !== lineNumber) continue;
+        const to = column - own.length + indent.length;
+        places[index] = new monaco.Selection(line, to, line, to);
+        const after = indentOf(model.getLineContent(line).slice(column - 1));
+        if (after !== "")
+          edits.push({
+            range: rangeInLine(line, column, column + after.length),
+            text: "",
+          });
+      }
+      madeBelow += last - lineNumber + 1;
+    }
+    if (edits.length === 0) return;
+    this.geometry.sameTyping(() => {
+      this.editor.executeEdits("keyboard", edits, places);
+    });
+    // The indents alone on their lines, which the next edit takes away when
+    // nothing was typed after them: Monaco forgot them at this one.
+    const alone = places
+      .map((s) => s.positionLineNumber)
+      .filter((line) => isBlankLine(model.getLineContent(line)));
+    setAutoIndents(model, alone);
+  }
+
+  private primitives(wrap: (write: () => void) => void): InsertPrimitives {
+    const run = (handlerId: string, payload?: unknown) => {
+      wrap(() => {
+        this.editor.trigger("keyboard", handlerId, payload);
+      });
+    };
     return {
       type: (text) => {
         run("type", { text });
       },
       newline: () => {
-        run("type", { text: "\n" });
+        wrap(() => {
+          this.enter();
+        });
       },
       deleteLeft: () => {
         run("deleteLeft");
@@ -393,12 +484,12 @@ export class MonacoView implements WindowView {
     };
   }
 
-  readonly insert = this.primitives((id, payload) => {
-    this.command(id, payload);
+  readonly insert = this.primitives((write) => {
+    this.writing(write);
   });
 
-  readonly insertFed = this.primitives((id, payload) => {
-    this.commandWithoutStops(id, payload);
+  readonly insertFed = this.primitives((write) => {
+    this.writingWithoutStops(write);
   });
 }
 

@@ -2,15 +2,20 @@
    The lesser level of tab (`docs/design-language.md`, "tabs inside a
    page"), one rule for any page that has them: a row at the page's inset,
    tabs a size down from the strip's in every dimension, the current one on
-   the wash and not the selection, all tabs one width. The row's end stays
-   clear for the pane's handle at its widest. */
+   the wash and not the selection, all tabs one width. The row's end is the
+   pane's handle's room. */
 .mac-inner-tabs {
   display: flex;
   flex: none;
   align-items: flex-end;
   gap: var(--row-gap);
-  height: var(--row-height);
-  padding: 0 calc(var(--handle-span) + var(--inset) + var(--space-3) / 2) 0
+  /* A group's line hangs under the tabs: the row reaches as far, and what is
+     below it does not move. It hides and does not clip, so a tab past the
+     end still scrolls into sight when it takes the keys. */
+  --under: 2px;
+  height: calc(var(--row-height) + var(--under));
+  margin-bottom: calc(-1 * var(--under));
+  padding: 0 calc(var(--handle-room) + var(--space-3) / 2) var(--under)
     var(--inset);
   overflow: hidden;
 }
@@ -84,7 +89,7 @@
   flex: 1 1 0;
   gap: var(--row-gap);
   margin-left: calc(var(--space-3) / 2);
-  box-shadow: 0 2px 0 var(--group);
+  box-shadow: 0 var(--under) 0 var(--group);
 }
 
 .mac-inner-tabs-group[data-folded] {

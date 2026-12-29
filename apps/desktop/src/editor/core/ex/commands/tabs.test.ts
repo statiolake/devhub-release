@@ -5,7 +5,7 @@
  * does it, and the tabs read as the page last heard the tree.
  */
 
-import { aPageId } from "../../../../model/ids.testKit";
+import { aPageId, aBrowserTabId } from "../../../../model/ids.testKit";
 import { describe, expect, it } from "vitest";
 import { setModified } from "../../../session/session.testKit";
 import type { TreeTabs } from "../../../session/treeTabs";
@@ -16,22 +16,48 @@ import { vim as harness } from "../../vim.testKit";
 const FOUR: TreeTabs = {
   tabs: [
     {
-      panes: [{ id: aPageId("%1"), of: "terminal", page: "%1", label: "zsh" }],
+      panes: [
+        {
+          id: aPageId("%1"),
+          of: "terminal",
+          page: aPageId("%1"),
+          label: "zsh",
+        },
+      ],
       focused: aPageId("%1"),
     },
     {
-      panes: [{ id: aPageId("%2"), of: "browser", page: "b1", label: "docs" }],
+      panes: [
+        {
+          id: aPageId("%2"),
+          of: "browser",
+          page: aBrowserTabId(1),
+          label: "docs",
+        },
+      ],
       focused: aPageId("%2"),
     },
     {
       panes: [
-        { id: aPageId("%3"), of: "editor", page: "1", label: "a" },
-        { id: aPageId("%4"), of: "terminal", page: "%4", label: "make" },
+        { id: aPageId("%3"), of: "editor", page: 1, label: "a" },
+        {
+          id: aPageId("%4"),
+          of: "terminal",
+          page: aPageId("%4"),
+          label: "make",
+        },
       ],
       focused: aPageId("%3"),
     },
     {
-      panes: [{ id: aPageId("%5"), of: "terminal", page: "%5", label: "git" }],
+      panes: [
+        {
+          id: aPageId("%5"),
+          of: "terminal",
+          page: aPageId("%5"),
+          label: "git",
+        },
+      ],
       focused: aPageId("%5"),
     },
   ],

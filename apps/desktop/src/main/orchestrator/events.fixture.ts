@@ -6,6 +6,8 @@
  */
 
 import { type AgentId } from "../../model/ids.js";
+import { EVENT_PLACEHOLDER } from "../../model/orchestratorEvents.js";
+import { anAgentId } from "../../model/ids.testKit.js";
 import { EventDispatcher, type EventDelivery } from "./eventDispatcher.js";
 import type { OrchestratorMode } from "../../model/orchestratorModes.js";
 
@@ -16,16 +18,23 @@ export type TestDispatcher = EventDispatcher & {
 };
 
 export function dispatcherIn(
-	delivery: Pick<EventDelivery, "orchestrator" | "settings"> &
-		Partial<Omit<EventDelivery, "mode">> & {
-			readonly mode?: OrchestratorMode;
-			/** Each message as the router would take it, with no pool (`forward` absent). */
-			readonly deliver: (agentId: AgentId, text: string) => unknown;
-		},
+	delivery: Partial<Omit<EventDelivery, "mode">> & {
+		readonly mode?: OrchestratorMode;
+		/** Each message as the router would take it, with no pool (`forward` absent). */
+		readonly deliver: (agentId: AgentId, text: string) => void;
+	},
 ): TestDispatcher {
 	const held = { mode: delivery.mode ?? "full" };
 	const { deliver, ...rest } = delivery;
 	const dispatcher = new EventDispatcher({
+		orchestrator: () => anAgentId("orch"),
+		// Every event, said in its own words alone.
+		settings: () => ({
+			event_prompt: EVENT_PLACEHOLDER,
+			init_prompt: undefined,
+			permissions: [],
+			events: ["*"],
+		}),
 		pinned: () => false,
 		changed: () => undefined,
 		log: () => undefined,

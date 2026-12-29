@@ -15,7 +15,7 @@
  *   content event, inside the synchronous `model.undo()`; the public
  *   `onDidChangeContent` does not carry them. That internal use is here and
  *   nowhere else (`ModelInternals`). An undo whose changes cancel out fires
- *   no event, so it has no cursors to report: that throws rather than guess.
+ *   no event: it is gone over to the step before.
  *
  * `CursorPlaces` become Monaco `Selection`s with the primary first, and come
  * back sorted by head with the primary's index.
@@ -38,7 +38,7 @@ import type {
   Range,
   TextEdit,
 } from "../core/types";
-import { primaryOf, comparePos, isEmptyRange } from "../core/types";
+import { primaryFirst, comparePos, isEmptyRange } from "../core/types";
 import { monaco } from "./load";
 
 /** The one internal of `ITextModel` the buffer reads: the raw content event. */
@@ -54,6 +54,20 @@ interface ModelInternals {
   };
 }
 
+/**
+ * The lines of `model` whose auto-indent, alone on them, the next edit near
+ * the cursors takes away (Monaco's `trimAutoWhitespace`, an internal of it).
+ */
+export function setAutoIndents(
+  model: monaco.editor.ITextModel,
+  lines: readonly number[],
+): void {
+  (
+    model as unknown as { _trimAutoWhitespaceLines: number[] | null }
+  )._trimAutoWhitespaceLines =
+    lines.length > 0 ? [...lines].sort((a, b) => b - a) : null;
+}
+
 export function selectionOf(anchor: Pos, head: Pos): monaco.Selection {
   return new monaco.Selection(
     anchor.lineNumber,
@@ -65,11 +79,7 @@ export function selectionOf(anchor: Pos, head: Pos): monaco.Selection {
 
 /** Engine places as Monaco selections: the primary first. */
 export function placesToSelections(places: CursorPlaces): monaco.Selection[] {
-  const primary = primaryOf(places);
-  return [
-    primary,
-    ...places.cursors.filter((_, i) => i !== places.primary),
-  ].map((c) => selectionOf(c.anchor, c.head));
+  return primaryFirst(places).map((c) => selectionOf(c.anchor, c.head));
 }
 
 /** Monaco selections (the primary first) as places: sorted by head, equal heads merged. */
@@ -241,38 +251,46 @@ export class MonacoBuffer implements TextBuffer {
   }
 
   undo(): CursorPlaces | undefined {
-    if (!this.model.canUndo()) return undefined;
-    return this.restoring("undo", () => this.model.undo());
+    return this.restoring(
+      "undo",
+      () => this.model.canUndo(),
+      () => this.model.undo(),
+    );
   }
 
   redo(): CursorPlaces | undefined {
-    if (!this.model.canRedo()) return undefined;
-    return this.restoring("redo", () => this.model.redo());
+    return this.restoring(
+      "redo",
+      () => this.model.canRedo(),
+      () => this.model.redo(),
+    );
   }
 
-  /** Run an undo or a redo, and read the cursors it restores from the raw event. */
+  /**
+   * Run an undo or a redo, and read the cursors it restores from the raw
+   * event. A step whose changes cancel out (`Rx<BS>`) has no event: it is
+   * gone over to the next.
+   */
   private restoring(
     what: string,
+    can: () => boolean,
     run: () => void | Promise<void>,
-  ): CursorPlaces {
+  ): CursorPlaces | undefined {
     let restored: readonly monaco.Selection[] | null = null;
     const internals = this.model as unknown as ModelInternals;
     const listening = internals._eventEmitter.event((e) => {
       restored = e.rawContentChangedEvent.resultingSelection;
     });
     try {
-      if (run() !== undefined) {
-        throw new Error(`MonacoBuffer: the ${what} did not run synchronously`);
-      }
+      while (restored === null && can())
+        if (run() !== undefined)
+          throw new Error(
+            `MonacoBuffer: the ${what} did not run synchronously`,
+          );
     } finally {
       listening.dispose();
     }
-    if (restored === null) {
-      throw new Error(
-        `MonacoBuffer: the ${what} changed nothing Monaco reports, so it has no cursors to give`,
-      );
-    }
-    return selectionsToPlaces(restored);
+    return restored === null ? undefined : selectionsToPlaces(restored);
   }
 
   /**

@@ -25,6 +25,8 @@ import {
   navigateLink,
   type LinkNavigationPorts,
 } from "../agents/devhubLinks";
+import { workspaceRow, agentRow } from "../../ipc/appShell.testKit";
+import { bareSnapshot } from "../snapshot.fixture";
 
 afterEach(() => {
   cleanup();
@@ -305,7 +307,7 @@ describe("following a link on the Agents page", () => {
       1,
       "w1",
       "/Users/me/app/x.ts",
-      { kind: "line", line: 3, column: 1 },
+      { line: 3, column: 1 },
     );
     expect(to.openLinkedFile).toHaveBeenNthCalledWith(
       2,
@@ -327,25 +329,31 @@ describe("following a link on the Agents page", () => {
     const none = { ...ports(), sessionAgent: () => Promise.resolve(null) };
     await expect(
       navigateLink({ kind: "session", session: aSessionId("s-2") }, none),
-    ).rejects.toThrow(/見つかりません/u);
+    ).rejects.toThrow(/No open agent is running the session s-2/u);
     expect(none.dispatch).not.toHaveBeenCalled();
   });
 
   it("takes of a row only what a link asks, so a turn moves none of the places", () => {
     const row = {
-      id: "w1",
+      id: aWorkspaceId("w1"),
       label: "app",
-      root: "/s",
-      location: { kind: "local" },
+      root: workspaceRoot("/s"),
+      location: { kind: "local" as const },
       agents: [{ id: AGENT, name: "API fix", drawn: { status: "working" } }],
     };
-    const working = {
+    const working = workspaceRow("w1", "app", {
       ...row,
-      canCreateAgent: true,
-      agents: row.agents.map((agent) => ({ ...agent, activity: "Read a.ts" })),
-    };
+      agents: [
+        agentRow(AGENT, row.id, {
+          name: "API fix",
+          drawn: { status: "working", unread: undefined },
+          activity: "Read a.ts",
+        }),
+      ],
+    });
     expect(
-      linkPlaces({ workspaces: [working] } as never, EMPTY_BOARD).workspaces,
+      linkPlaces(bareSnapshot({ workspaces: [working] }), EMPTY_BOARD)
+        .workspaces,
     ).toEqual([row]);
   });
 });

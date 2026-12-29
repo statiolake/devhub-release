@@ -2,13 +2,18 @@
  * `agent new`: an Agent started, in the Workspace the line names.
  */
 
-import { issueLinksIn } from "../words/agent.js";
+import { type GitHubItem, gitHubItemUrl } from "../../../../model/github.js";
+import {
+	issueLinksIn,
+	onModel,
+	checkGivenMeta,
+	PROMPT_WHEN_READY,
+} from "../words/agent.js";
 import type { AgentProfileId } from "../../../../model/ids.js";
 import { taskMark } from "../../../../model/orchestrationIds.js";
 import { joined } from "../../../../model/japaneseSpacing.js";
 import { namesOfMachine } from "../../../../model/machineId.js";
 import { machineNote } from "../../../../model/machineName.js";
-import { checkGivenMeta, PROMPT_WHEN_READY } from "../words/agent.js";
 import { mustName } from "../words/start.js";
 import { unnamed } from "../../../../model/startRules.js";
 import type {
@@ -19,6 +24,7 @@ import type {
 } from "../ports.js";
 import type { VerbTable, TellCall } from "../call.js";
 import type { TellCommand } from "../command.js";
+import { givenFlags } from "../line.js";
 import {
 	refuseSecondAgent,
 	background,
@@ -26,6 +32,7 @@ import {
 	starting,
 	startRecord,
 	takeUp,
+	waitSaid,
 } from "../starts.js";
 import {
 	requiredProfile,
@@ -34,7 +41,7 @@ import {
 	requiredFollowed,
 	modelFits,
 } from "../startProfile.js";
-import { memberProblem, waitSaid } from "../words/task.js";
+import { memberProblem } from "../words/task.js";
 import { refuseMissing } from "../missing.js";
 import { Refusal } from "../../../../model/refusal.js";
 import {
@@ -45,10 +52,13 @@ import {
 } from "../words/workspace.js";
 import type { Task } from "../../../../model/tasks.js";
 import { codeRepositoryOf } from "../ports.js";
+import { nameAndId } from "../../../../model/idNames.js";
 
 type Ports = Pick<
 	TellPorts,
+	| "taskStore"
 	| "workspaces"
+	| "closeAgent"
 	| "createAgent"
 	| "orchestrator"
 	| "manageAgent"
@@ -57,9 +67,13 @@ type Ports = Pick<
 	| "checkoutAt"
 	| "openWorkspace"
 	| "startsAwaitingTrust"
+	| "panes"
 	| "setAgentMeta"
 	| "profiles"
 >;
+
+/** What `agent new` and `devhub --agent` do, as the wait before it says (`shell/panesWait.ts`). */
+export const STARTS_AN_AGENT = "エージェントを始める";
 
 export function agentStartVerbs(
 	ports: Ports,
@@ -122,6 +136,22 @@ async function agentWorkspace(
 }
 
 /**
+ * What `--workspace <name>` names, while what is missing is gathered. What
+ * names nothing (undefined) is refused where the start's place is settled
+ * (`agentWorkspace`), after what is missing has been said.
+ */
+async function placeNamed(
+	call: TellCall,
+	name: string,
+): Promise<WorkspacePlace | undefined> {
+	try {
+		return await call.place(name);
+	} catch {
+		return undefined;
+	}
+}
+
+/**
  * `agent new`'s names, which the orchestrator's side gives every one of
  * (docs/orchestrator.md, "Managed agents"): `--name`, and in a clone's
  * main checkout the worktree's `--branch` and `--worktree-name` (DevHub
@@ -143,19 +173,10 @@ async function agentNaming(
 		missing.push(mustName(one));
 	worktreeNameProblems(command.worktreeName, missing);
 	if (command.workspace === undefined) return false;
-	let place: WorkspacePlace;
-	try {
-		place = await call.place(command.workspace);
-	} catch {
-		// What names nothing is refused where the start's place is settled
-		// (`agentWorkspace`), after what is missing has been said.
-		return false;
-	}
+	const place = await placeNamed(call, command.workspace);
+	if (place === undefined) return false;
 	const workspace = place.kind === "workspace" ? place.workspace : place;
-	const given = [
-		command.branch === undefined ? undefined : "--branch",
-		command.worktreeName === undefined ? undefined : "--worktree-name",
-	].filter((one) => one !== undefined);
+	const given = givenFlags(command, ["branch", "worktreeName"]);
 	if (given.length === 0 && side === "person") return false;
 	const checkout = await mainCheckout(ports, place);
 	if (checkout.kind !== "main") {
@@ -206,7 +227,7 @@ async function mainCheckout(
 	const answer =
 		place.kind === "workspace"
 			? await ports.checkoutOf(place.workspace.id)
-			: await ports.checkoutAt(place.root, place.machine);
+			: await ports.checkoutAt(place);
 	if (answer.kind === "unknown")
 		throw new Refusal(
 			`${joined(`${workspace.root}${machineNote(namesOfMachine(workspace.machine))}`, "が")}クローンのメインのチェックアウトか分からなかったので、何も始めていません: ${answer.reason}`,
@@ -286,7 +307,7 @@ async function newAgent(
 			? undefined
 			: task.issue;
 	if (issue !== undefined)
-		missing.push(issueAssignInstead(ports, task!, issue, command));
+		missing.push(await issueAssignInstead(call, task!, issue, command));
 	const mainCheckout = await agentNaming(ports, call, command, missing);
 	refuseSecondAgent(ports, issueLinksIn(command.meta), missing);
 	refuseMissing(missing);
@@ -311,38 +332,53 @@ async function newAgent(
 		});
 		return { ...accepted, message: `${accepted.message}${opened}${waits}` };
 	}
+	// Its pane comes after an Agent's that is starting there, which waits for
+	// the person's answer: whoever asked is told so, before anything is made.
+	const asker = call.caller?.asker;
+	if (asker !== undefined)
+		await ports.panes.free(workspace.id, STARTS_AN_AGENT, asker);
 	// Bound as part of its start: from its creation to its bind it is the
 	// task's (`beginStart`), and it is bound before anything else is done
 	// to it — never a managed agent with no task, not for one reading.
 	const managed = call.startsManaged(command);
-	const { agentId, bound } = await starting(ports, task, async (context) => {
-		const agentId = await ports.createAgent(
-			workspace.id,
-			profile!.id,
-			command.model,
-			command.name,
-			context,
-		);
-		const bound =
-			task === undefined
-				? undefined
-				: ports.orchestrator.tasks.bindTask(task.id, agentId);
-		// Started from the orchestrator's side, it is the orchestrator's,
-		// whatever it was asked (a held start carried out by DevHub
-		// included).
-		await takeUp(
-			ports,
-			agentId,
-			managed,
-			command.meta ?? [],
-			startRecord(ports, call, "started"),
-		);
-		return { agentId, bound };
-	});
+	const { agentId, bound } = await starting(
+		ports,
+		task,
+		async (context, bind) => {
+			const agentId = await ports.createAgent(
+				workspace.id,
+				profile!.id,
+				command.model,
+				command.name,
+				context,
+				asker?.held,
+			);
+			const bound =
+				task === undefined
+					? undefined
+					: await bind(agentId, () =>
+							ports.orchestrator.tasks.bindTask(task.id, agentId),
+						);
+			// Started from the orchestrator's side, it is the orchestrator's,
+			// whatever it was asked (a held start carried out by DevHub
+			// included).
+			await takeUp(
+				ports,
+				agentId,
+				managed,
+				command.meta ?? [],
+				startRecord(ports, call, "started"),
+			);
+			return { agentId, bound };
+		},
+	);
 	if (command.prompt !== undefined)
-		ports.queueText(agentId, call.bySpeaker(command.prompt, agentId));
+		ports.queueText({
+			agentId,
+			text: call.bySpeaker(command.prompt, agentId),
+		});
 	return {
-		message: `エージェント ${agentId} (${profile!.id}、${profile!.presentation.toUpperCase()}${command.model === undefined ? "" : `、モデル ${command.model}`}) を ${workspace.root} で起動しています${opened}${bound === undefined ? "" : `。${taskMark(bound.id)} に付けました`}${command.prompt === undefined ? "" : `。${PROMPT_WHEN_READY}`}。${waits}`,
+		message: `エージェント ${agentId} (${profile!.id}、${profile!.presentation.toUpperCase()}${onModel(command.model)}) を ${workspace.root} で起動しています${opened}${bound === undefined ? "" : `。${taskMark(bound.id)} に付けました`}${command.prompt === undefined ? "" : `。${PROMPT_WHEN_READY}`}。${waits}`,
 		data: {
 			agentId,
 			workspaceId: workspace.id,
@@ -361,23 +397,18 @@ async function newAgent(
  * whatever repository the Issue is in (a tracker's Issue is worked on in
  * a code repository).
  */
-function issueAssignInstead(
-	ports: Ports,
+async function issueAssignInstead(
+	call: TellCall,
 	task: Task,
-	issue: string,
+	item: GitHubItem,
 	command: Extract<TellCommand, { verb: "agent-new" }>,
-): string {
-	const space =
+): Promise<string> {
+	const issue = gitHubItemUrl(item);
+	const place =
 		command.workspace === undefined
 			? undefined
-			: ports
-					.workspaces()
-					.find(
-						(one) =>
-							one.id === command.workspace ||
-							one.root === command.workspace ||
-							one.name === command.workspace,
-					);
+			: await placeNamed(call, command.workspace);
+	const space = place?.kind === "workspace" ? place.workspace : undefined;
 	const repository = codeRepositoryOf(space);
 	const code =
 		space === undefined || repository === undefined
@@ -397,7 +428,7 @@ function workspaceChoices(ports: Ports): string {
 		? "開いているものはありません (devhub --tell workspace open <path> で開けます)"
 		: all
 				.map((one) =>
-					one.scratch ? `scratch (${one.id})` : `${one.name} (${one.id})`,
+					one.scratch ? `scratch (${one.id})` : nameAndId(one.name, one.id),
 				)
 				.join(", ");
 }

@@ -14,9 +14,10 @@
  * reaches the internet for it.
  */
 
+import type { RegistryFeedOptions } from "./registryFeed.js";
 import { sha256Hex } from "../../model/sha256.js";
 import { deliveredDirectory } from "../runtime/machineHome.js";
-import { THIS_MACHINE } from "../../model/machineId.js";
+import { isThisMachine } from "../../model/machineId.js";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 
@@ -27,7 +28,6 @@ import { unpackDownload, writeEntries } from "./archive.js";
 import {
 	download,
 	notWhatWasPublished,
-	type PackageFetcher,
 	type PythonPin,
 	type PythonDownload,
 } from "./fetch.js";
@@ -70,18 +70,15 @@ export function pythonBuildFor(
 		if (!numbersAtLeast(place.libcVersion, GLIBC_OLDEST))
 			throw cannotInstall(
 				`DevHub's Python needs glibc ${GLIBC_OLDEST.join(".")} or later, and this place has glibc ${place.libcVersion.join(".")}`,
-				`DevHub の Python を動かすには glibc ${GLIBC_OLDEST.join(".")} 以降が必要ですが、このマシンの glibc は ${place.libcVersion.join(".")} です。`,
+				`DevHub の Python を動かすには glibc ${GLIBC_OLDEST.join(".")} 以降が必要ですが、言語サーバーを動かすマシンの glibc は ${place.libcVersion.join(".")} です。`,
 			);
 	}
 	return { target, ...build };
 }
 
-export interface PythonsOptions {
-	/** `<userData>/devhub/language-servers`. */
-	readonly root: string;
-	readonly fetcher: PackageFetcher;
+export interface PythonsOptions
+	extends Pick<RegistryFeedOptions, "root" | "fetcher" | "log"> {
 	readonly pin: PythonPin;
-	log(line: string): void;
 }
 
 export class Pythons {
@@ -159,7 +156,7 @@ export class Pythons {
 	 */
 	async on(place: PackagePlace, target: PlaceTarget): Promise<string> {
 		const build = this.build(target);
-		if (place.id === THIS_MACHINE) return this.here(build);
+		if (isThisMachine(place.id)) return this.here(build);
 		const tgz = await this.tarball(build);
 		const { directory } = await deliverArchive(place, KIND, build.sha256, tgz);
 		return posix.join(directory, PYTHON_INTERPRETER);

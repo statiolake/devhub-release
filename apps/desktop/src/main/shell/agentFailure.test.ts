@@ -11,13 +11,12 @@ import { agentRefusal } from "../../model/requestRefusals.js";
 import { machineOfHost } from "../../model/machineId.js";
 import { describe, expect, it } from "vitest";
 import { agentId as parseAgentId } from "../../model/ids.js";
-import { FolderTrustRefused } from "../trust/folderTrust.js";
 import { SecretMissing, SecretRefused } from "../secrets/resolver.js";
 import { portFailure } from "../terminal/ports.js";
 import { agentSubject, portRefusal, refusalWire } from "./agentFailure.js";
 import { SessionNotResumable } from "../agent/conversation/failures.js";
 import { errorWire, errorWireAt } from "../../model/failure.js";
-import { bothRead } from "../../model/refusal.js";
+import { bothRead, Declined } from "../../model/refusal.js";
 import { agentFailureSummary } from "../../model/agentFailureWords.js";
 
 const AGENT = parseAgentId("550e8400-e29b-41d4-a716-4466554400a0");
@@ -76,28 +75,31 @@ describe("what a port refusal is called", () => {
 			reason: bothRead("登録されていません"),
 			secret: ref,
 		});
-		expect(
-			agentRefusal(missing.code, missing.reason, missing.secret).wire,
-		).toMatchObject({ code: "agent_profile_unavailable", secret: ref });
+		expect(agentRefusal(missing).wire).toMatchObject({
+			code: "agent_profile_unavailable",
+			secret: ref,
+		});
 		expect(portRefusal(new SecretRefused("読めませんでした"))).toEqual({
 			code: "agent_profile_unavailable",
 			reason: bothRead("読めませんでした"),
 		});
 	});
 
-	it("is no failure of the terminal's where the person did not trust the folder", () => {
+	it("is the person's own no, and nothing to draw, where they did not trust the folder", () => {
 		const no = "信頼しなかったため、エージェントを始めませんでした。";
-		const refusal = portRefusal(new FolderTrustRefused(no));
-		expect(refusal).toEqual({ code: "request_refused", reason: bothRead(no) });
-		expect(agentRefusal(refusal.code, refusal.reason).wire).toMatchObject({
+		const refusal = portRefusal(new Declined(no));
+		expect(refusal).toEqual({ code: "declined", reason: bothRead(no) });
+		expect(agentRefusal(refusal).wire).toMatchObject({
 			code: "request_refused",
 			detail: no,
+			reported: true,
 		});
 	});
 
-	it("treats anything that is not a port failure as a refused command", () => {
-		expect(portRefusal(new Error("boom"))).toEqual({
+	it("treats anything that is not a port failure as a refused command, with its reason", () => {
+		expect(portRefusal(new Error("boom"))).toMatchObject({
 			code: "tmux_command_failed",
+			reason: { message: "boom" },
 		});
 	});
 });
@@ -177,10 +179,10 @@ describe("the code a refused launch reaches the wire with", () => {
 		const refusal = portRefusal(portFailure("conflict"));
 		expect(refusal.code).toBe("tmux_session_conflict");
 
-		const wire = agentRefusal(
-			refusal.code,
-			bothRead("the session DevHub needs is not the one that is there"),
-		).wire;
+		const wire = agentRefusal({
+			code: refusal.code,
+			reason: bothRead("the session DevHub needs is not the one that is there"),
+		}).wire;
 		expect(wire.code).toBe("tmux_session_conflict");
 		expect(wire.detail).toBe(
 			"the session DevHub needs is not the one that is there",

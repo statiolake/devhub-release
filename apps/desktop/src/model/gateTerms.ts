@@ -14,7 +14,7 @@
  *   one outcome (`pr-approved`) waited for ever when another came (changes
  *   requested). What changed is said when it is met, and the orchestrator
  *   decides whether to wait again. Read off the GitHub poll, which reads
- *   the item by URL as it reads a task's links (`taskItemLinks`).
+ *   the item by URL as it reads a task's links (`taskItems`).
  * - **A time**: `time:<datetime>`, met when it comes. Its satisfier is the
  *   clock, and it is the one gate whose real time counts in the plan's
  *   path weights.
@@ -36,8 +36,10 @@
  * Pure: parsing, words and the reading of facts.
  */
 
+import { SCREENED } from "./ruleCards.js";
+import type { Gate } from "./plan.js";
 import { lineTo, listed } from "./cutText.js";
-import { shortId } from "./idNames.js";
+import { agentMark, nameOrId } from "./idNames.js";
 import { type AgentId } from "./ids.js";
 import {
   taskMark,
@@ -45,12 +47,14 @@ import {
   parseMarkedTaskId,
 } from "./orchestrationIds.js";
 import {
+  type GitHubItem,
+  type ItemState,
+  type PullStands,
+  ITEM_KIND_WORDS,
   gitHubItemUrl,
-  issueUrl,
-  linkName,
+  issueName,
   parseGitHubItemUrl,
   parseIssueName,
-  ITEM_KIND_WORDS,
 } from "./github.js";
 import { MINUTE_MS } from "./clock.js";
 import { everyOf } from "./everyOf.js";
@@ -58,6 +62,7 @@ import { retiredWord } from "./retiredWords.js";
 import { dateTime } from "./clockTime.js";
 import { findUrls } from "./urlText.js";
 import { Refusal } from "./refusal.js";
+import { textLength, tooLongWords } from "./textLimits.js";
 
 /** The tasks a gate may stand before. */
 export const GATEABLE =
@@ -83,12 +88,9 @@ export const GATE_LANE_KINDS = `ゲートに使えるのは ${KINDS_SAID} です
  * DevHub reads of it. `updatedAt` is GitHub's: a comment, a review, a
  * thread, a label, an assignee or a push moves it; the rest say what moved.
  */
-export interface ItemChange {
-  readonly state: string;
+export interface ItemChange extends Partial<PullStands> {
+  readonly state: Exclude<ItemState, "draft">;
   readonly updatedAt?: string;
-  readonly review?: string;
-  readonly unresolved?: number;
-  readonly checks?: string;
   readonly assignees: readonly string[];
   /** `owner/7: In Progress`, each Project it is on. */
   readonly lanes: readonly string[];
@@ -98,8 +100,7 @@ export interface ItemChange {
 export type GateTerm =
   | {
       readonly kind: "changed";
-      /** Its GitHub URL, canonical (`https://github.com/o/r/issues/N`). */
-      readonly item: string;
+      readonly item: GitHubItem;
       /** The item as read when the gate was armed: what a change is from. */
       readonly since?: ItemChange;
     }
@@ -162,18 +163,18 @@ function refuse(message: string): never {
 
 /**
  * An item as a condition names it — `owner/repo#N` or a GitHub Issue or
- * pull request URL — as its canonical URL (`owner/repo#N`: `issues/N`,
- * which GitHub gives for a pull request too).
+ * pull request URL (`owner/repo#N` says no kind: an Issue until it is
+ * read, whose page GitHub gives for a pull request too).
  */
-function gateItemUrl(text: string): string {
+function gateItem(text: string): GitHubItem {
   const named = parseIssueName(text);
-  if (named !== undefined) return issueUrl(named);
+  if (named !== undefined) return { ...named, kind: "issue" };
   const item = parseGitHubItemUrl(text);
   if (item === undefined)
     refuse(
       `changed: ${JSON.stringify(text)} は Issue でも PR でもありません (owner/repo#N か GitHub の URL)。`,
     );
-  return gitHubItemUrl(item);
+  return item;
 }
 
 /** One `--until` of `task gate new`, as given; refused, with the kinds, when it does not read. */
@@ -192,8 +193,8 @@ export function parseGateTerm(
         "external: には待つものを書いてください (external:'Bob の返事')。",
       );
     const unquoted = /^'(.*)'$/su.exec(what)?.[1] ?? what;
-    if (unquoted.length > EXTERNAL_LIMIT)
-      refuse(`external: は ${String(EXTERNAL_LIMIT)} 文字までにしてください。`);
+    if (textLength(unquoted) > EXTERNAL_LIMIT)
+      refuse(tooLongWords("external: ", EXTERNAL_LIMIT));
     return { kind: "external", what: unquoted };
   }
   if (kind === "changed") {
@@ -201,7 +202,7 @@ export function parseGateTerm(
       refuse(
         "changed: には項目を付けてください (changed:owner/repo#N か、その URL)。",
       );
-    return { kind: "changed", item: gateItemUrl(rest) };
+    return { kind: "changed", item: gateItem(rest) };
   }
   const gone = retiredWord("gate --until", kind);
   if (gone !== undefined)
@@ -210,6 +211,10 @@ export function parseGateTerm(
     `--until ${JSON.stringify(text)} はゲートの条件ではありません。${KINDS_SAID} のどれかを使ってください (例: changed:owner/repo#123、time:2026-11-20T09:00、external:'Bob の返事')。`,
   );
 }
+
+/** What `--by` takes besides `clock`, as every refusal says it. */
+export const BY_TAKES =
+  "agent=<id>、%<t>、DevHub の外の誰か ('upstream maintainer')";
 
 /**
  * `--by`: who satisfies a gate. a task as it is typed with its
@@ -222,16 +227,14 @@ export function parseSatisfier(
 ): Exclude<Satisfier, { kind: "agent" }> | { kind: "agent"; named: string } {
   const trimmed = text.trim();
   if (trimmed === "")
-    refuse(
-      "--by にはゲートを満たす者を付けてください: エージェント (agent=<id>)、タスク (%7)、DevHub の外の誰か ('upstream maintainer'、'acme security team')。",
-    );
+    refuse(`--by にはゲートを満たす者を付けてください: ${BY_TAKES}。`);
   const task = parseMarkedTaskId(trimmed);
   if (task !== undefined) return { kind: "task", task };
   const agent = /^agent=(\S+)$/u.exec(trimmed);
   if (agent !== null) return { kind: "agent", named: agent[1]! };
   if (trimmed === "clock") return { kind: "clock" };
-  if ([...trimmed].length > PARTY_LIMIT)
-    refuse(`--by は ${String(PARTY_LIMIT)} 文字までにしてください。`);
+  if (textLength(trimmed) > PARTY_LIMIT)
+    refuse(tooLongWords("--by ", PARTY_LIMIT));
   const party = { kind: "party" as const, name: trimmed };
   if (isPerson(party)) refuse(PERSON_GATE_REFUSAL);
   return party;
@@ -244,8 +247,7 @@ export function parseSatisfier(
  * Work only the person can do is asked for with an
  * escalation (`--secret` for a credential).
  */
-export const PERSON_GATE_REFUSAL =
-  "ゲートでマスターを待つことはできません。あなたはマスターの代わりで、マスターが自分の作業を自分で止めることはありません。ゲートはマスターのボードに出ないので、待たれていることにも気づきません。自分で決めるか、マスターにしかできないこと (ログイン、シークレット、取り返しのつかない判断) なら、メンバーにエスカレーションを上げさせてください。スクリーナーが読み、マスターのものはマスターのボードに出ます。";
+export const PERSON_GATE_REFUSAL = `ゲートでマスターを待つことはできません。あなたはマスターの代わりで、マスターが自分の作業を自分で止めることはありません。ゲートはマスターのボードに出ないので、待たれていることにも気づきません。自分で決めるか、マスターにしかできないこと (ログイン、シークレット、取り返しのつかない判断) なら、メンバーにエスカレーションを上げさせてください (${SCREENED})。`;
 
 /** `%7`, `agent=1a2b3c4d`, `upstream maintainer`, `clock`: as a line says it. */
 export function satisfierWords(by: Satisfier): string {
@@ -253,7 +255,7 @@ export function satisfierWords(by: Satisfier): string {
     case "task":
       return taskMark(by.task);
     case "agent":
-      return `agent=${shortId(by.agentId)}${by.name === undefined ? "" : ` (${by.name})`}`;
+      return agentMark(by.agentId, by.name);
     case "party":
       return by.name;
     case "clock":
@@ -265,7 +267,7 @@ export function satisfierWords(by: Satisfier): string {
 export function satisfierLabel(by: Satisfier): string {
   switch (by.kind) {
     case "agent":
-      return by.name ?? shortId(by.agentId);
+      return nameOrId(by.name, by.agentId);
     case "clock":
       return "DevHub";
     default:
@@ -298,7 +300,7 @@ export function termWords(condition: GateTerm): string {
     case "external":
       return `external '${whatWords(condition.what)}'`;
     default:
-      return `${condition.kind} ${linkName(condition.item)}`;
+      return `${condition.kind} ${issueName(condition.item)}`;
   }
 }
 
@@ -324,11 +326,9 @@ export function termShort(condition: GateTerm): string {
     case "time":
       return `${dateTime(condition.at)} になったら`;
     case "external":
-      return `「${whatWords(condition.what).slice(0, 24)}」`;
-    default: {
-      const number = parseGitHubItemUrl(condition.item)?.number;
-      return `#${String(number ?? "")} が変わったら`;
-    }
+      return `「${lineTo(whatWords(condition.what), 24)}」`;
+    default:
+      return `#${String(condition.item.number)} が変わったら`;
   }
 }
 
@@ -347,11 +347,13 @@ export function termsWords(conditions: readonly GateTerm[]): string {
   return conditions.map(termWords).join("; ");
 }
 
+/** The two answers to whether a gate's condition came, as whoever is asked gives them. */
+const CHECKED = '--note "<何を確かめ、何が分かったか>"';
+export const GATE_CAME = `task gate pass G ${CHECKED}`;
+export const GATE_NOT_YET = `task gate wait G ${CHECKED}`;
+
 /** What a gate waits for and who satisfies it. */
-export function awaitedWords(gate: {
-  readonly conditions: readonly GateTerm[];
-  readonly by: Satisfier;
-}): string {
+export function awaitedWords(gate: Pick<Gate, "conditions" | "by">): string {
   return `${termsShort(gate.conditions)}; 満たすのは ${satisfierWords(gate.by)}`;
 }
 
@@ -363,7 +365,7 @@ export function awaitedWords(gate: {
 export function termUrls(condition: GateTerm): readonly string[] {
   switch (condition.kind) {
     case "changed":
-      return [condition.item];
+      return [gitHubItemUrl(condition.item)];
     case "external":
       return findUrls(condition.what).map((one) => one.href);
     default:
@@ -371,7 +373,7 @@ export function termUrls(condition: GateTerm): readonly string[] {
   }
 }
 
-const REVIEW_WORDS: Record<string, string> = {
+const REVIEW_WORDS: Readonly<Record<PullStands["review"], string>> = {
   approved: "承認",
   changes_requested: "変更要求",
   review_required: "レビュー待ち",
@@ -386,7 +388,7 @@ const REVIEW_WORDS: Record<string, string> = {
  * agent does (`gh`).
  */
 export function changeWords(
-  item: string,
+  item: GitHubItem,
   before: ItemChange,
   now: ItemChange,
 ): string | undefined {
@@ -402,7 +404,7 @@ export function changeWords(
     before.review !== now.review
   )
     parts.push(
-      `レビュー ${from(REVIEW_WORDS[before.review] ?? before.review, REVIEW_WORDS[now.review] ?? now.review)}`,
+      `レビュー ${from(REVIEW_WORDS[before.review], REVIEW_WORDS[now.review])}`,
     );
   if (
     before.unresolved !== undefined &&
@@ -428,9 +430,7 @@ export function changeWords(
   if (parts.length === 0 && before.updatedAt !== now.updatedAt)
     parts.push("更新あり（コメント・コミット・ラベルなど）");
   if (parts.length === 0) return undefined;
-  const read = parseGitHubItemUrl(item);
-  const kind = ITEM_KIND_WORDS[read?.kind ?? "issue"];
-  return `${kind} #${String(read?.number ?? "")}: ${parts.join("、")}`;
+  return `${ITEM_KIND_WORDS[item.kind]} #${String(item.number)}: ${parts.join("、")}`;
 }
 
 /** Every link a gate's conditions are about, in their order, each once. */

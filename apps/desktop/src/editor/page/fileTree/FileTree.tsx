@@ -216,14 +216,14 @@ function FileTreePane({
             className="mac-list-row devhub-editor-tree-row"
             role="treeitem"
             aria-level={row.depth + 1}
-            aria-expanded={row.directory ? row.expanded : undefined}
+            aria-expanded={row.parent ? row.open : undefined}
             aria-selected={index === view.cursor}
             data-current={index === view.cursor && focused ? "" : undefined}
             data-git={state}
             title={
               state === undefined
                 ? row.path
-                : `${row.path}\n${row.directory && state !== "untracked" ? `中のファイル: ${GIT_STATE_WORDS[state]}` : GIT_STATE_WORDS[state]}`
+                : `${row.path}\n${row.parent && state !== "untracked" ? `中のファイル: ${GIT_STATE_WORDS[state]}` : GIT_STATE_WORDS[state]}`
             }
             data-path={row.path}
             draggable
@@ -234,7 +234,7 @@ function FileTreePane({
             onDragStart={(event) => {
               const carried: TreeRowDrag = {
                 path: row.path,
-                folder: row.directory,
+                folder: row.parent,
               };
               event.dataTransfer.setData(
                 TREE_ROW_TYPE,
@@ -257,29 +257,28 @@ function FileTreePane({
             <span
               className="mac-twisty"
               aria-hidden="true"
-              {...(row.directory
-                ? row.expanded
+              {...(row.parent
+                ? row.open
                   ? { "data-open": "" }
                   : {}
                 : { "data-leaf": "" })}
             />
             <span className="mac-list-glyph">
-              {row.directory ? (
-                <FolderGlyph open={row.expanded} />
-              ) : (
-                <FileGlyph />
-              )}
+              {row.parent ? <FolderGlyph open={row.open} /> : <FileGlyph />}
             </span>
             <span className="devhub-editor-tree-label">
               <CutName name={row.name} />
             </span>
-            {state === "conflict" && !row.directory ? (
+            {state === "conflict" && !row.parent ? (
               <span className="devhub-editor-tree-status">
                 {GIT_STATE_WORDS.conflict}
               </span>
             ) : null}
-            {row.status === "failed" ? (
-              <span className="devhub-editor-tree-status" title={row.reason}>
+            {row.listing?.kind === "failed" ? (
+              <span
+                className="devhub-editor-tree-status"
+                title={row.listing.reason}
+              >
                 {UNLISTED}
                 <button
                   type="button"
@@ -296,7 +295,7 @@ function FileTreePane({
                   {RETRY_LABEL}
                 </button>
               </span>
-            ) : row.status === "loading" ? (
+            ) : row.listing?.kind === "loading" ? (
               <span className="devhub-editor-tree-status">
                 <Waiting line label={LISTING} />
               </span>

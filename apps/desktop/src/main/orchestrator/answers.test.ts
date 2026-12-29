@@ -1,7 +1,7 @@
-import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { requestId } from "../../model/conversation.js";
-import { aQuestion } from "../../model/conversation.testKit.js";
-import { sessionId } from "../../model/ids.js";
+import { taskSubject } from "../../model/subject.js";
+import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
+import { aQuestion, aQuestionAsk } from "../../model/conversation.testKit.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import {
 	escalationId,
@@ -33,34 +33,37 @@ import {
 	REC,
 	BODY,
 	REVIEW_BODY,
+	taskWithMember,
+	aRaise,
+	toldTo,
+	agentIn,
+	aMemberRaise,
+	closeIn,
+	stateOf,
+	observeWorker,
+	aTurnOf,
+	aWorldAgent,
 } from "./orchestratorWorld.testKit.js";
+import { taskWireOf } from "./boardWire.testKit.js";
+
+/** A question on a task of its own, with WORKER on it. */
+const raiseOn = (run: ReturnType<typeof world>, title: string) => {
+	const task = taskWithMember(run, { title });
+	return run.service.escalations.raise(
+		aRaise(task.id, { agentId: WORKER, title }),
+	);
+};
 
 describe("the person's answer: straight to the agent, or to a handler", () => {
-	const raiseOn = (run: ReturnType<typeof world>, title: string) => {
-		const task = run.service.tasks.newTask({ title });
-		run.service.tasks.bindTask(task.id, WORKER);
-		return run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			agentId: WORKER,
-			title,
-			markdown: BODY,
-		});
-	};
-
 	it("a recommended yes goes to the leader too, never straight to the member", async () => {
 		const run = world({ strictContact: true });
 		const one = raiseOn(run, "移行");
 		await run.service.answers.give(one.id, "はい");
 		await nextMoment();
-		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
+		expect(toldTo(run, WORKER)).toEqual([]);
 		expect(run.of("person.answered")).toHaveLength(1);
 		expect(run.sent.find((text) => text.startsWith("!1 "))).toBeDefined();
-		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-			"answered",
-		);
+		expect(stateOf(run, one)).toBe("answered");
 		// Given to the leader: the field is cleared once its turn is over.
 		run.status(ORCH, "working");
 		run.status(ORCH, "idle");
@@ -75,25 +78,19 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 			strictContact: false,
 			...(screener === undefined ? {} : { screener }),
 		});
-		const task = run.service.tasks.newTask({ title: "調査" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const one = run.service.escalations.raise({
-			origin: "member",
-			kind: "question",
-			taskId: task.id,
-			agentId: WORKER,
-			raisedBy: WORKER,
-			title: "Issue にしますか",
-			markdown: BODY,
-			options: ["起票する", "しない"],
-		});
+		const task = taskWithMember(run, { title: "調査" });
+		const one = run.service.escalations.raise(
+			aMemberRaise(task.id, {
+				raisedBy: WORKER,
+				title: "Issue にしますか",
+				options: ["起票する", "しない"],
+			}),
+		);
 		// Read by the screener: on the board.
 		run.store.release(one.id, "devhub", "マスターのもの", run.clock.now());
 		const toMember = () =>
 			[
-				...run.to
-					.filter((sent) => sent.agent === WORKER)
-					.map((sent) => sent.text),
+				...toldTo(run, WORKER).map((sent) => sent.text),
 				...(run.store.task(task.id)?.instruction ?? []).map(
 					(said) => said.text,
 				),
@@ -116,6 +113,22 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 		expect(run.store.task(task.id)?.escalationAnswers).toBeUndefined();
 		expect(run.service.escalations.byId(one.id)?.leaderCopy).toBeUndefined();
 		expect(toMember()).toContain("への答え: 選択肢「起票する」");
+	});
+
+	it("its own choice goes to the member resumed since under another id, which the board names", async () => {
+		const NEW = anAgentId("c0ffee00-0000-4000-8000-000000000000");
+		const { run, task, one } = memberAsks();
+		run.agents.push(aWorldAgent(NEW, { name: "resumed" }));
+		run.service.tasks.succeedTaskAgent(task.id, WORKER, NEW);
+		run.agents.splice(
+			run.agents.findIndex(({ id }) => id === WORKER),
+			1,
+		);
+		expect(taskWireOf(run, task.id).escalations[0]?.agentId).toBe(NEW);
+		await run.service.answers.give(one.id, "起票する", "起票する");
+		await nextMoment();
+		expect(run.of("person.answered")).toEqual([]);
+		expect(run.store.task(task.id)?.escalationAnswers).toBeUndefined();
 	});
 
 	it("words to a member's question are sifted: the member's alone go to it, and to no leader", async () => {
@@ -155,26 +168,21 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 		const one = raiseOn(run, "移行");
 		await nextMoment();
 		const task2 = run.service.tasks.newTask({ title: "別件" });
-		const other = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task2.id,
-			title: "別件の確認",
-			markdown: BODY,
-		});
+		const other = run.service.escalations.raise(
+			aRaise(task2.id, { title: "別件の確認" }),
+		);
 		await nextMoment();
 		await run.service.answers.give(one.id, "月曜にして");
 		await nextMoment();
-		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
+		expect(toldTo(run, WORKER)).toEqual([]);
 		const answer = run.sent.find((text) => text.startsWith("!1 "))!;
 		expect(answer).toContain(
 			`関係しそうな開いているエスカレーション: !${String(other.id)} %${String(task2.id)}「別件の確認」`,
 		);
 		// What to do with them is the charter's (6), not restated here.
-		expect(answer).not.toMatch(/同じ判断で片づくもの/u);
+		expect(answer).not.toContain("その答えで決まるもの");
 		expect(charterFor("fork", "devhub")).toContain(
-			"同じ判断で片づくものは、代理判断待ちならその番で代理回答し",
+			"その答えで決まるものも片付ける",
 		);
 	});
 
@@ -196,14 +204,9 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 		raiseOn(run, "移行");
 		for (let at = 0; at < count; at++) {
 			const task = run.service.tasks.newTask({ title: `別件${String(at)}` });
-			run.service.escalations.raise({
-				origin: "leader",
-				kind: "question",
-				recommendation: REC,
-				taskId: task.id,
-				title: `別件${String(at)}の確認`,
-				markdown: BODY,
-			});
+			run.service.escalations.raise(
+				aRaise(task.id, { title: `別件${String(at)}の確認` }),
+			);
 		}
 		return {
 			run,
@@ -304,14 +307,7 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 		sent = run.sent;
 		raiseOn(run, "移行");
 		const other = run.service.tasks.newTask({ title: "別件" });
-		run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: other.id,
-			title: "別件の確認",
-			markdown: BODY,
-		});
+		run.service.escalations.raise(aRaise(other.id, { title: "別件の確認" }));
 		watching = true;
 		await run.service.answers.give(escalationId(1), "月曜にして");
 		expect(seen[0]).toEqual({ told: true });
@@ -326,18 +322,11 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	it("gives the person's answer to a leader turn, not the member, even once the member works; one withdrawn meanwhile refuses the answer, saying so", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		run.status(WORKER, "idle");
-		const one = await run.raiseShown({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "いつ出すか",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		const one = await run.raiseShown(
+			aRaise(task.id, { title: "いつ出すか", agentId: WORKER }),
+		);
 		await run.service.answers.give(one.id, "別のプロファイルでやり直して");
 		run.status(WORKER, "working");
 		expect(
@@ -345,13 +334,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				.filter((one) => one.text.includes("別のプロファイルでやり直して"))
 				.map((one) => one.agent),
 		).toContain(ORCH);
-		expect(
-			run.to.filter(
-				(one) =>
-					one.agent === WORKER &&
-					one.text.includes("別のプロファイルでやり直して"),
-			),
-		).toEqual([]);
+		expect(toldTo(run, WORKER, "別のプロファイルでやり直して")).toEqual([]);
 		// Kept while the leader's turn carries it (not due: never sent
 		// twice), consumed when that turn is over.
 		expect(run.store.task(task.id)?.escalationAnswers).toHaveLength(1);
@@ -360,15 +343,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		expect(run.store.task(task.id)?.escalationAnswers).toBeUndefined();
 		// The next one, withdrawn as the member ran: the answer is refused.
 		run.status(WORKER, "idle");
-		const two = await run.raiseShown({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "次はいつ",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		const two = await run.raiseShown(
+			aRaise(task.id, { title: "次はいつ", agentId: WORKER }),
+		);
 		run.status(WORKER, "working");
 		await expect(run.service.answers.give(two.id, "あとで")).rejects.toThrow(
 			/取り下げられた .*答えは送っていない/u,
@@ -378,30 +355,21 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 
 	it("gives answers in a row to the leader every one, in order: a later one never takes an earlier one's place", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		run.status(WORKER, "idle");
 		await nextMoment();
 		// The first, the leader's; the next two, DevHub's failures (shown at
 		// once: a leader's draft waits while an answer is on its way).
 		const ask = async (title: string) =>
 			title === "いつ出すか"
-				? await run.raiseShown({
-						origin: "leader",
-						kind: "question",
-						recommendation: REC,
-						taskId: task.id,
-						title,
-						markdown: BODY,
-						agentId: WORKER,
-					})
+				? await run.raiseShown(aRaise(task.id, { title, agentId: WORKER }))
 				: run.store.raiseByDevhub(
 						{
 							taskId: task.id,
 							condition: {
-								subject: `task ${String(task.id)}`,
-								kind: "unseen_words",
-								marks: title,
+								subject: taskSubject(task.id),
+								kind: "permission",
+								marks: { agentId: WORKER, request: requestId(title) },
 							},
 							title,
 							markdown: BODY,
@@ -442,36 +410,13 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		expect(
 			run.store.task(task.id)?.escalationAnswers?.map((one) => one.escalation),
 		).toEqual([second.id, third.id]);
-		run.status(ORCH, "working");
-		await nextMoment();
-		run.status(ORCH, "idle");
-		await nextMoment();
+		await aTurnOf(run, ORCH);
 		expect(given()).toEqual(words);
-		run.status(ORCH, "working");
-		await nextMoment();
-		run.status(ORCH, "idle");
-		await nextMoment();
+		await aTurnOf(run, ORCH);
 		expect(run.store.task(task.id)?.escalationAnswers).toBeUndefined();
 	});
 
 	/** A leader's proceed on a new task worked by WORKER, for an answer. */
-	const askOn = (run: ReturnType<typeof world>, title: string) => {
-		const task = run.service.tasks.newTask({ title });
-		run.service.tasks.bindTask(task.id, WORKER);
-		return run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title,
-			markdown: BODY,
-			agentId: WORKER,
-		});
-	};
-
-	const toldAnswer = (run: ReturnType<typeof world>, id: number) =>
-		answerDeliveries(run, id);
-
 	it("keeps the person's answer queued for a leader turn across a restart of DevHub, and tells it once (consumed only when its turn is over)", async () => {
 		const dir = makeTempDir("answer-queued-");
 		const first = world({
@@ -486,7 +431,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				close: () => undefined,
 			},
 		});
-		const one = askOn(first, "移行");
+		const one = raiseOn(first, "移行");
 		await first.service.answers.give(one.id, "月曜に出して");
 		await nextMoment();
 		first.service.observe();
@@ -496,7 +441,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				.forkList()
 				.filter((each) => each.person === true),
 		).toEqual([expect.objectContaining({ state: "queued" })]);
-		expect(toldAnswer(first, one.id)).toEqual([]);
+		expect(answerDeliveries(first, one.id)).toEqual([]);
 		// Carried: kept, and not due (never handed over twice).
 		expect(first.store.task(one.taskId!)?.escalationAnswers).toHaveLength(1);
 		expect(first.of("person.answered")).toHaveLength(1);
@@ -504,11 +449,11 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		// DevHub restarts: the queue was memory, the answer is in the file.
 		const second = world({ store: TaskStore.load(dir).store });
 		await nextMoment();
-		expect(toldAnswer(second, one.id)).toHaveLength(1);
+		expect(answerDeliveries(second, one.id)).toHaveLength(1);
 		second.routerDone();
 		expect(second.store.task(one.taskId!)?.escalationAnswers).toBeUndefined();
 		second.later(60_000);
-		expect(toldAnswer(second, one.id)).toHaveLength(1);
+		expect(answerDeliveries(second, one.id)).toHaveLength(1);
 	});
 
 	it("gives the leader an answer an older DevHub kept as a `human.answered` event, with the person's words: converted once (version 5 to 7), never an empty line", async () => {
@@ -523,7 +468,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				close: () => undefined,
 			},
 		});
-		const one = askOn(first, "移行");
+		const one = raiseOn(first, "移行");
 		await first.service.answers.give(one.id, "月曜に出して");
 		await nextMoment();
 		first.store.flush();
@@ -562,7 +507,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		expect(readdirSync(dir)).toContain(`${TASKS_FILE}.v5.migrated`);
 		const second = world({ store: loaded.store });
 		await nextMoment();
-		const told = toldAnswer(second, one.id);
+		const told = answerDeliveries(second, one.id);
 		expect(told).toHaveLength(1);
 		expect(told[0]!.text).toContain("月曜に出して");
 		expect(told[0]!.text).not.toContain("human.answered");
@@ -577,11 +522,11 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			taken: (agent) =>
 				agent === ORCH && hold.on ? new Promise(() => undefined) : undefined,
 		});
-		const one = askOn(run, "移行");
+		const one = raiseOn(run, "移行");
 		hold.on = true;
 		await run.service.answers.give(one.id, "月曜に出して");
 		await nextMoment();
-		expect(toldAnswer(run, one.id)).toHaveLength(1);
+		expect(answerDeliveries(run, one.id)).toHaveLength(1);
 		expect(
 			run.service.leaderTurns.forkList().filter((each) => each.person === true),
 		).toEqual([expect.objectContaining({ state: "working" })]);
@@ -602,26 +547,26 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		hold.on = false;
 		run.service.leaderTurns.assign(ORCH);
 		run.later(1_000);
-		expect(toldAnswer(run, one.id)).toHaveLength(2);
+		expect(answerDeliveries(run, one.id)).toHaveLength(2);
 		run.routerDone();
 		expect(run.store.task(one.taskId!)?.escalationAnswers).toBeUndefined();
 		run.later(60_000);
-		expect(toldAnswer(run, one.id)).toHaveLength(2);
+		expect(answerDeliveries(run, one.id)).toHaveLength(2);
 	});
 
 	it("consumes the person's answer a running leader turn carries when that turn is over, even after its orchestrator stopped", async () => {
 		const run = world();
-		const one = askOn(run, "移行");
+		const one = raiseOn(run, "移行");
 		await run.service.answers.give(one.id, "月曜に出して");
 		await nextMoment();
-		expect(toldAnswer(run, one.id)).toHaveLength(1);
+		expect(answerDeliveries(run, one.id)).toHaveLength(1);
 		// The words taken, the turn ran: the router going ends it, counted.
 		run.service.leaderTurns.release();
 		run.later(1_000);
 		expect(run.store.task(one.taskId!)?.escalationAnswers).toBeUndefined();
 		run.service.leaderTurns.assign(ORCH);
 		run.later(1_000);
-		expect(toldAnswer(run, one.id)).toHaveLength(1);
+		expect(answerDeliveries(run, one.id)).toHaveLength(1);
 	});
 });
 
@@ -638,8 +583,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 
 	it("an instruction's are kept once in the task's folder and go to the member as the message's pictures", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "画面" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "画面" });
 		run.status(WORKER, "working");
 		await nextMoment();
 		run.service.memberWords.instruct(
@@ -650,9 +594,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		await nextMoment();
 		const paths = kept(run, "tasks", task.id);
 		expect(paths).toHaveLength(1);
-		const told = run.to.filter(
-			(one) => one.agent === WORKER && one.text.includes("この崩れを直して"),
-		);
+		const told = toldTo(run, WORKER, "この崩れを直して");
 		expect(told).toHaveLength(1);
 		expect(told[0]!.pictures).toEqual(paths);
 		expect(told[0]!.text).toContain("マスターの添付画像 1 枚");
@@ -669,8 +611,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 
 	it("refuses a picture a model cannot read, keeping nothing and sending nothing", () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "画面" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "画面" });
 		expect(() =>
 			run.service.memberWords.instruct(task.id, "見て ![](logo.svg)", [
 				{ name: "logo.svg", bytes: SVG },
@@ -678,14 +619,13 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		).toThrow(/logo\.svg は PNG、JPEG、GIF、WebP の画像ではありません/u);
 		expect(run.store.task(task.id)?.instruction).toBeUndefined();
 		expect(() => kept(run, "tasks", task.id)).toThrow();
-		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
+		expect(toldTo(run, WORKER)).toEqual([]);
 	});
 
 	it("an instruction's wait with it across a restart, and go when it goes", () => {
 		const dir = makeTempDir("pictures-held-");
 		const first = world({ store: TaskStore.load(dir).store });
-		const task = first.service.tasks.newTask({ title: "画面" });
-		first.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(first, { title: "画面" });
 		first.status(WORKER, "working");
 		// The person talks with the member: DevHub's words wait.
 		first.service.directTalk.setDirectTalk(WORKER, true);
@@ -704,9 +644,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		second.status(WORKER, "working");
 		second.service.directTalk.setDirectTalk(WORKER, false);
 		second.service.observe();
-		const told = second.to.filter(
-			(one) => one.agent === WORKER && one.text.includes("これを見て"),
-		);
+		const told = toldTo(second, WORKER, "これを見て");
 		expect(told).toHaveLength(1);
 		expect(told[0]!.pictures).toEqual(paths);
 		// Its save written now, not into the folder once it is removed.
@@ -722,22 +660,11 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 				return Promise.resolve(anAgentId("resumed"));
 			},
 		});
-		const busy = run.service.tasks.newTask({ title: "動いている" });
-		run.service.tasks.bindTask(busy.id, OTHER);
+		const busy = taskWithMember(run, { title: "動いている" }, OTHER);
 		run.status(OTHER, "working");
-		const task = run.service.tasks.newTask({ title: "再開" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		observeAll(run, [
-			followed(WORKER, {
-				name: "worker",
-				named: true,
-				session: sessionId("s-1"),
-			}),
-		]);
-		run.agents.splice(
-			run.agents.findIndex((one) => one.id === WORKER),
-			1,
-		);
+		const task = taskWithMember(run, { title: "再開" });
+		observeWorker(run);
+		closeIn(run, WORKER);
 		observeAll(run, []);
 		run.service.memberWords.instruct(
 			task.id,
@@ -749,9 +676,9 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		const paths = kept(run, "tasks", task.id);
 		expect(run.store.task(task.id)?.instruction?.[0]?.pictures).toEqual(paths);
 		// Where they are kept is main's: no page and no command is told.
-		expect(
-			run.service.board.taskWire(run.store.task(task.id)!).instruction?.[0],
-		).not.toHaveProperty("pictures");
+		expect(taskWireOf(run, task.id).instruction?.[0]).not.toHaveProperty(
+			"pictures",
+		);
 		// The slot frees: the busy task's member leaves it.
 		run.store.unbind(busy.id, OTHER, run.clock.now());
 		run.later(1_000);
@@ -763,20 +690,6 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 			pictures: paths,
 		});
 	});
-
-	const raiseOn = (run: ReturnType<typeof world>, title: string) => {
-		const task = run.service.tasks.newTask({ title });
-		run.service.tasks.bindTask(task.id, WORKER);
-		return run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			agentId: WORKER,
-			title,
-			markdown: BODY,
-		});
-	};
 
 	it("an answer's are kept in the escalation's folder and go to the leader, never the member", async () => {
 		const run = world({ strictContact: true });
@@ -790,7 +703,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		await nextMoment();
 		const paths = kept(run, "escalations", one.id);
 		expect(paths).toEqual([expect.stringMatching(/answer-\d+-1\.png$/u)]);
-		expect(run.to.filter((each) => each.agent === WORKER)).toEqual([]);
+		expect(toldTo(run, WORKER)).toEqual([]);
 		const told = answerDeliveries(run, one.id);
 		expect(told).toHaveLength(1);
 		expect(told[0]!.pictures).toEqual(paths);
@@ -799,18 +712,15 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 
 	it("an option pressed with pictures sends both: the option, and the pictures as its supplement", async () => {
 		const run = world({ strictContact: true });
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const one = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: { ...REC, option: "A 案" },
-			taskId: task.id,
-			agentId: WORKER,
-			title: "どちら",
-			markdown: BODY,
-			options: ["A 案", "B 案"],
-		});
+		const task = taskWithMember(run, { title: "移行" });
+		const one = run.service.escalations.raise(
+			aRaise(task.id, {
+				recommendation: { ...REC, option: "A 案" },
+				agentId: WORKER,
+				title: "どちら",
+				options: ["A 案", "B 案"],
+			}),
+		);
 		await nextMoment();
 		await run.service.answers.give(one.id, "![](shot.png)", "B 案", [shot]);
 		await nextMoment();
@@ -851,8 +761,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 
 	it("refuses pictures where no model reads them: 「完了」 on a done closes by rule", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		const done = await run.service.endings.finishTask(task.id, {
 			markdown: REVIEW_BODY,
 			agentId: WORKER,
@@ -879,14 +788,10 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 
 	it("keeps pictures on an answer to a CLI's question for the leader, like every answer's (none goes straight to the CLI)", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		taskWithMember(run, { title: "移行" });
 		run.status(WORKER, "working");
-		const agent = run.agents.find((one) => one.id === WORKER) as {
-			question?: unknown;
-		};
-		agent.question = {
-			request: requestId("q1"),
+		const agent = agentIn(run, WORKER);
+		agent.question = aQuestionAsk({
 			questions: [
 				aQuestion({
 					id: "方式",
@@ -896,7 +801,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 					allowsOther: true,
 				}),
 			],
-		} satisfies QuestionAsk;
+		}) satisfies QuestionAsk;
 		run.status(WORKER, "waiting");
 		const asked = run.service.cliAsks.forwardQuestion(WORKER, "q1", undefined);
 		await run.service.answers.give(asked.id, "一括 ![](shot.png)", "一括", [
@@ -908,8 +813,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 
 	it("refuses pictures their words do not place, or two of one name, keeping and sending nothing", async () => {
 		const run = world({ strictContact: true });
-		const task = run.service.tasks.newTask({ title: "画面" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "画面" });
 		expect(() =>
 			run.service.memberWords.instruct(task.id, "この崩れを直して", [shot]),
 		).toThrow(/shot\.png/u);
@@ -917,7 +821,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 			run.service.memberWords.instruct(task.id, "![](shot.png)", [shot, shot]),
 		).toThrow(/shot\.png/u);
 		expect(() => kept(run, "tasks", task.id)).toThrow();
-		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
+		expect(toldTo(run, WORKER)).toEqual([]);
 		const one = raiseOn(run, "移行");
 		await expect(
 			run.service.answers.give(one.id, "この画面のとおりに", undefined, [shot]),
@@ -927,8 +831,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 
 	it("points each placed picture at its kept copy in the words that go", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "画面" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "画面" });
 		run.status(WORKER, "working");
 		await nextMoment();
 		run.service.memberWords.instruct(
@@ -938,9 +841,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		);
 		await nextMoment();
 		const [path] = kept(run, "tasks", task.id);
-		const told = run.to.filter(
-			(one) => one.agent === WORKER && one.text.includes("を直して"),
-		);
+		const told = toldTo(run, WORKER, "を直して");
 		expect(told).toHaveLength(1);
 		expect(told[0]!.text).toContain(`![崩れ](<${path!}>)`);
 		expect(told[0]!.text).not.toContain("](shot.png)");
@@ -949,17 +850,10 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 
 describe("an instruction beside an open question (docs/orchestrator.md, 「The task popover's composer」)", () => {
 	const raise = (run: ReturnType<typeof world>) => {
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const one = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			agentId: WORKER,
-			title: "進めてよいか",
-			markdown: BODY,
-		});
+		const task = taskWithMember(run, { title: "移行" });
+		const one = run.service.escalations.raise(
+			aRaise(task.id, { agentId: WORKER, title: "進めてよいか" }),
+		);
 		return { task, one };
 	};
 
@@ -980,10 +874,7 @@ describe("an instruction beside an open question (docs/orchestrator.md, 「The t
 		run.answering.add(one.id);
 		run.service.memberWords.instruct(task.id, "その前にテストを足して");
 		await nextMoment();
-		const told = run.to.filter(
-			(each) =>
-				each.agent === WORKER && each.text.includes("その前にテストを足して"),
-		);
+		const told = toldTo(run, WORKER, "その前にテストを足して");
 		expect(told).toHaveLength(1);
 		expect(run.service.escalations.byId(one.id)?.withdrawn).toBeDefined();
 		await expect(run.service.answers.give(one.id, "よい")).rejects.toThrow(

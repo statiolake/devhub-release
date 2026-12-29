@@ -6,11 +6,12 @@
  * A block (`:help v_b_c`) goes into insert mode with one cursor per line of
  * the block, at its left edge, so what is typed lands on every line
  * (`docs/editor.md` "Multiple cursors"). A line too short to reach the block
- * is left out, except the block's first line.
+ * is left out (`reachedBy`).
  */
 
 import type { Placement } from "../context";
 import { defineOperator } from "../registry";
+import { reachedBy } from "../targets";
 import { indentOf } from "../text";
 import { isEmptyRange, rangeStart } from "../types";
 import { storeDeleted } from "./delete";
@@ -29,27 +30,25 @@ export const changeOperator = defineOperator({
         ctx.edit(target.range, "");
         places.push(rangeStart(target.range));
       } else if (target.type === "block") {
-        target.ranges.forEach((range, i) => {
-          const empty = isEmptyRange(range);
-          if (empty && i > 0) return;
-          if (!empty) ctx.edit(range, "");
+        for (const range of reachedBy(target)) {
+          if (!isEmptyRange(range)) ctx.edit(range, "");
           places.push(rangeStart(range));
-        });
+        }
       } else {
         // 'autoindent' (on, as Neovim's default; `O` carries the indent the
         // same way): the first line's leading blanks stay (`:help cc`).
-        const first = ctx.buffer.getLineContent(target.startLine);
+        const first = ctx.buffer.getLineContent(target.lines.start);
         const indent = indentOf(first).length;
         ctx.edit(
           {
-            startLineNumber: target.startLine,
+            startLineNumber: target.lines.start,
             startColumn: indent + 1,
-            endLineNumber: target.endLine,
-            endColumn: ctx.buffer.getLineMaxColumn(target.endLine),
+            endLineNumber: target.lines.end,
+            endColumn: ctx.buffer.getLineMaxColumn(target.lines.end),
           },
           "",
         );
-        places.push({ lineNumber: target.startLine, column: indent + 1 });
+        places.push({ lineNumber: target.lines.start, column: indent + 1 });
       }
     }
     if ([...placed.values()].some((places) => places.length > 1)) {

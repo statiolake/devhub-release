@@ -12,12 +12,13 @@ import { sameJson } from "../../model/jsonValue.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { editorSetting } from "../../model/editorSettings.js";
 import {
-	languagePath,
+	languageKey,
 	layered,
 	settingRefusal,
 	type LayerValues,
 	type SettingDeclaration,
 	type SettingValue,
+	type SettingGiven,
 } from "../../model/settingLayers.js";
 import type { EditorSettingsWire } from "../../ipc/editor.js";
 import type { EnabledExtensions } from "./enabledExtensions.js";
@@ -29,6 +30,7 @@ import type { SettingsTree } from "../../model/workspaceSettings.js";
 import { Refusal } from "../../model/refusal.js";
 import type { WorkspaceSettings } from "../extensionHosts/workspaceSettings.js";
 import type { RunningSettings } from "./runningSettings.js";
+import type { ExtensionHosts } from "../extensionHosts/hosts.js";
 
 export interface EditorSettingsPorts {
 	/** `settings.toml`, as DevHub runs on it. */
@@ -42,7 +44,7 @@ export interface EditorSettingsPorts {
 	/** Every Editor page is told its settings again. */
 	readonly tellPages: () => void;
 	/** The extension hosts are told what is set for this run. */
-	readonly tellHosts: (run: LayerValues) => void;
+	readonly tellHosts: ExtensionHosts["runSettingsChanged"];
 }
 
 export class EditorSettings {
@@ -111,10 +113,7 @@ export class EditorSettings {
 				workspaces[workspace] = extensionSettingValues(manifests, tree);
 		return {
 			declarations: extensionSettingDeclarations(manifests),
-			file: layered(
-				{ global: editor.settings, languages: editor.languages },
-				person,
-			),
+			file: layered(editor, person),
 			workspaces,
 			run: this.runValues(),
 			runRevision: this.#runRevision,
@@ -130,11 +129,7 @@ export class EditorSettings {
 	}
 
 	/** The value may be `key`'s at the global scope or (`language`) that language's; else a `Refusal` says why not. */
-	#check(
-		key: string,
-		value: SettingValue | null,
-		language: string | null,
-	): void {
+	#check(...[key, value, language]: SettingGiven): void {
 		const why = settingRefusal(
 			key,
 			this.#declaration(key),
@@ -151,25 +146,27 @@ export class EditorSettings {
 	 * Answers the revision of the layer that has it
 	 * (`EditorSettingsWire.runRevision`).
 	 */
-	setForRun(
-		key: string,
-		value: SettingValue | null,
-		language: string | null,
-	): number {
+	setForRun(...[key, value, language]: SettingGiven): number {
 		this.#check(key, value, language);
-		const values =
-			language === null
-				? this.#run.global
-				: (this.#run.languages.get(language) ??
-					new Map<string, SettingValue>());
-		if (value === null) values.delete(key);
-		else values.set(key, value);
-		if (language !== null) {
-			if (values.size === 0) this.#run.languages.delete(language);
-			else this.#run.languages.set(language, values);
-		}
+		this.#putForRun(key, value, language);
 		this.#publishRun();
 		return this.#runRevision;
+	}
+
+	/** The values set for this run, global or `language`'s. */
+	#runOf(language: string | null): Map<string, SettingValue> {
+		return language === null
+			? this.#run.global
+			: (this.#run.languages.get(language) ?? new Map<string, SettingValue>());
+	}
+
+	#putForRun(...[key, value, language]: SettingGiven): void {
+		const values = this.#runOf(language);
+		if (value === null) values.delete(key);
+		else values.set(key, value);
+		if (language === null) return;
+		if (values.size === 0) this.#run.languages.delete(language);
+		else this.#run.languages.set(language, values);
 	}
 
 	/**
@@ -178,14 +175,12 @@ export class EditorSettings {
 	 * `settings.toml` (`RunningSettings.change`), an extension's to the
 	 * person's `editor-settings.toml` (`WorkspaceSettings.setPerson`); its
 	 * plain key, or (`language`) that language's section. Its run-time value
-	 * there is dropped so the file's is in effect; `null` removes the key.
+	 * there is dropped so the file's is in effect, but not one set while the
+	 * file was written; `null` removes the key.
 	 */
-	async persist(
-		key: string,
-		value: SettingValue | null,
-		language: string | null,
-	): Promise<void> {
+	async persist(...[key, value, language]: SettingGiven): Promise<void> {
 		this.#check(key, value, language);
+		const set = this.#runOf(language).get(key);
 		if (editorSetting(key) !== undefined) {
 			const write = (from: Readonly<Record<string, SettingValue>>) => {
 				const next = { ...from };
@@ -197,10 +192,10 @@ export class EditorSettings {
 				...config,
 				editor: {
 					...config.editor,
-					settings:
+					global:
 						language === null
-							? write(config.editor.settings)
-							: config.editor.settings,
+							? write(config.editor.global)
+							: config.editor.global,
 					// A language left with none keeps its section, as in Settings: what
 					// else the file has in it is not this write's.
 					languages:
@@ -216,12 +211,12 @@ export class EditorSettings {
 			await this.#ports
 				.files()
 				.setPerson(
-					language === null ? key : languagePath(language, key).join("."),
+					language === null ? key : languageKey(language, key),
 					value ?? undefined,
 				);
 		}
-		if (language === null) this.#run.global.delete(key);
-		else this.#run.languages.get(language)?.delete(key);
+		if (this.#runOf(language).get(key) === set)
+			this.#putForRun(key, null, language);
 		this.#publishRun();
 	}
 
@@ -242,10 +237,12 @@ export class EditorSettings {
 		this.#ports.tellPages();
 	}
 
-	/** Only these Workspaces are open: the others' trees go, the person's stays. */
+	/** Only these Workspaces are open: what is known of the others goes, the person's tree stays. */
 	keepOnly(workspaces: readonly WorkspaceId[]): void {
 		for (const workspace of [...this.#trees.keys()])
 			if (workspace !== null && !workspaces.includes(workspace))
 				this.#trees.delete(workspace);
+		for (const workspace of [...this.#untrusted.keys()])
+			if (!workspaces.includes(workspace)) this.#untrusted.delete(workspace);
 	}
 }

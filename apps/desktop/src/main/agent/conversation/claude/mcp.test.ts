@@ -8,9 +8,11 @@ import {
 	perform,
 	result,
 	skippedLines,
+	controlAnswer,
 } from "./adapter.testKit.js";
 import { ClaudeAdapter } from "./adapter.js";
 import type { ConversationCommand } from "../protocolAdapter.js";
+import { aSend } from "../commands.testKit.js";
 
 describe("the MCP servers", () => {
 	const SLACK = "plugin:slack:slack";
@@ -19,28 +21,14 @@ describe("the MCP servers", () => {
 	function handshake(adapter: ClaudeAdapter): readonly unknown[] {
 		for (const line of adapter.opening()) adapter.sent(line);
 		const step = adapter.received(
-			json({
-				type: "control_response",
-				response: {
-					subtype: "success",
-					request_id: "boot:1",
-					response: { commands: [], models: [] },
-				},
-			}),
+			controlAnswer("boot:1", { commands: [], models: [] }),
 		);
 		for (const line of step.replies) adapter.sent(line);
 		return step.replies.map((line) => JSON.parse(line));
 	}
 
 	function status(requestId: string, servers: readonly unknown[]): string {
-		return json({
-			type: "control_response",
-			response: {
-				subtype: "success",
-				request_id: requestId,
-				response: { mcpServers: servers },
-			},
-		});
+		return controlAnswer(requestId, { mcpServers: servers });
 	}
 
 	function refused(requestId: string, error: string): string {
@@ -184,12 +172,7 @@ describe("the MCP servers", () => {
 				source: "プラグイン",
 			}),
 		]);
-		perform(adapter, {
-			kind: "send",
-			text: "hi",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("hi"));
 		adapter.received(echo("hi", "u1"));
 		const ended = adapter.received(result());
 		const asked = ended.replies.map((line) => JSON.parse(line));
@@ -226,16 +209,7 @@ describe("the MCP servers", () => {
 		expect(adapter.transcript.mcp.working).toEqual([
 			{ server: "db", action: "reconnect" },
 		]);
-		const answered = adapter.received(
-			json({
-				type: "control_response",
-				response: {
-					subtype: "success",
-					request_id: sent.request_id,
-					response: {},
-				},
-			}),
-		);
+		const answered = adapter.received(controlAnswer(sent.request_id, {}));
 		expect(adapter.transcript.mcp.working).toEqual([]);
 		expect(answered.replies.map((line) => JSON.parse(line))).toEqual([
 			expect.objectContaining({ request: { subtype: "mcp_status" } }),

@@ -1,4 +1,5 @@
-import { OWNER } from "../terminal/tmux.testKit.js";
+import { hushed } from "../../model/console.testKit.js";
+import { OTHER_OWNER, OWNER } from "../terminal/tmux.testKit.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import type { AgentId } from "../../model/ids.js";
@@ -68,6 +69,14 @@ class FakeMachine implements SweepAdapter {
 		this.marked = records.map((record) => ({ record, owner: OWNER }));
 	}
 
+	readonly endedOn: string[] = [];
+	async beginTransition() {
+		return () => undefined;
+	}
+	async transitionEndOwn(socket: string): Promise<void> {
+		this.endedOn.push(socket);
+	}
+
 	async markedSessions(): Promise<readonly MarkedSession[]> {
 		this.listings += 1;
 		return [...this.marked];
@@ -108,10 +117,21 @@ class FakeMachine implements SweepAdapter {
 /** One machine's GUI Agent host directories, by Agent id. */
 class FakeHostFiles implements AgentHostFiles {
 	readonly removed: string[] = [];
+	readonly adopted: string[] = [];
+	/** What a directory says instead of being this DevHub's. */
+	readonly owners = new Map<AgentId, string | undefined>();
 	constructor(public directories: AgentId[] = []) {}
 
-	async list(): Promise<readonly AgentId[]> {
-		return [...this.directories];
+	async list() {
+		return this.directories.map((agentId) => ({
+			agentId,
+			owner: this.owners.has(agentId) ? this.owners.get(agentId) : OWNER,
+		}));
+	}
+
+	async adopt(agentId: AgentId, owner: string): Promise<void> {
+		this.adopted.push(agentId);
+		this.owners.set(agentId, owner);
 	}
 
 	async remove(agentId: AgentId): Promise<void> {
@@ -176,6 +196,18 @@ class FakeWorld implements SessionSweepWorld {
 		this.remembered_ = this.remembered_.filter((one) => one !== machine);
 	}
 
+	left: { machine: MachineId; socket: string }[] = [];
+	leftSockets(machine: MachineId): readonly string[] {
+		return this.left.flatMap((one) =>
+			one.machine === machine ? [one.socket] : [],
+		);
+	}
+	socketEmptied(machine: MachineId, socket: string): void {
+		this.left = this.left.filter(
+			(one) => one.machine !== machine || one.socket !== socket,
+		);
+	}
+
 	postponed(machine: MachineId, reason: string | undefined): void {
 		this.postponements.push([machine, reason]);
 	}
@@ -210,7 +242,7 @@ describe("an Agent held for a key its snapshot gives that could not be moved", (
 	});
 
 	it("closes and removes nothing in a run that did not begin from the last state saved, and goes on asking that machine", async () => {
-		vi.spyOn(console, "info").mockImplementation(() => undefined);
+		hushed("info");
 		const world = new FakeWorld();
 		world.workspaceMachines_ = [];
 		world.adapters.set(
@@ -234,6 +266,47 @@ describe("an Agent held for a key its snapshot gives that could not be moved", (
 		expect(world.hostFiles.get(THIS_MACHINE)!.removed).toEqual([AGENT_TWO]);
 		vi.restoreAllMocks();
 	});
+});
+
+it("ends what is on a socket left while the machine was not asked, once, and not in a run that knows nothing", async () => {
+	const world = new FakeWorld();
+	const host = machineOfHost("test-host");
+	world.workspaceMachines_ = [];
+	const machine = new FakeMachine([]);
+	world.adapters.set(host, machine);
+	world.left = [
+		{ machine: host, socket: "before" },
+		{ machine: THIS_MACHINE, socket: "before" },
+	];
+	world.accounted_ = accounting([], [], false);
+	await new SessionSweeper(world).sweep(host);
+	expect(machine.endedOn).toEqual([]);
+	world.accounted_ = accounting([], []);
+	await new SessionSweeper(world).sweep(host);
+	await new SessionSweeper(world).sweep(host);
+	expect(machine.endedOn).toEqual(["before"]);
+	expect(world.left).toEqual([{ machine: THIS_MACHINE, socket: "before" }]);
+});
+
+it("a run that does not know whether another machine goes by its id sweeps this one only, and asks the others again", async () => {
+	hushed("warn");
+	const world = Object.assign(new FakeWorld(), {
+		doubted: "this machine did not say its own id",
+	});
+	world.workspaceMachines_ = [];
+	const host = machineOfHost("test-host");
+	for (const machine of [THIS_MACHINE, host])
+		world.adapters.set(
+			machine,
+			new FakeMachine([agentSession(anAgentId(AGENT_TWO), WORKSPACE_TWO)]),
+		);
+	const sweeper = new SessionSweeper(world);
+	expect(await sweeper.sweep(host)).toMatchObject({ kind: "postponed" });
+	await sweeper.sweep(THIS_MACHINE);
+	expect(world.adapters.get(host)!.listings).toBe(0);
+	expect(world.adapters.get(THIS_MACHINE)!.killed).toHaveLength(1);
+	expect(world.forgotten).not.toContain(host);
+	vi.restoreAllMocks();
 });
 
 describe("whose sessions a sweep may close", () => {
@@ -543,6 +616,28 @@ describe("sweeping the GUI Agents' host files", () => {
 		expect(world.hostFiles.get(THIS_MACHINE)!.directories).toEqual([AGENT_ONE]);
 	});
 
+	it("leaves the host files of another Mac's Agent, though both Macs file theirs in one place", async () => {
+		hushed("info");
+		const world = new FakeWorld();
+		world.adapters.set(THIS_MACHINE, new FakeMachine([]));
+		const old = anAgentId("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+		const files = new FakeHostFiles([AGENT_ONE, AGENT_TWO, old]);
+		files.owners.set(AGENT_ONE, undefined);
+		files.owners.set(AGENT_TWO, OTHER_OWNER);
+		files.owners.set(old, undefined);
+		world.hostFiles.set(THIS_MACHINE, files);
+		world.accounted_ = accounting([WORKSPACE_ONE], [AGENT_ONE]);
+		const sweeper = new SessionSweeper(world);
+		await sweeper.sweep(THIS_MACHINE);
+		expect(files.removed).toEqual([]);
+		// Its own from before directories said whose they are says so now.
+		expect(files.adopted).toEqual([AGENT_ONE]);
+		world.accounted_ = accounting([WORKSPACE_ONE], []);
+		await sweeper.sweep(THIS_MACHINE);
+		expect(files.removed).toEqual([AGENT_ONE]);
+		vi.restoreAllMocks();
+	});
+
 	it("does not forget a machine it just removed host files from", async () => {
 		const world = new FakeWorld();
 		world.workspaceMachines_ = [THIS_MACHINE];
@@ -578,7 +673,7 @@ describe("sweeping the GUI Agents' host files", () => {
 			// The launch begins, and makes its directory, while the listing runs.
 			world.accounted_ = accounting([WORKSPACE_ONE], [AGENT_ONE]);
 			files.directories = [AGENT_ONE];
-			return [...files.directories];
+			return [{ agentId: AGENT_ONE, owner: undefined }];
 		};
 		world.hostFiles.set(THIS_MACHINE, files);
 
@@ -607,7 +702,7 @@ describe("sweeping the GUI Agents' host files", () => {
 			new Promise((_resolve, reject) => {
 				fail = reject;
 			});
-		const said = vi.spyOn(console, "info").mockImplementation(() => undefined);
+		const said = hushed("info");
 		const sweeper = new SessionSweeper(world);
 		const sweeping = sweeper.sweep(THIS_MACHINE);
 		await nextMoment();
@@ -625,7 +720,6 @@ describe("sweeping the GUI Agents' host files", () => {
 		expect(String(said.mock.calls.at(-1)?.[0])).toContain(
 			"stopped as DevHub goes (it ended on: リクエストはキャンセルされました。",
 		);
-		said.mockRestore();
 	});
 
 	it("still says a sweep that failed for another reason after it was stopped", async () => {
@@ -636,7 +730,7 @@ describe("sweeping the GUI Agents' host files", () => {
 			new Promise((_resolve, reject) => {
 				fail = reject;
 			});
-		const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const said = hushed("error");
 		const sweeper = new SessionSweeper(world);
 		const sweeping = sweeper.sweep(THIS_MACHINE);
 		await nextMoment();
@@ -651,7 +745,6 @@ describe("sweeping the GUI Agents' host files", () => {
 		expect(String(said.mock.calls.at(-1)?.[0])).toContain(
 			"local could not be swept (permission denied)",
 		);
-		said.mockRestore();
 	});
 
 	it("says a postponed machine until a sweep of it finishes", async () => {

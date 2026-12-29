@@ -7,6 +7,7 @@ import { ELECTRON_WORLD, PageWorlds, WORLD_COMMANDS } from "./worlds.js";
 import type { GuestPage } from "./guestCommands.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { shippedSources } from "../../model/sourceImports.testKit.js";
+import { attachedPage } from "./debugger.testKit.js";
 
 /** A page's own, for a mux whose test sends nothing that goes to it. */
 const unusedPage = fakeOf<GuestPage>("GuestPage", {});
@@ -442,38 +443,32 @@ describe("the mux, held to the page's worlds", () => {
 			undefined;
 		const sent: Array<[string, unknown]> = [];
 		const mux = new DebuggerMux(
-			{
-				debugger: {
-					attach: () => undefined,
-					detach: () => undefined,
-					isAttached: () => true,
-					sendCommand: async (method: string, params?: unknown) => {
-						sent.push([method, params]);
-						if (method === "Runtime.enable") {
-							// Chromium tells the contexts before it answers.
-							raise("Runtime.executionContextCreated", { context: main });
-							raise("Runtime.executionContextCreated", {
-								context: electronWorld,
-							});
-						}
-						return {};
-					},
-					on: (event: string, listener: unknown) => {
-						if (event === "message") {
-							raise = (method, params) =>
-								(
-									listener as (
-										e: unknown,
-										m: string,
-										p: Record<string, unknown>,
-										s: string,
-									) => void
-								)(undefined, method, params, "");
-						}
-					},
+			attachedPage(
+				async (method: string, params?: unknown) => {
+					sent.push([method, params]);
+					if (method === "Runtime.enable") {
+						// Chromium tells the contexts before it answers.
+						raise("Runtime.executionContextCreated", { context: main });
+						raise("Runtime.executionContextCreated", {
+							context: electronWorld,
+						});
+					}
+					return {};
 				},
-				isDestroyed: () => false,
-			},
+				(event: string, listener: unknown) => {
+					if (event === "message") {
+						raise = (method, params) =>
+							(
+								listener as (
+									e: unknown,
+									m: string,
+									p: Record<string, unknown>,
+									s: string,
+								) => void
+							)(undefined, method, params, "");
+					}
+				},
+			),
 			unusedPage,
 		);
 		return {

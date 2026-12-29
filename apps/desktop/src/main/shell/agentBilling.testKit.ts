@@ -13,11 +13,12 @@ import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
 import { UsageLimits } from "./usageLimits.js";
 import type { Runtime } from "../runtime/runtime.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
-/** A Claude profile whose `CLAUDE_CONFIG_DIR` is `configDir`, or its CLI's own. */
 /** The one Claude profile there is where a test says no others. */
 export const PROFILE = anAgentProfileId("claude");
 
+/** A Claude profile whose `CLAUDE_CONFIG_DIR` is `configDir`, or its CLI's own. */
 export const claudeProfile = (
 	id: AgentProfileId,
 	configDir?: string,
@@ -114,12 +115,12 @@ export function billingIn(
 		},
 		launchEnvironment: () => ({}),
 		machineRuntime: () =>
-			({
+			fakeOf<Runtime>("Runtime", {
 				exec: async ({ argv }: { readonly argv: readonly string[] }) => {
 					ran.push(argv);
 					return anExecResult();
 				},
-			}) as unknown as Runtime,
+			}),
 		changed: () => undefined,
 		...ports,
 	});

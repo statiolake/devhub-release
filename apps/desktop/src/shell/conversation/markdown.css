@@ -225,7 +225,6 @@
   font-size: var(--text-small);
   line-height: var(--leading-code);
   overflow-x: auto;
-  tab-size: 4;
   white-space: pre;
 }
 

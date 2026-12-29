@@ -10,15 +10,13 @@
  * - `thread/unsubscribe` once the turn is over.
  */
 
-import { ASK_IN_THE_CONVERSATION } from "../aside.js";
+import type { ProtocolCall } from "../protocolAdapter.js";
+import type { AnsweredStep } from "../asideRequest.js";
+import { ASK_IN_THE_CONVERSATION, type AsideFork } from "../aside.js";
 import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
 import type { ThreadForkParams } from "./protocol/v2/ThreadForkParams.js";
 import type { TurnStartParams } from "./protocol/v2/TurnStartParams.js";
-import {
-	AsideForks,
-	type AsideCall,
-	type AsideForksPorts,
-} from "../asideForks.js";
+import { AsideForks, type AsideForksPorts } from "../asideForks.js";
 import {
 	errorNotification,
 	itemNotification,
@@ -27,14 +25,12 @@ import {
 	threadStarted,
 	turnNotification,
 } from "./decode.js";
+import { ASIDES_NAME } from "../../../../model/aside.js";
 
 /** What a question is asked with, beside its words. */
-export interface AsideTurn {
+export interface AsideTurn extends Omit<AsideFork, "session"> {
 	readonly thread: string;
 	readonly cwd: string;
-	readonly model: string | undefined;
-	readonly effort: string | undefined;
-	readonly message: string;
 }
 
 export interface AsideThreadsPorts extends AsideForksPorts {
@@ -49,7 +45,7 @@ export class AsideThreads extends AsideForks<AsideTurn> {
 		super(ports);
 	}
 
-	protected forkCall(turn: AsideTurn): AsideCall {
+	protected forkCall(turn: AsideTurn): ProtocolCall {
 		return {
 			method: "thread/fork",
 			params: {
@@ -65,7 +61,7 @@ export class AsideThreads extends AsideForks<AsideTurn> {
 		};
 	}
 
-	protected turnCall(turn: AsideTurn, thread: string): AsideCall {
+	protected turnCall(turn: AsideTurn, thread: string): ProtocolCall {
 		return {
 			method: "turn/start",
 			params: {
@@ -79,7 +75,7 @@ export class AsideThreads extends AsideForks<AsideTurn> {
 		};
 	}
 
-	protected leaveCall(thread: string): AsideCall {
+	protected leaveCall(thread: string): ProtocolCall {
 		return { method: "thread/unsubscribe", params: { threadId: thread } };
 	}
 
@@ -87,8 +83,8 @@ export class AsideThreads extends AsideForks<AsideTurn> {
 		return threadOpenedResponse(this.ports.reader(), result).thread.id;
 	}
 
-	protected refused(_step: "fork" | "turn", said: string): string {
-		return `Codex が横の質問を受け付けませんでした（Codex: ${said}）。${ASK_IN_THE_CONVERSATION}`;
+	protected refused(_step: AnsweredStep, said: string): string {
+		return `Codex が${ASIDES_NAME}を受け付けませんでした（Codex: ${said}）。${ASK_IN_THE_CONVERSATION}`;
 	}
 
 	/** What app-server says unasked; whether it was of a question's thread. Throws `ProtocolMismatch`. */

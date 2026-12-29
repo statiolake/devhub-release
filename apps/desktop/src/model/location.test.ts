@@ -109,12 +109,16 @@ describe("where a Workspace's folder is", () => {
       { machine: build, root: "/srv/api" },
     ];
     for (const written of ["/srv/api", "/srv/api/", "/srv//x/../api"])
-      expect(workspaceAt(open, build, written)).toBe(open[1]);
-    expect(workspaceAt(open, machineOfHost("other"), "/srv/api")).toBe(
+      expect(workspaceAt(open, { machine: build, root: written })).toBe(
+        open[1],
+      );
+    expect(
+      workspaceAt(open, { machine: machineOfHost("other"), root: "/srv/api" }),
+    ).toBe(undefined);
+    // It climbs above the root: it says no folder, so none is taken for it.
+    expect(workspaceAt(open, { machine: build, root: "/../srv/api" })).toBe(
       undefined,
     );
-    // It climbs above the root: it says no folder, so none is taken for it.
-    expect(workspaceAt(open, build, "/../srv/api")).toBe(undefined);
     expect(folderKey(build, "/srv/api/")).toBe(
       locationKey(
         workspaceLocation({ kind: "ssh", host: "build", path: "/srv/api" }),

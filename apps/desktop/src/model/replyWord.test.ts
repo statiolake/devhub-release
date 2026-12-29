@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { onlyWordOf, openingOf } from "./replyWord.js";
+import { onlyWordOf, openingOf, wordAmong } from "./replyWord.js";
 
 describe("the word a reply opens with", () => {
   it.each([
@@ -18,5 +18,15 @@ describe("the word a reply opens with", () => {
     expect(openingOf("")).toBeUndefined();
     expect(onlyWordOf("NONE")).toBe("NONE");
     expect(onlyWordOf("3 です")).toBeUndefined();
+  });
+});
+
+describe("a verdict's word", () => {
+  it("counts in whatever case, whole", () => {
+    const words = ["MET", "NOT_YET"] as const;
+    for (const said of ["NOT_YET", "Not_yet", "not_yet"])
+      expect(wordAmong(words, said)).toBe("NOT_YET");
+    expect(wordAmong(words, "METRICS")).toBeUndefined();
+    expect(wordAmong(words, undefined)).toBeUndefined();
   });
 });

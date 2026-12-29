@@ -3,6 +3,7 @@
  * first, and what each context may do.
  */
 
+import { itemAt } from "../../../model/github.testKit.js";
 import { nextMoment } from "../../../model/waiting.testKit.js";
 import { ownSessionMeta } from "../../../model/ownSessions.js";
 import { sessionId } from "../../../model/ids.js";
@@ -65,7 +66,10 @@ describe("the session context: live first, its rules and its records", () => {
 	it("is an open task's member while it is bound to one, and nothing in particular after", () => {
 		const { ports, b } = world();
 		ports.service.tasks.bindTask(b.id, anAgentId("aaaa1111-0000"));
-		const caller = tellCaller("local\tw1\taaaa1111-0000", THIS_MACHINE);
+		const caller = tellCaller({
+			origin: "local\tw1\taaaa1111-0000",
+			machine: THIS_MACHINE,
+		});
 		expect(new TellCall(ports, caller).sessionContext()).toMatchObject({
 			role: "worker",
 			task: b.id,
@@ -77,7 +81,10 @@ describe("the session context: live first, its rules and its records", () => {
 	it("a member is who an open task has: by its record, a terminal, a session gone on with; no other", () => {
 		const { ports, a } = world();
 		const who = (id: string) =>
-			new TellCall(ports, tellCaller(`local\tw1\t${id}`, THIS_MACHINE)).who();
+			new TellCall(
+				ports,
+				tellCaller({ origin: `local\tw1\t${id}`, machine: THIS_MACHINE }),
+			).who();
 		const open = (...agents: Parameters<typeof agent>[0][]) => {
 			ports.spaces = ports.spaces.map((one) => ({
 				...one,
@@ -106,7 +113,7 @@ describe("the session context: live first, its rules and its records", () => {
 			{ id: next, session: sessionId("s1") },
 		);
 		expect(who(next)).toBe("agent");
-		ports.store.close(a.id, { how: "完了" }, ports.clock.now());
+		ports.store.close(a.id, { what: "完了" }, ports.clock.now());
 		expect(who(first)).toBe("agent");
 	});
 
@@ -135,10 +142,10 @@ describe("the session context: live first, its rules and its records", () => {
 
 	it("a fork whose turn DevHub no longer runs (a restart forgot it) may read, and nothing else", async () => {
 		const { service, ports, a } = world();
-		const forgotten = tellCaller(
-			"local\tscratch-id\teeee5555-0000",
-			THIS_MACHINE,
-		);
+		const forgotten = tellCaller({
+			origin: "local\tscratch-id\teeee5555-0000",
+			machine: THIS_MACHINE,
+		});
 		ports.spaces = ports.spaces.map((one) =>
 			one.id === "w1"
 				? {
@@ -280,9 +287,7 @@ describe("the session context: live first, its rules and its records", () => {
 				],
 				WORKER,
 			),
-		).rejects.toThrow(
-			/--to-master はありません。エスカレーションはスクリーナーが読み/u,
-		);
+		).rejects.toThrow(/--to-master はありません。.*スクリーナーが読み/u);
 		expect(ports.service.escalations.all()).toHaveLength(1);
 		expect(ports.service.decoys.counts).toEqual({ "to_master by worker": 1 });
 		// Counted where the internals are read (`orchestrator forks`).
@@ -370,7 +375,8 @@ describe("the session context: live first, its rules and its records", () => {
 		).toBeDefined();
 	});
 
-	it("a leader turn screening cannot read the member's transcript, and gives its verdict", async () => {
+	/** A member's question, before the leader's turn that judges it. */
+	async function judging() {
 		const { service, ports, a } = world();
 		ports.service.tasks.bindTask(a.id, anAgentId("aaaa1111-0000"));
 		await viaSocket(
@@ -406,13 +412,18 @@ describe("the session context: live first, its rules and its records", () => {
 					}
 				: undefined;
 		const SCREENER = parsePaneOrigin("local\tscratch-id\tscreener-0000")!;
+		return { service, ports, SCREENER };
+	}
+
+	it("a leader turn screening cannot read the member's transcript, and gives its verdict", async () => {
+		const { service, ports, SCREENER } = await judging();
 		expect(new TellCall(ports, SCREENER).sessionContext()).toMatchObject({
 			role: "handler",
 			screening: [1],
 		});
 		await expect(
 			viaSocket(service, ["agent", "read", "aaaa1111-0000"], SCREENER),
-		).rejects.toThrow(/は会話を読みません \(agent-read\)/u);
+		).rejects.toThrow(/は会話を読みません \(agent read\)/u);
 		await expect(
 			viaSocket(service, ["agent", "show", "aaaa1111-0000"], SCREENER),
 		).rejects.toThrow(/は会話を読みません/u);
@@ -432,6 +443,18 @@ describe("the session context: live first, its rules and its records", () => {
 		expect(
 			escalationState(ports.service.escalations.byId(escalationId(1))!),
 		).not.toBe("screening");
+	});
+	it("a leader's turn that answers a member's question is told where the words go", async () => {
+		const { service, SCREENER } = await judging();
+		const answered = await viaSocket(
+			service,
+			[
+				...["escalation", "screen", "1", "answer"],
+				...["--text", "静かな時間に", "--reason", "前の答えのとおり"],
+			],
+			SCREENER,
+		);
+		expect(answered.message).toContain("言葉はタスクに伝えます。");
 	});
 
 	it("release --incomplete is a decoy: answered, and nothing is released", async () => {
@@ -645,13 +668,11 @@ describe("the session context: live first, its rules and its records", () => {
 		]);
 	});
 
-	it("a worker is refused the master's own verbs, told how to ask and how to report a wrong refusal", async () => {
+	it("a worker is refused the master's own verbs, told how to ask", async () => {
 		const { service, ports, a } = world();
 		ports.service.tasks.bindTask(a.id, anAgentId("aaaa1111-0000"));
-		await expect(
-			service.run({ verb: "secrets-list" } as never, WORKER),
-		).rejects.toThrow(
-			/^secrets list を実行できるのはマスターだけです。.*escalation new --task \d+ .*trouble new/u,
+		await expect(service.run({ verb: "secrets-list" }, WORKER)).rejects.toThrow(
+			/^secrets list を実行できるのはマスターだけです。.*escalation new --task \d+ /u,
 		);
 	});
 
@@ -743,14 +764,14 @@ describe("the session context: live first, its rules and its records", () => {
 		await expect(
 			start(c.id, ["--meta", "parent=handler-0000"]),
 		).rejects.toThrow(
-			/parent は、.*DevHub が自分で付けます.*parent=handler-0000 を外して/u,
+			/parent は.*DevHub だけが付けるものです.*parent=handler-0000 を外して/u,
 		);
 		// The main leader's own id, as the earlier charter had it typed: not
 		// needed, so refused all the same, nothing started.
 		await expect(
 			start(c.id, ["--meta", "parent=bbbb2222-0000"]),
 		).rejects.toThrow(
-			/parent は、.*DevHub が自分で付けます.*parent=bbbb2222-0000 を外して/u,
+			/parent は.*DevHub だけが付けるものです.*parent=bbbb2222-0000 を外して/u,
 		);
 		expect(ports.calls.some((one) => one.startsWith("create "))).toBe(false);
 		await start(c.id);
@@ -763,7 +784,7 @@ describe("the session context: live first, its rules and its records", () => {
 		const { service, ports } = world();
 		const a = ports.service.tasks.newTask({
 			title: "Kanban 9",
-			issue: "https://github.com/o/kanban/issues/9",
+			issue: itemAt("https://github.com/o/kanban/issues/9"),
 		});
 		ports.service.tasks.bindTask(a.id, anAgentId("aaaa1111-0000"));
 		// It is stopped: the one assigned now takes its place.

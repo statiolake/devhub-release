@@ -22,6 +22,7 @@ import {
 	TerminalFailure,
 	type TerminalResult,
 	type AttachmentId,
+	sameView,
 } from "../../ipc/terminal.js";
 import type { PtyLaunch } from "../terminal/pty.js";
 import {
@@ -33,14 +34,15 @@ import {
 import { PtyView } from "./ptyView.js";
 import type { PtyInput, PtyStream } from "../pty/ptyServer.js";
 import type { LibGhosttyVt } from "./vt/libghosttyVt.js";
-import type {
-	BroadcastSet,
-	FromPtyHost,
-	ViewOpenSpec,
-	PageToPtyHost,
-	PtyHostToPage,
-	PtyViewSpec,
-	ToPtyHost,
+import {
+	type BroadcastSet,
+	type FromPtyHost,
+	type ViewOpenSpec,
+	type PageToPtyHost,
+	type PtyHostToPage,
+	type PtyViewSpec,
+	type ToPtyHost,
+	isToldEvent,
 } from "./protocol.js";
 
 const PAGE_GONE = "the page is gone";
@@ -78,20 +80,19 @@ export interface HostStream extends PtyStream {
 }
 
 /** Which page a client is drawn on now, and the attachment it was given as. */
-type Binding = Pick<
+type PageBinding = Pick<
 	ViewOpenSpec,
 	"id" | "page" | "channelId" | "surfaceKey" | "viewLabel" | "targetGeneration"
 >;
 
-interface Control {
+interface Control extends Pick<ViewOpenSpec, "surfaceKey"> {
 	readonly client: PtyView;
-	readonly surfaceKey: string;
 	/**
 	 * Its place in the pool, if it is pooled: it outlives its pages. One a
 	 * second page opened on a PTY another page shows is not.
 	 */
 	readonly pool: string | undefined;
-	binding: Binding | undefined;
+	binding: PageBinding | undefined;
 }
 
 function failureOf(failure: unknown): TerminalResult<void> {
@@ -102,18 +103,23 @@ function failureOf(failure: unknown): TerminalResult<void> {
 	return { ok: false, error: wire };
 }
 
+/** A machine's PTY stream, and the views reading it. */
+interface MachineStream {
+	readonly stream: HostStream;
+	readonly views: Set<PtyView>;
+}
+
 export class PtyHost {
 	readonly #options: PtyHostOptions;
 	readonly #pages = new Map<number, Page>();
 	/** By the attachment each is bound as. */
 	readonly #controls = new Map<AttachmentId, Control>();
+	/** The opens waiting on the engine, and whether main let go of each since. */
+	readonly #opening = new Map<AttachmentId, { stopped: boolean }>();
 	/** Every pooled client, bound or not, by its pool key. */
 	readonly #pool = new Map<string, Control>();
 	/** Each machine's PTY stream, and the views reading it. */
-	readonly #streams = new Map<
-		string,
-		{ readonly stream: HostStream; readonly views: Set<PtyView> }
-	>();
+	readonly #streams = new Map<string, MachineStream>();
 	/** The machines main watches (`watch-machine`), by stream key. */
 	readonly #watched = new Map<string, { dispose(): void }>();
 	/** Each broadcasting PTY's set (`broadcast`), by `ptyKey`. */
@@ -145,7 +151,11 @@ export class PtyHost {
 				return;
 			case "stop": {
 				const control = this.#controls.get(message.id);
-				if (control === undefined) return;
+				if (control === undefined) {
+					const opening = this.#opening.get(message.id);
+					if (opening !== undefined) opening.stopped = true;
+					return;
+				}
 				// A pooled view is let go of, not ended: the attachment is.
 				if (control.pool !== undefined) this.#unbind(control);
 				else control.client.stop();
@@ -216,7 +226,7 @@ export class PtyHost {
 		const fail = (message: string) =>
 			this.#options.post({ type: "open-failed", rid, message });
 		if (page === undefined || page.closed) return fail(PAGE_GONE);
-		const binding: Binding = {
+		const binding: PageBinding = {
 			id: spec.id,
 			page: spec.page,
 			channelId: spec.channelId,
@@ -233,6 +243,8 @@ export class PtyHost {
 		// Taken by another page (two windows on one Workspace): that page keeps
 		// it, and this one gets a view of its own.
 		const pool = pooled === undefined ? spec.pool : undefined;
+		const opening = { stopped: false };
+		this.#opening.set(spec.id, opening);
 		const started = await this.#start({
 			surfaceKey: spec.surfaceKey,
 			size: spec.size,
@@ -240,14 +252,18 @@ export class PtyHost {
 			pty: spec.pty,
 			pool,
 		});
+		this.#opening.delete(spec.id);
 		if (typeof started === "string") return fail(started);
 		const { control, fresh } = started;
-		if (control.binding !== undefined)
-			return fail("another page took it first");
-		if (page.closed) {
+		if (page.closed || opening.stopped) {
 			if (pool === undefined) control.client.stop();
-			return fail(PAGE_GONE);
+			if (page.closed) return fail(PAGE_GONE);
+			this.#options.post({ type: "opened", rid });
+			this.#options.post({ type: "ended", id: spec.id, reason: "detached" });
+			return;
 		}
+		// Taken by another page while the engine loaded: as one taken before.
+		if (control.binding !== undefined) return this.#openControl(rid, spec);
 		// One this open did not start — another open's, while the engine
 		// loaded — is a pooled view with no page like any other: handed over
 		// at this page's size, with the whole picture.
@@ -297,13 +313,12 @@ export class PtyHost {
 		const ended = (reason: ViewEnd) => {
 			const control = made.control;
 			if (control === undefined) return;
-			const exit = reason === "detached" ? "detached" : "eof";
 			const binding = control.binding;
 			if (binding !== undefined) {
 				control.binding = undefined;
 				if (this.#controls.get(binding.id) === control) {
 					this.#controls.delete(binding.id);
-					this.#options.post({ type: "ended", id: binding.id, reason: exit });
+					this.#options.post({ type: "ended", id: binding.id, reason });
 				}
 			}
 			if (
@@ -345,10 +360,7 @@ export class PtyHost {
 	 * one per machine, shared by every view of its PTYs and by main's watch.
 	 * A string says why it could not open.
 	 */
-	#streamOf(
-		key: string,
-		launch: PtyLaunch,
-	): { readonly stream: HostStream; readonly views: Set<PtyView> } | string {
+	#streamOf(key: string, launch: PtyLaunch): MachineStream | string {
 		const open = this.#streams.get(key);
 		if (open !== undefined) return open;
 		const views = new Set<PtyView>();
@@ -395,13 +407,7 @@ export class PtyHost {
 			return;
 		}
 		const watch = place.stream.subscribe((event) => {
-			if (
-				event.kind === "exited" ||
-				event.kind === "changed" ||
-				event.kind === "bell" ||
-				event.kind === "wrote" ||
-				event.kind === "placed"
-			)
+			if (isToldEvent(event))
 				this.#options.post({ type: "pty-event", stream: key, event });
 		});
 		this.#watched.set(key, watch);
@@ -419,7 +425,7 @@ export class PtyHost {
 	/** Draw `control` on a page from now on, with the whole picture. */
 	#bind(
 		control: Control,
-		binding: Binding,
+		binding: PageBinding,
 		size: ViewOpenSpec["size"],
 		handedOver = true,
 	): void {
@@ -460,6 +466,9 @@ export class PtyHost {
 		this.#options.post({ type: "ended", id: binding.id, reason: "detached" });
 	}
 
+	/** Whether a page has said that it drew what a view sent it. */
+	#drawn = false;
+
 	#ownedControl(page: Page, request: ViewRequest): PtyView {
 		const control = this.#controls.get(request.attachmentId);
 		const binding = control?.binding;
@@ -468,9 +477,7 @@ export class PtyHost {
 			binding === undefined ||
 			binding.id !== request.attachmentId ||
 			this.#pages.get(binding.page) !== page ||
-			binding.surfaceKey !== request.surfaceKey ||
-			binding.viewLabel !== page.viewLabel ||
-			binding.targetGeneration !== request.targetGeneration
+			!sameView(binding, { ...request, viewLabel: page.viewLabel })
 		) {
 			throw new TerminalFailure("wrong_attachment");
 		}
@@ -485,6 +492,10 @@ export class PtyHost {
 				case "control": {
 					const request = validateControlRequest(message.request);
 					this.#ownedControl(page, request).receive(request.message);
+					if (request.message.kind === "ack" && !this.#drawn) {
+						this.#drawn = true;
+						this.#options.post({ type: "drawn" });
+					}
 					break;
 				}
 				default:

@@ -22,7 +22,7 @@ import {
   USER_COMMANDS_REPOSITORY,
   type KeybindingSpec,
   type BindingPlace,
-  type Region,
+  type KeyRegion,
 } from "./keybindings.js";
 import { PLATFORMS, type Platform } from "./keyNotation.js";
 import { parseKeys, printKeys } from "./vimKeys.js";
@@ -447,7 +447,7 @@ describe("main's layer", () => {
     const at = (
       specs: KeybindingSpec[],
       keys: string,
-      region: Region,
+      region: KeyRegion,
       platform: Platform = "linux",
     ) => {
       const found = new MainKeymap(specs, platform).lookup(
@@ -486,7 +486,7 @@ describe("main's layer", () => {
   it("reads out first the key that works where the person is", () => {
     const first = (
       command: string,
-      place?: Region,
+      place?: KeyRegion,
       specs: KeybindingSpec[] = [],
     ) =>
       keysForCommand(

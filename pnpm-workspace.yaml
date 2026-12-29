@@ -21,3 +21,8 @@ allowBuilds:
   electron: false
   esbuild: true
   node-pty: false
+
+# A script runs on the dependencies that are there, and says when they are not
+# the lockfile's. pnpm's own default installs them first, which removes the
+# node_modules a second checkout links from the first.
+verifyDepsBeforeRun: warn

@@ -6,13 +6,15 @@
  * `main/extensions/running.test.ts`'s.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { BrokerExtension } from "../../ipc/extensionBroker.js";
 import type { ExtensionHosts } from "../extensionHosts/hosts.js";
 import type { RunningExtensions } from "../extensions/running.js";
 import type { ExtensionService } from "../extensions/service.js";
 import { quietNotices } from "./notices.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { aBrokerExtension } from "../../ipc/extensionBroker.testKit.js";
+import type { ExtensionManifest } from "../../model/extensions/manifest.js";
 
 const refreshMenu = vi.fn();
 const opened = vi.fn();
@@ -38,16 +40,25 @@ const FILE = { id: "show", title: "Show" };
 
 /** An extension with a page and commands, and one with neither. */
 const EXTENSIONS = [
-	{
+	aBrokerExtension({
 		repository: REVIEW,
-		manifest: {
+		approved: {},
+		manifest: fakeOf<ExtensionManifest>("ExtensionManifest", {
 			name: "review",
 			page: { title: "Review" },
 			command: { ex: "Review", palette: [], task: [TASK], fileTree: [FILE] },
-		},
-	},
-	{ repository: CHARTS, manifest: { name: "charts" } },
-] as unknown as readonly BrokerExtension[];
+		}),
+	}),
+	aBrokerExtension({
+		repository: CHARTS,
+		approved: {},
+		manifest: fakeOf<ExtensionManifest>("ExtensionManifest", {
+			name: "charts",
+			page: undefined,
+			command: undefined,
+		}),
+	}),
+];
 
 /** The extensions, `known` of them to the settings window, and what they did. */
 function world(known: Partial<ExtensionService> = {}) {
@@ -136,7 +147,7 @@ describe("a change of the extensions", () => {
 
 	it("leaves none when the lock cannot be read, and is still shown", () => {
 		const { extensions, config, did } = world();
-		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		hushed("warn");
 		extensions.changed();
 		did.length = 0;
 		config.mockImplementation(() => {

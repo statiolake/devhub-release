@@ -27,14 +27,15 @@
  *   Editor's own: main tells them with the layers.
  */
 
+import type { WindowId } from "../../model/editorIds";
 import type {
+  SettingValue,
   GlobalLayers,
   LocalValues,
   LocalScope,
   FileScope,
 } from "../../model/settingLayers";
 import type { TextBuffer } from "./buffer";
-import type { OptionValue } from "./context";
 import type { AnyOptionEntry, Registry } from "./registry";
 import type { BufferId } from "./types";
 import { failureText } from "../../model/failure";
@@ -61,13 +62,13 @@ export interface SettingsOwner {
    */
   setRun(
     name: string,
-    value: OptionValue | undefined,
+    value: SettingValue | undefined,
     language?: string,
   ): Promise<number>;
   /** Write a value to the setting's file, as the Settings window does. */
   persist(
     name: string,
-    value: OptionValue | undefined,
+    value: SettingValue | undefined,
     language?: string,
   ): Promise<void>;
   /**
@@ -80,7 +81,7 @@ export interface SettingsOwner {
 /** A value for this run on its way to main. */
 interface Asked {
   readonly name: string;
-  readonly value: OptionValue | undefined;
+  readonly value: SettingValue | undefined;
   readonly language: string | undefined;
   /** The `runRevision` that has it, once main has said yes. */
   revision?: number;
@@ -88,7 +89,7 @@ interface Asked {
 
 /** A value in effect, where it comes from, and the language it was looked up by. */
 export interface ResolvedOption extends Omit<SettingInEffect, "value"> {
-  readonly value: OptionValue;
+  readonly value: SettingValue;
 }
 
 /** A setting as the store reads it: an option entry, or an extension's declaration. */
@@ -102,8 +103,8 @@ export class OptionStore {
   private runRevision = 0;
   /** Set here for this run and not in main's layers yet, oldest first. */
   private asked: readonly Asked[] = [];
-  private readonly perBuffer = new Map<BufferId, Map<string, OptionValue>>();
-  private readonly perWindow = new Map<number, Map<string, OptionValue>>();
+  private readonly perBuffer = new Map<BufferId, Map<string, SettingValue>>();
+  private readonly perWindow = new Map<number, Map<string, SettingValue>>();
   /** The extensions' settings (`declare`), by key. */
   private readonly declared = new Map<string, StoreSetting>();
   /** Buffer and window values kept for a setting not declared yet (an extension's, before main told it). */
@@ -111,11 +112,11 @@ export class OptionStore {
   /** The buffers whose own indent options follow the layers (`attach`). */
   private readonly buffers = new Map<BufferId, TextBuffer>();
   /** The indent options each attached buffer was last given (`sync`). */
-  private readonly synced = new Map<BufferId, Record<string, OptionValue>>();
+  private readonly synced = new Map<BufferId, Record<string, SettingValue>>();
   /** What the page says a fact is in a buffer (`provide`). */
   private readonly provided = new Map<
     string,
-    (buffer: TextBuffer) => OptionValue | undefined
+    (buffer: TextBuffer) => SettingValue | undefined
   >();
   /** What the page binds a setting to (`bind`). */
   private readonly bound = new Map<string, OptionBinding>();
@@ -145,8 +146,8 @@ export class OptionStore {
     entry: StoreSetting,
     scope: LocalScope,
     buffer: TextBuffer,
-    window: number,
-  ): Map<string, OptionValue> | undefined {
+    window: WindowId,
+  ): Map<string, SettingValue> | undefined {
     if (!entry.scopes.includes(scope)) return undefined;
     return scope === "buffer"
       ? this.perBuffer.get(buffer.id)
@@ -165,7 +166,7 @@ export class OptionStore {
     const bound = this.bound.get(entry.key);
     if (bound) return { value: bound.get(buffer), source: "buffer" };
     if (entry.info) {
-      const info = entry.info as (b: TextBuffer) => OptionValue;
+      const info = entry.info as (b: TextBuffer) => SettingValue;
       return {
         value: this.provided.get(entry.key)?.(buffer) ?? info(buffer),
         source: "buffer",
@@ -199,7 +200,7 @@ export class OptionStore {
   /** `set` in an attached buffer, by its id: why not when none is attached. */
   setIn(
     name: string,
-    value: OptionValue | undefined,
+    value: SettingValue | undefined,
     scope: SettingScope,
     id: BufferId,
   ): string | undefined {
@@ -232,12 +233,12 @@ export class OptionStore {
   }
 
   /** A setting's value in `buffer` and `window`; throws on a key no setting has. */
-  get(name: string, buffer: TextBuffer, window = 0): OptionValue {
+  get(name: string, buffer: TextBuffer, window = 0): SettingValue {
     return this.resolve(name, buffer, window).value;
   }
 
   /** A setting's global value, which needs no buffer: one that admits no narrower scope. */
-  getGlobal(name: string): OptionValue {
+  getGlobal(name: string): SettingValue {
     const entry = this.entry(name);
     if (
       entry.scopes.some((s) => s !== "global") ||
@@ -263,7 +264,7 @@ export class OptionStore {
     // `:setglobal`; a language's with it: `settings.toml (go)`).
     const taken = (values: LayerValues, file: boolean): LayerValues => {
       const accepted = (
-        byKey: Readonly<Record<string, OptionValue>>,
+        byKey: Readonly<Record<string, SettingValue>>,
         scope: SettingScope,
         where: (name: string) => string,
       ) =>
@@ -315,7 +316,7 @@ export class OptionStore {
   private ask(
     owner: SettingsOwner,
     name: string,
-    value: OptionValue | undefined,
+    value: SettingValue | undefined,
     language: string | undefined,
   ): void {
     const asked: Asked = { name, value, language };
@@ -394,7 +395,7 @@ export class OptionStore {
    * only those whose value differs from what the buffer was last given.
    */
   private sync(buffer: TextBuffer, changed = false): void {
-    const indent: Record<string, OptionValue> = {};
+    const indent: Record<string, SettingValue> = {};
     for (const entry of this.registry.options())
       if (entry.backing)
         indent[entry.backing] = this.resolve(entry.key, buffer).value;
@@ -413,7 +414,7 @@ export class OptionStore {
   /** What a fact is in a buffer, as the page knows it (`editor.bom`: the file's). */
   provide(
     name: string,
-    value: (buffer: TextBuffer) => OptionValue | undefined,
+    value: (buffer: TextBuffer) => SettingValue | undefined,
   ): void {
     this.provided.set(this.entry(name).key, value);
   }
@@ -455,7 +456,7 @@ export class OptionStore {
    */
   set(
     name: string,
-    value: OptionValue | undefined,
+    value: SettingValue | undefined,
     scope: SettingScope,
     buffer: TextBuffer,
     window = 0,
@@ -496,7 +497,7 @@ export class OptionStore {
   /** Write a value to its setting's file (`--persist`), the global one or the buffer's language's; rejects with why not. */
   persist(
     name: string,
-    value: OptionValue | undefined,
+    value: SettingValue | undefined,
     scope: FileScope,
     buffer: TextBuffer,
   ): Promise<void> {
@@ -515,12 +516,12 @@ export class OptionStore {
   }
 
   private mapOf<K>(
-    maps: Map<K, Map<string, OptionValue>>,
+    maps: Map<K, Map<string, SettingValue>>,
     key: K,
-  ): Map<string, OptionValue> {
+  ): Map<string, SettingValue> {
     let values = maps.get(key);
     if (!values) {
-      values = new Map<string, OptionValue>();
+      values = new Map<string, SettingValue>();
       maps.set(key, values);
     }
     return values;
@@ -528,7 +529,7 @@ export class OptionStore {
 
   /** The values set at a buffer's and a window's scope, to keep them over a page made anew. */
   locals(): LocalValues {
-    const out = (maps: Map<number, Map<string, OptionValue>>) =>
+    const out = (maps: Map<number, Map<string, SettingValue>>) =>
       [...maps].flatMap(([id, values]) =>
         values.size === 0 ? [] : [{ id, values: Object.fromEntries(values) }],
       );
@@ -548,7 +549,7 @@ export class OptionStore {
       windows: LocalValues["windows"][number][];
     } = { buffers: [], windows: [] };
     const fill = (
-      maps: Map<number, Map<string, OptionValue>>,
+      maps: Map<number, Map<string, SettingValue>>,
       kept: LocalValues["buffers"],
       scope: LocalScope,
     ) => {
@@ -577,9 +578,9 @@ export class OptionStore {
 
 /** What a bound setting is read from and set through (`OptionStore.bind`). */
 export interface OptionBinding {
-  get(buffer: TextBuffer): OptionValue;
+  get(buffer: TextBuffer): SettingValue;
   /** Set it, or why not. */
-  set(buffer: TextBuffer, value: OptionValue): string | undefined;
+  set(buffer: TextBuffer, value: SettingValue): string | undefined;
 }
 
 /** Why a fact of the buffer (`editor.line_ending`, `editor.bom`) is not set. */
@@ -589,4 +590,4 @@ function readOnly(name: string): string {
 
 /** Why a store with no main behind it (a sheet's command line) sets nothing for the whole run. */
 const NO_OWNER =
-  "ここでは全体や言語ごとの設定を変えられません。エディタのウインドウで :setglobal か :setlanguage を実行してください";
+  "ここでは全体や言語ごとの設定を変えられません。エディタのペーンで :setglobal か :setlanguage を実行してください";

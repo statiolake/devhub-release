@@ -164,10 +164,13 @@ export function forMaster(
     escalations
       .filter((one) => one.taskId === taskId && isPending(one))
       .sort(precedes),
-    reports
-      .filter((one) => troubleOn(one, taskId) && troubleOpen(one))
-      .sort((a, b) => a.id - b.id),
+    openOn(taskId, reports).sort((a, b) => a.id - b.id),
   );
+}
+
+/** Of `reports`, the open ones on task `taskId`. */
+function openOn(taskId: TaskId, reports: readonly Trouble[]): Trouble[] {
+  return reports.filter((one) => troubleOn(one, taskId) && troubleOpen(one));
 }
 
 /**
@@ -180,10 +183,7 @@ export function openTroublesOn(
 ): readonly Trouble[] {
   return [
     ...forMaster(taskId, [], reports).troubles,
-    ...reports.filter(
-      (one) =>
-        troubleOn(one, taskId) && troubleOpen(one) && one.seen !== undefined,
-    ),
+    ...openOn(taskId, reports).filter((one) => one.seen !== undefined),
   ];
 }
 

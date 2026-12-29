@@ -1,12 +1,12 @@
 /**
- * What a tool call's title says to the person, `Verb: target`, wherever it is
+ * What a tool call's title (`CallTitle`) says to the person, wherever it is
  * read (the call's row, the Sidebar's, the phone's): a target that is the
  * file or folder the call is given is said from the Agent's folder, as its
  * diff and its permission card say it. A command that begins with a path is a
  * command, and is said whole.
  */
 
-import type { ToolEntry } from "./conversation.js";
+import type { ToolEntry, CallTitle } from "./conversation.js";
 import { baseName, parentPath, stripSlashes } from "./pathNames.js";
 import { pathFrom } from "./pathWithin.js";
 
@@ -16,10 +16,7 @@ export function shownPath(path: string, cwd: string | undefined): string {
   return pathFrom(path, stripSlashes(cwd));
 }
 
-export interface ToolCallWords {
-  /** `Edit`; undefined: a title of no such form, all of it the target. */
-  readonly verb: string | undefined;
-  readonly target: string;
+export interface ToolCallWords extends CallTitle {
   /** The path as the call has it, where the target is one. */
   readonly path: string | undefined;
 }
@@ -28,11 +25,8 @@ export function toolCallWords(
   entry: Pick<ToolEntry, "title" | "target">,
   cwd: string | undefined,
 ): ToolCallWords {
-  const { title } = entry;
-  const colon = title.indexOf(": ");
-  if (colon <= 0) return { verb: undefined, target: title, path: undefined };
-  const verb = title.slice(0, colon);
-  const target = title.slice(colon + 2);
+  const { verb, target } = entry.title;
+  if (verb === undefined) return { verb, target, path: undefined };
   return entry.target?.as === "path" && entry.target.text === target
     ? { verb, target: shownPath(target, cwd), path: target }
     : { verb, target, path: undefined };

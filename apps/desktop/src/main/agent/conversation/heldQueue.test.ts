@@ -1,7 +1,11 @@
 /** The person's messages, held until they are written. */
 
 import { HandClock } from "../../../model/clock.testKit.js";
-import { aPendingMessage } from "../../../model/conversation.testKit.js";
+import {
+	aPendingMessage,
+	aPicture,
+	PNG_START,
+} from "../../../model/conversation.testKit.js";
 import { pendingId } from "../../../model/conversation.js";
 import { describe, it, expect } from "vitest";
 import { ClaudeAdapter } from "./claude/adapter.js";
@@ -12,6 +16,8 @@ import {
 } from "./conversation.js";
 import { conversationWith } from "./ports.testKit.js";
 import {
+	wordsWaiting,
+	wordsSaid,
 	answeringCli,
 	heldFile,
 	turns,
@@ -23,9 +29,10 @@ import {
 import { FakeHost } from "./fakeHost.testKit.js";
 import { MAYBE_SENT } from "./heldMessages.js";
 
+const pending = (conversation: AgentConversation) =>
+	wordsWaiting(conversation.reading().transcript);
+
 describe("the person's messages, held across a restart of DevHub", () => {
-	const pending = (conversation: AgentConversation) =>
-		conversation.reading().transcript.pending.map((each) => each.text);
 	const writtenTexts = (host: FakeHost) =>
 		host.inLog.flatMap((each) => {
 			const line = JSON.parse(each.line) as {
@@ -184,14 +191,8 @@ describe("the person's messages, held across a restart of DevHub", () => {
 });
 
 describe("the person's messages, held", () => {
-	const pending = (conversation: AgentConversation) =>
-		conversation.reading().transcript.pending.map((each) => each.text);
 	const said = (conversation: AgentConversation) =>
-		conversation
-			.reading()
-			.transcript.entries.flatMap((each) =>
-				each.kind === "user" ? [each.text] : [],
-			);
+		wordsSaid(conversation.reading().transcript);
 
 	it.each(["idle", "busy"] as const)(
 		"matches a UUID echo for a message submitted while %s",
@@ -311,11 +312,7 @@ describe("the person's messages, held", () => {
 		cli.hold = true;
 		await conversation.submit("second", []);
 		await settle();
-		const image = {
-			mediaType: "image/png",
-			source: { kind: "data", base64: "AAAA" },
-			label: "shot.png",
-		} as const;
+		const image = aPicture();
 		await conversation.submit("look at this", [image]);
 		const [held] = conversation.reading().transcript.pending;
 		expect(held!.images).toEqual([image]);
@@ -336,7 +333,7 @@ describe("the person's messages, held", () => {
 		expect(written.message.content).toEqual([
 			{
 				type: "image",
-				source: { type: "base64", media_type: "image/png", data: "AAAA" },
+				source: { type: "base64", media_type: "image/png", data: PNG_START },
 			},
 			{ type: "text", text: "look at this one" },
 		]);
@@ -411,6 +408,48 @@ describe("the person's messages, held", () => {
 		expect(new Set(asked)).toEqual(new Set(["nothing"]));
 		await conversation.stop();
 	});
+
+	it.each(["by itself", "sent now"])(
+		"is not written to a conversation stopped while it was asked whether it may be (%s)",
+		async (how) => {
+			const host = new FakeHost();
+			answeringCli(host);
+			const clock = new HandClock(Date.parse("2026-01-05T09:00:00Z"));
+			let answer: ((refused: string | undefined) => void) | undefined;
+			let may: () => Promise<string | undefined> = () =>
+				Promise.resolve("上限に達しました");
+			const conversation = conversationWith({
+				host,
+				adapter: new ClaudeAdapter("boot-a"),
+				clock,
+				mayWrite: () => may(),
+			});
+			conversation.start();
+			await settle();
+			await conversation.submit("first", []);
+			await settle();
+			may = () =>
+				new Promise((resolve) => {
+					answer = resolve;
+				});
+			const sent =
+				how === "sent now"
+					? conversation
+							.sendPendingNow(conversation.reading().transcript.pending[0]!.id)
+							.catch((error: unknown) => error)
+					: undefined;
+			if (sent === undefined) clock.advance(MAY_WRITE_AGAIN_MS);
+			await settle();
+			expect(answer).toBeDefined();
+			const stopped = conversation.stop();
+			answer!(undefined);
+			await stopped;
+			await settle();
+			expect(
+				host.inLog.filter((each) => JSON.parse(each.line).type === "user"),
+			).toEqual([]);
+		},
+	);
 
 	it("stays held, saying why, when its write fails, and is written when the person tries again", async () => {
 		const { host, conversation, cli } = await turns(["first"]);

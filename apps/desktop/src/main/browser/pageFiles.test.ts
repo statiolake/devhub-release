@@ -33,13 +33,13 @@ function world(grants: readonly AgentGrant[], whileAsked = () => undefined) {
 			grants: () => grants,
 			workspaceFolder: () => folder,
 			questions: {
-				put: ((question: { question: string }) => {
+				put: (question: { question: string }) => {
 					asked.push(question.question);
 					whileAsked();
 					return {
 						answer: Promise.resolve({ kind: "answered", word: "send" }),
 					};
-				}) as never,
+				},
 			},
 		}),
 	);
@@ -47,9 +47,9 @@ function world(grants: readonly AgentGrant[], whileAsked = () => undefined) {
 		filesToHand(
 			await files.approve(aWorkspaceId("w1"), {
 				agent: { id: anAgentId("a1"), label: "claude 1" },
-				tab: {
+				tab: fakeOf<BrowserTab>("BrowserTab", {
 					contents: { getURL: () => "https://example.com/" },
-				} as unknown as BrowserTab,
+				}),
 				paths,
 				multiple: true,
 			}),

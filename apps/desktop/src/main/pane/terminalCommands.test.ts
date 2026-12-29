@@ -13,8 +13,7 @@ describe("a pane that is no running terminal, a key that is none", () => {
 				{ left: 0, top: 0, width: 80, height: 40 },
 				{},
 				{
-					dead: true,
-					exitStatus: 2,
+					ended: { code: 2, signal: null },
 				},
 			),
 		];
@@ -78,7 +77,10 @@ describe("term wait and term run", () => {
 			if (reads > 3 && panes.panes !== undefined)
 				panes.panes = panes.panes.map((one) =>
 					one.program?.command === "make"
-						? { ...one, program: { ...one.program, dead: true, exitStatus: 4 } }
+						? {
+								...one,
+								program: { ...one.program, ended: { code: 4, signal: null } },
+							}
 						: one,
 				);
 			return original();

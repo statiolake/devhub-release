@@ -1,8 +1,9 @@
+import { taskSubject } from "../../model/subject.js";
 import { HandClock } from "../../model/clock.testKit.js";
 import { gateCheck } from "./events.testKit.js";
 import { escalationId, taskId, gateId } from "../../model/orchestrationIds.js";
 import type { AgentId } from "../../model/ids.js";
-import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
+import { anAgentId } from "../../model/ids.testKit.js";
 import { serviceWith } from "./servicePorts.testKit.js";
 import { dispatcherIn } from "./events.fixture.js";
 /**
@@ -16,8 +17,10 @@ import type { UsageLimitsWire } from "../../ipc/usageLimits.js";
 import { DEFAULT_ORCHESTRATOR } from "../../model/config.testKit.js";
 import { TaskStore } from "./taskStore.js";
 import { EVENT_TYPES, type OrchestratorEvent } from "./events.js";
-import { LAUNCH_MODE, OrchestratorModeControl, savingNotice } from "./mode.js";
+import { OrchestratorModeControl, savingNotice } from "./mode.js";
 import { usageOver, type UsageOver } from "../../model/usageClis.js";
+import { theOrchestrator } from "./orchestratorWorld.testKit.js";
+import { LAUNCH_MODE } from "../../model/orchestratorModes.js";
 
 const NOW = Date.UTC(2026, 10, 10, 12, 0);
 const HOUR = 3_600_000;
@@ -26,6 +29,7 @@ function limits(
 	windows: readonly {
 		cli?: "claude" | "codex";
 		window: string;
+		durationMinutes?: number;
 		of?: string;
 		used: number;
 		resetsAt?: number;
@@ -37,6 +41,9 @@ function limits(
 			.filter((one) => (one.cli ?? "claude") === cli)
 			.map((one) => ({
 				window: one.window,
+				...(one.durationMinutes === undefined
+					? {}
+					: { durationMinutes: one.durationMinutes }),
 				...(one.of === undefined ? {} : { of: one.of }),
 				usedPercent: one.used,
 				...(one.resetsAt === undefined ? {} : { resetsAt: one.resetsAt }),
@@ -48,6 +55,7 @@ function limits(
 const OVER: UsageOver = {
 	cli: "claude",
 	window: "5-hour",
+	durationMinutes: 300,
 	usedPercent: 82,
 	threshold: 80,
 	resetsAt: NOW + HOUR,
@@ -58,19 +66,38 @@ describe("the window over the threshold", () => {
 		expect(
 			usageOver(
 				limits([
-					{ window: "5-hour", used: 81, resetsAt: NOW + HOUR },
-					{ window: "7-day", used: 90, resetsAt: NOW + 72 * HOUR },
+					{
+						window: "5-hour",
+						durationMinutes: 300,
+						used: 81,
+						resetsAt: NOW + HOUR,
+					},
+					{
+						window: "7-day",
+						durationMinutes: 10080,
+						used: 90,
+						resetsAt: NOW + 72 * HOUR,
+					},
 				]).clis,
 				80,
 				NOW,
 			),
-		).toMatchObject({ window: "7-day", usedPercent: 90, threshold: 80 });
+		).toMatchObject({
+			window: "7-day",
+			durationMinutes: 10080,
+			usedPercent: 90,
+			threshold: 80,
+		});
 	});
 
 	it("counts the weekly and the 5-hour alike, and Codex's too", () => {
 		expect(
-			usageOver(limits([{ window: "7-day", used: 80 }]).clis, 80, NOW),
-		).toMatchObject({ window: "7-day" });
+			usageOver(
+				limits([{ window: "7-day", durationMinutes: 10080, used: 80 }]).clis,
+				80,
+				NOW,
+			),
+		).toMatchObject({ window: "7-day", durationMinutes: 10080 });
 		expect(
 			usageOver(
 				limits([{ cli: "codex", window: "primary", used: 95 }]).clis,
@@ -83,7 +110,14 @@ describe("the window over the threshold", () => {
 	it("reads Claude's account windows alone: a per-model week full does not save", () => {
 		expect(
 			usageOver(
-				limits([{ window: "7-day Opus", of: "Opus", used: 100 }]).clis,
+				limits([
+					{
+						window: "7-day Opus",
+						durationMinutes: 10080,
+						of: "Opus",
+						used: 100,
+					},
+				]).clis,
 				80,
 				NOW,
 			),
@@ -91,22 +125,42 @@ describe("the window over the threshold", () => {
 		expect(
 			usageOver(
 				limits([
-					{ window: "7-day Opus", of: "Opus", used: 100 },
-					{ window: "5-hour", used: 85 },
+					{
+						window: "7-day Opus",
+						durationMinutes: 10080,
+						of: "Opus",
+						used: 100,
+					},
+					{ window: "5-hour", durationMinutes: 300, used: 85 },
 				]).clis,
 				80,
 				NOW,
 			),
-		).toMatchObject({ window: "5-hour", usedPercent: 85 });
+		).toMatchObject({
+			window: "5-hour",
+			durationMinutes: 300,
+			usedPercent: 85,
+		});
 	});
 
 	it("is none below it, or once the window's reset has passed", () => {
 		expect(
-			usageOver(limits([{ window: "5-hour", used: 79.9 }]).clis, 80, NOW),
+			usageOver(
+				limits([{ window: "5-hour", durationMinutes: 300, used: 79.9 }]).clis,
+				80,
+				NOW,
+			),
 		).toBeUndefined();
 		expect(
 			usageOver(
-				limits([{ window: "5-hour", used: 99, resetsAt: NOW - 1 }]).clis,
+				limits([
+					{
+						window: "5-hour",
+						durationMinutes: 300,
+						used: 99,
+						resetsAt: NOW - 1,
+					},
+				]).clis,
 				80,
 				NOW,
 			),
@@ -229,16 +283,8 @@ function dispatcher(
 	const state = { now: NOW };
 	const events = dispatcherIn({
 		mode,
-		orchestrator: () => anAgentId("orch"),
-		settings: () => ({
-			event_prompt: "{EVENT}",
-			init_prompt: undefined,
-			permissions: [],
-			events: ["*"],
-		}),
 		deliver: (_agent, text) => {
 			sent.push(text);
-			return { kind: "written", written: 0 };
 		},
 		now: () => state.now,
 	});
@@ -417,9 +463,9 @@ const EVERY_KIND: Record<string, OrchestratorEvent> = {
 		text: "メンバーを付けて進める",
 		conditions: [
 			{
-				subject: "task 4",
+				subject: taskSubject(taskId(4)),
 				kind: "start_member",
-				marks: "none",
+				marks: null,
 				text: "メンバーを付けて進める",
 			},
 		],
@@ -450,18 +496,7 @@ function fateIn(
 	mode: "full" | "saving" | "off",
 	event: OrchestratorEvent,
 ): "at_once" | "dropped" {
-	const events = dispatcherIn({
-		mode,
-		orchestrator: () => anAgentId("orch"),
-		settings: () => ({
-			event_prompt: "{EVENT}",
-			init_prompt: undefined,
-			permissions: [],
-			events: ["*"],
-		}),
-		deliver: () => ({}),
-		now: () => NOW,
-	});
+	const events = dispatcherIn({ mode, deliver: () => ({}), now: () => NOW });
 	const entry = events.dispatch(event);
 	return entry.fate === "delivered" ? "at_once" : "dropped";
 }
@@ -511,17 +546,7 @@ describe("every kind in every mode", () => {
 	});
 
 	it("takes what would go, read only: the person's acts in every mode, the rest only while on", () => {
-		const events = dispatcherIn({
-			mode: "off",
-			orchestrator: () => anAgentId("orch"),
-			settings: () => ({
-				event_prompt: "{EVENT}",
-				init_prompt: undefined,
-				permissions: [],
-				events: ["*"],
-			}),
-			deliver: () => ({}),
-		});
+		const events = dispatcherIn({ mode: "off", deliver: () => ({}) });
 		for (const [kind, event] of Object.entries(EVERY_KIND))
 			expect(events.takes(event)).toBe(kind.startsWith("person."));
 		expect(events.recent(10)).toEqual([]);
@@ -594,15 +619,8 @@ describe("off: the timers are off, the person's answers go", () => {
 		const events = dispatcherIn({
 			mode: "off",
 			orchestrator: () => who.id,
-			settings: () => ({
-				event_prompt: "{EVENT}",
-				init_prompt: undefined,
-				permissions: [],
-				events: ["*"],
-			}),
 			deliver: (_agent, text) => {
 				sent.push(text);
-				return { kind: "written", written: 0 };
 			},
 		});
 		// The answer is the task's `escalationAnswers`, given by the loop's
@@ -632,18 +650,9 @@ describe("the service's mode", () => {
 		const settings = { ...DEFAULT_ORCHESTRATOR, event_prompt: "{EVENT}" };
 		const run = serviceWith(clock, {
 			store: TaskStore.inMemory(),
-			agents: () => [
-				{
-					id: anAgentId("orch"),
-					name: "orchestrator",
-					workspaceId: aWorkspaceId("w"),
-					status: "idle",
-					close: "idle",
-					presentation: "gui",
-				},
-			],
+			agents: () => [theOrchestrator(anAgentId("orch"))],
 			settings: () => settings,
-			deliver: (_agent, text) => {
+			deliver: (_agent, { text }) => {
 				sent.push(text);
 				return { kind: "written", written: 0 };
 			},
@@ -686,7 +695,14 @@ describe("the service's mode", () => {
 	it("switches on the readout, and back on its reset, saying so", () => {
 		const { run, changes } = service("full");
 		run.modes.observeUsage(
-			limits([{ window: "5-hour", used: 85, resetsAt: NOW + HOUR }]).clis,
+			limits([
+				{
+					window: "5-hour",
+					durationMinutes: 300,
+					used: 85,
+					resetsAt: NOW + HOUR,
+				},
+			]).clis,
 		);
 		expect(run.modes.mode).toBe("saving");
 		expect(run.modes.autoSaving?.usedPercent).toBe(85);
@@ -695,16 +711,31 @@ describe("the service's mode", () => {
 		expect(board.autoSaving).toEqual({
 			cli: "claude",
 			window: "5-hour",
+			durationMinutes: 300,
 			threshold: 80,
 			resetsAt: NOW + HOUR,
 		});
 		run.modes.observeUsage(
-			limits([{ window: "5-hour", used: 86, resetsAt: NOW + HOUR }]).clis,
+			limits([
+				{
+					window: "5-hour",
+					durationMinutes: 300,
+					used: 86,
+					resetsAt: NOW + HOUR,
+				},
+			]).clis,
 		);
 		expect(run.modes.autoSaving?.usedPercent).toBe(86);
 		expect(run.board.wire()).toEqual(board);
 		run.modes.observeUsage(
-			limits([{ window: "5-hour", used: 3, resetsAt: NOW + 6 * HOUR }]).clis,
+			limits([
+				{
+					window: "5-hour",
+					durationMinutes: 300,
+					used: 3,
+					resetsAt: NOW + 6 * HOUR,
+				},
+			]).clis,
 		);
 		expect(run.modes.mode).toBe("full");
 		expect(run.board.wire().autoSaving).toBeUndefined();
@@ -713,7 +744,9 @@ describe("the service's mode", () => {
 
 	it("reads saving_threshold as it is now", () => {
 		const { run, settings } = service("full");
-		run.modes.observeUsage(limits([{ window: "7-day", used: 85 }]).clis);
+		run.modes.observeUsage(
+			limits([{ window: "7-day", durationMinutes: 10080, used: 85 }]).clis,
+		);
 		expect(run.modes.mode).toBe("saving");
 		(settings as { saving_threshold: number }).saving_threshold = 90;
 		run.modes.settingsChanged();
@@ -734,8 +767,12 @@ describe("the service's mode", () => {
 
 	it("never turns an off one on, whatever the readout", () => {
 		const { run } = service();
-		run.modes.observeUsage(limits([{ window: "5-hour", used: 99 }]).clis);
-		run.modes.observeUsage(limits([{ window: "5-hour", used: 1 }]).clis);
+		run.modes.observeUsage(
+			limits([{ window: "5-hour", durationMinutes: 300, used: 99 }]).clis,
+		);
+		run.modes.observeUsage(
+			limits([{ window: "5-hour", durationMinutes: 300, used: 1 }]).clis,
+		);
 		expect(run.modes.mode).toBe("off");
 	});
 });

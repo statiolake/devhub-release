@@ -23,18 +23,12 @@ import { defaultConfig } from "../model/config";
 import { ACTION_TRIGGERS } from "../model/agentActions";
 import { BUILT_IN_CLI_DEFAULTS } from "../model/cliDefaults";
 import "@testing-library/jest-dom/vitest";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../model/config";
 import { MATCH_CHOICES } from "./rules";
-import { SettingsApp } from "./SettingsApp";
 import {
+  openSettings,
   keyInList,
   testClient,
   testConfig,
@@ -46,10 +40,6 @@ import { installRoleKeys } from "../shell/accessibility/roleKeys";
 installRoleKeys(document);
 
 afterEach(cleanup);
-
-// jsdom implements no layout, so it has no `scrollIntoView`. Keeping the
-// selected row visible is the picker's job, not this file's subject.
-Element.prototype.scrollIntoView = vi.fn();
 
 const SOURCES: Config["workspace_sources"] = [
   aFilesystemSource({
@@ -83,8 +73,7 @@ async function open(
   agentPrograms?: Parameters<typeof testClient>[1],
 ) {
   const { saves, resets, client } = testClient(config, agentPrograms);
-  render(<SettingsApp client={client} />);
-  fireEvent.click(await screen.findByRole("tab", { name: section }));
+  await openSettings(client, section);
   return { saves, resets };
 }
 

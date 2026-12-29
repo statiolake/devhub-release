@@ -4,7 +4,12 @@
  */
 
 import type { PageId } from "./pageId.js";
-import { holdsPage, type PageKind, type PageRef } from "./pageKinds.js";
+import {
+  holdsPage,
+  type PageKind,
+  type PageRef,
+  type PageName,
+} from "./pageKinds.js";
 
 /** Which way a split's panes stand: beside each other, or one over the other. */
 export type SplitAxis = "row" | "column";
@@ -149,6 +154,19 @@ export function panesOfTab(tab: LayoutTab): readonly PaneNode[] {
   return out;
 }
 
+/** The panes of a tab that are seen while it is on screen: the zoomed one alone while one is. */
+export function panesSeen(tab: LayoutTab): readonly PaneNode[] {
+  const panes = panesOfTab(tab);
+  return tab.zoomed === undefined
+    ? panes
+    : panes.filter((one) => one.id === tab.zoomed);
+}
+
+/** The page a pane shows, then those it covers. */
+export function pagesHeld(pane: PaneNode): readonly PageRef[] {
+  return [pane, ...(pane.under ?? [])];
+}
+
 /** Every page of the layout, whole, every tab's; none where nothing is laid out. */
 export function allPanes(
   layout: WorkspaceLayout | undefined,
@@ -160,7 +178,7 @@ export function allPanes(
 export function panesShowing(
   layout: WorkspaceLayout,
   of: PageKind,
-  page: string,
+  page: PageName,
 ): readonly PageId[] {
   return allPanes(layout)
     .filter((one) => holdsPage(one, of, page))
@@ -208,7 +226,7 @@ export function paneIds(layout: WorkspaceLayout | undefined): PageId[] {
 export function paneHolding(
   layout: WorkspaceLayout,
   of: PageKind,
-  page: string,
+  page: PageName,
 ): PageId | undefined {
   return (
     panesShowing(layout, of, page)[0] ??
@@ -223,10 +241,15 @@ export function paneIdsOf(node: LayoutNode): readonly PageId[] {
     : node.children.flatMap((child) => paneIdsOf(child.node));
 }
 
-/** Every page of the layout, with its tab's index. */
-export function panesIn(
-  layout: WorkspaceLayout,
-): readonly { readonly id: PageId; readonly tab: number }[] {
+/** A page, and the tab it is in. */
+export interface PageInTab {
+  readonly id: PageId;
+  /** Its tab, by index. */
+  readonly tab: number;
+}
+
+/** Every page of the layout, with its tab. */
+export function panesIn(layout: WorkspaceLayout): readonly PageInTab[] {
   return layout.tabs.flatMap((tab, index) =>
     paneIdsOf(tab.root).map((id) => ({ id, tab: index })),
   );
@@ -283,11 +306,28 @@ export function sum(children: readonly LayoutChild[]): number {
 /** The layout of a tree that holds nothing. */
 export const EMPTY_LAYOUT: WorkspaceLayout = { tabs: [], active: 0 };
 
+/** The tab on screen, of whatever lists its tabs so; none where there is no tab. */
+export function tabOnScreen<Tab>(
+  tree: { readonly tabs: readonly Tab[]; readonly active: number } | undefined,
+): Tab | undefined {
+  return tree?.tabs[tree.active];
+}
+
+/** Whether pane `id` is in the tab on screen. */
+export function onTabOnScreen(layout: WorkspaceLayout, id: PageId): boolean {
+  return tabIndexOf(layout, id) === layout.active;
+}
+
+/** Whether `node` is pane `id`. */
+export function isPane(node: LayoutNode, id: PageId): node is PaneNode {
+  return node.kind === "pane" && node.id === id;
+}
+
 /** The pane with the keys: the tab on screen's. */
 export function focusedOf(
   layout: WorkspaceLayout | undefined,
 ): PageId | undefined {
-  return layout?.tabs[layout.active]?.focused;
+  return tabOnScreen(layout)?.focused;
 }
 
 /** The pane a tab gives the keys to, whole. */
@@ -299,7 +339,7 @@ export function focusedInTab(tab: LayoutTab): PaneNode | undefined {
 export function focusedPane(
   layout: WorkspaceLayout | undefined,
 ): PaneNode | undefined {
-  const tab = layout?.tabs[layout.active];
+  const tab = tabOnScreen(layout);
   return tab === undefined ? undefined : focusedInTab(tab);
 }
 

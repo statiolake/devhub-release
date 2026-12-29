@@ -2,6 +2,7 @@
  * A stored escalation read back: its JSON checked into an `Escalation`.
  */
 
+import { linkId } from "../../github.js";
 import { refuse, checkNumbered } from "../../escalationChecks.js";
 import { isRecord, stringsIn, listIn } from "../../record.js";
 import type { RaisedBy } from "../../screening.js";
@@ -222,7 +223,7 @@ function ruleFieldsFrom(
     typeof shown["head"] === "string"
       ? {
           shownHeads: {
-            pull: shown["pull"],
+            pull: linkId(shown["pull"]),
             head: shown["head"],
             ...(typeof shown["own"] === "string" ? { own: shown["own"] } : {}),
           },
@@ -329,7 +330,9 @@ function suppressFrom(value: unknown): { suppress?: EventSuppression } {
   const subject = value["subject"];
   if (typeof event !== "string" || !isRowKind(event)) return {};
   if (typeof subject !== "string") return {};
-  return { suppress: { event, subject } };
+  return {
+    suppress: { event, subject: subject === "" ? "" : linkId(subject) },
+  };
 }
 
 /**

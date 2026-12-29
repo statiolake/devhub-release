@@ -36,7 +36,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalise } from "../cli/canonical.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, PortFailure } from "../terminal/ports.js";
-import type { ExecLimits, Runtime } from "./runtime.js";
+import type { ExecLimits, Runtime, ExecRequest } from "./runtime.js";
 import {
 	closed,
 	nextMessage,
@@ -46,6 +46,7 @@ import { ANY_VERSION, versionOf } from "./wholeFile.js";
 import { readText, writeNewText, writeText } from "./wholeText.js";
 import { versionsBy } from "./filesByCommand.js";
 import { listingVersion } from "./wholeFileScripts.js";
+import { anExec } from "./runtime.testKit.js";
 
 const TRUNCATING: ExecLimits = {
 	stdoutBytes: 64 * 1024,
@@ -56,23 +57,22 @@ const TRUNCATING: ExecLimits = {
 function run(
 	runtime: Runtime,
 	argv: readonly string[],
-	extra: Partial<{
-		cwd: string;
-		stdin: Uint8Array;
-		limits: ExecLimits;
-		timeoutMs: number;
-		cancel: CancellationToken;
-	}> = {},
+	extra: Partial<
+		Pick<ExecRequest, "cwd" | "stdin" | "limits" | "cancel"> & {
+			timeoutMs: number;
+		}
+	> = {},
 ) {
-	return runtime.exec({
-		argv,
-		cwd: extra.cwd,
-		env: { PATH: process.env["PATH"] },
-		stdin: extra.stdin,
-		deadline: OperationDeadline.in(extra.timeoutMs ?? 10_000),
-		cancel: extra.cancel ?? new CancellationToken(),
-		limits: extra.limits ?? TRUNCATING,
-	});
+	return runtime.exec(
+		anExec(argv, {
+			cwd: extra.cwd,
+			env: { PATH: process.env["PATH"] },
+			stdin: extra.stdin,
+			deadline: OperationDeadline.in(extra.timeoutMs ?? 10_000),
+			cancel: extra.cancel ?? new CancellationToken(),
+			limits: extra.limits ?? TRUNCATING,
+		}),
+	);
 }
 
 /**
@@ -160,13 +160,12 @@ export function describeRuntimeContract(
 			});
 
 			it("puts the environment it was given on the command", async () => {
-				const result = await runtime.exec({
-					argv: ["/bin/sh", "-c", 'printf %s "$DEVHUB_CONTRACT"'],
-					env: { DEVHUB_CONTRACT: "yes" },
-					deadline: OperationDeadline.in(10_000),
-					cancel: new CancellationToken(),
-					limits: TRUNCATING,
-				});
+				const result = await runtime.exec(
+					anExec(["/bin/sh", "-c", 'printf %s "$DEVHUB_CONTRACT"'], {
+						env: { DEVHUB_CONTRACT: "yes" },
+						limits: TRUNCATING,
+					}),
+				);
 				expect(result.stdout.toString("utf8")).toBe("yes");
 			});
 
@@ -176,12 +175,11 @@ export function describeRuntimeContract(
 				//
 				const machine = await runtime.environment();
 				expect(machine["PATH"]).toBeTruthy();
-				const result = await runtime.exec({
-					argv: ["/bin/sh", "-c", 'printf %s "$PATH"'],
-					deadline: OperationDeadline.in(10_000),
-					cancel: new CancellationToken(),
-					limits: TRUNCATING,
-				});
+				const result = await runtime.exec(
+					anExec(["/bin/sh", "-c", 'printf %s "$PATH"'], {
+						limits: TRUNCATING,
+					}),
+				);
 				expect(result.stdout.toString("utf8")).toBe(machine["PATH"]);
 			});
 
@@ -593,13 +591,11 @@ export function describeRuntimeContract(
 					await canonicalise(runtime, join(scratch, "link", "src", "new.ts")),
 				).toEqual({
 					path: join(real, "project", "src", "new.ts"),
-					exists: false,
-					isDirectory: false,
+					kind: "absent",
 				});
 				expect(await canonicalise(runtime, join(scratch, "relative"))).toEqual({
 					path: join(real, "nowhere"),
-					exists: false,
-					isDirectory: false,
+					kind: "absent",
 				});
 			});
 
@@ -735,6 +731,25 @@ export function describeRuntimeContract(
 				});
 			});
 
+			it("never says that nothing is there of what it could not look at", async () => {
+				// The one a test can make without being refused by permissions: a
+				// failing disk and a network drive that has gone say theirs alike.
+				const loop = join(scratch, "loop");
+				await symlink("loop", loop);
+				for (const path of [loop, join(loop, "in")]) {
+					await expect(runtime.stat(path)).rejects.toMatchObject({
+						code: "ELOOP",
+					});
+					await expect(runtime.readFile(path, MUCH)).rejects.toMatchObject({
+						code: "ELOOP",
+					});
+				}
+				await symlink("nowhere", join(scratch, "dangling"));
+				expect(await runtime.stat(join(scratch, "dangling"))).toBe("absent");
+				await writeFile(join(scratch, "file"), "");
+				expect(await runtime.stat(join(scratch, "file", "in"))).toBe("absent");
+			});
+
 			it("says a file's own path where a link led to it", async () => {
 				const folder = join(await realpath(scratch), "d");
 				const path = join(folder, "日 本");
@@ -775,13 +790,13 @@ export function describeRuntimeContract(
 				expect((await runtime.readFile(path, upTo(4))).kind).toBe("bytes");
 				expect(await runtime.readFile(path, upTo(3))).toEqual({
 					kind: "large",
-					size: 4,
+					bytes: 4,
 				});
 				// Sparse: read, it would be past every limit there is.
 				await truncate(path, 8 * 1024 ** 3);
 				expect(
 					await runtime.readFile(path, { ...MUCH, unless: version("1234") }),
-				).toEqual({ kind: "large", size: 8 * 1024 ** 3 });
+				).toEqual({ kind: "large", bytes: 8 * 1024 ** 3 });
 			});
 
 			it("does not send the version the asker has", async () => {

@@ -23,23 +23,19 @@
  * brought to the leader (`LeaderLines.noticeUntrackedIssues`).
  */
 
-import { shortCommit, type IssueReference } from "../../model/github.js";
-import { shortId } from "../../model/idNames.js";
-import type { AgentId, WorkspaceId } from "../../model/ids.js";
-import { inPopulation, ITEM_KIND_WORDS } from "../../model/github.js";
-import { type CardsReading } from "./taskCards.js";
-import { type Task } from "../../model/tasks.js";
-import { placementWords, stateIn } from "../../model/projectWorkflow.js";
-import { type Plan, taskRef } from "../../model/plan.js";
-import { cardMarks, marksOfCard, type RowKind } from "../../model/condition.js";
-import type { Agent } from "../../model/agent.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
+import { type Moment, READ_NOTICES } from "../../model/taskMoment.js";
+import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import {
-	linkNamesItem,
+	shortCommit,
+	type IssueReference,
+	type GitHubItemId,
+	linkId,
+	ITEM_KIND_WORDS,
 	issueName,
-	linkKey,
+	itemsById,
+	parseGitHubItemUrl,
 	parseIssueName,
-	gitHubItemKey,
+	itemId,
 	gitHubItemUrl,
 	isItemOpen,
 	type KnownItem,
@@ -48,10 +44,20 @@ import {
 	ITEM_STATE_WORDS,
 	linkName,
 } from "../../model/github.js";
+import { shortId } from "../../model/idNames.js";
+import type { AgentId } from "../../model/ids.js";
+import type { Task } from "../../model/tasks.js";
+import { placementWords, stateIn } from "../../model/projectWorkflow.js";
+import { type RowKind, isOfCard } from "../../model/condition.js";
+import type { Agent } from "../../model/agent.js";
+import type { TaskId } from "../../model/orchestrationIds.js";
 import { injected } from "../../model/injectedTexts.js";
 import type { Finding, NotRead } from "../../model/row.js";
-import { subjectKey, taskSubject } from "../../model/subject.js";
+import { taskSubject } from "../../model/subject.js";
 import type { StateEvent } from "./events.js";
+import type { TaskCards } from "./taskCards.js";
+import type { WorkflowMoves } from "./workflowMoves.js";
+import type { MemberRuns } from "./runBackground.js";
 
 /**
  * The meta key `issue assign` (and Assign Issue) writes with the item an
@@ -68,21 +74,18 @@ export const ISSUE_LINK_KEY = "issue";
  * `undefined`: nobody is on it.
  */
 export function startRefusal(
-	agents: readonly {
-		readonly name: string;
-		readonly meta?: Readonly<Record<string, string>>;
-	}[],
+	agents: readonly Pick<Agent, "name" | "meta">[],
 	item: IssueReference,
 ): string | undefined {
-	const running = agents.find((agent) =>
-		linkNamesItem(agent.meta?.[ISSUE_LINK_KEY], item),
+	const running = agents.find(
+		(agent) => linkId(agent.meta[ISSUE_LINK_KEY] ?? "") === itemId(item),
 	);
 	return running === undefined
 		? undefined
-		: `${issueName(item)} already has an agent (${running.name}). Go to it, or stop it first.`;
+		: `${issueName(item)} にはもうエージェント (${running.name}) がいます。何も始めていません。そのエージェントに続けさせるか、止めてからもう一度始めてください。`;
 }
 
-export interface InvariantInput {
+export interface InvariantInput extends Pick<Moment, "cardsReady" | "plan"> {
 	/**
 	 * Every item on the registered Projects as last read, and the ones tasks
 	 * link; undefined while the population is not known (GitHub not read, or
@@ -97,55 +100,37 @@ export interface InvariantInput {
 	 */
 	readonly escalated: ReadonlySet<AgentId>;
 	/** A Workspace's pull request, as the Sidebar has it. */
-	readonly pullOf: (workspace: WorkspaceId) => KnownItem | undefined;
+	readonly pullOf: OrchestratorServicePorts["workspacePull"];
 	/** A Workspace as `ws=` names it. */
-	readonly tokenOf: (workspace: WorkspaceId) => string;
+	readonly tokenOf: OrchestratorServicePorts["workspaceToken"];
 	/** The open tasks. */
 	readonly tasks: readonly Task[];
 	/** A task's cards (`TaskCards.cardsOf`). */
-	readonly cardsOf: (task: Task) => CardsReading;
-	/**
-	 * GitHub's first complete pass was made (`TaskCards.ready`): before it,
-	 * nothing is made of what its cards say.
-	 */
-	readonly cardsReady: boolean;
-	readonly plan: Plan;
+	readonly cardsOf: TaskCards["cardsOf"];
 	/** The plan's subjects (`PlanReview.readPlan`). */
 	readonly planNeeds: readonly StateEvent[];
 	/** The agents a start in flight holds, each with its task (`Members.startingAgents`): its task's already. */
 	readonly starting: ReadonlyMap<AgentId, TaskId | undefined>;
 	/** Whether an agent of task `id` is at work, or a member's run on it. */
-	readonly working: (id: TaskId) => boolean;
+	readonly working: MemberRuns["working"];
 	/** Whether task `id` is being put into a workflow state now (`WorkflowMoves.entering`). */
-	readonly entering: (id: TaskId) => boolean;
+	readonly entering: WorkflowMoves["entering"];
 }
 
 /**
- * What was last read of each item a task may link, by URL key: the items of
+ * What was last read of each item a task may link, by id: the items of
  * the last pass, and the pull requests of the agents' Workspaces, which a
  * task may link before any pass has read them.
  */
 export function readByKey(
 	items: readonly KnownItem[] | undefined,
 	agents: readonly Pick<Agent, "workspaceId">[],
-	workspacePull: (id: Agent["workspaceId"]) => KnownItem | undefined,
-): ReadonlyMap<string, KnownItem> {
-	return itemsByKey([
+	workspacePull: OrchestratorServicePorts["workspacePull"],
+): ReadonlyMap<GitHubItemId, KnownItem> {
+	return itemsById([
 		...(items ?? []),
 		...agents.flatMap((one) => workspacePull(one.workspaceId) ?? []),
 	]);
-}
-
-/** The items, by URL key, as `parkedOnBoard` looks them up. */
-export function itemsByKey(
-	items: readonly KnownItem[] | undefined,
-): Map<string, KnownItem> {
-	const byKey = new Map<string, KnownItem>();
-	for (const one of items ?? []) {
-		const key = gitHubItemKey(one);
-		if (!byKey.has(key)) byKey.set(key, one);
-	}
-	return byKey;
 }
 
 /** An agent, as the invariant reads it: the counterpart of `ItemInTasks`. */
@@ -160,10 +145,7 @@ export interface AgentInTasks {
  * The rule kinds read off a task (`InvariantReading.leader`), each raised
  * to the leader as a notice on the task (`LeaderNotices.conditions`).
  */
-export type LeaderReason = Extract<
-	RowKind,
-	"wait_unrecorded" | "workflow_unmatched"
->;
+export type LeaderReason = (typeof READ_NOTICES)[number];
 
 /** What a task needs the leader for, read off it now. */
 export interface LeaderCondition {
@@ -173,18 +155,13 @@ export interface LeaderCondition {
 	readonly onset: string;
 	/** What each is about and what settles it. */
 	readonly detail: string;
-	/**
-	 * One token per thing that holds (`wait_unrecorded`, `workflow <name>`):
-	 * a rule kind the leader settled is raised again only when they move.
-	 */
-	readonly marks: Readonly<Record<string, number>>;
+	/** The workflow state it is in; absent: none. */
+	readonly state?: string;
 }
 
 /** An item read, and the open tasks it is a card of, for `status`. */
 export interface ItemInTasks {
-	readonly key: string;
 	readonly item: KnownItem;
-	readonly inPopulation: boolean;
 	/** The open tasks whose cards it is. */
 	readonly tasks: readonly TaskId[];
 }
@@ -194,13 +171,13 @@ export interface ItemInTasks {
  * task, of a kind said to the member (`ci_failing`, marks `<pr>@<head>`),
  * a count where more is new (unresolved threads), and its words.
  */
-export interface Observation extends Finding {
+export type Observation = Finding & {
 	/**
 	 * Recorded as already delivered: a baseline (a card's comments as first
 	 * read) or what DevHub's side wrote itself — said to nobody.
 	 */
 	readonly quiet?: true;
-}
+};
 
 /** A task's observations, and what of them could not be read now. */
 export interface TaskObservations {
@@ -210,11 +187,11 @@ export interface TaskObservations {
 
 /**
  * What of a task's member rows could not be read: those of `kind` (any,
- * absent) about `card` (any, absent; `marksOfCard`).
+ * absent) about `card` (any, absent; `isOfCard`).
  */
 interface ReadGap {
 	readonly kind?: RowKind;
-	readonly card?: string;
+	readonly card?: GitHubItemId;
 }
 
 function gapsNotRead(gaps: readonly ReadGap[]): NotRead {
@@ -223,15 +200,15 @@ function gapsNotRead(gaps: readonly ReadGap[]): NotRead {
 		gaps.some(
 			(gap) =>
 				(gap.kind === undefined || gap.kind === row.kind) &&
-				(gap.card === undefined || marksOfCard(row.marks, gap.card)),
+				(gap.card === undefined || isOfCard(row, gap.card)),
 		);
 }
 
 export interface InvariantReading {
 	readonly needsAction: readonly StateEvent[];
 	readonly agents: ReadonlyMap<AgentId, AgentInTasks>;
-	/** Every item read, by its URL key. */
-	readonly items: ReadonlyMap<string, ItemInTasks>;
+	/** Every item read, by its id. */
+	readonly items: ReadonlyMap<GitHubItemId, ItemInTasks>;
 	/** Each open task's rule-kind conditions, when it needs the leader. */
 	readonly leader: ReadonlyMap<TaskId, LeaderCondition>;
 	/**
@@ -250,18 +227,18 @@ export interface InvariantReading {
  * reading (`ofWorkspaces`), where the item's own details are not read.
  */
 function pullsRead(
-	keys: readonly string[],
-	byKey: ReadonlyMap<string, KnownItem>,
+	keys: readonly GitHubItemId[],
+	byKey: ReadonlyMap<GitHubItemId, KnownItem>,
 	ofWorkspaces: readonly (KnownItem | undefined)[],
-): ReadonlyMap<string, KnownItem> {
-	const pulls = new Map<string, KnownItem>();
+): ReadonlyMap<GitHubItemId, KnownItem> {
+	const pulls = new Map<GitHubItemId, KnownItem>();
 	for (const key of keys) {
 		const item = byKey.get(key);
-		if (item?.kind === "pull") pulls.set(key, item);
+		if (item?.kind === "pull") pulls.set(itemId(item), item);
 	}
 	for (const pull of ofWorkspaces) {
 		if (pull === undefined) continue;
-		const key = gitHubItemKey(pull);
+		const key = itemId(pull);
 		if (keys.includes(key) && pulls.get(key)?.pull === undefined)
 			pulls.set(key, pull);
 	}
@@ -273,8 +250,8 @@ function pullsRead(
  * its cards `keys`, and the checks and threads of its open pull requests.
  */
 export function factsRead(
-	keys: readonly string[],
-	byKey: ReadonlyMap<string, KnownItem>,
+	keys: readonly GitHubItemId[],
+	byKey: ReadonlyMap<GitHubItemId, KnownItem>,
 	ofWorkspaces: readonly (KnownItem | undefined)[],
 ): boolean {
 	return (
@@ -290,10 +267,10 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 	const { items, agents, tasks, pullOf } = input;
 	const needsAction: StateEvent[] = [];
 	const agentsInTasks = new Map<AgentId, AgentInTasks>();
-	const itemsInTasks = new Map<string, ItemInTasks>();
+	const itemsInTasks = new Map<GitHubItemId, ItemInTasks>();
 	const leader = new Map<TaskId, LeaderCondition>();
 	const observations = new Map<TaskId, TaskObservations>();
-	const byKey = itemsByKey(items);
+	const byKey = itemsById(items);
 	const agentById = new Map<AgentId, Agent>(agents.map((one) => [one.id, one]));
 	/** Its agents, by id, open or not: those its records name, and those a start of it holds. */
 	const agentsOf = (task: Task) => [
@@ -325,7 +302,6 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		const reasons: LeaderReason[] = [];
 		const onset: string[] = [];
 		const where: string[] = [];
-		const marks: Record<string, number> = {};
 		const seen: Observation[] = [];
 		const subject = taskSubject(task.id);
 		const pulls = pullsRead(
@@ -368,7 +344,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		}
 		const openKeys = new Set(open.map((one) => one.key));
 		for (const item of linkedItems(task)) {
-			const card = gitHubItemKey(item);
+			const card = itemId(item);
 			if (item.comments === undefined) gaps.push({ kind: "comment", card });
 			if (item.asked === undefined) gaps.push({ kind: "mention", card });
 			// Read as merged or closed: its conflict is read no more, so no gap.
@@ -384,7 +360,10 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			seen.push({
 				subject,
 				kind: "ci_failing",
-				marks: cardMarks(one.key, { at: head ?? "?" }),
+				marks: {
+					card: one.key,
+					...(head === undefined ? {} : { head }),
+				},
 				text: injected("event_ci_failing", {
 					PR: head === undefined ? ref : `${ref} (head ${shortCommit(head)})`,
 					URL: ref,
@@ -399,7 +378,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			seen.push({
 				subject,
 				kind: "review_comments",
-				marks: cardMarks(one.key),
+				marks: one.key,
 				count: awaiting,
 				text: injected("event_review_comments", {
 					PR: one.url,
@@ -408,11 +387,11 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			});
 		}
 		for (const orphan of input.cardsReady ? cards.orphans : []) {
-			const one = { pr: linkName(orphan.pr), issue: linkName(orphan.issue) };
+			const one = { pr: linkName(orphan.card), issue: linkName(orphan.issue) };
 			seen.push({
 				subject,
 				kind: "pr_under_closed_issue",
-				marks: cardMarks(orphan.pr, { with: orphan.issue }),
+				marks: orphan,
 				text: injected("pr_under_closed_issue", {
 					ID: id,
 					PAIRS: `PR ${one.pr} (Issue ${one.issue})`,
@@ -431,7 +410,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			seen.push({
 				subject,
 				kind: "comment",
-				marks: cardMarks(gitHubItemKey(item)),
+				marks: itemId(item),
 				count: comments.count,
 				text: injected("event_comment", {
 					WHERE: last?.url ?? gitHubItemUrl(item),
@@ -449,7 +428,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				seen.push({
 					subject,
 					kind: "conflict",
-					marks: cardMarks(one.key),
+					marks: one.key,
 					text: injected("event_conflict", { PR: one.url }),
 				});
 		// The viewer mentioned, or asked for a review, on a card: once per
@@ -459,7 +438,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			seen.push({
 				subject,
 				kind: "mention",
-				marks: cardMarks(gitHubItemKey(item), { at: item.asked.at }),
+				marks: { card: itemId(item), at: item.asked.at },
 				text: injected("event_mention", {
 					WHERE: gitHubItemUrl(item),
 					WHAT:
@@ -477,7 +456,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			seen.push({
 				subject,
 				kind: review === "approved" ? "review_approved" : "changes_requested",
-				marks: cardMarks(one.key),
+				marks: one.key,
 				text: injected(
 					review === "approved"
 						? "event_review_approved"
@@ -490,11 +469,11 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		// what the member does next.
 		for (const [key, item] of pulls) {
 			const { state } = item;
-			if (state !== "closed" && state !== "merged") continue;
+			if (isItemOpen(state)) continue;
 			seen.push({
 				subject,
 				kind: "pr_closed",
-				marks: cardMarks(key, { with: state }),
+				marks: { card: key, state },
 				text: injected(
 					state === "merged" ? "event_pr_merged" : "event_pr_closed",
 					{ PR: gitHubItemUrl(item) },
@@ -510,7 +489,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			seen.push({
 				subject,
 				kind: "issue_closed",
-				marks: cardMarks(gitHubItemKey(item)),
+				marks: itemId(item),
 				text: injected(
 					dropped ? "event_issue_dropped" : "event_issue_closed",
 					dropped
@@ -536,10 +515,10 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			seen.push({
 				subject,
 				kind: "cards_closed",
-				marks: linkedItems(task)
-					.map((item) => cardMarks(gitHubItemKey(item), { with: item.state }))
-					.sort()
-					.join(","),
+				marks: linkedItems(task).map((item) => ({
+					card: itemId(item),
+					state: item.state,
+				})),
 				text: injected("event_cards_closed", {
 					CARDS: linkedItems(task)
 						.map(
@@ -565,11 +544,10 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			input.cardsReady &&
 			cards.state.kind === "blocked" &&
 			state?.work !== "deferred" &&
-			input.plan.pending(taskRef(task.id)).length === 0 &&
+			input.plan.taskState(task.id) === "runnable" &&
 			!input.working(task.id)
 		) {
 			reasons.push("wait_unrecorded");
-			marks["wait_unrecorded"] = 1;
 			onset.push(
 				`工程「${state?.name ?? "?"}」で待ちですが、待つものが記録されていません`,
 			);
@@ -578,29 +556,29 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		// a run does not start it afresh.
 		if (workflow?.reading.kind === "unmatched" && !input.entering(task.id)) {
 			reasons.push("workflow_unmatched");
-			marks["workflow_unmatched"] = 1;
 			onset.push("Issue がどの工程にも当てはまりません");
 			where.push(placementWords(workflow.placement));
 		}
 		if (reasons.length === 0) continue;
-		if (state !== undefined) marks[`workflow ${state.name}`] = 1;
 		leader.set(task.id, {
 			reasons,
 			onset: onset.join("。"),
 			detail: where.length === 0 ? "" : `(${where.join("。")})`,
-			marks,
+			...(state === undefined ? {} : { state: state.name }),
 		});
 	}
 	// The items, each with the open tasks whose cards it is (for `status`).
-	const owners = new Map<string, TaskId[]>();
+	const owners = new Map<GitHubItemId, TaskId[]>();
 	for (const task of tasks)
-		for (const key of cardKeys(task))
+		for (const link of cardKeys(task)) {
+			const item = byKey.get(link);
+			if (item === undefined) continue;
+			const key = itemId(item);
 			owners.set(key, [...(owners.get(key) ?? []), task.id]);
+		}
 	for (const [key, item] of byKey)
 		itemsInTasks.set(key, {
-			key,
 			item,
-			inPopulation: inPopulation(item),
 			tasks: [...new Set(owners.get(key) ?? [])],
 		});
 	// The agents.
@@ -619,9 +597,9 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			text,
 			conditions: [
 				{
-					subject: subjectKey({ kind: "agent", id: agent.id }),
+					subject: { kind: "agent", id: agent.id },
 					kind: "agent_untasked",
-					marks: "untasked",
+					marks: null,
 					text,
 				},
 			],
@@ -648,9 +626,7 @@ export function findItem(
 	reading: InvariantReading,
 	ref: string,
 ): ItemInTasks | undefined {
-	const named = parseIssueName(ref);
-	if (named === undefined) return reading.items.get(linkKey(ref));
-	return (["issue", "pull"] as const)
-		.map((kind) => reading.items.get(gitHubItemKey({ ...named, kind })))
-		.find((one) => one !== undefined);
+	const named = parseIssueName(ref) ?? parseGitHubItemUrl(ref.toLowerCase());
+	if (named === undefined) return undefined;
+	return reading.items.get(itemId(named));
 }

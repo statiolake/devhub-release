@@ -83,7 +83,7 @@ describe("a patch, read", () => {
       "start(port);",
     ]);
     expect(newText.split("\n")).toHaveLength(5);
-    const added = rows.filter((row) => row.kind === "add");
+    const added = rows.filter((row) => row.kind === "added");
     expect(added.map((row) => [row.new, row.newAt])).toEqual([
       [2, 1],
       [3, 2],
@@ -113,7 +113,7 @@ describe("a diff block in an answer", () => {
     expect(screen.getByText("名前を変更")).toBeInTheDocument();
     expect(screen.getByText("追加")).toBeInTheDocument();
     expect(
-      figure.querySelectorAll('.conversation-diff-line[data-line="add"]'),
+      figure.querySelectorAll('.conversation-diff-line[data-line="added"]'),
     ).toHaveLength(3);
     fireEvent.click(screen.getByRole("button", { name: "左右に並べて表示" }));
     expect(figure.querySelectorAll(".conversation-diff-pair").length).toBe(6);

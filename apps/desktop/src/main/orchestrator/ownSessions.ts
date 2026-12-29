@@ -15,7 +15,7 @@
  *   close).
  * - **Reaped when nobody holds it**. A
  *   session is held by the call that started it from its row's creation
- *   until that call closes it (`OwnSessionPorts.hold`/`close`). A row marked
+ *   until that call closes it (`OwnSessions.hold`/`close`). A row marked
  *   as DevHub's own that no call holds is closed: at startup (no call
  *   survives a restart, so every such row the state file brings back) and
  *   at each reaping pass after (`OWN_SESSION_REAP_MS`), so a close that
@@ -24,6 +24,9 @@
  *   (`ownSessionsToClose`). One rule for every role and every cause.
  */
 
+import type { OwnSessions } from "../shell/ownSessions.js";
+import type { AskedAgent } from "../shell/askedAgent.js";
+import type { Agent } from "../../model/agent.js";
 import type { Close } from "../../model/close.js";
 import { isOwnSession } from "../../model/ownSessions.js";
 import { isClosing } from "../../model/close.js";
@@ -41,9 +44,7 @@ export const OWN_SESSION_REAP_MS = 60_000;
  * the state brought back.
  */
 export function ownSessionsToClose<
-	T extends {
-		readonly id: AgentId;
-		readonly meta?: Readonly<Record<string, string>> | undefined;
+	T extends Pick<Agent, "id" | "meta"> & {
 		readonly close: Pick<Close, "kind">;
 	},
 >(agents: readonly T[], held: ReadonlySet<AgentId>): readonly T[] {
@@ -60,22 +61,9 @@ export interface OwnSessionPorts {
 	 * its launch's end. Nothing to close when this throws; a launch that fails
 	 * afterwards (`started`) closes it.
 	 */
-	readonly create: () => Promise<{
-		readonly id: AgentId;
-		readonly started: Promise<unknown>;
-	}>;
-	readonly ownSessions: {
-		/**
-		 * Its row is held by the call starting it, from now until it is closed
-		 * (`close` lets go of it): no reaping pass closes it meanwhile.
-		 */
-		readonly hold: (id: AgentId) => void;
-		/**
-		 * Close it: no call holds it any more, and its row goes. Reports its own
-		 * failure; a row left behind is reaped (`ownSessionsToClose`).
-		 */
-		readonly close: (id: AgentId) => void;
-	};
+	readonly create: () => Promise<AskedAgent>;
+	/** What holds its row while the call starting it runs, and closes it. */
+	readonly ownSessions: Pick<OwnSessions, "hold" | "close">;
 	readonly dispatch: (intent: UserIntent) => Promise<unknown>;
 	readonly queueInjection: AgentAdapter["queueInjection"];
 }

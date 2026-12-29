@@ -108,14 +108,14 @@ describe("K", () => {
     v.keys("K");
     features.requests[0].reject(new Error("boom"));
     await nextMoment();
-    expect(v.engine.message?.text).toBe("E: fake-ls: boom");
+    expect(v.engine.message?.text).toBe("fake-ls: boom");
   });
 
   it("without a provider says there is no server", () => {
     const { v, features, floats } = setup("fo|o", []);
     v.keys("K");
     expect(v.engine.message?.text).toBe(
-      "E: rust の言語サーバーはどれもホバーを提供していません",
+      "rust の言語サーバーはどれもホバーを提供していません",
     );
     expect(features.requests).toHaveLength(0);
     expect(floats.opened).toEqual([]);
@@ -123,7 +123,7 @@ describe("K", () => {
     features.anyServer = false;
     v.keys("K");
     expect(v.engine.message?.text).toBe(
-      "E: rust の言語サーバーが設定されていません。:lsp add で追加できます",
+      "rust の言語サーバーが設定されていません。:lsp add で追加できます",
     );
   });
 });

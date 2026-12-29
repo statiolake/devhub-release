@@ -18,14 +18,16 @@
  * numbers below are `include/ghostty/vt/*.h` at the `vt-1.0.0` tag.
  */
 
+import type { Cell } from "../../../model/terminalSelection.js";
 import { joinBytes } from "../../../model/joinBytes.js";
 import type {
-	VtCursor,
 	VtFrame,
+	VtCursor,
 	VtRow,
 	VtStyle,
 	EngineColors,
 } from "../../../ipc/terminalControl.js";
+import { isWhole } from "../../../model/wholeNumber.js";
 
 export type { VtCursor, VtFrame, VtRow, VtStyle };
 
@@ -392,7 +394,7 @@ export class VtPane {
 	#rows: number;
 	#disposed = false;
 	/** Interned styles: key → id. Id 0 is the default look. */
-	readonly #styleIds = new Map<string, number>();
+	readonly #styles = new Map<string, [number, VtStyle]>();
 	#newStyles: [number, VtStyle][] = [];
 	/** Interned OSC 8 URIs: URI → id, and back. Id 0 is no link. */
 	readonly #linkIds = new Map<string, number>();
@@ -565,7 +567,7 @@ export class VtPane {
 	 * history first (`GhosttyTerminalScrollbar`), and how many rows it is up
 	 * from the bottom, where output shows as it comes.
 	 */
-	get viewport(): { readonly top: number; readonly back: number } {
+	get viewport(): Required<Pick<VtFrame, "top" | "back">> {
 		const { ex, s } = this.#lib;
 		const at = s + S.point;
 		ex.ghostty_terminal_get(this.#term, TerminalData.Scrollbar, at);
@@ -600,7 +602,7 @@ export class VtPane {
 	}
 
 	/** The terminal's cursor, in its active area (not the viewport). */
-	get cursor(): { x: number; y: number } {
+	get cursor(): Cell {
 		return {
 			x: this.#getU16(TerminalData.CursorX),
 			y: this.#getU16(TerminalData.CursorY),
@@ -671,12 +673,7 @@ export class VtPane {
 		}
 		// Every style with `all`: the page's grid may have been drawn from
 		// another engine (copy mode's) whose ids mean other styles.
-		const styles = all
-			? [...this.#styleIds].map(([key, id]): [number, VtStyle] => {
-					const [fg, bg, flags] = key.split(",").map(Number);
-					return [id, styleOf(fg, bg, flags)];
-				})
-			: this.#newStyles;
+		const styles = all ? [...this.#styles.values()] : this.#newStyles;
 		this.#newStyles = [];
 		const links = [...this.#frameLinks].map((id): [number, string] => [
 			id,
@@ -728,25 +725,6 @@ export class VtPane {
 	}
 
 	/**
-	 * Row `y`'s cells as `read` gives them (`""` the right half of a wide
-	 * character), without marking anything read: what a copy-mode mouse
-	 * gesture steps the copy cursor over (`copyCursor.ts`).
-	 */
-	rowCells(y: number): string[] {
-		const { ex } = this.#lib;
-		if (y < 0 || y >= this.#rows) return [];
-		ex.ghostty_render_state_update(this.#render, this.#term);
-		this.#fromFirstRow();
-		for (let at = 0; at <= y; at++)
-			if (ex.ghostty_render_state_row_iterator_next(this.#rowIter) === 0)
-				return [];
-		const links = this.#frameLinks;
-		const cells = this.#readRow(y).cells;
-		this.#frameLinks = links;
-		return cells;
-	}
-
-	/**
 	 * Row `y` among every row the screen keeps, history first (where
 	 * `viewport.top` counts from), wherever the viewport is and without
 	 * moving it: its cells as `read` gives them (`""` the right half of a
@@ -755,7 +733,7 @@ export class VtPane {
 	 * (`PtyView`, `copy`).
 	 */
 	screenRow(y: number): { cells: string[]; wrapped: boolean } | undefined {
-		if (this.#disposed || y < 0 || !Number.isInteger(y)) return undefined;
+		if (this.#disposed || !isWhole(y, 0)) return undefined;
 		const lib = this.#lib;
 		const { ex, s } = lib;
 		const cols = this.#cols;
@@ -1008,13 +986,13 @@ export class VtPane {
 		const fg = fgOk ? rgbAt(u8, s + S.fg) : -1;
 		const bg = bgOk ? rgbAt(u8, s + S.bg) : -1;
 		const key = `${String(fg)},${String(bg)},${String(flags)}`;
-		let id = this.#styleIds.get(key);
-		if (id === undefined) {
-			id = this.#styleIds.size + 1;
-			this.#styleIds.set(key, id);
-			this.#newStyles.push([id, styleOf(fg, bg, flags)]);
+		let style = this.#styles.get(key);
+		if (style === undefined) {
+			style = [this.#styles.size + 1, styleOf(fg, bg, flags)];
+			this.#styles.set(key, style);
+			this.#newStyles.push(style);
 		}
-		return id;
+		return style[0];
 	}
 
 	#readCursor(): VtCursor | undefined {

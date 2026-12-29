@@ -33,6 +33,10 @@ const vim = (text: string) =>
   });
 
 describe("d with motions and counts", () => {
+  it("cursors whose targets overlap, one of whole lines: whole lines go", () => {
+    vim("|ab\nc|d\n\nx").keys("d}").is("|\nx");
+  });
+
   it("dw, d2w, 2d3w, a count and an operator count multiply", () => {
     vim("|aa bb cc dd").keys("dw").is("|bb cc dd");
     vim("|aa bb cc dd").keys("d2w").is("|cc dd");
@@ -57,7 +61,19 @@ describe("d with motions and counts", () => {
     vim("a\n|b\nc").keys("2dd").is("|a");
     vim("a\nb\n|c").keys("dd").is("a\n|b");
     vim("|a").keys("dd").is("|");
-    vim("a\nb\n|c").keys("5dd").is("a\n|b");
+    vim("a\n|b\nc").keys("5dd").is("|a");
+  });
+
+  it("a count with no line below fails, as j does", () => {
+    for (const keys of ["2dd", "3dd", "dj", "2yy", "2>>", "2gUU"]) {
+      const v = vim("a\n|b").keys(keys).is("a\n|b");
+      expect(v.engine.lastFailed, keys).toBe(true);
+    }
+  });
+
+  it("is linewise when only blanks are left after it on its last line", () => {
+    vim("a\n|b\n \t \nc").keys("d/ \\t<CR>").is("a\n| \t \nc");
+    vim("a\n|b c\n  d  \ne").keys("d2g_").is("a\n|e");
   });
 
   it("dd keeps the column ('nostartofline')", () => {

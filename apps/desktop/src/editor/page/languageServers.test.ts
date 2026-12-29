@@ -14,8 +14,8 @@ describe("the page's side of the LSP client", () => {
       get session(): never {
         throw new Error("not read");
       },
-      apply: () => undefined,
-      runStep: () => undefined,
+      apply: () => Promise.resolve(),
+      runStep: () => Promise.resolve(),
       textWindow: () => undefined,
       markJump: () => undefined,
       extensionDiagnostics: () => new Map(),
@@ -27,9 +27,7 @@ describe("the page's side of the LSP client", () => {
       ask: () => Promise.resolve(-1),
       focus: () => undefined,
       applyEdit: (edit) =>
-        Promise.resolve(
-          (edit as unknown[]).length === 0 ? undefined : "E: moved",
-        ),
+        Promise.resolve((edit as unknown[]).length === 0 ? undefined : "moved"),
       openLink: (url) => {
         opened.push(url);
         return url === "https://x"
@@ -46,7 +44,7 @@ describe("the page's side of the LSP client", () => {
         label: "Fix",
         edit: [{ kind: "delete", file: { on: "machine", path: "/w/a" } }],
       }),
-    ).toEqual({ applied: false, failureReason: "E: moved" });
+    ).toEqual({ applied: false, failureReason: "moved" });
     expect(
       await ports.showDocument({
         server: "ra",
@@ -85,8 +83,8 @@ describe("the page's side of the LSP client", () => {
       get session(): never {
         throw new Error("not read");
       },
-      apply: () => undefined,
-      runStep: () => undefined,
+      apply: () => Promise.resolve(),
+      runStep: () => Promise.resolve(),
       textWindow: () => undefined,
       markJump: () => undefined,
       extensionDiagnostics: () => new Map(),

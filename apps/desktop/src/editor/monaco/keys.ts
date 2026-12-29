@@ -1,24 +1,7 @@
 /**
- * A `keydown` as the Editor's engine takes it (`docs/editor.md` "Keys: what
- * reaches Monaco"): one `Key` in the canonical Vim notation of
- * `core/keys.ts`, the key names shared with the Neovim page.
- *
- * Pure: it is handed what a `keydown` says, whether Option is Meta for this
- * key (`[terminal] mac_option_is_meta`, as for DevHub's terminals and the
- * Neovim page) and what each physical key types without Option
- * (`surfaces/baseKeys.ts`), and answers:
- *
- * - `{ kind: "key", key }`: give `key` to the engine;
- * - `{ kind: "compose" }`: the key belongs to an IME composition or a dead
- *   key (`isComposing`, `Process`, `Dead`, keyCode 229). The capture
- *   listener lets it through to Monaco's textarea, which is writable only in
- *   insert and replace mode;
- * - `{ kind: "none" }`: a lone modifier. The listener swallows it like every
- *   other key, and the engine never hears of it.
- *
- * Unlike the Neovim page, a printable key is a key here (`j`, `A`, `" "`):
- * nothing arrives as text through the textarea outside a composition, and in
- * insert mode the engine types it through Monaco's own `type` command.
+ * A `keydown` of the Editor's page as its engine takes it: read by
+ * `model/vimKeys.ts` (what is a key, a composition or nothing), with what
+ * the page knows of the keyboard's physical keys.
  */
 
 import { type BaseKeys, US_ONLY } from "../../shell/surfaces/baseKeys";

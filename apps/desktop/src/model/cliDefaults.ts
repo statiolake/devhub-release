@@ -23,12 +23,14 @@
  * (`SettingPickers.tsx`); a change is a change of `settings.toml`.
  */
 
+import { SETTINGS_FILE_NAME } from "./workspaceSettings.js";
 import { hasWords } from "./hasWords.js";
 import { isOneOf } from "./oneOf.js";
 import {
   SETTING_NAMES,
   type SettingName,
   type SessionRuns,
+  RUNS_ON,
 } from "./conversation.js";
 import { parseTomlValue } from "./tomlSource.js";
 
@@ -69,12 +71,20 @@ export interface CliMode {
   readonly label: string;
 }
 
+/** The modes more than one CLI has: one word for each, whatever its id there. */
+const MODE_WORDS = {
+  default: "既定",
+  acceptEdits: "編集を承認",
+  plan: "プラン",
+  auto: "自動",
+} as const;
+
 /** Claude's permission modes: the values its `--permission-mode` takes. */
 export const CLAUDE_MODES = [
-  { id: "default", label: "既定" },
-  { id: "acceptEdits", label: "編集を承認" },
-  { id: "plan", label: "プラン" },
-  { id: "auto", label: "自動" },
+  { id: "default", label: MODE_WORDS.default },
+  { id: "acceptEdits", label: MODE_WORDS.acceptEdits },
+  { id: "plan", label: MODE_WORDS.plan },
+  { id: "auto", label: MODE_WORDS.auto },
   { id: "dontAsk", label: "確認しない" },
   { id: "bypassPermissions", label: "権限確認を省略" },
 ] as const satisfies readonly CliMode[];
@@ -100,7 +110,7 @@ export const CODEX_MODES: readonly (CliMode & {
   },
   {
     id: "auto",
-    label: "自動",
+    label: MODE_WORDS.auto,
     approvalPolicy: "on-request",
     sandbox: "workspace-write",
   },
@@ -125,10 +135,10 @@ export const ANTIGRAVITY_AGENT_NAME = "Antigravity ACP Server";
  * and the account has it.
  */
 export const ANTIGRAVITY_MODES: readonly CliMode[] = [
-  { id: "default", label: "既定" },
-  { id: "accept-edits", label: "編集を承認" },
-  { id: "plan", label: "プラン" },
-  { id: "auto", label: "自動" },
+  { id: "default", label: MODE_WORDS.default },
+  { id: "accept-edits", label: MODE_WORDS.acceptEdits },
+  { id: "plan", label: MODE_WORDS.plan },
+  { id: "auto", label: MODE_WORDS.auto },
 ];
 
 /**
@@ -137,9 +147,7 @@ export const ANTIGRAVITY_MODES: readonly CliMode[] = [
  * by `agy acp`), so the adapter asks for it over ACP as each session opens
  * (`AcpAdapterOptions.startModes`).
  */
-export interface AntigravityStart {
-  readonly mode: string;
-}
+export type AntigravityStart = Pick<CliStart, "mode">;
 
 /** What `[agents.antigravity]` is when the file does not say: Auto, as the others. */
 export const BUILT_IN_ANTIGRAVITY_START: AntigravityStart = { mode: "auto" };
@@ -196,23 +204,30 @@ export const CLI_WORDS: Readonly<Record<CliName, string>> = {
 /**
  * `args` without any `--flag value` or `--flag=value` of `flag`, and the
  * value of the last, which is the one a CLI's parser takes of a flag given
- * twice. A `--flag` with nothing after it says nothing, and is out too.
+ * twice; `at`: where in the arguments left the last stood, their end
+ * without one. A `--flag` with nothing after it says nothing, and is out too.
  */
 export function withoutFlag(
   args: readonly string[],
   flag: string,
-): { readonly args: readonly string[]; readonly value: string | undefined } {
+): {
+  readonly args: readonly string[];
+  readonly value: string | undefined;
+  readonly at: number;
+} {
   const kept: string[] = [];
   let value: string | undefined;
+  let stood: number | undefined;
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at] ?? "";
+    if (arg === flag || arg.startsWith(`${flag}=`)) stood = kept.length;
     if (arg === flag) {
       at += 1;
       value = args[at] ?? value;
     } else if (arg.startsWith(`${flag}=`)) value = arg.slice(flag.length + 1);
     else kept.push(arg);
   }
-  return { args: kept, value };
+  return { args: kept, value, at: stood ?? kept.length };
 }
 
 /** Claude's flag for each setting a session starts on. */
@@ -222,16 +237,33 @@ export const CLAUDE_FLAGS = {
   mode: "--permission-mode",
 } as const satisfies Readonly<Record<SettingName, string>>;
 
+/** Claude's flag for settings: JSON, or a file's path. It reads the last alone. */
+export const CLAUDE_SETTINGS = "--settings";
+
+/** Claude's flags that add to its system prompt: the text, or a file of it. */
+export const APPEND_SYSTEM_PROMPT = "--append-system-prompt";
+export const APPEND_SYSTEM_PROMPT_FILE = "--append-system-prompt-file";
+
+/** Claude's flag for the model its advisor tool asks. */
+export const CLAUDE_ADVISOR = "--advisor";
+
+/** Codex's flags for its model, the first given read first. */
+const CODEX_MODEL_FLAGS = ["--model", "-m"] as const;
+
+/** Codex's flag for one `key=value` of its config, short and long. */
+const CODEX_OVERRIDE = "-c";
+const CODEX_OVERRIDE_LONG = "--config";
+
 /** The flags DevHub reads or writes in each CLI's arguments: each takes a value. */
 const VALUE_FLAGS: Readonly<Record<CliName, readonly string[]>> = {
   claude: [
     ...Object.values(CLAUDE_FLAGS),
-    "--advisor",
-    "--settings",
-    "--append-system-prompt",
-    "--append-system-prompt-file",
+    CLAUDE_ADVISOR,
+    CLAUDE_SETTINGS,
+    APPEND_SYSTEM_PROMPT,
+    APPEND_SYSTEM_PROMPT_FILE,
   ],
-  codex: ["--model", "-m", "-c", "--config"],
+  codex: [...CODEX_MODEL_FLAGS, CODEX_OVERRIDE, CODEX_OVERRIDE_LONG],
 };
 
 /**
@@ -259,10 +291,10 @@ function overridesOf(
 ): readonly { readonly at: readonly number[]; readonly value: string }[] {
   return args.flatMap((arg, index) => {
     const [pair, at] =
-      arg === "-c" || arg === "--config"
+      arg === CODEX_OVERRIDE || arg === CODEX_OVERRIDE_LONG
         ? [args[index + 1], [index, index + 1]]
-        : arg.startsWith("--config=")
-          ? [arg.slice("--config=".length), [index]]
+        : arg.startsWith(`${CODEX_OVERRIDE_LONG}=`)
+          ? [arg.slice(CODEX_OVERRIDE_LONG.length + 1), [index]]
           : [undefined, []];
     const equals = pair?.indexOf("=") ?? -1;
     return pair === undefined ||
@@ -307,10 +339,12 @@ function tomlString(raw: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-/** Codex's configuration keys for the model and the effort. */
-const CODEX_KEYS = {
+/** Codex's configuration keys DevHub reads and sets by `-c`. */
+export const CODEX_KEYS = {
   model: "model",
   effort: "model_reasoning_effort",
+  approval: "approval_policy",
+  sandbox: "sandbox_mode",
 } as const;
 
 /** Codex's flags that set its approval policy or its sandbox, or both. */
@@ -336,8 +370,8 @@ function codexMode(args: readonly string[]): string | undefined {
     CODEX_MODE_FLAGS.some((one) => arg === one || arg.startsWith(`${one}=`)),
   );
   if (flag !== undefined) return flag;
-  const approval = overrideValue(args, "approval_policy");
-  const sandbox = overrideValue(args, "sandbox_mode");
+  const approval = overrideValue(args, CODEX_KEYS.approval);
+  const sandbox = overrideValue(args, CODEX_KEYS.sandbox);
   if (approval === undefined && sandbox === undefined) return undefined;
   return (
     CODEX_MODES.find(
@@ -346,8 +380,8 @@ function codexMode(args: readonly string[]): string | undefined {
         (sandbox === undefined || mode.sandbox === sandbox),
     )?.id ??
     [
-      ...(approval === undefined ? [] : [`approval_policy=${approval}`]),
-      ...(sandbox === undefined ? [] : [`sandbox_mode=${sandbox}`]),
+      ...(approval === undefined ? [] : [`${CODEX_KEYS.approval}=${approval}`]),
+      ...(sandbox === undefined ? [] : [`${CODEX_KEYS.sandbox}=${sandbox}`]),
     ].join(" ")
   );
 }
@@ -355,7 +389,7 @@ function codexMode(args: readonly string[]): string | undefined {
 /** What `args` start Claude on of its permission mode, if they say. */
 function claudeMode(args: readonly string[]): string | undefined {
   return (
-    argumentValue(args, "--permission-mode") ??
+    argumentValue(args, CLAUDE_FLAGS.mode) ??
     (args.includes(CLAUDE_SKIP_PERMISSIONS) ? "bypassPermissions" : undefined)
   );
 }
@@ -377,10 +411,12 @@ export function namedOnCommandLine(
         ? claudeMode(args)
         : codexMode(args)
       : cli === "claude"
-        ? argumentValue(args, `--${which}`)
+        ? argumentValue(args, CLAUDE_FLAGS[which])
         : (overrideValue(args, CODEX_KEYS[which]) ??
           (which === "model"
-            ? (argumentValue(args, "--model") ?? argumentValue(args, "-m"))
+            ? CODEX_MODEL_FLAGS.map((flag) => argumentValue(args, flag)).find(
+                (given) => given !== undefined,
+              )
             : undefined));
   return hasWords(value) ? value.trim() : undefined;
 }
@@ -391,10 +427,10 @@ function codexModeOverrides(id: string): readonly string[] {
   if (mode === undefined)
     throw new Error(`${JSON.stringify(id)} is not one of Codex's modes`);
   return [
-    "-c",
-    `approval_policy=${JSON.stringify(mode.approvalPolicy)}`,
-    "-c",
-    `sandbox_mode=${JSON.stringify(mode.sandbox)}`,
+    CODEX_OVERRIDE,
+    `${CODEX_KEYS.approval}=${JSON.stringify(mode.approvalPolicy)}`,
+    CODEX_OVERRIDE,
+    `${CODEX_KEYS.sandbox}=${JSON.stringify(mode.sandbox)}`,
   ];
 }
 
@@ -417,9 +453,9 @@ export function withCliDefaults(
     return [
       ...args,
       ...(start.advisor === undefined ||
-      argumentValue(args, "--advisor") !== undefined
+      argumentValue(args, CLAUDE_ADVISOR) !== undefined
         ? []
-        : ["--advisor", start.advisor]),
+        : [CLAUDE_ADVISOR, start.advisor]),
       ...SETTING_NAMES.flatMap((which) => {
         const value = start[which];
         return value === undefined ||
@@ -429,12 +465,12 @@ export function withCliDefaults(
       }),
     ];
   }
-  const overrides = (["model", "effort"] as const).flatMap((which) => {
+  const overrides = RUNS_ON.flatMap((which) => {
     if (overrideValue(args, CODEX_KEYS[which]) !== undefined) return [];
     const value = namedOnCommandLine(cli, args, which) ?? start[which];
     return value === undefined
       ? []
-      : ["-c", `${CODEX_KEYS[which]}=${JSON.stringify(value)}`];
+      : [CODEX_OVERRIDE, `${CODEX_KEYS[which]}=${JSON.stringify(value)}`];
   });
   const mode =
     namedOnCommandLine(cli, args, "mode") === undefined
@@ -478,7 +514,7 @@ export function cliDefaultsOf(
 
 /** Where a change of a default is saved, as a person reads it. */
 export function savedIn(cli: CliName): string {
-  return `DevHub の settings.toml の [agents.${cli}]`;
+  return `DevHub の ${SETTINGS_FILE_NAME} の [agents.${cli}]`;
 }
 
 export function claudeStarted(args: readonly string[]): SessionRuns {

@@ -3,10 +3,10 @@
  * can be started with.
  */
 
-import { issueLinksIn } from "../words/agent.js";
+import { TASK_ISSUE } from "../../../../model/tasks.js";
+import { issueLinksIn, checkGivenMeta } from "../words/agent.js";
 import type { WorkspaceId } from "../../../../model/ids.js";
 import { noIssueAction } from "../../../../model/configTables/agentActions.js";
-import { checkGivenMeta } from "../words/agent.js";
 import { mustName } from "../words/start.js";
 import { unnamed } from "../../../../model/startRules.js";
 import type { TellPorts, TellClock, TellAnswer } from "../ports.js";
@@ -14,6 +14,7 @@ import { type TellProfile } from "../../../shell/agentProfiles.js";
 import { type IssueAssignRequest } from "../../../shell/issueAssignments.js";
 import type { VerbTable, TellCall } from "../call.js";
 import type { TellCommand } from "../command.js";
+import { givenFlags } from "../line.js";
 import {
 	refuseSecondAgent,
 	background,
@@ -21,25 +22,29 @@ import {
 	starting,
 	startRecord,
 	takeUp,
+	waitSaid,
 } from "../starts.js";
 import {
+	gitHubItemUrl,
+	itemId,
+	linkedItem,
 	parseGitHubItemUrl,
 	parseGitHubRepositoryUrl,
-	sameRepositoryName,
-	gitHubUrlKey,
 	repositoryUrl,
+	sameRepositoryName,
+	ITEM_URL_FORMS,
+	REPOSITORY_URL_FORM,
 } from "../../../../model/github.js";
 import {
 	trackerBranchProblem,
 	issueActionChoices,
-	NO_ACTION,
 	crossRepository,
 	trackerNote,
 	promptSummary,
 	NO_ACTION_DOES,
 } from "../words/issue.js";
 import { worktreeNameProblems } from "../words/workspace.js";
-import { memberProblem, taskLine, waitSaid } from "../words/task.js";
+import { memberProblem, taskLine } from "../words/task.js";
 import { taskMark, type TaskId } from "../../../../model/orchestrationIds.js";
 import { isCardOf } from "../../../../model/cardTree.js";
 import { ISSUE_LINK_KEY } from "../../../orchestrator/invariant.js";
@@ -53,12 +58,17 @@ import {
 	requiredFollowed,
 } from "../startProfile.js";
 import { codeRepositoryOf } from "../ports.js";
+import { NO_ACTION } from "../../../../model/agentActions.js";
+
+/** What `--root` is. */
+const ROOT_WORKS = "--root はクローンそのもので作業します";
 
 type Ports = Pick<
 	TellPorts,
 	| "issueActions"
 	| "prepareIssue"
 	| "assignIssue"
+	| "closeAgent"
 	| "orchestrator"
 	| "taskStore"
 	| "manageAgent"
@@ -109,10 +119,11 @@ async function assignIssue(
 	const managed = !command.editorOnly && call.startsManaged(command);
 	// The code repository: `--repo`, else the one of the task's Workspace
 	// (`--task`, never the caller's own filled in), else the Issue's own.
-	const item = parseGitHubItemUrl(command.url);
+	const typed = parseGitHubItemUrl(command.url);
+	const item = typed && ports.taskStore.presentItem(typed);
 	if (item === undefined)
 		missing.push(
-			`${command.url} は GitHub の Issue や pull request の URL ではありません`,
+			`${command.url} は GitHub の Issue や pull request の URL ではありません (${ITEM_URL_FORMS})`,
 		);
 	const repoTask = command.task;
 	const repoUrl =
@@ -123,7 +134,7 @@ async function assignIssue(
 		repoUrl === undefined ? undefined : parseGitHubRepositoryUrl(repoUrl);
 	if (repoUrl !== undefined && repository === undefined)
 		missing.push(
-			`--repo には GitHub リポジトリの URL (https://github.com/OWNER/NAME) を渡してください (${JSON.stringify(repoUrl)} ではなく)`,
+			`--repo には GitHub リポジトリの URL (${REPOSITORY_URL_FORM}) を渡してください (${JSON.stringify(repoUrl)} ではなく)`,
 		);
 	// `--workspace`: the person names the clone; it must be one of the
 	// code repository, or it is the wrong place, said so.
@@ -151,20 +162,17 @@ async function assignIssue(
 		command.place !== "root"
 	)
 		missing.push(
-			"--branch <name> か --root を付けてください: --branch NAME は NAME の worktree (なければ作る) で、--root はクローンそのもので作業します (--branch があれば NAME に切り替え、なければそのまま)",
+			`--branch <name> か --root を付けてください: --branch NAME は NAME の worktree (なければ作る) で、${ROOT_WORKS} (--branch があれば NAME に切り替え、なければそのまま)`,
 		);
 	let profile: TellProfile | undefined;
 	let action: string | undefined;
 	if (command.editorOnly) {
 		const extra = [
-			command.profile === undefined ? undefined : "--profile",
-			command.action === undefined ? undefined : "--action",
-			command.meta === undefined ? undefined : "--meta",
-			command.prompt === undefined ? undefined : "--prompt",
-			command.name === undefined ? undefined : "--name",
-			command.managed === undefined ? undefined : "--managed/--unmanaged",
-			command.model === undefined ? undefined : "--model",
-		].filter((flag) => flag !== undefined);
+			...givenFlags(command, ["profile", "action", "meta", "prompt", "name"]),
+			// One field of two flags.
+			...(command.managed === undefined ? [] : ["--managed/--unmanaged"]),
+			...givenFlags(command, ["model"]),
+		];
 		if (extra.length > 0)
 			missing.push(
 				`${extra.join(", ")} はエージェントについてのもので、--editor-only はエージェントを始めません。外してください`,
@@ -195,16 +203,13 @@ async function assignIssue(
 				`${noIssueAction(command.action)}--action は次から選んでください: ${choices}`,
 			);
 		else if (command.action !== NO_ACTION) action = command.action;
-		const told = [
-			action === undefined ? undefined : "--action",
-			command.prompt === undefined ? undefined : "--prompt",
-		].filter((flag) => flag !== undefined);
+		const told = givenFlags({ ...command, action }, ["action", "prompt"]);
 		if (told.length > 0) requiredFollowed(profile, told.join(" と "), missing);
 	}
 	worktreeNameProblems(command.worktreeName, missing);
 	if (command.place === "root" && command.worktreeName !== undefined)
 		missing.push(
-			"--worktree-name は worktree の名前で、--root はクローンそのもので作業します。--worktree-name を外してください",
+			`--worktree-name は worktree の名前で、${ROOT_WORKS}。--worktree-name を外してください`,
 		);
 	for (const one of unnamed(
 		side,
@@ -238,22 +243,18 @@ async function assignIssue(
 		memberProblem(ports.orchestrator.members, given, command.name, missing);
 		// A task's Issue is set when it is made: assign only what it is
 		// for — its Issue, or one of that Issue's pull requests.
-		if (
-			gitHubUrlKey(command.url) !== undefined &&
-			!isCardOf(given, command.url)
-		)
+		if (item !== undefined && !isCardOf(given, item))
 			missing.push(
 				given.issue === undefined
-					? `${taskMark(given.id)} には Issue がありません。タスクの Issue は作るときにだけ決まります。${command.url} のタスクを作り (task new --title … --issue ${command.url})、そこで割り当ててください (作業は task bind で移せます)`
-					: `${taskMark(given.id)} は ${given.issue} のタスクで、${command.url} はその Issue でもその pull request でもありません。タスクの Issue は変わりません。${command.url} の作業は別のタスクにしてください (task new --title … --issue <その Issue>)`,
+					? `${taskMark(given.id)} には Issue がありません (${TASK_ISSUE})。${command.url} のタスクを作り (task new --title … --issue ${command.url})、そこで割り当ててください (作業は task bind で移せます)`
+					: `${taskMark(given.id)} は ${gitHubItemUrl(given.issue)} のタスクで、${command.url} はその Issue でもその pull request でもありません (${TASK_ISSUE})。${command.url} の作業は別のタスクにしてください (task new --title … --issue <その Issue>)`,
 			);
 	}
 	if (
 		managed &&
 		(command.meta ?? []).some(
 			({ key, value }) =>
-				key === ISSUE_LINK_KEY &&
-				gitHubUrlKey(value) !== gitHubUrlKey(command.url),
+				key === ISSUE_LINK_KEY && linkedItem(value) !== (item && itemId(item)),
 		)
 	)
 		missing.push(
@@ -271,7 +272,7 @@ async function assignIssue(
 	// not (a wrong `--repo` or `--branch` is refused here, as it would be
 	// with a free slot): only the agent's start waits for a slot.
 	const request: IssueAssignRequest = {
-		url: command.url,
+		item: typed!,
 		repository: repository!,
 		workspace: named?.id,
 		branch: command.branch,
@@ -298,31 +299,43 @@ async function assignIssue(
 	}
 	// Bound as part of its start (`starting`), before it is made managed
 	// or tagged.
-	const { assigned, task } = await starting(ports, target, async (context) => {
-		const assigned = await ports.assignIssue(request, prepared, context);
-		const task =
-			assigned.agentId === undefined || target === undefined
-				? undefined
-				: ports.orchestrator.board.taskRef(
-						ports.orchestrator.tasks.bindTask(target.id, assigned.agentId),
-					);
-		if (assigned.agentId !== undefined)
-			await takeUp(
-				ports,
-				assigned.agentId,
-				managed,
-				command.meta ?? [],
-				startRecord(ports, call, "started"),
+	const { assigned, task } = await starting(
+		ports,
+		target,
+		async (context, bind) => {
+			const assigned = await ports.assignIssue(
+				request,
+				prepared,
+				context,
+				call.caller?.asker?.held,
 			);
-		return { assigned, task };
-	});
+			const made = assigned.agentId;
+			const task =
+				made === undefined || target === undefined
+					? undefined
+					: ports.orchestrator.board.taskRef(
+							await bind(made, () =>
+								ports.orchestrator.tasks.bindTask(target.id, made),
+							),
+						);
+			if (assigned.agentId !== undefined)
+				await takeUp(
+					ports,
+					assigned.agentId,
+					managed,
+					command.meta ?? [],
+					startRecord(ports, call, "started"),
+				);
+			return { assigned, task };
+		},
+	);
 	const workspace = ports
 		.workspaces()
 		.find((each) => each.id === assigned.workspaceId);
 	// A tracker's Issue: the member is told where the code and the PR go.
 	const code = workspace?.repository?.repositoryUrl;
-	const tracker = crossRepository(command.url, code)
-		? trackerNote(command.url, code!)
+	const tracker = crossRepository(item!, code)
+		? trackerNote(item!, code!)
 		: undefined;
 	if (assigned.agentId !== undefined) {
 		const leader =
@@ -337,7 +350,7 @@ async function assignIssue(
 					? undefined
 					: call.bySpeaker(tracker, assigned.agentId);
 		if (leader !== undefined && turnReadable(profile!))
-			ports.queueText(assigned.agentId, leader);
+			ports.queueText({ agentId: assigned.agentId, text: leader });
 	}
 	// Only the note is left for one that is never told anything: a start
 	// with words of its own was refused before (`requiredFollowed`).

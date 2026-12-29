@@ -28,13 +28,16 @@
  *   most its addressees plus the budget, unless the person continues.
  */
 
-import { isWhole } from "./jsonValue.js";
+import type { TextSpan } from "./textParts.js";
+import { withoutPunctuation } from "./cutText.js";
+import type { AgentProfileKind } from "./agentProfile.js";
+import { isWhole } from "./wholeNumber.js";
 import type { AgentId } from "./ids.js";
 import type { DistributiveOmit } from "./distributiveOmit.js";
-import { injected } from "./injectedTexts.js";
+import { injected, EVERYONE_HANDLE, groupRange } from "./injectedTexts.js";
 import { Refusal } from "./refusal.js";
 
-const NO_FLOOR_ASKED = "no 指名 is held";
+const NO_FLOOR_ASKED = "保留中の指名はありません。何も変えていません。";
 
 export const GROUP_IS_EMPTY = "グループにメンバーがいません";
 
@@ -46,21 +49,16 @@ export interface GroupMember {
   /** Unique in the group, no spaces: what `@` and `group ask` name. */
   readonly handle: string;
   /** Its CLI (`claude`, `codex`), for the rules' list. */
-  readonly kind: string;
+  readonly kind: AgentProfileKind;
   /** The first log entry not said to it yet (1: nothing said yet). */
   readonly cursor: number;
-  /** The context (`contextKey`) it was last given the group's rules in. */
+  /** The context (`contextText`) it was last given the group's rules in. */
   readonly rulesIn?: string;
 }
 
-/** What `@` names every member by; no member's handle. */
-export const EVERYONE_HANDLE = "全員";
-
 /** One line of the log; `n` counts from 1. */
-export type GroupEntry =
+export type GroupEntry = { readonly n: number; readonly at: number } & (
   | {
-      readonly n: number;
-      readonly at: number;
       readonly kind: "person";
       readonly text: string;
       /** Who answers, by handle, in answering order. Empty: nobody was mentioned. */
@@ -69,8 +67,6 @@ export type GroupEntry =
       readonly drawn: boolean;
     }
   | {
-      readonly n: number;
-      readonly at: number;
       /** A member's 発言: its group turn's final text. */
       readonly kind: "said";
       readonly agentId: AgentId;
@@ -81,12 +77,11 @@ export type GroupEntry =
       readonly asked: readonly string[];
     }
   | {
-      readonly n: number;
-      readonly at: number;
       /** DevHub's note: held, failed, skipped, joined, left. */
       readonly kind: "note";
       readonly text: string;
-    };
+    }
+);
 
 /** Why a turn is due: the person's message `n`, or a member's 指名. */
 export type GroupWhy =
@@ -105,10 +100,10 @@ export interface GroupHeld {
   readonly by: string;
 }
 
+export const FLOOR_STAGES = ["queued", "written"] as const;
+
 /** The group turn handed out: at most one. */
-export interface GroupFloor {
-  readonly agentId: AgentId;
-  readonly why: GroupWhy;
+export interface GroupFloor extends GroupDue {
   /** The round it was handed out in. */
   readonly round: number;
   /** The last log entry its message carries. */
@@ -118,7 +113,7 @@ export interface GroupFloor {
    * at work, or settling); `written`: in its conversation, its turn read
    * from there.
    */
-  readonly stage: "queued" | "written";
+  readonly stage: (typeof FLOOR_STAGES)[number];
   /** The conversation's `written` after the message (absent: read after a restart). */
   readonly receipt?: number;
   /** Its `group ask`s so far, in order: queued (budget taken) or held. */
@@ -177,22 +172,16 @@ export type GroupInput =
   | { readonly kind: "skip" }
   | { readonly kind: "continue"; readonly by: number }
   | { readonly kind: "stop" }
-  | {
+  | (Pick<GroupMember, "agentId" | "handle"> & {
       readonly kind: "join";
-      readonly agentId: AgentId;
-      readonly handle: string;
-      readonly cli: string;
-    }
+      readonly cli: GroupMember["kind"];
+    })
   | {
       readonly kind: "leave";
       readonly agentId: AgentId;
       readonly reason: string;
     }
-  | {
-      readonly kind: "rename";
-      readonly agentId: AgentId;
-      readonly handle: string;
-    }
+  | (Pick<GroupMember, "agentId" | "handle"> & { readonly kind: "rename" })
   | { readonly kind: "budget"; readonly budget: number }
   /** DevHub's note on something outside the steps: a send refused. */
   | { readonly kind: "note"; readonly text: string };
@@ -213,6 +202,10 @@ export interface GroupStep {
 export class GroupRefused extends Refusal {
   override readonly name = "GroupRefused";
 }
+
+/** `group ask` of one that is in no group. */
+export const NOT_A_MEMBER =
+  "あなたはグループのメンバーではないため、group ask は使えません (次の番を頼めるのはメンバーだけです)。誰も指名していません。メンバーに加えられるのはマスターだけです。加わるには、マスターに「ワークスペースのグループのタブで、私をメンバーに加えてください」と頼み、加わってからもう一度実行してください。";
 
 export function emptyGroup(budget: number): GroupState {
   return {
@@ -235,10 +228,12 @@ export function handleOf(
 
 /** Whether `handle` can name a member: one word, no `@`. */
 export function handleProblem(handle: string): string | undefined {
-  if (handle.length === 0) return "a handle is not empty";
-  if (/[\s@]/u.test(handle)) return `"${handle}" has a space or an @ in it`;
+  if (handle.length === 0)
+    return "ハンドルが空です。1 文字以上で付けてください。";
+  if (/[\s@]/u.test(handle))
+    return `「${handle}」には空白か @ が入っています。どちらも入れずに付けてください。`;
   if (handle === EVERYONE_HANDLE)
-    return `@${EVERYONE_HANDLE} names every member`;
+    return `@${EVERYONE_HANDLE} は全員を指す名前です。別のハンドルを付けてください。`;
   return undefined;
 }
 
@@ -252,8 +247,6 @@ export function handleFor(name: string, taken: readonly string[]): string {
   }
 }
 
-const PUNCTUATION = ".,:;!?、。，．：；！？)）」』";
-const TRAILING = new RegExp(`[${PUNCTUATION}]+$`, "u");
 const FROM_PUNCTUATION = /[,:;!?、。，．：；！？（）()「」『』].*$/u;
 
 /**
@@ -275,7 +268,7 @@ export function mentionsIn(
   const unknown: string[] = [];
   for (const match of text.matchAll(/(?:^|\s)@([^\s@]+)/gu)) {
     // As written first: a handle may itself hold punctuation.
-    const trimmed = match[1]!.replace(TRAILING, "");
+    const trimmed = withoutPunctuation(match[1]!);
     const cut = trimmed.replace(FROM_PUNCTUATION, "");
     const readings = [match[1]!, trimmed, cut];
     if (trimmed === "") continue;
@@ -295,14 +288,15 @@ export function mentionsIn(
   return { agentIds, everyone, unknown };
 }
 
-/** The mention (`mentionsIn`) being typed at `caret`, if any: where it starts and what is typed. */
+/** The mention (`mentionsIn`) being typed, if any, which ends at `caret`: where it starts and what is typed. */
 export function mentionBeingTyped(
   text: string,
   caret: number,
-): { readonly start: number; readonly typed: string } | undefined {
+): (TextSpan & { readonly typed: string }) | undefined {
   const match = /(?:^|\s)@([^\s@]*)$/u.exec(text.slice(0, caret));
-  if (match === null) return undefined;
-  return { start: caret - match[1]!.length - 1, typed: match[1]! };
+  if (match === null || /^\S/u.test(text.slice(caret))) return undefined;
+  const typed = match[1]!;
+  return { start: caret - typed.length - 1, end: caret, typed };
 }
 
 /** Whose 発言, or the person's message, an entry is, as one line's speaker. */
@@ -327,7 +321,7 @@ function speaker(entry: GroupEntry, reader: GroupMember | undefined): string {
 }
 
 const noFloorOf = (agentId: AgentId) =>
-  `${agentId} does not hold the group's floor`;
+  `エージェント ${agentId} は、いまグループの番を持っていません。`;
 
 /**
  * The message the floor's turn starts with, for `agentId`: the group's
@@ -364,7 +358,7 @@ export function catchUp(
     );
   // The range is DevHub's, not the text's: a restart reads it back.
   lines.push(
-    `[グループ #${String(from)}–#${String(to)}] ${injected("group_header")}`,
+    `${groupRange(String(from), String(to))} ${injected("group_header")}`,
     "",
   );
   for (const entry of entries)
@@ -386,11 +380,16 @@ export function catchUp(
   return lines.join("\n");
 }
 
+const RANGE = new RegExp(
+  groupRange("(\\d+)", "(\\d+)").replace(/[[\]]/gu, "\\$&"),
+  "u",
+);
+
 /** The range a group message's header carries (`group_header`'s `#FROM–#TO`), read back. */
 export function headerRange(
   text: string,
 ): { readonly from: number; readonly to: number } | undefined {
-  const match = /\[グループ #(\d+)–#(\d+)\]/u.exec(text);
+  const match = RANGE.exec(text);
   if (match === null) return undefined;
   return { from: Number(match[1]), to: Number(match[2]) };
 }
@@ -483,16 +482,21 @@ class Run {
         return this.note(input.text);
       case "budget":
         if (!isWhole(input.budget, 0))
-          throw new GroupRefused("the budget is a whole number, 0 or more");
+          throw new GroupRefused(
+            "ラウンドの予算は 0 以上の整数にしてください。何も変えていません。",
+          );
         this.state = { ...this.state, budget: input.budget };
         return;
     }
   }
 
   person(text: string, order: readonly AgentId[], drawn: boolean): void {
-    if (text.trim() === "") throw new GroupRefused("the message is empty");
+    if (text.trim() === "")
+      throw new GroupRefused("メッセージが空です。何も送っていません。");
     if (new Set(order).size !== order.length)
-      throw new GroupRefused("a member answers a message once");
+      throw new GroupRefused(
+        "同じメンバーが宛先に 2 回入っています。1 回だけにしてください。何も送っていません。",
+      );
     for (const agentId of order) this.memberOf(agentId);
     // To nobody: said, and whatever goes on goes on.
     if (order.length === 0) {
@@ -542,10 +546,7 @@ class Run {
 
   ask(by: AgentId | undefined, handles: readonly string[]): void {
     const caller = by === undefined ? undefined : this.member(by);
-    if (caller === undefined)
-      throw new GroupRefused(
-        "you are not a member of this Workspace's group: only its members hand the floor over.",
-      );
+    if (caller === undefined) throw new GroupRefused(NOT_A_MEMBER);
     const floor = this.state.floor;
     if (
       floor === undefined ||
@@ -553,22 +554,22 @@ class Run {
       floor.stage !== "written"
     )
       throw new GroupRefused(
-        "グループの番の中でだけ使えます: group ask works only during your own group turn (the turn a group message started).",
+        `group ask は、自分のグループの番の中でだけ使えます (「${groupRange("…", "…")}」で始まるメッセージを受け取ったターン)。誰も指名していません。`,
       );
     if (handles.length === 0)
       throw new GroupRefused(
-        "name the member(s) to ask: group ask <handle>...",
+        "指名するメンバーのハンドルがありません。1 つ以上付けてください。誰も指名していません。",
       );
     const named: GroupMember[] = [];
     for (const handle of handles) {
       const member = this.state.members.find((one) => one.handle === handle);
       if (member === undefined)
         throw new GroupRefused(
-          `${handle} is not a member of the group (members: ${this.state.members.map((one) => one.handle).join(", ")}).`,
+          `${handle} はこのグループのメンバーではありません (メンバー: ${this.state.members.map((one) => one.handle).join(", ")})。誰も指名していません。`,
         );
       if (member.agentId === caller.agentId)
         throw new GroupRefused(
-          "you cannot ask yourself: your turn's final text is your 発言.",
+          "自分は指名できません。このターンの最後のテキストが、あなたの発言になります。誰も指名していません。",
         );
       if (!named.includes(member)) named.push(member);
     }
@@ -582,32 +583,32 @@ class Run {
     let left = this.state.round.left;
     for (const member of named) {
       const held = (why: string) =>
-        `held: ${why}. The person decides whether ${member.handle} speaks`;
+        `保留: ${why}。${member.handle} が発言するかはマスターが決めます。`;
       const due =
         this.state.queue.some((one) => one.agentId === member.agentId) ||
         asked.some((one) => one.agentId === member.agentId && !one.held);
       if (due) {
         lines.push(
-          `${member.handle} is already due this round: it will see your reply`,
+          `${member.handle} の番は、このラウンドにもうあります。あなたの発言はその番に届きます。`,
         );
         continue;
       }
       if (floor.round !== this.state.round.id) {
         asked = [...asked, { agentId: member.agentId, held: true }];
-        lines.push(held("the person wrote since your turn began"));
+        lines.push(held("あなたの番が始まったあとに、マスターが発言しました"));
         continue;
       }
       if (left > 0) {
         left -= 1;
         asked = [...asked, { agentId: member.agentId, held: false }];
         lines.push(
-          `queued: ${member.handle} speaks after your turn (${String(left)} of the round's budget left)`,
+          `予約: ${member.handle} はあなたの番のあとに発言します (ラウンドの予算の残り ${String(left)})。`,
         );
         continue;
       }
       if (!asked.some((one) => one.agentId === member.agentId))
         asked = [...asked, { agentId: member.agentId, held: true }];
-      lines.push(held("this round's budget is used"));
+      lines.push(held("このラウンドの予算を使い切りました"));
     }
     this.state = {
       ...this.state,
@@ -716,10 +717,12 @@ class Run {
   skip(): void {
     const floor = this.state.floor;
     if (floor === undefined)
-      throw new GroupRefused("no member holds the floor");
+      throw new GroupRefused(
+        "いまは誰の番でもありません。何も変えていません。",
+      );
     if (floor.stage !== "queued")
       throw new GroupRefused(
-        `${this.handle(floor.agentId)} is already answering: its turn cannot be skipped (stop it in its pane)`,
+        `${this.handle(floor.agentId)} はもう答えているので、番を飛ばせません。止めるなら、そのエージェントのペーンで止めてください。`,
       );
     this.withdraw = floor;
     this.dropFloor(
@@ -730,7 +733,9 @@ class Run {
 
   continueHeld(by: number): void {
     if (!isWhole(by, 1))
-      throw new GroupRefused("continue by a whole number, 1 or more");
+      throw new GroupRefused(
+        "続ける数は 1 以上の整数にしてください。何も変えていません。",
+      );
     if (this.state.held.length === 0) throw new GroupRefused(NO_FLOOR_ASKED);
     let left = this.state.round.left + by;
     const queue = [...this.state.queue];
@@ -762,9 +767,9 @@ class Run {
     this.note(`マスターが保留中の指名を打ち切りました (${gone.join(", ")})。`);
   }
 
-  join(agentId: AgentId, handle: string, cli: string): void {
+  join(agentId: AgentId, handle: string, cli: AgentProfileKind): void {
     if (this.member(agentId) !== undefined)
-      throw new GroupRefused(`${handle} is in the group already`);
+      throw new GroupRefused(`${handle} はもうグループにいます。`);
     this.checkHandle(handle);
     this.state = {
       ...this.state,
@@ -780,10 +785,13 @@ class Run {
   memberOf(agentId: AgentId): GroupMember {
     const member = this.member(agentId);
     if (member === undefined)
-      throw new GroupRefused(`${agentId} is not a member of the group`);
+      throw new GroupRefused(
+        `エージェント ${agentId} はこのグループのメンバーではありません。何も変えていません。`,
+      );
     return member;
   }
 
+  /** Out of all that names a member: whom the floor's turn has asked, too. */
   leave(agentId: AgentId, why: string): void {
     const member = this.memberOf(agentId);
     const floor = this.state.floor;
@@ -794,11 +802,18 @@ class Run {
         `${member.handle} の番は終わりませんでした: ${why}`,
       );
     }
+    const others = <T extends { readonly agentId: AgentId }>(
+      all: readonly T[],
+    ): readonly T[] => all.filter((one) => one.agentId !== agentId);
+    const left = this.state.floor;
     this.state = {
       ...this.state,
-      members: this.state.members.filter((one) => one.agentId !== agentId),
-      queue: this.state.queue.filter((due) => due.agentId !== agentId),
-      held: this.state.held.filter((one) => one.agentId !== agentId),
+      members: others(this.state.members),
+      queue: others(this.state.queue),
+      held: others(this.state.held),
+      ...(left === undefined
+        ? {}
+        : { floor: { ...left, asked: others(left.asked) } }),
     };
     this.note(`${member.handle} がグループを抜けました (${why})。`);
   }
@@ -807,19 +822,20 @@ class Run {
     const member = this.memberOf(agentId);
     if (member.handle === handle) return;
     this.checkHandle(handle);
+    const by = (one: string) => (one === member.handle ? handle : one);
+    const renamed = <T extends GroupDue>(due: T): T =>
+      due.why.kind === "ask"
+        ? { ...due, why: { kind: "ask", by: by(due.why.by) } }
+        : due;
+    const { floor } = this.state;
     this.state = {
       ...this.state,
       members: this.state.members.map((one) =>
         one.agentId === agentId ? { ...one, handle } : one,
       ),
-      held: this.state.held.map((one) =>
-        one.by === member.handle ? { ...one, by: handle } : one,
-      ),
-      queue: this.state.queue.map((due) =>
-        due.why.kind === "ask" && due.why.by === member.handle
-          ? { ...due, why: { kind: "ask", by: handle } }
-          : due,
-      ),
+      held: this.state.held.map((one) => ({ ...one, by: by(one.by) })),
+      queue: this.state.queue.map(renamed),
+      ...(floor === undefined ? {} : { floor: renamed(floor) }),
     };
     this.note(`${member.handle} のハンドルを ${handle} に変えました。`);
   }
@@ -828,7 +844,9 @@ class Run {
     const problem = handleProblem(handle);
     if (problem !== undefined) throw new GroupRefused(problem);
     if (this.state.members.some((one) => one.handle === handle))
-      throw new GroupRefused(`the handle ${handle} is taken`);
+      throw new GroupRefused(
+        `ハンドル ${handle} は、ほかのメンバーが使っています。別のハンドルを付けてください。`,
+      );
   }
 
   floorOf(agentId: AgentId): GroupFloor {

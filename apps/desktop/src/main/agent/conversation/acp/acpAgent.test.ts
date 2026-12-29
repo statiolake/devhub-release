@@ -11,7 +11,7 @@ import { until } from "../conversation.testKit.js";
 import { anAgentId } from "../../../../model/ids.testKit.js";
 import { conversationWith } from "../ports.testKit.js";
 import type { ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -23,11 +23,7 @@ import type {
 import { LocalRuntime } from "../../../runtime/local.js";
 import type { AgentConversation } from "../conversation.js";
 import { hostOn } from "../conversationHost.js";
-import {
-	agentStateDirectory,
-	guiAgentCli,
-	hostSessionCommand,
-} from "../hostCommand.js";
+import { agentStateDirectory, guiAgentCli } from "../hostCommand.js";
 import {
 	reapHostGroups,
 	spawnHostGroup,
@@ -35,15 +31,16 @@ import {
 } from "../hostGroups.testKit.js";
 import type { GoalJudge } from "../goalKeeper.js";
 import { HostLink } from "../hostLink.js";
-import { AcpAdapter } from "./adapter.js";
 import { noticeAccount } from "../noticeAccount.testKit.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 import { idle } from "../conversation.testKit.js";
+import { acpAdapter } from "./adapter.testKit.js";
+import {
+	scratchHome,
+	removeScratch,
+	hostedCli,
+} from "../hostedAgent.testKit.js";
 
-/** The gitignored scratch root; never the OS temp directory. */
-const SCRATCH_ROOT = fileURLToPath(
-	new URL("../../../../../../../.spike/", import.meta.url),
-);
 const FAKE_ACP_AGENT = fileURLToPath(
 	new URL(
 		"../../../../../test/fixtures/agent-conversation/fake-acp-agent.mjs",
@@ -51,15 +48,12 @@ const FAKE_ACP_AGENT = fileURLToPath(
 	),
 );
 
-const scratch: string[] = [];
 const conversations: AgentConversation[] = [];
 
 afterEach(async () => {
 	for (const conversation of conversations.splice(0)) await conversation.stop();
 	reapHostGroups();
-	for (const directory of scratch.splice(0)) {
-		rmSync(directory, { recursive: true, force: true });
-	}
+	removeScratch();
 });
 
 /** An `acp` profile, as `[[agent_profiles]]` declares one: a command and its arguments. */
@@ -85,9 +79,7 @@ function start(
 	env: Readonly<Record<string, string>> = {},
 	judge?: GoalJudge,
 ): Started {
-	mkdirSync(SCRATCH_ROOT, { recursive: true });
-	const home = mkdtempSync(join(SCRATCH_ROOT, "devhub-acp-"));
-	scratch.push(home);
+	const home = scratchHome("devhub-acp-");
 	const workspace = join(home, "workspace");
 	const outside = join(home, "outside");
 	mkdirSync(workspace);
@@ -98,10 +90,7 @@ function start(
 		anAgentId("00000000-0000-4000-8000-0000000000a1"),
 	);
 	mkdirSync(directory, { recursive: true });
-	const command = hostSessionCommand(
-		directory,
-		guiAgentCli(profile, { env: {} }),
-	);
+	const command = hostedCli(directory, profile);
 	const host = spawnHostGroup(command.file, command.args, {
 		cwd: workspace,
 		env: { ...process.env, ...env },
@@ -112,12 +101,7 @@ function start(
 			(session) => guiAgentCli(profile, { env: {} }, session),
 			noHostInPlace,
 		),
-		adapter: new AcpAdapter({
-			clientVersion: "0.1.0",
-			cwd: workspace,
-			resumeSessionId: undefined,
-			kind: "acp",
-		}),
+		adapter: acpAdapter("acp", { cwd: workspace }),
 		judge,
 	});
 	conversations.push(conversation);

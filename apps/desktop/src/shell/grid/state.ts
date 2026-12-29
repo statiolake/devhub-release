@@ -9,6 +9,7 @@
  * `GridChanges`.
  */
 
+import type { EngineColors } from "../../ipc/terminalControl";
 import type { StrokeKind } from "./strokes";
 
 /** A cell's style: its lines (`StrokeKind`) and the rest. Colours are 24-bit RGB. */
@@ -33,9 +34,7 @@ export interface Grid {
 }
 
 /** The colours of a cell that names none. */
-export interface DefaultColours {
-  readonly foreground: number;
-  readonly background: number;
+export interface DefaultColours extends Omit<EngineColors, "palette"> {
   readonly special: number;
 }
 

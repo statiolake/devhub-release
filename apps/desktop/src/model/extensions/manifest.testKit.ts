@@ -60,3 +60,14 @@ export function valid(value: unknown): ExtensionManifest {
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Draft = Record<string, any>;
+
+/** The sample extension's `manifest.json`: a test names what its case is about. */
+export const manifestText = (over: Readonly<Record<string, unknown>>): string =>
+  JSON.stringify({
+    name: "sample",
+    title: "Sample",
+    version: "1.0.0",
+    apiVersion: 5,
+    activation: [],
+    ...over,
+  });

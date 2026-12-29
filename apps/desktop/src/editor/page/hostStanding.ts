@@ -10,11 +10,12 @@ import { UNTRUSTED_WORD } from "../../model/trust";
 import {
   takesLanguage,
   type LspStanding,
+  SERVERS_GIVE,
 } from "../../model/languageServerStanding";
 import { failureText } from "../../model/failure";
 import { knownServerFor } from "../../model/knownLanguageServers";
 import type { LspInfoView, LspServerRow } from "../core/context";
-import type { ServersAway } from "../core/languageFeatures";
+import { NO_SERVERS_AWAY, type ServersAway } from "../core/languageFeatures";
 import {
   LSP_SERVERS_TIMEOUT_MS,
   RPC_ERRORS,
@@ -26,12 +27,12 @@ import {
   rolesText,
 } from "../../ipc/extensionHost";
 import type { HostDocument } from "./hosts";
-import type { UntrustedStatus } from "./frames";
+import type { StatusNote, UntrustedStatus } from "./frames";
 import type { Notice } from "../../model/notice";
 
 /**
  * What the page says when host `name` will not say its servers (its
- * `lsp/servers` failed): that the Workspace has no language servers, why
+ * `lsp/servers` failed): that its servers are not known, so unused (another host's may serve), why
  * in the person's terms, and the one thing that starts its hosts again.
  * The peer's name and its own words are `technical`.
  */
@@ -40,12 +41,12 @@ export function serversUnsaid(name: string, failure: unknown): Notice {
   const timedOut =
     failure instanceof RpcError && failure.code === RPC_ERRORS.timedOut;
   return {
-    summary: "このワークスペースでは言語サーバーが動いていません。",
+    summary: "拡張機能のホストから言語サーバーの一覧を受け取れませんでした。",
     detail: `拡張機能のホストが${
       timedOut
         ? ` ${limitLength(LSP_SERVERS_TIMEOUT_MS)}待っても言語サーバーを知らせなかった`
         : " DevHub から言語サーバーの設定を受け取れなかった"
-    }ため、補完や定義へのジャンプは使えません。DevHub を再起動すると、ホストを起動し直してもう一度用意します。`,
+    }ため、そのホストの言語サーバーによる${SERVERS_GIVE}は使えません。DevHub を再起動すると、ホストを起動し直してもう一度用意します。`,
     technical: `${name}: lsp/servers failed: ${words}`,
   };
 }
@@ -54,6 +55,8 @@ export function serversUnsaid(name: string, failure: unknown): Notice {
 export interface HostConnection {
   readonly key: string;
   readonly ui: boolean;
+  /** It runs where the toolchain is, and reads its paths (`FileRef.on`). */
+  readonly toolchain: boolean;
   /** Its servers, once it has said them. */
   servers: readonly LspServerInfo[] | undefined;
   /** What keeps servers from it (`LspServers.problems`). */
@@ -66,7 +69,8 @@ export interface HostConnection {
 
 /**
  * How one server stands for the buffer, as its status item shows it: an
- * icon, never words (`docs/design-language.md`, "Status bar").
+ * icon, never words (`docs/design-language.md`, "Status bar"). The worst
+ * first, for the one item that stands for many servers.
  *
  * - `serving`: it serves the buffer;
  * - `busy`: starting, stopping, being installed, or at work (`$/progress`);
@@ -76,7 +80,14 @@ export interface HostConnection {
  *   very long), or its part warns;
  * - `error`: it failed, or its part says an error.
  */
-export type ServerItemState = "serving" | "busy" | "off" | "warning" | "error";
+export const SERVER_ITEM_STATES = [
+  "error",
+  "warning",
+  "busy",
+  "off",
+  "serving",
+] as const;
+export type ServerItemState = (typeof SERVER_ITEM_STATES)[number];
 
 /** One server's status item: its name and state; the rest is its tooltip and what it opens. */
 export interface ServerItem {
@@ -107,7 +118,7 @@ export interface HostsStatus {
     /** Something keeps servers away until somebody acts (a setting refused): the language item warns. */
     readonly problems: boolean;
   };
-  readonly hosts?: { readonly label: string; readonly detail: string };
+  readonly hosts?: StatusNote;
   /** A server of the buffer waits for the trust of a folder that is not the Workspace's own. */
   readonly waits?: UntrustedStatus;
   /** The language has no server, and this is the one DevHub can add (`:lsp add`). */
@@ -234,7 +245,7 @@ export class HostStanding {
    */
   away(doc: number): ServersAway | undefined {
     const document = this.#hosts.document(doc);
-    if (document === undefined) return { coming: [], down: [], untrusted: [] };
+    if (document === undefined) return NO_SERVERS_AWAY;
     const view = this.view(doc, document.language);
     if (none(view)) return undefined;
     const servers = view.rows.filter((row) => row.forLanguage);
@@ -252,6 +263,7 @@ export class HostStanding {
         (row) =>
           row.late === true ||
           row.state === "failed" ||
+          row.state === "stopping" ||
           row.state === "stopped",
       ),
       untrusted: named(({ state }) => state === "untrusted"),
@@ -267,7 +279,7 @@ export class HostStanding {
     const view = this.view(doc, language, unsent);
     const servers = view.rows.filter((row) => row.forLanguage);
     const lost = [...this.#hosts.states.values()].filter(
-      (one) => one.state === "disconnected" || one.state === "down",
+      (one) => !HOST_COMES[one.state],
     );
     const statuses = new Map<string, LspServerStatus>();
     const working = new Set<string>();
@@ -359,16 +371,12 @@ export function workspaceFirst<C extends HostConnection>(
 
 /** Whether a server of `connection` takes the document. */
 export function wants(
-  connection: Pick<HostConnection, "key" | "servers">,
+  connection: Pick<HostConnection, "toolchain" | "servers">,
   doc: HostDocument,
 ): boolean {
   // A container file is the toolchain's alone: a host on the
   // machine would read its path as the machine's.
-  if (
-    doc.file.on === "toolchain" &&
-    !connection.key.split("+").includes("toolchain")
-  )
-    return false;
+  if (doc.file.on === "toolchain" && !connection.toolchain) return false;
   return (connection.servers ?? []).some((server) =>
     takesLanguage(server, doc.language),
   );

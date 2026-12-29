@@ -22,51 +22,46 @@
  * `n` `N`, draw again.
  */
 
+import type { CommandContext } from "../context";
 import { firstHolding } from "../../../model/firstHolding";
 import type { SearchKind } from "../cmdline";
-import type { LineSpan } from "../lineSpans";
+import { allLines, type LineSpan } from "../lineSpans";
 import type { Lines, TextBuffer } from "../buffer";
 import type { ExecutorServices } from "../services";
-import type { View } from "../view";
-import type {
-  HighlightKind,
-  OptionRef,
-  OptionValue,
-  Pos,
-  Range,
-  StateRef,
-} from "../context";
+import type { View, WindowView } from "../view";
+import type { ChangeContext, Pos, Range } from "../context";
 import { wrapscan } from "../options/search";
 import { hlsearch, incsearch } from "../options/hlsearch";
 import { defineAction, defineEx, defineHook, defineState } from "../registry";
-import { comparePos, range, rangeStart } from "../types";
+import { comparePos, posEquals, rangeStart } from "../types";
 import {
   findMatch,
   lastSearch,
   matchesIn,
-  regexError,
-  matchCaseFor,
+  typedCount,
+  casedFor,
+  patternShown,
   splitSearchOffset,
   type SearchCount,
   type TypedCount,
   type LastSearch,
-  type Match,
   isSearchable,
+  type CasedPattern,
 } from "../search";
 
-/** What the highlights read and draw on: every command context has it. */
-export interface HighlightHost {
+/**
+ * What the highlights read and draw on: every command context has it. With
+ * `set`, a direct draw tells the hook to draw again next time.
+ */
+export interface HighlightHost
+  extends Pick<CommandContext, "option" | "get">,
+    Partial<Pick<CommandContext, "set">> {
   readonly buffer: Lines & Pick<TextBuffer, "id" | "getVersionId">;
   readonly view: Pick<
     View,
     "visibleViewLines" | "viewLineCount" | "viewLineRange"
-  > & {
-    setHighlights(kind: HighlightKind, ranges: readonly Range[]): void;
-  };
-  option<T extends OptionValue>(ref: OptionRef<T>): T;
-  get<T>(ref: StateRef<T>): T;
-  /** With it, a direct draw tells the hook to draw again next time. */
-  set?<T>(ref: StateRef<T>, value: T): void;
+  > &
+    Pick<WindowView, "setHighlights">;
 }
 
 /** What the highlights of `buffer` in `view` read and draw on, outside a command: its engine's own. */
@@ -97,13 +92,23 @@ export const switchedOff = defineState<LastSearch | undefined>({
   init: () => undefined,
 });
 
-/** Every match of `pattern` in the buffer, in order, none overlapping and none empty. `pattern` must compile. */
-export function allMatches(
-  lines: Lines,
-  pattern: string,
-  matchCase: boolean,
-): Match[] {
-  return matchesIn(lines, pattern, matchCase, 1, lines.getLineCount());
+/** The last search while it is on: `:noh` or `CTRL-L` did not switch it off, and its pattern compiles. */
+function searchOn(host: Pick<HighlightHost, "get">): LastSearch | undefined {
+  const last = host.get(lastSearch);
+  return last === undefined ||
+    host.get(switchedOff) === last ||
+    !isSearchable(last.pattern)
+    ? undefined
+    : last;
+}
+
+/** The search `editor.highlight_search` draws, none while the option is off. */
+const searchDrawn = (host: HighlightHost): LastSearch | undefined =>
+  host.option(hlsearch) ? searchOn(host) : undefined;
+
+/** Every match of `search` in the buffer, in order, none overlapping and none empty. Its pattern must compile. */
+export function allMatches(lines: Lines, search: CasedPattern): Range[] {
+  return matchesIn(lines, search, allLines(lines));
 }
 
 /** The model lines on screen in the window. */
@@ -130,10 +135,6 @@ export function shownLines(view: HighlightHost["view"]): LineSpan {
   };
 }
 
-function rangeOf(match: Match): Range {
-  return range(match.start, match.end);
-}
-
 /**
  * The ranges `editor.highlight_search` draws: every match of the last search on `lines`
  * (the lines shown, `shownLines`, by default), or none when the option is
@@ -144,17 +145,9 @@ export function searchHighlights(
   host: HighlightHost,
   lines: LineSpan = shownLines(host.view),
 ): Range[] {
-  const last = host.get(lastSearch);
-  if (!host.option(hlsearch) || last === undefined) return [];
-  if (host.get(switchedOff) === last) return [];
-  if (!isSearchable(last.pattern)) return [];
-  return matchesIn(
-    host.buffer,
-    last.pattern,
-    matchCaseFor(host, last),
-    lines.start,
-    lines.end,
-  ).map(rangeOf);
+  const last = searchDrawn(host);
+  if (last === undefined) return [];
+  return matchesIn(host.buffer, casedFor(host, last), lines);
 }
 
 /** What the `"search"` highlights were drawn for last (`drawnFor`) and on which lines, or `undefined` when unknown. */
@@ -168,17 +161,12 @@ const drawn = defineState<
 
 /** What `editor.highlight_search` would draw depends on, as one key (the lines aside). */
 function drawnFor(host: HighlightHost): string {
-  const last = host.get(lastSearch);
-  const on =
-    host.option(hlsearch) &&
-    last !== undefined &&
-    host.get(switchedOff) !== last;
-  if (!on) return "off";
+  const last = searchDrawn(host);
+  if (last === undefined) return "off";
   return JSON.stringify([
     host.buffer.id,
     host.buffer.getVersionId(),
-    last.pattern,
-    matchCaseFor(host, last),
+    casedFor(host, last),
   ]);
 }
 
@@ -222,15 +210,13 @@ export function followScroll(host: HighlightHost): void {
 /** The match `<CR>` would go to from `from`. */
 const searched = (
   host: Pick<HighlightHost, "buffer" | "option">,
-  pattern: string,
-  matchCase: boolean,
+  search: CasedPattern,
   from: Pos,
   delimiter: SearchKind,
 ) =>
   findMatch(
     host.buffer,
-    pattern,
-    matchCase,
+    search,
     from,
     delimiter === "?",
     host.option(wrapscan),
@@ -251,11 +237,11 @@ export function incsearchPreview(
 ): { current: Range; all: Range[] } | undefined {
   const { pattern } = splitSearchOffset(text, delimiter);
   if (!isSearchable(pattern)) return undefined;
-  const matchCase = matchCaseFor(host, { pattern });
-  const found = searched(host, pattern, matchCase, from, delimiter);
+  const search = casedFor(host, { pattern });
+  const found = searched(host, search, from, delimiter);
   if (found === undefined) return undefined;
   // The others where the view will be: around the match it scrolls to.
-  const at = found.match.start.lineNumber;
+  const at = found.match.startLineNumber;
   const shown = shownLines(host.view);
   const lines =
     at >= shown.start && at <= shown.end
@@ -268,10 +254,8 @@ export function incsearchPreview(
           ),
         };
   return {
-    current: rangeOf(found.match),
-    all: matchesIn(host.buffer, pattern, matchCase, lines.start, lines.end).map(
-      rangeOf,
-    ),
+    current: found.match,
+    all: matchesIn(host.buffer, search, lines),
   };
 }
 
@@ -291,19 +275,20 @@ export function typedSearchCount(
   from: Pos,
 ): TypedCount | undefined {
   const { pattern } = splitSearchOffset(text, delimiter);
-  if (pattern === "") return undefined;
-  const why = regexError(pattern);
-  if (why !== undefined) return { kind: "invalid", reason: why };
-  if (host.buffer.getLineCount() > SEARCH_COUNT_LINES) return undefined;
-  const matchCase = matchCaseFor(host, { pattern });
-  const all = allMatches(host.buffer, pattern, matchCase);
-  if (all.length === 0) return { kind: "count", index: 0, total: 0 };
-  const found = searched(host, pattern, matchCase, from, delimiter);
-  const index =
-    found === undefined
-      ? 0
-      : all.findIndex((m) => comparePos(m.start, found.match.start) === 0) + 1;
-  return { kind: "count", index, total: all.length };
+  return typedCount(pattern, () => {
+    if (host.buffer.getLineCount() > SEARCH_COUNT_LINES) return undefined;
+    const search = casedFor(host, { pattern });
+    const all = allMatches(host.buffer, search);
+    if (all.length === 0) return { index: 0, total: 0 };
+    const found = searched(host, search, from, delimiter);
+    const index =
+      found === undefined
+        ? 0
+        : all.findIndex((m) =>
+            posEquals(rangeStart(m), rangeStart(found.match)),
+          ) + 1;
+    return { index, total: all.length };
+  });
 }
 
 /** The matches the status bar last counted, per buffer: counted again only when the buffer, the pattern or its case changed. */
@@ -328,23 +313,16 @@ export function activeSearchCount(
   host: Pick<HighlightHost, "buffer" | "option" | "get">,
   head: Pos,
 ): SearchCount | undefined {
-  const last = host.get(lastSearch);
-  if (last === undefined || host.get(switchedOff) === last) return undefined;
-  if (!isSearchable(last.pattern)) return undefined;
+  const last = searchOn(host);
+  if (last === undefined) return undefined;
   if (host.buffer.getLineCount() > SEARCH_COUNT_LINES) return undefined;
-  const matchCase = matchCaseFor(host, last);
-  const key = JSON.stringify([
-    host.buffer.getVersionId(),
-    last.pattern,
-    matchCase,
-  ]);
+  const search = casedFor(host, last);
+  const key = JSON.stringify([host.buffer.getVersionId(), search]);
   let kept = counted.get(host.buffer);
   if (kept?.key !== key) {
     kept = {
       key,
-      starts: allMatches(host.buffer, last.pattern, matchCase).map(
-        (m) => m.start,
-      ),
+      starts: allMatches(host.buffer, search).map(rangeStart),
     };
     counted.set(host.buffer, kept);
   }
@@ -354,7 +332,7 @@ export function activeSearchCount(
     starts.length,
     (at) => comparePos(starts[at]!, head) > 0,
   );
-  return { pattern: last.pattern, index, total: starts.length };
+  return { pattern: patternShown(last), index, total: starts.length };
 }
 
 /**
@@ -386,27 +364,29 @@ export function endIncsearch(host: HighlightHost): void {
   refreshHighlights(host);
 }
 
+/** The search highlights off until the next search. */
+function switchOff(ctx: ChangeContext): void {
+  ctx.set(switchedOff, ctx.get(lastSearch));
+  refreshHighlights(ctx);
+}
+
+const CLEARS_HIGHLIGHTS = "検索の強調表示を消す";
+
 /** `CTRL-L`: clear the search highlights until the next search (as Neovim's default mapping). */
 export const clearHighlights = defineAction({
   id: "clearHighlights",
-  title: "検索の強調表示を消す",
+  title: CLEARS_HIGHLIGHTS,
   english: "Clear Search Highlights",
   keys: ["<C-l>"],
-  run(ctx) {
-    ctx.set(switchedOff, ctx.get(lastSearch));
-    refreshHighlights(ctx);
-  },
+  run: switchOff,
 });
 
 /** `:nohlsearch`. */
 export const noHighlight = defineEx({
   name: "nohlsearch",
-  title: "検索の強調表示を消す",
+  title: CLEARS_HIGHLIGHTS,
   english: "Clear the search highlight",
   abbreviation: "noh",
   args: "none",
-  run(ctx) {
-    ctx.set(switchedOff, ctx.get(lastSearch));
-    refreshHighlights(ctx);
-  },
+  run: switchOff,
 });

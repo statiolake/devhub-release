@@ -201,6 +201,13 @@ describe("screen cells", () => {
 
   it("wide graphemes take two cells, a cluster one place", () => {
     expect(["a", "é", "ｶ", "́"].map(cellWidth)).toEqual([1, 1, 1, 1]);
+    // Text that has a picture too, as stock Neovim counts it; asked for as one, it is one.
+    expect(["©", "☀", "❤", "✔", "→", "🅰", "🅿"].map(cellWidth)).toEqual([
+      1, 1, 1, 1, 1, 1, 1,
+    ]);
+    expect(["❤\ufe0f", "✅", "🏖", "ꀀ", "︐", "🆎"].map(cellWidth)).toEqual([
+      2, 2, 2, 2, 2, 2,
+    ]);
     expect(
       ["漢", "か", "カ", "한", "Ａ", "、", "😀", "👨‍👩‍👧"].map(cellWidth),
     ).toEqual(Array(8).fill(2));
@@ -278,7 +285,8 @@ describe("text helpers", () => {
     expect(rot13("Hello, World")).toBe("Uryyb, Jbeyq");
     expect(toggleCase("aBc É")).toBe("AbC é");
     // No capital of one letter: as it is.
-    expect(toggleCase("Maß")).toBe("mAß");
+    expect(toggleCase("Maßǰŉ")).toBe("mAßǰŉ");
+    expect(toggleCase("ᾳİΣ")).toBe("ᾼiσ");
   });
 });
 
@@ -302,6 +310,8 @@ describe("the word under the cursor", () => {
     });
     expect(keywordAt("漢字かな", 2)?.text).toBe("かな");
     expect(keywordAt("  += ", 0)).toMatchObject({ text: "+=", keyword: false });
+    expect(keywordAt("foo.) x", 4)?.text).toBe("x");
+    expect(keywordAt("foo.)", 4)?.text).toBe(".)");
     expect(keywordAt("ab  ", 2)).toBeUndefined();
   });
 

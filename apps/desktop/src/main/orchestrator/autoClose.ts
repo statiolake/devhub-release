@@ -3,7 +3,7 @@
  * 「完了タスクは消して … ずっとのこっているので、消そう」). There is no 完了
  * lane: a managed Workspace that nothing about is open
  * (`doneWork.ts`) is closed by DevHub once it has stayed done for
- * `AUTO_CLOSE_DELAY_MS` (the orchestrator may be about to start its
+ * `WORKSPACE_CLOSE_DELAY_MS` (the orchestrator may be about to start its
  * follow-up).
  *
  * Its folder goes with it only where it is a worktree DevHub made for the
@@ -31,21 +31,22 @@
  * Those stay in 待機 marked 要整理, with the reason (`tidyReason`).
  */
 
+import { firstOf } from "../../model/cutText.js";
 import { sameMap } from "../../model/sameMap.js";
-import { limitLength } from "../../model/amounts.js";
+import { countedWords, limitLength } from "../../model/amounts.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { ArmedTimers } from "../shell/armedTimers.js";
+import { WORKSPACE_CLOSE_DELAY_MS } from "../shell/unheldWorkspaces.js";
 import {
-	firstOf,
 	onPersonsSide,
 	tidyReason,
 	type DoneWorkspace,
 } from "../../model/doneWorkspace.js";
 import { reasonOf } from "../../model/failure.js";
 import type { Clock } from "../../model/clock.js";
+import { UNCOMMITTED, UNPUSHED } from "../../model/closeInspection.js";
 import type { Reason } from "../../model/refusal.js";
-
-export const AUTO_CLOSE_DELAY_MS = 60_000;
+import type { BoardWire } from "./boardWire.js";
 
 /** What a close came to. */
 export interface AutoClosed {
@@ -65,7 +66,7 @@ export interface AutoClosePorts {
 	/** Off the orchestrator's side (a mixed one with no managed agent left). */
 	readonly release: (workspace: DoneWorkspace) => void;
 	/** The reasons changed: 要整理 on its row. */
-	readonly reasons: (reasons: ReadonlyMap<WorkspaceId, string>) => void;
+	readonly reasons: BoardWire["setTidy"];
 	/** A line for `orchestrator events`. */
 	readonly note: (line: string, event: Record<string, unknown>) => void;
 	readonly after: Clock["after"];
@@ -75,7 +76,7 @@ export interface AutoClosePorts {
 export function autoCloseLogLine(
 	workspace: DoneWorkspace,
 	closed: AutoClosed,
-	delayMs = AUTO_CLOSE_DELAY_MS,
+	delayMs = WORKSPACE_CLOSE_DELAY_MS,
 ): string {
 	if (closed.problem !== undefined)
 		return `[workspace.auto_close_failed] ${workspace.label}: 完了したが閉じられなかった: ${closed.problem.message}`;
@@ -85,13 +86,13 @@ export function autoCloseLogLine(
 	const gone = closed.discarded ?? [];
 	if (gone.length > 0)
 		parts.push(
-			`未コミットの変更 ${String(gone.length)} 件を破棄 (${firstOf(gone)})`,
+			`${countedWords(UNCOMMITTED, gone.length)}を破棄 (${firstOf(gone)})`,
 		);
 	if (closed.kept !== undefined) parts.push(`フォルダ ${closed.kept} は残した`);
 	const tree = workspace.worktree;
 	if (tree?.ahead)
 		parts.push(
-			`ブランチ ${tree.branch ?? "?"} に未 push のコミット ${String(tree.ahead)} 件 (ブランチは残る)`,
+			`ブランチ ${tree.branch ?? "?"} に ${countedWords(UNPUSHED, tree.ahead)} (ブランチは残る)`,
 		);
 	return parts.join("; ");
 }
@@ -105,7 +106,7 @@ export class AutoCloser {
 
 	constructor(
 		private readonly ports: AutoClosePorts,
-		private readonly delayMs = AUTO_CLOSE_DELAY_MS,
+		private readonly delayMs = WORKSPACE_CLOSE_DELAY_MS,
 	) {
 		this.#armed = new ArmedTimers(
 			(run) => this.ports.after(this.delayMs, run),

@@ -29,10 +29,11 @@
  * into the task's Workspace, or attached as pictures.
  */
 
+import type { AnswerSubject } from "./orchestratorMemory.js";
 import { useVoiceHere } from "../conversation/FieldDictation";
 import type { WorkspaceId } from "../../model/ids";
 import { agentById } from "../../ipc/snapshotReading";
-import { Answers } from "../components/shell/Answers";
+import { AnswerRow } from "../components/shell/Answers";
 import { escalationRef } from "../../model/raised";
 import { taskMark, type TaskId } from "../../model/orchestrationIds";
 import { useEffect, useRef, useState, type ReactElement } from "react";
@@ -41,7 +42,6 @@ import type { EscalationWire, TaskWire } from "../../ipc/orchestratorBoard";
 import type { PictureUpload } from "../../ipc/orchestrator";
 import {
   unlessSent,
-  draftKey,
   draftOf,
   type BoardDraftFor,
   saysNothing,
@@ -67,6 +67,7 @@ import { ThreadActions } from "./orchestratorRichText";
 import { QuickReplies, quickReplyCount } from "./QuickReplies";
 import { uploadOf, usePictures } from "./messagePictures";
 import { keptClear } from "../toasts/clearPlaces";
+import { RUNG_WORDS } from "../../model/row.js";
 
 /**
  * What became of the question an unsent answer is written to, said in its
@@ -152,15 +153,9 @@ function CredentialAnswer({
 }
 
 /** The composer that answers a question. */
-interface AnsweringProps {
-  readonly question: EscalationWire;
+export interface AnsweringProps extends AnswerSubject {
   /** The task's extensions' entries (`taskEntryButtons`), in the row of its quick replies. */
   readonly entries?: readonly ReactElement[];
-  /**
-   * Why the question cannot take the answer now (`answerSubject`):
-   * the words stay, and the composer says so; undefined, it can.
-   */
-  readonly gone?: AnswerGone;
   /** The answer was sent (at the click, not its round trip): its task's id. */
   readonly onAnswered?: (taskId: TaskId) => void;
   /**
@@ -283,12 +278,11 @@ function ComposerOfTask(props: TaskComposerProps) {
     // (the board shows its question answered, and that is not news), nor left
     // unsent by a task that ends with them. A send that fails puts them back,
     // in the book directly: the field may be gone by then.
-    const key = draftKey(draft);
     pictures.going();
     // Main has the words as they go, and ends the draft with them
     // (`Drafts.carried`).
     flush();
-    wordsWritten(key, "");
+    wordsWritten(draft, "");
     const asked =
       props.question !== undefined
         ? shellBridge().answerEscalation(
@@ -315,7 +309,7 @@ function ComposerOfTask(props: TaskComposerProps) {
           // Said where the person is now, and here: the words and
           // pictures are kept.
           const now = draftHere(draft).words;
-          if (!now.includes(text)) wordsWritten(key, draftOf([text, now]));
+          if (!now.includes(text)) wordsWritten(draft, draftOf([text, now]));
           pictures.back(going);
           setFailed(failureWords(error));
           reportFailure(error);
@@ -366,7 +360,7 @@ function ComposerOfTask(props: TaskComposerProps) {
       {question === undefined || gone === undefined ? null : (
         <div className="orchestrator-composer-gone" role="status">
           <p>{goneWords(question, gone)}</p>
-          <Answers
+          <AnswerRow
             by={{
               alternative:
                 gone === "held" ? (
@@ -446,7 +440,7 @@ function ComposerOfTask(props: TaskComposerProps) {
                 ? choices > 0
                   ? "上から選ぶか、回答を入力…"
                   : "回答を入力…"
-                : `${choices > 0 ? "上から選ぶか、" : ""}${name} の${task?.instructTo === "leader" ? "リーダー" : "メンバー"}に指示`
+                : `${choices > 0 ? "上から選ぶか、" : ""}${name} の${RUNG_WORDS[task?.instructTo === "leader" ? "leader" : "member"]}に指示`
             }
             sendLabel={
               asks ? `${name} に回答を送信` : `${name} についての指示を送信`
@@ -489,7 +483,7 @@ export function PopoverFoot({
   Omit<AnsweringProps, "question" | "onAnswered"> &
   Pick<WritingProps, "task" | "actions"> & {
     readonly question: EscalationWire | undefined;
-    readonly onAnswered: (taskId: TaskId) => void;
+    readonly onAnswered: AnsweringProps["onAnswered"];
   }) {
   return (
     <div className="orchestrator-popover-foot">

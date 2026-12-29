@@ -1,8 +1,8 @@
-import { aPageId } from "./ids.testKit.js";
+import { aPageId, anAgentId, aBrowserTabId } from "./ids.testKit.js";
 import type { PageId } from "./pageId.js";
 import { describe, expect, it } from "vitest";
-import { readLayout } from "./layoutRead.js";
-import { renderings, takeRendering } from "./layoutRenderings.js";
+import { readLayout, layoutWritten } from "./layoutRead.js";
+import { takeRendering, drawnElsewhere } from "./layoutRenderings.js";
 import { panesIn, panesShowing } from "./layoutShape.js";
 import {
   move,
@@ -19,81 +19,71 @@ import { OWNED } from "./pageKinds.js";
 const t = (id: PageId) => ({ id, of: "terminal" as const });
 
 describe("a page's one live rendering", () => {
-  const page = (id: PageId, page: string) => ({
+  const page = (id: PageId, page: number) => ({
     id,
     of: "browser" as const,
-    page,
+    page: aBrowserTabId(page),
   });
 
   it("is at the pane given it last: a new pane of a page shown takes it; the others are placeholders saying where it is", () => {
-    let layout = single(page(aPageId("a"), "1"));
-    layout = split(layout, aPageId("a"), "right", page(aPageId("b"), "1"), {
+    let layout = single(page(aPageId("a"), 1));
+    layout = split(layout, aPageId("a"), "right", page(aPageId("b"), 1), {
       focus: true,
     });
-    layout = newTab(layout, page(aPageId("c"), "1"), true);
-    expect([...renderings(layout)]).toEqual([
-      ["a", { kind: "dimmed", at: "c" }],
-      ["b", { kind: "dimmed", at: "c" }],
-      ["c", { kind: "live" }],
+    layout = newTab(layout, page(aPageId("c"), 1), true);
+    expect([...drawnElsewhere(layout)]).toEqual([
+      ["a", "c"],
+      ["b", "c"],
     ]);
     // The newest pane closes: the rendering returns to the one before.
     layout = remove(layout, aPageId("c"))!;
-    expect(renderings(layout).get(aPageId("b"))).toEqual({ kind: "live" });
-    expect(renderings(layout).get(aPageId("a"))).toEqual({
-      kind: "dimmed",
-      at: "b",
-    });
+    expect(drawnElsewhere(layout).get(aPageId("b"))).toBeUndefined();
+    expect(drawnElsewhere(layout).get(aPageId("a"))).toBe("b");
     // A placeholder taken back is given it last.
     layout = takeRendering(layout, aPageId("a"));
-    expect(renderings(layout).get(aPageId("a"))).toEqual({ kind: "live" });
-    expect(renderings(layout).get(aPageId("b"))).toEqual({
-      kind: "dimmed",
-      at: "a",
-    });
-    expect(panesShowing(layout, "browser", "1")).toEqual(["a", "b"]);
+    expect(drawnElsewhere(layout).get(aPageId("a"))).toBeUndefined();
+    expect(drawnElsewhere(layout).get(aPageId("b"))).toBe("a");
+    expect(panesShowing(layout, "browser", aBrowserTabId(1))).toEqual([
+      "a",
+      "b",
+    ]);
   });
 
   it("only the panes of the tab on screen compete for it: the tab that comes on screen draws it, whoever was given it last", () => {
-    let layout = single(page(aPageId("a"), "1"));
-    layout = newTab(layout, page(aPageId("b"), "1"), true);
-    expect(renderings(layout).get(aPageId("b"))).toEqual({ kind: "live" });
+    let layout = single(page(aPageId("a"), 1));
+    layout = newTab(layout, page(aPageId("b"), 1), true);
+    expect(drawnElsewhere(layout).get(aPageId("b"))).toBeUndefined();
     // Back on the first tab: its pane draws it, with nothing taken back.
     layout = selectTab(layout, 0);
-    expect([...renderings(layout)]).toEqual([
-      ["a", { kind: "live" }],
-      ["b", { kind: "dimmed", at: "a" }],
-    ]);
+    expect([...drawnElsewhere(layout)]).toEqual([["b", "a"]]);
     // Two panes of it in the tab on screen: the one given it last, the
     // other dimmed; the last closing returns it to the one remaining.
-    layout = split(layout, aPageId("a"), "right", page(aPageId("c"), "1"), {
+    layout = split(layout, aPageId("a"), "right", page(aPageId("c"), 1), {
       focus: true,
     });
-    expect(renderings(layout).get(aPageId("a"))).toEqual({
-      kind: "dimmed",
-      at: "c",
-    });
+    expect(drawnElsewhere(layout).get(aPageId("a"))).toBe("c");
     layout = remove(layout, aPageId("c"))!;
-    expect(renderings(layout).get(aPageId("a"))).toEqual({ kind: "live" });
+    expect(drawnElsewhere(layout).get(aPageId("a"))).toBeUndefined();
   });
 
   it("a view shows another page of its kind and draws it; no other pane's page is ever replaced", () => {
     let layout = split(
-      single(page(aPageId("a"), "1")),
+      single(page(aPageId("a"), 1)),
       aPageId("a"),
       "right",
-      page(aPageId("b"), "2"),
+      page(aPageId("b"), 2),
       {
         focus: false,
       },
     );
-    layout = showInView(layout, aPageId("a"), "2");
-    expect(panesShowing(layout, "browser", "2")).toEqual(["a", "b"]);
-    expect(panesShowing(layout, "browser", "1")).toEqual([]);
-    expect(renderings(layout).get(aPageId("a"))).toEqual({ kind: "live" });
-    expect(renderings(layout).get(aPageId("b"))).toEqual({
-      kind: "dimmed",
-      at: "a",
-    });
+    layout = showInView(layout, aPageId("a"), aBrowserTabId(2));
+    expect(panesShowing(layout, "browser", aBrowserTabId(2))).toEqual([
+      "a",
+      "b",
+    ]);
+    expect(panesShowing(layout, "browser", aBrowserTabId(1))).toEqual([]);
+    expect(drawnElsewhere(layout).get(aPageId("a"))).toBeUndefined();
+    expect(drawnElsewhere(layout).get(aPageId("b"))).toBe("a");
     expect(layout.tabs[0]!.focused).toBe("a");
     expect(() =>
       showInView(single(t(aPageId("x"))), aPageId("x"), "y"),
@@ -111,26 +101,27 @@ describe("a page's one live rendering", () => {
 
   it("is one per kind's page: two kinds' pages of one name are two pages", () => {
     const layout = split(
-      single(page(aPageId("a"), "x")),
+      single(page(aPageId("a"), 7)),
       aPageId("a"),
       "right",
       { id: aPageId("b"), of: "page", page: "x" },
       { focus: true },
     );
-    expect([...renderings(layout).values()]).toEqual([
-      { kind: "live" },
-      { kind: "live" },
-    ]);
+    expect(drawnElsewhere(layout).size).toBe(0);
   });
 
   it("an owned page (a terminal, an Agent, an Editor window) is never shown twice", () => {
-    const layout = single({ id: aPageId("a"), of: "agent", page: "ag1" });
+    const layout = single({
+      id: aPageId("a"),
+      of: "agent",
+      page: anAgentId("ag1"),
+    });
     expect(() =>
       split(
         layout,
         aPageId("a"),
         "right",
-        { id: aPageId("b"), of: "agent", page: "ag1" },
+        { id: aPageId("b"), of: "agent", page: anAgentId("ag1") },
         {
           focus: true,
         },
@@ -143,11 +134,11 @@ describe("a page's one live rendering", () => {
     const twice = {
       tabs: [
         {
-          root: { kind: "pane", id: "a", of: "agent", page: "ag1" },
+          root: { kind: "pane", id: "a", of: "agent", page: anAgentId("ag1") },
           focused: "a",
         },
         {
-          root: { kind: "pane", id: "b", of: "agent", page: "ag1" },
+          root: { kind: "pane", id: "b", of: "agent", page: anAgentId("ag1") },
           focused: "b",
         },
       ],
@@ -175,15 +166,12 @@ describe("a page's one live rendering", () => {
         focus: true,
       },
     );
-    expect([...renderings(layout).values()]).toEqual([
-      { kind: "live" },
-      { kind: "live" },
-    ]);
+    expect(drawnElsewhere(layout).size).toBe(0);
   });
 
   it("is kept through the state file, and a node moves whole, its rendering with it", () => {
     let layout = split(
-      single(page(aPageId("a"), "1")),
+      single(page(aPageId("a"), 1)),
       aPageId("a"),
       "right",
       t(aPageId("b")),
@@ -191,21 +179,20 @@ describe("a page's one live rendering", () => {
         focus: true,
       },
     );
-    layout = split(layout, aPageId("b"), "down", page(aPageId("c"), "1"), {
+    layout = split(layout, aPageId("b"), "down", page(aPageId("c"), 1), {
       focus: true,
     });
-    expect(renderings(layout).get(aPageId("c"))).toEqual({ kind: "live" });
+    expect(drawnElsewhere(layout).get(aPageId("c"))).toBeUndefined();
     layout = move(layout, aPageId("a"), "new-tab");
-    expect(readLayout(JSON.parse(JSON.stringify(layout)))).toEqual(layout);
+    expect(
+      readLayout(JSON.parse(JSON.stringify(layoutWritten(layout)))),
+    ).toEqual(layout);
     expect(panesIn(layout)).toEqual([
       { id: "b", tab: 0 },
       { id: "c", tab: 0 },
       { id: "a", tab: 1 },
     ]);
     // Moving the placeholder did not give it the rendering.
-    expect(renderings(layout).get(aPageId("a"))).toEqual({
-      kind: "dimmed",
-      at: "c",
-    });
+    expect(drawnElsewhere(layout).get(aPageId("a"))).toBe("c");
   });
 });

@@ -5,6 +5,7 @@
  * for and the fake does not know fails every reading there (it did, for
  * `PullRequest.headRepository`), and nothing else would say so.
  */
+import { itemAt } from "../../model/github.testKit.js";
 import { parse, validate } from "graphql";
 import { describe, expect, it } from "vitest";
 import { LINKED_BRANCHES_QUERY } from "../shell/github.js";
@@ -19,12 +20,14 @@ const ASKS: Record<string, GitHubAsk> = {
 	"the search's page": { search: { after: null } },
 	"the search without blockedBy": { search: { after: "c" }, noBlockedBy: true },
 	"the registered Projects": { boards: [{ owner: "acme", number: 7 }] },
-	"linked items by URL": { linked: ["https://github.com/acme/app/issues/1"] },
+	"linked items by URL": {
+		linked: [itemAt("https://github.com/acme/app/issues/1")],
+	},
 	"pull request details": { pulls: ["PR_1"] },
 	"all at once": {
 		search: { after: null },
 		boards: [{ owner: "acme", number: 7 }],
-		linked: ["https://github.com/acme/app/pull/2"],
+		linked: [itemAt("https://github.com/acme/app/pull/2")],
 		pulls: ["PR_1"],
 	},
 };

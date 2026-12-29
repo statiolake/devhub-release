@@ -19,6 +19,7 @@ import {
 	type WhisperServerDeps,
 } from "./whisperServer.js";
 import { reasonOf } from "../../model/failure.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 class FakeChild extends EventEmitter {
 	readonly stderr = Object.assign(new EventEmitter(), {
@@ -65,9 +66,12 @@ function harness(
 			spawned.push(args);
 			const child = new FakeChild();
 			children.push(child);
-			return child as unknown as ChildProcess;
+			return fakeOf<ChildProcess>("ChildProcess", child);
 		},
-		fetch: fetch as unknown as typeof globalThis.fetch,
+		end: (child) => {
+			child.kill("SIGKILL");
+		},
+		fetch: fetch,
 		freePort: () => Promise.resolve(40123),
 		secret: () => "s3cret",
 		clock: {
@@ -192,7 +196,7 @@ describe("the kept-loaded recogniser", () => {
 		expect(live).toHaveLength(1);
 		expect(live[0]!.ms).toBe(1000);
 		live[0]!.fn();
-		expect(children[0]!.killed).toBe("SIGTERM");
+		expect(children[0]!.killed).toBe("SIGKILL");
 		expect(server.started).toBe(false);
 	});
 

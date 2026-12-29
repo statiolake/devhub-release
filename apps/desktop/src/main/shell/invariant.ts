@@ -3,7 +3,7 @@
  *
  * There are two kinds of failure in main and they want opposite treatment. A
  * fact about the world — a host that will not answer, a folder that is not
- * there, a workbench that died — is news for the person, and the rules for
+ * there, a host process that died — is news for the person, and the rules for
  * saying it are the subject rules: on the row, on the surface, once per
  * episode. A broken assumption inside DevHub is not news for anybody: nobody
  * can act on "an operation the coordinator never started was completed", and
@@ -18,8 +18,7 @@
  * So a broken assumption crashes. The stack at the moment the assumption broke
  * is the whole diagnosis, and a process that carries on with a broken
  * assumption produces its symptoms somewhere else entirely — which costs far
- * more than the restart does. See the "想定が崩れたら、動かずに落とす" rule in
- * the repository's CLAUDE.md.
+ * more than the restart does.
  */
 
 import { failureStack, asError } from "../../model/failure.js";

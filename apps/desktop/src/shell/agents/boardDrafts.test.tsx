@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 /** The board's unsent words over a restart (`boardDrafts.ts`, `docs/drafts.md`). */
 
-import { QUIET } from "./quietBridge.testKit";
+// @vitest-environment jsdom
+/** The board's unsent words over a restart (`boardDrafts.ts`, `docs/drafts.md`). */
+
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -11,7 +13,6 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../ipc/appShell";
 import {
   EMPTY_BOARD,
   type OrchestratorBoardWire,
@@ -21,6 +22,8 @@ import { AgentsValueProvider } from "./AgentsContext";
 import { agentsValue } from "./agents.fixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
+import { boardBridge } from "./quietBridge.testKit.js";
+import { bareSnapshot } from "../snapshot.fixture.js";
 
 const saveDraft = vi.fn(() => Promise.resolve(true));
 const saveOrchestratorMemory = vi.fn(() => Promise.resolve());
@@ -31,8 +34,7 @@ const elsewhere = new Set<
 >();
 let openRequest: (() => void) | undefined;
 let openMemory: (() => void) | undefined;
-window.devhub = {
-  ...QUIET,
+window.devhub = boardBridge({
   saveDraft,
   getBoardDrafts: () => Promise.resolve([]),
   onDraftElsewhere: (
@@ -52,8 +54,7 @@ window.devhub = {
     openMemory = listener;
     return () => undefined;
   },
-  conversation: { resolvePaths: () => Promise.resolve([]) },
-} as unknown as typeof window.devhub;
+});
 
 afterEach(() => {
   cleanup();
@@ -76,9 +77,7 @@ function started(
         reportFailure,
       })}
     >
-      <OrchestratorBoard
-        snapshot={{ workspaces: [] } as unknown as AppSnapshotWire}
-      />
+      <OrchestratorBoard snapshot={bareSnapshot({ workspaces: [] })} />
     </AgentsValueProvider>,
   );
 }

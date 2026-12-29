@@ -1,6 +1,6 @@
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { entryId } from "../../model/conversation.js";
-import { aClaudeRound } from "./claudeBilling.testKit.js";
+import { aClaudeRound, type ClaudeRoundSaid } from "./claudeBilling.testKit.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 import { sessionId } from "../../model/ids.js";
 import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
@@ -45,7 +45,7 @@ function setup(options: { accounts?: readonly string[] } = {}) {
 			},
 		},
 		files,
-		restart: async (id, { limitLifted }) => {
+		restart: async (id, { limitLifted } = {}) => {
 			restarts.push(limitLifted === true ? `${id}, its limit lifted` : id);
 		},
 		now: () => now,
@@ -56,7 +56,7 @@ function setup(options: { accounts?: readonly string[] } = {}) {
 	const agent = ({
 		profile = "a",
 		...over
-	}: Partial<Omit<ClaudeRound, "agent">> & {
+	}: Partial<Omit<ClaudeRoundSaid, "agent">> & {
 		readonly profile?: string;
 	} = {}): ClaudeRound =>
 		aClaudeRound({
@@ -168,7 +168,10 @@ describe("ClaudeAccounts", () => {
 		expect(t.copied).toEqual(["s1: /cfg/a -> /cfg/b (-work)"]);
 		expect(t.records.get("agent-1")?.account).toBe("b");
 		expect(
-			t.accounts.movedTo(anAgentId("agent-1"), anAgentProfileId("a")),
+			t.accounts.movedTo({
+				agentId: anAgentId("agent-1"),
+				profile: anAgentProfileId("a"),
+			}),
 		).toBe("Account b");
 		expect(t.notices).toHaveLength(1);
 		expect(t.notices[0]).toContain("Account b");

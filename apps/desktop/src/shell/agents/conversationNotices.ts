@@ -11,10 +11,12 @@
  *   (`Transcript.limitResume`), with the one thing that can be done about it.
  */
 
+import { planWindowName } from "../../model/usage";
 import {
   NO_KEY_REGISTERED,
   WAIT_FOR_RESET_LABEL,
   GO_ON_BY_API_LABEL,
+  CLAUDE_KEY_VARIABLES,
 } from "../../model/apiKey";
 import type { ApiAsk } from "../../model/apiKey";
 import type { AgentWire } from "../../ipc/appShell";
@@ -43,8 +45,7 @@ export function apiBillingNotice(
         key: "api-billing",
         level: "info",
         summary: "プロファイルが渡す API キーで実行中",
-        detail:
-          "このエージェントのプロファイルは CLI に API キーを渡しています（環境変数 ANTHROPIC_API_KEY）: このセッションのすべてのターンは Claude のサブスクリプションではなくそのキーに課金されます。",
+        detail: `このエージェントのプロファイルは CLI に API キーを渡しています（環境変数 ${CLAUDE_KEY_VARIABLES.join(" か ")}）: このセッションのすべてのターンは Claude のサブスクリプションではなくそのキーに課金されます。`,
       };
 }
 
@@ -78,7 +79,7 @@ export function apiAskNotice(
   return {
     key: "api-ask",
     level: "info",
-    summary: `Claude の 5 時間枠を使い切りました: ${until}まで止まっています。`,
+    summary: `Claude の ${planWindowName("five-hour")}を使い切りました: ${until}まで止まっています。`,
     detail: [
       noKey ?? "API キーに切り替えて続けるか、リセットを待つ。",
       others > 0

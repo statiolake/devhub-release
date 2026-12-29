@@ -20,16 +20,21 @@
  *   `<CR>` on one opens its file at the match.
  */
 
-import type { EditorGrepMatchWire } from "../../../ipc/editorFiles";
+import type {
+  EditorGrepMatchWire,
+  EditorSearchRequestWire,
+} from "../../../ipc/editorFiles";
 import type { ListedPlace } from "../../core/listLine";
 import { machineFile } from "../../../model/workspaceFile";
 import { patternMatchCase } from "../../core/search";
+import { indentOf } from "../../core/text";
 import type { FoundItem } from "./model";
 
-export interface GrepQuery {
-  readonly pattern: string;
-  readonly glob?: string;
-}
+/** What a grep is typed to look for, of what a search is asked. */
+export type GrepQuery = Pick<
+  Extract<EditorSearchRequestWire, { readonly kind: "grep" }>,
+  "pattern" | "glob"
+>;
 
 /** `pattern -- -g glob`, as `lib/grep.lua`'s `parse_input` reads it. */
 export function parseGrepQuery(input: string): GrepQuery {
@@ -137,7 +142,7 @@ export function rowExcerpt(
   readonly offset: number;
   readonly clipped: boolean;
 } {
-  const indent = /^\s*/u.exec(text)?.[0].length ?? 0;
+  const indent = indentOf(text).length;
   const matchAt = column - 1;
   let offset = Math.max(indent, matchAt - before);
   if (offset > matchAt) offset = matchAt;

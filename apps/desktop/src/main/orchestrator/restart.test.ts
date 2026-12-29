@@ -72,6 +72,23 @@ describe("restarting the orchestrator", () => {
 		expect(calls).toEqual(["confirm"]);
 	});
 
+	it("clean restart: nothing is touched when another took its place while the question was open", async () => {
+		const { value, calls } = ports();
+		let now: AgentId | undefined = anAgentId("orch");
+		const asked = {
+			...value,
+			agentId: () => now,
+			confirmClean: () => {
+				now = anAgentId("orch-2");
+				return Promise.resolve(true);
+			},
+		};
+		await expect(restartOrchestrator(true, asked)).rejects.toThrow(
+			"別のものに替わりました",
+		);
+		expect(calls).toEqual([]);
+	});
+
 	it("refuses with no orchestrator running", async () => {
 		const { value, calls } = ports({ running: undefined });
 		await expect(restartOrchestrator(false, value)).rejects.toBeInstanceOf(

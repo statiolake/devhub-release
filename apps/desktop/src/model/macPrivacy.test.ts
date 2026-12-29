@@ -1,3 +1,4 @@
+import { privacyPath } from "./privacyPanes.js";
 import { describe, expect, it } from "vitest";
 import {
   guardedPlace,
@@ -159,6 +160,17 @@ describe("isOperationNotPermitted", () => {
     expect(isOperationNotPermitted(undefined)).toBe(false);
     expect(isOperationNotPermitted(42)).toBe(false);
   });
+
+  it("is said beside another refusal, and of a file named as one", () => {
+    for (const said of [
+      "cp: a: Permission denied\ncp: b: Operation not permitted",
+      "mv: /Users/user/Documents/File exists: Operation not permitted",
+    ]) {
+      expect(isOperationNotPermitted(said)).toBe(true);
+      expect(isOperationNotPermitted(new Error(said))).toBe(true);
+    }
+    expect(isOperationNotPermitted("cp: a: Permission denied")).toBe(false);
+  });
 });
 
 describe("the notice", () => {
@@ -176,9 +188,7 @@ describe("the notice", () => {
       "ファイルツリーが「ダウンロード」フォルダ（~/Downloads）にアクセスできませんでした。",
     );
     expect(words.detail).toContain("許可しない");
-    expect(words.detail).toContain(
-      "プライバシーとセキュリティ ▸ ファイルとフォルダ",
-    );
+    expect(words.detail).toContain(privacyPath("ファイルとフォルダ"));
     expect(words.detail).toContain("「ダウンロードフォルダ」");
     expect(words.detail).not.toMatch(/EPERM|TCC/u);
   });
@@ -187,7 +197,7 @@ describe("the notice", () => {
     const refusal = guardedPlace(`${HOME}/Library/Safari`, HOME);
     if (refusal === undefined) throw new Error("not guarded");
     expect(privacyNoticeWords(refusal, "editor").detail).toContain(
-      "フルディスクアクセス で DevHub をオン",
+      `${privacyPath("フルディスクアクセス")} で DevHub をオン`,
     );
   });
 });

@@ -33,6 +33,9 @@ import type { AsideOutcome } from "../../../model/aside.js";
 import type { AskedCommand } from "./protocolAdapter.js";
 import type { ConversationSnapshot } from "../../../ipc/conversation.js";
 
+/** What became of words sent: written to the CLI, or held until the Agent can take them. */
+export type SubmitOutcome = "written" | "waits";
+
 /** What whoever starts an Agent's CLI again knows of it. */
 export interface RestartOptions {
 	/**
@@ -69,7 +72,7 @@ export interface ConversationHandle {
 	/** The person agreed to their wording, as `text`: whether they were still held. */
 	agree(id: PendingId, text: string): Promise<boolean>;
 	/** Words whose sender waits to hear what became of them (`AgentConversation.submit`). */
-	submit(text: string, images: readonly SentImage[]): Promise<void>;
+	submit(text: string, images: readonly SentImage[]): Promise<SubmitOutcome>;
 	startEditingPending(id: PendingId, by: HeldEditor): Promise<void>;
 	editPending(id: PendingId, text: string): Promise<void>;
 	stopEditingPending(id: PendingId, by: HeldEditor): Promise<void>;
@@ -81,7 +84,6 @@ export interface ConversationHandle {
 	cancelLimitResume(): Promise<void>;
 	/** Set, pause, resume, move or stop the Agent's loop (`AgentConversation.loop`). */
 	loop(request: LoopRequest, by: LoopSetter): Promise<void>;
-	reconsiderSleep(): void;
 	resumeSession(session: SessionId, history: readonly string[]): Promise<void>;
 	restart(options?: RestartOptions): Promise<void>;
 	configure(which: SettingName, id: string): Promise<void>;

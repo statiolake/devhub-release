@@ -34,7 +34,7 @@
  */
 
 import type { WorkspaceId } from "../../model/ids.js";
-import { inTurn, type Turns } from "../../model/inTurn.js";
+import { inTurn, turnsOver, type Turns } from "../../model/inTurn.js";
 import {
 	noPane,
 	allowed,
@@ -70,7 +70,6 @@ import {
 	paneHolding,
 	allPanes,
 	paneShown,
-	paneIdsOf,
 	type PaneNode,
 	type WorkspaceLayout,
 	type SwitchWord,
@@ -78,7 +77,7 @@ import {
 	panesOfTab,
 	tabIndexOf,
 	paneIds,
-	EMPTY_LAYOUT,
+	tabOnScreen,
 } from "../../model/layoutShape.js";
 import {
 	type LayoutDirection,
@@ -86,16 +85,23 @@ import {
 	layOut,
 	type LayoutArea,
 	type PaneSize,
-	cellsOf,
+	gridSizeOf,
+	type PaneResize,
 } from "../../model/layoutPlaces.js";
 import {
 	type PageKind,
-	type PageLook,
-	holdsPage,
+	type PaneLabels,
 	pageHeld,
 	VIEWS,
+	type PageName,
+	pageRef,
 } from "../../model/pageKinds.js";
-import { renderings, takeRendering } from "../../model/layoutRenderings.js";
+import {
+	takeRendering,
+	drawnElsewhere,
+	paneDrawing,
+} from "../../model/layoutRenderings.js";
+import { throwFailures } from "../../model/failure.js";
 import { mintPageId, type PageId } from "../../model/pageId.js";
 import { NewPages } from "./newPages.js";
 import { PageAgreement } from "./pageAgreement.js";
@@ -111,6 +117,7 @@ import {
 	type SplitOptions,
 	type NewTabOptions,
 } from "./ports.js";
+import type { AppModel } from "../../model/appModel.js";
 
 /** What the tree layout needs of the app. */
 export interface TreeLayoutHost {
@@ -121,7 +128,7 @@ export interface TreeLayoutHost {
 	 */
 	started(): Promise<unknown>;
 	/** The Workspace's layout in the app model; undefined: it has none. */
-	layout(workspaceId: WorkspaceId): WorkspaceLayout | undefined;
+	readonly layout: AppModel["terminalLayout"];
 	/**
 	 * Whether it is open. One that is not has a folder nobody has found yet,
 	 * so its Agents' panes are all it has: no other kind is asked for its
@@ -138,14 +145,11 @@ export interface TreeLayoutHost {
 		ended?: string,
 	): void;
 	/** Why the Workspace's layout was lost, while it has none. */
-	ended(workspaceId: WorkspaceId): string | undefined;
-	/** What the Workspace's panes are called, by id, but those the model names itself (`PageKindPort.nameOf`), written to the app model. */
-	setLabels(
-		workspaceId: WorkspaceId,
-		labels: ReadonlyMap<PageId, string>,
-		/** Of those drawn as other than their kind, the pages beneath too. */
-		looks: ReadonlyMap<PageId, PageLook>,
-	): void;
+	readonly ended: AppModel["terminalEnded"];
+	/** What the Workspace's panes are called and drawn as in the app model. */
+	readonly labels: AppModel["terminalLabels"];
+	/** Write it there. */
+	setLabels(workspaceId: WorkspaceId, said: PaneLabels): void;
 	/** A page could not be made again in its pane, which leaves (`anew`): why. */
 	notAnew(failure: unknown): void;
 	/** Something DevHub did by a rule, told to the person once (a sentence). */
@@ -198,8 +202,13 @@ export class TreeLayout implements PaneLayout {
 	 * The Workspace's tree as its requests so far leave it: asked by one
 	 * that reads the tree (`current`) to decide where its page goes.
 	 */
-	async settled(workspaceId: WorkspaceId): Promise<void> {
-		await this.serial(workspaceId, () => Promise.resolve());
+	settled(workspaceId: WorkspaceId): Promise<void> {
+		return turnsOver(this.queues, workspaceId);
+	}
+
+	/** Whether a request of the Workspace's is under way: the next one waits for it. */
+	busy(workspaceId: WorkspaceId): boolean {
+		return this.queues.has(workspaceId);
 	}
 
 	private serial<T>(
@@ -263,7 +272,7 @@ export class TreeLayout implements PaneLayout {
 	async made(
 		workspaceId: WorkspaceId,
 		of: PageKind,
-		page: string,
+		page: PageName,
 	): Promise<boolean> {
 		if (
 			!this.agreement.hasRead(workspaceId) &&
@@ -289,7 +298,7 @@ export class TreeLayout implements PaneLayout {
 	relabel(
 		workspaceIds: readonly WorkspaceId[],
 		of: PageKind,
-		page: string,
+		page: PageName,
 		label: string,
 	): void {
 		this.agreement.relabel(workspaceIds, of, page, label);
@@ -376,7 +385,7 @@ export class TreeLayout implements PaneLayout {
 			const page = await this.newPages.placed(
 				workspaceId,
 				options.what,
-				cellsOf(cells),
+				gridSizeOf(cells),
 				place,
 				options.laid,
 				options.fresh && { from: of, what: options.fresh },
@@ -405,7 +414,7 @@ export class TreeLayout implements PaneLayout {
 			const page = await this.newPages.placed(
 				workspaceId,
 				what,
-				cells === undefined ? this.area(workspaceId) : cellsOf(cells),
+				cells === undefined ? this.area(workspaceId) : gridSizeOf(cells),
 				{ kind: "over", pane: onto },
 			);
 			return page.id;
@@ -416,11 +425,11 @@ export class TreeLayout implements PaneLayout {
 	async retarget(
 		workspaceId: WorkspaceId,
 		pane: PageId,
-		page: string,
+		page: PageName,
 	): Promise<void> {
 		await this.serial(workspaceId, async () => {
 			const layout = this.host.layout(workspaceId);
-			const node = allPanes(layout).find((one) => one.id === pane);
+			const node = paneShown(layout, pane);
 			if (node === undefined) noPane(pane);
 			const { label } = await this.kinds.mustHave(workspaceId, node.of, page);
 			this.change(workspaceId, (now) => showInView(now, pane, page));
@@ -433,6 +442,22 @@ export class TreeLayout implements PaneLayout {
 		await this.op(workspaceId, (layout) =>
 			detach(layout, pane, this.area(workspaceId)),
 		);
+	}
+
+	/**
+	 * Whether the Workspace has a page of a kind `is` says yes to, in a pane or
+	 * not yet: read as the kind has it now, without the Workspace's turn, so
+	 * a request under way there is not waited for.
+	 */
+	async has(
+		workspaceId: WorkspaceId,
+		of: PageKind,
+		is: (page: PageEntry) => boolean,
+	): Promise<boolean> {
+		await this.host.started();
+		if (!this.host.opened(workspaceId)) return false;
+		const pages = await this.kinds.pages(workspaceId, of);
+		return [...pages.values()].some(is);
 	}
 
 	/**
@@ -489,20 +514,11 @@ export class TreeLayout implements PaneLayout {
 		workspaceId: WorkspaceId,
 		tab: number | TabStep,
 	): Promise<void> {
-		await this.op(workspaceId, (layout) =>
-			selectTab(layout, typeof tab === "number" ? tab - 1 : tab),
-		);
+		await this.op(workspaceId, (layout) => selectTab(layout, tab));
 	}
 
 	async moveTab(workspaceId: WorkspaceId, to: number | TabStep): Promise<void> {
-		await this.op(workspaceId, (layout) => {
-			const count = layout.tabs.length;
-			const at =
-				typeof to === "number"
-					? to - 1
-					: (layout.active + (to === "next" ? 1 : count - 1)) % count;
-			return moveTab(layout, at);
-		});
+		await this.op(workspaceId, (layout) => moveTab(layout, to));
 	}
 
 	async broadcast(
@@ -513,7 +529,7 @@ export class TreeLayout implements PaneLayout {
 		return this.serial(workspaceId, async () => {
 			let on = false;
 			this.change(workspaceId, (layout) => {
-				const index = tab === undefined ? layout.active : tab - 1;
+				const index = tab === undefined ? layout.active : tab;
 				const next = setBroadcast(layout, index, to);
 				on = next.tabs[index]?.broadcast === true;
 				return next;
@@ -532,8 +548,7 @@ export class TreeLayout implements PaneLayout {
 
 	/**
 	 * Show one of the Workspace's pages with the keys: at the pane that
-	 * draws it (or, dimmed everywhere, the first that shows it, which takes
-	 * the drawing), else at a new pane right of the focused one, else —
+	 * draws it, else at a new pane right of the focused one, else —
 	 * nothing laid out yet — in a tab of its own. `show_page:` and an
 	 * Editor extension's `:{Ex}` open a page so, a link a browser tab. Its
 	 * pane's id. Without `focus` (an Agent asking the person in its
@@ -542,7 +557,7 @@ export class TreeLayout implements PaneLayout {
 	async show(
 		workspaceId: WorkspaceId,
 		of: PageKind,
-		page: string,
+		page: PageName,
 		options: {
 			readonly focus: boolean;
 			/** The pane it is shown for: its tab's views, and right of it. */
@@ -554,29 +569,20 @@ export class TreeLayout implements PaneLayout {
 		return this.serial(workspaceId, async () => {
 			const { label } = await this.kinds.mustHave(workspaceId, of, page);
 			const layout = this.host.layout(workspaceId);
-			const showing = allPanes(layout).filter((one) =>
-				holdsPage(one, of, page),
-			);
-			const drawn = renderings(layout ?? EMPTY_LAYOUT);
 			const there =
-				showing.find((one) => drawn.get(one.id)?.kind === "live") ?? showing[0];
+				layout === undefined ? undefined : paneDrawing(layout, of, page);
 			if (layout !== undefined && there !== undefined) {
-				const next = drawnAt(
-					options.focus ? focus(layout, there.id) : layout,
-					there.id,
-				);
-				if (next !== layout) this.host.setLayout(workspaceId, next);
+				if (options.focus)
+					this.host.setLayout(workspaceId, focus(layout, there.id));
 				return there.id;
 			}
-			const made = { id: mintPageId(), of, page };
+			const made = pageRef(mintPageId(), of, page);
 			const besideTab =
 				layout === undefined || options.beside === undefined
 					? undefined
 					: tabIndexOf(layout, options.beside);
 			const tab =
-				besideTab === undefined
-					? layout?.tabs[layout.active]
-					: layout?.tabs[besideTab];
+				besideTab === undefined ? tabOnScreen(layout) : layout?.tabs[besideTab];
 			if (layout !== undefined && tab !== undefined && VIEWS[of]) {
 				const views = panesOfTab(tab).filter((one) => one.of === of);
 				const view =
@@ -592,12 +598,7 @@ export class TreeLayout implements PaneLayout {
 					return view.id;
 				}
 			}
-			const from =
-				options.beside !== undefined &&
-				tab !== undefined &&
-				paneIdsOf(tab.root).includes(options.beside)
-					? options.beside
-					: tab?.focused;
+			const from = besideTab === undefined ? tab?.focused : options.beside;
 			// (A locked tab takes no pane: `laidAt` makes it in an ordinary one.)
 			this.host.setLayout(
 				workspaceId,
@@ -673,13 +674,7 @@ export class TreeLayout implements PaneLayout {
 		pane: PageId,
 		to: MoveTo,
 	): Promise<void> {
-		await this.op(workspaceId, (layout) =>
-			move(
-				layout,
-				pane,
-				typeof to === "object" && "tab" in to ? { ...to, tab: to.tab - 1 } : to,
-			),
-		);
+		await this.op(workspaceId, (layout) => move(layout, pane, to));
 	}
 
 	async joinTab(
@@ -691,7 +686,7 @@ export class TreeLayout implements PaneLayout {
 		await this.op(workspaceId, (layout) =>
 			joinTab(
 				layout,
-				tab - 1,
+				tab,
 				of === undefined ? { tab: layout.active, side } : { beside: of, side },
 			),
 		);
@@ -716,7 +711,7 @@ export class TreeLayout implements PaneLayout {
 	async resize(
 		workspaceId: WorkspaceId,
 		pane: PageId,
-		size: { readonly width?: PaneSize; readonly height?: PaneSize },
+		size: PaneResize,
 	): Promise<void> {
 		await this.serial(workspaceId, async () => {
 			const area = this.area(workspaceId);
@@ -742,7 +737,7 @@ export class TreeLayout implements PaneLayout {
 
 	/**
 	 * A border the page's pointer dragged: the split at `path` of tab `tab`
-	 * (0-based) shared out as `sizes`, in pixels (`layoutTree.ts`, `divide`).
+	 * shared out as `sizes`, in pixels (`layoutTree.ts`, `divide`).
 	 */
 	async divide(
 		workspaceId: WorkspaceId,
@@ -796,13 +791,12 @@ export class TreeLayout implements PaneLayout {
 	): Promise<void> {
 		await this.serial(workspaceId, async () => {
 			const layout = this.host.layout(workspaceId);
-			const all = allPanes(layout);
 			// A pane that leaves takes its bound partner with it, whole (the
 			// set rule: all or none); one only uncovered (`top`, something
 			// under it) stays, and so does its partner.
 			const closing = new Map<PageId, { pane: PaneNode; whole: boolean }>();
 			for (const id of panes) {
-				const pane = all.find((leaf) => leaf.id === id);
+				const pane = paneShown(layout, id);
 				if (pane === undefined) noPane(id);
 				const whole = !top || (pane.under ?? []).length === 0;
 				if (!whole) {
@@ -811,7 +805,7 @@ export class TreeLayout implements PaneLayout {
 				}
 				for (const member of alone ? [id] : unitOf(layout!, id))
 					closing.set(member, {
-						pane: all.find((leaf) => leaf.id === member)!,
+						pane: paneShown(layout, member)!,
 						whole: true,
 					});
 			}
@@ -831,7 +825,7 @@ export class TreeLayout implements PaneLayout {
 			// a terminal's shell), which only its kind can say: the kinds that
 			// have a page ending here are read, and no other. A close that
 			// ends no terminal does not wait for the terminals to be listed.
-			const reading = new Map<PageKind, ReadonlyMap<string, PageEntry>>();
+			const reading = new Map<PageKind, ReadonlyMap<PageName, PageEntry>>();
 			for (const of of new Set(owned.map(({ one }) => one.of)))
 				reading.set(of, await this.kinds.pages(workspaceId, of));
 			const ending = owned.flatMap(({ one, pane }) => {
@@ -850,7 +844,7 @@ export class TreeLayout implements PaneLayout {
 			// The tree first, now that nothing refuses: the panes leave in the
 			// next frame, and their pages end behind them. One that then does
 			// not end is a page with no pane, which the next reading takes in
-			// as a tab (`agreed`), and the failure is said. The tree as it is
+			// as a tab (`agreed`), and the failure is said once the others ended. The tree as it is
 			// now: a pane that left while its kind was read has left.
 			let next = this.host.layout(workspaceId);
 			for (const { pane, whole } of closing.values()) {
@@ -859,10 +853,16 @@ export class TreeLayout implements PaneLayout {
 				next = whole ? remove(next, pane.id) : pop(next, pane.id);
 			}
 			this.host.setLayout(workspaceId, next);
+			const failures: unknown[] = [];
 			for (const { of, page } of ending) {
 				this.newPages.ended(of, page.id);
-				await this.kinds.of(of).end(workspaceId, page.id);
+				try {
+					await this.kinds.of(of).end(workspaceId, page.id, force);
+				} catch (failure: unknown) {
+					failures.push(failure);
+				}
 			}
+			throwFailures(failures);
 		});
 	}
 
@@ -875,7 +875,7 @@ export class TreeLayout implements PaneLayout {
 	exited(
 		workspaceIds: readonly WorkspaceId[],
 		of: PageKind,
-		page: string,
+		page: PageName,
 		failed: (failure: unknown) => void,
 	): void {
 		for (const workspaceId of workspaceIds) {
@@ -893,7 +893,7 @@ export class TreeLayout implements PaneLayout {
 
 /** The page of `pane` drawn at `pane`: a dimmed one takes the drawing. */
 function drawnAt(layout: WorkspaceLayout, pane: PageId): WorkspaceLayout {
-	return renderings(layout).get(pane)?.kind === "dimmed"
+	return drawnElsewhere(layout).has(pane)
 		? takeRendering(layout, pane)
 		: layout;
 }

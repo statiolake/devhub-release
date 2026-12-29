@@ -15,7 +15,8 @@ import type { Sent } from "./sent.js";
 import type { Workspace } from "./workspace.js";
 import { ID_PREFIX_MIN, named } from "./idNames.js";
 import { Refusal } from "./refusal.js";
-import { stripSlashes } from "./pathNames.js";
+import { stripSlashes, isAbsolutePath } from "./pathNames.js";
+import { isAt } from "./location.js";
 
 /** What a Workspace is named by: its own, and what the model says of it. */
 export interface NamedWorkspace
@@ -25,6 +26,13 @@ export interface NamedWorkspace
   readonly name: string;
   readonly scratch: boolean;
   readonly orchestrator?: boolean;
+}
+
+/** Whether it is a row of its own, no folder the person works on: Scratch's, or the Orchestrator's. */
+export function isOwnRow(
+  workspace: Pick<NamedWorkspace, "scratch" | "orchestrator">,
+): boolean {
+  return workspace.scratch || workspace.orchestrator === true;
 }
 
 /**
@@ -50,10 +58,7 @@ export function findWorkspace<W extends NamedWorkspace>(
     all,
     name,
     (workspace) => workspace.id,
-    (workspace) =>
-      (workspace.root === trimmed &&
-        (machine === undefined || workspace.machine === machine)) ||
-      workspace.name === name,
+    (workspace) => isAt(workspace, machine, name) || workspace.name === name,
   );
   if (found.length === 1) return found[0]!;
   if (found.length > 1)
@@ -67,7 +72,7 @@ export function findWorkspace<W extends NamedWorkspace>(
   // Spelled as a path: it names that folder, which no Workspace has open.
   // (`agent new`, `session list` and `agent resume` take such a folder as it
   // is and never get here; this is a command that acts on an open one.)
-  if (trimmed.startsWith("/"))
+  if (isAbsolutePath(trimmed))
     throw new Refusal(
       `${machine === undefined ? "" : `${machineCalled(namesOfMachine(machine), "で")} `}${trimmed} を開いているワークスペースはありません。これは開いているものに対して働くので、先に開くか (devhub --tell workspace open ${trimmed})、'devhub --tell workspace list' で開いているものを確かめてください。`,
     );
@@ -109,7 +114,7 @@ export async function workspaceNameAsRead(
   name: string,
   canonical: (path: string) => Promise<string>,
 ): Promise<string> {
-  if (!name.startsWith("/")) return name;
+  if (!isAbsolutePath(name)) return name;
   const trimmed = stripSlashes(name);
   if (all.some((workspace) => workspace.root === trimmed)) return name;
   return canonical(trimmed);

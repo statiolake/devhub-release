@@ -1,5 +1,6 @@
 /** The tabs of a Workspace's browser, along the top of its pane. */
 
+import { IconButton } from "../components/IconButton";
 import { sameMap } from "../../model/sameMap";
 import { onResize } from "../onResize";
 import type { BrowserTabId } from "../../model/browserTabId";
@@ -20,8 +21,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { BrowserChromeWire, PageHostAction } from "../../ipc/pageHost";
+import type { BrowserChromeWire } from "../../ipc/pageHost";
 import { ContainerGlyph, Cross } from "./browserIcons";
+import type { BrowserPaneProps } from "./BrowserPage";
+import { countedWords } from "../../model/amounts";
 
 /** A tab's group in the row: its container, unless it is the kept session. */
 function groupKey({ container }: ShownTab): string | undefined {
@@ -84,8 +87,8 @@ export function BrowserTabs({
   readonly workspaceId: WorkspaceId;
   readonly tabs: BrowserChromeWire["tabs"];
   readonly shown: BrowserTabId;
-  readonly show: (tab: BrowserTabId) => void;
-  readonly act: (action: PageHostAction) => void;
+  readonly show: BrowserPaneProps["show"];
+  readonly act: BrowserPaneProps["act"];
 }) {
   const row = useRef<HTMLDivElement | null>(null);
   // The room the tabs have and each chip's width, as drawn; unmeasured
@@ -195,15 +198,14 @@ export function BrowserTabs({
           ) : null}
           <span className="mac-inner-tab-title">{name}</span>
         </button>
-        <button
-          type="button"
-          className="mac-icon-button mac-inner-tab-close"
-          data-size="small"
-          aria-label={`${name} を閉じる`}
-          onClick={() => close(one.id)}
+        <IconButton
+          small
+          className="mac-inner-tab-close"
+          label={`${name} を閉じる`}
+          onPress={() => close(one.id)}
         >
           <Cross />
-        </button>
+        </IconButton>
       </span>
     );
   };
@@ -259,19 +261,18 @@ export function BrowserTabs({
         );
       })}
       {fit.hidden.length === 0 ? null : (
-        <button
-          type="button"
-          className="mac-icon-button mac-inner-tabs-count"
-          data-size="small"
-          title={`隠れているタブ ${String(fit.hidden.length)} 件`}
-          aria-label={`隠れているタブ ${String(fit.hidden.length)} 件: 次を表示`}
-          onClick={() => {
+        <IconButton
+          small
+          className="mac-inner-tabs-count"
+          label={`隠れているタブ ${String(fit.hidden.length)} 件: 次を表示`}
+          tip={countedWords("隠れているタブ", fit.hidden.length)}
+          onPress={() => {
             const next = fit.hidden[0];
             if (next !== undefined) show(next);
           }}
         >
           +{fit.hidden.length}
-        </button>
+        </IconButton>
       )}
     </div>
   );

@@ -20,7 +20,7 @@ describe("the operation gate", () => {
 
 		cancel.cancel();
 		await expect(waiting).rejects.toThrowError(
-			expect.objectContaining({ code: "cancelled" }) as unknown as Error,
+			expect.objectContaining({ code: "cancelled" }),
 		);
 
 		transition();
@@ -39,7 +39,7 @@ describe("the operation gate", () => {
 			expect(vi.getTimerCount()).toBe(0);
 			cancel.cancel();
 			await expect(abandoned).rejects.toThrowError(
-				expect.objectContaining({ code: "cancelled" }) as unknown as Error,
+				expect.objectContaining({ code: "cancelled" }),
 			);
 			transition();
 			(await waiting)();

@@ -28,6 +28,7 @@ import { servePart } from "../extensionHost/parts/serve.js";
 import { PART_CALL_TIMEOUT_MS } from "../ipc/extensionBroker.js";
 import { RpcPeer, partOf } from "../ipc/extensionHost.js";
 import {
+  ONE_BUNDLED_FILE,
   PART_REQUIRE,
   partRequire,
   rewriteApiImports,
@@ -90,7 +91,7 @@ async function loadPart(start: UiPartStart): Promise<Partial<PartModule>> {
     >;
   } catch (failure: unknown) {
     throw new Error(
-      `${start.main} could not be loaded (a ui part is one bundled file with only @devhub/api external): ${failureText(failure)}`,
+      `${start.main} could not be loaded (${ONE_BUNDLED_FILE}): ${failureText(failure)}`,
     );
   }
   return (

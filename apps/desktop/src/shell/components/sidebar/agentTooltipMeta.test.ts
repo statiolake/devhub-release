@@ -9,7 +9,7 @@ import { taskId } from "../../../model/orchestrationIds";
 import { taskWire } from "../../agents/task.fixture";
 import { describe, expect, it } from "vitest";
 import type { AgentWire } from "../../../ipc/appShell";
-import { agentTooltipFacts } from "./rowDescription";
+import { agentNote, agentRowFacts, agentTooltipFacts } from "./rowDescription";
 
 function agent(overrides: Partial<AgentWire> = {}): AgentWire {
   return agentRow("a-1", aWorkspaceId("w-1"), {
@@ -36,6 +36,23 @@ describe("an Agent's metadata in its tooltip", () => {
     expect(agentTooltipFacts(agent()).map((fact) => fact.text)).toEqual([
       "Reviewer",
     ]);
+  });
+
+  it("says why it may not be doing what its mark says, and who pays: the rail says it nowhere else", () => {
+    const row = agent({
+      launch: { kind: "under_way", step: "starting" },
+      billing: "api",
+      billingVia: "profile",
+      account: "Claude (B)",
+    } as Partial<AgentWire>);
+    const lines = agentTooltipFacts(row).map((fact) => fact.text);
+    expect(lines).toContain(agentNote(row));
+    expect(lines).toContain(
+      "API 課金: プロファイルが CLI に API キーを渡している",
+    );
+    // The row's name says the same to who sees no mark.
+    const spoken = agentRowFacts(row).map((fact) => fact.text);
+    expect(spoken).toEqual(expect.arrayContaining(lines.slice(1)));
   });
 
   it("says an Agent under the orchestrator's management is", () => {

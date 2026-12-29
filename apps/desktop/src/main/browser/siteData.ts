@@ -12,8 +12,10 @@
 import type { BrowserTabId } from "../../model/browserTabId.js";
 import { cookieHost } from "./cookieShapes.js";
 import { type DocumentGuard, siteAt, siteTouches } from "./documentGuard.js";
+import { EVERY_SITE, siteCalled } from "../../model/site.js";
 import { failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
+import { joined } from "../../model/japaneseSpacing.js";
 import { orLate } from "../orLate.js";
 
 const CLOSE_THE_TAB = "そのタブを閉じてから、もう一度消してください。";
@@ -49,8 +51,8 @@ const KEPT = [
 ] as const;
 
 /**
- * Clear all that `site` keeps in the profile of `session`, whose loaded tabs
- * `pages` gives. Throws when it is not known to be cleared: the record of the
+ * Clear all that `site`, or every one (`EVERY_SITE`), keeps in the profile of
+ * `session`, whose loaded tabs `pages` gives. Throws when it is not known to be cleared: the record of the
  * Agent's touch stands then.
  */
 export async function clearSite(
@@ -59,7 +61,11 @@ export async function clearSite(
 	pages: () => readonly SitePage[],
 ): Promise<void> {
 	const touches = siteTouches(session);
-	const ofSite = (place: string): boolean => siteAt(place) === site;
+	const every = site === EVERY_SITE;
+	const called = siteCalled(site);
+	// An empty page's origin is no site's.
+	const ofSite = (place: string): boolean =>
+		every ? !["", "null"].includes(siteAt(place)) : siteAt(place) === site;
 	const cookies = async () =>
 		(await session.cookies.get({}))
 			.map((one) => cookieHost(one.domain))
@@ -67,7 +73,7 @@ export async function clearSite(
 	// What is stored is of an origin each: those Agents touched, those that
 	// are open, and the site's own.
 	const origins = new Set(touches.of(site)?.origins.filter(ofSite));
-	for (const host of [site, ...(await cookies())])
+	for (const host of every ? [] : [site, ...(await cookies())])
 		for (const scheme of ["https", "http"]) origins.add(`${scheme}://${host}`);
 
 	const left = new Map<Electron.WebContents, SitePage>();
@@ -78,7 +84,7 @@ export async function clearSite(
 		for (let clean = 0, turn = 0; clean < 2; turn += 1) {
 			if (turn === TURNS)
 				throw new Refusal(
-					`${site} のページが開かれ続けるため、データを消し切れていません。エージェントが操作しているタブを閉じるか止めてから、もう一度消してください。`,
+					`${joined(called, "のページ")}が開かれ続けるため、データを消し切れていません。エージェントが操作しているタブを閉じるか止めてから、もう一度消してください。`,
 				);
 			const holding = pages().filter((one) => one.origins().some(ofSite));
 			// It was there after the last clear, and may have written.
@@ -105,7 +111,7 @@ export async function clearSite(
 			try {
 				await session.clearData({
 					dataTypes: [...KEPT],
-					origins: [...origins],
+					...(every ? {} : { origins: [...origins] }),
 				});
 			} finally {
 				coming.stop();
@@ -118,11 +124,11 @@ export async function clearSite(
 		const still = await cookies();
 		if (still.length > 0)
 			throw new Refusal(
-				`${site} の Cookie が消し終わったあとも残っています (${[...new Set(still)].join("、")})。もう一度消してください。`,
+				`${joined(called, "の Cookie")} が消し終わったあとも残っています (${[...new Set(still)].join("、")})。もう一度消してください。`,
 			);
 		if (!touches.cleared(site, times))
 			throw new Refusal(
-				`${site} のデータを消しているあいだに、エージェントがまたこのサイトに触れました。エージェントを止めてから、もう一度消してください。`,
+				`${joined(called, "のデータ")}を消しているあいだに、エージェントがまた${every ? "サイト" : "このサイト"}に触れました。エージェントを止めてから、もう一度消してください。`,
 			);
 		for (const { guard } of left.values()) guard.emptied();
 	} finally {

@@ -52,17 +52,20 @@ interface UseSaid {
   readonly place: string;
 }
 
-const variableOf = (of: string, name: string) => ({
+const variableOf = (of: string, name: string): UseSaid => ({
   name,
   of,
   place: `${of}の ${name}`,
 });
 
+/** What a key of `[claude] api_keys` is called. */
+export const CLAUDE_KEY = "Claude の API キー";
+
 export function wordsOfUse(use: SecretUse): UseSaid {
   switch (use.kind) {
     case "claude-key":
       return {
-        name: "Claude の API キー",
+        name: CLAUDE_KEY,
         ...(use.index === 0
           ? {}
           : { of: `${String(use.index + 1)} 番目に使うキー` }),

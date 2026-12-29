@@ -34,6 +34,7 @@ import {
   landingAt,
   moved,
   reglide,
+  type Going,
   type Landing,
 } from "../landing";
 
@@ -113,10 +114,9 @@ export function clampTo(v: number, range: RowRange): number {
 }
 
 /** Where the display is at `now`, and how fast it goes. */
-function at(view: ScrollView, now: number): { pos: number; vel: number } {
+function at(view: ScrollView, now: number): Going {
   if (!view.glide) return { pos: view.off, vel: view.vel };
-  const { pos, vel } = landingAt(view.glide, now);
-  return { pos, vel };
+  return landingAt(view.glide, now);
 }
 
 /**

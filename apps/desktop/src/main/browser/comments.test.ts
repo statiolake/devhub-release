@@ -11,14 +11,26 @@ import {
 	FULL_SESSION,
 	type BrowserContainer,
 } from "../../model/browserContainer.js";
-import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { MESSAGE_PICTURES_BYTES } from "../../model/messagePictures.js";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	truncateSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../model/temp.testKit.js";
 
 vi.mock("../electron.js", () => ({ electron: {} }));
 
-import { BrowserComments, type CommentsPorts } from "./browserComments.js";
+import {
+	BrowserComments,
+	PIN_COLOUR,
+	type CommentsPorts,
+} from "./browserComments.js";
 import { BrowserFile } from "./browserFile.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
 import { RunPictures } from "./runPictures.js";
@@ -103,7 +115,7 @@ describe("the message the comments go as", () => {
 				"   - 位置と大きさ: x 10, y 21, 120×40 (選んだときのビューポートでの CSS px)",
 				"   - いまのページにはありません (選んだあとで変わりました)。セレクターと XPath は選んだときのものです",
 				"",
-				"3. (コメントなし。この要素を文脈として渡します)",
+				"3. (コメントなし。この要素を参考として渡します)",
 				READ,
 				'   - ページ: https://app.example.test/settings#top "Settings"',
 				"   - 要素: <button>",
@@ -233,7 +245,9 @@ describe("what is kept", () => {
 			{ selector: "#pay", xpath: "/html/body/iframe" },
 		]);
 		// Why it has no picture is said after a restart too.
-		expect(commentsMessage(read["w3"]!)).toContain("DevHub が入力した秘密の値");
+		expect(commentsMessage(read["w3"]!)).toContain(
+			"DevHub が入力したシークレットの値",
+		);
 		expect(read["w4"]).toBeUndefined();
 		expect(readComments(undefined, "/kept", nothingLeftOut)).toEqual({});
 		expect(addRefusal(MAX_COMMENTS - 1)).toBeUndefined();
@@ -264,6 +278,10 @@ const modelOf = ({ x, y, width, height }: Box) => {
 	return { model: { content: quad, border: quad, width, height } };
 };
 
+/** A browser on the page these tests comment on, none of its elements drawn. */
+const onSettingsPage = () =>
+	fakeBrowser("https://app.example.test/settings", () => ({}));
+
 /**
  * A tab and its browser as the comments see them: where each comment's
  * element is, by the comment's id, as `found` says. The page's iframes are
@@ -274,7 +292,8 @@ function fakeBrowser(
 	found: () => Readonly<Record<string, Box | "undrawn">>,
 ) {
 	const drawn: unknown[] = [];
-	const tab = {
+	const tab = fakeOf<BrowserTab>("BrowserTab", {
+		unloaded: undefined,
 		container: FULL_SESSION,
 		zoom: 1,
 		contents: {
@@ -313,10 +332,10 @@ function fakeBrowser(
 			},
 			listen: () => () => undefined,
 		},
-	};
+	});
 	// The real pins, over this tab on screen: what they say is what is drawn.
 	const pins = new CommentPins((said) => drawn.push(said));
-	pins.place(tab as never, true);
+	pins.place(tab, true);
 	const browser = fakeOf<WorkspaceBrowserImpl>("WorkspaceBrowserImpl", {
 		pageShown: () => tab,
 		activeTab: () => tab,
@@ -452,10 +471,7 @@ describe("the comments of a Workspace", () => {
 	});
 
 	it("sends all a person wrote, however long, and reads all of it back", () => {
-		const { browser } = fakeBrowser(
-			"https://app.example.test/settings",
-			() => ({}),
-		);
+		const { browser } = onSettingsPage();
 		const words = `${"長".repeat(20_000)}終わり`;
 		const { comments, delivered, saved } = host(browser, {
 			w1: [comment("a")],
@@ -512,10 +528,7 @@ describe("the comments of a Workspace", () => {
 	});
 
 	it("sends every comment as one message with its pictures, empties the list, and puts them back if the delivery fails", () => {
-		const { browser } = fakeBrowser(
-			"https://app.example.test/settings",
-			() => ({}),
-		);
+		const { browser } = onSettingsPage();
 		const pictures = makeTempDir("devhub-comments-pictures-");
 		mkdirSync(pictures, { recursive: true });
 		const picture = join(pictures, "a.jpg");
@@ -551,11 +564,74 @@ describe("the comments of a Workspace", () => {
 		comments.dispose();
 	});
 
+	it("says which pictures were left out, why and what to do, to the Agent and to the person", () => {
+		const { browser } = onSettingsPage();
+		const pictures = makeTempDir("devhub-comments-pictures-");
+		const picture = (name: string, size: number) => {
+			const path = join(pictures, name);
+			writeFileSync(path, "");
+			truncateSync(path, size);
+			return path;
+		};
+		const first = picture("a.jpg", MESSAGE_PICTURES_BYTES - 1);
+		const last = picture("d.jpg", 1);
+		const { comments, delivered } = host(browser, {
+			w1: [
+				comment("a", { screenshot: first }),
+				comment("b", { screenshot: picture("b.jpg", 2) }),
+				comment("c", { screenshot: join(pictures, "gone.jpg") }),
+				comment("d", { screenshot: last }),
+			],
+		});
+		comments.send(aWorkspaceId("w1"), []);
+		expect(delivered[0]!.pictures).toEqual([first, last]);
+		expect(
+			delivered[0]!.text
+				.split("\n")
+				.filter((line) => line.startsWith("   - 画像:")),
+		).toEqual([
+			"   - 画像: 添付の 1 枚目",
+			expect.stringMatching(/なし \(.*大きすぎる.*25 MB まで.*頼んで/u),
+			expect.stringMatching(/なし \(.*読めなかった.*頼んで/u),
+			"   - 画像: 添付の 2 枚目",
+		]);
+		const said =
+			"2 番のコメントの画像は付けていません（1 通でエージェントに送れる画像は合わせて 25 MB まで）。3 番のコメントの画像は、ファイルを読めなかったので付けていません。画像も見せるには、その要素を選び直して、別に送ってください。";
+		expect(comments.wire(aWorkspaceId("w1"))!.note?.text).toContain(said);
+		delivered[0]!.done(true);
+		expect(comments.wire(aWorkspaceId("w1"))!.note?.text).toContain(said);
+		comments.dispose();
+	});
+
+	it("not delivered after their Workspace closed, go with it, their pictures too", () => {
+		const { browser } = onSettingsPage();
+		const picture = join(makeTempDir("devhub-comments-pictures-"), "a.jpg");
+		writeFileSync(picture, Buffer.from([0xff, 0xd8, 0xff, 0x00]));
+		const { comments, delivered, saved } = host(browser, {
+			w1: [comment("a", { screenshot: picture })],
+		});
+		comments.send(aWorkspaceId("w1"), []);
+		comments.forget(aWorkspaceId("w1"));
+		delivered[0]!.done(false);
+		expect(comments.list(aWorkspaceId("w1"))).toEqual([]);
+		expect(saved.at(-1)).toEqual({});
+		expect(existsSync(picture)).toBe(false);
+		comments.dispose();
+	});
+
+	it("the highlight while picking is the pins' colour, `--over-page-pin`", () => {
+		const { r, g, b } = PIN_COLOUR;
+		const hex = [r, g, b].map((one) => one.toString(16).padStart(2, "0"));
+		expect(
+			readFileSync(
+				new URL("../../shell/styles/tokens.css", import.meta.url),
+				"utf8",
+			),
+		).toContain(`--over-page-pin: #${hex.join("")};`);
+	});
+
 	it("refuses to send with nothing to send or no Agent, and removing a comment takes its picture", () => {
-		const { browser } = fakeBrowser(
-			"https://app.example.test/settings",
-			() => ({}),
-		);
+		const { browser } = onSettingsPage();
 		const pictures = makeTempDir("devhub-comments-pictures-");
 		const picture = join(pictures, "a.jpg");
 		writeFileSync(picture, "x");
@@ -580,10 +656,7 @@ describe("the comments of a Workspace", () => {
 	});
 
 	it("says whom they go to again once that is another Agent", () => {
-		const { browser } = fakeBrowser(
-			"https://app.example.test/settings",
-			() => ({}),
-		);
+		const { browser } = onSettingsPage();
 		let name = "claude 1";
 		const { comments, told } = host(
 			browser,
@@ -601,10 +674,7 @@ describe("the comments of a Workspace", () => {
 	});
 
 	it("a closed Workspace's comments go, and the rest stay", () => {
-		const { browser } = fakeBrowser(
-			"https://app.example.test/settings",
-			() => ({}),
-		);
+		const { browser } = onSettingsPage();
 		const { comments, saved } = host(browser, {
 			w1: [comment("a")],
 			w2: [comment("b")],
@@ -632,7 +702,8 @@ function pickableBrowser(
 		| ((method: string, params: Record<string, unknown>) => void)
 		| undefined;
 	const sent: string[] = [];
-	const tab = {
+	const tab = fakeOf<BrowserTab>("BrowserTab", {
+		unloaded: undefined,
 		container: options.container ?? FULL_SESSION,
 		zoom: 1,
 		contents: {
@@ -701,7 +772,7 @@ function pickableBrowser(
 				};
 			},
 		},
-	};
+	});
 	const browser = fakeOf<WorkspaceBrowserImpl>("WorkspaceBrowserImpl", {
 		pageShown: () => tab,
 		activeTab: () => tab,
@@ -716,7 +787,7 @@ function pickableBrowser(
 		emit,
 		sent,
 		listening,
-		tab: tab as unknown as BrowserTab,
+		tab,
 	};
 }
 

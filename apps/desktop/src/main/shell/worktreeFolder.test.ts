@@ -26,7 +26,8 @@ import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NamedFailure } from "../../model/failure.js";
 import { localRuntime } from "../runtime/registry.js";
-import { runGit } from "./git.js";
+import { runGit, gitIn } from "./git.js";
+import { listWorktrees, ORCHESTRATOR_LOCK_REASON } from "./gitReadings.js";
 import { lacksPermissions } from "../../model/scratch.testKit.js";
 import { busy, CLEAN } from "../../model/closeInspection.js";
 import { LeftoverWork } from "../orchestrator/taskEndings.js";
@@ -36,11 +37,10 @@ import {
 } from "../orchestrator/taskWorktrees.js";
 import {
 	disposeWorktreeFolder,
-	folderIsDirectory,
-	folderUnreadableReason,
 	readWorktreeFolder,
 	refuseUntoldCommits,
 } from "./worktreeFolder.js";
+import { folderIsDirectory } from "./folderThere.js";
 
 let parent: string;
 let repository: string;
@@ -166,31 +166,12 @@ describe("a folder that cannot be read", () => {
 			},
 		);
 	});
-
-	it(
-		"is `root_inaccessible` to a workbench open, not `root_missing`",
-		needs(lacksPermissions),
-		async () => {
-			const path = await addWorktree("feature");
-			locked = parent;
-			await chmod(parent, 0o000);
-			expect(await folderUnreadableReason(localRuntime(), path)).toBe(
-				"root_inaccessible",
-			);
-		},
-	);
-
-	it("is `root_missing` when it really is not there", async () => {
-		expect(
-			await folderUnreadableReason(localRuntime(), join(parent, "nowhere")),
-		).toBe("root_missing");
-	});
 });
 
 describe("disposing of a worktree", () => {
 	it("removes the folder and git's record of it", async () => {
 		const path = await addWorktree("feature");
-		await disposeWorktreeFolder(command, repository, path, false);
+		await disposeWorktreeFolder(gitIn(command, repository), path, false);
 		await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
 		expect(await listedWorktrees()).not.toContain(path);
 	});
@@ -198,7 +179,7 @@ describe("disposing of a worktree", () => {
 	it("prunes the record when the folder is already gone", async () => {
 		const path = await addWorktree("feature");
 		await rm(path, { recursive: true, force: true });
-		await disposeWorktreeFolder(command, repository, path, false);
+		await disposeWorktreeFolder(gitIn(command, repository), path, false);
 		expect(await listedWorktrees()).not.toContain(path);
 	});
 
@@ -206,7 +187,7 @@ describe("disposing of a worktree", () => {
 		const path = await addWorktree("feature");
 		await writeFile(join(path, "scratch.txt"), "unsaved\n");
 		await expect(
-			disposeWorktreeFolder(command, repository, path, false),
+			disposeWorktreeFolder(gitIn(command, repository), path, false),
 		).rejects.toBeInstanceOf(NamedFailure);
 		// Nothing has happened: the refusal is the last check standing between
 		// somebody and work they cannot get back.
@@ -217,7 +198,7 @@ describe("disposing of a worktree", () => {
 	it("removes a worktree with work in it once the person has been asked", async () => {
 		const path = await addWorktree("feature");
 		await writeFile(join(path, "scratch.txt"), "unsaved\n");
-		await disposeWorktreeFolder(command, repository, path, true);
+		await disposeWorktreeFolder(gitIn(command, repository), path, true);
 		await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
 		expect(await listedWorktrees()).not.toContain(path);
 	});
@@ -232,7 +213,7 @@ describe("disposing of a worktree", () => {
 		);
 		for (const force of [false, true])
 			await expect(
-				disposeWorktreeFolder(command, repository, path, force),
+				disposeWorktreeFolder(gitIn(command, repository), path, force),
 			).rejects.toMatchObject({
 				wire: {
 					summary: expect.stringContaining(
@@ -247,7 +228,7 @@ describe("disposing of a worktree", () => {
 			{ cwd: path },
 		);
 		await expect(
-			disposeWorktreeFolder(command, repository, path, true, {
+			disposeWorktreeFolder(gitIn(command, repository), path, true, {
 				kind: "busy",
 				count: 1,
 			}),
@@ -274,7 +255,7 @@ describe("disposing of a worktree", () => {
 		expect((await readLeftovers({ git: command, root: path })).left).toEqual(
 			[],
 		);
-		await disposeWorktreeFolder(command, repository, path, false);
+		await disposeWorktreeFolder(gitIn(command, repository), path, false);
 		await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
 	});
 
@@ -309,7 +290,7 @@ describe("disposing of a worktree", () => {
 					});
 				else await checked;
 			}
-			const refused = refuseUntoldCommits(command, path, of);
+			const refused = refuseUntoldCommits(gitIn(command, path), of);
 			if (kept)
 				await expect(refused).rejects.toMatchObject({
 					wire: { summary: expect.stringContaining("コミットが 2 件") },
@@ -327,13 +308,13 @@ describe("disposing of a worktree", () => {
 		);
 		for (const told of [CLEAN, busy(9)]) {
 			await expect(
-				refuseUntoldCommits(command, path, told),
+				refuseUntoldCommits(gitIn(command, path), told),
 			).rejects.toBeInstanceOf(Error);
 			await expect(
 				checkTaskWorktrees([{ git: command, root: path, told }], true),
 			).rejects.not.toBeInstanceOf(LeftoverWork);
 		}
-		await refuseUntoldCommits(command, path, {
+		await refuseUntoldCommits(gitIn(command, path), {
 			kind: "unknown",
 			diagnostic: "close_commits_unknown",
 		});
@@ -351,7 +332,12 @@ describe("disposing of a worktree", () => {
 				["commit", "--quiet", "--allow-empty", "--message", "loose"],
 				{ cwd: path },
 			);
-			await disposeWorktreeFolder(command, repository, path, false, told);
+			await disposeWorktreeFolder(
+				gitIn(command, repository),
+				path,
+				false,
+				told,
+			);
 			await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
 		}
 	});
@@ -359,7 +345,7 @@ describe("disposing of a worktree", () => {
 	it("removes a clean worktree detached where a branch is", async () => {
 		const path = await addWorktree("feature");
 		await runGit(command, ["switch", "--quiet", "--detach"], { cwd: path });
-		await disposeWorktreeFolder(command, repository, path, false);
+		await disposeWorktreeFolder(gitIn(command, repository), path, false);
 		await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
 	});
 
@@ -376,7 +362,7 @@ describe("disposing of a worktree", () => {
 			locked = parent;
 			await chmod(parent, 0o000);
 			await expect(
-				disposeWorktreeFolder(command, repository, path, true),
+				disposeWorktreeFolder(gitIn(command, repository), path, true),
 			).rejects.toMatchObject({
 				wire: {
 					summary: expect.stringContaining("権限がありません"),
@@ -401,14 +387,14 @@ describe("disposing of a worktree", () => {
 		});
 		// What is left in it nothing can say: only the forced answer takes it.
 		await expect(
-			disposeWorktreeFolder(command, repository, path, false),
+			disposeWorktreeFolder(gitIn(command, repository), path, false),
 		).rejects.toMatchObject({
 			wire: { summary: expect.stringContaining("git の記録が消えていて") },
 		});
 		expect(await readFile(join(path, "scratch.txt"), "utf8")).toBe("unsaved\n");
 		// git now refuses — it has no record to remove — and without the folder's
 		// own claim the folder would stay there for ever.
-		await disposeWorktreeFolder(command, repository, path, true);
+		await disposeWorktreeFolder(gitIn(command, repository), path, true);
 		await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
 	});
 
@@ -429,6 +415,37 @@ describe("disposing of a worktree", () => {
 		]);
 	});
 
+	it("is refused with a new file in it, whatever git is set to show, and stays locked as it was", async () => {
+		const path = await addWorktree("feature");
+		await writeFile(join(path, "scratch.txt"), "unsaved\n");
+		await runGit(command, ["config", "status.showUntrackedFiles", "no"], {
+			cwd: repository,
+		});
+		const lock = async () =>
+			(await listWorktrees(gitIn(command, repository))).find(
+				(one) => one.path === path,
+			)?.lock;
+		await runGit(
+			command,
+			["worktree", "lock", "--reason", ORCHESTRATOR_LOCK_REASON, path],
+			{ cwd: repository },
+		);
+		await expect(
+			disposeWorktreeFolder(gitIn(command, repository), path, false),
+		).rejects.toBeInstanceOf(NamedFailure);
+		expect(await readFile(join(path, "scratch.txt"), "utf8")).toBe("unsaved\n");
+		expect(await lock()).toBe(ORCHESTRATOR_LOCK_REASON);
+	});
+
+	it("whose folder is gone is forgotten alone: another that is not there keeps its record", async () => {
+		const gone = await addWorktree("feature");
+		const elsewhere = await addWorktree("elsewhere");
+		await rm(gone, { recursive: true });
+		await rm(elsewhere, { recursive: true });
+		await disposeWorktreeFolder(gitIn(command, repository), gone, false);
+		expect(await listedWorktrees()).toEqual([repository, elsewhere]);
+	});
+
 	it("never deletes a folder that does not name this repository", async () => {
 		// The fallback has none of `git worktree remove`'s protection, so this is
 		// where it gets it: a folder that is not this repository's worktree is a
@@ -437,7 +454,7 @@ describe("disposing of a worktree", () => {
 		await mkdir(stranger);
 		await writeFile(join(stranger, "keep.txt"), "mine\n");
 		await expect(
-			disposeWorktreeFolder(command, repository, stranger, true),
+			disposeWorktreeFolder(gitIn(command, repository), stranger, true),
 		).rejects.toBeInstanceOf(NamedFailure);
 		expect(await readFile(join(stranger, "keep.txt"), "utf8")).toBe("mine\n");
 	});
@@ -451,11 +468,11 @@ describe("disposing of a worktree", () => {
 			locked = parent;
 			await chmod(parent, 0o000);
 			await expect(
-				disposeWorktreeFolder(command, repository, path, true),
+				disposeWorktreeFolder(gitIn(command, repository), path, true),
 			).rejects.toBeTruthy();
 			await chmod(parent, 0o755);
 			locked = undefined;
-			await disposeWorktreeFolder(command, repository, path, true);
+			await disposeWorktreeFolder(gitIn(command, repository), path, true);
 			await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
 			expect(await listedWorktrees()).not.toContain(path);
 		},

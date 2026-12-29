@@ -1,6 +1,6 @@
 import { timeLength } from "../amounts.js";
 import { WAIT_CHECK_MS } from "../waitVerdict.js";
-import { setting, type ConfigTable, type TableValues } from "./declare.js";
+import { setting, type ConfigTable } from "./declare.js";
 
 /** Where a file opens, for a key of an editor that is gone. */
 export const FILES_IN_TABS =
@@ -39,7 +39,7 @@ export const GENERAL = {
         example: false,
         row: {
           label: "デスクトップ通知",
-          help: "見ていない自分のエージェントが終わったか助けを求めたとき、エスカレーションが届いたとき、ほかのアプリにいるあいだに DevHub が質問するか、したことが失敗したとき。",
+          help: "見ていない自分のエージェントが終わったか、途中で切れたか、助けを求めたとき、エスカレーションが届いたか困りごとが上がったとき、ほかのアプリにいるあいだに DevHub が質問するか、したことが失敗したとき。",
         },
       },
     ),
@@ -104,5 +104,3 @@ export const GENERAL = {
     },
   },
 } as const satisfies ConfigTable;
-
-export type GeneralConfig = TableValues<typeof GENERAL>;

@@ -17,8 +17,16 @@ import { goToWindow, openWindow } from "./windows";
 
 const start = (): Session => oneWindow();
 
+/** Window 1 on `a`, window 2 on `b`, current. */
+function two(): Session {
+  let s = must(openPath(start(), { file: machineFile("a") }));
+  const made = openWindow(s, { from: 1 });
+  s = must(goToWindow(must(made.step), made.window, { place: false }));
+  return must(openPath(s, { file: machineFile("b") }));
+}
+
 describe("session openPath", () => {
-  it("the empty [No Name] buffer takes the first file: same number, reloaded", () => {
+  it("the empty [無名] buffer takes the first file: same number, reloaded", () => {
     const step = openPath(start(), { file: machineFile("src/a.ts") });
     expect(step.effects).toEqual([
       { type: "unloadBuffer", buffer: 1, discard: false },
@@ -31,7 +39,7 @@ describe("session openPath", () => {
     expect(step.session.buffers.size).toBe(1);
   });
 
-  it("a [No Name] buffer with text (modified) is kept; the file is a new buffer, the old one the alternate", () => {
+  it("a [無名] buffer with text (modified) is kept; the file is a new buffer, the old one the alternate", () => {
     const s = setModified(start(), 1, true);
     const step = openPath(s, { file: machineFile("a") });
     expect(step.effects).toEqual([{ type: "loadBuffer", buffer: 2 }]);
@@ -134,14 +142,6 @@ describe("openPath's at in a place still to be made", () => {
 });
 
 describe("openChosen: an open from outside a window's commands", () => {
-  /** Window 1 on `a`, window 2 on `b`, current. */
-  function two(): Session {
-    let s = must(openPath(start(), { file: machineFile("a") }));
-    const made = openWindow(s, { from: 1 });
-    s = must(goToWindow(must(made.step), made.window, { place: false }));
-    return must(openPath(s, { file: machineFile("b") }));
-  }
-
   it("a file another window shows: the Editor window named shows it too (`switchbuf` uselast), at `at`", () => {
     const at = { lineNumber: 3, column: 2 };
     const step = openChosen(two(), { file: machineFile("a"), window: 2, at });
@@ -232,14 +232,6 @@ describe("openChosen: an open from outside a window's commands", () => {
 });
 
 describe("openChosen: the file tree's keys, as nvim-tree's", () => {
-  /** Window 1 on `a`, window 2 on `b`, current. */
-  function two(): Session {
-    let s = must(openPath(start(), { file: machineFile("a") }));
-    const made = openWindow(s, { from: 1 });
-    s = must(goToWindow(must(made.step), made.window, { place: false }));
-    return must(openPath(s, { file: machineFile("b") }));
-  }
-
   /** The first four words of the last pane command (`split right --of editor:1`). */
   const lastPane = (step: SessionStep) => {
     const last = step.effects.at(-1);

@@ -5,6 +5,7 @@
  * compile is held by the typecheck: each `@ts-expect-error` below.
  */
 
+import { hushed } from "../model/console.testKit.js";
 import { aWorkspaceId } from "../model/ids.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FamilyAnswers } from "../main/pageIpc.js";
@@ -26,7 +27,7 @@ import { takes, text, whole } from "./takes.js";
 import { SAID_CALLS } from "./said.js";
 import { DOCUMENT_BATCH_CHANNEL } from "./window.js";
 import { cancelledFailure, wireIn } from "../model/failure.js";
-import { fakeOf } from "../model/fake.testKit.js";
+import { fakeOf, wrong } from "../model/fake.testKit.js";
 
 type Listener = (event: unknown, ...given: unknown[]) => unknown;
 
@@ -191,7 +192,7 @@ describe("a family declared once", () => {
 	});
 
 	it("is refused before it is answered when what it was given is not that", async () => {
-		await expect(page.name(7 as never)).rejects.toThrow("a name is text");
+		await expect(page.name(wrong(7))).rejects.toThrow("a name is text");
 	});
 
 	it("tells main what nobody answers", () => {
@@ -247,13 +248,12 @@ describe("who asks", () => {
 		bridge.tell();
 		expect(told).toHaveBeenCalledTimes(1);
 
-		const warned = vi.spyOn(console, "warn").mockReturnValue();
+		const warned = hushed("warn");
 		wire.sender = another;
 		await expect(bridge.ask()).rejects.toThrow("DevHub のウインドウからだけ");
 		bridge.tell();
 		expect(told).toHaveBeenCalledTimes(1);
 		expect(warned).toHaveBeenCalledTimes(1);
-		warned.mockRestore();
 
 		const SETTINGS = family(
 			"theSettings",
@@ -434,14 +434,13 @@ describe("a state", () => {
 
 	it("is the window's document's alone, where the family is the window's", () => {
 		const { answered, starts } = standing("refused", "one");
-		const warned = vi.spyOn(console, "warn").mockReturnValue();
+		const warned = hushed("warn");
 		wire.sender = another;
 		const heard = vi.fn();
 		starts().onWord(heard);
 		expect(heard).not.toHaveBeenCalled();
 		expect(answered).not.toHaveBeenCalled();
 		expect(warned).toHaveBeenCalledTimes(1);
-		warned.mockRestore();
 	});
 
 	it("is kept for a phone's stream, when it is a phone's too", () => {

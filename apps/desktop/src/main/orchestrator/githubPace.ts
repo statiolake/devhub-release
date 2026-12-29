@@ -4,6 +4,7 @@
  * the wait to the next request.
  */
 
+import { GITHUB_MAX_BACKOFF_MS } from "../shell/githubRest.js";
 import {
 	type GitHubRate,
 	rateLow,
@@ -27,12 +28,12 @@ export const MAX_LINKED_BATCHES = 5;
  * `n` of `candidates`, fairly: the ones never read first, then the least
  * recently read (oldest `readAt`); ties broken by `random`.
  */
-export function fairPick(
-	candidates: readonly string[],
-	readAt: ReadonlyMap<string, number>,
+export function fairPick<Id extends string>(
+	candidates: readonly Id[],
+	readAt: ReadonlyMap<Id, number>,
 	n: number,
 	random: () => number,
-): string[] {
+): Id[] {
 	return candidates
 		.map((one) => ({ one, at: readAt.get(one), tie: random() }))
 		.sort((a, b) =>
@@ -66,9 +67,6 @@ export function linkedBatches(
 
 // --- the interval ----------------------------------------------------------------
 
-/** The most a failed poll backs off to (REST's own, for a refusal: `githubRest.ts`). */
-export const POLL_MAX_BACKOFF_MS = 15 * 60_000;
-
 /**
  * How long until the next tick: the base, slower as the rate limit runs
  * down, paused until it resets when it is low; never faster than the base —
@@ -84,7 +82,7 @@ export function nextDelay(
 ): { readonly ms: number; readonly why: string } {
 	if (failures > 0)
 		return {
-			ms: Math.min(POLL_MAX_BACKOFF_MS, baseMs * 2 ** Math.min(failures, 10)),
+			ms: Math.min(GITHUB_MAX_BACKOFF_MS, baseMs * 2 ** Math.min(failures, 10)),
 			why: `backing off after ${String(failures)} failure(s)`,
 		};
 	const atOnce = { ms: 0, why: "reading the rest of the pass" };

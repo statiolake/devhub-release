@@ -58,22 +58,31 @@ export interface Aside {
   readonly outcome: AsideOutcome | undefined;
 }
 
+/** Whether an aside still waits for its answer. */
+export function awaitsAnswer(aside: Aside): boolean {
+  return aside.outcome === undefined;
+}
+
+/** Why a question has no answer: `who`, that was to answer it, stopped. */
+export function stoppedBeforeAnswer(who: string): string {
+  return `答えが届く前に ${who} が止まりました。${ASK_IT_AGAIN}`;
+}
+
 /** `aside` once nobody waits for its answer any more: one without it says so. */
 export function asideLeft(aside: Aside): Aside {
-  return aside.outcome === undefined
+  return awaitsAnswer(aside)
     ? {
         ...aside,
         outcome: {
           kind: "failed",
-          reason: `答えが届く前に DevHub かエージェントが止まりました。${ASK_IT_AGAIN}`,
+          reason: stoppedBeforeAnswer("DevHub かエージェント"),
         },
       }
     : aside;
 }
 
 /** An answered question, as the next one is given it. */
-export interface AsidePair {
-  readonly question: string;
+export interface AsidePair extends Pick<Aside, "question"> {
   readonly answer: string;
 }
 

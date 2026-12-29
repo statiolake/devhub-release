@@ -1,11 +1,12 @@
 /** The messages DevHub writes to Claude, from their sending to the turn that answers them. */
 
+import { PNG_START, aPicture } from "../../../../model/conversation.testKit.js";
+import { hushed } from "../../../../model/console.testKit.js";
 import { entryId } from "../../../../model/conversation.js";
 import { sessionId } from "../../../../model/ids.js";
-import type { OpenRequests } from "../openRequests.js";
 import { heldOpen } from "../openRequests.testKit.js";
 import { OldJournal } from "../oldJournal.js";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
 	assistantLine,
 	canUseTool,
@@ -32,16 +33,12 @@ import type {
 	TranscriptEntry,
 	UserEntry,
 } from "../../../../model/conversation.js";
+import { aSend } from "../commands.testKit.js";
 
 describe("user messages", () => {
 	it("write the text as a stream-json user message, marked with who made the Agent say it", () => {
 		const adapter = new ClaudeAdapter("boot");
-		const [line] = adapter.encode({
-			kind: "send",
-			images: [],
-			text: "/review 12",
-			origin: "injection",
-		});
+		const [line] = adapter.encode(aSend("/review 12", { origin: "injection" }));
 		expect(JSON.parse(line!)).toEqual({
 			type: "user",
 			uuid: expect.any(String),
@@ -55,12 +52,7 @@ describe("user messages", () => {
 	it("appear when the CLI takes them, in a turn under way from the moment one is written", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		perform(adapter, {
-			kind: "send",
-			text: "hello",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("hello"));
 		expect(adapter.transcript.entries).toEqual([]);
 		expect(adapter.transcript.state).toEqual({
 			phase: "ready",
@@ -80,18 +72,8 @@ describe("user messages", () => {
 	it("are matched to what DevHub sent in order, so each keeps its own origin", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		perform(adapter, {
-			kind: "send",
-			text: "same",
-			images: [],
-			origin: "injection",
-		});
-		perform(adapter, {
-			kind: "send",
-			text: "same",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("same", { origin: "injection" }));
+		perform(adapter, aSend("same"));
 		adapter.received(echo("same", "u1"));
 		adapter.received(echo("same", "u2"));
 		expect((entry(adapter, "user:u1") as UserEntry).origin).toBe("injection");
@@ -101,12 +83,7 @@ describe("user messages", () => {
 	it("says an echo of a person's words it did not write, without the line, and consumes no send with the same text", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		const [line] = perform(adapter, {
-			kind: "send",
-			text: "hello",
-			images: [],
-			origin: "person",
-		});
+		const [line] = perform(adapter, aSend("hello"));
 		const { uuid } = JSON.parse(line!);
 		const replay = (id: string) =>
 			json({ ...JSON.parse(echo("hello", id)), isReplay: true });
@@ -161,12 +138,7 @@ describe("user messages", () => {
 		const after = (line: string) => {
 			const adapter = new ClaudeAdapter("boot");
 			adapter.received(init());
-			perform(adapter, {
-				kind: "send",
-				text: "hello",
-				images: [],
-				origin: "person",
-			});
+			perform(adapter, aSend("hello"));
 			adapter.received(line);
 			return adapter;
 		};
@@ -289,12 +261,7 @@ describe("user messages", () => {
 		/** What DevHub wrote and what the CLI printed, in the order they happened. */
 		const play = (adapter: ClaudeAdapter) => {
 			adapter.received(init());
-			perform(adapter, {
-				kind: "send",
-				text: "go",
-				images: [],
-				origin: "person",
-			});
+			perform(adapter, aSend("go"));
 			adapter.received(echo("go", "u-go"));
 			adapter.received(
 				echo("A message another session sent to this one.", "u9"),
@@ -334,12 +301,7 @@ describe("a message being sent", () => {
 	it("is sending from its write until the CLI's echo makes it an entry, in one step", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		perform(adapter, {
-			kind: "send",
-			text: "go",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("go"));
 		expect(adapter.transcript.sending).toEqual([
 			{ id: "sent:1", text: "go", images: [], origin: "person" },
 		]);
@@ -360,12 +322,7 @@ describe("a message being sent", () => {
 		const live = new ClaudeAdapter("boot");
 		const greeting = init();
 		live.received(greeting);
-		const written = perform(live, {
-			kind: "send",
-			images: [],
-			text: "go",
-			origin: "person",
-		});
+		const written = perform(live, aSend("go"));
 		const replayed = new ClaudeAdapter("replay");
 		replayed.received(greeting);
 		for (const line of written) replayed.sent(line);
@@ -376,12 +333,7 @@ describe("a message being sent", () => {
 	it("is dropped with everything else the old CLI had when it is started again", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		perform(adapter, {
-			kind: "send",
-			text: "go",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("go"));
 		adapter.received(resumeMark(sessionId("other")));
 		expect(adapter.transcript.sending).toEqual([]);
 	});
@@ -391,38 +343,18 @@ describe("a message written while a turn runs", () => {
 	it("is queued for the turn's next step, and one written between turns starts one", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		const idle = adapter.encode({
-			kind: "send",
-			text: "go",
-			images: [],
-			origin: "person",
-		});
+		const idle = adapter.encode(aSend("go"));
 		expect(JSON.parse(idle[0]!)).not.toHaveProperty("priority");
-		perform(adapter, {
-			kind: "send",
-			text: "go",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("go"));
 		adapter.received(echo("go", "u1"));
-		const midTurn = adapter.encode({
-			kind: "send",
-			images: [],
-			text: "and also this",
-			origin: "person",
-		});
+		const midTurn = adapter.encode(aSend("and also this"));
 		expect(JSON.parse(midTurn[0]!)).toMatchObject({
 			type: "user",
 			priority: "next",
 			message: { content: "and also this" },
 		});
 		// It is the person's like any other once the CLI takes it.
-		perform(adapter, {
-			kind: "send",
-			text: "and also this",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("and also this"));
 		adapter.received(echo("and also this", "u2"));
 		expect(entry(adapter, "user:u2")).toMatchObject({
 			origin: "person",
@@ -432,23 +364,20 @@ describe("a message written while a turn runs", () => {
 });
 
 describe("images the person put in a message", () => {
-	const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk";
-
 	it("are on the message's entry, with its words, when the CLI echoes it", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		perform(adapter, {
-			kind: "send",
-			text: "what is this?",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("what is this?"));
 		adapter.received(
 			echo(
 				[
 					{
 						type: "image",
-						source: { type: "base64", media_type: "image/png", data: PNG },
+						source: {
+							type: "base64",
+							media_type: "image/png",
+							data: PNG_START,
+						},
 					},
 					{ type: "text", text: "what is this?" },
 				],
@@ -460,7 +389,7 @@ describe("images the person put in a message", () => {
 			images: [
 				{
 					mediaType: "image/png",
-					source: { kind: "data", base64: PNG },
+					source: { kind: "data", base64: PNG_START },
 				},
 			],
 		});
@@ -469,12 +398,7 @@ describe("images the person put in a message", () => {
 });
 
 describe("images the person sends", () => {
-	const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk";
-	const IMAGE = {
-		mediaType: "image/png",
-		source: { kind: "data", base64: PNG },
-		label: "shot.png",
-	} as const;
+	const IMAGE = aPicture();
 
 	it("are written as image blocks before the words, and the message is sending with them until its echo", () => {
 		const adapter = new ClaudeAdapter("boot");
@@ -492,7 +416,11 @@ describe("images the person sends", () => {
 				content: [
 					{
 						type: "image",
-						source: { type: "base64", media_type: "image/png", data: PNG },
+						source: {
+							type: "base64",
+							media_type: "image/png",
+							data: PNG_START,
+						},
 					},
 					{ type: "text", text: "what is this?" },
 				],
@@ -520,7 +448,7 @@ describe("images the person sends", () => {
 		expect(entry(adapter, "user:u-img")).toMatchObject({
 			text: "what is this?",
 			images: [
-				{ mediaType: "image/png", source: { kind: "data", base64: PNG } },
+				{ mediaType: "image/png", source: { kind: "data", base64: PNG_START } },
 			],
 		});
 	});
@@ -537,7 +465,7 @@ describe("images the person sends", () => {
 		expect(JSON.parse(line!).message.content).toEqual([
 			{
 				type: "image",
-				source: { type: "base64", media_type: "image/png", data: PNG },
+				source: { type: "base64", media_type: "image/png", data: PNG_START },
 			},
 		]);
 	});
@@ -649,12 +577,7 @@ describe("a slash command and its output", () => {
 	it("takes the echo of a command DevHub sent as that command, no longer sending", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		perform(adapter, {
-			kind: "send",
-			text: "/review 12",
-			images: [],
-			origin: "injection",
-		});
+		perform(adapter, aSend("/review 12", { origin: "injection" }));
 		adapter.received(
 			echo(
 				"<command-name>/review</command-name>\n<command-message>review</command-message>\n<command-args>12</command-args>",
@@ -681,12 +604,7 @@ describe("a slash command and its output", () => {
 	it("takes the echo of a command sent with spaces and a newline around its arguments as that command", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		perform(adapter, {
-			kind: "send",
-			text: "/review   12\n",
-			images: [],
-			origin: "injection",
-		});
+		perform(adapter, aSend("/review   12\n", { origin: "injection" }));
 		adapter.received(
 			echo(
 				"<command-name>/review</command-name>\n<command-message>review</command-message>\n<command-args>12</command-args>",
@@ -738,12 +656,7 @@ describe("a slash command and its output", () => {
 	it("says a local command's error as failed, as the session file does", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		perform(adapter, {
-			kind: "send",
-			text: "/mcp nope",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("/mcp nope"));
 		adapter.received(
 			assistantLine(
 				"00000000-0000-4000-8000-0000000000e1",
@@ -809,7 +722,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 	}
 
 	function send(adapter: ClaudeAdapter, text: string): void {
-		perform(adapter, { kind: "send", text, images: [], origin: "person" });
+		perform(adapter, aSend(text));
 	}
 
 	/** Each line received, with the Agent's status after it. */
@@ -935,12 +848,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		const adapter = ready();
 		const upkeep = () => isMaintenanceTurn(adapter.transcript);
 		expect(upkeep()).toBe(false);
-		perform(adapter, {
-			kind: "send",
-			text: "/compact",
-			images: [],
-			origin: "auto-compact",
-		});
+		perform(adapter, aSend("/compact", { origin: "auto-compact" }));
 		expect(upkeep()).toBe(true);
 		adapter.received(init());
 		adapter.received(status({ status: "compacting" }));
@@ -985,12 +893,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		adapter.received(boundary({ trigger: "auto", pre_tokens: 150000 }));
 		expect(isMaintenanceTurn(adapter.transcript)).toBe(false);
 		adapter.received(result());
-		perform(adapter, {
-			kind: "send",
-			text: "続けて",
-			images: [],
-			origin: "after-limit",
-		});
+		perform(adapter, aSend("続けて", { origin: "after-limit" }));
 		expect(conversationStatus(adapter.transcript)).toBe("working");
 		expect(isMaintenanceTurn(adapter.transcript)).toBe(false);
 	});
@@ -1227,12 +1130,9 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		const ended = (fields: Record<string, unknown>) => {
 			const adapter = ready();
 			send(adapter, "/compact");
-			const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
-			try {
-				adapter.received(result(fields));
-			} finally {
-				warned.mockRestore();
-			}
+			hushed("warn");
+
+			adapter.received(result(fields));
 			return {
 				answers: answers(adapter),
 				notices: adapter.transcript.entries.flatMap((each) =>
@@ -1290,7 +1190,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 
 	it("says each result without num_turns on the log and once as a notice; one that names its local command is answered by that name", () => {
 		const adapter = ready();
-		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const warned = hushed("warn");
 		let logged: string[];
 		try {
 			send(adapter, "hi");
@@ -1406,9 +1306,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 			adapter.received(mark());
 			adapter.received(init());
 			const scope = (one: ClaudeAdapter): unknown => {
-				const { cli } = one as unknown as {
-					readonly cli: { readonly open: OpenRequests<never> };
-				};
+				const cli = one["cli"];
 				return { ...cli, open: heldOpen(cli.open) };
 			};
 			expect(scope(adapter)).toEqual(scope(ready()));
@@ -1420,7 +1318,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		send(adapter, "go");
 		adapter.received(echo("go", "u-1"));
 		send(adapter, "/context");
-		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const warned = hushed("warn");
 		let logged: string[];
 		try {
 			adapter.received(result());
@@ -1451,22 +1349,19 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 
 	it("says a result without num_turns again, once, under the CLI started again", () => {
 		const adapter = ready();
-		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
-		try {
-			send(adapter, "hi");
-			adapter.received(echo("hi", "u-1"));
-			adapter.received(result({ num_turns: undefined }));
-			adapter.received(RESTART_MARK);
-			adapter.received(init());
-			send(adapter, "again");
-			adapter.received(echo("again", "u-2"));
-			adapter.received(result({ num_turns: undefined }));
-			send(adapter, "and again");
-			adapter.received(echo("and again", "u-3"));
-			adapter.received(result({ num_turns: undefined }));
-		} finally {
-			warned.mockRestore();
-		}
+		hushed("warn");
+
+		send(adapter, "hi");
+		adapter.received(echo("hi", "u-1"));
+		adapter.received(result({ num_turns: undefined }));
+		adapter.received(RESTART_MARK);
+		adapter.received(init());
+		send(adapter, "again");
+		adapter.received(echo("again", "u-2"));
+		adapter.received(result({ num_turns: undefined }));
+		send(adapter, "and again");
+		adapter.received(echo("and again", "u-3"));
+		adapter.received(result({ num_turns: undefined }));
 		expect(
 			adapter.transcript.entries.filter(
 				(each) =>
@@ -1492,16 +1387,13 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 					each.kind === "notice" &&
 					noticeAccount(each).includes("without taking"),
 			);
-		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
-		try {
-			adapter.received(result());
-			expect(overdue()).toEqual([]);
-			send(adapter, "more");
-			adapter.received(echo("more", "u-2"));
-			adapter.received(result());
-		} finally {
-			warned.mockRestore();
-		}
+		hushed("warn");
+
+		adapter.received(result());
+		expect(overdue()).toEqual([]);
+		send(adapter, "more");
+		adapter.received(echo("more", "u-2"));
+		adapter.received(result());
 		expect(overdue()).toEqual([
 			expect.objectContaining({
 				text: NOTICE_WORDS.overdue("Claude").text,
@@ -1513,7 +1405,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 	it("takes a command the CLI does not know, echoed as plain words, as the send it is, and answers it by the model's turn (measured: 2.1.336, /hi for a plugin's /myplug:hi)", () => {
 		const adapter = ready();
 		send(adapter, "/hi");
-		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const warned = hushed("warn");
 		let logged: string[];
 		try {
 			adapter.received(echo("/hi", "u-hi"));
@@ -1581,7 +1473,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		expect(commandEntries(adapter)).toEqual([
 			expect.objectContaining({ line: "/hello", send: "sent:2" }),
 		]);
-		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const warned = hushed("warn");
 		let logged: string[];
 		try {
 			adapter.received(
@@ -1609,12 +1501,9 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		send(adapter, "go");
 		adapter.received(echo("go", "u-go"));
 		adapter.received(result());
-		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
-		try {
-			adapter.received(result());
-		} finally {
-			warned.mockRestore();
-		}
+		hushed("warn");
+
+		adapter.received(result());
 		expect(answers(adapter)).toEqual([["sent:1"]]);
 		expect(conversationStatus(adapter.transcript)).toBe("idle");
 	});
@@ -1710,7 +1599,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		adapter.received(echo("go", "u-go"));
 		send(adapter, "/cost");
 		adapter.received(result({ num_turns: 1 }));
-		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const warned = hushed("warn");
 		let logged: string[];
 		try {
 			// A turn the model ran, and not /cost's: /cost was next in line.
@@ -1738,14 +1627,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 			boundary({ trigger: "manual", pre_tokens: 1000 }),
 			localResult("compact"),
 		];
-		written.push(
-			...perform(live, {
-				kind: "send",
-				text: "/compact",
-				images: [],
-				origin: "person",
-			}),
-		);
+		written.push(...perform(live, aSend("/compact")));
 		for (const line of received) live.received(line);
 		const replayed = ready();
 		for (const line of written) replayed.sent(line);
@@ -1760,12 +1642,10 @@ describe("a resumed session's messages of DevHub's", () => {
 	it("say whom DevHub wrote them for, by the uuid the session file keeps; any other is the person's", () => {
 		const writer = new ClaudeAdapter("boot");
 		writer.received(init());
-		const [line] = perform(writer, {
-			kind: "send",
-			text: "[リーダー] 要約",
-			images: [],
-			origin: "fork-summary",
-		});
+		const [line] = perform(
+			writer,
+			aSend("[リーダー] 要約", { origin: "fork-summary" }),
+		);
 		const uuid = (JSON.parse(line!) as { uuid: string }).uuid;
 		expect(uuid).toMatch(
 			/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
@@ -1805,12 +1685,10 @@ describe("a resumed session's messages of DevHub's", () => {
 	it("say a group chat's catch-up was the group's (docs/group-chat.md)", () => {
 		const writer = new ClaudeAdapter("boot");
 		writer.received(init());
-		const [line] = perform(writer, {
-			kind: "send",
-			text: "[グループ #1–#2] 本文",
-			images: [],
-			origin: "group",
-		});
+		const [line] = perform(
+			writer,
+			aSend("[グループ #1–#2] 本文", { origin: "group" }),
+		);
 		const uuid = (JSON.parse(line!) as { uuid: string }).uuid;
 		const file = JSON.stringify({
 			isSidechain: false,

@@ -334,9 +334,16 @@ describe("a dialog's field and an answer that fails", () => {
       field: { label: "メッセージ", initial: "hello", multiline: true },
     });
     expect(screen.getByRole("status")).toHaveTextContent("確認すると");
-    fireEvent.click(screen.getByRole("button", { name: "送信" }));
-    // Busy while it is being carried out: nothing is taken twice.
-    expect(screen.getByRole("button", { name: "送信" })).toBeDisabled();
+    const send = screen.getByRole("button", { name: "送信" });
+    send.focus();
+    fireEvent.click(send);
+    // Busy while it is being carried out: nothing is taken twice, and the
+    // keyboard stays, for Escape once it is refused.
+    fireEvent.click(send);
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    expect(send).toHaveAttribute("aria-busy", "true");
+    expect(send).toHaveFocus();
+    expect(screen.getByRole("button", { name: "キャンセル" })).toBeDisabled();
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "送信できませんでした。",
     );

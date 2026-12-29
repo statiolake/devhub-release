@@ -47,16 +47,20 @@ const PACKAGES = new Set([
   "vscode-languageserver-protocol/node",
 ]);
 
+/** The symlink to `std/docker/parse.ts`: no import at all, so the shared modules name its types too. */
+const DOCKER_JSON = join(SRC, "main/runtime/dockerJson.ts");
+
 /** `main/` modules the host may import: pure, importing nothing but `node:`. */
 const MAIN_PURE = [
-  "main/runtime/pathMap.ts",
-  // The symlink to `std/docker/parse.ts`: no import at all.
-  "main/runtime/dockerJson.ts",
-  // How a folder is followed, main's and the root watcher's.
-  "main/runtime/followedFolder.ts",
-  // Whether a file can be run: `node:fs` alone.
-  "main/runtime/runnable.ts",
-].map((file) => join(SRC, file));
+  DOCKER_JSON,
+  ...[
+    "main/runtime/pathMap.ts",
+    // How a folder is followed, main's and the root watcher's.
+    "main/runtime/followedFolder.ts",
+    // Whether a file can be run: `node:fs` alone.
+    "main/runtime/runnable.ts",
+  ].map((file) => join(SRC, file)),
+];
 
 /** Where what every process shares is. */
 const SHARED_DIRS = ["ipc", "model"].map((dir) => join(SRC, dir) + "/");
@@ -71,8 +75,15 @@ function sources(directory: string): string[] {
   });
 }
 
-const imports = (file: string): string[] =>
-  specifiersOf({ path: file, text: readFileSync(file, "utf8") });
+/** What each source imports, parsed once: most are asked about twice. */
+const importsRead = new Map<string, string[]>();
+function imports(file: string): string[] {
+  const read =
+    importsRead.get(file) ??
+    specifiersOf({ path: file, text: readFileSync(file, "utf8") });
+  importsRead.set(file, read);
+  return read;
+}
 
 /** The source a relative `specifier` of `file` names. */
 function targetOf(file: string, specifier: string): string {
@@ -112,6 +123,7 @@ function badImport(file: string, specifier: string): string | undefined {
     if (
       isShared(target) ||
       target === API_TYPES ||
+      target === DOCKER_JSON ||
       (!isShared(file) &&
         (target.startsWith(HOST + "/") ||
           MAIN_PURE.includes(target) ||

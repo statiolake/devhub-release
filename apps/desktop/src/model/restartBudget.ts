@@ -11,8 +11,15 @@
 import { limitLength } from "./amounts.js";
 import { programSaid } from "./programSaid.js";
 
+/** Why a process whose budget is spent is not started again: a clause. */
+export const DIED_TOO_OFTEN = "続けて何度か終了したため";
+
 /** Said of a process whose budget is spent. */
-export const GIVEN_UP_WORDS = "続けて何度か終了したため、再起動していません。";
+export const GIVEN_UP_WORDS = `${DIED_TOO_OFTEN}、再起動していません。`;
+
+/** What goes on without such a helper of DevHub's, and what of it the person feels, after what it is. */
+export const GOES_ON_SLOWER =
+  "そのまま使えますが、キー入力への反応が遅くなることがあります。";
 
 /** So many restarts within so long; the death that would take one more is the last. */
 export interface RestartRule {

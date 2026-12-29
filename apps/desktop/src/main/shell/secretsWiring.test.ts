@@ -4,6 +4,7 @@
  * What each part does is its own test's (`main/secrets/`).
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -15,6 +16,7 @@ import { scratchModel } from "../../model/workspaces.testKit.js";
 import { questionsFor } from "../questions/questions.testKit.js";
 import { quietNotices } from "./notices.testKit.js";
 import { ChangedOutside, type RunningSettings } from "./runningSettings.js";
+import { unasked } from "../../model/fake.testKit.js";
 
 // Never the home folder of who runs this.
 vi.mock("node:os", async (original) => ({
@@ -74,7 +76,6 @@ function world(
 		questionsChanged: () => did.push("questions"),
 		grants: () => [],
 		localPtys: () => Promise.resolve([]),
-		reachForPerson: () => undefined,
 		openLink: () => Promise.resolve(),
 	});
 	return {
@@ -198,19 +199,19 @@ describe("a key of a closed Agent that only the settings' file may name", () => 
 		"devhub://local/agent-550e8400-e29b-41d4-a716-4466554400a0.openai_api_key",
 	) as DevhubRef;
 
-	it.each([
+	it.each<[string, Partial<RunningSettings>]>([
 		["refused", { refusal: "settings.toml: 読み込めませんでした。" }],
-		["waiting for the person", { pending: {} }],
+		["waiting for the person", { pending: unasked("PendingChange") }],
 	])("is not removed while the file is %s", async (_what, settings) => {
-		vi.spyOn(console, "info").mockImplementation(() => undefined);
-		const { secrets } = world(settings as unknown as Partial<RunningSettings>);
+		hushed("info");
+		const { secrets } = world(settings);
 		await secrets.store.set(CLOSED, VALUE);
 		await secrets.sweepSnapshots();
 		expect(await secrets.store.get(CLOSED)).toBe(VALUE);
 	});
 
 	it("is not removed in a run that did not begin from the last state saved", async () => {
-		vi.spyOn(console, "info").mockImplementation(() => undefined);
+		hushed("info");
 		const { secrets } = world({}, false);
 		await secrets.store.set(CLOSED, VALUE);
 		await secrets.sweepSnapshots();
@@ -218,7 +219,7 @@ describe("a key of a closed Agent that only the settings' file may name", () => 
 	});
 
 	it("is removed once the settings in use are the file's and do not name it", async () => {
-		vi.spyOn(console, "info").mockImplementation(() => undefined);
+		hushed("info");
 		const { secrets } = world();
 		await secrets.store.set(CLOSED, VALUE);
 		await secrets.sweepSnapshots();

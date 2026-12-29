@@ -103,9 +103,9 @@ describe("the key help", () => {
     const bind = (keys: string, command: string): KeybindingSpec =>
       aKeybindingSpec({ keys, in: ["global"], command });
     const rows = rowsFor([bind("<D-q>f", "next_tab"), bind("<D-q>g", "")]);
-    expect(rows.find((row) => row.command === "next_tab")?.chords).toContain(
-      "⌘Q f",
-    );
+    expect(
+      rows.find((row) => row.command === "next_tab")?.chords,
+    ).toContainEqual(parseKeys("<D-q>f"));
     expect(rows.some((row) => row.command === "open_tab_picker")).toBe(false);
   });
 
@@ -143,7 +143,7 @@ describe("the key help", () => {
     ]);
     expect(
       rows.find((row) => row.label === ":pane split left --focus"),
-    ).toMatchObject({ group: "ペーン", chords: [expect.any(String)] });
+    ).toMatchObject({ group: "ペーン", chords: [parseKeys("<D-q>9")] });
   });
 
   it("closes on Escape and runs nothing", () => {

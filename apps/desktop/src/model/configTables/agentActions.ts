@@ -27,6 +27,9 @@ const isTrigger = (name: string): name is AgentActionTrigger =>
 export const shippedAs = (id: string) =>
   BUILT_IN_ACTIONS.find((one) => one.id === id);
 
+/** What a key left out is, of an action DevHub does not ship: nobody has seen that wording go out yet. */
+const UNSHIPPED = { confirm_before_send: true, button: true } as const;
+
 /**
  * `[agent_actions.<trigger>.<id>]`: what DevHub says to an Agent when it takes
  * an action on the person's behalf, over the actions DevHub ships.
@@ -37,8 +40,8 @@ export const shippedAs = (id: string) =>
  * somebody wrote, and everything else is still there: a file that mentions
  * one action changes that one, and `enabled = false` is how one is taken away.
  *
- * What an action DevHub ships leaves out is as it ships it; of any other,
- * `confirm_before_send` is on (nobody has seen that wording go out yet).
+ * What an action DevHub ships leaves out is as it ships it; of any other, as
+ * `UNSHIPPED`.
  *
  * See `model/agentActions.ts` for the triggers, the variables each one offers
  * and the skill notation.
@@ -53,7 +56,7 @@ export const AGENT_ACTIONS = {
     named: idRefusal,
     each: {
       rule: (
-        action: { readonly display_name?: string; readonly button?: boolean },
+        action: Partial<Pick<ConfiguredAgentAction, "display_name" | "button">>,
         path: TomlPath,
       ): ValueRefusal | undefined => {
         const [, trigger, id] = path as [string, AgentActionTrigger, string];
@@ -92,10 +95,12 @@ export const AGENT_ACTIONS = {
           { type: "boolean" },
           {
             means: `先に文言を見せて確かめる（既定: DevHub のアクションでは ${BUILT_IN_ACTIONS.filter(
-              (one) => one.confirmBeforeSend,
+              (one) => one.confirm_before_send,
             )
               .map((one) => one.id)
-              .join("、")} だけ true、自分のものは true）。`,
+              .join(
+                "、",
+              )} だけ true、自分のものは ${String(UNSHIPPED.confirm_before_send)}）。`,
             example: true,
             row: { label: "送信前に確認" },
           },
@@ -104,7 +109,7 @@ export const AGENT_ACTIONS = {
           { type: "boolean" },
           {
             typeNote: "（issue には使えない）",
-            means: "Smart Button として描く（既定 true）。",
+            means: `Smart Button として描く（既定 ${String(UNSHIPPED.button)}）。`,
             example: false,
             row: {
               label: "Smart Buttons として表示",
@@ -166,7 +171,7 @@ export interface ConfiguredAgentAction {
   /**
    * Whether a Smart Button is drawn for it while its trigger's condition holds.
    *
-   * Off, the action is still in the Agent actions sheet (`Cmd+Q Shift+A`),
+   * Off, the action is still in the Agent actions sheet (`Cmd+Q A`),
    * which lists every action whatever this says: it is about the pane
    * offering it unasked, not about whether it exists. The Issue flow is not a
    * button, and an Issue action's is always `false` and never written or read.
@@ -192,12 +197,14 @@ export function actionOf(
   return {
     trigger,
     id,
-    display_name: said?.display_name ?? shipped?.displayName ?? "",
+    display_name: said?.display_name ?? shipped?.display_name ?? "",
     template: said?.template ?? shipped?.template ?? "",
     confirm_before_send:
-      said?.confirm_before_send ?? shipped?.confirmBeforeSend ?? true,
-    button: isSmartButtonTrigger(trigger) && (said?.button ?? true),
-    enabled: said?.enabled ?? true,
+      said?.confirm_before_send ??
+      shipped?.confirm_before_send ??
+      UNSHIPPED.confirm_before_send,
+    button: isSmartButtonTrigger(trigger) && (said?.button ?? UNSHIPPED.button),
+    enabled: said?.enabled ?? AGENT_ACTIONS.each.each.keys.enabled.default,
   };
 }
 

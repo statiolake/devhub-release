@@ -124,14 +124,10 @@ describe("orchestrator permissions", () => {
       permissions: ["agent stop"],
     };
     expect(
-      eventsMessage([{ type: "devhub.init" }], prompts, 0).includes(GRANT_HEAD),
+      eventsMessage([{ type: "devhub.init" }], prompts).includes(GRANT_HEAD),
     ).toBe(true);
     expect(
-      eventsMessage(
-        [{ type: "devhub.init" }],
-        { ...prompts, permissions: [] },
-        0,
-      ),
+      eventsMessage([{ type: "devhub.init" }], { ...prompts, permissions: [] }),
     ).not.toContain(GRANT_HEAD);
   });
 

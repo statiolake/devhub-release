@@ -1,3 +1,4 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import {
 	countDecoy,
 	decoyAnswer,
@@ -7,11 +8,9 @@ import {
 import type { DecoyName } from "../../model/ruleCards.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 
-export interface DecoysPorts {
+export interface DecoysPorts extends Pick<OrchestratorLoop, "publish"> {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log">;
-	/** The counts changed: the views are told. */
-	readonly publish: () => void;
 }
 
 /** The named wrong turns chosen, counted (`model/decoys.ts`). */

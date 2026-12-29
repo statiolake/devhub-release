@@ -8,15 +8,7 @@
 
 import { aWorkspaceId, aPageId } from "../../../model/ids.testKit";
 import { act, cleanup, render } from "@testing-library/react";
-import {
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  onTestFinished,
-  vi,
-} from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Json } from "../../../../../../packages/extension-api/devhub";
 import { FrameView } from "./Frame";
 import {
@@ -27,9 +19,17 @@ import {
 import type { ExtensionPage } from "./surface";
 import { fakeOf } from "../../../model/fake.testKit";
 
-beforeAll(() => {
-  Element.prototype.checkVisibility ??= () => true;
-});
+/** An extension's frame drawn in `page`, and in front. */
+const renderFrame = (page: Parameters<typeof FrameView>[0]["page"]) =>
+  render(
+    <FrameView
+      page={page}
+      region="r"
+      node={{ type: "frame", id: "f", source: { page: "index.html" } }}
+      current
+    />,
+  );
+
 afterEach(() => {
   cleanup();
   resetKeyboardForTests();
@@ -81,14 +81,7 @@ function fakePage() {
 describe("an extension's frame", () => {
   it("is sent its messages at its own origin, once it is ready, and is the only window heard", async () => {
     const { page, heard, post } = fakePage();
-    const { container } = render(
-      <FrameView
-        page={page}
-        region="r"
-        node={{ type: "frame", id: "f", source: { page: "index.html" } }}
-        current
-      />,
-    );
+    const { container } = renderFrame(page);
     await act(() => Promise.resolve());
     const iframe = container.querySelector("iframe");
     // Its id is a name for who cannot see it, never a hover over the frame.
@@ -138,14 +131,7 @@ describe("an extension's frame", () => {
       root.removeAttribute("style");
     });
     const { page, opened } = fakePage();
-    const { container } = render(
-      <FrameView
-        page={page}
-        region="r"
-        node={{ type: "frame", id: "f", source: { page: "index.html" } }}
-        current
-      />,
-    );
+    const { container } = renderFrame(page);
     await act(() => Promise.resolve());
     const own = container.querySelector("iframe")!.contentWindow!;
     const sent = vi
@@ -177,14 +163,7 @@ describe("an extension's frame", () => {
 
   it("is told that its page went off screen and came back, once each, and as it is ready if it was off by then", async () => {
     const { page, setShown } = fakePage();
-    const { container } = render(
-      <FrameView
-        page={page}
-        region="r"
-        node={{ type: "frame", id: "f", source: { page: "index.html" } }}
-        current
-      />,
-    );
+    const { container } = renderFrame(page);
     await act(() => Promise.resolve());
     const own = container.querySelector("iframe")!.contentWindow!;
     const told: unknown[] = [];
@@ -213,14 +192,7 @@ describe("an extension's frame", () => {
 
   it("says where the pointer moved in it as a move over its element, which the window hears", async () => {
     const { page } = fakePage();
-    const { container } = render(
-      <FrameView
-        page={page}
-        region="r"
-        node={{ type: "frame", id: "f", source: { page: "index.html" } }}
-        current
-      />,
-    );
+    const { container } = renderFrame(page);
     await act(() => Promise.resolve());
     const iframe = container.querySelector("iframe")!;
     vi.spyOn(iframe, "getBoundingClientRect").mockReturnValue(

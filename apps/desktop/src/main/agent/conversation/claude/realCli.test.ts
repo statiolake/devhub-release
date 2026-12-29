@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CLAUDE_STRUCTURED_FLAGS } from "./argv.js";
 import { ClaudeAdapter } from "./adapter.js";
+import { aSend } from "../commands.testKit.js";
 
 const CLAUDE = process.env.DEVHUB_REAL_CLAUDE;
 
@@ -75,14 +76,7 @@ describe(
 								text: parsed.result ?? "",
 							});
 							if (results.length === 1)
-								write(
-									adapter.encode({
-										kind: "send",
-										text: "Now reply with just OK.",
-										images: [],
-										origin: "person",
-									}),
-								);
+								write(adapter.encode(aSend("Now reply with just OK.")));
 							else child.stdin.end();
 						}
 					}
@@ -91,12 +85,11 @@ describe(
 				child.on("error", reject);
 			});
 			write(
-				adapter.encode({
-					kind: "send",
-					text: "Use the AskUserQuestion tool once to ask me whether I prefer tea or coffee, with those two options. Then, whatever the outcome, reply with just DONE.",
-					images: [],
-					origin: "person",
-				}),
+				adapter.encode(
+					aSend(
+						"Use the AskUserQuestion tool once to ask me whether I prefer tea or coffee, with those two options. Then, whatever the outcome, reply with just DONE.",
+					),
+				),
 			);
 			await done;
 			expect(results).toHaveLength(2);

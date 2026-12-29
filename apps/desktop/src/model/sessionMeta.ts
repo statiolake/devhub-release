@@ -27,11 +27,11 @@
  */
 
 import type { Agent } from "./agent.js";
+import type { CliSession } from "./draft.js";
 import { isRecord } from "./record.js";
 import { isSessionId, type SessionId } from "./ids.js";
 import { FOLLOWED, type SessionNameKind } from "./agentProfile.js";
 import { NO_META, withMeta, type AgentMeta } from "./agentMeta.js";
-import { isModelName } from "./agentModel.js";
 import { failureText } from "./failure.js";
 import { isOwnSession, resumedMeta } from "./ownSessions.js";
 import {
@@ -52,6 +52,7 @@ import {
   type Mend,
   type Read,
   type ReadBy,
+  modelName,
 } from "./stateReading.js";
 import { DAY_MS } from "./clock.js";
 
@@ -94,11 +95,11 @@ export interface SessionMetaRecord {
   readonly at: number;
 }
 
-/** Whether two are of one session: ids are unique in their CLI alone. */
-const sameSession = (
-  a: Pick<SessionMetaRecord, "kind" | "session">,
-  b: Pick<SessionMetaRecord, "kind" | "session">,
-): boolean => a.kind === b.kind && a.session === b.session;
+/** Whether `record` is of that session: ids are unique in their CLI alone. */
+const isOf = (
+  record: Pick<SessionMetaRecord, "kind" | "session">,
+  { cli, session }: CliSession,
+): boolean => record.kind === cli && record.session === session;
 
 /** Whether anything but a name is said of the session. */
 const saysMore = (record: SessionMetaRecord): boolean =>
@@ -159,7 +160,8 @@ export function rememberSessionMeta(
   records: readonly SessionMetaRecord[],
   record: SessionMetaRecord,
 ): readonly SessionMetaRecord[] {
-  const earlier = sessionMetaOf(records, record.kind, record.session);
+  const of = { cli: record.kind, session: record.session };
+  const earlier = sessionMetaOf(records, of);
   const next: SessionMetaRecord =
     record.named !== true && earlier?.name !== undefined && isNamed(earlier)
       ? { ...record, name: earlier.name, named: true }
@@ -176,7 +178,7 @@ export function rememberSessionMeta(
     earlier.named === next.named
   )
     return records;
-  const rest = records.filter((each) => !sameSession(each, next));
+  const rest = records.filter((each) => !isOf(each, of));
   return boundedSessionMeta(empty ? rest : [next, ...rest], next.at);
 }
 
@@ -186,10 +188,9 @@ export interface GivenBack extends Pick<SessionMetaRecord, "name" | "meta"> {
 }
 
 /** Whether `agent` has neither pairs nor the managed flag: only then is it given back a session's (`givenBack`). */
-export function hasNoneOfItsOwn(agent: {
-  readonly meta: AgentMeta;
-  readonly managed: boolean;
-}): boolean {
+export function hasNoneOfItsOwn(
+  agent: Pick<Agent, "meta" | "managed">,
+): boolean {
   return Object.keys(agent.meta).length === 0 && !agent.managed;
 }
 
@@ -217,10 +218,9 @@ export function givenBack(
 /** The entry of `session`, if it has one. */
 export function sessionMetaOf(
   records: readonly SessionMetaRecord[],
-  kind: SessionNameKind,
-  session: SessionId,
+  session: CliSession,
 ): SessionMetaRecord | undefined {
-  return records.find((each) => sameSession(each, { kind, session }));
+  return records.find((each) => isOf(each, session));
 }
 
 /** Whether two sets of pairs are the same pairs. */
@@ -323,7 +323,7 @@ export function withNamedSessions(
     .sort((a, b) => a.at - b.at)
     .reduce<readonly SessionMetaRecord[]>(
       (kept, { kind, session, name, at }) => {
-        const here = sessionMetaOf(kept, kind, session);
+        const here = sessionMetaOf(kept, { cli: kind, session });
         if (here?.named === true && (here.name === name || here.at >= at))
           return kept;
         return [
@@ -341,7 +341,9 @@ export function withNamedSessions(
   return next === records ? records : boundedSessionMeta(next, now);
 }
 
-const ENTRY = "止めたセッションの記録の 1 件";
+/** What the file holds, as a notice of it calls it. */
+export const SESSION_RECORDS = "止めたセッションの記録";
+const ENTRY = `${SESSION_RECORDS}の 1 件`;
 
 const sessionEntry = record({
   kind: sessionNameKind,
@@ -350,13 +352,7 @@ const sessionEntry = record({
   managed: optional(
     defaulted(yesOrNo, undefined, "止めたセッションの管理の印"),
   ),
-  model: optional(
-    defaulted(
-      checked(text, isModelName, "a model's name"),
-      undefined,
-      "止めたセッションのモデル",
-    ),
-  ),
+  model: optional(defaulted(modelName, undefined, "止めたセッションのモデル")),
   name: optional(storedAgentName),
   named: optional(defaulted(yesOrNo, undefined, "止めたセッションの名前の印")),
   at: number,

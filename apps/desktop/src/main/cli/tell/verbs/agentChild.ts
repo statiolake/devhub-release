@@ -3,6 +3,7 @@
  * (`main/shell/childAgents.ts`), and the child's answer is the command's.
  */
 
+import { standing } from "../../../standing.js";
 import { sendLine } from "../words/agent.js";
 import { isSessionId } from "../../../../model/ids.js";
 import { shortId } from "../../../../model/idNames.js";
@@ -79,19 +80,16 @@ async function child(
 			throw new Refusal(
 				`${JSON.stringify(resume)} はセッションの id ではありません。閉じた子の答えの末尾にある --resume の値を渡してください。`,
 			);
-		const live = ports.knownSession(profileId, resume).liveAgentId;
-		if (live !== undefined)
-			throw new Refusal(
-				`セッション ${resume} はエージェント ${live} が動かしています。いま伝えるなら ${sendLine(shortId(live))} を使ってください。何も始めていません。`,
-			);
-		if (
-			!(await ports.sessionPresent(
-				workspace.root,
-				workspace.machine,
-				profileId,
-				resume,
-			))
-		)
+		// A session an Agent runs, or came to run while its CLI was asked, is
+		// that Agent's: it would be closed as a child.
+		const free = standing(() => {
+			const live = ports.knownSession(profileId, resume).liveAgentId;
+			if (live !== undefined)
+				throw new Refusal(
+					`セッション ${resume} はエージェント ${live} が動かしています。いま伝えるなら ${sendLine(shortId(live))} を使ってください。何も始めていません。`,
+				);
+		});
+		if (!free.after(await ports.sessionPresent(workspace, profileId, resume)))
 			throw new Refusal(
 				`${workspace.root} で動いたセッション ${resume} は、プロファイル ${profileId} の CLI に残っていません。別のプロファイルで動いた子なら、答えの末尾にある --profile も付けてください。残っていなければ、--resume を外して新しい子に頼んでください。何も始めていません。`,
 			);
@@ -117,7 +115,7 @@ async function child(
 	const answer =
 		command.background === true
 			? undefined
-			: await answered(started, call.caller?.gone);
+			: await answered(started, call.caller?.asker?.gone);
 	if (answer === undefined) {
 		ports.children.tellParent(parent.id, started);
 		return {

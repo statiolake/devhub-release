@@ -546,7 +546,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
-  padding: var(--space-2) var(--gutter);
+  padding: var(--space-2) var(--handle-room) var(--space-2) var(--gutter);
   border-bottom: var(--hairline) solid var(--line-soft);
 }
 

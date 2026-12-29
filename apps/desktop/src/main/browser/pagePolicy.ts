@@ -13,6 +13,7 @@
  *   (`popupDisposition`).
  */
 import { clamp } from "../../model/clamp.js";
+import { PAGE_CONFINES } from "../pageConfines.js";
 
 /**
  * The preferences a tab's page is given (`tabViews.ts`), with `preload`
@@ -26,15 +27,8 @@ import { clamp } from "../../model/clamp.js";
 export function guestPreferences(preload: string): Electron.WebPreferences {
 	return {
 		preload,
-		sandbox: true,
-		contextIsolation: true,
-		nodeIntegration: false,
-		nodeIntegrationInSubFrames: false,
-		nodeIntegrationInWorker: false,
-		webSecurity: true,
-		allowRunningInsecureContent: false,
+		...PAGE_CONFINES,
 		spellcheck: false,
-		webviewTag: false,
 		// A page that navigates never takes the keyboard: an Agent drives a
 		// tab while the person types in a terminal, and Electron focuses a
 		// web contents on every navigation unless told not to.

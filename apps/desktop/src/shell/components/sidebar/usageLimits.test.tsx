@@ -6,11 +6,12 @@
  * and the CLI that has not reported — in the row tooltip's lines.
  */
 
+import { tooltipLinesOf } from "../../tooltip/lines.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { pinTimeZone } from "../../../../test/timeZone";
-import type { TooltipLine } from "../../tooltip/lines";
+import type { UsageLimitsWire } from "../../../ipc/usageLimits";
 import { UsageLimits } from "./UsageLimits";
 import { readSheet } from "../../../../test/sheet";
 
@@ -24,49 +25,37 @@ const NOW = Date.UTC(2026, 8, 25, 9, 0);
 const HOUR = 60 * 60 * 1000;
 const MINUTE = 60_000;
 
-function tooltipOf(element: HTMLElement): readonly TooltipLine[] {
-  return JSON.parse(element.dataset["tooltipLines"] ?? "[]") as TooltipLine[];
-}
+/** The readout, drawn at NOW, of these CLIs. */
+const drawLimits = (clis: UsageLimitsWire["clis"]) =>
+  render(<UsageLimits limits={{ clis }} now={NOW} />);
 
 describe("the usage-limits readout", () => {
   it("draws nothing while neither CLI has reported", () => {
-    const { container } = render(
-      <UsageLimits
-        limits={{ clis: [{ cli: "claude" }, { cli: "codex" }] }}
-        now={NOW}
-      />,
-    );
+    const { container } = drawLimits([{ cli: "claude" }, { cli: "codex" }]);
     expect(container).toBeEmptyDOMElement();
   });
 
   it("draws a bar per CLI for its shortest window, coloured by its strictest window and captioned with it, every window as a meter on hover, and that the other has not reported", () => {
-    render(
-      <UsageLimits
-        limits={{
-          clis: [
-            {
-              cli: "claude",
-              windows: [
-                {
-                  window: "5-hour",
-                  durationMinutes: 300,
-                  usedPercent: 12,
-                  resetsAt: NOW + 2 * HOUR,
-                },
-                {
-                  window: "7-day",
-                  durationMinutes: 10_080,
-                  usedPercent: 97.6,
-                  resetsAt: NOW + 50 * HOUR,
-                },
-              ],
-            },
-            { cli: "codex" },
-          ],
-        }}
-        now={NOW}
-      />,
-    );
+    drawLimits([
+      {
+        cli: "claude",
+        windows: [
+          {
+            window: "5-hour",
+            durationMinutes: 300,
+            usedPercent: 12,
+            resetsAt: NOW + 2 * HOUR,
+          },
+          {
+            window: "7-day",
+            durationMinutes: 10_080,
+            usedPercent: 97.6,
+            resetsAt: NOW + 50 * HOUR,
+          },
+        ],
+      },
+      { cli: "codex" },
+    ]);
     const readout = screen.getByRole("status");
     expect(readout).toHaveAccessibleName(
       "使用上限: Claude 12% 20:00 まで、週間枠 98%（上限にほぼ到達）",
@@ -84,7 +73,7 @@ describe("the usage-limits readout", () => {
     expect(claude.querySelector(".sidebar-usage-caption")).toHaveTextContent(
       "週間枠 98%（上限にほぼ到達）",
     );
-    expect(tooltipOf(readout)).toEqual([
+    expect(tooltipLinesOf(readout)).toEqual([
       { text: "Claude", style: "name" },
       {
         kind: "meter",
@@ -107,40 +96,33 @@ describe("the usage-limits readout", () => {
   });
 
   it("draws a plan without a five-hour limit (Ultra): its week on the row, every per-model week on hover", () => {
-    render(
-      <UsageLimits
-        limits={{
-          clis: [
-            {
-              cli: "claude",
-              windows: [
-                {
-                  window: "7-day",
-                  durationMinutes: 10_080,
-                  usedPercent: 30,
-                  resetsAt: NOW + 50 * HOUR,
-                },
-                {
-                  window: "7-day Opus",
-                  of: "Opus",
-                  durationMinutes: 10_080,
-                  usedPercent: 80,
-                  resetsAt: NOW + 60 * HOUR,
-                },
-              ],
-            },
-          ],
-        }}
-        now={NOW}
-      />,
-    );
+    drawLimits([
+      {
+        cli: "claude",
+        windows: [
+          {
+            window: "7-day",
+            durationMinutes: 10_080,
+            usedPercent: 30,
+            resetsAt: NOW + 50 * HOUR,
+          },
+          {
+            window: "7-day Opus",
+            of: "Opus",
+            durationMinutes: 10_080,
+            usedPercent: 80,
+            resetsAt: NOW + 60 * HOUR,
+          },
+        ],
+      },
+    ]);
     const readout = screen.getByRole("status");
     // The account's week, the first of the equally long, is the row's number;
     // the per-model one nearer its limit colours it and names itself.
     expect(readout).toHaveAccessibleName(
       "使用上限: Claude 30% 9/27 まで、週間枠（Opus） 80%（上限に接近）",
     );
-    expect(tooltipOf(readout)).toEqual([
+    expect(tooltipLinesOf(readout)).toEqual([
       { text: "Claude", style: "name" },
       {
         kind: "meter",
@@ -164,34 +146,27 @@ describe("the usage-limits readout", () => {
       usedPercent: 40,
       resetsAt: NOW + HOUR,
     };
-    render(
-      <UsageLimits
-        limits={{
-          clis: [
-            {
-              cli: "claude",
-              windows: [window],
-              read: { at: NOW - 25 * MINUTE, by: "reader" },
-              problem: {
-                at: NOW - 2 * MINUTE,
-                text: "Claude が今は上限を取得できませんでした（使用量の問い合わせ先が、レート制限中か、つながりません）。",
-              },
-            },
-            {
-              cli: "codex",
-              windows: [window],
-              // One failed attempt just after a reading: not old yet.
-              read: { at: NOW - 3 * MINUTE, by: "reader" },
-              problem: {
-                at: NOW - MINUTE,
-                text: "codex が終了しました（終了コード 1）。",
-              },
-            },
-          ],
-        }}
-        now={NOW}
-      />,
-    );
+    drawLimits([
+      {
+        cli: "claude",
+        windows: [window],
+        read: { at: NOW - 25 * MINUTE, by: "reader" },
+        problem: {
+          at: NOW - 2 * MINUTE,
+          text: "Claude が今は上限を取得できませんでした（使用量の問い合わせ先が、レート制限中か、つながりません）。",
+        },
+      },
+      {
+        cli: "codex",
+        windows: [window],
+        // One failed attempt just after a reading: not old yet.
+        read: { at: NOW - 3 * MINUTE, by: "reader" },
+        problem: {
+          at: NOW - MINUTE,
+          text: "codex が終了しました（終了コード 1）。",
+        },
+      },
+    ]);
     const readout = screen.getByRole("status");
     const [claude, codex] = readout.querySelectorAll(".sidebar-usage-cli");
     expect(claude).toHaveAttribute("data-outdated", "true");
@@ -199,7 +174,7 @@ describe("the usage-limits readout", () => {
     expect(readout).toHaveAccessibleName(
       "使用上限: Claude 40% 19:00 まで、17:35 以降未更新、Codex 40% 19:00 まで",
     );
-    expect(tooltipOf(readout)).toEqual([
+    expect(tooltipLinesOf(readout)).toEqual([
       { text: "Claude", style: "name" },
       { text: "17:35 に更新 · 25 分前", style: "muted" },
       {
@@ -228,54 +203,40 @@ describe("the usage-limits readout", () => {
   });
 
   it("says only when it was updated while the reader reads", () => {
-    render(
-      <UsageLimits
-        limits={{
-          clis: [
-            {
-              cli: "claude",
-              windows: [{ window: "5-hour", usedPercent: 1 }],
-              read: { at: NOW - 30_000, by: "reader" },
-            },
-          ],
-        }}
-        now={NOW}
-      />,
-    );
+    drawLimits([
+      {
+        cli: "claude",
+        windows: [{ window: "5-hour", durationMinutes: 300, usedPercent: 1 }],
+        read: { at: NOW - 30_000, by: "reader" },
+      },
+    ]);
     const readout = screen.getByRole("status");
     expect(readout.querySelector(".sidebar-usage-cli")).not.toHaveAttribute(
       "data-outdated",
     );
-    expect(tooltipOf(readout)).toContainEqual({
+    expect(tooltipLinesOf(readout)).toContainEqual({
       text: "17:59 に更新 · たった今",
       style: "muted",
     });
   });
 
   it("says a read by a live Agent as such, and is not old while Agents read though the reader cannot", () => {
-    render(
-      <UsageLimits
-        limits={{
-          clis: [
-            {
-              cli: "claude",
-              windows: [{ window: "5-hour", usedPercent: 1 }],
-              read: { at: NOW - 2 * MINUTE, by: "agent" },
-              problem: {
-                at: NOW - 30 * MINUTE,
-                text: "claude が終了しました（SIGTERM）。",
-              },
-            },
-          ],
-        }}
-        now={NOW}
-      />,
-    );
+    drawLimits([
+      {
+        cli: "claude",
+        windows: [{ window: "5-hour", durationMinutes: 300, usedPercent: 1 }],
+        read: { at: NOW - 2 * MINUTE, by: "agent" },
+        problem: {
+          at: NOW - 30 * MINUTE,
+          text: "claude が終了しました（SIGTERM）。",
+        },
+      },
+    ]);
     const readout = screen.getByRole("status");
     expect(readout.querySelector(".sidebar-usage-cli")).not.toHaveAttribute(
       "data-outdated",
     );
-    expect(tooltipOf(readout)).toEqual(
+    expect(tooltipLinesOf(readout)).toEqual(
       expect.arrayContaining([
         { text: "17:58 にエージェントが更新 · 2 分前", style: "muted" },
         {
@@ -287,17 +248,10 @@ describe("the usage-limits readout", () => {
   });
 
   it("says quietly that a sign-in has no plan limits, and why a CLI was not read", () => {
-    render(
-      <UsageLimits
-        limits={{
-          clis: [
-            { cli: "claude", note: "no_plan_limits" },
-            { cli: "codex", note: "cli_not_found" },
-          ],
-        }}
-        now={NOW}
-      />,
-    );
+    drawLimits([
+      { cli: "claude", note: "no_plan_limits" },
+      { cli: "codex", note: "cli_not_found" },
+    ]);
     const readout = screen.getByRole("status");
     expect(readout).toHaveAccessibleName("使用上限: Claude 使用上限なし");
     const rows = readout.querySelectorAll(".sidebar-usage-cli");
@@ -307,7 +261,7 @@ describe("the usage-limits readout", () => {
     // No bar, and no colour: there is no limit to approach.
     expect(rows[0]!.querySelector(".sidebar-usage-track")).toBeNull();
     expect(rows[0]).not.toHaveAttribute("data-level");
-    expect(tooltipOf(readout)).toEqual([
+    expect(tooltipLinesOf(readout)).toEqual([
       { text: "Claude", style: "name" },
       {
         text: "この Claude のサインインには使用上限なし: API キーまたはクラウドプロバイダー",
@@ -322,28 +276,21 @@ describe("the usage-limits readout", () => {
   });
 
   it("draws the windows when a CLI has any, whatever the reader's note", () => {
-    render(
-      <UsageLimits
-        limits={{
-          clis: [
-            {
-              cli: "claude",
-              note: "no_plan_limits",
-              windows: [
-                {
-                  window: "5-hour",
-                  durationMinutes: 300,
-                  usedPercent: 40,
-                  resetsAt: NOW + HOUR,
-                },
-              ],
-            },
-            { cli: "codex" },
-          ],
-        }}
-        now={NOW}
-      />,
-    );
+    drawLimits([
+      {
+        cli: "claude",
+        note: "no_plan_limits",
+        windows: [
+          {
+            window: "5-hour",
+            durationMinutes: 300,
+            usedPercent: 40,
+            resetsAt: NOW + HOUR,
+          },
+        ],
+      },
+      { cli: "codex" },
+    ]);
     const rows = screen
       .getByRole("status")
       .querySelectorAll(".sidebar-usage-cli");
@@ -352,43 +299,36 @@ describe("the usage-limits readout", () => {
   });
 
   it("shows the shortest window as reset, faded, once its last reading's reset has passed, rather than a longer window", () => {
-    render(
-      <UsageLimits
-        limits={{
-          clis: [
-            {
-              cli: "claude",
-              windows: [
-                {
-                  window: "5-hour",
-                  durationMinutes: 300,
-                  usedPercent: 90,
-                  resetsAt: NOW - HOUR,
-                },
-                {
-                  window: "7-day",
-                  durationMinutes: 10_080,
-                  usedPercent: 80,
-                  resetsAt: NOW + HOUR,
-                },
-              ],
-            },
-            {
-              cli: "codex",
-              windows: [
-                {
-                  window: "5-hour",
-                  durationMinutes: 300,
-                  usedPercent: 96,
-                  resetsAt: NOW - HOUR,
-                },
-              ],
-            },
-          ],
-        }}
-        now={NOW}
-      />,
-    );
+    drawLimits([
+      {
+        cli: "claude",
+        windows: [
+          {
+            window: "5-hour",
+            durationMinutes: 300,
+            usedPercent: 90,
+            resetsAt: NOW - HOUR,
+          },
+          {
+            window: "7-day",
+            durationMinutes: 10_080,
+            usedPercent: 80,
+            resetsAt: NOW + HOUR,
+          },
+        ],
+      },
+      {
+        cli: "codex",
+        windows: [
+          {
+            window: "5-hour",
+            durationMinutes: 300,
+            usedPercent: 96,
+            resetsAt: NOW - HOUR,
+          },
+        ],
+      },
+    ]);
     const [claude, codex] = [
       ...screen.getByRole("status").querySelectorAll(".sidebar-usage-cli"),
     ];
@@ -409,16 +349,9 @@ describe("the usage-limits readout", () => {
   });
 
   it("leaves the reset to the tooltip, reported or not", () => {
-    render(
-      <UsageLimits
-        limits={{
-          clis: [
-            { cli: "codex", windows: [{ window: "weekly", usedPercent: 41 }] },
-          ],
-        }}
-        now={NOW}
-      />,
-    );
+    drawLimits([
+      { cli: "codex", windows: [{ window: "weekly", usedPercent: 41 }] },
+    ]);
     const codex = screen
       .getByRole("status")
       .querySelector(".sidebar-usage-cli")!;
@@ -427,26 +360,19 @@ describe("the usage-limits readout", () => {
 
   it("colours a row by the shared rule: quiet below 75%, warning from 75%, danger from 90%", () => {
     const levels = [74, 75, 89, 90].map((usedPercent) => {
-      render(
-        <UsageLimits
-          limits={{
-            clis: [
-              {
-                cli: "claude",
-                windows: [
-                  {
-                    window: "5-hour",
-                    durationMinutes: 300,
-                    usedPercent,
-                    resetsAt: NOW + HOUR,
-                  },
-                ],
-              },
-            ],
-          }}
-          now={NOW}
-        />,
-      );
+      drawLimits([
+        {
+          cli: "claude",
+          windows: [
+            {
+              window: "5-hour",
+              durationMinutes: 300,
+              usedPercent,
+              resetsAt: NOW + HOUR,
+            },
+          ],
+        },
+      ]);
       const row = screen
         .getByRole("status")
         .querySelector(".sidebar-usage-cli")!;
@@ -467,36 +393,29 @@ describe("the usage-limits readout", () => {
     style.textContent = readSheet("src/shell/styles/shell.css");
     document.head.append(style);
     try {
-      render(
-        <UsageLimits
-          limits={{
-            clis: [
-              {
-                cli: "claude",
-                windows: [
-                  {
-                    window: "5-hour",
-                    durationMinutes: 300,
-                    usedPercent: 5,
-                    resetsAt: NOW + HOUR,
-                  },
-                  {
-                    window: "7-day",
-                    durationMinutes: 10_080,
-                    usedPercent: 80,
-                    resetsAt: NOW + 50 * HOUR,
-                  },
-                ],
-              },
-              {
-                cli: "codex",
-                windows: [{ window: "weekly", usedPercent: 100 }],
-              },
-            ],
-          }}
-          now={NOW}
-        />,
-      );
+      drawLimits([
+        {
+          cli: "claude",
+          windows: [
+            {
+              window: "5-hour",
+              durationMinutes: 300,
+              usedPercent: 5,
+              resetsAt: NOW + HOUR,
+            },
+            {
+              window: "7-day",
+              durationMinutes: 10_080,
+              usedPercent: 80,
+              resetsAt: NOW + 50 * HOUR,
+            },
+          ],
+        },
+        {
+          cli: "codex",
+          windows: [{ window: "weekly", usedPercent: 100 }],
+        },
+      ]);
       const readout = screen.getByRole("status");
       const rows = [...readout.querySelectorAll(".sidebar-usage-cli")];
       expect(rows).toHaveLength(2);

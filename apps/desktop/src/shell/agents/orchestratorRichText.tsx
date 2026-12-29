@@ -9,26 +9,25 @@
  * row's Workspace.
  */
 
+import type { WorkspaceWire } from "../../ipc/appShell";
+import type { RepositoryReference } from "../../model/github.js";
 import { useSameShape } from "../useSameShape";
 import { sameJson } from "../../model/jsonValue";
 import type { WorkspaceId } from "../../model/ids";
-import type { WorkspaceRepository } from "../../model/workspaceRepository";
 import { noAgentActions } from "../conversation/agentAsks";
 import { pageActions } from "../conversation/pageActions";
 import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { LinkTarget } from "../../ipc/links";
 import { knownRepositories } from "../../model/issueReferences";
 import { Markdown } from "../conversation/Markdown";
+import { NO_ISSUE_PLACE } from "../conversation/issueLinks";
 import {
   AgentCwdProvider,
   ConversationActionsProvider,
   type ConversationActions,
 } from "../conversation/ConversationContext";
 import { PathLinks, PathLinksProvider } from "../conversation/pathLinks";
-import {
-  IssuePlaceProvider,
-  type IssuePlace,
-} from "../conversation/issueLinks";
+import { IssuePlaceProvider } from "../conversation/issueLinks";
 import { useAgentsPart } from "./AgentsContext";
 import { shellBridge } from "../window/bridge";
 import { nearestHolding } from "../../model/pathWithin";
@@ -44,16 +43,13 @@ export interface ThreadPlaces {
   /** Folders on this Mac a relative path may be relative to, in order. */
   readonly bases: readonly string[];
   /** The open Workspaces on this Mac: a file under one opens in its editor. */
-  readonly workspaces: readonly {
-    readonly id: WorkspaceId;
-    readonly root: string;
-  }[];
+  readonly workspaces: readonly Pick<WorkspaceWire, "id" | "root">[];
   /**
-   * The task's GitHub repository (`owner/repo`, from its linked Issues and
-   * pull requests): where a bare `#12` in the text is numbered. Without one
+   * The task's GitHub repository (from its linked Issues and pull
+   * requests): where a bare `#12` in the text is numbered. Without one
    * a bare `#12` is plain text; `owner/repo#12` is a link either way.
    */
-  readonly repository?: string;
+  readonly repository?: RepositoryReference;
 }
 
 const NO_PLACES: ThreadPlaces = { bases: [], workspaces: [] };
@@ -172,7 +168,11 @@ export const RichText = memo(function RichText({
   // The clones DevHub knows (empty until the first round).
   const rows = useAgentsPart("repositoryStatus").workspaces;
   const issues = useMemo(
-    () => issuePlaceOf(same.repository, rows),
+    () => ({
+      ...NO_ISSUE_PLACE,
+      current: same.repository,
+      known: knownRepositories(rows),
+    }),
     [same.repository, rows],
   );
   // What the links named is kept across a change of places: the new reader
@@ -202,26 +202,7 @@ function sameRichText(before: RichTextProps, after: RichTextProps): boolean {
   return (
     before.source === after.source &&
     before.cwd === after.cwd &&
+    sameJson(before.linkTarget, after.linkTarget) &&
     (before.places === after.places || sameJson(before.places, after.places))
   );
-}
-
-/**
- * What a thread's references are resolved against: its task's repository
- * (`owner/repo`) for a bare `#12`, and the clones DevHub knows.
- */
-function issuePlaceOf(
-  repository: string | undefined,
-  rows: readonly WorkspaceRepository[],
-): IssuePlace {
-  const [owner, name, ...rest] = (repository ?? "").split("/");
-  const current =
-    owner === undefined ||
-    owner === "" ||
-    name === undefined ||
-    name === "" ||
-    rest.length > 0
-      ? undefined
-      : { owner, repository: name };
-  return { current, known: knownRepositories(rows), items: new Map() };
 }

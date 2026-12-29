@@ -29,9 +29,7 @@ import type {
   TaskWire,
 } from "../../ipc/orchestratorBoard";
 import {
-  draftKey,
   isBoardDraft,
-  keyedDraft,
   type BoardDraft,
   type DraftPicture,
 } from "../../model/draft";
@@ -99,7 +97,7 @@ export function forgetOrchestratorMemory(
 /** What main kept of the board's drafts, as the page starts. */
 export function takeBoardDrafts(kept: readonly BoardDraft[]): void {
   for (const { of, words, pictures } of kept) {
-    wordsWritten(draftKey(of), words);
+    wordsWritten(of, words);
     picturesAttached(of, pictures);
   }
   memory.told = true;
@@ -107,10 +105,11 @@ export function takeBoardDrafts(kept: readonly BoardDraft[]): void {
 
 /** The board's drafts the page has. */
 export function boardDraftsHere(): readonly BoardDraft[] {
-  return draftsHere().flatMap(([key, draft]) => {
-    const of = keyedDraft(key);
-    return of !== undefined && isBoardDraft(of) ? [{ of, ...draft }] : [];
-  });
+  return draftsHere().flatMap(({ at, words, pictures }) =>
+    at.kind !== "field" && isBoardDraft(at)
+      ? [{ of: at, words, pictures }]
+      : [],
+  );
 }
 
 /**
@@ -159,7 +158,10 @@ export type AnswerGone = "held" | "answered" | "withdrawn";
 export interface AnswerSubject {
   /** The question: as the board has it, else as it was written to. */
   readonly question: EscalationWire;
-  /** Undefined: it stands open on the board, and the answer goes. */
+  /**
+   * Undefined: it stands open on the board, and the answer goes. Else the
+   * words stay, and the composer says why they cannot go.
+   */
   readonly gone?: AnswerGone;
 }
 

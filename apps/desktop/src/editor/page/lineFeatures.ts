@@ -8,8 +8,11 @@
 
 import { rangeInLine } from "../../model/rangeInLine";
 import type { Completions } from "../../model/commandLine";
-import type { CompletionItem } from "../../model/languageRequests";
-import type { LanguageFeatures } from "../core/languageFeatures";
+import type { CompletionItem, RequestAt } from "../../model/languageRequests";
+import {
+  type LanguageFeatures,
+  NO_SERVERS_AWAY,
+} from "../core/languageFeatures";
 import type { PendingAnswer } from "../core/pending";
 
 /** What the line offers at a caret on its text (`complete`, or an ex command's own). */
@@ -27,13 +30,13 @@ export function lineFeatures(
 ): LanguageFeatures {
   return {
     provides: (feature) => feature === "completion",
-    servers: () => ({ coming: [], down: [], untrusted: [] }),
+    servers: () => NO_SERVERS_AWAY,
     diagnostics: () => [],
     triggerCharacters: (feature) => (feature === "completion" ? TRIGGERS : []),
     request(feature, at) {
       if (feature !== "completion")
         throw new Error(`the command line provides no ${feature}`);
-      const { pos } = at as { pos: { lineNumber: number; column: number } };
+      const { pos } = at as RequestAt<"completion">;
       const text = lineText(pos.lineNumber);
       const caret = pos.column - 1;
       let cancelled = false;

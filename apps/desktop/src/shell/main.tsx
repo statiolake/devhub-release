@@ -16,6 +16,7 @@
  * (`perfRecorder.ts`).
  */
 
+import { aboutOf } from "./window/pageAbout";
 import { pageRoot } from "./pageRoot";
 import "./perfRecorder";
 import { StrictMode } from "react";
@@ -42,7 +43,6 @@ import { installPageKeyboard, regionUnder } from "./window/keyboard";
 import { installFinds } from "./find/finds";
 import { installQuestions } from "./window/questionHere";
 import { installLinkRest } from "./statusBar/linkRest";
-import { tabOfHintSource } from "./statusBar/hintSource";
 import { installPointerWatch } from "./window/arrangement";
 import { startupMark } from "./startupMarks";
 import { ShellDocument } from "./window/ShellDocument";
@@ -76,12 +76,12 @@ subscribeToUnhandled((error) => {
   raise(shellBridge(), error);
 });
 // The pages' notices, said as DevHub's notices (`docs/page-notices.md`).
-connectPageNotices(shellBridge());
+connectPageNotices(shellBridge(), aboutOf);
 installSelectionGuard(document);
 installLinkHint(document);
 // A link the pointer rests on: its origin connected ahead of the click.
 installLinkRest((url, source) => {
-  shellBridge().linkRested(url, tabOfHintSource(source));
+  shellBridge().linkRested(url, source.kind === "tab" ? source.tab : undefined);
 });
 installPalette(document);
 installWindowKey(document);

@@ -23,8 +23,8 @@
  * contribution yet, so the page passes none.
  */
 
-import { setApart } from "../../ipc/contextMenu";
-import type { Feature } from "../../model/languageRequests";
+import type { NamedEntryKind } from "../core/entryKeys";
+import { setApart, type ContextMenuItem } from "../../ipc/contextMenu";
 import { codeAction } from "../core/actions/codeAction";
 import { definitionJump } from "../core/actions/definition";
 import { diagnosticFloat, diagnosticsList } from "../core/actions/diagnostic";
@@ -35,6 +35,7 @@ import { ACT_KEYS, parseKeys, typedLine } from "../core/keys";
 import { actionRefusal, type ActionEntry } from "../core/registry";
 import { isTyping, isVisual, type Key, type Mode } from "../core/types";
 import { menuLabel } from "./menuKeys";
+import type { LanguageFeatures } from "../core/languageFeatures";
 
 /** What decides which items can be chosen, and the keys shown on them. */
 export interface EditMenuFacts {
@@ -42,19 +43,16 @@ export interface EditMenuFacts {
   /** The buffer may be changed (not a read-only one). */
   readonly modifiable: boolean;
   /** A language server of the buffer provides `feature`. */
-  readonly provides: (feature: Feature) => boolean;
+  readonly provides: LanguageFeatures["provides"];
   /** The keys that run an entry now (`EditorController.keysOf`). */
-  readonly keysOf: (kind: "action" | "alias", id: string) => readonly string[];
+  readonly keysOf: (kind: NamedEntryKind, id: string) => readonly string[];
 }
 
-export interface EditMenuItem {
-  readonly id: string;
-  readonly label: string;
-  readonly accelerator?: string;
+export interface EditMenuItem
+  extends Omit<ContextMenuItem, "enabled" | "submenu"> {
   /** What choosing it types, by DevHub's own bindings (`Engine.feed`). */
   readonly keys: readonly Key[];
   readonly enabled: boolean;
-  readonly separatorBefore?: true;
 }
 
 /** The keys that run `entry` by its name from `mode`. */

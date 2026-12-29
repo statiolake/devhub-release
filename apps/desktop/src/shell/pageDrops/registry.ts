@@ -26,6 +26,8 @@
  * `shell/failure.ts`, for what the person should read).
  */
 
+import { isLaidOut } from "../window/focusAt";
+import type { Point } from "../../model/geometry";
 import type { WorkspaceId } from "../../model/ids";
 import {
   useContext,
@@ -36,7 +38,7 @@ import {
 } from "react";
 import { droppedText, type DropQuoting } from "../../model/droppedPaths";
 import type { LayoutDirection } from "../../model/layoutPlaces";
-import type { PageKind } from "../../model/pageKinds";
+import type { PlacedPage } from "../../model/pageKinds";
 import type { Wording } from "../../model/notice";
 import { StatusPage } from "../statusBar/registry";
 import { Refusal } from "../../model/refusal";
@@ -58,14 +60,10 @@ export type DropSource = "os" | "tree";
  * A page of DevHub in the air. It is one object for as long as its drag
  * lasts: what is asked about a drag is kept by it (`groupDrop.ts`).
  */
-export interface DraggedPage {
+export type DraggedPage = PlacedPage & {
   /** What it was taken hold of by. */
   readonly by: "pane" | "tab" | "row";
-  readonly workspaceId: WorkspaceId;
-  readonly of: PageKind;
-  /** Which of its kind (an Agent's id), as the layout names it. */
-  readonly page: string;
-}
+};
 
 /** A drag over a page. */
 export interface DragOver {
@@ -78,20 +76,14 @@ export interface DragOver {
 }
 
 /** Files over a page: no paths are known before they are let go. */
-export interface FilesDrag extends DragOver {
+export interface FilesDrag extends DragOver, Point {
   readonly source: DropSource;
-  /** Where the pointer is, in the document's own coordinates. */
-  readonly x: number;
-  readonly y: number;
   /** The platform's copy modifier is held (`copiesOnDrop`). */
   readonly copy: boolean;
 }
 
-/** One file dropped: its path, whether it is a folder, and the OS's file. */
-export interface DroppedEntry {
-  /** On this machine for the OS's; on the Workspace's machine for a tree row. */
-  readonly path: string;
-  readonly folder: boolean;
+/** One file dropped: its path (this machine's for the OS's), whether it is a folder, and the OS's file. */
+export interface DroppedEntry extends TreeRowDrag {
   /** The OS's file (a picture a composer attaches); none for a tree row. */
   readonly file?: File;
 }
@@ -366,8 +358,7 @@ export function inputOf(drag: DragOver): InputAt | undefined {
     `[${INPUT_ATTRIBUTE}]`,
   )) {
     const input = inputs.get(element);
-    if (input !== undefined && element.checkVisibility())
-      return { element, input };
+    if (input !== undefined && isLaidOut(element)) return { element, input };
   }
   return undefined;
 }

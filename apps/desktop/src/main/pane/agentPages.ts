@@ -19,16 +19,18 @@
  * anyway. The person's own close of it alone is its row's question.
  */
 
+import type { AgentProfileChoice } from "../../model/profileChoices.js";
+import type { UnreadProfile } from "../../model/pastSession.js";
 import { GO_TO_OPEN_AGENT } from "../../model/noticeWords.js";
-import { agentIdWritten } from "../../model/ids.js";
 import { newAgentRow } from "../../model/agentProfile.js";
 import { closingAgent } from "../../model/ongoingWork.js";
-import { type Agent, interruptsNothing } from "../../model/agent.js";
-import type {
-	SessionId,
-	AgentId,
-	WorkspaceId,
-	AgentProfileId,
+import type { Agent } from "../../model/agent.js";
+import {
+	agentIdWritten,
+	type SessionId,
+	type AgentId,
+	type WorkspaceId,
+	type AgentProfileId,
 } from "../../model/ids.js";
 import { agentStops } from "../../model/closing.js";
 import type { PanePlace } from "../../model/layoutTree.js";
@@ -48,18 +50,15 @@ export interface AgentSession {
 	readonly open: boolean;
 }
 
-/** A profile whose earlier sessions could not be read, and why. */
-export interface UnreadSessions {
-	readonly profile: AgentProfileId;
+/** `UnreadProfile`, as the picker says it. */
+export interface UnreadSessions extends UnreadProfile {
 	/** The profile's name. */
 	readonly cli: string;
-	readonly reason: string;
 }
 
 /** A profile a new Agent may start on, with what is wrong with it. */
-export interface OfferedProfile {
-	readonly id: AgentProfileId;
-	readonly label: string;
+export interface OfferedProfile
+	extends Pick<AgentProfileChoice, "id" | "label"> {
 	readonly problem?: string;
 }
 
@@ -102,7 +101,7 @@ export interface AgentPagesHost {
 	): Promise<AgentId>;
 }
 
-export function agentPages(host: AgentPagesHost): PageKindPort {
+export function agentPages(host: AgentPagesHost): PageKindPort<"agent"> {
 	const find = (workspaceId: WorkspaceId, page: string) =>
 		host.agents(workspaceId).find((one) => one.id === page);
 	return {
@@ -112,7 +111,7 @@ export function agentPages(host: AgentPagesHost): PageKindPort {
 			return Promise.resolve(
 				host
 					.agents(workspaceId)
-					.map((one): PageEntry => ({ id: one.id, label: one.name })),
+					.map((one): PageEntry<"agent"> => ({ id: one.id, label: one.name })),
 			);
 		},
 		nameOf: (workspaceId, page) => find(workspaceId, page)?.name,
@@ -120,11 +119,7 @@ export function agentPages(host: AgentPagesHost): PageKindPort {
 			const agent = find(workspaceId, page.id);
 			if (agent === undefined) return undefined;
 			const ongoing = closingAgent(agent);
-			const stops = agentStops({
-				status: agent.status,
-				interruptsNothing: interruptsNothing(agent),
-				ongoing,
-			});
+			const stops = agentStops(agent, ongoing);
 			if (stops === undefined) return undefined;
 			return { ...stops, agent: ongoing };
 		},

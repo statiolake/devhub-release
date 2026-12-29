@@ -6,7 +6,7 @@
  * **A caller names each answer by its role, never by its place.** The
  * answer that goes on is `default`, a second one `alternative`, one that
  * destroys `destructive`; Cancel is the dialog's own. Where they stand is
- * `Answers`' to say, the same for every question.
+ * `AnswerRow`' to say, the same for every question.
  *
  * **Return takes the default answer (`answerKey.ts`); an answer that
  * destroys is never it.** With no `default` among the answers Return is Cancel, and the person
@@ -30,12 +30,11 @@
  */
 
 import { caretToEnd } from "../../fieldCaret";
-import { ringPlace } from "../../../model/ringPlace";
 import { useBackdropPress } from "./backdropPress";
 import { FieldError } from "../FieldError";
 import { busyMarks } from "../busyMarks";
-import { tabStops } from "../../accessibility/tabStops";
-import { Answers } from "./Answers";
+import { keepsTabWithin } from "../../accessibility/tabStops";
+import { AnswerRow } from "./Answers";
 import { answerKey } from "./answerKey";
 import { BusyGlyph } from "../BusyGlyph";
 import {
@@ -202,7 +201,7 @@ export function Dialog({
       setFailure(failureWords(error));
     });
   };
-  const onKeyDown = (event: KeyboardEvent) => {
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (isImeComposing(event.nativeEvent)) return;
     if (placeCommandOf("picker", event.nativeEvent) === "cancel") {
       event.preventDefault();
@@ -217,18 +216,7 @@ export function Dialog({
       if (answers === "answer") take(fallback);
       return;
     }
-    if (event.key === "Tab") {
-      // The keys stay in the dialog.
-      const stops = panel.current === null ? [] : tabStops(panel.current);
-      if (stops.length === 0) return;
-      const at = stops.indexOf(document.activeElement as HTMLElement);
-      // From no stop (the content's own home), to the first or the last.
-      const next = event.shiftKey
-        ? stops.at(at <= 0 ? -1 : at - 1)
-        : stops[ringPlace(at + 1, stops.length)];
-      event.preventDefault();
-      next?.focus();
-    }
+    keepsTabWithin(event);
   };
   const backdrop = useBackdropPress(() => {
     if (taken === undefined) onCancel();
@@ -256,7 +244,9 @@ export function Dialog({
       {...busyMarks(taken === id)}
       disabled={
         more.unavailable !== undefined ||
-        taken !== undefined ||
+        // The one taken is busy, and keeps the keyboard: refused, it is where
+        // the person was.
+        (taken !== undefined && taken !== id) ||
         (id !== CANCEL && empty)
       }
       title={more.unavailable}
@@ -352,7 +342,7 @@ export function Dialog({
             {note}
           </div>
         )}
-        <Answers
+        <AnswerRow
           className="mac-dialog-actions"
           by={{
             default: answerButton(answers.default),

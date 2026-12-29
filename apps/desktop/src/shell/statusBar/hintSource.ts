@@ -1,42 +1,36 @@
-/**
- * Who shows a link in the status bar (`setStatusHint`), as its source is
- * written: the document's own links under the pointer or the keys, a
- * terminal's cells, a browser tab's page.
- */
+/** Who shows a link in the status bar (`setStatusHint`). */
 
-import { browserTabWritten, type BrowserTabId } from "../../model/browserTabId";
-import { workspaceIdWritten, type WorkspaceId } from "../../model/ids";
 import type { BrowserTabRef } from "../../ipc/browser";
 
-const TERMINAL = "terminal:";
-const TAB = "browser:";
+export type HintSource =
+  /** The document's own links, under the pointer or the keys. */
+  | { readonly kind: "pointer" }
+  | { readonly kind: "keys" }
+  /** A terminal's cells. */
+  | { readonly kind: "terminal"; readonly surfaceKey: string }
+  /** A browser tab's page. */
+  | { readonly kind: "tab"; readonly tab: BrowserTabRef };
 
-export function terminalHintSource(surfaceKey: string): string {
-  return `${TERMINAL}${surfaceKey}`;
+export const POINTER: HintSource = { kind: "pointer" };
+export const KEYS: HintSource = { kind: "keys" };
+
+export function terminalHintSource(surfaceKey: string): HintSource {
+  return { kind: "terminal", surfaceKey };
 }
 
-export function tabHintSource(
-  workspaceId: WorkspaceId,
-  tab: BrowserTabId,
-): string {
-  return `${TAB}${workspaceId}\n${String(tab)}`;
+export function tabHintSource(tab: BrowserTabRef): HintSource {
+  return { kind: "tab", tab };
 }
 
-/** The tab whose page `source` is (`tabHintSource`); none for another source. */
-export function tabOfHintSource(source: string): BrowserTabRef | undefined {
-  if (!source.startsWith(TAB)) return undefined;
-  const [workspace, number] = source.slice(TAB.length).split("\n");
-  const workspaceId = workspaceIdWritten(workspace);
-  const tab = browserTabWritten(number);
-  if (workspaceId === undefined || tab === undefined) return undefined;
-  return { workspaceId, tab };
-}
-
-/** Whether the pointer is on the link: every source's but the keys'. */
-export function isPointersHint(source: string): boolean {
-  return (
-    source === "pointer" ||
-    source.startsWith(TERMINAL) ||
-    source.startsWith(TAB)
-  );
+/** What `source` is kept by: two are the same when theirs are. */
+export function hintKey(source: HintSource): string {
+  switch (source.kind) {
+    case "pointer":
+    case "keys":
+      return source.kind;
+    case "terminal":
+      return `terminal ${source.surfaceKey}`;
+    case "tab":
+      return `tab ${source.tab.workspaceId} ${String(source.tab.tab)}`;
+  }
 }

@@ -1,5 +1,5 @@
 import { loopTurn } from "../../model/waiting.testKit.js";
-import type { AgentId } from "../../model/ids.js";
+import { type AgentId, sessionId } from "../../model/ids.js";
 import {
 	aPendingMessage,
 	aUserEntry,
@@ -108,7 +108,7 @@ class World {
 			name: id,
 			workspaceId: aWorkspaceId("w"),
 			status: "idle",
-			contextKey: "s:0",
+			modelContext: { session: sessionId("s"), compactions: 0 },
 			...over,
 		});
 		this.transcripts.set(id, []);
@@ -144,7 +144,7 @@ class World {
 	async round(): Promise<void> {
 		for (const agent of this.agents.values()) {
 			const [due] = this.held(agent.id).messages;
-			if (due === undefined || !agentAtPrompt(agent.status as never)) continue;
+			if (due === undefined || !agentAtPrompt(agent.status)) continue;
 			this.#written += 1;
 			this.writes.push({
 				agentId: agent.id,
@@ -454,6 +454,19 @@ describe("after a restart of DevHub (12)", () => {
 		expect(world.service.state(aWorkspaceId("w")).floor?.agentId).toBe("a");
 		expect(world.writes).toEqual([]);
 		expect(world.failures).toEqual([]);
+	});
+
+	it("hears a turn that ended with something left running in the background", async () => {
+		const world = restarted("written");
+		journal(world, true);
+		world.set("a", { status: "background" });
+		await world.round();
+		await world.round();
+		expect(world.service.state(aWorkspaceId("w")).log.at(-1)).toMatchObject({
+			kind: "said",
+			handle: "a",
+			text: "done before",
+		});
 	});
 
 	it("sends once what never arrived", async () => {

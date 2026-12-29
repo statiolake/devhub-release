@@ -5,6 +5,7 @@
  * the open task it is bound to (a relaunch). Else none.
  */
 
+import { CONTEXT_VARIABLE } from "./agentEnvironment.js";
 import type { AppModel } from "../../model/appModel.js";
 import { type AgentId } from "../../model/ids.js";
 import {
@@ -42,7 +43,7 @@ export function launchContext(
 		// Every delivery's start says what its fork is for.
 		if (context === undefined)
 			console.warn(
-				`[devhub] orchestrator fork ${agentId} launches with no DEVHUB_CONTEXT: its delivery said none`,
+				`[devhub] orchestrator fork ${agentId} launches with no ${CONTEXT_VARIABLE}: its delivery said none`,
 			);
 		return context === undefined ? undefined : formatContext(context);
 	}

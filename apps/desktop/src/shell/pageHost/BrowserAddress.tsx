@@ -27,9 +27,9 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import type { KnownAddressWire, PageHostAction } from "../../ipc/pageHost";
+import type { KnownAddressWire } from "../../ipc/pageHost";
 import { notAnAddress, personUrl } from "../../model/browserAddress";
-import { searchText } from "../../model/fuzzy";
+import { searchNames } from "../../model/fuzzy";
 import { nameWithKeys } from "../../model/keybindings";
 import { openPicker } from "../../model/picker";
 import { OptionList, optionKey } from "../components/OptionList";
@@ -38,7 +38,8 @@ import { useKeysByLine } from "../model/keysByLine";
 import { useFloatSlot } from "../window/floats";
 import { usePageHost } from "./pageHostBridge";
 import { commandLabel } from "../../model/commands";
-import { pageName } from "./pageName";
+import { pageName } from "../../model/browserStates";
+import type { BrowserPaneProps } from "./BrowserPage";
 
 /** What is typed in one tab's address and not gone to. */
 interface Typed {
@@ -69,7 +70,7 @@ function matching(known: readonly KnownAddressWire[], text: string) {
     ...page,
     id: page.url,
     label: pageName(page),
-    searchText: searchText([page.title, page.url]),
+    names: searchNames([page.title, page.url]),
   }));
   return openPicker(items, { query: text.trim() })
     .rows.slice(0, OFFERED)
@@ -86,7 +87,7 @@ export function Address({
   lead,
 }: {
   readonly tab: ShownTab;
-  readonly act: (action: PageHostAction) => void;
+  readonly act: BrowserPaneProps["act"];
   readonly toPage: () => void;
   /** Its tab is the browser's in front: `Cmd+L` is its. */
   readonly inFront: boolean;

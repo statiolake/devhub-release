@@ -10,6 +10,12 @@
 import { type Bridge, call, family, nothing, state } from "./calls.js";
 import { DAY_MS } from "../model/clock.js";
 
+/** One phone's sign-in: when it signed in, when it ends (ms). */
+export interface PhoneSignInWire {
+	readonly createdAt: number;
+	readonly expiresAt: number;
+}
+
 export interface WebStatusWire {
 	/** `[web] enabled`. */
 	readonly enabled: boolean;
@@ -21,11 +27,8 @@ export interface WebStatusWire {
 	readonly url?: string;
 	/** Why it does not work, or a phone may not reach it, in a sentence. */
 	readonly problem?: string;
-	/** The phones signed in: when each signed in, when it ends (ms). */
-	readonly sessions: readonly {
-		readonly createdAt: number;
-		readonly expiresAt: number;
-	}[];
+	/** The phones signed in. */
+	readonly sessions: readonly PhoneSignInWire[];
 }
 
 /** How long a phone that signed in stays so. */

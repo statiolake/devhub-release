@@ -12,9 +12,11 @@ import {
   newLoop,
   nextSlot,
   type AgentLoop,
+  type LoopLimit,
   type LoopRequest,
   type LoopSetter,
 } from "./agentLoop.js";
+import { clockTime } from "./clockTime.js";
 import { EMPTY_TRANSCRIPT } from "./conversation.js";
 
 const MINUTE = 60_000;
@@ -53,6 +55,10 @@ describe("a /loop line", () => {
     expect(loopRequestOf("1d look at the build")).toEqual({
       request: set({ every: 24 * 60 * MINUTE }),
     });
+    for (const every of ["1h30m", "1.5h"])
+      expect(loopRequestOf(`${every} look at the build`)).toEqual({
+        request: set({ every: 90 * MINUTE }),
+      });
   });
 
   it("without an interval leaves it to the Agent", () => {
@@ -91,9 +97,11 @@ describe("what is refused", () => {
       loopRefused(set(over), undefined, PERSON, CAPS);
     expect(why({})).toBeUndefined();
     expect(why({ every: 20_000 })).toContain("30 秒");
-    expect(why({ every: 8 * 24 * 60 * MINUTE })).toContain(
-      "「繰り返しの日数の上限」",
-    );
+    // One of the whole of its days comes when they are over: it is never sent.
+    for (const days of [7, 8])
+      expect(why({ every: days * 24 * 60 * MINUTE })).toContain(
+        "「繰り返しの日数の上限」",
+      );
     expect(why({ times: 101 })).toContain("「繰り返しの回数の上限」");
     expect(why({ instruction: " " })).toContain("空");
   });
@@ -171,9 +179,13 @@ describe("what the Agent is sent", () => {
   });
 });
 
-describe("a loop as it is drawn", () => {
-  const shown = { ...loop({ next: NOW + 10 * MINUTE }), due: false };
+const shown = {
+  ...loop({ next: NOW + 10 * MINUTE }),
+  due: false,
+  limit: undefined,
+};
 
+describe("a loop as it is drawn", () => {
   it("says when it comes first", () => {
     expect(loopFacts(shown, NOW)).toMatch(/^次回 .* · 10 分ごと · 0\/100 回/u);
     expect(loopFacts({ ...shown, due: true }, NOW)).not.toContain("次回");
@@ -181,14 +193,29 @@ describe("a loop as it is drawn", () => {
   });
 
   it("says why it stands", () => {
-    expect(loopWhy(shown, undefined)).toBeUndefined();
-    expect(loopWhy({ ...shown, due: true }, "turn")).toContain(
+    expect(loopWhy(shown, undefined, NOW)).toBeUndefined();
+    expect(loopWhy({ ...shown, due: true }, "turn", NOW)).toContain(
       "番が終わったら",
     );
-    expect(loopWhy({ ...shown, paused: "program" }, undefined)).toContain(
+    expect(loopWhy({ ...shown, paused: "program" }, undefined, NOW)).toContain(
       "プログラム",
     );
-    expect(loopWhy({ ...shown, failure: "x" }, undefined)).toContain("x");
+    expect(loopWhy({ ...shown, failure: "x" }, undefined, NOW)).toContain("x");
+  });
+
+  it("says from when it goes on at a usage limit, and what it waits for where nothing says", () => {
+    const at = NOW + 30 * MINUTE;
+    const why = (limit: LoopLimit) =>
+      loopWhy(
+        { ...shown, due: true, limit },
+        loopHeldBy(EMPTY_TRANSCRIPT, limit),
+        NOW,
+      );
+    const from = `${clockTime(at, NOW)} 以降`;
+    expect(why({ for: "reset", at })).toContain(from);
+    expect(why({ for: "resume", at })).toContain(from);
+    expect(why({ for: "orchestrator" })).toContain("Orchestrator");
+    expect(why({ for: "word" })).toContain("分からない");
   });
 
   it("offers pausing or resuming, and always stopping", () => {
@@ -199,7 +226,7 @@ describe("a loop as it is drawn", () => {
 });
 
 it("waits for nothing in an empty conversation", () => {
-  expect(loopHeldBy(EMPTY_TRANSCRIPT)).toBeUndefined();
+  expect(loopHeldBy(EMPTY_TRANSCRIPT, undefined)).toBeUndefined();
 });
 
 it("waits for a turn, and for no goal that goes on from it", () => {
@@ -212,12 +239,12 @@ it("waits for a turn, and for no goal that goes on from it", () => {
     checks: 0,
     lastReason: undefined,
   } as const;
-  expect(loopHeldBy({ ...EMPTY_TRANSCRIPT, goal })).toBeUndefined();
+  expect(loopHeldBy({ ...EMPTY_TRANSCRIPT, goal }, undefined)).toBeUndefined();
   const turn = {
     ...EMPTY_TRANSCRIPT,
-    state: { phase: "ready", turn: "running" },
-    goal: { ...goal, status: "active" },
-  } as unknown as typeof EMPTY_TRANSCRIPT;
-  expect(loopHeldBy(turn)).toBe("turn");
-  expect(loopWhy({ ...loop(), due: true }, "turn")).toContain("今の番");
+    state: { phase: "ready" as const, turn: "running" as const },
+    goal: { ...goal, status: "active" as const },
+  };
+  expect(loopHeldBy(turn, undefined)).toBe("turn");
+  expect(loopWhy({ ...shown, due: true }, "turn", NOW)).toContain("今の番");
 });

@@ -6,13 +6,15 @@ import type {
   ConversationEventBatch,
 } from "../ipc/conversation";
 import { PHONE_PAGE_CALLS, PHONE_STREAM_CALLS } from "../ipc/webWire";
-import type { ConversationEvent, TranscriptEntry } from "../model/conversation";
+import type { ConversationEvent } from "../model/conversation";
 import type { Transport } from "./calls";
 import { BREAKS_BEFORE_SAID, followConversations } from "./conversations";
 import type { PushStream } from "./link";
+import { entryId } from "../model/conversation";
+import { aNoticeEntry } from "../model/conversation.testKit";
 const event = (name: string) =>
-  ({ type: name }) as unknown as ConversationEvent;
-const entry = (id: string) => ({ id }) as unknown as TranscriptEntry;
+  ({ type: "withheld", withheld: name }) satisfies ConversationEvent;
+const entry = (id: string) => aNoticeEntry({ id: entryId(id) });
 
 /** DevHub, as the page reaches it: each question waits until it is answered. */
 function devhub() {
@@ -64,7 +66,7 @@ function devhub() {
     },
     say: (message, during) => {
       said.add(message);
-      void during.then(() => said.delete(message));
+      void during?.then(() => said.delete(message));
     },
   });
   /** The last question, once it is asked. */

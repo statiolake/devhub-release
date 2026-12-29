@@ -5,7 +5,9 @@
  * the machine's out (`StoredFile`, `editorSessionFile.ts`).
  */
 
+import { isOneOf } from "./oneOf.js";
 import { isRecord } from "./record.js";
+import { isAbsolutePath } from "./pathNames.js";
 
 /**
  * The two sides of a Workspace: `machine`, where its files are; `toolchain`,
@@ -16,7 +18,7 @@ export const WORKSPACE_SIDES = ["machine", "toolchain"] as const;
 export type WorkspaceSide = (typeof WORKSPACE_SIDES)[number];
 
 export function isWorkspaceSide(value: unknown): value is WorkspaceSide {
-  return WORKSPACE_SIDES.some((side) => side === value);
+  return isOneOf(WORKSPACE_SIDES, value);
 }
 
 /**
@@ -33,7 +35,7 @@ export function isFileRef(value: unknown): value is FileRef {
   if (!isRecord(value)) return false;
   const { on, path } = value as Partial<Record<keyof FileRef, unknown>>;
   return (
-    isWorkspaceSide(on) && typeof path === "string" && path.startsWith("/")
+    isWorkspaceSide(on) && typeof path === "string" && isAbsolutePath(path)
   );
 }
 
@@ -52,12 +54,4 @@ export function sameFile(
 /** `file` as one string (`machine:/a`, `toolchain:/usr/lib/x.rs`). */
 export function fileKey(file: FileRef): string {
   return `${file.on}:${file.path}`;
-}
-
-/** The file a `fileKey` is of. */
-export function fileOfKey(key: string): FileRef {
-  const at = key.indexOf(":");
-  const on = key.slice(0, at);
-  if (!isWorkspaceSide(on)) throw new Error(`${key} is not a file's key`);
-  return { on, path: key.slice(at + 1) };
 }

@@ -3,11 +3,7 @@
  * and checked, and looked up. One per mode, and what follows each operator.
  */
 
-import {
-  beginningsOf,
-  keysOfSequence,
-  sequenceId,
-} from "../../model/keySequence";
+import { beginningsOf, sequenceId } from "../../model/keySequence";
 import { CHAR_KEY, isPlainChar, parseKeys, printKeys } from "./keys";
 import {
   type BoundTo,
@@ -18,9 +14,9 @@ import {
 } from "./parser";
 import { EDITOR_MODES, appliesOn } from "../../model/keybindings";
 import type { Platform } from "../../model/keyNotation";
-import type { Key } from "./types";
-import { entryName, keyNotation, isKeyless } from "./entryKeys";
-import type { When, Entry } from "./registry";
+import { type Key, TYPING_MODES } from "./types";
+import { entryName, keyNotation, isKeyless, type EntryRef } from "./entryKeys";
+import type { When, Entry, KeylessEntry } from "./registry";
 
 interface Candidate {
   readonly binding: BoundTo;
@@ -30,15 +26,19 @@ interface Candidate {
   readonly person?: boolean;
 }
 
-export class Table {
-  readonly bindings = new Map<string, Candidate[]>();
+export class KeymapTable {
+  /** What is bound on each sequence of keys, by its `sequenceId`. */
+  readonly bindings = new Map<
+    string,
+    { readonly keys: readonly Key[]; readonly list: Candidate[] }
+  >();
   readonly prefixes = new Map<string, string>();
 
   add(keys: readonly Key[], candidate: Candidate): void {
     const id = sequenceId(keys);
-    const list = this.bindings.get(id) ?? [];
+    const list = this.bindings.get(id)?.list ?? [];
     list.push(candidate);
-    this.bindings.set(id, list);
+    this.bindings.set(id, { keys, list });
     this.#begins(keys, candidate.source);
   }
 
@@ -54,55 +54,53 @@ export class Table {
   remove(keys: readonly Key[]): boolean {
     if (!this.bindings.delete(sequenceId(keys))) return false;
     this.prefixes.clear();
-    for (const [id, list] of this.bindings)
-      this.#begins(keysOfSequence(id), list[0].source);
+    for (const { keys: bound, list } of this.bindings.values())
+      this.#begins(bound, list[0].source);
     return true;
   }
 
   /** The source of a binding whose keys are a strict prefix of `keys`, if any. */
   shorter(keys: readonly Key[]): string | undefined {
     for (const beginning of beginningsOf(keys)) {
-      const list = this.bindings.get(sequenceId(beginning));
-      if (list) return list[0].source;
+      const bound = this.bindings.get(sequenceId(beginning));
+      if (bound) return bound.list[0].source;
     }
     return undefined;
   }
 
-  clone(): Table {
-    const t = new Table();
-    for (const [id, list] of this.bindings) t.bindings.set(id, [...list]);
+  clone(): KeymapTable {
+    const t = new KeymapTable();
+    for (const [id, { keys, list }] of this.bindings)
+      t.bindings.set(id, { keys, list: [...list] });
     for (const [id, source] of this.prefixes) t.prefixes.set(id, source);
     return t;
   }
 }
 
-/** Keys as a table keys them, as they are written. */
-export const shownKeys = (id: string) => printKeys(keysOfSequence(id));
-
 function checkTable(
   name: string,
-  table: Table,
+  table: KeymapTable,
   reserved: readonly Key[],
 ): void {
-  for (const [id, list] of table.bindings) {
-    const first = keysOfSequence(id)[0];
+  for (const [id, { keys, list }] of table.bindings) {
+    const first = keys[0];
     if (reserved.includes(first)) {
       throw new Error(
-        `keymap: ${list[0].source} claims ${shownKeys(id)}, but ${first} is the grammar's own in ${name} mode (parser.ts RESERVED)`,
+        `keymap: ${list[0].source} claims ${printKeys(keys)}, but ${first} is the grammar's own in ${name} mode (parser.ts RESERVED)`,
       );
     }
     if (table.prefixes.has(id)) {
       throw new Error(
-        `keymap: ${shownKeys(id)} (${list[0].source}) is a prefix of another key of ${table.prefixes.get(id) ?? "?"} in ${name} mode`,
+        `keymap: ${printKeys(keys)} (${list[0].source}) is a prefix of another key of ${table.prefixes.get(id) ?? "?"} in ${name} mode`,
       );
     }
-    checkCandidates(name, id, list);
+    checkCandidates(name, keys, list);
   }
 }
 
 function checkCandidates(
   name: string,
-  id: string,
+  keys: readonly Key[],
   list: readonly Candidate[],
 ): void {
   if (list.length === 1) return;
@@ -115,7 +113,7 @@ function checkCandidates(
     a.when.is !== b.when.is;
   if (!exclusive) {
     throw new Error(
-      `keymap: ${list.map((c) => c.source).join(" and ")} both claim ${shownKeys(id)} in ${name} mode`,
+      `keymap: ${list.map((c) => c.source).join(" and ")} both claim ${printKeys(keys)} in ${name} mode`,
     );
   }
 }
@@ -134,8 +132,8 @@ function choose(
 
 /** The keymap's tables: one per mode, and what follows each operator. */
 export interface Tables {
-  readonly modes: ReadonlyMap<KeymapMode, Table>;
-  readonly extras: ReadonlyMap<string, Table>;
+  readonly modes: ReadonlyMap<KeymapMode, KeymapTable>;
+  readonly extras: ReadonlyMap<string, KeymapTable>;
 }
 
 export function lookupIn(
@@ -145,16 +143,16 @@ export function lookupIn(
   context: LookupContext,
 ): Lookup {
   const id = sequenceId(keys);
-  const tablesToSearch: Table[] = [];
+  const tablesToSearch: KeymapTable[] = [];
   if (mode === "operator" && context.operator !== undefined) {
     const t = tables.extras.get(context.operator);
     if (t) tablesToSearch.push(t);
   }
   if (mode === "insert" && context.menu === true)
-    tablesToSearch.push(tables.modes.get("completion") as Table);
-  tablesToSearch.push(tables.modes.get(mode) as Table);
+    tablesToSearch.push(tables.modes.get("completion") as KeymapTable);
+  tablesToSearch.push(tables.modes.get(mode) as KeymapTable);
   for (const t of tablesToSearch) {
-    const binding = choose(t.bindings.get(id), context);
+    const binding = choose(t.bindings.get(id)?.list, context);
     if (binding) return { kind: "binding", binding };
   }
   if (tablesToSearch.some((t) => t.prefixes.has(id))) return { kind: "prefix" };
@@ -162,10 +160,7 @@ export function lookupIn(
 }
 
 /** An entry that keys are bound to. */
-export type KeyedEntry = Exclude<
-  Entry,
-  { readonly kind: "ex" | "option" | "hook" }
->;
+export type KeyedEntry = Exclude<Entry, KeylessEntry>;
 
 /**
  * What a key bound to `entry` is bound to: DevHub's own keys, the
@@ -214,16 +209,13 @@ export function entryModes(entry: Entry): readonly KeymapMode[] {
     case "alias":
       return entry.modes ?? ["normal"];
     case "insert":
-      return entry.modes ?? ["insert", "replace"];
+      return entry.modes ?? TYPING_MODES;
     default:
       return [];
   }
 }
 
-function parseEntryKeys(
-  entry: { kind: string; id: string },
-  notation: string,
-): Key[] {
+function parseEntryKeys(entry: EntryRef, notation: string): Key[] {
   const keys = parseKeys(notation);
   if (keys.length === 0 || printKeys(keys) !== notation) {
     throw new Error(
@@ -238,14 +230,16 @@ export function buildTables(
   entries: readonly Entry[],
   platform: Platform,
 ): Tables {
-  const tables = new Map<KeymapMode, Table>(
-    [...EDITOR_MODES, "textObject" as const].map((m) => [m, new Table()]),
+  const tables = new Map<KeymapMode, KeymapTable>(
+    [...EDITOR_MODES, "textObject" as const].map((m) => [m, new KeymapTable()]),
   );
-  const table = (m: KeymapMode) => tables.get(m) as Table;
-  const operatorKeys = new Map<
-    string,
-    { id: string; source: string; keys: Key[] }
-  >();
+  const table = (m: KeymapMode) => tables.get(m) as KeymapTable;
+  interface OperatorKeys {
+    readonly id: string;
+    readonly source: string;
+    readonly keys: readonly Key[];
+  }
+  const operatorKeys = new Map<string, OperatorKeys>();
   const later: { keys: Key[]; candidate: Candidate; entry: Entry }[] = [];
 
   for (const entry of entries) {
@@ -332,16 +326,16 @@ export function buildTables(
   }
 
   // Normal mode: operators, and what continues an operator's keys.
-  const extras = new Map<string, Table>();
+  const extras = new Map<string, KeymapTable>();
   const extrasOf = (id: string) => {
-    const t = extras.get(id) ?? new Table();
+    const t = extras.get(id) ?? new KeymapTable();
     extras.set(id, t);
     return t;
   };
   for (const { keys, candidate } of later) {
     // The operator whose keys begin these (at most one: the operators'
     // keys are prefix-free in normal mode), looked up by each prefix.
-    let prefix: { id: string; keys: Key[] } | undefined;
+    let prefix: OperatorKeys | undefined;
     for (const beginning of beginningsOf(keys))
       prefix ??= operatorKeys.get(sequenceId(beginning));
     if (prefix)
@@ -361,20 +355,20 @@ export function buildTables(
 
   for (const [mode, t] of tables) checkTable(mode, t, RESERVED[mode]);
   const base = table("operator");
-  for (const [id, t] of extras) {
-    const name = `operator-pending (after ${id})`;
+  for (const [operator, t] of extras) {
+    const name = `operator-pending (after ${operator})`;
     checkTable(name, t, []);
-    for (const key of t.bindings.keys()) {
-      if (base.prefixes.has(key)) {
+    for (const [id, { keys }] of t.bindings) {
+      if (base.prefixes.has(id)) {
         throw new Error(
-          `keymap: ${shownKeys(key)} after the operator ${id} is a prefix of a motion's key in operator-pending mode`,
+          `keymap: ${printKeys(keys)} after the operator ${operator} is a prefix of a motion's key in operator-pending mode`,
         );
       }
     }
-    for (const key of base.bindings.keys()) {
-      if (t.prefixes.has(key)) {
+    for (const [id, { keys }] of base.bindings) {
+      if (t.prefixes.has(id)) {
         throw new Error(
-          `keymap: the motion key ${shownKeys(key)} is a prefix of a key after the operator ${id}`,
+          `keymap: the motion key ${printKeys(keys)} is a prefix of a key after the operator ${operator}`,
         );
       }
     }
@@ -387,7 +381,7 @@ export function buildTables(
 export function namedTables({
   modes,
   extras,
-}: Tables): readonly { readonly name: string; readonly table: Table }[] {
+}: Tables): readonly { readonly name: string; readonly table: KeymapTable }[] {
   return [
     ...[...modes].map(([mode, t]) => ({ name: mode as string, table: t })),
     ...[...extras].map(([id, t]) => ({

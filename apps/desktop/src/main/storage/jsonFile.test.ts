@@ -1,3 +1,4 @@
+import { hushed } from "../../model/console.testKit.js";
 import { FileUnopened, unopenedFile, unwrittenFile } from "./fileSaid.js";
 import {
 	chmodSync,
@@ -18,7 +19,7 @@ import {
 	readJsonFileAsync,
 	recordForm,
 	setAside,
-	type Unread,
+	type UnreadFile,
 } from "./jsonFile.js";
 import { writeFileAtomic } from "../../model/atomicFile.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
@@ -70,7 +71,7 @@ describe("a small JSON file of DevHub's own", () => {
 	it("sets a file that is not JSON, or not its shape, aside and says where", async () => {
 		const folder = makeTempDir("devhub-json-");
 		const path = join(folder, "periods.json");
-		const logged = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const logged = hushed("warn");
 		writeFileSync(path, "{ half");
 		const read = readJsonFile(path, list, "the periods start empty");
 		expect(read.value).toBeUndefined();
@@ -94,7 +95,6 @@ describe("a small JSON file of DevHub's own", () => {
 			expect.stringMatching(/periods\.json does not read: .*JSON/u),
 			`[devhub] ${path} does not read: it is not a list`,
 		]);
-		logged.mockRestore();
 		// Never over the one an earlier read set aside: that is the only copy
 		// of what the file held then.
 		expect(shaped.refused?.detail).toContain(`${path}.corrupt.1 に移し、`);
@@ -162,7 +162,7 @@ describe("a small JSON file of DevHub's own", () => {
 		writeFileSync(path, "{ half");
 		class LockUnread extends Error {}
 		const refuse = {
-			refuse: ({ why }: Unread) => new LockUnread(`repair it (${why})`),
+			refuse: ({ why }: UnreadFile) => new LockUnread(`repair it (${why})`),
 		};
 		expect(() => readJsonFile(path, list, refuse)).toThrow(LockUnread);
 		writeFileSync(path, "{}");
@@ -256,7 +256,7 @@ describe("a record kept in a file of its own", () => {
 	});
 
 	it("is refused, and set aside, when it is another version of its form", () => {
-		vi.spyOn(console, "warn").mockImplementation(() => {});
+		hushed("warn");
 		const path = join(makeTempDir("devhub-json-"), "owners.json");
 		writeFileSync(path, JSON.stringify({ version: 2, panes: {} }));
 		expect(readJsonFile(path, PANES.body, "x")).toMatchObject({

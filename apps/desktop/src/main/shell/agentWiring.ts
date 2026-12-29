@@ -17,22 +17,14 @@
  */
 
 import { agentRefusal } from "../../model/requestRefusals.js";
-import type { Runs } from "../agent/conversation/conversation.js";
-import type { MachineId } from "../../model/machineId.js";
-import type {
-	SessionId,
-	AgentId,
-	WorkspaceId,
-	AgentProfileId,
-} from "../../model/ids.js";
+import type { MachineId, AgentOnMachine } from "../../model/machineId.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import type { AgentObservation } from "../../model/agentReading.js";
 import type { AgentProfile } from "../../model/agentProfile.js";
 import {
 	type PendingMessage,
 	type PendingId,
 } from "../../model/conversation.js";
-import type { BesideAgent, ClaudeRound } from "../agent/claudeBilling.js";
-import type { ApiKeyStart } from "../agent/conversation/claude/apiKeyStart.js";
 
 import { readPersonPicture } from "../orchestrator/personPictures.js";
 import { AgentSessions } from "../agent/sessions.js";
@@ -42,14 +34,10 @@ import { workspaceFailure, reasonOf } from "../../model/failure.js";
 import type { SettingsReader } from "./runningSettings.js";
 import { ConversationRegistry } from "../agent/conversation/registry.js";
 import type { EngineClient } from "../agentEngine/client.js";
-import type { DevhubSkill } from "../agent/devhubSkill.js";
-import type { OrchestratorLaunchSkill } from "../orchestrator/orchestratorSkill.js";
-import type { ListingContext } from "../agent/conversation/resume.js";
 import { turnReadable, unfollowedRefusal } from "../../model/turns.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { AgentCloseResult } from "../../model/intents.js";
 import type { PtyServer } from "../pty/ptyServer.js";
-import type { Runtime } from "../runtime/runtime.js";
 import type { FolderTrust } from "../trust/folderTrust.js";
 import type { AgentAdapter, InjectionRequest } from "./adapters.js";
 import { portRefusal } from "./agentFailure.js";
@@ -63,6 +51,14 @@ import { TerminalMoves } from "./terminalMoves.js";
 import { AgentStarts } from "./agentStarts.js";
 import { AgentRounds } from "./agentRounds.js";
 import type { Wording } from "../../model/notice.js";
+import type { runtimeById } from "../runtime/registry.js";
+import type { AgentSkills } from "./agentSkills.js";
+import type { OpenSessions } from "./openSessions.js";
+import type { TaskStore } from "../orchestrator/taskStore.js";
+import type { RecentlyClosed } from "./recentlyClosed.js";
+import type { AgentBilling } from "./agentBilling.js";
+import type { SessionListing } from "./sessionListing.js";
+import type { MachineWatch } from "../terminal/machineWatch.js";
 
 export interface AgentWiringOptions {
 	/** Each machine's PTY server: where an Agent's CLI runs. */
@@ -70,7 +66,7 @@ export interface AgentWiringOptions {
 	/** The live model: the authority on which Agents exist and where they run. */
 	readonly model: () => AppModel;
 	/** The machine itself, for a GUI Agent's host files and journal. */
-	readonly machineRuntime: (machine: MachineId) => Runtime;
+	readonly machineRuntime: typeof runtimeById;
 	/**
 	 * Say something app-wide about an Agent that is no longer there to say it
 	 * on: how a GUI Agent's CLI ended, once its row is gone. The sentence
@@ -83,6 +79,8 @@ export interface AgentWiringOptions {
 	readonly clientVersion: string;
 	/** This DevHub profile's tag, which keeps its host files apart from another profile's. */
 	readonly profileTag: string;
+	/** This DevHub's id (`terminal/owner.ts`), which its host files say they are of. */
+	readonly owner: string;
 	/**
 	 * The settings DevHub runs on, asked each time a conversation needs
 	 * `[agents]` — its usage-limit and cache settings — so an edit applies to
@@ -112,18 +110,14 @@ export interface AgentWiringOptions {
 	 * The `/devhub` skill for Agents on `machine`, or nothing where there is
 	 * none (`agent/devhubSkill.ts`).
 	 */
-	readonly devhubSkill?: (
-		machine: MachineId,
-	) => Promise<DevhubSkill | undefined>;
+	readonly devhubSkill?: AgentSkills["devhub"];
 	/**
 	 * The `/devhub-orchestrator` skill when `agentId` is the
 	 * orchestrator agent (or the one being started as it), and nothing for
 	 * every other Agent (`orchestrator/orchestratorSkill.ts`). Asked at each
 	 * launch, restart and thread start, so it follows the Orchestrator row.
 	 */
-	readonly orchestratorSkill?: (
-		agentId: AgentId,
-	) => OrchestratorLaunchSkill | undefined;
+	readonly orchestratorSkill?: AgentSkills["orchestrator"];
 	/**
 	 * What the session is for, as `DEVHUB_CONTEXT` (`sessionContext.ts`),
 	 * asked at each launch and restart: told to the session, and never read
@@ -136,8 +130,7 @@ export interface AgentWiringOptions {
 	 * askpass. Undefined: nothing (another machine, or no SSH secrets).
 	 */
 	readonly sshEnvironment?: (
-		machine: MachineId,
-		agentId: AgentId,
+		at: AgentOnMachine,
 	) => Readonly<Record<string, string>> | undefined;
 	/**
 	 * The CLI session DevHub has on record for `agentId` (the session-meta
@@ -145,16 +138,13 @@ export interface AgentWiringOptions {
 	 * An Agent moved out of a terminal whose CLI has exited goes on with it
 	 * (`takeOver`). Absent or undefined: none recorded.
 	 */
-	readonly recordedSession?: (agentId: AgentId) => SessionId | undefined;
+	readonly recordedSession?: OpenSessions["recorded"];
 	/**
 	 * The other ids `agentId`, going on with `session`, ran under before
 	 * (`TaskStore.earlierRuns`): what still runs under one is ended before it
 	 * goes on. Absent: none known.
 	 */
-	readonly earlierRuns?: (
-		agentId: AgentId,
-		session: SessionId,
-	) => readonly AgentId[];
+	readonly earlierRuns?: TaskStore["earlierRuns"];
 	/**
 	 * The Agent runs from `profile` from now on, in the model and written
 	 * down (`set_agent_profile`). Throws where the model refuses it.
@@ -164,81 +154,57 @@ export interface AgentWiringOptions {
 	 * What of DevHub's own a closed Agent left on this session of its CLI
 	 * (`ConversationFacts.carries`), for the one that goes on with it.
 	 */
-	readonly carriedInto?: (cli: string, session: SessionId) => readonly string[];
+	readonly carriedInto?: RecentlyClosed["carriedInto"];
 	/**
 	 * Whether a start of `agentId`'s CLI is to be on the API key
 	 * (`claudeBilling.ts`): Claude's subscription window is full and the
 	 * order puts the API key next. Asked at each start, before its backend.
 	 */
-	readonly startsOnApi?: (agentId: AgentId, profile: AgentProfileId) => boolean;
+	readonly startsOnApi?: AgentBilling["startsOnApi"];
 	/**
 	 * The API key of a Claude GUI Agent on API billing now, placed on its
 	 * machine (`claudeBilling.ts`); undefined: the subscription. Asked at
 	 * each start of its host's CLI: launch, restart, rewind, wake.
 	 */
-	readonly claudeBackend?: (
-		agentId: AgentId,
-		machine: MachineId,
-	) => Promise<ApiKeyStart | undefined>;
+	readonly claudeBackend?: AgentBilling["claudeBackend"];
 	/** An Agent's CLI has started as its last start was put together: what it ran on before is over. */
-	readonly claudeStarted?: (agentId: AgentId) => void;
+	readonly claudeStarted?: AgentBilling["claudeStarted"];
 	/** Why what a Claude Agent runs on may not be asked for more now (`MayWrite`). */
-	readonly claudeMayWrite?: (
-		agentId: AgentId,
-		runs: Runs,
-	) => string | undefined;
+	readonly claudeMayWrite?: AgentBilling["mayWrite"];
 	/**
 	 * The Claude account a GUI Agent on this Mac runs on now
 	 * (`ClaudeAccounts.accountOf`), when the accounts manage it; undefined:
 	 * none. Read only: what a host's environment was composed from.
 	 */
-	readonly claudeAccount?: (
-		agentId: AgentId,
-		profile: AgentProfileId,
-	) => string | undefined;
+	readonly claudeAccount?: AgentBilling["claudeAccount"];
 	/**
 	 * What a Claude GUI Agent's CLI starts with on top of its profile's
 	 * environment (`claudeAccounts.ts`: the account it is on); undefined:
 	 * nothing. Asked at each start of its host's CLI, with the session it
 	 * resumes.
 	 */
-	readonly claudeLaunchEnv?: (
-		agentId: AgentId,
-		profile: AgentProfileId,
-		session: SessionId | undefined,
-	) => Readonly<Record<string, string>> | undefined;
+	readonly claudeLaunchEnv?: AgentBilling["claudeLaunchEnv"];
 	/**
 	 * The variables of the account a Claude GUI Agent on this Mac is on now
 	 * (`ClaudeAccounts.currentEnv`), for a program of its CLI beside its host:
 	 * nothing moves. Undefined: none managed.
 	 */
-	readonly claudeAccountEnv?: (
-		agentId: AgentId,
-		profile: AgentProfileId,
-	) => Readonly<Record<string, string>> | undefined;
+	readonly claudeAccountEnv?: AgentBilling["claudeAccountEnv"];
 	/**
 	 * What a side question of a Claude GUI Agent is answered on
 	 * (`AgentBilling.claudeBeside`): what the Agent is on now, which stays as
 	 * it is. Rejects, with why, where it may not be used. Absent: the CLI,
 	 * as its profile says.
 	 */
-	readonly claudeBeside?: (
-		agentId: AgentId,
-		profile: AgentProfileId,
-		machine: MachineId,
-	) => Promise<BesideAgent>;
+	readonly claudeBeside?: AgentBilling["claudeBeside"];
 	/** Each Claude GUI Agent's reading, as it changes and every round: the billing decides on it. */
-	readonly observeBilling?: (round: ClaudeRound) => void;
+	readonly observeBilling?: AgentBilling["observeBilling"];
 	/**
 	 * What a listing of earlier sessions knows beyond the CLI's store: the
 	 * repository the folder is in, for its other worktrees' sessions, and the
 	 * names people gave the Agents that ran them. Absent lists the folder's.
 	 */
-	readonly listingContext?: (
-		runtime: Runtime,
-		root: string,
-		kind: AgentProfile["kind"],
-	) => Promise<ListingContext>;
+	readonly listingContext?: SessionListing;
 	/**
 	 * The machine's Tailscale sign-in while one stands (`SshRuntime`), and
 	 * none for a machine that has none. What an Agent's start and a round
@@ -250,7 +216,7 @@ export interface AgentWiringOptions {
 	 * An Agent on `machine` was moved out of its terminal (`takeOver`), could
 	 * not be, or is tried again: a round says it on its page.
 	 */
-	readonly startChanged?: (agentId: AgentId, machine: MachineId) => void;
+	readonly startChanged?: (at: AgentOnMachine) => void;
 	/**
 	 * What a GUI Agent's conversation says of it, each time that changes: its
 	 * turn ended, it asks something, words wait for it (`AgentRounds.changed`).
@@ -261,7 +227,7 @@ export interface AgentWiringOptions {
 	 * that moves whenever it says something on the machine changed, and
 	 * none while main hears nothing from it. Without it every round asks.
 	 */
-	readonly ptysHeard?: (machine: MachineId) => number | undefined;
+	readonly ptysHeard?: MachineWatch["heard"];
 	/** A round listed these PTYs on `machine` (`MachineWatch.listed`). */
 	readonly ptysListed?: (machine: MachineId, ids: readonly AgentId[]) => void;
 	/**
@@ -389,7 +355,10 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			if (!workspace) return;
 			for (const agent of workspace.agents) {
 				if (await starts.close(agent.id)) continue;
-				await conversations.stop(workspace.machine, agent.id);
+				await conversations.stop({
+					machine: workspace.machine,
+					agentId: agent.id,
+				});
 			}
 		},
 	};
@@ -400,26 +369,27 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		conversations,
 		async restart(agentId) {
 			const { agent, workspace, machine } = hosts.placeOf(agentId);
-			if (agent.presentation === "gui") {
+			if (turnReadable(agent)) {
 				await (await conversations.of(agentId)).restart();
 				return;
 			}
 			try {
 				await starts.startAgain(
-					machine,
-					workspace.id,
-					agentId,
+					{
+						machine,
+						agentId,
+						workspaceId: workspace.id,
+						root: workspace.root,
+					},
 					agent.profile,
-					workspace.root,
 				);
 			} catch (failure: unknown) {
 				// In the words its launch would have failed with.
 				const refusal = portRefusal(failure);
-				throw agentRefusal(
-					refusal.code,
-					refusal.reason ?? reasonOf(failure),
-					refusal.secret,
-				);
+				throw agentRefusal({
+					...refusal,
+					reason: refusal.reason ?? reasonOf(failure),
+				});
 			}
 		},
 		retryStart(agentId) {
@@ -438,7 +408,7 @@ async function stopped(
 	// no session either: the Workspace's close killed it on the way out.
 	if (machine === undefined) return { kind: "closed" };
 	try {
-		await conversations.stop(machine, agentId);
+		await conversations.stop({ machine, agentId });
 		return { kind: "closed" };
 	} catch (error: unknown) {
 		// A stop that did not stop leaves the Agent retryable rather than

@@ -10,17 +10,17 @@
  * does not read is set aside (`storage/jsonFile.ts`).
  */
 
-import { COPY_DETAIL_LABEL } from "./noticeWords.js";
-import type { Wording } from "./notice.js";
+import { SERVERS_GIVE } from "./languageServerStanding.js";
+import { hasStop } from "./cutText.js";
+import { COPY_DETAIL_LABEL, type Wording } from "./notice.js";
 
-/**
- * Why nothing of a folder is taken: `place`, its repository or folder in
- * words, is not trusted; or (`unknown`) whether it is could not be told,
- * which counts as not. To go before what is not done for it, or 「です」.
- */
-export function forWantOfTrust(
-  trust: { readonly place: string } | { readonly unknown: string },
-): string {
+/** What of a folder is not trusted: `place`, its repository or folder in words; or (`unknown`) why that cannot be told, which counts as not. */
+export type UntrustedWords =
+  | { readonly place: string }
+  | { readonly unknown: string };
+
+/** Why nothing of a folder is taken, to go before what is not done for it, or 「です」. */
+export function forWantOfTrust(trust: UntrustedWords): string {
   return "unknown" in trust
     ? "フォルダを信頼しているか判断できなかったため"
     : `${trust.place} を信頼していないため`;
@@ -83,7 +83,7 @@ export function settingsProblemText(problem: SettingsProblem): string {
  * One fact as a message to the person says it (です・ます), and as a note of
  * the settings does (常体): `docs/ui-glossary.md`, 文体.
  */
-interface InRegister {
+export interface InRegister {
   readonly message: string;
   readonly note: string;
 }
@@ -116,7 +116,7 @@ export const GIT_WITHOUT_PROGRAMS: InRegister = {
 export function untrustedCondition(
   folder: string,
   without: Pick<UntrustedFolder, "files" | "servers" | "extensions">,
-  trust: { readonly place: string } | { readonly unknown: string },
+  trust: UntrustedWords,
 ): Wording {
   const { files, servers, extensions } = without;
   const idle = [
@@ -130,9 +130,7 @@ export function untrustedCondition(
         : `${idle === "" ? "、" : ""}フォルダの ${files.join("、")} を読んでいません。`
     }`,
     detail: `${forWantOfTrust(trust)}です。${
-      servers.length === 0
-        ? ""
-        : "信頼するまで、補完や診断、定義へのジャンプは使えません。"
+      servers.length === 0 ? "" : `信頼するまで、${SERVERS_GIVE}は使えません。`
     }${"unknown" in trust ? "" : FOLDER_TRUST_COVERS.message}`,
     technical: [
       ...files.map((file) => `${folder}/${file}`),
@@ -236,7 +234,7 @@ export function packagesCondition(
   return {
     summary: serversDown(once(problems.flatMap((one) => one.server ?? []))),
     detail: once(problems.map((one) => one.message))
-      .map((why) => (why.endsWith("。") ? why : `${why}。`))
+      .map((why) => (hasStop(why) ? why : `${why}。`))
       .join(""),
     technical: once(problems.map(settingsProblemText)).join("\n"),
   };

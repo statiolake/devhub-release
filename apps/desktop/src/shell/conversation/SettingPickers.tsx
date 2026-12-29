@@ -35,6 +35,7 @@ import {
   type SettingPickerHandle,
 } from "./SettingPicker";
 import { ProfilePicker } from "./ProfilePicker";
+import type { ComposerProps } from "./Composer";
 
 /** Whether a setting has anything to show: its value, or something to choose. */
 function shown({ current, choices }: AgentSetting): boolean {
@@ -56,7 +57,7 @@ export function SettingPickers({
   /** What the session was asked and has not answered. */
   readonly asked: Transcript["asked"];
   /** What was asked of the session with a picker: whoever says refusals has it. */
-  readonly askSession: (asking: Promise<void>) => void;
+  readonly askSession: ComposerProps["askSession"];
 }) {
   const { cliDefaults, setCliDefault, reportFailure, settingsRevision } =
     useConversationActions();

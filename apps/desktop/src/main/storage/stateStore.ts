@@ -14,6 +14,7 @@
  *   shape the model does not have.
  */
 
+import { isDenied } from "../../model/isMissing.js";
 import { oneAtATime } from "../../model/inTurn.js";
 import { isRecord } from "../../model/record.js";
 import { namedSessions, type NamedSession } from "../../model/sessionMeta.js";
@@ -70,6 +71,12 @@ export interface LoadMetadata {
 	 * be gone.
 	 */
 	readonly setAside: readonly string[];
+	/**
+	 * Neither the file nor its `.bak` is there, though a DevHub has run on this
+	 * data folder (`startingState`): it is no first run, and what the state said
+	 * is not known.
+	 */
+	readonly gone?: true;
 	readonly mended?: Mended;
 	readonly migrated: boolean;
 	/**
@@ -77,6 +84,15 @@ export interface LoadMetadata {
 	 * one sentence each. Empty for almost every load.
 	 */
 	readonly migrationNotes: readonly string[];
+}
+
+/**
+ * The run began from the last state saved: nothing of it was set aside
+ * (`setAside`), it is not the `.bak`, which is the one before, and it is
+ * there, or is the first (`gone`).
+ */
+export function stateWhole({ setAside, origin, gone }: LoadMetadata): boolean {
+	return setAside.length === 0 && origin !== "backup" && gone !== true;
 }
 
 export interface StateLoad {
@@ -92,12 +108,7 @@ type Candidate =
 	| { kind: "bytes"; bytes: Buffer };
 
 function mapIoError(error: unknown, path: string): StateError {
-	const code =
-		error instanceof Error &&
-		"code" in error &&
-		(error as { code: unknown }).code === "EACCES"
-			? "STATE_PERMISSION_DENIED"
-			: "STATE_IO";
+	const code = isDenied(error) ? "STATE_PERMISSION_DENIED" : "STATE_IO";
 	return new StateError(code, { path, cause: error });
 }
 
@@ -129,14 +140,15 @@ async function readCandidate(path: string): Promise<Candidate> {
  * with it — which is what a person is told about a file DevHub quarantines.
  */
 type Decoded =
-	| {
-			kind: "state";
-			state: PersistedAppState;
-			sessionNames: readonly NamedSession[];
-			migrated: boolean;
-			migrationNotes: readonly string[];
-			mends: readonly Mend[];
-	  }
+	| (Omit<StateLoad, "metadata"> &
+			Pick<LoadMetadata, "migrated" | "migrationNotes"> & {
+				kind: "state";
+				mends: readonly Mend[];
+			})
+	| Undecodable;
+
+/** A document that is not used: why, for the first. */
+type Undecodable =
 	| { kind: "corrupt"; detail: string }
 	| { kind: "newer_version" };
 
@@ -148,8 +160,7 @@ type Parsed =
 			version: number;
 			legacy: unknown;
 	  }
-	| { kind: "corrupt"; detail: string }
-	| { kind: "newer_version" };
+	| Undecodable;
 
 function parseState(bytes: Buffer): Parsed {
 	let value: unknown;

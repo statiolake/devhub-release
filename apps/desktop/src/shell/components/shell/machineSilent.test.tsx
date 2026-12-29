@@ -10,15 +10,18 @@ import { aWorkspaceId } from "../../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../../ipc/appShell";
 import type { MachineSilence } from "../../../model/machineSilence";
 import { seedModel } from "../../model/model.fixture";
 import { MachineSilent } from "./MachineSilent";
+import { shellBridgeOf } from "../../bridge.testKit.js";
+import { bareSnapshot } from "../../snapshot.fixture.js";
+import { workspaceRow } from "../../../ipc/appShell.testKit.js";
+import { sshHost } from "../../../model/location.js";
 
 const runCommandLine = vi.fn(() => Promise.resolve(undefined));
 
 beforeEach(() => {
-  window.devhub = { runCommandLine } as unknown as typeof window.devhub;
+  window.devhub = shellBridgeOf({ runCommandLine });
 });
 
 afterEach(() => {
@@ -31,18 +34,16 @@ function mount(
   props: Partial<Parameters<typeof MachineSilent>[0]> = {},
 ) {
   seedModel({
-    snapshot: {
+    snapshot: bareSnapshot({
       workspaces: [
-        {
-          id: "w-1",
-          location: { kind: "ssh", host: "build.example.com" },
-          agents: [],
+        workspaceRow("w-1", "api", {
+          location: { kind: "ssh", host: sshHost("build.example.com") },
           ...(doing === undefined
             ? {}
             : { silence: { since: Date.now(), doing } }),
-        },
+        }),
       ],
-    } as unknown as AppSnapshotWire,
+    }),
   });
   return render(<MachineSilent workspaceId={aWorkspaceId("w-1")} {...props} />);
 }

@@ -13,9 +13,9 @@
  */
 
 import { clamp } from "../../model/clamp";
-import { linesOf, lineWithin } from "./buffer";
-import type { Lines } from "./buffer";
+import { linesOf, lineWithin, type Lines } from "./buffer";
 import {
+  type Covered,
   comparePos,
   strictlyBetween,
   order,
@@ -35,7 +35,7 @@ import { graphemeStart, lastGraphemeStart } from "./text";
 // ---- normalise ---------------------------------------------------------------
 
 /** The first and last position a cursor covers (its anchor and head, in order). */
-function span(cursor: Cursor): { start: Pos; end: Pos } {
+function span(cursor: Cursor): Covered {
   const [start, end] = order(cursor.anchor, cursor.head);
   return { start, end };
 }
@@ -46,7 +46,11 @@ function span(cursor: Cursor): { start: Pos; end: Pos } {
  * cursors overlap when the second starts at or before the first's end; in
  * `visualLine` mode they cover whole lines.
  */
-function overlaps(a: { end: Pos }, b: { start: Pos }, mode: Mode): boolean {
+function overlaps(
+  a: Pick<Covered, "end">,
+  b: Pick<Covered, "start">,
+  mode: Mode,
+): boolean {
   return mode === "visualLine"
     ? b.start.lineNumber <= a.end.lineNumber
     : comparePos(b.start, a.end) <= 0;
@@ -193,6 +197,15 @@ export function inOrder(edits: readonly TextEdit[]): TextEdit[] {
   return sortEdits(edits).map(({ edit }) => edit);
 }
 
+/** Where `text` put at `start` ends. */
+export function endOfText(text: string, start: Pos): Pos {
+  const lines = linesOf(text);
+  const last = lines[lines.length - 1].length;
+  return lines.length === 1
+    ? { lineNumber: start.lineNumber, column: start.column + last }
+    : { lineNumber: start.lineNumber + lines.length - 1, column: last + 1 };
+}
+
 /**
  * Where each edit's new text is once the batch is applied (Monaco's
  * `_getInverseEditRanges`). `sorted` is a batch in Monaco's order, every
@@ -218,14 +231,7 @@ export function rangesAfter(sorted: readonly TextEdit[]): Range[] {
         column: was.startColumn,
       };
     }
-    const lines = linesOf(text);
-    const end: Pos =
-      lines.length === 1
-        ? { lineNumber: start.lineNumber, column: start.column + text.length }
-        : {
-            lineNumber: start.lineNumber + lines.length - 1,
-            column: lines[lines.length - 1].length + 1,
-          };
+    const end = endOfText(text, start);
     result.push(range(start, end));
     previousEnd = end;
     previous = was;

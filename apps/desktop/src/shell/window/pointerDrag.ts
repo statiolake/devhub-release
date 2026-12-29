@@ -22,7 +22,8 @@
  * **Escape gives any drag up**, and is no one else's while it lasts.
  */
 
-import { useLayoutEffect } from "react";
+import type { SplitAxis } from "../../model/layoutShape";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { isDrag } from "../../model/hand";
 import { ownPixels } from "../cssZoom";
 
@@ -127,9 +128,7 @@ export function followDrag(
     on,
     moved,
     ended,
-  }: {
-    readonly on: Element;
-    readonly moved: (event: PointerEvent) => void;
+  }: Omit<PointerDrag, "ended"> & {
     readonly ended: (how: DragEnd, moved: boolean) => void;
   },
 ): () => void {
@@ -144,36 +143,36 @@ export function followDrag(
       if (has) moved(event);
     },
     ended: (how) => {
-      if (has && how !== "lost") dropClick(how);
+      // A pointer the drag lost brings no click.
+      if (has && how !== "lost") dropClick();
       ended(how, has);
     },
   });
 }
 
+/** Whether a pointer made a click: a key's, a reader's or a script's has `detail` 0. */
+export const madeByPointer = (click: { readonly detail: number }): boolean =>
+  click.detail > 0;
+
 /**
- * Keep the click of the press just followed from pressing anything. It comes
- * with the release, in its task, or not at all: a drag given up with the
- * button still down (Escape) waits for that release, or for the next press
- * where it is never heard. A pointer the drag lost brings no click.
+ * Keep the click of the press just followed from pressing anything. It
+ * comes with the release for a mouse, some time after it for a finger that
+ * moved no further than a tap may, or not at all: waited for until the next
+ * press. A click no pointer made is not it.
  */
-function dropClick(how: Exclude<DragEnd, "lost">): void {
+function dropClick(): void {
   const click = (event: Event) => {
+    if (!madeByPointer(event as MouseEvent)) return;
     event.preventDefault();
     event.stopPropagation();
     done();
   };
-  const released = () => {
-    setTimeout(done, 0);
-  };
   const done = () => {
     window.removeEventListener("click", click, true);
-    window.removeEventListener("pointerup", released, true);
     window.removeEventListener("pointerdown", done, true);
   };
   window.addEventListener("click", click, true);
   window.addEventListener("pointerdown", done, true);
-  if (how === "given-up") window.addEventListener("pointerup", released, true);
-  else released();
 }
 
 /**
@@ -194,7 +193,7 @@ export function followSash(
     ended,
   }: {
     readonly on: Element;
-    readonly axis: "row" | "column";
+    readonly axis: SplitAxis;
     readonly moved: (by: number) => void;
     readonly ended: (end: {
       readonly moved: boolean;
@@ -221,6 +220,17 @@ export function followSash(
       ended({ moved: has, kept: how !== "given-up" });
     },
   });
+}
+
+/**
+ * What gives up the drag under way, for whoever begins one to put there and to
+ * take away at its end: an element that goes while it is dragged gives its
+ * drag up.
+ */
+export function useGiveUp(): RefObject<(() => void) | undefined> {
+  const giveUp = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => giveUp.current?.(), []);
+  return giveUp;
 }
 
 /**

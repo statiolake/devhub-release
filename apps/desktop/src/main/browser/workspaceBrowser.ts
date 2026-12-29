@@ -52,6 +52,7 @@
  * script hears it as its opener's popup.
  */
 
+import type { PageAddress } from "../../model/browserStates.js";
 import { clamp } from "../../model/clamp.js";
 import {
 	browserTabAfter,
@@ -78,7 +79,13 @@ import { applyHolds } from "./agentHold.js";
 import { AuditLog } from "./audit.js";
 import { AgentCursor } from "./agentCursor.js";
 import { CommentPins } from "./commentPins.js";
-import { BrowserControl, type ControlHandoverPorts } from "./control.js";
+import {
+	BrowserControl,
+	type ControlHandoverPorts,
+	NotTheAgentsTurn,
+} from "./control.js";
+import { documentNow, documentWent } from "./pageDocument.js";
+import { standing } from "../standing.js";
 import { letPersonCopy } from "./clipboardKept.js";
 import { DebuggerMux } from "./debuggerMux.js";
 import { DownloadList } from "./downloadList.js";
@@ -95,7 +102,6 @@ import {
 	type BrowserFileChooser,
 	type BrowserTab,
 	type FileInputRequest,
-	type PageAddress,
 	hasPage,
 } from "./types.js";
 import { electron } from "../electron.js";
@@ -106,7 +112,7 @@ import {
 	popupWindowOptions,
 	type TabDisposition,
 } from "./pagePolicy.js";
-import { filesToHand, type PageFile } from "./pageFile.js";
+import { filesToHand, type PageFile, SENT_NOTHING } from "./pageFile.js";
 import type { CursorState } from "../../ipc/pageOverlay.js";
 import { trailOf, type BrowserTrail } from "../../model/browserTrail.js";
 import { keptPages, type KeptTabs } from "./browserFile.js";
@@ -1542,15 +1548,31 @@ export class WorkspaceBrowserImpl {
 		tab: BrowserTab,
 		request: FileInputRequest,
 	): Promise<readonly string[]> {
+		await tab.mux.guard.watched();
+		const of = documentNow(tab);
 		const chooser =
 			request.node === undefined ? this.choosers.get(tab.id) : undefined;
 		if (request.node === undefined && chooser === undefined)
 			throw new Refusal(
 				"このタブで開いているファイル選択はない。先にページのアップロードのボタンを押す (ファイル選択は開いたまま待つ) か、入力欄の --ref を渡す。",
 			);
-		const files = await filesToHand(
+		// The person allows the files for the page they read of: not for the
+		// one its tab, or a chooser opened since, shows once they answered.
+		const page = standing(() => {
+			const went =
+				documentWent(tab, of) ??
+				(chooser !== undefined && this.choosers.get(tab.id) !== chooser
+					? "ページのファイル選択が閉じた"
+					: undefined);
+			if (went !== undefined)
+				throw new NotTheAgentsTurn(
+					`承認を待つあいだに${went}ため、${SENT_NOTHING}いまのページに送るなら、もう一度実行する。`,
+				);
+		});
+		const allowed = page.after(
 			await this.allowFilesAs(agent, tab, request, chooser?.multiple),
 		);
+		const files = page.after(await filesToHand(allowed));
 		await tab.mux.devhub(
 			"DOM.setFileInputFiles",
 			{

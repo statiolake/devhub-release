@@ -46,6 +46,7 @@ import {
 	goneOnWithout,
 	readJsonFileAsync,
 	setAside,
+	type RecordLeftOut,
 } from "../storage/jsonFile.js";
 import { USER_DATA_FILES } from "../storage/recordFiles.js";
 import { importAsides, importIndex, type Billed } from "./importEarlier.js";
@@ -142,7 +143,7 @@ export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
 				}));
 				if (read.refused !== undefined) ports.fileSaid(read.refused);
 				if (read.value === undefined) continue;
-				const left: { readonly record: string; readonly why: string }[] = [];
+				const left: RecordLeftOut[] = [];
 				await take(read.value, (record, why) => {
 					left.push({ record, why });
 				});

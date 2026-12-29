@@ -1,10 +1,9 @@
 /**
  * The rows of the sheet that opens a Workspace (`WorkspacePicker.tsx`): what
- * each says, and what choosing it leads to. A row's id is made and read here
- * alone.
+ * each says, and what choosing it leads to (`PlaceRow.leadsTo`).
  */
 
-import { workspaceIdWritten, type WorkspaceId } from "../../../model/ids";
+import type { WorkspaceId } from "../../../model/ids.js";
 import { FOLDER_SIGN, PLUS_SIGN } from "../signs";
 import {
   sshHostWords,
@@ -12,12 +11,13 @@ import {
   type RequestedLocation,
 } from "../../../model/location";
 import { useEffect, useState } from "react";
-import type { PickerChoice, PickerItem } from "./Picker";
+import type { SshConfigHost } from "../../../model/sshConfig";
+import type { PickerItem } from "./Picker";
 import { PathLabel } from "./PathLabel";
-import { aliasFromRowId, HostGlyph } from "./SshSheets";
+import { sshHostItems, HostGlyph, type SshDestination } from "./SshSheets";
 import { workspacesAsListed } from "../../../model/sidebarOrder";
 import { type AppSnapshotWire } from "../../../ipc/appShell";
-import { searchText } from "../../../model/fuzzy";
+import { searchNames } from "../../../model/fuzzy";
 import { canNameBranch } from "../../../model/worktrees";
 import type {
   BranchListWire,
@@ -29,39 +29,36 @@ import { joinPath } from "../../../model/pathNames.js";
 /** The row that clones, and the title of what it opens. */
 export const CLONE_A_PROJECT = "プロジェクトをクローン";
 
+/** The row that makes a project, and the title of what it opens. */
+export const NEW_PROJECT = "新しいプロジェクト";
+
 const IS_OPEN = "開いている";
 
 /** A candidate row, and which source in Settings it came from. */
-interface PoolItem
-  extends PickerItem,
+export interface PoolItem
+  extends PlaceRow,
     Pick<WorkspacePickerCandidate, "sourceRank" | "missing"> {
   /** The query it is a row for alone (`WorkspacePickerCandidate.forQuery`). */
   readonly forQuery: string | undefined;
 }
 
-/**
- * The rows that are not workspaces.
- *
- * A path can never be one of these ids — a candidate's id is its absolute path
- * — so the answer the picker gives back says which of the things happened
- * without anything having to be tagged.
- */
-const NEW_PROJECT = "devhub:new-project";
+/** What "Other…" leads to: a question of the machine's, not an act this sheet can name. */
+export const OTHER_FOLDER = Symbol("other-folder");
 
-const CLONE_PROJECT = "devhub:clone-project";
+/** A row of the sheet: it says itself what it leads to. */
+export interface PlaceRow extends PickerItem {
+  /** What taking it does, `query` being what was typed. */
+  readonly leadsTo: ((query: string) => ChosenAct) | typeof OTHER_FOLDER;
+}
 
-const SSH_CONNECT = "devhub:ssh-connect";
-
-export const OTHER_FOLDER = "devhub:other-folder";
-
-/** A branch row's id: the prefix, then the branch's name. */
-const BRANCH_ROW = "devhub:branch:";
-
-/** The New Branch row's id: the prefix, then the name typed. */
-const NEW_BRANCH_ROW = "devhub:new-branch:";
-
-/** A Sidebar entry's row: the prefix, then the Workspace's id. */
-const SIDEBAR_ROW = "devhub:workspace:";
+/** The machines `~/.ssh/config` names, as rows of this sheet. */
+export const sshHostRows = (
+  hosts: readonly SshConfigHost[],
+): readonly PlaceRow[] =>
+  sshHostItems(hosts).map((row) => ({
+    ...row,
+    leadsTo: () => ({ kind: "ssh", host: row.alias }),
+  }));
 
 type SidebarEntries = Pick<
   AppSnapshotWire,
@@ -78,20 +75,21 @@ type SidebarEntries = Pick<
  * says where it is under it — `SSH: host` first when that is not this Mac, as
  * the Sidebar says it — and "開いている" at its right end, as a branch that is
  * checked out somewhere says it. It is found by that name, its folder's name
- * or its path (`searchText`): today's daily folder by "scratch" and by its date.
+ * or its path (`names`): today's daily folder by "scratch" and by its date.
  */
 export function sidebarEntryItems(
   snapshot: SidebarEntries,
-): readonly PickerItem[] {
+): readonly PlaceRow[] {
   return workspacesAsListed(snapshot).map((workspace) => {
     return {
-      id: `${SIDEBAR_ROW}${workspace.id}`,
+      id: `devhub:workspace:${workspace.id}`,
+      leadsTo: () => ({ kind: "select", workspaceId: workspace.id }),
       label: workspace.label,
       detail:
         workspace.location.kind === "ssh"
           ? `${sshHostWords(workspace.location.host)} · ${workspace.displayRoot}`
           : workspace.displayRoot,
-      searchText: searchText([
+      names: searchNames([
         workspace.root,
         workspace.displayRoot,
         workspace.label,
@@ -101,8 +99,7 @@ export function sidebarEntryItems(
       ...(onThisMac(workspace)
         ? { completes: `${workspace.displayRoot}/` }
         : {}),
-      glyph:
-        workspace.location.kind === "ssh" ? <HostGlyph /> : <FolderGlyph />,
+      glyph: onThisMac(workspace) ? <FolderGlyph /> : <HostGlyph />,
       accessory: () => IS_OPEN,
       open: true,
     };
@@ -147,7 +144,7 @@ function BranchGlyph() {
 export function branchItems(
   list: BranchListWire | undefined,
   now: number,
-): readonly PickerItem[] {
+): readonly PlaceRow[] {
   if (list === undefined) return [];
   return list.branches.map((branch) => {
     const when = agoWords(now - branch.committedAt);
@@ -173,10 +170,17 @@ export function branchItems(
           ? branch.remote
           : "ブランチ";
     return {
-      id: `${BRANCH_ROW}${branch.name}`,
+      id: `devhub:branch:${branch.name}`,
+      leadsTo: () => ({
+        kind: "branch",
+        place: list.place,
+        branch: branch.name,
+        create: false,
+        listed: branch.worktree,
+      }),
       label: branch.name,
       detail: where,
-      searchText: branch.name,
+      names: [branch.name],
       glyph: <BranchGlyph />,
       accessory: () => state,
       worktree: true,
@@ -200,12 +204,12 @@ export function branchItems(
  * pinned actions — and never the one the selection starts on
  * (`PickerItem.creates`). Being the name typed, it is what the scorer ranks
  * first, and first is what Return takes: typing part of a branch's name and
- * pressing Return used to cut a new branch named for the fragment.
+ * pressing Return would cut a new branch named for the fragment.
  */
 export function newBranchItem(
   list: BranchListWire | undefined,
   query: string,
-): PickerItem | undefined {
+): PlaceRow | undefined {
   const name = query.trim();
   if (
     list === undefined ||
@@ -214,10 +218,17 @@ export function newBranchItem(
   )
     return undefined;
   return {
-    id: `${NEW_BRANCH_ROW}${name}`,
+    id: `devhub:new-branch:${name}`,
+    leadsTo: () => ({
+      kind: "branch",
+      place: list.place,
+      branch: name,
+      create: true,
+      listed: undefined,
+    }),
     label: name,
     detail: `${list.repository} · デフォルトブランチから専用のワークツリーに作成`,
-    searchText: name,
+    names: [name],
     glyph: <BranchGlyph />,
     accessory: () => "新しいブランチ",
     worktree: true,
@@ -242,23 +253,26 @@ function CloneGlyph() {
   );
 }
 
-export const ACTIONS: readonly PickerItem[] = [
+export const ACTIONS: readonly PlaceRow[] = [
   {
-    id: NEW_PROJECT,
-    label: "新しいプロジェクト…",
+    id: "devhub:new-project",
+    leadsTo: (query) => ({ kind: "new", query }),
+    label: `${NEW_PROJECT}…`,
     english: "New Project…",
     detail: "フォルダを作成して開く",
     glyph: <PlusGlyph />,
   },
   {
-    id: CLONE_PROJECT,
+    id: "devhub:clone-project",
+    leadsTo: (query) => ({ kind: "clone", query }),
     label: `${CLONE_A_PROJECT}…`,
     english: "Clone Project…",
     detail: "Git リポジトリをクローンして開く",
     glyph: <CloneGlyph />,
   },
   {
-    id: SSH_CONNECT,
+    id: "devhub:ssh-connect",
+    leadsTo: () => ({ kind: "ssh-connect" }),
     label: "SSH: 接続…",
     english: "SSH: Connect…",
     detail: "別のマシンのフォルダを開く",
@@ -277,7 +291,8 @@ export const ACTIONS: readonly PickerItem[] = [
    * none of those is it.
    */
   {
-    id: OTHER_FOLDER,
+    id: "devhub:other-folder",
+    leadsTo: OTHER_FOLDER,
     label: "その他…",
     english: "Other…",
     detail: "DevHub が把握していないフォルダを選択",
@@ -306,13 +321,17 @@ function poolItem(candidate: WorkspacePickerCandidate): PoolItem {
   const { path, written, missing, forQuery } = candidate;
   return {
     id: path,
+    // Only a row that said it is missing may make a folder, and the row said
+    // it because the source it came from said so. Nothing here decides it,
+    // and nothing here looks at the disk to second-guess it.
+    leadsTo: () => ({ kind: "open", path, create: missing }),
     label:
       forQuery === undefined
         ? candidate.label
         : `「${candidate.label}」を作成して開く`,
     // Main's, so the sheet ranks by what main matched: the path, however it
     // is written. The row still shows the folder's name (`label`).
-    searchText: candidate.searchText,
+    names: candidate.names,
     detail:
       missing && forQuery === undefined ? (
         // The row is an offer to make it, so it says so where every
@@ -392,18 +411,18 @@ export function useCandidatePool(
  * the three things this sheet can lead to, so the code that runs it reads the
  * same whether an agent was asked for or not.
  */
-export type Chosen =
+export type ChosenAct =
   /** A Sidebar entry: selected, wherever it is. */
   | { readonly kind: "select"; readonly workspaceId: WorkspaceId }
   | { readonly kind: "open"; readonly path: string; readonly create: boolean }
   | { readonly kind: "new"; readonly query: string }
   | { readonly kind: "clone"; readonly query: string }
   /**
-   * A machine named, with the folder on it still to ask for. It is a `Chosen`
+   * A machine named, with the folder on it still to ask for. It is a `ChosenAct`
    * like the rest so that the Command gesture means the same thing on it: the
    * agent question goes in front of the act, and the act is still one call.
    */
-  | { readonly kind: "ssh"; readonly host: string; readonly path?: string }
+  | (SshDestination & { readonly kind: "ssh" })
   /**
    * A branch of the selection's repository: its worktree, made if need be;
    * `create`, the New Branch row's: the branch too.
@@ -418,45 +437,3 @@ export type Chosen =
     }
   /** No machine named yet: the destination is the next question. */
   | { readonly kind: "ssh-connect" };
-
-/**
- * What a row of the sheet leads to, read off its id: every row's but
- * "Other…", which asks the machine rather than names anything.
- */
-export function chosenBy(
-  choice: PickerChoice,
-  branchList: BranchListWire | undefined,
-  pool: readonly PoolItem[],
-): Chosen {
-  const { id, query } = choice;
-  const after = (prefix: string): string | undefined =>
-    id.startsWith(prefix) ? id.slice(prefix.length) : undefined;
-  if (branchList !== undefined) {
-    const made = after(NEW_BRANCH_ROW);
-    const branch = made ?? after(BRANCH_ROW);
-    if (branch !== undefined)
-      return {
-        kind: "branch",
-        place: branchList.place,
-        branch,
-        create: made !== undefined,
-        listed: branchList.branches.find((one) => one.name === branch)
-          ?.worktree,
-      };
-  }
-  if (id === NEW_PROJECT) return { kind: "new", query };
-  if (id === CLONE_PROJECT) return { kind: "clone", query };
-  if (id === SSH_CONNECT) return { kind: "ssh-connect" };
-  const workspaceId = workspaceIdWritten(after(SIDEBAR_ROW));
-  if (workspaceId !== undefined) return { kind: "select", workspaceId };
-  const host = aliasFromRowId(id);
-  if (host !== undefined) return { kind: "ssh", host };
-  return {
-    kind: "open",
-    path: id,
-    // Only a row that said it is missing may make a folder, and the row said
-    // it because the source it came from said so. Nothing here decides it,
-    // and nothing here looks at the disk to second-guess it.
-    create: pool.find((item) => item.id === id)?.missing ?? false,
-  };
-}

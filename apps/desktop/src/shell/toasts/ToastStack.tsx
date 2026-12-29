@@ -3,10 +3,9 @@
  *
  * Everything app-scoped is drawn here and nowhere else — a failed intent, a
  * `gh` that is not on the PATH, a network that dropped — because a condition
- * about the whole application has no other honest home. It used to have two
- * homes and neither was one: a caption at the foot of the Sidebar, which is a
- * list of workspaces and not an error area, and a banner across the top of the
- * Surface, which is about the workspace you are looking at. Failures about an
+ * about the whole application has no other honest home: the Sidebar is a list
+ * of workspaces and not an error area, and the Surface is about the workspace
+ * you are looking at. Failures about an
  * Agent or about one workspace are not here at all; they are drawn at their
  * subject, which is the rule `main/shell/agentFailure.ts` routes by.
  *
@@ -49,6 +48,7 @@
  * at once.
  */
 
+import { othersWords } from "../../model/cutText";
 import { leavesBy } from "../components/shell/leavesBy";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -59,9 +59,10 @@ import { platformChord } from "../../model/keyPress";
 import { useGlide } from "../glide";
 import { useLeave, useLingering, useNudge } from "../motion";
 import { useAutoHide } from "./autoHide";
-import { NoticeClose, NoticeParts } from "./NoticeParts";
+import { NoticeClose, NoticeParts, noticeRole } from "./NoticeParts";
 import { stackPlace, type StackPlace } from "./besidePages";
 import { clearPlacesNow, onClearPlaces } from "./clearPlaces";
+import { isWithin } from "../window/focusAt";
 import { onPagePlaces, pagePlacesNow } from "../pageHost/browserPlaces";
 import { usePressGuard } from "../window/byItself";
 import { floatLayer } from "../window/floats";
@@ -96,7 +97,7 @@ function Toast({
   readonly onHide: () => void;
   readonly onSeen: () => void;
   readonly onAct: (index: number, typed?: NoticeTypedWire) => void;
-  readonly onCopy: (text: string) => Promise<void>;
+  readonly onCopy: ToastStackProps["onCopy"];
 }) {
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
@@ -129,7 +130,7 @@ function Toast({
       inert={leaving}
       // A failure interrupts, since the person may be waiting on what it is
       // about; a status does not.
-      role={noticeLevelOf(toast) === "error" ? "alert" : "status"}
+      role={noticeRole(toast)}
       // The person with it is the person seeing it, and the clock waits.
       onPointerEnter={() => {
         clock.onPointerEnter();
@@ -261,7 +262,7 @@ export function ToastStack({
         role="status"
         data-waiting={counted === 0 ? "" : undefined}
       >
-        {`ほか ${String(counted)} 件の通知`}
+        {othersWords(counted, "件の通知")}
       </div>
     </div>,
     host,
@@ -326,7 +327,7 @@ function useStackPlace(
     // The keys went elsewhere. Not into a notice: it would move from under
     // the press that put them there.
     const focused = (event: FocusEvent) => {
-      if (!stack.current?.contains(event.target as Node)) again();
+      if (!isWithin(stack.current, event.target)) again();
     };
     document.addEventListener("focusin", focused);
     return () => {

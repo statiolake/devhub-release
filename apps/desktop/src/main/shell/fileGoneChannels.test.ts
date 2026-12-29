@@ -52,10 +52,10 @@ describe("a linked file's check, over a channel that went stale", () => {
 				"/work/app/src/a.ts",
 				"the connection to build-box",
 			),
-		).resolves.toMatchObject({ exists: true, path: "/work/app/src/a.ts" });
+		).resolves.toMatchObject({ kind: "file", path: "/work/app/src/a.ts" });
 		// And one truly not there is "not there", as before.
 		await expect(
 			checkLinkedFile(host, "/work/app/src/gone.ts", "x"),
-		).resolves.toMatchObject({ exists: false });
+		).resolves.toMatchObject({ kind: "absent" });
 	});
 });

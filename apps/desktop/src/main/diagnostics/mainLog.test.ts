@@ -1,6 +1,8 @@
 import {
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	rmdirSync,
 	rmSync,
 	statSync,
 	writeFileSync,
@@ -16,6 +18,7 @@ import {
 	logLine,
 	mainLogPath,
 } from "./mainLog.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 let directory: string;
 
@@ -34,13 +37,13 @@ function fakeConsole() {
 		(...args: unknown[]) => {
 			printed.push(`${level} ${args.map(String).join(" ")}`);
 		};
-	const target = {
+	const target = fakeOf<Console>("Console", {
 		log: record("log"),
 		info: record("info"),
 		warn: record("warn"),
 		error: record("error"),
 		debug: record("debug"),
-	} as unknown as Console;
+	});
 	return { printed, target };
 }
 
@@ -169,6 +172,29 @@ describe("rotation", () => {
 		).toHaveLength(1);
 		expect(printed).toContain("log one");
 		expect(printed).toContain("log two");
+	});
+
+	it("is tried again a minute later, and then says what the file has not", () => {
+		const { printed, target } = fakeConsole();
+		// A directory where the file should be, for a while.
+		const file = join(directory, MAIN_LOG_FILE);
+		mkdirSync(file);
+		let at = 0;
+		const log = installMainLog(file, { target, now: () => new Date(at) });
+		target.log("one");
+		target.log("two");
+		rmdirSync(file);
+		target.log("three");
+		at = 60_000;
+		target.log("four");
+		log.uninstall();
+		const kept = readFileSync(file, "utf8");
+		expect(kept).toContain("3 line(s) since 1970-01-01T00:00:00.000Z");
+		expect(kept).toContain("four");
+		expect(kept).not.toContain("three");
+		expect(
+			printed.filter((line) => line.includes("cannot be written")),
+		).toHaveLength(1);
 	});
 });
 

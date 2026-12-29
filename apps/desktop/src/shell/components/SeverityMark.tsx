@@ -1,5 +1,4 @@
-/** How grave something is. */
-type Severity = "error" | "warning" | "info" | "hint";
+import type { Severity } from "../../model/languageRequests";
 
 /** The classes that draw a severity: the codicon in its colour (`styles/surfaces.css`). */
 export const severityClass = (level: Severity): string =>

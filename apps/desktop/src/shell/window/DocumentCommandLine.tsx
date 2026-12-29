@@ -9,7 +9,7 @@
  * were.
  */
 
-import { isNowhere } from "./focusAt";
+import { keysBack } from "./focusAt";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CommandLineNowWire } from "../../ipc/commandLine";
 import {
@@ -44,8 +44,8 @@ interface Open {
   readonly serial: number;
   readonly start: string;
   readonly note: LineNote | undefined;
-  /** What had the keys when it opened: it has them again when the line closes. */
-  readonly had: Element | null;
+  /** Gives the keys back to what had them when it opened (`keysBack`). */
+  readonly back: () => void;
 }
 
 /** The enabled extensions' Editor commands, as main last named them: named here, refused. */
@@ -84,24 +84,21 @@ export function DocumentCommandLine() {
     // open one: no line pays Monaco's first editor (`prepareLine`).
     prepareLine(document);
     return setDocumentLine(() => {
-      const active = document.activeElement;
+      const back = keysBack();
       setOpen(
         (was) =>
           was ?? {
             serial: 0,
             start: "",
             note: undefined,
-            had: isNowhere(active) ? null : active,
+            back,
           },
       );
     });
   }, []);
   const context = useMemo((): LineContext | undefined => {
     if (open === undefined) return undefined;
-    const back = () => {
-      if (open.had instanceof HTMLElement && open.had.isConnected)
-        open.had.focus();
-    };
+    const { back } = open;
     return {
       target: undefined,
       entries: () =>
@@ -134,7 +131,7 @@ export function DocumentCommandLine() {
         runner
           .then((who): LineAnswer | null | Promise<LineAnswer | null> =>
             who.kind === "refused"
-              ? { kind: "refused", reason: who.message }
+              ? who
               : // No Editor here to show output in: main says a `--help` as a
                 // notice. What comes back is why the line was refused.
                 shellBridge().runCommandLine(
@@ -154,7 +151,7 @@ export function DocumentCommandLine() {
               serial: open.serial + 1,
               start: typed,
               note: { text: answer.reason, error: true },
-              had: open.had,
+              back,
             });
           })
           .catch((failure: unknown) => {

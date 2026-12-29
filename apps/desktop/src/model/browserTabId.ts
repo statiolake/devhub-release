@@ -4,7 +4,7 @@
  * A tab of the window's layout has no id, only its place (an index).
  */
 
-import { isWhole } from "./jsonValue.js";
+import { isWhole } from "./wholeNumber.js";
 import type { Brand } from "./brand.js";
 
 export type BrowserTabId = Brand<number, "BrowserTabId">;

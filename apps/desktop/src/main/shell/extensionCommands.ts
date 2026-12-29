@@ -11,7 +11,7 @@ import type {
 	TaskCommandContext,
 } from "../../../../../packages/extension-api/devhub.js";
 import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
-import type { Notices } from "./notices.js";
+import { KEY_PRESSED, type Notices } from "./notices.js";
 import { type WorkspaceId, workspaceIdWritten } from "../../model/ids.js";
 import {
 	taskCommandContext,
@@ -35,7 +35,6 @@ import type { EnabledExtensions } from "./enabledExtensions.js";
 import type { PagesShown } from "./pagesShown.js";
 import type { PersonsAct } from "../questions/personsAct.js";
 import type { Members } from "../orchestrator/members.js";
-import { parseGitHubItemUrl } from "../../model/github.js";
 import type { TaskStore } from "../orchestrator/taskStore.js";
 import { FILES_NAME } from "../../model/editorSession.js";
 
@@ -146,7 +145,7 @@ export class ExtensionCommands {
 		args: readonly string[],
 	): void {
 		const fail = (failure: unknown): void => {
-			this.#ports.notices.answerFailure(failure, "キー操作");
+			this.#ports.notices.answerFailure(failure, KEY_PRESSED);
 		};
 		const inView = this.#ports.model().selectedWorkspaceId();
 		if (inView === undefined) {
@@ -168,9 +167,8 @@ export class ExtensionCommands {
 		return taskCommandContext(
 			{
 				id: task.id,
-				issue:
-					task.issue === undefined ? undefined : parseGitHubItemUrl(task.issue),
-				pulls: task.pulls.flatMap((url) => parseGitHubItemUrl(url) ?? []),
+				issue: task.issue,
+				pulls: task.pulls,
 			},
 			this.#ports
 				.orchestrator()

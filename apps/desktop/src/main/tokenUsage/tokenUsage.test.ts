@@ -102,7 +102,7 @@ class FakeMachine implements TranscriptMachine {
 			.filter(([path]) => path.startsWith(`${root.root}/`))
 			.map(([path, file]) => ({
 				path,
-				size: file.data.length,
+				bytes: file.data.length,
 				mtimeMs: file.mtimeMs,
 			}));
 	}
@@ -192,7 +192,7 @@ const context = {
 			root: workspaceRoot("/work/api"),
 		},
 	],
-	windows: { fiveHourResetsAt: Date.parse("2026-11-13T12:00:00.000Z") },
+	resets: { "five-hour": Date.parse("2026-11-13T12:00:00.000Z") },
 };
 
 function row(report: TokenReport, id: string) {
@@ -276,7 +276,7 @@ describe("the transcripts", () => {
 
 	it("parses what the machine scripts print", () => {
 		expect(parseListing("12 1700000000 /a b/c.jsonl\nnoise\n")).toEqual([
-			{ path: "/a b/c.jsonl", size: 12, mtimeMs: 1_700_000_000_000 },
+			{ path: "/a b/c.jsonl", bytes: 12, mtimeMs: 1_700_000_000_000 },
 		]);
 		const reads = parseReads(
 			Buffer.from('\u001e/a.jsonl\n{"x":1}\n{"y"\u001e/b.jsonl\n'),
@@ -586,7 +586,9 @@ describe("the store", () => {
 			["msg_1", THIS_MACHINE],
 			["msg_far", box],
 		]);
-		expect(service.ownerOf(box, "claude", SESSION)?.name).toBe("Builder");
+		expect(
+			service.ownerOf({ machine: box, cli: "claude", session: SESSION })?.name,
+		).toBe("Builder");
 		const before = service.apiBilledCost(0, NOW).cost;
 		machine.put(MAIN, fixture("claude-session.jsonl"));
 		await service.refresh();
@@ -629,9 +631,13 @@ describe("the store", () => {
 		expect(statSync(path).mode & 0o777).toBe(0o600);
 		const again = UsageStore.open(path);
 		expect([...again.store.requests(0, NOW)]).toHaveLength(1);
-		expect(again.store.ownerOf(THIS_MACHINE, "claude", SESSION)?.name).toBe(
-			"Builder",
-		);
+		expect(
+			again.store.ownerOf({
+				machine: THIS_MACHINE,
+				cli: "claude",
+				session: SESSION,
+			})?.name,
+		).toBe("Builder");
 		again.store.close();
 
 		const db = new DatabaseSync(path);
@@ -685,8 +691,7 @@ describe("the report", () => {
 		await service.refresh();
 		return buildTokenReport({
 			records: service.records(),
-			ownerOf: (machine, cli, session) =>
-				service.ownerOf(machine, cli, session),
+			ownerOf: (key) => service.ownerOf(key),
 			tasks,
 			workspaces: context.workspaces,
 			range,
@@ -837,7 +842,7 @@ describe("the report", () => {
 	});
 
 	it("covers only the range, bucketed for the sparklines", async () => {
-		const range = resolveRange("window5h", NOW, context.windows);
+		const range = resolveRange("window5h", NOW, context.resets);
 		// The window resets at 12:00: it began at 07:00.
 		expect(range.from).toBe(Date.parse("2026-11-13T07:00:00.000Z"));
 		const report = await reportBy("agent", [], range);
@@ -1029,7 +1034,7 @@ describe("DevHub's API spend", () => {
 			},
 		);
 		expect(report.api?.devhub.cost).toBeCloseTo(
-			service.apiBilledCost(report.api!.from, NOW).cost,
+			service.apiBilledCost(report.api!.credit.from, NOW).cost,
 		);
 		expect(report.api?.devhub.cost).toBeGreaterThan(0);
 	});
@@ -1039,11 +1044,17 @@ describe("the ranges", () => {
 	it("starts the 5-hour window at its reset less five hours, or falls back", () => {
 		expect(resolveRange("window5h", NOW, {}).from).toBe(NOW - 5 * 3_600_000);
 		const passed = Date.parse("2026-11-13T09:00:00.000Z");
+		expect(resolveRange("window5h", NOW, { "five-hour": passed }).from).toBe(
+			passed,
+		);
+		// One read so long ago says nothing of the window there is now.
 		expect(
-			resolveRange("window5h", NOW, { fiveHourResetsAt: passed }).from,
-		).toBe(passed);
+			resolveRange("window5h", NOW, {
+				"five-hour": NOW - 20 * 3_600_000,
+			}),
+		).toEqual(resolveRange("window5h", NOW, {}));
 		const week = Date.parse("2026-11-15T00:00:00.000Z");
-		expect(resolveRange("week", NOW, { weekResetsAt: week }).from).toBe(
+		expect(resolveRange("week", NOW, { weekly: week }).from).toBe(
 			week - 7 * 86_400_000,
 		);
 		expect(resolveRange("days7", NOW, {}).from).toBe(NOW - 7 * 86_400_000);

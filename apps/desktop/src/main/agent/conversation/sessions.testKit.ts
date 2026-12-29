@@ -41,7 +41,6 @@ export async function touch(path: string, seconds: number): Promise<void> {
 	await utimes(path, seconds, seconds);
 }
 
-/** What a failure is drawn as: its code, and the sentence its raiser wrote. */
 /** `runtime`, on which a program writes `stdout` and `stderr` and ends. */
 export const programSaying = (
 	runtime: Runtime,

@@ -3,9 +3,10 @@
  * refused whole.
  */
 
-import { finiteNumber, isWhole } from "./jsonValue.js";
+import { isWhole } from "./wholeNumber.js";
+import { finiteNumber } from "./jsonValue.js";
 import { isRecord } from "./record.js";
-import { pageIdWritten } from "./pageId.js";
+import { type PageId, pageIdWritten } from "./pageId.js";
 import {
   type LayoutChild,
   type LayoutNode,
@@ -16,15 +17,18 @@ import {
   paneIdsOf,
   type WorkspaceLayout,
   panesOfTab,
+  pagesHeld,
 } from "./layoutShape.js";
 import {
   OWNED,
   PAGE_KINDS,
-  type PageKind,
   pageOfRef,
+  pageRef,
   type PageRef,
+  pageText,
+  pageWritten,
 } from "./pageKinds.js";
-import { browserTabWritten } from "./browserTabId.js";
+import type { Brand } from "./brand.js";
 
 function readSize(value: unknown): number | undefined {
   const size = finiteNumber(value);
@@ -78,10 +82,7 @@ export function readLayout(value: unknown): WorkspaceLayout | undefined {
   // An owned page shown twice is not a layout.
   const owned = new Set<string>();
   for (const tab of tabs)
-    for (const one of panesOfTab(tab).flatMap((node): readonly PageRef[] => [
-      node,
-      ...(node.under ?? []),
-    ])) {
+    for (const one of panesOfTab(tab).flatMap(pagesHeld)) {
       if (!OWNED[one.of]) continue;
       const key = pageOfRef(one);
       if (owned.has(key)) return undefined;
@@ -92,9 +93,46 @@ export function readLayout(value: unknown): WorkspaceLayout | undefined {
   return { tabs, active };
 }
 
-/** Whether a pane's page can be one of its kind: a browser's is its tab's number, which what shows it relies on (`browserTabOfPage`). */
-const isPageOf = (of: PageKind, page: string | undefined): boolean =>
-  of !== "browser" || browserTabWritten(page) !== undefined;
+/** A pane's kind and page as they are kept; undefined: they are no pane's (a browser's names its tab). */
+function readRef(
+  id: PageId,
+  kept: Readonly<Record<string, unknown>>,
+): PageRef | undefined {
+  const of = PAGE_KINDS.find((kind) => kind === kept["of"]);
+  const text = kept["page"];
+  if (of === undefined) return undefined;
+  if (text === undefined) return of === "browser" ? undefined : pageRef(id, of);
+  if (typeof text !== "string") return undefined;
+  const read = pageWritten(of, text);
+  return read === undefined ? undefined : pageRef(id, of, read.page);
+}
+
+/** A layout as it is kept: every page in its text (`pageText`). */
+export type StoredLayout = Brand<object, "StoredLayout">;
+
+export function layoutWritten(layout: WorkspaceLayout): StoredLayout {
+  const ref = (one: PageRef) => ({
+    ...one,
+    ...(one.page === undefined ? {} : { page: pageText(one.page) }),
+  });
+  const node = (one: LayoutNode): object =>
+    one.kind === "split"
+      ? {
+          ...one,
+          children: one.children.map((child) => ({
+            ...child,
+            node: node(child.node),
+          })),
+        }
+      : {
+          ...ref(one),
+          ...(one.under === undefined ? {} : { under: one.under.map(ref) }),
+        };
+  return {
+    ...layout,
+    tabs: layout.tabs.map((tab) => ({ ...tab, root: node(tab.root) })),
+  } as object as StoredLayout;
+}
 
 function readNode(value: unknown, seen: Set<string>): LayoutNode | undefined {
   if (!isRecord(value)) return undefined;
@@ -102,12 +140,9 @@ function readNode(value: unknown, seen: Set<string>): LayoutNode | undefined {
   if (v["kind"] === "pane") {
     const id = pageIdWritten(v["id"]);
     if (id === undefined || seen.has(id)) return undefined;
-    const of = PAGE_KINDS.find((kind) => kind === v["of"]);
-    if (of === undefined) return undefined;
-    const page = v["page"];
+    const shown = readRef(id, v);
+    if (shown === undefined) return undefined;
     const given = v["given"];
-    if (page !== undefined && typeof page !== "string") return undefined;
-    if (!isPageOf(of, page)) return undefined;
     if (given !== undefined && !isWhole(given, 0)) return undefined;
     seen.add(id);
     const under: PageRef[] = [];
@@ -116,26 +151,17 @@ function readNode(value: unknown, seen: Set<string>): LayoutNode | undefined {
       for (const raw of v["under"] as unknown[]) {
         if (!isRecord(raw)) return undefined;
         const u = raw as Record<string, unknown>;
-        const kind = PAGE_KINDS.find((one) => one === u["of"]);
         const below = pageIdWritten(u["id"]);
         if (below === undefined || seen.has(below)) return undefined;
-        if (kind === undefined) return undefined;
-        if (u["page"] !== undefined && typeof u["page"] !== "string")
-          return undefined;
-        if (!isPageOf(kind, u["page"])) return undefined;
+        const covered = readRef(below, u);
+        if (covered === undefined) return undefined;
         seen.add(below);
-        under.push({
-          id: below,
-          of: kind,
-          ...(u["page"] === undefined ? {} : { page: u["page"] }),
-        });
+        under.push(covered);
       }
     }
     return {
       kind: "pane",
-      id,
-      of,
-      ...(page === undefined ? {} : { page }),
+      ...shown,
       ...(given === undefined ? {} : { given }),
       ...(under.length === 0 ? {} : { under }),
       ...(() => {

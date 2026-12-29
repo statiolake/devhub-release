@@ -13,6 +13,9 @@
  */
 export const SETTLED_MS = 150;
 
+/** The fast motion of the design language: `--motion-fast`. */
+export const FAST_MOTION_MS = 120;
+
 /** The slowest motion of the design language: `--motion-slower`. */
 export const SLOWEST_MOTION_MS = 320;
 

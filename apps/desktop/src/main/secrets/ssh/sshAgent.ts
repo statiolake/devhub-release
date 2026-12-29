@@ -83,9 +83,11 @@ import {
 import { failureText } from "../../../model/failure.js";
 import { privateDirectory } from "../../runtime/privateDirectory.js";
 import { signedFor, type SessionBinding, type SignedFor } from "./binding.js";
-import { blobType, verifySignature } from "./sshKeys.js";
+import { blobType, type HeldKey, verifySignature } from "./sshKeys.js";
 import { WireReader, WireWriter } from "./sshWire.js";
 import { parentPath } from "../../../model/pathNames.js";
+import type { OwnHosts } from "./ownHosts.js";
+import { oneAtATime } from "../../../model/inTurn.js";
 
 export const AGENT_FAILURE = 5;
 export const AGENT_SUCCESS = 6;
@@ -103,6 +105,14 @@ export const THEIR_AGENT = "マスター自身の ssh-agent";
 export const UNBOUND_BY = "OpenSSH 8.9 より前の ssh か、ssh 以外のプログラム";
 /** The host of a connection that is not bound to one, in words. */
 export const UNBOUND_HOST = `分からない (ssh が接続先を知らせていない: ${UNBOUND_BY})`;
+
+/** A connection an agent forwarding brought here, in words. */
+export const FORWARDED_AGENT =
+	"転送されたエージェントの接続 (ForwardAgent の先のホスト)";
+
+/** What such a socket does with a request of `type`, none of those it takes. */
+const otherAsked = (type: number): string =>
+	`ほかの頼み (種類 ${String(type)}: 鍵の追加や削除、ロック、ほかの拡張) は渡しません。`;
 
 /** The longest message either side may send (OpenSSH's `AGENT_MAX_LEN`). */
 const MAX_MESSAGE = 256 * 1024;
@@ -228,18 +238,11 @@ export interface AgentPolicy {
 	 * connection bound as `binding` says (undefined: not bound when it was
 	 * first needed); undefined: none.
 	 */
-	upstream(
-		owner: AgentOwner,
-		binding: SessionBinding | undefined,
-	): UpstreamChoice | undefined;
+	readonly upstream: OwnHosts["upstreamOf"];
 	/** The host's `IdentityAgent` at `path` did not answer `owner`'s connection: `why`, as the socket said it. */
 	unreachable?(owner: AgentOwner, path: string, why: string): void;
 	/** Which of `names` `owner`'s connection is bound to (`OwnHosts.boundTo`); empty: none. */
-	boundTo(
-		owner: AgentOwner,
-		binding: SessionBinding | undefined,
-		names: readonly string[],
-	): readonly string[];
+	readonly boundTo: OwnHosts["boundTo"];
 }
 
 /** One framed message of the agent protocol. */
@@ -350,7 +353,8 @@ class Connection {
 	readonly #upstream: Upstream;
 	readonly #frames = new Frames();
 	#binding: SessionBinding | undefined;
-	#queue: Promise<void>;
+	/** Its requests, one after another, after its admission. */
+	readonly #inTurn = oneAtATime();
 	/** Whether this connection was told why DevHub's keys are withheld. */
 	#told = false;
 	/**
@@ -375,7 +379,7 @@ class Connection {
 		this.#owner = owner;
 		// Asked at once, while the process that connected is surely there
 		// (ssh waits for the agent's answers); every request waits for it.
-		this.#queue = agent.policy.admit(owner, socket, path).then(
+		const admitted = agent.policy.admit(owner, socket, path).then(
 			(admission) => {
 				this.#admission = admission;
 			},
@@ -385,6 +389,7 @@ class Connection {
 				);
 			},
 		);
+		void this.#inTurn(() => admitted);
 		this.#upstream = new Upstream(
 			() => agent.policy.upstream(owner, this.#vouched()),
 			(path, why) => agent.policy.unreachable?.(owner, path, why),
@@ -398,7 +403,7 @@ class Connection {
 				return;
 			}
 			for (const message of messages)
-				this.#queue = this.#queue.then(async () => {
+				void this.#inTurn(async () => {
 					const answer = await this.#answer(message).catch(() => FAILURE);
 					if (!socket.destroyed) socket.write(frame(answer));
 				});
@@ -428,7 +433,7 @@ class Connection {
 			this.#agent.refused?.(
 				this.#owner,
 				{ ref: THEIR_AGENT, hosts: [] },
-				`エージェントの ssh 用のソケットでは、マスター自身の ssh-agent に鍵の一覧と承認された署名だけを頼み、ほかの頼み (種類 ${String(type)}: 鍵の追加や削除、ロック、ほかの拡張) は渡しません。ssh のログインにはどれも要りません。`,
+				`エージェントの ssh 用のソケットでは、マスター自身の ssh-agent に鍵の一覧と承認された署名だけを頼み、${otherAsked(type)}ssh のログインにはどれも要りません。`,
 			);
 			return FAILURE;
 		}
@@ -436,7 +441,7 @@ class Connection {
 			this.#agent.refused?.(
 				this.#owner,
 				{ ref: THEIR_AGENT, hosts: [] },
-				`DevHub 自身の ssh 用のソケットでは、ssh_config の IdentityAgent のエージェントに鍵の一覧とこの接続のログインの署名だけを頼み、ほかの頼み (種類 ${String(type)}: 鍵の追加や削除、ロック、ほかの拡張) は渡しません。`,
+				`DevHub 自身の ssh 用のソケットでは、ssh_config の IdentityAgent のエージェントに鍵の一覧とこの接続のログインの署名だけを頼み、${otherAsked(type)}`,
 			);
 			return FAILURE;
 		}
@@ -489,7 +494,7 @@ class Connection {
 
 	async #identities(): Promise<Buffer> {
 		const policy = this.#agent.policy;
-		const listed: { blob: Buffer; comment: string }[] = [];
+		const listed: Pick<HeldKey, "blob" | "comment">[] = [];
 		const forwarded = this.#binding?.forwarding === true;
 		if (!forwarded)
 			for (const key of this.#keys()) {
@@ -548,7 +553,7 @@ class Connection {
 				this.#agent.refused?.(
 					this.#owner,
 					key,
-					"転送されたエージェントの接続 (ForwardAgent の先のホスト) からの頼みには、DevHub の鍵では署名しません。",
+					`${FORWARDED_AGENT} からの頼みには、DevHub の鍵では署名しません。`,
 				);
 				return FAILURE;
 			}

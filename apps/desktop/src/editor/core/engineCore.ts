@@ -4,22 +4,35 @@
  * (`EngineShared`: `.`, `".`, the macro, the command waiting for an answer).
  */
 
-import { vimErrorCode } from "../../model/vimErrors";
+import {
+  type EditorFailure,
+  type ErrorCode,
+  type EditorError,
+  uncoded,
+} from "../../model/vimErrors";
 import type { UnsavedLoss } from "../session/model";
 import type { ShellOutcome } from "../../model/shellRequest";
 import type { TextBuffer } from "./buffer";
 import type { ModeEvent } from "./modes";
-import { type BoundTo, type Command } from "./parser";
+import { type BoundTo, type Command, type FeedPart } from "./parser";
 import type {
   HookEvent,
   InsertOptions,
   CommandQuestion,
-  BreaksUndo,
+  ChangeContext,
+  InsertContext,
 } from "./context";
 import type { ChangeRecord, InsertLogItem } from "./repeat";
-import type { PendingAnswer } from "./pending";
-import type { BufferId, CursorPlaces, CursorSet, Key, Mode } from "./types";
-import type { InsertPrimitives, WindowView } from "./view";
+import type { PendingAnswer, WaitedFor } from "./pending";
+import type {
+  BufferId,
+  CursorPlaces,
+  CursorSet,
+  Key,
+  Mode,
+  TextEdit,
+} from "./types";
+import type { WindowView } from "./view";
 import type { Engine } from "./engine";
 
 /** A refused command and what follows it on its line. */
@@ -33,8 +46,10 @@ export interface CommandAgain {
 export interface EngineMessage {
   /** The plain text, as Vim prints it (a listing's or an output's too). */
   readonly text: string;
-  /** An error (`E…`), drawn in the error colour. */
+  /** An error, drawn in the error colour. */
   readonly error: boolean;
+  /** Which of Vim's errors it says (`EditorError.code`). */
+  readonly code?: ErrorCode;
   /** An error that is this buffer's unsaved changes (`Step.unsaved`): the page asks. */
   readonly unsaved?: UnsavedLoss;
   /** With `unsaved`: how the command is given again; none for a key's. */
@@ -42,15 +57,28 @@ export interface EngineMessage {
   /**
    * A command's output (`:ls`, `:reg`, `:!`, `:lsp info`, `--help`), named
    * by the command (`:ls`): more than one line is the page's output buffer
-   * of that name (`page/output.ts`), one line the message line.
+   * of that name (`session/output.ts`), one line the message line.
    */
   readonly output?: string;
 }
 
 /** Whether `message` is an error: Vim says some failures as plain messages (`E385` with 'nowrapscan'), and a coded one is an error all the same. */
 export function saysError(message: EngineMessage): boolean {
-  return message.error || vimErrorCode(message.text) !== undefined;
+  return message.error || message.code !== undefined;
 }
+
+/** The error `message` says. */
+export const errorOf = ({ code, text }: EngineMessage): EditorError => ({
+  ...(code === undefined ? {} : { code }),
+  words: text,
+});
+
+/** The message that says `error`. */
+export const errorMessage = ({ code, words }: EditorError): EngineMessage => ({
+  text: words,
+  ...(code === undefined ? {} : { code }),
+  error: true,
+});
 
 /** How a command went: `failed` is Vim's beep (a macro stops, no `.` record). */
 export interface Outcome {
@@ -73,7 +101,20 @@ export interface FeedOptions {
 }
 
 /** The state the executor works on. Only the executor (`execute.ts`, `run.ts`) and the engine use it. */
-export interface EngineCore {
+export interface EngineCore
+  extends Pick<
+      InsertContext,
+      | "oneNormalCommand"
+      | "logAs"
+      | "restartInsert"
+      | "insert"
+      | "breakUndo"
+      | "lastInserted"
+    >,
+    Pick<
+      ChangeContext,
+      "recording" | "startRecording" | "stopRecording" | "oneUndoStep"
+    > {
   readonly buffer: TextBuffer;
   readonly view: WindowView;
   readonly mode: Mode;
@@ -85,6 +126,10 @@ export interface EngineCore {
    * the operator whose command changes it (the mode hook hears it).
    */
   setMode(event: ModeEvent, operator?: string): void;
+  /** The cursors through a change another engine made on the buffer (`EditorHub.changed`), not drawn. */
+  carryCursors(edits: readonly TextEdit[]): void;
+  /** Draw the carried cursors: the window does not scroll to them. */
+  showCarried(): void;
   /** Set the cursors (clamped by the mode's caret rule, normalised). */
   setCursors(set: CursorSet): void;
   /**
@@ -102,12 +147,6 @@ export interface EngineCore {
    */
   arrive(): void;
   setMessage(message: EngineMessage | undefined): void;
-  /** The register a macro is being recorded into (`q`), or `undefined`. */
-  readonly recording: string | undefined;
-  /** Record every key typed from now on (`qa`). */
-  startRecording(register: string): void;
-  /** Stop recording: the keys typed since, without those of the command that stops it. */
-  stopRecording(): readonly Key[];
   /**
    * Insert or replace mode has begun (the command's change is applied): its
    * session logs what is typed until `<Esc>`, which types it `count`−1
@@ -118,21 +157,8 @@ export interface EngineCore {
     options: InsertOptions,
     beforeEach: ((repetition: number) => void) | undefined,
   ): void;
-  /** `i_CTRL-O`: normal mode for the next command, then back to insert mode; `then` is fed there at once. */
-  oneNormalCommand(then?: readonly Key[]): void;
-  /** The running command's keys go into the insert log as `items` (`InsertContext.logAs`). */
-  logAs(items: readonly InsertLogItem[]): void;
-  /** The insert starts again after this command (`InsertContext.restartInsert`). */
-  restartInsert(): void;
-  /** Monaco's typing at every cursor, with its typing stops where the person types (`WindowView.insert`, `insertFed`). */
-  readonly insert: InsertPrimitives;
-  /** The insert's undo step ends here, or does not (`InsertContext.breakUndo`). */
-  breakUndo(by: BreaksUndo): void;
   /** Close the undo step (none while `feedKeys` keeps one step). */
   undoStop(): void;
-  /** Everything `f` changes is one undo step (an ex line); nested, the outermost one. */
-  /** What `f` changes, one undo step: undoing it puts back the cursors as they are now. */
-  oneUndoStep<T>(f: () => T): T;
   /**
    * `f`'s first change is not made from where its command started (`:g`
    * goes to its first line, `o` opens its line from the line's end): undoing
@@ -207,8 +233,6 @@ export interface EngineCore {
   readonly question: CommandQuestion | undefined;
   /** Take the question back unanswered (a line it cannot wait in). */
   withdrawQuestion(): void;
-  /** What the last insert typed (`".`), or `undefined` before any. */
-  readonly lastInserted: string | undefined;
   /** An option's value (`registry.ts` defines them). */
   option(name: string): unknown;
   /** Tell the hooks (`defineHook`): a jump, a change of mode. */
@@ -228,13 +252,12 @@ export interface EngineCore {
  * new current window's engine; `error` when they cannot go on (its file is
  * still being read); `undefined` while this engine's window is current.
  */
-export type KeyHandoff = EngineCore | { readonly error: string } | undefined;
+export type KeyHandoff = EngineCore | EditorFailure | undefined;
 
 /** Whether the new current window takes no keys now: why. */
 export const takesNoKeys = (
   there: object | undefined,
-): there is { readonly error: string } =>
-  there !== undefined && "error" in there;
+): there is EditorFailure => there !== undefined && "error" in there;
 
 export type Executor = (command: Command, core: EngineCore) => Outcome;
 
@@ -274,13 +297,11 @@ export interface CommandWait {
    */
   readonly kind: "shell" | "result";
   /** Who answers and what is asked (a result's), for the status bar. */
-  readonly about:
-    | { readonly server: string; readonly what: string }
-    | undefined;
+  readonly about: WaitedFor | undefined;
   /** Stop the work (CTRL-C, the deadline, a withdrawal). */
   readonly cancel: () => void;
   /** The error when the buffer's text moved meanwhile. */
-  readonly stale: string;
+  readonly stale: EditorError;
   /** The answer is not for a text: it is taken whatever the buffer did meanwhile. */
   readonly ignoreChanges: boolean;
   /** The buffer's version once the command that waits has ended: the answer is for that text. */
@@ -300,18 +321,15 @@ export interface CommandWait {
 }
 
 /** Keys fed together, and whether the person's bindings are looked up for them. */
-export interface FedRun {
-  readonly keys: readonly Key[];
-  readonly noremap: boolean;
-}
+export type FedRun = Omit<Extract<FeedPart, { kind: "keys" }>, "kind">;
 
 /** What `Engine.waitingFor` says: the wait the status bar shows. */
-export interface WaitingFor {
-  readonly server: string;
-  readonly what: string;
+export interface WaitingFor extends WaitedFor {
   /** It has lasted `EngineClock.waitAfterMs`. */
   readonly busy: boolean;
 }
 
 /** Why a command cannot wait where it is (an ex line's middle, `:g`, `:normal`, a second wait). */
-export const CANNOT_WAIT = "E: ここでは言語サーバーを待てません";
+export const CANNOT_WAIT = uncoded(
+  "ここでは答えを待つコマンドを実行できません",
+);

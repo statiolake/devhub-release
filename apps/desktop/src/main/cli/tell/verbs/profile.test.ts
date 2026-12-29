@@ -41,8 +41,17 @@ describe("profile list", () => {
 				left: {
 					kind: "windows",
 					windows: [
-						{ window: "5-hour", percent: 4, resetsAt: reset },
-						{ window: "7-day", percent: 61, resetsAt: null },
+						{
+							window: "5-hour",
+							durationMinutes: 300,
+							usedPercent: 96,
+							resetsAt: reset,
+						},
+						{
+							window: "7-day",
+							durationMinutes: 10080,
+							usedPercent: 39,
+						},
 					],
 				},
 				limited: {
@@ -53,7 +62,7 @@ describe("profile list", () => {
 			{
 				...profiles()[1]!,
 				description: "fast implementation",
-				left: { kind: "none" },
+				left: { kind: "no_plan_limits" },
 			},
 		];
 		const answer = await viaSocket(service, ["profile", "list"], coordinator);
@@ -74,7 +83,23 @@ describe("profile list", () => {
 				{
 					id: "claude",
 					name: "Claude",
-					left: { kind: "windows" },
+					left: {
+						kind: "windows",
+						windows: [
+							{
+								window: "5-hour",
+								durationMinutes: 300,
+								percent: 4,
+								resetsAt: reset,
+							},
+							{
+								window: "7-day",
+								durationMinutes: 10080,
+								percent: 61,
+								resetsAt: null,
+							},
+						],
+					},
 					limited: { why: "5-hour 96%" },
 					member: expect.stringContaining("上限です"),
 				},

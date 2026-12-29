@@ -5,14 +5,15 @@
  * one line is its output buffer (`:reg`, `:marks`).
  */
 
+import { coded } from "../../../../model/vimErrors";
 import { lastOf } from "../../lineSpans";
+import { firstNonBlankOf } from "../../targets";
 import { primaryOf } from "../../types";
 import { describePlace } from "../../jumps";
 import { REGISTERS, valueText } from "../../registers";
-import { vimError } from "../../../../model/vimErrors";
 import { markAt, putMark } from "../../actions/marks";
-import { MARKS } from "../../marks";
-import { lastExecuted } from "../../actions/macro";
+import { MARKS, SETTABLE_SIGNS } from "../../marks";
+import { registerToRun } from "../../actions/macro";
 import type { ExCommand, ExContext } from "../../context";
 import { defineEx, defineExAs } from "../../registry";
 import { controlsShown } from "../../text";
@@ -21,7 +22,7 @@ import { controlsShown } from "../../text";
 
 /** Those of `all` the arguments name (`:reg a b`, `:marks ab`); all of them with none. */
 function asked(command: ExCommand, all: readonly string[]): readonly string[] {
-  const wanted = [...command.args.replaceAll(/\s+/gu, "")];
+  const wanted = [...command.args.replaceAll(/[ \t]+/gu, "")];
   return wanted.length > 0 ? all.filter((n) => wanted.includes(n)) : all;
 }
 
@@ -71,7 +72,7 @@ export const marksList = defineEx({
       );
     }
     if (names !== MARKS && rows.length === 0) {
-      ctx.error(`E283: "${command.args.trim()}" に当たるマークがありません`);
+      ctx.error(coded("E283", `"${command.args}" に当たるマークがありません`));
       return;
     }
     ctx.output(["mark line  col file/text", ...rows].join("\n"), ":marks");
@@ -101,8 +102,13 @@ export const lineNumber = defineEx({
 function setMarkAt(ctx: ExContext, command: ExCommand): void {
   const spans = command.spans;
   const line = spans ? lastOf(spans) : primaryOf(ctx.cursors).head.lineNumber;
-  if (!putMark(ctx, command.args.trim(), { lineNumber: line, column: 1 }))
-    ctx.error("E191: 引数には英字 1 文字か ' か ` を指定してください");
+  if (!putMark(ctx, command.args, firstNonBlankOf(ctx.buffer, line)))
+    ctx.error(
+      coded(
+        "E191",
+        `引数には英字 1 文字か、${SETTABLE_SIGNS.join(" ")} のどれかを指定してください`,
+      ),
+    );
 }
 
 export const mark = defineEx({
@@ -155,33 +161,14 @@ export const execute = defineEx({
   args: "none",
   register: true,
   run(ctx, command) {
-    let name = command.register ?? "@";
-    if (name === "@") {
-      const last = ctx.get(lastExecuted);
-      if (last === undefined) {
-        ctx.error(vimError.noLastRegister);
-        return;
-      }
-      name = last;
-    }
-    if (!ctx.registers.isRunnable(name)) {
-      ctx.error(vimError.registerName(name));
-      return;
-    }
-    const value = ctx.registers.get(name);
-    if (!value) {
-      ctx.error(
-        name === ":" ? vimError.noLastCommand : vimError.emptyRegister(name),
-      );
-      return;
-    }
-    ctx.set(lastExecuted, name);
+    const found = registerToRun(ctx, command.register ?? "@");
+    if (found === undefined) return;
     // The cursor goes to the line of the range first.
     const spans = command.spans;
     if (spans) {
       ctx.placeCursors([{ lineNumber: lastOf(spans), column: 1 }], 0);
     }
-    for (const line of value.values.flat()) {
+    for (const line of found.value.values.flat()) {
       if (!ctx.runEx(line)) {
         ctx.fail();
         return;

@@ -14,14 +14,13 @@
  * other program run in it would have them.
  */
 
+import type { OpenAgent } from "../../model/appModel.js";
 import type { NewTerminalTab } from "./pagesShown.js";
-import type { Agent } from "../../model/agent.js";
-import type { Workspace } from "../../model/workspace.js";
 import type { SessionId, WorkspaceId } from "../../model/ids.js";
 import { isFollowedKind } from "../../model/agentProfile.js";
 import { signInArguments } from "../../model/providerWords.js";
 import { resumeArgs, withSession } from "../agent/conversation/sessionArgs.js";
-import { readableShellWord } from "../../model/shellQuote.js";
+import { readableCommand } from "../../model/shellQuote.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { profileEnvironment } from "../secrets/secretLaunch.js";
 import { agentShellEnvironment } from "./agentEnvironment.js";
@@ -29,9 +28,7 @@ import { Refusal } from "../../model/refusal.js";
 import type { Wording } from "../../model/notice.js";
 
 /** An Agent, where it runs, and what it runs on there. */
-export interface AgentCliPlace {
-	readonly agent: Agent;
-	readonly workspace: Workspace;
+export interface AgentCliPlace extends OpenAgent {
 	readonly runtime: Pick<Runtime, "claudeShell">;
 	/** What the account the Agent is on now adds (`ClaudeAccounts.currentEnv`). */
 	readonly account?: Readonly<Record<string, string>>;
@@ -44,7 +41,7 @@ export interface CliTerminals {
 	/** A tab of its own with a login shell, shown with the keyboard: its pane's id. */
 	open(
 		workspaceId: WorkspaceId,
-		terminal: Required<NewTerminalTab> & { readonly argv: readonly [] },
+		terminal: Required<NewTerminalTab> & { readonly command: readonly [] },
 	): Promise<string>;
 	/** One `term` command (`main/pane/paneService.ts`), as the person. */
 	term(workspaceId: WorkspaceId, words: readonly string[]): Promise<void>;
@@ -62,7 +59,7 @@ export async function openSignInTerminal(
 			`${profile.displayName} の CLI にサインインするコマンドを DevHub は知らないため、ターミナルを開きませんでした。その CLI のドキュメントにある手順でサインインしてから、再試行してください。`,
 		);
 	const pane = await typedInTerminal(place, terminals, {
-		name: `${profile.displayName} のサインイン`,
+		title: `${profile.displayName} のサインイン`,
 		args,
 	});
 	await terminals.term(place.workspace.id, ["keys", pane, "<CR>"]);
@@ -86,11 +83,11 @@ export async function openCliTerminal(
 			`${profile.displayName} の CLI (${kind}) で会話を続けるコマンドを DevHub は知らないため、ターミナルを開きませんでした。ターミナルを自分で開いて、その CLI のドキュメントにある手順で続けてください。`,
 		);
 	await typedInTerminal(place, terminals, {
-		name: `${profile.displayName} の CLI`,
+		title: `${profile.displayName} の CLI`,
 		args:
 			session === undefined
 				? profile.args
-				: withSession(kind, profile.args, resumeArgs(kind, session)),
+				: withSession({ kind, args: profile.args }, resumeArgs(kind, session)),
 	});
 	const secrets = [...profile.secretEnv.keys()];
 	return {
@@ -120,13 +117,13 @@ export async function openCliTerminal(
 async function typedInTerminal(
 	place: AgentCliPlace,
 	terminals: CliTerminals,
-	line: { readonly name: string; readonly args: readonly string[] },
+	line: { readonly title: string; readonly args: readonly string[] },
 ): Promise<string> {
 	const { profile } = place.agent;
 	const { id: workspaceId, root } = place.workspace;
 	const pane = await terminals.open(workspaceId, {
-		name: line.name,
-		argv: [],
+		title: line.title,
+		command: [],
 		cwd: root,
 		env: {
 			...(await agentShellEnvironment(profile.kind, () => place.runtime)),
@@ -144,7 +141,7 @@ async function typedInTerminal(
 		"type",
 		pane,
 		"--",
-		[profile.command, ...line.args].map(readableShellWord).join(" "),
+		readableCommand([profile.command, ...line.args]),
 	]);
 	return pane;
 }

@@ -73,21 +73,7 @@ function drawn(id: string): number {
   return document.querySelectorAll(`[data-entry-id="${id}"]`).length;
 }
 
-beforeAll(() => {
-  Element.prototype.scrollIntoView = vi.fn();
-  // jsdom has no pointer capture; a sash only asks for it.
-  Element.prototype.setPointerCapture = vi.fn();
-  Element.prototype.releasePointerCapture = vi.fn();
-  Element.prototype.hasPointerCapture = vi.fn(() => false);
-  // Nor pointer events: one is a mouse event with a pointer's id.
-  globalThis.PointerEvent ??= class extends MouseEvent {
-    readonly pointerId: number;
-    constructor(type: string, init: PointerEventInit = {}) {
-      super(type, init);
-      this.pointerId = init.pointerId ?? 0;
-    }
-  } as unknown as typeof PointerEvent;
-});
+beforeAll(() => {});
 afterEach(cleanup);
 
 describe("a narrow pane", () => {
@@ -814,6 +800,18 @@ describe("a message to a subagent that takes the person's messages", () => {
       entryId("a"),
       "look in lib/ too",
     );
+  });
+
+  it("goes once, however often Return is pressed before it is taken", () => {
+    paneWidth(WIDE_PANE_PX + 200);
+    const actions = fakeActions();
+    draw(TALKING, actions);
+    const where = screen.getByRole("region", {
+      name: "サブエージェント: Alpha",
+    });
+    sendFrom(where);
+    sendFrom(where);
+    expect(actions.instruct).toHaveBeenCalledTimes(1);
   });
 
   it("is in the pane the subagent fills when maximized", () => {

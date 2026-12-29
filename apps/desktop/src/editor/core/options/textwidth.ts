@@ -4,15 +4,16 @@
  * `editor.join_spaces` is off, as Neovim's.
  */
 
+import { FORMAT_WIDTH } from "../../../model/editorSettings";
 import { defineOption } from "../registry";
 
 export const textwidth = defineOption({
   setting: "editor.text_width",
 });
 
-/** The width a command that needs one takes `editor.text_width` for: 79 where it is 0. */
+/** The width a command that needs one takes `editor.text_width` for. */
 export function widthOf(textWidth: number): number {
-  return textWidth || 79;
+  return textWidth || FORMAT_WIDTH;
 }
 
 export const joinspaces = defineOption({

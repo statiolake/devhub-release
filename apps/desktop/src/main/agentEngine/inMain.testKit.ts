@@ -2,7 +2,11 @@
 
 import { SLEEP_OFF } from "../agent/conversation/sleepPlan.js";
 import type { Runtime } from "../runtime/runtime.js";
-import { EngineClient, type EngineLauncher } from "./client.js";
+import {
+	EngineClient,
+	type EngineClientOptions,
+	type EngineLauncher,
+} from "./client.js";
 import { engineInMain } from "./inMain.js";
 
 /** `launch`: another engine's process than the one here; `here` is what follows it once it is given up on. */
@@ -11,9 +15,15 @@ export function engineOn(
 	launch?: EngineLauncher,
 ): EngineClient {
 	const here = engineInMain(localRuntime);
-	return new EngineClient({
-		launch: launch ?? here,
-		here,
+	return engineClient({ launch: launch ?? here, here });
+}
+
+/** The client of an engine, what is off in the settings off, but for what is `given`. */
+export const engineClient = (
+	given: Pick<EngineClientOptions, "launch" | "here"> &
+		Partial<EngineClientOptions>,
+): EngineClient =>
+	new EngineClient({
 		settings: () => ({
 			limitResume: { enabled: false, message: "" },
 			sleep: SLEEP_OFF,
@@ -21,5 +31,5 @@ export function engineOn(
 			loop: { maxRuns: 100, maxDays: 7 },
 		}),
 		log: () => undefined,
+		...given,
 	});
-}

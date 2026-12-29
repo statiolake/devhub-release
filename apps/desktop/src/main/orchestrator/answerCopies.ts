@@ -1,4 +1,4 @@
-import type { AgentId } from "../../model/ids.js";
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { escalationRef } from "../../model/raised.js";
 import type { TaskId, EscalationId } from "../../model/orchestrationIds.js";
 import type { Escalation, LeaderCopy } from "../../model/escalations.js";
@@ -12,7 +12,8 @@ import type { LeaderMemory } from "./leaderMemoryKeeper.js";
 
 const NOT_READ = "(読めなかった)";
 
-export interface AnswerCopiesPorts {
+export interface AnswerCopiesPorts
+	extends Pick<OrchestratorLoop, "now" | "leader"> {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log">;
 	readonly store: Pick<
@@ -21,9 +22,6 @@ export interface AnswerCopiesPorts {
 	>;
 	readonly network: NetworkWatch;
 	readonly memory: LeaderMemory;
-	readonly now: () => number;
-	/** The main leader, when there is one. */
-	readonly leader: () => AgentId | undefined;
 }
 
 /**
@@ -190,7 +188,6 @@ export class AnswerCopies {
 			store.setLeaderTold(id, this.ports.now());
 		this.ports.memory.deliver(router, {
 			text: leaderCopyText(id, about, sent.words),
-			origin: "event",
 		});
 	}
 }

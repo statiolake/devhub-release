@@ -174,7 +174,6 @@ export async function buildMainBundles(outDir = bundleDirectory) {
       bundle: true,
       platform: "node",
       format: "esm",
-      // Electron 44's Node is 24.
       target: NODE_TARGET,
       tsconfig: join(root, "tsconfig.main.json"),
       external: EXTERNAL,

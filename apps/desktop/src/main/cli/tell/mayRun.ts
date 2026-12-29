@@ -14,15 +14,19 @@
  * leader; what is refused says who may run it and what to do instead.
  */
 
+import { MEMBER_ROLE } from "../../orchestrator/sessionContext.js";
+import { taskTyped } from "../../../model/orchestrationIds.js";
 import { AGENT_CALLERS } from "../../../model/agentCallers.js";
-import { PROXY_ANSWER } from "../../../model/ruleCards.js";
+import { PROXY_ANSWER, LEADER_MEMORY_HEAD } from "../../../model/ruleCards.js";
 import { RUNG_WORDS } from "../../../model/row.js";
 import { openAgent } from "./agents.js";
 import type { AgentId } from "../../../model/ids.js";
 import { escalationRef } from "../../../model/raised.js";
-import type { TaskId } from "../../../model/orchestrationIds.js";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
-import { notThePersonsRefusal } from "../../../model/personGives.js";
+import {
+	notThePersonsRefusal,
+	provesPerson,
+} from "../../../model/personGives.js";
 import {
 	cardOf,
 	onlyReads,
@@ -39,8 +43,9 @@ import type { TellCommand } from "./command.js";
 import type { TellPorts } from "./ports.js";
 import { commandSubjects } from "./subjects.js";
 import { isDeliverySession } from "../../../model/ownSessions.js";
+import { DIRECT_TALK, DIRECT_TALK_STATE } from "../../../model/directTalk.js";
 
-const IN_DIRECT_TALK = "マスターと直接会話中です。";
+const IN_DIRECT_TALK = `マスターと${DIRECT_TALK_STATE}です。`;
 
 export type RunVerdict =
 	/** Not run: the words say why and what to do instead. */
@@ -125,11 +130,6 @@ function namesOf(by: readonly VerbCaller[]): string {
 	].join("と");
 }
 
-/** The line a member's every refusal ends with: the way to say it is wrong. */
-function troubleLine(task: TaskId | undefined): string {
-	return `断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task ${task === undefined ? "<タスク>" : String(task)} で困りごととして知らせてください。`;
-}
-
 /**
  * DevHub quitting (`shell/lifecycle.ts`): a request already on a connection
  * the control socket's close left open still arrives. What it would change
@@ -182,12 +182,11 @@ function notTheirs(
 		(card.by.includes("leader") && !card.by.includes("agent")
 			? "要るならリーダーに頼んでください。"
 			: who === "member"
-				? `必要なら escalation new --task ${String(task ?? "<タスク>")} … でマスターに頼んでください。`
+				? `必要なら escalation new --task ${taskTyped(task)} … でマスターに頼んでください。`
 				: `要るなら、マスターに「devhub --tell ${card.spelled} … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。`);
 	return [
 		`${card.spelled} を実行できるのは${namesOf(card.by)}だけです。何もしていません。`,
 		instead,
-		who === "member" ? troubleLine(task) : "",
 		call.caller === undefined ? "" : openedTerminalNote(call.caller),
 	].join("");
 }
@@ -201,7 +200,7 @@ function notProven(card: VerbCard, call: TellCall): string | undefined {
 	return card.gives !== undefined &&
 		caller !== undefined &&
 		caller.agentId === undefined &&
-		caller.proof?.kind !== "terminal"
+		!provesPerson(caller.proof)
 		? notThePersonsRefusal(card.gives, caller.proof)
 		: undefined;
 }
@@ -216,7 +215,7 @@ function screeningReads(
 ): string | undefined {
 	const own = context?.screening ?? [];
 	if (own.length === 0 || !readsConversation(command.verb)) return undefined;
-	return `代理判断中のリーダーの番 (${own.map(escalationRef).join(", ")}) は会話を読みません (${command.verb})。報告の本文・添付・リンク、タスクの Issue と PR、会話にある「■ リーダーの記憶」だけで代理回答してください (escalation screen ${own.join(",")} ${PROXY_ANSWER})。確かめてほしいことは、その言葉でメンバーに頼めます。${troubleLine(context?.task)}`;
+	return `代理判断中のリーダーの番 (${own.map(escalationRef).join(", ")}) は会話を読みません (${cardOf(command.verb)?.spelled ?? command.verb})。報告の本文・添付・リンク、タスクの Issue と PR、会話にある「${LEADER_MEMORY_HEAD}」だけで代理回答してください (escalation screen ${own.join(",")} ${PROXY_ANSWER})。確かめてほしいことは、その言葉でメンバーに頼めます。`;
 }
 
 /**
@@ -241,7 +240,7 @@ function inDirectTalk(
 	};
 	if (inDirect(self)) {
 		if (card?.inDirectTalk === "person")
-			return `${IN_DIRECT_TALK}エスカレーションせず、返答の中でここで聞いてください。直接会話が終わるとエスカレーションが使えるようになります。`;
+			return `${IN_DIRECT_TALK}エスカレーションせず、返答の中でここで聞いてください。${DIRECT_TALK}が終わるとエスカレーションが使えるようになります。`;
 		if (
 			card?.inDirectTalk === "leader" &&
 			fields.agent !== undefined &&
@@ -265,7 +264,7 @@ function inDirectTalk(
 export function actStanding(
 	context: SessionContext | undefined,
 	command: TellCommand,
-): { readonly told: boolean; readonly also: boolean } {
+): Pick<Extract<RunVerdict, { kind: "runs" }>, "told" | "also"> {
 	if (
 		context === undefined ||
 		context.role === "router" ||
@@ -277,7 +276,7 @@ export function actStanding(
 	const kind = cardOf(command.verb)?.class;
 	return {
 		told:
-			context.role === "worker" &&
+			context.role === MEMBER_ROLE &&
 			(kind === "upkeep" || kind === "gate" || otherTask),
 		also:
 			otherTask ||

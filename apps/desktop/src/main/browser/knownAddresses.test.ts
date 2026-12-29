@@ -1,12 +1,14 @@
 /** What a tab's address offers while one is typed (`BrowserHost.knownAddresses`). */
 
-import { aBrowserTabId } from "../../model/ids.testKit.js";
+import { aBrowserTabId, aWorkspaceId } from "../../model/ids.testKit.js";
 import type { BrowserTabId } from "../../model/browserTabId.js";
 import { FULL_SESSION } from "../../model/browserContainer.js";
 import { describe, expect, it, vi } from "vitest";
-import { PAGE_HOST_CALLS, type KnownAddressWire } from "../../ipc/pageHost.js";
+import { PAGE_HOST_CALLS } from "../../ipc/pageHost.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
-import { hostFor } from "./browserHost.testKit.js";
+import { hostFor, holding } from "./browserHost.testKit.js";
+import { fakeOf } from "../../model/fake.testKit.js";
+import type { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
 
 vi.mock("../electron.js", () => ({ electron: {} }));
 
@@ -37,22 +39,24 @@ describe("the pages an address offers", () => {
 		},
 		{ id: 4, container: SECRET, at: "https://u.test/", went: [] },
 	];
-	const inside = host as unknown as {
-		browsers: Map<string, unknown>;
-		ports: { closedPages: () => unknown };
-		knownAddresses(workspace: string, tab: BrowserTabId): KnownAddressWire[];
-	};
-	inside.browsers.set("w1", {
-		tabs: () => tabs,
-		tab: (id: BrowserTabId) => tabs.find((one) => one.id === id),
-		shownPage: (tab: (typeof tabs)[number]) => page(tab.at),
-		wentThrough: (tab: (typeof tabs)[number]) =>
-			[tab.at, ...tab.went].map(page),
-	});
-	inside.ports.closedPages = () =>
-		["https://d.test/", "https://b.test/"].map(page);
+	holding(
+		host,
+		fakeOf<WorkspaceBrowserImpl>("WorkspaceBrowserImpl", {
+			tabs: () => tabs,
+			tab: (id: BrowserTabId) => tabs.find((one) => one.id === id),
+			shownPage: (tab: (typeof tabs)[number]) => page(tab.at),
+			wentThrough: (tab: (typeof tabs)[number]) =>
+				[tab.at, ...tab.went].map(page),
+		}),
+	);
+	vi.spyOn(host["ports"], "closedPages").mockReturnValue(
+		["https://d.test/", "https://b.test/"].map(page),
+	);
 	const offered = (tab: BrowserTabId) =>
-		inside.knownAddresses("w1", tab).map((one) => [one.url, one.from]);
+		host["knownAddresses"](aWorkspaceId("w1"), tab).map((one) => [
+			one.url,
+			one.from,
+		]);
 
 	it("are its browser's other tabs, what its tabs went through and what was closed, each once, not where it is", () => {
 		expect(offered(aBrowserTabId(1))).toEqual([

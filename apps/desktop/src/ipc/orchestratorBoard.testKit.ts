@@ -41,6 +41,14 @@ export function regrouped(
 	);
 }
 
+/** `board` with `tasks` the ones that wait for the person's answer. */
+export const withQuestions = <
+	Board extends { readonly tasks: readonly TaskWire[] },
+>(
+	board: Board,
+	tasks: readonly TaskWire[],
+): Board => ({ ...board, tasks: regrouped(board, { answer: tasks }) });
+
 /** A whole `TaskWire`: a test names what its case is about. */
 export const aTaskWire = (
 	over: Pick<TaskWire, "id"> & Partial<TaskWire>,

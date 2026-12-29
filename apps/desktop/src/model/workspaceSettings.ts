@@ -32,19 +32,25 @@
  */
 
 import { stringsIn } from "./record.js";
-import { UNTRUSTED_WORD } from "./trust.js";
+import { UNTRUSTED_WORD, STARTS_ONCE_TRUSTED } from "./trust.js";
 import { failureText } from "./failure.js";
 import { DEVHUB_FOLDER } from "./devhubFolder.js";
-import type { JsonValue } from "./jsonValue.js";
+import type { JsonObject, JsonValue } from "./jsonValue.js";
 import { settingsPath } from "./menuPath.js";
 import { checkValue } from "./schema.js";
 import {
   LANGUAGE_ID,
   LANGUAGE_SECTION,
+  languageKey,
   type SettingDeclaration,
 } from "./settingLayers.js";
 import type { Reason } from "./refusal.js";
-import { forWantOfTrust, type SettingsProblem } from "./settingsProblems.js";
+import {
+  forWantOfTrust,
+  type InRegister,
+  type SettingsProblem,
+  type UntrustedWords,
+} from "./settingsProblems.js";
 import { Refusal } from "./refusal.js";
 import { isTable, renderKey } from "./tomlValue.js";
 import { plainJson } from "./jsonc.js";
@@ -54,9 +60,11 @@ import {
   tidyPath,
   parentPath,
   wholePath,
+  isAbsolutePath,
 } from "./pathNames.js";
 
-export type SettingsTree = { readonly [key: string]: JsonValue };
+/** A layer's settings, nested by the parts of their keys. */
+export type SettingsTree = JsonObject;
 
 /** Whose a layer is, which is what decides its place in the order. */
 type SettingsLayerOwner = "extension" | "person" | "repository";
@@ -122,6 +130,11 @@ export const FILE_LAYERS: readonly FileLayer[] = SETTINGS_LAYERS.filter(
   (layer): layer is FileLayer => layer.fileName !== undefined,
 );
 
+/** Those of them that are in a Workspace's folder, read when it is trusted. */
+export const REPOSITORY_LAYERS: readonly FileLayer[] = FILE_LAYERS.filter(
+  (layer) => layer.owner === "repository",
+);
+
 /** The layer whose file is `fileName`, if one's is (`SettingsLayer.fileName`). */
 export function layerOfFile(fileName: string): FileLayer | undefined {
   return FILE_LAYERS.find((one) => one.fileName === fileName);
@@ -150,6 +163,12 @@ function layerFile(id: FileLayer["id"]): string {
 
 /** The one file DevHub's own settings are in (`configPaths.ts` says where). */
 export const SETTINGS_FILE_NAME = "settings.toml";
+
+/** What a settings file of an earlier DevHub's name is, and what to do with it. */
+export const NAMED_BEFORE: InRegister = {
+  message: `前の DevHub が使っていた名前の設定ファイルです。今も使う設定があれば ${SETTINGS_FILE_NAME} に書き移して、このファイルは削除してください。`,
+  note: `前の DevHub が使っていた名前のファイル。今も使う設定は ${SETTINGS_FILE_NAME} に書き移し、ファイルは削除する。`,
+};
 
 /** The person's file, in DevHub's settings directory beside `settings.toml`. */
 export const USER_SETTINGS = layerFile("person");
@@ -287,7 +306,7 @@ function nested(path: readonly string[], value: JsonValue): SettingsTree {
 }
 
 /** Why `path` names no setting, said after what it was written as; undefined: it may. */
-export function unnamed(path: readonly string[]): string | undefined {
+export function whyNoSetting(path: readonly string[]): string | undefined {
   if (path.includes("__proto__"))
     return "は __proto__ という部分を含みます。DevHub はこれを設定の名前として扱いません";
   return path.includes("")
@@ -340,7 +359,7 @@ export function settingsTree(
       continue;
     }
     const path = from.format === "jsonc" ? key.split(".") : [key];
-    const why = unnamed(path);
+    const why = whyNoSetting(path);
     if (why !== undefined) {
       problems.push({
         file,
@@ -406,13 +425,9 @@ export function settingPath(value: string, folder: string): string {
  * `ruff.interpreter` the `ruff` beside that interpreter; the Python ones
  * the interpreter, which Pyright runs.
  */
-export function programTarget(
-  key: string,
-  value: string,
-  folder: string,
-): string {
-  const path = settingPath(value, folder);
-  if (key !== "ruff.interpreter") return path;
+export function programTarget(setting: ProgramSetting, folder: string): string {
+  const path = settingPath(setting.value, folder);
+  if (setting.key !== "ruff.interpreter") return path;
   return joinPath(parentPath(path), "ruff");
 }
 
@@ -443,7 +458,7 @@ export function programSettingsOf(settings: SettingsTree): ProgramSetting[] {
  * `${workspaceFolder}`.
  */
 export function inAnyFolder(value: string): boolean {
-  return !value.startsWith("/") || value.includes("${workspaceFolder}");
+  return !isAbsolutePath(value) || value.includes("${workspaceFolder}");
 }
 
 /** What the merge reads of a setting an extension declares: its key in the tree, its type, and whether a language's section may hold it. */
@@ -477,7 +492,7 @@ export interface TreeRules {
    * the person's too. Absent: nothing is judged (a file checked alone has
    * no folder to judge it in).
    */
-  readonly programCovered?: (key: string, value: string) => string | undefined;
+  readonly programCovered?: (setting: ProgramSetting) => string | undefined;
 }
 
 /** `path` is given in `tree`, as a value or a table (an explicit `null` too). */
@@ -520,15 +535,14 @@ export function withoutSetting(tree: SettingsTree, key: string): SettingsTree {
 
 /** Why `key`, naming `value`, a program that may not run (`programCovered`), was not taken. */
 export function programCoveredText(
-  key: string,
-  value: string,
+  setting: ProgramSetting,
   why: string,
 ): string {
-  return `${JSON.stringify(key)} は ${JSON.stringify(value)} を指していますが、${why}。リポジトリにあるプログラムが実行されてしまうため、使いません`;
+  return `${JSON.stringify(setting.key)} は ${JSON.stringify(setting.value)} を指していますが、${why}。リポジトリにあるプログラムが実行されてしまうため、使いません`;
 }
 
 /** `forWantOfTrust` with what looking said. */
-function forWantOfTrustSaid(trust: Parameters<typeof forWantOfTrust>[0]) {
+function forWantOfTrustSaid(trust: UntrustedWords) {
   return `${forWantOfTrust(trust)}${"unknown" in trust ? `（${trust.unknown}）` : ""}`;
 }
 
@@ -543,9 +557,7 @@ const TRUST_IT = `エディタのステータスバーの「${UNTRUSTED_WORD}」
 /**
  * Why a repository's own settings file is neither read nor written.
  */
-export function untrustedText(
-  trust: { readonly place: string } | { readonly unknown: string },
-): Reason {
+export function untrustedText(trust: UntrustedWords): Reason {
   const why = `${forWantOfTrustSaid(trust)}です。`;
   return {
     message: `${why}${READ_WHEN_TRUSTED}（${settingsPath("Trust")}）`,
@@ -556,13 +568,11 @@ export function untrustedText(
 /**
  * Why what can run a folder's code is not started there, with what starts it and who can.
  */
-export function waitsForTrustText(
-  trust: { readonly place: string } | { readonly unknown: string },
-): Reason {
+export function waitsForTrustText(trust: UntrustedWords): Reason {
   const why = `${forWantOfTrustSaid(trust)}、起動していません。`;
   return {
-    message: `${why}マスターがエディタのステータスバーの「${UNTRUSTED_WORD}」か${settingsPath("Trust")}で信頼すると、すぐに起動します`,
-    shown: `${why}${TRUST_IT}信頼すると、すぐに起動します`,
+    message: `${why}マスターがエディタのステータスバーの「${UNTRUSTED_WORD}」か${settingsPath("Trust")}で${STARTS_ONCE_TRUSTED}`,
+    shown: `${why}${TRUST_IT}${STARTS_ONCE_TRUSTED}`,
   };
 }
 
@@ -571,7 +581,7 @@ function sectionKeys(tree: SettingsTree, keys: readonly string[]): string[] {
   const sections = tree[LANGUAGE_SECTION];
   if (!isTable(sections)) return [];
   return Object.keys(sections).flatMap((id) =>
-    keys.map((key) => `${LANGUAGE_SECTION}.${id}.${key}`),
+    keys.map((key) => languageKey(id, key)),
   );
 }
 
@@ -618,7 +628,7 @@ function languageSections(
     for (const [key, value] of leaves(section, [])) {
       if (!taken.has(key)) {
         said(
-          `${LANGUAGE_SECTION}.${id}.${key} は、言語ごとに設定できる設定（拡張機能が言語スコープを宣言した設定）ではありません。使いません`,
+          `${languageKey(id, key)} は、言語ごとに設定できる設定（拡張機能が言語スコープを宣言した設定）ではありません。使いません`,
         );
         continue;
       }
@@ -661,7 +671,7 @@ function withoutOwn(
       problems.push({
         file,
         kind: "key",
-        message: `${misplaced.join("、")} は settings.toml に書く項目です。ここでは使いません（settings.toml に移してください）`,
+        message: `${misplaced.join("、")} は ${SETTINGS_FILE_NAME} に書く項目です。ここでは使いません（${SETTINGS_FILE_NAME} に移してください）`,
       });
     if (others.length > 0)
       problems.push({
@@ -736,7 +746,8 @@ export function workspaceSettings(
         if (values.length === 0) continue;
         let why: string | undefined;
         const covered = values.find(
-          (value) => (why = rules.programCovered!(key, value)) !== undefined,
+          (value) =>
+            (why = rules.programCovered!({ key, value })) !== undefined,
         );
         if (covered === undefined) {
           programsTaken?.push(key);
@@ -746,7 +757,7 @@ export function workspaceSettings(
         problems.push({
           file: layer.fileName,
           kind: "program",
-          message: programCoveredText(key, covered, why ?? ""),
+          message: programCoveredText({ key, value: covered }, why ?? ""),
         });
       }
     for (const { key: declared, schema } of rules.declared)

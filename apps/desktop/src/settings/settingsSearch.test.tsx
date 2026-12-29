@@ -10,14 +10,13 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { SettingsApp } from "./SettingsApp";
 import { testClient, testConfig } from "./settings.testKit";
 
 afterEach(cleanup);
 
 async function search(words: string) {
-  Element.prototype.scrollIntoView = vi.fn();
   const heard = testClient(testConfig());
   render(<SettingsApp client={heard.client} />);
   const field = await screen.findByRole("searchbox", { name: "設定を検索" });

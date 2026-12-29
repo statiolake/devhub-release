@@ -1,12 +1,18 @@
-import { GO_ON_BY_API_LABEL, WAIT_FOR_RESET_LABEL } from "../apiKey.js";
+import { planWindowName } from "../usage.js";
+import {
+  GO_ON_BY_API_LABEL,
+  WAIT_FOR_RESET_LABEL,
+  API_KEY_VARIABLE,
+} from "../apiKey.js";
 import { migrates } from "./names.js";
 import { firstTwice } from "../twice.js";
 import {
   DEFAULT_API_KEY,
-  DEFAULT_NAMESPACE,
   namedRefProblem,
   SECRETS_PAGE,
   DEVHUB_FORM,
+  STORE_KEPT_IN,
+  DEFAULT_REF_FORM,
 } from "../secretRef.js";
 import {
   setting,
@@ -14,7 +20,10 @@ import {
   type ValueRefusal,
   type TableValues,
 } from "./declare.js";
-import { SETTINGS_SECTION_NAMES } from "../settingsSections.js";
+
+/** The plan's two windows, as the person reads them. */
+const FIVE_HOUR = planWindowName("five-hour");
+const WEEKLY = planWindowName("weekly");
 
 /** What a value `[claude]` does not take is refused by. */
 const NOT_TAKEN = "invalid_claude";
@@ -38,7 +47,7 @@ function twice(values: readonly string[]): ValueRefusal | undefined {
 export const CLAUDE = {
   name: "claude",
   docs: "docs/claude-billing.md",
-  note: `ここにキーは書かない: ここに書くのはキーの参照（api_keys。DevHub の保存先 — macOS ではキーチェーン、ほかでは 0600 のファイル — に DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で登録したもの）。使う順は、まずサブスクリプション、DevHub が数えた支出が月の上限より下なら API キー（同じ CLI に ANTHROPIC_API_KEY で渡す。プランの月の API クレジットで払える）、次にプランの追加の使用量、それから再び API キー。キーの作り方: サードパーティのアプリに API キーを渡す OAuth や CLI の道はない（Claude Code 自身の Console へのログインは Claude Code の中だけのもので、使い回せない）ので、マスターが Claude Console で作る。まず claude.ai でプランに Console の組織を結びつけ（Settings > Billing > API credits）、月のクレジットがそこに入るようにする。API キー: その組織で Console > Settings > API keys（platform.claude.com/settings/keys）。それからマスターが DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で Claude の API キーとして登録する（api_keys が空なら、DevHub がそのとき api_keys = ["devhub://local/anthropic-api-key"] を書く）。値は表示しない。`,
+  note: `ここにキーは書かない: ここに書くのはキーの参照（api_keys。DevHub の保存先 — ${STORE_KEPT_IN} — に ${SECRETS_PAGE}で登録したもの）。使う順は、まずサブスクリプション、DevHub が数えた支出が月の上限より下なら API キー（同じ CLI に ${API_KEY_VARIABLE} で渡す。プランの月の API クレジットで払える）、次にプランの追加の使用量、それから再び API キー。キーの作り方: サードパーティのアプリに API キーを渡す OAuth や CLI の道はない（Claude Code 自身の Console へのログインは Claude Code の中だけのもので、使い回せない）ので、マスターが Claude Console で作る。まず claude.ai でプランに Console の組織を結びつけ（Settings > Billing > API credits）、月のクレジットがそこに入るようにする。API キー: その組織で Console > Settings > API keys（platform.claude.com/settings/keys）。それからマスターが ${SECRETS_PAGE}で Claude の API キーとして登録する（api_keys が空なら、DevHub がそのとき api_keys = ["${DEFAULT_API_KEY}"] を書く）。値は表示しない。`,
   keys: {
     /**
      * Run a Claude Agent's CLI on the API key while the subscription's
@@ -49,8 +58,7 @@ export const CLAUDE = {
       { type: "boolean" },
       {
         default: false,
-        means:
-          "Claude の 5 時間枠か週間枠がいっぱいの間（やエージェントが上限で止まったとき）、Claude GUI エージェント（SSH ホスト上のものも）を、番と番の間に同じセッションのまま、API キーで動かす。枠がリセットされたら idle のときにサブスクリプションに戻る。その間に始まる新しい Claude のセッションは API キーで始まる。エージェントには API の印が出る。api_keys にキーが要る。",
+        means: `Claude の ${FIVE_HOUR}か${WEEKLY}がいっぱいの間（やエージェントが上限で止まったとき）、Claude GUI エージェント（SSH ホスト上のものも）を、番と番の間に同じセッションのまま、API キーで動かす。枠がリセットされたら idle のときにサブスクリプションに戻る。その間に始まる新しい Claude のセッションは API キーで始まる。エージェントには API の印が出る。api_keys にキーが要る。`,
         example: true,
         row: {
           label: "サブスクリプションが上限のとき API キーを使う",
@@ -67,10 +75,10 @@ export const CLAUDE = {
       { type: "enum", values: ["ask", "auto", "never"] },
       {
         default: "ask",
-        means: `api_switch がオンでキーが指定されているときに、Claude の 5 時間枠を使い切って止まったらどうするか。「${GO_ON_BY_API_LABEL}」はすべてをすぐ API キーに切り替えて続け、通知はまとめて 1 つ。週間枠は、これによらず api_switch_weekly_percent でひとりでに切り替わる。`,
+        means: `api_switch がオンでキーが指定されているときに、Claude の ${FIVE_HOUR}を使い切って止まったらどうするか。「${GO_ON_BY_API_LABEL}」はすべてをすぐ API キーに切り替えて続け、通知はまとめて 1 つ。${WEEKLY}は、これによらず api_switch_weekly_percent でひとりでに切り替わる。`,
         example: "auto",
         row: {
-          label: "5 時間枠を使い切ったとき",
+          label: `${FIVE_HOUR}を使い切ったとき`,
           help: `確認する: 止まったエージェントに「${GO_ON_BY_API_LABEL}」と「${WAIT_FOR_RESET_LABEL}」を出す。答えなければリセットを待つ。`,
           values: {
             ask: "確認する",
@@ -86,13 +94,12 @@ export const CLAUDE = {
       {
         default: 100,
         refused: NOT_TAKEN,
-        means:
-          "api_switch がオンのとき、Claude のエージェントが API キーに切り替わる週間枠の使用量。下げると、週間枠の一部を自分の対話の作業に残せる。週間枠がこれを下回り（5 時間枠が 100 未満）になったら、idle のときに戻る。",
+        means: `api_switch がオンのとき、Claude のエージェントが API キーに切り替わる${WEEKLY}の使用量。下げると、${WEEKLY}の一部を自分の対話の作業に残せる。${WEEKLY}がこれを下回り（${FIVE_HOUR}が 100 未満）になったら、idle のときに戻る。`,
         example: 80,
         row: {
           unit: "%",
           label: "週間の切り替え点",
-          help: "5 時間枠は使い切ったときだけ移す。",
+          help: `${FIVE_HOUR}は使い切ったときだけ移す。`,
         },
       },
     ),
@@ -165,10 +172,11 @@ export const CLAUDE = {
         takes: "シークレットの参照のリスト（同じ参照は 1 回だけ）",
         secret: ({ path }) => ({
           kind: "claude-key",
-          index: Number(path[path.length - 1]),
+          // The setting is the list and `path` its entry's: the last step is the index.
+          index: path.at(-1) as number,
         }),
         rule: twice,
-        means: `API バックエンドの API キー（1 つのキーは 1 つだけの並び）。${DEVHUB_FORM} は DevHub の保存先（DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で登録したもの）、op://… は 1Password（この起動で読むのに失敗するまでは使えるキーと見なす）。API キーで CLI を始めるたびに DevHub が値を読み、エージェントのマシンに置いたファイルで渡す。起動のときに読まれて消え、CLI の ANTHROPIC_API_KEY にだけ入る。すべてのキーが断られてはじめて API は尽きる。claude.accounts とは独立: クレジットはサブスクリプションではなくキーの Console の組織のもの。空: キーなし、API では動かさない。`,
+        means: `API バックエンドの API キー（1 つのキーは 1 つだけの並び）。${DEVHUB_FORM} は DevHub の保存先（${SECRETS_PAGE}で登録したもの）、op://… は 1Password（この起動で読むのに失敗するまでは使えるキーと見なす）。API キーで CLI を始めるたびに DevHub が値を読み、エージェントのマシンに置いたファイルで渡す。起動のときに読まれて消え、CLI の ${API_KEY_VARIABLE} にだけ入る。すべてのキーが断られてはじめて API は尽きる。claude.accounts とは独立: クレジットはサブスクリプションではなくキーの Console の組織のもの。空: キーなし、API では動かさない。`,
         example: [
           "devhub://work/anthropic-api-key",
           "devhub://local/anthropic-api-key.personal",
@@ -187,10 +195,10 @@ export const CLAUDE = {
     ),
     // A key is a secret reference in `api_keys` (`docs/secrets.md`).
     api_key_secret: {
-      moved: `\`[claude] api_keys\` にシークレットの参照で書きます（1 つのキーは 1 つだけの並び: \`api_keys = ["devhub://${DEFAULT_NAMESPACE}/<名前>"]\`）。${migrates("この行", "api_keys")}`,
+      moved: `\`[claude] api_keys\` にシークレットの参照で書きます（1 つのキーは 1 つだけの並び: \`api_keys = ["${DEFAULT_REF_FORM}"]\`）。${migrates("この行", "api_keys")}`,
     },
     api_key_env: {
-      removed: `DevHub は API キーを環境変数から読みません。キーを${SECRETS_PAGE}で \`devhub://${DEFAULT_NAMESPACE}/<名前>\` として登録し、\`[claude] api_keys = ["devhub://${DEFAULT_NAMESPACE}/<名前>"]\` に書いてください。`,
+      removed: `DevHub は API キーを環境変数から読みません。キーを${SECRETS_PAGE}で \`${DEFAULT_REF_FORM}\` として登録し、\`[claude] api_keys = ["${DEFAULT_REF_FORM}"]\` に書いてください。`,
     },
   },
 } as const satisfies ConfigTable;

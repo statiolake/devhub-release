@@ -12,13 +12,8 @@ import {
   type Cell,
   type Rows,
   lastCell,
+  type CellRange,
 } from "./terminalSelection.js";
-
-/** A match, both ends inclusive: a wide character whole. */
-export interface FoundAt {
-  readonly start: Cell;
-  readonly end: Cell;
-}
 
 /** The matches on the line drawn on rows `top`…`bottom`, in order. */
 export function foundOnLine(
@@ -27,7 +22,7 @@ export function foundOnLine(
   bottom: number,
   query: string,
   options: FindOptions,
-): FoundAt[] {
+): CellRange[] {
   let text = "";
   /** For each row: where its text begins in the line's. */
   const begins: number[] = [];
@@ -48,7 +43,7 @@ export function foundOnLine(
     }
     return { x: rows.width - 1, y: top + row };
   };
-  const found: FoundAt[] = [];
+  const found: CellRange[] = [];
   for (
     let at = nextMatch(folded, wanted, options.word, 0);
     at >= 0;
@@ -67,9 +62,9 @@ export function foundOnRows(
   rows: Rows,
   query: string,
   options: FindOptions,
-): FoundAt[] {
+): CellRange[] {
   if (query === "") return [];
-  const found: FoundAt[] = [];
+  const found: CellRange[] = [];
   for (let top = 0; top < rows.height; ) {
     const bottom = lineBottom(rows, top);
     found.push(...foundOnLine(rows, top, bottom, query, options));

@@ -42,7 +42,7 @@ export function withEnvironment(
 }
 
 /** What a session is told of its role and subject in (`orchestrator/sessionContext.ts`). */
-const CONTEXT_VARIABLE = "DEVHUB_CONTEXT";
+export const CONTEXT_VARIABLE = "DEVHUB_CONTEXT";
 
 /** `command` with `DEVHUB_CONTEXT` set to `context`, when there is one. */
 export function withContext(

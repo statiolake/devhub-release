@@ -3,8 +3,12 @@
  * call does.
  */
 
+import { callTitleText } from "../../../../model/conversation.js";
 import { describe, expect, it } from "vitest";
 import { claudeToolTitle } from "./tools.js";
+
+const titleOf = (...call: Parameters<typeof claudeToolTitle>): string =>
+	callTitleText(claudeToolTitle(...call));
 
 describe("a tool call's title", () => {
 	it.each([
@@ -50,39 +54,39 @@ describe("a tool call's title", () => {
 		["ListAgents", {}, "ListAgents"],
 		["ExitPlanMode", { plan: "# A plan" }, "計画"],
 	])("names %s by what it does", (name, input, title) => {
-		expect(claudeToolTitle(name, input)).toBe(title);
+		expect(titleOf(name, input)).toBe(title);
 	});
 
 	it("names an MCP tool by its server and tool, and its most telling argument", () => {
 		expect(
-			claudeToolTitle("mcp__claude-in-chrome__computer", {
+			titleOf("mcp__claude-in-chrome__computer", {
 				action: "screenshot",
 				tabId: 3,
 			}),
 		).toBe("claude-in-chrome · computer: screenshot");
 		expect(
-			claudeToolTitle("mcp__playwright__browser_navigate", {
+			titleOf("mcp__playwright__browser_navigate", {
 				url: "https://example.com",
 			}),
 		).toBe("playwright · browser_navigate: https://example.com");
-		expect(claudeToolTitle("mcp__srv__ping", { tabId: 3 })).toBe("srv · ping");
+		expect(titleOf("mcp__srv__ping", { tabId: 3 })).toBe("srv · ping");
 	});
 
 	it("falls back to the most telling argument of a tool it has no word for, else the first worded one", () => {
-		expect(claudeToolTitle("Frobnicate", { level: 3, path: "a/b" })).toBe(
+		expect(titleOf("Frobnicate", { level: 3, path: "a/b" })).toBe(
 			"Frobnicate: a/b",
 		);
-		expect(claudeToolTitle("Frobnicate", { level: 3, flavour: "mint" })).toBe(
+		expect(titleOf("Frobnicate", { level: 3, flavour: "mint" })).toBe(
 			"Frobnicate: mint",
 		);
-		expect(claudeToolTitle("Frobnicate", { level: 3 })).toBe("Frobnicate");
+		expect(titleOf("Frobnicate", { level: 3 })).toBe("Frobnicate");
 	});
 });
 
 describe("a TodoWrite call's title", () => {
 	it("says how far the plan has come", () => {
 		expect(
-			claudeToolTitle("TodoWrite", {
+			titleOf("TodoWrite", {
 				todos: [
 					{ content: "a", status: "completed" },
 					{ content: "b", status: "pending" },

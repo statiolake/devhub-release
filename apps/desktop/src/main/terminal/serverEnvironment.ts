@@ -5,7 +5,8 @@
  */
 
 import { PTY_SESSION_TARGET } from "../pty/tmux/names.js";
-import { tmuxArgument, tmuxConfigWord } from "./tmuxWords.js";
+import { quoteWord } from "../pty/tmux/tmuxControl.js";
+import { tmuxArgument } from "./tmuxWords.js";
 
 /** How much history every PTY of a server keeps, those that are open too. */
 export function historyLimitArgs(lines: number): readonly string[] {
@@ -65,13 +66,13 @@ export function serverEnvironmentSource(
 	const removed = [...new Set(present)]
 		.filter((name) => !Object.hasOwn(environment, name))
 		.sort()
-		.map((name) => `set-environment -gu ${tmuxConfigWord(name)}\n`);
+		.map((name) => `set-environment -gu ${quoteWord(name)}\n`);
 	const set = Object.keys(environment)
 		.filter((name) => name.length > 0)
 		.sort()
 		.map(
 			(name) =>
-				`set-environment -g ${tmuxConfigWord(name)} ${tmuxConfigWord(environment[name] ?? "")}\n`,
+				`set-environment -g ${quoteWord(name)} ${quoteWord(environment[name] ?? "")}\n`,
 		);
 	return [...removed, ...set].join("");
 }
@@ -85,7 +86,7 @@ export function sessionEnvironmentSource(names: readonly string[]): string {
 		.sort()
 		.map(
 			(name) =>
-				`set-environment -t ${tmuxConfigWord(PTY_SESSION_TARGET)} -u ${tmuxConfigWord(name)}\n`,
+				`set-environment -t ${quoteWord(PTY_SESSION_TARGET)} -u ${quoteWord(name)}\n`,
 		)
 		.join("");
 }

@@ -14,30 +14,30 @@ import { controlSocketPath } from "../cli/protocol.js";
 import { runtimeById } from "../runtime/registry.js";
 import { remoteProfileTag } from "../runtime/profileTag.js";
 import type { TerminalRuntimes } from "../terminal/terminalRuntimes.js";
+import { closedOnceReached } from "./cleanupDeadline.js";
 import type { Notices } from "./notices.js";
 import type { StateBesidesModel } from "./savedState.js";
-import { SessionSweeper } from "./sessionSweep.js";
-import type { SweepAccounting } from "../terminal/sessionAccounting.js";
+import { SessionSweeper, type SessionSweepWorld } from "./sessionSweep.js";
+import { strayCommands, strayName } from "../terminal/sessionAccounting.js";
 import { workspaceMachines } from "./workspaceMachines.js";
 
 /** What the sweep is made of. */
-export interface SweeperParts {
+export interface SweeperParts extends Pick<SessionSweepWorld, "accounted"> {
 	readonly userDataPath: string;
 	/** Each machine's terminal adapter. */
 	readonly terminals: TerminalRuntimes;
 	readonly model: () => AppModel;
-	/** What the state names: nothing of that is closed. */
-	readonly accounted: () => SweepAccounting;
 	/** The machines a session may be left on (`session_machines`). */
 	readonly saved: StateBesidesModel;
 	readonly notices: Notices;
+	/** Why other machines are not swept in this run (`DevhubOwner.doubted`): always said, never left out. */
+	readonly doubted: SessionSweepWorld["doubted"];
 }
 
 export function wireSweeper(parts: SweeperParts): SessionSweeper {
 	const { userDataPath, terminals, model, accounted, saved, notices } = parts;
 	return new SessionSweeper({
-		adapterFor: async (machine) =>
-			(await terminals.for(runtimeById(machine))).owned,
+		adapterFor: async (machine) => (await terminals.for(machine)).owned,
 		opensQuietly: (machine) => runtimeById(machine).openQuietly(),
 		hostFilesFor: (machine) =>
 			agentHostFiles(
@@ -45,12 +45,25 @@ export function wireSweeper(parts: SweeperParts): SessionSweeper {
 				remoteProfileTag(controlSocketPath(userDataPath)),
 			),
 		accounted,
+		doubted: parts.doubted,
 		workspaceMachines: () => workspaceMachines(model()),
 		remembered: () => saved.current.session_machines,
 		forget: (machine) => {
 			saved.changeNow("session_machines", (was) =>
 				was.filter((remembered) => remembered !== machine),
 			);
+		},
+		leftSockets: (machine) =>
+			(saved.current.tmux.left ?? []).flatMap((one) =>
+				one.machine === machine ? [one.socket_name] : [],
+			),
+		socketEmptied: (machine, socket) => {
+			saved.changeNow("tmux", ({ left = [], ...tmux }) => {
+				const remain = left.filter(
+					(one) => one.machine !== machine || one.socket_name !== socket,
+				);
+				return remain.length === 0 ? tmux : { ...tmux, left: remain };
+			});
 		},
 		// Another DevHub's sessions (a second Mac on the host, another
 		// profile) are its own business: said on the log. One from before
@@ -59,17 +72,18 @@ export function wireSweeper(parts: SweeperParts): SessionSweeper {
 		strays: (machine, sessions, personCommand) => {
 			if (sessions.length > 0)
 				console.info(
-					`[devhub] sweep: ${machine}: left running ${String(sessions.length)} session(s) this DevHub did not make and does not name: ${sessions.map((one) => `${one.record.sessionName} (${one.owner === undefined ? "from before owners" : `owner ${one.owner}`})`).join(", ")}`,
+					`[devhub] sweep: ${machine}: left running ${String(sessions.length)} session(s) this DevHub did not make and does not name: ${sessions.map((one) => `${strayName(one.record)} (${one.owner === undefined ? "from before owners" : `owner ${one.owner}`})`).join(", ")}`,
 				);
 			const leftovers = sessions.filter((one) => one.owner === undefined);
 			if (leftovers.length === 0) notices.resolve(`strays:${machine}`);
 			else {
 				// Which sessions, and how to look at one or end it from a
 				// terminal, are the technical detail: not a sentence.
-				const names = leftovers.map((one) => one.record.sessionName);
-				const first = `=${names[0]!}`;
+				const names = leftovers.map((one) => strayName(one.record));
+				const [look, end] = strayCommands(leftovers[0]!.record);
 				notices.report({
 					key: `strays:${machine}`,
+					kind: "strays",
 					// A fact to know: nothing failed.
 					level: "info",
 					summary: `${machineCalled(namesOfMachine(machine), "に、")}どのワークスペースにも属さない以前のセッションが ${String(leftovers.length)} 個残っています。`,
@@ -77,8 +91,8 @@ export function wireSweeper(parts: SweeperParts): SessionSweeper {
 						"中で動いているものがあるかもしれないため、DevHub は閉じません。不要なら、そのマシンのターミナルで終了してください。",
 					technical: [
 						names.join(", "),
-						personCommand(["attach-session", "-t", first]),
-						personCommand(["kill-session", "-t", first]),
+						personCommand(look),
+						personCommand(end),
 					].join("\n"),
 				});
 			}
@@ -87,8 +101,11 @@ export function wireSweeper(parts: SweeperParts): SessionSweeper {
 		// finishes: a host that stays away is said once, not per try.
 		postponed: (machine, reason) => {
 			notices.stands(`sweep:${machine}`, reason, {
+				kind: "sweep",
 				summary: `${machineCalled(namesOfMachine(machine), "に接続")}できないため、不要になったセッションを閉じられませんでした。`,
-				detail: `${machineCalled(namesOfMachine(machine), "に次")}に接続できたときに、DevHub が閉じます。`,
+				detail: closedOnceReached(
+					`${machineCalled(namesOfMachine(machine), "に次")}に`,
+				),
 			});
 		},
 	});

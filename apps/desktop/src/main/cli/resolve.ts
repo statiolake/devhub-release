@@ -17,7 +17,11 @@
 
 import { nearestHolding } from "../../model/pathWithin.js";
 import { expandHome } from "../../model/homePath.js";
-import { joinPath } from "../../model/pathNames.js";
+import { wholePath } from "../../model/pathNames.js";
+
+/** What a command that needs a Workspace says when run outside every one. */
+export const OPEN_THE_FOLDER =
+	"先に 'devhub <folder>' でフォルダを開いてください。";
 
 /** A path that has already been expanded, made absolute and realpath'd. */
 export type CanonicalPath = string;
@@ -56,6 +60,5 @@ export function workspaceRootFor(
  * (`ExpandPath`, `cli/devhub.go`); `cli/testdata/paths.jsonl` holds it to this.
  */
 export function expandPath(raw: string, cwd: string, home: string): string {
-	const expanded = expandHome(raw, home);
-	return expanded.startsWith("/") ? expanded : joinPath(cwd, expanded);
+	return wholePath(cwd, expandHome(raw, home));
 }

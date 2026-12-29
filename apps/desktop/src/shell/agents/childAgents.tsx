@@ -26,7 +26,13 @@ import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
 import type { AgentFailureNotice } from "../../model/agentFailureNotice";
 import { entryId, WORK_STATE_WORDS } from "../../model/conversation";
 import { agentStatusWord, type AgentStatus } from "../../model/agentStatus";
-import { forkWaitSaid, type Fork } from "../../model/forkWait";
+import {
+  agentOfFork,
+  type FailedFork,
+  forkWaitSaid,
+  type Fork,
+  type QueuedFork,
+} from "../../model/forkWait";
 import { ownMark } from "../components/sidebar/status";
 import { workMark, type SaidStatus } from "../components/StatusMark";
 import {
@@ -57,11 +63,16 @@ export interface ConversationAgent
     | "apiAsk"
     | "credentialQuestions"
   > {
-  /** The CLI's name. */
+  /** The CLI's name, for what `/resume` says about its sessions. */
   readonly cli: string;
+  /** It has not started; undefined: it has. The same object while it says the same. */
   readonly notStarted: NotStarted | undefined;
-  /** Its failure, as its page's notice says it. */
+  /** Its failure, as its page's notice says it. The same object while it says the same. */
   readonly notice: AgentFailureNotice | undefined;
+  /**
+   * Its Workspace is on this Mac, so a link to an HTML file it writes also
+   * opens in a browser (`model/fileOpeners.ts`); on another machine, not.
+   */
   readonly filesHere: boolean;
 }
 
@@ -73,7 +84,7 @@ export interface ConversationAgent
  */
 export interface ShownAgent
   extends ConversationAgent,
-    Pick<AgentWire, "drawn" | "standing" | "launch"> {
+    Pick<AgentWire, "drawn" | "standing" | "launch" | "failure"> {
   /** Its name, what it names said by its title. */
   readonly title: string;
   /** Its delivery failed: it is here to be read, until somebody acts on it. */
@@ -109,7 +120,7 @@ export function shownIn(
   if (agents.length === 0 && forks.length === 0) return undefined;
   return {
     agents: agents.map((agent) => {
-      const fork = forks.find((one) => one.agentId === agent.id);
+      const fork = forks.find((one) => agentOfFork(one) === agent.id);
       return {
         agent: {
           ...agent,
@@ -120,7 +131,7 @@ export function shownIn(
       };
     }),
     deliveries: forks
-      .filter((fork) => !agents.some((one) => one.id === fork.agentId))
+      .filter((fork) => !agents.some((one) => one.id === agentOfFork(fork)))
       .map((fork) => ({ ...fork, label: refText(fork.label, titles) })),
   };
 }
@@ -157,6 +168,7 @@ export function childAgent(
   // Nothing of it is unread: its parent says what is to be seen.
   const own = ownMark({
     launch: agent.launch,
+    failure: agent.failure,
     drawn: { status, unread: undefined },
   });
   const asking =
@@ -182,7 +194,7 @@ export function childAgent(
 }
 
 /** What a delivery that failed, or waits, can be told: where Stop would be. */
-function deliveryActs(fork: Fork): BackgroundRow["acts"] {
+function deliveryActs(fork: QueuedFork | FailedFork): BackgroundRow["acts"] {
   const drop = {
     label: "取り消し",
     tip:
@@ -214,15 +226,21 @@ export function childRow(
     title: child.spawns.label,
     kind:
       child.note ??
-      (failed ? child.mark.word : (fork?.activity ?? TASK_KINDS.subagent.word)),
+      (failed
+        ? child.mark.word
+        : ((fork?.state === "working" ? fork.activity : undefined) ??
+          TASK_KINDS.subagent.word)),
     phase: failed ? ("failed" as const) : ("running" as const),
     mark: child.mark,
-    since: fork?.startedAt,
-    until: fork?.endedAt,
+    since:
+      fork === undefined || fork.state === "queued"
+        ? undefined
+        : fork.startedAt,
+    until: fork?.state === "failed" ? fork.endedAt : undefined,
     call: child.id,
   };
   if (fork?.state === "failed")
-    return { ...line, detail: fork.failure?.shown, acts: deliveryActs(fork) };
+    return { ...line, detail: fork.failure.shown, acts: deliveryActs(fork) };
   const refused = whyNotStopped(agent);
   return {
     ...line,
@@ -252,10 +270,7 @@ export function deliveryRow(fork: Fork, leader: AgentId): BackgroundRow {
         phase: "queued",
         mark: { status: "idle", word: PHASE_WORDS.queued },
         since: fork.queuedAt,
-        detail:
-          fork.held === undefined
-            ? undefined
-            : forkWaitSaid(fork.held, Date.now()),
+        detail: forkWaitSaid(fork.held, Date.now()),
         acts: deliveryActs(fork),
       };
     case "failed":
@@ -264,26 +279,26 @@ export function deliveryRow(fork: Fork, leader: AgentId): BackgroundRow {
         kind: WORK_STATE_WORDS.failed,
         phase: "failed",
         mark: workMark("failed"),
-        since: fork.startedAt ?? fork.queuedAt,
+        since: fork.startedAt,
         until: fork.endedAt,
-        detail: fork.failure?.shown,
+        detail: fork.failure.shown,
         acts: deliveryActs(fork),
       };
     case "starting":
     case "working":
-    case "done":
       return {
         ...line,
         kind:
-          fork.activity ??
-          (fork.state === "starting" ? "開始中" : WORK_STATE_WORDS.running),
+          fork.state === "starting"
+            ? "開始中"
+            : (fork.activity ?? WORK_STATE_WORDS.running),
         phase: "running",
         mark: workMark("running"),
         since: fork.startedAt,
         stop: {
           stoppable: {
             reason:
-              fork.agentId === leader
+              fork.state === "working" && fork.agentId === leader
                 ? "メインリーダー自身のターンです。入力欄の停止ボタンで停止します。"
                 : NOT_STARTED_YET,
           },

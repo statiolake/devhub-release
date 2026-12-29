@@ -48,7 +48,7 @@ describe(":marks", () => {
 
   it("filters, and says when none match", () => {
     const v = vim("|a").keys("ma:marks b<CR>");
-    expect(text(v)).toBe('E283: "b" に当たるマークがありません');
+    expect(text(v)).toBe('"b" に当たるマークがありません');
     expect(v.engine.lastFailed).toBe(true);
   });
 });
@@ -68,9 +68,22 @@ describe(":mark and :k", () => {
     vim("|a\nb\nc").keys(":k a<CR>jj'add").is("|b\nc");
   });
 
-  it("a bad name", () => {
+  it("a bad name is told the signs, each of which it takes", () => {
     const v = vim("|a").keys(":k 1<CR>");
-    expect(text(v)).toContain("E191");
+    expect(v.engine.message?.code).toBe("E191");
+    const signs = /英字 1 文字か、(.+) のどれか/u
+      .exec(v.engine.message?.text ?? "")?.[1]
+      ?.split(" ");
+    expect(signs).toEqual(expect.arrayContaining(["'", "`", "[", "<"]));
+    for (const sign of signs ?? [])
+      expect(
+        vim("|a").keys(`:mark ${sign}<CR>`).engine.message,
+      ).toBeUndefined();
+    for (const kept of [".", "^"]) {
+      expect(signs).not.toContain(kept);
+      const refused = vim("|a").keys(`:mark ${kept}<CR>`);
+      expect(refused.engine.message?.code).toBe("E191");
+    }
   });
 
   it("each is one mark: the last line of the range", () => {
@@ -108,6 +121,6 @@ describe(":@", () => {
   it("an empty register fails", () => {
     const v = vim("|a\nb").keys(":@z<CR>");
     expect(v.engine.lastFailed).toBe(true);
-    expect(text(v)).toContain("E748");
+    expect(v.engine.message?.code).toBe("E748");
   });
 });

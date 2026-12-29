@@ -41,9 +41,12 @@ const behind = new Set<FileBehind>();
 const unwritten = new Map<string, Unwritten>();
 let retry: ReturnType<typeof setTimeout> | undefined;
 
+const logUnwritten = (path: string, why: string): void => {
+	console.error(`[devhub] could not write ${path}: ${why}`);
+};
+
 const onTheLog: UnwrittenListener = (files) => {
-	for (const [path, { reason: why }] of files)
-		console.error(`[devhub] could not write ${path}: ${why}`);
+	for (const [path, { reason: why }] of files) logUnwritten(path, why);
 };
 
 let tell: UnwrittenListener = onTheLog;
@@ -93,7 +96,7 @@ export function couldNotWrite(
  */
 export function flushUnwrittenFiles(
 	failed: (path: string, error: unknown) => void = (path, error) => {
-		console.error(`[devhub] could not write ${path}: ${failureText(error)}`);
+		logUnwritten(path, failureText(error));
 	},
 ): void {
 	for (const file of [...behind]) {

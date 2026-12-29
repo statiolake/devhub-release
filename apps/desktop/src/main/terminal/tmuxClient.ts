@@ -14,7 +14,6 @@ import type {
 } from "../runtime/runtime.js";
 import {
 	MAX_OUTPUT_BYTES,
-	MAX_STDERR_BYTES,
 	definedEnvironment,
 	shapeFailure,
 	type OperationDeadline,
@@ -28,7 +27,8 @@ import {
 	isTimedOut,
 } from "./ports.js";
 import { notNested, terminalEnvironment } from "./pty.js";
-import { programWhy } from "../../model/programSaid.js";
+import { cutTo } from "../../model/cutText.js";
+import { programWhy, STDERR_KEPT } from "../../model/programSaid.js";
 import { shellQuoteArgv } from "../../model/shellQuote.js";
 import { limitLength } from "../../model/amounts.js";
 
@@ -72,7 +72,7 @@ const MAX_STDERR_LINE = 200;
  */
 const TMUX_LIMITS: ExecLimits = {
 	stdoutBytes: MAX_OUTPUT_BYTES,
-	stderrBytes: MAX_STDERR_BYTES,
+	stderrBytes: STDERR_KEPT,
 	overflow: {
 		kind: "fail",
 		failure: () => shapeFailure("more output than DevHub will read"),
@@ -95,7 +95,7 @@ export function tmuxSubcommand(args: readonly string[]): string {
 
 /** The refusal a non-zero exit of this subcommand raises. */
 function tmuxRefusal(subcommand: string, stderr: Buffer): PortFailure {
-	const said = programWhy(stderr).slice(0, MAX_STDERR_LINE);
+	const said = cutTo(programWhy(stderr), MAX_STDERR_LINE);
 	return portFailure("failed", {
 		reason:
 			said === ""

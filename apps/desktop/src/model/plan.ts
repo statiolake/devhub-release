@@ -20,7 +20,7 @@
  * does.
  *
  * **Weights.** A task's estimate is S, M or L — `ESTIMATE_UNITS` units,
- * M (1 unit) when none is given — and one unit is `UNIT_MS` of an agent's
+ * M (1 unit) when none is given — and one unit is `ESTIMATE_UNIT_MS` of an agent's
  * work. A time gate weighs its real time: the time left until it opens.
  * Other gates weigh nothing: what they wait for is not work of the plan,
  * and how long it may take is their *expected* time (`expectAt`), which
@@ -81,15 +81,14 @@
  * Pure: no clock (every reading is handed `now`), no I/O.
  */
 
-import { earliest, nextAfter } from "./clockTime.js";
+import { STEP_UNDECIDED } from "./wait.js";
+import { nextAfter } from "./clockTime.js";
 import { byName } from "./nameOrder.js";
 import {
   taskMark,
   gateMark,
-  gateId,
   type GateId,
   type TaskId,
-  taskId,
   parseTaskId,
   parseGateId,
   type EscalationId,
@@ -103,23 +102,50 @@ import {
   type Satisfier,
 } from "./gateTerms.js";
 import type { CardsState } from "./cardTree.js";
+import type { GitHubItemId } from "./github.js";
 import { Refusal } from "./refusal.js";
 import { timeLength } from "./amounts.js";
 import { isWithin } from "./pathWithin.js";
 import type { Task } from "./tasks.js";
 import { MINUTE_MS, DAY_MS, HOUR_MS } from "./clock.js";
+import { textLength, tooLongWords } from "./textLimits.js";
 
 // --- the pieces ------------------------------------------------------------------
 
-/** `t12` a task, `g3` a gate: a node as the plan names it. */
-export type TaskRef = `t${number}`;
-export type GateRef = `g${number}`;
+/**
+ * A node of the plan: a task or a gate, by its number. There is one object
+ * for each (`taskRef`, `gateRef`), so two are the same node where they are
+ * `===`, in a `Map` and a `Set` too; none leaves main but as its text.
+ */
+export interface TaskRef {
+  readonly kind: "task";
+  readonly id: TaskId;
+}
+export interface GateRef {
+  readonly kind: "gate";
+  readonly id: GateId;
+}
 export type NodeRef = TaskRef | GateRef;
+
+/**
+ * `t12` a task, `g3` a gate: a node as the tasks file, `--json`, the board's
+ * wire and an address say it (`nodeText`), read by `parseNodeRef`. Where it
+ * is only handed on, it is a name and never read apart.
+ */
+export type NodeText = `t${number}` | `g${number}`;
 
 /** An edge: `to` after `from`. */
 export interface PlanEdge {
   readonly from: NodeRef;
   readonly to: NodeRef;
+}
+
+/** An edge as the tasks file keeps it. */
+export function edgeJson(edge: PlanEdge): {
+  readonly from: NodeText;
+  readonly to: NodeText;
+} {
+  return { from: nodeText(edge.from), to: nodeText(edge.to) };
 }
 
 export const ESTIMATES = ["S", "M", "L"] as const;
@@ -134,11 +160,11 @@ export const ESTIMATE_UNITS: Readonly<Record<Estimate, number>> = {
 };
 
 /** One unit of estimated work: two hours of an agent's. */
-export const UNIT_MS = 2 * HOUR_MS;
+export const ESTIMATE_UNIT_MS = 2 * HOUR_MS;
 
 /** What the estimates come to, and what a unit is, as `--estimate` says them. */
 export const ESTIMATE_SIZES = `${Object.values(ESTIMATE_UNITS).join("、")} 単位`;
-export const UNIT_WORDS = `1 単位はエージェントで約 ${timeLength(UNIT_MS)}`;
+export const UNIT_WORDS = `1 単位はエージェントで約 ${timeLength(ESTIMATE_UNIT_MS)}`;
 
 /**
  * How long an open gate is expected to take, by its kind, from when it is
@@ -164,6 +190,28 @@ export interface Deadline {
   readonly escalated?: EscalationId;
 }
 
+/** When a gate is expected to be met, as `--expect` says it. */
+export type GateExpectation =
+  /** So long after it is armed. */
+  | { readonly kind: "within"; readonly ms: number }
+  /** By then, whenever it is armed: ms since the epoch. */
+  | { readonly kind: "by"; readonly at: number };
+
+/** The same as a command line and the tasks file have it: one of two fields. */
+export interface ExpectationFields {
+  readonly expectMs?: number | undefined;
+  readonly expectAt?: number | undefined;
+}
+
+/** When a gate is expected, of its fields; of both, by the absolute one. */
+export function expectationOf({
+  expectMs,
+  expectAt,
+}: ExpectationFields): GateExpectation | undefined {
+  if (expectAt !== undefined) return { kind: "by", at: expectAt };
+  return expectMs === undefined ? undefined : { kind: "within", ms: expectMs };
+}
+
 /** A gate: a node that is not work, and who satisfies it. */
 export interface Gate {
   /** A small number, said `gate=3` (`g3`); never reused. */
@@ -172,10 +220,8 @@ export interface Gate {
   readonly conditions: readonly GateTerm[];
   readonly by: Satisfier;
   readonly note?: string;
-  /** How long it is expected to take once armed (`--expect`), ms. */
-  readonly expectMs?: number;
-  /** Or when it is expected by, absolute (`--expect <datetime>`). */
-  readonly expectAt?: number;
+  /** When it is expected to be met (`--expect`); absent: as its kind (`GATE_EXPECT_MS`). */
+  readonly expect?: GateExpectation;
   readonly createdAt: number;
   /**
    * When its conditions were last given whole (`task gate edit --until`):
@@ -195,14 +241,10 @@ function timesOf({ conditions }: Gate): number[] {
 }
 
 /** A task as the plan reads it. */
-export interface PlanTask
-  extends Pick<
-    Task,
-    "id" | "title" | "estimate" | "deadline" | "scope" | "createdAt"
-  > {
-  /** Its Issues, pull requests and other links (a gate on them is its own). */
-  readonly links?: readonly string[];
-}
+export type PlanTask = Pick<
+  Task,
+  "id" | "title" | "estimate" | "deadline" | "scope" | "createdAt"
+>;
 
 export interface PlanInput {
   readonly tasks: readonly PlanTask[];
@@ -219,9 +261,9 @@ export interface PlanInput {
 /** A task's cards as the plan reads them (`PlanInput.cards`). */
 export interface PlanCards {
   /** Its cards: its Issue and its pull requests, by key. */
-  readonly cardKeys: readonly string[];
+  readonly cardKeys: readonly GitHubItemId[];
   /** Those not read from GitHub yet. */
-  readonly unread: readonly string[];
+  readonly unread: readonly GitHubItemId[];
   readonly state: CardsState;
 }
 
@@ -259,12 +301,26 @@ function refuse(message: string): never {
   throw new PlanError(message);
 }
 
+const taskRefs = new Map<TaskId, TaskRef>();
+const gateRefs = new Map<GateId, GateRef>();
+
 export function taskRef(id: TaskId): TaskRef {
-  return `t${id}`;
+  let ref = taskRefs.get(id);
+  if (ref === undefined)
+    taskRefs.set(id, (ref = Object.freeze({ kind: "task", id })));
+  return ref;
 }
 
 export function gateRef(id: GateId): GateRef {
-  return `g${id}`;
+  let ref = gateRefs.get(id);
+  if (ref === undefined)
+    gateRefs.set(id, (ref = Object.freeze({ kind: "gate", id })));
+  return ref;
+}
+
+/** A node as DevHub writes it. */
+export function nodeText(ref: NodeRef): NodeText {
+  return isTaskRef(ref) ? `t${ref.id}` : `g${ref.id}`;
 }
 
 /** A task (`parseTaskId`: a bare number is one), or a gate as marked (`parseGateId`: `g3`, `gate=3`). */
@@ -276,37 +332,37 @@ export function parseNodeRef(text: string): NodeRef | undefined {
 }
 
 /** Whether `text` is a node as DevHub writes it (`t12`, `g3`), not as one may type it. */
-export function isNodeRef(text: string): text is NodeRef {
-  return parseNodeRef(text) === text;
-}
-
-/** A node's number, whichever it is: a task's or a gate's. */
-export function refId<R extends NodeRef>(
-  ref: R,
-): R extends TaskRef ? TaskId : GateId;
-export function refId(ref: NodeRef): TaskId | GateId {
-  const id = Number(ref.slice(1));
-  return isTaskRef(ref) ? taskId(id) : gateId(id);
+export function isNodeText(text: string): text is NodeText {
+  const ref = parseNodeRef(text);
+  return ref !== undefined && nodeText(ref) === text;
 }
 
 export function isGateRef(ref: NodeRef): ref is GateRef {
-  return !isTaskRef(ref);
+  return ref.kind === "gate";
 }
 
 export function isTaskRef(ref: NodeRef): ref is TaskRef {
-  return ref.startsWith("t");
+  return ref.kind === "task";
 }
 
 /** `%12` or `gate=3`, as a line says it. */
 export function refWords(ref: NodeRef): string {
-  return isTaskRef(ref) ? taskMark(refId(ref)) : gateMark(refId(ref));
+  return isTaskRef(ref) ? taskMark(ref.id) : gateMark(ref.id);
+}
+
+/** `%12 のあとに gate=3`: what an edge orders, as a line says it. */
+export function edgeWords({ from, to }: PlanEdge): string {
+  return `${refWords(from)} のあとに ${refWords(to)}`;
 }
 
 export function estimateMs(estimate: Estimate | undefined): number {
-  return ESTIMATE_UNITS[estimate ?? "M"] * UNIT_MS;
+  return ESTIMATE_UNITS[estimate ?? "M"] * ESTIMATE_UNIT_MS;
 }
 
 // --- scopes ---------------------------------------------------------------------
+
+/** The most characters of one path or area of a scope. */
+const SCOPE_LIMIT = 300;
 
 /**
  * A scope as declared: a path (`apps/desktop/src/main/orchestrator/`,
@@ -323,7 +379,8 @@ export function normalizeScope(text: string): string {
     refuse(
       "スコープにはパスか領域 (apps/desktop/src/main/orchestrator/、docs/orchestrator.md) を書いてください。空にはできません。",
     );
-  if (trimmed.length > 300) refuse("スコープは 300 文字までにしてください。");
+  if (textLength(trimmed) > SCOPE_LIMIT)
+    refuse(tooLongWords("スコープ", SCOPE_LIMIT));
   return trimmed;
 }
 
@@ -462,9 +519,7 @@ export class Plan {
   }
 
   has(ref: NodeRef): boolean {
-    return isTaskRef(ref)
-      ? this.#tasks.has(refId(ref))
-      : this.#gates.has(refId(ref));
+    return isTaskRef(ref) ? this.#tasks.has(ref.id) : this.#gates.has(ref.id);
   }
 
   task(id: TaskId): PlanTask | undefined {
@@ -491,7 +546,7 @@ export class Plan {
   }
 
   title(ref: NodeRef): string {
-    if (isTaskRef(ref)) return this.#tasks.get(refId(ref))?.title ?? "";
+    if (isTaskRef(ref)) return this.#tasks.get(ref.id)?.title ?? "";
     return "";
   }
 
@@ -501,8 +556,7 @@ export class Plan {
    */
   satisfied(ref: NodeRef): boolean {
     return (
-      !this.has(ref) ||
-      (isGateRef(ref) && this.selfHeld(refId(ref)) !== undefined)
+      !this.has(ref) || (isGateRef(ref) && this.selfHeld(ref.id) !== undefined)
     );
   }
 
@@ -529,18 +583,20 @@ export class Plan {
     for (const after of this.succs(ref)) {
       if (!isTaskRef(after)) continue;
       const own = [after, ...this.descendants(after)].filter(isTaskRef);
-      const ids = new Set(own.map(refId));
+      const ids = new Set(own.map((ref) => ref.id));
       if (gate.by.kind === "task" && ids.has(gate.by.task))
-        return gate.by.task === refId(after)
+        return gate.by.task === after.id
           ? `満たす者 (--by ${taskMark(gate.by.task)}) が、ゲートが止めるタスクそのものです`
-          : `満たす者 (--by ${taskMark(gate.by.task)}) が、ゲートが止めるタスク (${taskMark(refId(after))}) の後にあります`;
+          : `満たす者 (--by ${taskMark(gate.by.task)}) が、ゲートが止めるタスク (${taskMark(after.id)}) の後にあります`;
     }
     return undefined;
   }
 
   /** The tasks that wait at gate `id`. */
   heldBy(id: GateId): readonly TaskId[] {
-    return this.succs(gateRef(id)).filter(isTaskRef).map(refId);
+    return this.succs(gateRef(id))
+      .filter(isTaskRef)
+      .map((ref) => ref.id);
   }
 
   /**
@@ -611,7 +667,7 @@ export class Plan {
         );
       case "undecided":
         return no(
-          `${ref} のワークフローの工程が決まっていません (ステップ未確定)。止まっているとは言えないので、先に工程を決めてください (task workflow enter)`,
+          `${ref} のワークフローの工程が決まっていません (${STEP_UNDECIDED})。止まっているとは言えないので、先に工程を決めてください (task workflow enter)`,
         );
       case "held":
         return no(
@@ -639,7 +695,7 @@ export class Plan {
     for (let one = todo.pop(); one !== undefined; one = todo.pop()) {
       const next: NodeRef[] = [...this.pending(one)];
       if (!isTaskRef(one)) {
-        const other = this.#gates.get(refId(one));
+        const other = this.#gates.get(one.id);
         if (
           other !== undefined &&
           other.id !== gate.id &&
@@ -649,8 +705,8 @@ export class Plan {
       }
       for (const ref of next) {
         if (ref === gateRef(gate.id)) continue;
-        if (isTaskRef(ref) && want.has(refId(ref)))
-          return `満たす者 (--by ${taskMark(gate.by.task)}) 自身が、ゲートが止める ${taskMark(refId(ref))} を待っています。これでは誰も満たせません`;
+        if (isTaskRef(ref) && want.has(ref.id))
+          return `満たす者 (--by ${taskMark(gate.by.task)}) 自身が、ゲートが止める ${taskMark(ref.id)} を待っています。これでは誰も満たせません`;
         if (!seen.has(ref)) {
           seen.add(ref);
           todo.push(ref);
@@ -664,7 +720,7 @@ export class Plan {
   words(ref: NodeRef): string {
     return isTaskRef(ref)
       ? refWords(ref)
-      : `${refWords(ref)} ${termsWords(this.gate(refId(ref))?.conditions ?? [])}`;
+      : `${refWords(ref)} ${termsWords(this.gate(ref.id)?.conditions ?? [])}`;
   }
 
   /** Its predecessors not satisfied yet. */
@@ -693,8 +749,10 @@ export class Plan {
     const gate = this.#gates.get(id);
     const armed = this.armedAt(id);
     if (gate === undefined || armed === undefined) return undefined;
-    if (gate.expectAt !== undefined) return gate.expectAt;
-    if (gate.expectMs !== undefined) return armed + gate.expectMs;
+    if (gate.expect !== undefined)
+      return gate.expect.kind === "by"
+        ? gate.expect.at
+        : armed + gate.expect.ms;
     const times = timesOf(gate);
     if (times.length === gate.conditions.length)
       return Math.max(armed, Math.min(...times)) + GATE_EXPECT_MS.timeGrace;
@@ -739,9 +797,9 @@ export class Plan {
     const times: number[] = [];
     for (const gate of this.#gates.values()) {
       const due = this.checkDueAt(gate.id);
-      if (due !== undefined && due > now) times.push(due);
+      if (due !== undefined) times.push(due);
     }
-    return earliest(times);
+    return nextAfter(now, times);
   }
 
   /** A path `from ⇝ to` along the edges, or undefined. */
@@ -804,15 +862,14 @@ export class Plan {
   /** A node's own weight in the forward pass: a task's estimate; a gate's nothing. */
   #duration(ref: NodeRef): number {
     if (this.satisfied(ref)) return 0;
-    if (isTaskRef(ref))
-      return estimateMs(this.#tasks.get(refId(ref))?.estimate);
+    if (isTaskRef(ref)) return estimateMs(this.#tasks.get(ref.id)?.estimate);
     return 0;
   }
 
   /** The time gate's opening, when every condition of it is a time. */
   #opensAt(ref: NodeRef): number | undefined {
     if (isTaskRef(ref) || this.satisfied(ref)) return undefined;
-    const gate = this.#gates.get(refId(ref));
+    const gate = this.#gates.get(ref.id);
     if (gate === undefined) return undefined;
     const times = timesOf(gate);
     // Any of: a gate that also waits on something else may open sooner.
@@ -1050,11 +1107,11 @@ export class Plan {
     }
     const out: StalledRoot[] = [];
     for (const [ref, waiters] of roots) {
-      const expect = this.expectAt(refId(ref));
+      const expect = this.expectAt(ref.id);
       if (expect === undefined || now < expect) continue;
       out.push({ ref, blocks: [...waiters].sort((a, b) => a - b) });
     }
-    return out.sort((a, b) => byName(a.ref, b.ref));
+    return out.sort((a, b) => byName(nodeText(a.ref), nodeText(b.ref)));
   }
 
   /** When the next open gate becomes stalled, if any will without anything moving. */
@@ -1073,9 +1130,9 @@ export class Plan {
     const times: number[] = [];
     for (const gate of this.#gates.values()) {
       if (this.gateState(gate.id) !== "open") continue;
-      times.push(...timesOf(gate).filter((at) => at > now));
+      times.push(...timesOf(gate));
     }
-    return earliest(times);
+    return nextAfter(now, times);
   }
 
   // --- scopes ------------------------------------------------------------------------
@@ -1105,8 +1162,8 @@ export class Plan {
 
 /** Refuse an edge that names a node not there, or closes a cycle. */
 export function checkEdge(plan: Plan, from: NodeRef, to: NodeRef): void {
-  if (!plan.has(from)) refuse(`${refWords(from)} は計画にありません。`);
-  if (!plan.has(to)) refuse(`${refWords(to)} は計画にありません。`);
+  for (const ref of [from, to])
+    if (!plan.has(ref)) refuse(`${refWords(ref)} は計画にありません。`);
   const cycle = plan.cycleIf(from, to);
   if (cycle !== undefined)
     refuse(

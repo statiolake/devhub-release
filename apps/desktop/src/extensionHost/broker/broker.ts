@@ -47,6 +47,7 @@ import {
   type PartStateWire,
   PART_CALL_TIMEOUT_MS,
   partKey,
+  type PlacedPart,
 } from "../../ipc/extensionBroker.js";
 import {
   isOpen,
@@ -72,6 +73,7 @@ import {
   rolesOf,
   partsForEvent,
   type ActivationEvent,
+  type ExtensionManifest,
   type PartManifest,
 } from "../../model/extensions/manifest.js";
 import {
@@ -102,14 +104,11 @@ import { BrokerLanguages } from "./languages.js";
 import { BrokerEditor } from "./editor.js";
 import { BrokerServices } from "./services.js";
 import { BrokerFrames } from "./frames.js";
-import type { PlacedPart, OpenWorkspace } from "../../ipc/extensionBroker.js";
-import { placedPartKey } from "./placedPart.js";
+import type { OpenWorkspaceInfo } from "../../ipc/extensionBroker.js";
+import { placedPartKey, placedPartOf } from "./placedPart.js";
 
-interface AttachedHost {
-  readonly kind: "host";
+interface AttachedHost extends Extract<HostPeer, { readonly kind: "host" }> {
   readonly rpc: RpcPeer;
-  readonly workspace: WorkspaceId;
-  readonly roles: readonly PartRole[];
   readonly place: HostPlaceWire;
   /** `extension\0role` of each part the broker started on this port. */
   readonly started: Set<string>;
@@ -118,7 +117,7 @@ interface AttachedHost {
 interface UiPartConnection {
   readonly kind: "uiPart";
   readonly rpc: RpcPeer;
-  readonly extension: string;
+  readonly repository: string;
   /** Why the runner ended its Worker (`part/exited`), before the port closed. */
   exited: string | undefined;
 }
@@ -144,7 +143,7 @@ interface Instance extends PlacedPart {
 /** The Workspace whose host a part runs on: every part's but a `ui` part's. */
 function hostedIn({ role, repository, workspace }: PlacedPart): WorkspaceId {
   if (workspace === null)
-    throw new Error(`the ${role} part of ${repository} is of no Workspace`);
+    throw new Error(`${partOf(role, repository)} is of no Workspace`);
   return workspace;
 }
 
@@ -152,6 +151,16 @@ export interface BrokerOptions {
   readonly now: () => number;
   /** A line of the UI host's own log. */
   readonly log: (level: HostLogLevel, text: string) => void;
+}
+
+/** The part `role` of `manifest`, or the refusal that it has none. */
+function rolePart(
+  { name, parts }: ExtensionManifest,
+  role: PartRole,
+): PartManifest {
+  const part = parts[role];
+  if (part === undefined) throw refused(`${name} has no ${role} part`);
+  return part;
 }
 
 /** A part in its place, as the log names it. */
@@ -200,10 +209,7 @@ export class Broker {
   /** The Workspace a `ui` part's `part(role)` reaches: the last page that activated it. */
   readonly #lastWorkspace = new Map<string, WorkspaceId>();
   /** The parts that were refused because their folder is not trusted (`#start`), until it is (`trustChanged`). */
-  readonly #waitForTrust = new Map<
-    string,
-    Pick<Instance, "repository" | "role" | "workspace">
-  >();
+  readonly #waitForTrust = new Map<string, PlacedPart>();
   /**
    * The languages each Workspace's Editor page has had a buffer of
    * (`language:<id>`): a `machine` or `toolchain` part such an event
@@ -222,11 +228,16 @@ export class Broker {
   #main: RpcPeer | undefined;
   /**
    * The Workspaces inactive (`broker/suspend`): the
-   * parts stopped, started again by `broker/resume`.
+   * parts stopped, started again by `broker/resume`; `resuming` once that has
+   * come, while they are still stopping.
    */
   readonly #suspended = new Map<
     WorkspaceId,
-    { parts: readonly Instance[]; stopping: Promise<unknown> }
+    {
+      readonly parts: readonly Instance[];
+      readonly stopping: Promise<unknown>;
+      resuming: boolean;
+    }
   >();
   #configured!: () => void;
   readonly #ready = new Promise<void>((resolve) => {
@@ -243,7 +254,7 @@ export class Broker {
       publish: (...args) => subscriptions.publish(...args),
       subscriptionsOf: (...args) => subscriptions.subscriptionsOf(...args),
     };
-    const workspace = (id: WorkspaceId): Promise<OpenWorkspace> =>
+    const workspace = (id: WorkspaceId): Promise<OpenWorkspaceInfo> =>
       this.#mainPeer().request(
         "ext/workspace",
         { workspace: id },
@@ -270,7 +281,7 @@ export class Broker {
       extension: (repository) => this.#extension(repository),
       openUi: async (repository, workspace) => {
         await this.#ready;
-        await this.#ensureFor(repository, "ui", workspace);
+        await this.#ensureFor({ repository, role: "ui" }, workspace);
       },
       workspace,
       showPage: async (caller, workspace) => {
@@ -290,10 +301,10 @@ export class Broker {
       main: (params) =>
         this.#mainPeer().request("ext/service", params, PART_CALL_TIMEOUT_MS),
       workspaceOf: (caller) => this.#workspaceOf(caller),
-      reach: (caller) =>
-        caller.workspace !== null
-          ? [caller.workspace]
-          : this.#pagesOf.workspacesOf(caller.extension.repository),
+      reach: ({ repository, workspace }) =>
+        workspace !== null
+          ? [workspace]
+          : this.#pagesOf.workspacesOf(repository),
       authorize: (caller, member) => this.authorize(caller, member),
       workspace,
       paneLine: (words) =>
@@ -328,18 +339,16 @@ export class Broker {
       ready: this.#ready,
       extensions: () => this.#extensions.values(),
       extension: (repository) => this.#extension(repository),
-      start: async (repository, role, workspace) => {
-        await this.#ensureFor(repository, role, workspace);
+      start: async (part, workspace) => {
+        await this.#ensureFor(part, workspace);
       },
     });
     this.#languagesOf = new BrokerLanguages({
       ...held,
       hostServing: (role, workspace) => this.#hostServing(role, workspace)?.rpc,
-      hostOf: (repository, role, workspace) =>
-        this.#hostOf(repository, role, workspace),
+      hostOf: (part) => this.#hostOf(part),
       extension: (repository) => this.#extensions.get(repository),
-      ensure: (repository, role, workspace) =>
-        this.#ensure(repository, role, workspace),
+      ensure: (part) => this.#ensure(part),
     });
   }
 
@@ -353,13 +362,9 @@ export class Broker {
     );
   }
 
-  #hostOf(
-    repository: string,
-    role: PartRole,
-    workspace: WorkspaceId,
-  ): RpcPeer | undefined {
+  #hostOf(part: PlacedPart): RpcPeer | undefined {
     return [...this.#hosts].find(
-      (host) => host.workspace === workspace && runs(host, repository, role),
+      (host) => host.workspace === part.workspace && runs(host, part),
     )?.rpc;
   }
 
@@ -373,9 +378,7 @@ export class Broker {
     return this.#mainPeer().request(
       "ext/service",
       {
-        repository: caller.extension.repository,
-        role: caller.role,
-        workspace: caller.workspace,
+        ...placedPartOf(caller),
         reach,
         member,
         args,
@@ -418,7 +421,7 @@ export class Broker {
         this.attachSide(rpc, peer.workspace);
         return;
       case "uiPart":
-        this.attachUiPart(rpc, peer.extension);
+        this.attachUiPart(rpc, peer.repository);
         return;
       case "host":
         if (place === undefined) {
@@ -458,16 +461,16 @@ export class Broker {
     rpc.handle("broker/resume", async ({ workspace }) => ({
       failures: await this.resume(workspace),
     }));
-    rpc.handle("command/run", ({ workspace, extension, id, args, context }) =>
+    rpc.handle("command/run", ({ workspace, repository, id, args, context }) =>
       this.#commandsOf.run(
         workspace,
-        extension,
+        repository,
         [id, ...(args ?? [])],
         context,
       ),
     );
-    rpc.handle("command/list", async ({ workspace, extension }) => ({
-      commands: await this.#commandsOf.registered(workspace, extension),
+    rpc.handle("command/list", async ({ workspace, repository }) => ({
+      commands: await this.#commandsOf.registered(workspace, repository),
     }));
     rpc.handle("ext/info", ({ name }) => this.info(name));
     rpc.handle("broker/retry", ({ repository }) => {
@@ -527,9 +530,10 @@ export class Broker {
         this.#logPart(instance, `stopped: ${why}`);
       }),
     );
-    for (const { repository, role, workspace } of refusedBefore) {
+    for (const part of refusedBefore) {
+      const { repository, role, workspace } = part;
       if (workspace === null || !this.#hostUp(workspace, role)) continue;
-      this.#ensure(repository, role, workspace).then(
+      this.#ensure(part).then(
         () => this.#pagesOf.askAgain(repository, workspace),
         // Still not trusted, and kept again (`#start`); or down, as its page and the info row say.
         (failure: unknown) => {
@@ -598,14 +602,14 @@ export class Broker {
     }));
     rpc.handle("ext/info", ({ name }) => this.info(name));
     rpc.handle("ext/commands", () => this.#commandsOf.list());
-    rpc.handle("ext/run", ({ extension, words }) =>
-      this.#commandsOf.run(workspace, extension, words),
+    rpc.handle("ext/run", ({ repository, words }) =>
+      this.#commandsOf.run(workspace, repository, words),
     );
-    rpc.handle("ext/complete", ({ extension, words }) =>
-      this.#commandsOf.complete(workspace, extension, words),
+    rpc.handle("ext/complete", ({ repository, words }) =>
+      this.#commandsOf.complete(workspace, repository, words),
     );
     rpc.handle("ext/log", ({ name }) => ({
-      lines: this.#logOf(this.#byName(name).repository).lines(),
+      lines: this.logLines(this.#byName(name).repository),
     }));
   }
 
@@ -630,24 +634,24 @@ export class Broker {
       started: new Set(),
     };
     this.#hosts.add(connection);
-    this.#listen(connection, (extension, role) =>
-      this.#hostCaller(connection, extension, role),
+    this.#listen(connection, (repository, role) =>
+      this.#hostCaller(connection, repository, role),
     );
     this.#languagesOf.attachHost(rpc, workspace, (repository, role) =>
-      runs(connection, repository, role),
+      runs(connection, { repository, role }),
     );
     rpc.on("part/exited", (exited) => {
       if (!connection.started.has(partKey(exited))) {
         this.#options.log(
           "warn",
-          `${describe(connection)} said a part it was not given ended (${exited.extension} ${exited.role})`,
+          `${describePeer(connection)} said a part it was not given ended (${exited.repository} ${exited.role})`,
         );
         return;
       }
       connection.started.delete(partKey(exited));
       this.#crashed(
         placedPartKey({
-          repository: exited.extension,
+          repository: exited.repository,
           role: exited.role,
           workspace,
         }),
@@ -680,7 +684,7 @@ export class Broker {
     const connection: UiPartConnection = {
       kind: "uiPart",
       rpc,
-      extension: repository,
+      repository,
       exited: undefined,
     };
     this.#uiParts.set(repository, connection);
@@ -690,7 +694,10 @@ export class Broker {
           `${partOf("ui", repository)} spoke as ${partOf(role, extension)}`,
         );
       }
-      return this.#caller(repository, "ui", null, { kind: "local" });
+      return this.#caller(
+        { repository, role, workspace: null },
+        { kind: "local" },
+      );
     });
     rpc.on("part/exited", (exited) => {
       // Never this port again: a restart asks the runner for a new one.
@@ -711,8 +718,8 @@ export class Broker {
   }
 
   #forgetUiPart(connection: UiPartConnection): void {
-    if (this.#uiParts.get(connection.extension) === connection) {
-      this.#uiParts.delete(connection.extension);
+    if (this.#uiParts.get(connection.repository) === connection) {
+      this.#uiParts.delete(connection.repository);
     }
   }
 
@@ -725,7 +732,12 @@ export class Broker {
    * reaches a stopped part starts it, as any call does.
    */
   suspend(workspace: WorkspaceId): void {
-    if (this.#suspended.has(workspace)) return;
+    const already = this.#suspended.get(workspace);
+    if (already !== undefined) {
+      // Inactive again before it was up: what stops stays stopped.
+      already.resuming = false;
+      return;
+    }
     const instances = [...this.#instances.values()].filter(
       (one) => one.workspace === workspace && one.state !== "down",
     );
@@ -737,7 +749,11 @@ export class Broker {
         this.#logPart(one, `stopped: ${workspace} is inactive`);
       }),
     );
-    this.#suspended.set(workspace, { parts: instances, stopping });
+    this.#suspended.set(workspace, {
+      parts: instances,
+      stopping,
+      resuming: false,
+    });
   }
 
   /**
@@ -747,14 +763,16 @@ export class Broker {
   async resume(workspace: WorkspaceId): Promise<string[]> {
     const suspended = this.#suspended.get(workspace);
     if (suspended === undefined) return [];
+    suspended.resuming = true;
     await suspended.stopping;
-    if (this.#suspended.get(workspace) !== suspended) return [];
+    if (this.#suspended.get(workspace) !== suspended || !suspended.resuming)
+      return [];
     this.#suspended.delete(workspace);
     const failures: string[] = [];
     await Promise.all(
       suspended.parts.map(async ({ repository, role }) => {
         try {
-          await this.#ensure(repository, role, workspace);
+          await this.#ensure({ repository, role, workspace });
         } catch (failure: unknown) {
           if (failure instanceof WaitsForTrust) return;
           const name =
@@ -805,8 +823,9 @@ export class Broker {
           )
           .map(async (role) => {
             try {
-              await this.#ensureFor(extension.repository, role, workspace);
-              activated.push({ extension: extension.repository, role });
+              const part = { repository: extension.repository, role };
+              await this.#ensureFor(part, workspace);
+              activated.push(part);
             } catch (failure: unknown) {
               if (failure instanceof WaitsForTrust) return;
               failures.push(failureText(failure));
@@ -837,7 +856,11 @@ export class Broker {
     for (const extension of this.#extensions.values()) {
       if (!partsForEvent(extension.manifest, "startup").includes("ui"))
         continue;
-      this.#ensure(extension.repository, "ui", null).catch((failure: unknown) =>
+      this.#ensure({
+        repository: extension.repository,
+        role: "ui",
+        workspace: null,
+      }).catch((failure: unknown) =>
         this.#options.log(
           "error",
           `${extension.manifest.name} ui did not start: ${failureText(failure)}`,
@@ -866,23 +889,22 @@ export class Broker {
       );
       for (const role of roles) {
         if (role === "ui" || !host.roles.includes(role)) continue;
-        this.#ensure(extension.repository, role, host.workspace).catch(
-          (failure: unknown) =>
-            this.#options.log(
-              failure instanceof WaitsForTrust ? "info" : "error",
-              `${extension.manifest.name} ${role} did not start: ${failureText(failure)}`,
-            ),
+        this.#ensure({
+          repository: extension.repository,
+          role,
+          workspace: host.workspace,
+        }).catch((failure: unknown) =>
+          this.#options.log(
+            failure instanceof WaitsForTrust ? "info" : "error",
+            `${extension.manifest.name} ${role} did not start: ${failureText(failure)}`,
+          ),
         );
       }
     }
   }
 
   /** The part running (started if need be): its connection. */
-  #ensure(
-    repository: string,
-    role: PartRole,
-    workspace: WorkspaceId | null,
-  ): Promise<Connection> {
+  #ensure({ repository, role, workspace }: PlacedPart): Promise<Connection> {
     const key = placedPartKey({ repository, role, workspace });
     let instance = this.#instances.get(key);
     if (instance === undefined) {
@@ -945,22 +967,15 @@ export class Broker {
    * A part running for what `workspace`'s page asks of it. A `ui` part is no
    * one Workspace's: the last that asked is whose other parts it reaches.
    */
-  #ensureFor(
-    repository: string,
-    role: PartRole,
-    workspace: WorkspaceId,
-  ): Promise<Connection> {
-    if (role === "ui") this.#lastWorkspace.set(repository, workspace);
-    return this.#ensure(repository, role, homeOf(role, workspace));
+  #ensureFor(part: PartAddress, workspace: WorkspaceId): Promise<Connection> {
+    if (part.role === "ui") this.#lastWorkspace.set(part.repository, workspace);
+    return this.#ensure({ ...part, workspace: homeOf(part.role, workspace) });
   }
 
   async #start(instance: Instance): Promise<Connection> {
     const extension = this.#extension(instance.repository);
     const { manifest } = extension;
-    const part = manifest.parts[instance.role];
-    if (part === undefined) {
-      throw refused(`${manifest.name} has no ${instance.role} part`);
-    }
+    const part = rolePart(manifest, instance.role);
     const extensionAt = (directory: string): PartInit["extension"] => ({
       repository: extension.repository,
       name: manifest.name,
@@ -1043,7 +1058,7 @@ export class Broker {
       ),
     };
     const key = partKey({
-      extension: extension.repository,
+      repository: extension.repository,
       role: instance.role,
     });
     host.started.add(key);
@@ -1144,12 +1159,11 @@ export class Broker {
     }
     instance.state = "crashed";
     this.#options.log("warn", `${instance.message}; starting it again`);
-    this.#ensure(instance.repository, instance.role, instance.workspace).catch(
-      (failure: unknown) =>
-        this.#options.log(
-          "error",
-          `${name} could not be started again: ${failureText(failure)}`,
-        ),
+    this.#ensure(instance).catch((failure: unknown) =>
+      this.#options.log(
+        "error",
+        `${name} could not be started again: ${failureText(failure)}`,
+      ),
     );
   }
 
@@ -1182,13 +1196,13 @@ export class Broker {
    * what it gave the languages.
    */
   #ended(instance: Instance): void {
-    const { connection, repository, role, workspace } = instance;
+    const { connection } = instance;
     this.subscriptions.drop(
       (s) =>
         placedPartKey(s) === placedPartKey(instance) &&
         (connection === undefined || s.connection === connection),
     );
-    this.#languagesOf.ended(repository, role, workspace);
+    this.#languagesOf.ended(instance);
   }
 
   async #stopInstance(instance: Instance): Promise<void> {
@@ -1222,7 +1236,7 @@ export class Broker {
   /** The part `address` names is stopped on `connection`: resolved once it has ended there. */
   async #stopOn(
     connection: Connection,
-    { repository, role }: Pick<Instance, "repository" | "role">,
+    { repository, role }: PartAddress,
   ): Promise<void> {
     // A stopped ui part's Worker ends: its port is not one to start on again.
     if (connection.kind === "uiPart") this.#forgetUiPart(connection);
@@ -1230,7 +1244,7 @@ export class Broker {
       // Its deactivate may still log: it is believed until it has stopped.
       await connection.rpc.request(
         "part/stop",
-        { extension: repository, role },
+        { repository, role },
         PART_CALL_TIMEOUT_MS,
       );
     } catch (failure: unknown) {
@@ -1244,7 +1258,7 @@ export class Broker {
       }
     }
     if (connection.kind === "host") {
-      connection.started.delete(partKey({ extension: repository, role }));
+      connection.started.delete(partKey({ repository, role }));
     }
   }
 
@@ -1252,20 +1266,20 @@ export class Broker {
 
   #listen(
     connection: Connection,
-    callerOf: (extension: string, role: PartRole) => Caller,
+    callerOf: (repository: string, role: PartRole) => Caller,
   ): void {
     const { rpc } = connection;
     rpc.handle("ext/call", (params) =>
       this.#extCall(
         connection,
-        callerOf(params.extension, params.role),
+        callerOf(params.repository, params.role),
         params,
       ),
     );
     rpc.on("ext/notify", (params) => {
       let caller: Caller;
       try {
-        caller = callerOf(params.extension, params.role);
+        caller = callerOf(params.repository, params.role);
       } catch (failure: unknown) {
         this.#options.log("warn", failureText(failure));
         return;
@@ -1277,14 +1291,14 @@ export class Broker {
     });
     rpc.on("ext/unsubscribe", (params) => {
       this.subscriptions.end(connection, {
-        repository: params.extension,
+        repository: params.repository,
         role: params.role,
         workspace: workspaceOn(connection),
         id: params.subscription,
       });
     });
     rpc.handle("part/call", (params) =>
-      this.#partCall(callerOf(params.extension, params.from), params),
+      this.#partCall(callerOf(params.repository, params.from), params),
     );
   }
 
@@ -1294,23 +1308,19 @@ export class Broker {
     repository: string,
     role: PartRole,
   ): Caller {
-    if (role === "ui" || !runs(connection, repository, role)) {
+    if (role === "ui" || !runs(connection, { repository, role })) {
       throw refused(
-        `${describe(connection)} spoke for ${partOf(role, repository)}, which the broker did not start there: a host is believed only about its own parts`,
+        `${describePeer(connection)} spoke for ${partOf(role, repository)}, which the broker did not start there: a host is believed only about its own parts`,
       );
     }
     return this.#caller(
-      repository,
-      role,
-      connection.workspace,
+      { repository, role, workspace: connection.workspace },
       partPlace(role, connection.place.machine, connection.place.container),
     );
   }
 
   #caller(
-    repository: string,
-    role: PartRole,
-    workspace: WorkspaceId | null,
+    { repository, role, workspace }: PlacedPart,
     place: PartPlace,
   ): Caller {
     const extension =
@@ -1410,9 +1420,7 @@ export class Broker {
       args: params.args,
     });
     try {
-      if (manifest.parts[params.to] === undefined) {
-        throw refused(`${manifest.name} has no ${params.to} part`);
-      }
+      rolePart(manifest, params.to);
       let workspace: WorkspaceId | null;
       if (params.workspace !== undefined && caller.workspace !== null) {
         if (params.workspace !== caller.workspace) {
@@ -1441,11 +1449,15 @@ export class Broker {
           );
         }
       }
-      const connection = await this.#ensure(repository, params.to, workspace);
+      const connection = await this.#ensure({
+        repository,
+        role: params.to,
+        workspace,
+      });
       const result = await connection.rpc.request(
         "part/call",
         {
-          extension: repository,
+          repository,
           from: caller.role,
           to: params.to,
           method: params.method,
@@ -1558,15 +1570,7 @@ export class Broker {
   }
 }
 
-function describe({ workspace, roles }: AttachedHost): string {
-  return describePeer({ kind: "host", workspace, roles });
-}
-
 /** Whether `host` runs `repository`'s part of `role`. */
-function runs(
-  host: Pick<AttachedHost, "started">,
-  repository: string,
-  role: PartRole,
-): boolean {
-  return host.started.has(partKey({ extension: repository, role }));
+function runs(host: Pick<AttachedHost, "started">, part: PartAddress): boolean {
+  return host.started.has(partKey(part));
 }

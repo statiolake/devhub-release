@@ -17,7 +17,7 @@
  * (query, items, the row it was on) for the resume.
  *
  * **Live grep**: each change of the query runs the grep
- * again, `GREP_DEBOUNCE` after the last keystroke (the one picker's pause before
+ * again once the typing has settled (the one picker's pause before
  * `onQueryChange`; the run before it cancelled);
  * the old rows stay until the new search answers. Its rows come as they are
  * found and stand in the order of their paths. What `.gitignore` and its like
@@ -29,22 +29,20 @@
  * quickfix (`resultKey`). The quickfix list itself is later.
  */
 
-import { primaryOf } from "../../core/types";
 import { normalisePath } from "../../../model/pathNames";
 import { vimError } from "../../../model/vimErrors";
 import { machineFile } from "../../../model/workspaceFile";
 import { Listeners } from "../../../model/listeners";
 import type { DistributiveOmit } from "../../../model/distributiveOmit";
-import { pickerClosed } from "../../../shell/picker/resume";
+import { pickerClosed, type PickerStood } from "../../../shell/picker/resume";
 import type {
-  EditorFileReadWire,
   EditorGrepMatchWire,
   EditorSearchEventWire,
   EditorSearchRequestWire,
 } from "../../../ipc/editorFiles";
 import type { DocumentSymbol } from "../../../model/languageRequests";
 import { listedPlace, listLine } from "../../core/listLine";
-import type { Key } from "../../core/types";
+import { primaryOf, type Key } from "../../core/types";
 import { symbolItems } from "./symbols";
 import { editBuffer, listedInOrder } from "../../session/buffers";
 import {
@@ -80,11 +78,8 @@ import {
   type GrepQuery,
 } from "./grep";
 import { cutShortWords } from "./fileRow";
-import type { ItemPreviewTarget } from "./preview";
+import type { ItemPreviewPorts, ItemPreviewTarget } from "./preview";
 import type { PickerChoice } from "../../../shell/components/shell/Picker";
-
-/** How long the live grep waits after a keystroke before it searches. */
-export const GREP_DEBOUNCE = 120;
 
 /** A `picker:send`'s whole grep: the query, where it was sent from, the matches so far. */
 interface SentGrep {
@@ -94,11 +89,9 @@ interface SentGrep {
   readonly matches: EditorGrepMatchWire[];
 }
 
-export interface PickerPorts {
+export interface PickerPorts extends Pick<ItemPreviewPorts, "readFile"> {
   search(request: EditorSearchRequestWire): void;
   cancelSearch(id: number): void;
-  /** A file of more than `atMost` bytes is not read: it says it is large. */
-  readFile(path: string, atMost: number): Promise<EditorFileReadWire>;
 }
 
 /** Where a choice opens: this window, or a split on a side of it. */
@@ -116,15 +109,12 @@ export function openIn(
  * the query and the row as the one picker last said them (what the resume
  * opens again).
  */
-export interface OpenPicker {
+export interface OpenPicker extends PickerStood {
   readonly source: PickerSource;
   readonly items: readonly FoundItem[];
   readonly status: PickerStatus;
-  readonly query: string;
   /** grep: in what `.gitignore` and its like leave out too. */
   readonly ignored: boolean;
-  /** The row the person was on (`itemKey`). */
-  readonly active?: string;
   /** Each opening's own: the one picker starts again from what is here. */
   readonly serial: number;
 }
@@ -241,6 +231,7 @@ export class Pickers {
       items,
       status,
       query: "",
+      active: undefined,
       ignored: false,
       serial: ++this.serial,
     });
@@ -283,7 +274,7 @@ export class Pickers {
 
   /** A row chosen: opened where its modifiers say, and the picker closed. */
   choose(choice: PickerChoice): void {
-    const item = this.item(choice.id);
+    const item = this.item(choice.row.id);
     if (!item) return;
     this.close(choice.query);
     const s = this.controller.session;

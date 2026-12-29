@@ -1,5 +1,5 @@
 /**
- * A picture put on the Mac's clipboard: a diagram from a GUI Agent's answer,
+ * A picture put on the clipboard: a diagram from a GUI Agent's answer,
  * which the page has already rasterised to a PNG
  * (`shell/conversation/diagramCopy.ts`).
  *
@@ -11,6 +11,7 @@
  * not trusted to have sent what it says it sent.
  */
 
+import { megabytes } from "../../model/amounts.js";
 import { pictureKindOf } from "../../model/pictures.js";
 import { bufferOf } from "../../model/bytes.js";
 import { electron } from "../electron.js";
@@ -23,8 +24,8 @@ export const MAX_CLIPBOARD_PNG_BYTES = 64 * 1024 * 1024;
 export function clipboardPng(value: Uint8Array): Buffer {
 	if (value.byteLength > MAX_CLIPBOARD_PNG_BYTES) {
 		throw new Refusal(
-			"The image to copy is too large.",
-			"画像が大きすぎるため、コピーできません。",
+			`The image to copy is too large (over ${megabytes(MAX_CLIPBOARD_PNG_BYTES)}).`,
+			`画像が ${megabytes(MAX_CLIPBOARD_PNG_BYTES)} を超えているため、コピーできません。`,
 		);
 	}
 	if (pictureKindOf(value)?.mediaType !== "image/png") {

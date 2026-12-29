@@ -73,8 +73,9 @@ export interface WatchTiming {
 }
 
 /**
- * Starts watching `targets`. Resolves once the first snapshot is taken, so
- * a change after it is seen.
+ * Starts watching `targets`: they are armed, then the first snapshot is
+ * taken, so a change while it is taken comes as an event and is not later
+ * found with none. Resolves once it is taken.
  */
 export async function startWatch(
   ports: WatchPorts,
@@ -82,7 +83,7 @@ export async function startWatch(
   onSettled: () => void | Promise<void>,
   timing: WatchTiming,
 ): Promise<Watch> {
-  let mode: "events" | "poll" = "events";
+  let mode: Watch["mode"] = "events";
   let reason: string | undefined;
   let closed = false;
   let armed: Armed[] = [];
@@ -92,7 +93,8 @@ export async function startWatch(
   let again = false;
   /** Events seen since the last snapshot. */
   let events = 0;
-  let last = await ports.snapshot();
+  /** `undefined` until the first is taken: nothing is checked or polled before it. */
+  let last: string | undefined;
 
   const settled = () => {
     settleTimer = undefined;
@@ -134,7 +136,7 @@ export async function startWatch(
       last = now;
       changed();
     }
-    loopTimer = ports.setTimeout(() => void poll(), timing.pollMs);
+    loop();
   };
 
   const fallBack = (why: string) => {
@@ -142,8 +144,7 @@ export async function startWatch(
     disarm();
     mode = "poll";
     reason = why;
-    if (loopTimer !== undefined) ports.clearTimeout(loopTimer);
-    loopTimer = ports.setTimeout(() => void poll(), timing.pollMs);
+    if (last !== undefined) loop();
   };
 
   const check = async () => {
@@ -168,8 +169,18 @@ export async function startWatch(
       }
     }
     last = now;
-    events = 0;
-    loopTimer = ports.setTimeout(() => void check(), timing.checkMs);
+    // One that came since the snapshot was begun may tell of what it lacks.
+    events -= seen;
+    loop();
+  };
+
+  /** The next check of the watch, or the next poll. */
+  const loop = () => {
+    if (loopTimer !== undefined) ports.clearTimeout(loopTimer);
+    loopTimer =
+      mode === "events"
+        ? ports.setTimeout(() => void check(), timing.checkMs)
+        : ports.setTimeout(() => void poll(), timing.pollMs);
   };
 
   try {
@@ -190,13 +201,19 @@ export async function startWatch(
         ),
       );
     }
-    loopTimer = ports.setTimeout(() => void check(), timing.checkMs);
+  } catch (error: unknown) {
+    fallBack(
+      `fs.watch could not watch ${targets.map((t) => t.path).join(", ")} (${describe(error)}); polling every ${String(timing.pollMs)} ms`,
+    );
+  }
+  try {
+    last = await ports.snapshot();
   } catch (error: unknown) {
     disarm();
-    mode = "poll";
-    reason = `fs.watch could not watch ${targets.map((t) => t.path).join(", ")} (${describe(error)}); polling every ${String(timing.pollMs)} ms`;
-    loopTimer = ports.setTimeout(() => void poll(), timing.pollMs);
+    if (settleTimer !== undefined) ports.clearTimeout(settleTimer);
+    throw error;
   }
+  loop();
 
   return {
     get mode() {

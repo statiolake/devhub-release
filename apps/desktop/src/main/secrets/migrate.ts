@@ -101,7 +101,7 @@ export async function migrateSecrets(
 	const rewritten: string[] = [];
 	const left: string[] = [];
 	await moveStore(store, moved, left);
-	await moveSettings(settings, await namesOf(store), rewritten, left);
+	await moveSettings(settings, await namesOf(store), { rewritten, left });
 	return { moved, rewritten, left };
 }
 
@@ -193,30 +193,34 @@ async function namesOf(store: MigratedStore): Promise<ReadonlySet<string>> {
 	]);
 }
 
+/** What was rewritten of the settings and what was not, as it goes. */
+interface SettingsMoved {
+	readonly rewritten: string[];
+	readonly left: string[];
+}
+
 async function moveSettings(
 	settings: SettingsText,
 	named: ReadonlySet<string>,
-	rewritten: string[],
-	left: string[],
+	told: SettingsMoved,
 ): Promise<void> {
 	const text = await settings.read();
 	if (text === undefined) return;
 	// Said once there is a text it was done in.
-	const done: string[] = [];
-	const kept: string[] = [];
+	const done: SettingsMoved = { rewritten: [], left: [] };
 	let next: string | undefined;
 	try {
 		next = rewriteConfigText(text, (document) => {
-			moveClaude(document, done, kept);
+			moveClaude(document, done);
 			for (const [at] of OLD_SECRETS)
 				for (const { value, path } of valuePlaces(document, at.slice(0, -1)))
-					if (isTable(value)) moveSecretEnv(value, spelled(path), done, kept);
-			moveNames(document, named, done, kept);
-			return done.length > 0;
+					if (isTable(value)) moveSecretEnv(value, spelled(path), done);
+			moveNames(document, named, done);
+			return done.rewritten.length > 0;
 		});
 	} catch (error: unknown) {
 		if (!(error instanceof Refusal)) throw error;
-		left.push(
+		told.left.push(
 			error instanceof ConfigError
 				? "設定ファイルは TOML として読めないため、書き換えませんでした。設定ウインドウで直してから（読めない箇所はそこに出ます）、もう一度実行してください。"
 				: failureReason(error, "the settings file was not rewritten"),
@@ -224,8 +228,8 @@ async function moveSettings(
 		return;
 	}
 	if (next !== undefined) await settings.write(next);
-	rewritten.push(...done);
-	left.push(...kept);
+	told.rewritten.push(...done.rewritten);
+	told.left.push(...done.left);
 }
 
 /**
@@ -236,20 +240,19 @@ async function moveSettings(
 function moveNames(
 	document: Record<string, unknown>,
 	named: ReadonlySet<string>,
-	rewritten: string[],
-	left: string[],
+	told: SettingsMoved,
 ): void {
 	for (const { path, value } of secretPlaces(document)) {
 		if (isReference(value)) continue;
 		if (!named.has(value)) {
-			left.push(
+			told.left.push(
 				`${spelled(path)} は移しませんでした: 参照でも、DevHub の保存先にある名前でもありません${NOT_SHOWN}。キーなら${SECRETS_PAGE}で登録し、設定にはその参照（${DEVHUB_FORM}）を書いてください。`,
 			);
 			continue;
 		}
 		const holder = holderIn(document, path)!;
 		holder[path[path.length - 1]!] = local(value);
-		rewritten.push(
+		told.rewritten.push(
 			`${spelled(path)}: ${JSON.stringify(value)} → ${JSON.stringify(local(value))}`,
 		);
 	}
@@ -257,9 +260,9 @@ function moveNames(
 
 function moveClaude(
 	document: Record<string, unknown>,
-	rewritten: string[],
-	left: string[],
+	told: SettingsMoved,
 ): void {
+	const { rewritten } = told;
 	const claude = document.claude;
 	if (!isTable(claude)) return;
 	const secret = claude.api_key_secret;
@@ -291,7 +294,7 @@ function moveClaude(
 		const variable = claude.api_key_env;
 		delete claude.api_key_env;
 		rewritten.push(`claude.api_key_env: ${JSON.stringify(variable)} →（削除）`);
-		left.push(
+		told.left.push(
 			`claude.api_key_env（${variable}）は消しました。${CLAUDE.keys.api_key_env.removed}`,
 		);
 	}
@@ -305,9 +308,9 @@ function moveClaude(
 function moveSecretEnv(
 	table: Record<string, unknown>,
 	path: string,
-	rewritten: string[],
-	left: string[],
+	told: SettingsMoved,
 ): void {
+	const { left } = told;
 	const secrets = table.secrets;
 	if (!isTable(secrets)) return;
 	const secretEnv = table.secret_env ?? {};
@@ -336,7 +339,7 @@ function moveSecretEnv(
 			continue;
 		}
 		secretEnv[variable] = ref;
-		rewritten.push(
+		told.rewritten.push(
 			`${path}.secrets.${variable}: ${JSON.stringify(name)} → secret_env.${variable} = ${JSON.stringify(ref)}`,
 		);
 	}

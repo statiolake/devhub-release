@@ -3,11 +3,13 @@
  * anchored to and its own size, as they are laid out now.
  */
 
+import type { SmartButtonsMeasured } from "../../model/smartButtons";
 import { sameJson } from "../../model/jsonValue";
 import { onResize } from "../onResize";
 import { ownBox } from "../cssZoom";
 import type { AgentWire } from "../../ipc/appShell";
-import { hasNoArea, type Edges, type Size } from "../../model/geometry";
+import { agentSurfaceKey } from "../../ipc/terminal";
+import { hasNoArea, type Edges } from "../../model/geometry";
 import { useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 
@@ -24,7 +26,7 @@ function anchorOf(
   agent: AgentWire,
 ): HTMLElement | undefined {
   const composer = pane.querySelector<HTMLElement>(
-    `[data-surface-key="agent:${agent.id}"] .conversation-composer-box`,
+    `[data-surface-key="${agentSurfaceKey(agent.id)}"] .conversation-composer-box`,
   );
   return composer ?? undefined;
 }
@@ -66,12 +68,6 @@ export function useRoom(
   }, [own, room]);
 }
 
-interface Metrics {
-  readonly pane: Edges & Size;
-  readonly anchor: Edges;
-  readonly box: Size;
-}
-
 /**
  * The pane's place and size, the anchor's, and the box's, kept current.
  *
@@ -86,8 +82,8 @@ export function useMetrics(
   own: React.RefObject<HTMLDivElement | null>,
   agent: AgentWire,
   count: number,
-): Metrics | "waiting" | undefined {
-  const [metrics, setMetrics] = useState<Metrics | "waiting">();
+): SmartButtonsMeasured | "waiting" | undefined {
+  const [metrics, setMetrics] = useState<SmartButtonsMeasured | "waiting">();
   // Bumped when a composer that was missing appears, to measure again.
   const [arrived, setArrived] = useState(0);
   useLayoutEffect(() => {
@@ -115,7 +111,7 @@ export function useMetrics(
       const at = anchorBox(anchor);
       const paneRect = ownBox(pane);
       const boxRect = ownBox(box);
-      const next: Metrics = {
+      const next: SmartButtonsMeasured = {
         pane: paneRect,
         anchor: at,
         box: { width: boxRect.width, height: boxRect.height },

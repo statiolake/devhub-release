@@ -420,7 +420,7 @@ describe(
         test.runtime.ptyKill(FIRST_PTY.agentId),
       ).rejects.toMatchObject(refusal);
       await expect(test.runtime.owned.markedSessions()).rejects.toThrowError(
-        expect.objectContaining({ code: "conflict" }) as unknown as Error,
+        expect.objectContaining({ code: "conflict" }),
       );
       expect(
         tmuxRead(test.socket, ["list-sessions", "-F", "#{session_name}"]),
@@ -470,8 +470,8 @@ describe(
           code: "socket_path_too_long",
           reason: expect.objectContaining({
             message: `${socketPath} is ${String(Buffer.byteLength(socketPath))} bytes; macOS allows 103 and Linux 107. Set TMUX_TMPDIR to a shorter directory.`,
-          }) as unknown,
-        }) as unknown as Error;
+          }),
+        });
         await expect(test.runtime.ptyList()).rejects.toThrowError(tooLong);
         await expect(
           test.runtime.owned.preflight(test.socket),
@@ -497,8 +497,8 @@ describe(
               realpathSync(locked),
               `tmux-${process.getuid?.() ?? 0}`,
             )} (Permission denied)`,
-          }) as unknown,
-        }) as unknown as Error;
+          }),
+        });
         await expect(test.runtime.ptyList()).rejects.toThrowError(unusable);
         await expect(serverUp(test)).rejects.toThrowError(unusable);
       } finally {

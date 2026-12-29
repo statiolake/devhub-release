@@ -14,7 +14,7 @@
  */
 
 import { workspaceRow } from "../../../ipc/appShell.testKit";
-import { aWorkspaceId, aPageId } from "../../../model/ids.testKit";
+import { aWorkspaceId, aPageId, anAgentId } from "../../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -24,15 +24,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import {
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceWire } from "../../../ipc/appShell";
 import { TYPING_QUIET_MS } from "../../../model/quiet";
 import type { ChildIdentity } from "../../../model/windowLayout";
@@ -45,10 +37,6 @@ import {
 import { Empty, Failure } from "./SurfaceState";
 import { Unavailable } from "./SurfaceViewport";
 
-beforeAll(() => {
-  // jsdom draws nothing: all of it stands for drawn.
-  Element.prototype.checkVisibility ??= () => true;
-});
 beforeEach(() => {
   vi.useFakeTimers();
 });
@@ -69,13 +57,13 @@ const TERMINAL: ChildIdentity = {
   kind: "page",
   workspaceId: aWorkspaceId("w"),
   of: "terminal",
-  page: "1",
+  page: aPageId("1"),
   pane: aPageId("1"),
 };
 const AGENT: ChildIdentity = {
   ...TERMINAL,
   of: "agent",
-  page: "2",
+  page: anAgentId("2"),
   pane: aPageId("2"),
 };
 
@@ -106,7 +94,7 @@ const RETRY_AND_MORE = {
 
 function unavailable(): WorkspaceWire {
   return workspaceRow("workspace-1", "example", {
-    state: { kind: "unavailable", reason: "close_root_missing" },
+    state: { kind: "unavailable", reason: "root_missing" },
   });
 }
 
@@ -128,17 +116,15 @@ describe("a Surface with something to answer", () => {
   it("focuses the close a failed close offers", () => {
     render(
       <Unavailable
-        workspace={
-          {
-            ...unavailable(),
-            state: { kind: "available" },
-            close: {
-              kind: "failed",
-              step: "editor",
-              diagnostic: "close_editor_unresponsive",
-            },
-          } as unknown as WorkspaceWire
-        }
+        workspace={{
+          ...unavailable(),
+          state: { kind: "available" },
+          close: {
+            kind: "failed",
+            step: "editor",
+            diagnostic: "close_editor_unresponsive",
+          },
+        }}
         actions={undefined}
         onClose={vi.fn()}
       />,

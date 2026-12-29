@@ -6,7 +6,7 @@
 import { claude } from "../../model/agents.testKit.js";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { sessionId } from "../../model/ids.js";
+import { sessionId, type AgentId } from "../../model/ids.js";
 import {
 	operationId,
 	type IntentOutcome,
@@ -17,6 +17,9 @@ import {
 	localWorkspace,
 	scratchModel,
 } from "../../model/workspaces.testKit.js";
+import { questionsFor } from "../questions/questions.testKit.js";
+import { loneFolder } from "../../model/trust.testKit.js";
+import { askTrust } from "./trustSheet.js";
 import { AskedAgents, type AskedAgentsPorts } from "./askedAgent.js";
 
 function world(ports: Partial<AskedAgentsPorts> = {}) {
@@ -32,7 +35,7 @@ function world(ports: Partial<AskedAgentsPorts> = {}) {
 			dispatched.push(intent);
 			const operation = operationId(randomUUID());
 			const outcome = coordinator.dispatchUser(intent, operation);
-			began(operation);
+			began?.(operation);
 			// The profile is found at once, as the running app answers it.
 			for (const event of coordinator.take())
 				if (
@@ -50,6 +53,7 @@ function world(ports: Partial<AskedAgentsPorts> = {}) {
 				: Promise.resolve(outcome);
 		},
 		waitsForTrust: () => false,
+		questions: questionsFor().questions,
 		holder: () => undefined,
 		tryAgain: () => Promise.resolve(),
 		...ports,
@@ -108,6 +112,40 @@ describe("an Agent asked for", () => {
 			}),
 		).rejects.toThrow(first.id);
 		expect(model.agents).toHaveLength(before);
+	});
+
+	it("tells the command that made it, once, that its start waits for the person, and what leaving does", async () => {
+		const { questions } = questionsFor();
+		const { agents, workspace } = world({ questions });
+		const start = { workspaceId: workspace.id, profileId: claude.id };
+		const said: string[] = [];
+		const asked = await agents.ask(start, undefined, undefined, (why) =>
+			said.push(why),
+		);
+		const other = await agents.ask(start);
+		const trust = (agentId: AgentId, name: string) =>
+			void askTrust(questions, {
+				asker: { waits: "agent", agentId, name },
+				items: [
+					{
+						kind: "unit",
+						key: "folder",
+						unit: loneFolder("/dev/widget"),
+						folder: "/dev/widget",
+						realFolder: "/dev/widget",
+						ancestors: [],
+					},
+				],
+			});
+		trust(other.id, "Other");
+		expect(said).toEqual([]);
+		trust(asked.id, "Fake");
+		expect(said).toHaveLength(1);
+		expect(said[0]).toContain(`Fake (${asked.id}) は作ってあります`);
+		expect(said[0]).toContain("/dev/widget を信頼するかの答えを待っています");
+		expect(said[0]).toContain("Ctrl-C は待つのをやめるだけです");
+		trust(asked.id, "Fake");
+		expect(said).toHaveLength(1);
 	});
 
 	it("is among those a trust question holds only while it is the one that waits", async () => {

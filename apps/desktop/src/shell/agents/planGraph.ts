@@ -36,9 +36,10 @@
 import { median } from "../../model/median";
 import { joinedShort } from "../../model/gateTerms";
 import {
-  refId,
   taskRef,
   type DeadlineRisk,
+  type NodeText,
+  nodeText,
   type NodeRef,
 } from "../../model/plan";
 import {
@@ -66,8 +67,8 @@ export type GraphNodeState = TaskStateKind | "gate" | "none";
 
 export interface GraphNode {
   /** `t12`, `g3`. */
-  readonly ref: string;
-  readonly kind: "task" | "gate";
+  readonly ref: NodeText;
+  readonly kind: NodeRef["kind"];
   /** The task's id; absent for a gate. */
   readonly taskId?: TaskId;
   readonly label: string;
@@ -111,8 +112,8 @@ export interface GraphNode {
 }
 
 export interface GraphEdge {
-  readonly from: string;
-  readonly to: string;
+  readonly from: NodeText;
+  readonly to: NodeText;
   /** An SVG path: a curve from `from`'s right side to `to`'s left. */
   readonly path: string;
 }
@@ -137,10 +138,17 @@ const GAP_X = 48;
 const DUMMY_HEIGHT = 10;
 const PAD = 16;
 
+/** A virtual point on a layer the line `from` → `to` passes over. */
+type Dummy = Omit<GraphEdge, "path">;
+/** What stands in a column. */
+type Item = NodeText | Dummy;
+
 interface Draft {
-  readonly ref: string;
+  readonly ref: NodeText;
+  /** The number of the task or gate: the order among those of a kind. */
+  readonly id: number;
   readonly node: Omit<GraphNode, "layer" | "order" | "x" | "y">;
-  readonly preds: string[];
+  readonly preds: NodeText[];
 }
 
 /** What of the board the plan is drawn from. */
@@ -150,13 +158,14 @@ export type PlannedBoard = Pick<OrchestratorBoardWire, "tasks" | "plan">;
 export function planGraph(board: PlannedBoard): PlanGraph {
   const tasks = board.tasks;
   const gates = board.plan.gates;
-  const drafts = new Map<string, Draft>();
+  const drafts = new Map<NodeText, Draft>();
   for (const task of tasks) {
-    const ref = taskRef(task.id);
+    const ref = nodeText(taskRef(task.id));
     const risk = task.plan.risk;
     const due = task.plan.deadline?.at ?? task.plan.latestFinish?.at;
     drafts.set(ref, {
       ref,
+      id: task.id,
       node: {
         ref,
         kind: "task",
@@ -191,9 +200,9 @@ export function planGraph(board: PlannedBoard): PlanGraph {
       ...draft.preds.filter((ref) => drafts.has(ref) && ref !== draft.ref),
     );
   // The layer of the longest path from a root.
-  const layers = new Map<string, number>();
-  const visiting = new Set<string>();
-  const layerOf = (ref: string): number => {
+  const layers = new Map<NodeText, number>();
+  const visiting = new Set<NodeText>();
+  const layerOf = (ref: NodeText): number => {
     const known = layers.get(ref);
     if (known !== undefined) return known;
     // A cycle in a file edited by hand: cut where it closes.
@@ -214,22 +223,22 @@ export function planGraph(board: PlannedBoard): PlanGraph {
   const pairs = [...drafts.values()].flatMap((draft) =>
     draft.preds.map((pred) => ({ from: pred, to: draft.ref })),
   );
-  const rows: string[][] = Array.from({ length: depth }, () => []);
+  const rows: Item[][] = Array.from({ length: depth }, () => []);
   for (const [ref, layer] of layers) rows[layer]!.push(ref);
-  const up = new Map<string, string[]>();
-  const down = new Map<string, string[]>();
-  const link = (a: string, b: string) => {
+  const up = new Map<Item, Item[]>();
+  const down = new Map<Item, Item[]>();
+  const link = (a: Item, b: Item) => {
     down.set(a, [...(down.get(a) ?? []), b]);
     up.set(b, [...(up.get(b) ?? []), a]);
   };
   const chains = pairs.map(({ from, to }) => {
-    const chain = [from];
+    const chain: Item[] = [from];
     for (
       let layer = layers.get(from)! + 1;
       layer < layers.get(to)!;
       layer += 1
     ) {
-      const dummy = `~${from}>${to}@${String(layer)}`;
+      const dummy: Dummy = { from, to };
       rows[layer]!.push(dummy);
       chain.push(dummy);
     }
@@ -238,11 +247,12 @@ export function planGraph(board: PlannedBoard): PlanGraph {
       link(chain[index - 1]!, chain[index]!);
     return { from, to, chain };
   });
-  const isDummy = (item: string) => item.startsWith("~");
-  const taskOf = (ref: string) => drafts.get(ref)?.node.taskId;
-  const groupOf = (ref: string) => (taskOf(ref) === undefined ? 1 : 0);
-  const idOf = (ref: string) =>
-    isDummy(ref) ? 2e9 : refId(ref as NodeRef) + groupOf(ref) * 1e9;
+  const isDummy = (item: Item): item is Dummy => typeof item !== "string";
+  const taskOf = (ref: Item) =>
+    isDummy(ref) ? undefined : drafts.get(ref)?.node.taskId;
+  const groupOf = (ref: Item) => (taskOf(ref) === undefined ? 1 : 0);
+  const idOf = (ref: Item) =>
+    isDummy(ref) ? 2e9 : drafts.get(ref)!.id + groupOf(ref) * 1e9;
   // The roots are the one column with an order (the person: 「順位つけてるのは
   // ルートだけ」): the tasks purely by their place in the plan order
   // (priority, every open task's) — not by the run queue, nor by what
@@ -250,7 +260,7 @@ export function planGraph(board: PlannedBoard): PlanGraph {
   // highest-placed task it holds (so its line leaves near that task).
   // The other columns are free: ordered and placed for the simplest lines.
   const order = board.plan.run?.order ?? [];
-  const rankOf = (ref: string): number => {
+  const rankOf = (ref: Item): number => {
     const task = taskOf(ref);
     if (task !== undefined) {
       const at = order.indexOf(task);
@@ -264,16 +274,13 @@ export function planGraph(board: PlannedBoard): PlanGraph {
     );
   });
   for (const row of rows.slice(1)) row.sort((a, b) => idOf(a) - idOf(b));
-  const position = new Map<string, number>();
+  const position = new Map<Item, number>();
   for (const row of rows) row.forEach((ref, index) => position.set(ref, index));
-  const barycenter = (refs: readonly string[], fallback: number) =>
+  const barycenter = (refs: readonly Item[], fallback: number) =>
     refs.length === 0
       ? fallback
       : refs.reduce((sum, ref) => sum + position.get(ref)!, 0) / refs.length;
-  const sweep = (
-    row: string[],
-    neighbours: (ref: string) => readonly string[],
-  ) => {
+  const sweep = (row: Item[], neighbours: (ref: Item) => readonly Item[]) => {
     const keyed = row.map((ref) => ({
       ref,
       key: barycenter(neighbours(ref), position.get(ref)!),
@@ -284,8 +291,8 @@ export function planGraph(board: PlannedBoard): PlanGraph {
     row.splice(0, row.length, ...keyed.map((one) => one.ref));
     row.forEach((ref, index) => position.set(ref, index));
   };
-  const above = (ref: string) => up.get(ref) ?? [];
-  const below = (ref: string) => down.get(ref) ?? [];
+  const above = (ref: Item) => up.get(ref) ?? [];
+  const below = (ref: Item) => down.get(ref) ?? [];
   for (let pass = 0; pass < 2; pass += 1) {
     for (const row of rows.slice(1)) sweep(row, above);
     // The roots keep the plan order.
@@ -293,8 +300,7 @@ export function planGraph(board: PlannedBoard): PlanGraph {
   }
   for (const row of rows.slice(1)) sweep(row, above);
   // Where each item is: a node its height, a virtual point a narrow slot.
-  const heightOf = (item: string) =>
-    isDummy(item) ? DUMMY_HEIGHT : NODE_HEIGHT;
+  const heightOf = (item: Item) => (isDummy(item) ? DUMMY_HEIGHT : NODE_HEIGHT);
   const width = PAD * 2 + depth * NODE_WIDTH + Math.max(0, depth - 1) * GAP_X;
   const leftOf = (layer: number) => PAD + layer * (NODE_WIDTH + GAP_X);
   // Coordinate assignment (the priority method, run down the columns): the
@@ -304,8 +310,8 @@ export function planGraph(board: PlannedBoard): PlanGraph {
   // the top with their lines climbing. Each column: pushed down from the
   // wanted places, pushed up from them, and the mean of the two — both keep
   // the order and the gaps, so their mean does too.
-  const topOf = new Map<string, number>();
-  const centre = (item: string) => topOf.get(item)! + heightOf(item) / 2;
+  const topOf = new Map<Item, number>();
+  const centre = (item: Item) => topOf.get(item)! + heightOf(item) / 2;
   rows.forEach((row, layer) => {
     if (layer === 0) {
       let y = PAD;
@@ -358,7 +364,7 @@ export function planGraph(board: PlannedBoard): PlanGraph {
   // Each line leaves its source and enters its target at a point of its
   // own, spread along the node's side in the order of the next point the
   // other lines go to, so lines into a join stay apart to the end.
-  const port = (node: string, ends: readonly string[], other: string) => {
+  const port = (node: Item, ends: readonly Item[], other: Item) => {
     const sorted = [...ends].sort((a, b) => centre(a) - centre(b));
     const index = sorted.indexOf(other);
     const inset = 10;
@@ -377,8 +383,8 @@ export function planGraph(board: PlannedBoard): PlanGraph {
     let x = leftOf(layers.get(from)!) + NODE_WIDTH;
     let y = port(from, below(from), first);
     const parts = [`M ${String(x)} ${String(y)}`];
-    for (const dummy of chain.slice(1, -1)) {
-      const layer = Number(dummy.slice(dummy.lastIndexOf("@") + 1));
+    for (const [at, dummy] of chain.slice(1, -1).entries()) {
+      const layer = layers.get(from)! + 1 + at;
       const cy = centre(dummy);
       parts.push(curve(x, y, leftOf(layer), cy));
       parts.push(`L ${String(leftOf(layer) + NODE_WIDTH)} ${String(cy)}`);
@@ -397,6 +403,7 @@ export function planGraph(board: PlannedBoard): PlanGraph {
 function gateDraft(gate: GateWire): Draft {
   return {
     ref: gate.ref,
+    id: gate.id,
     node: {
       ref: gate.ref,
       kind: "gate",

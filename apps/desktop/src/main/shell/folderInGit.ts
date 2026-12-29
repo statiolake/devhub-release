@@ -16,6 +16,7 @@ import { splitLines } from "../../model/lineDiff.js";
 import { type NamedFailure, workspaceFailure } from "../../model/failure.js";
 import { machineCalled } from "../../model/machineName.js";
 import type { Runtime } from "../runtime/runtime.js";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
 /**
  * The oldest git DevHub works with whole: it gives absolute paths
@@ -51,6 +52,11 @@ export interface FolderInGit {
 	readonly commonDir: string;
 }
 
+/** Where a folder is, in the work tree it is in. */
+export interface WorkTreePlace extends FolderInGit {
+	readonly toplevel: string;
+}
+
 const PLACE = ["--show-prefix", "--git-dir", "--git-common-dir"] as const;
 
 /** git's words for a folder that must be in a work tree: it fails in a bare repository. */
@@ -79,21 +85,20 @@ export const TOP_ARGUMENTS: readonly string[] = [
 /** The answer to `TOP_ARGUMENTS`; undefined for one of another shape. */
 export function readTopAnswer(
 	output: string,
-): (Pick<FolderInGit, "prefix"> & { readonly toplevel: string }) | undefined {
+): Pick<WorkTreePlace, "prefix" | "toplevel"> | undefined {
 	const [prefix, toplevel, ...more] = splitLines(output);
 	return prefix === undefined ||
-		toplevel?.startsWith("/") !== true ||
+		toplevel === undefined ||
+		!isAbsolutePath(toplevel) ||
 		more.length > 0
 		? undefined
 		: { prefix, toplevel };
 }
 
 /** The answer to `WORK_TREE_ARGUMENTS`; undefined for one of another shape. */
-export function readWorkTreeAnswer(
-	output: string,
-): (FolderInGit & { readonly toplevel: string }) | undefined {
+export function readWorkTreeAnswer(output: string): WorkTreePlace | undefined {
 	const read = readPlace(output);
-	return read === undefined || !read.last.startsWith("/")
+	return read === undefined || !isAbsolutePath(read.last)
 		? undefined
 		: { ...read.place, toplevel: read.last };
 }
@@ -115,8 +120,10 @@ function readPlace(
 	const [prefix, gitDir, commonDir, last, ...more] = splitLines(output);
 	if (
 		prefix === undefined ||
-		gitDir?.startsWith("/") !== true ||
-		commonDir?.startsWith("/") !== true ||
+		gitDir === undefined ||
+		!isAbsolutePath(gitDir) ||
+		commonDir === undefined ||
+		!isAbsolutePath(commonDir) ||
 		last === undefined ||
 		more.length > 0
 	)

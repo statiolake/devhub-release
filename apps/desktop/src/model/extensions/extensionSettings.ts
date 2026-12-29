@@ -3,12 +3,12 @@
  * in the settings tree, and the values its parts read.
  */
 
-import type { JsonValue } from "../jsonValue.js";
+import type { JsonObject, JsonValue } from "../jsonValue.js";
 import {
   heldAt,
   isSettingValue,
   LANGUAGE_SECTION,
-  languagePath,
+  languageKey,
   type LayerValues,
   type SettingDeclaration,
   type SettingValue,
@@ -36,6 +36,19 @@ export function extensionSettingKey(
   return `${manifest.name}.${setting}`;
 }
 
+/** Of `settings`, by their keys in the tree, those of `manifest`'s extension, by their own names. */
+export function settingsOfExtension<V>(
+  manifest: Pick<ExtensionManifest, "name">,
+  settings: Readonly<Record<string, V>>,
+): Record<string, V> {
+  const prefix = extensionSettingKey(manifest, "");
+  return Object.fromEntries(
+    Object.entries(settings).flatMap(([key, value]) =>
+      key.startsWith(prefix) ? [[key.slice(prefix.length), value]] : [],
+    ),
+  );
+}
+
 /**
  * An extension's settings as its parts read them (`ctx.settings`): each
  * declared setting's value in effect at the global scope (this run's over
@@ -47,9 +60,9 @@ export function extensionSettingKey(
  * layer, every extension's keys.
  */
 export interface PartSettingsWire {
-  readonly global: { readonly [name: string]: JsonValue };
+  readonly global: JsonObject;
   readonly languages: {
-    readonly [language: string]: { readonly [name: string]: JsonValue };
+    readonly [language: string]: JsonObject;
   };
 }
 
@@ -113,7 +126,7 @@ export function extensionSettingValues(
     if (isSettingValue(value)) global[key] = value;
     if (!scopes.includes("language")) continue;
     for (const id of ids) {
-      const one = settingsSection(tree, languagePath(id, key).join("."));
+      const one = settingsSection(tree, languageKey(id, key));
       if (isSettingValue(one)) (languages[id] ??= {})[key] = one;
     }
   }

@@ -4,11 +4,7 @@
  */
 
 import type { PageId } from "../../model/pageId.js";
-import {
-	agentIdWritten,
-	type AgentId,
-	type WorkspaceId,
-} from "../../model/ids.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import {
 	namesOfMachine,
 	type MachineId,
@@ -19,11 +15,14 @@ import {
 	notThePersonsRefusal,
 	type PersonGives,
 	type PersonProof,
+	provesPerson,
 } from "../../model/personGives.js";
 import type { AgentMeta } from "../../model/agentMeta.js";
 import { Refusal } from "../../model/refusal.js";
 import { machineName } from "../../model/machineName.js";
+import type { AskingCommand } from "../cli/controlServer.js";
 import type { PersonsAct } from "../questions/personsAct.js";
+import type { TellAnswer } from "../cli/tell/ports.js";
 
 /** Who asks: the person, an Agent, or a program DevHub did not start. */
 export type PaneActor =
@@ -53,8 +52,12 @@ export interface PaneCaller {
 	readonly cwd?: string;
 	/** Text piped in, for a `-` in the words. */
 	readonly stdin?: string;
-	/** The asking command went away: what it waits for is withdrawn. */
-	readonly gone?: AbortSignal;
+	/**
+	 * The asking command: what it waits for is withdrawn as it goes away, and
+	 * it is told when that is the person's answer (`PanesWait`). Absent: the
+	 * window's own, and DevHub's.
+	 */
+	readonly asker?: AskingCommand;
 	/**
 	 * What DevHub records on an Agent this caller starts in a new pane; throws
 	 * the refusal of one that may start none this way (`cli/tell/starts.ts`).
@@ -80,9 +83,7 @@ export interface PaneCaller {
 	readonly act?: PersonsAct;
 }
 
-export interface PaneAnswer {
-	readonly message: string;
-	readonly data: unknown;
+export interface PaneAnswer extends TellAnswer {
 	/**
 	 * Whether `message` is what was asked for (`--help`, `pane list`, `pane
 	 * asks`, `term capture`, what a `term wait` waited for, `term run`'s
@@ -122,35 +123,6 @@ export function onMachine(caller: PaneCaller, machine: MachineId): PaneCaller {
 	};
 }
 
-/** What one actor is called in an owner record. */
-export function actorKey(
-	actor: Exclude<PaneActor, { readonly kind: "person" }>,
-): string;
-export function actorKey(actor: PaneActor): string | undefined;
-export function actorKey(actor: PaneActor): string | undefined {
-	switch (actor.kind) {
-		case "person":
-			return undefined;
-		case "agent":
-			return `agent:${actor.agentId}`;
-		case "external":
-			return `external:${actor.label}`;
-	}
-}
-
-/** An owner record (`actorKey`) read again: an Agent by its id, or a program by its label. */
-export function actorOfKey(
-	owner: string,
-): Exclude<PaneActor, { readonly kind: "person" }> {
-	const at = owner.indexOf(":");
-	const name = owner.slice(at + 1);
-	const agentId =
-		owner.slice(0, at) === "agent" ? agentIdWritten(name) : undefined;
-	return agentId === undefined
-		? { kind: "external", label: name }
-		: { kind: "agent", agentId };
-}
-
 /**
  * Whether this is the person themself, known rather than said: their hand in
  * the window, or a command in a terminal that only they have used. It is
@@ -158,7 +130,7 @@ export function actorOfKey(
  * (`PaneOwners.usedByOthers`).
  */
 export function personHand(caller: PaneCaller): boolean {
-	return caller.own === true || caller.proof?.kind === "terminal";
+	return caller.own === true || provesPerson(caller.proof);
 }
 
 export function done(message: string, pane?: PageId): PaneAnswer {

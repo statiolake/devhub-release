@@ -4,13 +4,14 @@
 # — the speech recogniser, the zip, the release — is built here. See
 # docs/ci.md.
 #
-#   Decide ──> Tools ──> Build: DevHub.app ──> Test: packaged app ──> Publish: nightly release
-#          └─> Build: third-party sources ──────────────────────────────────┘
+#   Decide ──> Tools ──> Build and test: DevHub.app ──> Publish: nightly release
+#          └─> Build: third-party sources ─────────────┘
 #
-# 18:00 UTC is 03:00 the next morning in JST, so the build that runs is the one
-# for the day's work. A scheduled run first asks scripts/nightly-build-needed.sh
+# It is scheduled twice a day, for one nightly: at 03:17 JST, for the day's
+# work, and at 15:17 JST, for when the first got no macOS runner (docs/ci.md).
+# A scheduled run first asks scripts/nightly-build-needed.sh
 # whether main has moved since the latest nightly was cut, and stops there if
-# it has not: rebuilding the same commit costs hours of runners and publishes
+# it has not, as the second does when the first published: rebuilding the same commit costs hours of runners and publishes
 # an equivalent app under a new tag. A run
 # someone asks for by hand (Actions -> Nightly -> Run workflow, or `gh workflow
 # run Nightly`) always builds — asking for it is the point.
@@ -33,7 +34,8 @@
 # the newest nightly. It is the only release the repository publishes.
 #
 # The tmux, bash and OpenSSH the app bundles are built in this same run by
-# the Tools job (tools.yml, scripts/build_tools.py), or taken from the
+# the Tools job (tools.yml, scripts/build_tools.py) and, the Mac's own, by the
+# job that builds the app (.github/actions/mac-tools), or taken from the
 # Actions cache when their inputs are unchanged since an earlier run, and
 # go into the zip with everything else: no other release is made or read.
 name: Nightly
@@ -41,8 +43,10 @@ name: Nightly
 on:
   workflow_dispatch:
   schedule:
-    # 18:00 UTC = 03:00 JST.
-    - cron: "0 18 * * *"
+    # In UTC: 03:17 and 15:17 JST. Not on the hour, when GitHub's schedules
+    # are at their busiest.
+    - cron: "17 18 * * *"
+    - cron: "17 6 * * *"
 
 permissions:
   contents: write
@@ -57,7 +61,7 @@ env:
   CI: "true"
 
 jobs:
-  # A minute of a Linux runner to decide whether to spend the macOS ones.
+  # A minute of a Linux runner to decide whether to spend a macOS one.
   decide:
     name: "Decide: anything new to package?"
     if: endsWith(github.repository, '-release')
@@ -89,7 +93,7 @@ jobs:
           fi
           scripts/nightly-build-needed.sh "$GITHUB_SHA"
 
-  # The tools the app bundles, built for this run (tools.yml).
+  # The Linux tools the app bundles, built for this run (tools.yml).
   tools:
     name: Tools
     needs: decide
@@ -129,12 +133,13 @@ jobs:
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
-  # The app: built, then tested as the packaged thing people download, then
-  # published. Three jobs, so a red run says which of the three failed.
+  # The app: built and tested as the packaged thing people download, then
+  # published. Build and test are one job, so that one macOS runner is all
+  # the run needs (docs/ci.md).
   # ---------------------------------------------------------------------------
 
   package:
-    name: "Build: DevHub.app (darwin-arm64)"
+    name: "Build and test: DevHub.app (macOS)"
     needs: [decide, tools]
     if: needs.decide.outputs.needed == 'true'
     runs-on: macos-15
@@ -175,8 +180,8 @@ jobs:
           key: whisper-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build_whisper.py') }}
           restore-keys: whisper-bin-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Collect the tools
-        uses: ./.github/actions/collect-tools
+      - name: Put the tools in place
+        uses: ./.github/actions/mac-tools
 
       # The same entry point a developer runs on their own Mac, so there is one
       # build to keep working rather than a local one and a CI one. It repeats
@@ -188,9 +193,19 @@ jobs:
           TZ: Asia/Tokyo
         run: pnpm run build
 
-      # The zip is what is tested and what is released: the test job unpacks
-      # exactly the archive people download.
-      - name: Hand the zip to the test and publish jobs
+      # The packaged app, from exactly the archive people download, unpacked in
+      # a folder of its own. A macOS runner has a GUI session; this is where
+      # the longer end-to-end suite runs once there is one. Today: the smoke
+      # test — start the bundle under a throwaway profile and make it answer
+      # on its control socket, the only way to catch a bundle whose main
+      # process comes up and then stops pumping its event loop.
+      - name: Unpack the zip as a person would
+        run: ditto -x -k dist/*.zip "$RUNNER_TEMP/unpacked"
+
+      - name: Smoke-test the packaged app
+        run: scripts/smoke_packaged_app.py "$RUNNER_TEMP/unpacked/DevHub.app"
+
+      - name: Hand the zip to the publish job
         uses: actions/upload-artifact@v4
         with:
           name: DevHub-darwin-arm64-${{ steps.meta.outputs.date }}-${{ steps.meta.outputs.sha }}
@@ -199,39 +214,9 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # Tests against the packaged app, unpacked from the zip that will be
-  # released. A macOS runner has a GUI session; this is where the longer
-  # end-to-end suite runs once there is one. Today: the smoke test — start the
-  # bundle under a throwaway profile and make it answer on its control socket,
-  # the only way to catch a bundle whose main process comes up and then stops
-  # pumping its event loop.
-  test-app:
-    name: "Test: packaged app (macOS)"
-    needs: package
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      # For the test scripts only; the app comes from the build job.
-      - name: Check out source
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Collect the zip
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ needs.package.outputs.artifact }}
-          path: dist
-
-      - name: Unpack it as a person would
-        run: ditto -x -k dist/*.zip dist
-
-      - name: Smoke-test the packaged app
-        run: scripts/smoke_packaged_app.py dist/DevHub.app
-
   publish:
     name: "Publish: nightly release"
-    needs: [package, test-app, sources]
+    needs: [package, sources]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -355,7 +340,7 @@ jobs:
   # instead.
   discard:
     name: "Clean up: artifacts of this run"
-    needs: [decide, tools, sources, package, test-app, publish]
+    needs: [decide, tools, sources, package, publish]
     if: always() && needs.decide.outputs.needed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5

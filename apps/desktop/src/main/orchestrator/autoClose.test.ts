@@ -66,7 +66,7 @@ describe("a managed Workspace whose work is done", () => {
 		expect(run.closed).toEqual(["w"]);
 		// Unpushed commits and leftovers do not keep it: said in the log.
 		expect(run.notes[0]!.line).toBe(
-			"[workspace.auto_closed] app_12: 完了して 1 分、閉じた; 未コミットの変更 2 件を破棄 (a.txt, b/c.ts); ブランチ 12-fix に未 push のコミット 2 件 (ブランチは残る)",
+			"[workspace.auto_closed] app_12: 完了して 1 分、閉じた; コミットしていない変更 2 件を破棄 (a.txt, b/c.ts); ブランチ 12-fix に push していないコミット 2 件 (ブランチは残る)",
 		);
 		expect(run.notes[0]!.event).toMatchObject({
 			type: "workspace.auto_closed",
@@ -115,7 +115,7 @@ describe("a managed Workspace whose work is done", () => {
 		await run.fire();
 		expect(run.closed).toEqual([]);
 		expect(run.reasons().get("w")).toBe(
-			"エディタに保存していない変更あり（a.md, b.md, c.md, …）",
+			"エディタに未保存のファイルあり（a.md, b.md, c.md, …）",
 		);
 		run.set([done()]);
 		run.closer.observe();

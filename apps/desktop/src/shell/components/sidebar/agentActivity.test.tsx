@@ -25,41 +25,37 @@
  * waiting or in error is already asking to be looked at.
  */
 
+import { tooltipLinesOf } from "../../tooltip/lines.testKit";
 import { aWorkspaceId } from "../../../model/ids.testKit";
 import { bareSnapshot } from "../../snapshot.fixture";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { CloseWire, AppSnapshotWire } from "../../../ipc/appShell";
 import type { AgentStatus } from "../../../model/agentStatus";
-import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
 import {
   ASLEEP_SENTENCE,
   CUT_SENTENCE,
   CUT_WORD,
 } from "../../../model/stoppedAgent";
-import { Sidebar } from "./Sidebar";
 import { closeDiagnosticLabel } from "../../../model/closeFailureWords";
 import {
   agentRow,
   workspaceRow,
   scratchWorkspace,
 } from "../../../ipc/appShell.testKit";
-import { fakeOf } from "../../../model/fake.testKit";
+import { sidebarBridge, sidebarValue, SidebarOf } from "./mount.testKit.js";
 
-window.devhub = {
-  openModal: () => Promise.resolve(""),
-  onFocusSidebar: () => () => undefined,
-  // The Sidebar asks main for its tooltips now rather than drawing them
-  // (`RowTooltip.tsx`), so every render of it reaches these three.
-  onSidebarArea: () => () => undefined,
-  onPromptCaches: () => () => undefined,
-  onChordKeys: () => () => undefined,
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
-} as unknown as typeof window.devhub;
+/** The kind word a row drops, as the row learns it: from the profile its Agent was started from. */
+const withClaude = () =>
+  sidebarValue({
+    agentProfiles: {
+      availability: "available",
+      profiles: [{ id: "claude", displayName: "Claude" }],
+    },
+  });
+
+window.devhub = sidebarBridge();
 
 afterEach(cleanup);
 
@@ -91,24 +87,12 @@ function mount(
   unread: AgentStatus | undefined = undefined,
   close: CloseWire = { kind: "idle" },
 ): void {
-  const value = fakeOf<SidebarValue>("SidebarValue", {
-    dispatch: vi.fn().mockResolvedValue(undefined),
-    openLink: vi.fn(),
-    agentProfiles: {
-      availability: "available",
-      // The kind word the row drops, as the row learns it: from the profile
-      // the Agent was started from.
-      profiles: [{ id: "claude", displayName: "Claude" }],
-    },
-    usageLimits: { clis: [] },
-    repositoryStatus: { workspaces: [] },
-    appearance: undefined,
-    board: undefined,
-  });
+  const value = withClaude();
   render(
-    <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshotWithAgent(activity, unread, close)} />
-    </SidebarContext.Provider>,
+    <SidebarOf
+      value={value}
+      snapshot={snapshotWithAgent(activity, unread, close)}
+    />,
   );
 }
 
@@ -121,20 +105,9 @@ function mountNamed(
   /** Whether a person gave it `displayName`, rather than DevHub. */
   named = false,
 ): void {
-  const value = fakeOf<SidebarValue>("SidebarValue", {
-    dispatch: vi.fn().mockResolvedValue(undefined),
-    openLink: vi.fn(),
-    agentProfiles: {
-      availability: "available",
-      profiles: [{ id: "claude", displayName: "Claude" }],
-    },
-    usageLimits: { clis: [] },
-    repositoryStatus: { workspaces: [] },
-    appearance: undefined,
-    board: undefined,
-  });
+  const value = withClaude();
   const snapshot = snapshotWithAgent(activity, unread);
-  const withAgent = {
+  const withAgent = bareSnapshot({
     ...snapshot,
     workspaces: snapshot.workspaces.map((workspace) => ({
       ...workspace,
@@ -145,12 +118,8 @@ function mountNamed(
         ...(named ? { named: true } : {}),
       })),
     })),
-  } as unknown as AppSnapshotWire;
-  render(
-    <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={withAgent} />
-    </SidebarContext.Provider>,
-  );
+  });
+  render(<SidebarOf value={value} snapshot={withAgent} />);
 }
 
 /** The same row, for an Agent a person gave `displayName` to. */
@@ -295,10 +264,7 @@ describe("what a row leads with when somebody named the Agent", () => {
  * beside, because there an Agent's select button holds nothing at all.
  */
 function agentTooltip(): unknown {
-  return JSON.parse(
-    document.querySelector(".agent-row")?.getAttribute("data-tooltip-lines") ??
-      "[]",
-  );
+  return tooltipLinesOf(document.querySelector(".agent-row"));
 }
 
 /**
@@ -362,7 +328,7 @@ describe("the column an Agent's status is in", () => {
 
   /** The same column on a Workspace row, with that row's own mark in it. One
       column and one mark per row is what makes the collapse to the rail a
-      subtraction: the connector and the words come off, the icon does not
+      subtraction: the indent and the words come off, the icon does not
       move. */
   it("is the column a Workspace draws its folder in", () => {
     mount("Reading the reconciler");
@@ -455,11 +421,11 @@ describe("an Agent that would not stop", () => {
 
   it("says in the row's tooltip that the stop is a retry, and nothing on a first stop", () => {
     const tip = () =>
-      JSON.parse(
-        document
-          .querySelector(".agent-row")
-          ?.getAttribute("data-tooltip-lines") ?? "[]",
-      ) as { icon?: string; text: string; style?: string }[];
+      tooltipLinesOf(document.querySelector(".agent-row")) as {
+        icon?: string;
+        text: string;
+        style?: string;
+      }[];
     mount(undefined, undefined, {
       kind: "failed",
       step: "agents",
@@ -504,20 +470,9 @@ describe("an Agent that would not stop", () => {
  */
 describe("an Agent the orchestrator manages", () => {
   function mountManaged(managed: boolean): void {
-    const value = fakeOf<SidebarValue>("SidebarValue", {
-      dispatch: vi.fn().mockResolvedValue(undefined),
-      openLink: vi.fn(),
-      agentProfiles: {
-        availability: "available",
-        profiles: [{ id: "claude", displayName: "Claude" }],
-      },
-      usageLimits: { clis: [] },
-      repositoryStatus: { workspaces: [] },
-      appearance: undefined,
-      board: undefined,
-    });
+    const value = withClaude();
     const snapshot = snapshotWithAgent(undefined);
-    const withAgent = {
+    const withAgent = bareSnapshot({
       ...snapshot,
       workspaces: snapshot.workspaces.map((workspace) => ({
         ...workspace,
@@ -526,12 +481,8 @@ describe("an Agent the orchestrator manages", () => {
           ...(managed ? { managed: true, direct: true } : {}),
         })),
       })),
-    } as unknown as AppSnapshotWire;
-    render(
-      <SidebarContext.Provider value={value}>
-        <Sidebar snapshot={withAgent} />
-      </SidebarContext.Provider>,
-    );
+    });
+    render(<SidebarOf value={value} snapshot={withAgent} />);
   }
 
   it("tints the row and draws no mark for it", () => {
@@ -560,20 +511,9 @@ describe("an Agent the orchestrator manages", () => {
  */
 describe("an Agent that is asleep", () => {
   function mountAsleep(asleep: boolean, turnCut = false, loops = false): void {
-    const value = fakeOf<SidebarValue>("SidebarValue", {
-      dispatch: vi.fn().mockResolvedValue(undefined),
-      openLink: vi.fn(),
-      agentProfiles: {
-        availability: "available",
-        profiles: [{ id: "claude", displayName: "Claude" }],
-      },
-      usageLimits: { clis: [] },
-      repositoryStatus: { workspaces: [] },
-      appearance: undefined,
-      board: undefined,
-    });
+    const value = withClaude();
     const snapshot = snapshotWithAgent("Reading the reconciler");
-    const withAgent = {
+    const withAgent = bareSnapshot({
       ...snapshot,
       workspaces: snapshot.workspaces.map((workspace) => ({
         ...workspace,
@@ -585,12 +525,8 @@ describe("an Agent that is asleep", () => {
           ...(loops ? { loop: "CI を見る" } : {}),
         })),
       })),
-    } as unknown as AppSnapshotWire;
-    render(
-      <SidebarContext.Provider value={value}>
-        <Sidebar snapshot={withAgent} />
-      </SidebarContext.Provider>,
-    );
+    });
+    render(<SidebarOf value={value} snapshot={withAgent} />);
   }
 
   it("keeps its words and name, its mark quieter, and the tooltip says it", () => {
@@ -622,7 +558,10 @@ describe("an Agent that is asleep", () => {
     const badges = document.querySelectorAll(".agent-row .cut-tag");
     expect(document.querySelector("[data-asleep]")).toBeNull();
     expect([...badges].map((badge) => badge.textContent)).toEqual([CUT_WORD]);
-    expect(badges[0]).toHaveAttribute("title", CUT_SENTENCE);
+    expect(badges[0]!.closest("[data-tooltip-lines]")).toHaveAttribute(
+      "data-tooltip-lines",
+      expect.stringContaining(CUT_SENTENCE),
+    );
     expect(
       screen.getByRole("button", {
         name: new RegExp(`Reading the reconciler[\\s\\S]*${CUT_WORD}`, "u"),

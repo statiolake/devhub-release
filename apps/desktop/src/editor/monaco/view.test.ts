@@ -66,18 +66,76 @@ describeView("Monaco's view", (text, { offSide, ...options }) => {
   return { view, text: () => model.getValue() };
 });
 
+it("opens a pair of brackets with indents of the indent width, whatever the tab width", () => {
+  const { model, view } = viewOn(
+    '\t{"a": {}}\n{}',
+    { smoothScrolling: false },
+    "json",
+  );
+  model.updateOptions({ tabSize: 8, indentSize: 2, insertSpaces: true });
+  const at = [
+    { lineNumber: 1, column: 9 },
+    { lineNumber: 2, column: 2 },
+  ];
+  view.showCursors(
+    { cursors: at.map((p) => ({ head: p, anchor: p, wantX: 0 })), primary: 0 },
+    "insert",
+  );
+  view.insert.newline();
+  view.insert.type("x");
+  expect(model.getValue()).toBe(
+    [
+      '\t{"a": {',
+      `${" ".repeat(10)}x`,
+      `${" ".repeat(8)}}}`,
+      "{",
+      "  x",
+      "}",
+    ].join("\n"),
+  );
+});
+
+describe("Enter, where the lines it made are written again", () => {
+  /** Enter at the end of `line`, a tab 8 wide and an indent 4. */
+  function entered(line: string, column: number) {
+    const { model, view } = viewOn(line, { smoothScrolling: false }, "json");
+    model.updateOptions({ tabSize: 8, indentSize: 4, insertSpaces: false });
+    const head = { lineNumber: 1, column };
+    view.showCursors(
+      { cursors: [{ head, anchor: head, wantX: 0 }], primary: 0 },
+      "insert",
+    );
+    view.insert.newline();
+    return { model, view };
+  }
+
+  it("is one step of the undo with what is typed after it", () => {
+    const { model, view } = entered("\t{  1}", 3);
+    view.insert.type("x");
+    expect(model.getValue()).toBe("\t{\n\t    x1}");
+    void model.undo();
+    expect(model.getValue()).toBe("\t{  1}");
+  });
+
+  it("the next Enter leaves no blanks on the line nothing was typed on", () => {
+    const { model, view } = entered("\t{", 3);
+    view.insert.newline();
+    expect(model.getValue()).toBe("\t{\n\n\t    ");
+  });
+});
+
 /** Until Monaco's animation is over. */
 async function settled(editor: monaco.editor.ICodeEditor): Promise<void> {
   const deadline = Date.now() + 2000;
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, 20));
-    const vm = (
-      editor as unknown as {
-        _getViewModel(): {
-          viewLayout: { hasPendingScrollAnimation(): boolean };
-        };
-      }
-    )._getViewModel();
+    // eslint-disable-next-line no-restricted-syntax -- Monaco's own, in none of its types
+    const held = editor as unknown as {
+      _getViewModel(): {
+        viewLayout: { hasPendingScrollAnimation(): boolean };
+      };
+    };
+    const vm = held._getViewModel();
     if (!vm.viewLayout.hasPendingScrollAnimation()) return;
     if (Date.now() > deadline) throw new Error("the animation never ended");
   }

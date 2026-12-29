@@ -14,6 +14,7 @@
  * told by its fingerprint (`sshSecrets.ts`).
  */
 
+import { oneAtATime } from "../../../model/inTurn.js";
 import { sha256Hex } from "../../../model/sha256.js";
 import type { FileSaid } from "../../storage/fileSaid.js";
 import { readFileSync } from "node:fs";
@@ -25,19 +26,16 @@ import {
 	type DevhubRef,
 	withRefUri,
 } from "../../../model/secretRef.js";
+import type { KeyFile } from "../../../model/keyFile.js";
 import { SecretRecords, FILE_LEFT_ALONE } from "../secretRecords.js";
 import { putSecret, type SecretStore } from "../secretStore.js";
 import type { SecretValue } from "../secretValue.js";
 import { fingerprint, parsePrivateKey, type HeldKey } from "./sshKeys.js";
 
 /** Which key file a remembered passphrase opens: nothing in it is secret. */
-export interface RememberedPassphrase {
+export interface RememberedPassphrase extends KeyFile {
 	/** Where the passphrase is: `devhub://ssh-passphrases/<digest>`. */
 	readonly ref: DevhubRef;
-	/** The key's file, an absolute path. */
-	readonly file: string;
-	/** The key's, as `ssh-keygen -l` prints it. */
-	readonly fingerprint: string;
 }
 
 /**
@@ -59,6 +57,12 @@ export function passphraseRef(blob: Buffer): DevhubRef {
 /** `<state>/ssh-passphrases.json` (`../secretRecords.ts`) and the passphrases it names. */
 export class PassphraseBook extends SecretRecords<RememberedPassphrase> {
 	readonly #store: Pick<SecretStore, "set" | "delete">;
+	/**
+	 * A passphrase is two writes, its record and its value, so what changes
+	 * one is over before the next begins: else a value is taken away that a
+	 * record written meanwhile names.
+	 */
+	readonly #inTurn = oneAtATime();
 
 	constructor(
 		path: string,
@@ -89,7 +93,16 @@ export class PassphraseBook extends SecretRecords<RememberedPassphrase> {
 	 * written, so none is kept that nothing names. A file it was remembered
 	 * for as another key is this key's now.
 	 */
-	async keep(
+	keep(
+		file: string,
+		key: HeldKey,
+		passphrase: SecretValue,
+	): Promise<RememberedPassphrase> {
+		return this.#inTurn(() => this.#kept(file, key, passphrase));
+	}
+
+	/** `keep`, within its turn. */
+	async #kept(
 		file: string,
 		key: HeldKey,
 		passphrase: SecretValue,
@@ -120,13 +133,15 @@ export class PassphraseBook extends SecretRecords<RememberedPassphrase> {
 	 * Forget the passphrase at `ref`, and every file it opens: the record stays
 	 * when the value could not be taken away. Whether there was one.
 	 */
-	async remove(ref: DevhubRef): Promise<boolean> {
-		// Read first: nothing is taken away while the record cannot be written.
-		const recorded = this.list().some((one) => one.ref.uri === ref.uri);
-		const deleted = await this.#store.delete(ref);
-		if (recorded)
-			this.change((all) => all.filter((one) => one.ref.uri !== ref.uri));
-		return deleted || recorded;
+	remove(ref: DevhubRef): Promise<boolean> {
+		return this.#inTurn(async () => {
+			// Read first: nothing is taken away while the record cannot be written.
+			const recorded = this.list().some((one) => one.ref.uri === ref.uri);
+			const deleted = await this.#store.delete(ref);
+			if (recorded)
+				this.change((all) => all.filter((one) => one.ref.uri !== ref.uri));
+			return deleted || recorded;
+		});
 	}
 
 	/** The value at `ref`, unless a record still names it. */

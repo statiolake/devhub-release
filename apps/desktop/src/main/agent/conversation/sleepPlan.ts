@@ -37,6 +37,7 @@
 
 import { standingOf, clearOf } from "../../../model/conversationStanding.js";
 import { type Transcript, isOwnEntry } from "../../../model/conversation.js";
+import { limitStop } from "../../../model/conversationReadings.js";
 
 export interface SleepSettings {
 	/** `[agents] auto_compact_before_cache_expiry`. */
@@ -56,18 +57,16 @@ export interface SleepSettings {
 	readonly sleepIdleAfterSeconds: number;
 }
 
+/** Neither compacts nor sleeps, so when it would is nothing. */
 export const SLEEP_OFF: SleepSettings = {
 	autoCompact: false,
-	leadSeconds: 60,
-	minTokens: 20_000,
+	leadSeconds: 0,
+	minTokens: 0,
 	sleepIdleAfterSeconds: 0,
 };
 
 /** With less than this left, a compaction would not start in time to read the cache. */
 export const MIN_REMAINING_MS = 15_000;
-
-/** What a CLI is sent to compact its conversation. */
-export const COMPACT_COMMAND = "/compact";
 
 /** What the watcher does when it fires, and when that is. */
 export interface SleepPlan {
@@ -154,7 +153,8 @@ function compactWanted(
 function idleForCompaction(transcript: Transcript): boolean {
 	return (
 		clearOf("written", standingOf(transcript)) &&
-		transcript.limitResume === undefined
+		// The limit it stands stopped at refuses a compaction as any turn.
+		limitStop(transcript) === undefined
 	);
 }
 

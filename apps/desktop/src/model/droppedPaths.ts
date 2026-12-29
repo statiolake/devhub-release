@@ -9,9 +9,10 @@
  * - **A text field** (`plain`): the paths as they are, a space between.
  */
 
-import { readableShellWord } from "./shellQuote.js";
+import type { KeyInput } from "./vimKeys.js";
+import { readableCommand } from "./shellQuote.js";
 import { DEVHUB_FOLDER } from "./devhubFolder.js";
-import type { Platform } from "./keyNotation.js";
+import type { KeyPlatform, Platform } from "./keyNotation.js";
 
 /** How an input takes paths: a shell's words, or a field's text. */
 export type DropQuoting = "shell" | "plain";
@@ -22,7 +23,7 @@ export function droppedText(
   quoting: DropQuoting,
 ): string {
   if (quoting === "plain") return paths.join(" ");
-  return `${paths.map(readableShellWord).join(" ")} `;
+  return `${readableCommand(paths)} `;
 }
 
 /**
@@ -31,6 +32,11 @@ export function droppedText(
  * files (`model/devhubFolder.ts`: kept out of git).
  */
 export const DROPPED_FILES = `${DEVHUB_FOLDER}/dropped`;
+
+/** Why what is asked for this machine's sake is refused in a Workspace on another (`host`). */
+export function workspaceElsewhere(host: string, refused: string): string {
+  return `このワークスペースは ${host} にあるため、${refused}`;
+}
 
 /**
  * Why this Mac's files cannot be copied into a Workspace on another
@@ -41,17 +47,30 @@ export function droppedElsewhere(
   host: string,
   act: "コピーできません" | "開けません" = "コピーできません",
 ): string {
-  return `このワークスペースは ${host} にあるため、このマシンのファイルは${act}`;
+  return workspaceElsewhere(host, `このマシンのファイルは${act}`);
 }
 
+/** The keys held in a drag that a copy goes by, one for each system. */
+export type CopyKeys = Pick<KeyInput, "altKey" | "ctrlKey">;
+
 /**
- * Whether a drag is a copy rather than a move, by the modifier the
- * platform's file manager copies with: Option on the Mac (Finder), Control
- * on Windows and Linux (Explorer, the Linux file managers).
+ * The modifier the platform's file manager copies with: Option on the Mac
+ * (Finder), Control on Windows and Linux (Explorer, the Linux file managers).
  */
-export function copiesOnDrop(
-  platform: Platform,
-  keys: { readonly altKey: boolean; readonly ctrlKey: boolean },
-): boolean {
-  return platform === "mac" ? keys.altKey : keys.ctrlKey;
+const COPY_KEY = {
+  mac: { held: "altKey", name: "Option" },
+  other: { held: "ctrlKey", name: "Ctrl" },
+} as const satisfies Record<
+  KeyPlatform,
+  { readonly held: keyof CopyKeys; readonly name: string }
+>;
+
+/** Whether a drag is a copy rather than a move: the copy modifier is held. */
+export function copiesOnDrop(platform: Platform, keys: CopyKeys): boolean {
+  return keys[COPY_KEY[platform === "mac" ? "mac" : "other"].held];
+}
+
+/** The copy modifier's name on `platform`, as a hint says it. */
+export function copyKeyName(platform: Platform): string {
+  return COPY_KEY[platform === "mac" ? "mac" : "other"].name;
 }

@@ -30,7 +30,8 @@
 import { clamp } from "../../model/clamp.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
-import type { Runtime, Watcher } from "../runtime/runtime.js";
+import type { FolderWatch } from "../runtime/followedFolder.js";
+import type { Runtime } from "../runtime/runtime.js";
 import { failureText } from "../../model/failure.js";
 
 /**
@@ -74,16 +75,14 @@ export interface WatchedRepository {
  * Why one checkout is not being watched: everything that was said of it, for
  * the text that goes with the notice (`repositoryStatus.ts`'s diagnostic).
  */
-export interface WatchFailure {
-	readonly key: WorkspaceId;
-	readonly worktree: string;
+export interface WatchFailure
+	extends Pick<WatchedRepository, "key" | "worktree"> {
 	readonly reason: string;
 }
 
 /** One checkout's watch, and what it took to arm it. */
-interface Armed {
-	readonly worktree: string;
-	readonly watcher: Watcher;
+interface Armed extends Pick<WatchedRepository, "worktree"> {
+	readonly watcher: FolderWatch;
 }
 
 /**

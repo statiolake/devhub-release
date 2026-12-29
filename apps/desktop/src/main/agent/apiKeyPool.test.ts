@@ -1,8 +1,8 @@
+import type { SecretRef } from "../../model/secretRef.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { CREDIT_RECHECK_MS } from "../../model/tokenPrices.js";
 import { ApiKeyPool } from "./apiKeyPool.js";
-import type { ApiKeySource } from "./apiKeySource.js";
 
 const WORK = "devhub://work/anthropic-api-key";
 const PERSONAL = "op://Private/Anthropic/credential";
@@ -14,7 +14,7 @@ function setup(
 	let now = 0;
 	const pool = new ApiKeyPool({
 		claude: () => ({ api_keys }),
-		readable: (source: ApiKeySource) => !unreadable.includes(source.uri),
+		readable: (source: SecretRef) => !unreadable.includes(source.uri),
 		now: () => now,
 		log: () => undefined,
 	});

@@ -15,36 +15,22 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PickerValue } from "../../picker/PickerContext";
 import { PickerContext } from "../../picker/PickerContext";
 import { WorkspacePicker } from "./WorkspacePicker";
-import { fakeOf } from "../../../model/fake.testKit";
+import {
+  aPickerValue,
+  aWorkspaceSearch,
+} from "../../picker/pickerValue.testKit";
 
-Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
 function mount(
-  pickerSourceCount: number | undefined,
-  pickerLeftOut = 0,
-  pickerUnanswered?: string,
+  sourceCount: number | undefined,
+  leftOut = 0,
+  unanswered?: string,
 ) {
-  const value = fakeOf<PickerValue>("PickerValue", {
-    pickerCandidates: [],
-    pickerBusy: false,
-    pickerSourceCount,
-    pickerLeftOut,
-    pickerUnanswered,
-    startWorkspacePicker: vi.fn().mockResolvedValue(undefined),
-    listSelectionBranches: vi.fn().mockResolvedValue(undefined),
-    cancelWorkspacePicker: vi.fn().mockResolvedValue(undefined),
-    selectWorkspacePicker: vi.fn(),
-    chooseWorkspaceFolder: vi.fn(),
-    listSshHosts: vi.fn().mockResolvedValue([]),
-    openSshWorkspace: vi.fn(),
-    reportFailure: vi.fn(),
-    state: undefined,
-    agentProfiles: undefined,
-    pendingConfirmation: undefined,
+  const value = aPickerValue({
+    workspaceSearch: aWorkspaceSearch({ sourceCount, leftOut, unanswered }),
   });
   render(
     <PickerContext.Provider value={value}>

@@ -13,12 +13,13 @@
  */
 
 import type { BrowserTabId } from "../model/browserTabId.js";
+import { NOT_IN_DEVHUBS_BROWSER } from "../model/browserAnswerWords.js";
 import { escapeRegExp } from "../model/regExp.js";
 import {
+  type LocatorStep,
   type Answer,
   type LocatorAction,
   type LocatorOperations,
-  type LocatorStep,
   type LocatorTakes,
   type OnPage,
   type PageOperation,
@@ -82,7 +83,7 @@ function guard<T extends object>(target: T, kind: string): T {
         kind +
           "." +
           name +
-          ' は DevHub のブラウザでは使えない (使えるものは docs/browser.md の "How Agents drive it: a script" にある)。',
+          ` は ${NOT_IN_DEVHUBS_BROWSER} (使えるものは docs/browser.md の "How Agents drive it: a script" にある)。`,
       );
     },
     set(object, name, value) {
@@ -182,7 +183,6 @@ function optionsText(options: Options): string {
 
 /** Whatever a script passes as options: read a member at a time. */
 type Options = Readonly<Record<string, unknown>>;
-type Step = LocatorStep;
 
 /** What `getByRole` takes beside the role. */
 const ROLE_OPTIONS = [
@@ -200,10 +200,10 @@ const timeoutOf = (options: Options): number =>
 class Locator {
   constructor(
     private readonly _page: Page,
-    private readonly _steps: readonly Step[],
+    private readonly _steps: readonly LocatorStep[],
     private readonly _description: string,
   ) {}
-  private _then(step: Step, text: string): Locator {
+  private _then(step: LocatorStep, text: string): Locator {
     return guard(
       new Locator(
         this._page,
@@ -223,10 +223,10 @@ class Locator {
     for (const key of Object.keys(options))
       if (options[key] !== undefined && !ROLE_OPTIONS.includes(key))
         throw new Refusal(
-          `getByRole の ${key} は DevHub のブラウザでは使えない。使えるのは ${ROLE_OPTIONS.join("・")}。`,
+          `getByRole の ${key} は ${NOT_IN_DEVHUBS_BROWSER}。使えるのは ${ROLE_OPTIONS.join("・")}。`,
         );
     const { name, level, checked, disabled, includeHidden } = options;
-    const step: Step = {
+    const step: LocatorStep = {
       kind: "role",
       role: String(role),
       exact: options.exact === true,
@@ -364,14 +364,19 @@ class Locator {
 
 type Listener = (value: Page) => unknown;
 
+/** The events of a page a script may listen to. */
+const PAGE_EVENTS: readonly string[] = ["popup", "close"];
+
 function refuseUnknownEvent(call: string, event: string): void {
-  if (event !== "popup" && event !== "close")
+  if (!PAGE_EVENTS.includes(event))
     throw new Refusal(
       "page." +
         call +
         "(" +
         quote(event) +
-        ") は DevHub のブラウザでは使えない。使えるのは 'popup' と 'close'。",
+        `) は ${NOT_IN_DEVHUBS_BROWSER}。使えるのは ` +
+        PAGE_EVENTS.map((one) => "'" + one + "'").join(" と ") +
+        "。",
     );
 }
 
@@ -399,7 +404,7 @@ class Page {
       page: this._id,
     });
   }
-  private _root(step: Step, text: string) {
+  private _root(step: LocatorStep, text: string) {
     return guard(new Locator(this, [step], text), "locator");
   }
   url() {

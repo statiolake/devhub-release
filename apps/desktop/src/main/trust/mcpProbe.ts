@@ -17,9 +17,8 @@ import { stringsIn } from "../../model/record.js";
 import { sha256Hex } from "../../model/sha256.js";
 import { SHA256 } from "../runtime/wholeFileScripts.js";
 import { machineScript } from "../runtime/machineScript.js";
-import type { MachineId } from "../../model/machineId.js";
 import { readText } from "../runtime/wholeText.js";
-import type { Runtime } from "../runtime/runtime.js";
+import { ranAsText, type Runtime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { programWhy } from "../../model/programSaid.js";
@@ -51,11 +50,10 @@ function cached<T>(key: string, compute: () => Promise<T>): Promise<T> {
 }
 
 /** A JSON document over HTTPS, or a throw saying why not. */
-export type FetchJson = (url: string) => Promise<unknown>;
+export type FetchJson = (url: string, signal: AbortSignal) => Promise<unknown>;
 
 export function machineProbe(
 	runtime: Runtime,
-	machine: MachineId,
 	options: {
 		/** The PATH a bare command is looked up on, here (`resolveProgram`). */
 		readonly searchPath: string;
@@ -70,17 +68,19 @@ export function machineProbe(
 			cancel: new CancellationToken(),
 			limits: PROBE_LIMITS,
 		});
-		return {
-			code: answer.code,
-			stdout: answer.stdout.toString("utf8"),
-			stderr: answer.stderr.toString("utf8").trim(),
-		};
+		return ranAsText(answer);
+	};
+	const which = async (command: string): Promise<string | undefined> => {
+		const found = await runtime.resolveProgram(command, options.searchPath);
+		return found.kind === "absolute_path" || found.kind === "command_name"
+			? found.value
+			: undefined;
 	};
 	const program = async (name: string): Promise<string> => {
-		const found = await runtime.resolveProgram(name, options.searchPath);
-		if (found.kind !== "absolute_path" && found.kind !== "command_name")
+		const found = await which(name);
+		if (found === undefined)
 			throw new Error(`there is no ${name} on this machine to ask`);
-		return found.value;
+		return found;
 	};
 	return {
 		async realFile(path) {
@@ -94,22 +94,19 @@ export function machineProbe(
 				machineScript(FILE_SHA256, [path], "devhub-sha256"),
 			);
 			const digest = sha256Sums(answer.stdout).get("-");
-			if (answer.code !== 0 || digest === undefined)
+			if (answer.code !== 0 || digest === undefined) {
+				const why = programWhy(answer.stderr);
 				throw new Error(
-					`its sha256 could not be read${answer.stderr === "" ? "" : `: ${answer.stderr}`}`,
+					`its sha256 could not be read${why === "" ? "" : `: ${why}`}`,
 				);
+			}
 			return digest;
 		},
-		async which(command) {
-			const found = await runtime.resolveProgram(command, options.searchPath);
-			return found.kind === "absolute_path" || found.kind === "command_name"
-				? found.value
-				: undefined;
-		},
+		which,
 		home: () => runtime.home(),
 		readText: (path) => readText(runtime, path, 1024 * 1024),
 		npm: (spec, cwd) =>
-			cached(`npm\0${machine}\0${cwd}\0${spec}`, async () => {
+			cached(`npm\0${runtime.id}\0${cwd}\0${spec}`, async () => {
 				const npm = await program("npm");
 				const answer = await run(
 					[npm, "view", spec, "name", "version", "dist.integrity", "--json"],
@@ -133,7 +130,10 @@ export function machineProbe(
 		pypi: (name, version) =>
 			cached(`pypi\0${name}\0${version ?? ""}`, async () => {
 				const url = `https://pypi.org/pypi/${encodeURIComponent(name)}/${version === undefined ? "" : `${encodeURIComponent(version)}/`}json`;
-				const body = (await options.fetchJson(url)) as {
+				const body = (await options.fetchJson(
+					url,
+					AbortSignal.timeout(DEADLINE_MS),
+				)) as {
 					info?: { version?: unknown };
 					urls?: { digests?: { sha256?: unknown } }[];
 				};
@@ -151,22 +151,23 @@ export function machineProbe(
 							: `sha256:${sha256Hex(digests.join("\n"))} (${String(digests.length)} files)`,
 				};
 			}),
-		dockerImage: (image) =>
-			cached(`docker\0${machine}\0${image}`, async () => {
-				const docker = await program("docker");
-				const answer = await run([
-					docker,
-					"image",
-					"inspect",
-					"--format",
-					"{{.Id}}",
-					image,
-				]);
-				if (answer.code === 0) return answer.stdout.trim();
-				if (/no such (image|object)/iu.test(answer.stderr)) return undefined;
-				throw new Error(
-					`docker image inspect failed: ${programWhy(answer.stderr)}`,
-				);
-			}),
+		dockerImage: async (image) => {
+			// Asked each time: an image pulled since is another one, and the machine
+			// itself says which.
+			const docker = await program("docker");
+			const answer = await run([
+				docker,
+				"image",
+				"inspect",
+				"--format",
+				"{{.Id}}",
+				image,
+			]);
+			if (answer.code === 0) return answer.stdout.trim();
+			if (/no such (image|object)/iu.test(answer.stderr)) return undefined;
+			throw new Error(
+				`docker image inspect failed: ${programWhy(answer.stderr)}`,
+			);
+		},
 	};
 }

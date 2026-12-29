@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_API_KEY } from "../../model/secretRef.js";
 import { Refusal } from "../../model/refusal.js";
-import { apiBar, takesOff, type ApiFacts } from "./apiBar.js";
+import { apiBar, apiLeave, type ApiFacts } from "./apiBar.js";
 import { apiKeySource } from "./apiKeySource.js";
 import type { ApiAllowance } from "./apiSpend.js";
 
@@ -44,7 +44,17 @@ describe("why the API cannot be used now", () => {
 	])("%s", (_name, facts, kind, off) => {
 		const bar = apiBar({ ...OPEN, ...facts });
 		expect(bar?.kind).toBe(kind);
-		expect(takesOff(bar!)).toBe(off);
+		expect(apiLeave({ ...OPEN, ...facts })).toEqual(off ? bar : undefined);
+	});
+
+	it("takes an Agent off at the limit though its key cannot be read just now", () => {
+		const both = {
+			...OPEN,
+			key: { unread: "錠" },
+			allowance: limited("reached"),
+		} as const;
+		expect(apiBar(both)?.kind).toBe("key-unread");
+		expect(apiLeave(both)?.kind).toBe("limit");
 	});
 
 	it("says the key before the limit, and the switch before both", () => {

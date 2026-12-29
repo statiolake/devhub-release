@@ -14,11 +14,10 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CommandLineNowWire } from "../../ipc/commandLine";
-import type { ShellBridge } from "../../ipc/contract";
 import type { LineEditorOptions } from "../../editor/page/lineEditor";
-import { fakeOf } from "../../model/fake.testKit";
+import { shellBridgeOf } from "../bridge.testKit.js";
 
 const { lines } = vi.hoisted(() => ({ lines: [] as LineEditorOptions[] }));
 
@@ -55,7 +54,7 @@ function opened() {
   const asked: ((now: CommandLineNowWire) => void)[] = [];
   const run = vi.fn(async () => null);
   const failed = vi.fn();
-  window.devhub = fakeOf<ShellBridge>("ShellBridge", {
+  window.devhub = shellBridgeOf({
     commandLineNow: () =>
       new Promise<CommandLineNowWire>((resolve) => {
         asked.push(resolve);
@@ -81,9 +80,6 @@ function opened() {
   return { run, failed, submit, come };
 }
 
-beforeAll(() => {
-  Element.prototype.scrollIntoView = () => undefined;
-});
 afterEach(() => {
   cleanup();
   lines.length = 0;

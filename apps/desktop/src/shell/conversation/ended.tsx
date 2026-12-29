@@ -9,6 +9,7 @@
 
 import type { ReactNode } from "react";
 import { Refusal } from "../../model/refusal";
+import { STOPPED_WORD } from "../../model/stoppedAgent";
 import { shellBridge } from "../window/bridge";
 import type { ConversationActions } from "./ConversationContext";
 import { noAgentActions } from "./agentAsks";
@@ -42,14 +43,16 @@ export function endedActions(
   reportFailure: (error: unknown) => void,
 ): ConversationActions {
   const cannotRun = () =>
-    Promise.reject(new Refusal(`${name} は停止中のため、実行できません。`));
+    Promise.reject(
+      new Refusal(`${name} は${STOPPED_WORD}のため、実行できません。`),
+    );
   return {
     ...noAgentActions(cannotRun),
     ...pageActions(),
     openLink: (url, where) => shellBridge().openLink(url, undefined, where),
     // Its files are where it ran, which only the running Agent reads: a file
     // not drawn yet says so.
-    filesGone: `${name} が停止中のため、このファイルは読めません。`,
+    filesGone: `${name} が${STOPPED_WORD}のため、このファイルは読めません。`,
     openFile: cannotRun,
     reportFailure,
   };

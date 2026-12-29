@@ -9,7 +9,9 @@
  *
  * The fact is the Agent's (the next reading of the Agent retires it and
  * nothing else); this is only how it is said, and which remedies go with it.
- * Its Sidebar row marks the failure too (`agentNote`).
+ * Its Sidebar row marks the failure too (`agentNote`). One that only has not
+ * started (`onlyNotStarted`) is said in these words by the page alone, and is
+ * no notice.
  *
  * A machine waiting on its Tailscale sign-in offers no remedy here: that is
  * the machine's notice (`main/shell/tailscaleSignInNotice.ts`), one per
@@ -31,7 +33,11 @@ import {
 } from "./agentFailureWords.js";
 import { signInArguments } from "./providerWords.js";
 import { because, type Wording } from "./notice.js";
-import type { AgentFailureCode, AgentFailure } from "./agentFailure.js";
+import {
+  type AgentFailureCode,
+  type AgentFailure,
+  onlyNotStarted,
+} from "./agentFailure.js";
 import { agentRestart, type AgentToRestart } from "./agent.js";
 import { isFollowedKind } from "./agentProfile.js";
 
@@ -108,7 +114,7 @@ export function agentRetry(
   failure: AgentFailure | undefined,
 ): AgentRetry | undefined {
   // The machine's notice answers it.
-  if (failure?.signIn?.state === "waiting") return undefined;
+  if (failure?.signIn?.kind === "waiting") return undefined;
   if (
     failure?.code === "machine_sign_in" ||
     failure?.code === "conversation_not_moved" ||
@@ -133,7 +139,7 @@ export function retryRefusal(
   agent: AgentToRestart,
   failure: AgentFailure | undefined,
 ): string {
-  if (failure?.signIn?.state === "waiting")
+  if (failure?.signIn?.kind === "waiting")
     return `「${agent.name}」のマシンがサインインを待っているため、再試行しませんでした。マシンの通知からサインインすると続きます。`;
   const restart = agentRestart(agent);
   return restart.kind === "refused"
@@ -175,6 +181,7 @@ export function agentFailureNotice(
       ? { summary }
       : because(summary, failure.reason)),
     detail: agentFailureSentences(failure).join("\n"),
+    ...(onlyNotStarted(failure) ? { level: "info" as const } : {}),
     remedies,
   };
 }

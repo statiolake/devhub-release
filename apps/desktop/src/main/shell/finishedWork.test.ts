@@ -5,6 +5,8 @@
  * `autoClose`, `unheldWorkspaces`).
  */
 
+import { DELETE_A_KEPT_WORKTREE } from "../../model/worktrees.js";
+import { hushed } from "../../model/console.testKit.js";
 import { command as git } from "./gitRepository.testKit.js";
 import { aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
 import type { RemovedWorktreeRecord } from "../../model/removedWorktrees.js";
@@ -33,7 +35,7 @@ import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import {
-	type MachineId,
+	type MachineFolder,
 	isThisMachine,
 	THIS_MACHINE,
 } from "../../model/machineId.js";
@@ -87,6 +89,8 @@ function world(
 		readonly otherTask?: () => boolean;
 		/** The Agent that opened each terminal, by the terminal's id. */
 		readonly openers?: Readonly<Record<string, string>>;
+		/** The Agent the person is in direct talk with. */
+		readonly talksWith?: () => string | undefined;
 	} = {},
 ) {
 	const did: string[] = [];
@@ -114,7 +118,11 @@ function world(
 		id: taskId(13),
 		agents: [{ agentId: String(STRANGER), folder: worktree }],
 	};
+	const directTalk = {
+		isDirectTalk: (id: string) => id === options.talksWith?.(),
+	};
 	const service = fakeOf<OrchestratorService>("OrchestratorService", {
+		directTalk,
 		endings: {
 			deleteTaskByPerson: (id: number, how: object) => {
 				did.push(`delete %${String(id)} ${JSON.stringify(how)}`);
@@ -127,7 +135,7 @@ function world(
 			members: { agentsOf: () => [], taskOf: () => undefined },
 			runs: { startsIn: () => options.startsIn?.() ?? new Map() },
 			invariant: { agent: () => undefined, read: options.read !== false },
-			directTalk: { isDirectTalk: () => false },
+			directTalk,
 			board: { adoptionFailure: () => undefined },
 			leader: () => undefined,
 		}),
@@ -165,10 +173,10 @@ function world(
 					return task;
 				},
 				tasks: () => (options.otherTask?.() === true ? [task, other] : [task]),
-				agentRanIn: (machine: MachineId, folder: string) =>
+				agentRanIn: ({ machine, root }: MachineFolder) =>
 					options.ranThere !== false &&
 					isThisMachine(machine) &&
-					folder === worktree,
+					root === worktree,
 			}),
 		unsaved: (id) => (id === String(TREE) ? (options.unsaved?.() ?? []) : []),
 		openedBy: (pane) => options.openers?.[pane],
@@ -451,7 +459,7 @@ describe("a task the person deletes", () => {
 		expect(left.drawn).toHaveLength(1);
 		expect(left.did).toEqual([]);
 
-		vi.spyOn(console, "log").mockImplementation(() => undefined);
+		hushed("log");
 		const deleted = world({ picks: "削除" });
 		await deleted.work.deleteTask(TASK.id, true);
 		const tree = {
@@ -482,7 +490,7 @@ describe("a Workspace left behind", () => {
 		vi.useFakeTimers({
 			toFake: ["setTimeout", "clearTimeout", "setImmediate", "clearImmediate"],
 		});
-		vi.spyOn(console, "log").mockImplementation(() => undefined);
+		hushed("log");
 	});
 	afterEach(() => {
 		vi.useRealTimers();
@@ -565,7 +573,7 @@ describe("a Workspace left behind", () => {
 		expect(said).toHaveLength(1);
 		expect(said[0]!.summary).toContain("フォルダは残しています");
 		expect(said[0]!.detail).toContain(`${worktree}\n`);
-		expect(said[0]!.detail).toContain("開いてから閉じると削除できます");
+		expect(said[0]!.detail).toContain(DELETE_A_KEPT_WORKTREE);
 	};
 
 	it("that is done and was made by the person, or before that was written down, keeps its folder, said", async () => {
@@ -668,6 +676,19 @@ describe("a Workspace left behind", () => {
 		work.sweepWorkspacesSoon();
 		await vi.advanceTimersByTimeAsync(61_000);
 		expect(closes(did)).toEqual([]);
+	});
+
+	it("that is done is not closed with an Agent the person is in direct talk with, and is once that ends", async () => {
+		const at: { talksWith: string | undefined } = { talksWith: INSIDE };
+		const { did, model, work } = world({ talksWith: () => at.talksWith });
+		model.setAgentStatus(INSIDE, "idle");
+		work.boardPublished();
+		await vi.advanceTimersByTimeAsync(61_000);
+		expect(closes(did)).toEqual([]);
+		at.talksWith = undefined;
+		work.sweepWorkspacesSoon();
+		await vi.advanceTimersByTimeAsync(61_000);
+		await closedOnce(did);
 	});
 
 	it("is not done while its Agent works, and is once it rests", async () => {

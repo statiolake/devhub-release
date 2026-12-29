@@ -154,7 +154,14 @@ Step 2 lands in parts, the most dangerous first; two have landed.
    one tmux server, and each Mac's sweep closed the other's Agents as
    sessions "nothing accounts for". An owner file that does not read is set
    aside and a new id made: the old id's sessions are then another DevHub's,
-   which is the safe side.
+   which is the safe side. The id is of one machine
+   (`devhub-owner-machine`, a digest): a user-data directory that comes to be
+   on another asks the person, before anything goes by the id, whether that
+   one took over (the id is kept) or runs beside the first (a new id), as two
+   by one id would sweep each other's sessions on a host. Where the state names
+   no host, there is nothing the two could share: the id is new, unasked. A
+   digest that does not read asks nobody. While that is not known, no other
+   machine is swept.
 2. **The PTY server port, with the Agents behind it.**
    `apps/desktop/src/main/pty/ptyServer.ts` is the one port through which
    DevHub starts, reads (`round`: what runs, and the screens asked for, as
@@ -247,9 +254,10 @@ removes the person's tmux layout and its keys together.
 (`window-size manual`, no status line), one window per PTY named and
 marked by DevHub's id (`@devhub-pty=<id>`, with its owner, Workspace and
 kind). One control client per machine in the pty host
-(`pty/tmux/machineStream.ts`): a PTY's output is switched on only while it
-is watched (`refresh-client -A`); `pause-after` drops a PTY that writes
-faster than it is read, and its watchers get `resync` and a fresh
+(`pty/tmux/machineStream.ts`): a PTY's output comes only while it is
+watched (`refresh-client -A`, `pause` and `continue`; with `off` tmux would
+stop reading the pane and its program would stand still); `pause-after`
+drops a PTY that writes faster than it is read, and its watchers get `resync` and a fresh
 snapshot; titles come from a subscription (`changed`), the bell from an
 `alert-bell` hook, the clipboard from `%paste-buffer-changed`. An Agent's
 view is a `PtyView` in the pty host (`ptyHost/ptyView.ts`): one
@@ -443,9 +451,9 @@ resize` of a pane that is not fixed trades with its siblings that are
   moved shell. `self` works in it as in any pane (it is found by its
   terminal, not by a variable); `TMUX` in it names a server it is no
   longer a client of. Changing the
-  terminal socket closes every session of DevHub's on the old socket —
-  `devhub-pty` among them, so its PTYs end — and the next PTY started
-  makes the server on the new one (`shell/socketChange.ts`).
+  terminal socket ends every PTY of this DevHub's on the old socket, and
+  no other DevHub's there, and the next PTY started makes the server on
+  the new one (`shell/socketChange.ts`).
 - **tmux is a hidden PTY server, and reads nothing of the person's.** The
   server is made by the first PTY spawned (`TmuxServer.startServer`), with
   DevHub's own fixed config and nothing else (`pty/tmux/serverConfig.ts`:
@@ -506,9 +514,9 @@ devhub`; a name given with `pane tab rename` (`<D-q>,` on a pane) wins
   now; it is seen with the first kind that is not a terminal, in step 4).
   A leaf may name its `page` (what it shows: a file, a page, an
   Agent's conversation; a terminal is its own page) and carries the
-  moment it was `given` the rendering. `renderings()`
-  (`model/layoutRenderings.ts`) says, for every leaf, whether it draws the
-  page live or is a dimmed placeholder that says where the page is
+  moment it was `given` the rendering. `drawnElsewhere()`
+  (`model/layoutRenderings.ts`) says which leaves are dimmed placeholders,
+  each with the pane where the page is
   shown: the newest pane holds it, and when that pane closes the
   rendering returns to the one before (a stack). Focusing or clicking a
   dimmed pane takes it back (`takeRendering`). The page draws the
@@ -686,7 +694,7 @@ is over" with back and detach on it is not drawn.
   another page by `pane switch` (`showInView`), and a view whose page
   ended shows another instead of closing.
 - **A shared page's one live rendering goes to the tab on screen**
-  (`renderings`): only the panes of that tab compete. With one pane of
+  (`drawnElsewhere`): only the panes of that tab compete. With one pane of
   the page there, it is live, whichever tab drew it before, so changing
   tab never shows a placeholder. A dimmed placeholder exists only when the
   tab on screen holds two or more panes of one page: the one that took

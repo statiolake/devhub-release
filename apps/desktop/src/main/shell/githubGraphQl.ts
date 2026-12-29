@@ -5,12 +5,13 @@
  */
 
 import { momentIn } from "../../model/clockTime.js";
+import { PROJECT_SCOPE } from "../../model/projectStatus.js";
 import { programSaid } from "../../model/programSaid.js";
-import { type GitHubRate, holdOn } from "../../model/githubBudget.js";
+import type { GitHubRate } from "../../model/githubBudget.js";
 import {
 	answeredWith,
 	answerUnreadable,
-	credentialsRefused,
+	refusedWith,
 	GitHubUnavailable,
 	isRateRefusal,
 	limitReached,
@@ -20,7 +21,7 @@ import {
 	refusalSentence,
 	GITHUB_API,
 	GITHUB_TIMEOUT_MS,
-	gitHubBudgets,
+	heldUntil,
 	noteRate,
 	refuseWhileHeld,
 	gitHubRefused,
@@ -102,29 +103,21 @@ export async function postGraphQl<Data = unknown>(
 		// Every answer says where the limits stand, a refusal's too.
 		answeredAt = Date.now();
 		noteRateHeaders("graphql", response.headers, answeredAt);
-		if (response.status === 401) {
-			throw failed(credentialsRefused(response.status));
-		}
 		if (!response.ok) {
 			// A 403 is as often a secondary rate limit as a refusal: GitHub's
 			// own sentence says which.
 			const said = await refusalSentence(response);
-			const answered = answeredWith(response.status, said);
 			if (isRateRefusal(response.status, response.headers, said))
 				throw failed(
 					limitReached(
-						answered.reason.message,
-						holdOn(gitHubBudgets().graphql, answeredAt)?.until,
+						answeredWith(response.status, said).reason.message,
+						heldUntil("graphql", answeredAt),
 						response.status,
 						answeredAt,
 					),
 					true,
 				);
-			throw failed(
-				response.status === 403 && said === undefined
-					? credentialsRefused(response.status)
-					: answered,
-			);
+			throw failed(refusedWith(response.status, said));
 		}
 		let answer: GraphQlAnswer<Data>;
 		try {
@@ -146,11 +139,13 @@ export function saysRateLimit(error: GraphQlError): boolean {
 	);
 }
 
+const SCOPE_MISSING = new RegExp(`${PROJECT_SCOPE}|required scopes`, "iu");
+
 /** Whether one of a 200's errors is that the token may not read Projects. */
 export function saysScopeMissing(error: GraphQlError): boolean {
 	return (
 		error.type === "INSUFFICIENT_SCOPES" ||
-		/read:project|required scopes/iu.test(error.message ?? "")
+		SCOPE_MISSING.test(error.message ?? "")
 	);
 }
 
@@ -162,7 +157,7 @@ export function graphQlRefusal(
 	if (limited !== undefined)
 		return limitReached(
 			`GitHub: ${programSaid(limited.message ?? "rate limited")}`,
-			holdOn(gitHubBudgets().graphql, Date.now())?.until,
+			heldUntil("graphql"),
 		);
 	const said = programSaid(
 		errors.map((one) => one.message ?? "an error").join("; "),

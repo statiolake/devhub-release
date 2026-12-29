@@ -97,7 +97,7 @@ export function ExtensionPageView({
       className="devhub-extension-page"
       role="region"
       aria-label={title}
-      data-extension={page.extension}
+      data-extension={page.repository}
     >
       {status.kind === "starting" ? (
         <Waiting label={`${title} を起動中…`} />
@@ -255,7 +255,7 @@ function NodeView({
       ) : (
         // A node no component is (the part's tree is not checked).
         <div className="devhub-extension-page-later">
-          A {String((node as { type?: unknown }).type)} は DevHub
+          {String((node as { type?: unknown }).type)} は DevHub
           が描画するコンポーネントではありません。
         </div>
       )}

@@ -7,7 +7,7 @@
  * character of it, a line mode whole lines) and returns to normal mode.
  * The actions are listed in DevHub's quick pick (the preferred ones first,
  * the kind beside each, a disabled one listed with its reason and not
- * choosable); none is the message `No code actions available`. A choice
+ * choosable); none is the message 「コードアクションはありません」. A choice
  * with an edit gives it to the edit applier in the command's undo step; a
  * choice with a command runs it in the server that offered it
  * (`workspace/executeCommand`; an edit and a command run the edit first).
@@ -16,17 +16,16 @@
  * changing during that wait does not fail the command (`ignoreChanges`).
  */
 
+import { uncoded } from "../../../model/vimErrors";
 import type { PickRow } from "../../../model/pickRow";
 import { primaryOf, range } from "../types";
 import type { ChangeContext, ExContext } from "../context";
 import type { CodeAction } from "../../../model/languageRequests";
-import { serves } from "../languageFeatures";
+import { serves, FEATURE_WORDS } from "../languageFeatures";
 import { DEADLINE_MS } from "../pending";
 import { defineAction } from "../registry";
 import { asOneRange, primarySelection } from "../targets";
 import type { Range } from "../types";
-
-const CODE_ACTIONS = "コードアクション";
 
 /**
  * The range to ask about: the cursor's position, or the selection. A server
@@ -55,7 +54,7 @@ function take(ctx: ExContext, action: CodeAction): void {
   if (action.edit !== undefined) {
     const error = ctx.edits.apply(action.edit, ctx);
     if (error !== undefined) {
-      ctx.error(error);
+      ctx.error(uncoded(error));
       return;
     }
   }
@@ -63,7 +62,9 @@ function take(ctx: ExContext, action: CodeAction): void {
   if (command === undefined) return;
   if (action.server === undefined) {
     ctx.error(
-      `E: アクション ${action.title} には実行するサーバーの指定がありません`,
+      uncoded(
+        `アクション ${action.title} には実行するサーバーの指定がありません`,
+      ),
     );
     return;
   }
@@ -92,7 +93,7 @@ export const codeAction = defineAction({
       asking,
       (after, answered) => {
         if (answered.length === 0) {
-          after.error("コードアクションはありません");
+          after.error(uncoded("コードアクションはありません"));
           return;
         }
         // Stable: the preferred ones first.
@@ -101,8 +102,8 @@ export const codeAction = defineAction({
           ...answered.filter((one) => one.preferred !== true),
         ];
         const choosing = after.prompts.choose({
-          title: CODE_ACTIONS,
-          question: CODE_ACTIONS,
+          title: FEATURE_WORDS.codeAction,
+          question: FEATURE_WORDS.codeAction,
           rows: actions.map(rowOf),
         });
         after.awaitResult(

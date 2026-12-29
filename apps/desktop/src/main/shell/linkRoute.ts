@@ -15,7 +15,8 @@ import {
 	issueFromBranch,
 	parseGitHubItemUrl,
 	parseGitHubRepositoryOfPage,
-	isSameItem,
+	type IssueReference,
+	itemId,
 } from "../../model/github.js";
 /** The model's answers a link's route is read from. */
 export type LinkRouteModel = Pick<
@@ -81,10 +82,12 @@ function checkoutOf(
 	};
 	const item = parseGitHubItemUrl(url);
 	if (item !== undefined) {
+		const isIt = (one: IssueReference | undefined) =>
+			one !== undefined && itemId(one) === itemId(item);
 		const named = only(
 			(entry) =>
-				isSameItem(entry.pullRequest, item) ||
-				isSameItem(entry.issue, item) ||
+				isIt(entry.pullRequest) ||
+				isIt(entry.issue) ||
 				(entry.branch !== undefined &&
 					(entry.issueRepository === undefined
 						? issueFromBranch(entry.branch)?.in !== undefined &&

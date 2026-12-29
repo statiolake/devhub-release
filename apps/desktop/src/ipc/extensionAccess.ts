@@ -7,6 +7,7 @@
  * it answers (`main/extensions/services.ts`).
  */
 
+import { SETTINGS_FILE_NAME } from "../model/workspaceSettings.js";
 import type { WorkspaceId } from "../model/ids.js";
 import type {
 	Capability,
@@ -15,14 +16,17 @@ import type {
 import { memberNamed } from "../model/extensions/apiMembers.js";
 import { accessOf, type PartPlace } from "../model/extensions/capabilities.js";
 import type { BrokerExtension, PlacedPart } from "./extensionBroker.js";
-import { refused, RPC_ERRORS, RpcError, partOf } from "./extensionHost.js";
+import {
+	type PermissionRefusal,
+	refused,
+	RPC_ERRORS,
+	RpcError,
+	partOf,
+} from "./extensionHost.js";
 
-/** Who called, as DevHub knows it from the port. */
-export interface Caller {
+/** Who called, as DevHub knows it from the port: the part and its Workspace (`homeOf`), and its extension whole. */
+export interface Caller extends Pick<PlacedPart, "role" | "workspace"> {
 	readonly extension: BrokerExtension;
-	readonly role: PartRole;
-	/** `homeOf` it. */
-	readonly workspace: WorkspaceId | null;
 	readonly place: PartPlace;
 	/** `machine@build-box`, for the log. */
 	readonly label: string;
@@ -60,7 +64,7 @@ export function capabilityRefusal(
 			data: {
 				capability,
 				...(hostsLine === undefined ? {} : { hostsLine }),
-			},
+			} satisfies PermissionRefusal,
 		});
 	const access = accessOf(
 		caller.role,
@@ -87,7 +91,7 @@ export function capabilityRefusal(
 			);
 		default:
 			return denied(
-				`${what} needs "${capability}", which ${who} on ${partPlaceLabel(caller.place)} has only by a grant: add ${access.hostsLine} under [extensions."${caller.extension.repository}".hosts] in settings.toml`,
+				`${what} needs "${capability}", which ${who} on ${partPlaceLabel(caller.place)} has only by a grant: add ${access.hostsLine} under [extensions."${caller.extension.repository}".hosts] in ${SETTINGS_FILE_NAME}`,
 				access.hostsLine,
 			);
 	}

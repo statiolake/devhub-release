@@ -6,8 +6,10 @@
  * socket file, a handler that throws — are all properties of the real one.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import type { MachineId } from "../../model/machineId.js";
-import { injected } from "../../model/injectedTexts.js";
+import { withTroubleLine } from "../../model/injectedTexts.js";
+import { parseMarkedTaskId } from "../../model/orchestrationIds.js";
 import { connect, Socket } from "node:net";
 import { statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -46,6 +48,7 @@ function everythingSaysOk(): ControlHandlers {
 		addAgent: () => Promise.resolve("ok"),
 		metrics: () => Promise.resolve("ok"),
 		tell: () => Promise.resolve({ message: "ok", data: {} }),
+		taskOf: () => Promise.resolve(undefined),
 		version: () => Promise.resolve("ok"),
 		toolchain: () => Promise.resolve(0),
 		clipboardWrite: () => Promise.resolve(),
@@ -196,6 +199,7 @@ describe("the DevHub control socket", () => {
 				return Promise.resolve(`agent ${profileId} started`);
 			},
 			version: () => Promise.resolve("DevHub 0.1.0\nabc123"),
+			taskOf: () => Promise.resolve(undefined),
 			toolchain: (request, connection) => {
 				calls.push(`toolchain ${request.argv.join(" ")} ${request.cwd}`);
 				return new Promise((resolve) => {
@@ -214,7 +218,7 @@ describe("the DevHub control socket", () => {
 					});
 				});
 			},
-			tell: (command, origin) => {
+			tell: (command, { origin }) => {
 				calls.push(`tell ${command.verb}${origin ? ` from=${origin}` : ""}`);
 				if (command.verb === "agent-answer")
 					return Promise.reject(new Refusal("only questions"));
@@ -368,8 +372,8 @@ describe("the DevHub control socket", () => {
 					(await told("add-agent", machine)).message,
 				clipboardRead: async (machine) =>
 					(await told("paste", machine)).message,
-				tell: async (_command, _origin, machine) => ({
-					...(await told("tell", machine)),
+				tell: async (_command, from) => ({
+					...(await told("tell", from.machine)),
 					data: {},
 				}),
 				toolchain: async (_request, _connection, machine) => {
@@ -600,9 +604,31 @@ describe("the DevHub control socket", () => {
 			),
 		).toEqual({
 			ok: false,
-			message: `only questions\n${injected("trouble_line", { WHAT: "断り" })}`,
+			message: withTroubleLine("only questions", "断り"),
 			json: true,
 		});
+	});
+
+	it("names the asking member's own task in a refusal, of its words too, and none before DevHub has started", async () => {
+		const task = parseMarkedTaskId("%12")!;
+		const member = startedWith<ControlHandlers>({
+			...everythingSaysOk(),
+			tell: () => Promise.reject(new Refusal("not yours")),
+			taskOf: () => Promise.resolve(task),
+		});
+		const said = async (argv: string[], start: DevhubStart<ControlHandlers>) =>
+			(
+				(await answerControlRequest(tell(argv), start, THIS_MACHINE)) as {
+					readonly message: string;
+				}
+			).message;
+		expect(await said(["agent", "list"], member)).toBe(
+			withTroubleLine("not yours", "断り", task),
+		);
+		expect(await said(["agent", "nonsense"], member)).toContain("--task 12 ");
+		expect(await said(["agent", "nonsense"], new DevhubStart())).toContain(
+			"--task <タスク> ",
+		);
 	});
 
 	it("does not send who is told the board is off to a 困りごと, which is on it", async () => {
@@ -772,6 +798,43 @@ describe("the DevHub control socket", () => {
 		});
 	});
 
+	it("sends a tell what it waits for, in a line before its answer", async () => {
+		await server?.close();
+		server = await serverOf(socketPath, {
+			...everythingSaysOk(),
+			tell: async (_command, _from, _as, asker) => {
+				asker?.held("答えを待っています。");
+				return { message: "done", data: {} };
+			},
+		});
+		const lines = await new Promise<string>((resolve, reject) => {
+			const socket = connect(socketPath);
+			let buffer = "";
+			socket.setEncoding("utf8");
+			socket.on("connect", () => {
+				socket.write(
+					`${JSON.stringify({ kind: "tell", argv: ["pane", "list"], cwd: "/work", home: "/home/d" })}\n`,
+				);
+			});
+			socket.on("data", (chunk: string) => {
+				buffer += chunk;
+			});
+			socket.on("error", reject);
+			socket.on("close", () => {
+				resolve(buffer);
+			});
+		});
+		expect(
+			lines
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line) as unknown),
+		).toEqual([
+			{ held: true, message: "答えを待っています。" },
+			expect.objectContaining({ ok: true, message: "done" }),
+		]);
+	});
+
 	it("tells a tell still at work that its command went away (a browser ask's request is withdrawn then)", async () => {
 		await server?.close();
 		let seen: AbortSignal | undefined;
@@ -779,9 +842,9 @@ describe("the DevHub control socket", () => {
 			server = undefined;
 			void serverOf(socketPath, {
 				...everythingSaysOk(),
-				tell: (_command, _origin, _machine, _as, gone) => {
-					seen = gone;
-					gone?.addEventListener("abort", () => resolve(), { once: true });
+				tell: (_command, _from, _as, asker) => {
+					seen = asker?.gone;
+					seen?.addEventListener("abort", () => resolve(), { once: true });
 					// Waits on the person, as `browser ask` does.
 					return new Promise(() => undefined);
 				},
@@ -807,7 +870,7 @@ describe("the DevHub control socket", () => {
 		let seen: unknown;
 		server = await serverOf(socketPath, {
 			...everythingSaysOk(),
-			tell: (_command, _origin, _machine, _as, _gone, connection) => {
+			tell: (_command, _from, _as, _gone, connection) => {
 				seen = connection;
 				return Promise.resolve({ message: "ok", data: {} });
 			},
@@ -1138,9 +1201,7 @@ describe("a toolchain request on the socket", () => {
 			new DevhubStart(),
 			THIS_MACHINE,
 		);
-		const logged = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
+		const logged = hushed("error");
 		const said = await new Promise<string>((resolve, reject) => {
 			const socket = connect(socketPath);
 			let buffer = "";
@@ -1164,13 +1225,10 @@ describe("a toolchain request on the socket", () => {
 			message: expect.stringContaining("もう一度実行してください") as string,
 		});
 		expect(String(logged.mock.calls[0]?.[0])).toContain("版が違い");
-		logged.mockRestore();
 	});
 
 	it("ends what it runs when a line is not input", async () => {
-		const logged = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
+		hushed("error");
 		const said = await new Promise<string>((resolve, reject) => {
 			const socket = connect({ path: socketPath, allowHalfOpen: true });
 			let buffer = "";
@@ -1189,7 +1247,6 @@ describe("a toolchain request on the socket", () => {
 		await vi.waitFor(() => {
 			expect(closedCount).toBe(1);
 		});
-		logged.mockRestore();
 	});
 
 	it("streams frames both ways and ends with the status", async () => {

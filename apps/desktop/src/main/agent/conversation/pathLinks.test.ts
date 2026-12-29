@@ -11,11 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExecRequest, ExecResult } from "../../runtime/runtime.js";
-import {
-	fileSelection,
-	resolvePathCandidates,
-	type PathMachine,
-} from "./pathLinks.js";
+import { resolvePathCandidates, type PathMachine } from "./pathLinks.js";
 import { resolveInFolders } from "../../../model/foldersInTurn.js";
 
 /** A machine whose programs run here, for real, with its home where the test says. */
@@ -98,27 +94,6 @@ describe("resolvePathCandidates", () => {
 		await expect(
 			resolvePathCandidates(host, root, ["src/a.ts"]),
 		).rejects.toThrow(/test-host で、.*sh: not found/u);
-	});
-});
-
-describe("fileSelection", () => {
-	it("puts the caret at a line and column", () => {
-		expect(fileSelection({ kind: "line", line: 12, column: 5 })).toEqual({
-			line: 12,
-			column: 5,
-		});
-	});
-
-	it("selects a range of lines whole, the last to its end", () => {
-		expect(fileSelection({ kind: "lines", from: 12, to: 20 })).toEqual({
-			line: 12,
-			column: 1,
-			end: { line: 20, column: Number.MAX_SAFE_INTEGER },
-		});
-	});
-
-	it("leaves the caret alone when there is no range", () => {
-		expect(fileSelection(undefined)).toBeUndefined();
 	});
 });
 

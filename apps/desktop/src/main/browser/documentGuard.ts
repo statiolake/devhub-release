@@ -61,11 +61,18 @@ import { sameJson } from "../../model/jsonValue.js";
 import type { BrowserTabId } from "../../model/browserTabId.js";
 import { isRecord } from "../../model/record.js";
 import { type MethodEffect, effectOf } from "./pageMethods.js";
-import { CERTIFICATES_KEPT, NotAllowed } from "./policy.js";
+import {
+	CERTIFICATES_KEPT,
+	NotAllowed,
+	REFUSED_ON_FILLED,
+	WORKS_ON_FILLED,
+} from "./policy.js";
 import { recordedTime, timeOfDay } from "../../model/clockTime.js";
-import { siteOf } from "../../model/site.js";
+import { EVERY_SITE, siteOf } from "../../model/site.js";
 import { failureText } from "../../model/failure.js";
+import { type NavigatedFrame, isMainFrame } from "./pageLog.js";
 import { cookieHost } from "./cookieShapes.js";
+import { ASKED_VALUES } from "../secrets/credentials.js";
 
 /** What makes a page a secret was filled into whole again. */
 export const UNLOCKED_BY =
@@ -282,7 +289,17 @@ export interface TouchedSites {
 	touchedSites(): Readonly<Record<string, TouchedSite>>;
 	/** On disk before it returns: a site forgotten would be filled unasked. `undefined`: it was cleared. */
 	keepTouchedSite(site: string, touched: TouchedSite | undefined): void;
+	/**
+	 * When what was remembered was found not to read, if it ever was: any
+	 * site may be a touched one since, for as long as the profile is there.
+	 */
+	touchesUnread(): number | undefined;
+	/** All that the profile keeps was cleared: no site is a touched one, and none may be. On disk before it returns. */
+	touchesCleared(): void;
 }
+
+/** What is said to have touched a site while no record says whether anything did (`TouchedSites.touchesUnread`). */
+const UNREAD = "unread";
 
 /**
  * The sites Agents touched a document of, or wrote a cookie or storage of:
@@ -336,7 +353,8 @@ export class SiteTouches {
 
 	/**
 	 * What an Agent touched that `place` is under and that is not its site: a
-	 * public suffix, whose cookies may reach it. Clearing its site ends none.
+	 * public suffix, whose cookies may reach it. Clearing its site ends none;
+	 * clearing every one does.
 	 */
 	above(place: string): TouchedSite | undefined {
 		const labels = siteAt(place).split(".");
@@ -345,16 +363,34 @@ export class SiteTouches {
 			.find((one) => one !== undefined);
 	}
 
+	/**
+	 * What any site of the profile is taken for once its record did not read.
+	 * Clearing a site ends it for none: which of its origins hold something is
+	 * not known either. Clearing all of the profile's ends it.
+	 */
+	unread(): DocumentTouch | undefined {
+		const at = this.#kept?.touchesUnread();
+		return at === undefined ? undefined : { what: UNREAD, at };
+	}
+
+	/** Of `site`, which may be `EVERY_SITE`. */
 	times(site: string): number {
-		return this.#times.get(site) ?? 0;
+		if (site !== EVERY_SITE) return this.#times.get(site) ?? 0;
+		return [...this.#times.values()].reduce((sum, one) => sum + one, 0);
 	}
 
 	/**
-	 * All the site keeps was cleared: nothing there is an Agent's any more,
-	 * unless one touched it since it was touched `times` (false).
+	 * All the site keeps was cleared, or all the profile does (`EVERY_SITE`):
+	 * nothing there is an Agent's any more, unless one touched it since it was
+	 * touched `times` (false).
 	 */
 	cleared(site: string, times: number): boolean {
 		if (this.times(site) !== times) return false;
+		if (site === EVERY_SITE) {
+			this.#sites.clear();
+			this.#kept?.touchesCleared();
+			return true;
+		}
 		// One kept from before for all that is under a public suffix stands.
 		const wider = this.#sites
 			.get(site)
@@ -476,8 +512,7 @@ function isNewDocument(
 ): boolean {
 	return (
 		method === "Page.frameNavigated" &&
-		(params["frame"] as { parentId?: string } | undefined)?.parentId ===
-			undefined
+		isMainFrame(params["frame"] as NavigatedFrame | undefined)
 	);
 }
 
@@ -490,8 +525,11 @@ export interface DocumentTouch {
 	 * not: the person is asked at the fill, which is not refused.
 	 */
 	readonly asks?: true;
-	/** The site touched, where that is what is asked about: clearing its data ends it. */
-	readonly site?: string;
+	/**
+	 * Clearing whose data ends it, where that is what is asked about: the site
+	 * touched, or `EVERY_SITE`, where any may be (`SiteTouches.unread`).
+	 */
+	readonly clears?: string;
 	/** The other tab of the group whose document it touched, by id. */
 	readonly tab?: BrowserTabId;
 	/** It was in a page beside this one, gone now, that may have reached this one. */
@@ -508,7 +546,7 @@ export class LockedPage extends NotAllowed {
 }
 
 export function lockedRefusal(): string {
-	return `このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。snapshot (欄の値は伏せます)、click、type、press-key は使えます。take-screenshot は、入力した値が画面に見えていないときだけ使えます。${UNLOCKED_BY}`;
+	return `このタブにはシークレットを入力したため、このページが変わるまで ${REFUSED_ON_FILLED}は使えません。${WORKS_ON_FILLED} は使えます (snapshot は欄の値を伏せ、take-screenshot は入力した値が画面に見えていないときだけ)。${UNLOCKED_BY}`;
 }
 
 /** What the Agent did, to go before 「ため」 or 「ことがある」. */
@@ -535,10 +573,18 @@ function didWords({ what }: DocumentTouch): string {
 	}
 }
 
+/** The record of the sites Agents have touched, as the person is told of it. */
+export const TOUCHED_SITES = "エージェントが手を入れたサイトの記録";
+
 /** Why the person is asked although the document is clean (`asks`): a clause, for the question and what the Agent is told. */
 export function askedFor(touch: DocumentTouch): string {
+	if (touch.what === UNREAD)
+		return `${TOUCHED_SITES}を DevHub が読めなくなった (${recordedTime(touch.at)}) ため、このサイトに手を入れていないとは確かめられない`;
 	return `${touch.beside === true ? "このページとつながっていたページ" : "このサイト"}では、エージェントが${didWords(touch)}ことがある (${touch.what}, ${recordedTime(touch.at)})`;
 }
+
+/** What an Agent types, or a script calls, to have DevHub fill something in. */
+export type FillVerb = "fill-login" | "fill-login --otp" | "fill-secret";
 
 /**
  * Why a fill is refused in a touched document, and how it becomes clean.
@@ -547,12 +593,12 @@ export function askedFor(touch: DocumentTouch): string {
  */
 export function touchedRefusal(
 	touch: DocumentTouch,
-	verb: string,
+	verb: FillVerb,
 	removed: readonly string[],
 	left: readonly string[] = [],
 ): string {
 	const by = `(${touch.what}, ${timeOfDay(touch.at)})`;
-	const value = verb === "fill-secret" ? "シークレット" : "ログイン情報";
+	const value = ASKED_VALUES[verb === "fill-secret" ? "secret" : "login"];
 	const beside = touch.tab !== undefined;
 	const what = didWords(touch);
 	const cleared =
@@ -723,14 +769,7 @@ export class DocumentGuard {
 		}
 		if (method !== "Page.frameNavigated") return;
 		const session = cdpSession ?? "";
-		const frame = params["frame"] as
-			| {
-					parentId?: string;
-					loaderId?: string;
-					url?: string;
-					securityOrigin?: string;
-			  }
-			| undefined;
+		const frame = params["frame"] as NavigatedFrame | undefined;
 		if (frame === undefined) return;
 		// An empty page is of the site that opened it.
 		const origin = originOf(frame.url) || originOf(frame.securityOrigin);
@@ -739,7 +778,7 @@ export class DocumentGuard {
 			(one) => one.session === session,
 		);
 		for (const { touch } of acting) this.#page.sites.keep([origin], touch);
-		if (session !== "" || frame.parentId !== undefined) return;
+		if (session !== "" || !isMainFrame(frame)) return;
 		this.#document += 1;
 		this.#handOver();
 		// What is still on has acted on this one too, and what is under way may.
@@ -961,14 +1000,24 @@ export class DocumentGuard {
 		const origin = originOf(this.#page.url());
 		const site = this.#page.sites.of(origin);
 		if (site !== undefined)
-			return { what: site.what, at: site.at, asks: true, site: siteAt(origin) };
+			return {
+				what: site.what,
+				at: site.at,
+				asks: true,
+				clears: siteAt(origin),
+			};
 		const above = this.#page.sites.above(origin);
 		if (above !== undefined)
-			return { what: above.what, at: above.at, asks: true };
+			return {
+				what: above.what,
+				at: above.at,
+				asks: true,
+				clears: EVERY_SITE,
+			};
 		const { doubt } = this.#group;
-		return doubt === undefined
-			? undefined
-			: { ...doubt, beside: true, asks: true };
+		if (doubt !== undefined) return { ...doubt, beside: true, asks: true };
+		const unread = this.#page.sites.unread();
+		return unread && { ...unread, asks: true, clears: EVERY_SITE };
 	}
 
 	/** What touched this very document, or may have from one beside it. */

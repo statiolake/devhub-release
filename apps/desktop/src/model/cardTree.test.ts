@@ -1,5 +1,5 @@
-import { knownItem } from "./github.testKit.js";
-import { linkName, type KnownItem } from "./github.js";
+import { itemAt, knownItem } from "./github.testKit.js";
+import { linkName, type KnownItem, linkId } from "./github.js";
 import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -11,7 +11,7 @@ import {
 } from "./cardTree.js";
 import { taskMoment } from "./taskMoment.testKit.js";
 import { taskStateOf, taskStateWords } from "./taskState.js";
-import { createTask, linkPull, syncPulls } from "./tasks.js";
+import { checkPullUrl, createTask, linkPull, syncPulls } from "./tasks.js";
 
 const I = (n: number) => `https://github.com/acme/app/issues/${String(n)}`;
 const P = (n: number) => `https://github.com/acme/app/pull/${String(n)}`;
@@ -19,16 +19,19 @@ const P = (n: number) => `https://github.com/acme/app/pull/${String(n)}`;
 const made = (issue: string | undefined) =>
   createTask(
     taskId(1),
-    { title: "x", ...(issue === undefined ? {} : { issue }) },
+    { title: "x", ...(issue === undefined ? {} : { issue: itemAt(issue) }) },
     0,
   );
 
 describe("a task's card tree", () => {
   it("is its Issue and that Issue's pull requests, nothing else", () => {
-    const tree = cardTreeOf({ ...made(I(1)), pulls: [P(10), P(20), P(10)] });
+    const tree = cardTreeOf({
+      ...made(I(1)),
+      pulls: [itemAt(P(10)), itemAt(P(20))],
+    });
     expect(tree.issue).toBe(I(1));
-    expect(tree.prs).toEqual([P(10), P(20)]);
-    expect(tree.cards).toEqual([I(1), P(10), P(20)]);
+    expect(tree.prs).toEqual([P(10), P(20)].map(linkId));
+    expect(tree.cards).toEqual([I(1), P(10), P(20)].map(linkId));
     // Only the Issue is judged.
     expect(tree.roots).toEqual([I(1)]);
   });
@@ -39,23 +42,25 @@ describe("a task's card tree", () => {
       cards: [],
       roots: [],
     });
-    // A pull request is never a task's Issue.
-    expect(cardTreeOf({ ...made(I(1)), issue: P(10) }).cards).toEqual([]);
   });
 
   it("gets its pull requests from syncPulls and task link, and never an Issue later", () => {
-    const task = createTask(taskId(1), { title: "x", issue: I(1) }, 0);
-    const synced = syncPulls(task, [P(10), P(10)], 1);
-    expect(synced.pulls).toEqual([P(10)]);
+    const task = createTask(taskId(1), { title: "x", issue: itemAt(I(1)) }, 0);
+    const synced = syncPulls(task, [itemAt(P(10)), itemAt(P(10))], 1);
+    expect(synced.pulls).toEqual([itemAt(P(10))]);
     expect(synced.premiseRev).toBe(task.premiseRev + 1);
-    expect(syncPulls(synced, [P(10)], 2)).toBe(synced);
-    expect(linkPull(synced, P(11), 3).pulls).toEqual([P(10), P(11)]);
-    expect(() => linkPull(synced, I(2), 3)).toThrow(
+    expect(syncPulls(synced, [itemAt(P(10))], 2)).toBe(synced);
+    expect(linkPull(synced, itemAt(P(11)), 3).pulls).toEqual(
+      [P(10), P(11)].map(itemAt),
+    );
+    expect(() => checkPullUrl(I(2))).toThrow(
       /GitHub の pull request の URL ではありません/u,
     );
     const bare = createTask(taskId(2), { title: "y" }, 0);
-    expect(() => linkPull(bare, P(10), 1)).toThrow(/には Issue がない/u);
-    expect(() => syncPulls(bare, [P(10)], 1)).toThrow(
+    expect(() => linkPull(bare, itemAt(P(10)), 1)).toThrow(
+      /には Issue がない/u,
+    );
+    expect(() => syncPulls(bare, [itemAt(P(10))], 1)).toThrow(
       /には Issue がありません/u,
     );
   });
@@ -110,9 +115,9 @@ describe("card classes, and the task's state from them", () => {
 });
 
 describe("openPrsUnderClosedIssues", () => {
-  const I = "https://github.com/acme/app/issues/1";
-  const P = "https://github.com/acme/app/pull/2";
-  const Q = "https://github.com/acme/app/pull/3";
+  const I = linkId("https://github.com/acme/app/issues/1");
+  const P = linkId("https://github.com/acme/app/pull/2");
+  const Q = linkId("https://github.com/acme/app/pull/3");
   const tree = { issue: I, prs: [P, Q] };
   it("gives the open pull requests under a closed Issue only", () => {
     const states: Record<string, "open" | "closed" | "merged"> = {
@@ -121,7 +126,7 @@ describe("openPrsUnderClosedIssues", () => {
       [Q]: "merged",
     };
     expect(openPrsUnderClosedIssues(tree, (key) => states[key])).toEqual([
-      { pr: P, issue: I },
+      { card: P, issue: I },
     ]);
     expect(openPrsUnderClosedIssues(tree, () => "open")).toEqual([]);
     expect(openPrsUnderClosedIssues(tree, () => undefined)).toEqual([]);

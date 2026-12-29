@@ -12,8 +12,7 @@
  */
 
 import { isOrdinal } from "./agent.js";
-import type { WorkspaceLayout } from "./layoutShape.js";
-import { modelOf, isModelName } from "./agentModel.js";
+import { modelOf } from "./agentModel.js";
 import { cliSession, readMeta } from "./sessionMeta.js";
 import { isValidSocketName } from "./configTables/runtimes.js";
 import { AGENT_PROFILE_KINDS } from "./agentProfile.js";
@@ -28,10 +27,9 @@ import {
   isWorkspaceId,
   workspaceIdWritten,
   agentIdWritten,
-  isAgentProfileId,
 } from "./ids.js";
 import { locationKey, sshHost, workspaceRoot } from "./location.js";
-import { readLayout } from "./layoutRead.js";
+import { layoutWritten, readLayout, type StoredLayout } from "./layoutRead.js";
 import { agentAliases, recentlyClosed } from "./recentlyClosed.js";
 import { removedWorktrees } from "./removedWorktrees.js";
 import { isSidebarWidth, SIDEBAR_DEFAULT_WIDTH } from "./sidebarWidth.js";
@@ -62,6 +60,8 @@ import {
   type OptionalRead,
   readAs,
   type ReadBy,
+  profileId,
+  modelName,
 } from "./stateReading.js";
 import { landedIn } from "./sidebarOrder.js";
 import { isOwnSession } from "./ownSessions.js";
@@ -118,8 +118,6 @@ export const LAST_STATE_SCHEMA_VERSION = 16;
 const agentUuid = checked(text, isAgentId, "an identity");
 const workspaceUuid = checked(text, isWorkspaceId, "an identity");
 
-const modelName = checked(text, isModelName, "a model's name");
-
 const socketName = checked(text, isValidSocketName, "a tmux socket's name");
 
 // ----------------------------------------------------------------- an Agent
@@ -134,7 +132,7 @@ export type AgentAskRecord = ReadBy<typeof agentAsk>;
 const agentFields = record({
   agent_id: agentUuid,
   workspace_id: workspaceUuid,
-  profile_id: checked(text, isAgentProfileId, "a profile id"),
+  profile_id: profileId,
   /** The profile it was launched with, as it was at launch (`profile_*`). */
   profile_kind: memberOf(AGENT_PROFILE_KINDS),
   profile_display_name: storedAgentName,
@@ -287,12 +285,17 @@ export function agentCalled(entry: unknown): string {
 const workspaceCalled = called("ワークスペース", "canonical_path");
 
 const readArrangement = defaulted(
-  optional(readAs(readLayout, "an arrangement of panes")),
+  optional(
+    readAs((value) => {
+      const layout = readLayout(value);
+      return layout === undefined ? undefined : layoutWritten(layout);
+    }, "an arrangement of panes"),
+  ),
   undefined,
   "ワークスペースのペーンの並び（開いていたものをそれぞれ 1 つのタブに並べ直しました）",
 );
-/** A Workspace's layout. Left out in this process too: where its panes were must not keep the work beside it from being saved. */
-const arrangement: OptionalRead<WorkspaceLayout> = Object.assign(
+/** A Workspace's layout, as it is kept (`layoutWritten`). Left out in this process too: where its panes were must not keep the work beside it from being saved. */
+const arrangement: OptionalRead<StoredLayout> = Object.assign(
   (where: string, value: unknown, mends: Mend[] = []) =>
     readArrangement(where, value, mends),
   { optional: true as const },
@@ -411,7 +414,24 @@ const smartButtons = record({
 
 // ------------------------------------------------------------------- tmux
 
-const tmux = record({ effective_socket_name: socketName });
+const tmux = record({
+  effective_socket_name: socketName,
+  /**
+   * The sockets left for another one with a machine unasked, as no Workspace
+   * was on it: DevHub's sessions on them are ended by that machine's next
+   * sweep (`main/shell/sessionSweep.ts`). Absent: none.
+   */
+  left: optional(
+    defaulted(
+      entriesOf(
+        record({ machine: storedMachineId, socket_name: socketName }),
+        () => "前のソケットに残ったセッションの 1 件",
+      ),
+      undefined,
+      "前のソケットに残ったセッション",
+    ),
+  ),
+});
 
 // -------------------------------------------------------------- the document
 

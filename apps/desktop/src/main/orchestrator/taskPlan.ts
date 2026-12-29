@@ -1,3 +1,6 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
+import type { TaskEndings } from "./taskEndings.js";
+import { besideWhom, type BesideTask } from "../../model/priority.js";
 import { moved } from "../../model/moved.js";
 import { withScope } from "../../model/tasks.js";
 import { severalNamed } from "../../model/severalNamed.js";
@@ -10,12 +13,23 @@ import {
 	type GateId,
 	type TaskId,
 } from "../../model/orchestrationIds.js";
-import { shortId, named } from "../../model/idNames.js";
+import {
+	shortId,
+	named,
+	nameAndShortId,
+	nameOrId,
+} from "../../model/idNames.js";
 import { type AgentId } from "../../model/ids.js";
-import { gitHubUrlKey, isPullKey, linkName } from "../../model/github.js";
+import {
+	type GitHubItem,
+	type GitHubItemId,
+	itemId,
+	linkName,
+} from "../../model/github.js";
 import { terminalAgentRefusal, turnReadable } from "../../model/turns.js";
 import type { PlanReview } from "./planReview.js";
 import {
+	agentNow,
 	memberInTheWay,
 	type TaskAgent,
 	type TaskAgentPick,
@@ -29,7 +43,6 @@ import {
 	type PlanTask,
 	gateRef,
 	isTaskRef,
-	refId,
 	taskRef,
 	type Ownership,
 	CardStateRefusal,
@@ -37,7 +50,7 @@ import {
 } from "../../model/plan.js";
 import type { NewPlannedTask, TaskStore } from "./taskStore.js";
 import { Refusal } from "../../model/refusal.js";
-import { laneItem, type TaskCards, unreadRoots } from "./taskCards.js";
+import { type TaskCards, unreadRoots } from "./taskCards.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { LeaderTurns } from "./leaderTurns.js";
 import type { EventDispatcher } from "./eventDispatcher.js";
@@ -60,7 +73,8 @@ export interface ResumeTarget {
 	readonly pick?: TaskAgentPick;
 }
 
-export interface TaskPlanPorts {
+export interface TaskPlanPorts
+	extends Pick<OrchestratorLoop, "now" | "observe" | "leader"> {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
@@ -86,15 +100,12 @@ export interface TaskPlanPorts {
 		| "transaction"
 		| "unlinkPull"
 	>;
-	readonly now: () => number;
 	readonly cards: TaskCards;
 	readonly leaderTurns: LeaderTurns;
-	/** Read everything again. */
-	readonly observe: () => void;
-	/** The orchestrator, while it is there. */
-	readonly leader: () => AgentId | undefined;
 	readonly events: EventDispatcher;
 	readonly reviews: () => PlanReview;
+	/** Which tasks an agent may still come to. */
+	readonly endings: () => Pick<TaskEndings, "taking">;
 }
 
 /**
@@ -164,7 +175,7 @@ export class TaskPlan {
 			mode !== "off" ||
 			plan
 				.succs(gateRef(id))
-				.some((ref) => isTaskRef(ref) && this.pinned(refId(ref)))
+				.some((ref) => isTaskRef(ref) && this.pinned(ref.id))
 		);
 	}
 
@@ -173,10 +184,11 @@ export class TaskPlan {
 
 	#priorityChangeTimer: (() => void) | undefined;
 
-	moveTaskFromGraph(task: TaskId, anchor: TaskId, before: boolean): void {
+	moveTaskFromGraph(task: TaskId, place: BesideTask): void {
 		const order = this.ports.store.planOrder;
 		const from = order.indexOf(task);
-		const to = order.indexOf(anchor);
+		const to = order.indexOf(besideWhom(place));
+		const before = "before" in place;
 		if (from < 0 || to < 0)
 			throw new PlanError("タスクか、置く先のタスクがもう開いていません。");
 		if (from === to || before === from < to) return;
@@ -322,17 +334,18 @@ export class TaskPlan {
 	 * T's Issue is refused: the pull-request sync would attach it again at
 	 * the next reading, so that relation is what to remove.
 	 */
-	unlinkPull(id: TaskId, pull: string): Task {
+	unlinkPull(id: TaskId, pull: GitHubItem): Task {
 		const task = this.ports.store.requireTask(id);
 		const issue = controllingIssue(task);
-		const key = gitHubUrlKey(pull);
-		if (issue !== undefined && key !== undefined && isPullKey(key)) {
-			const facts = (one: string) =>
-				laneItem(this.ports.cards.cardFacts(), one);
+		const key = itemId(pull);
+		if (issue !== undefined) {
+			const relates = (one: GitHubItemId, other: GitHubItemId) =>
+				(this.ports.cards.cardFacts().get(one)?.related ?? []).some(
+					(each) => itemId(each) === other,
+				);
 			if (
 				pullKeysOf(task).includes(key) &&
-				(facts(issue)?.related?.includes(key) === true ||
-					facts(key)?.related?.includes(issue) === true)
+				(relates(issue, key) || relates(key, issue))
 			)
 				throw new CardStateRefusal(
 					`GitHub は ${linkName(key)} を ${linkName(issue)} に関連付けています (一方が他方を閉じるか、Issue の Development にリンクされています)。DevHub はそういう pull request を自分で付けるので、いま外しても次に読むときに戻ります。先に GitHub でその関連を外し (pull request の本文の closing reference か、Development のリンク)、それから task unlink してください。何も変えていません。`,
@@ -348,10 +361,7 @@ export class TaskPlan {
 	bindTask(id: TaskId, agentId: AgentId): Task {
 		// The leader (the router and its forks) works for every task and is
 		// no task's agent: bound, it would be asked to report as a member.
-		if (
-			agentId === this.ports.leader() ||
-			this.ports.leaderTurns.isFork(agentId)
-		)
+		if (this.ports.leaderTurns.leads(agentId))
 			throw new Refusal(
 				`エージェント ${shortId(agentId)} はリーダー (リーダーかその fork) で、タスクのエージェントにはなりません。`,
 			);
@@ -360,18 +370,18 @@ export class TaskPlan {
 		if (agent !== undefined && !turnReadable(agent))
 			throw new Refusal(
 				terminalAgentRefusal(
-					`${agent.name} (${shortId(agentId)}) を ${taskMark(id)} に付けていません`,
+					`${nameAndShortId(agent.name, agentId)} を ${taskMark(id)} に付けていません`,
 				),
 			);
 		const inTheWay = memberInTheWay(
-			this.ports.store.requireTask(id),
+			this.ports.endings().taking(id),
 			(one) => live.some((each) => each.id === one),
 			agentId,
 		);
 		if (inTheWay !== undefined) throw new Refusal(`${inTheWay}。`);
 		return this.ports.store.bind(
 			id,
-			{ agentId, name: agent?.name ?? shortId(agentId) },
+			{ agentId, name: nameOrId(agent?.name, agentId) },
 			this.ports.now(),
 		);
 	}
@@ -383,12 +393,38 @@ export class TaskPlan {
 	 * entry beside the old one.
 	 */
 	succeedTaskAgent(id: TaskId, was: AgentId, agentId: AgentId): Task {
-		const name = this.ports.host.agent(agentId)?.name ?? shortId(agentId);
+		const live = this.#liveIds();
+		const inTheWay = memberInTheWay(
+			this.ports.endings().taking(id),
+			(one) => one !== was && live.has(one),
+			agentId,
+		);
+		if (inTheWay !== undefined) throw new Refusal(`${inTheWay}。`);
+		const name = nameOrId(this.ports.host.agent(agentId)?.name, agentId);
 		return this.ports.store.succeed(
 			id,
 			was,
 			{ agentId, name },
 			this.ports.now(),
+		);
+	}
+
+	/** The id of now of a task's agent that `text` names by one it had before a resume (`agentNow`). */
+	agentNow(text: string): AgentId | undefined {
+		return agentNow(this.ports.store.tasks(), text);
+	}
+
+	/** The tasks' agents that `text` names (`named`), of the newest task first. */
+	#agentsNamed(
+		text: string,
+	): readonly { readonly task: Task; readonly agent: TaskAgent }[] {
+		return named(
+			[...this.ports.store.tasks()]
+				.reverse()
+				.flatMap((task) => task.agents.map((agent) => ({ task, agent }))),
+			text,
+			(one) => one.agent.agentId,
+			(one) => one.agent.name === text,
 		);
 	}
 
@@ -400,8 +436,8 @@ export class TaskPlan {
 	/**
 	 * The agent `agent resume <task|agent>` brings back: the latest of the
 	 * task's bound agents (`text` a task: `%12`, `#12`, `12`), or the
-	 * bound agent `text` names (`named`), newest
-	 * task first. Undefined: `text` names neither (it may be a session id).
+	 * bound agent `text` names (`named`; else by an id it had before a resume,
+	 * `agentNow`), newest task first. Undefined: `text` names neither (it may be a session id).
 	 * `live` is the agent running that conversation now, when one is.
 	 */
 	resumeTarget(text: string): ResumeTarget | undefined {
@@ -419,14 +455,9 @@ export class TaskPlan {
 			return { ...answer(task, pick.agent), pick };
 		}
 		const id = text.trim();
-		const matches = named(
-			[...this.ports.store.tasks()]
-				.reverse()
-				.flatMap((task) => task.agents.map((agent) => ({ task, agent }))),
-			id,
-			(one) => one.agent.agentId,
-			(one) => one.agent.name === id,
-		);
+		const byNow = this.#agentsNamed(id);
+		const matches =
+			byNow.length > 0 ? byNow : this.#agentsNamed(this.agentNow(id) ?? id);
 		if (matches.length === 0) return undefined;
 		if (new Set(matches.map((one) => one.agent.agentId)).size > 1)
 			throw new Refusal(

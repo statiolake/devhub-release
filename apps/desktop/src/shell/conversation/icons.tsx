@@ -4,7 +4,14 @@
  * the theme with it. Decorative: the control they sit in carries the name.
  */
 
-import { LineSign, CHEVRON_SIGN, CLOSE_SIGN } from "../components/signs";
+import {
+  LineSign,
+  CHEVRON_SIGN,
+  CHECK_SIGN,
+  CLOSE_SIGN,
+  COPY_SIGN,
+  PENCIL_SIGN,
+} from "../components/signs";
 import type { ReactNode } from "react";
 
 function Icon({ children }: { readonly children: ReactNode }) {
@@ -25,11 +32,7 @@ export function ClockIcon() {
 }
 
 export function EditIcon() {
-  return (
-    <Icon>
-      <path d="M10.5 3.5 12.5 5.5M3.5 12.5l.5-2.5 6.5-6.5 2 2L6 12z" />
-    </Icon>
-  );
+  return <Icon>{PENCIL_SIGN}</Icon>;
 }
 
 export function RewindIcon() {
@@ -68,20 +71,11 @@ export function StopIcon() {
 }
 
 export function CopyIcon() {
-  return (
-    <Icon>
-      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
-      <path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5" />
-    </Icon>
-  );
+  return <Icon>{COPY_SIGN}</Icon>;
 }
 
 export function CheckIcon() {
-  return (
-    <Icon>
-      <path d="m3 8.5 3 3 7-7" />
-    </Icon>
-  );
+  return <Icon>{CHECK_SIGN}</Icon>;
 }
 
 export function ArrowDownIcon() {

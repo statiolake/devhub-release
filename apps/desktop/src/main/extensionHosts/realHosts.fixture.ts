@@ -5,6 +5,7 @@
  * test's Node delivered as a host's, and mesh ports of Node's.
  */
 
+import type { PortPair } from "../../ipc/eventPort.js";
 import { deliveredDirectory } from "../runtime/machineHome.js";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -16,9 +17,9 @@ import { SshRuntime } from "../runtime/ssh.js";
 import { electronShaped } from "../../ipc/eventPort.testKit.js";
 import type { ToolDelivery } from "../runtime/toolDelivery.js";
 import { readHostScript, type HostScript } from "./delivery.js";
-import type { MeshChannel } from "./hosts.js";
 import { fakeSshFolder } from "../runtime/fakeSsh.fixture.js";
 import {
+	fakeSsh,
 	FAKE_ENVIRONMENT,
 	fakeRuntime,
 } from "../runtime/sshRuntime.testKit.js";
@@ -41,7 +42,7 @@ export interface RealHosts {
 	readonly remoteHome: string;
 	/** An SSH runtime on `build-box.example.com`, run here by the fake ssh. */
 	sshRuntime(): SshRuntime;
-	channel(): MeshChannel;
+	channel(): PortPair;
 	/** Every port `channel` made, closed. */
 	closePorts(): void;
 	dispose(): Promise<void>;
@@ -92,7 +93,7 @@ export async function realHosts(): Promise<RealHosts> {
 		sshRuntime: () =>
 			fakeRuntime({
 				controlDirectory: join(sockets, "c"),
-				sshPath: join(bin, "ssh"),
+				ssh: fakeSsh(join(bin, "ssh")),
 				localEnvironment: {
 					...FAKE_ENVIRONMENT,
 					HOME: remoteHome,
@@ -149,7 +150,7 @@ export class TestPage implements PageEnds {
 	readonly states: ExtensionHostStateWire[] = [];
 	readonly anomalies: string[] = [];
 
-	deliver(end: ExtensionHostEndWire, port: MeshChannel["port1"]): void {
+	deliver(end: ExtensionHostEndWire, port: PortPair["port1"]): void {
 		const key = end.peer.kind === "ui" ? "ui" : end.peer.roles.join("+");
 		const rpc = new RpcPeer(channelOfPort(port), {
 			name: key,

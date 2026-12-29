@@ -17,6 +17,7 @@ import {
 } from "../../model/workspaces.testKit.js";
 import { NOTIFICATION_DEBOUNCE_MS } from "./agentNotifications.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { configWith } from "../../model/config.testKit.js";
 
 let supported = true;
 let shown: { readonly options: unknown; emit(event: string): boolean }[] = [];
@@ -54,10 +55,7 @@ function world() {
 	const went: string[] = [];
 	const general = { notify_on_idle: true, notify_sound: false };
 	const notifications = new SystemNotifications({
-		config: () =>
-			({ general }) as unknown as ReturnType<
-				SystemNotificationsPorts["config"]
-			>,
+		config: () => configWith({ general }),
 		model: () => model,
 		directOf: () => false,
 		tasks: () =>

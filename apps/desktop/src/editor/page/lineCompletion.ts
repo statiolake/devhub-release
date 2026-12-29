@@ -8,6 +8,7 @@
  * is no Editor it offers nothing, as the command would be refused there.
  */
 
+import { FILES_NAME } from "../../model/editorSession";
 import {
   complete,
   readHead,
@@ -28,11 +29,10 @@ import {
   takesActions,
 } from "../core/registry";
 import type { LineCompleter } from "./lineFeatures";
-import { placeBindings } from "./personKeymap";
+import { placeSequences } from "./personKeymap";
 
 /** Why a file tree command is refused on a line not opened over the tree. */
-export const NOT_OVER_THE_TREE =
-  "ファイルツリーで開いたコマンドラインで使うコマンドです";
+export const NOT_OVER_THE_TREE = `${FILES_NAME}で開いたコマンドラインで使うコマンドです`;
 
 /**
  * The Editor's commands as the line names them: its registry's ex commands
@@ -75,7 +75,6 @@ export function editorCommands(
       ...(why === undefined ? {} : { reason: why }),
     });
   }
-  const bindings = placeBindings("files");
   for (const command of FILE_TREE_COMMANDS) {
     const name = pageCommandName("files", command.id);
     commands.push({
@@ -83,9 +82,7 @@ export function editorCommands(
       category: PLACE_NAMES.editor,
       title: command.title,
       english: command.english,
-      keys: bindings
-        .filter((one) => one.command === name)
-        .map((one) => printKeys(one.keys)),
+      keys: placeSequences("files", command.id).map(printKeys),
       needs: "tree",
       ...(at?.overTree === true
         ? {}

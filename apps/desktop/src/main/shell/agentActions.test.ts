@@ -4,22 +4,22 @@
  * looked at on first.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
 import { anAct } from "../questions/questions.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentId } from "../../model/ids.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
 import { defaultConfig } from "../../model/config.js";
 import type { ConfiguredAgentAction } from "../../model/configTables/agentActions.js";
 import { failureText } from "../../model/failure.js";
-import { scratchModel } from "../../model/workspaces.testKit.js";
 import type { InjectionRequest } from "./adapters.js";
 import { toDomainProfile } from "./domainProfile.js";
 import { servicesWith } from "./lateServices.testKit.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
+import { modelWithAgent } from "../../model/state.testKit.js";
 
 const modals = vi.hoisted(() => ({ openModal: vi.fn() }));
 vi.mock("./shellWindow.js", () => ({ shellWindow: () => ({ modals }) }));
@@ -28,7 +28,7 @@ const { AgentActions } = await import("./agentActions.js");
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	vi.spyOn(console, "log").mockImplementation(() => undefined);
+	hushed("log");
 });
 
 const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
@@ -54,10 +54,7 @@ function world(
 ) {
 	let branch = "fix";
 	const config = { ...defaultConfig(), agent_actions: [...actions] };
-	const model = scratchModel();
-	addRunningAgent(
-		model,
-		model.scratchWorkspaceId,
+	const model = modelWithAgent(
 		AGENT,
 		toDomainProfile(
 			aConfiguredAgentProfile({
@@ -227,7 +224,7 @@ describe("an action ticked as automatic", () => {
 		const { agentActions, model, said, changed, queueInjection } = world([
 			action("tidy"),
 		]);
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		queueInjection.mockImplementation(() => {
 			throw new Error("the queue is closed");
 		});

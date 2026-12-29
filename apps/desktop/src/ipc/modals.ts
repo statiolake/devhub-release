@@ -20,6 +20,7 @@ import type {
 	ConfirmationPurposeWire,
 	UnsavedEditorsWire,
 } from "./appShell.js";
+import { isOneOf } from "../model/oneOf.js";
 import { call, family } from "./calls.js";
 import type { QuickPickRequestWire } from "./quickPick.js";
 import type { TrustReviewWire } from "./trust.js";
@@ -37,33 +38,8 @@ import {
 	workspace,
 	confirmation,
 } from "./takes.js";
+import type { DetailedRow } from "../model/pickRow.js";
 import type { VoiceConsentWire } from "./voice.js";
-
-/** One row of Theme: Preview…: a theme that can be worn. */
-export interface ThemePreviewRowWire {
-	/** What the settings name it by — what is previewed and chosen. */
-	readonly name: string;
-	readonly label: string;
-	/** `Dark · VS Code`, `Light · DevHub library · publisher.name`. */
-	readonly detail: string;
-}
-
-/** One row of the Recently Closed picker: what it was, and when it closed. */
-export interface RecentlyClosedRowWire {
-	/** `Workspace ~/src/app`, `Agent “Reviewer” in ~/src/app`. */
-	readonly title: string;
-	/** What came with it, and how long ago: `2 Agents · closed 5 min ago`. */
-	readonly detail: string;
-}
-
-/**
- * Whether an open modal is a popover — drawn beside what it points at, over
- * a layer that is not dimmed — rather than a sheet over a dimmed window. A
- * click outside it closes it as one outside a sheet does.
- */
-export function isPopover(request: ModalRequest): boolean {
-	return request.kind === "notification-history" && request.atBell === true;
-}
 
 export type ModalRequest =
 	| { readonly kind: "workspace-picker" }
@@ -73,7 +49,7 @@ export type ModalRequest =
 	/**
 	 * Which of an Agent's configured actions to send it.
 	 *
-	 * `Cmd+Q Shift+A`'s chooser: every enabled action under every trigger. What happens after
+	 * `Cmd+Q A`'s chooser: every enabled action under every trigger. What happens after
 	 * the choice is not this sheet's business: it runs the same
 	 * `runAgentAction`, so the wording still goes through the review the action
 	 * asks for.
@@ -123,13 +99,13 @@ export type ModalRequest =
 	 */
 	| { readonly kind: "voice-consent"; readonly consent: VoiceConsentWire }
 	/**
-	 * What `Cmd+Q Shift+T` would reopen, newest first, as a list to choose
+	 * What `Cmd+Q Cmd+Shift+T` would reopen, newest first, as a list to choose
 	 * from. Closes with the chosen row's index; main
 	 * reopens that entry (`model/recentlyClosed.ts`).
 	 */
 	| {
 			readonly kind: "recently-closed";
-			readonly rows: readonly RecentlyClosedRowWire[];
+			readonly rows: readonly DetailedRow[];
 	  }
 	/**
 	 * The notification history: the toasts this run, newest first. Closes
@@ -163,7 +139,8 @@ export type ModalRequest =
 	 */
 	| {
 			readonly kind: "theme-preview";
-			readonly rows: readonly ThemePreviewRowWire[];
+			/** Each by its theme's name (`Dark+`, `ダーク · 組み込み`). */
+			readonly rows: readonly DetailedRow[];
 			/** The row of the theme worn when it opened. */
 			readonly current: number;
 	  }
@@ -215,13 +192,18 @@ export type ModalRequest =
 			/**
 			 * What is being asked, subject included.
 			 *
-			 * There used to be an `agentId` beside it, and the page recovered the
-			 * identity by sniffing the request it had sent — which cannot work
-			 * for a confirmation main raised on its own. The purpose says what it
-			 * is about. See `ConfirmationPurposeWire`.
+			 * The purpose says what it is about: a confirmation main raised on
+			 * its own has no request of the page's to tell that by. See
+			 * `ConfirmationPurposeWire`.
 			 */
 			readonly purpose: ConfirmationPurposeWire;
 	  };
+
+/** What a modal of one kind is asked to show. */
+export type ModalShows<K extends ModalRequest["kind"]> = Omit<
+	Extract<ModalRequest, { readonly kind: K }>,
+	"kind"
+>;
 
 /**
  * A modal DevHub is showing.
@@ -305,17 +287,17 @@ export type PageModal = Extract<
  */
 export type PhoneAsk = Extract<
 	ModalRequest,
-	{
-		readonly kind: "worktree-close" | "close-confirmation" | "injection-review";
-	}
+	{ readonly kind: (typeof PHONE_ASKS)[number] }
 >;
 
+const PHONE_ASKS = [
+	"worktree-close",
+	"close-confirmation",
+	"injection-review",
+] as const;
+
 export function isPhoneAsk(request: ModalRequest): request is PhoneAsk {
-	return (
-		request.kind === "worktree-close" ||
-		request.kind === "close-confirmation" ||
-		request.kind === "injection-review"
-	);
+	return isOneOf(PHONE_ASKS, request.kind);
 }
 
 const unknown = {

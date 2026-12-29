@@ -11,6 +11,7 @@
  * a conversation made again is one attached again, its scroll lost.
  */
 
+import type { BrowserTabId } from "../../model/browserTabId.js";
 import { aWorkspaceId, aPageId, aBrowserTabId } from "../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
@@ -24,8 +25,9 @@ import {
   setBrowserPages,
 } from "./keyboard";
 import { Region } from "./Region";
+import { shellBridgeOf } from "../bridge.testKit.js";
 
-window.devhub = { raiseFailure: () => undefined } as never;
+window.devhub = shellBridgeOf({ raiseFailure: () => undefined });
 
 afterEach(cleanup);
 
@@ -51,7 +53,7 @@ function regionOf(container: HTMLElement): HTMLElement {
 
 describe("a region", () => {
   it("of a browser's pane takes the document's focus for whichever tab's page the pane shows", () => {
-    const pane = (page: string): PlacedChild => ({
+    const pane = (page: BrowserTabId): PlacedChild => ({
       ...AGENTS,
       identity: {
         kind: "page",
@@ -61,12 +63,12 @@ describe("a region", () => {
         pane: aPageId("p1"),
       },
     });
-    setBrowserPages((workspaceId, tab) => ({
+    setBrowserPages(({ workspaceId, tab }) => ({
       key: `${workspaceId}/${String(tab)}`,
       shown: () => true,
       focus: () => undefined,
     }));
-    const drawn = (page: string) => (
+    const drawn = (page: BrowserTabId) => (
       <>
         <input />
         <Region child={pane(page)}>
@@ -75,9 +77,9 @@ describe("a region", () => {
       </>
     );
     try {
-      const { rerender, container } = render(drawn("1"));
+      const { rerender, container } = render(drawn(aBrowserTabId(1)));
       // The pane goes to another of its tabs: the region stays.
-      rerender(drawn("2"));
+      rerender(drawn(aBrowserTabId(2)));
       container.querySelector("input")!.focus();
       // The person presses the page: the element they were in has the focus
       // no more, so the next press that moves no keys leaves them the page's.

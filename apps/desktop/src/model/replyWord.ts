@@ -30,6 +30,18 @@ export function openingOf(reply: string): Opening | undefined {
   };
 }
 
+/**
+ * The one of `words` that `said` is, in whatever case: a model asked for
+ * `NOT_YET` may write `not_yet`.
+ */
+export function wordAmong<T extends string>(
+  words: readonly T[],
+  said: string | undefined,
+): T | undefined {
+  const word = said?.toLowerCase();
+  return words.find((one) => one.toLowerCase() === word);
+}
+
 /** The word a reply is, when it is that one word and nothing else. */
 export function onlyWordOf(reply: string): string | undefined {
   const opening = openingOf(reply);

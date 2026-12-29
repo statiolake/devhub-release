@@ -25,19 +25,19 @@
  * Requests are one at a time: one GPU.
  */
 
+import { cutTo } from "../../model/cutText.js";
 import { clamp } from "../../model/clamp.js";
-import { freePort } from "../loopback.js";
+import { freePort, LOOPBACK } from "../loopback.js";
 import { stderrEnd } from "../../model/programSaid.js";
 import { oneAtATime } from "../../model/inTurn.js";
-import { pcmSeconds } from "./whisper.js";
+import { pcmSeconds, type WhisperInstall } from "./whisper.js";
 import { sleep, SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
 import type { ChildProcess } from "node:child_process";
-import { spawn as nodeSpawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { availableParallelism } from "node:os";
 
 import { failureText } from "../../model/failure.js";
-import { cleanSpawnArgs } from "../terminal/cleanSpawn.js";
+import { endGroup, spawnWithOwner } from "../terminal/endsWithOwner.js";
 import { childEnvironment } from "../shell/loginEnvironment.js";
 
 import type { TranscribeOptions, Transcriber } from "./dictationStream.js";
@@ -53,6 +53,7 @@ import {
 
 export interface WhisperServerDeps {
 	readonly spawn: (binary: string, args: readonly string[]) => ChildProcess;
+	readonly end: (child: ChildProcess) => void;
 	readonly fetch: typeof fetch;
 	readonly freePort: () => Promise<number>;
 	readonly secret: () => string;
@@ -60,15 +61,18 @@ export interface WhisperServerDeps {
 }
 
 export const NODE_DEPS: WhisperServerDeps = {
-	// A server that lives as long as DevHub: started with nothing of main's
-	// open but its stdio (`cleanSpawn.ts`).
+	// It answers nobody but this DevHub, so it ends with it, however DevHub
+	// does: one left behind keeps the model in memory for ever.
 	spawn: (binary, args) => {
-		const program = cleanSpawnArgs(binary, args, undefined, childEnvironment());
-		return nodeSpawn(program.file, [...program.args], {
-			env: childEnvironment(),
-			stdio: ["ignore", "ignore", "pipe"],
-		});
+		const child = spawnWithOwner(
+			{ file: binary, args, env: childEnvironment(), what: "group" },
+			"ignore",
+		);
+		child.stdout.resume();
+		return child;
 	},
+	// It has nothing to put away, and one that is wedged ends for no less.
+	end: endGroup,
 	fetch: (...args) => fetch(...args),
 	freePort,
 	secret: () => randomBytes(16).toString("hex"),
@@ -99,7 +103,7 @@ export function serverArgs(options: {
 		"-m",
 		options.model,
 		"--host",
-		"127.0.0.1",
+		LOOPBACK,
 		"--port",
 		String(options.port),
 		"--request-path",
@@ -151,13 +155,11 @@ export class WhisperServer implements Transcriber {
 	private readonly inTurn = oneAtATime();
 	/** Calls the idle stop off. */
 	private idle: (() => void) | undefined;
-	private readonly onExit = () => this.stop();
 
 	constructor(
-		private readonly install: {
-			readonly server: string;
-			readonly model: string;
-		},
+		private readonly install: Required<
+			Pick<WhisperInstall, "server" | "model">
+		>,
 		private readonly deps: WhisperServerDeps = NODE_DEPS,
 		private readonly options: {
 			readonly idleMs: number;
@@ -185,9 +187,8 @@ export class WhisperServer implements Transcriber {
 		this.running = undefined;
 		this.idle?.();
 		this.idle = undefined;
-		process.off("exit", this.onExit);
-		if (running !== undefined && !running.exited)
-			running.child?.kill("SIGTERM");
+		if (running?.child !== undefined && !running.exited)
+			this.deps.end(running.child);
 	}
 
 	private touch(): void {
@@ -211,7 +212,6 @@ export class WhisperServer implements Transcriber {
 		// request that does wait.
 		running.ready.catch(() => undefined);
 		this.running = running;
-		process.on("exit", this.onExit);
 		return running;
 	}
 
@@ -222,7 +222,7 @@ export class WhisperServer implements Transcriber {
 		// Stopped while a port was found: start nothing that nobody will stop.
 		if (this.running !== running)
 			throw new Error("The recogniser was stopped.");
-		running.base = `http://127.0.0.1:${port}${path}`;
+		running.base = `http://${LOOPBACK}:${port}${path}`;
 		const child = this.deps.spawn(
 			this.install.server,
 			serverArgs({
@@ -278,7 +278,7 @@ export class WhisperServer implements Transcriber {
 		);
 		for (const [name, value] of inferenceFields(options)) form.set(name, value);
 		const seconds = pcmSeconds(pcm);
-		const deadline = transcriptionDeadlineMs(seconds) - 50_000;
+		const deadline = transcriptionDeadlineMs(seconds);
 		let response: Response;
 		try {
 			response = await this.deps.fetch(`${running.base}/inference`, {
@@ -295,7 +295,7 @@ export class WhisperServer implements Transcriber {
 		}
 		const body = await response.text();
 		if (!response.ok || body.trimStart().startsWith('{"error"'))
-			throw new Error(`The recogniser failed: ${body.trim().slice(0, 400)}`);
+			throw new Error(`The recogniser failed: ${cutTo(body.trim(), 400)}`);
 		this.touch();
 		return cleanTranscript(body);
 	}

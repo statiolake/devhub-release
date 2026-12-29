@@ -5,7 +5,7 @@
 
 import { PANE_GIVES, type PaneRequest } from "../../model/paneCommands.js";
 import type { PageLook } from "../../model/pageKinds.js";
-import { Refusal } from "../../model/refusal.js";
+import { Declined, Refusal } from "../../model/refusal.js";
 import {
 	type GivenAnswer,
 	ASK_TIMEOUT_MS,
@@ -14,6 +14,7 @@ import {
 	type Questions,
 	type StandingQuestion,
 	notDoneUnanswered,
+	aboutText,
 } from "../questions/questions.js";
 import {
 	type PaneAnswer,
@@ -29,7 +30,7 @@ export type AskRow<W extends string = string> = QuestionRow<W> &
 	({ readonly english: string } | { readonly of: PageLook });
 
 /** One question to the person (`PaneQuestions.ask`). */
-type AskOf<W extends string> = Pick<
+export type AskOf<W extends string> = Pick<
 	PersonQuestion<W>,
 	| "who"
 	| "workspaceId"
@@ -37,19 +38,11 @@ type AskOf<W extends string> = Pick<
 	| "what"
 	| "title"
 	| "question"
+	| "facts"
 	| "later"
 	| "sessionPreview"
 	| "files"
 > & { readonly rows: readonly AskRow<W>[] };
-
-/**
- * The person's own "no" to a question of the service's, on its way out of
- * the request it was asked in: `PaneService.run` is the one place it ends,
- * as the answer's `declined`.
- */
-export class Declined extends Refusal {
-	override readonly name = "Declined";
-}
 
 export class PaneQuestions {
 	readonly #questions: Pick<Questions, "act" | "put" | "standing" | "answer">;
@@ -80,13 +73,14 @@ export class PaneQuestions {
 			cliRefusal: undefined,
 			act: caller.act,
 			timeoutMs: ASK_TIMEOUT_MS,
-			...(caller.gone === undefined ? {} : { gone: caller.gone }),
+			...(caller.asker === undefined ? {} : { gone: caller.asker.gone }),
 		}).answer;
 	}
 
 	/**
 	 * The word the person picked, for a question with nothing to refuse.
-	 * Closed without a pick, it is `Declined`, which is theirs; one that
+	 * Closed without a pick, it is `Declined`, which is theirs
+	 * (`PaneService.run` answers the request with it); one that
 	 * nobody answered throws, saying why. To the person's own hand in the
 	 * window that is no failure where they see why: the same question stands
 	 * in front of them, or what it asked about is gone.
@@ -99,7 +93,9 @@ export class PaneQuestions {
 	async picked<W extends string>(
 		caller: PaneCaller,
 		ask: AskOf<W>,
-	): Promise<{ readonly word: W; readonly text?: string }> {
+	): Promise<
+		Pick<Extract<GivenAnswer<W>, { kind: "answered" }>, "word" | "text">
+	> {
 		const answer = await this.ask(caller, ask);
 		switch (answer.kind) {
 			case "answered":
@@ -159,7 +155,7 @@ function asksAnswer(asked: readonly StandingQuestion[]): PaneAnswer {
 		id: one.id,
 		who: one.who,
 		...(one.workspaceId === undefined ? {} : { workspaceId: one.workspaceId }),
-		pane: one.about ?? "",
+		pane: aboutText(one.about),
 		what: one.what,
 		words: one.rows.map((row) => row.word),
 		since: one.since,

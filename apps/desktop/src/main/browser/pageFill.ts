@@ -48,7 +48,7 @@ export interface WantedOption {
 }
 
 /** What `CHOOSE_OPTIONS` answers: the values chosen, or why it could not. */
-export type Chosen =
+export type ChosenOptions =
 	| { readonly values: readonly string[] }
 	| { readonly refused: string };
 
@@ -104,7 +104,7 @@ export async function chooseOptions(
 ): Promise<readonly string[]> {
 	const chosen = (await callOn(client.send, node, CHOOSE_OPTIONS, [
 		{ value: wanted },
-	])) as Chosen;
+	])) as ChosenOptions;
 	if ("refused" in chosen) throw new Refusal(`${name}: ${chosen.refused}`);
 	return chosen.values;
 }

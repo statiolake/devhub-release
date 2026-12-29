@@ -6,7 +6,11 @@
  */
 
 import type { Branch } from "../model/branch.js";
-import type { GitHubLogin } from "../model/github.js";
+import {
+	type GitHubItem,
+	type GitHubLogin,
+	isRepositorySpelled,
+} from "../model/github.js";
 import type { SshConfigHost } from "../model/sshConfig.js";
 import { session, agentProfile } from "./takes.js";
 import type { ItemState } from "../model/github.js";
@@ -15,33 +19,39 @@ import type { Reason } from "../model/refusal.js";
 import type { AppOutcomeWire } from "./appShell.js";
 import { call, family, nothing, push } from "./calls.js";
 import {
+	count,
 	flag,
 	oneOf,
 	optional,
 	place,
 	record,
+	recordOf,
+	such,
 	type Take,
 	type Taken,
 	takes,
 	text,
 } from "./takes.js";
+import type { OriginFetch } from "../model/worktrees.js";
+
+/** The Issue or pull request being assigned. */
+const gitHubItem: Take<GitHubItem> = such(
+	recordOf<GitHubItem>({
+		owner: text,
+		repository: text,
+		number: count,
+		kind: oneOf("issue", "pull"),
+	}),
+	isRepositorySpelled,
+	"an Issue or a pull request of a GitHub repository",
+);
 
 /**
  * An Agent a Workspace opening should start once it is open: which profile.
  * How it is shown is DevHub's (a GUI wherever the kind has one).
  */
-const agentLaunch = record({ profileId: agentProfile });
-export type AgentLaunch = Taken<typeof agentLaunch>;
-
-/** One place work can happen: a repository itself, or one of its worktrees. */
-export interface IssueWorktree {
-	/** Where it is, and the machine: the repository's own. */
-	readonly place: RequestedLocation;
-	/** What is checked out there, so two worktrees can be told apart. */
-	readonly branch: string | undefined;
-	/** The repository itself, rather than one of its worktrees. */
-	readonly isMainWorktree: boolean;
-}
+const agentToStart = record({ profileId: agentProfile });
+export type AgentToStart = Taken<typeof agentToStart>;
 
 /**
  * One clone of the repository an Issue lives in, with everywhere it is checked
@@ -64,15 +74,15 @@ export interface IssueRepository {
 	 * construction.
 	 */
 	readonly place: RequestedLocation;
-	/** Everywhere it is checked out, the repository itself first. */
-	readonly worktrees: readonly IssueWorktree[];
+	/** Everywhere it is checked out, on its machine, the repository itself first. */
+	readonly worktrees: readonly RequestedLocation[];
 }
 
 /** What every answer made of a search of the Workspace sources says beside it. */
 interface FoundInSources {
 	/**
-	 * Which sources did not answer, why, and what to do: what they have is not
-	 * in the answer, so none found is not none. Undefined when they all
+	 * Which sources (and, of clones, which folders) did not answer, why, and
+	 * what to do: what they have is not in the answer, so none found is not none. Undefined when they all
 	 * answered.
 	 */
 	readonly unanswered: Reason | undefined;
@@ -129,8 +139,7 @@ export interface AssignmentBranchWire {
  * just now, or the copy on this machine taken as it is — the fetch failed and
  * the person said to go on, or there is no `origin`.
  */
-const originFetch = oneOf("fetched", "on-disk");
-export type OriginFetchWire = Taken<typeof originFetch>;
+const originFetch: Take<OriginFetch> = oneOf("fetched", "on-disk");
 
 /**
  * Where an Issue is to be worked on: the clone, and the branch that decides
@@ -144,7 +153,7 @@ export type OriginFetchWire = Taken<typeof originFetch>;
  * for it, so the question keeps the keyboard and no editor starts behind it.
  */
 const issueFolder = record({
-	issueUrl: text,
+	item: gitHubItem,
 	/** The clone to work in, and the machine it is on. */
 	place,
 	/**
@@ -184,7 +193,7 @@ export type IssueAssignment = IssueEditorOnly | IssueAgentAssignment;
 
 /** Fields both ways of assigning share. */
 const assignedTo = {
-	issueUrl: text,
+	item: gitHubItem,
 	/** The folder `prepareIssueFolder` answered with, on its machine. */
 	place,
 };
@@ -227,8 +236,8 @@ const issueAssignment: Take<IssueAssignment> = (given, what) =>
 		: issueAgent(given, what);
 
 /**
- * One candidate the workspace picker found. `searchText` is what the filter
- * matches against and `score` is the rank main assigned, so two sources that
+ * One candidate the workspace picker found. `names` are what the filter
+ * matches against (`model/fuzzy.ts` `searchNames`) and `score` is the rank main assigned, so two sources that
  * disagree about ordering still merge into one list.
  *
  * `sourceRank` is where the source that named it sits in `workspace_sources`,
@@ -238,12 +247,9 @@ const issueAssignment: Take<IssueAssignment> = (given, what) =>
  * which is why the rank travels with the candidate rather than the list being
  * assumed to arrive in it.
  */
-export interface WorkspacePickerCandidate {
-	/** The search it answers (`startWorkspacePicker`). */
-	readonly searchId: string;
-	readonly sequence: number;
+export interface WorkspacePickerCandidate extends PickerStep {
 	readonly label: string;
-	readonly searchText: string;
+	readonly names: readonly string[];
 	readonly path: string;
 	/** The path as a person writes it (`~/work/calc`). */
 	readonly written: string;
@@ -289,51 +295,51 @@ export function endsPicker(
 	return event.kind === "completed" || event.kind === "cancelled";
 }
 
+/** Where in a picker run something was said: the search it answers (`startWorkspacePicker`), and its place in order. */
+interface PickerStep {
+	readonly searchId: string;
+	readonly sequence: number;
+}
+
 /** Streamed progress for one picker run. */
-export type WorkspacePickerEvent =
-	| {
-			readonly kind: "started";
-			readonly searchId: string;
-			readonly sequence: number;
-			/**
-			 * How many sources this run has to ask.
-			 *
-			 * Zero is a different sentence from "found nothing": a person with no
-			 * `workspace_sources` has not searched an empty machine, they have not
-			 * said where to look yet, and the sheet has to say which of the two it
-			 * is. It travels on `started` so the sheet knows before any source has
-			 * answered, rather than inferring it from a run that produced nothing.
-			 */
-			readonly sourceCount: number;
-	  }
-	| ({ readonly kind: "candidate" } & WorkspacePickerCandidate)
-	| {
-			readonly kind: "source-completed";
-			readonly searchId: string;
-			readonly sequence: number;
-			readonly sourceId: string;
-			readonly candidateCount: number;
-	  }
-	| {
-			readonly kind: "cancelled";
-			readonly searchId: string;
-			readonly sequence: number;
-			readonly sourceId?: string;
-	  }
-	| ({
-			readonly kind: "completed";
-			readonly searchId: string;
-			readonly sequence: number;
-			readonly sourceId?: string;
-			readonly candidateCount: number;
-			readonly cancelled: boolean;
-			/**
-			 * How many more folders match than a list on screen is given
-			 * (`MAX_CANDIDATES`, `main/shell/workspacePicker.ts`): the sheet says
-			 * so, and that typing more reaches them.
-			 */
-			readonly leftOut: number;
-	  } & FoundInSources);
+export type WorkspacePickerEvent = PickerStep &
+	(
+		| {
+				readonly kind: "started";
+				/**
+				 * How many sources this run has to ask.
+				 *
+				 * Zero is a different sentence from "found nothing": a person with no
+				 * `workspace_sources` has not searched an empty machine, they have not
+				 * said where to look yet, and the sheet has to say which of the two it
+				 * is. It travels on `started` so the sheet knows before any source has
+				 * answered, rather than inferring it from a run that produced nothing.
+				 */
+				readonly sourceCount: number;
+		  }
+		| ({ readonly kind: "candidate" } & WorkspacePickerCandidate)
+		| {
+				readonly kind: "source-completed";
+				readonly sourceId: string;
+				readonly candidateCount: number;
+		  }
+		| {
+				readonly kind: "cancelled";
+				readonly sourceId?: string;
+		  }
+		| ({
+				readonly kind: "completed";
+				readonly sourceId?: string;
+				readonly candidateCount: number;
+				readonly cancelled: boolean;
+				/**
+				 * How many more folders match than a list on screen is given
+				 * (`MAX_CANDIDATES`, `main/shell/workspacePicker.ts`): the sheet says
+				 * so, and that typing more reaches them.
+				 */
+				readonly leftOut: number;
+		  } & FoundInSources)
+	);
 
 /** The branches the workspace picker offers, and the repository they are of. */
 export interface BranchListWire {
@@ -361,12 +367,12 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 	}),
 	cancelWorkspacePicker: call<() => void>({ heard: nothing }),
 	selectWorkspacePicker: call<
-		(path: string, create: boolean, withAgent?: AgentLaunch) => AppOutcomeWire
+		(path: string, create: boolean, withAgent?: AgentToStart) => AppOutcomeWire
 	>({
 		heard: takes(
 			["path", text],
 			["create", flag],
-			["withAgent", optional(agentLaunch)],
+			["withAgent", optional(agentToStart)],
 		),
 		phone: "acts",
 	}),
@@ -374,7 +380,8 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 	/**
 	 * The branches of the repository the selection's Workspace is in, for the
 	 * workspace picker to offer beside its folders. Nothing when the selection
-	 * is in no repository (Scratch, a plain folder) or git cannot be asked.
+	 * is in no repository (Scratch, a plain folder); refused, with why, when
+	 * git did not answer.
 	 */
 	listSelectionBranches: call<() => BranchListWire | undefined>({
 		heard: nothing,
@@ -395,7 +402,7 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 			place: RequestedLocation,
 			branch: string,
 			create: boolean,
-			withAgent?: AgentLaunch,
+			withAgent?: AgentToStart,
 			listed?: string,
 		) => AppOutcomeWire
 	>({
@@ -403,7 +410,7 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 			["place", place],
 			["branch", text],
 			["create", flag],
-			["withAgent", optional(agentLaunch)],
+			["withAgent", optional(agentToStart)],
 			["listed", optional(text)],
 		),
 		phone: "acts",
@@ -418,22 +425,22 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 	 * about it, and the sheet that asked shows it and stays open.
 	 */
 	createProject: call<
-		(path: string, withAgent?: AgentLaunch) => AppOutcomeWire
+		(path: string, withAgent?: AgentToStart) => AppOutcomeWire
 	>({
-		heard: takes(["path", text], ["withAgent", optional(agentLaunch)]),
+		heard: takes(["path", text], ["withAgent", optional(agentToStart)]),
 		phone: "acts",
 	}),
 	cloneProject: call<
 		(
 			url: string,
 			parentDirectory: string,
-			withAgent?: AgentLaunch,
+			withAgent?: AgentToStart,
 		) => AppOutcomeWire
 	>({
 		heard: takes(
 			["url", text],
 			["parentDirectory", text],
-			["withAgent", optional(agentLaunch)],
+			["withAgent", optional(agentToStart)],
 		),
 		phone: "acts",
 	}),
@@ -485,12 +492,12 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 	 * "this is a Workspace now" is decided for every way of opening one.
 	 */
 	openSshWorkspace: call<
-		(host: string, path: string, withAgent?: AgentLaunch) => AppOutcomeWire
+		(host: string, path: string, withAgent?: AgentToStart) => AppOutcomeWire
 	>({
 		heard: takes(
 			["host", text],
 			["path", text],
-			["withAgent", optional(agentLaunch)],
+			["withAgent", optional(agentToStart)],
 		),
 		phone: "acts",
 	}),
@@ -503,8 +510,8 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 	 * asked for the parent folder, not in the branch picker three steps later.
 	 * A single call would have one failure for five questions.
 	 */
-	findIssueRepositories: call<(issueUrl: string) => FoundClones>({
-		heard: takes(["issueUrl", text]),
+	findIssueRepositories: call<(item: GitHubItem) => FoundClones>({
+		heard: takes(["item", gitHubItem]),
 		phone: "reads",
 	}),
 	/**
@@ -529,15 +536,15 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 	 * asked shows the reason.
 	 */
 	assignmentBranch: call<
-		(url: string, place: RequestedLocation) => AssignmentBranchWire
-	>({ heard: takes(["url", text], ["place", place]), phone: "reads" }),
+		(item: GitHubItem, place: RequestedLocation) => AssignmentBranchWire
+	>({ heard: takes(["item", gitHubItem], ["place", place]), phone: "reads" }),
 	/**
 	 * Fetch the clone's `origin`, once, before anything about the branch is
 	 * asked: `assignmentBranch` and `prepareIssueFolder` read the refs it
 	 * leaves and do not fetch it again. Throws `git_fetch_failed` with git's
 	 * reason, for the flow to offer the copy on disk.
 	 */
-	fetchForAssignment: call<(place: RequestedLocation) => OriginFetchWire>({
+	fetchForAssignment: call<(place: RequestedLocation) => OriginFetch>({
 		heard: takes(["place", place]),
 		phone: "acts",
 	}),

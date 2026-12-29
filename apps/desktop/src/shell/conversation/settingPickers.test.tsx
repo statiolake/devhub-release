@@ -19,7 +19,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CliDefaults } from "../../model/cliDefaults";
 import type { AgentProfileChoice } from "../../model/profileChoices";
 import { EMPTY_SESSION, type SessionFacts } from "../../model/conversation";
@@ -31,12 +31,8 @@ import {
   settingValue,
 } from "./surface.testKit";
 import { foldedTranscript } from "./transcripts.fixture";
-import { readSheet } from "../../../test/sheet";
+import { readSheet, rulesOf } from "../../../test/sheet";
 
-beforeAll(() => {
-  // jsdom lays nothing out to scroll.
-  Element.prototype.scrollIntoView = vi.fn();
-});
 afterEach(cleanup);
 
 const MODELS = [
@@ -306,22 +302,8 @@ describe("an open picker", () => {
   });
 });
 
-/** Every innermost rule of a stylesheet, comments dropped. */
-function rules(path: string): readonly { selector: string; body: string }[] {
-  const css = readSheet(new URL(path, import.meta.url)).replace(
-    /\/\*[\s\S]*?\*\//g,
-    "",
-  );
-  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
-    ([, selector, body]) => ({
-      selector: selector!.replace(/\s+/g, " ").trim(),
-      body: body!,
-    }),
-  );
-}
-
 describe("how a picker is drawn", () => {
-  const css = rules("./conversation.css");
+  const css = rulesOf(readSheet("src/shell/conversation/conversation.css"));
   const of = (selector: string) =>
     css.filter((rule) => rule.selector.includes(selector));
 
@@ -629,7 +611,13 @@ describe("the profile picker", () => {
       left: {
         left: {
           kind: "windows" as const,
-          windows: [{ window: "5-hour", percent: 40, resetsAt: null }],
+          windows: [
+            {
+              window: "5-hour",
+              durationMinutes: 300,
+              usedPercent: 60,
+            },
+          ],
         },
       },
     },

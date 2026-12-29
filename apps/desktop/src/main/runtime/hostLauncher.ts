@@ -4,10 +4,8 @@
  */
 
 import { skillFileIn } from "../../model/skillFile.js";
-import type { MachineId } from "../../model/machineId.js";
 import { Buffer } from "node:buffer";
 import { posix } from "node:path";
-import type { Reason } from "../../model/refusal.js";
 import { failureText } from "../../model/failure.js";
 import { programWhy } from "../../model/programSaid.js";
 import {
@@ -17,14 +15,23 @@ import {
 	remoteTerminalPaths,
 	type RemoteTerminalPaths,
 } from "../terminal/launcher.js";
+import { privateDirectoryLines } from "./privateDirectory.js";
 import { saidFileError } from "./remoteScript.js";
-import type { ScriptExtra } from "./remoteShellRuntime.js";
+import type { Forwarding } from "./controlForward.js";
 import type {
-	ExecResult,
+	Runtime,
 	TerminalLauncher,
 	TerminalLauncherSpec,
 } from "./runtime.js";
 import { EVERY_PROCESS_FUNCTION } from "./machineScript.js";
+import type { ToolMachine } from "./deliveredTools.js";
+
+/** The folder at `path` made or taken (`privateDirectory.ts`), or `fail code`. */
+const ownFolder = (path: string, code: number): readonly string[] => [
+	"(",
+	...privateDirectoryLines(`"${path}"`, "other"),
+	`) || fail ${String(code)}`,
+];
 
 /**
  * The launcher written: `$1` its folder, `$2` the commands' in it, `$3` the
@@ -37,11 +44,13 @@ const WRITE_SCRIPT = [
 	// a command that stops reading its input early is a failed write to the
 	// ssh carrying it.
 	'if [ "$#" -gt 4 ]; then fail() { cat >/dev/null; exit "$1"; }; else fail() { exit "$1"; }; fi',
-	'mkdir -p -- "$2" && chmod 700 "$1" "$2" || fail 11',
+	...ownFolder("$1", 11),
+	...ownFolder("$2", 11),
 	// Subshells: a redirection `:` cannot make ends the shell itself.
 	`( : > "$3" && chmod 0755 "$3" && printf '%s' "$4" > "$3" ) || fail 12`,
 	'[ "$#" -gt 4 ] || exit 0',
-	'mkdir -p -- "$6" && chmod 700 "$5" || fail 13',
+	...ownFolder("$5", 13),
+	'mkdir -p -- "$6" || fail 13',
 	'( : > "$7" && chmod 0600 "$7" && cat > "$7" ) || fail 14',
 	"shift 7",
 	'while [ "$#" -gt 0 ]; do',
@@ -83,25 +92,18 @@ const REMOVE_LEFT_OVER = [
 ].join("\n");
 
 /** What the launcher asks of the host it is written on. */
-export interface LauncherHost {
-	readonly id: MachineId;
-	home(): Promise<string>;
-	sh(script: string, extra?: ScriptExtra): Promise<ExecResult>;
+export interface LauncherHost extends Pick<Runtime, "id" | "home"> {
+	readonly sh: ToolMachine["sh"];
 	/** The `devhub` command's path there, installed; throws why it is not. */
 	devhub(): Promise<string>;
 	/**
-	 * This host's socket of DevHub's here, made answerable at
-	 * `remoteSocketPath` there: its
-	 * `unreachable` is why it is not, now. The launcher and shim are written
-	 * either way — run from over there they say the same fact in the place a
-	 * person is actually looking — so this is never a throw.
+	 * This host's socket of DevHub's here, made answerable at `remote` there:
+	 * its `unreachable` is why it is not, now. The shim and skills
+	 * (`prepare`) are written either way — run from over there they say the
+	 * same fact in the place a person is actually looking — so this is never a
+	 * throw; only while another DevHub holds the socket are they left as its.
 	 */
-	publish(
-		remoteSocketPath: string,
-		localSocketPath: string,
-		cli: string,
-		onStatusChange?: (unreachable: Reason | undefined) => void,
-	): Promise<{ readonly unreachable: Reason | undefined }>;
+	publish(of: Forwarding): Promise<Pick<TerminalLauncher, "unreachable">>;
 }
 
 export class HostLauncher {
@@ -137,25 +139,39 @@ export class HostLauncher {
 			home: await this.#host.home(),
 			controlSocketPath: spec.controlSocketPath,
 		});
-		const written = await this.#write(paths, spec, program);
 		// Housekeeping: nothing waits for it, and its failure is only logged.
 		void this.#removeLeftOver(paths, program).catch((failure: unknown) => {
 			console.error(
 				`[devhub] ${this.#host.id}: could not look for older builds' devhub commands: ${failureText(failure)}`,
 			);
 		});
-		const socket = await this.#host.publish(
-			paths.socket,
-			await spec.roadSocket(),
-			paths.cli,
-			spec.onStatusChange,
-		);
+		let skill: TerminalLauncher["skill"];
+		let unwritten: { readonly why: unknown } | undefined;
+		const socket = await this.#host.publish({
+			remote: paths.socket,
+			local: await spec.roadSocket(),
+			cli: paths.skill.cli,
+			holder: spec.holder,
+			prepare: async () => {
+				try {
+					({ skill } = await this.#write(paths, spec, program));
+					unwritten = undefined;
+				} catch (failure: unknown) {
+					unwritten = { why: failure };
+					throw failure;
+				}
+			},
+			onStatusChange: spec.onStatusChange,
+		});
+		if (unwritten !== undefined) throw unwritten.why;
 		return {
 			get unreachable() {
 				return socket.unreachable;
 			},
 			binDirectory: paths.cliBinDirectory,
-			...(written.skill === undefined ? {} : { skill: written.skill }),
+			get skill() {
+				return skill;
+			},
 		};
 	}
 
@@ -182,34 +198,31 @@ export class HostLauncher {
 		paths: RemoteTerminalPaths,
 		spec: TerminalLauncherSpec,
 		program: string,
-	): Promise<{
-		readonly skill?: TerminalLauncher["skill"];
-	}> {
-		const shim = remoteCliScript({
-			execPath: program,
-			socketPath: paths.socket,
+	): Promise<Pick<TerminalLauncher, "skill">> {
+		const shim = remoteCliScript(program, {
+			controlSocket: paths.socket,
 			machine: this.#host.id,
 		});
-		const skills = spec.skillTexts?.(paths.cli);
+		const skills = spec.skillTexts?.(paths.skill.cli);
 		const skillText = skills?.["devhub"];
 		const others = Object.entries(skills ?? {}).filter(
 			([name]) => name !== "devhub",
 		);
-		const skillDirectory = posix.dirname(paths.skillFile);
+		const skillDirectory = posix.dirname(paths.skill.skillFile);
 		const result = await this.#host.sh(WRITE_SCRIPT, {
 			args: [
 				paths.directory,
 				paths.cliBinDirectory,
-				paths.cli,
+				paths.skill.cli,
 				shim,
 				...(skillText === undefined
 					? []
 					: [
-							paths.skillRoot,
+							paths.skill.root,
 							skillDirectory,
-							paths.skillFile,
+							paths.skill.skillFile,
 							...others.flatMap(([name, text]) => {
-								const file = skillFileIn(paths.skillRoot, name);
+								const file = skillFileIn(paths.skill.root, name);
 								return [posix.dirname(file), file, text];
 							}),
 						]),
@@ -225,7 +238,7 @@ export class HostLauncher {
 			case 11:
 				throw saidFileError(paths.directory, result);
 			case 12:
-				throw saidFileError(paths.cli, result);
+				throw saidFileError(paths.skill.cli, result);
 			case 13:
 				console.error(
 					`[devhub] ${this.#host.id}: could not make the /devhub skill directory: ${said}`,
@@ -233,7 +246,7 @@ export class HostLauncher {
 				return {};
 			case 14:
 				console.error(
-					`[devhub] ${this.#host.id}: could not write the /devhub skill: ${String(saidFileError(paths.skillFile, result))}`,
+					`[devhub] ${this.#host.id}: could not write the /devhub skill: ${String(saidFileError(paths.skill.skillFile, result))}`,
 				);
 				return {};
 			default:
@@ -242,11 +255,7 @@ export class HostLauncher {
 		return skillText === undefined
 			? {}
 			: {
-					skill: {
-						root: paths.skillRoot,
-						skillFile: paths.skillFile,
-						cli: paths.cli,
-					},
+					skill: paths.skill,
 				};
 	}
 }

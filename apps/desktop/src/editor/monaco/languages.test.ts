@@ -211,10 +211,8 @@ describe("DevHub's own grammars", () => {
       languageForPath("/w/big.nim"),
     );
     expect(large.getLanguageId()).toBe("nim");
-    expect(
-      (
-        large as unknown as { isTooLargeForTokenization(): boolean }
-      ).isTooLargeForTokenization(),
-    ).toBe(true);
+    // eslint-disable-next-line no-restricted-syntax -- Monaco's own, in none of its types
+    const held = large as unknown as { isTooLargeForTokenization(): boolean };
+    expect(held.isTooLargeForTokenization()).toBe(true);
   });
 });

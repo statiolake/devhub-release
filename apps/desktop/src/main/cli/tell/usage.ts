@@ -20,8 +20,16 @@
 import { iso } from "./words/time.js";
 import { agoWords } from "../../../model/clockTime.js";
 import { BILLED_CURRENCY, formatBilled } from "../../../model/tokenFigures.js";
-import type { ReadExtraUsage, CliLimits } from "../../../model/usageClis.js";
-import { extraUsageRemaining, windowAt } from "../../../model/usage.js";
+import {
+	planReading,
+	type ReadExtraUsage,
+	type CliLimits,
+} from "../../../model/usageClis.js";
+import {
+	extraUsageRemaining,
+	usageShareWords,
+	windowAt,
+} from "../../../model/usage.js";
 import type { UsageReport } from "../../shell/usageLimits.js";
 import { clockAt, excerpt } from "../../orchestrator/eventWords.js";
 
@@ -89,7 +97,7 @@ const age = (ms: number | undefined, now: number): number | null =>
 	ms === undefined ? null : Math.max(0, Math.round((now - ms) / 1000));
 
 function percent(used: number | undefined): string {
-	return used === undefined ? "?%" : `${String(Math.round(used))}%`;
+	return used === undefined ? "?%" : usageShareWords(used);
 }
 
 export function usageJson(report: UsageReport, now: number): UsageJson {
@@ -103,19 +111,15 @@ export function usageJson(report: UsageReport, now: number): UsageJson {
 					? { unread: report.claudeApiKey.unread }
 					: { registered: report.claudeApiKey === "registered" },
 		clis: report.clis.map((one) => {
-			const windows = one.windows ?? [];
+			const reading = planReading(one);
+			const windows = reading?.kind === "windows" ? reading.windows : [];
 			const newest = Math.max(
 				one.read?.at ?? -Infinity,
 				...windows.map((window) => window.seenAt ?? -Infinity),
 			);
 			return {
 				cli: one.cli,
-				plan:
-					windows.length > 0
-						? "limits"
-						: one.note === "no_plan_limits"
-							? "no_plan_limits"
-							: null,
+				plan: reading?.kind === "windows" ? "limits" : (reading?.kind ?? null),
 				windows: windows.map((window) => ({
 					window: window.window,
 					durationMinutes: window.durationMinutes ?? null,
@@ -167,19 +171,21 @@ function extraText(extra: ReadExtraUsage): string {
 /** One line per CLI. */
 export function usageText(report: UsageReport, now: number): string {
 	const lines = report.clis.map((one) => {
-		const windows = (one.windows ?? []).map((window) =>
-			window.resetsAt !== undefined && windowAt(window, now).reset
-				? `${window.window} reset ${clockAt(window.resetsAt, now)} (was ${percent(window.usedPercent)})`
-				: `${window.window} ${percent(window.usedPercent)}${
-						window.resetsAt === undefined
-							? ""
-							: ` resets ${clockAt(window.resetsAt, now)}`
-					}`,
+		const reading = planReading(one);
+		const windows = (reading?.kind === "windows" ? reading.windows : []).map(
+			(window) =>
+				window.resetsAt !== undefined && windowAt(window, now).reset
+					? `${window.window} reset ${clockAt(window.resetsAt, now)} (was ${percent(window.usedPercent)})`
+					: `${window.window} ${percent(window.usedPercent)}${
+							window.resetsAt === undefined
+								? ""
+								: ` resets ${clockAt(window.resetsAt, now)}`
+						}`,
 		);
 		const what =
 			windows.length > 0
 				? windows.join(", ")
-				: one.note === "no_plan_limits"
+				: reading?.kind === "no_plan_limits"
 					? "no plan limits"
 					: one.note === "cli_not_found"
 						? "not read: its command is not on this machine"

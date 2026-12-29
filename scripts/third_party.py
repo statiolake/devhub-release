@@ -681,9 +681,11 @@ def _copy_build_scripts(into: Path) -> list[str]:
 	for path in sorted(
 		[
 			*(REPO_ROOT / "scripts").glob("build_*.py"),
-			REPO_ROOT / "scripts" / "check_baseline_cpu.py",
-			REPO_ROOT / "scripts" / "tools-build.Dockerfile",
-			REPO_ROOT / "scripts" / "product_metadata.py",
+			# What those run and import.
+			*(
+				REPO_ROOT / "scripts" / name
+				for name in ("built_app.py", "check_baseline_cpu.py", "log_tail.py", "product_metadata.py", "tools-build.Dockerfile")
+			),
 		]
 	):
 		if path.name.endswith("_test.py"):

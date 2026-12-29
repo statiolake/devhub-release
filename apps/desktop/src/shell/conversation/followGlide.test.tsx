@@ -10,8 +10,9 @@
 
 import { lessMotion, shedMotion } from "../motion.testKit";
 import { fakeResizeObserver } from "../resizing.testKit";
+import { scrollerGeometry } from "./scrollerGeometry.testKit";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent } from "@testing-library/react";
+import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FOLLOW_GLIDE_EASING, FOLLOW_GLIDE_MS } from "./followGlide";
 import { draw } from "./surface.testKit";
@@ -49,7 +50,7 @@ beforeEach(() => {
         cancel() {},
         finish() {},
         onfinish: null,
-      } as unknown as Animation;
+      };
     }
     const recorded: Recorded = {
       frames,
@@ -66,7 +67,7 @@ beforeEach(() => {
         recorded.finished = true;
       },
       onfinish: null,
-    } as unknown as Animation;
+    };
   } as HTMLElement["animate"];
   const computed = window.getComputedStyle;
   vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
@@ -100,36 +101,6 @@ function scroller(): HTMLElement {
   return document.querySelector<HTMLElement>(".conversation-scroll")!;
 }
 
-/** The scroller's geometry, clamped as a browser's is, starting at the end. */
-function geometry(element: HTMLElement) {
-  let height = 1_000;
-  const view = 200;
-  let top = height - view;
-  Object.defineProperty(element, "clientHeight", { get: () => view });
-  Object.defineProperty(element, "scrollHeight", { get: () => height });
-  Object.defineProperty(element, "scrollTop", {
-    get: () => top,
-    set: (value: number) => {
-      top = Math.max(0, Math.min(value, height - view));
-    },
-  });
-  fireEvent.scroll(element);
-  return {
-    grow(by: number) {
-      height += by;
-    },
-    wheelTo(value: number) {
-      fireEvent.wheel(element, { deltaY: value < top ? -100 : 100 });
-      top = value;
-      fireEvent.scroll(element);
-    },
-    get top() {
-      return top;
-    },
-    bottom: () => height - view,
-  };
-}
-
 const HISTORY = [
   entryEvent(user("u1", "one")),
   entryEvent(assistant("a1", "reply")),
@@ -143,7 +114,7 @@ describe("following an entry that arrives", () => {
 
   it("is at the end at once, drawn where it was seen, and let go to its place", () => {
     const view = draw(foldedTranscript(HISTORY));
-    const box = geometry(scroller());
+    const box = scrollerGeometry(scroller());
     box.grow(64);
     view.redraw(foldedTranscript([...HISTORY, entryEvent(user("u2", "two"))]));
     laidOut();
@@ -165,7 +136,7 @@ describe("following an entry that arrives", () => {
 
   it("starts an interrupting glide from where the running one has it drawn", () => {
     const view = draw(foldedTranscript(HISTORY));
-    const box = geometry(scroller());
+    const box = scrollerGeometry(scroller());
     box.grow(64);
     const two = [...HISTORY, entryEvent(user("u2", "two"))];
     view.redraw(foldedTranscript(two));
@@ -187,7 +158,7 @@ describe("following an entry that arrives", () => {
 
   it("comes down in one glide when what was at the end shrinks", () => {
     const view = draw(foldedTranscript(HISTORY));
-    const box = geometry(scroller());
+    const box = scrollerGeometry(scroller());
     box.grow(64);
     view.redraw(
       foldedTranscript([...HISTORY, entryEvent(assistant("a2", "a request"))]),
@@ -210,7 +181,7 @@ describe("following an entry that arrives", () => {
         entryEvent(assistant("a2", text, { streaming: true })),
       ]);
     const view = draw(foldedTranscript(HISTORY));
-    const box = geometry(scroller());
+    const box = scrollerGeometry(scroller());
     box.grow(40);
     view.redraw(streaming("The"));
     laidOut();
@@ -225,7 +196,7 @@ describe("following an entry that arrives", () => {
 
   it("does not move a transcript the person has scrolled up in", () => {
     const view = draw(foldedTranscript(HISTORY));
-    const box = geometry(scroller());
+    const box = scrollerGeometry(scroller());
     vi.useFakeTimers({ toFake: ["performance"] });
     try {
       box.wheelTo(box.top - 300);
@@ -246,7 +217,7 @@ describe("following an entry that arrives", () => {
   it("jumps under Reduce Motion", () => {
     lessMotion();
     const view = draw(foldedTranscript(HISTORY));
-    const box = geometry(scroller());
+    const box = scrollerGeometry(scroller());
     box.grow(64);
     view.redraw(foldedTranscript([...HISTORY, entryEvent(user("u2", "two"))]));
     laidOut();

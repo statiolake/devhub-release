@@ -16,7 +16,7 @@ import {
   turn,
   typed,
   words,
-  type Form,
+  type VerbForm,
 } from "./verbForms.js";
 
 const VERB = {
@@ -38,7 +38,7 @@ const VERB = {
 const OTHERS = {
   water: { spelled: "tree water", takes: { positionals: [positional("n")] } },
 } as const;
-const of = (form?: Form) =>
+const of = (form?: VerbForm) =>
   synopsisOf(VERB, form, (name) => OTHERS[name as keyof typeof OTHERS]);
 
 describe("how a verb is typed", () => {

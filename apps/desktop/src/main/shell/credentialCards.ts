@@ -8,6 +8,7 @@
  * Orchestrator manages), else as a notice that stands while the question does.
  */
 
+import { hasConversation } from "../../model/turns.js";
 import type { NoticeTypedWire } from "../../ipc/notices.js";
 import { answersOf } from "../../ipc/quickPick.js";
 import type { AgentWire } from "../../ipc/appShell.js";
@@ -50,7 +51,7 @@ export class CredentialCards {
 		const agentId = question.card.agentId;
 		return (
 			agentId !== undefined &&
-			this.#ports.model().agent(agentId)?.presentation === "gui"
+			hasConversation(this.#ports.model().agent(agentId))
 		);
 	}
 

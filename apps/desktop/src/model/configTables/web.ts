@@ -1,4 +1,13 @@
-import { isWebHost, WEB_HOST_CLOSED, webHostRefusal } from "../webHost.js";
+import {
+  SETTINGS_HEADINGS,
+  SETTINGS_SECTION_NAMES,
+} from "../settingsSections.js";
+import {
+  isWebHost,
+  WEB_HOST_CLOSED,
+  webHostRefusal,
+  TAILSCALE_RANGES,
+} from "../webHost.js";
 import {
   setting,
   type ConfigTable,
@@ -24,8 +33,7 @@ export const WEB = {
       { type: "boolean" },
       {
         default: false,
-        means:
-          "スマートフォン向けの DevHub のページを配信する（docs/web-ui.md）。変更はすぐ反映される。スマートフォンは 設定 → 一般 → スマートフォン の QR コードを読んでサインインする。",
+        means: `スマートフォン向けの DevHub のページを配信する（docs/web-ui.md）。変更はすぐ反映される。スマートフォンは、設定の「${SETTINGS_SECTION_NAMES.General}」の「${SETTINGS_HEADINGS.phone}」の QR コードを読んでサインインする。`,
         example: true,
       },
     ),
@@ -45,8 +53,7 @@ export const WEB = {
           unset:
             "ループバックとこのマシンの Tailscale のアドレスで待ち受けます",
         },
-        means:
-          '待ち受けるアドレスを 1 つに固定する。なし: ループバックとこのマシンの Tailscale のアドレス（100.64.0.0/10 と fd7a:115c:a1e0::/48）だけで待ち受け、Tailscale の接続や切断、アドレスの変更に数秒で追従する。ループバック（"127.0.0.1"）ならこのマシンの中だけ（`tailscale serve` でだけ tailnet に出すとき）。書けるのはループバックと Tailscale のアドレスだけで、それより広いもの（"0.0.0.0"、LAN のアドレスなど）とホスト名は断る。',
+        means: `待ち受けるアドレスを 1 つに固定する。なし: ループバックとこのマシンの Tailscale のアドレス（${TAILSCALE_RANGES.join(" と ")}）だけで待ち受け、Tailscale の接続や切断、アドレスの変更に数秒で追従する。ループバック（"127.0.0.1"）ならこのマシンの中だけ（\`tailscale serve\` でだけ tailnet に出すとき）。書けるのはループバックと Tailscale のアドレスだけで、それより広いもの（"0.0.0.0"、LAN のアドレスなど）とホスト名は断る。`,
         example: "127.0.0.1",
       },
     ),

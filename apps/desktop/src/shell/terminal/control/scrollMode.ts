@@ -14,6 +14,8 @@
 
 import { MODE_NAMES } from "../../../editor/core/modeNames";
 import { isBlankCell, cellIn } from "../../../model/terminalSelection";
+import { halfPage } from "../../../model/halfPage";
+import type { KeyInput } from "../../../model/vimKeys";
 import { wordAt, type Cell, type Rows, type Selection } from "./selection";
 
 export interface ScrollMode {
@@ -49,10 +51,7 @@ export const TERMINAL_MODE_NAMES: Readonly<Record<TerminalMode, string>> = {
 };
 
 /** A key as the page's `keydown` names it (`KeyboardEvent.key`). */
-export interface ScrollKey {
-  readonly key: string;
-  readonly ctrl: boolean;
-}
+export type ScrollKey = Pick<KeyInput, "key" | "ctrlKey">;
 
 export interface ScrollStep {
   /** The mode after the key; absent: the mode is left. */
@@ -116,7 +115,7 @@ function firstInk(rows: Rows, y: number): number {
  */
 export function scrollModeKey(
   mode: ScrollMode,
-  { key, ctrl }: ScrollKey,
+  { key, ctrlKey }: ScrollKey,
   rows: Rows,
   top = 0,
 ): ScrollStep {
@@ -133,12 +132,12 @@ export function scrollModeKey(
   };
   const page = (n: number): ScrollStep => ({ mode, scroll: n });
   const { x, y } = mode.cursor;
-  if (ctrl) {
+  if (ctrlKey) {
     switch (key) {
       case "u":
-        return page(-Math.max(1, Math.floor(rows.height / 2)));
+        return page(-halfPage(rows.height));
       case "d":
-        return page(Math.max(1, Math.floor(rows.height / 2)));
+        return page(halfPage(rows.height));
       case "b":
         return page(-rows.height);
       case "f":

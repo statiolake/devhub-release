@@ -17,7 +17,9 @@ import type { MachinePtyEvent } from "../ptyHost/protocol.js";
 import type { PtyHostClient } from "../ptyHost/client.js";
 import { controlArgv } from "./attachments.js";
 import type { PtyPlan } from "./pty.js";
-import type { TmuxTerminalRuntime } from "./tmux.js";
+import type { TerminalSurfacesOptions } from "./surfaces.js";
+import type { TerminalRuntimes } from "./terminalRuntimes.js";
+import type { PaneTerminals } from "../shell/paneTerminals.js";
 
 /** The machine's stream, as every view of its PTYs names it (`surfaces.ts`). */
 export function machineStreamKey(machine: MachineId): string {
@@ -26,17 +28,15 @@ export function machineStreamKey(machine: MachineId): string {
 
 export interface MachineWatchOptions {
 	readonly ptyHost: PtyHostClient;
-	readonly runtimeFor: (machine: MachineId) => Promise<TmuxTerminalRuntime>;
+	readonly runtimeFor: TerminalSurfacesOptions["runtimeFor"];
 	/** The same, of a machine DevHub has not let go of (`TerminalRuntimes.built`). */
-	readonly built: (
-		machine: MachineId,
-	) => Promise<TmuxTerminalRuntime> | undefined;
+	readonly built: TerminalRuntimes["built"];
 	readonly onEvent: (machine: MachineId, event: MachinePtyEvent) => void;
 	/**
 	 * The machine's tmux server died under its stream (said once, by the
 	 * runtime, as a command that saw it would): every PTY on it is gone.
 	 */
-	readonly onServerLost: (machine: MachineId) => void;
+	readonly onServerLost: PaneTerminals["serverLost"];
 	/** A stream's end that could not be read: said, never dropped. */
 	readonly failed: (failure: unknown) => void;
 }

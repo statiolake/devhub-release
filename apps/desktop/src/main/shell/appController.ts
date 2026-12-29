@@ -13,8 +13,16 @@
  * happens to be current.
  */
 
+import type { ExtensionGround } from "./extensionHostWiring.js";
+import { itemNow } from "../../model/itemRenames.js";
+import { ISSUE_LINK_KEY } from "../orchestrator/invariant.js";
 import { openAgentIds } from "./openIds.js";
-import { namedFailureAt } from "../../model/failure.js";
+import {
+	namedFailureAt,
+	failureStack,
+	setRuntimeVersion,
+	failureText,
+} from "../../model/failure.js";
 import { onceSoon } from "./onceSoon.js";
 import type { PageId } from "../../model/pageId.js";
 import { homeLocation } from "../runtime/machineHome.js";
@@ -26,7 +34,6 @@ import { LET_GO_UNREAD } from "../storage/fileSaid.js";
 import {
 	machineIdOf,
 	type MachineId,
-	THIS_MACHINE,
 	isThisMachine,
 	rootHere,
 } from "../../model/machineId.js";
@@ -44,14 +51,15 @@ import { Grouping } from "../group/grouping.js";
 import { startPerfProbe } from "../orchestrator/perfProbe.js";
 import { startMainPerf } from "../perfRecorder.js";
 import { startupTrace } from "../diagnostics/startupTrace.js";
-import { afterFirstTerminal } from "./launchMilestones.js";
+import { afterFirstTerminal, terminalShown } from "./launchMilestones.js";
 import { randomUUID } from "node:crypto";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { devhubProduct } from "../product.js";
 import { NoticeJournal } from "../diagnostics/notices.js";
 import { retiredConfigPaths } from "../../model/configPaths.js";
 import {
+	noticeAbout,
 	noticeOf,
 	Notices,
 	settingsFileUnread,
@@ -120,7 +128,7 @@ import { SecretsWiring } from "./secretsWiring.js";
 import { answerDraftCalls } from "./draftCalls.js";
 import { KeptRecords } from "./keptRecords.js";
 import { takeQueuedInjections } from "./queuedInjections.js";
-import { LateServices } from "./lateServices.js";
+import { LateServices, type StartedServices } from "./lateServices.js";
 import { FinishedWork } from "./finishedWork.js";
 import { FolderOpens } from "./folderOpens.js";
 import { OrchestratorForks } from "./orchestratorForks.js";
@@ -155,7 +163,7 @@ import { wireExtensionHosts } from "./extensionHostWiring.js";
 import { wireExtensionServices } from "./extensionServiceWiring.js";
 import { SystemNotifications } from "./systemNotifications.js";
 import { trustSettings } from "./trustSettings.js";
-import { waitsForTrust } from "./trustSheet.js";
+import { trustAwaited } from "./trustSheet.js";
 import { wireFolderTrust, wireTrustSheet } from "./trustWiring.js";
 import { answerNoticeCalls, PageNotices } from "./pageNotices.js";
 import { AppCommands } from "./appCommands.js";
@@ -171,13 +179,6 @@ import type { TerminalGrant } from "../../model/grants.js";
 import { GrantStore } from "../../model/grantStore.js";
 import { endedCleanly, type BesidesModel } from "../../model/stateRecord.js";
 import { StateFile } from "../storage/stateFile.js";
-import {
-	failureStack,
-	errorWireAt,
-	setRuntimeVersion,
-	withDetail,
-	failureText,
-} from "../../model/failure.js";
 import { shellWindow, shellDocument } from "./shellWindow.js";
 import type { BrowserHost } from "../browser/browserHost.js";
 import { setLinkOpener } from "./externalLinks.js";
@@ -218,7 +219,7 @@ import { ROW_CALLS } from "../../ipc/rows.js";
 import { REPOSITORY_STATUS_CALLS } from "../../ipc/repositoryStatus.js";
 import { USAGE_LIMIT_CALLS } from "../../ipc/usageLimits.js";
 import { wireTerminals } from "./terminalWiring.js";
-import { devhubOwner, OWNER_FILE } from "../terminal/owner.js";
+import type { DevhubOwner } from "../terminal/owner.js";
 import { remoteProfileTag } from "../runtime/profileTag.js";
 import { controlSocketPath } from "../cli/protocol.js";
 import type { HostRoads } from "../cli/hostRoads.js";
@@ -255,7 +256,8 @@ import { answerConversations } from "./conversationIpc.js";
 import { SessionMetaKeeper } from "./sessionMetaKeeper.js";
 import type { FolderTrust } from "../trust/folderTrust.js";
 import { usageLimitsListener } from "./usageLimits.js";
-import { LAUNCH_MODE, savingNotice } from "../orchestrator/mode.js";
+import { savingNotice } from "../orchestrator/mode.js";
+import { LAUNCH_MODE } from "../../model/orchestratorModes.js";
 import { PollCadence } from "./pollCadence.js";
 import { followPresence } from "./presence.js";
 import { retryAction } from "./noticeBoard.js";
@@ -267,10 +269,10 @@ import {
 	runtimeFor,
 	liveRuntime,
 } from "../runtime/registry.js";
+import type { ExtensionServices } from "../extensions/services.js";
 import type { ExtensionHosts } from "../extensionHosts/hosts.js";
 import type { WorkspaceSettings } from "../extensionHosts/workspaceSettings.js";
 import { installExtensionHostIpc } from "../extensionHosts/electron.js";
-import type { Runtime } from "../runtime/runtime.js";
 import { AgentProfiles } from "./agentProfiles.js";
 import { AgentActions } from "./agentActions.js";
 import { memberConversations } from "./memberConversations.js";
@@ -289,9 +291,9 @@ import { TerminalSocket } from "./terminalSocket.js";
 import {
 	sayStartingState,
 	startingState,
-	stateWhole,
 	type StartingState,
 } from "./startingState.js";
+import { stateWhole } from "../storage/stateStore.js";
 import { online, tellRuntimeProfile } from "./runtimeProfile.js";
 import { AgentSkills } from "./agentSkills.js";
 import { UsageReadout } from "./usageReadout.js";
@@ -318,7 +320,7 @@ import type { TailscaleSignIn } from "../runtime/tailscaleCheck.js";
 import { sweepAccounting } from "../terminal/sessionAccounting.js";
 import { settingsFilePending } from "./settingsFilePending.js";
 import { wireSweeper } from "./sweeperWiring.js";
-import type { GitCommand } from "./git.js";
+import type { GitCommandOn } from "./git.js";
 import { GitTrusts } from "./gitTrust.js";
 import { canonicalOn, pathKindOn } from "./tellOpen.js";
 import { onGitHubCallEnded } from "./githubHttp.js";
@@ -339,7 +341,6 @@ import { MachineReach } from "./machineReach.js";
 import { MachineRounds } from "./machineRounds.js";
 import { CloseQuestions } from "./closeQuestions.js";
 import { installMenu, refreshMenu } from "./menu.js";
-import { callerKey } from "../cli/tell/caller.js";
 import { tellPorts } from "./tell/tellPorts.js";
 import { CliTell } from "./tell/cliTell.js";
 import { tellActs } from "./tell/acts.js";
@@ -361,7 +362,7 @@ import {
 	settingsWindow,
 } from "./settingsWindow.js";
 import { changed } from "../pageStates.js";
-import type { ShutdownStep } from "./lifecycle.js";
+import { quitSignal, type RunningPart } from "./lifecycle.js";
 
 /** How long the shutdown waits for the effects under way to end. */
 const EFFECTS_AT_QUIT_MS = 1_000;
@@ -400,7 +401,7 @@ export class AppController {
 	}
 
 	/** The `git` of a machine, or why it has none (`programs.ts`). */
-	private readonly gitCommand = (runtime?: Runtime): Promise<GitCommand> =>
+	private readonly gitCommand: GitCommandOn = (runtime) =>
 		resolveGit(this.config, runtime, (on) => this.gitTrusts.on(on));
 
 	/** What `state.json` holds, and its writing (`savedState.ts`). */
@@ -506,7 +507,7 @@ export class AppController {
 			this.untrustedFolders.viewMoved();
 		},
 		showBrowserTab: (workspaceId, tab) =>
-			this.pagesShown.pageInPane(workspaceId, "browser", String(tab), true),
+			this.pagesShown.pageInPane(workspaceId, "browser", tab, true),
 		browsers: () => this.browsers,
 		editors: () => this.editors,
 		ptyHost: () => this.services.ptyHost,
@@ -639,7 +640,7 @@ export class AppController {
 		config: () => this.config,
 		settings: this.settings,
 		snapshotKeys: () => this.saved.snapshotKeys,
-		stateWhole: stateWhole(this.start),
+		stateWhole: stateWhole(this.start.metadata),
 		launchEnvironment: childEnvironment,
 		model: () => this.coordinator.model,
 		notices: this.notices,
@@ -649,9 +650,6 @@ export class AppController {
 		},
 		grants: (agentId) => this.browsers.agents.grants(agentId),
 		localPtys: async () => this.services.terminals.localPtys(),
-		reachForPerson: (machine) => {
-			void this.machineReach.reach(machine);
-		},
 		openLink: (url) => this.pagesShown.openLink(url, undefined),
 	});
 
@@ -686,9 +684,9 @@ export class AppController {
 		},
 	});
 
-	/** The board last published: what is done, and the task the title names. */
 	/** What failed of the person's that no page asked about, for each phone to say. */
 	readonly phoneFailures = new Listeners<(failure: AppError) => void>();
+	/** The board last published: what is done, and the task the title names. */
 	private lastBoard: OrchestratorBoardWire | undefined;
 
 	/** What the window is called (`windowTitle.ts`). */
@@ -750,8 +748,8 @@ export class AppController {
 					session,
 				});
 		},
-		conversationGone: (cli, session) => {
-			this.kept.drafts.conversationGone({ cli, session });
+		conversationGone: (gone) => {
+			this.kept.drafts.conversationGone(gone);
 		},
 		dispatch: (intent) => this.operations.dispatch(intent),
 		openFolder: async (location, worktree) =>
@@ -820,8 +818,8 @@ export class AppController {
 			if (to !== "nowhere") this.openings.sayEnd(asked);
 			return this.openings.launchPlace(await asked.opened);
 		},
-		askForAgent: (start, context) => this.askedAgents.ask(start, context),
-		held: (session, focus) => this.askedAgents.held(session, focus),
+		askForAgent: (...asked) => this.askedAgents.ask(...asked),
+		held: (...asked) => this.askedAgents.held(...asked),
 		outcomeOf: (settled) => this.projection.outcomeOf(settled),
 	});
 
@@ -831,7 +829,7 @@ export class AppController {
 		model: () => this.coordinator.model,
 		session: (agentId) => this.services.agents.conversations.session(agentId),
 		sessionModel: (session) =>
-			this.sessionMeta.index.of("claude", session)?.model,
+			this.sessionMeta.index.of({ cli: "claude", session })?.model,
 		left: (profileId, kind) =>
 			this.profileUsability.profileLeft(profileId, kind),
 		searchPath: () => childEnvironment()["PATH"] ?? "",
@@ -873,7 +871,7 @@ export class AppController {
 		services: this.services,
 		usage: this.usage,
 		sessionNow: (agentId) => this.openSessions.now(agentId),
-		recordOf: (cli, session) => this.sessionMeta.index.of(cli, session),
+		recordOf: (session) => this.sessionMeta.index.of(session),
 		notices: this.notices,
 	});
 
@@ -883,13 +881,10 @@ export class AppController {
 		setAside: () => this.settings.setAside,
 		configuredProfile: (profileId) => this.agentProfiles.configured(profileId),
 		resolveHere: (profileId) =>
-			this.agentProfiles.resolvedOn(homeLocation(), profileId, [], undefined),
+			this.agentProfiles.resolvedOn(homeLocation(), profileId),
 		model: () => this.coordinator.model,
 		notices: this.notices,
 		usage: () => this.usage.limits.clis(),
-		limitResumeAt: (agentId) =>
-			this.services.agents.conversations.registry.get(agentId)?.facts()
-				.limitResumeAt,
 		usageWaits: () => this.services.orchestrator.stops.usageWaits(),
 		apiUsable: () => this.services.billing.apiFallback.apiUsable() === true,
 	});
@@ -955,11 +950,11 @@ export class AppController {
 		workspaces: this.tellWorkspaces,
 		profiles: () => this.agentProfiles.wire(true).profiles,
 		pathKind: pathKindOn,
-		removedWorktree: (folder, machine) => {
+		removedWorktree: ({ machine, root }) => {
 			const gone = removedWorktreeAt(
 				this.state.removed_worktrees,
 				machine,
-				folder,
+				root,
 			);
 			return gone === undefined
 				? undefined
@@ -1035,11 +1030,10 @@ export class AppController {
 			void this.services.agents.adapter.close(id);
 		},
 		mainWorktreeOf: (place) => {
-			const clone = workspaceAt(
-				this.coordinator.model.workspaces,
-				machineIdOf(place),
-				place.path,
-			);
+			const clone = workspaceAt(this.coordinator.model.workspaces, {
+				machine: machineIdOf(place),
+				root: place.path,
+			});
 			return clone === undefined
 				? undefined
 				: this.repositoryStatus.repositoryOf(clone.id);
@@ -1090,8 +1084,10 @@ export class AppController {
 		sayEnd: (asked) => {
 			this.openings.sayEnd(asked);
 		},
+		itemNow: (item) =>
+			itemNow(this.orchestratorFeed.githubItems.renamed(), item),
 		worktrees: this.openedFolders,
-		askForAgent: (start, context) => this.askedAgents.ask(start, context),
+		askForAgent: (...asked) => this.askedAgents.ask(...asked),
 		sayToAgent: (agentId, kind, action, values, review) => {
 			this.agentActions.say(agentId, kind, action, values, review);
 		},
@@ -1115,6 +1111,7 @@ export class AppController {
 		notices: this.notices,
 		userDataPath: this.userDataPath,
 		roads: this.roads,
+		holder: { owner: this.owner.id, machine: hostname() },
 	});
 
 	/** What a machine that does not answer is to the person (`machineReach.ts`). */
@@ -1160,6 +1157,10 @@ export class AppController {
 	readonly cliOpens = new CliOpens({
 		model: () => this.coordinator.model,
 		notices: this.notices,
+		questions: this.questions,
+		quit: quitSignal,
+		trusted: async ({ machine, root }) =>
+			(await this.folderTrust.trustOf(runtimeById(machine), root)).trusted,
 		layout: () => this.panes.layout(),
 		editors: () => this.editors,
 		dispatch: (intent) => this.operations.dispatch(intent),
@@ -1256,7 +1257,7 @@ export class AppController {
 			const workspace = this.coordinator.model.workspace(workspaceId);
 			return workspace && locationKey(workspace.location);
 		},
-		editorInView: (workspaceId) => this.pages.editorOnScreen(workspaceId),
+		editorInView: (workspaceId) => this.pages.editorSeen(workspaceId),
 		ask: (workspaceId) =>
 			askFolderTrust(
 				this.workspaceSettingsStore,
@@ -1309,6 +1310,7 @@ export class AppController {
 		services: this.services,
 		askedAgents: () => this.askedAgents,
 		cliTell: () => this.cliTell,
+		panes: () => this.panes,
 		commands: this.devhubCommands,
 		repositoryStatus: () => this.repositoryStatus,
 		notices: this.notices,
@@ -1459,8 +1461,8 @@ export class AppController {
 		feed: this.orchestratorFeed,
 		folders: this.resumeFolders,
 		profiles: this.agentProfiles,
-		sessionKept: (folder, machine, profileId, session) =>
-			this.pastSessions.kept(folder, machine, profileId, session),
+		sessionKept: (folder, profileId, session) =>
+			this.pastSessions.kept(folder, profileId, session),
 		resumeTaskAgent: (agentId) => this.cliTell.resumeTaskAgent(agentId),
 		arrive: (intent) => {
 			this.keyboard.arrive(intent);
@@ -1484,6 +1486,7 @@ export class AppController {
 		private readonly commandLineHistory: CommandLineHistory,
 		/** The sockets the hosts' `devhub` come to. */
 		private readonly roads: HostRoads,
+		private readonly owner: DevhubOwner,
 	) {
 		const { model } = start;
 		const stateFile = new StateFile(start.store, start.state);
@@ -1560,7 +1563,8 @@ export class AppController {
 			coordinator: this.coordinator,
 			notices: this.notices,
 			secrets: this.secrets,
-			waitsForTrust: (agentId) => waitsForTrust(this.questions, agentId),
+			waitsForTrust: (agentId) =>
+				trustAwaited(this.questions, agentId) !== undefined,
 			moved: () => {
 				this.projection.moved();
 			},
@@ -1571,7 +1575,9 @@ export class AppController {
 			dispatch: (intent, began) => this.operations.dispatch(intent, began),
 			holder: (session) => this.openSessions.holder(session),
 			tryAgain: (agentId) => this.failureAnswers.again(agentId),
-			waitsForTrust: (agentId) => waitsForTrust(this.questions, agentId),
+			waitsForTrust: (agentId) =>
+				trustAwaited(this.questions, agentId) !== undefined,
+			questions: this.questions,
 		});
 		this.agentEffects = new AgentEffects({
 			coordinator: this.coordinator,
@@ -1656,9 +1662,7 @@ export class AppController {
 		// looked at again whenever DevHub comes back to the front, which is
 		// where the person comes from after allowing one.
 		privacyRefusals.attach({
-			report: (notice) => {
-				this.notices.report(notice);
-			},
+			report: (notice) => this.notices.report(notice),
 			resolve: (key) => {
 				this.notices.resolve(key);
 			},
@@ -1676,9 +1680,7 @@ export class AppController {
 		// The folders here whose changes DevHub cannot follow, for as long as
 		// that is so (`unfollowedFolders.ts`).
 		unfollowedFolders.attach({
-			report: (notice) => {
-				this.notices.report(notice);
-			},
+			report: (notice) => this.notices.report(notice),
 			resolve: (key) => {
 				this.notices.resolve(key);
 			},
@@ -1758,14 +1760,17 @@ export class AppController {
 			trust: this.folderTrust,
 			notices: this.notices,
 		});
-		this.workspaceSettingsStore = wireWorkspaceSettings({
+		const ground: ExtensionGround = {
 			settings: this.settings,
 			editorSettings: this.editorSettings,
-			coordinator: this.coordinator,
 			extensions: this.extensions,
 			extensionWorkspaces: this.extensionWorkspaces,
 			folderTrust: this.folderTrust,
 			notices: this.notices,
+		};
+		this.workspaceSettingsStore = wireWorkspaceSettings({
+			...ground,
+			coordinator: this.coordinator,
 			untrustedFolders: this.untrustedFolders,
 			serversAgain: () => this.extensionHosts.serversAgain(),
 		});
@@ -1774,7 +1779,7 @@ export class AppController {
 				.fileChanged(workspaceId, path)
 				.catch(this.notices.sayFailure("ワークスペースの設定を読み直す処理"));
 		});
-		const extensionServices = wireExtensionServices({
+		this.extensionServices = wireExtensionServices({
 			stateFolder: stateFolderOf(start),
 			secrets: this.secrets,
 			questions: this.questions,
@@ -1796,15 +1801,10 @@ export class AppController {
 			extensionCommands: this.extensionCommands,
 		});
 		this.extensionHosts = wireExtensionHosts({
+			...ground,
 			stateFolder: stateFolderOf(start),
-			settings: this.settings,
 			workspaceSettings: this.workspaceSettingsStore,
-			editorSettings: this.editorSettings,
-			folderTrust: this.folderTrust,
-			extensions: this.extensions,
-			extensionWorkspaces: this.extensionWorkspaces,
-			extensionServices,
-			notices: this.notices,
+			extensionServices: this.extensionServices,
 		});
 		themePublicationIfInstalled()?.addSink("the Editor pages", () => {
 			this.windowLook.publishEditorLook();
@@ -1812,7 +1812,7 @@ export class AppController {
 		});
 		this.kept = new KeptRecords({
 			stateFolder: stateFolderOf(start),
-			stateWhole: stateWhole(this.start),
+			stateWhole: stateWhole(this.start.metadata),
 			heldAgents: () => this.saved.snapshotKeys.held,
 			model: () => this.coordinator.model,
 			sessionOf: (agentId) => this.sessionMeta.cliSessionOf(agentId),
@@ -1921,14 +1921,30 @@ export class AppController {
 		// machine, so it is asked on that machine, once, when its adapter is
 		// built (`terminalRuntimes.ts`) — and the Settings window asks its own
 		// for this Mac, which is what that window is about.
-		const ptyHost = new PtyHostClient({ launch: electronPtyHostLauncher });
+		const ptyHost = new PtyHostClient({
+			launch: electronPtyHostLauncher,
+			drawn: terminalShown,
+		});
 		// What the state names, read again each time it is asked.
 		const accounted = () =>
 			sweepAccounting(
 				this.coordinator.model.workspaces,
 				this.saved.snapshotKeys.held,
-				stateWhole(this.start),
+				stateWhole(this.start.metadata),
 			);
+		const { id: owner, unread, doubted } = this.owner;
+		for (const said of [unread, doubted])
+			if (said !== undefined) console.error(`[devhub] ${said}`);
+		this.notices.stands("devhub-owner", unread, {
+			summary:
+				"DevHub の識別情報を読み取れなかったため、作り直しました。以前のターミナルとエージェントのセッションは、動いたまま残っています。",
+		});
+		this.notices.stands("devhub-owner-doubted", doubted, {
+			summary:
+				"このマシンの識別情報を読み取れなかったため、今回は SSH 先に残っているセッションを片付けません。",
+			detail:
+				"エージェントとターミナルはいつもどおり使えます。次に起動したときに読み取れれば、DevHub が片付けます。",
+		});
 		const terminals = wireTerminals({
 			ptyHost,
 			settings: this.settings,
@@ -1937,13 +1953,7 @@ export class AppController {
 			// every *other* machine, so that two profiles reaching one host stay
 			// apart. See `remoteCliBinDirectory`.
 			controlSocketPath: controlSocketPath(this.userDataPath),
-			owner: devhubOwner(join(this.userDataPath, OWNER_FILE), (sentence) => {
-				console.error(`[devhub] ${sentence}`);
-				this.notices.stands("devhub-owner", sentence, {
-					summary:
-						"DevHub の識別情報を読み取れなかったため、作り直しました。以前のターミナルとエージェントのセッションは、動いたまま残っています。",
-				});
-			}),
+			owner,
 			// What the sweep accounts for: a session from before owners in
 			// one of these is this DevHub's.
 			named: accounted,
@@ -2030,21 +2040,16 @@ export class AppController {
 		installSecretResolver(this.secrets.resolver);
 		installSessionFolders(billing.claudeAccounts);
 		const agents = wireAgents({
-			claudeAccount: (agentId, profile) =>
-				billing.claudeAccount(agentId, profile),
-			claudeLaunchEnv: (agentId, profile, session) =>
-				billing.claudeLaunchEnv(agentId, profile, session),
-			carriedInto: (cli, session) =>
-				this.recentlyClosed.carriedInto(cli, session),
-			startsOnApi: (agentId, profile) => billing.startsOnApi(agentId, profile),
-			claudeBackend: (agentId, machine) =>
-				billing.claudeBackend(agentId, machine),
-			claudeAccountEnv: (agentId, profile) =>
-				billing.claudeAccountEnv(agentId, profile),
+			claudeAccount: (agent) => billing.claudeAccount(agent),
+			claudeLaunchEnv: (agent, session) =>
+				billing.claudeLaunchEnv(agent, session),
+			carriedInto: (on) => this.recentlyClosed.carriedInto(on),
+			startsOnApi: (agent) => billing.startsOnApi(agent),
+			claudeBackend: (at) => billing.claudeBackend(at),
+			claudeAccountEnv: (agent) => billing.claudeAccountEnv(agent),
 			claudeStarted: (agentId) => billing.claudeStarted(agentId),
 			claudeMayWrite: (agentId, runs) => billing.mayWrite(agentId, runs),
-			claudeBeside: (agentId, profile, machine) =>
-				billing.claudeBeside(agentId, profile, machine),
+			claudeBeside: (agent) => billing.claudeBeside(agent),
 			goalJudge: {
 				ready: async () => {
 					this.quickText.ready();
@@ -2072,9 +2077,9 @@ export class AppController {
 					agentId,
 				),
 			// DevHub's ssh-agent and askpass, for an Agent on this machine.
-			sshEnvironment: (machine, agentId) =>
-				isThisMachine(machine)
-					? this.secrets.ssh.agentEnvironment(agentId)
+			sshEnvironment: (at) =>
+				isThisMachine(at.machine)
+					? this.secrets.ssh.agentEnvironment(at.agentId)
 					: undefined,
 			recordedSession: (agentId) => this.openSessions.recorded(agentId),
 			earlierRuns: (agentId, session) =>
@@ -2086,9 +2091,7 @@ export class AppController {
 					profile,
 				});
 			},
-			ptys: tmuxPtyServers((machine) =>
-				terminalRuntimes.for(runtimeById(machine)),
-			),
+			ptys: tmuxPtyServers((machine) => terminalRuntimes.for(machine)),
 			model: () => this.coordinator.model,
 			machineRuntime: (machine) => runtimeById(machine),
 			report: (said) => {
@@ -2096,13 +2099,14 @@ export class AppController {
 			},
 			clientVersion: electron.app.getVersion(),
 			profileTag: remoteProfileTag(controlSocketPath(this.userDataPath)),
+			owner,
 			settings: this.settings,
 			heldMessages: this.kept.heldMessages,
 			folderTrust: this.folderTrust,
 			listingContext: this.sessionListing,
 			signInOf,
-			startChanged: (_agentId, machine) => {
-				void this.rounds.reconcile(machine);
+			startChanged: (at) => {
+				void this.rounds.reconcile(at.machine);
 			},
 			observed: (observation) => {
 				this.operations.dispatchOwn({
@@ -2174,7 +2178,7 @@ export class AppController {
 					agent?.profile.kind !== "claude" ||
 					machine === undefined ||
 					!isThisMachine(machine) ||
-					billing.reported(agentId, agent.profile.id, windows)
+					billing.reported({ agentId, profile: agent.profile.id }, windows)
 				);
 			},
 		);
@@ -2204,6 +2208,7 @@ export class AppController {
 			accounted,
 			saved: this.saved,
 			notices: this.notices,
+			doubted,
 		});
 		// All of them are made: from here whoever needs one has it, and what
 		// they start with may ask any of the others.
@@ -2317,7 +2322,7 @@ export class AppController {
 			keepPictures: (task, pictures) =>
 				keepUnsent(ownDirectory(this.userDataPath), task, pictures),
 			say: (said, key) => {
-				this.notices.report(noticeOf(said, { key }));
+				this.notices.report(noticeOf(said, { key, kind: "left-unsent" }));
 				this.phoneFailures.tell(said);
 			},
 		});
@@ -2347,7 +2352,7 @@ export class AppController {
 	 * on: at each local midnight, on a wake, and when settings with a
 	 * different `daily` are accepted (`settingsAccepted`). Only the identity moves:
 	 * yesterday's folder stays open as an ordinary row with its Agents and its
-	 * workbench exactly as they were. The launch itself was reconciled before
+	 * Editor exactly as they were. The launch itself was reconciled before
 	 * the model existed (`startingState`).
 	 */
 	private readonly scratch: ScratchFollower;
@@ -2365,11 +2370,7 @@ export class AppController {
 				workspaceId: this.coordinator.model.scratchWorkspaceId,
 				reason: "root_inaccessible",
 			});
-			this.notices.report(
-				noticeOf(
-					withDetail(errorWireAt("workspace_unavailable"), today.failure),
-				),
-			);
+			this.notices.report(noticeAbout("workspace_unavailable", today.failure));
 		}
 	}
 
@@ -2528,10 +2529,7 @@ export class AppController {
 	 * drawn (`Notices.report`), and the model's moves it causes are not carried
 	 * out (`drain`).
 	 */
-	shutdownPlan(): {
-		readonly stopping: readonly ShutdownStep[];
-		readonly stopped: readonly ShutdownStep[];
-	} {
+	shutdownPlan(): Required<Omit<RunningPart, "doors">> {
 		return {
 			stopping: [
 				{ name: "作業の停止", run: () => this.stopProducers() },
@@ -2657,6 +2655,7 @@ export class AppController {
 			clipboardRead: (machine) => this.cliRequests.clipboardRead(machine),
 			toolchain: (...asked) => this.cliRequests.toolchain(...asked),
 			tell: (...asked) => this.cliTell.tell(...asked),
+			taskOf: (...asked) => this.cliTell.taskOf(...asked),
 		};
 	}
 
@@ -2798,6 +2797,8 @@ export class AppController {
 	private readonly keys: ChordHost;
 	/** The Editor pages' extension hosts (`extensionHosts/hosts.ts`). */
 	private readonly extensionHosts: ExtensionHosts;
+	/** What extensions ask of DevHub, and what they keep (`extensions/services.ts`). */
+	private readonly extensionServices: ExtensionServices;
 
 	/** Each Workspace's branch, Issue and pull request as last read (`repositoryStatus.ts`). */
 	private readonly repositoryStatus = new RepositoryStatusWatcher({
@@ -2836,7 +2837,11 @@ export class AppController {
 				if (trouble === undefined) this.notices.resolve(key);
 				else {
 					const { about: _, ...said } = trouble;
-					this.notices.report({ key, ...said });
+					this.notices.report({
+						key,
+						kind: REPOSITORY_STATUS_CONDITION,
+						...said,
+					});
 				}
 			}
 			// Review comments arriving and CI failing are news from here.
@@ -2878,6 +2883,12 @@ export class AppController {
 				return this.openedFolders.find(effect);
 			case "leave_opening":
 				return this.openedFolders.leave(effect);
+			case "workspace_moved":
+				this.editors.workspaceMoved(effect.from, effect.to);
+				this.extensionServices
+					.workspaceMoved(effect.from, effect.to)
+					.catch(this.notices.sayFailure("拡張機能のデータの引き継ぎ"));
+				return;
 			case "resolve_agent_profile":
 				return this.agentEffects.resolveProfile(effect);
 			case "launch_agent":
@@ -2903,10 +2914,7 @@ export class AppController {
 	// --- the Orchestrator row (`docs/orchestrator.md`) -------------------------
 
 	/** The Orchestrator and its tasks, as they were kept; `beginOrchestrating` sets it going. */
-	private makeOrchestrator(): {
-		readonly orchestrator: OrchestratorService;
-		readonly tasks: TaskStore;
-	} {
+	private makeOrchestrator(): Pick<StartedServices, "orchestrator" | "tasks"> {
 		const { store, refused, migrated } = TaskStore.load(
 			ownDirectory(this.userDataPath),
 		);
@@ -2942,6 +2950,7 @@ export class AppController {
 				const { retry, ...words } = failure;
 				this.notices.report({
 					key,
+					kind: "orchestrator",
 					...words,
 					...(retry === undefined ? {} : { actions: [retryAction(retry)] }),
 				});
@@ -2973,8 +2982,8 @@ export class AppController {
 				);
 			},
 			// The model's Workspaces, read directly: no snapshot per lookup.
-			workspaceAt: (machine, folder) =>
-				workspaceAt(this.coordinator.model.workspaces, machine, folder)?.id,
+			workspaceAt: (place) =>
+				workspaceAt(this.coordinator.model.workspaces, place)?.id,
 			answering: () => this.kept.drafts.answering(),
 			agents: () => this.coordinator.model.agents,
 			agent: (id) => this.coordinator.model.agent(id),
@@ -3020,6 +3029,15 @@ export class AppController {
 				agentIds: () => openAgentIds(this.coordinator.model),
 				config: () => this.config,
 			}),
+			agentItemRenamed: (agentId, url) => {
+				void this.acts
+					.setAgentMeta(agentId, ISSUE_LINK_KEY, url)
+					.catch(
+						this.notices.sayFailure(
+							"エージェントを始めた Issue の新しい名前を控える処理",
+						),
+					);
+			},
 			closeAgent: async (agentId) => {
 				await this.acts.closeAgent(agentId);
 			},
@@ -3041,7 +3059,7 @@ export class AppController {
 						`[devhub] orchestrator: let go of ${String(removed.length)} folder(s) of closed tasks and escalations: ${removed.join(", ")}`,
 					);
 			},
-			readCard: (url) => this.orchestratorFeed.githubItems.readNow(url),
+			readCard: (item) => this.orchestratorFeed.githubItems.readNow(item),
 			writeBlockedBy: (changes) =>
 				this.orchestratorFeed.githubItems.writeBlockedBy(changes),
 			blockedByProblem: () =>
@@ -3050,6 +3068,7 @@ export class AppController {
 			invariant: () => ({
 				items: this.orchestratorFeed.githubItems.items(),
 				cards: this.orchestratorFeed.githubItems.onDemandItems(),
+				renamed: this.orchestratorFeed.githubItems.renamed(),
 				...(() => {
 					const due = this.orchestratorFeed.githubItems.due();
 					return due === undefined ? {} : { due };
@@ -3072,9 +3091,9 @@ export class AppController {
 			attachmentCount: (id) => this.escalationFolders.fileCount(id),
 			...quickReadings(this.quickText),
 			purposesActive: () => this.profileUsability.purposesActive(),
-			changeWorkflowPlacement: (url, project, change) =>
+			changeWorkflowPlacement: (issue, project, change) =>
 				this.orchestratorFeed.githubItems.changeWorkflowPlacement(
-					url,
+					issue,
 					project,
 					change,
 				),
@@ -3088,22 +3107,13 @@ export class AppController {
 				services: this.services,
 				gitCommand: this.gitCommand,
 			}),
-			// A change of version is told to the leader at its start.
+			// Another build is told to the leader at its start: the version alone
+			// is the same from build to build. A source run has no build to name.
 			devhubVersion: () => {
-				const { version, commit } = devhubProduct();
-				return version ?? commit;
-			},
-			// An answer delivered in its event is read: `agent wait --any`
-			// (the orchestrator's `TellMemory`) stops reporting it.
-			acknowledged: (agentId, id) => {
-				this.tellMemory.markAnswerSeen(
-					callerKey({
-						machine: THIS_MACHINE,
-						agentId,
-						workspaceId: undefined,
-					}),
-					id,
-				);
+				const { commit } = devhubProduct();
+				return commit === undefined
+					? undefined
+					: `${electron.app.getVersion()}+${commit.slice(0, 10)}`;
 			},
 		});
 		return { orchestrator, tasks: store };
@@ -3236,10 +3246,10 @@ export class AppController {
 		changed(PROJECTION_CALLS.onSnapshot);
 		// Before the pages are told, because this one is not a message to a page:
 		// it changes what the OS appearance is for the whole process, and every
-		// workbench and the shell's own chrome follow from that.
+		// page and the shell's own chrome follow from that.
 		appearanceMode().apply(config.appearance.mode);
 		// The theme the settings name now. A change recolours the window, the
-		// pages, the panes and every workbench (`bootstrapShell` listens).
+		// pages and the panes (`bootstrapShell` listens).
 		const theme = shellThemeIfInstalled();
 		theme?.configure(themeSelectionOf(config), customThemesOf(config));
 		for (const problem of theme?.takeProblems() ?? []) {
@@ -3253,10 +3263,9 @@ export class AppController {
 		this.profileUsability.publishUnusableProfiles(config);
 		this.secrets.settingsChanged();
 		changed(AGENT_ACTION_CALLS.onAgentActions);
-		// `[agents] auto_compact_*` is read when a conversation changes; an
-		// idle one would not notice the setting turned on until too late.
+		// Read when a conversation changes; one that stands idle, or stopped at a
+		// usage limit, would not notice a setting turned on until too late.
 		this.services.engine.settingsChanged();
-		this.services.agents.conversations.registry.reconsiderSleep();
 		// `[claude] api_switch` turned on shows the Usage popup's API part, and
 		// off takes it away: redrawn now, the spend read at once when unknown.
 		changed(USAGE_LIMIT_CALLS.onUsageLimits);
@@ -3436,13 +3445,18 @@ export async function createAppController(
 	/** The settings DevHub runs on, loaded before the window (`bootstrapShell`). */
 	settings: RunningSettings,
 	roads: HostRoads,
+	owner: DevhubOwner,
 ): Promise<AppController> {
 	if (current) {
 		throw new Error("the App Shell controller already exists");
 	}
 	setRuntimeVersion(electron.app.getVersion());
 	tellRuntimeProfile(userDataPath, () => current?.secrets.ssh);
-	const start = await startingState(userDataPath, settings.config);
+	const start = await startingState(
+		userDataPath,
+		settings.config,
+		owner.before,
+	);
 
 	const commandLineHistory = new CommandLineHistory(userDataPath);
 	const created = new AppController(
@@ -3451,14 +3465,15 @@ export async function createAppController(
 		start,
 		commandLineHistory,
 		roads,
+		owner,
 	);
 	current = created;
 	// A host's `devhub` that runs on from the last run waits for the start as
 	// this machine's does, rather than finding nobody there. A socket that
 	// cannot be made is said where the host's command is installed.
-	for (const { location } of start.model.workspaces)
-		if (location.kind === "ssh")
-			void roads.socketOf(machineIdOf(location)).catch(() => undefined);
+	for (const { machine } of start.model.workspaces)
+		if (!isThisMachine(machine))
+			void roads.socketOf(machine).catch(() => undefined);
 	current.notices.fileSaid(commandLineHistory.refused);
 	current.notices.fileSaid(current.saidNotices.refused);
 	// The one notice about a settings file this run could not use, or not all

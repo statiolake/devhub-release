@@ -3,9 +3,10 @@
  * reads the file itself, so nothing in it may be left unsaid.
  */
 
+import type { GuiAgentKind } from "../../model/agentProfile.js";
 import { describe, expect, it } from "vitest";
 import { mcpIdentity, type McpProbe } from "./mcpIdentity.js";
-import { type GuiCli, type McpServerConfig, serversIn } from "./mcpServers.js";
+import { type McpServerConfig, serversIn } from "./mcpServers.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 
 const probe: McpProbe = {
@@ -19,14 +20,14 @@ const probe: McpProbe = {
 	dockerImage: () => Promise.resolve(undefined),
 };
 
-const one = (cli: GuiCli, text: string): McpServerConfig =>
+const one = (cli: GuiAgentKind, text: string): McpServerConfig =>
 	serversIn(cli, "/w/file", text)[0]!;
 const json = (server: object) => JSON.stringify({ mcpServers: { a: server } });
 const identityOf = (server: McpServerConfig) =>
 	mcpIdentity(THIS_MACHINE, server, "/w", probe, "salt".repeat(8));
 
 describe("an entry with a command and an address", () => {
-	it.each<[GuiCli, string]>([
+	it.each<[GuiAgentKind, string]>([
 		["claude", json({ command: "x", url: "https://example.com/mcp" })],
 		["cursor", json({ command: "x", url: "https://example.com/mcp" })],
 		["claude", json({ command: ["x"], url: "https://example.com/mcp" })],

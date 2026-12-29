@@ -19,6 +19,7 @@
  * press on the box, which focuses the field and leaves the recording running.
  */
 
+import { IconButton } from "../components/IconButton";
 import { goOnAt } from "../fieldCaret";
 import { shellBridge } from "../window/bridge";
 import { isLeaving } from "../components/shell/leavesBy";
@@ -255,11 +256,8 @@ export function DictationControls({
   language,
   disabled,
   cycleLanguage,
-}: {
-  readonly dictation: Dictation;
-  readonly language: VoiceLanguage;
+}: Pick<FieldDictation, "dictation" | "language" | "cycleLanguage"> & {
   readonly disabled: boolean;
-  readonly cycleLanguage: () => void;
 }) {
   const { phase, waitingFor } = dictation;
   const recording = phase === "recording";
@@ -283,38 +281,37 @@ export function DictationControls({
           {LANGUAGE_LABELS[language]}
         </button>
       ) : null}
-      <button
-        type="button"
-        className="mac-icon-button conversation-dictation"
-        data-phase={phase}
-        aria-label={
+      <IconButton
+        className="conversation-dictation"
+        label={
           recording
             ? "音声入力を停止"
             : phase === "starting"
               ? "音声入力をキャンセル"
               : "音声入力"
         }
-        aria-pressed={recording || phase === "starting"}
-        // Unavailable is drawn so, and still pressed: the press says why.
-        aria-disabled={unavailable || undefined}
-        data-waiting={waitingFor}
-        {...busyMarks(busy)}
-        title={
-          unavailable || phase === "setup"
+        tip={
+          isWithoutVoice(phase)
             ? dictation.reason
             : waitingFor !== undefined
               ? WAITING_TITLES[waitingFor]
               : dictationTitle(phase)
         }
+        pressed={recording || phase === "starting"}
+        data-phase={phase}
+        // Unavailable is drawn so, and still pressed: the press says why.
+        aria-disabled={unavailable || undefined}
+        data-waiting={waitingFor}
+        {...busyMarks(busy)}
         disabled={disabled || phase === "transcribing"}
-        onClick={dictation.toggle}
+        onPress={dictation.toggle}
         onPointerEnter={dictation.warm}
         onFocus={dictation.warm}
       >
         <BusyGlyph>
           <MicIcon />
         </BusyGlyph>
-      </button>
+      </IconButton>
     </>
   );
 }

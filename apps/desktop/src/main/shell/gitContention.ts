@@ -204,7 +204,7 @@ async function heldWords(
 					`${one.command}（pid ${String(one.pid)}、${one.folder}、${timeLength(one.seconds * 1000)}前から）`,
 			)
 			.join("、")}。終わるのを待つか、止めてから、もう一度実行してください。`;
-	return `${waited}${timeLength(found.age * 1000)}前に作られたもので、${joined("作った git は", machineCalled(wait.runtime.names, "ではもう動いていません。"))}途中で止まった git が残したものか、コンテナなどほかの場所の git のものです。${remove}`;
+	return `${waited}${timeLength(found.ageSeconds * 1000)}前に作られたもので、${joined("作った git は", machineCalled(wait.runtime.names, "ではもう動いていません。"))}途中で止まった git が残したものか、コンテナなどほかの場所の git のものです。${remove}`;
 }
 
 /** A git that was running before the lock was made, so may be who made it. */
@@ -220,7 +220,7 @@ interface LockHolder {
 
 interface LockHolders {
 	/** How long the lock has been there. */
-	readonly age: number;
+	readonly ageSeconds: number;
 	readonly holders: readonly LockHolder[];
 }
 
@@ -277,7 +277,7 @@ export function readHolders(
 			{ pid: Number(pid), seconds, folder, command: gitCommandName(args) },
 		];
 	});
-	return { age, holders };
+	return { ageSeconds: age, holders };
 }
 
 /** `ps`'s `etime`: `[[dd-]hh:]mm:ss`. */

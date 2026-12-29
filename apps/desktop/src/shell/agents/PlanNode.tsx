@@ -89,7 +89,7 @@ export function PlanNode({
               title={`${one.name}: ${agentStatusWord(status)}`}
             >
               <StatusMark
-                status={agentStatus(status)}
+                status={agentStatus({ status })}
                 word={agentStatusWord(status)}
               />
             </span>
@@ -157,6 +157,7 @@ export function PlanNode({
           "--ripple-beat": `${String(RIPPLE_MS)}ms`,
           // The ripple ends 8px out on every side (planGraph.css).
           "--ripple-x": 1 + 16 / NODE_WIDTH,
+          "--ripple-y": 1 + 16 / NODE_HEIGHT,
         }
       : {}),
   } as CSSProperties;
@@ -194,7 +195,8 @@ export function PlanNode({
       onKeyDown={(event) => {
         if (pressesControl(event.key)) {
           event.preventDefault();
-          onToggle();
+          // A key held down is one press.
+          if (!event.repeat) onToggle();
         }
       }}
     >

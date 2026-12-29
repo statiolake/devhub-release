@@ -1,14 +1,11 @@
+import { itemAt } from "../../model/github.testKit.js";
 import { taskId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { TaskStore } from "./taskStore.js";
 import { TASKS_FILE } from "../../model/tasksFile.js";
-import { gateRef, taskRef } from "../../model/plan.js";
-import {
-	tasksFromJson,
-	tasksJson,
-} from "../../model/tasksStorage/current/file.js";
+import { gateRef, taskRef, parseNodeRef } from "../../model/plan.js";
 import { planOf } from "../../model/tasksPlan.js";
-import { folder } from "./taskStore.testKit.js";
+import { folder, reloaded } from "./taskStore.testKit.js";
 
 describe("an empty gate, deleted the moment it holds nothing", () => {
 	const wait = (store: TaskStore, before: readonly string[], what = "Bob") =>
@@ -16,7 +13,7 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 			{
 				conditions: [{ kind: "external", what }],
 				by: { kind: "party", name: "human: Bob" },
-				before: before as `t${number}`[],
+				before: before.map((one) => parseNodeRef(one)!),
 			},
 			2,
 		);
@@ -25,7 +22,7 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 		const store = TaskStore.inMemory();
 		const task = store.createTask({ title: "A" }, 1);
 		const gate = wait(store, [`t${String(task.id)}`]);
-		store.close(task.id, { how: "完了" }, 3);
+		store.close(task.id, { what: "完了" }, 3);
 		expect(store.gates()).toEqual([]);
 		expect(store.file.edges).toEqual([]);
 		expect(store.task(task.id)).toBeUndefined();
@@ -42,9 +39,9 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 		const a = store.createTask({ title: "A" }, 1);
 		const b = store.createTask({ title: "B" }, 1);
 		wait(store, [`t${String(a.id)}`, `t${String(b.id)}`]);
-		store.close(a.id, { how: "完了" }, 3);
+		store.close(a.id, { what: "完了" }, 3);
 		expect(store.gates()).toHaveLength(1);
-		store.close(b.id, { how: "完了" }, 4);
+		store.close(b.id, { what: "完了" }, 4);
 		expect(store.gates()).toEqual([]);
 	});
 
@@ -72,7 +69,7 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 			2,
 		);
 		expect(store.gates()).toHaveLength(2);
-		store.close(task.id, { how: "完了" }, 3);
+		store.close(task.id, { what: "完了" }, 3);
 		expect(store.gates()).toEqual([]);
 		expect(store.file.emptiedGates.map((one) => one.gate).sort()).toEqual(
 			[first.id, second.id].sort(),
@@ -131,32 +128,37 @@ describe("a gate's conditions, edited", () => {
 			{
 				conditions: [
 					{ kind: "external", what: "Bob" },
-					{ kind: "changed", item: ITEM },
+					{ kind: "changed", item: itemAt(ITEM) },
 				],
 				by: { kind: "party", name: "upstream maintainer" },
 				before: [taskRef(task.id)],
-				expectMs: 3_600_000,
+				expect: { kind: "within", ms: 3_600_000 },
 			},
 			10,
 		);
-		const since = { at: 20, updatedAt: "2026-12-01T00:00:00Z" } as never;
-		store.setChangedSince(gate.id, ITEM, since);
+		const since = {
+			state: "open" as const,
+			updatedAt: "2026-12-01T00:00:00Z",
+			assignees: [],
+			lanes: [],
+		};
+		store.setChangedSince(gate.id, itemAt(ITEM), since);
 		store.gateChecked(gate.id, "Slack: まだ", 30);
 		expect(planOf(store.file).expectAt(gate.id)).toBe(10 + 3_600_000);
 		const edited = store.editGate(
 			gate.id,
 			{
 				until: [
-					{ kind: "changed", item: ITEM },
-					{ kind: "changed", item: OTHER },
+					{ kind: "changed", item: itemAt(ITEM) },
+					{ kind: "changed", item: itemAt(OTHER) },
 				],
 			},
 			1_000,
 		);
 		expect(edited.conditions).toEqual([
 			// The same item keeps what it is compared against.
-			{ kind: "changed", item: ITEM, since },
-			{ kind: "changed", item: OTHER },
+			{ kind: "changed", item: itemAt(ITEM), since },
+			{ kind: "changed", item: itemAt(OTHER) },
 		]);
 		expect(edited.checked).toBeUndefined();
 		expect(edited.by).toEqual({ kind: "party", name: "upstream maintainer" });
@@ -164,9 +166,7 @@ describe("a gate's conditions, edited", () => {
 		expect(planOf(store.file).armedAt(gate.id)).toBe(1_000);
 		expect(planOf(store.file).expectAt(gate.id)).toBe(1_000 + 3_600_000);
 		// Kept across a restart.
-		const restarted = TaskStore.inMemory(
-			tasksFromJson(JSON.parse(JSON.stringify(tasksJson(store.file)))),
-		);
+		const restarted = reloaded(store);
 		expect(planOf(restarted.file).armedAt(gate.id)).toBe(1_000);
 	});
 
@@ -180,15 +180,13 @@ describe("a gate's conditions, edited", () => {
 				by: { kind: "party", name: "upstream maintainer" },
 				before: [taskRef(task.id)],
 				after: [taskRef(first.id)],
-				expectMs: 3_600_000,
+				expect: { kind: "within", ms: 3_600_000 },
 			},
 			10,
 		);
 		expect(planOf(store.file).expectAt(gate.id)).toBeUndefined();
-		store.close(first.id, { how: "完了" }, 9_000);
-		const restarted = TaskStore.inMemory(
-			tasksFromJson(JSON.parse(JSON.stringify(tasksJson(store.file)))),
-		);
+		store.close(first.id, { what: "完了" }, 9_000);
+		const restarted = reloaded(store);
 		for (const { file } of [store, restarted])
 			expect(planOf(file).expectAt(gate.id)).toBe(9_000 + 3_600_000);
 	});
@@ -199,7 +197,12 @@ describe("a gate's conditions, edited", () => {
 		const party = { kind: "party", name: "upstream maintainer" } as const;
 		const conditions = [{ kind: "external", what: "Bob" }] as const;
 		const second = store.createGate(
-			{ conditions, by: party, before: [taskRef(task.id)], expectMs: 1_000 },
+			{
+				conditions,
+				by: party,
+				before: [taskRef(task.id)],
+				expect: { kind: "within", ms: 1_000 },
+			},
 			10,
 		);
 		const first = store.createGate(

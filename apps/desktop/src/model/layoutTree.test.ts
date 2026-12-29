@@ -1,7 +1,7 @@
-import { aPageId } from "./ids.testKit.js";
+import { aPageId, anAgentId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { layOut, type LayoutArea, layOutPixels } from "./layoutPlaces.js";
-import { readLayout } from "./layoutRead.js";
+import { readLayout, layoutWritten } from "./layoutRead.js";
 import {
   covered,
   paneHolding,
@@ -68,7 +68,7 @@ const t = (id: string) => ({ id: aPageId(id), of: "terminal" as const });
 const agents =
   (...ids: string[]) =>
   (page: PageRef) =>
-    page.of === "agent" && ids.includes(pageHeld(page));
+    page.of === "agent" && ids.includes(String(pageHeld(page)));
 
 describe("the layout tree", () => {
   it("splits beside a pane, and a split of the same way joins its parent", () => {
@@ -304,7 +304,9 @@ describe("the layout tree", () => {
     layout = remove(layout, aPageId("c"))!;
     expect(layout.tabs[0]!.previous).toBeUndefined();
     expect(
-      readLayout(JSON.parse(JSON.stringify(focus(layout, aPageId("b"))))),
+      readLayout(
+        JSON.parse(JSON.stringify(layoutWritten(focus(layout, aPageId("b"))))),
+      ),
     ).toEqual(focus(layout, aPageId("b")));
   });
 
@@ -323,7 +325,9 @@ describe("the layout tree", () => {
       focus: true,
     });
     layout = zoom(newTab(layout, t("c"), false), aPageId("a"));
-    expect(readLayout(JSON.parse(JSON.stringify(layout)))).toEqual(layout);
+    expect(
+      readLayout(JSON.parse(JSON.stringify(layoutWritten(layout)))),
+    ).toEqual(layout);
     expect(readLayout({ tabs: [] })).toBeUndefined();
     // The same page twice is no layout.
     expect(
@@ -365,14 +369,16 @@ describe("a tab's name", () => {
   it("is the one the person gave, kept, and given back with an empty one", () => {
     let layout = renameTab(single(t("a")), "  build  ");
     expect(layout.tabs[0]!.name).toBe("build");
-    expect(readLayout(JSON.parse(JSON.stringify(layout)))).toEqual(layout);
+    expect(
+      readLayout(JSON.parse(JSON.stringify(layoutWritten(layout)))),
+    ).toEqual(layout);
     layout = renameTab(layout, "");
     expect(layout.tabs[0]!.name).toBeUndefined();
   });
 });
 
 describe("a pane holds a stack and shows its top", () => {
-  const editor = (id: string, page: string) => ({
+  const editor = (id: string, page: number) => ({
     id: aPageId(id),
     of: "editor" as const,
     page,
@@ -387,7 +393,7 @@ describe("a pane holds a stack and shows its top", () => {
       aPageId("b"),
     );
     const before = where(layout);
-    const over = pushPage(layout, aPageId("b"), editor("e", "3"));
+    const over = pushPage(layout, aPageId("b"), editor("e", 3));
     expect(panesIn(over).map((one) => one.id)).toEqual(["a", "e"]);
     expect(over.tabs[0]).toMatchObject({
       focused: "e",
@@ -397,11 +403,11 @@ describe("a pane holds a stack and shows its top", () => {
     expect(where(over)["e"]).toBe(before["b"]);
     expect(covered(over)).toEqual([{ ref: t("b"), top: "e" }]);
     expect(paneHolding(over, "terminal", "b")).toBe("e");
-    expect(paneHolding(over, "editor", "3")).toBe("e");
+    expect(paneHolding(over, "editor", 3)).toBe("e");
   });
 
   it("gives the pane back when its top ends: the terminal is shown again, with the keyboard", () => {
-    const over = pushPage(single(t("a")), aPageId("a"), editor("e", "3"));
+    const over = pushPage(single(t("a")), aPageId("a"), editor("e", 3));
     const back = pop(over, aPageId("e"));
     expect(back).toEqual(single(t("a")));
     // A pane with nothing under goes, as a removal.
@@ -409,8 +415,8 @@ describe("a pane holds a stack and shows its top", () => {
   });
 
   it("stacks more than one, and pops them in turn", () => {
-    let layout = pushPage(single(t("a")), aPageId("a"), editor("e1", "3"));
-    layout = pushPage(layout, aPageId("e1"), editor("e2", "4"));
+    let layout = pushPage(single(t("a")), aPageId("a"), editor("e1", 3));
+    layout = pushPage(layout, aPageId("e1"), editor("e2", 4));
     expect(covered(layout).map((one) => one.ref.id)).toEqual(["a", "e1"]);
     const once = pop(layout, aPageId("e2"))!;
     expect(panesIn(once).map((one) => one.id)).toEqual(["e1"]);
@@ -418,7 +424,7 @@ describe("a pane holds a stack and shows its top", () => {
   });
 
   it("drops what ended under a pane, which then closes as any other", () => {
-    const over = pushPage(single(t("a")), aPageId("a"), editor("e", "3"));
+    const over = pushPage(single(t("a")), aPageId("a"), editor("e", 3));
     const alone = uncover(over, aPageId("a"));
     expect(covered(alone)).toEqual([]);
     expect(pop(alone, aPageId("e"))).toBeUndefined();
@@ -429,7 +435,7 @@ describe("a pane holds a stack and shows its top", () => {
     let layout = split(single(t("a")), aPageId("a"), "right", a("x"), {
       focus: true,
     });
-    layout = pushPage(layout, aPageId("x"), editor("e", "3"));
+    layout = pushPage(layout, aPageId("x"), editor("e", 3));
     layout = split(layout, aPageId("a"), "down", a("y"), { focus: false });
     const left = withoutPages(layout, agents("x", "y"))!;
     expect(panesIn(left).map((one) => one.id)).toEqual(["a", "e"]);
@@ -447,8 +453,8 @@ describe("a pane holds a stack and shows its top", () => {
   });
 
   it("a sibling split from the top stays when the top is popped", () => {
-    let layout = pushPage(single(t("a")), aPageId("a"), editor("e", "3"));
-    layout = split(layout, aPageId("e"), "right", editor("f", "4"), {
+    let layout = pushPage(single(t("a")), aPageId("a"), editor("e", 3));
+    layout = split(layout, aPageId("e"), "right", editor("f", 4), {
       focus: true,
     });
     const back = pop(layout, aPageId("e"))!;
@@ -457,7 +463,7 @@ describe("a pane holds a stack and shows its top", () => {
   });
 
   it("moves whole, removes whole, and refuses an id or an owned page that is under a pane", () => {
-    let layout = pushPage(single(t("a")), aPageId("a"), editor("e", "3"));
+    let layout = pushPage(single(t("a")), aPageId("a"), editor("e", 3));
     layout = split(layout, aPageId("e"), "right", t("b"), { focus: false });
     const moved = move(layout, aPageId("e"), "new-tab");
     expect(covered(moved)).toEqual([{ ref: t("a"), top: "e" }]);
@@ -466,12 +472,12 @@ describe("a pane holds a stack and shows its top", () => {
       split(layout, aPageId("b"), "down", t("a"), { focus: false }),
     ).toThrow(/すでにペーン e の下にあります/u);
     expect(() =>
-      split(layout, aPageId("b"), "down", editor("x", "3"), { focus: false }),
+      split(layout, aPageId("b"), "down", editor("x", 3), { focus: false }),
     ).toThrow(LayoutRefusal);
   });
 
   it("detaches the top: a pane of its own to the right with the keyboard, the pane showing what was under; refused over nothing", () => {
-    const over = pushPage(single(t("a")), aPageId("a"), editor("e", "3"));
+    const over = pushPage(single(t("a")), aPageId("a"), editor("e", 3));
     const apart = detach(over, aPageId("e"));
     expect(panesIn(apart).map((one) => one.id)).toEqual(["a", "e"]);
     expect(covered(apart)).toEqual([]);
@@ -480,8 +486,10 @@ describe("a pane holds a stack and shows its top", () => {
   });
 
   it("is kept through the state file, and a stack that names a page twice is not a layout", () => {
-    const over = pushPage(single(t("a")), aPageId("a"), editor("e", "3"));
-    expect(readLayout(JSON.parse(JSON.stringify(over)))).toEqual(over);
+    const over = pushPage(single(t("a")), aPageId("a"), editor("e", 3));
+    expect(readLayout(JSON.parse(JSON.stringify(layoutWritten(over))))).toEqual(
+      over,
+    );
     const twice = {
       tabs: [
         {
@@ -489,7 +497,7 @@ describe("a pane holds a stack and shows its top", () => {
             kind: "pane",
             id: "e",
             of: "editor",
-            page: "3",
+            page: 3,
             under: [{ id: "e", of: "terminal" }],
           },
           focused: "e",
@@ -603,14 +611,14 @@ describe("a locked tab", () => {
     );
     const led = lockedPair(made, [
       board,
-      { id: aPageId("m3"), of: "agent", page: "a-1" },
+      { id: aPageId("m3"), of: "agent", page: anAgentId("a-1") },
     ]);
     // The pane for the leader is a new one in its place, with the keys:
     // a pane's page is never replaced.
     expect(allPanes(led)[1]).toMatchObject({
       id: "m3",
       of: "agent",
-      page: "a-1",
+      page: anAgentId("a-1"),
     });
     expect(led.tabs[0]!.focused).toBe("m3");
     expect(lockedPair(undefined, [board, none]).tabs).toHaveLength(1);
@@ -631,7 +639,9 @@ describe("a locked tab", () => {
     const sized = resize(layout, aPageId("a"), { width: 30 }, AREA);
     expect(layOut(sized, AREA).find((one) => one.id === "a")!.width).toBe(30);
     expect(sized.tabs[0]!.locked).toBe(true);
-    expect(readLayout(JSON.parse(JSON.stringify(layout)))).toEqual(layout);
+    expect(
+      readLayout(JSON.parse(JSON.stringify(layoutWritten(layout)))),
+    ).toEqual(layout);
   });
 
   it("lets a page open over a pane and close again, and refuses to detach it", () => {
@@ -670,7 +680,9 @@ describe("two bound panes", () => {
     expect(unitOf(layout, aPageId("e"))).toEqual(["e", "p"]);
     expect(unitOf(layout, aPageId("p"))).toEqual(["e", "p"]);
     expect(unitOf(layout, aPageId("a"))).toEqual(["a"]);
-    expect(readLayout(JSON.parse(JSON.stringify(layout)))).toEqual(layout);
+    expect(
+      readLayout(JSON.parse(JSON.stringify(layoutWritten(layout)))),
+    ).toEqual(layout);
     expect(() =>
       split(layout, aPageId("p"), "right", t("q"), {
         focus: false,
@@ -826,7 +838,7 @@ describe("broadcast: a tab's terminals take what is typed in any one of them", (
 
   it("is of this run only: a layout read back has it nowhere", () => {
     const on = setBroadcast(two(), 0, "on");
-    const read = readLayout(JSON.parse(JSON.stringify(on)));
+    const read = readLayout(JSON.parse(JSON.stringify(layoutWritten(on))));
     expect(read?.tabs.map((tab) => tab.broadcast)).toEqual([
       undefined,
       undefined,
@@ -1062,7 +1074,7 @@ describe("a pane that comes into a row or goes out of it leaves the row even", (
       DRAGGED,
     );
     // Over a restart too.
-    const read = readLayout(JSON.parse(JSON.stringify(one)))!;
+    const read = readLayout(JSON.parse(JSON.stringify(layoutWritten(one))))!;
     expect(sizes(remove(read, aPageId("x"))!)).toBe(DRAGGED);
   });
 
@@ -1318,7 +1330,7 @@ describe("a fixed pane keeps its size whatever becomes of the others", () => {
     );
     expect(panes.get(tree.id)?.width).toBe(300);
     expect(panes.get(aPageId("a"))?.width).toBe(450);
-    const back = readLayout(JSON.parse(JSON.stringify(layout)))!;
+    const back = readLayout(JSON.parse(JSON.stringify(layoutWritten(layout))))!;
     expect(paneShown(back, tree.id)?.fixed).toEqual({
       width: 300,
     });

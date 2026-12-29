@@ -7,11 +7,14 @@
 
 import type { Role } from "../../../../../../packages/extension-api/devhub";
 
+/** The tone of a flag (`.mac-flag`'s `data-tone`). */
+export type FlagTone = "danger" | "warning";
+
 interface Tone {
   /** The token of its colour. */
   readonly color: string;
-  /** The flag a badge of it is (`.mac-flag`'s `data-tone`). */
-  readonly flag?: "danger" | "warning";
+  /** The flag a badge of it is. */
+  readonly flag?: FlagTone;
 }
 
 const ERROR: Tone = { color: "var(--severity-error)", flag: "danger" };

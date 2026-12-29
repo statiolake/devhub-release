@@ -14,14 +14,23 @@
  * to tell which of the two had gone stale.
  */
 
-import { workspaceRoot } from "../../model/location.js";
-import { isThisMachine } from "../../model/machineId.js";
-import { type MachineId, machineIdOf } from "../../model/machineId.js";
 import {
+	type SshProgram,
+	type SshRuntimeOptions,
+	SshRuntime,
+	type SshRuntimeSecrets,
+} from "./ssh.js";
+import {
+	workspaceRoot,
 	locationOnMachine,
 	type RequestedLocation,
 	type WorkspaceLocation,
 } from "../../model/location.js";
+import {
+	isThisMachine,
+	type MachineId,
+	machineIdOf,
+} from "../../model/machineId.js";
 import type { ContainerAttachment } from "../../model/container.js";
 import {
 	ContainerToolchains,
@@ -30,9 +39,8 @@ import {
 } from "./container.js";
 import { LocalRuntime } from "./local.js";
 import type { Runtime, ToolchainRuntime } from "./runtime.js";
-import { SshRuntime, type SshRuntimeSecrets } from "./ssh.js";
 import { chooseControlDirectory } from "./sshOptions.js";
-import type { ToolDelivery } from "./toolDelivery.js";
+import type { ToolDeliveries } from "./toolDelivery.js";
 
 /**
  * This machine. One instance, because there is one of it.
@@ -77,58 +85,32 @@ let quitting = false;
  * failure lands in a test program that has nothing to do with ssh. The
  * argument is also the seam the control-path arithmetic already wanted — a
  * test names two temp directories and gets the real answer for both.
+ *
+ * With it, where each tool installed on a host comes from (`ToolDeliveries`):
+ * one statement of the release the app was built against, cached under this
+ * profile's own data directory, rather than a thing each host could be given a
+ * different answer to.
  */
-export interface RuntimeProfile {
+export interface RuntimeProfile
+	extends ToolDeliveries,
+		Pick<SshRuntimeOptions, "online"> {
 	/** This profile's user-data directory. */
 	readonly userDataDirectory: string;
 	/** `$HOME` on this machine, for the short control-path fallback. */
 	readonly home: string;
-	/**
-	 * Where the tmux DevHub installs on a host comes from.
-	 *
-	 * On the profile rather than on the location because the download is cached
-	 * under this profile's own data directory, and because it is one statement
-	 * of one product fact — the release the app was built against — rather than
-	 * a thing each host could be given a different answer to.
-	 */
-	readonly tmux: ToolDelivery;
-	/**
-	 * Where the bash DevHub installs on a host comes from: the shell every
-	 * Claude Agent there runs in, whatever the host has (`agentShell.ts`).
-	 * Beside `tmux` and for the same reasons.
-	 */
-	readonly bash: ToolDelivery;
-	/**
-	 * Where the `devhub` command DevHub installs on a host comes from: this
-	 * app's own build of it (`BundledToolDelivery`, `docs/devhub-cli.md`),
-	 * installed by `SshRuntime.terminalLauncher`. Beside `tmux` and
-	 * for the same reasons.
-	 */
-	readonly devhub: ToolDelivery;
-	/** The ripgrep the Editor's search runs on a host, beside `tmux`. */
-	readonly rg: ToolDelivery;
-	/** The Node the extension host runs on a host (`Runtime.nodeProgram`), beside `tmux`. */
-	readonly node: ToolDelivery;
 	/**
 	 * The ssh every SSH Workspace runs, on this machine: DevHub's own OpenSSH
 	 * (`bundledSsh.ts`) at the version `product.json` pins, which is what
 	 * `ssh -V` must say before it is trusted with a host (`sshClient.ts`).
 	 * Never one from the PATH.
 	 */
-	readonly ssh: {
-		readonly path: string;
-		readonly version: string;
-		/** Which build of it this is (`bundledSshBuild`), for the control directory's stamp. */
-		readonly build: string;
-	};
+	readonly ssh: Required<SshProgram>;
 	/**
 	 * DevHub's SSH secrets (`main/secrets/ssh/sshSecrets.ts`): `[[ssh.keys]]`
 	 * in its agent and the askpass for passwords and passphrases, given to
 	 * every SSH Workspace's ssh. Absent: none (tests).
 	 */
 	readonly sshSecrets?: SshRuntimeSecrets;
-	/** Whether this computer has a network now (`SshRuntimeOptions.online`). */
-	readonly online?: () => boolean;
 }
 
 let profile: RuntimeProfile | undefined;
@@ -220,9 +202,7 @@ function machineRuntimeFor(
 				devhub: profile.devhub,
 				rg: profile.rg,
 				node: profile.node,
-				sshPath: profile.ssh.path,
-				sshVersion: profile.ssh.version,
-				sshBuild: profile.ssh.build,
+				ssh: profile.ssh,
 				...(profile.sshSecrets === undefined
 					? {}
 					: { secrets: profile.sshSecrets }),
@@ -320,17 +300,12 @@ export function onContainerStarted(
  * no location yet, and building one out of `~/src` throws before anything can
  * catch it.
  */
-export function runtimeForRequested(requested: {
-	readonly kind: RequestedLocation["kind"];
-	readonly host?: string;
-}): Runtime {
+export function runtimeForRequested(requested: RequestedLocation): Runtime {
 	switch (requested.kind) {
 		case "local":
 			return LOCAL;
 		case "ssh":
-			return runtimeById(
-				machineIdOf({ kind: "ssh", host: requested.host ?? "" }),
-			);
+			return runtimeById(machineIdOf(requested));
 	}
 }
 

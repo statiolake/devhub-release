@@ -17,7 +17,11 @@ import { UPDATE_GIT } from "./folderInGit.js";
 import { withoutPrograms } from "../../model/settingsProblems.js";
 import type { ExecRequest, ExecResult, Runtime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
-import { CancellationToken, PortFailure } from "../terminal/ports.js";
+import {
+	CancellationToken,
+	isTimedOut,
+	PortFailure,
+} from "../terminal/ports.js";
 import { GitRefusal } from "./gitContention.js";
 import {
 	guardedArguments,
@@ -34,8 +38,15 @@ import {
 	NamedFailure,
 	workspaceFailure,
 } from "../../model/failure.js";
-import { programSaid, programWhy } from "../../model/programSaid.js";
+import {
+	programSaid,
+	programWhy,
+	STDERR_KEPT,
+} from "../../model/programSaid.js";
 import type { ProgramRun } from "../terminal/programRun.js";
+
+/** What `readingOf` runs, as a failure names it. */
+const LIST_CONFIG = ["config", "--list"];
 
 /** The git binary DevHub resolved, and where it runs. */
 export interface GitCommand {
@@ -69,6 +80,18 @@ export interface GitCommand {
 	readonly trust?: GitTrust;
 }
 
+/** That git in one folder: what a repository is read and changed through. */
+export interface GitIn extends GitCommand {
+	readonly folder: string;
+}
+
+export function gitIn(command: GitCommand, folder: string): GitIn {
+	return { ...command, folder };
+}
+
+/** The `git` of a machine, or why it has none (`resolveGit`). */
+export type GitCommandOn = (runtime: Runtime) => Promise<GitCommand>;
+
 /** What DevHub's git asks of the person's trust in a folder. */
 export interface GitTrust {
 	/** Whether `folder` on this git's machine is trusted; what cannot be told is not. */
@@ -79,14 +102,15 @@ export interface GitTrust {
 
 export type GitRunOptions = Partial<
 	Pick<ProgramRun, "cwd" | "timeoutMs" | "stdin" | "cancel">
->;
+> & {
+	/** Settings for this one git, over the person's and the repository's (`-c`). */
+	readonly settings?: Readonly<Record<string, string>>;
+};
 
 /** How long a git that talks to a network gets before DevHub stops waiting. */
 export const NETWORK_TIMEOUT_MS = 10 * 60 * 1000;
 /** How long a git that only reads the local repository gets. */
 export const LOCAL_TIMEOUT_MS = 30 * 1000;
-/** Enough of git's complaint to act on, and not a whole console of it. */
-const MAX_STDERR_BYTES = 8 * 1024;
 const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
 
 /**
@@ -101,12 +125,12 @@ const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
  */
 export const GIT_LIMITS = {
 	stdoutBytes: MAX_STDOUT_BYTES,
-	stderrBytes: MAX_STDERR_BYTES,
+	stderrBytes: STDERR_KEPT,
 	overflow: { kind: "truncate" },
 } as const;
 
 /** Whether git's answer may have been cut at `GIT_LIMITS`, which says nothing of it. */
-export function mayBeCut(answer: string): boolean {
+export function mayBeCut(answer: string | Uint8Array): boolean {
 	return Buffer.byteLength(answer) >= GIT_LIMITS.stdoutBytes;
 }
 
@@ -131,7 +155,13 @@ const REPOSITORY_LOCATING = [
 	"GIT_PREFIX",
 ] as const;
 
-/** The environment `command`'s git runs in: its machine's, without `REPOSITORY_LOCATING`, then what it adds. */
+/**
+ * The environment `command`'s git runs in: its machine's, without
+ * `REPOSITORY_LOCATING`, then what it adds. Git says its own words, not their
+ * translation: DevHub reads which refusal one is off them (`saysNoRepository`,
+ * `contentionIn`). `LANGUAGE` is of messages alone, so a hook's file names stay
+ * in the person's encoding.
+ */
 export async function gitEnvironment(
 	command: GitCommand,
 ): Promise<Record<string, string>> {
@@ -139,7 +169,7 @@ export async function gitEnvironment(
 		...(await command.runtime.environment()),
 	};
 	for (const name of REPOSITORY_LOCATING) delete env[name];
-	return { ...env, ...command.addedEnvironment };
+	return { ...env, LANGUAGE: "C", ...command.addedEnvironment };
 }
 
 /**
@@ -157,6 +187,15 @@ export async function runGit(
 	args: readonly string[],
 	options: GitRunOptions = {},
 ): Promise<string> {
+	return (await gitBytes(command, args, options)).toString("utf8");
+}
+
+/** `runGit`, its answer as git wrote it: a file's bytes, in whatever encoding the file is. */
+export async function gitBytes(
+	command: GitCommand,
+	args: readonly string[],
+	options: GitRunOptions = {},
+): Promise<Buffer> {
 	const timeoutMs = options.timeoutMs ?? LOCAL_TIMEOUT_MS;
 	const env = await gitEnvironment(command);
 	const run = async (
@@ -197,7 +236,7 @@ export async function runGit(
 					kind: "fail",
 					failure: () =>
 						workspaceFailure(
-							`Git の設定が大きすぎて、リポジトリが指定するプログラムを調べられません。${ranAt(command, ["config", "--list"], cwd)}`,
+							`Git の設定が大きすぎて、リポジトリが指定するプログラムを調べられません。${ranAt(command, LIST_CONFIG, cwd)}`,
 						),
 				},
 			},
@@ -206,12 +245,18 @@ export async function runGit(
 			throw workspaceFailure(
 				`${machineCalled(command.runtime.names, "の Git が古いため、")}信頼していないフォルダでは git ${args[0] ?? ""} を実行しません（リポジトリが指定するプログラムを止められません）。${UPDATE_GIT}${ranAt(command, args, cwd)}`,
 			);
-		if (reading.code !== 0)
-			throw refusalOf(reading, command, ["config", "--list"], cwd);
+		if (reading.code !== 0) throw refusalOf(reading, command, LIST_CONFIG, cwd);
 		held = heldFrom(reading.stdout.toString("utf8"), env);
 	}
 	const answer = await run(
-		[command.git, ...(held === undefined ? args : guardedArguments(args))],
+		[
+			command.git,
+			...Object.entries(options.settings ?? {}).flatMap(([name, value]) => [
+				"-c",
+				`${name}=${value}`,
+			]),
+			...(held === undefined ? args : guardedArguments(args)),
+		],
 		{ ...env, ...held?.environment },
 		options.stdin === undefined
 			? {}
@@ -219,7 +264,7 @@ export async function runGit(
 	);
 	const without = held?.names ?? [];
 	if (without.length > 0) command.trust?.held(cwd!, without);
-	if (answer.code === 0) return answer.stdout.toString("utf8");
+	if (answer.code === 0) return answer.stdout;
 	throw refusalOf(answer, command, args, cwd, without);
 }
 
@@ -294,7 +339,7 @@ function gitDidNotAnswer(
 	// that ran out of time, a sheet the person escaped — is the one that says
 	// what happened, once, instead of every git in flight saying it separately.
 	if (failure.code === "cancelled") return failure;
-	if (failure.code === "timed_out") {
+	if (isTimedOut(failure)) {
 		return workspaceFailure(
 			`git ${args[0] ?? ""} が ${limitLength(timeoutMs)}以内に応答しませんでした。` +
 				ranAt(command, args, cwd),
@@ -320,20 +365,21 @@ function gitDidNotAnswer(
  * are different facts and only one of them is boring.
  */
 export async function askGit(
-	...question: Parameters<typeof askGitWhole>
+	git: GitIn,
+	args: readonly string[],
+	cancel?: CancellationToken,
 ): Promise<string | undefined> {
-	return (await askGitWhole(...question))?.trim();
+	return (await askGitWhole(git, args, cancel))?.trim();
 }
 
 /** `askGit`, for an answer whose empty lines and spaces say something. */
 export async function askGitWhole(
-	command: GitCommand,
+	git: GitIn,
 	args: readonly string[],
-	cwd: string,
 	cancel?: CancellationToken,
 ): Promise<string | undefined> {
 	try {
-		return await runGit(command, args, { cwd, cancel });
+		return await runGit(git, args, { cwd: git.folder, cancel });
 	} catch (error: unknown) {
 		if (saysNoRepository(error) || saysNoFolder(error)) return undefined;
 		throw error;
@@ -371,8 +417,10 @@ export function searchedToRoot(error: unknown): boolean {
  * ownership") says nothing about whether there is one.
  */
 export function saysNoRepository(error: unknown): boolean {
-	return (
-		error instanceof NamedFailure &&
-		/^fatal: not a git repository/iu.test(failureText(error))
-	);
+	return error instanceof NamedFailure && saidNoRepository(failureText(error));
+}
+
+/** `saysNoRepository`, of what a git run with `C` messages said. */
+export function saidNoRepository(said: string): boolean {
+	return /^fatal: not a git repository/imu.test(said);
 }

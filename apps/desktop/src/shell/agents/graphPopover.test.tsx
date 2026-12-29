@@ -5,26 +5,29 @@ import { describe, expect, it } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import type { ComponentProps } from "react";
 import { GraphPopover } from "./GraphPopover";
+import { taskId } from "../../model/orchestrationIds";
 
 type Props = ComponentProps<typeof GraphPopover>;
 
-const NODE = {
+const NODE: Props["node"] = {
   ref: "t1",
   kind: "task",
-  taskId: 1,
+  taskId: taskId(1),
   label: "%1",
   title: "文言を直す",
   state: "answer",
   stalled: false,
   x: 0,
   y: 0,
-} as unknown as Props["node"];
-const GRAPH = {
+  layer: 0,
+  order: 0,
+};
+const GRAPH: Props["graph"] = {
   nodes: [NODE],
   edges: [],
   width: 200,
   height: 100,
-} as unknown as Props["graph"];
+};
 
 const popover = (asked: boolean) => (
   <div className="orchestrator-graph">

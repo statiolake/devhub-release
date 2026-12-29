@@ -5,14 +5,14 @@
  * one that answers is told is `aside.ts`'s.
  */
 
-import type { Clock } from "../../../model/clock.js";
+import type { KeeperPorts } from "./keeper.js";
+import type { IdlePorts } from "./idleWatch.js";
 import {
 	asideLeft,
 	type Aside,
 	type AsideOutcome,
 } from "../../../model/aside.js";
 import { ASIDE_TIMEOUT_MS } from "../../../model/aside.js";
-import type { Transcript } from "../../../model/conversation.js";
 import { failureReason } from "../../failureReason.js";
 import {
 	ASIDE_TAKEN_AWAY,
@@ -23,17 +23,14 @@ import {
 } from "./aside.js";
 
 /** What answering needs of the conversation the questions are about. */
-export interface AsideQueuePorts extends AsidePorts {
-	readonly transcript: () => Transcript;
-	readonly clock: Clock;
-	/** Whether nothing follows the conversation any more: no answer comes. */
-	readonly unfollowed: () => boolean;
+export interface AsideQueuePorts
+	extends AsidePorts,
+		Pick<KeeperPorts, "clock" | "transcript">,
+		Pick<IdlePorts, "unfollowed" | "failed"> {
 	/** Put `message`, question `id`'s, to the session's own CLI, whose answer is an event. */
 	readonly request: (id: string, message: string) => Promise<unknown>;
 	/** Question `id` came to `outcome`, if it has none by now. */
 	readonly settle: (id: string, outcome: AsideOutcome) => Promise<void>;
-	/** DevHub's own failure. */
-	readonly failed: (error: unknown) => void;
 }
 
 export class AsideQueue {

@@ -3,7 +3,7 @@
  * plans), as the card DevHub draws and how each answer is spelled back.
  */
 
-import type { JsonObject } from "../../../../model/jsonValue.js";
+import { Place } from "../../../../model/place.js";
 import {
 	CANCEL,
 	PLAN_AGREED,
@@ -11,12 +11,13 @@ import {
 	PLAN_SENT_BACK,
 } from "../../../../model/requestChoices.js";
 import { ProtocolMismatch } from "../protocolAdapter.js";
-import { isJsonObject } from "../../../../model/jsonValue.js";
+import { isJsonObject, type JsonObject } from "../../../../model/jsonValue.js";
 import { field, stringField } from "./wire.js";
 import { permissionSubject, callEntry } from "./toolCalls.js";
-import type { RequestCard } from "../openRequests.js";
+import type { RequestAsRead } from "../openRequests.js";
 import { givenTo } from "../../../../model/questionAnswer.js";
 import type { EntryId, RequestChoice } from "../../../../model/conversation.js";
+import { A_QUESTION } from "../../../../model/conversationReadings.js";
 
 /** The request that asks leave for a call. */
 export const ASK_PERMISSION = "session/request_permission";
@@ -35,7 +36,7 @@ export const cancelLine = (session: string): string =>
 		params: { sessionId: session },
 	});
 
-export interface AcpRequestCard extends RequestCard {
+export interface AcpRequestCard extends RequestAsRead {
 	/** The call a permission is about. */
 	readonly call: EntryId | undefined;
 }
@@ -55,7 +56,7 @@ export function permissionCard(
 	const options = field(params, "options");
 	if (!isJsonObject(call) || !Array.isArray(options))
 		throw new ProtocolMismatch(
-			`${ASK_PERMISSION}.params`,
+			Place.of(`${ASK_PERMISSION}.params`),
 			"a toolCall and a list of options",
 			undefined,
 		);
@@ -93,7 +94,7 @@ export function acpQuestionsCard(
 	const raw = field(params, "questions");
 	if (!Array.isArray(raw))
 		throw new ProtocolMismatch(
-			"cursor/ask_question.questions",
+			Place.of("cursor/ask_question.questions"),
 			"an array",
 			undefined,
 		);
@@ -125,7 +126,7 @@ export function acpQuestionsCard(
 	});
 	const usable = asked.filter((question) => question.options.length > 0);
 	if (usable.length === 0) return undefined;
-	const title = stringField(params, "title") ?? "質問";
+	const title = stringField(params, "title") ?? A_QUESTION;
 	return {
 		subject: {
 			kind: "question",

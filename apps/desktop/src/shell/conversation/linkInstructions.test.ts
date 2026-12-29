@@ -4,6 +4,8 @@ import { pathOfHref } from "./textLinks";
 import {
   BROWSER_INSTRUCTIONS,
   CHILD_INSTRUCTIONS,
+  FROM_THE_TOP_AGAIN,
+  LOST_PAGES,
   FILE_LINK_INSTRUCTIONS,
   LOOP_INSTRUCTIONS,
   guiAgentInstructions,
@@ -35,7 +37,7 @@ describe("what GUI Agents are told about file links", () => {
     }
     expect(pathOfHref("src/app.ts#L42")).toEqual({
       path: "src/app.ts",
-      range: { kind: "line", line: 42, column: 1 },
+      range: { line: 42, column: 1 },
     });
     expect(pathOfHref("docs/my%20file.ts#L3")?.path).toBe("docs/my file.ts");
   });
@@ -152,12 +154,10 @@ describe("what GUI Agents are told about rich output", () => {
   });
 
   it("says how to move in the browser: the entrance opened, the rest walked, a captcha the person's", () => {
-    expect(BROWSER_INSTRUCTIONS).toMatch(
-      /navigate で開くのは入口 \([^)]*\) だけ/u,
-    );
+    expect(BROWSER_INSTRUCTIONS).toMatch(/navigate は入口 \([^)]*\) だけ/u);
     expect(BROWSER_INSTRUCTIONS).toContain("snapshot で読んで click でたどる");
-    expect(BROWSER_INSTRUCTIONS).toMatch(
-      /エラーやサインイン画面なら、トップページに戻って/u,
+    expect(BROWSER_INSTRUCTIONS).toContain(
+      `${LOST_PAGES}なら、${FROM_THE_TOP_AGAIN}`,
     );
     expect(BROWSER_INSTRUCTIONS).toMatch(
       /captcha [^。]*devhub --tell browser ask --text "<頼むこと>" でマスターに頼む/u,

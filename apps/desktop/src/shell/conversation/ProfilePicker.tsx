@@ -25,6 +25,7 @@ import {
   type SettingChoice,
   SettingFact,
 } from "./SettingPicker";
+import type { ComposerProps } from "./Composer";
 
 /** A profile as the picker's row: its name, and what it is for and has left under it. */
 function profileRow(choice: AgentProfileChoice, now: number): SettingChoice {
@@ -51,7 +52,7 @@ export function ProfilePicker({
   askSession,
 }: {
   readonly disabled: boolean;
-  readonly askSession: (asking: Promise<void>) => void;
+  readonly askSession: ComposerProps["askSession"];
 }) {
   const { profileChoices, switchProfile, reportFailure, settingsRevision } =
     useConversationActions();

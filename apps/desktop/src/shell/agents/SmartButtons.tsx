@@ -37,8 +37,8 @@
  * now, so a smaller window never hides it.
  *
  * **How it looks.** At full strength whenever it is there: outlined pills on
- * the conversation's own ground (`smartButtons.css`). It used to rest as a
- * ghost at 40%, which over a scrolled transcript read as UI half gone.
+ * the conversation's own ground (`smartButtons.css`): one drawn faintly over a
+ * scrolled transcript reads as UI half gone.
  *
  * **Automatic.** The bolt in the header opens a switch for every action that
  * may be automatic (`AUTOMATIC_TRIGGERS`), each with what makes it fire: switched
@@ -52,6 +52,7 @@
  * pointed at.
  */
 
+import { AskButton } from "../components/AskButton";
 import { ownPixels } from "../cssZoom";
 import { repositoryOf } from "../../model/workspaceRepository";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
@@ -83,19 +84,19 @@ import {
   usePresence,
 } from "./smartButtonLines";
 import { useMetrics, useRoom } from "./smartButtonsMetrics";
-import { AutomaticMenu, FIRES_WHEN } from "./AutomaticMenu";
-import { followDrag } from "../window/pointerDrag";
+import { AutomaticMenu, firesWhen } from "./AutomaticMenu";
+import { followDrag, useGiveUp } from "../window/pointerDrag";
 
 /**
  * How the row meets the composer it stands on: inset from its right edge past
  * its rounded corner, and 8px (`--space-2`) clear of its top.
  */
-const SPACING = { inset: 16, gap: 8 } as const;
+export const SPACING = { inset: 16, gap: 8 } as const;
 
 /** How far an arrow key moves the box, in pixels. */
 const KEY_STEP = 8;
 
-interface SmartButtonsProps {
+export interface SmartButtonsProps {
   readonly agent: AgentWire;
   /** Where main remembers the box was put, if anywhere. */
   readonly stored: SmartButtonsSpot | undefined;
@@ -155,8 +156,7 @@ function SmartButtonsBox({
   // press moves the box: a pointer that is only hovering never does. Once
   // dropped, the box stays where it was dropped until main answers, whatever
   // the pointer does meanwhile.
-  const giveUp = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => () => giveUp.current?.(), []);
+  const giveUp = useGiveUp();
   /** Where a drag has the box, from its first move until main has it there. */
   const [dragTo, setDragTo] = useState<SmartButtonsSpot>();
   // Mid-drag the box is exactly under the pointer; only going onto the
@@ -172,16 +172,12 @@ function SmartButtonsBox({
         ? { right: 0, bottom: 0 }
         : spot
       : clampOffset(
-          spotOffset(spot, metrics.pane, metrics.anchor, metrics.box, SPACING),
+          spotOffset(spot, metrics, SPACING),
           metrics.pane,
           metrics.box,
         );
   const put = stored ?? fallback;
-  const rest =
-    metrics === undefined
-      ? put
-      : restingSpot(put, metrics.pane, metrics.anchor, metrics.box);
-  const resting = offsetOf(rest);
+  const rest = metrics === undefined ? put : restingSpot(put, metrics);
   useRoom(
     own,
     isAnchoredSpot(rest) && rest.anchored === "top"
@@ -194,9 +190,7 @@ function SmartButtonsBox({
   const drawn = offsetOf(shownSpot);
   /** The spot a box at this offset belongs at, snapped if near the anchor. */
   const snapped = (offset: SmartButtonsOffset): SmartButtonsSpot =>
-    metrics === undefined
-      ? offset
-      : snapSpot(offset, metrics.pane, metrics.anchor, metrics.box, SPACING);
+    metrics === undefined ? offset : snapSpot(offset, metrics, SPACING);
   const place = (spot: SmartButtonsSpot | undefined) => {
     setSettling(true);
     clearTimeout(settleTimer.current);
@@ -250,7 +244,8 @@ function SmartButtonsBox({
         // The Auto panel's switches are its own; nothing in it moves the box.
         if ((event.target as Element).closest(".smart-buttons-menu")) return;
         const row = event.currentTarget;
-        const from = resting;
+        // From where it is drawn: a drop main has not answered yet is there.
+        const from = drawn;
         const { clientX, clientY } = event;
         let to: SmartButtonsSpot | undefined;
         giveUp.current?.();
@@ -277,7 +272,13 @@ function SmartButtonsBox({
             // Held where it was dropped until main's snapshot says so, then
             // drawn from the snapshot; a refusal goes to the page's root and
             // the box goes back to where main still has it.
-            void now.current.place(to).finally(() => setDragTo(undefined));
+            const dropped = to;
+            void now.current
+              .place(dropped)
+              // A drag begun meanwhile has the box: it stays that one's.
+              .finally(() =>
+                setDragTo((at) => (at === dropped ? undefined : at)),
+              );
           },
         });
       }}
@@ -304,7 +305,7 @@ function SmartButtonsBox({
         if (metrics === undefined) return;
         event.preventDefault();
         void place(
-          snapped(draggedOffset(resting, step, metrics.pane, metrics.box)),
+          snapped(draggedOffset(drawn, step, metrics.pane, metrics.box)),
         );
       }}
     >
@@ -325,7 +326,7 @@ function SmartButtonsBox({
       ) : null}
       {present.map(({ line: { action, active }, exiting, entering }) => {
         const on = ticked.includes(action.id);
-        const when = FIRES_WHEN[action.trigger];
+        const when = firesWhen(action.trigger);
         // Lines arriving together pop in one after another, top first.
         const order = entering ? arriving++ : 0;
         return (
@@ -342,25 +343,26 @@ function SmartButtonsBox({
             {...(exiting ? { "data-exiting": "", "aria-hidden": true } : {})}
             {...(exiting ? { inert: true } : {})}
           >
-            <button
-              type="button"
-              className="mac-button smart-button"
+            {/* Main looks at the repository before it is said: pressed again
+                meanwhile, it would be said twice. */}
+            <AskButton
+              className="smart-button"
               data-size="small"
+              ask={() =>
+                active ? runAgentAction(agent.id, action.id) : Promise.resolve()
+              }
               {...(active
                 ? {
                     title: `${action.displayName} — ${agent.name} に送信${on ? "（自動: 自動でも送信）" : ""}`,
-                    onClick: () => {
-                      void runAgentAction(agent.id, action.id);
-                    },
                   }
                 : {
                     "aria-disabled": true,
                     "data-waiting": "",
-                    title: `${action.displayName} — 条件が成り立つと ${agent.name} に自動で送信${when === undefined ? "" : `（${when.toLowerCase()}）`}`,
+                    title: `${action.displayName} — 条件が成り立つと ${agent.name} に自動で送信${when === undefined ? "" : `（${when}）`}`,
                   })}
             >
               <span className="smart-button-words">{action.displayName}</span>
-            </button>
+            </AskButton>
           </div>
         );
       })}

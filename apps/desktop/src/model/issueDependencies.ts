@@ -34,13 +34,22 @@
  * transaction and one GitHub request.
  */
 
+import type { SyncTrouble } from "./condition.js";
+import {
+  isItemOpen,
+  itemId,
+  type GitHubItemId,
+  type KnownItem,
+} from "./github.js";
+import { controllingIssue } from "./cardTree.js";
 import type { TaskId } from "./orchestrationIds.js";
-import { isTaskRef, refId, taskRef, type PlanEdge } from "./plan.js";
+import { isTaskRef, taskRef, type PlanEdge } from "./plan.js";
+import type { Task } from "./tasks.js";
 
-/** `blocked` is blocked by `blocker`: Issue keys (`gitHubItemKey`). */
+/** `blocked` is blocked by `blocker`: by id. */
 export interface IssuePair {
-  readonly blocked: string;
-  readonly blocker: string;
+  readonly blocked: GitHubItemId;
+  readonly blocker: GitHubItemId;
   /**
    * In the provenance: the blocker's task left the plan (done, dropped)
    * while GitHub kept the pair. Not imported again (that would make the
@@ -50,35 +59,30 @@ export interface IssuePair {
   readonly left?: true;
 }
 
-/** One blocker of an Issue, as GitHub gave it. */
-export interface GitHubBlocker {
-  readonly key: string;
-  readonly open: boolean;
-  readonly title?: string;
-}
-
 export interface DependencySyncInput {
-  /** The open tasks, each with its Issue's key when it links one. */
-  readonly tasks: readonly { readonly id: TaskId; readonly issue?: string }[];
+  /** The open tasks. */
+  readonly tasks: readonly Pick<Task, "id" | "issue">[];
   /** The plan's edges (gates' ones are not read). */
   readonly edges: readonly PlanEdge[];
   /** Each Issue whose blocked-by list GitHub gave in full: its blockers. */
-  readonly github: ReadonlyMap<string, readonly GitHubBlocker[]>;
+  readonly github: ReadonlyMap<
+    GitHubItemId,
+    NonNullable<KnownItem["blockedBy"]>
+  >;
   /** The pairs known on both sides when last seen (the provenance). */
   readonly synced: readonly IssuePair[];
   /** Issues not judged now (a write of ours on them not read back yet). */
-  readonly settling?: ReadonlySet<string>;
+  readonly settling?: ReadonlySet<GitHubItemId>;
 }
 
 export interface DependencySyncPlan {
   readonly addEdges: readonly PlanEdge[];
   readonly removeEdges: readonly PlanEdge[];
   /** A blocker Issue no task links, with the task it blocks. */
-  readonly untrackedBlockers: readonly {
-    readonly issue: string;
-    readonly title?: string;
-    readonly before: TaskId;
-  }[];
+  readonly untrackedBlockers: readonly Extract<
+    SyncTrouble,
+    { kind: "untracked" }
+  >[];
   /** Pairs to put on GitHub (`addBlockedBy`), and to take off. */
   readonly writeAdd: readonly IssuePair[];
   readonly writeRemove: readonly IssuePair[];
@@ -94,13 +98,14 @@ export function pairKey(pair: IssuePair): string {
 export function planDependencySync(
   input: DependencySyncInput,
 ): DependencySyncPlan {
-  const taskOf = new Map<string, TaskId>();
-  const issueOf = new Map<TaskId, string>();
-  for (const one of input.tasks)
-    if (one.issue !== undefined) {
-      taskOf.set(one.issue, one.id);
-      issueOf.set(one.id, one.issue);
-    }
+  const taskOf = new Map<GitHubItemId, TaskId>();
+  const issueOf = new Map<TaskId, GitHubItemId>();
+  for (const one of input.tasks) {
+    const issue = controllingIssue(one);
+    if (issue === undefined) continue;
+    taskOf.set(issue, one.id);
+    issueOf.set(one.id, issue);
+  }
   const synced = new Set(
     input.synced.filter((one) => one.left !== true).map(pairKey),
   );
@@ -109,13 +114,13 @@ export function planDependencySync(
   );
   const next = new Map(input.synced.map((one) => [pairKey(one), one]));
   // DevHub's side: blocked Issue → its blockers' Issues, from task edges.
-  const devhub = new Map<string, Set<string>>();
+  const devhub = new Map<GitHubItemId, Set<GitHubItemId>>();
   for (const edge of input.edges) {
     if (!isTaskRef(edge.from) || !isTaskRef(edge.to)) continue;
-    const blocked = issueOf.get(refId(edge.to));
-    const blocker = issueOf.get(refId(edge.from));
+    const blocked = issueOf.get(edge.to.id);
+    const blocker = issueOf.get(edge.from.id);
     if (blocked === undefined || blocker === undefined) continue;
-    const set = devhub.get(blocked) ?? new Set<string>();
+    const set = devhub.get(blocked) ?? new Set<GitHubItemId>();
     set.add(blocker);
     devhub.set(blocked, set);
   }
@@ -128,8 +133,8 @@ export function planDependencySync(
   for (const [blocked, blockers] of input.github) {
     const task = taskOf.get(blocked);
     if (task === undefined || input.settling?.has(blocked) === true) continue;
-    const onGitHub = new Map(blockers.map((one) => [one.key, one]));
-    const onDevhub = devhub.get(blocked) ?? new Set<string>();
+    const onGitHub = new Map(blockers.map((one) => [itemId(one), one]));
+    const onDevhub = devhub.get(blocked) ?? new Set<GitHubItemId>();
     const all = new Set([
       ...onGitHub.keys(),
       ...onDevhub,
@@ -156,12 +161,12 @@ export function planDependencySync(
           continue;
         }
         const found = onGitHub.get(blocker)!;
-        if (!found.open) continue;
+        if (!isItemOpen(found.state)) continue;
         const from = taskOf.get(blocker);
         if (from === undefined) {
           untrackedBlockers.push({
-            issue: blocker,
-            ...(found.title === undefined ? {} : { title: found.title }),
+            kind: "untracked",
+            blocker,
             before: task,
           });
           continue;

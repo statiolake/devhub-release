@@ -56,7 +56,8 @@ const LOAD = process.env.LATENCY_LOAD ?? "big";
  * conversations stream, in ms: a key typed then waits that long. Three
  * long blocks settling at once held it 110–210 ms with the render workers
  * and 300–430 ms with their parse and colouring on it, on 4 CPUs
- * (`docs/decisions/window.md`).
+ * (`docs/decisions/window.md`). What it waited for a CPU in the middle of a
+ * task is the machine's, and is not counted (`Queued`).
  */
 const LONGEST_TASK_MS = 250;
 
@@ -98,6 +99,42 @@ function busy(from, to) {
   const total = to.total - from.total;
   const used = total - (to.idle - from.idle);
   return `CPUs ${String(Math.round((100 * used) / Math.max(1, total)))}% busy, load ${to.load.split(" ").slice(0, 3).join(" ")}`;
+}
+
+/**
+ * How long a process's main thread has been ready to run with no CPU free for
+ * it, as Linux counts it (`schedstat`), read while tasks run so that a long
+ * one can be told from one the machine left standing. Work, a collection of
+ * garbage and a wait for another thread or process are none of it: they are
+ * held against the task. Elsewhere nothing is known, and a task is its time on
+ * the clock.
+ */
+class Queued {
+  #readings = [];
+  #timer;
+  constructor(pid) {
+    if (process.platform !== "linux") return;
+    const path = `/proc/${String(pid)}/task/${String(pid)}/schedstat`;
+    const read = () => {
+      const [, ns] = readFileSync(path, "utf8").split(" ");
+      this.#readings.push({
+        at: performance.timeOrigin + performance.now(),
+        ms: Number(ns) / 1e6,
+      });
+    };
+    read();
+    this.#timer = setInterval(read, 4);
+  }
+  stop() {
+    clearInterval(this.#timer);
+  }
+  /** What of a task it was: between the readings inside it, so never too much. */
+  during({ at, ms }) {
+    const inside = this.#readings.filter(
+      (one) => one.at >= at && one.at <= at + ms,
+    );
+    return inside.length < 2 ? 0 : inside.at(-1).ms - inside[0].ms;
+  }
 }
 
 async function main() {
@@ -180,6 +217,7 @@ async function main() {
   const m0 = machine();
   const still = await both();
   const m1 = machine();
+  const queued = new Queued(win.webContents.mainFrame.osProcessId);
   await page("latency.stream(true)");
   await sleep(6000);
   const pace0 = await page("({ ...latency.stats })");
@@ -188,7 +226,18 @@ async function main() {
   const streaming = await both();
   const m3 = machine();
   const pace1 = await page("({ ...latency.stats })");
+  // The long blocks settle at an answer's end, which a slow machine may not
+  // have come to yet: without it there is nothing to hold the thread.
+  await until(
+    "the end of an answer in each conversation",
+    () =>
+      page(
+        "latency.stats.answered.length === 3 && latency.stats.answered.every((n) => n > 0)",
+      ),
+    60_000,
+  );
   await page("latency.stream(false)");
+  queued.stop();
   const seconds = (Date.now() - started) / 1000;
   const eventsPerSecond = Math.round((pace1.events - pace0.events) / seconds);
   const commitsPerSecond = Math.round(
@@ -198,7 +247,17 @@ async function main() {
   const keys = await page(
     "({ term: latency.stats.term.map(Math.round), monaco: latency.stats.monaco.map(Math.round) })",
   );
-  const longTasks = await page("latency.stats.longTasks.slice()");
+  const longTasks = (await page("latency.stats.longTasks.slice()"))
+    .map((task) => ({
+      clock: Math.round(task.ms),
+      held: Math.round(task.ms - queued.during(task)),
+    }))
+    .sort((a, b) => b.held - a.held);
+  /** The longest few, each as what held the thread, of its time on the clock. */
+  const longestSaid = longTasks
+    .slice(0, 6)
+    .map(({ held, clock }) => `${String(held)} of ${String(clock)}`)
+    .join(", ");
   const failures = await page("window.failures");
 
   console.log(
@@ -208,7 +267,7 @@ async function main() {
     `# latency (pipeline ${PIPELINE}, load ${LOAD}): monaco still ${JSON.stringify(still.monaco)} streaming ${JSON.stringify(streaming.monaco)}`,
   );
   console.log(
-    `# stream: ${String(eventsPerSecond)} events/s, ${String(commitsPerSecond)} commits/s; drawn ${JSON.stringify(drawn)}; long tasks ${String(longTasks.length)}, longest ${JSON.stringify([...longTasks].sort((a, b) => b - a).slice(0, 5))} ms, ${String(longTasks.reduce((a, b) => a + b, 0))} ms in all`,
+    `# stream: ${String(eventsPerSecond)} events/s, ${String(commitsPerSecond)} commits/s; drawn ${JSON.stringify(drawn)}; long tasks ${String(longTasks.length)}, longest ${longestSaid} ms on the clock, ${String(longTasks.reduce((sum, { held }) => sum + held, 0))} ms in all`,
   );
 
   // Where the machine was while each phase ran (the spike's and the
@@ -266,11 +325,10 @@ async function main() {
   // The median of a dozen keys rarely lands on the one long task a block
   // costs as it settles; the thread held that long is what a key then
   // waits, so it is bounded itself.
-  const longest = Math.max(0, ...longTasks);
   check(
     `the document's thread was never held over ${String(LONGEST_TASK_MS)} ms while the conversations streamed`,
-    longest <= LONGEST_TASK_MS,
-    `its long tasks: ${JSON.stringify([...longTasks].sort((a, b) => b - a))} ms`,
+    (longTasks[0]?.held ?? 0) <= LONGEST_TASK_MS,
+    `its longest tasks: ${longestSaid} ms on the clock; the rest it waited for a CPU`,
   );
   check(
     "the page raised nothing",

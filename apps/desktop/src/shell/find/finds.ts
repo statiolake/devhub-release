@@ -6,8 +6,9 @@
  * is the page's own.
  */
 
+import type { ShellBridge } from "../../ipc/contract";
 import type { FindAct, FindHere } from "../../ipc/window";
-import { platformChord } from "../../model/keyPress";
+import { isChord, platformChord } from "../../model/keyPress";
 import { KeyedParts } from "../window/keyedPart";
 
 /** A page that can be searched, while it is shown. */
@@ -35,10 +36,9 @@ export function runFind(act: FindAct): void {
 }
 
 /** Hear main's find commands, and tell it what is here. Once, for the document. */
-export function installFinds(bridge: {
-  onFindInPage(listener: (act: FindAct) => void): () => void;
-  findHere(here: FindHere): void;
-}): () => void {
+export function installFinds(
+  bridge: Pick<ShellBridge, "onFindInPage" | "findHere">,
+): () => void {
   const offHere = finds.install((now) => {
     bridge.findHere(now);
   });
@@ -58,11 +58,7 @@ export function installFindKeys(document: Document): () => void {
     const find = finds.here();
     if (find === undefined || event.altKey) return;
     const opens = platformChord(event, "f");
-    const steps =
-      event.key === "F3" &&
-      find.open === true &&
-      !event.metaKey &&
-      !event.ctrlKey;
+    const steps = event.key === "F3" && find.open === true && !isChord(event);
     if (!opens && !steps) return;
     event.preventDefault();
     event.stopPropagation();

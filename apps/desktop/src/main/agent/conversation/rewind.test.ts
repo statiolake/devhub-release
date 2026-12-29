@@ -7,12 +7,8 @@
 
 import { anAgentId } from "../../../model/ids.testKit.js";
 import { conversationWith } from "./ports.testKit.js";
-import {
-	reapHostGroups,
-	spawnHostGroup,
-	noHostInPlace,
-} from "./hostGroups.testKit.js";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -20,32 +16,20 @@ import { rewindTargets } from "../../../model/conversationReadings.js";
 import { LocalRuntime } from "../../runtime/local.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import type { AgentConversation } from "./conversation.js";
-import { hostOn } from "./conversationHost.js";
-import {
-	agentStateDirectory,
-	guiAgentCli,
-	hostSessionCommand,
-} from "./hostCommand.js";
+import { agentStateDirectory } from "./hostCommand.js";
 import { HostLink } from "./hostLink.js";
 import { turnsEnded, idle, until } from "./conversation.testKit.js";
-
-/** The gitignored scratch root; never the OS temp directory. */
-const SCRATCH_ROOT = fileURLToPath(
-	new URL("../../../../../../.spike/", import.meta.url),
-);
-const FAKE_AGENT = fileURLToPath(
-	new URL(
-		"../../../../test/fixtures/agent-conversation/fake-agent.sh",
-		import.meta.url,
-	),
-);
-
-const scratch: string[] = [];
+import {
+	FAKE_AGENT,
+	scratchHome,
+	removeScratch,
+	hostedCli,
+	hostedOn,
+	readsBackSame,
+} from "./hostedAgent.testKit.js";
 
 function stateDirectory(): string {
-	mkdirSync(SCRATCH_ROOT, { recursive: true });
-	const home = mkdtempSync(join(SCRATCH_ROOT, "devhub-edit-"));
-	scratch.push(home);
+	const home = scratchHome("devhub-edit-");
 	const directory = agentStateDirectory(
 		home,
 		"0123456789ab",
@@ -57,9 +41,7 @@ function stateDirectory(): string {
 
 afterEach(() => {
 	reapHostGroups();
-	for (const directory of scratch.splice(0)) {
-		rmSync(directory, { recursive: true, force: true });
-	}
+	removeScratch();
 });
 
 describe("rewinding through a real host", () => {
@@ -77,10 +59,7 @@ describe("rewinding through a real host", () => {
 			args: [FAKE_AGENT, "--resume", "the launch's session"],
 			env: new Map<string, string>(),
 		} as const;
-		const command = hostSessionCommand(
-			directory,
-			guiAgentCli(profile, { env: {} }),
-		);
+		const command = hostedCli(directory, profile);
 		spawnHostGroup(command.file, command.args, {
 			env: {
 				...process.env,
@@ -105,12 +84,7 @@ describe("rewinding through a real host", () => {
 							: [],
 				);
 
-		const hosted = (link: HostLink) =>
-			hostOn(
-				link,
-				(session) => guiAgentCli(profile, { env: {} }, session),
-				noHostInPlace,
-			);
+		const hosted = (link: HostLink) => hostedOn(link, profile);
 		const conversation = conversationWith({
 			host: hosted(new HostLink(new LocalRuntime(), directory)),
 			adapter: new ClaudeAdapter("boot-a"),
@@ -144,22 +118,6 @@ describe("rewinding through a real host", () => {
 		const live = conversation.reading().transcript;
 		await conversation.stop();
 
-		const link = new HostLink(new LocalRuntime(), directory);
-		const written = (await link.sentLog()).length;
-		const again = conversationWith({
-			host: hosted(link),
-			adapter: new ClaudeAdapter("boot-b"),
-		});
-		again.start();
-		await until(
-			again,
-			// The whole past read: what it shows is all of it (`restoring`).
-			(transcript) =>
-				transcript.entries.length === live.entries.length &&
-				!transcript.restoring,
-		);
-		expect(again.reading().transcript).toEqual(live);
-		expect(await link.sentLog()).toHaveLength(written);
-		await again.stop();
+		await readsBackSame(directory, profile, live);
 	}, 30_000);
 });

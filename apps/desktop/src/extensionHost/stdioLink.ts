@@ -24,20 +24,13 @@ import {
 } from "../ipc/frames.js";
 import type { RpcChannel, RpcMessage } from "../ipc/extensionHost.js";
 import { failureText } from "../model/failure.js";
-
-interface LinkEnd {
-  onMessage: ((message: unknown) => void) | undefined;
-  onClose: (() => void) | undefined;
-  /** Messages that came before `listen`: a port's queue, as a real port's is. */
-  readonly early: unknown[];
-  open: boolean;
-}
+import { ChannelEnd } from "./channelEnd.js";
 
 export class StdioLink {
   readonly #write: (bytes: Uint8Array) => void;
   readonly #fault: (reason: string) => void;
   readonly #reader = new LinkFrameReader();
-  readonly #ends = new Map<number, LinkEnd>();
+  readonly #ends = new Map<number, ChannelEnd>();
   #over = false;
 
   /**
@@ -52,12 +45,7 @@ export class StdioLink {
     this.#write = write;
     this.#fault = fault;
     for (const port of ports) {
-      this.#ends.set(port, {
-        onMessage: undefined,
-        onClose: undefined,
-        early: [],
-        open: true,
-      });
+      this.#ends.set(port, new ChannelEnd());
     }
   }
 
@@ -73,18 +61,12 @@ export class StdioLink {
         this.#write(encodeLinkFrame({ port, message }));
       },
       listen: (onMessage, onClose) => {
-        end.onMessage = onMessage;
-        end.onClose = onClose;
-        if (!end.open) {
-          onClose();
-          return;
-        }
-        for (const message of end.early.splice(0)) onMessage(message);
+        end.listen(onMessage, onClose);
       },
       close: () => {
         if (!end.open) return;
         if (!this.#over) this.#write(encodeLinkFrame({ port, end: true }));
-        this.#closed(end);
+        end.closed();
       },
     };
   }
@@ -109,14 +91,8 @@ export class StdioLink {
         );
         return;
       }
-      if (!end.open) continue;
-      if ("end" in frame) {
-        this.#closed(end);
-      } else if (end.onMessage === undefined) {
-        end.early.push(frame.message);
-      } else {
-        end.onMessage(frame.message);
-      }
+      if ("end" in frame) end.closed();
+      else end.received(frame.message);
     }
   }
 
@@ -128,7 +104,7 @@ export class StdioLink {
     if (this.#over) return;
     const pending = this.#reader.pendingBytes;
     this.#over = true;
-    for (const end of this.#ends.values()) this.#closed(end);
+    for (const end of this.#ends.values()) end.closed();
     if (pending > 0) {
       this.#fault(
         `stdin ended inside a frame (${String(pending)} bytes of it had come)`,
@@ -138,14 +114,7 @@ export class StdioLink {
 
   #broken(reason: string): void {
     this.#over = true;
-    for (const end of this.#ends.values()) this.#closed(end);
+    for (const end of this.#ends.values()) end.closed();
     this.#fault(reason);
-  }
-
-  #closed(end: LinkEnd): void {
-    if (!end.open) return;
-    end.open = false;
-    end.early.length = 0;
-    end.onClose?.();
   }
 }

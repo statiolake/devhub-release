@@ -15,3 +15,19 @@ export function onDocumentGone(
 	page.on("render-process-gone", gone);
 	page.once("destroyed", gone);
 }
+
+/**
+ * For what main holds page by page: called with a page each time something is
+ * held for it, `goneOf(page)` is heard from the first time on
+ * (`onDocumentGone`), once however often that is.
+ */
+export function documentsHeld(
+	goneOf: (page: WebContents) => () => void,
+): (page: WebContents) => void {
+	const heard = new WeakSet<WebContents>();
+	return (page) => {
+		if (heard.has(page)) return;
+		heard.add(page);
+		onDocumentGone(page, goneOf(page));
+	};
+}

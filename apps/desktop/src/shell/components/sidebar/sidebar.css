@@ -80,7 +80,7 @@
 /*
  * A workspace on its way out: greyed, inert, and visibly working.
  *
- * The grey is the same 0.55 an Agent being closed wears, because they are the same
+ * The grey is the same (`--dim`) an Agent being closed wears, because they are the same
  * statement — this row is busy ending and there is nothing to do to it. The
  * inertness is real and not a look: `closing` is a state the model refuses
  * operations in, and `pointer-events: none` is only what keeps a pointer from
@@ -137,7 +137,7 @@
 @keyframes row-exit {
   0% {
     max-height: 6rem;
-    opacity: 0.55;
+    opacity: var(--dim);
   }
   100% {
     max-height: calc((1 - var(--motion-travel)) * 6rem);

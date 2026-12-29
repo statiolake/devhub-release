@@ -23,6 +23,7 @@
  *   found, DevHub cannot tell, so it is not sent again and the log says so.
  */
 
+import { contextText } from "../../model/modelContext.js";
 import { timeLength } from "../../model/amounts.js";
 import { AGENT_ENDED } from "../../model/failureCatalogue.js";
 import { commandTitle } from "../../model/commands.js";
@@ -43,11 +44,13 @@ import {
 	type GroupStep,
 	handleOf,
 	GROUP_IS_EMPTY,
+	NOT_A_MEMBER,
 } from "../../model/group.js";
 import {
 	type Transcript,
 	isTold,
 	type PendingId,
+	originOf,
 } from "../../model/conversation.js";
 import { readBack } from "../../model/agentReading.js";
 import { turnReadable, turnWordsAfter, noAnswer } from "../../model/turns.js";
@@ -57,6 +60,7 @@ import type { GroupStore } from "./groupStore.js";
 import type { GroupWire } from "../../ipc/group.js";
 import type { Agent } from "../../model/agent.js";
 import { agentAtWork } from "../../model/agentStatus.js";
+import type { GroupChatPages } from "../shell/groupChatPages.js";
 
 export interface GroupPorts {
 	/** The open Agents. */
@@ -82,7 +86,7 @@ export interface GroupPorts {
 	/** Something failed, for the person's notice. */
 	readonly failed: (said: Wording) => void;
 	/** The group of `workspaceId` moved: its page is told. */
-	readonly changed: (workspaceId: WorkspaceId) => void;
+	readonly changed: GroupChatPages["publish"];
 	/** `[agents] group_budget`: a new group's control starts there. */
 	readonly budget: () => number;
 	/** The draw of an order with no mention: in [0, 1). */
@@ -112,7 +116,7 @@ const NOT_THE_ORCHESTRATORS =
 	"Orchestrator のエージェント (Orchestrator とそのワークスペースのエージェント、管理下のエージェント) はグループに入れません。";
 
 /** Why `show_group` opens no group on the Orchestrator's row, and where one is opened. */
-export const NO_GROUP_ON_THE_ORCHESTRATORS_ROW = `Orchestrator の行ではグループチャットを開けません: ${NOT_THE_ORCHESTRATORS}サイドバーでほかのワークスペースの行を右クリックして「${commandTitle("show_group")}」を選ぶか、そのワークスペースを選んでから「${commandTitle("show_group")}」を実行してください。`;
+export const NO_GROUP_ON_THE_ORCHESTRATORS_ROW = `Orchestrator の行ではグループを開けません: ${NOT_THE_ORCHESTRATORS}サイドバーでほかのワークスペースの行を右クリックして「${commandTitle("show_group")}」を選ぶか、そのワークスペースを選んでから「${commandTitle("show_group")}」を実行してください。`;
 
 /** Why an agent cannot join a group; undefined: it can. */
 function joinRefusal(agent: Agent, orchestrators: boolean): string | undefined {
@@ -210,7 +214,8 @@ export class GroupService {
 		const agent = this.ports.agents().find((one) => one.id === floor.agentId);
 		const state = this.state(workspaceId);
 		const member = state.members.find((one) => one.agentId === floor.agentId);
-		const context = agent?.reading.contextKey;
+		const now = agent?.reading.modelContext;
+		const context = now === undefined ? undefined : contextText(now);
 		const rules =
 			member?.rulesIn === undefined || member.rulesIn !== context
 				? { workspace: this.ports.workspaceName(workspaceId) ?? workspaceId }
@@ -339,6 +344,8 @@ export class GroupService {
 		if (agent === undefined) return;
 		const restored = this.#restored.has(workspaceId);
 		if (!restored && floor.stage === "queued") return;
+		// Not `agentAtTurn`: what a turn left running in the background is that
+		// too, and holds no floor.
 		const busy =
 			agent.status === "working" || agent.status === "waiting" || agent.sending;
 		if (!restored && floor.stage === "written") {
@@ -401,7 +408,7 @@ export class GroupService {
 			// its CLI refused it.
 			if (
 				transcript.sending.some((one) => one.origin === "group") ||
-				transcript.pending.some((one) => one.devhub?.origin === "group")
+				transcript.pending.some((one) => originOf(one) === "group")
 			)
 				return;
 			if (restored) {
@@ -579,10 +586,7 @@ export class GroupService {
 	ask(callerId: AgentId | undefined, handles: readonly string[]): string {
 		const workspaceId =
 			callerId === undefined ? undefined : this.groupOf(callerId);
-		if (workspaceId === undefined)
-			throw new GroupRefused(
-				"you are not a member of a group: only a group's members hand the floor over (the person adds agents on a Workspace's グループ tab).",
-			);
+		if (workspaceId === undefined) throw new GroupRefused(NOT_A_MEMBER);
 		return this.#step(workspaceId, { kind: "ask", by: callerId, handles })
 			.answer!;
 	}
@@ -600,7 +604,7 @@ export class GroupService {
 		const group = this.groupOf(callerId);
 		if (group === undefined || this.groupOf(targetId) !== group)
 			return undefined;
-		return "you and that agent are members of one group chat: talk to it through the group. Your turn's final text is your 発言 to everyone; hand it the floor with `devhub --tell group ask <handle>` during your group turn. `agent read` and `agent wait` stay allowed.";
+		return "そのエージェントとは同じグループのメンバーなので、話すのはグループを通してください。何も送っていません。グループの番の最後のテキストが、全員への発言になります。返事が要るなら、番の中で `devhub --tell group ask <handle>` で指名してください。`agent read` と `agent wait` は使えます。";
 	}
 
 	/** The page's (and `group show`'s) account of the group. */

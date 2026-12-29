@@ -8,9 +8,13 @@ import { busyMarks } from "../components/busyMarks";
 import { lineTo } from "../../model/cutText";
 import { useState, type ReactElement } from "react";
 import type { EscalationWire } from "../../ipc/orchestratorBoard";
-import { escalationAnswers, YES_REPLY } from "../../model/escalationKinds";
+import {
+  escalationAnswers,
+  recommendedReply,
+  YES_REPLY,
+} from "../../model/escalationKinds";
 import { BusyGlyph } from "../components/BusyGlyph";
-import { Answers } from "../components/shell/Answers";
+import { AnswerRow } from "../components/shell/Answers";
 import { failureWords } from "../failure";
 import type { SpecialAction } from "./OrchestratorReport";
 import { recommendedWords } from "../../model/screener";
@@ -20,11 +24,17 @@ function yesLabel(text: string): string {
   return lineTo(text, 40);
 }
 
-/** The answers `question` offers, by role, from the one definition. */
-function answersOf(question: EscalationWire | undefined) {
-  return question?.state === "open"
-    ? escalationAnswers(question)
-    : { default: undefined, alternatives: [] };
+/** The options `question` offers, the answer it goes on with (`goesOn`) first, from the one definition. */
+function optionsOf(question: EscalationWire | undefined): {
+  readonly goesOn: string | undefined;
+  readonly options: readonly string[];
+} {
+  if (question?.state !== "open") return { goesOn: undefined, options: [] };
+  const { default: goesOn, alternatives } = escalationAnswers(question);
+  return {
+    goesOn,
+    options: [...(goesOn === undefined ? [] : [goesOn]), ...alternatives],
+  };
 }
 
 /** How many answers are offered over the field, an extension's entries not among them. */
@@ -32,8 +42,7 @@ export function quickReplyCount(
   question: EscalationWire | undefined,
   actions: readonly SpecialAction[],
 ): number {
-  const { default: goesOn, alternatives } = answersOf(question);
-  return (goesOn === undefined ? 0 : 1) + alternatives.length + actions.length;
+  return optionsOf(question).options.length + actions.length;
 }
 
 export function QuickReplies({
@@ -61,24 +70,19 @@ export function QuickReplies({
   const [acting, setActing] = useState<string>();
   // "Yes" takes the recommendation: its option, or a quick reply of its own.
   const recommended = question?.recommendation;
-  // Its answers by role, from the one definition (`escalationAnswers`).
-  const answers = answersOf(question);
-  const options = [
-    ...(answers.default === undefined ? [] : [answers.default]),
-    ...answers.alternatives,
-  ];
-  const choices = options.length + actions.length;
+  const takesIt = question && recommendedReply(question);
+  const { goesOn, options } = optionsOf(question);
+  const choices = quickReplyCount(question, actions);
   const optionButtons =
     question === undefined
       ? []
       : options.map((option) => {
-          const isRecommended =
-            option === YES_REPLY || option === recommended?.option;
+          const isRecommended = option === takesIt;
           const why = isRecommended
             ? recommendedWords(recommended?.text ?? "")
             : undefined;
           return {
-            goesOn: option === answers.default,
+            goesOn: option === goesOn,
             button: (
               <button
                 key={option}
@@ -138,7 +142,7 @@ export function QuickReplies({
     </button>
   ));
   return (
-    <Answers
+    <AnswerRow
       className="orchestrator-options"
       aria-label={choices > 0 ? "クイック返信" : undefined}
       data-empty={choices + entries.length === 0 || undefined}

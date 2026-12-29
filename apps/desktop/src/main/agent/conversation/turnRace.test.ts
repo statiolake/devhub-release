@@ -17,7 +17,8 @@ import type { Transcript, TurnEndEntry } from "../../../model/conversation.js";
 import { assistantLine, echo, init, result } from "./claude/adapter.testKit.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import { wireTurn, MAIN, ready } from "./codex/adapter.testKit.js";
-import { AcpAdapter } from "./acp/adapter.js";
+import { aSend } from "./commands.testKit.js";
+import { acpAdapter } from "./acp/adapter.testKit.js";
 
 const WORDS = "the words";
 
@@ -40,12 +41,9 @@ function claude(): Race {
 	return {
 		transcript: () => adapter.transcript,
 		write: () => {
-			for (const line of adapter.encode({
-				kind: "send",
-				text: WORDS,
-				images: [],
-				origin: "orchestrator",
-			})) {
+			for (const line of adapter.encode(
+				aSend(WORDS, { origin: "orchestrator" }),
+			)) {
 				uuid = (JSON.parse(line) as { uuid: string }).uuid;
 				adapter.sent(line);
 			}
@@ -81,12 +79,7 @@ function codex(): Race {
 	return {
 		transcript: () => harness.transcript,
 		write: () => {
-			harness.command({
-				kind: "send",
-				text: WORDS,
-				images: [],
-				origin: "orchestrator",
-			});
+			harness.command(aSend(WORDS, { origin: "orchestrator" }));
 			call = harness.lastWrite() as typeof call;
 		},
 		ownTurnBegins: () => {
@@ -127,12 +120,7 @@ function codex(): Race {
  * update outside any, and its end is the answer to the prompt that began it.
  */
 function acp(kind: "acp" | "opencode"): Race {
-	const adapter = new AcpAdapter({
-		clientVersion: "0.1.0",
-		cwd: "/home/user/project",
-		resumeSessionId: undefined,
-		kind,
-	});
+	const adapter = acpAdapter(kind);
 	const captured = recordedLines(
 		readFileSync(
 			new URL("./opencode/fixtures/turn.capture.ndjson", import.meta.url),
@@ -166,12 +154,7 @@ function acp(kind: "acp" | "opencode"): Race {
 	return {
 		transcript: () => adapter.transcript,
 		write: () => {
-			const [line] = adapter.encode({
-				kind: "send",
-				text: WORDS,
-				images: [],
-				origin: "orchestrator",
-			});
+			const [line] = adapter.encode(aSend(WORDS, { origin: "orchestrator" }));
 			prompt = (JSON.parse(line!) as { id: number }).id;
 			adapter.sent(line!);
 		},
@@ -281,12 +264,7 @@ describe("words Claude takes into a turn it had begun by itself", () => {
 describe("words written as Codex had begun a turn by itself", () => {
 	function written() {
 		const harness = ready();
-		harness.command({
-			kind: "send",
-			text: WORDS,
-			images: [],
-			origin: "orchestrator",
-		});
+		harness.command(aSend(WORDS, { origin: "orchestrator" }));
 		const { id, params } = harness.lastWrite() as {
 			id: number;
 			params: { clientUserMessageId: string };

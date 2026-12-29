@@ -11,7 +11,7 @@
  * on the machine's wake, as it is to them.
  */
 
-import type { Clock } from "../../model/clock.js";
+import type { OrchestratorServicePorts } from "./orchestratorService.js";
 
 /** How often the network is looked at while it is away. */
 export const AWAY_LOOK_MS = 2_000;
@@ -19,14 +19,10 @@ export const AWAY_LOOK_MS = 2_000;
 /** How long after the network is back what fails is not counted: what was asked before it went ends within it. */
 export const SETTLING_MS = 60_000;
 
-export interface NetworkWatchPorts {
-	/** Whether this computer has a network now. */
-	readonly online: () => boolean;
-	readonly now: () => number;
-	readonly after: Clock["after"];
+export interface NetworkWatchPorts
+	extends Pick<OrchestratorServicePorts, "online" | "now" | "after" | "log"> {
 	/** It went, came back, or the machine woke: read again by the caller, not in this call. */
 	readonly changed: () => void;
-	readonly log: (line: string) => void;
 }
 
 export class NetworkWatch {

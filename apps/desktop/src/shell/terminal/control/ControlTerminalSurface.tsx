@@ -16,7 +16,8 @@ import "../terminal.css";
 import "./control.css";
 import { useColorScheme } from "../../appearance";
 import { Failure, Waiting } from "../../components/shell/SurfaceState";
-import { terminalCellFont } from "../../grid/cellFont";
+import { useSameShape } from "../../useSameShape";
+import { cellFontOf } from "../../grid/cellFont";
 import { activePalette, terminalSurfaceStyle } from "../theme";
 import { createTerminalClient } from "../client";
 import { BackToEnd } from "../../components/BackToEnd";
@@ -178,20 +179,8 @@ export function ControlTerminalSurface({
     controllerRef.current?.colors(colors);
   }, [colors]);
 
-  const fontFamily = appearance?.terminalFontFamily;
-  const fontSize = appearance?.terminalFontSize;
-  const lineHeight = appearance?.terminalLineHeight;
-  const thicken = appearance?.terminalFontThicken;
-  const cellFont = useMemo(
-    () =>
-      terminalCellFont({
-        terminalFontFamily: fontFamily,
-        terminalFontSize: fontSize,
-        terminalLineHeight: lineHeight,
-        terminalFontThicken: thicken,
-      }),
-    [fontFamily, fontSize, lineHeight, thicken],
-  );
+  // The same object until one of its values moves.
+  const cellFont = useSameShape(cellFontOf(appearance));
   useEffect(() => {
     controllerRef.current?.font(cellFont);
   }, [cellFont]);
@@ -267,7 +256,7 @@ export function ControlTerminalSurface({
             primary: {
               label: commandTitle("restart_terminals"),
               run: () => {
-                void boundClient.restart();
+                controllerRef.current?.restart();
                 controllerRef.current?.focus();
               },
             },

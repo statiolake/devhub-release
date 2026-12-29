@@ -27,7 +27,7 @@ describe("the MCP servers", () => {
 		readonly method: string;
 		readonly params?: unknown;
 	} {
-		return harness.lastWrite() as never;
+		return harness.lastWrite() as ReturnType<typeof lastCall>;
 	}
 
 	it("asks for them with the documented mcpServerStatus/list, for the thread, following every page", () => {

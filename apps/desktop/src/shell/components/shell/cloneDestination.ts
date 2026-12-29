@@ -2,10 +2,9 @@
  * Where a clone goes: the rows the question is asked with.
  *
  * Two places ask it — the picker's "Clone Project…" sheet and the Issue
- * assignment wizard — and they used to ask it two different ways: one had a
- * text field, the other had a picker with nothing in it. They are the same
- * question, so the rows are built once, here, and both draw the same list in
- * the same order with the same escape hatch at the bottom of it.
+ * assignment wizard. They are the same question, so the rows are built once,
+ * here, and both draw the same list in the same order with the same escape
+ * hatch at the bottom of it.
  *
  * The candidates are the parents of everything the workspace sources find, and
  * they are derived rather than configured for a reason worth stating: the
@@ -28,6 +27,11 @@ import { typedIn } from "../../../model/projects";
  */
 const CLONE_INTO_TYPED = "devhub:clone-into-typed";
 
+interface CloneRow extends PickerItem {
+  /** The folder it clones into; undefined: the one typed. */
+  readonly parent: string | undefined;
+}
+
 /** Where a clone of `name` would land under `parent`, as a row's second line. */
 function landing(parent: string, name: string | undefined): string {
   return name === undefined
@@ -47,19 +51,21 @@ function landing(parent: string, name: string | undefined): string {
 function cloneParentItems(
   parents: readonly string[],
   repositoryName: string | undefined,
-): readonly PickerItem[] {
+): readonly CloneRow[] {
   return parents.map((parent) => ({
     id: parent,
+    parent,
     label: parent,
-    searchText: parent,
+    names: [parent],
     detail: landing(parent, repositoryName),
   }));
 }
 
 /** The typed-path row, described in terms of what was typed. */
-function cloneTypedItem(repositoryName: string | undefined): PickerItem {
+function cloneTypedItem(repositoryName: string | undefined): CloneRow {
   return {
     id: CLONE_INTO_TYPED,
+    parent: undefined,
     // Not offered until the field has something in it: with an empty field
     // this row can only fail, and a pinned row leads the list.
     needsQuery: true,
@@ -94,6 +100,6 @@ export function cloneParentList(
 }
 
 /** The folder a row of that list stands for: its own, or the one typed. */
-export function cloneParentOf({ id, query }: PickerChoice): string {
-  return id === CLONE_INTO_TYPED ? query : id;
+export function cloneParentOf({ row, query }: PickerChoice<CloneRow>): string {
+  return row.parent ?? query;
 }

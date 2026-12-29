@@ -7,6 +7,9 @@
  * question's own to say (`askGit`, `git.ts`).
  */
 
+import { OBJECT_ID } from "../../model/objectId.js";
+import type { WorktreeOnBranch } from "../../model/worktrees.js";
+import { readableShellWord } from "../../model/shellQuote.js";
 import { isLinkedWorktree } from "../runtime/worktreeMount.js";
 import { numberTyped } from "../../model/numberTyped.js";
 import type { Branch } from "../../model/branch.js";
@@ -15,6 +18,7 @@ import {
 	notAsAsked,
 	readCheckoutAnswer,
 	readTopAnswer,
+	type WorkTreePlace,
 	TOP_ARGUMENTS,
 } from "./folderInGit.js";
 import {
@@ -35,11 +39,14 @@ import {
 } from "../../model/failure.js";
 import {
 	type GitCommand,
+	gitBytes,
 	runGit,
 	askGit,
 	askGitWhole,
 	saysNoRepository,
 	mayBeCut,
+	gitIn,
+	type GitIn,
 } from "./git.js";
 import type {
 	GitChanges,
@@ -49,9 +56,15 @@ import type {
 import { saidLines } from "../../model/cutText.js";
 
 const BRANCHES = "refs/heads/";
+const REMOTE_BRANCHES = "refs/remotes/";
+/** What `for-each-ref` lists every branch by, the clone's own and its remotes'. */
+const EVERY_BRANCH = [BRANCHES, REMOTE_BRANCHES];
 
 /** A local branch by its whole name: a tag of the same name is never taken for it. */
 export const branchRef = (branch: string): string => `${BRANCHES}${branch}`;
+/** `branch` as the clone last saw it on `remote`. */
+const remoteRef = (remote: string, branch: string): string =>
+	`${REMOTE_BRANCHES}${remote}/${branch}`;
 
 /** The local branch `ref` is; undefined for a ref of another kind. */
 const branchOfRef = (ref: string): string | undefined =>
@@ -168,9 +181,8 @@ export async function readBranch(
 	cancel?: CancellationToken,
 ): Promise<string | undefined> {
 	const branch = await askGit(
-		command,
+		gitIn(command, directory),
 		["branch", "--show-current"],
-		directory,
 		cancel,
 	);
 	return branch === undefined || branch.length === 0 ? undefined : branch;
@@ -203,50 +215,55 @@ const STATUS = [
  * deliberately different from "clean". Nothing destructive is offered on a
  * maybe.
  */
-export async function readDirty(
-	command: GitCommand,
-	directory: string,
-): Promise<boolean | undefined> {
-	return readChanges(command, directory).then(
+export async function readDirty(git: GitIn): Promise<boolean | undefined> {
+	return readChanges(git).then(
 		(changes) => changes.length > 0,
 		() => undefined,
 	);
 }
 
+/** A change of a checkout as `git status --porcelain` says it. */
+export interface GitChangeLine {
+	/** Its line, as git wrote it: two letters, then the path. */
+	readonly said: string;
+	readonly path: string;
+}
+
 /**
  * What is changed in this checkout and not committed, untracked files
- * included: a line of `git status --porcelain` each, its two letters first. A
+ * included. A
  * git that does not answer is thrown.
  */
 export async function readChanges(
-	command: GitCommand,
-	directory: string,
-): Promise<readonly string[]> {
-	const status = await runGit(command, [...STATUS, "--porcelain"], {
-		cwd: directory,
+	git: GitIn,
+): Promise<readonly GitChangeLine[]> {
+	const status = await runGit(git, [...STATUS, "--porcelain"], {
+		cwd: git.folder,
 	});
-	return status.split("\n").filter((line) => line.trim().length > 0);
+	return status
+		.split("\n")
+		.filter((line) => line.trim().length > 0)
+		.map((line) => ({ said: line.trimEnd(), path: line.slice(3) }));
 }
 
 /** More changed files than this are not listed: what shows them could show nothing of it. */
 const MAX_CHANGED_FILES = 20_000;
 
 /**
- * What is changed in the checkout `directory` is in, file by file; nothing:
+ * What is changed in the checkout `git.folder` is in, file by file; nothing:
  * it is in no repository. A git that does not answer is thrown, and so are
  * more changes than are read (`GIT_LIMITS` cuts an answer without a word,
  * and part of a list would say of the rest that it is unchanged).
  */
 export async function readGitChanges(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 ): Promise<GitChanges | undefined> {
-	const where = await standing(command, directory, IN_WORK_TREE);
+	const where = await standing(git, IN_WORK_TREE);
 	if (where === undefined) return undefined;
 	const status = await runGit(
-		command,
+		git,
 		[...STATUS, "--porcelain=v2", "--branch", "-z"],
-		{ cwd: directory },
+		{ cwd: git.folder },
 	);
 	const tooMany = () =>
 		workspaceFailure(
@@ -255,14 +272,17 @@ export async function readGitChanges(
 	if (mayBeCut(status)) throw tooMany();
 	const changes = parseGitChanges(status);
 	if (changes.files.length > MAX_CHANGED_FILES) throw tooMany();
-	return { top: topOf(directory, where), ...changes };
+	return { top: topOf(git.folder, where), ...changes };
 }
 
 /**
- * The checkout's root as `directory` is spelt: git answers with real paths,
+ * The checkout's root as `git.folder` is spelt: git answers with real paths,
  * and what is shown knows the Workspace's folder by its own.
  */
-function topOf(directory: string, where: WorkTreeTop): string {
+function topOf(
+	directory: string,
+	where: Pick<WorkTreePlace, "prefix" | "toplevel">,
+): string {
 	const prefix = where.prefix.replace(/\/$/u, "");
 	if (prefix === "") return directory;
 	return directory.endsWith(`/${prefix}`)
@@ -270,19 +290,16 @@ function topOf(directory: string, where: WorkTreeTop): string {
 		: where.toplevel;
 }
 
-type WorkTreeTop = NonNullable<ReturnType<typeof readTopAnswer>>;
-
 const IN_WORK_TREE = { asks: TOP_ARGUMENTS, read: readTopAnswer };
 const IN_REPOSITORY = { asks: CHECKOUT_ARGUMENTS, read: readCheckoutAnswer };
 
 /**
- * Where `directory` stands in git (`folderInGit.ts`), or nothing when it is in
+ * Where `git.folder` stands in git (`folderInGit.ts`), or nothing when it is in
  * no repository. An answer that does not read is thrown, as every other
  * failure.
  */
 async function standing<Place>(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	{
 		asks,
 		read,
@@ -292,10 +309,10 @@ async function standing<Place>(
 	},
 	cancel?: CancellationToken,
 ): Promise<Place | undefined> {
-	const output = await askGitWhole(command, asks, directory, cancel);
+	const output = await askGitWhole(git, asks, cancel);
 	if (output === undefined) return undefined;
 	const place = read(output);
-	if (place === undefined) throw notAsAsked(output, command.runtime, directory);
+	if (place === undefined) throw notAsAsked(output, git.runtime, git.folder);
 	return place;
 }
 
@@ -352,29 +369,34 @@ function indexed(blob: string): { readonly index?: string } {
 	return isNoObject(blob) ? {} : { index: blob };
 }
 
+/** A file as the index has it: its blob, and that one's bytes where they were read. */
+export interface IndexedFile {
+	readonly blob: string;
+	readonly bytes?: Uint8Array;
+}
+
 /**
- * The blob the index has of the file `path`, and what is in it as text;
+ * The blob the index has of the file `path`, and what is in it;
  * nothing: git does not follow the file, or a merge left it in conflict.
- * `known` is the blob whose text the caller has: it is not read again.
+ * `known` is the blob whose bytes the caller has: it is not read again.
  */
 export async function readIndexed(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	path: string,
 	known?: string,
-): Promise<{ readonly blob: string; readonly text?: string } | undefined> {
+): Promise<IndexedFile | undefined> {
 	const listed = await runGit(
-		command,
+		git,
 		["--literal-pathspecs", "ls-files", "--stage", "-z", "--", path],
-		{ cwd: directory },
+		{ cwd: git.folder },
 	);
 	const blob = /^\d+ ([0-9a-f]+) 0\t/u.exec(listed)?.[1];
 	if (blob === undefined) return undefined;
 	if (blob === known) return { blob };
 	return {
 		blob,
-		text: await runGit(command, ["cat-file", "blob", blob], {
-			cwd: directory,
+		bytes: await gitBytes(git, ["cat-file", "blob", blob], {
+			cwd: git.folder,
 		}),
 	};
 }
@@ -384,18 +406,17 @@ export async function readIndexed(
  * or git could not say within `timeoutMs`.
  */
 export async function readCommit(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	name: string,
 	timeoutMs?: number,
 ): Promise<string | undefined> {
 	const said = await runGit(
-		command,
+		git,
 		["rev-parse", "--verify", "--quiet", `${name}^{commit}`],
-		{ cwd: directory, ...(timeoutMs === undefined ? {} : { timeoutMs }) },
+		{ cwd: git.folder, ...(timeoutMs === undefined ? {} : { timeoutMs }) },
 	).catch(() => "");
 	const commit = said.trim();
-	return /^[0-9a-f]{40,64}$/iu.test(commit) ? commit : undefined;
+	return OBJECT_ID.test(commit) ? commit : undefined;
 }
 
 /**
@@ -428,15 +449,11 @@ export async function readAhead(
 	// with its pull request, never fetched) is `gone` — so any failure left
 	// is git not working here, and is thrown.
 	const ref = branchRef(branch);
-	const lines = await askGit(
-		command,
-		[
-			"for-each-ref",
-			"--format=%(refname)%09%(upstream)%09%(upstream:track,nobracket)",
-			ref,
-		],
-		directory,
-	);
+	const lines = await askGit(gitIn(command, directory), [
+		"for-each-ref",
+		"--format=%(refname)%09%(upstream)%09%(upstream:track,nobracket)",
+		ref,
+	]);
 	if (lines === undefined) return undefined;
 	// The pattern takes `refs/heads/<branch>/…` too: only the branch itself.
 	const current = lines
@@ -456,13 +473,10 @@ export async function readAhead(
  * worktree names them, so they go with it, and git removes a clean one
  * without a word of it. On a branch there are none: the branch has them.
  */
-export async function commitsOnNoBranch(
-	command: GitCommand,
-	worktree: string,
-): Promise<number> {
-	if ((await readBranch(command, worktree)) !== undefined) return 0;
+export async function commitsOnNoBranch(git: GitIn): Promise<number> {
+	if ((await readBranch(git, git.folder)) !== undefined) return 0;
 	const count = await runGit(
-		command,
+		git,
 		[
 			"rev-list",
 			"--count",
@@ -472,14 +486,19 @@ export async function commitsOnNoBranch(
 			"--tags",
 			"--remotes",
 		],
-		{ cwd: worktree },
+		{ cwd: git.folder },
 	);
 	const commits = numberTyped(count);
 	if (!Number.isInteger(commits))
 		throw workspaceFailure(
-			`${worktree} のコミットがブランチに残っているか確かめられませんでした (git rev-list --count の答え: ${count.trim()})。`,
+			`${git.folder} のコミットがブランチに残っているか確かめられませんでした (git rev-list --count の答え: ${count.trim()})。`,
 		);
 	return commits;
+}
+
+/** The command that gives the commits no branch has in `root` one. */
+export function branchCommand(root: string): string {
+	return `git -C ${readableShellWord(root)} branch <ブランチ名>`;
 }
 
 /** Why DevHub locks the worktrees it creates. */
@@ -496,12 +515,12 @@ export const ORCHESTRATOR_LOCK_REASON = `${WORKTREE_LOCK_REASON}; made for the o
 
 /** Whether DevHub made worktree `worktree` for the orchestrator's side. */
 export async function madeForOrchestrator(
-	command: GitCommand,
-	mainWorktree: string,
+	git: GitIn,
 	worktree: string,
 ): Promise<boolean> {
-	return (await listWorktrees(command, mainWorktree)).some(
-		(record) => record.path === worktree && record.forOrchestrator === true,
+	return (await listWorktrees(git)).some(
+		(record) =>
+			record.path === worktree && record.lock === ORCHESTRATOR_LOCK_REASON,
 	);
 }
 
@@ -515,45 +534,30 @@ export async function readRepository(
 	/** Abandons the reads below, and kills whichever git is in flight. */
 	cancel?: CancellationToken,
 ): Promise<RepositoryFacts | undefined> {
-	const records = await readCheckouts(command, directory, cancel);
+	const git = gitIn(command, directory);
+	const records = await readCheckouts(git, cancel);
 	if (records === undefined) return undefined;
 	const mainWorktree = records[0]?.path;
 	if (mainWorktree === undefined) return undefined;
-	// Which record describes the directory that was asked about — the main
-	// worktree for the repository itself, one of the others for a worktree of
-	// it. Whether *that* checkout has a commit is the question; the main
-	// worktree's answer would be the wrong one for a worktree beside it.
-	const here =
-		records.find((record) => record.path === directory) ?? records[0];
-	const unborn = here?.unborn ?? false;
-
 	// Where this checkout starts, which is not where DevHub was asked to look:
 	// the workspace may be any directory inside it.
-	const where = await standing(command, directory, IN_WORK_TREE, cancel);
+	const where = await standing(git, IN_WORK_TREE, cancel);
 	if (where === undefined) return undefined;
 	const worktree = where.toplevel;
+	// Whether this checkout has a commit: the main worktree's answer would be
+	// the wrong one for a worktree beside it.
+	const unborn =
+		records.find((record) => record.path === worktree)?.unborn ?? false;
 
 	const branch = await readBranch(command, directory, cancel);
-	const remotes = await remoteNames(command, directory, cancel);
-	const remote = await remoteNamed(
-		command,
-		directory,
-		remotes,
-		"origin",
-		cancel,
-	);
-	const upstream = await remoteNamed(
-		command,
-		directory,
-		remotes,
-		"upstream",
-		cancel,
-	);
-	const defaultBranch = await originDefault(command, directory, cancel);
+	const remotes = await remoteNames(git, cancel);
+	const remote = await remoteNamed(git, remotes, "origin", cancel);
+	const upstream = await remoteNamed(git, remotes, "upstream", cancel);
+	const defaultBranch = await originDefault(git, cancel);
 	const pushBranch =
 		branch === undefined
 			? undefined
-			: await remoteBranchOf(command, directory, branch, defaultBranch, cancel);
+			: await remoteBranchOf(git, branch, defaultBranch, cancel);
 	return {
 		defaultBranch,
 		worktrees: records,
@@ -568,18 +572,17 @@ export async function readRepository(
 }
 
 /**
- * Everywhere the repository `directory` is in is checked out, or nothing when
+ * Everywhere the repository `git.folder` is in is checked out, or nothing when
  * it is in none. The first is always the main worktree, which is the one
  * every worktree path in DevHub is measured from.
  *
  * One git, where `readRepository` runs one for each fact it gives.
  */
 export async function readCheckouts(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	cancel?: CancellationToken,
 ): Promise<readonly ListedWorktree[] | undefined> {
-	const output = await askGit(command, WORKTREE_LIST, directory, cancel);
+	const output = await askGit(git, WORKTREE_LIST, cancel);
 	return output === undefined ? undefined : parseWorktrees(output);
 }
 
@@ -593,63 +596,52 @@ export async function readCheckouts(
  * nowhere instead of failing, so a failure here is git's and is thrown.
  */
 export async function originDefault(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	cancel?: CancellationToken,
 ): Promise<string | undefined> {
 	const head = await askGit(
-		command,
-		["for-each-ref", "--format=%(symref)", "refs/remotes/origin/HEAD"],
-		directory,
+		git,
+		["for-each-ref", "--format=%(symref)", remoteRef("origin", "HEAD")],
 		cancel,
 	);
 	return trimRemote("origin", head);
 }
 
-/** Which repository `directory`'s `origin` is, or nothing when it has none DevHub can name. */
+/** Which repository `git.folder`'s `origin` is, or nothing when it has none DevHub can name. */
 export async function readOrigin(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	cancel?: CancellationToken,
 ): Promise<RemoteIdentity | undefined> {
-	return remoteNamed(
-		command,
-		directory,
-		await remoteNames(command, directory, cancel),
-		"origin",
-		cancel,
-	);
+	return remoteNamed(git, await remoteNames(git, cancel), "origin", cancel);
 }
 
 /**
- * The directory every checkout of `directory`'s clone shares (its common git
+ * The directory every checkout of `git.folder`'s clone shares (its common git
  * directory), with its machine: the name the clone's turns are taken under
  * (`repositoryTurns.ts`). Nothing when it is not a repository.
  */
 export async function commonDirectory(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	cancel?: CancellationToken,
 ): Promise<string | undefined> {
-	const where = await standing(command, directory, IN_REPOSITORY, cancel);
-	return where && `${command.runtime.id} ${where.commonDir}`;
+	const where = await standing(git, IN_REPOSITORY, cancel);
+	return where && `${git.runtime.id} ${where.commonDir}`;
 }
 
 /**
- * `step`, run in a turn of the repository `directory` is in, kept going past a
+ * `step`, run in a turn of the repository `git.folder` is in, kept going past a
  * git outside DevHub that is writing there too (`pastOutsiders`).
  */
 export function despiteOutsiders<T>(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	step: () => Promise<T>,
 	cancel?: CancellationToken,
 	waits?: OutsideWait["waits"],
 ): Promise<T> {
 	return pastOutsiders(step, {
-		runtime: command.runtime,
+		runtime: git.runtime,
 		checkouts: async () =>
-			(await listWorktrees(command, directory)).map((record) => record.path),
+			(await listWorktrees(git)).map((record) => record.path),
 		...(cancel === undefined ? {} : { cancel }),
 		...(waits === undefined ? {} : { waits }),
 	});
@@ -677,7 +669,7 @@ export type CheckoutAnswer =
 	| { readonly kind: "unknown"; readonly reason: string };
 
 /**
- * Is `directory` a clone's main checkout? The one question every caller that
+ * Is `git.folder` a clone's main checkout? The one question every caller that
  * decides by it asks (`agent new --branch`/`--worktree-name`), on the
  * folder's own machine and at the moment it matters — never read off the
  * Sidebar's last status round, whose failure (a loaded host's timeout) leaves
@@ -690,8 +682,7 @@ export type CheckoutAnswer =
  * on any machine (`LOCAL_TIMEOUT_MS`).
  */
 export async function readCheckout(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	cancel?: CancellationToken,
 ): Promise<CheckoutAnswer> {
 	let output: string;
@@ -699,8 +690,8 @@ export async function readCheckout(
 		// One git for all of it: at the top (an empty prefix, whatever
 		// symlinks the path was spelled with), and the checkout's own git
 		// directory the repository's common one.
-		output = await runGit(command, CHECKOUT_ARGUMENTS, {
-			cwd: directory,
+		output = await runGit(git, CHECKOUT_ARGUMENTS, {
+			cwd: git.folder,
 			...(cancel === undefined ? {} : { cancel }),
 		});
 	} catch (error: unknown) {
@@ -717,14 +708,14 @@ export async function readCheckout(
 	if (place === undefined)
 		return {
 			kind: "unknown",
-			reason: failureText(notAsAsked(output, command.runtime, directory)),
+			reason: failureText(notAsAsked(output, git.runtime, git.folder)),
 		};
 	if (place.bare) return { kind: "not", why: "bare" };
 	if (place.prefix !== "") return { kind: "not", why: "subfolder" };
 	if (isLinkedWorktree(place)) return { kind: "not", why: "worktree" };
 	let remotes: readonly string[];
 	try {
-		remotes = await remoteNames(command, directory, cancel);
+		remotes = await remoteNames(git, cancel);
 	} catch (error: unknown) {
 		if (isCancellation(error)) throw error;
 		return { kind: "unknown", reason: failureText(error) };
@@ -748,21 +739,19 @@ export async function readCheckout(
  * a branch anybody has.
  */
 async function remoteBranchOf(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	branch: string,
 	/** `origin`'s default branch, when the clone knows it. */
 	trunk: string | undefined,
 	cancel?: CancellationToken,
 ): Promise<string | undefined> {
 	const line = await askGit(
-		command,
+		git,
 		[
 			"for-each-ref",
 			"--format=%(push:remotename)%09%(push)%09%(upstream:remotename)%09%(upstream)",
 			branchRef(branch),
 		],
-		directory,
 		cancel,
 	);
 	// A branch that is not there lists nothing; it does not fail.
@@ -837,7 +826,7 @@ function trimRemote(
 	ref: string | undefined,
 ): string | undefined {
 	if (!remote || !ref) return undefined;
-	const prefix = `refs/remotes/${remote}/`;
+	const prefix = remoteRef(remote, "");
 	// A ref that does not start with its own remote is git telling us something
 	// we do not understand, and answering the tail of it anyway would put a name
 	// nobody has into a pull request search.
@@ -855,8 +844,7 @@ function trimRemote(
  * twice, which is what a repository with no remotes is.
  */
 async function remoteNamed(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	/** The clone's remotes (`remoteNames`), read once by the caller. */
 	remotes: readonly string[],
 	name: string,
@@ -865,12 +853,7 @@ async function remoteNamed(
 	// Looked for in the list first: asking `get-url` of a remote that is not
 	// there fails, and that failure could not be told from git's own.
 	if (!remotes.includes(name)) return undefined;
-	const url = await askGit(
-		command,
-		["remote", "get-url", name],
-		directory,
-		cancel,
-	);
+	const url = await askGit(git, ["remote", "get-url", name], cancel);
 	if (url === undefined || url.length === 0) return undefined;
 	try {
 		return remoteIdentity(url);
@@ -883,10 +866,8 @@ async function remoteNamed(
 	}
 }
 
-export interface ListedWorktree {
-	readonly path: string;
-	/** The branch checked out in it, short form, or nothing when detached. */
-	readonly branch: string | undefined;
+/** A worktree as git lists it: on no branch when its HEAD is detached. */
+export interface ListedWorktree extends WorktreeOnBranch {
 	/**
 	 * The branch is checked out but has no commit yet.
 	 *
@@ -897,16 +878,16 @@ export interface ListedWorktree {
 	 * asking `rev-parse HEAD` and reading the fatal it answers with.
 	 */
 	readonly unborn: boolean;
-	/** Locked (`git worktree lock`): prune and remove leave it alone. */
-	readonly locked: boolean;
 	/**
-	 * A `git worktree add` is still making it: git locks it with this reason of
-	 * its own until its files are there.
+	 * Why it is locked (`git worktree lock`: prune and remove leave it alone),
+	 * `""` for no reason given; undefined when it is not. DevHub's own is
+	 * `WORKTREE_LOCK_REASON`, or begins with it.
 	 */
-	readonly beingMade?: true;
-	/** Made for the orchestrator's side (`ORCHESTRATOR_LOCK_REASON`). */
-	readonly forOrchestrator?: true;
+	readonly lock: string | undefined;
 }
+
+/** The lock of one a `git worktree add` is still making: git's own reason, until its files are there. */
+export const BEING_MADE = "initializing";
 
 /** What `parseWorktrees` reads. */
 const WORKTREE_LIST = ["worktree", "list", "--porcelain"];
@@ -917,25 +898,19 @@ export function parseWorktrees(output: string): readonly ListedWorktree[] {
 	let path: string | undefined;
 	let branch: string | undefined;
 	let unborn = false;
-	let locked = false;
-	let beingMade = false;
-	let forOrchestrator = false;
+	let lock: string | undefined;
 	const flush = () => {
 		if (path !== undefined)
 			records.push({
 				path,
-				branch,
+				...(branch === undefined ? {} : { branch }),
 				unborn,
-				locked,
-				...(beingMade ? { beingMade } : {}),
-				...(forOrchestrator ? { forOrchestrator } : {}),
+				lock,
 			});
 		path = undefined;
 		branch = undefined;
 		unborn = false;
-		locked = false;
-		beingMade = false;
-		forOrchestrator = false;
+		lock = undefined;
 	};
 	for (const line of output.split("\n")) {
 		if (line.startsWith("worktree ")) {
@@ -947,9 +922,7 @@ export function parseWorktrees(output: string): readonly ListedWorktree[] {
 			const ref = line.slice("branch ".length).trim();
 			branch = branchOfRef(ref) ?? ref;
 		} else if (line === "locked" || line.startsWith("locked ")) {
-			locked = true;
-			beingMade = line === "locked initializing";
-			forOrchestrator = line === `locked ${ORCHESTRATOR_LOCK_REASON}`;
+			lock = line.slice("locked ".length);
 		}
 	}
 	flush();
@@ -958,20 +931,19 @@ export function parseWorktrees(output: string): readonly ListedWorktree[] {
 
 /** The repository's checkouts, as git lists them now. */
 export async function listWorktrees(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	cancel?: CancellationToken,
 ): Promise<readonly ListedWorktree[]> {
 	return parseWorktrees(
-		await runGit(command, WORKTREE_LIST, {
-			cwd: directory,
+		await runGit(git, WORKTREE_LIST, {
+			cwd: git.folder,
 			cancel,
 		}),
 	);
 }
 
 /**
- * Every branch of the repository `directory` is in, newest commit first:
+ * Every branch of the repository `git.folder` is in, newest commit first:
  * the local ones, and the remote-tracking ones no local branch has the name
  * of yet, each named once — and where each one is checked out.
  *
@@ -980,24 +952,22 @@ export async function listWorktrees(
  * remotes with the same branch, `origin`'s is the one offered.
  */
 export async function listBranchCandidates(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	cancel?: CancellationToken,
 ): Promise<readonly Branch[]> {
 	const [refs, worktrees, remotes] = await Promise.all([
 		runGit(
-			command,
+			git,
 			[
 				"for-each-ref",
 				"--sort=-committerdate",
 				"--format=%(committerdate:unix)%09%(refname)",
-				"refs/heads",
-				"refs/remotes",
+				...EVERY_BRANCH,
 			],
-			{ cwd: directory, cancel },
+			{ cwd: git.folder, cancel },
 		),
-		listWorktrees(command, directory, cancel),
-		remoteNames(command, directory, cancel),
+		listWorktrees(git, cancel),
+		remoteNames(git, cancel),
 	]);
 	return branchCandidates(refs, worktrees, remotes);
 }
@@ -1033,8 +1003,8 @@ export function branchCandidates(
 			});
 			continue;
 		}
-		if (!ref.startsWith("refs/remotes/")) continue;
-		const rest = ref.slice("refs/remotes/".length);
+		if (!ref.startsWith(REMOTE_BRANCHES)) continue;
+		const rest = ref.slice(REMOTE_BRANCHES.length);
 		const owner = byLength.find((each) => rest.startsWith(`${each}/`));
 		if (owner === undefined) continue;
 		const name = rest.slice(owner.length + 1);
@@ -1082,33 +1052,29 @@ export interface BranchWhereabouts {
  * than the pattern anybody would write.
  */
 export async function findBranch(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	branch: string,
 	/** The clone's remotes, when the caller has read them. */
 	remotes?: readonly string[],
 ): Promise<BranchWhereabouts | undefined> {
 	const local = branchRef(branch);
-	const refs = await branchRefs(command, directory);
+	const refs = await branchRefs(git);
 	if (refs.has(local)) return { kind: "local", ref: local };
-	for (const remote of remotes ?? (await remoteNames(command, directory))) {
-		const ref = `refs/remotes/${remote}/${branch}`;
+	for (const remote of remotes ?? (await remoteNames(git))) {
+		const ref = remoteRef(remote, branch);
 		if (refs.has(ref)) return { kind: "remote", ref };
 	}
 	return undefined;
 }
 
 /** Every branch ref of the clone, its own and its remotes'. */
-async function branchRefs(
-	command: GitCommand,
-	directory: string,
-): Promise<ReadonlySet<string>> {
+async function branchRefs(git: GitIn): Promise<ReadonlySet<string>> {
 	return new Set(
 		saidLines(
 			await runGit(
-				command,
-				["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"],
-				{ cwd: directory },
+				git,
+				["for-each-ref", "--format=%(refname)", ...EVERY_BRANCH],
+				{ cwd: git.folder },
 			),
 		),
 	);
@@ -1116,11 +1082,10 @@ async function branchRefs(
 
 /** The remotes this clone has, in git's order. */
 export async function remoteNames(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	cancel?: CancellationToken,
 ): Promise<readonly string[]> {
-	const output = await askGit(command, ["remote"], directory, cancel);
+	const output = await askGit(git, ["remote"], cancel);
 	return saidLines(output ?? "");
 }
 
@@ -1133,15 +1098,14 @@ export async function remoteNames(
  * that assigns work is not the place to change somebody's remotes.
  */
 export async function remoteForRepository(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	owner: string,
 	repository: string,
 ): Promise<string | undefined> {
 	const wanted = gitHubRemote({ owner, repository });
-	const remotes = await remoteNames(command, directory);
+	const remotes = await remoteNames(git);
 	for (const name of remotes) {
-		const found = await remoteNamed(command, directory, remotes, name);
+		const found = await remoteNamed(git, remotes, name);
 		if (found === wanted) return name;
 	}
 	return undefined;
@@ -1155,11 +1119,9 @@ export async function remoteForRepository(
  * for it" is that the work already has a folder and this is which one.
  */
 export async function worktreeForBranch(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	branch: string,
 ): Promise<string | undefined> {
-	return (await listWorktrees(command, directory)).find(
-		(record) => record.branch === branch,
-	)?.path;
+	return (await listWorktrees(git)).find((record) => record.branch === branch)
+		?.path;
 }

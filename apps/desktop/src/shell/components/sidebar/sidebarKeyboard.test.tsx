@@ -26,6 +26,7 @@ import {
 } from "../../../ipc/appShell.testKit";
 import { installRoleKeys } from "../../accessibility/roleKeys";
 import { mount } from "./mount.testKit";
+import { sidebarBridge } from "./mount.testKit.js";
 
 // As the page's document has them.
 installRoleKeys(document);
@@ -34,8 +35,7 @@ installRoleKeys(document);
 let listeners: (() => void)[] = [];
 const focusSurface = vi.fn(() => Promise.resolve());
 
-window.devhub = {
-  openModal: vi.fn(() => Promise.resolve("")),
+window.devhub = sidebarBridge({
   focusSurface,
   onFocusSidebar: (listener: () => void) => {
     listeners.push(listener);
@@ -43,15 +43,7 @@ window.devhub = {
       listeners = listeners.filter((one) => one !== listener);
     };
   },
-  // The Sidebar asks main for its tooltips now rather than drawing them
-  // (`RowTooltip.tsx`), so every render of it reaches these three.
-  onSidebarArea: () => () => undefined,
-  onPromptCaches: () => () => undefined,
-  onChordKeys: () => () => undefined,
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
-} as unknown as typeof window.devhub;
+});
 
 function focusSidebar(): void {
   act(() => {

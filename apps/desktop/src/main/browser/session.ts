@@ -18,6 +18,8 @@
  * - **The user agent** is Chromium's own, without `Electron/…`.
  */
 
+import { siteHost } from "../../model/browserAddress.js";
+import { hasControlCharacter } from "../../model/controlCharacters.js";
 import { COPY_PERMISSION } from "../shell/defaultPermissions.js";
 import { onOneLine } from "../../model/cutText.js";
 import { isTaken } from "../whereReally.js";
@@ -33,6 +35,7 @@ import {
 } from "../../model/sitePermissions.js";
 import { electron } from "../electron.js";
 import { refuseFiles } from "./localFiles.js";
+import type { PageQuestions } from "./pageQuestions.js";
 
 // Downloading is a site's permission (`DOWNLOAD_PERMISSION`): asked of the
 // person in the pane (`PageQuestions.askPermission`)
@@ -103,17 +106,13 @@ function permissionNames(
  */
 export function handlePermissions(
 	session: Electron.Session,
-	ask: (
-		contents: Electron.WebContents,
-		permissions: readonly string[],
-		origin: string,
-	) => Promise<boolean>,
+	ask: BrowserSessionHooks["askPermission"],
 	said: (
 		contents: Electron.WebContents | null,
 		permission: string,
 		origin: string,
 	) => boolean | undefined,
-	outside: (contents: Electron.WebContents, url: string) => void,
+	outside: BrowserSessionHooks["outside"],
 ): void {
 	session.setPermissionRequestHandler(
 		(contents, permission, callback, details) => {
@@ -171,11 +170,7 @@ export interface BrowserSessionHooks {
 	/** What the person said for this site before, if they said it for good. */
 	rememberedPermission(origin: string, permission: string): boolean | undefined;
 	/** What they said of the page `contents` shows, until it is left. */
-	heldPermission(
-		contents: Electron.WebContents,
-		permission: string,
-		origin: string,
-	): boolean | undefined;
+	readonly heldPermission: PageQuestions["heldPermission"];
 	/**
 	 * A page of `contents` goes to another app by a road Chromium would have
 	 * launched it on: asked of the person as every such link is
@@ -203,7 +198,7 @@ export function downloadSite(
 export function downloadRefusal(site: string | undefined): string {
 	return site === undefined
 		? "マスターがこのダウンロードを許可しなかった"
-		: `マスターが ${new URL(site).host} からのダウンロードを許可しなかった`;
+		: `マスターが ${siteHost(site)} からのダウンロードを許可しなかった`;
 }
 
 /** How a download that is saved is followed: told once the person answered. */
@@ -276,6 +271,7 @@ export function saveDownloads(
 			return;
 		}
 		const path = uniquePath(folder, downloadName(item));
+		const release = promise(path);
 		const refusal = downloadRefusal(
 			downloadSite(contents.getURL(), item.getURL()),
 		);
@@ -287,6 +283,7 @@ export function saveDownloads(
 		}
 		if (allowed === true) {
 			item.setSavePath(path);
+			item.once("done", release);
 			hooks.started(contents, item, path);
 			return;
 		}
@@ -294,6 +291,7 @@ export function saveDownloads(
 		item.setSavePath(asked);
 		if (allowed === false) {
 			item.cancel();
+			release();
 			hooks.started(contents, item, path, refusal);
 			return;
 		}
@@ -310,11 +308,14 @@ export function saveDownloads(
 				return undefined;
 			} catch (failure: unknown) {
 				return `${path} に保存できなかった (${asked} にある): ${failureText(failure)}`;
+			} finally {
+				release();
 			}
 		};
 		let unnamed: string | undefined;
 		item.once("done", (_done, state) => {
 			ended = state;
+			if (state !== "completed") release();
 			if (said && state === "completed") unnamed = named();
 			if (unnamed !== undefined) answered(unnamed);
 		});
@@ -323,6 +324,7 @@ export function saveDownloads(
 			if (ended === undefined) item.cancel();
 			// Saved before the answer came: a no leaves nothing behind.
 			else if (ended === "completed") rmSync(asked, { force: true });
+			release();
 			answered(why);
 		};
 		allowed.then(
@@ -387,15 +389,52 @@ export function originOf(url: string): string {
 	}
 }
 
-/** A path in `directory` for `name` that nothing has yet: `name (2).ext`, … */
+/**
+ * The paths downloads under way are to have, of every profile: none of them
+ * need be on disk yet, and two files of one name that come at once are two
+ * files. By their name in one case, as a Mac's disk tells names apart.
+ */
+const promised = new Set<string>();
+const promisedAs = (path: string): string => path.normalize().toLowerCase();
+
+/** `path` is a download's until the function this returns is called. */
+function promise(path: string): () => void {
+	promised.add(promisedAs(path));
+	return () => {
+		promised.delete(promisedAs(path));
+	};
+}
+
+/**
+ * The most of a page's name for a file that is kept, in bytes: a disk takes
+ * 255 for one name (86 letters of Japanese are more), and ` (2)` may follow.
+ */
+const NAME_BYTES = 240;
+
+/** `text`, its end off where it is over `most` bytes, no character cut in two. */
+function cutBytes(text: string, most: number): string {
+	const chars = [...text];
+	let bytes = Buffer.byteLength(text);
+	while (bytes > most) bytes -= Buffer.byteLength(chars.pop() ?? "");
+	return chars.join("");
+}
+
+/** A path in `directory` for `name` that nothing has yet and no download under way is to have: `name (2).ext`, … */
 export function uniquePath(directory: string, name: string): string {
 	const safe =
-		[...basename(name)].filter((char) => char.charCodeAt(0) >= 32).join("") ||
+		[...basename(name)].filter((char) => !hasControlCharacter(char)).join("") ||
 		"download";
-	const extension = extname(safe);
-	const stem = safe.slice(0, safe.length - extension.length);
-	let candidate = join(directory, safe);
-	for (let index = 2; isTaken(candidate); index += 1) {
+	const extension = cutBytes(extname(safe), NAME_BYTES / 2);
+	const stem = cutBytes(
+		safe.slice(0, safe.length - extname(safe).length),
+		NAME_BYTES - Buffer.byteLength(extension),
+	);
+	let candidate = join(directory, `${stem}${extension}`);
+	for (
+		let index = 2;
+		isTaken(candidate) || promised.has(promisedAs(candidate));
+		index += 1
+	) {
 		candidate = join(directory, `${stem} (${String(index)})${extension}`);
 	}
 	return candidate;

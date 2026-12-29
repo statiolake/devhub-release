@@ -12,6 +12,7 @@ import {
 	type BrowserContainer,
 	keeps,
 } from "../../model/browserContainer.js";
+import type { BrowserProfiles } from "./browserProfiles.js";
 
 /** A profile tabs are made in: the session, and the partition that names it. */
 export interface BrowserProfile {
@@ -28,7 +29,7 @@ export interface TabContainersPorts {
 	 * The profile of the local folder at real path `root`, which serves
 	 * `file:` inside it and nothing else (`localFiles.ts`).
 	 */
-	localProfile(root: string): BrowserProfile;
+	readonly localProfile: BrowserProfiles["folder"];
 }
 
 export class TabContainers {

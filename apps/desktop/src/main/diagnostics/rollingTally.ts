@@ -30,6 +30,7 @@
  * no map that outlives what it was counting.
  */
 import { ringPlace } from "../../model/ringPlace.js";
+import { isWhole } from "../../model/wholeNumber.js";
 
 const DEFAULT_BUCKETS = 60;
 
@@ -52,7 +53,7 @@ export class RollingTally {
 		buckets: number = DEFAULT_BUCKETS,
 		clock: () => number = Date.now,
 	) {
-		if (!Number.isInteger(buckets) || buckets < 1) {
+		if (!isWhole(buckets, 1)) {
 			throw new Error("a rolling tally needs at least one bucket");
 		}
 		if (!(windowMs > 0)) {

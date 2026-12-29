@@ -19,7 +19,7 @@ import { chosenLabel, fieldValue, typedIn, type FormState } from "./formModel";
 import { PAGE_INPUT } from "./List";
 import { mayTakeFocus } from "../../../shell/window/keyboard";
 import { windowBlurred } from "./windowBlurred";
-import type { ExtensionPage, NodeViewProps } from "./surface";
+import type { NodeViewProps } from "./surface";
 
 export function FormView({
   page,
@@ -58,9 +58,7 @@ function FieldRow({
   index,
   form,
   current,
-}: {
-  readonly page: ExtensionPage;
-  readonly region: string;
+}: Pick<NodeViewProps<unknown>, "page" | "region"> & {
   readonly field: FormField;
   readonly index: number;
   readonly form: FormState;

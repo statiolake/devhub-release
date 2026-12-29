@@ -5,6 +5,7 @@
  * asked about once. `resolve` answers for one folder, `null` for no file.
  */
 import { isHomeOrAbsolutePath } from "./homePath.js";
+import { isAbsolutePath } from "./pathNames.js";
 
 export async function resolveInFolders(
   resolve: (
@@ -17,7 +18,7 @@ export async function resolveInFolders(
 ): Promise<readonly (string | null)[]> {
   const found = [...(await resolve(cwd, paths))];
   for (const base of bases) {
-    if (base === cwd || !base.startsWith("/")) continue;
+    if (base === cwd || !isAbsolutePath(base)) continue;
     const missing = paths.flatMap((path, index) =>
       found[index] === null && !isHomeOrAbsolutePath(path) ? [index] : [],
     );

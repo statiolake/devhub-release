@@ -117,6 +117,20 @@ describe("the Node build a host is given", () => {
 		);
 	});
 
+	it("never calls the host this machine: the delivery names it", () => {
+		for (const [architecture, said] of [
+			["x64", "glibc 2.12\n"],
+			["arm64", SAID.ubuntu1804],
+			["x64", SAID.alpine312],
+			["x64", SAID.nothing],
+		] as const) {
+			const none = build(architecture, said);
+			expect(none.kind === "unavailable" && none.reason.shown).toMatch(
+				/^(?!.*このマシン).*Node\.js/u,
+			);
+		}
+	});
+
 	it("names an architecture DevHub carries nothing for, for the delivery to refuse", () => {
 		expect(build("riscv64", SAID.debian12)).toMatchObject({
 			platform: "linux-riscv64",

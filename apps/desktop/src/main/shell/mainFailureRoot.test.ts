@@ -27,14 +27,14 @@ function processWithListeners() {
 		listenerCount(event: string) {
 			return listeners.get(event)?.size ?? 0;
 		},
-		on: ((event: string, listener: (reason: unknown) => void) => {
+		on: (event: string, listener: (reason: unknown) => void) => {
 			const set = listeners.get(event) ?? new Set();
 			set.add(listener);
 			listeners.set(event, set);
-		}) as unknown as NodeJS.Process["on"],
-		off: ((event: string, listener: (reason: unknown) => void) => {
+		},
+		off: (event: string, listener: (reason: unknown) => void) => {
 			listeners.get(event)?.delete(listener);
-		}) as unknown as NodeJS.Process["off"],
+		},
 	};
 }
 

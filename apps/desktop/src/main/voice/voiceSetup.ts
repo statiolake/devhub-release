@@ -21,6 +21,7 @@
  * asks it through `ask` (the modal layer of the main window).
  */
 
+import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
 import { Listeners } from "../../model/listeners.js";
 import { join } from "node:path";
 
@@ -28,6 +29,7 @@ import type { VoiceConsentWire, VoiceTurnedOn } from "../../ipc/voice.js";
 import {
 	NO_RECOGNISER,
 	voiceStatusOf,
+	type VoiceModel,
 	type VoiceModelId,
 	type VoiceStanding,
 	type VoiceModelState,
@@ -40,22 +42,26 @@ import {
 	isAbort,
 	removeModel as realRemove,
 	type DownloadOptions,
-	type ModelFetcher,
 } from "./modelDownload.js";
 import { hostOf, modelIsReady, type VoiceModelPin } from "./voiceModels.js";
 import { errorWire, failureLine, failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
 
-/** `[voice]` as main reads and writes it. */
-export interface VoiceSettings {
-	readonly enabled: boolean;
-	readonly model: VoiceModelId;
-}
+/** A model as the person is told of it: what of its pin says what it is and where it is from. */
+const factsOf = (pin: VoiceModelPin): Omit<VoiceModel, "state"> => ({
+	id: pin.id,
+	label: pin.label,
+	file: pin.file,
+	size: pin.size,
+	host: hostOf(pin),
+});
 
-export interface VoiceSetupDeps {
+/** `[voice]` as main reads and writes it. */
+export type VoiceSettings = Pick<VoiceStanding, "enabled" | "model">;
+
+export interface VoiceSetupDeps
+	extends Pick<DownloadOptions, "directory" | "fetch"> {
 	readonly pins: readonly VoiceModelPin[];
-	/** `<userData>/devhub/whisper`. */
-	readonly directory: string;
 	/** The same, as it is shown (`~` for the home directory). */
 	readonly displayDirectory: string;
 	/** Whether the recogniser's programs are in this build. */
@@ -69,7 +75,6 @@ export interface VoiceSetupDeps {
 	};
 	/** The confirmation, for `setUp`: `true` on ダウンロード. */
 	readonly ask: (consent: VoiceConsentWire) => Promise<boolean>;
-	readonly fetch: ModelFetcher;
 	/** For tests. */
 	readonly download?: (options: DownloadOptions) => Promise<string>;
 	readonly remove?: (directory: string, pin: VoiceModelPin) => Promise<void>;
@@ -88,6 +93,8 @@ export class VoiceSetup {
 				readonly model: VoiceModelId;
 				readonly controller: AbortController;
 				readonly done: Promise<void>;
+				/** It is being stopped, and is over once this has settled. */
+				stopping?: Promise<void>;
 		  }
 		| undefined;
 	/** The last percent said, so progress is said a hundred times, not a thousand. */
@@ -133,11 +140,7 @@ export class VoiceSetup {
 			model: settings.model,
 			directory: this.#deps.displayDirectory,
 			models: this.#deps.pins.map((pin) => ({
-				id: pin.id,
-				label: pin.label,
-				file: pin.file,
-				size: pin.size,
-				host: hostOf(pin),
+				...factsOf(pin),
 				state: this.#states.get(pin.id) ?? { kind: "absent" },
 			})),
 			...(override === undefined ? {} : { override }),
@@ -153,23 +156,24 @@ export class VoiceSetup {
 	 * and it is here. `undefined` is "refuse": `status` says why.
 	 */
 	modelPath(): string | undefined {
-		const settings = this.#deps.settings.read();
-		if (!this.#deps.recogniser || !settings.enabled) return undefined;
-		const pin = this.#pin(settings.model);
-		if (pin === undefined) return undefined;
-		const override = this.#deps.override(pin);
-		if (override !== undefined) return override;
-		return this.#states.get(pin.id)?.kind === "ready"
-			? join(this.#deps.directory, pin.file)
-			: undefined;
+		if (!this.status().available) return undefined;
+		const pin = this.#pin(this.#deps.settings.read().model);
+		return pin === undefined ? undefined : this.#fileOf(pin);
+	}
+
+	/** The file `pin`'s model is read from: the override's, or its own once it is here and checked. */
+	#fileOf(pin: VoiceModelPin): string | undefined {
+		return (
+			this.#deps.override(pin) ??
+			(this.#states.get(pin.id)?.kind === "ready"
+				? join(this.#deps.directory, pin.file)
+				: undefined)
+		);
 	}
 
 	/** Whether `model` needs downloading before it can be used. */
 	#needsDownload(pin: VoiceModelPin): boolean {
-		return (
-			this.#deps.override(pin) === undefined &&
-			this.#states.get(pin.id)?.kind !== "ready"
-		);
+		return this.#fileOf(pin) === undefined;
 	}
 
 	/** The settings, and the model they name; refused when there is none of that name. */
@@ -219,21 +223,22 @@ export class VoiceSetup {
 		} catch (error: unknown) {
 			throw settingsRefused(error);
 		}
-		// Another model's download is not wanted any more.
-		if (this.#running !== undefined && this.#running.model !== model)
-			await this.#stop(true);
-		if (this.#needsDownload(pin)) this.#start(pin);
-		else if (before.enabled !== true || before.model !== model) this.#changed();
+		// Another model's download is not wanted any more, and one of this
+		// model being stopped goes with what it had brought: the next begins
+		// once it is over. One under way is the one asked for.
+		if (
+			this.#running !== undefined &&
+			(this.#running.model !== model || this.#running.stopping !== undefined)
+		)
+			await this.#stop();
+		if (this.#startIfDue(pin)) return true;
+		if (before.enabled !== true || before.model !== model) this.#changed();
 		return true;
 	}
 
 	#consent(pin: VoiceModelPin): VoiceConsentWire {
 		return {
-			model: pin.id,
-			label: pin.label,
-			file: pin.file,
-			size: pin.size,
-			host: hostOf(pin),
+			...factsOf(pin),
 			directory: this.#deps.displayDirectory,
 		};
 	}
@@ -241,7 +246,7 @@ export class VoiceSetup {
 	/** Turn voice input off: any download stops, and the models go when asked. */
 	async disable(deleteModels: boolean): Promise<void> {
 		const settings = this.#deps.settings.read();
-		await this.#stop(true);
+		await this.#stop();
 		try {
 			if (settings.enabled) await this.#deps.settings.write({ enabled: false });
 		} catch (error: unknown) {
@@ -259,7 +264,7 @@ export class VoiceSetup {
 	async deleteModel(model: VoiceModelId): Promise<void> {
 		const pin = this.#pin(model);
 		if (pin === undefined) throw new Refusal(NO_SUCH_MODEL);
-		if (this.#running?.model === model) await this.#stop(true);
+		if (this.#running?.model === model) await this.#stop();
 		await this.#delete(pin);
 	}
 
@@ -281,8 +286,7 @@ export class VoiceSetup {
 		const { settings, pin } = this.#chosen();
 		if (!settings.enabled)
 			throw new Refusal("音声入力がオフです。先にオンにしてください。");
-		if (this.#running === undefined && this.#needsDownload(pin))
-			this.#start(pin);
+		this.#startIfDue(pin);
 	}
 
 	/** Stop the download and leave voice input off: the person changed their mind. */
@@ -302,7 +306,7 @@ export class VoiceSetup {
 			running !== undefined &&
 			(!settings.enabled || running.model !== settings.model)
 		) {
-			void this.#stop(true);
+			void this.#stop();
 		}
 		this.#changed();
 	}
@@ -312,19 +316,30 @@ export class VoiceSetup {
 		await this.#running?.done;
 	}
 
-	/** Stop the download; `discard` deletes what had arrived. */
-	async #stop(discard: boolean): Promise<void> {
+	/** Stop the download, and delete what had arrived: once, whoever else asks. */
+	#stop(): Promise<void> {
 		const running = this.#running;
-		if (running === undefined) return;
-		running.controller.abort();
-		await running.done;
-		const pin = this.#pin(running.model);
-		if (discard && pin !== undefined) {
-			await (this.#deps.remove ?? realRemove)(this.#deps.directory, pin).catch(
-				() => undefined,
-			);
+		if (running === undefined) return Promise.resolve();
+		running.stopping ??= (async () => {
+			running.controller.abort();
+			await running.done;
+			const pin = this.#pin(running.model);
+			if (pin !== undefined)
+				await (this.#deps.remove ?? realRemove)(
+					this.#deps.directory,
+					pin,
+				).catch(() => undefined);
+			this.#running = undefined;
 			this.#set(running.model, { kind: "absent" });
-		}
+		})();
+		return running.stopping;
+	}
+
+	/** Download `pin` if it is needed and nothing is being downloaded; whether it began. */
+	#startIfDue(pin: VoiceModelPin): boolean {
+		if (this.#running !== undefined || !this.#needsDownload(pin)) return false;
+		this.#start(pin);
+		return true;
 	}
 
 	#start(pin: VoiceModelPin): void {
@@ -332,6 +347,12 @@ export class VoiceSetup {
 		this.#lastPercent = -1;
 		this.#set(pin.id, { kind: "downloading", received: 0, total: undefined });
 		const download = this.#deps.download ?? realDownload;
+		// One being stopped is over when what it brought is gone (`#stop`).
+		const over = (): void => {
+			const running = this.#running;
+			if (running?.controller === controller && running.stopping === undefined)
+				this.#running = undefined;
+		};
 		const done = download({
 			pin,
 			directory: this.#deps.directory,
@@ -349,11 +370,11 @@ export class VoiceSetup {
 			},
 		}).then(
 			() => {
-				if (this.#running?.controller === controller) this.#running = undefined;
+				over();
 				this.#set(pin.id, { kind: "ready" });
 			},
 			(error: unknown) => {
-				if (this.#running?.controller === controller) this.#running = undefined;
+				over();
 				if (controller.signal.aborted || isAbort(error)) {
 					this.#set(pin.id, { kind: "absent" });
 					return;
@@ -370,8 +391,8 @@ export class VoiceSetup {
 
 function settingsRefused(error: unknown): Refusal {
 	return new Refusal(
-		`settings.toml was not written: ${failureText(error)}`,
-		`settings.toml に書けませんでした: ${failureLine(errorWire(error))}`,
+		`${SETTINGS_FILE_NAME} was not written: ${failureText(error)}`,
+		`${SETTINGS_FILE_NAME} に書けませんでした: ${failureLine(errorWire(error))}`,
 		{ cause: error },
 	);
 }

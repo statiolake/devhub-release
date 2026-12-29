@@ -5,6 +5,7 @@
  * are the test's own stand-ins.
  */
 
+import { coded } from "../../model/vimErrors";
 import { aPageId } from "../../model/ids.testKit";
 import { describe, expect, it } from "vitest";
 import { defineAction } from "../core/registry";
@@ -35,7 +36,9 @@ const fail = defineAction({
   id: "closeThisWindow",
   keys: ["<C-w>q"],
   run(ctx) {
-    ctx.session.apply(failed(ctx.session.state, "E37: 書き込まれていません"));
+    ctx.session.apply(
+      failed(ctx.session.state, coded("E37", "書き込まれていません")),
+    );
   },
 });
 
@@ -82,7 +85,8 @@ describe("session port", () => {
     const v = vim("a|b‖c", { entries, session: t.store });
     v.keys("<C-w>q");
     expect(v.engine.message).toEqual({
-      text: "E37: 書き込まれていません",
+      text: "書き込まれていません",
+      code: "E37",
       error: true,
     });
     expect(t.sent).toEqual([]);
@@ -94,7 +98,7 @@ describe("session port", () => {
     t.tabs = {
       tabs: [
         {
-          panes: [{ id: aPageId("%1"), of: "editor", page: "1", label: "a" }],
+          panes: [{ id: aPageId("%1"), of: "editor", page: 1, label: "a" }],
           focused: aPageId("%1"),
         },
       ],

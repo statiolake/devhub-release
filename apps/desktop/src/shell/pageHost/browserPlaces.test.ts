@@ -7,6 +7,7 @@
  * taken for that place, is drawn in it; each page side by side has its own.
  */
 
+import { hushed } from "../../model/console.testKit";
 import { HandFrames } from "../frames.testKit";
 import { nextMoment } from "../../model/waiting.testKit";
 import type { BrowserTabId } from "../../model/browserTabId";
@@ -25,6 +26,11 @@ import type { BrowserPlacesWire, BrowserStillWire } from "../../ipc/browser";
 import type { LayoutRect } from "../../model/geometry";
 import { BrowserPlaces, STILL_LINGER_MS } from "./browserPlaces";
 import { fakeOf } from "../../model/fake.testKit";
+
+const tabOf = (tab: number) => ({
+  workspaceId: aWorkspaceId("w"),
+  tab: aBrowserTabId(tab),
+});
 
 const LEFT: LayoutRect = { x: 0, y: 40, width: 400, height: 300 };
 const RIGHT: LayoutRect = { x: 410, y: 40, width: 400, height: 300 };
@@ -86,7 +92,7 @@ function setUp() {
   const shown: number[] = [];
   const places = new BrowserPlaces(layer, {
     bridge,
-    shown: (_workspaceId, tab) => shown.push(tab),
+    shown: ({ tab }) => shown.push(tab),
     floating: () => floating,
   });
   return {
@@ -121,7 +127,7 @@ describe("a page's place", () => {
     document.body.append(card);
     const slot = slotAt(LEFT);
     card.append(slot);
-    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slot);
+    one.places.slot(tabOf(1), slot);
     frames.run();
     expect(one.last()[0]?.radius).toBe(10);
   });
@@ -132,28 +138,22 @@ describe("a page that has not come yet", () => {
     const one = setUp();
     const slot = slotAt(LEFT);
     slot.setAttribute("data-awaited", "");
-    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slot);
+    one.places.slot(tabOf(1), slot);
     frames.run();
     expect(one.last()[0]?.show).toBe("live");
-    expect([
-      one.places.page(aWorkspaceId("w"), aBrowserTabId(1)).shown(),
-      one.shown,
-    ]).toEqual([false, []]);
+    expect([one.places.page(tabOf(1)).shown(), one.shown]).toEqual([false, []]);
     slot.removeAttribute("data-awaited");
     // The document's change is heard, and the pages laid at the next frame.
     await nextMoment();
     frames.run();
-    expect([
-      one.places.page(aWorkspaceId("w"), aBrowserTabId(1)).shown(),
-      one.shown,
-    ]).toEqual([true, [1]]);
+    expect([one.places.page(tabOf(1)).shown(), one.shown]).toEqual([true, [1]]);
   });
 });
 
 describe("a covered page", () => {
   it("is said covered at once, and its place is a plain surface before its still comes", () => {
     const one = setUp();
-    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slotAt(LEFT));
+    one.places.slot(tabOf(1), slotAt(LEFT));
     frames.run();
     expect(one.last()).toEqual([
       { workspaceId: "w", tab: 1, rect: LEFT, radius: 0, show: "live" },
@@ -171,7 +171,7 @@ describe("a covered page", () => {
 
   it("draws its still in its place, for the place it was taken for only", async () => {
     const one = setUp();
-    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slotAt(LEFT));
+    one.places.slot(tabOf(1), slotAt(LEFT));
     one.float(true);
     one.still(aBrowserTabId(1), RIGHT);
     await nextMoment();
@@ -188,7 +188,7 @@ describe("a covered page", () => {
       });
     const one = setUp();
     const slot = slotAt(LEFT);
-    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slot);
+    one.places.slot(tabOf(1), slot);
     one.float(true);
     one.still(aBrowserTabId(1), LEFT, "data:before");
     await nextMoment();
@@ -211,8 +211,8 @@ describe("a covered page", () => {
 
   it("has its own cover and still side by side", async () => {
     const one = setUp();
-    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slotAt(LEFT));
-    one.places.slot(aWorkspaceId("w"), aBrowserTabId(2), slotAt(RIGHT));
+    one.places.slot(tabOf(1), slotAt(LEFT));
+    one.places.slot(tabOf(2), slotAt(RIGHT));
     one.float(true);
     expect(one.last().map((page) => page.show)).toEqual(["covered", "covered"]);
     expect(one.covers()).toHaveLength(2);
@@ -226,26 +226,26 @@ describe("a covered page", () => {
   it("is a plain surface again after it left the screen and came back covered", async () => {
     const one = setUp();
     const slot = slotAt(LEFT);
-    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slot);
+    one.places.slot(tabOf(1), slot);
     one.float(true);
     one.still(aBrowserTabId(1), LEFT);
     await nextMoment();
-    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), undefined);
+    one.places.slot(tabOf(1), undefined);
     frames.run();
     expect(one.last()).toEqual([]);
     expect(one.covers()).toHaveLength(0);
-    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slot);
+    one.places.slot(tabOf(1), slot);
     frames.run();
     expect(one.last()[0]?.show).toBe("covered");
     expect(one.covers()[0]?.querySelector("img")).toBeNull();
   });
 
   it("says a still it could not draw, and stays the plain surface", async () => {
-    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const said = hushed("error");
     HTMLImageElement.prototype.decode = () =>
       Promise.reject(new Error("bad picture"));
     const one = setUp();
-    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slotAt(LEFT));
+    one.places.slot(tabOf(1), slotAt(LEFT));
     one.float(true);
     one.still(aBrowserTabId(1), LEFT);
     await nextMoment();
@@ -257,7 +257,7 @@ describe("a covered page", () => {
     // The timers only: the frames are this file's own.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const one = setUp();
-    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slotAt(LEFT));
+    one.places.slot(tabOf(1), slotAt(LEFT));
     one.float(true);
     one.float(false);
     expect(one.last()[0]?.show).toBe("live");

@@ -4,6 +4,7 @@
  * effects under way that a quit waits for.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { InvariantViolation } from "../../model/invariant.js";
 import { Refusal } from "../../model/refusal.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -17,13 +18,13 @@ import {
 	StaleCompletion,
 	operationId,
 	type OperationId,
-	type ProviderEvent,
 } from "../../model/intents.js";
 import { errorWireAt, NamedFailure } from "../../model/failure.js";
 import { quietNotices } from "./notices.testKit.js";
 import { Operations, type OperationsPorts } from "./operations.js";
 import type { SecretsWiring } from "./secretsWiring.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { scratchModel } from "../../model/workspaces.testKit.js";
 
 const LAUNCHED = agentId("550e8400-e29b-41d4-a716-4466554400a0");
 
@@ -70,8 +71,8 @@ function world(
 		refusal.of = failure;
 		operations.accept({
 			type: "state_persisted",
-			token: { operationId: begun },
-		} as unknown as ProviderEvent);
+			token: { operationId: begun!, generation: 1 },
+		});
 		return asked;
 	};
 	const effect = (kind: Effect["kind"]) => {
@@ -99,7 +100,7 @@ describe("an intent the model refuses on the spot", () => {
 		});
 
 	it("of DevHub's own is thrown to whoever goes on from it, or said once", () => {
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		const { operations, board } = refused();
 		expect(() => {
 			operations.apply({ type: "note_interaction" });
@@ -112,7 +113,7 @@ describe("an intent the model refuses on the spot", () => {
 	});
 
 	it("is a named failure to who waits, whatever it was and whenever it came", async () => {
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		const onTheSpot = refused(new InvariantViolation("no such operation"));
 		await expect(
 			onTheSpot.operations.dispatch({ type: "note_interaction" }),
@@ -172,7 +173,10 @@ describe("a round drained", () => {
 				return Promise.resolve();
 			},
 		});
-		const moved = { kind: "snapshot" } as unknown as CoordinatorEvent;
+		const moved: CoordinatorEvent = {
+			kind: "snapshot",
+			snapshot: scratchModel().snapshot(),
+		};
 		effect("persist_state");
 		emitted.push(moved, moved);
 		operations.apply({ type: "note_interaction" });
@@ -180,7 +184,7 @@ describe("a round drained", () => {
 	});
 
 	it("says an effect that fails once while it fails", async () => {
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		let fails = true;
 		const { operations, board, effect } = world({
 			perform: () =>
@@ -307,9 +311,7 @@ describe("the effects under way at the quit", () => {
 
 	it("are named when they outlast the wait, and left running", async () => {
 		vi.useFakeTimers();
-		const warned = vi
-			.spyOn(console, "warn")
-			.mockImplementation(() => undefined);
+		const warned = hushed("warn");
 		const { operations, effect } = world({
 			perform: () => new Promise(() => undefined),
 		});

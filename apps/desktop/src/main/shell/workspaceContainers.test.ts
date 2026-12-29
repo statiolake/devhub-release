@@ -28,6 +28,7 @@ import { quietNotices } from "./notices.testKit.js";
 import { questionsFor } from "../questions/questions.testKit.js";
 import { bothRead } from "../../model/refusal.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import { loneFolder } from "../../model/trust.testKit.js";
 
 const CONFIG = "/home/user/app/.devcontainer/devcontainer.json";
 const REF = { by: "devcontainer", configFile: CONFIG } as const;
@@ -36,6 +37,7 @@ const STARTED = "a".repeat(64);
 const dockerFor = vi.fn(async () => ({
 	machine: { names: {} },
 	machineShown: (particle: string) => `このマシン${particle}`,
+	containerShown: (name: string) => `このマシンのコンテナ ${name}`,
 }));
 const reopen = vi.fn<typeof reopenInContainer>();
 const shutdown = vi.fn<typeof applyShutdownAction>();
@@ -90,13 +92,8 @@ function world(
 		notices,
 		questions: asking.questions,
 		folderTrust: () => ({
-			trustOf: async (_runtime, _machine, folder) => ({
-				unit: {
-					kind: "folder",
-					machine: THIS_MACHINE,
-					path: folder,
-					reason: "not-a-repository",
-				},
+			trustOf: async (_runtime, folder) => ({
+				unit: loneFolder(folder),
 				realFolder: folder,
 				trusted: trust.trusted,
 			}),
@@ -347,7 +344,7 @@ describe("Scratch", () => {
 describe("a container DevHub started", () => {
 	const started = {
 		machine: THIS_MACHINE,
-		folder: "/home/user/app",
+		root: "/home/user/app",
 		ref: REF,
 		containerId: STARTED,
 	};

@@ -8,25 +8,11 @@ import {
 	parseItemList,
 	type OpRunResult,
 } from "./op.js";
+import { opAnswering } from "../resolver.testKit.js";
 
 const REF = secretRef("op://Private/GitHub/token") as OpRef;
 /** A test value: no secret. */
 const VALUE = "ghp-test-value-for-op";
-
-function source(
-	answer: (args: readonly string[]) => OpRunResult | Promise<OpRunResult>,
-	calls: string[][] = [],
-): OpSource {
-	return new OpSource({
-		program: () =>
-			Promise.resolve({ kind: "absolute_path", value: "/opt/op/bin/op" }),
-		run: (program, args) => {
-			expect(program).toBe("/opt/op/bin/op");
-			calls.push([...args]);
-			return Promise.resolve(answer(args));
-		},
-	});
-}
 
 async function refusal(run: Promise<unknown>): Promise<string> {
 	const failure = await run.then(
@@ -46,7 +32,7 @@ const failed = (stderr: string): OpRunResult => ({
 describe("1Password through op", () => {
 	it("reads a value from op read's stdout, the reference alone in its argv", async () => {
 		const calls: string[][] = [];
-		const op = source(() => ({ kind: "output", stdout: VALUE }), calls);
+		const op = opAnswering(() => ({ kind: "output", stdout: VALUE }), calls);
 		const value = await op.read(REF);
 		expect(value.reveal("program")).toBe(VALUE);
 		expect(`${value}`).not.toContain(VALUE);
@@ -54,7 +40,7 @@ describe("1Password through op", () => {
 	});
 
 	it("refuses an empty value, saying what to fix", async () => {
-		const op = source(() => ({ kind: "output", stdout: "" }));
+		const op = opAnswering(() => ({ kind: "output", stdout: "" }));
 		expect(await refusal(op.read(REF))).toContain("空");
 	});
 
@@ -90,14 +76,14 @@ describe("1Password through op", () => {
 	});
 
 	it("refuses an op that cannot be started as a missing one", async () => {
-		const op = source(() => ({ kind: "unstartable", reason: "EACCES" }));
+		const op = opAnswering(() => ({ kind: "unstartable", reason: "EACCES" }));
 		const said = await refusal(op.read(REF));
 		expect(said).toContain("EACCES");
 		expect(said).toContain("[runtimes] op");
 	});
 
 	it("refuses an op signed out or without the app integration, saying to unlock the app and turn it on", async () => {
-		const op = source(() =>
+		const op = opAnswering(() =>
 			failed(
 				"You are not currently signed in. Please run `op signin --help` for instructions",
 			),
@@ -111,7 +97,7 @@ describe("1Password through op", () => {
 	});
 
 	it("refuses an item not found, saying not to retry until it is fixed", async () => {
-		const op = source(() =>
+		const op = opAnswering(() =>
 			failed(
 				'could not read secret \'op://Private/GitHub/token\': could not get item Private/GitHub: "GitHub" isn\'t an item in the "Private" vault.',
 			),
@@ -122,7 +108,7 @@ describe("1Password through op", () => {
 	});
 
 	it("refuses an approval the person did not give in 1Password, saying not to repeat it", async () => {
-		const op = source(() =>
+		const op = opAnswering(() =>
 			failed("authorization prompt dismissed, please try again"),
 		);
 		const said = await refusal(op.read(REF));
@@ -131,7 +117,7 @@ describe("1Password through op", () => {
 	});
 
 	it("refuses when op cannot choose among several accounts, naming OP_ACCOUNT", async () => {
-		const op = source(() =>
+		const op = opAnswering(() =>
 			failed(
 				"multiple accounts found. Use the --account flag or set the OP_ACCOUNT environment variable",
 			),
@@ -140,12 +126,12 @@ describe("1Password through op", () => {
 	});
 
 	it("refuses an op that did not answer in time", async () => {
-		const op = source(() => ({ kind: "timeout" }));
+		const op = opAnswering(() => ({ kind: "timeout" }));
 		expect(await refusal(op.read(REF))).toContain("分以内に答えなかった");
 	});
 
 	it("quotes what op said when its words are not known", async () => {
-		const op = source(() => failed("something new went wrong"));
+		const op = opAnswering(() => failed("something new went wrong"));
 		const said = await refusal(op.read(REF));
 		expect(said).toContain("終了コード 1");
 		expect(said).toContain("something new went wrong");
@@ -153,7 +139,7 @@ describe("1Password through op", () => {
 
 	it("lists a vault's Login items without their passwords", async () => {
 		const calls: string[][] = [];
-		const op = source(
+		const op = opAnswering(
 			() => ({
 				kind: "output",
 				stdout: JSON.stringify([
@@ -174,7 +160,7 @@ describe("1Password through op", () => {
 				title: "Console",
 				user: "alice@example.com",
 				origins: ["https://console.example.com"],
-				tags: ["admin"],
+				hints: ["admin"],
 			},
 		]);
 		expect(calls).toEqual([
@@ -192,12 +178,15 @@ describe("1Password through op", () => {
 
 	it("reads an item's one-time code with op item get --otp, and says an item without one", async () => {
 		const calls: string[][] = [];
-		const op = source(() => ({ kind: "output", stdout: "123456\n" }), calls);
+		const op = opAnswering(
+			() => ({ kind: "output", stdout: "123456\n" }),
+			calls,
+		);
 		expect((await op.otp("Private", "itm1")).reveal("fill")).toBe("123456");
 		expect(calls).toEqual([
 			["item", "get", "itm1", "--vault=Private", "--otp"],
 		]);
-		const none = source(() =>
+		const none = opAnswering(() =>
 			failed('item "itm1" does not have a one-time password field'),
 		);
 		expect(await refusal(none.otp("Private", "itm1"))).toContain(
@@ -208,7 +197,7 @@ describe("1Password through op", () => {
 	it("runs one op at a time, so 1Password never asks twice at once", async () => {
 		let running = 0;
 		let most = 0;
-		const op = source(async () => {
+		const op = opAnswering(async () => {
 			running += 1;
 			most = Math.max(most, running);
 			await new Promise((resolve) => setTimeout(resolve, 5));
@@ -221,7 +210,7 @@ describe("1Password through op", () => {
 
 	it("goes on after a refused call", async () => {
 		let first = true;
-		const op = source(() => {
+		const op = opAnswering(() => {
 			if (first) {
 				first = false;
 				return failed("something new went wrong");
@@ -282,14 +271,14 @@ describe("an item list", () => {
 				title: "A",
 				user: "",
 				origins: ["https://example.com"],
-				tags: [],
+				hints: [],
 			},
 			{
 				id: "d",
 				title: "D",
 				user: "",
 				origins: ["http://x.test:8080"],
-				tags: [],
+				hints: [],
 			},
 		]);
 	});

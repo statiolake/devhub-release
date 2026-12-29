@@ -44,7 +44,9 @@ journal stream through it: the hub (`cli/hub.go`) starts each one as
 `/bin/sh -c <script>` in a process group of its own and frames its stdin,
 stdout, stderr and exit over its own stdin and stdout. A command's stdin goes
 in frames of at most 256 KiB, each once the one before it has gone, so a large
-file being saved does not hold up the others. On the app's side the
+file being saved does not hold up the others; nor does a command that does not
+read its stdin: what comes for it waits in the hub, which says what was taken,
+and no more than 4 MiB is sent ahead of that. On the app's side the
 frames are read where children are started — the process host — so an
 Agent's journal still never passes through main (`terminal/hubChild.ts`).
 Ten Agents or twenty are then one session, beside one per terminal.
@@ -441,6 +443,15 @@ under `ssh -T`, its ports framed on its stdin and stdout; EOF on its stdin
 
 A control socket of DevHub's is reverse-forwarded onto the host (`ssh -O forward -R ~/.devhub/terminal/control-<tag>.sock:<the host's own socket here>`, added to the ControlMaster that is already up), and DevHub writes its programs there under `~/.devhub/terminal/`; the `<tag>` is a digest of DevHub's control-socket path, so two DevHub profiles on one Mac reaching one host do not adopt each other's files.
 
+Two machines whose DevHub keeps its data at the same path do come by one name.
+So beside the socket is `control-<tag>.sock.holder`: the owner id of the DevHub
+that bound it (`main/terminal/owner.ts`) and what its machine calls itself. A
+socket another DevHub holds, and answers the host's `devhub` command at, is not
+taken, nor are its shim and skills written over: the person is told which
+machine has it, and that the `devhub` command in this DevHub's terminals there
+does not reach this one. It is looked at every ten seconds, and taken once the
+other answers no more.
+
 ### The `devhub` command on a host
 
 A pane on a host has a `devhub` on its PATH, and it is DevHub's own. A tmux
@@ -503,7 +514,7 @@ point at that `SKILL.md`. A skill that cannot be written is logged and skipped;
 the Agents start without it.
 
 Security: the forwarded socket is `~/.devhub/terminal/control-<tag>.sock` in
-a 0700 directory owned by the person's account, named by a digest of this
+a 0700 directory only the person's account uses, named by a digest of this
 DevHub's own socket path (so two profiles never share one, and the stale one a
 previous DevHub left is removed before the forward is made). Anyone who can
 reach it can already run commands as that account on that host; it gives them
@@ -512,6 +523,12 @@ is why the directory is 0700 and why nothing in it is exported through the
 environment. What they send is that host's whatever it says: it cannot be taken
 for this machine's or for another host's.
 The forward lives on the ssh master and goes with it.
+
+A folder of DevHub's under a home that is another uid's (root in a container,
+`sudo` keeping HOME, a mounted home) is used if the account can shut it to the
+others, as its owner or root can: whoever owns the home could change what is in
+it anyway. One for secrets must also be the account's own, 0700 and no link
+(`main/runtime/privateDirectory.ts`).
 
 #### The PATH a pane gets
 

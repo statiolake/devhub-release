@@ -2,6 +2,7 @@
 /** What the frame script says of its document (`framesProtocol.ts`). */
 
 import { afterEach, expect, it, vi } from "vitest";
+import { MODIFIER_KEYS } from "../../model/vimKeys.js";
 
 vi.mock("../electron.js", () => ({ electron: {} }));
 
@@ -35,4 +36,24 @@ it("makes a frame's document hidden while its page is off screen, as a tab's is"
 	tell(true);
 	expect(said).toEqual(["hidden", "visible"]);
 	expect("devhub" in window).toBe(false);
+});
+
+it("goes back to the page at a second <Esc>, any key held for another between them or none", () => {
+	const frame = document.body.appendChild(document.createElement("iframe"));
+	const inside = frame.contentWindow as Window & typeof globalThis;
+	inside.eval(FRAME_SCRIPT);
+	/** How many times `keys` go back to the page. */
+	const left = (...keys: string[]): number =>
+		keys.filter((key) => {
+			const press = new inside.KeyboardEvent("keydown", {
+				key,
+				cancelable: true,
+			});
+			inside.dispatchEvent(press);
+			return press.defaultPrevented;
+		}).length;
+	expect(left("Escape", "Escape")).toBe(1);
+	expect(left("Escape", "a", "Escape", "a")).toBe(0);
+	for (const held of MODIFIER_KEYS)
+		expect(left("Escape", held, "Escape"), held).toBe(1);
 });

@@ -1,5 +1,6 @@
 /** A pool of forks on fake ports, and the deliveries its tests hand it. */
 
+import { taskSubject } from "../../model/subject.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
 import type { EntryId } from "../../model/conversation.js";
 import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
@@ -27,7 +28,7 @@ export function answered(
 ): OrchestratorEvent {
 	return {
 		type: "person.answered",
-		task: { id: task },
+		task: { id: task, title: "" },
 		escalationId: id,
 		title: "q",
 		agents: [],
@@ -42,9 +43,9 @@ export function needs(task: TaskId): OrchestratorEvent {
 		text: "メンバーを付けて進める",
 		conditions: [
 			{
-				subject: `task ${String(task)}`,
+				subject: taskSubject(task),
 				kind: "start_member",
-				marks: "none",
+				marks: null,
 				text: "メンバーを付けて進める",
 			},
 		],
@@ -69,6 +70,8 @@ export function pool(
 		startFails?: boolean;
 		/** Each start settles when the test says (`heldStarts`). */
 		startHeld?: boolean;
+		/** The router assigned now. Absent: the one each delivery was offered to. */
+		router?: ForkPorts["router"];
 		/** The router has no session until `state.session` is set. */
 		sessionless?: boolean;
 		stale?: (events: readonly OrchestratorEvent[], queuedAt: number) => boolean;
@@ -84,6 +87,8 @@ export function pool(
 		routerSend?: () => Promise<WordsOutcome>;
 		/** The reading of a leader turn's last words for the master. */
 		readWords?: ForkPorts["readWords"];
+		/** What a delivery's fork is for, where it is no plain leader turn. */
+		purposeFor?: ForkPorts["purposeFor"];
 	} = {},
 ) {
 	const inits: string[] = [];
@@ -98,6 +103,8 @@ export function pool(
 	const dropped: OrchestratorEvent[] = [];
 	/** What waited when the orchestrator went (`release`): not consumed. */
 	const letGo: OrchestratorEvent[] = [];
+	/** The router each message to it went to. */
+	const routedTo: AgentId[] = [];
 	/** The events of each turn over, as the service counts their rows. */
 	const overs: OrchestratorEvent[][] = [];
 	/** The events of each router turn that failed (`failed`): nothing of them consumed. */
@@ -151,7 +158,7 @@ export function pool(
 				id,
 				label: request.label,
 				text: request.text,
-				pictures: request.pictures,
+				pictures: request.pictures ?? [],
 			});
 			return Promise.resolve(id);
 		},
@@ -166,16 +173,21 @@ export function pool(
 		...(options.readWords === undefined
 			? {}
 			: { readWords: options.readWords }),
+		...(options.purposeFor === undefined
+			? {}
+			: { purposeFor: options.purposeFor }),
 		unread: (one, taskId) => unread.push([one, taskId]),
 		log: (line) => logs.push(line),
 		close: (id) => closed.push(id),
 		now: () => clock.now,
-		deliver: (_agent, text, pictures, origin) => {
+		deliver: (agent, { text, pictures, origin }) => {
 			routed.push(text);
+			routedTo.push(agent);
 			routedOrigins.push(origin);
 			routedPictures.push(pictures ?? []);
 			return options.routerSend?.() ?? { kind: "written", written: 0 };
 		},
+		...(options.router === undefined ? {} : { router: options.router }),
 		routerFailed: (kind) => failed.push(kind),
 		failed: (failure) => forkFailures.push(failure.reason.message),
 		...(options.stale === undefined ? {} : { stale: options.stale }),
@@ -243,6 +255,7 @@ export function pool(
 		started,
 		closed,
 		routed,
+		routedTo,
 		routedOrigins,
 		routedPictures,
 		timers,
@@ -264,13 +277,3 @@ export function pool(
 		personDropped,
 	};
 }
-
-/** What an answering session says, as its transcript has it. */
-export const said = (markdown: string) =>
-	({
-		kind: "assistant",
-		id: "a",
-		parent: null,
-		blocks: [{ kind: "text", markdown }],
-		streaming: false,
-	}) as never;

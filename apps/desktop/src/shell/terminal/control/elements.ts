@@ -40,7 +40,7 @@ export function terminalElements(
   const input = document.createElement("textarea");
   input.className = "control-input";
   input.dataset["focusHome"] = "";
-  input.setAttribute("aria-label", `${surfaceLabel} terminal input`);
+  input.setAttribute("aria-label", `${surfaceLabel} のターミナルへの入力`);
   input.autocapitalize = "off";
   input.spellcheck = false;
   host.append(grids, cursor, preedit, input);

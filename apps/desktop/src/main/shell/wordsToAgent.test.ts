@@ -20,8 +20,6 @@ import { newPendingId } from "../../model/conversation.js";
 import { agentId } from "../../model/ids.js";
 import type { EngineClient } from "../agentEngine/client.js";
 import { fakeOf } from "../../model/fake.testKit.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
-import { scratchModel } from "../../model/workspaces.testKit.js";
 import { ClaudeAdapter } from "../agent/conversation/claude/adapter.js";
 import { FakeClaudeHost } from "../agent/conversation/claudeHost.testKit.js";
 import type { AgentConversation } from "../agent/conversation/conversation.js";
@@ -34,6 +32,7 @@ import { RESAY_MS } from "../agent/conversation/heldQueue.js";
 import { AgentRounds, type AgentRoundsParts } from "./agentRounds.js";
 import { toDomainProfile } from "./domainProfile.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import { modelWithAgent } from "../../model/state.testKit.js";
 
 const AGENT = agentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1");
 /** Between two rounds. */
@@ -69,10 +68,7 @@ async function agent() {
 	conversation.start();
 	await settle();
 
-	const model = scratchModel();
-	addRunningAgent(
-		model,
-		model.scratchWorkspaceId,
+	const model = modelWithAgent(
 		AGENT,
 		toDomainProfile(
 			aConfiguredAgentProfile({

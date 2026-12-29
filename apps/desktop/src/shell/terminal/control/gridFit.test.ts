@@ -1,6 +1,7 @@
+import type { GridSize } from "../../../model/geometry";
 import { describe, expect, it } from "vitest";
 
-import { GridFit, type GridSize } from "./gridFit";
+import { GridFit } from "./gridFit";
 
 function world() {
   const state = { rows: 40, ready: false };

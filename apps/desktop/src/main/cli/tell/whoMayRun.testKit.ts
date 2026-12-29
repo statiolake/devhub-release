@@ -31,7 +31,11 @@ import {
 	question,
 	workspace,
 } from "./service.testKit.js";
-import { THIS_MACHINE, machineOfHost } from "../../../model/machineId.js";
+import {
+	THIS_MACHINE,
+	machineOfHost,
+	machineId,
+} from "../../../model/machineId.js";
 
 export const MEMBER = anAgentId("dddd4444-0000");
 const HELPER = anAgentId("eeee5555-0000");
@@ -63,7 +67,7 @@ const NOT_KNOWN = {
 	reason: "この devhub は外で動いています",
 } as const;
 const from = (id: string, machine = "local"): TellCaller =>
-	tellCaller(`${machine}\tw1\t${id}`, machine as never);
+	tellCaller({ origin: `${machine}\tw1\t${id}`, machine: machineId(machine) });
 
 /** Every kind of caller the service tells apart. */
 export const CALLERS: Readonly<Record<string, TellCaller | undefined>> = {
@@ -71,7 +75,7 @@ export const CALLERS: Readonly<Record<string, TellCaller | undefined>> = {
 	terminal: { ...terminal, proof: { kind: "terminal" } },
 	"terminal, not known": { ...terminal, proof: NOT_KNOWN },
 	outside: {
-		...tellCaller(undefined, THIS_MACHINE, "script"),
+		...tellCaller({ origin: undefined, machine: THIS_MACHINE }, "script"),
 		proof: NOT_KNOWN,
 	},
 	"own Agent": from(OWN),
@@ -84,10 +88,16 @@ export const CALLERS: Readonly<Record<string, TellCaller | undefined>> = {
 	"gate-check fork": from(CHECKER),
 	"fork that is over": from(OVER),
 	"host's terminal": {
-		...tellCaller("ssh:box\th1\tnone", machineOfHost("box")),
+		...tellCaller({
+			origin: "ssh:box\th1\tnone",
+			machine: machineOfHost("box"),
+		}),
 		proof: NOT_KNOWN,
 	},
-	"host's Agent": tellCaller(`ssh:box\th1\t${FAR}`, machineOfHost("box")),
+	"host's Agent": tellCaller({
+		origin: `ssh:box\th1\t${FAR}`,
+		machine: machineOfHost("box"),
+	}),
 };
 
 const CARD = "https://github.com/o/app/issues/1";

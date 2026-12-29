@@ -12,11 +12,14 @@
  * listed whole, is a refusal: what it names would run unseen.
  */
 
+import type { TrustStart } from "./folderTrust.js";
+import type { GuiAgentKind } from "../../model/agentProfile.js";
 import { machineScript, whyFailed } from "../runtime/machineScript.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
-import { type GuiCli, MCP_FILES, unreadableServers } from "./mcpServers.js";
+import { MCP_FILES, unreadableServers } from "./mcpServers.js";
+import { STDERR_KEPT } from "../../model/programSaid.js";
 
 /** More than any of these files is: a bigger one is refused, not cut short. */
 const FILE_MAX_BYTES = 1024 * 1024;
@@ -77,7 +80,7 @@ export const CODE_DIRECTORIES = {
 		".agents/skills": SKILL,
 	},
 } as const satisfies Partial<
-	Record<GuiCli, Readonly<Record<string, Place["below"]>>>
+	Record<GuiAgentKind, Readonly<Record<string, Place["below"]>>>
 >;
 
 const files = (within: Within, ...paths: readonly string[]): Place[] =>
@@ -89,7 +92,7 @@ const directories = (
 ): Place[] =>
 	Object.entries(named).map(([path, below]) => ({ path, within, below }));
 
-const PLACES: Readonly<Record<GuiCli, readonly Place[]>> = {
+const PLACES: Readonly<Record<GuiAgentKind, readonly Place[]>> = {
 	claude: [
 		...files("root", ...MCP_FILES.claude),
 		...directories("claude-above", CODE_DIRECTORIES.claude),
@@ -124,14 +127,11 @@ export interface ProjectLook {
 	readonly home: string | undefined;
 }
 
-export interface LookedFrom {
-	readonly cli: GuiCli;
+export interface LookedFrom extends Pick<TrustStart, "cli" | "env"> {
 	/** Real (symlinks resolved), absolute: what a CLI started in a link to it looks up from. */
 	readonly folder: string;
 	/** The top of the work tree it is in. */
 	readonly toplevel: string | undefined;
-	/** What the Agent's CLI has in its environment beside the machine's own. */
-	readonly env: Readonly<Record<string, string>>;
 }
 
 export type LookAtProject = (
@@ -246,7 +246,7 @@ export const lookAtProject: LookAtProject = async (
 		cancel: new CancellationToken(),
 		limits: {
 			stdoutBytes: LOOK_MAX_BYTES,
-			stderrBytes: 64 * 1024,
+			stderrBytes: STDERR_KEPT,
 			overflow: {
 				kind: "fail",
 				failure: () =>

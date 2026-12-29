@@ -13,7 +13,7 @@ describe("PaneWaits", () => {
 		const over = pushPage(terminal, aPageId("rterm0001"), {
 			id: aPageId("redit0001"),
 			of: "editor",
-			page: "3",
+			page: 3,
 		});
 		waits.wait(aWorkspaceId("w1"), aPageId("redit0001"), wait);
 		expect(waits.changed(aWorkspaceId("w1"), over)).toEqual([]);
@@ -22,7 +22,7 @@ describe("PaneWaits", () => {
 			over,
 			aPageId("redit0001"),
 			"right",
-			{ id: aPageId("redit0002"), of: "editor", page: "4" },
+			{ id: aPageId("redit0002"), of: "editor", page: 4 },
 			{ focus: true },
 		);
 		expect(waits.changed(aWorkspaceId("w1"), beside)).toEqual([]);

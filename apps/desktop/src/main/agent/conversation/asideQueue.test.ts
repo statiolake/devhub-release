@@ -2,7 +2,7 @@
 
 import { HandClock } from "../../../model/clock.testKit.js";
 import { ASIDE_TIMEOUT_MS } from "../../../model/aside.js";
-import { conversationWith } from "./ports.testKit.js";
+import { conversationWith, claudeOn } from "./ports.testKit.js";
 import { describe, it, expect } from "vitest";
 import { scriptedCli, settle } from "./conversation.testKit.js";
 import { FakeHost } from "./fakeHost.testKit.js";
@@ -126,10 +126,7 @@ describe("a question on the side", () => {
 		await settle();
 		await conversation.stop();
 
-		const again = conversationWith({
-			host,
-			adapter: new ClaudeAdapter("boot-b"),
-		});
+		const again = claudeOn(host, "boot-b");
 		again.start();
 		await settle();
 		expect(again.reading().transcript.asides).toMatchObject([

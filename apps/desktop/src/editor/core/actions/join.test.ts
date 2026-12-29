@@ -1,7 +1,7 @@
 /** `J` and `gJ`, and their spacing rules. */
 
+import type { SettingValue } from "../../../model/settingLayers";
 import { describe, expect, it } from "vitest";
-import type { OptionValue } from "../context";
 import { fakeLanguages } from "../languageFeatures.testKit";
 import { vim } from "../vim.testKit";
 
@@ -72,7 +72,7 @@ describe("gJ", () => {
 });
 
 describe("J and 'formatoptions'", () => {
-  const rust = (text: string, options: Record<string, OptionValue> = {}) =>
+  const rust = (text: string, options: Record<string, SettingValue> = {}) =>
     vim(text, {
       language: { languages: fakeLanguages },
       options: { "editor.language": "rust", ...options },

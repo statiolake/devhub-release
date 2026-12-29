@@ -8,27 +8,15 @@
 import { bareSnapshot } from "../../snapshot.fixture";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
-import { Sidebar } from "./Sidebar";
 import {
   agentRow,
   SCRATCH_ID,
   scratchWorkspace,
 } from "../../../ipc/appShell.testKit";
-import { fakeOf } from "../../../model/fake.testKit";
+import { sidebarBridge, sidebarValue, SidebarOf } from "./mount.testKit.js";
+import { anAgentProfileId } from "../../../model/ids.testKit.js";
 
-window.devhub = {
-  openModal: () => Promise.resolve(""),
-  focusSurface: () => Promise.resolve(),
-  onFocusSidebar: () => () => undefined,
-  onSidebarArea: () => () => undefined,
-  onPromptCaches: () => () => undefined,
-  onChordKeys: () => () => undefined,
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
-} as unknown as typeof window.devhub;
+window.devhub = sidebarBridge();
 
 afterEach(cleanup);
 
@@ -41,7 +29,11 @@ describe("an Agent moved to another account, on API billing", () => {
           ...scratch,
           agents: [
             agentRow("a-1", SCRATCH_ID, {
-              profile: { id: "claude", kind: "claude", chosenModel: "opus" },
+              profile: {
+                id: anAgentProfileId("claude"),
+                kind: "claude",
+                chosenModel: "opus",
+              },
               name: "Fixer",
               named: true,
               ordinal: 1,
@@ -53,19 +45,10 @@ describe("an Agent moved to another account, on API billing", () => {
         },
       ],
     });
-    const value = fakeOf<SidebarValue>("SidebarValue", {
-      dispatch: vi.fn(),
-      repositoryStatus: { workspaces: [] },
-      agentProfiles: { availability: "available", profiles: [] },
-      usageLimits: { clis: [] },
-      appearance: undefined,
-      board: undefined,
-    });
+    const value = sidebarValue({ dispatch: vi.fn() });
 
     const { container } = render(
-      <SidebarContext.Provider value={value}>
-        <Sidebar snapshot={snapshot} />
-      </SidebarContext.Provider>,
+      <SidebarOf value={value} snapshot={snapshot} />,
     );
 
     expect(
@@ -92,18 +75,9 @@ describe("an Agent moved to another account, on API billing", () => {
         },
       ],
     });
-    const value = fakeOf<SidebarValue>("SidebarValue", {
-      dispatch: vi.fn(),
-      repositoryStatus: { workspaces: [] },
-      agentProfiles: { availability: "available", profiles: [] },
-      usageLimits: { clis: [] },
-      appearance: undefined,
-      board: undefined,
-    });
+    const value = sidebarValue({ dispatch: vi.fn() });
     const { container } = render(
-      <SidebarContext.Provider value={value}>
-        <Sidebar snapshot={snapshot} />
-      </SidebarContext.Provider>,
+      <SidebarOf value={value} snapshot={snapshot} />,
     );
     expect(container.querySelectorAll(".row-text .row-model")).toHaveLength(0);
   });

@@ -1,7 +1,9 @@
+import { entryId } from "../../conversation.js";
+import { taskSubject } from "../../subject.js";
 import { anAgentId } from "../../ids.testKit.js";
 import { taskId } from "../../orchestrationIds.js";
 import { describe, expect, it } from "vitest";
-import { memberCondition } from "../../condition.js";
+import { memberCondition, conditionOn } from "../../condition.js";
 import { readArchive } from "../archive.js";
 import { readTasksFile } from "../read.js";
 
@@ -63,13 +65,19 @@ describe("a record of an older DevHub in a file of this version (todaysForm)", (
   });
 
   it("a trouble's row is its condition, whether kept as `ladder` or named by a stop's key", () => {
-    const row = { subject: "task 1", kind: "task_stalled", marks: "x" };
+    const row = {
+      subject: "task 1",
+      kind: "task_stalled",
+      marks: "no_profile",
+    };
     const key = "member_stopped agent=agent-1";
     const { file, said, from } = read({
       troubles: [trouble({ ladder: row }), trouble({ id: 2, key })],
     });
     expect(file.troubles.map((one) => one.condition)).toEqual([
-      row,
+      conditionOn(taskSubject(taskId(1)), "task_stalled", {
+        kind: "no_profile",
+      }),
       memberCondition("member_stopped", taskId(1), anAgentId("agent-1")),
     ]);
     expect(file.troubles[0]).not.toHaveProperty("ladder");
@@ -88,8 +96,8 @@ describe("a record of an older DevHub in a file of this version (todaysForm)", (
     expect(file.troubles[0]).not.toHaveProperty("condition");
     expect(file.escalations[0]).not.toHaveProperty("condition");
     expect(said).toEqual([
-      expect.stringMatching(/^!4「q」 .*\(stalled\)/u),
-      expect.stringMatching(/^trouble 1「t」 .*\(stalled\)/u),
+      expect.stringMatching(/^!4「q」 .*"kind":"stalled"/u),
+      expect.stringMatching(/^trouble 1「t」 .*"kind":"stalled"/u),
       // One thing on a task at a time, as for any other.
       expect.stringContaining("was put back to its task's draft"),
     ]);
@@ -287,14 +295,14 @@ describe("a record of an older DevHub in a file of this version (todaysForm)", (
         rungs: [{ to: "leader", at: 4, text: "前" }],
       })),
     });
-    const limit = {
-      subject: "task 1",
-      kind: "usage_limit",
-      marks: "agent=agent-1 cli=codex entry=e 1",
-    };
+    const limit = conditionOn(taskSubject(taskId(1)), "usage_limit", {
+      agentId: anAgentId("agent-1"),
+      cli: "codex",
+      entry: entryId("e 1"),
+    });
     expect(file.rows).toEqual([
       expect.objectContaining({
-        subject: "task 1",
+        subject: taskSubject(taskId(1)),
         kind: "start_failed",
         at: 3,
         count: 2,

@@ -17,7 +17,7 @@ import {
   before,
   type Selection,
   rowsOfRange,
-  type CopySpan,
+  type CellSpan,
 } from "../../../model/terminalSelection";
 import type { Grid } from "../../grid/state";
 
@@ -46,10 +46,12 @@ export function onScreen(selection: Selection, top: number): Selection {
 }
 
 /** The selection as spans of its rows, to draw in the selection colour. */
-export function selectionSpans(selection: Selection, rows: Rows): CopySpan[] {
+export function selectionSpans(selection: Selection, rows: Rows): CellSpan[] {
   const range = selectionRange(selection, rows);
   if (range === undefined) return [];
-  return [...rowsOfRange(range, rows.width)].filter(({ x0, x1 }) => x1 >= x0);
+  return [...rowsOfRange(range, rows.width)].filter(
+    ({ col0, col1 }) => col1 > col0,
+  );
 }
 
 /** A shift-click: the selection's far end from the click stays, the click is its new end. */

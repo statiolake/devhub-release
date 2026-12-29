@@ -22,6 +22,10 @@ import {
   notProvided,
 } from "../extensionHost/parts/provided.js";
 
+/** What a `ui` part's file is held to, as a refusal says it. */
+export const ONE_BUNDLED_FILE =
+  "a ui part is one bundled file with only @devhub/api external";
+
 /** Where `require` is on the Worker's global, for a CommonJS part. */
 export const PART_REQUIRE = Symbol.for("devhub.api.require");
 
@@ -78,9 +82,7 @@ export function partRequire(
 ): (specifier: string) => object {
   return (specifier) => {
     if (!isApiSpecifier(specifier)) {
-      throw new Error(
-        `a ui part is one bundled file with only @devhub/api external, so it cannot require ${specifier}`,
-      );
+      throw new Error(`${ONE_BUNDLED_FILE}, so it cannot require ${specifier}`);
     }
     const module = provided[specifier];
     if (module === undefined) throw notProvided(specifier, provided);

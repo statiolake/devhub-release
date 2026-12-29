@@ -11,7 +11,7 @@ import { makeTempDir } from "../../model/temp.testKit.js";
 
 /**
  * The OpenSSH version every fake ssh here says it is, and what a runtime over
- * one is told to expect (`SshRuntimeOptions.sshVersion`): `-V` is asked once
+ * one is told to expect (`SshProgram.version`): `-V` is asked once
  * per client before anything else (`sshClient.ts`), and answered before the
  * argv log, so a test's log holds what it held before DevHub carried its own
  * ssh.
@@ -311,7 +311,7 @@ fi
 exec /bin/sh -c "$1"
 `;
 
-/** A folder with the fake ssh in it, for a runtime's `sshPath` or a PATH: removed when the test file ends. */
+/** A folder with the fake ssh in it, for a runtime's `ssh` or a PATH: removed when the test file ends. */
 export function fakeSshFolder(): string {
 	const folder = makeTempDir("devhub-fake-ssh-");
 	writeFileSync(join(folder, "ssh"), FAKE_SSH, { mode: 0o700 });

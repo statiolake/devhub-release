@@ -35,7 +35,7 @@ import {
 } from "../ipc/terminal.js";
 import type { ViewRequest, ControlToPage } from "../ipc/terminalControl.js";
 import type { PageToPtyHost, PtyHostToPage } from "../main/ptyHost/protocol.js";
-import { familyBridge } from "./bridge.js";
+import { familyBridge, type HostPort } from "./bridge.js";
 
 /** What main answers and says, as it does: the surface's own API is made of it below. */
 const main = familyBridge(TERMINAL_CALLS);
@@ -80,7 +80,7 @@ function forget(channelId: string, attachmentId: AttachmentId): void {
 	else retired.set(channelId, ids);
 }
 
-let host: { port: MessagePort; generation: number } | undefined;
+let host: HostPort | undefined;
 const replies = new Map<number, (result: TerminalResult<void>) => void>();
 let nextRequest = 1;
 

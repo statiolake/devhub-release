@@ -20,7 +20,7 @@ import {
   pageTarget,
   type TerminalTarget,
 } from "../../src/main/terminal/ports";
-import type { ExitReason, AttachmentId } from "../../src/ipc/terminal";
+import type { AttachmentId } from "../../src/ipc/terminal";
 import { THIS_MACHINE } from "../../src/model/machineId";
 
 const SCRATCH_SURFACE = "page:00000000-0000-4000-8000-00000000005c:rpane0001";
@@ -57,15 +57,15 @@ function targetFor(surfaceKey: string): TerminalTarget {
 class FakeHost implements HostedPtys {
   available = true;
   readonly opened: HostedOpen[] = [];
-  readonly stopped = new Map<string, ExitReason>();
+  readonly stopped = new Set<string>();
 
   open(spec: HostedOpen): Promise<number> {
     this.opened.push(spec);
     return Promise.resolve(1);
   }
 
-  stop(id: string, reason: ExitReason): void {
-    this.stopped.set(id, reason);
+  stop(id: string): void {
+    this.stopped.add(id);
   }
 }
 
@@ -89,10 +89,12 @@ function harness(
       surfaceKey,
       viewLabel: "shell:1",
       target: targetFor(surfaceKey),
-      file: "/usr/bin/tmux",
-      args: ["-L", "devhub", "attach-session", "-t", "=devhub-pty"],
-      cwd: ".",
-      environment: { TERM: "xterm-256color" },
+      client: {
+        file: "/usr/bin/tmux",
+        args: ["-L", "devhub", "attach-session", "-t", "=devhub-pty"],
+        cwd: ".",
+        env: { TERM: "xterm-256color" },
+      },
       size: { cols: 80, rows: 24, pixelWidth: 0, pixelHeight: 0 },
       plan: (launch) => ({ launch, ended }),
       route: { page: {}, channelId: "c" },
@@ -183,7 +185,7 @@ describe("attach", () => {
     const test = harness();
     const first = await test.attach();
     const second = await test.attach();
-    expect(test.host.stopped.get(first.receipt.attachmentId)).toBe("detached");
+    expect(test.host.stopped.has(first.receipt.attachmentId)).toBe(true);
     expect(test.host.stopped.has(second.receipt.attachmentId)).toBe(false);
     expect(test.manager.count).toBe(1);
   });
@@ -237,26 +239,23 @@ describe("attach", () => {
     const ended = vi.fn();
     const test = harness(ended);
     const own = await test.attach({ surfaceKey: WORKSPACE_SURFACE });
-    test.manager.hostedEnded(own.receipt.attachmentId, "eof");
+    test.manager.hostedEnded(own.receipt.attachmentId, "exited");
     expect(ended).toHaveBeenCalledTimes(1);
     expect(ended).toHaveBeenCalledWith({
       surfaceKey: WORKSPACE_SURFACE,
       target: targetFor(WORKSPACE_SURFACE),
     });
-    // A detach, a closed view, a close of the target, and quit stop the
-    // client first: none of those is a session that ended.
-    const detached = await test.attach({ surfaceKey: WORKSPACE_SURFACE });
-    test.manager.detachTarget(targetFor(WORKSPACE_SURFACE));
-    test.manager.hostedEnded(detached.receipt.attachmentId, "eof");
+    // A closed view and quit stop the client first: neither is a session
+    // that ended.
     const view = await test.attach({
       surfaceKey: OTHER_WORKSPACE_SURFACE,
       viewLabel: "pane:2",
     });
     test.manager.detachView("pane:2");
-    test.manager.hostedEnded(view.receipt.attachmentId, "eof");
+    test.manager.hostedEnded(view.receipt.attachmentId, "exited");
     const quit = await test.attach({ surfaceKey: WORKSPACE_SURFACE });
     test.manager.detachAll();
-    test.manager.hostedEnded(quit.receipt.attachmentId, "eof");
+    test.manager.hostedEnded(quit.receipt.attachmentId, "exited");
     expect(ended).toHaveBeenCalledTimes(1);
   });
 });
@@ -271,10 +270,10 @@ describe("detach", () => {
     ).toThrowError(
       expect.objectContaining({
         code: "wrong_attachment",
-      }) as unknown as Error,
+      }),
     );
     test.manager.detach(identity);
-    expect(test.host.stopped.get(receipt.attachmentId)).toBe("detached");
+    expect(test.host.stopped.has(receipt.attachmentId)).toBe(true);
     // The handle is gone, and a second release of it is not an error.
     expect(() => test.manager.detach(identity)).not.toThrow();
     expect(test.manager.count).toBe(0);
@@ -353,9 +352,7 @@ describe("ownership", () => {
       viewLabel: PAGE,
       surfaceKey: WORKSPACE_SURFACE,
     });
-    expect(test.host.stopped.get(workspace.receipt.attachmentId)).toBe(
-      "detached",
-    );
+    expect(test.host.stopped.has(workspace.receipt.attachmentId)).toBe(true);
     expect(test.host.stopped.has(remounted.receipt.attachmentId)).toBe(false);
     expect(test.host.stopped.has(scratch.receipt.attachmentId)).toBe(false);
     expect(test.manager.count).toBe(2);
@@ -366,9 +363,7 @@ describe("ownership", () => {
     ).not.toThrow();
     expect(() =>
       test.manager.detach(identityOf(scratch.receipt, OTHER_PAGE)),
-    ).toThrowError(
-      expect.objectContaining({ code: "wrong_attachment" }) as unknown as Error,
-    );
+    ).toThrowError(expect.objectContaining({ code: "wrong_attachment" }));
   });
 
   it("releases every surface of a page that goes away, and no other page's", async () => {

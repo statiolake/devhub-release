@@ -13,6 +13,7 @@ import { noDelivery } from "./toolDelivery.testKit.js";
  * Engine 29.9.3 and is written into the script's sentences.
  *
  * The state directory: `log` (every argv), `ps` (`docker ps`'s rows),
+ * `ps-all` (`docker ps --all`'s),
  * `inspect-<id>.json`, and the markers `down` (no daemon), `stopped-<id>`
  * and `gone-<id>`.
  */
@@ -28,12 +29,19 @@ if [ -f "$state/down" ]; then
 fi
 command="$1"; shift
 case "$command" in
-  ps) cat "$state/ps" 2>/dev/null; exit 0;;
+  ps)
+    case "$*" in *--all*) cat "$state/ps-all";; *) cat "$state/ps";; esac 2>/dev/null
+    exit 0;;
   inspect)
-    id="$3"
-    [ -f "$state/inspect-$id.json" ] || { echo "Error response from daemon: No such container: $id" >&2; exit 1; }
-    if [ -f "$state/stopped-$id" ]; then running=false; status=exited; else running=true; status=running; fi
-    sed -e "s/__RUNNING__/$running/" -e "s/__STATUS__/$status/" "$state/inspect-$id.json"
+    shift 2
+    printf '['; sep=''
+    for id in "$@"; do
+      [ -f "$state/inspect-$id.json" ] || { echo "Error response from daemon: No such container: $id" >&2; exit 1; }
+      if [ -f "$state/stopped-$id" ]; then running=false; status=exited; else running=true; status=running; fi
+      printf '%s' "$sep"; sep=','
+      sed -e "s/__RUNNING__/$running/" -e "s/__STATUS__/$status/" "$state/inspect-$id.json"
+    done
+    printf ']'
     exit 0;;
   start) rm -f "$state/stopped-$1"; echo "$1"; exit 0;;
   exec)
@@ -66,36 +74,36 @@ export interface FakeContainer {
 }
 
 /**
- * Write what the fake `docker` answers: `listed` in `docker ps`, and every
- * one of `all` to `docker inspect` (a stopped one marked so).
+ * Write what the fake `docker` answers: `listed` in `docker ps`, `evenStopped`
+ * in `docker ps --all`, and every one of `all` to `docker inspect` (a stopped
+ * one marked so).
  */
 export async function fakeContainers(
 	state: string,
 	listed: readonly FakeContainer[],
 	all: readonly FakeContainer[] = listed,
+	evenStopped: readonly FakeContainer[] = listed,
 ): Promise<void> {
-	await writeFile(
-		join(state, "ps"),
-		listed
+	const rows = (containers: readonly FakeContainer[]) =>
+		containers
 			.map((each) => `${JSON.stringify({ ID: each.id, Names: each.name })}\n`)
-			.join(""),
-	);
+			.join("");
+	await writeFile(join(state, "ps"), rows(listed));
+	await writeFile(join(state, "ps-all"), rows(evenStopped));
 	for (const each of all) {
 		await writeFile(
 			join(state, `inspect-${each.id}.json`),
-			JSON.stringify([
-				{
-					Id: each.id,
-					Name: `/${each.name}`,
-					State: {
-						Status: "__STATUS__",
-						Running: "__RUNNING__",
-						Paused: false,
-					},
-					Config: { User: each.user ?? "", Labels: each.labels ?? {} },
-					Mounts: each.mounts ?? [],
+			JSON.stringify({
+				Id: each.id,
+				Name: `/${each.name}`,
+				State: {
+					Status: "__STATUS__",
+					Running: "__RUNNING__",
+					Paused: false,
 				},
-			]).replace(/"__RUNNING__"/gu, "__RUNNING__"),
+				Config: { User: each.user ?? "", Labels: each.labels ?? {} },
+				Mounts: each.mounts ?? [],
+			}).replace(/"__RUNNING__"/gu, "__RUNNING__"),
 		);
 		if (each.stopped === true) {
 			await writeFile(join(state, `stopped-${each.id}`), "");

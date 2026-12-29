@@ -557,8 +557,11 @@ describe("forms, tables and splits", () => {
     ],
     ...more,
   });
-  const order = (s: ExtensionPageState) =>
-    sortedRows(s.regions[0] as never, s.tables.get("runs")!).map((r) => r.id);
+  const order = (s: ExtensionPageState) => {
+    const [runs] = s.regions;
+    if (runs?.type !== "table") throw new Error("the page has no table");
+    return sortedRows(runs, s.tables.get("runs")!).map((r) => r.id);
+  };
 
   it("moves a table's rows and sorts by the column with s", () => {
     let s = page([table()]);

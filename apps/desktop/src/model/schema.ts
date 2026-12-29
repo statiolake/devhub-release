@@ -20,6 +20,8 @@
  * values: those are the command's or the setting's own check. Pure.
  */
 
+import { Place } from "./place.js";
+import { isOneOf } from "./oneOf.js";
 import { numberTyped } from "./numberTyped.js";
 import { named } from "./cutText.js";
 import { isRecord } from "./record.js";
@@ -176,13 +178,13 @@ function isNot(value: string, what: string): string {
 
 export type Checked =
   | { readonly value: unknown }
-  | { readonly error: string; readonly path?: string };
+  | { readonly error: string; readonly path?: Place };
+
+/** What a number is held to. */
+export type NumberSchema = Extract<Schema, { type: "number" }>;
 
 /** A number the schema admits, or why not. */
-function checkNumber(
-  schema: Extract<Schema, { type: "number" }>,
-  n: number,
-): string | undefined {
+function checkNumber(schema: NumberSchema, n: number): string | undefined {
   if (!Number.isFinite(n)) return "有限の数ではありません";
   // What `describeSchema` says already.
   if (schema.integer === true && !Number.isInteger(n)) return "";
@@ -195,12 +197,16 @@ function checkNumber(
 
 /**
  * A value (from JSON, TOML or a command line) checked against the schema:
- * the value itself, or what is wrong and where in it (`.key`, `[2]`).
+ * the value itself, or what is wrong and where in it (`Place`).
  */
-export function checkValue(schema: Schema, value: unknown, path = ""): Checked {
+export function checkValue(
+  schema: Schema,
+  value: unknown,
+  path = Place.of(""),
+): Checked {
   const fail = (why: string): Checked => ({
     error: `${isNot(shown(value), describeSchema(schema))}${why === "" ? "" : `: ${why}`}`,
-    ...(path === "" ? {} : { path }),
+    path,
   });
   switch (schema.type) {
     case "boolean":
@@ -224,12 +230,12 @@ export function checkValue(schema: Schema, value: unknown, path = ""): Checked {
     case "literal":
       return value === schema.value ? { value } : fail("");
     case "enum":
-      return schema.values.some((one) => one === value) ? { value } : fail("");
+      return isOneOf(schema.values, value) ? { value } : fail("");
     case "list": {
       if (!Array.isArray(value)) return fail("");
       const out: unknown[] = [];
       for (const [index, item] of (value as unknown[]).entries()) {
-        const one = checkValue(schema.of, item, `${path}[${String(index)}]`);
+        const one = checkValue(schema.of, item, path.item(index));
         if ("error" in one) return one;
         out.push(one.value);
       }
@@ -240,16 +246,16 @@ export function checkValue(schema: Schema, value: unknown, path = ""): Checked {
       const record = value as Record<string, unknown>;
       const out: Record<string, unknown> = {};
       for (const key of Object.keys(record))
-        if (!(key in schema.keys))
+        if (!Object.hasOwn(schema.keys, key))
           return fail(
             `キー ${quote(key)} はありません（あるのは ${Object.keys(schema.keys).map(quote).join(", ")}）`,
           );
       for (const [key, property] of Object.entries(schema.keys)) {
-        if (!(key in record)) {
+        if (!Object.hasOwn(record, key)) {
           if (property.optional === true) continue;
           return fail(`${quote(key)} がありません`);
         }
-        const one = checkValue(property.schema, record[key], `${path}.${key}`);
+        const one = checkValue(property.schema, record[key], path.at(key));
         if ("error" in one) return one;
         out[key] = one.value;
       }
@@ -348,9 +354,8 @@ function coerceJson(schema: Schema, text: string): Checked {
   // Another kind of value altogether, or what is wrong and where in it.
   if (typeof value !== "object" || value === null)
     return { error: `${checked.error}。${AS_JSON}` };
-  return checked.path === undefined
-    ? checked
-    : { error: `${checked.path.replace(/^\./u, "")}: ${checked.error}` };
+  const at = String(checked.path ?? "");
+  return at === "" ? checked : { error: `${at}: ${checked.error}` };
 }
 
 /**

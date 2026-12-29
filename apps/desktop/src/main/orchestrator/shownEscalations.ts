@@ -5,6 +5,7 @@
  * raised.
  */
 
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { draftMayShow } from "../../model/drafts.js";
 import { conditionSaid } from "../../model/condition.js";
 import { taskMark, type TroubleId } from "../../model/orchestrationIds.js";
@@ -35,7 +36,7 @@ import type { Members } from "./members.js";
 import type { MemberWords } from "./memberWords.js";
 import type { TaskStates } from "./taskStates.js";
 
-export interface ShownEscalationsPorts {
+export interface ShownEscalationsPorts extends Pick<OrchestratorLoop, "now"> {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "agents" | "log">;
 	readonly store: Pick<
@@ -51,7 +52,6 @@ export interface ShownEscalationsPorts {
 		| "troublesOf"
 		| "withdraw"
 	>;
-	readonly now: () => number;
 	readonly escalations: Escalations;
 	readonly members: Members;
 	readonly conditions: Conditions;

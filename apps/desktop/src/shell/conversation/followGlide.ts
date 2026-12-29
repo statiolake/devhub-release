@@ -9,7 +9,7 @@
  * far the scroll moved, so in the first frame every line is where it was,
  * and is let go to where the layout put it. The entry that arrived comes up
  * from below the composer with everything above it, while it fades in on
- * its own (`conversation-rise-in`).
+ * its own (`mac-arrive`).
  *
  * The glide is a change of place, so it is the one DevHub's panes make
  * (`docs/pane-motion.md`): WinUI's point to point curve, 167 ms. It starts at

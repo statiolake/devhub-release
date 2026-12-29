@@ -1,3 +1,4 @@
+import { linesSelected } from "../model/editorFileAt.js";
 import { GROUP_CALLS } from "./group.js";
 import { MODAL_CALLS } from "./modals.js";
 import { PAGE_CALLS } from "./page.js";
@@ -17,6 +18,7 @@ import { EXTENSION_CALLS } from "./extensions.js";
 import { LINK_CALLS } from "./links.js";
 import { ORCHESTRATOR_CALLS } from "./orchestrator.js";
 import { SLIDE_CALLS } from "./slides.js";
+import { WEB_PICTURE_CALLS } from "./webPicture.js";
 import {
 	flag,
 	kinds,
@@ -95,7 +97,10 @@ describe("what main takes of what a page gave", () => {
 
 /** Each member, with what it takes and what it refuses. */
 const MEMBERS: readonly (readonly [
-	member: { readonly heard: (given: readonly unknown[]) => unknown },
+	member: {
+		readonly channel: string;
+		readonly heard: (given: readonly unknown[]) => unknown;
+	},
 	taken: readonly (readonly unknown[])[],
 	refused: readonly (readonly unknown[])[],
 ])[] = [
@@ -365,16 +370,16 @@ const MEMBERS: readonly (readonly [
 		LINK_CALLS.openLinkedFile,
 		[
 			[WORKSPACE, "/a.ts"],
-			[WORKSPACE, "/a.ts", { kind: "line", line: 1, column: 2 }],
-			[WORKSPACE, "/a.ts", { kind: "lines", from: 2, to: 2 }],
+			[WORKSPACE, "/a.ts", { line: 1, column: 2 }],
+			[WORKSPACE, "/a.ts", linesSelected(2, 2)],
 		],
 		[
 			["w", "/a.ts"],
 			[WORKSPACE, "a.ts"],
 			[WORKSPACE, "/a.ts", "12"],
-			[WORKSPACE, "/a.ts", { kind: "line", line: 0, column: 1 }],
-			[WORKSPACE, "/a.ts", { kind: "line", line: 1.5, column: 1 }],
-			[WORKSPACE, "/a.ts", { kind: "lines", from: 5, to: 2 }],
+			[WORKSPACE, "/a.ts", { line: 0, column: 1 }],
+			[WORKSPACE, "/a.ts", { line: 1.5, column: 1 }],
+			[WORKSPACE, "/a.ts", linesSelected(5, 2)],
 		],
 	],
 	[
@@ -465,18 +470,18 @@ const MEMBERS: readonly (readonly [
 		[[{ images: [new Uint8Array(1)], name: "deck" }]],
 		[[{ images: ["a"], name: "deck" }], [{ name: "deck" }]],
 	],
+	[
+		WEB_PICTURE_CALLS.readWebPicture,
+		[["https://example.com/a.png"]],
+		[[], [3]],
+	],
 ];
 
 describe("each member", () => {
 	it.each(
 		MEMBERS.map(
 			([member, taken, refused]) =>
-				[
-					(member as unknown as { readonly channel: string }).channel,
-					member,
-					taken,
-					refused,
-				] as const,
+				[member.channel, member, taken, refused] as const,
 		),
 	)(
 		"%s takes what it is for, and nothing else",

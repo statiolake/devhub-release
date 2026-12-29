@@ -1,5 +1,6 @@
 /** A stored reason, and a task's failed acts (`model/failedAct.ts`), read back. */
 
+import { linkId } from "../../github.js";
 import { isRecord } from "../../record.js";
 import { type FailedAct, isTaskAct } from "../../failedAct.js";
 import type { Reason } from "../../refusal.js";
@@ -46,7 +47,7 @@ export function failedActsFrom(value: unknown): {
         since,
         at,
         next,
-        ...(card === undefined ? {} : { card }),
+        ...(card === undefined ? {} : { card: linkId(card) }),
       },
     ];
   });

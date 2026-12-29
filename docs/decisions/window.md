@@ -114,7 +114,19 @@ languages, a table, a list, a Mermaid diagram every third answer) plus a
 The guard fails when streaming adds more than 35 ms to either surface's
 median, when the three conversations fall below 70 events/s or 60 drawn
 frames/s, or when **the document's thread is held over 250 ms at once**
-while they stream (the longest task, from Chromium's long-task timing).
+while they stream (the longest task, from Chromium's long-task timing). It
+streams until each conversation has come to the end of an answer, where its
+long blocks settle.
+
+**A task's time on the clock is not all its own.** Beside three processes
+that kept the CPUs busy, the same work was held 80–500 ms on the clock, and
+over 250 ms in 5 of 12 runs. So what the thread waited for a CPU in the
+middle of a task, as Linux counts it (`schedstat`), is taken off. In 9 runs
+with the pipeline on, at 51–100% busy, the longest was then 51–199 ms, of up
+to 801 ms on the clock; in 7 with it off whose blocks settled, 256–405 ms.
+Work, a collection of garbage and a wait for another thread or process
+stay counted. A trace of the renderer was no measure of it: it lost the very
+task that held the thread longest.
 
 **Its bounds are a quiet machine's.** The stream is fed by timers on the
 document's thread, so its pace is that thread's share of the CPUs, and a

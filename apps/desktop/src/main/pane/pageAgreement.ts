@@ -16,7 +16,7 @@ import {
 	paneIdsOf,
 	type WorkspaceLayout,
 } from "../../model/layoutShape.js";
-import { layOut, type LayoutArea, cellsOf } from "../../model/layoutPlaces.js";
+import { layOut, gridSizeOf } from "../../model/layoutPlaces.js";
 import {
 	lockedAt,
 	pop,
@@ -29,7 +29,6 @@ import {
 import {
 	OWNED,
 	type PageKind,
-	type PageLook,
 	holdsPage,
 	pageHeld,
 	pageOfKind,
@@ -37,43 +36,47 @@ import {
 	type PageRef,
 	VIEWS,
 	paneOfPage,
+	type PageName,
+	pageRef,
 } from "../../model/pageKinds.js";
 import { mintPageId, type PageId } from "../../model/pageId.js";
 import type { AdoptedTab } from "../pty/ptyServer.js";
 import { type EndingPage, ownedBy, type PageKinds } from "./pageKinds.js";
 import { panesOf, type PagesRead } from "./panesRead.js";
 import type { PageEntry, Pane } from "./ports.js";
-import type { TreeLayoutHost } from "./treeLayout.js";
+import type { NewPages } from "./newPages.js";
+import type { TreeLayout, TreeLayoutHost } from "./treeLayout.js";
 
 /** What agreeing needs of the app (`TreeLayoutHost`). */
 export type PageAgreementHost = Pick<
 	TreeLayoutHost,
-	"layout" | "opened" | "setLayout" | "setLabels" | "notAnew" | "tell"
+	| "layout"
+	| "opened"
+	| "setLayout"
+	| "labels"
+	| "setLabels"
+	| "notAnew"
+	| "tell"
 >;
 
 export class PageAgreement {
 	readonly #host: PageAgreementHost;
 	readonly #kinds: PageKinds;
 	/** The Workspace's area, in cells. */
-	readonly #area: (workspaceId: WorkspaceId) => LayoutArea;
-	/** Whether a page is being made for a pane laid out already. */
-	readonly #beingMade: (of: PageKind, page: string) => boolean;
+	readonly #area: TreeLayout["area"];
+	readonly #beingMade: NewPages["beingMade"];
 	/** The Workspaces read once in this run: the first makes pages anew (`anew`). */
 	readonly #read = new Set<WorkspaceId>();
 	/** Said once a run, whatever number of Workspaces it is of (`anew`). */
 	#saidAnew = false;
-	/** Each Workspace's panes' labels, as last published. */
-	readonly #labels = new Map<WorkspaceId, ReadonlyMap<PageId, string>>();
-	/** And what those drawn as other than their kind are drawn as. */
-	readonly #looks = new Map<WorkspaceId, ReadonlyMap<PageId, PageLook>>();
 	/** Each Workspace's pages as its last reading found them (`known`). */
 	readonly #readings = new Map<WorkspaceId, PagesRead>();
 
 	constructor(ports: {
 		readonly host: PageAgreementHost;
 		readonly kinds: PageKinds;
-		readonly area: (workspaceId: WorkspaceId) => LayoutArea;
-		readonly beingMade: (of: PageKind, page: string) => boolean;
+		readonly area: TreeLayout["area"];
+		readonly beingMade: NewPages["beingMade"];
 	}) {
 		this.#host = ports.host;
 		this.#kinds = ports.kinds;
@@ -90,11 +93,11 @@ export class PageAgreement {
 		const layout = this.#host.layout(workspaceId);
 		if (layout === undefined) return undefined;
 		const reading: PagesRead = this.#readings.get(workspaceId) ?? new Map();
-		const labels = this.#labels.get(workspaceId);
+		const { labels } = this.#host.labels(workspaceId);
 		// A pane the reading did not find (made since) is a pane all the same.
 		return panesOf(layout, this.#area(workspaceId), reading, (node) => ({
 			id: pageHeld(node),
-			label: labels?.get(node.id) ?? node.of,
+			label: labels.get(node.id) ?? node.of,
 		})).map((pane) => {
 			// The reading's name is of when it was read; the model's, of now.
 			const name = this.#kinds.nameOf(pane.of)?.(workspaceId, pane.page);
@@ -110,7 +113,7 @@ export class PageAgreement {
 	 */
 	async agreed(workspaceId: WorkspaceId): Promise<PagesRead> {
 		const first = !this.#read.has(workspaceId);
-		const reading = new Map<PageKind, ReadonlyMap<string, PageEntry>>();
+		const reading = new Map<PageKind, ReadonlyMap<PageName, PageEntry>>();
 		for (const port of this.#kinds.all())
 			reading.set(
 				port.of,
@@ -138,6 +141,7 @@ export class PageAgreement {
 		// A pane that leaves because its page ended takes its bound partner
 		// with it (the set rule), unless the partner's kind refuses.
 		const partners: PageId[] = [];
+		const ends: EndingPage[] = [];
 		for (const one of allPanes(layout)) {
 			if (layout === undefined) break;
 			if (there(one) || lockedAt(layout, one.id)) continue;
@@ -178,8 +182,9 @@ export class PageAgreement {
 				);
 				continue;
 			}
-			for (const { of, page } of ending) {
-				await this.#kinds.of(of).end(workspaceId, page.id);
+			for (const one of ending) {
+				ends.push(one);
+				const { of, page } = one;
 				const pages = new Map(reading.get(of));
 				pages.delete(page.id);
 				reading.set(of, pages);
@@ -201,6 +206,7 @@ export class PageAgreement {
 			);
 		}
 		if (layout !== before) this.#host.setLayout(workspaceId, layout);
+		const called = this.#host.labels(workspaceId).labels;
 		this.label(
 			workspaceId,
 			new Map(
@@ -212,13 +218,17 @@ export class PageAgreement {
 					const label =
 						page?.label ??
 						(this.#beingMade(one.of, pageHeld(one))
-							? this.#labels.get(workspaceId)?.get(one.id)
+							? called.get(one.id)
 							: undefined);
 					return label === undefined ? [] : [[one.id, label] as const];
 				}),
 			),
 		);
 		this.#readings.set(workspaceId, reading);
+		// Behind the tree, as a close ends them (`TreeLayout.close`): nothing is
+		// waited for between reading the tree and writing it.
+		for (const { of, page } of ends)
+			await this.#kinds.of(of).end(workspaceId, page.id, false);
 		return reading;
 	}
 
@@ -230,7 +240,7 @@ export class PageAgreement {
 	 */
 	private async anew(
 		workspaceId: WorkspaceId,
-		reading: Map<PageKind, ReadonlyMap<string, PageEntry>>,
+		reading: Map<PageKind, ReadonlyMap<PageName, PageEntry>>,
 	): Promise<void> {
 		const layout = this.#host.layout(workspaceId);
 		if (layout === undefined) return;
@@ -249,7 +259,7 @@ export class PageAgreement {
 					return port.again!(
 						workspaceId,
 						one.id,
-						place === undefined ? area : cellsOf(place),
+						place === undefined ? area : gridSizeOf(place),
 					);
 				}),
 			);
@@ -280,14 +290,9 @@ export class PageAgreement {
 				return look === one.of ? [] : [[one.id, look] as const];
 			}),
 		);
-		if (
-			same(this.#labels.get(workspaceId), labels) &&
-			same(this.#looks.get(workspaceId), looks)
-		)
-			return;
-		this.#labels.set(workspaceId, labels);
-		this.#looks.set(workspaceId, looks);
-		this.#host.setLabels(workspaceId, labels, looks);
+		const said = this.#host.labels(workspaceId);
+		if (sameMap(said.labels, labels) && sameMap(said.looks, looks)) return;
+		this.#host.setLabels(workspaceId, { labels, looks });
 	}
 
 	/**
@@ -298,7 +303,7 @@ export class PageAgreement {
 	relabel(
 		workspaceIds: readonly WorkspaceId[],
 		of: PageKind,
-		page: string,
+		page: PageName,
 		label: string,
 	): void {
 		// The model holds these names, and they are not named again here.
@@ -308,7 +313,9 @@ export class PageAgreement {
 			if (layout === undefined) continue;
 			const panes = allPanes(layout).filter((one) => holdsPage(one, of, page));
 			if (panes.length === 0) continue;
-			const next = new Map(this.#labels.get(workspaceId));
+			const next = new Map<PageId, string>(
+				this.#host.labels(workspaceId).labels,
+			);
 			for (const one of panes) next.set(one.id, label);
 			this.label(workspaceId, next);
 		}
@@ -318,7 +325,10 @@ export class PageAgreement {
 	called(workspaceId: WorkspaceId, pane: PageId, label: string): void {
 		this.label(
 			workspaceId,
-			new Map(this.#labels.get(workspaceId)).set(pane, label),
+			new Map<PageId, string>(this.#host.labels(workspaceId).labels).set(
+				pane,
+				label,
+			),
 		);
 	}
 
@@ -327,19 +337,12 @@ export class PageAgreement {
 		this.label(
 			workspaceId,
 			new Map(
-				[...(this.#labels.get(workspaceId) ?? [])].filter(
+				[...this.#host.labels(workspaceId).labels].filter(
 					([id]) => !gone.includes(id),
 				),
 			),
 		);
 	}
-}
-
-function same(
-	before: ReadonlyMap<PageId, string> | undefined,
-	now: ReadonlyMap<PageId, string>,
-): boolean {
-	return before !== undefined && sameMap(before, now);
 }
 
 /**
@@ -351,9 +354,9 @@ function same(
 export function takeIn(
 	layout: WorkspaceLayout | undefined,
 	of: PageKind,
-	strays: readonly { readonly id: string; readonly adopted?: AdoptedTab }[],
+	strays: readonly Pick<PageEntry, "id" | "adopted">[],
 ): WorkspaceLayout | undefined {
-	const ids = new Set<string>(strays.map((pty) => pty.id));
+	const ids = new Set<PageName>(strays.map((pty) => pty.id));
 	const tabs = new Map<string, AdoptedTab>();
 	for (const pty of strays) {
 		const tab = pty.adopted;
@@ -364,7 +367,7 @@ export function takeIn(
 	const ordered = [...tabs.values()].sort(
 		(a, b) => byCodeUnit(a.group, b.group) || a.order - b.order,
 	);
-	const taken = new Set<string>();
+	const taken = new Set<PageName>();
 	const made: LayoutTab[] = [];
 	let shown: number | undefined;
 	for (const tab of ordered) {
@@ -396,10 +399,10 @@ export function takeIn(
 		if (taken.has(pty.id)) continue;
 		// A terminal's page is its pane's own id; any other kind's pane
 		// is a new id showing it.
-		const page: PageRef =
+		const page =
 			of === "terminal"
-				? { id: paneOfPage(pty.id), of }
-				: { id: mintPageId(), of, page: pty.id };
+				? pageRef(paneOfPage(pty.id), of)
+				: pageRef(mintPageId(), of, pty.id);
 		next = putInNewTab(next, page, false);
 	}
 	return next;

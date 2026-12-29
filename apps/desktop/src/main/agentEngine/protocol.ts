@@ -18,31 +18,31 @@
  *   engine's loop. A transcript never passes main.
  */
 
-import type { ExecRequest } from "../runtime/runtime.js";
+import type { ExecRequest, StreamRequest } from "../runtime/runtime.js";
 import type { ChildRequest } from "../terminal/childRun.js";
-import type { CodexNow } from "../agent/conversation/agentAdapter.js";
-import type { ProgramEnded } from "../../model/endedWords.js";
+import type { ProgramBytes } from "../../model/endedWords.js";
 import type { AgentId } from "../../model/ids.js";
-import { type PendingMessage } from "../../model/conversation.js";
 import type {
 	ConversationSettings,
 	Runs,
 } from "../agent/conversation/conversation.js";
-import type { LetGo } from "../agent/conversation/heldMessages.js";
-import type { AdapterSpec } from "../agent/conversation/agentAdapter.js";
-import type { Transcript } from "../../model/conversation.js";
+import type { LetGoMessage } from "../agent/conversation/heldMessages.js";
+import type {
+	CodexNow,
+	AdapterSpec,
+} from "../agent/conversation/agentAdapter.js";
+import type { PendingMessage } from "../../model/conversation.js";
 import type { LiveRequest } from "../../model/tokenRequest.js";
 import type { Usage } from "../../model/usage.js";
-import type { ConversationEventBatch } from "../../ipc/conversation.js";
-import type { AppError } from "../../model/appError.js";
+import type {
+	ConversationSnapshot,
+	ConversationEventBatch,
+} from "../../ipc/conversation.js";
 import type { ConversationFacts } from "../agent/conversation/reading.js";
 import type { ConversationHandle } from "../agent/conversation/handle.js";
 import type { HostMethod } from "../agent/conversation/conversationHost.js";
 import type { AsideFork } from "../agent/conversation/aside.js";
-import {
-	type HostLinkFailureCode,
-	HostLinkFailure,
-} from "../agent/conversation/hostFailure.js";
+import { HostLinkFailure } from "../agent/conversation/hostFailure.js";
 import type { SentRecord } from "../agent/conversation/hostLink.js";
 import { CONVERSATION_FAILURES } from "../agent/conversation/failures.js";
 import { NamedFailure } from "../../model/failure.js";
@@ -96,35 +96,26 @@ export interface JournalPlace {
 
 /** How a command main ran for the engine ended: main's answer to `exec`. */
 export type ExecAnswer =
-	| (ProgramEnded & {
-			readonly kind: "result";
-			readonly stdout: Uint8Array;
-			readonly stderr: Uint8Array;
-	  })
+	| (ProgramBytes & { readonly kind: "result" })
 	/** It went past a cap under `overflow: "fail"`: the engine says it in its own words. */
 	| { readonly kind: "overflow" };
 
 /** A failure crossing a process: its class is part of what it means. */
 export type ErrorWire =
-	| {
-			readonly kind: "host-link";
-			readonly code: HostLinkFailureCode;
-			readonly message: string;
-			readonly offset: number | undefined;
-	  }
-	| {
-			readonly kind: "named";
-			readonly name: string;
-			readonly wire: AppError;
-	  }
+	| ({ readonly kind: "host-link" } & Pick<
+			HostLinkFailure,
+			"code" | "message" | "offset"
+	  >)
+	| ({ readonly kind: "named" } & Pick<NamedFailure, "name" | "wire">)
 	/** Words written for a reader (`Refusal`): whose they are stays with them. */
-	| {
-			readonly kind: "refusal";
-			readonly name: string;
-			readonly message: string;
-			readonly shown: string;
-	  }
-	| { readonly kind: "error"; readonly name: string; readonly message: string };
+	| ({ readonly kind: "refusal" } & Pick<Refusal, "name" | "message" | "shown">)
+	| ({ readonly kind: "error" } & Pick<Error, "name" | "message">);
+
+/** What came of the call or the question numbered `id`. */
+type Settled = { readonly id: number } & (
+	| { readonly ok: true; readonly value: unknown }
+	| { readonly ok: false; readonly error: ErrorWire }
+);
 
 export type ToEngine =
 	| { readonly type: "settings"; readonly settings: ConversationSettings }
@@ -153,27 +144,14 @@ export type ToEngine =
 			readonly agentId: AgentId;
 			readonly now: CodexNow | undefined;
 	  }
-	| {
-			readonly type: "answer";
-			readonly id: number;
-			readonly ok: true;
-			readonly value: unknown;
-	  }
-	| {
-			readonly type: "answer";
-			readonly id: number;
-			readonly ok: false;
-			readonly error: ErrorWire;
-	  }
+	| ({ readonly type: "answer" } & Settled)
 	/** Carries the port the stream's bytes come on as its one transferred port. */
 	| { readonly type: "stream-port"; readonly stream: number }
 	/** `end` when the program ended, `error` when there was no answer. */
 	| {
 			readonly type: "stream-end";
 			readonly stream: number;
-			readonly end:
-				| (ProgramEnded & { readonly stderr: Uint8Array })
-				| undefined;
+			readonly end: Omit<ProgramBytes, "stdout"> | undefined;
 			readonly error: ErrorWire | undefined;
 	  }
 	/** Carries the page's port as its one transferred port. */
@@ -217,17 +195,16 @@ export type EngineQuestion =
 			readonly kind: "keep-held";
 			readonly records: readonly PendingMessage[];
 			/** What was let go of them since they were last kept. */
-			readonly gone: readonly LetGo[];
+			readonly gone: readonly LetGoMessage[];
 	  }
 	/**
 	 * Answer a side question from a fork of the Agent's session
 	 * (`AsidePorts.fork`), which main starts and ends: what came of it.
 	 */
 	| { readonly kind: "aside-fork"; readonly request: AsideFork }
-	| (Pick<ExecRequest, "argv" | "cwd" | "env"> &
+	| (Pick<ExecRequest, "argv" | "cwd" | "env" | "stdin"> &
 			Pick<ChildRequest, "stdoutBytes" | "stderrBytes" | "overflow"> & {
 				readonly kind: "exec";
-				readonly stdin?: Uint8Array;
 				readonly timeoutMs: number;
 			})
 	| {
@@ -249,18 +226,7 @@ export type FromEngine =
 			readonly agentId: AgentId;
 			readonly requests: readonly LiveRequest[];
 	  }
-	| {
-			readonly type: "result";
-			readonly id: number;
-			readonly ok: true;
-			readonly value: unknown;
-	  }
-	| {
-			readonly type: "result";
-			readonly id: number;
-			readonly ok: false;
-			readonly error: ErrorWire;
-	  }
+	| ({ readonly type: "result" } & Settled)
 	| {
 			readonly type: "ask";
 			readonly id: number;
@@ -268,14 +234,11 @@ export type FromEngine =
 			readonly question: EngineQuestion;
 	  }
 	/** A stream on `agentId`'s machine, for its `HostLink` here (`StreamRequest` as data). */
-	| {
+	| ({
 			readonly type: "stream-open";
 			readonly stream: number;
 			readonly agentId: AgentId;
-			readonly argv: readonly string[];
-			readonly cwd?: string;
-			readonly env?: Readonly<Record<string, string | undefined>>;
-	  }
+	  } & Pick<StreamRequest, "argv" | "cwd" | "env">)
 	| { readonly type: "stream-cancel"; readonly stream: number };
 
 export type PageToEngine =
@@ -295,12 +258,7 @@ export type EngineToPage =
 			readonly rid: number;
 			readonly followed: boolean;
 	  }
-	| {
-			readonly type: "attached";
-			readonly rid: number;
-			readonly transcript: Transcript;
-			readonly revision: number;
-	  }
+	| ({ readonly type: "attached"; readonly rid: number } & ConversationSnapshot)
 	| {
 			readonly type: "attach-failed";
 			readonly rid: number;

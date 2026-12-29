@@ -32,6 +32,7 @@ import { primarySelection, startOf, targetText } from "../targets";
 import { keywordAt, wordPattern } from "../text";
 import type { Cursor, Pos } from "../types";
 import { primaryOf, comparePos, order } from "../types";
+import { ringPlace } from "../../../model/ringPlace";
 
 /** What the cursors are looking for, and where it was found. */
 interface Target {
@@ -139,7 +140,7 @@ function addMatch(ctx: ChangeContext, count: number, all: boolean): void {
   // `from` is the primary's own match; the search goes on after it, around.
   let added = 0;
   for (let step = 1; step <= matches.length && added < count; step++) {
-    const m = matches[(from + step) % matches.length];
+    const m = matches[ringPlace(from + step, matches.length)];
     if (!free(m)) continue;
     taken.add(posKey(m));
     places.push(cursorAt(primary, target, m));

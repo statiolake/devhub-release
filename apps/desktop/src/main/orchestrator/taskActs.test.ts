@@ -1,6 +1,4 @@
 import { nextMoment } from "../../model/waiting.testKit.js";
-import { agentMarks } from "../../model/condition.js";
-import type { AgentStop } from "../../model/agentReading.js";
 import { taskStateWords } from "../../model/taskState.js";
 import { describe, expect, it } from "vitest";
 import { bothRead } from "../../model/refusal.js";
@@ -17,7 +15,11 @@ import {
 	issue,
 	H,
 	MIN,
+	taskWithMember,
+	agentIn,
+	issueTask,
 } from "./orchestratorWorld.testKit.js";
+import { taskWireOf } from "./boardWire.testKit.js";
 
 describe("the network away (docs/orchestrator.md, 「The network away」)", () => {
 	type Run = ReturnType<typeof world>;
@@ -51,10 +53,7 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 
 	it("tries nothing, counts nothing and rings nothing: the task says that it waits for the network, and all is tried once it is back", async () => {
 		const { net, run, alerts, reads } = networked();
-		const task = run.service.tasks.newTask({
-			title: "API整理",
-			issue: ISSUE_URL,
-		});
+		const task = issueTask(run);
 		net.online = false;
 		reads.length = 0;
 		run.sent.length = 0;
@@ -63,11 +62,9 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 			kind: "waiting",
 			on: { kind: "network" },
 		});
-		expect(
-			taskStateWords(
-				run.service.board.taskWire(run.store.task(task.id)!).state,
-			),
-		).toBe("待機 (ネットワーク待ち)");
+		expect(taskStateWords(taskWireOf(run, task.id).state)).toBe(
+			"待機 (ネットワーク待ち)",
+		);
 		expect(reads).toEqual([]);
 		expect(run.sent).toEqual([]);
 		expect(failures(run, task.id)).toEqual([]);
@@ -94,10 +91,7 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 				}),
 			ports: { online: () => net.online },
 		});
-		const task = run.service.tasks.newTask({
-			title: "API整理",
-			issue: ISSUE_URL,
-		});
+		const task = issueTask(run);
 		run.later(1_000);
 		await nextMoment();
 		expect(pendingReads).toHaveLength(1);
@@ -120,10 +114,7 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 
 	it("what failed before it went is tried at once when it is back, however far off its next try", async () => {
 		const { net, run, reads } = networked();
-		const task = run.service.tasks.newTask({
-			title: "API整理",
-			issue: ISSUE_URL,
-		});
+		const task = issueTask(run);
 		run.store.setFailures(task.id, () => [
 			{
 				act: "read" as const,
@@ -138,9 +129,7 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 		run.later(1_000);
 		await sweeps(run, 30);
 		// Not 再試行 at a time: without a network that time tries nothing.
-		expect(
-			run.service.board.taskWire(run.store.task(task.id)!).retry,
-		).toBeUndefined();
+		expect(taskWireOf(run, task.id).retry).toBeUndefined();
 		net.online = true;
 		reads.length = 0;
 		run.later(1_000);
@@ -168,10 +157,7 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 
 	it("a wake is a return: what failed on the way into the sleep is tried at once and is not counted", async () => {
 		const { run, reads } = networked();
-		const task = run.service.tasks.newTask({
-			title: "API整理",
-			issue: ISSUE_URL,
-		});
+		const task = issueTask(run);
 		run.store.setFailures(task.id, () => [
 			{
 				act: "read" as const,
@@ -200,14 +186,12 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 				return Promise.resolve();
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		net.online = false;
-		(
-			run.agents.find((one) => one.id === WORKER) as {
-				stop?: AgentStop;
-			}
-		).stop = { kind: "failed", reason: bothRead("fetch failed") };
+		agentIn(run, WORKER).stop = {
+			kind: "failed",
+			reason: bothRead("fetch failed"),
+		};
 		run.status(WORKER, "error");
 		await sweeps(run, 10);
 		expect(run.service.troubles.all()).toEqual([]);
@@ -232,7 +216,7 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 		).toEqual([
 			expect.objectContaining({
 				kind: "member_stopped",
-				marks: agentMarks(WORKER),
+				marks: WORKER,
 			}),
 		]);
 	});

@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EVERY_PROCESS_FUNCTION } from "./machineScript.js";
+import { shellProgram } from "../../model/scratch.testKit.js";
 
 describe("every process of a machine", () => {
 	let bin: string;
@@ -17,12 +18,10 @@ describe("every process of a machine", () => {
 
 	/** What the function runs where `ps --help` says `help`. */
 	function asked(help: string): string {
-		const ps = join(bin, "ps");
-		writeFileSync(
-			ps,
-			`#!/bin/sh\n[ "$1" = --help ] && { echo "${help}" >&2; exit 1; }\necho "$*"\n`,
+		shellProgram(
+			join(bin, "ps"),
+			`[ "$1" = --help ] && { echo "${help}" >&2; exit 1; }\necho "$*"`,
 		);
-		chmodSync(ps, 0o755);
 		return execFileSync(
 			"/bin/sh",
 			["-c", `${EVERY_PROCESS_FUNCTION}\nevery_process -o pid=`],

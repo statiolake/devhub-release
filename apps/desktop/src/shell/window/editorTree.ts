@@ -51,7 +51,7 @@ export function editorTreeOptions(
     },
     slots: (listener) =>
       watchSlots("editor", (workspace, page, slot) => {
-        if (workspace === workspaceId) listener(Number(page), slot);
+        if (workspace === workspaceId) listener(page, slot);
       }),
   };
 }

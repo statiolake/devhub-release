@@ -44,7 +44,7 @@ function pool(options: { start?: () => Promise<AgentId>; summary?: string }) {
 			Promise.resolve({ over: true, text: options.summary ?? "決めた" }),
 		close: () => undefined,
 		needsSession: () => undefined,
-		deliver: (_id, text) => {
+		deliver: (_id, { text }) => {
 			routed.push(text);
 			return { kind: "written", written: 0 };
 		},

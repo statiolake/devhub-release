@@ -6,12 +6,13 @@
  * like any window. Several windows may show one.
  */
 
+import type { BufferId } from "../core/types";
 import {
   windowShowing,
   addEntry,
-  type BufferNumber,
   type Session,
   type WindowId,
+  type WithBuffer,
 } from "./model";
 import type { BufferKind } from "../../model/editorSessionFile";
 
@@ -21,20 +22,17 @@ export type OwnKind = Extract<BufferKind, "files" | "lspTrace">;
 export function ownBuffer(
   session: Session,
   kind: OwnKind,
-): BufferNumber | undefined {
+): BufferId | undefined {
   for (const entry of session.buffers.values())
     if (entry.kind === kind) return entry.number;
   return undefined;
 }
 
 /** The session with its one buffer of `kind`, made now when it had none. */
-export function withOwnBuffer(
-  session: Session,
-  kind: OwnKind,
-): { readonly session: Session; readonly buffer: BufferNumber } {
+export function withOwnBuffer(session: Session, kind: OwnKind): WithBuffer {
   const buffer = ownBuffer(session, kind);
   if (buffer !== undefined) return { session, buffer };
-  return addEntry(session, { kind, readOnly: true });
+  return addEntry(session, { kind });
 }
 
 /** The window of it the keys go to (`windowShowing`). */

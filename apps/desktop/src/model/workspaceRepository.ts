@@ -125,8 +125,7 @@ export interface WorkspaceRepository {
    * because the branch is now read on a much faster clock than GitHub is
    * asked. A branch you have just switched to appears at once; for the second
    * or two before GitHub answers, the row would otherwise look like a branch
-   * that is about no Issue — the same blank that used to hide every failure,
-   * arriving now on every successful switch.
+   * that is about no Issue.
    *
    * Never present alongside `issue` or `unavailable`: those are answers, and
    * this is the state of having none yet.

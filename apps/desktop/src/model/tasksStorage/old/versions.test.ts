@@ -1,6 +1,15 @@
+import { nodeText, edgeJson } from "../../plan.js";
+import { conditionOn } from "../../condition.js";
+import { DEVHUB_SUBJECT, taskSubject } from "../../subject.js";
+import { itemAt } from "../../github.testKit.js";
 import type { AgentId } from "../../ids.js";
 import { anAgentId } from "../../ids.testKit.js";
-import { taskId, escalationId, type TaskId } from "../../orchestrationIds.js";
+import {
+  taskId,
+  escalationId,
+  type TaskId,
+  gateId,
+} from "../../orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { archivedWith } from "./archive.js";
 import { migrateOldFiles } from "./beforeTasks.js";
@@ -271,12 +280,14 @@ describe("the conversion from before tasks", () => {
         createdAt: expect.any(Number) as number,
       },
     ]);
-    expect(file.edges).toEqual([{ from: "g1", to: `t${String(release.id)}` }]);
+    expect(file.edges.map(edgeJson)).toEqual([
+      { from: "g1", to: `t${String(release.id)}` },
+    ]);
     // A closed one is the archive's.
     expect(ended).toContainEqual(
       expect.objectContaining({
         title: "ログの保存期間",
-        how: "完了",
+        what: "完了",
         at: 120,
         why: "90 日で設定した",
       }),
@@ -503,7 +514,7 @@ describe("version 1 to 2: waits become the plan", () => {
   it("makes each task-done: an edge, the rest one gate before the task (any of), the note an external gate", () => {
     expect(gates).toBe(2);
     expect(edges).toBe(4);
-    expect(file.edges).toEqual(
+    expect(file.edges.map(edgeJson)).toEqual(
       expect.arrayContaining([
         { from: "t1", to: "t2" },
         { from: "t2", to: "t3" },
@@ -513,7 +524,10 @@ describe("version 1 to 2: waits become the plan", () => {
     );
     expect(file.gates[0]).toMatchObject({
       conditions: [
-        { kind: "changed", item: "https://github.com/acme/web/issues/9" },
+        {
+          kind: "changed",
+          item: itemAt("https://github.com/acme/web/issues/9"),
+        },
         { kind: "external", what: "make ok" },
         { kind: "time", at: 5_000 },
       ],
@@ -573,13 +587,14 @@ describe("version 1 to 2: waits become the plan", () => {
     );
     const before = (task: number) =>
       read.edges
-        .filter((edge) => edge.to === `t${String(task)}`)
+        .filter((edge) => nodeText(edge.to) === `t${String(task)}`)
         .map(
           (edge) =>
-            read.gates.find((gate) => `g${String(gate.id)}` === edge.from)
-              ?.conditions,
+            read.gates.find(
+              (gate) => `g${String(gate.id)}` === nodeText(edge.from),
+            )?.conditions,
         );
-    expect(before(1)).toEqual([[{ kind: "changed", item: PR }]]);
+    expect(before(1)).toEqual([[{ kind: "changed", item: itemAt(PR) }]]);
     expect(before(2)).toEqual([[{ kind: "time", at: 50 }]]);
     expect(said).toContain(
       '%2\'s wait condition that did not read was left out: {"kind":"nonsense"}.',
@@ -736,10 +751,13 @@ describe("version 5 to 6: the answers are facts, the reader reads only what is k
       0,
     );
     // Version 9: said once, it is its leader's rung told.
-    const { given: _given, ...kept } = row("gate 6", "700");
-    void _given;
     expect(file.rows).toEqual([
-      { ...kept, rungs: [{ to: "leader", at: 10, text: "過ぎた" }] },
+      {
+        ...conditionOn({ kind: "gate", id: gateId(6) }, "gate_overdue", 700),
+        text: "過ぎた",
+        at: 10,
+        rungs: [{ to: "leader", at: 10, text: "過ぎた" }],
+      },
     ]);
     expect(said).toEqual([
       expect.stringContaining("task 1 (g5 500) left out"),
@@ -830,11 +848,11 @@ describe("version 5 to 6: the answers are facts, the reader reads only what is k
     });
     const { file: read, said } = migrateTasksV5(file, 9);
     expect(read.gates.map((one) => [one.id, one.conditions])).toEqual([
-      [1, [{ kind: "changed", item: PR }]],
+      [1, [{ kind: "changed", item: itemAt(PR) }]],
       [2, [{ kind: "time", at: 50 }]],
       [3, [{ kind: "time", at: 60 }]],
     ]);
-    expect(read.edges).toEqual([
+    expect(read.edges.map(edgeJson)).toEqual([
       { from: "g1", to: "t1" },
       { from: "g2", to: "t1" },
       { from: "g3", to: "t1" },
@@ -1004,11 +1022,15 @@ describe("what only a conversion or an older build wrote, at every version (`rea
         expect(one).not.toHaveProperty("masterCommentRun");
       }
       expect(file.tasks.find((one) => one.id === 3)).toMatchObject({
-        issue: ISSUE,
-        pulls: [PR],
+        issue: itemAt(ISSUE),
+        pulls: [itemAt(PR)],
       });
       expect(file.rows.filter((row) => row.kind === "links_changed")).toEqual([
-        expect.objectContaining({ subject: "devhub", text: notice, at: 99 }),
+        expect.objectContaining({
+          subject: DEVHUB_SUBJECT,
+          text: notice,
+          at: 99,
+        }),
       ]);
       expect(file.gates[0]).toMatchObject({
         id: 1,
@@ -1049,7 +1071,10 @@ describe("what only a conversion or an older build wrote, at every version (`rea
       },
       99,
     );
-    expect(file.rows).toContainEqual(row);
+    expect(file.rows).toContainEqual({
+      ...row,
+      subject: taskSubject(taskId(1)),
+    });
     expect(said).toEqual([
       "the ledger's no_progress on task 1 (), kept told on the master's rung since its trouble was closed, starts its ladder again from its first responder: 「閉じる」 makes a report as if it had never been raised.",
     ]);

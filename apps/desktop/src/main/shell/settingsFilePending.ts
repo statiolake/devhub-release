@@ -40,7 +40,7 @@ export function settingsFilePending(
 	notices: Notices,
 	file: string,
 	change: PendingChange | undefined,
-	accept: (revision: string) => Promise<boolean>,
+	accept: HeldFile["accept"],
 ): void {
 	const key = `${SETTINGS_PENDING}:${file}`;
 	notices.resolve(key);
@@ -48,6 +48,7 @@ export function settingsFilePending(
 	const ask = (whole: boolean, quiet: boolean): void => {
 		const id = notices.report({
 			key,
+			kind: SETTINGS_PENDING,
 			level: "info",
 			...pendingWords(file, change.lines, whole),
 			actions: [

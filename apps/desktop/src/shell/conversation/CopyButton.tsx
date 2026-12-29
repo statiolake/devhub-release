@@ -1,3 +1,4 @@
+import { IconButton } from "../components/IconButton";
 import { COPIED_LABEL } from "../../model/noticeWords";
 import { memo } from "react";
 import { useCopy } from "../components/shell/copying";
@@ -34,14 +35,13 @@ export const CopyButton = memo(function CopyButton({
   const { writeClipboard, reportFailure } = useConversationActions();
   const [copied, say] = useCopy(reportFailure);
   return (
-    <button
-      type="button"
-      className="mac-icon-button conversation-copy"
-      data-size="small"
-      aria-label={label}
-      title={copied ? COPIED_LABEL : label}
+    <IconButton
+      small
+      className="conversation-copy"
+      label={label}
+      tip={copied ? COPIED_LABEL : label}
       data-copied={copied || undefined}
-      onClick={() => {
+      onPress={() => {
         say(copy === undefined ? writeClipboard(text ?? "") : copy());
       }}
     >
@@ -50,6 +50,6 @@ export const CopyButton = memo(function CopyButton({
       <span className="mac-sr-only" aria-live="polite">
         {copied ? COPIED_LABEL : ""}
       </span>
-    </button>
+    </IconButton>
   );
 });

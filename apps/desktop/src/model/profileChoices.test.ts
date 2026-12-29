@@ -14,10 +14,14 @@ describe("what a profile's plan has left, in the page's words", () => {
             windows: [
               {
                 window: "5-hour",
-                percent: 41.6,
+                durationMinutes: 300,
+                usedPercent: 58.4,
                 resetsAt: new Date(2026, 11, 16, 14, 5).getTime(),
               },
-              { window: "7-day", percent: null, resetsAt: null },
+              {
+                window: "7-day",
+                durationMinutes: 10080,
+              },
             ],
           },
         },
@@ -27,7 +31,7 @@ describe("what a profile's plan has left, in the page's words", () => {
   });
 
   it("says an API key has no limits, and why it cannot start now", () => {
-    expect(profileLeftWords({ left: { kind: "none" } }, now)).toBe(
+    expect(profileLeftWords({ left: { kind: "no_plan_limits" } }, now)).toBe(
       "使用上限なし",
     );
     expect(
@@ -50,7 +54,14 @@ describe("what a profile's plan has left, in the page's words", () => {
         {
           left: {
             kind: "windows",
-            windows: [{ window: "5-hour", percent: 0, resetsAt }],
+            windows: [
+              {
+                window: "5-hour",
+                durationMinutes: 300,
+                usedPercent: 100,
+                resetsAt,
+              },
+            ],
           },
           limited: { reason: bothRead("使用上限に到達"), until: resetsAt },
         },

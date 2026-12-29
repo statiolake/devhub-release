@@ -13,10 +13,12 @@ import {
 	coordinatorFor,
 	localWorkspace,
 	scratchModel,
+	wireOf,
 } from "../../model/workspaces.testKit.js";
 import type { AgentProfiles } from "./agentProfiles.js";
 import { CloseQuestions } from "./closeQuestions.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { confirmationRequired } from "../../ipc/appShell.testKit.js";
 
 const modals = vi.hoisted(() => ({
 	openModal: vi.fn(),
@@ -37,11 +39,11 @@ const worktree = (dirty?: boolean): Partial<WorkspaceRepository> => ({
 	...(dirty === undefined ? {} : { dirty }),
 });
 
-const ASKED = {
-	kind: "confirmation_required",
-	confirmationId: "550e8400-e29b-41d4-a716-4466554400c0",
-	purpose: { kind: "agent_close" },
-} as unknown as AppOutcomeWire;
+const ASKED = confirmationRequired(
+	"550e8400-e29b-41d4-a716-4466554400c0",
+	anAgentId("550e8400-e29b-41d4-a716-4466554400a0"),
+	wireOf(scratchModel()),
+);
 
 function world(
 	repository: Partial<WorkspaceRepository> | undefined,
@@ -139,7 +141,7 @@ describe("closing a Workspace", () => {
 		expect(modals.openModal).toHaveBeenCalledWith(
 			expect.objectContaining({
 				kind: "close-confirmation",
-				purpose: { kind: "agent_close" },
+				purpose: ASKED.purpose,
 			}),
 			expect.anything(),
 		);

@@ -1,28 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { InvariantViolation } from "../../model/invariant.js";
 import { LateServices, type StartedServices } from "./lateServices.js";
-
-const NAMES = [
-	"terminals",
-	"ptyHost",
-	"agents",
-	"billing",
-	"engine",
-	"orchestrator",
-	"tasks",
-	"groups",
-	"tokenUsage",
-	"voice",
-	"sweeper",
-] as const satisfies readonly (keyof StartedServices)[];
+import { unasked } from "../../model/fake.testKit.js";
 
 /** Each service as something of its own, by its name. */
-const whole = () =>
-	Object.fromEntries(NAMES.map((name) => [name, { name }])) as unknown as {
-		readonly [Name in keyof StartedServices]: StartedServices[Name] & {
-			readonly name: Name;
-		};
-	};
+const whole = (): StartedServices => ({
+	terminals: unasked("terminals"),
+	ptyHost: unasked("ptyHost"),
+	agents: unasked("agents"),
+	billing: unasked("billing"),
+	engine: unasked("engine"),
+	orchestrator: unasked("orchestrator"),
+	tasks: unasked("tasks"),
+	groups: unasked("groups"),
+	tokenUsage: unasked("tokenUsage"),
+	voice: unasked("voice"),
+	sweeper: unasked("sweeper"),
+});
+const NAMES = Object.keys(whole()) as (keyof StartedServices)[];
 
 describe("DevHub's services once they are made", () => {
 	it("are had by name, each the one that was made", () => {

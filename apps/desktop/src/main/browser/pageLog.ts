@@ -7,6 +7,20 @@
 import type { MuxClient } from "./debuggerMux.js";
 import { thrownWords, type ExceptionDetails } from "./pageThrown.js";
 import type { BrowserTab } from "./types.js";
+import { setCapped } from "../../model/setCapped.js";
+
+/** The frame of a `Page.frameNavigated`, as Chromium tells of it: the main one has no `parentId`. */
+export interface NavigatedFrame {
+	readonly parentId?: string;
+	readonly loaderId?: string;
+	readonly url?: string;
+	readonly securityOrigin?: string;
+}
+
+/** Whether a frame is its page's own document, not one in it. */
+export function isMainFrame(frame: NavigatedFrame | undefined): boolean {
+	return frame?.parentId === undefined;
+}
 
 export class PageLog {
 	readonly console: string[] = [];
@@ -21,6 +35,7 @@ export class PageLog {
 	 */
 	readonly arrived = new Set<string>();
 	readonly client: MuxClient;
+	private following: Promise<unknown> | undefined;
 
 	/** `gate` says why the Agent may not act, or nothing (`DebuggerMux.open`). */
 	constructor(tab: BrowserTab, gate: () => string | undefined) {
@@ -32,16 +47,16 @@ export class PageLog {
 		);
 	}
 
-	/** Turn on what is followed. */
-	async follow(): Promise<void> {
-		await Promise.all([
+	/** Turned on once: whoever asks while it is under way waits for the same. */
+	follow(): Promise<unknown> {
+		return (this.following ??= Promise.all([
 			this.client.send("Runtime.enable"),
 			this.client.send("Network.enable"),
 			this.client.send("Page.enable"),
 			// A page that asks whether it has the focus is told it has: a
 			// driven tab is rarely the window's focused one.
 			this.client.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
-		]);
+		]));
 	}
 
 	private hear(
@@ -64,20 +79,22 @@ export class PageLog {
 			this.console.push(`[error] ${thrownWords(details, "exception")}`);
 		} else if (method === "Network.requestWillBeSent") {
 			const request = params["request"] as { method: string; url: string };
-			this.network.set(String(params["requestId"]), {
-				method: request.method,
-				url: request.url,
-			});
+			setCapped(
+				this.network,
+				String(params["requestId"]),
+				{
+					method: request.method,
+					url: request.url,
+				},
+				500,
+			);
 		} else if (method === "Network.responseReceived") {
 			const one = this.network.get(String(params["requestId"]));
 			const response = params["response"] as { status: number };
 			if (one !== undefined) one.status = response.status;
 		} else if (method === "Page.frameNavigated") {
-			const frame = params["frame"] as {
-				parentId?: string;
-				loaderId?: string;
-			};
-			if (frame.parentId === undefined) {
+			const frame = params["frame"] as NavigatedFrame;
+			if (isMainFrame(frame)) {
 				this.console.length = 0;
 				this.network.clear();
 				// A frame's own session (another site's) is not the page's.
@@ -86,9 +103,5 @@ export class PageLog {
 			}
 		}
 		if (this.console.length > 500) this.console.splice(0, 100);
-		if (this.network.size > 500) {
-			const first = this.network.keys().next().value;
-			if (first !== undefined) this.network.delete(first);
-		}
 	}
 }

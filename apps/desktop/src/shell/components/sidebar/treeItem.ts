@@ -4,12 +4,8 @@
  * that each is a row of its own to the keyboard and the glide.
  */
 
-import {
-  agentIdWritten,
-  type AgentId,
-  workspaceIdWritten,
-  type WorkspaceId,
-} from "../../../model/ids";
+import { agentIdWritten, workspaceIdWritten } from "../../../model/ids";
+import type { SidebarRow } from "../../../model/sidebarOrder";
 
 type TreeItemKind = "workspace" | "own" | "agent";
 
@@ -18,21 +14,16 @@ export function treeItemId(kind: TreeItemKind, id: string): string {
 }
 
 /** Undefined: a row that is neither a Workspace nor an Agent. */
-export function readTreeItem(
-  item: string,
-):
-  | { readonly kind: "workspace"; readonly id: WorkspaceId }
-  | { readonly kind: "agent"; readonly id: AgentId }
-  | undefined {
+export function readTreeItem(item: string): SidebarRow | undefined {
   const [, kind, id] = /^(workspace|own|agent):(.*)$/su.exec(item) ?? [];
   if (kind === "agent") {
     const agent = agentIdWritten(id);
-    return agent === undefined ? undefined : { kind, id: agent };
+    return agent === undefined ? undefined : { kind, agentId: agent };
   }
   const workspace = workspaceIdWritten(id);
   return workspace === undefined
     ? undefined
-    : { kind: "workspace", id: workspace };
+    : { kind: "workspace", workspaceId: workspace };
 }
 
 /** The tree's row `target` is in, if it is in one. */

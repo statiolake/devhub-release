@@ -21,10 +21,7 @@
 import { join } from "node:path";
 import type { ProfileLocations } from "./profile.js";
 import { ANSI_COLOURS, hexOf, over, parseCssColor } from "./themes/color.js";
-import { themeKindOf, type Theme, type ThemeKind } from "./themes/theme.js";
-
-/** `dark` or `light`, by the theme's background. */
-export type PublishedThemeKind = ThemeKind;
+import { type ThemeKind, themeKindOf, type Theme } from "./themes/theme.js";
 
 /**
  * The theme's colours, each as `#rrggbb`, made opaque over the background; its
@@ -40,7 +37,7 @@ export interface PublishedTheme {
   readonly version: 2;
   /** What `[appearance] theme` names it by. */
   readonly name: string;
-  readonly kind: PublishedThemeKind;
+  readonly kind: ThemeKind;
   /** What `background` a program that only knows two should take. */
   readonly background: ThemeKind;
   /** True while a theme is only being worn for this session (Theme: Preview…). */

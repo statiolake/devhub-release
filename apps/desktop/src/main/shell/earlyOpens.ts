@@ -12,6 +12,8 @@
  * Free of Electron, so the queue is what the test reads.
  */
 
+import { inTurn, turnsOver, type Turns } from "../../model/inTurn.js";
+
 /** Open one. */
 export type Open = (what: string) => Promise<unknown>;
 
@@ -22,8 +24,8 @@ export class EarlyOpens {
 	readonly #waiting: string[] = [];
 	#open: Open | undefined;
 	#report: ReportFailure | undefined;
-	/** The tail of the chain of opens, so the next one waits for the last. */
-	#running: Promise<void> = Promise.resolve();
+	/** The opens, one after another. */
+	readonly #opens: Turns<this> = new Map();
 
 	/** How many wait for DevHub to be ready. For the test. */
 	get queued(): number {
@@ -50,7 +52,7 @@ export class EarlyOpens {
 
 	/** Everything offered so far has been opened (or refused). For the test. */
 	settled(): Promise<void> {
-		return this.#running;
+		return turnsOver(this.#opens, this);
 	}
 
 	#drain(): void {
@@ -58,7 +60,7 @@ export class EarlyOpens {
 		const report = this.#report;
 		if (!open || !report) return;
 		for (const what of this.#waiting.splice(0)) {
-			this.#running = this.#running.then(async () => {
+			void inTurn(this.#opens, this, async () => {
 				try {
 					await open(what);
 				} catch (error) {

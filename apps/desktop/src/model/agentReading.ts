@@ -1,3 +1,5 @@
+import type { ModelContext } from "./modelContext.js";
+import type { AgentProfileKind } from "./agentProfile.js";
 import type { AgentFailure } from "./agentFailure.js";
 import type { AgentStatus } from "./agentStatus.js";
 import type { SessionRuns, TurnOutcome, EntryId } from "./conversation.js";
@@ -43,12 +45,25 @@ export function sameLastTurn(
 export function limitStopOf({
   lastTurn,
 }: {
-  readonly lastTurn?:
-    | { readonly stopped?: AgentLastTurn["stopped"] }
-    | undefined;
+  readonly lastTurn?: Pick<AgentLastTurn, "stopped"> | undefined;
 }): AgentLimitStop | undefined {
   const stopped = lastTurn?.stopped;
   return stopped?.kind === "limit" ? stopped : undefined;
+}
+
+/** The usage limit an Agent is held by now: it stands stopped there, and the limit has not reset. */
+export function limitHolding(
+  reading: Parameters<typeof limitStopOf>[0],
+): AgentLimitStop | undefined {
+  const stop = limitStopOf(reading);
+  return stop?.over === false ? stop : undefined;
+}
+
+/** Whether an Agent's program ended in the middle of its last turn. */
+export function turnCut({
+  lastTurn,
+}: Parameters<typeof limitStopOf>[0]): boolean {
+  return lastTurn?.stopped?.kind === "cut";
 }
 
 /**
@@ -61,6 +76,7 @@ export interface AgentLimitStop {
   readonly entry: EntryId;
   readonly resetsAt: number | undefined;
   readonly over: boolean;
+  /** What the CLI said of the failure (`TurnEndEntry.detail`). */
   readonly detail?: string;
 }
 
@@ -86,7 +102,10 @@ export interface AgentStop {
 }
 
 /** What stopped an agent of `cli`, in short: a report's title, and what its task waits on. */
-export function stopWords(kind: AgentStop["kind"], cli: string): string {
+export function stopWords(
+  kind: AgentStop["kind"],
+  cli: AgentProfileKind,
+): string {
   switch (kind) {
     case "sign_in":
       return `${cli} のサインイン切れ`;
@@ -216,9 +235,9 @@ export interface AgentRoundReading {
   readonly asleep?: true;
   /**
    * Which context a message sent to a GUI Agent now lands in
-   * (`contextKey` in `conversationReadings.ts`); absent for an Agent with none.
+   * (`modelContext` in `conversationReadings.ts`); absent for an Agent with none.
    */
-  readonly contextKey?: string;
+  readonly modelContext?: ModelContext;
   /**
    * How much its conversation holds, in tokens (down to a whole
    * `CONTEXT_STEP`, so it is news only now and then), and the model's window

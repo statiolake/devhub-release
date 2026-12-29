@@ -3,6 +3,9 @@
  * and the status item share.
  */
 
+/** What a language server does for the person, to be named where there is none. */
+export const SERVERS_GIVE = "補完、診断、定義へのジャンプ";
+
 /**
  * How one server stands for one document: serving it, or why not. The
  * host decides it where it decides to serve (`LspClient`'s placement), so

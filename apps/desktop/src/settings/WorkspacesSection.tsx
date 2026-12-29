@@ -7,7 +7,8 @@ import {
   NO_WORKSPACE_SOURCES,
 } from "../model/settingsSections";
 import { FolderGlyph } from "./glyphs";
-import { DEPTHS, SOURCE_KEYS } from "../model/configTables/sourceKeys";
+import { TOKEN_NAMES } from "../model/dateTemplate";
+import { SOURCE_KEYS } from "../model/configTables/sourceKeys";
 import {
   DATE_PATH,
   newSource,
@@ -47,6 +48,8 @@ function CommandGlyph() {
     </svg>
   );
 }
+
+const LOOKS_IN = "探す場所";
 
 export function WorkspacesSection({ config, change }: SettingsPartProps) {
   useSettingShown("workspace_sources");
@@ -118,7 +121,7 @@ export function WorkspacesSection({ config, change }: SettingsPartProps) {
 
           {source.type === "filesystem" ? (
             <>
-              <Group heading="探す場所">
+              <Group heading={LOOKS_IN}>
                 {row("path")}
                 <DepthRow
                   source={source}
@@ -144,8 +147,8 @@ export function WorkspacesSection({ config, change }: SettingsPartProps) {
             </>
           ) : source.type === "date" ? (
             <Group
-              heading="探す場所"
-              note="YYYY、YY、MM、DD、MMDD、HH、mm、ss が日時になる。[ ] 内はそのまま。"
+              heading={LOOKS_IN}
+              note={`${TOKEN_NAMES.join("、")} が日時になる。[ ] 内はそのまま。`}
             >
               {row("path", {
                 name: "日付付きワークスペースのパス",
@@ -210,8 +213,7 @@ function DepthRow({
       <NumberField
         label={SOURCE_KEYS.min_depth.row.name}
         value={least}
-        min={DEPTHS.least}
-        max={DEPTHS.most}
+        schema={SOURCE_KEYS.min_depth.schema}
         onCommit={(next) => {
           onChange({
             ...source,

@@ -77,8 +77,8 @@ export function lineRegistry(
     }),
     defineAction({
       id: "linePaste",
-      title: "貼り付け",
-      english: "Paste",
+      title: guiPaste.title,
+      english: guiPaste.english,
       keys: guiPaste.keys,
       ...(guiPaste.modes === undefined ? {} : { modes: guiPaste.modes }),
       run(ctx) {

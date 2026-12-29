@@ -5,7 +5,7 @@
  * question — a Sidebar entry, or a new one — Sidebar first. Every Workspace the
  * Sidebar lists is a row, whatever machine it is on, and choosing it selects
  * it; it never opens anything. Below them are the new ones: the folders the
- * sources in `config.toml` find, streamed as each one answers (less the ones
+ * sources in `settings.toml` find, streamed as each one answers (less the ones
  * that are already Sidebar entries), and "Other…", the native folder chooser
  * for a folder no source knows about.
  *
@@ -40,24 +40,19 @@ import { usePicker } from "../../picker/PickerContext";
 import { AgentProfilePicker } from "./AgentProfilePicker";
 import { Picker, type PickerItem } from "./Picker";
 import { CloneProjectSheet, NewProjectSheet } from "./ProjectSheets";
-import {
-  SshDestinationSheet,
-  SshFolderSheet,
-  sshHostItems,
-  useSshHosts,
-} from "./SshSheets";
+import { SshDestinationSheet, SshFolderSheet, useSshHosts } from "./SshSheets";
 import type {
   BranchListWire,
-  AgentLaunch,
+  AgentToStart,
 } from "../../../ipc/workspaceOpening";
 import { isHomeOrAbsolutePath } from "../../../model/homePath";
 import { placeKeys } from "../../../editor/page/personKeymap";
 import {
   ACTIONS,
-  type Chosen,
+  type ChosenAct,
   OTHER_FOLDER,
   branchItems,
-  chosenBy,
+  sshHostRows,
   newBranchItem,
   openLocalRoots,
   sidebarEntryItems,
@@ -95,17 +90,11 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
   /** What was typed here, for whichever sheet is asked for next. */
   const [typedQuery, setTypedQuery] = useState("");
   /** The row Command took, waiting on the agent question. */
-  const [chosen, setChosen] = useState<Chosen>();
+  const [chosen, setChosen] = useState<ChosenAct>();
   /** The Agent the answer to that question named, once there is one. */
-  const [withAgent, setWithAgent] = useState<AgentLaunch>();
+  const [withAgent, setWithAgent] = useState<AgentToStart>();
   const {
-    pickerCandidates,
-    pickerBusy,
-    pickerSourceCount,
-    pickerLeftOut,
-    pickerUnanswered,
-    startWorkspacePicker,
-    cancelWorkspacePicker,
+    workspaceSearch,
     selectWorkspacePicker,
     chooseWorkspaceFolder,
     openSshWorkspace,
@@ -115,6 +104,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
     state,
     dispatch,
   } = usePicker();
+  const { start: startSearch, cancel: cancelSearch } = workspaceSearch;
 
   // The Sidebar's entries, from the projection this page already has; none
   // before the first one arrives.
@@ -145,9 +135,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
   // the folders come from the sources as they are typed for, the branches
   // are one short local list, filtered here like the rest.
   const [branchList, setBranchList] = useState<BranchListWire>();
-  // Its failure is not said: a repository git cannot list is a sheet of
-  // folders alone.
-  useReading(listSelectionBranches, setBranchList);
+  const branchReading = useReading(listSelectionBranches, setBranchList);
   const branches = useMemo(
     () => branchItems(branchList, Date.now()),
     [branchList],
@@ -162,16 +150,16 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
   // The machines `~/.ssh/config` names, as rows in the same list as the
   // folders the local sources found — because to the person opening one they
   // are the same question, and two lists would be two places to look.
-  const { hosts: sshHosts } = useSshHosts();
+  const { hosts: sshHosts, failure: sshUnread } = useSshHosts();
 
-  const pool = useCandidatePool(pickerCandidates);
+  const pool = useCandidatePool(workspaceSearch.candidates);
 
   const search = useCallback(
     (typed: string) => {
       setQuery(typed);
-      void cancelWorkspacePicker().then(() => startWorkspacePicker(typed));
+      void cancelSearch().then(() => startSearch(typed));
     },
-    [cancelWorkspacePicker, startWorkspacePicker],
+    [cancelSearch, startSearch],
   );
 
   // An open that fails is said: main has drawn most of them already, and
@@ -179,12 +167,12 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
   // the refusal was only an "Uncaught (in promise)" in the console.
   const finish = useCallback(
     (action?: () => Promise<unknown>) => {
-      void cancelWorkspacePicker()
+      void cancelSearch()
         .then(() => action?.())
         .catch(reportFailure)
         .finally(onDismiss);
     },
-    [cancelWorkspacePicker, onDismiss, reportFailure],
+    [cancelSearch, onDismiss, reportFailure],
   );
 
   // Leaving the list for a form ends the search behind it: nothing is going to
@@ -196,11 +184,11 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
   // it twice.
   const ask = useCallback(
     (next: "new" | "clone", query: string) => {
-      void cancelWorkspacePicker();
+      void cancelSearch();
       setTypedQuery(query);
       setAsking(next);
     },
-    [cancelWorkspacePicker],
+    [cancelSearch],
   );
 
   /**
@@ -212,7 +200,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
    * one that cannot half-happen.
    */
   const run = useCallback(
-    (row: Chosen, agent: AgentLaunch | undefined) => {
+    (row: ChosenAct, agent: AgentToStart | undefined) => {
       switch (row.kind) {
         case "select":
           // Going there, and starting the Agent in it when one was asked for:
@@ -245,7 +233,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
           );
           return;
         case "ssh-connect":
-          void cancelWorkspacePicker();
+          void cancelSearch();
           setAsking("ssh-destination");
           return;
         case "ssh": {
@@ -254,7 +242,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
           // it is asked rather than finished.
           const { host, path } = row;
           if (path === undefined) {
-            void cancelWorkspacePicker();
+            void cancelSearch();
             setSshHost(host);
             setAsking("ssh-folder");
             return;
@@ -269,7 +257,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
     },
     [
       ask,
-      cancelWorkspacePicker,
+      cancelSearch,
       dispatch,
       finish,
       openBranchWorkspace,
@@ -304,7 +292,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
     return (
       <SshDestinationSheet
         step={2}
-        onChoose={(host, path) => {
+        onChoose={({ host, path }) => {
           if (path !== undefined) {
             run({ kind: "ssh", host, path }, withAgent);
             return;
@@ -370,7 +358,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
   // comes last (`PickerItem.creates`): Return never makes a fragment.
   const typed = query.trim().toLowerCase();
   const becomes = (item: PickerItem) =>
-    item.searchText?.toLowerCase().includes(typed) === true;
+    item.names?.some((name) => name.toLowerCase().includes(typed)) === true;
   const found = pool.filter(
     (item) => item.forQuery === undefined && !openRoots.has(item.id),
   );
@@ -392,14 +380,14 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
         ...newFolders,
         ...branches,
         ...(newBranch === undefined ? [] : [newBranch]),
-        ...sshHostItems(sshHosts),
+        ...sshHostRows(sshHosts),
       ]}
       pinned={
         chooseWorkspaceFolder === undefined
-          ? ACTIONS.filter(({ id }) => id !== OTHER_FOLDER)
+          ? ACTIONS.filter(({ leadsTo }) => leadsTo !== OTHER_FOLDER)
           : ACTIONS
       }
-      waiting={pickerBusy ? "ワークスペースを検索中…" : undefined}
+      waiting={workspaceSearch.busy ? "ワークスペースを検索中…" : undefined}
       emptyNoMatch={
         isHomeOrAbsolutePath(query.trim())
           ? "このパスにフォルダはありません。"
@@ -410,7 +398,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
       // not said where to look, which is the one thing DevHub cannot work out
       // for them, and the default configuration deliberately does not guess.
       emptyNoItems={
-        pickerSourceCount === 0
+        workspaceSearch.sourceCount === 0
           ? `${NO_WORKSPACE_SOURCES}。設定で追加できます。`
           : "設定したソースにワークスペースが見つかりません。"
       }
@@ -420,9 +408,15 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
       // person bound them; no keys, no hint).
       note={
         [
-          pickerUnanswered,
-          pickerLeftOut > 0
-            ? `ほかに ${grouped(pickerLeftOut)} 件あります。名前を入力して絞り込むと表示されます。`
+          workspaceSearch.unanswered,
+          branchReading.failure === undefined
+            ? undefined
+            : `ブランチを読めませんでした: ${branchReading.failure}`,
+          sshUnread === undefined
+            ? undefined
+            : `SSH の設定を読めませんでした: ${sshUnread}`,
+          workspaceSearch.leftOut > 0
+            ? `ほかに ${grouped(workspaceSearch.leftOut)} 件あります。名前を入力して絞り込むと表示されます。`
             : undefined,
         ]
           .filter((one) => one !== undefined)
@@ -432,7 +426,8 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
         // What the row means, in the same terms whichever row it was — so the
         // modifier is read once, here, rather than by each of the three things
         // a row can lead to.
-        if (choice.id === OTHER_FOLDER) {
+        const { leadsTo } = choice.row;
+        if (leadsTo === OTHER_FOLDER) {
           // The native chooser is a question of its own, asked by the machine
           // rather than by DevHub, so the sheet gets out of its way first.
           finish(async () => {
@@ -443,9 +438,9 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
           });
           return;
         }
-        const row = chosenBy(choice, branchList, pool);
+        const row = leadsTo(choice.query);
         if (choice.alternate) {
-          void cancelWorkspacePicker();
+          void cancelSearch();
           setChosen(row);
           setAsking("agent");
           return;

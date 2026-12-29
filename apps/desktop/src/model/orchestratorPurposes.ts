@@ -3,7 +3,15 @@
  * the profile each picks.
  */
 
-import type { PaidRoute, PurposePass } from "./purposeUsability.js";
+import { ORCHESTRATOR_NAME } from "./windowTitles.js";
+import { settingsPath } from "./menuPath.js";
+import type { AgentProfileKind } from "./agentProfile.js";
+import {
+  type PaidRoute,
+  type PassUsability,
+  type PurposePass,
+  PURPOSE_PASSES,
+} from "./purposeUsability.js";
 import type { OrchestratorConfig } from "./configTables/orchestrator.js";
 import type { Reason, ReasonReader } from "./refusal.js";
 import { clockTime } from "./clockTime.js";
@@ -59,13 +67,18 @@ export function purposeRow(purpose: Purpose): string {
   return `${PURPOSE_NAMES[purpose]}のプロファイル`;
 }
 
+/** Where the settings window has the rows of `purposes`. */
+export function purposePlace(...purposes: readonly Purpose[]): string {
+  const rows = purposes.map((one) => `「${purposeRow(one)}」`);
+  return `${settingsPath("General", ORCHESTRATOR_NAME)} の${rows.join("と")}`;
+}
+
 /** Said where a step was asked of `purposes`, each taken in turn, and none has a profile to answer with. */
 export function noPurposeProfile(
   purpose: Purpose,
   ...otherwise: readonly Purpose[]
 ): string {
-  const rows = [purpose, ...otherwise].map((one) => `「${purposeRow(one)}」`);
-  return `${PURPOSE_NAMES[purpose]}に使えるプロファイルがありません（設定ウインドウの Orchestrator の${rows.join("と")}）`;
+  return `${PURPOSE_NAMES[purpose]}に使えるプロファイルがありません（${purposePlace(purpose, ...otherwise)}）`;
 }
 
 /**
@@ -103,8 +116,8 @@ export type QuickStep = "quick_text" | "screener";
 
 /** Why a profile cannot start a session now. */
 export interface Unusable {
-  /** `claude`, `codex`, … (its kind): what is exhausted. */
-  readonly provider: string;
+  /** The profile's CLI: what is exhausted. Undefined: there is no such profile. */
+  readonly provider: AgentProfileKind | undefined;
   /** `5-hour 93%` to an Agent, 「5 時間枠 93%」 to the person. */
   readonly reason: Reason;
   /** When it is expected back (epoch ms), when known. */
@@ -134,19 +147,17 @@ export function skippedList(
 ): readonly string[] {
   return skipped.map(
     ({ profile, unusable: { provider, reason, until } }) =>
-      `- ${profile}（${provider}）: ${reason.shown}、${until === undefined ? "復帰時刻不明" : `${clockTime(until, now)} まで`}`,
+      `- ${profile}${provider === undefined ? "" : `（${provider}）`}: ${reason.shown}、${until === undefined ? "復帰時刻不明" : `${clockTime(until, now)} まで`}`,
   );
 }
 
 export type PurposePick =
   /** The first usable profile, of `purpose` (the asked one or a fallback). */
-  | {
+  | (PurposeProfile & {
       readonly kind: "profile";
-      readonly profile: string;
-      readonly purpose: Purpose;
       /** Picked in the paid pass: the paid route it runs on. */
       readonly route?: PaidRoute;
-    }
+    })
   /** No purpose in the chain names a profile: the orchestrator's own launch. */
   | { readonly kind: "unset" }
   /** Every profile named is unusable now, each with why. */
@@ -175,10 +186,10 @@ export function pickPurposeProfile(
   unusable: (
     profile: string,
     pass: PurposePass,
-  ) => Unusable | { readonly route: PaidRoute } | undefined = () => undefined,
+  ) => PassUsability | undefined = () => undefined,
 ): PurposePick {
   let skipped: SkippedProfile[] = [];
-  for (const pass of ["subscription", "paid"] as const) {
+  for (const pass of PURPOSE_PASSES) {
     skipped = [];
     for (const one of PURPOSE_FALLBACK[purpose])
       for (const profile of profilesFor(purposes, one)) {

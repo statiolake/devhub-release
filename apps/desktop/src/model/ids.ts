@@ -17,16 +17,13 @@ export type SessionId = Brand<string, "SessionId">;
 
 export type AgentProfileId = Brand<string, "AgentProfileId">;
 
+/** The form of a UUID as DevHub writes one, in lower case: a piece of a pattern. */
+export const CANONICAL_UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+
+const WHOLE_UUID = new RegExp(`^${CANONICAL_UUID}$`, "u");
+
 export function isCanonicalUuid(raw: string): boolean {
-  return (
-    raw.length === 36 &&
-    raw === raw.toLowerCase() &&
-    [...raw].every((character, index) =>
-      index === 8 || index === 13 || index === 18 || index === 23
-        ? character === "-"
-        : /[0-9a-f]/.test(character),
-    )
-  );
+  return WHOLE_UUID.test(raw);
 }
 
 export function uuidId<T extends string>(raw: string): Brand<string, T> {

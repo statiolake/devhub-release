@@ -5,7 +5,7 @@
  */
 
 import { electronKeyName } from "../../model/electronKeys";
-import { keyOfName, keyParts } from "../../model/vimKeys";
+import { isPlainChar, keyOfName, keyParts } from "../../model/vimKeys";
 import type { ContextMenuItem } from "../../ipc/contextMenu";
 import { displayKeys, withKeys } from "../../model/keyNotation";
 import { printKeys } from "../core/keys";
@@ -14,9 +14,11 @@ import type { Key } from "../core/types";
 /** One key as an Electron accelerator; none for a key it has no name for. */
 function accelerator(key: Key): string | undefined {
   const { modifiers, name: named, char } = keyParts(key);
-  // Help has no name in an accelerator.
-  const base = char ?? (named === "Help" ? undefined : keyOfName(named));
-  if (base === undefined) return undefined;
+  const base = char ?? keyOfName(named);
+  // An accelerator has no name for Help, nor for a key that is never pressed
+  // (`<Paste>`), whose name is read as its character.
+  if (base === undefined || base === "Help" || [...(char ?? "")].length > 1)
+    return undefined;
   return [
     ...(modifiers.has("C") ? ["Ctrl"] : []),
     ...(modifiers.has("M") ? ["Alt"] : []),
@@ -41,7 +43,7 @@ export function menuLabel(
 ): Pick<ContextMenuItem, "label" | "accelerator"> {
   const single = bound
     .flatMap((keys) => (keys.length === 1 ? [keys[0]!] : []))
-    .sort((a, b) => Number(b.startsWith("<")) - Number(a.startsWith("<")))
+    .sort((a, b) => Number(isPlainChar(a)) - Number(isPlainChar(b)))
     .flatMap((key) => accelerator(key) ?? [])[0];
   if (single !== undefined) return { label: title, accelerator: single };
   const first = bound[0];

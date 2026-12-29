@@ -5,6 +5,7 @@
  * (`streamFrame`).
  */
 
+import { throwUnhandled } from "../model/failure";
 import { EVENTS_AT, STREAM_HAS, readStreamFrames } from "../ipc/webWire";
 import { askDevHub, type Fetch } from "./build";
 import type { LinkStream } from "./link";
@@ -46,9 +47,7 @@ export function openEventStream(
           source.onmessage?.({ data });
         } catch (error: unknown) {
           // The page's own fault, and not the stream's: said as any other.
-          queueMicrotask(() => {
-            throw error;
-          });
+          throwUnhandled(error);
         }
       }
     }

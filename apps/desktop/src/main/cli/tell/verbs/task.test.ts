@@ -5,7 +5,7 @@
 import { nextMoment } from "../../../../model/waiting.testKit.js";
 import { anAgentId } from "../../../../model/ids.testKit.js";
 import { taskId } from "../../../../model/orchestrationIds.js";
-import { knownItem } from "../../../../model/github.testKit.js";
+import { itemAt, knownItem } from "../../../../model/github.testKit.js";
 import { describe, expect, it } from "vitest";
 import { parseTellArguments } from "../command.js";
 import { parsePaneOrigin } from "../../../../model/paneOrigin.js";
@@ -71,7 +71,7 @@ describe("task new, and its Issue", () => {
 				coordinator,
 			),
 		).rejects.toThrow(
-			/タスクの Issue は作成時の 1 つだけで、後から付けたり替えたりはしません。.* は %1 にリンクしません/u,
+			/ は %1 にリンクしません \(タスクの Issue は作るときに決めた 1 つだけ/u,
 		);
 		const other = ports.service.tasks.newTask({ title: "Other" });
 		await expect(
@@ -86,7 +86,7 @@ describe("task new, and its Issue", () => {
 				coordinator,
 			),
 		).rejects.toThrow(/は %2 にリンクしません/u);
-		expect(ports.store.task(taskId(1))?.issue).toBe(ASSIGNED_ISSUE);
+		expect(ports.store.task(taskId(1))?.issue).toEqual(itemAt(ASSIGNED_ISSUE));
 		expect(ports.store.task(other.id)?.issue).toBeUndefined();
 	});
 });
@@ -343,7 +343,7 @@ describe("tasks and their gates", () => {
 			Promise.resolve().then(() =>
 				run(["task", "new", "--title", "F", "--priority", "10"]),
 			),
-		).rejects.toThrow(/priority 10 is %3's/u);
+		).rejects.toThrow(/優先度 10 は %3 のもの/u);
 		await expect(
 			Promise.resolve().then(() =>
 				run([
@@ -362,7 +362,7 @@ describe("tasks and their gates", () => {
 			Promise.resolve().then(() =>
 				run(["task", "new", "--title", "F", "--priority-before", "99"]),
 			),
-		).rejects.toThrow(/not an open task/u);
+		).rejects.toThrow(/開いているタスクではない/u);
 		const moved = await run([
 			"task",
 			"priority",
@@ -771,7 +771,7 @@ describe("the leader's housekeeping: task drop, never a close without the workfl
 		ports.service.tasks.newTask({ title: "重複 B" });
 		ports.service.tasks.newTask({
 			title: "C",
-			issue: "https://github.com/acme/app/issues/5",
+			issue: itemAt("https://github.com/acme/app/issues/5"),
 		});
 		// task done closes nothing: it raises the done escalation, for the
 		// person's 完了 — the main leader's too (each the task's draft; a

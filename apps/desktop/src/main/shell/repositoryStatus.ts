@@ -286,10 +286,9 @@ function branchFromLocal({
 			// with no push destination has not been pushed, and the name it will
 			// have the first time somebody pushes it is the one it has here.
 			remoteBranch: pushBranch ?? branch,
-			...(number === undefined ? {} : { issueNumber: number }),
 			// A tracker's Issue is numbered where the branch says, not where the
 			// checkout numbers its own.
-			...(named?.in === undefined ? {} : { issueIn: named.in }),
+			...(named === undefined ? {} : { issue: named }),
 		},
 	};
 }
@@ -995,7 +994,7 @@ export class RepositoryStatusWatcher {
 			if (reference === undefined) return [];
 			const { status, failure } = this.branches.of(reference);
 			if (failure === undefined) return [];
-			const onRow = status === undefined && reference.issueNumber !== undefined;
+			const onRow = status === undefined && reference.issue !== undefined;
 			return [{ failure, onRow }];
 		});
 		const onRows = new Set(
@@ -1091,7 +1090,7 @@ export class RepositoryStatusWatcher {
 					? undefined
 					: this.branches.of(entry.reference);
 			const status = known?.status;
-			const issueNumber = entry.reference?.issueNumber;
+			const issueNumber = entry.reference?.issue?.number;
 			// What was last known outranks a look that failed, so a network that
 			// dropped never reads as an Issue that closed. The reason is drawn on
 			// the row only when there is nothing known to draw instead.

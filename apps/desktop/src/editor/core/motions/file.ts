@@ -8,12 +8,13 @@
  * far as there is (`99+`), as `j` does.
  */
 
+import { lineWithin } from "../buffer";
 import type { MotionContext, MotionResult } from "../context";
 import { defineMotion } from "../registry";
 import type { Cursor, Pos } from "../types";
 import { toLine } from "../options/startofline";
 import { firstNonBlankOf } from "../targets";
-import { lineStep } from "./char";
+import { lineStep } from "../closedFold";
 
 export const fileEnd = defineMotion({
   id: "fileEnd",
@@ -22,9 +23,8 @@ export const fileEnd = defineMotion({
   jump: true,
   absolute: true,
   run(ctx, cursor, count): MotionResult {
-    const last = ctx.buffer.getLineCount();
-    const line = ctx.count === undefined ? last : Math.min(count, last);
-    return toLine(ctx, cursor, line);
+    const line = ctx.count === undefined ? ctx.buffer.getLineCount() : count;
+    return toLine(ctx, cursor, lineWithin(ctx.buffer, line));
   },
 });
 
@@ -35,9 +35,8 @@ export const fileStart = defineMotion({
   jump: true,
   absolute: true,
   run(ctx, cursor, count): MotionResult {
-    const last = ctx.buffer.getLineCount();
-    const line = ctx.count === undefined ? 1 : Math.min(count, last);
-    return toLine(ctx, cursor, line);
+    const line = ctx.count === undefined ? 1 : count;
+    return toLine(ctx, cursor, lineWithin(ctx.buffer, line));
   },
 });
 
@@ -74,5 +73,12 @@ export const lineFirst = defineMotion({
   id: "lineFirst",
   keys: ["_"],
   type: "linewise",
-  run: (ctx, cursor, count) => relative(ctx, cursor, count - 1),
+  run(ctx, cursor, count) {
+    const pos = relative(ctx, cursor, count - 1);
+    // `y_` leaves the cursor where it is, as `yy` does; the others put it at
+    // the first non-blank.
+    return pos && ctx.operator === "yank"
+      ? { ...pos, column: cursor.head.column }
+      : pos;
+  },
 });

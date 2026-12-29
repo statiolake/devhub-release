@@ -14,9 +14,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { McpSignIn } from "../../../model/conversation.js";
-import type { PtyRequest } from "../../runtime/runtime.js";
 import { portFailure } from "../../terminal/ports.js";
-import type { Pty } from "../../terminal/pty.js";
+import type { PtyLaunch, Pty } from "../../terminal/pty.js";
 import {
 	McpSignInRun,
 	callbackPort,
@@ -60,7 +59,7 @@ afterAll(async () => {
 });
 
 /** A terminal that is a child process over pipes: enough for a script that reads a line. */
-function pipePty(request: PtyRequest): Pty {
+function pipePty(request: PtyLaunch): Pty {
 	const child = spawn(request.file, [...request.args], {
 		cwd: request.cwd,
 		env: request.env as NodeJS.ProcessEnv,
@@ -90,7 +89,7 @@ function pipePty(request: PtyRequest): Pty {
 }
 
 interface Machine extends SignInMachine {
-	readonly launched: PtyRequest[];
+	readonly launched: PtyLaunch[];
 	readonly forwards: number[];
 	readonly closed: number[];
 }
@@ -103,7 +102,7 @@ function machine(
 	kind: "local" | "remote" | "refusing",
 	extra: Record<string, string> = {},
 ): Machine {
-	const launched: PtyRequest[] = [];
+	const launched: PtyLaunch[] = [];
 	const forwards: number[] = [];
 	const closed: number[] = [];
 	return {
@@ -268,7 +267,7 @@ describe("an MCP sign-in", () => {
 		expect(on.closed).toEqual([43117]);
 		expect(ended.phase).toBe("failed");
 		expect(ended.failure).toBe(
-			`\`${program} mcp login linear\` が終了コード 3 で終了しました。`,
+			`\`${program} mcp login linear\` が終了コード 3 で終わりました。`,
 		);
 	});
 

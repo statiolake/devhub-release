@@ -83,6 +83,7 @@ import type {
 } from "../../ipc/notices.js";
 import { failureText } from "../../model/failure.js";
 import {
+	COPY_DETAIL_LABEL,
 	copiedDetail,
 	isOneLine,
 	noticeLevelOf,
@@ -91,11 +92,12 @@ import {
 	type NoticeAction,
 	type NoticeButton,
 	type NoticeLevel,
+	sameWording,
 } from "../../model/notice.js";
 import type { NotificationHistoryEntry } from "../../model/notificationHistory.js";
 import type { NoticeJournal } from "../diagnostics/notices.js";
 import { handedOut } from "../secrets/handedOut.js";
-import { COPY_DETAIL_LABEL, RETRY_LABEL } from "../../model/noticeWords.js";
+import { RETRY_LABEL } from "../../model/noticeWords.js";
 import { Refusal } from "../../model/refusal.js";
 
 /** A button on a notice of the board's. */
@@ -123,6 +125,11 @@ export const NOTICE_STACK_LIMIT = 3;
 
 /** What `report` takes: an event (no `key`), or a fact for as long as it holds (rules 1 to 3). */
 export interface BoardNotice extends Notice<BoardAction> {
+	/**
+	 * What kind of notice it is, for the journal, where its key names one of
+	 * many of a kind (a machine's, a folder's). Absent: the key is the kind.
+	 */
+	readonly kind?: string;
 	/**
 	 * What the person putting it away means (rule 8): run once, as they
 	 * do. A fact's only (with `key`).
@@ -179,6 +186,8 @@ export interface ConditionNotice extends Notice<BoardAction> {
 interface Entry {
 	readonly id: number;
 	readonly key: string | undefined;
+	/** `BoardNotice.kind`. */
+	readonly kind: string | undefined;
 	readonly at: number;
 	/** What it says and offers; its buttons go as it closes. */
 	said: Said;
@@ -213,22 +222,10 @@ function saidOf(notice: Notice<BoardAction>): Said {
 	};
 }
 
-/** Whether `a` and `b` are drawn alike. */
-function sameWords(a: Said, b: Said): boolean {
-	return (
-		a.summary === b.summary && a.detail === b.detail && a.level === b.level
-	);
-}
-
-/** Whether `a` says what `b` says: its words, and what the program said. */
-function sameFact(a: Said, b: Said): boolean {
-	return sameWords(a, b) && a.technical === b.technical;
-}
-
 /** Whether `a` is on screen as `b` is: its input and its buttons' labels too. */
 function drawnAlike(a: Said, b: Said): boolean {
 	return (
-		sameFact(a, b) &&
+		sameWording(a, b) &&
 		a.input?.label === b.input?.label &&
 		a.input?.action === b.input?.action &&
 		a.input?.remember === b.input?.remember &&
@@ -240,7 +237,7 @@ function drawnAlike(a: Said, b: Said): boolean {
 /** Whether `a` would be drawn, and would act, as `b` does. */
 function sameSaid(a: Said, b: Said): boolean {
 	return (
-		sameFact(a, b) &&
+		sameWording(a, b) &&
 		a.input === undefined &&
 		b.input === undefined &&
 		// What a button does is a closure: the same one, or another act (a retry
@@ -254,15 +251,10 @@ function passing(entry: Entry): boolean {
 	return !entry.bound && isOneLine(entry.said);
 }
 
-/** What kind of notice, for the journal: the key's first part. */
-function codeOf(key: string | undefined): string {
-	return key === undefined ? "event" : (key.split(":")[0] ?? key);
-}
-
 /** What an entry is in the journal, as it is raised and as it is retracted. */
-const journalled = ({ key, id }: Pick<Entry, "key" | "id">) =>
+const journalled = ({ key, kind, id }: Pick<Entry, "key" | "kind" | "id">) =>
 	({
-		code: codeOf(key),
+		code: kind ?? key ?? "event",
 		subject: "app",
 		source: "main",
 		identity: key ?? `#${String(id)}`,
@@ -354,6 +346,7 @@ export class NoticeBoard {
 			return up.id;
 		}
 		const entry = this.#added(key, said, {
+			kind: notice.kind,
 			putAway: key === undefined ? undefined : putAway,
 			bound: false,
 			unread: !quiet,
@@ -370,7 +363,7 @@ export class NoticeBoard {
 	#added(
 		key: string | undefined,
 		said: Entry["said"],
-		of: Pick<Entry, "putAway" | "bound" | "unread">,
+		of: Pick<Entry, "kind" | "putAway" | "bound" | "unread">,
 	): Entry {
 		const entry: Entry = {
 			id: this.#nextId++,
@@ -446,6 +439,7 @@ export class NoticeBoard {
 				continue;
 			}
 			const entry = this.#added(notice.key, said, {
+				kind: undefined,
 				putAway: undefined,
 				bound: true,
 				unread: false,
@@ -483,8 +477,7 @@ export class NoticeBoard {
 				this.report(notice);
 				continue;
 			}
-			if (!this.#open.has(key) && sameFact(saidOf(had), saidOf(notice)))
-				continue;
+			if (!this.#open.has(key) && sameWording(had, notice)) continue;
 			const { quiet: _came, ...said } = notice;
 			this.report(said);
 		}

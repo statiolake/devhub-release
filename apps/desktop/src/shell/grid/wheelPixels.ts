@@ -25,13 +25,11 @@
  */
 
 import { clamp } from "../../model/clamp";
-import { BELOW_ROWS } from "../../ipc/terminalControl";
+import { type VtFrame, BELOW_ROWS } from "../../ipc/terminalControl";
 import { WheelMovement, FINE_PX, pixelsOf } from "./wheelLines";
 
 /** What a wheel event says of itself (`WheelEvent`'s fields). */
-export interface WheelDelta {
-  readonly deltaY: number;
-  readonly deltaMode: number;
+export interface WheelDelta extends Pick<WheelEvent, "deltaY" | "deltaMode"> {
   /**
    * Chromium's legacy `wheelDeltaY`: a mouse's notches in multiples of 120
    * whatever pixels they scroll, a trackpad's `-3 × deltaY`.
@@ -88,13 +86,8 @@ export function wheelPixels(
   return Math.sign(px) * Math.max(Math.abs(px), line);
 }
 
-/** Where the view is, as the painted grid says (`VtFrame.top`, `back`). */
-export interface ViewAt {
-  /** Rows of the history above the screen. */
-  readonly top: number;
-  /** Rows of the history under it. */
-  readonly back: number;
-}
+/** Where the view is, as the painted grid says: the rows of the history above the screen, and under it. */
+export type ViewAt = Required<Pick<VtFrame, "top" | "back">>;
 
 /**
  * The wheel's `px` from a rest of `rest` pixels (from the painted grid's

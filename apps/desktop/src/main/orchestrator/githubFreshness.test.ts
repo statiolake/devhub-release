@@ -1,7 +1,7 @@
 import { loopTurn } from "../../model/waiting.testKit.js";
 import { HandClock } from "../../model/clock.testKit.js";
-import type { KnownItem } from "../../model/github.js";
-import { knownItem } from "../../model/github.testKit.js";
+import { type KnownItem, gitHubItemUrl } from "../../model/github.js";
+import { itemAt, knownItem } from "../../model/github.testKit.js";
 import { sourceWith, freshnessWith } from "./githubSource.testKit.js";
 import { describe, expect, it } from "vitest";
 import { bothRead } from "../../model/refusal.js";
@@ -138,11 +138,11 @@ function watch(world = baseWorld()) {
 	const freshness = freshnessWith({
 		stands: (...said) => stood.push(said),
 		rest,
-		token: () => Promise.resolve({ token: "t" }),
+		token: () => Promise.resolve({ kind: "token" as const, token: "t" }),
 		tracked: () => [ISSUE, PULL],
 		boards: () => ["acme/7"],
-		refresh: (urls) => {
-			refreshed.push([...urls]);
+		refresh: (items) => {
+			refreshed.push(items.map(gitHubItemUrl));
 			return Promise.resolve();
 		},
 		wake: () => {
@@ -167,6 +167,30 @@ function watch(world = baseWorld()) {
 }
 
 describe("REST's change detection", () => {
+	it("keeps nothing of a round whose watch stopped while GitHub answered, and wakes nobody", async () => {
+		const one = watch();
+		one.freshness.start();
+		await one.time.advanced(0);
+		one.world.bodies["/repos/acme/app/issues/5"]!.v = 2;
+		one.world.bodies["/issues?filter=assigned"] = { v: 2, body: [] };
+		const get = one.rest.get;
+		let asked = 0;
+		Object.assign(one.rest, {
+			get: async (...of: Parameters<typeof get>) => {
+				const answer = await get(...of);
+				asked += 1;
+				one.freshness.stop();
+				return answer;
+			},
+		});
+		await one.time.advanced(FRESH_MS);
+		// The first answer came after the stop: nothing more is asked.
+		expect(asked).toBe(1);
+		expect(one.wakes).toBe(0);
+		expect(one.refreshed).toEqual([]);
+		expect(one.freshness.quiet(0)).toBe(false);
+	});
+
 	it("says how each item it watched stands, where the answer tells", async () => {
 		const world = baseWorld();
 		world.bodies["/repos/acme/app/pulls/9"]!.body = {
@@ -249,6 +273,20 @@ describe("REST's change detection", () => {
 		});
 	});
 
+	it("keeps nothing of a round it stopped under, though it was started again before that ended", async () => {
+		const one = watch();
+		one.freshness.start();
+		const round = one.freshness.round();
+		one.freshness.stop();
+		one.freshness.start();
+		await round;
+		expect(one.freshness.quiet(START)).toBe(false);
+		expect(one.stood).toEqual([]);
+		expect(one.logged).toEqual([]);
+		await one.time.advanced(0);
+		expect(one.freshness.quiet(START)).toBe(true);
+	});
+
 	it("reads an item again when its own REST answer moves, without a pass", async () => {
 		const one = watch();
 		one.freshness.start();
@@ -326,7 +364,7 @@ describe("REST's change detection", () => {
 		one.freshness.start();
 		await one.time.advanced(0);
 		expect(one.freshness.lastRound()?.problem).toMatch(
-			/Project acme\/7: REST answered no such Project/u,
+			/Project acme\/7: GitHub の REST に見つかりません/u,
 		);
 		expect(one.freshness.quiet(START)).toBe(false);
 	});
@@ -377,7 +415,7 @@ describe("REST's change detection", () => {
 		const freshness = freshnessWith({
 			stands: () => undefined,
 			rest: one.rest,
-			token: () => Promise.resolve({ token: "t" }),
+			token: () => Promise.resolve({ kind: "token" as const, token: "t" }),
 			tracked: () => [closed],
 			boards: () => [],
 			refresh: () => Promise.resolve(),
@@ -407,7 +445,7 @@ describe("REST's change detection", () => {
 		const freshness = freshnessWith({
 			stands: () => undefined,
 			rest: one.rest,
-			token: () => Promise.resolve({ token: "t" }),
+			token: () => Promise.resolve({ kind: "token" as const, token: "t" }),
 			tracked: () => many,
 			boards: () => ["acme/7"],
 			refresh: () => Promise.resolve(),
@@ -444,7 +482,7 @@ describe("REST's change detection", () => {
 			const freshness = freshnessWith({
 				stands: () => undefined,
 				rest: one.rest,
-				token: () => Promise.resolve({ token: "t" }),
+				token: () => Promise.resolve({ kind: "token" as const, token: "t" }),
 				tracked: () => [],
 				boards: () => ["acme/7"],
 				refresh: () => Promise.resolve(),
@@ -480,11 +518,11 @@ describe("REST's change detection", () => {
 		const freshness = freshnessWith({
 			stands: () => undefined,
 			rest: one.rest,
-			token: () => Promise.resolve({ token: "t" }),
+			token: () => Promise.resolve({ kind: "token" as const, token: "t" }),
 			tracked: () => [ISSUE],
 			boards: () => [],
-			refresh: (urls) => {
-				refreshed.push(...urls);
+			refresh: (items) => {
+				refreshed.push(...items.map(gitHubItemUrl));
 				return Promise.resolve();
 			},
 			wake: () => undefined,
@@ -510,7 +548,7 @@ describe("REST's change detection", () => {
 		const freshness = freshnessWith({
 			stands: () => undefined,
 			rest: one.rest,
-			token: () => Promise.resolve({ token: "t" }),
+			token: () => Promise.resolve({ kind: "token" as const, token: "t" }),
 			tracked: () => [ISSUE],
 			boards: () => [],
 			refresh: () => Promise.resolve(),
@@ -538,7 +576,7 @@ describe("REST's change detection", () => {
 	it("names a notification's subject by repository and number", () => {
 		expect(
 			notificationKey("https://api.github.com/repos/Acme/App/pulls/12"),
-		).toBe("acme/app#12");
+		).toBe("https://github.com/acme/app/issues/12");
 		expect(
 			notificationKey("https://api.github.com/repos/acme/app/commits/abc"),
 		).toBeUndefined();
@@ -580,8 +618,8 @@ function sourceWorld(world = baseWorld()) {
 	const github = { state: "OPEN" };
 	const source = sourceWith({
 		settings: () => ({ projects: ["acme/7"], interval: "90s" }),
-		linked: () => linked.urls,
-		token: () => Promise.resolve({ token: "t" }),
+		linked: () => linked.urls.map(itemAt),
+		token: () => Promise.resolve({ kind: "token" as const, token: "t" }),
 		post: (body) => {
 			const one = body as (typeof posted)[number];
 			posted.push(one);
@@ -697,18 +735,18 @@ describe("the GitHub source with REST's change detection", () => {
 			one.source.writeBlockedBy([
 				{
 					kind: "add",
-					blocked: "https://github.com/acme/app/issues/5",
-					blocker: "https://github.com/acme/lib/issues/6",
+					blocked: itemAt("https://github.com/acme/app/issues/5"),
+					blocker: itemAt("https://github.com/acme/lib/issues/6"),
 				},
 				{
 					kind: "remove",
-					blocked: "https://github.com/acme/app/issues/5",
-					blocker: "https://github.com/acme/lib/issues/6",
+					blocked: itemAt("https://github.com/acme/app/issues/5"),
+					blocker: itemAt("https://github.com/acme/lib/issues/6"),
 				},
 				{
 					kind: "add",
-					blocked: "https://github.com/acme/app/issues/5",
-					blocker: "https://github.com/acme/lib/issues/404",
+					blocked: itemAt("https://github.com/acme/app/issues/5"),
+					blocker: itemAt("https://github.com/acme/lib/issues/404"),
 				},
 			]),
 		).resolves.toEqual([

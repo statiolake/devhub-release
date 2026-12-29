@@ -56,7 +56,7 @@ func ParseLaunchCommand(raw string) ([]string, error) {
 func systemLauncher(socketPath string) Launcher {
 	return Launcher{
 		SocketPath: socketPath,
-		Answers:    func() bool { return Ping(socketPath, LivenessTimeout) != Nobody },
+		Answers:    func() bool { return Ping(socketPath, LivenessTimeout) >= Starting },
 		Pause:      pauseOrFail,
 		Now:        time.Now,
 	}

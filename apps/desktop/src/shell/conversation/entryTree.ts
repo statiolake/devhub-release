@@ -85,9 +85,9 @@ export function entryTree(
         ? previous.unattached
         : unattached,
     latestPlan: latestPlan(transcript)?.entry,
-    foreground: sameSet(
-      previous?.foreground,
-      transcript.foregroundTasks.map((task) => task.call),
+    foreground: sameIds(
+      previous?.foreground ?? NO_CALLS,
+      new Set(transcript.foregroundTasks.map((task) => task.call)),
     ),
   };
 }
@@ -105,19 +105,15 @@ export function lineage(
 
 const NO_CALLS: ReadonlySet<EntryId> = new Set();
 
-/** The calls as a set: the one before when it holds the same calls. */
-function sameSet(
-  before: ReadonlySet<EntryId> | undefined,
-  calls: readonly EntryId[],
+/** `before` where it holds the same ids as `next`, else `next`'s. */
+export function sameIds(
+  before: ReadonlySet<EntryId>,
+  next: ReadonlySet<EntryId> | ReadonlyMap<EntryId, unknown>,
 ): ReadonlySet<EntryId> {
-  const after = calls.length === 0 ? NO_CALLS : new Set(calls);
-  if (
-    before !== undefined &&
-    before.size === after.size &&
-    [...after].every((call) => before.has(call))
-  )
-    return before;
-  return after;
+  const ids = [...next.keys()];
+  return ids.length === before.size && ids.every((id) => before.has(id))
+    ? before
+    : new Set(ids);
 }
 
 /** The parents whose part of the tree is not the same between two trees. */

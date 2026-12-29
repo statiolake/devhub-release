@@ -39,6 +39,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from made_folder import emptied
 from product_metadata import DESKTOP_DIR, PRODUCT, PRODUCT_FILE, REPO_ROOT, devhub_version, npm_electron
 
 APP_NAME = PRODUCT["nameShort"]
@@ -410,9 +411,7 @@ def clone_and_rebrand(destination: Path) -> Path:
 		print(f"{app.name} already branded from this Electron and these names")
 		return app
 
-	if destination.exists():
-		shutil.rmtree(destination)
-	destination.mkdir(parents=True)
+	emptied(destination, frozenset({app.name, stamp.name}))
 
 	# `-c` clones on APFS: the copy shares the originals' blocks until written
 	# to, so 295 MB of Electron costs the few files the rename rewrites. `-R`

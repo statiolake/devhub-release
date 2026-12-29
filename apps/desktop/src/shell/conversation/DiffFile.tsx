@@ -12,7 +12,13 @@ import { shownPath } from "../../model/toolCallWords";
 import { PathLabel } from "../components/shell/PathLabel";
 import { useAgentCwd } from "./ConversationContext";
 import { grammarFor } from "./highlight";
-import { diffRows, patchSides, splitRows, type PatchRow } from "./patch";
+import {
+  diffRows,
+  patchSides,
+  splitRows,
+  type PatchFile,
+  type PatchRow,
+} from "./patch";
 import { PathLink } from "./pathLinks";
 import { extensionOf } from "./previewKinds";
 import { useColouring } from "./render/useRendered";
@@ -43,12 +49,10 @@ export function DiffFile({
   split = false,
   instead,
   children,
-}: {
-  readonly path: string;
-  /** The hunks, as unified diff lines; empty, `instead` is under the header. */
-  readonly hunks: string;
-  readonly split?: boolean;
+}: Pick<PatchFile, "path" | "hunks"> & {
+  /** Empty hunks: this is under the header. */
   readonly instead?: ReactNode;
+  readonly split?: boolean;
   readonly children: ReactNode;
 }) {
   const { rows, numbered, oldText, newText } = useMemo(() => {
@@ -141,7 +145,7 @@ export function DiffFile({
                     hunk(row.text)
                   ) : (
                     <span className="conversation-diff-text">
-                      {text(row, row.kind === "remove" ? "old" : "new")}
+                      {text(row, row.kind === "removed" ? "old" : "new")}
                     </span>
                   )}
                 </div>
@@ -174,10 +178,7 @@ export function FileDiffs({ files }: { readonly files: readonly FileDiff[] }) {
             <PathLink
               candidate={{
                 path: file.path,
-                range:
-                  line === undefined
-                    ? undefined
-                    : { kind: "line", line, column: 1 },
+                range: line === undefined ? undefined : { line, column: 1 },
               }}
             >
               <PathLabel path={shownPath(file.path, cwd)} whole={file.path} />

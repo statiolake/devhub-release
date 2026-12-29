@@ -5,6 +5,9 @@
  * are its command is not here.
  */
 
+import { isOneOf } from "../../../model/oneOf.js";
+import { moreThanOnce } from "../../../model/commandLine.js";
+import type { Mutable } from "../../../model/mutable.js";
 import { hasWords } from "../../../model/hasWords.js";
 import { NOTHING_LINKED } from "../../../model/injectedTexts.js";
 import {
@@ -16,9 +19,13 @@ import { readFilePosition } from "../../../model/devhubLink.js";
 import { PENDING_STATES } from "../../../model/escalations.js";
 import type { CommandOf } from "./call.js";
 import type { DevhubLinkKind } from "../../../model/devhubLink.js";
-import type { ScreenJudgement } from "../../../model/screening.js";
+import {
+	type ScreenJudgement,
+	SCREEN_VERDICTS,
+} from "../../../model/screening.js";
 import { escalationRef } from "../../../model/raised.js";
 import { taskMark, type TaskId } from "../../../model/orchestrationIds.js";
+import { PULLS_ARE_LINKED } from "../../../model/tasks.js";
 import { intervalRefused } from "../../../model/agentLoop.js";
 import { parseInterval } from "../../../model/interval.js";
 import {
@@ -36,7 +43,16 @@ import {
 	readsOnly,
 	type PaneCommandName,
 } from "../../../model/paneCommands.js";
-import { askHow, RAISE_NEW, PROXY_ANSWER } from "../../../model/ruleCards.js";
+import {
+	askHow,
+	RAISE_NEW,
+	PROXY_ANSWER,
+	PROXY_RELEASE,
+	MEMBER_WORDS,
+	AT_HAND,
+	UNCLEAR_IS_SENT_BACK,
+	doneReport,
+} from "../../../model/ruleCards.js";
 import {
 	typedAgentName,
 	count,
@@ -58,6 +74,8 @@ import {
 	type CardedVerb,
 	type DeclaredCard,
 	EXEC_EXAMPLE,
+	type SpelledVerb,
+	flagTyped,
 } from "../../../model/verbCards.js";
 import {
 	isOrchestratorMode,
@@ -70,7 +88,7 @@ import {
 	isTokenView,
 } from "../../../model/tokenGroupings.js";
 import { END_OF_OPTIONS, splitList } from "../../../model/argumentWords.js";
-import type { TellCommand, MetaChange } from "./command.js";
+import type { TellCommand, MetaChange, AnswerPart } from "./command.js";
 import {
 	optionNotHere,
 	leftOverWords,
@@ -84,11 +102,16 @@ import { parseSince } from "./tokens.js";
 import { typedMoment } from "../../../model/clockTime.js";
 import { Refusal } from "../../../model/refusal.js";
 import { isEnvironmentName } from "../../../model/agentProfile.js";
+import { PERMISSION_ASKED } from "../../../model/requestChoices.js";
+
+/** Two options that say opposite things, both given. */
+const eitherOne = (a: string, b: string): string =>
+	`${a} と ${b} は一緒に使えません。どちらかにしてください。`;
 
 const TITLE_WANTED = "--title を付けてください。";
 
 /** The refusal of `--all`, which `verb` took while closed tasks were kept. */
-const noAll = (verb: string): Refusal =>
+const noAll = (verb: SpelledVerb): Refusal =>
 	new Refusal(
 		`${verb} の --all はなくなりました。DevHub は開いているタスクだけを持ちます (完了したものはすぐ外れます)。${verb} を使ってください。`,
 	);
@@ -104,9 +127,7 @@ function managedOnTask(
 	const managed = line.has("managed");
 	const unmanaged = line.has("unmanaged");
 	if (managed && unmanaged)
-		throw new Refusal(
-			"--managed と --unmanaged は一緒に使えません。どちらかにしてください。",
-		);
+		throw new Refusal(eitherOne("--managed", "--unmanaged"));
 	if (unmanaged && line.has("task"))
 		throw new Refusal(
 			"--unmanaged と --task は一緒に使えません。タスクに付けるなら --managed、マスターのものにするなら --task を外してください。",
@@ -114,12 +135,17 @@ function managedOnTask(
 	return managed ? true : unmanaged ? false : undefined;
 }
 
+const META_OPS = [
+	"set",
+	"unset",
+] as const satisfies readonly MetaChange["op"][];
+
 /**
  * `[set KEY VALUE... | unset KEY]`, as `agent meta` and `session meta` read
  * it: the value may be several words.
  */
 function metaChange(
-	op: "set" | "unset",
+	op: (typeof META_OPS)[number],
 	key: string | undefined,
 	words: readonly string[],
 ): MetaChange {
@@ -156,8 +182,8 @@ function judged(
 	},
 ): ScreenJudgement {
 	const answer = `${spelled} ${PROXY_ANSWER}`;
-	const release = `${spelled} release --reason "<理由>"`;
-	if (verdict !== "answer" && verdict !== "release")
+	const release = `${spelled} ${PROXY_RELEASE}`;
+	if (!isOneOf(SCREEN_VERDICTS, verdict))
 		throw new Refusal(
 			`${what}には判定を付けてください: ${answer} か ${release}。`,
 		);
@@ -174,7 +200,7 @@ function judged(
 	}
 	if (!hasWords(text))
 		throw new Refusal(
-			'answer には --text "<メンバーへの言葉>" を付けてください: メンバーがすることで、あなたの指示として送ります。',
+			`answer には ${MEMBER_WORDS} を付けてください: メンバーがすることで、あなたの指示として送ります。`,
 		);
 	return { verdict, reason: reason.trim(), text };
 }
@@ -314,7 +340,7 @@ export const LINES: {
 		const agent = line.value("agent")!;
 		const op = line.value("op");
 		if (op === undefined) return { verb: "agent-meta-show", agent };
-		if (op !== "set" && op !== "unset")
+		if (!isOneOf(META_OPS, op))
 			throw new Refusal(
 				"agent meta のあとには <agent>、<agent> set KEY VALUE、<agent> unset KEY のどれかを付けてください。",
 			);
@@ -429,15 +455,15 @@ export const LINES: {
 		const [agent, request, ...words] = line.words;
 		if (words.includes("--allow") || words.includes("--deny"))
 			throw new Refusal(
-				"--allow と --deny はオプションではありません。許可の確認には選択肢の番号 (--option <n>、agent requests の番号) で答え、答えるのはマスターの答えを渡すリーダーだけです。",
+				`--allow と --deny はオプションではありません。${PERMISSION_ASKED}には選択肢の番号 (--option <n>、agent requests の番号) で答え、答えるのはマスターの答えを渡すリーダーだけです。`,
 			);
 		if (agent === undefined || request === undefined)
 			throw new Refusal(
 				missingWords(...(agent === undefined ? ["<agent>"] : []), "<request>"),
 			);
 		// Read in order: an --option or --text belongs to the --q before it.
-		const loose: { options: number[]; text?: string } = { options: [] };
-		const parts: { question: string; options: number[]; text?: string }[] = [];
+		const loose: Mutable<Omit<AnswerPart, "question">> = { options: [] };
+		const parts: Mutable<AnswerPart>[] = [];
 		for (let index = 0; index < words.length; index += 1) {
 			const word = words[index]!;
 			const equals = word.indexOf("=");
@@ -461,13 +487,11 @@ export const LINES: {
 					);
 				parts.push({ question: value, options: [] });
 			} else if (name === "--option") {
-				into.options.push(count(1, 100)(value, "--option"));
+				into.options = [...into.options, count(1, 100)(value, "--option")];
 			} else {
 				if (into.text !== undefined)
 					throw new Refusal(
-						parts.length === 0
-							? "--text が 2 回以上あります。1 回にしてください。"
-							: `--q ${parts.at(-1)!.question} に --text が 2 回以上あります。1 回にしてください。`,
+						`${moreThanOnce(parts.length === 0 ? "--text" : `--q ${parts.at(-1)!.question} に --text`)}。`,
 					);
 				into.text = value;
 			}
@@ -483,11 +507,7 @@ export const LINES: {
 				agent,
 				request,
 				options: [],
-				questions: parts.map((part) => ({
-					question: part.question,
-					options: part.options,
-					...(part.text === undefined ? {} : { text: part.text }),
-				})),
+				questions: parts,
 			};
 		}
 		if (loose.options.length === 0 && loose.text === undefined)
@@ -507,10 +527,7 @@ export const LINES: {
 		const timeoutSeconds = line.value("timeout") ?? DEFAULT_AGENT_WAIT_SECONDS;
 		const any = line.has("any");
 		const all = line.has("all");
-		if (any && all)
-			throw new Refusal(
-				"--any と --all は一緒に使えません。どちらかにしてください。",
-			);
+		if (any && all) throw new Refusal(eitherOne("--any", "--all"));
 		const workspace = line.value("workspace");
 		const agents = line.rest("agents");
 		if (any || all)
@@ -541,10 +558,10 @@ export const LINES: {
 	// The flags come before `set`/`unset`, after which every word is the key
 	// and the value, as `agent meta` reads them.
 	"session-meta": (line) => {
-		const at = line.words.findIndex(
-			(word) => word === "set" || word === "unset",
-		);
-		if (at < 0) return { verb: "session-meta", op: "list", ...line.byName() };
+		const at = line.words.findIndex((word) => isOneOf(META_OPS, word));
+		const op = line.words[at];
+		if (!isOneOf(META_OPS, op))
+			return { verb: "session-meta", op: "list", ...line.byName() };
 		const given = line.of(line.words.slice(0, at)).byName();
 		const change = new TellLine(
 			{
@@ -558,19 +575,13 @@ export const LINES: {
 		return {
 			verb: "session-meta",
 			...given,
-			...metaChange(
-				line.words[at] as "set" | "unset",
-				change.value("key"),
-				change.rest("value"),
-			),
+			...metaChange(op, change.value("key"), change.rest("value")),
 		};
 	},
 	"issue-assign": (line) => {
 		const url = line.value("url")!;
 		if (line.has("root") && line.has("worktree"))
-			throw new Refusal(
-				"--root と --worktree は一緒に使えません。どちらかにしてください。",
-			);
+			throw new Refusal(eitherOne("--root", "--worktree"));
 		return {
 			verb: "issue-assign",
 			url,
@@ -974,7 +985,7 @@ export const LINES: {
 		const kind = line.value("kind");
 		if (kind === "permission" || kind === "member_question")
 			throw new Refusal(
-				`--kind ${kind} はなくなりました。DevHub がマスターに上げる CLI の${kind === "permission" ? "許可の確認" : "質問"}は --kind question です。`,
+				`--kind ${kind} はなくなりました。DevHub がマスターに上げる CLI の${kind === "permission" ? PERMISSION_ASKED : "質問"}は --kind question です。`,
 			);
 		return {
 			verb: "escalation-list",
@@ -1005,7 +1016,7 @@ export const LINES: {
 			};
 		if (verdict === "return" || verdict === "send-back")
 			throw new Refusal(
-				`escalation screen … ${verdict} はなくなりました。文面だけで判断できないものはスクリーナーが差し戻しています。手元のもの (本文、Issue と PR、「■ リーダーの記憶」) で escalation screen ID ${PROXY_ANSWER} と代理回答し、確かめてほしいことはその言葉でメンバーに頼んでください。回答してはいけない部類だけ escalation screen ID release --reason "<理由>" で上げます。`,
+				`escalation screen … ${verdict} はなくなりました。${UNCLEAR_IS_SENT_BACK}${AT_HAND} で escalation screen ID ${PROXY_ANSWER} と代理回答し、確かめてほしいことはその言葉でメンバーに頼んでください。回答してはいけない部類だけ escalation screen ID ${PROXY_RELEASE} で上げます。`,
 			);
 		if (verdict === "leader")
 			throw new Refusal(
@@ -1099,7 +1110,7 @@ export const LINES: {
 		// One controlling Issue (`docs/orchestrator.md`): links are its own.
 		if (line.has("link"))
 			throw new Refusal(
-				"task new --link はなくなりました。タスクは 1 つの Issue のために作るか (task new --title … --issue <Issue の URL>)、Issue なしで作ります (Issue より前の作業)。pull request は task link で付けます (GitHub がその Issue に関連付けたものは DevHub も付けます)。ほかはリンクしません (ほかの URL、ラベルなし)。何も作っていません。",
+				`task new --link はなくなりました。タスクは 1 つの Issue のために作るか (task new --title … --issue <Issue の URL>)、Issue なしで作ります (Issue より前の作業)。${PULLS_ARE_LINKED}。ほかはリンクしません (ほかの URL、ラベルなし)。何も作っていません。`,
 			);
 		const title = line.value("title");
 		if (title === undefined) throw new Refusal(TITLE_WANTED);
@@ -1134,7 +1145,7 @@ export const LINES: {
 		});
 		if (Object.keys(edit).length === 0)
 			throw new Refusal(
-				"task edit には --title、--estimate S|M|L、--scope <path>... (か --no-scope) のどれかを付けてください。",
+				`task edit には --title、${flagTyped("task-edit", "estimate")}、--scope <path>... (か --no-scope) のどれかを付けてください。`,
 			);
 		return { verb: "task-edit", id: line.value("id")!, ...edit };
 	},
@@ -1254,7 +1265,11 @@ export const LINES: {
 			throw new Refusal(
 				`タスクのリンクにはもうラベルがありません。task link には <task> <pull request> を URL だけで付けてください。${NOTHING_LINKED}`,
 			);
-		return { verb: "task-link", id: line.value("id")!, url };
+		return {
+			verb: "task-link",
+			id: line.value("id")!,
+			url,
+		};
 	},
 	"task-done": (line) => {
 		// Done leaves nothing behind: handing on the rest is a named
@@ -1267,12 +1282,12 @@ export const LINES: {
 			};
 		if (line.has("note"))
 			throw new Refusal(
-				"task done --note はなくなりました。task done T --body - がマスターの読む報告 (したこと、その証拠、残りがないこと) で、タスクの完了のエスカレーションとして上がります。",
+				`task done --note はなくなりました。task done T --body - がマスターの読む報告 (${doneReport()}) で、タスクの完了のエスカレーションとして上がります。`,
 			);
 		const body = line.value("body");
 		if (body === undefined)
 			throw new Refusal(
-				"task done には --body <Markdown>|- を付けてください: マスターがそのまま読む報告 — したこと、その証拠 (--attach、pull request の URL)、残りがないこと。",
+				`task done には --body <Markdown>|- を付けてください: マスターがそのまま読む報告 — ${doneReport(" (--attach、pull request の URL)")}。`,
 			);
 		return {
 			verb: "task-done",

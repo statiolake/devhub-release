@@ -6,14 +6,13 @@ import type { EditorListingWire } from "../../ipc/editorFiles";
 import { Refusal } from "../../model/refusal";
 import type { WorkspaceEdit } from "../../model/languageRequests";
 import { StringBuffer } from "../core/stringBuffer";
-import type { Range, TextEdit } from "../core/types";
+import type { BufferId, Range, TextEdit } from "../core/types";
 import { addBuffer, movedBuffers } from "../session/buffers";
 import {
   bufferOf,
   emptySession,
   withBuffer,
   type BufferEntry,
-  type BufferNumber,
   type Session,
 } from "../session/model";
 import { EditApplier, type EditTarget } from "./workspaceEdit";
@@ -24,11 +23,11 @@ const machine = (path: string) => ({ on: "machine" as const, path });
 /** A fake page: `disk` the Workspace's files, `open` the loaded buffers' texts. */
 function page(disk: Record<string, string>, loaded: readonly string[] = []) {
   let session = emptySession("/w").session;
-  const buffers = new Map<BufferNumber, StringBuffer>();
-  const versions = new Map<BufferNumber, number>();
+  const buffers = new Map<BufferId, StringBuffer>();
+  const versions = new Map<BufferId, number>();
   const files = new Map(Object.entries(disk));
   const log: string[] = [];
-  const load = (path: string): BufferNumber => {
+  const load = (path: string): BufferId => {
     const added = addBuffer(session, machineFile(path));
     session = withBuffer(added.session, {
       ...bufferOf(added.session, added.buffer),
@@ -117,12 +116,12 @@ function page(disk: Record<string, string>, loaded: readonly string[] = []) {
       if (bufferOf(session, n).file?.path === path) return b.getValue();
     return undefined;
   };
-  const bufferAt = (path: string): BufferNumber | undefined => {
+  const bufferAt = (path: string): BufferId | undefined => {
     for (const n of buffers.keys())
       if (bufferOf(session, n).file?.path === path) return n;
     return undefined;
   };
-  const setModified = (n: BufferNumber) => {
+  const setModified = (n: BufferId) => {
     session = withBuffer(session, {
       ...bufferOf(session, n),
       text: { empty: false, modified: true } as BufferEntry["text"],
@@ -137,11 +136,11 @@ function page(disk: Record<string, string>, loaded: readonly string[] = []) {
     bufferAt,
     /** `path`'s buffer has unsaved text. */
     modify: (path: string) => {
-      setModified(bufferAt(path) as BufferNumber);
+      setModified(bufferAt(path) as BufferId);
     },
     /** The person types `text` at the start of `path`'s buffer. */
     typed: (path: string, text: string) => {
-      const n = bufferAt(path) as BufferNumber;
+      const n = bufferAt(path) as BufferId;
       target.edit(n, [[edit(at(1, 1), text)]]);
       setModified(n);
     },
@@ -220,7 +219,7 @@ describe("the edit applier", () => {
         },
       ]),
     ).toBe(
-      "E: 編集の作成後に /w/b.ts が変更されました（バージョン 4、現在 5）: 何も変更していません",
+      "編集の作成後に /w/b.ts が変更されました（バージョン 4、現在 5）: 何も変更していません",
     );
     expect(p.textOf("/w/a.ts")).toBe("a");
     expect(p.textOf("/w/b.ts")).toBe("b");
@@ -291,23 +290,23 @@ describe("the edit applier", () => {
       await p.applier.apply(
         on([edit(at(1, 1, 3), "x"), edit(at(1, 2, 4), "y")]),
       ),
-    ).toBe("E: /w/a.ts への編集に重なる変更があります");
+    ).toBe("/w/a.ts への編集に重なる変更があります");
     expect(await p.applier.apply(on([edit(at(3, 1), "x")]))).toMatch(
-      /^E: \/w\/a\.ts への編集がテキストの範囲外です: /u,
+      /^\/w\/a\.ts への編集がテキストの範囲外です: /u,
     );
     expect(
       await p.applier.apply([
         { file: { on: "toolchain", path: "/usr/lib/x.ts" }, edits: [] },
       ]),
     ).toBe(
-      "E: 編集はコンテナ内の /usr/lib/x.ts を変更しますが、エディタはまだそれを編集できません",
+      "編集はコンテナ内の /usr/lib/x.ts を変更しますが、エディタはまだそれを編集できません",
     );
     expect(
       await p.applier.apply([
         ...on([edit(at(1, 1, 2), "z")]),
         { file: machine("/w/x.bin"), edits: [] },
       ]),
-    ).toBe("E: 編集のために /w/x.bin を開けません: not UTF-8");
+    ).toBe("編集のために /w/x.bin を開けません: not UTF-8");
     expect(p.textOf("/w/a.ts")).toBe("abc");
     // Two inserts at one place keep their order.
     expect(
@@ -340,7 +339,7 @@ describe("the edit applier", () => {
     const to = machine("/w/b.ts");
     const op = { kind: "rename", from, to, overwrite: true } as const;
     expect(await p.applier.apply([op])).toMatch(
-      /^E: .* に名前変更できません: b\.ts には、保存していない変更を持つバッファがあります。先にそのバッファを保存するか閉じてください$/u,
+      /^.* に名前変更できません: b\.ts には、保存していない変更を持つバッファがあります。先にそのバッファを保存するか閉じてください$/u,
     );
     expect(p.log).toEqual([]);
   });
@@ -360,7 +359,7 @@ describe("the edit applier", () => {
       { kind: "rename", from: machine("/w/b.ts"), to: file },
     ] as const)
       expect(await p.applier.apply([op])).toBe(
-        "E: /w/a.ts があるか確かめられません: 接続が切れました",
+        "/w/a.ts があるか確かめられません: 接続が切れました",
       );
     expect(p.log).toEqual([]);
   });
@@ -382,13 +381,13 @@ describe("the edit applier", () => {
         { kind: "create", file: machine("/w/e.ts") },
       ]),
     ).toBe(
-      "E: /w/d を削除できません: フォルダが空ではなく、編集は中身を削除しません（編集はそこで停止: 1/3 ステップを実行済み）",
+      "/w/d を削除できません: フォルダが空ではなく、編集は中身を削除しません（編集はそこで停止: 1/3 ステップを実行済み）",
     );
     expect(p.files.has("/w/c.ts")).toBe(true);
     expect(p.files.has("/w/e.ts")).toBe(false);
     expect(
       await p.applier.apply([{ kind: "create", file: machine("/w/c.ts") }]),
-    ).toBe("E: /w/c.ts を作成できません: 既に存在します");
+    ).toBe("/w/c.ts を作成できません: 既に存在します");
   });
 
   it("makes a command's own buffer's edits through its context, the others' on the page's path", async () => {
@@ -405,7 +404,8 @@ describe("the edit applier", () => {
     const ctx = {
       buffer: Object.assign(p.buffers.get(here) as StringBuffer, { id: here }),
       edit: (range: Range, text: string) => {
-        made.push(`${String(range.startColumn)}:${text}`);
+        const index = made.push(`${String(range.startColumn)}:${text}`) - 1;
+        return { index };
       },
     };
     const rename = (file: string, version?: number): WorkspaceEdit[number] => ({
@@ -435,7 +435,7 @@ describe("the edit applier", () => {
     made.length = 0;
     expect(
       p.applier.applyHere([rename("/w/a.ts"), rename("/w/b.ts", 1)], ctx, rest),
-    ).toMatch(/^E: 編集の作成後に \/w\/b\.ts が変更されました/u);
+    ).toMatch(/^編集の作成後に \/w\/b\.ts が変更されました/u);
     expect(made).toEqual([]);
     // A file not loaded: here's now, the rest after.
     expect(

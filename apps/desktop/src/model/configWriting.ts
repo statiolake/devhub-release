@@ -32,7 +32,7 @@ import {
 import { blockLists } from "./tomlSource.js";
 import { updateTomlDocument } from "./tomlDocument.js";
 import type { TomlValue } from "./tomlValue.js";
-import { SETTINGS_SECTION_NAMES } from "./settingsSections.js";
+import { settingsPath } from "./menuPath.js";
 
 /**
  * The file's text with `change` made to what it literally says, its
@@ -163,7 +163,7 @@ function contentRefusal({
     hint: `${ruleMessage("unread_content")}${
       deletes === undefined
         ? `${SETTINGS_FILE_NAME} で ${what} を直すか、残したい内容を移してから削除し、もう一度保存してください。`
-        : `残したい内容を移してから、設定ウインドウの「${SETTINGS_SECTION_NAMES.Advanced}」で ${what} を削除し、もう一度保存してください。`
+        : `残したい内容を移してから、${settingsPath("Advanced")} で ${what} を削除し、もう一度保存してください。`
     }`,
   });
 }

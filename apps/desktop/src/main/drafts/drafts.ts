@@ -51,7 +51,6 @@ import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import { isRecord } from "../../model/record.js";
 import type { EscalationId } from "../../model/orchestrationIds.js";
 import type { FileSaid } from "../storage/fileSaid.js";
-import { namingFile } from "../storage/namedFiles.js";
 import { existsSync } from "node:fs";
 import { removeFile } from "../../model/atomicFile.js";
 import { join } from "node:path";
@@ -72,7 +71,6 @@ import {
 	type BoardDraftFor,
 	type DraftFor,
 	type DraftLeft,
-	type DraftPart,
 	type DraftPicture,
 	type Unsent,
 	type CliSession,
@@ -92,14 +90,15 @@ import {
 	type KeptPicture,
 } from "./draftPictures.js";
 import { eachFieldsOwn } from "./oldRequestDrafts.js";
+import type { SessionMetaKeeper } from "../shell/sessionMetaKeeper.js";
 
 /** The drafts, and the folder of the pictures attached to them (`docs/state-files.md`). */
 export const UNSENT_FILE = "unsent.json";
 export const UNSENT_PICTURES = "unsent-pictures";
 
-function textOf(words: unknown, id: string): string {
+function textOf(words: unknown, of: DraftFor): string {
 	if (typeof words !== "string")
-		throw new RecordRefused(`the draft of ${id} is not text`);
+		throw new RecordRefused(`the draft of ${draftKey(of)} is not text`);
 	return words;
 }
 
@@ -153,29 +152,29 @@ const together = (all: readonly Held[]): Held => ({
 	pictures: all.flatMap((one) => one.pictures),
 });
 
-const UNSENT: AgentRecordsKind<Recorded, string> = {
-	id: (key) => key,
+const UNSENT: AgentRecordsKind<Recorded, DraftFor> = {
+	id: keyedDraft,
+	written: draftKey,
 	key: "words",
 	called: "送っていない下書き",
 	lost: "送っていない下書きは空から始めます",
 	before: eachFieldsOwn,
-	decode: (words, key, leaveOut) => {
-		read(key);
-		if (!isRecord(words)) return textOf(words, key);
+	decode: (words, of, leaveOut) => {
+		if (!isRecord(words)) return textOf(words, of);
 		const { sent } = words as { readonly sent?: unknown };
-		if (sent === undefined) return heldOf(words, key, leaveOut);
+		if (sent === undefined) return heldOf(words, of, leaveOut);
 		if (!Array.isArray(sent))
-			throw new RecordRefused(`the messages of ${key} are not a list`);
+			throw new RecordRefused(`the messages of ${draftKey(of)} are not a list`);
 		return {
-			...heldOf(words, key, leaveOut),
+			...heldOf(words, of, leaveOut),
 			sent: eachRead(
 				sent as unknown[],
 				leaveOut,
-				() => `送信の途中だったメッセージ（${named(key)}）`,
+				() => `送信の途中だったメッセージ（${named(draftKey(of))}）`,
 				(one) => ({
-					...heldOf(one, key, leaveOut),
+					...heldOf(one, of, leaveOut),
 					id: pendingId(
-						textOf((one as { readonly id?: unknown } | null)?.id, key),
+						textOf((one as { readonly id?: unknown } | null)?.id, of),
 					),
 				}),
 			),
@@ -183,34 +182,26 @@ const UNSENT: AgentRecordsKind<Recorded, string> = {
 	},
 };
 
-function heldOf(value: unknown, key: string, leaveOut: LeaveOut): Held {
+function heldOf(value: unknown, of: DraftFor, leaveOut: LeaveOut): Held {
 	const { words, pictures } = (value ?? {}) as Partial<
 		Record<keyof Held, unknown>
 	>;
 	if (!Array.isArray(pictures))
-		throw new RecordRefused(`the pictures of ${key} are not a list`);
+		throw new RecordRefused(`the pictures of ${draftKey(of)} are not a list`);
 	return {
-		words: textOf(words, key),
+		words: textOf(words, of),
 		pictures: eachRead(
 			pictures as unknown[],
 			leaveOut,
-			() => `下書きに付けた画像（${named(key)}）`,
+			() => `下書きに付けた画像（${named(draftKey(of))}）`,
 			(one) => {
 				const picture = keptPicture(one);
 				if (picture === undefined)
-					throw new RecordRefused(`a picture of ${key} is not one`);
+					throw new RecordRefused(`a picture of ${draftKey(of)} is not one`);
 				return picture;
 			},
 		),
 	};
-}
-
-/** What the draft under `key` in the file is for. */
-function read(key: string): DraftFor {
-	const of = keyedDraft(key);
-	if (of === undefined)
-		throw new RecordRefused(`${key} is nothing a draft is for`);
-	return of;
 }
 
 /**
@@ -233,7 +224,7 @@ const BEFORE: readonly {
 	},
 	{
 		file: "group-drafts.json",
-		lost: "ワークスペースのグループチャットの未送信の下書きは空から始めます",
+		lost: "ワークスペースのグループの未送信の下書きは空から始めます",
 		kind: "group",
 		by: "workspaceId",
 	},
@@ -244,7 +235,7 @@ export interface DraftOwners {
 	readonly agents: () => KeptIds;
 	readonly workspaces: () => KeptIds<WorkspaceId>;
 	/** The session the Agent runs, as far as it is known. */
-	readonly sessionOf: (agentId: AgentId) => CliSession | undefined;
+	readonly sessionOf: SessionMetaKeeper["cliSessionOf"];
 	/** The Agents there are that were started on a session, by id. */
 	readonly startedOn: () => ReadonlyMap<AgentId, CliSession>;
 	/** Whether the Agent's conversation holds the message on disk, as DevHub starts. */
@@ -260,18 +251,20 @@ export interface DraftOwners {
 export const CLOSED_DRAFTS_KEPT = 500;
 
 /** Which drafts are of something that is there. */
-function there(owners: DraftOwners): KeptIds<string> {
+function there(owners: DraftOwners): KeptIds<DraftFor> {
 	const agents = owners.agents();
 	const workspaces = owners.workspaces();
 	return {
-		has: (key) => {
-			const of = read(key);
+		has: (of) => {
 			if ("agentId" in of) return agents.has(of.agentId);
 			if ("workspaceId" in of) return workspaces.has(of.workspaceId);
 			return true;
 		},
 	};
 }
+
+/** Words typed into a field that has not been told what draft there was. */
+type Begun = Required<Pick<DraftLeft, "field" | "words">>;
 
 /** A draft while messages of its field are on their way. */
 interface Leaving {
@@ -280,13 +273,13 @@ interface Leaving {
 	/** What the page last said of its fields, theirs not in it. */
 	fields: Held;
 	/** What was typed into a field that waits to be told them (`Drafts.begin`): after them. */
-	begun?: { readonly field: string; readonly words: string };
+	begun?: Begun;
 	readonly settled: Promise<void>;
 	readonly settle: () => void;
 }
 
 export class Drafts {
-	readonly #records: AgentRecords<Recorded, string>;
+	readonly #records: AgentRecords<Recorded, DraftFor>;
 	readonly #pictures: DraftPictures;
 	readonly #leaving = new Map<string, Leaving>();
 	/** By draft, the field that began last before it was told what there was, and that. */
@@ -304,7 +297,7 @@ export class Drafts {
 	/** By draft, the one a phone's last message left, and what was left of it. */
 	readonly #left = new Map<
 		string,
-		{ readonly from: string; readonly words: string }
+		Required<Pick<DraftLeft, "from" | "words">>
 	>();
 	/** The board's drafts whose words are being given to whom they are for (`carried`), and by how many. */
 	readonly #carried = new HoldCounts<string>();
@@ -317,7 +310,7 @@ export class Drafts {
 	#seen: Set<AgentId> | undefined;
 
 	private constructor(
-		records: AgentRecords<Recorded, string>,
+		records: AgentRecords<Recorded, DraftFor>,
 		pictures: DraftPictures,
 		owners: DraftOwners,
 	) {
@@ -337,20 +330,21 @@ export class Drafts {
 		folder: string,
 		owners: DraftOwners,
 	): { readonly drafts: Drafts; readonly refused: readonly FileSaid[] } {
-		const { records, refused } = AgentRecords.load(
-			join(folder, UNSENT_FILE),
-			UNSENT,
-			() => there(owners),
+		const {
+			records,
+			refused,
+			read: named,
+		} = AgentRecords.load(join(folder, UNSENT_FILE), UNSENT, () =>
+			there(owners),
 		);
 		// What was on its way when DevHub ended is a message, if it got there.
-		for (const key of records.ids()) {
-			const record = records.get(key);
-			const of = read(key);
+		for (const of of records.ids()) {
+			const record = records.get(of);
 			if (record === undefined || !("agentId" in of)) continue;
 			const { sent, ...fields } = wholeOf(record);
 			if (sent === undefined) continue;
 			const back = sent.filter((one) => !owners.holds(of.agentId, one.id));
-			records.set(key, recordOf(together([...back, fields])));
+			records.set(of, recordOf(together([...back, fields])));
 		}
 		const all = [refused];
 		for (const { file, lost, kind, by } of BEFORE) {
@@ -359,7 +353,8 @@ export class Drafts {
 			const before = AgentRecords.load(
 				path,
 				{
-					id: (written) => draftFor({ kind, [by]: written }) && written,
+					id: (written) => draftFor({ kind, [by]: written }),
+					written: draftKey,
 					key: "drafts",
 					called: UNSENT.called,
 					lost,
@@ -368,19 +363,14 @@ export class Drafts {
 				() => ({ has: () => true }),
 			);
 			all.push(before.refused);
-			for (const id of before.records.ids()) {
-				const of = draftFor({ kind, [by]: id });
-				if (of !== undefined) records.set(draftKey(of), before.records.get(id));
-			}
+			for (const of of before.records.ids())
+				records.set(of, before.records.get(of));
 			removeFile(path);
 		}
 		return {
 			drafts: new Drafts(
 				records,
-				new DraftPictures(
-					join(folder, UNSENT_PICTURES),
-					namingFile(join(folder, UNSENT_FILE), refused),
-				),
+				new DraftPictures(join(folder, UNSENT_PICTURES), named),
 				owners,
 			),
 			refused: all.filter((one) => one !== undefined),
@@ -399,23 +389,20 @@ export class Drafts {
 	 */
 	reopened(agentId: AgentId, session: CliSession): Unsent {
 		let composer = NOTHING;
-		for (const key of this.#records.ids()) {
-			const of = read(key);
+		for (const of of this.#records.ids()) {
 			if (!isOfSession(of, session)) continue;
-			const left = heldIn(this.#records.get(key));
-			const part = JSON.parse(of.part) as DraftPart;
-			const its = draftIn(agentId, part);
-			if (part.kind === "agent") composer = left;
-			this.#ahead(its, left);
-			this.#records.set(key, undefined);
+			const left = heldIn(this.#records.get(of));
+			if (of.part.kind === "agent") composer = left;
+			this.#ahead(draftIn(agentId, of.part), left);
+			this.#records.set(of, undefined);
 		}
 		return this.#given({ kind: "agent", agentId }, composer);
 	}
 
 	/** The CLI has the conversation no more: nor is there anything to say in it. */
 	conversationGone(session: CliSession): void {
-		for (const key of this.#records.ids())
-			if (isOfSession(read(key), session)) this.#records.set(key, undefined);
+		for (const of of this.#records.ids())
+			if (isOfSession(of, session)) this.#records.set(of, undefined);
 		this.#sweep();
 	}
 
@@ -440,10 +427,9 @@ export class Drafts {
 	 */
 	answering(): ReadonlySet<EscalationId> {
 		return new Set(
-			this.#records.ids().flatMap((key) => {
-				const of = read(key);
-				return of.kind === "escalation" ? [of.escalation] : [];
-			}),
+			this.#records
+				.ids()
+				.flatMap((of) => (of.kind === "escalation" ? [of.escalation] : [])),
 		);
 	}
 
@@ -453,21 +439,20 @@ export class Drafts {
 	 */
 	agentsWritten(): ReadonlySet<AgentId> {
 		return new Set(
-			this.#records.ids().flatMap((key) => {
-				const of = read(key);
-				return "agentId" in of && !("request" in of) ? [of.agentId] : [];
-			}),
+			this.#records
+				.ids()
+				.flatMap((of) =>
+					"agentId" in of && !("request" in of) ? [of.agentId] : [],
+				),
 		);
 	}
 
 	/** The Orchestrator's board's. */
 	board(): readonly BoardDraft[] {
-		return this.#records.ids().flatMap((key) => {
-			const of = read(key);
-			return isBoardDraft(of)
-				? [{ of, ...this.#given(of, this.#fieldsOf(key)) }]
-				: [];
-		});
+		return this.#records
+			.ids()
+			.filter(isBoardDraft)
+			.map((of) => ({ of, ...this.#given(of, this.#fieldsOf(of)) }));
 	}
 
 	/**
@@ -480,19 +465,20 @@ export class Drafts {
 		its: (of: BoardDraftFor) => boolean,
 		act: () => T | Promise<T>,
 	): Promise<T> {
-		const going = this.#boardKeys(its).map(
-			({ key, of }) => ({ key, of, had: this.#records.get(key) }) as const,
-		);
-		for (const { key } of going) this.#carried.hold(key);
+		const going = this.#boardOf(its).map((of) => ({
+			of,
+			had: this.#records.get(of),
+		}));
+		for (const { of } of going) this.#carried.hold(draftKey(of));
 		try {
 			const answer = await act();
-			for (const { key, had } of going)
-				if (sameJson(this.#records.get(key), had)) this.#end(key);
+			for (const { of, had } of going)
+				if (sameJson(this.#records.get(of), had)) this.#end(of);
 			this.#sweep();
 			return answer;
 		} finally {
-			for (const { key, of } of going) {
-				this.#carried.letGo(key);
+			for (const { of } of going) {
+				this.#carried.letGo(draftKey(of));
 				this.#changed(of);
 			}
 		}
@@ -500,31 +486,26 @@ export class Drafts {
 
 	/** The board's drafts for what is `gone`, taken out: each is here once, for whoever tells the person. */
 	endOf(gone: (of: BoardDraftFor) => boolean): readonly BoardDraft[] {
-		const ended = this.#boardKeys(gone).filter(
-			({ key }) => !this.#carried.has(key),
+		const ended = this.#boardOf(gone).filter(
+			(of) => !this.#carried.has(draftKey(of)),
 		);
 		if (ended.length === 0) return [];
-		const words = ended.map(({ key, of }) => {
-			const fields = this.#fieldsOf(key);
-			this.#end(key);
+		const words = ended.map((of) => {
+			const fields = this.#fieldsOf(of);
+			this.#end(of);
 			return { of, ...this.#given(of, fields) };
 		});
 		this.#sweep();
 		return words;
 	}
 
-	#boardKeys(
-		which: (of: BoardDraftFor) => boolean,
-	): readonly { readonly key: string; readonly of: BoardDraftFor }[] {
-		return this.#records.ids().flatMap((key) => {
-			const of = read(key);
-			return isBoardDraft(of) && which(of) ? [{ key, of }] : [];
-		});
+	#boardOf(which: (of: BoardDraftFor) => boolean): readonly BoardDraftFor[] {
+		return this.#records.ids().filter(isBoardDraft).filter(which);
 	}
 
-	#end(key: string): void {
-		this.#records.set(key, undefined);
-		this.#begun.delete(key);
+	#end(of: DraftFor): void {
+		this.#records.set(of, undefined);
+		this.#begun.delete(draftKey(of));
 	}
 
 	/**
@@ -539,11 +520,9 @@ export class Drafts {
 			return;
 		}
 		this.#asked.set(agentId, new Set(open));
-		for (const key of this.#records.ids()) {
-			const of = read(key);
+		for (const of of this.#records.ids())
 			if ("agentId" in of && of.agentId === agentId && this.#requestOver(of))
-				this.#end(key);
-		}
+				this.#end(of);
 	}
 
 	/** It is for a request that is open no more: what is said of it is late. */
@@ -555,16 +534,18 @@ export class Drafts {
 
 	/** The draft, without the words of a message on its way; empty: none. */
 	get(of: DraftFor): string {
-		return this.#fieldsOf(draftKey(of)).words;
+		return this.#fieldsOf(of).words;
 	}
 
 	/** Whom `of` names now: itself while it is there, or what came of a closed one. */
 	#ownerOf(of: DraftFor) {
-		return there(this.#owners).has(draftKey(of)) ? of : this.#closedAs(of);
+		return there(this.#owners).has(of) ? of : this.#closedAs(of);
 	}
 
-	#fieldsOf(key: string): Held {
-		return this.#leaving.get(key)?.fields ?? heldIn(this.#records.get(key));
+	#fieldsOf(of: DraftFor): Held {
+		return (
+			this.#leaving.get(draftKey(of))?.fields ?? heldIn(this.#records.get(of))
+		);
 	}
 
 	/** `held`, which is in the draft, with its pictures' bytes. */
@@ -600,18 +581,18 @@ export class Drafts {
 	/** Its pictures, in the same way. */
 	async picturesForPage(of: DraftFor): Promise<readonly DraftPicture[]> {
 		await this.#settled(of);
-		return this.#given(of, this.#fieldsOf(draftKey(of))).pictures;
+		return this.#given(of, this.#fieldsOf(of)).pictures;
 	}
 
 	/** Whether it has neither words nor pictures. */
 	isEmpty(of: DraftFor): boolean {
-		const { words, pictures } = this.#fieldsOf(draftKey(of));
+		const { words, pictures } = this.#fieldsOf(of);
 		return saysNothing(words, pictures);
 	}
 
 	/** Which pictures its field has. */
 	pictureIds(of: DraftFor): readonly string[] {
-		return this.#fieldsOf(draftKey(of)).pictures.map((one) => one.id);
+		return this.#fieldsOf(of).pictures.map((one) => one.id);
 	}
 
 	/**
@@ -623,12 +604,11 @@ export class Drafts {
 		const its = this.#ownerOf(of);
 		if (its === undefined)
 			return "この画像を付けた下書きの相手は、もうありません。";
-		const key = draftKey(its);
-		const fields = this.#fieldsOf(key);
+		const fields = this.#fieldsOf(its);
 		if (fields.pictures.some((one) => one.id === id)) return undefined;
 		const kept = this.#pictures.keep(id, image, this.#all());
 		if (typeof kept === "string") return kept;
-		this.#setFields(key, {
+		this.#setFields(its, {
 			...fields,
 			pictures: [...fields.pictures, kept],
 		});
@@ -638,22 +618,23 @@ export class Drafts {
 
 	/** The person took it away again. */
 	dropPicture(of: DraftFor, id: string): void {
-		const key = draftKey(of);
-		const fields = this.#fieldsOf(key);
+		const its = this.#ownerOf(of);
+		if (its === undefined) return;
+		const fields = this.#fieldsOf(its);
 		if (!fields.pictures.some((one) => one.id === id)) return;
-		this.#setFields(key, {
+		this.#setFields(its, {
 			...fields,
 			pictures: fields.pictures.filter((one) => one.id !== id),
 		});
 		this.#sweep();
-		this.#changed(of);
+		this.#changed(its);
 	}
 
 	/** Every picture of every draft, those of messages on their way too. */
 	#all(): readonly KeptPicture[] {
 		return this.#records
 			.ids()
-			.flatMap((key) => heldIn(this.#records.get(key)).pictures);
+			.flatMap((of) => heldIn(this.#records.get(of)).pictures);
 	}
 
 	/** No file is left of a picture no draft has. */
@@ -661,16 +642,15 @@ export class Drafts {
 		this.#pictures.sweep(this.#all());
 	}
 
-	#setFields(key: string, fields: Held): void {
-		const leaving = this.#leaving.get(key);
+	#setFields(of: DraftFor, fields: Held): void {
+		const leaving = this.#leaving.get(draftKey(of));
 		if (leaving !== undefined) leaving.fields = fields;
-		this.#write(key, fields);
+		this.#write(of, fields);
 	}
 
 	/** `left` is its draft too, ahead of what it has. */
 	#ahead(of: DraftFor, left: Held): void {
-		const key = draftKey(of);
-		this.#setFields(key, together([left, this.#fieldsOf(key)]));
+		this.#setFields(of, together([left, this.#fieldsOf(of)]));
 		this.#changed(of);
 	}
 
@@ -684,14 +664,14 @@ export class Drafts {
 	 * now. The same words said again are taken: their first answer was lost.
 	 */
 	set(of: DraftFor, text: string, from?: string): boolean {
-		if (!there(this.#owners).has(draftKey(of))) {
+		if (!there(this.#owners).has(of)) {
 			// Its field's last word, from a page that went as it was closed.
 			const closed = this.#closedAs(of);
 			if (closed !== undefined)
 				this.#records.set(
-					draftKey(closed),
+					closed,
 					recordOf({
-						...heldIn(this.#records.get(draftKey(closed))),
+						...heldIn(this.#records.get(closed)),
 						words: text,
 					}),
 				);
@@ -708,8 +688,7 @@ export class Drafts {
 			(left?.from !== from || left.words !== held)
 		)
 			return false;
-		const key = draftKey(of);
-		this.#setFields(key, { ...this.#fieldsOf(key), words: text });
+		this.#setFields(of, { ...this.#fieldsOf(of), words: text });
 		if (held !== text) this.#changed(of);
 		return true;
 	}
@@ -727,16 +706,16 @@ export class Drafts {
 		const leaving = this.#leaving.get(key);
 		if (leaving === undefined || this.#begun.get(key)?.field === field) {
 			this.#setFields(
-				key,
-				this.#goneOn(key, this.#fieldsOf(key), { field, words }),
+				its,
+				this.#goneOn(its, this.#fieldsOf(its), { field, words }),
 			);
 			this.#changed(its);
 		} else {
 			// Another's stay, with what this one is told.
 			if (leaving.begun !== undefined && leaving.begun.field !== field)
-				leaving.fields = this.#goneOn(key, leaving.fields, leaving.begun);
+				leaving.fields = this.#goneOn(its, leaving.fields, leaving.begun);
 			leaving.begun = { field, words };
-			this.#write(key, leaving.fields);
+			this.#write(its, leaving.fields);
 			await leaving.settled;
 		}
 		const begun = this.#begun.get(key);
@@ -744,11 +723,8 @@ export class Drafts {
 	}
 
 	/** `fields` with what a field began with after what they had. */
-	#goneOn(
-		key: string,
-		fields: Held,
-		{ field, words }: { readonly field: string; readonly words: string },
-	): Held {
+	#goneOn(of: DraftFor, fields: Held, { field, words }: Begun): Held {
+		const key = draftKey(of);
 		const before = this.#begun.get(key);
 		const had = before?.field === field ? before.had : fields.words;
 		this.#begun.set(key, { field, had });
@@ -776,7 +752,7 @@ export class Drafts {
 			const { promise, resolve } = Promise.withResolvers<void>();
 			leaving = {
 				sent: new Map(),
-				fields: heldIn(this.#records.get(key)),
+				fields: heldIn(this.#records.get(of)),
 				settled: promise,
 				settle: resolve,
 			};
@@ -792,19 +768,19 @@ export class Drafts {
 		const fields = { ...leaving.fields, pictures: stay };
 		leaving.fields =
 			left.field !== undefined
-				? this.#goneOn(key, fields, { field: left.field, words: left.words })
+				? this.#goneOn(of, fields, { field: left.field, words: left.words })
 				: left.from === undefined || left.from === fields.words
 					? { ...fields, words: left.words }
 					: fields;
 		if (left.from !== undefined)
 			this.#left.set(key, { from: left.from, words: leaving.fields.words });
-		this.#write(key, leaving.fields);
+		this.#write(of, leaving.fields);
 	}
 
 	/** Message `id` is held in the conversation, on disk: it is no draft any more. */
 	kept(of: DraftFor, id: PendingId): void {
 		this.#kept.add(id);
-		const left = this.#leave(draftKey(of), id, (fields) => fields);
+		const left = this.#leave(of, id, (fields) => fields);
 		if (left === undefined) return;
 		this.#changed(of);
 		if (left.pictures.length === 0) return;
@@ -814,14 +790,15 @@ export class Drafts {
 
 	/** Message `id` could not be held: what went in it is ahead of the fields' again, as the page puts them. */
 	notKept(of: DraftFor, id: PendingId): void {
-		this.#leave(draftKey(of), id, (fields, sent) => together([sent, fields]));
+		this.#leave(of, id, (fields, sent) => together([sent, fields]));
 	}
 
 	#leave(
-		key: string,
+		of: DraftFor,
 		id: PendingId,
 		fields: (fields: Held, sent: Held) => Held,
 	): Held | undefined {
+		const key = draftKey(of);
 		const leaving = this.#leaving.get(key);
 		const sent = leaving?.sent.get(id);
 		if (leaving === undefined || sent === undefined) return undefined;
@@ -830,17 +807,17 @@ export class Drafts {
 		if (leaving.sent.size === 0) {
 			this.#leaving.delete(key);
 			if (leaving.begun !== undefined)
-				leaving.fields = this.#goneOn(key, leaving.fields, leaving.begun);
+				leaving.fields = this.#goneOn(of, leaving.fields, leaving.begun);
 		}
-		this.#write(key, leaving.fields);
+		this.#write(of, leaving.fields);
 		if (leaving.sent.size === 0) leaving.settle();
 		return sent;
 	}
 
-	#write(key: string, fields: Held): void {
-		const leaving = this.#leaving.get(key);
+	#write(of: DraftFor, fields: Held): void {
+		const leaving = this.#leaving.get(draftKey(of));
 		this.#records.set(
-			key,
+			of,
 			recordOf(
 				together([
 					fields,
@@ -865,7 +842,7 @@ export class Drafts {
 			this.#owners.sessionOf(of.agentId) ?? this.#sessions.get(of.agentId);
 		return session === undefined
 			? undefined
-			: { kind: "closed", ...session, part: JSON.stringify(part) };
+			: { kind: "closed", ...session, part };
 	}
 
 	/**
@@ -877,18 +854,15 @@ export class Drafts {
 	 */
 	follow(): void {
 		const here = there(this.#owners);
-		for (const key of this.#records.ids()) {
-			if (here.has(key)) continue;
-			const closed = this.#closedAs(read(key));
+		for (const of of this.#records.ids()) {
+			if (here.has(of)) continue;
+			const closed = this.#closedAs(of);
 			if (closed !== undefined)
-				this.#records.set(
-					draftKey(closed),
-					recordOf(heldIn(this.#records.get(key))),
-				);
+				this.#records.set(closed, recordOf(heldIn(this.#records.get(of))));
 		}
 		for (const [workspaceId, place] of this.#owners.places()) {
 			this.#places.set(workspaceId, place);
-			const left = draftKey({ kind: "closedGroup", place });
+			const left: DraftFor = { kind: "closedGroup", place };
 			const record = this.#records.get(left);
 			if (record === undefined) continue;
 			this.#ahead({ kind: "group", workspaceId }, heldIn(record));
@@ -909,19 +883,16 @@ export class Drafts {
 			if (!agents.has(agentId)) this.#asked.delete(agentId);
 		const closed = this.#records
 			.ids()
-			.filter((key) => read(key).kind.startsWith("closed"));
-		for (const key of closed.slice(0, -CLOSED_DRAFTS_KEPT))
-			this.#records.set(key, undefined);
+			.filter((of) => of.kind === "closed" || of.kind === "closedGroup");
+		for (const of of closed.slice(0, -CLOSED_DRAFTS_KEPT))
+			this.#records.set(of, undefined);
 		this.#sweep();
 	}
 }
 
-type ClosedKey = Extract<ReturnType<typeof read>, { readonly kind: "closed" }>;
+type Closed = Extract<DraftFor, { readonly kind: "closed" }>;
 
 /** Whether a draft is what a closed Agent left on the conversation `session`. */
-function isOfSession(
-	of: ReturnType<typeof read>,
-	{ cli, session }: CliSession,
-): of is ClosedKey {
+function isOfSession(of: DraftFor, { cli, session }: CliSession): of is Closed {
 	return of.kind === "closed" && of.cli === cli && of.session === session;
 }

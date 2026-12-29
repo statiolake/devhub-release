@@ -11,13 +11,14 @@
  * test (`test/app/quit-fuzz.mjs`) quits the real app at many moments.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { anAct } from "../questions/questions.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppOutcomeWire } from "../../ipc/appShell.js";
 import { TerminalFailure } from "../../ipc/terminal.js";
 import {
 	coordinatorFor,
 	scratchModel,
+	wireOf,
 } from "../../model/workspaces.testKit.js";
 import { portFailure } from "../terminal/ports.js";
 import { terminalRefused } from "../terminal/service.js";
@@ -35,6 +36,8 @@ import {
 import { quietNotices } from "./notices.testKit.js";
 import { Operations } from "./operations.js";
 import type { SecretsWiring } from "./secretsWiring.js";
+import { anAgentId } from "../../model/ids.testKit.js";
+import { confirmationRequired } from "../../ipc/appShell.testKit.js";
 
 /** An `AppController` that has only `fields`, and is still starting. */
 function controller(fields: object) {
@@ -52,7 +55,7 @@ const quiet = { log: () => undefined, warn: () => undefined };
  * of. The function it answers ends the shutdown.
  */
 function holdIn(phase: "stopping" | "stopped"): () => Promise<void> {
-	vi.spyOn(console, "log").mockImplementation(() => undefined);
+	hushed("log");
 	let release: () => void = () => undefined;
 	const held = {
 		name: "held",
@@ -141,9 +144,7 @@ describe("the model's moves once the pages are closed", () => {
 		});
 		coordinator.take();
 		holdIn("stopped");
-		const warned = vi
-			.spyOn(console, "warn")
-			.mockImplementation(() => undefined);
+		const warned = hushed("warn");
 		operations.apply({
 			type: "set_workspace_managed",
 			workspaceId,
@@ -167,14 +168,11 @@ describe("the model's moves once the pages are closed", () => {
 // question after the pages are closed.
 describe("a close's question that comes once the pages are closed", () => {
 	it("is said and not asked, where it asks the window while DevHub runs", async () => {
-		const outcome = {
-			kind: "confirmation_required",
-			confirmationId: "550e8400-e29b-41d4-a716-4466554400c0",
-			purpose: {
-				kind: "agent_close",
-				agentId: "550e8400-e29b-41d4-a716-4466554400a0",
-			},
-		} as unknown as AppOutcomeWire;
+		const outcome = confirmationRequired(
+			"550e8400-e29b-41d4-a716-4466554400c0",
+			anAgentId("550e8400-e29b-41d4-a716-4466554400a0"),
+			wireOf(scratchModel()),
+		);
 		const questions = new CloseQuestions({} as CloseQuestionsPorts);
 		expect(() => questions.raise(outcome, anAct())).toThrow(
 			/has not been created/,
@@ -226,9 +224,7 @@ describe("work in flight that fails as DevHub goes", () => {
 		});
 
 	it("is a terminal request's error while DevHub runs or stops", async () => {
-		const errors = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
+		const errors = hushed("error");
 		terminalRefused(failed());
 		holdIn("stopping");
 		terminalRefused(failed());
@@ -263,9 +259,7 @@ describe("work in flight that fails as DevHub goes", () => {
 				},
 				"rterm0001",
 			);
-		const errors = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
+		const errors = hushed("error");
 		expect(await look()).toBeUndefined();
 		holdIn("stopping");
 		await look();

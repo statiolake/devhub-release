@@ -1,7 +1,8 @@
 /** What Claude says that DevHub does not know or cannot follow. */
 
+import { hushed } from "../../../../model/console.testKit.js";
 import { anAgentId } from "../../../../model/ids.testKit.js";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
 	assistantLine,
 	configure,
@@ -18,6 +19,8 @@ import {
 	stream,
 	toolResult,
 	toolUse,
+	controlAnswer,
+	historyOf,
 } from "./adapter.testKit.js";
 import { ClaudeAdapter } from "./adapter.js";
 import { claudeHistoryLines } from "./history.js";
@@ -27,6 +30,7 @@ import { entryView } from "../../../cli/tell/words/conversation.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 import { conversationStatus } from "../../../../model/conversationReadings.js";
 import type { NoticeEntry, ToolEntry } from "../../../../model/conversation.js";
+import { aSend } from "../commands.testKit.js";
 
 describe("what DevHub does not know", () => {
 	it("is a warning notice carrying the raw event, once per kind of event", () => {
@@ -265,11 +269,10 @@ describe("a line DevHub cannot follow", () => {
 
 	it("is said once per kind, however often it comes, and each is logged with how many came", () => {
 		const adapter = inTurn();
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const warn = hushed("warn");
 		for (let each = 0; each < 3; each += 1) adapter.received("nope");
 		adapter.received(json({ type: "system", session_id: "s" }));
 		const logged = warn.mock.calls.map(([line]) => String(line));
-		warn.mockRestore();
 		expect(logged).toEqual([
 			expect.stringMatching(/"\(not JSON\)" line .*DevHub skipped it$/u),
 			expect.stringMatching(/skipped it \(2 of this kind so far\)$/u),
@@ -410,24 +413,14 @@ describe("the CLI's other system events", () => {
 		function onPrimary(): ClaudeAdapter {
 			const adapter = new ClaudeAdapter("boot");
 			adapter.received(init({ model: PRIMARY }));
-			perform(adapter, {
-				kind: "send",
-				text: "go",
-				images: [],
-				origin: "person",
-			});
+			perform(adapter, aSend("go"));
 			adapter.received(echo("go", "u-go"));
 			return adapter;
 		}
 
 		function nextTurn(adapter: ClaudeAdapter, model: string): void {
 			adapter.received(result());
-			perform(adapter, {
-				kind: "send",
-				text: "again",
-				images: [],
-				origin: "person",
-			});
+			perform(adapter, aSend("again"));
 			adapter.received(init({ model }));
 			adapter.received(echo("again", "u-again"));
 		}
@@ -807,15 +800,7 @@ describe("the CLI's other system events", () => {
 		it("does not undo a model picked here while the turn still answers on the old one", () => {
 			const adapter = onPrimary();
 			const [line] = configure(adapter, "model", "claude-sonnet-5");
-			adapter.received(
-				json({
-					type: "control_response",
-					response: {
-						subtype: "success",
-						request_id: JSON.parse(line!).request_id as string,
-					},
-				}),
-			);
+			adapter.received(controlAnswer(JSON.parse(line!).request_id as string));
 			expect(shown(adapter)).toBe("claude-sonnet-5");
 			adapter.received(
 				assistantLine("msg_old", [], null, {
@@ -953,22 +938,8 @@ describe("the CLI's other system events", () => {
 				assistantLine("msg_bg", [toolUse("toolu_bg", "Bash", input)]),
 			);
 			adapter.received(
-				json({
-					type: "user",
-					message: {
-						role: "user",
-						content: [
-							{
-								type: "tool_result",
-								tool_use_id: "toolu_bg",
-								content: "Moved to the background with ID: b5",
-								is_error: false,
-							},
-						],
-					},
-					parent_tool_use_id: null,
-					session_id: SESSION,
-					tool_use_result: {
+				toolResult("toolu_bg", "Moved to the background with ID: b5", {
+					account: {
 						stdout: "",
 						stderr: "",
 						interrupted: false,
@@ -995,8 +966,7 @@ describe("the CLI's other system events", () => {
 
 	it("end a background command read back from a session file, named only by its task id", () => {
 		const adapter = new ClaudeAdapter("boot");
-		const past = (record: Record<string, unknown>) =>
-			adapter.received(json({ type: "devhub_history", record }));
+		const past = historyOf(adapter);
 		past({
 			type: "assistant",
 			uuid: "a1",

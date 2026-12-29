@@ -41,6 +41,7 @@ describe("a server that was trusted as something else", () => {
           command: "node",
           args: ["./b.js"],
           cwd: "/srv/app",
+          env: [],
         },
       ),
     ).toEqual([

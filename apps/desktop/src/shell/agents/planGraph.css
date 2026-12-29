@@ -2,9 +2,12 @@
    what lies outside the view. */
 
 /* The plan's diagram (`planGraph.ts`): positioned nodes over an SVG of
-   lines; the page scrolls both ways when the plan is wider or deeper. */
+   lines; the page scrolls both ways when the plan is wider or deeper. What
+   is put on view in it is put under the pane's handle's line, its popover
+   too (`GraphPopover.tsx` reads it here). */
 .orchestrator-graph {
   overflow: auto;
+  scroll-padding-top: var(--handle-line);
   scrollbar-gutter: stable;
 }
 
@@ -262,8 +265,7 @@
   animation-delay: var(--ripple-delay, 0ms);
 }
 
-/* 8px out on every side: the width + 16 across (`--ripple-x`, from
-   `NODE_WIDTH`), 60 + 16 down. */
+/* 8px out on every side (`--ripple-x` and `--ripple-y`, PlanNode.tsx). */
 @keyframes orchestrator-node-ripple {
   0% {
     opacity: 0.5;
@@ -273,7 +275,7 @@
   70%,
   100% {
     opacity: 0;
-    transform: scale(var(--ripple-x), 1.2667);
+    transform: scale(var(--ripple-x), var(--ripple-y));
   }
 }
 
@@ -391,6 +393,7 @@
 }
 
 .orchestrator-offscreen[data-side="top"] {
+  top: 8px;
   left: 50%;
   transform: translateX(-50%);
 }
@@ -423,11 +426,10 @@
 
 /* The canvas's box on screen: the diagram's size times its fit (a touch
    device draws it smaller to fit the pane), centred in the pane. It starts
-   under the line the status bar and the pane's handle share, and scrolls
-   beneath both. */
+   under the pane's handle's line, and scrolls beneath it. */
 .orchestrator-graph-fit {
   position: relative;
-  margin: calc(var(--inset) + var(--control-height-small)) auto 0;
+  margin: var(--handle-line) auto 0;
 }
 
 .orchestrator-graph-fit > .orchestrator-graph-canvas {

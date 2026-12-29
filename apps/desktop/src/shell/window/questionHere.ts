@@ -6,6 +6,7 @@
  * so that a key with none to go to says so as any other does.
  */
 
+import type { ShellBridge } from "../../ipc/contract";
 import { KeyedParts } from "./keyedPart";
 
 /** What waits for an answer in one surface. */
@@ -26,10 +27,9 @@ export function registerQuestion(question: QuestionHere): () => void {
 }
 
 /** Hear main's `focus_question`, and tell it what is here. Once, for the document. */
-export function installQuestions(bridge: {
-  onFocusQuestion(listener: () => void): () => void;
-  questionHere(there: boolean): void;
-}): () => void {
+export function installQuestions(
+  bridge: Pick<ShellBridge, "onFocusQuestion" | "questionHere">,
+): () => void {
   const offHere = questions.install((there) => {
     bridge.questionHere(there);
   });

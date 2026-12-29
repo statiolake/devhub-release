@@ -32,7 +32,9 @@ import { type AgentId } from "../../model/ids.js";
 import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import { readBack } from "../../model/agentReading.js";
 import type { WriteReceipt } from "../agent/conversation/reading.js";
-import type { MemberRunKind } from "./runBackground.js";
+import type { Run } from "./runBackground.js";
+import type { MemberWords } from "./memberWords.js";
+import type { Members } from "./members.js";
 
 /** How long a start or resume handed over may go unseen at work before it is released anyway. */
 export const HANDOVER_MS = 120_000;
@@ -43,13 +45,13 @@ export interface WriteAt extends WriteReceipt {
 }
 
 export interface HandoverPorts {
-	/** Whether a task is open: a run of one done or gone is released. */
+	/** Whether a task is open: a run of one done, gone or being closed never starts, and one handed over is released. */
 	readonly open: (task: TaskId) => boolean;
 	readonly now: () => number;
 	/** The open agents' facts now: whether `agent` is open, and its `written`. */
 	readonly written: (agent: AgentId) => number | undefined;
 	/** Whether an agent of task `task` is at work now, or asks the person. */
-	readonly started: (task: TaskId) => boolean;
+	readonly started: Members["startedTurn"];
 	readonly log: (line: string) => void;
 	/**
 	 * A start or resume handed over whose agent was never seen at work in
@@ -57,13 +59,13 @@ export interface HandoverPorts {
 	 * when no agent of the task is there (one bound and at rest is the
 	 * loop's to nag).
 	 */
-	readonly lapsed: (task: TaskId, label: string, waited: number) => void;
+	readonly lapsed: MemberWords["startLapsed"];
 }
 
-interface Handed {
-	readonly task: TaskId;
-	readonly label: string;
-	readonly kind: MemberRunKind;
+/** What of a run is kept once it is handed over. */
+type HandedRun = Pick<Run, "task" | "label" | "kind">;
+
+interface Handed extends HandedRun {
 	/** When the agent took the words. */
 	readonly at: number;
 	/** A send's: where it was written. */
@@ -78,7 +80,7 @@ export class Handovers {
 	/**
 	 * The agent took a run's words now: held until its facts read them.
 	 */
-	hold(task: TaskId, label: string, kind: MemberRunKind, to?: WriteAt): void {
+	hold({ task, label, kind }: HandedRun, to?: WriteAt): void {
 		this.#held.push({
 			task,
 			label,

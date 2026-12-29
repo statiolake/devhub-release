@@ -43,6 +43,7 @@
  * paths in, a destination out.
  */
 
+import { InvariantViolation } from "../../model/invariant.js";
 import { type AgentId, type WorkspaceId } from "../../model/ids.js";
 import { type MachineId } from "../../model/machineId.js";
 import type { Workspace } from "../../model/workspace.js";
@@ -86,7 +87,10 @@ export type OpenDestination =
 	| {
 			readonly kind: "workspace";
 			readonly workspace: Workspace;
-			readonly reason: "origin" | "containing" | "active";
+			readonly reason: Exclude<
+				OpenReason,
+				"origin-agent" | "no-containing-workspace"
+			>;
 	  }
 	| {
 			readonly kind: "workspace";
@@ -207,6 +211,7 @@ export function routeAgentOpen(
 	if (!workspace) {
 		throw new Refusal(
 			`the Agent ${agent.agentId}'s Workspace ${agent.workspaceId} is not open`,
+			"このエージェントのワークスペースは閉じているため、ファイルを開いていません。ワークスペースを開き直してから、もう一度開いてください。",
 		);
 	}
 	return workspace.id === agent.workspaceId &&
@@ -240,7 +245,9 @@ function containingWorkspace(
 	// answered from would have to be different lists — and continuing from
 	// there would be routing an open by a rule nobody wrote.
 	if (!workspace) {
-		throw new Refusal(`no workspace is rooted at ${root} on ${machine}`);
+		throw new InvariantViolation(
+			`no workspace is rooted at ${root} on ${machine}`,
+		);
 	}
 	return workspace;
 }

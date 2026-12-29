@@ -84,6 +84,11 @@ describe("the model a switch of profile goes on on", () => {
 describe("an argument set", () => {
   it("is said once, in place of the one there was, in either form", () => {
     expect(withArgument(["--effort=low", "-x"], "--effort", "high")).toEqual([
+      "--effort",
+      "high",
+      "-x",
+    ]);
+    expect(withArgument(["-x"], "--effort", "high")).toEqual([
       "-x",
       "--effort",
       "high",

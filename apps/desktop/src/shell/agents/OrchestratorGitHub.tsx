@@ -31,6 +31,7 @@ import {
   rateVerdict,
   type GitHubBudget,
   apiFailing,
+  GITHUB_API_NAMES,
 } from "../../model/githubBudget";
 import {
   githubHealth,
@@ -41,9 +42,9 @@ import {
   LAST_REST_ROW,
   SEE_LAST_ERROR,
 } from "../../model/githubHealth";
-import { projectUrl } from "../../model/projectRef";
 import { timeOfDay } from "../../model/clockTime";
 import { shellBridge } from "../window/bridge";
+import { countedWords } from "../../model/amounts";
 
 /** `14:05:09`: polls are seconds apart. */
 const at = (epochMs: number) => timeOfDay(epochMs, "seconds");
@@ -57,7 +58,7 @@ export function assignedWords(github: GitHubStanding): string {
   if (github.assigned !== undefined)
     return github.boards.length === 0
       ? "なし: Project が登録されていない（タスクがリンクするカードはそれでも読み込む）"
-      : [`オープンな項目 ${String(github.assigned)} 件`, notGivenWords(github)]
+      : [countedWords("オープンな項目", github.assigned), notGivenWords(github)]
           .filter((one) => one !== undefined)
           .join("、");
   if (github.state === "idle") return "取得しない";
@@ -86,7 +87,7 @@ export function githubStatus(
   github: GitHubStanding,
   orchestratorAgentId: AgentId | undefined,
 ): StatusItem {
-  const { health } = githubHealth(github);
+  const { health } = githubHealth(github, Date.now());
   return {
     id: "orchestrator.github",
     side: "right",
@@ -95,7 +96,7 @@ export function githubStatus(
       <span className="mac-dot orchestrator-github-dot" data-health={health} />
     ),
     text: "GitHub",
-    tooltip: `GitHub: ${HEALTH_LABEL[health].toLowerCase()}`,
+    tooltip: `GitHub: ${HEALTH_LABEL[health]}`,
     card: (
       <GitHubCard github={github} orchestratorAgentId={orchestratorAgentId} />
     ),
@@ -109,7 +110,7 @@ function GitHubCard({
   readonly github: GitHubStanding;
   readonly orchestratorAgentId: AgentId | undefined;
 }) {
-  const { health, reason: why } = githubHealth(github);
+  const { health, reason: why } = githubHealth(github, Date.now());
   const idleWhy =
     orchestratorAgentId === undefined
       ? ORCHESTRATOR_STOPPED
@@ -133,7 +134,7 @@ function GitHubCard({
       {boards.length === 0 ? null : (
         <ul className="orchestrator-github-boards" aria-label="プロジェクト">
           {boards.map((board) => {
-            const url = projectUrl(board.ref);
+            const { url } = board;
             return (
               <li key={board.ref}>
                 {url === undefined ? (
@@ -213,8 +214,11 @@ function GitHubCard({
         )}
         {github.apis === undefined ? null : (
           <>
-            <ApiFacts name="REST" api={github.apis.rest} />
-            <ApiFacts name="GraphQL" api={github.apis.graphql} />
+            <ApiFacts name={GITHUB_API_NAMES.rest} api={github.apis.rest} />
+            <ApiFacts
+              name={GITHUB_API_NAMES.graphql}
+              api={github.apis.graphql}
+            />
           </>
         )}
       </dl>

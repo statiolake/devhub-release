@@ -23,7 +23,7 @@ import { wholeAnswer } from "../../runtime/remoteScript.js";
 import { endedWords } from "../../../model/endedWords.js";
 import { megabytes } from "../../../model/amounts.js";
 import { machineScript, statOf } from "../../runtime/machineScript.js";
-import { programSaid } from "../../../model/programSaid.js";
+import { programWhy } from "../../../model/programSaid.js";
 import type { EmbedFileWire } from "../../../ipc/embeds.js";
 import { posix } from "node:path";
 import { OperationDeadline } from "../../terminal/command.js";
@@ -32,33 +32,34 @@ import type { PathMachine } from "./pathLinks.js";
 import { machinePrefix } from "../../../model/machineName.js";
 import {
 	FIGURE_KINDS,
-	type FigureKind,
 	hasExtension,
+	TEXT_FILES,
 } from "../../../model/figures.js";
 import { PICTURE_TYPES } from "../../../model/pictures.js";
 import { Refusal } from "../../../model/refusal.js";
+import { isAbsolutePath } from "../../../model/pathNames.js";
 
 /** The most an embed reads: a big chart or deck, not a data set. */
 export const MAX_EMBED_BYTES = 20 * 1024 * 1024;
 const TIMEOUT_MS = 30_000;
 
 const readAs = (
-	kind: FigureKind,
+	extensions: readonly string[],
 	type: string,
 ): readonly (readonly [string, string])[] =>
-	kind.extensions.map((end) => [end, type] as const);
+	extensions.map((end) => [end, type] as const);
 
 /** What an embed may be, by the end of its name, and the type it is read as. */
 export const EMBED_TYPES: readonly (readonly [string, string])[] = [
 	...Object.entries(PICTURE_TYPES),
-	[".md", "text/markdown"],
-	[".markdown", "text/markdown"],
-	...readAs(FIGURE_KINDS.mermaid, "text/vnd.mermaid"),
-	[".diff", "text/x-diff"],
-	[".patch", "text/x-diff"],
-	[".html", "text/html"],
-	[".htm", "text/html"],
-	...readAs(FIGURE_KINDS["vega-lite"], "application/vnd.vegalite+json"),
+	...readAs(TEXT_FILES.markdown, "text/markdown"),
+	...readAs(FIGURE_KINDS.mermaid.extensions, "text/vnd.mermaid"),
+	...readAs(TEXT_FILES.diff, "text/x-diff"),
+	...readAs(TEXT_FILES.html, "text/html"),
+	...readAs(
+		FIGURE_KINDS["vega-lite"].extensions,
+		"application/vnd.vegalite+json",
+	),
 ];
 
 /** The type `path` is embedded as, or `undefined` when it may not be. */
@@ -68,11 +69,7 @@ export function embedType(path: string): string | undefined {
 
 /** `path` as one an embed may read, or a thrown reason it is not. */
 export function embedPath(path: unknown): string {
-	if (
-		typeof path !== "string" ||
-		!path.startsWith("/") ||
-		path.includes("\0")
-	) {
+	if (typeof path !== "string" || !isAbsolutePath(path)) {
 		throw new Error(`${JSON.stringify(path)} is not a file to embed`);
 	}
 	if (embedType(path) === undefined) {
@@ -104,7 +101,7 @@ async function ask(
 	machine: PathMachine,
 	path: string,
 	read: boolean,
-): Promise<{ readonly signature: string; readonly bytes: Buffer } | null> {
+): Promise<Omit<EmbedFileWire, "mediaType"> | null> {
 	const result = await machine.exec({
 		argv: machineScript(
 			SCRIPT,
@@ -127,7 +124,7 @@ async function ask(
 	}
 	if (result.code !== 0 || newline < 0) {
 		throw new Refusal(
-			`DevHub は ${machinePrefix(machine.names)}${path} を読めませんでした (${endedWords(result)}): ${programSaid(result.stderr.toString("utf8"))}`,
+			`DevHub は ${machinePrefix(machine.names)}${path} を読めませんでした (${endedWords(result)}): ${programWhy(result.stderr)}`,
 			`DevHub は ${machinePrefix(machine.names)}${path} を読めませんでした。`,
 		);
 	}

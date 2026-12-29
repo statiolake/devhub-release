@@ -6,14 +6,13 @@
  *
  * Main keeps no timer for it. The page asks for a snapshot while it is
  * visible (`document.visibilityState`, which a minimised or covered window
- * loses), one at a time, about every two seconds; a hidden window costs
+ * loses), one at a time, at the page's pace; a hidden window costs
  * nothing. What main keeps is its own last reading of the
  * processes, because an end (asked in the window itself, never in a native
  * box) is decided from it and from what the pid is at that moment
  * (`endProcess`), never from what was drawn.
  *
- * Everything else a row can do is the host's: Sleep is the workbench
- * lifecycle's own freeze, Stop is an Agent's stop with its question, and
+ * Everything else a row can do is the host's: Stop is an Agent's stop with its question, and
  * Reveal is a selection like any other, with the main window brought forward.
  */
 
@@ -24,21 +23,21 @@ import {
 	TASK_MANAGER_CALLS,
 	type RunningProcess,
 	sameProcess,
-	type TaskReveal,
 } from "../../ipc/taskManager.js";
 import { type TaskReading, taskSnapshotText } from "../diagnostics/taskTree.js";
-import type { AgentId } from "../../model/ids.js";
 import { Refusal } from "../../model/refusal.js";
 import { PageWindow } from "./pageWindow.js";
+import type { TaskManagerFeed } from "./taskManagerFeed.js";
+import type { processAt } from "./taskManagerReading.js";
 
 export interface TaskManagerHost {
 	readonly preloadPath: string;
 	/** One reading: `ps`, Electron, tmux and the model, joined. */
 	read(): Promise<TaskReading>;
 	/** The process a pid is now; undefined when it is none's. */
-	processAt(pid: number): Promise<RunningProcess | undefined>;
-	stopAgent(agentId: AgentId): void;
-	reveal(target: TaskReveal): void;
+	readonly processAt: typeof processAt;
+	readonly stopAgent: TaskManagerFeed["stopAgent"];
+	readonly reveal: TaskManagerFeed["reveal"];
 	/** `process.kill`, injected so a test kills nothing. */
 	signal(pid: number): void;
 }

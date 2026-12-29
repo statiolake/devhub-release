@@ -10,13 +10,16 @@
 
 import { RETRY_CHANGES_NOTHING } from "../../model/refusal.js";
 import { failureSaying, isCancellation } from "../../model/failure.js";
-import { CONNECT_LABEL } from "../../model/noticeWords.js";
+import { CONNECT_LABEL, SIGN_IN_AGAIN_LABEL } from "../../model/noticeWords.js";
 import { errorWireAt, NamedFailure, withSummary } from "../../model/failure.js";
 import { SECRETS_PAGE } from "../../model/secretRef.js";
 import { programSaid, programWhy } from "../../model/programSaid.js";
 import { PortFailure } from "../terminal/ports.js";
 import { withoutLinks } from "../../model/withoutLinks.js";
 import type { ExecResult } from "./runtime.js";
+
+/** The exit code ssh ends with for a failure of its own. */
+export const SSH_FAILED = 255;
 
 /**
  * The sentence a host DevHub cannot log into gets, composed once.
@@ -85,7 +88,7 @@ export function configRejectedFailure(
 	code: number | null,
 	stderr: string,
 ): NamedFailure | undefined {
-	if (code !== 255) return undefined;
+	if (code !== SSH_FAILED) return undefined;
 	const lines = stderr.split("\n").map((line) => programSaid(line));
 	const rejected = lines.filter((line) => CONFIG_REJECTED.test(line));
 	if (
@@ -164,7 +167,8 @@ export function signInFailure(host: string, reason: string): NamedFailure {
 	return new NamedFailure({
 		...withSummary(
 			errorWireAt("machine_sign_in_failed"),
-			signInUnfinished(host) + `お知らせから再サインインしてください。`,
+			signInUnfinished(host) +
+				`お知らせから${SIGN_IN_AGAIN_LABEL}してください。`,
 		),
 		technical: reason,
 	});
@@ -184,7 +188,7 @@ export function needsPersonFailure(host: string): NamedFailure {
 				`このホストのワークスペースに出ている「${CONNECT_LABEL}」を押すと、もう一度尋ねて接続します。`,
 		),
 		technical:
-			"マスターが待っている接続ではないので尋ねていないか、鍵を読めませんでした (理由は devhub --tell secrets log にあります)。" +
+			"マスターが問いを断ったか、マスターが待っている接続ではないので尋ねていないか、鍵を読めませんでした (理由は devhub --tell secrets log にあります)。" +
 			`「${CONNECT_LABEL}」(コマンドは retry_workspace) を押すのはマスターです。それまで${RETRY_CHANGES_NOTHING}。`,
 	});
 }
@@ -223,7 +227,14 @@ export function unreachableFailure(host: string, stderr: string): NamedFailure {
  * failure of its own, with nothing answered.
  */
 export function endedAsSshDoes(result: ExecResult): boolean {
-	return result.code === 255 && result.stdout.byteLength === 0;
+	return result.code === SSH_FAILED && result.stdout.byteLength === 0;
+}
+
+/** Whether ssh says that a host's key is not the one `known_hosts` has for it. */
+export function saysHostKeyChanged(said: string): boolean {
+	return /remote host identification has changed|host key .* has changed/iu.test(
+		said,
+	);
 }
 
 /**
@@ -254,10 +265,7 @@ export function clientFailure(
 	}
 	// The changed key first: ssh ends both with "Host key verification
 	// failed", and a changed key must never read as a new host.
-	if (
-		text.includes("remote host identification has changed") ||
-		/host key for .* has changed/u.test(text)
-	) {
+	if (saysHostKeyChanged(stderr)) {
 		return hostKeyChangedFailure(host);
 	}
 	if (text.includes("host key verification failed")) {

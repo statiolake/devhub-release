@@ -24,7 +24,7 @@ import {
 import { heldMachines } from "../runtime/machineHolds.js";
 import type { ExecRequest } from "../runtime/runtime.js";
 import { ensureWorktree } from "./gitCheckouts.js";
-import { runGit, type GitCommand } from "./git.js";
+import { runGit, type GitCommand, gitIn } from "./git.js";
 import { command as untrusting, TRUSTING } from "./gitRepository.testKit.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { OpenedFolders } from "./openedFolder.js";
@@ -52,7 +52,10 @@ const left: EffectOf<"leave_opening"> = {
 	resolving: token,
 };
 
-function folders(git = () => Promise.resolve(command)) {
+function folders(
+	git = () => Promise.resolve(command),
+	heard: (step: string | undefined) => void = () => undefined,
+) {
 	const events: ProviderEvent[] = [];
 	const said: (string | undefined)[] = [];
 	const notices: BoardNotice[] = [];
@@ -60,7 +63,10 @@ function folders(git = () => Promise.resolve(command)) {
 	const closed: AgentId[] = [];
 	const opened = new OpenedFolders({
 		gitCommand: git,
-		says: (_id, step) => said.push(step),
+		says: (_id, step) => {
+			said.push(step);
+			heard(step);
+		},
 		accept: (event) => events.push(event),
 		closeAgent: (id) => closed.push(id),
 		mainWorktreeOf: ({ path }) =>
@@ -144,7 +150,7 @@ describe("the folder of a Workspace asked for", () => {
 			{
 				type: "workspace_path_unresolved",
 				failure: { code: "workspace_unavailable" },
-				reason: expect.stringContaining("never-was") as unknown as string,
+				reason: expect.stringContaining("never-was"),
 				askerSays: true,
 			},
 		]);
@@ -198,6 +204,39 @@ describe("the folder of a Workspace asked for", () => {
 		expect(said).toEqual([]);
 	});
 
+	it("is said when its Workspace is closed once it is made", async () => {
+		await cloned();
+		const kept = join(parent, "app_topic");
+		// As it is locked, the last git of its making, and right after it.
+		for (const at of ["lock", "made"]) {
+			const exec = (request: ExecRequest) => {
+				if (at === "lock" && request.argv.includes("lock")) opened.leave(left);
+				return command.runtime.exec(request);
+			};
+			const runtime = new Proxy(command.runtime, {
+				get(target, name) {
+					if (name === "exec") return exec;
+					const own: unknown = Reflect.get(target, name, target);
+					return typeof own === "function"
+						? (own.bind(target) as unknown)
+						: own;
+				},
+			});
+			const { notices, opened, find } = folders(
+				() => Promise.resolve({ ...command, runtime }),
+				(step) => {
+					if (at === "made" && step === undefined) opened.leave(left);
+				},
+			);
+			await find("/not/where/it/goes", wanted("topic"));
+			await expect.poll(() => notices.length).toBe(1);
+			expect(notices[0]?.summary).toContain(kept);
+			await runGit(command, ["worktree", "remove", "-f", "-f", kept], {
+				cwd: join(parent, "app"),
+			});
+		}
+	});
+
 	it("is said, with the way to it, when it was let go and could not be taken away", async () => {
 		const clone = await cloned();
 		await mkdir(join(clone, ".git", "hooks"), { recursive: true });
@@ -227,8 +266,7 @@ describe("the folder of a Workspace asked for", () => {
 		await find("/not/where/it/goes", wanted("topic"));
 		// A turn after it, so that it is over.
 		await ensureWorktree(
-			command,
-			clone,
+			gitIn(command, clone),
 			{ kind: "branch", create: true },
 			"after",
 		);

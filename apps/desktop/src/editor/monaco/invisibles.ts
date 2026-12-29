@@ -8,9 +8,11 @@
  * keeps a model's marks (`InvisibleMarks`).
  */
 
+import type { TextSpan } from "../../model/textParts";
+import type { SettingValue } from "../../model/settingLayers";
 import { codeLabel } from "../../model/hexText";
+import { isNotDrawn } from "../../model/unseenCharacters";
 import type { EditorSettingKey } from "../../model/editorSettings";
-import type { OptionValue } from "../core/context";
 import { monaco } from "./load";
 
 /** What a mark looks like. */
@@ -26,10 +28,8 @@ export type InvisibleKind =
   /** DEL and the C1 controls (Monaco's `renderControlCharacters` takes C0). */
   | "control";
 
-export interface InvisibleMark {
-  /** UTF-16 offsets into the line. */
-  readonly from: number;
-  readonly to: number;
+/** One character marked, where it is in its line. */
+export interface InvisibleMark extends TextSpan {
   readonly kind: InvisibleKind;
   /** The code point, for the label of the kinds drawn as a box. */
   readonly codePoint: number;
@@ -40,7 +40,7 @@ export type InvisibleMode = "off" | "on" | "list";
 
 /** How much a window marks, by its settings read with `get`. */
 export function invisibleMode(
-  get: (key: EditorSettingKey) => OptionValue,
+  get: (key: EditorSettingKey) => SettingValue,
 ): InvisibleMode {
   if (get("editor.show_whitespace") === true) return "list";
   return get("editor.mark_invisibles") === true ? "on" : "off";
@@ -51,21 +51,27 @@ const SPACES = new Set<number>([
   0x2009, 0x200a, 0x202f, 0x205f,
 ]);
 
-/** Zero-width, joiners, direction marks and formatting, and the blank "letters". */
-const ZERO_WIDTH = new Set<number>([
-  0x00ad, 0x034f, 0x061c, 0x115f, 0x1160, 0x17b4, 0x17b5, 0x180e, 0x200b,
-  0x200c, 0x200d, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202b, 0x202c,
-  0x202d, 0x202e, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x2066, 0x2067,
-  0x2068, 0x2069, 0x206a, 0x206b, 0x206c, 0x206d, 0x206e, 0x206f, 0x3164,
-  0xfeff, 0xffa0, 0xfff9, 0xfffa, 0xfffb,
-]);
+/**
+ * The flags of England, Scotland and Wales: a black flag and tag characters
+ * that are drawn as the one emoji. After any other text the tags are unseen.
+ */
+const TAG_FLAGS = new RegExp(
+  `\u{1f3f4}(?:${["gbeng", "gbsct", "gbwls"]
+    .map((region) =>
+      Array.from(region, (c) =>
+        String.fromCodePoint(0xe0000 + c.charCodeAt(0)),
+      ).join(""),
+    )
+    .join("|")})\u{e007f}`,
+  "uy",
+);
 
 /** The kind of `cp`, if it is marked. */
 export function invisibleKind(cp: number): InvisibleKind | undefined {
   if (cp === 0xa0) return "nbsp";
   if (SPACES.has(cp)) return "space";
   if (cp === 0x3000) return "ideographic";
-  if (ZERO_WIDTH.has(cp)) return "zerowidth";
+  if (isNotDrawn(String.fromCodePoint(cp))) return "zerowidth";
   if (cp === 0x7f || (cp >= 0x80 && cp <= 0x9f)) return "control";
   return undefined;
 }
@@ -80,12 +86,19 @@ export function scanLine(
 ): InvisibleMark[] {
   const marks: InvisibleMark[] = [];
   if (mode === "off" || PLAIN.test(line)) return marks;
-  for (let i = 0; i < line.length; i++) {
-    const cp = line.charCodeAt(i);
+  let end: number;
+  for (let i = 0; i < line.length; i = end) {
+    const cp = line.codePointAt(i) ?? 0;
+    end = i + (cp > 0xffff ? 2 : 1);
+    if (cp === 0x1f3f4) {
+      TAG_FLAGS.lastIndex = i;
+      if (TAG_FLAGS.test(line)) end = TAG_FLAGS.lastIndex;
+      continue;
+    }
     const kind = invisibleKind(cp);
     if (kind === undefined || (kind === "ideographic" && mode !== "list"))
       continue;
-    marks.push({ from: i, to: i + 1, kind, codePoint: cp });
+    marks.push({ start: i, end, kind, codePoint: cp });
   }
   return marks;
 }
@@ -102,7 +115,7 @@ function decoration(
   line: number,
   m: InvisibleMark,
 ): monaco.editor.IModelDeltaDecoration {
-  const range = new monaco.Range(line, m.from + 1, line, m.to + 1);
+  const range = new monaco.Range(line, m.start + 1, line, m.end + 1);
   const options: monaco.editor.IModelDecorationOptions = {
     inlineClassName: `devhub-invisible devhub-invisible-${m.kind}`,
     stickiness:

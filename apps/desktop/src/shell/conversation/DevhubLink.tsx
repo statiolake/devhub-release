@@ -22,11 +22,12 @@
  * quiet Not found.
  */
 
+import { escalationRef } from "../../model/raised";
 import { whileAsked } from "../useReading";
-import type { WorkspaceId, AgentId, SessionId } from "../../model/ids.js";
+import type { WorkspaceId, SessionId } from "../../model/ids.js";
 import { taskMark } from "../../model/orchestrationIds";
 import { shortId } from "../../model/idNames.js";
-import { closedRef, type ClosedKind } from "../../model/archive";
+import { closedRef, type BoardRef, type ClosedKind } from "../../model/archive";
 import { expandDateTemplate } from "../../model/dateTemplate";
 import { recordedTime } from "../../model/clockTime";
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
@@ -49,13 +50,14 @@ import { createPublishedContext } from "../model/publishedValue";
 import { devhubMenu, linkMenuHandlers, type ShowMenu } from "./linkMenu";
 import type { BrowserOpener } from "../../model/fileOpeners";
 import { ORCHESTRATOR_NAME } from "../../model/windowTitles.js";
+import type { LinkNavigationPorts } from "../../ipc/devhubLinkNavigation.js";
 
 export interface DevhubLinkActs {
   readonly places: LinkPlaces;
   /** Go there, as an explicit move. Rejects with what went wrong. */
   readonly navigate: (target: ResolvedLink) => Promise<void>;
   /** The open agent running `session`, or `null` (asked of main). */
-  readonly sessionAgent: (session: SessionId) => Promise<AgentId | null>;
+  readonly sessionAgent: LinkNavigationPorts["sessionAgent"];
   /** Task or escalation `id` closed, as main keeps it, or `null` (`ClosedLink`). */
   readonly closed: (kind: ClosedKind, id: number) => Promise<ClosedLink | null>;
   readonly reportFailure: (error: unknown) => void;
@@ -127,8 +129,7 @@ export function linkHandlers(target: ResolvedLink, links: DevhubLinkActs) {
                   }),
             }),
       }),
-    links.showContextMenu,
-    links.reportFailure,
+    links,
   );
   return {
     onPress: (event: MouseEvent) => {
@@ -176,7 +177,7 @@ function Chip({
         return (
           <>
             <span className="mac-place-chip-sub">
-              !{String(target.escalation.id)}
+              {escalationRef(target.escalation.id)}
             </span>
             <span className="mac-place-chip-name">
               {target.escalation.title}
@@ -242,14 +243,12 @@ function SessionChip({
  * Not found. Nothing to go to: it is read only.
  */
 function ClosedChip({
-  kind,
-  id,
+  to: { kind, id },
   links,
   children,
   href,
 }: {
-  readonly kind: ClosedKind;
-  readonly id: number;
+  readonly to: BoardRef;
   readonly links: DevhubLinkActs;
   readonly children?: ReactNode;
   readonly href: string;
@@ -275,7 +274,7 @@ function ClosedChip({
       kind={kind}
       closed
       href={href}
-      title={`${ref} は閉じています（${closed.how}, ${recordedTime(closed.at)}）${closed.taskId === undefined ? "" : `: ${taskMark(closed.taskId)} のもの`}`}
+      title={`${ref} は閉じています（${closed.how}, ${recordedTime(closed.at)}）${closed.kind === "escalation" ? `: ${taskMark(closed.taskId)} のもの` : ""}`}
     >
       <span className="mac-place-chip-sub">{ref}</span>
       <span className="mac-place-chip-name">{closed.title}</span>
@@ -307,7 +306,7 @@ export function DevhubLink({
   const link = parsed.link;
   if (isArchived(link))
     return (
-      <ClosedChip kind={link.kind} id={link.id} links={links} href={href}>
+      <ClosedChip to={link} links={links} href={href}>
         {children}
       </ClosedChip>
     );

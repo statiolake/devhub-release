@@ -13,14 +13,11 @@ import {
   putInNewTab,
   withoutLocked,
   withoutPages,
+  lockedAt,
 } from "./layoutTree.js";
-import {
-  paneHolding,
-  type WorkspaceLayout,
-  panesOfTab,
-} from "./layoutShape.js";
+import { paneHolding, type WorkspaceLayout } from "./layoutShape.js";
 import { fnv1a } from "./fnv1a.js";
-import { pageId, type PageId } from "./pageId.js";
+import { PAGE_ID_LETTERS, pageId, type PageId } from "./pageId.js";
 import { agentOnPage, type PageRef } from "./pageKinds.js";
 
 /**
@@ -55,7 +52,7 @@ export function agentPaneId(agentId: AgentId): PageId {
   const last = agentId.replace(/-/gu, "").slice(-10);
   return pageId(
     /^[0-9a-f]{10}$/iu.test(last)
-      ? `r${Number.parseInt(last, 16).toString(36).padStart(8, "0")}`
+      ? `r${Number.parseInt(last, 16).toString(36).padStart(PAGE_ID_LETTERS, "0")}`
       : `r${fnv1a(agentId)}`,
   );
 }
@@ -77,16 +74,12 @@ export function seated(
   // The panes of Agents that are gone, or are shown elsewhere now. The
   // locked tab's stay: what they show is its own rule.
   if (next !== undefined) {
-    const inLocked = new Set(
-      next.tabs.flatMap((tab) =>
-        tab.locked === true ? panesOfTab(tab).map((one) => one.id) : [],
-      ),
-    );
-    next = withoutPages(next, (ref, pane) => {
+    const before = next;
+    next = withoutPages(before, (ref, pane) => {
       const agentId = agentOnPage(ref);
       return (
         agentId !== undefined &&
-        !inLocked.has(pane) &&
+        !lockedAt(before, pane) &&
         (seats.get(agentId) ?? "none") === "none"
       );
     });

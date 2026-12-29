@@ -44,6 +44,13 @@ describe("u and CTRL-R, a count repeats them", () => {
     vim("a |bcd e").keys("veduw").is("a bcd |e");
     vim("a|bc\ndef").keys("<C-v>hjdu").is("|abc\ndef");
     vim("|a\nb\nc").keys("VjJu").is("|a\nb\nc");
+    vim("foo |bar\nbaz").keys("Vjdu").is("|foo bar\nbaz");
+    vim("👍🏽|b\nabcd").keys("<C-v>jdu").is("👍🏽|b\nabcd");
+  });
+
+  it("u goes over an insert that left the text as it was", () => {
+    vim("|abc").keys("xRq<BS><Esc>u").is("|abc");
+    vim("a|bc").keys("Rq<BS><Esc>u").is("|abc");
   });
 
   it("an insert is one step here (the fake view makes no typing stops)", () => {

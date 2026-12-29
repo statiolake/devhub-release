@@ -35,6 +35,8 @@
  * the chords after it never reach here — main takes them first.
  */
 
+import { CLIPBOARD_WORDS } from "../../model/clipboardWords";
+import type { Unread } from "../useReading";
 import { cameTooEarly } from "../window/byItself";
 import { roomBelow } from "../scrollRoom";
 import { isNowhere, isWithin } from "../window/focusAt";
@@ -70,6 +72,7 @@ import {
   originOf,
 } from "../../model/conversation";
 import { isImeComposing } from "../../model/ime";
+import { interrupts } from "../../model/keyPress";
 import { StandingBar } from "./StandingBar";
 import { useInView } from "./useInView";
 import { failureWords, spokenFailure } from "../failure";
@@ -99,7 +102,7 @@ import { ChunkedEntries } from "./entryChunks";
 import { FindBar } from "../find/FindBar";
 import { useFind } from "../find/useFind";
 import { DocumentFind } from "./documentFind";
-import { entryTree, NO_ENTRIES, type EntryTree } from "./entryTree";
+import { entryTree, NO_ENTRIES, sameIds, type EntryTree } from "./entryTree";
 import { useFollowScroll } from "./followScroll";
 import { ActivityLine } from "./ActivityLine";
 import { isRestoring, READING_CONVERSATION } from "./activity";
@@ -148,11 +151,10 @@ import { displayKeys } from "../../model/keyNotation";
 import { keptClear } from "../toasts/clearPlaces";
 import { isLeaving } from "../components/shell/leavesBy";
 import { byFinger } from "../coarsePointer";
+import { agentStatusWord } from "../../model/agentStatus";
 
 export function waitingSentence(count: number): string {
-  return count === 1
-    ? "回答待ちのリクエスト 1 件"
-    : `回答待ちのリクエスト ${count} 件`;
+  return `${agentStatusWord("waiting")}のリクエスト ${count} 件`;
 }
 
 /** An Agent that has not started, as its conversation shows it. */
@@ -163,29 +165,9 @@ export interface NotStarted {
   readonly blank?: true | undefined;
 }
 
-/**
- * Why the conversation could not be read, and what reads it again; absent:
- * nothing can, as its Agent has ended.
- */
-export interface Unread {
-  readonly reason: string;
-  readonly again?: () => void;
-}
-
-/** `before` where it holds the same ids as `next`, else `next`'s. */
-function sameIds(
-  before: ReadonlySet<EntryId>,
-  next: ReadonlySet<EntryId> | ReadonlyMap<EntryId, unknown>,
-): ReadonlySet<EntryId> {
-  const ids = [...next.keys()];
-  return ids.length === before.size && ids.every((id) => before.has(id))
-    ? before
-    : new Set(ids);
-}
-
 /** What stands where the conversation was waited for when it did not come. */
-export function UnreadConversation({ reason, again }: Unread) {
-  return <UnreadPlace what="会話" reading={{ failure: reason, again }} />;
+export function UnreadConversation({ unread }: { readonly unread: Unread }) {
+  return <UnreadPlace what="会話" reading={unread} />;
 }
 
 /**
@@ -613,10 +595,9 @@ export function ConversationSurface({
       if (byFinger(nativeEvent)) return;
       event.preventDefault();
       openLinkMenu(
-        [{ id: "copy", label: "コピー", run: copySelected }],
+        [{ id: "copy", label: CLIPBOARD_WORDS.copy, run: copySelected }],
         { x: event.clientX, y: event.clientY },
-        actions.showContextMenu,
-        actions.reportFailure,
+        actions,
       );
     },
     [actions],
@@ -741,10 +722,7 @@ export function ConversationSurface({
   const onKeyDown = (event: KeyboardEvent) => {
     if (isImeComposing(event)) return;
     if (!running) return;
-    const stop =
-      isLeaving(event) ||
-      (event.key === "c" && event.ctrlKey && !event.metaKey && !event.altKey);
-    if (!stop) return;
+    if (!isLeaving(event) && !interrupts(event)) return;
     event.preventDefault();
     // Held down, it was pressed for what it closed (an edit given up, a
     // list): one press does one thing.
@@ -945,7 +923,7 @@ export function ConversationSurface({
         keysElsewhere={accepting || inside !== undefined}
       />
     ) : unread !== undefined && notStarted === undefined ? (
-      <UnreadConversation {...unread} />
+      <UnreadConversation unread={unread} />
     ) : goesOn ? undefined : null;
   // Its Agent's start, then its past being read: one thing at a time.
   const awaited =
@@ -1140,7 +1118,7 @@ export function ConversationSurface({
                                           onClick={showWaiting}
                                         >
                                           <span
-                                            className="mac-dot conversation-waiting-mark"
+                                            className="mac-dot mac-breathes conversation-waiting-mark"
                                             aria-hidden="true"
                                           />
                                           {waitingSentence(waiting)}

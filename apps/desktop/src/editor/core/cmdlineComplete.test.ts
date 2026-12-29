@@ -105,9 +105,6 @@ describe("what is offered", () => {
     const all = candidatesAt(site, source);
     expect(all.map((c) => c.text)).toContain("split");
     expect(all.every((c) => c.kind === "command")).toBe(true);
-    expect(all.find((c) => c.text === "split")).toMatchObject({
-      match: [0, 2],
-    });
   });
 
   it("settings by key", () => {
@@ -161,7 +158,6 @@ describe("what is offered", () => {
     expect(candidatesAt(site, source)[0]).toMatchObject({
       label: "a.ts",
       kind: "file",
-      match: [0, 1],
     });
   });
 

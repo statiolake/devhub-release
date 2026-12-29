@@ -26,11 +26,15 @@
 
 import { siteOf } from "../../model/site.js";
 import { failureText } from "../../model/failure.js";
-import { devhubRef } from "../../model/secretRef.js";
+import {
+	devhubRef,
+	nameWords,
+	SECRET_NAME_MAX,
+} from "../../model/secretRef.js";
 import { handedOut } from "./handedOut.js";
 import {
-	nameWords,
 	addLogin,
+	isLoginOf,
 	type LoginBook,
 	type LoginRecord,
 } from "./logins.js";
@@ -92,12 +96,11 @@ export function importHint(source: string): string {
 }
 
 /**
- * A store name of `site` with the number `n`: always a `SECRET_NAME` (lower
- * case, digits, `. _ -`, starting with a letter or digit, at most 64).
+ * A store name of `site` with the number `n`: always a `SECRET_NAME`.
  */
 export function importedName(site: string, n: number): string {
 	const suffix = `-${String(n)}`;
-	return `${nameWords(site, 64 - suffix.length) || "site"}${suffix}`;
+	return `${nameWords(site, SECRET_NAME_MAX - suffix.length) || "site"}${suffix}`;
 }
 
 /** Those of `records` in `namespace`. */
@@ -132,10 +135,7 @@ export async function planLoginImport<T extends LoginName>(
 	if (unread !== undefined) return { logins: [], unread };
 	const ours = entriesOf(records, namespace);
 	const entriesFor = (login: LoginName) =>
-		ours.filter(
-			({ user, origins }) =>
-				user === login.user && origins.includes(login.origin),
-		);
+		ours.filter((one) => isLoginOf(one, login));
 	const wanted = new Map(
 		logins.flatMap(entriesFor).map(({ ref }) => [ref.uri, ref]),
 	);

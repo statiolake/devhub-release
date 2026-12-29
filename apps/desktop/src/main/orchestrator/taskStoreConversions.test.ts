@@ -1,3 +1,5 @@
+import { edgeJson } from "../../model/plan.js";
+import { itemAt } from "../../model/github.testKit.js";
 import { escalationId, taskId, gateId } from "../../model/orchestrationIds.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -136,9 +138,9 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 			origin: "devhub",
 			kind: "question",
 			condition: {
-				subject: "task 1",
+				subject: { kind: "task", id: 1 },
 				kind: "permission",
-				marks: `agent=${WORKER} request=r1`,
+				marks: { agentId: WORKER, request: "r1" },
 			},
 		});
 		expect(store.task(by.get(escalationId(4))!.taskId)).toMatchObject({
@@ -163,14 +165,18 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 				taskId: 2,
 				blocking: true,
 				origin: "devhub",
-				condition: { subject: "task 2", kind: "start_member", marks: "none" },
+				condition: {
+					subject: { kind: "task", id: 2 },
+					kind: "start_member",
+					marks: null,
+				},
 			}),
 		]);
 		expect(store.rows()).toEqual([
 			{
-				subject: "task 2",
+				subject: { kind: "task", id: 2 },
 				kind: "start_member",
-				marks: "none",
+				marks: null,
 				text: "担当がいない",
 				at: 5,
 				rungs: [{ to: "leader", at: 5, text: "担当がいない" }],
@@ -272,8 +278,8 @@ describe("one controlling Issue per task, once (version 5 to 6)", () => {
 			/a task has one controlling Issue and its pull requests now: 1 task\(s\) converted \(%1 split into %1, %2\)/u,
 		);
 		expect(loaded.store.tasks().map((one) => [one.issue, one.pulls])).toEqual([
-			[I1, []],
-			[I2, []],
+			[itemAt(I1), []],
+			[itemAt(I2), []],
 		]);
 		expect(loaded.store.task(taskId(2))?.title).toBe("A (acme/app#2)");
 		// On disk, and never again.
@@ -298,8 +304,8 @@ describe("one controlling Issue per task, once (version 5 to 6)", () => {
 		});
 		const loaded = TaskStore.load(dir, undefined, 5);
 		expect(loaded.store.task(taskId(1))).toMatchObject({
-			issue: I1,
-			pulls: [P1],
+			issue: itemAt(I1),
+			pulls: [itemAt(P1)],
 		});
 		expect(loaded.store.task(taskId(1))).not.toHaveProperty("links");
 		expect(loaded.store.task(taskId(1))).not.toHaveProperty("linkLabels");
@@ -309,8 +315,8 @@ describe("one controlling Issue per task, once (version 5 to 6)", () => {
 		// nothing waits apart, and nothing is converted again.
 		expect(again.migrated).toBeUndefined();
 		expect(again.store.task(taskId(1))).toMatchObject({
-			issue: I1,
-			pulls: [P1],
+			issue: itemAt(I1),
+			pulls: [itemAt(P1)],
 		});
 		expect(again.store.file).not.toHaveProperty("linkChecks");
 		expect(
@@ -344,7 +350,7 @@ describe("what only a conversion wrote, in a file of this version", () => {
 	/** A file of this version with two tasks, patched by `patch`. */
 	function current(dir: string, patch: (raw: Record<string, unknown>) => void) {
 		const { store } = TaskStore.load(dir);
-		store.createTask({ title: "A", issue: I1 }, 1);
+		store.createTask({ title: "A", issue: itemAt(I1) }, 1);
 		store.createTask({ title: "B" }, 1);
 		store.flush();
 		const path = join(dir, TASKS_FILE);
@@ -373,8 +379,8 @@ describe("what only a conversion wrote, in a file of this version", () => {
 			`%2's pull request ${P2}, waiting on a link check, was dropped: the task has no Issue, and which Issue the pull request closes is no longer read from GitHub for a conversion; the task starts with no pull requests.`,
 		]);
 		expect(loaded.store.task(taskId(1))).toMatchObject({
-			issue: I1,
-			pulls: [P1],
+			issue: itemAt(I1),
+			pulls: [itemAt(P1)],
 		});
 		expect(loaded.store.task(taskId(2))).toMatchObject({ pulls: [] });
 		// The main leader, told the result would follow, is told it.
@@ -431,4 +437,62 @@ describe("what only a conversion wrote, in a file of this version", () => {
 		expect(loaded.store.gate(gateId(1))).not.toHaveProperty("migrated");
 		expect(TaskStore.load(dir, undefined, 6).migrated).toBeUndefined();
 	});
+});
+
+describe("a file of versions 1 to 5 whose task waits for an Issue and a pull request", () => {
+	const ISSUE = "https://github.com/acme/web/issues/9";
+	const PULL = "https://github.com/acme/web/pull/4";
+	const TASK = {
+		id: 1,
+		title: "リリース",
+		links: [],
+		agents: [],
+		createdAt: 1,
+		updatedAt: 1,
+	};
+	const conditions = [
+		{ kind: "changed", item: ISSUE },
+		{ kind: "changed", item: PULL },
+	];
+	const file = (version: number) => ({
+		version,
+		nextTask: 2,
+		nextEscalation: 1,
+		escalations: [],
+		...(version === 1
+			? { tasks: [{ ...TASK, status: "waiting", until: conditions }] }
+			: {
+					tasks: [{ ...TASK, rev: 1 }],
+					gates: [{ id: 1, conditions, by: { kind: "clock" }, createdAt: 1 }],
+					nextGate: 2,
+					edges: [{ from: "g1", to: "t1" }],
+				}),
+	});
+
+	it.each([1, 2, 3, 4, 5])(
+		"version %i: is read whole, kept as it was beside, and still waits for both once written",
+		(version) => {
+			const dir = folder();
+			const path = join(dir, TASKS_FILE);
+			const text = JSON.stringify(file(version));
+			writeFileSync(path, text);
+			TaskStore.load(dir, undefined, 5);
+			expect(existsSync(`${path}.corrupt`)).toBe(false);
+			expect(readFileSync(`${path}.v${String(version)}.migrated`, "utf8")).toBe(
+				text,
+			);
+
+			const again = TaskStore.load(dir, undefined, 6);
+			expect(again.migrated).toBeUndefined();
+			expect(again.store.file.gates.map((one) => one.conditions)).toEqual([
+				[
+					{ kind: "changed", item: itemAt(ISSUE) },
+					{ kind: "changed", item: itemAt(PULL) },
+				],
+			]);
+			expect(again.store.file.edges.map(edgeJson)).toEqual([
+				{ from: "g1", to: "t1" },
+			]);
+		},
+	);
 });

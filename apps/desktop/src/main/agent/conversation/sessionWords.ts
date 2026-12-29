@@ -20,6 +20,14 @@ export function hasValueAfter(args: readonly string[], at: number): boolean {
 	return next !== undefined && !next.startsWith("-");
 }
 
+/** What `args` end with after `word`, as what puts a session there writes it. */
+export function endsWithAfter(
+	args: readonly string[],
+	word: string,
+): string | undefined {
+	return args.at(-2) === word ? args.at(-1) : undefined;
+}
+
 /** `args`, with what picks a session taken out: each pick apart, in its order. */
 export function sessionPicks(
 	words: SessionWords,

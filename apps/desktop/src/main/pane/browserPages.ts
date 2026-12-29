@@ -15,32 +15,40 @@
  * keys in its address.
  */
 
-import type { BrowserTabId } from "../../model/browserTabId.js";
-import type { WorkspaceId } from "../../model/ids.js";
-import type { ClosedWebPage } from "../../model/recentlyClosed.js";
+import { browserTabWritten } from "../../model/browserTabId.js";
 import type { PageKindPort, PageEntry } from "./ports.js";
+import type { BrowserHost } from "../browser/browserHost.js";
 
 /** A browser tab, as a pane offers it. */
-export type BrowserTabPage = Pick<PageEntry, "id" | "label" | "detail">;
+export interface BrowserTabPage extends Pick<PageEntry, "label" | "detail"> {
+	/** Its number, in writing. */
+	readonly id: string;
+}
 
 /** What the browser kind needs of the app (`BrowserHost`). */
 export interface BrowserPagesHost {
 	/** The Workspace's tabs: each id, what its pane is called, and its address where that is not it. */
-	tabPages(workspaceId: WorkspaceId): readonly BrowserTabPage[];
+	readonly tabPages: BrowserHost["tabPages"];
 	/** A new tab at `url` (absent: blank): its id. */
-	newTab(workspaceId: WorkspaceId, url?: string): Promise<BrowserTabId>;
+	readonly newTab: BrowserHost["newTab"];
 	/** Where a tab is now; undefined: it has no address yet. */
-	tabUrl(workspaceId: WorkspaceId, tab: string): string | undefined;
+	readonly tabUrl: BrowserHost["tabUrl"];
 	/** What opening a tab again needs; undefined for one that may not be written down, a secret one's. */
-	closedPage(workspaceId: WorkspaceId, tab: string): ClosedWebPage | undefined;
+	readonly closedPage: BrowserHost["closedPage"];
 }
 
-export function browserPages(host: BrowserPagesHost): PageKindPort {
+export function browserPages(host: BrowserPagesHost): PageKindPort<"browser"> {
 	return {
 		of: "browser",
-		pages: (workspaceId) => Promise.resolve(host.tabPages(workspaceId)),
-		make: async (workspaceId, request) =>
-			String(await host.newTab(workspaceId, request.browser?.url)),
+		pages: (workspaceId) =>
+			Promise.resolve(
+				host.tabPages(workspaceId).flatMap(({ id, ...one }) => {
+					const tab = browserTabWritten(id);
+					return tab === undefined ? [] : [{ ...one, id: tab }];
+				}),
+			),
+		make: (workspaceId, request) =>
+			host.newTab(workspaceId, request.browser?.url),
 		// A new tab at the same address.
 		same(workspaceId, page) {
 			const url = host.tabUrl(workspaceId, page.id);

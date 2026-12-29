@@ -22,12 +22,11 @@
  * - **Whole**: a term that is all of a name (or of a path's basename)
  *   scores above any term that is part of one: `w` finds the command whose
  *   short name is `w` before `wq`.
- * - **Names**: a candidate's search text of several lines is several names
- *   for one thing (`searchText`): each term matches the name it matches
- *   best, so `claude dev` finds the Agent "Claude" of the Workspace
- *   "devhub". Positions are indices into the whole text, newlines counted.
+ * - **Names**: one thing can have several (`searchNames`, `matchNames`):
+ *   each term matches the name it matches best, so `claude dev` finds the
+ *   Agent "Claude" of the Workspace "devhub". Positions are each name's own.
  *
- * Positions are UTF-16 indices into the candidate, ascending.
+ * Positions are UTF-16 indices into the name, ascending.
  */
 
 import { hasLetter } from "./letters.js";
@@ -63,38 +62,59 @@ const BONUS_WHOLE = 1000;
 
 const NONE = -1e9;
 
-/** Whether `query` matches `candidate`: its score and positions, or `undefined`. */
+/** The characters of each name that were matched, ascending; a name with none is not there. */
+export type MatchedNames = ReadonlyMap<string, readonly number[]>;
+
+/** How well a thing of `names` matches, and where in which of them. */
+export interface NamesMatch {
+  readonly score: number;
+  readonly positions: MatchedNames;
+}
+
+/** Whether `query` matches a thing of `names`: its score and positions, or `undefined`. */
+export function matchNames(
+  query: string,
+  names: readonly string[],
+  options: FuzzyOptions = {},
+): NamesMatch | undefined {
+  const positions = new Map<string, readonly number[]>();
+  let score = 0;
+  for (const term of query.split(/\s+/u)) {
+    if (term === "") continue;
+    let best: FuzzyMatch | undefined;
+    let of = "";
+    for (const name of names) {
+      const found = matchName(term, name, options);
+      if (found && (best === undefined || found.score > best.score)) {
+        best = found;
+        of = name;
+      }
+    }
+    if (!best) return undefined;
+    score += best.score;
+    positions.set(
+      of,
+      [...new Set([...(positions.get(of) ?? []), ...best.positions])].sort(
+        (a, b) => a - b,
+      ),
+    );
+  }
+  return { score, positions };
+}
+
+/** Whether `query` matches `candidate`, a thing of one name (`matchNames`). */
 export function fuzzyMatch(
   query: string,
   candidate: string,
   options: FuzzyOptions = {},
 ): FuzzyMatch | undefined {
-  const terms = query.split(/\s+/u).filter((t) => t !== "");
-  if (terms.length === 0) return { score: 0, positions: [] };
-  // The names, each with where it starts in the whole text.
-  const names: { readonly text: string; readonly at: number }[] = [];
-  let at = 0;
-  for (const text of candidate.split("\n")) {
-    names.push({ text, at });
-    at += text.length + 1;
-  }
-  let score = 0;
-  const positions = new Set<number>();
-  for (const term of terms) {
-    let best: FuzzyMatch | undefined;
-    let bestAt = 0;
-    for (const name of names) {
-      const found = matchName(term, name.text, options);
-      if (found && (best === undefined || found.score > best.score)) {
-        best = found;
-        bestAt = name.at;
-      }
+  const found = matchNames(query, [candidate], options);
+  return (
+    found && {
+      score: found.score,
+      positions: found.positions.get(candidate) ?? [],
     }
-    if (!best) return undefined;
-    score += best.score;
-    for (const p of best.positions) positions.add(bestAt + p);
-  }
-  return { score, positions: [...positions].sort((a, b) => a - b) };
+  );
 }
 
 /** One term in one name: in its basename first when it is a path. */
@@ -121,28 +141,25 @@ function matchName(
 }
 
 /**
- * What a candidate is found by: its names, one per line, which
- * `fuzzyMatch` reads as several names for one thing. The one rule for every
+ * What a candidate is found by (`matchNames`). The one rule for every
  * list: a folder is its path and what the Sidebar calls it (today's daily
  * folder is found as "Scratch"), an Agent its name and its Workspace's. A
  * name that is already another's last path component, or said twice, is
  * left out.
  */
-export function searchText(names: readonly string[]): string {
+export function searchNames(names: readonly string[]): readonly string[] {
   const kept: string[] = [];
   for (const name of names) {
     if (name === "" || kept.includes(name)) continue;
     if (kept.some((one) => baseName(one) === name)) continue;
     kept.push(name);
   }
-  return kept.join("\n");
+  return kept;
 }
 
-/** One candidate the picker ranks: its text and what it stands for. */
-export interface Ranked<T> {
+/** One candidate the picker ranks: its match and what it stands for. */
+export interface Ranked<T> extends NamesMatch {
   readonly item: T;
-  readonly score: number;
-  readonly positions: readonly number[];
 }
 
 // ---- one term ---------------------------------------------------------------------

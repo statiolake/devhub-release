@@ -59,9 +59,9 @@
  * anything typed. See `dictation.ts`.
  */
 
+import { IconButton } from "../components/IconButton";
 import { goOnAt } from "../fieldCaret";
 import { whileAsked } from "../useReading";
-import { leavesBy } from "../components/shell/leavesBy";
 import { busyMarks } from "../components/busyMarks";
 import { isAlone } from "../../model/keyPress";
 import { displayKeys } from "../../model/keyNotation";
@@ -109,7 +109,7 @@ import { SkillBackdrop } from "./skillTokens";
 import { StopIcon } from "./icons";
 import { MessageBox } from "./MessageBox";
 import { BusyGlyph } from "../components/BusyGlyph";
-import { OptionList, optionKey } from "../components/OptionList";
+import { OptionList, useOffers } from "../components/OptionList";
 import { walks } from "../components/ListRow";
 import { SettingPickers } from "./SettingPickers";
 import { type SettingPickerHandle } from "./SettingPicker";
@@ -158,41 +158,8 @@ function draftWords(
 /** The composer's list of commands or skills (`OptionList`). */
 const COMPLETIONS = "conversation-completions";
 
-/**
- * The composer under the transcript. What it is given of the transcript is
- * only what it draws (`state`, `session`, `pending`, `asked`,
- * `background`, `usage`), each the same object while it says the same,
- * and the history it recalls is read when it is recalled: handed the whole
- * transcript, the composer, its pickers and its footer were drawn again for
- * every delta of an answer, and each time read the history out of every
- * entry.
- */
-export const Composer = memo(function Composer({
-  state,
-  session,
-  pending,
-  asked,
-  askSession,
-  notDone,
-  background,
-  usage,
-  history: readHistory,
-  inputRef,
-  pickers,
-  openSetting,
-  restored,
-  savedDraft,
-  openTask,
-  edits,
-  draftFlush,
-  writing,
-  composerSend,
-  composerSay,
-  composerInsert,
-  aside,
-  launchFailed = false,
-  onSend,
-}: {
+/** What the composer is given, and its parts with it. */
+export interface ComposerProps {
   readonly state: Transcript["state"];
   /** Its Agent's launch failed (`NotStarted`). */
   readonly launchFailed?: boolean;
@@ -248,7 +215,43 @@ export const Composer = memo(function Composer({
    * to follow the reply (`followScroll.ts`), wherever it was scrolled to.
    */
   readonly onSend?: () => void;
-}) {
+}
+
+/**
+ * The composer under the transcript. What it is given of the transcript is
+ * only what it draws (`state`, `session`, `pending`, `asked`,
+ * `background`, `usage`), each the same object while it says the same,
+ * and the history it recalls is read when it is recalled: handed the whole
+ * transcript, the composer, its pickers and its footer were drawn again for
+ * every delta of an answer, and each time read the history out of every
+ * entry.
+ */
+export const Composer = memo(function Composer({
+  state,
+  session,
+  pending,
+  asked,
+  askSession,
+  notDone,
+  background,
+  usage,
+  history: readHistory,
+  inputRef,
+  pickers,
+  openSetting,
+  restored,
+  savedDraft,
+  openTask,
+  edits,
+  draftFlush,
+  writing,
+  composerSend,
+  composerSay,
+  composerInsert,
+  aside,
+  launchFailed = false,
+  onSend,
+}: ComposerProps) {
   const {
     send,
     draft: draftPlace,
@@ -269,14 +272,11 @@ export const Composer = memo(function Composer({
   const attachments = attached.images;
   /** Which of the history the composer is showing, while it is showing one. */
   const [recalled, setRecalled] = useState<number | undefined>(undefined);
-  const [selected, setSelected] = useState(0);
-  /** The text whose completion list Esc closed; typing again reopens it. */
-  const [dismissed, setDismissed] = useState<string | undefined>(undefined);
   /** The lines of DevHub's own (`composerLineOf`) asked for and not taken yet. */
   const [linesGoing, setLinesGoing] = useState<readonly { line: string }[]>([]);
   const keptAt = useMemo(() => draftPlace(), [draftPlace]);
   const draft = useDraftReport(
-    keptAt.key,
+    keptAt.of,
     draftWords(pending, edits, linesGoing, text),
     savedDraft,
     keptAt.save,
@@ -337,16 +337,23 @@ export const Composer = memo(function Composer({
   const caret =
     place.text === text ? Math.min(place.caret, text.length) : text.length;
   const query = completionQuery(text, caret);
-  const offered =
-    query === undefined || dismissed === text || composing
-      ? []
-      : completions(composerCommands(session.commands), query);
-  const highlighted = Math.min(selected, offered.length - 1);
+  const {
+    offered,
+    highlighted,
+    onKey: offersKey,
+  } = useOffers({
+    text,
+    offers:
+      query === undefined
+        ? []
+        : completions(composerCommands(session.commands), query),
+    composing,
+    take: (command) => choose(command),
+  });
 
   const edit = (next: string) => {
     setText(next);
     setRecalled(undefined);
-    setSelected(0);
   };
 
   /** The selection to have once words that came back are drawn. */
@@ -382,10 +389,8 @@ export const Composer = memo(function Composer({
     composerInsert.current = (words) => {
       const input = inputRef.current;
       const from = input?.selectionStart ?? text.length;
-      const before = text.slice(0, from).replace(/\s+$/u, "");
-      const after = text
-        .slice(input?.selectionEnd ?? from)
-        .replace(/^\s+/u, "");
+      const before = text.slice(0, from).trimEnd();
+      const after = text.slice(input?.selectionEnd ?? from).trimStart();
       const head = `${before === "" ? "" : `${before}\n\n`}${words}\n\n`;
       edit(`${head}${after}`);
       selectionAfter.current = [head.length, head.length];
@@ -529,7 +534,7 @@ export const Composer = memo(function Composer({
       // name is being typed.
       if (query === undefined)
         throw new Error(`${command.name} was chosen with no name being typed`);
-      const next = completed(text, query, command);
+      const next = completed(text, query, commandWord(command));
       edit(next.text);
       setPlace({ text: next.text, caret: next.caret });
       goOnAt(inputRef.current, next.caret);
@@ -560,17 +565,7 @@ export const Composer = memo(function Composer({
   };
 
   const ownKeys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    const key = optionKey(event, highlighted, offered.length);
-    if (key !== undefined) {
-      event.preventDefault();
-      if (key.kind === "move") setSelected(key.to);
-      else choose(offered[highlighted]!);
-      return;
-    }
-    if (offered.length > 0 && leavesBy(event)) {
-      setDismissed(text);
-      return;
-    }
+    if (offersKey(event)) return;
     const plain = isAlone(event);
     if ((event.key === "ArrowUp" || event.key === "ArrowDown") && plain) {
       if (recall(event.key === "ArrowUp" ? 1 : -1)) event.preventDefault();
@@ -655,21 +650,20 @@ export const Composer = memo(function Composer({
           />
         }
         firstAction={
-          <button
-            type="button"
-            className="mac-icon-button conversation-stop"
-            aria-label="停止"
+          <IconButton
+            className="conversation-stop"
+            label="停止"
+            tip={`ターンを停止（${displayKeys("⎋")} または ${displayKeys("⌃C")}）`}
             data-idle={running ? undefined : ""}
             aria-hidden={running ? undefined : true}
             disabled={!running}
-            title={`ターンを停止（${displayKeys("⎋")} または ${displayKeys("⌃C")}）`}
             {...busyMarks(stopping)}
-            onClick={() => askSession(interrupt())}
+            onPress={() => askSession(interrupt())}
           >
             <BusyGlyph>
               <StopIcon />
             </BusyGlyph>
-          </button>
+          </IconButton>
         }
       />
       {notDone === undefined ? null : (

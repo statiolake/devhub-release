@@ -12,13 +12,15 @@
  * line is written synchronously, as `console` itself writes, so a line said
  * just before a crash is in the file after it. Nothing here may break the
  * console it wraps: a file that cannot be written is said once on the real
- * stderr and then left alone.
+ * stderr, and tried again a minute later (a disk that was full), each time
+ * until it can: what it has not then is said in it (`RotatingLog.write`).
  *
  * What is said is masked first (`secrets/handedOut.ts`), as the text it is
  * printed as: a line about a failure is read, and sent on, by people.
  */
 
 import {
+	appendFileSync,
 	chmodSync,
 	closeSync,
 	fchmodSync,
@@ -26,7 +28,6 @@ import {
 	mkdirSync,
 	openSync,
 	renameSync,
-	writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { format } from "node:util";
@@ -38,6 +39,9 @@ export const MAIN_LOG_FILE = "devhub-main.log";
 
 /** Past this, the file is rotated. */
 export const MAIN_LOG_MAX_BYTES = 5 * 1024 * 1024;
+
+/** How long a file that could not be written is left alone. */
+const TRY_AGAIN_MS = 60_000;
 
 /** The folder DevHub's logs are in, given the app's user-data directory. */
 export function logDirectoryFor(userDataPath: string): string {
@@ -56,38 +60,67 @@ export function mainLogPath(userDataPath: string): string {
 export class RotatingLog {
 	private fd: number | undefined;
 	private size = 0;
-	private broken = false;
+	/** Since a write failed: when, how many writes the file has not, and when it is tried again. */
+	private broken:
+		| { readonly since: Date; readonly why: string; lost: number; until: Date }
+		| undefined;
 
 	constructor(
 		readonly path: string,
 		private readonly maxBytes = MAIN_LOG_MAX_BYTES,
 		private readonly complain: (message: string) => void = () => undefined,
+		private readonly now: () => Date = () => new Date(),
 	) {}
 
-	/** Append `text`; false once the file cannot be written. */
+	/**
+	 * Append `text`; false while the file cannot be written. The first write
+	 * after such a while says before it what the file has not.
+	 */
 	write(text: string): boolean {
-		if (this.broken) return false;
-		try {
-			const bytes = Buffer.byteLength(text);
-			if (
-				this.fd !== undefined &&
-				this.size > 0 &&
-				this.size + bytes > this.maxBytes
-			) {
-				this.rotate();
-			}
-			const fd = this.open();
-			writeSync(fd, text);
-			this.size += bytes;
-			return true;
-		} catch (error: unknown) {
-			this.broken = true;
-			this.close();
-			this.complain(
-				`[devhub] log: ${this.path} cannot be written, logging to the console only: ${failureText(error)}`,
-			);
+		const { broken } = this;
+		const now = this.now();
+		if (broken !== undefined && now < broken.until) {
+			broken.lost += 1;
 			return false;
 		}
+		try {
+			if (broken !== undefined) {
+				const said = logLine(
+					"warn",
+					now,
+					`[devhub] log: ${String(broken.lost)} line(s) since ${broken.since.toISOString()} are not in this file, which could not be written: ${broken.why}`,
+				);
+				this.append(said);
+				this.broken = undefined;
+			}
+			this.append(text);
+			return true;
+		} catch (error: unknown) {
+			this.close();
+			const why = failureText(error);
+			const lost = (this.broken?.lost ?? 0) + 1;
+			const until = new Date(now.getTime() + TRY_AGAIN_MS);
+			if (this.broken === undefined)
+				this.complain(
+					`[devhub] log: ${this.path} cannot be written, logging to the console only until it can: ${why}`,
+				);
+			this.broken = { since: this.broken?.since ?? now, why, lost, until };
+			return false;
+		}
+	}
+
+	private append(text: string): void {
+		const bytes = Buffer.byteLength(text);
+		if (
+			this.fd !== undefined &&
+			this.size > 0 &&
+			this.size + bytes > this.maxBytes
+		) {
+			this.rotate();
+		}
+		// The whole of it: on a disk nearly full one write may take a part.
+		appendFileSync(this.open(), text);
+		this.size += bytes;
 	}
 
 	close(): void {
@@ -177,9 +210,14 @@ export function installMainLog(
 	for (const level of LEVELS) {
 		originals.set(level, target[level].bind(target));
 	}
-	const file = new RotatingLog(logPath, options.maxBytes, (message) => {
-		original("error")(message);
-	});
+	const file = new RotatingLog(
+		logPath,
+		options.maxBytes,
+		(message) => {
+			original("error")(message);
+		},
+		now,
+	);
 	for (const level of LEVELS) {
 		target[level] = (...args: unknown[]) => {
 			const said = handedOut.masked(format(...args));

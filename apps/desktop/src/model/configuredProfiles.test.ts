@@ -48,7 +48,11 @@ describe("a profile by its id", () => {
 });
 
 describe("a switch of profile", () => {
-  const from = { id: "own", kind: "claude", bare: false } as never;
+  const from = {
+    id: anAgentProfileId("own"),
+    kind: "claude",
+    bare: false,
+  } as const;
 
   it("is to one of the same CLI with the same tools, a hidden one by name alone", () => {
     const problems = config.agent_profiles.map((one) =>

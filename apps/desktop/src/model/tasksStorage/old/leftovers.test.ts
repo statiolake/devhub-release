@@ -1,3 +1,4 @@
+import { edgeJson } from "../../plan.js";
 import { tasksJson } from "../current/file.js";
 import { taskId } from "../../orchestrationIds.js";
 import { describe, expect, it } from "vitest";
@@ -59,7 +60,7 @@ describe("a gate of a kind that is gone", () => {
         9,
       );
       expect(file.gates.map((one) => one.id)).toEqual([2]);
-      expect(file.edges).toEqual([{ from: "g2", to: "t3" }]);
+      expect(file.edges.map(edgeJson)).toEqual([{ from: "g2", to: "t3" }]);
       // What stood beside it moved; the other did not.
       expect(file.tasks.map((one) => one.rev)).toEqual([2, 2, 1]);
       expect(said).toContain(LINE);
@@ -200,7 +201,9 @@ describe("escalations stored under kinds no longer raised", () => {
     ]);
     expect(of(5).withdrawn).toEqual({ at: 99, note: RETIRED_STOP_NOTE });
     expect(said).toEqual([
-      expect.stringMatching(/^!5「q on 5」 .*its condition, .*\(sign_in\)/u),
+      expect.stringMatching(
+        /^!5「q on 5」 .*its condition, .*"kind":"sign_in"/u,
+      ),
       expect.stringContaining("(a member's stop, sign_in) was withdrawn"),
     ]);
     // Read again, nothing more is said, nothing changes.

@@ -6,6 +6,7 @@
  * launch is given what was written.
  */
 
+import { ORCHESTRATOR_SKILL_NAME } from "../../model/skillFile.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { AgentId } from "../../model/ids.js";
 import type { Config } from "../../model/config.js";
@@ -128,7 +129,7 @@ export class AgentSkills {
 			this.#orchestrator = skill;
 		} catch (error) {
 			notices.sayFailure(
-				"エージェント用スキル /devhub-orchestrator の書き込み",
+				`エージェント用スキル /${ORCHESTRATOR_SKILL_NAME} の書き込み`,
 				{
 					retry: () => {
 						this.#writeOrchestrator();

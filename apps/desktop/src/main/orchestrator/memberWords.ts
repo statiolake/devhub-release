@@ -1,11 +1,10 @@
-import { hasPersonWords } from "../../model/tasks.js";
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { firstSaid } from "../../model/cutText.js";
 import { timeLength, limitLength } from "../../model/amounts.js";
 import type { InjectionRequest } from "../shell/adapters.js";
 import { shortId } from "../../model/idNames.js";
 import { type AgentId } from "../../model/ids.js";
-import { receivesWords, recordOf } from "../../model/taskPresence.js";
-import { judge } from "../../model/loop.js";
+import { judge, type MemberVia } from "../../model/loop.js";
 import type { Ledger } from "./ledger.js";
 import { memberCondition } from "../../model/condition.js";
 import type { Agent } from "../../model/agent.js";
@@ -28,9 +27,18 @@ import type { Addressee } from "../../model/row.js";
 import type { PictureUpload } from "../../ipc/orchestrator.js";
 import { EscalationError } from "../../model/escalationChecks.js";
 import type { StartCommand } from "../cli/tell/call.js";
-import type { Task, TaskWords, WordsFrom } from "../../model/tasks.js";
-import { agentsTaken } from "../../model/taskPresence.js";
-import type { TaskHolder } from "../../model/taskPresence.js";
+import {
+	hasPersonWords,
+	type Task,
+	type TaskWords,
+	type WordsFrom,
+} from "../../model/tasks.js";
+import {
+	receivesWords,
+	recordOf,
+	agentsTaken,
+	type TaskHolder,
+} from "../../model/taskPresence.js";
 import type { MemberRunField } from "../../model/taskMoment.js";
 import { MemberRuns } from "./runBackground.js";
 import type { WriteAt } from "./handover.js";
@@ -38,7 +46,7 @@ import type { TaskStore } from "./taskStore.js";
 import { EventDispatcher } from "./eventDispatcher.js";
 import type { OrchestratorEvent } from "./events.js";
 import { PictureError, type PictureSubject } from "./personPictures.js";
-import { ForkPool } from "./forks.js";
+import { type AgentMessage, ForkPool } from "./forks.js";
 import { bothRead, Refusal } from "../../model/refusal.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import { agentOf, type KindReadings } from "./conditions.js";
@@ -69,13 +77,13 @@ export interface UntoldWords {
 }
 
 /** A member that stopped, gone on with so that it is told `text`. */
-export interface MemberResume
-	extends Pick<InjectionRequest, "agentId" | "text"> {
-	/** The person's pictures with the words: its image blocks. */
-	readonly pictures: readonly string[];
-}
+export type MemberResume = Pick<
+	InjectionRequest,
+	"agentId" | "text" | "pictures"
+>;
 
-export interface MemberWordsPorts {
+export interface MemberWordsPorts
+	extends Pick<OrchestratorLoop, "now" | "observe" | "publish"> {
 	readonly ledger: () => Ledger;
 	/** What the service was handed. */
 	readonly host: Pick<
@@ -94,9 +102,6 @@ export interface MemberWordsPorts {
 		TaskStore,
 		"giveWords" | "requireTask" | "setFailures" | "task" | "tasks"
 	>;
-	readonly now: () => number;
-	readonly observe: () => void;
-	readonly publish: () => void;
 	readonly members: Members;
 	readonly stops: MemberStops;
 	/** `run_background` for members' runs (`runBackground.ts`). */
@@ -166,10 +171,7 @@ export class MemberWords {
 		live: ReadonlyMap<AgentId, Agent>,
 	): boolean {
 		const agent = live.get(agentId);
-		if (agent === undefined || !agentTurnRuns(agent)) {
-			this.#interrupted.delete(agentId);
-			return false;
-		}
+		if (!this.#stillInTurn(agentId, agent)) return false;
 		if (!hasPersonWords(words)) return false;
 		const who = `${taskMark(task.id)}: the person's instruction to ${shortId(agentId)}`;
 		const asked = this.#interrupted.get(agentId);
@@ -251,14 +253,11 @@ export class MemberWords {
 	toMember(
 		task: Task,
 		agentId: AgentId,
-		via: "send" | "resume",
+		via: MemberVia,
 		field: MemberRunField,
-		text: string,
+		/** Of origin `person-words` (the person's are among them): it goes even in direct talk. */
+		message: AgentMessage,
 		delivered: () => void,
-		/** The person's pictures with the words (`Task.instruction`): its image blocks. */
-		pictures: readonly string[] = [],
-		/** The person's words are among them: they go even in direct talk. */
-		personWords = false,
 		/**
 		 * An event's: whether it is still the task's event in flight on this
 		 * rung when it goes (one at a time: what came since may go first).
@@ -300,7 +299,8 @@ export class MemberWords {
 		// Direct talk holds every word but the person's own, never drops
 		// them: the field stays, and goes once the person is done.
 		const notNow = (): boolean =>
-			(!personWords && this.ports.directTalk().isDirectTalk(agentId)) ||
+			(message.origin !== "person-words" &&
+				this.ports.directTalk().isDirectTalk(agentId)) ||
 			stale();
 		const send = (): Promise<boolean | WriteAt> => {
 			if (notNow()) return Promise.resolve(false);
@@ -325,9 +325,7 @@ export class MemberWords {
 			const noLonger = new AbortController();
 			const outcome = this.ports.host.deliver(
 				agentId,
-				text,
-				pictures,
-				personWords ? "person-words" : undefined,
+				message,
 				noLonger.signal,
 			);
 			if (outcome instanceof Promise) this.#waiting.set(noLonger, notNow);
@@ -406,7 +404,11 @@ export class MemberWords {
 				stale() || goneOn()
 					? Promise.resolve(false)
 					: this.#runStart(id, "agent-resume", () =>
-							this.ports.host.resumeMember({ agentId, text, pictures }),
+							this.ports.host.resumeMember({
+								agentId,
+								text: message.text,
+								pictures: message.pictures,
+							}),
 						).then((ok) => {
 							if (ok) {
 								delivered();
@@ -431,6 +433,7 @@ export class MemberWords {
 	 * allows. The task is 処理中 from now on either way.
 	 */
 	runBackground(task: TaskId, start: StartCommand): void {
+		this.ports.endings().taking(task);
 		const refused = this.startRefusal(task);
 		if (refused !== undefined) throw new Refusal(refused);
 		this.ports.runs.accept(
@@ -482,7 +485,9 @@ export class MemberWords {
 			this.ports.host.log(
 				`[run.start] ${taskMark(id)}: ${what} failed: ${reason.message}`,
 			);
-			this.ports.ledger().startFailed(id, what, reason);
+			// Closed while it started: there is no task to say it on.
+			if (this.ports.store.task(id) !== undefined)
+				this.ports.ledger().startFailed(id, what, reason);
 			this.ports.observe();
 			return false;
 		}
@@ -508,11 +513,13 @@ export class MemberWords {
 			throw new Refusal("指示には言葉か画像を付けてください");
 		checkPlacedPictures(trimmed, pictures);
 		const task = this.ports.store.task(id);
-		if (task === undefined)
+		if (task === undefined) {
+			const next = "指示は開いているタスクに出してください";
 			throw new Refusal(
-				`${taskMark(id)} は開いているタスクではありません。指示は開いているタスクに出してください`,
-				"このタスクはもう開いていません。指示は開いているタスクに出してください。",
+				`${taskMark(id)} は開いているタスクではありません。${next}`,
+				`このタスクはもう開いていません。${next}。`,
 			);
+		}
 		this.#refuseUnreachable(task.id, {
 			kind: "words",
 			what: "指示",
@@ -676,7 +683,7 @@ export class MemberWords {
 			: { task: held.task, reach: this.instructMember(held.task, text) };
 	}
 
-	/** Whether agent `agentId` is open task `id`'s member now, one words reach. */
+	/** Whether agent `agentId` is open task `id`'s member, one words reach. */
 	holds(id: TaskId, agentId: AgentId): boolean {
 		const held = this.ports.members.taskHeldBy(agentId);
 		return held?.task === id && held.as === "member";
@@ -753,10 +760,18 @@ export class MemberWords {
 	 */
 	interruptsOver(agents: readonly Agent[]): void {
 		for (const id of [...this.#interrupted.keys()]) {
-			const agent = agents.find((one) => one.id === id);
-			if (agent === undefined || !agentTurnRuns(agent))
-				this.#interrupted.delete(id);
+			this.#stillInTurn(
+				id,
+				agents.find((one) => one.id === id),
+			);
 		}
+	}
+
+	/** Whether the member is at work now; an interruption of one that is not is over. */
+	#stillInTurn(id: AgentId, agent: Agent | undefined): boolean {
+		const runs = agent !== undefined && agentTurnRuns(agent);
+		if (!runs) this.#interrupted.delete(id);
+		return runs;
 	}
 
 	/**
@@ -765,7 +780,7 @@ export class MemberWords {
 	 * (`start_failed`), as a refused one is. One whose agent came up
 	 * and is bound is a member at rest: the loop's to nag.
 	 */
-	startLapsed(id: TaskId, label: string, waited: number): void {
+	startLapsed(id: TaskId, label: string, waitedMs: number): void {
 		const task = this.ports.store.task(id);
 		if (
 			task !== undefined &&
@@ -778,7 +793,7 @@ export class MemberWords {
 			return;
 		// What its resume carried never reached a working member: the
 		// member's rung it recorded is taken off, told again later.
-		const since = this.ports.now() - waited;
+		const since = this.ports.now() - waitedMs;
 		this.ports.ledger().notReached(id, since);
 		this.ports
 			.ledger()
@@ -786,7 +801,7 @@ export class MemberWords {
 				id,
 				label,
 				bothRead(
-					`起動しましたが、${timeLength(waited)}たってもエージェントが動く様子がなかったので手放しました`,
+					`起動しましたが、${timeLength(waitedMs)}たってもエージェントが動く様子がなかったので手放しました`,
 				),
 			);
 	}

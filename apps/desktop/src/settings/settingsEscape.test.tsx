@@ -17,8 +17,6 @@ import type { SettingsApi } from "../ipc/settings";
 import { SettingsApp } from "./SettingsApp";
 import { testClient, testConfig } from "./settings.testKit";
 
-Element.prototype.scrollIntoView = vi.fn();
-
 afterEach(cleanup);
 
 async function settings() {

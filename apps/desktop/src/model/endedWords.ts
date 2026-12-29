@@ -10,6 +10,12 @@ export interface ProgramEnded {
   readonly signal: string | null;
 }
 
+/** How a program ended, and what it wrote, as the bytes it is. */
+export interface ProgramBytes extends ProgramEnded {
+  readonly stdout: Uint8Array;
+  readonly stderr: Uint8Array;
+}
+
 /** How a program ended, and what it wrote, read as text. */
 export interface ProgramRan extends ProgramEnded {
   readonly stdout: string;

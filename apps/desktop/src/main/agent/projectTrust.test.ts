@@ -13,7 +13,7 @@ describe("starting a CLI with the trust given", () => {
 	const server = (name: string) => ({
 		name,
 		file: "/w/a/.mcp.json",
-		identity: { transport: "stdio" as const, command: "x" },
+		identity: { transport: "stdio" as const, command: "x", args: [], env: [] },
 	});
 	const outcome = (leftOut: string[]): TrustOutcome =>
 		aTrustOutcome({ leftOut: leftOut.map(server), projectRoot: "/w/a" });
@@ -43,10 +43,10 @@ describe("starting a CLI with the trust given", () => {
 
 	it("has Codex keep DevHub's own folders read-only, by a profile its Auto turns run on, with what its own sandbox gives", () => {
 		const own = {
-			roots: ["/data/x"],
-			network: true,
-			withoutSlashTmp: true,
-			withoutTmpdir: false,
+			writableRoots: ["/data/x"],
+			networkAccess: true,
+			excludeSlashTmp: true,
+			excludeTmpdirEnvVar: false,
 		};
 		const started = (args: string[], workspace?: WorkspaceWrite) =>
 			withProjectTrust(
@@ -96,6 +96,25 @@ describe("starting a CLI with the trust given", () => {
 		).toEqual([
 			"--settings",
 			'{"model":"x","disabledMcpjsonServers":["old","docs"]}',
+		]);
+		// Claude reads the last alone, and nothing after `--` as a flag: the
+		// person's counts as it did, where it stood.
+		expect(
+			withProjectTrust(
+				profile("claude", [
+					"--settings",
+					"unread.json",
+					'--settings={"model":"x"}',
+					"--",
+					"go",
+				]),
+				outcome(["docs"]),
+			).args,
+		).toEqual([
+			"--settings",
+			'{"model":"x","disabledMcpjsonServers":["docs"]}',
+			"--",
+			"go",
 		]);
 		expect(canStartWithout(profile("claude", ["--settings", "s.json"]))).toBe(
 			false,

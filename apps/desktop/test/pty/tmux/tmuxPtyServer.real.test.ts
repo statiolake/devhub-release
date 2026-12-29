@@ -572,8 +572,7 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
     await untilIs(
       "the shell missing, said",
       () => screen(aPageId("rnamed002")),
-      (seen) =>
-        seen.includes("設定のシェル /nowhere/bin/fish がこのマシンにない"),
+      (seen) => seen.includes("設定のシェル /nowhere/bin/fish が見つからない"),
     );
     await server.kill(aPageId("rnamed001"));
     await server.kill(aPageId("rnamed002"));
@@ -834,7 +833,11 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       () => Promise.resolve(ends.find((event) => event.kind === "exited")),
       (event) => event !== undefined,
     );
-    expect(exited).toEqual({ kind: "exited", id: SECOND, exit: { status: 7 } });
+    expect(exited).toEqual({
+      kind: "exited",
+      id: SECOND,
+      exit: { code: 7, signal: null },
+    });
     // Its bell before it, as it rang.
     expect(ends.filter((event) => event.kind !== "output")).toEqual([
       { kind: "bell", id: SECOND },
@@ -845,7 +848,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     expect(Date.now() - typed).toBeLessThan(1_000);
     expect(
       (await server.list()).find((one) => one.id === SECOND)?.exited,
-    ).toEqual({ status: 7 });
+    ).toEqual({ code: 7, signal: null });
     // Its screen is what its program wrote: the server adds no line of its
     // own about the end (`term run` reads the screen as the output).
     expect(text((await server.snapshot(SECOND)).vt)).not.toMatch(
@@ -921,10 +924,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     expect(later).toEqual(
       new Map([
         ["rstays001", undefined],
-        ["rwords001", { status: 3 }],
-        ["rnowhere1", { status: 127 }],
-        ["rkept0001", { status: 4 }],
-        ["rkilled01", { signal: "SIGKILL" }],
+        ["rwords001", { code: 3, signal: null }],
+        ["rnowhere1", { code: 127, signal: null }],
+        ["rkept0001", { code: 4, signal: null }],
+        ["rkilled01", { code: null, signal: "SIGKILL" }],
       ]),
     );
     // The screen is the program's, its first row where it wrote it; how it
@@ -952,7 +955,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     expect(ends).toContainEqual({
       kind: "exited",
       id: "rwords001",
-      exit: { status: 3 },
+      exit: { code: 3, signal: null },
     });
     expect(anomalies).toEqual([]);
     await server.kill(aPageId("rwords001"));
@@ -1002,8 +1005,8 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     await start("rgiven000", 0, { command });
     expect(await ended(2)).toEqual(
       new Map([
-        ["rshell005", { status: 5 }],
-        ["rgiven000", { status: 0 }],
+        ["rshell005", { code: 5, signal: null }],
+        ["rgiven000", { code: 0, signal: null }],
       ]),
     );
   });
@@ -1295,6 +1298,43 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     await server.kill(AGENT);
   });
 
+  it("lets a PTY nobody watches run on, and says what it writes again once watched", async () => {
+    const where = place("stream-unwatched");
+    const server = new TmuxPtyServer(runtimeOn(where));
+    await server.spawn({
+      ...agent(where),
+      command: {
+        file: "/bin/sh",
+        args: ["-c", "stty -echo; while read -r last; do seq 1 $last; done"],
+        env: {},
+      },
+    });
+    const anomalies: string[] = [];
+    const { stream } = streamOn(where, anomalies);
+    const first = await stream.watch(AGENT, () => undefined);
+    first.dispose();
+    await stream.input(AGENT, { kind: "text", text: "40000\n" });
+    await untilIs(
+      "all it had to write",
+      () => screenOf(server, AGENT),
+      (screen) => screen.includes("40000"),
+    );
+    let written = "";
+    const again = await stream.watch(AGENT, (event) => {
+      if (event.kind === "output") written += text(event.bytes);
+    });
+    expect(text(again.snapshot.vt)).toContain("40000");
+    await stream.input(AGENT, { kind: "text", text: "7\n" });
+    await untilIs(
+      "what it writes now",
+      () => Promise.resolve(written),
+      (now) => now.includes("7"),
+    );
+    again.dispose();
+    expect(anomalies).toEqual([]);
+    await server.kill(AGENT);
+  });
+
   it("keeps as much history as is set, and a snapshot has all of it", async () => {
     const where = place("history");
     let lines = 3000;
@@ -1578,8 +1618,14 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     const OTHER = aWorkspaceId("00000000-0000-4000-8000-0000000000e2");
     // No `devhub-pty` yet: the first session becomes it; the second's pane
     // is broken out into it.
-    await legacyTerminal(where, WORKSPACE, where.root, "split");
-    await legacyTerminal(where, OTHER, otherRoot, "single");
+    const first = await legacyTerminal(where, WORKSPACE, where.root, "split");
+    const other = await legacyTerminal(where, OTHER, otherRoot, "single");
+    // The session tmux used last, a person's own, has windows named as those
+    // are: a name alone would be one of its windows.
+    await tmux(where, [
+      ...["new-session", "-d", "-s", "mine", "-n", first, "/bin/sh"],
+      ...[";", "new-window", "-t", "=mine:", "-n", other, "/bin/sh"],
+    ]);
     const before = (
       await tmux(where, [
         "list-panes",
@@ -1596,9 +1642,9 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
 
     const listed = await server.list();
     const terminals = listed.filter((one) => one.kind === "terminal");
-    expect(terminals.map((one) => one.pid).sort((a, b) => a - b)).toEqual(
-      before,
-    );
+    expect(
+      terminals.flatMap((one) => one.pid ?? []).sort((a, b) => a - b),
+    ).toEqual(before);
     const sessions = await tmux(where, [
       "list-sessions",
       "-F",
@@ -1684,6 +1730,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       adapterFor: async () => upgraded.owned,
       hostFilesFor: async () => ({
         list: async () => [],
+        adopt: async () => undefined,
         remove: async () => undefined,
       }),
       accounted: () => ({
@@ -1698,6 +1745,8 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       postponed: () => undefined,
       // Its Scratch, from before owners too, is nobody's to close: it is
       // the person's to answer for, as every session no owner names is.
+      leftSockets: () => [],
+      socketEmptied: () => undefined,
       strays: (_machine, sessions) => {
         expect(sessions.map((one) => one.record)).toEqual([
           { kind: "scratch", sessionName: SCRATCH_SESSION },

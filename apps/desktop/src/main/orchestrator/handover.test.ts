@@ -33,7 +33,10 @@ function world() {
 describe("a send handed over", () => {
 	it("is held through any number of passes, however long, until the facts reach its receipt", () => {
 		const { state, handovers } = world();
-		handovers.hold(taskId(1), "続き", "send", { agent: AGENT, written: 4 });
+		handovers.hold(
+			{ task: taskId(1), label: "続き", kind: "send" },
+			{ agent: AGENT, written: 4 },
+		);
 		for (let i = 0; i < 5; i += 1) {
 			state.now += HANDOVER_MS;
 			expect(handovers.settle()).toBe(false);
@@ -47,7 +50,10 @@ describe("a send handed over", () => {
 
 	it("is released, and said in the log, when its agent goes before reading it", () => {
 		const { state, handovers } = world();
-		handovers.hold(taskId(1), "続き", "send", { agent: AGENT, written: 4 });
+		handovers.hold(
+			{ task: taskId(1), label: "続き", kind: "send" },
+			{ agent: AGENT, written: 4 },
+		);
 		state.written.delete(AGENT);
 		expect(handovers.settle()).toBe(true);
 		expect(state.log).toHaveLength(1);
@@ -56,7 +62,10 @@ describe("a send handed over", () => {
 
 	it("is released when its task closes", () => {
 		const { state, handovers } = world();
-		handovers.hold(taskId(1), "続き", "send", { agent: AGENT, written: 4 });
+		handovers.hold(
+			{ task: taskId(1), label: "続き", kind: "send" },
+			{ agent: AGENT, written: 4 },
+		);
 		state.open.delete(1);
 		expect(handovers.settle()).toBe(true);
 	});
@@ -65,7 +74,7 @@ describe("a send handed over", () => {
 describe("a start handed over", () => {
 	it("is held until an agent of the task is at work", () => {
 		const { state, handovers } = world();
-		handovers.hold(taskId(1), "開始", "start");
+		handovers.hold({ task: taskId(1), label: "開始", kind: "start" });
 		expect(handovers.settle()).toBe(false);
 		expect(handovers.startOf(taskId(1))).toBe("開始");
 		state.started = true;
@@ -75,7 +84,7 @@ describe("a start handed over", () => {
 
 	it("unseen at work for HANDOVER_MS is released, logged and said as lapsed", () => {
 		const { state, handovers } = world();
-		handovers.hold(taskId(1), "開始", "start");
+		handovers.hold({ task: taskId(1), label: "開始", kind: "start" });
 		state.now += HANDOVER_MS - 1;
 		expect(handovers.settle()).toBe(false);
 		state.now += 1;

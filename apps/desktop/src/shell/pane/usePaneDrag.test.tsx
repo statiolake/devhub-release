@@ -6,10 +6,10 @@
  * the page takes what is dragged, and the layout's under the modifier.
  */
 
-import { aPageId, aWorkspaceId } from "../../model/ids.testKit";
+import { aPageId, aWorkspaceId, anAgentId } from "../../model/ids.testKit";
 import type { PageId } from "../../model/pageId";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { LayoutTab, WorkspaceLayout } from "../../model/layoutShape";
@@ -20,28 +20,16 @@ import {
   type PageOver,
 } from "../pageDrops/registry";
 import { usePaneDrag } from "./usePaneDrag";
+import { pressAt } from "../pointer.testKit.js";
 
-beforeAll(() => {
-  // jsdom has no pointer capture; a drag only asks for it.
-  Element.prototype.setPointerCapture = vi.fn();
-  Element.prototype.releasePointerCapture = vi.fn();
-  Element.prototype.hasPointerCapture = vi.fn(() => false);
-  // Nor pointer events: one is a mouse event with a pointer's id.
-  globalThis.PointerEvent ??= class extends MouseEvent {
-    readonly pointerId: number;
-    constructor(type: string, init: PointerEventInit = {}) {
-      super(type, init);
-      this.pointerId = init.pointerId ?? 0;
-    }
-  } as unknown as typeof PointerEvent;
-});
+beforeAll(() => {});
 afterEach(() => {
   cleanup();
   resetPageDrops();
 });
 
 const agent = (id: PageId) =>
-  ({ kind: "pane", id, of: "agent", page: `agent-${id}` }) as const;
+  ({ kind: "pane", id, of: "agent", page: anAgentId(`agent-${id}`) }) as const;
 /** Two Agents side by side, 300 by 300 each. */
 const TAB: LayoutTab = {
   root: {
@@ -91,12 +79,7 @@ function dragged(onB?: PageDrop["page"]) {
   }
   if (onB !== undefined) declarePageDrop("page:w1:agent:b", { page: onB });
   const { getByTestId, container } = render(<Tree />);
-  fireEvent.pointerDown(getByTestId("grip"), {
-    button: 0,
-    pointerId: 1,
-    clientX: 280,
-    clientY: 20,
-  });
+  pressAt(getByTestId("grip"), 280, 20);
   const at = (type: string, more: MouseEventInit) => {
     act(() => {
       window.dispatchEvent(
@@ -155,7 +138,7 @@ describe("a pane dragged by its grip", () => {
       by: "pane",
       workspaceId: "w1",
       of: "agent",
-      page: "agent-a",
+      page: anAgentId("agent-a"),
     });
     expect(acted).toEqual([]);
   });

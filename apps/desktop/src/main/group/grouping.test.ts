@@ -37,11 +37,12 @@ function world(over: Partial<GroupingPorts> = {}) {
 			{ agentId: anAgentId("t"), name: "t", refusal: "入れません。" },
 		],
 	};
+	const wire = fakeOf<GroupWire>("GroupWire", roster);
 	const grouping = new Grouping({
 		model: () =>
 			fakeOf<AppModel>("AppModel", { workspaceForAgent: () => ({ id: "w" }) }),
 		groups: () => ({
-			wire: () => roster as unknown as GroupWire,
+			wire: () => wire,
 			joinTogether,
 		}),
 		show,

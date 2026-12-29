@@ -20,7 +20,7 @@ import { randomUUID } from "node:crypto";
 import {
 	containerAttachment,
 	type ContainerAttachment,
-	shortId,
+	shortContainerId,
 	type RequestedContainerAttachment,
 } from "../../model/container.js";
 import { abbreviateHome } from "../../model/location.js";
@@ -47,6 +47,13 @@ import {
 } from "../terminal/containerTerminal.js";
 import { portFailure } from "../terminal/ports.js";
 
+/** A Workspace's folder as its machine names it, and as it is said to the person. */
+interface SaidFolder {
+	readonly folder: string;
+	/** The machine's home folder, `~` in what is said of `folder`. */
+	readonly home: string | undefined;
+}
+
 /** One running container, as the quick pick offers it. */
 export interface ContainerChoice {
 	readonly id: string;
@@ -65,7 +72,7 @@ export interface ContainerChoice {
 /**
  * The running containers on a machine, each marked attachable or not for a
  * Workspace's folder: those that bind-mount the folder or an ancestor of it
- * are, the others are listed with the reason (`mounts nothing of ~/src/app`),
+ * are, the others are listed with the reason (`~/src/app をマウントしていません`),
  * since their toolchain would see other files. Attachable first, each group in
  * `docker ps`'s order.
  *
@@ -76,12 +83,7 @@ export interface ContainerChoice {
  */
 export async function listAttachable(
 	docker: DockerOnMachine,
-	input: {
-		readonly folder: string;
-		/** The machine's home, to write the folder as a person does. */
-		readonly home: string | undefined;
-		readonly current: ContainerAttachment | undefined;
-	},
+	input: SaidFolder & { readonly current: ContainerAttachment | undefined },
 ): Promise<ContainerChoice[]> {
 	const ids = (await listedContainers(docker)).map((row) => row.id);
 	if (ids.length === 0) return [];
@@ -97,7 +99,7 @@ export async function listAttachable(
 				refs: labelledRefs(container, input.folder),
 				unavailable: mapped
 					? undefined
-					: `mounts nothing of ${abbreviateHome(input.folder, input.home)}`,
+					: `${abbreviateHome(input.folder, input.home)} をマウントしていません`,
 				attached:
 					input.current !== undefined &&
 					refNames(input.current.ref, input.folder, container),
@@ -139,6 +141,11 @@ async function namesOnly(
 	return only.length === 1 && only[0]?.id === choice.id;
 }
 
+/** An attachment asked for a Workspace's folder, as its machine names it. */
+export interface AskedAttachment
+	extends RequestedContainerAttachment,
+		SaidFolder {}
+
 /**
  * The attachment a ref makes on a machine: the container it names is found,
  * and it is refused (`unavailable`, with the reason) when it mounts nothing of
@@ -147,10 +154,7 @@ async function namesOnly(
  */
 export async function verifiedAttachment(
 	docker: DockerOnMachine,
-	input: RequestedContainerAttachment & {
-		readonly folder: string;
-		readonly home: string | undefined;
-	},
+	input: AskedAttachment,
 ): Promise<{
 	readonly attachment: ContainerAttachment;
 	/** The container the ref names now. */
@@ -193,14 +197,14 @@ function containerOf(toolchain: ToolchainRuntime): ContainerToolchain {
 function notMounted(
 	docker: DockerOnMachine,
 	name: string,
-	at: { readonly folder: string; readonly home?: string | undefined },
+	at: Pick<SaidFolder, "folder"> & Partial<SaidFolder>,
 	so: Reason,
 ): Error {
 	const folder = abbreviateHome(at.folder, at.home);
 	return portFailure("unavailable", {
 		reason: {
 			message: `The container ${name} on ${docker.machineLabel} mounts nothing of ${folder}, so ${so.message}`,
-			shown: `${docker.machineShown("の")}コンテナ ${name} には ${folder} がマウントされていないため、${so.shown}`,
+			shown: `${docker.containerShown(name)} には ${folder} がマウントされていないため、${so.shown}`,
 		},
 	});
 }
@@ -211,19 +215,24 @@ const NO_TERMINAL_FOLDER: Reason = {
 	shown: "ターミナルを開くフォルダがありません。",
 };
 
-/**
- * The window `terminal.run` opens in a Workspace's container: `argv`
- * itself, as the container's user in the Workspace's folder, never through
- * a shell string.
- */
-export function containerRunWindow(input: {
+/** What a window in a Workspace's container is made from. */
+interface InWorkspaceContainer {
+	/** The machine's login environment (`Runtime.environment`). */
 	readonly environment: Readonly<Record<string, string>>;
 	readonly docker: DockerOnMachine;
 	readonly toolchain: ToolchainRuntime;
+	/** The Workspace's folder on the machine. */
 	readonly folder: string;
-	readonly argv: readonly string[];
-	readonly name: string;
-}): ContainerWindow {
+}
+
+/**
+ * The window `terminal.run` opens in a Workspace's container: `command`
+ * itself, as the container's user in the Workspace's folder, never through
+ * a shell string.
+ */
+export function containerRunWindow(
+	input: InWorkspaceContainer & Pick<ContainerWindow, "command" | "title">,
+): ContainerWindow {
 	const toolchain = containerOf(input.toolchain);
 	const folder = toolchain.paths.toToolchain(input.folder);
 	if (folder === undefined) {
@@ -236,8 +245,8 @@ export function containerRunWindow(input: {
 	}
 	return {
 		env: dockerEnvironment(input.environment),
-		name: input.name,
-		argv: [
+		title: input.title,
+		command: [
 			input.docker.program,
 			"exec",
 			"-it",
@@ -245,7 +254,7 @@ export function containerRunWindow(input: {
 			"-w",
 			folder,
 			toolchain.containerId,
-			...input.argv,
+			...input.command,
 		],
 	};
 }
@@ -283,17 +292,13 @@ export function dockerEnvironment(
  * caller's mistake (it checks the attachment first), and a folder the
  * container does not mount is refused, as attaching refuses it.
  */
-export function containerTerminalWindow(input: {
-	/** The machine's login environment (`Runtime.environment`). */
-	readonly environment: Readonly<Record<string, string>>;
-	readonly docker: DockerOnMachine;
-	readonly toolchain: ToolchainRuntime;
-	/** The Workspace's folder on the machine. */
-	readonly folder: string;
-	/** A folder of the container's own to start in instead (a container file's). */
-	readonly inContainer?: string;
-	readonly home: string | undefined;
-}): ContainerTerminalWindow {
+export function containerTerminalWindow(
+	input: InWorkspaceContainer &
+		SaidFolder & {
+			/** A folder of the container's own to start in instead (a container file's). */
+			readonly inContainer?: string;
+		},
+): ContainerTerminalWindow {
 	const toolchain = containerOf(input.toolchain);
 	const folder = input.inContainer ?? toolchain.paths.toToolchain(input.folder);
 	if (folder === undefined) {
@@ -312,22 +317,22 @@ export function containerTerminalWindow(input: {
 	};
 	return {
 		env: dockerEnvironment(input.environment),
-		name: `container ${toolchain.containerName}`,
+		title: `container ${toolchain.containerName}`,
 		terminal,
-		argv: containerTerminalArgv(terminal, folder),
+		command: containerTerminalArgv(terminal, folder),
 	};
 }
 
 /** What the quick pick says under a container's name. */
 export function choiceDetail(choice: ContainerChoice): string {
 	return [
-		choice.attached ? "attached" : undefined,
+		choice.attached ? "接続中" : undefined,
 		...choice.refs.map((ref) =>
 			ref.by === "compose"
 				? `Compose ${ref.project}/${ref.service}`
 				: "dev container",
 		),
-		shortId(choice.id),
+		shortContainerId(choice.id),
 	]
 		.filter((part) => part !== undefined)
 		.join(" · ");

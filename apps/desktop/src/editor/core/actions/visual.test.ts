@@ -125,7 +125,7 @@ describe("gv", () => {
     const v = vim("a|bcd").keys("vl<Esc>");
     const saved = v.services?.state.get(lastVisual, v.buffer.id);
     expect(saved?.mode).toBe("visual");
-    expect(saved?.selections).toEqual([
+    expect(saved?.cursors).toEqual([
       {
         anchor: { lineNumber: 1, column: 2 },
         head: { lineNumber: 1, column: 3 },
@@ -143,7 +143,7 @@ describe("X D C R Y", () => {
     vim("ab|c\nd").keys("vCx<Esc>").is("|x\nd");
     vim("ab|c\nd").keys("vRx<Esc>").is("|x\nd");
     vim("a|bc\nd").keys("vYjp").is("abc\nd\n|abc");
-    vim("a|bc\nd").keys("vY").isMode("normal").is("a|bc\nd");
+    vim("a|bc\nd").keys("vY").isMode("normal").is("|abc\nd");
   });
 
   it("act on whole lines in linewise visual mode too", () => {

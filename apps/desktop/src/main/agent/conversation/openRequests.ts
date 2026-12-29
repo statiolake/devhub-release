@@ -5,6 +5,7 @@
  * answer it. It is one CLI process's: a CLI started again has asked nothing.
  */
 
+import { ConversationRefused } from "./failures.js";
 import type { JsonValue } from "../../../model/jsonValue.js";
 import type {
 	PendingRequest,
@@ -24,7 +25,7 @@ export interface RequestReply {
 }
 
 /** A request as an adapter reads it: what is asked, the rows, and how it is answered. */
-export interface RequestCard
+export interface RequestAsRead
 	extends Pick<PendingRequest, "subject" | "choices"> {
 	readonly reply: RequestReply;
 }
@@ -47,17 +48,16 @@ export class OpenRequests<Held> {
 	}
 
 	/** The request whose `held` is so, if one is open. */
-	find(
-		which: (held: Held) => boolean,
-	): { readonly request: PendingRequest; readonly held: Held } | undefined {
+	find(which: (held: Held) => boolean): Omit<Open<Held>, "reply"> | undefined {
 		for (const { request, held } of this.open.values())
 			if (which(held)) return { request, held };
 		return undefined;
 	}
 
 	/**
-	 * What to write for `answer` to request `id`. An answer its card could not
-	 * have given is DevHub's own mistake, and throws.
+	 * What to write for `answer` to request `id`. One that is over by now (the
+	 * answer crossed another, or its CLI took it back) is refused in words; an
+	 * answer its card could not have given is DevHub's own mistake, and throws.
 	 */
 	answer(
 		id: RequestId,
@@ -65,7 +65,9 @@ export class OpenRequests<Held> {
 	): { readonly reply: JsonValue; readonly held: Held } {
 		const found = this.open.get(id);
 		if (found === undefined)
-			throw new Error(`request ${id} is not open, so it cannot be answered`);
+			throw new ConversationRefused(
+				"この依頼はもう開いていません。先に答えられたか、エージェントが取り下げています。答えは送っていません。",
+			);
 		const { request, reply, held } = found;
 		if (answer.kind === "answers") {
 			if (reply.answers === undefined)

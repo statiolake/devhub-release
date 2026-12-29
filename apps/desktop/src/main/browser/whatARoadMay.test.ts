@@ -12,9 +12,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { BrowserGrant } from "../../model/grants.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { AgentBrowser } from "./agentBrowser.js";
-import type { AuditedAct, AuditLog } from "./audit.js";
+import type { AuditedAct } from "./audit.js";
 import { browserCommand } from "./browserCommand.testKit.js";
-import { hostFor } from "./browserHost.testKit.js";
+import { hostFor, holding } from "./browserHost.testKit.js";
 import { FULL_SESSION } from "../../model/browserContainer.js";
 import { browser, type FakeContents } from "./containers.testKit.js";
 import { threadScriptPage } from "./scriptPage.testKit.js";
@@ -60,7 +60,7 @@ async function world(situation: keyof typeof SITUATIONS) {
 	const host = hostFor(makeTempDir("devhub-roads-"));
 	// What the pane draws is no part of this.
 	vi.spyOn(host, "publish").mockImplementation(() => undefined);
-	const { audit } = host as unknown as { audit: AuditLog };
+	const audit = host["audit"];
 	/** What was done, past what a road does to follow a page. */
 	const done: string[] = [];
 	const page = (contents: FakeContents) => {
@@ -144,7 +144,6 @@ async function world(situation: keyof typeof SITUATIONS) {
 		prepare: page,
 		touched: () => done.push("operated"),
 		full: {
-			name: "full",
 			cookies: {
 				get: () => {
 					done.push("cookies read");
@@ -168,10 +167,7 @@ async function world(situation: keyof typeof SITUATIONS) {
 			},
 		},
 	});
-	(host as unknown as { browsers: Map<string, unknown> }).browsers.set(
-		"w1",
-		impl,
-	);
+	holding(host, impl);
 	const tab = await (grants.includes("private")
 		? new AgentBrowser(impl, () => grants, {
 				id: anAgentId("a1"),

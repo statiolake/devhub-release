@@ -210,18 +210,18 @@ export class FakeHost implements ConversationHost {
 	 * DevHub's idle record as the host keeps it (`markIdle`): the offset, and
 	 * how many seconds ago it names. `elapse` ages it with the journal.
 	 */
-	idle: { offset: number; age: number } | undefined;
+	idle: { offset: number; ageSeconds: number } | undefined;
 	/** Each `markIdle`: the journal offset, and how long ago. */
 	readonly marks: { offset: number; ago: number }[] = [];
 
 	async lastActivity(): Promise<LastActivity> {
-		return { journalAge: this.age ?? 0, idle: this.idle };
+		return { journalAgeSeconds: this.age ?? 0, idle: this.idle };
 	}
 
 	async markIdle(offset: number, ago: number): Promise<void> {
 		await Promise.resolve();
 		this.marks.push({ offset, ago });
-		this.idle = { offset, age: ago };
+		this.idle = { offset, ageSeconds: ago };
 	}
 
 	/**
@@ -231,7 +231,10 @@ export class FakeHost implements ConversationHost {
 	elapse(seconds: number): void {
 		this.age = (this.age ?? 0) + seconds;
 		if (this.idle !== undefined)
-			this.idle = { ...this.idle, age: this.idle.age + seconds };
+			this.idle = {
+				...this.idle,
+				ageSeconds: this.idle.ageSeconds + seconds,
+			};
 	}
 
 	async keep(line: string, afterOffset: number, at: number): Promise<void> {
@@ -359,8 +362,9 @@ export class FakeMachine implements HostRuntime {
 			case "journalEnd":
 				return host.bytes.subarray(Number(args[0]) - 1);
 			case "lastActivity": {
-				const { journalAge, idle } = await host.lastActivity();
-				return `${String(journalAge)}\n${idle === undefined ? "" : `${String(idle.offset)} ${String(idle.age)}\n`}`;
+				const { journalAgeSeconds: journalAge, idle } =
+					await host.lastActivity();
+				return `${String(journalAge)}\n${idle === undefined ? "" : `${String(idle.offset)} ${String(idle.ageSeconds)}\n`}`;
 			}
 			case "markIdle":
 				await host.markIdle(Number(args[0]), Number(args[1]));

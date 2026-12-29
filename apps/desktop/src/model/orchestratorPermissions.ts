@@ -17,11 +17,11 @@
  * (driving the browser), so the classifier still judges each call, the grant
  * in hand.
  *
- * Nothing irreversible is ever granted (`permissionProblem`): deleting data
- * or branches, force-pushing, merges, releases and deploys that reach other
- * people, and messages to outside services stay the person's to confirm.
+ * Nothing irreversible is ever granted (`permissionProblem`): the acts of
+ * `irreversibleActs.ts` stay the person's to confirm.
  */
 
+import { IRREVERSIBLE, IRREVERSIBLE_WORDS } from "./irreversibleActs.js";
 import { withAdded } from "./injectedTexts.js";
 import { VERB_CARDS, type VerbCard } from "./verbCards.js";
 
@@ -38,23 +38,6 @@ export const DEFAULT_ORCHESTRATOR_PERMISSIONS: readonly string[] = [
           [unasked === true ? spelled.replace(/ --.*$/u, "") : unasked],
     ),
   ),
-];
-
-/**
- * Words that make an entry irreversible or outward-facing, which the grant
- * never carries whatever the person wrote.
- */
-export const IRREVERSIBLE_WORDS = [
-  "delete",
-  "remove",
-  "rm",
-  "force",
-  "push",
-  "merge",
-  "release",
-  "deploy",
-  "publish",
-  "send-external",
 ];
 
 /** An entry's words: how many spaces are between them says nothing. */
@@ -99,7 +82,7 @@ export function grantMessage(
 ): string | undefined {
   const granted = grantedPermissions(permissions);
   if (granted.length === 0) return undefined;
-  return `${GRANT_HEAD}([orchestrator] permissions) 次の devhub --tell の操作は、マスターに確認せずに必要なときに実行してよい: ${granted.join(" / ")}。取り返しのつかない操作 (データやブランチの削除、force-push、マージ・リリース・デプロイ、外部への連絡) は含まない: それらはエスカレーションで聞く。`;
+  return `${GRANT_HEAD}([orchestrator] permissions) 次の devhub --tell の操作は、マスターに確認せずに必要なときに実行してよい: ${granted.join(" / ")}。取り返しのつかない操作 (${IRREVERSIBLE.ja}) は含まない: それらはエスカレーションで聞く。`;
 }
 
 /** `text` with the grant after it (`withAdded`), unless it already has it. */

@@ -4,11 +4,12 @@
  * typed, and what it found.
  */
 
+import type { FilesOfTree } from "./treeFiles";
+import type { SettingValue } from "../../../model/settingLayers";
 import type { SearchKind } from "../../core/cmdline";
-import { matchCaseFor } from "../../core/search";
-import type { OptionRef, OptionValue } from "../../core/context";
+import type { OptionRef } from "../../core/context";
 import { wrapscan } from "../../core/options/search";
-import type { SearchCount } from "../../core/search";
+import { casedFor, type SearchCount } from "../../core/search";
 import type { LineContext, LineNote } from "../CommandLine";
 import { matchNote, searchLineContext } from "../lineSearch";
 import {
@@ -17,17 +18,12 @@ import {
   rowSearchCount,
   treeRows,
   type TreeSearch,
-  type TreeState,
 } from "./model";
-import type { TreeEditor } from "./tree";
 
 /** What the search line needs of the tree (`FileTree`). */
-interface LineOfTree {
-  state: TreeState;
-  readonly editor: TreeEditor;
+interface LineOfTree extends Pick<FilesOfTree, "state" | "editor" | "changed"> {
   /** The tree has the keys. */
   focus(): void;
-  changed(): void;
 }
 
 export class TreeSearchLine {
@@ -67,12 +63,11 @@ export class TreeSearchLine {
   /** `pattern` read as the Editor reads a search: its case and wrap options. */
   private searchOf(pattern: string, backwards: boolean): TreeSearch {
     const { options } = this.tree.editor.lineServices();
-    const option = <V extends OptionValue>(ref: OptionRef<V>) =>
+    const option = <V extends SettingValue>(ref: OptionRef<V>) =>
       options.getGlobal(ref.key) as V;
     return {
-      pattern,
+      ...casedFor({ option }, { pattern }),
       backwards,
-      matchCase: matchCaseFor({ option }, { pattern }),
       wrap: option(wrapscan),
     };
   }

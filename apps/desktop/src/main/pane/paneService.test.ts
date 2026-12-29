@@ -1,6 +1,6 @@
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { aPageId, anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
-import type { PageId } from "../../model/pageId.js";
+import { type PageId, pageId } from "../../model/pageId.js";
 import { describe, expect, it, vi } from "vitest";
 import { errorWire } from "../../model/failure.js";
 import type { PaneCaller } from "./paneCall.js";
@@ -160,7 +160,7 @@ describe("what is refused, saying why", () => {
 				aPageId("rperson03"),
 				"%3",
 				{ left: 0, top: 0, width: 160, height: 40 },
-				{ tab: 2 },
+				{ tab: 1 },
 			),
 		];
 		await service.runWords("pane", ["move", "focused", "--choose"], person);
@@ -168,7 +168,7 @@ describe("what is refused, saying why", () => {
 			{ label: expect.stringMatching(/^タブ 2: /), of: "terminal" },
 			{ label: "新しいタブ", english: "New Tab" },
 		]);
-		expect(panes.acts).toEqual(['move %1 {"tab":2}']);
+		expect(panes.acts).toEqual(['move %1 {"tab":1}']);
 		// The last row: a tab of its own.
 		const alone = setup(() => Promise.resolve(0));
 		await alone.service.runWords(
@@ -190,7 +190,7 @@ describe("what is refused, saying why", () => {
 		expect(panes.acts).toEqual([
 			"move-tab next",
 			"move-tab prev",
-			"move-tab 2",
+			"move-tab 1",
 		]);
 		await expect(
 			service.runWords("pane", ["tab", "move", "sideways"], person),
@@ -376,7 +376,7 @@ describe("a close its kind refuses", () => {
 				aPageId("rperson03"),
 				"%3",
 				{ left: 0, top: 0, width: 160, height: 40 },
-				{ tab: 2, tabActive: false, active: true },
+				{ tab: 1, tabActive: false, active: true },
 			),
 		];
 		panes.refusals.set("rperson02", running("vim"));
@@ -440,7 +440,7 @@ describe("a close its kind refuses", () => {
 		await vi.waitFor(() => expect(questions).toHaveLength(1));
 		await expect(close()).resolves.toMatchObject({ declined: true });
 		expect(questions).toHaveLength(1);
-		register.panesLeft(W, ["rperson02"], []);
+		register.panesLeft(W, [pageId("rperson02")], []);
 		await expect(first).resolves.toMatchObject({ declined: true });
 		expect(panes.acts).toEqual([]);
 	});
@@ -469,6 +469,21 @@ describe("a close its kind refuses", () => {
 				values: ["「%1」: 繰り返し「CI を見る」", "「%2」: 実行中の vim"],
 			},
 		]);
+	});
+
+	it("closes nothing over what came up while the question stood", async () => {
+		const { service, panes } = setup(() => {
+			panes.refusals.set("rperson01", running("make"));
+			return Promise.resolve(0);
+		});
+		panes.refusals.set("rperson02", running("vim"));
+		await expect(
+			service.runWords("pane", ["close", "rperson01", "--scope", "tab"], {
+				...person,
+				own: true,
+			}),
+		).rejects.toThrow(/make/u);
+		expect(panes.acts).toEqual([]);
 	});
 
 	it("offers the person to save first where that keeps everything: saved, then closed unforced; one not saved closes nothing", async () => {
@@ -589,7 +604,7 @@ describe("pane broadcast", () => {
 			person,
 		);
 		expect(off.message).toBe("タブ 1 のブロードキャストをオフにしました。");
-		expect(panes.acts).toEqual(["broadcast screen toggle", "broadcast 1 off"]);
+		expect(panes.acts).toEqual(["broadcast screen toggle", "broadcast 0 off"]);
 		expect(questions).toEqual([]);
 	});
 
@@ -599,6 +614,25 @@ describe("pane broadcast", () => {
 			service.runWords("pane", ["broadcast", "on"], agent),
 		).rejects.toThrow(/マスターは許しませんでした/u);
 		expect(questions).toHaveLength(1);
+		expect(panes.acts).toEqual([]);
+	});
+
+	it("is not turned on for the tab the person went to while they were asked about another", async () => {
+		const { service, panes } = setup((_question) => {
+			panes.panes = [
+				...panes.panes!.map((one) => ({ ...one, tabActive: false })),
+				pane(
+					aPageId("rperson03"),
+					"%3",
+					{ left: 0, top: 0, width: 80, height: 40 },
+					{ tab: 1, active: true },
+				),
+			];
+			return Promise.resolve(0);
+		});
+		await expect(
+			service.runWords("pane", ["broadcast", "on"], agent),
+		).rejects.toThrow(/返事を待っている間に変わったため、何もしていません/u);
 		expect(panes.acts).toEqual([]);
 	});
 

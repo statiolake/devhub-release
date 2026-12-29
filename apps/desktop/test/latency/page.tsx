@@ -60,16 +60,21 @@ const stats = {
   monaco: [] as number[],
   events: 0,
   commits: 0,
+  /** The answers each conversation has streamed to their end. */
+  answered: [] as number[],
   streaming: false,
-  /** The document thread's long tasks while streaming, in ms. */
-  longTasks: [] as number[],
+  /** The document thread's long tasks while streaming: when each began, by the clock both processes read, and its length, in ms. */
+  longTasks: [] as { readonly at: number; readonly ms: number }[],
 };
 new PerformanceObserver((list) => {
   if (!stats.streaming) return;
   for (const entry of list.getEntries())
-    stats.longTasks.push(Math.round(entry.duration));
+    stats.longTasks.push({
+      at: performance.timeOrigin + entry.startTime,
+      ms: entry.duration,
+    });
 }).observe({ type: "longtask" });
-(window as unknown as { latency: unknown }).latency = {
+const latency = {
   stats,
   stream: (on: boolean) => {
     stats.streaming = on;
@@ -86,7 +91,8 @@ new PerformanceObserver((list) => {
   }),
 };
 const failures: string[] = [];
-(window as unknown as { failures: string[] }).failures = failures;
+// What `latency.mjs` reads off the page.
+Object.assign(window, { latency, failures });
 window.addEventListener("error", (event) => {
   failures.push(String(event.error?.stack ?? event.message));
 });
@@ -146,6 +152,7 @@ function Conversation({ index }: { readonly index: number }) {
       const events: ConversationEvent[] = stream.next();
       for (const event of events) fold.apply(event);
       stats.events += events.length;
+      stats.answered[index] = stream.answered;
       frame ??= requestAnimationFrame(() => {
         frame = undefined;
         stats.commits += 1;

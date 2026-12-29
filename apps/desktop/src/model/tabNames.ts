@@ -17,6 +17,7 @@
  */
 
 import { hasLetter } from "./letters.js";
+import { sharedEnds } from "./lineDiff.js";
 import type { PageId } from "./pageId.js";
 import { type LayoutTab, panesOfTab } from "./layoutShape.js";
 
@@ -35,7 +36,20 @@ export function tabName(
 }
 
 /** A tab by its place in the row, `index` from 0. */
-export const tabPlace = (index: number) => `タブ ${String(index + 1)}`;
+export const tabPlace = (index: number) => `タブ ${String(tabNumber(index))}`;
+
+/** The place of a tab there is none of yet, for what is to open or move there. */
+export const NEW_TAB_PLACE = "新しいタブ";
+
+/** The tab an act is on: `index`, or with none the one on screen. */
+export const actedTab = (index: number | undefined): string =>
+  index === undefined ? "画面のタブ" : tabPlace(index);
+
+/** A tab as a command line names it, by its index: 1 is the first. */
+export const tabNumber = (index: number): number => index + 1;
+
+/** The index of the tab a command line names by its number. */
+export const tabTyped = (number: unknown): number => Number(number) - 1;
 
 /** The same in words: a tab with no name yet is called by its place, `index` from 0. */
 export function tabTitle(
@@ -71,8 +85,7 @@ function wordStart(text: string, at: number): number {
 
 /** Where `name` parts from `other`, at the start of a word; its last word where it does not. */
 function partsAt(name: string, other: string): number {
-  let at = 0;
-  while (at < name.length && name[at] === other[at]) at++;
+  let at = sharedEnds(name, other).head;
   if (at < name.length) return wordStart(name, at);
   // `other` goes on where it ends: its last word tells it.
   while (at > 0 && !hasLetter(name[at - 1]!)) at--;

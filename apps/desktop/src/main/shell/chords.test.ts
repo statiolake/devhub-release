@@ -3,7 +3,7 @@ import type { ContainerAttachment } from "../../model/container.js";
 import type { NavigationContext } from "../../model/navigationContext.js";
 import type { OrchestratorView } from "../../model/orchestratorView.js";
 import { OWN_SESSION_KEY, PARENT_KEY } from "../../model/ownSessions.js";
-import { groundOf, aKeyStroke } from "./chords.testKit.js";
+import { groundOf, readPressed } from "./chords.testKit.js";
 import { workspaceLocation } from "../../model/location.js";
 import {
 	AgentProfile,
@@ -27,8 +27,9 @@ import {
 } from "../../model/agents.testKit.js";
 import { COMMANDS, type CommandId } from "../../model/commands.js";
 import { MainKeymap } from "../../model/keybindings.js";
-import { readKey } from "../../model/vimKeys.js";
-import { resolveChord, type CommandGround, type KeyStroke } from "./chords.js";
+import { resolveChord, type CommandGround } from "./chords.js";
+import { aKeyInput } from "../../model/vimKeys.testKit.js";
+import type { KeyInput } from "../../model/vimKeys.js";
 import { wireOf, scratchModel } from "../../model/workspaces.testKit.js";
 import type { AppSnapshotWire } from "../../ipc/appShell.js";
 import { sidebarWorkspaces } from "../../model/sidebarOrder.js";
@@ -1041,19 +1042,8 @@ describe("the commands that need nothing at all", () => {
  * What a key pressed after the prefix (`<D-q>`) runs in DevHub's default
  * table, read as main's layer reads it (`keyboard.ts` `routedKeyOf`).
  */
-function afterPrefix(stroke: KeyStroke): string | undefined {
-	const read = readKey(
-		{
-			key: stroke.key ?? "",
-			code: stroke.code,
-			ctrlKey: stroke.control,
-			altKey: stroke.option,
-			metaKey: stroke.command,
-			shiftKey: stroke.shift,
-		},
-		false,
-		{ base: () => undefined },
-	);
+function afterPrefix(pressed: KeyInput): string | undefined {
+	const read = readPressed(pressed);
 	if (read.kind !== "key") return undefined;
 	const found = new MainKeymap([], "mac").lookup(["<D-q>", read.key], "shell");
 	return found.kind === "binding" ? found.binding.command : undefined;
@@ -1063,17 +1053,9 @@ describe("the default table", () => {
 	function press(
 		key: string,
 		code: string,
-		modifiers: Partial<Omit<KeyStroke, "key" | "code">> = {},
+		modifiers: Partial<Omit<KeyInput, "key" | "code">> = {},
 	) {
-		const flags = {
-			command: false,
-			shift: false,
-			option: false,
-			control: false,
-			isAutoRepeat: false,
-			...modifiers,
-		};
-		return afterPrefix({ key, code, ...flags });
+		return afterPrefix(aKeyInput({ key, code, ...modifiers }));
 	}
 
 	it("reaches the picker by the finder key", () => {
@@ -1085,24 +1067,24 @@ describe("the default table", () => {
 		// choose; the Sidebar is reached from the command line.
 		expect(press("s", "KeyS")).toBe("pane");
 		expect(press("v", "KeyV")).toBe("pane");
-		expect(press("v", "KeyV", { command: true })).toBeUndefined();
-		expect(press("t", "KeyT", { command: true })).toBe("browser_take_over");
-		expect(press("S", "KeyS", { shift: true })).toBe("pane");
+		expect(press("v", "KeyV", { metaKey: true })).toBeUndefined();
+		expect(press("t", "KeyT", { metaKey: true })).toBe("browser_take_over");
+		expect(press("S", "KeyS", { shiftKey: true })).toBe("pane");
 		// The bare arrows resize the pane; Alt+arrows move rows.
 		expect(press("ArrowLeft", "ArrowLeft")).toBe("pane");
 		expect(press("ArrowUp", "ArrowUp")).toBe("pane");
-		expect(press("ArrowUp", "ArrowUp", { option: true })).toBe("move_entry_up");
+		expect(press("ArrowUp", "ArrowUp", { altKey: true })).toBe("move_entry_up");
 		expect(press("b", "KeyB")).toBe("toggle_sidebar");
 		expect(press("u", "KeyU")).toBe("mark_agent_unread");
-		expect(press("D", "KeyD", { shift: true })).toBe("dismiss_alert");
+		expect(press("D", "KeyD", { shiftKey: true })).toBe("dismiss_alert");
 		expect(press("d", "KeyD")).toBe("detach_page");
-		expect(press("m", "KeyM", { command: true })).toBe(
+		expect(press("m", "KeyM", { metaKey: true })).toBe(
 			"open_notification_history",
 		);
 		// One command, one key: the old ones are not bound beside the new.
 		expect(press("[", "BracketLeft")).toBe("terminal_scroll_mode");
 		expect(press("m", "KeyM")).toBe("pane");
-		expect(press("M", "KeyM", { shift: true })).toBe(
+		expect(press("M", "KeyM", { shiftKey: true })).toBe(
 			"toggle_workspace_managed",
 		);
 	});
@@ -1144,10 +1126,10 @@ describe("the default table", () => {
 	});
 
 	it("keeps the case rule: lower acts inside, upper reaches further", () => {
-		expect(press("A", "KeyA", { shift: true })).toBe("add_agent");
+		expect(press("A", "KeyA", { shiftKey: true })).toBe("add_agent");
 		expect(press("a", "KeyA")).toBe("send_agent_action");
 		expect(press("e", "KeyE")).toBe("focus_editor");
-		expect(press("W", "KeyW", { shift: true })).toBe("close_workspace");
+		expect(press("W", "KeyW", { shiftKey: true })).toBe("close_workspace");
 		// Unshifted `w` chooses a pane: closing a workspace is not a key you
 		// can hit by missing Shift.
 		expect(press("w", "KeyW")).toBe("pane");
@@ -1155,37 +1137,37 @@ describe("the default table", () => {
 
 	it("renames on r, and keeps settings on the shifted comma", () => {
 		expect(press("r", "KeyR")).toBe("rename_selection");
-		expect(press("<", "Comma", { shift: true })).toBe("open_settings");
+		expect(press("<", "Comma", { shiftKey: true })).toBe("open_settings");
 	});
 
 	it("no longer claims the workbench's terminal key", () => {
 		expect(press("t", "KeyT")).toBeUndefined();
-		expect(press("j", "KeyJ", { control: true })).toBeUndefined();
+		expect(press("j", "KeyJ", { ctrlKey: true })).toBeUndefined();
 	});
 
 	it("gives the three cycles three different keys", () => {
-		expect(press(")", "Digit0", { shift: true })).toBe("next_workspace");
-		expect(press("(", "Digit9", { shift: true })).toBe("previous_workspace");
-		expect(press("]", "BracketRight", { command: true })).toBe("next_agent");
+		expect(press(")", "Digit0", { shiftKey: true })).toBe("next_workspace");
+		expect(press("(", "Digit9", { shiftKey: true })).toBe("previous_workspace");
+		expect(press("]", "BracketRight", { metaKey: true })).toBe("next_agent");
 		expect(press("n", "KeyN")).toBe("next_tab");
-		expect(press("n", "KeyN", { command: true })).toBe("next_tab");
+		expect(press("n", "KeyN", { metaKey: true })).toBe("next_tab");
 		// The shifted letters move the tab; Control with the letter is free.
-		expect(press("N", "KeyN", { shift: true })).toBe("pane");
-		expect(press("n", "KeyN", { control: true })).toBeUndefined();
+		expect(press("N", "KeyN", { shiftKey: true })).toBe("pane");
+		expect(press("n", "KeyN", { ctrlKey: true })).toBeUndefined();
 	});
 
 	it("puts the unread narrowing on Shift, over the same brackets", () => {
-		expect(press("}", "BracketRight", { shift: true })).toBe(
+		expect(press("}", "BracketRight", { shiftKey: true })).toBe(
 			"next_unread_agent",
 		);
-		expect(press("{", "BracketLeft", { shift: true })).toBe(
+		expect(press("{", "BracketLeft", { shiftKey: true })).toBe(
 			"previous_unread_agent",
 		);
 	});
 
 	it("reaches the Agent cycle with Command held, and only so", () => {
-		expect(press("]", "BracketRight", { command: true })).toBe("next_agent");
-		expect(press("[", "BracketLeft", { command: true })).toBe("previous_agent");
+		expect(press("]", "BracketRight", { metaKey: true })).toBe("next_agent");
+		expect(press("[", "BracketLeft", { metaKey: true })).toBe("previous_agent");
 		expect(press("]", "BracketRight")).toBeUndefined();
 	});
 
@@ -1199,19 +1181,21 @@ describe("the default table", () => {
 
 	it("matches the character, so a JIS keyboard reaches the same commands", () => {
 		// The same two characters, from the keys a JIS keyboard makes them with.
-		expect(press("{", "BracketRight", { shift: true })).toBe(
+		expect(press("{", "BracketRight", { shiftKey: true })).toBe(
 			"previous_unread_agent",
 		);
-		expect(press("}", "Backslash", { shift: true })).toBe("next_unread_agent");
-		expect(press("[", "BracketRight", { command: true })).toBe(
+		expect(press("}", "Backslash", { shiftKey: true })).toBe(
+			"next_unread_agent",
+		);
+		expect(press("[", "BracketRight", { metaKey: true })).toBe(
 			"previous_agent",
 		);
-		expect(press("]", "Backslash", { command: true })).toBe("next_agent");
+		expect(press("]", "Backslash", { metaKey: true })).toBe("next_agent");
 		// `)` is Shift+9 there and Shift+0 on a US keyboard: one stroke.
-		expect(press(")", "Digit9", { shift: true })).toBe("next_workspace");
+		expect(press(")", "Digit9", { shiftKey: true })).toBe("next_workspace");
 		// And the key a US keyboard would have read as `{` is `@` there, which
 		// is no chord at all rather than the wrong one.
-		expect(press("@", "BracketLeft", { shift: true })).toBeUndefined();
+		expect(press("@", "BracketLeft", { shiftKey: true })).toBeUndefined();
 	});
 });
 
@@ -1431,7 +1415,7 @@ describe("moving the row that is selected", () => {
 		// layout for the two to differ under: a US and a JIS keyboard both report
 		// `ArrowUp`.
 		const press = (key: string) =>
-			afterPrefix(aKeyStroke({ key, code: key, command: false, option: true }));
+			afterPrefix(aKeyInput({ key, code: key, altKey: true }));
 		expect(press("ArrowUp")).toBe("move_entry_up");
 		expect(press("ArrowDown")).toBe("move_entry_down");
 	});
@@ -1615,13 +1599,13 @@ describe("reopening what was closed", () => {
 	});
 
 	it("is Cmd+Q Cmd+Shift+T", () => {
-		const stroke: KeyStroke = aKeyStroke({
+		const pressed = aKeyInput({
 			key: "T",
 			code: "KeyT",
-			command: true,
-			shift: true,
+			metaKey: true,
+			shiftKey: true,
 		});
-		expect(afterPrefix(stroke)).toBe("reopen_closed");
+		expect(afterPrefix(pressed)).toBe("reopen_closed");
 	});
 });
 

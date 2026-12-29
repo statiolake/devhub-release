@@ -10,7 +10,11 @@ import {
 	HOST_NOT_REPLACED_ADVICE,
 	hostNotReplacedSummary,
 } from "../../model/agentFailureWords.js";
-import type { AppCoordinator, EffectOf } from "../../model/coordinator.js";
+import type {
+	AppCoordinator,
+	EffectOf,
+	AgentRoundKind,
+} from "../../model/coordinator.js";
 import type { AgentReconciliation } from "../../model/agent.js";
 import type { AgentLaunchResult, OperationToken } from "../../model/intents.js";
 import {
@@ -85,13 +89,8 @@ export class AgentEffects {
 	 * down with it, and the request reads it as the profile's failure.
 	 */
 	resolveProfile(effect: EffectOf<"resolve_agent_profile">): void {
-		const { token, workspaceId, profileId, extraArgs, resume, model } = effect;
-		const configured = this.#ports.profiles.forLaunch(
-			profileId,
-			extraArgs,
-			resume,
-			model,
-		);
+		const { token, workspaceId, profileId, ask } = effect;
+		const configured = this.#ports.profiles.forLaunch(profileId, ask);
 		this.#ports.operations.accept({
 			type: "profile_resolution_completed",
 			token,
@@ -261,9 +260,7 @@ export class AgentEffects {
 		});
 	}
 
-	async reconcile(
-		effect: EffectOf<"reconcile_agent" | "reconcile_agents">,
-	): Promise<void> {
+	async reconcile(effect: EffectOf<AgentRoundKind>): Promise<void> {
 		const { token } = effect;
 		const agentId =
 			effect.kind === "reconcile_agent" ? effect.agentId : undefined;

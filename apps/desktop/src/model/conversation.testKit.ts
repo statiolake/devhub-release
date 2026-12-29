@@ -30,13 +30,14 @@ import {
   applyEvent,
   TranscriptInvariantError,
 } from "./transcriptFold.js";
+import type { PermissionAsk, QuestionAsk } from "./conversationReadings.js";
 import { expect } from "vitest";
 
-export const READY: ConversationEvent = {
+export const READY: Extract<ConversationEvent, { type: "state" }> = {
   type: "state",
   state: { phase: "ready", turn: "none" },
 };
-export const RUNNING: ConversationEvent = {
+export const RUNNING: Extract<ConversationEvent, { type: "state" }> = {
   type: "state",
   state: { phase: "ready", turn: "running" },
 };
@@ -87,7 +88,7 @@ export function tool(
       id: entryId(id),
       parent: parent === null ? null : entryId(parent),
       tool: "Bash",
-      title: "Bash: pwd",
+      title: { verb: "Bash", target: "pwd" },
       input: { command: "pwd" },
       status: "running",
       ...fields,
@@ -227,7 +228,7 @@ export const aToolEntry = (
   kind: "tool",
   parent: null,
   tool: "Bash",
-  title: "npm test",
+  title: { target: "npm test" },
   input: {},
   status: "running",
   output: undefined,
@@ -265,6 +266,28 @@ export const anAssistantEntry = (
   ...over,
 });
 
+/** What the person's side said, for a test that tells entries apart by their words. */
+export const theySaid = (
+  text: string,
+  over: Partial<UserEntry> = {},
+): UserEntry => aUserEntry({ id: entryId(`u:${text}`), text, ...over });
+
+/** What an Agent said in one piece, for a test that tells entries apart by their words. */
+export const agentSaid = (
+  markdown: string,
+  over: Partial<AssistantEntry> = {},
+): AssistantEntry =>
+  anAssistantEntry({
+    id: entryId(`a:${markdown}`),
+    blocks: [{ kind: "text", markdown }],
+    ...over,
+  });
+
+/** The end of a turn, as it came out. */
+export const turnOver = (
+  outcome: TurnEndEntry["outcome"] = "completed",
+): TurnEndEntry => aTurnEndEntry({ id: entryId(`end:${outcome}`), outcome });
+
 /** A whole `PendingRequest`: a test names what its case is about. */
 export const aPendingRequest = (
   over: Pick<PendingRequest, "id" | "subject"> & Partial<PendingRequest>,
@@ -282,6 +305,29 @@ export const aRequestChoice = (
   label: "Allow once",
   tone: "allow",
   takesText: false,
+  ...over,
+});
+
+/** The two choices a permission prompt has at the least. */
+export const ALLOW_DENY: readonly RequestChoice[] = [
+  aRequestChoice(),
+  { id: "deny", label: "Deny", tone: "deny", takesText: true },
+];
+
+/** A whole `PermissionAsk`: a test names what its case is about. */
+export const aPermissionAsk = (
+  over: Partial<PermissionAsk> = {},
+): PermissionAsk => ({
+  request: requestId("r1"),
+  what: "rm -rf build",
+  choices: ALLOW_DENY,
+  ...over,
+});
+
+/** A whole `QuestionAsk`: a test names what its case is about. */
+export const aQuestionAsk = (over: Partial<QuestionAsk> = {}): QuestionAsk => ({
+  request: requestId("q1"),
+  questions: [aQuestion()],
   ...over,
 });
 
@@ -365,3 +411,15 @@ export const aSubagentInfo = (
   takesMessages: false,
   ...over,
 });
+
+/** The start of a one-pixel PNG, in base64: enough to be told as one. */
+export const PNG_START =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk";
+
+/** A picture put in a message, by its file's name. */
+export const aPicture = (label = "shot.png") =>
+  ({
+    mediaType: "image/png",
+    source: { kind: "data", base64: PNG_START },
+    label,
+  }) as const;

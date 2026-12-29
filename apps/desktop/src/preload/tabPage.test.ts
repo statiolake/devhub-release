@@ -9,6 +9,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PROMPT_WORLD_ID, PROMPT_WORLD_NAME } from "../ipc/tabPage.js";
+import { wrong } from "../model/fake.testKit.js";
 
 type Prompt = (message: string, defaultText: string) => string | null;
 
@@ -117,7 +118,7 @@ describe("a browser tab's preload", () => {
 		chromium.mockReturnValue(null);
 		expect(pagePrompt("Name?")).toBeNull();
 		// Whatever comes back that is not a string is no answer.
-		chromium.mockReturnValue({ not: "a string" } as unknown as string);
+		chromium.mockReturnValue(wrong({ not: "a string" }));
 		expect(pagePrompt("Name?")).toBeNull();
 	});
 

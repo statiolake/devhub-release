@@ -69,7 +69,7 @@ export const LANES: readonly LaneSpec[] = [
 	{
 		id: "progress",
 		title: TASK_STATE_DISPLAY_WORDS.processing,
-		hint: "タスクが進行中、またはエージェントが作業中。",
+		hint: `タスクが${TASK_STATE_DISPLAY_WORDS.processing}、またはエージェントが作業中。`,
 	},
 	{
 		id: "waiting",
@@ -78,23 +78,16 @@ export const LANES: readonly LaneSpec[] = [
 	},
 ];
 
-export type OrchestratorItem =
-	| {
-			readonly kind: "helper";
-			/** `agent:<id>`: the item's identity across lanes and commits. */
-			readonly key: string;
-			readonly agent: AgentWire;
-			/** The Orchestrator row's Workspace, which the helper runs in. */
-			readonly workspace: WorkspaceWire;
-			readonly lane: LaneId;
-	  }
-	| {
-			readonly kind: "workspace";
-			/** `workspace:<id>`. */
-			readonly key: string;
-			readonly workspace: WorkspaceWire;
-			readonly lane: LaneId;
-	  };
+export type OrchestratorItem = {
+	/** Its identity across lanes and commits: `agent:<id>`, `workspace:<id>`. */
+	readonly key: string;
+	/** Itself; a helper's, the Orchestrator row's, which it runs in. */
+	readonly workspace: WorkspaceWire;
+	readonly lane: LaneId;
+} & (
+	| { readonly kind: "helper"; readonly agent: AgentWire }
+	| { readonly kind: "workspace" }
+);
 
 /** What of the board the lanes are read off: no delivery, no GitHub. */
 export type LaneBoard = Pick<

@@ -20,7 +20,7 @@ export type TreeEntry = Omit<
 
 export interface TreeModelOptions extends RowModelOptions {
   /** `tree` (folders, single-child ones folded to one row as `src/main`) or `paths` (flat rows, each its whole path). */
-  readonly mode?: "tree" | "paths";
+  readonly mode?: TreeModel["mode"];
 }
 
 /**
@@ -48,7 +48,7 @@ interface Node {
 export function treeModel(options: TreeModelOptions): TreeModel {
   const state = new Map<string, boolean>();
   const drawn = new Rows(options);
-  let mode: "tree" | "paths" = options.mode ?? "tree";
+  let mode: TreeModel["mode"] = options.mode ?? "tree";
   let entries: readonly TreeEntry[] = [];
   let folders: readonly string[] = [];
 

@@ -1,3 +1,4 @@
+import { linesSelected } from "../../model/editorFileAt";
 import { describe, expect, it } from "vitest";
 import { linkSpans, pathOfHref } from "./textLinks";
 
@@ -116,17 +117,17 @@ describe("linkSpans: paths", () => {
       {
         text: "a.ts:12",
         path: "a.ts",
-        range: { kind: "line", line: 12, column: 1 },
+        range: { line: 12, column: 1 },
       },
       {
         text: "b.ts:12:5",
         path: "b.ts",
-        range: { kind: "line", line: 12, column: 5 },
+        range: { line: 12, column: 5 },
       },
       {
         text: "c.ts:12-20",
         path: "c.ts",
-        range: { kind: "lines", from: 12, to: 20 },
+        range: linesSelected(12, 20),
       },
     ]);
   });
@@ -136,12 +137,12 @@ describe("linkSpans: paths", () => {
       {
         text: "src/a.ts#L12",
         path: "src/a.ts",
-        range: { kind: "line", line: 12, column: 1 },
+        range: { line: 12, column: 1 },
       },
       {
         text: "src/b.ts#L12-L20",
         path: "src/b.ts",
-        range: { kind: "lines", from: 12, to: 20 },
+        range: linesSelected(12, 20),
       },
     ]);
   });
@@ -227,7 +228,7 @@ describe("linkSpans: paths", () => {
       {
         text: "b.ts:20-12",
         path: "b.ts",
-        range: { kind: "line", line: 20, column: 1 },
+        range: { line: 20, column: 1 },
       },
     ]);
   });
@@ -241,15 +242,15 @@ describe("pathOfHref", () => {
     });
     expect(pathOfHref("/abs/a.ts:12")).toEqual({
       path: "/abs/a.ts",
-      range: { kind: "line", line: 12, column: 1 },
+      range: { line: 12, column: 1 },
     });
     expect(pathOfHref("a.ts#L3-L5")).toEqual({
       path: "a.ts",
-      range: { kind: "lines", from: 3, to: 5 },
+      range: linesSelected(3, 5),
     });
     expect(pathOfHref("file:///abs/my%20file.ts#L2")).toEqual({
       path: "/abs/my file.ts",
-      range: { kind: "line", line: 2, column: 1 },
+      range: { line: 2, column: 1 },
     });
     expect(pathOfHref("README")).toEqual({ path: "README", range: undefined });
   });

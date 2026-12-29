@@ -26,6 +26,7 @@
  *   one undo step.
  */
 
+import type { BufferId } from "../core/types";
 import type {
   EditorBackupWire,
   EditorHotExitBufferWire,
@@ -40,12 +41,17 @@ import {
   ok,
   withBuffer,
   type BufferEntry,
-  type BufferNumber,
   type SessionEffect,
   type Session,
   type SessionStep,
 } from "../session/model";
-import { externalChange, type FileState } from "./files";
+import {
+  bufferText,
+  externalChange,
+  NO_FILE,
+  type FileState,
+  type ExternalAction,
+} from "./files";
 
 /**
  * The session with every kept buffer in it and loaded, and which buffer
@@ -56,10 +62,10 @@ export function placeHotExit(
   records: readonly EditorHotExitBufferWire[],
 ): {
   readonly step: SessionStep;
-  readonly placed: ReadonlyMap<BufferNumber, EditorHotExitBufferWire>;
+  readonly placed: ReadonlyMap<BufferId, EditorHotExitBufferWire>;
 } {
   const effects: SessionEffect[] = [];
-  const placed = new Map<BufferNumber, EditorHotExitBufferWire>();
+  const placed = new Map<BufferId, EditorHotExitBufferWire>();
   let s = session;
   for (const kept of records) {
     let record = kept;
@@ -91,7 +97,7 @@ export function placeHotExit(
 function sameBuffer(
   session: Session,
   record: EditorHotExitBufferWire,
-): BufferNumber | undefined {
+): BufferId | undefined {
   const entry = session.buffers.get(record.number);
   if (
     entry !== undefined &&
@@ -106,12 +112,12 @@ function sameBuffer(
 
 /** How a kept file buffer comes back, given the disk now. */
 export type RestoreAction =
+  /** The disk has the kept text already (it was written as the page went, by `:w | restart` or a quit): saved. */
+  | { readonly kind: "written"; readonly hash: string }
   /** The disk is the version it was read at: that is its saved text, the kept text one undo step on. */
   | { readonly kind: "onBase"; readonly saved: string }
-  /** The disk changed meanwhile (W12): the kept text, flagged. */
-  | { readonly kind: "conflict"; readonly diskHash: string }
-  /** The file is gone (E211): the kept text, not on disk. */
-  | { readonly kind: "deleted" }
+  /** The disk changed meanwhile (W12): the kept text, flagged; or the file is gone (E211): the kept text, not on disk. */
+  | Extract<ExternalAction, { readonly kind: "conflict" | "deleted" }>
   /**
    * The disk could not be read (its machine does not answer): the kept text,
    * modified, at its base. Whether the file changed is told once it can be
@@ -125,8 +131,16 @@ export function restoreFile(
   read: EditorFileReadWire,
 ): RestoreAction {
   if (read.kind === "refused" && read.failed) return { kind: "unread" };
+  if (
+    read.kind === "text" &&
+    read.hash !== record.base &&
+    read.encoding === record.encoding &&
+    read.bom === record.bom &&
+    bufferText(read.text).text === record.text
+  )
+    return { kind: "written", hash: read.hash };
   const file: FileState = {
-    status: "ready",
+    status: { kind: "ready" },
     base: record.base,
     encoding: record.encoding,
     bom: record.bom,
@@ -145,9 +159,8 @@ export function restoreFile(
       // nor now.
       return { kind: "onBase", saved: read.kind === "text" ? read.text : "" };
     case "conflict":
-      return { kind: "conflict", diskHash: action.diskHash };
     case "deleted":
-      return { kind: "deleted" };
+      return action;
     case "settled":
     case "reload":
       throw new Error(
@@ -163,7 +176,7 @@ export function restoreFile(
 export function hotExitBackup(
   entry: BufferEntry,
   chunks: readonly string[],
-  file: Pick<FileState, "base" | "encoding" | "bom"> | undefined,
+  file: Pick<FileState, "base" | "encoding" | "bom"> = NO_FILE,
   cursor: EditorHotExitBufferWire["cursor"],
 ): EditorBackupWire {
   if (!isWrittenKind(entry.kind))
@@ -175,9 +188,9 @@ export function hotExitBackup(
     kind: entry.kind,
     ...(entry.file === undefined ? {} : { file: entry.file }),
     chunks,
-    base: file?.base ?? null,
-    bom: file?.bom ?? false,
-    encoding: file?.encoding ?? "utf-8",
+    base: file.base,
+    bom: file.bom,
+    encoding: file.encoding,
     cursor,
   };
 }
@@ -185,7 +198,7 @@ export function hotExitBackup(
 /** A kept record, as the backup of buffer `number` (a record placed in another buffer than its own). */
 export function keptBackup(
   record: EditorHotExitBufferWire,
-  number: BufferNumber,
+  number: BufferId,
 ): EditorBackupWire {
   const { text, ...rest } = record;
   return { ...rest, number, chunks: [text] };

@@ -170,12 +170,18 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 	it("is Claude's record of the process under the Agent's pane, each pane its own", async () => {
 		const first = await pane(await fakeClaude("s-first"));
 		const second = await pane(await fakeClaude("s-second"));
-		expect(await terminalSession(fakeRuntime(dir), CLAUDE, first)).toBe(
-			"s-first",
-		);
-		expect(await terminalSession(fakeRuntime(dir), CLAUDE, second)).toBe(
-			"s-second",
-		);
+		expect(
+			await terminalSession(
+				{ runtime: fakeRuntime(dir), profile: CLAUDE },
+				first,
+			),
+		).toBe("s-first");
+		expect(
+			await terminalSession(
+				{ runtime: fakeRuntime(dir), profile: CLAUDE },
+				second,
+			),
+		).toBe("s-second");
 	});
 
 	// A case seen in use: Claude went on in a new session (after a compaction)
@@ -200,14 +206,20 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 			join(sessions, record!),
 			JSON.stringify({ ...kept, sessionId: "s-continued" }),
 		);
-		expect(await terminalSession(fakeRuntime(dir), CLAUDE, running)).toBe(
-			"s-continued",
-		);
+		expect(
+			await terminalSession(
+				{ runtime: fakeRuntime(dir), profile: CLAUDE },
+				running,
+			),
+		).toBe("s-continued");
 	});
 
 	it("is refused, saying where DevHub looked and why there may be nothing, when no process of the pane has Claude's record", async () => {
 		const quiet = await pane(': >"$READY"; exec sleep 30');
-		const refusal = terminalSession(fakeRuntime(dir), CLAUDE, quiet);
+		const refusal = terminalSession(
+			{ runtime: fakeRuntime(dir), profile: CLAUDE },
+			quiet,
+		);
 		await expect(refusal).rejects.toBeInstanceOf(SessionNotResumable);
 		await expect(refusal).rejects.toThrow(
 			/ペーン（pid \d+）のどのプロセスにも、.*sessions に Claude の記録がありません。.*ペーンで Claude がもう動いていないか、記録を残さない古いバージョンだと/u,
@@ -219,7 +231,9 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 			...fakeRuntime(dir),
 			exec: () => Promise.reject(new Refusal("terminal runtime timed out")),
 		} as Runtime;
-		expect(await drawnAs(terminalSession(runtime, CLAUDE, 1))).toMatchObject({
+		expect(
+			await drawnAs(terminalSession({ runtime, profile: CLAUDE }, 1)),
+		).toMatchObject({
 			code: "sessions_unreadable",
 			detail: expect.stringContaining(
 				"DevHub はターミナルのエージェントのペーン（pid 1）のプロセスを読めませんでした: terminal runtime timed out",
@@ -233,7 +247,12 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 			`mkdir -p '${sessions}'; printf '{"pid":%s}' $$ >'${sessions}'/$$.json; : >"$READY"; exec sleep 30`,
 		);
 		expect(
-			await drawnAs(terminalSession(fakeRuntime(dir), CLAUDE, running)),
+			await drawnAs(
+				terminalSession(
+					{ runtime: fakeRuntime(dir), profile: CLAUDE },
+					running,
+				),
+			),
 		).toMatchObject({
 			code: "sessions_unreadable",
 			detail: expect.stringMatching(/sessionId がありません$/) as string,
@@ -243,18 +262,24 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 	it("is the Codex thread the Agent's process holds open, each pane its own, never a subagent's", async () => {
 		const first = await pane(await fakeCodex("t-first", "t-helper"));
 		const second = await pane(await fakeCodex("t-second"));
-		expect(await terminalSession(fakeRuntime(dir), CODEX, first)).toBe(
-			"t-first",
-		);
-		expect(await terminalSession(fakeRuntime(dir), CODEX, second)).toBe(
-			"t-second",
-		);
+		expect(
+			await terminalSession(
+				{ runtime: fakeRuntime(dir), profile: CODEX },
+				first,
+			),
+		).toBe("t-first");
+		expect(
+			await terminalSession(
+				{ runtime: fakeRuntime(dir), profile: CODEX },
+				second,
+			),
+		).toBe("t-second");
 	});
 
 	it("is refused when the Agent's Codex holds no thread open yet", async () => {
 		const quiet = await pane(': >"$READY"; exec sleep 30');
 		await expect(
-			terminalSession(fakeRuntime(dir), CODEX, quiet),
+			terminalSession({ runtime: fakeRuntime(dir), profile: CODEX }, quiet),
 		).rejects.toThrow(/まだスレッドを開いていません/);
 	});
 
@@ -273,10 +298,18 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 			const first = await pane(await fakeCodex("t-first", "t-helper"));
 			const second = await pane(await fakeCodex("t-second"));
 			expect(
-				await terminalSession(fakeRuntime(dir), CODEX, first, "lsof"),
+				await terminalSession(
+					{ runtime: fakeRuntime(dir), profile: CODEX },
+					first,
+					"lsof",
+				),
 			).toBe("t-first");
 			expect(
-				await terminalSession(fakeRuntime(dir), CODEX, second, "lsof"),
+				await terminalSession(
+					{ runtime: fakeRuntime(dir), profile: CODEX },
+					second,
+					"lsof",
+				),
 			).toBe("t-second");
 		},
 	);
@@ -293,11 +326,18 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 			);
 			await zombieUnder(running);
 			expect(
-				await terminalSession(fakeRuntime(dir), CODEX, running, "lsof"),
+				await terminalSession(
+					{ runtime: fakeRuntime(dir), profile: CODEX },
+					running,
+					"lsof",
+				),
 			).toBe("t-past-zombie");
-			expect(await terminalSession(fakeRuntime(dir), CODEX, running)).toBe(
-				"t-past-zombie",
-			);
+			expect(
+				await terminalSession(
+					{ runtime: fakeRuntime(dir), profile: CODEX },
+					running,
+				),
+			).toBe("t-past-zombie");
 		},
 	);
 
@@ -307,9 +347,12 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 		const resumed = await pane(
 			await fakeCodex("t-from-gui", undefined, { source: "vscode" }),
 		);
-		expect(await terminalSession(fakeRuntime(dir), CODEX, resumed)).toBe(
-			"t-from-gui",
-		);
+		expect(
+			await terminalSession(
+				{ runtime: fakeRuntime(dir), profile: CODEX },
+				resumed,
+			),
+		).toBe("t-from-gui");
 	});
 
 	it("is the thread a rollout's name says while Codex is still writing its first line", async () => {
@@ -318,9 +361,12 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 				firstLine: '{"type":"session_meta","payload":{"id":"t-wr',
 			}),
 		);
-		expect(await terminalSession(fakeRuntime(dir), CODEX, writing)).toBe(
-			"t-writing",
-		);
+		expect(
+			await terminalSession(
+				{ runtime: fakeRuntime(dir), profile: CODEX },
+				writing,
+			),
+		).toBe("t-writing");
 	});
 
 	it("says what was in the pane when it has no thread", async () => {
@@ -329,7 +375,7 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 		// once the shell has exec'd it.
 		await commandIs(quiet, "sleep");
 		const refusal = await drawnAs(
-			terminalSession(fakeRuntime(dir), CODEX, quiet),
+			terminalSession({ runtime: fakeRuntime(dir), profile: CODEX }, quiet),
 		);
 		expect(refusal).toMatchObject({
 			code: "conversation_not_resumable",

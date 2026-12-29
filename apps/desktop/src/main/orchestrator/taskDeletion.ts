@@ -17,11 +17,13 @@
 import { taskTag, type TitledTask } from "../../model/orchestrationIds.js";
 import { type QuestionRow, CANCEL_ROW } from "../questions/questions.js";
 import {
-	countedWords,
 	LOOSE_COMMITS,
+	UNCOMMITTED,
+	UNPUSHED,
 	looseCommitsWords,
 } from "../../model/closeInspection.js";
-import { CHANGES, UNPUSHED, type WorktreeLeftovers } from "./taskWorktrees.js";
+import type { WorktreeLeftovers } from "./taskWorktrees.js";
+import { countedWords } from "../../model/amounts.js";
 
 export const NO_AGENTS_RUN = "動いているエージェントはありません。";
 
@@ -64,7 +66,9 @@ function worktreeLine(worktree: WorktreeLeftovers): string {
 		...(worktree.branch === undefined
 			? []
 			: [`ブランチ ${worktree.branch} は残す`]),
-		...(worktree.changed > 0 ? [countedWords(CHANGES, worktree.changed)] : []),
+		...(worktree.changed > 0
+			? [countedWords(UNCOMMITTED, worktree.changed)]
+			: []),
 		...(worktree.ahead > 0 ? [countedWords(UNPUSHED, worktree.ahead)] : []),
 		...(worktree.loose > 0
 			? [countedWords(LOOSE_COMMITS, worktree.loose)]
@@ -112,7 +116,7 @@ export function deletionConfirm(ask: DeletionAsk): DeletionConfirm {
 			"ワークツリーに作業が残っているので、このままでは削除できません。",
 			...(changed > 0
 				? [
-						`「${DISCARD_LABEL}」を選ぶと、${countedWords(CHANGES, changed)}が失われます。`,
+						`「${DISCARD_LABEL}」を選ぶと、${countedWords(UNCOMMITTED, changed)}が失われます。`,
 					]
 				: []),
 			...(ahead > 0

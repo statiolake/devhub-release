@@ -13,6 +13,7 @@ import { byName } from "../../model/nameOrder.js";
 import { withoutStop } from "../../model/cutText.js";
 import { programSaid } from "../../model/programSaid.js";
 import {
+	type GitHubFailure,
 	type GitHubApi,
 	type GitHubBudget,
 	type GitHubBudgets,
@@ -27,20 +28,9 @@ import {
 	NamedFailure,
 	withReason,
 } from "../../model/failure.js";
-import { type Reason, Refusal } from "../../model/refusal.js";
+import { type Reason } from "../../model/refusal.js";
 
 const LATER_AGAIN = "時間をおいて、もう一度試してください。";
-
-/** The token GitHub is asked with, or why there is none. */
-export type GitHubToken =
-	| { readonly token: string }
-	| { readonly problem: string };
-
-/** The token to ask with; a refusal that says why, where there is none. */
-export function tokenOf(answer: GitHubToken): string {
-	if ("problem" in answer) throw new Refusal(answer.problem);
-	return answer.token;
-}
 
 /**
  * A failure with words, never carrying the token: GitHub's own, or DevHub's
@@ -147,6 +137,14 @@ export function answeredWith(
 	);
 }
 
+/** Until when requests to `api` are held back now, where that is known: what its budget holds. */
+export function heldUntil(
+	api: GitHubApi,
+	now = Date.now(),
+): number | undefined {
+	return holdOn(budgets[api], now)?.until;
+}
+
 /**
  * One of GitHub's rate limits refused the request, or holds it back unsent:
  * `why` in the program's words, and until when, where GitHub said.
@@ -171,6 +169,8 @@ export function limitReached(
 
 /** Where GitHub's API is, and how long one request of it may take. */
 export const GITHUB_API = "https://api.github.com";
+/** The most one page of a list holds, REST's `per_page` and GraphQL's `first` alike. */
+export const GITHUB_PAGE = 100;
 export const GITHUB_TIMEOUT_MS = 20_000;
 
 const budgets: Record<GitHubApi, GitHubBudget> = {
@@ -234,6 +234,20 @@ export function parseRateHeaders(
 					},
 				}),
 	};
+}
+
+/**
+ * What a refusal that is no rate limit's is (`answeredWith`'s words): a 401,
+ * and a 403 GitHub gives no sentence for, are of the token.
+ */
+export function refusedWith(
+	status: number,
+	said: string | undefined,
+	where?: string,
+): GitHubUnavailable {
+	return status === 401 || (status === 403 && said === undefined)
+		? credentialsRefused(status)
+		: answeredWith(status, said, where);
 }
 
 /**
@@ -333,7 +347,7 @@ export function noteRateHeaders(
  */
 export function noteGitHubCall(
 	api: GitHubApi,
-	failure?: { readonly reason: Reason; readonly rateLimited: boolean },
+	failure?: GitHubFailure,
 	now = Date.now(),
 ): void {
 	budgets[api] = {

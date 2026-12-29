@@ -28,9 +28,13 @@ export function tokenCount(tokens: number): string {
   return `${String(Math.round(tokens / 100_000_000) / 10)}B`;
 }
 
-/** A size in bytes, in units of 1,024 × 1,024: `12 MB`, `12.3 MB`, and no decimal where it would be zero. */
+/**
+ * A size in bytes, in units of 1,024 × 1,024: `12 MB`, `12.3 MB`, and no
+ * decimal where it would be zero. Rounded up, so that what is over a limit
+ * never reads as the limit (10 MB and a little is `10.1 MB`).
+ */
 export function megabytes(bytes: number): string {
-  return `${String(Math.round((bytes / 1024 / 1024) * 10) / 10)} MB`;
+  return `${String(Math.ceil((bytes / 1024 / 1024) * 10) / 10)} MB`;
 }
 
 /** The language a figure's units are in: the person's, or an English line's for an Agent. */
@@ -85,7 +89,8 @@ export function limitLength(
   language: FigureLanguage = "ja",
 ): string {
   const seconds = Math.round(ms / 100) / 10;
-  const [minute, second] = language === "ja" ? [" 分", " 秒"] : [" min", " s"];
+  const [minute, second] =
+    language === "ja" ? [UNITS.ja.minute, UNITS.ja.second] : [" min", " s"];
   return seconds >= 60 && seconds % 60 === 0
     ? `${String(seconds / 60)}${minute}`
     : `${String(seconds)}${second}`;
@@ -115,4 +120,22 @@ export function formatBytes(bytes: number): string {
   const mb = bytes / 1024 ** 2;
   if (mb < 1024) return `${mb.toFixed(mb < 10 ? 1 : 0)} MB`;
   return `${(mb / 1024).toFixed(mb < 10 * 1024 ? 2 : 1)} GB`;
+}
+
+/** A place in a text, both counted from 1: `3 行目、7 列目`. */
+export function locationWords(at: {
+  readonly line: number;
+  readonly column: number;
+}): string {
+  return `${String(at.line)} 行目、${String(at.column)} 列目`;
+}
+
+/** So many of `what`: `未保存のファイル 3 件`. */
+export function countedWords(what: string, count: number): string {
+  return `${what} ${String(count)} 件`;
+}
+
+/** How often in a row something failed: `3 回続けて失敗しました`. */
+export function failedInARow(times: number): string {
+  return `${String(times)} 回続けて失敗しました`;
 }

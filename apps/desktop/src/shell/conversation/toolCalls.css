@@ -179,7 +179,6 @@
   text-spacing-trim: space-all;
   font-size: var(--text-small);
   line-height: var(--leading-code);
-  tab-size: 4;
 }
 
 /* One row per line: two line numbers, then the line, which wraps under
@@ -204,7 +203,7 @@
   white-space: pre-wrap;
 }
 
-.conversation-diff-line[data-line="add"] {
+.conversation-diff-line[data-line="added"] {
   background: color-mix(
     in srgb,
     var(--status-idle) var(--ink-tint),
@@ -212,7 +211,7 @@
   );
 }
 
-.conversation-diff-line[data-line="remove"] {
+.conversation-diff-line[data-line="removed"] {
   background: color-mix(
     in srgb,
     var(--severity-error) var(--ink-tint),

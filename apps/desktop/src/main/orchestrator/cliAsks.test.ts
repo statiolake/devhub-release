@@ -1,10 +1,15 @@
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { requestId } from "../../model/conversation.js";
 import type { AgentId } from "../../model/ids.js";
-import { aRequestChoice, aQuestion } from "../../model/conversation.testKit.js";
+import {
+	aRequestChoice,
+	aQuestion,
+	aPermissionAsk,
+	aQuestionAsk,
+} from "../../model/conversation.testKit.js";
 import { escalationsShown } from "./boardWire.testKit.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
-import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
+import { anAgentId } from "../../model/ids.testKit.js";
 import { taskId } from "../../model/orchestrationIds.js";
 import { stateWhy } from "../../model/taskState.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
@@ -37,22 +42,27 @@ import {
 	WORKER,
 	OTHER,
 	world,
-	REC,
-	BODY,
-	type WorldAgent,
 	type CredentialAsked,
+	taskWithMember,
+	agentIn,
+	toldTo,
+	aRaise,
+	questionLines,
+	closeIn,
+	stateOf,
+	theOrchestrator,
+	aTurnOf,
 } from "./orchestratorWorld.testKit.js";
 
 describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalations」)", () => {
-	const ASK = {
-		request: requestId("r1"),
+	const ASK = aPermissionAsk({
 		what: "コマンド (`/w` で):\n\n```sh\nrm -rf build\n```",
 		choices: [
 			aRequestChoice({ id: "allow", label: "Allow once", tone: "allow" }),
 			aRequestChoice({ id: "always", label: "Always allow", tone: "allow" }),
 			{ id: "deny", label: "Deny", tone: "deny", takesText: true },
 		],
-	} as const satisfies PermissionAsk;
+	});
 	const setup = (
 		answerPermission: OrchestratorServicePorts["answerPermission"] = () =>
 			Promise.resolve(true),
@@ -67,16 +77,13 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 				},
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "ビルドを掃除" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "ビルドを掃除" });
 		run.status(WORKER, "working");
 		const ask = (
 			value: PermissionAsk | undefined,
 			status: AgentStatus = "waiting",
 		) => {
-			const agent = run.agents.find((one) => one.id === WORKER) as {
-				permission?: unknown;
-			};
+			const agent = agentIn(run, WORKER);
 			if (value === undefined) delete agent.permission;
 			else agent.permission = value;
 			run.status(WORKER, status);
@@ -112,7 +119,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 		expect(run.sent.join("\n")).not.toContain(
 			`%${String(task.id)}「${task.title}」`,
 		);
-		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
+		expect(toldTo(run, WORKER)).toEqual([]);
 		// Leaders never answer it, nor take it back.
 		await expect(
 			run.service.answers.answerFor(raised()[0]!.id, "Allow once", {
@@ -130,9 +137,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 	it("is 回答待ち on the board even with words queued behind the prompt: the member waits on the person, it is not working (F21)", async () => {
 		const { run, task, ask, raised } = setup();
 		await nextMoment();
-		const agent = run.agents.find((one) => one.id === WORKER) as {
-			sending?: boolean;
-		};
+		const agent = agentIn(run, WORKER);
 		agent.sending = true;
 		ask(ASK);
 		await nextMoment();
@@ -246,10 +251,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 		const { run, ask, raised } = setup();
 		ask(ASK);
 		const id = raised()[0]!.id;
-		run.agents.splice(
-			run.agents.findIndex((one) => one.id === WORKER),
-			1,
-		);
+		closeIn(run, WORKER);
 		run.service.observe();
 		expect(raised()).toEqual([]);
 		expect(run.service.escalations.byId(id)?.withdrawn?.note).toBe(
@@ -284,9 +286,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 
 	it("leaves an agent on no task alone", () => {
 		const run = world();
-		const agent = run.agents.find((one) => one.id === OTHER) as {
-			permission?: unknown;
-		};
+		const agent = agentIn(run, OTHER);
 		agent.permission = ASK;
 		run.status(OTHER, "waiting");
 		expect(
@@ -298,29 +298,19 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 
 	it("takes the task's slot before the leader's report: the member stopped on it, the prompt is shown on the task and the report stays a draft; across a restart (not cleared before the sessions are read) neither moves", async () => {
 		const { run, task, ask, raised } = setup();
-		const report = run.raiseDraft({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "進めてよいか",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		const report = run.raiseDraft(
+			aRaise(task.id, { title: "進めてよいか", agentId: WORKER }),
+		);
 		// The member runs: the leader's report is its task's draft.
 		run.service.observe();
-		expect(escalationState(run.service.escalations.byId(report.id)!)).toBe(
-			"draft",
-		);
+		expect(stateOf(run, report)).toBe("draft");
 		// The member stops on the prompt: the prompt is raised first, on
 		// the task; the report waits for the slot (its raiser stopped).
 		ask(ASK);
 		run.service.observe();
 		expect(raised().map((one) => one.taskId)).toEqual([task.id]);
 		const prompt = raised()[0]!.id;
-		expect(escalationState(run.service.escalations.byId(report.id)!)).toBe(
-			"draft",
-		);
+		expect(stateOf(run, report)).toBe("draft");
 		const next = run.service.escalations.nextEscalationId();
 		// Read back by a restart: the agent outlived DevHub, but its prompt
 		// does not show before the open agents' sessions are read. The
@@ -340,10 +330,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 				.map((one) => one.id);
 		expect(shownOn(again.service)).toEqual([prompt]);
 		read = true;
-		const worker = again.agents.find((one) => one.id === WORKER) as {
-			permission?: PermissionAsk;
-			notRead?: true;
-		};
+		const worker = agentIn(again, WORKER);
 		// The sessions are read before the member's own conversation is.
 		worker.notRead = true;
 		again.service.observe();
@@ -353,9 +340,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 		again.service.observe();
 		expect(shownOn(again.service)).toEqual([prompt]);
 		expect(again.service.escalations.nextEscalationId()).toBe(next);
-		expect(escalationState(again.service.escalations.byId(report.id)!)).toBe(
-			"draft",
-		);
+		expect(stateOf(again, report)).toBe("draft");
 		// Read, and the prompt gone with the member stopped: what stood for
 		// it goes (principle 1), and the slot is free for the report.
 		delete worker.permission;
@@ -376,8 +361,7 @@ const undeclinable = {
 };
 
 describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => {
-	const ASK: QuestionAsk = {
-		request: requestId("q1"),
+	const ASK: QuestionAsk = aQuestionAsk({
 		questions: [
 			aQuestion({
 				id: "方式",
@@ -389,25 +373,21 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 				allowsOther: true,
 			}),
 		],
-	};
+	});
 	const setup = () => {
 		const run = world(undeclinable);
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		run.status(WORKER, "working");
 		const ask = (
 			value: QuestionAsk | undefined,
 			status: AgentStatus = "waiting",
 		) => {
-			const agent = run.agents.find((one) => one.id === WORKER) as {
-				question?: unknown;
-			};
+			const agent = agentIn(run, WORKER);
 			if (value === undefined) delete agent.question;
 			else agent.question = value;
 			run.status(WORKER, status);
 		};
-		const lines = () =>
-			run.sent.filter((one) => one.includes("[member.question]"));
+		const lines = () => questionLines(run);
 		// On the board: DevHub's open escalation on it.
 		const board = () =>
 			escalationsShown(run.service).filter(
@@ -425,20 +405,13 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 			ports: {
 				declineQuestion: async (agentId, request, words) => {
 					declined.push({ agentId, request, words });
-					delete (
-						run.agents.find((one) => one.id === agentId) as {
-							question?: unknown;
-						}
-					).question;
+					delete agentIn(run, agentId).question;
 					return true;
 				},
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const agent = run.agents.find((one) => one.id === WORKER) as {
-			question?: unknown;
-		};
+		const task = taskWithMember(run, { title: "移行" });
+		const agent = agentIn(run, WORKER);
 		agent.question = ASK;
 		run.status(WORKER, "waiting");
 		run.service.observe();
@@ -449,7 +422,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 				request: "q1",
 				words: expect.stringContaining(
 					`escalation new --task ${String(task.id)} --title`,
-				) as unknown as string,
+				),
 			},
 		]);
 		run.later(61_000);
@@ -472,19 +445,14 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 				},
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		(
-			run.agents.find((one) => one.id === WORKER) as { question?: unknown }
-		).question = ASK;
+		taskWithMember(run, { title: "移行" });
+		agentIn(run, WORKER).question = ASK;
 		run.status(WORKER, "waiting");
 		await loopTurn();
 		run.later(61_000);
 		run.later(61_000);
 		expect(tried).toBe(1);
-		expect(
-			run.sent.filter((one) => one.includes("[member.question]")),
-		).toHaveLength(1);
+		expect(questionLines(run)).toHaveLength(1);
 	});
 
 	it("goes to the leader with its options and how to answer; the loop leaves the task alone", async () => {
@@ -500,10 +468,10 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		// Forwarding it is the charter's (5), not restated in the line.
 		expect(lines()[0]).not.toContain("agent forward");
 		expect(charterFor("fork", "devhub")).toContain(
-			"devhub --tell agent forward <agent> <request>",
+			"agent forward <agent> <request>",
 		);
 		expect(board()).toEqual([]);
-		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
+		expect(toldTo(run, WORKER)).toEqual([]);
 		// Never a permission prompt.
 		expect(
 			escalationsShown(run.service).filter(
@@ -521,10 +489,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		ask(ASK);
 		await nextMoment();
 		expect(lines()).toHaveLength(1);
-		run.status(ORCH, "working");
-		await nextMoment();
-		run.status(ORCH, "idle");
-		await nextMoment();
+		await aTurnOf(run, ORCH);
 		expect(lines()).toHaveLength(1);
 		expect(board()).toHaveLength(1);
 		expect(board()[0]).toMatchObject({
@@ -539,10 +504,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		expect(run.logs.join("\n")).toContain(
 			"the leader's turn did not answer it: forwarded to the board",
 		);
-		run.status(ORCH, "working");
-		await nextMoment();
-		run.status(ORCH, "idle");
-		await nextMoment();
+		await aTurnOf(run, ORCH);
 		run.later(61_000);
 		await nextMoment();
 		expect(lines()).toHaveLength(1);
@@ -557,10 +519,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		expect(lines()).toHaveLength(1);
 		// The leader's turn on it ends: counted, before the restart (one the
 		// restart cuts short is not, and goes again).
-		run.status(ORCH, "working");
-		await nextMoment();
-		run.status(ORCH, "idle");
-		await nextMoment();
+		await aTurnOf(run, ORCH);
 		// DevHub restarts, the member still asking: the rung is the task's.
 		const again = world({
 			...undeclinable,
@@ -570,11 +529,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		await nextMoment();
 		again.later(61_000);
 		await nextMoment();
-		expect(
-			again.to.filter(
-				(one) => one.agent === ORCH && one.text.includes("[member.question]"),
-			),
-		).toEqual([]);
+		expect(toldTo(again, ORCH, "[member.question]")).toEqual([]);
 		expect(
 			escalationsShown(again.service).filter(
 				(one) =>
@@ -658,8 +613,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		await nextMoment();
 		// Said again as it starts (`to` keeps what the start sent).
 		const told = () =>
-			again.to
-				.filter((one) => one.agent === ORCH)
+			toldTo(again, ORCH)
 				.map((one) => one.text)
 				.filter((one) => one.includes("[member.question]"));
 		expect(told()).toHaveLength(1);
@@ -682,9 +636,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 
 	it("asked by a managed agent on no task, it is DevHub's escalation about the agent, on a tracking task of its own, raised once; withdrawn once the question reads gone (principle 1), and its tracking task with it", async () => {
 		const run = world({ managed: true, ...undeclinable });
-		const agent = run.agents.find((one) => one.id === WORKER) as {
-			question?: unknown;
-		};
+		const agent = agentIn(run, WORKER);
 		agent.question = ASK;
 		run.status(WORKER, "waiting");
 		await nextMoment();
@@ -706,9 +658,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 			tracking: true,
 			title: expect.stringContaining("がタスクなしで質問して待っている を追跡"),
 		});
-		expect(run.sent.filter((one) => one.includes("[member.question]"))).toEqual(
-			[],
-		);
+		expect(questionLines(run)).toEqual([]);
 		// The same question: the same escalation. The question gone: what
 		// stood for it goes.
 		run.later(61_000);
@@ -726,11 +676,27 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		expect(run.service.taskFinished(row!.taskId)).toBe(true);
 	});
 
+	it("asked by an agent the person takes over, it is withdrawn: the person answers it there", async () => {
+		const run = world({ managed: true, ...undeclinable });
+		agentIn(run, WORKER).question = ASK;
+		run.status(WORKER, "waiting");
+		await nextMoment();
+		run.later(61_000);
+		await nextMoment();
+		const raised = () =>
+			escalationsShown(run.service).filter(
+				(one) => one.subject?.startsWith("question_untasked ") === true,
+			);
+		expect(raised()).toHaveLength(1);
+		run.invariant.managed.delete(WORKER);
+		run.later(61_000);
+		await nextMoment();
+		expect(raised()).toEqual([]);
+	});
+
 	it("asked by a managed agent on no task, keeps its number across a restart: not cleared before the sessions are read", async () => {
 		const run = world({ managed: true, ...undeclinable });
-		const agent = run.agents.find((one) => one.id === WORKER) as {
-			question?: unknown;
-		};
+		const agent = agentIn(run, WORKER);
 		agent.question = ASK;
 		run.status(WORKER, "waiting");
 		await nextMoment();
@@ -760,11 +726,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		await nextMoment();
 		expect(raised(again)).toEqual([id]);
 		read = true;
-		(
-			again.agents.find((one) => one.id === WORKER) as {
-				question?: unknown;
-			}
-		).question = ASK;
+		agentIn(again, WORKER).question = ASK;
 		again.later(61_000);
 		await nextMoment();
 		expect(raised(again)).toEqual([id]);
@@ -773,11 +735,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		).toEqual([]);
 		// Read, and the question gone: what stood for it goes, under its
 		// number.
-		delete (
-			again.agents.find((one) => one.id === WORKER) as {
-				question?: unknown;
-			}
-		).question;
+		delete agentIn(again, WORKER).question;
 		again.later(61_000);
 		await nextMoment();
 		expect(raised(again)).toEqual([]);
@@ -811,17 +769,10 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 			);
 		expect(board()).toEqual([]);
 		// Up: the question goes to it.
-		again.agents.unshift({
-			id: ORCH,
-			name: "orchestrator",
-			workspaceId: aWorkspaceId("w"),
-			status: "idle",
-			close: "idle",
-			presentation: "gui",
-		});
+		again.agents.unshift(theOrchestrator());
 		again.later(1_000);
 		await nextMoment();
-		const told = again.sent.filter((one) => one.includes("[member.question]"));
+		const told = questionLines(again);
 		expect(told).toHaveLength(1);
 		// As the first time: the turn the restart cut short is not counted.
 		expect(told[0]).not.toContain("2 回目");
@@ -839,14 +790,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		await nextMoment();
 		expect(lines()).toEqual([]);
 		expect(board()).toEqual([]);
-		run.agents.unshift({
-			id: anAgentId("orch-new"),
-			name: "orchestrator",
-			workspaceId: aWorkspaceId("w"),
-			status: "idle",
-			close: "idle",
-			presentation: "gui",
-		});
+		run.agents.unshift(theOrchestrator(anAgentId("orch-new")));
 		run.later(1_000);
 		await nextMoment();
 		expect(lines()).toHaveLength(1);
@@ -884,21 +828,14 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		// The member's event (nothing moved since its turn) stands.
 		run.later(61_000);
 		await nextMoment();
-		const told = () =>
-			run.to.filter(
-				(one) =>
-					one.agent === WORKER && one.text.includes("作業が止まっています"),
-			);
+		const told = () => toldTo(run, WORKER, "作業が止まっています");
 		// The leader's turn on the question is the task's leader work: the
 		// event does not go into the member's open question meanwhile.
 		expect(told()).toEqual([]);
 		// Answered in the conversation, the leader's turn over: it goes.
 		ask(undefined, "idle");
 		await nextMoment();
-		run.status(ORCH, "working");
-		await nextMoment();
-		run.status(ORCH, "idle");
-		await nextMoment();
+		await aTurnOf(run, ORCH);
 		run.later(61_000);
 		await nextMoment();
 		expect(told()).toHaveLength(1);
@@ -943,10 +880,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		await nextMoment();
 		ask(undefined, "working");
 		await nextMoment();
-		run.status(ORCH, "working");
-		await nextMoment();
-		run.status(ORCH, "idle");
-		await nextMoment();
+		await aTurnOf(run, ORCH);
 		expect(lines()).toHaveLength(1);
 		expect(board()).toEqual([]);
 	});
@@ -971,10 +905,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 				ask(ASK);
 				await nextMoment();
 				for (const _ of [1, 2]) {
-					run.status(ORCH, "working");
-					await nextMoment();
-					run.status(ORCH, "idle");
-					await nextMoment();
+					await aTurnOf(run, ORCH);
 				}
 				run.later(61_000);
 				await nextMoment();
@@ -1087,9 +1018,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		again.service.observe();
 		expect(questions()).toEqual([forwarded.id]);
 		read = true;
-		const worker = again.agents.find((one) => one.id === WORKER) as {
-			question?: QuestionAsk;
-		};
+		const worker = agentIn(again, WORKER);
 		worker.question = ASK;
 		again.service.observe();
 		expect(questions()).toEqual([forwarded.id]);
@@ -1125,25 +1054,20 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 });
 
 describe("a member's question while off (queued, said so, given once on)", () => {
-	const ASK: QuestionAsk = {
-		request: requestId("q1"),
+	const ASK: QuestionAsk = aQuestionAsk({
 		questions: [aQuestion({ id: "方式", header: "方式", allowsOther: true })],
-	};
+	});
 	const setup = (run = world(undeclinable)) => {
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		run.status(WORKER, "working");
 		return { run, task };
 	};
 	const ask = (run: ReturnType<typeof world>, value: QuestionAsk = ASK) => {
-		const agent = run.agents.find((one) => one.id === WORKER) as {
-			question?: unknown;
-		};
+		const agent = agentIn(run, WORKER);
 		agent.question = value;
 		run.status(WORKER, "waiting");
 	};
-	const lines = (run: ReturnType<typeof world>) =>
-		run.sent.filter((one) => one.includes("[member.question]"));
+	const lines = (run: ReturnType<typeof world>) => questionLines(run);
 	const wire = (run: ReturnType<typeof world>, id: number) =>
 		run.service.board.taskWires().find((one) => one.id === id)!;
 
@@ -1199,23 +1123,16 @@ describe("a member's question while off (queued, said so, given once on)", () =>
 		// which off pauses; on for a pass, it is on the board.
 		run.status(WORKER, "idle");
 		await nextMoment();
-		const own = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "進める?",
-			markdown: BODY,
-		});
-		await nextMoment();
-		expect(escalationState(run.service.escalations.byId(own.id)!)).toBe(
-			"screening",
+		const own = run.service.escalations.raise(
+			aRaise(task.id, { title: "進める?" }),
 		);
+		await nextMoment();
+		expect(stateOf(run, own)).toBe("screening");
 		run.service.modes.setMode("full");
 		await nextMoment();
 		run.service.observe();
 		await nextMoment();
-		expect(escalationState(run.service.escalations.byId(own.id)!)).toBe("open");
+		expect(stateOf(run, own)).toBe("open");
 		run.service.modes.setMode("off");
 		await nextMoment();
 		ask(run);
@@ -1235,10 +1152,7 @@ describe("a member's question while off (queued, said so, given once on)", () =>
 		expect(lines(run)).toHaveLength(1);
 		run.service.modes.setMode("off");
 		await nextMoment();
-		run.status(ORCH, "working");
-		await nextMoment();
-		run.status(ORCH, "idle");
-		await nextMoment();
+		await aTurnOf(run, ORCH);
 		run.later(61_000);
 		await nextMoment();
 		expect(lines(run)).toHaveLength(1);
@@ -1295,16 +1209,48 @@ describe("a member's question while off (queued, said so, given once on)", () =>
 		await nextMoment();
 		run.service.modes.setMode("off");
 		await nextMoment();
-		const agent = run.agents.find((one) => one.id === WORKER) as {
-			permission?: unknown;
-		};
-		agent.permission = {
-			request: requestId("p1"),
-			what: "コマンド: rm -rf build",
-			choices: [
-				aRequestChoice({ id: "allow", label: "Allow once", tone: "allow" }),
-			],
-		} satisfies PermissionAsk;
+		const agent = agentIn(run, WORKER);
+		agent.permission = aPermissionAsk(
+			aPermissionAsk(
+				aPermissionAsk(
+					aPermissionAsk(
+						aPermissionAsk(
+							aPermissionAsk(
+								aPermissionAsk(
+									aPermissionAsk(
+										aPermissionAsk(
+											aPermissionAsk(
+												aPermissionAsk(
+													aPermissionAsk(
+														aPermissionAsk(
+															aPermissionAsk(
+																aPermissionAsk(
+																	aPermissionAsk({
+																		request: requestId("p1"),
+																		what: "コマンド: rm -rf build",
+																		choices: [
+																			aRequestChoice({
+																				id: "allow",
+																				label: "Allow once",
+																				tone: "allow",
+																			}),
+																		],
+																	}),
+																),
+															),
+														),
+													),
+												),
+											),
+										),
+									),
+								),
+							),
+						),
+					),
+				),
+			),
+		);
 		run.status(WORKER, "waiting");
 		await nextMoment();
 		run.later(61_000);
@@ -1316,7 +1262,6 @@ describe("a member's question while off (queued, said so, given once on)", () =>
 
 describe("a member asks the person to operate the browser (docs/orchestrator.md, 「Handing the browser to the person」)", () => {
 	const URL = "https://console.example.test/login";
-	type Asking = { browserAsk?: WorldAgent["browserAsk"] };
 	/** `id` runs `devhub --tell browser ask`: in its turn, waiting on the person. */
 	const ask = (
 		run: ReturnType<typeof world>,
@@ -1324,7 +1269,7 @@ describe("a member asks the person to operate the browser (docs/orchestrator.md,
 		text: string,
 		since: number,
 	) => {
-		(run.agents.find((one) => one.id === id) as Asking).browserAsk = {
+		agentIn(run, id).browserAsk = {
 			text,
 			since,
 			url: URL,
@@ -1333,8 +1278,8 @@ describe("a member asks the person to operate the browser (docs/orchestrator.md,
 		run.status(id, "working");
 	};
 	/** The ask is over in the browser (handed back, declined there). */
-	const over = (run: ReturnType<typeof world>, id: string) => {
-		delete (run.agents.find((one) => one.id === id) as Asking).browserAsk;
+	const over = (run: ReturnType<typeof world>, id: AgentId) => {
+		delete agentIn(run, id).browserAsk;
 	};
 	const handovers = (run: ReturnType<typeof world>) =>
 		run.service.escalations
@@ -1351,8 +1296,7 @@ describe("a member asks the person to operate the browser (docs/orchestrator.md,
 				},
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "ステージングを確かめる" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "ステージングを確かめる" });
 		run.status(WORKER, "working");
 		return { run, task, declined };
 	};
@@ -1468,10 +1412,7 @@ describe("a member asks the person to operate the browser (docs/orchestrator.md,
 		run.later(1_000);
 		const [second] = handovers(run);
 		expect(second!.id).not.toBe(first!.id);
-		run.agents.splice(
-			run.agents.findIndex((one) => one.id === WORKER),
-			1,
-		);
+		closeIn(run, WORKER);
 		run.later(1_000);
 		expect(handovers(run)).toEqual([]);
 		expect(run.store.escalation(second!.id)?.withdrawn?.note).toBe(
@@ -1506,11 +1447,7 @@ describe("DevHub's question about a secret, for a task's member (docs/orchestrat
 		id: AgentId,
 		asked: readonly Asked[],
 	) => {
-		(
-			run.agents.find((one) => one.id === id) as {
-				credentialQuestions?: readonly Asked[];
-			}
-		).credentialQuestions = asked;
+		agentIn(run, id).credentialQuestions = asked;
 		run.status(id, "working");
 	};
 	const raisedOf = (run: ReturnType<typeof world>) =>
@@ -1528,8 +1465,7 @@ describe("DevHub's question about a secret, for a task's member (docs/orchestrat
 				},
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "ステージングを確かめる" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "ステージングを確かめる" });
 		run.status(WORKER, "working");
 		return { run, task, refused };
 	};

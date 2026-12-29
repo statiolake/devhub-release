@@ -17,6 +17,7 @@ import {
 	requestId,
 } from "../../model/conversation.js";
 import type { AgentId } from "../../model/ids.js";
+import { Refusal } from "../../model/refusal.js";
 import {
 	settle,
 	scriptedCli,
@@ -27,15 +28,12 @@ import {
 } from "../agent/conversation/fakeHost.testKit.js";
 import type { RestartedCli } from "../agent/conversation/hostLink.js";
 import { NO_GOAL_JUDGE } from "../agent/conversation/ports.testKit.js";
-
-import { SLEEP_OFF } from "../agent/conversation/sleepPlan.js";
 import {
 	CONVERSATION_FAILURES,
 	ConversationRefused,
 } from "../agent/conversation/failures.js";
 import { HostLinkFailure } from "../agent/conversation/hostFailure.js";
 import { portFailure } from "../terminal/ports.js";
-import { EngineClient } from "./client.js";
 import type { ConversationServices } from "./engineAnswers.js";
 import { fakeChannel, launcher } from "./engine.testKit.js";
 import { HostStreams } from "./streamedHost.testKit.js";
@@ -46,6 +44,7 @@ import {
 	type EngineToPage,
 	type PageToEngine,
 } from "./protocol.js";
+import { engineClient } from "./inMain.testKit.js";
 
 const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1" as AgentId;
 
@@ -86,16 +85,9 @@ function wired(machine?: FakeMachine) {
 		machine === undefined ? undefined : () => machine,
 	);
 	const here = launcher();
-	const client = new EngineClient({
+	const client = engineClient({
 		launch,
 		here: here.launch,
-		settings: () => ({
-			limitResume: { enabled: false, message: "" },
-			sleep: SLEEP_OFF,
-			goal: { maxChecks: 30 },
-			loop: { maxRuns: 100, maxDays: 7 },
-		}),
-		log: () => undefined,
 		channel: fakeChannel,
 	});
 	const hosts: ReturnType<typeof scriptedHost>[] = [];
@@ -278,6 +270,25 @@ describe("a conversation in the engine", () => {
 		expect(engines.at(-1)!.seen).toHaveLength(told);
 	});
 
+	it("closed while it waited for a host that never came ends without a failure", async () => {
+		const failed = vi.spyOn(console, "error").mockImplementation(() => {});
+		let refuse = (_error: unknown): void => undefined;
+		const { open } = wired(new FakeMachine());
+		const conversation = open({
+			prepareHost: () =>
+				new Promise((_resolve, reject) => {
+					refuse = reject;
+				}),
+		});
+		await settle();
+		const closed = conversation.stop();
+		refuse(new Refusal("closed before it had started"));
+		await closed;
+		await settle();
+		expect(failed).not.toHaveBeenCalled();
+		failed.mockRestore();
+	});
+
 	it("records on main's host of another machine when it became idle, and reads it back there", async () => {
 		const { open, hosts } = wired();
 		open();
@@ -406,7 +417,7 @@ describe("a conversation in the engine", () => {
 		const { transcript } = await conversation.snapshot();
 		expect(transcript.requests).toHaveLength(1);
 		const refused = await conversation
-			.startEditingPending("nope" as never, "window")
+			.startEditingPending(pendingId("nope"), "window")
 			.catch((error: unknown) => error);
 		expect(refused).toBeInstanceOf(ConversationRefused);
 	});
@@ -537,11 +548,11 @@ describe("an engine that ends", () => {
 		const { engines, open, held } = wired();
 		const conversation = open();
 		await settle();
-		await conversation.submit("Run pwd with Bash", []);
+		expect(await conversation.submit("Run pwd with Bash", [])).toBe("written");
 		await settle();
 		// The permission request is open: the person's next words are held,
 		// and main has them on disk before the submit settles.
-		await conversation.submit("and then ls", []);
+		expect(await conversation.submit("and then ls", [])).toBe("waits");
 		expect(held().map((each) => each.text)).toEqual(["and then ls"]);
 		engines[0]!.die(9);
 		await settle();

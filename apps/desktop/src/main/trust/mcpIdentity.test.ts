@@ -1,14 +1,24 @@
 import { aMcpServerConfig } from "./mcpServers.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
+	identityKey,
 	launcherPackage,
 	mcpIdentity,
 	npmSpec,
 	pypiSpec,
 	type McpProbe,
 } from "./mcpIdentity.js";
+import type { McpProgramConfig } from "./mcpServers.js";
+import type { McpIdentity } from "../../model/mcpIdentity.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+
+/** `mcpIdentity` of a server the CLI starts. */
+const programIdentity = async (...given: Parameters<typeof mcpIdentity>) => {
+	const { identity, key } = await mcpIdentity(...given);
+	if (identity.transport !== "stdio") throw new Error("it is an address");
+	return { identity, key };
+};
 
 describe("the package a launcher runs", () => {
 	it.each([
@@ -81,7 +91,7 @@ describe("secrets", () => {
 			home: () => Promise.resolve("/h"),
 			dockerImage: () => Promise.resolve(undefined),
 		});
-		const { identity } = await mcpIdentity(
+		const { identity } = await programIdentity(
 			THIS_MACHINE,
 			aMcpServerConfig({
 				name: "s",
@@ -93,8 +103,8 @@ describe("secrets", () => {
 			"salt".repeat(8),
 		);
 		expect(JSON.stringify(identity)).not.toMatch(/hunter2|abc/);
-		expect(identity.args?.slice(3)).toEqual(["--port", "80"]);
-		const docker = await mcpIdentity(
+		expect(identity.args.slice(3)).toEqual(["--port", "80"]);
+		const docker = await programIdentity(
 			THIS_MACHINE,
 			aMcpServerConfig({
 				name: "d",
@@ -125,6 +135,134 @@ describe("secrets", () => {
 	});
 });
 
+describe("the key a server is remembered by", () => {
+	// As the keys of the files already written are: they are not made anew.
+	it.each<[McpIdentity, string]>([
+		[
+			{
+				transport: "stdio",
+				command: "npx",
+				args: ["-y", "@acme/docs"],
+				cwd: "/work/app",
+				env: [{ name: "REGION", value: "eu" }],
+				binary: { kind: "hashed", path: "/usr/bin/npx", sha256: "ab" },
+				also: [{ name: "note", value: "n" }],
+			},
+			"78e69ab027d0400a4e08ba6eb303176838e284294e8498dbf0950ce987461d7e",
+		],
+		[
+			{
+				transport: "http",
+				url: "https://example.com/mcp",
+				headers: [{ name: "X", value: { hidden: true, hash: "h" } }],
+			},
+			"75236ac50301649d74eb7795398f46ec473f6dc987251f79e9307d3635ffe0ea",
+		],
+	])("stays what it was: $transport", (identity, key) => {
+		expect(identityKey(THIS_MACHINE, identity, "s".repeat(32))).toBe(key);
+	});
+});
+
+describe("a program that only has a launcher's name", () => {
+	const SHA = "a".repeat(64);
+	const asked: string[] = [];
+	const probe = fakeOf<McpProbe>("McpProbe", {
+		which: (name: string) => Promise.resolve(`/usr/bin/${name}`),
+		realFile: (path: string) => {
+			asked.push(path);
+			return Promise.resolve(path);
+		},
+		sha256: () => Promise.resolve(SHA),
+		readText: () => Promise.resolve(undefined),
+		npm: () => Promise.resolve({ version: "1.0.0", digest: "sha512-x" }),
+		pypi: () => Promise.resolve({ version: "1.0.0", digest: "sha256:x" }),
+	});
+	const identified = async (
+		over: Partial<McpProgramConfig>,
+	): ReturnType<typeof programIdentity> => {
+		asked.length = 0;
+		return programIdentity(
+			THIS_MACHINE,
+			aMcpServerConfig({ name: "s", args: ["srv@1.0.0"], ...over }),
+			"/w",
+			probe,
+			"salt".repeat(8),
+		);
+	};
+
+	it("is told as the file it is, beside the package it would be asked for", async () => {
+		for (const command of ["./tools/npx", "tools/npx"]) {
+			const { identity } = await identified({ command });
+			expect(identity.binary).toEqual({
+				kind: "hashed",
+				path: "/w/tools/npx",
+				sha256: SHA,
+			});
+		}
+		expect((await identified({ command: "npx" })).identity).not.toHaveProperty(
+			"binary",
+		);
+	});
+
+	it("is not told where the server's own PATH finds it", async () => {
+		for (const command of ["npx", "node"]) {
+			const { identity } = await identified({
+				command,
+				env: [["PATH", "/w/tools:/usr/bin"]],
+			});
+			expect(identity.binary).toMatchObject({
+				kind: "unresolved",
+				path: command,
+			});
+		}
+	});
+
+	it("says of no release what another registry of the server's own would give", async () => {
+		const resolved = async (
+			over: Partial<McpProgramConfig>,
+		): Promise<unknown> => (await identified(over)).identity.package?.resolved;
+		expect(await resolved({ command: "npx" })).toMatchObject({
+			kind: "resolved",
+		});
+		for (const over of [
+			{ command: "npx", args: ["--registry=https://r.example.com", "srv@1"] },
+			{
+				command: "npx",
+				args: ["--registry", "https://r.example.com", "srv@1"],
+			},
+			{
+				command: "npx",
+				env: [["npm_config_registry", "https://r.example.com"]] as const,
+			},
+			{ command: "uvx", args: ["--index-url", "https://r.example.com", "srv"] },
+			{
+				command: "uvx",
+				args: ["srv"],
+				env: [["UV_DEFAULT_INDEX", "https://r.example.com"]] as const,
+			},
+		])
+			expect(await resolved(over)).toMatchObject({ kind: "unresolved" });
+		// What is after the package is the server's.
+		expect(
+			await resolved({ command: "uvx", args: ["srv", "--index-url", "x"] }),
+		).toMatchObject({ kind: "resolved" });
+	});
+
+	it("asks the machine where a `..` after a link leads, and leaves no file unsaid", async () => {
+		await identified({ command: "node", args: ["./link/../server.js"] });
+		expect(asked).toContain("/w/link/../server.js");
+		const { identity } = await identified({
+			command: "node",
+			args: Array.from({ length: 70 }, (_, at) => `./s${String(at)}.js`),
+		});
+		expect(identity.files).toHaveLength(70);
+		expect(identity.files?.at(-1)).toMatchObject({
+			kind: "unresolved",
+			path: "./s69.js",
+		});
+	});
+});
+
 describe("a package installed in the project", () => {
 	const identified = async (manifest: string) => {
 		const probe = fakeOf<McpProbe>("McpProbe", {
@@ -134,7 +272,7 @@ describe("a package installed in the project", () => {
 				),
 			npm: () => Promise.reject(new Error("the registry is not to be asked")),
 		});
-		return mcpIdentity(
+		return programIdentity(
 			THIS_MACHINE,
 			aMcpServerConfig({ name: "s", command: "npx", args: ["srv"] }),
 			"/w",

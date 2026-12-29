@@ -6,6 +6,7 @@
  * profile, short, with nothing kept.
  */
 
+import { headOf } from "./cutText.js";
 import { pickedAnswer } from "./leaderMemory.js";
 import { isAddressee } from "./row.js";
 import { onlyWordOf } from "./replyWord.js";
@@ -36,7 +37,7 @@ export function siftPrompt(
     "",
     "--- メンバーの問い ---",
     `題: ${asked.title}`,
-    asked.question.markdown.slice(0, BODY_MAX),
+    headOf(asked.question.markdown, BODY_MAX),
     ...(options.length === 0 ? [] : [`選択肢: ${options.join(" / ")}`]),
     ...(asked.recommendation === undefined
       ? []

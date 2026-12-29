@@ -70,28 +70,28 @@
  * `linePartsOf`, and a `dispatch` where it happens. See `docs/orchestrator.md`, "What goes to the leader, and how".
  */
 
+import type { StatusTold } from "../../model/memberState.js";
 import type { TimerView } from "./timers.js";
-import { type AgentId } from "../../model/ids.js";
-import type { Task } from "../../model/tasks.js";
-import type { NeedsActionKind } from "../../model/condition.js";
+import type { AgentId } from "../../model/ids.js";
+import type { EmittedLine, NeedsActionKind } from "../../model/condition.js";
 import type {
 	GateId,
 	TaskId,
 	EscalationId,
+	TitledTask,
 } from "../../model/orchestrationIds.js";
 import type { Finding } from "../../model/row.js";
-import type { AnswerDelivery } from "../../model/tasks.js";
-import { parseSubject, subjectKey, taskSubject } from "../../model/subject.js";
+import type { Task, AnswerDelivery, TaskWords } from "../../model/tasks.js";
+import { subjectKey, taskSubject, type Subject } from "../../model/subject.js";
 import {
-	EVENT_JSON_PLACEHOLDER,
-	EVENT_PLACEHOLDER,
 	SCREENING_KIND,
+	EVENT_NAME_LENGTH,
 } from "../../model/orchestratorEvents.js";
 
 /** An agent, as an event names it: its id (to address it by) and its name. */
 export interface EventAgent {
 	readonly id: AgentId;
-	readonly name?: string;
+	readonly name: string;
 }
 
 /**
@@ -105,7 +105,7 @@ export function answeredEvent(
 	answer: AnswerDelivery,
 	names: ReadonlyMap<AgentId, string>,
 ): Extract<OrchestratorEvent, { type: "person.answered" }> {
-	const contact = answer.contact;
+	const { contact } = answer;
 	return {
 		type: "person.answered",
 		task: { id: task.id, title: task.title },
@@ -127,12 +127,6 @@ export function answeredEvent(
 		...(answer.others === undefined ? {} : { others: answer.others }),
 		...(answer.othersFollow === true ? { othersFollow: true as const } : {}),
 	};
-}
-
-/** A task, as an event names it: its id (to address it by) and its title. */
-export interface EventTask {
-	readonly id: TaskId;
-	readonly title?: string;
 }
 
 /** The current DevHub version differs from the previous record, if any. */
@@ -165,7 +159,7 @@ export type OrchestratorEvent =
 	 */
 	| ({
 			readonly type: "person.answered";
-			readonly task: EventTask;
+			readonly task: TitledTask;
 			readonly escalationId: EscalationId;
 			readonly agents: readonly EventAgent[];
 	  } & Pick<
@@ -241,23 +235,20 @@ export type OrchestratorEvent =
 	 */
 	| {
 			readonly type: "person.new_request";
-			readonly task: EventTask;
+			readonly task: TitledTask;
 			readonly text: string;
 	  }
 	/**
 	 * The master's instruction about a task with no member, from the task's
 	 * popover: the leader, who owns the task, receives it
 	 * (`MemberWords.wordsRecipient`) — at once as their own message
-	 * (`isPersonInput`), with their pictures' kept paths.
+	 * (`isPersonInput`), with their pictures' kept paths. `at`: which of the
+	 * task's words it is (`saysWords`).
 	 */
-	| {
+	| ({
 			readonly type: "person.instructed";
-			readonly task: EventTask;
-			readonly text: string;
-			/** When they gave it: which of the task's words it is (`saysWords`). */
-			readonly at: number;
-			readonly pictures?: readonly string[];
-	  }
+			readonly task: TitledTask;
+	  } & Omit<TaskWords, "from">)
 	/**
 	 * The loop's notices to the leader about a task (`docs/orchestrator.md`,
 	 * "Notices to the leader"): `start_member` (no member: start one or end
@@ -287,9 +278,7 @@ export type OrchestratorEvent =
 	| ScriptLine;
 
 /** A line of the open family (`orchestrator emit`, `customTypeProblem`). */
-export interface ScriptLine {
-	readonly type: `custom.${string}`;
-	readonly text: string;
+export interface ScriptLine extends EmittedLine {
 	/** The rows of the ledger it says, if a rule of DevHub's says it. */
 	readonly conditions?: readonly Finding[];
 }
@@ -297,13 +286,20 @@ export interface ScriptLine {
 /** Every type but the open family's. */
 export type EventType = Exclude<OrchestratorEvent["type"], ScriptLine["type"]>;
 
+/** What the table says of a type (`EVENT_KINDS`). */
+interface KindSaid {
+	readonly act?: true;
+	readonly words?: true;
+	readonly own?: true;
+}
+
 /**
  * The types, each with what it is of the person's: `act`, what they did,
  * sent at once as a message of its own; `words`, that message is their own
  * words. The one list: whatever asks of a type derives from it.
  */
 const EVENT_KINDS = {
-	"devhub.init": {},
+	"devhub.init": { own: true },
 	"person.answered": { act: true, words: true },
 	"person.new_request": { act: true, words: true },
 	"person.instructed": { act: true, words: true },
@@ -314,31 +310,31 @@ const EVENT_KINDS = {
 	"task.notice": {},
 	"gate.check": {},
 	"agent.untasked": {},
-	"devhub.screening": {},
-	"devhub.member_question": {},
-	"devhub.gate_overdue": {},
-	"devhub.untracked_issues": {},
-	"devhub.dependency_sync": {},
-	"devhub.gate_removed": {},
-	"devhub.workflow_reset": {},
-	"devhub.links_changed": {},
-} as const satisfies Record<
-	EventType,
-	{ readonly act?: true; readonly words?: true }
->;
+	"devhub.screening": { own: true },
+	"devhub.member_question": { own: true },
+	"devhub.gate_overdue": { own: true },
+	"devhub.untracked_issues": { own: true },
+	"devhub.shared_issue": { own: true },
+	"devhub.dependency_sync": { own: true },
+	"devhub.gate_removed": { own: true },
+	"devhub.workflow_reset": { own: true },
+	"devhub.links_changed": { own: true },
+} as const satisfies Record<EventType, KindSaid>;
 
 export const EVENT_TYPES = Object.keys(EVENT_KINDS) as EventType[];
 
 /** What the table says of `event`; a script's line is nothing of the person's. */
-function kindOf(event: OrchestratorEvent): {
-	readonly act?: true;
-	readonly words?: true;
-} {
+function kindOf(event: OrchestratorEvent): KindSaid {
 	return isScriptLine(event) ? {} : EVENT_KINDS[event.type];
 }
 
+/** Whether it is DevHub's own line (its start, the loop's turns), which nothing filters. */
+export function isDevhubs(event: OrchestratorEvent): boolean {
+	return kindOf(event).own === true;
+}
+
 export function isScriptLine(event: OrchestratorEvent): event is ScriptLine {
-	return event.type.startsWith("custom.");
+	return !Object.hasOwn(EVENT_KINDS, event.type);
 }
 
 /**
@@ -353,6 +349,7 @@ export function isScriptLine(event: OrchestratorEvent): event is ScriptLine {
 export interface DevhubLine extends Omit<ScriptLine, "type"> {
 	readonly type:
 		| "devhub.untracked_issues"
+		| "devhub.shared_issue"
 		| "devhub.dependency_sync"
 		| "devhub.gate_removed"
 		| "devhub.workflow_reset"
@@ -364,22 +361,23 @@ export interface DevhubLine extends Omit<ScriptLine, "type"> {
  * per gate, whatever tasks it holds — about the gate (`gate N`), its row's
  * marks the time it was expected by, so a new `--expect` says it again.
  */
-export interface GateOverdueEvent {
+export interface GateOverdueEvent extends ConditionsTold {
 	readonly type: "devhub.gate_overdue";
 	readonly gate: GateId;
+}
+
+/** What is told of conditions: the words, whole on their own, and the rows of the ledger they say. */
+interface ConditionsTold {
 	readonly text: string;
-	/** Its row of the ledger (`gate_overdue`). */
 	readonly conditions: readonly Finding[];
+}
+
+/** What is told of a task's conditions. */
+interface TaskConditions extends ConditionsTold {
+	readonly task: TitledTask;
 }
 
 /** The line a member's question goes to its leader by (`QUESTION_EVENT`). */
-/** What is told of a task's conditions: the words, and the conditions they are of. */
-interface TaskConditions {
-	readonly task: EventTask;
-	readonly text: string;
-	readonly conditions: readonly Finding[];
-}
-
 export interface QuestionEvent extends TaskConditions {
 	readonly type: typeof QUESTION_EVENT;
 }
@@ -412,10 +410,9 @@ export interface AgentHandover {
 	readonly ws: string;
 	/** Its Workspace's branch, when it is a repository. */
 	readonly branch?: string;
-	/** working, background, waiting, idle, error, unknown, stopping. */
-	readonly status: string;
+	readonly status: StatusTold;
 	/** The open task it is bound to, when it is. */
-	readonly task?: EventTask;
+	readonly task?: TitledTask;
 	/** The person's last message to it (`excerpt`), when it has one. */
 	readonly request?: string;
 }
@@ -461,35 +458,28 @@ export const STATE_KINDS = {
 	"agent.untasked": "agent_untasked",
 } as const satisfies Record<string, NeedsActionKind>;
 
-export type StateType = keyof typeof STATE_KINDS;
-
 /**
  * What needs the leader's action now: a subject, and the state it is in
  * (`type`). The one record of it: read off the invariant (`readInvariant`),
  * said to the leader as this event, and on the board (`NeedsActionWire`).
+ * Its conditions are the one `agent_untasked`, or a `gate_check` per gate due,
+ * each a line under it (one look answers many): it needs attention while
+ * every one of them stands.
  */
-export type StateEvent = {
+export type StateEvent = ConditionsTold & {
 	readonly ws?: string;
-	/** What it is about and what to do, as its line says it: whole, on its own. */
-	readonly text: string;
-	/**
-	 * The rows of the ledger it says (the one `agent_untasked`, or a
-	 * `gate_check` per gate due, each a line under it: one look answers
-	 * many): it needs attention while every one of them stands.
-	 */
-	readonly conditions: readonly Finding[];
 	/** Since when, when the reading knows (the gates'); else its rows of the ledger say. */
 	readonly since?: number;
 } & (
-	| { readonly type: "agent.untasked"; readonly agent: EventAgent }
-	| { readonly type: "gate.check" }
-);
+		| { readonly type: "agent.untasked"; readonly agent: EventAgent }
+		| { readonly type: "gate.check" }
+	);
 
 /** The gates a `gate.check` asks about: what its rows are about. */
 export function gatesAsked(event: StateEvent): readonly GateId[] {
 	return event.conditions.flatMap((one) => {
-		const subject = parseSubject(one.subject);
-		return subject?.kind === "gate" ? [subject.id] : [];
+		const { subject } = one;
+		return subject.kind === "gate" ? [subject.id] : [];
 	});
 }
 
@@ -497,9 +487,13 @@ export function isStateEvent(event: OrchestratorEvent): event is StateEvent {
 	return event.type in STATE_KINDS;
 }
 
-/** `custom.NAME`: what `orchestrator emit --type` takes. */
+/** What `orchestrator emit --type` takes, as its refusal says it. */
+export const CUSTOM_TYPE = `custom.NAME (NAME は英小文字か数字で始まる、英小文字・数字・- と _ の ${String(EVENT_NAME_LENGTH)} 文字まで)`;
+
+/** Whether `type` is no `CUSTOM_TYPE`. */
 export function customTypeProblem(type: string): boolean {
-	return !/^custom\.[a-z0-9][a-z0-9_-]{0,39}$/u.test(type);
+	const name = /^custom\.([a-z0-9][a-z0-9_-]*)$/u.exec(type)?.[1];
+	return name === undefined || name.length > EVENT_NAME_LENGTH;
 }
 
 /**
@@ -568,7 +562,7 @@ export function screeningIdOf(
 }
 
 /**
- * Whether `event`'s messages (`personDeliveries`) are the person's own words
+ * Whether `event`'s messages (`personMessages`) are the person's own words
  * — an answer, an instruction, a request — rather than DevHub's account of
  * an act of theirs (a priority moved, an agent handed over): written to the
  * main leader as `person-words`, which its pane labels as the master's.
@@ -588,44 +582,57 @@ export function eventPictures(events: readonly OrchestratorEvent[]): string[] {
 	);
 }
 
-const lineSubject = ({ type, text }: DevhubLine | ScriptLine) =>
-	`${type} ${text}`;
+const lineSubject = ({ type, text }: DevhubLine | ScriptLine): TurnSubject =>
+	alone(`${type} ${text}`);
 
 // --- subjects: one line per thing that may need attention ------------------------
+
+/** What a leader turn is about: a subject, or what is about none and is one by its words alone. */
+export type TurnSubject =
+	| Subject
+	| { readonly kind: "alone"; readonly words: string };
+
+const alone = (words: string): TurnSubject => ({ kind: "alone", words });
+
+/** The one text two are compared by, and that is said of one. */
+export function turnSubjectKey(subject: TurnSubject): string {
+	return subject.kind === "alone" ? subject.words : subjectKey(subject);
+}
 
 /**
  * What an event is about: the leader turns take one turn per subject at a time
  * (`forks.ts`).
  */
-export function subjectOf(event: OrchestratorEvent): string {
+export function subjectOf(event: OrchestratorEvent): TurnSubject {
 	switch (event.type) {
 		case "devhub.init":
-			return "devhub.init";
+			return alone("devhub.init");
 		case "person.answered":
 		case "person.new_request":
 		case "person.instructed":
 		case "task.notice":
 			return taskSubject(event.task.id);
 		case "person.manage_agent":
-			return subjectKey({ kind: "agent", id: event.agent.id });
+			return { kind: "agent", id: event.agent.id };
 		case "person.changed_priority":
-			return event.type;
+			return alone(event.type);
 		case "timer.review_plan":
-			return "plan review";
+			return alone("plan review");
 		case "agent.untasked":
-			return subjectKey({ kind: "agent", id: event.agent.id });
+			return { kind: "agent", id: event.agent.id };
 		// Every gate due is one line: a newer one replaces it whole.
 		case "gate.check":
-			return "plan gate checks";
+			return alone("plan gate checks");
 		case "timer.elapsed":
-			return `timer ${event.name}`;
+			return alone(`timer ${event.name}`);
 		// A screening, a member's question: its task's, one leader turn at a time.
 		case SCREENING_EVENT:
 		case QUESTION_EVENT:
 			return taskSubject(event.task.id);
 		case "devhub.gate_overdue":
-			return subjectKey({ kind: "gate", id: event.gate });
+			return { kind: "gate", id: event.gate };
 		case "devhub.untracked_issues":
+		case "devhub.shared_issue":
 		case "devhub.dependency_sync":
 		case "devhub.gate_removed":
 		case "devhub.workflow_reset":
@@ -636,5 +643,3 @@ export function subjectOf(event: OrchestratorEvent): string {
 			return lineSubject(event satisfies ScriptLine);
 	}
 }
-
-export { EVENT_JSON_PLACEHOLDER, EVENT_PLACEHOLDER };

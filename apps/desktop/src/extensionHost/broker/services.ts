@@ -22,6 +22,9 @@
  * `#extCall`), and by main for what only main answers.
  */
 
+import { settingsOfExtension } from "../../model/extensions/extensionSettings.js";
+import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
+import type { CommandsBroker } from "./commands.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { refused, partOf } from "../../ipc/extensionHost.js";
 import type { JsonValue } from "../../model/jsonValue.js";
@@ -29,7 +32,7 @@ import type {
   ActiveEditorWire,
   MainServiceParams,
   PaneLineWire,
-  OpenWorkspace,
+  PlacedPart,
 } from "../../ipc/extensionBroker.js";
 import {
   API_MEMBERS,
@@ -39,31 +42,31 @@ import {
 import { type Caller, hears } from "../../ipc/extensionAccess.js";
 import { read } from "./access.js";
 import { authorizePaneLine, terminalRunArgs } from "./programs.js";
-import type { PartFiles } from "./partFiles.js";
 import type { SubscriptionView, MemberServices } from "./subscriptions.js";
 import type { Redactions } from "../../model/redactions.js";
+import type { SettingsTree } from "../../model/workspaceSettings.js";
+import { placedPartOf } from "./placedPart.js";
+import type { Broker } from "./broker.js";
 
 /** What the services need of the broker. */
-export interface ServicesBroker extends MemberServices {
+export interface ServicesBroker
+  extends MemberServices,
+    Pick<CommandsBroker, "workspace" | "files"> {
   /** Ask main (`ext/service`). */
   main(params: MainServiceParams): Promise<JsonValue>;
   /** The Workspace a caller serves; a `ui` part's is the page that last activated it. */
   workspaceOf(caller: Caller): WorkspaceId | null;
   /** Throws the refusal when `caller` may not use `member`. */
-  authorize(caller: Caller, member: ApiMemberName): void;
+  readonly authorize: Broker["authorize"];
   /** The Workspaces a part serves (`MainServiceParams.reach`). */
-  reach(part: {
-    readonly workspace: WorkspaceId | null;
-    readonly extension: { readonly repository: string };
-  }): readonly WorkspaceId[];
-  /** A Workspace's facts, from main. */
-  workspace(workspace: WorkspaceId): Promise<OpenWorkspace>;
+  reach(
+    part: Pick<PlacedPart, "repository" | "workspace">,
+  ): readonly WorkspaceId[];
   /** What a `pane` line would do, from main, which reads it. */
   paneLine(words: readonly string[]): Promise<PaneLineWire | null>;
   /** An enabled extension's manifest name (its settings' prefix), by repository. */
   nameOf(repository: string): string | undefined;
   readonly redactions: Redactions;
-  readonly files: PartFiles;
 }
 
 export class BrokerServices {
@@ -151,10 +154,8 @@ export class BrokerServices {
     args: readonly JsonValue[],
   ): MainServiceParams {
     return {
-      repository: caller.extension.repository,
-      role: caller.role,
-      workspace: caller.workspace,
-      reach: this.#broker.reach(caller),
+      ...placedPartOf(caller),
+      reach: this.#broker.reach(placedPartOf(caller)),
       member,
       args,
     };
@@ -180,7 +181,7 @@ export class BrokerServices {
     const ref = secrets[slot];
     if (ref === undefined) {
       throw refused(
-        `the secret slot "${slot}" of ${manifest.name} is not mapped: add secrets = { ${slot} = "devhub://<namespace>/<name>" } under [extensions."${repository}"] in settings.toml, and register the value on the シークレット page of DevHub's Settings`,
+        `the secret slot "${slot}" of ${manifest.name} is not mapped: add secrets = { ${slot} = "devhub://<namespace>/<name>" } under [extensions."${repository}"] in ${SETTINGS_FILE_NAME}, and register the value on the シークレット page of DevHub's Settings`,
       );
     }
     return ref;
@@ -195,12 +196,9 @@ export class BrokerServices {
     const active = this.#active.get(workspace);
     if (active === undefined || active === null) return null;
     // Its own settings, by name: another extension's are not its to read.
-    const prefix = `${this.#broker.nameOf(repository) ?? ""}.`;
-    const settings = Object.fromEntries(
-      Object.entries(active.settings).flatMap(([key, value]) =>
-        key.startsWith(prefix) ? [[key.slice(prefix.length), value]] : [],
-      ),
-    );
+    const name = this.#broker.nameOf(repository);
+    const settings =
+      name === undefined ? {} : settingsOfExtension({ name }, active.settings);
     const info = await this.#broker.workspace(workspace);
     const [file, folder] = await this.#broker.files.outward(role, workspace, [
       active.file,
@@ -323,20 +321,12 @@ export class BrokerServices {
   /** main: a Workspace's Agents changed: told to the parts that may list them. */
   agentsChanged(workspace: WorkspaceId): void {
     this.#broker.publish("agents.onDidChange", [workspace], (s) =>
-      this.#broker
-        .reach({
-          workspace: s.workspace,
-          extension: { repository: s.repository },
-        })
-        .includes(workspace),
+      this.#broker.reach(s).includes(workspace),
     );
   }
 
   /** main: a Workspace's settings changed. */
-  settingsChanged(
-    workspace: WorkspaceId,
-    settings: { readonly [key: string]: JsonValue },
-  ): void {
+  settingsChanged(workspace: WorkspaceId, settings: SettingsTree): void {
     this.#broker.publish(
       "workspace.settings.onDidChange",
       [settings],

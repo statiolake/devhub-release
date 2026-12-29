@@ -15,7 +15,7 @@ import { writeNewText } from "../runtime/wholeText.js";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { Runtime } from "../runtime/runtime.js";
-import { portFailure } from "./ports.js";
+import { portFailure, type ReportAnomaly } from "./ports.js";
 import { joined } from "../../model/japaneseSpacing.js";
 import { machinePrefix } from "../../model/machineName.js";
 
@@ -25,10 +25,11 @@ export interface OneShotFile {
 
 export class OneShotFiles {
 	constructor(
-		private readonly o: {
+		/** Where they are, and who is told of one that stays. */
+		readonly o: {
 			readonly host: Runtime;
 			readonly directory: string;
-			readonly reportAnomaly: (failure: unknown, what: string) => void;
+			readonly reportAnomaly: ReportAnomaly;
 		},
 	) {}
 

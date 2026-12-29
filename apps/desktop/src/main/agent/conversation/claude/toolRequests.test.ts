@@ -4,9 +4,9 @@
 
 import { describe, expect, it } from "vitest";
 import { toolRequestSubject, toolTarget } from "./toolRequests.js";
-import type { JsonValue } from "../../../../model/jsonValue.js";
+import type { JsonObject } from "../../../../model/jsonValue.js";
 
-const asked = (tool: string, input: { readonly [key: string]: JsonValue }) =>
+const asked = (tool: string, input: JsonObject) =>
 	toolRequestSubject(tool, input, undefined);
 
 describe("a request to run one of Claude's tools", () => {
@@ -88,10 +88,7 @@ describe("a request to run one of Claude's tools", () => {
 	);
 
 	it("says what else changes the call, a note each", () => {
-		const notes = (
-			tool: string,
-			input: { readonly [key: string]: JsonValue },
-		) => {
+		const notes = (tool: string, input: JsonObject) => {
 			const subject = asked(tool, input);
 			return "notes" in subject ? subject.notes : undefined;
 		};

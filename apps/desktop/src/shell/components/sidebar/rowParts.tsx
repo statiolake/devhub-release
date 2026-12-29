@@ -3,6 +3,7 @@
  * its `+`, its mark.
  */
 
+import { IconButton } from "../IconButton";
 import type { WorkspaceId } from "../../../model/ids";
 import type { ReactElement, ReactNode } from "react";
 import type { AgentProfilesWire, ContextWire } from "../../../ipc/appShell";
@@ -86,21 +87,21 @@ export function CreateAgentButton({
 }) {
   const { availability, profiles } = useRowContext().agentProfiles;
   return (
-    <button
-      className="mac-icon-button row-action-button"
-      data-size="small"
-      type="button"
+    <IconButton
+      small
+      className="row-action-button"
       // Why it is off, or that the profiles behind it need attention, is in
       // its name and nowhere on hover: the button has no tooltip of its own
       // (no small control in a row does).
-      aria-label={`${where} にエージェントを作成${createAgentCaveat(availability, profiles.length)}`}
+      label={`${where} にエージェントを作成${createAgentCaveat(availability, profiles.length)}`}
+      tip={null}
       disabled={availability === "unavailable" || profiles.length === 0}
-      onClick={() => {
+      onPress={() => {
         void shellBridge().openModal({ kind: "agent-picker", workspaceId });
       }}
     >
       <Glyph name="plus" />
-    </button>
+    </IconButton>
   );
 }
 

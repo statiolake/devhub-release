@@ -25,7 +25,13 @@ const ANSWERS: Record<string, unknown> = {
 
 /** A sign-in page; `asked`: what the person was asked, `meanwhile` as they were. */
 function signIn(
-	given: { warned?: boolean; touched?: boolean; meanwhile?: () => void } = {},
+	given: {
+		warned?: boolean;
+		touched?: boolean;
+		meanwhile?: () => void;
+		/** Runs while the keeper is asked for a value. */
+		reading?: () => void;
+	} = {},
 ) {
 	const sites = new SiteTouches();
 	if (given.touched === true) sites.keep(["example.com"], TOUCH);
@@ -42,7 +48,10 @@ function signIn(
 		origin: "https://example.com",
 		exact: true,
 		password: { uri: "op://Work/1/password" },
-		otp: async () => new SecretValue("123456"),
+		otp: async () => {
+			given.reading?.();
+			return new SecretValue("123456");
+		},
 	};
 	const context: FillContext = {
 		tab: fakeOf<BrowserTab>("BrowserTab", {
@@ -64,7 +73,7 @@ function signIn(
 					return ANSWERS[method] ?? {};
 				},
 			},
-		} as never),
+		}),
 		workspaceId: aWorkspaceId("w1"),
 		agentId: anAgentId("a1"),
 		agentName: "a1",
@@ -77,17 +86,41 @@ function signIn(
 			record: () => undefined,
 			logins: async () => ({ candidates: [chosen], unread: [] }),
 			otpFor: () => ({ chosen, warned: given.warned === true }),
-			openOtp: (...one: unknown[]) => opened.push(one[4] === true),
-			value: async () => new SecretValue("for-tests-only"),
+			openOtp: (one: Parameters<Credentials["openOtp"]>[0]) =>
+				opened.push(one.warned),
+			value: async () => {
+				given.reading?.();
+				return new SecretValue("for-tests-only");
+			},
 			approve: async (request: FillRequest) => {
 				asked.push(request);
 				given.meanwhile?.();
 				return { chosen, via: "dialog" };
 			},
-		} as never),
+		}),
 	};
 	return { context, sites, typed, asked, opened, cleared };
 }
+
+describe("a page that goes elsewhere while a value is read", () => {
+	it("is given neither the password nor the code", async () => {
+		for (const otp of [false, true]) {
+			const page = signIn({
+				reading: () => {
+					page.context.tab.mux.guard.hear(
+						"Page.frameNavigated",
+						{ frame: { id: "f", url: "https://example.org/" } },
+						undefined,
+					);
+				},
+			});
+			await expect(fillLogin(page.context, { otp })).rejects.toThrow(
+				/値を読むあいだにページが変わった/u,
+			);
+			expect(page.typed).toEqual([]);
+		}
+	});
+});
 
 describe("a fill in a site an Agent touched before", () => {
 	it("is asked with why, and the Agent is told so; its code is covered by that answer", async () => {

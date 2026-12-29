@@ -4,7 +4,7 @@ import {
   READING_HEADING,
   READING_REPLY_CHARS,
   READING_REPORT_CHARS,
-  readingIn,
+  readTroubleBody,
   troubleReadingOf,
   troubleReadingPrompt,
   troubleReadingSection,
@@ -47,8 +47,10 @@ describe("the reading of a report DevHub raised", () => {
   it("is found again in the report it was added to, and is nothing in one without it", () => {
     const section = troubleReadingSection("一行目");
     const report = `## 問題\nx${section}`;
-    expect(report.endsWith(readingIn(report))).toBe(true);
-    expect(readingIn(report)).toContain("> 一行目");
-    expect(readingIn("## 問題\nx")).toBe("");
+    expect(readTroubleBody(report)).toEqual({
+      markdown: report.slice(0, -section.length),
+      reading: section,
+    });
+    expect(readTroubleBody("## 問題\nx")).toEqual({ markdown: "## 問題\nx" });
   });
 });

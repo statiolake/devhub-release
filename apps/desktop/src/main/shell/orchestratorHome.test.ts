@@ -11,7 +11,6 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
-import type { Config } from "../../model/config.js";
 import { agentId } from "../../model/ids.js";
 import { operationId } from "../../model/intents.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
@@ -25,6 +24,7 @@ import { servicesWith } from "./lateServices.testKit.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
 import { OrchestratorHome } from "./orchestratorHome.js";
+import { configWith } from "../../model/config.testKit.js";
 
 const LEADER = agentId("550e8400-e29b-41d4-a716-4466554400f1");
 const NEXT = agentId("550e8400-e29b-41d4-a716-4466554400f2");
@@ -80,8 +80,7 @@ function world(
 	const home: OrchestratorHome = new OrchestratorHome({
 		services: servicesWith({ orchestrator: service }),
 		model: () => model,
-		config: () =>
-			({ orchestrator: { root: settingsRoot } }) as unknown as Config,
+		config: () => configWith({ orchestrator: { root: settingsRoot } }),
 		apply: (intent) => {
 			coordinator.dispatchUser(intent, operationId(randomUUID()));
 		},
@@ -131,8 +130,11 @@ function world(
 		checkLinked: (_machine, path) =>
 			Promise.resolve({
 				path,
-				exists: existsSync(path),
-				isDirectory: existsSync(path) && statSync(path).isDirectory(),
+				kind: !existsSync(path)
+					? "absent"
+					: statSync(path).isDirectory()
+						? "directory"
+						: "file",
 			}),
 		showInEditor: (workspace, target, position, { focus }) => {
 			did.push(
@@ -190,6 +192,24 @@ describe("starting the orchestrator", () => {
 		expect(failing.atLaunch).toEqual([{ isIt: true, rowsRoot: elsewhere }]);
 		expect(failing.home.isOrchestratorAgent(NEXT)).toBe(false);
 		expect(failing.home.folder()).toBe(settingsRoot);
+	});
+
+	it("is refused while one is being started", async () => {
+		let launched: () => void = () => undefined;
+		const { home, did } = world({
+			launches: () =>
+				new Promise((resolve) => {
+					launched = resolve;
+				}),
+		});
+		const first = home.start({ root: elsewhere, prompt: undefined });
+		await loopTurn();
+		await expect(
+			home.start({ root: elsewhere, prompt: undefined }),
+		).rejects.toThrow("もう起動しているところです");
+		launched();
+		await expect(first).resolves.toBe(NEXT);
+		expect(did.filter((one) => one.startsWith("start "))).toHaveLength(1);
 	});
 
 	it("makes the setting's folder from the window, and asks a command line's to be there", async () => {
@@ -267,7 +287,7 @@ describe("a file opened there", () => {
 		const { home, did } = world({ running: true });
 		const file = join(elsewhere, "notes.md");
 		writeFileSync(file, "");
-		await home.openFile(file, { kind: "line", line: 3, column: 1 });
+		await home.openFile(file, { line: 3, column: 1 });
 		expect(did).toEqual([
 			`open ${elsewhere}`,
 			`edit ${file}:3 in ${elsewhere}, keys there`,

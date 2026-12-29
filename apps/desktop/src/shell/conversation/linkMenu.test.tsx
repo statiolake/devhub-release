@@ -10,6 +10,7 @@
  * (`model/fileOpeners.ts`).
  */
 
+import { linesSelected } from "../../model/editorFileAt";
 import { machineWith } from "./pathLinks.testKit";
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import {
@@ -267,13 +268,13 @@ describe("a file's devhub: link", () => {
     expect(fileDevhubLink("/w/a b.ts", undefined)).toBe(
       "devhub:file/w/a%20b.ts",
     );
-    expect(
-      fileDevhubLink("/w/a.ts", { kind: "line", line: 12, column: 1 }),
-    ).toBe("devhub:file/w/a.ts:12");
-    expect(
-      fileDevhubLink("/w/a.ts", { kind: "line", line: 12, column: 4 }),
-    ).toBe("devhub:file/w/a.ts:12:4");
-    expect(fileDevhubLink("/w/a.ts", { kind: "lines", from: 3, to: 9 })).toBe(
+    expect(fileDevhubLink("/w/a.ts", { line: 12, column: 1 })).toBe(
+      "devhub:file/w/a.ts:12",
+    );
+    expect(fileDevhubLink("/w/a.ts", { line: 12, column: 4 })).toBe(
+      "devhub:file/w/a.ts:12:4",
+    );
+    expect(fileDevhubLink("/w/a.ts", linesSelected(3, 9))).toBe(
       "devhub:file/w/a.ts:3",
     );
   });

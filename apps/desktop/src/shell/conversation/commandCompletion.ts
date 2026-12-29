@@ -9,30 +9,24 @@
  * the conversation it belongs to.
  */
 
+import type { TextSpan } from "../../model/textParts";
 import { isJapanese, JAPANESE } from "../../model/japaneseText";
 import { bestFirst, matching } from "../../model/picker";
 import {
   mayStandInside,
   type SlashCommand,
   type Transcript,
-  commandWord,
   personText,
 } from "../../model/conversation";
 import type { CaretText } from "../../model/draft";
 
-/** A run of the text that is a command's or a skill's name after its trigger, known or not. */
-export interface NameToken {
+/** A trigger and the command's or skill's name after it, known or not: up to where the name ends. */
+export interface NameToken extends TextSpan {
   readonly trigger: SlashCommand["trigger"];
   readonly name: string;
-  readonly start: number;
-  /** Where the name ends. */
-  readonly end: number;
   /** Whether the trigger is the message's first word. */
   readonly leading: boolean;
 }
-
-/** The name being typed: it ends at the caret. */
-export type CompletionQuery = NameToken;
 
 const NAME_END = new RegExp(`[\\s/$]|[${JAPANESE}]`, "u");
 
@@ -84,23 +78,23 @@ export function mayStandAt(
 export function completionQuery(
   text: string,
   caret: number = text.length,
-): CompletionQuery | undefined {
+): NameToken | undefined {
   const last = nameTokens(text.slice(0, caret)).at(-1);
   return last?.end === caret ? last : undefined;
 }
 
 /**
- * The text with the name being typed replaced by the chosen one and a space
+ * The text with the name being typed (a command's, a member's) replaced by the
+ * chosen `word` and a space
  * after it (unless one follows), so the next word can follow; and where the
  * caret goes. Only the token at the caret is replaced.
  */
 export function completed(
   text: string,
-  query: CompletionQuery,
-  command: SlashCommand,
+  query: Pick<NameToken, "start" | "end">,
+  word: string,
 ): CaretText {
   const rest = text.slice(query.end);
-  const word = commandWord(command);
   const space = /^\s/u.test(rest) ? "" : " ";
   const head = `${text.slice(0, query.start)}${word}${space}`;
   return {
@@ -112,14 +106,14 @@ export function completed(
 /** The commands typed after `query`'s trigger that match its name, best first (`bestFirst`); all in the Agent's order while no name is typed. */
 export function completions(
   commands: readonly SlashCommand[],
-  query: CompletionQuery,
+  query: NameToken,
 ): readonly SlashCommand[] {
   const offered = commands.filter(
     (command) =>
       command.trigger === query.trigger && mayStandAt(command, query),
   );
   return bestFirst(
-    matching(query.name, offered, { text: (command) => command.name }),
+    matching(query.name, offered, { names: (command) => [command.name] }),
   ).map((one) => one.item);
 }
 

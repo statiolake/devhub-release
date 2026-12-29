@@ -9,21 +9,18 @@ import {
 	OPTIONS,
 	outline,
 	ready,
+	aCodexTurn,
 } from "./adapter.testKit.js";
 import { RESTART_MARK } from "../journalMarks.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 import { applyEvent } from "../../../../model/transcriptFold.js";
 import { entryId } from "../../../../model/conversation.js";
+import { aSend } from "../commands.testKit.js";
 
 describe("subagents", () => {
 	it("hangs a subagent's thread under the call that started it", () => {
 		const harness = ready();
-		harness.command({
-			kind: "send",
-			text: "delegate",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("delegate"));
 		const states: string[] = [];
 		for (const line of fixture("subagent.handwritten.ndjson")) {
 			harness.receive(line);
@@ -92,12 +89,7 @@ describe("subagents", () => {
 
 	it("says a subagent is done when its thread's turn ends, with no activity item to say so, and running again when it starts another", () => {
 		const harness = ready();
-		harness.command({
-			kind: "send",
-			text: "delegate",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("delegate"));
 		const state = () => {
 			const spawn = harness.entry(`${MAIN}/item-spawn`);
 			return spawn?.kind === "tool" ? spawn.spawns?.state : undefined;
@@ -130,12 +122,7 @@ describe("subagents", () => {
 
 	it("lists a subagent while its thread runs, as working in the background, and lets it go when that ends", () => {
 		const harness = ready();
-		harness.command({
-			kind: "send",
-			text: "delegate",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("delegate"));
 		const lines = fixture("subagent.handwritten.ndjson").filter(
 			(line) => !line.includes('"subAgentActivity"'),
 		);
@@ -165,12 +152,7 @@ describe("subagents", () => {
 
 		function delegated(): { harness: Harness; lines: string[] } {
 			const harness = ready();
-			harness.command({
-				kind: "send",
-				text: "delegate",
-				images: [],
-				origin: "person",
-			});
+			harness.command(aSend("delegate"));
 			const lines = fixture("subagent.handwritten.ndjson").filter(
 				(line) => !line.includes('"subAgentActivity"'),
 			);
@@ -225,16 +207,13 @@ describe("subagents", () => {
 				method: "turn/completed",
 				params: {
 					threadId: CHILD,
-					turn: {
-						id: "child-turn-1",
-						items: [],
+					turn: aCodexTurn("child-turn-1", {
 						itemsView: "notLoaded",
 						status: "interrupted",
-						error: null,
 						startedAt: 1790000000,
 						completedAt: 1790000002,
 						durationMs: 500,
-					},
+					}),
 				},
 			});
 			expect(harness.transcript.backgroundTasks).toEqual([]);
@@ -266,12 +245,7 @@ describe("subagents", () => {
 
 	it("takes the person's messages when app-server says its thread does, steered into its turn or starting one", () => {
 		const harness = ready();
-		harness.command({
-			kind: "send",
-			text: "delegate",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("delegate"));
 		const lines = fixture("subagent.handwritten.ndjson").map((line) =>
 			// The fixture's child thread, as app-server prints one that takes direct input.
 			line.replace(
@@ -317,12 +291,7 @@ describe("subagents", () => {
 
 	it("takes none when app-server does not say its thread does", () => {
 		const harness = ready();
-		harness.command({
-			kind: "send",
-			text: "delegate",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("delegate"));
 		for (const line of fixture("subagent.handwritten.ndjson"))
 			harness.receive(line);
 		expect(harness.entry(`${MAIN}/item-spawn`)).toMatchObject({
@@ -357,16 +326,11 @@ describe("subagents", () => {
 			method: status === "inProgress" ? "turn/started" : "turn/completed",
 			params: {
 				threadId: MAIN,
-				turn: {
-					id: "turn-2",
-					items: [],
+				turn: aCodexTurn("turn-2", {
 					itemsView: "notLoaded",
 					status,
-					error: null,
 					startedAt: 1790000000,
-					completedAt: null,
-					durationMs: null,
-				},
+				}),
 			},
 		});
 		const startedBy = (call: string) => ({
@@ -489,12 +453,7 @@ describe("multi-agent v2 subagents", () => {
 		each: (harness: Harness) => void = () => {},
 	): Harness {
 		const harness = ready();
-		harness.command({
-			kind: "send",
-			text: "delegate",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("delegate"));
 		for (const line of lines) {
 			harness.receive(line);
 			each(harness);
@@ -603,16 +562,11 @@ describe("multi-agent v2 subagents", () => {
 				method: status === "inProgress" ? "turn/started" : "turn/completed",
 				params: {
 					threadId,
-					turn: {
-						id: "child",
-						items: [],
+					turn: aCodexTurn("child", {
 						itemsView: "notLoaded",
 						status,
-						error: null,
 						startedAt: 1790000000,
-						completedAt: null,
-						durationMs: null,
-					},
+					}),
 				},
 			});
 		const message = (n: number) => ({
@@ -699,8 +653,7 @@ describe("multi-agent v2 subagents", () => {
 			agentPath: thread === A ? "/root/reader" : "/root/tester",
 		});
 		opened.result.thread.turns = [
-			{
-				id: "old-turn",
+			aCodexTurn("old-turn", {
 				items: [
 					activity("call_spawn_a", "started", A),
 					activity("call_ask_a", "interacted", A),
@@ -721,13 +674,9 @@ describe("multi-agent v2 subagents", () => {
 						agentsStates: { [V1]: { status: "running", message: null } },
 					},
 				],
-				itemsView: "full",
 				status: "completed",
-				error: null,
-				startedAt: null,
-				completedAt: null,
 				durationMs: 10,
-			},
+			}),
 		];
 		harness.receive(opened);
 		expect(outline(harness.transcript)).toEqual([

@@ -25,7 +25,6 @@ import {
   type LspRequest,
   type LspServerInfo,
   type RpcChannel,
-  type RpcMessage,
 } from "../../ipc/extensionHost";
 import { MonacoBuffer, createModel } from "../monaco/buffer";
 import { monacoUnderJsdom } from "../monaco/jsdom.testKit";
@@ -34,38 +33,9 @@ import { PageHosts, type HostDocument } from "./hosts";
 import { hoverSections } from "../../model/languageRequests";
 import { serversUnsaid, type HostsStatus } from "./hostStanding";
 import type { Notice } from "../../model/notice";
+import { channelPair } from "../../ipc/extensionHost.testKit";
 
 beforeAll(monacoUnderJsdom);
-
-/** Two channels, each the other's far end; messages cross a microtask later. */
-function pair(): [RpcChannel, RpcChannel] {
-  type Side = {
-    onMessage?: (message: unknown) => void;
-    onClose?: () => void;
-    closed: boolean;
-  };
-  const sides: [Side, Side] = [{ closed: false }, { closed: false }];
-  const channel = (me: Side, other: Side): RpcChannel => ({
-    post(message: RpcMessage) {
-      const copy = JSON.parse(JSON.stringify(message)) as unknown;
-      queueMicrotask(() => {
-        if (!other.closed) other.onMessage?.(copy);
-      });
-    },
-    listen(onMessage, onClose) {
-      me.onMessage = onMessage;
-      me.onClose = onClose;
-    },
-    close() {
-      for (const side of [me, other]) {
-        if (side.closed) continue;
-        side.closed = true;
-        queueMicrotask(() => side.onClose?.());
-      }
-    },
-  });
-  return [channel(sides[0], sides[1]), channel(sides[1], sides[0])];
-}
 
 /** Apply a change to a text the way a server does: in order, each on the last's result. */
 function applied(text: string, eol: string, change: DocChange): string {
@@ -252,7 +222,7 @@ function setup() {
   });
   let generation = 0;
   const attach = (roles: PartRole[] | "ui", servers: LspServerInfo[]) => {
-    const [page, far] = pair();
+    const [page, far] = channelPair();
     generation += 1;
     hosts.connect(
       {
@@ -306,6 +276,14 @@ const items = (status: HostsStatus): string =>
     .map((one) => `${one.name}:${one.state}`)
     .join(", ");
 
+/** The Editor of `hosts` opens document 1, a Rust file. */
+function opensRust(hosts: Pick<PageHosts, "documents">) {
+  const model = createModel("a\n");
+  monaco.editor.setModelLanguage(model, "rust");
+  hosts.documents([doc(1, model)]);
+  return model;
+}
+
 describe("documents", () => {
   it("opens a buffer in the host whose servers take its language, and follows its changes in order", async () => {
     const { hosts, attach, said } = setup();
@@ -314,7 +292,7 @@ describe("documents", () => {
     await nextMoment();
     const model = createModel("fn main() {\n    one();\n}\n", {
       language: "rust",
-    } as never);
+    });
     monaco.editor.setModelLanguage(model, "rust");
     const plain = createModel("text\n");
     hosts.documents([doc(1, model), doc(2, plain, "/w/a.txt")]);
@@ -350,7 +328,7 @@ describe("documents", () => {
     const machine = attach(["machine"], [rust()]);
     const toolchain = attach(["toolchain"], [rust()]);
     await nextMoment();
-    const model = createModel("fn x() {}\n", { language: "rust" } as never);
+    const model = createModel("fn x() {}\n", { language: "rust" });
     monaco.editor.setModelLanguage(model, "rust");
     hosts.documents([
       { ...doc(1, model), file: { on: "toolchain", path: "/usr/lib/x.rs" } },
@@ -481,8 +459,8 @@ describe("documents", () => {
 
   it("drops an end older than the one it has", async () => {
     const { hosts } = setup();
-    const [newer, newerFar] = pair();
-    const [older, olderFar] = pair();
+    const [newer, newerFar] = channelPair();
+    const [older, olderFar] = channelPair();
     hosts.connect({ generation: 5, peer: { kind: "ui" } }, newer);
     const ui = new FakeHost(newerFar, [rust("copilot")]);
     let closed = false;
@@ -586,7 +564,7 @@ describe("features", () => {
     // Formatting asks only the first.
     toolchain.answer = () => [];
     const format = hosts.request(1, "formatting", {
-      tabSize: 2,
+      indentSize: 2,
       insertSpaces: true,
     });
     expect(format.server).toBe("rust-analyzer");
@@ -686,7 +664,7 @@ describe("features", () => {
     const answer = await hosts.request(1, "inlineCompletion", {
       pos: { lineNumber: 1, column: 1 },
       invoked: false,
-      tabSize: 4,
+      indentSize: 4,
       insertSpaces: true,
     }).settled;
     expect(answer.items.map((one) => [one.insertText, one.server])).toEqual([
@@ -790,9 +768,7 @@ describe("features", () => {
       ],
     );
     await nextMoment();
-    const model = createModel("a\n");
-    monaco.editor.setModelLanguage(model, "rust");
-    hosts.documents([doc(1, model)]);
+    opensRust(hosts);
     await nextMoment();
     const status = hosts.standing.status("rust", 1);
     // One item a server: its name and its state's icon; the words are its tooltip's.
@@ -821,9 +797,7 @@ describe("features", () => {
     const { hosts, attach } = setup();
     const machine = attach(["machine", "toolchain"], [rust()]);
     await nextMoment();
-    const model = createModel("a\n");
-    monaco.editor.setModelLanguage(model, "rust");
-    hosts.documents([doc(1, model)]);
+    opensRust(hosts);
     await nextMoment();
     const say = async (more: object) => {
       machine.rpc.notify("lsp/standing", {
@@ -850,9 +824,7 @@ describe("features", () => {
     const { hosts, attach } = setup();
     const machine = attach(["machine", "toolchain"], [rust()]);
     await nextMoment();
-    const model = createModel("a\n");
-    monaco.editor.setModelLanguage(model, "rust");
-    hosts.documents([doc(1, model)]);
+    opensRust(hosts);
     await nextMoment();
     machine.rpc.notify("lsp/standing", {
       doc: machine.id("/w/1.rs"),
@@ -886,9 +858,7 @@ describe("features", () => {
     ]);
     const machine = attach(["machine", "toolchain"], [rust()]);
     await nextMoment();
-    const model = createModel("a\n");
-    monaco.editor.setModelLanguage(model, "rust");
-    hosts.documents([doc(1, model)]);
+    opensRust(hosts);
     await nextMoment();
     // Its host says it withholds the document, with its extension's word.
     machine.rpc.notify("lsp/standing", {
@@ -934,9 +904,7 @@ describe("a server's word in the status bar", () => {
     ]);
     const machine = attach(["machine", "toolchain"], [rust()]);
     await nextMoment();
-    const model = createModel("a\n");
-    monaco.editor.setModelLanguage(model, "rust");
-    hosts.documents([doc(1, model)]);
+    opensRust(hosts);
     await nextMoment();
     machine.rpc.notify("lsp/standing", {
       doc: machine.id("/w/1.rs"),
@@ -978,9 +946,7 @@ describe("a server's word in the status bar", () => {
       },
     ]);
     await nextMoment();
-    const model = createModel("a\n");
-    monaco.editor.setModelLanguage(model, "rust");
-    hosts.documents([doc(1, model)]);
+    opensRust(hosts);
     await nextMoment();
     ui.rpc.notify("lsp/standing", {
       doc: ui.id("/w/1.rs"),
@@ -1005,7 +971,7 @@ describe("a server's gate (enabledBy)", () => {
     const ui = attach("ui", [copilot]);
     const machine = attach(["machine", "toolchain"], [rust()]);
     await nextMoment();
-    const model = createModel("fn x() {}\n", { language: "rust" } as never);
+    const model = createModel("fn x() {}\n", { language: "rust" });
     monaco.editor.setModelLanguage(model, "rust");
     // Where the gate is off for the buffer, as the page's resolver says it.
     let off: string | undefined = "rust、editor-settings.toml";
@@ -1061,9 +1027,7 @@ describe("messages that cross a close", () => {
       [rust(), { name: "pyright", languages: ["python"], state: "running" }],
     );
     await nextMoment();
-    const model = createModel("a\n");
-    monaco.editor.setModelLanguage(model, "rust");
-    hosts.documents([doc(1, model)]);
+    const model = opensRust(hosts);
     await nextMoment();
     const first = host.id("/w/1.rs");
     // `:setbuffer editor.language python`: closed and opened again, in one tick.
@@ -1126,15 +1090,16 @@ describe("a host that will not say its servers", () => {
     expect(said).toEqual([]);
     expect(reported).toEqual([
       {
-        summary: "このワークスペースでは言語サーバーが動いていません。",
+        summary:
+          "拡張機能のホストから言語サーバーの一覧を受け取れませんでした。",
         detail:
-          "拡張機能のホストが DevHub から言語サーバーの設定を受け取れなかったため、補完や定義へのジャンプは使えません。DevHub を再起動すると、ホストを起動し直してもう一度用意します。",
+          "拡張機能のホストが DevHub から言語サーバーの設定を受け取れなかったため、そのホストの言語サーバーによる補完、診断、定義へのジャンプは使えません。DevHub を再起動すると、ホストを起動し直してもう一度用意します。",
         technical:
           "the machine+toolchain host of このワークスペース: lsp/servers failed: このワークスペースはもう開いていません。",
       },
     ]);
     expect(hosts.standing.view(1, "rust").problems).toEqual([
-      "machine+toolchain: このワークスペースでは言語サーバーが動いていません。",
+      "machine+toolchain: 拡張機能のホストから言語サーバーの一覧を受け取れませんでした。",
     ]);
   });
 
@@ -1147,7 +1112,7 @@ describe("a host that will not say its servers", () => {
       }),
     );
     expect(notice.detail).toBe(
-      "拡張機能のホストが 11 分待っても言語サーバーを知らせなかったため、補完や定義へのジャンプは使えません。DevHub を再起動すると、ホストを起動し直してもう一度用意します。",
+      "拡張機能のホストが 11 分待っても言語サーバーを知らせなかったため、そのホストの言語サーバーによる補完、診断、定義へのジャンプは使えません。DevHub を再起動すると、ホストを起動し直してもう一度用意します。",
     );
     expect(notice.technical).toBe(
       "the toolchain host of このワークスペース: lsp/servers failed: did not answer lsp/servers in 660000 ms",

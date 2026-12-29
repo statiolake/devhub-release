@@ -4,11 +4,20 @@
  * DevHub does by rule on one of them (`KIND_CARDS`).
  */
 
+import { type GitHubItemId, pullPage } from "./github.js";
+import type { Escalation } from "./escalations.js";
+import { IRREVERSIBLE } from "./irreversibleActs.js";
 import { sameList } from "./sameList.js";
 import { isOneOf } from "./oneOf.js";
 import type { Raised } from "./raised.js";
-import { type RowKind, isRowKind, marksOfCard } from "./condition.js";
-import { refuse } from "./escalationChecks.js";
+import {
+  type RowKind,
+  isRowKind,
+  type Condition,
+  isOfCard,
+} from "./condition.js";
+import { OPTIONS_MAX, refuse } from "./escalationChecks.js";
+import { PERMISSION_ASKED } from "./requestChoices.js";
 
 const TO_BE_MENDED = "直してほしい";
 
@@ -196,6 +205,8 @@ export interface KindCard {
   readonly examples?: Words;
   /** Who raises it, in words (the spec's table; nothing branches on it). */
   readonly raisedBy: string;
+  /** How it is listed among what DevHub raises (`DEVHUB_RAISES`), for a kind DevHub raises by its rules. */
+  readonly devhubs?: string;
   /** The board's buttons as raised; absent: the raiser's own, or none. */
   readonly options?: readonly string[];
   /** Its special buttons and what DevHub does on each by rule, first. */
@@ -226,10 +237,20 @@ export const BROWSER_DECLINE = "できない";
 /** A `credential_question`'s 「断る」: the person's no to DevHub's question about a secret. */
 export const CREDENTIAL_DECLINE = "断る";
 
+/** A `done`'s 「完了」: the task closed at once. */
+export const DONE_YES = "完了";
+
 /** A `suppress_event`'s 「通知を止めてよい」: the event is said no more about its subject. */
 export const SUPPRESS_YES = "通知を止めてよい";
 /** A `suppress_event`'s 「通知を続ける」: the hold ends, the event is said again. */
 export const SUPPRESS_NO = "通知を続ける";
+
+/** Events a member is told of, as the refusal of another names them. */
+const EVENT_EXAMPLES: readonly RowKind[] = [
+  "ci_failing",
+  "review_comments",
+  "no_progress",
+];
 
 /**
  * Why `event` may not be muted; undefined: it may — any event of a task
@@ -238,7 +259,7 @@ export const SUPPRESS_NO = "通知を続ける";
  */
 export function suppressRefusal(event: string): string | undefined {
   if (isRowKind(event)) return undefined;
-  return `--event ${JSON.stringify(event)} は DevHub が知らせるイベントではありません。通知に出た名前 (ci_failing、review_comments、no_progress …) で指定してください。`;
+  return `--event ${JSON.stringify(event)} は DevHub が知らせるイベントではありません。通知に出た名前 (${EVENT_EXAMPLES.join("、")} …) で指定してください。`;
 }
 
 /** Refused: an event to mute on another kind than `suppress_event`. */
@@ -251,12 +272,26 @@ export const SUPPRESS_NEEDS =
 
 /**
  * What a `suppress_event` asks to mute (`Escalation.suppress`): an event of the task by its kind, and its
- * subject — a card of the task by its key (`https://github.com/o/r/pull/12`),
+ * subject — a card of the task by its id,
  * or empty for every row of that kind on the task.
  */
 export interface EventSuppression {
   readonly event: RowKind;
-  readonly subject: string;
+  readonly subject: GitHubItemId | "";
+}
+
+/** A `suppress_event` as it is asked (`--event`, `--pr`): checked into an `EventSuppression` (`checkSuppression`). */
+export type Suppressing = Readonly<Record<keyof EventSuppression, string>>;
+
+/** The mute `one` as it is asked for: its pull request by its own page (`--pr`). */
+export function askedMute({ event, subject }: EventSuppression): Suppressing {
+  return { event, subject: subject === "" ? "" : pullPage(subject) };
+}
+
+/** `one` in words: its event, and the pull request it is about. */
+export function muteWords(one: EventSuppression): string {
+  const { event, subject } = askedMute(one);
+  return subject === "" ? event : `${event} (${subject})`;
 }
 
 /**
@@ -283,14 +318,10 @@ export function withMute(
   return [...mutes.filter((one) => !sameMute(one, mute)), mute];
 }
 
-/** Whether a row of kind `kind` with marks `marks` is under mute `one`. */
-export function mutes(
-  one: EventSuppression,
-  row: { readonly kind: string; readonly marks: string },
-): boolean {
+/** Whether `row` is under mute `one`. */
+export function mutes(one: EventSuppression, row: Condition<RowKind>): boolean {
   return (
-    one.event === row.kind &&
-    (one.subject === "" || marksOfCard(row.marks, one.subject))
+    one.event === row.kind && (one.subject === "" || isOfCard(row, one.subject))
   );
 }
 
@@ -303,13 +334,14 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       en: "anything you cannot settle yourself that only the master can: a judgement, a permission, something only they can do",
     },
     examples: {
-      ja: "方針の確認・他人への連絡・本番作業の依頼・マージ・リリース・削除・マスターにしかない認証情報やアクセス (秘密そのものは書かない)",
-      en: "a policy check, writing to someone, asking for production work, merging, releasing, deleting, a login, credential or access only the master has (never the secret itself)",
+      ja: `方針の確認、${IRREVERSIBLE.ja}、マスターにしかない認証情報やアクセス (秘密そのものは書かない)`,
+      en: `a policy check, ${IRREVERSIBLE.en}, a login, credential or access only the master has (never the secret itself)`,
     },
     asked: "ただの問い",
     raisedBy:
       "a member or the leader (`escalation new` with neither `--step` nor `--event`); DevHub, for a member's CLI's permission prompt or question (the leader's `agent forward` too)",
-    memberNote: `マスターに聞くことの基本形: \`escalation new --task N --title "顧客に連絡してよいか" --body -\`。ボタンは自分で付ける (\`--option TEXT\` を繰り返す。8 つまで)。どの答えも何も記録せず、答えはリーダーに届く。何が要るか、どこで (どのマシン、どのコマンド)、答えのあと何が進むかを書く。秘密そのものは書かない。${SHOW_EVIDENCE}`,
+    devhubs: `CLI の${PERMISSION_ASKED}・質問`,
+    memberNote: `マスターに聞くことの基本形: \`escalation new --task N --title "顧客に連絡してよいか" --body -\`。ボタンは自分で付ける (\`--option TEXT\` を繰り返す。${String(OPTIONS_MAX)} つまで)。どの答えも何も記録せず、あなたかリーダーに届く。何が要るか、どこで (どのマシン、どのコマンド)、答えのあと何が進むかを書く。秘密そのものは書かない。${SHOW_EVIDENCE}`,
   },
   approval: {
     kind: "approval",
@@ -341,10 +373,10 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       en: "the work is finished, nothing left",
     },
     raisedBy: "`task done` (never `escalation new`)",
-    options: ["完了", TO_BE_MENDED],
+    options: [DONE_YES, TO_BE_MENDED],
     specials: [
       {
-        button: "完了",
+        button: DONE_YES,
         effect: "close",
         leaderActs: false,
         does: 'the task is closed at once, by rule, with the cleanup ("Completion")',
@@ -362,6 +394,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       en: "which CLI, when the limit resets, the task it stopped",
     },
     raisedBy: "DevHub",
+    devhubs: "使用上限",
     options: [LIMIT_WAIT, LIMIT_REOPEN],
     specials: [
       {
@@ -413,6 +446,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       en: "a sign-in, 2FA, a captcha",
     },
     raisedBy: "DevHub (a member's `devhub --tell browser ask …`)",
+    devhubs: "ブラウザの引き継ぎ",
     options: [BROWSER_DECLINE],
     specials: [
       {
@@ -434,6 +468,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       en: "filling a login, a command run with a secret, an SSH password",
     },
     raisedBy: "DevHub (its question about a secret, for a member)",
+    devhubs: "シークレットの質問",
     options: [CREDENTIAL_DECLINE],
     buttonsOnly: `ここには文章を書けません（書いたものは残り、リーダーも読みます）。「${CREDENTIAL_DECLINE}」を押すか、DevHub のウインドウに出ている確認のフォームで答えてください。`,
     specials: [
@@ -447,12 +482,15 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
   },
 };
 
+/** What DevHub itself raises on a member, as the leader and the members are told it. */
+export const DEVHUB_RAISES = ESCALATION_KINDS.flatMap(
+  (kind) => KIND_CARDS[kind].devhubs ?? [],
+).join("、");
+
 /** The board's buttons of an `approval`: go ahead, or redo. */
 export const APPROVAL_OPTIONS = KIND_CARDS.approval.options!;
 /** An `approval`'s go-ahead: records the step. */
 export const APPROVE_YES = KIND_CARDS.approval.specials![0]!.button;
-/** A `done`'s 「完了」: the task closed at once. */
-export const DONE_YES = KIND_CARDS.done.specials![0]!.button;
 
 /** The person's "yes": take the recommendation. */
 export const YES_REPLY = "はい（推奨どおり）";
@@ -487,10 +525,9 @@ export function approveAnswer(kind: EscalationKind): string | undefined {
  * none of them. One with none of these still has one: 「OK」
  * (`OK_REPLY`), so every question can be answered in one press.
  */
-export function escalationQuickReplies(escalation: {
-  readonly question: { readonly options?: readonly string[] };
-  readonly recommendation?: { readonly option?: string };
-}): readonly string[] {
+export function escalationQuickReplies(
+  escalation: Pick<Escalation, "question" | "recommendation">,
+): readonly string[] {
   const options = escalation.question.options ?? [];
   const replies =
     escalation.recommendation !== undefined &&
@@ -498,6 +535,13 @@ export function escalationQuickReplies(escalation: {
       ? [YES_REPLY, ...options]
       : options;
   return replies.length === 0 ? [OK_REPLY] : replies;
+}
+
+/** The quick reply that takes the recommendation: its option, else a "yes" of its own. */
+export function recommendedReply({
+  recommendation,
+}: Pick<Escalation, "recommendation">): string | undefined {
+  return recommendation && (recommendation.option ?? YES_REPLY);
 }
 
 /**
@@ -508,19 +552,14 @@ export function escalationQuickReplies(escalation: {
  * alternative among others, never as the answer that goes on); every
  * other quick reply is an alternative, in its own order.
  */
-export function escalationAnswers(escalation: {
-  readonly kind?: EscalationKind;
-  readonly question: { readonly options?: readonly string[] };
-  readonly recommendation?: { readonly option?: string };
-}): {
+export function escalationAnswers(
+  escalation: Pick<Escalation, "kind" | "question" | "recommendation">,
+): {
   readonly default: string | undefined;
   readonly alternatives: readonly string[];
 } {
   const replies = escalationQuickReplies(escalation);
-  const recommended =
-    escalation.recommendation === undefined
-      ? undefined
-      : (escalation.recommendation.option ?? YES_REPLY);
+  const recommended = recommendedReply(escalation);
   const approve =
     escalation.kind === undefined ? undefined : approveAnswer(escalation.kind);
   const goesOn = [recommended, approve].find(

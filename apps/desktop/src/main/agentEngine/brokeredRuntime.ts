@@ -12,6 +12,7 @@
  * the journal of a host that is over) is main's and answered as data.
  */
 
+import type { ConversationEngineOptions } from "./engine.js";
 import { KeptChunks } from "../terminal/keptChunks.js";
 import { bufferOf } from "../../model/bytes.js";
 import { Buffer } from "node:buffer";
@@ -25,7 +26,7 @@ import type {
 	StreamEnd,
 	StreamRequest,
 } from "../runtime/runtime.js";
-import type { EngineQuestion, ExecAnswer, FromEngine } from "./protocol.js";
+import type { EngineQuestion, ExecAnswer } from "./protocol.js";
 import type { HeardPort } from "../../ipc/eventPort.js";
 import type { MachineNames } from "../../model/machineName.js";
 
@@ -38,11 +39,11 @@ interface Flowing {
 
 /** Every brokered stream of one engine, by the number it gave main. */
 export class StreamBroker {
-	readonly #post: (message: FromEngine) => void;
+	readonly #post: ConversationEngineOptions["post"];
 	readonly #streams = new Map<number, Flowing>();
 	#next = 1;
 
-	constructor(post: (message: FromEngine) => void) {
+	constructor(post: ConversationEngineOptions["post"]) {
 		this.#post = post;
 	}
 

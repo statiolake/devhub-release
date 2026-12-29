@@ -2,18 +2,29 @@
  * What the app keeps from one `devhub --tell` to the next.
  */
 
-import type { RequestId } from "../../../model/conversation.js";
+import type { AgentRoundReading } from "../../../model/agentReading.js";
+import type { Agent } from "../../../model/agent.js";
+import type { EntryId, RequestId } from "../../../model/conversation.js";
 import { type AgentId } from "../../../model/ids.js";
-import type { EscalationId } from "../../../model/orchestrationIds.js";
 
 /** What one caller has read of one Agent: the acknowledgement `wait --any` reads. */
 export interface TellSeen {
 	/** The last entry `agent read` showed it. */
-	readonly cursor: string | undefined;
+	readonly cursor: EntryId | undefined;
 	/** The open requests it has been shown (`agent read`, `agent requests`). */
 	readonly requests: ReadonlySet<RequestId>;
 	/** The failure it was shown, as `failureKey` words it. */
 	readonly failure: string | undefined;
+}
+
+/** An Agent as it was observed. */
+type ObservedAgent = Pick<Agent, "id" | "status"> &
+	Pick<AgentRoundReading, "activity">;
+
+/** Since when an Agent has been in its status, and its last change. */
+interface StatusTimes {
+	since: number;
+	activityAt: number;
 }
 
 /**
@@ -36,44 +47,30 @@ export class TellMemory {
 	readonly #seen = new Map<string, Map<AgentId, TellSeen>>();
 	readonly #times = new Map<
 		AgentId,
-		{
-			status: string;
-			since: number;
-			activity: string | undefined;
-			activityAt: number;
-		}
+		StatusTimes & { last: Omit<ObservedAgent, "id"> }
 	>();
 
-	observe(
-		agents: readonly {
-			readonly id: AgentId;
-			readonly status: string;
-			readonly activity: string | undefined;
-		}[],
-		now: number,
-	): void {
+	observe(agents: readonly ObservedAgent[], now: number): void {
 		const live = new Set<AgentId>();
 		for (const agent of agents) {
 			live.add(agent.id);
+			// Copied: an Agent handed over live goes on changing.
+			const last = { status: agent.status, activity: agent.activity };
 			const known = this.#times.get(agent.id);
 			if (known === undefined) {
 				this.#times.set(agent.id, {
-					status: agent.status,
+					last,
 					since: now,
-					activity: agent.activity,
 					activityAt: now,
 				});
 				continue;
 			}
-			if (known.status !== agent.status) {
-				known.status = agent.status;
+			if (known.last.status !== last.status) {
 				known.since = now;
 				known.activityAt = now;
 			}
-			if (known.activity !== agent.activity) {
-				known.activity = agent.activity;
-				known.activityAt = now;
-			}
+			if (known.last.activity !== last.activity) known.activityAt = now;
+			known.last = last;
 		}
 		for (const id of [...this.#times.keys()])
 			if (!live.has(id)) this.#times.delete(id);
@@ -82,24 +79,8 @@ export class TellMemory {
 	}
 
 	/** Since when `agentId` has been in its status, and its last change. */
-	times(
-		agentId: AgentId,
-	): { readonly since: number; readonly activityAt: number } | undefined {
+	times(agentId: AgentId): Readonly<StatusTimes> | undefined {
 		return this.#times.get(agentId);
-	}
-
-	readonly #answers = new Map<string, Set<EscalationId>>();
-
-	/** Whether the caller has been shown escalation `id`'s answer. */
-	answerSeen(caller: string, id: EscalationId): boolean {
-		return this.#answers.get(caller)?.has(id) === true;
-	}
-
-	/** The caller has been shown escalation `id` (its answer, if it had one). */
-	markAnswerSeen(caller: string, id: EscalationId): void {
-		const ids = this.#answers.get(caller) ?? new Set<EscalationId>();
-		this.#answers.set(caller, ids);
-		ids.add(id);
 	}
 
 	seen(caller: string, agentId: AgentId): TellSeen | undefined {

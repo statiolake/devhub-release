@@ -10,7 +10,7 @@ import {
 	leaderTo,
 	directEnterMessage,
 	directLeaveMessage,
-	decidedMessage,
+	decidedWords,
 	eventMessage,
 	noProgressFact,
 	returnedWords,
@@ -29,16 +29,26 @@ import { isTestSupport } from "../../model/testSupport.testKit.js";
 const SPOKEN: Record<string, readonly [string, string]> = {
 	decided: [
 		LEADER,
-		decidedMessage(LEADER, escalationId(3), "順番", "先に API", "前と同じ"),
+		spokenBy(
+			LEADER,
+			decidedWords(
+				{ id: escalationId(3), title: "順番" },
+				"先に API",
+				"前と同じ",
+			),
+		),
 	],
 	agentSendByLeaderTurn: [LEADER, spokenBy(LEADER, "続けて")],
 };
 
 /** DevHub's own notices to a worker: 「システム: 」 first, the 困りごと line last. */
 const NOTICES: Record<string, string> = {
-	returned: systemNotice(returnedWords(escalationId(5), "確認", "根拠がない")),
-	directEnter: directEnterMessage(),
-	directLeave: directLeaveMessage(),
+	returned: systemNotice(
+		returnedWords({ id: escalationId(5), title: "確認" }, "根拠がない"),
+		taskId(4),
+	),
+	directEnter: directEnterMessage(taskId(4)),
+	directLeave: directLeaveMessage(taskId(4)),
 	noProgress: eventMessage(
 		{ id: taskId(4), title: "完了確認" },
 		noProgressFact(
@@ -52,6 +62,7 @@ const NOTICES: Record<string, string> = {
 	),
 	limitReopen: systemNotice(
 		injected("limit_reopen", { TASK: "4", TITLE: "完了確認", FROM: "worker" }),
+		taskId(4),
 	),
 };
 
@@ -64,16 +75,16 @@ describe("worker-bound texts", () => {
 	for (const [name, [speaker, text]] of Object.entries(SPOKEN)) {
 		it(`${name} starts with its role speaker`, () => {
 			expect(text).toMatch(PREFIX);
-			expect(text.startsWith(spokenBy(speaker as never, ""))).toBe(true);
+			expect(text.startsWith(spokenBy(speaker, ""))).toBe(true);
 		});
 	}
 	for (const [name, text] of Object.entries(NOTICES))
 		it(`${name}, DevHub's notice, starts with 「システム: 」 and ends with the 困りごと line`, () => {
 			expect(text).not.toMatch(PREFIX);
 			expect(text.startsWith(injected("system_prefix"))).toBe(true);
-			expect(text.endsWith(injected("trouble_line", { WHAT: "通知" }))).toBe(
-				true,
-			);
+			expect(
+				text.endsWith(injected("trouble_line", { WHAT: "通知", TASK: "4" })),
+			).toBe(true);
 		});
 	for (const [name, text] of [
 		...Object.entries(SPOKEN).map(([one, [, words]]) => [one, words] as const),
@@ -87,9 +98,10 @@ describe("worker-bound texts", () => {
 		// DevHub, the leader and a leader never speak in the person's name.
 		expect(LEADER).not.toBe(MASTER);
 		expect(
-			systemNotice(returnedWords(escalationId(1), "t", "w")).startsWith(
-				`${MASTER}より`,
-			),
+			systemNotice(
+				returnedWords({ id: escalationId(1), title: "t" }, "w"),
+				taskId(1),
+			).startsWith(`${MASTER}より`),
 		).toBe(false);
 	});
 
@@ -192,6 +204,7 @@ describe('a member\'s notification is the fact and the one next step (docs/orche
 				TASK: "12",
 				WHY: "バックグラウンドの作業を待つだけの番になっていたので、番を中断しました",
 			}),
+			task.id,
 		),
 	};
 
@@ -207,18 +220,18 @@ describe('a member\'s notification is the fact and the one next step (docs/orche
 
 	it("is the fact and the one next step, then the 困りごと line", () => {
 		expect(delivered.event).toBe(
-			`システム: %12: https://github.com/o/app/pull/9 (head abc1234) の CI が失敗しています。ログで原因を確かめ、任された範囲で判断して対応してください。\n${injected("trouble_line", { WHAT: "通知" })}`,
+			`システム: %12: https://github.com/o/app/pull/9 (head abc1234) の CI が失敗しています。ログで原因を確かめ、任された範囲で判断して対応してください。\n${injected("trouble_line", { WHAT: "通知", TASK: "12" })}`,
 		);
 		expect(delivered.gated.split("\n")).toEqual([
 			"システム: (待機中: 前が未了: %3。待っている間 DevHub は催促しませんが、この件で進められることがあれば進めてください)",
 			"%12: https://github.com/o/app/pull/9 (head abc1234) の CI が失敗しています。ログで原因を確かめ、任された範囲で判断して対応してください。",
-			injected("trouble_line", { WHAT: "通知" }),
+			injected("trouble_line", { WHAT: "通知", TASK: "12" }),
 		]);
 	});
 
 	it("no_progress says the fact, the step's instruction and the one next step", () => {
 		expect(delivered.noProgress).toBe(
-			`システム: %12: 作業が止まっています (工程「Review」: PR を出す)。任された範囲で次の一手を自分で決めて進めてください。\n${injected("trouble_line", { WHAT: "通知" })}`,
+			`システム: %12: 作業が止まっています (工程「Review」: PR を出す)。任された範囲で次の一手を自分で決めて進めてください。\n${injected("trouble_line", { WHAT: "通知", TASK: "12" })}`,
 		);
 	});
 

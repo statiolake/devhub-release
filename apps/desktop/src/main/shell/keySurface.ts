@@ -11,7 +11,7 @@
 
 import { isDevhubPage } from "../../model/origins.js";
 import type { FocusedRegionWire } from "../../ipc/window.js";
-import type { Region } from "../../model/keybindings.js";
+import type { KeyRegion } from "../../model/keybindings.js";
 import { KEY_PLACE } from "../../model/pageKinds.js";
 
 /**
@@ -19,7 +19,7 @@ import { KEY_PLACE } from "../../model/pageKinds.js";
  * is (`REGIONS`), or `page`, an extension's page, which is none of them
  * (`KEY_PLACE`).
  */
-export type DocumentRegion = Exclude<Region, "browser" | "preview"> | "page";
+export type DocumentRegion = Exclude<KeyRegion, "browser" | "preview"> | "page";
 
 /** Where the keys are in each region of the document that is no page. */
 const REGION_OF: Readonly<
@@ -78,7 +78,7 @@ export function regionOf(surface: KeySurface): DocumentRegion | undefined {
  * tab's page, none for an extension's page and any other page (the Settings
  * window, a Web Inspector).
  */
-export function keyPlaceOf(surface: KeySurface): Region | undefined {
+export function keyPlaceOf(surface: KeySurface): KeyRegion | undefined {
 	if ("region" in surface)
 		return surface.region === "page"
 			? undefined

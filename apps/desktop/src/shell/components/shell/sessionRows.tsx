@@ -16,10 +16,10 @@ import type {
 } from "../../../model/pastSession";
 import { RETRY_LABEL, GO_TO_OPEN_AGENT } from "../../../model/noticeWords";
 import { useEffect, useRef, useState, useCallback } from "react";
-import type { SessionElsewhere } from "../../../ipc/sessions";
 import { failureWords } from "../../failure";
+import type { ReadingOf } from "../../useReading";
 import { Failure, Waiting } from "./SurfaceState";
-import { searchText } from "../../../model/fuzzy";
+import { searchNames } from "../../../model/fuzzy";
 import { branchOfSession, sessionListed } from "../../../model/pastSession";
 import type { PickerItem } from "./Picker";
 import { SETTLED_MS } from "../../../model/hand";
@@ -56,7 +56,7 @@ export function sessionItem(
     id,
     label: cli === undefined ? title : `${cli} セッション: ${title}`,
     ...(detail === undefined ? {} : { detail }),
-    searchText: searchText([
+    names: searchNames([
       cli ?? "",
       session.agentName ?? "",
       session.title,
@@ -64,17 +64,6 @@ export function sessionItem(
       where || session.worktree !== undefined ? (session.cwd ?? "") : "",
     ]),
   };
-}
-
-/** The session as one to go on with in another worktree, where it ran in one. */
-export function elsewhereOf({
-  id,
-  worktree,
-  cwd,
-}: PastSession): SessionElsewhere | undefined {
-  return worktree === undefined
-    ? undefined
-    : { id, worktree, ...(cwd === undefined ? {} : { cwd }) };
 }
 
 /**
@@ -109,23 +98,19 @@ function sessionDetail(
  * worktree again.
  */
 export function sessionWorktreeLabel(worktree: SessionWorktree): string {
-  const folder = baseName(worktree.root);
+  const folder = baseName(worktree.path);
   const branch = worktree.branch ?? "別のブランチ";
   return worktree.present
     ? `${branch}（ワークツリー ${folder}）`
     : `${branch}（ワークツリー ${folder}、削除済み — 再作成）`;
 }
 
-export type Preview =
-  /** `of`: the session being read (`PreviewTarget.key`). */
-  | { readonly kind: "reading"; readonly of: string }
-  | { readonly kind: "read"; readonly lines: readonly PreviewLine[] }
-  /** `again` reads it again; none where that would fail alike. */
-  | {
-      readonly kind: "failed";
-      readonly reason: string;
-      readonly again?: () => void;
-    };
+/** How a session ended, as far as it is read. */
+interface Preview {
+  /** The session (`PreviewTarget.key`). */
+  readonly key: string;
+  readonly reading: ReadingOf<readonly PreviewLine[]>;
+}
 
 /** The session a sheet's selection is on, and how to read how it ended. */
 export interface PreviewTarget {
@@ -158,10 +143,7 @@ export function useSessionPreview(
   target: PreviewTarget | undefined,
 ): Preview | undefined {
   const previews = useRef(new Map<string, Preview>());
-  const [shown, setShown] = useState<{
-    readonly key: string;
-    readonly preview: Preview;
-  }>();
+  const [shown, setShown] = useState<Preview>();
   const [attempt, setAttempt] = useState(0);
   const latest = useRef(target);
   latest.current = target;
@@ -174,38 +156,41 @@ export function useSessionPreview(
     }
     const known = previews.current.get(session.key);
     if (known !== undefined) {
-      setShown({ key: session.key, preview: known });
+      setShown(known);
       return;
     }
-    setShown({
-      key: session.key,
-      preview: { kind: "reading", of: session.key },
-    });
+    setShown({ key: session.key, reading: { kind: "reading" } });
     const cwd = session.cwd;
     if (cwd === undefined) {
       const failed: Preview = {
-        kind: "failed",
-        reason: `${session.cli} がこのセッションの実行場所を示していないため、プレビューできません。`,
+        key: session.key,
+        reading: {
+          kind: "failed",
+          failure: `${session.cli} がこのセッションの実行場所を示していないため、プレビューできません。`,
+        },
       };
       previews.current.set(session.key, failed);
-      setShown({ key: session.key, preview: failed });
+      setShown(failed);
       return;
     }
     let live = true;
     const timer = window.setTimeout(() => {
       session.read(cwd).then(
-        (lines) => {
-          const read: Preview = { kind: "read", lines };
+        (answer) => {
+          const read: Preview = {
+            key: session.key,
+            reading: { kind: "read", answer },
+          };
           previews.current.set(session.key, read);
-          if (live) setShown({ key: session.key, preview: read });
+          if (live) setShown(read);
         },
         (error: unknown) => {
           if (live)
             setShown({
               key: session.key,
-              preview: {
+              reading: {
                 kind: "failed",
-                reason: failureWords(error),
+                failure: failureWords(error),
                 again: () => {
                   setAttempt((n) => n + 1);
                 },
@@ -219,7 +204,7 @@ export function useSessionPreview(
       window.clearTimeout(timer);
     };
   }, [key, attempt]);
-  return shown !== undefined && shown.key === key ? shown.preview : undefined;
+  return shown?.key === key ? shown : undefined;
 }
 
 /** How the session the person is on ended, beside the list. */
@@ -238,31 +223,30 @@ export function SessionPreview({
       </p>
     );
   }
-  switch (preview.kind) {
+  const { key, reading } = preview;
+  switch (reading.kind) {
     case "reading":
-      return (
-        <Waiting key={preview.of} label="セッションの終わりを読み込み中…" />
-      );
+      return <Waiting key={key} label="セッションの終わりを読み込み中…" />;
     case "failed":
       return (
         <Failure
           summary="セッションの終わりを読み込めません"
-          detail={preview.reason}
+          detail={reading.failure}
           actions={
-            preview.again && {
-              quiet: { label: RETRY_LABEL, run: preview.again },
+            reading.again && {
+              quiet: { label: RETRY_LABEL, run: reading.again },
             }
           }
         />
       );
     case "read":
-      return preview.lines.length === 0 ? (
+      return reading.answer.length === 0 ? (
         <p className="session-preview-empty mac-caption">
           このセッションの最後の部分には発言がありません。
         </p>
       ) : (
         <ol className="session-preview" aria-label="セッションの終わり方">
-          {preview.lines.map((line, index) => (
+          {reading.answer.map((line, index) => (
             <li key={index} className={`session-preview-${line.role}`}>
               <span className="session-preview-who mac-caption">
                 {line.role === "person" ? "あなた" : "エージェント"}

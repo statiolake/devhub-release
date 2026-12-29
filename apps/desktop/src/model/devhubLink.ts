@@ -21,25 +21,20 @@
  * Pure: no DOM, no Node. See `docs/orchestrator.md` (devhub: links).
  */
 
+import type { BoardRef } from "./archive.js";
 import { onOneLine } from "./cutText.js";
 import { hasControlCharacter } from "./controlCharacters.js";
 import { isSessionId, type SessionId } from "./ids.js";
 import { ID_PREFIX_MIN, isIdOrPrefix, onlyNamed, shortId } from "./idNames.js";
-import { readRaised, escalationRef } from "./raised.js";
+import { readRaised, escalationLabel } from "./raised.js";
 import type { Sent } from "./sent.js";
 import type { AgentSnapshot, WorkspaceSnapshot } from "./appModel.js";
 import type { DrawnAgent } from "./drawnAgent.js";
-import type { Escalation } from "./escalations.js";
-import type { Task } from "./tasks.js";
-import {
-  parseTaskId,
-  taskMark,
-  type TaskId,
-  type EscalationId,
-} from "./orchestrationIds.js";
+import type { EscalationState, Escalation } from "./escalations.js";
+import { type TitledTask, parseTaskId, taskLabel } from "./orchestrationIds.js";
 import { Refusal } from "./refusal.js";
 import { nearestHolding } from "./pathWithin.js";
-import { baseName, stripSlashes } from "./pathNames.js";
+import { baseName, stripSlashes, isPartName } from "./pathNames.js";
 import { onThisMac } from "./location.js";
 import type { EditorFileAt } from "./editorFileAt.js";
 import { ORCHESTRATOR_NAME } from "./windowTitles.js";
@@ -50,17 +45,14 @@ export type DevhubLink =
   | { readonly kind: "agent"; readonly agent: string }
   | { readonly kind: "workspace"; readonly workspace: string }
   | ({ readonly kind: "file" } & Omit<EditorFileAt, "end">)
-  | { readonly kind: "task"; readonly id: TaskId }
-  | { readonly kind: "escalation"; readonly id: EscalationId }
+  | BoardRef
   | { readonly kind: "orchestrator" }
   | { readonly kind: "session"; readonly session: SessionId };
 
 export type DevhubLinkKind = DevhubLink["kind"];
 
 /** Whether what `link` names is of the board, and is in the archive once it is closed. */
-export const isArchived = (
-  link: DevhubLink,
-): link is Extract<DevhubLink, { kind: "task" | "escalation" }> =>
+export const isArchived = (link: DevhubLink): link is BoardRef =>
   link.kind === "task" || link.kind === "escalation";
 
 export type DevhubLinkParse =
@@ -83,7 +75,8 @@ export const DEVHUB_LINK_FORMS: readonly string[] = Object.values(FORMS);
 
 const DEVHUB_LINK_KINDS = Object.keys(FORMS) as readonly DevhubLinkKind[];
 
-const MAX_LINK = 4096;
+/** The longest link followed: a file's path, percent-encoded, with room. */
+export const MAX_LINK_LENGTH = 8192;
 
 /**
  * The `devhub:` links a Markdown body makes: `[text](devhub:…)`,
@@ -140,7 +133,7 @@ function parseFile(rest: string): DevhubLink {
   const path = `/${segments.join("/")}`;
   if (rawPath === "" || segments.some((one) => one === ""))
     throw new LinkProblem("ファイルのパスに空の区切りがあります。");
-  if (segments.some((one) => one === "." || one === ".."))
+  if (!segments.every(isPartName))
     throw new LinkProblem("ファイルのパスに . か .. の区切りがあります。");
   if (segments.some((one) => one.includes("/") || hasControlCharacter(one)))
     throw new LinkProblem("ファイルのパスに使えない文字があります。");
@@ -156,7 +149,8 @@ function parseOrThrow(text: string): DevhubLink {
     throw new LinkProblem(
       `${JSON.stringify(text)} は devhub: リンクではありません。`,
     );
-  if (text.length > MAX_LINK) throw new LinkProblem("リンクが長すぎます。");
+  if (text.length > MAX_LINK_LENGTH)
+    throw new LinkProblem("リンクが長すぎます。");
   const body = text.slice(DEVHUB_SCHEME.length);
   if (body.startsWith("/"))
     throw new LinkProblem(
@@ -171,7 +165,7 @@ function parseOrThrow(text: string): DevhubLink {
   const rest = slash < 0 ? undefined : body.slice(slash + 1);
   if (kind === "orchestrator") {
     if (rest !== undefined && rest !== "")
-      throw new LinkProblem("devhub:orchestrator の後には何も付けません。");
+      throw new LinkProblem(`${FORMS.orchestrator} の後には何も付けません。`);
     return { kind: "orchestrator" };
   }
   if (rest === undefined || rest === "") {
@@ -347,17 +341,15 @@ export interface LinkableWorkspace
   readonly agents: readonly LinkableAgent[];
 }
 
-export type LinkableTask = Pick<Task, "id" | "title">;
-
 export interface LinkableEscalation
   extends Pick<Escalation, "id" | "taskId" | "title"> {
   /** As the board says it (`EscalationWire.state`). */
-  readonly state: string;
+  readonly state: EscalationState;
 }
 
 export interface LinkPlaces {
   readonly workspaces: readonly LinkableWorkspace[];
-  readonly tasks: readonly LinkableTask[];
+  readonly tasks: readonly TitledTask[];
   readonly escalations: readonly LinkableEscalation[];
   /** Whether there is an Orchestrator row to go to. */
   readonly orchestrator: boolean;
@@ -373,16 +365,15 @@ export type ResolvedLink =
   | (Extract<DevhubLink, { kind: "file" }> & {
       readonly workspace: LinkableWorkspace;
     })
-  | { readonly kind: "task"; readonly task: LinkableTask }
+  | { readonly kind: "task"; readonly task: TitledTask }
   | {
       readonly kind: "escalation";
       readonly escalation: LinkableEscalation;
       /** Its task: where it is read. */
-      readonly task: LinkableTask;
+      readonly task: TitledTask;
     }
-  | { readonly kind: "orchestrator" }
-  /** Resolved later, by asking main which agent runs it. */
-  | { readonly kind: "session"; readonly session: SessionId };
+  /** A session's is resolved later, by asking main which agent runs it. */
+  | Extract<DevhubLink, { kind: "orchestrator" | "session" }>;
 
 export type LinkResolution =
   | { readonly found: true; readonly target: ResolvedLink }
@@ -516,9 +507,9 @@ export function linkTargetName(target: ResolvedLink): string {
     case "file":
       return `${baseName(target.path)}${positionSuffix(target.line, target.column)}`;
     case "task":
-      return `${taskMark(target.task.id)} ${target.task.title}`;
+      return taskLabel(target.task);
     case "escalation":
-      return `${escalationRef(target.escalation.id)} ${target.escalation.title}`;
+      return escalationLabel(target.escalation);
     case "orchestrator":
       return ORCHESTRATOR_NAME;
     case "session":

@@ -5,7 +5,7 @@
  * the page's. The surface decides whose history the pointer's gestures walk.
  */
 
-import { region, aKeyStroke } from "./chords.testKit.js";
+import { region, readPressed } from "./chords.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	historyOwner,
@@ -13,10 +13,10 @@ import {
 	swipeDirection,
 } from "./historyKeys.js";
 import { SHELL_ORIGIN } from "./shellPageProtocol.js";
-import type { KeyStroke } from "./chords.js";
+import { aKeyInput } from "../../model/vimKeys.testKit.js";
+import type { KeyInput } from "../../model/vimKeys.js";
 import { keyPlaceOf, type KeySurface } from "./keySurface.js";
 import { MainKeymap } from "../../model/keybindings.js";
-import { readKey } from "../../model/vimKeys.js";
 import type { NavigationDirection } from "../../model/navigationHistory.js";
 
 /**
@@ -25,21 +25,10 @@ import type { NavigationDirection } from "../../model/navigationHistory.js";
  */
 function historyDirectionFor(
 	surface: KeySurface,
-	stroke: KeyStroke,
+	pressed: KeyInput,
 	platform: NodeJS.Platform = "darwin",
 ): NavigationDirection | undefined {
-	const read = readKey(
-		{
-			key: stroke.key ?? "",
-			code: stroke.code,
-			ctrlKey: stroke.control,
-			altKey: stroke.option,
-			metaKey: stroke.command,
-			shiftKey: stroke.shift,
-		},
-		false,
-		{ base: () => undefined },
-	);
+	const read = readPressed(pressed);
 	if (read.kind !== "key") return undefined;
 	const found = new MainKeymap(
 		[],
@@ -54,11 +43,11 @@ function historyDirectionFor(
 /** A page of somebody else's: a browser tab's. */
 const PAGE: KeySurface = { url: "https://example.com/docs" };
 
-function stroke(key: string, overrides: Partial<KeyStroke> = {}): KeyStroke {
-	return aKeyStroke({
+function stroke(key: string, overrides: Partial<KeyInput> = {}): KeyInput {
+	return aKeyInput({
 		key,
 		code: key === "[" ? "BracketLeft" : "BracketRight",
-		command: true,
+		metaKey: true,
 		...overrides,
 	});
 }
@@ -102,8 +91,8 @@ describe("Back and Forward's keys", () => {
 	});
 
 	it("take no Alt+Left or Alt+Right either: they are a shell's and a text field's word motion", () => {
-		const alt = (code: string): KeyStroke =>
-			aKeyStroke({ key: code, code, command: false, option: true });
+		const alt = (code: string): KeyInput =>
+			aKeyInput({ key: code, code, altKey: true });
 		for (const platform of ["darwin", "linux"] as const)
 			for (const surface of [...ALL_REGIONS.map(region), PAGE]) {
 				expect(

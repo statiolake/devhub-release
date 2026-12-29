@@ -14,14 +14,16 @@ export function markdownActions(
 ): ConversationActions {
   const refuse = (what: string) => () =>
     Promise.reject(new Refusal(`${where}では、${what}はできません`));
+  const saveSlides = refuse("スライドの保存");
   return {
     ...noAgentActions(refuse("この操作")),
     writeClipboard: ports.writeClipboard,
     copyText: async (text) => ports.writeClipboard(await text),
     writeClipboardImage: refuse("画像のコピー"),
     writeClipboardRich: refuse("リッチテキストのコピー"),
-    saveSlidesPdf: refuse("スライドの保存"),
-    saveSlideImages: refuse("スライドの保存"),
+    saveSlidesPdf: saveSlides,
+    saveSlideImages: saveSlides,
+    readWebPicture: refuse("画像の読み込み"),
     showContextMenu: () => Promise.resolve(undefined),
     openLink: refuse("リンクを開く操作"),
     openFile: refuse("ファイルを開く操作"),

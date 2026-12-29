@@ -52,7 +52,7 @@ export interface MermaidAnswer {
   readonly result: MermaidSvg;
 }
 
-/** Past this, a drawing that has not come back is said to have failed. */
+/** Past this, a drawing that has not come back is said to have failed, the frame's own loading counted. */
 const FRAME_PATIENCE_MS = 30_000;
 
 type Drawer = (source: string, theme: DiagramTheme) => Promise<MermaidSvg>;
@@ -71,7 +71,7 @@ function theDrawer(): Drawer {
 }
 
 /** The diagrams frame, made at the first drawing, and its answers by id. */
-function frameDrawer(): Drawer {
+export function frameDrawer(): Drawer {
   const waiting = new Map<number, (result: MermaidSvg) => void>();
   let next = 0;
   const frame = document.createElement("iframe");
@@ -80,11 +80,13 @@ function frameDrawer(): Drawer {
   frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
   frame.setAttribute("aria-hidden", "true");
   frame.tabIndex = -1;
+  let loaded = false;
   const ready = new Promise<void>((resolve) => {
     window.addEventListener("message", (event: MessageEvent) => {
       const data = fromTheFrame(event, frame.contentWindow);
       if (data === undefined) return;
       if ("ready" in data) {
+        loaded = true;
         resolve();
         return;
       }
@@ -93,8 +95,7 @@ function frameDrawer(): Drawer {
     });
   });
   document.body.append(frame);
-  return async (source, theme) => {
-    await ready;
+  return (source, theme) => {
     const id = ++next;
     return new Promise<MermaidSvg>((resolve) => {
       const late = setTimeout(() => {
@@ -102,6 +103,7 @@ function frameDrawer(): Drawer {
         resolve({
           ok: false,
           error: `図の描画が ${limitLength(FRAME_PATIENCE_MS)}以内に終わりませんでした。`,
+          ...(loaded ? {} : { unloaded: true }),
         });
       }, FRAME_PATIENCE_MS);
       waiting.set(id, (result) => {
@@ -109,7 +111,10 @@ function frameDrawer(): Drawer {
         resolve(result);
       });
       const ask: MermaidAsk = { id, source, theme };
-      frame.contentWindow!.postMessage(ask, DIAGRAMS_ORIGIN);
+      void ready.then(() => {
+        if (waiting.has(id))
+          frame.contentWindow!.postMessage(ask, DIAGRAMS_ORIGIN);
+      });
     });
   };
 }
@@ -139,7 +144,7 @@ export function checkedSvg(result: MermaidSvg): MermaidSvg {
   );
 }
 
-const drawings = new KeptDrawings<SvgResult>(64);
+const drawings = new KeptDrawings<SvgResult>();
 
 /**
  * The drawing of `source` under `theme` if it has already been made, so a
@@ -167,7 +172,7 @@ export function renderMermaid(
       if (source.length > MAX_MERMAID_SOURCE)
         return {
           ok: false,
-          error: tooLargeToDraw(`${source.length} 文字`),
+          error: tooLargeToDraw("図", `${source.length} 文字`),
         };
       const made = await theDrawer()(source, theme);
       return made.ok
@@ -178,7 +183,7 @@ export function renderMermaid(
           })
         : made;
     },
-    // A library that would not load is tried again for the next drawing.
+    // A library, or its frame, that would not load is tried again for the next drawing.
     (result) => !result.ok && "unloaded" in result,
   );
 }

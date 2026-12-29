@@ -134,6 +134,16 @@ describe("no --tell call opens a picker", () => {
 	});
 });
 
+describe("focus of what is neither an agent nor a workspace", () => {
+	it("says why it is no agent and why it is no workspace", async () => {
+		const { service } = setup();
+		const refused = service.run({ verb: "focus", target: "nobody" }, undefined);
+		await expect(refused).rejects.toThrow(
+			/エージェントはいません.*\n.*workspace list/u,
+		);
+	});
+});
+
 describe("focus orchestrator", () => {
 	it("focuses the Orchestrator screen only on 'focus orchestrator'", async () => {
 		const { service, ports } = orchestrated();

@@ -17,10 +17,9 @@ import {
 } from "../storage/unwrittenFiles.js";
 import type { TasksFile } from "../../model/tasksFile.js";
 import type { TaskArchive } from "./taskArchive.js";
+import type { OldFilesIo } from "../../model/tasksStorage/old/beforeTasks.js";
 
-export interface TaskStoreIo {
-	readonly exists: (path: string) => boolean;
-	readonly read: (path: string) => string;
+export interface TaskStoreIo extends Pick<OldFilesIo, "exists" | "read"> {
 	/** The names in the folder at `path`; none when it is not there. */
 	readonly names: (path: string) => readonly string[];
 	readonly write: (path: string, text: string) => void;
@@ -31,9 +30,9 @@ export interface TaskStoreIo {
 	 * `<path>.<as>` that is free, which is returned: never over a copy kept
 	 * before.
 	 */
-	readonly keepAside: (path: string, as: string) => string;
+	readonly keepAside: typeof keepAside;
 	/** The same, and it is gone from `path`; for one that does not read, `<path>.corrupt`. */
-	readonly setAside: (path: string, as?: string) => string;
+	readonly setAside: typeof setAside;
 	/**
 	 * When the file is written after a change: a burst of changes (an
 	 * agent's turns flipping, a projection that brings several entries up to

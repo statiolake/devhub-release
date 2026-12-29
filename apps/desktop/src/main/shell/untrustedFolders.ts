@@ -39,17 +39,16 @@ export function untrustedWords(untrusted: UntrustedFolder) {
 	return untrustedCondition(untrusted.folder, untrusted, trustWords(trust));
 }
 
+/** What a Workspace goes without, and the key its note is said under. */
+interface FolderNote {
+	readonly key: string;
+	readonly untrusted: UntrustedFolder;
+}
+
 export class UntrustedFolders {
 	readonly #ports: UntrustedFoldersPorts;
 	/** What each Workspace with files not read goes without now, and whether its note is said. */
-	readonly #untrusted = new Map<
-		WorkspaceId,
-		{
-			readonly key: string;
-			readonly untrusted: UntrustedFolder;
-			said: boolean;
-		}
-	>();
+	readonly #untrusted = new Map<WorkspaceId, FolderNote & { said: boolean }>();
 
 	constructor(ports: UntrustedFoldersPorts) {
 		this.#ports = ports;
@@ -94,16 +93,11 @@ export class UntrustedFolders {
 		}
 	}
 
-	#say(
-		workspaceId: WorkspaceId,
-		{
-			key,
-			untrusted,
-		}: { readonly key: string; readonly untrusted: UntrustedFolder },
-	): void {
+	#say(workspaceId: WorkspaceId, { key, untrusted }: FolderNote): void {
 		const words = untrustedWords(untrusted);
 		this.#ports.notices.report({
 			key,
+			kind: "folder-untrusted",
 			level: "info",
 			...words,
 			once: words.technical,

@@ -21,9 +21,9 @@ describe("gn after an operator", () => {
 
   it("no last search, or no match", () => {
     const v = vim("|abc").keys("dgn").is("|abc");
-    expect(v.engine.message?.text).toMatch(/^E35/u);
+    expect(v.engine.message?.code).toBe("E35");
     const w = vim("|abc").keys("/x<CR>dgn");
-    expect(w.engine.message?.text).toMatch(/^E486/u);
+    expect(w.engine.message?.code).toBe("E486");
   });
 
   it("N cursors: each takes its own match", () => {

@@ -13,11 +13,8 @@
  */
 
 /** One of DevHub's own ssh processes started, or ended. */
-export interface OwnSshNews {
+export interface OwnSshNews extends OwnSsh {
 	readonly type: "own-ssh";
-	readonly pid: number;
-	/** The host it goes to, as its Workspaces name it. */
-	readonly host: string;
 	readonly running: boolean;
 }
 
@@ -31,6 +28,7 @@ export interface OwnSshTeller {
 /** One of DevHub's own ssh processes, and the host it goes to. */
 export interface OwnSsh {
 	readonly pid: number;
+	/** As its Workspaces name it. */
 	readonly host: string;
 }
 

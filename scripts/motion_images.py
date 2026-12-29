@@ -30,9 +30,10 @@ from pathlib import Path
 
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parent.parent
-TOKENS = ROOT / "apps/desktop/src/shell/styles/tokens.css"
-OUT = ROOT / "apps/desktop/src/shell/styles/motion"
+from product_metadata import REPO_ROOT
+
+TOKENS = REPO_ROOT / "apps/desktop/src/shell/styles/tokens.css"
+OUT = REPO_ROOT / "apps/desktop/src/shell/styles/motion"
 
 SCALE = 2  # device pixels per CSS pixel: a Retina screen
 SUPERSAMPLE = 8
@@ -100,7 +101,7 @@ def save(frames: list[Image.Image], name: str) -> None:
         loop=0,
         lossless=True,
     )
-    print(f"{path.relative_to(ROOT)}: {len(frames)} frames, {path.stat().st_size} bytes")
+    print(f"{path.relative_to(REPO_ROOT)}: {len(frames)} frames, {path.stat().st_size} bytes")
 
 
 def main() -> None:

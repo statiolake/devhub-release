@@ -6,15 +6,13 @@ import {
   branchNamesIssue,
   issueFromBranch,
   issueUrl,
-  linkNamesItem,
   parseGitHubItemUrl,
   parseGitHubRepositoryUrl,
   parseIssueUrl,
-  gitHubItemKey,
-  gitHubUrlKey,
-  isPullKey,
-  itemIdentity,
-  linkKey,
+  itemId,
+  linkedItem,
+  itemsById,
+  linkId,
   linkName,
   parseIssueName,
 } from "./github.js";
@@ -246,32 +244,20 @@ describe("a repository URL", () => {
   });
 });
 
-describe("an agent's link naming an item", () => {
-  const item = { owner: "Example", repository: "Widget", number: 97 };
-
-  it("matches the same number in the same repository, whichever URL kind", () => {
-    expect(
-      linkNamesItem("https://github.com/example/widget/issues/97", item),
-    ).toBe(true);
-    expect(
-      linkNamesItem("https://github.com/Example/Widget/pull/97", item),
-    ).toBe(true);
-  });
-
-  it("does not match another number, another repository, or no link", () => {
-    expect(
-      linkNamesItem("https://github.com/Example/Widget/issues/98", item),
-    ).toBe(false);
-    expect(
-      linkNamesItem("https://github.com/Example/Other/issues/97", item),
-    ).toBe(false);
-    expect(linkNamesItem(undefined, item)).toBe(false);
-    expect(linkNamesItem("not a url", item)).toBe(false);
+describe("a GitHub address whose host is in another case", () => {
+  it("is the same address, for a repository as for an item", () => {
+    expect(parseGitHubRepositoryUrl("HTTPS://GitHub.com/Acme/App")).toEqual({
+      owner: "Acme",
+      repository: "App",
+    });
+    expect(linkedItem("https://GitHub.com/acme/app/issues/9")).toBe(
+      linkedItem("https://github.com/acme/app/issues/9"),
+    );
   });
 });
 
-describe("one key and one name for an item", () => {
-  const KEY = "https://github.com/acme/app/pull/9";
+describe("one id and one name for an item", () => {
+  const ID = "https://github.com/acme/app/issues/9";
 
   it("is the same however its page is written", () => {
     for (const url of [
@@ -279,23 +265,22 @@ describe("one key and one name for an item", () => {
       "http://www.github.com/acme/app/pull/9/files#diff",
       " https://github.com/acme/app/pull/9#issuecomment-1 ",
       "https://github.com/acme/app/pull/9/",
+      "https://github.com/Acme/app/issues/9",
+      ID,
     ])
-      expect(gitHubUrlKey(url)).toBe(KEY);
+      expect([linkedItem(url), linkId(url)]).toEqual([ID, ID]);
     expect(
-      gitHubItemKey({
+      itemId({
         owner: "Acme",
         repository: "App",
         number: 9,
-        kind: "pull",
       }),
-    ).toBe(KEY);
-    expect(isPullKey(KEY)).toBe(true);
-    expect(isPullKey("https://github.com/acme/app/issues/9")).toBe(false);
+    ).toBe(ID);
   });
 
   it("is no other link's, which is kept as itself", () => {
     for (const url of ["https://notion.so/page", "https://github.com/acme/app"])
-      expect([gitHubUrlKey(url), linkKey(url), linkName(url)]).toEqual([
+      expect([linkedItem(url), linkId(url), linkName(url)]).toEqual([
         undefined,
         url,
         url,
@@ -303,13 +288,13 @@ describe("one key and one name for an item", () => {
   });
 
   it("tells one item by either of its pages, on an Enterprise host too", () => {
-    expect(itemIdentity("https://ghe.example.com/Acme/App/issues/9")).toBe(
-      itemIdentity("http://ghe.example.com/acme/app/pull/9/files"),
+    expect(linkId("https://ghe.example.com/Acme/App/issues/9")).toBe(
+      linkId("http://ghe.example.com/acme/app/pull/9/files"),
     );
-    expect(itemIdentity("https://ghe.example.com/acme/app/issues/9")).not.toBe(
-      itemIdentity("https://github.com/acme/app/issues/9"),
+    expect(linkId("https://ghe.example.com/acme/app/issues/9")).not.toBe(
+      linkId("https://github.com/acme/app/issues/9"),
     );
-    expect(gitHubUrlKey("https://ghe.example.com/acme/app/pull/9")).toBe(
+    expect(linkedItem("https://ghe.example.com/acme/app/pull/9")).toBe(
       undefined,
     );
   });
@@ -321,5 +306,25 @@ describe("one key and one name for an item", () => {
     expect(linkName("https://github.com/Acme/app.js/pull/9/files")).toBe(
       issueName(item),
     );
+  });
+});
+
+describe("itemsById", () => {
+  const pull = {
+    owner: "acme",
+    repository: "app",
+    number: 5,
+    kind: "pull",
+  } as const;
+
+  it("finds a pull request by a link that names its page as an Issue's, and counts it once", () => {
+    const items = itemsById([pull]);
+    expect(
+      items.get(linkId("https://github.com/Acme/app/issues/5#issuecomment-1")),
+    ).toBe(pull);
+    expect(items.has(linkId("https://github.com/acme/app/pull/5"))).toBe(true);
+    expect(items.size).toBe(1);
+    // GitHub numbers the two together: one number is one item.
+    expect(itemsById([pull, { ...pull, kind: "issue" }]).size).toBe(1);
   });
 });

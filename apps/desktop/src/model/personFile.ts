@@ -8,8 +8,7 @@
  * then on. The file keeps its mode.
  */
 
-import { chmod, lstat, mkdir, realpath, stat } from "node:fs/promises";
-import { dirname } from "node:path";
+import { chmod, lstat, realpath, stat } from "node:fs/promises";
 import { fillDurably, replaceFile } from "./atomicFile.js";
 import { isMissing } from "./isMissing.js";
 import { Refusal } from "./refusal.js";
@@ -42,7 +41,6 @@ export async function writePersonFile(
   file: string,
   text: string,
 ): Promise<void> {
-  await mkdir(dirname(file), { recursive: true });
   const target = await written(file);
   const mode = await stat(target).then(
     (stats) => stats.mode & 0o777,

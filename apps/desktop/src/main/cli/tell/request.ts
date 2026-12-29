@@ -14,10 +14,12 @@
  * request names.
  */
 
+import { isOneOf } from "../../../model/oneOf.js";
 import { readPaneArgs } from "../../../model/paneCommands.js";
 import { Refusal } from "../../../model/refusal.js";
 import type { TellFlag } from "../../../model/tellArguments.js";
-import { cardOf } from "../../../model/verbCards.js";
+import { BROWSER_VERB_CARDS } from "../../../model/browserVerbCards.js";
+import { ownTakes } from "../../../model/verbCards.js";
 import { posix } from "node:path";
 import { expandPath } from "../resolve.js";
 import { STDIN_TEXT } from "../../../model/argumentWords.js";
@@ -28,16 +30,17 @@ import {
 	type TellCommand,
 	type TellVerb,
 	type TellParse,
+	PANE_VERBS,
+	type PaneVerb,
 } from "./command.js";
 import { argumentField } from "./line.js";
 import { isHomePath } from "../../../model/homePath.js";
 
 export type TellWords =
-	| Extract<TellParse, { kind: "tell" }>
+	/** A command, or a line DevHub refuses: printed with the hint, exit 2. */
+	| TellParse
 	/** `--tell help`: the usage, which is an answer rather than a command. */
 	| { readonly kind: "help"; readonly usage: string }
-	/** A command line DevHub refuses: printed with the hint, exit 2. */
-	| { readonly kind: "invalid"; readonly message: string }
 	/**
 	 * A `-` stands for text and nothing piped in was sent: the command is to
 	 * read its stdin and ask again. Asked for rather than read whenever a `-`
@@ -69,10 +72,11 @@ export function tellFromWords(
 	const stdinProblem = stdinTextProblem(command, stdin);
 	if (stdinProblem !== undefined)
 		return { kind: "invalid", message: stdinProblem };
-	if (readsStdin(command)) {
+	const take = stdinTaker(command);
+	if (take !== undefined) {
 		if (stdin === undefined) return { kind: "needs-stdin" };
 		try {
-			command = withStdinText(command, stdin);
+			command = take(stdin);
 		} catch (failure) {
 			// What was piped in is not what the argument is.
 			if (!(failure instanceof Refusal)) throw failure;
@@ -80,12 +84,7 @@ export function tellFromWords(
 		}
 	}
 	command = expandTellPaths(command, cwd, home);
-	if (
-		command.verb === "pane" ||
-		command.verb === "pane-read" ||
-		command.verb === "term" ||
-		command.verb === "term-read"
-	)
+	if (isPaneLine(command))
 		command = {
 			...command,
 			cwd,
@@ -107,22 +106,41 @@ export function tellFromWords(
 	};
 }
 
-function attachmentsOf(command: TellCommand): readonly TellAttachment[] {
-	switch (command.verb) {
-		case "escalation-new":
-		case "escalation-edit":
-		case "task-done":
-			return command.attachments ?? [];
-		default:
-			return [];
-	}
+function isPaneLine(
+	command: TellCommand,
+): command is Extract<TellCommand, { verb: PaneVerb }> {
+	return isOneOf(PANE_VERBS, command.verb);
+}
+
+/** A command files may be attached to. */
+type Attaching = Extract<
+	TellCommand,
+	{ verb: "escalation-new" | "escalation-edit" | "task-done" }
+>;
+
+function attaches(command: TellCommand): command is Attaching {
+	return (
+		command.verb === "escalation-new" ||
+		command.verb === "escalation-edit" ||
+		command.verb === "task-done"
+	);
+}
+
+/** `command` with each file attached to it as `to` makes it. */
+function withEachAttached(
+	command: Attaching,
+	to: (one: TellAttachment) => TellAttachment,
+): TellCommand {
+	return command.attachments === undefined
+		? command
+		: { ...command, attachments: command.attachments.map(to) };
 }
 
 /** Whether it is one of `browser`'s. */
 function isBrowsers(
 	command: TellCommand,
 ): command is Extract<TellCommand, { verb: `browser-${string}` }> {
-	return command.verb.startsWith("browser-");
+	return Object.hasOwn(BROWSER_VERB_CARDS, command.verb);
 }
 
 /** The files the command names to be read, by absolute path, each once. */
@@ -135,8 +153,8 @@ function attachedPaths(command: TellCommand): readonly string[] {
 		return command.source === undefined ? [command.filename] : [];
 	return [
 		...new Set(
-			attachmentsOf(command).flatMap((one) =>
-				one.kind === "path" ? [one.path] : [],
+			((attaches(command) ? command.attachments : undefined) ?? []).flatMap(
+				(one) => (one.kind === "path" ? [one.path] : []),
 			),
 		),
 	];
@@ -147,26 +165,19 @@ function withAttachedFiles(
 	command: TellCommand,
 	files: Readonly<Record<string, string>>,
 ): TellCommand {
-	const filled = (all: readonly TellAttachment[] | undefined) =>
-		all?.map(
-			(one): TellAttachment =>
-				one.kind === "path"
-					? { ...one, kind: "file", base64: files[one.path]! }
-					: one,
-		);
 	const textOf = (path: string) =>
 		Buffer.from(files[path]!, "base64").toString("utf8");
+	if (attaches(command))
+		return withEachAttached(command, (one) =>
+			one.kind === "path"
+				? { ...one, kind: "file", base64: files[one.path]! }
+				: one,
+		);
 	switch (command.verb) {
 		case "settings-check":
 			return command.file === undefined
 				? command
 				: { ...command, source: textOf(command.file) };
-		case "escalation-new":
-		case "escalation-edit":
-		case "task-done":
-			return command.attachments === undefined
-				? command
-				: { ...command, attachments: filled(command.attachments)! };
 		case "browser-run":
 			return command.source === undefined
 				? { ...command, source: textOf(command.filename) }
@@ -176,24 +187,18 @@ function withAttachedFiles(
 	}
 }
 
-function expandAttachments(
-	all: readonly TellAttachment[] | undefined,
-	cwd: string,
-	home: string,
-): readonly TellAttachment[] | undefined {
-	return all?.map((one) =>
-		one.kind === "path"
-			? { ...one, path: posix.normalize(expandPath(one.path, cwd, home)) }
-			: one,
-	);
-}
-
 /** The paths a `--tell` names, made absolute where the command was typed. */
 function expandTellPaths(
 	command: TellCommand,
 	cwd: string,
 	home: string,
 ): TellCommand {
+	if (attaches(command))
+		return withEachAttached(command, (one) =>
+			one.kind === "path"
+				? { ...one, path: posix.normalize(expandPath(one.path, cwd, home)) }
+				: one,
+		);
 	switch (command.verb) {
 		case "workspace-open": {
 			// A bare word may be an open Workspace's id, which the app (not
@@ -222,15 +227,6 @@ function expandTellPaths(
 			return command.kind === "file" && command.target !== undefined
 				? { ...command, target: expandPath(command.target, cwd, home) }
 				: command;
-		case "escalation-new":
-		case "escalation-edit":
-		case "task-done":
-			return command.attachments === undefined
-				? command
-				: {
-						...command,
-						attachments: expandAttachments(command.attachments, cwd, home)!,
-					};
 		case "session-list":
 		case "agent-resume":
 		case "agent-list":
@@ -270,16 +266,13 @@ export function expandWorkspacePath(
 
 /** The flags of a verb that a `-` may stand for the text of, as its card says (`TellFlag.stdin`). */
 function pipedFlags(verb: TellVerb): readonly TellFlag[] {
-	const card = cardOf(verb);
-	return card !== undefined && "takes" in card
-		? (card.takes.flags ?? []).filter((one) => one.stdin === true)
-		: [];
+	return (ownTakes(verb).flags ?? []).filter((one) => one.stdin === true);
 }
 
 /**
  * The texts of this command that are `-`: what is piped in is read for them.
  * A verb that reads stdin on its own terms (`term`'s words, `browser run`'s script,
- * `secrets set`'s value) is in `readsStdin` and `withStdinText`.
+ * `secrets set`'s value) is in `stdinTaker`.
  */
 function pipedInto(command: TellCommand): readonly TellFlag[] {
 	const record = command as unknown as Readonly<Record<string, unknown>>;
@@ -311,59 +304,61 @@ function stdinTextProblem(
 }
 
 /**
+ * What makes `command` of the text piped in; undefined: it reads none.
+ *
  * Text given as `-` is what is piped in: a prompt or a message too long, or
  * too full of quotes, for a command line. One trailing newline is the pipe's,
  * not the text's.
  */
-export function withStdinText(
+function stdinTaker(
 	command: TellCommand,
-	stdin: string,
-): TellCommand {
-	const text = stdin.replace(/\n$/, "");
+): ((stdin: string) => TellCommand) | undefined {
+	const textOf = (stdin: string) => stdin.replace(/\n$/, "");
 	switch (command.verb) {
 		case "browser-run":
-			return { ...command, filename: "stdin", source: stdin };
+			return command.filename === STDIN_TEXT
+				? (stdin) => ({ ...command, filename: "stdin", source: stdin })
+				: undefined;
 		case "term":
 			// As piped: `paste` keeps its last newline, `type` drops the pipe's.
-			return termReadsStdin(command.words) ? { ...command, stdin } : command;
+			return termReadsStdin(command.words)
+				? (stdin) => ({ ...command, stdin })
+				: undefined;
 		case "secrets-set":
 			// A key has no whitespace of its own: a pasted line's ends are not it.
-			return { ...command, value: stdin.trim() };
+			return (stdin) => ({ ...command, value: stdin.trim() });
 		case "secrets-logins-add":
 			// A password may have spaces of its own: only the pipe's newline goes.
-			return { ...command, value: text };
+			return (stdin) => ({ ...command, value: textOf(stdin) });
 		case "secrets-logins-edit":
-			return command.password ? { ...command, value: text } : command;
+			return command.password
+				? (stdin) => ({ ...command, value: textOf(stdin) })
+				: undefined;
 		default: {
 			const flags = pipedInto(command);
-			if (flags.length === 0) return command;
-			return {
-				...command,
-				...Object.fromEntries(
-					flags.map((flag) => [
-						argumentField(flag),
-						flag.reads?.(text, `--${flag.name}`) ?? text,
-					]),
-				),
-			} as TellCommand;
+			if (flags.length === 0) return undefined;
+			return (stdin) => {
+				const text = textOf(stdin);
+				return {
+					...command,
+					...Object.fromEntries(
+						flags.map((flag) => [
+							argumentField(flag),
+							flag.reads?.(text, `--${flag.name}`) ?? text,
+						]),
+					),
+				} as TellCommand;
+			};
 		}
 	}
 }
 
-function readsStdin(command: TellCommand): boolean {
-	switch (command.verb) {
-		case "browser-run":
-			return command.filename === STDIN_TEXT;
-		case "secrets-set":
-		case "secrets-logins-add":
-			return true;
-		case "secrets-logins-edit":
-			return command.password;
-		case "term":
-			return termReadsStdin(command.words);
-		default:
-			return pipedInto(command).length > 0;
-	}
+/** `command` with what is piped in, where it reads it (`stdinTaker`). */
+export function withStdinText(
+	command: TellCommand,
+	stdin: string,
+): TellCommand {
+	return stdinTaker(command)?.(stdin) ?? command;
 }
 
 /** `term type <pane> -` and `term paste <pane> -`: the text is what is piped in. */

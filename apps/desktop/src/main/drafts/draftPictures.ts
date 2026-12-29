@@ -54,12 +54,12 @@ export function keptPicture(value: unknown): KeptPicture | undefined {
 }
 
 /** The bytes `image` carries. */
-export const bytesOf = (image: SentImage): Buffer =>
+export const imageBytes = (image: SentImage): Buffer =>
 	Buffer.from(image.source.base64, "base64");
 
 /** The name of the file `image` is in, if it is kept. */
 export const contentOf = (image: SentImage): string =>
-	sha256Hex(bytesOf(image));
+	sha256Hex(imageBytes(image));
 
 export class DraftPictures {
 	readonly #folder: string;
@@ -91,7 +91,7 @@ export class DraftPictures {
 		image: SentImage,
 		others: readonly KeptPicture[],
 	): KeptPicture | string {
-		const bytes = bytesOf(image);
+		const bytes = imageBytes(image);
 		const file = sha256Hex(bytes);
 		const sizes = new Map(others.map((one) => [one.file, one.bytes]));
 		if (!sizes.has(file)) {

@@ -1,3 +1,4 @@
+import { Place } from "./place.js";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   checkValue,
@@ -23,17 +24,20 @@ describe("the schema language", () => {
     ).toEqual({ value: { family: "Iosevka", style: "italic", size: 13 } });
     expect(checkValue(FONT, { family: "x", style: "bold" })).toEqual({
       error: '"bold" は "normal"、"italic" のいずれかではありません',
-      path: ".style",
+      path: Place.of("").at("style"),
     });
     expect(checkValue(FONT, { family: "x", style: "normal", size: 3 })).toEqual(
-      { error: "3 は 6 以上の数値ではありません: 6 未満です", path: ".size" },
+      {
+        error: "3 は 6 以上の数値ではありません: 6 未満です",
+        path: Place.of("").at("size"),
+      },
     );
     expect(checkValue(FONT, { style: "normal" })).toMatchObject({
       error: expect.stringMatching(/"family" がありません$/u) as string,
     });
     expect(
       checkValue({ type: "list", of: { type: "boolean" } }, [true, 1]),
-    ).toMatchObject({ path: "[1]" });
+    ).toMatchObject({ path: Place.of("").item(1) });
   });
 
   it("says what it expects", () => {

@@ -5,6 +5,7 @@ import {
 } from "../components/StatusMark";
 import { useRef, type RefObject } from "react";
 import {
+  QUEUED_WORDS,
   byState,
   TASK_STATE_DISPLAY_WORDS,
   type TaskStateKind,
@@ -12,6 +13,8 @@ import {
 import { useStatusItems, type StatusItem } from "../statusBar/registry";
 import { revealNode } from "./revealNode";
 import type { PlannedBoard } from "./planGraph";
+import { RUNG_WORDS } from "../../model/row.js";
+import { ringPlace } from "../../model/ringPlace.js";
 
 /**
  * The counts over the diagram, by who has the next move
@@ -75,7 +78,7 @@ export function summaryCounts(board: PlannedBoard): readonly Count[] {
     },
     {
       ...queue(
-        "メンバー",
+        RUNG_WORDS.member,
         "processing",
         run?.running.length ?? of("processing"),
         run?.limit,
@@ -87,7 +90,7 @@ export function summaryCounts(board: PlannedBoard): readonly Count[] {
       // With no forks' counts (`fork_deliveries` off): the 確認中 tasks,
       // none of them said to wait (`run_background` is invisible but here).
       ...queue(
-        "リーダー",
+        RUNG_WORDS.leader,
         "checking",
         checks?.running ?? of("checking"),
         checks?.limit,
@@ -117,7 +120,7 @@ export function GraphSummary({
     const at = nodes.findIndex(
       (one) => one.dataset["ref"] === last.current.get(state),
     );
-    const next = nodes[(at + 1) % nodes.length]!;
+    const next = nodes[ringPlace(at + 1, nodes.length)]!;
     last.current.set(state, next.dataset["ref"] ?? "");
     const pane = graph.current;
     if (pane) revealNode(pane, next);
@@ -141,7 +144,7 @@ export function GraphSummary({
           : {}),
       text,
       ...(badged ? { count } : {}),
-      tooltip: `${title}${queued > 0 ? `。キュー待ち ${String(queued)} 件` : ""}${
+      tooltip: `${title}${queued > 0 ? `。${QUEUED_WORDS} ${String(queued)} 件` : ""}${
         count === 0 ? "。いまはなし" : "。押すと次のノードに移動"
       }`,
       press: () => {

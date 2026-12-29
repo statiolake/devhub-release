@@ -8,8 +8,9 @@
  * `untilMoved`) and the page's Retry (`retry`).
  */
 
+import { turnReadable } from "../../model/turns.js";
 import { RETRY_LABEL } from "../../model/noticeWords.js";
-import type { MachineId } from "../../model/machineId.js";
+import type { MachineId, AgentOnMachine } from "../../model/machineId.js";
 import { posix } from "node:path";
 import type { AgentFailure } from "../../model/agentFailure.js";
 import type { AgentId, SessionId } from "../../model/ids.js";
@@ -104,7 +105,7 @@ export class TerminalMoves {
 			if (workspace.machine !== machine) continue;
 			for (const agent of workspace.agents) {
 				if (
-					agent.presentation !== "gui" ||
+					!turnReadable(agent) ||
 					agent.launch !== undefined ||
 					this.#known.has(agent.id)
 				)
@@ -112,7 +113,7 @@ export class TerminalMoves {
 				this.#known.add(agent.id);
 				const pty = live.find((one) => one.agentId === agent.id);
 				if (pty?.runs !== "cli") continue;
-				this.#move(machine, agent.id);
+				this.#move({ machine, agentId: agent.id });
 			}
 		}
 	}
@@ -159,25 +160,25 @@ export class TerminalMoves {
 		const entry = this.#moves.get(agentId);
 		if (entry === undefined || entry.running !== undefined) return;
 		this.#tryMove(agentId, entry);
-		this.#options.startChanged?.(agentId, entry.machine);
+		this.#options.startChanged?.({ agentId, machine: entry.machine });
 	}
 
 	/** Resolves once `agentId` has a conversation to follow; refused where its move failed. */
-	async movedOver(machine: MachineId, agentId: AgentId) {
-		await this.#lookAt(machine, agentId);
-		const entry = this.#moves.get(agentId);
+	async movedOver(at: AgentOnMachine) {
+		await this.#lookAt(at);
+		const entry = this.#moves.get(at.agentId);
 		if (entry === undefined) return;
 		await entry.running;
 		if (entry.failure !== undefined)
 			throw new ConversationRefused(
-				`「${this.#hosts.agentName(agentId)}」はまだ会話の表示に移せていません: ${failureLine(errorWire(entry.failure))} エージェントのページの通知にある「${RETRY_LABEL}」で、もう一度移せます。`,
+				`「${this.#hosts.agentName(at.agentId)}」はまだ会話の表示に移せていません: ${failureLine(errorWire(entry.failure))} エージェントのページの通知にある「${RETRY_LABEL}」で、もう一度移せます。`,
 			);
 	}
 
 	/** Resolves once `agentId` is not being moved, however many tries that takes. */
 	async untilMoved(agentId: AgentId): Promise<void> {
 		const machine = this.#hosts.machineOfAgent(agentId);
-		if (machine !== undefined) await this.#lookAt(machine, agentId);
+		if (machine !== undefined) await this.#lookAt({ machine, agentId });
 		await this.#moves.get(agentId)?.moved;
 	}
 
@@ -187,83 +188,81 @@ export class TerminalMoves {
 	 * program started, and only without any is the machine's listing asked. A
 	 * machine that does not answer is left to the round, which says so.
 	 */
-	async #lookAt(machine: MachineId, agentId: AgentId) {
+	async #lookAt(at: AgentOnMachine) {
 		if (
-			this.#known.has(agentId) ||
-			this.#options.model().agent(agentId)?.launch !== undefined
+			this.#known.has(at.agentId) ||
+			this.#options.model().agent(at.agentId)?.launch !== undefined
 		)
 			return;
 		try {
 			const race = await untilSignInStands(
-				machine,
+				at.machine,
 				this.#hosts.signInOf,
-				this.#hasHost(machine, agentId).then((host) =>
-					host ? undefined : this.#sessions.list(machine),
+				this.#hasHost(at).then((host) =>
+					host ? undefined : this.#sessions.list(at.machine),
 				),
 			);
 			if (race.kind === "held") return;
-			if (race.value === undefined) this.#known.add(agentId);
-			else this.takeOver(machine, race.value);
+			if (race.value === undefined) this.#known.add(at.agentId);
+			else this.takeOver(at.machine, race.value);
 		} catch (failure: unknown) {
 			console.warn(
-				`[devhub] what agent ${agentId} runs on ${machine} could not be read yet: ${failureWithoutLinks(failure)}`,
+				`[devhub] what agent ${at.agentId} runs on ${at.machine} could not be read yet: ${failureWithoutLinks(failure)}`,
 			);
 		}
 	}
 
 	/** A host has run for it, as its state directory tells: it is a conversation already. */
-	async #hasHost(machine: MachineId, agentId: AgentId): Promise<boolean> {
-		const { runtime } = this.#hosts.placeOf(agentId);
-		const directory = await this.#hosts.stateDirectory(machine, agentId);
+	async #hasHost(at: AgentOnMachine): Promise<boolean> {
+		const { runtime } = this.#hosts.placeOf(at.agentId);
+		const directory = await this.#hosts.stateDirectory(at);
 		return (await runtime.stat(posix.join(directory, "pid"))) === "file";
 	}
 
-	#move(machine: MachineId, agentId: AgentId): void {
+	#move(at: AgentOnMachine): void {
 		let markMoved = () => {};
 		const moved = new Promise<void>((resolve) => {
 			markMoved = resolve;
 		});
 		const entry: AgentMove = {
-			machine,
+			machine: at.machine,
 			running: undefined,
 			failure: undefined,
 			moved,
 			markMoved,
 		};
-		this.#moves.set(agentId, entry);
-		this.#tryMove(agentId, entry);
+		this.#moves.set(at.agentId, entry);
+		this.#tryMove(at.agentId, entry);
 	}
 
 	#tryMove(agentId: AgentId, entry: AgentMove): void {
-		const { machine } = entry;
+		const at = { agentId, machine: entry.machine };
 		entry.failure = undefined;
-		entry.running = this.#moveToConversation(machine, agentId).then(
+		entry.running = this.#moveToConversation(at).then(
 			async () => {
 				if (this.#moves.get(agentId) !== entry) {
 					// Closed while it was moved: what took its PTY goes with it.
-					await this.#sessions
-						.terminate(machine, agentId)
-						.catch((failure: unknown) => {
-							this.#options.report({
-								summary:
-									"会話の表示に移している間に閉じたエージェントのセッションを停止できませんでした。",
-								technical: failureText(failure),
-							});
+					await this.#sessions.terminate(at).catch((failure: unknown) => {
+						this.#options.report({
+							summary:
+								"会話の表示に移している間に閉じたエージェントのセッションを停止できませんでした。",
+							technical: failureText(failure),
 						});
+					});
 					return;
 				}
 				this.#moves.delete(agentId);
 				entry.markMoved();
-				this.#options.startChanged?.(agentId, machine);
+				this.#options.startChanged?.(at);
 			},
 			(failure: unknown) => {
 				if (this.#moves.get(agentId) !== entry) return;
 				entry.running = undefined;
 				entry.failure = failure;
 				console.warn(
-					`[devhub] agent ${agentId} on ${machine} was not moved out of its terminal: ${failureWithoutLinks(failure)}`,
+					`[devhub] agent ${agentId} on ${at.machine} was not moved out of its terminal: ${failureWithoutLinks(failure)}`,
 				);
-				this.#options.startChanged?.(agentId, machine);
+				this.#options.startChanged?.(at);
 			},
 		);
 	}
@@ -276,42 +275,32 @@ export class TerminalMoves {
 	 * in the old one's place. The CLI is ended only by the host that takes its
 	 * PTY, so whatever fails before leaves it running.
 	 */
-	async #moveToConversation(
-		machine: MachineId,
-		agentId: AgentId,
-	): Promise<void> {
-		const { agent, workspace } = this.#hosts.placeOf(agentId);
+	async #moveToConversation(at: AgentOnMachine): Promise<void> {
+		const { agent, workspace } = this.#hosts.placeOf(at.agentId);
 		const { profile } = agent;
 		// A host's PTY from before PTYs said what they run is marked as a
 		// CLI's: there is nothing to do.
-		if (await this.#hasHost(machine, agentId)) return;
+		if (await this.#hasHost(at)) return;
 		if (!isFollowedKind(profile.kind))
 			throw new Refusal(
 				`${profile.displayName} の CLI（${profile.kind}）には、ターミナルでしていた会話を引き継ぐ方法がありません。このエージェントを閉じると CLI は終わります。続きは新しいエージェントに頼んでください。`,
 			);
-		const session = await this.#sessionInTerminal(agentId);
+		const session = await this.#sessionInTerminal(at.agentId);
 		// The Agent's own from here on, as one launched on that session has
 		// it: its adapter names the session to the CLI, at a later start too.
 		// Its command is looked up first, so what the model has is what runs.
 		const resuming = profile.withArgs(
-			withSession(
-				profile.kind,
-				profile.args,
-				resumeArgs(profile.kind, session),
-			),
+			withSession(profile, resumeArgs(profile.kind, session)),
 		);
 		const onSession =
-			(await this.#options.locateProfile?.(machine, resuming)) ?? resuming;
-		this.#options.setProfile?.(agentId, onSession);
+			(await this.#options.locateProfile?.(at.machine, resuming)) ?? resuming;
+		this.#options.setProfile?.(at.agentId, onSession);
 		await this.#starts.startAgain(
-			machine,
-			workspace.id,
-			agentId,
+			{ ...at, workspaceId: workspace.id, root: workspace.root },
 			onSession,
-			workspace.root,
 		);
 		console.info(
-			`[devhub] agent ${agentId}: its ${profile.kind}, which an earlier DevHub ran in a terminal, was started again as a conversation on session ${session}`,
+			`[devhub] agent ${at.agentId}: its ${profile.kind}, which an earlier DevHub ran in a terminal, was started again as a conversation on session ${session}`,
 		);
 	}
 
@@ -328,9 +317,8 @@ export class TerminalMoves {
 		const { agent, workspace, machine, runtime } = this.#hosts.placeOf(agentId);
 		try {
 			return await terminalSession(
-				runtime,
-				agent.profile,
-				await this.#sessions.panePid(machine, agentId),
+				{ runtime, profile: agent.profile },
+				await this.#sessions.panePid({ machine, agentId }),
 				"auto",
 				workspace.root,
 			);

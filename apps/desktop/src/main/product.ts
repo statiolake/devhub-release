@@ -4,7 +4,8 @@
  *
  * One file, `product.json` beside `out/` — `apps/desktop/product.json` in a
  * checkout, `Contents/Resources/app/product.json` in the packaged app, where
- * scripts/package-nightly.py adds `version` and `commit`. Read once, at first
+ * scripts/package-nightly.py adds `commit`. Which version it is, `package.json`
+ * says (`app.getVersion()`). Read once, at first
  * use, from `APP_ROOT`, so both layouts are the same read.
  */
 
@@ -55,8 +56,6 @@ export interface DevhubProduct {
 	readonly whisperModels?: unknown;
 	/** Only in a packaged app: the commit it was built from. */
 	readonly commit?: string;
-	/** Only in a packaged app: DevHub's version, with the build's date. */
-	readonly version?: string;
 }
 
 let read: DevhubProduct | undefined;

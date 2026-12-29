@@ -33,6 +33,7 @@
  * first, so it is judged against contexts it has heard of, never a guess.
  */
 
+import { pageGoneWords } from "../../model/browserStates.js";
 import { textOrJson } from "../../model/jsonValue.js";
 import { failureStack } from "../../model/failure.js";
 import { Listeners } from "../../model/listeners.js";
@@ -58,11 +59,17 @@ import { PageWorlds } from "./worlds.js";
 import { Refusal } from "../../model/refusal.js";
 import type { BrowserFileChooser } from "./types.js";
 
+/** The version of the DevTools protocol pages are spoken to in. */
+export const PROTOCOL_VERSION = "1.3";
+
 export type DebuggerEventListener = (
 	method: string,
 	params: Record<string, unknown>,
 	cdpSession: string | undefined,
 ) => void;
+
+/** Whether a command gives the page input. */
+const isInput = (method: string): boolean => method.startsWith("Input.");
 
 /** What the mux needs of a web contents: its debugger, and whether it is gone. */
 export interface DebuggerTarget {
@@ -240,6 +247,21 @@ export class DebuggerMux {
 		return this.inputInFlight > 0 || now - this.lastInputAt < 150;
 	}
 
+	/** Send an Agent's command; while it is an input's, the page's input is an Agent's (`agentInputActive`). */
+	private async agentInput<T>(
+		method: string,
+		send: () => Promise<T>,
+	): Promise<T> {
+		if (!isInput(method)) return send();
+		this.inputInFlight += 1;
+		try {
+			return await send();
+		} finally {
+			this.inputInFlight -= 1;
+			this.lastInputAt = Date.now();
+		}
+	}
+
 	/**
 	 * A client: hears every event it may be told (`DocumentGuard.told`), and
 	 * sends through the policy. `gate`
@@ -314,15 +336,13 @@ export class DebuggerMux {
 					if (shutNow !== undefined) throw new GateClosed(shutNow);
 					if (this.target.isDestroyed()) throw tabClosed();
 				}
-				const input = method.startsWith("Input.");
-				if (input && this.guard.locked()) {
+				if (isInput(method) && this.guard.locked()) {
 					const held = inputRefusal(method, params);
 					if (held !== undefined)
 						throw new NotAllowed(`${held}${this.guard.where()}`);
 					await keepClipboard(this);
 				}
-				if (input) this.inputInFlight += 1;
-				try {
+				return this.agentInput(method, async () => {
 					if (GUEST_METHODS.has(method))
 						return await deliverToGuest(this.page, method, params);
 					// A press never reaches Chromium as one: it would take the
@@ -353,12 +373,7 @@ export class DebuggerMux {
 									cdpSession,
 								);
 					return answer;
-				} finally {
-					if (input) {
-						this.inputInFlight -= 1;
-						this.lastInputAt = Date.now();
-					}
-				}
+				});
 			},
 			close: () => {
 				if (!open) return;
@@ -413,16 +428,9 @@ export class DebuggerMux {
 		this.ensureAttached();
 		// DevHub's typing for an Agent (a fill) is the Agent's input, not the
 		// person's (`agentInputActive`).
-		const input = method.startsWith("Input.");
-		if (input) this.inputInFlight += 1;
-		try {
-			return await this.command(method, params, cdpSession);
-		} finally {
-			if (input) {
-				this.inputInFlight -= 1;
-				this.lastInputAt = Date.now();
-			}
-		}
+		return this.agentInput(method, () =>
+			this.command(method, params, cdpSession),
+		);
 	}
 
 	/**
@@ -473,6 +481,15 @@ export class DebuggerMux {
 		this.holdChoosers();
 	}
 
+	/** Whether the page is there and still held by this debugger: Chromium lets go by itself. */
+	private attachedNow(): boolean {
+		return (
+			this.attachedHere &&
+			!this.target.isDestroyed() &&
+			this.target.debugger.isAttached()
+		);
+	}
+
 	/**
 	 * A page's file chooser is DevHub's while an Agent's client is open:
 	 * Chromium shows no dialog — nobody driving the page could answer one —
@@ -481,14 +498,8 @@ export class DebuggerMux {
 	 * (`WorkspaceBrowserImpl.fileChooser`). With no client, Chromium's own.
 	 */
 	private holdChoosers(): void {
-		const held = this.clientCount > 0;
-		if (
-			held === this.choosersHeld ||
-			!this.attachedHere ||
-			this.target.isDestroyed() ||
-			!this.target.debugger.isAttached()
-		)
-			return;
+		const held = this.hasClients();
+		if (held === this.choosersHeld || !this.attachedNow()) return;
 		this.choosersHeld = held;
 		void this.command("Page.enable", {})
 			.then(() =>
@@ -504,14 +515,8 @@ export class DebuggerMux {
 
 	/** Focus emulation on while an Agent's client is open, off otherwise. */
 	private emulateFocus(): void {
-		const held = this.clientCount > 0;
-		if (
-			held === this.focusEmulated ||
-			!this.attachedHere ||
-			this.target.isDestroyed() ||
-			!this.target.debugger.isAttached()
-		)
-			return;
+		const held = this.hasClients();
+		if (held === this.focusEmulated || !this.attachedNow()) return;
 		this.focusEmulated = held;
 		void this.command("Emulation.setFocusEmulationEnabled", {
 			enabled: held,
@@ -541,7 +546,7 @@ export class DebuggerMux {
 	private ensureAttached(): void {
 		if (this.target.isDestroyed()) return;
 		if (!this.target.debugger.isAttached()) {
-			this.target.debugger.attach("1.3");
+			this.target.debugger.attach(PROTOCOL_VERSION);
 			this.attachedHere = true;
 			// The page behaves as the focused one while an Agent drives it,
 			// whatever has the OS's focus: DevHub never comes to the front for
@@ -733,25 +738,4 @@ export class DebuggerMux {
 /** A command refused because its page went: why, by name. */
 function went(reason: string): Error {
 	return new Refusal(`タブのページは、応答する前に${pageGoneWords(reason)}。`);
-}
-
-/** Electron's words for a renderer that went, and `closed`, as a phrase. */
-const PAGE_GONE: Readonly<Record<string, string>> = {
-	closed: "閉じた",
-	"clean-exit": "終了した",
-	"abnormal-exit": "異常終了した",
-	crashed: "クラッシュした",
-	killed: "強制終了された",
-	oom: "メモリ不足で終了した",
-	"launch-failed": "起動できなかった",
-	"integrity-failure": "コードの整合性チェックに失敗して終了した",
-	"memory-eviction": "メモリを空けるために終了された",
-};
-
-/**
- * How a page went, for a sentence that ends with it: `閉じた`,
- * `クラッシュした`; a reason DevHub has no words for is named as it came.
- */
-export function pageGoneWords(reason: string): string {
-	return PAGE_GONE[reason] ?? `なくなった (${reason})`;
 }

@@ -11,6 +11,7 @@
  * question.
  */
 
+import type { ShownBuffer } from "../editorWindows";
 import { stopFrom } from "../../core/stops";
 import type { KeyedEntry } from "../../core/keymapTables";
 import type {
@@ -20,17 +21,10 @@ import type {
 } from "../../../../../../packages/extension-api/devhub";
 import { lineChanges, splitLines } from "../../../model/lineDiff";
 import type { BoundCommands } from "../../core/services";
-import type { Key } from "../../core/types";
+import type { BufferId, Key } from "../../core/types";
 import type { monaco } from "../../monaco/load";
 import { editBuffer } from "../../session/buffers";
-import {
-  windowShowing,
-  currentWindowIfAny,
-  type BufferNumber,
-  type Session,
-  type SessionStep,
-  type WindowId,
-} from "../../session/model";
+import { windowShowing, currentWindowIfAny } from "../../session/model";
 import type { BufferFiles } from "../bufferFiles";
 import {
   ExtensionPage,
@@ -38,6 +32,8 @@ import {
   type ViewStatus,
 } from "../extensionPage/surface";
 import { lineOf } from "../../core/gitLines";
+import type { EditorController } from "../controller";
+import type { PageClipboard } from "../pageClipboard";
 
 /** The action of the toolbar's button for the answer at `at`. */
 const answerAction = (at: number): string => `answer:${String(at)}`;
@@ -46,29 +42,26 @@ const answerAction = (at: number): string => `answer:${String(at)}`;
 const VIEW = "diff";
 
 /** What the diff needs of the page's controller. */
-export interface DiskDiffTarget {
-  readonly session: Session;
+export interface DiskDiffTarget
+  extends Pick<
+    EditorController,
+    "session" | "modelOf" | "runStep" | "statusChanged" | "focus"
+  > {
   readonly files: Pick<
     BufferFiles,
     "conflictAnswers" | "diskText" | "conflictOf"
   >;
   readonly commands: BoundCommands;
   readonly ask: PageSurface["ask"];
-  modelOf(buffer: BufferNumber): monaco.editor.ITextModel | undefined;
-  nameOf(buffer: BufferNumber): string;
-  runStep(step: SessionStep): Promise<void>;
+  readonly nameOf: EditorController["nameOf"];
   readonly say: PageSurface["say"];
-  writeClipboard(text: string): Promise<void>;
+  readonly writeClipboard: PageClipboard["put"];
   /** The current window leaves insert or visual mode, and what floats over it goes, as `<Esc>` does. */
   toNormal(): void;
-  statusChanged(): void;
-  focus(): void;
 }
 
 /** What is compared: a buffer, in the window it is drawn over. */
-interface Compared {
-  readonly buffer: BufferNumber;
-  readonly window: WindowId;
+interface Compared extends ShownBuffer {
   readonly page: ExtensionPage;
   /** The disk's text, and the change it was read for (`BufferFiles.conflictOf`). */
   disk: string;
@@ -115,14 +108,16 @@ export class DiskDiff {
   }
 
   /** The page drawn over `window`'s text while it shows `buffer`, if one is. */
-  over(window: WindowId, buffer: BufferNumber): ExtensionPage | undefined {
+  over(shown: ShownBuffer): ExtensionPage | undefined {
     const c = this.compared;
-    return c?.window === window && c.buffer === buffer ? c.page : undefined;
+    return c?.window === shown.window && c.buffer === shown.buffer
+      ? c.page
+      : undefined;
   }
 
   /** What `window`'s status line says while it is drawn over it: the view's, not the text's under it. */
-  statusOf(window: WindowId, buffer: BufferNumber): ViewStatus | undefined {
-    return this.over(window, buffer)?.viewStatus(VIEW);
+  statusOf(shown: ShownBuffer): ViewStatus | undefined {
+    return this.over(shown)?.viewStatus(VIEW);
   }
 
   /** Whether the current window's text is under it. */
@@ -133,11 +128,11 @@ export class DiskDiff {
   /** The current window's, when the keys are its. */
   private get current(): ExtensionPage | undefined {
     const win = currentWindowIfAny(this.controller.session);
-    return win && this.over(win.id, win.buffer);
+    return win && this.over({ window: win.id, buffer: win.buffer });
   }
 
   /** Compare `buffer` with its file: over the window that shows it, the current one first. */
-  async show(buffer: BufferNumber): Promise<void> {
+  async show(buffer: BufferId): Promise<void> {
     const { controller } = this;
     const hash = controller.files.conflictOf(buffer);
     if (hash === undefined) return;

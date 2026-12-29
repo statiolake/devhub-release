@@ -26,7 +26,7 @@ describe("allowsAgentsMicrophoneRequest", () => {
 	});
 
 	it("refuses video, unnamed media, other permissions and other pages", () => {
-		const cases: [string, string, string[]][] = [
+		const cases: [string, string, ("audio" | "video")[]][] = [
 			["media", SHELL_DOCUMENT, ["audio", "video"]],
 			["media", SHELL_DOCUMENT, ["video"]],
 			["media", SHELL_DOCUMENT, []],
@@ -94,14 +94,14 @@ describe("letAgentsPageDictate", () => {
 
 	it("lets the window's document through a handler that refuses everything", () => {
 		const { session, installed } = fakeSession();
-		letAgentsPageDictate(session as never);
+		letAgentsPageDictate(session);
 		const otherRequest = vi.fn(
 			(_c: unknown, _p: string, callback: (ok: boolean) => void) =>
 				callback(false),
 		);
 		const otherCheck = vi.fn(() => false);
-		session.setPermissionRequestHandler(otherRequest as never);
-		session.setPermissionCheckHandler(otherCheck as never);
+		session.setPermissionRequestHandler(otherRequest);
+		session.setPermissionCheckHandler(otherCheck);
 
 		const request = installed.request as (
 			c: unknown,
@@ -136,9 +136,9 @@ describe("letAgentsPageDictate", () => {
 
 	it("refuses everything else when the handler is cleared", () => {
 		const { session, installed } = fakeSession();
-		letAgentsPageDictate(session as never);
-		session.setPermissionRequestHandler(null as never);
-		session.setPermissionCheckHandler(null as never);
+		letAgentsPageDictate(session);
+		session.setPermissionRequestHandler(null);
+		session.setPermissionCheckHandler(null);
 		const answers: boolean[] = [];
 		(
 			installed.request as (

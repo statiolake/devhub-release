@@ -11,7 +11,7 @@ import {
   placedByKey,
 } from "./diagnosticReason.js";
 import { Refusal } from "./refusal.js";
-import type { TomlPath } from "./tomlPath.js";
+import { samePath, type TomlPath } from "./tomlPath.js";
 
 export type ValidationCode =
   | "io"
@@ -102,6 +102,14 @@ export interface ConfigDiagnostic {
   readonly loosens?: readonly string[];
   /** The value in force at the key whose value cannot be read, where the person can have it written in its place (`ConfigStore.change`, `chosen`). */
   readonly now?: string;
+}
+
+/** Whether `problem` is about the key at `path` itself. */
+export function isProblemAt(
+  problem: Pick<ConfigDiagnostic, "path">,
+  path: TomlPath,
+): boolean {
+  return problem.path !== undefined && samePath(problem.path, path);
 }
 
 /**

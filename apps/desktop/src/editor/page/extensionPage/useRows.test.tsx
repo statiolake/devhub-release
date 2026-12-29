@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * The page's half page (`<C-d>`) is half the rows in sight of the list or
+ * The page's half page (`<C-d>`) says the rows in sight of the list or
  * the table with the keys (`useRows.ts`), and of no other.
  */
 
@@ -15,7 +15,6 @@ const ROW = 20;
 
 beforeEach(() => {
   // jsdom lays nothing out: a row is ROW high, a scroller as high as it says.
-  Element.prototype.scrollIntoView = () => undefined;
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
     new DOMRect(0, 0, 100, ROW),
   );
@@ -41,7 +40,7 @@ function Rows({
   readonly keyed: boolean;
 }) {
   const scroller = useRef<HTMLDivElement | null>(null);
-  useRows(page, scroller, { at: 0, count: 1, keyed });
+  useRows(page, scroller, { at: 0, length: 1, keyed });
   return (
     <div ref={scroller} data-height={height}>
       <div data-index={0} />
@@ -49,10 +48,10 @@ function Rows({
   );
 }
 
-it("is half the rows in sight of the one with the keys, and follows them", () => {
+it("says the rows in sight of the one with the keys, and follows them", () => {
   const said: number[] = [];
   const page = fakeOf<ExtensionPage>("ExtensionPage", {
-    setHalfPage: (rows: number) => {
+    setRowsInSight: (rows: number) => {
       said.push(rows);
     },
   });
@@ -63,7 +62,7 @@ it("is half the rows in sight of the one with the keys, and follows them", () =>
     </>
   );
   const drawn = render(both("tall"));
-  expect(said).toEqual([20]);
+  expect(said).toEqual([40]);
   drawn.rerender(both("short"));
-  expect(said).toEqual([20, 5]);
+  expect(said).toEqual([40, 10]);
 });

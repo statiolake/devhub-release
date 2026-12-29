@@ -17,16 +17,11 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PAGE_KINDS } from "../../model/pageKinds";
 import { QuickPick } from "./QuickPick";
 import type { EditorSearchEventWire } from "../../ipc/editorFiles";
 import type { ShellBridge } from "../../ipc/contract";
-
-beforeAll(() => {
-  // jsdom lays nothing out; keeping a row in view is not this file's subject.
-  Element.prototype.scrollIntoView = () => {};
-});
 
 afterEach(cleanup);
 

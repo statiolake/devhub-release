@@ -10,18 +10,24 @@
  * settings themselves make unusable is said for as long as they do.
  */
 
+import type { AgentProfileResolution } from "../../model/intents.js";
+import { limitStopOf } from "../../model/agentReading.js";
 import { limitOverAt } from "../../model/conversationReadings.js";
 import { plaintextSecretsProblem } from "../../model/profileSecrets.js";
-import { reservedProfileProblem } from "../../model/agentProfile.js";
-import type { AgentId, AgentProfileId } from "../../model/ids.js";
+import {
+	GIVE_ANOTHER_ID,
+	reservedProfileProblem,
+	type AgentProfileKind,
+} from "../../model/agentProfile.js";
+import type { AgentProfileId } from "../../model/ids.js";
 import { reasonOf } from "../../model/failure.js";
 import {
-	type PaidRoute,
+	type PassUsability,
 	type PurposePass,
 	purposeUsability,
 } from "../../model/purposeUsability.js";
-import { accountWindows } from "../../model/usage.js";
-import { extraUsageRemains } from "../../model/usage.js";
+import { accountWindows, extraUsageRemains } from "../../model/usage.js";
+import { planReading } from "../../model/usageClis.js";
 import { orchestratorLaunchProfile } from "../../model/orchestratorLaunch.js";
 import {
 	PURPOSES,
@@ -30,19 +36,18 @@ import {
 	workingPurposes,
 	type Purpose,
 	type PurposePick,
-	type Unusable,
 	type PurposeProfile,
 	skippedWords,
 } from "../../model/orchestratorPurposes.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { Config, SetAsideProfile } from "../../model/config.js";
-import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
-import type { CliLimits } from "../../model/usageClis.js";
+import type { AgentProfiles } from "./agentProfiles.js";
 import type { ProfileLeft } from "../../model/profileChoices.js";
 import type { FactNotice } from "./noticeBoard.js";
 import { openSettingsAction, type Notices } from "./notices.js";
 import { reasonIn, type Reason } from "../../model/refusal.js";
-import type { UsageWait } from "../orchestrator/memberStops.js";
+import type { MemberStops } from "../orchestrator/memberStops.js";
+import type { UsageLimits } from "./usageLimits.js";
 
 export interface ProfileUsabilityPorts {
 	/** The settings as they are when asked. */
@@ -50,25 +55,28 @@ export interface ProfileUsabilityPorts {
 	/** The file's profile under the orchestrator's own id, which DevHub runs without. */
 	readonly setAside: () => SetAsideProfile | undefined;
 	/** A profile by id, as a launch reads it: the orchestrator's own among them. */
-	readonly configuredProfile: (
-		named: string,
-	) => ConfiguredAgentProfile | undefined;
+	readonly configuredProfile: AgentProfiles["configured"];
 	/** The profile resolved on this machine: its CLI found, or why it cannot start. */
 	readonly resolveHere: (
 		profileId: AgentProfileId,
 	) => Promise<
 		| { readonly kind: "resolved" }
-		| { readonly kind: "failed"; readonly reason: Reason }
+		| Pick<
+				Extract<AgentProfileResolution, { kind: "failed" }>,
+				"kind" | "reason"
+		  >
 	>;
 	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly notices: Notices;
 	/** What each CLI's plan has left, as last read. */
-	readonly usage: () => readonly CliLimits[];
-	/** When a GUI Agent standing at a usage limit is gone on with (`ConversationFacts.limitResumeAt`). */
-	readonly limitResumeAt: (agentId: AgentId) => number | undefined;
-	/** The orchestrator's members stopped at a limit, by CLI and reset; none while it does not run. */
-	readonly usageWaits: () => readonly UsageWait[];
+	readonly usage: UsageLimits["clis"];
+	/**
+	 * The orchestrator's members stopped at a limit, by CLI and reset: one
+	 * closed since, or whose reset nobody said, among them. None while it
+	 * does not run.
+	 */
+	readonly usageWaits: MemberStops["usageWaits"];
 	/** Whether Claude may go on with the API key where its subscription is out. */
 	readonly apiUsable: () => boolean;
 }
@@ -96,11 +104,12 @@ export class ProfileUsability {
 		]) {
 			const problem = plaintextSecretsProblem(
 				{ id: profile.id, displayName: profile.display_name },
-				{ env: Object.entries(profile.env), args: profile.args },
+				profile,
 			);
 			if (problem === undefined) continue;
 			unusable.push({
 				key: `profile-plaintext:${profile.id}`,
+				kind: "profile-plaintext",
 				summary: `プロファイル ${profile.display_name} は、API キーが設定に平文で書かれているため起動できません。`,
 				detail:
 					"キーを DevHub の保存先に移し、プロファイルのシークレットに指定してください。",
@@ -115,12 +124,8 @@ export class ProfileUsability {
 			unusable.push({
 				key: "profile-reserved-id",
 				summary: `プロファイル ${setAside.profile.display_name} は、DevHub が予約している ID のため使われていません。`,
-				detail: "設定で別の ID を付けてください。ほかの設定は有効です。",
-				technical: reservedProfileProblem({
-					displayName: setAside.profile.display_name,
-					purposes: setAside.purposes,
-					account: setAside.account,
-				}),
+				detail: `設定で${GIVE_ANOTHER_ID}`,
+				technical: reservedProfileProblem(setAside),
 				actions: [openSettingsAction],
 			});
 		this.#ports.notices.standing("profiles-unusable", unusable);
@@ -136,14 +141,11 @@ export class ProfileUsability {
 	 * an agent of it stopped at a usage limit, until the resume is due.
 	 * In the `paid` pass, Claude's paid route past its plan (`purposeUsability`).
 	 */
-	profileUnusable(
-		named: string,
-		pass: PurposePass,
-	): Unusable | { readonly route: PaidRoute } | undefined {
+	profileUnusable(named: string, pass: PurposePass): PassUsability | undefined {
 		const profile = this.#ports.configuredProfile(named);
 		if (profile === undefined)
 			return {
-				provider: "?",
+				provider: undefined,
 				reason: {
 					message: `no profile ${named}`,
 					shown: `プロファイル ${named} がない`,
@@ -163,12 +165,11 @@ export class ProfileUsability {
 		const limitStops: number[] = [];
 		for (const workspace of this.#ports.model().workspaces)
 			for (const agent of workspace.agents) {
-				const at = this.#ports.limitResumeAt(agent.id);
-				if (at !== undefined && agent.profile.kind === provider)
-					limitStops.push(at);
+				// The stop itself, whether or not DevHub goes on with it by itself.
+				const resetsAt = limitStopOf(agent.reading)?.resetsAt;
+				if (resetsAt !== undefined && agent.profile.kind === provider)
+					limitStops.push(limitOverAt(resetsAt));
 			}
-		// The orchestrator's members stopped at a limit, which go on when it
-		// says so and not at a time of their own: stopped until their limit is over just the same.
 		for (const wait of this.#ports.usageWaits())
 			if (wait.cli === provider) limitStops.push(limitOverAt(wait.until));
 		return purposeUsability(
@@ -203,24 +204,16 @@ export class ProfileUsability {
 	 * whoever chooses a profile reads both its strengths (`description`)
 	 * and what it has left.
 	 */
-	profileLeft(profileId: AgentProfileId, kind: string): ProfileLeft {
+	profileLeft(profileId: AgentProfileId, kind: AgentProfileKind): ProfileLeft {
 		const cli = this.#ports.usage().find((one) => one.cli === kind);
-		const left: ProfileLeft["left"] =
+		const read =
 			cli === undefined || cli.note === "cli_not_found"
 				? undefined
-				: cli.note === "no_plan_limits"
-					? { kind: "none" }
-					: {
-							kind: "windows",
-							windows: accountWindows(cli.windows).map((one) => ({
-								window: one.window,
-								percent:
-									one.usedPercent === undefined
-										? null
-										: Math.max(0, 100 - one.usedPercent),
-								resetsAt: one.resetsAt ?? null,
-							})),
-						};
+				: planReading(cli);
+		const left: ProfileLeft["left"] =
+			read?.kind === "windows"
+				? { kind: read.kind, windows: accountWindows(read.windows) }
+				: read;
 		const unusable = this.profileUnusable(profileId, "paid");
 		return {
 			...(left === undefined ? {} : { left }),

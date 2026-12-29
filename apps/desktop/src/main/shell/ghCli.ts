@@ -7,11 +7,13 @@
  * that authentication was refused, not what was refused with.
  */
 
-import type { ProgramSaid } from "../../model/endedWords.js";
+import { ranAsText } from "../runtime/runtime.js";
+import { exitCodeWords, type ProgramSaid } from "../../model/endedWords.js";
 import type { GitHubLogin } from "../../model/github.js";
 import { reasonOf } from "../../model/failure.js";
-import type { Reason } from "../../model/refusal.js";
+import { bothRead, type Reason } from "../../model/refusal.js";
 import { ProgramFailure, runToEnd } from "../terminal/programRun.js";
+import { programWhy } from "../../model/programSaid.js";
 import { GitHubUnavailable, RUN_GH_LOGIN } from "./githubHttp.js";
 import { withPathShortfall } from "./loginEnvironment.js";
 
@@ -26,9 +28,11 @@ const GH_TIMEOUT_MS = 10 * 1000;
  * a `gh` that ran and declined, because the fixes differ: `gh auth login` is
  * no advice for somebody who has no `gh`.
  */
-export type GhRun =
-	| ({ readonly kind: "ran" } & ProgramSaid)
-	| { readonly kind: "unrunnable"; readonly reason: Reason };
+export type GhRun = ({ readonly kind: "ran" } & ProgramSaid) | GhUnrunnable;
+interface GhUnrunnable {
+	readonly kind: "unrunnable";
+	readonly reason: Reason;
+}
 
 /** No `gh` on the PATH DevHub was given. */
 function ghMissing(): Reason {
@@ -52,18 +56,10 @@ export async function runGh(
 	timeoutMs: number,
 ): Promise<GhRun> {
 	try {
-		const { code, stdout, stderr } = await runToEnd({
-			file: "gh",
-			args,
-			env: environment,
-			timeoutMs,
-		});
-		return {
-			kind: "ran",
-			code,
-			stdout: stdout.toString("utf8"),
-			stderr: stderr.toString("utf8"),
-		};
+		const { code, stdout, stderr } = ranAsText(
+			await runToEnd({ file: "gh", args, env: environment, timeoutMs }),
+		);
+		return { kind: "ran", code, stdout, stderr };
 	} catch (failure: unknown) {
 		// The common one, and the one with a fix of its own: there is no `gh`
 		// on the PATH DevHub was given.
@@ -86,25 +82,32 @@ async function askGh(
 	environment: Readonly<Record<string, string | undefined>>,
 ): Promise<
 	| { readonly kind: "output"; readonly text: string }
-	| { readonly kind: "unrunnable"; readonly reason: Reason }
-	| { readonly kind: "refused" }
+	| GhUnrunnable
+	| (Pick<ProgramSaid, "code"> & {
+			readonly kind: "refused";
+			readonly why: string;
+	  })
 > {
 	const ran = await runGh(args, environment, GH_TIMEOUT_MS);
 	if (ran.kind === "unrunnable") return ran;
 	const text = ran.stdout.trim();
 	return ran.code === 0 && text.length > 0
 		? { kind: "output", text }
-		: { kind: "refused" };
+		: { kind: "refused", code: ran.code, why: programWhy(ran.stderr) };
 }
+
+/** How `gh` ends when it is not signed in (`gh help exit-codes`), but for `gh auth token`. */
+export const GH_SIGNED_OUT = 4;
 
 /** The token, or why DevHub does not have one. */
 export type GitHubTokenResult =
 	| { readonly kind: "token"; readonly token: string }
-	| { readonly kind: "unrunnable"; readonly reason: Reason }
+	| GhUnrunnable
 	| { readonly kind: "unauthenticated" };
 
 /**
- * Why nothing can be asked of GitHub without a token, and what helps.
+ * Why nothing can be asked of GitHub without a token, and what helps: one
+ * sentence for whoever shows or prints it, a page or a command.
  *
  * Two problems with two fixes: telling somebody who has no `gh` to run
  * `gh auth login` is advice that cannot work, so each says its own.
@@ -113,20 +116,16 @@ export function credentialsMissing(
 	credentials: Exclude<GitHubTokenResult, { readonly kind: "token" }>,
 ): GitHubUnavailable {
 	return new GitHubUnavailable(
-		credentials.kind === "unrunnable"
-			? {
-					message: `DevHub could not run \`gh\` to get GitHub credentials: ${credentials.reason.message}. Install the GitHub CLI, or point DevHub's PATH at it.`,
-					shown: credentials.reason.shown,
-				}
-			: {
-					message: "DevHub has no GitHub credentials. Run `gh auth login`.",
-					shown: `GitHub にサインインしていません。${RUN_GH_LOGIN}`,
-				},
+		bothRead(
+			credentials.kind === "unrunnable"
+				? credentials.reason.shown
+				: `GitHub にサインインしていません。${RUN_GH_LOGIN}`,
+		),
 	);
 }
 
-/** The token of `answer`; refused with why there is none. */
-export function heldToken(answer: GitHubTokenResult): string {
+/** The token of `answer`; refused with why there is none (`credentialsMissing`). */
+export function tokenOf(answer: GitHubTokenResult): string {
 	if (answer.kind !== "token") throw credentialsMissing(answer);
 	return answer.token;
 }
@@ -167,7 +166,10 @@ export async function readGitHubLogin(
 		case "refused":
 			return {
 				kind: "unknown",
-				reason: credentialsMissing({ kind: "unauthenticated" }).reason.shown,
+				reason:
+					result.code === GH_SIGNED_OUT
+						? credentialsMissing({ kind: "unauthenticated" }).reason.shown
+						: `gh が GitHub のユーザー名を答えませんでした（${result.why || exitCodeWords(result.code)}）。`,
 			};
 	}
 }

@@ -89,22 +89,22 @@ describe("an escalation's pictures, kept with it", () => {
 		const { base, place } = world();
 		expect(() =>
 			importEscalationFiles(`![s](${base}/elsewhere/secret.png)`, place),
-		).toThrow(/outside the open workspaces/u);
+		).toThrow(/の外にある/u);
 		expect(() => importEscalationFiles("![s](out/leak.png)", place)).toThrow(
 			EscalationFileError,
 		);
 		expect(() =>
 			importEscalationFiles("![s](../../elsewhere/secret.png)", place),
-		).toThrow(/outside/u);
+		).toThrow(/の外にある/u);
 		expect(() => importEscalationFiles("![s](out/gone.png)", place)).toThrow(
-			/is not there/u,
+			/このマシンにありません/u,
 		);
 		expect(() =>
 			importEscalationFiles("![s](out/list.png)", {
 				...place,
 				baseDir: undefined,
 			}),
-		).toThrow(/relative/u);
+		).toThrow(/どこからの相対か/u);
 	});
 
 	it("takes every picture DevHub knows, and refuses what is none by its bytes; what is embedded otherwise stays", () => {
@@ -132,12 +132,12 @@ describe("an escalation's pictures, kept with it", () => {
 		writeFileSync(join(worktree, "out/big.png"), Buffer.alloc(2048));
 		expect(() =>
 			importEscalationFiles("![b](out/big.png)", { ...place, maxFile: 1024 }),
-		).toThrow(/at most 0 MB|files of at most/u);
+		).toThrow(/1 つ .* までです/u);
 		expect(() =>
 			importEscalationFiles("![a](out/list.png) ![b](out/flow.svg)", {
 				...place,
 				maxTotal: 10,
 			}),
-		).toThrow(/come to/u);
+		).toThrow(/合わせて/u);
 	});
 });

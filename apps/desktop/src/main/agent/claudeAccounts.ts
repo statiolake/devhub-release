@@ -27,15 +27,27 @@
  * here).
  */
 
+import {
+	type ClaudeBillingOptions,
+	accountsHere,
+	type RanOut,
+	windowsAtSwitch,
+	windowsBelowSwitch,
+	type ClaudeRound,
+	untilWords,
+} from "./claudeBilling.js";
 import { agentTurnDone } from "../../model/agentStatus.js";
-import { limitStopOf } from "../../model/agentReading.js";
-import { agentIdWritten } from "../../model/ids.js";
+import { limitHolding } from "../../model/agentReading.js";
+import {
+	agentIdWritten,
+	type AgentId,
+	type SessionId,
+	type AgentProfileId,
+} from "../../model/ids.js";
 import { isRecord } from "../../model/record.js";
-import type { AgentId, SessionId, AgentProfileId } from "../../model/ids.js";
-import { type MachineId, THIS_MACHINE } from "../../model/machineId.js";
+import { THIS_MACHINE, type AgentOnMachine } from "../../model/machineId.js";
 import type { Agent } from "../../model/agent.js";
 import { inClaudeConfigDir } from "./conversation/claude/sessionFiles.js";
-import type { RestartOptions } from "./conversation/handle.js";
 import { limitOver } from "../../model/conversationReadings.js";
 import { resetsWords } from "../../model/clockTime.js";
 import { failureText } from "../../model/failure.js";
@@ -51,14 +63,6 @@ import {
 	type AgentRecordStore,
 	type AgentRecordsKind,
 } from "./conversation/agentRecords.js";
-import {
-	accountsHere,
-	type RanOut,
-	windowsAtSwitch,
-	windowsBelowSwitch,
-	type ClaudeRound,
-	untilWords,
-} from "./claudeBilling.js";
 
 /** The account an Agent was moved to, kept across a restart of DevHub (`claude-accounts.json`). */
 export interface AccountRecord {
@@ -70,6 +74,7 @@ export interface AccountRecord {
 
 export const ACCOUNT_RECORDS: AgentRecordsKind<AccountRecord> = {
 	id: agentIdWritten,
+	written: (id) => id,
 	key: "account",
 	called: "エージェントのアカウントの記録",
 	lost: "別のアカウントにいる Claude エージェントが分からなくなったため、どれも空きのある最初のアカウントで始めます",
@@ -97,13 +102,14 @@ export interface ClaudeAccount {
 	readonly configDir: string;
 }
 
-/** The start of a Claude Agent's CLI, as far as its account goes. */
-export interface AccountStart {
+/** An Agent, and the profile it is started from. */
+export interface AgentOnProfile {
 	readonly agentId: AgentId;
-	readonly machine: MachineId;
-	/** The profile it is started from. */
 	readonly profile: AgentProfileId;
 }
+
+/** The start of a Claude Agent's CLI, as far as its account goes. */
+export interface AccountStart extends AgentOnProfile, AgentOnMachine {}
 
 /** Why an account is out, and until when. */
 interface Out {
@@ -138,24 +144,17 @@ export interface SessionFiles {
 	copy(from: string, to: string, project: string, session: SessionId): void;
 }
 
-export interface ClaudeAccountsOptions {
+export interface ClaudeAccountsOptions
+	extends Pick<
+		ClaudeBillingOptions,
+		"restart" | "now" | "log" | "notice" | "changed"
+	> {
 	/** `[claude] accounts`, resolved, in their order; empty: off. */
 	readonly accounts: () => readonly ClaudeAccount[];
 	/** `[claude] api_switch_weekly_percent`. */
 	readonly weeklyPercent: () => number;
 	readonly records: AgentRecordStore<AccountRecord>;
 	readonly files: SessionFiles;
-	/** Restart the Agent's host on its session; the CLI starts with `launchEnv`'s answer. */
-	readonly restart: (
-		agentId: AgentId,
-		options: RestartOptions,
-	) => Promise<void>;
-	readonly now: () => number;
-	readonly log: (line: string) => void;
-	/** One notice for the person, per switch. */
-	readonly notice: (text: string) => void;
-	/** The account an Agent is on changed: the rows redraw. */
-	readonly changed: () => void;
 }
 
 export class ClaudeAccounts {
@@ -318,19 +317,19 @@ export class ClaudeAccounts {
 	}
 
 	/** The account an Agent runs on now: the one it was moved to, else its own profile. */
-	accountOf(agentId: AgentId, profile: AgentProfileId): string {
-		const record = this.#options.records.get(agentId);
+	accountOf(agent: AgentOnProfile): string {
+		const record = this.#options.records.get(agent.agentId);
 		const listed = this.#options.accounts();
 		if (record !== undefined && listed.some((one) => one.id === record.account))
 			return record.account;
-		return profile;
+		return agent.profile;
 	}
 
 	/** The account's name, when the Agent is on one other than its own profile (for its row). */
-	movedTo(agentId: AgentId, profile: AgentProfileId): string | undefined {
+	movedTo(agent: AgentOnProfile): string | undefined {
 		if (!this.enabled) return undefined;
-		const account = this.accountOf(agentId, profile);
-		if (account === profile) return undefined;
+		const account = this.accountOf(agent);
+		if (account === agent.profile) return undefined;
 		return this.#account(account)?.name;
 	}
 
@@ -360,7 +359,7 @@ export class ClaudeAccounts {
 	): Readonly<Record<string, string>> | undefined {
 		if (!this.manages(agent)) return undefined;
 		const options = this.#options;
-		const current = this.accountOf(agent.agentId, agent.profile);
+		const current = this.accountOf(agent);
 		const target = this.#pick(current) ?? this.#account(current);
 		if (target === undefined) return undefined;
 		if (session !== undefined) this.#bring(session, target);
@@ -403,7 +402,7 @@ export class ClaudeAccounts {
 		agent: AccountStart,
 	): Readonly<Record<string, string>> | undefined {
 		if (!this.manages(agent)) return undefined;
-		const current = this.accountOf(agent.agentId, agent.profile);
+		const current = this.accountOf(agent);
 		const account = this.#account(current);
 		return account === undefined
 			? undefined
@@ -494,13 +493,12 @@ export class ClaudeAccounts {
 	 * has room. Answers whether the API switch should look at it: only when
 	 * this did nothing for it and every account is out (or it is not managed).
 	 */
-	observe({ agent, machine, status, stopped, unasked }: ClaudeRound): boolean {
+	observe({ agent, machine, facts }: ClaudeRound): boolean {
 		const profile = agent.profile.id;
 		if (!this.manages({ machine, profile })) return true;
-		const account = this.accountOf(agent.id, profile);
-		const stop = limitStopOf({ lastTurn: { stopped } });
-		const standing = stop !== undefined && !stop.over;
-		if (standing)
+		const account = this.accountOf({ agentId: agent.id, profile });
+		const stop = limitHolding(facts.observation);
+		if (stop !== undefined)
 			this.#markOut(account, {
 				until: stop.resetsAt,
 				// A stop does not say its window: the week where that is read full.
@@ -511,13 +509,14 @@ export class ClaudeAccounts {
 						this.#options.now(),
 					),
 				),
-				reason: "使用量の上限で停止しました",
+				reason: "使用上限で停止しました",
 			});
-		if (unasked) return true;
+		if (facts.unasked) return true;
 		if (this.#switching.has(agent.id)) return false;
 		if (!this.isOut(account)) return false;
 		if (this.#pick(account) === undefined) return true;
-		if (!agentTurnDone(status) && !standing) return false;
+		if (!agentTurnDone(facts.observation.status) && stop === undefined)
+			return false;
 		this.#move(agent);
 		return false;
 	}

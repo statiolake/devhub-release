@@ -16,6 +16,7 @@
  * `part/runUi` is refused with why.
  */
 
+import type { EventPort } from "../../ipc/eventPort.js";
 import { partOf } from "../../ipc/extensionHost.js";
 import { readFile } from "node:fs/promises";
 import { join, normalize } from "node:path";
@@ -32,7 +33,6 @@ import {
 	type UiPartStart,
 	type UiRunnerWindowMessage,
 } from "../../extensionUiRunner/protocol.js";
-import type { MeshPort } from "../extensionHosts/hosts.js";
 import { isBelow } from "../../model/pathWithin.js";
 import { openSandboxedPage, type SandboxedPage } from "../sandboxedPage.js";
 
@@ -44,7 +44,7 @@ export interface RunnerPage
 	extends Pick<SandboxedPage, "loaded" | "onGone" | "close">,
 		Partial<Pick<SandboxedPage, "holds">> {
 	/** Start a part in a Worker of its own, its port transferred. */
-	run(start: UiPartStart, port: MeshPort): void;
+	run(start: UiPartStart, port: EventPort): void;
 	/** End every Worker (the UI host went with their ports). */
 	endAll(reason: string): void;
 }
@@ -77,7 +77,7 @@ export class UiRunner {
 	}
 
 	/** Start `start` in a Worker with `port`, the runner made if need be. */
-	async run(start: UiPartStart, port: MeshPort): Promise<void> {
+	async run(start: UiPartStart, port: EventPort): Promise<void> {
 		const page = this.#ensure();
 		await page.loaded;
 		if (this.#page !== page) {
@@ -177,7 +177,7 @@ export function electronRunnerPage(directory?: string): RunnerPage {
 	);
 	const post = (
 		message: UiRunnerWindowMessage,
-		ports: readonly MeshPort[],
+		ports: readonly EventPort[],
 	): void => page.post(message, ports);
 	return {
 		...page,

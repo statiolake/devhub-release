@@ -192,14 +192,21 @@ describe("an elicitation with fields", () => {
     expect(actions.answer).not.toHaveBeenCalled();
 
     fireEvent.change(title, { target: { value: "Groceries" } });
-    fireEvent.change(screen.getByRole("spinbutton", { name: "Count" }), {
+    // Put right, it is no longer said to be wrong.
+    expect(screen.queryByText("必須")).toBeNull();
+    expect(title).not.toHaveAttribute("aria-invalid");
+    fireEvent.change(screen.getByRole("textbox", { name: "Count" }), {
+      target: { value: "1o" },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("数値ではありません");
+    fireEvent.change(screen.getByRole("textbox", { name: "Count" }), {
       target: { value: "0" },
     });
     fireEvent.click(screen.getByRole("button", { name: "承認" }));
     expect(await screen.findByText("1 以上")).toBeInTheDocument();
     expect(actions.answer).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByRole("spinbutton", { name: "Count" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Count" }), {
       target: { value: "3" },
     });
     fireEvent.click(screen.getByRole("button", { name: "承認" }));

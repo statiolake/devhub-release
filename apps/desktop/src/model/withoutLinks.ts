@@ -4,6 +4,7 @@
  * every layer cuts them by this one rule.
  */
 import { failureText } from "./failure.js";
+import { escapeRegExp } from "./regExp.js";
 
 /**
  * A link with its scheme, to the next space: more than the link, never less.
@@ -12,9 +13,14 @@ import { failureText } from "./failure.js";
  */
 export const LINK = /https?:\/\/\S+/giu;
 
+/** Tailscale's own domain, whose links sign a person in. */
+export const TAILSCALE_DOMAIN = "tailscale.com";
+
 /** A Tailscale link written without its scheme: `login.tailscale.com/a/…`. */
-const BARE_TAILSCALE_LINK =
-  /(?<![\w/.:-])((?:[a-z0-9-]+\.)*tailscale\.com)\/\S+/giu;
+const BARE_TAILSCALE_LINK = new RegExp(
+  `(?<![\\w/.:-])((?:[a-z0-9-]+\\.)*${escapeRegExp(TAILSCALE_DOMAIN)})/\\S+`,
+  "giu",
+);
 
 /** A match without the sentence's own full stop or closing bracket. */
 export const linkOf = (match: string): string =>

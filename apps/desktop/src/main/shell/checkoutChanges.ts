@@ -21,9 +21,15 @@ import type { Workspace } from "../../model/workspace.js";
 import { failureText } from "../../model/failure.js";
 import type { GitReading } from "../../model/gitChanges.js";
 import type { GitBaseWire } from "../../ipc/editorGit.js";
+import type { Decoding } from "../../model/textEncoding.js";
+import { decodeFile } from "../editorHost/textEncoding.js";
 import type { Runtime } from "../runtime/runtime.js";
-import { type GitCommand, mayBeCut } from "./git.js";
-import { readGitChanges, readIndexed } from "./gitReadings.js";
+import { type GitCommand, mayBeCut, gitIn, type GitCommandOn } from "./git.js";
+import {
+	readGitChanges,
+	readIndexed,
+	type IndexedFile,
+} from "./gitReadings.js";
 
 /** A burst of writes (a build, a checkout) is read once it has settled this long. */
 export const TOUCHED_DEBOUNCE_MS = 250;
@@ -34,7 +40,7 @@ const REST = 4;
 const LFS_POINTER = "version https://git-lfs.github.com/spec/";
 
 export interface CheckoutChangesDeps {
-	readonly gitCommand: (runtime: Runtime) => Promise<GitCommand>;
+	readonly gitCommand: GitCommandOn;
 	readonly workspaces: () => readonly Workspace[];
 	/** The machine a Workspace's folder is on, as git there is asked. */
 	readonly runtimeOf: (workspace: Workspace) => Runtime;
@@ -54,7 +60,7 @@ interface Checkout {
 	/** No read of `touched`'s begins before this. */
 	restUntil: number;
 	/** The last blob read for each file. */
-	readonly blobs: Map<string, { readonly blob: string; readonly text: string }>;
+	readonly blobs: Map<string, Required<IndexedFile>>;
 }
 
 export class CheckoutChanges {
@@ -85,7 +91,7 @@ export class CheckoutChanges {
 		checkout.stale = false;
 		let reading: GitReading;
 		try {
-			const changes = await readGitChanges(command, workspace.root);
+			const changes = await readGitChanges(gitIn(command, workspace.root));
 			reading =
 				changes === undefined
 					? { kind: "none" }
@@ -181,16 +187,22 @@ export class CheckoutChanges {
 		if (checkout.stale && checkout.listeners.size > 0) this.#soon(id, checkout);
 	}
 
-	/** The file `path` of `id`'s Workspace as the index has it. */
-	async base(id: WorkspaceId, path: string): Promise<GitBaseWire> {
+	/** The file `path` of `id`'s Workspace as the index has it, its bytes read as the Editor reads a file's. */
+	async base(
+		id: WorkspaceId,
+		path: string,
+		decoding: Decoding,
+	): Promise<GitBaseWire> {
 		const workspace = this.deps.workspaces().find((one) => one.id === id);
 		if (workspace === undefined)
 			return { kind: "none", reason: "ワークスペースは閉じています" };
 		const { blobs } = this.#of(id);
 		const known = blobs.get(path);
 		const read = await readIndexed(
-			await this.deps.gitCommand(this.deps.runtimeOf(workspace)),
-			workspace.root,
+			gitIn(
+				await this.deps.gitCommand(this.deps.runtimeOf(workspace)),
+				workspace.root,
+			),
 			path,
 			known?.blob,
 		);
@@ -199,12 +211,15 @@ export class CheckoutChanges {
 				kind: "none",
 				reason: "Git が管理していないか、マージが衝突しているファイルです",
 			};
-		const text = read.text ?? known?.text ?? "";
-		if (mayBeCut(text))
+		const bytes = read.bytes ?? known?.bytes ?? new Uint8Array();
+		if (mayBeCut(bytes))
 			return { kind: "none", reason: "ファイルが大きすぎます" };
-		if (text.startsWith(LFS_POINTER))
+		blobs.set(path, { blob: read.blob, bytes });
+		const decoded = decodeFile(bytes, decoding);
+		if (decoded.kind === "refused")
+			return { kind: "none", reason: decoded.reason };
+		if (decoded.text.startsWith(LFS_POINTER))
 			return { kind: "none", reason: "Git LFS のファイルです" };
-		blobs.set(path, { blob: read.blob, text });
-		return { kind: "text", text };
+		return { kind: "text", text: decoded.text };
 	}
 }

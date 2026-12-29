@@ -55,8 +55,8 @@ import { Refusal } from "../../model/refusal";
 
 /** The items a right-click on a drawn diagram offers, in order. */
 export const DIAGRAM_MENU = [
-  { id: "copy-image-transparent", label: "画像をコピー（透過）" },
-  { id: "copy-image-white", label: "画像をコピー（白背景）" },
+  { id: "copy-image-transparent", label: `${COPY_IMAGE}（透過）` },
+  { id: "copy-image-white", label: `${COPY_IMAGE}（白背景）` },
   COPY_SOURCE,
 ] as const;
 

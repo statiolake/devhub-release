@@ -18,6 +18,7 @@ import type { BrowserTab, WorkspaceBrowser } from "./types.js";
 import { noCredentials } from "./browserHost.testKit.js";
 import { FULL_SESSION } from "../../model/browserContainer.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { attachedPage } from "./debugger.testKit.js";
 
 interface Box {
 	readonly id: number;
@@ -204,30 +205,21 @@ function pageOf(
 		}
 	};
 	const mux = new DebuggerMux(
-		{
-			debugger: {
-				attach: () => undefined,
-				detach: () => undefined,
-				isAttached: () => true,
-				sendCommand: async (method: string, params?: unknown) =>
-					answer(method, (params ?? {}) as Record<string, unknown>),
-				on: (event: string, listener: unknown) => {
-					if (event === "message")
-						tell = (method, params) =>
-							(listener as (...told: unknown[]) => void)(
-								{},
-								method,
-								params,
-								"",
-							);
-					return undefined;
-				},
+		attachedPage(
+			async (method: string, params?: unknown) =>
+				answer(method, (params ?? {}) as Record<string, unknown>),
+			(event: string, listener: unknown) => {
+				if (event === "message")
+					tell = (method, params) =>
+						(listener as (...told: unknown[]) => void)({}, method, params, "");
+				return undefined;
 			},
-			isDestroyed: () => false,
-		},
+		),
 		{} as GuestPage,
 	);
-	const tab = {
+	const tab = fakeOf<BrowserTab>("BrowserTab", {
+		unloaded: undefined,
+		problem: undefined,
 		id: 1,
 		container: FULL_SESSION,
 		mux,
@@ -237,7 +229,7 @@ function pageOf(
 			isLoading: () => false,
 			isDestroyed: () => false,
 		},
-	} as unknown as BrowserTab;
+	});
 	const nothing = () => () => undefined;
 	const browser = fakeOf<WorkspaceBrowser>("WorkspaceBrowser", {
 		workspaceId: "w1",

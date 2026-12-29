@@ -6,6 +6,7 @@
  */
 
 import type { AgentId } from "../../model/ids.js";
+import type { Agent } from "../../model/agent.js";
 
 /** As a waiter is handed it. */
 export interface AgentMovesPort {
@@ -30,9 +31,7 @@ export class AgentMoves implements AgentMovesPort {
 	}
 
 	/** Every Agent there is, as it is now: one whose status changed has moved, and so has one that is gone. */
-	observe(
-		agents: readonly { readonly id: AgentId; readonly status: string }[],
-	): void {
+	observe(agents: readonly Pick<Agent, "id" | "status">[]): void {
 		const before = this.#statuses;
 		const now = new Map(agents.map((agent) => [agent.id, agent.status]));
 		this.#statuses = now;

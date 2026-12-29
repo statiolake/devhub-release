@@ -65,6 +65,11 @@ describe("the profile and the address", () => {
 		expect(uniquePath(directory, "link.txt")).toBe(
 			join(directory, "link (2).txt"),
 		);
+		// A name no disk takes whole keeps its extension, twice over.
+		const long = uniquePath(directory, `${"報告書".repeat(60)}.pdf`);
+		expect(long).toMatch(/報\.pdf$|告\.pdf$|書\.pdf$/u);
+		writeFileSync(long, "");
+		writeFileSync(uniquePath(directory, `${"報告書".repeat(60)}.pdf`), "");
 	});
 
 	it("asks about a download by the page's site, the file's own only when the page is on none", () => {
@@ -90,8 +95,10 @@ describe("the profile and the address", () => {
 });
 
 describe("a download, allowed by the person first", () => {
-	function downloadOf(allow: DownloadHooks["allow"]) {
-		const folder = makeTempDir("dl-");
+	function downloadOf(
+		allow: DownloadHooks["allow"],
+		folder = makeTempDir("dl-"),
+	) {
 		let handler!: (event: unknown, item: unknown, contents: unknown) => void;
 		const session = fakeOf<Electron.Session>("Session", {
 			on: (_name: string, listener: typeof handler) => {
@@ -136,6 +143,26 @@ describe("a download, allowed by the person first", () => {
 		expect(started).toHaveBeenCalledWith(
 			expect.anything(),
 			item,
+			join(folder, "report.pdf"),
+		);
+	});
+
+	it("has a path of its own beside another of its name still under way, allowed or asked about", async () => {
+		const first = downloadOf(() => true);
+		const { folder } = first;
+		const second = downloadOf(() => true, folder);
+		expect(second.item.setSavePath).toHaveBeenCalledWith(
+			join(folder, "report (2).pdf"),
+		);
+		const asked = downloadOf(() => Promise.resolve(true), folder);
+		expect(asked.started.mock.calls[0]?.[2]).toBe(
+			join(folder, "report (3).pdf"),
+		);
+		// One that came to nothing gives its name back.
+		first.end("cancelled");
+		await Promise.resolve();
+		const next = downloadOf(() => true, folder);
+		expect(next.item.setSavePath).toHaveBeenCalledWith(
 			join(folder, "report.pdf"),
 		);
 	});

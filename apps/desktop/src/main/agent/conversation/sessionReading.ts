@@ -21,6 +21,7 @@ import type { Runtime } from "../../runtime/runtime.js";
 import { SessionsUnreadable } from "./failures.js";
 import { machineNote } from "../../../model/machineName.js";
 import { failureReason } from "../../failureReason.js";
+import type { SessionScope } from "../../../model/pastSession.js";
 import type { WorktreeOnBranch } from "../../../model/worktrees.js";
 
 /**
@@ -40,11 +41,30 @@ export interface RepositoryWorktrees {
 	readonly removed: readonly WorktreeOnBranch[];
 }
 
+/** Which sessions a listing is asked for. */
+export interface SessionsAsked {
+	/** The Workspace's directory, its real path. */
+	readonly cwd: string;
+	readonly scope: SessionScope;
+	/**
+	 * The repository the directory is a checkout of, where it is of one:
+	 * `here` is then every checkout of it, and its worktrees that have been
+	 * removed.
+	 */
+	readonly repository?: RepositoryWorktrees | undefined;
+}
+
 /** What a listing or a history needs of the profile: its command, as resolved on the machine. */
 export type SessionProfile = Pick<
 	AgentProfile,
 	"id" | "kind" | "command" | "args" | "env" | "displayName" | "secretEnv"
 >;
+/** A profile resolved on a machine, whose sessions are read there. */
+export interface ProfileOnMachine {
+	readonly runtime: Runtime;
+	readonly profile: SessionProfile;
+}
+
 /** How many messages a preview shows. */
 const PREVIEWED = 6;
 

@@ -5,6 +5,7 @@
  * through `dispatch` (`select_context`, `reason: "explicit"`).
  */
 
+import type { FilePlace } from "../model/editorFileAt.js";
 import type { ClosedLink, ClosedKind } from "../model/archive.js";
 import { type BrowserOpener, isBrowserOpener } from "../model/fileOpeners.js";
 import type { IssueReference, GitHubItemKind } from "../model/github.js";
@@ -12,7 +13,7 @@ import { SessionId, type WorkspaceId, type AgentId } from "../model/ids.js";
 import { spelledAsGitHub } from "../model/issueReferences.js";
 import { call, family } from "./calls.js";
 import type { CopyMaking } from "./clipboard.js";
-import { type FileRange, fileRange } from "./conversation.js";
+import { filePlace } from "./conversation.js";
 import {
 	absolutePath,
 	by,
@@ -113,13 +114,13 @@ export const LINK_CALLS = family("links", {
 		(
 			workspaceId: WorkspaceId,
 			path: string,
-			range: FileRange | undefined,
+			range: FilePlace | undefined,
 		) => void
 	>({
 		heard: takes(
 			["workspaceId", workspace],
 			["path", absolutePath],
-			["range", optional(fileRange)],
+			["range", optional(filePlace)],
 		),
 		phone: "acts",
 	}),
@@ -129,8 +130,8 @@ export const LINK_CALLS = family("links", {
 	 * (`docs/orchestrator.md`). The folder is opened (unselected) first when no
 	 * Workspace is the Orchestrator row's yet.
 	 */
-	openOrchestratorFile: call<(path: string, range?: FileRange) => void>({
-		heard: takes(["path", absolutePath], ["range", optional(fileRange)]),
+	openOrchestratorFile: call<(path: string, range?: FilePlace) => void>({
+		heard: takes(["path", absolutePath], ["range", optional(filePlace)]),
 		phone: "acts",
 	}),
 	/** The open Agent running `session` (`onlyNamed`), or `null`. */

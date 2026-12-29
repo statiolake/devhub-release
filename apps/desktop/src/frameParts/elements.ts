@@ -8,8 +8,10 @@
  * (an unknown state): thrown in its own task, so the page's notice has it.
  */
 
+import type { SplitAxis } from "../model/layoutShape";
 import { dividerLies, dividerStep } from "../shell/components/dividerKeys";
 import { followSash } from "../shell/window/pointerDrag";
+import { clamp } from "../model/clamp";
 import { MORE, WORDS, type Templates } from "./templatesData";
 
 declare const __DEVHUB_PART_TEMPLATES__: Templates;
@@ -200,7 +202,7 @@ class SplitterElement extends HTMLElement {
     this.setAttribute("aria-orientation", dividerLies(axis));
   }
 
-  #axis(): "row" | "column" {
+  #axis(): SplitAxis {
     return this.getAttribute("axis") === "column" ? "column" : "row";
   }
 
@@ -233,7 +235,7 @@ class SplitterElement extends HTMLElement {
       Number(this.getAttribute("max") ?? Number.POSITIVE_INFINITY),
       Math.max(min, whole - 120),
     );
-    const size = Math.round(Math.max(min, Math.min(max, wanted)));
+    const size = Math.round(clamp(wanted, min, max));
     area.style.flex = `0 0 ${String(size)}px`;
     this.setAttribute("aria-valuenow", String(size));
   }

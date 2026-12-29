@@ -21,6 +21,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { SessionFiles } from "../../claudeAccounts.js";
+import type { UsageRecord } from "../../../../model/tokenRequest.js";
 import { isJsonObject } from "../../../../model/jsonValue.js";
 import { pathBelow } from "../../../../model/pathWithin.js";
 
@@ -123,10 +124,7 @@ export function claudeProcessSession(text: string): SessionId | undefined {
 }
 
 /** What a transcript is a transcript of: a session, or one subagent of it. */
-export interface TranscriptOf {
-	readonly session: SessionId;
-	readonly subagent?: string;
-}
+export type TranscriptOf = Pick<UsageRecord, "session" | "subagent">;
 
 /** What `path`, under config dir `configDir`, is the transcript of: a session, or a subagent of one. */
 export function claudeTranscriptOf(
@@ -150,7 +148,10 @@ export function claudeTranscriptOf(
 	return undefined;
 }
 
-function transcript(session: string, subagent?: string) {
+function transcript(
+	session: string,
+	subagent?: string,
+): TranscriptOf | undefined {
 	if (!isSessionId(session)) return undefined;
 	return { session, ...(subagent === undefined ? {} : { subagent }) };
 }

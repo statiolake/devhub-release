@@ -12,7 +12,9 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    // A module Node also loads as it is written names what it imports `.ts`.
+    "allowImportingTsExtensions": true
   },
   "include": ["src/preload", "src/ipc"]
 }

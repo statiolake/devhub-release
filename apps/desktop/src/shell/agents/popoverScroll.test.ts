@@ -69,32 +69,35 @@ describe("the diagram behind a node's popover", needs(lacksLayout), () => {
       .find((one) => one.startsWith("SCROLL "));
     expect(line, run.stderr).toBeDefined();
     const result = JSON.parse(line!.slice("SCROLL ".length)) as Record<
-      string,
+      | "closed"
+      | "opened"
+      | "wheelAtPopoverBottom"
+      | "wheelOutside"
+      | "keys"
+      | "reclosed"
+      | "wheelAfterClose",
       State
-    >;
-    const { closed, opened, wheelAtPopoverBottom, wheelOutside, keys } =
-      result as Record<string, State>;
+    > & { readonly snippet: Readonly<Record<string, number>> };
+    const { closed, opened, wheelAtPopoverBottom, wheelOutside, keys } = result;
     // Opening moves nothing, and keeps where the diagram was.
-    expect(closed!.pane).toBe(200);
-    expect(opened!.pane).toBe(200);
-    expect(opened!.canvas).toEqual(closed!.canvas);
-    expect(opened!.paneWidth).toBe(closed!.paneWidth);
+    expect(closed.pane).toBe(200);
+    expect(opened.pane).toBe(200);
+    expect(opened.canvas).toEqual(closed.canvas);
+    expect(opened.paneWidth).toBe(closed.paneWidth);
     // The popover does scroll; its bottom does not hand on to the diagram.
-    expect(opened!.popoverEnd).toBeGreaterThan(0);
-    expect(wheelAtPopoverBottom!.popover).toBe(
-      wheelAtPopoverBottom!.popoverEnd,
-    );
-    expect(wheelAtPopoverBottom!.pane).toBe(200);
-    expect(wheelOutside!.pane).toBe(200);
-    expect(keys!.pane).toBe(200);
+    expect(opened.popoverEnd).toBeGreaterThan(0);
+    expect(wheelAtPopoverBottom.popover).toBe(wheelAtPopoverBottom.popoverEnd);
+    expect(wheelAtPopoverBottom.pane).toBe(200);
+    expect(wheelOutside.pane).toBe(200);
+    expect(keys.pane).toBe(200);
     // A wheel over a code snippet in the text scrolls the popover.
-    const snippet = result["snippet"] as unknown as Record<string, number>;
+    const { snippet } = result;
     expect(snippet[".conversation-code-header"]).toBeGreaterThan(0);
     expect(snippet[".conversation-code pre"]).toBeGreaterThan(0);
     // Closing moves nothing, and the diagram scrolls again.
-    expect(result["reclosed"]!.pane).toBe(200);
-    expect(result["reclosed"]!.canvas).toEqual(closed!.canvas);
-    expect(result["reclosed"]!.paneWidth).toBe(closed!.paneWidth);
-    expect(result["wheelAfterClose"]!.pane).toBeGreaterThan(200);
+    expect(result.reclosed.pane).toBe(200);
+    expect(result.reclosed.canvas).toEqual(closed.canvas);
+    expect(result.reclosed.paneWidth).toBe(closed.paneWidth);
+    expect(result.wheelAfterClose.pane).toBeGreaterThan(200);
   }, 90_000);
 });

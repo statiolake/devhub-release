@@ -10,8 +10,10 @@
  * asking Agent's current tab is the default.
  */
 
+import { SCREENSHOT_TYPES } from "./screenshotTypes.js";
+import { nodeOfRef } from "./pageRef.js";
 import { AGENT_CALLERS } from "./agentCallers.js";
-import { grantLabel, EACH_FILL } from "./grants.js";
+import { grantLabel } from "./grants.js";
 import { AGENT_DOWNLOADS } from "./browserFiles.js";
 import {
   count,
@@ -26,6 +28,7 @@ import { as, either, maybe, once, oneWord, turn } from "./verbForms.js";
 import { Refusal } from "./refusal.js";
 import { timeLength } from "./amounts.js";
 import type { VerbCard } from "./verbCards.js";
+import { splitList } from "./argumentWords.js";
 
 /** The keys held through a click. */
 const MODIFIERS = ["Alt", "Control", "Meta", "Shift"] as const;
@@ -33,7 +36,8 @@ export type Modifier = (typeof MODIFIERS)[number];
 
 /** The longest a script may take, whatever `--timeout` says. */
 export const SCRIPT_MAX_TIMEOUT_MS = 10 * 60_000;
-const SCRIPT_DEFAULT_TIMEOUT_MS = 60_000;
+/** How long one may take when `--timeout` does not say. */
+export const SCRIPT_DEFAULT_TIMEOUT_MS = 60_000;
 
 /** How long after an approved login its one-time code may be filled, without asking again. */
 export const LOGIN_CODE_MS = 2 * 60_000;
@@ -67,7 +71,7 @@ const tabIndex: ReadsText<number> = (text, named) => {
 
 /** An element, as a snapshot names it. */
 const elementRef: ReadsText<string> = (text, named) => {
-  if (!/^e\d+$/u.test(text))
+  if (nodeOfRef(text) === undefined)
     throw new Refusal(
       `${named} には snapshot の e12 のような ref を渡してください。`,
     );
@@ -75,10 +79,7 @@ const elementRef: ReadsText<string> = (text, named) => {
 };
 
 const modifiers: ReadsText<readonly Modifier[]> = (text, named) =>
-  text
-    .split(",")
-    .filter((one) => one !== "")
-    .map((one) => oneOf(MODIFIERS)(one, named));
+  splitList(text).map((one) => oneOf(MODIFIERS)(one, named));
 
 const formFields: ReadsText<readonly FilledField[]> = (text, named) => {
   let parsed: unknown;
@@ -182,12 +183,16 @@ const AN_AGENTS = {
   held: true,
 } as const;
 
+/** When an Agent opens a URL, rather than walk to it from page to page. */
+export const NAVIGATE_FOR =
+  "サイトを最初に開くとき、渡された URL、ローカルの開発サーバー";
+
 export const BROWSER_VERB_CARDS = {
   "browser-navigate": {
     spelled: "browser navigate",
     help: [
       {
-        text: "browser_navigate: http(s)、about:blank (ローカルの HTML ファイルは、そのフォルダを http で配信して localhost で開く)。サイトを最初に開くとき、渡された URL、ローカルの開発サーバーのため: サイトの中は snapshot と click でたどり、URL を推測しない。答えの 1 行目が、いまいるページと、頼んだ URL と違うところ (サインイン画面など) に移されたかを言う",
+        text: `browser_navigate: http(s)、about:blank (ローカルの HTML ファイルは、そのフォルダを http で配信して localhost で開く)。${NAVIGATE_FOR}のため: サイトの中は snapshot と click でたどり、URL を推測しない。答えの 1 行目が、いまいるページと、頼んだ URL と違うところ (サインイン画面など) に移されたかを言う`,
       },
     ],
     for: ["leader", "member", "anyone"],
@@ -493,7 +498,7 @@ export const BROWSER_VERB_CARDS = {
     doing: () => "スクリーンショットを撮っている",
     takes: {
       flags: [
-        flag("type", { reads: oneOf(["png", "jpeg"]), absent: "png" }),
+        flag("type", { reads: oneOf(SCREENSHOT_TYPES), absent: "png" }),
         flag("filename", { shown: "F" }),
         aRef("e6"),
         ELEMENT,
@@ -570,7 +575,7 @@ export const BROWSER_VERB_CARDS = {
     ],
     for: ["anyone"],
     ...AN_AGENTS,
-    target: ({ paths = [] }) => `${String(paths.length)} file(s)`,
+    target: ({ paths = [] }) => `${String(paths.length)} 個のファイル`,
     doing: () => "ページにファイルを送っている",
     takes: {
       flags: [
@@ -641,7 +646,7 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser fill-login",
     help: [
       {
-        text: `DevHub がログインフォームに ID とパスワードを入れる (あなたには値は渡らない)。${EACH_FILL}。--user なしで候補が複数ならマスターが選ぶ。欄は自動で見つけ、見つからなければ ref で指す。送信はしない (click か press-key Enter)。--otp: 直前に承認したログインのワンタイムパスワードを、コードの欄に入れる (${timeLength(LOGIN_CODE_MS)}以内)。許可「${grantLabel("fill_logins")}」が要る`,
+        text: `DevHub がログインフォームに ID とパスワードを入れる (あなたには値は渡らない)。入力のたびにマスターが承認する。--user なしで候補が複数ならマスターが選ぶ。欄は自動で見つけ、見つからなければ ref で指す。送信はしない (click か press-key Enter)。--otp: 直前に承認したログインのワンタイムパスワードを、コードの欄に入れる (${timeLength(LOGIN_CODE_MS)}以内)。許可「${grantLabel("fill_logins")}」が要る`,
       },
     ],
     for: ["anyone"],

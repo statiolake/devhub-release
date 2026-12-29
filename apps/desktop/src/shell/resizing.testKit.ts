@@ -22,8 +22,13 @@ export function fakeResizeObserver(): {
   const original = globalThis.ResizeObserver;
   globalThis.ResizeObserver = class {
     private readonly entry: (typeof observers)[number];
-    constructor(callback: () => void) {
-      this.entry = { callback, watched: [] };
+    constructor(callback: ResizeObserverCallback) {
+      this.entry = {
+        callback: () => {
+          callback([], this);
+        },
+        watched: [],
+      };
       observers.push(this.entry);
     }
     observe(target: Element, options?: ResizeObserverOptions) {
@@ -33,7 +38,7 @@ export function fakeResizeObserver(): {
     disconnect() {
       this.entry.watched.length = 0;
     }
-  } as unknown as typeof ResizeObserver;
+  };
   return {
     resized(target) {
       for (const each of observers) {

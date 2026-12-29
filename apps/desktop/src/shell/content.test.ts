@@ -134,32 +134,83 @@ describe("a parenthesis", () => {
 });
 
 /**
- * One spelling for a word (`docs/ui-glossary.md`, "用語"), in every text the
- * app holds, an Agent's and a command's answer included: the same thing is
- * called the same wherever it is read. What is not written, and what is.
+ * One spelling for a word, in every text the app holds, an Agent's and a
+ * command's answer included: the same thing is called the same wherever it is
+ * read. The glossary (`docs/ui-glossary.md`) says what is not written, as
+ * 「…」とは書かない, and is read here. An English word it names is for a
+ * Japanese sentence only, which this does not read.
  */
-const SPELLINGS: readonly (readonly [string, string])[] = [
-  ["ペイン", "ペーン"],
-  ["ウィンドウ", "ウインドウ (the application's), ペーン (the Editor's)"],
-  ["端末", "ターミナル"],
-  ["フォルダー", "フォルダ"],
-  ["読み取れませんでした", "読み込めませんでした"],
-  ["ブラウザー", "ブラウザ"],
-  ["エディター", "エディタ"],
-  ["バッファー", "バッファ"],
-  ["新規", "新しい, before what is made"],
-  ["シークレットコンテナ", "プライベートコンテナ"],
-  ["フルセッション", "Full Session"],
-  ["保存モード", "Saving"],
-  ["許可リクエスト", "許可の確認"],
-  ["不具合の報告", "困りごと"],
-  ["この Mac", "このマシン, or DevHub のあるマシン (read elsewhere)"],
-  ["このコンピューター", "このマシン"],
-  ["this Mac", "this machine"],
-  ["Command-Q", "the prefix (プレフィックス): another key off a Mac"],
+function notWritten(): RegExp[] {
+  const glossary = readFileSync(
+    join(SRC, "../../../docs/ui-glossary.md"),
+    "utf8",
+  );
+  return [...glossary.matchAll(/((?:「[^」]+」)+)とは書かない/gu)]
+    .flatMap(([, words]) => [...words!.matchAll(/「([^」]+)」/gu)])
+    .map(([, word]) => word!)
+    .filter((word) => JAPANESE.test(word))
+    .map(asWord);
+}
+
+/** `word` where no longer word holds it: ループ, not グループ; 常に, not 正常に. */
+function asWord(word: string): RegExp {
+  const more = (letter: string) =>
+    /[ァ-ヺ]/u.test(letter)
+      ? "[ァ-ヺ]"
+      : /[一-鿿]/u.test(letter)
+        ? "[一-鿿]"
+        : "(?!)";
+  return new RegExp(
+    `(?<!${more(word[0]!)})${word}(?!${more(word.at(-1)!)})`,
+    "u",
+  );
+}
+
+/** What is not written either, and no row of the glossary says so. */
+const SPELLINGS = [
+  // 読み込めませんでした
+  /読み取れませんでした/u,
+  // プライベート…: シークレット is a key's or a password's.
+  /シークレット(?:コンテナ|タブ)/u,
+  // 困りごと
+  /不具合の報告/u,
+  // this machine
+  /this Mac/u,
+  // The prefix (プレフィックス): another key off a Mac.
+  /Command-Q/u,
 ];
 
+/**
+ * Where such a word is right, being another thing's name; `verbCards.ts` and
+ * `browserHost.ts` say theirs until those files are free to change.
+ */
+const ANOTHER_THING: Readonly<Record<string, RegExp>> = {
+  "main/browser/browserHost.ts": /ウェブページ/gu,
+  "main/browser/cdpEndpoint.ts": /新しいコンテキスト/gu,
+  "main/browser/worlds.ts": /実行コンテキスト/gu,
+  "main/orchestrator/memberMessages.ts": /オーケストレーター\(/gu,
+  "main/secrets/ssh/sshSecrets.ts": /ログイン項目のウェブサイト/gu,
+  "main/shell/githubHttp.ts": /GitHub の利用上限/gu,
+  "main/shell/issueAssignments.ts": /Issue をアサイン/gu,
+  "main/shell/repositoryStatus.ts": /GitHub の利用上限/gu,
+  "model/agentActions.ts": /Issue をアサイン/gu,
+  "model/injectedTexts.ts": /エージェントをアサイン/gu,
+  "model/noticeWords.ts": /Issue をアサイン/gu,
+  "model/verbCards.ts":
+    /コンポーザー|コンテキスト|ディレクトリ|プランの上限|--by のループ/gu,
+};
+
 describe("a word", () => {
+  const variants = [...notWritten(), ...SPELLINGS];
+
+  it("is read from the glossary, and as a word of its own", () => {
+    const found = (text: string) => variants.some((one) => one.test(text));
+    expect(found("このコンピューターから")).toBe(true);
+    expect(found("フォルダーを開く")).toBe(true);
+    expect(found("ループを止める")).toBe(true);
+    expect(found("グループを正常に閉じる、ループバック")).toBe(false);
+  });
+
   it("is spelt one way", () => {
     const wrong: string[] = [];
     for (const name of readdirSync(SRC, {
@@ -168,12 +219,17 @@ describe("a word", () => {
     })) {
       const file = name.split(sep).join("/");
       if (!/\.tsx?$/u.test(file) || isTestSupport(file)) continue;
-      const text = uncommented(readFileSync(join(SRC, file), "utf8"));
-      const found = SPELLINGS.filter(([variant]) => text.includes(variant));
+      const text = uncommented(readFileSync(join(SRC, file), "utf8")).replace(
+        ANOTHER_THING[file] ?? /(?!)/gu,
+        "",
+      );
       wrong.push(
-        ...found.map(
-          ([variant, word]) => `${file}: ${variant} is written ${word}`,
-        ),
+        ...variants.flatMap((variant) => {
+          const found = variant.exec(text);
+          return found === null
+            ? []
+            : [`${file}: ${found[0]}, not written (docs/ui-glossary.md)`];
+        }),
       );
     }
     expect(wrong).toEqual([]);

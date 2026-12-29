@@ -1,3 +1,4 @@
+import type { Mutable } from "../../model/mutable";
 import { charCells } from "../../model/terminalCells";
 
 export interface PreeditCell {
@@ -20,7 +21,7 @@ export interface PreeditLayout {
  * character before it.
  */
 export function preeditLayout(text: string): PreeditLayout {
-  const chars: { ch: string; col: number; cells: number }[] = [];
+  const chars: Mutable<PreeditCell>[] = [];
   let col = 0;
   for (const ch of text) {
     const cells = charCells(ch);

@@ -4,14 +4,14 @@
  * for its launch to read.
  */
 
+import type { Operations, OperationsPorts } from "./operations.js";
+import type { OpenAgent } from "../../model/appModel.js";
 import {
 	type SessionId,
 	type AgentId,
 	agentProfileId,
 	type WorkspaceId,
 } from "../../model/ids.js";
-import type { Agent } from "../../model/agent.js";
-import type { Workspace } from "../../model/workspace.js";
 import type { TaskId } from "../../model/orchestrationIds.js";
 import { openWorkspace } from "./openNamed.js";
 import type { AppCoordinator } from "../../model/coordinator.js";
@@ -20,19 +20,27 @@ import {
 	type IntentFocus,
 	type IntentOutcome,
 	type UserIntent,
-	type OperationId,
 } from "../../model/intents.js";
 import type { PanePlace } from "../../model/layoutTree.js";
 import type { AgentStart } from "../../model/paneCommands.js";
 import { Refusal } from "../../model/refusal.js";
 import { sessionHeldWords } from "../cli/tell/words/agent.js";
 import type { SessionContext } from "../orchestrator/sessionContext.js";
+import type { FailureAnswers } from "./failureAnswers.js";
+import type { OpenSessions } from "./openSessions.js";
+import { sayStartWaits, type PanesWaitPorts } from "./panesWait.js";
 
 /** An Agent asked for (`AskedAgents.ask`): in the model, not started yet. */
 export interface AskedAgent {
 	readonly id: AgentId;
 	/** Its launch's end: refused when it failed, or the Agent was closed. */
 	readonly started: Promise<IntentOutcome>;
+}
+
+/** An Agent whose launch waits on the person's trust answer (`AskedAgents.awaitingTrust`). */
+export interface StartAwaitingTrust extends OpenAgent {
+	/** What its start said it is for. */
+	readonly task: TaskId | undefined;
 }
 
 /** What is asked for, as `create_agent` has it. */
@@ -44,16 +52,15 @@ export type AskForAgent = Omit<
 export interface AskedAgentsPorts {
 	readonly coordinator: Pick<AppCoordinator, "agentOf" | "model">;
 	/** Answered once all it set off has ended; `began` before anything of it is carried out. */
-	readonly dispatch: (
-		intent: UserIntent,
-		began: (operation: OperationId) => void,
-	) => Promise<IntentOutcome>;
+	readonly dispatch: Operations["dispatch"];
 	/** The open Agent on this session of a CLI (`OpenSessions.holder`). */
-	readonly holder: (session: SessionId) => Agent | undefined;
+	readonly holder: OpenSessions["holder"];
 	/** Its failure tried again, where it offers that (`FailureAnswers.again`). */
-	readonly tryAgain: (agentId: AgentId) => Promise<void>;
+	readonly tryAgain: FailureAnswers["again"];
 	/** Whether an Agent's start waits for the person's trust now (`trustSheet.ts`). */
-	readonly waitsForTrust: (agentId: AgentId) => boolean;
+	readonly waitsForTrust: OperationsPorts["waitsForTrust"];
+	/** The questions that stand, for a command told what its start waits for. */
+	readonly questions: PanesWaitPorts["questions"];
 }
 
 /** The Agents asked for, and what the launch of each is for. */
@@ -75,7 +82,12 @@ export class AskedAgents {
 	 * beside it: two CLIs would write one record. One that failed is
 	 * tried again on the way. Undefined: no open Agent is on it.
 	 */
-	held(session: SessionId, focus?: IntentFocus): AskedAgent | undefined {
+	held(
+		session: SessionId,
+		focus?: IntentFocus,
+		/** As `ask`'s. */
+		held?: AgentStart["held"],
+	): AskedAgent | undefined {
 		const holder = this.#ports.holder(session);
 		if (holder === undefined) return undefined;
 		const { id } = holder;
@@ -95,6 +107,8 @@ export class AskedAgents {
 					);
 		const started = Promise.all([shown, again]).then(([outcome]) => outcome);
 		started.catch(() => undefined);
+		if (held !== undefined)
+			sayStartWaits(this.#ports.questions, id, started, held);
 		return { id, started };
 	}
 
@@ -116,6 +130,8 @@ export class AskedAgents {
 		context?: SessionContext,
 		/** More to keep by its id before its launch asks for it. */
 		asked: (id: AgentId) => void = () => undefined,
+		/** Told, once, what the start waits for, where that is the person's answer (`sayStartWaits`). */
+		held?: AgentStart["held"],
 	): Promise<AskedAgent> {
 		if (start.resume !== undefined) {
 			const holder = this.#ports.holder(start.resume);
@@ -126,8 +142,8 @@ export class AskedAgents {
 					`この会話は「${name}」で開いているため、もう 1 つは始めませんでした。`,
 				);
 			}
-			const held = this.held(start.resume, start.focus);
-			if (held !== undefined) return held;
+			const there = this.held(start.resume, start.focus, held);
+			if (there !== undefined) return there;
 		}
 		let id: AgentId | undefined;
 		const started = this.#ports.dispatch(
@@ -148,8 +164,12 @@ export class AskedAgents {
 			this.#ports.coordinator.model.agent(id) === undefined
 		) {
 			await started;
-			throw new Refusal("DevHub はエージェントを始めませんでした。");
+			throw new Refusal(
+				"始めようとしたエージェントが DevHub に残っていないため、始められませんでした。もう一度始めてください。",
+			);
 		}
+		if (held !== undefined)
+			sayStartWaits(this.#ports.questions, id, started, held);
 		return { id, started };
 	}
 
@@ -187,6 +207,7 @@ export class AskedAgents {
 			},
 			context,
 			asked,
+			start.held,
 		);
 		await agent.started;
 		return agent.id;
@@ -196,11 +217,7 @@ export class AskedAgents {
 	 * The Agents whose launch waits on the person's trust answer now, each with
 	 * its Workspace and the task its start said it is for (`ask`).
 	 */
-	awaitingTrust(): readonly {
-		readonly agent: Agent;
-		readonly workspace: Workspace;
-		readonly task: TaskId | undefined;
-	}[] {
+	awaitingTrust(): readonly StartAwaitingTrust[] {
 		return this.#ports.coordinator.model.workspaces.flatMap((workspace) =>
 			workspace.agents
 				.filter(

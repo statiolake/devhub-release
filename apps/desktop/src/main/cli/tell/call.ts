@@ -26,17 +26,22 @@ import {
 	type MachineId,
 } from "../../../model/machineId.js";
 import { machineCalled } from "../../../model/machineName.js";
-import { type Numbered, type ClosedKind } from "../../../model/archive.js";
-import { escalationRef } from "../../../model/raised.js";
+import type { BoardRef } from "../../../model/archive.js";
+import { raised, raisedRef } from "../../../model/raised.js";
 import type { Agent } from "../../../model/agent.js";
 import type { RaisedBy } from "../../../model/screening.js";
 import { noMemberText, memberAgentOf } from "../../../model/taskAgents.js";
 import type { StartAsker, Task } from "../../../model/tasks.js";
 import { leaderTo } from "../../orchestrator/memberMessages.js";
 import type { Closed } from "../../../model/archive.js";
-import { closedRefusal } from "../../../model/archiveForAgents.js";
 import {
+	closedRefusal,
+	unknownRefusal,
+} from "../../../model/archiveForAgents.js";
+import {
+	MEMBER_ROLE,
 	memberContext,
+	type ActedOn,
 	type SessionContext,
 } from "../../orchestrator/sessionContext.js";
 import type { Escalation } from "../../../model/escalations.js";
@@ -50,7 +55,8 @@ import type { TellAnswer, TellPorts, TellWorkspace } from "./ports.js";
 import { type PreparedIssue } from "../../shell/issueAssignments.js";
 import { noProfile } from "./words/profile.js";
 import type { WorkspacePlace } from "./words/workspace.js";
-import { stripSlashes } from "../../../model/pathNames.js";
+import { stripSlashes, isAbsolutePath } from "../../../model/pathNames.js";
+import { isAt } from "../../../model/location.js";
 import { Refusal } from "../../../model/refusal.js";
 import type { StartSide } from "../../../model/startRules.js";
 import type { VerbCaller } from "../../../model/verbCards.js";
@@ -80,7 +86,7 @@ export interface StartCommand {
 	 * (`MemberRuns.startsIn`).
 	 */
 	readonly prepared?: PreparedIssue | { readonly workspaceId: WorkspaceId };
-	/** Who asked: the command runs as theirs. */
+	/** Who asked, without the asking command, which has its answer: the start runs as theirs. */
 	readonly caller?: TellCaller;
 	/** Who asked and in what context, in words, for the agent it starts (`starts.ts`, `tag`). */
 	readonly startedBy?: string;
@@ -105,13 +111,7 @@ export class TellCall {
 	 * What the caller's session is for and what the command names, when it
 	 * changes something: written on what it starts (`starts.ts`, `tag`).
 	 */
-	acting:
-		| {
-				readonly context: SessionContext;
-				readonly also: boolean;
-				readonly tasks: readonly TaskId[];
-		  }
-		| undefined;
+	acting: ({ readonly context: SessionContext } & ActedOn) | undefined;
 
 	constructor(
 		private readonly ports: TellPorts,
@@ -176,7 +176,7 @@ export class TellCall {
 	who(): VerbCaller {
 		const asker = this.asker();
 		if (asker === "leader") return "leader";
-		if (this.sessionContext()?.role === "worker") return "member";
+		if (this.sessionContext()?.role === MEMBER_ROLE) return "member";
 		return this.caller?.agentId === undefined ? "person" : "agent";
 	}
 
@@ -263,7 +263,7 @@ export class TellCall {
 		throw new Refusal(
 			closed !== undefined
 				? closedRefusal(closed)
-				: `${escalationRef(id)} はありません。devhub --tell escalation list で番号を確かめてください (困りごと trouble ${String(id)} は別の記録です: trouble show ${String(id)}、trouble list)。`,
+				: `${unknownRefusal({ kind: "escalation", id })}困りごと ${raisedRef(raised("trouble", id))} は別の記録です (trouble show ${String(id)}、trouble list)。`,
 		);
 	}
 
@@ -278,14 +278,12 @@ export class TellCall {
 		throw new Refusal(
 			closed !== undefined
 				? closedRefusal(closed)
-				: `${taskMark(id)} はありません。devhub --tell task list で番号を確かめてください。`,
+				: unknownRefusal({ kind: "task", id }),
 		);
 	}
 
 	/** The closed one `ref` names, when it is not open: shown from the archive. */
-	closedShown(
-		ref: Extract<Numbered, { kind: ClosedKind }>,
-	): Closed | undefined {
+	closedShown(ref: BoardRef): Closed | undefined {
 		const open =
 			ref.kind === "task"
 				? this.ports.taskStore.task(ref.id) !== undefined
@@ -349,7 +347,7 @@ export class TellCall {
 	 * says how to open the folder.
 	 */
 	async place(name: string): Promise<WorkspacePlace> {
-		if (!name.startsWith("/"))
+		if (!isAbsolutePath(name))
 			return { kind: "workspace", workspace: this.workspace(name) };
 		const root = stripSlashes(name);
 		// Open somewhere this caller can mean (`findWorkspace`'s reading of a
@@ -357,12 +355,7 @@ export class TellCall {
 		// where two is a refusal): that Workspace.
 		const open = this.ports
 			.workspaces()
-			.some(
-				(one) =>
-					stripSlashes(one.root) === root &&
-					(this.caller?.machine === undefined ||
-						one.machine === this.caller.machine),
-			);
+			.some((one) => isAt(one, this.caller?.machine, root));
 		if (open) return { kind: "workspace", workspace: this.workspace(name) };
 		const machine = this.callerMachine();
 		const kind = await this.ports.pathKind(root, machine);
@@ -407,6 +400,10 @@ export class TellCall {
 					found.map((agent) => agent.id).join(", "),
 				),
 			);
+		// An id it had before a resume names the Agent still.
+		const now = this.ports.orchestrator.tasks.agentNow(name);
+		const again = all.find((agent) => agent.id === now);
+		if (again !== undefined) return again;
 		throw new Refusal(
 			`${JSON.stringify(name)} というエージェントはいません。devhub --tell agent list で確かめてください。`,
 		);

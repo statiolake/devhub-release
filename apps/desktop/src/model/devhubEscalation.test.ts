@@ -1,4 +1,5 @@
 import {
+  aToolEntry,
   aUserEntry,
   anAssistantEntry,
   aTurnEndEntry,
@@ -37,13 +38,9 @@ const tool = (
   status: "succeeded" | "failed" | "denied",
   stderr?: string,
 ): TranscriptEntry =>
-  ({
-    kind: "tool",
+  aToolEntry({
     id: id(`t-${title}`),
-    parent: null,
-    tool: "Bash",
-    title,
-    input: {},
+    title: { target: title },
     status,
     output:
       stderr === undefined
@@ -57,12 +54,7 @@ const tool = (
               interrupted: false,
             },
           ],
-    spawns: undefined,
-    background: undefined,
-    outsideSandbox: false,
-    plan: undefined,
-    change: undefined,
-  }) as unknown as TranscriptEntry;
+  });
 
 describe("transcriptExcerpt", () => {
   // The master: 「直前のtranscript」 showed no [assistant] message — an
@@ -135,22 +127,12 @@ describe("transcriptExcerpt", () => {
 
 describe("activityExcerpt", () => {
   it("shows tool lines with foreground/background, status and age, and the background task list", () => {
-    const tool = {
-      kind: "tool",
+    const tool = aToolEntry({
       id: "t1" as EntryId,
-      parent: null,
-      tool: "Bash",
-      title: "Bash: sleep 600",
+      title: { verb: "Bash", target: "sleep 600" },
       input: { command: "sleep 600" },
       target: { text: "sleep 600", as: "command" },
-      status: "running",
-      output: undefined,
-      spawns: undefined,
-      background: undefined,
-      outsideSandbox: false,
-      plan: undefined,
-      change: undefined,
-    } as unknown as TranscriptEntry;
+    });
     const text = activityExcerpt(
       [tool],
       [

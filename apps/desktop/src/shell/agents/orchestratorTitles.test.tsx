@@ -1,16 +1,23 @@
 // @vitest-environment jsdom
 
 import { knownItem } from "../../model/github.testKit";
-import { taskId, escalationId } from "../../model/orchestrationIds";
-import { regrouped, tasksIn } from "../../ipc/orchestratorBoard.testKit";
+import { taskId, escalationId, gateId } from "../../model/orchestrationIds";
+import {
+  withQuestions,
+  tasksIn,
+  aGateWire,
+} from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
 import { boardTitles, refText, linkedRefs } from "./orchestratorTitles";
 import { taskWire, questionWire } from "./task.fixture";
+import { gateRef, nodeText } from "../../model/plan";
+import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
 
-const board = {
+const board: OrchestratorBoardWire = {
+  ...EMPTY_BOARD,
   tasks: [
     taskWire({
       id: taskId(7),
@@ -25,13 +32,12 @@ const board = {
       ],
     }),
   ],
-  done: [],
   plan: {
+    ...EMPTY_BOARD.plan,
     gates: [
-      {
-        id: 1,
-        ref: "g1",
-        state: "waiting",
+      aGateWire({
+        id: gateId(1),
+        ref: nodeText(gateRef(gateId(1))),
         conditions: [
           {
             words: "issue-closed acme/app#5",
@@ -43,12 +49,10 @@ const board = {
           },
         ],
         by: "devhub",
-        after: [],
-        before: [],
-      },
+      }),
     ],
   },
-} as unknown as OrchestratorBoardWire;
+};
 
 describe("the board's titles", () => {
   it("finds tasks, questions, pull requests and gate items by id or URL", () => {
@@ -77,12 +81,9 @@ describe("the board's titles", () => {
         }),
       ],
     });
-    const titles = boardTitles({
-      ...board,
-      tasks: regrouped(board, {
-        answer: [...tasksIn(board, "answer"), tracking],
-      }),
-    });
+    const titles = boardTitles(
+      withQuestions(board, [...tasksIn(board, "answer"), tracking]),
+    );
     expect(titles.escalation(escalationId(40))).toBe("カードを読めていない");
     expect(titles.task(taskId(30))).toBe(
       "困りごと: カードを読めていない を追跡",

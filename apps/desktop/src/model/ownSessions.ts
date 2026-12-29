@@ -14,6 +14,7 @@
  * closed (`ownSessionsToClose`).
  */
 
+import { PURPOSES } from "./orchestratorPurposes.js";
 import { isOneOf } from "./oneOf.js";
 import type { AgentId } from "./ids.js";
 import { withMeta, type AgentMeta } from "./agentMeta.js";
@@ -24,14 +25,13 @@ export const OWN_SESSION_KEY = "purpose";
 /** The meta key naming the Agent another was started for. */
 export const PARENT_KEY = "parent";
 
-/** What DevHub starts sessions of its own for. */
-export const OWN_SESSION_ROLES = [
-  "quick_text",
-  "screener",
-  "gate_checker",
-  "delivery",
-  "child",
-] as const;
+/** What it holds, and by whom. */
+export const PARENT_IS = "始めたエージェントの id で、DevHub だけが付ける";
+/** What it holds for an Agent of the leader's side. */
+export const LEADERS_PARENT = "リーダーの側が始めたものにはメインリーダーの id";
+
+/** What DevHub starts sessions of its own for: each purpose the person sets a model for, and two more. */
+export const OWN_SESSION_ROLES = [...PURPOSES, "delivery", "child"] as const;
 export type OwnSessionRole = (typeof OWN_SESSION_ROLES)[number];
 
 /** Whether an Agent's meta marks it as one of DevHub's own sessions. */

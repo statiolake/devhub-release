@@ -14,6 +14,7 @@
  * changed, and keeps nothing of it but the times.
  */
 
+import { COMPACT_COMMAND } from "../../../model/conversationReadings.js";
 import { clamp } from "../../../model/clamp.js";
 import {
 	atRest,
@@ -28,12 +29,12 @@ import type { CliRun } from "./cliRun.js";
 import type { LastActivity } from "./hostLink.js";
 import { Keeper, type KeeperPorts } from "./keeper.js";
 import {
-	COMPACT_COMMAND,
 	compactsNow,
 	sleepPlan,
 	type SleepPlan,
 	type SleepSettings,
 } from "./sleepPlan.js";
+import type { ConversationHost } from "./conversationHost.js";
 
 /**
  * The longest the timer is set for: it is set again until the plan is due by
@@ -71,8 +72,8 @@ export interface IdlePorts {
 	/** When another keeper has something to say by itself next (`Keeper.comesAt`). */
 	readonly comesAt: () => number | undefined;
 	/** Record on the host that the Agent became idle at `offset`, `agoSeconds` ago. */
-	readonly record: (offset: number, agoSeconds: number) => Promise<void>;
-	/** Whether nothing follows the host any more: a record that failed then is nobody's. */
+	readonly record: ConversationHost["markIdle"];
+	/** Whether nothing follows the conversation any more: no answer comes, and a record that failed then is nobody's. */
 	readonly unfollowed: () => boolean;
 	/** Do `work` after whatever is being done with the conversation, if it is followed then and its CLI is not being replaced. */
 	readonly inTurn: (work: () => Promise<void>) => void;
@@ -339,9 +340,9 @@ export class IdleWatch extends Keeper {
 			this.#record(from, 0);
 			return now;
 		}
-		const { idle, journalAge } = found.activity;
+		const { idle, journalAgeSeconds: journalAge } = found.activity;
 		if (idle !== undefined && idle.offset >= from)
-			return found.at - idle.age * 1000;
+			return found.at - idle.ageSeconds * 1000;
 		this.#record(from, journalAge + (now - found.at) / 1000);
 		return found.at - journalAge * 1000;
 	}

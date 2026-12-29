@@ -1,6 +1,8 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
+import { troubleRef } from "../../model/raised.js";
 import { taskMark } from "../../model/orchestrationIds.js";
 import { cutTo } from "../../model/cutText.js";
-import { shortId } from "../../model/idNames.js";
+import { agentMark } from "../../model/idNames.js";
 import type { AgentId } from "../../model/ids.js";
 import {
 	WAIT_CHECK_MS,
@@ -27,7 +29,6 @@ import type { Task } from "../../model/tasks.js";
 import { leftAlone } from "../../model/taskMoment.js";
 import { NetworkWatch } from "./networkWatch.js";
 import { failedAct } from "../../model/failedAct.js";
-import { parseSubject } from "../../model/subject.js";
 import type { TaskStore } from "./taskStore.js";
 import { EventDispatcher } from "./eventDispatcher.js";
 import { injected } from "../../model/injectedTexts.js";
@@ -44,16 +45,14 @@ import type { MemberWords } from "./memberWords.js";
 import { agentOf, type KindReadings } from "./conditions.js";
 import type { Members } from "./members.js";
 
-export interface WaitChecksPorts {
+export interface WaitChecksPorts
+	extends Pick<OrchestratorLoop, "now" | "observe" | "publish"> {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
-		"summarize" | "activity" | "log" | "interruptTurn" | "agent"
+		"summarize" | "activity" | "log" | "interruptTurn" | "agent" | "agents"
 	>;
 	readonly store: Pick<TaskStore, "openTaskOf" | "task">;
-	readonly now: () => number;
-	readonly observe: () => void;
-	readonly publish: () => void;
 	readonly network: NetworkWatch;
 	readonly members: Members;
 	readonly memberWords: MemberWords;
@@ -136,6 +135,21 @@ export class WaitChecks {
 	}
 
 	/**
+	 * The task as whose member the watch judges `agent`, as things stand:
+	 * undefined, and it is left alone, where no turn or background work of
+	 * its runs, the person talks to it directly, or its task is left alone.
+	 */
+	#judged(agent: Agent, agents: readonly Agent[]): Task | undefined {
+		if (!agentWatched(agent)) return undefined;
+		const task = this.ports.members.taskOf(agent.id, agents);
+		return task === undefined ||
+			this.ports.directTalk().isDirectTalk(agent.id, agents) ||
+			leftAlone(this.ports.states().momentOf(task, agents))
+			? undefined
+			: task;
+	}
+
+	/**
 	 * Illegal waiting (`docs/orchestrator.md`, "Members: illegal waiting"):
 	 * a member whose turn has been in progress for a whole `WAIT_CHECK_MS`
 	 * (`waitWatch.ts`), and every interval after while it runs, is looked
@@ -171,12 +185,11 @@ export class WaitChecks {
 			if (!live.has(id)) this.#verdicts.delete(id);
 		this.ports.ledger.setRows("illegal_wait", (rows) =>
 			rows.filter((one) => {
-				const subject = parseSubject(one.subject);
-				return subject?.kind === "agent" && live.has(subject.id);
+				const { subject } = one;
+				return subject.kind === "agent" && live.has(subject.id);
 			}),
 		);
 		for (const agent of agents) {
-			const task = this.ports.members.taskOf(agent.id, agents);
 			// A turn in progress, or an ended one that left background work
 			// (`agentWatched`): an idle member with nothing running is the
 			// nag's, never this watch's; a turn waiting on the person (a permission prompt, its
@@ -187,13 +200,8 @@ export class WaitChecks {
 					this.#waitChecks.delete(agent.id);
 				continue;
 			}
-			if (
-				task === undefined ||
-				this.#waitChecking.has(agent.id) ||
-				this.ports.directTalk().isDirectTalk(agent.id, agents) ||
-				leftAlone(this.ports.states().momentOf(task, agents))
-			)
-				continue;
+			const task = this.#judged(agent, agents);
+			if (task === undefined || this.#waitChecking.has(agent.id)) continue;
 			let last = this.#waitChecks.get(agent.id);
 			if (last?.still === true && !agentHoldsBackground(agent)) {
 				// At work again: what the watch had said of its wait is over.
@@ -213,7 +221,7 @@ export class WaitChecks {
 					: !this.ports.acts.actDue(task, "wait_check")
 			)
 				continue;
-			const who = `agent=${shortId(agent.id)} ${taskMark(task.id)}`;
+			const who = `${agentMark(agent.id)} ${taskMark(task.id)}`;
 			const before = last;
 			this.#waitChecking.add(agent.id);
 			let failed = false;
@@ -260,11 +268,15 @@ export class WaitChecks {
 					);
 					if (verdict === undefined) return;
 					// Read again when the verdict comes back: a turn that ended,
-					// or now waits on the person, is not interrupted.
-					const live = this.ports.host.agent(agent.id);
-					if (live === undefined || !agentWatched(live)) {
+					// now waits on the person or is theirs is not interrupted.
+					const roster = this.ports.host.agents();
+					const live = roster.find((one) => one.id === agent.id);
+					if (
+						live === undefined ||
+						this.#judged(live, roster)?.id !== task.id
+					) {
 						this.ports.host.log(
-							`[devhub] wait check ${who}: ${verdict.toUpperCase()}, but it is idle or waits on the person now: not interrupted, nothing told`,
+							`[devhub] wait check ${who}: ${verdict.toUpperCase()}, but it is idle, waits on the person, talks with them or is off the task now: not interrupted, nothing told`,
 						);
 						return;
 					}
@@ -367,14 +379,14 @@ export class WaitChecks {
 			markdown: waitAgainReport(agent.name, task.id, verdict, excerpt),
 		});
 		this.ports.host.log(
-			`[devhub] wait check agent=${shortId(agent.id)} ${taskMark(task.id)}: ${verdict.toUpperCase()} again after illegal_wait: ${raisedByDevhubWords(raised)}, not interrupted`,
+			`[devhub] wait check ${agentMark(agent.id)} ${taskMark(task.id)}: ${verdict.toUpperCase()} again after illegal_wait: ${raisedByDevhubWords(raised)}, not interrupted`,
 		);
 		if (raised.kind !== "raised") return;
 		const { trouble: report } = raised;
 		this.ports.events.turn({
 			type: "task.notice",
 			task: { id: task.id, title: task.title },
-			text: `メンバー ${agent.name} は、待たないように伝えたあとも同じように待っています。trouble ${String(report.id)} に、どう待っているかと DevHub がそれを誤りと見た理由を書きました。agent read でようすを確かめ、待ちが要らないならメンバーに止め方を伝え、要るならメンバーにそう伝えて trouble ${String(report.id)} にその理由を書き足してください (trouble edit ${String(report.id)} --body -)。`,
+			text: `メンバー ${agent.name} は、待たないように伝えたあとも同じように待っています。${troubleRef(report.id)} に、どう待っているかと DevHub がそれを誤りと見た理由を書きました。agent read でようすを確かめ、待ちが要らないならメンバーに止め方を伝え、要るならメンバーにそう伝えて ${troubleRef(report.id)} にその理由を書き足してください (trouble edit ${String(report.id)} --body -)。`,
 			conditions: [],
 		});
 	}

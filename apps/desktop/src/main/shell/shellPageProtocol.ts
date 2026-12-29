@@ -13,15 +13,16 @@
 import { contentTypeOf } from "../contentTypes.js";
 import { PAGE_SCHEME } from "../../model/origins.js";
 import { readFile } from "node:fs/promises";
-import { extname, normalize, sep } from "node:path";
+import { extname } from "node:path";
 import { electron } from "../electron.js";
 import {
+	NO_MATERIAL,
 	paletteStyleSheet,
 	type ShellPalette,
 	rootRule,
 } from "../../model/palette.js";
 import { chromeVariables } from "../../model/windowLayout.js";
-import { isWithin } from "../../model/pathWithin.js";
+import { servedPath } from "../servedPath.js";
 
 export { SHELL_ORIGIN } from "../../model/origins.js";
 
@@ -40,12 +41,10 @@ export function registerShellPageProtocol(
 	root: string,
 	palette: () => ShellPalette | undefined,
 ): void {
-	const base = normalize(root).replace(new RegExp(`${sep}$`), "");
-
 	electron.protocol.handle(PAGE_SCHEME, async (request) => {
 		const url = new URL(request.url);
-		const path = normalize(`${base}${decodeURIComponent(url.pathname)}`);
-		if (!isWithin(path, base)) {
+		const path = servedPath(root, url.pathname);
+		if (path === undefined) {
 			// Not a mistake to route around: something asked this scheme for a
 			// file outside the page's own directory.
 			throw new Error(
@@ -80,8 +79,7 @@ export function registerShellPageProtocol(
  * declare. A page served without them would lay its bar out at no height at
  * all, so a page this cannot write into is an error, not a page left alone.
  *
- * No palette means this profile has never run a workbench, and the tokens'
- * own light/dark defaults are the honest answer until one does.
+ * With no palette, the page keeps the tokens' own light/dark defaults.
  *
  * `data-window-material` is the switch `tokens.css` and `shell.css` already
  * carry: the shell's Sidebar and titlebar are transparent so the window's
@@ -108,8 +106,9 @@ export function served(
 
 	const chrome = `  <style id="devhub-chrome">\n${chromeStyleSheet()}\n  </style>\n`;
 	if (!palette) return html.replace(head, `${chrome}  ${head}`);
+	const [attribute, value] = NO_MATERIAL;
 	return html
-		.replace(root, `${root}data-window-material="none" `)
+		.replace(root, `${root}${attribute}="${value}" `)
 		.replace(
 			head,
 			`${chrome}  <style id="devhub-palette">\n${paletteStyleSheet(palette)}\n  </style>\n  ${head}`,

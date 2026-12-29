@@ -25,27 +25,28 @@
  * the write-then-quit rules are `ex/commands/windows.ts`'s.
  */
 
+import { withoutIndent } from "../../text";
 import { partOf } from "../../lineSpans";
-import { normalisePath, tidyPath } from "../../../../model/pathNames";
-import { vimError } from "../../../../model/vimErrors";
 import {
-  machineFile,
-  sameFile,
-  type FileRef,
-} from "../../../../model/workspaceFile";
+  errorsTogether,
+  vimError,
+  uncoded,
+  coded,
+  type EditorError,
+} from "../../../../model/vimErrors";
+import { sameFile, type FileRef } from "../../../../model/workspaceFile";
 import {
   bufferOfFile,
   hadByAnother,
   addUntitled,
   editBuffer,
+  reloadOwnFile,
   writeOwnFile,
 } from "../../../session/buffers";
-import { readFileName } from "../../../../model/editorSession";
 import {
   bufferName,
   bufferOf,
   currentWindow,
-  failedUnsaved,
   namedInCommand,
   ok,
   type SessionEffect,
@@ -55,7 +56,7 @@ import {
 } from "../../../session/model";
 import { openPath } from "../../../session/open";
 import { type ExCommand, type ExContext } from "../../context";
-import { expandFileName, machineHome, type NameEnv } from "../../fileNames";
+import { machineHome, resolveFileName, type NameEnv } from "../../fileNames";
 import { defineAction, defineEx } from "../../registry";
 import { exSpans } from "../dispatch";
 import {
@@ -87,24 +88,10 @@ function nameEnv(ctx: ExContext): NameEnv {
 
 /** The file `arg` names, or the command fails. */
 function fileFor(ctx: ExContext, arg: string): FileRef | undefined {
-  const env = nameEnv(ctx);
-  const expanded = expandFileName(arg.trim(), env);
-  if ("error" in expanded) {
-    ctx.error(expanded.error);
-    return undefined;
-  }
-  const text = expanded.text;
-  if (text === "") {
-    ctx.error(vimError.noFileName);
-    return undefined;
-  }
-  const { on, path } = readFileName(text);
-  if (on === "machine") return machineFile(normalisePath(env.root, path));
-  if (!path.startsWith("/")) {
-    ctx.error(`E: コンテナ内のファイルは絶対パスで指定します: ${text}`);
-    return undefined;
-  }
-  return { on, path: tidyPath(path) };
+  const file = resolveFileName(arg, nameEnv(ctx));
+  if (!("error" in file)) return file;
+  ctx.error(file.error);
+  return undefined;
 }
 
 /** The machine file `arg` names; a container file fails the command (`:r`, `:sav`, `:w {file}`). */
@@ -115,7 +102,7 @@ function pathFor(
 ): string | undefined {
   const file = fileFor(ctx, arg);
   if (file?.on === "toolchain") {
-    ctx.error(machineFilesOnly(command, arg.trim()));
+    ctx.error(machineFilesOnly(command, arg));
     return undefined;
   }
   return file?.path;
@@ -138,7 +125,7 @@ function badArgument(ctx: ExContext, arg: string): boolean {
   if (arg.startsWith("++")) {
     ctx.error(
       vimError.argument(
-        `${arg.split(/\s/u)[0]} (エンコーディングは :reopen と editor.encoding で)`,
+        `${arg.split(/[ \t]/u)[0]} (エンコーディングは :reopen と editor.encoding で)`,
       ),
     );
     return true;
@@ -147,8 +134,10 @@ function badArgument(ctx: ExContext, arg: string): boolean {
 }
 
 /** What `command` says of a file that is not on the machine (a container's, a commit's). */
-function machineFilesOnly(command: string, name: string): string {
-  return `E: ${command} はマシン上のファイルを受け付けます。${name} ではありません`;
+function machineFilesOnly(command: string, name: string): EditorError {
+  return uncoded(
+    `${command} はマシン上のファイルを受け付けます。${name} ではありません`,
+  );
 }
 
 /**
@@ -170,10 +159,10 @@ function write(ctx: ExContext, command: ExCommand): void {
     return;
   }
   if (refuseMachine(ctx, command)) return;
-  const arg = command.args.trim();
+  const arg = command.args;
   if (badArgument(ctx, arg)) return;
   const append = arg.startsWith(">>");
-  const typed = (append ? arg.slice(2) : arg).trim();
+  const typed = append ? withoutIndent(arg.slice(2)) : arg;
   const own = entry.file;
   const container = own?.on === "toolchain";
   let path: string;
@@ -198,15 +187,15 @@ function write(ctx: ExContext, command: ExCommand): void {
   const { spans } = command;
   const partial = partOf(spans, ctx.buffer.getLineCount()) !== undefined;
   if (toOwn && container && (partial || append)) {
-    ctx.error("E: コンテナ内のファイルは :w で全体を書き込みます");
+    ctx.error(uncoded("コンテナ内のファイルは :w で全体を書き込みます"));
     return;
   }
   if (toOwn && partial && !append && !command.bang) {
-    ctx.error("E140: バッファの一部を書き込むには ! を付けてください");
+    ctx.error(coded("E140", "バッファの一部を書き込むには ! を付けてください"));
     return;
   }
   if (toOwn && entry.readOnly === true && !command.bang) {
-    ctx.error(vimError.readOnly);
+    ctx.error(vimError.readOnly());
     return;
   }
   if (toOwn && !append && !partial) {
@@ -269,7 +258,7 @@ export const update = defineEx({
   },
 });
 
-/** `:wa[ll][!]`: write every modified buffer; an untitled one is E141. */
+/** `:wa[ll][!]`: write every modified buffer, and say each that cannot be (an untitled one is E141). */
 export const writeAll = defineEx({
   name: "wall",
   title: "変更のあるバッファをすべて書き込む",
@@ -281,15 +270,15 @@ export const writeAll = defineEx({
   run(ctx, command) {
     const state = ctx.session.state;
     const effects: SessionEffect[] = [];
-    let error: string | undefined;
+    const errors: EditorError[] = [];
     for (const entry of state.buffers.values()) {
       if (!isModified(entry)) continue;
       const step = writeOwnFile(state, entry.number, command.bang);
-      error ??= step.error;
+      if (step.error !== undefined) errors.push(step.error);
       effects.push(...step.effects);
     }
     ctx.session.apply(ok(state, effects));
-    if (error !== undefined) ctx.error(error);
+    if (errors.length > 0) ctx.error(errorsTogether(errors));
   },
 });
 
@@ -305,7 +294,7 @@ export const saveAs = defineEx({
   complete: "file",
   run(ctx, command) {
     const state = ctx.session.state;
-    const arg = command.args.trim();
+    const arg = command.args;
     if (badArgument(ctx, arg)) return;
     const path = pathFor(ctx, arg, ":sav");
     if (path === undefined) return;
@@ -344,7 +333,7 @@ export const read = defineEx({
       return;
     }
     const state = ctx.session.state;
-    const arg = command.args.trim();
+    const arg = command.args;
     const shell = readShellCommand(command);
     if (shell !== undefined) {
       readFromShell(ctx, command, shell);
@@ -375,30 +364,19 @@ export const read = defineEx({
   },
 });
 
-/** The buffer's file read again, in `encoding` where one is said (E37 for a modified buffer without `!`). */
+/** The buffer's file read again, in `encoding` where one is said (`reloadOwnFile`). */
 function reedit(
   ctx: ExContext,
   command: ExCommand,
   state: Session,
   encoding?: TextEncoding,
 ): void {
-  const entry = bufferOf(state, ctx.buffer.id);
-  if (entry.file === undefined) {
-    ctx.error(vimError.noFileName);
-    return;
-  }
-  if (isModified(entry) && !command.bang) {
-    ctx.session.apply(failedUnsaved(state, entry.number, "reopen"));
-    return;
-  }
   ctx.session.apply(
-    ok(state, [
-      {
-        type: "reloadBuffer",
-        buffer: entry.number,
-        ...(encoding === undefined ? {} : { encoding }),
-      },
-    ]),
+    reloadOwnFile(state, {
+      buffer: ctx.buffer.id,
+      force: command.bang,
+      ...(encoding === undefined ? {} : { encoding }),
+    }),
   );
 }
 
@@ -418,7 +396,7 @@ export const edit = defineEx({
   complete: "file",
   run(ctx, command) {
     const state = ctx.session.state;
-    const arg = command.args.trim();
+    const arg = command.args;
     if (arg === "") {
       reedit(ctx, command, state);
       return;
@@ -452,7 +430,7 @@ export const reopen = defineEx({
   complete: "encoding",
   run(ctx, command) {
     const state = ctx.session.state;
-    const encoding = command.args.trim();
+    const encoding = command.args;
     if (!isTextEncoding(encoding)) {
       ctx.error(
         vimError.argument(

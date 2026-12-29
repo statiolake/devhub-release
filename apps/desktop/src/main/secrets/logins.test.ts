@@ -12,8 +12,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Refusal } from "../../model/refusal.js";
-import { devhubRef, SECRETS_PAGE } from "../../model/secretRef.js";
 import {
+	type DevhubRef,
+	devhubRef,
+	SECRETS_PAGE,
+} from "../../model/secretRef.js";
+import { SecretValue } from "./secretValue.js";
+import {
+	keepTypedLogin,
 	LoginBook,
 	matchLogins,
 	matchOrigin,
@@ -260,6 +266,36 @@ describe("DevHub's own login entries", () => {
 			),
 		).rejects.toThrow("locked");
 		expect(logins.list()).toEqual([{ ...record, ref: devhubRef("web", "a") }]);
+	});
+
+	it("keeps one entry of two written at once: the first's record and its password", async () => {
+		const logins = book();
+		const kept = new Map<string, string>();
+		const store = {
+			set: async (ref: DevhubRef, value: string) => {
+				await Promise.resolve();
+				if (value === "refused-password") throw new Refusal("locked");
+				kept.set(ref.uri, value);
+			},
+		};
+		const typed = (password: string) =>
+			keepTypedLogin(
+				logins,
+				store,
+				"web",
+				"https://example.com",
+				"alice",
+				new SecretValue(password),
+			);
+		const [first, second] = await Promise.allSettled([
+			typed("refused-password"),
+			typed("second-password"),
+		]);
+		expect(first.status).toBe("rejected");
+		expect(second.status).toBe("fulfilled");
+		// What the first took back is its own record, not the second's.
+		expect(logins.list().map((one) => one.ref.uri)).toEqual([...kept.keys()]);
+		expect([...kept.values()]).toEqual(["second-password"]);
 	});
 
 	it("refuses a record with no origin, no user id or a reference that is not DevHub's", () => {

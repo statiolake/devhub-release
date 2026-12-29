@@ -51,13 +51,14 @@ describe("/ ? n N", () => {
   it("fails with E35 with no last pattern, and E486 with no match", () => {
     const none = vim("|abc").keys("n");
     expect(none.engine.lastFailed).toBe(true);
-    expect(none.engine.message?.text).toMatch(/^E35/u);
+    expect(none.engine.message?.code).toBe("E35");
     const slash = vim("|abc").keys("//<CR>");
-    expect(slash.engine.message?.text).toMatch(/^E35/u);
+    expect(slash.engine.message?.code).toBe("E35");
     const missing = vim("|abc").keys("/x<CR>").is("|abc");
     expect(missing.engine.lastFailed).toBe(true);
     expect(missing.engine.message).toEqual({
-      text: "E486: 見つかりません: x",
+      text: "見つかりません: x",
+      code: "E486",
       error: true,
     });
   });
@@ -110,10 +111,10 @@ describe("search offsets", () => {
     vim("|foo\nx foo\ny").keys("/foo/+1<CR>").is("foo\nx foo\n|y");
   });
 
-  it("a line offset is linewise, to the first non-blank", () => {
-    vim("|x\nfoo\n  y").keys("/foo/+1<CR>").is("x\nfoo\n  |y");
+  it("a line offset is linewise, to column 1", () => {
+    vim("|x\nfoo\n  y").keys("/foo/+1<CR>").is("x\nfoo\n|  y");
     vim("x\nfoo\n  |y").keys("?foo?-1<CR>").is("|x\nfoo\n  y");
-    vim("|x\nfoo\n  y").keys("/foo/+9<CR>").is("x\nfoo\n  |y");
+    vim("|x\nfoo\n  y").keys("/foo/+9<CR>").is("x\nfoo\n|  y");
   });
 
   it("n repeats the offset and does not stay on the same match", () => {
@@ -121,6 +122,16 @@ describe("search offsets", () => {
     vim("|a foo foo").keys("/foo/s-1<CR>n").is("a foo| foo");
     vim("|a foo foo").keys("/foo/e<CR>nN").is("a fo|o foo");
     vim("a foo fo|o").keys("?foo?e<CR>").is("a fo|o foo");
+  });
+
+  // Neovim's `n` stays: the match it finds is again the one whose line above the cursor is on.
+  it("n after a line offset back goes on to the next match", () => {
+    const text = (at: 2 | 4) =>
+      ["a", "b", "pat", "c", "pat"]
+        .map((line, i) => (i + 1 === at ? `|${line}` : line))
+        .join("\n");
+    vim("|a\nb\npat\nc\npat").keys("/pat/-1<CR>").is(text(2));
+    vim("|a\nb\npat\nc\npat").keys("/pat/-1<CR>n").is(text(4));
   });
 
   it("// drops the offset, an empty line keeps it", () => {
@@ -136,7 +147,7 @@ describe("search offsets", () => {
   it("a bad offset is an error", () => {
     const v = vim("|a foo").keys("/foo/x<CR>");
     expect(v.engine.lastFailed).toBe(true);
-    expect(v.engine.message?.text).toMatch(/^E474/u);
+    expect(v.engine.message?.code).toBe("E474");
   });
 
   it("works at every cursor", () => {
@@ -180,10 +191,10 @@ describe("patterns are JavaScript regular expressions", () => {
     const v = vim("|a(b").keys("/(b<CR>").is("|a(b");
     expect(v.engine.lastFailed).toBe(true);
     expect(v.engine.message?.text).toMatch(
-      /^E383: 検索パターンが正しくありません: \(b/u,
+      /^検索パターンが正しくありません: \(b/u,
     );
     v.keys("n").is("|a(b");
-    expect(v.engine.message?.text).toMatch(/^E383/u);
+    expect(v.engine.message?.code).toBe("E383");
   });
 
   it("regexError", () => {
@@ -243,10 +254,10 @@ describe("'wrapscan'", () => {
     expect(fwd.engine.lastFailed).toBe(false);
     const bottom = vim("a b |a", off).keys("/a<CR>").is("a b |a");
     expect(bottom.engine.lastFailed).toBe(true);
-    expect(bottom.engine.message?.text).toMatch(/^E385/u);
+    expect(bottom.engine.message?.code).toBe("E385");
     const top = vim("|a b a", off).keys("?a<CR>").is("|a b a");
     expect(top.engine.lastFailed).toBe(true);
-    expect(top.engine.message?.text).toMatch(/^E384/u);
+    expect(top.engine.message?.code).toBe("E384");
   });
 
   it("on goes round and says nothing: the status bar's count says where", () => {
@@ -314,5 +325,23 @@ describe('the "/ register', () => {
   it("follows n with N cursors", () => {
     const v = vim("|a x\n|b x").keys("/x<CR>n");
     expect(v.register("/")?.values).toEqual([["x"]]);
+  });
+});
+
+describe("the matches n goes through", () => {
+  it("are found past the whole of the one before, both ways", () => {
+    vim("|xaaaaa").keys("/aa<CR>n").is("xaa|aaa");
+    vim("xaaaa|a").keys("?aa<CR>n").is("x|aaaaa");
+    vim("|xaab ab").keys("/a+b<CR>n").is("xaab |ab");
+    // Each line is looked through from its start.
+    vim("|a\na\na").keys("/a\\na<CR>n").is("|a\na\na");
+  });
+
+  it("at a line's end are on its last character, and the next one is further on", () => {
+    vim("|ab\ncd\n\nef").keys("/$<CR>").is("a|b\ncd\n\nef");
+    vim("|ab\ncd\n\nef").keys("/$<CR>n").is("ab\nc|d\n\nef");
+    vim("|ab\ncd\n\nef").keys("/$<CR>nn").is("ab\ncd\n|\nef");
+    vim("|ab\ncd\ncd").keys("/\\nc<CR>n").is("ab\nc|d\ncd");
+    vim("|ab").keys("d/$<CR>").is("|b");
   });
 });

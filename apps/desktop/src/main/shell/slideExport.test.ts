@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 vi.mock("../electron.js", () => ({ electron: {} }));
 
@@ -73,7 +74,10 @@ function fakeWindow() {
 			}),
 		},
 	};
-	return { window: window as unknown as Electron.BrowserWindow, state };
+	return {
+		window: fakeOf<Electron.BrowserWindow>("BrowserWindow", window),
+		state,
+	};
 }
 
 function host(

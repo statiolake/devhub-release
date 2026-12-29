@@ -1,3 +1,7 @@
+import { gateJson } from "./tasksStorage/current/plan.js";
+import { gateId } from "./orchestrationIds.js";
+import { itemAt } from "./github.testKit.js";
+import { parseGitHubItemUrl } from "./github.js";
 import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -6,6 +10,7 @@ import {
   termUrls,
   termWords,
   type GateTerm,
+  type ItemChange,
   type Satisfier,
   GateTermError,
   isPerson,
@@ -14,21 +19,81 @@ import {
   satisfierLabel,
   satisfierWords,
 } from "./gateTerms.js";
-import { conditionFrom, satisfierFrom } from "./tasksStorage/current/plan.js";
+import {
+  gateFrom,
+  gateTermFrom,
+  satisfierFrom,
+} from "./tasksStorage/current/plan.js";
 
 const time = (text: string) => Date.parse(text);
 const condition = (text: string): GateTerm => parseGateTerm(text, time);
 const read = condition;
 
+describe("when a gate is expected, in the tasks file", () => {
+  const stored = {
+    id: 1,
+    conditions: [{ kind: "external", what: "Bob の返事" }],
+    by: { kind: "party", name: "upstream maintainer" },
+    createdAt: 5,
+  };
+  it.each([
+    ["neither field", {}, undefined, {}],
+    [
+      "a duration",
+      { expectMs: 60 },
+      { kind: "within", ms: 60 },
+      { expectMs: 60 },
+    ],
+    ["a time", { expectAt: 70 }, { kind: "by", at: 70 }, { expectAt: 70 }],
+    [
+      "both, the time over the duration",
+      { expectMs: 60, expectAt: 70 },
+      { kind: "by", at: 70 },
+      { expectAt: 70 },
+    ],
+  ])(
+    "is read of %s, and written back in the same fields",
+    (_what, fields, expected, written) => {
+      const gate = gateFrom({ ...stored, ...fields })!;
+      expect(gate.expect).toEqual(expected);
+      expect(gateJson(gate)).toEqual({ ...stored, ...written });
+    },
+  );
+});
+
+describe("what a changed: condition is compared against, in the tasks file", () => {
+  const item = "https://github.com/acme/api/pull/12";
+  const since = { updatedAt: "2026-12-01T00:00:00Z", assignees: [], lanes: [] };
+  it.each([
+    ["open", "open"],
+    ["closed", "closed"],
+    ["merged", "merged"],
+    ["draft", "open"],
+  ])("keeps the reading of an item that was %s, as %s", (stored, state) => {
+    expect(
+      gateTermFrom({
+        kind: "changed",
+        item,
+        since: { ...since, state: stored },
+      }),
+    ).toMatchObject({ since: { ...since, state } });
+  });
+  it("counts from the next reading where the state is no word it knows", () => {
+    expect(
+      gateTermFrom({ kind: "changed", item, since: { ...since, state: "x" } }),
+    ).toEqual({ kind: "changed", item: parseGitHubItemUrl(item) });
+  });
+});
+
 describe("a gate's conditions (task gate new --until)", () => {
   it("takes changed: on an Issue or a pull request (the lane rule is the plan's)", () => {
     expect(condition("changed:acme/web#123")).toEqual({
       kind: "changed",
-      item: "https://github.com/acme/web/issues/123",
+      item: itemAt("https://github.com/acme/web/issues/123"),
     });
     expect(condition("changed:https://github.com/acme/web/pull/7")).toEqual({
       kind: "changed",
-      item: "https://github.com/acme/web/pull/7",
+      item: itemAt("https://github.com/acme/web/pull/7"),
     });
     expect(() => condition("changed:")).toThrow(
       /changed: には項目を付けてください/u,
@@ -57,13 +122,13 @@ describe("a gate's conditions (task gate new --until)", () => {
         new RegExp(`${kind}: はなくなりました。Issue や PR の変化`, "u"),
       );
       expect(
-        conditionFrom({ kind, item: "https://github.com/acme/web/pull/7" }),
+        gateTermFrom({ kind, item: "https://github.com/acme/web/pull/7" }),
       ).toBeUndefined();
     }
   });
 
   it("says what changed between two readings, and nothing when nothing did", () => {
-    const before = {
+    const before: ItemChange = {
       state: "open",
       updatedAt: "2026-11-18T10:00:00Z",
       review: "review_required",
@@ -73,34 +138,47 @@ describe("a gate's conditions (task gate new --until)", () => {
       lanes: ["acme/7: In Progress"],
     };
     const pr = "https://github.com/acme/web/pull/9";
-    expect(changeWords(pr, before, before)).toBeUndefined();
+    expect(changeWords(itemAt(pr), before, before)).toBeUndefined();
     expect(
-      changeWords(pr, before, {
+      changeWords(itemAt(pr), before, {
         ...before,
         review: "changes_requested",
         unresolved: 2,
       }),
     ).toBe("PR #9: レビュー レビュー待ち→変更要求、未解決 0→2");
-    expect(changeWords(pr, before, { ...before, state: "merged" })).toBe(
-      "PR #9: 状態 open→merged",
-    );
     expect(
-      changeWords(pr, before, { ...before, lanes: ["acme/7: Done"] }),
+      changeWords(itemAt(pr), before, { ...before, state: "merged" }),
+    ).toBe("PR #9: 状態 open→merged");
+    expect(
+      changeWords(itemAt(pr), before, { ...before, lanes: ["acme/7: Done"] }),
     ).toBe("PR #9: レーン acme/7: In Progress→acme/7: Done");
     expect(
-      changeWords(pr, before, { ...before, assignees: ["me", "bob"] }),
+      changeWords(itemAt(pr), before, { ...before, assignees: ["me", "bob"] }),
     ).toBe("PR #9: 担当者 me→me, bob");
     expect(
-      changeWords("https://github.com/acme/web/issues/3", before, {
+      changeWords(itemAt("https://github.com/acme/web/issues/3"), before, {
         ...before,
         updatedAt: "2026-11-18T11:00:00Z",
       }),
     ).toBe("Issue #3: 更新あり（コメント・コミット・ラベルなど）");
     // A pull request's details not read now (absent) are no change.
     const { review: _r, unresolved: _u, checks: _c, ...unread } = before;
-    expect(changeWords(pr, before, unread)).toBeUndefined();
+    expect(changeWords(itemAt(pr), before, unread)).toBeUndefined();
     const kept = { kind: "changed" as const, item: pr, since: before };
-    expect(conditionFrom(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
+    expect(gateTermFrom(kept)).toEqual({ ...kept, item: itemAt(pr) });
+    // A word no reading writes is not read: compared with nothing.
+    expect(
+      gateTermFrom({ ...kept, since: { ...before, checks: "odd" } }),
+    ).toEqual({
+      ...kept,
+      item: itemAt(pr),
+      since: Object.fromEntries(
+        Object.entries(before).filter(([key]) => key !== "checks"),
+      ),
+    });
+    expect(
+      gateTermFrom({ ...kept, since: { ...before, state: "odd" } }),
+    ).toEqual({ kind: "changed", item: itemAt(pr) });
   });
 
   it("reads a time and a party's word", () => {
@@ -142,7 +220,7 @@ describe("a gate's conditions (task gate new --until)", () => {
   it("says each the way a line and the card do", () => {
     const stored: GateTerm = {
       kind: "changed",
-      item: "https://github.com/acme/web/issues/123",
+      item: itemAt("https://github.com/acme/web/issues/123"),
     };
     expect(termWords(stored)).toBe("changed acme/web#123");
     expect(termShort(stored)).toBe("#123 が変わったら");
@@ -153,7 +231,7 @@ describe("a gate's conditions (task gate new --until)", () => {
       /lane-left: はなくなりました/u,
     );
     expect(
-      conditionFrom({
+      gateTermFrom({
         kind: "lane-left",
         item: "https://github.com/acme/web/issues/123",
       }),
@@ -166,13 +244,18 @@ describe("a gate's conditions (task gate new --until)", () => {
       condition("time:2026-11-20T09:00"),
       condition("external:'Bob'"),
     ];
-    for (const one of kept)
-      expect(conditionFrom(JSON.parse(JSON.stringify(one)))).toEqual(one);
-    expect(conditionFrom({ kind: "nope" })).toBeUndefined();
+    const stored = gateJson({
+      id: gateId(1),
+      conditions: kept,
+      by: { kind: "clock" },
+      createdAt: 0,
+    }) as { conditions: unknown[] };
+    expect(stored.conditions.map(gateTermFrom)).toEqual(kept);
+    expect(gateTermFrom({ kind: "nope" })).toBeUndefined();
     expect(
-      conditionFrom({ kind: "cmd", command: "x", everyMs: 60_000 }),
+      gateTermFrom({ kind: "cmd", command: "x", everyMs: 60_000 }),
     ).toBeUndefined();
-    expect(conditionFrom({ kind: "task-done", task: 7 })).toBeUndefined();
+    expect(gateTermFrom({ kind: "task-done", task: 7 })).toBeUndefined();
   });
 
   it("names who satisfies a gate: a task, an agent, a party, the clock", () => {

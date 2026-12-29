@@ -1,17 +1,17 @@
 /** A short-lived `codex app-server`, started for its answers to a few requests. */
 
 import { machineScript } from "../../../runtime/machineScript.js";
-import type { Runtime } from "../../../runtime/runtime.js";
 import { profileRun, withSecretReader } from "../../../secrets/secretLaunch.js";
 import { OperationDeadline } from "../../../terminal/command.js";
 import { CancellationToken } from "../../../terminal/ports.js";
 import { withSession } from "../sessionArgs.js";
 import { codexStructuredArgs } from "./sessionArgs.js";
-import { askMachine, type SessionProfile } from "../sessionReading.js";
-import { programWhy } from "../../../../model/programSaid.js";
+import { askMachine, type ProfileOnMachine } from "../sessionReading.js";
+import { programWhy, STDERR_KEPT } from "../../../../model/programSaid.js";
 import { decodeLine, refusalWords } from "./decode.js";
 import { codexInitialize, INITIALIZED } from "./initialize.js";
 import { Reader } from "./reader.js";
+import type { ProtocolCall } from "../protocolAdapter.js";
 
 /**
  * `app-server` answers on stdin that stays open: at end of input it exits
@@ -61,13 +61,9 @@ export function granted(answer: AppServerAnswer): unknown {
  * before it had answered them all.
  */
 export async function askAppServer(
-	runtime: Runtime,
-	profile: SessionProfile,
+	at: ProfileOnMachine,
 	asked: {
-		readonly questions: readonly {
-			readonly method: string;
-			readonly params: object;
-		}[];
+		readonly questions: readonly ProtocolCall[];
 		/** Greeted for a turn's permission profiles too (`codexInitialize`). */
 		readonly profiles?: boolean;
 		/** Arguments beside the profile's. */
@@ -94,21 +90,21 @@ export async function askAppServer(
 		INITIALIZED,
 		...questions,
 	];
-	const started = await profileRun(profile, runtime);
+	const started = await profileRun(at.profile, at.runtime);
 	const { stdout, stderr } = await askMachine(
-		runtime,
+		at.runtime,
 		asked.what,
 	)({
 		argv: withSecretReader(
 			machineScript(ASKING_SCRIPT, [
 				questions.map(({ id }) => id).join(" "),
-				profile.command,
+				at.profile.command,
 				// It goes on with no thread: whichever the profile's arguments pick
 				// (a resumed Agent's, a terminal profile's `resume --last`) is left
 				// out.
 				...codexStructuredArgs([
 					...(asked.args ?? []),
-					...withSession("codex", profile.args, []),
+					...withSession({ kind: "codex", args: at.profile.args }, []),
 				]).args,
 			]),
 			started.secrets,
@@ -121,7 +117,7 @@ export async function askAppServer(
 		cancel: new CancellationToken(),
 		limits: {
 			stdoutBytes: 16 * 1024 * 1024,
-			stderrBytes: 16 * 1024,
+			stderrBytes: STDERR_KEPT,
 			overflow: { kind: "fail", failure: () => new Error(asked.tooLong) },
 		},
 	});

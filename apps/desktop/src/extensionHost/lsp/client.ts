@@ -46,11 +46,11 @@ import type {
   RequestFeature,
   WorkspaceEdit,
 } from "../../model/languageRequests.js";
-import type { JsonValue } from "../../model/jsonValue.js";
 import { dirname } from "node:path";
 
 import { isWithin } from "../../model/pathWithin.js";
 import {
+  type ProgramAsked,
   LSP_INLINE_EVENTS,
   RpcError,
   RPC_ERRORS,
@@ -83,11 +83,11 @@ import {
 import { DocText } from "./docText.js";
 import {
   programSettingsOf,
-  type ProgramSetting,
+  type SettingsTree,
 } from "../../model/workspaceSettings.js";
-import { PartServers } from "./partServers.js";
-import { setCapped } from "./capped.js";
-import { nameOfServerKey, rootOf, serverKey } from "./roots.js";
+import { isServing, PartServers } from "./partServers.js";
+import { setCapped } from "../../model/setCapped.js";
+import { rootOf, serverKey } from "./roots.js";
 import {
   LanguageServer,
   type Outbound,
@@ -121,10 +121,7 @@ export interface LspClientOptions {
    * just before each spawn (`host/program`): why not, or `undefined`.
    */
   readonly checkProgram: (
-    server: string,
-    root: string,
-    argv: readonly string[],
-    programs: readonly ProgramSetting[],
+    asked: ProgramAsked,
   ) => Promise<ProgramRefused | undefined>;
   /** Every server that does not run, with why, each time that changes (`host/serverFailures`). */
   readonly failing: (failures: readonly LspServerFailure[]) => void;
@@ -144,10 +141,7 @@ interface Page {
    * container. Kept so how each server stands for them is said
    * (`lsp/standing`).
    */
-  readonly unmapped: Map<
-    number,
-    { readonly language: string; readonly path: string }
-  >;
+  readonly unmapped: Map<number, Pick<DocOpen, "file" | "language">>;
   /** What `lsp/standing` last said of each document, by id. */
   readonly said: Map<number, string>;
   /** `lsp/request` tokens: each one's cancellation (`$/cancelRequest`). */
@@ -168,6 +162,11 @@ interface OpenDoc extends ServedDoc {
   readonly placed: WeakMap<HostedServer, Placement>;
 }
 
+/** Whether `config`'s server may serve `doc` and none of its name does yet. */
+const lacks = (doc: OpenDoc, config: HostedServer): boolean =>
+  !doc.withheld.has(config.name) &&
+  !doc.servers.some((one) => one.name === config.name);
+
 /** `server` is one of `doc`'s no longer. */
 function leave(doc: OpenDoc, server: LanguageServer): void {
   const at = doc.servers.indexOf(server);
@@ -182,7 +181,7 @@ type Placement =
   | { readonly kind: "root"; readonly root: string; readonly id: string }
   | { readonly kind: "none"; readonly reason: string };
 
-interface Ready {
+export interface Ready {
   /** Main's answer; its servers replaced by `host/servers`. */
   configuration: HostConfiguration;
   readonly paths: Paths;
@@ -214,15 +213,18 @@ export class LspClient {
   /** Let go of and on their way out (`#retire`), until their processes have ended. */
   readonly #retiring = new Set<LanguageServer>();
   #disposed = false;
-  /** The instances (by id) `:lsp stop` stopped: none is made for them until a document opens or `:lsp restart`. */
-  readonly #stopped = new Set<string>();
+  /** The instances (by id, each with its server's name) `:lsp stop` stopped: none is made for them until a document opens or `:lsp restart`. */
+  readonly #stopped = new Map<string, string>();
   /** The parts' hold on their servers. */
   readonly #parts: PartServers;
+  /** The servers are DevHub's (`folderOf` given): one per name, whatever the Workspace. */
+  readonly #ofDevHub: boolean;
   /** A `lsp/standing` pass is queued (`#publish`). */
   #publishing = false;
 
   constructor(options: LspClientOptions) {
     this.#options = options;
+    this.#ofDevHub = options.folderOf !== undefined;
     this.#trace = new LspTrace(options.redact);
     this.#ready = options.configuration.then((configuration) => {
       const ready = { configuration, paths: pathsOf(configuration.mounts) };
@@ -414,14 +416,14 @@ export class LspClient {
       await this.#startAgain(chosen);
       // One `:lsp stop` stopped is made again for the documents it had.
       const again = [...this.#stopped].filter(
-        (id) => server === null || nameOfServerKey(id) === server,
+        ([, name]) => server === null || name === server,
       );
-      for (const id of again) this.#stopped.delete(id);
+      for (const [id] of again) this.#stopped.delete(id);
       if (again.length > 0) this.#serveAll(ready);
       return {
         servers: unique([
           ...chosen.map((one) => one.name),
-          ...again.map(nameOfServerKey),
+          ...again.map(([, name]) => name),
         ]),
       };
     });
@@ -429,7 +431,7 @@ export class LspClient {
       const ready = await this.#ready;
       const chosen = this.#chosen(ready, server);
       for (const one of chosen)
-        this.#stopped.add(this.#idOf(one.name, one.root));
+        this.#stopped.set(this.#idOf(one.name, one.root), one.name);
       await Promise.all(chosen.map((one) => this.#retire(one)));
       return { servers: unique(chosen.map((one) => one.name)) };
     });
@@ -538,10 +540,7 @@ export class LspClient {
    * `restart` (a value taken only on trust is gone), each is started again
    * on them, as `lsp/restart` does.
    */
-  setWorkspaceSettings(
-    settings: { readonly [key: string]: JsonValue },
-    restart = false,
-  ): void {
+  setWorkspaceSettings(settings: SettingsTree, restart = false): void {
     void this.#ready.then(
       async (ready) => {
         if (this.#disposed) return;
@@ -615,7 +614,7 @@ export class LspClient {
       // Kept, so `lsp/standing` says why no server has it.
       page.unmapped.set(params.doc, {
         language: params.language,
-        path: params.file.path,
+        file: params.file,
       });
       if (configs.length > 0 && !this.#unmapped.has(params.file.path)) {
         this.#unmapped.add(params.file.path);
@@ -655,9 +654,7 @@ export class LspClient {
    */
   #serve(ready: Ready, doc: OpenDoc, configs: readonly HostedServer[]): void {
     for (const config of configs) {
-      if (doc.withheld.has(config.name) || config.installing !== undefined)
-        continue;
-      if (doc.servers.some((one) => one.name === config.name)) continue;
+      if (config.installing !== undefined || !lacks(doc, config)) continue;
       const place = this.#placement(ready, config, doc);
       if (place.kind === "none") continue;
       if (config.untrusted !== undefined) {
@@ -672,9 +669,8 @@ export class LspClient {
         for (const other of page.docs.values()) {
           if (
             other === doc ||
-            other.withheld.has(config.name) ||
-            !takesLanguage(config, other.language) ||
-            other.servers.some((one) => one.name === config.name)
+            !lacks(other, config) ||
+            !takesLanguage(config, other.language)
           )
             continue;
           const there = this.#placement(ready, config, other);
@@ -755,7 +751,7 @@ export class LspClient {
    * last one kept while it has none.
    */
   #foldersChanged(server: LanguageServer): void {
-    if (this.#options.folderOf === undefined) return;
+    if (!this.#ofDevHub) return;
     const folders = unique(
       [...server.docs].flatMap((one) => {
         const folder = (one as OpenDoc).page.folder;
@@ -776,7 +772,7 @@ export class LspClient {
   #placement(ready: Ready, config: HostedServer, doc: OpenDoc): Placement {
     const known = doc.placed.get(config);
     if (known !== undefined) return known;
-    const devhub = this.#options.folderOf !== undefined;
+    const devhub = this.#ofDevHub;
     const path = doc.path;
     const marked = devhub
       ? undefined
@@ -825,7 +821,12 @@ export class LspClient {
       now: this.#options.now,
       env: this.#options.env,
       checkProgram: (argv, programs) =>
-        this.#options.checkProgram(config.name, root, argv, programs),
+        this.#options.checkProgram({
+          server: config.name,
+          root,
+          argv,
+          programs,
+        }),
       ...(link === undefined ? {} : { link }),
     });
     this.#servers.set(id, server);
@@ -840,7 +841,7 @@ export class LspClient {
    * of its own is given to it.
    */
   #pathsOf(ready: Ready, name: string, root: string): Paths {
-    if (this.#options.folderOf !== undefined) return ready.paths;
+    if (this.#ofDevHub) return ready.paths;
     return {
       ...ready.paths,
       fromServer: (path) => {
@@ -901,10 +902,7 @@ export class LspClient {
 
   /** A server's key: (name, root), or the name alone for DevHub's. */
   #idOf(name: string, root: string): string {
-    return serverKey(
-      name,
-      this.#options.folderOf === undefined ? root : undefined,
-    );
+    return serverKey(name, this.#ofDevHub ? undefined : root);
   }
 
   #folder(ready: Ready): string | undefined {
@@ -970,7 +968,7 @@ export class LspClient {
         from:
           config.source.kind === "settings"
             ? "settings"
-            : config.source.extension,
+            : config.source.repository,
         ...(config.enabledBy === undefined
           ? {}
           : { enabledBy: config.enabledBy }),
@@ -1068,7 +1066,7 @@ export class LspClient {
             servers: serversOf(ready, doc.language).map((one) => ({
               name: one.name,
               state: "none" as const,
-              reason: `${doc.path} はコンテナのどのマウントにもないため、コンテナの言語サーバーには渡せません`,
+              reason: `${doc.file.path} はコンテナのどのマウントにもないため、コンテナの言語サーバーには渡せません`,
             })),
           });
       }
@@ -1166,7 +1164,7 @@ export class LspClient {
         };
       case "running": {
         const status = this.#parts.status(name);
-        if (status !== undefined && !status.serving)
+        if (status !== undefined && !isServing(status))
           return {
             name,
             state: "off",
@@ -1192,7 +1190,7 @@ export class LspClient {
         .map((server) => {
           const triggers = server.triggers();
           // Withheld by its part (`serving: false`): it provides nothing now.
-          const serving = this.#parts.status(server.name)?.serving ?? true;
+          const serving = isServing(this.#parts.status(server.name));
           return {
             name: server.name,
             features: serving ? server.features() : [],
@@ -1293,10 +1291,7 @@ export class LspClient {
         return false;
       const uri = params["uri"];
       if (typeof uri !== "string") return false;
-      const path =
-        uri.startsWith("file:") && params["external"] !== true
-          ? uriToPath(uri)
-          : undefined;
+      const path = params["external"] === true ? undefined : uriToPath(uri);
       const selection = params["selection"];
       const { success } = await page.rpc.request(
         "lsp/showDocument",

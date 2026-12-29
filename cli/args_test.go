@@ -15,6 +15,7 @@ func TestParseArguments(t *testing.T) {
 		{[]string{"src"}, Command{Kind: KindOpen, Path: "src"}},
 		{[]string{"--agent", "claude"}, Command{Kind: KindAddAgent, Profile: "claude", Args: []string{}}},
 		{[]string{"--agent", "claude", "--", "--help", "-w"}, Command{Kind: KindAddAgent, Profile: "claude", Args: []string{"--help", "-w"}}},
+		{[]string{"--agent", "claude", "--", "--model=opus"}, Command{Kind: KindAddAgent, Profile: "claude", Args: []string{"--model=opus"}}},
 		{[]string{"-"}, Command{Kind: KindOpenStdin}},
 		{[]string{"-w", "-"}, Command{Kind: KindOpenStdin, Wait: true}},
 		{[]string{"--wait", "a.txt"}, Command{Kind: KindOpen, Path: "a.txt", Wait: true}},

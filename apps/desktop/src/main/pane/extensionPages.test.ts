@@ -6,7 +6,7 @@ import { extensionPages } from "./extensionPages.js";
 describe("an extension's page as a page", () => {
 	it("is one per enabled extension with a page, not owned by its pane, and never refuses a close", async () => {
 		const port = extensionPages({
-			pages: () => [{ id: "me/pager", label: "Pager" }],
+			pages: () => [{ repository: "me/pager", title: "Pager" }],
 		});
 		expect(port.of).toBe("page");
 		expect(OWNED.page).toBe(false);

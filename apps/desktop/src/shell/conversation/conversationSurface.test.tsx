@@ -37,6 +37,7 @@ import {
   pendingId,
   type ConversationEvent,
   type UserEntry,
+  requestId,
 } from "../../model/conversation";
 import { draw, entry, fakeActions, topLevel } from "./surface.testKit";
 import { GO_ON_LABEL } from "../../model/noticeWords";
@@ -54,8 +55,9 @@ import {
   user,
 } from "./transcripts.fixture";
 import type { Stopped } from "../components/shell/AgentStopped";
-import { COPIED_SHOWN_MS, COPY_DETAIL_LABEL } from "../../model/noticeWords";
+import { COPIED_SHOWN_MS } from "../../model/noticeWords";
 import { readSheet } from "../../../test/sheet";
+import { COPY_DETAIL_LABEL } from "../../model/notice";
 
 /** A call's status glyph, at its row's end. */
 function mark(id: string): HTMLElement {
@@ -241,7 +243,6 @@ describe("every entry kind", () => {
     fireEvent.click(await screen.findByRole("link", { name: "a.ts" }));
     await vi.waitFor(() =>
       expect(actions.openFile).toHaveBeenCalledWith("/work/src/a.ts", {
-        kind: "line",
         line: 12,
         column: 1,
       }),
@@ -392,8 +393,8 @@ describe("every entry kind", () => {
     const lines = entry("t3").querySelectorAll(".conversation-diff-line");
     expect([...lines].map((line) => line.getAttribute("data-line"))).toEqual([
       "hunk",
-      "remove",
-      "add",
+      "removed",
+      "added",
     ]);
     expect(entry("t3")).toHaveTextContent("src/x.ts");
     expect(entry("t4").querySelector("summary")).not.toHaveTextContent(
@@ -1156,7 +1157,7 @@ describe("pending requests", () => {
       foldedTranscript([
         opened(
           aPendingRequest({
-            id: "q1" as never,
+            id: requestId("q1"),
             subject: {
               kind: "question",
               questions: [
@@ -1425,7 +1426,7 @@ describe("a conversation that could not be read", () => {
       undefined,
       undefined,
       {
-        reason: "the machine did not answer",
+        failure: "the machine did not answer",
         again,
       },
     );

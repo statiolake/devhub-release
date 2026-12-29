@@ -4,24 +4,24 @@
  * record.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addRunningAgent } from "../../model/agents.testKit.js";
 import { agentId, sessionId, type SessionId } from "../../model/ids.js";
 import { PLAIN_ASK } from "../../model/agentLaunch.js";
 import type { AgentProfileKind } from "../../model/agentProfile.js";
-import { scratchModel } from "../../model/workspaces.testKit.js";
 import { toDomainProfile } from "./domainProfile.js";
 import { servicesWith } from "./lateServices.testKit.js";
 import { OpenSessions } from "./openSessions.js";
+import { modelWithAgent } from "../../model/state.testKit.js";
 
 const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
 const SESSION = sessionId("550e8400-e29b-41d4-a716-4466554400c0");
 
 beforeEach(() => {
 	vi.useFakeTimers();
-	vi.spyOn(console, "warn").mockImplementation(() => undefined);
+	hushed("warn");
 });
 afterEach(() => {
 	vi.useRealTimers();
@@ -43,10 +43,7 @@ function world(
 		readonly readBack?: () => Promise<unknown>;
 	} = {},
 ) {
-	const model = scratchModel();
-	addRunningAgent(
-		model,
-		model.scratchWorkspaceId,
+	const model = modelWithAgent(
 		AGENT,
 		toDomainProfile(
 			aConfiguredAgentProfile({
@@ -66,7 +63,7 @@ function world(
 		sessions: new OpenSessions({
 			...ports,
 			services: servicesWith({
-				agents: { conversations: { session, readBack } } as never,
+				agents: { conversations: { session, readBack } },
 				tasks: {
 					tasks: () => [{ agents: [{ agentId: AGENT, sessions: recorded }] }],
 				},

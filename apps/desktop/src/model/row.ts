@@ -46,20 +46,25 @@
  * Pure.
  */
 
+import type { AgentProfileKind } from "./agentProfile.js";
 import { mutes, type EventSuppression } from "./escalationKinds.js";
 import { fencedCode } from "./markdownCode.js";
 import { quoted } from "./markdownQuote.js";
-import { markdownLabel } from "./markdownLabel.js";
-import { DEVHUB_SUBJECT, parseSubject, taskSubject } from "./subject.js";
+import { DEVHUB_SUBJECT, subjectKey, isTask } from "./subject.js";
 import type { Task } from "./tasks.js";
-import { cutTo, endTo, firstSaid } from "./cutText.js";
-import { type AgentId } from "./ids.js";
+import { headOf, tailOf, cutTo, endTo, firstSaid } from "./cutText.js";
+import type { AgentId } from "./ids.js";
 import { limitOver } from "./conversationReadings.js";
 import {
   type Condition,
+  conditionAlone,
+  conditionOn,
+  type MarksOf,
+  marksText,
   ROW_KINDS,
   isRowKind,
   type RowKind,
+  isAmong,
   sameCondition,
 } from "./condition.js";
 import { taskMark, type TaskId } from "./orchestrationIds.js";
@@ -68,9 +73,10 @@ import { joined } from "./japaneseSpacing.js";
 import { TITLE_LIMIT } from "./escalationChecks.js";
 import { clockTime } from "./clockTime.js";
 import { DIRECT_TALK } from "./directTalk.js";
-import { formatDevhubLink } from "./devhubLink.js";
+import { markdownDevhubLink } from "./devhubLink.js";
 import type { Reason } from "./refusal.js";
 import { TROUBLE_BUTTONS, type Trouble, BAR_REACHES } from "./troubles.js";
+import { failedInARow } from "./amounts.js";
 
 const LEADER_TURN = "a leader turn of its own";
 
@@ -84,6 +90,10 @@ export type Rung = "member" | "leader" | "master";
  * is a trouble or an escalation.
  */
 export type Addressee = Exclude<Rung, "master">;
+
+export function isRung(value: unknown): value is Rung {
+  return isAddressee(value) || value === "master";
+}
 
 export function isAddressee(value: unknown): value is Addressee {
   return value === "member" || value === "leader";
@@ -100,6 +110,8 @@ export const RUNG_WORDS: Readonly<Record<Rung, string>> = {
 export interface KindRule {
   /** Its words, as a line. */
   readonly title: string;
+  /** What changed on the task's cards, in a word: for a kind DevHub observes on them (`CHANGES_TOLD`). */
+  readonly change?: string;
   /**
    * Its first responder: the rung it starts on. Absent: nobody is told, by
    * any rung — it waits on something nobody settles (a usage limit's reset).
@@ -155,11 +167,14 @@ const memberEvent = (title: string): KindRule => ({
   first: "member",
   via: "event",
 });
-const cardEvent = (title: string, once = false): KindRule => ({
+const cardEvent = (title: string, change: string, once = false): KindRule => ({
   ...memberEvent(title),
+  change,
   writer: "cards",
   ...(once ? { once: true as const } : {}),
 });
+/** The change of a kind that tells of a card closed. */
+const CLOSED = "PR・Issue が閉じた";
 const leaderOneOff = (title: string, via: KindRule["via"]): KindRule => ({
   title,
   first: "leader",
@@ -208,6 +223,11 @@ export const ROW_RULES: Readonly<Record<RowKind, KindRule>> = {
     first: "leader",
     via: "own",
   },
+  shared_issue: {
+    title: "同じ Issue のタスクが 2 つ以上開いている",
+    first: "leader",
+    via: "own",
+  },
   dependency_sync: {
     title: "依存の GitHub 同期で取り込めないもの",
     first: "leader",
@@ -237,17 +257,17 @@ export const ROW_RULES: Readonly<Record<RowKind, KindRule>> = {
     "off の間にスクリプトが送った知らせ（orchestrator emit）",
     "own",
   ),
-  ci_failing: cardEvent("CI が落ちている"),
-  review_comments: cardEvent("未解決のレビュー"),
-  pr_under_closed_issue: cardEvent("閉じた Issue の下の PR"),
-  comment: cardEvent("新しいコメント", true),
-  conflict: cardEvent("PR が衝突している"),
-  mention: cardEvent("メンション・レビュー依頼", true),
-  pr_closed: cardEvent("PR が閉じた・マージされた", true),
-  issue_closed: cardEvent("Issue が閉じた", true),
-  review_approved: cardEvent("レビューで承認された", true),
-  changes_requested: cardEvent("レビューで修正を求められた", true),
-  cards_closed: cardEvent("カードがすべて閉じた", true),
+  ci_failing: cardEvent("CI が落ちている", "CI"),
+  review_comments: cardEvent("未解決のレビュー", "レビュー"),
+  pr_under_closed_issue: cardEvent("閉じた Issue の下の PR", CLOSED),
+  comment: cardEvent("新しいコメント", "コメント", true),
+  conflict: cardEvent("PR が衝突している", "競合"),
+  mention: cardEvent("メンション・レビュー依頼", "メンション", true),
+  pr_closed: cardEvent("PR が閉じた・マージされた", CLOSED, true),
+  issue_closed: cardEvent("Issue が閉じた", CLOSED, true),
+  review_approved: cardEvent("レビューで承認された", "レビュー", true),
+  changes_requested: cardEvent("レビューで修正を求められた", "レビュー", true),
+  cards_closed: cardEvent("カードがすべて閉じた", CLOSED, true),
 };
 
 /** The spec's table of the rules ("Who is told first: one table"). */
@@ -279,7 +299,7 @@ export function startFailedText(
   count: number,
   reason: Reason,
 ): Required<Pick<Row, "text" | "shown" | "count">> {
-  const times = `${String(count)} 回続けて失敗しました`;
+  const times = failedInARow(count);
   return {
     text: `${verb} が ${times}: ${reason.message}`,
     shown: `エージェントの起動が ${times}: ${reason.shown}`,
@@ -288,7 +308,7 @@ export function startFailedText(
 }
 
 /** What the row of a member stopped at `cli`'s usage limit says. */
-export function usageLimitText(cli: string): string {
+export function usageLimitText(cli: AgentProfileKind): string {
   return `メンバーが ${cli} の使用上限で止まり、リセットを待っています`;
 }
 
@@ -312,9 +332,22 @@ export const OBSERVED_KINDS: ReadonlySet<RowKind> = new Set(
   ROW_KINDS.filter((kind) => ROW_RULES[kind].writer === "cards"),
 );
 
+/** The changes DevHub tells a member of, as its skill lists them. */
+export const CHANGES_TOLD = [
+  ...new Set(ROW_KINDS.flatMap((kind) => ROW_RULES[kind].change ?? [])),
+].join("、");
+
+/** The notices of a task's ladder that start on the leader: no member can settle them. */
+export const LEADER_FIRST = ROW_KINDS.filter(
+  (kind) =>
+    ROW_RULES[kind].first === "leader" && ROW_RULES[kind].via === "event",
+).join("、");
+
 /** One row of the ledger. */
-export interface Row extends Condition {
-  readonly kind: RowKind;
+export type Row<K extends RowKind = RowKind> = Condition<K> & RowSaid;
+
+/** What a row records beside its condition. */
+export interface RowSaid {
   /** What it says: the condition and its evidence, in a few lines. */
   readonly text: string;
   /** The person's words of `text`, where that quotes a failure (`Reason`). */
@@ -425,10 +458,10 @@ export function withRung(
         ...(by === undefined ? {} : { agentId: by.agentId }),
         ...(by?.said === undefined
           ? {}
-          : { said: by.said.slice(0, SAID_KEPT_CHARS) }),
+          : { said: headOf(by.said, SAID_KEPT_CHARS) }),
         ...(by?.did === undefined
           ? {}
-          : { did: by.did.slice(-SAID_KEPT_CHARS) }),
+          : { did: tailOf(by.did, SAID_KEPT_CHARS) }),
       },
     ],
   };
@@ -467,61 +500,42 @@ export type OneOffKind =
   | "emitted";
 
 /**
- * `rows` with a one-off to the main leader about no task (`gate_removed`,
- * `links_changed`, `workflow_reset`) for each of `texts`, kept until it is
- * said: its marks are its words, so the same words kept twice are one row.
+ * `rows` with a one-off to the main leader about no task for `each`, kept
+ * until it is said: its marks are its words, so the same words kept twice
+ * are one row.
  */
-export function withOneOffs(
+export function withOneOffs<K extends OneOffKind>(
   rows: readonly Row[],
-  kind: OneOffKind,
-  texts: readonly string[],
+  kind: K,
+  each: readonly MarksOf[K][],
   at: number,
 ): readonly Row[] {
   const out = [...rows];
-  for (const text of texts) {
-    const row: Row = {
-      subject: DEVHUB_SUBJECT,
-      kind,
-      // Identical texts fold into one row (an `emitted` text starts with
-      // its type: the same type and text are one).
-      marks: text,
-      text,
-      at,
-    };
-    if (!out.some((one) => sameCondition(one, row))) out.push(row);
+  for (const marks of each) {
+    const one = conditionOn<OneOffKind>(DEVHUB_SUBJECT, kind, marks);
+    const row: Row = { ...one, text: marksText(one), at };
+    if (!isAmong(out, row)) out.push(row);
   }
   return out;
 }
 
-/** An `emitted` row's marks: what was emitted, whole. */
-export function emittedMarks(line: {
-  readonly type: string;
-  readonly text: string;
-}): string {
-  return `${line.type} ${line.text}`;
-}
-
-/** The line `marks` keep (`emittedMarks`): a type holds no space. */
-export function emittedOf(marks: string): {
-  readonly type: `custom.${string}`;
-  readonly text: string;
-} {
-  const at = marks.indexOf(" ");
-  return {
-    type: marks.slice(0, at) as `custom.${string}`,
-    text: marks.slice(at + 1),
-  };
+/** Of `rows`, those of `kind`. */
+export function rowsOfKind<K extends RowKind>(
+  rows: readonly Row[],
+  kind: K,
+): readonly Row<K>[] {
+  // Each one kept is of `kind`, so of its row.
+  return rows.filter((one) => one.kind === kind) as unknown as Row<K>[];
 }
 
 /** What a rule finds holding now: what a row says, before anyone is told. */
-export type Finding = Omit<Row, "at" | "rungs" | "quiet">;
+export type Finding<K extends RowKind = RowKind> = Condition<K> &
+  Omit<RowSaid, "at" | "rungs" | "quiet">;
 
 /** A row's condition, as a line that says it carries it (`conditions`). */
 export function conditionOf(row: Row): Finding {
   return {
-    subject: row.subject,
-    kind: row.kind,
-    marks: row.marks,
+    ...conditionAlone(row),
     text: row.text,
     ...(row.count === undefined ? {} : { count: row.count }),
   };
@@ -535,7 +549,7 @@ export function conditionOf(row: Row): Finding {
  * Every rule says it (`rowsNow`); one that read everything in its
  * scope says `READ_IN_FULL`.
  */
-export type NotRead = (row: Pick<Row, keyof Condition>) => boolean;
+export type NotRead = (row: Condition<RowKind>) => boolean;
 
 /** A rule that read every condition in its scope now. */
 export const READ_IN_FULL: NotRead = () => false;
@@ -559,8 +573,7 @@ export function rowsNow(
   for (const one of before)
     if (ROW_RULES[one.kind].oneOff === true && !told(one)) out.push(one);
   for (const one of added)
-    if (!out.some((kept) => sameCondition(kept, one)))
-      out.push({ ...one, at: now });
+    if (!isAmong(out, one)) out.push({ ...one, at: now });
   for (const one of holding) {
     if (ROW_RULES[one.kind].oneOff === true) continue;
     const was = before.find((old) => sameCondition(old, one));
@@ -581,8 +594,7 @@ export function rowsNow(
     });
   }
   for (const one of before)
-    if (notRead(one) && !out.some((kept) => sameCondition(kept, one)))
-      out.push(one);
+    if (notRead(one) && !isAmong(out, one)) out.push(one);
   return out;
 }
 
@@ -668,18 +680,28 @@ export function movedQuietly(
   return moved && (readQuiet || (row.kind === "comment" && was === undefined));
 }
 
-/** Of `rows`, the usage limit that ends last (`usage_limit`): what a task whose rows they are waits on. One with no reset known ends after any that has one. */
-export function lastLimit(rows: readonly Row[]): Row | undefined {
+/** A member's stop at a usage limit, as the ledger keeps it. */
+export type LimitRow = Row<"usage_limit">;
+
+/** Of `rows`, the usage limits (`usage_limit`). */
+export function limitRows(rows: readonly Row[]): readonly LimitRow[] {
+  return rowsOfKind(rows, "usage_limit");
+}
+
+/** Of `rows`, the usage limit that ends last: what a task whose rows they are waits on. One with no reset known ends after any that has one. */
+export function lastLimit(rows: readonly Row[]): LimitRow | undefined {
   const end = (one: Row) => one.until ?? Infinity;
-  return rows
-    .filter((one) => one.kind === "usage_limit")
-    .reduce<
-      Row | undefined
-    >((last, one) => (last === undefined || end(one) > end(last) ? one : last), undefined);
+  return limitRows(rows).reduce<LimitRow | undefined>(
+    (last, one) => (last === undefined || end(one) > end(last) ? one : last),
+    undefined,
+  );
 }
 
 /** The usage limit of `rows` still waited on at `at`: its reset ahead, or not known. */
-export function limitAhead(rows: readonly Row[], at: number): Row | undefined {
+export function limitAhead(
+  rows: readonly Row[],
+  at: number,
+): LimitRow | undefined {
   const limit = lastLimit(rows);
   return limit === undefined || limitOver(limit.until, at) ? undefined : limit;
 }
@@ -691,15 +713,14 @@ export function rowsStanding(
 ): readonly Row[] {
   const open = new Set(tasks.map((one) => one.id));
   return rows.filter((one) => {
-    const subject = parseSubject(one.subject);
-    return subject?.kind !== "task" || open.has(subject.id);
+    const { subject } = one;
+    return subject.kind !== "task" || open.has(subject.id);
   });
 }
 
 /** Task `id`'s rows of `rows`. */
 export function rowsOf(rows: readonly Row[], id: TaskId): readonly Row[] {
-  const subject = taskSubject(id);
-  return rows.filter((one) => one.subject === subject);
+  return rows.filter((one) => isTask(one.subject, id));
 }
 
 /** Whether an event of task `id` that `mute` mutes stands in `rows`. */
@@ -724,14 +745,14 @@ export function unsettledEvent(
   row: Row,
   facts: readonly string[],
   /** What each rung's agent said back (`lastWordsSection`); absent: not quoted. */
-  words?: readonly (ToldWords | undefined)[],
-  shown: ReportWords = { now: Date.now(), name: () => undefined },
+  words: readonly (ToldWords | undefined)[] | undefined,
+  shown: ReportWords,
   /** What the person can do, a line each, where the report's buttons do not tell the event again. */
   can?: readonly string[],
 ): Pick<Trouble, "title" | "markdown" | "record" | "reason"> {
   const rule = ROW_RULES[row.kind];
-  const on = parseSubject(row.subject);
-  const about = on?.kind === "task" ? `${taskMark(on.id)} の` : "";
+  const on = row.subject;
+  const about = on.kind === "task" ? `${taskMark(on.id)} の` : "";
   const when = (at: number) => clockTime(at, shown.now);
   const told = [...new Set((row.rungs ?? []).map((one) => RUNG_WORDS[one.to]))];
   return {
@@ -760,8 +781,9 @@ export function unsettledEvent(
       `- ${rule.title}: ${row.shown ?? row.text}`,
       ...facts.map((one) => `- ${one}`),
       "",
-      // What each was told, its first line, without the kind's id that
-      // heads a line to an agent; that it was told, where the line quotes a
+      // What each was told, its first line, as the ledger's file keeps it: in
+      // the words of the person's own template (`leader_notice`), so without
+      // the kind's id that may head a line to an agent; that it was told, where the line quotes a
       // failure in an agent's words.
       "## 通知",
       ...(row.rungs ?? []).map(
@@ -838,7 +860,7 @@ function accountBlock(did: string | undefined): readonly string[] {
 export function lastWordsSection(
   rungs: readonly RungTold[],
   words: readonly (ToldWords | undefined)[],
-  shown: ReportWords = { now: Date.now(), name: () => undefined },
+  shown: ReportWords,
 ): string {
   const when = (at: number) => clockTime(at, shown.now);
   const whole: string[] = [];
@@ -854,7 +876,7 @@ export function lastWordsSection(
     const agent =
       rung.agentId === undefined || name === undefined
         ? ""
-        : ` [${markdownLabel(name)}](${formatDevhubLink({ kind: "agent", agent: rung.agentId })})`;
+        : ` ${markdownDevhubLink(name, { kind: "agent", agent: rung.agentId })}`;
     const head = `### ${who}${agent}（${when(rung.at)} に伝えた）`;
     const said = words[index];
     const body = ((): string => {
@@ -872,7 +894,7 @@ export function lastWordsSection(
           if (said.text.length <= QUOTED_WORDS_CHARS)
             return `${quoted(said.text)}${tail}`;
           whole.push(`### ${who}${agent}\n\n${quoted(said.text)}`);
-          return `${quoted(said.text.slice(0, QUOTED_WORDS_CHARS))}\n\n(ここまで ${String(QUOTED_WORDS_CHARS)} 字。全 ${String(said.text.length)} 字は末尾の「全文」に)${tail}`;
+          return `${quoted(headOf(said.text, QUOTED_WORDS_CHARS))}\n\n(ここまで ${String(QUOTED_WORDS_CHARS)} 字。全 ${String(said.text.length)} 字は末尾の「全文」に)${tail}`;
         }
         case "no_turn":
           return "（伝えた語を受けたターンが終わっていない: 取っていないか、まだ動いている）";
@@ -904,7 +926,7 @@ export function lastWordsSection(
 
 /** One key per condition (subject, kind, marks): what `sameCondition` compares. */
 export function conditionKey(row: Condition): string {
-  return `${row.subject}\t${row.kind}\t${row.marks}`;
+  return `${subjectKey(row.subject)}\t${row.kind}\t${marksText(row)}`;
 }
 
 /** Whether a row of `kind` is told once, and goes to nobody after. */

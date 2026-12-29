@@ -3,8 +3,12 @@
  * it does not read as held messages.
  */
 
+import { hushed } from "../../../model/console.testKit.js";
 import { anAgentId } from "../../../model/ids.testKit.js";
-import { aPendingMessage } from "../../../model/conversation.testKit.js";
+import {
+	aPendingMessage,
+	aPicture,
+} from "../../../model/conversation.testKit.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,11 +43,7 @@ describe("the held messages' file", () => {
 		);
 
 	it("reads back what was kept, images and the one being written included", () => {
-		const image = {
-			mediaType: "image/png",
-			source: { kind: "data", base64: "AAAA" },
-			label: "shot.png",
-		} as const;
+		const image = aPicture();
 		const pending: readonly PendingMessage[] = [
 			{
 				id: pendingId("held:a"),
@@ -163,7 +163,7 @@ describe("the held messages' file", () => {
 	});
 
 	it("goes on without a message that is not one, saying so, and the log says which", () => {
-		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const warned = hushed("warn");
 		const path = join(scratch, "held-messages.json");
 		writeFileSync(
 			path,

@@ -17,25 +17,23 @@
  * process the child happens to be a child of.
  */
 
-import type { ProgramEnded } from "../../model/endedWords.js";
+import type { ProgramBytes } from "../../model/endedWords.js";
 import type { ExecOverflow } from "../runtime/runtime.js";
 import { ownSshChild } from "./ownSsh.js";
 import type { ChildProcess } from "node:child_process";
 
+import type { ProgramStart } from "./cleanSpawn.js";
 import { endGroup, spawnWithOwner } from "./endsWithOwner.js";
 import { spawnThroughHub, type HubChild, type HubRoute } from "./hubChild.js";
 
 /** A program to run, as plain data: it crosses to the process host as it is. */
-export interface CommandSpec {
-	readonly file: string;
-	readonly args: readonly string[];
+export interface CommandSpec extends ProgramStart {
 	/**
 	 * Where to run it; `undefined`: `spawn`'s own default, wherever this
 	 * process is. tmux always names one — its client's working directory must
 	 * stay usable when a workspace's folder has been deleted.
 	 */
 	readonly cwd: string | undefined;
-	readonly env: Readonly<Record<string, string | undefined>>;
 	/**
 	 * Run on a host through its hub (`hubChild.ts`) instead of as `file`:
 	 * `file` and `args` are then not started.
@@ -62,11 +60,7 @@ export interface ChildRequest extends CommandSpec {
 
 /** How a run ended. */
 export type ChildOutcome =
-	| (ProgramEnded & {
-			readonly kind: "closed";
-			readonly stdout: Uint8Array;
-			readonly stderr: Uint8Array;
-	  })
+	| (ProgramBytes & { readonly kind: "closed" })
 	/** It could not be started, or failed on its own (the `error` event). */
 	| { readonly kind: "spawn-error"; readonly error: ChildError }
 	/** It stopped reading its input before all of it was written, and closed as a success. */

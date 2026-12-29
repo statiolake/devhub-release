@@ -80,14 +80,29 @@
  * keeps them on disk, with their tasks, is `main/orchestrator/taskStore.ts`.
  */
 
+import {
+  type GitHubItemId,
+  linkId,
+  parseGitHubItemUrl,
+  PULL_URL_FORM,
+} from "./github.js";
 import { isOneOf } from "./oneOf.js";
-import { refuse } from "./escalationChecks.js";
+import {
+  refuse,
+  RECOMMENDATION_LIMIT,
+  checkNote,
+  checkOptions,
+  checkTitle,
+  checkMarkdown,
+  checkLinks,
+  type LabelledLinks,
+} from "./escalationChecks.js";
 import { cutTo, onOneLine } from "./cutText.js";
 import { type AgentId } from "./ids.js";
-import { type Reported, unreleased } from "./screening.js";
+import { type ReportActor, type Reported, unreleased } from "./screening.js";
 import { escalationRef } from "./raised.js";
 import type { Raised } from "./raised.js";
-import { sameCondition, type Condition } from "./condition.js";
+import { isRowKind, sameCondition, type Condition } from "./condition.js";
 import {
   type EscalationId,
   type TaskId,
@@ -99,6 +114,7 @@ import { withoutPictureReference } from "./escalationVisuals.js";
 import {
   type EscalationKind,
   type EventSuppression,
+  type Suppressing,
   YES_REPLY,
   SUPPRESS_ONLY,
   SUPPRESS_NEEDS,
@@ -108,14 +124,7 @@ import {
   type SpecialEffect,
   type SpecialButton,
 } from "./escalationKinds.js";
-import {
-  RECOMMENDATION_LIMIT,
-  checkNote,
-  checkOptions,
-  checkTitle,
-  checkMarkdown,
-  checkLinks,
-} from "./escalationChecks.js";
+import { textLength, tooLongWords } from "./textLimits.js";
 
 /**
  * The screener's verdicts on a member's escalation (`Escalation.screener`,
@@ -144,6 +153,12 @@ export type EscalationScreener =
       readonly verdict: "failed";
       readonly reason: Reason;
     };
+
+/** One it judged. */
+export type ScreenerJudgement = Exclude<
+  EscalationScreener,
+  { readonly verdict: "failed" }
+>;
 
 export function isScreenerVerdict(value: unknown): value is ScreenerVerdict {
   return isOneOf(SCREENER_VERDICTS, value);
@@ -177,8 +192,8 @@ export interface Recommendation {
  * (`EscalationWire.pullMoved`).
  */
 export interface ShownHeads {
-  /** The pull request, by its card key. */
-  readonly pull: string;
+  /** The pull request, by its id. */
+  readonly pull: GitHubItemId;
   /** Its head as DevHub had last read it. */
   readonly head: string;
   /**
@@ -251,7 +266,7 @@ export interface EscalationAnsweredBy {
 }
 
 /** Shown on the board; its origin decides nothing but the way in (a member's is screened by a leader turn first). */
-export interface Escalation extends Reported {
+export interface Escalation extends Reported, LabelledLinks {
   /** A small number, shown as `!12`; unique per profile, never reused. */
   readonly id: EscalationId;
   /**
@@ -263,10 +278,6 @@ export interface Escalation extends Reported {
   readonly taskId: TaskId;
   readonly title: string;
   readonly question: EscalationQuestion;
-  /** Issues, pull requests, documents: `https://` or `devhub:` links. */
-  readonly links: readonly string[];
-  /** What a link is, in a line (`--link URL=LABEL`), by the link as stored. */
-  readonly linkLabels?: Readonly<Record<string, string>>;
   readonly createdAt: number;
   readonly answer?: EscalationAnswer;
   /** Taken back: when, and why. */
@@ -549,8 +560,20 @@ export function isScreened(escalation: Escalation): boolean {
   return escalationState(escalation) === "screening";
 }
 
+/** Whether the screener is to read it first: what it hands on is the leader's to judge. */
+export function awaitsScreener(escalation: Escalation): boolean {
+  return isScreened(escalation) && escalation.screener === undefined;
+}
+
 export function isOpen(escalation: Escalation): boolean {
   return escalationState(escalation) === "open";
+}
+
+/** Whether a leader's turn answered it for the person: never their own judgment. */
+export function answeredByLeader(
+  escalation: Pick<Escalation, "answer">,
+): boolean {
+  return escalation.answer?.by !== undefined;
 }
 
 /** When it was closed (answered or withdrawn), or undefined while open. */
@@ -567,15 +590,15 @@ export function answeredLastFirst(a: Escalation, b: Escalation): number {
 
 export interface NewEscalation
   extends Reported,
+    Omit<EscalationQuestion, "at">,
+    Partial<LabelledLinks>,
     Pick<
       Escalation,
       | "taskId"
       | "title"
-      | "linkLabels"
       | "recommendation"
       | "kind"
       | "step"
-      | "suppress"
       | "notStanding"
       | "agentId"
       | "cause"
@@ -584,9 +607,7 @@ export interface NewEscalation
       | "returns"
       | "noVisualAppropriate"
     > {
-  readonly markdown: string;
-  readonly options?: readonly string[];
-  readonly links?: readonly string[];
+  readonly suppress?: Suppressing;
   /** DevHub's: what it raised it on (`Escalation.condition`). */
   readonly condition?: Condition;
 }
@@ -601,8 +622,8 @@ function checkRecommendation(
       "エスカレーションには推奨 (「はい」ですること) が要ります。単独で安全に実行できるものにしてください。安全なものがなければ問いはまだ早いので、先に調査を計画するか (task new --title '調査: …' --before <task>)、タスクを分けてください。",
     );
   const text = recommendation.text.trim();
-  if (text.length > RECOMMENDATION_LIMIT)
-    refuse(`推奨は ${String(RECOMMENDATION_LIMIT)} 文字までにしてください。`);
+  if (textLength(text) > RECOMMENDATION_LIMIT)
+    refuse(tooLongWords("推奨", RECOMMENDATION_LIMIT));
   if (
     recommendation.option !== undefined &&
     !(options ?? []).includes(recommendation.option)
@@ -646,23 +667,33 @@ export function requireEscalationTask(raw: unknown, what: string): TaskId {
 
 /**
  * A `suppress_event`'s event and subject, checked: required on that kind,
- * refused on any other; what is no event kind is refused by name.
+ * refused on any other; what is no event kind is refused by name, and a
+ * subject given (the event of one pull request alone) that is not the URL of one.
  */
 export function checkSuppression(
   kind: EscalationKind,
-  suppress: EventSuppression | undefined,
+  suppress: Suppressing | undefined,
 ): { suppress?: EventSuppression } {
   if (kind !== "suppress_event") {
     if (suppress !== undefined) refuse(SUPPRESS_ONLY);
     return {};
   }
   if (suppress === undefined) refuse(SUPPRESS_NEEDS);
-  const why = suppressRefusal(suppress.event);
-  if (why !== undefined) refuse(why);
+  const { event } = suppress;
+  if (!isRowKind(event)) refuse(suppressRefusal(event)!);
+  const subject = suppress.subject.trim();
+  if (subject !== "" && parseGitHubItemUrl(subject)?.kind !== "pull")
+    refuse(
+      `--pr ${JSON.stringify(subject)} は pull request の URL ではありません (${PULL_URL_FORM})。`,
+    );
   return {
-    suppress: { event: suppress.event, subject: suppress.subject.trim() },
+    suppress: { event, subject: subject === "" ? "" : linkId(subject) },
   };
 }
+
+/** Refused: an `approval` that names no step. */
+export const STEP_NEEDED =
+  "工程の承認には --step <工程> が要ります。工程の承認でなければ、ふつうの問いとして上げてください。";
 
 /**
  * An `approval`'s step: required on that kind (it is what the approval
@@ -680,8 +711,7 @@ export function checkStep(
       );
     return {};
   }
-  if (step === undefined || step.trim() === "")
-    refuse("許しには、許す工程を --step <step> で付けてください。");
+  if (step === undefined || step.trim() === "") refuse(STEP_NEEDED);
   return { step: step.trim() };
 }
 
@@ -741,7 +771,7 @@ export function createEscalation(
  */
 export function screenEscalation(
   escalation: Escalation,
-  by: string,
+  by: ReportActor,
   reason: string,
   now: number,
 ): Escalation {
@@ -828,7 +858,7 @@ export function withdrawEscalation(
 ): Escalation {
   if (!isUnsettled(escalation))
     refuse(
-      `${escalationRef(escalation.id)} is ${escalationState(escalation)} already.`,
+      `${escalationRef(escalation.id)} はもう${escalation.answer === undefined ? "取り下げられています" : "回答済みです"}。何も変えていません。`,
     );
   const checked = checkNote(note);
   const { draft: _draft, ...rest } = escalation;
@@ -957,8 +987,6 @@ export function ownScreeningRefusal(
 /** What the screener judged of an escalation; none where its turn failed. */
 export function screenerJudged({
   screener,
-}: Pick<Escalation, "screener">):
-  | Exclude<EscalationScreener, { readonly verdict: "failed" }>
-  | undefined {
+}: Pick<Escalation, "screener">): ScreenerJudgement | undefined {
   return screener?.verdict === "failed" ? undefined : screener;
 }

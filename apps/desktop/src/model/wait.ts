@@ -19,17 +19,24 @@
  * Pure.
  */
 
+import { BAR_GOES_TO } from "./troubles.js";
+import type { AgentProfileKind } from "./agentProfile.js";
+import type { GitHubItemId } from "./github.js";
 import { NETWORK_WAITED_FOR } from "./forkWait.js";
 import { type Moment } from "./taskMoment.js";
 import type { TaskEnd } from "./tasks.js";
 import { MINUTE_MS } from "./clock.js";
-import type { Condition, RowKind } from "./condition.js";
+import {
+  conditionOn,
+  waitText,
+  type Condition,
+  type RowKind,
+} from "./condition.js";
 import type { CardsState } from "./cardTree.js";
 import type { WorkflowReading } from "./projectWorkflow.js";
-import { timeOfDay } from "./clockTime.js";
+import { dateTime, timeOfDay } from "./clockTime.js";
 import {
   ACT_WORDS,
-  isTaskAct,
   type FailureShown,
   type TaskAct,
   type FailedAct,
@@ -56,7 +63,7 @@ export type Wait =
   /** Its member stopped at a usage limit, until the reset (`usage_limit`). */
   | {
       readonly kind: "usage";
-      readonly cli: string;
+      readonly cli: AgentProfileKind;
       readonly resetsAt?: number;
     }
   /**
@@ -66,7 +73,7 @@ export type Wait =
    */
   | {
       readonly kind: "stopped";
-      readonly cli: string;
+      readonly cli: AgentProfileKind;
       readonly why: AgentStop["kind"];
       readonly network?: true;
     }
@@ -90,8 +97,8 @@ export type Wait =
   | { readonly kind: "retry"; readonly failed: FailureShown }
   /** No profile can run the leader turn about it (`PurposesExhausted`). */
   | { readonly kind: "no_profile" }
-  /** A card GitHub does not show this token, by its key (`gitHubItemKey`). */
-  | { readonly kind: "card"; readonly key: string }
+  /** A card GitHub does not show this token, by its key (`itemId`). */
+  | { readonly kind: "card"; readonly key: GitHubItemId }
   /** Its event told on its next rung. */
   | {
       readonly kind: "tell";
@@ -165,7 +172,10 @@ export type Hold =
   | { readonly kind: "unread"; readonly on: UnreadWait };
 
 /** What stops several tasks at once, and is said in one report between them. */
-export type Cause = Of<"no_leader" | "no_profile" | "github" | "card">;
+export type Cause = Of<(typeof LONE_CAUSES)[number] | "card">;
+
+/** The causes told from another by their kind alone. */
+export const LONE_CAUSES = ["no_leader", "no_profile", "github"] as const;
 
 /**
  * What a task waits on next, and whether that has lasted past what passes by
@@ -218,7 +228,7 @@ export function cardsHold(
 /** What there is to know of a step, whoever asks. */
 export interface StepRule {
   /** How long it may stand not done before it is overdue. */
-  readonly limit: number;
+  readonly limitMs: number;
   /** What goes on with it. */
   readonly next: string;
   /** What stands still once it is overdue. */
@@ -242,58 +252,58 @@ export interface StepRule {
  */
 const STEPS: Readonly<Record<Exclude<NextStep["kind"], "tell">, StepRule>> = {
   pass: {
-    limit: 10 * MINUTE_MS,
+    limitMs: 10 * MINUTE_MS,
     next: "何をするか決める",
     stuck: "DevHub が次にすることを決められない",
-    can: "DevHub の不具合です。急ぐなら、下のバーでメンバー（いなければリーダー）に次の作業を頼んでください。",
+    can: `DevHub の不具合です。急ぐなら、下のバーで${BAR_GOES_TO}に次の作業を頼んでください。`,
     behind: ["leader", "github"],
   },
   words: {
-    limit: 10 * MINUTE_MS,
+    limitMs: 10 * MINUTE_MS,
     next: "預かっている言葉を渡す",
     stuck: "メンバーかリーダーに渡す言葉が届かない",
     can: "相手のエージェントを開いて、入力を受け付けるか確かめてください。",
     behind: ["leader"],
   },
   no_leader: {
-    limit: MINUTE_MS,
+    limitMs: MINUTE_MS,
     next: "リーダーが動き出すのを待って、伝える",
     stuck: "リーダーが動いていない",
     behind: ["leader"],
   },
   draft: {
-    limit: 10 * MINUTE_MS,
+    limitMs: 10 * MINUTE_MS,
     next: "エスカレーションの下書きを、上げたエージェントの番が終わったら出す",
     stuck: "エスカレーションの下書きを出せない",
     behind: [],
   },
   screening: {
-    limit: 10 * MINUTE_MS,
+    limitMs: 10 * MINUTE_MS,
     next: "エスカレーションの代理判断を始める",
     stuck: "エスカレーションの代理判断が始まらない",
     behind: [],
   },
   github: {
-    limit: 10 * MINUTE_MS,
+    limitMs: 10 * MINUTE_MS,
     next: "GitHub からカードの状態を読み直す",
     stuck: "GitHub を読めない",
     behind: ["leader", "github"],
   },
   rate_limit: {
-    limit: 70 * MINUTE_MS,
+    limitMs: 70 * MINUTE_MS,
     next: "GitHub の利用制限が明けるのを待って、読み直す",
     stuck: "GitHub を読めない",
     behind: ["leader", "github"],
   },
   sessions: {
-    limit: 10 * MINUTE_MS,
+    limitMs: 10 * MINUTE_MS,
     next: "開いているエージェントの会話を読み終えるのを待つ",
     stuck: "開いているエージェントの会話を DevHub がまだ読めていない",
     can: "サイドバーでメンバーが開けるか確かめてください。",
     behind: ["leader", "github"],
   },
   background: {
-    limit: 30 * MINUTE_MS,
+    limitMs: 30 * MINUTE_MS,
     next: "メンバーが残したバックグラウンドの作業を見守る",
     stuck:
       "メンバーが番を終えたあとに残したバックグラウンドの作業を、DevHub が確かめられない",
@@ -301,7 +311,7 @@ const STEPS: Readonly<Record<Exclude<NextStep["kind"], "tell">, StepRule>> = {
     behind: [],
   },
   closing: {
-    limit: 10 * MINUTE_MS,
+    limitMs: 10 * MINUTE_MS,
     next: "後片付け中",
     stuck: "決まっていた後片付けが終わらない",
     can: "タスクの worktree で止まっている処理がないか確かめてください。",
@@ -314,7 +324,7 @@ export function stepRule(on: NextStep): StepRule {
   if (on.kind === "tell") {
     const what = `「${ROW_RULES[on.event].title}」を${RUNG_WORDS[on.rung]}に`;
     return {
-      limit: 10 * MINUTE_MS,
+      limitMs: 10 * MINUTE_MS,
       next: `${what}伝える`,
       stuck: `${what}伝えられない`,
       // Nothing is told before the task's cards are read again.
@@ -334,54 +344,58 @@ export function isStep(on: Wait): on is NextStep {
   return on.kind === "tell" || Object.hasOwn(STEPS, on.kind);
 }
 
+/** What a report on a wait of one task's own says of it: the act that keeps failing, or the step that stood. */
+export type StallMark =
+  | { readonly kind: "failed"; readonly act: TaskAct }
+  | Of<"tell">
+  | {
+      readonly kind: "stood";
+      readonly step: Exclude<Wait["kind"], "tell" | "retry" | Cause["kind"]>;
+    };
+
 /**
- * The marks of `on`, what it is told from another by: a report's on it
- * (`Trouble.condition`), and of how long the passes have found the same one
- * due (`Stood`).
+ * What `on` is told from another by: a report on it (`Trouble.condition`),
+ * and how long the passes have found the same one due (`Stood`).
  */
-export function waitMarks(on: Wait): string {
+export function waitMark(on: Wait): StallMark | Cause {
   switch (on.kind) {
     case "no_leader":
     case "no_profile":
     case "github":
-      return on.kind;
+      return { kind: on.kind };
     case "card":
-      return `card ${on.key}`;
+      return { kind: on.kind, key: on.key };
     case "retry":
-      return `failed ${on.failed.act}`;
+      return { kind: "failed", act: on.failed.act };
     case "tell":
-      return `stood tell ${on.event} ${on.rung}`;
+      return { kind: on.kind, event: on.event, rung: on.rung };
     default:
-      return `stood wait ${on.kind}`;
+      return { kind: "stood", step: on.kind };
   }
 }
 
-/** The act whose failing the report with these `marks` is on (`waitMarks`); undefined: it is on a step that stood. */
-export function failedActIn(marks: string): TaskAct | undefined {
-  const act = /^failed (\S+)$/u.exec(marks)?.[1];
-  return act !== undefined && isTaskAct(act) ? act : undefined;
+/** Whether `value` is one a report says stood; only a step has a bound to stand past (`StepRule`). */
+export function isStoodStep(
+  value: string,
+): value is Exclude<NextStep["kind"], "tell" | Cause["kind"]> {
+  return (
+    Object.hasOwn(STEPS, value) && value !== "no_leader" && value !== "github"
+  );
 }
+
+/** One key per wait told from another (`waitMark`). */
+export const waitKey = (on: Wait): string => waitText(waitMark(on));
 
 /** What the report on `cause` stands for: read by each pass off the tasks it stops. */
 export function causeCondition(cause: Cause): Condition {
-  return {
-    subject: DEVHUB_SUBJECT,
-    kind: "shared_cause",
-    marks: waitMarks(cause),
-  };
+  return conditionOn(DEVHUB_SUBJECT, "shared_cause", cause);
 }
 
 /** The cause a report with `condition` is on; undefined: it is on none. */
 export function causeReported(
   condition: Condition | undefined,
 ): Cause | undefined {
-  if (condition?.kind !== "shared_cause") return undefined;
-  const { marks } = condition;
-  if (marks === "no_leader" || marks === "no_profile" || marks === "github")
-    return { kind: marks };
-  return marks.startsWith("card ")
-    ? { kind: "card", key: marks.slice("card ".length) }
-    : undefined;
+  return condition?.kind === "shared_cause" ? condition.marks : undefined;
 }
 
 /**
@@ -414,7 +428,7 @@ export function causeOf(on: Wait, leader: boolean): Cause | undefined {
 
 /** Whether `one` is cause `cause`. */
 export function isCause(one: Cause | undefined, cause: Cause): boolean {
-  return one !== undefined && waitMarks(one) === waitMarks(cause);
+  return one !== undefined && waitKey(one) === waitKey(cause);
 }
 
 /** What stops the tasks of `cause`, in a few words. */
@@ -455,10 +469,12 @@ export function waitWords(on: Wait): string {
       return `後片付け待ち: ${on.what === "完了" ? "完了した" : "外した"}が worktree に作業が残っている`;
     case "stopped":
       return `${stopWords(on.why, on.cli)}${on.why === "sign_in" ? "" : "で停止"}`;
-    case "usage":
+    case "usage": {
+      const limit = `${on.cli} の使用上限`;
       return on.resetsAt === undefined
-        ? `${on.cli} の使用上限`
-        : `${on.cli} の使用上限、${timeOfDay(on.resetsAt)} に再開`;
+        ? limit
+        : `${limit}、${dateTime(on.resetsAt)} に再開`;
+    }
     case "no_profile":
     case "card":
       return waitCauseWords(on);
@@ -474,6 +490,9 @@ export const UNREAD_CARDS = "カード未読";
 export function holdWords(hold: Hold): string {
   return hold.kind === "unread" ? UNREAD_CARDS : waitWords(hold);
 }
+
+/** That a task's workflow step is not decided, before why (`workflowStepWords`). */
+export const STEP_UNDECIDED = "ステップ未確定";
 
 /**
  * Why `reading` decides no step for a task, and what will, in words to
@@ -494,10 +513,14 @@ export function workflowStepWords(
   }
 }
 
+/** What was not read from GitHub, for `why`. */
+export const notReadFromGitHub = (why: string): string =>
+  `GitHub から読めない: ${why}`;
+
 /** Why a task's cards are not read, in words to `reader`: what the last read failed with, and what the next waits on. */
 export function unreadWords(on: UnreadWait, reader: ReasonReader): string {
   const failed = (one: FailureShown, next: string) =>
-    `GitHub から読めない: ${one.reason[reader]}（${next}）`;
+    `${notReadFromGitHub(one.reason[reader])}（${next}）`;
   switch (on.kind) {
     case "github":
       return on.failed === undefined

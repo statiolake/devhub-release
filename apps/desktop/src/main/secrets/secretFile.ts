@@ -7,10 +7,22 @@
  * (`secretReaderLines`).
  */
 
+import { isOpenToOthers, PRIVATE_FILE } from "../../model/atomicFile.js";
 import { meansAbsent } from "../../model/meansAbsent.js";
 import { constants, promises as fs } from "node:fs";
 import { failureText } from "../../model/failure.js";
 import { failureReason } from "../failureReason.js";
+
+/** What the mode of such a file is: this login's to read, and to write. */
+export const SECRET_FILE_MODES: readonly number[] = [PRIVATE_FILE, 0o400];
+
+/** A file's mode as a sentence writes it: `0600`. */
+export const modeSaid = (mode: number): string =>
+	mode.toString(8).padStart(4, "0");
+
+/** `SECRET_FILE_MODES`, as a sentence names them. */
+export const SECRET_FILE_MODES_SAID =
+	SECRET_FILE_MODES.map(modeSaid).join(" か ");
 
 /** What of a `stat` (of an open file, or an `lstat`) the rule reads. */
 export interface SecretFileStat {
@@ -41,8 +53,8 @@ export function secretFileRefusal(
 	if (uid !== undefined && stat.uid !== uid)
 		return `${path} は別のログイン（uid ${String(stat.uid)}）のものです。DevHub はシークレットをこのログインのファイルからだけ読みます`;
 	const mode = stat.mode & 0o7777;
-	if (mode !== 0o600 && mode !== 0o400)
-		return `${path} はほかの人も読み書きできます（mode ${mode.toString(8).padStart(4, "0")}）。DevHub はシークレットを 0600 のファイルからだけ読みます`;
+	if (!SECRET_FILE_MODES.includes(mode))
+		return `${path} の mode が ${modeSaid(mode)} です${isOpenToOthers(mode) ? "（ほかのログインにも開かれています）" : ""}。DevHub はシークレットを、mode が ${SECRET_FILE_MODES_SAID} のファイルからだけ読みます`;
 	return undefined;
 }
 
@@ -113,7 +125,7 @@ export async function readSecretFile(
 	} catch (failure: unknown) {
 		return {
 			kind: "refused",
-			reason: `${path} could not be read (${failureText(failure)})`,
+			reason: `${path} を読めませんでした（${failureText(failure)}）`,
 		};
 	} finally {
 		await handle.close();

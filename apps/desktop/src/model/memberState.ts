@@ -13,7 +13,9 @@ import type { AgentStatus } from "./agentStatus.js";
 import { beingClosed } from "./close.js";
 
 /** An Agent's status in a word, as the orchestrator is told it. */
-export function statusTold(agent: Agent): AgentStatus | "closing" {
+export type StatusTold = AgentStatus | "closing";
+
+export function statusTold(agent: Agent): StatusTold {
   return beingClosed(agent) ? "closing" : agent.workStatus;
 }
 
@@ -66,6 +68,11 @@ export interface MemberState {
   readonly working: ReadonlySet<WorkingWhy>;
   /** Whether an agent of it waits on the person. */
   readonly asks: { readonly prompt: boolean; readonly question: boolean };
+  /**
+   * What it asks is the person's to answer now: a permission prompt in every
+   * mode, a question but in off, where it is queued.
+   */
+  readonly waits: boolean;
 }
 
 /** Its CLI waits on the person: a permission prompt, or a question. */
@@ -141,6 +148,20 @@ export function agentRuns(agent: Agent): boolean {
 }
 
 /**
+ * An agent about to run: words are on their way to it, and it is neither
+ * silent on them (stuck, not about to run) nor stopped. One on upkeep, or
+ * before its CLI's prompt, takes them after that, so it is more than
+ * `agentWorks` counts, which is of now.
+ */
+export function agentToRun(agent: Agent): boolean {
+  return (
+    agent.sending &&
+    agent.reading.injection.silentSince === undefined &&
+    !stoppedOn(agent)
+  );
+}
+
+/**
  * An agent stopped, as a draft escalation it raised reads it: no turn of
  * work, no words on their way to it, not on its CLI's prompt or question
  * (waiting on the person is not stopping), and read (`unknown`: not yet).
@@ -153,9 +174,12 @@ export function agentStopped(agent: Agent): boolean {
   );
 }
 
+/** How an agent is at work: a turn, or words queued for one. */
+type AtWork = Extract<WorkingWhy, "turn" | "queued">;
+
 /** How `agents` are at work now: a turn, or words queued for one. */
-export function workOf(agents: readonly Agent[]): Set<"turn" | "queued"> {
-  const work = new Set<"turn" | "queued">();
+export function workOf(agents: readonly Agent[]): Set<AtWork> {
+  const work = new Set<AtWork>();
   for (const agent of agents) {
     if (agentTurnRuns(agent)) work.add("turn");
     else if (agentWorks(agent)) work.add("queued");
@@ -198,14 +222,14 @@ export function memberStateOf(
   },
 ): MemberState {
   const asks = asksOf(agents);
-  // Asked now, and the person's to answer: words sent to it meanwhile are
-  // behind its prompt, and nothing takes them until it is answered.
   const waits = asks.prompt || (asks.question && !own.off);
   const working = new Set<WorkingWhy>();
   if (!own.stands) {
+    // Words sent to it while it waits are behind its prompt: nothing takes
+    // them until it is answered.
     if (own.runs && !waits) working.add("run");
     if (own.headRead) working.add("head");
     for (const how of workOf(agents)) working.add(how);
   }
-  return { working, asks };
+  return { working, asks, waits };
 }

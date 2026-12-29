@@ -20,10 +20,22 @@ beforeEach(() => {
   window.devhub = quietBridge();
   const page = document.createElement("div");
   page.getBoundingClientRect = () => PAGE;
-  const box = (name: string, value: unknown) =>
-    vi
-      .spyOn(HTMLElement.prototype, name as never, "get" as never)
-      .mockReturnValue(value as never);
+  const box = <
+    Name extends
+      | "offsetParent"
+      | "offsetLeft"
+      | "offsetTop"
+      | "offsetWidth"
+      | "offsetHeight",
+  >(
+    name: Name,
+    value: HTMLElement[Name],
+  ) => {
+    Object.defineProperty(HTMLElement.prototype, name, {
+      configurable: true,
+      get: () => value,
+    });
+  };
   box("offsetParent", page);
   box("offsetLeft", BAR.left);
   box("offsetTop", BAR.top);

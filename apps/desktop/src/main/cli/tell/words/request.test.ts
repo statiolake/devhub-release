@@ -58,6 +58,6 @@ describe("an answer from option numbers", () => {
 			answeredBy(parsePaneOrigin("local\tw1\tnone"), {
 				workspaces: () => [],
 			}),
-		).toBe("devhub CLI で エージェント外のターミナル が回答");
+		).toBe("devhub CLI で エージェントでないターミナル が回答");
 	});
 });

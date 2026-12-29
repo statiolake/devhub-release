@@ -21,14 +21,15 @@
  *   keeps it, to be converted again at the next start.
  */
 
-import { isWhole } from "../../model/jsonValue.js";
+import { REVIEW_EXTENSION } from "../../model/reviewExtension.js";
+import { OBJECT_ID } from "../../model/objectId.js";
+import { isWhole } from "../../model/wholeNumber.js";
 import { sha256Hex } from "../../model/sha256.js";
-import { COPY_DETAIL_LABEL } from "../../model/noticeWords.js";
 import { isRecord } from "../../model/record.js";
 import { machineIdOf, machineId, machinePlace } from "../../model/machineId.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import type { FileSaid } from "../storage/fileSaid.js";
-import { drawnLine } from "../../model/notice.js";
+import { COPY_DETAIL_LABEL, drawnLine } from "../../model/notice.js";
 import { type MachineId } from "../../model/machineId.js";
 import { promises as fs } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
@@ -45,14 +46,7 @@ import {
 	workspaceKey,
 	type ExtensionStorage,
 } from "./storage.js";
-
-/**
- * The Review extension's repository: where DevHub's own レビュー tab went
- * (`docs/review.md`). Named only to carry what the person had there
- * over to it (the `show_review` chord's diagnostic, `review.json`); nothing
- * is bundled.
- */
-export const REVIEW_EXTENSION = "statiolake/review-relay";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
 /** The extension's state key (its `STATE_KEY`). */
 export const REVIEW_STATE_KEY = "review";
@@ -114,12 +108,18 @@ export interface ReviewMigrationPorts {
 
 /** How many revisions the extension keeps (its `RECENT_KEPT`). */
 const RECENT_KEPT = 10;
-const BLOB = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
+
+/** Where the Review tab kept its refs, and how long the id of one is. */
+const REVIEW_REFS = "refs/devhub-review/";
+const REVIEW_REF_ID = 32;
+const isReviewRef = (ref: string): boolean =>
+	ref.startsWith(REVIEW_REFS) &&
+	ref.length === REVIEW_REFS.length + REVIEW_REF_ID &&
+	/^[0-9a-f]+$/u.test(ref.slice(REVIEW_REFS.length));
 
 /** The ref the Review tab kept a folder's snapshots under. */
 export function reviewSnapshotRef(entryKey: string): string {
-	const id = sha256Hex(entryKey, 32);
-	return `refs/devhub-review/${id}`;
+	return `${REVIEW_REFS}${sha256Hex(entryKey, REVIEW_REF_ID)}`;
 }
 
 /** `review.json`'s key as the storage's `workspaceKey`. */
@@ -127,7 +127,7 @@ function storageKeyOf(entryKey: string): string {
 	const cut = entryKey.indexOf("\n");
 	const machine = entryKey.slice(0, cut);
 	const folder = entryKey.slice(cut + 1);
-	if (cut < 0 || !folder.startsWith("/"))
+	if (cut < 0 || !isAbsolutePath(folder))
 		throw new Error("its key is not <machine>\\n<folder>");
 	return workspaceKey(machinePlace(machineId(machine)), folder);
 }
@@ -214,13 +214,13 @@ export function convertReviewEntry(
 		drop(what, value);
 		return absent;
 	};
-	const list = choose<"tree" | "paths">(
+	const list = choose<ReviewState["list"]>(
 		"its list",
 		kept.list,
 		{ tree: "tree", flat: "paths" },
 		"tree",
 	);
-	const mode = choose<"review" | "single">(
+	const mode = choose<ReviewState["mode"]>(
 		"its send mode",
 		kept.mode,
 		{ review: "review", single: "single" },
@@ -252,8 +252,7 @@ export function convertReviewEntry(
 	const above = Math.max(0, ...used) + 1;
 	const nextId = isWhole(kept.nextId, above) ? kept.nextId : above;
 
-	const diffs: { scope: ReviewImportScope; marks: Record<string, string> }[] =
-		[];
+	const diffs: ReviewImport["diffs"][number][] = [];
 	if (isRecord(kept.viewed)) {
 		for (const [diff, given] of Object.entries(kept.viewed)) {
 			const of = scopeOfDiff(diff);
@@ -263,7 +262,7 @@ export function convertReviewEntry(
 			}
 			const marks: Record<string, string> = {};
 			for (const [path, blob] of Object.entries(given)) {
-				if (typeof blob === "string" && (blob === "-" || BLOB.test(blob)))
+				if (typeof blob === "string" && (blob === "-" || OBJECT_ID.test(blob)))
 					marks[path] = blob;
 				else drop(`the viewed mark of ${path} in ${diff}`, blob);
 			}
@@ -353,6 +352,9 @@ function decodeReviews(value: unknown): Record<string, unknown> {
 	return reviews;
 }
 
+/** What becomes of a review left where it was. */
+export const MOVED_NEXT_START = "次の起動でもう一度移します。";
+
 /** Where the reviews were kept before the extension had them. */
 export const REVIEW_FILE = "review.json";
 
@@ -372,11 +374,11 @@ export async function convertReviewFile(
 	);
 	const said: string[] = [];
 	const say = (line: string) => {
-		ports.log(`review.json: ${line}`);
+		ports.log(`${REVIEW_FILE}: ${line}`);
 		said.push(line);
 	};
 	if (refused !== undefined) {
-		ports.log(`review.json: ${drawnLine(refused)}`);
+		ports.log(`${REVIEW_FILE}: ${drawnLine(refused)}`);
 		ports.said(refused);
 	}
 	if (reviews === undefined) return;
@@ -404,7 +406,7 @@ export async function convertReviewFile(
 	if (Object.keys(left).length === 0) {
 		await fs.rm(path);
 		ports.log(
-			`review.json: converted into the Review extension's storage and deleted`,
+			`${REVIEW_FILE}: converted into the Review extension's storage and deleted`,
 		);
 	}
 	if (said.length > 0)
@@ -413,9 +415,7 @@ export async function convertReviewFile(
 			detail: [
 				...(failed === 0
 					? []
-					: [
-							`書き込めなかったものは ${path} に残し、次の起動でもう一度移します。`,
-						]),
+					: [`書き込めなかったものは ${path} に残し、${MOVED_NEXT_START}`]),
 				...(said.length === failed
 					? []
 					: [
@@ -431,11 +431,11 @@ function parseImport(value: JsonValue): ReviewImport {
 		!isRecord(value) ||
 		value.version !== 1 ||
 		typeof value.ref !== "string" ||
-		!/^refs\/devhub-review\/[0-9a-f]{32}$/u.test(value.ref) ||
+		!isReviewRef(value.ref) ||
 		!Array.isArray(value.diffs)
 	)
 		throw new Error(
-			`${REVIEW_IMPORT_KEY} is not { version: 1, ref: refs/devhub-review/<id>, diffs }: ${JSON.stringify(value)}`,
+			`${REVIEW_IMPORT_KEY} is not { version: 1, ref: ${REVIEW_REFS}<id>, diffs }: ${JSON.stringify(value)}`,
 		);
 	return value as unknown as ReviewImport;
 }
@@ -473,11 +473,11 @@ export async function settleReviewImports(
 				undefined,
 			);
 			ports.log(
-				`review.json: the Review tab's snapshots (${taken.ref}) of ${id}:${folder} are deleted, as the Review extension has its marks`,
+				`${REVIEW_FILE}: the Review tab's snapshots (${taken.ref}) of ${id}:${folder} are deleted, as the Review extension has its marks`,
 			);
 		} catch (failure: unknown) {
 			ports.log(
-				`review.json: the Review tab's snapshots of ${JSON.stringify(key)} are not deleted yet (${failureText(failure)}); tried again at the next start`,
+				`${REVIEW_FILE}: the Review tab's snapshots of ${JSON.stringify(key)} are not deleted yet (${failureText(failure)}); tried again at the next start`,
 			);
 		}
 	}

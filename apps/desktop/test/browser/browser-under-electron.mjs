@@ -822,6 +822,16 @@ function upgrade(url, headers) {
   });
 }
 
+/** The endpoint an Agent's own tools connect to: `agent`'s browser for `id`, nobody else's. */
+const doorOf = (agent, id = "a1") =>
+  new CdpEndpoint({
+    browserFor: (agentId) => (agentId === id ? agent.view : undefined),
+    version: {
+      product: `Chrome/${process.versions.chrome}`,
+      jsVersion: process.versions.v8,
+    },
+  });
+
 /** A raw CDP client over the endpoint. */
 async function cdp(url) {
   const ws = new WebSocket(url);
@@ -879,6 +889,19 @@ async function main() {
   const base = await site();
   const auditPath = join(scratch, "browser-audit.jsonl");
   const audit = new AuditLog(new AppendedFile(auditPath, "the test's log"));
+
+  /** A browser of its own, and an Agent that may have `secret` filled in there. */
+  const agentWithSecret = () => {
+    const own = workspaceBrowser(audit);
+    const secret = String(randomInt(10_000_000, 99_999_999));
+    const mine = agentOf(
+      own,
+      "a1",
+      [...BOTH, "fill_logins"],
+      secretFor(secret),
+    );
+    return { own, secret, mine };
+  };
   // DevHub's own window, which nothing may reach: its document holds the
   // browsers' pages as DevHub's does (`page.tsx`), and is held to the
   // page rules as DevHub's is.
@@ -1483,14 +1506,35 @@ async function main() {
     assert.equal(ui.webContents.getTitle(), "DEVHUB UI", "and untouched");
   });
 
-  const endpoint = new CdpEndpoint({
-    browserFor: (agentId) => (agentId === "a1" ? tester.view : undefined),
-    version: {
-      product: `Chrome/${process.versions.chrome}`,
-      jsVersion: process.versions.v8,
-    },
-  });
+  const endpoint = doorOf(tester);
   const url = await endpoint.endpointFor("a1");
+
+  /** The page with a frame, opened by an Agent's own connection and attached to: `send` asks the page. */
+  const embedTab = async () => {
+    const client = await cdp(url);
+    const { result: made } = await client.send("Target.createTarget", {
+      url: `${base}/embed`,
+    });
+    await client.send("Target.setAutoAttach", {
+      autoAttach: true,
+      flatten: true,
+      waitForDebuggerOnStart: false,
+    });
+    await sleep(200);
+    const tab = browser
+      .tabs()
+      .find((one) => one.contents.getURL().endsWith("/embed"));
+    assert.ok(tab);
+    const sessionId = client.events.find(
+      (one) =>
+        one.method === "Target.attachedToTarget" &&
+        one.params.targetInfo.targetId === made.targetId,
+    )?.params.sessionId;
+    assert.ok(sessionId);
+    const send = (method, params = {}) =>
+      client.send(method, params, sessionId);
+    return { client, made, tab, sessionId, send };
+  };
 
   await test("an Agent's press never takes the keyboard from the person: every road, on a tab on screen and off it, a composition in DevHub's document left as it was", async () => {
     // Chromium answers a trusted press on a guest by focusing the guest:
@@ -1969,28 +2013,7 @@ async function main() {
   });
 
   await test("an Agent reaches the page's own world only: Electron's isolated world, where its sandbox bundle has ipcRenderer, is refused by every road and never told", async () => {
-    const client = await cdp(url);
-    const { result: made } = await client.send("Target.createTarget", {
-      url: `${base}/embed`,
-    });
-    await client.send("Target.setAutoAttach", {
-      autoAttach: true,
-      flatten: true,
-      waitForDebuggerOnStart: false,
-    });
-    await sleep(200);
-    const tab = browser
-      .tabs()
-      .find((one) => one.contents.getURL().endsWith("/embed"));
-    assert.ok(tab);
-    const sessionId = client.events.find(
-      (one) =>
-        one.method === "Target.attachedToTarget" &&
-        one.params.targetInfo.targetId === made.targetId,
-    )?.params.sessionId;
-    assert.ok(sessionId);
-    const send = (method, params = {}) =>
-      client.send(method, params, sessionId);
+    const { client, made, tab, send } = await embedTab();
     // The truth, from the page's own debugger, unfiltered.
     const truth = { contexts: [], scripts: [] };
     const hear = (_event, method, params, child) => {
@@ -2210,27 +2233,7 @@ async function main() {
 
   await test("an Agent's JavaScript runs in the page's worlds only: no breakpoint, console helper or heap object takes it into Electron's, and DevHub's environment is not there", async () => {
     process.env.DEVHUB_TEST_ENVIRONMENT = "kept-out-of-every-tab";
-    const client = await cdp(url);
-    const { result: made } = await client.send("Target.createTarget", {
-      url: `${base}/embed`,
-    });
-    await client.send("Target.setAutoAttach", {
-      autoAttach: true,
-      flatten: true,
-      waitForDebuggerOnStart: false,
-    });
-    await sleep(200);
-    const tab = browser
-      .tabs()
-      .find((one) => one.contents.getURL().endsWith("/embed"));
-    assert.ok(tab);
-    const sessionId = client.events.find(
-      (one) =>
-        one.method === "Target.attachedToTarget" &&
-        one.params.targetInfo.targetId === made.targetId,
-    )?.params.sessionId;
-    const send = (method, params = {}) =>
-      client.send(method, params, sessionId);
+    const { client, made, tab, send } = await embedTab();
     const truth = { contexts: [], scripts: [], heap: "" };
     const raw = tab.contents.debugger;
     const hear = (_event, method, params, child) => {
@@ -2499,13 +2502,7 @@ async function main() {
         return credentials.approve(request);
       },
     });
-    const door = new CdpEndpoint({
-      browserFor: (agentId) => (agentId === "a1" ? mine.view : undefined),
-      version: {
-        product: `Chrome/${process.versions.chrome}`,
-        jsVersion: process.versions.v8,
-      },
-    });
+    const door = doorOf(mine);
     const raw = await cdp(await door.endpointFor("a1"));
     const title = () => own.tabs()[0].contents.getTitle();
     const fill = async () => {
@@ -2791,21 +2788,8 @@ async function main() {
   });
 
   await test("a page DevHub filled a secret into: Playwright goes on after it, no connection hears what it holds meanwhile, no verb and no script gives it, and going back does not bring it back", async () => {
-    const own = workspaceBrowser(audit);
-    const secret = String(randomInt(10_000_000, 99_999_999));
-    const mine = agentOf(
-      own,
-      "a1",
-      [...BOTH, "fill_logins"],
-      secretFor(secret),
-    );
-    const door = new CdpEndpoint({
-      browserFor: (agentId) => (agentId === "a1" ? mine.view : undefined),
-      version: {
-        product: `Chrome/${process.versions.chrome}`,
-        jsVersion: process.versions.v8,
-      },
-    });
+    const { own, secret, mine } = agentWithSecret();
+    const door = doorOf(mine);
     const at = await door.endpointFor("a1");
     const { chromium } = require("playwright-core");
     await run(mine.driver, ["tabs", "new", `${base}/later`]);
@@ -3050,14 +3034,7 @@ async function main() {
   });
 
   await test("no picture is taken of a page that shows a secret DevHub filled in, in its text or an iframe's", async () => {
-    const own = workspaceBrowser(audit);
-    const secret = String(randomInt(10_000_000, 99_999_999));
-    const mine = agentOf(
-      own,
-      "a1",
-      [...BOTH, "fill_logins"],
-      secretFor(secret),
-    );
+    const { own, secret, mine } = agentWithSecret();
     await run(mine.driver, ["tabs", "new", `${base}/mirror`]);
     const { contents } = own.tabs()[0];
     const ref = refOf(
@@ -3122,14 +3099,7 @@ async function main() {
 
   await test("a window that may read another's page is of its group: a fill is refused while an Agent touched either, and a secret in one locks both, whichever opened the other", async () => {
     const both = async () => {
-      const own = workspaceBrowser(audit);
-      const secret = String(randomInt(10_000_000, 99_999_999));
-      const mine = agentOf(
-        own,
-        "a1",
-        [...BOTH, "fill_logins"],
-        secretFor(secret),
-      );
+      const { own, secret, mine } = agentWithSecret();
       await run(mine.driver, ["tabs", "new", `${base}/opens`]);
       const snap = async () => (await run(mine.driver, ["snapshot"])).message;
       await run(mine.driver, [
@@ -3265,21 +3235,8 @@ async function main() {
   });
 
   await test("a frame of another site and a worker are sessions of their own over the endpoint, each held to the page's rules; Playwright drives the frame", async () => {
-    const own = workspaceBrowser(audit);
-    const secret = String(randomInt(10_000_000, 99_999_999));
-    const mine = agentOf(
-      own,
-      "a1",
-      [...BOTH, "fill_logins"],
-      secretFor(secret),
-    );
-    const door = new CdpEndpoint({
-      browserFor: (agentId) => (agentId === "a1" ? mine.view : undefined),
-      version: {
-        product: `Chrome/${process.versions.chrome}`,
-        jsVersion: process.versions.v8,
-      },
-    });
+    const { own, mine } = agentWithSecret();
+    const door = doorOf(mine);
     const at = await door.endpointFor("a1");
     await run(mine.driver, ["tabs", "new", `${base}/frame-fill`]);
     const { contents } = own.tabs()[0];
@@ -5133,7 +5090,7 @@ async function main() {
         ),
         sleep(5_000).then(() => "hung"),
       ]);
-    assert.match(await settledOf(waiting), /crashed/u, "the wait");
+    assert.match(await settledOf(waiting), /クラッシュした/u, "the wait");
     assert.match(
       await settledOf(evaluating),
       /クラッシュした/u,
@@ -5150,12 +5107,12 @@ async function main() {
         if (answer === "hung") throw new Error("hung");
         return answer;
       }),
-      /crashed/u,
+      /クラッシュした/u,
       "an Agent's verb on it is refused with what happened, not left waiting",
     );
     assert.match(
       (await run(agent, ["reload"])).message,
-      /クラッシュしたタブのページ \(crashed\)/u,
+      /クラッシュしたタブのページを/u,
     );
     await waitFor("the page", async () => {
       if (tab.contents.isCrashed()) return false;
@@ -6453,13 +6410,7 @@ async function main() {
     const own = workspaceBrowser(audit);
     const ownAgent = agentOf(own);
     const agent = ownAgent.driver;
-    const ownEndpoint = new CdpEndpoint({
-      browserFor: (agentId) => (agentId === "a9" ? ownAgent.view : undefined),
-      version: {
-        product: `Chrome/${process.versions.chrome}`,
-        jsVersion: process.versions.v8,
-      },
-    });
+    const ownEndpoint = doorOf(ownAgent, "a9");
     const still = async (step) => {
       await sleep(200);
       assert.equal(

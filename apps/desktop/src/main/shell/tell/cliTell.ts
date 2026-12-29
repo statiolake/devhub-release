@@ -3,7 +3,7 @@
  * command, and the service that answers it (`cli/tell/service.ts`).
  */
 
-import { type MachineId, isThisMachine } from "../../../model/machineId.js";
+import { isThisMachine } from "../../../model/machineId.js";
 import type { TellMemory } from "../../cli/tell/memory.js";
 import { TellService } from "../../cli/tell/service.js";
 import { callerDecides } from "../../cli/tell/mayRun.js";
@@ -14,9 +14,14 @@ import { type TellCaller, tellCaller } from "../../cli/tell/caller.js";
 import { whoConnected, settledCaller } from "../../cli/whoConnected.js";
 import { OWN_SSH } from "../../terminal/ownSsh.js";
 import { cliBinaryPath } from "../appRoot.js";
-import { checkOrigin } from "../../cli/originOnRoad.js";
+import { checkOrigin, type AskedFrom } from "../../cli/originOnRoad.js";
 import { type AgentId } from "../../../model/ids.js";
-import type { ControlHandlers } from "../../cli/controlServer.js";
+import type { TaskId } from "../../../model/orchestrationIds.js";
+import { failureText } from "../../../model/failure.js";
+import type {
+	AskingCommand,
+	ControlHandlers,
+} from "../../cli/controlServer.js";
 import type { StartCommand } from "../../cli/tell/call.js";
 import type { MemberResume } from "../../orchestrator/memberWords.js";
 import type { AppModel } from "../../../model/appModel.js";
@@ -26,7 +31,7 @@ import type { LateServices } from "../lateServices.js";
 export interface CliTellPorts {
 	readonly model: () => AppModel;
 	/** Which PTY of the panes is whose. */
-	readonly panes: Pick<Panes, "service">;
+	readonly panes: Pick<Panes, "service" | "usersKnown">;
 	/** This machine's PTYs (`terminals.localPtys`). */
 	readonly services: Pick<LateServices, "terminals">;
 	/** What `--tell` keeps between calls: who has read what, since when. */
@@ -36,7 +41,7 @@ export interface CliTellPorts {
 }
 
 /** Answers `devhub --tell` for whoever runs it. */
-export class CliTell implements Pick<ControlHandlers, "tell"> {
+export class CliTell implements Pick<ControlHandlers, "tell" | "taskOf"> {
 	readonly #ports: CliTellPorts;
 	readonly #service: TellService;
 
@@ -52,24 +57,43 @@ export class CliTell implements Pick<ControlHandlers, "tell"> {
 	 */
 	async tell(
 		command: TellCommand,
-		origin: string | undefined,
-		machine: MachineId,
+		from: AskedFrom,
 		as?: string | undefined,
-		/** The asking command went away (`ControlHandlers.tell`). */
-		gone?: AbortSignal,
+		/** The asking command (`ControlHandlers.tell`). */
+		asker?: AskingCommand,
 		/** The command's connection; none for a line DevHub runs itself. */
 		connection?: Socket,
 	): Promise<TellAnswer> {
 		return this.#service.run(
 			command,
 			await this.caller({
-				origin,
-				machine,
+				...from,
 				as,
-				gone,
+				asker,
 				connection: callerDecides(command) ? connection : undefined,
 			}),
 		);
+	}
+
+	/**
+	 * The task of whoever asks, for a refusal to name. A caller that is itself
+	 * refused, or cannot be read, has none here: the refusal it is for is said
+	 * all the same.
+	 */
+	async taskOf(
+		from: AskedFrom,
+		connection: Socket | undefined,
+	): Promise<TaskId | undefined> {
+		try {
+			return this.#service.taskOf(
+				await this.caller({ ...from, asker: undefined, connection }),
+			);
+		} catch (error: unknown) {
+			console.log(
+				`[devhub] tell: no task is named in the refusal: ${failureText(error)}`,
+			);
+			return undefined;
+		}
 	}
 
 	/** `command` for a caller settled already (`caller`). */
@@ -91,18 +115,18 @@ export class CliTell implements Pick<ControlHandlers, "tell"> {
 	 * Who asks: what the request says, held to the road it came by, and with
 	 * `connection` as its process shows (`#provenCaller`).
 	 */
-	async caller(asked: {
-		readonly origin: string | undefined;
-		readonly machine: MachineId;
-		readonly as?: string | undefined;
-		readonly gone: AbortSignal | undefined;
-		readonly connection: Socket | undefined;
-	}): Promise<TellCaller> {
-		const { origin, machine, as, gone, connection } = asked;
-		checkOrigin(origin, machine, this.#ports.model());
+	async caller(
+		asked: AskedFrom & {
+			readonly as?: string | undefined;
+			readonly asker: AskingCommand | undefined;
+			readonly connection: Socket | undefined;
+		},
+	): Promise<TellCaller> {
+		const { as, asker, connection } = asked;
+		checkOrigin(asked, this.#ports.model());
 		const claimed: TellCaller = {
-			...tellCaller(origin, machine, as),
-			...(gone === undefined ? {} : { gone }),
+			...tellCaller(asked, as),
+			...(asker === undefined ? {} : { asker }),
 		};
 		return connection === undefined
 			? claimed
@@ -121,7 +145,10 @@ export class CliTell implements Pick<ControlHandlers, "tell"> {
 			return settledCaller(claimed, { kind: "elsewhere" }, () => undefined);
 		const connected = await whoConnected(connection, {
 			devhub: cliBinaryPath(),
-			ptys: async () => this.#ports.services.terminals.localPtys(),
+			ptys: async () => {
+				await this.#ports.panes.usersKnown();
+				return this.#ports.services.terminals.localPtys();
+			},
 			ownSsh: () => OWN_SSH.now(),
 			// An Agent that is gone holds no grant and does nothing: the
 			// terminal it left is the person's.

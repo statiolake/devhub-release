@@ -29,7 +29,7 @@ import { HostGaveUp } from "./reading.js";
 const LOST_ATTEMPTS = 60;
 /**
  * … or for this long, over at least `LOST_MIN_ATTEMPTS` (a read the machine
- * does not answer takes 20 seconds an attempt), so that one failure after a
+ * does not answer takes `HOST_READ_TIMEOUT_MS` an attempt), so that one failure after a
  * gap with no attempts (a Mac asleep) is not taken for five minutes of them.
  */
 const LOST_FOR_MS = 5 * 60_000;

@@ -5,6 +5,7 @@
  * elsewhere, another profile, a file it links to, its CLI's defaults.
  */
 
+import { type AgentId } from "../../model/ids.js";
 import type { AppModel } from "../../model/appModel.js";
 import { cliDefaultsOf, isCliName } from "../../model/cliDefaults.js";
 import { Refusal } from "../../model/refusal.js";
@@ -78,6 +79,11 @@ export function conversationAnswers(
 		billing,
 		directTalk,
 	} = parts;
+	/** The CLI agent `agentId` runs, where it is one with defaults of DevHub's (`[agents.<cli>]`). */
+	const cliOf = (agentId: AgentId) => {
+		const kind = model().agent(agentId)?.profile.kind;
+		return kind !== undefined && isCliName(kind) ? kind : undefined;
+	};
 	return {
 		pageIpc: pageIpc(),
 		phoneIpc: phoneIpc(),
@@ -139,8 +145,8 @@ export function conversationAnswers(
 		openFile: (agentId, path, selection, over) =>
 			linkedFiles.openFromConversation(agentId, path, selection, over),
 		cliDefaults: (agentId) => {
-			const kind = model().agent(agentId)?.profile.kind;
-			if (kind === undefined || !isCliName(kind)) return undefined;
+			const kind = cliOf(agentId);
+			if (kind === undefined) return undefined;
 			const args = agentProfiles.argsOf(agentId);
 			return args === undefined
 				? undefined
@@ -148,8 +154,8 @@ export function conversationAnswers(
 		},
 		// A default is DevHub's: `[agents.<cli>]` in `settings.toml`.
 		setCliDefault: async (agentId, which, value) => {
-			const kind = model().agent(agentId)?.profile.kind;
-			if (kind === undefined || !isCliName(kind))
+			const kind = cliOf(agentId);
+			if (kind === undefined)
 				throw new Refusal(
 					"DevHub から既定を設定できるのは Claude Code か Codex のエージェントだけです",
 				);

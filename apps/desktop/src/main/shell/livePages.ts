@@ -73,18 +73,18 @@ export function liveWorkspaces(
 }
 
 /**
- * The Workspaces whose Editor page is wanted: the one whose Editor is on
- * screen, each that has a page and is live (the Workspace on screen is given
+ * The Workspaces whose Editor page is wanted: the one whose tree on screen
+ * has an Editor window in any tab, each that has a page and is live (the Workspace on screen is given
  * its first one ahead: `PagePublication`), and each the tree waits on (`EditorHost.asking`). A page
  * not wanted is flushed and then discarded (`PagePublication.followPages`).
  */
 export function editorPagesWanted(
 	live: ReadonlySet<WorkspaceId>,
 	pages: ReadonlySet<WorkspaceId>,
-	editorOnScreen: ReadonlySet<WorkspaceId>,
+	editorInTree: ReadonlySet<WorkspaceId>,
 	asking: ReadonlySet<WorkspaceId>,
 ): ReadonlySet<WorkspaceId> {
-	const wanted = new Set([...editorOnScreen, ...asking]);
+	const wanted = new Set([...editorInTree, ...asking]);
 	for (const id of pages) if (live.has(id)) wanted.add(id);
 	return wanted;
 }

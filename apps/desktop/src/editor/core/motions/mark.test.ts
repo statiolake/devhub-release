@@ -60,7 +60,7 @@ describe("special marks", () => {
   it("`[ `] and `. follow the last change", () => {
     vim("|abc\ndef").keys("ixyz<Esc>j0`.").is("xy|zabc\ndef");
     vim("|abc\ndef").keys("ixyz<Esc>j0`[").is("|xyzabc\ndef");
-    vim("|abc\ndef").keys("ixyz<Esc>j0`]").is("xy|zabc\ndef");
+    vim("|abc\ndef").keys("ixyz<Esc>j0`]").is("xyz|abc\ndef");
     vim("a|bc\ndef").keys("xj0`.").is("a|c\ndef");
     vim("a|bcd\nef").keys("dwj`[").is("a|\nef".replace("a|", "|a"));
   });
@@ -143,9 +143,9 @@ describe("a file mark in another buffer", () => {
     const v = vim("a|b\ncd", { session: s });
     v.services?.state.set(fileMarks, 1, markIn2);
     v.keys("d`A").is("a|b\ncd");
-    expect(v.engine.message?.text).toBe("E20: マークが設定されていません");
+    expect(v.engine.message?.text).toBe("マークが設定されていません");
     v.keys("v`A");
-    expect(v.engine.message?.text).toBe("E20: マークが設定されていません");
+    expect(v.engine.message?.text).toBe("マークが設定されていません");
     expect(currentBuffer(s.state).number).toBe(1);
   });
 

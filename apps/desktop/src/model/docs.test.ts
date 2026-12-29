@@ -5,6 +5,7 @@
  * scope, grant or command than the code has.
  */
 
+import { STATE_FILE } from "./stateFile.js";
 import { posix } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -53,7 +54,7 @@ import {
   USER_DATA_FILES,
 } from "../main/storage/recordFiles.js";
 import { UNSENT_FILE, UNSENT_PICTURES } from "../main/drafts/drafts.js";
-import { OWNER_FILE } from "../main/terminal/owner.js";
+import { OWNER_FILE, OWNER_MACHINE_FILE } from "../main/terminal/owner.js";
 
 describe("a manifest in docs/extensions.md", () => {
   const section = under("docs/extensions.md", "### What an extension is").split(
@@ -123,11 +124,21 @@ describe("the documents' tables", () => {
       ].toSorted(),
     );
     expect(plain(true)).toEqual(
-      [...Object.values(USER_DATA_FILES), OWNER_FILE].toSorted(),
+      [
+        ...Object.values(USER_DATA_FILES),
+        OWNER_FILE,
+        OWNER_MACHINE_FILE,
+      ].toSorted(),
     );
     expect(new Set(said.flatMap(({ name }) => within(name) ?? []))).toEqual(
       new Set(folders),
     );
+  });
+
+  it("say why the state itself is not among them (docs/state-files.md)", () => {
+    expect(
+      under("docs/state-files.md", "## Which file is written when"),
+    ).toContain(`- \`${STATE_FILE}\` (`);
   });
 
   it("name every trigger of an action, its variables and what ships for it (README.md)", () => {
@@ -144,7 +155,7 @@ describe("the documents' tables", () => {
         [trigger],
         ACTION_VARIABLES[trigger],
         BUILT_IN_ACTIONS.filter((one) => one.trigger === trigger)
-          .map((one) => one.displayName)
+          .map((one) => one.display_name)
           .join(", "),
       ]),
     );
@@ -290,6 +301,7 @@ const ELSEWHERE: Readonly<Record<string, readonly string[]>> = {
     "ROW_DATA_HYPERLINK",
     "SCM_RIGHTS",
     "TASK_VM_INFO",
+    "UV_INDEX_URL",
   ],
 };
 

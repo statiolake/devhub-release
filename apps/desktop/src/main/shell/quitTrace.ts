@@ -1,15 +1,12 @@
 /**
  * Every way DevHub's main process can end, said in the log before it happens.
  *
- * DevHub once closed itself 24 seconds after every launch on a person's Mac,
- * exit status 0, no crash report, and nothing in `devhub-main.log` between the
- * last workbench line and the extension hosts exiting. Nothing said *why*,
- * because nothing on the way out said anything: `app.quit()` has a dozen
- * callers (the menu, the coordinator's `detach`, VS Code's lifecycle service
- * on behalf of a workbench, the updater, a restart) and the one `before-quit`
- * handler they all end in was silent. And one way out has no caller at all:
- * Electron answers SIGHUP, SIGINT and SIGTERM by quitting the application
- * gracefully, and a graceful quit is an exit status of 0.
+ * A quit leaves exit status 0 and no crash report, so the log is the only
+ * place that can say *why*. `app.quit()` has several callers (the menu, the
+ * coordinator's `detach`, the updater, a restart), and the one `before-quit`
+ * handler they all end in cannot tell them apart. And one way out has no caller
+ * at all: Electron answers SIGHUP, SIGINT and SIGTERM by quitting the
+ * application gracefully, and a graceful quit is an exit status of 0.
  *
  * So, installed first thing in the main process (`shimEntry.ts`):
  *

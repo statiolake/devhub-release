@@ -25,6 +25,7 @@ import type {
 	ToolProgram,
 	RunnableProgram,
 } from "./runtime.js";
+import { STAGED_FOLDER } from "./stagedFolder.js";
 import {
 	toolBinaryPath,
 	toolVersionArgument,
@@ -271,15 +272,8 @@ export class DeliveredTools {
 				{ cause: failure },
 			);
 		}
-		const staging = `${directory}.unpacking`;
 		if (tarball.format === "binary") {
-			await this.#installBinary(
-				tool,
-				version,
-				tarball.bytes,
-				staging,
-				directory,
-			);
+			await this.#installBinary(tool, version, tarball.bytes, directory);
 			const written = await silence();
 			if (written !== undefined) {
 				throw new Refusal(
@@ -298,34 +292,21 @@ export class DeliveredTools {
 		// "installed" if the connection dropped in the middle.
 		const unpack = await this.#machine.sh(
 			[
-				"staging=$1; directory=$2; top=$3; parent=$4",
-				'rm -rf -- "$staging" "$directory"',
-				'mkdir -p -- "$staging" || exit 1',
-				'tar xzf - -C "$staging" || exit 1',
-				'[ -d "$staging/$top" ] || { echo "no $top in the tarball" >&2; exit 1; }',
-				'mkdir -p -- "$parent" || exit 1',
-				'mv -- "$staging/$top" "$directory" || exit 1',
-				'exec rm -rf -- "$staging"',
+				"directory=$1; top=$2",
+				STAGED_FOLDER,
+				'tar xzf - -C "$staging" || give_up',
+				'[ -d "$staging/$top" ] || give_up "no $top in the tarball"',
+				'placed "$staging/$top"',
 			].join("\n"),
 			// Node's tarball is ~58 MB: more than a probe's time over a slow link.
 			{
-				args: [
-					staging,
-					directory,
-					tarball.topLevelDirectory,
-					posix.dirname(directory),
-				],
+				args: [directory, tarball.topLevelDirectory],
 				stdin: tarball.bytes,
 				timeoutMs: TOOL_INSTALL_TIMEOUT_MS,
 			},
 		);
 		if (unpack.code !== 0) {
-			const said = programWhy(unpack.stderr);
-			throw new Refusal(
-				`DevHub could not unpack ${tool} ${version} into ${directory} ` +
-					`on ${this.#machine.name().name}: ${said}`,
-				this.#couldNotPut(tool, directory, said),
-			);
+			throw this.#couldNotPut("unpack", tool, version, directory, unpack);
 		}
 		const afterUnpack = await silence();
 		if (afterUnpack !== undefined) {
@@ -350,47 +331,51 @@ export class DeliveredTools {
 		return `${this.#machine.name().shown}（${target}）に入れた DevHub の ${tool} が動きません（${said}）。${program} をマシンで実行できるか確かめてください（noexec でマウントされたホームフォルダでは動きません）。`;
 	}
 
-	/** To the person: `tool` could not be written on this machine. */
-	#couldNotPut(tool: HostTool, directory: string, said: string): string {
-		return `${this.#machine.name().shown} に DevHub の ${tool} を入れられませんでした（${said}）。${directory} に書き込めることと空き容量を確かめてから、もう一度試してください。`;
+	/** `tool` could not be put on this machine: what the machine said as DevHub tried to `act`. */
+	#couldNotPut(
+		act: "unpack" | "write",
+		tool: HostTool,
+		version: string,
+		directory: string,
+		{ stderr }: { readonly stderr: Parameters<typeof programWhy>[0] },
+	): Refusal {
+		const said = programWhy(stderr);
+		return new Refusal(
+			`DevHub could not ${act} ${tool} ${version} into ${directory} ` +
+				`on ${this.#machine.name().name}: ${said}`,
+			`${this.#machine.name().shown} に DevHub の ${tool} を入れられませんでした（${said}）。${directory} に書き込めることと空き容量を確かめてから、もう一度試してください。`,
+		);
 	}
 
 	/**
 	 * A tool that is one static file (the app's own `devhub`): written to
 	 * `bin/<tool>` from a stream on stdin, through the same staging directory
-	 * and rename as an unpack, so a dropped connection never leaves half a
-	 * binary behind the name that means "installed".
+	 * and rename as an unpack (`stagedFolder.ts`), so a dropped connection
+	 * never leaves half a binary behind the name that means "installed".
 	 */
 	async #installBinary(
 		tool: HostTool,
 		version: string,
 		bytes: Uint8Array,
-		staging: string,
 		directory: string,
 	): Promise<void> {
 		const written = await this.#machine.sh(
 			[
-				"staging=$1; directory=$2; binary=$1/bin/$3; parent=$4",
-				'rm -rf -- "$staging" "$directory"',
-				'mkdir -p -- "$staging/bin" || exit 1',
-				'cat > "$binary" || exit 1',
-				'chmod 755 "$binary" || exit 1',
-				'mkdir -p -- "$parent" || exit 1',
-				'exec mv -- "$staging" "$directory"',
+				"directory=$1; tool=$2; bytes=$3",
+				STAGED_FOLDER,
+				'mkdir -- "$staging/bin" || give_up',
+				'whole "$staging/bin/$tool" "$bytes"',
+				'chmod 755 "$staging/bin/$tool" || give_up',
+				'placed "$staging"',
 			].join("\n"),
 			{
-				args: [staging, directory, tool, posix.dirname(directory)],
+				args: [directory, tool, String(bytes.byteLength)],
 				stdin: bytes,
 				timeoutMs: TOOL_INSTALL_TIMEOUT_MS,
 			},
 		);
 		if (written.code !== 0) {
-			const said = programWhy(written.stderr);
-			throw new Refusal(
-				`DevHub could not write ${tool} ${version} into ${directory} ` +
-					`on ${this.#machine.name().name}: ${said}`,
-				this.#couldNotPut(tool, directory, said),
-			);
+			throw this.#couldNotPut("write", tool, version, directory, written);
 		}
 	}
 }

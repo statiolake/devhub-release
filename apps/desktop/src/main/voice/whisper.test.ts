@@ -1,3 +1,5 @@
+import { hushed } from "../../model/console.testKit.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 /**
  * The bundled recogniser, as main runs it (`whisper.ts`) and answers the
  * pages about it (`voiceIpc.ts`).
@@ -241,22 +243,22 @@ describe("the Agents page's requests", () => {
 	) {
 		const heard = heardIpc();
 		const sent: unknown[][] = [];
-		const page = {
+		const page = fakeOf<Electron.WebContents>("WebContents", {
 			send: (...args: unknown[]) => void sent.push(args),
 			isDestroyed: () => false,
 			on: () => undefined,
 			once: () => undefined,
-		};
+		});
 		const toldSettings: unknown[] = [];
-		const settings = {
+		const settings = fakeOf<Electron.WebContents>("WebContents", {
 			send: (_channel: string, value: unknown) => void toldSettings.push(value),
 			isDestroyed: () => false,
 			on: () => undefined,
 			once: () => undefined,
-		};
+		});
 		registerVoiceIpc({
 			pageIpc: heard.ipc,
-			page: () => page as never,
+			page: () => page,
 			programs:
 				options.installed === false
 					? undefined
@@ -269,7 +271,7 @@ describe("the Agents page's requests", () => {
 				enabled: options.enabled ?? true,
 				ready: options.ready ?? true,
 			}),
-			settingsPage: () => settings as never,
+			settingsPage: () => settings,
 			microphone: {
 				status: () => options.status ?? "not-determined",
 				ask: options.ask ?? (() => Promise.resolve(true)),
@@ -300,7 +302,7 @@ describe("the Agents page's requests", () => {
 
 	it("answers no other page", async () => {
 		const { ask, heard } = register();
-		const warned = vi.spyOn(console, "warn").mockReturnValue();
+		const warned = hushed("warn");
 		await expect(ask({}, VOICE_CALLS.warm.channel)).rejects.toThrow(
 			"DevHub のウインドウからだけ",
 		);
@@ -309,7 +311,6 @@ describe("the Agents page's requests", () => {
 			heard.tell({}, VOICE_CALLS.audio, 1, new Uint8Array(2)),
 		).toBeUndefined();
 		expect(warned).toHaveBeenCalledTimes(1);
-		warned.mockRestore();
 	});
 
 	it("answers a warm-up once the recogniser can take audio, or why it cannot", async () => {

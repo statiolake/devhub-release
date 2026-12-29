@@ -50,10 +50,10 @@ describe("withCommandAsks", () => {
       ["ssh"],
     );
     expect(once).toEqual([
-      "--effort",
-      "high",
       "--settings",
       '{"language":"ja","permissions":{"ask":["Bash(ssh *)"]}}',
+      "--effort",
+      "high",
     ]);
     expect(withCommandAsks(once, ["ssh"])).toEqual(once);
   });

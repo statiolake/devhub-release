@@ -14,6 +14,8 @@ import { notThereDetail } from "./fileGone.js";
 /** This Mac's disk, as a runtime sees it. */
 const disk = {
 	names: { host: "this Mac" },
+	realpath: (path: string) => Promise.resolve(path),
+	linkAt: () => Promise.resolve(undefined),
 	stat: (path: string): Promise<FileKind> => {
 		try {
 			return Promise.resolve(
@@ -70,7 +72,7 @@ describe("why a linked file is not there", () => {
 	it("looks for it from `/` for a Workspace on `/`, never by a relative path", async () => {
 		const asked: string[] = [];
 		const machine = {
-			names: disk.names,
+			...disk,
 			stat: (path: string): Promise<FileKind> => {
 				asked.push(path);
 				if (path === "/app/src") return Promise.resolve("directory");

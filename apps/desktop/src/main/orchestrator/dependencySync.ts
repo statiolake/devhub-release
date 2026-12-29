@@ -1,15 +1,17 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
+import { type SyncTrouble, conditionOn } from "../../model/condition.js";
 import { controllingIssue } from "../../model/cardTree.js";
 import { taskMark } from "../../model/orchestrationIds.js";
 import {
-	gitHubItemKey,
-	isItemOpen,
+	type GitHubItemId,
 	type KnownItem,
+	itemId,
+	itemOfId,
 } from "../../model/github.js";
 import { reasonOf } from "../../model/failure.js";
 import {
 	pairKey,
 	planDependencySync,
-	type GitHubBlocker,
 	type IssuePair,
 } from "../../model/issueDependencies.js";
 import { refWords, taskRef, type PlanEdge } from "../../model/plan.js";
@@ -20,7 +22,7 @@ import {
 	type Row,
 } from "../../model/row.js";
 import { NetworkWatch } from "./networkWatch.js";
-import { parseSubject, subjectKey } from "../../model/subject.js";
+import { DEVHUB_SUBJECT } from "../../model/subject.js";
 import type { TaskStore } from "./taskStore.js";
 import { OrchestratorModeControl } from "./mode.js";
 import { injected } from "../../model/injectedTexts.js";
@@ -28,7 +30,7 @@ import type { Reason } from "../../model/refusal.js";
 import { because } from "../../model/notice.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import { SWEEP_INTERVAL_MS } from "../../model/passTimes.js";
-import { type TaskCards } from "./taskCards.js";
+import type { TaskCards } from "./taskCards.js";
 import type { OwnFailures } from "./ownFailures.js";
 import type { Ledger } from "./ledger.js";
 import type { LeaderLines } from "./leaderLines.js";
@@ -37,7 +39,6 @@ import { HOUR_MS } from "../../model/clock.js";
 import type { BlockedByWrite } from "./githubWrites.js";
 
 /** The marks of the `dependency_sync` row of GitHub refusing the blockers' field. */
-const BLOCKED_BY_REFUSED = "blockedBy refused";
 
 /** The most "blocked by" changes one sync writes to GitHub; the rest wait. */
 export const SYNC_WRITES = 10;
@@ -48,7 +49,12 @@ export const SYNC_RETRY_MS = HOUR_MS;
 /** The longest the readings of an Issue we wrote are set aside, waiting for the write to show. */
 export const WRITE_SETTLE_MS = 30 * 60_000;
 
-export interface DependencySyncPorts {
+/** A "blocked by" the sync writes to GitHub, or takes off there. */
+interface SyncWrite extends Pick<BlockedByWrite, "kind"> {
+	readonly pair: IssuePair;
+}
+
+export interface DependencySyncPorts extends Pick<OrchestratorLoop, "now"> {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
@@ -71,7 +77,6 @@ export interface DependencySyncPorts {
 	readonly ownFailures: OwnFailures;
 	readonly ledger: Pick<Ledger, "reconcile">;
 	readonly lines: Pick<LeaderLines, "say">;
-	readonly now: () => number;
 }
 
 /** The plan's task dependencies and GitHub's "blocked by" kept as one graph. */
@@ -85,12 +90,15 @@ export class DependencySync {
 	 * not read as GitHub having changed it back.
 	 */
 	readonly #settling = new Map<
-		string,
-		{ readonly expect: Map<string, boolean>; until: number }
+		GitHubItemId,
+		{ readonly expect: Map<GitHubItemId, boolean>; until: number }
 	>();
 
 	/** A write to GitHub is out: no second one meanwhile. */
 	#syncWriting = false;
+
+	/** The refused writes said and standing, by `refusedKey`. */
+	readonly #refusedSaid = new Map<string, IssuePair>();
 
 	/** A pair GitHub refused, not tried again before then (epoch ms). */
 	readonly #syncRefused = new Map<string, number>();
@@ -114,30 +122,28 @@ export class DependencySync {
 	sync(items: readonly KnownItem[] | undefined): void {
 		const refused = this.ports.host.blockedByProblem();
 		const said: Finding[] =
-			refused === undefined ? [] : [syncCondition(BLOCKED_BY_REFUSED, refused)];
+			refused === undefined
+				? []
+				: [syncCondition({ kind: "refused" }, refused)];
 		// Not read: only the field's problem is known.
 		if (items === undefined) {
-			this.#sayOfSync(said, (one) => one.marks !== BLOCKED_BY_REFUSED);
+			this.#sayOfSync(
+				said,
+				(one) => one.kind === "dependency_sync" && one.marks.kind !== "refused",
+			);
 			return;
 		}
 		const store = this.ports.store;
 		const open = store.tasks();
-		const facts = new Map<string, KnownItem>();
+		const facts = new Map<GitHubItemId, KnownItem>();
 		for (const one of items) {
-			facts.set(gitHubItemKey(one), one);
+			facts.set(itemId(one), one);
 		}
-		const github = new Map<string, readonly GitHubBlocker[]>();
+		const github = new Map<GitHubItemId, NonNullable<KnownItem["blockedBy"]>>();
 		for (const [key, one] of facts)
 			if (one.kind === "issue" && one.blockedBy !== undefined)
-				github.set(
-					key,
-					one.blockedBy.map((blocker) => ({
-						key: gitHubItemKey(blocker),
-						open: isItemOpen(blocker.state),
-						title: blocker.title,
-					})),
-				);
-		const settling = new Set<string>();
+				github.set(key, one.blockedBy);
+		const settling = new Set<GitHubItemId>();
 		for (const [key, one] of this.#settling) {
 			const blockers = github.get(key);
 			if (blockers === undefined) {
@@ -146,16 +152,13 @@ export class DependencySync {
 			}
 			const shown = [...one.expect].every(
 				([blocker, present]) =>
-					blockers.some((each) => each.key === blocker) === present,
+					blockers.some((each) => itemId(each) === blocker) === present,
 			);
 			if (shown || one.until <= this.ports.now()) this.#settling.delete(key);
 			else settling.add(key);
 		}
 		const plan = planDependencySync({
-			tasks: open.map((one) => {
-				const issue = controllingIssue(one);
-				return issue === undefined ? { id: one.id } : { id: one.id, issue };
-			}),
+			tasks: open,
 			edges: store.edges(),
 			github,
 			synced: store.issueDependencies(),
@@ -165,7 +168,7 @@ export class DependencySync {
 		// a write of ours to show, was not judged: what stands of it stays. One
 		// not given at all is blocked by nothing.
 		const linked = new Set(open.flatMap((one) => controllingIssue(one) ?? []));
-		const unjudged = (blocked: string) =>
+		const unjudged = (blocked: GitHubItemId) =>
 			linked.has(blocked) &&
 			(settling.has(blocked) ||
 				(facts.get(blocked)?.kind === "issue" && !github.has(blocked)));
@@ -192,11 +195,13 @@ export class DependencySync {
 			this.#syncWriting || this.ports.network.away
 				? []
 				: writes
-						.map(({ kind, pair }) => ({
-							kind,
-							pair,
-							write: { kind, blocked: pair.blocked, blocker: pair.blocker },
-						}))
+						.flatMap(({ kind, pair }) => {
+							const blocked = itemOfId(pair.blocked);
+							const blocker = itemOfId(pair.blocker);
+							return blocked === undefined || blocker === undefined
+								? []
+								: [{ kind, pair, write: { kind, blocked, blocker } }];
+						})
 						.slice(0, SYNC_WRITES);
 		// The provenance as it stands until GitHub says a write went: an add
 		// not written is not on both sides; a removal not written still is.
@@ -211,13 +216,14 @@ export class DependencySync {
 			return task === undefined ? undefined : controllingIssue(task);
 		};
 		const dropped = new Set<string>();
-		for (const blocker of plan.untrackedBlockers) {
-			const after = String(blocker.before);
+		for (const untracked of plan.untrackedBlockers) {
+			const { blocker, before } = untracked;
+			const after = String(before);
 			said.push(
 				syncCondition(
-					`untracked blocker ${blocker.issue} ${taskMark(blocker.before)}`,
-					`未追跡の Issue ${blocker.issue} が ${taskMark(blocker.before)} をブロックしています。task new --title "<題>" --before ${after} --issue ${blocker.issue} で追跡してください`,
-					issueOf(taskRef(blocker.before)),
+					untracked,
+					`未追跡の Issue ${blocker} が ${taskMark(before)} をブロックしています。task new --title "<題>" --before ${after} --issue ${blocker} で追跡してください`,
+					issueOf(taskRef(before)),
 				),
 			);
 		}
@@ -239,7 +245,9 @@ export class DependencySync {
 						const pair = pairOf(edge);
 						if (pair !== undefined) dropped.add(pairKey(pair));
 						const line = `GitHub の blocked-by (${refWords(edge.from)} が ${refWords(edge.to)} をブロック) は計画で循環になる (${cycle.join(" → ")}) ので取り込んでいない`;
-						said.push(syncCondition(line, line, pair?.blocked));
+						said.push(
+							syncCondition({ kind: "cycle", line }, line, pair?.blocked),
+						);
 						continue;
 					}
 					store.editEdges({ add: [edge], remove: [] }, now);
@@ -250,8 +258,8 @@ export class DependencySync {
 			});
 		else store.setIssueDependencies(synced);
 		this.#sayOfSync(said, (one) => {
-			const subject = parseSubject(one.subject);
-			return subject?.kind === "item" && unjudged(subject.key);
+			const { subject } = one;
+			return subject.kind === "item" && unjudged(subject.key);
 		});
 		// A refused write stands while the pair still waits to be written, or
 		// its Issue was not judged: DevHub's own failure, not an event.
@@ -259,16 +267,16 @@ export class DependencySync {
 			...plan.writeAdd.map((pair) => refusedKey("add", pair)),
 			...plan.writeRemove.map((pair) => refusedKey("remove", pair)),
 		]);
-		for (const key of this.ports.ownFailures.keys(REFUSED)) {
-			const [blocked = ""] = key.slice(REFUSED.length).split(" ");
-			if (!waiting.has(key) && !unjudged(blocked))
+		for (const [key, pair] of this.#refusedSaid)
+			if (!waiting.has(key) && !unjudged(pair.blocked)) {
+				this.#refusedSaid.delete(key);
 				this.ports.ownFailures.failureOver(key);
-		}
+			}
 		if (sendable.length === 0) return;
 		this.#syncWriting = true;
 		for (const { kind, pair } of sendable) {
 			const one = this.#settling.get(pair.blocked) ?? {
-				expect: new Map<string, boolean>(),
+				expect: new Map<GitHubItemId, boolean>(),
 				until: now + WRITE_SETTLE_MS,
 			};
 			one.expect.set(pair.blocker, kind === "add");
@@ -305,15 +313,8 @@ export class DependencySync {
 
 	/** The provenance after GitHub answered the sync's writes. */
 	#afterSyncWrites(
-		went: readonly {
-			readonly kind: BlockedByWrite["kind"];
-			readonly pair: IssuePair;
-		}[],
-		failed: readonly {
-			readonly kind: BlockedByWrite["kind"];
-			readonly pair: IssuePair;
-			readonly reason: Reason;
-		}[],
+		went: readonly SyncWrite[],
+		failed: readonly (SyncWrite & { readonly reason: Reason })[],
 	): void {
 		const store = this.ports.store;
 		const now = this.ports.now();
@@ -340,6 +341,7 @@ export class DependencySync {
 			// The network's doing: written again by the passes, nothing to say.
 			if (excused) continue;
 			const key = refusedKey(kind, pair);
+			this.#refusedSaid.set(key, pair);
 			this.ports.ownFailures.failure(
 				key,
 				because(
@@ -396,25 +398,24 @@ export class DependencySync {
 
 /**
  * A thing the dependency sync could not take in, about the Issue whose
- * blockers say it (`blocked`, its key); without one, about DevHub.
+ * blockers say it (`blocked`); without one, about DevHub.
  */
-function syncCondition(marks: string, text: string, blocked?: string): Finding {
+function syncCondition(
+	marks: SyncTrouble,
+	text: string,
+	blocked?: GitHubItemId,
+): Finding {
 	return {
-		subject: subjectKey(
-			blocked === undefined
-				? { kind: "devhub" }
-				: { kind: "item", key: blocked },
+		...conditionOn(
+			blocked === undefined ? DEVHUB_SUBJECT : { kind: "item", key: blocked },
+			"dependency_sync",
+			marks,
 		),
-		kind: "dependency_sync",
-		marks,
 		text,
 	};
 }
 
-/** What the key of a write GitHub refused starts with (`refusedKey`); the blocked Issue is next. */
-const REFUSED = "sync_refused:";
-
 /** A pair GitHub refused to write: its failure's key (`OwnFailures.failure`). */
 function refusedKey(kind: BlockedByWrite["kind"], pair: IssuePair): string {
-	return `${REFUSED}${pair.blocked} ${kind} ${pair.blocker}`;
+	return `sync_refused:${pair.blocked} ${kind} ${pair.blocker}`;
 }

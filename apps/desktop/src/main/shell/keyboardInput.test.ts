@@ -683,13 +683,19 @@ describe("a pointer input as somebody doing something", () => {
 describe("a key input as somebody doing something", () => {
 	it("is a key pressed, Escape and a letter with Cmd held alike", () => {
 		for (const key of ["a", "Enter", "Escape", "ArrowDown", "Tab"])
-			expect(isKeyInteraction({ type: "keyDown", key })).toBe(true);
+			expect(isKeyInteraction({ type: "keyDown", key, code: "" })).toBe(true);
 	});
 
 	it("is not a modifier pressed alone, nor a release", () => {
 		for (const key of ["Meta", "Control", "Shift", "Alt", "CapsLock"])
-			expect(isKeyInteraction({ type: "keyDown", key })).toBe(false);
-		expect(isKeyInteraction({ type: "keyUp", key: "a" })).toBe(false);
+			expect(isKeyInteraction({ type: "keyDown", key, code: "" })).toBe(false);
+		// A Mac's input-source key, known by its place on the keyboard only.
+		expect(
+			isKeyInteraction({ type: "keyDown", key: "Unidentified", code: "Lang1" }),
+		).toBe(false);
+		expect(isKeyInteraction({ type: "keyUp", key: "a", code: "KeyA" })).toBe(
+			false,
+		);
 	});
 });
 

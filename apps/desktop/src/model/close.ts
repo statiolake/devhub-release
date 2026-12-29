@@ -18,10 +18,11 @@ export const DIAGNOSTIC_CODES = [
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 
 /** Why a Workspace's folder cannot be read. */
-export type RootUnreadable = Extract<
-  DiagnosticCode,
-  "root_missing" | "root_inaccessible"
->;
+export const ROOT_UNREADABLE = [
+  "root_missing",
+  "root_inaccessible",
+] as const satisfies readonly DiagnosticCode[];
+export type RootUnreadable = (typeof ROOT_UNREADABLE)[number];
 
 /**
  * The steps a close is made of, in the order they run.
@@ -79,10 +80,13 @@ export type Close =
   | { readonly kind: "running" }
   | ({ readonly kind: "failed" } & CloseFailure);
 
+/** A Workspace or an Agent, as far as whether it is being closed. */
+interface Closing {
+  readonly close: Pick<Close, "kind">;
+}
+
 /** Whether it is closing now: the close it was asked for runs. */
-export function isClosing(
-  it: { readonly close: Pick<Close, "kind"> } | undefined,
-): boolean {
+export function isClosing(it: Closing | undefined): boolean {
   return it?.close.kind === "running";
 }
 
@@ -90,9 +94,7 @@ export function isClosing(
  * Whether it is on its way out: its close runs, or failed and is to be asked
  * for again. An Agent so is given no work, and nothing is asked about it.
  */
-export function beingClosed(it: {
-  readonly close: Pick<Close, "kind">;
-}): boolean {
+export function beingClosed(it: Closing): boolean {
   return it.close.kind !== "idle";
 }
 

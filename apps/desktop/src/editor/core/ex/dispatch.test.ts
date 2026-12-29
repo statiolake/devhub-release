@@ -4,6 +4,7 @@
  * stand-ins that record what they were given.
  */
 
+import { coded } from "../../../model/vimErrors";
 import { describe, expect, it } from "vitest";
 import type { ExCommand } from "../context";
 import { defineEx } from "../registry";
@@ -67,7 +68,7 @@ function boom() {
     bar: true,
     run(ctx) {
       runs++;
-      if (runs >= 2) ctx.error("E999: boom");
+      if (runs >= 2) ctx.error(coded("E999", "boom"));
       else ctx.message(`ran ${String(runs)}`);
     },
   });
@@ -104,12 +105,13 @@ describe("ex ranges resolved", () => {
     const s = spy();
     const v = vim("a\n|b", { entries: [s.entry] }).keys(":3spy<CR>");
     expect(v.engine.message).toEqual({
-      text: "E16: 範囲が正しくありません",
+      text: "範囲が正しくありません",
+      code: "E16",
       error: true,
     });
     expect(v.engine.lastFailed).toBe(true);
     v.keys(":.-3spy<CR>");
-    expect(v.engine.message?.text).toBe("E16: 範囲が正しくありません");
+    expect(v.engine.message?.text).toBe("範囲が正しくありません");
     expect(s.seen).toHaveLength(0);
     v.keys(":99<CR>").is("a\n|b");
     v.keys(":0<CR>").is("|a\nb");
@@ -122,7 +124,8 @@ describe("ex ranges resolved", () => {
     expect(s.spans()).toEqual([[span(3, 4)]]);
     v.keys(":'b spy<CR>");
     expect(v.engine.message).toEqual({
-      text: "E20: マークが設定されていません",
+      text: "マークが設定されていません",
+      code: "E20",
       error: true,
     });
     v.keys("gg:'aspy<CR>");
@@ -142,7 +145,8 @@ describe("ex ranges resolved", () => {
     expect(s.spans()[5]).toEqual([span(2)]);
     v.keys(":/nope/spy<CR>");
     expect(v.engine.message).toEqual({
-      text: "E486: 見つかりません: nope",
+      text: "見つかりません: nope",
+      code: "E486",
       error: true,
     });
     const w = vim("|foo\nbar", {
@@ -151,12 +155,12 @@ describe("ex ranges resolved", () => {
     });
     w.keys(":/foo/spy<CR>");
     expect(w.engine.message?.text).toBe(
-      "E385: 末尾まで検索しましたが見つかりません: foo",
+      "末尾まで検索しましたが見つかりません: foo",
     );
     expect(
       vim("|a", { entries: [s.entry] }).keys(":\\/spy<CR>").engine.message
         ?.text,
-    ).toBe("E35: 以前の検索パターンがありません");
+    ).toBe("以前の検索パターンがありません");
   });
 
   it("a count after the name: from the range's last line, or each cursor's", () => {
@@ -196,12 +200,13 @@ describe("the ex line", () => {
     const v = vim("|a\nb", { entries: [mark] });
     v.keys(":mark|frob|2mark<CR>").is("|a!\nb");
     expect(v.engine.message).toEqual({
-      text: "E492: frob というコマンドはありません",
+      text: "frob というコマンドはありません",
+      code: "E492",
       error: true,
     });
     expect(v.engine.lastFailed).toBe(true);
     v.keys(":mark|9mark|2mark<CR>").is("|a!!\nb");
-    expect(v.engine.message?.text).toBe("E16: 範囲が正しくありません");
+    expect(v.engine.message?.text).toBe("範囲が正しくありません");
   });
 
   it("an empty line runs nothing and does not fail", () => {
@@ -253,8 +258,8 @@ describe(": in visual mode", () => {
     const v = vim("|a\nb\nc\nd\ne", { entries: [mark] });
     v.keys("qaVj:mark<CR>q");
     expect(v.register("a")?.values).toEqual([["Vj:mark<CR>"]]);
-    v.is("a!\n|b!\nc\nd\ne");
-    v.keys("j@a").is("a!\nb!\nc!\n|d!\ne");
+    v.is("|a!\nb!\nc\nd\ne");
+    v.keys("2j@a").is("a!\nb!\n|c!\nd!\ne");
     // a line whose start was deleted is typed again whole
     const w = vim("|a\nb\nc", { entries: [mark] });
     w.keys("qb3:<C-u>2mark<CR>q");
@@ -286,7 +291,7 @@ describe('":, the history and @:', () => {
     v.keys("3@:");
     expect(b.runs()).toBe(2);
     expect(v.engine.lastFailed).toBe(true);
-    expect(v.engine.message?.text).toBe("E999: boom");
+    expect(v.engine.message?.text).toBe("boom");
   });
 
   it("the : history is the window's, the lines typed in the command line; / ? read the search history", () => {
@@ -319,7 +324,7 @@ describe('":, the history and @:', () => {
     // `@:` runs it again as it ran: DevHub's, not E492.
     v.keys("@:");
     expect(ran).toEqual(["new_workspace", "new_workspace"]);
-    expect(v.engine.message?.text ?? "").not.toMatch(/E492/u);
+    expect(v.engine.message?.code).not.toBe("E492");
     // The Editor's own lines stay the Editor's.
     v.keys(":mark<CR>").is("|a!");
   });

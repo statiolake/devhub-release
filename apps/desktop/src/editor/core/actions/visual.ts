@@ -32,23 +32,28 @@ import { graphemeAtColumn } from "../text";
 import { clamp } from "../../../model/clamp";
 import { graphemes } from "../../../model/graphemes";
 import { lineWithin } from "../buffer";
-import { isVisual, order, type VisualMode, type CursorSet } from "../types";
+import {
+  isVisual,
+  order,
+  type VisualMode,
+  type CursorSet,
+  type CursorPlace,
+  type CursorPlaces,
+  primaryOf,
+} from "../types";
 import type { ChangeContext, Pos, AfterChange } from "../context";
 import { clampPos } from "../cursors";
 import { defineAction, defineHook, defineState } from "../registry";
 
-interface VisualSelection {
-  readonly anchor: Pos;
-  readonly head: Pos;
+interface VisualSelection extends CursorPlace {
   /** The selection went to the line ends (`$` in a block). */
   readonly eol: boolean;
 }
 
 /** The last visual selection, as `gv` and the marks `'<` `'>` read it. */
-export interface SavedVisual {
+export interface SavedVisual extends CursorPlaces {
   readonly mode: VisualMode;
-  readonly selections: readonly VisualSelection[];
-  readonly primary: number;
+  readonly cursors: readonly VisualSelection[];
 }
 
 export const lastVisual = defineState<SavedVisual | undefined>({
@@ -75,7 +80,7 @@ function savedOf(mode: VisualMode, cursors: CursorSet): SavedVisual {
   return {
     mode,
     primary: cursors.primary,
-    selections: cursors.cursors.map((c) => ({
+    cursors: cursors.cursors.map((c) => ({
       anchor: c.anchor,
       head: c.head,
       eol: c.wantX === "eol",
@@ -143,7 +148,7 @@ function counted(
         }
       : { mode: key, head: along(count) };
   }
-  const sel = last.selections[last.primary];
+  const sel = primaryOf(last);
   const [start, end] = order(sel.anchor, sel.head);
   const lines = end.lineNumber - start.lineNumber + 1;
   const lineAfter = lineWithin(ctx.buffer, from.lineNumber + lines * count - 1);
@@ -269,7 +274,7 @@ export const reselectVisual = defineAction({
     }
     const fit = (p: Pos) => clampPos(ctx.buffer, p, last.mode);
     ctx.placeCursors(
-      last.selections.map((s) => ({
+      last.cursors.map((s) => ({
         anchor: fit(s.anchor),
         head: fit(s.head),
         ...(s.eol ? { wantX: "eol" as const } : {}),

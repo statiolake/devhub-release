@@ -1,4 +1,8 @@
-import { type ItemState, parseGitHubItemUrl } from "../../model/github.js";
+import {
+	type ItemState,
+	parseGitHubItemUrl,
+	linkId,
+} from "../../model/github.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GitHubItemKeeper, type ItemAsker } from "./githubItemKeeper.js";
 
@@ -35,7 +39,7 @@ describe("what one asker learns", () => {
 			said: summary("merged"),
 			at: 10,
 		});
-		expect(rowsHeard).toHaveBeenCalledExactlyOnceWith(new Set([URL]));
+		expect(rowsHeard).toHaveBeenCalledExactlyOnceWith(new Set([linkId(URL)]));
 		expect(tasksHeard).not.toHaveBeenCalled();
 	});
 

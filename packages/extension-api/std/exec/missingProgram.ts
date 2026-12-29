@@ -13,6 +13,13 @@ export type ProgramLookup =
   | { readonly kind: "path"; readonly directories: readonly string[] }
   | { readonly kind: "explicit"; readonly path: string };
 
+/** A program looked for and not there. */
+export interface NotFoundProgram {
+  /** The configured value, verbatim: a command name or a path. */
+  readonly configured: string;
+  readonly lookup: ProgramLookup;
+}
+
 /** The directories searched that a message names, and how many more there were. */
 export function searchedDirectories(directories: readonly string[]): {
   readonly shown: readonly string[];
@@ -24,7 +31,7 @@ export function searchedDirectories(directories: readonly string[]): {
 
 /** `where`: the place searched, as it follows the program's name (`" on <host>"`); empty on the machine DevHub runs on. */
 export function programMissing(
-  missing: { readonly configured: string; readonly lookup: ProgramLookup },
+  missing: NotFoundProgram,
   where: string,
 ): string {
   const { configured, lookup } = missing;

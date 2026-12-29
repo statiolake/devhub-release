@@ -14,10 +14,11 @@
  * themselves are the controller's, outside React.
  */
 
+import { SERVERS_GIVE } from "../../model/languageServerStanding";
 import { grouped } from "../../model/amounts";
 import { SeverityMark } from "../../shell/components/SeverityMark";
 import { UNSAVED_LABEL } from "./picker/Picker";
-import { UNTRUSTED_WORD } from "../../model/trust";
+import { UNTRUSTED_WORD, TRUST_HEADING } from "../../model/trust";
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import {
   registerStatus,
@@ -29,17 +30,19 @@ import { diagnostics as listDiagnostics } from "../core/ex/commands/diagnostics"
 import { ADD_SERVER, SERVER_INFO } from "../core/languageFeatures";
 import { placeWords } from "../core/search";
 import type { EditorController } from "./controller";
-import type { StatusBar as StatusBarState, StatusLine } from "./frames";
+import type { StatusBarFacts as StatusBarState, StatusLine } from "./frames";
 import { Float } from "./Float";
 import { floatArea } from "./pageFloat";
-import type { ServerItemState } from "./hostStanding";
-import { Question } from "./Question";
+import { SERVER_ITEM_STATES, type ServerItemState } from "./hostStanding";
+import { EditorQuestion } from "./Question";
+import type { WindowChrome } from "./pageChrome";
+import type { EditorMountOptions } from "./mount";
 
 /**
  * An extension's page as a status item's card (`ServerItem.page`): drawn by
- * the window's document on the Workspace's port (`StatusPageCard`).
+ * the window's document on the Workspace's port (`DrawStatusPage`).
  */
-export type StatusPageCard = (repository: string, title: string) => ReactNode;
+export type DrawStatusPage = (repository: string, title: string) => ReactNode;
 
 export function Chrome({
   controller,
@@ -52,9 +55,9 @@ export function Chrome({
    * the window's document (`shell/statusBar/registry.ts`). Absent where
    * there is no status bar (a test, a preview).
    */
-  readonly statusKey?: (window: number) => string;
+  readonly statusKey?: EditorMountOptions["statusKey"];
   /** A server's page over its word; absent, the word runs `:lsp info`. */
-  readonly pageCard?: StatusPageCard;
+  readonly pageCard?: DrawStatusPage;
 }) {
   const chrome = useSyncExternalStore(
     (listener) => controller.subscribe(listener),
@@ -83,7 +86,7 @@ export function Chrome({
             />
           ))}
       {chrome.question !== undefined && chrome.area !== undefined ? (
-        <Question area={chrome.area} question={chrome.question} />
+        <EditorQuestion area={chrome.area} question={chrome.question} />
       ) : null}
       {chrome.awaited === undefined ? null : (
         <CommandLine
@@ -135,15 +138,6 @@ const SERVER_STATE_LABELS: Readonly<Record<ServerItemState, string>> = {
   error: "エラー",
 };
 
-/** The worst of some states, for the one item that stands for many servers. */
-const STATE_RANK: readonly ServerItemState[] = [
-  "error",
-  "warning",
-  "busy",
-  "off",
-  "serving",
-];
-
 /** More servers than this are one item (`言語サーバー 3`), not one each;
  *  a server whose part declares a command is always its own item. */
 const SERVER_ITEMS_MAX = 2;
@@ -167,7 +161,7 @@ export function statusItems(
   /** Asks the person whether the folder waited for is trusted (`StatusBar.untrusted`). */
   askTrust: (folder: string | null) => void,
   /** A server's extension's page, as the card over its word. */
-  pageCard?: StatusPageCard,
+  pageCard?: DrawStatusPage,
 ): readonly StatusItem[] {
   const flags = [...(status.modified ? [UNSAVED_LABEL] : []), ...status.flags];
   const left: StatusItem[] = [
@@ -249,7 +243,7 @@ export function statusItems(
       icon: <SeverityMark level="warning" />,
       tone: "warning",
       text: UNTRUSTED_WORD,
-      tooltip: `${why}（クリックで信頼を確認）`,
+      tooltip: `${why}（クリックで${TRUST_HEADING}）`,
       press: () => {
         askTrust(folder);
       },
@@ -294,8 +288,9 @@ export function statusItems(
   const items = rest.length <= SERVER_ITEMS_MAX ? all : commanded;
   const folded = rest.length <= SERVER_ITEMS_MAX ? [] : rest;
   const worst =
-    STATE_RANK.find((state) => folded.some((one) => one.state === state)) ??
-    "serving";
+    SERVER_ITEM_STATES.find((state) =>
+      folded.some((one) => one.state === state),
+    ) ?? "serving";
   const toneOf = (state: ServerItemState) =>
     state === "error" || state === "warning" ? { tone: state } : {};
   if (folded.length > 0)
@@ -336,7 +331,7 @@ export function statusItems(
       id: "editor.addServer",
       icon: <span className="mac-icon mac-icon-circle-slash" />,
       text: "言語サーバーなし",
-      tooltip: `${status.language} の補完、診断、定義へのジャンプは使えません。クリックで設定を開き、${status.addable} を追加できます（:${ADD_SERVER}）`,
+      tooltip: `${status.language} の${SERVERS_GIVE}は使えません。クリックで設定を開き、${status.addable} を追加できます（:${ADD_SERVER}）`,
       press: () => {
         run(ADD_SERVER);
       },
@@ -421,11 +416,11 @@ function WindowStatus({
   pageCard,
 }: {
   readonly page: string;
-  readonly status: StatusLine | StatusBarState;
+  readonly status: WindowChrome["status"];
   readonly run: (line: string) => void;
   readonly onCommand: (command: string) => void;
   readonly askTrust: (folder: string | null) => void;
-  readonly pageCard: StatusPageCard | undefined;
+  readonly pageCard: DrawStatusPage | undefined;
 }) {
   useEffect(() => {
     registerStatus(

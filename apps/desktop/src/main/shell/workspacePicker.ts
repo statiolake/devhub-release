@@ -1,7 +1,7 @@
 /**
  * The workspace picker's search.
  *
- * `config.toml` lists where a workspace can come from: directories to walk, and
+ * `settings.toml` lists where a workspace can come from: directories to walk, and
  * commands that print paths. This runs those sources for one query and streams
  * what it finds, so the dialog fills in as results arrive rather than waiting
  * for the slowest source.
@@ -21,6 +21,7 @@
  * (`unansweredSources`), for the list to say that it may not be all.
  */
 
+import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
 import { isHiddenFrom } from "../../model/hiddenName.js";
 import { meansAbsent } from "../../model/meansAbsent.js";
 import { byName } from "../../model/nameOrder.js";
@@ -39,15 +40,16 @@ import type {
 	WorkspaceSource,
 } from "../../model/configTables/workspaceSources.js";
 import type { Config } from "../../model/config.js";
-import { deepestOf } from "../../model/configTables/sourceKeys.js";
+import { deepestOf } from "../../model/configTables/workspaceSources.js";
 import { expandDateTemplate } from "../../model/dateTemplate.js";
 import type {
 	FoundFolders,
 	WorkspacePickerEvent,
+	WorkspacePickerCandidate,
 } from "../../ipc/workspaceOpening.js";
 import { reasonOf } from "../../model/failure.js";
 import { abbreviateHome } from "../../model/location.js";
-import { fuzzyMatch, searchText } from "../../model/fuzzy.js";
+import { matchNames, searchNames } from "../../model/fuzzy.js";
 import { type Reason, Refusal } from "../../model/refusal.js";
 import { programWhy } from "../../model/programSaid.js";
 import { ProgramFailure, runToEnd } from "../terminal/programRun.js";
@@ -59,7 +61,11 @@ import {
 import { expandHome, isHomeOrAbsolutePath } from "../../model/homePath.js";
 import { localRuntime } from "../runtime/registry.js";
 import { readWorktreeFolder } from "./worktreeFolder.js";
-import { baseName, stripSlashes } from "../../model/pathNames.js";
+import {
+	baseName,
+	stripSlashes,
+	isAbsolutePath,
+} from "../../model/pathNames.js";
 import { limitLength } from "../../model/amounts.js";
 
 /**
@@ -112,7 +118,7 @@ function unansweredSources(
 	if (unanswered.length === 0) return undefined;
 	const each = unanswered.toSorted((left, right) => left.rank - right.rank);
 	return {
-		message: `Not every workspace source answered, so something may be missing: ${each.map((one) => `"${one.id}": ${one.reason.message}`).join("; ")}. Check them in Settings (workspace_sources in config.toml).`,
+		message: `Not every workspace source answered, so something may be missing: ${each.map((one) => `"${one.id}": ${one.reason.message}`).join("; ")}. Check them in Settings (workspace_sources in ${SETTINGS_FILE_NAME}).`,
 		shown: `答えなかったソースがあるため、足りないものがあるかもしれません。${each.map((one) => `「${one.id}」: ${one.reason.shown}`).join("、")}。設定の「${SETTINGS_HEADINGS.sources}」を確かめてください。`,
 	};
 }
@@ -155,27 +161,15 @@ export function startWorkspacePicker(
 	const home = homedir();
 	/** What a folder is found by: its path, and that path as a person writes it. */
 	const namesOf = (path: string) =>
-		searchText([path, abbreviateHome(path, home)]);
+		searchNames([path, abbreviateHome(path, home)]);
 	/** How well `path` is what is looked for, or nothing when it is not. */
 	const scoreOf = (path: string): number | undefined =>
 		typeof query === "string"
-			? fuzzyMatch(query, namesOf(path), { path: true })?.score
+			? matchNames(query, namesOf(path), { path: true })?.score
 			: query.takes(path)
 				? 0
 				: undefined;
 
-	/**
-	 * What one source offers, tagged with which source it was.
-	 *
-	 * The `seen` set is per source rather than shared across all of them, and
-	 * that is the whole of what makes the merged list reproducible. A path two
-	 * sources both name used to be attributed to whichever source happened to
-	 * reach it first, which is a race between a command and a directory walk —
-	 * so the same path landed in a different place in the list on different
-	 * runs. Now both sources offer it, both say who they are, and the rule for
-	 * which one it belongs to is applied where the list is assembled: the first
-	 * source in Settings that names a path is the source it came from.
-	 */
 	/** Every path some source has offered: none of them is left out. */
 	const offered = new Set<string>();
 	const offerFrom = (sourceId: string, sourceRank: number) => {
@@ -202,7 +196,7 @@ export function startWorkspacePicker(
 				searchId,
 				sequence: next(),
 				label,
-				searchText: namesOf(path),
+				names: namesOf(path),
 				path,
 				written: abbreviateHome(path, home),
 				score,
@@ -261,7 +255,7 @@ export function startWorkspacePicker(
 				sequence: next(),
 				label: baseName(path),
 				// With its slash too: typed so, it is still this folder.
-				searchText: `${namesOf(path)}\n${path}/\n${written}/`,
+				names: [...namesOf(path), `${path}/`, `${written}/`],
 				path,
 				written,
 				score: 0,
@@ -523,7 +517,7 @@ async function runCommandSource(
 	}
 	for (const line of ended.stdout.toString("utf8").split("\n")) {
 		const path = line.trim();
-		if (path.length === 0 || !path.startsWith("/")) continue;
+		if (!isAbsolutePath(path)) continue;
 		await offer(path, baseName(path));
 	}
 }
@@ -586,18 +580,17 @@ export function collectParentDirectories(
 	now: () => Date = () => new Date(),
 ): Promise<FoundFolders> {
 	return new Promise((resolve, reject) => {
-		const found: { path: string; rank: number; sequence: number }[] = [];
+		const found: Pick<
+			WorkspacePickerCandidate,
+			"path" | "sourceRank" | "sequence"
+		>[] = [];
 		const stop = startWorkspacePicker(
 			config,
 			{ takes: () => true },
 			"parents",
 			(event) => {
 				if (event.kind === "candidate") {
-					found.push({
-						path: event.path,
-						rank: event.sourceRank,
-						sequence: event.sequence,
-					});
+					found.push(event);
 					return;
 				}
 				if (event.kind === "cancelled") {
@@ -611,9 +604,9 @@ export function collectParentDirectories(
 				}
 				if (event.kind !== "completed") return;
 				const ordered = found.toSorted((left, right) =>
-					left.rank === right.rank
+					left.sourceRank === right.sourceRank
 						? left.sequence - right.sequence
-						: left.rank - right.rank,
+						: left.sourceRank - right.sourceRank,
 				);
 				const parents: string[] = [];
 				const seen = new Set<string>();

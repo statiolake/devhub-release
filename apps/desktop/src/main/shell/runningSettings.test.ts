@@ -7,6 +7,7 @@
  * accepted settings after.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { until } from "../../model/waiting.testKit.js";
 import { anAgentProfileId } from "../../model/ids.testKit.js";
 import {
@@ -20,8 +21,7 @@ import {
 } from "node:fs";
 import { setTo } from "../../model/settingsChange.js";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppError } from "../../model/appError.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CONFIG_SCHEMA_VERSION } from "../../model/configTables/index.js";
 import { ConfigError } from "../../model/configError.js";
 import { ConfigStore } from "../../model/configStore.js";
@@ -36,7 +36,6 @@ import {
 	makeScratchDir,
 	removeScratchDir,
 } from "../../model/scratch.testKit.js";
-import type { PendingChange } from "../../model/pendingChange.js";
 import { unknownKeyText } from "../../model/diagnosticReason.js";
 import { failureText, NamedFailure } from "../../model/failure.js";
 import { UNSHOWN_CHANGE } from "../../model/settingsDiff.js";
@@ -46,7 +45,7 @@ import {
 	settingsPaths,
 } from "./runningSettings.js";
 import { spelled } from "../../model/tomlPath.js";
-import { settingsIn } from "./runningSettings.testKit.js";
+import { heard, settingsIn } from "./runningSettings.testKit.js";
 
 const VERSION = `version = ${String(CONFIG_SCHEMA_VERSION)}`;
 const GOOD = `${VERSION}\n[appearance]\nterminal_font_size = 15\n`;
@@ -85,28 +84,6 @@ function write(text: string): void {
 
 const opened = () => settingsIn(directory);
 
-/** What a subscriber is told, in order. */
-function heard(settings: RunningSettings): {
-	readonly accepted: Config[];
-	readonly refused: AppError[];
-	/** The paths of the entries said to be left out, each time they are said. */
-	readonly leftOut: (string | undefined)[][];
-	readonly pending: (PendingChange | undefined)[];
-} {
-	const accepted: Config[] = [];
-	const refused: AppError[] = [];
-	const leftOut: string[][] = [];
-	const pending: (PendingChange | undefined)[] = [];
-	settings.subscribe({
-		accepted: (config) => accepted.push(config),
-		refused: (notice) => refused.push(notice),
-		leftOut: (entries) =>
-			leftOut.push(entries.map(({ path }) => spelled(path ?? []))),
-		pending: (change) => pending.push(change),
-	});
-	return { accepted, refused, leftOut, pending };
-}
-
 /** The file read again and, as the person's answer to its diff, reloaded. */
 async function reloaded(settings: RunningSettings): Promise<void> {
 	await settings.check();
@@ -138,7 +115,7 @@ describe("a settings file with an entry DevHub cannot use", () => {
 		);
 		const settings = await opened();
 		expect(settings.launchRefusal).toBeUndefined();
-		expect(settings.config.editor.settings).toEqual({ "editor.tab_width": 2 });
+		expect(settings.config.editor.global).toEqual({ "editor.tab_width": 2 });
 		expect(settings.config.editor.languages).toEqual({
 			go: { "editor.tab_width": 8 },
 		});
@@ -155,22 +132,19 @@ describe("a settings file with an entry DevHub cannot use", () => {
 	});
 
 	it("is on the log by its code and key, once while it stands", async () => {
-		const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
-		try {
-			write(PARTLY);
-			const settings = await opened();
-			await settings.change((config) => ({
-				...config,
-				appearance: { ...config.appearance, terminal_font_size: 18 },
-			}));
-			expect(log.mock.calls).toEqual([
-				[
-					`[devhub] settings left out: ${file}: invalid_appearance at appearance.mode`,
-				],
-			]);
-		} finally {
-			log.mockRestore();
-		}
+		const log = hushed("error");
+
+		write(PARTLY);
+		const settings = await opened();
+		await settings.change((config) => ({
+			...config,
+			appearance: { ...config.appearance, terminal_font_size: 18 },
+		}));
+		expect(log.mock.calls).toEqual([
+			[
+				`[devhub] settings left out: ${file}: invalid_appearance at appearance.mode`,
+			],
+		]);
 	});
 
 	it("leaves a profile with a wrong key out whole, and the rest of the profiles in", async () => {
@@ -895,31 +869,25 @@ describe("a settings file left at a retired name", () => {
 			`${VERSION}\n[appearance]\nterminal_font_size = 9\n`,
 		);
 		writeFileSync(join(directory, "settings.local.toml"), "[appearance]\n");
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-		try {
-			const settings = await opened();
-			// Not read: the file's own value is what DevHub runs on.
-			expect(settings.config.appearance.terminal_font_size).toBe(15);
-			const said = warn.mock.calls.map((one) => String(one[0]));
-			expect(said).toEqual([
-				expect.stringContaining(`${join(directory, "config.toml")}: not read:`),
-				expect.stringContaining(
-					`${join(directory, "settings.local.toml")}: not read:`,
-				),
-			]);
-		} finally {
-			warn.mockRestore();
-		}
+		const warn = hushed("warn");
+
+		const settings = await opened();
+		// Not read: the file's own value is what DevHub runs on.
+		expect(settings.config.appearance.terminal_font_size).toBe(15);
+		const said = warn.mock.calls.map((one) => String(one[0]));
+		expect(said).toEqual([
+			expect.stringContaining(`${join(directory, "config.toml")}: not read:`),
+			expect.stringContaining(
+				`${join(directory, "settings.local.toml")}: not read:`,
+			),
+		]);
 	});
 
 	it("says nothing when there is none", async () => {
 		write(GOOD);
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-		try {
-			await opened();
-			expect(warn).not.toHaveBeenCalled();
-		} finally {
-			warn.mockRestore();
-		}
+		const warn = hushed("warn");
+
+		await opened();
+		expect(warn).not.toHaveBeenCalled();
 	});
 });

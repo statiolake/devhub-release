@@ -47,7 +47,7 @@ Why it is so is in the decision records
   one, else from the current list (`//` `#` `%`).
 - **`gc`/`gcc`**, Neovim's built-in commenting, uses `lineComment`, else
   `blockComment`. A language with neither is
-  `E: '<language>' のコメント文字列がありません`.
+  `'<language>' のコメント文字列がありません`.
 
 - `Language` (`core/languageFeatures.ts`) is `{ id, lineComment?,
 blockComment?: [start, end] }`. `ctx.language` is the facts of the
@@ -116,7 +116,7 @@ In `core/languageFeatures.ts`:
   page, main and the hosts.
 - `Pending<T>` is here, where `awaitResult` takes it.
 - **The LSP keys** are entries in files of their own,
-  and each says `noLanguageServer` (`E: rust の言語サーバーはどれもホバーを提供していません`) where no server
+  and each says `noLanguageServer` (`rust の言語サーバーはどれもホバーを提供していません`) where no server
   provides the feature (one that is still being started or installed, or
   does not run, is said first, by name: what it would offer is not known
   yet, `LanguageFeatures.servers`): `actions/hover.ts`
@@ -163,15 +163,15 @@ timers) and `allPending` (several requests as one); the fakes are in
   `割込まれました`.
 - **A deadline** (`DEADLINE_MS`): shorter for a jump, `K` and a rename's
   prepare than for formatting, rename and code actions. Missing it fails with
-  `E: rust-analyzer が 定義 に 10 秒以内に応答しませんでした`. After
+  `rust-analyzer が 定義 に 10 秒以内に応答しませんでした`. After
   `--wait-after` (`Clock.waitAfterMs`) the status bar shows the wait
   (`Engine.waitingFor`, `StatusBar.waiting`: VS Code's spinning item, its
   tooltip saying Ctrl+C cancels).
 - **A stale answer is refused.** If the buffer's version moved meanwhile
   (an external reload, or a server's `workspace/applyEdit`
   landing meanwhile), the command fails with
-  `E: <server> を待つ間にバッファが変更されました`. A server's error is the
-  command's error, in the server's words: `E: <server>: <message>`.
+  `<server> を待つ間にバッファが変更されました`. A server's error is the
+  command's error, in the server's words: `<server>: <message>`.
 - **Undo.** `then`'s edits are in the waiting command's undo step.
 - **`.` repeats** a waiting command (`=` or `gq` with a formatter), which
   waits again. A waiting command becomes the last change once its answer
@@ -185,7 +185,7 @@ timers) and `allPending` (several requests as one); the fakes are in
   command waits are kept for after it).
 - **Not in an ex line's middle.** Under `:g` or `:normal`, or with more
   commands after it on the line, it is
-  `E: ここでは言語サーバーを待てません` (`CANNOT_WAIT`), and the
+  `ここでは答えを待つコマンドを実行できません` (`CANNOT_WAIT`), and the
   request is cancelled. That is the question's rule (editor.md "The
   chrome"). `:lsp format` as a line's last command waits, typed or from a
   macro. A second wait in one command is refused alike.
@@ -676,7 +676,7 @@ info`), and main's log has the program's words. A package DevHub cannot
     name ends in, the first registered on a tie (`.pp` is pascal's, ahead
     of ruby's), in any case; else plain text.
 - **Glob root markers.** A `root_markers` entry holding `*`, `?`, `[` or
-  `{` (`isRootMarkerGlob`, `ipc/extensionHost.ts`) is a glob of one name,
+  `{` (`isGlob`, `model/languageServerTable.ts`) is a glob of one name,
   matched (`globRegex`, LSP's glob syntax, `watchedFiles.ts`) against the entries
   of each directory while walking up; a directory that is missing or may
   not be listed holds none, any other failure is thrown. A glob with a `/`
@@ -1028,7 +1028,8 @@ command = "clippy"` are the same path). A quoted `"rust-analyzer.check.command"`
   virtual environment's `python` links out, but runs with the environment
   it is in), each the deepest that exists. One that is the Workspace's
   folder or under it (`[ a -ef b ]`, the same file, so no spelling, case
-  or Unicode form counts) is refused while the folder is not trusted. For
+  or Unicode form counts), or a path that passes a link standing there,
+  wherever it ends, is refused while the folder is not trusted. For
   the rest, git says which repository's work tree it is in, tracked or
   not: one not trusted (its own grant, its top's, or a parent's) is
   refused. That is the rest of a monorepo whose subfolder is the
@@ -1037,7 +1038,9 @@ command = "clippy"` are the same path). A quoted `"rust-analyzer.check.command"`
   repository outside the folder is the machine's own, and taken. In a
   container, each directory is taken to the machine through its binds and
   judged there; one under no mount is the container's own, and taken; one
-  under a mount that is not a bind (a volume) cannot be told. While its
+  under a mount that is not a bind (a volume) cannot be told. A parent
+  folder's trust takes one only where it really is on the machine, since a
+  mount's source may be a link. While its
   container is not open, where a program in it is cannot be told: a
   settings read never opens it.
 
@@ -1493,8 +1496,8 @@ The jumps over `LanguageFeatures`:
   Neovim, whose LSP definition is `CTRL-]` (`tagfunc`). The declaration
   is the `declarationJump` action, on no key (Neovim maps
   `vim.lsp.buf.declaration()` to none). A server's error is the jump's
-  error (`E: <server>: <words>`); the text is never searched instead. No
-  answer is `E: <server>: 定義が見つかりません`; several, the first.
+  error (`<server>: <words>`); the text is never searched instead. No
+  answer is `<server>: 定義が見つかりません`; several, the first.
 - `definitionJump` and `definitionSplit` go to the first definition;
   `typeDefinition` and `implementation`
   with several answers open a read-only result list below the window
@@ -1513,7 +1516,7 @@ References and symbols:
 - `references` (`actions/references.ts`) asks `references` with
   `includeDeclaration: true` and always opens the result list below the
   window, even for one answer (`参照: N 箇所`); no answer is
-  `E: <server>: 参照が見つかりません`. `showLocationList` (`core/locations.ts`)
+  `<server>: 参照が見つかりません`. `showLocationList` (`core/locations.ts`)
   is the list the jumps share.
 - `documentSymbols` asks `documentSymbol` and hands the answer to `Pickers.showSymbols`
   (`page/picker/pickers.ts`), a port of the engine's. The picker has a source `symbols` and an item `symbol`
@@ -1529,10 +1532,10 @@ References and symbols:
 Rename, and the two seams code actions share:
 
 - `rename` (`actions/rename.ts`): with `prepareRename` provided, it asks it
-  (short deadline; `null` is `E: <server>: ここでは名前を変更できません`) and starts
+  (short deadline; `null` is `<server>: ここでは名前を変更できません`) and starts
   from its placeholder; without it, from the word under the cursor (letters,
   digits, `_`; none is
-  `E: カーソル位置に名前を変更する単語がありません`). The name is
+  `カーソル位置に名前を変更する単語がありません`). The name is
   typed in DevHub's quick pick (`ports.ask` with `input`, title
   `名前の変更`,
   default the name); a cancel, an empty or an unchanged name does nothing.
@@ -1587,7 +1590,7 @@ Formatting (`core/formatting.ts`):
   of the targets, overlapping and adjacent runs one; N cursors are one
   request per run), wait for every answer (`allPending`, long deadline) and
   make all the edits through `ctx.edit` in the command's undo step and `.`.
-  Edits that overlap fail the command with `E: フォーマッタの編集が重なっています`, nothing changed. Cursors: `=` on the first line of each target
+  Edits that overlap fail the command with `フォーマッタの編集が重なっています`, nothing changed. Cursors: `=` on the first line of each target
   at its indent, `gq` on the first non-blank of the last line, both mapped
   through the edits. Without a provider `=` keeps the previous line's
   indent and `gq` is Vim's formatter.
@@ -1938,7 +1941,7 @@ Completion over Monaco's widget:
   character Monaco passes. Items keep the server's range, or else the word
   before the cursor (VS Code's default: pyright gives no range).
   Monaco's cancel is
-  `$/cancelRequest`; a server's error is said as `E: <server>: <message>`.
+  `$/cancelRequest`; a server's error is said as `<server>: <message>`.
   **Completion does not hold keys** (unlike "Async results"): Monaco owns
   the request, typing goes on and refilters, and an incomplete list is
   asked again by Monaco. `windowMenu(editor, onRow)` is each window's port:
@@ -1960,7 +1963,7 @@ NoBeforeUndoStop | NoAfterUndoStop)`; `cancel` is
   item (`Requests.completionResolve`, the item as the server sent it) and
   merges the three fields, so the focused row's documentation and detail
   arrive when it is focused, as Monaco asks. A failure is said once
-  (`E: <server>: …`) and the item stays as it was.
+  (`<server>: …`) and the item stays as it was.
 - **`additionalTextEdits`** (an import, say). An item that has them, or
   that needs no resolve, is inserted with them in one Monaco edit inside
   the engine call. One whose resolve has not answered yet is inserted
@@ -2199,7 +2202,7 @@ The seam for a hover, a diagnostic and signature help is the page's `PageFloat`
   `K` over a diagnostic's float, takes the keys). Else the diagnostics the
   cursor stands on open at once, and the server's hover comes under them;
   nothing below is said then. Else with no server for
-  hover: `E: rust の言語サーバーはどれもホバーを提供していません`. Else a hover
+  hover: `rust の言語サーバーはどれもホバーを提供していません`. Else a hover
   request at the primary cursor, waited for (`DEADLINE_MS.short`); `null` or
   an empty answer says `情報はありません` at the cursor; the float opens
   at the cursor, unfocused, with the server's Markdown. An error is the
@@ -2249,7 +2252,7 @@ The seam for a hover, a diagnostic and signature help is the page's `PageFloat`
 - **The page.** `windowSignature` asks `LanguageFeatures.request("signatureHelp")`
   at the primary cursor, never holding keys; an answer for an older ask or
   after `close` is dropped; an asked (not `auto`) `null` says
-  `シグネチャヘルプはありません`; a server's error is `E: <server>: <message>`. The float
+  `シグネチャヘルプはありません`; a server's error is `<server>: <message>`. The float
   (`prefer: "above"`, `follows`) is `signatureMarkdown`: `n/m` when the server
   has several signatures, the label as a fenced block in the buffer's
   language, the active parameter in bold with its documentation, then the

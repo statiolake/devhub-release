@@ -67,7 +67,6 @@ export function serviceWith(
 		activity: nothing,
 		transcript: () => Promise.resolve(undefined),
 		lastWords: () => "gone",
-		acknowledged: nothing,
 		// On: a launch starts off (`LAUNCH_MODE`), and most tests are about
 		// what an Orchestrator that runs does.
 		mode: "full",
@@ -100,6 +99,7 @@ export function serviceWith(
 		readLeftovers: () => Promise.resolve([]),
 		limitResumeWords: () => "続けて",
 		membersAre: nothing,
+		agentItemRenamed: nothing,
 		closeAgent: () => Promise.resolve(),
 		retryAgent: () => Promise.resolve(),
 		declineCredentialQuestion: () => true,

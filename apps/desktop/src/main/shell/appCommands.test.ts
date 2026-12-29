@@ -3,6 +3,7 @@
  * what the person is told when it could not.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -70,7 +71,7 @@ beforeEach(() => {
 	openOutside.mockClear();
 	installLauncher.mockReset();
 	openSettingsWindow.mockReset();
-	vi.spyOn(console, "log").mockImplementation(() => undefined);
+	hushed("log");
 });
 const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
 const onPlatform = (value: NodeJS.Platform) => {

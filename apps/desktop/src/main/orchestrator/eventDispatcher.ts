@@ -9,8 +9,9 @@ import { type AgentId } from "../../model/ids.js";
 import { EVENT_LOG_SIZE } from "../../model/verbCards.js";
 import type { OrchestratorMode } from "../../model/orchestratorModes.js";
 import { eventAllowed } from "../../model/orchestratorEvents.js";
-import { type OrchestratorEvent, isPersonInput } from "./events.js";
+import { type OrchestratorEvent, isDevhubs, isPersonInput } from "./events.js";
 import { eventLine, eventsMessage, personMessages } from "./eventWords.js";
+import type { LeaderTurns } from "./leaderTurns.js";
 
 /** What came of an event, as `orchestrator events` lists it. */
 export type EventFate =
@@ -27,7 +28,7 @@ export interface EventLogEntry {
 	fate: EventFate;
 	/** When it went out (delivered), or was dropped. */
 	settledAt?: number;
-	/** Why it was dropped-stale, or dropped (`off`: the timers are off). */
+	/** Why it was dropped-stale, or dropped (`off`: the timers are off; `no orchestrator`: none is assigned). */
 	reason?: string;
 }
 
@@ -44,11 +45,7 @@ export interface EventDelivery {
 	 * the events they carry — to its turns (`forks.ts`): a fork of its
 	 * session carries it, or the router itself.
 	 */
-	readonly forward: (
-		agentId: AgentId,
-		texts: readonly string[],
-		events: readonly OrchestratorEvent[],
-	) => void;
+	readonly forward: LeaderTurns["forward"];
 	/**
 	 * Whether an event is about a pinned task (`Task.pinned`): it goes as in
 	 * full whatever the mode (`modeOf`).
@@ -95,7 +92,7 @@ export class EventDispatcher {
 
 	/** What `{EVENT}` would hold for `event` now. */
 	line(event: OrchestratorEvent): string {
-		return eventLine(event, this.#now());
+		return eventLine(event);
 	}
 
 	/**
@@ -107,20 +104,40 @@ export class EventDispatcher {
 	 * on every pass; the row stays due, and is said once it can be.
 	 */
 	takes(event: OrchestratorEvent): boolean {
-		return (
-			this.delivery.orchestrator() !== undefined &&
-			eventAllowed(event.type, this.delivery.settings().events) &&
-			(isPersonInput(event) || this.#modeOf(event) !== "off")
-		);
+		return this.#refused(event) === undefined;
+	}
+
+	/** What comes of `event` when it does not go now (`takes`); undefined: it goes. */
+	#refused(
+		event: OrchestratorEvent,
+	): Pick<EventLogEntry, "fate" | "reason"> | undefined {
+		if (this.delivery.orchestrator() === undefined)
+			return { fate: "dropped", reason: "no orchestrator" };
+		if (
+			!isDevhubs(event) &&
+			!eventAllowed(event.type, this.delivery.settings().events)
+		)
+			return { fate: "filtered" };
+		// What the person did goes in every mode. The rest nothing holds while
+		// off: a row of the ledger stays due and is said by the pass once the
+		// mode turns on; a timer is off with the mode.
+		if (!isPersonInput(event) && this.#modeOf(event) === "off")
+			return { fate: "dropped", reason: "off" };
+		return undefined;
 	}
 
 	/** `event` logged as `fate`: what came of it, decided before it is. */
-	#entry(event: OrchestratorEvent, fate: EventFate): EventLogEntry {
+	#entry(
+		event: OrchestratorEvent,
+		came: Pick<EventLogEntry, "fate" | "reason">,
+	): EventLogEntry {
+		const at = this.#now();
 		const entry: EventLogEntry = {
 			seq: ++this.#seq,
-			at: this.#now(),
+			at,
 			event,
-			fate,
+			...came,
+			settledAt: at,
 		};
 		this.#log.push(entry);
 		if (this.#log.length > EVENT_LOG_SIZE)
@@ -131,56 +148,29 @@ export class EventDispatcher {
 	/** `event` sent now, or not at all: nothing here waits. */
 	dispatch(event: OrchestratorEvent): EventLogEntry {
 		const orchestrator = this.delivery.orchestrator();
-		if (orchestrator === undefined) {
+		if (orchestrator === undefined)
 			this.delivery.log(
 				`[devhub] orchestrator event ${event.type} dropped: no orchestrator is assigned`,
 			);
-			return this.#entry(event, "dropped");
-		}
-		if (!eventAllowed(event.type, this.delivery.settings().events))
-			return this.#entry(event, "filtered");
-		const entry = this.#entry(event, "delivered");
-		// What the person did: at once, in every mode.
-		if (isPersonInput(event)) {
-			this.#sendPerson(orchestrator, entry);
-			this.delivery.changed();
-			return entry;
-		}
-		// Off: nothing goes later. A row of the ledger stays due and is said
-		// by the pass once the mode turns on; a timer is off with the mode.
-		if (this.#modeOf(event) === "off") {
-			entry.fate = "dropped";
-			entry.reason = "off";
-			entry.settledAt = entry.at;
-			this.delivery.changed();
-			return entry;
-		}
-		this.#send(orchestrator, entry);
+		const refused = this.#refused(event);
+		const entry = this.#entry(event, refused ?? { fate: "delivered" });
+		if (refused === undefined && orchestrator !== undefined)
+			this.#send(orchestrator, entry);
 		this.delivery.changed();
 		return entry;
 	}
 
 	/**
-	 * One line, now, as a delivery of its own, to the orchestrator's turns
+	 * One event, now, as a delivery of its own, to the orchestrator's turns
 	 * (`forward`: a fork knows nothing of the other lines, and the pool
 	 * runs them at most `FORK_CAP` at once, one at a time per subject; the
-	 * router carrying it, still as its own message).
+	 * router carrying it, still as its own message): what the person said or
+	 * did as messages of their own, anything else as its line.
 	 */
-	#send(agentId: AgentId, entry: EventLogEntry): void {
-		const event = entry.event;
-		const text = eventsMessage([event], this.delivery.settings(), entry.at);
-		entry.fate = "delivered";
-		entry.settledAt = entry.at;
-		this.delivery.forward(agentId, [text], [event]);
-	}
-
-	/** The person's words, now, as messages of their own. */
-	#sendPerson(agentId: AgentId, entry: EventLogEntry): void {
-		const event = entry.event;
-		if (!isPersonInput(event)) return;
-		const texts = personMessages(event);
-		entry.fate = "delivered";
-		entry.settledAt = this.#now();
+	#send(agentId: AgentId, { event }: EventLogEntry): void {
+		const texts = isPersonInput(event)
+			? personMessages(event)
+			: [eventsMessage([event], this.delivery.settings())];
 		this.delivery.forward(agentId, texts, [event]);
 	}
 
@@ -204,9 +194,7 @@ export class EventDispatcher {
 	turn(event: OrchestratorEvent): boolean {
 		const orchestrator = this.delivery.orchestrator();
 		if (orchestrator === undefined) return false;
-		const entry = this.#entry(event, "delivered");
-		if (isPersonInput(event)) this.#sendPerson(orchestrator, entry);
-		else this.#send(orchestrator, entry);
+		this.#send(orchestrator, this.#entry(event, { fate: "delivered" }));
 		this.delivery.changed();
 		return true;
 	}

@@ -10,7 +10,7 @@ import {
 	COMMAND_RUN_CALLS,
 	type CommandLineNowWire,
 } from "../../ipc/commandLine.js";
-import { type Notices } from "./notices.js";
+import { type Notices, COMMAND_RUN } from "./notices.js";
 import { type WorkspaceId, type AgentId } from "../../model/ids.js";
 import { PERSON_OWN, type Panes } from "./panes.js";
 import { shellWindow, shellDocument } from "./shellWindow.js";
@@ -104,7 +104,7 @@ export class CommandLine {
 	}
 
 	#fail = (failure: unknown): void => {
-		this.#ports.notices.answerFailure(failure, "コマンドの実行");
+		this.#ports.notices.answerFailure(failure, COMMAND_RUN);
 	};
 
 	/**

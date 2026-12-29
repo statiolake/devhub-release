@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { linesOf } from "./buffer";
 import { StringBuffer } from "./stringBuffer";
 import { vim, type Vim } from "./vim.testKit";
-import { cursorsThrough, lineHunks, reload, reloadEdits } from "./reload";
+import { cursorsThrough, reload, reloadEdits } from "./reload";
 
 /** What `text` becomes with `edits` applied (through a buffer). */
 function applied(text: string, next: string): string {
@@ -44,28 +44,29 @@ function reloaded(v: Vim, text: string): Vim {
   return v;
 }
 
-describe("lineHunks", () => {
+describe("reloadEdits", () => {
+  const edits = (from: string, to: string, max?: number) =>
+    reloadEdits(new StringBuffer(from), to, max).map(({ range, text }) => [
+      range.startLineNumber,
+      range.endLineNumber,
+      text,
+    ]);
+
   it("finds nothing in equal texts", () => {
-    expect(lineHunks(["a", "b"], ["a", "b"])).toEqual([]);
+    expect(edits("a\nb", "a\nb")).toEqual([]);
   });
 
   it("keeps the lines both have, in the middle too", () => {
-    expect(
-      lineHunks(["a", "b", "c", "d", "e"], ["a", "x", "c", "d", "y", "e"]),
-    ).toEqual([
-      { oldStart: 1, oldEnd: 2, newStart: 1, newEnd: 2 },
-      { oldStart: 4, oldEnd: 4, newStart: 4, newEnd: 5 },
+    expect(edits("a\nb\nc\nd\ne", "a\nx\nc\nd\ny\ne")).toEqual([
+      [2, 3, "x\n"],
+      [5, 5, "y\n"],
     ]);
   });
 
   it("replaces the middle whole past the limit", () => {
-    expect(lineHunks(["a", "b", "c", "d"], ["a", "x", "c", "y"], 1)).toEqual([
-      { oldStart: 1, oldEnd: 4, newStart: 1, newEnd: 4 },
-    ]);
+    expect(edits("a\nb\nc\nd", "a\nx\nc\ny", 1)).toEqual([[1, 4, "\nx\nc\ny"]]);
   });
-});
 
-describe("reloadEdits", () => {
   it("a lone \\r ends a line, as in the buffer", () => {
     const buffer = new StringBuffer("a\rb\nc");
     expect(reloadEdits(buffer, "a\rb\nc")).toEqual([]);

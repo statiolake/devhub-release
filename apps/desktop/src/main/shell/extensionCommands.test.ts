@@ -7,7 +7,6 @@
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { taskId } from "../../model/orchestrationIds.js";
 import { describe, expect, it, vi } from "vitest";
-import type { BrokerExtension } from "../../ipc/extensionBroker.js";
 import type { ExtensionCommand } from "../../model/keybindings.js";
 import { ExtensionCommands } from "./extensionCommands.js";
 import type { ExtensionCommandsPorts } from "./extensionCommands.js";
@@ -15,6 +14,8 @@ import type { ChordHost } from "./keyboard.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { aBrokerExtension } from "../../ipc/extensionBroker.testKit.js";
+import type { ExtensionManifest } from "../../model/extensions/manifest.js";
 
 const W = aWorkspaceId("550e8400-e29b-41d4-a716-446655440001");
 const REVIEW = "alice/review-relay";
@@ -23,16 +24,17 @@ function world() {
 	const runCommand = vi.fn(async () => undefined);
 	const pageShown = vi.fn(async () => undefined);
 	const enabled = [
-		{
+		aBrokerExtension({
 			repository: REVIEW,
-			manifest: {
+			approved: {},
+			manifest: fakeOf<ExtensionManifest>("ExtensionManifest", {
 				command: {
 					fileTree: [{ id: "diff", title: "差分" }],
 					task: [{ id: "open", title: "開く" }],
 				},
-			},
-		},
-	] as unknown as readonly BrokerExtension[];
+			}),
+		}),
+	];
 	let keysDown = 0;
 	const commands = new ExtensionCommands({
 		extensions: { enabled },

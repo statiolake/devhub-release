@@ -6,6 +6,8 @@
  * (`main/pane/editorPages.ts`).
  */
 
+import { type EditorError, coded } from "./vimErrors.js";
+import type { BufferId, WindowId } from "./editorIds.js";
 import { readStored, type StoredBuffer } from "./editorSessionFile.js";
 import { pathFrom } from "./pathWithin.js";
 import { machineFile, type FileRef } from "./workspaceFile.js";
@@ -60,18 +62,27 @@ export function bufferTitle(entry: TitledBuffer, root: string): string {
   return pathFrom(file.path, root);
 }
 
+/** What of a file is lost or kept, in a sentence (`docs/ui-glossary.md`, 未保存). */
+export const UNSAVED = "保存していない変更";
+
+/** The files that have some, as a state or a label names them. */
+export const UNSAVED_FILES = "未保存のファイル";
+
 /** What a close, a re-read or `:bd` would lose: the one sentence for all of them. */
 export function unsavedWords(name: string): string {
-  return `"${name}" に保存していない変更があります`;
+  return `"${name}" に${UNSAVED}があります`;
 }
+
+/** What Vim numbers a refusal to lose unsaved changes: a close or a re-read's, `:bd`'s. */
+export type UnsavedCode = "E37" | "E89";
 
 /**
  * The refusal of a command that would lose the unsaved changes of the buffer
  * `name`, for whoever reads it without the question's buttons (a script, a
  * macro): with how to go on. A close or a re-read is E37, `:bd` E89.
  */
-export function unsavedRefusal(name: string, code: "E37" | "E89"): string {
-  return `${code}: ${unsavedWords(name)}（! を付けると変更を破棄します）`;
+export function unsavedRefusal(name: string, code: UnsavedCode): EditorError {
+  return coded(code, `${unsavedWords(name)}（! を付けると変更を破棄します）`);
 }
 
 /**
@@ -81,16 +92,14 @@ export function unsavedRefusal(name: string, code: "E37" | "E89"): string {
  * after `[コンテナ]`.
  */
 export function windowTold(
-  id: number,
-  buffer: TitledBuffer & {
-    readonly number: number;
-    readonly modified: boolean;
-  },
+  id: WindowId,
+  buffer: TitledBuffer &
+    Pick<StoredBuffer, "number"> & { readonly modified: boolean },
   root: string,
 ): EditorWindow {
   const { file } = buffer;
   return {
-    id: String(id),
+    id,
     label:
       file?.on === "toolchain"
         ? `[コンテナ] ${file.path}`
@@ -109,8 +118,8 @@ export function windowTold(
  */
 export function closeLoses(
   windows: readonly EditorWindow[],
-  window: string,
-  closing: readonly string[],
+  window: WindowId,
+  closing: readonly WindowId[],
 ): EditorWindow | undefined {
   const one = windows.find((w) => w.id === window);
   if (one?.modified !== true) return undefined;
@@ -128,7 +137,7 @@ export function closeLoses(
 export function keptWindows(
   raw: string | undefined,
   root: string,
-  modified: ReadonlySet<number>,
+  modified: ReadonlySet<BufferId>,
 ): readonly EditorWindow[] {
   const stored = readStored(raw);
   if (stored === undefined) return [];
@@ -150,10 +159,10 @@ export function keptWindows(
  * the last windows on a modified buffer is refused.
  */
 export interface EditorWindow {
-  /** The window's number, as the subject id its place shows. */
-  readonly id: string;
+  /** The window's number: the page its place shows. */
+  readonly id: WindowId;
   readonly label: string;
-  readonly buffer: number;
+  readonly buffer: BufferId;
   readonly modified?: true;
   /** Its buffer's file, on the machine or in the container; absent for a buffer of no file. */
   readonly file?: FileRef;

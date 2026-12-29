@@ -3,6 +3,7 @@
  * call's while that holds it, and closed once no call does.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,8 +30,8 @@ const profile = toDomainProfile(
 
 beforeEach(() => {
 	vi.useFakeTimers();
-	vi.spyOn(console, "warn").mockImplementation(() => undefined);
-	vi.spyOn(console, "error").mockImplementation(() => undefined);
+	hushed("warn");
+	hushed("error");
 });
 afterEach(() => {
 	vi.useRealTimers();

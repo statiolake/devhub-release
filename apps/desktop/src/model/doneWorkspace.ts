@@ -3,7 +3,11 @@
  * close it by itself (`main/orchestrator/autoClose.ts` does, by the clock).
  */
 
+import { UNSAVED_FILES } from "./editorSession.js";
+import type { WorkspaceRepository } from "./workspaceRepository.js";
+import { firstOf } from "./cutText.js";
 import type { WorkspaceId } from "./ids.js";
+import { amongPersonsRows } from "./sidebarOrder.js";
 
 /** Apart from `Workspace`: one moment's facts about a done one that others hold (its tasks' lane, git, its Editor, its terminals), read for this check and dropped. */
 export interface DoneWorkspace {
@@ -23,10 +27,7 @@ export interface DoneWorkspace {
   /** The programs running in the terminals the person opened in it, by name. */
   readonly programs: readonly string[];
   /** Its worktree, when it is one, as the last look saw it: `ahead` absent, no upstream to compare. */
-  readonly worktree?: {
-    readonly branch?: string;
-    readonly ahead?: number;
-  };
+  readonly worktree?: Pick<WorkspaceRepository, "branch" | "ahead">;
 }
 
 /** That a Workspace is among the person's own rows: why DevHub leaves it, and its worktree, alone. */
@@ -38,18 +39,13 @@ export function tidyReason(workspace: DoneWorkspace): string | undefined {
   if (workspace.pinned) return ON_PERSONS_SIDEBAR;
   if (workspace.busy) return "エージェントが動作中";
   if (workspace.unsaved.length > 0)
-    return `エディタに保存していない変更あり（${firstOf(workspace.unsaved)}）`;
+    return `エディタに${UNSAVED_FILES}あり（${firstOf(workspace.unsaved)}）`;
   if (workspace.programs.length > 0)
     return `ターミナルでプログラムが実行中（${firstOf(workspace.programs)}）`;
   return undefined;
 }
 
-/** The first names of a list, said short. */
-export function firstOf(names: readonly string[]): string {
-  return `${names.slice(0, 3).join(", ")}${names.length > 3 ? ", …" : ""}`;
-}
-
-/** Among the person's rows too (`sidebarWorkspaces`): theirs, never closed here. */
+/** Among the person's rows too (`amongPersonsRows`): theirs, never closed here. */
 export function onPersonsSide(workspace: DoneWorkspace): boolean {
-  return workspace.pinned || workspace.personAgents > 0;
+  return amongPersonsRows(workspace.pinned, workspace.personAgents > 0);
 }

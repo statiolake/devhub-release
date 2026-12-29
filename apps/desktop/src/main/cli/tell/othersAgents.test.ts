@@ -4,6 +4,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { anAgentId } from "../../../model/ids.testKit.js";
 import { coordinator, setup, viaSocket } from "./service.testKit.js";
 
 const TARGET = "aaaa1111-0000";
@@ -37,6 +38,83 @@ describe("a command on another's Agent", () => {
 		).toEqual([]);
 		expect(conversation.interrupted).toBe(0);
 		expect(conversation.answered).toEqual([]);
+	});
+
+	/** What `then` does comes about while the person is asked. */
+	const whileAsked = (
+		ports: ReturnType<typeof setup>["ports"],
+		then: () => void,
+	) => {
+		const asked = ports.panes.permitOverAgents;
+		Object.assign(ports.panes, {
+			permitOverAgents: async (...of: Parameters<typeof asked>) => {
+				await asked(...of);
+				then();
+			},
+		});
+	};
+
+	it("answers no question that was answered or taken back while the person was asked", async () => {
+		const { service, ports, conversation } = setup();
+		whileAsked(ports, () => {
+			conversation.pending = [];
+		});
+		await expect(
+			viaSocket(
+				service,
+				["agent", "answer", "aaaa", "req-1", "--option", "1"],
+				coordinator,
+			),
+		).rejects.toThrow("に開いている依頼 req-1 はありません");
+		expect(conversation.answered).toEqual([]);
+	});
+
+	it("closes no Workspace where another Agent started while the person was asked", async () => {
+		const { service, ports } = setup();
+		whileAsked(ports, () => {
+			ports.spaces = ports.spaces.map((space) =>
+				space.id === "w1"
+					? {
+							...space,
+							agents: [
+								...space.agents,
+								{ ...space.agents[0]!, id: anAgentId("cccc"), name: "New" },
+							],
+						}
+					: space,
+			);
+		});
+		await expect(
+			viaSocket(
+				service,
+				["workspace", "close", "w1", "--agents", "stop"],
+				coordinator,
+			),
+		).rejects.toThrow("エージェント「New」(cccc) が始まりました");
+		expect(ports.calls).toEqual([]);
+	});
+
+	it("does nothing on a yes that came after the Agent was closed", async () => {
+		const { service, ports } = setup();
+		const { id } = ports.service.tasks.newTask({ title: "Fix" });
+		const asked = ports.panes.permitOverAgents;
+		Object.assign(ports.panes, {
+			permitOverAgents: async (...of: Parameters<typeof asked>) => {
+				await asked(...of);
+				ports.spaces = ports.spaces.map((space) => ({
+					...space,
+					agents: space.agents.filter((one) => one.id !== TARGET),
+				}));
+			},
+		});
+		await expect(
+			viaSocket(
+				service,
+				["task", "bind", `%${String(id)}`, "aaaa"],
+				coordinator,
+			),
+		).rejects.toThrow("確認を待つあいだに閉じられました");
+		expect(ports.store.task(id)?.agents).toEqual([]);
 	});
 
 	it("says what managing one lets the leader do", async () => {

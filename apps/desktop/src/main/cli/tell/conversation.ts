@@ -3,6 +3,8 @@
  * over the one the window draws.
  */
 
+import { turnReadable } from "../../../model/turns.js";
+import type { SubmitOutcome } from "../../agent/conversation/handle.js";
 import type { Agent } from "../../../model/agent.js";
 import type { TellPorts } from "./ports.js";
 import { turnOf, brokenWords } from "../../../model/conversation.js";
@@ -15,11 +17,7 @@ import type {
 } from "../../../model/conversation.js";
 import type { Usage } from "../../../model/usage.js";
 import type { AsideOutcome } from "../../../model/aside.js";
-import type {
-	LoopRequest,
-	LoopSetter,
-	ShownLoop,
-} from "../../../model/agentLoop.js";
+import type { ShownLoop } from "../../../model/agentLoop.js";
 import type {
 	AgentGoal,
 	GoalControls,
@@ -34,7 +32,7 @@ export async function readableConversation(
 	ports: Pick<TellPorts, "conversation">,
 	agent: Agent,
 ): Promise<TellConversation | undefined> {
-	if (agent.presentation !== "gui") return undefined;
+	if (!turnReadable(agent)) return undefined;
 	try {
 		return await ports.conversation(agent.id);
 	} catch {
@@ -51,8 +49,11 @@ export interface TellConversation {
 	/** Why it is `broken`, in the failing side's words; else undefined. */
 	failure(): string | undefined;
 	usage(): Usage | undefined;
-	/** The person's words, held while a turn runs — the composer's own path. */
-	submit(text: string): Promise<void>;
+	/**
+	 * The person's words, on the composer's own path: held while the Agent
+	 * cannot take them (a turn runs, it starts, something waits before them).
+	 */
+	submit(text: string): Promise<SubmitOutcome>;
 	interrupt(): Promise<void>;
 	answer(request: RequestId, answer: RequestAnswer): Promise<void>;
 	/** Ask on the side, as `by`: what came of it, once something has. */
@@ -66,7 +67,7 @@ export interface TellConversation {
 	/** What DevHub sends it again and again, if anything (`model/agentLoop.ts`). */
 	loopNow(): ShownLoop | undefined;
 	/** Set, pause, resume, stop or put off its loop; refused with why. */
-	loop(request: LoopRequest, by: LoopSetter): Promise<void>;
+	readonly loop: ConversationHandle["loop"];
 }
 
 export async function tellConversation(
@@ -91,8 +92,9 @@ export async function tellConversation(
 		},
 		usage: () => transcript.usage,
 		submit: async (text) => {
-			await conversation.submit(text, []);
+			const outcome = await conversation.submit(text, []);
 			await reread();
+			return outcome;
 		},
 		interrupt: async () => {
 			await conversation.command({ kind: "interrupt" });

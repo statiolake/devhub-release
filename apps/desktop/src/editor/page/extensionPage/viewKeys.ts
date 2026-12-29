@@ -23,6 +23,7 @@
  *   keys (`ExtensionPage.clickView`).
  */
 
+import type { NodeViewProps } from "./surface";
 import { firstHolding } from "../../../model/firstHolding";
 import { sameJson } from "../../../model/jsonValue";
 import { clampPos } from "../../core/cursors";
@@ -64,8 +65,12 @@ import {
 import { yankOperator } from "../../core/operators/yank";
 import type { KeyedKind } from "../../core/personBindings";
 import { hostPlatform } from "../../../model/keyNotation";
-import { cmdlineEnv, createEngine } from "../../core/createEngine";
-import { lineServicesOf, type ExecutorServices } from "../../core/services";
+import {
+  cmdlineEnv,
+  createEngine,
+  type MadeEngine,
+} from "../../core/createEngine";
+import { lineServicesOf } from "../../core/services";
 import {
   activeSearchCount,
   endIncsearch,
@@ -74,7 +79,8 @@ import {
 } from "../../core/actions/highlight";
 import type { CmdlineKind } from "../../core/cmdline";
 import type { LineContext, LineNote } from "../CommandLine";
-import { feedbackOf, plainText } from "../feedback";
+import { feedbackOf } from "../feedback";
+import { firstSaid } from "../../../model/cutText";
 import {
   previewLineSearch,
   scrollBack,
@@ -82,8 +88,8 @@ import {
 } from "../lineSearch";
 import { keysOf, personKeymap } from "../personKeymap";
 import type { Engine } from "../../core/engine";
-import { saysError, type EngineMessage } from "../../core/engineCore";
-import type { Pos } from "../../core/types";
+import { saysError, type EngineMessage, errorOf } from "../../core/engineCore";
+import type { Key, Pos } from "../../core/types";
 import {
   checkViewActions,
   viewPort,
@@ -97,13 +103,8 @@ import { listenMouse } from "../../monaco/mouse";
 import { MonacoView } from "../../monaco/view";
 import type { MergedLine } from "../../../model/lineDiff";
 import type { DiffSide } from "./diffModel";
-import type { Choice, PageKey } from "./model";
-import type {
-  ExtensionPage,
-  PageView,
-  ViewStatus,
-  KeyOutcome,
-} from "./surface";
+import type { Choice } from "./model";
+import type { PageView, ViewStatus, KeyOutcome } from "./surface";
 import { hasComposer } from "./model";
 
 /** The action name a composer key carries: no part's name has a NUL. */
@@ -158,9 +159,8 @@ export interface ViewSide {
   readonly merged?: () => readonly MergedLine[];
 }
 
-export interface ViewKeysOptions {
-  readonly page: ExtensionPage;
-  readonly region: string;
+export interface ViewKeysOptions
+  extends Pick<NodeViewProps<unknown>, "page" | "region"> {
   readonly sides: readonly ViewSide[];
   /** The selection's text as drawn (the Editor's copy). */
   readonly selectedText: () => string;
@@ -168,12 +168,11 @@ export interface ViewKeysOptions {
   readonly compose?: () => void;
 }
 
-interface SideEngine {
+interface SideEngine extends MadeEngine {
   readonly side: ViewSide;
   readonly buffer: EngineBuffer;
   readonly view: MonacoView;
   engine: Engine;
-  readonly services: ExecutorServices;
   mouse: monaco.IDisposable;
   /** The model's version the cursor was last known in. */
   version: number;
@@ -300,7 +299,7 @@ export class ViewKeys implements PageView {
 
   // ---- PageView ----------------------------------------------------------------
 
-  key(key: PageKey): KeyOutcome {
+  key(key: Key): KeyOutcome {
     const one = this.#engines[this.#focused] as SideEngine | undefined;
     if (one === undefined) return "beep";
     const engine = one.engine;
@@ -621,7 +620,7 @@ export class ViewKeys implements PageView {
    * The engine's last word, when it is a new one, said as the Editor's
    * windows say theirs (`feedback.ts`): a key that cannot do anything (a
    * search that found nothing) says nothing; another error is a notice
-   * in its words without Vim's code (a change in the read-only view);
+   * in its words (a change in the read-only view);
    * anything else is an info notice (a search that went round).
    */
   #messageChanged(message: EngineMessage | undefined): void {
@@ -632,9 +631,9 @@ export class ViewKeys implements PageView {
       this.options.page.say({ summary: message.text, level: "info" });
       return;
     }
-    if (feedbackOf(message.text, "keys").kind === "none") return;
+    if (feedbackOf(errorOf(message), "keys").kind === "none") return;
     this.options.page.say({
-      summary: plainText(message.text),
+      summary: firstSaid(message.text),
       level: "error",
     });
   }

@@ -1,5 +1,7 @@
 /** The person's comments on a page, under its toolbar. */
 
+import { IconButton } from "../components/IconButton";
+import { answerKey } from "../components/shell/answerKey";
 import { leavesBy } from "../components/shell/leavesBy";
 import { CHOOSE_COMMENTS_TO, NO_COMMENTS_TO } from "../../ipc/pageHost";
 import { withKeys } from "../../model/keyNotation";
@@ -7,15 +9,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   BrowserCommentsWire,
   BrowserCommentWire,
-  PageHostAction,
 } from "../../ipc/pageHost";
 import { nameWithKeys } from "../../model/keybindings";
 import { useDraftReport } from "../draftReport";
 import { useKeysByLine } from "../model/keysByLine";
-import { submitKeys, submitsField } from "../../editor/page/personKeymap";
+import { submitKeys } from "../../editor/page/personKeymap";
 import type { BrowserCommandId } from "../../model/browserCommands";
 import { Cross, Give, Pick } from "./browserIcons";
-import { pageName } from "./pageName";
+import { pageName } from "../../model/browserStates";
+import type { BrowserPaneProps } from "./BrowserPage";
+import { STOP_PICKING } from "./BrowserToolbar";
 
 const COMMENT_AS_CHOSEN = "コメントは選んだときの内容で送信できます。";
 
@@ -75,7 +78,7 @@ function CommentField({
   readonly item: BrowserCommentWire;
   readonly words: string;
   readonly write: (text: string) => void;
-  readonly act: (action: PageHostAction) => void;
+  readonly act: BrowserPaneProps["act"];
   /** Send them all; absent: there is nobody to send them to. */
   readonly send: (() => void) | undefined;
 }) {
@@ -90,7 +93,7 @@ function CommentField({
   );
   // `act` says its own failures.
   const { flush } = useDraftReport(
-    `comment ${String(id)}`,
+    { kind: "field", name: `comment ${String(id)}` },
     words,
     known,
     save,
@@ -106,10 +109,10 @@ function CommentField({
       onChange={(event) => write(event.target.value)}
       onBlur={flush}
       onKeyDown={(event) => {
-        if (submitsField(event.nativeEvent) && send !== undefined) {
-          event.preventDefault();
-          send();
-        }
+        const answers = answerKey(event.nativeEvent, event.currentTarget);
+        if (answers === undefined || send === undefined) return;
+        event.preventDefault();
+        if (answers === "answer") send();
       }}
     />
   );
@@ -131,7 +134,7 @@ export function Comments({
   run,
 }: {
   readonly comments: BrowserCommentsWire;
-  readonly act: (action: PageHostAction) => void;
+  readonly act: BrowserPaneProps["act"];
   readonly run: (command: BrowserCommandId) => void;
 }) {
   const keys = useKeysByLine();
@@ -148,6 +151,8 @@ export function Comments({
       ?.focus();
   }, [comments.items.length]);
   const words = (id: string, comment: string) => drafts[id] ?? comment;
+  // What was sent stays here too: a comment that could not be delivered is
+  // listed again.
   const send = () => {
     act({
       kind: "comment-send",
@@ -156,7 +161,6 @@ export function Comments({
         text: words(item.id, item.comment),
       })),
     });
-    setDrafts({});
   };
   const items = comments.items;
   return (
@@ -186,7 +190,7 @@ export function Comments({
             type="button"
             className="mac-button"
             title={nameWithKeys(
-              comments.for === undefined ? "選択をやめる" : "キャンセル",
+              comments.for === undefined ? STOP_PICKING : "キャンセル",
               ["browser_stop"],
               keys,
             )}
@@ -238,16 +242,15 @@ export function Comments({
                     send={comments.to === undefined ? undefined : send}
                   />
                 </div>
-                <button
-                  type="button"
-                  className="mac-icon-button browser-comment-remove"
-                  data-size="small"
-                  aria-label={`コメント ${String(item.n)} を削除`}
-                  title="このコメントを削除"
-                  onClick={() => act({ kind: "comment-remove", id: item.id })}
+                <IconButton
+                  small
+                  className="browser-comment-remove"
+                  label={`コメント ${String(item.n)} を削除`}
+                  tip="このコメントを削除"
+                  onPress={() => act({ kind: "comment-remove", id: item.id })}
                 >
                   <Cross />
-                </button>
+                </IconButton>
               </li>
             ))}
           </ol>

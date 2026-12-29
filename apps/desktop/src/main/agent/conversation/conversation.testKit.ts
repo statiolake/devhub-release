@@ -1,3 +1,4 @@
+import { Place } from "../../../model/place.js";
 import { recordedLines } from "./recorded.testKit.js";
 import { loopTurn, untilIs } from "../../../model/waiting.testKit.js";
 import type { Transcript } from "../../../model/conversation.js";
@@ -29,7 +30,7 @@ import {
 import type { AgentConversation } from "./conversation.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import { ProtocolMismatch } from "./protocolAdapter.js";
-import type { HeldKeeping, LetGo } from "./heldMessages.js";
+import type { HeldKeeping, LetGoMessage } from "./heldMessages.js";
 import { errorWire } from "../../../model/failure.js";
 
 const FIXTURE = recordedLines(
@@ -186,7 +187,7 @@ export class BrittleAdapter extends ClaudeAdapter {
 	override received(line: string) {
 		if (line === BRITTLE_LINE)
 			throw new ProtocolMismatch(
-				"assistant.message.content",
+				Place.of("assistant.message.content"),
 				"an array",
 				undefined,
 			);
@@ -247,7 +248,7 @@ export function heldFile(kept: readonly PendingMessage[] = []): HeldKeeping & {
 		},
 		keep: async (
 			records: readonly PendingMessage[],
-			gone: readonly LetGo[],
+			gone: readonly LetGoMessage[],
 		) => {
 			await Promise.resolve();
 			if (file.refuse) throw new Error("the disk is full");
@@ -309,3 +310,13 @@ export const turnsEnded = (count: number) => (transcript: Transcript) =>
 	idle(transcript) &&
 	transcript.entries.filter((entry) => entry.kind === "turn-end").length ===
 		count;
+
+/** The words of every message the person's side has said, in order. */
+export const wordsSaid = (transcript: Transcript): readonly string[] =>
+	transcript.entries.flatMap((each) =>
+		each.kind === "user" ? [each.text] : [],
+	);
+
+/** The words of the messages that wait to be written, in order. */
+export const wordsWaiting = (transcript: Transcript): readonly string[] =>
+	transcript.pending.map((each) => each.text);

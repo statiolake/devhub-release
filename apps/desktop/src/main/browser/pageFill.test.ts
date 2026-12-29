@@ -12,7 +12,7 @@ import {
 	fillElement,
 	setChecked,
 	TAKE_VALUE,
-	type Chosen,
+	type ChosenOptions,
 	type WantedOption,
 } from "./pageFill.js";
 import { fakeOf } from "../../model/fake.testKit.js";
@@ -24,7 +24,7 @@ const takeValue = new Function(`return (${TAKE_VALUE})`)() as (
 const chooseIn = new Function(`return (${CHOOSE_OPTIONS})`)() as (
 	this: Element,
 	wanted: readonly WantedOption[],
-) => Chosen;
+) => ChosenOptions;
 const checked = new Function(`return (${CHECKED})`)() as (
 	element: Element,
 ) => boolean | null;

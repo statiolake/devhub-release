@@ -25,6 +25,7 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { isAbsolutePath } from "./pathNames.ts";
 
 /** The profile every DevHub runs under unless something says otherwise. */
 export const DEFAULT_PROFILE = "default";
@@ -80,7 +81,6 @@ export function resolveProfileName(
   return raw;
 }
 
-/** "dev" -> "Dev", "my-dev" -> "My Dev". For the parts humans read. */
 /** A folder of the XDG convention: the variable's when it is an absolute path, else its own place under the home folder. */
 export function xdgFolder(
   environment: Readonly<Record<string, string | undefined>>,
@@ -89,11 +89,12 @@ export function xdgFolder(
   ...otherwise: readonly string[]
 ): string {
   const xdg = environment[variable];
-  return xdg !== undefined && xdg.startsWith("/")
+  return xdg !== undefined && isAbsolutePath(xdg)
     ? xdg
     : join(home, ...otherwise);
 }
 
+/** "dev" -> "Dev", "my-dev" -> "My Dev". For the parts humans read. */
 function titleCase(profile: string): string {
   return profile
     .split("-")
@@ -114,15 +115,13 @@ export function profileLocations(
   environment: Readonly<Record<string, string | undefined>> = process.env,
 ): ProfileLocations {
   const isDefault = profile === DEFAULT_PROFILE;
+  const applicationName = isDefault ? "DevHub" : `DevHub ${titleCase(profile)}`;
   const dataDirectory = join(
     home,
     "Library",
     "Application Support",
-    isDefault ? "DevHub" : `DevHub ${titleCase(profile)}`,
+    applicationName,
   );
-  // The convention for everything else under `~/.config`, and what lets a
-  // test or a second instance be pointed somewhere else without moving HOME
-  // and taking the Keychain, the caches and the app's whole identity with it.
   // The convention for everything else under `~/.config`, and what lets a
   // test or a second instance be pointed somewhere else without moving HOME
   // and taking the Keychain, the caches and the app's whole identity with it.
@@ -132,7 +131,7 @@ export function profileLocations(
   return {
     profile,
     isDefault,
-    applicationName: isDefault ? "DevHub" : `DevHub ${titleCase(profile)}`,
+    applicationName,
     cliCommandName: `devhub${suffix}`,
     dataDirectory,
     userDataDirectory: join(dataDirectory, "editor"),

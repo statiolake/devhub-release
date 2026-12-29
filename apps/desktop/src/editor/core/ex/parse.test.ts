@@ -3,6 +3,7 @@
  * abbreviations.
  */
 
+import { coded } from "../../../model/vimErrors";
 import { describe, expect, it } from "vitest";
 import { defineEx, type ExSpec } from "../registry";
 import { lineStart, parseExLine, type ParsedCommand } from "./parse";
@@ -29,7 +30,7 @@ const registry = registryOf([
   ex("write", "w", { bang: true, bar: true }),
   ex("wall", "wa", { range: false, args: "none" }),
   ex("nohlsearch", "noh", { range: false, args: "none" }),
-  ex("normal", "norm", { bang: true, args: "required" }),
+  ex("normal", "norm", { bang: true, args: "required", text: true }),
   ex("copy", "co", { bar: true }),
   ex("t", "t", { bar: true }),
   ex("move", "m", { bar: true }),
@@ -120,15 +121,21 @@ describe("ex names", () => {
       "tabnext",
       undefined,
     ]);
-    expect(one("frob x").error).toBe("E492: frob x というコマンドはありません");
-    expect(one("  :frob").error).toBe("E492: frob というコマンドはありません");
-    expect(one("no").error).toBe("E492: no というコマンドはありません");
+    expect(one("frob x").error).toEqual(
+      coded("E492", "frob x というコマンドはありません"),
+    );
+    expect(one("  :frob").error).toEqual(
+      coded("E492", "frob というコマンドはありません"),
+    );
+    expect(one("no").error).toEqual(
+      coded("E492", "no というコマンドはありません"),
+    );
   });
 
   it("an ambiguous abbreviation is E464", () => {
     const r = registryOf([ex("foo", "f"), ex("far", "f")]);
-    expect(parseExLine("f", r)[0].error).toBe(
-      "E464: コマンド名があいまいです: f",
+    expect(parseExLine("f", r)[0].error).toEqual(
+      coded("E464", "コマンド名があいまいです: f"),
     );
     expect(parseExLine("fo", r)[0].entry?.name).toBe("foo");
   });
@@ -157,8 +164,8 @@ describe("the :machine modifier", () => {
   });
 
   it("alone is E471, and a longer name is a name", () => {
-    expect(one("machine").error).toBe("E471: 引数が必要です");
-    expect(one("machinery").error).toMatch(/^E492/u);
+    expect(one("machine").error).toEqual(coded("E471", "引数が必要です"));
+    expect(one("machinery").error?.code).toBe("E492");
     expect(one("machinery").machine).toBe(false);
   });
 });
@@ -187,7 +194,7 @@ describe("ex ranges", () => {
       JSON.stringify({ kind: "pattern", pattern: "bar", backwards: false }),
     ]);
     expect(brief(one("?a\\?b?+1d")).range).toEqual([
-      `${JSON.stringify({ kind: "pattern", pattern: "a?b", backwards: true })}+1`,
+      `${JSON.stringify({ kind: "pattern", pattern: "a\\?b", backwards: true })}+1`,
     ]);
     // other escapes are the pattern's
     expect(brief(one("/a\\db/d")).range).toEqual([
@@ -260,20 +267,39 @@ describe("ex arguments, |, ! and errors", () => {
     expect(brief(one("d3"))).toMatchObject({ count: 3 });
     expect(brief(one("y a"))).toMatchObject({ register: "a" });
     expect(brief(one("y+"))).toMatchObject({ register: "+" });
-    expect(one("d 0").error).toBe("E939: 回数には正の数を指定してください");
-    expect(one("d x y").error).toBe("E488: 余分な文字があります: y");
+    expect(one("d 0").error).toEqual(
+      coded("E939", "回数には正の数を指定してください"),
+    );
+    expect(one("d x y").error).toEqual(
+      coded("E488", "余分な文字があります: y"),
+    );
+  });
+
+  it("the blanks after an argument are dropped, but not one after a \\, nor a text's", () => {
+    expect(one("w name \t").args).toBe("name");
+    expect(one("w name\\ ").args).toBe("name\\ ");
+    // Only a space and a tab are blanks, as in Vim.
+    expect(one("w name\u3000 ").args).toBe("name\u3000");
+    expect(one("normal A ").args).toBe("A ");
+    expect(one("normal  ").args).toBe("");
   });
 
   it("Vim's errors: E477 E481 E488 E471 E14", () => {
-    expect(one("noh!").error).toBe("E477: このコマンドには ! を付けられません");
-    expect(one("3noh").error).toBe(
-      "E481: このコマンドには範囲を付けられません",
+    expect(one("noh!").error).toEqual(
+      coded("E477", "このコマンドには ! を付けられません"),
     );
-    expect(one("noh x").error).toBe("E488: 余分な文字があります: x");
-    expect(one("norm").error).toBe("E471: 引数が必要です");
-    expect(one("norm  ").error).toBe("E471: 引数が必要です");
-    expect(one("'").error).toBe("E14: 行の指定が正しくありません");
-    expect(one("3 x").error).toBe("E492: 3 x というコマンドはありません");
+    expect(one("3noh").error).toEqual(
+      coded("E481", "このコマンドには範囲を付けられません"),
+    );
+    expect(one("noh x").error).toEqual(
+      coded("E488", "余分な文字があります: x"),
+    );
+    expect(one("norm").error).toEqual(coded("E471", "引数が必要です"));
+    expect(one("norm  ").error).toEqual(coded("E471", "引数が必要です"));
+    expect(one("'").error).toEqual(coded("E14", "行の指定が正しくありません"));
+    expect(one("3 x").error).toEqual(
+      coded("E492", "3 x というコマンドはありません"),
+    );
     // an error ends the line: what follows is not read
     expect(parseExLine("noh x|noh", registry)).toHaveLength(1);
   });

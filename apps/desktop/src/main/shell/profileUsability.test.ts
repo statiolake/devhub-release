@@ -6,7 +6,10 @@
  * and `model/orchestratorSettings.test.ts`'s.
  */
 
+import { hushed } from "../../model/console.testKit.js";
+import type { AgentProfileKind } from "../../model/agentProfile.js";
 import { limitOverAt } from "../../model/conversationReadings.js";
+import { entryId } from "../../model/conversation.js";
 import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import { codex } from "../../model/agents.testKit.js";
@@ -65,7 +68,6 @@ function world(config: Config, ports: Partial<ProfileUsabilityPorts> = {}) {
 		model: () => model,
 		notices,
 		usage: () => usage.clis,
-		limitResumeAt: () => undefined,
 		usageWaits: () => [],
 		apiUsable: () => false,
 		...ports,
@@ -75,7 +77,7 @@ function world(config: Config, ports: Partial<ProfileUsabilityPorts> = {}) {
 }
 
 beforeEach(() => {
-	vi.spyOn(console, "info").mockImplementation(() => undefined);
+	hushed("info");
 });
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -94,7 +96,7 @@ describe("a profile", () => {
 			},
 		);
 		expect(usability.profileUnusable("gone", "paid")).toEqual({
-			provider: "?",
+			provider: undefined,
 			reason: { message: "no profile gone", shown: "プロファイル gone がない" },
 		});
 		expect(usability.profileUnusable("codex", "paid")).toBeUndefined();
@@ -128,24 +130,35 @@ describe("a profile", () => {
 
 	it("is unusable while an Agent of its CLI, or a member of the orchestrator's, stands at a usage limit", () => {
 		const until = Date.now() + 3_600_000;
-		const stops = new Map<string, number>();
-		const waits: { cli: string; until: number }[] = [];
+		const waits: { cli: AgentProfileKind; until: number }[] = [];
 		const { model, usability } = world(
 			settings([
 				profile(anAgentProfileId("codex"), "codex"),
 				profile(anAgentProfileId("claude"), "claude"),
 			]),
 			{
-				limitResumeAt: (id) => stops.get(id),
 				usageWaits: () => waits,
 			},
 		);
 		model.addAgent(model.scratchWorkspaceId, AGENT, codex);
+		const agent = model.agents.find((one) => one.id === AGENT)!;
 		expect(usability.profileUnusable("codex", "paid")).toBeUndefined();
-		stops.set(AGENT, until);
+		// Whether DevHub goes on with it by itself is another matter.
+		agent.observe({
+			...agent.reading,
+			lastTurn: {
+				outcome: "failed",
+				stopped: {
+					kind: "limit",
+					entry: entryId("t1"),
+					resetsAt: until,
+					over: false,
+				},
+			},
+		});
 		expect(usability.profileUnusable("codex", "paid")).toMatchObject({
 			provider: "codex",
-			until,
+			until: limitOverAt(until),
 		});
 		expect(usability.profileUnusable("claude", "paid")).toBeUndefined();
 		waits.push({ cli: "claude", until });
@@ -169,14 +182,18 @@ describe("a profile", () => {
 		usage.clis = [
 			{
 				cli: "codex",
-				windows: [{ window: "5-hour", usedPercent: 97, resetsAt }],
+				windows: [
+					{ window: "5-hour", durationMinutes: 300, usedPercent: 97, resetsAt },
+				],
 			},
 			{ cli: "claude", note: "no_plan_limits" },
 		];
 		expect(usability.profileLeft(anAgentProfileId("codex"), "codex")).toEqual({
 			left: {
 				kind: "windows",
-				windows: [{ window: "5-hour", percent: 3, resetsAt }],
+				windows: [
+					{ window: "5-hour", durationMinutes: 300, usedPercent: 97, resetsAt },
+				],
 			},
 			limited: {
 				reason: { message: "5-hour 97%", shown: "5 時間枠 97%" },
@@ -184,7 +201,7 @@ describe("a profile", () => {
 			},
 		});
 		expect(usability.profileLeft(anAgentProfileId("key"), "claude")).toEqual({
-			left: { kind: "none" },
+			left: { kind: "no_plan_limits" },
 		});
 	});
 });

@@ -21,7 +21,7 @@
  * dialog up with the message as typed.
  */
 
-import type { ModalRequest } from "../../ipc/modals";
+import type { ModalShows } from "../../ipc/modals";
 import { snapshotIn, agentById } from "../../ipc/snapshotReading";
 import { useCallback } from "react";
 import { Dialog } from "../components/shell/Dialog";
@@ -30,8 +30,7 @@ import { agentAtPrompt } from "../../model/agentStatus";
 import { beingClosed } from "../../model/close";
 import { usePicker } from "./PickerContext";
 
-export interface InjectionReviewProps
-  extends Omit<Extract<ModalRequest, { kind: "injection-review" }>, "kind"> {
+export interface InjectionReviewProps extends ModalShows<"injection-review"> {
   readonly onDismiss: () => void;
 }
 

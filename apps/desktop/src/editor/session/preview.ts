@@ -8,6 +8,7 @@
  * page's.
  */
 
+import type { BufferId } from "../core/types";
 import {
   windowShowing,
   addEntry,
@@ -16,8 +17,8 @@ import {
   ok,
   pane,
   paneOf,
-  windowsShowing,
-  type BufferNumber,
+  isShown,
+  withBuffer,
   type Session,
   type SessionStep,
   type WindowId,
@@ -27,7 +28,7 @@ import { splitWindow } from "./windows";
 /** The window a `preview` buffer is bound to; undefined for any other buffer. */
 export function previewOf(
   session: Session,
-  preview: BufferNumber,
+  preview: BufferId,
 ): WindowId | undefined {
   const entry = session.buffers.get(preview);
   return entry?.kind === "preview" ? entry.previewOf : undefined;
@@ -66,24 +67,19 @@ export function togglePreview(session: Session): SessionStep {
     return ok(session, [pane("close", paneOf(shown), "--alone")]);
   // A preview buffer no window shows is taken again, rather than one more made.
   const spare = [...session.buffers.values()].find(
-    (entry) =>
-      entry.kind === "preview" &&
-      windowsShowing(session, entry.number).length === 0,
+    (entry) => entry.kind === "preview" && !isShown(session, entry.number),
   );
   let s = session;
-  let buffer: BufferNumber;
+  let buffer: BufferId;
   if (spare === undefined) {
     const added = addEntry(s, {
       kind: "preview",
-      readOnly: true,
       previewOf: win.id,
     });
     s = added.session;
     buffer = added.buffer;
   } else {
-    const buffers = new Map(s.buffers);
-    buffers.set(spare.number, { ...spare, previewOf: win.id });
-    s = { ...s, buffers };
+    s = withBuffer(s, { ...spare, previewOf: win.id });
     buffer = spare.number;
   }
   return splitWindow(s, {

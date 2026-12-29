@@ -36,8 +36,8 @@
  */
 
 import { clamp } from "./clamp.js";
-import { isWhole } from "./jsonValue.js";
-import type { Edges, Size, Point } from "./geometry.js";
+import { isWhole } from "./wholeNumber.js";
+import { type Edges, type Size, type Point, edgesOverlap } from "./geometry.js";
 
 export interface SmartButtonsOffset {
   readonly right: number;
@@ -177,12 +177,17 @@ export interface SmartButtonsSpacing {
   readonly gap: number;
 }
 
+/** The box, what it stands on and the pane they are in, as measured. */
+export interface SmartButtonsMeasured {
+  readonly pane: Edges & Size;
+  readonly anchor: Edges;
+  readonly box: Size;
+}
+
 /** The offset an anchored spot is at, given where the anchor is now. */
 export function anchoredOffset(
   spot: SmartButtonsAnchored,
-  pane: Edges,
-  anchor: Edges,
-  box: Size,
+  { pane, anchor, box }: SmartButtonsMeasured,
   spacing: SmartButtonsSpacing,
 ): SmartButtonsOffset {
   if (spot.anchored === "top") {
@@ -200,14 +205,10 @@ export function anchoredOffset(
 /** The offset a spot — anchored or free — is at, before the clamp. */
 export function spotOffset(
   spot: SmartButtonsSpot,
-  pane: Edges,
-  anchor: Edges,
-  box: Size,
+  measured: SmartButtonsMeasured,
   spacing: SmartButtonsSpacing,
 ): SmartButtonsOffset {
-  return isAnchoredSpot(spot)
-    ? anchoredOffset(spot, pane, anchor, box, spacing)
-    : spot;
+  return isAnchoredSpot(spot) ? anchoredOffset(spot, measured, spacing) : spot;
 }
 
 /**
@@ -217,19 +218,16 @@ export function spotOffset(
  */
 export function restingSpot(
   spot: SmartButtonsSpot,
-  pane: Edges & Size,
-  anchor: Edges,
-  box: Size,
+  { pane, anchor, box }: SmartButtonsMeasured,
 ): SmartButtonsSpot {
   if (isAnchoredSpot(spot)) return spot;
   const at = clampOffset(spot, pane, box);
   const right = pane.right - at.right;
   const bottom = pane.bottom - at.bottom;
-  const over =
-    right - box.width < anchor.right &&
-    right > anchor.left &&
-    bottom - box.height < anchor.bottom &&
-    bottom > anchor.top;
+  const over = edgesOverlap(
+    { left: right - box.width, right, top: bottom - box.height, bottom },
+    anchor,
+  );
   return over
     ? {
         anchored: "top",
@@ -258,9 +256,7 @@ export function defaultSpot(
  */
 export function snapSpot(
   offset: SmartButtonsOffset,
-  pane: Edges,
-  anchor: Edges,
-  box: Size,
+  { pane, anchor, box }: SmartButtonsMeasured,
   spacing: SmartButtonsSpacing,
 ): SmartButtonsSpot {
   const boxRight = pane.right - offset.right;

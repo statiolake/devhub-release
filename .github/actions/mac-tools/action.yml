@@ -1,0 +1,39 @@
+name: The tools a Mac job needs
+description: >-
+  Every target's tools, in the tools cache, for the job that builds the app:
+  the Mac's own made here, the Linux ones collected from the Tools job
+  (tools.yml). The Mac's are not a job of their own because each macOS job is
+  one more runner to be given, and GitHub often has none (docs/ci.md, "One
+  macOS job in a run").
+
+runs:
+  using: composite
+  steps:
+    - name: Name the Mac's build
+      id: key
+      shell: bash
+      run: echo "key=devhub-tools-darwin-arm64-$(scripts/build_tools.py --print-key darwin-arm64)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the Mac's build
+      id: cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/.cache/devhub/tools
+        key: ${{ steps.key.outputs.key }}
+
+    # Takes what the cache holds and builds the rest.
+    - name: Build the Mac's tools
+      shell: bash
+      run: scripts/build_tools.py darwin-arm64
+
+    # Saved here rather than at the end of the job: a failed test says nothing
+    # about the tools, and the Linux targets' are not in the folder yet.
+    - name: Keep the Mac's build
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/.cache/devhub/tools
+        key: ${{ steps.key.outputs.key }}
+
+    - name: Collect the Linux tools
+      uses: ./.github/actions/collect-tools

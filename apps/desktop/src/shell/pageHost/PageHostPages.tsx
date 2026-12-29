@@ -17,9 +17,10 @@
  * line (`LINE_EDITOR`) keep their own.
  */
 
+import { keyedPage } from "../window/pageAbout";
 import type { WorkspaceId } from "../../model/ids";
 import { useEffect, useReducer, useRef, useState } from "react";
-import { RpcPeer } from "../../ipc/extensionHost";
+import { RpcPeer, UI_HOST_LABEL } from "../../ipc/extensionHost";
 import { onExtensionHostEnd } from "../../editor/page/hosts";
 import { readKey } from "../../editor/monaco/keys";
 import { keysAreItsOwn } from "../../editor/page/extensionPage/List";
@@ -74,7 +75,7 @@ export function pageHostSurface({
     newest = end.generation;
     made.connect(
       new RpcPeer(channel, {
-        name: "UI ホスト",
+        name: UI_HOST_LABEL,
         anomaly: (text) => {
           console.error(`[devhub] the Workspace's pages: ${text}`);
         },
@@ -83,7 +84,7 @@ export function pageHostSurface({
   });
   bridge.onExtensionHostState((state) => {
     if (state.state === "down")
-      made.hostDown(state.message ?? "UI ホストが停止しています。");
+      made.hostDown(state.message ?? `${UI_HOST_LABEL}が停止しています。`);
   });
   made.askForPort = () => {
     bridge.startPageHostPages();
@@ -160,7 +161,11 @@ export function StatusPageCard({
       arrangement?.sides.find((one) => one.workspaceId === workspaceId)
         ?.instance,
   );
-  const page = `status:${workspaceId}:${repository}`;
+  const page = keyedPage(`status:${workspaceId}:${repository}`, {
+    kind: "status",
+    workspaceId,
+    repository,
+  });
   return (
     // The card is the page's place: its notices are drawn in it.
     <StatusPage.Provider value={page}>

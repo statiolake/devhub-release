@@ -5,7 +5,6 @@
  */
 
 import { HoldCounts } from "../../holdCounts.js";
-import { Listeners } from "../../../model/listeners.js";
 import type { SshOpening } from "../../runtime/ssh.js";
 
 export class OwnOpenings {
@@ -23,7 +22,6 @@ export class OwnOpenings {
 	readonly #standing = new HoldCounts<string>();
 	/** The hosts whose question the person refused: not asked again by itself. */
 	readonly #declined = new Set<string>();
-	readonly #declinedListeners = new Listeners<() => void>();
 
 	/**
 	 * DevHub's own ssh opens `host`'s connection now (`SshRuntime`'s
@@ -49,38 +47,24 @@ export class OwnOpenings {
 		};
 	}
 
-	/**
-	 * The hosts whose question the person refused: DevHub's own ssh does
-	 * not ask for them again until `askAgain`.
-	 */
-	declined(): readonly string[] {
-		return [...this.#declined];
-	}
-
-	/** Hear every change of `declined`. Returns how to stop. */
-	onDeclined(listener: () => void): () => void {
-		return this.#declinedListeners.add(listener);
-	}
-
 	/** The person's "ask again" for `host`: its next opening asks. */
 	askAgain(host: string): void {
-		if (!this.#declined.delete(host)) return;
-		this.#tell();
+		this.#declined.delete(host);
 	}
 
-	/** The person refused a question of `host`'s ssh. */
+	/**
+	 * The person refused a question of `host`'s ssh: its opening goes without
+	 * the answer, so the host's Workspaces say that it needs one, with the
+	 * button that asks again (`needsPersonFailure`). None is asked until then.
+	 */
 	refuse(host: string): void {
 		this.#declined.add(host);
-		this.#tell();
+		this.wentWithout(host);
 	}
 
 	/** Whether the person refused a question of `host`'s ssh. */
 	refused(host: string): boolean {
 		return this.#declined.has(host);
-	}
-
-	#tell(): void {
-		this.#declinedListeners.tell();
 	}
 
 	/**

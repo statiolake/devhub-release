@@ -1,6 +1,6 @@
 import { SECRET_REFERENCE } from "./secrets.js";
-import { ONE_PASSWORD_AGENT } from "../secretRef.js";
-import { SSH_GRANTS, grantLabel } from "../grants.js";
+import { ONE_PASSWORD_AGENT, SECRETS_PAGE } from "../secretRef.js";
+import { EACH_SSH, SSH_GRANTS, grantCommand, grantLabel } from "../grants.js";
 import { sshKeyProblem } from "../sshKeys.js";
 import { agentAccess } from "./agentAccess.js";
 import {
@@ -10,7 +10,6 @@ import {
   type ValueRefusal,
   type ValuesOf,
 } from "./declare.js";
-import { SETTINGS_SECTION_NAMES } from "../settingsSections.js";
 
 const TEXT = { type: "string" } as const;
 
@@ -18,7 +17,7 @@ const TEXT = { type: "string" } as const;
 const SSH_KEYS = {
   header: "[[ssh.keys]]",
   docs: "docs/secrets.md",
-  note: `SSH の鍵。値はどこにも書かない: key は秘密鍵の中身を保存した参照、passphrase はパスフレーズの参照。key の鍵は DevHub 自身の SSH エージェントが署名のたびに参照から読んでメモリの中で署名し（ディスクに書かず、渡さない）、passphrase のある file の鍵も DevHub のエージェントがファイルを読んで復号し、署名する（パスフレーズは ssh にも誰にも渡さない）。SSH のパスワードは [credentials] sources のログイン情報で、オリジンは ssh://<ホスト>。DevHub 自身の SSH ワークスペースの接続は、ここの鍵と合うパスワードを承認なしで使う。エージェントの ssh が使うには「${grantLabel("ssh")}」の許可（[ssh] agent_access）と、そのたびのマスターの承認が要る（許可のないエージェントの ssh には署名せず、鍵のコメントでそう伝える）。\n\n\`\`\`toml\n[[ssh.keys]]\nkey = "devhub://ssh/deploy"\npassphrase = "devhub://ssh/deploy-pass"\nhosts = ["build.example.com"]\n\n[[ssh.keys]]\nfile = "~/.ssh/id_ed25519"\npassphrase = "op://Private/Laptop SSH/passphrase"\n\`\`\``,
+  note: `SSH の鍵。値はどこにも書かない: key は秘密鍵の中身を保存した参照、passphrase はパスフレーズの参照。key の鍵は DevHub 自身の SSH エージェントが署名のたびに参照から読んでメモリの中で署名し（ディスクに書かず、渡さない）、passphrase のある file の鍵も DevHub のエージェントがファイルを読んで復号し、署名する（パスフレーズは ssh にも誰にも渡さない）。SSH のパスワードは [credentials] sources のログイン情報で、オリジンは ssh://<ホスト>。DevHub 自身の SSH ワークスペースの接続は、ここの鍵と合うパスワードを承認なしで使う。エージェントの ssh が使うには「${grantLabel("ssh")}」の許可（[ssh] agent_access）が要り、${EACH_SSH}（許可のないエージェントの ssh には署名せず、鍵のコメントでそう伝える）。\n\n\`\`\`toml\n[[ssh.keys]]\nkey = "devhub://ssh/deploy"\npassphrase = "devhub://ssh/deploy-pass"\nhosts = ["build.example.com"]\n\n[[ssh.keys]]\nfile = "~/.ssh/id_ed25519"\npassphrase = "op://Private/Laptop SSH/passphrase"\n\`\`\``,
   entry: {
     rule: (entry: {
       readonly key?: string;
@@ -29,16 +28,12 @@ const SSH_KEYS = {
       const found = sshKeyProblem(entry);
       return found === undefined
         ? undefined
-        : {
-            code: "invalid_ssh",
-            at: found.at,
-            hint: found.problem,
-          };
+        : { code: "invalid_ssh", ...found };
     },
     keys: {
       key: setting(TEXT, {
         typeNote: "（シークレットの参照。file とどちらか一方）",
-        means: `秘密鍵の中身（OpenSSH の形か PEM。ssh-keygen が書いたファイルそのまま）を保存した参照。署名のたびに参照から読み、暗号化されていれば passphrase で復号して、DevHub のエージェントがメモリの中でだけ使う（公開鍵だけを DevHub を終えるまで覚える）。設定ウインドウの「${SETTINGS_SECTION_NAMES.Secrets}」で、鍵のファイルの中身を貼り付けて登録する。`,
+        means: `秘密鍵の中身（OpenSSH の形か PEM。ssh-keygen が書いたファイルそのまま）を保存した参照。署名のたびに参照から読み、暗号化されていれば passphrase で復号して、DevHub のエージェントがメモリの中でだけ使う（公開鍵だけを DevHub を終えるまで覚える）。${SECRETS_PAGE}で、鍵のファイルの中身を貼り付けて登録する。`,
         example: "devhub://ssh/deploy",
         secret: () => ({ kind: "ssh-key" }),
       }),
@@ -93,11 +88,9 @@ export const SSH = {
      */
     agent_access: agentAccess(SSH_GRANTS, {
       default: [],
-      of: "エージェントの ssh の許可の既定（[browser] agent_access と同じ仕組み）",
-      whose: "エージェント",
-      item: "許可",
-      commands: "コマンド agent_access_ssh",
-      lets: '"ssh"（SSH を使う: エージェントの ssh が、DevHub の鍵やマスターの ssh-agent の鍵での署名、パスワード、パスフレーズ、新しいホスト鍵の確認を DevHub に頼める。使うたびにマスターが承認するか入力する）。なければ、エージェントの ssh には何も渡さず、そう伝える。',
+      of: "エージェントの ssh の許可の既定",
+      commands: `コマンド ${grantCommand("ssh")}`,
+      besides: "なければ、エージェントの ssh には何も渡さず、そう伝える。",
       example: ["ssh"],
     }),
     keys: SSH_KEYS,

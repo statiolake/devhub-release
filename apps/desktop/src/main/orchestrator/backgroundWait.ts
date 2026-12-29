@@ -26,14 +26,18 @@
  */
 
 import { timeLength } from "../../model/amounts.js";
-import { injected } from "../../model/injectedTexts.js";
+import {
+	injected,
+	LONG_WORK_IS_A_TASK,
+	TURN_TAKEN,
+} from "../../model/injectedTexts.js";
 import type { RunningWork } from "../../model/runningWork.js";
 
 /** How long a leader's one piece of work may run before DevHub acts, each step. */
 export const BACKGROUND_WAIT_MS = 60_000;
 
 /** The rule, as the charter carries it. */
-export const NO_BACKGROUND_WAIT = `**長い処理をしない・待たない**: ${timeLength(BACKGROUND_WAIT_MS)}以上かかるコマンド、sleep やポーリング、バックグラウンドの Bash・Monitor・サブエージェントの完了待ちをしない。リーダーの番が塞がると、後ろのイベントが処理されずに溜まるため。複雑な処理や待機を伴うものは、調査の段階から別のタスクとしてエージェントに渡し (agent send)、番を終える。変化は DevHub が知らせる。${timeLength(BACKGROUND_WAIT_MS)}以上続いたものは、前面でもバックグラウンドでも DevHub が停止して伝える。`;
+export const NO_BACKGROUND_WAIT = `**長い処理をしない・待たない**: ${timeLength(BACKGROUND_WAIT_MS)}以上かかるコマンド、sleep やポーリング、バックグラウンドの Bash・Monitor・サブエージェントの完了待ちをしない。${TURN_TAKEN}ため。${LONG_WORK_IS_A_TASK}エージェントに渡し (agent send)、番を終える。変化は DevHub が知らせる。${timeLength(BACKGROUND_WAIT_MS)}以上続いたものは、前面でもバックグラウンドでも DevHub が停止して伝える。`;
 
 /** What a session is told of the work DevHub stops. */
 export function stoppedMessage(works: readonly RunningWork[]): string {

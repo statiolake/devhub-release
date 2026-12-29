@@ -71,12 +71,15 @@ export class ApiSpend {
 		| { readonly at: number; readonly countedUsd: number | undefined }
 		| undefined;
 
+	readonly #now: () => number;
+
 	constructor(options: SpendOptions) {
 		this.#options = options;
+		this.#now = options.now ?? Date.now;
 	}
 
 	current(): ApiCredit {
-		const now = (this.#options.now ?? Date.now)();
+		const now = this.#now();
 		const from = startOfMonthUtc(now);
 		const kept = this.#kept;
 		if (
@@ -144,10 +147,7 @@ export class ApiSpend {
 
 	#again(kept: Kept): void {
 		if (this.#kept?.at !== kept.at) return;
-		const billed = this.#options.spend(
-			kept.from,
-			(this.#options.now ?? Date.now)(),
-		);
+		const billed = this.#options.spend(kept.from, this.#now());
 		this.#kept = { ...kept, billed };
 		if (
 			billed.countedCost !== kept.billed.countedCost ||
@@ -165,7 +165,7 @@ export class ApiSpend {
 	/** The API refused a request: the organization has no credit left. */
 	creditExhausted(): void {
 		if (this.#exhausted !== undefined) return;
-		const now = (this.#options.now ?? Date.now)();
+		const now = this.#now();
 		this.#kept = undefined;
 		const { countedUsd, unread } = this.current();
 		this.#exhausted = {

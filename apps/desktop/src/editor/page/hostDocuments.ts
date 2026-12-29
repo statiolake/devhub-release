@@ -5,6 +5,7 @@
  * the buffer the person is in (`ui.active`).
  */
 
+import type { ShownBuffer } from "./editorWindows";
 import { keymapMode } from "../core/modes";
 import { isLargeModel } from "../monaco/options";
 import type { ActiveEditorWire } from "../../ipc/extensionBroker";
@@ -13,34 +14,18 @@ import { settingSourceLabel, sourceWords } from "../../model/settingCommands";
 import type { LspInfoView } from "../core/context";
 import type { OptionStore } from "../core/optionStore";
 import { asOneRange, selectionTarget } from "../core/targets";
-import { isVisual, primaryFirst, range } from "../core/types";
+import { type BufferId, isVisual, primaryFirst, range } from "../core/types";
 import { MonacoBuffer } from "../monaco/buffer";
 import type { monaco } from "../monaco/load";
-import {
-  bufferName,
-  bufferOf,
-  machinePath,
-  type BufferNumber,
-  type Session,
-  type WindowId,
-} from "../session/model";
-import type { BufferTexts } from "./bufferTexts";
-import type { EditorWindows } from "./editorWindows";
-import {
-  asFileText,
-  type HostDocSource,
-  type HostDocument,
-  type PageHosts,
-} from "./hosts";
+import { bufferName, bufferOf, machinePath } from "../session/model";
+import { asFileText, type HostDocSource, type HostDocument } from "./hosts";
 import type { LanguageActivation } from "./languageActivation";
+import type { EditorController } from "./controller";
 
 /** What this needs of the controller (`EditorController.documentsTarget`). */
-export interface HostDocumentsTarget {
-  readonly session: Session;
+export interface HostDocumentsTarget
+  extends Pick<EditorController, "session" | "texts" | "windows" | "hosts"> {
   readonly options: OptionStore;
-  readonly texts: BufferTexts;
-  readonly windows: EditorWindows;
-  readonly hosts: PageHosts;
   readonly activation: LanguageActivation;
 }
 
@@ -74,20 +59,20 @@ export class HostDocuments {
    * `:lsp info` and the status item say beside each server of its
    * language; `undefined`: it is given.
    */
-  unsent(number: BufferNumber): string | undefined {
+  unsent(number: BufferId): string | undefined {
     const entry = this.editor.session.buffers.get(number);
     if (entry?.file === undefined)
       return "このバッファはファイルではないため、言語サーバーは読めません";
     const loaded = this.editor.texts.models.get(number);
-    if (loaded === undefined || loaded.file?.status !== "ready")
-      return "ファイルをまだ読み込んでいません";
+    if (loaded === undefined) return "ファイルをまだ読み込んでいません";
+    if (loaded.textAbsent !== undefined) return loaded.textAbsent;
     if (isLargeModel(loaded.model))
       return "ファイルが大きいため（Monaco の大きなファイルのモード）、言語サーバーに渡していません";
     return undefined;
   }
 
   /** `:lsp info` for `buffer` (`LspHost.info`). */
-  info(buffer: BufferNumber): LspInfoView {
+  info(buffer: BufferId): LspInfoView {
     const s = this.editor.session;
     return {
       buffer: bufferName(s, bufferOf(s, buffer)),
@@ -142,12 +127,12 @@ export class HostDocuments {
    * is `true` (or not declared yet: no extension's settings have come),
    * else where it is set `false`, in the words `:set` shows the person.
    */
-  private gateOff(key: string, buffer: BufferNumber): string | undefined {
+  private gateOff(key: string, buffer: BufferId): string | undefined {
     const { options } = this.editor;
     if (options.find(key) === undefined) return undefined;
     const resolved = options.resolveIn(key, buffer);
     if (resolved === undefined || resolved.value !== false) return undefined;
-    return settingSourceLabel(resolved.source, key, resolved.language);
+    return settingSourceLabel(key, resolved);
   }
 
   /**
@@ -181,7 +166,7 @@ export class HostDocuments {
             : range(c.head, c.head),
         ),
         mode: m.engine.awaitedLine !== undefined ? "cmdline" : keymapMode(mode),
-        settings: this.extensionSettingsIn(m.buffer, m.window),
+        settings: this.extensionSettingsIn(m),
       };
     }
     const told = JSON.stringify(active);
@@ -197,20 +182,20 @@ export class HostDocuments {
    * its own (`ui.active`).
    */
   private extensionSettingsIn(
-    buffer: BufferNumber,
-    window: WindowId,
+    shown: ShownBuffer,
   ): ActiveEditorWire["settings"] {
     const { options } = this.editor;
-    const out: Record<
-      string,
-      { value: boolean | number | string; from: string }
-    > = {};
+    const out: Record<string, ActiveEditorWire["settings"][string]> = {};
     for (const setting of options.extensionSettings()) {
-      const resolved = options.resolveIn(setting.key, buffer, window);
+      const resolved = options.resolveIn(
+        setting.key,
+        shown.buffer,
+        shown.window,
+      );
       if (resolved !== undefined)
         out[setting.key] = {
           value: resolved.value,
-          from: sourceWords(resolved.source, setting.key, resolved.language),
+          from: sourceWords(setting.key, resolved),
         };
     }
     return out;

@@ -1,12 +1,14 @@
+import { turnReadable } from "../../model/turns.js";
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { cutTo, firstSaid } from "../../model/cutText.js";
+import type { Subjects } from "../cli/tell/subjects.js";
+import { LetGo, standing, unlessLetGo } from "../standing.js";
 import { TITLE_LIMIT } from "../../model/escalationChecks.js";
-import { unsentRequest } from "../../model/tasks.js";
 import type { Fork } from "../../model/forkWait.js";
 import { named } from "../../model/idNames.js";
-import { parseSubject } from "../../model/subject.js";
 import type { Ledger } from "./ledger.js";
-import { type DirectTalk } from "./directTalk.js";
-import { type TaskStates } from "./taskStates.js";
+import type { DirectTalk } from "./directTalk.js";
+import type { TaskStates } from "./taskStates.js";
 import { eventStands, type EventStandsPorts } from "./eventStands.js";
 import {
 	gateMark,
@@ -36,8 +38,8 @@ import type { PlanReview } from "./planReview.js";
 import type { OwnFailures } from "./ownFailures.js";
 import { deliveryPurpose } from "../../model/orchestratorPurposes.js";
 import type { EscalationCause } from "../../model/escalations.js";
-import type { Task } from "../../model/tasks.js";
-import { type RungTaker } from "../../model/row.js";
+import { unsentRequest, type Task } from "../../model/tasks.js";
+import type { RungTaker } from "../../model/row.js";
 import { NetworkWatch } from "./networkWatch.js";
 import type { TaskStore } from "./taskStore.js";
 import {
@@ -49,6 +51,8 @@ import {
 	subjectOf,
 	isScreening,
 	carriesPersonWords,
+	type TurnSubject,
+	turnSubjectKey,
 } from "./events.js";
 import { EventDispatcher } from "./eventDispatcher.js";
 import { answeredNext } from "./eventWords.js";
@@ -64,14 +68,17 @@ import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import { SWEEP_INTERVAL_MS } from "../../model/passTimes.js";
 import type { Members } from "./members.js";
 
-export interface LeaderTurnsPorts {
+export interface LeaderTurnsPorts
+	extends Pick<
+		OrchestratorLoop,
+		"now" | "observe" | "publish" | "schedule" | "leader"
+	> {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
 		| "forks"
 		| "wordsReading"
 		| "leaderTurn"
-		| "acknowledged"
 		| "agent"
 		| "agents"
 		| "workspaceToken"
@@ -95,16 +102,10 @@ export interface LeaderTurnsPorts {
 	> &
 		EventStandsPorts["store"];
 	readonly ledger: () => Pick<Ledger, "markTold" | "tellAgain">;
-	readonly now: () => number;
-	readonly observe: () => void;
-	readonly publish: () => void;
-	readonly schedule: () => void;
 	readonly network: NetworkWatch;
 	readonly acts: TaskActs;
 	readonly mode: OrchestratorModeControl;
 	readonly members: Members;
-	/** The orchestrator's agent, while it is on the roster. */
-	readonly leader: () => AgentId | undefined;
 	readonly events: EventDispatcher;
 	readonly memory: LeaderMemory;
 	readonly modes: ModeSwitch;
@@ -142,7 +143,7 @@ export class LeaderTurns {
 		this.#routerWords = new RouterWords({
 			turn: host.leaderTurn,
 			read,
-			tell: (agentId, text) => this.ports.memory.deliver(agentId, text),
+			tell: (agentId, text) => this.ports.memory.deliver(agentId, { text }),
 			unread: (words) => {
 				unread(words, 0);
 			},
@@ -231,12 +232,8 @@ export class LeaderTurns {
 			letGo: (events) => {
 				this.ports.events.dropped(events, "released");
 			},
-			deliver: (agentId, text, pictures, origin) =>
-				this.ports.memory.deliver(
-					agentId,
-					origin === undefined ? text : { text, origin },
-					pictures,
-				),
+			deliver: (agentId, message) =>
+				this.ports.memory.deliver(agentId, message),
 			router: () => this.ports.store.orchestratorAgentId,
 			over: (events, how, by) => {
 				this.#turnOver(events, how, by);
@@ -318,14 +315,25 @@ export class LeaderTurns {
 	 * and never about the orchestrator itself. Called once the flag has
 	 * moved.
 	 */
-	async handedOver(agentId: AgentId, branch?: string): Promise<void> {
+	handedOver(agentId: AgentId, branch?: string): Promise<void> {
+		return unlessLetGo(() => this.#handedOver(agentId, branch));
+	}
+
+	async #handedOver(agentId: AgentId, branch?: string): Promise<void> {
 		if (agentId === this.ports.store.orchestratorAgentId) return;
-		const agent = this.ports.host.agent(agentId);
-		if (agent === undefined) return;
+		// Closed by the time its words are read: not told at all.
+		const handed = standing(() => {
+			const agent = this.ports.host.agent(agentId);
+			if (agent === undefined) throw new LetGo();
+			return agent;
+		});
+		const request = handed
+			.after(
+				await this.ports.host.personMessage(agentId).catch(() => undefined),
+			)
+			?.trim();
+		const agent = handed.look();
 		const task = this.ports.members.taskOf(agentId);
-		const request = (
-			await this.ports.host.personMessage(agentId).catch(() => undefined)
-		)?.trim();
 		this.ports.reviews().personActed();
 		this.ports.events.dispatch({
 			type: "person.manage_agent",
@@ -530,11 +538,11 @@ export class LeaderTurns {
 	 * (`#staleForFork`). An agent counts for the open task it is bound to
 	 * (as it was typed: `named`, or `%T`).
 	 */
-	leaderTurnActed(acts: {
-		readonly tasks?: readonly TaskId[];
-		readonly escalations?: readonly EscalationId[];
-		readonly agents?: readonly string[];
-	}): void {
+	leaderTurnActed(
+		acts: Partial<Omit<Subjects, "gates">> & {
+			readonly agents?: readonly string[];
+		},
+	): void {
 		const at = this.ports.now();
 		const tasks = new Set(acts.tasks ?? []);
 		for (const agent of acts.agents ?? []) {
@@ -560,6 +568,13 @@ export class LeaderTurns {
 	/** Whether `agentId` is a fork DevHub made of the orchestrator's session. */
 	isFork(agentId: AgentId): boolean {
 		return this.forks.isFork(agentId);
+	}
+
+	/** Whether `agentId` leads: the orchestrator itself, or a fork of its session. */
+	leads(agentId: AgentId): boolean {
+		return (
+			agentId === this.ports.store.orchestratorAgentId || this.isFork(agentId)
+		);
 	}
 
 	/** A running handler's context (`sessionContext.ts`). */
@@ -700,7 +715,7 @@ export class LeaderTurns {
 				this.ports
 					.ledger()
 					.tellAgain(taskless.flatMap((event) => conditionsOf(event)));
-				this.ports.schedule();
+				this.ports.schedule(this.ports.now());
 			},
 		);
 	}
@@ -751,7 +766,7 @@ export class LeaderTurns {
 					? []
 					: events.flatMap((event) =>
 							conditionsOf(event).map((condition) => ({
-								condition,
+								...condition,
 								text:
 									"text" in event && typeof event.text === "string"
 										? event.text
@@ -800,9 +815,6 @@ export class LeaderTurns {
 		});
 		for (const event of events) {
 			if (event.type !== "person.answered") continue;
-			// Handed to a leader turn: `agent wait --any` no longer
-			// reports it (consumed when that turn is over, `#turnOver`).
-			this.ports.host.acknowledged(agentId, event.escalationId);
 			// Each agent gets the answer once: the main leader carrying
 			// it has it in this delivery; carried by a fork, it is told
 			// in one message — the escalation's summary and the words.
@@ -838,9 +850,7 @@ export class LeaderTurns {
 	observe(agents: readonly Agent[]): void {
 		this.forks.observe(agents);
 		this.#routerWords.observe(
-			agents.find(
-				(one) => one.id === this.ports.leader() && one.presentation === "gui",
-			),
+			agents.find((one) => one.id === this.ports.leader() && turnReadable(one)),
 		);
 	}
 
@@ -870,7 +880,7 @@ export class LeaderTurns {
 export function deliveryCause(
 	events: readonly OrchestratorEvent[],
 	store: Pick<TaskStore, "gate">,
-): { readonly kinds: readonly string[]; readonly words: string } | undefined {
+): Pick<EscalationCause, "kinds" | "words"> | undefined {
 	if (events.length === 0) return undefined;
 	const gate = (id: GateId) => {
 		const one = store.gate(id);
@@ -886,7 +896,7 @@ export function deliveryCause(
 		if (isPersonInput(event))
 			return `マスターの言葉 (${event.type} ${subjectWords(subjectOf(event))})`;
 		const subject = subjectOf(event);
-		return subject === event.type || subject === "plan review"
+		return event.type === "devhub.init" || event.type === "timer.review_plan"
 			? event.type
 			: `${event.type} ${subjectWords(subject)}`;
 	});
@@ -897,7 +907,8 @@ export function deliveryCause(
 }
 
 /** A subject (`task 7`, `agent a1`) as a line names it: `%7`, `agent=a1`. */
-function subjectWords(subject: string): string {
-	const read = parseSubject(subject);
-	return read?.kind === "task" ? taskMark(read.id) : subject.replace(" ", "=");
+function subjectWords(subject: TurnSubject): string {
+	return subject.kind === "task"
+		? taskMark(subject.id)
+		: turnSubjectKey(subject).replace(" ", "=");
 }

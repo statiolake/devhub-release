@@ -9,8 +9,10 @@
  * told of each, and the person's acts on them.
  */
 
+import type { PageAddress } from "../../model/browserStates.js";
 import { COPY_PERMISSION } from "../shell/defaultPermissions.js";
-import { ALL_A_SITE_LEFT } from "../../model/site.js";
+import { joined } from "../../model/japaneseSpacing.js";
+import { ALL_A_SITE_LEFT, siteCalled } from "../../model/site.js";
 import {
 	browserTabAfter,
 	type BrowserTabId,
@@ -49,6 +51,7 @@ import { isHtmlFile } from "../../model/fileOpeners.js";
 import type { AgentGrant } from "../../model/grants.js";
 import type { ClosedWebPage } from "../../model/recentlyClosed.js";
 import { Refusal } from "../../model/refusal.js";
+import { webAddress } from "../../model/outsideLinks.js";
 import { electron } from "../electron.js";
 import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import { changed } from "../pageStates.js";
@@ -79,7 +82,7 @@ import {
 	type SitePermissions,
 } from "./browserFile.js";
 import { BrowserProfiles } from "./browserProfiles.js";
-import { chromeOf, tabWords } from "./chrome.js";
+import { chromeOf, browserTabPlace } from "./chrome.js";
 import { PageFinds } from "./pageFind.js";
 import { fileInside } from "./localFiles.js";
 import { PageFiles } from "./pageFiles.js";
@@ -90,7 +93,7 @@ import { SiteZoom } from "./siteZoom.js";
 import { TabViews } from "./tabViews.js";
 import { commentPictures } from "./comments.js";
 import { RunPictures } from "./runPictures.js";
-import { pageOf, type BrowserTab, type PageAddress } from "./types.js";
+import { pageOf, type BrowserTab } from "./types.js";
 import { WorkspaceBrowserImpl, type PlacedTab } from "./workspaceBrowser.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
 import type { BrowserTabPage } from "../pane/browserPages.js";
@@ -1114,7 +1117,7 @@ export class BrowserHost {
 						.filter((tab) => tab.popupWindow === undefined)
 						.map((tab) => ({
 							id: String(tab.id),
-							...tabWords(browser, tab),
+							...browserTabPlace(browser, tab),
 						}))),
 		];
 		const kept = this.file.tabs(workspaceId);
@@ -1437,6 +1440,11 @@ export class BrowserHost {
 		workspaceId: WorkspaceId,
 		tab: BrowserTab,
 	): Promise<void> {
+		if (webAddress(tab.contents.getURL()) === undefined)
+			throw new Refusal(
+				"This tab shows no site to clear the data of.",
+				"このタブにはサイトのページが表示されていないため、消すデータがありません。",
+			);
 		const { questions } = this.ports;
 		const act = questions.act();
 		const { session } = tab.contents;
@@ -1463,8 +1471,8 @@ export class BrowserHost {
 	}
 
 	/**
-	 * Clear what `site` keeps in a profile, whichever way the person chose it.
-	 * That it did not is said to them here, and thrown.
+	 * Clear what `site` (or `EVERY_SITE`) keeps in a profile, whichever way the
+	 * person chose it. That it did not is said to them here, and thrown.
 	 */
 	private async clearSite(
 		session: Electron.Session,
@@ -1475,7 +1483,7 @@ export class BrowserHost {
 				[...this.browsers.values()].flatMap((one) => one.pagesOf(session)),
 			);
 		} catch (error) {
-			this.ports.failed(error, `${site} のデータの消去`);
+			this.ports.failed(error, joined(siteCalled(site), "のデータの消去"));
 			throw error;
 		}
 	}

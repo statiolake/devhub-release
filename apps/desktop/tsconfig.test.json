@@ -11,6 +11,12 @@
   "extends": "./tsconfig.shell.json",
   // The Editor's ambient declarations (Vite's client types, Monaco's deep
   // imports) come with it: `test/editor/page.tsx` mounts the Editor.
-  "compilerOptions": { "allowImportingTsExtensions": true },
+  // The language is the main process's (`tsconfig.main.json`): these files
+  // reach main's own, which are written in it.
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "target": "ES2024",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"]
+  },
   "include": ["test", "src/editor/vite-env.d.ts"]
 }

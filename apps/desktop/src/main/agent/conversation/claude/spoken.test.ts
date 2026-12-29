@@ -53,7 +53,7 @@ describe("a person's record of a session file", () => {
 			.filter((each) => each !== "")
 			.map((at) => Object.keys(RECORDS)[Number(at)]);
 		const spoken = Object.entries(RECORDS)
-			.filter(([, record]) => recordedWords({ ...record })?.who === "person")
+			.filter(([, record]) => recordedWords({ ...record })?.role === "person")
 			.map(([name]) => name);
 		expect(spoken).toEqual([
 			"words",

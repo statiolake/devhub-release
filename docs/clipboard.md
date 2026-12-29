@@ -98,7 +98,7 @@ Copies (host → Mac) are a program putting text on the Mac's clipboard, as an
 OSC 52 write always could.
 
 **`[terminal] remote_clipboard_read`** (Settings ▸ ターミナル ▸ クリップボード,
-「ホストからのペースト」), on by default: off, every read asked from a host is
+「ホストからの貼り付け」), on by default: off, every read asked from a host is
 refused — `devhub clipboard paste` there, which comes to that host's own socket
 here (`docs/devhub-cli.md`), whatever it says of itself, and so every tool on the terminal's PATH — and
 says why ("reading this Mac's clipboard from a host is

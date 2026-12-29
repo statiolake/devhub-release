@@ -15,18 +15,19 @@ import { failureReason } from "../failureReason.js";
 import { Refusal } from "../../model/refusal.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { pickedSession } from "../agent/conversation/sessionArgs.js";
-import type { MachineId } from "../../model/machineId.js";
+import type {
+	MachineFolder,
+	MachineId,
+	AgentOnMachine,
+} from "../../model/machineId.js";
 import type { AgentId, SessionId } from "../../model/ids.js";
 import { type AgentProfile, guiAgentKind } from "../../model/agentProfile.js";
 import {
+	type BesideAgent,
 	accountsHere,
 	billedByDevhub,
-	type BesideAgent,
 } from "../agent/claudeBilling.js";
-import {
-	onApiKey,
-	type ApiKeyStart,
-} from "../agent/conversation/claude/apiKeyStart.js";
+import { onApiKey } from "../agent/conversation/claude/apiKeyStart.js";
 import {
 	agentStateDirectory,
 	guiAgentCli,
@@ -66,8 +67,10 @@ import type { WorkspaceWrite } from "../agent/conversation/codex/modes.js";
 import type { CodexNow } from "../agent/conversation/agentAdapter.js";
 import { describeServer, type TrustOutcome } from "../trust/folderTrust.js";
 import type { TailscaleSignIn } from "../runtime/tailscaleCheck.js";
-import type { AgentSessionCommand } from "../terminal/ports.js";
-import type { CancellationToken } from "../terminal/ports.js";
+import type {
+	AgentSessionCommand,
+	CancellationToken,
+} from "../terminal/ports.js";
 import {
 	agentShellEnvironment,
 	underShell,
@@ -102,13 +105,8 @@ export type AgentHostsOptions = Pick<
 	| "startsOnApi"
 >;
 
-/** An Agent, where it runs. */
-export interface AgentPlace {
-	readonly agentId: AgentId;
-	readonly machine: MachineId;
-	/** Its Workspace's folder there. */
-	readonly root: string;
-}
+/** An Agent, where it runs: its Workspace's machine and folder. */
+export interface AgentPlace extends MachineFolder, AgentOnMachine {}
 
 /**
  * What one start of an Agent's CLI differs by from another. All else (the
@@ -137,10 +135,7 @@ interface HostedStart {
 }
 
 /** What a Claude CLI runs on: its account's variables, and the API key while it is on that. */
-interface ClaudeOn {
-	readonly env?: Readonly<Record<string, string>> | undefined;
-	readonly apiKey?: ApiKeyStart | undefined;
-}
+type ClaudeOn = Partial<Pick<BesideAgent, "env" | "apiKey">>;
 
 /** What came of the question of an Agent's folder, and what a Codex kept out of some of it is started with. */
 type StartTrust = TrustOutcome & { readonly workspace?: WorkspaceWrite };
@@ -162,7 +157,9 @@ async function keepsOut(
 ): Promise<boolean> {
 	if (!canKeepOut(profile)) return false;
 	try {
-		return (await codexProfileWorkspace(runtime, profile, root)) !== undefined;
+		return (
+			(await codexProfileWorkspace({ runtime, profile }, root)) !== undefined
+		);
 	} catch (error: unknown) {
 		console.warn(
 			`[devhub] what ${profile.command} can be kept out of could not be read, so the question of trust says it: ${failureReason(error, "codex did not answer")}`,
@@ -242,11 +239,11 @@ export class AgentHosts {
 	}
 
 	/** Where its host keeps its files on `machine`. */
-	async stateDirectory(machine: MachineId, agentId: AgentId) {
+	async stateDirectory(at: AgentOnMachine) {
 		return agentStateDirectory(
-			await this.#options.machineRuntime(machine).home(),
+			await this.#options.machineRuntime(at.machine).home(),
 			this.#options.profileTag,
-			agentId,
+			at.agentId,
 		);
 	}
 
@@ -272,7 +269,6 @@ export class AgentHosts {
 		const run = this.#options.folderTrust
 			.check(
 				runtime,
-				machine,
 				root,
 				{ waits: "agent", agentId, name },
 				{
@@ -300,8 +296,7 @@ export class AgentHosts {
 				}
 				if (outcome.keepOut.length === 0) return outcome;
 				const workspace = await codexProfileWorkspace(
-					runtime,
-					profile,
+					{ runtime, profile },
 					root,
 					outcome.projectRoot,
 				);
@@ -377,7 +372,7 @@ export class AgentHosts {
 				)
 			: { file: profile.command, args: [...args], env: started.env };
 		const { env, apiKey } = await how.on(plain);
-		const cli = underShell({ ...plain, env: { ...plain.env, ...env } }, shell);
+		const cli = underShell(withEnvironment(plain, env), shell);
 		return {
 			...(apiKey === undefined ? cli : onApiKey(cli, apiKey)),
 			...(Object.keys(started.secrets).length === 0
@@ -402,8 +397,7 @@ export class AgentHosts {
 			this.#workspaces.set(
 				agentId,
 				await codexWorkspaceWrite(
-					this.#options.machineRuntime(machine),
-					profile,
+					{ runtime: this.#options.machineRuntime(machine), profile },
 					root,
 					trust?.projectRoot,
 				),
@@ -427,16 +421,16 @@ export class AgentHosts {
 		plain: AgentSessionCommand,
 	): Promise<ClaudeOn> {
 		if (!billedByDevhub(profile.kind)) return {};
-		this.#options.startsOnApi?.(at.agentId, profile.id);
+		const agent = { ...at, profile: profile.id };
+		this.#options.startsOnApi?.(agent);
 		return {
 			env: accountsHere(profile.kind, at.machine)
 				? this.#options.claudeLaunchEnv?.(
-						at.agentId,
-						profile.id,
-						pickedSession("claude", plain.args),
+						agent,
+						pickedSession({ kind: "claude", args: plain.args }),
 					)
 				: undefined,
-			apiKey: await this.#options.claudeBackend?.(at.agentId, at.machine),
+			apiKey: await this.#options.claudeBackend?.(at),
 		};
 	}
 
@@ -445,7 +439,7 @@ export class AgentHosts {
 		const start = {
 			profile,
 			account: accountsHere(profile.kind, at.machine)
-				? this.#options.claudeAccount?.(at.agentId, profile.id)
+				? this.#options.claudeAccount?.({ ...at, profile: profile.id })
 				: undefined,
 		};
 		this.#composedAs.set(at.agentId, start);
@@ -515,7 +509,7 @@ export class AgentHosts {
 		at: AgentPlace,
 		profile: AgentProfile,
 		session: SessionId,
-		args: (args: readonly string[]) => readonly string[],
+		args: NonNullable<HostedStart["args"]>,
 	): Promise<ComposedFork> {
 		let beside: BesideAgent | undefined;
 		const cli = await this.#composed(at, profile, {
@@ -524,11 +518,7 @@ export class AgentHosts {
 			args,
 			on: async () => {
 				beside = billedByDevhub(profile.kind)
-					? await this.#options.claudeBeside?.(
-							at.agentId,
-							profile.id,
-							at.machine,
-						)
+					? await this.#options.claudeBeside?.({ ...at, profile: profile.id })
 					: undefined;
 				return beside ?? {};
 			},
@@ -543,13 +533,13 @@ export class AgentHosts {
 	 * is the one its host reads what the command writes from.
 	 */
 	async commandBeside(
-		{ agentId, machine }: Pick<AgentPlace, "agentId" | "machine">,
+		{ agentId, machine }: AgentOnMachine,
 		profile: AgentProfile,
 	): Promise<ProfileProcess> {
 		const runtime = () => this.#options.machineRuntime(machine);
 		const started = await profileProcess(profile, runtime);
 		const account = accountsHere(profile.kind, machine)
-			? this.#options.claudeAccountEnv?.(agentId, profile.id)
+			? this.#options.claudeAccountEnv?.({ agentId, profile: profile.id })
 			: undefined;
 		return {
 			...started,
@@ -571,16 +561,10 @@ export class AgentHosts {
 	}
 
 	/** `command` as the Agent's session: with DevHub's ssh on this machine, and what the session is for. */
-	inSession(
-		{ machine, agentId }: AgentPlace,
-		command: AgentSessionCommand,
-	): AgentSessionCommand {
+	inSession(at: AgentPlace, command: AgentSessionCommand): AgentSessionCommand {
 		return withContext(
-			withEnvironment(
-				command,
-				this.#options.sshEnvironment?.(machine, agentId),
-			),
-			this.#options.sessionContext?.(agentId),
+			withEnvironment(command, this.#options.sshEnvironment?.(at)),
+			this.#options.sessionContext?.(at.agentId),
 		);
 	}
 

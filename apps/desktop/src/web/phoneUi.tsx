@@ -12,9 +12,13 @@ import { READ_MS } from "../model/hand";
 import { Listeners } from "../model/listeners";
 import { stepTo } from "../shell/accessibility/roleKeys";
 import { Fragment, useSyncExternalStore } from "react";
-import type { ContextMenuItem, ContextMenu } from "../ipc/contextMenu";
+import {
+  ruledOff,
+  type ContextMenuItem,
+  type ContextMenu,
+} from "../ipc/contextMenu";
 import type { PageNotice } from "../shell/pageNotices/registry";
-import type { PhoneUi } from "./bridge";
+import type { DesktopQuestion, PhoneUi } from "./bridge";
 import { Sheet } from "./Sheet";
 import {
   PageNoticeItems,
@@ -33,9 +37,7 @@ interface PhoneUiState {
     readonly request: ContextMenu;
     readonly choose: (id: string | undefined) => void;
   };
-  readonly confirm?: {
-    readonly title: string;
-    readonly detail: string;
+  readonly confirm?: DesktopQuestion & {
     readonly answer: (go: boolean) => void;
   };
   readonly notices: readonly Said[];
@@ -185,9 +187,9 @@ function MenuSheet({ items, choose }: MenuProps) {
 function MenuItems({ items, choose }: MenuProps) {
   return (
     <>
-      {items.map((item) => (
+      {items.map((item, index) => (
         <Fragment key={item.id}>
-          {item.separatorBefore === true ? <hr /> : null}
+          {ruledOff(item, index) ? <hr /> : null}
           {item.submenu === undefined ? (
             <button
               type="button"
@@ -229,7 +231,7 @@ function ConfirmSheet({
           ...event.currentTarget.querySelectorAll<HTMLElement>("button"),
         ];
         const at = buttons.indexOf(document.activeElement as HTMLElement);
-        const to = stepTo(event.key, at, buttons.length);
+        const to = stepTo(event, at, buttons.length);
         if (to === undefined) return;
         event.preventDefault();
         buttons[to]?.focus();

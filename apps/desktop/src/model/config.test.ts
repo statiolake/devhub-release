@@ -1041,18 +1041,12 @@ kind = "codex"
     expect(running.setAside?.profile.display_name).toBe("Mine");
     expect(running.setAside?.purposes).toEqual(["quick_text", "gate_checker"]);
     expect(running.setAside?.account).toBe(true);
-    expect(
-      reservedProfileProblem({
-        displayName: "Mine",
-        purposes: running.setAside!.purposes,
-        account: running.setAside!.account,
-      }),
-    ).toContain(
+    expect(reservedProfileProblem(running.setAside!)).toContain(
       "プロファイル Mine は使われていません: 「devhub-orchestrator」は DevHub が Orchestrator 自身のセッションに付ける ID なので、エージェントプロファイルには使えません。 [orchestrator.purposes] (quick_text, gate_checker) と [claude] accounts からも除外します。 settings.toml で別の ID を付けてください。ほかの設定は有効です。",
     );
     expect(
       reservedProfileProblem({
-        displayName: "Mine",
+        ...running.setAside!,
         purposes: [],
         account: false,
       }),

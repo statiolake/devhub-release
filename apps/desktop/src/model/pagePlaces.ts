@@ -35,7 +35,7 @@
 
 import { isOneOf } from "./oneOf.js";
 import { OFF_MAC } from "./keyNotation.js";
-import type { DefaultKeys, Region } from "./keybindings.js";
+import type { DefaultKeys, KeyRegion } from "./keybindings.js";
 import {
   FILE_TREE_COMMAND_IDS,
   FILE_TREE_COMMANDS,
@@ -110,9 +110,11 @@ export interface PagePlace<P extends PagePlaceName = PagePlaceName> {
    * The regions it is drawn in: main's layer takes `global`'s and theirs
    * before it, so a binding of the person's is checked against them.
    */
-  readonly regions: readonly Region[];
+  readonly regions: readonly KeyRegion[];
   /** Whether a binding may be a sequence of keys (the tree's `gy`); otherwise one key. */
   readonly sequences: boolean;
+  /** Whether Option with any key is a chord there (`optionIsMeta`), or types. */
+  readonly optionIsMeta: boolean;
 }
 
 /** A key of the platform's own: Command's on the Mac, Control's on Windows and Linux. */
@@ -234,36 +236,42 @@ export const PAGE_PLACES: readonly PagePlace[] = [
     commands: FILE_TREE_COMMANDS,
     regions: ["editor"],
     sequences: true,
+    optionIsMeta: false,
   },
   {
     place: "picker",
     commands: PICKER_COMMANDS,
     regions: ["shell", "modal", "editor", "agents"],
     sequences: false,
+    optionIsMeta: true,
   },
   {
     place: "field",
     commands: FIELD_COMMANDS,
     regions: ["agents", "pageHost", "editor", "modal"],
     sequences: false,
+    optionIsMeta: false,
   },
   {
     place: "screen",
     commands: SCREEN_COMMANDS,
     regions: ["terminal"],
     sequences: false,
+    optionIsMeta: true,
   },
   {
     place: "move",
     commands: MOVE_COMMANDS,
     regions: ["sidebar", "agents"],
     sequences: false,
+    optionIsMeta: true,
   },
   {
     place: "popover",
     commands: POPOVER_COMMANDS,
     regions: ["agents"],
     sequences: false,
+    optionIsMeta: true,
   },
 ];
 
@@ -292,6 +300,16 @@ export function takesOneKey(place: string): boolean {
   return isPagePlace(place) && !pagePlace(place).sequences;
 }
 
+/**
+ * Whether Option with a key is read as Meta in `place`, whatever it types:
+ * where a page has keys and no text of its own. Everywhere else (main's
+ * layer, the Editor, a field) it types the layout's third characters, and is
+ * a chord only with the arrows and their like (`readKey`).
+ */
+export function optionIsMeta(place: string): boolean {
+  return isPagePlace(place) && pagePlace(place).optionIsMeta;
+}
+
 /** The binding's name of a page place's command: `files:copy`, `picker:send`. */
 export function pageCommandName(place: PagePlaceName, id: string): string {
   return `${place}:${id}`;
@@ -302,10 +320,9 @@ export function boundPageCommandId<P extends PagePlaceName>(
   place: P,
   command: string,
 ): PageCommandIds[P] | undefined {
-  const prefix = `${place}:`;
-  if (!command.startsWith(prefix)) return undefined;
-  const id = command.slice(prefix.length);
-  return IDS[place].includes(id) ? (id as PageCommandIds[P]) : undefined;
+  return IDS[place].find((id) => pageCommandName(place, id) === command) as
+    | PageCommandIds[P]
+    | undefined;
 }
 
 /** The page place whose command a binding names, or undefined. */

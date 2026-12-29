@@ -118,6 +118,11 @@ export class Stream {
     private readonly load: Load = "spike",
   ) {}
 
+  /** The answers streamed to their end. */
+  get answered(): number {
+    return this.id === "" ? this.turn : this.turn - 1;
+  }
+
   /** The events of one tick: the next delta, or a turn's boundary. */
   next(): ConversationEvent[] {
     if (this.id === "") {

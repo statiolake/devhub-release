@@ -9,11 +9,10 @@ import type { CheckoutChanges } from "./checkoutChanges.js";
 import { openSettingsWindow } from "./settingsWindow.js";
 import type { AppCoordinator } from "../../model/coordinator.js";
 import { isDevhubLink } from "../../model/devhubLink.js";
-import { type WorkspaceId } from "../../model/ids.js";
 import { editorKeybindings } from "../../model/keybindings.js";
 import { PANE_COMMAND } from "../../model/paneCommands.js";
 import { Refusal } from "../../model/refusal.js";
-import { EditorHost } from "../editorHost/editorHost.js";
+import { EditorHost, type EditorHostPorts } from "../editorHost/editorHost.js";
 import { electron } from "../electron.js";
 import { askForPage, type Questions } from "../questions/questions.js";
 import { runtimeFor, toolchainFor } from "../runtime/registry.js";
@@ -49,10 +48,7 @@ export interface EditorParts {
 	/** The one register of what the person is asked. */
 	readonly questions: Questions;
 	readonly notices: Notices;
-	readonly askFolderTrust: (
-		workspaceId: WorkspaceId,
-		folder: string | null,
-	) => Promise<void>;
+	readonly askFolderTrust: EditorHostPorts["askFolderTrust"];
 	/** What is changed in each Workspace's checkout. */
 	readonly git: CheckoutChanges;
 	/** What a Workspace's Editor holds unsaved changed (`EditorHost.unsaved`). */
@@ -121,10 +117,8 @@ export function wireEditors(parts: EditorParts): EditorHost {
 		font: () => windowLook.editorFont(),
 		extensionCommands: () => extensions.editorCommands(),
 		settings: () => editorSettings.wire(),
-		setRunSetting: (key, value, language) =>
-			editorSettings.setForRun(key, value, language),
-		persistSetting: (key, value, language) =>
-			editorSettings.persist(key, value, language),
+		setRunSetting: (...setting) => editorSettings.setForRun(...setting),
+		persistSetting: (...setting) => editorSettings.persist(...setting),
 		ask: (request) => askForPage(questions, request),
 		pageWanted: () => {
 			pages.followPages();

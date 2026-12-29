@@ -2,32 +2,33 @@
  * A session of a CLI's in an answer, and how one is named.
  */
 
+import { lineTo } from "../../../../model/cutText.js";
 import type { WorkspaceId, AgentProfileId } from "../../../../model/ids.js";
 import { joined } from "../../../../model/japaneseSpacing.js";
-import type { PastSession } from "../../../../model/pastSession.js";
+import type {
+	SessionWorktree,
+	PastSession,
+} from "../../../../model/pastSession.js";
 import { named } from "../../../../model/idNames.js";
 import { agoWords } from "../../../../model/clockTime.js";
 import type { TellWorkspace } from "../ports.js";
 import { metaWords } from "./agent.js";
-import { clip } from "./conversation.js";
 import type { WorkspacePlace } from "./workspace.js";
 import { stripSlashes } from "../../../../model/pathNames.js";
 import { Refusal } from "../../../../model/refusal.js";
-import type { MachineId } from "../../../../model/machineId.js";
+import type { MachineFolder } from "../../../../model/machineId.js";
 
 /** Where `session list` and `agent resume` look (`verbs/session.ts`, `sessionsWhere`). */
 export type SessionsWhere =
 	| WorkspacePlace
 	/** Every folder's, read from `base` (whose repository's worktrees are placed). */
-	| {
+	| (MachineFolder & {
 			readonly kind: "all";
-			readonly root: string;
-			readonly machine: MachineId;
 			readonly base: TellWorkspace;
-	  };
+	  });
 
 /** The folder and the machine that `where` is. */
-export function rootOf(where: SessionsWhere) {
+export function rootOf(where: SessionsWhere): MachineFolder {
 	const { root, machine } =
 		where.kind === "workspace" ? where.workspace : where;
 	return { root, machine };
@@ -41,7 +42,7 @@ export function sessionFolder(
 	where: SessionsWhere,
 	session: PastSession,
 ): string | undefined {
-	if (session.worktree !== undefined) return session.worktree.root;
+	if (session.worktree !== undefined) return session.worktree.path;
 	if (session.resumableHere) return rootOf(where).root;
 	return session.cwd === undefined ? undefined : stripSlashes(session.cwd);
 }
@@ -83,8 +84,7 @@ export function noSuchSession(
 }
 
 export function sessionLine(
-	profile: AgentProfileId,
-	session: PastSession,
+	{ profile, session }: SessionOfProfile,
 	now: number,
 	place: {
 		/** The folder listed (absent for --all): rows there say nothing more. */
@@ -101,10 +101,10 @@ export function sessionLine(
 		session.id,
 		profile,
 		session.updatedAt === undefined ? "-" : agoWords(now - session.updatedAt),
-		JSON.stringify(clip(session.title).slice(0, 80)),
+		JSON.stringify(lineTo(session.title, 80)),
 		session.agentName === undefined ? undefined : `(${session.agentName})`,
 		worktree !== undefined
-			? `worktree ${worktree.root}${worktree.branch === undefined ? "" : ` (${worktree.branch})`}${worktree.present ? "" : "、なし: 再開で作り直します"}`
+			? `worktree ${worktree.path}${worktree.branch === undefined ? "" : ` (${worktree.branch})`}${worktree.present ? "" : "、なし: 再開で作り直します"}`
 			: session.branch === undefined
 				? undefined
 				: `branch ${session.branch}`,
@@ -127,3 +127,14 @@ export function sessionLine(
 		.filter((part) => part !== undefined)
 		.join("  ");
 }
+
+/** The worktree a session ran in, as `--json` has it. */
+export function worktreeJson(worktree: SessionWorktree | undefined) {
+	if (worktree === undefined) return null;
+	const { path: root, ...rest } = worktree;
+	return { root, ...rest };
+}
+
+/** The line that lists the sessions of a Workspace, by its id or its folder. */
+export const sessionListOf = (workspace: string): string =>
+	`devhub --tell session list --workspace ${workspace}`;

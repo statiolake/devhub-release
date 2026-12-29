@@ -4,6 +4,7 @@
  * DevHub finds it, taken up again.
  */
 
+import { OWNER } from "../../src/main/terminal/tmux.testKit";
 import { identify, isRunning } from "../../src/main/ownedProcess.testKit.js";
 import { overriding } from "../../src/model/overriding.testKit.js";
 import { anAgentId, aWorkspaceId } from "../../src/model/ids.testKit.js";
@@ -133,7 +134,7 @@ describe(
       await link.write('{"through":"tmux"}', 0);
       expect((await next(lines)).line).toBe('{"echo":{"through":"tmux"}}');
 
-      await sessions.terminate(THIS_MACHINE, agentId);
+      await sessions.terminate({ machine: THIS_MACHINE, agentId });
 
       const rest: JournalLine[] = [];
       for await (const line of lines) rest.push(line);
@@ -265,6 +266,7 @@ describe(
         observed: () => undefined,
         clientVersion: "0.0.0-test",
         profileTag: "0123456789ab",
+        owner: OWNER,
         settings: AGENTS_OFF,
         heldMessages: memoryRecords(),
         goalJudge: NO_GOAL_JUDGE,
@@ -425,9 +427,12 @@ describe(
       );
       expect(before).toHaveLength(1);
       expect(pidIn("pid")).not.toBe(oldHost);
-      expect(await first.wiring.sessions.panePid(THIS_MACHINE, AGENT)).toBe(
-        pidIn("pid"),
-      );
+      expect(
+        await first.wiring.sessions.panePid({
+          machine: THIS_MACHINE,
+          agentId: AGENT,
+        }),
+      ).toBe(pidIn("pid"));
       expect(pidIn("cli")).not.toBe(oldCli);
       expect(existsSync(join(directory, "cli.start"))).toBe(true);
       expect(existsSync(join(directory, "replacing"))).toBe(false);
@@ -444,7 +449,10 @@ describe(
       expect(first.reports).toEqual([]);
 
       await first.wiring.conversations.registry.close(AGENT);
-      await first.wiring.sessions.terminate(THIS_MACHINE, AGENT);
+      await first.wiring.sessions.terminate({
+        machine: THIS_MACHINE,
+        agentId: AGENT,
+      });
     });
 
     it("is asleep when the tmux server it ran on is gone in the middle of its turn, and goes on with its session for the next message", async () => {
@@ -514,7 +522,10 @@ describe(
       expect([...first.reports, ...second.reports]).toEqual([]);
 
       await second.wiring.conversations.registry.close(AGENT);
-      await second.wiring.sessions.terminate(THIS_MACHINE, AGENT);
+      await second.wiring.sessions.terminate({
+        machine: THIS_MACHINE,
+        agentId: AGENT,
+      });
     });
 
     it("says once, in the person's words, when no host could be started in its place, and leaves the host as it was", async () => {
@@ -554,7 +565,10 @@ describe(
       });
 
       await second.wiring.conversations.registry.close(AGENT);
-      await second.wiring.sessions.terminate(THIS_MACHINE, AGENT);
+      await second.wiring.sessions.terminate({
+        machine: THIS_MACHINE,
+        agentId: AGENT,
+      });
     });
 
     it("finds its conversation again from the journal, and reads as it did", async () => {
@@ -598,7 +612,10 @@ describe(
       ).toEqual(["initialize", "mcp_status"]);
 
       await second.wiring.conversations.registry.close(AGENT);
-      await second.wiring.sessions.terminate(THIS_MACHINE, AGENT);
+      await second.wiring.sessions.terminate({
+        machine: THIS_MACHINE,
+        agentId: AGENT,
+      });
     });
 
     it("says on the Agent, not in a failed round, when the conversation cannot be opened", async () => {
@@ -621,7 +638,10 @@ describe(
       });
 
       await second.wiring.conversations.registry.close(AGENT);
-      await second.wiring.sessions.terminate(THIS_MACHINE, AGENT);
+      await second.wiring.sessions.terminate({
+        machine: THIS_MACHINE,
+        agentId: AGENT,
+      });
     });
   },
 );

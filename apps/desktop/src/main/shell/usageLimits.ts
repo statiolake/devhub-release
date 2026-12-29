@@ -70,6 +70,7 @@
  * A CLI nothing has reported for is said to be unknown rather than zero.
  */
 
+import type { UsageReadersDeps } from "./usageReaders.js";
 import type { KeyState } from "../../model/apiKey.js";
 import { isDeepStrictEqual } from "node:util";
 import type { UsageLimitsWire } from "../../ipc/usageLimits.js";
@@ -79,7 +80,6 @@ import {
 	supersedes,
 	type ExtraUsage,
 	type UsageWindow,
-	type UsageReading,
 } from "../../model/usage.js";
 import type { AgentId } from "../../model/ids.js";
 import type { AgentProfileKind } from "../../model/agentProfile.js";
@@ -91,6 +91,7 @@ import {
 	type ReadExtraUsage,
 	type SeenCliLimits,
 } from "../../model/usageClis.js";
+import type { UsageReadout } from "./usageReadout.js";
 
 /**
  * The CLIs listed on the wire even before anything has been said of them:
@@ -298,7 +299,7 @@ export class UsageLimits {
 export function usageLimitsListener(
 	limits: UsageLimits,
 	kindOf: (agentId: AgentId) => AgentProfileKind | undefined,
-	publish: (wire: UsageLimitsWire) => void,
+	publish: UsageReadout["changed"],
 	drawn: (agentId: AgentId, readings: readonly UsageWindow[]) => boolean = () =>
 		true,
 ): (agentId: AgentId, revision: number, event: ConversationEvent) => void {
@@ -339,15 +340,11 @@ export function usageLimitsListener(
  */
 export function usageReadingListener(
 	limits: UsageLimits,
-	publish: (wire: UsageLimitsWire) => void,
+	publish: UsageReadout["changed"],
 	log: (line: string) => void = (line) => {
 		console.log(line);
 	},
-): {
-	deliver(cli: LimitedCli, reading: UsageReading): void;
-	note(cli: LimitedCli, note: UsageNote): void;
-	problem(cli: LimitedCli, problem: UsageProblem): void;
-} {
+): Pick<UsageReadersDeps, "deliver" | "note" | "problem"> {
 	/** When each window's refusal was last logged, so a held window is said now and then. */
 	const refusedLogged = new Map<string, number>();
 	return {
@@ -373,6 +370,8 @@ export function usageReadingListener(
 			// A reading is complete: a window it does not report is gone.
 			if (reading.kind === "no_plan_limits") {
 				limits.retain(cli, []);
+				// Of the plan too: nothing is to be judged by the last one's.
+				limits.extraUsage(cli, undefined);
 				limits.note(cli, "no_plan_limits");
 			} else {
 				limits.retain(

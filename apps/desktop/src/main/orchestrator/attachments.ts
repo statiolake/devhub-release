@@ -20,7 +20,6 @@
  * `MAX_FILE` each and `MAX_TOTAL` for one command.
  */
 
-import { hasControlCharacter } from "../../model/controlCharacters.js";
 import { megabytes } from "../../model/amounts.js";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -37,6 +36,7 @@ import {
 	pictureFileName,
 	pictureKindOf,
 } from "../../model/pictures.js";
+import { lineProblem } from "../../model/textLimits.js";
 
 /** A file and a command's files, at most. */
 export const MAX_FILE = 10 * 1024 * 1024;
@@ -60,12 +60,8 @@ export interface AttachmentFile {
 export function checkCaption(caption: string | undefined): string | undefined {
 	const trimmed = caption?.trim();
 	if (trimmed === undefined || trimmed === "") return undefined;
-	if ([...trimmed].length > CAPTION_LIMIT)
-		throw new AttachmentError(
-			`キャプションは ${String(CAPTION_LIMIT)} 文字までにしてください。`,
-		);
-	if (hasControlCharacter(trimmed))
-		throw new AttachmentError("キャプションは 1 行にしてください。");
+	const problem = lineProblem("キャプション", trimmed, CAPTION_LIMIT);
+	if (problem !== undefined) throw new AttachmentError(problem);
 	return trimmed;
 }
 

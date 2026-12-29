@@ -25,7 +25,9 @@ it("shows the newest disk text, whichever read answers last", async () => {
     await Promise.resolve();
   };
   const disk = () => {
-    const nodes = diskDiff.over(win.id, win.buffer)?.state.regions ?? [];
+    const nodes =
+      diskDiff.over({ window: win.id, buffer: win.buffer })?.state.regions ??
+      [];
     return nodes.flatMap((one) =>
       one.type === "diffView" ? [one.old.text] : [],
     );

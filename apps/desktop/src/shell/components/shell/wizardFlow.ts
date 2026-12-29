@@ -26,7 +26,7 @@
 
 import type { ReactNode } from "react";
 import { failureWords, spokenFailure } from "../../failure";
-import type { PickerChoice, PickerProps } from "./Picker";
+import type { PickerChoice, PickerItem, PickerProps } from "./Picker";
 
 /** Escape: this step is done with, and the one before it is asked again. */
 export const WIZARD_BACK = Symbol("wizard:back");
@@ -49,9 +49,9 @@ export const WIZARD_CANCELLED = Symbol("wizard:cancelled");
 export const WIZARD_ABANDONED = Symbol("wizard:abandoned");
 
 /** One question, in the terms the picker draws it. */
-export interface WizardPrompt
+export interface WizardPrompt<I extends PickerItem = PickerItem>
   extends Pick<
-    PickerProps,
+    PickerProps<I>,
     | "title"
     | "placeholder"
     | "initialQuery"
@@ -78,9 +78,7 @@ export interface WizardPrompt
  * What the runner hands a sheet a step draws itself: which question it is,
  * why its last attempt failed, and the two ways out of it.
  */
-export interface WizardSheetControls<T> {
-  readonly step: number;
-  readonly failure: string | undefined;
+export interface WizardSheetControls<T> extends WizardAsking {
   readonly answer: (value: T) => void;
   /** Escape: the question before this one. */
   readonly back: () => void;
@@ -94,7 +92,7 @@ export interface WizardInput {
    * Ask, and answer with the row taken. Rejects with `WIZARD_BACK` when the
    * person escapes, which the runner reads and nothing else has to.
    */
-  ask(prompt: WizardPrompt): Promise<PickerChoice>;
+  ask<I extends PickerItem>(prompt: WizardPrompt<I>): Promise<PickerChoice<I>>;
   /**
    * Ask with a sheet of the step's own — one whose rows arrive while it is up,
    * or that previews the row the person is on — and answer with what it
@@ -143,13 +141,12 @@ export interface WizardAsking {
 }
 
 /** What the runner needs from whoever is drawing. */
-export interface WizardPresenter {
-  prompt(prompt: WizardPrompt, asking: WizardAsking): Promise<PickerChoice>;
+export interface WizardPresenter extends Pick<WizardInput, "working"> {
+  prompt<I extends PickerItem>(
+    prompt: WizardPrompt<I>,
+    asking: WizardAsking,
+  ): Promise<PickerChoice<I>>;
   sheet<T>(draw: WizardSheet<T>, asking: WizardAsking): Promise<T>;
-  working<T>(
-    message: string,
-    task: (signal: AbortSignal) => Promise<T>,
-  ): Promise<T>;
 }
 
 /**

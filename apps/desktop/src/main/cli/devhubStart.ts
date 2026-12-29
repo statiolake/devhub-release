@@ -19,8 +19,8 @@ import { failureText } from "../../model/failure.js";
 
 /**
  * How long a request waits for the start. The longest step of a start with a
- * limit of its own is the login shell's environment, 10 s
- * (`shell/loginEnvironment.ts`); one not over by now hangs.
+ * limit of its own is the login shell's environment
+ * (`LOGIN_ENVIRONMENT_TIMEOUT_MS`); one not over by now hangs.
  */
 export const START_LIMIT_MS = 60_000;
 
@@ -42,6 +42,13 @@ export class DevhubStart<Made> {
 	/** Whether it has ended, one way or the other. */
 	get over(): boolean {
 		return this.#end !== undefined;
+	}
+
+	/** What the start made, for whoever does not wait for it: undefined until then, and where it failed. */
+	get made(): Made | undefined {
+		return this.#end !== undefined && "made" in this.#end
+			? this.#end.made
+			: undefined;
 	}
 
 	/** DevHub has started, and this is what answers from now on. */

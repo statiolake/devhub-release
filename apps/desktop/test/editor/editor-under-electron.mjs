@@ -199,6 +199,12 @@ const { test, ended } = suite({
 
 runMain(main);
 
+/** The document of `file` the extension host was sent, once it has it, with its number. */
+const documentInHost = (file) =>
+  until("the document in the host", () =>
+    [...fakeHost.docs].find(([, doc]) => doc.file.path === file),
+  );
+
 /** The Editor page's main, as `main/editorHost/editorHost.ts` answers it. */
 const failures = [];
 /**
@@ -1258,20 +1264,27 @@ async function main() {
   const reached = () => page("window.reached");
   const RESET = `Object.keys(window.reached).forEach((k) => { window.reached[k] = 0; })`;
   /**
-   * An empty Editor, as a test starts from: `:qa!` closes every window
-   * (its buffers dropped where modified), and the person shows the Editor
-   * again: one window, on a new empty buffer.
+   * An empty Editor, as a test starts from: every buffer dropped, with its
+   * changes, the hidden ones too (one a failed test left modified and without
+   * a name would stop every `:wqa` after it: `:qa!` drops what a window
+   * shows), every window closed, and the person shows the Editor again: one
+   * window, on a new empty buffer.
    */
   const emptied = async () => {
-    if ((await probe("session()")).windows > 0) await probe(`ex("qa!")`);
+    const shown = async () => {
+      await workspaceTree.showEditor();
+      await until("the Editor shown again", async () =>
+        (await probe("windows()")).some((one) => one.current),
+      );
+    };
+    if ((await probe("session()")).windows === 0) await shown();
+    await probe(`ex("1,99999bd!")`);
+    await probe(`ex("qa!")`);
     await until(
       "every window closed",
       async () => (await probe("session()")).windows === 0,
     );
-    await workspaceTree.showEditor();
-    await until("the Editor shown again", async () =>
-      (await probe("windows()")).some((one) => one.current),
-    );
+    await shown();
   };
 
   await win.loadURL(`${SHELL_ORIGIN}/test/editor/page.html`);
@@ -1966,7 +1979,7 @@ async function main() {
     await keys("z", "c");
     assert.deepEqual(
       (await probe("folds()")).map(
-        (r) => `${r.startLine}-${r.endLine}${r.collapsed ? "c" : ""}`,
+        (r) => `${r.start}-${r.end}${r.collapsed ? "c" : ""}`,
       ),
       ["1-5", "2-4c", "6-7"],
     );
@@ -2038,7 +2051,10 @@ async function main() {
     // an alias is its language; an unknown name is refused, nothing changed
     assert.equal((await facts("sh")).id, "shell");
     await probe(`ex("set editor.language nosuchlanguage")`);
-    assert.match(await probe("message()"), /^E: E474: .*その言語はありません/u);
+    assert.match(
+      (await probe("error()")).words,
+      /^引数が正しくありません: .*その言語はありません/u,
+    );
     assert.equal((await probe("language()")).id, "shell");
     // gq takes the language's line comment: `//` is text in shell
     await probe(`ex("set editor.text_width 7")`);
@@ -2424,7 +2440,7 @@ async function main() {
     // the test's random directory name, `devhub-editor-test-CE7Ho8`).
     assert.doesNotMatch(conflict.summary, /\b(?:W12|E\d+):/u);
     // Said once while it holds, not in the status bar.
-    assert.doesNotMatch((await message()) ?? "", /W12|ディスク/u);
+    assert.doesNotMatch((await message()) ?? "", /ディスク/u);
     assert.equal(await value(), "ne\ntwo");
     // The status bar marks it, in the warning role.
     await until(
@@ -2790,6 +2806,11 @@ async function main() {
     await until(
       "the new file",
       () => existsSync(saved) && readFileSync(saved, "utf8") === "ne\ntwo\n",
+    );
+    // The page hears of the write after the file has it.
+    await until(
+      "the buffer's new name",
+      async () => (await probe("buffer()")).path === saved,
     );
     assert.deepEqual(await probe("buffer()"), {
       path: saved,
@@ -3401,7 +3422,11 @@ async function main() {
       assert.equal(p.source, "grep");
       assert.equal(p.count, 0);
       const sent = searches.length;
-      await type("then");
+      // At one go: between keys a busy machine sends apart, the pause that
+      // ends the typing passes, and each part is rightly searched for.
+      await dispatched("keyup", () => {
+        for (const ch of "then") sendKey(win.webContents, ch);
+      });
       await until("the grep's rows", async () => {
         const now = await picker();
         return now.count === 1 && !now.status.loading;
@@ -3511,7 +3536,7 @@ async function main() {
       assert.equal(here.kind, "list");
       assert.equal(here.name, "Grep: a -- -g *.md");
       await key("x");
-      assert.match(await probe("message()"), /^E21: /u);
+      assert.equal((await probe("error()")).code, "E21");
       // Said at the cursor, plainly, as a read-only editor says it.
       await until(
         "read-only, at the cursor",
@@ -3865,11 +3890,25 @@ async function main() {
     await probe(`ex("set editor.line_ending dos")`);
     assert.equal(
       await probe("message()"),
-      "E: editor.line_ending はファイルから読んだままの値で、表示するだけです。設定はできません",
+      "editor.line_ending はファイルから読んだままの値で、表示するだけです。設定はできません",
     );
     while ((await probe("session()")).tabs > before.tabs)
       await probe(`ex("q!")`);
     assert.equal((await probe("session()")).windows, before.windows);
+    assert.deepEqual(await probe("errors()"), []);
+  });
+
+  await test("window settings changed in the settings file reach the window's editor at once, with no key pressed", async () => {
+    const kind = async () =>
+      (await probe(`editorOption("lineNumbers")`)).renderType;
+    assert.equal(await kind(), 1);
+    const { global } = editorSettingsHeld.file;
+    global["editor.relative_line_numbers"] = true;
+    editorSettingsTo(win.webContents);
+    await until("relative numbers", async () => (await kind()) === 2);
+    delete global["editor.relative_line_numbers"];
+    editorSettingsTo(win.webContents);
+    await until("plain numbers", async () => (await kind()) === 1);
     assert.deepEqual(await probe("errors()"), []);
   });
 
@@ -4445,7 +4484,9 @@ async function main() {
         assert.equal(readA(), "ne\ntwo\n");
         assert.equal(readB(), "ne\ntwo\n");
         assert.equal(
-          notices.slice(noticed).some((one) => /E37/u.test(one.summary)),
+          notices
+            .slice(noticed)
+            .some((one) => /保存していない変更/u.test(one.summary)),
           false,
         );
       }
@@ -4513,7 +4554,7 @@ async function main() {
       assert.equal((await probe("where()")).windows, 2, keys);
       assert.equal((await probe("buffer()")).modified, true, keys);
       assert.equal((await probe("where()")).path, a, keys);
-      assert.doesNotMatch((await message()) ?? "", /E37/u);
+      assert.notEqual((await probe("error()"))?.code, "E37", keys);
     }
     await emptied();
     assert.equal(await probe("outsideChanges()"), 0);
@@ -4641,7 +4682,9 @@ async function main() {
       async () => (await probe("session()")).windows === 0,
     );
     assert.equal(
-      notices.slice(before).some((one) => /E37/u.test(one.summary)),
+      notices
+        .slice(before)
+        .some((one) => /保存していない変更/u.test(one.summary)),
       false,
     );
     await emptied();
@@ -4661,7 +4704,7 @@ async function main() {
     await probe(`key("K")`);
     assert.equal(
       await probe("message()"),
-      "E: rust の言語サーバーが設定されていません。:lsp add で追加できます",
+      "rust の言語サーバーが設定されていません。:lsp add で追加できます",
     );
     // Said at the cursor, as VS Code says "No hover": not a notice.
     await until(
@@ -4679,12 +4722,7 @@ async function main() {
       { name: "fake-ls", languages: ["rust"], state: "running" },
     ];
     fakeHost.rpc.notify("lsp/serversChanged", { servers: fakeHost.servers });
-    await until("the document in the host", () =>
-      [...fakeHost.docs.values()].some((doc) => doc.file.path === file),
-    );
-    const [number, sent] = [...fakeHost.docs].find(
-      ([, doc]) => doc.file.path === file,
-    );
+    const [number, sent] = await documentInHost(file);
     assert.equal(sent.text, "fn main() {}\n");
     assert.equal(sent.language, "rust");
     await until("the server in the status bar", async () =>
@@ -4756,7 +4794,7 @@ async function main() {
     await probe(`key("K")`);
     assert.equal(
       await probe("message()"),
-      "E: rust の言語サーバーはどれもホバーを提供していません",
+      "rust の言語サーバーはどれもホバーを提供していません",
     );
     // `K` provides nothing now, so it asked nothing; an open asks.
     await probe(`ex("e! ${file}")`);
@@ -5320,7 +5358,10 @@ async function main() {
     // Monaco has no folding for it: no folds, as Vim says.
     await probe(`key("z")`);
     await probe(`key("c")`);
-    assert.equal(await probe("message()"), "E490: 折りたたみがありません");
+    assert.deepEqual(await probe("error()"), {
+      code: "E490",
+      words: "折りたたみがありません",
+    });
     assert.deepEqual(await probe("errors()"), []);
 
     // Past the confirmation limit: asked, and opened on "Open Anyway".
@@ -6577,9 +6618,7 @@ async function main() {
       { name: "fake-ls", languages: ["rust"], state: "running" },
     ];
     fakeHost.rpc.notify("lsp/serversChanged", { servers: fakeHost.servers });
-    await until("the document in the host", () =>
-      [...fakeHost.docs.values()].some((doc) => doc.file.path === file),
-    );
+    await documentInHost(file);
     await page(COUNT);
     const shown = async () => (await suggest()).shown;
     try {
@@ -6688,9 +6727,7 @@ async function main() {
       { name: "fake-ls", languages: ["rust"], state: "running" },
     ];
     fakeHost.rpc.notify("lsp/serversChanged", { servers: fakeHost.servers });
-    await until("the document in the host", () =>
-      [...fakeHost.docs.values()].some((doc) => doc.file.path === file),
-    );
+    await documentInHost(file);
     const shown = async () => (await suggest()).shown;
     /** The documentation pane beside the menu, when it is drawn. */
     const docs = () =>
@@ -6776,12 +6813,7 @@ async function main() {
       { name: "fake-ls", languages: ["rust"], state: "running" },
     ];
     fakeHost.rpc.notify("lsp/serversChanged", { servers: fakeHost.servers });
-    await until("the document in the host", () =>
-      [...fakeHost.docs.values()].some((doc) => doc.file.path === file),
-    );
-    const [number] = [...fakeHost.docs].find(
-      ([, doc]) => doc.file.path === file,
-    );
+    const [number] = await documentInHost(file);
     const at = (line, from, to) => ({
       startLineNumber: line,
       startColumn: from,
@@ -6943,12 +6975,7 @@ async function main() {
       { name: "fake-ls", languages: ["rust"], state: "running" },
     ];
     fakeHost.rpc.notify("lsp/serversChanged", { servers: fakeHost.servers });
-    await until("the document in the host", () =>
-      [...fakeHost.docs.values()].some((doc) => doc.file.path === file),
-    );
-    const [number] = [...fakeHost.docs].find(
-      ([, doc]) => doc.file.path === file,
-    );
+    const [number] = await documentInHost(file);
     try {
       await probe(`ex("set editor.diagnostics.virtual_text all")`);
       // Three windows side by side: the current one is narrow.
@@ -7031,9 +7058,7 @@ async function main() {
       { name: "fake-ls", languages: ["rust"], state: "running" },
     ];
     fakeHost.rpc.notify("lsp/serversChanged", { servers: fakeHost.servers });
-    await until("the document in the host", () =>
-      [...fakeHost.docs.values()].some((doc) => doc.file.path === file),
-    );
+    await documentInHost(file);
     // Monaco draws the ghost text's spaces as no-break spaces.
     const ghost = async () => plainSpaces((await probe("ghost()")).text);
     const failedBefore = failures.length;
@@ -7056,7 +7081,7 @@ async function main() {
       assert.deepEqual(fakeHost.inline[0], {
         pos: { lineNumber: 1, column: 9 },
         invoked: false,
-        tabSize: 4,
+        indentSize: 4,
         insertSpaces: true,
       });
       const drawn = await probe("ghost()");
@@ -7167,9 +7192,7 @@ async function main() {
         { name: "fake-ls", languages: ["rust"], state: "running" },
       ];
       fakeHost.rpc.notify("lsp/serversChanged", { servers: fakeHost.servers });
-      await until("the document in the host", () =>
-        [...fakeHost.docs.values()].some((doc) => doc.file.path === file),
-      );
+      await documentInHost(file);
       const rule = (token) =>
         editorTheme(worn).monaco.rules.find((r) => r.token === token)
           ?.foreground;

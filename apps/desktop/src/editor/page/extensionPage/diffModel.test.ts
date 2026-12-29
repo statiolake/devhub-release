@@ -34,5 +34,6 @@ describe("a codeView's text", () => {
       text: "b",
       first: 2,
     });
+    expect(codeText("", { from: 2, to: 9 })).toEqual({ text: "", first: 1 });
   });
 });

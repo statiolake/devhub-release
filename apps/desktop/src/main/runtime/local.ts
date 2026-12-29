@@ -27,8 +27,17 @@ import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { RoundTrips } from "./roundTrips.js";
 import { OperationDeadline, runBounded } from "../terminal/command.js";
 import { PortFailure, isTimedOut } from "../terminal/ports.js";
-import { openPty, type Pty, type PtyPlan } from "../terminal/pty.js";
-import { followFolder, type FollowFailed } from "./followedFolder.js";
+import {
+	type PtyLaunch,
+	openPty,
+	type Pty,
+	type PtyPlan,
+} from "../terminal/pty.js";
+import {
+	followFolder,
+	type FolderWatch,
+	type FollowFailed,
+} from "./followedFolder.js";
 import { gitDirectoryOf } from "./gitDirectory.js";
 import { cliBinaryPath } from "../shell/appRoot.js";
 import { bundledBash, bundledBashMissing } from "./bundledBash.js";
@@ -45,7 +54,6 @@ import {
 	type ExecResult,
 	type FileKind,
 	type LoopbackForward,
-	type PtyRequest,
 	type Runtime,
 	type RuntimeCadence,
 	type RuntimeReading,
@@ -55,7 +63,6 @@ import {
 	type ToolProgram,
 	type NodeProgram,
 	type TmuxProgram,
-	type Watcher,
 } from "./runtime.js";
 import { failureText, DISK_UNANSWERED } from "../../model/failure.js";
 import { FileThreads, beforeDeadline } from "./fileThreads.js";
@@ -70,9 +77,11 @@ import {
 	type FileFound,
 	type FileSaved,
 } from "./wholeFile.js";
-import { appLacks } from "./appPrograms.js";
+import { appLacks, buildStep } from "./appPrograms.js";
 import { Refusal } from "../../model/refusal.js";
+import { REREAD_EVERY_MS } from "../../model/unfollowedWords.js";
 import type { MachineNames } from "../../model/machineName.js";
+import { privateDirectory } from "./privateDirectory.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import type { DirectoryEntry } from "../../model/directoryEntry.js";
 
@@ -93,7 +102,7 @@ const NO_PROGRAM = "a runtime stream needs a program to run";
  */
 export const LOCAL_CADENCE: RuntimeCadence = {
 	reconcileIntervalMs: 300,
-	repositoryPollMs: 60 * 1000,
+	repositoryPollMs: REREAD_EVERY_MS,
 	repositoryFocusRefreshMinIntervalMs: REPOSITORY_FOCUS_REFRESH_MIN_INTERVAL_MS,
 	headWatchPollMs: undefined,
 };
@@ -113,7 +122,7 @@ function fileError(path: string, error: unknown): RuntimeFileError {
 	if (error instanceof PortFailure)
 		return new RuntimeFileError(
 			path,
-			error.code === "timed_out" ? "ETIMEDOUT" : failureText(error),
+			isTimedOut(error) ? "ETIMEDOUT" : failureText(error),
 			{ cause: error },
 		);
 	const code = (error as NodeJS.ErrnoException | undefined)?.code;
@@ -217,7 +226,7 @@ export class LocalRuntime implements Runtime {
 						kind: "unavailable",
 						reason: appLacks(
 							"devhub",
-							`This build of DevHub has no devhub command (${path} is missing); \`pnpm --filter @devhub/desktop build:devhub-cli\` builds it.`,
+							`This build of DevHub has no devhub command (${path} is missing); ${buildStep("build:devhub-cli")} builds it.`,
 						),
 					},
 		);
@@ -296,12 +305,12 @@ export class LocalRuntime implements Runtime {
 		}
 	}
 
-	spawnPty(request: PtyRequest): Pty {
+	spawnPty(request: PtyLaunch): Pty {
 		return openPty(request);
 	}
 
 	/** Here a PTY is the program itself, and nothing is held for it. */
-	ptyPlan(request: PtyRequest): PtyPlan {
+	ptyPlan(request: PtyLaunch): PtyPlan {
 		return { launch: request, ended: () => undefined };
 	}
 
@@ -452,6 +461,12 @@ export class LocalRuntime implements Runtime {
 		await named(path, () => mkdir(path, { recursive: true }));
 	}
 
+	async makePrivateDirectory(path: string): Promise<void> {
+		await named(path, async () => {
+			privateDirectory(path);
+		});
+	}
+
 	async realpath(path: string): Promise<string> {
 		return named(path, () => realpath(path));
 	}
@@ -482,7 +497,7 @@ export class LocalRuntime implements Runtime {
 		worktree: string,
 		onChange: () => void,
 		trouble: FollowFailed,
-	): Promise<Watcher> {
+	): Promise<FolderWatch> {
 		const gitDirectory = await gitDirectoryOf(this, worktree);
 		const failures = new Map<string, unknown>();
 		const follow = (under: string, recursive: boolean) =>

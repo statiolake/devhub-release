@@ -4,6 +4,8 @@
  * runs and while it quits.
  */
 
+import { anOutcome } from "./operations.testKit.js";
+import { hushed } from "../../model/console.testKit.js";
 import { loopTurn } from "../../model/waiting.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UserIntent } from "../../model/intents.js";
@@ -31,7 +33,10 @@ function world() {
 		model: () => model,
 		pace: new PollCadence(),
 		idleSeconds: () => 5,
-		dispatch: async (intent) => dispatched.push(intent),
+		dispatch: async (intent) => {
+			dispatched.push(intent);
+			return anOutcome;
+		},
 		apply: (intent) => applied.push(intent),
 	});
 	const model = scratchModel();
@@ -46,7 +51,7 @@ function world() {
 
 describe("the rounds", () => {
 	it("begin with `start`, over the terminals of a machine with a Workspace and the Agents of one with an Agent", async () => {
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		const { rounds, start, asked, dispatched, applied } = world();
 		rounds.follow();
 		await loopTurn();
@@ -80,7 +85,7 @@ describe("a round over terminals a stream is heard from", () => {
 				model: () => model,
 				pace: new PollCadence(),
 				idleSeconds: () => 5,
-				dispatch: async () => undefined,
+				dispatch: async () => anOutcome,
 				apply: () => undefined,
 			});
 			rounds.start(
@@ -106,9 +111,7 @@ describe("a round over terminals a stream is heard from", () => {
 
 describe("a round over terminals that failed", () => {
 	it("is the machine's failure", async () => {
-		const errors = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
+		const errors = hushed("error");
 		const { rounds, start } = world();
 		start();
 		await loopTurn();
@@ -119,10 +122,8 @@ describe("a round over terminals that failed", () => {
 	});
 
 	it("is said and not counted against it once the quit lets go of the runtimes", async () => {
-		const said = vi.spyOn(console, "log").mockImplementation(() => undefined);
-		const errors = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
+		const said = hushed("log");
+		const errors = hushed("error");
 		let release: () => void = () => undefined;
 		const done = shutdown(
 			{

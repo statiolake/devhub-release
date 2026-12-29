@@ -1,3 +1,4 @@
+import { rulesOf, selectorsOf, type SheetRule } from "../../../test/sheet";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -8,17 +9,6 @@ import { describe, expect, it } from "vitest";
  * says what it is on a touch screen (`pointer: coarse`): drawn, or not there.
  */
 const shell = fileURLToPath(new URL("..", import.meta.url));
-
-interface Rule {
-  readonly selector: string;
-  readonly body: string;
-}
-
-function rulesOf(css: string): readonly Rule[] {
-  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(
-    ([, selector = "", body = ""]) => ({ selector: selector.trim(), body }),
-  );
-}
 
 /** The class a selector ends in; none for a drawn part (`::after`). */
 function subjectOf(selector: string): string | undefined {
@@ -38,11 +28,11 @@ describe("what a hover brings up", () => {
     rulesOf(inner),
   );
   const rules = rulesOf(css.replace(COARSE, ""));
-  const having = (from: readonly Rule[], body: RegExp, selector = /./u) =>
+  const having = (from: readonly SheetRule[], body: RegExp, selector = /./u) =>
     new Set(
       from
         .filter((rule) => body.test(rule.body))
-        .flatMap((rule) => rule.selector.split(/,(?![^(]*\))/u))
+        .flatMap((rule) => selectorsOf(rule.selector))
         .filter((one) => selector.test(one))
         .flatMap((one) => subjectOf(one) ?? []),
     );

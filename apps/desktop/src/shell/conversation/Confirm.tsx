@@ -1,7 +1,7 @@
 /**
  * Asking once more, where the press was, before what cannot be taken back:
  * Rewind under its message, Stop under a background task. Its answers are
- * the one row of answers (`Answers`): the act destroys, so it is the error's
+ * the one row of answers (`AnswerRow`): the act destroys, so it is the error's
  * and never the default; Cancel is last, is the primary and has the
  * keyboard, so Return and Escape both give up
  * (`docs/design-language.md`, "The order of answers").
@@ -14,7 +14,7 @@ import { keysBack } from "../window/focusAt";
 import { leavesBy } from "../components/shell/leavesBy";
 import { answerKey } from "../components/shell/answerKey";
 import { useLayoutEffect, useRef } from "react";
-import { Answers } from "../components/shell/Answers";
+import { AnswerRow } from "../components/shell/Answers";
 
 export function Confirm({
   label,
@@ -60,7 +60,7 @@ export function Confirm({
       }}
     >
       <span className="conversation-confirm-note">{note}</span>
-      <Answers
+      <AnswerRow
         by={{
           destructive: (
             <button

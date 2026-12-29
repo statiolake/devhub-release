@@ -3,6 +3,7 @@
  * and entry is, with the comments that are its own.
  */
 
+import type { TextSpan } from "./textParts.js";
 import { holderIn } from "./tomlPath.js";
 import { isRecord, listIn } from "./record.js";
 import { parseTOML, getStaticTOMLValue, type AST } from "toml-eslint-parser";
@@ -61,11 +62,6 @@ export function blockLists(
   );
 }
 
-export interface Span {
-  readonly start: number;
-  readonly end: number;
-}
-
 /** The path of the `key = value` of the table at `path`. */
 export function pathOf(path: TomlPath, pair: AST.TOMLKeyValue): TomlPath {
   return [
@@ -92,7 +88,7 @@ function lineStart(source: string, at: number): number {
  * that sits after it on that line — deleting the pair must not leave the
  * comment behind explaining a key that is gone.
  */
-export function lineSpan(source: string, node: AST.TOMLKeyValue): Span {
+export function lineSpan(source: string, node: AST.TOMLKeyValue): TextSpan {
   return {
     start: lineStart(source, node.range[0]),
     end: lineEnd(source, node.range[1]),
@@ -117,7 +113,7 @@ function restOfLine(source: string, at: number): number {
  * about the heading, and a blank line between them is somebody saying it is
  * not.
  */
-export function blockSpan(source: string, table: AST.TOMLTable): Span {
+export function blockSpan(source: string, table: AST.TOMLTable): TextSpan {
   let start = lineStart(source, table.range[0]);
   while (start > 0) {
     const above = lineStart(source, start - 1);
@@ -136,7 +132,7 @@ export function blockSpan(source: string, table: AST.TOMLTable): Span {
  * its own: the comment lines touching it from above, its comma, and the
  * comment after it on its line. `start` to `end` is all of that.
  */
-interface Entry extends Span {
+interface Entry extends TextSpan {
   /** What is above it and not its own: up to the last blank line. */
   readonly apart: string;
   readonly own: string;

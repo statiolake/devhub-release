@@ -11,6 +11,7 @@ import type { GoalJudge } from "./goalKeeper.js";
 import type { HeldKeeping } from "./heldMessages.js";
 import { RESUME_OFF } from "./limitResume.testKit.js";
 import { SLEEP_OFF } from "./sleepPlan.js";
+import { ClaudeAdapter } from "./claude/adapter.js";
 
 /** A conversation that keeps its held messages nowhere but in memory: a test's. */
 export const HELD_IN_MEMORY: HeldKeeping = {
@@ -60,3 +61,10 @@ export function conversationWith(
 		}),
 	});
 }
+
+/** A Claude's conversation on `host`: `boot` names this start of DevHub in the ids it asks by. */
+export const claudeOn = (
+	host: ConversationPorts["host"],
+	boot = "boot-a",
+): AgentConversation =>
+	conversationWith({ host, adapter: new ClaudeAdapter(boot) });

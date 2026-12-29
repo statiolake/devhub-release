@@ -22,6 +22,9 @@
  * tells main the draft at once (`flushDraft`).
  */
 
+import { AskButton } from "../components/AskButton";
+import { BusyGlyph } from "../components/BusyGlyph";
+import { busyMarks } from "../components/busyMarks";
 import { caretToEnd } from "../fieldCaret";
 import { leavesBy } from "../components/shell/leavesBy";
 import {
@@ -34,15 +37,15 @@ import {
 } from "react";
 import {
   standsHeld,
-  type ConversationState,
   type PendingId,
   type PendingMessage,
+  type Transcript,
   waitsFor,
   heldFailure,
   goesNow,
   originOf,
 } from "../../model/conversation";
-import { Answers } from "../components/shell/Answers";
+import { AnswerRow } from "../components/shell/Answers";
 import { Clip } from "./Clip";
 import {
   useConversationActions,
@@ -54,8 +57,8 @@ import { ClockIcon, CloseIcon, EditIcon, SendIcon } from "./icons";
 import { useMessageKeys } from "./messageKeys";
 import { submitKeys } from "../../editor/page/personKeymap";
 import { SkillText } from "./skillTokens";
+import { waitsForGoodTurn } from "../../model/conversationReadings";
 import { saysNothing } from "../../model/draft";
-import { named } from "../components/named";
 
 /**
  * What a held message says about itself, in the one quiet line over its
@@ -91,7 +94,7 @@ export function pendingStatus(
   if (behindUnsent)
     return `${waits} · 前にある未送信のメッセージを送るか削除すると送信`;
   if (unasked) return `${waits} · 次のメッセージと一緒に送信`;
-  if (message.devhub !== undefined && afterFailure)
+  if (waitsForGoodTurn(message, afterFailure))
     return `${waits} · ターンが失敗しているため、次のターンが正常に終わると送信`;
   if (withheld !== undefined) return `${waits} · ${withheld}`;
   return waits;
@@ -144,14 +147,9 @@ export const QueuedMessages = memo(function QueuedMessages({
   withheld,
   reportEdit,
   flushDraft,
-}: {
-  readonly pending: readonly PendingMessage[];
-  readonly state: ConversationState;
-  /** They wait for somebody's next word to the Agent (`Transcript.unasked`). */
-  readonly unasked: boolean;
+}: Pick<Transcript, "pending" | "state" | "unasked" | "withheld"> & {
   /** The last turn failed (`lastEnd`): DevHub's own wait until one has ended well. */
   readonly afterFailure: boolean;
-  readonly withheld: string | undefined;
   /** Its changed words while one is open to be changed, else `undefined`: part of the draft. */
   readonly reportEdit: ReportEdit;
   /** Tell main the draft now: the keyboard left a message being changed. */
@@ -196,16 +194,14 @@ function PendingItem({
   withheld,
   canSendNow,
   reportEdit,
-}: {
+}: Pick<Transcript, "unasked" | "withheld"> & {
   readonly message: PendingMessage;
   /** Its place in the queue, from 1. */
   readonly position: number;
   readonly total: number;
   /** A message before it was not sent: it waits until that one is sent or removed. */
   readonly behindUnsent: boolean;
-  readonly unasked: boolean;
   readonly afterFailure: boolean;
-  readonly withheld: string | undefined;
   readonly canSendNow: boolean;
   readonly reportEdit: ReportEdit;
 }) {
@@ -235,18 +231,20 @@ function PendingItem({
   release.current = () => {
     void stopEditingPending(message.id).catch(reportFailure);
   };
-  useEffect(
-    () => () => {
+  const drawn = useRef(true);
+  useEffect(() => {
+    drawn.current = true;
+    return () => {
+      drawn.current = false;
       if (editing.current) release.current();
-    },
-    [],
-  );
-  const open = () => {
-    void startEditingPending(message.id).then(
-      () => setDraft(message.text),
-      reportFailure,
-    );
-  };
+    };
+  }, []);
+  const open = () =>
+    startEditingPending(message.id).then(() => {
+      // The list went away while main was asked: nobody is changing it.
+      if (drawn.current) setDraft(message.text);
+      else release.current();
+    });
   const item = useRef<HTMLLIElement>(null);
   /** What of it closes hands the keyboard, if it has it, to the composer. */
   const handOn = useCallback(() => {
@@ -262,13 +260,19 @@ function PendingItem({
     close();
     release.current();
   };
+  // While they are on their way to main the words stand as they went: more
+  // typed then would go with the field that closes.
+  const [saving, setSaving] = useState(false);
   const save = () => {
-    if (draft === undefined) return;
-    if (saysNothing(draft, message.images)) {
-      void removePending(message.id).catch(reportFailure);
-      return;
-    }
-    void editPending(message.id, draft).then(close, reportFailure);
+    if (draft === undefined || saving) return;
+    setSaving(true);
+    void (
+      saysNothing(draft, message.images)
+        ? removePending(message.id)
+        : editPending(message.id, draft).then(close)
+    )
+      .catch(reportFailure)
+      .finally(() => setSaving(false));
   };
   const keys = useMessageKeys(save, (event) => {
     if (leavesBy(event)) cancel();
@@ -301,41 +305,37 @@ function PendingItem({
         </span>
         {draft === undefined ? (
           <div className="conversation-pending-actions">
-            <button
-              type="button"
-              className="mac-icon-button conversation-pending-now"
-              data-size="small"
-              aria-label="今すぐ送信"
-              title="今すぐ送信 — 実行中のターンが途中で受け取る"
-              disabled={!canSendNow}
-              onClick={() => {
-                void sendPendingNow(message.id).catch(reportFailure);
+            <AskButton
+              icon={{
+                label: "今すぐ送信",
+                tip: "今すぐ送信 — 実行中のターンが途中で受け取る",
+                small: true,
               }}
+              className="conversation-pending-now"
+              disabled={!canSendNow}
+              ask={() => sendPendingNow(message.id)}
+              failed={reportFailure}
             >
               <SendIcon />
-            </button>
+            </AskButton>
             {message.devhub === undefined ? (
-              <button
-                type="button"
-                className="mac-icon-button conversation-pending-edit"
-                data-size="small"
-                {...named("編集")}
-                onClick={open}
+              <AskButton
+                icon={{ label: "編集", small: true }}
+                className="conversation-pending-edit"
+                ask={open}
+                failed={reportFailure}
               >
                 <EditIcon />
-              </button>
+              </AskButton>
             ) : null}
-            <button
-              type="button"
-              className="mac-icon-button conversation-pending-remove"
-              data-size="small"
-              {...named("削除")}
-              onClick={() => {
-                void removePending(message.id).catch(reportFailure);
-              }}
+            <AskButton
+              icon={{ label: "削除", small: true }}
+              className="conversation-pending-remove"
+              ask={() => removePending(message.id)}
+              failed={reportFailure}
             >
               <CloseIcon />
-            </button>
+            </AskButton>
           </div>
         ) : null}
       </div>
@@ -358,6 +358,7 @@ function PendingItem({
               aria-label="送信待ちのメッセージ"
               rows={3}
               value={draft}
+              readOnly={saving}
               autoFocus
               onFocus={(event) => {
                 caretToEnd(event.currentTarget);
@@ -369,7 +370,7 @@ function PendingItem({
         </div>
       </div>
       {draft === undefined ? null : (
-        <Answers
+        <AnswerRow
           className="conversation-pending-footer"
           by={{
             cancel: (
@@ -387,9 +388,10 @@ function PendingItem({
                 className="mac-button conversation-pending-save"
                 data-kind="primary"
                 title={`保存（${submitKeys()}）`}
+                {...busyMarks(saving)}
                 onClick={save}
               >
-                保存
+                <BusyGlyph>保存</BusyGlyph>
               </button>
             ),
           }}

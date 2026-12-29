@@ -12,8 +12,11 @@ import {
 	type PageLook,
 	pageKindWords,
 	type PageRef,
+	type PageName,
+	pageText,
+	kindPage,
 } from "../../model/pageKinds.js";
-import type { PaneNode } from "../../model/layoutShape.js";
+import { type PaneNode, pagesHeld } from "../../model/layoutShape.js";
 import { Refusal } from "../../model/refusal.js";
 import type {
 	EndLoss,
@@ -38,7 +41,7 @@ export interface EndingPage {
  * and, unless only that ends (`whole` false), the ones it covers.
  */
 export function ownedBy(pane: PaneNode, whole = true): readonly PageRef[] {
-	return [pane, ...(whole ? (pane.under ?? []) : [])].filter(
+	return (whole ? pagesHeld(pane) : [pane]).filter(
 		(one: PageRef) => OWNED[one.of],
 	);
 }
@@ -92,8 +95,7 @@ export class PageKinds implements NewPageKinds {
 			if (OWNED[port.of]) continue;
 			for (const one of await port.pages(workspaceId))
 				out.push({
-					of: port.of,
-					page: one.id,
+					...kindPage(port.of, one.id),
 					label: one.label,
 					...(one.detail === undefined ? {} : { detail: one.detail }),
 				});
@@ -129,7 +131,7 @@ export class PageKinds implements NewPageKinds {
 				`${pageKindWords(pane.of)}には '--same' は使えません。`,
 				`${pageKindWords(pane.of)}と同じものをもう 1 つ開くことはできません。`,
 			);
-		return { kind: "existing", of: pane.of, page: pane.page };
+		return { kind: "existing", ...kindPage(pane.of, pane.page) };
 	}
 
 	of(of: PageKind): PageKindPort {
@@ -151,7 +153,7 @@ export class PageKinds implements NewPageKinds {
 		return this.#ports.get(of)?.modelLays === true;
 	}
 
-	lookOf(workspaceId: WorkspaceId, of: PageKind, page: string): PageLook {
+	lookOf(workspaceId: WorkspaceId, of: PageKind, page: PageName): PageLook {
 		return this.#ports.get(of)?.lookOf?.(workspaceId, page) ?? of;
 	}
 
@@ -159,7 +161,7 @@ export class PageKinds implements NewPageKinds {
 	async pages(
 		workspaceId: WorkspaceId,
 		of: PageKind,
-	): Promise<ReadonlyMap<string, PageEntry>> {
+	): Promise<ReadonlyMap<PageName, PageEntry>> {
 		const pages = await this.of(of).pages(workspaceId);
 		return new Map(pages.map((one) => [one.id, one]));
 	}
@@ -168,12 +170,12 @@ export class PageKinds implements NewPageKinds {
 	async mustHave(
 		workspaceId: WorkspaceId,
 		of: PageKind,
-		page: string,
+		page: PageName,
 	): Promise<PageEntry> {
 		const found = (await this.pages(workspaceId, of)).get(page);
 		if (found === undefined)
 			throw new Refusal(
-				`このワークスペースに${pageKindWords(of)} ${page} はありません。`,
+				`このワークスペースに${pageKindWords(of)} ${pageText(page)} はありません。`,
 				`その${pageKindWords(of)}はこのワークスペースにもうありません。`,
 			);
 		return found;

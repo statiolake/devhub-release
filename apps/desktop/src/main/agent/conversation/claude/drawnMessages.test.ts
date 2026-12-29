@@ -16,6 +16,7 @@ import {
 	perform,
 	result,
 	SESSION,
+	controlAnswer,
 } from "./adapter.testKit.js";
 import { ClaudeAdapter } from "./adapter.js";
 import { claudeHistoryLines } from "./history.js";
@@ -23,6 +24,7 @@ import { noticeAccount } from "../noticeAccount.testKit.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 import { entryId, type ToolEntry } from "../../../../model/conversation.js";
 import { rewindTargets } from "../../../../model/conversationReadings.js";
+import { aSend } from "../commands.testKit.js";
 
 describe("the assistant message without partial messages", () => {
 	it("arrives whole and final from its complete message alone", () => {
@@ -105,23 +107,13 @@ describe("taking back the last turn", () => {
 	function twoTurns(version = "2.1.282"): ClaudeAdapter {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init({ claude_code_version: version }));
-		perform(adapter, {
-			kind: "send",
-			text: "first",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("first"));
 		adapter.received(echo("first", "u1"));
 		adapter.received(
 			assistantLine("msg_1", [TEXT("one")], null, { uuid: "a1" }),
 		);
 		adapter.received(result());
-		perform(adapter, {
-			kind: "send",
-			text: "second",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("second"));
 		adapter.received(echo("second", "u2"));
 		adapter.received(
 			assistantLine("msg_2", [TEXT("two")], null, { uuid: "a2" }),
@@ -131,14 +123,7 @@ describe("taking back the last turn", () => {
 	}
 
 	function initialized(requestId: string): string {
-		return json({
-			type: "control_response",
-			response: {
-				subtype: "success",
-				request_id: requestId,
-				response: { commands: [], models: [] },
-			},
-		});
+		return controlAnswer(requestId, { commands: [], models: [] });
 	}
 
 	it("starts the CLI again on the session cut short before the message, and drops that turn when the host's mark comes back", () => {
@@ -183,12 +168,7 @@ describe("taking back the last turn", () => {
 		adapter.received(initialized(greetings[0].request_id));
 		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
 
-		perform(adapter, {
-			kind: "send",
-			text: "second, again",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("second, again"));
 		adapter.received(echo("second, again", "u3"));
 		expect(entry(adapter, "user:u3")).toMatchObject({ text: "second, again" });
 		// And that message is the one to take back next, from the same anchor.
@@ -202,12 +182,7 @@ describe("taking back the last turn", () => {
 	it("starts a fresh session when the message was the first", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init({ claude_code_version: "2.1.282" }));
-		perform(adapter, {
-			kind: "send",
-			text: "first",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("first"));
 		adapter.received(echo("first", "u1"));
 		adapter.received(result());
 		expect(adapter.rewind(entryId("user:u1"))).toMatchObject({
@@ -227,12 +202,7 @@ describe("taking back the last turn", () => {
 		);
 		for (const line of history) adapter.received(line);
 		adapter.received(init({ claude_code_version: "2.1.282" }));
-		perform(adapter, {
-			kind: "send",
-			text: "next",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("next"));
 		adapter.received(echo("next", "u9"));
 		adapter.received(result());
 		const last = (JSON.parse(history.at(-1)!) as { record: { uuid: string } })
@@ -264,12 +234,7 @@ describe("taking back the last turn", () => {
 		expect(adapter.transcript.entries).toEqual([]);
 
 		const three = twoTurns();
-		perform(three, {
-			kind: "send",
-			text: "third",
-			images: [],
-			origin: "person",
-		});
+		perform(three, aSend("third"));
 		three.received(echo("third", "u3"));
 		three.received(result());
 		const cut = three.rewind(entryId("user:u2"));
@@ -287,12 +252,7 @@ describe("taking back the last turn", () => {
 
 	it("refuses a message that is not a rewind target now", () => {
 		const adapter = twoTurns();
-		perform(adapter, {
-			kind: "send",
-			text: "third",
-			images: [],
-			origin: "person",
-		});
+		perform(adapter, aSend("third"));
 		adapter.received(echo("third", "u3"));
 		expect(() => adapter.rewind(entryId("user:u1"))).toThrow(
 			/user:u1 is not a message the conversation can be rewound to now/,

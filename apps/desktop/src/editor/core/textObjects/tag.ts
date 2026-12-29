@@ -10,25 +10,25 @@
  */
 
 import { graphemes } from "../../../model/graphemes";
+import type { TextSpan } from "../../../model/textParts";
 import type { TextObjectContext, TypedRange } from "../context";
 import { defineTextObject } from "../registry";
 import { joinedLines } from "../search";
 import type { Cursor } from "../types";
 import { charRange } from "../targets";
 
+/** An element of the text: where its two tags are. */
 interface Element {
-  readonly openStart: number;
-  readonly openEnd: number;
-  readonly closeStart: number;
-  readonly closeEnd: number;
+  readonly open: TextSpan;
+  readonly close: TextSpan;
 }
 
 /** A tag: `<name …>` (not `<x/>`, not `<!…>`) or `</name>`. */
-const TAG = /<(\/?)([^\s>/!][^\s>/]*)(?:\s[^>]*)?>/g;
+const TAG = /<(\/?)([^ \t\n>/!][^ \t\n>/]*)(?:[ \t\n][^>]*)?>/g;
 
 /** Every element of the text with both its tags, in the order its start tag comes. */
 function elementsOf(text: string): Element[] {
-  const stack: { name: string; start: number; end: number }[] = [];
+  const stack: (TextSpan & { readonly name: string })[] = [];
   const out: Element[] = [];
   for (const m of text.matchAll(TAG)) {
     const name = m[2].toLowerCase();
@@ -43,33 +43,23 @@ function elementsOf(text: string): Element[] {
     if (at < 0) continue;
     const open = stack[at];
     stack.length = at;
-    out.push({
-      openStart: open.start,
-      openEnd: open.end,
-      closeStart: start,
-      closeEnd: end,
-    });
+    out.push({ open, close: { start, end } });
   }
-  return out.sort((a, b) => a.openStart - b.openStart);
+  return out.sort((a, b) => a.open.start - b.open.start);
 }
 
-interface Span {
-  readonly start: number;
-  readonly end: number;
-}
-
-const innerOf = (e: Element): Span => ({
-  start: e.openEnd,
-  end: e.closeStart,
+const innerOf = (e: Element): TextSpan => ({
+  start: e.open.end,
+  end: e.close.start,
 });
-const aroundOf = (e: Element): Span => ({
-  start: e.openStart,
-  end: e.closeEnd,
+const aroundOf = (e: Element): TextSpan => ({
+  start: e.open.start,
+  end: e.close.end,
 });
-const same = (a: Span, b: Span): boolean =>
+const same = (a: TextSpan, b: TextSpan): boolean =>
   a.start === b.start && a.end === b.end;
 /** `a` covers all of `b` and is not `b`. */
-const grows = (a: Span, b: Span): boolean =>
+const grows = (a: TextSpan, b: TextSpan): boolean =>
   a.start <= b.start && a.end >= b.end && !same(a, b);
 
 function tagObject(
@@ -84,7 +74,7 @@ function tagObject(
   const h = o.offset(cursor.head);
   const selected = a !== h;
   const first = Math.min(a, h);
-  let selection: Span | undefined;
+  let selection: TextSpan | undefined;
   if (selected) {
     const last = Math.max(a, h);
     const at = o.pos(last);
@@ -94,7 +84,7 @@ function tagObject(
   }
   // The elements around the (start of the) cursor, the innermost first.
   const enclosing = elements
-    .filter((e) => e.openStart <= first && first < e.closeEnd)
+    .filter((e) => e.open.start <= first && first < e.close.end)
     .reverse();
   for (let level = count - 1; level < enclosing.length; level++) {
     const e = enclosing[level];

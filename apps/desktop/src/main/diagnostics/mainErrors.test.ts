@@ -4,6 +4,7 @@
  * stack-trace dialog.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,7 +28,7 @@ afterEach(() => {
 
 describe("an error main did not catch", () => {
 	it("is taken, noted, shown and the end of the process", () => {
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		const listeners = new Map<string, (error: Error) => void>();
 		const exits: [string, unknown][] = [];
 		installMainErrorExit(
@@ -47,7 +48,7 @@ describe("an error main did not catch", () => {
 	});
 
 	it("is a JSON line in the test's file, with where DevHub was", () => {
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		const dir = mkdtempSync(join(tmpdir(), "main-errors-"));
 		try {
 			const file = join(dir, "errors.jsonl");
@@ -72,7 +73,7 @@ describe("an error main did not catch", () => {
 	});
 
 	it("is on main's log always, test or not", () => {
-		const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const said = hushed("error");
 		noteMainError("shutdown-step", new Error("tmux went"), undefined);
 		expect(String(said.mock.calls[0]?.[0])).toContain(
 			"a shutdown step failed in main while",
@@ -96,7 +97,7 @@ describe("an error main did not catch", () => {
 	});
 
 	it("ends the process with status 1 after showing the box, once", () => {
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		const calls: string[] = [];
 		const how = {
 			showErrorBox: (title: string, content: string) => {
@@ -115,7 +116,7 @@ describe("an error main did not catch", () => {
 	});
 
 	it("shows a refused start under its own title, in its own words, with no stack", () => {
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		const calls: string[] = [];
 		exitWithError(
 			STARTUP_FAILED_TITLE,
@@ -138,9 +139,7 @@ describe("an error main did not catch", () => {
 	});
 
 	it("shows any refusal's own sentence, and logs its own words with the stack", () => {
-		const logged = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
+		const logged = hushed("error");
 		const box = vi.fn();
 		exitWithError(
 			STARTUP_FAILED_TITLE,
@@ -157,7 +156,7 @@ describe("an error main did not catch", () => {
 	});
 
 	it("exits even when the box itself fails", () => {
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		const exit = vi.fn();
 		expect(() => {
 			exitWithError("t", new Error("x"), {

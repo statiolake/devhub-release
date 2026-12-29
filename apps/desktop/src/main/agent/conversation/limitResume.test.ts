@@ -130,9 +130,17 @@ describe("a stop at a usage limit", () => {
 		expect(shown()).toBeUndefined();
 	});
 
-	it("is not resumed when its reset has already passed as it is seen", () => {
+	it("is resumed when it is seen between its reset and the limit being over", () => {
 		const { see, shown, clock, said } = watching();
 		see(...limitedTurn("t1", NOW - 1));
+		expect(shown()).toMatchObject({ kind: "scheduled" });
+		clock.advance(RESET_MARGIN_MS);
+		expect(said).toHaveLength(1);
+	});
+
+	it("is not resumed when its reset has already passed as it is seen", () => {
+		const { see, shown, clock, said } = watching();
+		see(...limitedTurn("t1", NOW - RESET_MARGIN_MS));
 		expect(shown()).toEqual({
 			kind: "unscheduled",
 			reason:
@@ -160,7 +168,9 @@ describe("a stop at a usage limit", () => {
 				type: "usage",
 				usage: {
 					...NO_USAGE,
-					rateLimits: [{ window: "5-hour", usedPercent, resetsAt }],
+					rateLimits: [
+						{ window: "5-hour", durationMinutes: 300, usedPercent, resetsAt },
+					],
 				},
 			}) satisfies ConversationEvent;
 		see(...limitedTurn("t1", undefined));
@@ -225,7 +235,7 @@ describe("a stop at a usage limit", () => {
 		);
 		expect(shown()).toBeUndefined();
 		expect(clock.waits.length).toBe(0);
-		expect(kept.at(-1)).toEqual({ entry: "t1" });
+		expect(kept.at(-1)).toMatchObject({ entry: "t1", ended: true });
 	});
 
 	it("is never written when Settings turned it off before it was due", () => {
@@ -235,7 +245,31 @@ describe("a stop at a usage limit", () => {
 		settings = { ...RESUME_ON, enabled: false };
 		clock.advance(60_000 + RESET_MARGIN_MS);
 		expect(said).toEqual([]);
-		expect(kept.at(-1)).toEqual({ entry: "t1" });
+		expect(kept.at(-1)).toMatchObject({ entry: "t1", ended: true });
+	});
+
+	it("is shown as Settings has it now, turned off and on while it stands", () => {
+		let settings: LimitResumeSettings = RESUME_OFF;
+		const { see, shown, resumer, clock, said } = watching(() => settings);
+		const turned = (now: LimitResumeSettings) => {
+			settings = now;
+			resumer.look();
+		};
+		see(...limitedTurn("t1", NOW + 60_000));
+		expect(shown()).toBeUndefined();
+		const scheduled = {
+			kind: "scheduled",
+			at: NOW + 60_000 + RESET_MARGIN_MS,
+		};
+		turned(RESUME_ON);
+		expect(shown()).toEqual(scheduled);
+		turned(RESUME_OFF);
+		expect(shown()).toBeUndefined();
+		expect(resumer.busy).toBe(false);
+		turned(RESUME_ON);
+		expect(shown()).toEqual(scheduled);
+		clock.advance(60_000 + RESET_MARGIN_MS);
+		expect(said).toHaveLength(1);
 	});
 
 	it("is gone on with as the journal says once it is read back, whatever stops it passes on the way", () => {
@@ -269,7 +303,11 @@ describe("a stop at a usage limit", () => {
 		fails = undefined;
 		await resumer.cancel();
 		expect(shown()).toBeUndefined();
-		expect(kept.at(-1)).toEqual({ entry: "t1" });
+		expect(kept.at(-1)).toEqual({
+			entry: "t1",
+			resetsAt: NOW + 60_000,
+			ended: true,
+		});
 		clock.advance(600_000);
 		expect(said).toEqual([]);
 	});
@@ -296,6 +334,61 @@ describe("a stop at a usage limit", () => {
 		expect(gone.resumer.limit).toBeUndefined();
 		gone.clock.advance(600_000);
 		expect(gone.over).toEqual([]);
+	});
+
+	it("has a loop wait for the reset, and for the stopped turn first where that is gone on with", async () => {
+		const over = NOW + 60_000 + RESET_MARGIN_MS;
+		const off = watching(() => RESUME_OFF);
+		off.see(...limitedTurn("t1", NOW + 60_000));
+		expect(off.resumer.loopWaits).toEqual({ for: "reset", at: over });
+		off.clock.advance(60_000);
+		expect(off.resumer.loopWaits).toEqual({ for: "reset", at: over });
+		off.clock.advance(RESET_MARGIN_MS);
+		expect(off.resumer.loopWaits).toBeUndefined();
+
+		const on = watching();
+		on.see(...limitedTurn("t1", NOW + 60_000));
+		expect(on.resumer.loopWaits).toEqual({ for: "resume", at: over });
+		await on.resumer.cancel();
+		expect(on.resumer.loopWaits).toEqual({ for: "reset", at: over });
+
+		const sentOn = watching(undefined, undefined, () => true);
+		sentOn.see(...limitedTurn("t1", NOW + 60_000));
+		sentOn.clock.advance(600_000);
+		expect(sentOn.resumer.loopWaits).toEqual({ for: "orchestrator" });
+
+		const unknown = watching(() => RESUME_OFF);
+		unknown.see(...limitedTurn("t1", undefined));
+		unknown.clock.advance(600_000);
+		expect(unknown.resumer.loopWaits).toEqual({ for: "word" });
+	});
+
+	it("knows after a restart when a limit resets that only its words said, resumed or not", async () => {
+		const resetsAt = NOW + 2 * 3_600_000;
+		const stop = [
+			ready("running"),
+			turnEnd("t1", undefined, WORDS),
+			ready("none"),
+		] as const;
+		const off = watching(() => RESUME_OFF);
+		off.see(...stop);
+		const cancelled = watching();
+		cancelled.see(...stop);
+		await cancelled.resumer.cancel();
+		for (const [before, settings] of [
+			[off, RESUME_OFF],
+			[cancelled, RESUME_ON],
+		] as const) {
+			const again = watching(() => settings);
+			again.see({ type: "restoring", restoring: true }, ...stop);
+			again.resumer.restore({ n: 9, stop: before.kept.at(-1) });
+			again.see({ type: "restoring", restoring: false });
+			expect(again.shown()).toBeUndefined();
+			expect(again.resumer.loopWaits).toEqual({
+				for: "reset",
+				at: resetsAt + RESET_MARGIN_MS,
+			});
+		}
 	});
 
 	describe("of an Agent the Orchestrator sends on", () => {

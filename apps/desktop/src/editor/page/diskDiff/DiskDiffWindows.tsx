@@ -6,7 +6,7 @@
 import { lazy, Suspense, useLayoutEffect, useRef, type ReactNode } from "react";
 import { monaco } from "../../monaco/load";
 import type { EditorController } from "../controller";
-import { OverWindows } from "../OverWindows";
+import { InWindow, OverWindows } from "../OverWindows";
 import { bufferName, bufferOf } from "../../session/model";
 
 const PageView = lazy(() =>
@@ -23,7 +23,7 @@ export function DiskDiffWindows({
   return (
     <OverWindows controller={controller}>
       {(m) => {
-        const page = controller.diskDiff.over(m.window, m.buffer);
+        const page = controller.diskDiff.over(m);
         if (page === undefined) return null;
         return (
           <OnceCompared
@@ -32,11 +32,7 @@ export function DiskDiffWindows({
               controller.diskDiff.begin();
             }}
           >
-            <div
-              onPointerDown={() => {
-                controller.goToWindowOf(m.window);
-              }}
-            >
+            <InWindow controller={controller} window={m.window}>
               <Suspense fallback={null}>
                 <PageView
                   page={page}
@@ -44,7 +40,7 @@ export function DiskDiffWindows({
                   keys={controller.session.current === m.window}
                 />
               </Suspense>
-            </div>
+            </InWindow>
           </OnceCompared>
         );
       }}

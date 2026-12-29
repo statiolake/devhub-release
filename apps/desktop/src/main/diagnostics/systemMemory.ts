@@ -27,7 +27,6 @@ import type {
 	MemoryBreakdownWire as MemoryBreakdown,
 	MemoryPressureWire as MemoryPressure,
 	SystemMemoryWire as SystemMemory,
-	SystemMemoryWire,
 } from "../../ipc/taskManager.js";
 
 export type { MemoryBreakdown, MemoryPressure, SystemMemory };
@@ -61,32 +60,29 @@ const SIZE_UNITS: Readonly<Record<string, number>> = {
 	T: 1024 ** 4,
 };
 
+type SwapUsage = Pick<SystemMemory, "swapTotalBytes" | "swapUsedBytes">;
+
 /** `total = 2048.00M  used = 1235.25M  free = 812.75M  (encrypted)`. */
-export function parseDarwinSwapUsage(line: string): {
-	readonly totalBytes: number;
-	readonly usedBytes: number;
-} {
+export function parseDarwinSwapUsage(line: string): SwapUsage {
 	const size = (name: string): number => {
 		const match = new RegExp(`${name}\\s*=\\s*([\\d.]+)([KMGT])`, "u").exec(
 			line,
 		);
 		return match ? Number(match[1]) * (SIZE_UNITS[match[2]!] ?? 1) : 0;
 	};
-	return { totalBytes: size("total"), usedBytes: size("used") };
+	return { swapTotalBytes: size("total"), swapUsedBytes: size("used") };
 }
 
 /** The three lines `sysctl -n` prints for `DARWIN_SYSCTL_ARGUMENTS`. */
-export function parseDarwinSysctl(stdout: string): {
-	readonly totalBytes: number;
-	readonly swap: { readonly totalBytes: number; readonly usedBytes: number };
-	readonly pressure: MemoryPressure;
-} {
+export function parseDarwinSysctl(
+	stdout: string,
+): SwapUsage & Pick<SystemMemory, "totalBytes" | "pressure"> {
 	const [memsize = "", swapusage = "", level = ""] = stdout
 		.split("\n")
 		.map((line) => line.trim());
 	return {
 		totalBytes: Number(memsize) || 0,
-		swap: parseDarwinSwapUsage(swapusage),
+		...parseDarwinSwapUsage(swapusage),
 		pressure: darwinPressureLevel(level),
 	};
 }
@@ -148,7 +144,7 @@ export function usedOf(breakdown: MemoryBreakdown): number {
  */
 export function parseMeminfo(
 	text: string,
-): Omit<SystemMemoryWire, "pressure" | "pressureSource"> {
+): Omit<SystemMemory, keyof PressureRead> {
 	const kib = (name: string): number => procBytes(text, name) ?? 0;
 	const total = kib("MemTotal");
 	const swapTotal = kib("SwapTotal");
@@ -168,6 +164,9 @@ export function parseMeminfo(
 	};
 }
 
+/** How hard the memory is pressed, and what says so. */
+type PressureRead = Pick<SystemMemory, "pressure" | "pressureSource">;
+
 /**
  * PSI's memory line, as a level.
  *
@@ -177,23 +176,23 @@ export function parseMeminfo(
  * everything waits for a tenth of the time, or something waits for most of
  * it, is critical. No file (an old kernel, PSI off) is unknown.
  */
-export function psiLevel(text: string | undefined): {
-	readonly pressure: MemoryPressure;
-	readonly source: string;
-} {
+export function psiLevel(text: string | undefined): PressureRead {
 	const avg = (kind: "some" | "full"): number | undefined => {
 		const match = new RegExp(`^${kind} avg10=([\\d.]+)`, "mu").exec(text ?? "");
 		return match ? Number(match[1]) : undefined;
 	};
 	const some = avg("some");
 	if (some === undefined) {
-		return { pressure: "unknown", source: "/proc/pressure/memory is absent" };
+		return {
+			pressure: "unknown",
+			pressureSource: "/proc/pressure/memory is absent",
+		};
 	}
 	const full = avg("full") ?? 0;
-	const source = `PSI memory: some ${String(some)}%, full ${String(full)}% (10 s)`;
-	if (full >= 10 || some >= 40) return { pressure: "critical", source };
-	if (some >= 10) return { pressure: "warning", source };
-	return { pressure: "normal", source };
+	const pressureSource = `PSI memory: some ${String(some)}%, full ${String(full)}% (10 s)`;
+	if (full >= 10 || some >= 40) return { pressure: "critical", pressureSource };
+	if (some >= 10) return { pressure: "warning", pressureSource };
+	return { pressure: "normal", pressureSource };
 }
 
 /** How the reader reaches the OS; the Task Manager's are `programOutput` and `readFile`. */
@@ -212,15 +211,13 @@ export async function readSystemMemory(
 			sources.run("/usr/sbin/sysctl", DARWIN_SYSCTL_ARGUMENTS),
 			sources.run("/usr/bin/vm_stat", []),
 		]);
-		const { totalBytes, swap, pressure } = parseDarwinSysctl(sysctl);
+		const kept = parseDarwinSysctl(sysctl);
+		const { totalBytes } = kept;
 		const breakdown = parseVmStatBreakdown(vmStat, totalBytes);
 		return {
-			totalBytes,
+			...kept,
 			usedBytes: Math.min(totalBytes, usedOf(breakdown)),
 			breakdown,
-			swapUsedBytes: swap.usedBytes,
-			swapTotalBytes: swap.totalBytes,
-			pressure,
 			pressureSource: "kern.memorystatus_vm_pressure_level",
 		};
 	}
@@ -228,10 +225,5 @@ export async function readSystemMemory(
 		sources.read("/proc/meminfo"),
 		sources.read("/proc/pressure/memory"),
 	]);
-	const level = psiLevel(psi);
-	return {
-		...parseMeminfo(meminfo ?? ""),
-		pressure: level.pressure,
-		pressureSource: level.source,
-	};
+	return { ...parseMeminfo(meminfo ?? ""), ...psiLevel(psi) };
 }

@@ -80,10 +80,9 @@ export interface WindowDiagnosticsDrawing {
  * `+N` for the others starting on the line. Its icon is the severity's
  * (`.mac-severity`), drawn before it.
  */
-export function virtualTextOf(onLine: readonly Diagnostic[]): {
-  readonly text: string;
-  readonly severity: Diagnostic["severity"];
-} {
+export function virtualTextOf(
+  onLine: readonly Diagnostic[],
+): Omit<InlineDiagnostic, "line"> {
   const worst = onLine.reduce((a, b) =>
     SEVERITY_RANK[b.severity] < SEVERITY_RANK[a.severity] ? b : a,
   );

@@ -19,6 +19,7 @@ import type { KeptPermission } from "../../model/sitePermissions.js";
 import { type NamingFile, namingFile } from "../storage/namedFiles.js";
 import { Listeners } from "../../model/listeners.js";
 import type { FileSaid } from "../storage/fileSaid.js";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readTrail, type BrowserTrail } from "../../model/browserTrail.js";
 import {
@@ -39,11 +40,15 @@ import {
 	readComments,
 	type BrowserComment,
 } from "./comments.js";
-import { keeps, type BrowserContainer } from "../../model/browserContainer.js";
+import { keeps } from "../../model/browserContainer.js";
 import { readKeptZoom, type KeptZoom } from "./zoom.js";
-import type { TouchedSite, TouchedSites } from "./documentGuard.js";
+import {
+	TOUCHED_SITES,
+	type TouchedSite,
+	type TouchedSites,
+} from "./documentGuard.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
-import type { KeptPage } from "./types.js";
+import type { BrowserTab, KeptPage } from "./types.js";
 
 interface Stored {
 	permissions?: Record<string, Record<string, boolean>>;
@@ -59,6 +64,8 @@ interface Stored {
 	comments?: Record<string, BrowserComment[]>;
 	/** The sites an Agent touched in the full session (`SiteTouches`). */
 	touchedSites?: Record<string, TouchedSite>;
+	/** When `touchedSites` was found not to read (`TouchedSites.touchesUnread`). */
+	touchesUnread?: number;
 }
 
 /**
@@ -93,9 +100,7 @@ export function keptPages({
 	ids,
 	titles,
 	trails,
-}: KeptTabs): readonly (KeptPage & {
-	readonly id: BrowserTabId;
-})[] {
+}: KeptTabs): readonly (KeptPage & Pick<BrowserTab, "id">)[] {
 	return urls.map((url, index) => ({
 		url,
 		id: ids[index]!,
@@ -104,13 +109,10 @@ export function keptPages({
 	}));
 }
 
-/** What of a browser's tabs is kept: its full-session pages, in order. */
+/** What of a browser's tabs is kept: its full-session pages, in order. A blank tab has none. */
 export function keptTabs(
-	tabs: readonly (KeptPage & {
-		readonly id: BrowserTabId;
-		readonly container: BrowserContainer;
-		readonly front: boolean;
-	})[],
+	tabs: readonly (KeptPage &
+		Pick<BrowserTab, "id" | "container"> & { readonly front: boolean })[],
 ): KeptTabs {
 	const kept = tabs.filter(
 		(tab) => keeps(tab.container) && opensInTheBrowser(tab.url),
@@ -178,6 +180,8 @@ export type SitePermissions = Pick<
 	"permissions" | "forgetPermission" | "onPermissionsChanged"
 >;
 
+const EMPTY: Stored = {};
+
 export class BrowserFile implements TouchedSites {
 	private readonly listeners = new Listeners<() => void>();
 	/** Written once in a while, whatever the changes since. */
@@ -185,10 +189,14 @@ export class BrowserFile implements TouchedSites {
 
 	private readonly path: string;
 
+	/** How it read, for the pictures its comments name. */
+	readonly read: NamingFile;
+
 	constructor(userData: string) {
 		this.path = join(userData, STATE_FILES.browser);
+		const there = existsSync(this.path);
 		this.file = new KeptFile<Stored>(this.path, {
-			empty: {},
+			empty: EMPTY,
 			decode: (value, leaveOut) => {
 				try {
 					return decodeStored(value, userData, leaveOut);
@@ -198,18 +206,19 @@ export class BrowserFile implements TouchedSites {
 				}
 			},
 			text: (stored) => `${JSON.stringify(stored, null, 2)}\n`,
-			lost: "ブラウザのサイトの許可、残したタブ、ズーム、エージェントが手を入れたサイトの記録は空から始めます",
+			lost: `ブラウザのサイトの許可、残したタブ、ズーム、${TOUCHED_SITES}は空から始めます。どのサイトにも手を入れたかもしれないものとして、ログイン情報の入力は毎回確かめます`,
 		});
+		this.read = namingFile(this.path, there, this.refused);
+		// Set aside whole: what it said of the sites went with it.
+		if (this.refused !== undefined && this.file.value === EMPTY) {
+			this.file.value = { touchesUnread: Date.now() };
+			this.file.changedAtOnce();
+		}
 	}
 
 	/** Why the file was set aside at start, never written over, for the person. */
 	get refused(): FileSaid | undefined {
 		return this.file.refused;
-	}
-
-	/** How it read, for the pictures its comments name. */
-	get read(): NamingFile {
-		return namingFile(this.path, this.refused);
 	}
 
 	private get stored(): Stored {
@@ -322,6 +331,20 @@ export class BrowserFile implements TouchedSites {
 		return this.stored.touchedSites ?? {};
 	}
 
+	touchesUnread(): number | undefined {
+		return this.stored.touchesUnread;
+	}
+
+	touchesCleared(): void {
+		const {
+			touchedSites: _sites,
+			touchesUnread: _unread,
+			...rest
+		} = this.stored;
+		this.file.value = rest;
+		this.file.changedAtOnce();
+	}
+
 	keepTouchedSite(site: string, touched: TouchedSite | undefined): void {
 		const { [site]: _was, ...others } = this.touchedSites();
 		this.file.value = {
@@ -411,16 +434,21 @@ function decodeStored(
 	if (!isRecord(value)) throw new JsonShapeRefused("it is not an object");
 	// Only what is kept: an old `agentsOn` is dropped, since Agents'
 	// grants are per Agent and kept for the run only.
-	const { permissions, tabs, zoom, comments, touchedSites } = value as Readonly<
-		Record<string, unknown>
-	>;
+	const { permissions, tabs, zoom, comments, touchedSites, touchesUnread } =
+		value as Readonly<Record<string, unknown>>;
 	const bySite = (kept: unknown, what: string): object | undefined => {
 		if (kept === undefined || isRecord(kept)) return kept;
 		leaveOut(what, "it is not kept by site");
 		return undefined;
 	};
 	const allowed = bySite(permissions, "サイトの許可");
-	const touched = bySite(touchedSites, "エージェントが手を入れたサイトの記録");
+	const touched = bySite(touchedSites, TOUCHED_SITES);
+	const unread =
+		typeof touchesUnread === "number"
+			? touchesUnread
+			: touchesUnread !== undefined || (touchedSites !== undefined && !touched)
+				? Date.now()
+				: undefined;
 	const kept = ofWorkspaces(tabs, leaveOut, "残したタブ", readKept);
 	const zoomed = readKeptZoom(
 		Object.fromEntries(
@@ -440,5 +468,6 @@ function decodeStored(
 		...(Object.keys(zoomed).length === 0 ? {} : { zoom: zoomed }),
 		...(Object.keys(waiting).length === 0 ? {} : { comments: waiting }),
 		...(touched === undefined ? {} : { touchedSites: readTouched(touched) }),
+		...(unread === undefined ? {} : { touchesUnread: unread }),
 	};
 }

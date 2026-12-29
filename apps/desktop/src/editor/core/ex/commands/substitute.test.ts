@@ -22,34 +22,40 @@ import {
 import { lastSearch } from "../../search";
 
 function sub(text: string, ex: string, expected: string, options = {}): void {
-  const v = vim(`|${text}`, { options });
+  const v = vim(`|${text.replace(/[[\]]/gu, "\\$&")}`, { options });
   v.keys(`:${ex}<CR>`);
   expect(v.buffer.getValue(), ex).toBe(expected);
 }
 
 describe("parseSubstitute", () => {
   it("the argument", () => {
-    expect(parseSubstitute("/a/b/g")).toEqual({
+    expect(parseSubstitute("/a/b/g")).toMatchObject({
       pattern: "a",
       replacement: "b",
       flags: "g",
       count: undefined,
       upTo: "flags",
     });
-    expect(parseSubstitute("#a/b#c#gi 3")).toEqual({
+    expect(parseSubstitute("#a/b#c#gi 3")).toMatchObject({
       pattern: "a/b",
       replacement: "c",
       flags: "gi",
       count: 3,
       upTo: "flags",
     });
-    expect(parseSubstitute("/a\\/b/c")).toEqual({
-      pattern: "a/b",
+    expect(parseSubstitute("/a\\/b/c")).toMatchObject({
+      pattern: "a\\/b",
       replacement: "c",
       flags: "",
       count: undefined,
       upTo: "replacement",
     });
+    expect(parseSubstitute("?a\\?b?\\??")).toMatchObject({
+      pattern: "a\\?b",
+      replacement: "?",
+    });
+    expect(parseSubstitute(".a\\.b.x.")).toMatchObject({ pattern: "a\\.b" });
+    expect(parseSubstitute("#a\\#b#x#")).toMatchObject({ pattern: "a#b" });
     expect(parseSubstitute("/a/b")).toMatchObject({
       pattern: "a",
       replacement: "b",
@@ -59,7 +65,7 @@ describe("parseSubstitute", () => {
       pattern: "a",
       replacement: "",
     });
-    expect(parseSubstitute("/a")).toEqual({
+    expect(parseSubstitute("/a")).toMatchObject({
       pattern: "a",
       replacement: "",
       flags: "",
@@ -85,6 +91,7 @@ describe(":s", () => {
     sub("ab", "s/(a)(b)/$2$1/", "ba");
     sub("abc", "s/b/[$&]/", "a[b]c");
     sub("foo bar", "s/(\\w+)/\\u$1/g", "Foo Bar");
+    sub("ßﬁ", "s/(.+)/\\U$1/", "ßﬁ");
     sub("foo bar", "s/(foo)/\\U$1!/", "FOO! bar");
     sub("FOO", "s/(F)(OO)/$1\\L$2/", "Foo");
     sub("a,b", "s/,/\\n/", "a\nb");
@@ -110,6 +117,37 @@ describe(":s", () => {
     sub("foo foobar", "s/\\bfoo\\b/X/g", "X foobar");
   });
 
+  it("any punctuation delimits; escaped in the pattern it means what it does in Neovim's", () => {
+    // The character itself (in Neovim `%`, `@` and `_` begin operators we have not) …
+    for (const d of "!#$%'*,-./:;?@[]^_`}~")
+      sub(`a${d}b ab axb`, `s${d}a\\${d}b${d}X\\${d}Y${d}g`, `X${d}Y ab axb`);
+    // … but for its operators.
+    sub("a+b aab", "s+a\\+b+X+g", "a+b X");
+    sub("a=b ab b", "s=a\\=b=X=g", "a=X X X");
+    sub("abab(", "s(\\(ab)*(X(", "X(");
+    sub("abab)", "s)(ab\\)*)X)", "X)");
+    sub("aaa", "s{a\\{2}{X{", "Xa");
+    sub("aaa", "s}a{2\\}}X}", "Xa");
+    sub("ab b", "s<\\<b<X<g", "ab X");
+    sub("ba b", "s>b\\>>X>g", "ba X");
+  });
+
+  it("a delimiter inside […] does not end the pattern", () => {
+    sub("a/b a.b", "s/a[/]b/X/g", "X a.b");
+    sub("a/b a#b", "s#a[^#]b#X#g", "X a#b");
+    sub("a]b a-b", "s-a[\\]\\-]b-X-g", "X X");
+    expect(parseSubstitute("/a[/x/").upTo).toBe("pattern");
+  });
+
+  it("the pattern is shown as it was typed", () => {
+    const v = vim("|b").keys(":s+a\\+b+x+<CR>");
+    expect(v.engine.message?.text).toBe("見つかりません: a\\+b");
+  });
+
+  it("an empty match right after a match is none", () => {
+    sub("baab", "s/a*/X/g", "XbXb");
+  });
+
   it("empty matches stop at the end of the line", () => {
     sub("abc", "s/x*/-/g", "-a-b-c");
     sub("abc", "s/$/!/", "abc!");
@@ -125,27 +163,28 @@ describe(":s", () => {
     const v = vim("|a");
     v.keys(":s/x/y/<CR>");
     expect(v.engine.message).toEqual({
-      text: "E486: 見つかりません: x",
+      text: "見つかりません: x",
+      code: "E486",
       error: true,
     });
     v.keys(":s/x/y/e<CR>");
     expect(v.engine.lastFailed).toBe(false);
     v.keys(":s/(/y/<CR>");
-    expect(v.engine.message?.text).toMatch(/^E383/u);
+    expect(v.engine.message?.code).toBe("E383");
     v.keys(":s/a/b/ x<CR>");
-    expect(v.engine.message?.text).toBe("E488: 余分な文字があります: x");
+    expect(v.engine.message?.text).toBe("余分な文字があります: x");
     v.is("|a");
     const w = vim("|a");
     w.keys(":s<CR>");
-    expect(w.engine.message?.text).toBe("E33: 以前の置換がありません");
+    expect(w.engine.message?.text).toBe("以前の置換がありません");
     w.keys(":s//b/<CR>");
-    expect(w.engine.message?.text).toBe("E35: 以前の検索パターンがありません");
+    expect(w.engine.message?.text).toBe("以前の検索パターンがありません");
   });
 
   it("a pattern that does not compile is the last search and the last substitute, as Vim's", () => {
     for (const again of ["n", ":&&<CR>", ":s//z/<CR>"]) {
       const v = vim("|a b").keys("/b<CR>0:s/a/x/<CR>:s/(/y/<CR>").keys(again);
-      expect(v.engine.message?.text).toMatch(/^E383: [^:]*: \(/u);
+      expect(v.engine.message?.text).toMatch(/^[^:]*: \(/u);
       v.is("|x b");
     }
   });
@@ -221,7 +260,7 @@ describe("editor.incremental_command preview", () => {
     const host = {
       buffer: v.buffer,
       view: v.view,
-      option: (ref: { key: string }) => v.option(ref.key) as never,
+      option: v.optionOf.bind(v),
     };
     const spans = [{ start: 1, end: 2 }];
     expect(previewSubstitute(host, spans, "/b/x/g")).toHaveLength(3);
@@ -244,7 +283,7 @@ describe("editor.incremental_command preview", () => {
       register: undefined,
       chars: [],
       line: undefined,
-      option: (ref) => v.option(ref.key) as never,
+      option: v.optionOf.bind(v),
       get: (ref) => services.state.get(ref, v.buffer.id),
       set: () => undefined,
       message: () => undefined,
@@ -281,7 +320,7 @@ describe("editor.incremental_command preview", () => {
   it("\\& before any :s is E33", () => {
     const v = vim("|a");
     v.keys(":\\&s/a/b/<CR>");
-    expect(v.engine.message?.text).toBe("E33: 以前の置換がありません");
+    expect(v.engine.message?.text).toBe("以前の置換がありません");
   });
 });
 
@@ -408,7 +447,7 @@ describe(":s///c and the text changing meanwhile", () => {
     v.keys("y");
     expect(v.engine.question).toBeUndefined();
     expect(v.engine.message?.text).toBe(
-      "E: 質問の待機中にテキストが変更されました",
+      "質問の待機中にテキストが変更されました",
     );
     expect(v.buffer.getValue()).toBe("xaaa");
     v.keys("y");

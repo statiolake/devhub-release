@@ -21,6 +21,7 @@
  * and the skill notation is translated for whichever agent is being spoken to.
  */
 
+import { SETTINGS_FILE_NAME } from "./workspaceSettings.js";
 import type { WorkspaceRepository } from "./workspaceRepository.js";
 import {
   anyUnresolved,
@@ -37,11 +38,9 @@ import { errorWireAt, NamedFailure, withDetail } from "./failure.js";
 /**
  * What makes DevHub say an action.
  *
- * There used to be one trigger — the Issue flow — and so there was one list of
- * actions and one set of variables, and neither had to say which was which.
- * Now there is assigning an Issue, and the Smart Buttons: the things an Agent
- * pane offers to say next while work is under way, each drawn only while its
- * own condition about the Workspace's repository holds (`smartButtonTriggers`).
+ * Assigning an Issue, or one of the Smart Buttons: the things an Agent pane
+ * offers to say next while work is under way, each drawn only while its own
+ * condition about the Workspace's repository holds (`smartButtonTriggers`).
  * A trigger is the thing that fires, the wording is the thing a person owns,
  * and the pair is the whole extension point.
  *
@@ -218,6 +217,9 @@ export function smartButtonValues(
   return values;
 }
 
+/** `issue assign --action none`: start the Agent and tell it nothing. */
+export const NO_ACTION = "none";
+
 /**
  * The action DevHub ships for the Issue flow, and the id it ships it under.
  */
@@ -353,7 +355,7 @@ const CI_FAILING_TEMPLATE = `プルリクエスト #{{PR_NO}} の CI が失敗�
  * An id that is not here is an Issue action somebody wrote, which is the
  * extension point working as intended.
  *
- * **Why `confirmBeforeSend` differs between them.** A Smart Button is the
+ * **Why `confirm_before_send` differs between them.** A Smart Button is the
  * whole sentence: "Commit the changes" is what the button says and what it
  * sends, and a review sheet in front of it asks a person to approve the text
  * on the button they just pressed. That is not a safeguard, it is a second click — and it is the click that teaches
@@ -367,68 +369,65 @@ const CI_FAILING_TEMPLATE = `プルリクエスト #{{PR_NO}} の CI が失敗�
  * is the only place a wrong Issue can be caught before an Agent starts working
  * on it.
  */
-export const BUILT_IN_ACTIONS: readonly {
-  readonly id: string;
-  readonly displayName: string;
-  readonly template: string;
-  readonly trigger: AgentActionTrigger;
-  readonly confirmBeforeSend: boolean;
-}[] = [
+export const BUILT_IN_ACTIONS: readonly Pick<
+  ConfiguredAgentAction,
+  "id" | "display_name" | "template" | "trigger" | "confirm_before_send"
+>[] = [
   {
     id: DEFAULT_ACTION_ID,
-    displayName: DEFAULT_ACTION_NAME,
+    display_name: DEFAULT_ACTION_NAME,
     template: ISSUE_ASSIGNMENT_TEMPLATE,
     trigger: "issue",
-    confirmBeforeSend: true,
+    confirm_before_send: true,
   },
   {
     id: "commit_changes",
-    displayName: "変更をコミット",
+    display_name: "変更をコミット",
     template: COMMIT_TEMPLATE,
     trigger: "commit",
-    confirmBeforeSend: false,
+    confirm_before_send: false,
   },
   {
     id: "push_commits",
-    displayName: "コミットをプッシュ",
+    display_name: "コミットをプッシュ",
     template: PUSH_TEMPLATE,
     trigger: "push",
-    confirmBeforeSend: false,
+    confirm_before_send: false,
   },
   {
     id: "open_pull_request",
-    displayName: "プルリクエストを作成",
+    display_name: "プルリクエストを作成",
     template: PULL_REQUEST_TEMPLATE,
     trigger: "pull_request",
-    confirmBeforeSend: false,
+    confirm_before_send: false,
   },
   {
     id: "ready_draft_pull_request",
-    displayName: "ドラフト PR をレビュー可能にする",
+    display_name: "ドラフト PR をレビュー可能にする",
     template: DRAFT_PULL_REQUEST_TEMPLATE,
     trigger: "draft_pull_request",
-    confirmBeforeSend: false,
+    confirm_before_send: false,
   },
   {
     id: "address_review_comments",
-    displayName: "レビューコメントに対応",
+    display_name: "レビューコメントに対応",
     template: UNRESOLVED_REVIEW_COMMENTS_TEMPLATE,
     trigger: "unresolved_review_comments",
-    confirmBeforeSend: false,
+    confirm_before_send: false,
   },
   {
     id: "fix_ci",
-    displayName: "CI を直す",
+    display_name: "CI を直す",
     template: CI_FAILING_TEMPLATE,
     trigger: "ci_failing",
-    confirmBeforeSend: false,
+    confirm_before_send: false,
   },
   {
     id: "send_ok",
-    displayName: "OK",
+    display_name: "OK",
     template: OK_TEMPLATE,
     trigger: "always",
-    confirmBeforeSend: false,
+    confirm_before_send: false,
   },
 ];
 
@@ -504,7 +503,7 @@ export function renderAgentAction(
   const text = applySkillNotation(fillVariables(action.template, filled), kind);
   if (text.trim().length === 0) {
     throw new AgentActionEmpty(
-      `Agent Action「${action.display_name}」（${action.id}）には文面がありません: settings.toml のテンプレートが空になるため、送る内容がありません。`,
+      `Agent Action「${action.display_name}」（${action.id}）には文面がありません: ${SETTINGS_FILE_NAME} のテンプレートが空になるため、送る内容がありません。`,
     );
   }
   return text;

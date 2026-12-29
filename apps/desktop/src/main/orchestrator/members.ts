@@ -1,3 +1,4 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { sameJson } from "../../model/jsonValue.js";
 import { limitAhead } from "../../model/row.js";
 import type { AgentId } from "../../model/ids.js";
@@ -7,9 +8,9 @@ import type { Agent } from "../../model/agent.js";
 import type { TaskId } from "../../model/orchestrationIds.js";
 import {
 	agentRuns,
-	stoppedOn,
 	workOf,
-	asksOf,
+	agentWaitsOnPerson,
+	agentToRun,
 } from "../../model/memberState.js";
 import type { MemberStops } from "./memberStops.js";
 import { turnReadable } from "../../model/turns.js";
@@ -27,17 +28,14 @@ import { MemberRuns } from "./runBackground.js";
 import type { TaskStore } from "./taskStore.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 
-export interface MembersPorts {
+export interface MembersPorts
+	extends Pick<OrchestratorLoop, "now" | "observe" | "leader"> {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
 		"agent" | "agents" | "sessionsRead" | "workspaceAt"
 	>;
 	readonly store: Pick<TaskStore, "task" | "taskOfAgent" | "tasks">;
-	readonly now: () => number;
-	readonly observe: () => void;
-	/** The orchestrator's agent, while it is on the roster. */
-	readonly leader: () => AgentId | undefined;
 	/** `run_background` for members' runs (`runBackground.ts`). */
 	readonly runs: MemberRuns;
 	readonly stops: () => MemberStops;
@@ -94,12 +92,7 @@ export class Members {
 		return (
 			this.memberRunning(task, agents) ||
 			this.ports.runs.coming(task.id) ||
-			agentsTaken(task, this.ports.store.tasks(), agents).some(
-				(one) =>
-					one.sending &&
-					one.reading.injection.silentSince === undefined &&
-					!stoppedOn(one),
-			)
+			agentsTaken(task, this.ports.store.tasks(), agents).some(agentToRun)
 		);
 	}
 
@@ -343,8 +336,7 @@ export class Members {
 		const taken = agentsTaken(task, this.ports.store.tasks(), agents).filter(
 			turnReadable,
 		);
-		const asks = asksOf(taken);
-		return workOf(taken).has("turn") || asks.prompt || asks.question;
+		return workOf(taken).has("turn") || taken.some(agentWaitsOnPerson);
 	}
 
 	/** How many entries each keyed structure holds (`retainedCounts`). */

@@ -18,21 +18,19 @@ import { checkSettingsText } from "../configReading.js";
 
 describe("[editor] settings", () => {
   it("are empty unless the file says otherwise, and are written back", () => {
-    expect(defaultConfig().editor.settings).toEqual({});
-    expect(parseConfig(MINIMAL).editor.settings).toEqual({});
+    expect(defaultConfig().editor.global).toEqual({});
+    expect(parseConfig(MINIMAL).editor.global).toEqual({});
     const set = parseConfig(
       settings(
         '[editor]\ntab_width = 2\nignore_case = true\nquote_escape = "\\\\"\n',
       ),
     );
-    expect(set.editor.settings).toEqual({
+    expect(set.editor.global).toEqual({
       "editor.tab_width": 2,
       "editor.ignore_case": true,
       "editor.quote_escape": "\\",
     });
-    expect(parseConfig(fileOf(set)).editor.settings).toEqual(
-      set.editor.settings,
-    );
+    expect(parseConfig(fileOf(set)).editor.global).toEqual(set.editor.global);
   });
 
   it("read a namespace's keys from its table, either way TOML writes it, and write them back", () => {
@@ -41,14 +39,14 @@ describe("[editor] settings", () => {
         '[editor]\ncompletion.auto = true\n[editor.diagnostics]\nvirtual_text = "current_line"\nsigns = false\n',
       ),
     );
-    expect(set.editor.settings).toEqual({
+    expect(set.editor.global).toEqual({
       "editor.completion.auto": true,
       "editor.diagnostics.virtual_text": "current_line",
       "editor.diagnostics.signs": false,
     });
     const written = fileOf(set);
     expect(written).toContain("[editor.diagnostics]");
-    expect(parseConfig(written).editor.settings).toEqual(set.editor.settings);
+    expect(parseConfig(written).editor.global).toEqual(set.editor.global);
   });
 
   it("refuses a value the setting's schema refuses, a fact of the buffer, and an unknown key", () => {
@@ -100,7 +98,7 @@ describe("[editor] settings", () => {
     expect(
       parseConfig(
         settings('[editor]\nnumber_formats = ""\nwhich_wrap = "b,[,]"\n'),
-      ).editor.settings,
+      ).editor.global,
     ).toEqual({ "editor.number_formats": "", "editor.which_wrap": "b,[,]" });
   });
 });
@@ -112,7 +110,7 @@ describe("[language.<id>.editor]", () => {
         "[editor]\ntab_width = 4\n[language.go.editor]\ntab_width = 8\ninsert_spaces = false\n[language.gitcommit.editor]\ntext_width = 72\n",
       ),
     );
-    expect(set.editor.settings).toEqual({ "editor.tab_width": 4 });
+    expect(set.editor.global).toEqual({ "editor.tab_width": 4 });
     expect(set.editor.languages).toEqual({
       go: { "editor.tab_width": 8, "editor.insert_spaces": false },
       gitcommit: { "editor.text_width": 72 },

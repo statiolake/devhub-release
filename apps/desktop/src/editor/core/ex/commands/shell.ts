@@ -34,11 +34,12 @@
  * `writeToShell` when its argument is a command.
  */
 
+import { withoutIndent } from "../../text";
 import { lineWithin } from "../../buffer";
 import { programEnded } from "../../../../model/endedWords";
 import type { LineSpan } from "../../lineSpans";
 import type { ShellRequest, ShellResult } from "../../../../model/shellRequest";
-import { vimError } from "../../../../model/vimErrors";
+import { type EditorFailure, vimError } from "../../../../model/vimErrors";
 import type {
   AfterEdits,
   CommandContext,
@@ -53,7 +54,7 @@ import { defineEx, defineState } from "../../registry";
 import { nameAt } from "../../fileNames";
 import { splitLines } from "../../../../model/lineDiff";
 import { MACHINE_SHELL_ONLY, exSpans, primarySpan } from "../dispatch";
-import { editLines, firstNonBlankOf } from "../../targets";
+import { firstNonBlankOf, insertLines, replaceLines } from "../../targets";
 
 /** `:machine` before a command that runs a file, not a shell command: said, and `true`. */
 export function refuseMachine(ctx: ExContext, command: ExCommand): boolean {
@@ -79,7 +80,7 @@ export const lastShell = defineState<string | undefined>({
 export function expandShellBang(
   cmd: string,
   previous: string | undefined,
-): { readonly cmd: string } | { readonly error: string } {
+): { readonly cmd: string } | EditorFailure {
   let out = "";
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
@@ -165,7 +166,7 @@ class ShellReader {
 export function expandShellPercent(
   cmd: string,
   file: { readonly cwd: string; readonly current?: string },
-): Expanded | { readonly error: string } {
+): Expanded | EditorFailure {
   let out = "";
   let shown = "";
   const paths: string[] = [];
@@ -250,6 +251,17 @@ function requestOf(
   };
 }
 
+/** Run it, `stdin` to its input, and show what it printed and how it ended. */
+function runAndReport(
+  ctx: ExContext,
+  prepared: Expanded,
+  stdin?: string,
+): void {
+  ctx.shell.run([requestOf(ctx, prepared, stdin)], (c, [result]) => {
+    c.output(report(prepared.shown, result), ":!");
+  });
+}
+
 // ---- text ---------------------------------------------------------------------------
 
 /** The text of `span`'s lines, each ended by the buffer's line break. */
@@ -296,7 +308,7 @@ function filter(
         return;
       }
       spans.forEach((span, i) => {
-        editLines(c, span.start, span.end, splitLines(results[i].output));
+        replaceLines(c, span, splitLines(results[i].output));
       });
       c.placeCursors(
         spans.map((span, i) =>
@@ -331,6 +343,7 @@ export const shell = defineEx({
   range: true,
   machine: true,
   args: "required",
+  text: true,
   run(ctx, command) {
     const prepared = prepare(ctx, command.args);
     if (prepared === undefined) return;
@@ -338,10 +351,7 @@ export const shell = defineEx({
       filter(ctx, command.spans, prepared);
       return;
     }
-    const { shown } = prepared;
-    ctx.shell.run([requestOf(ctx, prepared)], (c, [result]) => {
-      c.output(report(shown, result), ":!");
-    });
+    runAndReport(ctx, prepared);
   },
 });
 
@@ -354,7 +364,7 @@ export const shell = defineEx({
 export function readShellCommand(command: ExCommand): string | undefined {
   if (command.bang) return command.args;
   return command.args.startsWith("!")
-    ? command.args.slice(1).trimStart()
+    ? withoutIndent(command.args.slice(1))
     : undefined;
 }
 
@@ -382,7 +392,7 @@ export function readFromShell(
       const last = c.buffer.getLineCount();
       for (const span of spans) {
         const line = Math.min(span.end, last);
-        editLines(c, line + 1, line, lines);
+        insertLines(c, line + 1, lines);
       }
       c.placeCursors(
         spans.map((span, i) =>
@@ -403,11 +413,8 @@ export function writeToShell(
 ): void {
   const prepared = prepare(ctx, typed);
   if (prepared === undefined) return;
-  const { shown } = prepared;
   const input = exSpans(ctx, command, "%")
     .map((span) => textOf(ctx, span))
     .join("");
-  ctx.shell.run([requestOf(ctx, prepared, input)], (c, [result]) => {
-    c.output(report(shown, result), ":!");
-  });
+  runAndReport(ctx, prepared, input);
 }

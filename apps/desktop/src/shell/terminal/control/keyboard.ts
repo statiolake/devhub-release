@@ -8,7 +8,7 @@
 import { imeEventOf } from "../../surfaces/imeEvents";
 import { placeCommandOf } from "../../../editor/page/personKeymap";
 import { traceKeyName } from "../../../model/keyTrace";
-import type { ImeEvent } from "../../../model/ime";
+import { isImeComposing, type ImeEvent } from "../../../model/ime";
 import { pageKeyTrace } from "../../keyTrace";
 import { layoutMapSource } from "../../surfaces/baseKeys";
 import { TerminalKeys } from "./controlKeys";
@@ -78,7 +78,7 @@ export class TerminalKeyboard {
     // The scrollback mode takes every key: none reaches the program.
     if (this.#marks.inScrollMode) {
       event.preventDefault();
-      if (event.isComposing || event.metaKey || event.altKey) return;
+      if (isImeComposing(event) || event.metaKey || event.altKey) return;
       this.#marks.scrollModeKey(event);
       return;
     }

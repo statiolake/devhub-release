@@ -28,6 +28,8 @@
  * after its last line).
  */
 
+import { lineWithin } from "../buffer";
+import { compareRangesUsingEnds, overlapIn } from "../cursors";
 import { rangeInLine } from "../../../model/rangeInLine";
 import { vimError } from "../../../model/vimErrors";
 import type { ChangeContext, EditRef, Pos, RegisterValue } from "../context";
@@ -44,10 +46,9 @@ import {
   indentOf,
   blanksTo,
 } from "../text";
-import { editLines, firstNonBlankOf } from "../targets";
+import { firstNonBlankOf, insertLines } from "../targets";
 import { indentOfCells } from "../textFormat";
-import { rangeEnd, rangeStart } from "../types";
-import type { Range } from "../types";
+import { rangeEnd, rangeStart, type Range } from "../types";
 
 interface PutKind {
   /** Above the line / before the cursor. */
@@ -89,21 +90,19 @@ export function putLines(
   // Below a closed fold, not in it.
   const lineNumber = kind.before
     ? at.lineNumber
-    : shownAsOne(ctx.view, ctx.buffer, at.lineNumber).endLine;
+    : shownAsOne(ctx.view, ctx.buffer, at.lineNumber).end;
   const reference = ctx.buffer.getLineContent(lineNumber);
   const put = kind.fixIndent ? reindent(ctx, lines, reference) : lines;
   const all = Array.from({ length: count }, () => put).flat();
   const above = kind.before ? lineNumber : lineNumber + 1;
   // Below the last line, the text begins with that line's end.
   const lead = above > ctx.buffer.getLineCount() ? 1 : 0;
-  const edit = editLines(ctx, above, above - 1, all);
+  const edit = insertLines(ctx, above, all);
   ctx.placeCursor(cursor, (after) => {
     const first = after.rangeOf(edit).startLineNumber + lead;
     if (kind.cursorEnd) {
-      const next = first + all.length;
       return {
-        lineNumber:
-          next > after.buffer.getLineCount() ? first + all.length - 1 : next,
+        lineNumber: lineWithin(after.buffer, first + all.length),
         column: 1,
       };
     }
@@ -167,6 +166,10 @@ interface BlockRow {
  * `replaced`: what the block takes the place of (visual `p`), the first
  * range from the first row's place: each row goes in place of its range, the
  * rows left over go on below, and the ranges left over are deleted.
+ *
+ * `taken`: what the command replaces already, for the other cursors too: a
+ * row whose place is inside such text goes just after what is put there. A
+ * tab this splits is added to it.
  */
 export function putBlock(
   ctx: ChangeContext,
@@ -175,6 +178,7 @@ export function putBlock(
   rows: readonly string[],
   count: number,
   kind: PutKind,
+  taken: Range[],
   replaced: readonly Range[] = [],
 ): void {
   const size = ctx.option(tabstop);
@@ -236,8 +240,24 @@ export function putBlock(
         }
       }
     }
+    const place = rangeInLine(lineNumber, from + 1, to + 1);
+    const over = taken.find((range) =>
+      overlapIn([range, place].sort(compareRangesUsingEnds)),
+    );
+    if (over) {
+      const end = rangeEnd(over);
+      const { lineNumber: line, column } = end;
+      const follows = column < ctx.buffer.getLineMaxColumn(line);
+      const edit = ctx.edit(
+        rangeInLine(line, column, column),
+        piece(row, follows),
+      );
+      put.push({ edit, lead: 0, tail: 0 });
+      return;
+    }
+    if (from !== to) taken.push(place);
     const edit = ctx.edit(
-      rangeInLine(lineNumber, from + 1, to + 1),
+      place,
       lead + piece(row, to < text.length || tail !== "") + tail,
     );
     put.push({ edit, lead: lead.length, tail: tail.length });
@@ -245,7 +265,7 @@ export function putBlock(
   for (const range of replaced.slice(rows.length)) ctx.edit(range, "");
   let extra: EditRef | undefined;
   if (appended.length > 0) {
-    extra = editLines(ctx, lineCount + 1, lineCount, appended);
+    extra = insertLines(ctx, lineCount + 1, appended);
   }
   ctx.placeCursor(cursor, (after) => {
     if (kind.cursorEnd) {
@@ -280,15 +300,20 @@ function put(ctx: ChangeContext, count: number, kind: PutKind): void {
   const value = valueToPut(ctx);
   if (!value) return;
   const each = ctx.registers.forPut(value, ctx.cursors.cursors.length);
+  const split: Range[] = [];
   ctx.cursors.cursors.forEach((cursor, index) => {
     const lines = each[index].values[0];
-    const run =
-      value.type === "line"
-        ? putLines
-        : value.type === "block"
-          ? putBlock
-          : putChars;
-    run(ctx, index, cursor.head, lines, count, kind);
+    if (value.type === "block")
+      putBlock(ctx, index, cursor.head, lines, count, kind, split);
+    else
+      (value.type === "line" ? putLines : putChars)(
+        ctx,
+        index,
+        cursor.head,
+        lines,
+        count,
+        kind,
+      );
   });
 }
 

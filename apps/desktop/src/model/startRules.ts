@@ -69,7 +69,8 @@ export function startProfileProblem<Limited>(
 }
 
 /** What a start makes, and so what there is to name: `agent` a new Agent, `branch` work on a branch of a clone, `worktree` a folder beside it. */
-export type StartName = "agent" | "branch" | "worktree";
+export const START_NAMES = ["branch", "worktree", "agent"] as const;
+export type StartName = (typeof START_NAMES)[number];
 
 /**
  * What a start of `side` that `makes` these leaves unnamed and must not. The
@@ -84,7 +85,7 @@ export function unnamed(
   given: Readonly<Partial<Record<StartName, string | undefined>>>,
 ): readonly StartName[] {
   if (side !== "leader") return [];
-  return (["branch", "worktree", "agent"] as const).filter(
+  return START_NAMES.filter(
     (one) => makes[one] === true && given[one] === undefined,
   );
 }

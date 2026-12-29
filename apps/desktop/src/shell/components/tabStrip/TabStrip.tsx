@@ -11,13 +11,16 @@
  * What each gesture does is its owner's: the strip only says which tab.
  */
 
+import { UNSAVED } from "../../../model/editorSession";
+import { IconButton } from "../IconButton";
 import { followDrag } from "../../window/pointerDrag";
 import { placeInGap } from "../../../model/workspaceOrder";
+import type { PageMark } from "../../pageMarks";
 import { useInnerWidth } from "../../onResize";
 import { keepFocus } from "../../window/keyboard";
 import { LineSign, CLOSE_SIGN, PLUS_SIGN } from "../signs";
 import type { Point } from "../../../model/geometry";
-import { GIT_STATE_WORDS, type GitFileState } from "../../../model/gitChanges";
+import { GIT_STATE_WORDS } from "../../../model/gitChanges";
 import {
   useRef,
   useState,
@@ -33,8 +36,9 @@ import { useLingering } from "../../motion";
 import "./tabStrip.css";
 import { named } from "../named";
 import { STANDING_TAB } from "./standingTab";
+import { countedWords } from "../../../model/amounts";
 
-export interface StripTab {
+export interface StripTab extends PageMark {
   /** Its identity across renders. */
   readonly key: string;
   readonly icon: ReactNode;
@@ -52,10 +56,6 @@ export interface StripTab {
     readonly label?: string;
   }[];
   readonly current: boolean;
-  /** Something in it is not saved: a dot where its close button is. */
-  readonly modified?: boolean;
-  /** How git has its file: its name's colour, and a word in its tooltip. */
-  readonly git?: GitFileState;
   /** Its tooltip. */
   readonly title: string;
   /** Its close button's words; without them the tab has no close button. */
@@ -312,9 +312,7 @@ export function TabStrip({
             aria-selected={tab.current && !leaving}
             title={[
               tab.title,
-              ...(tab.modified === true
-                ? ["保存していない変更があります"]
-                : []),
+              ...(tab.modified === true ? [`${UNSAVED}があります`] : []),
               ...(tab.git === undefined ? [] : [GIT_STATE_WORDS[tab.git]]),
             ].join("\n")}
             data-git={tab.git}
@@ -402,46 +400,42 @@ export function TabStrip({
               </span>
             )}
             {close === undefined ? null : (
-              <button
-                type="button"
+              <IconButton
+                small
+                className="devhub-tab-close"
+                label={close.label}
+                tip={close.title}
                 tabIndex={-1}
-                className="mac-icon-button devhub-tab-close"
-                data-size="small"
-                aria-label={close.label}
-                title={close.title}
                 onPointerDown={(event) => {
                   event.stopPropagation();
                 }}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onClose?.(index);
-                }}
+                onPressable
+                onPress={() => onClose?.(index)}
               >
                 <span className="mac-dot devhub-tab-dot" aria-hidden="true" />
                 <CloseGlyph />
-              </button>
+              </IconButton>
             )}
           </div>
         );
       })}
       {onNew === undefined ? null : (
         // New tab, directly after the last tab.
-        <button
-          type="button"
+        <IconButton
+          className="devhub-tabs-new"
+          label="新しいタブ"
           tabIndex={-1}
-          className="mac-icon-button devhub-tabs-new"
-          {...named("新しいタブ")}
-          onClick={onNew}
+          onPress={onNew}
         >
           <LineSign strokeWidth="1.2">{PLUS_SIGN}</LineSign>
-        </button>
+        </IconButton>
       )}
       {dropped === 0 ? null : (
         <button
           type="button"
           tabIndex={-1}
           className="mac-hit devhub-tabs-more"
-          {...named(`ほかのタブ ${String(dropped)} 件`)}
+          {...named(countedWords("ほかのタブ", dropped))}
           onClick={onOverflow}
         >
           +{dropped}

@@ -25,7 +25,7 @@ describe("what waits for a step of the start", () => {
 		gate.begin();
 		expect(ask("a terminal", terminal)).toBe(true);
 		expect(ask("a pane", pane)).toBe(true);
-		expect(ask("a start", { effect: "ensure_agent" as never })).toBe(true);
+		expect(ask("a start", { effect: "launch_agent" })).toBe(true);
 		expect(ask("another pane", pane)).toBe(true);
 		gate.open([{ family: PANE_CALLS }]);
 		expect(ran).toEqual(["a pane", "another pane"]);

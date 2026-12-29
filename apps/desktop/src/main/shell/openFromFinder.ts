@@ -7,7 +7,7 @@
  * copy of a bundle for a document open, which is why nothing here has to think
  * about a second instance. The one thing it does have to think about is time:
  * for a launch-by-file the event fires before `ready`, long before DevHub has a
- * model, a window or a workbench to put the file in. So the paths are queued
+ * model, a window or an Editor to put the file in. So the paths are queued
  * (`earlyOpens.ts`), and answered once the App Shell's controller exists.
  *
  * **There is one rule for where a file lands, and it is not written here.**
@@ -17,14 +17,6 @@
  * A Finder open is the same request the `devhub` command makes, arriving by a
  * different door, so it goes through the same function; `finderOpen` below is
  * the whole of the adaptation, and it is deliberately one line.
- *
- * VS Code's own answer to `open-file` is dropped rather than shared. Upstream
- * hands the path to `windowsMainService.open({ context: OpenContext.DOCK })`,
- * which means "a new window with this file in it" — DevHub has one window, and
- * "the last active window" is exactly the rule `CliOpens.open` exists to reject.
- * The drop is in `services/devhubWindowsMainService.ts`, next to the same drop
- * for the Dock icon, so that both places where the desktop talks to DevHub say
- * so in one file.
  */
 
 import { THIS_MACHINE } from "../../model/machineId.js";

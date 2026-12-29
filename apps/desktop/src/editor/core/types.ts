@@ -7,6 +7,8 @@
  * `getLineMaxColumn(line)` (the length plus one) after the last.
  */
 
+import { isOneOf } from "../../model/oneOf";
+import type { CursorPlace, CursorPlaces } from "../../model/cursorPlaces";
 import { rangeEnd, rangeStart } from "../../model/rangeInLine";
 import type { Key } from "../../model/vimKeys";
 import type {
@@ -14,9 +16,10 @@ import type {
   Range,
   TextEdit,
 } from "../../../../../packages/extension-api/devhub";
+import { isWhole } from "../../model/wholeNumber";
 
-/** The buffer's number in the session: given once, never reused. */
-export type BufferId = number;
+export type { BufferId } from "../../model/editorIds";
+export type { CursorPlace, CursorPlaces };
 
 /**
  * A position, a range and an edit are the ones an extension names too
@@ -24,53 +27,32 @@ export type BufferId = number;
  */
 export type { Pos, Range, TextEdit };
 
-/**
- * Where one cursor is, as a buffer keeps it: Monaco's `Selection`, read as
- * `head` (the selection's position) and `anchor` (its selection start).
- * Outside visual mode `anchor` equals `head`.
- */
-export interface CursorPlace {
-  readonly head: Pos;
-  readonly anchor: Pos;
-}
+/** curswant: a horizontal visual x in pixels (`View.xOf`), or `"eol"` after `$`. */
+export type WantX = number | "eol";
 
 /**
  * One cursor of the engine: its place, and curswant.
  *
- * curswant is a horizontal visual x in pixels (`View.xOf`), or `"eol"` after
- * `$`. It is the engine's alone: a buffer keeps no curswant, so the cursors a
+ * curswant is the engine's alone: a buffer keeps no curswant, so the cursors a
  * buffer gives back (undo, redo) are `CursorPlace`s, and the engine sets
  * their `wantX` again from where they land.
  */
 export interface Cursor extends CursorPlace {
-  readonly wantX: number | "eol";
-}
-
-/**
- * Cursors as a buffer keeps them: at least one, in normal form (sorted by
- * head, no two heads equal; `cursors.ts` normalises), and which is the
- * primary.
- */
-export interface CursorPlaces {
-  readonly cursors: readonly CursorPlace[];
-  readonly primary: number;
+  readonly wantX: WantX;
 }
 
 /** The engine's cursors: a `CursorPlaces` whose cursors carry curswant. */
-export interface CursorSet extends CursorPlaces {
-  readonly cursors: readonly Cursor[];
-}
+export type CursorSet = CursorPlaces<Cursor>;
 
 /** The primary cursor of a set. */
-export function primaryOf<C extends CursorPlace>(set: {
-  readonly cursors: readonly C[];
-  readonly primary: number;
-}): C {
+export function primaryOf<C extends CursorPlace>(set: CursorPlaces<C>): C {
   return set.cursors[set.primary];
 }
 
 /** The cursors, the primary's first. */
-export function primaryFirst(set: CursorSet): readonly Cursor[] {
+export function primaryFirst<C extends CursorPlace>(
+  set: CursorPlaces<C>,
+): readonly C[] {
   return [primaryOf(set), ...set.cursors.filter((_, i) => i !== set.primary)];
 }
 
@@ -82,11 +64,14 @@ export function isVisual(mode: Mode): mode is VisualMode {
 }
 
 /** The modes text is typed in. */
-export function isTyping(mode: string): mode is "insert" | "replace" {
-  return mode === "insert" || mode === "replace";
+export const TYPING_MODES = ["insert", "replace"] as const;
+export type TypingMode = (typeof TYPING_MODES)[number];
+
+export function isTyping(mode: string): mode is TypingMode {
+  return isOneOf(TYPING_MODES, mode);
 }
 
-export type Mode = "normal" | "insert" | "replace" | VisualMode;
+export type Mode = "normal" | TypingMode | VisualMode;
 
 export type { Key };
 
@@ -122,10 +107,22 @@ export function strictlyBetween(at: Pos, start: Pos, end: Pos): boolean {
 
 /** Whether `index` is one of `count`. */
 export const isIndexOf = (index: number, count: number): boolean =>
-  Number.isInteger(index) && index >= 0 && index < count;
+  isWhole(index, 0) && index < count;
+
+/** Whether a motion that stops on a character takes it. */
+export type Charwise = "inclusive" | "exclusive";
+
+/** The text from `start` to `end`, both graphemes in it, as a visual selection covers it. */
+export interface Covered {
+  readonly start: Pos;
+  readonly end: Pos;
+}
+
+/** What the mouse selects by; `line`: a triple-click's, Vim's mouse makes it visual line mode. */
+export type MouseUnit = "char" | "line";
 
 /** The type of a motion that stops on a character: takes it, or not. */
-export const charwise = (inclusive: boolean): "inclusive" | "exclusive" =>
+export const charwise = (inclusive: boolean): Charwise =>
   inclusive ? "inclusive" : "exclusive";
 
 /** Whether a motion takes the text it goes over: an operator waits, or a selection is held. */
@@ -134,11 +131,15 @@ export const takesText = (ctx: {
   readonly mode: Mode;
 }): boolean => ctx.operator !== undefined || isVisual(ctx.mode);
 
-/** Whether a change of mode leaves insert mode. */
-export const leavesInsert = (change: {
+/** A change of mode. */
+export interface ModeChange {
   readonly from: Mode;
   readonly to: Mode;
-}): boolean => change.from === "insert" && change.to !== "insert";
+}
+
+/** Whether a change of mode leaves insert mode. */
+export const leavesInsert = (change: ModeChange): boolean =>
+  change.from === "insert" && change.to !== "insert";
 
 /** The two places, the earlier first. */
 export function order(a: Pos, b: Pos): [Pos, Pos] {

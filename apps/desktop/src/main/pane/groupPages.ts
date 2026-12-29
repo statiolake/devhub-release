@@ -11,6 +11,7 @@
 import type { AppModel } from "../../model/appModel.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { held } from "../../model/layoutShape.js";
+import { pageKindWords } from "../../model/pageKinds.js";
 import type { PageKindPort } from "./ports.js";
 
 /** The one group chat's page in every Workspace. */
@@ -33,10 +34,11 @@ export function holdingGroupPage(
 		});
 }
 
-export function groupPages(): PageKindPort {
+export function groupPages(): PageKindPort<"group"> {
 	return {
 		of: "group",
-		pages: () => Promise.resolve([{ id: GROUP_PAGE, label: "グループ" }]),
+		pages: () =>
+			Promise.resolve([{ id: GROUP_PAGE, label: pageKindWords("group") }]),
 		refusal: () => undefined,
 		end: () => Promise.resolve(),
 	};

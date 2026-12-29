@@ -11,6 +11,9 @@
  * Nothing here talks to the network.
  */
 
+import type { Brand } from "./brand.js";
+import { countedWords } from "./amounts.js";
+
 /** A repository, as GitHub names one. */
 export interface RepositoryReference {
   readonly owner: string;
@@ -92,7 +95,8 @@ export function parseRepositoryName(
  * and never both — so the number alone cannot say, and every reference that
  * travels has to carry which it was.
  */
-export type GitHubItemKind = "issue" | "pull";
+export const GITHUB_ITEM_KINDS = ["issue", "pull"] as const;
+export type GitHubItemKind = (typeof GITHUB_ITEM_KINDS)[number];
 
 /** What a kind of item is called in a line: `PR #12`. */
 export const ITEM_KIND_WORDS: Readonly<Record<GitHubItemKind, string>> = {
@@ -122,12 +126,12 @@ export interface GitHubItem extends IssueReference {
  */
 export function parseGitHubItemUrl(url: string): GitHubItem | undefined {
   const read = itemPage(url);
-  return read?.host === "github.com" ? read.item : undefined;
+  return read?.host.toLowerCase() === "github.com" ? read.item : undefined;
 }
 
 const ITEM_PAGE = new RegExp(
   `^https?://(?:www\\.)?([^/\\s]+)/(${OWNER_PATTERN})/(${REPOSITORY_PATTERN})/(issues|pull)/(\\d+)(?:[/?#].*)?$`,
-  "u",
+  "iu",
 );
 
 /** The item a page of any host is of, a GitHub Enterprise's too. */
@@ -143,14 +147,23 @@ function itemPage(
       owner: owner!,
       repository: repository!,
       number: Number(number),
-      kind: section === "pull" ? "pull" : "issue",
+      kind: section!.toLowerCase() === "pull" ? "pull" : "issue",
     },
   };
 }
 
+/** The addresses as a refusal spells them: a repository's (`parseGitHubRepositoryUrl`), an Issue's and a pull request's (`parseGitHubItemUrl`). */
+export const REPOSITORY_URL_FORM = "https://github.com/OWNER/NAME";
+export const ISSUE_URL_FORM = `${REPOSITORY_URL_FORM}/issues/N`;
+export const PULL_URL_FORM = `${REPOSITORY_URL_FORM}/pull/N`;
+export const ITEM_URL_FORMS = `${ISSUE_URL_FORM} か ${PULL_URL_FORM}`;
+
 /** What is said of an address `parseGitHubItemUrl` does not read. */
 export const NOT_AN_ITEM_URL =
   "GitHub の Issue またはプルリクエストの URL ではありません。";
+
+/** An address up to its path, which is one in any case. */
+const SCHEME_AND_HOST = /^[a-z]+:\/\/[^/?#]*/iu;
 
 /** The repository a GitHub address names, where what follows its name is `rest` (a pattern). */
 function repositoryAt(
@@ -160,7 +173,7 @@ function repositoryAt(
   const match = new RegExp(
     `^https?://(?:www\\.)?github\\.com/(${OWNER_PATTERN})/(${REPOSITORY_PATTERN}?)(?:\\.git)?${rest}$`,
     "u",
-  ).exec(url.trim());
+  ).exec(url.trim().replace(SCHEME_AND_HOST, (it) => it.toLowerCase()));
   if (!match) return undefined;
   const [, owner, repository] = match;
   if (!owner || !repository) return undefined;
@@ -223,43 +236,89 @@ export function gitHubItemUrl(item: GitHubItem): string {
 }
 
 /**
- * What an item is kept and compared by: its URL, lower case. The one key,
- * and the form the stored files hold (a ledger row's marks, a mute).
+ * Which Issue or pull request an item is: the one thing every lookup, link
+ * and task compares it by. GitHub numbers a repository's Issues and pull
+ * requests together, so `/issues/128` and `/pull/128` are two addresses of one
+ * item: its id is the address `/issues/N`, lower case, whichever of them it is
+ * (GitHub sends a pull request's on to its own page). Which it is, is asked of
+ * the item (`GitHubItem.kind`), never of its id.
+ *
+ * What GitHub itself holds on to is the item's node id
+ * (`ItemSummary.nodeId`), which only its answers say; a name becomes another
+ * once its repository is renamed or the Issue transferred. So a link has the
+ * id of the name it was written with until GitHub first answers for it, and
+ * the name the answer gives is the item's from then on (`KnownItems.idOf`):
+ * the tasks' links under the old one are written anew under it
+ * (`TaskStore.itemsRenamed`).
  */
-export function gitHubItemKey(item: GitHubItem): string {
-  return gitHubItemUrl(item).toLowerCase();
+export type GitHubItemId = Brand<string, "GitHubItemId">;
+
+/** The id of item `n` of `repository`, on `host`. */
+function idAt(host: string, item: IssueReference): GitHubItemId {
+  return `https://${host}/${repositoryName(item)}/issues/${String(item.number)}`.toLowerCase() as GitHubItemId;
+}
+
+/** `item`'s id. */
+export function itemId(item: IssueReference): GitHubItemId {
+  return idAt("github.com", item);
 }
 
 /**
- * The key of the item `url` is a page of (`/files`, a comment's anchor,
- * `www.` and letter case are the same item); undefined for any other link.
+ * The item `url` is a page of (`/files`, a comment's anchor, `www.` and
+ * letter case are the same item); undefined for any other link.
  */
-export function gitHubUrlKey(url: string): string | undefined {
-  const item = parseGitHubItemUrl(url.toLowerCase());
-  return item === undefined ? undefined : gitHubItemKey(item);
-}
-
-/** What a link is kept by: its item's key, or for any other link itself. */
-export function linkKey(url: string): string {
-  return gitHubUrlKey(url) ?? url.trim();
-}
-
-/** Whether `key` (`gitHubItemKey`) is a pull request's. */
-export function isPullKey(key: string): boolean {
-  return parseGitHubItemUrl(key)?.kind === "pull";
+export function linkedItem(url: string): GitHubItemId | undefined {
+  const item = parseGitHubItemUrl(url);
+  return item === undefined ? undefined : itemId(item);
 }
 
 /**
- * The item a link is of, whichever of its two pages it names and on
- * whichever host (a GitHub Enterprise's too): `host/owner/repo#N`, lower
- * case. For telling whether two links are one item; undefined for any other
- * link.
+ * What any link is told apart by: its item, on whichever host (a GitHub
+ * Enterprise's too), or for any other link the address itself.
  */
-export function itemIdentity(url: string): string | undefined {
-  const read = itemPage(url.toLowerCase());
+export function linkId(url: string): GitHubItemId {
+  const read = itemPage(url);
   return read === undefined
-    ? undefined
-    : `${read.host}/${issueName(read.item)}`;
+    ? (url.trim() as GitHubItemId)
+    : idAt(read.host, read.item);
+}
+
+/** The item `id` is, by its Issue's page: its kind is not known until it is read. Undefined for a link that is no item's. */
+export const itemOfId = (id: GitHubItemId): GitHubItem | undefined =>
+  parseGitHubItemUrl(id);
+
+/** The page of the pull request `id` is, where it is to be read or given back as one. */
+export function pullPage(id: GitHubItemId): string {
+  return id.replace("/issues/", "/pull/");
+}
+
+/** Whether two are one item, whichever of its pages each was named by. */
+export const sameItem = (a: IssueReference, b: IssueReference): boolean =>
+  itemId(a) === itemId(b);
+
+/** `items` with each item once, by the first said of it. */
+export const distinctItems = <T extends IssueReference>(
+  items: Iterable<T>,
+): readonly T[] => [...itemsById(items).values()];
+
+/** Which item `item` is, and nothing that was read of it: what a record of DevHub's keeps. */
+export const itemAlone = ({
+  owner,
+  repository,
+  number,
+  kind,
+}: GitHubItem): GitHubItem => ({ owner, repository, number, kind });
+
+/** `items` by what each is; the first of two that are one stands. */
+export function itemsById<T extends IssueReference>(
+  items: Iterable<T> | undefined,
+): ReadonlyMap<GitHubItemId, T> {
+  const out = new Map<GitHubItemId, T>();
+  for (const item of items ?? []) {
+    const id = itemId(item);
+    if (!out.has(id)) out.set(id, item);
+  }
+  return out;
 }
 
 /**
@@ -283,15 +342,6 @@ export interface BranchIssue {
  */
 export function issueName(issue: IssueReference): string {
   return `${repositoryName(issue)}#${String(issue.number)}`;
-}
-
-/**
- * What an item is kept by where nothing says yet whether it is an Issue or a
- * pull request (GitHub numbers them together): its name, lower case. Where
- * its kind is known, the key is `gitHubItemKey`.
- */
-export function issueNameKey(issue: IssueReference): string {
-  return issueName(issue).toLowerCase();
 }
 
 /** `issueName`'s form alone, read back; undefined for anything else. */
@@ -350,12 +400,9 @@ const QUALIFIED_ISSUE = new RegExp(
  * usually laid out, and a segment may be empty, so a name that starts at the
  * slash reads the same as one that does not.
  *
- * The sigil used to be optional decoration on the strict shape — `#?` inside
- * the one pattern — which meant writing the number the clearest way a person
- * can still had to satisfy every rule the ambiguous way needs. `feature/#1234`
- * named an Issue as plainly as a branch can and was read as naming none, in
- * silence, while `release/2024-q1` was read as Issue 2024. That is backwards,
- * and it is what splitting them fixes.
+ * A number with its sigil (`feature/#1234`) names an Issue as plainly as a
+ * branch can, so it is a rule of its own and none of the ambiguous way's
+ * apply to it.
  */
 export function issueFromBranch(branch: string): BranchIssue | undefined {
   const qualified = QUALIFIED_ISSUE.exec(branch);
@@ -425,34 +472,6 @@ export function wipBranchForIssue(issueNumber: number): string {
 }
 
 /**
- * Whether `link` — an agent's recorded Issue or pull request URL — names
- * `item`. Owner and repository compare without case, as GitHub does; the kind
- * of URL (`issues` or `pull`) does not matter, because the number is one
- * sequence per repository.
- */
-export function linkNamesItem(
-  link: string | undefined,
-  item: IssueReference,
-): boolean {
-  return isSameItem(
-    link === undefined ? undefined : parseGitHubItemUrl(link),
-    item,
-  );
-}
-
-/** Whether `theirs` is `item`: an Issue and a pull request share their numbers. */
-export function isSameItem(
-  theirs: GitHubItem | undefined,
-  item: IssueReference,
-): boolean {
-  return (
-    theirs !== undefined &&
-    sameRepositoryName(theirs, item) &&
-    theirs.number === item.number
-  );
-}
-
-/**
  * How an item stands. An Issue is `open` or `closed`; a pull request is
  * `draft` only while it is open: GitHub keeps the flag on one closed without
  * ever being marked ready, and that one is closed.
@@ -460,7 +479,8 @@ export function isSameItem(
 export type ItemState = "open" | "draft" | "closed" | "merged";
 
 /** Why an Issue was closed, when GitHub says. */
-export type CloseReason = "completed" | "not_planned" | "duplicate";
+export const CLOSE_REASONS = ["completed", "not_planned", "duplicate"] as const;
+export type CloseReason = (typeof CLOSE_REASONS)[number];
 
 /** Nothing has ended it: a draft is open too. */
 export function isItemOpen(state: ItemState): boolean {
@@ -470,6 +490,11 @@ export function isItemOpen(state: ItemState): boolean {
 /** The state where a draft is said apart, or not at all: a draft is `open`. */
 export function stateSansDraft(state: ItemState): Exclude<ItemState, "draft"> {
   return state === "draft" ? "open" : state;
+}
+
+/** Whether two readings say an item stands the same: a draft is open too. */
+export function standsSame(a: ItemState, b: ItemState): boolean {
+  return a === b || (isItemOpen(a) && isItemOpen(b));
 }
 
 /** What an item is called and how it stands: what every reading of it says. */
@@ -486,6 +511,14 @@ export function closedUndone(item: ItemSummary): boolean {
   return item.stateReason === "not_planned" || item.stateReason === "duplicate";
 }
 
+export const CHECKS_STATES = ["passing", "failing", "pending"] as const;
+
+export const REVIEW_DECISIONS = [
+  "approved",
+  "changes_requested",
+  "review_required",
+] as const;
+
 /**
  * What a pull request's CI says about its head commit.
  *
@@ -497,7 +530,7 @@ export function closedUndone(item: ItemSummary): boolean {
  * so the words can say "3 of 12".
  */
 export interface Checks {
-  readonly state: "passing" | "failing" | "pending";
+  readonly state: (typeof CHECKS_STATES)[number];
   readonly total: number;
   readonly failing: number;
   readonly pending: number;
@@ -539,10 +572,10 @@ export function conversationsText({
   unresolved,
   uncounted,
 }: Conversations): string {
-  const counted = `未解決の会話 ${String(unresolved)} 件`;
+  const counted = countedWords("未解決の会話", unresolved);
   return uncounted === 0
     ? counted
-    : `${counted}、ほか未集計 ${String(uncounted)} 件`;
+    : `${counted}、${countedWords("ほか未集計", uncounted)}`;
 }
 
 /**
@@ -552,7 +585,7 @@ export function conversationsText({
 export interface PullSummary {
   readonly conversations: Conversations;
   /** GitHub's review decision; absent when it has none. */
-  readonly review?: "approved" | "changes_requested" | "review_required";
+  readonly review?: (typeof REVIEW_DECISIONS)[number];
   /** Absent when nothing has reported on the head commit. */
   readonly checks?: Checks;
   /** The commit `checks` is about. */
@@ -560,11 +593,13 @@ export interface PullSummary {
 }
 
 /** A pull request's summary said in a word and a count each: `none`, never nothing. */
-export function pullStands(pull: PullSummary): {
+export interface PullStands {
   readonly review: NonNullable<PullSummary["review"]> | "none";
   readonly unresolved: number;
   readonly checks: Checks["state"] | "none";
-} {
+}
+
+export function pullStands(pull: PullSummary): PullStands {
   return {
     review: pull.review ?? "none",
     unresolved: pull.conversations.unresolved,
@@ -592,11 +627,19 @@ export interface PullState extends PullSummary {
   readonly headBranch?: string;
 }
 
-/** A Project an item is on, and its lane there. */
-export interface ItemBoard {
-  /** `owner/number`, as GitHub names it. */
+/** A Project (`owner/number`), as GitHub names it. */
+export interface ProjectSeen {
   readonly ref: string;
   readonly title?: string;
+  /**
+   * Its page, as GitHub says it: an organisation's and a user's Projects are
+   * at different addresses, and a ref does not say which its owner is.
+   */
+  readonly url?: string;
+}
+
+/** A Project an item is on, and its lane there. */
+export interface ItemBoard extends Pick<ProjectSeen, "ref" | "title"> {
   /** The Status field's option; null when none is set. */
   readonly lane: string | null;
   /** GitHub's colour name for that option (`GREEN`, `YELLOW`, …). */
@@ -658,11 +701,11 @@ export interface KnownItem extends GitHubItem, ItemSummary, ItemBoards {
   readonly updatedAt?: string;
   readonly comments?: ItemComments;
   /**
-   * The items GitHub relates it to, by key: an Issue's closing pull
+   * The items GitHub relates it to, by the address it gave: an Issue's closing pull
    * requests, a pull request's closing Issues (`Fixes #n` included), and
    * either side's Development connections still standing.
    */
-  readonly related?: readonly string[];
+  readonly related?: readonly GitHubItem[];
   /** Why `related` is not known in full, in words. */
   readonly relatedUnknown?: string;
   /**
@@ -714,6 +757,11 @@ export type NamedItem =
   | (GitHubItem & {
       readonly [K in Exclude<keyof KnownItem, keyof GitHubItem>]?: undefined;
     });
+
+/** Whether `value` is a state of an item. */
+export function isItemState(value: unknown): value is ItemState {
+  return typeof value === "string" && Object.hasOwn(ITEM_STATE_WORDS, value);
+}
 
 /** How an item stands, in the person's words. */
 export const ITEM_STATE_WORDS: Readonly<Record<ItemState, string>> = {

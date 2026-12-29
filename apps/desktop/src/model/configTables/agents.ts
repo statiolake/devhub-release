@@ -1,3 +1,4 @@
+import { COMPACT_COMMAND } from "../conversationReadings.js";
 import { stringsIn } from "../record.js";
 import { GUI_BY_KIND } from "../agentProfile.js";
 import {
@@ -11,19 +12,23 @@ import {
   STRICTEST_CLI_MODE,
   type CliMode,
   type CliName,
+  CLAUDE_FLAGS,
+  CLAUDE_SKIP_PERMISSIONS,
+  CODEX_KEYS,
 } from "../cliDefaults.js";
 import { DEFAULT_ASK_BEFORE_COMMANDS, isAskCommand } from "../commandAsk.js";
-import { ASK_GRANTS, ASK_COST, LEADER_ASKS } from "../grants.js";
+import { ASK_GRANTS, ASK_COST, grantCommand } from "../grants.js";
 import { agentAccess } from "./agentAccess.js";
 import {
   setting,
   type ConfigTable,
   type ValueRefusal,
-  type SettingRowWords,
+  type SettingFields,
   BACK_TO_DEFAULT,
   isSendable,
 } from "./declare.js";
 import { modelNameRule } from "./names.js";
+import { PERMISSION_ASKED } from "../requestChoices.js";
 
 const PROFILE_FIRST = "プロファイルの引数が優先する。";
 
@@ -41,6 +46,9 @@ const NOT_A_START = {
 const notTaken = (cli: CliName, key: string) => (typed: string) =>
   `${CLI_WORDS[cli]} は ${key} に ${JSON.stringify(typed)} を受け付けません`;
 
+/** What the declaration of a start's key says of the CLI it is of. */
+type StartSaid = Required<Pick<SettingFields<string>, "means" | "example">>;
+
 /**
  * `[agents.<name>] mode`: the permission mode its sessions start in, one of
  * `modes`. A permission: while it cannot be read it is the strictest, never
@@ -49,11 +57,7 @@ const notTaken = (cli: CliName, key: string) => (typed: string) =>
 function startMode(
   modes: readonly CliMode[],
   { builtIn, strictest }: { builtIn: string; strictest: string },
-  says: {
-    readonly means: string;
-    readonly example: string;
-    readonly row: SettingRowWords;
-  },
+  says: StartSaid & Required<Pick<SettingFields<string>, "row">>,
 ) {
   return setting(
     { type: "enum", values: modes.map((mode) => mode.id) },
@@ -75,13 +79,7 @@ function startMode(
 }
 
 /** `[agents.<cli>] model`: a model name the CLI takes. */
-function startModel(
-  cli: CliName,
-  says: {
-    readonly means: string;
-    readonly example: string;
-  },
-) {
+function startModel(cli: CliName, says: StartSaid) {
   return setting(
     { type: "string" },
     {
@@ -169,7 +167,7 @@ export const AGENTS = {
         example: false,
         row: {
           label: "Auto-compact",
-          help: "待機中の Claude エージェントの Prompt cache が切れる前に、CLI を止める前の一手として /compact を送る。",
+          help: `待機中の Claude エージェントの Prompt cache が切れる前に、CLI を止める前の一手として ${COMPACT_COMMAND} を送る。`,
         },
       },
     ),
@@ -183,7 +181,7 @@ export const AGENTS = {
         example: 120,
         row: {
           label: "前倒し時間",
-          help: "Prompt cache が切れる何秒前に /compact を送り、CLI を止めるか。",
+          help: `Prompt cache が切れる何秒前に ${COMPACT_COMMAND} を送り、CLI を止めるか。`,
           unit: "秒",
           least: 1,
         },
@@ -310,14 +308,13 @@ export const AGENTS = {
           {
             default: BUILT_IN_CLI_DEFAULTS.claude.effort,
             refused: NOT_A_START.code,
-            means:
-              "新しい Claude Code のセッションが始まる --effort。再開したセッションは自分のモデルのまま、この effort で始まる。",
+            means: `新しい Claude Code のセッションが始まる ${CLAUDE_FLAGS.effort}。再開したセッションは自分のモデルのまま、この effort で始まる。`,
             example: "high",
             row: effortRow("claude"),
           },
         ),
         mode: startMode(CLI_MODES.claude, cliMode("claude"), {
-          means: `新しい Claude Code のセッションが始まる権限モード --permission-mode（args の --dangerously-skip-permissions も権限の引数）。auto は Claude 自身の判定に任せ、判定で決まらないものだけが許可の確認で止まる。Orchestrator の管理下のエージェントなら、その確認はエスカレーションとしてボードに出る。入力欄の権限の選択の「${MAKE_DEFAULT_LABEL}」がここに書く。`,
+          means: `新しい Claude Code のセッションが始まる権限モード ${CLAUDE_FLAGS.mode}（args の ${CLAUDE_SKIP_PERMISSIONS} も権限の引数）。auto は Claude 自身の判定に任せ、判定で決まらないものだけが${PERMISSION_ASKED}で止まる。Orchestrator の管理下でタスクに付いたエージェントなら、その確認はエスカレーションとしてボードに出る。入力欄の権限の選択の「${MAKE_DEFAULT_LABEL}」がここに書く。`,
           example: "acceptEdits",
           row: modeRow("claude"),
         }),
@@ -337,8 +334,7 @@ export const AGENTS = {
             takes: "`medium` のような小文字の 1 語",
             rule: (value) =>
               /^[a-z]+$/u.test(value) ? undefined : NOT_A_START,
-            means:
-              "新しい Codex のセッションの reasoning effort（-c model_reasoning_effort=…）。",
+            means: `新しい Codex のセッションの reasoning effort（-c ${CODEX_KEYS.effort}=…）。`,
             example: "high",
             row: {
               ...effortRow("codex"),
@@ -350,7 +346,7 @@ export const AGENTS = {
           },
         ),
         mode: startMode(CLI_MODES.codex, cliMode("codex"), {
-          means: `新しい Codex のセッションの権限モード: 承認の方針とサンドボックスの組（-c approval_policy=… と -c sandbox_mode=…。args の承認やサンドボックスのフラグも権限の引数）。auto は workspace-write のサンドボックスで、承認の要求を Codex の自動レビューに回す。read-only は読み取り専用で要求は人に、full-access はサンドボックスも承認もなし。`,
+          means: `新しい Codex のセッションの権限モード: 承認の方針とサンドボックスの組（-c ${CODEX_KEYS.approval}=… と -c ${CODEX_KEYS.sandbox}=…。args の承認やサンドボックスのフラグも権限の引数）。auto は workspace-write のサンドボックスで、承認の要求を Codex の自動レビューに回す。read-only は読み取り専用で要求は人に、full-access はサンドボックスも承認もなし。`,
           example: "read-only",
           row: modeRow("codex"),
         }),
@@ -410,7 +406,7 @@ export const AGENTS = {
         },
         row: {
           label: "実行前に確認するコマンド",
-          help: "これらで始まるコマンドは、自動モードでも実行の前に許可の確認を出す。空ならどれも確認しない。次に始めるエージェントから効く。",
+          help: `これらで始まるコマンドは、自動モードでも実行の前に${PERMISSION_ASKED}を出す。空ならどれも確認しない。次に始めるエージェントから効く。`,
           placeholder: "なし",
           mono: true,
         },
@@ -419,11 +415,9 @@ export const AGENTS = {
     /** The grant every Agent starts with to ask other Agents, as `[browser] agent_access` is for the browser's. */
     agent_access: agentAccess(ASK_GRANTS, {
       default: [],
-      of: "エージェントがほかのエージェントに横で聞く許可の既定（[browser] agent_access と同じ仕組み）",
-      whose: "エージェント",
-      item: "許可",
-      commands: "コマンド agent_access_ask_agents",
-      lets: `"ask_agents"（ほかのエージェントに横で聞く。${ASK_COST}）。${LEADER_ASKS}。`,
+      of: "エージェントがほかのエージェントに横で聞く許可の既定",
+      commands: `コマンド ${grantCommand("ask_agents")}`,
+      besides: `${ASK_COST}。`,
       example: ["ask_agents"],
     }),
     // An agent is a GUI wherever its kind has one: nothing chooses it.

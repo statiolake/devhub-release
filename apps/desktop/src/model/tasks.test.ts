@@ -1,3 +1,4 @@
+import { itemAt } from "./github.testKit.js";
 import {
   gateId,
   taskId,
@@ -6,7 +7,7 @@ import {
 } from "./orchestrationIds.js";
 import { EMPTY_TASKS, type TasksFile } from "./tasksFile.js";
 import { sessionId } from "./ids.js";
-import { anAgentId } from "./ids.testKit.js";
+import { anAgentId, aNode } from "./ids.testKit.js";
 import { THIS_MACHINE } from "./machineId.js";
 import { agentAs } from "./agents.testKit.js";
 import { describe, expect, it } from "vitest";
@@ -46,8 +47,8 @@ describe("a task's record", () => {
     expect(editTask(task, { estimate: "L" }, 2).rev).toBe(2);
     expect(
       syncPulls(
-        made({ issue: ISSUE }),
-        ["https://github.com/acme/app/pull/1"],
+        made({ issue: itemAt(ISSUE) }),
+        [itemAt("https://github.com/acme/app/pull/1")],
         2,
       ).rev,
     ).toBe(2);
@@ -60,28 +61,33 @@ describe("a task's record", () => {
 
 describe("what a task holds", () => {
   it("its Issue, given when it is made, only a GitHub Issue's URL", () => {
-    expect(made({ issue: `${ISSUE}#issuecomment-1` })).toMatchObject({
-      issue: ISSUE,
+    expect(checkIssueUrl(`${ISSUE}#issuecomment-1`)).toEqual(itemAt(ISSUE));
+    expect(made({ issue: itemAt(ISSUE) })).toMatchObject({
+      issue: itemAt(ISSUE),
       pulls: [],
     });
     expect(made()).not.toHaveProperty("issue");
-    expect(() => made({ issue: "https://github.com/acme/app/pull/1" })).toThrow(
+    expect(() => checkIssueUrl("https://github.com/acme/app/pull/1")).toThrow(
       /は pull request で、Issue ではありません。タスクは Issue のために作り/u,
     );
-    expect(() => made({ issue: "https://example.com/x" })).toThrow(
+    expect(() => checkIssueUrl("https://example.com/x")).toThrow(
       /は GitHub の Issue の URL ではありません/u,
     );
-    expect(checkIssueUrl(`${ISSUE}/`)).toBe(ISSUE);
+    expect(checkIssueUrl(`${ISSUE}/`)).toEqual(itemAt(ISSUE));
   });
 
   it("its pull requests only under its Issue, any number of them", () => {
     const PR1 = "https://github.com/acme/app/pull/1";
     const PR2 = "https://github.com/acme/app/pull/2";
-    expect(() => linkPull(made(), PR1, 110)).toThrow(/には Issue がない/u);
-    const linked = linkPull(made({ issue: ISSUE }), PR1, 110);
-    expect(linkPull(linked, PR2, 120).pulls).toEqual([PR1, PR2]);
+    expect(() => linkPull(made(), itemAt(PR1), 110)).toThrow(
+      /には Issue がない/u,
+    );
+    const linked = linkPull(made({ issue: itemAt(ISSUE) }), itemAt(PR1), 110);
+    expect(linkPull(linked, itemAt(PR2), 120).pulls).toEqual(
+      [PR1, PR2].map(itemAt),
+    );
     // The same one again changes nothing.
-    expect(linkPull(linked, `${PR1}/files`, 130)).toBe(linked);
+    expect(linkPull(linked, itemAt(`${PR1}/files`), 130)).toBe(linked);
   });
 
   it("a title: edited", () => {
@@ -174,11 +180,11 @@ describe("what a task holds", () => {
     const task = editTask(
       syncPulls(
         bindAgent(
-          made({ issue: ISSUE }),
+          made({ issue: itemAt(ISSUE) }),
           { agentId: anAgentId("a1"), name: "x" },
           1,
         ),
-        ["https://github.com/acme/app/pull/3"],
+        [itemAt("https://github.com/acme/app/pull/3")],
         2,
       ),
       { title: "m" },
@@ -228,7 +234,7 @@ describe("what a task holds", () => {
         },
       ],
       nextGate: 2,
-      edges: [{ from: "g1" as const, to: "t1" as const }],
+      edges: [{ from: aNode("g1"), to: aNode("t1") }],
     };
     const file = tasksJson(kept);
     expect(tasksFromJson(JSON.parse(JSON.stringify(file)))).toEqual(kept);

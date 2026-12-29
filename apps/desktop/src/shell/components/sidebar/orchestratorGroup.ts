@@ -118,6 +118,10 @@ export function useSettledArrangement(
     setHolding(true);
     restartIdle();
   };
+  const released = () => {
+    pressed.current = false;
+    restartIdle();
+  };
   return {
     drawn,
     pointerHandlers: {
@@ -132,14 +136,8 @@ export function useSettledArrangement(
         pressed.current = true;
         inUse();
       },
-      onPointerUp: () => {
-        pressed.current = false;
-        restartIdle();
-      },
-      onPointerCancel: () => {
-        pressed.current = false;
-        restartIdle();
-      },
+      onPointerUp: released,
+      onPointerCancel: released,
     },
   };
 }

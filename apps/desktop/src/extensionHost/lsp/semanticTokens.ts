@@ -25,6 +25,7 @@
  * page reloaded) is answered in full, never with a wrong difference.
  */
 
+import { isOffered } from "./features.js";
 import { sharedEnds } from "../../model/lineDiff.js";
 import { isRecord } from "../../model/record.js";
 import {
@@ -65,9 +66,9 @@ export function semanticProviderOf(
   const range = options["range"];
   return {
     legend,
-    full: full === true || isRecord(full),
+    full: isOffered(full),
     delta: isRecord(full) && full["delta"] === true,
-    range: range === true || isRecord(range),
+    range: isOffered(range),
   };
 }
 

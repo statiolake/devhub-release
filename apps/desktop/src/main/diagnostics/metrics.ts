@@ -14,7 +14,7 @@ import type { CountersReading } from "./counters.js";
 import type { TitleBarMode } from "../../model/configTables/appearance.js";
 import type { RuntimeReading } from "../runtime/runtime.js";
 import type { NoticesReading } from "./notices.js";
-import type { WorkspaceRepositoryRound } from "./rounds.js";
+import type { WorkspaceRepositoryRound, ReconcileRounds } from "./rounds.js";
 import type { ClientInfo } from "../terminal/ports.js";
 import type { ElectronProcess } from "./taskTree.js";
 
@@ -116,12 +116,9 @@ export interface MetricsReport {
 	/**
 	 * The machines DevHub is running things on, one entry each.
 	 *
-	 * There is one today and it is this Mac, which is why it reads as no
-	 * latency and no failures. It is a list from the start because the whole
-	 * point of the runtime seam is that there will be more of them, and a
-	 * remote machine's cost is invisible in every other number here: its
-	 * processes are not in `getAppMetrics`, its round trips are not in any
-	 * counter, and "why is this slow" would otherwise need a packet capture.
+	 * This one reads as no latency and no failures. What a host costs is
+	 * invisible in every other number here: its processes are not in
+	 * `getAppMetrics` and its round trips are in no counter.
 	 */
 	readonly runtimes: readonly RuntimeCostReading[];
 	/**
@@ -227,7 +224,7 @@ export interface MetricsInput
 	readonly processMetrics: readonly ProcessMetricInput[];
 	readonly runtimes: readonly RuntimeReading[];
 	/** Reconcile rounds in the last minute, by machine. See `rounds.ts`. */
-	readonly roundsLastMinute: (id: MachineId) => number;
+	readonly roundsLastMinute: ReconcileRounds["lastMinute"];
 }
 
 /**

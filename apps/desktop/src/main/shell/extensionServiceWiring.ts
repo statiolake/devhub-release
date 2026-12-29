@@ -4,6 +4,7 @@
  * each member over the part of DevHub that has it.
  */
 
+import { REVIEW_EXTENSION } from "../../model/reviewExtension.js";
 import { extensionOf } from "../../ipc/extensionBroker.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { FileSaid } from "../storage/fileSaid.js";
@@ -13,9 +14,9 @@ import type { BrowserHost } from "../browser/browserHost.js";
 import { electron } from "../electron.js";
 import type { WorkspaceSettings } from "../extensionHosts/workspaceSettings.js";
 import {
+	MOVED_NEXT_START,
 	REVIEW_FILE,
 	convertReviewFile,
-	REVIEW_EXTENSION,
 	REVIEW_IMPORT_KEY,
 	settleReviewImports,
 } from "../extensions/reviewMigration.js";
@@ -28,11 +29,10 @@ import { ExtensionStorage } from "../extensions/storage.js";
 import { failureText } from "../../model/failure.js";
 import type { Questions } from "../questions/questions.js";
 import { runtimeById } from "../runtime/registry.js";
-import type { Runtime } from "../runtime/runtime.js";
 import type { DevhubLinks } from "./devhubLinks.js";
 import type { EnabledExtensions } from "./enabledExtensions.js";
 import type { ExtensionWorkspaces } from "./extensionWorkspaces.js";
-import { runGit, type GitCommand } from "./git.js";
+import { runGit, type GitCommandOn } from "./git.js";
 import type { LateServices } from "./lateServices.js";
 import type { LinkedFiles } from "./linkedFiles.js";
 import type { Notices } from "./notices.js";
@@ -68,7 +68,7 @@ export interface ExtensionServiceParts {
 	readonly pagesShown: PagesShown;
 	readonly linkedFiles: LinkedFiles;
 	readonly devhubLinks: DevhubLinks;
-	readonly gitCommand: (runtime: Runtime) => Promise<GitCommand>;
+	readonly gitCommand: GitCommandOn;
 	readonly notices: Notices;
 	readonly extensionCommands: ExtensionServicesPorts["commands"];
 }
@@ -109,7 +109,7 @@ function keptByExtensions(
 		(failure: unknown) =>
 			reviewMigration.said({
 				summary: "以前のレビューを Review 拡張に移せませんでした。",
-				detail: `${join(stateFolder, REVIEW_FILE)} はそのまま残し、次の起動でもう一度移します。`,
+				detail: `${join(stateFolder, REVIEW_FILE)} はそのまま残し、${MOVED_NEXT_START}`,
 				technical: failureText(failure),
 			}),
 	);
@@ -117,6 +117,10 @@ function keptByExtensions(
 		get: async (...args) => {
 			await reviewConverted;
 			return storage.get(...args);
+		},
+		move: async (...args) => {
+			await reviewConverted;
+			return storage.move(...args);
 		},
 		set: async (...args) => {
 			await reviewConverted;

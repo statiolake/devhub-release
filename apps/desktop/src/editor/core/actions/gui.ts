@@ -39,6 +39,7 @@
  *   the selection, until its command), then back to the insert.
  */
 
+import { CLIPBOARD_WORDS } from "../../../model/clipboardWords";
 import { eachText, putAtCursors } from "../putText";
 import { isVisual } from "../types";
 import type { ChangeContext, RegisterValue } from "../context";
@@ -46,11 +47,11 @@ import { tabstop } from "../options/indent";
 import { ACT_KEYS } from "../keys";
 import { offMac, onMac, type EntryKey } from "../entryKeys";
 import { defineAction, defineAlias, defineInsertAction } from "../registry";
-import { selectionTarget, targetsValue } from "../targets";
+import { mergeTargets, selectionTarget, targetsValue } from "../targets";
 
 export const guiPaste = defineAlias({
   id: "guiPaste",
-  title: "貼り付け",
+  title: CLIPBOARD_WORDS.paste,
   english: "Paste",
   keys: [onMac("<D-v>"), ACT_KEYS.paste],
   modes: ["normal", "visual"],
@@ -119,16 +120,21 @@ export const guiSearch = defineAlias({
 
 // ---- copy, cut -------------------------------------------------------------------
 
-/** Each cursor's line (normal mode) or selection (visual mode), as one value each. */
+/** Each cursor's line (normal mode, as `yy` takes them) or selection (visual mode), as one value each. */
 function copied(ctx: ChangeContext): RegisterValue {
   const { mode } = ctx;
   if (!isVisual(mode)) {
-    return {
-      type: "line",
-      values: ctx.cursors.cursors.map((c) => [
-        ctx.buffer.getLineContent(c.head.lineNumber),
-      ]),
-    };
+    return targetsValue(
+      ctx.buffer,
+      mergeTargets(
+        ctx.cursors.cursors.map(({ head }, cursor) => ({
+          cursor,
+          start: head,
+          type: "line",
+          lines: { start: head.lineNumber, end: head.lineNumber },
+        })),
+      ),
+    );
   }
   const size = ctx.option(tabstop);
   const targets = ctx.cursors.cursors.map((c) =>
@@ -139,7 +145,7 @@ function copied(ctx: ChangeContext): RegisterValue {
 
 export const guiCopy = defineAction({
   id: "guiCopy",
-  title: "コピー",
+  title: CLIPBOARD_WORDS.copy,
   english: "Copy",
   keys: [onMac("<D-c>"), ACT_KEYS.copy],
   modes: ["normal", "visual"],
@@ -150,7 +156,7 @@ export const guiCopy = defineAction({
 
 export const guiCut = defineAction({
   id: "guiCut",
-  title: "切り取り",
+  title: CLIPBOARD_WORDS.cut,
   english: "Cut",
   keys: [onMac("<D-x>"), ACT_KEYS.cut],
   modes: ["normal", "visual"],

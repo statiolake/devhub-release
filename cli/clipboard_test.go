@@ -134,6 +134,8 @@ func TestClipboardToolsAsTheyAreRun(t *testing.T) {
 		{"xclip", []string{"-selection", "primary", "-rmlastnl"}, false, ClipboardOp{Op: "copy", TrimNewline: true}},
 		{"xclip", []string{"-o", "-t", "TARGETS"}, true, ClipboardOp{Print: textTargets}},
 		{"xclip", []string{file}, true, ClipboardOp{Op: "copy", Text: "file text", Given: true}},
+		{"xclip", []string{"-selection", "c", "-"}, false, ClipboardOp{Op: "copy"}},
+		{"xsel", []string{"-t", "500", "-o"}, true, ClipboardOp{Op: "paste"}},
 		{"xsel", []string{"--nodetach", "-i", "-b"}, false, ClipboardOp{Op: "copy"}},
 		{"xsel", []string{"-o", "-b"}, true, ClipboardOp{Op: "paste"}},
 		{"xsel", []string{"-ob"}, true, ClipboardOp{Op: "paste"}},
@@ -154,6 +156,7 @@ func TestClipboardToolsAsTheyAreRun(t *testing.T) {
 		}
 	}
 	for _, c := range [][]string{
+		{"xclip", "-", "a.txt"},
 		{"xclip", "-o", "-t", "image/png"},
 		{"wl-paste", "-t", "image/png"},
 		{"wl-paste", "--watch", "cat"},

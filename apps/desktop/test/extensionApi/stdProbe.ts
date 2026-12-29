@@ -26,6 +26,7 @@ const { work, linked, outside, host } = JSON.parse(process.argv[2] ?? "{}") as {
   outside: string;
   host?: string;
 };
+// eslint-disable-next-line no-restricted-syntax -- run by Electron as Node, where no test runner is for `fakeOf`
 const ctx = {
   place: { role: "machine", root: work },
   workspace: {

@@ -50,7 +50,7 @@ describe("selectors", () => {
     expect(readSelector("t2/left")).toEqual({
       kind: "position",
       where: "left",
-      tab: 2,
+      tab: 1,
     });
   });
 
@@ -71,10 +71,10 @@ describe("selectors", () => {
 
 describe("sizes", () => {
   it("reads cells, steps and shares", () => {
-    expect(readSize("40")).toEqual({ kind: "cells", cells: 40 });
-    expect(readSize("+5")).toEqual({ kind: "step", cells: 5 });
-    expect(readSize("-5")).toEqual({ kind: "step", cells: -5 });
-    expect(readSize("30%")).toEqual({ kind: "percent", percent: 30 });
+    expect(readSize("40")).toEqual({ cells: 40 });
+    expect(readSize("+5")).toEqual({ step: 5 });
+    expect(readSize("-5")).toEqual({ step: -5 });
+    expect(readSize("30%")).toEqual({ percent: 30 });
   });
   it("refuses the rest", () => {
     for (const bad of ["0", "100%", "+5%", "x", "4.5"])
@@ -83,6 +83,13 @@ describe("sizes", () => {
 });
 
 describe("pane", () => {
+  it("says what a new pane's --size may be, whatever else is written", () => {
+    for (const bad of ["x", "+5", "-5", "4.5"])
+      expect(told("pane", "split", "right", `--size=${bad}`)).toBe(
+        "--size は新しいペーンの大きさです: 40 か 30%",
+      );
+  });
+
   it("reads the same from the command line and from words", () => {
     const line = typed("pane split right --size 30% --focus npm run dev");
     const words = told(
@@ -101,7 +108,7 @@ describe("pane", () => {
       kind: "split",
       direction: "right",
       of: { kind: "focused" },
-      size: { kind: "percent", percent: 30 },
+      size: { percent: 30 },
       focus: true,
       page: {
         kind: "terminal",
@@ -198,10 +205,10 @@ describe("pane", () => {
       kind: "tab-select",
       tab: "next",
     });
-    expect(told("pane", "tab", "3")).toEqual({ kind: "tab-select", tab: 3 });
+    expect(told("pane", "tab", "3")).toEqual({ kind: "tab-select", tab: 2 });
     expect(told("pane", "tab", "move", "1")).toEqual({
       kind: "tab-move",
-      to: 1,
+      to: 0,
     });
     expect(told("pane", "tab", "rename", "build", "logs")).toEqual({
       kind: "tab-rename",
@@ -223,7 +230,7 @@ describe("pane", () => {
     expect(told("pane", "move", "rab12cd34", "tab", "2")).toEqual({
       kind: "move",
       pane: { kind: "id", id: "rab12cd34" },
-      to: { tab: 2 },
+      to: { tab: 1 },
     });
     // Beside a pane named, on that side of it (a drag's drop on its half).
     expect(
@@ -240,7 +247,7 @@ describe("pane", () => {
     expect(told("pane", "move", "rab12cd34", "left", "--tab", "2")).toEqual({
       kind: "move",
       pane: { kind: "id", id: "rab12cd34" },
-      to: { tab: 2, side: "left" },
+      to: { tab: 1, side: "left" },
     });
     expect(
       told("pane", "move", "rab12cd34", "left", "--tab=2", "--of=rcd34ef56"),
@@ -253,14 +260,14 @@ describe("pane", () => {
   it("reads a whole tab put into another", () => {
     expect(told("pane", "tab", "join", "2", "left")).toEqual({
       kind: "tab-join",
-      tab: 2,
+      tab: 1,
       side: "left",
     });
     expect(
       told("pane", "tab", "join", "2", "down", "--of", "rcd34ef56"),
     ).toEqual({
       kind: "tab-join",
-      tab: 2,
+      tab: 1,
       side: "down",
       of: { kind: "id", id: "rcd34ef56" },
     });
@@ -270,7 +277,7 @@ describe("pane", () => {
     expect(told("pane", "resize", "self", "--width", "+4")).toEqual({
       kind: "resize",
       pane: { kind: "self" },
-      width: { kind: "step", cells: 4 },
+      width: { step: 4 },
     });
     expect(told("pane", "resize", "self")).toMatch(/--width か --height/);
   });
@@ -513,7 +520,7 @@ describe("term", () => {
       },
     );
     expect(told("term", "capture", "self", "--screen", "--all")).toMatch(
-      /のどれか 1 つを付けてください/,
+      /付けられるのは .* のどれか 1 つだけ/,
     );
   });
 
@@ -637,7 +644,7 @@ describe("pane broadcast", () => {
     expect(told("pane", "broadcast", "off", "--tab", "2")).toEqual({
       kind: "broadcast",
       to: "off",
-      tab: 2,
+      tab: 1,
     });
     expect(typed("pane broadcast toggle")).toEqual({
       kind: "broadcast",

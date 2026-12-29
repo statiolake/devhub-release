@@ -2,7 +2,7 @@
 
 import { sessionId } from "../../../../model/ids.js";
 import { describe, expect, it } from "vitest";
-import { configure, init, json } from "./adapter.testKit.js";
+import { configure, init, controlAnswer } from "./adapter.testKit.js";
 import { ClaudeAdapter } from "./adapter.js";
 import { RESTART_MARK, resumeMark } from "../journalMarks.js";
 
@@ -47,14 +47,7 @@ describe("the model a session reports, against the models the handshake listed",
 			.map((line) => JSON.parse(line))
 			.find((line) => line.request?.subtype === "initialize");
 		adapter.received(
-			json({
-				type: "control_response",
-				response: {
-					subtype: "success",
-					request_id: request.request_id,
-					response: { commands: [], models },
-				},
-			}),
+			controlAnswer(request.request_id, { commands: [], models }),
 		);
 	}
 
@@ -119,12 +112,7 @@ describe("the model a session reports, against the models the handshake listed",
 		const adapter = started(WITHOUT_1M, "claude-opus-5-5[1m]");
 		const request = (line: string) => JSON.parse(line).request_id as string;
 		const agreed = (line: string) =>
-			adapter.received(
-				json({
-					type: "control_response",
-					response: { subtype: "success", request_id: request(line) },
-				}),
-			);
+			adapter.received(controlAnswer(request(line)));
 		agreed(configure(adapter, "model", "opus")[0]!);
 		expect(adapter.transcript.session.model.current).toBe("opus");
 		expect(adapter.transcript.session.model.choices[0]?.id).toBe("default");

@@ -15,22 +15,11 @@ import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { readSheet, stylesheets } from "../../../test/sheet";
+import { readSheet, rulesOf, stylesheets } from "../../../test/sheet";
 
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
 
 const read = (path: string): string => readSheet(join(SRC, path));
-
-/** Every innermost rule in a stylesheet, comments dropped: its selector and its body. */
-function rules(css: string): readonly { selector: string; body: string }[] {
-  const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  return [...bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
-    ([, selector, body]) => ({
-      selector: selector!.replace(/\s+/g, " ").trim(),
-      body: body!,
-    }),
-  );
-}
 
 function cursorOf(body: string): string | undefined {
   return /(?:^|;|\s)cursor:\s*([\w-]+)/.exec(body)?.[1];
@@ -55,7 +44,7 @@ const CONTROLS = [
 
 describe("the pointer", () => {
   it("is the hand over a link only, in one rule of tokens.css, and not over one that is disabled", () => {
-    const css = rules(read(TOKENS));
+    const css = rulesOf(read(TOKENS));
     const hands = css.filter((rule) => cursorOf(rule.body) === "pointer");
     expect(hands.map((rule) => rule.selector)).toEqual([
       ':where(a[href], [role="link"]):not(:disabled, [aria-disabled="true"])',
@@ -67,7 +56,7 @@ describe("the pointer", () => {
   });
 
   it("is the arrow over every control, even inside selectable text, in one rule of tokens.css", () => {
-    const arrows = rules(read(TOKENS)).filter(
+    const arrows = rulesOf(read(TOKENS)).filter(
       (rule) =>
         cursorOf(rule.body) === "default" &&
         rule.selector.startsWith(":where("),
@@ -84,7 +73,7 @@ describe("the pointer", () => {
     const others: string[] = [];
     for (const path of stylesheets(SRC)) {
       if (path === join(SRC, TOKENS)) continue;
-      for (const rule of rules(readFileSync(path, "utf8"))) {
+      for (const rule of rulesOf(readFileSync(path, "utf8"))) {
         const cursor = cursorOf(rule.body);
         if (cursor === "pointer" || cursor === "default")
           others.push(`${relative(SRC, path)}: ${rule.selector}`);
@@ -95,7 +84,7 @@ describe("the pointer", () => {
 
   it("is the I-beam over selectable text by inheritance, so a link inside it keeps the hand for what it holds", () => {
     const css = read(TOKENS);
-    const auto = rules(css).filter((rule) => cursorOf(rule.body) === "auto");
+    const auto = rulesOf(css).filter((rule) => cursorOf(rule.body) === "auto");
     expect(auto).toHaveLength(1);
     const roots = auto[0]!.selector.split(", ");
     expect(roots).toContain(".conversation-selectable");
@@ -103,11 +92,11 @@ describe("the pointer", () => {
     // Every element inherits the pointer it is not given (`*`), and the
     // root of the page is the arrow.
     expect(
-      rules(css).find((rule) => rule.selector === "*, *::before, *::after")
+      rulesOf(css).find((rule) => rule.selector === "*, *::before, *::after")
         ?.body,
     ).toMatch(/cursor:\s*inherit;/);
     expect(
-      rules(css)
+      rulesOf(css)
         .filter((rule) => rule.selector === ":root")
         .map((rule) => cursorOf(rule.body))
         .filter((cursor) => cursor !== undefined),
@@ -130,7 +119,7 @@ describe("the pointer on the Editor page", () => {
   function monacoHands(): string[] {
     const hands = new Set<string>();
     for (const path of stylesheets(MONACO)) {
-      for (const rule of rules(readFileSync(path, "utf8"))) {
+      for (const rule of rulesOf(readFileSync(path, "utf8"))) {
         if (cursorOf(rule.body) !== "pointer") continue;
         for (const one of rule.selector.split(",")) {
           const selector = one.trim();
@@ -145,7 +134,7 @@ describe("the pointer on the Editor page", () => {
   }
 
   it("is the arrow over every control Monaco draws: each of its hands is reset", () => {
-    const css = rules(read(EDITOR_CSS));
+    const css = rulesOf(read(EDITOR_CSS));
     const resets = css.filter((rule) => cursorOf(rule.body) === "inherit");
     const hands = monacoHands();
     expect(hands.length).toBeGreaterThan(20);
@@ -162,7 +151,7 @@ describe("the pointer on the Editor page", () => {
   /** The Editor is drawn in the window's document, which wears tokens.css. */
   it("wears tokens.css, and sets no hand or arrow of its own", () => {
     expect(read("shell/start.ts")).toContain('import "./styles/tokens.css";');
-    const own = rules(read(EDITOR_CSS)).filter((rule) => {
+    const own = rulesOf(read(EDITOR_CSS)).filter((rule) => {
       const cursor = cursorOf(rule.body);
       return cursor === "pointer" || cursor === "default";
     });

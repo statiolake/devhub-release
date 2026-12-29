@@ -107,7 +107,7 @@ export function QuestionCard({
   links,
   now,
   places,
-  target,
+  linkTarget,
   children,
 }: {
   readonly question: EscalationWire;
@@ -117,7 +117,7 @@ export function QuestionCard({
   readonly now: number;
   readonly places: ThreadPlaces;
   /** Where its links open: its agent's Workspace (`taskLinkTarget`). */
-  readonly target: LinkTarget | undefined;
+  readonly linkTarget: LinkTarget | undefined;
   /** What follows it: on the page, its composer. */
   readonly children?: ReactNode;
 }) {
@@ -135,7 +135,7 @@ export function QuestionCard({
         <>
           <CauseLine escalation={question} />
           {question.pullMoved === undefined ? null : (
-            <PullMovedLine url={question.pullMoved} target={target} />
+            <PullMovedLine url={question.pullMoved} target={linkTarget} />
           )}
         </>
       }
@@ -144,7 +144,7 @@ export function QuestionCard({
         <QuestionBody
           markdown={question.question.markdown}
           places={places}
-          linkTarget={target}
+          linkTarget={linkTarget}
           noVisualAppropriate={question.noVisualAppropriate === true}
         />
       }
@@ -156,7 +156,7 @@ export function QuestionCard({
                 key={link}
                 link={link}
                 label={question.linkLabels?.[link]}
-                target={target}
+                target={linkTarget}
               />
             ))}
           </div>

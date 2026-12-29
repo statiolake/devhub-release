@@ -22,7 +22,7 @@ export function fenceOpening(line: string): Fence | undefined {
   const match = FENCE.exec(line);
   if (!match) return undefined;
   const run = match[1]!;
-  const marker = run[0] as "`" | "~";
+  const marker = run[0] as Fence["marker"];
   const info = match[2]!.trim();
   // A backtick fence's info string cannot contain a backtick: it is a span.
   if (marker === "`" && info.includes("`")) return undefined;
@@ -58,6 +58,39 @@ export function fencedCode(text: string, language = ""): string {
     runs.reduce((most, one) => Math.max(most, one), 2) + 1,
   );
   return `${fence}${language}\n${text}\n${fence}`;
+}
+
+/** An address in a text, up to its last letter, digit or slash. */
+const ADDRESS = /(?<![A-Za-z0-9])https?:\/\/[^\s\\`<>|$[\]]*[A-Za-z0-9/]/gu;
+
+/**
+ * Plain text (a message is no Markdown: `__init__`, `list[str]`, a line that
+ * starts `- ` or `1.`) as Markdown that shows it as it is, line by line.
+ * Brackets are written as character references: the drawing reads a backslash
+ * before one as math's delimiter (`mathDelimiters.ts`). An address is a
+ * link by itself (`<https://…>`), where a backslash would be part of it.
+ * Blanks round the whole go: a last newline would leave its backslash in
+ * sight, and a first indent would make the text code.
+ */
+export function plainMarkdown(plain: string): string {
+  const text = plain.trim();
+  let out = "";
+  let from = 0;
+  for (const { 0: address, index } of text.matchAll(ADDRESS)) {
+    out += `${marksPlain(text.slice(from, index))}<${address}>`;
+    from = index + address.length;
+  }
+  return (out + marksPlain(text.slice(from)))
+    .replace(/^([ \t]*)([-+=:])/gmu, "$1\\$2")
+    .replace(/^([ \t]*\d+)(?=[.)])/gmu, "$1\\")
+    .replace(/\n/gu, "\\\n");
+}
+
+function marksPlain(text: string): string {
+  return text
+    .replace(/[\\`*_<>#|~&$]/gu, (c) => `\\${c}`)
+    .replace(/\[/gu, "&#91;")
+    .replace(/\]/gu, "&#93;");
 }
 
 export interface FencedBlock {

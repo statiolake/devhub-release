@@ -192,8 +192,9 @@ async function loginsAdd(
 	const ref = storedRef(command.ref);
 	// An entry's password goes in over nothing: one that is there with no
 	// record is another secret of the person's, or an entry's whose record is
-	// gone, and which of them only the person knows.
-	if (book.find(ref.uri) === undefined && (await store.has(ref)))
+	// gone, and which of them only the person knows. The store is asked first:
+	// an entry's record is there before its password is.
+	if ((await store.has(ref)) && book.find(ref.uri) === undefined)
 		throw new Refusal(
 			`${ref.uri} には、ログイン情報としての記録がない値がもうあります。何も変えていません。別の名前で登録してください。その値が要らないなら、\`devhub --tell secrets delete ${ref.uri}\` で消してから、もう一度登録してください。`,
 		);
@@ -401,7 +402,7 @@ async function secretsExec(
 			...(command.stdin === undefined ? {} : { stdin: command.stdin }),
 			argv: command.argv,
 			cwd: command.cwd ?? "/",
-			...(caller?.gone === undefined ? {} : { gone: caller.gone }),
+			...(caller?.asker === undefined ? {} : { gone: caller.asker.gone }),
 		},
 	);
 	const answer = execAnswer(outcome);
@@ -442,7 +443,7 @@ async function secretsAskpass(
 						name: noAgentName(caller),
 						workspaceId: caller?.workspaceId,
 					},
-		caller?.gone,
+		caller?.asker?.gone,
 	);
 	return { message: value, data: {} };
 }

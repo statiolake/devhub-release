@@ -6,9 +6,9 @@
  * line's), and only Codex says what they come to.
  */
 
+import { Place } from "../../../../model/place.js";
 import { Refusal } from "../../../../model/refusal.js";
-import type { Runtime } from "../../../runtime/runtime.js";
-import type { SessionProfile } from "../sessionReading.js";
+import type { ProfileOnMachine } from "../sessionReading.js";
 import { askAppServer, granted } from "./askAppServer.js";
 import {
 	NOTHING_MORE,
@@ -26,12 +26,11 @@ import { Reader } from "./reader.js";
  * says is in its journal.
  */
 export async function codexWorkspaceWrite(
-	runtime: Runtime,
-	profile: SessionProfile,
+	at: ProfileOnMachine,
 	folder: string,
 	trusted?: string,
 ): Promise<WorkspaceWrite> {
-	const [config] = await askAppServer(runtime, profile, {
+	const [config] = await askAppServer(at, {
 		...ASKED,
 		questions: [configRead(folder)],
 		args: trusting(trusted),
@@ -41,12 +40,11 @@ export async function codexWorkspaceWrite(
 
 /** The same, of a Codex to be started on `WORKSPACE_PROFILE`; undefined: it has no permission profiles a turn can name (before 0.134). */
 export async function codexProfileWorkspace(
-	runtime: Runtime,
-	profile: SessionProfile,
+	at: ProfileOnMachine,
 	folder: string,
 	trusted?: string,
 ): Promise<WorkspaceWrite | undefined> {
-	const [config, listed] = await askAppServer(runtime, profile, {
+	const [config, listed] = await askAppServer(at, {
 		...ASKED,
 		profiles: true,
 		questions: [
@@ -59,10 +57,10 @@ export async function codexProfileWorkspace(
 	if ("refusal" in listed!) return undefined;
 	const reader = new Reader(undefined);
 	const profiles = reader.array(
-		reader.fields(listed!.result, "permissionProfile/list"),
+		reader.fields(listed!.result, Place.of("permissionProfile/list")),
 		"data",
-		"permissionProfile/list",
-		(one) => reader.fields(one, "permissionProfile/list.data"),
+		Place.of("permissionProfile/list"),
+		(one) => reader.fields(one, Place.of("permissionProfile/list.data")),
 	);
 	return profiles.some(
 		(one) => one["id"] === WORKSPACE_PROFILE && one["allowed"] !== false,
@@ -91,20 +89,20 @@ export const trusting = (project: string | undefined): readonly string[] =>
 function configured(result: unknown): WorkspaceWrite {
 	const reader = new Reader(undefined);
 	const config = reader.fields(
-		reader.fields(result, "config/read")["config"],
-		"config/read.config",
+		reader.fields(result, Place.of("config/read"))["config"],
+		Place.of("config/read.config"),
 	);
 	const own = config["sandbox_workspace_write"];
 	if (own === undefined || own === null) return NOTHING_MORE;
-	const at = "sandbox_workspace_write";
+	const at = Place.of("sandbox_workspace_write");
 	const set = reader.fields(own, at);
 	return {
-		roots: reader.array(set, "writable_roots", at, (root, path) => {
+		writableRoots: reader.array(set, "writable_roots", at, (root, path) => {
 			if (typeof root === "string") return root;
 			return reader.fail(path, "a folder");
 		}),
-		network: set["network_access"] === true,
-		withoutSlashTmp: set["exclude_slash_tmp"] === true,
-		withoutTmpdir: set["exclude_tmpdir_env_var"] === true,
+		networkAccess: set["network_access"] === true,
+		excludeSlashTmp: set["exclude_slash_tmp"] === true,
+		excludeTmpdirEnvVar: set["exclude_tmpdir_env_var"] === true,
 	};
 }

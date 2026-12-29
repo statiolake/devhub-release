@@ -44,6 +44,7 @@ import {
 	text,
 } from "../../ipc/takes.js";
 import { Refusal } from "../../model/refusal.js";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
 /** Where the running app listens. One per user-data directory, so a scratch
  * run and a real one never meet. */
@@ -73,7 +74,6 @@ const base64 = such(
 
 /** Where `--goto` asks for the cursor. One-based, as every editor counts. */
 const position = record({ line: count, column: count });
-export type ControlPosition = Taken<typeof position>;
 
 /**
  * The most text the clipboard moves either way over the socket, counted in
@@ -224,7 +224,7 @@ export const REQUESTS = {
 		files: optional(
 			such(
 				mapOf(base64),
-				(files) => Object.keys(files).every((one) => one.startsWith("/")),
+				(files) => Object.keys(files).every(isAbsolutePath),
 				"files by their absolute paths",
 			),
 		),
@@ -343,12 +343,15 @@ export interface ControlResponse {
 }
 
 /**
- * The line that comes before a request's answer when DevHub is still
- * starting (`devhubStart.ts`): the request is held until it has. The command
- * says so where a person or an Agent reads it, and reads on for the answer.
+ * The line that comes before a request's answer when the request waits: for
+ * DevHub to start (`devhubStart.ts`), or for what `message` says, in words
+ * complete on their own (a command that waits for the person's answer,
+ * `shell/panesWait.ts`). The command says so where a person or an Agent reads
+ * it, and reads on for the answer.
  */
 export interface ControlHeld {
 	readonly held: true;
+	readonly message?: string;
 }
 
 /** The `data` of a `clipboard-paste`'s answer. */
@@ -357,10 +360,7 @@ export interface ClipboardData {
 }
 
 /** What an `open` did: the sentence, and whether the command is to wait for it. */
-export interface OpenAnswer {
-	readonly message: string;
-	readonly waiting?: true;
-}
+export type OpenAnswer = Pick<ControlResponse, "message" | "waiting">;
 
 /**
  * One line of a `toolchain` connection, either way, after its request.
@@ -393,13 +393,17 @@ export type ToolchainInput = Taken<typeof toolchainInput>;
 
 /** A line of the command's by its declaration, or what is wrong with it. */
 function read<T>(take: Take<T>, line: string, what: string): T {
-	const given: unknown = JSON.parse(line);
 	try {
-		return take(given, what);
+		return take(JSON.parse(line), what);
 	} catch (error) {
-		if (!(error instanceof Malformed)) throw error;
+		if (!(error instanceof Malformed || error instanceof SyntaxError))
+			throw error;
+		const wrong =
+			error instanceof Malformed
+				? `${error.what} is not ${error.meant}`
+				: `${what} is not a line of JSON`;
 		throw new Refusal(
-			`DevHub への要求が読めないため、何も実行していません (${error.what} is not ${error.meant})。要求は devhub コマンドが組み立てるので、devhub から実行してください (devhub --help)。`,
+			`DevHub への要求が読めないため、何も実行していません (${wrong})。要求は devhub コマンドが組み立てるので、devhub から実行してください (devhub --help)。`,
 		);
 	}
 }

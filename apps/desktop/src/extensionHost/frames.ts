@@ -10,21 +10,14 @@
 
 import { bufferOf } from "../model/bytes.js";
 import { readFile, realpath } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
-import { isBelow } from "../model/pathWithin.js";
+import { join } from "node:path";
+import { isBelow, staysInside } from "../model/pathWithin.js";
 
 /** Why `path` is not a file of the frame's directory, or `undefined`. */
 export function framePathProblem(path: string): string | undefined {
-  if (
-    path === "" ||
-    path.includes("\0") ||
-    path.includes("\\") ||
-    isAbsolute(path) ||
-    path.split("/").some((part) => part === "..")
-  ) {
-    return `"${path}" is not a path inside the frame's directory`;
-  }
-  return undefined;
+  return staysInside(path)
+    ? undefined
+    : `"${path}" is not a path inside the frame's directory`;
 }
 
 /** The bytes of `path` under `root`, refused when it would leave `root`. */

@@ -14,14 +14,14 @@ import {
 } from "react";
 import type { FindAct } from "../../ipc/window";
 import type { FindBarHandle } from "./FindBar";
-import { registerFind } from "./finds";
+import { registerFind, type PageFind } from "./finds";
 
 export interface PageFinding {
   readonly finding: boolean;
   /** The bar's, while it is open. */
   readonly bar: RefObject<FindBarHandle | null>;
   readonly close: () => void;
-  readonly act: (act: FindAct) => void;
+  readonly act: PageFind["act"];
 }
 
 export function useFind({

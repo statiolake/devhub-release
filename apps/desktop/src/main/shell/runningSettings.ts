@@ -38,13 +38,12 @@
 
 import { oneAtATime } from "../../model/inTurn.js";
 import { settingsRefused } from "../../model/requestRefusals.js";
-import { failureStack } from "../../model/failure.js";
+import { failureStack, throwUnhandled } from "../../model/failure.js";
 import { Listeners } from "../../model/listeners.js";
 import { isMissing } from "../../model/isMissing.js";
 import { maskConfig, unmaskConfig } from "../../model/configSecrets.js";
 import { type SettingsChange, withEdits } from "../../model/settingsChange.js";
 import { realpathSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { basename, dirname, join } from "node:path";
 import type { AppError } from "../../model/appError.js";
@@ -55,6 +54,7 @@ import {
 	contentRevision,
 	type ContentRevision,
 	type LoadedConfig,
+	isNoSettingsFile,
 } from "../../model/configStore.js";
 import {
 	closedConfig,
@@ -94,6 +94,7 @@ import { unfollowedFolders } from "./unfollowedFolders.js";
 import { drawnLine } from "../../model/notice.js";
 import { spelled } from "../../model/tomlPath.js";
 import { SETTINGS_SECTION_NAMES } from "../../model/settingsSections.js";
+import type { HeldFileOptions } from "./heldFile.js";
 
 /** What a refusal says DevHub runs on once it has accepted a file. */
 const RUNS_ON_LAST_ACCEPTED =
@@ -123,7 +124,7 @@ export interface SettingsListener {
 	 * change that waited no longer does: accepted, or the file put back.
 	 * Said once per revision of the file.
 	 */
-	readonly pending?: (pending: PendingChange | undefined) => void;
+	readonly pending?: HeldFileOptions["pending"];
 }
 
 /** What a consumer that only reads the settings needs of them. */
@@ -426,9 +427,9 @@ export class RunningSettings implements SettingsReader {
 
 	async #text(): Promise<string | undefined> {
 		try {
-			return await readFile(this.file, "utf8");
+			return await this.store.readToWrite();
 		} catch (error: unknown) {
-			if (isMissing(error)) return undefined;
+			if (isNoSettingsFile(error)) return undefined;
 			throw error;
 		}
 	}
@@ -716,18 +717,13 @@ export function watchSettingsFile(
 	const watchers = new Map<string, FolderWatch>();
 	let settle: ReturnType<typeof setTimeout> | undefined;
 	let stopped = false;
-	const fail = (error: unknown): void => {
-		queueMicrotask(() => {
-			throw error;
-		});
-	};
 	const changed = (): void => {
 		if (settle !== undefined) clearTimeout(settle);
 		settle = setTimeout(() => {
 			settle = undefined;
 			if (stopped) return;
 			follow();
-			void check().catch(fail);
+			void check().catch(throwUnhandled);
 		}, SETTINGS_SETTLE_MS);
 	};
 	/** Watch exactly the folders the file is in now: the link's and its target's. */

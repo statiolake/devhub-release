@@ -13,6 +13,7 @@
  * back is drawn as an image (`diagramSvg.ts`), never put in a page as markup.
  */
 
+import type { Undrawn } from "./diagramSvg";
 import { oneAtATime } from "../../model/inTurn";
 import type { Mermaid, MermaidConfig } from "mermaid";
 import {
@@ -28,12 +29,10 @@ import { Library } from "./library";
 /** Mermaid's SVG as it made it, or why there is none. */
 export type MermaidSvg =
   | { readonly ok: true; readonly svg: string }
-  | {
-      readonly ok: false;
-      readonly error: string;
-      /** The library would not load: the next drawing tries again. */
+  | (Undrawn & {
+      /** The library, or the frame it draws in, would not load: the next drawing tries again. */
       readonly unloaded?: true;
-    };
+    });
 
 const library = new Library(() =>
   import("mermaid").then((module) => module.default),
@@ -134,7 +133,7 @@ async function draw(source: string, theme: DiagramTheme): Promise<MermaidSvg> {
     if (svg.length > MAX_SVG_OUTPUT)
       return {
         ok: false,
-        error: tooLargeToDraw(`${svg.length} 文字の SVG`),
+        error: tooLargeToDraw("図", `${svg.length} 文字の SVG`),
       };
     return { ok: true, svg };
   } catch (error) {

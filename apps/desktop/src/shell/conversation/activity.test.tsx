@@ -17,13 +17,9 @@ import {
   foldedTranscript,
   user,
 } from "./transcripts.fixture";
+import { RUNNING } from "../../model/conversation.testKit.js";
 
 afterEach(cleanup);
-
-const RUNNING: ConversationEvent = {
-  type: "state",
-  state: { phase: "ready", turn: "running" },
-};
 
 describe("deriveActivity", () => {
   it("is nothing when idle", () => {

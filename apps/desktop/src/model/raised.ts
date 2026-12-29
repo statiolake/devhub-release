@@ -50,6 +50,12 @@ export function raisedRef({ kind, id }: Raised): string {
 export const escalationRef = (id: EscalationId): string =>
   raisedRef({ kind: "escalation", id });
 
+/** `!N title`: an escalation in a label, as `taskLabel` names a task. */
+export const escalationLabel = (one: {
+  readonly id: EscalationId;
+  readonly title: string;
+}): string => `${escalationRef(one.id)} ${one.title}`;
+
 /** `trouble N`: the reference of trouble `id`. */
 export const troubleRef = (id: TroubleId): string =>
   raisedRef({ kind: "trouble", id });

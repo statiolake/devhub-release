@@ -6,7 +6,7 @@
  * (`issueAssignments.ts`).
  */
 
-import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
+import { settingsPath } from "../../model/menuPath.js";
 import { type Notices } from "./notices.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import type { AgentProfileKind } from "../../model/agentProfile.js";
@@ -26,6 +26,7 @@ import {
 } from "../../model/agentActions.js";
 import type { PersonsAct } from "../questions/personsAct.js";
 import { AutomaticActions } from "../../model/automaticActions.js";
+import type { RepositoryStatusWatcher } from "./repositoryStatus.js";
 
 export interface AgentActionsPorts {
 	/** The settings as they are when asked. */
@@ -35,14 +36,14 @@ export interface AgentActionsPorts {
 	readonly services: LateServices;
 	readonly notices: Notices;
 	/** The branch and the pull request of a Workspace, as they were last read. */
-	readonly repositoryOf: (id: WorkspaceId) => WorkspaceRepository | undefined;
+	readonly repositoryOf: RepositoryStatusWatcher["of"];
 	/**
 	 * What is old of the same, read again; settles soon either way
 	 * (`RepositoryStatusWatcher.looked`).
 	 */
 	readonly look: (id: WorkspaceId) => Promise<void>;
 	/** An Agent as the person knows it. */
-	readonly agentCalled: (agentId: AgentId) => string;
+	readonly agentCalled: AppModel["agentCalled"];
 	/** What an Agent waits to be told changed: every page draws it. */
 	readonly changed: () => void;
 }
@@ -97,12 +98,13 @@ export class AgentActions {
 	): Promise<void> {
 		const agent = this.#ports.model().agent(agentId);
 		if (!agent) throw workspaceFailure("そのエージェントは動いていません。");
-		const action = enabledActions(this.#ports.config()).find(
-			(one) => one.id === actionId,
-		);
+		const config = this.#ports.config();
+		const action = enabledActions(config).find((one) => one.id === actionId);
 		if (!action) {
 			throw workspaceFailure(
-				`設定に \`${actionId}\` という Agent Action はありません。`,
+				config.agent_actions.some((one) => one.id === actionId)
+					? `Agent Action \`${actionId}\` はオフになっています。${settingsPath("Actions")} でオンにしてください。`
+					: `設定に \`${actionId}\` という Agent Action はありません。${settingsPath("Actions")} を確かめてください。`,
 			);
 		}
 		// Sent by hand, it answers whatever its trigger stands for now, so an

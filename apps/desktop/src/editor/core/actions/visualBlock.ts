@@ -21,18 +21,18 @@
  * - `r{char}` replaces every character of the selection (all three visual
  *   modes; a block leaves a short line's missing cells alone) and leaves
  *   visual mode, the cursor at the top left. An operator too: `.` repeats it
- *   on the same amount of text.
+ *   on the same amount of text. `r<CR>` fails: Vim puts the character CR in
+ *   the text for each, which the buffer here cannot hold (it is a line's end).
  */
 
 import { graphemes } from "../../../model/graphemes";
 import { rangeInLine } from "../../../model/rangeInLine";
 import { toEndOf } from "../change";
 import { rangeStart } from "../types";
-import { wholeLines } from "../lineSpans";
 import type { ChangeContext, OperatorTarget, Placement, Pos } from "../context";
 import { tabstop } from "../options/indent";
 import { defineAction, defineOperator } from "../registry";
-import { linesOf, startOf } from "../targets";
+import { linesOf, reachedBy, startOf, targetSpans } from "../targets";
 import { blanksTo, cellsOf, colOfVcol, vcolOf } from "../text";
 
 // ---- <C-v> O -------------------------------------------------------------------
@@ -117,27 +117,21 @@ function blockInsert(
   startAt(ctx, targets, (target): Placement[] => {
     if (target.type !== "block") {
       // `I` is before the first line, `A` after the text selected.
-      const [first, last] = linesOf(target);
-      if (!append) return [{ lineNumber: first, column: 1 }];
+      const { start, end } = linesOf(target);
+      if (!append) return [{ lineNumber: start, column: 1 }];
       return [
         {
-          lineNumber: last,
+          lineNumber: end,
           column:
-            target.type === "char" && last === target.range.endLineNumber
+            target.type === "char" && end === target.range.endLineNumber
               ? target.range.endColumn
-              : ctx.buffer.getLineMaxColumn(last),
+              : ctx.buffer.getLineMaxColumn(end),
         },
       ];
     }
     const places: Placement[] = [];
     if (!append) {
-      target.ranges.forEach((range, i) => {
-        const empty = range.startColumn === range.endColumn;
-        // a line too short to reach the block is left out, the first one apart
-        if (empty && i > 0) return;
-        places.push(rangeStart(range));
-      });
-      return places;
+      return reachedBy(target).map(rangeStart);
     }
     const toEol = target.toEol;
     // The right edge: where the ranges end on the lines that reach it.
@@ -199,24 +193,11 @@ export const visualReplaceChar = defineOperator({
       ctx.fail();
       return;
     }
-    const same = (text: string) =>
-      graphemes(text)
-        .map((g) => (/[\r\n]/u.test(g.text) ? g.text : typed))
-        .join("");
+    const same = (text: string) => typed.repeat(graphemes(text).length);
+    ctx.markChanged(targets);
     for (const target of targets) {
-      if (target.type === "char") {
-        ctx.edit(target.range, same(ctx.buffer.getValueInRange(target.range)));
-      } else if (target.type === "line") {
-        for (let line = target.startLine; line <= target.endLine; line++) {
-          ctx.edit(
-            wholeLines(ctx.buffer, line, line),
-            same(ctx.buffer.getLineContent(line)),
-          );
-        }
-      } else {
-        for (const range of target.ranges)
-          ctx.edit(range, same(ctx.buffer.getValueInRange(range)));
-      }
+      for (const range of targetSpans(ctx, target))
+        ctx.edit(range, same(ctx.buffer.getValueInRange(range)));
       ctx.placeCursor(target.cursor, startOf(target));
     }
   },

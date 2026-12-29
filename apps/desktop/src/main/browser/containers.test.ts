@@ -4,14 +4,9 @@
  * are stood in for; the real profiles are `test/browser`'s.
  */
 
-import {
-	anAgentId,
-	aWorkspaceId,
-	aBrowserTabId,
-} from "../../model/ids.testKit.js";
+import { anAgentId, aBrowserTabId } from "../../model/ids.testKit.js";
 import type { AgentId } from "../../model/ids.js";
 import { aKeptTabs } from "./browserFile.testKit.js";
-import { questionsFor } from "../questions/questions.testKit.js";
 import type { BrowserGrant } from "../../model/grants.js";
 import type { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
@@ -24,7 +19,9 @@ import {
 	browser,
 	type FakeContents,
 	fakePages,
-	NO_FILES,
+	openOf,
+	quietBrowser,
+	aSession,
 } from "./containers.testKit.js";
 import { linkMenuTemplate, WorkspaceBrowserImpl } from "./workspaceBrowser.js";
 import { fakeOf } from "../../model/fake.testKit.js";
@@ -311,17 +308,16 @@ describe("a tab's first page", () => {
 	 * (`external`).
 	 */
 	function pages(prepare: (page: FakeContents) => void = () => undefined) {
-		const full = { name: "full" };
+		const full = aSession();
 		const made: FakeContents[] = [];
 		const handed: string[] = [];
 		/** The model's: the Agent operating each tab. */
 		const operating = new Map<number, AgentId>();
 		const impl: InstanceType<typeof WorkspaceBrowserImpl> =
 			new WorkspaceBrowserImpl({
-				clearSite: () => Promise.reject(new Error("not in this test")),
-				workspaceId: aWorkspaceId("w1"),
+				...quietBrowser(),
 				profile: {
-					session: full as unknown as Electron.Session,
+					session: full,
 					partition: "persist:w1",
 				},
 				localProfile: () => {
@@ -330,7 +326,6 @@ describe("a tab's first page", () => {
 				incognitoProfile: () => {
 					throw new Error("no secret container here");
 				},
-				audit: fakeOf("AuditLog", {}),
 				pages: fakePages(
 					() => full,
 					made,
@@ -338,33 +333,13 @@ describe("a tab's first page", () => {
 						prepare(page);
 					},
 				),
-				targetUrl: () => undefined,
-				changed: () => undefined,
-				isOnScreen: () => true,
-				onScreen: () => false,
-				pageOnScreen: () => false,
-				overlay: () => undefined,
-				popupParent: () => undefined,
 				external: (url) => {
 					handed.push(url);
 				},
-				keys: () => undefined,
-				history: () => undefined,
-				personInput: () => undefined,
-				pressing: () => undefined,
-				cameForward: () => undefined,
 				touched: (tab, agentId) => {
 					operating.set(tab.id, agentId);
 				},
 				operator: (tab) => operating.get(tab.id),
-				zoomFor: () => 1,
-				zoomStep: () => undefined,
-				files: NO_FILES,
-				dialogs: { ask: () => () => undefined },
-				handover: {
-					questions: questionsFor().questions,
-					agentName: (id) => id,
-				},
 			});
 		return { impl, made, handed, operating };
 	}
@@ -394,13 +369,7 @@ describe("a tab's first page", () => {
 			});
 		});
 		const open = (from: number, url: string) => {
-			opens[from]!({
-				url,
-				disposition: "background-tab",
-				features: "",
-				frameName: "",
-				referrer: { url: "", policy: "default" },
-			});
+			opens[from]!(openOf("background-tab", url));
 			return impl.tabs().find((one) => one.id === opens.length)!;
 		};
 		const first = await impl.openTab("https://example.com/");
@@ -620,13 +589,13 @@ describe("a tab's first page", () => {
 		const opener = await page;
 		// Its `target=_blank` link: a tab made for that link's page.
 		expect(
-			openWindow!({
-				url: "https://slack.example/app_redirect?channel=C1",
-				disposition: "foreground-tab",
-				features: "",
-				frameName: "",
-				referrer: { url: "https://example.com/", policy: "default" },
-			}),
+			openWindow!(
+				openOf(
+					"foreground-tab",
+					"https://slack.example/app_redirect?channel=C1",
+					"https://example.com/",
+				),
+			),
 		).toEqual({ action: "deny" });
 		await tick();
 		expect(made).toHaveLength(2);

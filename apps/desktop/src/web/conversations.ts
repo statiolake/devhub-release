@@ -44,6 +44,7 @@ import type { TranscriptEntry } from "../model/conversation";
 import type { CallTo, Transport } from "./calls";
 import { inTurn } from "../model/inTurn";
 import type { PushStream } from "./link";
+import type { PhoneUi } from "./bridge";
 
 /** All of a conversation, read for a pane; or why it was not. */
 type Read =
@@ -100,7 +101,7 @@ export function followConversations(options: {
     readonly left: (agentId: AgentId) => void;
   };
   /** Says `message` to the person, until `during` is over. */
-  readonly say: (message: string, during: Promise<unknown>) => void;
+  readonly say: PhoneUi["say"];
 }): Pick<ConversationApi, "attach" | "detach"> {
   const { transport, stream, draft, say } = options;
   const followed = new Map<AgentId, Followed>();

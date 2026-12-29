@@ -1,3 +1,5 @@
+import { aNode } from "../../../model/ids.testKit.js";
+import { itemAt } from "../../../model/github.testKit.js";
 import { describe, expect, it } from "vitest";
 import { TEXT_RULE } from "../../../model/tellArguments.js";
 import {
@@ -24,6 +26,18 @@ function refusal(...argv: string[]): string {
 	if (parsed.kind !== "invalid") throw new Error("parsed");
 	return parsed.message;
 }
+
+const raise = (...extra: string[]) => [
+	"escalation",
+	"new",
+	"--task",
+	"2",
+	"--title",
+	"t",
+	"--body",
+	"b",
+	...extra,
+];
 
 describe("devhub --tell's arguments", () => {
 	it("reads help, and nothing, as help", () => {
@@ -461,7 +475,7 @@ describe("devhub --tell's arguments", () => {
 			);
 		}
 		expect(told("task", "after", "3", "4,", "5")).toMatchObject({
-			refs: ["t4", "t5"],
+			refs: [aNode("t4"), aNode("t5")],
 		});
 		// A second way to say the prompt, whose words one of the two lost.
 		expect(
@@ -1048,9 +1062,9 @@ describe("devhub --tell task", () => {
 		).toEqual({
 			verb: "task-new",
 			title: "t",
-			issue: "https://github.com/o/r/issues/1",
-			after: ["t1", "g2"],
-			before: ["t5"],
+			issue: itemAt("https://github.com/o/r/issues/1"),
+			after: [aNode("t1"), aNode("g2")],
+			before: [aNode("t5")],
 			deadline: Date.parse("2026-11-20T18:00"),
 			estimate: "L",
 			scope: ["src/a", "docs/x.md"],
@@ -1140,7 +1154,7 @@ describe("devhub --tell task", () => {
 		expect(told("task", "after", "3", "1,g2")).toEqual({
 			verb: "task-after",
 			id: 3,
-			refs: ["t1", "g2"],
+			refs: [aNode("t1"), aNode("g2")],
 		});
 		expect(told("task", "deps", "set", "%3=1,4", "5=")).toEqual({
 			verb: "task-deps-set",
@@ -1159,7 +1173,7 @@ describe("devhub --tell task", () => {
 		expect(told("task", "before", "3", "4", "--remove")).toEqual({
 			verb: "task-before",
 			id: 3,
-			refs: ["t4"],
+			refs: [aNode("t4")],
 			remove: true,
 		});
 		expect(told("task", "deadline", "3", "2026-11-10")).toEqual({
@@ -1256,10 +1270,12 @@ describe("devhub --tell task", () => {
 			refusal("task", "new", "--title", "t", "--link", "https://x.test/"),
 		).toMatch(/^task new --link はなくなりました。.*--issue <Issue の URL>/u);
 		expect(refusal("task", "unlink", "3")).toMatch(/<task> <pull request>/u);
-		expect(told("task", "unlink", "3", "https://x.test/pull/1")).toEqual({
+		expect(
+			told("task", "unlink", "3", "https://github.com/o/r/pull/1"),
+		).toEqual({
 			verb: "task-unlink",
 			id: 3,
-			url: "https://x.test/pull/1",
+			url: "https://github.com/o/r/pull/1",
 		});
 		expect(
 			refusal(
@@ -1462,17 +1478,6 @@ describe("devhub --tell task", () => {
 
 	it("takes a suppress_event's --event and --pr: any event DevHub says, refused by name otherwise, and only with that kind", () => {
 		const PR = "https://github.com/acme/app/pull/42";
-		const raise = (...extra: string[]) => [
-			"escalation",
-			"new",
-			"--task",
-			"2",
-			"--title",
-			"t",
-			"--body",
-			"b",
-			...extra,
-		];
 		expect(told(...raise("--event", "ci_failing", "--pr", PR))).toMatchObject({
 			kind: "suppress_event",
 			suppress: { event: "ci_failing", pr: PR },
@@ -1500,17 +1505,6 @@ describe("devhub --tell task", () => {
 	});
 
 	it("names an escalation's kind by what it carries: nothing a plain question, --step an approval, --event a mute; --kind is gone", () => {
-		const raise = (...extra: string[]) => [
-			"escalation",
-			"new",
-			"--task",
-			"2",
-			"--title",
-			"t",
-			"--body",
-			"b",
-			...extra,
-		];
 		expect(told(...raise())).toEqual({
 			verb: "escalation-new",
 			kind: "question",
@@ -1621,11 +1615,14 @@ describe("devhub --tell task gate", () => {
 			),
 		).toEqual({
 			verb: "task-gate-new",
-			before: ["t3"],
-			after: ["t2"],
+			before: [aNode("t3")],
+			after: [aNode("t2")],
 			until: [
 				{ kind: "external", what: "Bob の返事" },
-				{ kind: "changed", item: "https://github.com/acme/web/issues/9" },
+				{
+					kind: "changed",
+					item: itemAt("https://github.com/acme/web/issues/9"),
+				},
 				{ kind: "time", at: Date.parse("2026-11-20T09:00") },
 			],
 			by: "upstream maintainer",
@@ -1726,7 +1723,16 @@ describe("devhub --tell task gate", () => {
 			);
 			expect(split).toContain("--expect 2026-12-20T18:00");
 			// A form it does not take: both forms, with examples.
-			for (const bad of ["1w", "1.5h", "12-20 18:00"]) {
+			for (const span of ["1h30m", "1.5h"])
+				expect(parseTellArguments([...head, "--expect", span])).toMatchObject({
+					kind: "tell",
+				});
+			// One that is no time at all would be overdue as the gate is armed.
+			for (const none of ["0m", "0.4ms"])
+				expect(refusal(...head, "--expect", none)).toContain(
+					`${JSON.stringify(none)} は 0 になり`,
+				);
+			for (const bad of ["1w", "1.5", "12-20 18:00"]) {
 				const said = refusal(...head, "--expect", bad);
 				expect(said).toContain(JSON.stringify(bad));
 				expect(said).toMatch(/期間 \(整数と単位 s・m・h・d: 90m、2h、3d\)/u);

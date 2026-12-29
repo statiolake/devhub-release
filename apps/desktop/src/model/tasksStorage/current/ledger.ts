@@ -2,7 +2,8 @@
 
 import { isRecord } from "../../record.js";
 import { agentIdWritten } from "../../ids.js";
-import { isRowKind } from "../../condition.js";
+import { type Condition, isRowKind, type RowKind } from "../../condition.js";
+import { conditionFrom, conditionJson } from "./condition.js";
 import { isAddressee, type RungTold, type Row } from "../../row.js";
 
 /**
@@ -26,21 +27,28 @@ export function readRows(value: unknown): {
   return { rows, unparsed };
 }
 
+/** `row` as the file keeps it. */
+export const rowJson = (row: Row): object => conditionJson(row);
+
+/** Whether a row is kept of `condition`. */
+function isOfRow(condition: Condition): condition is Condition<RowKind> {
+  return isRowKind(condition.kind);
+}
+
 /** One stored row, read back; undefined when it does not read. */
 function rowFrom(one: unknown): Row | undefined {
   if (!isRecord(one)) return undefined;
   const record = one as Record<string, unknown>;
-  const { subject, kind, marks, text, shown, at, count, until, rungs } = record;
+  const { text, shown, at, count, until, rungs } = record;
+  const condition = conditionFrom(record);
   // A row of the person's board before version 7 (`board`, `answered`,
   // `note`): an escalation now, converted once on load — never read as a
   // row and its number dropped in silence.
   if ("board" in record || "answered" in record || "note" in record)
     return undefined;
   if (
-    typeof subject !== "string" ||
-    typeof kind !== "string" ||
-    !isRowKind(kind) ||
-    typeof marks !== "string" ||
+    condition === undefined ||
+    !isOfRow(condition) ||
     typeof text !== "string" ||
     typeof at !== "number"
   )
@@ -72,9 +80,7 @@ function rowFrom(one: unknown): Row | undefined {
       })
     : [];
   return {
-    subject,
-    kind,
-    marks,
+    ...condition,
     text,
     ...(typeof shown === "string" ? { shown } : {}),
     at,

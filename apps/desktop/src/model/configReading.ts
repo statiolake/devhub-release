@@ -13,6 +13,7 @@ import {
   ConfigError,
   type ConfigDiagnostic,
   type ValidationCode,
+  isProblemAt,
 } from "./configError.js";
 import {
   type Permission,
@@ -29,7 +30,7 @@ import {
 } from "./diagnosticReason.js";
 import { declaredAt } from "./configTables/declare.js";
 import { SETTINGS_FILE } from "./configTables/index.js";
-import { failureText } from "./failure.js";
+import { failureText, UNKNOWN_REASON } from "./failure.js";
 import {
   isSecretVariableName,
   maskPlaintext,
@@ -51,7 +52,7 @@ import {
  * What a document says, read entry by entry: the settings from every entry
  * DevHub can use, and each entry it cannot, with its key and why.
  */
-interface ConfigReading {
+export interface ConfigReading {
   readonly config: Config;
   readonly problems: readonly ConfigDiagnostic[];
 }
@@ -214,7 +215,7 @@ function withoutPlaintext(value: unknown): TomlValue {
     const items = value.map(withoutPlaintext);
     return items.every((one) => typeof one === "string")
       ? // The arguments of a program, or its variables as `NAME=value`.
-        maskPlaintext({}, items).args.map((one) => {
+        maskPlaintext({ env: {}, args: items }).args.map((one) => {
           const [, name] = /^(\w+)=./su.exec(one) ?? [];
           return name !== undefined && isSecretVariableName(name)
             ? `${name}=${PLAINTEXT_KEPT}`
@@ -313,9 +314,7 @@ export function readEntries(rest: Record<string, unknown>): {
     // the first, which now costs the table.
     const earlier = leftOut.findIndex(
       ({ problem }) =>
-        problem.path !== undefined &&
-        samePath(problem.path, path) &&
-        problem.code !== "retired_key",
+        isProblemAt(problem, path) && problem.code !== "retired_key",
     );
     const said = leftOut[earlier];
     const first = said?.problem ?? diagnostic;
@@ -417,5 +416,5 @@ export function settingsCheckMessage(
   if (check.ok) return `${file}: OK。DevHub はこのまま読み込めます。`;
   if (check.leftOut !== undefined)
     return `${file}: 次の項目は読み込めないため使いません。ほかの設定はそのまま読み込みます:\n${check.leftOut.map((one) => `- ${one}`).join("\n")}`;
-  return `${file}: 読み込めません: ${check.problem ?? "理由不明"}\n${RUNS_ON_LAST_READ}${permissionsClose()}。`;
+  return `${file}: 読み込めません: ${check.problem ?? UNKNOWN_REASON}\n${RUNS_ON_LAST_READ}${permissionsClose()}。`;
 }

@@ -1,14 +1,23 @@
+import type { OwnWait } from "../../model/waitReports.js";
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { sameJson } from "../../model/jsonValue.js";
-import type { AgentId } from "../../model/ids.js";
 import { failureText } from "../../model/failure.js";
 import { escalationRef } from "../../model/raised.js";
-import { type Condition, taskCondition } from "../../model/condition.js";
+import {
+	type Condition,
+	taskCondition,
+	waitText,
+} from "../../model/condition.js";
 import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
-import { linkKey } from "../../model/github.js";
+import {
+	type GitHubItemId,
+	gitHubItemUrl,
+	itemId,
+} from "../../model/github.js";
 import type { Troubles } from "./troubles.js";
 import { isDraft } from "../../model/escalations.js";
 import type { Task } from "../../model/tasks.js";
-import { cardTreeOf } from "../../model/cardTree.js";
+import { cardsOf } from "../../model/cardTree.js";
 import { rowsOf } from "../../model/row.js";
 import type { Stood, TaskMoment } from "../../model/taskMoment.js";
 import { dueOf } from "../../model/taskState.js";
@@ -23,14 +32,12 @@ import {
 	causeCondition,
 	causeOf,
 	causeReported,
-	failedActIn,
 	isCause,
 	isStep,
-	waitMarks,
+	waitKey,
 	type Cause,
 	type Due,
-	type NextStep,
-	type Wait,
+	waitMark,
 } from "../../model/wait.js";
 import { unshownOf } from "../../model/forMaster.js";
 import { NetworkWatch } from "./networkWatch.js";
@@ -50,11 +57,10 @@ import {
 	type TroubleHandling,
 } from "../../model/troubles.js";
 import type { TaskStore } from "./taskStore.js";
-import { readingIn } from "../../model/troubleReading.js";
-import { taskCardUrls } from "./taskCards.js";
+import { cardItemsOf } from "../../model/tasks.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import { passedOn } from "../../model/passTimes.js";
-import { type TroubleRequest } from "./troubles.js";
+import type { TroubleRequest } from "./troubles.js";
 import type { KindReadings } from "./conditions.js";
 import type { TaskCards } from "./taskCards.js";
 import type { CardReads } from "./cardReads.js";
@@ -75,7 +81,8 @@ interface OnOneCause {
 	readonly tasks: Map<TaskId, OnCause>;
 }
 
-export interface StalledTasksPorts {
+export interface StalledTasksPorts
+	extends Pick<OrchestratorLoop, "leader" | "now" | "publish" | "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "cardReadAt" | "log">;
 	readonly store: Pick<
@@ -98,11 +105,7 @@ export interface StalledTasksPorts {
 	readonly heads: Pick<CardHeads, "shownHeads">;
 	readonly acts: TaskActs;
 	readonly ownFailures: OwnFailures;
-	readonly orchestratorAgentId: () => AgentId | undefined;
 	readonly troubles: () => Troubles;
-	readonly now: () => number;
-	readonly publish: () => void;
-	readonly observe: () => void;
 }
 
 /**
@@ -123,31 +126,30 @@ export class StalledTasks {
 			reads: (condition) => {
 				const task = this.ports.store.openTaskOf(condition);
 				if (task === undefined) return false;
-				const act = failedActIn(condition.marks);
-				if (act === undefined)
+				const { marks } = condition;
+				if (marks.kind !== "failed")
 					return (
 						this.#overdue === undefined ||
-						this.#overdue.get(task.id) === condition.marks
+						this.#overdue.get(task.id) === waitText(marks)
 					);
 				// An act that keeps failing: off the task's own record, which a
 				// restart keeps; on a cause others share, that one's report says it.
-				const failed = failedAct(task.failedActs, act);
+				const failed = failedAct(task.failedActs, marks.act);
 				return (
 					failed !== undefined &&
 					needsPerson(failed) &&
 					causeOf(
 						{ kind: "retry", failed },
-						this.ports.orchestratorAgentId() !== undefined,
+						this.ports.leader() !== undefined,
 					) === undefined
 				);
 			},
 		},
 		shared_cause: {
 			reads: (condition) => {
-				const cause = causeReported(condition);
 				return (
-					cause !== undefined &&
-					(this.#causes === undefined || this.#causes.has(waitMarks(cause)))
+					this.#causes === undefined ||
+					this.#causes.has(waitKey(condition.marks))
 				);
 			},
 		},
@@ -162,7 +164,7 @@ export class StalledTasks {
 	 */
 	readonly #stood = new Map<TaskId, Stood & { readonly seen: number }>();
 
-	/** What of its own the last pass found each task overdue on (`waitMarks`); undefined before the first pass. */
+	/** What of its own the last pass found each task overdue on (`waitKey`); undefined before the first pass. */
 	#overdue: Map<TaskId, string> | undefined;
 
 	/**
@@ -204,7 +206,7 @@ export class StalledTasks {
 		}
 		const { on } = due;
 		const cause = causeOf(on, moment.now.leader !== undefined);
-		if (cause === undefined) overdue.set(task.id, waitMarks(on));
+		if (cause === undefined) overdue.set(task.id, waitKey(on));
 		else overdue.delete(task.id);
 		if (holdsEscalation(on) && this.#showStalled(moment, !isStep(on))) {
 			this.#keepOnCauses(moment, undefined);
@@ -237,7 +239,7 @@ export class StalledTasks {
 			return found;
 		}
 		const at = this.ports.now();
-		const on = waitMarks(found.on);
+		const on = waitKey(found.on);
 		const was = this.#stood.get(id);
 		const stood =
 			was?.on === on
@@ -279,7 +281,7 @@ export class StalledTasks {
 
 	/** Task `id` put among those this pass finds on `cause`, as `how` says. */
 	#putOn(cause: Cause, id: TaskId, how: OnCause): void {
-		const marks = waitMarks(cause);
+		const marks = waitKey(cause);
 		const on = this.#found.get(marks);
 		if (on === undefined)
 			this.#found.set(marks, { cause, tasks: new Map([[id, how]]) });
@@ -294,8 +296,7 @@ export class StalledTasks {
 	 * shows nothing, whatever let its failure go.
 	 */
 	#causeGone(task: Task, cause: Cause, since: number): boolean {
-		if (cause.kind === "no_leader")
-			return this.ports.orchestratorAgentId() !== undefined;
+		if (cause.kind === "no_leader") return this.ports.leader() !== undefined;
 		if (cause.kind === "no_profile")
 			return this.ports.leaderTurns.forks.profileFound(task.id);
 		if (this.#failuresOn(task, cause).length > 0) return false;
@@ -303,13 +304,13 @@ export class StalledTasks {
 		const cards = [...tree.cards].filter(
 			(key) => cause.kind === "github" || isCause({ kind: "card", key }, cause),
 		);
-		const answered = (key: string): boolean =>
+		const answered = (key: GitHubItemId): boolean =>
 			(this.ports.host.cardReadAt(key) ?? -Infinity) >= since ||
 			(cause.kind === "github" &&
 				this.#failuresOn(task, { kind: "card", key }).some(
 					(one) => one.at >= since,
 				));
-		const unread = (key: string) =>
+		const unread = (key: GitHubItemId) =>
 			classes.has(key) && classes.get(key) === undefined;
 		return (
 			cards.length === 0 ||
@@ -375,7 +376,7 @@ export class StalledTasks {
 
 	/** Task `task`'s failures that stand on `cause`: its acts', and its unread cards'. */
 	#failuresOn(task: Task, cause: Cause): readonly FailedAct[] {
-		const leader = this.ports.orchestratorAgentId() !== undefined;
+		const leader = this.ports.leader() !== undefined;
 		const unread = this.ports.cardReads.unreadFailure(task);
 		return [
 			...(task.failedActs ?? []),
@@ -387,9 +388,10 @@ export class StalledTasks {
 
 	/** The URL of the card `cause` is about, as one of `tasks` links it. */
 	#cardUrl(tasks: readonly Task[], cause: Cause): string | undefined {
-		return tasks
-			.flatMap(taskCardUrls)
-			.find((url) => isCause({ kind: "card", key: linkKey(url) }, cause));
+		const card = tasks
+			.flatMap(cardItemsOf)
+			.find((one) => isCause({ kind: "card", key: itemId(one) }, cause));
+		return card && gitHubItemUrl(card);
 	}
 
 	/**
@@ -399,10 +401,7 @@ export class StalledTasks {
 	 * for as long as the passes find it, and one on an act that fails on says
 	 * its last try and its next.
 	 */
-	#raiseOwn(
-		task: Task,
-		on: NextStep | Extract<Wait, { readonly kind: "retry" }>,
-	): boolean {
+	#raiseOwn(task: Task, on: OwnWait): boolean {
 		const store = this.ports.store;
 		const stood = this.#stood.get(task.id);
 		const said = ownReport(
@@ -430,7 +429,7 @@ export class StalledTasks {
 			blocking: true,
 			origin: "devhub" as const,
 			...said,
-			condition: taskCondition("task_stalled", task.id, waitMarks(on)),
+			condition: taskCondition("task_stalled", task.id, waitMark(on)),
 		};
 		return on.kind === "retry"
 			? this.#raiseLevel(report)
@@ -459,12 +458,7 @@ export class StalledTasks {
 			...(request.reason === undefined
 				? rest
 				: { ...on, reason: request.reason }),
-			...(revised
-				? {}
-				: {
-						title: request.title,
-						markdown: `${request.markdown}${readingIn(stands.markdown)}`,
-					}),
+			...(revised ? {} : { title: request.title, markdown: request.markdown }),
 		};
 		this.#setLevel(stands, now);
 		return false;
@@ -569,8 +563,8 @@ export class StalledTasks {
 		const tasks = (report.tasks ?? [report.taskId]).flatMap(
 			(id) => this.ports.store.task(id) ?? [],
 		);
-		const cards = new Set(tasks.flatMap((one) => [...cardTreeOf(one).cards]));
-		const urls = this.ports.cardReads.tryNow(cards, cause, now);
+		const cards = cardsOf(tasks);
+		const items = this.ports.cardReads.tryNow(cards, cause, now);
 		if (cause.kind === "no_profile") this.ports.leaderTurns.forks.retryHeld();
 		this.again(
 			new Map(
@@ -581,8 +575,8 @@ export class StalledTasks {
 			),
 			"retry",
 		);
-		if (urls.length > 0)
-			this.ports.cardReads.readDue({ read: urls, unread: urls });
+		if (items.length > 0)
+			this.ports.cardReads.readDue({ read: items, unread: items });
 	}
 
 	/** How long the passes have found task `id`'s next step due and not done. */

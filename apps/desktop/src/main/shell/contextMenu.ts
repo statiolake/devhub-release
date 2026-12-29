@@ -8,15 +8,16 @@
  *
  * Native rather than a DOM menu: it is at the platform's own size and look,
  * above a browser tab's page as well, and it already answers the keyboard
- * (arrows, type-to-select, Return, Escape) the way every other Mac menu does —
- * the workbench's included, which are native on a Mac too. One kind of
- * context menu in the window. (It was first chosen because a page was then a
- * view of its own, which clipped a box drawn in it: the Sidebar's row menu, on
- * a 44px rail, was a sliver nobody could read.)
+ * (arrows, type-to-select, Return, Escape) the way every other Mac menu does.
+ * One kind of context menu in the window.
  */
 
 import { electron } from "../electron.js";
-import type { ContextMenuItem, ContextMenu } from "../../ipc/contextMenu.js";
+import {
+	ruledOff,
+	type ContextMenuItem,
+	type ContextMenu,
+} from "../../ipc/contextMenu.js";
 import type { Point } from "../../model/geometry.js";
 
 /**
@@ -32,9 +33,7 @@ export function contextMenuTemplate(
 ): Electron.MenuItemConstructorOptions[] {
 	return items.flatMap((item, index): Electron.MenuItemConstructorOptions[] => [
 		// Never at the top: a separator with nothing above it is a stray line.
-		...(item.separatorBefore === true && index > 0
-			? [{ type: "separator" as const }]
-			: []),
+		...(ruledOff(item, index) ? [{ type: "separator" as const }] : []),
 		item.submenu !== undefined
 			? {
 					label: item.label,

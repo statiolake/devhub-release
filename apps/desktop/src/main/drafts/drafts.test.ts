@@ -3,6 +3,7 @@
  * for as long as what it is for is there.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { sessionId, type AgentId, type WorkspaceId } from "../../model/ids.js";
 import { escalationId, taskId } from "../../model/orchestrationIds.js";
@@ -371,7 +372,7 @@ describe("keeping drafts", () => {
 	});
 
 	it("goes on without a draft that is not text, and the log says which one is not", () => {
-		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const warned = hushed("warn");
 		started().set(to(anAgentId("agent-1")), "one");
 		writeFileSync(
 			path,
@@ -453,6 +454,19 @@ describe("keeping drafts", () => {
 		expect([...started().answering()]).toEqual([4]);
 		drafts.set(answer(4), "");
 		expect([...drafts.answering()]).toEqual([]);
+	});
+
+	it("takes blanks left in a field for no draft", () => {
+		const drafts = started();
+		const answer = {
+			kind: "escalation",
+			escalation: escalationId(4),
+			task: taskId(2),
+		} as const;
+		drafts.set(answer, "\n");
+		drafts.set(to(anAgentId("agent-1")), " ");
+		expect([...drafts.answering()]).toEqual([]);
+		expect([...drafts.agentsWritten()]).toEqual([]);
 	});
 
 	describe("a draft of the board's", () => {
@@ -591,7 +605,10 @@ describe("keeping drafts", () => {
 });
 
 describe("what is written in what is closed", () => {
-	const session = { cli: "claude", session: sessionId("s-1") };
+	const session: CliSession = {
+		cli: "claude",
+		session: sessionId("s-1"),
+	};
 	const composer: DraftFor = { kind: "agent", agentId: anAgentId("agent-1") };
 	const aside: DraftFor = { kind: "aside", agentId: anAgentId("agent-1") };
 	const close = (drafts: Drafts) => {
@@ -697,7 +714,7 @@ describe("what is written in what is closed", () => {
 					kind: "closed",
 					cli: "claude",
 					session: sessionId(`s-${String(at)}`),
-					part: JSON.stringify({ kind: "agent" }),
+					part: { kind: "agent" },
 				},
 				"words",
 			);

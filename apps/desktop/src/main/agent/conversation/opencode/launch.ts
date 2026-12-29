@@ -26,18 +26,32 @@ const MESSAGE_ID = new RegExp(`^${IDS.message}$`, "u");
 export const isOpencodeMessage = (id: string): boolean => MESSAGE_ID.test(id);
 
 /**
- * Where OpenCode's session is cut, as `OPENCODE_FORK_SCRIPT` is handed it: at
- * the person's message, or at a reply to it, whose parent it is (ACP names the
- * replies of a live turn, not the person's message).
+ * Where OpenCode's session is cut: at the person's message, or at a reply to
+ * it, whose parent it is (ACP names the replies of a live turn, not the
+ * person's message).
  */
-export const FORK_AT = { user: "user:", reply: "reply:" } as const;
-
-export function isForkAt(at: string): boolean {
-	return Object.values(FORK_AT).some(
-		(prefix) =>
-			at.startsWith(prefix) && isOpencodeMessage(at.slice(prefix.length)),
-	);
+export interface ForkAt {
+	readonly by: "user" | "reply";
+	/** The message's id, as OpenCode's server knows it. */
+	readonly message: string;
 }
+
+/**
+ * A cut as the word it is in an argv: the edge is the command line, since the
+ * argument passes to the Agent's host and `OPENCODE_FORK_SCRIPT`, each a
+ * process of its own. `forkCut` writes it and `opencodeAcpCommand` checks it.
+ */
+const FORK_WORD = {
+	user: "user:",
+	reply: "reply:",
+} as const satisfies Record<ForkAt["by"], string>;
+const FORK_WORDS = new RegExp(
+	`^(?:${Object.values(FORK_WORD).join("|")})${IDS.message}$`,
+	"u",
+);
+
+/** Whether `word` is a cut as `forkCut` writes one. */
+export const isForkWord = (word: string): boolean => FORK_WORDS.test(word);
 
 /**
  * The argument a rewind of an OpenCode GUI Agent starts its host on, before
@@ -45,6 +59,11 @@ export function isForkAt(at: string): boolean {
  * there before `opencode acp` starts.
  */
 export const OPENCODE_FORK_ARG = "--devhub-fork-at";
+
+/** The arguments that start a host on `session` cut before `at`. */
+export function forkCut(session: string, at: ForkAt): readonly string[] {
+	return [OPENCODE_FORK_ARG, session, `${FORK_WORD[at.by]}${at.message}`];
+}
 
 export const OPENCODE_SESSION_WORDS: SessionWords = {
 	resume: "--session",
@@ -66,7 +85,7 @@ export const OPENCODE_SESSION_WORDS: SessionWords = {
  * `--log-level`). `acp` takes no session: a launch's `--session` is taken
  * out here and named in the handshake by the adapter (`resumedSession`).
  *
- * A rewind's cut (`OPENCODE_FORK_ARG <session> <cut>`, `FORK_AT`) is
+ * A rewind's cut (`OPENCODE_FORK_ARG <session> <cut>`, `forkCut`) is
  * carried out first, by `OPENCODE_FORK_SCRIPT`, which then runs `acp`.
  */
 export function opencodeAcpCommand(
@@ -81,7 +100,7 @@ export function opencodeAcpCommand(
 		session === undefined ||
 		message === undefined ||
 		!SESSION_ID.test(session) ||
-		!isForkAt(message)
+		!isForkWord(message)
 	) {
 		throw new Error(
 			`${JSON.stringify(fork)} is not an OpenCode session and message to cut it at`,
@@ -105,7 +124,7 @@ export function opencodeAcpCommand(
 /**
  * The cut of an OpenCode rewind, before `opencode acp` starts: `$1` is the
  * CLI, `$2` the session, `$3` the message the conversation is cut before —
- * named itself or by a reply to it (`FORK_AT`), whose `parentID` is it. The
+ * named itself or by a reply to it (`ForkAt`), whose `parentID` is it. The
  * rest are `acp`'s own arguments.
  *
  * ACP has no request that takes turns back, so this asks OpenCode's own
@@ -143,9 +162,9 @@ fi
 ask() { printf 'user = "opencode:%s"\n' "$pw" | curl -fsS -K - "$@" 2>/dev/null; }
 if [ -z "$reason" ]; then
 	case $at in
-	${FORK_AT.user}*) message=\${at#${FORK_AT.user}} ;;
+	${FORK_WORD.user}*) message=\${at#${FORK_WORD.user}} ;;
 	*)
-		message=$(ask "$url/session/$session/message/\${at#${FORK_AT.reply}}" | grep -o '"parentID":"${IDS.message}"' | head -n 1 | cut -d'"' -f4)
+		message=$(ask "$url/session/$session/message/\${at#${FORK_WORD.reply}}" | grep -o '"parentID":"${IDS.message}"' | head -n 1 | cut -d'"' -f4)
 		[ -n "$message" ] || reason="OpenCode did not say which message of the session the reply answered"
 		;;
 	esac

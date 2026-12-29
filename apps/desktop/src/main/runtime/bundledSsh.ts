@@ -17,7 +17,7 @@
  */
 
 import { hostToolsManifest } from "./toolDelivery.js";
-import { BUILT_WITH } from "./appPrograms.js";
+import { appLacksBuilt } from "./appPrograms.js";
 import { dirname, join } from "node:path";
 import {
 	APP_ROOT,
@@ -66,11 +66,11 @@ export function sshHelperEnvironment(
 
 /** What a build without one is told. */
 export function bundledSshMissing(sshPath: string): string {
-	return (
-		`This build of DevHub has no ssh (${sshPath} is missing), and SSH ` +
-		"Workspaces run DevHub's own OpenSSH, never one from the PATH. " +
-		BUILT_WITH
-	);
+	return appLacksBuilt(
+		"ssh",
+		sshPath,
+		", and SSH Workspaces run DevHub's own OpenSSH, never one from the PATH",
+	).message;
 }
 
 /**

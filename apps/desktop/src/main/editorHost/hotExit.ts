@@ -28,10 +28,18 @@
  * error names what a record held.
  */
 
+import { UNSAVED } from "../../model/editorSession.js";
+import type { MachineFolder } from "../../model/machineId.js";
 import { isSha256Hex, sha256Hex } from "../../model/sha256.js";
 import { isRecord } from "../../model/record.js";
-import { type FileSaid, unwrittenFile } from "../storage/fileSaid.js";
+import { Refusal } from "../../model/refusal.js";
 import {
+	type FileSaid,
+	unopenedFile,
+	unwrittenFile,
+} from "../storage/fileSaid.js";
+import {
+	isLeftAsItIs,
 	isStaged,
 	removeFile,
 	whyUnwritten,
@@ -52,11 +60,13 @@ import {
 	hotExitBuffers,
 } from "../../ipc/editorHotExit.js";
 import {
+	fileMoved,
 	fileOfStored,
 	storedFile,
 	type StoredFile,
 } from "../../model/editorSessionFile.js";
 import { goneOnUnread, refuseNewer } from "../storage/jsonFile.js";
+import { sessionKey } from "./session.js";
 
 export const HOT_EXIT_DIRECTORY = "editor-hot-exit";
 const SUFFIX = ".backup";
@@ -110,18 +120,21 @@ export class EditorHotExit {
 
 	/** The Workspace's kept buffers, by number (none: an empty list). */
 	get(key: string): readonly EditorHotExitBufferWire[] {
-		const buffers = this.kept.get(key);
-		if (buffers === undefined) return [];
-		return [...buffers.values()]
-			.sort((a, b) => a.record.number - b.record.number)
-			.map(({ record, chunks }) => ({ ...record, text: chunks.join("") }));
+		return this.inOrder(key).map(({ record, chunks }) => ({
+			...record,
+			text: chunks.join(""),
+		}));
 	}
 
 	/** What each of the Workspace's kept buffers is, by number. */
 	records(key: string): readonly Kept["record"][] {
-		return [...(this.kept.get(key)?.values() ?? [])]
-			.map(({ record }) => record)
-			.sort((a, b) => a.number - b.number);
+		return this.inOrder(key).map(({ record }) => record);
+	}
+
+	private inOrder(key: string): readonly Kept[] {
+		return [...(this.kept.get(key)?.values() ?? [])].sort(
+			(a, b) => a.record.number - b.record.number,
+		);
 	}
 
 	/** A modified buffer as it is now: kept, and written at once; thrown when it could not be, the backup before it as it was. */
@@ -138,6 +151,32 @@ export class EditorHotExit {
 		if (buffers?.size === 0) this.kept.delete(key);
 		removeFile(this.fileOf(key, number));
 		this.removeFolderIfEmpty(key);
+	}
+
+	/**
+	 * The Workspace's folder went from one place to another: its backups go
+	 * along, beside any there are there. Each is written there before it goes
+	 * here; thrown when one could not be, and that one stays.
+	 */
+	move(from: MachineFolder, to: MachineFolder): void {
+		const key = sessionKey(from);
+		const there = sessionKey(to);
+		if (key === there) return;
+		for (const [number, { record, chunks }] of [
+			...(this.kept.get(key) ?? []),
+		]) {
+			const taken = this.kept.get(there);
+			const free = taken?.has(number) ? Math.max(...taken.keys()) + 1 : number;
+			this.backup(there, {
+				...record,
+				number: free,
+				...(record.file === undefined
+					? {}
+					: { file: fileMoved(record.file, from.root, to.root) }),
+				chunks,
+			});
+			this.discard(key, number);
+		}
 	}
 
 	/**
@@ -173,6 +212,12 @@ export class EditorHotExit {
 		record: Omit<EditorHotExitBufferWire, "text">,
 		chunks: readonly string[],
 	): void {
+		const path = this.fileOf(key, record.number);
+		if (isLeftAsItIs(path))
+			throw new Refusal(
+				`${path} is a newer DevHub's or could not be opened, and is left as it is, so this buffer is not kept`,
+				`${UNSAVED}の控えを書けませんでした。${path} に、この DevHub では読めない控えが残っています。いまの変更はファイルに保存してください。`,
+			);
 		const header: Header = {
 			version: VERSION,
 			key,
@@ -186,10 +231,7 @@ export class EditorHotExit {
 			length: chunks.reduce((n, chunk) => n + chunk.length, 0),
 			savedAt: Date.now(),
 		};
-		writeChunksAtomic(this.fileOf(key, record.number), [
-			`${JSON.stringify(header)}\n`,
-			...chunks,
-		]);
+		writeChunksAtomic(path, [`${JSON.stringify(header)}\n`, ...chunks]);
 	}
 
 	/**
@@ -205,16 +247,30 @@ export class EditorHotExit {
 				goneOnUnread(
 					path,
 					error,
-					"そのファイルにあった、エディタで保存していない変更は復元していません",
+					`そのファイルにあった、エディタで${UNSAVED}は復元していません`,
 				),
 			);
 		};
 		const names = readdirSync(this.directory);
 		for (const name of names) {
 			const path = join(this.directory, name);
-			if (!isSha256Hex(name, NAME_LENGTH) || !statSync(path).isDirectory())
+			if (!isSha256Hex(name, NAME_LENGTH)) continue;
+			let kept: readonly string[];
+			try {
+				if (!statSync(path).isDirectory()) continue;
+				kept = readdirSync(path);
+			} catch (error: unknown) {
+				// One Workspace's, which costs no other its own.
+				refused.push(
+					unopenedFile(
+						path,
+						error,
+						`そのフォルダにある、エディタで${UNSAVED}は復元していません`,
+					),
+				);
 				continue;
-			for (const file of readdirSync(path)) {
+			}
+			for (const file of kept) {
 				const one = join(path, file);
 				// A write cut off by the quit: the backup before it stands.
 				if (isLeft(file)) {
@@ -259,7 +315,7 @@ export class EditorHotExit {
 					unwrittenFile(
 						this.directory,
 						whyUnwritten(error),
-						`エディタで保存していない変更は復元していませんが、${path} に残っています。次に起動したときに、もう一度復元します。`,
+						`エディタで${UNSAVED}は復元していませんが、${path} に残っています。次に起動したときに、もう一度復元します。`,
 					),
 				);
 				continue;

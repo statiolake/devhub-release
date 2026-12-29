@@ -10,7 +10,7 @@
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Panel } from "./Panel";
-import { Picker, type PickerChoice } from "./Picker";
+import { Picker, type PickerChoice, type PickerItem } from "./Picker";
 import { Waiting } from "./SurfaceState";
 import {
   runWizard,
@@ -50,11 +50,9 @@ type Screen =
  * being done goes on, and Escape is how it is left.
  */
 function Working({
-  message,
-  back,
+  screen: { message, back },
 }: {
-  readonly message: string;
-  readonly back: () => void;
+  readonly screen: Extract<Screen, { kind: "working" }>;
 }) {
   return (
     <Panel
@@ -106,17 +104,19 @@ export function Wizard({ start, onFinished }: WizardProps) {
         });
       });
     void runWizard(start, {
-      prompt: (prompt, asking) =>
-        sheet<PickerChoice>(
+      prompt: <I extends PickerItem>(
+        prompt: WizardPrompt<I>,
+        asking: WizardAsking,
+      ) =>
+        sheet<PickerChoice<I>>(
           (controls) => <PromptSheet prompt={prompt} controls={controls} />,
           asking,
         ),
       sheet,
       // A slow step is still a question the person is inside, so Escape has to
       // mean here what it means everywhere else in the wizard: one step back.
-      // It did not — the working panel had no key handling at all — so a lookup
-      // that hung left the person with a spinner and no way out of it, which is
-      // the one state a modal must never be able to reach.
+      // A lookup that hangs must not leave the person with a spinner and no way
+      // out of it.
       //
       // The task is not cancelled by this, and pretending otherwise would be
       // the lie: what is abandoned is *waiting* for it. Main bounds the work
@@ -149,8 +149,7 @@ export function Wizard({ start, onFinished }: WizardProps) {
   }, [start]);
 
   if (!screen) return null;
-  if (screen.kind === "working")
-    return <Working message={screen.message} back={screen.back} />;
+  if (screen.kind === "working") return <Working screen={screen} />;
 
   // A new question is a new sheet: the remount is what clears what was typed
   // into the last one, and what puts the caret after a starting value the new
@@ -159,12 +158,12 @@ export function Wizard({ start, onFinished }: WizardProps) {
 }
 
 /** A prompt's rows, as the picker draws them. */
-function PromptSheet({
+function PromptSheet<I extends PickerItem>({
   prompt,
   controls,
 }: {
-  readonly prompt: WizardPrompt;
-  readonly controls: WizardSheetControls<PickerChoice>;
+  readonly prompt: WizardPrompt<I>;
+  readonly controls: WizardSheetControls<PickerChoice<I>>;
 }) {
   return (
     <Picker

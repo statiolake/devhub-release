@@ -20,10 +20,13 @@
     // Vite resolves `import "./x.css"`; there is nothing for tsc to check,
     // and TypeScript 7 checks side-effect imports by default.
     "noUncheckedSideEffectImports": false,
-    "noEmit": true
+    "noEmit": true,
+    // A module Node also loads as it is written names what it imports `.ts`.
+    "allowImportingTsExtensions": true
   },
   "include": [
     "src/shell",
+    "src/designBook",
     "src/frameParts",
     "src/editor",
     "src/settings",

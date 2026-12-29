@@ -19,8 +19,6 @@ import type { AskedAgents } from "../askedAgent.js";
 import { enabledActions } from "../../../model/agentActions.js";
 import type { IssueAssignments } from "../issueAssignments.js";
 import type { ResumeFolders } from "../../orchestrator/resumeFolders.js";
-import type { Runtime } from "../../runtime/runtime.js";
-import type { GitCommand } from "../git.js";
 import type { DevhubLinks } from "../devhubLinks.js";
 import type { UsageReadout } from "../usageReadout.js";
 import type { TokenReports } from "../tokenReports.js";
@@ -67,6 +65,7 @@ import type { OrchestratorForks } from "../orchestratorForks.js";
 import type { OrchestratorHome } from "../orchestratorHome.js";
 import { tellSessions, type TellSessionsParts } from "./sessions.js";
 import { keyTrace, perfReport } from "./traces.js";
+import type { GitCommandOn } from "../git.js";
 
 export interface TellParts extends TellSessionsParts {
 	readonly feed: Pick<OrchestratorFeed, "githubStatus">;
@@ -93,7 +92,7 @@ export interface TellParts extends TellSessionsParts {
 	readonly issueAssignments: IssueAssignments;
 	readonly resumeFolders: ResumeFolders;
 	/** The `git` of a machine. */
-	readonly gitCommand: (runtime: Runtime) => Promise<GitCommand>;
+	readonly gitCommand: GitCommandOn;
 	/** What a command does and what it is resolved by, run by its name or listed. */
 	readonly keys: () => ChordHost;
 	readonly links: DevhubLinks;
@@ -196,31 +195,30 @@ export function tellPorts(parts: TellParts): TellPorts {
 				parts.gitCommand(runtimeFor(workspace.location)),
 			);
 		},
-		checkoutAt: (root, machine) =>
+		checkoutAt: ({ root, machine }) =>
 			checkoutAt(root, () => parts.gitCommand(runtimeById(machine))),
-		createAgent: (workspaceId, profileId, model, name, context) =>
+		createAgent: (workspaceId, profileId, model, name, context, held) =>
 			parts.askedAgents.start(
 				workspaceId,
 				{
 					profile: profileId,
 					...(model === undefined ? {} : { model }),
 					...(name === undefined ? {} : { name }),
+					...(held === undefined ? {} : { held }),
 				},
 				undefined,
 				context,
 			),
 		startsAwaitingTrust: () => parts.askedAgents.awaitingTrust(),
-		queueText: (agentId, text, pictures) => {
+		queueText: (words) => {
 			parts.services.agents.adapter.queueInjection({
-				agentId: agentId,
-				text,
+				...words,
 				origin: "command",
-				pictures,
 			});
 		},
 		prepareIssue: (request) => parts.issueAssignments.prepareFromCli(request),
-		assignIssue: (request, prepared, context) =>
-			parts.issueAssignments.assignFromCli(request, prepared, context),
+		assignIssue: (request, prepared, context, held) =>
+			parts.issueAssignments.assignFromCli(request, prepared, context, held),
 		conversation: async (agentId) => {
 			const conversation =
 				await parts.services.agents.conversations.find(agentId);
@@ -288,6 +286,7 @@ export function tellPorts(parts: TellParts): TellPorts {
 				parts.panes.service().runWords(name, words, caller),
 			permitOverAgents: (caller, agents, what, how) =>
 				parts.panes.service().permitOverAgents(caller, agents, what, how),
+			free: (...asked) => parts.panes.free(...asked),
 		},
 		browser: parts.browsers.agents,
 		askBeyondHost: new HostConsents(parts.questions).ask,

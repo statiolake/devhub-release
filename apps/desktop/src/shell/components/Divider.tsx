@@ -15,15 +15,14 @@
  * not going anywhere.
  */
 
+import type { SplitAxis } from "../../model/layoutShape";
 import {
-  useEffect,
-  useRef,
   useState,
   type HTMLAttributes,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { followSash } from "../window/pointerDrag";
+import { followSash, useGiveUp } from "../window/pointerDrag";
 import { dividerLies, dividerStep } from "./dividerKeys";
 
 /** What one drag does, by the sizes as they were when it took hold. */
@@ -46,7 +45,7 @@ export function Divider({
   ...rest
 }: {
   /** How the two sides lie: side by side (`row`), or one over the other. */
-  readonly axis: "row" | "column";
+  readonly axis: SplitAxis;
   readonly className: string;
   /** The pointer took hold: what this drag does. */
   readonly take: () => DividerDrag;
@@ -54,13 +53,7 @@ export function Divider({
   readonly onStep?: (by: number) => void;
 } & Omit<HTMLAttributes<HTMLDivElement>, "className" | "onPointerDown">) {
   const [dragging, setDragging] = useState(false);
-  const giveUp = useRef<(() => void) | undefined>(undefined);
-  useEffect(
-    () => () => {
-      giveUp.current?.();
-    },
-    [],
-  );
+  const giveUp = useGiveUp();
   const press = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || giveUp.current !== undefined) return;
     event.preventDefault();

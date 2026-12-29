@@ -1,3 +1,5 @@
+import { NOT_A_MEMBER } from "../../../../model/group.js";
+import { sessionId } from "../../../../model/ids.js";
 import { agentAs } from "../../../../model/agents.testKit.js";
 /**
  * `devhub --tell group ask|show` (`docs/group-chat.md`).
@@ -39,7 +41,7 @@ describe("the group chat from the command line (docs/group-chat.md)", () => {
 							workspaceId: aWorkspaceId("w1"),
 							status: "idle",
 							kind: id === A ? "claude" : "codex",
-							contextKey: "s:0",
+							modelContext: { session: sessionId("s"), compactions: 0 },
 						}),
 					),
 				orchestrators: () => false,
@@ -103,11 +105,13 @@ describe("the group chat from the command line (docs/group-chat.md)", () => {
 		).rejects.toThrow(/グループの番の中でだけ/);
 		await expect(
 			service.run({ verb: "group-ask", handles: [hb] }, coordinator),
-		).rejects.toThrow(/not a member of a group/);
+		).rejects.toThrow(NOT_A_MEMBER);
 		groups.send(aWorkspaceId("w1"), `@${ha} 設計を見て`);
 		delivered[0]!({ kind: "written", written: 1 });
 		const answer = await service.run({ verb: "group-ask", handles: [hb] }, asA);
-		expect(answer.message).toContain(`queued: ${hb} speaks after your turn`);
+		expect(answer.message).toContain(
+			`予約: ${hb} はあなたの番のあとに発言します`,
+		);
 		const shown = await service.run({ verb: "group-show" }, asA);
 		expect(shown.message).toContain(`answering: ${ha} (`);
 		// Its ask waits on its turn's end; the round's budget is spent now.

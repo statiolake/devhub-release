@@ -123,11 +123,6 @@ export type AppErrorCode =
   | "github_unavailable"
   /** An agent action's wording is empty, so there is nothing to send. */
   | "agent_action_empty"
-  /**
-   * An extension's version DevHub will not install or allow, and why, in
-   * the person's words (`InstallRefused`): its own code so the refusal is
-   * said as itself, never under the catch-all's "request failed".
-   */
   /** A request DevHub accepted never reached an answer. */
   | "operation_timed_out"
   /**
@@ -145,9 +140,7 @@ export type AppErrorCode =
    *
    * Its own code because the close *succeeded* — the row is gone, the folder
    * is forgotten — and the one thing that did not happen is invisible from
-   * here: processes on a computer this one cannot currently reach. A close
-   * that stayed stuck instead was the old behaviour and the worse one; a
-   * close that completed and said nothing would be worse still.
+   * here: processes on a computer this one cannot currently reach.
    */
   | "workspace_sessions_left_running"
   /** tmux ran DevHub's command and refused it. */
@@ -160,9 +153,8 @@ export type AppErrorCode =
    * tmux's socket path does not fit in a socket address (`sun_path`: 104
    * bytes on macOS, with its NUL), so no tmux client can reach a server.
    *
-   * Its own code because it used to be read as a conflict — "another DevHub
-   * owns it" — which sent the reader looking for a second DevHub that did not
-   * exist. The detail names the path, its length and the fix.
+   * Its own code because it is no conflict: no second DevHub is there to be
+   * looked for. The detail names the path, its length and the fix.
    */
   | "terminal_socket_path_too_long"
   /**
@@ -212,7 +204,7 @@ export type AppErrorCode =
    */
   | "usage_unreadable"
   /**
-   * `Cmd+Q Shift+T` could not bring back what was closed — its folder is
+   * `Cmd+Q Cmd+Shift+T` could not bring back what was closed — its folder is
    * gone, its session cannot be resumed, its machine did not answer. The
    * detail says which and what became of the entry (`model/recentlyClosed.ts`).
    */
@@ -273,13 +265,16 @@ export interface AppError {
   readonly module: AppErrorModule;
   readonly runtimeVersion: string;
   readonly summary: string;
+  /** `summary` is its raiser's own, not its code's title (`withSummary`). */
+  readonly titled?: true;
   readonly timestampMs: number;
   /**
    * Main has already drawn this failure where its subject is — the Agent's
    * pane, the Workspace's row, the machine's condition, or the app notice —
    * and hands it to the request that was waiting only so that it is answered
    * in the same words. Whoever receives it reads it and does not raise it
-   * again: that would be a second notice for one failure.
+   * again: that would be a second notice for one failure. So with the person's
+   * own no (`Declined`), which they know: there is nothing to draw of it.
    */
   readonly reported?: true;
 }

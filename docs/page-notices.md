@@ -92,6 +92,15 @@ interface PageNotice extends Notice {
   Feedback); it is a page notice as well only when it began where the person
   could not see it. Of a buffer no window shows, it is the Editor's current
   window's, else its first's: the page the person reaches it from.
+- **A person's own no is no notice** (`Declined`, `model/refusal.ts`), of a
+  page's or of main's: they have just answered. What came of it is said where
+  its subject is, quietly and with the button that asks again (an Agent that
+  was not started because its folder was not trusted, a Workspace whose host
+  needs an answer). Whoever asked for it, an Agent or a command, is told the
+  whole refusal. A question nobody answered is not a no.
+- **Nor is an Agent that had not started when DevHub last ended**, whatever
+  kept it then: this run has tried nothing. Its page and its row say so in the
+  same quiet way, and a start that fails once it is tried again is a failure.
 
 ## Where it is said
 

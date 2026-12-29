@@ -8,11 +8,20 @@
  * while the orchestrator was on screen.
  */
 
-import { QUIET } from "./quietBridge.testKit";
+// @vitest-environment jsdom
+
+/**
+ * What typing an answer, and updates that are not about what is on screen,
+ * draw again: neither the diagram's layout nor any question's Markdown. The
+ * board drawn again whole for each keystroke's neighbour — every app
+ * snapshot while agents run — is what made answering an escalation stutter
+ * while the orchestrator was on screen.
+ */
+
 import { lessMotion } from "../motion.testKit";
 import { anAgentId } from "../../model/ids.testKit";
 import { taskId, escalationId } from "../../model/orchestrationIds";
-import { regrouped } from "../../ipc/orchestratorBoard.testKit";
+import { withQuestions } from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -33,6 +42,9 @@ import { forgetEntryStates } from "./orchestratorHistory";
 import { askingTask, questionWire } from "./task.fixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { agentsValue } from "./agents.fixture";
+import { boardBridge } from "./quietBridge.testKit.js";
+import { bareSnapshot } from "../snapshot.fixture.js";
+import { workspaceRow } from "../../ipc/appShell.testKit.js";
 
 const drawn = vi.hoisted(() => ({ markdown: 0, layout: 0 }));
 
@@ -71,19 +83,7 @@ vi.mock("./NodeState", async (original) => {
   };
 });
 
-window.devhub = {
-  ...QUIET,
-  saveDraft: () => Promise.resolve(true),
-  getDraftPictures: () => Promise.resolve([]),
-  addDraftPicture: () => Promise.resolve(null),
-  dropDraftPicture: () => Promise.resolve(),
-  onFocusOrchestratorHalf: () => () => undefined,
-  previewLayout: vi.fn(() => Promise.resolve()),
-  conversation: { resolvePaths: () => Promise.resolve([]) },
-  resolveEscalationPaths: () => Promise.resolve([]),
-  readEscalationEmbed: () => Promise.resolve(null),
-  escalationEmbedSignature: () => Promise.resolve(null),
-} as unknown as typeof window.devhub;
+window.devhub = boardBridge();
 
 const TASKS = Array.from({ length: 12 }, (_, index) => {
   const id = index + 1;
@@ -111,15 +111,13 @@ const BOARD: OrchestratorBoardWire = {
   tasks: [...TASKS],
 };
 
-const WORKSPACES = [
-  { id: "w1", path: "/w/one", agents: [], location: { kind: "local" } },
-] as const;
+const WORKSPACES = [workspaceRow("w1", "one")];
 
 /** A new app snapshot, saying the same of the Workspaces. */
 function snapshot(): AppSnapshotWire {
-  return {
-    workspaces: JSON.parse(JSON.stringify(WORKSPACES)) as unknown,
-  } as unknown as AppSnapshotWire;
+  return bareSnapshot({
+    workspaces: JSON.parse(JSON.stringify(WORKSPACES)) as typeof WORKSPACES,
+  });
 }
 
 const base = agentsValue({
@@ -255,10 +253,7 @@ describe("an escalation that names no task", () => {
       page(
         {
           ...base,
-          board: {
-            ...BOARD,
-            tasks: regrouped(BOARD, { answer: [...TASKS, tracking] }),
-          },
+          board: withQuestions(BOARD, [...TASKS, tracking]),
         },
         snapshot(),
       ),

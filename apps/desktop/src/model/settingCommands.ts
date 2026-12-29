@@ -27,7 +27,11 @@
  */
 
 import { fencedCode } from "./markdownCode.js";
-import type { CommandDeclaration, Signature } from "./commandLine.js";
+import type {
+  CommandDeclaration,
+  Signature,
+  Invocation,
+} from "./commandLine.js";
 import { describeSchema, shown } from "./schema.js";
 import {
   isFileScope,
@@ -65,11 +69,9 @@ export const SETTING_COMMANDS = {
   },
 } as const satisfies Record<
   string,
-  {
-    readonly scope: SettingScope | undefined;
-    readonly title: string;
-    readonly english: string;
-  }
+  { readonly scope: SettingScope | undefined } & Required<
+    Pick<CommandDeclaration, "title" | "english">
+  >
 >;
 
 export type SettingCommand = keyof typeof SETTING_COMMANDS;
@@ -111,7 +113,11 @@ export function settingCommands(
               description: setting.description,
             },
           },
-          { name: "value", schema: setting.schema, optional: true },
+          {
+            name: "value",
+            schema: { ...setting.schema, description: setting.description },
+            optional: true,
+          },
         ],
         flags: [
           { name: "unset", title: "Drop the value at this scope" },
@@ -141,10 +147,9 @@ export function settingCommands(
 }
 
 /** An invocation of one of the five, as a request; or why it asks nothing sound. */
-export function settingRequest(invocation: {
-  readonly flags: Readonly<Record<string, unknown>>;
-  readonly arguments: Readonly<Record<string, unknown>>;
-}): SettingRequest | { readonly error: string } {
+export function settingRequest(
+  invocation: Pick<Invocation, "flags" | "arguments">,
+): SettingRequest | { readonly error: string } {
   const key = invocation.arguments.key as string | undefined;
   const persist = invocation.flags.persist === true;
   const unset = invocation.flags.unset === true;
@@ -189,9 +194,8 @@ export function settingFile(key: string): string {
  * so it stays as it is; what the person reads is `settingSourceLabel`.
  */
 export function sourceWords(
-  source: SettingSource,
   key: string,
-  language?: string,
+  { source, language }: Omit<SettingInEffect, "value">,
 ): string {
   const file = settingFile(key);
   const lang = language ?? "its language";
@@ -219,9 +223,8 @@ export function sourceWords(
  * `go、この実行のあいだ`, `go、settings.toml`, `デフォルト`.
  */
 export function settingSourceLabel(
-  source: SettingSource,
   key: string,
-  language?: string,
+  { source, language }: Omit<SettingInEffect, "value">,
 ): string {
   const file = settingFile(key);
   const lang = language ?? "その言語";
@@ -229,7 +232,7 @@ export function settingSourceLabel(
     case "buffer":
       return "このバッファ";
     case "window":
-      return "このウインドウ";
+      return "このペーン";
     case "language-run":
       return `${lang}、この実行のあいだ`;
     case "language-file":
@@ -252,7 +255,7 @@ export interface SettingInEffect {
 
 /** What `:set key` says: `editor.tab_width = 2（このバッファ）`. */
 export function editorSettingSaid(key: string, now: SettingInEffect): string {
-  return `${key} = ${shown(now.value)}（${settingSourceLabel(now.source, key, now.language)}）`;
+  return `${key} = ${shown(now.value)}（${settingSourceLabel(key, now)}）`;
 }
 
 /**
@@ -272,9 +275,7 @@ export function settingMarkdown(
     `デフォルト: ${shown(setting.default)}`,
     ...(now === undefined
       ? []
-      : [
-          `値: ${shown(now.value)}（${settingSourceLabel(now.source, setting.key, now.language)}）`,
-        ]),
+      : [`値: ${shown(now.value)}（${settingSourceLabel(setting.key, now)}）`]),
   ];
   return `${setting.description}\n\n${fencedCode(facts.join("\n"), "text")}`;
 }

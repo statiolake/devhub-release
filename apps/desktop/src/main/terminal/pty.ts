@@ -19,38 +19,8 @@ import { cleanSpawnArgs } from "./cleanSpawn.js";
 import { ownSshRuns } from "./ownSsh.js";
 import { createRequire } from "node:module";
 
-/** The parts of node-pty's surface DevHub uses. */
-interface NodePtyProcess {
-	readonly pid: number;
-	onData(listener: (data: string) => void): { dispose(): void };
-	onExit(listener: (event: { exitCode: number; signal?: number }) => void): {
-		dispose(): void;
-	};
-	write(data: string | Buffer): void;
-	resize(
-		columns: number,
-		rows: number,
-		pixelSize?: { width: number; height: number },
-	): void;
-	kill(signal?: string): void;
-	pause(): void;
-	resume(): void;
-}
-
-interface NodePtyModule {
-	spawn(
-		file: string,
-		args: readonly string[],
-		options: {
-			name?: string;
-			cwd?: string;
-			cols?: number;
-			rows?: number;
-			env?: Record<string, string | undefined>;
-			encoding?: string | null;
-		},
-	): NodePtyProcess;
-}
+/** The part of node-pty DevHub uses. */
+type NodePtyModule = Pick<typeof import("node-pty"), "spawn">;
 
 let cached: NodePtyModule | undefined;
 
@@ -70,6 +40,10 @@ export function nodePty(): NodePtyModule {
 	return cached;
 }
 
+/**
+ * What to open a pseudo-terminal on, on any machine: an SSH host wraps this
+ * argv in an `ssh -tt` and hands that to the same `node-pty`.
+ */
 export interface PtyLaunch
 	extends TerminalSize,
 		Pick<CommandSpec, "file" | "args" | "env" | "hub" | "ownSsh"> {
@@ -173,12 +147,7 @@ export const openPty: PtyFactory = (launch) => {
 	// close_range), so one of Electron's that is not close-on-exec (17 and 18
 	// in a utility process) above a gap was inherited by the PTY's program,
 	// whenever the gap was there when it forked.
-	const { file, args } = cleanSpawnArgs(
-		launch.file,
-		launch.args,
-		launch.cwd,
-		launch.env,
-	);
+	const { file, args } = cleanSpawnArgs(launch);
 	const process_ = nodePty().spawn(file, [...args], {
 		name: CLIENT_TERM,
 		cwd: launch.cwd,

@@ -13,7 +13,7 @@ import { EditorSettings, type EditorSettingsPorts } from "./editorSettings.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
 /** An extension with one setting, which a language may have its own value of. */
-const COPILOT = {
+const COPILOT = fakeOf<ExtensionManifest>("ExtensionManifest", {
 	name: "copilot",
 	settings: {
 		enabled: {
@@ -23,7 +23,7 @@ const COPILOT = {
 			description: "Whether it completes.",
 		},
 	},
-} as unknown as ExtensionManifest;
+});
 
 function world(config: Config = defaultConfig()) {
 	const did: string[] = [];
@@ -128,13 +128,27 @@ describe("a setting written to its file", () => {
 		settings.setForRun("editor.tab_width", 2, null);
 		did.length = 0;
 		await settings.persist("editor.tab_width", 8, null);
-		expect(saved[0]!.editor.settings).toEqual({
-			...defaultConfig().editor.settings,
+		expect(saved[0]!.editor.global).toEqual({
+			...defaultConfig().editor.global,
 			"editor.tab_width": 8,
 		});
 		expect(setPerson).not.toHaveBeenCalled();
 		expect(settings.runValues()).toEqual(NOTHING);
 		expect(did).toEqual(["saved", "pages", "hosts"]);
+	});
+
+	it("keeps a value set for this run while it was written, and leaves no empty language", async () => {
+		const { settings } = world();
+		settings.setForRun("editor.tab_width", 2, "go");
+		const written = settings.persist("editor.tab_width", 8, "go");
+		settings.setForRun("editor.tab_width", 3, "go");
+		await written;
+		expect(settings.runValues()).toEqual({
+			global: {},
+			languages: { go: { "editor.tab_width": 3 } },
+		});
+		await settings.persist("editor.tab_width", 8, "go");
+		expect(settings.runValues()).toEqual(NOTHING);
 	});
 
 	it("leaves a language its section when its last value goes: what else the file has there stays", async () => {
@@ -170,7 +184,10 @@ describe("the files' layer", () => {
 			"copilot.enabled": false,
 		});
 
+		settings.untrusted(aWorkspaceId("w-1"), "why");
+
 		settings.keepOnly([]);
+		expect(settings.wire().untrusted).toEqual({});
 		expect(settings.wire().workspaces).toEqual({});
 		expect(settings.wire().file.global["copilot.enabled"]).toBe(true);
 	});

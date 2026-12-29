@@ -1,3 +1,10 @@
+import { aNode } from "../../model/ids.testKit.js";
+import { linkId } from "../../model/github.js";
+import { taskCondition, conditionOn } from "../../model/condition.js";
+import type { Row } from "../../model/row.js";
+import { requestId } from "../../model/conversation.js";
+import { DEVHUB_SUBJECT } from "../../model/subject.js";
+import { itemAt } from "../../model/github.testKit.js";
 import {
 	escalationId,
 	type TaskIdOrNone,
@@ -19,13 +26,9 @@ import { keepAside } from "../storage/jsonFile.js";
 import { TaskStore } from "./taskStore.js";
 import { TASKS_FILE } from "../../model/tasksFile.js";
 import type { TaskStoreIo } from "./tasksOnDisk.js";
-import { taskRef } from "../../model/plan.js";
-import {
-	tasksFromJson,
-	tasksJson,
-} from "../../model/tasksStorage/current/file.js";
+import { taskRef, nodeText } from "../../model/plan.js";
 import { CLOSED_ESCALATIONS_KEPT } from "../../model/escalationRules.js";
-import { folder } from "./taskStore.testKit.js";
+import { folder, reloaded } from "./taskStore.testKit.js";
 
 describe("the task store on disk", () => {
 	it("keeps the copy of an old file beside one kept earlier, never over it, and says which", () => {
@@ -96,10 +99,10 @@ describe("the task store on disk", () => {
 			id: number,
 			kind: "ci_failing" | "no_progress",
 			told: number,
-		) => ({
-			subject: `task ${String(id)}`,
-			kind,
-			marks: "m",
+		): Row => ({
+			...(kind === "ci_failing"
+				? taskCondition(kind, taskId(id), { card: linkId("c") })
+				: taskCondition(kind, taskId(id), "m")),
 			text: "t",
 			at: 1,
 			...(told === 0
@@ -115,8 +118,8 @@ describe("the task store on disk", () => {
 				row(open.id, "ci_failing", 1),
 			],
 		);
-		store.close(done.id, { how: "完了" }, 2);
-		store.close(dropped.id, { how: "外す" }, 2);
+		store.close(done.id, { what: "完了" }, 2);
+		store.close(dropped.id, { what: "外す" }, 2);
 		expect(store.rows()).toEqual([row(open.id, "ci_failing", 1)]);
 		store.flush();
 		expect(TaskStore.load(dir).store.rows()).toEqual([
@@ -252,9 +255,9 @@ describe("the task store on disk", () => {
 		// check is gone (dropped).
 		expect(store.rows()).toEqual([
 			{
-				subject: "task 1",
+				subject: { kind: "task", id: 1 },
 				kind: "question",
-				marks: "member_question agent=a request=r",
+				marks: { agentId: "a", request: "r" },
 				text: "質問",
 				at: 3,
 				// Answered by the person (version 6's `answered`): version 7
@@ -262,7 +265,7 @@ describe("the task store on disk", () => {
 				// count starts again.
 			},
 			{
-				subject: "task 1",
+				subject: { kind: "task", id: 1 },
 				kind: "review_comments",
 				marks: "acme/app#9",
 				text: "未解決 3",
@@ -403,14 +406,18 @@ describe("the task store on disk", () => {
 		).toEqual([
 			[
 				5,
-				{ subject: "task 1", kind: "permission", marks: "agent=w1 request=r1" },
+				{
+					subject: { kind: "task", id: 1 },
+					kind: "permission",
+					marks: { agentId: "w1", request: "r1" },
+				},
 			],
 			[
 				6,
 				{
-					subject: "task 1",
+					subject: { kind: "task", id: 1 },
 					kind: "question",
-					marks: "member_question agent=w1 request=q1",
+					marks: { agentId: "w1", request: "q1" },
 				},
 			],
 		]);
@@ -433,9 +440,9 @@ describe("the task store on disk", () => {
 		// first responder's rung.
 		expect(store.rows()).toEqual([
 			{
-				subject: "task 1",
+				subject: { kind: "task", id: 1 },
 				kind: "question",
-				marks: "member_question agent=w1 request=q1",
+				marks: { agentId: "w1", request: "q1" },
 				text: "W が質問して待っている",
 				at: 2,
 				rungs: [{ to: "leader", at: 2, text: "W が質問して待っている" }],
@@ -497,14 +504,14 @@ describe("the task store on disk", () => {
 		// never said has no rung.
 		expect(store.rows()).toEqual([
 			{
-				subject: "devhub",
+				subject: { kind: "devhub" },
 				kind: "gate_removed",
 				marks: "gate=3 を %1 から外した: カードがもうブロックされていない",
 				text: "gate=3 を %1 から外した: カードがもうブロックされていない",
 				at: 50,
 			},
 			{
-				subject: "devhub",
+				subject: { kind: "devhub" },
 				kind: "links_changed",
 				marks: "- %1「A」: リンクのラベルを外した (1 件)",
 				text: "- %1「A」: リンクのラベルを外した (1 件)",
@@ -527,7 +534,11 @@ describe("the task store on disk", () => {
 		const raise = (marks: string) =>
 			store.raiseByDevhub(
 				{
-					condition: { subject: "devhub", kind: "unseen_words", marks },
+					condition: conditionOn(
+						DEVHUB_SUBJECT,
+						"question_untasked",
+						requestId(marks),
+					),
 					title: "未読",
 					markdown: "カードを読めていない",
 				},
@@ -543,8 +554,8 @@ describe("the task store on disk", () => {
 		store.flush();
 		const again = TaskStore.load(dir).store;
 		expect(again.escalation(first)?.condition).toEqual({
-			subject: "devhub",
-			kind: "unseen_words",
+			subject: { kind: "devhub" },
+			kind: "question_untasked",
 			marks: "cards",
 		});
 		expect(again.nextEscalationId).toBe(first + 2);
@@ -693,7 +704,10 @@ describe("the task store on disk", () => {
 			expect(readFileSync(path, "utf8")).toBe(before);
 			// The session runs on what was read, a done task's rows gone.
 			expect(store.rows()).toEqual([
-				expect.objectContaining({ subject: "task 1", kind: "ci_failing" }),
+				expect.objectContaining({
+					subject: { kind: "task", id: 1 },
+					kind: "ci_failing",
+				}),
 			]);
 			expect(store.tasks().map((one) => one.id)).toEqual([1]);
 			// Nothing changes, nothing is written: quitting leaves the old file.
@@ -743,7 +757,7 @@ describe("the task store on disk", () => {
 		store.onChange(() => (told += 1));
 		const task = store.createTask({ title: "A" }, 1);
 		store.edit(task.id, { title: "B" }, 2);
-		store.close(task.id, { how: "完了" }, 3);
+		store.close(task.id, { what: "完了" }, 3);
 		expect(told).toBe(3);
 	});
 
@@ -796,7 +810,7 @@ describe("the task store on disk", () => {
 		// what was said is its member's rung, told.
 		expect(store.rows()).toEqual([
 			{
-				subject: "task 1",
+				subject: { kind: "task", id: 1 },
 				kind: "conflict",
 				marks: "acme/app#5",
 				text: "衝突",
@@ -812,8 +826,8 @@ describe("the task store on disk", () => {
 		);
 		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(11);
 		expect(store.file.edges).toEqual([
-			{ from: "t1", to: "t2" },
-			{ from: "g1", to: "t2" },
+			{ from: aNode("t1"), to: aNode("t2") },
+			{ from: aNode("g1"), to: aNode("t2") },
 		]);
 		// Read again: as it is, nothing converted twice.
 		expect(TaskStore.load(dir).migrated).toBeUndefined();
@@ -823,15 +837,26 @@ describe("the task store on disk", () => {
 		const store = TaskStore.inMemory();
 		store.createTask({ title: "A" }, 1);
 		const b = store.createTask(
-			{ title: "B", after: ["t1"], deadline: 10 * 3_600_000 },
+			{ title: "B", after: [aNode("t1")], deadline: 10 * 3_600_000 },
 			2,
 		);
-		expect(store.file.edges).toEqual([{ from: "t1", to: "t2" }]);
+		expect(store.file.edges).toEqual([{ from: aNode("t1"), to: aNode("t2") }]);
 		expect(b.deadline).toMatchObject({ setAt: 2, weight0: 4 * 3_600_000 });
 		expect(() =>
-			store.createTask({ title: "C", after: ["t2"], before: ["t1"] }, 3),
+			store.createTask(
+				{ title: "C", after: [aNode("t2")], before: [aNode("t1")] },
+				3,
+			),
 		).toThrow(/循環になります/u);
 		expect(store.tasks()).toHaveLength(2);
+	});
+
+	it("makes a task after one that is done already, which holds it no more", () => {
+		const store = TaskStore.inMemory();
+		const a = store.createTask({ title: "A" }, 1);
+		store.close(a.id, { what: "完了" }, 2);
+		const b = store.createTask({ title: "B", after: [taskRef(a.id)] }, 3);
+		expect(store.task(b.id)?.title).toBe("B");
 	});
 });
 
@@ -842,9 +867,9 @@ describe("the closed escalations kept: the last CLOSED_KEPT", () => {
 			store.raiseByDevhub(
 				{
 					condition: {
-						subject: "devhub",
-						kind: "unseen_words",
-						marks: `x${String(n)}`,
+						subject: DEVHUB_SUBJECT,
+						kind: "question_untasked",
+						marks: requestId(`x${String(n)}`),
 					},
 					title: `不具合 ${String(n)}`,
 					markdown: "失敗した",
@@ -880,9 +905,9 @@ describe("an answer's copy owed to the main leader, kept on its escalation", () 
 			store.raiseByDevhub(
 				{
 					condition: {
-						subject: "devhub",
-						kind: "unseen_words",
-						marks: `x${String(n)}`,
+						subject: DEVHUB_SUBJECT,
+						kind: "question_untasked",
+						marks: requestId(`x${String(n)}`),
 					},
 					title: `不具合 ${String(n)}`,
 					markdown: "失敗した",
@@ -899,9 +924,7 @@ describe("an answer's copy owed to the main leader, kept on its escalation", () 
 		for (let n = 2; n <= CLOSED_ESCALATIONS_KEPT + 3; n += 1)
 			store.withdraw(raise(n).id, "済んだ", 1_000 + n);
 		expect(store.escalation(owed.id)?.leaderCopy).toEqual(copy);
-		const restarted = TaskStore.inMemory(
-			tasksFromJson(JSON.parse(JSON.stringify(tasksJson(store.file)))),
-		);
+		const restarted = reloaded(store);
 		expect(restarted.escalation(owed.id)?.leaderCopy).toEqual(copy);
 		restarted.setLeaderTold(owed.id, 2_000);
 		expect(restarted.escalation(owed.id)).toBeUndefined();
@@ -916,7 +939,11 @@ describe("an answer's copy owed to the main leader, kept on its escalation", () 
 		const store = TaskStore.inMemory();
 		const { escalation } = store.raiseByDevhub(
 			{
-				condition: { subject: "devhub", kind: "unseen_words", marks: "x" },
+				condition: {
+					subject: DEVHUB_SUBJECT,
+					kind: "question_untasked",
+					marks: requestId("x"),
+				},
 				title: "不具合",
 				markdown: "失敗した",
 			},
@@ -931,9 +958,7 @@ describe("an answer's copy owed to the main leader, kept on its escalation", () 
 		expect(store.escalation(escalation.id)?.leaderTold).toBe(10);
 		store.setLeaderTold(escalation.id, 20);
 		expect(store.escalation(escalation.id)?.leaderTold).toBe(10);
-		const restarted = TaskStore.inMemory(
-			tasksFromJson(JSON.parse(JSON.stringify(tasksJson(store.file)))),
-		);
+		const restarted = reloaded(store);
 		expect(restarted.escalation(escalation.id)?.leaderTold).toBe(10);
 	});
 });
@@ -943,15 +968,17 @@ describe("one open task per item", () => {
 
 	it("refuses a second task for an Issue an open task has, whatever the URL's tail, and says which", () => {
 		const { store } = TaskStore.load(folder());
-		const first = store.createTask({ title: "A", issue: ISSUE }, 1);
+		const first = store.createTask({ title: "A", issue: itemAt(ISSUE) }, 1);
 		for (const link of [ISSUE, `${ISSUE}#issuecomment-1`, ISSUE.toUpperCase()])
-			expect(() => store.createTask({ title: "B", issue: link }, 2)).toThrow(
+			expect(() =>
+				store.createTask({ title: "B", issue: itemAt(link) }, 2),
+			).toThrow(
 				new RegExp(`はもう %${String(first.id)} 「A」 のものです`, "u"),
 			);
 		expect(store.tasks()).toHaveLength(1);
 		// Another Issue, or no Issue, is no duplicate.
 		store.createTask(
-			{ title: "C", issue: "https://github.com/acme/app/issues/95" },
+			{ title: "C", issue: itemAt("https://github.com/acme/app/issues/95") },
 			3,
 		);
 		store.createTask({ title: "D" }, 4);
@@ -960,10 +987,10 @@ describe("one open task per item", () => {
 
 	it("allows a new task for an Issue once the open task is done", () => {
 		const { store } = TaskStore.load(folder());
-		const first = store.createTask({ title: "A", issue: ISSUE }, 1);
-		store.close(first.id, { how: "完了", note: "済み" }, 2);
+		const first = store.createTask({ title: "A", issue: itemAt(ISSUE) }, 1);
+		store.close(first.id, { what: "完了", note: "済み" }, 2);
 		expect(() =>
-			store.createTask({ title: "B", issue: ISSUE }, 3),
+			store.createTask({ title: "B", issue: itemAt(ISSUE) }, 3),
 		).not.toThrow();
 	});
 });
@@ -979,7 +1006,11 @@ describe("the graph edited as one change", () => {
 		const seen: string[][] = [];
 		store.onChange(() => {
 			told += 1;
-			seen.push(store.file.edges.map((one) => `${one.from}>${one.to}`));
+			seen.push(
+				store.file.edges.map(
+					(one) => `${nodeText(one.from)}>${nodeText(one.to)}`,
+				),
+			);
 		});
 		store.editEdges(
 			{
@@ -1017,7 +1048,7 @@ describe("the graph edited as one change", () => {
 			},
 			4,
 		);
-		expect(store.file.edges).toEqual([{ from: "t2", to: "t1" }]);
+		expect(store.file.edges).toEqual([{ from: aNode("t2"), to: aNode("t1") }]);
 	});
 
 	it("refuses a task not there", () => {
@@ -1025,7 +1056,7 @@ describe("the graph edited as one change", () => {
 		const a = store.createTask({ title: "A" }, 1);
 		expect(() =>
 			store.editEdges(
-				{ remove: [], add: [{ from: "t9", to: taskRef(a.id) }] },
+				{ remove: [], add: [{ from: aNode("t9"), to: taskRef(a.id) }] },
 				2,
 			),
 		).toThrow();
@@ -1065,5 +1096,43 @@ describe("a transaction", () => {
 		).toThrow("no");
 		expect(store.file).toBe(before);
 		expect(told).toBe(0);
+	});
+
+	it("says nothing of a precedence whose change was put back", () => {
+		const store = TaskStore.inMemory();
+		const { id } = store.createTask({ title: "A" }, 1);
+		const asked = store.raise(
+			{
+				taskId: id,
+				title: "q",
+				markdown: "b",
+				origin: "leader",
+				kind: "question",
+				recommendation: { text: "r", reversible: true },
+			},
+			2,
+		);
+		store.promote(asked.id, 2);
+		const blocked = () =>
+			store.raiseTrouble(
+				{
+					taskId: id,
+					blocking: true,
+					origin: "devhub",
+					title: "壊れた",
+					markdown: "b",
+				},
+				3,
+			);
+		expect(() =>
+			store.transaction(() => {
+				blocked();
+				throw new Error("no");
+			}),
+		).toThrow("no");
+		expect(store.takePrecedenceSaid()).toEqual([]);
+		// Kept, it is said.
+		blocked();
+		expect(store.takePrecedenceSaid()).toHaveLength(1);
 	});
 });

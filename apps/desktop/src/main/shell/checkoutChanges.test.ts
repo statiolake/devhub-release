@@ -9,7 +9,10 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import type { GitReading } from "../../model/gitChanges.js";
+import { DETECT } from "../editorHost/files.js";
+import { encodeText } from "../editorHost/textEncoding.js";
 import { CheckoutChanges } from "./checkoutChanges.js";
+import { runGit } from "./git.js";
 import {
 	command,
 	eachWithARepository,
@@ -99,11 +102,36 @@ describe("what is changed in a checkout", () => {
 		await writeFile(join(repository, "README"), "changed\n");
 		const path = join(repository, "README");
 		const base = { kind: "text", text: "widget\n" };
-		expect(await changes.base(aWorkspaceId("w"), path)).toEqual(base);
-		expect(await changes.base(aWorkspaceId("w"), path)).toEqual(base);
+		expect(await changes.base(aWorkspaceId("w"), path, DETECT)).toEqual(base);
+		expect(await changes.base(aWorkspaceId("w"), path, DETECT)).toEqual(base);
 		expect(
-			await changes.base(aWorkspaceId("w"), join(repository, "new")),
+			await changes.base(aWorkspaceId("w"), join(repository, "new"), DETECT),
 		).toMatchObject({
+			kind: "none",
+		});
+	});
+
+	it("reads the index's bytes as the Editor reads the file's", async () => {
+		const { changes } = reader();
+		const path = join(repository, "legacy");
+		const staged = async (bytes: Uint8Array) => {
+			await writeFile(path, bytes);
+			await runGit(command, ["add", "legacy"], { cwd: repository });
+			return changes.base(aWorkspaceId("w"), path, DETECT);
+		};
+		for (const [encoding, bom] of [
+			["shift_jis", false],
+			["utf-8", true],
+			["utf-16le", true],
+		] as const) {
+			const written = encodeText("日本語\n", encoding, bom);
+			if (written.kind === "refused") throw new Error(written.reason);
+			expect(await staged(written.bytes)).toEqual({
+				kind: "text",
+				text: "日本語\n",
+			});
+		}
+		expect(await staged(new Uint8Array([0, 1]))).toMatchObject({
 			kind: "none",
 		});
 	});

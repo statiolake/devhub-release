@@ -67,7 +67,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { basename, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -76,6 +76,7 @@ import {
   versionAnswer,
 } from "../src/main/shell/toolVersion.ts";
 import { TAR_END, tarEnd, tarFile, tarRecords } from "../src/main/tar.ts";
+import { devhubCache } from "./devhubCache.mjs";
 import { download } from "./download.mjs";
 import { HOSTS, layout, product, TARGETS, toolsFor } from "./targets.mjs";
 
@@ -91,11 +92,7 @@ if (!TARGETS.includes(here)) {
   fail(`DevHub bundles for ${TARGETS.join(", ")}, not ${here}`);
 }
 
-const cache = join(
-  process.env.XDG_CACHE_HOME || join(homedir(), ".cache"),
-  "devhub",
-  "downloads",
-);
+const cache = devhubCache("downloads");
 /** `bytes` at `path`, whole or not at all. */
 function writeWhole(path, bytes) {
   writeFileSync(`${path}.part`, bytes);

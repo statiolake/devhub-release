@@ -8,9 +8,15 @@
 import type { SearchCount } from "../core/search";
 import { GIT_STATE_WORDS, type GitFileState } from "../../model/gitChanges";
 import type { FileStatusMark } from "./bufferFiles";
+import {
+  isDrawnKind,
+  isWrittenKind,
+  type DrawnKind,
+} from "../../model/editorSessionFile";
 import { MODE_NAMES } from "../core/modeNames";
 import type { Mode } from "../core/types";
 import type { HostsStatus } from "./hostStanding";
+import type { ProgramRefused } from "../../ipc/extensionHost";
 import {
   bufferName,
   bufferOf,
@@ -41,29 +47,21 @@ const COMPARED_WORDS = {
 
 /**
  * What a buffer's window can truly say of itself: a `text` a person writes
- * has an encoding, an indent and a language; a list or a trace is lines to
- * go through, in the Editor's modes; what is drawn over its editor has none
- * of it: `rows` to go through (the file tree), or a `page` to read (a
- * Markdown preview), of whose hidden editor nothing is said.
+ * has an encoding, an indent and a language; a list is `lines` to go
+ * through, in the Editor's modes; what is drawn over its editor has none
+ * of it (`isDrawnKind`): `rows` to go through (the file tree), or a `page`
+ * to read (a Markdown preview, the LSP trace), of whose hidden editor
+ * nothing is said.
  */
-const SAYS: Readonly<
-  Record<BufferEntry["kind"], "text" | "lines" | "rows" | "page">
-> = {
-  file: "text",
-  untitled: "text",
-  list: "lines",
-  lspTrace: "lines",
+const SAYS: Readonly<Record<DrawnKind, "rows" | "page">> = {
+  lspTrace: "page",
   files: "rows",
   preview: "page",
 };
 
-/** Whether `entry` is a text a person writes: what the status bar says of a text is said of it. */
-export const isText = (entry: BufferEntry): boolean =>
-  SAYS[entry.kind] === "text";
-
 export interface StatusLine {
   /**
-   * The buffer's name (`src/a.ts`, `[No Name]`); a container file's is its
+   * The buffer's name (`src/a.ts`, `[無名]`); a container file's is its
    * path after the container's name (`api:/usr/lib/x.rs`).
    */
   readonly name: string;
@@ -90,8 +88,8 @@ export function shownName(
   entry: BufferEntry,
   container?: string,
 ): string {
-  return entry.file?.on === "toolchain"
-    ? `${container ?? "container"}:${entry.file.path}`
+  return entry.file?.on === "toolchain" && container !== undefined
+    ? `${container}:${entry.file.path}`
     : bufferName(session, entry);
 }
 
@@ -108,7 +106,11 @@ export function statusLine(
   git?: GitFileState,
 ): StatusLine {
   const entry = bufferOf(session, windowOf(session, window).buffer);
-  const kind = SAYS[entry.kind];
+  const kind = isWrittenKind(entry.kind)
+    ? "text"
+    : isDrawnKind(entry.kind)
+      ? SAYS[entry.kind]
+      : "lines";
   const inContainer = entry.file?.on === "toolchain";
   const flags = [
     // Said where one could have expected to write.
@@ -136,7 +138,7 @@ export function statusLine(
   };
 }
 
-/** What is true of a text alone (`isText`). */
+/** What is true of a text alone (`isWrittenKind`). */
 export interface TextFacts {
   /** The language's name (`TypeScript`, `Plain Text`). */
   readonly language: string;
@@ -148,14 +150,20 @@ export interface TextFacts {
   readonly eol: string;
 }
 
-/** What the status bar's 未信頼 says, and the folder its press asks about (`EditorBridge.askFolderTrust`). */
-export interface UntrustedStatus {
-  readonly reason: string;
-  readonly folder: string | null;
+/** An item of the status bar that only says something, and its tooltip. */
+export interface StatusNote {
+  readonly label: string;
+  readonly detail: string;
 }
 
+/** What the status bar's 未信頼 says, and the folder its press asks about (`EditorBridge.askFolderTrust`). */
+export type UntrustedStatus = Omit<
+  Extract<ProgramRefused, { readonly kind: "untrusted" }>,
+  "kind"
+>;
+
 /** What the status bar says besides the current window's `StatusLine` (VS Code's right-hand items). */
-export interface StatusBar extends StatusLine, Partial<TextFacts> {
+export interface StatusBarFacts extends StatusLine, Partial<TextFacts> {
   /** `Recording @q` while a macro is recorded. */
   readonly recording?: string;
   /** While a search is on: the cursor's match among all of them (`activeSearchCount`, the file tree's `searchCount`). */
@@ -165,7 +173,7 @@ export interface StatusBar extends StatusLine, Partial<TextFacts> {
   /** Something waits for a folder's trust, and why: the Workspace's own (`null`), or the one the buffer's file is in. */
   readonly untrusted?: UntrustedStatus;
   /** A large file (Monaco's large-file mode): what is turned off for it, as VS Code says. */
-  readonly largeFile?: { readonly label: string; readonly detail: string };
+  readonly largeFile?: StatusNote;
   /** The language servers that take the buffer's language, and their states (`HostsStatus`). */
   readonly servers?: HostsStatus["servers"];
   /** The server DevHub can add for the language, which has none (`HostsStatus`). */
@@ -178,5 +186,5 @@ export interface StatusBar extends StatusLine, Partial<TextFacts> {
     readonly detail: string;
   };
   /** A Workspace's extension host, or the UI host, disconnected or down. */
-  readonly hosts?: { readonly label: string; readonly detail: string };
+  readonly hosts?: HostsStatus["hosts"];
 }

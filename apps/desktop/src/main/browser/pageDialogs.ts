@@ -22,25 +22,22 @@
  * The words here are pure, so they are tested without a window.
  */
 
+import { DIALOG_MARK } from "../../model/browserAnswerWords.js";
 import type { AgentId } from "../../model/ids.js";
 import { timeLength } from "../../model/amounts.js";
 import { cutTo } from "../../model/cutText.js";
-import type { PageDialogType } from "../../model/browserStates.js";
-import { type AgentRoad } from "./audit.js";
+import type {
+	PageDialogAsk,
+	PageDialogType,
+} from "../../model/browserStates.js";
+import { type AgentOnRoad } from "./audit.js";
 import type { QuestionRow } from "../questions/questions.js";
 import { siteHost } from "../../model/browserAddress.js";
 
 /** A dialog a tab's page opened and that waits for its answer. */
-export interface PageDialog {
+export interface PageDialog extends PageDialogAsk {
 	/** DevHub's id for it, unique in the run. */
 	readonly id: number;
-	readonly type: PageDialogType;
-	/** The page's words (none for `beforeunload` and `resend`). */
-	readonly message: string;
-	/** What a `prompt`'s field holds at first. */
-	readonly defaultText?: string;
-	/** The site that asks: the origin of the frame that opened it, else its address. */
-	readonly site: string;
 	/** The Agent whose page it is, by id (`WorkspaceBrowserImpl.agentOf`); absent: the person's. */
 	readonly agentId?: AgentId;
 }
@@ -57,11 +54,7 @@ export const MAY_LEAVE_WORDS = `${timeLength(MAY_LEAVE_MS)}以内の次の移動
 /** Who answered a dialog, and by which road. */
 export type DialogAnswerer =
 	| { readonly kind: "person" }
-	| {
-			readonly kind: "agent";
-			readonly agentId: AgentId;
-			readonly road: AgentRoad;
-	  };
+	| ({ readonly kind: "agent" } & AgentOnRoad);
 
 /** Electron's `dialogType` as one of DevHub's; an unknown one is an alert (one answer, OK). */
 export function pageDialogType(electronType: unknown): PageDialogType {
@@ -131,6 +124,11 @@ export function dialogRows(
 	}
 }
 
+/** What an Agent is told of a dialog that is not its to answer. */
+export const PERSON_ANSWERS = "答えるのはマスターだけ: ペーンでの答えを待つ";
+/** What an open dialog does to its page. */
+const PAGE_WAITS = "答えるまでページは止まっている。";
+
 /**
  * What an Agent's answer says while the dialog waits (`### Modal state`):
  * what the page asks and how to answer it.
@@ -139,24 +137,28 @@ export function dialogModalLine(dialog: PageDialog): string {
 	const from = `${siteHost(dialog.site)} の${dialogKindWords(dialog.type)}`;
 	// A page the person drives: theirs to answer, and the Agent waits.
 	if (dialog.agentId === undefined)
-		return `- [ダイアログ] ${from}${dialog.message === "" ? "" : `: ${JSON.stringify(dialog.message)}`} — マスターが操作しているページのもので、答えるのはマスターだけ。${dialogBlocks(dialog) ? "答えるまでページは止まっている。" : ""}ペーンでの答えを待つ`;
+		return `- ${DIALOG_MARK} ${from}${dialog.message === "" ? "" : `: ${JSON.stringify(dialog.message)}`} — マスターが操作しているページのもの。${dialogBlocks(dialog) ? PAGE_WAITS : ""}${PERSON_ANSWERS}`;
 	switch (dialog.type) {
 		case "alert":
-			return `- [ダイアログ] ${from}: ${JSON.stringify(dialog.message)} — 答えるまでページは止まっている。'devhub --tell browser handle-dialog --accept' で閉じる`;
+			return `- ${DIALOG_MARK} ${from}: ${JSON.stringify(dialog.message)} — ${PAGE_WAITS}'devhub --tell browser handle-dialog --accept' で閉じる`;
 		case "confirm":
-			return `- [ダイアログ] ${from}: ${JSON.stringify(dialog.message)} — 答えるまでページは止まっている。OK なら 'devhub --tell browser handle-dialog --accept'、キャンセルなら --dismiss`;
+			return `- ${DIALOG_MARK} ${from}: ${JSON.stringify(dialog.message)} — ${PAGE_WAITS}OK なら 'devhub --tell browser handle-dialog --accept'、キャンセルなら --dismiss`;
 		case "prompt":
-			return `- [ダイアログ] ${from}: ${JSON.stringify(dialog.message)} (既定の入力 ${JSON.stringify(dialog.defaultText ?? "")}) — 答えるまでページは止まっている。'devhub --tell browser handle-dialog --accept --prompt-text T' で T を入れて OK (--prompt-text なしなら既定の入力のまま)、キャンセルなら --dismiss`;
+			return `- ${DIALOG_MARK} ${from}: ${JSON.stringify(dialog.message)} (既定の入力 ${JSON.stringify(dialog.defaultText ?? "")}) — ${PAGE_WAITS}'devhub --tell browser handle-dialog --accept --prompt-text T' で T を入れて OK (--prompt-text なしなら既定の入力のまま)、キャンセルなら --dismiss`;
 		case "beforeunload":
-			return `- [ダイアログ] ${from}: ページが離れるのを止めた (入力した内容が失われるかもしれないため)。ページはそのまま。離れてよいなら 'devhub --tell browser handle-dialog --accept' のあと、${timeLength(MAY_LEAVE_MS)}以内に同じ移動をもう一度する (今度は止められない)。とどまるなら --dismiss`;
+			return `- ${DIALOG_MARK} ${from}: ページが離れるのを止めた (入力した内容が失われるかもしれないため)。ページはそのまま。離れてよいなら 'devhub --tell browser handle-dialog --accept' のあと、${timeLength(MAY_LEAVE_MS)}以内に同じ移動をもう一度する (今度は止められない)。とどまるなら --dismiss`;
 		case "resend":
-			return `- [ダイアログ] ${from}: 答えるのはマスターだけ。ペーンでの答えを待つ`;
+			return `- ${DIALOG_MARK} ${from}: ${PERSON_ANSWERS}`;
 	}
 }
 
+/** What a page does while its dialog waits (`dialogBlocks`). */
+export const PAGE_HELD_BY_DIALOG =
+	"ページはダイアログの答えを待って止まっている";
+
 /** Why a command on a page whose dialog waits is refused: the dialog, and how to answer it. */
 export function dialogWaitingRefusal(dialog: PageDialog): string {
-	return `このタブのページはダイアログの答えを待って止まっているため、ほかのコマンドは届かない。先に答える (マスターがペーンで答えてもよい):\n${dialogModalLine(dialog)}`;
+	return `このタブの${PAGE_HELD_BY_DIALOG}ため、ほかのコマンドは届かない。先に答える (マスターがペーンで答えてもよい):\n${dialogModalLine(dialog)}`;
 }
 
 /**

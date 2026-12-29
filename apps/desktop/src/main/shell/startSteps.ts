@@ -3,6 +3,7 @@ export const START_STEPS = {
 	commands: "devhubコマンドの受付",
 	settings: "設定の読み込み",
 	window: "ウインドウの作成",
+	owner: "DevHubの識別情報の読み取り",
 	lastState: "前回の状態の読み込み",
 	screen: "画面の表示",
 	loginEnvironment: "ログインシェルの環境の読み取り",

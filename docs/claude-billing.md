@@ -115,8 +115,8 @@ first rung that holds is the reason everywhere: the switch is off; no key is
 named, or none is left; it is not known yet whether there is a key; the key is
 registered nowhere; it cannot be read; the limit below. Any of them keeps an
 Agent from starting on the API. One already on it is taken off only by those
-that end its use (`takesOff`): a key that cannot be read again just now, and a
-spend still being read, leave it where it is.
+that end its use (`apiLeave`), whatever stands before them: a key that cannot be
+read again just now, and a spend still being read, leave it where it is.
 
 ### The hard monthly limit
 

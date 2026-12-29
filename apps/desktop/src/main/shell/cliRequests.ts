@@ -23,6 +23,7 @@ import { openedTerminalNote } from "../cli/tell/caller.js";
 import {
 	notThePersonsRefusal,
 	type PersonGives,
+	provesPerson,
 } from "../../model/personGives.js";
 import type { DevhubCommands } from "./devhubCommands.js";
 import type { RepositoryStatusWatcher } from "./repositoryStatus.js";
@@ -41,18 +42,21 @@ import {
 } from "../runtime/registry.js";
 import { reconcileRounds } from "../diagnostics/rounds.js";
 import { canonicalise } from "../cli/canonical.js";
-import { workspaceRootFor } from "../cli/resolve.js";
+import { OPEN_THE_FOLDER, workspaceRootFor } from "../cli/resolve.js";
 import { rootsOn, openWorkspaceAt } from "./openNamed.js";
 import { agentProfileId } from "../../model/ids.js";
 import type { ControlRequest } from "../cli/protocol.js";
 import type {
 	ToolchainConnection,
+	AskingCommand,
 	ControlHandlers,
 } from "../cli/controlServer.js";
+import { STARTS_AN_AGENT } from "../cli/tell/verbs/agentStart.js";
+import type { Panes } from "./panes.js";
 import { toolchainTargetFor, runToolchain } from "../cli/toolchainRun.js";
 import { electron } from "../electron.js";
 import { clipboardText, putClipboardText } from "./clipboardText.js";
-import { SETTINGS_SECTION_NAMES } from "../../model/settingsSections.js";
+import { settingsPath } from "../../model/menuPath.js";
 import { isThisMachine } from "../../model/machineId.js";
 
 /**
@@ -83,6 +87,8 @@ export interface CliRequestsPorts {
 	readonly askedAgents: () => Pick<AskedAgents, "ask">;
 	/** Who runs a `devhub`, and what an Agent's start is asked of (`tell/cliTell.ts`). */
 	readonly cliTell: () => Pick<CliTell, "caller" | "run">;
+	/** The wait for a Workspace's panes (`panesWait.ts`). */
+	readonly panes: () => Pick<Panes, "free">;
 	/** The `devhub` command each machine's terminals are given. */
 	readonly commands: DevhubCommands;
 	readonly repositoryStatus: () => RepositoryStatusWatcher;
@@ -135,7 +141,7 @@ export class CliRequests
 			const row = TERMINAL.keys.remote_clipboard_read.row.label;
 			throw new Refusal(
 				"ホストから DevHub のあるマシンのクリップボードを読むのはオフです ([terminal] remote_clipboard_read = false)",
-				`${row}はオフです。使うには、設定ウインドウの「${SETTINGS_SECTION_NAMES.Terminal}」の「${row}」をオンにしてください。`,
+				`${row}はオフです。使うには、${settingsPath("Terminal", row)} をオンにしてください。`,
 			);
 		}
 		return clipboardText();
@@ -150,10 +156,10 @@ export class CliRequests
 	 * of printing a blank line.
 	 */
 	version(): Promise<string> {
-		const { version, commit } = devhubProduct();
+		const { commit } = devhubProduct();
 		return Promise.resolve(
 			[
-				`DevHub ${version ?? electron.app.getVersion()}`,
+				`DevHub ${electron.app.getVersion()}`,
 				commit ??
 					"コミットなし: この DevHub はソースのチェックアウトからビルドしました",
 			].join("\n"),
@@ -164,7 +170,7 @@ export class CliRequests
 	 * `devhub --metrics`.
 	 *
 	 * The reading is taken here because this is the only object that has both
-	 * halves of it: Electron's per-process CPU, which names a workbench
+	 * halves of it: Electron's per-process CPU, which names a page's
 	 * renderer nothing but "renderer", and the model's idea of which workspace
 	 * each view is showing. A reading assembled anywhere else would have to
 	 * guess at one of the two.
@@ -239,14 +245,14 @@ export class CliRequests
 	async addAgent(
 		request: Extract<ControlRequest, { kind: "add-agent" }>,
 		machine: MachineId,
-		gone: AbortSignal,
+		asker: AskingCommand,
 		connection: Socket | undefined,
 	): Promise<string> {
 		const { profileId, args, cwd } = request;
 		const caller = await this.#ports.cliTell().caller({
 			origin: request.origin,
 			machine,
-			gone,
+			asker,
 			connection,
 		});
 		const byAgent = caller.agentId !== undefined;
@@ -254,7 +260,7 @@ export class CliRequests
 			throw new Refusal(
 				`エージェントは、始めるエージェントの CLI に引数を渡せません。何も始めていません。引数なしで始めてください: ${agentNewLine(profileId)} (モデルは --model <m> で選べます)。ほかの引数が要るなら、マスターに頼んでください。${openedTerminalNote(caller)}`,
 			);
-		if (args.length > 0 && caller.proof?.kind !== "terminal")
+		if (args.length > 0 && !provesPerson(caller.proof))
 			throw new Refusal(notThePersonsRefusal(GIVES_ARGUMENTS, caller.proof));
 		// The profile is checked here rather than left to the resolver, because
 		// a name that is not in the config is a typo on a command line, not an
@@ -273,10 +279,10 @@ export class CliRequests
 		);
 		if (root === undefined) {
 			throw new Refusal(
-				`${here.path} は開いている DevHub のワークスペースの中にありません。エージェントにはワークスペースが要るので、先に 'devhub <folder>' でフォルダを開いてください。`,
+				`${here.path} は開いている DevHub のワークスペースの中にありません。エージェントにはワークスペースが要るので、${OPEN_THE_FOLDER}`,
 			);
 		}
-		const workspace = openWorkspaceAt(this.#ports.model(), root, machine);
+		const workspace = openWorkspaceAt(this.#ports.model(), { machine, root });
 		if (byAgent) {
 			try {
 				const answer = await this.#ports.cliTell().run(
@@ -296,14 +302,20 @@ export class CliRequests
 				);
 			}
 		}
-		const agent = await this.#ports.askedAgents().ask({
-			workspaceId: workspace.id,
-			profileId: agentProfileId(profileId),
-			extraArgs: args,
-			// `devhub agent` has no modifier to hold, so it gets the plain
-			// arrangement: the Agent, on its own, which is what the person who
-			// typed the command asked to see.
-		});
+		await this.#ports.panes().free(workspace.id, STARTS_AN_AGENT, asker);
+		const agent = await this.#ports.askedAgents().ask(
+			{
+				workspaceId: workspace.id,
+				profileId: agentProfileId(profileId),
+				extraArgs: args,
+				// `devhub agent` has no modifier to hold, so it gets the plain
+				// arrangement: the Agent, on its own, which is what the person who
+				// typed the command asked to see.
+			},
+			undefined,
+			undefined,
+			asker.held,
+		);
 		// Asking for an Agent selects it, so there is nothing left for this to
 		// choose; how it starts is said in its pane.
 		this.#ports.bringToFront();
@@ -329,7 +341,7 @@ export class CliRequests
 			here.path,
 			rootsOn(this.#ports.model(), machine),
 			(root) =>
-				toolchainFor(openWorkspaceAt(this.#ports.model(), root, machine)),
+				toolchainFor(openWorkspaceAt(this.#ports.model(), { machine, root })),
 		);
 		return runToolchain(request, target, connection, () => {
 			const { port1, port2 } = new electron.MessageChannelMain();

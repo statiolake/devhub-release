@@ -55,13 +55,9 @@ import {
   targetSpans,
 } from "../targets";
 import { addToNumber } from "../text";
-import { isEmptyRange } from "../types";
+import { isEmptyRange, type Range } from "../types";
 import { joinLines, type JoinRequest } from "./join";
 import { numberFormats } from "./increment";
-
-// ---- the lines of a target -------------------------------------------------------
-
-/** The text selected on one line: columns are 1-based, the end exclusive. */
 
 // ---- J gJ --------------------------------------------------------------------------
 
@@ -72,11 +68,11 @@ function joinOperator(id: string, key: string, spaces: boolean) {
     modes: ["visual"],
     run(ctx, targets) {
       const requests: JoinRequest[] = targets.map((target) => {
-        const [first, last] = linesOf(target);
+        const { start, end } = linesOf(target);
         return {
           cursor: target.cursor,
-          line: first,
-          count: last - first + 1,
+          line: start,
+          count: end - start + 1,
           clamp: false,
         };
       });
@@ -110,6 +106,12 @@ export const visualUppercase = defineAlias({
 
 // ---- p P ---------------------------------------------------------------------------
 
+/** The ranges of text in `target`, none of whole lines. */
+function rangesOf(target: OperatorTarget): readonly Range[] {
+  if (target.type === "line") return [];
+  return target.type === "block" ? target.ranges : [target.range];
+}
+
 /** Replace `target` with `lines` (`count` times); the cursor goes where a put leaves it. */
 function replaceTarget(
   ctx: ChangeContext,
@@ -118,18 +120,20 @@ function replaceTarget(
   lines: readonly string[],
   count: number,
   before: boolean,
+  taken: Range[],
 ): void {
   if (put === "block" && target.type !== "line") {
-    const ranges = target.type === "block" ? target.ranges : [target.range];
+    const ranges = rangesOf(target);
     const at = startOf(target);
-    putBlock(ctx, target.cursor, at, lines, count, { before: true }, ranges);
+    const kind = { before: true };
+    putBlock(ctx, target.cursor, at, lines, count, kind, taken, ranges);
     return;
   }
   if (target.type === "block") {
     if (put === "line") {
       for (const range of target.ranges) ctx.edit(range, "");
       const at = {
-        lineNumber: before ? target.startLine : target.endLine,
+        lineNumber: before ? target.lines.start : target.lines.end,
         column: 1,
       };
       putLines(ctx, target.cursor, at, lines, count, { before });
@@ -148,10 +152,7 @@ function replaceTarget(
     .flat()
     .join("\n");
   if (target.type === "line") {
-    const edit = ctx.edit(
-      wholeLines(ctx.buffer, target.startLine, target.endLine),
-      body,
-    );
+    const edit = ctx.edit(wholeLines(ctx.buffer, target.lines), body);
     ctx.placeCursor(target.cursor, toLineOf(edit));
     return;
   }
@@ -177,6 +178,7 @@ function visualPut(id: string, key: string, keepRegister: boolean) {
       if (!keepRegister) {
         ctx.registers.delete(undefined, targetsValue(ctx.buffer, targets));
       }
+      const taken = targets.flatMap(rangesOf);
       targets.forEach((target, i) => {
         replaceTarget(
           ctx,
@@ -185,6 +187,7 @@ function visualPut(id: string, key: string, keepRegister: boolean) {
           each[i].values[0],
           count,
           keepRegister,
+          taken,
         );
       });
     },
@@ -256,7 +259,7 @@ function visualAdd(
         let found = 0;
         for (const seg of targetSpans(ctx, target)) {
           const text = ctx.buffer
-            .getLineContent(seg.line)
+            .getLineContent(seg.startLineNumber)
             .slice(seg.startColumn - 1, seg.endColumn - 1);
           const edit = addToNumber(
             text,
@@ -269,7 +272,7 @@ function visualAdd(
           changed = true;
           ctx.edit(
             rangeInLine(
-              seg.line,
+              seg.startLineNumber,
               seg.startColumn + edit.start,
               seg.startColumn + edit.end,
             ),

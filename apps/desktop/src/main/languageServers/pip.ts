@@ -169,7 +169,7 @@ export async function pipInstall(
 		if (missing !== undefined) {
 			const said = missing.replace(/^ERROR:\s*/u, "").trim();
 			throw cannotInstall(
-				`pip found no wheel for ${place.os}_${place.arch}${place.libc === undefined ? "" : `_${place.libc}`} (${said}). DevHub installs wheels only: a source build would run the package's own build here${platform.length === 0 ? "" : ", for this machine and not the place"}`,
+				`pip found no wheel for ${placeTargetName(place)} (${said}). DevHub installs wheels only: a source build would run the package's own build here${platform.length === 0 ? "" : ", for this machine and not the place"}`,
 				`${placeTargetName(place)} 向けの wheel が見つかりませんでした（pip: ${said}）。DevHub は wheel だけをインストールし、ソースからはビルドしません。`,
 			);
 		}
@@ -228,12 +228,7 @@ _site = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _site)
 site.addsitedir(_site)
 `;
-
-/** A bin of a pypi package: the file to run, and whether DevHub's Python runs it. */
-export interface PythonBin {
-	readonly path: string;
-	readonly python: boolean;
-}
+import type { PackageBin } from "./packages.js";
 
 /**
  * `pypi:<script>` or `pyvenv:<module>` in `directory` (`site/` holding
@@ -246,12 +241,12 @@ export function pythonBin(
 	name: string,
 	kind: "pypi" | "pyvenv",
 	target: string,
-): PythonBin {
+): PackageBin {
 	const launcher = `devhub-bin/${name}.py`;
-	const write = (body: string): PythonBin => {
+	const write = (body: string): PackageBin => {
 		mkdirSync(join(directory, "devhub-bin"), { recursive: true });
 		writeFileSync(join(directory, launcher), `${LAUNCHER_HEAD}${body}`);
-		return { path: launcher, python: true };
+		return { path: launcher, node: false, python: true };
 	};
 	if (kind === "pyvenv") {
 		if (!/^[\w.]+$/u.test(target))
@@ -281,7 +276,7 @@ export function pythonBin(
 			`${packageName} の実行ファイル ${name} が指すスクリプト ${target} は、インストールしたものの中にありません。`,
 		);
 	const head = readFileSync(placed).subarray(0, 2).toString("latin1");
-	if (head !== "#!") return { path: `site/bin/${target}`, python: false };
+	if (head !== "#!") return { path: `site/bin/${target}`, node: false };
 	return write(
 		`import runpy\nsys.argv[0] = ${JSON.stringify(target)}\nrunpy.run_path(os.path.join(_site, "bin", ${JSON.stringify(target)}), run_name="__main__")\n`,
 	);

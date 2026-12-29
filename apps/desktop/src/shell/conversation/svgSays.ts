@@ -4,17 +4,14 @@
  * picture that says less is drawn at is its drawer's.
  */
 
-export interface SvgSize {
-  readonly width: number;
-  readonly height: number;
-}
+import { type Size, hasNoArea } from "../../model/geometry";
 
 export interface SvgSays {
   /** In pixels; a side it leaves out is of its shape, where it says the other and its shape. */
   readonly width: number | undefined;
   readonly height: number | undefined;
   /** Its `viewBox`: its shape. */
-  readonly box: SvgSize | undefined;
+  readonly box: Size | undefined;
 }
 
 /** `attribute`: the root's own, by name. */
@@ -46,12 +43,12 @@ function length(value: string | null | undefined): number | undefined {
   return number > 0 ? number : undefined;
 }
 
-function boxOf(value: string | null | undefined): SvgSize | undefined {
+function boxOf(value: string | null | undefined): Size | undefined {
   const parts = value
     ?.trim()
     .split(/[\s,]+/u)
     .map(Number);
   if (parts?.length !== 4 || !parts.every(Number.isFinite)) return undefined;
   const [, , width, height] = parts as [number, number, number, number];
-  return width > 0 && height > 0 ? { width, height } : undefined;
+  return hasNoArea({ width, height }) ? undefined : { width, height };
 }

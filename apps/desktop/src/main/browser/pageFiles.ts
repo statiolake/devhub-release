@@ -4,6 +4,8 @@
  * download goes and whether it may, and which files a page is sent.
  */
 
+import { siteHost } from "../../model/browserAddress.js";
+import type { BrowserHostPorts } from "./browserHost.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import type { DownloadEnd } from "../../model/browserStates.js";
 import { keeps } from "../../model/browserContainer.js";
@@ -12,48 +14,43 @@ import { basename } from "node:path";
 import { DOWNLOAD_PERMISSION } from "../../model/sitePermissions.js";
 import { AGENT_DOWNLOADS } from "../../model/browserFiles.js";
 import { isWithin } from "../../model/pathWithin.js";
-import { grantLabel, type AgentGrant } from "../../model/grants.js";
+import { grantLabel } from "../../model/grants.js";
 import { Refusal } from "../../model/refusal.js";
 import { electron } from "../electron.js";
 import {
 	ASK_TIMEOUT_MS,
 	type Questions,
 	wordOf,
+	ASKED_FOR,
 } from "../questions/questions.js";
 import { prepareDevhubFolder } from "../shell/devhubFolder.js";
-import type { BoardNotice } from "../shell/noticeBoard.js";
 import { openWithSystem } from "../shell/systemHandoff.js";
 import { NotTheAgentsTurn } from "./control.js";
 import { downloadNotice } from "./downloadNotice.js";
-import { pageFile, type PageFile } from "./pageFile.js";
-import type { PageQuestions } from "./pageQuestions.js";
+import { pageFile, type PageFile, SENT_NOTHING } from "./pageFile.js";
+import type { PageQuestions, PageQuestionsPorts } from "./pageQuestions.js";
 import { downloadSite, type DownloadHooks, downloadName } from "./session.js";
 import type { BrowserFileChooser, BrowserTab } from "./types.js";
-import type { FileApproval, PlacedTab } from "./workspaceBrowser.js";
+import type { FileApproval } from "./workspaceBrowser.js";
 import { chosenInDialog } from "../openDialog.js";
 import { shownSite } from "./pageDialogs.js";
+import type { BrowserAgents } from "./browserAgents.js";
+import type { BrowserFile } from "./browserFile.js";
 
-const SENT_NOTHING = "何も送っていない。";
-
-export interface PageFilesPorts {
+export interface PageFilesPorts
+	extends Pick<
+			BrowserHostPorts,
+			"workspaceFolder" | "agentName" | "say" | "unsay" | "failed"
+		>,
+		Pick<PageQuestionsPorts, "tabOf" | "showFront"> {
 	readonly questions: Pick<Questions, "put">;
-	/** A page's tab, and the browser it is in. */
-	tabOf(contents: Electron.WebContents): PlacedTab | undefined;
-	/** A Workspace's folder on this machine; undefined for one on a host. */
-	workspaceFolder(workspaceId: WorkspaceId): string | undefined;
-	agentName(agentId: AgentId): string;
 	/** What an Agent may do, as the person said (`BrowserAgents.grants`). */
-	grants(agentId: AgentId): readonly AgentGrant[];
+	readonly grants: BrowserAgents["grants"];
 	readonly askPermission: PageQuestions["askPermission"];
 	/** What the person said for good of a site of the kept profile. */
-	permission(site: string, permission: string): boolean | undefined;
+	readonly permission: BrowserFile["permission"];
 	/** The window a dialog of DevHub's opens over. */
 	window(): Electron.BrowserWindow | undefined;
-	showFront(workspaceId: WorkspaceId, focus: boolean): void;
-	/** Something in the notification center: a fact, with `key`, until `unsay`. */
-	say(notice: BoardNotice): void;
-	unsay(key: string): void;
-	failed(error: unknown, doing?: string): void;
 }
 
 export class PageFiles {
@@ -188,7 +185,7 @@ export class PageFiles {
 		if (found === undefined) {
 			// No pane to ask in: not the person's no, and said as what it is.
 			const failure = new Refusal(
-				`${item.getFilename() || "ファイル"} のダウンロードは、ブラウザのタブではないページから始まったため、許可を聞けず取り消しました。`,
+				`${downloadName(item)} のダウンロードは、ブラウザのタブではないページから始まったため、許可を聞けず取り消しました。`,
 			);
 			this.ports.failed(failure, "ダウンロード");
 			throw failure;
@@ -224,8 +221,9 @@ export class PageFiles {
 		const key = `browser-download-asked:${String(id)}`;
 		this.ports.say({
 			key,
+			kind: "browser-download-asked",
 			level: "info",
-			summary: `${site === undefined ? "ページ" : new URL(site).host} からのダウンロードが、あなたの許可を待っています。`,
+			summary: `${site === undefined ? "ページ" : siteHost(site)} からのダウンロードが、あなたの許可を待っています。`,
 			detail:
 				"エージェントの操作で始まったダウンロードです。ブラウザのペーンに出ている質問に答えてください。",
 			actions: [
@@ -284,7 +282,7 @@ export class PageFiles {
 		const { answer: answered } = this.ports.questions.put({
 			who: request.agent.label,
 			workspaceId,
-			about: "ブラウザ",
+			about: ASKED_FOR.browser,
 			what: `send ${String(request.paths.length)} file(s) to ${site}`,
 			title: "ファイルの送信",
 			question: `${request.agent.label} が ${site} に次のファイルを送ろうとしています。\n${files.map(withName).join("\n")}`,

@@ -38,6 +38,7 @@ export class SessionUsage {
 	answered(line: Extract<ClaudeLine, { type: "assistant" }>): void {
 		if (
 			line.cache !== undefined &&
+			line.used !== undefined &&
 			line.model !== SYNTHETIC_MODEL &&
 			line.messageId !== this.promptCacheMessage
 		) {
@@ -45,7 +46,8 @@ export class SessionUsage {
 			// Code's own `prompt_cache` leaves subagents out too.
 			this.promptCacheMessage = line.messageId;
 			const promptCache = this.promptCache.record(
-				line.cache,
+				line.used.counts,
+				line.cache.ttlSaid,
 				line.timestamp ?? Date.now(),
 			);
 			this.writer.usage({ promptCache });
@@ -91,9 +93,7 @@ export class SessionUsage {
 	ofTurn(line: Extract<ClaudeLine, { type: "result" }>): Usage {
 		return {
 			...NO_USAGE,
-			inputTokens: line.usage?.inputTokens,
-			outputTokens: line.usage?.outputTokens,
-			cachedInputTokens: line.usage?.cacheReadTokens,
+			...line.usage,
 			costUsd: line.costUsd,
 			rateLimits: this.writer.current.usage?.rateLimits,
 			contextTokens: this.writer.current.usage?.contextTokens,

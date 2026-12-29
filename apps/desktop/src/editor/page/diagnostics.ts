@@ -6,8 +6,14 @@
  * markers in the theme's roles; the status bar counts them (`statusCounts`).
  */
 
-import { sortDiagnostics, type Diagnostic } from "../../model/languageRequests";
-import type { StatusBar } from "./frames";
+import {
+  SEVERITIES,
+  SEVERITY_WORDS,
+  sortDiagnostics,
+  type Diagnostic,
+} from "../../model/languageRequests";
+import type { StatusBarFacts } from "./frames";
+import { countedWords } from "../../model/amounts";
 
 /** The sources that are not language servers: an extension's, by source name and file. */
 export class ExtensionDiagnostics {
@@ -70,33 +76,23 @@ export class ExtensionDiagnostics {
   }
 }
 
-const plural = (n: number, one: string): string =>
-  `${String(n)} ${one}${n === 1 ? "" : "s"}`;
-
 /** The status bar's item (an error icon and 2, a warning icon and 1); none without an error or a warning. */
 export function statusCounts(
   list: readonly Diagnostic[],
-): Pick<StatusBar, "diagnostics"> {
+): Pick<StatusBarFacts, "diagnostics"> {
   const count = (s: Diagnostic["severity"]) =>
     list.filter((d) => d.severity === s).length;
   const errors = count("error");
   const warnings = count("warning");
   if (errors + warnings === 0) return {};
-  const parts = [
-    ...(errors > 0 ? [plural(errors, "error")] : []),
-    ...(warnings > 0 ? [plural(warnings, "warning")] : []),
-  ];
-  const infos = count("info");
-  const hints = count("hint");
-  const rest = [
-    ...(infos > 0 ? [plural(infos, "information")] : []),
-    ...(hints > 0 ? [plural(hints, "hint")] : []),
-  ];
+  const said = SEVERITIES.flatMap((one) =>
+    count(one) === 0 ? [] : [countedWords(SEVERITY_WORDS[one], count(one))],
+  );
   return {
     diagnostics: {
       errors,
       warnings,
-      detail: [...parts, ...rest].join(", "),
+      detail: said.join("、"),
     },
   };
 }

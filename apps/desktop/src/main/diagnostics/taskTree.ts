@@ -45,7 +45,13 @@
  * `ps`, the server's client, `vm_stat`).
  */
 
-import { isTerminalOf } from "../pty/ptyServer.js";
+import { TASK_MANAGER } from "../../model/windowTitles.js";
+import {
+	isTerminalOf,
+	type PtyInfo,
+	type PtyProcesses,
+	isTerminal,
+} from "../pty/ptyServer.js";
 import { HELPERS } from "../process/helpers.js";
 import type { WorkspaceWire, AgentWire } from "../../ipc/appShell.js";
 import type {
@@ -57,7 +63,6 @@ import type {
 	TaskSnapshotWire,
 } from "../../ipc/taskManager.js";
 import { formatBytes } from "../../model/amounts.js";
-import type { PtyInfo, PtyProcesses } from "../pty/ptyServer.js";
 import { HOST_NAME, STREAM_NAME } from "../agent/conversation/hostScript.js";
 import {
 	childrenByParent,
@@ -93,8 +98,10 @@ export interface DevHubPage {
 	readonly name: string;
 }
 
-export interface TaskTreeInput {
-	readonly takenAt: number;
+/** `memoryMetric`: where `memory` came from; `rss` when it is absent. */
+export interface TaskTreeInput
+	extends Pick<TaskSnapshotWire, "takenAt">,
+		Partial<Pick<TaskSnapshotWire, "memoryMetric">> {
 	readonly processes: readonly ProcessRow[];
 	readonly electron: readonly ElectronProcess[];
 	/** DevHub's own pages, by renderer pid: the Sidebar, Settings, … */
@@ -105,8 +112,6 @@ export interface TaskTreeInput {
 	readonly pty: PtyProcesses;
 	/** Each process's footprint and in-RAM memory, where they were read. */
 	readonly memory?: ReadonlyMap<number, ProcessMemory>;
-	/** Where `memory` came from; `rss` when it is absent. */
-	readonly memoryMetric?: MemoryMetricWire;
 	/** Processes this reading started itself, which are not DevHub's cost. */
 	readonly ignore?: ReadonlySet<number>;
 }
@@ -190,7 +195,10 @@ export function buildTaskTree(input: TaskTreeInput): TaskReading<TaskTree> {
 
 	/** Pids no row may offer to end: DevHub's own core processes. */
 	const core = new Set<number>([...electron.keys(), ...pty.clients, ...server]);
-	const anchors = new Set<number>([...core, ...pty.ptys.map((one) => one.pid)]);
+	const anchors = new Set<number>([
+		...core,
+		...pty.ptys.flatMap((one) => one.pid ?? []),
+	]);
 
 	const memoryOf = (row: ProcessRow): ProcessMemory =>
 		input.memory?.get(row.pid) ?? {
@@ -201,7 +209,9 @@ export function buildTaskTree(input: TaskTreeInput): TaskReading<TaskTree> {
 	const endable = new Map<number, RunningProcess>();
 	const processRow = (
 		pid: number,
-		options: { label?: string; detail?: string; descendants: boolean },
+		options: Partial<Pick<TaskRowWire, "label" | "detail">> & {
+			descendants: boolean;
+		},
 	): TaskRowWire | undefined => {
 		const row = byPid.get(pid);
 		if (!row || claimed.has(pid)) return undefined;
@@ -238,7 +248,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskReading<TaskTree> {
 	};
 	const rowsOf = (
 		pids: Iterable<number>,
-		options: { label?: string; detail?: string } = {},
+		options: Partial<Pick<TaskRowWire, "label" | "detail">> = {},
 	): TaskRowWire[] =>
 		[...pids].flatMap((pid) => {
 			const node = processRow(pid, { ...options, descendants: true });
@@ -247,9 +257,11 @@ export function buildTaskTree(input: TaskTreeInput): TaskReading<TaskTree> {
 
 	const ptyRows = (ptys: readonly PtyInfo[]): TaskRowWire[] =>
 		ptys.flatMap((one) =>
-			rowsOf([one.pid], {
-				detail: one.id,
-			}),
+			one.pid === undefined
+				? []
+				: rowsOf([one.pid], {
+						detail: one.id,
+					}),
 		);
 
 	// A GUI Agent's journal is followed by a shell main starts
@@ -298,9 +310,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskReading<TaskTree> {
 		}
 		for (const agent of workspace.agents) {
 			const agentChildren = ptyRows(
-				pty.ptys.filter(
-					(one) => one.kind !== "terminal" && one.id === agent.id,
-				),
+				pty.ptys.filter((one) => !isTerminal(one) && one.id === agent.id),
 			);
 			agentChildren.push(...journalStreamRows(agentChildren));
 
@@ -332,11 +342,8 @@ export function buildTaskTree(input: TaskTreeInput): TaskReading<TaskTree> {
 	// one whose Workspace or Agent has gone.
 	const serverChildren = [
 		...rowsOf(server, { label: "PTY サーバー（tmux）" }),
-		...ptyRows(pty.ptys.filter((one) => !claimed.has(one.pid))),
-		...rowsOf(
-			pty.clients.filter((pid) => !claimed.has(pid)),
-			{ label: "PTY サーバーのクライアント" },
-		),
+		...ptyRows(pty.ptys),
+		...rowsOf(pty.clients, { label: "PTY サーバーのクライアント" }),
 	];
 
 	// DevHub itself: Electron's processes, without what they started.
@@ -405,7 +412,7 @@ export function taskSnapshotText(snapshot: TaskSnapshotWire): string {
 	const { system, total } = snapshot;
 	const parts = system.breakdown;
 	const lines = [
-		`DevHub Task Manager — ${new Date(snapshot.takenAt).toISOString()}`,
+		`DevHub ${TASK_MANAGER} — ${new Date(snapshot.takenAt).toISOString()}`,
 		`System memory: ${formatBytes(system.usedBytes)} used of ${formatBytes(system.totalBytes)} · pressure ${system.pressure} (${system.pressureSource}) · swap ${formatBytes(system.swapUsedBytes)} used of ${formatBytes(system.swapTotalBytes)}`,
 		`  app ${formatBytes(parts.appBytes)} · wired ${formatBytes(parts.wiredBytes)} · compressed ${formatBytes(parts.compressedBytes)} (storing ${formatBytes(parts.compressorStoredBytes)}) · cached files ${formatBytes(parts.cachedBytes)} · free ${formatBytes(parts.freeBytes)}`,
 		`DevHub: ${formatBytes(total.memoryBytes)} footprint, ${formatBytes(total.residentBytes)} in RAM · ${total.cpuPercent.toFixed(1)}% CPU · ${String(total.processCount)} processes`,

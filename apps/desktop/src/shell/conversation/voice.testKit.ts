@@ -6,6 +6,7 @@
 import { act } from "@testing-library/react";
 import { vi } from "vitest";
 import type { VoiceApi } from "../../ipc/voice";
+import { everyCanvas } from "../grid/canvas.testKit";
 
 interface FakeProcessor {
   onaudioprocess: ((event: unknown) => void) | null;
@@ -81,7 +82,7 @@ export function installAudio() {
   }
   vi.stubGlobal("AudioContext", FakeAudioContext);
   // jsdom draws nothing; the waveform's own tests stand in a context.
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  everyCanvas(null);
 }
 
 /** One chunk from the microphone, as the audio thread would hand it over. */

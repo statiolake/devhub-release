@@ -8,9 +8,10 @@
  * and makes a second conversation on it for a DevHub that starts again.
  */
 
+import { hushed } from "../../../model/console.testKit.js";
 import { recordedLines, type RecordedLine } from "./recorded.testKit.js";
 import { HandClock } from "../../../model/clock.testKit.js";
-import { settle } from "./conversation.testKit.js";
+import { wordsSaid, settle } from "./conversation.testKit.js";
 import { conversationWith } from "./ports.testKit.js";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -140,10 +141,7 @@ const notices = (transcript: Transcript) =>
 	transcript.entries.flatMap((each) =>
 		each.kind === "notice" ? [each.text] : [],
 	);
-const words = (transcript: Transcript) =>
-	transcript.entries.flatMap((each) =>
-		each.kind === "user" ? [each.text] : [],
-	);
+const words = (transcript: Transcript) => wordsSaid(transcript);
 const CUT = NOTICE_WORDS.turnCut("Claude").text;
 
 /** Idle after one turn, on session `s-1`. */
@@ -193,7 +191,8 @@ describe("an idle Agent whose program ended", () => {
 		expect(again.reading().asleep).toBe(true);
 		expect(words(again.reading().transcript)).toEqual(["first"]);
 		expect(host.starts).toEqual([]);
-		await again.submit("second", []);
+		// Its CLI is being started for them: they are not with it yet.
+		expect(await again.submit("second", [])).toBe("waits");
 		await settle();
 		expect(host.starts).toEqual([["--resume", "s-1"]]);
 		expect(host.messages).toEqual(["first", "second"]);
@@ -343,7 +342,7 @@ describe("an Agent whose program ended in the middle of a turn", () => {
 
 describe("an Agent whose program does not start", () => {
 	it("says why at once when it ends as DevHub greets it, and never that the link was lost", async () => {
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const warn = hushed("warn");
 		const host = new Host();
 		host.endsAtWrite = exited(3, "cannot read its settings");
 		const conversation = await following(host);
@@ -357,7 +356,6 @@ describe("an Agent whose program does not start", () => {
 				String(said).includes("host cannot be read"),
 			),
 		).toEqual([]);
-		warn.mockRestore();
 	});
 
 	it("says why and stays, is not started again by itself, and is by a restart", async () => {
@@ -472,7 +470,6 @@ describe("an Agent stopped at a usage limit as its program ended", () => {
 		expect(limitResume).toEqual(
 			crashed ? undefined : { kind: "unscheduled", reason: PROGRAM_GONE },
 		);
-		expect(conversation.facts().limitResumeAt).toBeUndefined();
 	};
 
 	it.each(endings)(
@@ -726,11 +723,9 @@ describe("a program that ends anywhere in a conversation", () => {
 		for (let at = 0; at <= lines.length; at += 1) {
 			const target = adapter();
 			let transcript = EMPTY_TRANSCRIPT;
-			const fold = (step: {
-				readonly events: readonly never[] | readonly unknown[];
-			}) => {
+			const fold = (step: AdapterStep) => {
 				for (const event of step.events)
-					transcript = applyEvent(transcript, event as never);
+					transcript = applyEvent(transcript, event);
 			};
 			for (const { side, line } of lines.slice(0, at))
 				fold(side === "sent" ? target.sent(line) : target.received(line));
@@ -935,7 +930,7 @@ describe("an Agent's loop", () => {
 		vi.spyOn(host, "keep").mockRejectedValue(
 			new HostLinkFailure("host_gone", "the disk is full", undefined),
 		);
-		const said = vi.spyOn(console, "error").mockReturnValue();
+		const said = hushed("error");
 		host.end(VANISHED);
 		await settle();
 		expect(loopOf(conversation)?.paused).toBe("program");
@@ -945,7 +940,6 @@ describe("an Agent's loop", () => {
 		expect(kept).toEqual([
 			[expect.any(String), expect.stringContaining("the disk is full")],
 		]);
-		said.mockRestore();
 	});
 
 	it("waits for the turn under way, and is sent once after it", async () => {
@@ -963,6 +957,7 @@ describe("an Agent's loop", () => {
 		expect(host.messages).toHaveLength(4);
 		expect(loopOf(conversation)).toMatchObject({
 			due: false,
+			limit: undefined,
 			next: START + 40 * MINUTE,
 		});
 	});

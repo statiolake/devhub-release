@@ -52,6 +52,14 @@ describe("gq and gw", () => {
       .is("|a b c");
   });
 
+  it("cursors on the same lines format them once, gw each cursor on its text", () => {
+    const options = { "editor.text_width": 20 };
+    vim("a‖a\nb|b\n\nc|c\ndd", { options })
+      .keys("gwip")
+      .is("a‖a b|b\n\nc|c dd");
+    vim("a‖a b|b\ncc", { options }).keys("gqip").is("|aa bb cc");
+  });
+
   it("gq repeats with .", () => {
     vim("|a\nb\n\nc\nd", { options: { "editor.text_width": 20 } })
       .keys("gqipjj.")
@@ -131,4 +139,8 @@ describe("gq and 'formatoptions'", () => {
       .keys("gqip")
       .is("1. aaa bbb\n   ccc\n|2. ddd");
   });
+});
+
+it("gw back from the line after the lines it formats", () => {
+  vim("a b\nc d\n|\nx").keys("gw{").is("a b c d\n|\nx");
 });

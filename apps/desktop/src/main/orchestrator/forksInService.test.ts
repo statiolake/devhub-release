@@ -1,5 +1,5 @@
 import { HandClock } from "../../model/clock.testKit.js";
-import { escalationsShown } from "./boardWire.testKit.js";
+import { escalationsShown, taskWireOf } from "./boardWire.testKit.js";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { bothRead } from "../../model/refusal.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
@@ -22,7 +22,31 @@ import type { OwnFailure } from "./ownFailures.js";
 import { isDraft, type Escalation } from "../../model/escalations.js";
 import { troubleOpen } from "../../model/troubles.js";
 import { ORCH, tick } from "./forks.testKit.js";
-import { withoutMemory } from "./orchestratorWorld.testKit.js";
+import {
+	WORKER,
+	withoutMemory,
+	aRaise,
+	taskWithMember,
+	agentIn,
+	aWorldAgent,
+	closeIn,
+	theOrchestrator,
+} from "./orchestratorWorld.testKit.js";
+
+/** A question shown to the person that a "はい" settles: the leader's, or `agent`'s. */
+const asksLeave = (
+	run: { readonly service: OrchestratorService },
+	task: TaskId,
+	agent?: AgentId,
+) =>
+	raiseShown(
+		run.service,
+		aRaise(task, {
+			recommendation: { text: "承認する", reversible: true },
+			title: "本番DB",
+			...(agent === undefined ? {} : { agentId: agent }),
+		}),
+	);
 
 /**
  * An escalation raised and shown: a draft first, shown at the next pass
@@ -45,7 +69,6 @@ const LEADER_WORDS_HEAD = INJECTED_TEXTS.answered_words.text.replace(
 	/[.*+?^${}()|[\]\\]/gu,
 	"\\$&",
 );
-const WORKER = anAgentId("a1b2c3d4-0000-4000-8000-000000000000");
 
 describe("the service with forks", () => {
 	function world(
@@ -72,16 +95,7 @@ describe("the service with forks", () => {
 		const started: { label: string; text: string }[] = [];
 		/** DevHub's own failures on the アプリ内通知, by key. */
 		const notices = new Map<string, OwnFailure>();
-		const agents: AgentSaid[] = [
-			{
-				id: ORCH,
-				name: "orchestrator",
-				workspaceId: aWorkspaceId("w"),
-				status: "idle",
-				close: "idle",
-				presentation: "gui",
-			},
-		];
+		const agents: AgentSaid[] = [theOrchestrator()];
 		const store = TaskStore.inMemory();
 		const service = serviceWith(clock, {
 			store,
@@ -97,7 +111,7 @@ describe("the service with forks", () => {
 				event_prompt: "{EVENT}",
 				fork_deliveries: options.forkDeliveries ?? true,
 			}),
-			deliver: (agent, text) => {
+			deliver: (agent, { text }) => {
 				sent.push(text);
 				to.push([agent, text]);
 				return { kind: "written", written: 0 };
@@ -117,7 +131,7 @@ describe("the service with forks", () => {
 									{
 										profile: "claude-max",
 										unusable: {
-											provider: "anthropic",
+											provider: "claude",
 											reason: bothRead("上限に達した"),
 											until: clock.now() + 3_600_000,
 										},
@@ -185,14 +199,7 @@ describe("the service with forks", () => {
 		run.service.leaderTurns.assign(ORCH);
 		run.service.observe();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		const one = raiseShown(run.service, {
-			origin: "leader",
-			kind: "question",
-			recommendation: { text: "承認する", reversible: true },
-			taskId: task.id,
-			title: "本番DB",
-			markdown: BODY,
-		});
+		const one = asksLeave(run, task.id);
 		await run.service.answers.give(one.id, "承認する");
 		await tick();
 		expect(run.started).toHaveLength(1);
@@ -200,21 +207,11 @@ describe("the service with forks", () => {
 		// Stopped: the handler's delivery waits, the queue kept through release.
 		expect(run.service.leaderTurns.requeueLeaderTurns()).toBe(1);
 		run.service.leaderTurns.carryAcrossRestart();
-		run.agents.splice(
-			run.agents.findIndex((agent) => agent.id === ORCH),
-			1,
-		);
+		closeIn(run, ORCH);
 		run.service.leaderTurns.release();
 		run.to.length = 0;
 		const fresh = anAgentId("orch-new");
-		run.agents.push({
-			id: fresh,
-			name: "orchestrator",
-			workspaceId: aWorkspaceId("w"),
-			status: "idle",
-			close: "idle",
-			presentation: "gui",
-		});
+		run.agents.push(aWorldAgent(fresh, { name: "orchestrator" }));
 		run.service.leaderTurns.assign(fresh);
 		run.service.observe();
 		await tick();
@@ -252,7 +249,7 @@ describe("the service with forks", () => {
 		await tick();
 		run.service.observe();
 		expect(notice()?.summary).toContain("使えるプロファイルがありません");
-		expect(notice()?.detail).toContain("claude-max（anthropic）: 上限に達した");
+		expect(notice()?.detail).toContain("claude-max（claude）: 上限に達した");
 		expect(notice()?.retry).toBeDefined();
 		// Not an escalation, nor a report: it stops no task.
 		expect(
@@ -268,7 +265,7 @@ describe("the service with forks", () => {
 		await tick();
 		await tick();
 		run.service.observe();
-		expect(notice()?.detail).toContain("claude-max（anthropic）: 上限に達した");
+		expect(notice()?.detail).toContain("claude-max（claude）: 上限に達した");
 		// A profile usable again: 「再試行」 starts it, and the notice goes.
 		exhausted = false;
 		notice()!.retry!();
@@ -295,11 +292,9 @@ describe("the service with forks", () => {
 		await settled();
 		const open = () => run.service.troubles.all().filter(troubleOpen);
 		expect(open().map((one) => [one.condition?.marks, one.tasks])).toEqual([
-			["no_profile", ids],
+			[{ kind: "no_profile" }, ids],
 		]);
-		expect(open()[0]!.markdown).toContain(
-			"claude-max（anthropic）: 上限に達した",
-		);
+		expect(open()[0]!.markdown).toContain("claude-max（claude）: 上限に達した");
 		for (const id of ids)
 			expect(run.service.states.all().get(id)?.kind).toBe("answer");
 		expect(run.notices.has("orchestrator:no_profile")).toBe(false);
@@ -346,14 +341,7 @@ describe("the service with forks", () => {
 		run.service.leaderTurns.assign(ORCH);
 		run.service.observe();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		const one = raiseShown(run.service, {
-			origin: "leader",
-			kind: "question",
-			recommendation: { text: "承認する", reversible: true },
-			taskId: task.id,
-			title: "本番DB",
-			markdown: BODY,
-		});
+		const one = asksLeave(run, task.id);
 		await run.service.answers.give(one.id, "承認する");
 		await tick();
 		await tick();
@@ -363,9 +351,9 @@ describe("the service with forks", () => {
 		expect([...run.notices.keys()]).toEqual([]);
 		// Nothing raised on the task: its answered !1 is kept, closed.
 		expect(
-			run.service.board
-				.taskWire(run.store.task(task.id)!)
-				.escalations.filter((esc) => esc.state === "open"),
+			taskWireOf(run, task.id).escalations.filter(
+				(esc) => esc.state === "open",
+			),
 		).toEqual([]);
 		// The person's words on the task fail the same way: the one act again.
 		run.service.events.dispatch({
@@ -390,14 +378,7 @@ describe("the service with forks", () => {
 		expect(run.sent.join("\n")).toContain("[devhub.init]");
 		run.sent.length = 0;
 		const task = run.service.tasks.newTask({ title: "移行" });
-		const one = raiseShown(run.service, {
-			origin: "leader",
-			kind: "question",
-			recommendation: { text: "承認する", reversible: true },
-			taskId: task.id,
-			title: "本番DB",
-			markdown: BODY,
-		});
+		const one = asksLeave(run, task.id);
 		await run.service.answers.give(one.id, "承認する");
 		await tick();
 		// The router is told the answer as a record, in one message: the
@@ -440,25 +421,9 @@ describe("the service with forks", () => {
 		const run = world({ invariant: true });
 		run.service.leaderTurns.assign(ORCH);
 		run.service.observe();
-		run.agents.push({
-			id: WORKER,
-			name: "worker",
-			workspaceId: aWorkspaceId("w"),
-			status: "idle",
-			close: "idle",
-			presentation: "gui",
-		});
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const one = raiseShown(run.service, {
-			origin: "leader",
-			kind: "question",
-			recommendation: { text: "承認する", reversible: true },
-			taskId: task.id,
-			title: "本番DB",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		run.agents.push(aWorldAgent(WORKER, { name: "worker" }));
+		const task = taskWithMember(run, { title: "移行" });
+		const one = asksLeave(run, task.id, WORKER);
 		await run.service.answers.give(one.id, "承認する");
 		await tick();
 		expect(run.service.leaderTurns.isFork(anAgentId("fork-1"))).toBe(true);
@@ -475,25 +440,9 @@ describe("the service with forks", () => {
 		const run = world({ invariant: true });
 		run.service.leaderTurns.assign(ORCH);
 		run.service.observe();
-		run.agents.push({
-			id: WORKER,
-			name: "worker",
-			workspaceId: aWorkspaceId("w"),
-			status: "idle",
-			close: "idle",
-			presentation: "gui",
-		});
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const one = raiseShown(run.service, {
-			origin: "leader",
-			kind: "question",
-			recommendation: { text: "承認する", reversible: true },
-			taskId: task.id,
-			title: "本番DB",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		run.agents.push(aWorldAgent(WORKER, { name: "worker" }));
+		const task = taskWithMember(run, { title: "移行" });
+		const one = asksLeave(run, task.id, WORKER);
 		const nagged = () =>
 			run.sent.some((text) => text.includes("作業が止まっています"));
 		const state = () => run.service.states.all().get(task.id)?.kind;
@@ -530,29 +479,13 @@ describe("the service with forks", () => {
 		const run = world({ invariant: true });
 		run.service.leaderTurns.assign(ORCH);
 		run.service.observe();
-		run.agents.push({
-			id: WORKER,
-			name: "worker",
-			workspaceId: aWorkspaceId("w"),
-			status: "idle",
-			close: "idle",
-			presentation: "gui",
-		});
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		run.agents.push(aWorldAgent(WORKER, { name: "worker" }));
+		const task = taskWithMember(run, { title: "移行" });
 		run.service.observe();
 		// The nag at its bind taken: shown while the member is stopped and
 		// nothing is on its way to it (none is shown while it runs).
 		await tick();
-		const one = raiseShown(run.service, {
-			origin: "leader",
-			kind: "question",
-			recommendation: { text: "承認する", reversible: true },
-			taskId: task.id,
-			title: "本番DB",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		const one = asksLeave(run, task.id, WORKER);
 		await run.service.answers.give(one.id, "承認する");
 		await tick();
 		// The member set to work meanwhile.
@@ -594,14 +527,7 @@ describe("the service with forks", () => {
 		await tick();
 		run.sent.length = 0;
 		const task = run.service.tasks.newTask({ title: "移行" });
-		const one = raiseShown(run.service, {
-			origin: "leader",
-			kind: "question",
-			recommendation: { text: "承認する", reversible: true },
-			taskId: task.id,
-			title: "本番DB",
-			markdown: BODY,
-		});
+		const one = asksLeave(run, task.id);
 		await tick();
 		await run.service.answers.give(one.id, "承認する");
 		await tick();
@@ -726,7 +652,7 @@ describe("the service with forks", () => {
 			const task = run.service.tasks.newTask({ title: "別件" });
 			run.clock.jump(61_000);
 			run.service.observe();
-			const router = run.agents.find((one) => one.id === ORCH)!;
+			const router = agentIn(run, ORCH);
 			const status = (to: AgentStatus) => {
 				(router as { status: AgentStatus }).status = to;
 				run.clock.jump(1_000);
@@ -758,21 +684,12 @@ describe("the service at launch: the router has no session to fork yet", () => {
 		store.setOrchestrator(ORCH);
 		const service = serviceWith(new HandClock(1_000_000), {
 			store,
-			agents: () => [
-				{
-					id: ORCH,
-					name: "orchestrator",
-					workspaceId: aWorkspaceId("w"),
-					status: router.status,
-					close: "idle",
-					presentation: "gui",
-				},
-			],
+			agents: () => [theOrchestrator(ORCH, { status: router.status })],
 			settings: () => ({
 				...DEFAULT_ORCHESTRATOR,
 				event_prompt: "/make-progress {EVENT}",
 			}),
-			deliver: (_agent, text) => {
+			deliver: (_agent, { text }) => {
 				sent.push(text);
 				return { kind: "written", written: 0 };
 			},
@@ -793,15 +710,15 @@ describe("the service at launch: the router has no session to fork yet", () => {
 			mode: "off",
 		});
 		const task = service.tasks.newTask({ title: "移行" });
-		const one = raiseShown(service, {
-			origin: "leader",
-			kind: "question",
-			recommendation: { text: "承認する", reversible: true },
-			taskId: task.id,
-			title: "本番DB",
-			markdown:
-				"## 決めてほしいこと\nどうするか\n\n## マスターに聞く理由\n本番の挙動が変わり、取り消せない",
-		});
+		const one = raiseShown(
+			service,
+			aRaise(task.id, {
+				recommendation: { text: "承認する", reversible: true },
+				title: "本番DB",
+				markdown:
+					"## 決めてほしいこと\nどうするか\n\n## マスターに聞く理由\n本番の挙動が変わり、取り消せない",
+			}),
+		);
 		// The person answers while off: their words go at once — to a fork,
 		// which has no session to fork: held, not failed, not dropped. The
 		// router is told of it (one record: the escalation — no screener

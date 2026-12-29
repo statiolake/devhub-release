@@ -6,7 +6,14 @@
  * rate limit.
  */
 
-import { QUIET } from "./quietBridge.testKit";
+// @vitest-environment jsdom
+
+/**
+ * How GitHub stands (`GitHubStanding`), in the status bar: a `GitHub` pill
+ * with a dot, whose card holds the boards, the state and why, the polls and the
+ * rate limit.
+ */
+
 import { aGitHubRate } from "../../model/githubBudget.testKit";
 import type { GitHubStanding } from "../../model/githubHealth";
 import "@testing-library/jest-dom/vitest";
@@ -18,7 +25,6 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../ipc/appShell";
 import {
   EMPTY_BOARD,
   type OrchestratorBoardWire,
@@ -30,22 +36,15 @@ import { resetStatus, StatusPage } from "../statusBar/registry";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { agentsValue } from "./agents.fixture";
+import { boardBridge } from "./quietBridge.testKit.js";
+import { bareSnapshot } from "../snapshot.fixture.js";
+import { openAt } from "../../ipc/appShell.testKit.js";
 
 const openLink = vi.fn(() => Promise.resolve());
-window.devhub = {
-  ...QUIET,
-  saveDraft: () => Promise.resolve(true),
-  getDraftPictures: () => Promise.resolve([]),
-  addDraftPicture: () => Promise.resolve(null),
-  dropDraftPicture: () => Promise.resolve(),
+window.devhub = boardBridge({
   openLink,
   setOrchestratorMode: vi.fn(() => Promise.resolve()),
-  conversation: { resolvePaths: () => Promise.resolve([]) },
-} as unknown as typeof window.devhub;
-
-// The status bar's card is drawn in the float layer over the bar
-// (`window/floats.ts`), placed only where its bar is seen.
-Element.prototype.checkVisibility = () => true;
+});
 
 forgetOrchestratorMemory();
 afterEach(() => {
@@ -55,6 +54,14 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.useRealTimers();
 });
+
+/** GitHub being tracked, with no project registered, but as `said`. */
+const tracked = (said: Partial<GitHubStanding> = {}): GitHubStanding => ({
+  state: "active",
+  boards: [],
+  ...said,
+});
+const IDLE: GitHubStanding = { state: "idle", boards: [] };
 
 function mount({
   github,
@@ -76,18 +83,9 @@ function mount({
         })}
       >
         <OrchestratorBoard
-          snapshot={
-            {
-              workspaces: [
-                {
-                  id: "o",
-                  label: "orchestrator",
-                  root: "/o",
-                  agents: [{ id: "orch" }],
-                },
-              ],
-            } as unknown as AppSnapshotWire
-          }
+          snapshot={bareSnapshot({
+            workspaces: [openAt("o", "/o", "orch")],
+          })}
         />
       </AgentsValueProvider>
     </StatusPage.Provider>,
@@ -153,9 +151,7 @@ describe("the GitHub pill", () => {
     const now = Date.now();
     const reset = now + 3_600_000;
     mount({
-      github: {
-        state: "active",
-        boards: [],
+      github: tracked({
         lastAt: LAST,
         nextAt: NEXT,
         restPoll: { at: LAST + 1_000, outcome: "ok" },
@@ -187,7 +183,7 @@ describe("the GitHub pill", () => {
             ],
           },
         },
-      },
+      }),
     });
     const box = card();
     expect(box).toHaveTextContent(
@@ -216,12 +212,10 @@ describe("the GitHub pill", () => {
       readAt: now - 120_000,
     };
     mount({
-      github: {
-        state: "active",
-        boards: [],
+      github: tracked({
         lastAt: now - 60_000,
         lastOutcome: "failed",
-        problem: "searching: GitHub answered 403: secondary rate limit.",
+        problem: "検索: GitHub answered 403: secondary rate limit.",
         restPoll: {
           at: now - 30_000,
           outcome: "failed",
@@ -260,7 +254,7 @@ describe("the GitHub pill", () => {
             rates: [reading],
           },
         },
-      },
+      }),
     });
     const box = card();
     expect(box).toHaveTextContent(
@@ -280,9 +274,7 @@ describe("the GitHub pill", () => {
   it("says a reading past its reset is stale", () => {
     const now = Date.now();
     mount({
-      github: {
-        state: "active",
-        boards: [],
+      github: tracked({
         apis: {
           rest: {
             lastOkAt: now - 7_200_000,
@@ -298,7 +290,7 @@ describe("the GitHub pill", () => {
           },
           graphql: { rates: [] },
         },
-      },
+      }),
     });
     expect(card()).toHaveTextContent(
       `レート制限（REST core）古い値: ${timeOfDay(now - 3_600_000, "seconds")} のリセットを過ぎ、以降未取得`,
@@ -311,7 +303,15 @@ describe("the GitHub pill", () => {
         state: "active",
         lastAt: LAST,
         nextAt: NEXT,
-        boards: [{ ref: "acme/7", title: "Roadmap" }, { ref: "me/2" }],
+        boards: [
+          {
+            ref: "acme/7",
+            title: "Roadmap",
+            url: "https://github.com/orgs/acme/projects/7",
+          },
+          { ref: "me/2", url: "https://github.com/users/me/projects/2" },
+          { ref: "new/3" },
+        ],
       },
     });
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -328,7 +328,13 @@ describe("the GitHub pill", () => {
     expect(openLink).toHaveBeenCalledWith(
       "https://github.com/orgs/acme/projects/7",
     );
-    expect(within(box).getByRole("link", { name: "me/2" })).toBeVisible();
+    // A user's own is where GitHub says, and one not read yet has no address.
+    expect(within(box).getByRole("link", { name: "me/2" })).toHaveAttribute(
+      "href",
+      "https://github.com/users/me/projects/2",
+    );
+    expect(boards).toHaveTextContent("new/3");
+    expect(within(box).queryByRole("link", { name: "new/3" })).toBeNull();
     expect(box).toHaveTextContent(
       `最後の取得（GraphQL）${timeOfDay(LAST, "seconds")}: ok`,
     );
@@ -337,12 +343,10 @@ describe("the GitHub pill", () => {
 
   it("says when the last request was sent and how it went, and never a next poll before it", () => {
     mount({
-      github: {
-        state: "active",
-        boards: [],
+      github: tracked({
         lastAt: LAST,
         lastOutcome: "in_flight",
-      },
+      }),
     });
     expect(card()).toHaveTextContent(
       `最後の取得（GraphQL）${timeOfDay(LAST, "seconds")}: 実行中`,
@@ -350,26 +354,22 @@ describe("the GitHub pill", () => {
     expect(card()).toHaveTextContent("次回の取得この直後");
     cleanup();
     mount({
-      github: {
-        state: "active",
-        boards: [],
+      github: tracked({
         lastAt: LAST,
         lastOutcome: "ok",
         nextAt: LAST - 1_000,
-      },
+      }),
     });
     expect(card()).toHaveTextContent("次回の取得この直後");
     expect(card()).not.toHaveTextContent(timeOfDay(LAST - 1_000, "seconds"));
     cleanup();
     mount({
-      github: {
-        state: "active",
-        boards: [],
+      github: tracked({
         lastAt: LAST,
         lastOutcome: "failed",
         nextAt: NEXT,
         problem: "GitHub answered 502",
-      },
+      }),
     });
     expect(card()).toHaveTextContent(
       `最後の取得（GraphQL）${timeOfDay(LAST, "seconds")}: 失敗、「最後のエラー」を参照`,
@@ -377,7 +377,7 @@ describe("the GitHub pill", () => {
   });
 
   it("says none are assigned with no Project registered, and that the tasks' cards are read all the same", () => {
-    mount({ github: { state: "active", boards: [], assigned: 0 } });
+    mount({ github: tracked({ assigned: 0 }) });
     expect(card()).toHaveTextContent(
       "自分に割り当てなし: Project が登録されていない（タスクがリンクするカードはそれでも読み込む）",
     );
@@ -418,13 +418,11 @@ describe("the GitHub pill", () => {
 
   it("says why it backs off, and when it polls next", () => {
     mount({
-      github: {
-        state: "active",
-        boards: [],
+      github: tracked({
         lastAt: LAST,
         nextAt: NEXT,
         problem: "GitHub answered 502",
-      },
+      }),
     });
     const box = card();
     expect(box).toHaveTextContent(
@@ -436,11 +434,9 @@ describe("the GitHub pill", () => {
 
   it("never says a bare not read yet: what is read, the last error and where, or why it is not polled", () => {
     mount({
-      github: {
-        state: "active",
-        boards: [],
+      github: tracked({
         reading: { of: "assigned", page: 2 },
-      },
+      }),
     });
     expect(card()).toHaveTextContent("自分に割り当てまだ不明: 読み込み中");
     expect(card()).toHaveTextContent(
@@ -449,14 +445,12 @@ describe("the GitHub pill", () => {
     expect(card()).not.toHaveTextContent("not read yet");
     cleanup();
     mount({
-      github: {
-        state: "active",
-        boards: [],
+      github: tracked({
         reading: { of: "assigned", page: 1 },
         problem:
           "Project acme/7: Your token has not been granted the required scopes",
         problemAt: LAST,
-      },
+      }),
     });
     expect(card()).toHaveTextContent(
       "自分に割り当て不明: 「最後のエラー」を参照",
@@ -465,17 +459,17 @@ describe("the GitHub pill", () => {
       `最後のエラー${timeOfDay(LAST, "seconds")} から: Project acme/7: Your token has not been granted the required scopes`,
     );
     cleanup();
-    mount({ github: { state: "idle", boards: [] } });
+    mount({ github: IDLE });
     expect(card()).toHaveTextContent("自分に割り当て取得しない");
   });
 
   it("says idle with why", () => {
-    mount({ github: { state: "idle", boards: [] } });
+    mount({ github: IDLE });
     expect(card()).toHaveTextContent("待機: GitHub をまだ追跡していない");
     cleanup();
     mount({
       orchestratorAgentId: undefined,
-      github: { state: "idle", boards: [] },
+      github: IDLE,
     });
     expect(card()).toHaveTextContent("待機: Orchestrator は停止中");
   });

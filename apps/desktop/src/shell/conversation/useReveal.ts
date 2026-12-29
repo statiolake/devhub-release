@@ -45,7 +45,7 @@ export function useReveal(
         wanted.selector,
       );
       if (!found) throw new Error(wanted.missing);
-      if (found.closest(".conversation-body[hidden]")) {
+      if (found.closest('[data-view="conversation"][hidden]')) {
         maximize(undefined);
         setRevealing(wanted);
         return;

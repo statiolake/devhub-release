@@ -5,11 +5,11 @@
 
 import { metaShown } from "../words/meta.js";
 import { carriesMeta, pairsWords } from "../words/agent.js";
-import type { AgentProfileId } from "../../../../model/ids.js";
 import {
 	branchOfSession,
 	sessionsOfProfiles,
-	type PastSession,
+	type ProfileListing,
+	type UnreadProfile,
 } from "../../../../model/pastSession.js";
 import { namesOfMachine } from "../../../../model/machineId.js";
 import { machineCalled } from "../../../../model/machineName.js";
@@ -22,6 +22,7 @@ import type {
 } from "../ports.js";
 import { type VerbTable, TellCall } from "../call.js";
 import {
+	worktreeJson,
 	type SessionsWhere,
 	sessionFolder,
 	sessionLine,
@@ -29,8 +30,13 @@ import {
 	noSuchSession,
 	type SessionOfProfile,
 	rootOf,
+	sessionListOf,
 } from "../words/session.js";
-import { isFollowedKind } from "../../../../model/agentProfile.js";
+import {
+	cliNamed,
+	FOLLOWED,
+	isFollowedKind,
+} from "../../../../model/agentProfile.js";
 import { Refusal } from "../../../../model/refusal.js";
 import type { TellCommand } from "../command.js";
 import { iso } from "../words/time.js";
@@ -54,12 +60,6 @@ export function sessionVerbs(
 		"session-list": (command, call) => sessions(ports, clock, call, command),
 		"session-meta": (command, call) => sessionMeta(ports, call, command),
 	};
-}
-
-/** A profile whose sessions could not be listed, and why. */
-interface UnreadProfile {
-	readonly profile: AgentProfileId;
-	readonly reason: string;
 }
 
 /**
@@ -86,7 +86,7 @@ export async function pastSessions(
 	if (resumable.length === 0)
 		throw new Refusal(
 			named === undefined
-				? "DevHub がセッションを再開できる Claude や Codex のプロファイルがありません。"
+				? `DevHub がセッションを再開できるプロファイル (${FOLLOWED.map(cliNamed).join("、")}) がありません。`
 				: `プロファイル '${named}' は ${profiles[0]?.kind ?? "?"} CLI で、DevHub はそのセッションを再開できません。`,
 		);
 	const listed = await Promise.allSettled(
@@ -94,17 +94,13 @@ export async function pastSessions(
 			place.kind === "workspace"
 				? ports.pastSessions(place.workspace.id, profile.id)
 				: ports.pastSessionsIn(
-						place.root,
-						place.machine,
+						place,
 						profile.id,
 						place.kind === "all" ? "everywhere" : "here",
 					),
 		),
 	);
-	const read: {
-		readonly profile: (typeof resumable)[number];
-		readonly sessions: readonly PastSession[];
-	}[] = [];
+	const read: ProfileListing<(typeof resumable)[number]>[] = [];
 	const failures: UnreadProfile[] = [];
 	listed.forEach((result, index) => {
 		const profile = resumable[index]!;
@@ -140,10 +136,10 @@ export async function pastSessions(
 export async function sessionsWhere(
 	ports: Ports,
 	call: TellCall,
-	asked: {
-		readonly workspace?: string;
-		readonly all?: true;
-	},
+	asked: Pick<
+		Extract<TellCommand, { verb: "session-list" }>,
+		"workspace" | "all"
+	>,
 ): Promise<SessionsWhere> {
 	if (asked.all === true) {
 		const machine = call.callerMachine();
@@ -194,7 +190,9 @@ async function sessions(
 	const rows = shown.map(({ profile, session }) => {
 		const folder = sessionFolder(where, session);
 		const open =
-			folder === undefined ? undefined : ports.folders.openAt(folder, machine);
+			folder === undefined
+				? undefined
+				: ports.folders.openAt({ machine, root: folder });
 		return { profile, session, folder, open };
 	});
 	const named =
@@ -210,7 +208,7 @@ async function sessions(
 							: `${named} に以前のセッションはありません。`,
 					]
 				: rows.map((row) =>
-						sessionLine(row.profile, row.session, now, {
+						sessionLine(row, now, {
 							listedRoot,
 							folder: row.folder,
 							open: row.open?.id,
@@ -242,7 +240,7 @@ async function sessions(
 				folder: folder ?? null,
 				openWorkspaceId: open?.id ?? null,
 				branch: branchOfSession(session) ?? null,
-				worktree: session.worktree ?? null,
+				worktree: worktreeJson(session.worktree),
 				resumable: folder !== undefined,
 			})),
 			more: sessions.length - shown.length,
@@ -271,7 +269,7 @@ async function sessionMeta(
 			`セッション ${session.id} はいま動いているエージェント ${session.liveAgentId} のものです。agent meta ${session.liveAgentId} を使ってください。`,
 		);
 	const meta =
-		command.op === "list" || command.key === undefined
+		command.op === "list"
 			? (session.meta ?? {})
 			: await ports.setSessionMeta(
 					profile,
@@ -302,11 +300,7 @@ async function findSession(
 	const found = matchSession(sessions, id);
 	if (found === undefined)
 		throw new Refusal(
-			noSuchSession(
-				id,
-				[workspace.root],
-				`devhub --tell session list --workspace ${workspace.id}`,
-			),
+			noSuchSession(id, [workspace.root], sessionListOf(workspace.id)),
 		);
 	return found;
 }

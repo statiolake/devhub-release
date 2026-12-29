@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { BrowserFile } from "./browserFile.js";
 import { handlePermissions } from "./session.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 vi.mock("../electron.js", () => ({ electron: {} }));
 
@@ -17,10 +18,10 @@ function profile(said: Readonly<Record<string, boolean>> = {}) {
 	let request: (...args: unknown[]) => void = () => undefined;
 	let check: (...args: unknown[]) => boolean = () => false;
 	handlePermissions(
-		{
+		fakeOf<Electron.Session>("Session", {
 			setPermissionRequestHandler: (next: typeof request) => (request = next),
 			setPermissionCheckHandler: (next: typeof check) => (check = next),
-		} as never,
+		}),
 		(_contents, permissions) => {
 			asked.push(permissions);
 			return Promise.resolve(true);

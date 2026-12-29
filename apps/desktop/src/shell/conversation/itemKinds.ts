@@ -27,7 +27,7 @@ import {
   useMemo,
 } from "react";
 import type { ItemKindWire } from "../../ipc/links";
-import { type IssueReference, issueNameKey } from "../../model/github";
+import { type IssueReference, itemId } from "../../model/github";
 import { AskedInBatches } from "./askedInBatches";
 
 /** How long a kind not known is left before it is asked about again. */
@@ -59,7 +59,7 @@ export class ItemKinds {
 
   /** What `item` is, `undefined` until main has said. */
   kind(item: IssueReference): ItemKindWire | undefined {
-    return this.#kinds.known(issueNameKey(item))?.answer;
+    return this.#kinds.known(itemId(item))?.answer;
   }
 
   /**
@@ -67,7 +67,7 @@ export class ItemKinds {
    * not known since less than `KIND_ASK_AGAIN_MS` ago.
    */
   want(item: IssueReference): void {
-    const key = issueNameKey(item);
+    const key = itemId(item);
     const known = this.#kinds.known(key);
     if (
       known !== undefined &&
@@ -79,7 +79,7 @@ export class ItemKinds {
 
   /** `listener` is called when what `item` is may have changed. */
   subscribe(item: IssueReference, listener: () => void): () => void {
-    return this.#kinds.subscribe(issueNameKey(item), listener);
+    return this.#kinds.subscribe(itemId(item), listener);
   }
 }
 

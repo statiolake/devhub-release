@@ -16,6 +16,7 @@ import {
 	tidyAfterEach,
 	TYPED,
 	VALUE,
+	socketOf,
 } from "./sshSecrets.testKit.js";
 import { chooseAgentDirectory } from "./sshSecrets.js";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -433,9 +434,7 @@ describe("an Agent's remembered signature", () => {
 				question.rows.some((row) => row.word === "2") ? "2" : "deny",
 		});
 		fake.keys = [{ key: "devhub://ssh/deploy" }];
-		const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
-			"SSH_AUTH_SOCK"
-		]!;
+		const path = socketOf(fake);
 
 		// Unbound: the host is not known, so there is no row to remember by.
 		const unbound = await session(path);
@@ -490,9 +489,7 @@ describe("an Agent's remembered signature", () => {
 					fake.upstream = join(fake.directory, "launch.sock");
 					personAgent(fake.upstream, "laptop key");
 				}
-				const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
-					"SSH_AUTH_SOCK"
-				]!;
+				const path = socketOf(fake);
 				/** `data` signed on a connection of its own, bound to `to`. */
 				const ask = async (
 					to: HeldKey,
@@ -564,9 +561,7 @@ describe("an Agent's remembered signature", () => {
 			knownHosts: knownLine("build.example.com", host),
 		});
 		fake.keys = [{ key: "devhub://ssh/deploy" }];
-		const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
-			"SSH_AUTH_SOCK"
-		]!;
+		const path = socketOf(fake);
 		const sessionId = Buffer.from("bound-session");
 		for (let round = 0; round < 2; round += 1) {
 			const bound = await session(path);
@@ -595,9 +590,7 @@ describe("the person's own agent behind an Agent's socket (record 14)", () => {
 
 	it("asks the person before a signature is passed on, naming the key by its fingerprint", async () => {
 		const { fake, host, theirs } = withAgent();
-		const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
-			"SSH_AUTH_SOCK"
-		]!;
+		const path = socketOf(fake);
 		const sessionId = Buffer.from("s1");
 		const bound = await session(path);
 		expect((await bound.bind(host, sessionId))[0]).toBe(6);
@@ -618,9 +611,7 @@ describe("the person's own agent behind an Agent's socket (record 14)", () => {
 
 	it("passes nothing on when the person refuses", async () => {
 		const { fake, host, theirs } = withAgent({ answer: "deny" });
-		const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
-			"SSH_AUTH_SOCK"
-		]!;
+		const path = socketOf(fake);
 		const sessionId = Buffer.from("s1");
 		const bound = await session(path);
 		expect((await bound.bind(host, sessionId))[0]).toBe(6);
@@ -635,9 +626,7 @@ describe("the person's own agent behind an Agent's socket (record 14)", () => {
 		const { fake, theirs } = withAgent();
 		fake.grants = [];
 		fake.keys = [{ key: "devhub://ssh/deploy" }];
-		const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
-			"SSH_AUTH_SOCK"
-		]!;
+		const path = socketOf(fake);
 		const client = await session(path);
 		const listed = await client.list();
 		expect(listed).toHaveLength(2);
@@ -667,18 +656,14 @@ describe("the person's own agent behind an Agent's socket (record 14)", () => {
 		const { fake } = withAgent();
 		fake.grants = [];
 		fake.keys = [{ key: "op://Private/deploy/private key" }];
-		const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
-			"SSH_AUTH_SOCK"
-		]!;
+		const path = socketOf(fake);
 		expect(await listing(path)).toHaveLength(1);
 		expect(fake.resolved).toEqual([]);
 	});
 
 	it("passes on nothing but a listing, the bind and an approved signature", async () => {
 		const { fake, theirs } = withAgent();
-		const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
-			"SSH_AUTH_SOCK"
-		]!;
+		const path = socketOf(fake);
 		const client = await session(path);
 		// SSH_AGENTC_REMOVE_ALL_IDENTITIES.
 		expect((await client.raw(Buffer.from([19])))[0]).toBe(AGENT_FAILURE);
@@ -702,9 +687,7 @@ describe("who connected (record 11)", () => {
 		fake.keys = [{ key: "devhub://ssh/deploy" }];
 		fake.upstream = join(fake.directory, "person.sock");
 		fake.peer = { kind: "outside", pid: 777, command: "ssh" };
-		const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
-			"SSH_AUTH_SOCK"
-		]!;
+		const path = socketOf(fake);
 		const one = await session(path);
 		expect(await one.sign(Buffer.from("blob"), Buffer.from("data"))).toBe(
 			AGENT_FAILURE,
@@ -732,9 +715,7 @@ describe("who connected (record 11)", () => {
 			kind: "none",
 			reason: "そのエージェントの PTY が動いていない",
 		};
-		const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
-			"SSH_AUTH_SOCK"
-		]!;
+		const path = socketOf(fake);
 		const one = await session(path);
 		expect(await one.sign(Buffer.from("blob"), Buffer.from("data"))).toBe(
 			AGENT_FAILURE,
@@ -758,9 +739,7 @@ describe("who connected (record 11)", () => {
 		});
 		fake.keys = [{ key: "devhub://ssh/deploy" }];
 		fake.peer = { kind: "unknown", reason: "the helper is missing" };
-		const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
-			"SSH_AUTH_SOCK"
-		]!;
+		const path = socketOf(fake);
 		const sessionId = Buffer.from("bound-session");
 		for (let round = 0; round < 2; round += 1) {
 			const bound = await session(path);
@@ -835,16 +814,14 @@ describe("DevHub's agent and the grant", () => {
 		const fake = setup();
 		fake.keys = [{ key: "devhub://ssh/deploy" }];
 		fake.grants = [];
-		const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
-			"SSH_AUTH_SOCK"
-		]!;
+		const path = socketOf(fake);
 		const [off] = await listing(path);
 		expect(off).toContain('no "SSH" grant');
 		expect(off).toContain("devhub://ssh/deploy");
 		// The grant is asked at each request: once on, the comment is the key's.
 		fake.grants = ["ssh"];
 		expect(await listing(path)).toEqual([
-			"devhub://ssh/deploy (DevHub の鍵: 使うたびにマスターの承認が要る)",
+			"devhub://ssh/deploy (DevHub の鍵: 使うにはマスターの承認が要る)",
 		]);
 	});
 
@@ -886,9 +863,7 @@ describe("an Agent's environment", () => {
 describe("a start after a quit", () => {
 	it("listens again at each Agent's socket, at the same path", () => {
 		const fake = setup();
-		const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
-			"SSH_AUTH_SOCK"
-		]!;
+		const path = socketOf(fake);
 		fake.ssh.close();
 		expect(fake.ssh.agent.listening(path)).toBe(false);
 		fake.ssh.resume([anAgentId("agent-1")]);

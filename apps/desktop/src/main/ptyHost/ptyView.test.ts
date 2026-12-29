@@ -6,11 +6,13 @@
  * ends the view.
  */
 
+import type { Clock } from "../../model/clock.js";
+import type { GridSize } from "../../model/geometry.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { aPageId } from "../../model/ids.testKit.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
 	INPUT_UNREACHED,
 	type ControlToPage,
@@ -19,7 +21,6 @@ import { Refusal } from "../../model/refusal.js";
 import type {
 	PtyEvent,
 	PtyInput,
-	PtySize,
 	PtySnapshot,
 	PtyStream,
 } from "../pty/ptyServer.js";
@@ -46,9 +47,9 @@ const enc = (text: string) => new TextEncoder().encode(text);
 class FakeStream implements PtyStream {
 	readonly watches: ((event: PtyEvent) => void)[] = [];
 	readonly typed: PtyInput[] = [];
-	readonly sized: PtySize[] = [];
+	readonly sized: GridSize[] = [];
 	screen = "";
-	size: PtySize = { cols: 20, rows: 4 };
+	size: GridSize = { cols: 20, rows: 4 };
 	/** The screen is given as tmux's is (`restoreSequence`), a line for each row; else as it stands. */
 	wraps = false;
 	/** A full-screen program has the screen. */
@@ -108,7 +109,7 @@ class FakeStream implements PtyStream {
 		this.typed.push(input);
 		return Promise.resolve();
 	}
-	resize(_id: string, size: PtySize): Promise<void> {
+	resize(_id: string, size: GridSize): Promise<void> {
 		this.sized.push(size);
 		this.size = size;
 		return Promise.resolve();
@@ -119,15 +120,15 @@ class FakeStream implements PtyStream {
 	}
 }
 
-/** Timers the test runs: a frame is drawn when the test says. */
-class Frames {
+/** A clock whose timers the test runs: a frame is drawn when the test says. */
+class Frames implements Clock {
 	private due: (() => void)[] = [];
-	set = (fn: () => void): unknown => {
-		this.due.push(fn);
-		return fn;
-	};
-	clear = (handle: unknown): void => {
-		this.due = this.due.filter((fn) => fn !== handle);
+	now = (): number => Date.now();
+	after = (_ms: number, run: () => void): (() => void) => {
+		this.due.push(run);
+		return () => {
+			this.due = this.due.filter((one) => one !== run);
+		};
 	};
 	run(): void {
 		for (const fn of this.due.splice(0)) fn();
@@ -146,7 +147,7 @@ function view(stream = new FakeStream()) {
 		rows: stream.size.rows,
 		post: (message) => posted.push(message),
 		ended: (reason) => ended.push(reason),
-		timers: frames,
+		clock: frames,
 	});
 	/** Every row of text the page was sent, last frame's last. */
 	const shown = () =>
@@ -556,7 +557,7 @@ describe("a PTY's view in the pty host", () => {
 		stream.emit({
 			kind: "exited",
 			id: aPageId("agent-1"),
-			exit: { status: 3 },
+			exit: { code: 3, signal: null },
 		});
 		await nextMoment();
 		frames.run();
@@ -585,7 +586,11 @@ describe("a PTY's view in the pty host", () => {
 	it("ends when its PTY does, and says why", async () => {
 		const { v, stream, posted, ended } = view();
 		await nextMoment();
-		stream.emit({ kind: "exited", id: aPageId("agent-1"), exit: {} });
+		stream.emit({
+			kind: "exited",
+			id: aPageId("agent-1"),
+			exit: { code: null, signal: null },
+		});
 		expect(ended).toEqual(["exited"]);
 		expect(posted.at(-1)).toEqual({ kind: "ended", reason: "exited" });
 		v.receive({ kind: "keys", keys: ["a"] });
@@ -855,6 +860,25 @@ describe("the find bar's search of a terminal", () => {
 			current: { index: 4, start: { y: 40 } },
 		});
 		expect(top()).toBe(38);
+	});
+
+	it("searches in slices though the time of day is set back meanwhile", async () => {
+		const { v, posted, frames, ends } = await searched();
+		let day = Date.now();
+		frames.now = () => (day -= 60_000);
+		let passed = 0;
+		const going = vi
+			.spyOn(performance, "now")
+			.mockImplementation(() => (passed += 1));
+		try {
+			v.receive(find("line"));
+			expect(posted.filter((one) => one.kind === "found")).toMatchObject([
+				{ complete: false },
+			]);
+			expect(ends()).toMatchObject({ total: 54, complete: true });
+		} finally {
+			going.mockRestore();
+		}
 	});
 
 	it("says what a query does not find, and nothing more once the bar is closed", async () => {

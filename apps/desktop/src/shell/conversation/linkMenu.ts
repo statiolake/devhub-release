@@ -17,15 +17,14 @@
  * item marked `copyKey`, the one a reader most often wants: the link itself.
  */
 
+import type { FilePlace } from "../../model/editorFileAt";
 import { COPY_PATH } from "../../model/fileTreeCommands";
 import { platformChord } from "../../model/keyPress";
 import { wordsSelected } from "../selection";
 import type { Point } from "../../model/geometry";
 import { commandTitle } from "../../model/commands";
 import type { KeyboardEvent, MouseEvent } from "react";
-import type { CopyMaking } from "../../ipc/clipboard";
-import type { ContextMenu } from "../../ipc/contextMenu";
-import type { FileRange } from "../../ipc/conversation";
+import type { ContextMenu, ContextMenuItem } from "../../ipc/contextMenu";
 import { formatDevhubLink } from "../../model/devhubLink";
 import {
   BROWSER_OPENER_LABELS,
@@ -34,33 +33,39 @@ import {
   OPEN_IN_EDITOR_LABEL,
   type BrowserOpener,
 } from "../../model/fileOpeners";
+import type { ConversationActions } from "./ConversationContext";
+import type { DevhubLinkActs } from "./DevhubLink";
 
 /** The row of a picture's menu, and the button of a drawn one, that copy it. */
 export const COPY_IMAGE = "画像をコピー";
 
 const COPY_LINK = commandTitle("copy_link");
 
-export interface LinkMenuItem {
-  readonly id: string;
-  readonly label: string;
+export interface LinkMenuItem
+  extends Pick<
+    ContextMenuItem,
+    "id" | "label" | "separatorBefore" | "enabled"
+  > {
   readonly run: () => unknown;
-  readonly separatorBefore?: true;
-  /** Shown disabled, and cannot be chosen. */
-  readonly enabled?: false;
   /** What ⌘C on the focused link does (one item per menu). */
   readonly copyKey?: true;
 }
 
 export type ShowMenu = (request: ContextMenu) => Promise<string | undefined>;
 
+/** What a menu of a page's own items needs of the page it is on. */
+export interface MenuActs {
+  readonly showContextMenu: ShowMenu;
+  readonly reportFailure: (error: unknown) => void;
+}
+
 /** Put `items` up at `at` and run the one chosen. */
 export function openLinkMenu(
   items: readonly LinkMenuItem[],
   at: Point,
-  show: ShowMenu,
-  reportFailure: (error: unknown) => void,
+  { showContextMenu, reportFailure }: MenuActs,
 ): void {
-  void show({
+  void showContextMenu({
     items: items.map(({ id, label, separatorBefore, enabled }) => ({
       id,
       label,
@@ -74,10 +79,7 @@ export function openLinkMenu(
 }
 
 /** Shift+F10, or the menu key: the keyboard's right-click. */
-function isMenuKey(event: {
-  readonly key: string;
-  readonly shiftKey: boolean;
-}): boolean {
+function isMenuKey(event: Pick<KeyboardEvent, "key" | "shiftKey">): boolean {
   return event.key === "ContextMenu" || (event.shiftKey && event.key === "F10");
 }
 
@@ -119,11 +121,10 @@ export function menuHandlers(open: (at: Point) => void): MenuHandlers {
  */
 export function linkMenuHandlers(
   items: () => readonly LinkMenuItem[],
-  show: ShowMenu,
-  reportFailure: (error: unknown) => void,
+  acts: MenuActs,
 ): MenuHandlers {
   const menu = menuHandlers((at) => {
-    openLinkMenu(items(), at, show, reportFailure);
+    openLinkMenu(items(), at, acts);
   });
   return {
     onContextMenu: menu.onContextMenu,
@@ -136,7 +137,7 @@ export function linkMenuHandlers(
       event.stopPropagation();
       void Promise.resolve()
         .then(() => copy.run())
-        .catch(reportFailure);
+        .catch(acts.reportFailure);
     },
   };
 }
@@ -168,8 +169,8 @@ function browserItems(
 export function urlMenu(
   url: string,
   ports: {
-    readonly openLink: (url: string, where: BrowserOpener) => Promise<void>;
-    readonly copyText: (text: string) => Promise<void>;
+    readonly openLink: ConversationActions["openLink"];
+    readonly copyText: ConversationActions["copyText"];
   },
 ): readonly LinkMenuItem[] {
   return [
@@ -186,22 +187,15 @@ export function urlMenu(
 /** The `devhub:file` link to a file, at its line when it has one. */
 export function fileDevhubLink(
   path: string,
-  range: FileRange | undefined,
+  range: FilePlace | undefined,
 ): string {
-  const line =
-    range === undefined
-      ? undefined
-      : range.kind === "line"
-        ? {
-            line: range.line,
-            column: range.column === 1 ? undefined : range.column,
-          }
-        : { line: range.from, column: undefined };
   return formatDevhubLink({
     kind: "file",
     path,
-    ...(line === undefined ? {} : { line: line.line }),
-    ...(line?.column === undefined ? {} : { column: line.column }),
+    ...(range === undefined ? {} : { line: range.line }),
+    ...(range === undefined || range.column === 1
+      ? {}
+      : { column: range.column }),
   });
 }
 
@@ -248,10 +242,10 @@ export function fileOpenItems(
  */
 export function fileMenu(
   path: string | (() => Promise<string>),
-  range: FileRange | undefined,
+  range: FilePlace | undefined,
   ports: {
     readonly open: () => Promise<void>;
-    readonly copyText: (text: CopyMaking<string>) => Promise<void>;
+    readonly copyText: ConversationActions["copyText"];
     readonly openIn?: OpenFileIn;
     readonly named?: string;
   },
@@ -288,7 +282,7 @@ export function devhubMenu(
   link: string,
   ports: {
     readonly open: () => Promise<void>;
-    readonly copyLink: (link: string, markdown: boolean) => Promise<void>;
+    readonly copyLink: DevhubLinkActs["copyLink"];
     readonly file?: string;
     readonly openIn?: OpenFileIn;
   },
@@ -298,16 +292,26 @@ export function devhubMenu(
     ...(file === undefined
       ? [{ id: "open", label: "開く", run: ports.open }]
       : fileOpenItems(file, () => Promise.resolve(file), ports)),
+    ...copyLinkItems(link, ports.copyLink),
+  ];
+}
+
+/** Copy Link and Copy Markdown Link, of a `devhub:` link or the row of the place one names. */
+export function copyLinkItems(
+  link: string,
+  copyLink: (link: string, markdown: boolean) => unknown,
+): readonly LinkMenuItem[] {
+  return [
     {
       id: "copy_link",
-      label: commandTitle("copy_link"),
-      run: () => ports.copyLink(link, false),
+      label: COPY_LINK,
+      run: () => copyLink(link, false),
       copyKey: true,
     },
     {
       id: "copy_markdown_link",
       label: commandTitle("copy_markdown_link"),
-      run: () => ports.copyLink(link, true),
+      run: () => copyLink(link, true),
     },
   ];
 }

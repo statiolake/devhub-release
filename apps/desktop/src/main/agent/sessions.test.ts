@@ -53,9 +53,11 @@ describe("an Agent's PTY, through the PTY server", () => {
 	it("tells its program's pid, and ends the PTY on terminate", async () => {
 		const { local, agents } = sessions();
 		await agents.launch(spec);
-		expect(await agents.panePid(THIS_MACHINE, AGENT)).toBe(1000);
-		await agents.terminate(THIS_MACHINE, AGENT);
-		await agents.terminate(THIS_MACHINE, AGENT);
+		expect(
+			await agents.panePid({ machine: THIS_MACHINE, agentId: AGENT }),
+		).toBe(1000);
+		await agents.terminate({ machine: THIS_MACHINE, agentId: AGENT });
+		await agents.terminate({ machine: THIS_MACHINE, agentId: AGENT });
 		expect(local.killed).toEqual([AGENT]);
 	});
 

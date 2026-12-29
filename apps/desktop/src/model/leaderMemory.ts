@@ -28,7 +28,7 @@
  * - **When the leader is given it** (`memoryCheck`): in each context the
  *   main leader has — a new session (with DevHub's first message to it),
  *   after each compaction, and after the list changed (each as a message of
- *   its own: `memoryNotice`) — told apart by `contextKey` and the lines it
+ *   its own: `memoryNotice`) — told apart by `modelContext` and the lines it
  *   was last given (`MemoryGiven.lines`). **What it is given**
  *   (`memoryGiving`): the whole list where
  *   its context lacks it (a new session, a compaction); where the context
@@ -41,10 +41,16 @@
  * Pure.
  */
 
-import { openingOf } from "./replyWord.js";
-import { answeredLastFirst, screenerJudged } from "./escalations.js";
+import { textLength } from "./textLimits.js";
+import { openingOf, wordAmong } from "./replyWord.js";
+import {
+  answeredLastFirst,
+  screenerJudged,
+  pressedOf,
+  answeredByLeader,
+} from "./escalations.js";
 import { lineChanges } from "./lineDiff.js";
-import { contextOfKey, type ModelContext } from "./contextKey.js";
+import type { ModelContext } from "./modelContext.js";
 import { cutTo, linesJoined, saidLines } from "./cutText.js";
 import { type AgentId } from "./ids.js";
 import type { EscalationId } from "./orchestrationIds.js";
@@ -82,7 +88,7 @@ export interface LessonFailure {
 /**
  * The main leader's context the memory was last given in: its agent, its
  * session (absent while DevHub did not know it yet), how many times that
- * session had been compacted (`contextKey`), and the lines given — the copy
+ * session had been compacted (`modelContext`), and the lines given — the copy
  * that context holds, which a change is told against (`memoryChanges`).
  */
 export interface MemoryGiven extends ModelContext {
@@ -135,13 +141,13 @@ export function pickedAnswer(option: string | undefined, text: string): string {
 export function lessonSkip(escalation: Escalation): string | undefined {
   const answer = escalation.answer;
   if (answer === undefined) return "not answered";
-  if (answer.by !== undefined) return "a leader turn's proxy answer";
+  if (answeredByLeader(escalation)) return "a leader turn's proxy answer";
   if (escalation.origin === "devhub") return "a question DevHub raised by rule";
   const yes = approveAnswer(escalation.kind);
   const text = answer.markdown.trim();
   if (
     yes !== undefined &&
-    (answer.option ?? text) === yes &&
+    pressedOf(answer) === yes &&
     (text === "" || text === yes)
   )
     return `the routine yes (${yes})`;
@@ -178,7 +184,7 @@ function caseText(
       `■ リーダーの立場: 自分では代理回答せずマスターに回した。理由: ${clip(linesJoined(escalation.screening.released.reason), CASE_CHARS)}`,
     );
   const earlier = leaderAnswers
-    .filter((one) => one.id !== escalation.id && one.answer?.by !== undefined)
+    .filter((one) => one.id !== escalation.id && answeredByLeader(one))
     .sort(answeredLastFirst)
     .slice(0, LEADER_ANSWERS);
   if (earlier.length > 0) {
@@ -239,6 +245,15 @@ export type LessonChange =
       readonly text: string;
     };
 
+/** The words a reply opens with, and the form of each as a sentence names it. */
+const LESSON_FORMS = { NONE: "NONE", ADD: "ADD:", REPLACE: "REPLACE n:" };
+const LESSON_WORDS = [
+  "NONE",
+  "ADD",
+  "REPLACE",
+] as const satisfies readonly (keyof typeof LESSON_FORMS)[];
+const LESSON_LINE = LESSON_WORDS.map((word) => LESSON_FORMS[word]).join("・");
+
 /**
  * The reply read: exactly one line of the grammar — `NONE`, `ADD: <lesson>`
  * or `REPLACE <n>: <lesson>`, `n` a line of the list it was given; `ADD`
@@ -253,7 +268,8 @@ export function lessonReplyOf(
 ): LessonChange | { readonly kind: "unreadable"; readonly reason: string } {
   const lines = saidLines(reply).flatMap((line): readonly LessonChange[] => {
     const said = openingOf(line);
-    switch (said?.word) {
+    if (said === undefined) return [];
+    switch (wordAmong(LESSON_WORDS, said.word)) {
       case "NONE":
         return [{ kind: "none" }];
       case "ADD":
@@ -274,8 +290,8 @@ export function lessonReplyOf(
       kind: "unreadable",
       reason:
         lines.length === 0
-          ? `答えが NONE・ADD:・REPLACE n: のどれでもありませんでした (「${clip(linesJoined(reply), 80)}」)`
-          : `答えに NONE・ADD:・REPLACE n: の行が ${String(lines.length)} 行ありました (1 行だけのはず)`,
+          ? `答えが ${LESSON_LINE} のどれでもありませんでした (「${clip(linesJoined(reply), 80)}」)`
+          : `答えに ${LESSON_LINE} の行が ${String(lines.length)} 行ありました (1 行だけのはず)`,
     };
   const said = lines[0]!;
   if (said.kind === "none") return said;
@@ -297,6 +313,11 @@ export function lessonReplyOf(
   return { kind: "replace", line: at, text };
 }
 
+/** The list once a change to it is made, or why it is left as it is. */
+export type LessonsMade =
+  | { readonly lessons: readonly MemoryLesson[] }
+  | { readonly refused: string };
+
 /**
  * The list with `change` made, by the light step reading escalation `from`
  * at `now`, against the list it was given (`asked`, which the person may
@@ -311,9 +332,7 @@ export function withLesson(
   change: Exclude<LessonChange, { readonly kind: "none" }>,
   from: EscalationId,
   now: number,
-):
-  | { readonly lessons: readonly MemoryLesson[] }
-  | { readonly refused: string } {
+): LessonsMade {
   const made: MemoryLesson = { text: change.text, at: now, from };
   if (lessons.some((one) => one.text === change.text))
     return { refused: "the same line is kept already" };
@@ -383,9 +402,7 @@ export function lessonsFromText(
   text: string,
   before: readonly MemoryLesson[],
   now: number,
-):
-  | { readonly lessons: readonly MemoryLesson[] }
-  | { readonly refused: string } {
+): LessonsMade {
   const lines = text
     .split(/\r?\n/u)
     .map((line) => line.trim().replace(/^[-*・]\s+/u, ""))
@@ -394,7 +411,7 @@ export function lessonsFromText(
     return {
       refused: `記憶は ${String(MEMORY_LINES)} 行までです (いま ${String(lines.length)} 行)。まとめるか消してください。`,
     };
-  const long = lines.findIndex((line) => [...line].length > LESSON_CHARS);
+  const long = lines.findIndex((line) => textLength(line) > LESSON_CHARS);
   if (long >= 0)
     return {
       refused: `${String(long + 1)} 行目が長すぎます。1 行は ${String(LESSON_CHARS)} 字までです。`,
@@ -502,6 +519,16 @@ function changesText(changes: readonly MemoryChange[], count: number): string {
   });
 }
 
+/** Whether the memory is due in a context, and why (`memoryCheck`). */
+export interface MemoryCheck {
+  /** Undefined: it holds the memory as it is. */
+  readonly due: MemoryDue | undefined;
+  /** What to record once it has it; when not due, what was recorded, its session learnt once known. */
+  readonly next: MemoryGiven;
+  /** The copy the context holds, where the list `changed` since. */
+  readonly held?: readonly string[];
+}
+
 /**
  * What of the memory goes to the main leader, as `check` found it due:
  * where its context lacks the memory (a new
@@ -512,7 +539,7 @@ function changesText(changes: readonly MemoryChange[], count: number): string {
  */
 export function memoryGiving(
   lessons: readonly MemoryLesson[],
-  check: { readonly due: MemoryDue; readonly held?: readonly string[] },
+  check: Pick<MemoryCheck, "held"> & { readonly due: MemoryDue },
 ): string {
   if (check.due !== "changed" || check.held === undefined)
     return memoryText(lessons);
@@ -527,28 +554,24 @@ export function memoryGiving(
 
 /**
  * Whether the memory (its lines now `lessons`) is due in the main leader
- * `agentId`'s context, now `key` (`contextKey`; undefined: DevHub cannot
+ * `agentId`'s context, now `now` (`modelContext`; undefined: DevHub cannot
  * tell) — and why: `context`, it has not had it in this conversation
  * (another agent, another session); `compaction`, the conversation was
  * compacted since; `changed`, the list changed since, the context holding
  * the copy given before (`held`) — with what to record once it has it
  * (`next`; when not due, what was recorded, its session learnt once known).
  * Whether the context holds the memory is this one fact, derived: the
- * session and its compactions DevHub observes (`contextKey`) against those
+ * session and its compactions DevHub observes (`modelContext`) against those
  * it was given in. A list with nothing on it is due only as a change: a
  * context that never had the memory lacks nothing of it.
  */
 export function memoryCheck(
   given: MemoryGiven | undefined,
   agentId: AgentId,
-  key: string | undefined,
+  now: ModelContext | undefined,
   lessons: readonly MemoryLesson[],
-): {
-  readonly due: MemoryDue | undefined;
-  readonly next: MemoryGiven;
-  readonly held?: readonly string[];
-} {
-  const found = memoryLacked(given, agentId, key, lessons);
+): MemoryCheck {
+  const found = memoryLacked(given, agentId, now, lessons);
   return lessons.length === 0 && found.due !== "changed"
     ? { due: undefined, next: found.next }
     : found;
@@ -558,33 +581,32 @@ export function memoryCheck(
 function memoryLacked(
   given: MemoryGiven | undefined,
   agentId: AgentId,
-  key: string | undefined,
+  now: ModelContext | undefined,
   lessons: readonly MemoryLesson[],
-): ReturnType<typeof memoryCheck> {
-  const parts = key === undefined ? undefined : contextOfKey(key);
+): MemoryCheck {
   const lines = lessons.map((one) => one.text);
   const fresh: MemoryGiven = {
     agentId,
-    ...(parts?.session === undefined ? {} : { session: parts.session }),
-    compactions: parts?.compactions ?? 0,
+    ...(now?.session === undefined ? {} : { session: now.session }),
+    compactions: now?.compactions ?? 0,
     lines,
   };
   if (given === undefined || given.agentId !== agentId)
     return { due: "context", next: fresh };
   if (
-    parts !== undefined &&
+    now !== undefined &&
     given.session !== undefined &&
-    parts.session !== undefined &&
-    given.session !== parts.session
+    now.session !== undefined &&
+    given.session !== now.session
   )
     return { due: "context", next: fresh };
-  const session = parts?.session ?? given.session;
+  const session = now?.session ?? given.session;
   const kept: MemoryGiven = {
     ...fresh,
     ...(session === undefined ? {} : { session }),
-    compactions: parts?.compactions ?? given.compactions,
+    compactions: now?.compactions ?? given.compactions,
   };
-  if (parts !== undefined && parts.compactions !== given.compactions)
+  if (now !== undefined && now.compactions !== given.compactions)
     return { due: "compaction", next: kept };
   if (
     given.lines.length !== lines.length ||

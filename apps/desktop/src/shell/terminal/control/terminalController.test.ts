@@ -31,6 +31,8 @@ import type { TerminalClient } from "../client";
 import { colorsOf } from "./colors";
 import { SCROLL_TO_END, type TerminalMode } from "./scrollMode";
 import { TerminalController, type ViewConnection } from "./terminalController";
+import { shellBridgeOf } from "../../bridge.testKit.js";
+import { drawsNothing, everyCanvas } from "../../grid/canvas.testKit.js";
 
 const KEY = "agent:one";
 /** The cell of the canvas below: 8 wide, and the default font's line box. */
@@ -61,25 +63,11 @@ beforeEach(() => {
   // Where the last test left its terminal (`keptViews.ts`).
   keepView(`terminal:${KEY}`, undefined);
 
-  const context = new Proxy(
-    {},
-    {
-      get: (_target, key) =>
-        key === "measureText"
-          ? () => ({ width: CELL.width })
-          : key === "getImageData"
-            ? () => ({ data: new Uint8ClampedArray(4) })
-            : () => undefined,
-      set: () => true,
-    },
-  );
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-    context as never,
-  );
+  everyCanvas(drawsNothing(CELL.width));
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
     () => new DOMRect(0, 0, size.width, size.height),
   );
-  window.devhub = {
+  window.devhub = shellBridgeOf({
     onTerminalScrollMode: (listener: (surfaceKey: string) => void) => {
       enterScrollMode = listener;
       return () => {
@@ -94,7 +82,7 @@ beforeEach(() => {
       raised.push(failure.summary);
       return Promise.resolve();
     },
-  };
+  });
 });
 
 afterEach(() => {

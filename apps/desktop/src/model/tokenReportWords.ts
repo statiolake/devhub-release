@@ -6,15 +6,20 @@
  * an Agent, a task) as it is; whoever draws the report says it by
  * `reportText`.
  */
+import { FIVE_HOUR_MINUTES, planWindowName, WEEK_MINUTES } from "./usage.js";
 import type { FigureLanguage } from "./amounts.js";
 import { ORCHESTRATOR_NAME } from "./windowTitles.js";
+
+/** The lengths of the plan's two windows, as a sentence counts them. */
+const WINDOW_HOURS = String(FIVE_HOUR_MINUTES / 60);
+const WINDOW_DAYS = String(WEEK_MINUTES / (24 * 60));
 
 type Said = string | ((...of: readonly string[]) => string);
 
 const WORDS = {
-  window5h: { en: "5-hour window", ja: "5 時間枠" },
+  window5h: { en: "5-hour window", ja: planWindowName("five-hour") },
   today: { en: "Today", ja: "今日" },
-  week: { en: "Weekly window", ja: "週間枠" },
+  week: { en: "Weekly window", ja: planWindowName("weekly") },
   days7: { en: "Last 7 days", ja: "過去 7 日" },
   custom: { en: "Custom", ja: "カスタム" },
 
@@ -24,12 +29,12 @@ const WORDS = {
     ja: "Claude の枠のリセット以降",
   },
   unread5h: {
-    en: "The last 5 hours: Claude's window has not been read",
-    ja: "直近 5 時間: Claude の枠を読み取れていない",
+    en: `The last ${WINDOW_HOURS} hours: Claude's window has not been read`,
+    ja: `直近 ${WINDOW_HOURS} 時間: Claude の枠を読み取れていない`,
   },
   unreadWeek: {
-    en: "The last 7 days: Claude's window has not been read",
-    ja: "直近 7 日: Claude の枠を読み取れていない",
+    en: `The last ${WINDOW_DAYS} days: Claude's window has not been read`,
+    ja: `直近 ${WINDOW_DAYS} 日: Claude の枠を読み取れていない`,
   },
   sinceMidnight: {
     en: "Since local midnight",

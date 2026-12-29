@@ -3,11 +3,12 @@
 import { sessionId, type SessionId } from "./ids.js";
 import { describe, it, expect } from "vitest";
 import {
+  askHeading,
   conversationStatus,
   isMaintenanceTurn,
   lastEnd,
   conversationActivity,
-  contextKey,
+  modelContext,
   stoppedAt,
   limitStop,
   limitResetAt,
@@ -269,7 +270,10 @@ describe("an Agent whose turn is over with tasks working in the background", () 
     // Mid-turn the activity is the turn's own.
     expect(
       conversationActivity(
-        applyEvents(two, [RUNNING, tool("t2", { title: "Edit: x" })]),
+        applyEvents(two, [
+          RUNNING,
+          tool("t2", { title: { verb: "Edit", target: "x" } }),
+        ]),
       ),
     ).toBe("Edit: x");
   });
@@ -280,9 +284,12 @@ describe("the activity of a turn", () => {
     const busy = fold(
       READY,
       RUNNING,
-      tool("t1", { title: "Bash: npm test" }),
-      tool("t1", { title: "Bash: npm test", status: "succeeded" }),
-      tool("t2", { tool: "Edit", title: "Edit: src/x.ts" }),
+      tool("t1", { title: { verb: "Bash", target: "npm test" } }),
+      tool("t1", {
+        title: { verb: "Bash", target: "npm test" },
+        status: "succeeded",
+      }),
+      tool("t2", { tool: "Edit", title: { verb: "Edit", target: "src/x.ts" } }),
     );
     expect(conversationActivity(busy)).toBe("Edit: src/x.ts");
   });
@@ -346,7 +353,10 @@ describe("which context a message lands in", () => {
   );
 
   it("is the session and how many times it was compacted", () => {
-    expect(contextKey(worked)).toBe("s1:0");
+    expect(modelContext(worked)).toEqual({
+      session: sessionId("s1"),
+      compactions: 0,
+    });
     const compacted = applyEvents(worked, [
       compactCommand("c1"),
       RUNNING,
@@ -354,34 +364,49 @@ describe("which context a message lands in", () => {
       turnEnd("e2", "completed"),
       READY,
     ]);
-    expect(contextKey(compacted)).toBe("s1:1");
-    expect(contextKey(applyEvents(compacted, [session(sessionId("s2"))]))).toBe(
-      "s2:1",
-    );
+    expect(modelContext(compacted)).toEqual({
+      session: sessionId("s1"),
+      compactions: 1,
+    });
+    expect(
+      modelContext(applyEvents(compacted, [session(sessionId("s2"))])),
+    ).toEqual({ session: sessionId("s2"), compactions: 1 });
   });
 
   it("is already the compacted one while a /compact runs, and stays it once its entry is written", () => {
     const compacting = applyEvents(worked, [compactCommand("c1"), RUNNING]);
-    expect(contextKey(compacting)).toBe("s1:1");
+    expect(modelContext(compacting)).toEqual({
+      session: sessionId("s1"),
+      compactions: 1,
+    });
     const written = applyEvents(compacting, [compaction("k1")]);
-    expect(contextKey(written)).toBe("s1:1");
+    expect(modelContext(written)).toEqual({
+      session: sessionId("s1"),
+      compactions: 1,
+    });
     expect(
-      contextKey(applyEvents(written, [turnEnd("e2", "completed"), READY])),
-    ).toBe("s1:1");
+      modelContext(applyEvents(written, [turnEnd("e2", "completed"), READY])),
+    ).toEqual({ session: sessionId("s1"), compactions: 1 });
   });
 
   it("counts the CLI's own compaction inside a turn of work, and not a subagent's", () => {
     const working = applyEvents(worked, [user("u2", "second"), RUNNING]);
-    expect(contextKey(working)).toBe("s1:0");
-    expect(contextKey(applyEvents(working, [compaction("k1")]))).toBe("s1:1");
+    expect(modelContext(working)).toEqual({
+      session: sessionId("s1"),
+      compactions: 0,
+    });
+    expect(modelContext(applyEvents(working, [compaction("k1")]))).toEqual({
+      session: sessionId("s1"),
+      compactions: 1,
+    });
     expect(
-      contextKey(
+      modelContext(
         applyEvents(working, [
           tool("task1", { tool: "Task" }),
           compaction("k2", "task1"),
         ]),
       ),
-    ).toBe("s1:0");
+    ).toEqual({ session: sessionId("s1"), compactions: 0 });
   });
 });
 
@@ -610,7 +635,17 @@ describe("a conversation a usage limit stopped", () => {
     expect(usedUpReset(undefined, undefined)).toBeUndefined();
     // One that has started again since stops nothing.
     expect(
-      usedUpReset([{ window: "5-hour", usedPercent: 100, resetsAt: 10 }], 10),
+      usedUpReset(
+        [
+          {
+            window: "5-hour",
+            durationMinutes: 300,
+            usedPercent: 100,
+            resetsAt: 10,
+          },
+        ],
+        10,
+      ),
     ).toBeUndefined();
   });
 });
@@ -745,5 +780,28 @@ describe("a permission prompt brought to the board", () => {
     ).toBe(
       'ツール: `mcp__x__y` — x · y: call\n\n```json\n{\n  "a": "1"\n}\n```',
     );
+  });
+});
+
+describe("askHeading", () => {
+  const asked = (header: string) => ({
+    questions: [
+      {
+        id: "q",
+        header,
+        text: "?",
+        options: [],
+        multiSelect: false,
+        allowsOther: true,
+      },
+    ],
+  });
+
+  it("is the first question's heading", () => {
+    expect(askHeading(asked("Auth method"))).toBe("Auth method");
+  });
+
+  it("names a question whose CLI sent no heading", () => {
+    expect(askHeading(asked(""))).toBe("質問");
   });
 });

@@ -10,6 +10,7 @@
  * when several failures apply the first of them is the operation's.
  */
 
+import { errnoFromMessage } from "../../model/errnoSaid.js";
 import { socketPathMost } from "../runtime/socketDirectory.js";
 import { bufferOf } from "../../model/bytes.js";
 import { programSaid } from "../../model/programSaid.js";
@@ -28,7 +29,8 @@ import {
 	type CommandSpec,
 	type OutputStream,
 } from "./childRun.js";
-import { saidLines } from "../../model/cutText.js";
+import { cutTo, saidLines } from "../../model/cutText.js";
+import { utf8Of } from "../../model/utf8.js";
 
 export const NOT_ASKED_FOR = "a record from a listing DevHub did not ask for";
 
@@ -50,7 +52,6 @@ export function definedEnvironment(
 }
 
 export const MAX_OUTPUT_BYTES = 128 * 1024;
-export const MAX_STDERR_BYTES = 16 * 1024;
 export const MAX_LINES = 2048;
 export const MAX_LINE_BYTES = 4096;
 export const MAX_ROOT_METADATA_BYTES = 16 * 1024;
@@ -335,6 +336,10 @@ function notTooMuch(output: Buffer): void {
 		throw shapeFailure("too much of it");
 }
 
+const UNTERMINATED = "an unterminated record";
+/** What a record with too few fields, or too many, is refused as. */
+export const WRONG_WIDTH = "a record of the wrong width";
+
 /**
  * Cut one client's whole answer into the records DevHub asked tmux to frame.
  *
@@ -360,12 +365,12 @@ export function splitRecords(output: Buffer): string[] {
 	const chunks = text.split(RECORD_SEPARATOR);
 	// Every record is terminated, so what follows the last one is exactly the
 	// newline tmux appended to it.
-	if (chunks.pop() !== "\n") throw shapeFailure("an unterminated record");
+	if (chunks.pop() !== "\n") throw shapeFailure(UNTERMINATED);
 	if (chunks.length > MAX_LINES)
 		throw shapeFailure("more records than it can hold");
 	return chunks.map((chunk, index) => {
 		if (index === 0) return chunk;
-		if (!chunk.startsWith("\n")) throw shapeFailure("an unterminated record");
+		if (!chunk.startsWith("\n")) throw shapeFailure(UNTERMINATED);
 		return chunk.slice(1);
 	});
 }
@@ -373,8 +378,7 @@ export function splitRecords(output: Buffer): string[] {
 /** The fields of one record DevHub wrote the format of: that many, or it is malformed. */
 export function fieldsOf(record: string, count: number): string[] {
 	const fields = record.split(FIELD_SEPARATOR);
-	if (fields.length !== count)
-		throw shapeFailure("a record of the wrong width");
+	if (fields.length !== count) throw shapeFailure(WRONG_WIDTH);
 	return fields;
 }
 
@@ -413,12 +417,9 @@ export function parseCapture(output: Buffer): string {
 }
 
 function decodeUtf8(output: Buffer): string {
-	const text = output.toString("utf8");
-	// Buffer#toString replaces invalid sequences; comparing byte lengths is how
-	// non-UTF-8 provider output is refused instead of silently mangled.
-	if (Buffer.byteLength(text, "utf8") !== output.byteLength) {
-		throw shapeFailure("bytes that are not UTF-8");
-	}
+	const text = utf8Of(output);
+	// Refused, not mangled into replacement characters.
+	if (text === undefined) throw shapeFailure("bytes that are not UTF-8");
 	return text;
 }
 
@@ -507,15 +508,11 @@ export function serverReach(stderr: Buffer): ServerReach {
 	const socket = SOCKET_ERROR.exec(said);
 	if (socket !== null) {
 		const [, path = "", reason = ""] = socket;
-		if (
-			reason === "No such file or directory" &&
-			said.startsWith("error connecting")
-		) {
+		const errno = errnoFromMessage(reason);
+		if (errno === "ENOENT" && said.startsWith("error connecting")) {
 			return { kind: "no_server" };
 		}
-		// strerror(ENAMETOOLONG): glibc and macOS say "File name too long",
-		// musl — the static tmux DevHub installs on Linux hosts — "Filename too long".
-		if (reason === "File name too long" || reason === "Filename too long") {
+		if (errno === "ENAMETOOLONG") {
 			return {
 				kind: "socket_unusable",
 				failure: portFailure("socket_path_too_long", {
@@ -541,13 +538,14 @@ export function serverReach(stderr: Buffer): ServerReach {
  * path and the operating system's reason, which is everything to go and look
  * at; see `PortFailure` for why a sentence may.
  */
-function unusableSocket(said: string): ServerReach {
+function unusableSocket(why: string): ServerReach {
+	const said = cutTo(why, MAX_SOCKET_LINE);
 	return {
 		kind: "socket_unusable",
 		failure: portFailure("socket_unusable", {
 			reason: {
-				message: `tmux could not use its socket: ${said.slice(0, MAX_SOCKET_LINE)}`,
-				shown: `tmux がソケットを使えませんでした（tmux: ${said.slice(0, MAX_SOCKET_LINE)}）。`,
+				message: `tmux could not use its socket: ${said}`,
+				shown: `tmux がソケットを使えませんでした（tmux: ${said}）。`,
 			},
 		}),
 	};

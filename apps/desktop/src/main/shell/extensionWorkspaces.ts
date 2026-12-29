@@ -5,6 +5,7 @@
  * terminal.
  */
 
+import { machinePlace } from "../../model/machineId.js";
 import { type WorkspaceId } from "../../model/ids.js";
 import type { Workspace } from "../../model/workspace.js";
 import { isClosing } from "../../model/close.js";
@@ -13,19 +14,20 @@ import { dockerFor, runtimeFor, toolchainFor } from "../runtime/registry.js";
 import type { AppModel } from "../../model/appModel.js";
 import type {
 	TerminalRunArgs,
-	OpenWorkspace,
+	OpenWorkspaceInfo,
 } from "../../ipc/extensionBroker.js";
 import type { PagesShown } from "./pagesShown.js";
 import type { MemberWords } from "../orchestrator/memberWords.js";
 import type { WorkspacePlaces } from "../extensionHosts/hosts.js";
 import type { AgentBeside } from "../extensions/services.js";
 import { openWorkspace } from "./openNamed.js";
+import type { Projection } from "./projection.js";
 
 export interface ExtensionWorkspacesPorts {
 	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	/** The Workspaces by the names the window gives them. */
-	readonly labels: () => ReadonlyMap<WorkspaceId, string>;
+	readonly labels: Projection["labels"];
 	readonly memberWords: () => Pick<MemberWords, "extensionRecipient">;
 	readonly pagesShown: Pick<PagesShown, "openTerminalTab">;
 }
@@ -45,7 +47,7 @@ export class ExtensionWorkspaces {
 	 * since an extension's page opens in their trees and its `onOpen` is
 	 * told their Workspace: one it is told of is one it can ask about.
 	 */
-	open(): readonly OpenWorkspace[] {
+	open(): readonly OpenWorkspaceInfo[] {
 		return this.#ports
 			.model()
 			.workspaces.filter((one) => !isClosing(one))
@@ -53,16 +55,12 @@ export class ExtensionWorkspaces {
 	}
 
 	/** A Workspace's facts as an extension has them: the folder the machine's. */
-	info(workspace: Workspace): OpenWorkspace {
-		const location = workspace.location;
+	info(workspace: Workspace): OpenWorkspaceInfo {
 		return {
 			id: workspace.id,
 			label: this.#ports.labels().get(workspace.id) ?? workspace.id,
-			folder: location.path,
-			machine:
-				location.kind === "local"
-					? { kind: "local" }
-					: { kind: "ssh", host: location.host },
+			folder: workspace.location.path,
+			machine: machinePlace(workspace.machine),
 			...(workspace.container === undefined
 				? {}
 				: { container: workspace.container.ref }),
@@ -131,7 +129,7 @@ export class ExtensionWorkspaces {
 				`${workspace.id} has no container any more, so ${argv[0] ?? "the program"} was not run`,
 			);
 		const { location } = workspace;
-		const name = options.title ?? argv[0] ?? "extension";
+		const title = options.title ?? argv[0] ?? "extension";
 		const toolchain = await toolchainFor(workspace);
 		const window =
 			options.in !== "machine" && workspace.container !== undefined
@@ -142,10 +140,10 @@ export class ExtensionWorkspaces {
 						).machine.environment(),
 						toolchain,
 						folder: location.path,
-						argv,
-						name,
+						command: argv,
+						title,
 					})
-				: { name, argv };
+				: { title, command: argv };
 		await this.#ports.pagesShown.openTerminalTab(workspace.id, window);
 	}
 

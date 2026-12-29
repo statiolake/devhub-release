@@ -23,7 +23,7 @@ import {
 	spawnHostGroup,
 	noHostInPlace,
 } from "./hostGroups.testKit.js";
-import { mkdirSync, mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -42,11 +42,12 @@ import { withProjectTrust } from "../projectTrust.js";
 import { codexStructuredArgs } from "./codex/sessionArgs.js";
 import { resumeArgs, withSession } from "./sessionArgs.js";
 import { until } from "./conversation.testKit.js";
+import {
+	scratchHome,
+	removeScratch,
+	hostedCli,
+} from "./hostedAgent.testKit.js";
 
-/** The gitignored scratch root; never the OS temp directory. */
-const SCRATCH_ROOT = fileURLToPath(
-	new URL("../../../../../../.spike/", import.meta.url),
-);
 const FAKE_APP_SERVER = fileURLToPath(
 	new URL(
 		"../../../../test/fixtures/agent-conversation/fake-codex-app-server.sh",
@@ -60,15 +61,12 @@ const FIRST = sessionId("00000000-0000-7000-8000-0000000000c1");
 const SECOND = sessionId("00000000-0000-7000-8000-0000000000c2");
 const CWD = "/home/testuser/project";
 
-const scratch: string[] = [];
 const conversations: AgentConversation[] = [];
 
 afterEach(async () => {
 	for (const conversation of conversations.splice(0)) await conversation.stop();
 	reapHostGroups();
-	for (const directory of scratch.splice(0)) {
-		rmSync(directory, { recursive: true, force: true });
-	}
+	removeScratch();
 });
 
 const settled = (transcript: Transcript) =>
@@ -91,10 +89,7 @@ function agent(
 ): { readonly conversation: AgentConversation; readonly host: ChildProcess } {
 	const directory = agentStateDirectory(home, "0123456789ab", id);
 	mkdirSync(directory, { recursive: true });
-	const command = hostSessionCommand(
-		directory,
-		guiAgentCli(profile, { env: {} }),
-	);
+	const command = hostedCli(directory, profile);
 	const host = spawnHostGroup(command.file, command.args, {
 		env: {
 			...process.env,
@@ -132,9 +127,7 @@ async function stop(
 
 describe("a Codex thread closed in one GUI Agent and reopened in another", () => {
 	it("is free once the Agent has gone on with another thread (/resume), and once the Agent is stopped", async () => {
-		mkdirSync(SCRATCH_ROOT, { recursive: true });
-		const home = mkdtempSync(join(SCRATCH_ROOT, "devhub-codex-reopen-"));
-		scratch.push(home);
+		const home = scratchHome("devhub-codex-reopen-");
 		const locks = join(home, "thread-writer-locks");
 
 		// Agent A opens the first thread, then goes on with the second.
@@ -203,12 +196,13 @@ describe("a resumed Codex GUI Agent's launch", () => {
 	// argv, and `codex resume <thread> -c projects=… app-server` was Codex's
 	// terminal UI on the host's pipe.
 	it("runs app-server on the thread, not the terminal UI, with the project's trust after the thread", async () => {
-		mkdirSync(SCRATCH_ROOT, { recursive: true });
-		const home = mkdtempSync(join(SCRATCH_ROOT, "devhub-codex-resume-"));
-		scratch.push(home);
+		const home = scratchHome("devhub-codex-resume-");
 		const resumed = {
 			...profile,
-			args: withSession("codex", profile.args, resumeArgs("codex", FIRST)),
+			args: withSession(
+				{ kind: "codex", args: profile.args },
+				resumeArgs("codex", FIRST),
+			),
 		};
 		// As the launch composes it (`agentStarts.ts`, a GUI Agent's).
 		const trusted = withProjectTrust(

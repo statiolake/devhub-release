@@ -13,9 +13,9 @@
  */
 
 import { type SeenCliLimits } from "../../model/usageClis.js";
-import type { AgentId, AgentProfileId } from "../../model/ids.js";
+import type { AgentProfileId } from "../../model/ids.js";
 import { extraUsageRemains, type UsageWindow } from "../../model/usage.js";
-import type { ClaudeAccounts } from "./claudeAccounts.js";
+import type { ClaudeAccounts, AgentOnProfile } from "./claudeAccounts.js";
 import {
 	ClaudeBilling,
 	type ClaudeBillingOptions,
@@ -23,9 +23,10 @@ import {
 	windowsAtSwitch,
 	windowsBelowSwitch,
 } from "./claudeBilling.js";
+import { CLAUDE_ACCOUNTS } from "../../model/agentProfile.js";
 
 /** The listed accounts together, by a name no config dir has. */
-const ACCOUNTS = "[claude] accounts";
+const ACCOUNTS = CLAUDE_ACCOUNTS;
 
 export interface ClaudeFundingOptions {
 	readonly accounts: ClaudeAccounts;
@@ -99,16 +100,16 @@ export class ClaudeFunding {
 	}
 
 	/** Whether a new Agent of `profile` starts on the API key; `billing` is told that it does. */
-	startsOnApi(agentId: AgentId, profile: AgentProfileId): boolean {
+	startsOnApi(agent: AgentOnProfile): boolean {
 		this.#noteWindows();
 		// An account with room comes before the API key.
 		if (
-			this.#subscriptionOf(profile) === ACCOUNTS &&
+			this.#subscriptionOf(agent.profile) === ACCOUNTS &&
 			!this.#options.accounts.allOut()
 		)
 			return false;
-		if (this.billing.choice(profile) !== "api") return false;
-		this.billing.startOnApi(agentId, profile);
+		if (this.billing.choice(agent.profile) !== "api") return false;
+		this.billing.startOnApi(agent);
 		return true;
 	}
 
@@ -128,14 +129,10 @@ export class ClaudeFunding {
 	 * An Agent of `profile` on this Mac reported windows: they are of the
 	 * account it is on. Answers whether that is the one the readout is of.
 	 */
-	reported(
-		agentId: AgentId,
-		profile: AgentProfileId,
-		windows: readonly UsageWindow[],
-	): boolean {
+	reported(agent: AgentOnProfile, windows: readonly UsageWindow[]): boolean {
 		const { accounts, configDirOf, readoutConfigDir } = this.#options;
-		const managed = accounts.managesHere(profile);
-		const on = managed ? accounts.accountOf(agentId, profile) : profile;
+		const managed = accounts.managesHere(agent.profile);
+		const on = managed ? accounts.accountOf(agent) : agent.profile;
 		if (managed) accounts.reported(on, windows);
 		const dir = configDirOf(on);
 		return dir !== undefined && dir === readoutConfigDir();

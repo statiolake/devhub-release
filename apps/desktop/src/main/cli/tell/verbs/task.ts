@@ -3,6 +3,9 @@
  * and how one ends.
  */
 
+import { MEMBER_ROLE } from "../../../orchestrator/sessionContext.js";
+import { expectationOf } from "../../../../model/plan.js";
+import { checkPullUrl } from "../../../../model/tasks.js";
 import { DONE_YES } from "../../../../model/escalationKinds.js";
 import { openEscalations } from "../../../../ipc/boardReading.js";
 import { type TaskTold } from "../../../../ipc/orchestratorBoard.js";
@@ -25,18 +28,16 @@ import {
 	NO_OPEN_TASKS,
 } from "../words/plan.js";
 import {
-	refId,
 	isTaskRef,
 	type NodeRef,
 	type PlanEdge,
-	refWords,
+	edgeWords,
 	gateRef,
 	taskRef,
 } from "../../../../model/plan.js";
 import { escalationTold } from "../../../orchestrator/boardWire.js";
 import { escalationRef } from "../../../../model/raised.js";
 import type { TellPorts, TellClock, TellAnswer } from "../ports.js";
-import type { TellMemory } from "../memory.js";
 import type { VerbTable, TellCall } from "../call.js";
 import {
 	taskLine,
@@ -47,10 +48,13 @@ import {
 	taskDetailLines,
 } from "../words/task.js";
 import type { Task } from "../../../../model/tasks.js";
-import { escalationsShown, forMaster } from "../../../../model/forMaster.js";
 import { edgesChange, tasksOfSets } from "../edges.js";
 import { whenWords } from "../words/time.js";
-import { parseGitHubItemUrl } from "../../../../model/github.js";
+import {
+	type GitHubItem,
+	gitHubItemUrl,
+	parseGitHubItemUrl,
+} from "../../../../model/github.js";
 import { Refusal } from "../../../../model/refusal.js";
 import { checkedLinks } from "./link.js";
 import {
@@ -60,18 +64,14 @@ import {
 	editableUntilThen,
 } from "../words/escalation.js";
 import { visualRule } from "../../../../model/escalationVisuals.js";
-import type { TellCommand } from "../command.js";
+import type { TellCommand, TaskOrderVerb } from "../command.js";
 import { priorityWords } from "../../../../model/priority.js";
 import { type Satisfier, parseSatisfier } from "../../../../model/gateTerms.js";
 import { closedAnswer } from "../words/closed.js";
 import { pastTroubleLine, troubleLines } from "../words/trouble.js";
 import { boundAgentOf, boundAgentId } from "../taskAgents.js";
-import { permitOver } from "../othersAgents.js";
-import {
-	attachedFiles,
-	acknowledgeEscalation,
-	withPictures,
-} from "./escalation.js";
+import { permitOverAgent } from "../othersAgents.js";
+import { attachedFiles, withPictures } from "./escalation.js";
 import type { GateTerm } from "../../../../model/gateTerms.js";
 import { gateReconsiderWords } from "../gateReconsider.js";
 import type { TellCaller } from "../caller.js";
@@ -88,6 +88,12 @@ type Ports = Pick<
 	| "escalationFolders"
 >;
 
+/** The item typed as `url`, to be read; what is none is refused by the verb. */
+const itemsAt = (url: string): readonly GitHubItem[] => {
+	const item = parseGitHubItemUrl(url);
+	return item === undefined ? [] : [item];
+};
+
 const withAgents = (task: TaskTold) => ({
 	message: `${taskLine(task)}\nagents: ${agentsLine(task)}`,
 	data: task,
@@ -96,7 +102,6 @@ const withAgents = (task: TaskTold) => ({
 export function taskVerbs(
 	ports: Ports,
 	clock: TellClock,
-	memory: TellMemory,
 ): VerbTable<
 	| "task-new"
 	| "task-edit"
@@ -124,7 +129,7 @@ export function taskVerbs(
 > {
 	/** `task after` and `task before`: the edges put in or taken out, and where the task stands with them. */
 	const placed = (
-		command: Extract<TellCommand, { verb: "task-after" | "task-before" }>,
+		command: Extract<TellCommand, { verb: TaskOrderVerb }>,
 		call: TellCall,
 	): TellAnswer => {
 		ports.taskStore.editEdges(
@@ -159,10 +164,7 @@ export function taskVerbs(
 		"task-deps-set": (command, call) => {
 			const { add, remove } = edgesChange(command, (id) => after(call, id));
 			ports.taskStore.editEdges({ add, remove }, clock.now());
-			const words = (edges: readonly PlanEdge[]) =>
-				edges.map(
-					(one) => `${refWords(one.from)} のあとに ${refWords(one.to)}`,
-				);
+			const words = (edges: readonly PlanEdge[]) => edges.map(edgeWords);
 			return {
 				message: [
 					add.length === 0 && remove.length === 0
@@ -181,6 +183,7 @@ export function taskVerbs(
 		},
 		"task-plan": () => planAnswer(ports, clock),
 		"task-gate-new": (command, call) => {
+			const expect = expectationOf(command);
 			const gate = ports.orchestrator.board.gateWire(
 				ports.orchestrator.gates.newGate({
 					conditions: command.until,
@@ -189,12 +192,7 @@ export function taskVerbs(
 					before: command.before,
 					...(command.after === undefined ? {} : { after: command.after }),
 					...(command.note === undefined ? {} : { note: command.note }),
-					...(command.expectMs === undefined
-						? {}
-						: { expectMs: command.expectMs }),
-					...(command.expectAt === undefined
-						? {}
-						: { expectAt: command.expectAt }),
+					...(expect === undefined ? {} : { expect }),
 				}),
 			);
 			// Made on an item already closed: met at once, and nothing is
@@ -207,7 +205,7 @@ export function taskVerbs(
 			const gate = ports.orchestrator.board.gateWire(
 				ports.orchestrator.gates.passGate(command.id, command.note),
 			);
-			return { message: `Met: ${gateLine(gate)}.`, data: gate };
+			return { message: `満たされました: ${gateLine(gate)}`, data: gate };
 		},
 		"task-priority": (command) => {
 			ports.orchestrator.tasks.setPriorityOrder(command.order);
@@ -226,6 +224,7 @@ export function taskVerbs(
 			};
 		},
 		"task-gate-edit": (command, call) => {
+			const expect = expectationOf(command);
 			const gate = ports.orchestrator.board.gateWire(
 				ports.orchestrator.gates.editGate(command.id, {
 					...(command.until === undefined ? {} : { until: command.until }),
@@ -233,12 +232,7 @@ export function taskVerbs(
 						? {}
 						: { by: satisfier(call, command.by) }),
 					...(command.note === undefined ? {} : { note: command.note }),
-					...(command.expectMs === undefined
-						? {}
-						: { expectMs: command.expectMs }),
-					...(command.expectAt === undefined
-						? {}
-						: { expectAt: command.expectAt }),
+					...(expect === undefined ? {} : { expect }),
 				}),
 			);
 			// New conditions already true: met at once, as a new gate's.
@@ -260,24 +254,26 @@ export function taskVerbs(
 			const task = call.task(command.id);
 			// An Issue: a task's Issue is set when it is made, never after
 			// (a named wrong turn, `model/decoys.ts`).
-			const item = parseGitHubItemUrl(command.url);
-			if (item?.kind === "issue") {
-				if (isCardOf(task, command.url)) {
+			const item = ports.taskStore.presentItem(
+				parseGitHubItemUrl(command.url) ?? checkPullUrl(command.url),
+			);
+			if (item.kind === "issue") {
+				if (isCardOf(task, item)) {
 					const same = said(task);
 					return {
-						message: `${taskLine(same)}\n${command.url} は作られたときから ${taskMark(command.id)} の Issue なので、何も変えていません。${cardTreeWords(same)}`,
+						message: `${taskLine(same)}\n${gitHubItemUrl(item)} は作られたときから ${taskMark(command.id)} の Issue なので、何も変えていません。${cardTreeWords(same)}`,
 						data: same,
 					};
 				}
 				throw new Refusal(
 					ports.orchestrator.decoys.chosen("second_issue", call.role(), {
 						TASK: String(command.id),
-						ISSUE: command.url,
+						ISSUE: gitHubItemUrl(item),
 					}),
 				);
 			}
 			const linked = said(
-				ports.taskStore.linkPull(command.id, command.url, clock.now()),
+				ports.taskStore.linkPull(command.id, item, clock.now()),
 			);
 			return {
 				message: `${taskLine(linked)}${cardTreeWords(linked)}`,
@@ -286,7 +282,10 @@ export function taskVerbs(
 		},
 		"task-unlink": (command) => {
 			const unlinked = said(
-				ports.orchestrator.tasks.unlinkPull(command.id, command.url),
+				ports.orchestrator.tasks.unlinkPull(
+					command.id,
+					checkPullUrl(command.url),
+				),
 			);
 			return {
 				message: `${taskLine(unlinked)}${cardTreeWords(unlinked)}`,
@@ -296,10 +295,10 @@ export function taskVerbs(
 		"task-bind": async (command, call) => {
 			const agent = call.agent(command.agent);
 			// A task's close and drop end its agents.
-			await permitOver(
+			await permitOverAgent(
 				ports,
 				call,
-				[agent],
+				agent,
 				(names) =>
 					`エージェント${names}を ${taskMark(command.id)} に付ける (タスクを閉じるか外すと、一緒に終わる)`,
 			);
@@ -334,7 +333,7 @@ export function taskVerbs(
 				),
 				links,
 				...labelsFor(command.links, links, command.linkLabels),
-				...(context?.role === "worker" && call.caller?.agentId !== undefined
+				...(context?.role === MEMBER_ROLE && call.caller?.agentId !== undefined
 					? { agentId: call.caller.agentId }
 					: {}),
 				...(command.agent === undefined
@@ -389,8 +388,7 @@ export function taskVerbs(
 				data: null,
 			};
 		},
-		"task-show": (command, call) =>
-			showTask(ports, clock, memory, call, command.id),
+		"task-show": (command, call) => showTask(ports, clock, call, command.id),
 		"task-workflow-enter": async (command) => {
 			const state = await ports.orchestrator.moves.enterWorkflow(
 				command.id,
@@ -426,7 +424,7 @@ async function newTask(
 	const order = ports.taskStore.planOrder;
 	const placed = `優先度 ${task.priority === undefined ? "なし" : priorityWords(task.priority)}: 計画の順で ${String(order.indexOf(task.id) + 1)}/${String(order.length)}${command.priority === undefined ? ` (既定で最下位です。上げるなら task priority set <タスクを順に>)` : ""}。`;
 	const next =
-		ports.orchestrator.tasks.plan().pending(taskRef(task.id)).length > 0
+		ports.orchestrator.tasks.plan().taskState(task.id) === "waiting"
 			? "計画の中で待ちます。前のものが満たされると、DevHub がリーダーにメンバーを始めるよう頼みます。"
 			: // The same with the run slots free or full: a start given now
 				// waits for a slot by itself (the queue is transparent).
@@ -530,7 +528,6 @@ function planAnswer(ports: Ports, clock: TellClock): TellAnswer {
 function showTask(
 	ports: Ports,
 	clock: TellClock,
-	memory: TellMemory,
 	call: TellCall,
 	id: TaskId,
 ): TellAnswer {
@@ -538,14 +535,6 @@ function showTask(
 	if (closed !== undefined) return closedAnswer(closed);
 	const its = call.task(id);
 	const now = clock.now();
-	// Being shown the answers is reading them: 'agent wait --any' stops
-	// reporting them.
-	const all = ports.orchestrator.escalations.all();
-	for (const one of escalationsShown(
-		all.filter((each) => each.taskId === id),
-		forMaster(id, all, ports.taskStore.troubles()),
-	))
-		acknowledgeEscalation(ports, memory, call, one);
 	const task = ports.orchestrator.board.taskWire(its);
 	const lines = [
 		taskLine(task),
@@ -639,21 +628,28 @@ export function withGateLook(
  * `task plan` is not here: it would read every unread card of every task
  * (it shows 「カード未読」 instead).
  */
-export function cardNeeds(
+export function cardNeeds(command: TellCommand): CardNeeds | undefined {
+	const needs = needsOf(command);
+	return needs === undefined
+		? undefined
+		: { operation: cardOf(command.verb)!.spelled, ...needs };
+}
+
+type CardNeeds = Omit<CardRead, "linksOnly" | "tolerate">;
+
+function needsOf(
 	command: TellCommand,
-): Omit<CardRead, "linksOnly" | "tolerate"> | undefined {
+): Omit<CardNeeds, "operation"> | undefined {
 	const tasksOf = (refs: readonly NodeRef[] | undefined) =>
-		(refs ?? []).filter(isTaskRef).map(refId);
+		(refs ?? []).filter(isTaskRef).map((ref) => ref.id);
 	switch (command.verb) {
 		case "task-gate-new":
 			return {
-				operation: "task gate new",
 				tasks: tasksOf(command.before),
 				fresh: true,
 			};
 		case "task-deps-set":
 			return {
-				operation: "task deps set",
 				tasks: tasksOfSets(command),
 				fresh: true,
 			};
@@ -662,40 +658,36 @@ export function cardNeeds(
 			return command.remove === true
 				? undefined
 				: {
-						operation: cardOf(command.verb)!.spelled,
 						tasks: [command.id, ...tasksOf(command.refs)],
 						fresh: true,
 					};
 		case "task-new":
 			return command.issue === undefined
 				? undefined
-				: { operation: "task new", links: [command.issue] };
+				: { links: [command.issue] };
 		case "task-link":
 			// The pull request is read: one GitHub does not have, or not this
 			// token's to read, is not attached.
 			return {
-				operation: "task link",
 				tasks: [command.id],
-				links: [command.url],
+				links: itemsAt(command.url),
 			};
 		case "task-unlink":
 			// Whether GitHub relates it to the Issue (then the sync would
 			// attach it again): judged on a fresh reading.
 			return {
-				operation: "task unlink",
 				tasks: [command.id],
-				links: [command.url],
+				links: itemsAt(command.url),
 				fresh: true,
 			};
 		case "task-done":
 		case "task-drop":
 			return {
-				operation: cardOf(command.verb)!.spelled,
 				tasks: [command.id],
 				fresh: true,
 			};
 		case "task-show":
-			return { operation: "task show", tasks: [command.id] };
+			return { tasks: [command.id] };
 		default:
 			return undefined;
 	}

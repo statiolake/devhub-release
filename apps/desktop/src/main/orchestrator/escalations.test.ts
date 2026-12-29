@@ -1,7 +1,11 @@
+import { marksText } from "../../model/condition.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
-import { requestId } from "../../model/conversation.js";
-import { aRequestChoice } from "../../model/conversation.testKit.js";
-import { escalationsShown } from "./boardWire.testKit.js";
+import { type RequestId, requestId } from "../../model/conversation.js";
+import {
+	aRequestChoice,
+	aPermissionAsk,
+} from "../../model/conversation.testKit.js";
+import { escalationsShown, taskWireOf } from "./boardWire.testKit.js";
 import { sessionId, type AgentId } from "../../model/ids.js";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import {
@@ -10,12 +14,11 @@ import {
 	type TaskId,
 } from "../../model/orchestrationIds.js";
 import { knownItem, pullState } from "../../model/github.testKit.js";
-import type { KnownItem } from "../../model/github.js";
+import { type KnownItem, linkId } from "../../model/github.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
 import { FORK_CAP } from "../../model/orchestratorModes.js";
 import type { ForkTurn } from "./forkTurn.js";
 import { describe, expect, it } from "vitest";
-import type { PermissionAsk } from "../../model/conversationReadings.js";
 import { TaskStore } from "./taskStore.js";
 import { CONDITION_GONE_NOTE } from "../../model/forMaster.js";
 import {
@@ -51,20 +54,29 @@ import {
 	REC,
 	BODY,
 	issueAt,
+	aRaise,
+	taskWithMember,
+	toldTo,
+	aReport,
+	agentIn,
+	aMemberRaise,
+	aWorldAgent,
+	closeIn,
+	stateOf,
+	issueTask,
+	aTurnOf,
 } from "./orchestratorWorld.testKit.js";
 
 describe("escalations: a task that changes under one", () => {
 	it("never withdraws a question itself when its task changes but not its workflow state: it stays open, and its answer is told as given", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		const one = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: { text: "staging で先に流す", reversible: true },
-			taskId: task.id,
-			title: "順序",
-			markdown: BODY,
-		});
+		const one = run.service.escalations.raise(
+			aRaise(task.id, {
+				recommendation: { text: "staging で先に流す", reversible: true },
+				title: "順序",
+			}),
+		);
 		await nextMoment();
 		run.later(61_000);
 		await nextMoment();
@@ -83,9 +95,7 @@ describe("escalations: a task that changes under one", () => {
 		expect(run.sent.join("\n")).not.toContain("escalation.withdrawn");
 		await run.service.answers.give(one.id, YES_REPLY, YES_REPLY);
 		await nextMoment();
-		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-			"answered",
-		);
+		expect(stateOf(run, one)).toBe("answered");
 		expect(run.store.task(task.id)?.approvals?.["deliverable"]).toBeUndefined();
 		const told = run.sent.find((text) =>
 			text.startsWith(`!${String(one.id)} `),
@@ -96,20 +106,16 @@ describe("escalations: a task that changes under one", () => {
 	it("takes 「はい（推奨どおり）」 on a recommendation, and tells the orchestrator what to do", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		const one = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: { text: "staging で先に流す", reversible: true },
-			taskId: task.id,
-			title: "順序",
-			markdown: BODY,
-		});
+		const one = run.service.escalations.raise(
+			aRaise(task.id, {
+				recommendation: { text: "staging で先に流す", reversible: true },
+				title: "順序",
+			}),
+		);
 		await nextMoment();
 		await run.service.answers.give(one.id, YES_REPLY, YES_REPLY);
 		await nextMoment();
-		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-			"answered",
-		);
+		expect(stateOf(run, one)).toBe("answered");
 		expect(run.sent.join("\n")).toContain("推奨どおり: staging で先に流す");
 	});
 });
@@ -132,8 +138,7 @@ describe("a question's contact agent", () => {
 
 	it("names every rule a raise breaks at once: an event's buttons by rule and the leader's contact", () => {
 		const run = world({ strictContact: true });
-		const task = run.service.tasks.newTask({ title: "通知" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "通知" });
 		let refusal = "";
 		try {
 			run.service.escalations.raise({
@@ -219,9 +224,7 @@ describe("a question's contact agent", () => {
 			run.service.escalations.editEscalation(one.id, { agentId: OTHER })
 				.agentId,
 		).toBe(OTHER);
-		expect(
-			run.service.board.taskWire(run.store.task(task.id)!).escalations[0],
-		).toMatchObject({
+		expect(taskWireOf(run, task.id).escalations[0]).toMatchObject({
 			agentId: OTHER,
 		});
 		expect(() =>
@@ -244,23 +247,11 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 	// answered goes on a tracking task.
 	it("a draft waits while its member is about to run — words on their way — and is shown once that turn is over; events wait behind an open draft: never shown, then withdrawn", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "A" });
 		// The nag at the bind taken, its turn over.
 		await loopTurn();
-		run.status(WORKER, "working");
-		await nextMoment();
-		run.status(WORKER, "idle");
-		await nextMoment();
-		const draft = (title: string) =>
-			run.raiseDraft({
-				origin: "leader",
-				kind: "question",
-				recommendation: REC,
-				taskId: task.id,
-				title,
-				markdown: BODY,
-			});
+		await aTurnOf(run, WORKER);
+		const draft = (title: string) => run.raiseDraft(aRaise(task.id, { title }));
 		const state = (id: EscalationId) =>
 			escalationState(run.service.escalations.byId(id)!);
 		// Words on their way: the leader's instruction, sent, not taken yet.
@@ -286,10 +277,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		// The no_progress that went then taken, its turn over (the leader's
 		// audit follows, its turn running).
 		await loopTurn();
-		run.status(WORKER, "working");
-		await nextMoment();
-		run.status(WORKER, "idle");
-		await nextMoment();
+		await aTurnOf(run, WORKER);
 		// A draft, with the member's event standing (nothing moved since its
 		// turn, no_progress): an escalation open holds what would be told (it
 		// waits for the person), so the draft is shown and the event waits
@@ -302,7 +290,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		// draft is shown.
 		await loopTurn();
 		expect(state(second.id)).toBe("open");
-		const toMember = () => run.to.filter((one) => one.agent === WORKER).length;
+		const toMember = () => toldTo(run, WORKER).length;
 		const before = toMember();
 		run.later(61_000);
 		await nextMoment();
@@ -317,10 +305,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		await nextMoment();
 		expect(toMember()).toBe(before + 1);
 		await loopTurn();
-		run.status(WORKER, "working");
-		await nextMoment();
-		run.status(WORKER, "idle");
-		await nextMoment();
+		await aTurnOf(run, WORKER);
 		// Nothing was shown and then withdrawn on the way.
 		expect(
 			run.service.escalations
@@ -342,7 +327,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		 */
 		const event = (_run: ReturnType<typeof world>, _task: number) => undefined;
 		const toWorker = (run: ReturnType<typeof world>, words: string) =>
-			run.to.filter((one) => one.agent === WORKER && one.text.includes(words));
+			toldTo(run, WORKER, words);
 		/**
 		 * Task A with an escalation shown on it: raised as its draft while
 		 * the member works, shown the moment it stops. The leader's, or its
@@ -353,8 +338,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			options: Parameters<typeof world>[0] = {},
 		) => {
 			const run = world(options);
-			const task = run.service.tasks.newTask({ title: "A" });
-			run.service.tasks.bindTask(task.id, WORKER);
+			const task = taskWithMember(run, { title: "A" });
 			await nextMoment();
 			run.status(WORKER, "working");
 			await nextMoment();
@@ -448,9 +432,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			event(run, task.id);
 			run.later(61_000);
 			run.status(WORKER, "working");
-			expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-				"withdrawn",
-			);
+			expect(stateOf(run, one)).toBe("withdrawn");
 			// Kept on the task until delivered (`Task.instruction`): never
 			// lost to a send that fails meanwhile, nor to a restart.
 			expect(
@@ -474,27 +456,18 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			run.store.bind(task.id, { agentId: WORKER, name: "a" }, run.clock.now());
 			// OTHER raises in its turn; WORKER is the one that works later.
 			run.status(OTHER, "working");
-			const one = run.raiseDraft({
-				origin: "member",
-				kind: "question",
-				taskId: task.id,
-				title: "トークンが要る",
-				markdown: BODY,
-				agentId: OTHER,
-			});
+			const one = run.raiseDraft(
+				aMemberRaise(task.id, { title: "トークンが要る", agentId: OTHER }),
+			);
 			run.status(OTHER, "idle");
 			run.service.escalations.screen(one.id, {
 				by: anAgentId("leader-1"),
 				reason: "マスターにしかできない",
 			});
 			run.routerDone();
-			expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-				"open",
-			);
+			expect(stateOf(run, one)).toBe("open");
 			run.status(WORKER, "working");
-			expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-				"withdrawn",
-			);
+			expect(stateOf(run, one)).toBe("withdrawn");
 			expect(
 				(run.store.task(task.id)?.instruction ?? []).map((each) => each.text),
 			).toEqual([
@@ -529,9 +502,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				expect(run.logs.join("\n")).toContain(
 					"not taken (the agent ended first)",
 				);
-				expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-					"open",
-				);
+				expect(stateOf(run, one)).toBe("open");
 				expect(run.sent.join("\n")).not.toContain("report_withdrawn");
 			}
 			// Direct talk holds DevHub's words.
@@ -547,9 +518,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				run.later(1_000);
 				await nextMoment();
 				expect(toWorker(run, "止まっています")).toEqual([]);
-				expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-					"open",
-				);
+				expect(stateOf(run, one)).toBe("open");
 			}
 			// Its agent gone, the resume fails.
 			{
@@ -563,10 +532,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 					resumeMember: () => Promise.reject(new Error("no such session")),
 				});
 				await nextMoment();
-				run.agents.splice(
-					run.agents.findIndex((each) => each.id === WORKER),
-					1,
-				);
+				closeIn(run, WORKER);
 				expect(
 					run.service.memberWords.instructMember(first.task.id, "続けて"),
 				).toBe("resumable");
@@ -593,24 +559,16 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			run.status(WORKER, "working");
 			await nextMoment();
 			expect(open(run, task.id)).toEqual([]);
-			expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-				"withdrawn",
-			);
+			expect(stateOf(run, one)).toBe("withdrawn");
 		});
 
 		it("a trouble is never withdrawn by its member running: blocking, it stays on its task through the leader's words and the run", () => {
 			const run = world();
-			const task = run.service.tasks.newTask({ title: "A" });
-			run.service.tasks.bindTask(task.id, WORKER);
+			const task = taskWithMember(run, { title: "A" });
 			run.status(WORKER, "working");
-			const report = run.service.troubles.fileTrouble({
-				taskId: task.id,
-				blocking: true,
-				title: "壊れた",
-				markdown: "壊れた",
-				origin: "member",
-				raisedBy: WORKER,
-			});
+			const report = run.service.troubles.fileTrouble(
+				aReport(task.id, { title: "壊れた" }),
+			);
 			run.status(WORKER, "idle");
 			expect(run.service.memberWords.instructMember(task.id, "続けて")).toBe(
 				"live",
@@ -651,7 +609,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			});
 			expect(open(run, task.id)).toEqual([]);
 			// The wire every view reads: the report alone.
-			const wire = run.service.board.taskWire(run.store.task(task.id)!);
+			const wire = taskWireOf(run, task.id);
 			expect(wire.troubles?.map((each) => each.id)).toEqual([trouble.id]);
 			expect(
 				wire.escalations.filter(
@@ -694,18 +652,13 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		it("a CLI's permission prompt shown on a task is held under a trouble raised there, never raised twice, and shown again once the report is handled; its member running meanwhile withdraws it as it would have shown", () => {
 			const setUp = () => {
 				const run = world();
-				const task = run.service.tasks.newTask({ title: "A" });
-				run.service.tasks.bindTask(task.id, WORKER);
-				const agent = run.agents.find((each) => each.id === WORKER) as {
-					permission?: unknown;
-				};
-				agent.permission = {
-					request: requestId("r1"),
-					what: "rm -rf build",
+				const task = taskWithMember(run, { title: "A" });
+				const agent = agentIn(run, WORKER);
+				agent.permission = aPermissionAsk({
 					choices: [
 						aRequestChoice({ id: "allow", label: "Allow once", tone: "allow" }),
 					],
-				} satisfies PermissionAsk;
+				});
 				run.status(WORKER, "waiting");
 				run.later(3 * 60_000);
 				run.service.observe();
@@ -763,8 +716,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 
 		it("under a standing trouble nothing else is shown on its task: an agent's escalation waits as the task's draft, the member's live request (a CLI's prompt) is not raised — nor put on a tracking task — and each comes by its normal path once the report is handled", () => {
 			const run = world();
-			const task = run.service.tasks.newTask({ title: "A" });
-			run.service.tasks.bindTask(task.id, WORKER);
+			const task = taskWithMember(run, { title: "A" });
 			run.status(WORKER, "idle");
 			const trouble = run.service.troubles.fileTrouble({
 				taskId: task.id,
@@ -775,24 +727,13 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			});
 			// The leader's review of the report, a turn of its own, over.
 			run.routerDone();
-			const draft = run.raiseDraft({
-				origin: "leader",
-				kind: "question",
-				recommendation: REC,
-				taskId: task.id,
-				title: "進めてよいか",
-				markdown: BODY,
-			});
-			const agent = run.agents.find((each) => each.id === WORKER) as {
-				permission?: unknown;
-			};
-			agent.permission = {
-				request: requestId("r1"),
-				what: "rm -rf build",
+			const draft = run.raiseDraft(aRaise(task.id, { title: "進めてよいか" }));
+			const agent = agentIn(run, WORKER);
+			agent.permission = aPermissionAsk({
 				choices: [
 					aRequestChoice({ id: "allow", label: "Allow once", tone: "allow" }),
 				],
-			} satisfies PermissionAsk;
+			});
 			run.status(WORKER, "waiting");
 			run.later(3 * 60_000);
 			run.service.observe();
@@ -804,11 +745,9 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			expect(pending()).toEqual([]);
 			expect(isDraft(run.service.escalations.byId(draft.id)!)).toBe(true);
 			// The report alone stands for the master.
-			expect(
-				run.service.board
-					.taskWire(run.store.task(task.id)!)
-					.troubles?.map((each) => each.id),
-			).toEqual([trouble.id]);
+			expect(taskWireOf(run, task.id).troubles?.map((each) => each.id)).toEqual(
+				[trouble.id],
+			);
 			run.service.troubles.handleTrouble(trouble.id, "close");
 			run.service.observe();
 			// The prompt is raised by its rule; the draft waits behind it.
@@ -821,18 +760,15 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 describe("closed escalations: removed from the store, nothing kept", () => {
 	it("an answer closes it and a withdrawal does, both kept (the last CLOSED_KEPT closed), the task's close too", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "移行" });
+		const task = taskWithMember(run, { title: "移行" });
 		// Its member, stopped: the loop's words about it go to the member.
-		run.service.tasks.bindTask(task.id, WORKER);
-		const asked = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: { ...REC, option: "進める" },
-			taskId: task.id,
-			title: "進めるか",
-			markdown: BODY,
-			options: ["進める", "止める"],
-		});
+		const asked = run.service.escalations.raise(
+			aRaise(task.id, {
+				recommendation: { ...REC, option: "進める" },
+				title: "進めるか",
+				options: ["進める", "止める"],
+			}),
+		);
 		await run.service.answers.give(asked.id, "止める");
 		await nextMoment();
 		expect(
@@ -842,14 +778,9 @@ describe("closed escalations: removed from the store, nothing kept", () => {
 		).toEqual([[asked.id, "answered"]]);
 		// The leader's turn on the answer over: the next is shown.
 		run.routerDone();
-		const withdrawn = await run.raiseShown({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "取り下げるもの",
-			markdown: BODY,
-		});
+		const withdrawn = await run.raiseShown(
+			aRaise(task.id, { title: "取り下げるもの" }),
+		);
 		run.service.escalations.withdraw(withdrawn.id, "要らなくなった", {
 			who: "leader",
 		});
@@ -880,16 +811,10 @@ describe("closed escalations: removed from the store, nothing kept", () => {
 
 	it("a leader's answer for the master is marked as the leader's", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const asked = run.service.escalations.raise({
-			origin: "member",
-			kind: "question",
-			taskId: task.id,
-			title: "期限を月曜にする",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		const task = taskWithMember(run, { title: "移行" });
+		const asked = run.service.escalations.raise(
+			aMemberRaise(task.id, { title: "期限を月曜にする" }),
+		);
 		await run.service.answers.answerFor(asked.id, "はい", {
 			agentId: anAgentId("handler-1"),
 			reason: "前の答えから",
@@ -897,37 +822,27 @@ describe("closed escalations: removed from the store, nothing kept", () => {
 		// Answered, by the leader turn (kept, closed): nothing pending.
 		expect(run.service.escalations.all().filter(isPending)).toEqual([]);
 		expect(
-			run.service.board
-				.taskWire(run.store.task(task.id)!)
-				.escalations.map((one) => [one.state, one.answer?.by?.agentId]),
+			taskWireOf(run, task.id).escalations.map((one) => [
+				one.state,
+				one.answer?.by?.agentId,
+			]),
 		).toEqual([["answered", "handler-1"]]);
 	});
 });
 
 describe("an escalation is read when DevHub acts, not when it decided", () => {
 	const nagsTo = (run: ReturnType<typeof world>) =>
-		run.to.filter(
-			(one) =>
-				one.agent === WORKER &&
-				one.text.includes("エスカレーションが出ていません"),
-		);
+		toldTo(run, WORKER, "エスカレーションが出ていません");
 	const report = (run: ReturnType<typeof world>, taskId: TaskId) =>
-		run.service.escalations.raise({
-			origin: "member",
-			kind: "question",
-			taskId,
-			title: "待っているもの",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		run.service.escalations.raise(
+			aMemberRaise(taskId, { title: "待っているもの" }),
+		);
 
 	it("a no_progress decided before the member escalated is dropped when its turn comes behind max_running, not sent", async () => {
 		const run = world({ maxRunning: 1 });
-		const busy = run.service.tasks.newTask({ title: "動いている" });
-		run.service.tasks.bindTask(busy.id, OTHER);
+		taskWithMember(run, { title: "動いている" }, OTHER);
 		run.status(OTHER, "working");
-		const task = run.service.tasks.newTask({ title: "止まる" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "止まる" });
 		run.service.observe();
 		await loopTurn();
 		expect(nagsTo(run)).toEqual([]);
@@ -947,8 +862,7 @@ describe("an escalation is read when DevHub acts, not when it decided", () => {
 
 	it("a screening sent to the router, its turn never seen at work, is sent again, and never seen again goes to the person as it is; the re-check withdraws it; so does one the router is at", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		const one = report(run, task.id);
 		await nextMoment();
 		run.later(1_000);
@@ -956,15 +870,13 @@ describe("an escalation is read when DevHub acts, not when it decided", () => {
 		run.later(10 * 60_000);
 		await loopTurn();
 		expect(failures(run, task.id)).toEqual([["leader_turn", 1]]);
-		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-			"screening",
-		);
+		expect(stateOf(run, one)).toBe("screening");
 		run.later(RETRY_AFTER_MS[0]!);
 		await loopTurn();
 		run.later(11 * 60_000);
 		await loopTurn();
 		// Nobody judges it: on the board, saying so, and no report beside it.
-		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe("open");
+		expect(stateOf(run, one)).toBe("open");
 		expect(
 			run.service.escalations.byId(one.id)!.screening?.released,
 		).toMatchObject({
@@ -975,15 +887,12 @@ describe("an escalation is read when DevHub acts, not when it decided", () => {
 		expect(run.service.troubles.all()).toEqual([]);
 		run.later(2 * 60_000);
 		await loopTurn();
-		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe("open");
+		expect(stateOf(run, one)).toBe("open");
 		run.service.escalations.recheck();
 		await loopTurn();
-		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-			"withdrawn",
-		);
+		expect(stateOf(run, one)).toBe("withdrawn");
 		const busy = world();
-		const other = busy.service.tasks.newTask({ title: "別件" });
-		busy.service.tasks.bindTask(other.id, WORKER);
+		const other = taskWithMember(busy, { title: "別件" });
 		const two = report(busy, other.id);
 		await nextMoment();
 		busy.later(1_000);
@@ -996,9 +905,7 @@ describe("an escalation is read when DevHub acts, not when it decided", () => {
 		await loopTurn();
 		// No turn keeps it from the re-check: its verdict, if one comes, finds
 		// it withdrawn and its member told to look again.
-		expect(escalationState(busy.service.escalations.byId(two.id)!)).toBe(
-			"withdrawn",
-		);
+		expect(stateOf(busy, two)).toBe("withdrawn");
 	});
 
 	it("the re-check: a screening waiting for a leader slot is withdrawn all the same", async () => {
@@ -1009,17 +916,13 @@ describe("an escalation is read when DevHub acts, not when it decided", () => {
 				start: () => {
 					const id = anAgentId(`f${String(started.length)}${"0".repeat(30)}`);
 					started.push(id);
-					run.agents.push({
-						id,
-						name: "fork",
-						workspaceId: aWorkspaceId("w"),
-						status: "idle",
-						close: "idle",
-						presentation: "gui",
-						// Its first response is in at once: the forks after it
-						// need not wait for it (`ForkPool`, one first).
-						cacheWrittenAt: run.clock.now(),
-					});
+					run.agents.push(
+						aWorldAgent(id, {
+							// Its first response is in at once: the forks after it
+							// need not wait for it (`ForkPool`, one first).
+							cacheWrittenAt: run.clock.now(),
+						}),
+					);
 					return Promise.resolve(id);
 				},
 				finished: () => new Promise<ForkTurn>(() => undefined),
@@ -1033,17 +936,14 @@ describe("an escalation is read when DevHub acts, not when it decided", () => {
 		run.service.observe();
 		await loopTurn();
 		expect(started).toHaveLength(FORK_CAP);
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		const one = report(run, task.id);
 		run.service.observe();
 		await loopTurn();
 		expect(started).toHaveLength(FORK_CAP);
 		run.service.escalations.recheck();
 		await loopTurn();
-		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-			"withdrawn",
-		);
+		expect(stateOf(run, one)).toBe("withdrawn");
 		// A verdict that comes after is refused, saying the re-check withdrew it.
 		expect(() =>
 			run.service.escalations.screen(one.id, {
@@ -1060,14 +960,9 @@ describe("an escalation is read when DevHub acts, not when it decided", () => {
 });
 
 describe("the scenarios (docs/orchestrator.md, 「Raising one: a draft」, 「Escalations and running members」)", () => {
-	const PERMISSION = {
-		request: requestId("r1"),
+	const PERMISSION = aPermissionAsk({
 		what: "コマンド:\n\n```sh\nrm -rf build\n```",
-		choices: [
-			aRequestChoice({ id: "allow", label: "Allow once", tone: "allow" }),
-			{ id: "deny", label: "Deny", tone: "deny", takesText: true },
-		],
-	} as const satisfies PermissionAsk;
+	});
 	/**
 	 * A task with its member at work, the world's drafts left as drafts.
 	 * `off`: nothing nags the member (a nag starts it running).
@@ -1078,25 +973,16 @@ describe("the scenarios (docs/orchestrator.md, 「Raising one: a draft」, 「Es
 			drafts: true,
 			...(mode === undefined ? {} : { mode }),
 		});
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		run.status(WORKER, "working");
 		const draft = (title = "X に連絡してよいか") =>
-			run.service.escalations.raise({
-				origin: "member",
-				kind: "question",
-				taskId: task.id,
-				title,
-				markdown: BODY,
-				agentId: WORKER,
-				raisedBy: WORKER,
-			});
+			run.service.escalations.raise(
+				aMemberRaise(task.id, { title, raisedBy: WORKER }),
+			);
 		const state = (id: EscalationId) =>
 			escalationState(run.service.escalations.byId(id)!);
 		const prompt = (on: boolean) => {
-			const agent = run.agents.find((one) => one.id === WORKER) as {
-				permission?: unknown;
-			};
+			const agent = agentIn(run, WORKER);
 			if (on) agent.permission = PERMISSION;
 			else delete agent.permission;
 			run.status(WORKER, on ? "waiting" : "working");
@@ -1232,15 +1118,9 @@ describe("the scenarios (docs/orchestrator.md, 「Raising one: a draft」, 「Es
 
 	it("6. a leader's draft is not shown while the member runs, even with the leader stopped", () => {
 		const { run, task, state } = setup("off");
-		const one = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "鍵が要る",
-			markdown: BODY,
-			raisedBy: ORCH,
-		});
+		const one = run.service.escalations.raise(
+			aRaise(task.id, { title: "鍵が要る", raisedBy: ORCH }),
+		);
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.later(61_000);
 			run.service.observe();
@@ -1256,28 +1136,19 @@ describe("the scenarios (docs/orchestrator.md, 「Raising one: a draft」, 「Es
 		const { run, task, state } = setup("off");
 		const FORK = anAgentId("f0f0f0f0-0000-4000-8000-000000000000");
 		run.agents.push({
-			...run.agents.find((one) => one.id === ORCH)!,
+			...agentIn(run, ORCH),
 			id: FORK,
 			name: "fork",
 			status: "working",
 		});
 		run.status(WORKER, "idle");
-		const one = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "鍵が要る",
-			markdown: BODY,
-			raisedBy: FORK,
-		});
+		const one = run.service.escalations.raise(
+			aRaise(task.id, { title: "鍵が要る", raisedBy: FORK }),
+		);
 		run.later(61_000);
 		run.service.observe();
 		expect(state(one.id)).toBe("draft");
-		run.agents.splice(
-			run.agents.findIndex((each) => each.id === FORK),
-			1,
-		);
+		closeIn(run, FORK);
 		run.service.observe();
 		expect(state(one.id)).toBe("screening");
 	});
@@ -1285,15 +1156,9 @@ describe("the scenarios (docs/orchestrator.md, 「Raising one: a draft」, 「Es
 	it("7. a permission prompt while a proceed is shown takes the task: the proceed goes back to its draft, held under it — never beside it; the member resuming withdraws both", () => {
 		const { run, task, state, prompt } = setup("off");
 		run.status(WORKER, "idle");
-		const proceed = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "公開してよいか",
-			markdown: BODY,
-			raisedBy: ORCH,
-		});
+		const proceed = run.service.escalations.raise(
+			aRaise(task.id, { title: "公開してよいか", raisedBy: ORCH }),
+		);
 		run.service.observe();
 		// Shown: in screening (which waits while off).
 		expect(state(proceed.id)).toBe("screening");
@@ -1320,15 +1185,9 @@ describe("the scenarios (docs/orchestrator.md, 「Raising one: a draft」, 「Es
 	it("7b. the prompt's escalation over with its member still (its prompt read gone), the held question is shown again as it was, by the draft's promotion", () => {
 		const { run, task, state, prompt } = setup("off");
 		run.status(WORKER, "idle");
-		const proceed = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "公開してよいか",
-			markdown: BODY,
-			raisedBy: ORCH,
-		});
+		const proceed = run.service.escalations.raise(
+			aRaise(task.id, { title: "公開してよいか", raisedBy: ORCH }),
+		);
 		run.service.observe();
 		prompt(true);
 		const live = escalationsShown(run.service).find(
@@ -1338,9 +1197,7 @@ describe("the scenarios (docs/orchestrator.md, 「Raising one: a draft」, 「Es
 		// The prompt gone in its CLI (the member stopped there, not running):
 		// what stood for it goes with it (principle 1), and nothing stands
 		// on the task.
-		const agent = run.agents.find((one) => one.id === WORKER) as {
-			permission?: unknown;
-		};
+		const agent = agentIn(run, WORKER);
 		delete agent.permission;
 		run.status(WORKER, "idle");
 		run.service.observe();
@@ -1364,25 +1221,21 @@ describe("the scenarios (docs/orchestrator.md, 「Raising one: a draft」, 「Es
 	it("7c. two members' prompts on one task: the later waits held under the earlier, never beside it, and is shown once the earlier is over", () => {
 		const { run, task, state } = setup("off");
 		const OTHER = anAgentId("99999999-1111-4000-8000-000000000000");
-		run.agents.push({
-			id: OTHER,
-			name: "other",
-			workspaceId: aWorkspaceId("w-other"),
-			status: "idle",
-			close: "idle",
-			presentation: "gui",
-		});
+		run.agents.push(
+			aWorldAgent(OTHER, {
+				name: "other",
+				workspaceId: aWorkspaceId("w-other"),
+			}),
+		);
 		run.store.bind(task.id, { agentId: OTHER, name: "b" }, run.clock.now());
 		run.store.bind(task.id, { agentId: WORKER, name: "a" }, run.clock.now());
-		const ask = (id: AgentId, request: string) => {
-			const agent = run.agents.find((one) => one.id === id) as {
-				permission?: unknown;
-			};
+		const ask = (id: AgentId, request: RequestId) => {
+			const agent = agentIn(run, id);
 			agent.permission = { ...PERMISSION, request };
 			run.status(id, "waiting");
 		};
-		ask(WORKER, "r1");
-		ask(OTHER, "r2");
+		ask(WORKER, requestId("r1"));
+		ask(OTHER, requestId("r2"));
 		run.service.observe();
 		const onTask = run.service.escalations
 			.all()
@@ -1403,9 +1256,7 @@ describe("the scenarios (docs/orchestrator.md, 「Raising one: a draft」, 「Es
 		).toHaveLength(2);
 		// The earlier one over (its prompt read gone: withdrawn with it): the
 		// later is shown.
-		const first = run.agents.find((one) => one.id === WORKER) as {
-			permission?: unknown;
-		};
+		const first = agentIn(run, WORKER);
 		delete first.permission;
 		run.status(WORKER, "idle");
 		run.service.observe();
@@ -1429,17 +1280,11 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 		}),
 	];
 	const ci = (run: ReturnType<typeof world>) =>
-		run.to.filter(
-			(one) => one.agent === WORKER && one.text.includes("CI が失敗しています"),
-		);
+		toldTo(run, WORKER, "CI が失敗しています");
 	/** A task whose PR's CI fails on `abc1234`, said once to its member. */
 	const failing = async () => {
 		const run = world({ items: [] });
-		const task = withPulls(
-			run,
-			run.service.tasks.newTask({ title: "API整理", issue: ISSUE1 }),
-			[PR],
-		);
+		const task = withPulls(run, issueTask(run, ISSUE1), [PR]);
 		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		run.invariant.items = items("abc1234");
@@ -1473,7 +1318,9 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 		expect(isDraft(run.service.escalations.byId(draft.id)!)).toBe(true);
 		run.service.observe();
 		await loopTurn();
-		expect(memberKeys(run, taskId)).toEqual([`ci_failing ${PR}@abc1234`]);
+		expect(memberKeys(run, taskId)).toEqual([
+			`ci_failing ${linkId(PR)}@abc1234`,
+		]);
 		expect(ci(run)).toHaveLength(1);
 		return run.raiseShown === undefined
 			? draft
@@ -1488,18 +1335,23 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 				})();
 	};
 	const pullOf = (run: ReturnType<typeof world>, taskId: TaskId) =>
-		run.service.board.taskWire(run.store.task(taskId)!).pulls?.[0];
+		taskWireOf(run, taskId).pulls?.[0];
 
 	it("while it waits the task waits on the master, and on 「通知を止めてよい」 the pull request's ci_failing is said no more on any head, across a restart, until it is read false once (merged)", async () => {
 		const { run, task } = await failing();
 		const asked = await ask(run, task.id);
-		expect(asked.suppress).toEqual({ event: "ci_failing", subject: PR });
+		expect(asked.suppress).toEqual({
+			event: "ci_failing",
+			subject: linkId(PR),
+		});
 		run.service.observe();
 		await loopTurn();
 		// Waiting: its row stands as observed, a new failing head is recorded
 		// and not said; nothing is muted yet.
 		await push(run, "def5678");
-		expect(memberKeys(run, task.id)).toEqual([`ci_failing ${PR}@def5678`]);
+		expect(memberKeys(run, task.id)).toEqual([
+			`ci_failing ${linkId(PR)}@def5678`,
+		]);
 		expect(ci(run)).toHaveLength(1);
 		const shown = run.service.escalations.byId(asked.id)!;
 		expect(isOpen(shown)).toBe(true);
@@ -1516,7 +1368,7 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 		expect(run.store.task(task.id)?.suppressed).toEqual([
 			{
 				event: "ci_failing",
-				subject: PR,
+				subject: linkId(PR),
 				by: { kind: "escalation", id: asked.id },
 				at: expect.any(Number),
 			},
@@ -1527,7 +1379,9 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 		await push(run, "0123456");
 		expect(ci(run)).toHaveLength(1);
 		// Recorded, muted: the mute ends only on its condition read false.
-		expect(memberKeys(run, task.id)).toEqual([`ci_failing ${PR}@0123456`]);
+		expect(memberKeys(run, task.id)).toEqual([
+			`ci_failing ${linkId(PR)}@0123456`,
+		]);
 		// Raised again while muted: raised, the pre-check saying so.
 		const twice = run.raiseDraft(request(task.id));
 		expect(run.service.escalations.byId(twice.id)?.checks).toEqual(
@@ -1550,7 +1404,9 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 			await loopTurn();
 		}
 		expect(ci(again)).toEqual([]);
-		expect(memberKeys(again, task.id)).toEqual([`ci_failing ${PR}@89abcde`]);
+		expect(memberKeys(again, task.id)).toEqual([
+			`ci_failing ${linkId(PR)}@89abcde`,
+		]);
 		// The pull request merged: the mute goes with it.
 		again.invariant.items = items("89abcde", "merged");
 		again.later(61_000);
@@ -1578,7 +1434,9 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 		expect(isOpen(still)).toBe(true);
 		expect(still.taskId).toBe(task.id);
 		expect(ci(run)).toHaveLength(1);
-		expect(memberKeys(run, task.id)).toEqual([`ci_failing ${PR}@0123456`]);
+		expect(memberKeys(run, task.id)).toEqual([
+			`ci_failing ${linkId(PR)}@0123456`,
+		]);
 		expect(pullOf(run, task.id)?.ciMuted).toBeUndefined();
 		// It ends with its pull request: merged, it is withdrawn.
 		run.invariant.items = items("0123456", "merged");
@@ -1600,8 +1458,11 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 		const ciRows = () =>
 			forMemberOf(run, task.id).filter((one) => one.kind === "ci_failing");
 		expect(
-			ciRows().map((one) => [one.marks, one.rungs?.map((rung) => rung.to)]),
-		).toEqual([[`${PR}@abc1234`, ["member"]]]);
+			ciRows().map((one) => [
+				marksText(one),
+				one.rungs?.map((rung) => rung.to),
+			]),
+		).toEqual([[`${linkId(PR)}@abc1234`, ["member"]]]);
 		// Once the leader's turn on the answer is over, the ladder's next
 		// rung: the leader's audit, not the member told again.
 		run.status(ORCH, "working");
@@ -1661,6 +1522,9 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 		run.service.escalations.withdraw(otherPull.id, "PR が違った", {
 			who: "leader",
 		});
+		// Raised again as it was: about the same pull request.
+		const again = run.service.escalations.reraiseEscalation(otherPull.id, ORCH);
+		expect(again.suppress).toEqual(otherPull.suppress);
 		expect(() =>
 			run.service.escalations.raise({
 				origin: "leader",
@@ -1683,6 +1547,8 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 			/^消音するイベント \(--event、--pr\) を付けると、そのイベントの消音のエスカレーションになります/u,
 		);
 		// Nothing was held: the failing CI's row stands.
-		expect(memberKeys(run, task.id)).toEqual([`ci_failing ${PR}@abc1234`]);
+		expect(memberKeys(run, task.id)).toEqual([
+			`ci_failing ${linkId(PR)}@abc1234`,
+		]);
 	});
 });

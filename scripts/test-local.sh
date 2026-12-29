@@ -33,8 +33,8 @@
 #   fmt         pnpm run fmt                                       checks
 #   lint        pnpm run lint                                      checks
 #   typecheck   pnpm run typecheck (the desktop's main included)   checks
-#   vitest      @devhub/desktop vitest                             test-desktop
-#   pty         the Electron suites (test:pty: every folder of     test-desktop
+#   vitest      @devhub/desktop vitest                             test-mac
+#   pty         the Electron suites (test:pty: every folder of     test-mac
 #               apps/desktop/test that apps/desktop/test/electron-suites.sh
 #               finds) but the latency guard (its own stage, below), side by
 #               side. A real tmux is the bundled one (out/tmux,
@@ -44,14 +44,14 @@
 #   app         the app smoke test (scripts/smoke_packaged_app.py). On macOS
 #               against dist/DevHub.app when one is built; on Linux against
 #               the packaged layout (package-nightly.py --layout-only) on an
-#               Xvfb display, which also loads its node-pty and its wasm.  test-app
+#               Xvfb display, which also loads its node-pty and its wasm.  test-mac
 #               Then, but against a bundle, a Workspace terminal's scroll
 #               frame by frame on the source build, and where the keys go
 #               after `devhub FILE` from a focused terminal, typed as X input
 #               (Linux only: xdotool), and the window's document crashed with
 #               nothing lost, and the keys in an extension page's web frame
 #               (test/app/).
-#   latency     the last of test:pty, the latency guard (test/latency: a  test-desktop
+#   latency     the last of test:pty, the latency guard (test/latency: a  test-mac
 #               key's way to the screen in a terminal and in Monaco while
 #               three conversations stream), after the suites and on its
 #               own, as CI runs it (test:pty after vitest, one suite at a
@@ -77,7 +77,7 @@
 #   them, on its own. DEVHUB_TEST_SERIAL=1
 #   runs one stage at a time instead.
 # - vitest runs as several processes (DEVHUB_TEST_WORKERS, by default one
-#   per CPU as far as free memory allows; about 0.9 GB each), each a share of
+#   per CPU as far as free memory allows), each a share of
 #   the files balanced by how long each took last time
 #   (~/.cache/devhub/vitest-timings.json), each running its share in the
 #   projects' shared workers (apps/desktop/vite.config.ts, testFiles()); the
@@ -109,18 +109,8 @@
 # Free disk is reported at the end with what the install keeps.
 set -uo pipefail
 
-# No descriptor but stdin, stdout and stderr goes on to what this run starts.
-# Run under `flock LOCK scripts/test-local.sh`, every child would otherwise
-# hold the lock's descriptor, and one that outlives the run (a leaked Xvfb or
-# server) would hold the lock for good; flock itself keeps the lock until
-# this script exits. 255 is bash's own, close-on-exec.
-for fd in /dev/fd/*; do
-	fd="${fd##*/}"
-	case "$fd" in 0 | 1 | 2 | 255) continue ;; esac
-	eval "exec $fd>&-" 2>/dev/null
-done
-
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$REPO_ROOT/scripts/own-descriptors.sh"
 cd "$REPO_ROOT"
 
 # This run starts again as itself with what a test may have of the environment
@@ -217,6 +207,7 @@ chmod 666 "$DEVHUB_KILL_LOG"
 export CI="${CI:-true}"
 
 # --- who runs the tests -----------------------------------------------------
+# Empty: whoever started this runs them.
 TEST_USER="${DEVHUB_TEST_USER:-devhub-test}"
 if [ "$(id -u)" != 0 ] || [ "$TEST_USER" = root ]; then
 	TEST_USER=""
@@ -232,18 +223,14 @@ TEST_WRITABLE=(
 	apps/desktop/node_modules/.cache/frame-parts
 	apps/desktop/node_modules/.vite
 	apps/desktop/node_modules/.vite-temp
-	apps/desktop/out/test-terminal
-	apps/desktop/out/test-browser
 	# The browser suite's script page: its compiled modules take `out` for the
 	# app's folder (`main/shell/appRoot.ts`).
 	apps/desktop/out/out
-	apps/desktop/out/test-editor
-	apps/desktop/out/test-settings
-	apps/desktop/out/test-title-bar
-	apps/desktop/out/test-shell-focus
-	apps/desktop/out/test-extension-host
-	apps/desktop/out/test-latency
 )
+# Each Electron suite's own: `out/test-title-bar` is `test/titleBar`'s.
+for suite in $(apps/desktop/test/electron-suites.sh --list) latency; do
+	TEST_WRITABLE+=("apps/desktop/out/test-$(printf %s "$suite" | sed 's/[A-Z]/-&/g' | tr '[:upper:]' '[:lower:]')")
+done
 
 prepare_test_user() {
 	[ -n "$TEST_USER" ] || return 0
@@ -488,16 +475,16 @@ run_stage() {
 # What a step's result depends on, as one hash, so the step is skipped when it
 # has nothing new to do: every file git sees (tracked, or untracked and not
 # ignored) under the given paths, by content, plus any extra words.
-# sha1sum, or macOS's shasum.
-sha1() { if command -v sha1sum >/dev/null; then sha1sum "$@"; else shasum -a 1 "$@"; fi; }
+SHA1=(sha1sum)
+command -v sha1sum >/dev/null || SHA1=(shasum -a 1) # macOS
 tree_stamp() {
 	local paths=() extra=()
 	while [ $# -gt 0 ] && [ "$1" != -- ]; do paths+=("$1"); shift; done
 	[ "${1:-}" = -- ] && shift && extra=("$@")
 	{
-		git ls-files -z -c -o --exclude-standard -- "${paths[@]}" | xargs -0 sh -c 'if command -v sha1sum >/dev/null; then sha1sum "$@"; else shasum -a 1 "$@"; fi' sha1 2>&1
+		git ls-files -z -c -o --exclude-standard -- "${paths[@]}" | xargs -0 "${SHA1[@]}" 2>&1
 		printf '%s\n' ${extra[@]+"${extra[@]}"}
-	} | sha1 | cut -d' ' -f1
+	} | "${SHA1[@]}" | cut -d' ' -f1
 }
 
 # A step's stamp: the hash of its inputs, and when the file it made was last
@@ -530,21 +517,22 @@ desktop_build() {
 	fi
 	pnpm --filter @devhub/desktop build || return 1
 	stamp_write desktop-build "$stamp" "$witness"
-	stamp_write devhub-cli "$(devhub_cli_hash)" apps/desktop/out/cli/SHA256SUMS
+	stamp_write devhub-cli "$(devhub_cli_hash)" "$DEVHUB_CLI_WITNESS"
 }
 
 # The devhub command (cli/, Go) the tests run, unless out/cli holds a build
 # of the same sources.
+DEVHUB_CLI_WITNESS=apps/desktop/out/cli/SHA256SUMS
 devhub_cli_hash() { tree_stamp cli apps/desktop/scripts/{build-devhub-cli,devhub-cli-sources,targets}.mjs apps/desktop/src/main/shell/layout.json -- "$(go version 2>/dev/null)"; }
 devhub_cli_build() {
-	local stamp witness=apps/desktop/out/cli/SHA256SUMS
+	local stamp
 	stamp="$(devhub_cli_hash)"
-	if stamp_current devhub-cli "$stamp" "$witness"; then
+	if stamp_current devhub-cli "$stamp" "$DEVHUB_CLI_WITNESS"; then
 		echo "devhub command: up to date"
 		return 0
 	fi
 	(cd apps/desktop && pnpm run build:devhub-cli) || return 1
-	stamp_write devhub-cli "$stamp" "$witness"
+	stamp_write devhub-cli "$stamp" "$DEVHUB_CLI_WITNESS"
 }
 
 # What the test stages run that the build makes: the devhub command and the
@@ -602,8 +590,8 @@ provision_system() {
 }
 
 provision_test_user() {
-	[ "$(id -u)" = 0 ] && [ "${DEVHUB_TEST_USER:-devhub-test}" != root ] || return 0
-	local user="${DEVHUB_TEST_USER:-devhub-test}"
+	[ -n "$TEST_USER" ] || return 0
+	local user="$TEST_USER"
 	# A shell and a home of its own: the real-sshd test (`realSshd.test.ts`)
 	# logs in as this user to an sshd it starts as this user, and sshd runs
 	# the login shell and changes to the home. No password: only the key the
@@ -629,12 +617,14 @@ provision_test_user() {
 # succeeded: the system packages by their list (a stamp under ~/.cache, as
 # they are the machine's), the install by the lockfile and every package.json
 # , the build by its inputs (desktop_build).
-SYSTEM_STAMP_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/devhub/system-packages.stamp"
+# What DevHub's builds keep on this machine (`devhub_cache` of product_metadata.py).
+DEVHUB_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/devhub"
+SYSTEM_STAMP_FILE="$DEVHUB_CACHE/system-packages.stamp"
 
 provision() {
 	set -e
 	local stamp
-	stamp="$(printf '%s\n' "${LINUX_PACKAGES[@]}" "$(id -u)" | sha1 | cut -d' ' -f1)"
+	stamp="$(printf '%s\n' "${LINUX_PACKAGES[@]}" "$(id -u)" | "${SHA1[@]}" | cut -d' ' -f1)"
 	if [ -n "$stamp" ] && [ -f "$SYSTEM_STAMP_FILE" ] && [ "$(cat "$SYSTEM_STAMP_FILE")" = "$stamp" ]; then
 		echo "system packages: present when last looked ($SYSTEM_STAMP_FILE)"
 	else
@@ -685,7 +675,7 @@ vitest_workers() {
 
 # Each file's time in the last run, shared by every checkout of this user (a
 # fresh worktree's first run is balanced too). Only balance depends on it.
-VITEST_TIMINGS="${XDG_CACHE_HOME:-$HOME/.cache}/devhub/vitest-timings.json"
+VITEST_TIMINGS="$DEVHUB_CACHE/vitest-timings.json"
 
 stage_vitest() {
 	prepare_test_user || return 1
@@ -1075,7 +1065,7 @@ keep_failed_logs() {
 	mkdir -p "$kept" && cp "$LOG_DIR"/*.log "$kept"/ 2>/dev/null
 	echo "  this run's logs are kept in ${kept#"$REPO_ROOT"/}"
 	# shellcheck disable=SC2012 # names made above: no newlines in them.
-	ls -1d "$LOG_DIR"/failed/*/ 2>/dev/null | sort | head -n -10 | xargs -r rm -rf
+	ls -1d "$LOG_DIR"/failed/*/ 2>/dev/null | sort -r | tail -n +11 | while IFS= read -r old; do rm -rf "$old"; done
 }
 
 stage_function() {

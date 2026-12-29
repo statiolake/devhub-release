@@ -17,7 +17,7 @@ import type {
 	ConversationEvent,
 	Transcript,
 } from "../../../model/conversation.js";
-import type { OwnWords } from "./heldQueue.js";
+import type { OwnWords, HeldQueue } from "./heldQueue.js";
 import type { OwnLine } from "./ownLines.js";
 
 /** What every keeper is given of the conversation. */
@@ -35,7 +35,7 @@ export interface KeeperPorts {
 	/** Keep a line nobody waits for; one that is not kept is said on the log. */
 	readonly note: (line: OwnLine) => void;
 	/** Have words said once their turn comes. */
-	readonly say: (words: OwnWords) => void;
+	readonly say: HeldQueue["say"];
 	/** Whose words wait for their turn, or are being written. */
 	readonly saying: () => readonly OwnWords["origin"][];
 }
@@ -102,6 +102,12 @@ export abstract class Keeper {
 
 	/** Call off what is timed or being found out. */
 	protected abstract halt(): void;
+}
+
+/** A record of a `RecordKeeper`'s, as the journal keeps it: with it, what was set (none: it was put away). */
+export interface KeptRecord {
+	/** Its place among the Agent's: a later one stands. */
+	readonly n: number;
 }
 
 /**

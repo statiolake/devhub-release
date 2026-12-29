@@ -3,36 +3,33 @@
  * laid out before it or after (`PageKindPort.paneIsPage`).
  */
 
+import type { GridSize } from "../../model/geometry.js";
 import type { WorkspaceId } from "../../model/ids.js";
-import type { LayoutArea } from "../../model/layoutPlaces.js";
-import { paneHolding, paneShown } from "../../model/layoutShape.js";
+import { held, paneHolding, paneShown } from "../../model/layoutShape.js";
 import {
 	OWNED,
 	type PageKind,
 	pageKindWords,
 	pageOfKind,
 	type PageRef,
+	pageRef,
+	type PageName,
 } from "../../model/pageKinds.js";
 import { laidAt, type PanePlace, pop } from "../../model/layoutTree.js";
-import { mintPageId, type PageId } from "../../model/pageId.js";
+import { type PageId, mintPageId } from "../../model/pageId.js";
 import { Refusal } from "../../model/refusal.js";
 import type { PageKinds } from "./pageKinds.js";
 import { panesOf, type PagesRead } from "./panesRead.js";
 import type { FreshWhat, LaidOut, PaneWhat } from "./ports.js";
-import type { TreeLayoutHost } from "./treeLayout.js";
-import type { PtySize } from "../pty/ptyServer.js";
+import type { PageAgreement } from "./pageAgreement.js";
+import type { TreeLayout, TreeLayoutHost } from "./treeLayout.js";
 
 export class NewPages {
 	readonly #host: Pick<TreeLayoutHost, "layout" | "opened" | "setLayout">;
 	readonly #kinds: PageKinds;
 	/** The Workspace's area, in cells. */
-	readonly #area: (workspaceId: WorkspaceId) => LayoutArea;
-	/** What a pane about to be laid out is called (`PageAgreement.called`). */
-	readonly #called: (
-		workspaceId: WorkspaceId,
-		pane: PageId,
-		label: string,
-	) => void;
+	readonly #area: TreeLayout["area"];
+	readonly #called: PageAgreement["called"];
 	/**
 	 * The pages being made for a pane laid out already (`placed`), by kind
 	 * and page, each settled when its making is over, whichever way.
@@ -44,12 +41,8 @@ export class NewPages {
 	constructor(ports: {
 		readonly host: Pick<TreeLayoutHost, "layout" | "opened" | "setLayout">;
 		readonly kinds: PageKinds;
-		readonly area: (workspaceId: WorkspaceId) => LayoutArea;
-		readonly called: (
-			workspaceId: WorkspaceId,
-			pane: PageId,
-			label: string,
-		) => void;
+		readonly area: TreeLayout["area"];
+		readonly called: PageAgreement["called"];
 	}) {
 		this.#host = ports.host;
 		this.#kinds = ports.kinds;
@@ -58,7 +51,7 @@ export class NewPages {
 	}
 
 	/** Whether the page is being made for a pane laid out already. */
-	beingMade(of: PageKind, page: string): boolean {
+	beingMade(of: PageKind, page: PageName): boolean {
 		return this.#making.has(pageOfKind(of, page));
 	}
 
@@ -66,13 +59,13 @@ export class NewPages {
 	 * Settled once the page is made, or was not. True, once, for a page made
 	 * here that nothing has drawn yet.
 	 */
-	async drawable(of: PageKind, page: string): Promise<boolean> {
+	async drawable(of: PageKind, page: PageName): Promise<boolean> {
 		await this.#making.get(pageOfKind(of, page));
 		return this.#madeHere.delete(pageOfKind(of, page));
 	}
 
 	/** The page ends: nothing draws it. */
-	ended(of: PageKind, page: string): void {
+	ended(of: PageKind, page: PageName): void {
 		this.#madeHere.delete(pageOfKind(of, page));
 	}
 
@@ -91,7 +84,7 @@ export class NewPages {
 	async placed(
 		workspaceId: WorkspaceId,
 		what: PaneWhat,
-		size: PtySize,
+		size: GridSize,
 		place: PanePlace,
 		laid?: LaidOut,
 		fresh?: { readonly from: PageId | undefined; readonly what: FreshWhat },
@@ -123,17 +116,16 @@ export class NewPages {
 				what.of,
 				what.page,
 			);
-			const shown = { id, of: what.of, page: what.page };
+			const shown = pageRef(id, what.of, what.page);
 			lay(shown, label);
 			return shown;
 		}
 		const make = port.make;
-		if (make === undefined)
-			throw new Refusal(
-				`${pageKindWords(what.of)}は求めに応じては作りません。ワークスペースにあるものから選んでください ('pane split --choose')。`,
-				`${pageKindWords(what.of)}は求めに応じては作りません。ワークスペースにあるものから選んでください。`,
-			);
-		const made = async (): Promise<string> => {
+		if (make === undefined) {
+			const choose = `${pageKindWords(what.of)}は求めに応じては作りません。ワークスペースにあるものから選んでください`;
+			throw new Refusal(`${choose} ('pane split --choose')。`, `${choose}。`);
+		}
+		const made = async (): Promise<PageName> => {
 			let now: PaneWhat = what;
 			if (fresh !== undefined) {
 				// The pane of origin's kind and no other: the one read the new
@@ -174,9 +166,9 @@ export class NewPages {
 						`${pageKindWords(what.of)}は始まりましたが、そのペーンはもう閉じています。`,
 					);
 				laid?.(pane);
-				return { id: pane, of: what.of, page };
+				return pageRef(pane, what.of, page);
 			}
-			const ref = page === id ? { id, of: what.of } : { id, of: what.of, page };
+			const ref = pageRef(id, what.of, page);
 			const label =
 				port.nameOf === undefined
 					? (await this.#kinds.pages(workspaceId, what.of)).get(page)?.label
@@ -184,7 +176,7 @@ export class NewPages {
 			lay(ref, label);
 			return ref;
 		}
-		const ref: PageRef = { id, of: what.of };
+		const ref = pageRef(id, what.of);
 		// Before the pane is laid out: what draws it asks `made` at once.
 		let settle = (): void => undefined;
 		this.#making.set(
@@ -194,9 +186,21 @@ export class NewPages {
 			}),
 		);
 		let there = false;
+		// Its pane closed, or its Workspace did, while it was being made: what
+		// was made has no place, and nothing else would end it.
+		const placeHeld = () => {
+			const layout = this.#host.layout(workspaceId);
+			return layout !== undefined && held(layout).some((one) => one.id === id);
+		};
 		try {
 			lay(ref, port.called?.(workspaceId, what));
-			await made();
+			const page = await made();
+			if (!placeHeld()) {
+				await port.end(workspaceId, page, true);
+				throw new Refusal(
+					`${pageKindWords(what.of)}を開いている間にペーンが閉じたため、開いたものを終わらせました。`,
+				);
+			}
 			there = true;
 		} catch (failure: unknown) {
 			// Laid out for a page that was never made: it leaves again (a

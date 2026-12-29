@@ -10,25 +10,14 @@
 import { aRunningTask } from "../../model/conversation.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyEvents } from "../../model/transcriptFold";
-import {
-  entryId,
-  type ConversationEvent,
-  type Transcript,
-} from "../../model/conversation";
+import { entryId, type Transcript } from "../../model/conversation";
 import { draw, fakeActions } from "./surface.testKit";
 import { entryEvent, tool, foldedTranscript } from "./transcripts.fixture";
+import { RUNNING } from "../../model/conversation.testKit.js";
 
-beforeAll(() => {
-  Element.prototype.scrollIntoView = vi.fn();
-});
 afterEach(cleanup);
-
-const RUNNING: ConversationEvent = {
-  type: "state",
-  state: { phase: "ready", turn: "running" },
-};
 const BUILD = entryId("tool:build");
 
 function building(): Transcript {

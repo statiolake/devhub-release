@@ -1,6 +1,7 @@
-import { COPIED_LABEL, COPY_DETAIL_LABEL } from "../../model/noticeWords";
+import { COPIED_LABEL } from "../../model/noticeWords";
 import { useCopy } from "../components/shell/copying";
 import { useConversationActions } from "./ConversationContext";
+import { COPY_DETAIL_LABEL } from "../../model/notice";
 
 /**
  * 「詳細をコピー」: what the program said of a notice or a failed turn, put on the clipboard for

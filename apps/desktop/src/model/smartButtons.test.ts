@@ -17,28 +17,46 @@ import {
   SMART_BUTTONS_SNAP,
 } from "./smartButtons.js";
 import { localWorkspace } from "./workspaces.testKit.js";
+import { wrong } from "./fake.testKit.js";
 
 describe("anchoring and snapping", () => {
   // A 1000×600 pane at the origin; a composer from x 100 to 900 whose top is
   // at 480; a box 200×24.
-  const pane = { top: 0, right: 1000, bottom: 600, left: 0 };
+  const pane = {
+    top: 0,
+    right: 1000,
+    bottom: 600,
+    left: 0,
+    width: 1000,
+    height: 600,
+  };
   const composer = { top: 480, right: 900, bottom: 580, left: 100 };
   const box = { width: 200, height: 24 };
   const gui = { inset: 16, gap: 0 };
 
   it("draws an anchored spot from where the anchor is now", () => {
-    expect(anchoredOffset(defaultSpot(gui), pane, composer, box, gui)).toEqual({
+    expect(
+      anchoredOffset(defaultSpot(gui), { pane, anchor: composer, box }, gui),
+    ).toEqual({
       right: 116,
       bottom: 120,
     });
     // The composer grew 60px taller as a prompt was typed: the box rides up.
     const grown = { ...composer, top: 420 };
     expect(
-      anchoredOffset({ anchored: "top", along: 16 }, pane, grown, box, gui),
+      anchoredOffset(
+        { anchored: "top", along: 16 },
+        { pane, anchor: grown, box },
+        gui,
+      ),
     ).toEqual({ right: 116, bottom: 180 });
     // Beside the composer's right edge, its bottom `along` above the composer's.
     expect(
-      anchoredOffset({ anchored: "side", along: 10 }, pane, composer, box, gui),
+      anchoredOffset(
+        { anchored: "side", along: 10 },
+        { pane, anchor: composer, box },
+        gui,
+      ),
     ).toEqual({ right: -100, bottom: 30 });
   });
 
@@ -46,15 +64,17 @@ describe("anchoring and snapping", () => {
     // Bottom 10px above the top edge, over the composer: anchored, keeping
     // where across it was.
     expect(
-      snapSpot({ right: 300, bottom: 130 }, pane, composer, box, gui),
+      snapSpot(
+        { right: 300, bottom: 130 },
+        { pane, anchor: composer, box },
+        gui,
+      ),
     ).toEqual({ anchored: "top", along: 200 });
     // Overlapping into the composer by the threshold still snaps.
     expect(
       snapSpot(
         { right: 300, bottom: 120 - SMART_BUTTONS_SNAP },
-        pane,
-        composer,
-        box,
+        { pane, anchor: composer, box },
         gui,
       ),
     ).toEqual({ anchored: "top", along: 200 });
@@ -62,17 +82,21 @@ describe("anchoring and snapping", () => {
 
   it("leaves a box free past the threshold, or beside the composer", () => {
     const far = { right: 300, bottom: 120 + SMART_BUTTONS_SNAP + 1 };
-    expect(snapSpot(far, pane, composer, box, gui)).toEqual(far);
+    expect(snapSpot(far, { pane, anchor: composer, box }, gui)).toEqual(far);
     // At the right height but not over the composer at all.
     const beside = { right: 0, bottom: 124 };
     expect(
-      snapSpot(beside, pane, { ...composer, right: 700 }, box, gui),
+      snapSpot(beside, { pane, anchor: { ...composer, right: 700 }, box }, gui),
     ).toEqual(beside);
   });
 
   it("never anchors past the composer's right edge", () => {
     expect(
-      snapSpot({ right: 60, bottom: 120 }, pane, composer, box, gui),
+      snapSpot(
+        { right: 60, bottom: 120 },
+        { pane, anchor: composer, box },
+        gui,
+      ),
     ).toEqual({ anchored: "top", along: 0 });
   });
 
@@ -80,7 +104,7 @@ describe("anchoring and snapping", () => {
     const narrow = { top: 480, right: 600, bottom: 580, left: 100 };
     // Left edge 6px right of the composer's right edge, level with it.
     expect(
-      snapSpot({ right: 194, bottom: 40 }, pane, narrow, box, gui),
+      snapSpot({ right: 194, bottom: 40 }, { pane, anchor: narrow, box }, gui),
     ).toEqual({ anchored: "side", along: 20 });
   });
 
@@ -93,7 +117,7 @@ describe("anchoring and snapping", () => {
     ).toBe(false);
     expect(sameSpot(undefined, undefined)).toBe(true);
     expect(isSmartButtonsSpot({ anchored: "side", along: 0 })).toBe(true);
-    expect(isSmartButtonsSpot({ anchored: "below", along: 0 } as never)).toBe(
+    expect(isSmartButtonsSpot({ anchored: wrong("below"), along: 0 })).toBe(
       false,
     );
     expect(isSmartButtonsSpot({ anchored: "top", along: 1.5 })).toBe(false);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { installRoleKeys, treeStep } from "./roleKeys";
+import { installRoleKeys, stepTo, treeStep } from "./roleKeys";
 
 let uninstall: () => void;
 beforeEach(() => {
@@ -207,6 +207,25 @@ describe("a control with arrows of its own", () => {
   });
 });
 
+/** A key pressed, alone unless said. */
+const pressed = (key: string, more: KeyboardEventInit = {}) =>
+  new KeyboardEvent("keydown", { key, ...more });
+
+describe("the step a key makes", () => {
+  it.each([
+    { metaKey: true },
+    { ctrlKey: true },
+    { altKey: true },
+    { shiftKey: true },
+  ])("is none with another key held: %o", (held) => {
+    for (const key of ["ArrowDown", "ArrowUp", "Home", "End"])
+      expect(stepTo(pressed(key, held), 1, 3)).toBeUndefined();
+    expect(
+      treeStep(pressed("ArrowRight", held), 0, [{ depth: 0, open: false }]),
+    ).toBeUndefined();
+  });
+});
+
 describe("a tree that keeps the focus itself", () => {
   const rows = [
     { depth: 0, open: true },
@@ -216,15 +235,15 @@ describe("a tree that keeps the focus itself", () => {
   ];
 
   it("asks what a key does, and goes round", () => {
-    expect(treeStep("ArrowDown", -1, rows)).toBe(0);
-    expect(treeStep("ArrowDown", 3, rows)).toBe(0);
-    expect(treeStep("End", 0, rows)).toBe(3);
-    expect(treeStep("ArrowRight", 0, rows)).toBe(1);
-    expect(treeStep("ArrowRight", 1, rows)).toBe("toggle");
-    expect(treeStep("ArrowRight", 2, rows)).toBe(2);
-    expect(treeStep("ArrowLeft", 2, rows)).toBe(0);
-    expect(treeStep("ArrowLeft", 0, rows)).toBe("toggle");
-    expect(treeStep("Enter", 0, rows)).toBeUndefined();
+    expect(treeStep(pressed("ArrowDown"), -1, rows)).toBe(0);
+    expect(treeStep(pressed("ArrowDown"), 3, rows)).toBe(0);
+    expect(treeStep(pressed("End"), 0, rows)).toBe(3);
+    expect(treeStep(pressed("ArrowRight"), 0, rows)).toBe(1);
+    expect(treeStep(pressed("ArrowRight"), 1, rows)).toBe("toggle");
+    expect(treeStep(pressed("ArrowRight"), 2, rows)).toBe(2);
+    expect(treeStep(pressed("ArrowLeft"), 2, rows)).toBe(0);
+    expect(treeStep(pressed("ArrowLeft"), 0, rows)).toBe("toggle");
+    expect(treeStep(pressed("Enter"), 0, rows)).toBeUndefined();
   });
 });
 
@@ -233,7 +252,6 @@ describe("a combobox", () => {
     draw(
       `<input id="field" role="combobox" aria-controls="list"><div role="listbox" id="list"><div role="option" id="one" aria-selected="true"></div><div role="option" id="two"></div></div>`,
     );
-    Element.prototype.scrollIntoView ??= () => undefined;
     let taken = "";
     $("list").addEventListener("click", (event) => {
       taken = (event.target as Element).id;

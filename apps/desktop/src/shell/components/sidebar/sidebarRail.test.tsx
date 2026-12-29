@@ -11,6 +11,7 @@
  * what a rail cannot honour is gone, and that the state survives a restart.
  */
 
+import { tooltipLinesOf } from "../../tooltip/lines.testKit";
 import { aWorkspaceId } from "../../../model/ids.testKit";
 import { bareSnapshot } from "../../snapshot.fixture";
 import { knownItem, pullState } from "../../../model/github.testKit";
@@ -26,9 +27,6 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshotWire } from "../../../ipc/appShell";
 import { scratchModel } from "../../../model/workspaces.testKit";
-import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
-import { Sidebar } from "./Sidebar";
 import {
   agentRow,
   workspaceRow,
@@ -38,16 +36,10 @@ import {
   resetTooltipForTests,
   tooltipRequest,
 } from "../../tooltip/tooltipState";
-import { fakeOf } from "../../../model/fake.testKit";
 import { readSheet } from "../../../../test/sheet";
+import { sidebarBridge, sidebarValue, SidebarOf } from "./mount.testKit.js";
 
-window.devhub = {
-  openModal: vi.fn(() => Promise.resolve("")),
-  focusSurface: vi.fn(() => Promise.resolve()),
-  onFocusSidebar: () => () => undefined,
-  onPromptCaches: () => () => undefined,
-  onChordKeys: () => () => undefined,
-} as unknown as typeof window.devhub;
+window.devhub = sidebarBridge();
 
 afterEach(() => {
   cleanup();
@@ -61,7 +53,7 @@ function snapshot(
 ): AppSnapshotWire {
   return bareSnapshot({
     selection: {
-      context: { kind: "workspace", workspaceId: "w-1" },
+      context: { kind: "workspace", workspaceId: aWorkspaceId("w-1") },
     },
     sidebar: { width: 248, collapsed },
     workspaces: [
@@ -103,24 +95,14 @@ function mount(
   agent: Record<string, unknown> = {},
 ) {
   const dispatch = vi.fn().mockResolvedValue(undefined);
-  const value = fakeOf<SidebarValue>("SidebarValue", {
+  const value = sidebarValue({
     dispatch,
     openLink,
-    closeWorkspace: vi.fn(),
-    reportFailure: vi.fn(),
-    agentProfiles: { availability: "available", profiles: [] },
-    usageLimits: { clis: [] },
     repositoryStatus: {
       workspaces: repository ? [repository] : [],
     },
-    appearance: undefined,
-    board: undefined,
   });
-  render(
-    <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshot(collapsed, agent)} />
-    </SidebarContext.Provider>,
-  );
+  render(<SidebarOf value={value} snapshot={snapshot(collapsed, agent)} />);
   return Object.assign(
     screen.getByRole("complementary", {
       name: "ワークスペースのナビゲーション",
@@ -174,11 +156,10 @@ describe("the collapsed rail", () => {
 
   it("names each row in a tooltip, since the words are off", () => {
     mount(true);
-    const lines = JSON.parse(
+    const lines = tooltipLinesOf(
       screen
         .getByRole("button", { name: /^Scratch ワークスペース/ })
-        .closest(".sidebar-row")
-        ?.getAttribute("data-tooltip-lines") ?? "[]",
+        .closest(".sidebar-row"),
     ) as { text: string }[];
     expect(lines.map((line) => line.text).slice(0, 2)).toEqual([
       "Scratch",
@@ -201,16 +182,6 @@ describe("the collapsed rail", () => {
 
 describe("the Sidebar's edge", () => {
   it("is dragged by how far the pointer goes, within its bounds, and tells main once, where it is let go", async () => {
-    // jsdom has no pointer capture, nor pointer events.
-    Element.prototype.setPointerCapture = vi.fn();
-    Element.prototype.hasPointerCapture = vi.fn(() => false);
-    globalThis.PointerEvent ??= class extends MouseEvent {
-      readonly pointerId: number;
-      constructor(type: string, init: PointerEventInit = {}) {
-        super(type, init);
-        this.pointerId = init.pointerId ?? 0;
-      }
-    } as unknown as typeof PointerEvent;
     const { dispatch } = mount(false);
     const edge = screen.getByRole("separator", {
       name: "サイドバーのサイズを変更",
@@ -355,7 +326,7 @@ describe("what a rail entry does under the pointer", () => {
     const row = rowTooltip(button);
     // The repository, the Issue and the pull request are the box's links:
     // the folder glyph is inert and the marks have no hover of their own.
-    expect(JSON.parse(row.getAttribute("data-tooltip-lines") ?? "[]")).toEqual([
+    expect(tooltipLinesOf(row)).toEqual([
       { text: "widget", style: "name" },
       {
         icon: "repository",
@@ -413,9 +384,7 @@ describe("what a rail entry does under the pointer", () => {
     if (!mark) throw new Error("the rail draws no status mark");
     const row = rowTooltip(mark);
     expect(row).toHaveClass("agent-row");
-    expect(JSON.parse(row.getAttribute("data-tooltip-lines") ?? "[]")).toEqual([
-      { status: "unread", text: "Codex" },
-    ]);
+    expect(tooltipLinesOf(row)).toEqual([{ status: "unread", text: "Codex" }]);
     // The element it used to be on, and the two rules that leave it without a
     // box: its words come off and it is told to take no width. The markup is
     // the same in both states — the collapse is drawn — so this is a fact
@@ -442,12 +411,10 @@ describe("what a rail entry does under the pointer", () => {
       activity: "Reading the reconciler",
     });
     const row = document.querySelector(".agent-row");
-    expect(JSON.parse(row?.getAttribute("data-tooltip-lines") ?? "[]")).toEqual(
-      [
-        { status: "working", text: "Investigator" },
-        { text: "Reading the reconciler", style: "muted" },
-      ],
-    );
+    expect(tooltipLinesOf(row)).toEqual([
+      { status: "working", text: "Investigator" },
+      { text: "Reading the reconciler", style: "muted" },
+    ]);
   });
 
   /**

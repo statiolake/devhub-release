@@ -4,10 +4,6 @@
  * `main.ts` imports this ahead of everything else. ES module dependencies are
  * evaluated in declaration order, so what is installed here is in place
  * before any other module runs.
- *
- * (It used to install a `BrowserWindow` shim that turned VS Code's workbench
- * windows into views inside the shell, hence the name; DevHub has no VS Code
- * any more and the shim is in `retired-vscode/`.)
  */
 
 import { electron } from "./electron.js";

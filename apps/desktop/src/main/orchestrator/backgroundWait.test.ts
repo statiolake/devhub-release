@@ -61,7 +61,7 @@ describe("the rule", () => {
 		const text = stoppedMessage([shell, call]);
 		expect(text).toContain("バックグラウンドの処理「npm test」");
 		expect(text).toContain("フォアグラウンドの処理「sleep 300」");
-		expect(text).toContain("キューが詰まり");
+		expect(text).toContain("後ろのイベントが処理されずに溜まる");
 		expect(text).toContain("別のタスクとして起票");
 	});
 });

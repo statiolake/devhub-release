@@ -4,6 +4,7 @@
  * by the person, and its conversation read without its CLI.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { aTaskAgent } from "../../model/taskAgents.testKit.js";
 import { agentAs } from "../../model/agents.testKit.js";
@@ -121,8 +122,7 @@ describe("a task's agent that stops", () => {
 			undefined,
 		);
 		expect(sessionKept).toHaveBeenCalledExactlyOnceWith(
-			"/projects/app",
-			"local",
+			{ machine: "local", root: "/projects/app" },
 			"claude",
 			SESSION,
 		);
@@ -130,9 +130,7 @@ describe("a task's agent that stops", () => {
 	});
 
 	it("whose machine does not answer keeps its record as it was, and the log says why", async () => {
-		const warned = vi
-			.spyOn(console, "warn")
-			.mockImplementation(() => undefined);
+		const warned = hushed("warn");
 		const { agents, orchestrator, tasks } = world(stopped(), {
 			sessionKept: () => Promise.reject(new Error("no answer")),
 		});
@@ -240,8 +238,7 @@ describe("the conversation of one", () => {
 		const { agents } = world();
 		expect(await agents.conversation(WORKER)).toMatchObject({ kind: "events" });
 		expect(claudeHistory).toHaveBeenCalledExactlyOnceWith(
-			{},
-			{},
+			{ runtime: {}, profile: {} },
 			"/projects/app",
 			SESSION,
 		);

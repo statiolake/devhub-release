@@ -4,6 +4,8 @@
  * Issue or a pull request do.
  */
 
+import { siteHost } from "../../model/browserAddress";
+import type { GitHubItemId } from "../../model/github.js";
 import { parseGitHubItemUrl, ITEM_KIND_WORDS } from "../../model/github";
 import type { LinkTarget } from "../../ipc/links";
 import { textParts } from "../../model/textParts";
@@ -59,10 +61,12 @@ export function TargetChips({
   /** The task's Workspace, where they open (`taskLinkTarget`). */
   readonly target: LinkTarget | undefined;
   /** Items shown already, as rows of the task's (`taskItems`). */
-  readonly except?: ReadonlySet<string>;
+  readonly except?: ReadonlySet<GitHubItemId>;
 }) {
   const shown =
-    urls === undefined ? [] : linksBesides(urls, except ?? new Set<string>());
+    urls === undefined
+      ? []
+      : linksBesides(urls, except ?? new Set<GitHubItemId>());
   if (shown.length === 0) return null;
   return (
     <>
@@ -90,8 +94,10 @@ export function useItemMenus(
           openLink: (link, where) => bridge.openLink(link, target, where),
           copyText: (text) => bridge.copyText(text),
         }),
-      (request) => bridge.showContextMenu(request),
-      reportFailure,
+      {
+        showContextMenu: (request) => bridge.showContextMenu(request),
+        reportFailure,
+      },
     ),
   });
 }
@@ -136,9 +142,5 @@ function linkLabel(link: string): string {
   const item = parseGitHubItemUrl(link);
   if (item !== undefined)
     return `${ITEM_KIND_WORDS[item.kind]} ${item.repository}#${String(item.number)}`;
-  try {
-    return new URL(link).hostname;
-  } catch {
-    return link;
-  }
+  return siteHost(link);
 }

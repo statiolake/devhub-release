@@ -1,8 +1,15 @@
 /** A key as Playwright names one (`Enter`, `Control+a`), as Chromium's Input domain takes it. */
 
-import { isFunctionKey } from "../../model/keyPress.js";
+import { FUNCTION_KEYS, isFunctionKey } from "../../model/keyNotation.js";
 import type { Modifier } from "../../model/browserVerbCards.js";
 import { Refusal } from "../../model/refusal.js";
+
+/** Chromium's commands that put text or a key into a page. */
+export const TYPING_METHODS: ReadonlySet<string> = new Set([
+	"Input.dispatchKeyEvent",
+	"Input.insertText",
+	"Input.imeSetComposition",
+]);
 
 interface KeyDefinition {
 	readonly key: string;
@@ -56,7 +63,7 @@ export function parseKey(spec: string): {
 		const bit = MODIFIER_BITS[part as Modifier];
 		if (bit === undefined)
 			throw new Refusal(
-				`${part} は修飾キーではありません。Alt・Control・Meta・Shift のどれかです (例: Control+a)。`,
+				`${part} は修飾キーではありません。${Object.keys(MODIFIER_BITS).join("・")} のどれかです (例: Control+a)。`,
 			);
 		modifiers |= bit;
 	}
@@ -91,6 +98,8 @@ export function parseKey(spec: string): {
 	throw new Refusal(
 		`${spec} はキーではありません。1 文字 (a) か名前 (${Object.keys(NAMED_KEYS)
 			.filter((one) => one !== " ")
-			.join(", ")}, F1…F12) で、修飾キーは + でつなぎます (Control+a)。`,
+			.join(
+				", ",
+			)}, ${FUNCTION_KEYS}) で、修飾キーは + でつなぎます (Control+a)。`,
 	);
 }

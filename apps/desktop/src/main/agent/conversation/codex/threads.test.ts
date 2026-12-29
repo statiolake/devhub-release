@@ -13,6 +13,7 @@ import {
 	OPTIONS,
 	outline,
 	ready,
+	aCodexTurn,
 } from "./adapter.testKit.js";
 import { CodexAdapter, openElsewhere } from "./adapter.js";
 import { RESTART_MARK, resumeMark } from "../journalMarks.js";
@@ -25,6 +26,7 @@ import {
 	rewindTargets,
 } from "../../../../model/conversationReadings.js";
 import { EMPTY_TRANSCRIPT, entryId } from "../../../../model/conversation.js";
+import { aSend } from "../commands.testKit.js";
 
 describe("a fork of another thread", () => {
 	const PARENT = "parent-thread-0000";
@@ -51,8 +53,7 @@ describe("a fork of another thread", () => {
 		};
 		expect(opened.result.thread.id).toBe(MAIN);
 		opened.result.thread.turns = [
-			{
-				id: "parent-turn",
+			aCodexTurn("parent-turn", {
 				items: [
 					{
 						type: "userMessage",
@@ -63,13 +64,9 @@ describe("a fork of another thread", () => {
 						],
 					},
 				],
-				itemsView: "full",
 				status: "completed",
-				error: null,
-				startedAt: null,
-				completedAt: null,
 				durationMs: 5,
-			},
+			}),
 		];
 		harness.receive(opened);
 		expect(outline(harness.transcript)).toEqual([
@@ -166,12 +163,7 @@ describe("taking back the last turn", () => {
 		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
 
 		// And the next message starts a turn on the reverted thread.
-		harness.command({
-			kind: "send",
-			images: [],
-			text: "go, differently",
-			origin: "person",
-		});
+		harness.command(aSend("go, differently"));
 		expect(harness.lastWrite()).toMatchObject({
 			id: 7,
 			method: "turn/start",
@@ -210,7 +202,7 @@ describe("taking back the last turn", () => {
 				line.replaceAll('"historyMode":"paginated"', '"historyMode":"legacy"'),
 			);
 		expect(harness.transcript.session.canRewind).toBe(false);
-		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		harness.command(aSend("go"));
 		harness.receive(fixture("turn.handwritten.ndjson")[2]!);
 		expect(() => harness.adapter.rewind(entryId(USER))).toThrow(
 			/cannot take back a turn of this thread/,
@@ -226,22 +218,11 @@ describe("taking back the last turn", () => {
 
 	it("reverts to before an earlier turn, and every turn from it on goes", () => {
 		const harness = oneTurn();
-		harness.command({
-			kind: "send",
-			text: "more",
-			images: [],
-			origin: "person",
-		});
-		const turn2 = {
-			id: "turn-2",
-			items: [],
+		harness.command(aSend("more"));
+		const turn2 = aCodexTurn("turn-2", {
 			itemsView: "notLoaded",
-			status: "inProgress",
-			error: null,
 			startedAt: 1790000010,
-			completedAt: null,
-			durationMs: null,
-		};
+		});
 		harness.receive({ id: 6, result: { turn: turn2 } });
 		harness.receive({
 			method: "turn/started",
@@ -285,12 +266,7 @@ describe("taking back the last turn", () => {
 
 	it("shows a message as sending from its write until its item comes back", () => {
 		const harness = oneTurn();
-		harness.command({
-			kind: "send",
-			text: "more",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("more"));
 		expect(harness.transcript.sending).toEqual([
 			{ id: "devhub-person-1", text: "more", images: [], origin: "person" },
 		]);
@@ -317,35 +293,16 @@ describe("taking back the last turn", () => {
 
 	it("lets go of a sending message whose turn app-server refused", () => {
 		const harness = oneTurn();
-		harness.command({
-			kind: "send",
-			text: "more",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("more"));
 		harness.receive({ id: 6, error: { code: -32600, message: "no" } });
 		expect(harness.transcript.sending).toEqual([]);
 	});
 
 	it("is working from a message's write until the end of its turn, which answers it even when its item never came back", () => {
 		const harness = oneTurn();
-		harness.command({
-			kind: "send",
-			text: "more",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("more"));
 		expect(conversationStatus(harness.transcript)).toBe("working");
-		const turn2 = {
-			id: "turn-2",
-			items: [],
-			itemsView: "notLoaded",
-			status: "inProgress",
-			error: null,
-			startedAt: null,
-			completedAt: null,
-			durationMs: null,
-		};
+		const turn2 = aCodexTurn("turn-2", { itemsView: "notLoaded" });
 		harness.receive({ id: 6, result: { turn: turn2 } });
 		harness.receive({
 			method: "turn/started",
@@ -373,22 +330,8 @@ describe("taking back the last turn", () => {
 
 	it("shows the conversation compacting while its contextCompaction item runs, and the divider once it is done", () => {
 		const harness = oneTurn();
-		harness.command({
-			kind: "send",
-			text: "more",
-			images: [],
-			origin: "person",
-		});
-		const turn2 = {
-			id: "turn-2",
-			items: [],
-			itemsView: "notLoaded",
-			status: "inProgress",
-			error: null,
-			startedAt: null,
-			completedAt: null,
-			durationMs: null,
-		};
+		harness.command(aSend("more"));
+		const turn2 = aCodexTurn("turn-2", { itemsView: "notLoaded" });
 		harness.receive({ id: 6, result: { turn: turn2 } });
 		harness.receive({
 			method: "turn/started",
@@ -420,7 +363,7 @@ describe("taking back the last turn", () => {
 		const live = oneTurn();
 		live.rewind(USER);
 		live.receive(REVERTED);
-		live.command({ kind: "send", text: "again", images: [], origin: "person" });
+		live.command(aSend("again"));
 
 		// Fed what DevHub wrote first, the adapter takes the reads that follow
 		// as answered already: it writes nothing again.
@@ -461,8 +404,7 @@ describe("going on with another thread (/resume)", () => {
 		};
 		start.result.thread.id = thread;
 		start.result.thread.turns = [
-			{
-				id: `${thread}-turn`,
+			aCodexTurn(`${thread}-turn`, {
 				items: [
 					{
 						type: "userMessage",
@@ -471,35 +413,18 @@ describe("going on with another thread (/resume)", () => {
 						content: [{ type: "text", text, text_elements: [] }],
 					},
 				],
-				itemsView: "full",
 				status: "completed",
-				error: null,
-				startedAt: null,
-				completedAt: null,
 				durationMs: 5,
-			},
+			}),
 		];
 		return { id, result: start.result };
 	}
 
 	/** A turn on the main thread, over. */
 	function oneTurn(harness: Harness): void {
-		harness.command({
-			kind: "send",
-			text: "here",
-			images: [],
-			origin: "person",
-		});
-		const turn = (status: string, durationMs: number | null) => ({
-			id: "t-1",
-			items: [],
-			itemsView: "full",
-			status,
-			error: null,
-			startedAt: null,
-			completedAt: null,
-			durationMs,
-		});
+		harness.command(aSend("here"));
+		const turn = (status: string, durationMs: number | null) =>
+			aCodexTurn("t-1", { status, durationMs });
 		harness.receive({
 			id: (harness.lastWrite() as { id: number }).id,
 			result: { turn: turn("inProgress", null) },
@@ -564,12 +489,7 @@ describe("going on with another thread (/resume)", () => {
 		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
 
 		// The next turn is on the other thread.
-		harness.command({
-			kind: "send",
-			text: "go on",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("go on"));
 		expect(harness.lastWrite()).toMatchObject({
 			method: "turn/start",
 			params: { threadId: OTHER, approvalsReviewer: "auto_review" },
@@ -662,7 +582,7 @@ describe("going on with another thread (/resume)", () => {
 		const harness = ready();
 		oneTurn(harness);
 		const id = 40;
-		(harness as unknown as { write(line: string): void }).write(
+		harness["write"](
 			JSON.stringify({
 				id,
 				method: "thread/resume",
@@ -682,25 +602,11 @@ describe("going on with another thread (/resume)", () => {
 		opening.start();
 		expect(() => opening.adapter.resumeSession(OTHER, [])).toThrow(/not idle/);
 		const harness = ready();
-		harness.command({
-			kind: "send",
-			text: "here",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("here"));
 		harness.receive({
 			id: (harness.lastWrite() as { id: number }).id,
 			result: {
-				turn: {
-					id: "t-1",
-					items: [],
-					itemsView: "full",
-					status: "inProgress",
-					error: null,
-					startedAt: null,
-					completedAt: null,
-					durationMs: null,
-				},
+				turn: aCodexTurn("t-1"),
 			},
 		});
 		expect(() => harness.adapter.resumeSession(OTHER, [])).toThrow(/not idle/);
@@ -719,41 +625,18 @@ describe("restarting the session", () => {
 	/** A turn running on the main thread, with the person's message in it. */
 	function running(): Harness {
 		const harness = ready();
-		harness.command({
-			kind: "send",
-			text: "here",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("here"));
 		harness.receive({
 			id: (harness.lastWrite() as { id: number }).id,
 			result: {
-				turn: {
-					id: "t-1",
-					items: [],
-					itemsView: "full",
-					status: "inProgress",
-					error: null,
-					startedAt: null,
-					completedAt: null,
-					durationMs: null,
-				},
+				turn: aCodexTurn("t-1"),
 			},
 		});
 		harness.receive({
 			method: "turn/started",
 			params: {
 				threadId: MAIN,
-				turn: {
-					id: "t-1",
-					items: [],
-					itemsView: "full",
-					status: "inProgress",
-					error: null,
-					startedAt: null,
-					completedAt: null,
-					durationMs: null,
-				},
+				turn: aCodexTurn("t-1"),
 			},
 		});
 		return harness;
@@ -764,9 +647,7 @@ describe("restarting the session", () => {
 		// servers (the conversation's), what they are does not.
 		const shape = (harness: Harness): unknown =>
 			Object.fromEntries(
-				Object.entries(
-					(harness.adapter as unknown as { server: object }).server,
-				).map(([key, value]) => [
+				Object.entries(harness.adapter["server"]).map(([key, value]) => [
 					key,
 					value instanceof OpenRequests
 						? heldOpen(value)
@@ -793,9 +674,7 @@ describe("restarting the session", () => {
 			method: "turn/completed",
 			params: {
 				threadId: MAIN,
-				turn: {
-					id: "t-1",
-					items: [],
+				turn: aCodexTurn("t-1", {
 					itemsView: "notLoaded",
 					status: "failed",
 					error: {
@@ -804,10 +683,7 @@ describe("restarting the session", () => {
 						codexErrorInfo: "other",
 						additionalDetails: null,
 					},
-					startedAt: null,
-					completedAt: null,
-					durationMs: null,
-				},
+				}),
 			},
 		});
 		expect(harness.transcript.state).toMatchObject({
@@ -825,9 +701,7 @@ describe("restarting the session", () => {
 			method: "turn/completed",
 			params: {
 				threadId: MAIN,
-				turn: {
-					id: "t-1",
-					items: [],
+				turn: aCodexTurn("t-1", {
 					itemsView: "notLoaded",
 					status: "failed",
 					error: {
@@ -835,10 +709,7 @@ describe("restarting the session", () => {
 						codexErrorInfo: "other",
 						additionalDetails: null,
 					},
-					startedAt: null,
-					completedAt: null,
-					durationMs: null,
-				},
+				}),
 			},
 		});
 		expect(harness.transcript.state.phase).toBe("ready");
@@ -850,9 +721,7 @@ describe("restarting the session", () => {
 			method: "turn/completed",
 			params: {
 				threadId: MAIN,
-				turn: {
-					id: "t-1",
-					items: [],
+				turn: aCodexTurn("t-1", {
 					itemsView: "notLoaded",
 					status: "failed",
 					error: {
@@ -860,10 +729,7 @@ describe("restarting the session", () => {
 						codexErrorInfo: "unauthorized",
 						additionalDetails: null,
 					},
-					startedAt: null,
-					completedAt: null,
-					durationMs: null,
-				},
+				}),
 			},
 		});
 		expect(harness.transcript.state).toMatchObject({
@@ -954,8 +820,7 @@ describe("restarting the session", () => {
 				thread: {
 					...opened.result.thread,
 					turns: [
-						{
-							id: "t-1",
+						aCodexTurn("t-1", {
 							items: [
 								{
 									type: "userMessage",
@@ -964,13 +829,9 @@ describe("restarting the session", () => {
 									content: [{ type: "text", text: "here", text_elements: [] }],
 								},
 							],
-							itemsView: "full",
 							status: "interrupted",
-							error: null,
-							startedAt: null,
-							completedAt: null,
 							durationMs: 5,
-						},
+						}),
 					],
 				},
 			},
@@ -996,12 +857,7 @@ describe("restarting the session", () => {
 			"skills/list",
 		]);
 
-		harness.command({
-			kind: "send",
-			text: "go on",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("go on"));
 		expect(harness.lastWrite()).toMatchObject({
 			method: "turn/start",
 			params: { threadId: MAIN },
@@ -1052,12 +908,7 @@ describe("restarting the session", () => {
 		});
 		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
 		expect(harness.transcript.session.sessionId).toBe(NEW);
-		harness.command({
-			kind: "send",
-			text: "hello",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("hello"));
 		expect(harness.lastWrite()).toMatchObject({
 			method: "turn/start",
 			params: { threadId: NEW },
@@ -1066,25 +917,11 @@ describe("restarting the session", () => {
 
 	it("resumes the thread once Codex has taken a turn on it", () => {
 		const harness = ready();
-		harness.command({
-			kind: "send",
-			text: "here",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("here"));
 		harness.receive({
 			id: (harness.lastWrite() as { id: number }).id,
 			result: {
-				turn: {
-					id: "t-1",
-					items: [],
-					itemsView: "full",
-					status: "inProgress",
-					error: null,
-					startedAt: null,
-					completedAt: null,
-					durationMs: null,
-				},
+				turn: aCodexTurn("t-1"),
 			},
 		});
 		harness.adapter.restart();
@@ -1224,12 +1061,7 @@ describe("resuming a thread with codex 0.165", () => {
 
 	it("goes on with the thread", () => {
 		const harness = resumed();
-		harness.command({
-			kind: "send",
-			text: "go on",
-			images: [],
-			origin: "person",
-		});
+		harness.command(aSend("go on"));
 		expect(harness.lastWrite()).toMatchObject({
 			id: 5,
 			method: "turn/start",
@@ -1246,12 +1078,7 @@ describe("app-server ending in the middle of a conversation", () => {
 			const lines = fixture(name);
 			for (let at = 0; at <= lines.length; at += 1) {
 				const harness = ready();
-				harness.command({
-					kind: "send",
-					text: "go",
-					images: [],
-					origin: "person",
-				});
+				harness.command(aSend("go"));
 				for (const line of lines.slice(0, at)) harness.receive(line);
 				const cut =
 					harness.transcript.state.phase === "ready" &&

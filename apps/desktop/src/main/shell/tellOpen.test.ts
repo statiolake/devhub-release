@@ -34,9 +34,7 @@ describe("whether a folder is a clone's main checkout", () => {
 			),
 		).toEqual({
 			kind: "unknown",
-			reason: expect.stringContaining(
-				"build-host did not answer in 30s",
-			) as unknown as string,
+			reason: expect.stringContaining("build-host did not answer in 30s"),
 		});
 	});
 });

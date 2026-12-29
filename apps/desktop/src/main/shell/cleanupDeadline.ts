@@ -2,8 +2,7 @@
  * One bound per external call a close makes.
  *
  * A close is made of calls into things that can stop answering entirely — a
- * `tmux` that never returns, a workbench that never replies to the request to
- * close, a `git worktree remove` against a disk that has gone away. Without a
+ * `tmux` that never returns, an Editor's host that never says what is unsaved, a `git worktree remove` against a disk that has gone away. Without a
  * bound the close simply stops there: no completion, no failure, and a row
  * that never finishes going, with nothing on screen saying why. So every step
  * ends: with its answer, with the error it threw, or with this.
@@ -30,9 +29,8 @@ export const CLOSE_STEP_TIMEOUT_MS = 20_000;
 
 /** Which "DevHub could not confirm this" each step reports when time runs out. */
 const CLOSE_TIMEOUT_DIAGNOSTIC = {
-	// Not "not running": a workbench that never answered the request to close
-	// is, as far as anything here can tell, up and busy — and it is very
-	// likely the thing the person is looking at.
+	// Not "not running": an Editor that never answered is, as far as anything
+	// here can tell, up and busy — and very likely what the person looks at.
 	editor: "close_editor_unresponsive",
 	agents: "close_agents_unknown",
 	terminal: "close_terminal_unknown",
@@ -121,6 +119,11 @@ export function sessionsLeftRunning(
 	return `${machine} の${step === "agents" ? "エージェント" : "ターミナル"}`;
 }
 
+/** What becomes of a session left running where DevHub could not reach. `machine`: that machine, up to its particle. */
+export function closedOnceReached(machine: string): string {
+	return `${machine}接続できたときに、DevHub が閉じます。`;
+}
+
 /**
  * The one sentence a completed close says about what it could not stop.
  *
@@ -129,5 +132,5 @@ export function sessionsLeftRunning(
  * it twice in two wordings would conclude two things had gone wrong.
  */
 export function sessionsLeftRunningDetail(left: readonly string[]): string {
-	return `${left.join("、")}。次にそのマシンへ接続できたときに、DevHub が閉じます。`;
+	return `${left.join("、")}。${closedOnceReached("次にそのマシンへ")}`;
 }

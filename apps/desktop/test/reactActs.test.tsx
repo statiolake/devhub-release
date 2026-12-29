@@ -2,8 +2,9 @@
 
 /** What a test leaves of React's `act` is over before the next one draws. */
 
+import { hushed } from "../src/model/console.testKit";
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { endActs } from "./reactActs.js";
 
 afterEach(cleanup);
@@ -57,11 +58,10 @@ describe("what a test leaves of React's act", () => {
 
   it("is the same where one was never awaited", async () => {
     // React says so once for all the files that share it: here, or before.
-    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    hushed("error");
     void act(async () => {});
     await turn();
     await endActs();
-    said.mockRestore();
     expect(draws()).toBe("drawn");
   });
 });

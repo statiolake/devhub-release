@@ -23,9 +23,11 @@ export function primaryEntryPoint(
   return states.find((state) => state.primary_entry_point === true);
 }
 
+/** Where a card is on its Project. */
 export interface WorkflowPlacement {
+  /** Its Status lane; null: none. */
   readonly lane: string | null;
-  /** By `loginKey`, sorted: two placements are one where these are equal. */
+  /** Lower-cased (`loginKey`) and sorted: two placements are one where these are equal. */
   readonly assignees: readonly string[];
 }
 
@@ -66,17 +68,27 @@ export function isAmbiguousWith(
 }
 
 /** The one state a card is read in; undefined: in none, in several, or not read. */
-export function stateIn<S>(
-  reading:
-    | { readonly kind: "matched"; readonly state: S }
-    | { readonly kind: "ambiguous" | "unmatched" | "notRead" }
-    | undefined,
-): S | undefined {
+export function stateIn(
+  reading: WorkflowReading | undefined,
+): WorkflowState | undefined {
   return reading?.kind === "matched" ? reading.state : undefined;
 }
 
 /** Whether a step is approved now; undefined: not known yet. */
 export type StepApproval = (step: string) => boolean | undefined;
+
+/** What a task's place in its workflow is read from. */
+export interface WorkflowAsked {
+  readonly states: readonly WorkflowState[];
+  readonly facts: WorkflowFacts;
+  /** The task's approvals as they stand now (`approval`). */
+  readonly approved: StepApproval;
+}
+
+/** A workflow asked, and its reading: the facts' own, or the state chosen where they fit several. */
+export interface WorkflowRead extends WorkflowAsked {
+  readonly reading: WorkflowReading;
+}
 
 /** A step of a workflow not proceeded yet, and the move it gates. */
 export interface PendingStep {
@@ -111,9 +123,7 @@ function heldBy(
  * else the exit of the state it is read in. Undefined: no approval holds it.
  */
 export function moveHeldBy(
-  states: readonly WorkflowState[],
-  reading: WorkflowReading,
-  approved: StepApproval,
+  { states, reading, approved }: Omit<WorkflowRead, "facts">,
   to: string,
 ): PendingStep | undefined {
   const next = states.find((state) => state.name === to);
@@ -134,11 +144,11 @@ export function moveHeldBy(
  * state the task is not in gates nothing now. Empty: every step proceeded,
  * or none; nothing while the reading is not known.
  */
-export function pendingSteps(
-  states: readonly WorkflowState[],
-  reading: WorkflowReading,
-  approved: StepApproval,
-): readonly PendingStep[] {
+export function pendingSteps({
+  states,
+  reading,
+  approved,
+}: Omit<WorkflowRead, "facts">): readonly PendingStep[] {
   if (reading.kind === "notRead") return [];
   const here = stateIn(reading);
   const leaving = here && heldBy(here.exit_approval, approved);
@@ -163,19 +173,12 @@ export function pendingSteps(
  * the task was last read in, whose `exit_approval` is not proceeded
  * (`leave`).
  */
-export type WorkflowBreach =
-  | {
-      readonly kind: "enter";
-      /** The gated state the facts match but for its approval. */
-      readonly state: WorkflowState;
-      readonly step: string;
-    }
-  | {
-      readonly kind: "leave";
-      /** The state left. */
-      readonly state: WorkflowState;
-      readonly step: string;
-    };
+export interface WorkflowBreach {
+  readonly kind: PendingStep["gates"];
+  /** `enter`: the gated state the facts match but for its approval; `leave`: the state left. */
+  readonly state: WorkflowState;
+  readonly step: string;
+}
 
 /**
  * Whether the facts read now breach a guard of the workflow, against
@@ -186,11 +189,8 @@ export type WorkflowBreach =
  * after a step, are a choice of the approval, never a breach).
  */
 export function workflowBreach(
-  states: readonly WorkflowState[],
-  facts: WorkflowFacts,
-  approved: StepApproval,
+  { states, facts, approved, reading }: WorkflowRead,
   from: string | undefined,
-  reading: WorkflowReading = readWorkflow(states, facts, approved),
 ): WorkflowBreach | undefined {
   if (reading.kind === "notRead") return undefined;
   const left =
@@ -218,14 +218,11 @@ export function workflowBreach(
 }
 
 /** Read the current state, leaving choices and incomplete readings explicit. */
-export function readWorkflow(
-  states: readonly WorkflowState[],
-  facts: WorkflowFacts,
-  /**
-   * Whether a step is approved (`approval`); undefined: not known yet.
-   */
-  approved: StepApproval = () => false,
-): WorkflowReading {
+export function readWorkflow({
+  states,
+  facts,
+  approved,
+}: WorkflowAsked): WorkflowReading {
   const found: WorkflowState[] = [];
   for (const state of states) {
     if (state.when.length === 0) continue;
@@ -252,11 +249,13 @@ export function readWorkflow(
 }
 
 /** Entry points whose declared changes suffice to match the requested state. */
-export function workflowEntries(
-  states: readonly WorkflowState[],
-  facts: WorkflowFacts,
-  approved: StepApproval = () => false,
-): readonly (WorkflowState & { readonly entry: WorkflowEntry })[] {
+export function workflowEntries({
+  states,
+  facts,
+  approved,
+}: WorkflowAsked): readonly (WorkflowState & {
+  readonly entry: WorkflowEntry;
+})[] {
   return states.flatMap((state) => {
     const entry = state.entry;
     if (entry === undefined || facts["issue.state"] !== "open") return [];
@@ -276,7 +275,7 @@ export function workflowEntries(
           }
         : {}),
     };
-    const applied = stateIn(readWorkflow(states, after, approved));
+    const applied = stateIn(readWorkflow({ states, facts: after, approved }));
     return applied?.name === state.name ? [{ ...state, entry }] : [];
   });
 }
@@ -286,21 +285,13 @@ export function workflowEntries(
  * its `reading` fits, else those it can be entered in. None once settled.
  */
 export function workflowCandidates(
-  {
-    states,
-    facts,
-    approved,
-  }: {
-    readonly states: readonly WorkflowState[];
-    readonly facts: WorkflowFacts;
-    readonly approved: StepApproval;
-  },
+  workflow: WorkflowAsked,
   reading: WorkflowReading,
 ): readonly WorkflowState[] {
   if (reading.kind === "matched") return [];
   return reading.kind === "ambiguous"
     ? reading.candidates
-    : workflowEntries(states, facts, approved);
+    : workflowEntries(workflow);
 }
 
 function matches(

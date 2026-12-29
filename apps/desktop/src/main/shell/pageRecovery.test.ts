@@ -1,3 +1,4 @@
+import { hushed } from "../../model/console.testKit.js";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -11,6 +12,7 @@ import {
 	reloadDelayMs,
 	type PageSituation,
 } from "./pageRecovery.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 vi.mock("../electron.js", () => ({
 	electron: {
@@ -33,7 +35,7 @@ const live = (overrides: Partial<PageSituation> = {}): PageSituation => ({
 	...overrides,
 });
 
-const REASONS = [
+const REASONS: readonly Electron.RenderProcessGoneDetails["reason"][] = [
 	"clean-exit",
 	"abnormal-exit",
 	"killed",
@@ -234,11 +236,15 @@ describe("a page DevHub reloads", () => {
 	});
 
 	it("is said, not healed silently: its renderer went", () => {
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		const said = vi.fn();
 		installRendererRecovery(() => false, said);
 		const page = fakePage();
-		supervisePage(page as never, "sidebar", () => false);
+		supervisePage(
+			fakeOf<Electron.WebContents>("WebContents", page),
+			"sidebar",
+			() => false,
+		);
 		page.emit("render-process-gone", undefined, {
 			reason: "crashed",
 			exitCode: 11,
@@ -251,12 +257,16 @@ describe("a page DevHub reloads", () => {
 
 	it("is said once when DevHub ended its hung renderer itself", () => {
 		vi.useFakeTimers();
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
-		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		hushed("error");
+		hushed("warn");
 		const said = vi.fn();
 		installRendererRecovery(() => false, said);
 		const page = fakePage();
-		supervisePage(page as never, "agents", () => false);
+		supervisePage(
+			fakeOf<Electron.WebContents>("WebContents", page),
+			"agents",
+			() => false,
+		);
 		page.emit("unresponsive");
 		vi.advanceTimersByTime(UNRESPONSIVE_RELOAD_MS);
 		expect(page.forcefullyCrashRenderer).toHaveBeenCalledTimes(1);
@@ -269,7 +279,11 @@ describe("a page DevHub reloads", () => {
 		const said = vi.fn();
 		installRendererRecovery(() => true, said);
 		const page = fakePage();
-		supervisePage(page as never, "picker", () => true);
+		supervisePage(
+			fakeOf<Electron.WebContents>("WebContents", page),
+			"picker",
+			() => true,
+		);
 		page.emit("render-process-gone", undefined, {
 			reason: "killed",
 			exitCode: 9,

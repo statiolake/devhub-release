@@ -33,9 +33,9 @@
  * one pair find it once; a pair overlapping another one found fails there).
  */
 
-import type { RegisterValue } from "../types";
-import type { ObjectKind } from "../parser";
-import { wholeLines } from "../lineSpans";
+import type { IndentOptions } from "../buffer";
+import { BRACKETS, type BracketPair } from "../brackets";
+import { wholeLines, type LineSpan } from "../lineSpans";
 import type {
   ChangeContext,
   Cursor,
@@ -45,7 +45,8 @@ import type {
   TextObjectContext,
   TypedRange,
 } from "../context";
-import { expandtab, shiftwidth, tabstop } from "../options/indent";
+import { formatOptions } from "../formatting";
+import { tabstop } from "../options/indent";
 import {
   type ActionMode,
   type TextObjectSpec,
@@ -53,7 +54,7 @@ import {
   defineOperator,
   defineState,
 } from "../registry";
-import type { CharCount } from "../parser";
+import type { ObjectKind, CharCount } from "../parser";
 import { angle, brace, bracket, paren } from "../textObjects/bracket";
 import { paragraph } from "../textObjects/paragraph";
 import { backtick, doubleQuote, singleQuote } from "../textObjects/quote";
@@ -61,13 +62,17 @@ import { sentenceObject } from "../textObjects/sentence";
 import { tag } from "../textObjects/tag";
 import { bigWord, word } from "../textObjects/word";
 import {
+  type RegisterValue,
   comparePos,
   pos,
   range,
   isEmptyRange,
   rangesOverlap,
+  rangeEnd,
   rangeStart,
+  type Range,
 } from "../types";
+import { rangeInLine } from "../../../model/rangeInLine";
 import { indentOf, isBlankLine, withoutTrailingBlanks } from "../text";
 import { endOf, firstNonBlankOf, startOf } from "../targets";
 import { toStartOf } from "../change";
@@ -148,18 +153,16 @@ interface Delimiters {
 }
 
 /** A pair of brackets: its two sides, the letter that names it too, and its text object. */
-interface Pair {
-  readonly open: string;
-  readonly close: string;
+interface Pair extends BracketPair {
   readonly letter: string;
   readonly object: TextObjectSpec;
 }
 
 const PAIRS: readonly Pair[] = [
-  { open: "(", close: ")", letter: "b", object: paren },
-  { open: "{", close: "}", letter: "B", object: brace },
-  { open: "[", close: "]", letter: "r", object: bracket },
-  { open: "<", close: ">", letter: "a", object: angle },
+  { ...BRACKETS.paren, letter: "b", object: paren },
+  { ...BRACKETS.brace, letter: "B", object: brace },
+  { ...BRACKETS.bracket, letter: "r", object: bracket },
+  { ...BRACKETS.angle, letter: "a", object: angle },
 ];
 
 function pairOf(c: string): Pair | undefined {
@@ -170,7 +173,7 @@ function pairOf(c: string): Pair | undefined {
 function delimiters(r: Replacement, removed: string): Delimiters | undefined {
   const extraspace = r.extraspace ? " " : "";
   const c = r.char;
-  const plain = (before: string, after: string) => ({
+  const plain = (before: string, after: string): Delimiters => ({
     before,
     after,
     extraspace,
@@ -200,17 +203,10 @@ function delimiters(r: Replacement, removed: string): Delimiters | undefined {
   return plain(c, c);
 }
 
-interface Indent {
-  readonly tabstop: number;
-  readonly shiftwidth: number;
-  readonly expandtab: boolean;
-}
-
-function indentSettings(ctx: ChangeContext): Indent {
+function indentSettings(ctx: ChangeContext): IndentOptions {
   return {
-    tabstop: ctx.option(tabstop),
-    shiftwidth: ctx.option(shiftwidth),
-    expandtab: ctx.option(expandtab),
+    tabSize: ctx.option(tabstop),
+    ...formatOptions(ctx),
   };
 }
 
@@ -218,16 +214,16 @@ function indentSettings(ctx: ChangeContext): Indent {
  * s:fixindent: `padding` (a tab is a `editor.indent_width`) before every non-empty
  * line, the indent in the buffer's style. Only the indent is converted.
  */
-function fixIndent(text: string, padding: string, o: Indent): string {
-  const sw = o.shiftwidth || o.tabstop;
+function fixIndent(text: string, padding: string, o: IndentOptions): string {
+  const sw = o.indentSize || o.tabSize;
   const spaces = (s: string) => s.replace(/\t/gu, " ".repeat(sw));
   const pad = spaces(padding);
   return text.replace(
     /(^|\n)([ \t]*)(?=[^\n])/gu,
     (_m, nl: string, ind: string) => {
       let i = pad + spaces(ind);
-      if (!o.expandtab && o.tabstop > 0)
-        i = i.replace(new RegExp(`[ \\t]{${String(o.tabstop)}}`, "gu"), "\t");
+      if (!o.insertSpaces && o.tabSize > 0)
+        i = i.replace(new RegExp(`[ \\t]{${String(o.tabSize)}}`, "gu"), "\t");
       return nl + i;
     },
   );
@@ -245,7 +241,7 @@ function wrap(
   type: RegisterValue["type"],
   special: boolean,
   initspaces: string,
-  indent: Indent,
+  indent: IndentOptions,
 ): string {
   let keeper = type === "line" ? text + "\n" : text;
   let before = d.before;
@@ -315,7 +311,7 @@ function surroundTarget(
     );
     first = refs[0];
   } else if (target.type === "line") {
-    const range = wholeLines(ctx.buffer, target.startLine, target.endLine);
+    const range = wholeLines(ctx.buffer, target.lines);
     const text = buffer.getValueInRange(range);
     first = ctx.edit(
       range,
@@ -342,8 +338,9 @@ function surroundTarget(
   ctx.placeCursor(cursor, toStartOf(first));
 }
 
-/** `yss`: the line from `^` to `g_` (`count` lines), or a blank line's blanks. */
-function lineText(ctx: ChangeContext, start: number, last: number): TypedRange {
+/** `yss`: `span`'s lines from `^` to `g_`, or a blank line's blanks. */
+function lineText(ctx: ChangeContext, span: LineSpan): TypedRange {
+  const { start, end: last } = span;
   const buffer = ctx.buffer;
   const startText = buffer.getLineContent(start);
   const lastText = buffer.getLineContent(last);
@@ -352,7 +349,7 @@ function lineText(ctx: ChangeContext, start: number, last: number): TypedRange {
   if (isBlankLine(startText) && last === start) {
     return {
       type: "char",
-      range: wholeLines(ctx.buffer, start, start),
+      range: wholeLines(ctx.buffer, span),
     };
   }
   return {
@@ -387,7 +384,7 @@ function surroundOperator(
         // `yss` is characterwise, `ySS` linewise (vim-surround's doubled maps).
         const text =
           target.doubled === true && target.type === "line" && id === "surround"
-            ? lineText(ctx, target.startLine, target.endLine)
+            ? lineText(ctx, target.lines)
             : target;
         surroundTarget(
           ctx,
@@ -436,14 +433,9 @@ export const surroundSelectionLines = surroundOperator(
 
 // ---- finding a pair (ds, cs) ------------------------------------------------------
 
-/** From one place to another, end exclusive. */
-interface Span {
-  readonly start: Pos;
-  readonly end: Pos;
-}
-
 /** The pair and what it holds. */
-interface Found extends Span {
+interface Found {
+  readonly range: Range;
   /** What stays: the text inside (without the blanks next to an opening bracket's). */
   readonly keeper: string;
   /** The pair's own text. */
@@ -466,12 +458,12 @@ function object(
 function charBounds(
   ctx: ChangeContext,
   r: TypedRange | undefined,
-): Span | undefined {
-  return r && { start: startOf(r), end: endOf(ctx.buffer, r) };
+): Range | undefined {
+  return r && range(startOf(r), endOf(ctx.buffer, r));
 }
 
 /** The C comment (`/* … *\/`) the cursor is in or on, within 1000 lines. */
-function commentAround(ctx: ChangeContext, cur: Pos): Span | undefined {
+function commentAround(ctx: ChangeContext, cur: Pos): Range | undefined {
   const buffer = ctx.buffer;
   const col = cur.column - 1;
   let start: Pos | undefined;
@@ -503,7 +495,7 @@ function commentAround(ctx: ChangeContext, cur: Pos): Span | undefined {
     const e = text.indexOf("*/", l === start.lineNumber ? start.column + 1 : 0);
     if (e >= 0) {
       const end = pos(l, e + 3);
-      return comparePos(end, cur) > 0 ? { start, end } : undefined;
+      return comparePos(end, cur) > 0 ? range(start, end) : undefined;
     }
   }
   return undefined;
@@ -551,23 +543,24 @@ function findPair(
   const pair = pairOf(t);
   const cur = cursor.head;
   const buffer = ctx.buffer;
-  const textOf = (a: Pos, b: Pos) => buffer.getValueInRange(range(a, b));
   if (OBJECTS[t]) {
-    const range = object(ctx, OBJECTS[t], cursor, n, "inner");
-    return range && { object: range };
+    const at = object(ctx, OBJECTS[t], cursor, n, "inner");
+    return at && { object: at };
   }
-  let outer: Span | undefined;
-  let inner: Span | undefined;
+  let outer: Range | undefined;
+  let inner: Range | undefined;
   let keeper: string | undefined;
   if (t === "/") {
     const c = commentAround(ctx, cur);
     if (c) {
       outer = c;
       inner = {
-        start: pos(c.start.lineNumber, c.start.column + 2),
-        end: pos(c.end.lineNumber, c.end.column - 2),
+        ...c,
+        startColumn: c.startColumn + 2,
+        endColumn: c.endColumn - 2,
       };
-      keeper = textOf(inner.start, inner.end)
+      keeper = buffer
+        .getValueInRange(inner)
         .replace(/^[ \t]/u, "")
         .replace(/[ \t]$/u, "");
     }
@@ -575,8 +568,9 @@ function findPair(
     inner = charBounds(ctx, object(ctx, QUOTES[t], cursor, 1, "inner"));
     if (inner) {
       outer = {
-        start: pos(inner.start.lineNumber, inner.start.column - 1),
-        end: pos(inner.end.lineNumber, inner.end.column + 1),
+        ...inner,
+        startColumn: inner.startColumn - 1,
+        endColumn: inner.endColumn + 1,
       };
     }
   } else if (t === "t") {
@@ -590,8 +584,9 @@ function findPair(
     if (o && i && !empty) {
       outer = o;
       inner = {
-        start: pos(o.start.lineNumber, o.start.column + 1),
-        end: pos(o.end.lineNumber, o.end.column - 1),
+        ...o,
+        startColumn: o.startColumn + 1,
+        endColumn: o.endColumn - 1,
       };
     }
   } else if (/^[!-/:-@[-`{-~]$/u.test(t)) {
@@ -604,26 +599,33 @@ function findPair(
     const open = s > 0 ? text.lastIndexOf(t, s - 1) : -1;
     const close = text.indexOf(t, s + 1);
     if (open >= 0 && close > s) {
-      outer = {
-        start: pos(cur.lineNumber, open + 1),
-        end: pos(cur.lineNumber, close + 2),
-      };
-      inner = {
-        start: pos(cur.lineNumber, s + 1),
-        end: pos(cur.lineNumber, close + 1),
-      };
+      outer = rangeInLine(cur.lineNumber, open + 1, close + 2);
+      inner = rangeInLine(cur.lineNumber, s + 1, close + 1);
     }
   }
   if (!outer || !inner) return undefined;
-  keeper ??= textOf(inner.start, inner.end);
+  keeper ??= buffer.getValueInRange(inner);
   if (keeper === "") return undefined;
   if (target.blank || t === pair?.open)
     keeper = withoutTrailingBlanks(keeper.slice(indentOf(keeper).length));
   const removed =
     t === "/"
       ? "/**/"
-      : textOf(outer.start, inner.start) + textOf(inner.end, outer.end);
-  return { start: outer.start, end: outer.end, keeper, removed };
+      : buffer.getValueInRange(range(rangeStart(outer), rangeStart(inner))) +
+        buffer.getValueInRange(range(rangeEnd(inner), rangeEnd(outer)));
+  return { range: outer, keeper, removed };
+}
+
+/** A pair, and the cursor (by its index) it was found at. */
+interface PairAt {
+  readonly found: Found;
+  readonly cursor: number;
+}
+
+/** A text object, and the cursor (by its index) on it. */
+interface ObjectAt {
+  readonly object: TypedRange;
+  readonly cursor: number;
 }
 
 /**
@@ -635,13 +637,10 @@ function pairsAt(
   ctx: ChangeContext,
   target: Target,
   count: number,
-): {
-  pairs: { found: Found; cursor: number }[];
-  objects: { object: TypedRange; cursor: number }[];
-} {
+): { pairs: PairAt[]; objects: ObjectAt[] } {
   const n = count * target.count;
-  const pairs: { found: Found; cursor: number }[] = [];
-  const objects: { object: TypedRange; cursor: number }[] = [];
+  const pairs: PairAt[] = [];
+  const objects: ObjectAt[] = [];
   ctx.cursors.cursors.forEach((cursor, i) => {
     const f = findPair(ctx, cursor, target, n);
     if (!f) return;
@@ -649,9 +648,7 @@ function pairsAt(
       objects.push({ object: f.object, cursor: i });
       return;
     }
-    const clash = pairs.some((p) =>
-      rangesOverlap(range(f.start, f.end), range(p.found.start, p.found.end)),
-    );
+    const clash = pairs.some((p) => rangesOverlap(f.range, p.found.range));
     if (!clash) pairs.push({ found: f, cursor: i });
   });
   if (pairs.length === 0 && objects.length === 0) ctx.fail();
@@ -672,10 +669,11 @@ export const deleteSurround = defineAction({
     // `dsw` `dss` `dsp`: nothing goes; the cursor goes to the object.
     for (const { object: o, cursor } of objects) {
       const b = charBounds(ctx, o);
-      if (b) ctx.placeCursor(cursor, b.start);
+      if (b) ctx.placeCursor(cursor, rangeStart(b));
     }
     for (const { found, cursor } of pairs) {
-      let { start, end } = found;
+      let start = rangeStart(found.range);
+      let end = rangeEnd(found.range);
       let text = found.keeper;
       if (text.includes("\n")) {
         const head = ctx.buffer
@@ -765,10 +763,10 @@ function changeSurroundAction(
             }
           : d;
         const initspaces = indentOf(
-          ctx.buffer.getLineContent(found.start.lineNumber),
+          ctx.buffer.getLineContent(found.range.startLineNumber),
         );
         const ref = ctx.edit(
-          range(found.start, found.end),
+          found.range,
           wrap(k, dd, "char", special, initspaces, indent),
         );
         ctx.placeCursor(cursor, toStartOf(ref));

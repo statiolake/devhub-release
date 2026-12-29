@@ -3,6 +3,7 @@
  * flags of its client. How an agent's pane is drawn is General's.
  */
 
+import { AskButton } from "../shell/components/AskButton";
 import { TMUX_OPTIONS, TMUX_SOCKET } from "../model/settingsSections";
 import type { ConfiguredProgram } from "../model/configuredProgram";
 import { listEdits } from "../model/settingsChange";
@@ -12,6 +13,9 @@ import { ResolvedValue } from "./ResolvedValue";
 import { settingRows, textProblem, type SettingsPartProps } from "./SettingRow";
 import { Form, Group, ResetLink, Row, TextField } from "./controls";
 
+/** The button that moves DevHub to another socket. */
+const MOVE_SOCKET = "変更…";
+
 export function TerminalSection({
   config,
   change,
@@ -20,15 +24,13 @@ export function TerminalSection({
   onSocketChange,
   effectiveSocket,
   shell,
-  busy,
 }: SettingsPartProps & {
   readonly socketDraft: string;
   readonly onSocketDraft: (next: string) => void;
-  readonly onSocketChange: () => void;
+  readonly onSocketChange: () => Promise<unknown>;
   readonly effectiveSocket: string;
   /** What the shell comes to on this machine. */
   readonly shell: ConfiguredProgram;
-  readonly busy: boolean;
 }) {
   const socketProblem = (name: string) =>
     textProblem(RUNTIMES.keys.tmux_socket_name, name);
@@ -49,7 +51,9 @@ export function TerminalSection({
   return (
     <Form
       reset={
-        <ResetLink keeps="tmux のソケットだけはそのままです。ソケットの「変更…」で変えます。" />
+        <ResetLink
+          keeps={`tmux のソケットだけはそのままです。ソケットの「${MOVE_SOCKET}」で変えます。`}
+        />
       }
     >
       {/*
@@ -78,14 +82,12 @@ export function TerminalSection({
             validate={socketProblem}
             onCommit={onSocketDraft}
             trailing={
-              <button
-                type="button"
-                className="mac-button"
-                disabled={busy || !moved || socketProblem(asked) !== undefined}
-                onClick={onSocketChange}
+              <AskButton
+                disabled={!moved || socketProblem(asked) !== undefined}
+                ask={onSocketChange}
               >
-                変更…
-              </button>
+                {MOVE_SOCKET}
+              </AskButton>
             }
           />
         </Row>

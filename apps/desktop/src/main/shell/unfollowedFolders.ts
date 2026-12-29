@@ -9,7 +9,7 @@
 import { failureText } from "../../model/failure.js";
 import { unfollowedWords } from "../../model/unfollowedWords.js";
 import type { FollowFailed } from "../runtime/followedFolder.js";
-import type { BoardNotice } from "./noticeBoard.js";
+import type { NoticeBoard } from "./noticeBoard.js";
 import { FILES_NAME } from "../../model/editorSession.js";
 
 /** What of DevHub's shows the folder. */
@@ -22,19 +22,14 @@ export type ShownIn = keyof typeof SHOWN_IN;
 
 export const UNFOLLOWED_FOLDERS = "unfollowed_folders";
 
-export interface UnfollowedBoard {
-	report(notice: BoardNotice): void;
-	resolve(key: string): void;
-}
-
 export class UnfollowedFolders {
-	#board: UnfollowedBoard | undefined;
+	#board: Pick<NoticeBoard, "report" | "resolve"> | undefined;
 	readonly #standing = new Map<
 		object,
 		{ readonly on: ShownIn; readonly folder: string; readonly said: string }
 	>();
 
-	attach(board: UnfollowedBoard): void {
+	attach(board: Pick<NoticeBoard, "report" | "resolve">): void {
 		this.#board = board;
 		this.#tell();
 	}

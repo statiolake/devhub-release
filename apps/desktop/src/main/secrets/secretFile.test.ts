@@ -49,8 +49,10 @@ describe("a file DevHub reads a secret from", () => {
 			writeFileSync(path, "sk-x");
 			// Set after: the umask takes bits off a mode given at creation.
 			chmodSync(path, mode);
+			const others =
+				mode === 0o700 ? "" : "（ほかのログインにも開かれています）";
 			expect(refusal(path)).toContain(
-				`（mode ${mode.toString(8).padStart(4, "0")}）。DevHub はシークレットを 0600 のファイルからだけ読みます`,
+				` の mode が ${mode.toString(8).padStart(4, "0")} です${others}。DevHub はシークレットを、mode が 0600 か 0400 のファイルからだけ読みます`,
 			);
 		}
 	});

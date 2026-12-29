@@ -66,7 +66,7 @@ function keys(
 
 const shown = (s: TreeState) =>
   treeRows(s).map(
-    (row) => `${"  ".repeat(row.depth)}${row.name}${row.directory ? "/" : ""}`,
+    (row) => `${"  ".repeat(row.depth)}${row.name}${row.parent ? "/" : ""}`,
   );
 const cursorName = (s: TreeState) => {
   const rows = treeRows(s);
@@ -143,7 +143,7 @@ describe("the file tree's keys", () => {
     // docs/ was never listed: it is, and shows nothing until it answers.
     let r = keys(s, "l");
     expect(r.effects).toEqual([{ type: "list", directories: ["/w/docs"] }]);
-    expect(treeRows(r.state)[0]?.status).toBe("loading");
+    expect(treeRows(r.state)[0]?.listing?.kind).toBe("loading");
     s = keys(tree(), "j", "l").state;
     expect(shown(s).slice(0, 5)).toEqual([
       "docs/",
@@ -165,7 +165,8 @@ describe("the file tree's keys", () => {
     const opened = keys({ ...s, cursor: "/w/src" }, "l");
     expect(opened.effects).toEqual([{ type: "list", directories: ["/w/src"] }]);
     expect(
-      treeRows(opened.state).find((one) => one.path === "/w/src")?.status,
+      treeRows(opened.state).find((one) => one.path === "/w/src")?.listing
+        ?.kind,
     ).toBe("loading");
   });
 

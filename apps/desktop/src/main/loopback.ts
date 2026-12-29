@@ -4,11 +4,14 @@
  */
 import { createServer, type AddressInfo, type Server } from "node:net";
 
-/** `server`, listening on 127.0.0.1 at a port the system picks: the port. */
+/** The address a server for this machine alone listens on, and is called at. */
+export const LOOPBACK = "127.0.0.1";
+
+/** `server`, listening on `LOOPBACK` at a port the system picks: the port. */
 export async function listenOnLoopback(server: Server): Promise<number> {
 	await new Promise<void>((resolve, reject) => {
 		server.once("error", reject);
-		server.listen(0, "127.0.0.1", () => {
+		server.listen(0, LOOPBACK, () => {
 			server.off("error", reject);
 			resolve();
 		});

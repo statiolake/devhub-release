@@ -13,8 +13,10 @@
 import { NOT_ALL_APPLIED } from "../../model/editorSettings";
 import { builtinRegistry } from "../../editor/core/builtins";
 import { hostPlatform } from "../../model/keyNotation";
+import { drawnLine } from "../../model/notice";
 import { OptionStore } from "../../editor/core/optionStore";
-import { RegisterStore, type ClipboardPort } from "../../editor/core/registers";
+import { RegisterStore } from "../../editor/core/registers";
+import { PageClipboard } from "../../editor/page/pageClipboard";
 import {
   lineServicesOf,
   type SharedServices,
@@ -22,32 +24,6 @@ import {
 import { shellBridge } from "./bridge";
 
 let made: { services: SharedServices; refresh: () => void } | undefined;
-
-/** The system clipboard as the document's line reads it: a copy kept fresh. */
-function keptClipboard(): { port: ClipboardPort; refresh: () => void } {
-  const bridge = shellBridge();
-  let text = "";
-  let seq = 0;
-  const refresh = () => {
-    const asked = (seq += 1);
-    void bridge.readClipboard().then((now) => {
-      if (asked === seq) text = now;
-    });
-  };
-  refresh();
-  window.addEventListener("focus", refresh);
-  return {
-    port: {
-      read: () => text,
-      write: (written) => {
-        text = written;
-        seq += 1;
-        void bridge.writeClipboard(written).then(refresh);
-      },
-    },
-    refresh,
-  };
-}
 
 export function documentLineServices(
   say: (refused: string) => void,
@@ -58,7 +34,12 @@ export function documentLineServices(
     made.refresh();
     return made.services;
   }
-  const clipboard = keptClipboard();
+  const clipboard = new PageClipboard(shellBridge(), (said) => {
+    say(drawnLine(said));
+  });
+  const refresh = () => void clipboard.refresh();
+  refresh();
+  window.addEventListener("focus", refresh);
   const options = new OptionStore(builtinRegistry(hostPlatform()));
   shellBridge().onEditorSettings((layers) => {
     const refused = options.setLayers({
@@ -71,12 +52,12 @@ export function documentLineServices(
   });
   const services = lineServicesOf({
     options,
-    registers: new RegisterStore(clipboard.port, {
+    registers: new RegisterStore(clipboard, {
       lastInserted: () => undefined,
       fileName: () => undefined,
       lastSearch: () => undefined,
     }),
   });
-  made = { services, refresh: clipboard.refresh };
+  made = { services, refresh };
   return services;
 }

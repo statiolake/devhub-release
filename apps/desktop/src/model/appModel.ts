@@ -69,14 +69,20 @@ import {
   type WorkspaceLayout,
   focusedPane,
   tabIndexOf,
+  panesSeen,
+  tabOnScreen,
 } from "./layoutShape.js";
+import { sameMap } from "./sameMap.js";
 import {
-  pageHeld,
-  pagesTouched,
-  pageOfKind,
+  agentOfPage,
   type PageKind,
   type PageLook,
+  type PaneLabels,
   agentOnPage,
+  type PageName,
+  kindPage,
+  type KindPage,
+  sameKindPage,
 } from "./pageKinds.js";
 import { NO_META, type AgentMeta } from "./agentMeta.js";
 import { turnReadable } from "./turns.js";
@@ -103,6 +109,7 @@ import type {
 } from "./terminalActivity.js";
 import {
   landingTab,
+  type TabbedWorkspace,
   selectedWorkspace,
   tabOrder,
   type SidebarRow,
@@ -121,9 +128,9 @@ import {
   popoverOf,
 } from "./orchestratorView.js";
 import type { TaskId } from "./orchestrationIds.js";
-import { isTaskRef, parseNodeRef, refId } from "./plan.js";
+import { isTaskRef, parseNodeRef } from "./plan.js";
 import { baseName } from "./pathNames.js";
-import { THIS_MACHINE } from "./machineId.js";
+import { isThisMachine, THIS_MACHINE } from "./machineId.js";
 
 function fail(code: DomainErrorCode): never {
   throw new DomainError(code);
@@ -256,7 +263,7 @@ export interface WorkspaceSnapshot
 }
 
 /**
- * The pages an Agent is acting on, by `pageOfKind`: its id. An Agent
+ * The pages Agents are acting on, each with its Agent. An Agent
  * touches a page from its first act there in a turn until the turn ends,
  * or — a browser's tab — until the person has the browser
  * (`AppModel.touchPage`). The tab and every pane showing the page wear
@@ -267,9 +274,31 @@ export interface WorkspaceSnapshot
  * for everything an Agent at work there changes — the page held in front
  * (`main/browser/agentHold.ts`), the person's input kept from it, the
  * toolbar's 「が操作中」, the hidden page still drawn, and the notice of a
- * page operated off screen (`model/conditionNotices.ts`).
+ * page operated off screen (`main/browser/operatedNotices.ts`).
  */
-export type PageTouches = Readonly<Record<string, AgentId>>;
+export type PageTouches = readonly PageTouch[];
+export type PageTouch = KindPage & { readonly agentId: AgentId };
+
+/** The Agent acting on a page of a kind, or nobody. */
+export function touching(
+  touches: PageTouches,
+  of: PageKind,
+  page: PageName,
+): AgentId | undefined {
+  return touches.find((one) => sameKindPage(one, kindPage(of, page)))?.agentId;
+}
+
+/** Whether Back and Forward would go anywhere. */
+export interface NavigationReach {
+  readonly canGoBack: boolean;
+  readonly canGoForward: boolean;
+}
+
+/** An open Agent, and the Workspace it is in. */
+export interface OpenAgent {
+  readonly agent: Agent;
+  readonly workspace: Workspace;
+}
 
 export interface AppSnapshot
   extends Pick<
@@ -295,10 +324,7 @@ export interface AppSnapshot
    * Whether Back and Forward would go anywhere — what the title bar's arrows
    * are enabled by. See `model/navigationHistory.ts`.
    */
-  readonly history: {
-    readonly canGoBack: boolean;
-    readonly canGoForward: boolean;
-  };
+  readonly history: NavigationReach;
   /**
    * The history entry on screen, when the place on screen is one: what the
    * pages file per-entry state under (`NavigationHistory.currentId`).
@@ -385,22 +411,13 @@ export function wantsAttention(
   return agentAtWork(previous) && agentAwaitsPerson(next);
 }
 
+const NO_LABELS: PaneLabels = Object.freeze({
+  labels: new Map(),
+  looks: new Map(),
+});
+const NO_TOUCHES: PageTouches = Object.freeze([]);
+
 /** No terminal on screen (`AppModel.terminalsOnScreen`). */
-const NO_LABELS: Readonly<Record<string, string>> = Object.freeze({});
-const NO_LOOKS: Readonly<Record<string, PageLook>> = Object.freeze({});
-
-/** Whether `before` holds what `now` does. */
-function holds(
-  before: Readonly<Record<string, string>>,
-  now: ReadonlyMap<PageId, string>,
-): boolean {
-  return (
-    Object.keys(before).length === now.size &&
-    [...now].every(([id, one]) => before[id] === one)
-  );
-}
-const NO_TOUCHES: PageTouches = Object.freeze({});
-
 const NOTHING_ON_SCREEN: ReadonlySet<PageId> = new Set();
 
 export class AppModel {
@@ -468,7 +485,7 @@ export class AppModel {
    */
   private readonly lastAgentByWorkspace = new Map<WorkspaceId, AgentId>();
   /**
-   * Where each toggle — `toggle_scratch` (`Cmd+Q Shift+J`) and
+   * Where each toggle — `toggle_scratch` (`Cmd+Q Cmd+Shift+J`) and
    * `toggle_orchestrator` (`Cmd+Q Shift+O`) — jumped out of, whole, by the
    * place it jumped to.
    *
@@ -524,16 +541,8 @@ export class AppModel {
   private readonly terminalEndedValue = new Map<WorkspaceId, string>();
   /** The pages Agents act on in their turns (`touches`), not persisted. */
   private readonly touchesValue = new Map<WorkspaceId, PageTouches>();
-  /** What each pane but an Agent's is called (`paneLabelsIn`), not persisted. */
-  private readonly terminalLabelsValue = new Map<
-    WorkspaceId,
-    Readonly<Record<string, string>>
-  >();
-  /** What the pages drawn as other than their kind are drawn as, not persisted. */
-  private readonly pageLooksValue = new Map<
-    WorkspaceId,
-    Readonly<Record<string, PageLook>>
-  >();
+  /** What the pane layer calls and draws each Workspace's panes as, not persisted. */
+  private readonly terminalLabelsValue = new Map<WorkspaceId, PaneLabels>();
   /**
    * What is held for a Workspace under its id and goes when it closes: its
    * terminals' layout and what is said of them. A close taken back brings
@@ -543,7 +552,6 @@ export class AppModel {
     this.arranged,
     this.terminalEndedValue,
     this.terminalLabelsValue,
-    this.pageLooksValue,
     this.touchesValue,
   ];
   private terminalZoomPercentValue = TERMINAL_ZOOM_NONE;
@@ -589,7 +597,7 @@ export class AppModel {
   /**
    * The Workspace that is Scratch: today's daily folder. An ordinary Workspace
    * in every other respect: this id is the whole of what makes the Sidebar draw
-   * it as Scratch, and of what `Cmd+Q Shift+J` and entry 0 select.
+   * it as Scratch, and of what `Cmd+Q Cmd+Shift+J` and entry 0 select.
    */
   get scratchWorkspaceId(): WorkspaceId {
     return this.scratchId;
@@ -620,7 +628,7 @@ export class AppModel {
       own ??
       (root === undefined
         ? undefined
-        : workspaceAt(this.workspaceList, THIS_MACHINE, root)?.id);
+        : workspaceAt(this.workspaceList, { machine: THIS_MACHINE, root })?.id);
     return id === this.scratchId ? undefined : id;
   }
 
@@ -734,13 +742,10 @@ export class AppModel {
   ): NavigationPlace {
     if (selection.context.kind === "orchestrator")
       return { selection, view: this.orchestratorViewValue };
-    const workspaceId =
-      selection.context.kind === "workspace"
-        ? selection.context.workspaceId
-        : this.agent(selection.context.agentId)?.workspaceId;
+    const workspaceId = this.treeOf(selection.context);
     const layout =
       workspaceId === undefined ? undefined : this.terminalLayout(workspaceId);
-    const tab = layout?.tabs[layout.active];
+    const tab = tabOnScreen(layout);
     return tab === undefined
       ? { selection }
       : { selection, pane: tab.focused, tab: paneIdsOf(tab.root) };
@@ -1048,7 +1053,7 @@ export class AppModel {
    */
   noteInteraction(): boolean {
     if (!this.recordSelection()) return false;
-    this.revision += 1;
+    this.bumpRevision();
     return true;
   }
 
@@ -1328,9 +1333,7 @@ export class AppModel {
   }
 
   /** An open Agent and the Workspace it is in; undefined: it is not open. */
-  agentPlace(
-    id: AgentId,
-  ): { readonly agent: Agent; readonly workspace: Workspace } | undefined {
+  agentPlace(id: AgentId): OpenAgent | undefined {
     const workspace = this.workspaceForAgent(id);
     const agent = workspace?.agent(id);
     return workspace && agent && { agent, workspace };
@@ -1829,9 +1832,10 @@ export class AppModel {
     if (this.selectionValue.context.kind !== "orchestrator") return undefined;
     const view = this.orchestratorViewValue;
     if (view.kind === "task") return view.id;
+    // The view is as the window says it: its node is read here.
     const ref = popoverOf(view);
     const node = ref === undefined ? undefined : parseNodeRef(ref);
-    return node !== undefined && isTaskRef(node) ? refId(node) : undefined;
+    return node !== undefined && isTaskRef(node) ? node.id : undefined;
   }
 
   /**
@@ -1843,13 +1847,9 @@ export class AppModel {
     return this.workspaceList.flatMap((workspace) => {
       const tree = this.terminalLayout(workspace.id);
       const shown = this.placesOnScreen(workspace.id);
-      return allPanes(tree).flatMap((pane) =>
-        pane.of === "agent" && shown.has(pane.id)
-          ? workspace.agents
-              .filter((agent) => agent.id === pageHeld(pane))
-              .map((agent) => agent.id)
-          : [],
-      );
+      return allPanes(tree)
+        .filter((pane) => shown.has(pane.id))
+        .flatMap((pane) => agentOfPage(pane, workspace.agents)?.id ?? []);
     });
   }
 
@@ -1933,11 +1933,9 @@ export class AppModel {
     if (!this.windowFocusedValue) return NOTHING_ON_SCREEN;
     if (this.showing !== workspaceId) return NOTHING_ON_SCREEN;
     const layout = this.terminalLayout(workspaceId);
-    const tab = layout?.tabs[layout.active];
+    const tab = tabOnScreen(layout);
     if (tab === undefined) return NOTHING_ON_SCREEN;
-    return new Set(
-      tab.zoomed === undefined ? paneIdsOf(tab.root) : [tab.zoomed],
-    );
+    return new Set(panesSeen(tab).map((one) => one.id));
   }
 
   /** Clear the unread mark on the terminals being looked at. See `readVisibleAgent`. */
@@ -2078,7 +2076,7 @@ export class AppModel {
   }
 
   /**
-   * A place, and back again: Scratch (`Cmd+Q Shift+J`) or the Orchestrator
+   * A place, and back again: Scratch (`Cmd+Q Cmd+Shift+J`) or the Orchestrator
    * screen (`Cmd+Q Shift+O`).
    *
    * Off the place it writes down the whole selection and goes there; on the
@@ -2154,16 +2152,18 @@ export class AppModel {
    * label as it is now (`Agent.name`), any other's as the pane layer said.
    */
   private paneLabelsIn(workspace: Workspace): Readonly<Record<string, string>> {
-    const said = this.terminalLabelsValue.get(workspace.id) ?? NO_LABELS;
+    const { labels } = this.terminalLabels(workspace.id);
     const layout = this.terminalLayout(workspace.id);
     const agents = allPanes(layout).flatMap((pane) => {
-      if (pane.of !== "agent") return [];
-      const agent = workspace.agents.find((one) => one.id === pageHeld(pane));
+      const agent = agentOfPage(pane, workspace.agents);
       return agent === undefined ? [] : [[pane.id, agent.name] as const];
     });
-    return agents.length === 0
-      ? said
-      : { ...said, ...Object.fromEntries(agents) };
+    return Object.fromEntries([...labels, ...agents]);
+  }
+
+  /** What `setTerminalLabels` last said of a Workspace's panes. */
+  terminalLabels(workspaceId: WorkspaceId): PaneLabels {
+    return this.terminalLabelsValue.get(workspaceId) ?? NO_LABELS;
   }
 
   /**
@@ -2173,17 +2173,12 @@ export class AppModel {
    */
   setTerminalLabels(
     workspaceId: WorkspaceId,
-    labels: ReadonlyMap<PageId, string>,
-    looks: ReadonlyMap<PageId, PageLook>,
+    { labels, looks }: PaneLabels,
   ): void {
     if (!this.workspaceList.some((one) => one.id === workspaceId)) return;
-    if (
-      holds(this.terminalLabelsValue.get(workspaceId) ?? NO_LABELS, labels) &&
-      holds(this.pageLooksValue.get(workspaceId) ?? NO_LOOKS, looks)
-    )
-      return;
-    this.terminalLabelsValue.set(workspaceId, Object.fromEntries(labels));
-    this.pageLooksValue.set(workspaceId, Object.fromEntries(looks));
+    const before = this.terminalLabels(workspaceId);
+    if (sameMap(before.labels, labels) && sameMap(before.looks, looks)) return;
+    this.terminalLabelsValue.set(workspaceId, { labels, looks });
     this.bumpRevision();
   }
 
@@ -2201,14 +2196,17 @@ export class AppModel {
   touchPage(
     workspaceId: WorkspaceId,
     of: PageKind,
-    page: string,
+    page: PageName,
     agentId: AgentId,
   ): void {
     if (this.agent(agentId) === undefined) return;
     const before = this.touchesValue.get(workspaceId) ?? NO_TOUCHES;
-    const key = pageOfKind(of, page);
-    if (before[key] === agentId) return;
-    this.touchesValue.set(workspaceId, { ...before, [key]: agentId });
+    if (touching(before, of, page) === agentId) return;
+    const touched = kindPage(of, page);
+    this.touchesValue.set(workspaceId, [
+      ...before.filter((one) => !sameKindPage(one, touched)),
+      { ...touched, agentId },
+    ]);
     this.bumpRevision();
   }
 
@@ -2216,23 +2214,18 @@ export class AppModel {
   toucherOf(
     workspaceId: WorkspaceId,
     of: PageKind,
-    page: string,
+    page: PageName,
   ): AgentId | undefined {
-    return this.touchesValue.get(workspaceId)?.[pageOfKind(of, page)];
+    return touching(this.touchesValue.get(workspaceId) ?? NO_TOUCHES, of, page);
   }
 
   /** The person has a Workspace's pages of a kind (they took the browser): no Agent touches them. */
   handOverPages(workspaceId: WorkspaceId, of: PageKind): void {
     const before = this.touchesValue.get(workspaceId);
     if (before === undefined) return;
-    const its = new Set(pagesTouched(before, of).map(([key]) => key));
-    if (its.size === 0) return;
-    this.touchesValue.set(
-      workspaceId,
-      Object.fromEntries(
-        Object.entries(before).filter(([key]) => !its.has(key)),
-      ),
-    );
+    const kept = before.filter((one) => one.of !== of);
+    if (kept.length === before.length) return;
+    this.touchesValue.set(workspaceId, kept);
     this.bumpRevision();
   }
 
@@ -2240,9 +2233,9 @@ export class AppModel {
   private untouch(which: (agentId: AgentId) => boolean): boolean {
     let changed = false;
     for (const [workspaceId, touches] of this.touchesValue) {
-      const kept = Object.entries(touches).filter(([, one]) => !which(one));
-      if (kept.length === Object.keys(touches).length) continue;
-      this.touchesValue.set(workspaceId, Object.fromEntries(kept));
+      const kept = touches.filter((one) => !which(one.agentId));
+      if (kept.length === touches.length) continue;
+      this.touchesValue.set(workspaceId, kept);
       changed = true;
     }
     return changed;
@@ -2381,11 +2374,9 @@ export class AppModel {
     const layout = this.terminalLayout(workspaceId);
     const pane = focusedPane(layout);
     const agentId =
-      pane?.of === "agent"
-        ? this.workspace(workspaceId)?.agents.find(
-            (one) => one.id === pageHeld(pane),
-          )?.id
-        : undefined;
+      pane === undefined
+        ? undefined
+        : agentOfPage(pane, this.workspace(workspaceId)?.agents ?? [])?.id;
     // The Orchestrator row's locked tab is the row itself.
     const next: NavigationContext =
       layout !== undefined && pane !== undefined && lockedAt(layout, pane.id)
@@ -2475,11 +2466,7 @@ export class AppModel {
     return tabOrder(drawn.map((id) => this.rowsOf(id)));
   }
 
-  /** A Workspace as `tabOrder` reads it: its Agents, each with its parent. */
-  rowsOf(id: WorkspaceId): {
-    readonly id: WorkspaceId;
-    readonly agents: readonly Pick<AgentSnapshot, "id" | "parent">[];
-  } {
+  rowsOf(id: WorkspaceId): TabbedWorkspace {
     return {
       id,
       agents: this.requireWorkspace(id).agents.map((agent) => ({
@@ -2678,6 +2665,7 @@ export class AppModel {
       agent.moveTo(there.id, this.freeOrdinal(there.id, agent.profile));
       there.restoreAgent(agent);
     }
+    this.managedWithItsAgents(there);
     if (selected)
       this.selectContext(
         context.kind === "agent"
@@ -2831,7 +2819,7 @@ export class AppModel {
         this.terminalEnded(workspace.id),
       ),
       terminalLabels: this.paneLabelsIn(workspace),
-      pageLooks: this.pageLooksValue.get(workspace.id) ?? NO_LOOKS,
+      pageLooks: Object.fromEntries(this.terminalLabels(workspace.id).looks),
       touches: this.touchesValue.get(workspace.id) ?? NO_TOUCHES,
       agents: workspace.agents.map((agent) => ({
         ...said(agent, SHOWN_OF_AGENT),
@@ -2924,7 +2912,7 @@ function collisionLabel(
 
 /** Where a launch in `workspace` begins: its machine reached, if that is another one. */
 function firstLaunchStep(workspace: Workspace): AgentLaunchStep {
-  return workspace.location.kind === "ssh" ? "connecting" : "starting";
+  return isThisMachine(workspace.machine) ? "starting" : "connecting";
 }
 
 /** What a Workspace's snapshot says of its layout: it, or why there is none. */

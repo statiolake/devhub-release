@@ -9,7 +9,7 @@
  * selects from the Model itself (`AgentPane.tsx`). Nothing else — no agent
  * profiles, no workspace picker, no window title, no notices. Its bridge
  * cannot spell those either; see `AgentsBridge` in `ipc/contract.ts` and
- * `preload/agents.ts`.
+ * `preload/shell.ts`.
  *
  * The terminal transport is not here and does not need to be: frames arrive
  * per surface, `channelId` is the routing key, and `terminal/client.ts` reads
@@ -17,15 +17,15 @@
  */
 
 import type { AgentId } from "../../model/ids";
-import {
-  createContext,
-  useContext,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
-import type { AppIntentWire, AppOutcomeWire } from "../../ipc/appShell";
+import { type ReactNode } from "react";
+import type { PageIntent } from "../../ipc/appShell";
+import type { AgentsBridge } from "../../ipc/contract";
+import type { WindowCalls } from "../model/windowCalls";
 import type { AgentFailureRemedy } from "../../model/agentFailureNotice";
-import { usePublishedStore } from "../model/publishedValue";
+import {
+  createPublishedContext,
+  type PublishedSource,
+} from "../model/publishedValue";
 import {
   documentModel,
   partsOf,
@@ -49,41 +49,23 @@ const PARTS = [
   "usageLimits",
 ] as const satisfies readonly DocumentPart[];
 
-export interface AgentsValue extends Pick<Model, (typeof PARTS)[number]> {
-  readonly dispatch: (
-    intent: AppIntentWire,
-  ) => Promise<AppOutcomeWire | undefined>;
-  /** Say one of the configured actions to a running Agent. Queued, not sent. */
-  readonly runAgentAction: (
-    agentId: AgentId,
-    actionId: string,
-  ) => Promise<AppOutcomeWire>;
-  /** A remedy pressed on an Agent's failure notice (`model/agentFailureNotice.ts`), carried out in main. */
-  readonly answerAgentFailure: (
-    agentId: AgentId,
-    remedy: AgentFailureRemedy,
-  ) => Promise<void>;
-  /** Hand a failure to main. What arrived is never raised again. */
-  readonly reportFailure: (error: unknown) => void;
-}
+export interface AgentsValue
+  extends Pick<Model, (typeof PARTS)[number]>,
+    Pick<WindowCalls, "dispatch" | "reportFailure">,
+    Pick<AgentsBridge, "runAgentAction" | "answerAgentFailure"> {}
 
 /**
- * Where the value is read from: the document's Model, or what a test put
- * under `AgentsValueProvider`. A reader takes one part of it and is drawn
- * again only when that part changes (`useAgentsPart`).
+ * The value read from the document's Model, or from what a test put under
+ * `AgentsValueProvider`. A reader takes one part of it and is drawn again
+ * only when that part changes (`useAgentsPart`).
  */
-interface AgentsSource {
-  readonly get: () => AgentsValue;
-  readonly subscribe: (heard: () => void) => () => void;
-}
-
-const AgentsContext = createContext<AgentsSource | undefined>(undefined);
+const Agents = createPublishedContext<AgentsValue>();
 
 /** The value, from the document's Model: a new object only when a part moved. */
-const modelSource = onePerDocument((bridge): AgentsSource => {
+const modelSource = onePerDocument((bridge): PublishedSource<AgentsValue> => {
   const model = documentModel(bridge);
   const calls = {
-    dispatch: (intent: AppIntentWire) => model.dispatch(intent),
+    dispatch: (intent: PageIntent) => model.dispatch(intent),
     /**
      * The snapshot comes back with the outcome, so what the action changed
      * is drawn by the time it is answered.
@@ -98,7 +80,7 @@ const modelSource = onePerDocument((bridge): AgentsSource => {
     reportFailure: model.raise,
   };
   let held: { from: Model; value: AgentsValue } | undefined;
-  const source: AgentsSource = {
+  const source: PublishedSource<AgentsValue> = {
     get: () => {
       const now = model.get();
       const from = held?.from;
@@ -134,61 +116,22 @@ const documentItemKinds = onePerDocument(
 /** The Agents' value for everything under it, read from the document's Model. */
 export function AgentsProvider({ children }: { children: ReactNode }) {
   return (
-    <AgentsContext.Provider value={modelSource()}>
+    <Agents.Context.Provider value={modelSource()}>
       <ItemKindsProvider value={documentItemKinds()}>
         {children}
       </ItemKindsProvider>
-    </AgentsContext.Provider>
+    </Agents.Context.Provider>
   );
 }
 
 /** A value of its own for what is under it: a test's. */
-export function AgentsValueProvider({
-  value,
-  children,
-}: {
-  readonly value: AgentsValue;
-  readonly children: ReactNode;
-}) {
-  const store = usePublishedStore(value);
-  return (
-    <AgentsContext.Provider value={store}>{children}</AgentsContext.Provider>
-  );
-}
-
-const noSubscribe = () => () => undefined;
-
-function useSource() {
-  const source = useContext(AgentsContext);
-  if (!source) throw new Error("no AgentsProvider is above this");
-  return source;
-}
+export const AgentsValueProvider = Agents.Provider;
 
 export function useAgents(): AgentsValue {
-  const source = useSource();
-  return useSyncExternalStore(source.subscribe, source.get);
+  const value = Agents.useValue();
+  if (value === undefined) throw new Error("no AgentsProvider is above this");
+  return value;
 }
 
-/**
- * One part of `useAgents()`: its reader is drawn again only when that part
- * changes, not when another does.
- */
-export function useAgentsPart<K extends keyof AgentsValue>(
-  key: K,
-): AgentsValue[K] {
-  const source = useSource();
-  return useSyncExternalStore(source.subscribe, () => source.get()[key]);
-}
-
-/**
- * `useAgentsPart`, or undefined outside the provider: for a part drawn
- * both on the screen and alone (words that name a task, in a test).
- */
-export function useAgentsPartIfAny<K extends keyof AgentsValue>(
-  key: K,
-): AgentsValue[K] | undefined {
-  const source = useContext(AgentsContext);
-  return useSyncExternalStore(source?.subscribe ?? noSubscribe, () =>
-    source === undefined ? undefined : source.get()[key],
-  );
-}
+export const { usePart: useAgentsPart, usePartIfAny: useAgentsPartIfAny } =
+  Agents;

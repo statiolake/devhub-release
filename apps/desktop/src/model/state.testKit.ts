@@ -1,11 +1,10 @@
 import { addRunningAgent, codex } from "./agents.testKit.js";
 import { AppModel, type AppSnapshot } from "./appModel.js";
-import { agentId, workspaceId } from "./ids.js";
+import { agentId, workspaceId, type AgentId } from "./ids.js";
 import { Workspace } from "./workspace.js";
-import { workspaceLocation } from "./location.js";
 import { freshState, type PersistedAppState } from "./stateRecord.js";
 import { applySnapshot } from "./stateProjection.js";
-import { localWorkspace } from "./workspaces.testKit.js";
+import { localWorkspace, scratchModel } from "./workspaces.testKit.js";
 
 /**
  * Today's Scratch, as a launch hands it to `hydrateModel`: a Workspace for
@@ -36,12 +35,8 @@ export function emptied(state: PersistedAppState): PersistedAppState {
 }
 
 export function populatedModel(): AppModel {
-  const model = new AppModel(
-    new Workspace(WS_A, workspaceLocation({ kind: "local", path: "/dev/a" })),
-  );
-  model.addWorkspace(
-    new Workspace(WS_B, workspaceLocation({ kind: "local", path: "/dev/b" })),
-  );
+  const model = new AppModel(localWorkspace("/dev/a", WS_A));
+  model.addWorkspace(localWorkspace("/dev/b", WS_B));
   addRunningAgent(model, WS_A, AG_A, codex);
   return model;
 }
@@ -49,4 +44,18 @@ export function populatedModel(): AppModel {
 /** The state a DevHub with no file writes `snapshot` as. */
 export function stateFromSnapshot(snapshot: AppSnapshot): PersistedAppState {
   return applySnapshot(freshState(), snapshot);
+}
+
+/** The state of a first start as its file has it, for a test to spoil. */
+export const freshDocument = (): Record<string, unknown> =>
+  JSON.parse(JSON.stringify(freshState())) as Record<string, unknown>;
+
+/** A model whose one Agent, `id` of `profile`, runs in its Scratch. */
+export function modelWithAgent(
+  id: AgentId,
+  profile: Parameters<typeof addRunningAgent>[3],
+): AppModel {
+  const model = scratchModel();
+  addRunningAgent(model, model.scratchWorkspaceId, id, profile);
+  return model;
 }

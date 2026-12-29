@@ -12,19 +12,17 @@
  */
 
 import { aWorkspaceId, aSessionId } from "../../model/ids.testKit";
-import type { PastSession } from "../../model/pastSession";
+import { elsewhereOf, type PastSession } from "../../model/pastSession";
 import { sessionId, type SessionId } from "../../model/ids";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PickerValue } from "./PickerContext";
 import { PickerContext } from "./PickerContext";
 import { AgentPicker } from "./AgentPicker";
 import { SessionPicker } from "../components/shell/SessionPicker";
-import { fakeOf } from "../../model/fake.testKit";
+import { aPickerValue } from "./pickerValue.testKit";
 import { optionNames } from "./options.testKit";
 
-Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
 const WORKSPACE = aWorkspaceId("550e8400-e29b-41d4-a716-446655440000");
@@ -46,7 +44,7 @@ const SESSIONS: readonly PastSession[] = [
     cwd: "/projects/widget_topic",
     resumableHere: false,
     worktree: {
-      root: "/projects/widget_topic",
+      path: "/projects/widget_topic",
       branch: "topic",
       present: true,
     },
@@ -56,7 +54,7 @@ const SESSIONS: readonly PastSession[] = [
     title: "Old experiment",
     cwd: "/projects/widget_gone",
     resumableHere: false,
-    worktree: { root: "/projects/widget_gone", branch: "old", present: false },
+    worktree: { path: "/projects/widget_gone", branch: "old", present: false },
   },
 ];
 
@@ -70,7 +68,7 @@ const LOST: PastSession = {
   cwd: "/projects/widget_lost",
   resumableHere: false,
   worktree: {
-    root: "/projects/widget_lost",
+    path: "/projects/widget_lost",
     branch: "deleted",
     present: false,
   },
@@ -83,7 +81,7 @@ function mountNewAgent(
   const dispatch = vi.fn().mockResolvedValue(undefined);
   const reportFailure = vi.fn();
   const onDismiss = vi.fn();
-  const value = fakeOf<PickerValue>("PickerValue", {
+  const value = aPickerValue({
     dispatch,
     reportFailure,
     resumeSessionElsewhere,
@@ -116,12 +114,6 @@ function mountNewAgent(
         },
       ],
     },
-    pickerCandidates: undefined,
-    pickerBusy: undefined,
-    pickerSourceCount: undefined,
-    pickerLeftOut: undefined,
-    pickerUnanswered: undefined,
-    pendingConfirmation: undefined,
   });
   render(
     <PickerContext.Provider value={value}>
@@ -166,13 +158,15 @@ describe("New Agent's earlier sessions", () => {
     expect(resumeSessionElsewhere).toHaveBeenCalledWith({
       place: PLACE,
       profileId: "claude",
-      session: "s-gone",
-      worktree: {
-        root: "/projects/widget_gone",
-        branch: "old",
-        present: false,
+      session: {
+        id: "s-gone",
+        worktree: {
+          path: "/projects/widget_gone",
+          branch: "old",
+          present: false,
+        },
+        cwd: "/projects/widget_gone",
       },
-      cwd: "/projects/widget_gone",
     });
     expect(dispatch).not.toHaveBeenCalled();
     expect(onDismiss).toHaveBeenCalled();
@@ -187,7 +181,9 @@ describe("New Agent's earlier sessions", () => {
     expect(row).not.toHaveAttribute("aria-disabled", "true");
     fireEvent.click(row);
     expect(resumeSessionElsewhere).toHaveBeenCalledWith(
-      expect.objectContaining({ session: "s-lost", worktree: LOST.worktree }),
+      expect.objectContaining({
+        session: elsewhereOf(LOST),
+      }),
     );
     expect(dispatch).not.toHaveBeenCalled();
     expect(onDismiss).toHaveBeenCalled();

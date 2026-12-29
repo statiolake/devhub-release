@@ -7,7 +7,8 @@
  * what was written is the reader's (`githubItems.ts`).
  */
 
-import { loginKey } from "../../model/github.js";
+import { tokenOf } from "../shell/ghCli.js";
+import { type IssueReference, issueUrl, loginKey } from "../../model/github.js";
 import { asRecord, listIn } from "../../model/record.js";
 import { reasonOf } from "../../model/failure.js";
 import { parseProjectRef } from "../../model/projectRef.js";
@@ -19,10 +20,10 @@ import {
 	projectPath,
 	itemPath,
 } from "../shell/githubRest.js";
+import { GITHUB_PAGE } from "../shell/githubHttp.js";
 import type { GitHubSourcePorts } from "./githubItems.js";
-import { issueOfUrl, login, nodes, str } from "./githubReading.js";
+import { login, nodes, str } from "./githubReading.js";
 import { graphQlRefusal } from "../shell/githubGraphQl.js";
-import { tokenOf } from "../shell/githubHttp.js";
 
 /** What a write goes through: the token, REST, and one GraphQL read before it. */
 export type GitHubWritePorts = Pick<
@@ -30,14 +31,11 @@ export type GitHubWritePorts = Pick<
 	"token" | "rest" | "post"
 >;
 
-/**
- * One "blocked by" relation to put on GitHub or take off: the blocked
- * Issue's URL and its blocker's.
- */
+/** One "blocked by" relation to put on GitHub or take off. */
 export interface BlockedByWrite {
 	readonly kind: "add" | "remove";
-	readonly blocked: string;
-	readonly blocker: string;
+	readonly blocked: IssueReference;
+	readonly blocker: IssueReference;
 }
 
 /** A write GitHub refused: which of those asked, and why. */
@@ -65,18 +63,13 @@ export async function writeBlockedBy(
 	const refused: RefusedWrite[] = [];
 	for (const [at, change] of changes.entries()) {
 		try {
-			const blocked = issueOfUrl(change.blocked);
-			const read = await rest.get(
-				itemPath("issues", issueOfUrl(change.blocker)),
-				token,
-			);
+			const read = await rest.get(itemPath("issues", change.blocker), token);
 			const id = asRecord(read.body)?.["id"];
 			if (typeof id !== "number")
 				throw new Refusal(
-					`GitHub gave no id for ${change.blocker}.`,
-					`GitHub が ${change.blocker} の ID を返しませんでした。`,
+					`GitHub が ${issueUrl(change.blocker)} の ID を返しませんでした。`,
 				);
-			const path = `${itemPath("issues", blocked)}/dependencies/blocked_by`;
+			const path = `${itemPath("issues", change.blocked)}/dependencies/blocked_by`;
 			if (change.kind === "add")
 				await rest.write("POST", path, token, { issue_id: id });
 			else await rest.write("DELETE", `${path}/${String(id)}`, token);
@@ -100,17 +93,13 @@ function byLoginKey(accounts: readonly unknown[]): Map<string, string> {
 /** Reconcile a Project entry point without replacing another person's assignment. */
 export async function placeWorkflow(
 	ports: GitHubWritePorts,
-	url: string,
+	target: IssueReference,
 	project: string,
 	change: WorkflowPlacementChange,
 ): Promise<void> {
 	const ref = parseProjectRef(project);
 	if (ref === undefined)
-		throw new Refusal(
-			`Invalid GitHub Project: ${project}`,
-			`${project} は GitHub の Project ではありません。`,
-		);
-	const target = issueOfUrl(url);
+		throw new Refusal(`${project} は GitHub の Project ではありません。`);
 	const rest = ports.rest;
 	const token = tokenOf(await ports.token());
 	// The verification is one GraphQL read: REST cannot list an Issue's
@@ -124,14 +113,18 @@ export async function placeWorkflow(
 		  projectV2(number:$number){ id }
 		 }}
 		 issue:resource(url:$issue){ ... on Issue{
-		  id state assignees(first:100){totalCount nodes{id login}}
-		  projectItems(first:100, includeArchived:false){pageInfo{hasNextPage} nodes{
+		  id state assignees(first:${String(GITHUB_PAGE)}){totalCount nodes{id login}}
+		  projectItems(first:${String(GITHUB_PAGE)}, includeArchived:false){pageInfo{hasNextPage} nodes{
 		   id fullDatabaseId project{id}
 		   status:fieldValueByName(name:"${STATUS_FIELD}"){... on ProjectV2ItemFieldSingleSelectValue{name optionId}}
 		  }}
 		 }}
 		}`,
-			variables: { issue: url, owner: ref.owner, number: ref.number },
+			variables: {
+				issue: issueUrl(target),
+				owner: ref.owner,
+				number: ref.number,
+			},
 		},
 		token,
 	);
@@ -158,7 +151,6 @@ export async function placeWorkflow(
 		ownerKind === undefined
 	)
 		throw new Refusal(
-			`Could not read an open Issue and its Project (${project}).`,
 			`開いている Issue と、その Project (${project}) を読めませんでした。`,
 		);
 	const assignees = asRecord(issue["assignees"]);
@@ -170,10 +162,7 @@ export async function placeWorkflow(
 		assignees?.["totalCount"] !== assigned.length ||
 		byLogin.size !== assigned.length
 	)
-		throw new Refusal(
-			"The Issue's assignees could not be verified.",
-			"Issue の担当者を確認できませんでした。",
-		);
+		throw new Refusal("Issue の担当者を確認できませんでした。");
 	const items = asRecord(issue["projectItems"]);
 	const existing = nodes(items).find(
 		(one) => str(asRecord(one["project"])?.["id"]) === projectId,
@@ -182,10 +171,7 @@ export async function placeWorkflow(
 		existing === undefined &&
 		asRecord(items?.["pageInfo"])?.["hasNextPage"] !== false
 	)
-		throw new Refusal(
-			"The Issue's Project membership could not be verified.",
-			"Issue が Project に入っているか確認できませんでした。",
-		);
+		throw new Refusal("Issue が Project に入っているか確認できませんでした。");
 	const status = asRecord(existing?.["status"]);
 	const lane = str(status?.["name"]) ?? null;
 	if (
@@ -195,14 +181,10 @@ export async function placeWorkflow(
 		change.expected.assignees.some((one) => !byLogin.has(loginKey(one)))
 	)
 		throw new Refusal(
-			"The Issue placement changed before the workflow update.",
 			"更新する前に、GitHub で Issue の担当者か列が変わっていました。",
 		);
 	if (assigned.some((one) => str(one["id"]) !== viewer)) {
-		throw new Refusal(
-			"The Issue is assigned to someone else.",
-			"この Issue はほかの人に割り当てられています。",
-		);
+		throw new Refusal("この Issue はほかの人に割り当てられています。");
 	}
 	const wantedLane = change.entry.lane;
 	const wanted =
@@ -214,7 +196,10 @@ export async function placeWorkflow(
 	let fieldId: number | undefined;
 	let optionId: string | undefined;
 	if (wantedLane !== undefined && wantedLane !== lane) {
-		const fields = await rest.get(`${boardPath}/fields?per_page=100`, token);
+		const fields = await rest.get(
+			`${boardPath}/fields?per_page=${String(GITHUB_PAGE)}`,
+			token,
+		);
 		const field = listIn(fields.body)
 			.map(asRecord)
 			.find(
@@ -236,7 +221,6 @@ export async function placeWorkflow(
 		optionId = named.length === 1 ? str(named[0]?.["id"]) : undefined;
 		if (fieldId === undefined || optionId === undefined)
 			throw new Refusal(
-				`No unique Status option "${String(wantedLane)}" in ${project}.`,
 				`${project} の Status に「${String(wantedLane)}」がないか、2 つ以上あります。`,
 			);
 	}
@@ -259,10 +243,7 @@ export async function placeWorkflow(
 		item === undefined ||
 		(fieldId !== undefined && !Number.isSafeInteger(item))
 	)
-		throw new Refusal(
-			"GitHub did not give the Project item's id.",
-			"GitHub が Project の項目の ID を返しませんでした。",
-		);
+		throw new Refusal("GitHub が Project の項目の ID を返しませんでした。");
 	if (fieldId !== undefined) {
 		const patched = asRecord(
 			await rest.write("PATCH", `${boardPath}/items/${String(item)}`, token, {
@@ -275,8 +256,7 @@ export async function placeWorkflow(
 		const known = str(existing?.["id"]);
 		if (node !== undefined && known !== undefined && node !== known)
 			throw new Refusal(
-				`GitHub moved Project item ${node}, not the Issue's ${known}.`,
-				"GitHub が、この Issue のものではない Project の項目を動かしました。",
+				`GitHub が、この Issue のもの (${known}) ではない Project の項目 (${node}) を動かしました。`,
 			);
 	}
 	// REST assigns by login and silently leaves out whom it will not
@@ -298,7 +278,6 @@ export async function placeWorkflow(
 		const missed = additions.filter((name) => !now.has(loginKey(name)));
 		if (missed.length > 0)
 			throw new Refusal(
-				`GitHub did not assign ${missed.join(", ")} (no access to the repository?).`,
 				`GitHub は ${missed.join(", ")} を割り当てませんでした。リポジトリへのアクセスを確かめてください。`,
 			);
 	}

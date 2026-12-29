@@ -50,7 +50,7 @@
  * their digits (`setArmingObserver`).
  */
 
-import type { WorkspaceId } from "../../model/ids.js";
+import type { NavigationReason } from "../../model/intents.js";
 import {
 	isPaneCommandName,
 	type PaneCommandName,
@@ -58,15 +58,14 @@ import {
 import { electron } from "../electron.js";
 import {
 	isModifierEvent,
-	isModifierKey,
 	type Key,
 	readKey,
+	type KeyInput,
 } from "../../model/vimKeys.js";
 import {
 	extensionCommandOf,
 	MainKeymap,
 	type Binding,
-	type ExtensionCommand,
 } from "../../model/keybindings.js";
 import { hostPlatform } from "../../model/keyNotation.js";
 import { ChordInputSource, type InputSourcePort } from "./chordInputSource.js";
@@ -80,21 +79,21 @@ import {
 	commandById,
 } from "../../model/commands.js";
 import type { LineAnswer } from "../../model/commandLine.js";
-import {
-	type BrowserCommandId,
-	isBrowserCommand,
-} from "../../model/browserCommands.js";
+import { isBrowserCommand } from "../../model/browserCommands.js";
 import {
 	resolveChord,
 	type ChordEffect,
 	type CommandGround,
 	type PlainCommandId,
-	type KeyStroke,
 } from "./chords.js";
 import { KeyRouter, type RoutedKey } from "./keyRouter.js";
 import type { ZoomStep } from "../../model/terminalZoom.js";
-import type { FindAct } from "../../ipc/window.js";
 import { Refusal } from "../../model/refusal.js";
+import type { ExtensionCommands } from "./extensionCommands.js";
+import type { BrowserHost } from "../browser/browserHost.js";
+import type { PagesShown } from "./pagesShown.js";
+import type { ShellWindow } from "./shellWindow.js";
+import type { KeyboardPlace } from "./keyboardPlace.js";
 
 /** An effect the host's table performs: all but those whose owner says whether it had something to do. */
 type ActedEffect = Exclude<
@@ -158,7 +157,7 @@ export interface ChordHost extends ChordEffects {
 	 * Whether this key to `contents` was taken to wait for the keyboard's
 	 * placement to land (`heldKeys.ts`): it is typed again then.
 	 */
-	held(contents: Electron.WebContents, input: Electron.Input): boolean;
+	readonly held: ShellWindow["holdKey"];
 	/**
 	 * `pane …` / `term …` from a binding, its args the words after the
 	 * name: run for the person; a failure is said.
@@ -175,19 +174,19 @@ export interface ChordHost extends ChordEffects {
 	 * `show_page:<owner/repo>`: that extension's page, a pane of the
 	 * Workspace's tree right of the focused one.
 	 */
-	showPage(workspaceId: WorkspaceId, repository: string): void;
+	readonly showPage: PagesShown["showPage"];
 	/**
 	 * A browser pane's act on the page in front of the Workspace's browser
 	 * (`BrowserCommandId`). Answers whether it took the key: `Esc` with
 	 * nothing under way declines, and the key travels on to the page.
 	 */
-	browserCommand(workspaceId: WorkspaceId, command: BrowserCommandId): boolean;
+	readonly browserCommand: BrowserHost["command"];
 	/**
 	 * The one find bar, on the page with the keyboard. Answers whether it took
 	 * the key: a page that cannot be searched, and a step with no bar open,
 	 * decline it.
 	 */
-	findInPage(act: FindAct): boolean;
+	readonly findInPage: KeyboardPlace["findInPage"];
 	/** `focus_question`. Answers whether a question waits where the keyboard is. */
 	focusQuestion(): boolean;
 	/**
@@ -205,7 +204,7 @@ export interface ChordHost extends ChordEffects {
 	 * (no such extension or command, one that throws) is said, never
 	 * swallowed.
 	 */
-	runExtensionCommand(command: ExtensionCommand, args: readonly string[]): void;
+	readonly runExtensionCommand: ExtensionCommands["runBoundExtensionCommand"];
 	/** What a key could not do, or a command of one that settled later and failed: said where the person sees it. */
 	reportFailure(error: unknown): void;
 }
@@ -243,6 +242,17 @@ let installed = false;
 /** Option is never Meta at main's layer, as in the Editor (`editor/page/mount.tsx`). */
 const NO_LAYOUT = { base: () => undefined };
 
+/** An Electron input event as a page's keydown says the same key. */
+const keyInputOf = (input: Electron.Input): KeyInput => ({
+	key: input.key,
+	code: input.code,
+	ctrlKey: input.control,
+	altKey: input.alt,
+	metaKey: input.meta,
+	shiftKey: input.shift,
+	isComposing: input.isComposing,
+});
+
 /**
  * One Electron input event as main's layer reads it: the key in Vim
  * notation, read by the Editor's own reader (`model/vimKeys.ts`), so a
@@ -253,37 +263,12 @@ export function routedKeyOf(
 	input: Electron.Input,
 	surface: KeySurface,
 ): RoutedKey {
-	const read = readKey(
-		{
-			key: input.key,
-			code: input.code,
-			ctrlKey: input.control,
-			altKey: input.alt,
-			metaKey: input.meta,
-			shiftKey: input.shift,
-			isComposing: input.isComposing,
-		},
-		false,
-		NO_LAYOUT,
-	);
+	const read = readKey(keyInputOf(input), false, NO_LAYOUT);
 	return {
 		key: read.kind === "key" ? read.key : undefined,
 		modifier: isModifierEvent(input),
 		isAutoRepeat: input.isAutoRepeat,
 		region: keyPlaceOf(surface),
-	};
-}
-
-/** The event as the editing keys and the history's interaction rule read it. */
-function strokeOf(input: Electron.Input): KeyStroke {
-	return {
-		key: input.key.length === 1 ? input.key : input.key.toLowerCase(),
-		code: input.code,
-		command: input.meta,
-		shift: input.shift,
-		option: input.alt,
-		control: input.control,
-		isAutoRepeat: input.isAutoRepeat,
 	};
 }
 
@@ -303,7 +288,7 @@ interface CommandRan {
 function perform(
 	host: ChordHost,
 	effect: ChordEffect,
-	reason?: "explicit",
+	reason?: NavigationReason,
 ): CommandRan {
 	if (effect.kind === "terminal-zoom")
 		// Main declines a zoom while a question is up: the key travels on.
@@ -360,7 +345,7 @@ export function runCommand(
 	host: ChordHost,
 	commandId: string,
 	args: readonly string[] = [],
-	reason?: "explicit",
+	reason?: NavigationReason,
 ): boolean {
 	return said(host, commandRan(host, commandId, args, reason)) === "done";
 }
@@ -398,7 +383,7 @@ function commandRan(
 	host: ChordHost,
 	commandId: string,
 	args: readonly string[],
-	reason?: "explicit",
+	reason?: NavigationReason,
 ): CommandRan {
 	const extension = extensionCommandOf(commandId);
 	if (extension !== undefined) {
@@ -459,7 +444,6 @@ export function handleInput(
 	// because they mean different things to a reader.
 	if (decision.kind === "forward") return;
 	if (decision.kind === "pass") {
-		const stroke = strokeOf(input);
 		// No binding wants this key: it is the focused thing's own. Typed
 		// here, it is somebody being here (Back and Forward's history) —
 		// not a lone modifier.
@@ -467,7 +451,7 @@ export function handleInput(
 		// The Mac's editing keys, on a surface that has no menu to answer
 		// them: DevHub's own chrome (`editingCommands.ts`). They are the text
 		// field's own keys, not the table's.
-		const command = editingCommandFor(surface, stroke);
+		const command = editingCommandFor(surface, keyInputOf(input));
 		if (!command) return;
 		take();
 		editing(command.role);
@@ -524,11 +508,10 @@ export function isPointerInteraction(input: {
  * pressed that is not a modifier alone (the first half of every chord, of
  * Cmd+Tab out of DevHub) — what `isPointerInteraction` is for the pointer.
  */
-export function isKeyInteraction(input: {
-	readonly type: string;
-	readonly key: string;
-}): boolean {
-	return input.type === "keyDown" && !isModifierKey(input.key);
+export function isKeyInteraction(
+	input: Pick<Electron.Input, "type" | "key" | "code">,
+): boolean {
+	return input.type === "keyDown" && !isModifierEvent(input);
 }
 
 function attach(contents: Electron.WebContents, host: ChordHost): void {

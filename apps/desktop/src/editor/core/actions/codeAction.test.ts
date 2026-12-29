@@ -177,22 +177,22 @@ describe("g.", () => {
     a.v.keys("g.");
     a.features.requests[0].resolve([{ title: "Fix", edit: edit("x") }]);
     await nextMoment();
-    a.edits.refuse = "E: version moved";
+    a.edits.refuse = "version moved";
     choose(a.prompts, 0);
     await nextMoment();
-    expect(a.v.engine.message?.text).toBe("E: version moved");
+    expect(a.v.engine.message?.text).toBe("version moved");
     const b = withEdits("fo|o");
     b.v.keys("g.");
     b.features.requests[0].reject(new Error("boom"));
     await nextMoment();
-    expect(b.v.engine.message?.text).toBe("E: fake-ls: boom");
+    expect(b.v.engine.message?.text).toBe("fake-ls: boom");
   });
 
   it("without a provider says so", () => {
     const { v } = withEdits("fo|o", []);
     v.keys("g.");
     expect(v.engine.message?.text).toBe(
-      "E: rust の言語サーバーはどれもコードアクションを提供していません",
+      "rust の言語サーバーはどれもコードアクションを提供していません",
     );
   });
 });

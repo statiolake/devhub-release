@@ -48,7 +48,7 @@ function selected() {
 		model.selectContext(context);
 		arrivals.follow();
 	};
-	return { select, wentTo, looked };
+	return { arrivals, select, wentTo, looked };
 }
 
 describe("going to a machine whose sign-in stands", () => {
@@ -73,5 +73,13 @@ describe("going to a machine whose sign-in stands", () => {
 		select({ kind: "orchestrator" });
 		expect(wentTo).toHaveBeenCalledTimes(1);
 		expect(looked).toHaveBeenCalledTimes(1);
+	});
+
+	it("is going there again when it is chosen where it already was", () => {
+		const { arrivals, select, wentTo, looked } = selected();
+		select({ kind: "agent", agentId: ON_SSH });
+		arrivals.chosen();
+		expect(wentTo).toHaveBeenCalledTimes(2);
+		expect(looked).toHaveBeenCalledTimes(2);
 	});
 });

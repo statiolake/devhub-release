@@ -77,7 +77,7 @@ describe("completed", () => {
   it("replaces only the token at the caret", () => {
     const text = "please /re and more";
     const query = completionQuery(text, 10)!;
-    expect(completed(text, query, command("review"))).toEqual({
+    expect(completed(text, query, "/review")).toEqual({
       text: "please /review and more",
       caret: 15,
     });
@@ -85,7 +85,7 @@ describe("completed", () => {
 
   it("adds a space at the end of the text", () => {
     const query = completionQuery("do /re")!;
-    expect(completed("do /re", query, command("review"))).toEqual({
+    expect(completed("do /re", query, "/review")).toEqual({
       text: "do /review ",
       caret: 11,
     });

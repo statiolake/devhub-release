@@ -13,27 +13,20 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PickerValue } from "../../picker/PickerContext";
 import { PickerContext } from "../../picker/PickerContext";
 import { NewProjectSheet } from "./ProjectSheets";
-import { fakeOf } from "../../../model/fake.testKit";
+import { aPickerValue } from "../../picker/pickerValue.testKit";
 
-Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
-function mount(initialQuery?: string, createProject = vi.fn()) {
-  const value = fakeOf<PickerValue>("PickerValue", {
+function mount(
+  initialQuery?: string,
+  createProject = vi.fn(),
+  projectDefaultDirectory = vi.fn().mockResolvedValue("/projects"),
+) {
+  const value = aPickerValue({
     createProject,
-    projectDefaultDirectory: vi.fn().mockResolvedValue("/projects"),
-    reportFailure: vi.fn(),
-    state: undefined,
-    agentProfiles: undefined,
-    pickerCandidates: undefined,
-    pickerBusy: undefined,
-    pickerSourceCount: undefined,
-    pickerLeftOut: undefined,
-    pickerUnanswered: undefined,
-    pendingConfirmation: undefined,
+    projectDefaultDirectory,
   });
   render(
     <PickerContext.Provider value={value}>
@@ -48,6 +41,16 @@ function field() {
 }
 
 describe("the new project sheet", () => {
+  it("says why it does not know where projects go, and takes the whole path typed", async () => {
+    const createProject = vi.fn().mockResolvedValue(undefined);
+    mount("", createProject, vi.fn().mockRejectedValue(new Error("no home")));
+    await screen.findByText(/処理を完了できませんでした/u);
+    expect(screen.queryByText(/読み込み中/u)).toBeNull();
+    fireEvent.change(field(), { target: { value: "/elsewhere/new" } });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
+    expect(createProject).toHaveBeenCalledWith("/elsewhere/new", undefined);
+  });
+
   it("keeps the keyboard from what is behind it as it asks again, and gives it back as it goes", async () => {
     const behind = document.createElement("button");
     document.body.append(behind);

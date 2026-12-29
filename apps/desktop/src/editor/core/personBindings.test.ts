@@ -217,7 +217,7 @@ describe("<Cmd>…<CR>: a command among the keys", () => {
     v.keys("Q");
     await calls[0].p.fail("user:nope is no command of commands.ts");
     expect(v.engine.message?.text).toBe(
-      "E: DevHub: user:nope is no command of commands.ts",
+      "DevHub: user:nope is no command of commands.ts",
     );
     expect(v.engine.lastFailed).toBe(true);
     v.is("|a b c");

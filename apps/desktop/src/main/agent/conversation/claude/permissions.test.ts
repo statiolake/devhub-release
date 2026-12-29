@@ -16,6 +16,7 @@ import {
 	stillGoesOn,
 	toolResult,
 	toolUse,
+	historyOf,
 } from "./adapter.testKit.js";
 import { ClaudeAdapter } from "./adapter.js";
 import { UNANSWERED } from "./toolCalls.js";
@@ -29,6 +30,17 @@ import {
 	type RequestAnswer,
 	type ToolEntry,
 } from "../../../../model/conversation.js";
+import { aSend } from "../commands.testKit.js";
+
+/** The same call put to the person. */
+const asksTheQuestion = (adapter: ClaudeAdapter, input: object) =>
+	adapter.received(
+		canUseTool("q", {
+			tool_name: "AskUserQuestion",
+			input,
+			tool_use_id: "toolu_q",
+		}),
+	);
 
 describe("a plan put before the person", () => {
 	it("is gone on with or sent back, not allowed once", () => {
@@ -90,7 +102,7 @@ describe("the permission fixture", () => {
 				id: "tool:toolu_01",
 				parent: null,
 				tool: "Bash",
-				title: "Bash: pwd",
+				title: { verb: "Bash", target: "pwd" },
 				input: { command: "pwd", description: "Print the working directory" },
 				target: { text: "pwd", as: "command" },
 				status: "succeeded",
@@ -268,7 +280,7 @@ describe("the permission fixture", () => {
 		play(adapter, lines.slice(0, toolStart + 1));
 		expect(entry(adapter, "tool:toolu_01")).toMatchObject({
 			status: "running",
-			title: "Bash",
+			title: { target: "Bash" },
 			input: {},
 		});
 	});
@@ -321,12 +333,7 @@ describe("the permission fixture", () => {
 
 	it("writes the user message the fixture recorded", () => {
 		const adapter = new ClaudeAdapter("boot-a");
-		const [line] = adapter.encode({
-			kind: "send",
-			images: [],
-			text: "Run pwd with Bash",
-			origin: "person",
-		});
+		const [line] = adapter.encode(aSend("Run pwd with Bash"));
 		const recorded = lines.find(
 			(each) => each.side === "sent" && each.line.includes('"type":"user"'),
 		);
@@ -402,7 +409,9 @@ describe("permission requests", () => {
 			message: "use make clean",
 		});
 		expect(adapter.transcript.requests).toEqual([]);
-		adapter.received(toolResult("toolu_1", "use make clean", true));
+		adapter.received(
+			toolResult("toolu_1", "use make clean", { isError: true }),
+		);
 		expect(entry(adapter, "tool:toolu_1")).toMatchObject({
 			status: "denied",
 			// Said on the call's line, not in its fold alone.
@@ -500,7 +509,7 @@ describe("permission requests", () => {
 				request: requestId("nope"),
 				answer: { kind: "choice", choiceId: "allow", text: undefined },
 			}),
-		).toThrow(/is not open/);
+		).toThrow("この依頼はもう開いていません");
 		expect(() =>
 			adapter.encode({
 				kind: "answer",
@@ -537,13 +546,7 @@ describe("permission requests", () => {
 		adapter.received(
 			assistantLine("m", [toolUse("toolu_q", "AskUserQuestion", input)]),
 		);
-		adapter.received(
-			canUseTool("q", {
-				tool_name: "AskUserQuestion",
-				input,
-				tool_use_id: "toolu_q",
-			}),
-		);
+		asksTheQuestion(adapter, input);
 		const [request] = adapter.transcript.requests;
 		expect(request).toMatchObject({
 			entry: "tool:toolu_q",
@@ -602,13 +605,7 @@ describe("permission requests", () => {
 		adapter.received(
 			assistantLine("m", [toolUse("toolu_q", "AskUserQuestion", input)]),
 		);
-		adapter.received(
-			canUseTool("q", {
-				tool_name: "AskUserQuestion",
-				input,
-				tool_use_id: "toolu_q",
-			}),
-		);
+		asksTheQuestion(adapter, input);
 		const [line] = adapter.encode({
 			kind: "answer",
 			request: requestId("q"),
@@ -655,13 +652,7 @@ describe("permission requests", () => {
 		adapter.received(
 			assistantLine("m", [toolUse("toolu_q", "AskUserQuestion", input)]),
 		);
-		adapter.received(
-			canUseTool("q", {
-				tool_name: "AskUserQuestion",
-				input,
-				tool_use_id: "toolu_q",
-			}),
-		);
+		asksTheQuestion(adapter, input);
 		const [line] = adapter.encode({
 			kind: "answer",
 			request: requestId("q"),
@@ -707,13 +698,7 @@ describe("permission requests", () => {
 		adapter.received(
 			assistantLine("m", [toolUse("toolu_q", "AskUserQuestion", input)]),
 		);
-		adapter.received(
-			canUseTool("q", {
-				tool_name: "AskUserQuestion",
-				input,
-				tool_use_id: "toolu_q",
-			}),
-		);
+		asksTheQuestion(adapter, input);
 		expect(adapter.transcript.requests[0]!.subject).toMatchObject({
 			kind: "question",
 			questions: [
@@ -1030,6 +1015,14 @@ describe("the person's answer to AskUserQuestion", () => {
 		},
 	];
 
+	/** Claude's call of its question tool, as its message has it. */
+	const callsTheQuestion = (adapter: ClaudeAdapter) =>
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_q", "AskUserQuestion", { questions: QUESTIONS }),
+			]),
+		);
+
 	/** What the CLI records of the answer: the questions, each answer by its text, and a note. */
 	const RECORDED = {
 		questions: QUESTIONS,
@@ -1074,32 +1067,14 @@ describe("the person's answer to AskUserQuestion", () => {
 	};
 
 	function answered(toolUseResult: unknown): string {
-		return json({
-			type: "user",
-			message: {
-				role: "user",
-				content: [
-					{
-						type: "tool_result",
-						tool_use_id: "toolu_q",
-						content: "User has answered your questions.",
-						is_error: false,
-					},
-				],
-			},
-			parent_tool_use_id: null,
-			session_id: SESSION,
-			tool_use_result: toolUseResult,
+		return toolResult("toolu_q", "User has answered your questions.", {
+			account: toolUseResult,
 		});
 	}
 
 	it("is the person's message after the call, read from what the CLI recorded of it", () => {
 		const adapter = inTurn();
-		adapter.received(
-			assistantLine("m", [
-				toolUse("toolu_q", "AskUserQuestion", { questions: QUESTIONS }),
-			]),
-		);
+		callsTheQuestion(adapter);
 		adapter.received(
 			canUseTool("q", {
 				tool_name: "AskUserQuestion",
@@ -1127,19 +1102,14 @@ describe("the person's answer to AskUserQuestion", () => {
 
 	it("is drawn the same by a replay, which reads only what the CLI printed", () => {
 		const adapter = inTurn();
-		adapter.received(
-			assistantLine("m", [
-				toolUse("toolu_q", "AskUserQuestion", { questions: QUESTIONS }),
-			]),
-		);
+		callsTheQuestion(adapter);
 		adapter.received(answered(RECORDED));
 		expect(entry(adapter, "answer:toolu_q")).toEqual(ANSWER);
 	});
 
 	it("is drawn the same from a resumed session's file", () => {
 		const adapter = new ClaudeAdapter("boot");
-		const past = (record: Record<string, unknown>) =>
-			adapter.received(json({ type: "devhub_history", record }));
+		const past = historyOf(adapter);
 		past({
 			type: "assistant",
 			uuid: "a1",
@@ -1171,11 +1141,7 @@ describe("the person's answer to AskUserQuestion", () => {
 
 	it("takes a multi-select answer the CLI recorded as a list", () => {
 		const adapter = inTurn();
-		adapter.received(
-			assistantLine("m", [
-				toolUse("toolu_q", "AskUserQuestion", { questions: QUESTIONS }),
-			]),
-		);
+		callsTheQuestion(adapter);
 		adapter.received(
 			answered({
 				questions: [QUESTIONS[1]],
@@ -1190,11 +1156,7 @@ describe("the person's answer to AskUserQuestion", () => {
 	/** The CLI's own SDK schema of a permission answer's deny (claude 2.1.328): `{behavior: "deny", message: string, interrupt?, toolUseID?, decisionClassification?}`. */
 	function declined(text: string | undefined): unknown {
 		const adapter = inTurn();
-		adapter.received(
-			assistantLine("m", [
-				toolUse("toolu_q", "AskUserQuestion", { questions: QUESTIONS }),
-			]),
-		);
+		callsTheQuestion(adapter);
 		adapter.received(
 			canUseTool("q", {
 				tool_name: "AskUserQuestion",
@@ -1234,12 +1196,10 @@ describe("the person's answer to AskUserQuestion", () => {
 
 	it("is not drawn for questions the person declined", () => {
 		const adapter = inTurn();
+		callsTheQuestion(adapter);
 		adapter.received(
-			assistantLine("m", [
-				toolUse("toolu_q", "AskUserQuestion", { questions: QUESTIONS }),
-			]),
+			toolResult("toolu_q", "The user declined.", { isError: true }),
 		);
-		adapter.received(toolResult("toolu_q", "The user declined.", true));
 		expect(adapter.transcript.entries.map((each) => each.kind)).toEqual([
 			"user",
 			"tool",
@@ -1248,11 +1208,7 @@ describe("the person's answer to AskUserQuestion", () => {
 
 	it("ends the call without answers when an answered call's record carries none", () => {
 		const adapter = inTurn();
-		adapter.received(
-			assistantLine("m", [
-				toolUse("toolu_q", "AskUserQuestion", { questions: QUESTIONS }),
-			]),
-		);
+		callsTheQuestion(adapter);
 		adapter.received(answered({ questions: QUESTIONS }));
 		expect(entry(adapter, "tool:toolu_q")).toMatchObject({
 			status: "succeeded",
@@ -1383,7 +1339,9 @@ describe("a call the CLI's own permission check refused", () => {
 			assistantLine("m", [toolUse("toolu_1", "Bash", { command: "git push" })]),
 		);
 		adapter.received(denied({ tool_use_id: "toolu_1" }));
-		adapter.received(toolResult("toolu_1", "Permission denied.", true));
+		adapter.received(
+			toolResult("toolu_1", "Permission denied.", { isError: true }),
+		);
 		expect(entry(adapter, "tool:toolu_1")).toMatchObject({
 			status: "denied",
 			denial: {

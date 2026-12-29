@@ -29,6 +29,7 @@ import {
   documentModel,
   useModel,
   type LayoutPreview,
+  type LayoutPreviewChange,
   type Model,
   type DocumentPart,
 } from "../model/documentModel";
@@ -49,12 +50,12 @@ export interface WindowLayout {
 }
 
 /** The parts of the Model the layout is a function of. */
-export const LAYOUT_PARTS: readonly DocumentPart[] = [
+export const LAYOUT_PARTS = [
   "arrangement",
   "modals",
   "size",
   "preview",
-];
+] as const satisfies readonly DocumentPart[];
 
 /**
  * The regions, each the last one's object where it did not move: matched
@@ -79,7 +80,7 @@ function shareRegions(
 
 let laid:
   | {
-      readonly from: Pick<Model, "arrangement" | "modals" | "size" | "preview">;
+      readonly from: Pick<Model, (typeof LAYOUT_PARTS)[number]>;
       readonly layout: WindowLayout;
     }
   | undefined;
@@ -142,11 +143,6 @@ export function useWindowLayout<T>(select: (layout: WindowLayout) => T): T {
   return useModel(LAYOUT_PARTS, (model) => select(windowLayout(model)));
 }
 
-/** A part of the preview; `null` for a part ends it. */
-export type LayoutPreviewChange = {
-  readonly [K in keyof LayoutPreview]?: LayoutPreview[K] | null;
-};
-
 /**
  * What the pointer is saying now changes: a divider moved, the compact
  * Sidebar floated. Drawn in the same frame by every region it moves.
@@ -203,7 +199,11 @@ export function sidebarPointer(): { inside: boolean; active: boolean } {
   if (state === undefined || pointer === undefined)
     return { inside: false, active };
   return {
-    inside: sidebarOverlayHolds(pointer, size, state, tooltipPlacement()),
+    inside: sidebarOverlayHolds(
+      pointer,
+      { windowSize: size, state },
+      tooltipPlacement(),
+    ),
     active,
   };
 }

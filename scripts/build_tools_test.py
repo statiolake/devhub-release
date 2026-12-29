@@ -484,13 +484,25 @@ class Workflow(unittest.TestCase):
 
 	def test_builds_every_target_on_a_runner_of_its_own(self) -> None:
 		for target, runner in (
-			("darwin-arm64", "macos-15"),
 			("linux-x64", "ubuntu-24.04"),
 			("linux-arm64", "ubuntu-24.04-arm"),
 		):
 			with self.subTest(target=target):
 				self.assertIn(f"- target: {target}\n            runner: {runner}", self.workflow)
 		self.assertEqual(set(TARGETS), {"darwin-arm64", "linux-x64", "linux-arm64"})
+
+	def test_a_run_needs_one_macos_runner(self) -> None:
+		# GitHub often has none to give, and each macOS job is one more to be
+		# given (docs/ci.md): the Mac's tools are made in the job that uses them.
+		self.assertNotIn("runner: macos", self.workflow)
+		for name in ("ci.yml", "nightly.yml"):
+			with self.subTest(workflow=name):
+				caller = (REPO_ROOT / ".github" / "workflows" / name).read_text()
+				self.assertEqual(caller.count("runs-on: macos-"), 1)
+				self.assertIn("uses: ./.github/actions/mac-tools", caller)
+		tools = (REPO_ROOT / ".github" / "actions" / "mac-tools" / "action.yml").read_text()
+		self.assertIn("run: scripts/build_tools.py darwin-arm64\n", tools)
+		self.assertIn("uses: ./.github/actions/collect-tools", tools)
 
 	def test_is_called_by_the_workflows_that_build_the_app(self) -> None:
 		self.assertIn("workflow_call:", self.workflow)
@@ -499,8 +511,6 @@ class Workflow(unittest.TestCase):
 			with self.subTest(workflow=name):
 				caller = (REPO_ROOT / ".github" / "workflows" / name).read_text()
 				self.assertIn("uses: ./.github/workflows/tools.yml", caller)
-				# The jobs that build the app take the tools this run built.
-				self.assertIn("uses: ./.github/actions/collect-tools", caller)
 		collect = (REPO_ROOT / ".github" / "actions" / "collect-tools" / "action.yml").read_text()
 		self.assertIn("pattern: tools-*", collect)
 		self.assertIn("path: ~/.cache/devhub/tools", collect)
@@ -607,7 +617,7 @@ class BaselineTest(unittest.TestCase):
 
 	def test_ci_starts_host_tools_with_baseline_libraries(self):
 		workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
-		job = workflow[workflow.index("\n  baseline-cpu:"):workflow.index("\n  test-desktop:")]
+		job = workflow[workflow.index("\n  baseline-cpu:"):workflow.index("\n  test-mac:")]
 		# It fetches binaries and starts them; it compiles nothing.
 		self.assertIn('go: "false"', job)
 		self.assertNotIn("pnpm run build", job)

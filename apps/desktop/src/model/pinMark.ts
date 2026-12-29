@@ -22,7 +22,7 @@ export const MARK_OUT = 8;
 export const MARK_PAD = 4;
 /** How far inside the page's top and left the mark's anchor stays. */
 export const INSET = 9;
-/** A digit of the mark's number (700 11px): the width it is given. */
+/** A digit of the mark's number (700 at `--text-caption`): the width it is given. */
 export const DIGIT = 7;
 /** The ring drawn round the mark, and its shadow below it. */
 export const RING = 2;

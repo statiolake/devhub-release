@@ -58,13 +58,12 @@ const LOOK_REST_MS = SETTLED_MS;
 /**
  * How long the pointer is on a row before its tooltip is drawn: not at all.
  *
- * It was 300 ms, a rest the pointer had to make first, and the person found a
- * tooltip that waits to be a tooltip that is not there. It is still a timer
- * rather than a call, so that a row left inside the same turn of the event
- * loop — an `over` and an `out` in one dispatch — raises nothing, and so that
- * the floating Sidebar has opened before the row is asked (see `generation`).
- * The flicker it used to guard is guarded where it is decided now: a tooltip
- * being left is held for `RELEASE_GRACE_MS` (`tooltip/tooltipState.ts`).
+ * A tooltip that waits is, to the person, a tooltip that is not there. It is a
+ * timer rather than a call, so that a row left inside the same turn of the
+ * event loop — an `over` and an `out` in one dispatch — raises nothing, and so
+ * that the floating Sidebar has opened before the row is asked (see
+ * `generation`). Flicker is guarded where it is decided: a tooltip being left
+ * is held for `RELEASE_GRACE_MS` (`tooltip/tooltipState.ts`).
  */
 const HOVER_DELAY_MS = 0;
 

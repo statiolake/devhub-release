@@ -8,16 +8,22 @@ export function clockMinutes(text: string): number | undefined {
   return match === null ? undefined : Number(match[1]) * 60 + Number(match[2]);
 }
 
-/** Whether the local minute of the day `minute` is in `[from, until)`, wrapping midnight. */
-function inWindow(minute: number, from: number, until: number): boolean {
+/** The hours it goes off in, as minutes of the day: `[from, until)`, wrapping midnight. */
+interface OffHours {
+  readonly from: number;
+  readonly until: number;
+}
+
+/** Whether the local minute of the day `minute` is in the hours. */
+function inWindow(minute: number, { from, until }: OffHours): boolean {
   return from <= until
     ? minute >= from && minute < until
     : minute >= from || minute < until;
 }
 
 /** Whether the hour `at` is in begins in the window. */
-const hourInWindow = (at: Date, from: number, until: number): boolean =>
-  inWindow(at.getHours() * 60, from, until);
+const hourInWindow = (at: Date, hours: OffHours): boolean =>
+  inWindow(at.getHours() * 60, hours);
 
 /**
  * The switch due by `now`: the hour on the hour it is in, when that hour
@@ -32,11 +38,10 @@ export function autoOffDue(
 ): number | undefined {
   const hours = hoursOf(config);
   if (hours === undefined) return undefined;
-  const { from, until } = hours;
   const date = new Date(now);
-  if (!inWindow(date.getHours() * 60 + date.getMinutes(), from, until))
+  if (!inWindow(date.getHours() * 60 + date.getMinutes(), hours))
     return undefined;
-  if (!hourInWindow(date, from, until)) return undefined;
+  if (!hourInWindow(date, hours)) return undefined;
   date.setMinutes(0, 0, 0);
   return date.getTime();
 }
@@ -48,21 +53,18 @@ export function nextAutoOffAt(
 ): number | undefined {
   const hours = hoursOf(config);
   if (hours === undefined) return undefined;
-  const { from, until } = hours;
   const hour = new Date(now);
   hour.setMinutes(0, 0, 0);
   for (let ahead = 1; ahead <= 25; ahead += 1) {
     const at = new Date(hour.getTime());
     at.setHours(hour.getHours() + ahead);
-    if (hourInWindow(at, from, until)) return at.getTime();
+    if (hourInWindow(at, hours)) return at.getTime();
   }
   return undefined;
 }
 
-/** The minutes of the day it is off from and until; none when it is not on, or a time does not read. */
-function hoursOf(
-  config: OrchestratorConfig["auto_off"],
-): { readonly from: number; readonly until: number } | undefined {
+/** The hours it is off in; none when it is not on, or a time does not read. */
+function hoursOf(config: OrchestratorConfig["auto_off"]): OffHours | undefined {
   const from = clockMinutes(config.from);
   const until = clockMinutes(config.until);
   return !config.enabled || from === undefined || until === undefined

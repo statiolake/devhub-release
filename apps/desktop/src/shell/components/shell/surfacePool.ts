@@ -4,13 +4,12 @@ import type { AgentPresentation } from "../../../model/agentProfile";
 import { beingClosed } from "../../../model/close";
 import type { WorkspaceId, AgentId } from "../../../model/ids";
 
-/** One mounted Agent pane: what the pool needs to keep it, and its label. */
+/** One mounted Agent pane: what the pool needs to keep it. */
 export interface PooledSurface {
   readonly key: string;
   readonly agentId: AgentId;
   /** The Workspace the Agent is in. */
   readonly workspaceId: WorkspaceId;
-  readonly label: string;
   /** Which surface the pane is: a terminal, or a conversation. Fixed at launch. */
   readonly presentation: AgentPresentation;
 }
@@ -45,7 +44,6 @@ export function runningAgentSurfaces(
         key,
         agentId: agent.id,
         workspaceId: workspace.id,
-        label: agent.name,
         presentation: agent.presentation,
       });
     }

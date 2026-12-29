@@ -44,7 +44,10 @@ const launched: ProviderEvent = {
 	},
 };
 
-const launchRefusal = agentRefusal("tmux_command_failed", bothRead("no tmux"));
+const launchRefusal = agentRefusal({
+	code: "tmux_command_failed",
+	reason: bothRead("no tmux"),
+});
 
 function rejectionWire(refusal: ReturnType<typeof completionRefusal>) {
 	if (refusal.kind !== "answer") throw new Error("expected an answer");

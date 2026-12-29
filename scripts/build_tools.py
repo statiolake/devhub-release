@@ -177,8 +177,8 @@ def tools_for(target: str) -> list[str]:
 	"""The tools an app built on this machine carries for `target`: all of them for this
 	machine's own, and for another only those a host is sent.
 
-	CI's Tools job builds each target on a machine of it, so OpenSSH is built
-	and checked there for every target.
+	CI builds each target on a machine of it, so OpenSSH is built and checked
+	there for every target.
 	"""
 	return [tool for tool in TOOLS if target == host_target() or tool in HOST_TOOLS]
 

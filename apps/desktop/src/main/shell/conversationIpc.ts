@@ -8,7 +8,8 @@
  * alone.
  */
 
-import { onDocumentGone } from "../pageDocument.js";
+import type { AgentProfileKind } from "../../model/agentProfile.js";
+import { documentsHeld } from "../pageDocument.js";
 import { lineTo } from "../../model/cutText.js";
 import type { WebContents } from "electron";
 import {
@@ -23,23 +24,24 @@ import {
 	type ApiAnswer,
 } from "../../ipc/conversation.js";
 import type { EmbedFileWire } from "../../ipc/embeds.js";
-import type { SessionElsewhere } from "../../ipc/sessions.js";
 import type {
 	HeldReceipt,
 	SentMessage,
 	SettingName,
 } from "../../model/conversation.js";
 import type { CliDefaults } from "../../model/cliDefaults.js";
-import type { AgentProfileChoice } from "../../model/profileChoices.js";
-import type { AgentId, AgentProfileId } from "../../model/ids.js";
+import type { AgentId } from "../../model/ids.js";
 import type { ConversationHandle } from "../agent/conversation/handle.js";
 import type { DraftLeft } from "../../model/draft.js";
 import type { Drafts } from "../drafts/drafts.js";
-import type { FileSelection } from "../cli/fileSelection.js";
-import { fileSelection } from "../agent/conversation/pathLinks.js";
 import type { GuiConversations } from "./agentConversations.js";
 import type { NoticeBoard } from "./noticeBoard.js";
 import { UNDO_LABEL } from "../../model/noticeWords.js";
+import type { AgentProfiles } from "./agentProfiles.js";
+import type { CloseQuestions } from "./closeQuestions.js";
+import type { WorktreeResume } from "./worktreeResume.js";
+import type { LinkedFiles } from "./linkedFiles.js";
+import type { DirectTalk } from "../orchestrator/directTalk.js";
 
 export interface ConversationIpcOptions {
 	readonly pageIpc: PageAnswers;
@@ -51,29 +53,23 @@ export interface ConversationIpcOptions {
 	/** Where the person is told what they can take back (a message removed). */
 	readonly notices: Pick<NoticeBoard, "report">;
 	/** The kind of CLI the Agent runs. */
-	readonly cliOf: (agentId: AgentId) => string;
+	readonly cliOf: (agentId: AgentId) => AgentProfileKind;
 	/**
 	 * The window's document, the one page that draws conversations, once it
 	 * exists: what attaches, and is sent their events and words.
 	 */
 	readonly page: () => WebContents | undefined;
 	/** Ask the model to restart an Agent's session: the one way the Sidebar and the chord go too. */
-	readonly restart: (agentId: AgentId) => Promise<unknown>;
+	readonly restart: CloseQuestions["restartAgent"];
 	/** The profiles the Agent can be switched to (`ConversationApi.profileChoices`). */
-	readonly profileChoices: (agentId: AgentId) => readonly AgentProfileChoice[];
+	readonly profileChoices: AgentProfiles["choicesFor"];
 	/** The same restart, from another profile of its CLI (`ConversationApi.switchProfile`). */
-	readonly switchProfile: (
-		agentId: AgentId,
-		profileId: AgentProfileId,
-	) => Promise<unknown>;
+	readonly switchProfile: CloseQuestions["switchProfile"];
 	/**
 	 * `/resume` on a session of another worktree of the Agent's repository:
 	 * gone on with there, in a new Agent, and this one left as it is.
 	 */
-	readonly resumeElsewhere: (
-		agentId: AgentId,
-		session: SessionElsewhere,
-	) => Promise<unknown>;
+	readonly resumeElsewhere: WorktreeResume["resumeAgentSessionElsewhere"];
 	/** The answer to Claude's 5-hour-limit question (`claudeBilling.ts`). */
 	readonly answerApiAsk: (agentId: AgentId, choice: ApiAnswer) => void;
 	/** Which of a conversation's path candidates are files on the Agent's machine (`resolvePathCandidates`). */
@@ -93,12 +89,7 @@ export interface ConversationIpcOptions {
 		path: string,
 	) => Promise<string | null>;
 	/** Open a file a conversation links to, in the editor `routeAgentOpen` says. */
-	readonly openFile: (
-		agentId: AgentId,
-		path: string,
-		selection: FileSelection | undefined,
-		over: boolean,
-	) => Promise<void>;
+	readonly openFile: LinkedFiles["openFromConversation"];
 	/** The defaults of the Agent's CLI's new sessions (`ConversationApi.cliDefaults`). */
 	readonly cliDefaults: (agentId: AgentId) => CliDefaults | undefined;
 	/** Change one in DevHub's settings (`ConversationApi.setCliDefault`). */
@@ -114,7 +105,7 @@ export interface ConversationIpcOptions {
 	 * returns goes before their words, in the same message (direct talk's
 	 * notice).
 	 */
-	readonly personSent?: (agentId: AgentId) => string | undefined;
+	readonly personSent?: DirectTalk["personSent"];
 	/** The pages' ports to the conversation engine (`agentEngine/pagePorts.ts`). */
 	readonly pagePorts: PagePorts;
 }
@@ -155,17 +146,15 @@ export function answerConversations(options: ConversationIpcOptions): void {
 	 */
 	const letGoOfEdits = (agentId: AgentId) =>
 		options.conversations.registry.get(agentId)?.stopEditingAll("window");
-	/** Each page, watched once: its going away, crashing or loading afresh detaches it from everything. */
-	const watched = new WeakSet<WebContents>();
-	const watch = (page: WebContents) => {
-		if (watched.has(page)) return;
-		watched.add(page);
-		onDocumentGone(page, () => {
-			for (const agentId of attached) letGoOfEdits(agentId);
-			attached.clear();
-			options.pagePorts.gone(page);
-		});
-	};
+	/** How many documents of the window's have ended. */
+	let documents = 0;
+	/** A page that goes away, crashes or loads afresh is detached from everything. */
+	const watch = documentsHeld((page) => () => {
+		documents += 1;
+		for (const agentId of attached) letGoOfEdits(agentId);
+		attached.clear();
+		options.pagePorts.gone(page);
+	});
 
 	// A new engine replayed every conversation: the page attaches afresh.
 	options.pagePorts.onReplaced(() => {
@@ -180,12 +169,21 @@ export function answerConversations(options: ConversationIpcOptions): void {
 			if (page === undefined)
 				throw new Error("the window's document went away while it attached");
 			watch(page);
+			const asking = documents;
 			await options.conversations.forPage(agentId);
+			// The port is the asking document's: one handed to the document after it
+			// would come before that listens, and be taken for one it has.
+			const stillThere = () => {
+				if (asking !== documents)
+					throw new Error("the window's document went away while it attached");
+			};
+			stillThere();
 			attached.add(agentId);
 			const draft = await options.drafts.forPage({
 				kind: "agent",
 				agentId,
 			});
+			stillThere();
 			return { port: options.pagePorts.portFor(page), draft };
 		},
 		detach: (agentId) => {
@@ -306,7 +304,7 @@ export function answerConversations(options: ConversationIpcOptions): void {
 		readEmbedFile: (agentId, path) => options.readEmbedFile(agentId, path),
 		embedSignature: (agentId, path) => options.embedSignature(agentId, path),
 		openFile: (agentId, path, range, over) =>
-			options.openFile(agentId, path, fileSelection(range), over ?? false),
+			options.openFile(agentId, path, range, over ?? false),
 		cliDefaults: (agentId) => options.cliDefaults(agentId),
 		profileChoices: (agentId) => options.profileChoices(agentId),
 		switchProfile: async (agentId, profileId) => {

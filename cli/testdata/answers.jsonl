@@ -1,4 +1,5 @@
 {"held":true}
+{"held":true,"message":"答えを待っています。"}
 {"ok":false,"message":"DevHub が動いていません。"}
 {"ok":true,"message":"opened /work/a.ts"}
 {"ok":true,"message":"","data":{"text":"from the Mac"}}

@@ -46,10 +46,12 @@ function setup({
 	agents = async () => undefined,
 	terminals = async () => undefined,
 	save = async () => undefined,
+	unsaved = () => [],
 }: {
 	readonly agents?: () => Promise<unknown>;
 	readonly terminals?: () => Promise<unknown>;
 	readonly save?: () => Promise<void>;
+	readonly unsaved?: () => readonly string[];
 } = {}) {
 	const did: string[] = [];
 	const accepted: ProviderEvent[] = [];
@@ -93,7 +95,7 @@ function setup({
 		containers: {} as Containers,
 		notices: noticesInto(noted),
 		repositories: () => ({ of: () => undefined }),
-		unsaved: () => [],
+		unsaved,
 		save: () => {
 			did.push("files");
 			return save();
@@ -117,6 +119,7 @@ const closes = (
 	workspaceId: WS,
 	worktree,
 	looseCommits: CLEAN,
+	unsavedEditors: CLEAN,
 	save,
 });
 
@@ -197,6 +200,23 @@ describe("closing a Workspace", () => {
 				},
 			},
 		]);
+	});
+
+	it("stops at the end for what was typed while it closed, and for nothing the person was told of", async () => {
+		for (const save of [false, true]) {
+			const { closing, did, accepted } = setup({ unsaved: () => ["a.md"] });
+			await closing.close(closes("keep", save));
+			expect(did).not.toContain("remembered");
+			expect(accepted).toMatchObject([
+				{ result: { kind: "failed", step: "editor" } },
+			]);
+		}
+		const { closing, accepted } = setup({ unsaved: () => ["a.md"] });
+		await closing.close({
+			...closes("keep", false),
+			unsavedEditors: { kind: "unsaved", tabs: ["a.md"] },
+		});
+		expect(accepted).toMatchObject([{ result: { kind: "closed" } }]);
 	});
 
 	it("stops at a step that failed, names it, and remembers nothing", async () => {

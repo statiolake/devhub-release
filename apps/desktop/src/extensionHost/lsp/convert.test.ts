@@ -72,7 +72,7 @@ const AT = {
   pos: { lineNumber: 1, column: 6 },
   range: DR,
   newName: "n",
-  tabSize: 2,
+  indentSize: 2,
   insertSpaces: true,
   invoked: true,
   server: "ra",
@@ -660,7 +660,7 @@ describe("inline completions", () => {
     const at = {
       pos: { lineNumber: 3, column: 5 },
       invoked: false,
-      tabSize: 2,
+      indentSize: 2,
       insertSpaces: true,
     };
     expect(await asked("inlineCompletion", at)).toEqual({

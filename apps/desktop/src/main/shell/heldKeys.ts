@@ -15,10 +15,11 @@
  * the focus is, as it did.
  */
 
+import { isFunctionKey } from "../../model/keyNotation.js";
 import {
-	isFunctionKey,
 	letterOfCode,
 	typesAscii,
+	typesCharacter,
 } from "../../model/keyPress.js";
 import { SLOWEST_MOTION_MS } from "../../model/hand.js";
 import { SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
@@ -85,7 +86,7 @@ export function inputEventsOf(
 	// The text a key types comes as an event of its own, after the key;
 	// Return's is the carriage return, by which a field breaks its line.
 	const text = input.key === "Enter" ? "\r" : input.key;
-	if ([...text].length !== 1 || input.control || input.meta) return [down];
+	if (!typesCharacter(text) || input.control || input.meta) return [down];
 	return [down, { type: "char", keyCode: text, modifiers }];
 }
 
@@ -274,11 +275,15 @@ export class HeldKeys {
 
 	private idle(): boolean {
 		return (
-			this.there >= this.sent &&
-			this.running.size === 0 &&
+			this.allPlaced() &&
 			this.waiting.length === 0 &&
 			this.expecting === undefined
 		);
+	}
+
+	/** Every placement of the keyboard has landed, and no command that may make one runs. */
+	private allPlaced(): boolean {
+		return this.there >= this.sent && this.running.size === 0;
 	}
 
 	/** The bound runs from now while anything waits, and not otherwise. */
@@ -313,11 +318,7 @@ export class HeldKeys {
 
 	/** Type the next waiting key again, if every placement has landed. */
 	private flush(): void {
-		if (
-			this.expecting === undefined &&
-			this.running.size === 0 &&
-			this.there >= this.sent
-		) {
+		if (this.expecting === undefined && this.allPlaced()) {
 			const next = this.waiting.shift();
 			if (next !== undefined) {
 				this.expecting = next;

@@ -23,19 +23,18 @@ import {
   type FontSpec,
   movedUp,
 } from "../../grid/painter";
-import { terminalCellFont } from "../../grid/cellFont";
+import { cellFontOf } from "../../grid/cellFont";
 import { NO_CHANGES, type GridChanges } from "../../grid/state";
 import { inkSpan, isWide } from "../../grid/cursorInk";
 import { MAX_CELLS, type TerminalSize, cellsHeld } from "../../../ipc/terminal";
 import type { ControlToPage } from "../../../ipc/terminalControl";
-import type { TerminalAppearance } from "../theme";
+import type { TerminalSurfaceProps } from "../TerminalSurface";
 import type { TerminalColors } from "./colors";
 import type { TerminalElements } from "./elements";
 import { FrameAcks } from "./frameAcks";
 import { GridFit } from "./gridFit";
 import { HistoryScroll } from "./historyScroll";
 import { TerminalPreedit } from "./preedit";
-import type { RowMenuItem } from "../../components/sidebar/rowMenu";
 import { cellIn } from "../../../model/terminalSelection";
 import { gridRows, type Cell, type Rows } from "./selection";
 import {
@@ -46,6 +45,7 @@ import {
   type TerminalView,
 } from "./terminalView";
 import type { ViewPort } from "./viewPort";
+import type { TerminalSays } from "./terminalController";
 
 /** What the component was last given, read as it is when it is needed. */
 export interface LiveProps {
@@ -53,10 +53,10 @@ export interface LiveProps {
     readonly hidden: boolean;
     /** Its machine does not answer (`TerminalSurfaceProps.silent`). */
     readonly silent: boolean;
-    readonly appearance: TerminalAppearance | undefined;
+    readonly appearance: TerminalSurfaceProps["appearance"];
     readonly colors: TerminalColors;
     /** Its pane's items of the right-click menu (`TerminalSurfaceProps.menu`). */
-    readonly menu?: (() => readonly RowMenuItem[]) | undefined;
+    readonly menu?: TerminalSurfaceProps["menu"] | undefined;
   };
 }
 
@@ -78,7 +78,7 @@ export class TerminalDisplay {
   readonly #elements: TerminalElements;
   readonly #live: LiveProps;
   readonly #port: ViewPort;
-  readonly #setDrawFailure: (why: string | undefined) => void;
+  readonly #setDrawFailure: TerminalSays["setDrawFailure"];
   readonly #painter: GridPainter;
   readonly #gridFit: GridFit<TerminalSize>;
   readonly #observer: ResizeObserver;
@@ -95,7 +95,7 @@ export class TerminalDisplay {
     elements: TerminalElements,
     live: LiveProps,
     port: ViewPort,
-    setDrawFailure: (why: string | undefined) => void,
+    setDrawFailure: TerminalSays["setDrawFailure"],
   ) {
     this.#elements = elements;
     this.#live = live;
@@ -104,10 +104,11 @@ export class TerminalDisplay {
     // The cell is the terminal font's (`cellFont.ts`).
     const view = newTerminalView(live.current.colors);
     this.view = view;
+    const { appearance } = live.current;
     const painter = new GridPainter(
       elements.grids,
       view,
-      terminalCellFont(live.current.appearance),
+      cellFontOf(appearance),
     );
     this.#painter = painter;
     this.scroll = new HistoryScroll(

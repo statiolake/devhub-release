@@ -64,19 +64,25 @@ function withHost() {
 }
 
 /** An Agent on the host, one of its terminals, and a program there. */
-const AGENT = tellCaller(`ssh:box\tw-box\t${THERE}`, machineOfHost("box"));
-const TERMINAL = tellCaller(
-	machineOfHost("box\tw-box\tnone"),
-	machineOfHost("box"),
-);
-const PROGRAM = tellCaller(undefined, machineOfHost("box"));
+const AGENT = tellCaller({
+	origin: `ssh:box\tw-box\t${THERE}`,
+	machine: machineOfHost("box"),
+});
+const TERMINAL = tellCaller({
+	origin: machineOfHost("box\tw-box\tnone"),
+	machine: machineOfHost("box"),
+});
+const PROGRAM = tellCaller({
+	origin: undefined,
+	machine: machineOfHost("box"),
+});
 
 /** A gate before `%1`, waiting on somebody outside. */
 function waitingGate(ports: ReturnType<typeof setup>["ports"]) {
 	return ports.service.gates.newGate({
 		conditions: [{ kind: "external", what: "the release" }],
 		by: { kind: "party", name: "upstream maintainer" },
-		expectMs: 5 * 3_600_000,
+		expect: { kind: "within", ms: 5 * 3_600_000 },
 		before: [taskRef(taskId(1))],
 	});
 }
@@ -173,7 +179,10 @@ describe("what an ssh host asks past itself", () => {
 	});
 
 	it("this machine's own callers are never asked", async () => {
-		const here = tellCaller(`local\tw1\t${HERE}`, THIS_MACHINE);
+		const here = tellCaller({
+			origin: `local\tw1\t${HERE}`,
+			machine: THIS_MACHINE,
+		});
 		expect(await asked(["agent", "stop", THERE], here)).toEqual([]);
 	});
 
@@ -243,7 +252,10 @@ describe("what an ssh host asks past itself", () => {
 				ports.clock.now(),
 			);
 			const gate = waitingGate(ports);
-			const reporter = tellCaller(`local\tw1\t${HERE}`, THIS_MACHINE);
+			const reporter = tellCaller({
+				origin: `local\tw1\t${HERE}`,
+				machine: THIS_MACHINE,
+			});
 			await viaSocket(
 				service,
 				[

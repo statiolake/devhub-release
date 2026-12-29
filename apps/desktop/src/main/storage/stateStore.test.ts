@@ -30,6 +30,7 @@ import {
 	emptied,
 	populatedModel,
 	stateFromSnapshot,
+	freshDocument,
 } from "../../model/state.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 
@@ -373,10 +374,7 @@ describe("what was closed, across a restart", () => {
 	it("loads a file written before it existed as nothing closed", async () => {
 		const directory = makeScratchDir("state");
 		const path = join(directory, "state.json");
-		const document = JSON.parse(JSON.stringify(freshState())) as Record<
-			string,
-			unknown
-		>;
+		const document = freshDocument();
 		delete document["recently_closed"];
 		await writeFile(path, JSON.stringify(document), { mode: 0o600 });
 		const load = await new JsonStateStore(path).loadState();
@@ -405,10 +403,7 @@ describe("what was closed, across a restart", () => {
 			applySnapshot(load.state, populatedModel().snapshot()).removed_worktrees,
 		).toEqual(state.removed_worktrees);
 
-		const document = JSON.parse(JSON.stringify(freshState())) as Record<
-			string,
-			unknown
-		>;
+		const document = freshDocument();
 		delete document["removed_worktrees"];
 		await writeFile(path, JSON.stringify(document), { mode: 0o600 });
 		const before = await new JsonStateStore(path).loadState();
@@ -549,10 +544,7 @@ describe("what was closed, across a restart", () => {
 	it("leaves out an entry that does not read rather than refusing the file", async () => {
 		const directory = makeScratchDir("state");
 		const path = join(directory, "state.json");
-		const document = JSON.parse(JSON.stringify(freshState())) as Record<
-			string,
-			unknown
-		>;
+		const document = freshDocument();
 		document["recently_closed"] = [
 			{ kind: "agent", closed_at: "yesterday", place: closedAgent.place },
 			{ kind: "folder", closed_at: 1, place: closedAgent.place },
@@ -567,9 +559,9 @@ describe("what was closed, across a restart", () => {
 		expect(load.metadata.origin).toBe("primary");
 		expect(load.state.recently_closed).toEqual([closedAgent]);
 		expect(load.metadata.mended?.mends.map((one) => one.what)).toEqual([
-			"最近閉じたものの 1 件",
-			"最近閉じたものの 1 件",
-			"最近閉じたものの 1 件",
+			"最近閉じた項目の 1 件",
+			"最近閉じた項目の 1 件",
+			"最近閉じた項目の 1 件",
 		]);
 		removeScratchDir(directory);
 	});

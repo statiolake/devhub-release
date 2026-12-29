@@ -8,16 +8,15 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { drawnAt } from "../cssZoom.testKit";
 import { Divider } from "./Divider";
+import { pressAt } from "../pointer.testKit.js";
 
 beforeAll(() => {
   // jsdom has no pointer capture; a divider only asks for it.
   Element.prototype.setPointerCapture = vi.fn();
-  Element.prototype.releasePointerCapture = vi.fn();
-  Element.prototype.hasPointerCapture = vi.fn(() => false);
 });
 afterEach(cleanup);
 
@@ -39,14 +38,7 @@ function drawn(axis: "row" | "column" = "row") {
     handle,
     view,
     press: (more: PointerEventInit = {}) =>
-      fireEvent.pointerDown(handle, {
-        button: 0,
-        buttons: 1,
-        pointerId: 1,
-        clientX: 500,
-        clientY: 40,
-        ...more,
-      }),
+      pressAt(handle, 500, 40, { buttons: 1, ...more }),
     /** The rest of the drag, wherever in the window it is heard. */
     at: (type: string, more: PointerEventInit = {}) => {
       act(() => {

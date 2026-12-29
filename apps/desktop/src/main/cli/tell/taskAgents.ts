@@ -10,23 +10,28 @@ import type { TellPorts } from "./ports.js";
 import { taskMark, type TaskId } from "../../../model/orchestrationIds.js";
 import type { TellCall } from "./call.js";
 import type { Task } from "../../../model/tasks.js";
+import { agentNow } from "../../../model/taskAgents.js";
 import type { AgentOfTask } from "../../../model/taskPresence.js";
 import { Refusal } from "../../../model/refusal.js";
 
 type Ports = Pick<TellPorts, "orchestrator">;
 
-/** The agents `task` holds that `name` names (`named`). */
+/** The agents `task` holds that `name` names (`named`), else the one that had the id before a resume (`agentNow`). */
 function heldAgents(
 	ports: Ports,
 	task: Task,
 	name: string,
 ): readonly AgentOfTask[] {
-	return named(
-		ports.orchestrator.members.agentsOf(task),
+	const held = ports.orchestrator.members.agentsOf(task);
+	const found = named(
+		held,
 		name,
 		(one) => one.id,
 		(one) => one.name === name,
 	);
+	if (found.length > 0) return found;
+	const now = agentNow([task], name);
+	return held.filter((one) => one.id === now);
 }
 
 /** An agent named as `escalation edit` takes it: one the task holds, else an open one. */

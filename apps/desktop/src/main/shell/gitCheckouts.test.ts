@@ -29,7 +29,7 @@ import {
 	worktreeForBranch,
 	readRepository,
 } from "./gitReadings.js";
-import { runGit, type GitCommand } from "./git.js";
+import { runGit, type GitCommand, gitIn } from "./git.js";
 import {
 	command,
 	parent,
@@ -49,8 +49,7 @@ const PULL_REQUEST = { kind: "pull", number: 130 } as const;
 describe("the worktree for a branch", () => {
 	it("is a sibling of the repository, named for the repository and the Issue", async () => {
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			ISSUE_128,
 			"feature/128-tidy",
 		);
@@ -60,8 +59,7 @@ describe("the worktree for a branch", () => {
 
 	it("is the folder the caller names, exactly, whatever the branch or the Issue says (--worktree-name)", async () => {
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			ISSUE_128,
 			"feature/128-tidy",
 			{ folderName: "chosen" },
@@ -70,17 +68,27 @@ describe("the worktree for a branch", () => {
 		await expect(stat(join(parent, "widget_128"))).rejects.toThrow();
 		// The branch already in another folder: refused, naming where it is.
 		await expect(
-			ensureWorktree(command, repository, ISSUE_128, "feature/128-tidy", {
-				folderName: "other",
-			}),
+			ensureWorktree(
+				gitIn(command, repository),
+				ISSUE_128,
+				"feature/128-tidy",
+				{
+					folderName: "other",
+				},
+			),
 		).rejects.toThrow(
 			/feature\/128-tidy is checked out in the worktree .*chosen, not in .*other\. Pass --worktree-name chosen/u,
 		);
 		// The folder taken by another branch: refused, never another name.
 		await expect(
-			ensureWorktree(command, repository, ISSUE_128, "feature/128-else", {
-				folderName: "chosen",
-			}),
+			ensureWorktree(
+				gitIn(command, repository),
+				ISSUE_128,
+				"feature/128-else",
+				{
+					folderName: "chosen",
+				},
+			),
 		).rejects.toThrow(
 			/chosen はすでに .* ではなく feature\/128-tidy のワークツリー/u,
 		);
@@ -88,33 +96,36 @@ describe("the worktree for a branch", () => {
 
 	it("says it was made for the orchestrator's side only where it was, and never of one found", async () => {
 		const theirs = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			ISSUE_128,
 			"feature/128-tidy",
 		);
-		expect(await madeForOrchestrator(command, repository, theirs)).toBe(false);
+		expect(await madeForOrchestrator(gitIn(command, repository), theirs)).toBe(
+			false,
+		);
 		// Asked for by the orchestrator's side now: still the person's.
 		const found = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			ISSUE_128,
 			"feature/128-tidy",
 			{ forOrchestrator: true },
 		);
 		expect(found).toBe(theirs);
-		expect(await madeForOrchestrator(command, repository, theirs)).toBe(false);
+		expect(await madeForOrchestrator(gitIn(command, repository), theirs)).toBe(
+			false,
+		);
 		const made = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			ISSUE_128,
 			"feature/128-other",
 			{ folderName: "widget_other", forOrchestrator: true },
 		);
-		expect(await madeForOrchestrator(command, repository, made)).toBe(true);
-		expect(await madeForOrchestrator(command, repository, repository)).toBe(
-			false,
+		expect(await madeForOrchestrator(gitIn(command, repository), made)).toBe(
+			true,
 		);
+		expect(
+			await madeForOrchestrator(gitIn(command, repository), repository),
+		).toBe(false);
 	});
 
 	it("links to its repository by a relative path when this git can", async () => {
@@ -122,8 +133,7 @@ describe("the worktree for a branch", () => {
 		// and the repository side by side read it (`worktreeMount.ts`); an
 		// older git gets the plain command, and the absolute link it always had.
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			ISSUE_128,
 			"feature/128-tidy",
 		);
@@ -157,8 +167,7 @@ describe("the worktree for a branch", () => {
 		);
 
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			ISSUE_128,
 			"feature/128-wip",
 		);
@@ -172,23 +181,33 @@ describe("the worktree for a branch", () => {
 		// asked for is another. Opening that folder would put the agent on the
 		// wrong branch while claiming the right one; which to keep is the
 		// person's call, so the refusal names the branch the folder holds.
-		await ensureWorktree(command, repository, ISSUE_128, "feature/128-wip");
+		await ensureWorktree(
+			gitIn(command, repository),
+			ISSUE_128,
+			"feature/128-wip",
+		);
 		await expect(
-			ensureWorktree(command, repository, ISSUE_128, "feature/128-short-name"),
+			ensureWorktree(
+				gitIn(command, repository),
+				ISSUE_128,
+				"feature/128-short-name",
+			),
 		).rejects.toThrow(
 			/widget_128 はすでに feature\/128-short-name ではなく feature\/128-wip のワークツリーです/u,
 		);
 		// And nothing was made on the way.
 		expect(
-			await worktreeForBranch(command, repository, "feature/128-short-name"),
+			await worktreeForBranch(
+				gitIn(command, repository),
+				"feature/128-short-name",
+			),
 		).toBeUndefined();
 	});
 
 	it("checks out a branch that already exists rather than forking a new one", async () => {
 		await runGit(command, ["branch", "release"], { cwd: repository });
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			ISSUE_128,
 			"release",
 		);
@@ -204,18 +223,33 @@ describe("the worktree for a branch", () => {
 
 	it("switches to the worktree a branch already has", async () => {
 		const first = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			ISSUE_128,
 			"feature/128-tidy",
 		);
 		const again = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			ISSUE_128,
 			"feature/128-tidy",
 		);
 		expect(again).toBe(first);
+	});
+
+	it("is made again where its folder was deleted by hand, and not where its disk is away", async () => {
+		const made = () =>
+			ensureWorktree(gitIn(command, repository), ISSUE_128, "feature/128-tidy");
+		const path = await made();
+		await rm(path, { recursive: true });
+		expect(await made()).toBe(path);
+		expect(await readFile(join(path, ".git"), "utf8")).toContain("gitdir:");
+		const away = join(parent, "disk", "tree");
+		await runGit(command, ["worktree", "add", "-b", "away", away], {
+			cwd: repository,
+		});
+		await rm(join(parent, "disk"), { recursive: true });
+		expect(
+			await ensureWorktree(gitIn(command, repository), ISSUE_128, "away"),
+		).toBe(away);
 	});
 
 	it("finds the same place when asked from inside another worktree", async () => {
@@ -223,14 +257,12 @@ describe("the worktree for a branch", () => {
 		// current one would nest, and where a branch lives would depend on where
 		// the person happened to be standing.
 		const first = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			ISSUE_128,
 			"feature/128-tidy",
 		);
 		const second = await ensureWorktree(
-			command,
-			first,
+			gitIn(command, first),
 			{ kind: "issue", number: 9 },
 			"fix/9-crash",
 		);
@@ -255,8 +287,7 @@ describe("the worktree for a branch", () => {
 		await runGit(command, ["commit", "-m", "side"], { cwd: repository });
 
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			ISSUE_128,
 			"feature/128-tidy",
 		);
@@ -270,8 +301,7 @@ describe("the worktree for a branch", () => {
 
 	it("starts from the branch checked out when there is no remote at all", async () => {
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			ISSUE_128,
 			"feature/9-solo",
 		);
@@ -294,7 +324,7 @@ describe("the worktree for a branch", () => {
 			},
 		);
 		await expect(
-			ensureWorktree(command, repository, ISSUE_128, "feature/128-tidy"),
+			ensureWorktree(gitIn(command, repository), ISSUE_128, "feature/128-tidy"),
 		).rejects.toThrow(/最新の変更を取得できませんでした/u);
 	});
 
@@ -314,8 +344,7 @@ describe("the worktree for a branch", () => {
 		await rm(origin, { recursive: true, force: true });
 
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			ISSUE_128,
 			"feature/128-tidy",
 			{
@@ -331,13 +360,13 @@ describe("the worktree for a branch", () => {
 		const occupied = join(parent, "widget_128");
 		await mkdir(occupied);
 		await expect(
-			ensureWorktree(command, repository, ISSUE_128, "feature/128-tidy"),
+			ensureWorktree(gitIn(command, repository), ISSUE_128, "feature/128-tidy"),
 		).rejects.toBeInstanceOf(NamedFailure);
 	});
 
 	it("refuses a branch name that is only whitespace", async () => {
 		await expect(
-			ensureWorktree(command, repository, ISSUE_128, "   "),
+			ensureWorktree(gitIn(command, repository), ISSUE_128, "   "),
 		).rejects.toThrow(/ブランチ名を入力してください/u);
 	});
 });
@@ -345,8 +374,7 @@ describe("the worktree for a branch", () => {
 describe("a branch for work with no Issue yet", () => {
 	it("is started where it is nowhere, in a folder named for the branch", async () => {
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			{ kind: "branch", create: true },
 			"investigate-api-500s",
 		);
@@ -365,8 +393,7 @@ describe("a branch for work with no Issue yet", () => {
 			cwd: repository,
 		});
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			{ kind: "branch", create: true },
 			"investigate-login",
 		);
@@ -376,8 +403,7 @@ describe("a branch for work with no Issue yet", () => {
 	it("is refused, when only picked, if it is nowhere", async () => {
 		await expect(
 			ensureWorktree(
-				command,
-				repository,
+				gitIn(command, repository),
 				{ kind: "branch" },
 				"investigate-gone",
 			),
@@ -396,8 +422,7 @@ describe("a branch that already exists somewhere", () => {
 		});
 
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			PULL_REQUEST,
 			"alice/fix-the-crash",
 		);
@@ -422,8 +447,7 @@ describe("a branch that already exists somewhere", () => {
 		await originWith("feature/128-short-name");
 
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			PULL_REQUEST,
 			"feature/128-short-name",
 		);
@@ -444,13 +468,12 @@ describe("a branch that already exists somewhere", () => {
 		});
 		await runGit(command, ["fetch", "alice"], { cwd: repository });
 
-		expect(await findBranch(command, repository, "patch-1")).toEqual({
+		expect(await findBranch(gitIn(command, repository), "patch-1")).toEqual({
 			kind: "remote",
 			ref: "refs/remotes/alice/patch-1",
 		});
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			PULL_REQUEST,
 			"patch-1",
 		);
@@ -475,16 +498,16 @@ describe("a branch that already exists somewhere", () => {
 			cwd: repository,
 		});
 
-		await fetchBranchFrom(command, repository, "alice", name);
+		await fetchBranchFrom(gitIn(command, repository), "alice", name);
 
 		expect(existsSync(ran)).toBe(false);
-		expect(await findBranch(command, repository, name)).toEqual({
+		expect(await findBranch(gitIn(command, repository), name)).toEqual({
 			kind: "remote",
 			ref: `refs/remotes/alice/${name}`,
 		});
 		for (const open of [
-			() => ensureWorktree(command, repository, PULL_REQUEST, name),
-			() => switchRootBranch(command, repository, PULL_REQUEST, name),
+			() => ensureWorktree(gitIn(command, repository), PULL_REQUEST, name),
+			() => switchRootBranch(gitIn(command, repository), PULL_REQUEST, name),
 		])
 			await expect(open()).rejects.toThrow(/- で始まり/u);
 	});
@@ -494,9 +517,11 @@ describe("a branch that already exists somewhere", () => {
 		// `origin`: the branch exists on GitHub and not here, and DevHub says so
 		// rather than inventing an empty branch under the same name.
 		await originWith("release");
-		expect(await findBranch(command, repository, "patch-1")).toBeUndefined();
+		expect(
+			await findBranch(gitIn(command, repository), "patch-1"),
+		).toBeUndefined();
 		await expect(
-			ensureWorktree(command, repository, PULL_REQUEST, "patch-1"),
+			ensureWorktree(gitIn(command, repository), PULL_REQUEST, "patch-1"),
 		).rejects.toThrow(/このマシンにも、このクローンのどのリモートにも/u);
 	});
 
@@ -504,20 +529,19 @@ describe("a branch that already exists somewhere", () => {
 		// git gives one branch one worktree and refuses a second. The person is
 		// offered the folder the work is already in, which is this answer.
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			ISSUE_128,
 			"feature/128-tidy",
 		);
 		expect(
-			await worktreeForBranch(command, repository, "feature/128-tidy"),
+			await worktreeForBranch(gitIn(command, repository), "feature/128-tidy"),
 		).toBe(path);
 		// The repository root counts as a checkout like any other.
-		expect(await worktreeForBranch(command, repository, "main")).toBe(
+		expect(await worktreeForBranch(gitIn(command, repository), "main")).toBe(
 			repository,
 		);
 		expect(
-			await worktreeForBranch(command, repository, "never-made"),
+			await worktreeForBranch(gitIn(command, repository), "never-made"),
 		).toBeUndefined();
 	});
 
@@ -528,10 +552,10 @@ describe("a branch that already exists somewhere", () => {
 			{ cwd: repository },
 		);
 		expect(
-			await remoteForRepository(command, repository, "alice", "widget"),
+			await remoteForRepository(gitIn(command, repository), "alice", "widget"),
 		).toBe("alice");
 		expect(
-			await remoteForRepository(command, repository, "bob", "widget"),
+			await remoteForRepository(gitIn(command, repository), "bob", "widget"),
 		).toBeUndefined();
 	});
 });
@@ -556,6 +580,18 @@ describe("a clone of an empty repository", () => {
 		await runGit(command, ["clone", "--", origin, empty], { cwd: parent });
 	});
 
+	it("is asked of the checkout a folder is in, a worktree beside one that has commits", async () => {
+		const beside = join(parent, "beside");
+		await runGit(command, ["worktree", "add", "--detach", beside], {
+			cwd: repository,
+		});
+		await runGit(command, ["checkout", "--orphan", "fresh"], { cwd: beside });
+		const inside = join(beside, "packages");
+		await mkdir(inside);
+		expect((await readRepository(command, inside))?.unborn).toBe(true);
+		expect((await readRepository(command, repository))?.unborn).toBe(false);
+	});
+
 	it("is read as a repository, with the branch that has no commits yet", async () => {
 		const facts = await readRepository(command, empty);
 		expect(facts).toBeDefined();
@@ -574,7 +610,7 @@ describe("a clone of an empty repository", () => {
 		// thing the person asked for, so the sentence is written where the
 		// reason is known — and it says what would fix it.
 		await expect(
-			ensureWorktree(command, empty, ISSUE_128, "feature/1-start"),
+			ensureWorktree(gitIn(command, empty), ISSUE_128, "feature/1-start"),
 		).rejects.toThrow(/まだコミットが(ない|ありません)/u);
 	});
 
@@ -610,8 +646,7 @@ describe("an Issue's branch that exists nowhere", () => {
 	it("is made in a worktree from a `master` default branch", async () => {
 		await masterOrigin();
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			{ kind: "issue", number: 3 },
 			"feature/3-wip",
 		);
@@ -640,8 +675,7 @@ describe("a default branch that moved from master to main on the remote", () => 
 	it("starts the Issue's branch from origin/main, not the dangling origin/master", async () => {
 		await movedToMain();
 		const path = await ensureWorktree(
-			command,
-			repository,
+			gitIn(command, repository),
 			{ kind: "issue", number: 3 },
 			"feature/3-wip",
 		);
@@ -664,15 +698,31 @@ describe("a merged pull request whose head was deleted (master-only repo)", () =
 		await masterOrigin();
 		const merged = { kind: "pull", number: 3 } as const;
 		await expect(
-			ensureWorktree(command, repository, merged, "claude/gone"),
+			ensureWorktree(gitIn(command, repository), merged, "claude/gone"),
 		).rejects.toThrow(/このマシンにも、このクローンのどのリモートにも/u);
 		await expect(
-			switchRootBranch(command, repository, merged, "claude/gone"),
+			switchRootBranch(gitIn(command, repository), merged, "claude/gone"),
 		).rejects.toThrow(/このマシンにも、このクローンのどのリモートにも/u);
 	});
 });
 
 describe("a branch in the root checkout", () => {
+	it("is not switched to over commits no branch has", async () => {
+		await runGit(command, ["switch", "--detach"], { cwd: repository });
+		await runGit(command, ["commit", "--allow-empty", "-m", "loose"], {
+			cwd: repository,
+		});
+		const head = () =>
+			runGit(command, ["rev-parse", "HEAD"], { cwd: repository });
+		const before = await head();
+		await expect(
+			switchRootBranch(gitIn(command, repository), ISSUE_128, "main"),
+		).rejects.toMatchObject({
+			wire: { summary: expect.stringContaining("branch <ブランチ名>") },
+		});
+		expect(await head()).toBe(before);
+	});
+
 	it("is made from the default branch and switched to, without tracking it", async () => {
 		await masterOrigin();
 		await runGit(command, ["checkout", "-b", "side"], { cwd: repository });
@@ -681,8 +731,7 @@ describe("a branch in the root checkout", () => {
 		await runGit(command, ["commit", "-m", "side"], { cwd: repository });
 
 		const path = await switchRootBranch(
-			command,
-			repository,
+			gitIn(command, repository),
 			{ kind: "issue", number: 3 },
 			"feature/3-wip",
 		);
@@ -708,7 +757,11 @@ describe("a branch in the root checkout", () => {
 
 	it("switches to a branch that already exists", async () => {
 		await runGit(command, ["branch", "feature/128-tidy"], { cwd: repository });
-		await switchRootBranch(command, repository, ISSUE_128, "feature/128-tidy");
+		await switchRootBranch(
+			gitIn(command, repository),
+			ISSUE_128,
+			"feature/128-tidy",
+		);
 		const head = await runGit(command, ["branch", "--show-current"], {
 			cwd: repository,
 		});
@@ -718,8 +771,12 @@ describe("a branch in the root checkout", () => {
 	it("refuses a root with uncommitted changes rather than carry them over", async () => {
 		await writeFile(join(repository, "README"), "changed\n");
 		await expect(
-			switchRootBranch(command, repository, ISSUE_128, "feature/128-wip"),
-		).rejects.toThrow(/コミットされていない変更があります/u);
+			switchRootBranch(
+				gitIn(command, repository),
+				ISSUE_128,
+				"feature/128-wip",
+			),
+		).rejects.toThrow(/コミットしていない変更があります/u);
 		const head = await runGit(command, ["branch", "--show-current"], {
 			cwd: repository,
 		});
@@ -727,9 +784,17 @@ describe("a branch in the root checkout", () => {
 	});
 
 	it("refuses a branch another worktree already has", async () => {
-		await ensureWorktree(command, repository, ISSUE_128, "feature/128-wip");
+		await ensureWorktree(
+			gitIn(command, repository),
+			ISSUE_128,
+			"feature/128-wip",
+		);
 		await expect(
-			switchRootBranch(command, repository, ISSUE_128, "feature/128-wip"),
+			switchRootBranch(
+				gitIn(command, repository),
+				ISSUE_128,
+				"feature/128-wip",
+			),
 		).rejects.toThrow(/はすでに .* にチェックアウトされています/u);
 	});
 });
@@ -787,8 +852,7 @@ describe("an assignment's fetch: once, first", () => {
 		await masterOrigin();
 		const git = await recordingGit();
 		const made = await prepareIssueCheckout(
-			git.command,
-			repository,
+			gitIn(git.command, repository),
 			ISSUE_128,
 			"feature/128-wip",
 		);
@@ -812,8 +876,7 @@ describe("an assignment's fetch: once, first", () => {
 		});
 		const git = await recordingGit();
 		await prepareIssueCheckout(
-			git.command,
-			repository,
+			gitIn(git.command, repository),
 			PULL_REQUEST,
 			"patch-1",
 		);
@@ -828,8 +891,7 @@ describe("an assignment's fetch: once, first", () => {
 		await masterOrigin();
 		const git = await recordingGit();
 		await prepareIssueCheckout(
-			git.command,
-			repository,
+			gitIn(git.command, repository),
 			ISSUE_128,
 			"feature/128-wip",
 			{ inRoot: true },
@@ -844,10 +906,11 @@ describe("an assignment's fetch: once, first", () => {
 	it("does not fetch again when the flow already did", async () => {
 		await masterOrigin();
 		const git = await recordingGit();
-		expect(await fetchOriginFirst(git.command, repository)).toBe("fetched");
+		expect(await fetchOriginFirst(gitIn(git.command, repository))).toBe(
+			"fetched",
+		);
 		await prepareIssueCheckout(
-			git.command,
-			repository,
+			gitIn(git.command, repository),
 			ISSUE_128,
 			"feature/128-wip",
 			{ origin: "fetched" },
@@ -859,8 +922,7 @@ describe("an assignment's fetch: once, first", () => {
 		await masterOrigin();
 		const git = await recordingGit(true);
 		const failed = await prepareIssueCheckout(
-			git.command,
-			repository,
+			gitIn(git.command, repository),
 			ISSUE_128,
 			"feature/128-wip",
 		).then(
@@ -884,8 +946,7 @@ describe("an assignment's fetch: once, first", () => {
 		await masterOrigin();
 		const git = await recordingGit(true);
 		const made = await prepareIssueCheckout(
-			git.command,
-			repository,
+			gitIn(git.command, repository),
 			ISSUE_128,
 			"feature/128-wip",
 			{ allowStaleBase: true },

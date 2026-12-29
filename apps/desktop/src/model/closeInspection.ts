@@ -7,7 +7,7 @@ import type { Sent } from "./sent.js";
 import type { DiagnosticCode } from "./close.js";
 import { DomainErrorCode, invalid } from "./domainError.js";
 import type { WorkspaceId } from "./ids.js";
-import { closingInterruptsNothing, interruptsNothing } from "./agent.js";
+import { closingInterruptsNothing } from "./agent.js";
 import {
   agentStops,
   type CloseEnd,
@@ -19,13 +19,14 @@ import {
   closeHeading,
 } from "./closing.js";
 import { closeWhy } from "./closeFailureWords.js";
-import { NO_NAME } from "./editorSession.js";
+import { NO_NAME, UNSAVED, UNSAVED_FILES } from "./editorSession.js";
 import type {
   WorktreeDisposition,
   ConfirmationOutcomePurpose,
 } from "./intents.js";
 import type { ClosingAgent } from "./ongoingWork.js";
 import { type Reason } from "./refusal.js";
+import { countedWords } from "./amounts.js";
 
 const GONE_FOR_GOOD = "消すと元に戻せません";
 
@@ -87,11 +88,8 @@ export function agentsInspection(
       .map((agent) => ({
         label: agent.label,
         shown:
-          agentStops({
-            status: agent.status,
-            interruptsNothing: interruptsNothing(agent),
-            ongoing: { ...agent.reading, draftEnds: agent.draftEnds },
-          })?.shown ?? "",
+          agentStops(agent, { ...agent.reading, draftEnds: agent.draftEnds })
+            ?.shown ?? "",
       })),
   );
 }
@@ -129,18 +127,31 @@ export function unknownResource(
  * clean.
  */
 export type UnsavedEditorsInspection =
-  | { readonly kind: "clean" }
-  | { readonly kind: "unsaved"; readonly tabs: readonly string[] }
-  | {
-      readonly kind: "unknown";
-      readonly diagnostic: DiagnosticCode;
-      readonly reason?: Reason;
-    };
+  | Extract<ResourceInspection, { kind: "clean" | "unknown" }>
+  | { readonly kind: "unsaved"; readonly tabs: readonly string[] };
 
 export function unsavedEditors(
   tabs: readonly string[],
 ): UnsavedEditorsInspection {
   return tabs.length === 0 ? { kind: "clean" } : { kind: "unsaved", tabs };
+}
+
+/**
+ * The names of `tabs`, unsaved now, whose loss whoever closed the Workspace
+ * was not told of (`told`); told that they could not be read, none is.
+ */
+export function unsavedBeyondTold(
+  tabs: readonly string[],
+  told: UnsavedEditorsInspection,
+): readonly string[] {
+  switch (told.kind) {
+    case "unknown":
+      return [];
+    case "clean":
+      return tabs;
+    case "unsaved":
+      return tabs.filter((name) => !told.tabs.includes(name));
+  }
 }
 
 /** Resource counts collected before a Workspace close confirmation. */
@@ -171,13 +182,12 @@ export const CLEAN_INSPECTION: CloseInspectionInputs = {
   idle: { agents: 0, terminals: 0 },
 };
 
-/** What a worktree's commits no branch has are called, wherever they are said. */
+/** What a worktree's files changed, added or untracked are called in a sentence, wherever they are said. */
+export const UNCOMMITTED = "コミットしていない変更";
+/** And its branch's commits its upstream has not. */
+export const UNPUSHED = "push していないコミット";
+/** And its commits no branch has. */
 export const LOOSE_COMMITS = "どのブランチにもないコミット";
-
-/** So many of `what`. */
-export function countedWords(what: string, count: number): string {
-  return `${what} ${String(count)} 件`;
-}
 
 /** What cannot be told of a resource: the category's words, then the reason's own. */
 function unknownText({
@@ -221,7 +231,7 @@ export function inspectionLines({
     unsavedEditors:
       unsavedEditors.kind === "unsaved"
         ? unsavedLines(unsavedEditors.tabs)
-        : resourceLines("未保存のファイル", unsavedEditors),
+        : resourceLines(UNSAVED_FILES, unsavedEditors),
     looseCommits: resourceLines(LOOSE_COMMITS, looseCommits),
   };
 }
@@ -249,7 +259,7 @@ function savable(
   if (worktree !== "keep")
     return {
       unsaved: "unsavable",
-      says: "未保存の変更は、保存しても、ワークツリーのフォルダと一緒に消えます。残すには、キャンセルして、保存してコミットしてから閉じてください。",
+      says: `${UNSAVED}は、保存しても、ワークツリーのフォルダと一緒に消えます。残すには、キャンセルして、保存してコミットしてから閉じてください。`,
     };
   return unsaved.tabs.includes(NO_NAME)
     ? { unsaved: "unsavable", says: namelessWords(NO_NAME) }
@@ -295,10 +305,10 @@ export function closesOfInspection(
     besides: [
       ...(idle.agents === 0
         ? []
-        : [`待機中のエージェント ${String(idle.agents)} 件`]),
+        : [countedWords("待機中のエージェント", idle.agents)]),
       ...(idle.terminals === 0
         ? []
-        : [`何も実行していないターミナル ${String(idle.terminals)} 件`]),
+        : [countedWords("何も実行していないターミナル", idle.terminals)]),
     ],
     agents,
     says: `${looseCommitsSay(looseCommits)}${unsaved.says ?? ""}`,
@@ -350,10 +360,6 @@ export function confirmationHeading(
 }
 
 /** How many there are of what a close would end. */
-export function busyCount(
-  resource:
-    | Extract<ResourceInspection, { kind: "busy" }>
-    | { readonly kind: "clean" | "unknown" | "not_checked" },
-): number {
+export function busyCount(resource: ResourceInspection): number {
   return resource.kind === "busy" ? resource.count : 0;
 }

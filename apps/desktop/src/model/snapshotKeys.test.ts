@@ -6,8 +6,6 @@ import { SECRETS_PAGE, type DevhubRef } from "./secretRef.js";
 import { AppModel } from "./appModel.js";
 import { AgentProfile } from "./agentProfile.js";
 import { agentProfileId } from "./ids.js";
-import { Workspace } from "./workspace.js";
-import { workspaceLocation } from "./location.js";
 import { applySnapshot, hydrateModel } from "./stateProjection.js";
 import {
   freshState,
@@ -39,6 +37,7 @@ import {
   stateFromSnapshot,
 } from "./state.testKit.js";
 import { THIS_MACHINE } from "./machineId.js";
+import { localWorkspace } from "./workspaces.testKit.js";
 
 describe("an Agent whose launch snapshot gives a key as plain text", () => {
   const KEY = "sk-test-start";
@@ -388,12 +387,7 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
     // The person closes the Workspace: the next save has neither.
     const without = applySnapshot(
       state,
-      new AppModel(
-        new Workspace(
-          WS_B,
-          workspaceLocation({ kind: "local", path: "/dev/b" }),
-        ),
-      ).snapshot(),
+      new AppModel(localWorkspace("/dev/b", WS_B)).snapshot(),
     );
     expect(droppedHeldAgents(state, without)).toEqual([AG_B]);
     expect(droppedHeldAgents(state, state)).toEqual([]);

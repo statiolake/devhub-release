@@ -1,3 +1,4 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import {
 	usageOver,
 	type CliLimits,
@@ -27,16 +28,14 @@ export interface EventLogView
 /** How many of DevHub's own lines are kept. */
 const NOTES_MAX = 20;
 
-export interface ModeSwitchPorts {
+export interface ModeSwitchPorts
+	extends Pick<OrchestratorLoop, "now" | "publish" | "observe"> {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log" | "settings">;
 	readonly mode: OrchestratorModeControl;
 	readonly network: NetworkWatch;
 	/** What each change of the mode sets off. */
 	readonly apply: (changes: readonly ModeChange[]) => void;
-	readonly now: () => number;
-	readonly publish: () => void;
-	readonly observe: () => void;
 }
 
 /**

@@ -9,6 +9,7 @@
  * them.
  */
 
+import { IconButton } from "../shell/components/IconButton";
 import { AgentsFrame } from "../shell/agents/AgentsFrame";
 import { agentById, workspaceOfAgent } from "../ipc/snapshotReading";
 import { PhoneSheets } from "./PhoneSheets";
@@ -213,12 +214,7 @@ function Bar({
   return (
     <header className="web-bar">
       {parent === undefined ? null : (
-        <button
-          type="button"
-          className="mac-icon-button"
-          aria-label="戻る"
-          onClick={() => router.up()}
-        >
+        <IconButton label="戻る" onPress={() => router.up()}>
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -230,7 +226,7 @@ function Bar({
           >
             <path d="M15 5l-7 7 7 7" />
           </svg>
-        </button>
+        </IconButton>
       )}
       <div className="web-heading">
         <h1>{title}</h1>

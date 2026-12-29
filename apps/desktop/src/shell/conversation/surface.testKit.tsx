@@ -1,4 +1,5 @@
 import { anAgentId } from "../../model/ids.testKit";
+import type { Unread } from "../useReading";
 import { Markdown } from "./Markdown";
 import { ConversationActionsProvider } from "./ConversationContext";
 /**
@@ -10,18 +11,15 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { vi } from "vitest";
 import type { Transcript } from "../../model/conversation";
-import { draftIn, draftKey, type DraftPart } from "../../model/draft";
+import { draftIn, type DraftPart } from "../../model/draft";
 import { TYPING_QUIET_MS } from "../../model/quiet";
 import { topLevelElements } from "./chunkElements";
 import type { ConversationActions } from "./ConversationContext";
 import { quietBridge } from "../bridge.testKit";
 import { installFindKeys } from "../find/finds";
 import { NO_ISSUE_PLACE, type IssuePlace } from "./issueLinks";
-import {
-  ConversationSurface,
-  type NotStarted,
-  type Unread,
-} from "./ConversationSurface";
+import { ConversationSurface, type NotStarted } from "./ConversationSurface";
+import { fakeOf } from "../../model/fake.testKit";
 
 // The find commands' keys, as a page main does not see has them.
 installFindKeys(document);
@@ -60,6 +58,7 @@ export function fakeActions(overrides: Partial<FakeActions> = {}): FakeActions {
     writeClipboardRich: vi.fn(async (content) => void (await content)),
     saveSlidesPdf: vi.fn(() => Promise.resolve(undefined)),
     saveSlideImages: vi.fn(() => Promise.resolve([])),
+    readWebPicture: vi.fn(() => Promise.reject(new Error("no web here"))),
     // A menu that is dismissed, unless a test says what is chosen.
     showContextMenu: vi.fn(() => Promise.resolve(undefined)),
     openLink: vi.fn(() => Promise.resolve()),
@@ -96,7 +95,7 @@ export function fakeActions(overrides: Partial<FakeActions> = {}): FakeActions {
     draft: (part?: DraftPart) => {
       const of = part === undefined ? [] : ([part] as const);
       return {
-        key: draftKey(draftIn(anAgentId("A1"), part)),
+        of: draftIn(anAgentId("A1"), part),
         get: () => calls.keptDraft(part!),
         begin: (field, words) => calls.beginDraft(field, words, ...of),
         save: (words) => calls.saveDraft(words, ...of),
@@ -261,13 +260,18 @@ export function paneWidth(width: number) {
     constructor(private readonly callback: ResizeObserverCallback) {}
     observe(target: Element) {
       this.callback(
-        [{ target, contentRect: { width } } as unknown as ResizeObserverEntry],
-        this as unknown as ResizeObserver,
+        [
+          fakeOf<ResizeObserverEntry>("ResizeObserverEntry", {
+            target,
+            contentRect: new DOMRect(0, 0, width, 0),
+          }),
+        ],
+        this,
       );
     }
     unobserve() {}
     disconnect() {}
-  } as unknown as typeof ResizeObserver;
+  };
 }
 
 export function drawMarkdown(source: string) {
@@ -277,3 +281,10 @@ export function drawMarkdown(source: string) {
     </ConversationActionsProvider>,
   );
 }
+
+/** The box the person writes to the Agent in, its pane shown or not. */
+export const composerField = () =>
+  screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "エージェントへのメッセージ",
+    hidden: true,
+  });

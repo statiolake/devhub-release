@@ -14,7 +14,7 @@
 
 import { clamp } from "../../model/clamp";
 import { sameList } from "../../model/sameList";
-import { parseKeys } from "../core/keys";
+import { isCountKey, parseKeys } from "../core/keys";
 import type { Key } from "../core/types";
 
 /** The keys that do one thing, and what the help calls it. */
@@ -37,45 +37,54 @@ export function actOf<Act extends string>(
   )?.act;
 }
 
+/** Whether what is typed so far begins a longer key of `rows` (`gg`). */
+export function begins(rows: readonly KeyRow[], typed: readonly Key[]) {
+  return rows.some((row) =>
+    row.keys.some((keys) => {
+      const whole = parseKeys(keys);
+      return (
+        whole.length > typed.length &&
+        sameList(whole.slice(0, typed.length), typed)
+      );
+    }),
+  );
+}
+
+/** Rows of one label are one line of the help (`helpOf`). */
+const MOVE = "移動";
+const OPEN_OR_RUN = "行を開閉・実行";
+
 export const MOVE_KEYS = [
-  { act: "down", keys: ["j", "<Down>"], label: "移動" },
-  { act: "up", keys: ["k", "<Up>"], label: "移動" },
-  { act: "first", keys: ["gg"], label: "移動" },
-  { act: "last", keys: ["G"], label: "移動" },
-  { act: "halfDown", keys: ["<C-d>"], label: "移動" },
-  { act: "halfUp", keys: ["<C-u>"], label: "移動" },
+  { act: "down", keys: ["j", "<Down>"], label: MOVE },
+  { act: "up", keys: ["k", "<Up>"], label: MOVE },
+  { act: "first", keys: ["gg"], label: MOVE },
+  { act: "last", keys: ["G"], label: MOVE },
+  { act: "halfDown", keys: ["<C-d>"], label: MOVE },
+  { act: "halfUp", keys: ["<C-u>"], label: MOVE },
 ] as const satisfies readonly KeyRow[];
 
 export const FOLD_KEYS = [
-  { act: "activate", keys: ["<CR>", "o"], label: "行を開閉・実行" },
-  { act: "toggle", keys: ["za"], label: "行を開閉・実行" },
-  { act: "open", keys: ["l", "<Right>"], label: "行を開閉・実行" },
-  { act: "close", keys: ["h", "<Left>"], label: "行を開閉・実行" },
+  { act: "activate", keys: ["<CR>", "o"], label: OPEN_OR_RUN },
+  { act: "toggle", keys: ["za"], label: OPEN_OR_RUN },
+  { act: "open", keys: ["l", "<Right>"], label: OPEN_OR_RUN },
+  { act: "close", keys: ["h", "<Left>"], label: OPEN_OR_RUN },
 ] as const satisfies readonly KeyRow[];
 
-/** The first keys of the ones above that are longer than one (`gg`, `za`). */
-const BEGINNINGS = new Set(
-  [...MOVE_KEYS, ...FOLD_KEYS].flatMap((row) =>
-    row.keys.flatMap((keys: string) => {
-      const typed = parseKeys(keys);
-      return typed.length > 1 ? [typed[0]] : [];
-    }),
-  ),
-);
+/** What was typed toward a longer key: a count, and the keys after it. */
+export interface TypedKeys {
+  readonly count: string;
+  readonly pending: readonly Key[];
+}
 
 /**
  * What `key` makes of the count typed so far, or `undefined`: it is no digit
  * of one, or belongs to the longer key begun after it.
  */
 export function countTyped(
-  {
-    count,
-    pending,
-  }: { readonly count: string; readonly pending: readonly Key[] },
+  { count, pending }: TypedKeys,
   key: Key,
 ): string | undefined {
-  return pending.length === 0 &&
-    (/^[1-9]$/u.test(key) || (key === "0" && count !== ""))
+  return pending.length === 0 && isCountKey(key, count !== "")
     ? count + key
     : undefined;
 }
@@ -86,7 +95,7 @@ export function countOf(count: string): number | undefined {
 
 /** Whether what is typed so far begins a longer one of these keys (`gg`, `za`). */
 export function beginsRowKey(typed: readonly Key[]): boolean {
-  return typed.length === 1 && BEGINNINGS.has(typed[0]);
+  return typed.length > 0 && begins([...MOVE_KEYS, ...FOLD_KEYS], typed);
 }
 
 /** The rows, the cursor's among them (-1: none has it), and what half a page of them is. */
@@ -114,7 +123,7 @@ export function rowMove(
     length === 0 ? BEEP : { kind: "to", to: clamp(row, 0, last) };
   const down = (by: number) => (at < last ? to(at + by) : BEEP);
   const up = (by: number) => (at > 0 ? to(at - by) : BEEP);
-  const page = Math.max(1, count ?? halfPage);
+  const page = count ?? halfPage;
   const scrolled = (move: RowMove, by: number): RowMove =>
     move.kind === "to" ? { ...move, by } : move;
   switch (actOf<(typeof MOVE_KEYS)[number]["act"]>(MOVE_KEYS, keys)) {
@@ -206,5 +215,5 @@ export function focusKept(
 ): string | undefined {
   if (focus !== undefined && now.includes(focus)) return focus;
   const stood = focus === undefined ? -1 : before.indexOf(focus);
-  return now[Math.max(0, Math.min(stood, now.length - 1))];
+  return now[clamp(stood, 0, Math.max(0, now.length - 1))];
 }

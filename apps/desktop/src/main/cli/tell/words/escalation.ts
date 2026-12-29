@@ -12,6 +12,7 @@ import type {
 	EscalationWire,
 } from "../../../../ipc/orchestratorBoard.js";
 import type { AttachmentFile } from "../../../orchestrator/attachments.js";
+import { originLine, raisedLine } from "./raised.js";
 
 /** How a draft is changed, until its raiser's turn ends. */
 export const editableUntilThen = (id: EscalationTold["id"]): string =>
@@ -35,13 +36,13 @@ function originWords(one: EscalationWire): string {
 		one.subject ?? one.kind,
 		one.step === undefined ? undefined : `step ${one.step}`,
 	].filter((part) => part !== undefined);
-	return `origin: ${one.origin} (${kind.join(" ")})`;
+	return originLine(one.origin, kind.join(" "));
 }
 
 /** An escalation, its question and its answer, as `escalation show` prints it. */
 export function escalationLines(one: EscalationTold): string[] {
 	return [
-		`${escalationRef(one.id)} ${one.title}  [${one.state}]`,
+		raisedLine(escalationRef(one.id), one.title, one.state),
 		originWords(one),
 		...(one.cause === undefined
 			? []
@@ -117,5 +118,5 @@ export function draftWords(
 			: "スクリーナーが読み、マスターにしか決められないものだけがマスターのボードに出ます (差し戻し、リーダーが決められるとされたものはリーダーに返ります)";
 	if (!byAgent)
 		return `タスクのメンバーが動いておらず、ほかのエスカレーションが出ていなければ、${next}。答えはリーダーに届き、リーダーが続きを決めます。`;
-	return `下書きです。あなたの番が終わると${next}。${editableUntilThen(id)}ほかの作業を続けてください (答えはリーダーに届きます)。`;
+	return `下書きです。あなたの番が終わると${next}。${editableUntilThen(id)}ほかの作業を続けてください (答えは${origin === "member" ? "あなたかリーダー" : "リーダー"}に届きます)。`;
 }

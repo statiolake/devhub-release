@@ -7,17 +7,26 @@
  * applies it to the pixel scroll of its own body (`scrolled`).
  */
 
+import { CLIPBOARD_WORDS } from "../../model/clipboardWords";
 import { fencedCode } from "../../model/markdownCode";
 import type { FloatSide } from "../core/languageFeatures";
 import type { Key } from "../core/types";
+import { MOVE_KEYS, actOf, begins, type KeyRow } from "./rowKeys";
 import { fencedBlocks } from "../../model/markdownCode";
 import type { LayoutRect, Size } from "../../model/geometry";
+import { clamp } from "../../model/clamp";
 import { ESCAPE_KEYS } from "../../model/vimKeys";
 
 /** One part of a float: prose as Markdown, or code in a language. */
 export type FloatPart =
   | { readonly kind: "markdown"; readonly text: string }
-  | { readonly kind: "code"; readonly language: string; readonly text: string };
+  | CodePart;
+
+export interface CodePart {
+  readonly kind: "code";
+  readonly language: string;
+  readonly text: string;
+}
 
 /**
  * A hover's Markdown as parts: a fenced code block is a code part (Monaco
@@ -94,12 +103,12 @@ export function floatText(parts: readonly FloatPart[]): string {
 
 // ---- keys ------------------------------------------------------------------------------
 
+/** What was typed toward a longer key (`g` of `gg`). */
 export interface FloatKeyState {
-  /** A `g` was typed and a second one would be `gg`. */
-  readonly pendingG: boolean;
+  readonly pending: readonly Key[];
 }
 
-export const FLOAT_KEYS_START: FloatKeyState = { pendingG: false };
+export const FLOAT_KEYS_START: FloatKeyState = { pending: [] };
 
 export type FloatAction =
   | {
@@ -116,70 +125,49 @@ export type FloatAction =
 
 const NONE: FloatAction = { kind: "none" };
 
-const line = (direction: 1 | -1): FloatAction => ({
-  kind: "scroll",
-  by: "line",
-  direction,
-});
-const half = (direction: 1 | -1): FloatAction => ({
-  kind: "scroll",
-  by: "half",
-  direction,
-});
-const page = (direction: 1 | -1): FloatAction => ({
-  kind: "scroll",
-  by: "page",
-  direction,
-});
+/** The keys that move in rows, and a float's own. */
+const FLOAT_KEYS = [
+  ...MOVE_KEYS,
+  { act: "pageDown", keys: ["<C-f>", "<PageDown>"], label: "ページ" },
+  { act: "pageUp", keys: ["<C-b>", "<PageUp>"], label: "ページ" },
+  { act: "copy", keys: ["y"], label: CLIPBOARD_WORDS.copy },
+  { act: "close", keys: ["q", ...ESCAPE_KEYS], label: "閉じる" },
+] as const satisfies readonly KeyRow[];
+
+const FLOAT_ACTS: Readonly<
+  Record<(typeof FLOAT_KEYS)[number]["act"], FloatAction>
+> = {
+  down: { kind: "scroll", by: "line", direction: 1 },
+  up: { kind: "scroll", by: "line", direction: -1 },
+  halfDown: { kind: "scroll", by: "half", direction: 1 },
+  halfUp: { kind: "scroll", by: "half", direction: -1 },
+  pageDown: { kind: "scroll", by: "page", direction: 1 },
+  pageUp: { kind: "scroll", by: "page", direction: -1 },
+  first: { kind: "scroll", to: "top" },
+  last: { kind: "scroll", to: "bottom" },
+  copy: { kind: "copy" },
+  close: { kind: "close" },
+};
 
 /**
- * One key of the focused float. `j k <C-d> <C-u> <C-f> <C-b> gg G` scroll
- * (and the arrows, `<PageDown>`, `<PageUp>`), `y` copies, `q` and the Editor's
- * escapes (`ESCAPE_KEYS`) close; any other key is the text's, a `g` typed before it too.
+ * One key of the focused float (`FLOAT_KEYS`). Any other key is the text's,
+ * what was typed toward a longer one before it too; an escape closes all
+ * the same.
  */
 export function floatKey(
   state: FloatKeyState,
   key: Key,
 ): { readonly state: FloatKeyState; readonly action: FloatAction } {
-  const to = (action: FloatAction) => ({ state: FLOAT_KEYS_START, action });
-  if (state.pendingG) {
-    return key === "g"
-      ? to({ kind: "scroll", to: "top" })
-      : ESCAPE_KEYS.includes(key)
-        ? to({ kind: "close" })
-        : to({ kind: "pass", keys: ["g", key] });
-  }
-  if (ESCAPE_KEYS.includes(key)) return to({ kind: "close" });
-  switch (key) {
-    case "g":
-      return { state: { pendingG: true }, action: NONE };
-    case "G":
-      return to({ kind: "scroll", to: "bottom" });
-    case "j":
-    case "<Down>":
-      return to(line(1));
-    case "k":
-    case "<Up>":
-      return to(line(-1));
-    case "<C-d>":
-      return to(half(1));
-    case "<C-u>":
-      return to(half(-1));
-    case "<C-f>":
-    case "<PageDown>":
-      return to(page(1));
-    case "<C-b>":
-    case "<PageUp>":
-      return to(page(-1));
-    case "y":
-      return to({ kind: "copy" });
-    case "q":
-      return to({ kind: "close" });
-  }
-  return to({ kind: "pass", keys: [key] });
+  const typed = ESCAPE_KEYS.includes(key) ? [key] : [...state.pending, key];
+  const act = actOf<keyof typeof FLOAT_ACTS>(FLOAT_KEYS, typed);
+  if (act !== undefined)
+    return { state: FLOAT_KEYS_START, action: FLOAT_ACTS[act] };
+  if (begins(FLOAT_KEYS, typed))
+    return { state: { pending: typed }, action: NONE };
+  return { state: FLOAT_KEYS_START, action: { kind: "pass", keys: typed } };
 }
 
-/** How far one `j` or `k` scrolls, in pixels (a line of the float's prose). */
+/** How far one `j` or `k` scrolls, in pixels: a line of the float's prose (`--leading`). */
 export const FLOAT_LINE = 20;
 
 /** The scroll position a scroll action leads to, kept inside the content. */
@@ -203,7 +191,7 @@ export function scrolled(
           : Math.max(FLOAT_LINE, at.viewport - FLOAT_LINE);
     top = at.top + action.direction * step;
   }
-  return Math.max(0, Math.min(last, top));
+  return clamp(top, 0, last);
 }
 
 // ---- placement -------------------------------------------------------------------------

@@ -8,6 +8,7 @@
 import type { ControlToPage } from "../../../ipc/terminalControl";
 import {
   NOTHING_FOUND,
+  NOTHING_SEARCHED,
   type FindOptions,
   type FindStatus,
 } from "../../../model/find";
@@ -22,8 +23,7 @@ export class TerminalFind implements FindEngine {
   readonly #scroll: HistoryScroll;
   readonly #hears: FindHears;
   readonly #ended: () => void;
-  #query = "";
-  #options: FindOptions = { caseSensitive: false, word: false };
+  #search = NOTHING_SEARCHED;
   #status: FindStatus = NOTHING_FOUND;
 
   constructor(
@@ -41,28 +41,22 @@ export class TerminalFind implements FindEngine {
   }
 
   setQuery(query: string, options: FindOptions): void {
-    this.#query = query;
-    this.#options = options;
+    this.#search = { query, ...options };
     this.#status = { ...NOTHING_FOUND, complete: query === "" };
-    this.#marks.find(query, options, this.#hears.shown);
+    this.#marks.find(this.#search, this.#hears.shown);
     this.#ask();
     this.#hears.changed();
   }
 
   /** A view is attached: it is asked for what is searched. */
   attached(): void {
-    if (this.#query !== "") this.#ask();
+    if (this.#search.query !== "") this.#ask();
   }
 
   #ask(): void {
     // By rows from here: the display on the screen's first.
     this.#scroll.toRow();
-    this.#port.send({
-      kind: "find",
-      query: this.#query,
-      caseSensitive: this.#options.caseSensitive,
-      word: this.#options.word,
-    });
+    this.#port.send({ kind: "find", ...this.#search });
   }
 
   step(delta: 1 | -1): void {
@@ -82,12 +76,7 @@ export class TerminalFind implements FindEngine {
   }
 
   dispose(): void {
-    this.#port.send({
-      kind: "find",
-      query: "",
-      caseSensitive: false,
-      word: false,
-    });
+    this.#port.send({ kind: "find", ...NOTHING_SEARCHED });
     this.#marks.findEnded();
     this.#ended();
   }

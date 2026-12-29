@@ -10,8 +10,6 @@
  * the Agents' conversations and the notices (`questions`).
  */
 
-import { type MachineId } from "../../model/machineId.js";
-import { machineOfHost } from "../../model/machineId.js";
 import { Listeners } from "../../model/listeners.js";
 import { cliBinaryPath } from "./appRoot.js";
 import { homedir } from "node:os";
@@ -22,7 +20,6 @@ import type { AppModel } from "../../model/appModel.js";
 import { secretReferencesOf, secretUsesOf } from "../../model/configSecrets.js";
 import type { Config } from "../../model/config.js";
 import { LOGINS_NAMESPACE } from "../../model/configTables/credentials.js";
-import type { AgentGrant } from "../../model/grants.js";
 import type { SnapshotKeysKept } from "../../model/snapshotKeys.js";
 import { failureText } from "../../model/failure.js";
 import type { Questions } from "../questions/questions.js";
@@ -35,7 +32,11 @@ import {
 import { SecretResolver } from "../secrets/resolver.js";
 import { OpSource } from "../secrets/sources/op.js";
 import { resolveExecutable } from "./runtimes.js";
-import { migrateSecrets, type MigrationReport } from "../secrets/migrate.js";
+import {
+	migrateSecrets,
+	type MigrationReport,
+	migrationWords,
+} from "../secrets/migrate.js";
 import {
 	Credentials,
 	type CredentialQuestion,
@@ -49,15 +50,10 @@ import { secretRef } from "../../model/secretRef.js";
 import { SecretDesk } from "../secrets/secretDesk.js";
 import { SecretUsed } from "../secrets/secretUsed.js";
 import { PassphraseBook } from "../secrets/ssh/passphrases.js";
-import {
-	chooseAgentDirectory,
-	SshSecrets,
-	ASK_AGAIN_LABEL,
-} from "../secrets/ssh/sshSecrets.js";
+import { chooseAgentDirectory, SshSecrets } from "../secrets/ssh/sshSecrets.js";
 import { OWN_SSH } from "../terminal/ownSsh.js";
 import { readPeer } from "../secrets/ssh/sshPeer.js";
 import { socketRoots } from "../secrets/ssh/socketRoots.js";
-import type { PtyInfo } from "../pty/ptyServer.js";
 import { AuditLog } from "../browser/audit.js";
 import { sweepSnapshotSecrets, type SnapshotKeySink } from "./snapshotKeys.js";
 import type { RunningSettings } from "./runningSettings.js";
@@ -65,10 +61,11 @@ import { grantToggleName } from "../../model/commands.js";
 import { openSettingsWindow, settingsWindow } from "./settingsWindow.js";
 import { openSettingsAction, type Notices, noticeAbout } from "./notices.js";
 import type { ChordEffects } from "./keyboard.js";
-import { migrationWords } from "../secrets/migrate.js";
 import { because } from "../../model/notice.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
-import { type AgentId } from "../../model/ids.js";
+import type { childEnvironment } from "./loginEnvironment.js";
+import type { BrowserAgents } from "../browser/browserAgents.js";
+import type { TerminalWiring } from "./terminalWiring.js";
 
 export interface SecretsWiringPorts {
 	/** Where DevHub's state is: `state.json`'s folder. */
@@ -83,7 +80,7 @@ export interface SecretsWiringPorts {
 	/** This run began from the last state saved (`LoadMetadata.setAside`). */
 	readonly stateWhole: boolean;
 	/** The environment programs start with, the login shell's. */
-	readonly launchEnvironment: () => Readonly<Record<string, string>>;
+	readonly launchEnvironment: typeof childEnvironment;
 	/** The model as it is when asked: the open Agents, by profile and by id. */
 	readonly model: () => AppModel;
 	readonly notices: Notices;
@@ -92,11 +89,9 @@ export interface SecretsWiringPorts {
 	/** It changed: those about a secret may have (`SecretsWiring.questions`). */
 	readonly questionsChanged: () => void;
 	/** What Agent `agentId` may do now; nothing before the browsers are there. */
-	readonly grants: (agentId: AgentId) => readonly AgentGrant[];
+	readonly grants: BrowserAgents["grants"];
 	/** The PTYs of this machine now. */
-	readonly localPtys: () => Promise<readonly PtyInfo[]>;
-	/** The person's press: `machine` is connected to again. */
-	readonly reachForPerson: (machine: MachineId) => void;
+	readonly localPtys: TerminalWiring["localPtys"];
 	readonly openLink: (url: string) => Promise<void>;
 }
 
@@ -337,7 +332,8 @@ export class SecretsWiring {
 					const place = this.#ports.model().agentPlace(agentId);
 					return (
 						place && {
-							name: place.agent.name,
+							agentId,
+							agentName: place.agent.name,
 							workspaceId: place.workspace.id,
 						}
 					);
@@ -392,29 +388,6 @@ export class SecretsWiring {
 						return kept;
 					},
 				},
-			});
-			// A question of DevHub's own ssh the person refused is not asked
-			// again by itself: said, with the button that asks again.
-			const secrets = this.#ssh;
-			secrets.onDeclined(() => {
-				this.#ports.notices.board.conditions(
-					"ssh-question-declined",
-					secrets.declined().map((host) => ({
-						key: `ssh-question-declined:${host}`,
-						level: "info" as const,
-						summary: `${host} への接続の問いを断りました`,
-						detail: `DevHub は ${host} への接続について、もう一度尋ねるまで何も尋ねません（接続は開けないままです）。「${ASK_AGAIN_LABEL}」を押すと、DevHub が接続し直し、そのときにまた尋ねます。`,
-						actions: [
-							{
-								label: ASK_AGAIN_LABEL,
-								run: () => {
-									secrets.askAgain(host);
-									this.#ports.reachForPerson(machineOfHost(host));
-								},
-							},
-						],
-					})),
-				);
 			});
 		}
 		return this.#ssh;
@@ -477,6 +450,7 @@ export class SecretsWiring {
 			// A key held back or one nothing reads: the module's words name
 			// commands and ids, so they are the technical detail.
 			this.#ports.notices.stands(source, text, {
+				kind: "snapshot-key",
 				summary:
 					"DevHub のシークレットストアに、今の設定では使われない API キーがあります。",
 				detail:

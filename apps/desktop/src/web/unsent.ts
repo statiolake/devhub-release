@@ -7,33 +7,20 @@
  * other field, a form's or a dialog's, is the page's alone.
  */
 
-import { draftsHere } from "../shell/draftBook";
+import { draftsHere, writtenKey } from "../shell/draftBook";
 import { picturesHere } from "../shell/draftPictures";
+import { holdsItsOwnWords } from "../shell/typesText";
 
 /** Each draft as DevHub has it, last given to the page or taken from it, by `draftKey`. */
 export const keptDrafts = new Map<string, string>();
-
-/** What takes words, but for the fields whose words are a draft (`data-draft`). */
-const OTHER_FIELDS = [
-  "textarea",
-  "input:not([type])",
-  'input[type="text"]',
-  'input[type="search"]',
-]
-  .map((field) => `${field}:not([data-draft])`)
-  .join(", ");
 
 export function holdsUnsentWords(page: Document): boolean {
   return (
     picturesHere.size > 0 ||
     draftsHere().some(
-      ([key, { words }]) =>
-        words.trim() !== "" && words !== (keptDrafts.get(key) ?? ""),
+      ({ at, words }) =>
+        words.trim() !== "" && words !== (keptDrafts.get(writtenKey(at)) ?? ""),
     ) ||
-    [
-      ...page.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(
-        OTHER_FIELDS,
-      ),
-    ].some((field) => field.value.trim() !== "")
+    [...page.querySelectorAll("textarea, input")].some(holdsItsOwnWords)
   );
 }

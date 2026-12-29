@@ -84,6 +84,19 @@ describe("the remembered passphrases", () => {
 		expect(values.size).toBe(1);
 	});
 
+	it("keep a value whose record is written while another change is on its way", async () => {
+		const { book, values } = setup();
+		const file = keyFile("id_a");
+		const key = openKeyFile(file, PASSPHRASE);
+		await book.keep(file, key, PASSPHRASE);
+		await Promise.all([
+			book.remove(passphraseRef(key.blob)),
+			book.keep(file, key, PASSPHRASE),
+		]);
+		expect(book.list().map((one) => one.ref.uri)).toEqual([...values.keys()]);
+		expect(values.size).toBe(1);
+	});
+
 	it("touch neither the file nor the store while which keys they are for cannot be read", async () => {
 		const { book, values } = setup();
 		const file = keyFile("id_a");

@@ -20,7 +20,7 @@
  * through `Cmd+Q X` — which main raises the sheet for itself — worked.
  */
 
-import { aWorkspaceId } from "../../model/ids.testKit";
+import { aWorkspaceId, anAgentId } from "../../model/ids.testKit";
 import { bareSnapshot } from "../snapshot.fixture";
 import "@testing-library/jest-dom/vitest";
 import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
@@ -33,22 +33,21 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  AgentProfilesWire,
-  AppAppearanceWire,
-  AppOutcomeWire,
-} from "../../ipc/appShell";
+import type { AgentProfilesWire, AppOutcomeWire } from "../../ipc/appShell";
 import type { SidebarBridge } from "../../ipc/contract";
 import { SidebarApp } from "./SidebarApp";
 import {
   agentRow,
   workspaceRow,
   scratchWorkspace,
+  anAppearance,
+  confirmationRequired,
+  rootedAt,
 } from "../../ipc/appShell.testKit";
 import { standing } from "../../ipc/standing";
 import { fakeOf } from "../../model/fake.testKit";
 
-const AGENT_ID = "5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d";
+const AGENT_ID = anAgentId("5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d");
 const WORKSPACE_ID = aWorkspaceId("63752e9f-c93d-4d49-87f0-70f352eea8b0");
 const CONFIRMATION_ID = "0d2f8f8e-1f37-4a1f-9b3d-1b0a5a5c6d7e";
 
@@ -60,9 +59,7 @@ const SNAPSHOT = bareSnapshot({
   workspaces: [
     scratchWorkspace(),
     workspaceRow(WORKSPACE_ID, "folderA", {
-      root: "/tmp/folderA",
-      displayRoot: "/tmp/folderA",
-      key: "/tmp/folderA",
+      ...rootedAt("/tmp/folderA"),
       groupKey: "/tmp/folderA",
       agents: [
         agentRow(AGENT_ID, WORKSPACE_ID, {
@@ -75,28 +72,19 @@ const SNAPSHOT = bareSnapshot({
   ],
 });
 
-const APPEARANCE = {
-  colorScheme: "light",
-  titleBar: "shown",
-  terminalFontFamily: "monospace",
-  terminalFontSize: 12,
-  terminalLineHeight: 1.2,
-  terminalMargin: 8,
-  terminalTheme: { background: "#fff", foreground: "#000" },
-} as unknown as AppAppearanceWire;
+const APPEARANCE = anAppearance();
 
-const PROFILES = {
+const PROFILES: AgentProfilesWire = {
   availability: "available",
   profiles: [],
-} as unknown as AgentProfilesWire;
+};
 
 /** What main answers a stop with while the Agent is doing something. */
-const CONFIRMATION_REQUIRED = {
-  kind: "confirmation_required",
-  confirmationId: CONFIRMATION_ID,
-  purpose: { kind: "agent_close", agentId: AGENT_ID, terminal: false },
-  snapshot: SNAPSHOT,
-} as unknown as AppOutcomeWire;
+const CONFIRMATION_REQUIRED = confirmationRequired(
+  CONFIRMATION_ID,
+  AGENT_ID,
+  SNAPSHOT,
+);
 
 function mount() {
   const openModal = vi.fn(async (_request: ModalRequest) => "modal-1");
@@ -146,7 +134,7 @@ describe("a row's Stop button, on an Agent that is doing something", () => {
       expect(openModal).toHaveBeenCalledWith({
         kind: "close-confirmation",
         confirmationId: CONFIRMATION_ID,
-        purpose: { kind: "agent_close", agentId: AGENT_ID, terminal: false },
+        purpose: { kind: "agent_close", agentId: AGENT_ID },
       });
     });
   });

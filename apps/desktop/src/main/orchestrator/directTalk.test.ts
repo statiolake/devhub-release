@@ -15,22 +15,20 @@ import {
 	WORKER,
 	OTHER,
 	world,
-	REC,
-	BODY,
+	aRaise,
+	taskWithMember,
+	toldTo,
+	closeIn,
+	aTurnOf,
 } from "./orchestratorWorld.testKit.js";
 
 describe("the person's words", () => {
-	it("an answer goes at once as their own words, not in the template, and counts as read", async () => {
+	it("an answer goes at once as their own words, not in the template", async () => {
 		const run = world({ prompt: "TEMPLATE {EVENT}" });
 		const task = run.service.tasks.newTask({ title: "移行" });
-		const one = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "本番DB",
-			markdown: BODY,
-		});
+		const one = run.service.escalations.raise(
+			aRaise(task.id, { title: "本番DB" }),
+		);
 		await run.service.answers.give(one.id, "月曜に");
 		// The answer is whole; the main leader carries it, so it gets the
 		// answer there, once: no copy besides;
@@ -41,7 +39,6 @@ describe("the person's words", () => {
 		]);
 		expect(run.store.escalation(one.id)?.leaderTold).toBeDefined();
 		expect(run.store.escalation(one.id)?.leaderCopy).toBeUndefined();
-		expect(run.read).toEqual([[ORCH, one.id]]);
 	});
 
 	it("an escalation touches no gate: the gate before its task stays, and the answer says nothing of gates", async () => {
@@ -52,14 +49,9 @@ describe("the person's words", () => {
 			by: { kind: "party", name: "human: Bob" },
 			before: [taskRef(task.id)],
 		});
-		const one = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "本番DB",
-			markdown: BODY,
-		});
+		const one = run.service.escalations.raise(
+			aRaise(task.id, { title: "本番DB" }),
+		);
 		expect(run.service.gates.all().map((gate) => gate.id)).toEqual([1]);
 		await run.service.answers.give(one.id, "月曜に");
 		expect(run.service.gates.all().map((gate) => gate.id)).toEqual([1]);
@@ -70,14 +62,7 @@ describe("the person's words", () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
 		// Shown before off (off pauses its screening, as every one's).
-		const one = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "q",
-			markdown: BODY,
-		});
+		const one = run.service.escalations.raise(aRaise(task.id, { title: "q" }));
 		await nextMoment();
 		run.service.observe();
 		await nextMoment();
@@ -93,16 +78,8 @@ describe("the person's words", () => {
 
 	it("are not told for a maintenance turn, or for an agent the orchestrator set going", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "q",
-			markdown: BODY,
-		});
+		const task = taskWithMember(run, { title: "移行" });
+		run.service.escalations.raise(aRaise(task.id, { title: "q" }));
 		run.service.directTalk.personSent(WORKER);
 		run.status(WORKER, "working", true);
 		run.status(WORKER, "idle");
@@ -137,19 +114,16 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 			true,
 		);
 		expect(run.service.directTalk.personSent(WORKER)).toBe(
-			directEnterMessage(),
+			directEnterMessage(task.id),
 		);
 		for (let i = 0; i < 3; i++) {
 			// Already on: nothing more goes before their words.
 			if (i > 0)
 				expect(run.service.directTalk.personSent(WORKER)).toBeUndefined();
-			run.status(WORKER, "working");
-			await nextMoment();
-			run.status(WORKER, "idle");
-			await nextMoment();
+			await aTurnOf(run, WORKER);
 		}
 		// Returned for the composer, not sent on its own.
-		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
+		expect(toldTo(run, WORKER)).toEqual([]);
 		expect(run.service.escalations.all()).toEqual([]);
 		expect(run.service.directTalk.isDirectTalk(WORKER)).toBe(true);
 		expect(run.service.board.wire().agentStates[WORKER]?.direct).toBe(true);
@@ -161,11 +135,10 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 
 	it("switched on from the banner, tells the agent; switched off, the member is told and the leader catches up by direct_talk", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		run.service.directTalk.setDirectTalk(WORKER, true);
-		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([
-			{ agent: WORKER, text: directEnterMessage() },
+		expect(toldTo(run, WORKER)).toEqual([
+			{ agent: WORKER, text: directEnterMessage(task.id) },
 		]);
 		expect(ruled(run)).toEqual([]);
 		run.to.length = 0;
@@ -174,10 +147,10 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 		expect(run.service.directTalk.isDirectTalk(WORKER)).toBe(false);
 		expect(talkOf(run, task.id)).toBeUndefined();
 		// The member is told by the loop (the task's instruction, DevHub's).
-		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([
+		expect(toldTo(run, WORKER)).toEqual([
 			{
 				agent: WORKER,
-				text: directLeaveMessage(),
+				text: directLeaveMessage(task.id),
 			},
 		]);
 		// The leader catches up by the notice `direct_talk`: a leader turn
@@ -205,8 +178,7 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 
 	it("holds back what DevHub sends the agent while on — no nag, no stalled, however long — and lets it go after; the person's own instruction goes at once", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		run.service.directTalk.setDirectTalk(WORKER, true);
 		run.to.length = 0;
 		// The person's words are no event: never held,
@@ -214,8 +186,7 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 		run.service.memberWords.instruct(task.id, "テストを足して");
 		await nextMoment();
 		expect(
-			run.to
-				.filter((one) => one.agent === WORKER)
+			toldTo(run, WORKER)
 				.map((one) => one.text)
 				.join("\n"),
 		).toContain("テストを足して");
@@ -227,14 +198,14 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 			run.service.observe();
 			await nextMoment();
 		}
-		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
+		expect(toldTo(run, WORKER)).toEqual([]);
 		expect(ruled(run)).toEqual([]);
 		// Off: messages reach it again, the loop's.
 		run.service.directTalk.setDirectTalk(WORKER, false);
 		await nextMoment();
-		const sent = run.to.filter((one) => one.agent === WORKER);
+		const sent = toldTo(run, WORKER);
 		expect(sent.map((one) => one.text).join("\n")).toContain(
-			directLeaveMessage(),
+			directLeaveMessage(task.id),
 		);
 	});
 
@@ -242,16 +213,8 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 		const run = world({
 			personSaid: "やっぱり staging だけで",
 		});
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const one = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation: REC,
-			taskId: task.id,
-			title: "q",
-			markdown: BODY,
-		});
+		const task = taskWithMember(run, { title: "移行" });
+		const one = run.service.escalations.raise(aRaise(task.id, { title: "q" }));
 		run.service.directTalk.personSent(WORKER);
 		run.status(WORKER, "working");
 		await nextMoment();
@@ -308,6 +271,16 @@ describe("an agent the person hands over from the window", () => {
 		// With no task to bind it to, the charter (6) has it make one.
 		expect(charterFor("fork", "devhub")).toContain("なければ task new");
 		expect(run.of("person.manage_agent")[0]?.fate).toBe("delivered");
+	});
+
+	it("says nothing of an agent closed while its last words were read", async () => {
+		const run = world({ personSaid: "直して" });
+		run.invariant.managed.add(WORKER);
+		const told = run.service.leaderTurns.handedOver(WORKER);
+		closeIn(run, WORKER);
+		await told;
+		expect(run.sent).toEqual([]);
+		expect(run.of("person.manage_agent")).toEqual([]);
 	});
 
 	it("says nothing about the orchestrator itself", async () => {

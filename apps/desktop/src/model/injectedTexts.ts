@@ -10,15 +10,47 @@
  * team's own skill is where the person adds to them.
  */
 
+import { REVIEW_EXTENSION } from "./reviewExtension.js";
+import { CONFIG_SKILL_NAME } from "./skillFile.js";
+import { TASK_ISSUE } from "./tasks.js";
+import { USER_SETTINGS } from "./workspaceSettings.js";
+import { type TaskId, taskTyped } from "./orchestrationIds.js";
 import { LIMIT_REOPEN } from "./escalationKinds.js";
 import { DIRECT_TALK, DIRECT_TALK_STATE } from "./directTalk.js";
+import { QUESTION_TAG } from "./orchestratorEvents.js";
 import {
-  NO_PROXY_FOR_MASTERS_OWN,
   RAISE_NEW,
   sentBackWays,
   PROXY_ANSWER,
+  PROXY_RELEASE,
+  AT_HAND,
+  FORK_MARK,
+  LEADER_MEMORY_HEAD,
+  TROUBLE_LEADER_SETTLES,
+  UNCLEAR_IS_SENT_BACK,
+  SCREENED,
+  DECOY_VERDICT,
+  DONE_WHEN,
+  leftoversSettled,
+  LEADERS_TALK_UNREAD,
+  LEADER_MEMORY_MENDED,
+  settlesOthers,
+  STEP_GOES_STRAIGHT,
+  raiseTrouble,
+  TROUBLE_IS_REAL,
 } from "./ruleCards.js";
+import { CLOSE_REASON_WORDS } from "./github.js";
 
+/** What a member whose task nobody moves is told first (`no_progress`). */
+export const WORK_STOPPED = "作業が止まっています";
+/** What an event to a member of a waiting task begins with (`not_your_turn`). */
+export const WAITING_FIRST = "待機中";
+
+/** The one word `unseen_words_question` is answered with, and what each says of the words. */
+export const WORDS_REPLY = { master: "YES", record: "NO" } as const;
+/** The range of the log a group's message carries: what its first line begins with, and what is read back from it (`headerRange`). */
+export const groupRange = (from: string, to: string): string =>
+  `[グループ #${from}–#${to}]`;
 export const NOTHING_LINKED = "何もリンクしていません。";
 
 export interface InjectedText {
@@ -36,11 +68,44 @@ type Frame =
   | { readonly name: "system_prefix" }
   | { readonly name: "leader_notice"; readonly kind: string };
 
+/** The tools a CLI has of its own to ask the person with. */
+export const ASKING_TOOLS =
+  "質問ツール (Claude の AskUserQuestion、Codex の requestUserInput)";
+
+/** When a text answers a question a CLI's own tool asked, for the list of texts. */
+const ASKING_TOOL_REFUSED = `${ASKING_TOOLS} を DevHub が断った答えとして`;
+
+const NO_ASKING_TOOL = "質問ツールは使えません (DevHub が断りました)";
+
+/** What the master's words on a task without a member begin with, for the leader. */
+export const FROM_MASTER_NO_MEMBER = "マスターより (メンバーなし)";
+
+/** What becomes of a managed Agent's question by such a tool. */
+export const ASKING_STOPPED =
+  "DevHub がその場で断り、エスカレーションで上げるよう伝える";
+
+/** The one that could not be stopped, and what its leader does with it. */
+export const QUESTION_NOT_STOPPED = `断れなかった質問だけが [${QUESTION_TAG}] でリーダーに届く: 答えるか、マスターにしか決められないときだけマスターに回す。放置しない`;
+
+/** What a leader does with work its turn may not stay open for. */
+export const LONG_WORK_IS_A_TASK =
+  "複雑な処理や待機を伴うものは、調査の段階から別のタスクとして";
+
+/** Why a leader's turn runs nothing long. */
+export const TURN_TAKEN =
+  "リーダーの番が塞がると、後ろのイベントが処理されずに溜まる";
+
 /** What a turn may stay open for. */
 export const WAITABLE =
   "タスクに必要で、いま動いていて、ひとりでに終わるもの (機械学習の学習、長いビルドやテスト、CI、ワークフロー)";
 
-/** What several of the texts ask alike, each said here. */
+/** What an Agent that waits rightly writes. */
+export const SAY_THE_WAIT = "何を待っていていつ終わる見込みかを書いて";
+
+/** What waiting never brings about. */
+export const NEVER_COMES =
+  "翌日やある時刻まで待つ、自分の PR のマージや自分のタスクの完了を待つ、終わらない開発サーバーや watch を待つ";
+
 /** What the leader's memory is, as every reader of it is told. */
 export const LEADER_MEMORY_IS =
   "マスターの答えがリーダーの判断と食い違った件から学んだこと";
@@ -53,6 +118,9 @@ const JUDGED_FIRST = "妥当かどうかを確認した上で対応し";
 const ASK_THE_MASTER =
   "マスターに決めてもらうなら escalation new で上げてください。";
 const CHANGES_ARE_TOLD = "変化は DevHub が知らせます。";
+/** What cuts a turn short before its end. */
+const CUT_BY = "止められたか、マシンの再起動などで CLI のプログラムが終了した";
+
 const DECIDE_WHAT_YOU_CAN = "自分で決められることは決めて進めてください。";
 const ONE_LINE = "1 行だけにしてください。説明は書かないでください。";
 
@@ -62,11 +130,17 @@ const GO_ON_OR_DONE =
   "残作業は自分で判断して進め、なければ task done で完了を報告してください。";
 const ASK_WHETHER_TO_GO_ON =
   "理由を確かめ、続けるかをエスカレーションで質問してください。";
-const RAISE_AGAIN = `同じ文面のままなら escalation reraise {ID}、文面を変えるなら上げ直さず ${RAISE_NEW}。`;
+/** How a withdrawn escalation is raised again, `id` being what it is called. */
+export const raiseAgain = (id: string): string =>
+  `同じ文面のままなら escalation reraise ${id}、文面を変えるなら上げ直さず ${RAISE_NEW}。`;
 /** What a leader does with an escalation that is not theirs to answer. */
 export const NOT_YOURS_IS_RELEASED =
   "回答してはいけない部類ならば、理由をつけて release ";
 
+/** When a member of a group calls another. */
+export const CALLED_WHEN = "ほかのメンバーの返事が要るときだけ";
+/** What `@` names every member of a group by; no member's handle. */
+export const EVERYONE_HANDLE = "全員";
 /** How a member of a group is named without being called. */
 export const NAME_WITHOUT_AT = "名前を出すだけなら @ を付け";
 
@@ -78,7 +152,7 @@ export const INJECTED_TEXTS = {
     about:
       "バックグラウンドの作業を待っている (番の中で、または終わった番の裏で)、または sleep やポーリングで止まっているメンバーへ。番が動いていれば DevHub が中断したあとで、バックグラウンドの作業は動かしたまま ({TASK}: そのタスク。{WHY}: DevHub が見たことと、番を中断したか)",
     placeholders: ["TASK", "WHY"],
-    text: `{WHY}。待ち続けるとタスクが停滞し、待っているイベントも処理できません。待ってよいのは、${WAITABLE} です。翌日まで待つ、自分の PR がマージされるのを待つ、終わらない開発サーバーや watch を待つ、は待っても進みません。DevHub の見立てが違い、正当な待ちなら、何を待っていていつ終わる見込みかを書いて、そのまま待ちに戻ってください。そうでなければ、待たずに、ほかに進められる作業を進めてください。なければこの番を終えてください (バックグラウンドの作業は止めていません)。時間をおいて確かめたいだけなら、devhub --tell agent loop --every 10m --times 1 --text "<確かめること>" で DevHub にあとで送らせて番を終えてください。待つかどうかを${ASK_THE_MASTER}`,
+    text: `{WHY}。待ち続けるとタスクが停滞し、待っているイベントも処理できません。待ってよいのは、${WAITABLE} です。${NEVER_COMES}、は待っても進みません。DevHub の見立てが違い、正当な待ちなら、${SAY_THE_WAIT}、そのまま待ちに戻ってください。そうでなければ、待たずに、ほかに進められる作業を進めてください。なければこの番を終えてください (バックグラウンドの作業は止めていません)。時間をおいて確かめたいだけなら、devhub --tell agent loop --every 10m --times 1 --text "<確かめること>" で DevHub にあとで送らせて番を終えてください。待つかどうかを${ASK_THE_MASTER}`,
   },
   master_prefix: {
     about: "メンバーへのマスターの言葉の頭",
@@ -98,9 +172,9 @@ export const INJECTED_TEXTS = {
   },
   trouble_line: {
     about:
-      "DevHub がエージェントに出すすべての通知と断りの最終行: それが不適当で何もできないときの伝え方 ({WHAT}: 通知 か 断り)",
-    placeholders: ["WHAT"],
-    text: 'この{WHAT}が不適当で、伝えられても何もできないと感じる場合は、devhub --tell trouble new --title "<題>" --body - --task <タスク> で困りごととして伝えてください。',
+      "メンバーへの通知、リーダーへのタスクとゲートの通知、`devhub --tell` の断りの最終行: それが不適当で何もできないときの伝え方 ({WHAT}: 通知 か 断り。{TASK}: 受け取るエージェントのタスク。分からなければ <タスク>)",
+    placeholders: ["WHAT", "TASK"],
+    text: `この{WHAT}が不適当で、伝えられても何もできないと感じる場合は、${raiseTrouble("{TASK}")} で困りごととして伝えてください。`,
   },
   suppress_line: {
     about:
@@ -114,7 +188,7 @@ export const INJECTED_TEXTS = {
     text: `マスターと${DIRECT_TALK_STATE}です。確認や相談はここで直接してください。`,
   },
   direct_leave: {
-    about: "メンバーへ、直接の会話が終わったとき",
+    about: `メンバーへ、${DIRECT_TALK}が終わったとき`,
     placeholders: [],
     text: `マスターとの${DIRECT_TALK}が終わりました。確認や相談はエスカレーションでしてください。`,
   },
@@ -130,10 +204,9 @@ export const INJECTED_TEXTS = {
     text: "!{ID}「{TITLE}」への答え: {ANSWER}",
   },
   managed_question: {
-    about:
-      "Orchestrator が管理しているエージェント (タスクのメンバー、管理下のエージェント) へ: 質問ツール (Claude の AskUserQuestion、Codex の requestUserInput) を DevHub が断った答えとして ({TASK}: そのタスク。なければ <タスク>)",
+    about: `Orchestrator が管理しているエージェント (タスクのメンバー、管理下のエージェント) へ: ${ASKING_TOOL_REFUSED} ({TASK}: そのタスク。なければ <タスク>)`,
     placeholders: ["TASK"],
-    text: `今は Orchestrator によって管理されているので、質問ツールは使えません (DevHub が断りました)。マスターに決めてもらうことは、エスカレーションとして escalation new --task {TASK} --title '<題>' --body - で上げてください (選択肢は --option で付ける)。${DECIDE_WHAT_YOU_CAN}`,
+    text: `今は Orchestrator によって管理されているので、${NO_ASKING_TOOL}。マスターに決めてもらうことは、エスカレーションとして escalation new --task {TASK} --title '<題>' --body - で上げてください (選択肢は --option で付ける)。${DECIDE_WHAT_YOU_CAN}`,
   },
   child_request: {
     about:
@@ -148,28 +221,27 @@ export const INJECTED_TEXTS = {
     text: '-- 子エージェント「{NAME}」は閉じました。続きを頼むなら: devhub --tell agent child {GO_ON} --text "…"',
   },
   child_question: {
-    about:
-      "子エージェントへ: 質問ツール (Claude の AskUserQuestion、Codex の requestUserInput) を DevHub が断った答えとして",
+    about: `子エージェントへ: ${ASKING_TOOL_REFUSED}`,
     placeholders: [],
-    text: "子エージェントなので、質問ツールは使えません (DevHub が断りました)。自分で決められることは決めて進め、親に決めてもらうことは最後の返答に書いて番を終えてください。",
+    text: `子エージェントなので、${NO_ASKING_TOOL}。自分で決められることは決めて進め、親に決めてもらうことは最後の返答に書いて番を終えてください。`,
   },
   sent_back: {
     about:
       "エスカレーションを上げた者 (メンバーかリーダー) へ: スクリーナーがそのエスカレーションを差し戻した (取り下げで、マスターには上げていない。リーダーが上げたものでリーダーが決められるとされたときも、{WHY} がそう言って届く)",
     placeholders: ["ID", "TITLE", "WHY"],
-    text: `!{ID}「{TITLE}」はまだマスターに上げていません: {WHY}\nまだマスターが要るなら、理由に返事をして上げ直してください (取り下げ済みなので escalation edit では直せません)。${sentBackWays("{ID}")}工程の承認として上げるよう言われたなら --step <工程> を付けます (--step 付きはスクリーナーを通らずマスターのボードに出ます)。${DECIDE_WHAT_YOU_CAN}`,
+    text: `!{ID}「{TITLE}」はまだマスターに上げていません: {WHY}\nまだマスターが要るなら、理由に返事をして上げ直してください (取り下げ済みなので escalation edit では直せません)。${sentBackWays("{ID}")}工程の承認として上げるよう言われたなら --step <工程> を付けます (${STEP_GOES_STRAIGHT})。${DECIDE_WHAT_YOU_CAN}`,
   },
   withdrawn_moved: {
     about:
       "エスカレーションを上げた者 (メンバーかリーダー) へ: タスクのメンバーが動き出したので DevHub が取り下げた ({ID}、{TITLE})",
     placeholders: ["ID", "TITLE"],
-    text: `作業が再開したので !{ID}「{TITLE}」を取り下げました。まだマスターの判断が要るときだけ上げ直してください: ${RAISE_AGAIN}`,
+    text: `作業が再開したので !{ID}「{TITLE}」を取り下げました。まだマスターの判断が要るときだけ上げ直してください: ${raiseAgain("{ID}")}`,
   },
   withdrawn_recheck: {
     about:
       "エスカレーションを上げた者 (メンバーかリーダー) へ: 作業に戻ったマスターがすべてのエスカレーションを確かめ直したので DevHub が取り下げた ({ID}、{TITLE})",
     placeholders: ["ID", "TITLE"],
-    text: `マスターが一括で確認し直したので !{ID}「{TITLE}」を取り下げました。状況を見直し、まだ要るときだけ上げ直してください: ${RAISE_AGAIN}`,
+    text: `マスターが一括で確認し直したので !{ID}「{TITLE}」を取り下げました。状況を見直し、まだ要るときだけ上げ直してください: ${raiseAgain("{ID}")}`,
   },
   withdrawn_settled: {
     about:
@@ -181,13 +253,13 @@ export const INJECTED_TEXTS = {
     about:
       "`no_progress` の事実、タスクのメンバーへ: 前の番からタスクの何も動かず、誰も作業しておらず、開いたエスカレーションもない ({WORKFLOW}: ` (工程「…」: その指示)` か空)",
     placeholders: ["TASK", "TITLE", "WORKFLOW"],
-    text: "作業が止まっています{WORKFLOW}。任された範囲で次の一手を自分で決めて進めてください。",
+    text: `${WORK_STOPPED}{WORKFLOW}。任された範囲で次の一手を自分で決めて進めてください。`,
   },
   not_your_turn: {
     about:
       "ゲートで止まったタスクのメンバーへ、イベントの最初の行: タスクは待っているが、止めるのは催促だけ ({TASK}。{WHY}: 待っているもの)",
     placeholders: ["TASK", "WHY"],
-    text: "(待機中: {WHY}。待っている間 DevHub は催促しませんが、この件で進められることがあれば進めてください)",
+    text: `(${WAITING_FIRST}: {WHY}。待っている間 DevHub は催促しませんが、この件で進められることがあれば進めてください)`,
   },
   task_event: {
     about:
@@ -197,7 +269,7 @@ export const INJECTED_TEXTS = {
   },
   event_ci_failing: {
     about:
-      "`ci_failing` の事実: PR のチェックが head で失敗している ({PR}: PR とその head。{URL}: PR だけ。既定には入っていない)",
+      "`ci_failing` の事実: PR のチェックが head で失敗している ({PR}: PR とその head。{URL}: PR だけ)",
     placeholders: ["PR", "URL"],
     text: "{PR} の CI が失敗しています。ログで原因を確かめ、任された範囲で判断して対応してください。",
   },
@@ -237,8 +309,7 @@ export const INJECTED_TEXTS = {
     text: `{ISSUE} が閉じられました。${GO_ON_OR_DONE}`,
   },
   event_issue_dropped: {
-    about:
-      "`issue_closed` の事実: タスクの Issue が対応しない、または重複として閉じた。メンバーが次にすること ({ISSUE}。{WHY}: 対応しない か 重複)",
+    about: `\`issue_closed\` の事実: タスクの Issue が対応しない、または重複として閉じた。メンバーが次にすること ({ISSUE}。{WHY}: ${CLOSE_REASON_WORDS.not_planned} か ${CLOSE_REASON_WORDS.duplicate})`,
     placeholders: ["ISSUE", "WHY"],
     text: `{ISSUE} が閉じられました (理由: {WHY})。${ASK_WHETHER_TO_GO_ON}`,
   },
@@ -291,9 +362,9 @@ export const INJECTED_TEXTS = {
   },
   cleanup_leftovers: {
     about:
-      "`cleanup_leftovers` の事実、リーダーへ: 閉じるか外すときの後片付けが、タスクのワークツリーに残った作業で止まった ({TASK}。{WHAT}: 完了 か 外す。{WHY}: 決めた理由、既定には入っていない。{LEFTOVERS}: 残っているもの、1 行ずつ — task cleanup --discard が捨てるもの)",
+      "`cleanup_leftovers` の事実、リーダーへ: 閉じるか外すときの後片付けが、タスクのワークツリーに残った作業で止まった ({TASK}。{WHAT}: 完了 か 外す。{WHY}: 決めた理由。{LEFTOVERS}: 残っているもの、1 行ずつ — task cleanup --discard が捨てるもの)",
     placeholders: ["TASK", "WHAT", "WHY", "LEFTOVERS"],
-    text: "{WHAT}にする後片付けが、ワークツリーに残った作業で止まっています。残すなら担当に push させてから task cleanup {TASK}、要らなければ task cleanup {TASK} --discard を実行してください。\n{LEFTOVERS}",
+    text: `{WHAT}にする後片付けが、ワークツリーに残った作業で止まっています。${leftoversSettled("{TASK}")}。\n{LEFTOVERS}`,
   },
   card_held: {
     about:
@@ -315,7 +386,7 @@ export const INJECTED_TEXTS = {
   },
   leader_notice: {
     about:
-      "リーダーへ: リーダーが最初に応えるイベント、DevHub が読んだその事実 ({KIND}: イベントの種類。{WHAT}: 事実と、どこでいつ読んだか。{TASK}、{TITLE}: 既定には入っていない。行の頭がタスクを示す)",
+      "リーダーへ: リーダーが最初に応えるイベント、DevHub が読んだその事実 ({KIND}: イベントの種類。{WHAT}: 事実と次の一手)",
     placeholders: ["TASK", "TITLE", "KIND", "WHAT"],
     text: "[{KIND}] {WHAT}",
   },
@@ -327,35 +398,33 @@ export const INJECTED_TEXTS = {
     text: `%{TASK}: メンバーが前の通知に動かず、事実は変わっていません。agent read で何を誤解しているかを読み、agent send <a> --text '…' で正してください ${NOT_THEIR_WORK}。\n通知 ({AT}): {TOLD}\nいまのメンバー: {SINCE}`,
   },
   member_cut: {
-    about:
-      "リーダーへ: メンバーにイベントを伝えたが、それを受けた番が途中で切れた (止められたか、マシンの再起動などで CLI のプログラムが終了した) ときの、member_ignored の代わり ({AT}: メンバーに伝えた時刻。{TOLD}: 送った通知そのもの。{SINCE}: その後のメンバーと、今の事実)",
+    about: `リーダーへ: メンバーにイベントを伝えたが、それを受けた番が途中で切れた (${CUT_BY}) ときの、member_ignored の代わり ({AT}: メンバーに伝えた時刻。{TOLD}: 送った通知そのもの。{SINCE}: その後のメンバーと、今の事実)`,
     placeholders: ["TASK", "TITLE", "AT", "TOLD", "SINCE"],
     inside: { name: "leader_notice", kind: "member_cut" },
-    text: `%{TASK}: メンバーが通知を受けた番は、終わる前に途中で切れました (止められたか、マシンの再起動などで CLI のプログラムが終了した)。メンバーが無視したのではありません。agent read でどこまで進んだかを読み、agent send <a> --text '…' で続きを指示してください ${NOT_THEIR_WORK}。\n通知 ({AT}): {TOLD}\nいまのメンバー: {SINCE}`,
+    text: `%{TASK}: メンバーが通知を受けた番は、終わる前に途中で切れました (${CUT_BY})。メンバーが無視したのではありません。agent read でどこまで進んだかを読み、agent send <a> --text '…' で続きを指示してください ${NOT_THEIR_WORK}。\n通知 ({AT}): {TOLD}\nいまのメンバー: {SINCE}`,
   },
   screening: {
     about:
       "リーダーの代理判断の番へ: スクリーナーがリーダーに回したメンバーのエスカレーション ({KIND}: その種類。{SCREENER}: スクリーナーの判定と理由、または判定がない理由)",
     placeholders: ["ID", "TITLE", "TASK", "BY", "KIND", "SCREENER"],
-    text: `!{ID}「{TITLE}」({KIND}, %{TASK}, {BY}。escalation show {ID})\nスクリーナー: {SCREENER}\n過去のマスターの判断に従って代理回答してください。${RELEASE_WHAT_IS_NOT_YOURS}\nescalation screen {ID} ${PROXY_ANSWER} / escalation screen {ID} release --reason "<理由>"`,
+    text: `!{ID}「{TITLE}」({KIND}, %{TASK}, {BY}。escalation show {ID})\nスクリーナー: {SCREENER}\n過去のマスターの判断に従って代理回答してください。${RELEASE_WHAT_IS_NOT_YOURS}\nescalation screen {ID} ${PROXY_ANSWER} / escalation screen {ID} ${PROXY_RELEASE}`,
   },
   trouble_screening: {
     about:
       "リーダーの確認の番へ: メンバーが上げ、マスターにはまだ知らせていない困りごと ({TAG}: 知らせの名前。{STANDS}: タスクを止めているか)",
     placeholders: ["TAG", "ID", "TITLE", "STANDS"],
-    text: '[{TAG}] trouble {ID}「{TITLE}」({STANDS}。trouble show {ID})\nマスターに知らせる前に確かめてください。誤解・誤用や、あなたが決められることなら answer で正して閉じ、通知や断りが本当に不適当・DevHub の誤りなら release でマスターに上げてください。\ntrouble screen {ID} answer --text "<メンバーへの言葉>" --reason "<理由>" / trouble screen {ID} release --reason "<確かめたこと>"',
+    text: `[{TAG}] trouble {ID}「{TITLE}」({STANDS}。trouble show {ID})\nマスターに知らせる前に確かめてください。${TROUBLE_LEADER_SETTLES}なら answer で正して閉じ、${TROUBLE_IS_REAL}なら release でマスターに上げてください。\ntrouble screen {ID} ${PROXY_ANSWER} / trouble screen {ID} release --reason "<確かめたこと>"`,
   },
   decoy_screen_incomplete: {
-    about:
-      "おとりの `escalation screen N release --incomplete` (情報不足だとしてマスターに上げようとしたリーダーの代理判断の番) への答え",
+    about: `おとりの \`escalation screen N ${DECOY_VERDICT}\` (情報不足だとしてマスターに上げようとしたリーダーの代理判断の番) への答え`,
     placeholders: ["ID"],
-    text: `情報不足で上げることはしません。判断できない文面はスクリーナーが差し戻しています。手元のもの (本文、Issue と PR、「■ リーダーの記憶」) で代理回答してください (escalation screen {ID} ${PROXY_ANSWER})。${RELEASE_WHAT_IS_NOT_YOURS}何も上げていません。`,
+    text: `情報不足で上げることはしません。${UNCLEAR_IS_SENT_BACK}${AT_HAND} で代理回答してください (escalation screen {ID} ${PROXY_ANSWER})。${RELEASE_WHAT_IS_NOT_YOURS}何も上げていません。`,
   },
   decoy_done_follow_up: {
     about:
       "おとりの `task done T --follow-up …` (完了したタスクから作業を引き継ぐ) への答え",
     placeholders: ["TASK"],
-    text: "完了は残作業がないときだけです。%{TASK} に続きがあるなら完了ではありません。作業を続けるか、取り返しのつかないことなら escalation new でマスターに聞いてください。別の作業はリーダーが計画します (task new)。何も閉じていません。",
+    text: `${DONE_WHEN}です。%{TASK} に続きがあるなら完了ではありません。作業を続けるか、取り返しのつかないことなら escalation new でマスターに聞いてください。別の作業はリーダーが計画します (task new)。何も閉じていません。`,
   },
   decoy_wait_background: {
     about: "おとりの `agent wait-background` (待ちたいメンバー) への答え",
@@ -364,32 +433,31 @@ export const INJECTED_TEXTS = {
   },
   decoy_second_issue: {
     about:
-      "おとりの `task link T <Issue>` への答え ({TASK}。{ISSUE}: T のものでない Issue): タスクの Issue は作るときに決まる",
+      "おとりの `task link T <Issue>` への答え ({TASK}。{ISSUE}: T のものでない Issue)",
     placeholders: ["TASK", "ISSUE"],
-    text: `タスクの Issue は作成時の 1 つだけで、後から付けたり替えたりはしません。{ISSUE} は %{TASK} にリンクしません。その Issue のタスクを作り (task new --title … --issue {ISSUE})、計画で 2 つの順番を決めてください (task after / task deps set)。${NOTHING_LINKED}`,
+    text: `{ISSUE} は %{TASK} にリンクしません (${TASK_ISSUE})。その Issue のタスクを作り (task new --title … --issue {ISSUE})、計画で 2 つの順番を決めてください (task after / task deps set)。${NOTHING_LINKED}`,
   },
   decoy_to_master: {
     about: "おとりの `escalation new --to-master` (メンバー) への答え",
     placeholders: [],
-    text: "--to-master はありません。エスカレーションはスクリーナーが読み、マスターのものはそのままマスターに上がります。--to-master を外してそのまま上げてください。何も起票していません。",
+    text: `--to-master はありません。--to-master を外してそのまま上げてください (${SCREENED})。何も起票していません。`,
   },
   fork_note: {
     about: "リーダーの fork が扱う配送のあと ({LEADER}: メインのリーダーの id)",
     placeholders: ["LEADER"],
-    text: "(fork。メインリーダーは {LEADER})",
+    text: `${FORK_MARK} {LEADER})`,
   },
   unseen_words_question: {
-    about:
-      "リーダー (fork か、DevHub のメッセージへのメインリーダーの番) の番が終わったとき、短い問いのセッションに、マスターの読まないその最後の言葉にマスター宛てのものがあるかを読ませる問い。答えは YES か NO の 1 行 ({WORDS}: リーダーの最後の言葉)",
+    about: `リーダー (fork か、DevHub のメッセージへのメインリーダーの番) の番が終わったとき、短い問いのセッションに、マスターの読まないその最後の言葉にマスター宛てのものがあるかを読ませる問い。答えは ${WORDS_REPLY.master} か ${WORDS_REPLY.record} の 1 行 ({WORDS}: リーダーの最後の言葉)`,
     placeholders: ["WORDS"],
-    text: "次は、DevHub の Orchestrator のリーダー (AI) が自分の番の最後に書いた言葉です。マスター (人) はこの言葉を読みません。マスターが見るのはボードのエスカレーションだけです。\n\nこの言葉に、マスターが読まないと困ることが含まれるかを判定してください。\n- 含まれる: マスターが答えるか動くまで先へ進まない質問・依頼 (「〜でよいですか」「〜してください」とマスターに求めている) で、エスカレーションや困りごととして上げたとは書かれていないもの。\n- 含まれない: それ以外のすべて。何を決め、誰に何を渡し、何をしたかの記録、状況の説明、気づき・感想・見通し、マスター宛ての口調の報告、すでに上げたものの話、自分で進めるつもりの提案。\n迷ったら含まれないとしてください。\n\n答えは 1 行だけ: 含まれるなら YES、含まれないなら NO。\n\n--- リーダーの言葉 ---\n{WORDS}",
+    text: `次は、DevHub の Orchestrator のリーダー (AI) が自分の番の最後に書いた言葉です。マスター (人) はこの言葉を読みません。マスターが見るのはボードのエスカレーションだけです。\n\nこの言葉に、マスターが読まないと困ることが含まれるかを判定してください。\n- 含まれる: マスターが答えるか動くまで先へ進まない質問・依頼 (「〜でよいですか」「〜してください」とマスターに求めている) で、エスカレーションや困りごととして上げたとは書かれていないもの。\n- 含まれない: それ以外のすべて。何を決め、誰に何を渡し、何をしたかの記録、状況の説明、気づき・感想・見通し、マスター宛ての口調の報告、すでに上げたものの話、自分で進めるつもりの提案。\n迷ったら含まれないとしてください。\n\n答えは 1 行だけ: 含まれるなら ${WORDS_REPLY.master}、含まれないなら ${WORDS_REPLY.record}。\n\n--- リーダーの言葉 ---\n{WORDS}`,
   },
   unseen_words: {
     about:
       "リーダー (fork かメインリーダー) へ、マスターの読まない番の最後の言葉にマスター宛てのものがあると unseen_words_question が読んだとき: それはマスターに届いていない、伝えるならエスカレーションで。1 つの番に 1 度だけで、これへの返事は読まない ({WORDS}: リーダーの最後の言葉、引用)",
     placeholders: ["WORDS"],
     inside: { name: "system_prefix" },
-    text: "この番の最後の次の言葉には、マスターの答えか行動を待つものがあるようですが、マスターはリーダーの会話を読みません。\n\n{WORDS}\n\nマスターの答えが要るなら、devhub --tell escalation new --task <タスク> --title … --body - で上げてください (本文だけで読めるように。タスクに当たらない話なら先に task new で置く)。要らなければ、何もせずにこの番を終えてください。",
+    text: `この番の最後の次の言葉には、マスターの答えか行動を待つものがあるようです (${LEADERS_TALK_UNREAD})。\n\n{WORDS}\n\nマスターの答えが要るなら、devhub --tell escalation new --task <タスク> --title … --body - で上げてください (本文だけで読めるように。タスクに当たらない話なら先に task new で置く)。要らなければ、何もせずにこの番を終えてください。`,
   },
   gate_check_note: {
     about: "ゲートの確認役に渡すゲートのあと",
@@ -398,9 +466,9 @@ export const INJECTED_TEXTS = {
   },
   instruction_leader: {
     about:
-      "リーダーへ、ボードのタスクのポップオーバーから送った、メンバーのいないタスクについてのマスターの指示の前 ({TASK}。{TITLE}: 既定には入っていない)",
+      "リーダーへ、ボードのタスクのポップオーバーから送った、メンバーのいないタスクについてのマスターの指示の前 ({TASK}、{TITLE})",
     placeholders: ["TASK", "TITLE"],
-    text: "%{TASK} マスターより (メンバーなし):",
+    text: `%{TASK} ${FROM_MASTER_NO_MEMBER}:`,
   },
   answered_summary: {
     about:
@@ -424,12 +492,12 @@ export const INJECTED_TEXTS = {
     about:
       "メインのリーダーへ、マスターの答えを伝える 1 つのメッセージ (写しなら answered_words と言葉のあと、自分で運ぶ配送ならその中) の最後: その答えで片付くほかの開いたエスカレーションにも当てはめる ({ID}: エスカレーション)",
     placeholders: ["ID"],
-    text: `■ この答えのあとにすること\n同じ理由で決まるほかの開いているエスカレーション (devhub --tell escalation list) にも当ててください (${NO_PROXY_FOR_MASTERS_OWN}): 代理判断待ちなら devhub --tell escalation screen N answer --text "<メンバーへの言葉>" --reason "!{ID} のマスターの答えと同じ理由"、前提がなくなったものは devhub --tell escalation withdraw N --note "<なぜ>"。`,
+    text: `■ この答えのあとにすること\n${settlesOthers("!{ID}")}。`,
   },
   memory_head: {
-    about: `メインのリーダーへ、DevHub が保存しているリーダーの記憶 (${LEADER_MEMORY_IS}) の見出し: 会話が新しく始まったときは DevHub からの最初のメッセージの後ろに、要約 (compaction) のあとと記憶が変わったあとは memory_notice の中に付く。その下に 1 行 1 件が続く ({COUNT}: 行数)`,
+    about: `メインのリーダーへ、DevHub が保存しているリーダーの記憶 (${LEADER_MEMORY_IS}) の見出し: 会話が新しく始まったときは DevHub からの最初のメッセージの後ろに、要約 (compaction) のあとと、変わった行が今の行数以上のときは memory_notice の中に付く。その下に 1 行 1 件が続く ({COUNT}: 行数)`,
     placeholders: ["COUNT"],
-    text: `■ リーダーの記憶 (${LEADER_MEMORY_IS}。DevHub が保存している {COUNT} 行)\n代理回答や判断の前に、ここに沿ってください。食い違うときは新しい (下にある) ものが優先です。行は DevHub がマスターの答えから足し、マスターが画面で直します。あなたも devhub --tell memory show で番号つきで読み、memory edit N --text "…" で直し、memory forget N で消せます (マスターに言われたとき、マスターの新しい答えと食い違う行に気づいたとき)。`,
+    text: `${LEADER_MEMORY_HEAD} (${LEADER_MEMORY_IS}。DevHub が保存している {COUNT} 行)\n代理回答や判断の前に、ここに沿ってください。食い違うときは新しい (下にある) ものが優先です。${LEADER_MEMORY_MENDED}。`,
   },
   memory_empty: {
     about: "memory_head の下、記憶が 1 行もないとき",
@@ -438,7 +506,7 @@ export const INJECTED_TEXTS = {
   },
   memory_notice: {
     about:
-      "メインのリーダーへ、DevHub が記憶だけを渡すメッセージ: 会話が要約 (compaction) されたあとと、記憶が変わった (短い問いが 1 行足した・まとめ直した、マスターが書き直した) あと ({WHY}: なぜ渡すか。{MEMORY}: 要約のあとは memory_head と記憶の行、変わったあとは memory_changes)",
+      "メインのリーダーへ、DevHub が記憶だけを渡すメッセージ: 会話が要約 (compaction) されたあとと、記憶が変わった (短い問い、マスター、リーダーのだれが変えても) あと ({WHY}: なぜ渡すか。{MEMORY}: 要約のあとは memory_head と記憶の行、変わったあとは memory_changes、変わった行が今の行数以上なら要約のあとと同じ全体)",
     placeholders: ["WHY", "MEMORY"],
     inside: { name: "system_prefix" },
     text: "{WHY}。返事も作業も要りません。読んだらこの番を終えてください。\n\n{MEMORY}",
@@ -447,7 +515,7 @@ export const INJECTED_TEXTS = {
     about:
       "メインのリーダーへ、記憶が変わったとき、会話がすでに前に渡した記憶を持っている (同じセッションで要約されていない) ので、全体ではなく変わった行だけ ({COUNT}: いまの行数。{CHANGES}: 変わった行。1 行 1 件で「- 追加: …」「- 削除: …」「- 書き換え: 「前」→「後」」)",
     placeholders: ["COUNT", "CHANGES"],
-    text: "■ リーダーの記憶の変更 (DevHub が保存している記憶はいま {COUNT} 行。ここにない行は前に渡したとおり)\n{CHANGES}",
+    text: `${LEADER_MEMORY_HEAD}の変更 (DevHub が保存している記憶はいま {COUNT} 行。ここにない行は前に渡したとおり)\n{CHANGES}`,
   },
   memory_lesson: {
     about:
@@ -492,13 +560,13 @@ export const INJECTED_TEXTS = {
   },
   cards_closed: {
     about:
-      "リーダーへ、`start_member` の中で: タスクのカードはすべて閉じているが完了していない ({ID}: タスク、既定には入っていない)",
+      "リーダーへ、`start_member` の中で: タスクのカードはすべて閉じているが完了していない ({ID}: タスク)",
     placeholders: ["ID"],
     text: "\nカードはすべて閉じています。",
   },
   pr_under_closed_issue: {
     about:
-      "`pr_under_closed_issue` の事実、タスクのメンバーへ: タスクの閉じた Issue の下に開いた PR がある ({ID}: タスク、既定には入っていない。{PAIRS}: `PR #N (Issue #M)` をつないだもの)",
+      "`pr_under_closed_issue` の事実、タスクのメンバーへ: タスクの閉じた Issue の下に開いた PR がある ({ID}: タスク。{PAIRS}: `PR … (Issue …)`、1 つの通知に 1 組)",
     placeholders: ["ID", "PAIRS"],
     text: "閉じた Issue の下に開いた PR があります: {PAIRS}。Issue を開き直すか PR を閉じるかを escalation new で聞いてください。",
   },
@@ -512,7 +580,7 @@ export const INJECTED_TEXTS = {
     about:
       "長く続いた処理を DevHub が停止したリーダーのセッションへ ({LENGTH}: 停止するまでの時間。{WORKS}: 停止した処理)",
     placeholders: ["LENGTH", "WORKS"],
-    text: `{LENGTH}以上続いた処理があったため、DevHub が停止しました: {WORKS}。リーダーの番が塞がるとキューが詰まり、ほかのイベントが処理されずに停滞します。同じ処理をやり直したり、別の形で待ったりしないでください。複雑な処理や待機を伴うものは、調査の段階から別のタスクとして起票し (task new)、エージェントをアサインしてください (agent new / issue assign)。担当がもういるなら agent send で頼みます。そのうえで、この番の残りを片付けて番を終えてください。${CHANGES_ARE_TOLD}`,
+    text: `{LENGTH}以上続いた処理があったため、DevHub が停止しました: {WORKS}。${TURN_TAKEN}ので、同じ処理をやり直したり、別の形で待ったりしないでください。${LONG_WORK_IS_A_TASK}起票し (task new)、エージェントをアサインしてください (agent new / issue assign)。担当がもういるなら agent send で頼みます。そのうえで、この番の残りを片付けて番を終えてください。${CHANGES_ARE_TOLD}`,
   },
   trouble_reading: {
     about:
@@ -530,11 +598,10 @@ export const INJECTED_TEXTS = {
     about:
       "ワークスペースのグループのメンバーへ、各 Context の最初のグループメッセージの頭で ({WORKSPACE}: ワークスペース。{HANDLE}: そのハンドル。{MEMBERS}: `handle (kind)` をつないだもの。docs/group-chat.md)",
     placeholders: ["WORKSPACE", "HANDLE", "MEMBERS"],
-    text: `あなたはグループ「{WORKSPACE}」のメンバー {HANDLE} です (メンバー: {MEMBERS})。あなたの番に、前回からの会話 (各自の最終発言) がまとめて届きます。返答の最後の文章が全員に届くあなたの発言です。ほかのメンバーの返事が要るときだけ、発言に「@handle 」と書いて呼びます (番の中で devhub --tell group ask <handle> としても同じ。@全員 は全員)。呼ばれた者だけに次の番が来て、誰も呼ばなければ番はマスターに戻ります。${NAME_WITHOUT_AT}ません。足すことがなければ短くそう言ってください。`,
+    text: `あなたはグループ「{WORKSPACE}」のメンバー {HANDLE} です (メンバー: {MEMBERS})。あなたの番に、前回からの会話 (各自の最終発言) がまとめて届きます。返答の最後の文章が全員に届くあなたの発言です。${CALLED_WHEN}、発言に「@handle 」と書いて呼びます (番の中で devhub --tell group ask <handle> としても同じ。@${EVERYONE_HANDLE} は全員)。呼ばれた者だけに次の番が来て、誰も呼ばなければ番はマスターに戻ります。${NAME_WITHOUT_AT}ません。足すことがなければ短くそう言ってください。`,
   },
   group_header: {
-    about:
-      "グループメッセージの最初の行、DevHub の `[グループ #FROM–#TO]` (運ぶログの範囲) のあと",
+    about: `グループメッセージの最初の行、DevHub の \`${groupRange("FROM", "TO")}\` (運ぶログの範囲) のあと`,
     placeholders: [],
     text: "前にあなたに届いてからの会話です (古い順)。",
   },
@@ -590,6 +657,18 @@ export function injected(
 }
 
 /**
+ * `said`, a notice or a refusal of DevHub's, and the last line it ends with:
+ * how to raise a 困りごと, on `task`, the reader's own, where it is known.
+ */
+export function withTroubleLine(
+  said: string,
+  what: "通知" | "断り",
+  task?: TaskId,
+): string {
+  return `${said}\n${injected("trouble_line", { WHAT: what, TASK: taskTyped(task) })}`;
+}
+
+/**
  * A message with what DevHub adds to it: after it, under a rule, so one that
  * invokes a skill (`/make-progress …`) still starts with it.
  */
@@ -614,9 +693,9 @@ export function injectedTextProblem(
   template: string,
 ): string | undefined {
   if (MOVED_TEXTS.has(name))
-    return `${name} は Review 拡張機能の設定になりました (statiolake/review-relay): editor-settings.toml に [review] ${name} = "…" と書き (要るなら先頭に "マスターより: "。拡張機能は書いたとおりに送ります)、ここからは消してください`;
+    return `${name} は Review 拡張機能の設定になりました (${REVIEW_EXTENSION}): ${USER_SETTINGS} に [review] ${name} = "…" と書き (要るなら先頭に "${INJECTED_TEXTS.master_prefix.text}"。拡張機能は書いたとおりに送ります)、ここからは消してください`;
   if (!Object.hasOwn(INJECTED_TEXTS, name))
-    return `${JSON.stringify(name)} という差し込み文面はありません (一覧は /devhub-config スキルにあります)`;
+    return `${JSON.stringify(name)} という差し込み文面はありません (一覧は /${CONFIG_SKILL_NAME} スキルにあります)`;
   if (template.includes("\0")) return "ヌル文字が入っています";
   const takes: readonly string[] =
     INJECTED_TEXTS[name as InjectedTextName].placeholders;
@@ -634,12 +713,20 @@ function insideSaid({ inside }: InjectedText): string {
     : `。\`leader_notice\` の {WHAT} になる ({KIND}: ${inside.kind}) ので、種類はここには書かない`;
 }
 
+/** Which of a text's placeholders its default leaves out: the person's own text may take them. */
+function leftOutSaid({ placeholders, text }: InjectedText): string {
+  const out = placeholders
+    .map((name) => `{${name}}`)
+    .filter((one) => !text.includes(one));
+  return out.length === 0 ? "" : `。既定に出ないもの: ${out.join("、")}`;
+}
+
 /** The list the `/devhub-config` skill gives: name, placeholders, default. */
 export function injectedTextsDoc(): string {
   return Object.entries(INJECTED_TEXTS as Record<string, InjectedText>)
     .map(
       ([name, one]) =>
-        `- \`${name}\`${one.placeholders.length === 0 ? "" : ` (${one.placeholders.map((key) => `{${key}}`).join(", ")})`}: ${one.about}${insideSaid(one)}。既定: ${JSON.stringify(one.text)}`,
+        `- \`${name}\`${one.placeholders.length === 0 ? "" : ` (${one.placeholders.map((key) => `{${key}}`).join(", ")})`}: ${one.about}${insideSaid(one)}${leftOutSaid(one)}。既定: ${JSON.stringify(one.text)}`,
     )
     .join("\n");
 }

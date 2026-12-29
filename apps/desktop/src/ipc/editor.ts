@@ -6,6 +6,8 @@
  * (`EDITORS_CALLS`).
  */
 
+import type { ModalResponse } from "./picker.js";
+import type { BufferId, WindowId } from "../model/editorIds.js";
 import type { WorkspaceId } from "../model/ids.js";
 import type { EditorWindow } from "../model/editorSession.js";
 import type { MonospaceFont } from "../model/fontFamily.js";
@@ -17,7 +19,7 @@ import type {
 	GlobalLayers,
 	LocalValues,
 	LayerValues,
-	SettingValue,
+	SettingGiven,
 } from "../model/settingLayers.js";
 import type { Notice, NoticeButton } from "../model/notice.js";
 import type { EditorTheme } from "../model/themes/monacoTheme.js";
@@ -153,15 +155,15 @@ export interface EditorFileTreeViewWire {
 
 /** A window's view (Monaco's `ICodeEditorViewState`) as its page went, with the buffer it showed. */
 export interface EditorViewWire {
-	readonly window: number;
-	readonly buffer: number;
+	readonly window: WindowId;
+	readonly buffer: BufferId;
 	readonly state: unknown;
 }
 
 /** An extension's `info` or `log` for the Editor to show (the command line). */
 export interface EditorShowExtensionWire {
 	/** Its `owner/repo`. */
-	readonly extension: string;
+	readonly repository: string;
 	readonly what: "info" | "log";
 }
 
@@ -191,8 +193,8 @@ export interface EditorOpenWire extends EditorFileAt {
  */
 export interface NewEditorWindow {
 	/** `"new"`: a new empty buffer (`:tabnew`); `"files"`: the file tree's. */
-	readonly buffer?: number | "new" | "files";
-	readonly from?: string;
+	readonly buffer?: BufferId | "new" | "files";
+	readonly from?: WindowId;
 	/** A file: its buffer, the cursor where asked. */
 	readonly file?: EditorFileAt;
 }
@@ -211,11 +213,11 @@ export type PlaceAsk =
 	| ({ readonly kind: "open" } & NewEditorWindow)
 	| {
 			readonly kind: "save";
-			readonly windows?: readonly string[];
+			readonly windows?: readonly WindowId[];
 	  }
 	| {
 			readonly kind: "close";
-			readonly windows: readonly string[];
+			readonly windows: readonly WindowId[];
 			readonly force: boolean;
 	  };
 /** An ask as it is sent: the answer names its `id`. */
@@ -224,7 +226,7 @@ export type EditorPaneAskWire = PlaceAsk & { readonly id: number };
 /** An Editor page's answer to a place ask: the window made, done, or why not. */
 const paneAnswer = either(
 	"an answer to a place's ask",
-	record({ window: text }),
+	record({ window: whole }),
 	record({ done: oneOf(true) }),
 	record({ error: text }),
 );
@@ -237,7 +239,7 @@ export interface EditorOpensWire {
 }
 
 /** One command of `:!` and its kin (`runShell`). */
-const shellRequest = record({
+const shellRequest = recordOf<ShellRequest>({
 	command: text,
 	stdin: optional(text),
 	/** `:machine`: on the Workspace's machine; otherwise in its toolchain. */
@@ -288,7 +290,7 @@ const editorNotice: Take<EditorNoticeWire> = such(
 );
 
 const editorWindow = recordOf<EditorWindow>({
-	id: text,
+	id: whole,
 	label: text,
 	buffer: whole,
 	modified: optional(oneOf(true)),
@@ -366,22 +368,18 @@ export const EDITOR_CALLS = family(
 		 * Answers the `runRevision` of the layers that have it, which are told
 		 * before or after the answer; rejects with why not.
 		 */
-		setEditorSetting: call<
-			(
-				key: string,
-				value: SettingValue | null,
-				language: string | null,
-			) => number
-		>({ heard: settingTakes }),
+		setEditorSetting: call<(...setting: SettingGiven) => number>({
+			heard: settingTakes,
+		}),
 		/**
 		 * `--persist`: a setting written to its file (`null`: the key removed)
 		 * as the Settings window writes it, its plain key or (`language`) that
 		 * language's section, its run-time value there dropped. Rejects with why
 		 * not.
 		 */
-		persistEditorSetting: call<
-			(key: string, value: SettingValue | null, language: string | null) => void
-		>({ heard: settingTakes }),
+		persistEditorSetting: call<(...setting: SettingGiven) => void>({
+			heard: settingTakes,
+		}),
 		/** Keep the session (debounced and written by main). */
 		saveEditorSession: send<(session: string) => void>({
 			heard: takes(["session", text]),
@@ -508,7 +506,7 @@ export const EDITOR_CALLS = family(
 		readEditorEmbed: embeds.readEmbedFile,
 		editorEmbedSignature: embeds.embedSignature,
 		/** A question in DevHub's quick pick: the row's index, the text typed, or -1 when cancelled. */
-		askEditor: call<(request: QuickPickRequestWire) => number | string>({
+		askEditor: call<(request: QuickPickRequestWire) => ModalResponse>({
 			heard: takes(["request", quickPickRequest]),
 		}),
 	},

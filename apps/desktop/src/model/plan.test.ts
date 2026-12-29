@@ -1,3 +1,5 @@
+import { aNode } from "./ids.testKit.js";
+import { itemAt } from "./github.testKit.js";
 import { aGate } from "./plan.testKit.js";
 import {
   taskId,
@@ -12,16 +14,17 @@ import {
   checkEdge,
   type Gate,
   GATE_EXPECT_MS,
-  type NodeRef,
+  type NodeText,
   normalizeScope,
   parseNodeRef,
-  isNodeRef,
+  isNodeText,
   Plan,
   type PlanEdge,
   PlanError,
   type PlanTask,
   scopesOverlap,
-  UNIT_MS,
+  ESTIMATE_UNIT_MS,
+  nodeText,
 } from "./plan.js";
 import { gateFrom } from "./tasksStorage/current/plan.js";
 import { GATE_CHECK_EVERY_MS } from "./gateTerms.js";
@@ -36,15 +39,15 @@ function gate(id: GateId, patch: Partial<Gate> = {}): Gate {
   return aGate({
     id,
     conditions: [
-      { kind: "changed", item: "https://github.com/acme/web/issues/1" },
+      { kind: "changed", item: itemAt("https://github.com/acme/web/issues/1") },
     ],
     by: { kind: "party", name: "upstream maintainer" },
     ...patch,
   });
 }
 
-function edge(from: string, to: string): PlanEdge {
-  return { from: from as NodeRef, to: to as NodeRef };
+function edge(from: NodeText, to: NodeText): PlanEdge {
+  return { from: aNode(from), to: aNode(to) };
 }
 
 function plan(
@@ -57,23 +60,23 @@ function plan(
 
 describe("the plan is a DAG", () => {
   it("names nodes: a task by number, a gate by g", () => {
-    expect(parseNodeRef("12")).toBe("t12");
-    expect(parseNodeRef("%12")).toBe("t12");
-    expect(parseNodeRef("#12")).toBe("t12");
-    expect(parseNodeRef("t12")).toBe("t12");
+    expect(parseNodeRef("12")).toBe(aNode("t12"));
+    expect(parseNodeRef("%12")).toBe(aNode("t12"));
+    expect(parseNodeRef("#12")).toBe(aNode("t12"));
+    expect(parseNodeRef("t12")).toBe(aNode("t12"));
     // Where a bare number may be the start of an Agent's id.
     for (const text of ["%12", "#12", "T12", "t12", "task=12"])
       expect(parseMarkedTaskId(text)).toBe(12);
     expect(parseMarkedTaskId("12")).toBeUndefined();
-    expect(parseNodeRef("g3")).toBe("g3");
-    expect(parseNodeRef("gate=3")).toBe("g3");
+    expect(parseNodeRef("g3")).toBe(aNode("g3"));
+    expect(parseNodeRef("gate=3")).toBe(aNode("g3"));
     expect(parseNodeRef("x")).toBeUndefined();
     // As typed, any of these; as DevHub writes it, one.
     for (const text of ["g3", "gate=3", "3", "g03"])
       expect(parseGateId(text)).toBe(3);
     for (const text of ["g0", "t3", "gate="])
       expect(parseGateId(text)).toBeUndefined();
-    expect(["g3", "t3", "g03", "gate=3", "3"].filter(isNodeRef)).toEqual([
+    expect(["g3", "t3", "g03", "gate=3", "3"].filter(isNodeText)).toEqual([
       "g3",
       "t3",
     ]);
@@ -90,10 +93,10 @@ describe("the plan is a DAG", () => {
       ],
       [edge("t1", "t3"), edge("t2", "t3"), edge("t4", "t5")],
     );
-    expect(p.preds("t3")).toEqual(["t1", "t2"]);
-    expect(p.unordered("t3", "t5")).toBe(true);
-    expect(p.reaches("t1", "t3")).toBe(true);
-    expect(p.reaches("t3", "t1")).toBe(false);
+    expect(p.preds(aNode("t3"))).toEqual([aNode("t1"), aNode("t2")]);
+    expect(p.unordered(aNode("t3"), aNode("t5"))).toBe(true);
+    expect(p.reaches(aNode("t1"), aNode("t3"))).toBe(true);
+    expect(p.reaches(aNode("t3"), aNode("t1"))).toBe(false);
   });
 
   it("refuses an edge that closes a cycle, naming it, and one to a node not there", () => {
@@ -102,18 +105,18 @@ describe("the plan is a DAG", () => {
       [edge("t1", "t2"), edge("t2", "t3")],
     );
     expect(() => {
-      checkEdge(p, "t3", "t1");
+      checkEdge(p, aNode("t3"), aNode("t1"));
     }).toThrow(
       "%3 の後に %1 を置くと循環になります: %1 → %2 → %3 → %1 (互いにいつまでも待ちます)。",
     );
     expect(() => {
-      checkEdge(p, "t1", "t1");
+      checkEdge(p, aNode("t1"), aNode("t1"));
     }).toThrow(PlanError);
     expect(() => {
-      checkEdge(p, "t1", "t9");
+      checkEdge(p, aNode("t1"), aNode("t9"));
     }).toThrow(/%9 は計画にありません/u);
     expect(() => {
-      checkEdge(p, "t1", "t3");
+      checkEdge(p, aNode("t1"), aNode("t3"));
     }).not.toThrow();
   });
 });
@@ -168,7 +171,7 @@ describe("deadlines: weights, the backward pass, optional deadlines", () => {
       ],
       [edge("t1", "t2"), edge("t2", "t3")],
     );
-    expect(p.remaining("t3", 0)).toBe(3.5 * UNIT_MS);
+    expect(p.remaining(aNode("t3"), 0)).toBe(3.5 * ESTIMATE_UNIT_MS);
     const gated = plan(
       [task(taskId(1)), task(taskId(2))],
       [edge("t1", "g1"), edge("g1", "t2")],
@@ -180,31 +183,31 @@ describe("deadlines: weights, the backward pass, optional deadlines", () => {
       ],
     );
     // max(the chain of estimates, the gate's opening then the work after it)
-    expect(gated.remaining("t2", 0)).toBe(10 * H + UNIT_MS);
-    expect(gated.remaining("t2", 7 * H)).toBe(3 * H + UNIT_MS);
+    expect(gated.remaining(aNode("t2"), 0)).toBe(10 * H + ESTIMATE_UNIT_MS);
+    expect(gated.remaining(aNode("t2"), 7 * H)).toBe(3 * H + ESTIMATE_UNIT_MS);
     // Past the gate's time, the estimates are the longer path.
-    expect(gated.remaining("t2", 20 * H)).toBe(2 * UNIT_MS);
+    expect(gated.remaining(aNode("t2"), 20 * H)).toBe(2 * ESTIMATE_UNIT_MS);
   });
 
   it("gives each node before a deadline its latest finish, the time split by estimate at the frozen pace", () => {
     // 1 → 2 → 3 (goal, deadline in 20h, set at 0 with W0 = 3 units = 6h):
     // pace = 20h / 6h; each unit is given 20/3 h.
-    const deadline = { at: 20 * H, setAt: 0, weight0: 3 * UNIT_MS };
+    const deadline = { at: 20 * H, setAt: 0, weight0: 3 * ESTIMATE_UNIT_MS };
     const p = plan(
       [task(taskId(1)), task(taskId(2)), task(taskId(3), { deadline })],
       [edge("t1", "t2"), edge("t2", "t3")],
     );
     const latest = p.latestFinish();
-    expect(latest.get("t3")).toEqual({ at: 20 * H, from: 3 });
-    expect(latest.get("t2")!.at).toBeCloseTo((20 * 2 * H) / 3);
-    expect(latest.get("t1")!.at).toBeCloseTo((20 * H) / 3);
+    expect(latest.get(aNode("t3"))).toEqual({ at: 20 * H, from: 3 });
+    expect(latest.get(aNode("t2"))!.at).toBeCloseTo((20 * 2 * H) / 3);
+    expect(latest.get(aNode("t1"))!.at).toBeCloseTo((20 * H) / 3);
   });
 
   it("shares the window over the work as it is now once it grew past W0: no latest finish before the deadline was set", () => {
     // A 5-day deadline on 4, set at 0 when 1, 2, 3 → 4 weighed 2 units
     // (M, M); then 4 was estimated L and the others too: 4 units now.
     const D = 5 * 24 * H;
-    const deadline = { at: D, setAt: 0, weight0: 2 * UNIT_MS };
+    const deadline = { at: D, setAt: 0, weight0: 2 * ESTIMATE_UNIT_MS };
     const p = plan(
       [
         task(taskId(1), { estimate: "L" }),
@@ -217,9 +220,9 @@ describe("deadlines: weights, the backward pass, optional deadlines", () => {
     const latest = p.latestFinish();
     // The frozen pace (D / 2 units) would give 4 alone the whole window:
     // 1, 2 and 3 due at 0 — "now", overdue. Over 4 units: half each.
-    for (const ref of ["t1", "t2", "t3"] as const)
+    for (const ref of [aNode("t1"), aNode("t2"), aNode("t3")] as const)
       expect(latest.get(ref)!.at).toBeCloseTo(D / 2);
-    expect(latest.get("t4")!.at).toBe(D);
+    expect(latest.get(aNode("t4"))!.at).toBe(D);
     // The growth is risk, said once by urgency (W0 frozen): behind, never
     // overdue or infeasible. Set over the work as it is: not behind.
     expect(p.urgency(taskId(4), 0)).toMatchObject({
@@ -234,7 +237,7 @@ describe("deadlines: weights, the backward pass, optional deadlines", () => {
         task(taskId(3), { estimate: "S" }),
         task(taskId(4), {
           estimate: "L",
-          deadline: { ...deadline, weight0: 4 * UNIT_MS },
+          deadline: { ...deadline, weight0: 4 * ESTIMATE_UNIT_MS },
         }),
       ],
       [edge("t1", "t4"), edge("t2", "t4"), edge("t3", "t4")],
@@ -247,12 +250,12 @@ describe("deadlines: weights, the backward pass, optional deadlines", () => {
         task(taskId(2), { estimate: "M" }),
         task(taskId(4), {
           estimate: "L",
-          deadline: { ...deadline, weight0: 4 * UNIT_MS },
+          deadline: { ...deadline, weight0: 4 * ESTIMATE_UNIT_MS },
         }),
       ],
       [edge("t2", "t4")],
     );
-    expect(done.latestFinish().get("t2")!.at).toBeCloseTo(D / 2);
+    expect(done.latestFinish().get(aNode("t2"))!.at).toBeCloseTo(D / 2);
   });
 
   it("takes the earliest latest finish over every deadline after a node, and the longest path to each", () => {
@@ -263,10 +266,10 @@ describe("deadlines: weights, the backward pass, optional deadlines", () => {
         task(taskId(2), { estimate: "L" }),
         task(taskId(3)),
         task(taskId(4), {
-          deadline: { at: 10 * H, setAt: 0, weight0: 4 * UNIT_MS },
+          deadline: { at: 10 * H, setAt: 0, weight0: 4 * ESTIMATE_UNIT_MS },
         }),
         task(taskId(5), {
-          deadline: { at: 3 * H, setAt: 0, weight0: 2 * UNIT_MS },
+          deadline: { at: 3 * H, setAt: 0, weight0: 2 * ESTIMATE_UNIT_MS },
         }),
       ],
       [
@@ -280,22 +283,27 @@ describe("deadlines: weights, the backward pass, optional deadlines", () => {
     const latest = p.latestFinish();
     // From 4: pace 10/8; 1 must leave room for 2 (L) and 4: (2 + 1) units.
     // From 5: pace 3/4; 1 leaves room for 5 (1 unit).
-    const from4 = 10 * H - (10 / 8) * 3 * UNIT_MS;
-    const from5 = 3 * H - (3 / 4) * UNIT_MS;
-    expect(latest.get("t1")).toEqual({ at: Math.min(from4, from5), from: 5 });
+    const from4 = 10 * H - (10 / 8) * 3 * ESTIMATE_UNIT_MS;
+    const from5 = 3 * H - (3 / 4) * ESTIMATE_UNIT_MS;
+    expect(latest.get(aNode("t1"))).toEqual({
+      at: Math.min(from4, from5),
+      from: 5,
+    });
   });
 
   it("gives a task with no deadline, own or after it, no latest finish and no risk: a deadline is optional", () => {
     const p = plan(
       [
         task(taskId(1)),
-        task(taskId(2), { deadline: { at: 9, setAt: 0, weight0: UNIT_MS } }),
+        task(taskId(2), {
+          deadline: { at: 9, setAt: 0, weight0: ESTIMATE_UNIT_MS },
+        }),
         task(taskId(3)),
       ],
       [edge("t1", "t2")],
     );
     const latest = p.latestFinish();
-    expect([...latest.keys()].sort()).toEqual(["t1", "t2"]);
+    expect([...latest.keys()].map(nodeText).sort()).toEqual(["t1", "t2"]);
     expect(p.urgency(taskId(3), 100 * H)).toBeUndefined();
   });
 
@@ -303,7 +311,7 @@ describe("deadlines: weights, the backward pass, optional deadlines", () => {
     const p = plan(
       [
         task(taskId(1), {
-          deadline: { at: 5 * H, setAt: 0, weight0: UNIT_MS },
+          deadline: { at: 5 * H, setAt: 0, weight0: ESTIMATE_UNIT_MS },
         }),
       ],
       [edge("g1", "t1")],
@@ -314,13 +322,13 @@ describe("deadlines: weights, the backward pass, optional deadlines", () => {
         }),
       ],
     );
-    expect(p.urgency(taskId(1), 0)?.infeasible).toBe("g1");
+    expect(p.urgency(taskId(1), 0)?.infeasible).toBe(aNode("g1"));
   });
 });
 
 describe("urgency: remaining weight / W0 against remaining time / R0", () => {
   // Two tasks of one unit before a goal of one: W0 = 3 units.
-  const deadline = { at: 30 * H, setAt: 0, weight0: 3 * UNIT_MS };
+  const deadline = { at: 30 * H, setAt: 0, weight0: 3 * ESTIMATE_UNIT_MS };
   const chain = (
     patch: Partial<PlanTask>[] = [{}, {}, {}],
     extra: PlanTask[] = [],
@@ -383,7 +391,11 @@ describe("urgency: remaining weight / W0 against remaining time / R0", () => {
       [
         task(taskId(1)),
         task(taskId(2), {
-          deadline: { at: 40 * H, setAt: 0, weight0: 10 * H + UNIT_MS },
+          deadline: {
+            at: 40 * H,
+            setAt: 0,
+            weight0: 10 * H + ESTIMATE_UNIT_MS,
+          },
         }),
       ],
       [edge("t1", "g1"), edge("g1", "t2")],
@@ -422,7 +434,7 @@ describe("root causes: the deepest stalled node, never the waiters", () => {
     expect(p.expectAt(gateId(1))).toBe(expect3d);
     expect(p.stalledRoots(expect3d - 1)).toEqual([]);
     expect(p.stalledRoots(expect3d + 1)).toEqual([
-      expect.objectContaining({ ref: "g1", blocks: [2, 3] }),
+      expect.objectContaining({ ref: aNode("g1"), blocks: [2, 3] }),
     ]);
     expect(p.nextStallAt(0)).toBe(expect3d);
   });
@@ -431,7 +443,7 @@ describe("root causes: the deepest stalled node, never the waiters", () => {
     const external = gate(gateId(1), {
       conditions: [{ kind: "external", what: "Bob の承認" }],
       by: { kind: "party", name: "human: Bob" },
-      expectMs: 30 * 86_400_000,
+      expect: { kind: "within", ms: 30 * 86_400_000 },
     });
     const p = plan([task(taskId(1))], [edge("g1", "t1")], [external]);
     const every = GATE_CHECK_EVERY_MS;
@@ -493,7 +505,7 @@ describe("root causes: the deepest stalled node, never the waiters", () => {
       [task(taskId(1))],
       [edge("g1", "t1"), edge("g2", "t1")],
       [
-        gate(gateId(1), { expectMs: H }),
+        gate(gateId(1), { expect: { kind: "within", ms: H } }),
         gate(gateId(2), {
           conditions: [{ kind: "time", at: 5 * H }],
           by: { kind: "clock" },
@@ -566,7 +578,11 @@ describe("gates and the deadline's risk", () => {
     const p = plan(
       [
         task(taskId(1), {
-          deadline: { at: now + 3 * D, setAt: now - H, weight0: UNIT_MS },
+          deadline: {
+            at: now + 3 * D,
+            setAt: now - H,
+            weight0: ESTIMATE_UNIT_MS,
+          },
         }),
       ],
       [edge("g1", "t1")],
@@ -583,22 +599,22 @@ describe("gates and the deadline's risk", () => {
     const p = plan(
       [
         task(taskId(1), {
-          deadline: { at: 3 * D, setAt: 0, weight0: UNIT_MS },
+          deadline: { at: 3 * D, setAt: 0, weight0: ESTIMATE_UNIT_MS },
         }),
       ],
       [edge("g1", "t1")],
       [timeGate(gateId(1), 3 * D - H)],
     );
-    expect(p.urgency(taskId(1), now)?.infeasible).toBe("g1");
+    expect(p.urgency(taskId(1), now)?.infeasible).toBe(aNode("g1"));
     // Opening exactly when the work after it must start: still in time.
     const edge0 = plan(
       [
         task(taskId(1), {
-          deadline: { at: 3 * D, setAt: 0, weight0: UNIT_MS },
+          deadline: { at: 3 * D, setAt: 0, weight0: ESTIMATE_UNIT_MS },
         }),
       ],
       [edge("g1", "t1")],
-      [timeGate(gateId(1), 3 * D - UNIT_MS)],
+      [timeGate(gateId(1), 3 * D - ESTIMATE_UNIT_MS)],
     );
     expect(edge0.urgency(taskId(1), now)?.infeasible).toBeUndefined();
   });
@@ -608,7 +624,7 @@ describe("gates and the deadline's risk", () => {
     const p = plan(
       [
         task(taskId(1), {
-          deadline: { at: 3 * D, setAt: 0, weight0: UNIT_MS },
+          deadline: { at: 3 * D, setAt: 0, weight0: ESTIMATE_UNIT_MS },
         }),
       ],
       [edge("g1", "t1")],
@@ -616,14 +632,14 @@ describe("gates and the deadline's risk", () => {
         gate(gateId(1), {
           conditions: [{ kind: "external", what: "Bob の承認" }],
           by: { kind: "party", name: "human: Bob" },
-          expectMs: 2 * D,
+          expect: { kind: "within", ms: 2 * D },
         }),
       ],
     );
     const urgency = p.urgency(taskId(1), now)!;
     expect(urgency.infeasible).toBeUndefined();
     expect(urgency.behind).toBe(false);
-    expect(urgency.remaining).toBe(UNIT_MS);
+    expect(urgency.remaining).toBe(ESTIMATE_UNIT_MS);
   });
 
   it("counts a time gate's wait from now in the behind ratio: max(work, opens − now + work after it)", () => {

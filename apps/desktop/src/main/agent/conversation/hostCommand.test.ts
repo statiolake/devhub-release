@@ -1,15 +1,15 @@
 import { anAgentId } from "../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
-import { savesTexts } from "../../runtime/textFile.testKit.js";
-import type { FileKind, Runtime } from "../../runtime/runtime.js";
+import { readsTexts, savesTexts } from "../../runtime/textFile.testKit.js";
+import type { FileKind } from "../../runtime/runtime.js";
 import {
 	agentHostFiles,
 	agentStateDirectory,
 	guiAgentCli,
 	seedJournal,
 } from "./hostCommand.js";
-import { fakeOf } from "../../../model/fake.testKit.js";
 import type { DirectoryEntry } from "../../../model/directoryEntry.js";
+import { aMachine } from "../../runtime/runtime.testKit.js";
 
 const TAG = "0123456789ab";
 const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400d0");
@@ -17,18 +17,18 @@ const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400d0");
 /** A machine with a home and one directory listing, and the removals asked of it. */
 function machine(entries: readonly DirectoryEntry[] | "absent") {
 	const removed: string[] = [];
-	const runtime = fakeOf<Runtime>("Runtime", {
+	const texts = new Map<string, string>();
+	const runtime = aMachine({
 		home: () => Promise.resolve("/home/testuser"),
 		stat: (): Promise<FileKind> =>
 			Promise.resolve(entries === "absent" ? "absent" : "directory"),
+		readFile: readsTexts((path) => texts.get(path)),
+		saveFile: savesTexts((path, text) => texts.set(path, text)),
 		readdir: () => Promise.resolve(entries === "absent" ? [] : entries),
 		removeTree: (path: string) => {
 			removed.push(path);
 			return Promise.resolve();
 		},
-		ptyPlan: undefined,
-		deepestExisting: undefined,
-		linkAt: () => Promise.resolve(undefined),
 	});
 	return { runtime, removed };
 }
@@ -61,7 +61,12 @@ describe("the host directories on a machine", () => {
 			{ name: "550E8400-E29B-41D4-A716-4466554400D1", directory: true },
 			{ name: "550e8400-e29b-41d4-a716-4466554400d2", directory: false },
 		]);
-		expect(await (await agentHostFiles(runtime, TAG)).list()).toEqual([AGENT]);
+		const files = await agentHostFiles(runtime, TAG);
+		expect(await files.list()).toEqual([{ agentId: AGENT, owner: undefined }]);
+		await files.adopt(AGENT, "the-owner");
+		expect(await files.list()).toEqual([
+			{ agentId: AGENT, owner: "the-owner" },
+		]);
 	});
 
 	it("are none when this profile has never made one there", async () => {
@@ -95,12 +100,9 @@ describe("Cursor's GUI command", () => {
 describe("a new Agent's journal", () => {
 	it("begins with what its CLI does not print, and DevHub's own lines before anything of it", async () => {
 		const written = new Map<string, string>();
-		const runtime = fakeOf<Runtime>("Runtime", {
+		const runtime = aMachine({
 			names: {},
 			saveFile: savesTexts((path, text) => written.set(path, text)),
-			ptyPlan: undefined,
-			deepestExisting: undefined,
-			linkAt: () => Promise.resolve(undefined),
 		});
 		await seedJournal(runtime, "/state", ["one", "two"], ["own"]);
 		expect(written.get("/state/out")).toBe("one\ntwo\n");

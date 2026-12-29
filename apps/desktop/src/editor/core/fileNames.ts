@@ -21,6 +21,7 @@
  *   and orders the entries (the listing is main's; E7 asks for it).
  */
 
+import type { BufferId } from "../../model/editorIds";
 import { isHiddenFrom } from "../../model/hiddenName";
 import { byCodeUnit } from "../../model/nameOrder";
 import { type LineSpan, partOf } from "./lineSpans";
@@ -30,12 +31,21 @@ import {
   normalisePath,
   tidyPath,
   parentPath,
+  isAbsolutePath,
 } from "../../model/pathNames";
-import { vimError } from "../../model/vimErrors";
+import {
+  type EditorFailure,
+  vimError,
+  coded,
+  uncoded,
+} from "../../model/vimErrors";
 import { defineState } from "./registry";
 import { pathFrom } from "../../model/pathWithin";
 import { abbreviateHome } from "../../model/location";
 import type { DirectoryEntry } from "../../model/directoryEntry";
+import { readFileName } from "../../model/editorSession";
+import { machineFile, type FileRef } from "../../model/workspaceFile";
+import { isHomePath } from "../../model/homePath";
 
 /** The Workspace machine's home directory, told by the page (`~`). */
 export const machineHome = defineState<string | undefined>({
@@ -54,10 +64,10 @@ export interface NameEnv {
   /** The window's alternate buffer's file (`#`). */
   readonly alternate?: string;
   /** Buffer `n`'s file (`#3`). */
-  readonly ofBuffer?: (buffer: number) => string | undefined;
+  readonly ofBuffer?: (buffer: BufferId) => string | undefined;
 }
 
-export type NamedFile = { readonly text: string } | { readonly error: string };
+export type NamedFile = { readonly text: string } | EditorFailure;
 
 /** A path as `%` shows it: relative to the root when under it. */
 export function relativeTo(root: string, path: string): string {
@@ -130,10 +140,10 @@ export function expandFileName(arg: string, env: NameEnv): NamedFile {
   let i = 0;
   while (i < arg.length) {
     const c = arg[i];
-    if (c === "\\" && "%# ".includes(arg[i + 1] ?? "\0")) {
-      out += arg[i + 1];
+    if (c === "\\" && i + 1 < arg.length) {
+      out += unescapeName(arg.slice(i, i + 2));
       i += 2;
-    } else if (c === "~" && i === 0 && (arg[1] === "/" || arg.length === 1)) {
+    } else if (i === 0 && isHomePath(arg)) {
       if (env.home === undefined)
         return {
           error: vimError.argument("~ (ホームフォルダが不明です)"),
@@ -156,13 +166,13 @@ export function expandFileName(arg: string, env: NameEnv): NamedFile {
           which = env.ofBuffer?.(Number(digits));
           if (which === undefined)
             return {
-              error: `E194: '#${digits}' に当たるファイルがありません`,
+              error: coded("E194", `'#${digits}' に当たるファイルがありません`),
             };
         } else {
           which = env.alternate;
           if (which === undefined)
             return {
-              error: "E194: '#' に当たるファイルがありません",
+              error: coded("E194", "'#' に当たるファイルがありません"),
             };
         }
       }
@@ -177,12 +187,20 @@ export function expandFileName(arg: string, env: NameEnv): NamedFile {
   return { text: out };
 }
 
-/** `arg` as an absolute path on the Workspace's machine, or Vim's error. */
-export function resolveFileName(arg: string, env: NameEnv): NamedFile {
-  const expanded = expandFileName(arg.trim(), env);
+/** The file `arg` names, or Vim's error: a relative one is in the Workspace's folder. */
+export function resolveFileName(
+  arg: string,
+  env: NameEnv,
+): FileRef | EditorFailure {
+  const expanded = expandFileName(arg, env);
   if ("error" in expanded) return expanded;
-  if (expanded.text === "") return { error: vimError.noFileName };
-  return { text: normalisePath(env.root, expanded.text) };
+  const { text } = expanded;
+  if (text === "") return { error: vimError.noFileName };
+  const { on, path } = readFileName(text);
+  if (on === "machine") return machineFile(normalisePath(env.root, path));
+  return isAbsolutePath(path)
+    ? { on, path: tidyPath(path) }
+    : { error: uncoded(`コンテナ内のファイルは絶対パスで指定します: ${text}`) };
 }
 
 // ---- the text of the file commands ----------------------------------------------------
@@ -262,7 +280,7 @@ export interface CompletionTarget {
 export function completionTarget(
   typed: string,
   env: NameEnv,
-): CompletionTarget | { readonly error: string } {
+): CompletionTarget | EditorFailure {
   const slash = typed.lastIndexOf("/");
   const typedDirectory = slash < 0 ? "" : typed.slice(0, slash + 1);
   const prefix = typed.slice(slash + 1);
@@ -278,14 +296,19 @@ export function completionTarget(
   };
 }
 
-/** A name typed in an argument, its escapes taken off. */
+/** A name typed in an argument, its escapes taken off: a `\` makes whatever comes after it itself. */
 export function unescapeName(typed: string): string {
-  return typed.replace(/\\(.)/gu, "$1");
+  return typed.replace(/\\([\s\S])/g, "$1");
 }
 
-/** `name` as typed in an argument: blanks and `%` `#` escaped. */
+/** `name` as typed in an argument, where what means something there is escaped: a blank ends it, `|` the command, `%` and `#` are files, `\` escapes. */
 export function escapeName(name: string): string {
-  return name.replace(/[ %#]/gu, (c) => `\\${c}`);
+  return name.replace(/[ \t|%#\\]/gu, "\\$&");
+}
+
+/** The names typed one after another in an argument, as typed: only a blank that is not escaped parts them. */
+export function namesTyped(args: string): readonly string[] {
+  return args.match(/(?:\\[\s\S]|[^ \t])+/gu) ?? [];
 }
 
 /**

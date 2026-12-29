@@ -43,12 +43,12 @@ describe("waiting for an Agent to move", () => {
 
 	it("is over when an Agent's status changes and when it is gone", async () => {
 		const moves = new AgentMoves();
-		moves.observe([{ id: anAgentId("a"), status: anAgentId("working") }]);
+		moves.observe([{ id: anAgentId("a"), status: "working" }]);
 		const idle = await over(moves, moves.mark(), anAgentId("a"));
-		moves.observe([{ id: anAgentId("a"), status: anAgentId("working") }]);
+		moves.observe([{ id: anAgentId("a"), status: "working" }]);
 		await vi.advanceTimersByTimeAsync(0);
 		expect(idle()).toBe(false);
-		moves.observe([{ id: anAgentId("a"), status: anAgentId("idle") }]);
+		moves.observe([{ id: anAgentId("a"), status: "idle" }]);
 		await vi.advanceTimersByTimeAsync(0);
 		expect(idle()).toBe(true);
 		const gone = await over(moves, moves.mark(), anAgentId("a"));

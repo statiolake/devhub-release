@@ -6,14 +6,14 @@
  * here too: what is shown, what a lock refuses, where the keyboard goes.
  */
 
-import { browserTabOfPage } from "../../model/pageKinds.js";
+import { kindPage } from "../../model/pageKinds.js";
 import type { PageId } from "../../model/pageId.js";
 import { type MachineId } from "../../model/machineId.js";
 import { reasonOf } from "../../model/failure.js";
 import type { ClosedPageRecord } from "../../model/recentlyClosed.js";
 import type { RecentlyClosed } from "./recentlyClosed.js";
 import { dirname, join } from "node:path";
-import { type Notices } from "./notices.js";
+import { type Notices, COMMAND_RUN } from "./notices.js";
 import { type WorkspaceId } from "../../model/ids.js";
 import { isClosing } from "../../model/close.js";
 import { shellWindow } from "./shellWindow.js";
@@ -30,15 +30,15 @@ import { groupPages } from "../pane/groupPages.js";
 import { browserPages } from "../pane/browserPages.js";
 import { editorPages } from "../pane/editorPages.js";
 import {
-	held,
 	allPanes,
 	type WorkspaceLayout,
 	paneIds,
+	held,
+	tabOnScreen,
 } from "../../model/layoutShape.js";
 import { LockedRefusal, NothingThereRefusal } from "../../model/layoutTree.js";
 import { shellIn, terminalPages } from "../pane/terminalPages.js";
 import { TmuxPtyServer } from "../pty/tmux/tmuxPtyServer.js";
-import { runtimeById } from "../runtime/registry.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { LateServices } from "./lateServices.js";
 import type { Containers } from "./workspaceContainers.js";
@@ -52,15 +52,19 @@ import type { EditorHost } from "../editorHost/editorHost.js";
 import type { BrowserHost } from "../browser/browserHost.js";
 import type { GrantStore } from "../../model/grantStore.js";
 import type { TerminalGrant } from "../../model/grants.js";
-import type { UserIntent } from "../../model/intents.js";
 import { childEnvironmentMade } from "./loginEnvironment.js";
 import type { Pushes } from "./pushes.js";
 import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import { PANE_CALLS, type KeyRefusedAt } from "../../ipc/panes.js";
 import type { ChordEffects } from "./keyboard.js";
 import type { PaneCommandName } from "../../model/paneCommands.js";
+import { isTerminal } from "../pty/ptyServer.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
+import { quitSignal } from "./lifecycle.js";
 import { openWorkspace } from "./openNamed.js";
+import { PanesWait } from "./panesWait.js";
+import type { Operations } from "./operations.js";
+import type { CliOpens } from "./cliOpens.js";
 
 /** The person, at their own keyboard: the `:` line and their key bindings. */
 export const PERSON: PaneCaller = { actor: { kind: "person" } };
@@ -107,12 +111,9 @@ export interface PanesPorts {
 	readonly canonicalPath: PaneServicePorts["canonicalPath"];
 	/** A Workspace's earlier sessions that can be gone on with (`agentPages.ts`). */
 	readonly sessions: AgentPagesHost["sessions"];
-	readonly dispatchOwn: (intent: UserIntent) => void;
+	readonly dispatchOwn: Operations["dispatchOwn"];
 	/** What waits for a pane of the Workspace hears the tree as it is now. */
-	readonly endPaneWaits: (
-		workspaceId: WorkspaceId,
-		layout: WorkspaceLayout | undefined,
-	) => void;
+	readonly endPaneWaits: CliOpens["endPaneWaits"];
 	readonly pushes: Pick<Pushes, "tell">;
 }
 
@@ -183,7 +184,7 @@ export class Panes {
 			ptys: async (workspaceId) => {
 				return new TmuxPtyServer(
 					await this.#ports.services.terminals.runtimes.for(
-						runtimeById(workspaceOf(workspaceId).machine),
+						workspaceOf(workspaceId).machine,
 					),
 				);
 			},
@@ -211,12 +212,12 @@ export class Panes {
 					this.#ports.browsers().paneClosed(workspaceId);
 			},
 			ended: (workspaceId) => this.#ports.model().terminalEnded(workspaceId),
-			setLabels: (workspaceId, labels, looks) => {
+			labels: (workspaceId) => this.#ports.model().terminalLabels(workspaceId),
+			setLabels: (workspaceId, said) => {
 				this.#ports.dispatchOwn({
 					type: "terminal_labels_set",
 					workspaceId: workspaceId,
-					labels,
-					looks,
+					...said,
 				});
 			},
 			notAnew: (failure) => {
@@ -255,11 +256,7 @@ export class Panes {
 				this.#ports.askedAgents().start(workspaceId, start, place),
 		});
 		const pages = extensionPages({
-			pages: () =>
-				this.#ports.extensions.pages.map(({ repository, title }) => ({
-					id: repository,
-					label: title,
-				})),
+			pages: () => this.#ports.extensions.pages,
 		});
 		this.#treeLayout = new TreeLayout(host, [
 			terminals,
@@ -280,12 +277,36 @@ export class Panes {
 				newTab: (workspaceId, url) =>
 					this.#ports.browsers().newTab(workspaceId, url),
 				tabUrl: (workspaceId, tab) =>
-					this.#ports.browsers().tabUrl(workspaceId, browserTabOfPage(tab)),
+					this.#ports.browsers().tabUrl(workspaceId, tab),
 				closedPage: (workspaceId, tab) =>
-					this.#ports.browsers().closedPage(workspaceId, browserTabOfPage(tab)),
+					this.#ports.browsers().closedPage(workspaceId, tab),
 			}),
 		]);
 		return this.#treeLayout;
+	}
+
+	/** Who opened which pane, while its record did not read and this machine's terminals are not all marked so (`usersKnown`). */
+	#unlisted: PaneOwners | undefined;
+
+	/**
+	 * Settled once `rights.usedByOthers` answers for every terminal of this
+	 * machine, one in no tree yet included: while the record of it did not
+	 * read, each one there is marked first. Asked before a terminal is taken
+	 * for the person's; it fails while the terminals cannot be listed.
+	 */
+	async usersKnown(): Promise<void> {
+		this.service();
+		const owners = this.#unlisted;
+		if (owners === undefined) return;
+		const ptys = await this.#ports.services.terminals.localPtys();
+		owners.unread(
+			ptys
+				.filter(isTerminal)
+				.flatMap(({ id, workspaceId }) =>
+					workspaceId === undefined ? [] : [{ workspaceId, pane: id }],
+				),
+		);
+		this.#unlisted = undefined;
 	}
 
 	/**
@@ -298,19 +319,33 @@ export class Panes {
 		if (this.#paneService !== undefined) return this.#paneService;
 		const runtimeOf = async (workspaceId: WorkspaceId) => {
 			const workspace = openWorkspace(this.#ports.model(), workspaceId);
-			return this.#ports.services.terminals.runtimes.for(
-				runtimeById(workspace.machine),
-			);
+			return this.#ports.services.terminals.runtimes.for(workspace.machine);
 		};
-		const owners = paneOwnersFile(
+		const file = paneOwnersFile(
 			join(dirname(this.#ports.statePath), STATE_FILES.paneOwners),
 		);
-		this.#ports.notices.fileSaid(owners.refused);
+		this.#ports.notices.fileSaid(file.refused);
+		const owners = new PaneOwners(file);
+		if (file.refused !== undefined) {
+			const model = this.#ports.model();
+			owners.unread(
+				model.workspaces.flatMap(({ id }) => {
+					const layout = model.terminalLayout(id);
+					return (layout === undefined ? [] : held(layout))
+						.filter((page) => page.of === "terminal")
+						.map((page) => ({ workspaceId: id, pane: page.id }));
+				}),
+			);
+			this.#unlisted = owners;
+			this.usersKnown().catch(
+				this.#ports.notices.sayFailure("ターミナルを使った人の記録の読み直し"),
+			);
+		}
 		const service = new PaneService({
 			layout: this.layout(),
 			ptys: async (workspaceId) =>
 				new TmuxPtyServer(await runtimeOf(workspaceId)),
-			owners: new PaneOwners(owners),
+			owners,
 			workspaces: () => this.#ports.workspaces(),
 			canonicalPath: this.#ports.canonicalPath,
 			viewedWorkspace: () => this.#ports.model().selectedWorkspaceId(),
@@ -321,8 +356,7 @@ export class Panes {
 				this.#ports.dispatchOwn({
 					type: "page_touched",
 					workspaceId: workspaceId,
-					of: pane.of,
-					page: pane.page,
+					...kindPage(pane.of, pane.page),
 					agentId,
 				});
 			},
@@ -337,6 +371,7 @@ export class Panes {
 				this.#ports.pagesShown.showWorkspacePage(workspaceId, page, {
 					focus,
 				}),
+			free: this.free,
 			closed: (workspaceId, pages) => {
 				this.#ports.recentlyClosed.rememberPages(workspaceId, pages);
 			},
@@ -358,7 +393,7 @@ export class Panes {
 			workspaceId === undefined
 				? undefined
 				: this.#ports.model().terminalLayout(workspaceId);
-		const tab = layout?.tabs[layout.active];
+		const tab = tabOnScreen(layout);
 		if (tab === undefined) return;
 		void this.#ports.questions
 			.ask({
@@ -462,6 +497,19 @@ export class Panes {
 		this.#ports.pushes.tell(PANE_CALLS.onKeyRefused, at);
 	}
 
+	/** Settled once the Workspace's tree takes what `asker` does at once (`PaneServicePorts.free`). */
+	readonly free: PaneServicePorts["free"] = (workspaceId, act, asker) =>
+		new PanesWait(
+			{
+				model: this.#ports.model,
+				layout: () => this.layout(),
+				questions: this.#ports.questions,
+				quit: quitSignal,
+			},
+			act,
+			asker,
+		).free(workspaceId);
+
 	/** `pane …` or `term …` from a key, its words after the name. */
 	runFromKey(name: PaneCommandName, words: readonly string[]): void {
 		this.run(this.#moved(name, words, PERSON_OWN), true);
@@ -499,7 +547,7 @@ export class Panes {
 						});
 					return;
 				}
-				this.#ports.notices.answerFailure(failure, "コマンドの実行");
+				this.#ports.notices.answerFailure(failure, COMMAND_RUN);
 			});
 	}
 

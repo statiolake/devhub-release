@@ -16,7 +16,7 @@ import {
 import type { StatusItem } from "../statusBar/registry";
 import { runCommandLine } from "../window/runCommandLine";
 import type { UsageLimitsWire } from "../../ipc/usageLimits";
-import { usageShareWords } from "../../model/usage";
+import { usageShareWords, windowAt } from "../../model/usage";
 import { planWindowWords } from "../../model/usageClis";
 
 /**
@@ -33,9 +33,10 @@ export function autoSavingWords(
     auto.resetsAt === undefined
       ? "枠のリセット時"
       : `${clockTime(auto.resetsAt, Date.now())} のリセット時`;
-  const used = limits.clis
+  const window = limits.clis
     .find((one) => one.cli === auto.cli)
-    ?.windows?.find((one) => one.window === auto.window)?.usedPercent;
+    ?.windows?.find((one) => one.window === auto.window);
+  const used = window && windowAt(window, Date.now()).usedPercent;
   const threshold = `${String(auto.threshold)}% 以上`;
   return `自動で Saving: ${planWindowWords(auto)}が ${used === undefined ? threshold : `${usageShareWords(used)}（${threshold}）`}。${resets}に Full に戻る。`;
 }
@@ -96,7 +97,7 @@ export function useModeStatus(
         tooltip: one.hint,
       })),
       chosen: current,
-      choose: (id) => {
+      onChoose: (id) => {
         const chosen = ORCHESTRATOR_MODES.find((one) => one.mode === id);
         // Its command (`orchestrator_full` …), as the line runs it.
         if (chosen !== undefined) runCommandLine(`orchestrator_${chosen.mode}`);

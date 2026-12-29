@@ -3,6 +3,7 @@
  * and the reading of `get_usage` that says how full each is.
  */
 
+import { Place } from "../../../../model/place.js";
 import type { JsonObject, JsonValue } from "../../../../model/jsonValue.js";
 import { Fields } from "./fields.js";
 import {
@@ -10,8 +11,10 @@ import {
 	usageWindow,
 	WEEK_MINUTES,
 	type ExtraUsage,
+	type PlanLimitWindow,
 	type UsageWindow,
 	type UsageReading,
+	type WordedWindow,
 } from "../../../../model/usage.js";
 
 /**
@@ -28,15 +31,19 @@ import {
  * `overage` (a `rateLimitType` only, with no length documented) and any key
  * not here are shown under their own key, with no length, after these.
  */
-const CLAUDE_WINDOWS: Readonly<
-	Record<string, { readonly minutes: number; readonly of?: string }>
-> = {
-	five_hour: { minutes: FIVE_HOUR_MINUTES },
-	seven_day: { minutes: WEEK_MINUTES },
-	seven_day_opus: { minutes: WEEK_MINUTES, of: "Opus" },
-	seven_day_sonnet: { minutes: WEEK_MINUTES, of: "Sonnet" },
-	seven_day_overage_included: { minutes: WEEK_MINUTES, of: "overage-included" },
-	seven_day_oauth_apps: { minutes: WEEK_MINUTES, of: "OAuth apps" },
+const CLAUDE_WINDOWS: Readonly<Record<string, PlanLimitWindow>> = {
+	five_hour: usageWindow(FIVE_HOUR_MINUTES),
+	seven_day: usageWindow(WEEK_MINUTES),
+	seven_day_opus: usageWindow(WEEK_MINUTES, "Opus"),
+	seven_day_sonnet: usageWindow(WEEK_MINUTES, "Sonnet"),
+	seven_day_overage_included: usageWindow(
+		WEEK_MINUTES,
+		"overage-included" satisfies WordedWindow,
+	),
+	seven_day_oauth_apps: usageWindow(
+		WEEK_MINUTES,
+		"OAuth apps" satisfies WordedWindow,
+	),
 };
 
 const CLAUDE_WINDOW_KEYS = Object.keys(CLAUDE_WINDOWS);
@@ -56,11 +63,10 @@ export function inWindowOrder<T>(
  * Which window Claude's key names (`usageWindow`): one not in the table is
  * known by its key alone, so it is never taken for the account's own.
  */
-export function claudeWindow(key: string): ReturnType<typeof usageWindow> {
-	const known = CLAUDE_WINDOWS[key];
-	return known === undefined
-		? usageWindow(undefined, key.replaceAll("_", " "))
-		: usageWindow(known.minutes, known.of);
+export function claudeWindow(key: string): PlanLimitWindow {
+	return (
+		CLAUDE_WINDOWS[key] ?? usageWindow(undefined, key.replaceAll("_", " "))
+	);
 }
 
 /**
@@ -85,24 +91,24 @@ export function decodeUsage(
 	version: string | undefined,
 ): UsageReading | undefined {
 	const f = new Fields(version);
-	const at = "control_response(get_usage).response.response";
+	const at = Place.of("control_response(get_usage).response.response");
 	const body = f.object(payload, at);
-	if (!f.boolean(body.rate_limits_available, `${at}.rate_limits_available`)) {
+	if (!f.boolean(body.rate_limits_available, at.at("rate_limits_available"))) {
 		return { kind: "no_plan_limits" };
 	}
 	// The plan has limits but the CLI could not fetch them this time (the
 	// usage endpoint rate-limited it, or was unreachable): `rate_limits` is
 	// null. That is no reading, not a mismatch — the next request may have one.
 	if (body.rate_limits === null) return undefined;
-	const limits = f.object(body.rate_limits, `${at}.rate_limits`);
+	const limits = f.object(body.rate_limits, at.at("rate_limits"));
 	const extraUsage = decodeExtraUsage(
 		limits.extra_usage,
-		`${at}.rate_limits.extra_usage`,
+		at.at("rate_limits").at("extra_usage"),
 		f,
 	);
 	const window = (
 		value: JsonValue | undefined,
-		path: string,
+		path: Place,
 		name: ReturnType<typeof claudeWindow>,
 	): UsageWindow[] => {
 		if (value === undefined || value === null) return [];
@@ -111,24 +117,24 @@ export function decodeUsage(
 		return [
 			{
 				...name,
-				usedPercent: f.number(window.utilization, `${path}.utilization`),
-				resetsAt: f.optionalTime(window.resets_at, `${path}.resets_at`),
+				usedPercent: f.number(window.utilization, path.at("utilization")),
+				resetsAt: f.optionalTime(window.resets_at, path.at("resets_at")),
 			},
 		];
 	};
 	const keyed = CLAUDE_WINDOW_KEYS.flatMap((key) =>
-		window(limits[key], `${at}.rate_limits.${key}`, claudeWindow(key)),
+		window(limits[key], at.at("rate_limits").at(key), claudeWindow(key)),
 	);
 	const scoped =
 		limits.model_scoped === undefined
 			? []
 			: f
-					.array(limits.model_scoped, `${at}.rate_limits.model_scoped`)
+					.array(limits.model_scoped, at.at("rate_limits").at("model_scoped"))
 					.flatMap((each, index) => {
-						const path = `${at}.rate_limits.model_scoped[${index}]`;
+						const path = at.at("rate_limits").at("model_scoped").item(index);
 						const name = f.string(
 							f.object(each, path).display_name,
-							`${path}.display_name`,
+							path.at("display_name"),
 						);
 						return window(each, path, usageWindow(WEEK_MINUTES, name));
 					})
@@ -148,23 +154,18 @@ export function decodeUsage(
  */
 function decodeExtraUsage(
 	value: JsonValue | undefined,
-	at: string,
+	at: Place,
 	f: Fields,
 ): ExtraUsage | undefined {
 	if (value === undefined || value === null) return undefined;
 	const extra = f.object(value, at);
 	const optional = (key: string): number | undefined =>
-		extra[key] === null
-			? undefined
-			: f.optionalNumber(extra[key], `${at}.${key}`);
+		f.optionalNumber(extra[key], at.at(key));
 	return {
-		enabled: f.boolean(extra.is_enabled, `${at}.is_enabled`),
+		enabled: f.boolean(extra.is_enabled, at.at("is_enabled")),
 		monthlyLimit: optional("monthly_limit"),
 		used: optional("used_credits"),
 		utilization: optional("utilization"),
-		currency:
-			extra.currency === null
-				? undefined
-				: f.optionalString(extra.currency, `${at}.currency`),
+		currency: f.optionalString(extra.currency, at.at("currency")),
 	};
 }

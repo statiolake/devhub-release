@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { tmuxArgument, tmuxFormatText, tmuxConfigWord } from "./tmuxWords.js";
+import { quoteWord } from "../pty/tmux/tmuxControl.js";
+import { tmuxArgument, tmuxFormatText } from "./tmuxWords.js";
 
 describe("tmuxArgument and tmuxFormatText", () => {
 	it("write only a last ; otherwise, as \\;", () => {
@@ -15,18 +16,18 @@ describe("tmuxArgument and tmuxFormatText", () => {
 	});
 });
 
-describe("tmuxConfigWord", () => {
+describe("quoteWord", () => {
 	// What tmux reads back from each was checked against tmux itself: a
 	// pane started after `source-file` of these held the value byte for byte.
 	it("quotes a word so tmux expands nothing in it", () => {
-		expect(tmuxConfigWord("$HOME ~/x #{pane_id} ; {")).toBe(
+		expect(quoteWord("$HOME ~/x #{pane_id} ; {")).toBe(
 			"'$HOME ~/x #{pane_id} ; {'",
 		);
-		expect(tmuxConfigWord("")).toBe("''");
+		expect(quoteWord("")).toBe("''");
 	});
 
 	it("writes a quote and a backslash outside the quotes", () => {
-		expect(tmuxConfigWord("it's")).toBe("'it'\\''s'");
-		expect(tmuxConfigWord("a\\\nb")).toBe("'a'\\\\'\nb'");
+		expect(quoteWord("it's")).toBe("'it'\\''s'");
+		expect(quoteWord("a\\\nb")).toBe("'a'\\\\'\nb'");
 	});
 });

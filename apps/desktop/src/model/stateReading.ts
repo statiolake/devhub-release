@@ -24,10 +24,11 @@
  * `StateError.describe` renders beside the file's name.
  */
 
+import type { Flat } from "./mutable.js";
 import { keyUnder } from "./keyUnder.js";
 import { isAbsolutePath } from "./pathNames.js";
 import { jsonOrString } from "./jsonValue.js";
-import { named } from "./cutText.js";
+import { cutTo, named } from "./cutText.js";
 import { isRecord } from "./record.js";
 import { isMachineId, type MachineId } from "./machineId.js";
 import {
@@ -39,6 +40,8 @@ import {
 import { DomainError } from "./domainError.js";
 import { failureText } from "./failure.js";
 import { scrubSecrets } from "./secretShapes.js";
+import { isAgentProfileId } from "./ids.js";
+import { isModelName } from "./agentModel.js";
 
 export type StateErrorCode =
   | "STATE_IO"
@@ -47,13 +50,16 @@ export type StateErrorCode =
   | "STATE_INVALID"
   | "STATE_NEWER_VERSION";
 
+/** Whose a file is that this DevHub does not know the version of, before the noun. */
+export const NEWER_WROTE = "この DevHub より新しい DevHub が書いた";
+
 /** What each code means, in the words the person using DevHub gets to read. */
 const STATE_ERROR_REASON: Readonly<Record<StateErrorCode, string>> = {
   STATE_IO: "ファイルを読み書きできませんでした",
   STATE_PERMISSION_DENIED: "アクセスする権限がありません",
   STATE_UNSAFE_PATH: "あなただけが読み書きできる通常のファイルではありません",
   STATE_INVALID: "DevHub が使える内容ではありません",
-  STATE_NEWER_VERSION: "これより新しい DevHub が書いたファイルです",
+  STATE_NEWER_VERSION: `${NEWER_WROTE}ファイルです`,
 };
 
 /**
@@ -80,11 +86,6 @@ export class StateError extends Error {
     this.path = options?.path;
   }
 
-  /**
-   * `fallbackPath` is for the failures raised before the store is reached —
-   * validation of the record about to be written knows what is wrong but not
-   * where it was going, and the caller that holds the store knows the file.
-   */
   /** What the error under it said; none when it said nothing. */
   under(): string | undefined {
     return this.cause instanceof Error && this.cause.message.length > 0
@@ -92,6 +93,11 @@ export class StateError extends Error {
       : undefined;
   }
 
+  /**
+   * `fallbackPath` is for the failures raised before the store is reached —
+   * validation of the record about to be written knows what is wrong but not
+   * where it was going, and the caller that holds the store knows the file.
+   */
   describe(fallbackPath?: string): string {
     const where = this.path ?? fallbackPath ?? "DevHub's state";
     const under = this.under();
@@ -190,8 +196,6 @@ export interface OptionalRead<T> extends Read<T | undefined> {
 export type ReadBy<R> = R extends Read<infer T> ? T : never;
 
 type Fields = Readonly<Record<string, Read<unknown>>>;
-
-type Flat<T> = { [K in keyof T]: T[K] };
 
 type RecordOf<F extends Fields> = Flat<
   {
@@ -494,12 +498,18 @@ export const storedAgentName: Read<string> = (where, value, mends) => {
     return checked(text, isAgentName, AGENT_NAME_RULE)(where, value);
   const cut = [...name.trimStart()].slice(0, AGENT_NAME_MAX).join("");
   mends.push({
-    what: `名前「${[...cut].slice(0, 20).join("")}…」`,
+    what: `名前「${cutTo(cut, 20)}」`,
     reason: shouldBe(where, AGENT_NAME_RULE, value),
     how: "cut",
   });
   return cut;
 };
+
+/** The profile an Agent was launched with, by its id. */
+export const profileId = checked(text, isAgentProfileId, "a profile id");
+
+/** A model, by the name its CLI has for it. */
+export const modelName = checked(text, isModelName, "a model's name");
 
 /** What the model's own reading makes of it; `undefined` refuses it. */
 export function readAs<T>(

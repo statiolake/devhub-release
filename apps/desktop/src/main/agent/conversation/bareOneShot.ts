@@ -56,7 +56,7 @@ export function oneShotReply(
 		fail: (why) => {
 			throw new Refusal(
 				said(why),
-				`${CLI_WORDS[kind]} がエラーを返しました。サインインしているか、利用上限に達していないかを確かめてください。`,
+				`${CLI_WORDS[kind]} がエラーを返しました。サインインしているか、使用上限に達していないかを確かめてください。`,
 			);
 		},
 		unanswered: (why) => {

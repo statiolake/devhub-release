@@ -1,3 +1,4 @@
+import { hushed } from "../../model/console.testKit.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import type { Workspace } from "../../model/workspace.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
@@ -126,7 +127,7 @@ describe("a command that waits for a file", () => {
 		writeFileSync(other, "");
 		// `ssh:-` is no host there can be: its wait cannot be ended, which keeps
 		// no other from its end, and nothing here is removed for it.
-		const said = vi.spyOn(console, "error").mockReturnValue(undefined);
+		const said = hushed("error");
 		editors.open(aWorkspaceId("w1"), open, {
 			marker: other,
 			machine: machineOfHost("-"),
@@ -138,7 +139,6 @@ describe("a command that waits for a file", () => {
 		});
 		expect(existsSync(other)).toBe(true);
 		expect(said).toHaveBeenCalledTimes(1);
-		said.mockRestore();
 	});
 });
 

@@ -1,7 +1,7 @@
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { aSuppressedEvent } from "../../model/escalationKinds.testKit.js";
 import type { AgentId } from "../../model/ids.js";
-import { knownItem } from "../../model/github.testKit.js";
+import { itemAt, knownItem } from "../../model/github.testKit.js";
 import { escalationId, type TaskId } from "../../model/orchestrationIds.js";
 import { taskStateWords } from "../../model/taskState.js";
 import { describe, expect, it } from "vitest";
@@ -13,7 +13,6 @@ import {
 	readBack,
 	ORCH,
 	WORKER,
-	ISSUE_URL,
 	stalls,
 	causes,
 	failures,
@@ -23,8 +22,14 @@ import {
 	BODY,
 	H,
 	MIN,
+	toldTo,
+	taskWithMember,
+	aMemberRaise,
+	closeIn,
+	issueTask,
 } from "./orchestratorWorld.testKit.js";
 import { limitReached } from "../shell/githubHttp.js";
+import { taskWireOf } from "./boardWire.testKit.js";
 
 describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is said with what acts next」)", () => {
 	type Run = ReturnType<typeof world>;
@@ -38,7 +43,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 					expect(
 						state.overdue,
 						`%${String(id)} 放置 with nothing acting on it`,
-					).toBeUndefined();
+					).toBe(false);
 		}
 	};
 	const next = (run: Run, id: TaskId) => {
@@ -61,11 +66,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 	};
 	const asks = (run: Run, id: TaskId) =>
 		run.sent.filter((one) => one.startsWith(`[task.notice] %${String(id)}`));
-	const nags = (run: Run) =>
-		run.to.filter(
-			(one) =>
-				one.agent === WORKER && one.text.includes("作業が止まっています"),
-		);
+	const nags = (run: Run) => toldTo(run, WORKER, "作業が止まっています");
 	/** The leader's agent taken off the roster; given back by what it returns. */
 	const leaderGone = (run: Run) => {
 		const at = run.agents.findIndex((one) => one.id === ORCH);
@@ -84,10 +85,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 				return read();
 			},
 		});
-		const task = run.service.tasks.newTask({
-			title: "API整理",
-			issue: ISSUE_URL,
-		});
+		const task = issueTask(run);
 		return { run, task, reads: () => reads };
 	};
 
@@ -179,8 +177,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 					? Promise.reject(new Error("入力欄に書けない"))
 					: undefined,
 		});
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		await sweeps(run, 12);
 		expect(stalls(run)).toEqual([[task.id, "failed send"]]);
 		expect(report(run).reason?.message).toBe("入力欄に書けない");
@@ -292,7 +289,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 		run.service.troubles.reviseTrouble(
 			raised.id,
 			{ title: "権限が足りない" },
-			"人",
+			"person",
 		);
 		await retries(run, 3, 2);
 		run.later(1_000);
@@ -310,8 +307,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 					? Promise.reject(new Error("入力欄に書けない"))
 					: undefined,
 		});
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		await sweeps(run, 12);
 		takes = true;
 		run.service.memberWords.instruct(task.id, "先に README を直して");
@@ -327,8 +323,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 
 	/** WORKER's question raised in its turn, the turn over. */
 	const asked = (run: Run, by: AgentId) => {
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		run.status(WORKER, "working");
 		const one = run.raiseDraft({
 			origin: by === ORCH ? "leader" : "member",
@@ -381,19 +376,11 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 					return Promise.resolve("master\n取り消せない\n要約:\n移行するか");
 				},
 			});
-			const task = run.service.tasks.newTask({ title: "移行" });
+			const task = taskWithMember(run, { title: "移行" });
 			// Pinned once it has its member: no leader turn asks for one.
-			run.service.tasks.bindTask(task.id, WORKER);
 			run.service.tasks.setPinned(task.id, pinned);
 			run.status(WORKER, "working");
-			run.raiseDraft({
-				origin: "member",
-				kind: "question",
-				taskId: task.id,
-				title: "今夜移行するか",
-				markdown: BODY,
-				agentId: WORKER,
-			});
+			run.raiseDraft(aMemberRaise(task.id, { title: "今夜移行するか" }));
 			run.status(WORKER, "idle");
 			await sweeps(run, 1);
 			expect(prompts.length > 0, String(pinned)).toBe(pinned);
@@ -405,8 +392,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 
 	it("an event the person muted is their word: 待機, nothing told, nothing reported", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
+		const task = taskWithMember(run, { title: "移行" });
 		run.later(SWEEP_INTERVAL_MS);
 		await nextMoment();
 		// Told once, and muted then: what stands is what can be muted.
@@ -476,7 +462,7 @@ describe("one cause, one report (docs/orchestrator.md, 「One cause, one report�
 		expect(kinds(run, ids)).toEqual(["answer", "answer", "answer"]);
 		const [raised] = run.service.troubles.all();
 		for (const id of ids) {
-			const wire = run.service.board.taskWire(run.store.task(id)!);
+			const wire = taskWireOf(run, id);
 			expect(wire.troubles?.map((one) => [one.id, one.tasks])).toEqual([
 				[raised!.id, ids],
 			]);
@@ -529,7 +515,7 @@ describe("one cause, one report (docs/orchestrator.md, 「One cause, one report�
 			},
 		});
 		const ids = urls.map(
-			(url) => run.service.tasks.newTask({ title: url, issue: url }).id,
+			(url) => run.service.tasks.newTask({ title: url, issue: itemAt(url) }).id,
 		);
 		await sweeps(run, 4);
 		expect(causes(run)).toEqual([["github", ids]]);
@@ -588,7 +574,7 @@ describe("one cause, one report (docs/orchestrator.md, 「One cause, one report�
 		expect(run.service.troubles.trouble(raised!.id)?.handled).toBeUndefined();
 		expect(kinds(run, ids)).toEqual(["waiting", "waiting"]);
 		for (const id of ids) {
-			const wire = run.service.board.taskWire(run.store.task(id)!);
+			const wire = taskWireOf(run, id);
 			expect(taskStateWords(wire.state)).toBe("待機 (リーダーが動いていない)");
 			expect(wire.troubles?.map((one) => troubleButtons(one))).toEqual([
 				["retry"],
@@ -611,10 +597,7 @@ describe("one cause, one report (docs/orchestrator.md, 「One cause, one report�
 		leaderBack();
 		await sweeps(run, 1);
 		expect(run.service.troubles.trouble(raised!.id)?.handled?.how).toBe("over");
-		run.agents.splice(
-			run.agents.findIndex((one) => one.id === ORCH),
-			1,
-		);
+		closeIn(run, ORCH);
 		run.service.tasks.newTask({ title: "C" });
 		await sweeps(run, 5);
 		expect(causes(run).map(([cause]) => cause)).toEqual(["no_leader"]);
@@ -630,9 +613,7 @@ describe("one cause, one report (docs/orchestrator.md, 「One cause, one report�
 		await sweeps(run, 3);
 		expect(causes(run)).toEqual([["no_leader", []]]);
 		expect(kinds(run, ids)).toEqual(["processing"]);
-		expect(
-			run.service.board.taskWire(run.store.task(ids[0]!)!).troubles,
-		).toBeUndefined();
+		expect(taskWireOf(run, ids[0]!).troubles).toBeUndefined();
 		run.status(WORKER, "idle");
 		await sweeps(run, 60);
 		expect(

@@ -8,9 +8,9 @@
  * before anything is run.
  */
 
-import { failureSaying, isCancellation } from "../../model/failure.js";
 import { whileOnMachine } from "../runtime/machineHolds.js";
 import type { Runtime } from "../runtime/runtime.js";
+import { folderIsDirectory } from "./folderThere.js";
 import { CancellationToken } from "../terminal/ports.js";
 import {
 	inRepositoryTurn,
@@ -20,12 +20,17 @@ import {
 } from "./repositoryTurns.js";
 import type { WorktreeStep } from "../../model/workspace.js";
 import {
+	failureSaying,
+	isCancellation,
 	failureText,
 	NamedFailure,
 	workspaceFailure,
 } from "../../model/failure.js";
-import { baseName } from "../../model/pathNames.js";
+import { LOOSE_COMMITS, UNCOMMITTED } from "../../model/closeInspection.js";
+import { baseName, parentPath } from "../../model/pathNames.js";
+import { readableShellWord } from "../../model/shellQuote.js";
 import {
+	branchNowhere,
 	newWorktreeDirectory,
 	type OriginFetch,
 	type WorkItem,
@@ -33,8 +38,17 @@ import {
 	type WorktreeWanted,
 	type WorktreeWork,
 } from "../../model/worktrees.js";
-import { type GitCommand, NETWORK_TIMEOUT_MS, runGit } from "./git.js";
 import {
+	type GitCommand,
+	NETWORK_TIMEOUT_MS,
+	runGit,
+	type GitIn,
+	gitIn,
+} from "./git.js";
+import {
+	BEING_MADE,
+	branchCommand,
+	commitsOnNoBranch,
 	readBranch,
 	readDirty,
 	WORKTREE_LOCK_REASON,
@@ -84,58 +98,95 @@ function fetchFailure(reason: string): NamedFailure {
  * end otherwise: a worktree with uncommitted changes could not be removed from
  * DevHub at all, however sure the person was.
  *
+ * git looks for what is not tracked whatever the person set
+ * (`status.showUntrackedFiles=no`, which spares a large repository's `git
+ * status`): with that, it would take a worktree with new files in it for clean,
+ * and delete them.
+ *
  * The branch is not touched either way: see `deleteWorktree` in the controller.
  */
 export async function removeWorktree(
-	command: GitCommand,
-	mainWorktree: string,
+	git: GitIn,
 	worktree: string,
 	force: boolean,
 ): Promise<void> {
 	await runGit(
-		command,
+		git,
 		["worktree", "remove", ...(force ? ["--force"] : []), worktree],
-		{ cwd: mainWorktree },
+		{
+			cwd: git.folder,
+			settings: { "status.showUntrackedFiles": "normal" },
+		},
 	);
 }
 
 /**
- * Unlock a worktree DevHub locked, before it is removed or pruned. A worktree
- * that is not locked, or not there, is what is wanted already. Which of those
- * a refusal was is read off git's own list rather than its sentence: still
- * listed as locked, or the list itself failing, is a real failure and is
- * thrown.
+ * Unlock a worktree DevHub locked, before it is removed: the reason it was
+ * locked with, to lock it with again if it stays (`lockWorktree`); undefined
+ * for one that is not locked, or not there, which is what is wanted already.
+ *
+ * Only DevHub's own lock. One somebody else put there (`git worktree lock`, for
+ * a disk that is not always mounted; git's own, while it makes one) says that
+ * the worktree is to stay, and is theirs to take off.
  */
 export async function unlockWorktree(
-	command: GitCommand,
-	mainWorktree: string,
+	git: GitIn,
 	worktree: string,
-): Promise<void> {
+): Promise<string | undefined> {
+	const lock = (await listWorktrees(git)).find(
+		(record) => record.path === worktree,
+	)?.lock;
+	if (lock !== undefined && !lock.startsWith(WORKTREE_LOCK_REASON))
+		throw workspaceFailure(
+			`${worktree} は DevHub 以外が git worktree lock でロックしている${lock === "" ? "" : `（理由: ${lock}）`}ため、削除しませんでした。削除してよければ「git -C ${readableShellWord(git.folder)} worktree unlock ${readableShellWord(worktree)}」でロックを外してから、もう一度削除してください。`,
+		);
 	try {
-		await runGit(command, ["worktree", "unlock", worktree], {
-			cwd: mainWorktree,
+		await runGit(git, ["worktree", "unlock", worktree], {
+			cwd: git.folder,
 		});
 	} catch (failure: unknown) {
-		const records = await listWorktrees(command, mainWorktree);
-		if (records.some((record) => record.path === worktree && record.locked))
-			throw failure;
+		if (lock !== undefined) throw failure;
+		return undefined;
 	}
+	// A git before 2.31 lists no locks: it was locked, and DevHub locks its own.
+	return lock ?? WORKTREE_LOCK_REASON;
 }
 
 /**
- * Forget worktrees whose folders are not there any more.
- *
- * The idempotent half of removing one. A close that finds the directory
- * already gone has nothing to remove and everything still to tidy: git keeps
- * an administrative record per worktree, and leaving it behind is what makes
- * the *next* `git worktree add` on that path refuse. Pruning is safe to run
- * when there is nothing to prune, which is what lets the step be repeated.
+ * Lock the worktree DevHub made, so that a `git worktree prune` run inside its
+ * dev container, where the record's back-pointer names a path that is not
+ * there, cannot forget it (see `runtime/worktreeMount.ts`). A git that cannot
+ * leaves it unlocked, and says so in the log: the worktree is there, and
+ * failing it for this would orphan it.
  */
-export async function pruneWorktrees(
-	command: GitCommand,
-	mainWorktree: string,
+export async function lockWorktree(
+	git: GitIn,
+	worktree: string,
+	reason: string,
 ): Promise<void> {
-	await runGit(command, ["worktree", "prune"], { cwd: mainWorktree });
+	await runGit(git, ["worktree", "lock", "--reason", reason, worktree], {
+		cwd: git.folder,
+	}).catch((failure: unknown) => {
+		bestEffortFailed(`locking the worktree ${worktree}`, failure);
+	});
+}
+
+/**
+ * Forget a worktree whose folder is not there any more: git keeps an
+ * administrative record per worktree, and leaving it behind is what makes the
+ * *next* `git worktree add` on that path refuse. This one and no other, as a
+ * `git worktree prune` would: another whose folder cannot be seen now may be on
+ * a disk that is not mounted, and what only its record holds (a commit no
+ * branch has, what was staged) would go with it. One git has no record of is
+ * forgotten already.
+ */
+export async function forgetWorktree(
+	git: GitIn,
+	worktree: string,
+): Promise<void> {
+	const records = await listWorktrees(git);
+	if (records.some((record) => record.path === worktree))
+		await removeWorktree(git, worktree, false);
 }
 
 /**
@@ -150,20 +201,19 @@ export async function pruneWorktrees(
  * (`fetchOriginFirst`).
  */
 export async function fetchBranchFrom(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	remote: string,
 	branch: string,
 	cancel?: CancellationToken,
 ): Promise<void> {
 	const asked = thisMoment();
 	try {
-		const common = await commonDirectory(command, directory, cancel);
+		const common = await commonDirectory(git, cancel);
 		if (common === undefined) return;
 		await inRepositoryTurn(
 			common,
 			asked,
-			(turn) => fetchInTurn(turn, command, directory, [remote, branch], cancel),
+			(turn) => fetchInTurn(turn, git, [remote, branch], cancel),
 			cancel,
 		);
 	} catch (failure: unknown) {
@@ -180,8 +230,7 @@ export async function fetchBranchFrom(
  */
 async function fetchInTurn(
 	turn: RepositoryTurn,
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	from: readonly string[],
 	cancel?: CancellationToken,
 ): Promise<void> {
@@ -190,11 +239,10 @@ async function fetchInTurn(
 	const args = ["fetch", "--quiet", "--", ...from];
 	await turn.shared(args.join(" "), () =>
 		despiteOutsiders(
-			command,
-			directory,
+			git,
 			() =>
-				runGit(command, args, {
-					cwd: directory,
+				runGit(git, args, {
+					cwd: git.folder,
 					timeoutMs: NETWORK_TIMEOUT_MS,
 					cancel,
 				}),
@@ -230,16 +278,15 @@ function bestEffortFailed(step: string, failure: unknown): void {
  * `--offline`.
  */
 export async function fetchOriginFirst(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	options: Pick<WorktreeOptions, "allowStaleBase" | "says" | "cancel"> = {},
 	/** Stops the fetch itself; `options.cancel` only gives up its turn. */
 	cancel?: CancellationToken,
 ): Promise<OriginFetch> {
 	const asked = thisMoment();
 	const [remotes, common] = await Promise.all([
-		remoteNames(command, directory, cancel),
-		commonDirectory(command, directory, cancel),
+		remoteNames(git, cancel),
+		commonDirectory(git, cancel),
 	]);
 	// Nothing to fetch, so no turn to wait for.
 	if (common === undefined || !remotes.includes("origin")) return "on-disk";
@@ -251,7 +298,7 @@ export async function fetchOriginFirst(
 		(turn) => {
 			left?.check();
 			says?.("worktree");
-			return fetchOrigin(turn, command, directory, remotes, options, cancel);
+			return fetchOrigin(turn, git, remotes, options, cancel);
 		},
 		cancel,
 	);
@@ -275,6 +322,8 @@ export interface WorktreeOptions extends WorktreeTerms {
 	 * why: somebody, or a hook, has put files there.
 	 */
 	readonly stays?: (path: string, reason: string) => void;
+	/** Told of the worktree made at `path`, there from now on; of one found, nothing. */
+	readonly made?: (path: string) => void;
 }
 
 /** The branch asked for, by name. */
@@ -287,19 +336,19 @@ function askedBranch(branch: string): string {
 }
 
 /**
- * The repository `directory` is of, to check a branch out from. One with no
+ * The repository `git.folder` is of, to check a branch out from. One with no
  * commit has nothing to check out: git answers "invalid reference" for
  * whatever base it is given. Refused here, in a sentence that says what would
  * fix it, rather than letting git refuse it in terms that describe the
  * argument DevHub built instead of the thing the person asked for.
  */
-async function checkedOutFrom(command: GitCommand, directory: string) {
+async function checkedOutFrom(git: GitIn) {
 	const [repository, common] = await Promise.all([
-		readRepository(command, directory),
-		commonDirectory(command, directory),
+		readRepository(git, git.folder),
+		commonDirectory(git),
 	]);
 	if (!repository || common === undefined) {
-		throw workspaceFailure(`${directory} は Git リポジトリではありません。`);
+		throw workspaceFailure(`${git.folder} は Git リポジトリではありません。`);
 	}
 	if (repository.unborn) {
 		throw workspaceFailure(
@@ -333,8 +382,7 @@ async function checkedOutFrom(command: GitCommand, directory: string) {
  * turn: it waits for nobody's fetch.
  */
 export async function ensureWorktree(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	work: WorktreeWork,
 	branch: string,
 	options: WorktreeOptions = {},
@@ -342,12 +390,9 @@ export async function ensureWorktree(
 	const asked = thisMoment();
 	const name = askedBranch(branch);
 	const { folder, says, cancel } = options;
-	if (
-		folder !== undefined &&
-		(await command.runtime.stat(folder)) === "directory"
-	)
+	if (folder !== undefined && (await folderIsDirectory(git.runtime, folder)))
 		return folder;
-	const { repository, common } = await checkedOutFrom(command, directory);
+	const { repository, common } = await checkedOutFrom(git);
 
 	const named = newWorktreeDirectory(repository.mainWorktree, {
 		...options,
@@ -358,32 +403,41 @@ export async function ensureWorktree(
 	/** The worktree that holds the branch; refused when it is not the one named. */
 	const holding = (
 		worktrees: readonly ListedWorktree[],
-	): string | undefined => {
+	): ListedWorktree | undefined => {
 		const existing = worktrees.find((record) => record.branch === name);
 		if (existing && exact !== undefined && existing.path !== exact)
 			throw workspaceFailure(
 				`${name} is checked out in the worktree ${existing.path}, not in ${exact}. Pass --worktree-name ${baseName(existing.path)} to work there, or another branch.`,
 			);
-		return existing?.path;
+		return existing;
 	};
 	// One still being made is not there yet: the turn waits for whoever makes it.
 	const there = holding(
-		repository.worktrees.filter((record) => record.beingMade !== true),
+		repository.worktrees.filter(({ lock }) => lock !== BEING_MADE),
 	);
-	if (there !== undefined) return there;
+	if (there !== undefined && !(await wasDeletedByHand(git.runtime, there.path)))
+		return there.path;
 
-	const startOf = branchStart(command, directory, work, name, options);
+	const startOf = branchStart(git, work, name, options);
 	const make = (turn: RepositoryTurn) => {
 		says?.("worktree");
 		const step = async (): Promise<string> => {
-			const worktrees = await listWorktrees(command, directory);
+			let worktrees = await listWorktrees(git);
 			const existing = holding(worktrees);
-			if (existing !== undefined) return existing;
+			if (existing !== undefined) {
+				if (!(await wasDeletedByHand(git.runtime, existing.path)))
+					return existing.path;
+				// Its record holds the branch, which is made a worktree again.
+				const main = gitIn(git, repository.mainWorktree);
+				await unlockWorktree(main, existing.path);
+				await forgetWorktree(main, existing.path);
+				worktrees = worktrees.filter((record) => record !== existing);
+			}
 
 			const target =
 				folder !== undefined &&
 				!worktrees.some((record) => record.path === folder) &&
-				!(await exists(command.runtime, folder))
+				!(await exists(git.runtime, folder))
 					? folder
 					: named;
 			const occupant = worktrees.find((record) => record.path === target);
@@ -392,7 +446,7 @@ export async function ensureWorktree(
 					`${target} はすでに ${name} ではなく ${occupant.branch ?? "切り離された HEAD"} のワークツリーです。そのワークツリーを削除するか、自分で ${name} をチェックアウトしてから再試行してください。`,
 				);
 			}
-			if (await exists(command.runtime, target)) {
+			if (await exists(git.runtime, target)) {
 				throw workspaceFailure(
 					`${target} はすでに存在し、${name} のワークツリーではありません。`,
 				);
@@ -400,10 +454,10 @@ export async function ensureWorktree(
 
 			const start = await startOf(turn);
 			// `--relative-paths` where this git has it: see `worktreeAddArguments`.
-			const add = await worktreeAddArguments(command);
+			const add = await worktreeAddArguments(git);
 			cancel?.check();
 			await runGit(
-				command,
+				git,
 				start.kind === "new"
 					? // A new branch does not track the trunk it starts from: that is
 						// where it came from, not where it goes, and git's default
@@ -426,45 +480,32 @@ export async function ensureWorktree(
 								start.ref,
 							],
 				{
-					cwd: directory,
+					cwd: git.folder,
 					// Checking out a branch that only exists on `origin` fetches it.
 					timeoutMs: NETWORK_TIMEOUT_MS,
 				},
 			);
 			if (cancel?.isCancelled === true) {
 				await takeBack(
-					command,
-					directory,
+					git,
 					target,
 					start.kind === "local" ? undefined : name,
 					options.stays,
 				);
 				cancel.check();
 			}
-			// Locked, so a `git worktree prune` run inside its dev container — where
-			// the record's back-pointer names a path that is not there — cannot
-			// forget it (see `runtime/worktreeMount.ts`). `disposeWorktreeFolder`
-			// unlocks it before removing. A git that cannot lock leaves it unlocked,
-			// and says so in the log: the worktree is made, and failing it now would
-			// orphan it.
-			await runGit(
-				command,
-				[
-					"worktree",
-					"lock",
-					"--reason",
-					options.forOrchestrator === true
-						? ORCHESTRATOR_LOCK_REASON
-						: WORKTREE_LOCK_REASON,
-					target,
-				],
-				{ cwd: directory },
-			).catch((failure: unknown) => {
-				bestEffortFailed(`locking the worktree ${target}`, failure);
-			});
+			// `disposeWorktreeFolder` unlocks it before removing.
+			await lockWorktree(
+				git,
+				target,
+				options.forOrchestrator === true
+					? ORCHESTRATOR_LOCK_REASON
+					: WORKTREE_LOCK_REASON,
+			);
+			options.made?.(target);
 			return target;
 		};
-		return despiteOutsiders(command, directory, step, cancel, (waiting) =>
+		return despiteOutsiders(git, step, cancel, (waiting) =>
 			says?.(waiting ? "waiting_for_git" : "worktree"),
 		);
 	};
@@ -473,9 +514,30 @@ export async function ensureWorktree(
 	return inRepositoryTurn(
 		common,
 		asked,
-		(turn) => whileOnMachine(command.runtime.id, () => make(turn)),
+		(turn) => whileOnMachine(git.runtime.id, () => make(turn)),
 		cancel,
 	);
+}
+
+/**
+ * Whether worktree `path`, which git has a record of, was deleted without git:
+ * it is not there, and the folder it was in is. With that gone too, its disk
+ * may only not be mounted, and nothing is known of it.
+ */
+async function wasDeletedByHand(
+	runtime: Runtime,
+	path: string,
+): Promise<boolean> {
+	try {
+		return (
+			(await runtime.stat(path)) === "absent" &&
+			(await runtime.stat(parentPath(path))) === "directory"
+		);
+	} catch (error: unknown) {
+		// Could not be looked at, which opening it says: not known to be gone.
+		bestEffortFailed(`looking whether ${path} is there`, error);
+		return false;
+	}
 }
 
 /**
@@ -484,21 +546,20 @@ export async function ensureWorktree(
  * somebody has put there since is theirs, and it stays, and is told (`stays`).
  */
 async function takeBack(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	target: string,
 	made: string | undefined,
 	stays: WorktreeOptions["stays"],
 ): Promise<void> {
 	try {
-		await removeWorktree(command, directory, target, false);
+		await removeWorktree(git, target, false);
 	} catch (failure: unknown) {
 		bestEffortFailed(`taking away the worktree ${target}`, failure);
 		stays?.(target, failureText(failure));
 		return;
 	}
 	if (made !== undefined)
-		await runGit(command, ["branch", "-D", made], { cwd: directory }).catch(
+		await runGit(git, ["branch", "-D", made], { cwd: git.folder }).catch(
 			(failure: unknown) => {
 				bestEffortFailed(`deleting the branch ${made}`, failure);
 			},
@@ -517,8 +578,7 @@ type BranchStart =
  * again each time the step it is part of runs again (`despiteOutsiders`).
  */
 function branchStart(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	work: WorktreeWork,
 	name: string,
 	options: WorktreeOptions,
@@ -532,25 +592,22 @@ function branchStart(
 	/** The remote's ref an earlier run of the step began the branch from. */
 	let begunFrom: string | undefined;
 	return async (turn) => {
-		const remotes = await remoteNames(command, directory);
+		const remotes = await remoteNames(git);
 		const find = async (): Promise<BranchWhereabouts | undefined> => {
-			const here = await findBranch(command, directory, name, remotes);
+			const here = await findBranch(git, name, remotes);
 			if (here?.kind === "remote") begunFrom = here.ref;
 			// git makes the branch and then writes what it follows, so a config
 			// locked from outside leaves one that follows nothing.
 			else if (here !== undefined && begunFrom !== undefined)
-				await runGit(
-					command,
-					["branch", `--set-upstream-to=${begunFrom}`, name],
-					{ cwd: directory },
-				);
+				await runGit(git, ["branch", `--set-upstream-to=${begunFrom}`, name], {
+					cwd: git.folder,
+				});
 			return here;
 		};
 		// Somebody else's branch, perhaps pushed since the last fetch: brought
 		// here before asking whether it is here. A picked one was listed from
 		// this clone's own refs, and has nothing to fetch.
-		if (work.kind === "pull")
-			await fetchOrigin(turn, command, directory, remotes, options);
+		if (work.kind === "pull") await fetchOrigin(turn, git, remotes, options);
 		const here = await find();
 		if (here !== undefined) return here;
 		// Work that exists already and is nowhere is a failure, not a branch to
@@ -559,10 +616,10 @@ function branchStart(
 		if (work.kind === "pull" || (work.kind === "branch" && !work.create))
 			throw workspaceFailure(
 				work.kind === "branch"
-					? `${name} はこのマシンにも、このクローンのどのリモートにももうありません。`
-					: `${name} はこのマシンにも、このクローンのどのリモートにもありません。フォークからのプルリクエストのブランチはフォーク側にあります。`,
+					? branchNowhere(name, true)
+					: `${branchNowhere(name)}フォークからのプルリクエストのブランチはフォーク側にあります。`,
 			);
-		const base = await baseRef(turn, command, directory, remotes, options);
+		const base = await baseRef(turn, git, remotes, options);
 		// That fetched, unless this assignment had already: a branch of this name
 		// somebody pushed since the last fetch is here now.
 		const arrived = options.origin === undefined ? await find() : undefined;
@@ -582,36 +639,43 @@ function branchStart(
  * onto the other branch or stop half-way, and either is a decision about
  * somebody's unsaved work that is theirs to make. A branch already checked out
  * in another worktree is refused too, because git gives one branch one folder.
+ * And so is a root with commits no branch has: `git switch` would leave them
+ * where only the reflog names them.
  */
 export async function switchRootBranch(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	work: WorkItem,
 	branch: string,
 	options: WorktreeOptions = {},
 ): Promise<string> {
 	const asked = thisMoment();
 	const name = askedBranch(branch);
-	const { repository, common } = await checkedOutFrom(command, directory);
+	const { repository, common } = await checkedOutFrom(git);
 	const root = repository.mainWorktree;
-	const startOf = branchStart(command, root, work, name, options);
+	const main = gitIn(git, root);
+	const startOf = branchStart(main, work, name, options);
 	return inRepositoryTurn(common, asked, (turn) =>
-		despiteOutsiders(command, root, async () => {
-			if ((await readBranch(command, root)) === name) return root;
-			const holder = await worktreeForBranch(command, root, name);
+		despiteOutsiders(main, async () => {
+			if ((await readBranch(git, root)) === name) return root;
+			const holder = await worktreeForBranch(main, name);
 			if (holder !== undefined) {
 				throw workspaceFailure(
 					`${name} はすでに ${holder} にチェックアウトされています。代わりにそのフォルダを開いてください。`,
 				);
 			}
-			if ((await readDirty(command, root)) !== false) {
+			if ((await readDirty(main)) !== false) {
 				throw workspaceFailure(
-					`${baseName(root)} にコミットされていない変更があります。コミットかスタッシュをするか、代わりにブランチをワークツリーとして開いてください。`,
+					`${baseName(root)} に${UNCOMMITTED}があります。コミットかスタッシュをするか、代わりにブランチをワークツリーとして開いてください。`,
 				);
 			}
+			const loose = await commitsOnNoBranch(main);
+			if (loose > 0)
+				throw workspaceFailure(
+					`${root} には、${LOOSE_COMMITS}が ${String(loose)} 件あり、ブランチを切り替えると失われるため、切り替えませんでした。「${branchCommand(root)}」でブランチに残すか、代わりにブランチをワークツリーとして開いてください。`,
+				);
 			const start = await startOf(turn);
 			await runGit(
-				command,
+				git,
 				start.kind === "new"
 					? // Not tracking the trunk it starts from: see `ensureWorktree`.
 						["switch", "--no-track", "-c", name, start.base]
@@ -631,6 +695,12 @@ export interface IssueCheckoutOptions extends WorktreeOptions {
 	readonly inRoot?: boolean;
 }
 
+/** The folder a branch is checked out in, and how the fetch before it went. */
+export interface CheckedOut {
+	readonly path: string;
+	readonly origin: OriginFetch;
+}
+
 /**
  * The folder for an Issue's or a pull request's branch, `origin` fetched first.
  *
@@ -641,20 +711,18 @@ export interface IssueCheckoutOptions extends WorktreeOptions {
  * handed that result instead of fetching again.
  */
 export async function prepareIssueCheckout(
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	work: WorkItem,
 	branch: string,
 	options: IssueCheckoutOptions = {},
-): Promise<{ readonly path: string; readonly origin: OriginFetch }> {
-	const origin =
-		options.origin ?? (await fetchOriginFirst(command, directory, options));
+): Promise<CheckedOut> {
+	const origin = options.origin ?? (await fetchOriginFirst(git, options));
 	options.cancel?.check();
 	const terms: WorktreeOptions = { ...options, origin };
 	const path =
 		options.inRoot === true
-			? await switchRootBranch(command, directory, work, branch, terms)
-			: await ensureWorktree(command, directory, work, branch, terms);
+			? await switchRootBranch(git, work, branch, terms)
+			: await ensureWorktree(git, work, branch, terms);
 	return { path, origin };
 }
 
@@ -665,12 +733,15 @@ export async function prepareIssueCheckout(
 export async function wantedWorktree(
 	command: GitCommand,
 	{ clone, work, branch, ...terms }: WorktreeWanted,
-	how: Pick<WorktreeOptions, "says" | "cancel" | "stays"> = {},
-): Promise<{ readonly path: string; readonly origin?: OriginFetch }> {
+	how: Pick<WorktreeOptions, "says" | "cancel" | "stays" | "made"> = {},
+): Promise<Pick<CheckedOut, "path"> & Partial<CheckedOut>> {
 	const options = { ...terms, ...how };
+	const git = gitIn(command, clone);
 	return work.kind === "branch"
-		? { path: await ensureWorktree(command, clone, work, branch, options) }
-		: prepareIssueCheckout(command, clone, work, branch, options);
+		? {
+				path: await ensureWorktree(git, work, branch, options),
+			}
+		: prepareIssueCheckout(git, work, branch, options);
 }
 
 /**
@@ -754,19 +825,12 @@ export function gitVersionAtLeast(
  */
 async function baseRef(
 	turn: RepositoryTurn,
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	remotes: readonly string[],
 	options: WorktreeOptions,
 ): Promise<string> {
 	if (remotes.includes("origin")) {
-		const fetched = await fetchOrigin(
-			turn,
-			command,
-			directory,
-			remotes,
-			options,
-		);
+		const fetched = await fetchOrigin(turn, git, remotes, options);
 		// The remote's own answer first, when it can be asked: a local
 		// `origin/HEAD` is only what the clone was told when it was made, and a
 		// repository whose default moved from `master` to `main` keeps pointing
@@ -776,8 +840,8 @@ async function baseRef(
 		// attempted at all when the network has just been shown not to work.
 		if (fetched) {
 			const named = await turn.shared("remote show origin", async () => {
-				const shown = await runGit(command, ["remote", "show", "origin"], {
-					cwd: directory,
+				const shown = await runGit(git, ["remote", "show", "origin"], {
+					cwd: git.folder,
 					timeoutMs: NETWORK_TIMEOUT_MS,
 				}).catch(() => "");
 				return /^\s*HEAD branch:\s*(\S+)\s*$/mu.exec(shown)?.[1] ?? "";
@@ -785,21 +849,21 @@ async function baseRef(
 			if (
 				named !== "" &&
 				named !== "(unknown)" &&
-				(await readCommit(command, directory, `origin/${named}`)) !== undefined
+				(await readCommit(git, `origin/${named}`)) !== undefined
 			) {
 				// Keep the clone's own idea of the default in step with it.
-				await runGit(command, ["remote", "set-head", "origin", named], {
-					cwd: directory,
+				await runGit(git, ["remote", "set-head", "origin", named], {
+					cwd: git.folder,
 				}).catch((failure: unknown) => {
 					bestEffortFailed(`setting origin's HEAD to ${named}`, failure);
 				});
 				return `origin/${named}`;
 			}
 		}
-		const known = await originDefault(command, directory);
+		const known = await originDefault(git);
 		if (known !== undefined) return `origin/${known}`;
 	}
-	const local = await readBranch(command, directory);
+	const local = await readBranch(git, git.folder);
 	// By its whole name: a tag of the same name would be taken for it.
 	if (local !== undefined) return branchRef(local);
 	throw workspaceFailure(
@@ -820,8 +884,7 @@ async function baseRef(
  */
 async function fetchOrigin(
 	turn: RepositoryTurn,
-	command: GitCommand,
-	directory: string,
+	git: GitIn,
 	remotes: readonly string[],
 	options: Pick<WorktreeOptions, "allowStaleBase" | "origin">,
 	cancel?: CancellationToken,
@@ -830,7 +893,7 @@ async function fetchOrigin(
 	if (options.origin !== undefined) return options.origin === "fetched";
 	if (!remotes.includes("origin")) return false;
 	try {
-		await fetchInTurn(turn, command, directory, ["origin"], cancel);
+		await fetchInTurn(turn, git, ["origin"], cancel);
 		return true;
 	} catch (error: unknown) {
 		// Not swallowed: without leave to go on, this is the answer, and the

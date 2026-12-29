@@ -34,15 +34,24 @@ import {
 import { handedOut } from "../secrets/handedOut.js";
 import type { AppendedFile } from "../storage/appendedFile.js";
 import { type FileBehind, isBehind } from "../storage/unwrittenFiles.js";
+import { TYPING_METHODS } from "./keys.js";
 import type { BrowserCommand } from "./verbs.js";
 import { writeFileAtomic } from "../../model/atomicFile.js";
 
 export const KEEP_DAYS = 30;
+/** How many of the latest lines are given to who does not say how many. */
+const LATEST = 50;
 /** Reads closer together than this are one line. */
 const FOLD_MS = 2_000;
 
 /** The road an Agent acts in a browser by: a verb, the DevTools protocol, a `browser run`. */
 export type AgentRoad = Exclude<AuditEntry["road"], "page" | "ssh">;
+
+/** An Agent and the road it came by: whose an act or an answer is. */
+export interface AgentOnRoad {
+	readonly agentId: AgentId;
+	readonly road: AgentRoad;
+}
 
 /** Who a line is of. */
 const callers = {
@@ -166,13 +175,8 @@ export function typedLength(
 	method: string,
 	params: Readonly<Record<string, unknown>>,
 ): number | undefined {
-	if (method === "Input.insertText" || method === "Input.imeSetComposition") {
-		return typeof params["text"] === "string" ? params["text"].length : 0;
-	}
-	if (method === "Input.dispatchKeyEvent") {
-		return typeof params["text"] === "string" ? params["text"].length : 0;
-	}
-	return undefined;
+	if (!TYPING_METHODS.has(method)) return undefined;
+	return typeof params["text"] === "string" ? params["text"].length : 0;
 }
 
 export class AuditLog {
@@ -253,7 +257,7 @@ export class AuditLog {
 	}
 
 	/** The latest lines of one Agent, oldest first. */
-	lines(agentId: AgentId, last = 50): readonly AuditEntry[] {
+	lines(agentId: AgentId, last = LATEST): readonly AuditEntry[] {
 		this.flush();
 		return this.recent
 			.filter(({ by }) => by.kind === "agent" && by.agentId === agentId)
@@ -265,7 +269,7 @@ export class AuditLog {
 	 * one (earlier runs' too) and those still to be written to it, else this
 	 * run's. What cannot be read is left out, and said (`unread`).
 	 */
-	history(last = 50): AuditHistory {
+	history(last = LATEST): AuditHistory {
 		this.flush();
 		if (this.file === undefined || !existsSync(this.file.path))
 			return { entries: this.recent.slice(-last) };

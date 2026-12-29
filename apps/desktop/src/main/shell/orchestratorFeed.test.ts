@@ -7,8 +7,8 @@
  * `orchestrator/githubItems.test.ts`'s.
  */
 
+import { anOutcome } from "./operations.testKit.js";
 import { nextMoment, loopTurn } from "../../model/waiting.testKit.js";
-import type { WorkspaceRepositories } from "../../model/workspaceRepository.js";
 import { heardOf } from "../pageStates.testKit.js";
 import { knownItem } from "../../model/github.testKit.js";
 import { GitHubItemKeeper } from "./githubItemKeeper.js";
@@ -16,7 +16,6 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ORCHESTRATOR_BOARD_CALLS } from "../../ipc/orchestratorBoard.js";
 import { claude, mine, addRunningAgent } from "../../model/agents.testKit.js";
-import type { Config } from "../../model/config.js";
 import { type AgentPresentation } from "../../model/agentProfile.js";
 import {
 	agentId,
@@ -26,7 +25,6 @@ import {
 	sessionId,
 } from "../../model/ids.js";
 import { operationId, type UserIntent } from "../../model/intents.js";
-import { DEFAULT_ORCHESTRATOR } from "../../model/config.testKit.js";
 import { bothRead } from "../../model/refusal.js";
 import {
 	coordinatorFor,
@@ -42,6 +40,7 @@ import {
 	type OrchestratorFeedPorts,
 } from "./orchestratorFeed.js";
 import { PollCadence } from "./pollCadence.js";
+import { defaultConfig } from "../../model/config.js";
 
 /** The person's own command: a terminal. */
 const profileOf = (presentation: AgentPresentation) =>
@@ -84,10 +83,7 @@ function world(
 	model.addWorkspace(localWorkspace("/dev/project", PROJECT));
 	for (const one of agents) {
 		addRunningAgent(model, PROJECT, one.id, profileOf(one.presentation));
-		if (one.managed === true)
-			(
-				model.agent(one.id) as unknown as { managedValue: boolean }
-			).managedValue = true;
+		if (one.managed === true) model.agent(one.id)!["managedValue"] = true;
 		const session = options.sessions
 			? options.sessions.get(one.id)
 			: sessionId(`session-${one.id.slice(-2)}`);
@@ -103,10 +99,7 @@ function world(
 		items: new GitHubItemKeeper(),
 		services: servicesWith(options.services ?? NO_ORCHESTRATOR),
 		model: () => model,
-		config: () =>
-			({
-				orchestrator: { github: DEFAULT_ORCHESTRATOR.github },
-			}) as unknown as Config,
+		config: defaultConfig,
 		apply: (intent) => {
 			applied.push(intent);
 			coordinator.dispatchUser(intent, operationId(randomUUID()));
@@ -117,7 +110,7 @@ function world(
 				dispatched.push(intent);
 				if (intent.type === "set_agent_managed")
 					model.setAgentManaged(intent.agentId, intent.managed);
-				return Promise.resolve({ kind: "applied" });
+				return Promise.resolve(anOutcome);
 			}),
 		notices: quietNotices(),
 		sessionMeta: () => ({
@@ -341,7 +334,7 @@ describe("which open Agents are its tasks' work", () => {
 			dispatch: () =>
 				refuse
 					? Promise.reject(new Error("refused"))
-					: Promise.resolve({ kind: "applied" }),
+					: Promise.resolve(anOutcome),
 		});
 		const warnings: string[] = [];
 		const warn = vi
@@ -389,16 +382,15 @@ describe("what it is given of each Agent", () => {
 			{
 				services: { tasks: TaskStore.inMemory(), orchestrator: ORCHESTRATOR },
 				ports: {
-					repositories: () =>
-						({
-							workspaces: [
-								{
-									workspaceId: PROJECT,
-									branch: "feature/12",
-									pullRequest: pull,
-								},
-							],
-						}) as unknown as WorkspaceRepositories,
+					repositories: () => ({
+						workspaces: [
+							{
+								workspaceId: PROJECT,
+								branch: "feature/12",
+								pullRequest: pull,
+							},
+						],
+					}),
 				},
 			},
 		);

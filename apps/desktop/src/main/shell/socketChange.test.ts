@@ -7,7 +7,6 @@
 import { THIS_MACHINE } from "../../model/machineId.js";
 import type { MachineId } from "../../model/machineId.js";
 import { describe, expect, it } from "vitest";
-import type { OwnedSessionRecord } from "../terminal/ports.js";
 import {
 	changeSocket,
 	type SocketChangeWorld,
@@ -34,16 +33,8 @@ class FakeWorld implements SocketChangeWorld {
 				calls.push("beginTransition");
 				return () => calls.push("release");
 			},
-			transitionInspectOwnedSessions: async () => {
-				calls.push("transitionInspectOwnedSessions");
-				return {
-					sessions: [
-						{ kind: "pty-session", sessionName: "devhub-pty" },
-					] as OwnedSessionRecord[],
-				};
-			},
-			transitionCloseOwnedSession: async () => {
-				calls.push("transitionCloseOwnedSession");
+			transitionEndOwn: async (socket) => {
+				calls.push(`transitionEndOwn ${socket}`);
 			},
 		};
 	}
@@ -60,8 +51,7 @@ describe("a change of the terminal socket", () => {
 		expect(world.calls).toEqual([
 			"letGo",
 			"beginTransition",
-			"transitionInspectOwnedSessions",
-			"transitionCloseOwnedSession",
+			"transitionEndOwn devhub",
 			"release",
 		]);
 		expect(world.adopted).toBe("devhub-2");

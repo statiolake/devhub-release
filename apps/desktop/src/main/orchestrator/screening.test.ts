@@ -1,7 +1,8 @@
+import { itemAt } from "../../model/github.testKit.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { escalationsShown } from "./boardWire.testKit.js";
 import { type AgentId } from "../../model/ids.js";
-import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
+import { anAgentId } from "../../model/ids.testKit.js";
 import type { EscalationId } from "../../model/orchestrationIds.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
 import { FAILED_HOLD_MS, FORK_TURN_WAIT_MS } from "./forks.js";
@@ -25,20 +26,21 @@ import {
 	REC,
 	BODY,
 	REVIEW_BODY,
+	taskWithMember,
+	aRaise,
+	toldTo,
+	aMemberRaise,
+	aWorldAgent,
+	stateOf,
+	aTurnOf,
 } from "./orchestratorWorld.testKit.js";
 
 describe("screening: the leader's turn, its verdicts and the named wrong turns", () => {
 	const report = (run: ReturnType<typeof world>, markdown = BODY) => {
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		return run.service.escalations.raise({
-			origin: "member",
-			kind: "question",
-			taskId: task.id,
-			title: "本番の移行",
-			markdown,
-			agentId: WORKER,
-		});
+		const task = taskWithMember(run, { title: "移行" });
+		return run.service.escalations.raise(
+			aMemberRaise(task.id, { title: "本番の移行", markdown }),
+		);
 	};
 
 	it("a member's escalation is held for a leader turn that screens it: the screening event, never the board", async () => {
@@ -100,16 +102,14 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 		const recommendation = { ...REC, option: "進める" };
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		const one = run.service.escalations.raise({
-			origin: "leader",
-			kind: "question",
-			recommendation,
-			taskId: task.id,
-			title: "本番の移行",
-			markdown: BODY,
-			options: ["進める", "待つ"],
-			links: [LINK],
-		});
+		const one = run.service.escalations.raise(
+			aRaise(task.id, {
+				recommendation,
+				title: "本番の移行",
+				options: ["進める", "待つ"],
+				links: [LINK],
+			}),
+		);
 		await nextMoment();
 		run.service.escalations.withdraw(one.id, "取り下げ", { who: "leader" });
 		const again = run.service.escalations.reraiseEscalation(one.id);
@@ -153,21 +153,12 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 		const run = world({ drafts: true });
 		const first = report(run);
 		run.service.observe();
-		expect(escalationState(run.service.escalations.byId(first.id)!)).toBe(
-			"screening",
+		expect(stateOf(run, first)).toBe("screening");
+		const second = run.service.escalations.raise(
+			aMemberRaise(first.taskId, { title: "鍵" }),
 		);
-		const second = run.service.escalations.raise({
-			origin: "member",
-			kind: "question",
-			taskId: first.taskId,
-			title: "鍵",
-			markdown: BODY,
-			agentId: WORKER,
-		});
 		run.service.observe();
-		expect(escalationState(run.service.escalations.byId(second.id)!)).toBe(
-			"draft",
-		);
+		expect(stateOf(run, second)).toBe("draft");
 		const third = run.service.escalations.raise({
 			origin: "leader",
 			kind: "question",
@@ -176,28 +167,21 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 			markdown: BODY,
 		});
 		run.service.observe();
-		expect(escalationState(run.service.escalations.byId(third.id)!)).toBe(
-			"draft",
-		);
+		expect(stateOf(run, third)).toBe("draft");
 		// Nothing was withdrawn.
-		expect(escalationState(run.service.escalations.byId(first.id)!)).toBe(
-			"screening",
-		);
+		expect(stateOf(run, first)).toBe("screening");
 	});
 });
 
 describe("a worker's escalation: the router judges it before the person sees it", () => {
 	const raised = (run: ReturnType<typeof world>) => {
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		return run.service.escalations.raise({
-			origin: "member",
-			kind: "question",
-			taskId: task.id,
-			title: "本番の移行を実行してよいか",
-			markdown: REVIEW_BODY,
-			agentId: WORKER,
-		});
+		const task = taskWithMember(run, { title: "移行" });
+		return run.service.escalations.raise(
+			aMemberRaise(task.id, {
+				title: "本番の移行を実行してよいか",
+				markdown: REVIEW_BODY,
+			}),
+		);
 	};
 	/** The screening leader turn releases `id` to the person's board. */
 	const releaseQuestion = (run: ReturnType<typeof world>, id: EscalationId) =>
@@ -248,7 +232,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		run.status(ORCH, "idle");
 		await nextMoment();
 		expect(kind()).toBe("answer");
-		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe("open");
+		expect(stateOf(run, one)).toBe("open");
 	});
 
 	const screenings = (run: ReturnType<typeof world>) =>
@@ -289,13 +273,11 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			origin: "devhub",
 			blocking: true,
 			taskId: one.taskId,
-			condition: { kind: "screening", marks: `!${String(one.id)}` },
+			condition: { kind: "screening", marks: one.id },
 		});
 		// The report is held under the trouble, back to its task's draft
 		// (never both): the person loses nothing.
-		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-			"draft",
-		);
+		expect(stateOf(run, one)).toBe("draft");
 		expect(run.service.escalations.byId(one.id)?.draft?.held?.under).toEqual({
 			kind: "trouble",
 			id: troubles[0]!.id,
@@ -333,7 +315,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			reason: "本番への作用",
 		});
 		// On the board, and no longer held for screening.
-		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe("open");
+		expect(stateOf(run, one)).toBe("open");
 		// A late verdict on it is refused, never a false "on the board".
 		expect(() =>
 			run.service.escalations.screen(one.id, {
@@ -357,16 +339,11 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		await nextMoment();
 		expect(screenings(run)).toBe(1);
 		run.service.escalations.withdraw(one.id, "前提が動いた", { who: "leader" });
-		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-			"withdrawn",
-		);
+		expect(stateOf(run, one)).toBe("withdrawn");
 		for (let pass = 0; pass < 5; pass += 1) {
 			// Its member is told and works; the leader's turns end.
 			await nextMoment();
-			run.status(WORKER, "working");
-			await nextMoment();
-			run.status(WORKER, "idle");
-			await nextMoment();
+			await aTurnOf(run, WORKER);
 			run.later(61_000);
 			await nextMoment();
 			noVerdict(run);
@@ -420,17 +397,13 @@ describe("a worker's escalation: the router judges it before the person sees it"
 				start: () => {
 					const id = anAgentId(`f${String(started.length)}${"0".repeat(30)}`);
 					started.push(id);
-					run.agents.push({
-						id,
-						name: "fork",
-						workspaceId: aWorkspaceId("w"),
-						status: "idle",
-						close: "idle",
-						presentation: "gui",
-						// Its first response is in at once: the forks after it
-						// need not wait for it (`ForkPool`, one first).
-						cacheWrittenAt: run.clock.now(),
-					});
+					run.agents.push(
+						aWorldAgent(id, {
+							// Its first response is in at once: the forks after it
+							// need not wait for it (`ForkPool`, one first).
+							cacheWrittenAt: run.clock.now(),
+						}),
+					);
 					return Promise.resolve(id);
 				},
 				// Its message typed, and no turn ever over in its conversation.
@@ -456,9 +429,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		expect(
 			run.logs.some((line) => line.includes("no turn on its delivery ended")),
 		).toBe(true);
-		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-			"screening",
-		);
+		expect(stateOf(run, one)).toBe("screening");
 		expect(
 			run.service.troubles
 				.all()
@@ -474,14 +445,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 				start: () => {
 					const id = anAgentId(`f${String(started.length)}${"0".repeat(30)}`);
 					started.push(id);
-					run.agents.push({
-						id,
-						name: "fork",
-						workspaceId: aWorkspaceId("w"),
-						status: "idle",
-						close: "idle",
-						presentation: "gui",
-					});
+					run.agents.push(aWorldAgent(id));
 					return Promise.resolve(id);
 				},
 				finished: () => Promise.resolve({ over: false, text: undefined }),
@@ -506,9 +470,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			who: "leader",
 		});
 		await nextMoment();
-		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-			"withdrawn",
-		);
+		expect(stateOf(run, one)).toBe("withdrawn");
 		const before = screenings(run);
 		for (let look = 0; look < 4; look += 1) {
 			run.later(FAILED_HOLD_MS);
@@ -516,12 +478,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		}
 		run.service.observe();
 		await loopTurn();
-		expect(
-			run.to.filter(
-				(each) =>
-					each.agent === ORCH && each.text.includes("[devhub.screening]"),
-			),
-		).toEqual([]);
+		expect(toldTo(run, ORCH, "[devhub.screening]")).toEqual([]);
 		expect(screenings(run)).toBe(before);
 		expect(
 			noticesOf(run, one.taskId!).filter((each) => each.kind === "screening"),
@@ -548,7 +505,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		expect(run.service.troubles.all()).toMatchObject([
 			{
 				origin: "devhub",
-				condition: { kind: "screening", marks: `!${String(one.id)}` },
+				condition: { kind: "screening", marks: one.id },
 			},
 		]);
 		expect(run.service.troubles.all()[0]!.handled).toBeUndefined();
@@ -599,16 +556,16 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		const run = world({ mode: "off", items: [issue()] });
 		const lines = () =>
 			run.to.filter((one) => one.text.includes("[devhub.screening]")).length;
-		const task = run.service.tasks.newTask({ title: "移行", issue: ISSUE_URL });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const held = run.service.escalations.raise({
-			origin: "member",
-			kind: "question",
-			taskId: task.id,
-			title: "本番の移行を実行してよいか",
-			markdown: REVIEW_BODY,
-			agentId: WORKER,
+		const task = taskWithMember(run, {
+			title: "移行",
+			issue: itemAt(ISSUE_URL),
 		});
+		const held = run.service.escalations.raise(
+			aMemberRaise(task.id, {
+				title: "本番の移行を実行してよいか",
+				markdown: REVIEW_BODY,
+			}),
+		);
 		await nextMoment();
 		run.status(ORCH, "idle");
 		await nextMoment();
@@ -688,12 +645,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		// sent by the loop, even while the member works.
 		run.status(WORKER, "working");
 		run.service.memberWords.instructMember(one.taskId!, "今夜 2 時に移行して");
-		expect(
-			run.to.filter(
-				(one) =>
-					one.agent === WORKER && one.text.includes("今夜 2 時に移行して"),
-			),
-		).toHaveLength(1);
+		expect(toldTo(run, WORKER, "今夜 2 時に移行して")).toHaveLength(1);
 		// Cleared once its CLI took it.
 		await nextMoment();
 		expect(run.store.task(one.taskId!)?.instruction).toBeUndefined();
@@ -773,16 +725,10 @@ describe("a worker's escalation: the router judges it before the person sees it"
 
 	it("is answered by the screening leader turn itself; its words go to the member as the task's instruction", async () => {
 		const run = world();
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const one = run.service.escalations.raise({
-			origin: "member",
-			kind: "question",
-			taskId: task.id,
-			title: "名前を決める",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		const task = taskWithMember(run, { title: "移行" });
+		const one = run.service.escalations.raise(
+			aMemberRaise(task.id, { title: "名前を決める" }),
+		);
 		await nextMoment();
 		run.service.observe();
 		await nextMoment();
@@ -793,6 +739,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			text: "名前は login-fix にする",
 		});
 		expect(done.escalation.answer?.by?.agentId).toBe(ORCH);
+		expect(done.told).toBe(true);
 		// Its words: the task's instruction, sent to the member by the loop.
 		await nextMoment();
 		expect(
@@ -813,19 +760,52 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		).rejects.toThrow(/答えるのはマスターだけです/u);
 	});
 
-	it("leaves a question alone while the person has an unsent answer to it", async () => {
+	it("tells the task of the leader's answer to a question with no contact too", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
 		const one = run.service.escalations.raise({
-			origin: "leader",
+			origin: "member",
 			kind: "question",
-			recommendation: { ...REC, reversible: true },
 			taskId: task.id,
 			title: "名前を決める",
 			markdown: BODY,
-			agentId: WORKER,
 		});
+		const done = await run.service.answers.answerFor(one.id, "はい", {
+			agentId: ORCH,
+			reason: "決定 12 による",
+			text: "名前は login-fix にする",
+		});
+		expect(done.told).toBe(true);
+	});
+
+	it("says that nobody was told of the leader's answer on a tracking task, which has no member", async () => {
+		const run = world();
+		const task = run.store.createTask({ title: "追跡", tracking: true }, 1);
+		const one = run.service.escalations.raise({
+			origin: "member",
+			kind: "question",
+			taskId: task.id,
+			title: "名前を決める",
+			markdown: BODY,
+		});
+		const done = await run.service.answers.answerFor(one.id, "はい", {
+			agentId: ORCH,
+			reason: "決定 12 による",
+			text: "名前は login-fix にする",
+		});
+		expect(done.told).toBe(false);
+	});
+
+	it("leaves a question alone while the person has an unsent answer to it", async () => {
+		const run = world();
+		const task = taskWithMember(run, { title: "移行" });
+		const one = run.service.escalations.raise(
+			aRaise(task.id, {
+				recommendation: { ...REC, reversible: true },
+				title: "名前を決める",
+				agentId: WORKER,
+			}),
+		);
 		run.answering.add(one.id);
 		expect(() =>
 			run.service.escalations.withdraw(one.id, undefined, { who: "leader" }),
@@ -837,9 +817,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		// The draft sent or cleared: the lock goes with it.
 		run.answering.clear();
 		run.service.escalations.withdraw(one.id, "不要", { who: "leader" });
-		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
-			"withdrawn",
-		);
+		expect(stateOf(run, one)).toBe("withdrawn");
 	});
 });
 
@@ -849,17 +827,15 @@ describe("a worker's escalation: the router judges it before the person sees it"
 describe("the screener's reason, with every routed escalation", () => {
 	const screened = async (reply: string) => {
 		const run = world({ screener: () => Promise.resolve(reply) });
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const one = run.service.escalations.raise({
-			origin: "member",
-			kind: "question",
-			recommendation: { ...REC, reversible: false },
-			taskId: task.id,
-			title: "本番の移行を実行してよいか",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		const task = taskWithMember(run, { title: "移行" });
+		const one = run.service.escalations.raise(
+			aRaise(task.id, {
+				origin: "member",
+				recommendation: { ...REC, reversible: false },
+				title: "本番の移行を実行してよいか",
+				agentId: WORKER,
+			}),
+		);
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.service.observe();
 			await nextMoment();
@@ -904,8 +880,7 @@ describe("the screener's reason, with every routed escalation", () => {
 		);
 		run.later(61_000);
 		await nextMoment();
-		const told = run.to
-			.filter((sent) => sent.agent === WORKER)
+		const told = toldTo(run, WORKER)
 			.map((sent) => sent.text)
 			.join("\n");
 		expect(told).toContain("システム: ");
@@ -928,16 +903,10 @@ describe("the screener's reason, with every routed escalation", () => {
 				return Promise.resolve(replies[asked.length - 1]);
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const one = run.service.escalations.raise({
-			origin: "member",
-			kind: "question",
-			taskId: task.id,
-			title: "本番の移行",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		const task = taskWithMember(run, { title: "A" });
+		const one = run.service.escalations.raise(
+			aMemberRaise(task.id, { title: "本番の移行" }),
+		);
 		run.service.observe();
 		await nextMoment();
 		expect(asked).toHaveLength(1);
@@ -958,9 +927,7 @@ describe("the screener's reason, with every routed escalation", () => {
 		expect(run.service.escalations.byId(again.id)?.screener).toMatchObject({
 			verdict: "master",
 		});
-		expect(escalationState(run.service.escalations.byId(again.id)!)).toBe(
-			"open",
-		);
+		expect(stateOf(run, again)).toBe("open");
 	});
 
 	it("to the master with a pre-check's suspicion: released all the same — the suspicion went to the screener in its question, which decided", async () => {
@@ -973,16 +940,10 @@ describe("the screener's reason, with every routed escalation", () => {
 				);
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		const one = run.service.escalations.raise({
-			origin: "member",
-			kind: "question",
-			taskId: task.id,
-			title: "PR 123 をマージしてよいか",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		const task = taskWithMember(run, { title: "移行" });
+		const one = run.service.escalations.raise(
+			aMemberRaise(task.id, { title: "PR 123 をマージしてよいか" }),
+		);
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.service.observe();
 			await nextMoment();
@@ -1005,16 +966,10 @@ describe("the screener's reason, with every routed escalation", () => {
 				);
 			},
 		});
-		const task = run.service.tasks.newTask({ title: "検索が遅い" });
-		run.service.tasks.bindTask(task.id, WORKER);
-		run.service.escalations.raise({
-			origin: "member",
-			kind: "question",
-			taskId: task.id,
-			title: "検索が遅い件の Issue を起票してよいか",
-			markdown: BODY,
-			agentId: WORKER,
-		});
+		const task = taskWithMember(run, { title: "検索が遅い" });
+		run.service.escalations.raise(
+			aMemberRaise(task.id, { title: "検索が遅い件の Issue を起票してよいか" }),
+		);
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.service.observe();
 			await nextMoment();

@@ -13,17 +13,15 @@ import (
 	"time"
 )
 
-// fakeDevhub answers the control socket the way the app does: one JSON line
-// in, one out, then close — or, after an answer that asks for stdin or files,
-// the next line on the same connection. answer sees every request but pings.
-func fakeDevhub(t *testing.T, socketPath string, answer func(map[string]any) map[string]any) (requests func() []map[string]any) {
+// serve gives each connection to a control socket at socketPath to answer, until
+// the test is over.
+func serve(t *testing.T, socketPath string, answer func(net.Conn)) {
 	t.Helper()
 	listener, err := net.Listen("unix", socketPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { listener.Close() })
-	seen := make(chan map[string]any, 64)
 	go func() {
 		for {
 			connection, err := listener.Accept()
@@ -32,31 +30,42 @@ func fakeDevhub(t *testing.T, socketPath string, answer func(map[string]any) map
 			}
 			go func() {
 				defer connection.Close()
-				reader := bufio.NewReader(connection)
-				for {
-					line, err := reader.ReadBytes('\n')
-					if err != nil {
-						return
-					}
-					var request map[string]any
-					_ = json.Unmarshal(line, &request)
-					if request["kind"] == "ping" {
-						connection.Write([]byte("{\"ok\":true,\"message\":\"pong\"}\n"))
-						return
-					}
-					seen <- request
-					replied := answer(request)
-					reply, _ := json.Marshal(replied)
-					connection.Write(append(reply, '\n'))
-					// As the app does: open for the request again only when
-					// the answer asks for the piped text or the files.
-					if replied["stdin"] != true && replied["files"] == nil {
-						return
-					}
-				}
+				answer(connection)
 			}()
 		}
 	}()
+}
+
+// fakeDevhub answers the control socket the way the app does: one JSON line
+// in, one out, then close — or, after an answer that asks for stdin or files,
+// the next line on the same connection. answer sees every request but pings.
+func fakeDevhub(t *testing.T, socketPath string, answer func(map[string]any) map[string]any) (requests func() []map[string]any) {
+	t.Helper()
+	seen := make(chan map[string]any, 64)
+	serve(t, socketPath, func(connection net.Conn) {
+		reader := bufio.NewReader(connection)
+		for {
+			line, err := reader.ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			var request map[string]any
+			_ = json.Unmarshal(line, &request)
+			if request["kind"] == "ping" {
+				connection.Write([]byte("{\"ok\":true,\"message\":\"pong\"}\n"))
+				return
+			}
+			seen <- request
+			replied := answer(request)
+			reply, _ := json.Marshal(replied)
+			connection.Write(append(reply, '\n'))
+			// As the app does: open for the request again only when
+			// the answer asks for the piped text or the files.
+			if replied["stdin"] != true && replied["files"] == nil {
+				return
+			}
+		}
+	})
 	return func() []map[string]any {
 		var all []map[string]any
 		for {
@@ -257,33 +266,19 @@ func TestLaunchesDevhubWhenNothingAnswers(t *testing.T) {
 // answers it once started is closed. A ping says that it is starting.
 func startingDevhub(t *testing.T, socketPath string, started <-chan struct{}) {
 	t.Helper()
-	listener, err := net.Listen("unix", socketPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { listener.Close() })
-	go func() {
-		for {
-			connection, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer connection.Close()
-				line, err := bufio.NewReader(connection).ReadBytes('\n')
-				if err != nil {
-					return
-				}
-				if bytes.Contains(line, []byte(`"ping"`)) {
-					connection.Write([]byte("{\"ok\":true,\"message\":\"DevHub is starting.\",\"starting\":true}\n"))
-					return
-				}
-				connection.Write([]byte("{\"held\":true}\n"))
-				<-started
-				connection.Write([]byte("{\"ok\":true,\"message\":\"up\",\"data\":{\"text\":\"copied\"}}\n"))
-			}()
+	serve(t, socketPath, func(connection net.Conn) {
+		line, err := bufio.NewReader(connection).ReadBytes('\n')
+		if err != nil {
+			return
 		}
-	}()
+		if bytes.Contains(line, []byte(`"ping"`)) {
+			connection.Write([]byte("{\"ok\":true,\"message\":\"DevHub is starting.\",\"starting\":true}\n"))
+			return
+		}
+		connection.Write([]byte("{\"held\":true}\n"))
+		<-started
+		connection.Write([]byte("{\"ok\":true,\"message\":\"up\",\"data\":{\"text\":\"copied\"}}\n"))
+	})
 }
 
 func TestARequestHeldWhileDevhubStartsIsSaidOnceAndAnswered(t *testing.T) {
@@ -293,6 +288,20 @@ func TestARequestHeldWhileDevhubStartsIsSaidOnceAndAnswered(t *testing.T) {
 	time.AfterFunc(100*time.Millisecond, func() { close(started) })
 	code, stdout, stderr := run(t, []string{"--tell", "agent", "list"}, localEnv(socket), "", true)
 	if code != 0 || stdout != "up\n" || strings.Count(stderr, "起動を待っています") != 1 {
+		t.Errorf("code %d stdout %q stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestWhatARequestWaitsForIsSaidInDevhubsWords(t *testing.T) {
+	socket := shortSocket(t)
+	serve(t, socket, func(connection net.Conn) {
+		if _, err := bufio.NewReader(connection).ReadBytes('\n'); err != nil {
+			return
+		}
+		connection.Write([]byte("{\"held\":true,\"message\":\"答えを待っています。\"}\n{\"ok\":true,\"message\":\"opened\"}\n"))
+	})
+	code, stdout, stderr := run(t, []string{"a.txt"}, localEnv(socket), "", true)
+	if code != 0 || stdout != "opened\n" || stderr != "devhub: 答えを待っています。\n" {
 		t.Errorf("code %d stdout %q stderr %q", code, stdout, stderr)
 	}
 }
@@ -317,7 +326,7 @@ func TestAStartingDevhubIsThereButHoldsNoFileOpen(t *testing.T) {
 	if !systemLauncher(socket).Answers() {
 		t.Error("a request is not sent to a DevHub that is starting")
 	}
-	if MarkerWorld("/nowhere", socket).DevhubAnswers() {
+	if MarkerWorld("/nowhere", socket).Devhub() != Starting {
 		t.Error("a --wait goes on waiting for a file of a DevHub that is gone")
 	}
 }

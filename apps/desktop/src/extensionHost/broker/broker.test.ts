@@ -8,12 +8,16 @@
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import type { WorkspaceId } from "../../model/ids.js";
-import { aBrokerExtension } from "../../ipc/extensionBroker.testKit.js";
+import {
+  aBrokerExtension,
+  anActiveEditor,
+} from "../../ipc/extensionBroker.testKit.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import { describe, expect, it } from "vitest";
 import type {
   BrokerExtension,
   HostPlaceWire,
+  ActiveEditorWire,
 } from "../../ipc/extensionBroker.js";
 import {
   RPC_ERRORS,
@@ -36,6 +40,18 @@ import { localChannels } from "../host.js";
 import { Broker } from "./broker.js";
 import { Redactions } from "../../model/redactions.js";
 import { CallLog, summarizeArguments } from "./callLog.js";
+import { manifestText } from "../../model/extensions/manifest.testKit.js";
+import type { PartSettingsWire } from "../../model/extensions/extensionSettings.js";
+
+/** The UI part of `repository` as main runs it: its end of the port it has to `broker`. */
+function uiPartOf(broker: Broker, repository: string): RpcPeer {
+  const [partEnd, brokerEnd] = pair();
+  broker.attachUiPart(
+    new RpcPeer(brokerEnd, { name: "ui part", anomaly }),
+    repository,
+  );
+  return new RpcPeer(partEnd, { name: "broker", anomaly });
+}
 
 /**
  * Messages posted on a `pair` and not yet delivered, across every pair: what
@@ -84,11 +100,7 @@ function pair(): [RpcChannel, RpcChannel] {
 
 function manifest(activation: readonly string[] = []): ExtensionManifest {
   const parsed = parseManifest(
-    JSON.stringify({
-      name: "sample",
-      title: "Sample",
-      version: "1.0.0",
-      apiVersion: 5,
+    manifestText({
       activation,
       command: {
         part: "machine",
@@ -199,6 +211,12 @@ const remote: HostPlaceWire = {
   container: false,
 };
 
+/** What `me/sample`'s part at `rpc` calls of DevHub's API. */
+const callsOf =
+  (rpc: RpcPeer, role: "machine" | "toolchain" = "machine") =>
+  (member: string, ...args: JsonValue[]) =>
+    rpc.request("ext/call", { repository: "me/sample", role, member, args });
+
 describe("the broker", () => {
   it("starts what main configured, asking the person nothing", async () => {
     const { host, page } = setup(extension());
@@ -209,7 +227,7 @@ describe("the broker", () => {
       editor.request("ext/activate", { event: "command" }),
       editor.request("ext/activate", { event: "command" }),
     ]);
-    expect(a.activated).toEqual([{ extension: "me/sample", role: "machine" }]);
+    expect(a.activated).toEqual([{ repository: "me/sample", role: "machine" }]);
     expect(b.activated).toEqual(a.activated);
     expect(started).toEqual(["machine"]);
   });
@@ -229,7 +247,7 @@ describe("the broker", () => {
     const { activated } = await editor.request("ext/activate", {
       event: "command",
     });
-    expect(activated).toEqual([{ extension: "me/sample", role: "machine" }]);
+    expect(activated).toEqual([{ repository: "me/sample", role: "machine" }]);
     expect(started).toEqual(["machine"]);
   });
 
@@ -309,13 +327,13 @@ describe("the broker", () => {
     await expect(
       editor.request("ext/activate", { event: "language:rust" }),
     ).resolves.toEqual({
-      activated: [{ extension: "me/sample", role: "toolchain" }],
+      activated: [{ repository: "me/sample", role: "toolchain" }],
     });
     expect(started).toEqual(["toolchain"]);
     // What asks for it is told why.
     await expect(
       rpc.request("part/call", {
-        extension: "me/sample",
+        repository: "me/sample",
         from: "toolchain",
         to: "machine",
         method: "x",
@@ -347,7 +365,7 @@ describe("the broker", () => {
     for (const role of ["toolchain", "ui"] as const) {
       await expect(
         rpc.request("ext/call", {
-          extension: "me/sample",
+          repository: "me/sample",
           role,
           member: "ui.notify",
           args: ["info", "hi"],
@@ -356,7 +374,7 @@ describe("the broker", () => {
     }
     await expect(
       rpc.request("part/call", {
-        extension: "me/sample",
+        repository: "me/sample",
         from: "toolchain",
         to: "machine",
         method: "x",
@@ -368,7 +386,7 @@ describe("the broker", () => {
     // that host's to grant, and the refusal names the line.
     await expect(
       rpc.request("ext/call", {
-        extension: "me/sample",
+        repository: "me/sample",
         role: "machine",
         member: "clipboard.read",
         args: [],
@@ -391,7 +409,7 @@ describe("the broker", () => {
     });
     await expect(
       rpc.request("ext/call", {
-        extension: "me/sample",
+        repository: "me/sample",
         role: "machine",
         member: "clipboard.read",
         args: [],
@@ -407,7 +425,7 @@ describe("the broker", () => {
     });
     await expect(
       rpc.request("ext/call", {
-        extension: "me/sample",
+        repository: "me/sample",
         role: "machine",
         member: "clipboard.read",
         args: [],
@@ -433,7 +451,7 @@ describe("the broker", () => {
         : never,
     ) =>
       rpc.request("ext/call", {
-        extension: "me/sample",
+        repository: "me/sample",
         role: "machine",
         member: "workspace.attachContainer",
         args: ["w1", { by: "name", name: "web" }],
@@ -501,7 +519,7 @@ describe("the broker", () => {
     });
     for (const { rpc } of [one, two]) {
       await rpc.request("ext/call", {
-        extension: "me/sample",
+        repository: "me/sample",
         role: "machine",
         member: "commands.register",
         args: ["stop"],
@@ -515,7 +533,7 @@ describe("the broker", () => {
     expect(held.map((s) => s.workspace).sort()).toEqual(["w1", "w2"]);
     // Letting one go leaves the other.
     one.rpc.notify("ext/unsubscribe", {
-      extension: "me/sample",
+      repository: "me/sample",
       role: "machine",
       subscription: "s1",
     });
@@ -567,32 +585,32 @@ describe("the broker", () => {
     ]);
     // The first command starts its part; it has registered nothing yet.
     await expect(
-      editor.request("ext/run", { extension: "me/sample", words: ["stop"] }),
+      editor.request("ext/run", { repository: "me/sample", words: ["stop"] }),
     ).rejects.toThrow("Sample has no subcommand stop");
     expect(started).toEqual(["machine"]);
     await rpc.request("ext/call", {
-      extension: "me/sample",
+      repository: "me/sample",
       role: "machine",
       member: "commands.register",
       args: ["stop"],
       subscription: "s1",
     });
     await editor.request("ext/run", {
-      extension: "me/sample",
+      repository: "me/sample",
       words: ["stop", "api"],
     });
     await expect(
-      editor.request("ext/run", { extension: "me/sample", words: [] }),
+      editor.request("ext/run", { repository: "me/sample", words: [] }),
     ).rejects.toThrow("Sample needs a subcommand: stop");
     expect(
       await editor.request("ext/complete", {
-        extension: "me/sample",
+        repository: "me/sample",
         words: [],
       }),
     ).toEqual({ candidates: ["stop"] });
     expect(
       await editor.request("ext/complete", {
-        extension: "me/sample",
+        repository: "me/sample",
         words: ["stop"],
       }),
     ).toEqual({ candidates: ["api", "db"] });
@@ -626,7 +644,7 @@ describe("the broker", () => {
     await expect(
       main.request("command/run", {
         workspace: aWorkspaceId("w1"),
-        extension: "me/sample",
+        repository: "me/sample",
         id: "diff",
         context,
       }),
@@ -636,7 +654,7 @@ describe("the broker", () => {
       ["stop", "s2"],
     ] as const)
       await rpc.request("ext/call", {
-        extension: "me/sample",
+        repository: "me/sample",
         role: "machine",
         member: "commands.register",
         args: [id],
@@ -644,14 +662,14 @@ describe("the broker", () => {
       });
     await main.request("command/run", {
       workspace: aWorkspaceId("w1"),
-      extension: "me/sample",
+      repository: "me/sample",
       id: "diff",
       context,
     });
     await expect(
       main.request("command/run", {
         workspace: aWorkspaceId("w1"),
-        extension: "me/sample",
+        repository: "me/sample",
         id: "stop",
         context,
       }),
@@ -687,13 +705,13 @@ describe("the broker", () => {
     const run = (root: string, path: string) =>
       main.request("command/run", {
         workspace: aWorkspaceId("w1"),
-        extension: "me/sample",
+        repository: "me/sample",
         id: "pack",
         context: { fileTree: { root, paths: [path] } },
       });
     await expect(run("/work", "/work/a")).rejects.toThrow("no subcommand pack");
     await rpc.request("ext/call", {
-      extension: "me/sample",
+      repository: "me/sample",
       role: "machine",
       member: "commands.register",
       args: ["pack"],
@@ -715,7 +733,7 @@ describe("the broker", () => {
     host(aWorkspaceId("w1"), remote);
     expect(
       await page(aWorkspaceId("w1")).request("ext/complete", {
-        extension: "me/sample",
+        repository: "me/sample",
         words: [],
       }),
     ).toEqual({ candidates: [] });
@@ -764,12 +782,9 @@ describe("the call log", () => {
 describe("pages", () => {
   function pageManifest(): ExtensionManifest {
     const parsed = parseManifest(
-      JSON.stringify({
+      manifestText({
         name: "pager",
         title: "Pager",
-        version: "1.0.0",
-        apiVersion: 5,
-        activation: [],
         page: { title: "Pager" },
         parts: { ui: { main: "dist/ui.js", capabilities: ["page"] } },
       }),
@@ -810,24 +825,23 @@ describe("pages", () => {
     let next = 0;
     /** The part's subscriptions: id → member. */
     const subscribed = new Map<string, string>();
-    const call = (member: string, args: unknown[], subscribe = false) => {
+    const call = (member: string, args: JsonValue[], subscribe = false) => {
       const subscription = subscribe ? `s${String(next++)}` : undefined;
       if (subscription !== undefined) subscribed.set(subscription, member);
       return (part as RpcPeer).request(
         "ext/call",
         {
-          extension: "me/pager",
+          repository: "me/pager",
           role: "ui",
           member,
-          args: args as never,
+          args,
           ...(subscription === undefined ? {} : { subscription }),
         },
         1000,
       );
     };
     main.handle("part/runUi", () => {
-      const [partEnd, brokerEnd] = pair();
-      const rpc = new RpcPeer(partEnd, { name: "broker", anomaly });
+      const rpc = uiPartOf(broker, "me/pager");
       part = rpc;
       rpc.handle("part/activate", async () => {
         activations += 1;
@@ -838,10 +852,6 @@ describe("pages", () => {
         events.push({ message, args: [...args] });
         return null;
       });
-      broker.attachUiPart(
-        new RpcPeer(brokerEnd, { name: "ui part", anomaly }),
-        "me/pager",
-      );
       return null;
     });
     main.handle("broker/settingsTree", () => ({}));
@@ -893,7 +903,7 @@ describe("pages", () => {
     const t = pages();
     await t.surface.request(
       "page/open",
-      { extension: "me/pager", surfacePage: "tab" },
+      { repository: "me/pager", surfacePage: "tab" },
       1000,
     );
     await settle();
@@ -915,12 +925,47 @@ describe("pages", () => {
     ]);
   });
 
+  it("forgets a page closed while its Workspace was asked for, and refuses a second open of it meanwhile", async () => {
+    const t = pages();
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    t.main.handle("ext/workspace", async ({ workspace }) => {
+      await answered;
+      return {
+        id: workspace,
+        label: "Work",
+        folder: "/work",
+        machine: { kind: "local" },
+      };
+    });
+    const open = () =>
+      t.surface.request(
+        "page/open",
+        { repository: "me/pager", surfacePage: "tab" },
+        1000,
+      );
+    const first = open();
+    await expect(open()).rejects.toThrow("open already");
+    t.surface.notify("page/event", { surfacePage: "tab", event: "close" });
+    await settle();
+    answer();
+    await expect(first).resolves.toBeNull();
+    await settle();
+    expect(t.activations()).toBe(0);
+    // Its place is free again.
+    await open();
+    await settle();
+    expect(t.events.filter((e) => e.message === "pages.open")).toHaveLength(1);
+  });
+
   it("tells the surface why its page's part failed on it, unless the page is drawn", async () => {
     const t = pages();
     const open = (surfacePage: string) =>
       t.surface.request(
         "page/open",
-        { extension: "me/pager", surfacePage },
+        { repository: "me/pager", surfacePage },
         1000,
       );
     await open("first");
@@ -947,7 +992,7 @@ describe("pages", () => {
     const t = pages();
     await t.surface.request(
       "page/open",
-      { extension: "me/pager", surfacePage: "tab" },
+      { repository: "me/pager", surfacePage: "tab" },
       1000,
     );
     await settle();
@@ -1001,7 +1046,7 @@ describe("pages", () => {
     const t = pages();
     await t.surface.request(
       "page/open",
-      { extension: "me/pager", surfacePage: "b7" },
+      { repository: "me/pager", surfacePage: "b7" },
       1000,
     );
     await t.call("page.onAction", ["p1"], true);
@@ -1056,7 +1101,7 @@ describe("pages", () => {
     for (const surfacePage of ["seen", "hidden"])
       await t.surface.request(
         "page/open",
-        { extension: "me/pager", surfacePage },
+        { repository: "me/pager", surfacePage },
         1000,
       );
     t.surface.notify("page/event", { surfacePage: "seen", event: "show" });
@@ -1067,7 +1112,7 @@ describe("pages", () => {
     expect(shows()).toHaveLength(1);
     await expect(
       t.part().request("part/call", {
-        extension: "me/pager",
+        repository: "me/pager",
         from: "ui",
         to: "machine",
         workspace: "w1",
@@ -1093,7 +1138,7 @@ describe("pages", () => {
     const open = (surfacePage: string) =>
       t.surface.request(
         "page/open",
-        { extension: "me/pager", surfacePage },
+        { repository: "me/pager", surfacePage },
         1000,
       );
     await open("me/pager");
@@ -1125,7 +1170,7 @@ describe("pages", () => {
     const t = pages();
     await t.surface.request(
       "page/open",
-      { extension: "me/pager", surfacePage: "tab" },
+      { repository: "me/pager", surfacePage: "tab" },
       1000,
     );
     await t.call("frame.onMessage", ["p1", "vis"], true);
@@ -1165,7 +1210,7 @@ describe("pages", () => {
     const t = pages();
     await t.surface.request(
       "page/open",
-      { extension: "me/pager", surfacePage: "b7" },
+      { repository: "me/pager", surfacePage: "b7" },
       1000,
     );
     await t.call("page.onDidClose", ["p1"], true);
@@ -1182,7 +1227,7 @@ describe("pages", () => {
     await expect(
       t.surface.request(
         "page/open",
-        { extension: "me/pager", surfacePage: "x" },
+        { repository: "me/pager", surfacePage: "x" },
         1000,
       ),
     ).rejects.toMatchObject({ code: RPC_ERRORS.methodNotFound });
@@ -1193,11 +1238,7 @@ describe("pages", () => {
 describe("a ui part's port", () => {
   function uiExtension(activation: readonly string[] = []): BrokerExtension {
     const parsed = parseManifest(
-      JSON.stringify({
-        name: "sample",
-        title: "Sample",
-        version: "1.0.0",
-        apiVersion: 5,
+      manifestText({
         activation,
         command: { part: "ui", palette: [] },
         parts: { ui: { main: "dist/ui.js", capabilities: [] } },
@@ -1223,15 +1264,10 @@ describe("a ui part's port", () => {
     let refuse = false;
     main.handle("part/runUi", ({ repository }) => {
       if (refuse) throw new Error("the UI part runner is down");
-      const [workerEnd, brokerEnd] = pair();
-      const worker = new RpcPeer(workerEnd, { name: "broker", anomaly });
+      const worker = uiPartOf(broker, repository);
       worker.handle("part/activate", () => null);
       worker.handle("part/stop", () => null);
       workers.push(worker);
-      broker.attachUiPart(
-        new RpcPeer(brokerEnd, { name: "ui part", anomaly }),
-        repository,
-      );
       return null;
     });
     main.handle("broker/settingsTree", () => ({}));
@@ -1298,7 +1334,7 @@ describe("a ui part's port", () => {
     await expect(
       page.request("ext/activate", { event: "language:rust" }),
     ).resolves.toEqual({
-      activated: [{ extension: "me/sample", role: "ui" }],
+      activated: [{ repository: "me/sample", role: "ui" }],
     });
     expect(await state()).toBe("running");
   });
@@ -1310,7 +1346,7 @@ describe("a ui part's port", () => {
     for (let crash = 1; crash <= 6; crash += 1) {
       const worker = workers.at(-1)!;
       worker.notify("part/exited", {
-        extension: "me/sample",
+        repository: "me/sample",
         role: "ui",
         code: null,
         signal: null,
@@ -1381,12 +1417,7 @@ describe("a ui part's port", () => {
 describe("UI services", () => {
   const wide = (): BrokerExtension => {
     const parsed = parseManifest(
-      JSON.stringify({
-        name: "sample",
-        title: "Sample",
-        version: "1.0.0",
-        apiVersion: 5,
-        activation: [],
+      manifestText({
         command: { part: "machine", palette: [] },
         parts: {
           machine: {
@@ -1420,13 +1451,7 @@ describe("UI services", () => {
       forwarded.push(params);
       return null;
     });
-    const call = (member: string, ...args: unknown[]) =>
-      rpc.request("ext/call", {
-        extension: "me/sample",
-        role: "machine",
-        member,
-        args: args as never,
-      });
+    const call = callsOf(rpc);
     return { ...world, rpc, editor, forwarded, call };
   }
 
@@ -1448,7 +1473,7 @@ describe("UI services", () => {
   it("answers ui.active from what the Editor page said, with the Workspace's facts", async () => {
     const { call, editor } = await started();
     await expect(call("ui.active")).resolves.toBeNull();
-    const active = {
+    const active: ActiveEditorWire = {
       file: "/work/a.rs",
       languageId: "rust",
       version: 3,
@@ -1459,7 +1484,7 @@ describe("UI services", () => {
         "other.interval": { value: 1, from: "the default" },
       },
     };
-    editor.notify("ui/active", { active } as never);
+    editor.notify("ui/active", { active });
     await delivered(20);
     // Its own settings, by name; another extension's are not its to read.
     await expect(call("ui.active")).resolves.toEqual({
@@ -1484,7 +1509,7 @@ describe("UI services", () => {
       return null;
     });
     await rpc.request("ext/call", {
-      extension: "me/sample",
+      repository: "me/sample",
       role: "machine",
       member: "ui.onDidChangeActive",
       args: [],
@@ -1492,12 +1517,17 @@ describe("UI services", () => {
     });
     const go = async (file: string, line: number) => {
       editor.notify("ui/active", {
-        active: {
-          file,
-          selections: [{ startLineNumber: line }],
-          settings: {},
-        },
-      } as never);
+        active: anActiveEditor(file, {
+          selections: [
+            {
+              startLineNumber: line,
+              startColumn: 1,
+              endLineNumber: line,
+              endColumn: 1,
+            },
+          ],
+        }),
+      });
       await delivered(20);
     };
     await go("/work/a.rs", 1);
@@ -1529,7 +1559,7 @@ describe("UI services", () => {
         ["s2", "workspace.editor.onDidChange", [workspace]],
       ] as const)
         await rpc.request("ext/call", {
-          extension: "me/sample",
+          repository: "me/sample",
           role: "machine",
           member,
           args: [...args],
@@ -1537,9 +1567,7 @@ describe("UI services", () => {
         });
     }
     const change = { file: "/work/a.rs", version: 2, changes: [] };
-    editors[1]?.notify("ui/active", {
-      active: { file: "/work/a.rs", settings: {} },
-    } as never);
+    editors[1]?.notify("ui/active", { active: anActiveEditor("/work/a.rs") });
     editors[1]?.notify("editor/changed", change);
     await delivered(20);
     expect(told["w1"]).toEqual([]);
@@ -1571,7 +1599,7 @@ describe("UI services", () => {
         .page(aWorkspaceId(workspace))
         .request("ext/activate", { event: "command" });
       await rpc.request("ext/call", {
-        extension: "me/sample",
+        repository: "me/sample",
         role: "machine",
         member: "agents.onDidChange",
         args: [],
@@ -1595,7 +1623,7 @@ describe("UI services", () => {
         .page(aWorkspaceId(workspace))
         .request("ext/activate", { event: "command" });
       await rpc.request("ext/call", {
-        extension: "me/sample",
+        repository: "me/sample",
         role: "machine",
         member: "ui.onDidChangeActive",
         args: [],
@@ -1603,7 +1631,7 @@ describe("UI services", () => {
       });
     }
     hosts[0]?.notify("part/exited", {
-      extension: "me/sample",
+      repository: "me/sample",
       role: "machine",
       code: 1,
       signal: null,
@@ -1620,11 +1648,15 @@ describe("UI services", () => {
   it("asks the Workspace's Editor page for a buffer", async () => {
     const { call, editor } = await started();
     editor.handle("editor/read", ({ file }) => ({
-      buffer: { text: `text of ${file}`, version: 2 },
+      buffer: { text: `text of ${file}`, version: 2, finalLineEnd: false },
     }));
     await expect(
       call("workspace.editor.read", "w1", "/work/a.rs"),
-    ).resolves.toEqual({ text: "text of /work/a.rs", version: 2 });
+    ).resolves.toEqual({
+      text: "text of /work/a.rs",
+      version: 2,
+      finalLineEnd: false,
+    });
     await expect(
       call("workspace.editor.edit", "w1", "/work/a.rs", [], { version: 2 }),
     ).rejects.toMatchObject({ code: RPC_ERRORS.permission });
@@ -1645,12 +1677,7 @@ describe("UI services", () => {
     } = {},
   ) {
     const parsed = parseManifest(
-      JSON.stringify({
-        name: "sample",
-        title: "Sample",
-        version: "1.0.0",
-        apiVersion: 5,
-        activation: [],
+      manifestText({
         command: { part: role, palette: [] },
         parts: {
           [role]: {
@@ -1703,13 +1730,7 @@ describe("UI services", () => {
     await world
       .page(aWorkspaceId("w1"))
       .request("ext/activate", { event: "command" });
-    const call = (member: string, ...args: JsonValue[]) =>
-      rpc.request("ext/call", {
-        extension: "me/sample",
-        role,
-        member,
-        args,
-      });
+    const call = callsOf(rpc, role);
     return { call, done, page: world.page };
   }
 
@@ -1877,7 +1898,9 @@ describe("UI services", () => {
     });
     editor.handle("editor/read", () => {
       asked.push("read");
-      return { buffer: { text: "the other's", version: 1 } };
+      return {
+        buffer: { text: "the other's", version: 1, finalLineEnd: true },
+      };
     });
     for (const member of members)
       await expect(
@@ -1910,12 +1933,7 @@ describe("UI services", () => {
 describe("secrets and storage", () => {
   const withSlot = (mapped: Record<string, string>): BrokerExtension => {
     const parsed = parseManifest(
-      JSON.stringify({
-        name: "sample",
-        title: "Sample",
-        version: "1.0.0",
-        apiVersion: 5,
-        activation: [],
+      manifestText({
         command: { part: "machine", palette: [] },
         parts: {
           machine: { main: "dist/machine.js", capabilities: ["secrets"] },
@@ -1946,13 +1964,7 @@ describe("secrets and storage", () => {
       forwarded.push(params);
       return params.member === "secrets.get" ? "hunter2-value" : null;
     });
-    const call = (member: string, ...args: unknown[]) =>
-      rpc.request("ext/call", {
-        extension: "me/sample",
-        role: "machine",
-        member,
-        args: args as never,
-      });
+    const call = callsOf(rpc);
     return { ...world, forwarded, call };
   }
 
@@ -1992,12 +2004,9 @@ describe("agents and links", () => {
     more: readonly string[] = [],
   ): BrokerExtension => {
     const parsed = parseManifest(
-      JSON.stringify({
+      manifestText({
         name,
         title: name,
-        version: "1.0.0",
-        apiVersion: 5,
-        activation: [],
         command: { part: "machine", palette: [] },
         parts: {
           machine: {
@@ -2052,13 +2061,13 @@ describe("agents and links", () => {
       extension: string,
       member: string,
       subscription?: string,
-      ...args: unknown[]
+      ...args: JsonValue[]
     ) =>
       rpc.request("ext/call", {
-        extension,
+        repository: extension,
         role: "machine",
         member,
-        args: args as never,
+        args,
         ...(subscription === undefined ? {} : { subscription }),
       });
     return {
@@ -2165,12 +2174,9 @@ describe("agents and links", () => {
 describe("a ui part reaching a Workspace's part", () => {
   it("reaches the machine part of the Workspace it names, one with its page open", async () => {
     const parsed = parseManifest(
-      JSON.stringify({
+      manifestText({
         name: "pager",
         title: "Pager",
-        version: "1.0.0",
-        apiVersion: 5,
-        activation: [],
         page: { title: "Pager" },
         parts: {
           ui: { main: "dist/ui.js", capabilities: ["page"] },
@@ -2201,13 +2207,8 @@ describe("a ui part reaching a Workspace's part", () => {
     }));
     let ui: RpcPeer | undefined;
     main.handle("part/runUi", () => {
-      const [partEnd, brokerEnd] = pair();
-      ui = new RpcPeer(partEnd, { name: "broker", anomaly });
+      ui = uiPartOf(broker, "me/pager");
       ui.handle("part/activate", () => null);
-      broker.attachUiPart(
-        new RpcPeer(brokerEnd, { name: "ui part", anomaly }),
-        "me/pager",
-      );
       return null;
     });
     main.handle("broker/settingsTree", () => ({}));
@@ -2243,7 +2244,7 @@ describe("a ui part reaching a Workspace's part", () => {
       );
       await new RpcPeer(surfaceEnd, { name: "broker", anomaly }).request(
         "page/open",
-        { extension: "me/pager", surfacePage: "tab" },
+        { repository: "me/pager", surfacePage: "tab" },
         1000,
       );
     };
@@ -2252,7 +2253,7 @@ describe("a ui part reaching a Workspace's part", () => {
       (ui as RpcPeer).request(
         "part/call",
         {
-          extension: "me/pager",
+          repository: "me/pager",
           from: "ui",
           to: "machine",
           method: "files",
@@ -2292,12 +2293,7 @@ describe("a ui part reaching a Workspace's part", () => {
 describe("a part's own servers (decision 14)", () => {
   function serverExtension(): BrokerExtension {
     const parsed = parseManifest(
-      JSON.stringify({
-        name: "sample",
-        title: "Sample",
-        version: "1.0.0",
-        apiVersion: 5,
-        activation: [],
+      manifestText({
         command: { part: "machine", palette: [] },
         parts: {
           machine: {
@@ -2327,7 +2323,7 @@ describe("a part's own servers (decision 14)", () => {
     subscription?: string,
   ) =>
     rpc.request("ext/call", {
-      extension: "me/sample",
+      repository: "me/sample",
       role: "machine",
       member,
       args,
@@ -2367,7 +2363,7 @@ describe("a part's own servers (decision 14)", () => {
     ).resolves.toEqual({ expanded: "fn x() {}" });
     expect(sent).toEqual([
       {
-        extension: "me/sample",
+        repository: "me/sample",
         server: "ra",
         method: "rust-analyzer/expandMacro",
         params: { position: 1 },
@@ -2399,7 +2395,7 @@ describe("a part's own servers (decision 14)", () => {
     await expect
       .poll(() => hooks.at(-1))
       .toEqual({
-        extension: "me/sample",
+        repository: "me/sample",
         server: "ra",
         notifications: ["x/status"],
         requests: ["x/ask"],
@@ -2410,7 +2406,7 @@ describe("a part's own servers (decision 14)", () => {
       });
     // Its word on the server: sent with the hooks, checked.
     rpc.notify("ext/notify", {
-      extension: "me/sample",
+      repository: "me/sample",
       role: "machine",
       member: "languages.setStatus",
       args: ["ra", { text: "Not signed in", tone: "warning", serving: false }],
@@ -2419,7 +2415,7 @@ describe("a part's own servers (decision 14)", () => {
       .poll(() => (hooks.at(-1) as { status: unknown }).status)
       .toEqual({ text: "Not signed in", tone: "warning", serving: false });
     rpc.notify("ext/notify", {
-      extension: "me/sample",
+      repository: "me/sample",
       role: "machine",
       member: "languages.setStatus",
       args: ["ra", { text: "Ready" }],
@@ -2429,7 +2425,7 @@ describe("a part's own servers (decision 14)", () => {
       .toEqual({ text: "Ready", tone: "info", serving: true });
     // The notifications it does not hear, each with why: sent with the hooks.
     rpc.notify("ext/notify", {
-      extension: "me/sample",
+      repository: "me/sample",
       role: "machine",
       member: "languages.ignoreNotifications",
       args: ["ra", { "x/legacy": "the old form of x/status" }],
@@ -2439,13 +2435,13 @@ describe("a part's own servers (decision 14)", () => {
       .toEqual({ "x/legacy": "the old form of x/status" });
     // One without a reason is refused: the last set stands.
     rpc.notify("ext/notify", {
-      extension: "me/sample",
+      repository: "me/sample",
       role: "machine",
       member: "languages.ignoreNotifications",
       args: ["ra", { "x/other": "" }],
     });
     rpc.notify("ext/notify", {
-      extension: "me/sample",
+      repository: "me/sample",
       role: "machine",
       member: "languages.setStatus",
       args: ["ra", { text: "Ready again" }],
@@ -2458,14 +2454,14 @@ describe("a part's own servers (decision 14)", () => {
     });
     // Back from the host: to the part's subscriptions.
     rpc.notify("lsp/part/notification", {
-      extension: "me/sample",
+      repository: "me/sample",
       server: "ra",
       method: "x/status",
       params: { ok: true },
     });
     await expect(
       rpc.request("lsp/part/asked", {
-        extension: "me/sample",
+        repository: "me/sample",
         server: "ra",
         method: "x/ask",
         params: 1,
@@ -2473,7 +2469,7 @@ describe("a part's own servers (decision 14)", () => {
     ).resolves.toEqual({ answered: 1 });
     await expect(
       rpc.request("lsp/part/hook", {
-        extension: "me/sample",
+        repository: "me/sample",
         server: "ra",
         method: "textDocument/hover",
         params: { p: 1 },
@@ -2483,7 +2479,7 @@ describe("a part's own servers (decision 14)", () => {
     // A server no part on the host declares is not believed.
     await expect(
       rpc.request("lsp/part/asked", {
-        extension: "me/sample",
+        repository: "me/sample",
         server: "clangd",
         method: "x/ask",
         params: 1,
@@ -2498,7 +2494,7 @@ describe("a part's own servers (decision 14)", () => {
     );
     // A subscription let go of: the host is told the smaller set.
     rpc.notify("ext/unsubscribe", {
-      extension: "me/sample",
+      repository: "me/sample",
       role: "machine",
       subscription: "s1",
     });
@@ -2507,7 +2503,7 @@ describe("a part's own servers (decision 14)", () => {
       .toEqual([]);
     // The part ended: its hooks and its word go with it, told to the host it ran on.
     rpc.notify("part/exited", {
-      extension: "me/sample",
+      repository: "me/sample",
       role: "machine",
       code: 1,
       signal: null,
@@ -2516,7 +2512,7 @@ describe("a part's own servers (decision 14)", () => {
     await expect
       .poll(() => hooks.at(-1))
       .toEqual({
-        extension: "me/sample",
+        repository: "me/sample",
         server: "ra",
         notifications: [],
         requests: [],
@@ -2551,7 +2547,7 @@ describe("a part's own servers (decision 14)", () => {
     }
     await expect(
       rpcs[1]?.request("lsp/part/hook", {
-        extension: "me/sample",
+        repository: "me/sample",
         server: "ra",
         method: "textDocument/hover",
         params: null,
@@ -2564,12 +2560,9 @@ describe("a part's own servers (decision 14)", () => {
 describe("a part resolves its server's launch, and reads and writes its Workspace's settings (decision 23)", () => {
   function settingsExtension(capabilities: string[]): BrokerExtension {
     const parsed = parseManifest(
-      JSON.stringify({
+      manifestText({
         name: "python",
         title: "Python",
-        version: "1.0.0",
-        apiVersion: 5,
-        activation: [],
         command: { part: "toolchain", palette: [] },
         parts: {
           toolchain: {
@@ -2615,7 +2608,7 @@ describe("a part resolves its server's launch, and reads and writes its Workspac
       .request("ext/activate", { event: "command" });
     const call = (member: string, args: JsonValue[], subscription?: string) =>
       rpc.request("ext/call", {
-        extension: "me/sample",
+        repository: "me/sample",
         role: "toolchain",
         member,
         args,
@@ -2635,7 +2628,7 @@ describe("a part resolves its server's launch, and reads and writes its Workspac
     rpc.handle("part/start", async ({ init }) => {
       started.push(init.role);
       await rpc.request("ext/call", {
-        extension: "me/sample",
+        repository: "me/sample",
         role: "toolchain",
         member: "languages.resolveLaunch",
         args: ["ruff"],
@@ -2660,7 +2653,7 @@ describe("a part resolves its server's launch, and reads and writes its Workspac
     };
     const ask = () =>
       rpc.request("lsp/part/launch", {
-        extension: "me/sample",
+        repository: "me/sample",
         server: "ruff",
         launch,
       });
@@ -2687,7 +2680,7 @@ describe("a part resolves its server's launch, and reads and writes its Workspac
     // A server no part declares is refused.
     await expect(
       rpc.request("lsp/part/launch", {
-        extension: "me/sample",
+        repository: "me/sample",
         server: "nope",
         launch,
       }),
@@ -2807,9 +2800,9 @@ describe("a part's settings, from its Workspace's settings tree", () => {
       machine: { kind: "local" },
       container: false,
     });
-    const given: JsonValue[] = [];
+    const given: PartSettingsWire[] = [];
     rpc.handle("part/start", ({ init }) => {
-      given.push(init.settings as unknown as JsonValue);
+      given.push(init.settings);
       return null;
     });
     await world
@@ -2824,7 +2817,7 @@ describe("a part's settings, from its Workspace's settings tree", () => {
       return null;
     });
     await rpc.request("ext/call", {
-      extension: "me/sample",
+      repository: "me/sample",
       role: "machine",
       member: "settings.onDidChange",
       args: [],
@@ -2833,7 +2826,7 @@ describe("a part's settings, from its Workspace's settings tree", () => {
     // A value that is not of the type the manifest declares: refused by it.
     await expect(
       rpc.request("ext/call", {
-        extension: "me/sample",
+        repository: "me/sample",
         role: "machine",
         member: "settings.set",
         args: ["interval", "9"],
@@ -2866,12 +2859,9 @@ describe("a part's settings, from its Workspace's settings tree", () => {
 describe("a ui part's own servers", () => {
   it("reaches the UI host's own server over its in-process port, and hears it back", async () => {
     const parsed = parseManifest(
-      JSON.stringify({
+      manifestText({
         name: "ghost",
         title: "Ghost",
-        version: "1.0.0",
-        apiVersion: 5,
-        activation: [],
         command: { part: "ui", palette: [] },
         parts: {
           ui: {
@@ -2894,17 +2884,12 @@ describe("a ui part's own servers", () => {
     let ui: RpcPeer | undefined;
     const events: unknown[] = [];
     main.handle("part/runUi", () => {
-      const [partEnd, brokerEnd] = pair();
-      ui = new RpcPeer(partEnd, { name: "broker", anomaly });
+      ui = uiPartOf(broker, "me/ghost");
       ui.handle("part/activate", () => null);
       ui.handle("part/event", (event): JsonValue => {
         events.push(event);
         return { answered: event.args[0] ?? null };
       });
-      broker.attachUiPart(
-        new RpcPeer(brokerEnd, { name: "ui part", anomaly }),
-        "me/ghost",
-      );
       return null;
     });
     main.handle("broker/settingsTree", () => ({}));
@@ -2922,7 +2907,7 @@ describe("a ui part's own servers", () => {
       (ui as RpcPeer).request(
         "ext/call",
         {
-          extension: "me/ghost",
+          repository: "me/ghost",
           role: "ui",
           member,
           args,
@@ -2961,7 +2946,7 @@ describe("a ui part's own servers", () => {
       call("languages.sendRequest", ["ghost", "signIn", {}]),
     ).resolves.toEqual({ userCode: "ABCD" });
     expect(sent).toEqual([
-      { extension: "me/ghost", server: "ghost", method: "signIn", params: {} },
+      { repository: "me/ghost", server: "ghost", method: "signIn", params: {} },
     ]);
     // The machine part's server is not the ui part's.
     await expect(
@@ -2971,7 +2956,7 @@ describe("a ui part's own servers", () => {
     await expect
       .poll(() => hooks.at(-1))
       .toEqual({
-        extension: "me/ghost",
+        repository: "me/ghost",
         server: "ghost",
         notifications: ["didChangeStatus"],
         requests: [],
@@ -2981,7 +2966,7 @@ describe("a ui part's own servers", () => {
         ignored: {},
       });
     lsp.notify("lsp/part/notification", {
-      extension: "me/ghost",
+      repository: "me/ghost",
       server: "ghost",
       method: "didChangeStatus",
       params: { kind: "Normal" },
@@ -2998,7 +2983,7 @@ describe("a ui part's own servers", () => {
     // The UI host's port speaks for no machine part's server.
     await expect(
       lsp.request("lsp/part/asked", {
-        extension: "me/ghost",
+        repository: "me/ghost",
         server: "ra",
         method: "x/ask",
         params: 1,
@@ -3027,7 +3012,7 @@ describe("a Workspace's activity (decision 16)", () => {
     expect(started).toEqual(["machine"]);
     const clipboard = () =>
       rpc.request("ext/call", {
-        extension: "me/sample",
+        repository: "me/sample",
         role: "machine",
         member: "clipboard.read",
         args: [],
@@ -3061,6 +3046,42 @@ describe("a Workspace's activity (decision 16)", () => {
       "the machine part of sample did not start again for w1",
     );
     expect(failures[0]).toContain("node is gone");
+  });
+
+  it("leaves its parts stopped when it is inactive again before they had stopped", async () => {
+    const { host, page, main } = setup(
+      extension({ approved: approvedAll(manifest()) }),
+    );
+    const { rpc, started } = host(aWorkspaceId("w1"), {
+      machine: { kind: "local" },
+      container: false,
+    });
+    let stops = 0;
+    let end!: () => void;
+    const ended = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    rpc.handle("part/stop", async () => {
+      stops += 1;
+      await ended;
+      return null;
+    });
+    await page(aWorkspaceId("w1")).request("ext/activate", {
+      event: "command",
+    });
+    main.notify("broker/suspend", { workspace: aWorkspaceId("w1") });
+    await expect.poll(() => stops).toBe(1);
+    const resumed = main.request("broker/resume", {
+      workspace: aWorkspaceId("w1"),
+    });
+    main.notify("broker/suspend", { workspace: aWorkspaceId("w1") });
+    await delivered(20);
+    end();
+    await expect(resumed).resolves.toEqual({ failures: [] });
+    expect(started).toEqual(["machine"]);
+    // Active again, they come back.
+    await main.request("broker/resume", { workspace: aWorkspaceId("w1") });
+    expect(started).toEqual(["machine", "machine"]);
   });
 });
 

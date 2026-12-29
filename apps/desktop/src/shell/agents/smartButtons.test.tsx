@@ -36,6 +36,10 @@ import { motionMs } from "../motion";
 import { shedMotion, wearMotion } from "../motion.testKit";
 import { agentsValue } from "./agents.fixture";
 import { holdingAll } from "../model/model.fixture";
+import { pressAt, dragOver } from "../pointer.testKit.js";
+import { bareSnapshot } from "../snapshot.fixture.js";
+import { aCleanBranch } from "../../model/agentActions.testKit.js";
+import { anAgentProfileId } from "../../model/ids.testKit.js";
 
 // The pane mounts each running Agent's conversation or terminal, which wants a
 // channel to main; what floats over it is what is under test here.
@@ -81,10 +85,7 @@ const ACTIONS: readonly AgentActionWire[] = [
 
 const DIRTY: WorkspaceRepository = {
   workspaceId: aWorkspaceId("w-1"),
-  branch: "feature/128-tidy",
-  defaultBranch: "main",
-  dirty: true,
-  ahead: 0,
+  ...aCleanBranch({ dirty: true }),
   pullRequest: knownItem("https://github.com/example/widget/pull/42", {
     title: "Tidy",
     pull: pullState(),
@@ -133,15 +134,6 @@ beforeEach(() => {
   // jsdom has neither pointer capture nor pointer events: one is a mouse
   // event with a pointer's id.
   Element.prototype.setPointerCapture = vi.fn();
-  Element.prototype.releasePointerCapture = vi.fn();
-  Element.prototype.hasPointerCapture = vi.fn(() => false);
-  globalThis.PointerEvent ??= class extends MouseEvent {
-    readonly pointerId: number;
-    constructor(type: string, init: PointerEventInit = {}) {
-      super(type, init);
-      this.pointerId = init.pointerId ?? 0;
-    }
-  } as unknown as typeof PointerEvent;
 });
 
 afterEach(() => {
@@ -303,6 +295,16 @@ describe("which Smart Buttons are drawn", () => {
     fireEvent.click(screen.getByRole("button", { name: "変更をコミット" }));
     expect(runAgentAction).toHaveBeenCalledWith("a-1", "commit_changes");
   });
+
+  it("says it once however often it is pressed before it is said: main looks at the repository first", () => {
+    const { runAgentAction } = mount();
+    vi.mocked(runAgentAction).mockReturnValue(new Promise(() => undefined));
+    const button = screen.getByRole("button", { name: "変更をコミット" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(runAgentAction).toHaveBeenCalledTimes(1);
+    expect(button).toHaveAttribute("aria-busy", "true");
+  });
 });
 
 describe("a GUI Agent on screen with no composer under it", () => {
@@ -354,14 +356,14 @@ describe("a GUI Agent on screen with no composer under it", () => {
   });
 
   it("does not take down an Agents page whose Agent on screen is being closed", () => {
-    const snapshot = {
+    const snapshot = bareSnapshot({
       smartButtons: {},
       workspaces: [
         workspaceRow("w-1", "example", {
           agents: [agent({ close: { kind: "running" } })],
         }),
       ],
-    } as unknown as AppSnapshotWire;
+    });
     expect(() =>
       render(
         <AgentsValueProvider value={value()}>
@@ -492,20 +494,9 @@ describe("dragging the box", () => {
   it("is a click of the button under it when the press does not move past the threshold", () => {
     const { dispatch, runAgentAction } = mount();
     const button = screen.getByRole("button", { name: "変更をコミット" });
-    fireEvent.pointerDown(button, {
-      button: 0,
-      clientX: 900,
-      clientY: 580,
-      pointerId: 1,
-      isPrimary: true,
-    });
+    pressAt(button, 900, 580, { isPrimary: true });
     // A trackpad click drifts a pixel or three.
-    fireEvent.pointerMove(button, {
-      buttons: 1,
-      clientX: 902,
-      clientY: 582,
-      pointerId: 1,
-    });
+    dragOver(button, 902, 582);
     expect(box()).not.toHaveAttribute("data-dragging");
     fireEvent.pointerUp(button, { pointerId: 1 });
     fireEvent.click(button);
@@ -522,25 +513,15 @@ describe("dragging the box", () => {
 
   it("remembers where it was dropped, and presses no button", () => {
     const { dispatch, runAgentAction } = mount();
-    fireEvent.pointerDown(handle(), {
-      button: 0,
-      clientX: 900,
-      clientY: 580,
-      pointerId: 1,
-    });
-    fireEvent.pointerMove(handle(), {
-      buttons: 1,
-      clientX: 700,
-      clientY: 480,
-      pointerId: 1,
-    });
+    pressAt(handle(), 900, 580);
+    dragOver(handle(), 700, 480);
     expect(box()).toHaveAttribute("data-dragging");
     expect(box().style.right).toBe("316px");
     expect(box().style.bottom).toBe("228px");
     fireEvent.pointerUp(handle(), { clientX: 700, clientY: 480, pointerId: 1 });
     // The click the drag ends in lands on the button it started on, and is
     // swallowed.
-    fireEvent.click(handle());
+    fireEvent.click(handle(), { detail: 1 });
     expect(dispatch).toHaveBeenCalledWith({
       type: "place_smart_buttons",
       spot: { right: 316, bottom: 228 },
@@ -550,26 +531,11 @@ describe("dragging the box", () => {
 
   it("never moves on a hover: a press it did not hear end is over", () => {
     const { dispatch, runAgentAction } = mount();
-    fireEvent.pointerDown(handle(), {
-      button: 0,
-      clientX: 900,
-      clientY: 580,
-      pointerId: 1,
-    });
+    pressAt(handle(), 900, 580);
     // The release went to another view; the pointer now only hovers.
-    fireEvent.pointerMove(handle(), {
-      buttons: 0,
-      clientX: 700,
-      clientY: 480,
-      pointerId: 1,
-    });
+    dragOver(handle(), 700, 480, { buttons: 0 });
     expect(box()).not.toHaveAttribute("data-dragging");
-    fireEvent.pointerMove(handle(), {
-      buttons: 0,
-      clientX: 600,
-      clientY: 400,
-      pointerId: 1,
-    });
+    dragOver(handle(), 600, 400, { buttons: 0 });
     expect(box()).not.toHaveAttribute("data-dragging");
     expect(dispatch).not.toHaveBeenCalled();
     expect(runAgentAction).not.toHaveBeenCalled();
@@ -585,12 +551,7 @@ describe("dragging the box", () => {
       [800, 520],
       [700, 480],
     ]) {
-      fireEvent.pointerMove(handle(), {
-        buttons: 1,
-        clientX: x,
-        clientY: y,
-        pointerId: 1,
-      });
+      dragOver(handle(), x, y);
     }
     expect(box()).not.toHaveAttribute("data-dragging");
     expect([box().style.right, box().style.bottom]).toEqual(before);
@@ -614,23 +575,13 @@ describe("dragging the box", () => {
     it(`ends a press on ${how}, so a later hover never carries the box`, () => {
       const { dispatch, runAgentAction } = mount();
       const before = [box().style.right, box().style.bottom];
-      fireEvent.pointerDown(handle(), {
-        button: 0,
-        clientX: 900,
-        clientY: 580,
-        pointerId: 1,
-      });
+      pressAt(handle(), 900, 580);
       act(() => {
         end();
       });
       // Even with the button reported held, as a page that never saw the
       // release may report it.
-      fireEvent.pointerMove(handle(), {
-        buttons: 1,
-        clientX: 700,
-        clientY: 480,
-        pointerId: 1,
-      });
+      dragOver(handle(), 700, 480);
       expect(box()).not.toHaveAttribute("data-dragging");
       expect([box().style.right, box().style.bottom]).toEqual(before);
       expect(dispatch).not.toHaveBeenCalled();
@@ -640,20 +591,10 @@ describe("dragging the box", () => {
 
   it("goes on through the page losing the focus with the button held", () => {
     const { dispatch } = mount();
-    fireEvent.pointerDown(handle(), {
-      button: 0,
-      clientX: 900,
-      clientY: 580,
-      pointerId: 1,
-    });
+    pressAt(handle(), 900, 580);
     // A browser's page beside it had the keys, and has them again.
     fireEvent.blur(window);
-    fireEvent.pointerMove(handle(), {
-      buttons: 1,
-      clientX: 700,
-      clientY: 480,
-      pointerId: 1,
-    });
+    dragOver(handle(), 700, 480);
     expect(box()).toHaveAttribute("data-dragging");
     fireEvent.pointerUp(handle(), { clientX: 700, clientY: 480, pointerId: 1 });
     expect(dispatch).toHaveBeenCalledTimes(1);
@@ -663,28 +604,13 @@ describe("dragging the box", () => {
     const { dispatch } = mount();
     // Main has not answered yet.
     dispatch.mockImplementation(() => new Promise(() => undefined));
-    fireEvent.pointerDown(handle(), {
-      button: 0,
-      clientX: 900,
-      clientY: 580,
-      pointerId: 1,
-    });
-    fireEvent.pointerMove(handle(), {
-      buttons: 1,
-      clientX: 700,
-      clientY: 480,
-      pointerId: 1,
-    });
+    pressAt(handle(), 900, 580);
+    dragOver(handle(), 700, 480);
     fireEvent.pointerUp(handle(), { clientX: 700, clientY: 480, pointerId: 1 });
     const dropped = [box().style.right, box().style.bottom];
     expect(dropped).toEqual(["316px", "228px"]);
     for (const buttons of [0, 1]) {
-      fireEvent.pointerMove(handle(), {
-        buttons,
-        clientX: 500,
-        clientY: 300,
-        pointerId: 1,
-      });
+      dragOver(handle(), 500, 300, { buttons });
     }
     expect([box().style.right, box().style.bottom]).toEqual(dropped);
     expect(dispatch).toHaveBeenCalledTimes(1);
@@ -692,18 +618,8 @@ describe("dragging the box", () => {
 
   it("stops the box at the pane's edges", () => {
     const { dispatch } = mount();
-    fireEvent.pointerDown(handle(), {
-      button: 0,
-      clientX: 500,
-      clientY: 500,
-      pointerId: 1,
-    });
-    fireEvent.pointerMove(handle(), {
-      buttons: 1,
-      clientX: -4000,
-      clientY: -4000,
-      pointerId: 1,
-    });
+    pressAt(handle(), 500, 500);
+    dragOver(handle(), -4000, -4000);
     fireEvent.pointerUp(handle(), { pointerId: 1 });
     expect(dispatch).toHaveBeenCalledWith({
       type: "place_smart_buttons",
@@ -714,37 +630,17 @@ describe("dragging the box", () => {
   it("follows a flick that has left it before its first move, and leaves the click its button's", () => {
     mount();
     const taken = vi.spyOn(Element.prototype, "setPointerCapture");
-    fireEvent.pointerDown(handle(), {
-      button: 0,
-      clientX: 900,
-      clientY: 580,
-      pointerId: 1,
-    });
+    pressAt(handle(), 900, 580);
     expect(taken.mock.instances).toEqual([handle()]);
-    fireEvent.pointerMove(document.body, {
-      buttons: 1,
-      clientX: 400,
-      clientY: 200,
-      pointerId: 1,
-    });
+    dragOver(document.body, 400, 200);
     expect(box()).toHaveAttribute("data-dragging");
     fireEvent.pointerUp(document.body, { pointerId: 1 });
   });
 
   it("remembers nothing for a press that did not move", () => {
     const { dispatch } = mount();
-    fireEvent.pointerDown(handle(), {
-      button: 0,
-      clientX: 900,
-      clientY: 580,
-      pointerId: 1,
-    });
-    fireEvent.pointerMove(handle(), {
-      buttons: 1,
-      clientX: 901,
-      clientY: 581,
-      pointerId: 1,
-    });
+    pressAt(handle(), 900, 580);
+    dragOver(handle(), 901, 581);
     fireEvent.pointerUp(handle(), { pointerId: 1 });
     expect(dispatch).not.toHaveBeenCalled();
   });
@@ -765,18 +661,8 @@ describe("dragging the box", () => {
     const { dispatch } = mount();
     // From the default spot (right 116, bottom 120) up 10px and left 84px:
     // still within the snap of the composer's top, so it stays on it.
-    fireEvent.pointerDown(handle(), {
-      button: 0,
-      clientX: 800,
-      clientY: 470,
-      pointerId: 1,
-    });
-    fireEvent.pointerMove(handle(), {
-      buttons: 1,
-      clientX: 716,
-      clientY: 460,
-      pointerId: 1,
-    });
+    pressAt(handle(), 800, 470);
+    dragOver(handle(), 716, 460);
     expect(box()).toHaveAttribute("data-anchored", "top");
     expect(box().style.bottom).toBe("128px");
     expect(box().style.right).toBe("200px");
@@ -796,19 +682,9 @@ describe("dragging the box", () => {
       mount();
       const move = (x: number, y: number) =>
         act(() => {
-          fireEvent.pointerMove(handle(), {
-            buttons: 1,
-            clientX: x,
-            clientY: y,
-            pointerId: 1,
-          });
+          dragOver(handle(), x, y);
         });
-      fireEvent.pointerDown(handle(), {
-        button: 0,
-        clientX: 800,
-        clientY: 470,
-        pointerId: 1,
-      });
+      pressAt(handle(), 800, 470);
       move(716, 460);
       // Picked up already on the edge: nothing jumped, nothing glides.
       expect(box()).toHaveAttribute("data-anchored", "top");
@@ -848,24 +724,14 @@ describe("dragging the box", () => {
     lessMotion();
     wearMotion();
     mount();
-    fireEvent.pointerDown(handle(), {
-      button: 0,
-      clientX: 800,
-      clientY: 470,
-      pointerId: 1,
-    });
+    pressAt(handle(), 800, 470);
     for (const [x, y] of [
       [716, 460],
       [400, 300],
       [716, 460],
     ] as const) {
       act(() => {
-        fireEvent.pointerMove(handle(), {
-          buttons: 1,
-          clientX: x,
-          clientY: y,
-          pointerId: 1,
-        });
+        dragOver(handle(), x, y);
       });
       expect(box()).not.toHaveAttribute("data-snapping");
       expect(box().style.transform).toBe("");
@@ -874,13 +740,12 @@ describe("dragging the box", () => {
   });
 
   it("springs off the edge with a little overshoot, and glides onto it without any", () => {
-    let offset = { x: 100, y: 0 };
-    let velocity = { x: 0, y: 0 };
+    let sway = { offset: { x: 100, y: 0 }, velocity: { x: 0, y: 0 } };
     let least = Infinity;
     let steps = 0;
-    while (!springAtRest(offset, velocity) && steps < 200) {
-      ({ offset, velocity } = springStep(offset, velocity, 1 / 60));
-      least = Math.min(least, offset.x);
+    while (!springAtRest(sway) && steps < 200) {
+      sway = springStep(sway, 1 / 60);
+      least = Math.min(least, sway.offset.x);
       steps += 1;
     }
     // Past its place by a little, then at rest within half a second.
@@ -899,19 +764,9 @@ describe("dragging the box", () => {
     mount();
     const move = (x: number, y: number) =>
       act(() => {
-        fireEvent.pointerMove(handle(), {
-          buttons: 1,
-          clientX: x,
-          clientY: y,
-          pointerId: 1,
-        });
+        dragOver(handle(), x, y);
       });
-    fireEvent.pointerDown(handle(), {
-      button: 0,
-      clientX: 800,
-      clientY: 470,
-      pointerId: 1,
-    });
+    pressAt(handle(), 800, 470);
     move(716, 460);
     expect(box()).toHaveAttribute("data-anchored", "top");
     expect(box()).not.toHaveAttribute("data-snapping");
@@ -928,19 +783,9 @@ describe("dragging the box", () => {
     const { dispatch } = mount({
       stored: { right: 300, bottom: 200 },
     });
-    fireEvent.pointerDown(handle(), {
-      button: 0,
-      clientX: 500,
-      clientY: 400,
-      pointerId: 1,
-    });
+    pressAt(handle(), 500, 400);
     // To right 116, bottom 125: 5px above the default, so it snaps there.
-    fireEvent.pointerMove(handle(), {
-      buttons: 1,
-      clientX: 684,
-      clientY: 475,
-      pointerId: 1,
-    });
+    dragOver(handle(), 684, 475);
     fireEvent.pointerUp(handle(), { pointerId: 1 });
     expect(dispatch).toHaveBeenCalledWith({
       type: "place_smart_buttons",
@@ -1072,14 +917,14 @@ describe("anchored to the composer", () => {
  */
 describe("the box in an Agent's pane", () => {
   function snapshotWith(stored: SmartButtonsSpot | undefined): AppSnapshotWire {
-    return {
+    return bareSnapshot({
       smartButtons: stored === undefined ? {} : { gui: stored },
       workspaces: [
         workspaceRow("w-1", "example", {
           agents: [agent({ ordinal: 1 })],
         }),
       ],
-    } as unknown as AppSnapshotWire;
+    });
   }
 
   it("stays one box with the same buttons however many times it is dragged", async () => {
@@ -1108,18 +953,8 @@ describe("the box in an Agent's pane", () => {
 
     for (const step of [1, 2, 3]) {
       const handle = box().querySelector(".smart-button") as HTMLElement;
-      fireEvent.pointerDown(handle, {
-        button: 0,
-        clientX: 900,
-        clientY: 580,
-        pointerId: 1,
-      });
-      fireEvent.pointerMove(handle, {
-        buttons: 1,
-        clientX: 900 - 20 * step,
-        clientY: 580,
-        pointerId: 1,
-      });
+      pressAt(handle, 900, 580);
+      dragOver(handle, 900 - 20 * step, 580);
       fireEvent.pointerUp(handle, { pointerId: 1 });
       // Main's snapshot, with the offset the drop placed.
       await act(async () => {
@@ -1136,20 +971,24 @@ describe("the box in an Agent's pane", () => {
 
 describe("the pane of a terminal", () => {
   it("has no Smart Buttons: the state of the person's own command is not known", () => {
-    const snapshot = {
+    const snapshot = bareSnapshot({
       smartButtons: {},
       workspaces: [
         workspaceRow("w-1", "example", {
           agents: [
             agent({
-              profile: { id: "mine", kind: "custom", chosenModel: undefined },
+              profile: {
+                id: anAgentProfileId("mine"),
+                kind: "custom",
+                chosenModel: undefined,
+              },
               presentation: "tui",
               close: { kind: "idle" },
-            } as unknown as Partial<AgentWire>),
+            }),
           ],
         }),
       ],
-    } as unknown as AppSnapshotWire;
+    });
     render(
       <AgentsValueProvider
         value={agentsValue({

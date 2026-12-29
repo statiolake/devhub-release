@@ -1,3 +1,5 @@
+import type { ReportActor } from "../../model/screening.js";
+import { withOneOffs } from "../../model/row.js";
 /**
  * The tasks and their escalations, and which agent is the orchestrator, on
  * disk.
@@ -34,6 +36,12 @@
  * to one open task at most), writes and tells.
  */
 
+import {
+	itemNow,
+	type ItemNames,
+	withItemsRenamed,
+} from "../../model/itemRenames.js";
+import { NEWER_WROTE } from "../../model/stateReading.js";
 import { sameList } from "../../model/sameList.js";
 import { sameJson } from "../../model/jsonValue.js";
 import {
@@ -77,7 +85,11 @@ import {
 	unknownRefusal,
 	unrecordedRefusal,
 } from "../../model/archiveForAgents.js";
-import { gitHubUrlKey } from "../../model/github.js";
+import {
+	type GitHubItem,
+	type GitHubItemId,
+	gitHubItemUrl,
+} from "../../model/github.js";
 import { Listeners } from "../../model/listeners.js";
 import {
 	bothSaid,
@@ -88,8 +100,8 @@ import {
 	START_THE_NEWER,
 } from "../storage/fileSaid.js";
 import type { IssuePair } from "../../model/issueDependencies.js";
-import { type Row } from "../../model/row.js";
-import { parseSubject, taskSubject } from "../../model/subject.js";
+import type { Row } from "../../model/row.js";
+import { isTask } from "../../model/subject.js";
 import type { FolderObstacle } from "../../model/resumeObstacle.js";
 import { dirname, join } from "node:path";
 import type {
@@ -149,6 +161,7 @@ import {
 } from "../../model/tasks.js";
 import { recordTakes, taskTaking } from "../../model/taskPresence.js";
 import {
+	type FileWithTask,
 	planOf,
 	withEdges,
 	withTask,
@@ -160,7 +173,11 @@ import {
 	convertOldFiles,
 	readTasksFile,
 } from "../../model/tasksStorage/read.js";
-import { troubleOn, type Trouble } from "../../model/troubles.js";
+import {
+	troubleOn,
+	type Trouble,
+	type TroubleMove,
+} from "../../model/troubles.js";
 import type { ItemChange } from "../../model/gateTerms.js";
 import {
 	refWords,
@@ -168,7 +185,6 @@ import {
 	isGateRef,
 	PlanError,
 	isTaskRef,
-	refId,
 	taskRef,
 	type Gate,
 	type NodeRef,
@@ -183,6 +199,7 @@ import {
 	type PriorityPlace,
 } from "../../model/priority.js";
 import {
+	type WordsChanges,
 	editDraft,
 	editableDraft,
 	fillOwnHead,
@@ -198,10 +215,9 @@ import {
 	standingFor,
 	type DevhubRaise,
 	type DevhubRaised,
-	type DraftChanges,
-	type AnswerOutcome,
 	type RaiseOptions,
 	escalationOf,
+	type AnsweredEscalation,
 } from "../../model/escalationRules.js";
 import { Refusal } from "../../model/refusal.js";
 import {
@@ -232,9 +248,9 @@ import {
 	type GateEdit,
 } from "../../model/gateRules.js";
 import { TaskArchive } from "./taskArchive.js";
-import type { MachineId } from "../../model/machineId.js";
+import type { MachineFolder } from "../../model/machineId.js";
 import type { EdgesChange } from "../cli/tell/edges.js";
-import { taskCardUrls } from "./taskCards.js";
+import { isCardOf } from "../../model/cardTree.js";
 
 const WAIT_AGAIN = "また待つなら新しいゲートを付けてください (task gate new)。";
 
@@ -253,16 +269,20 @@ export interface NewPlannedTask extends NewTask {
 	readonly priority?: PriorityPlace;
 }
 
+/** The rule of an Issue's tasks, as each text that keeps to it says it. */
+export const ONE_TASK_PER_ISSUE = "開いたタスクは Issue に 1 つです。";
+
 /** A task made for an item an open task already links (`TaskStore.createTask`). */
 class DuplicateTask extends Refusal {
 	override readonly name = "DuplicateTask";
 	constructor(
 		readonly existing: Task,
-		readonly link: string,
+		item: GitHubItem,
 	) {
+		const link = gitHubItemUrl(item);
 		super(
-			`${link} はもう ${taskMark(existing.id)} 「${existing.title}」 のものです。開いたタスクは Issue に 1 つです。${taskMark(existing.id)} で作業するか (agent new --task ${String(existing.id)} … / issue assign <url> --task ${String(existing.id)} …)、先にそれを捨ててください (task drop ${String(existing.id)})。何も作っていません。`,
-			`${link} はもう「${existing.title}」のタスクのものです。開いたタスクは Issue に 1 つです。そのタスクで作業するか、先にそれを捨ててください。何も作っていません。`,
+			`${link} はもう ${taskMark(existing.id)} 「${existing.title}」 のものです。${ONE_TASK_PER_ISSUE}${taskMark(existing.id)} で作業するか (agent new --task ${String(existing.id)} … / issue assign <url> --task ${String(existing.id)} …)、先にそれを捨ててください (task drop ${String(existing.id)})。何も作っていません。`,
+			`${link} はもう「${existing.title}」のタスクのものです。${ONE_TASK_PER_ISSUE}そのタスクで作業するか、先にそれを捨ててください。何も作っていません。`,
 		);
 	}
 }
@@ -272,8 +292,8 @@ export class TasksOff extends Refusal {
 	override readonly name = "TasksOff";
 	constructor(path: string) {
 		super(
-			`${path} はこの DevHub より新しい DevHub が書いたものなので、この DevHub ではタスク機能を止めています。タスク、エスカレーション、困りごと、ゲート、教訓は、読むことも作ることもできません (ないという意味ではありません)。何も変えていません。待っても、もう一度試しても変わりません。使えるようにするには、使っている人がその DevHub に更新して起動します。必要なら、会話でそう伝えてください。`,
-			`この DevHub より新しい DevHub が書いたタスクの記録があるため、タスク機能を止めています。何も変えていません。${START_THE_NEWER}`,
+			`${path} は${NEWER_WROTE}ものなので、この DevHub ではタスク機能を止めています。タスク、エスカレーション、困りごと、ゲート、教訓は、読むことも作ることもできません (ないという意味ではありません)。何も変えていません。待っても、もう一度試しても変わりません。使えるようにするには、使っている人がその DevHub に更新して起動します。必要なら、会話でそう伝えてください。`,
+			`${NEWER_WROTE}タスクの記録があるため、タスク機能を止めています。何も変えていません。${START_THE_NEWER}`,
 		);
 	}
 }
@@ -307,12 +327,6 @@ function pastFolders(
 		nextTask: past("task", file.nextTask),
 		nextEscalation: past("escalation", file.nextEscalation),
 	};
-}
-
-/** An escalation as answered, and what became of the answer. */
-export interface AnsweredEscalation {
-	readonly escalation: Escalation;
-	readonly outcome: AnswerOutcome;
 }
 
 export class TaskStore {
@@ -737,7 +751,7 @@ export class TaskStore {
 		});
 	}
 
-	#priority(id: TaskIdOrNone | undefined, place: PriorityPlace): number {
+	#priority(id: TaskId | undefined, place: PriorityPlace): number {
 		return this.#prioritized(() =>
 			resolvePriority(this.#file.tasks, id, place),
 		);
@@ -781,34 +795,28 @@ export class TaskStore {
 		given: TasksFile,
 		request: NewPlannedTask,
 		now: number,
-	): { readonly file: TasksFile; readonly id: TaskId } {
+	): FileWithTask {
+		const issue =
+			request.issue === undefined ? undefined : this.presentItem(request.issue);
 		// Refuse an Issue an open task already has, at the store boundary.
-		const taken = this.openTaskLinking(
-			request.issue === undefined ? [] : [request.issue],
-		);
-		if (taken !== undefined) throw new DuplicateTask(taken.task, taken.link);
+		const taken = this.openTaskLinking(issue === undefined ? [] : [issue]);
+		if (taken !== undefined) throw new DuplicateTask(taken.task, taken.item);
 		const made = withTask(
 			given,
-			request,
+			issue === undefined ? request : { ...request, issue },
 			now,
 			request.priority === undefined
 				? undefined
 				: this.#priority(undefined, request.priority),
 		);
 		const { id } = made;
-		let file = withEdges(
+		let file = this.#withAdded(
 			made.file,
 			[
 				...(request.after ?? []).map((from) => ({ from, to: taskRef(id) })),
 				...(request.before ?? []).map((to) => ({ from: taskRef(id), to })),
 			],
 			now,
-		);
-		// A gate put before the new task is checked as one added.
-		refuseGates(
-			file,
-			(request.after ?? []).filter(isGateRef).map(refId),
-			this.#assignedToMe,
 		);
 		if (request.deadline !== undefined)
 			file = deadlineIn(file, id, request.deadline, now);
@@ -879,7 +887,7 @@ export class TaskStore {
 	 */
 	separateTrouble(
 		id: TroubleId,
-		moved: { readonly by: string; readonly reason?: string },
+		moved: Omit<TroubleMove, "at">,
 		now: number,
 	): Trouble {
 		const apart = separated(this.#file, this.requireTrouble(id), now);
@@ -892,20 +900,16 @@ export class TaskStore {
 		return this.requireTrouble(id);
 	}
 
-	/** The open task that links one of `links` (as an item), and which. */
+	/** The open task that links one of `items`, and which. */
 	openTaskLinking(
-		links: readonly string[],
+		items: readonly GitHubItem[],
 		except?: number,
-	): { readonly task: Task; readonly link: string } | undefined {
-		for (const link of links) {
-			const key = gitHubUrlKey(link);
-			if (key === undefined) continue;
+	): { readonly task: Task; readonly item: GitHubItem } | undefined {
+		for (const item of items) {
 			const task = this.#file.tasks.find(
-				(one) =>
-					one.id !== except &&
-					taskCardUrls(one).some((each) => gitHubUrlKey(each) === key),
+				(one) => one.id !== except && isCardOf(one, this.presentItem(item)),
 			);
-			if (task !== undefined) return { task, link };
+			if (task !== undefined) return { task, item };
 		}
 		return undefined;
 	}
@@ -1055,8 +1059,8 @@ export class TaskStore {
 
 	/** The open task `condition` is about; undefined: it is about none, or about one closed. */
 	openTaskOf(condition: Condition): Task | undefined {
-		const about = parseSubject(condition.subject);
-		return about?.kind === "task" ? this.task(about.id) : undefined;
+		const about = condition.subject;
+		return about.kind === "task" ? this.task(about.id) : undefined;
 	}
 
 	/** The ledger (`TasksFile.rows`, `model/row.ts`). */
@@ -1120,16 +1124,6 @@ export class TaskStore {
 		this.#replace({ ...task, pinned: true });
 	}
 
-	/** DevHub raised escalation `escalation` for task `id`'s deadline passing. */
-	markDeadlineEscalated(id: TaskId, escalation: EscalationId): void {
-		const task = this.task(id);
-		if (task?.deadline === undefined) return;
-		this.#replace({
-			...task,
-			deadline: { ...task.deadline, escalated: escalation },
-		});
-	}
-
 	/** Edges added (`to` after `from`): refused whole on a cycle. */
 	addEdges(requested: readonly PlanEdge[], now: number): void {
 		this.editEdges({ add: requested, remove: [] }, now);
@@ -1160,7 +1154,7 @@ export class TaskStore {
 		// After a finished task: satisfied already, nothing to hold.
 		// Before one: refused, as before any done task.
 		const letGo = (ref: NodeRef) =>
-			isTaskRef(ref) && this.wasClosed({ kind: "task", id: refId(ref) });
+			isTaskRef(ref) && this.wasClosed({ kind: "task", id: ref.id });
 		for (const edge of requested)
 			if (letGo(edge.to))
 				throw new PlanError(
@@ -1187,7 +1181,7 @@ export class TaskStore {
 					edges
 						.map((one) => one.from)
 						.filter(isGateRef)
-						.map(refId),
+						.map((ref) => ref.id),
 				),
 			],
 			this.#assignedToMe,
@@ -1255,7 +1249,7 @@ export class TaskStore {
 	}
 
 	/** What a `changed:` condition is compared against (`gateComparedWith`). */
-	setChangedSince(id: GateId, item: string, since: ItemChange): void {
+	setChangedSince(id: GateId, item: GitHubItem, since: ItemChange): void {
 		if (this.gate(id) === undefined) return;
 		this.#commit(gateComparedWith(this.#file, id, item, since));
 	}
@@ -1317,10 +1311,38 @@ export class TaskStore {
 		this.#commit({ ...this.#file, issueDependencies: pairs });
 	}
 
+	/** The names GitHub answered with another this launch (`itemsRenamed`). */
+	#renamed: ItemNames = new Map();
+
+	/** `item`, by the name GitHub gives it now, where it said one. */
+	presentItem(item: GitHubItem): GitHubItem {
+		return itemNow(this.#renamed, item);
+	}
+
+	/**
+	 * GitHub answers for the items of `names` under another name: what the
+	 * file keeps of them is written anew under that (`withItemsRenamed`), the
+	 * main leader told of each link changed; and a link given by the old name
+	 * from now on is the item's all the same.
+	 */
+	itemsRenamed(names: ItemNames, now: number): void {
+		this.#renamed = names;
+		const { file, said } = withItemsRenamed(this.#file, names);
+		if (file === this.#file) return;
+		this.#commit({
+			...file,
+			rows: withOneOffs(file.rows, "links_changed", said, now),
+		});
+	}
+
 	/** Task `id`'s pull requests set to `pulls` (DevHub's reading of its Issue). */
-	syncPulls(id: TaskId, pulls: readonly string[], now: number): Task {
+	syncPulls(id: TaskId, pulls: readonly GitHubItem[], now: number): Task {
 		const task = this.requireTask(id);
-		const next = syncPulls(task, pulls, now);
+		const next = syncPulls(
+			task,
+			pulls.map((one) => this.presentItem(one)),
+			now,
+		);
 		return next === task ? task : this.#replace(next);
 	}
 
@@ -1335,15 +1357,17 @@ export class TaskStore {
 	 * Whether GitHub relates it to T's Issue is not asked: GitHub has no API
 	 * to make that relation.
 	 */
-	linkPull(id: TaskId, pull: string, now: number): Task {
+	linkPull(id: TaskId, pull: GitHubItem, now: number): Task {
 		const task = this.requireTask(id);
-		const next = linkPull(task, pull, now);
+		const next = linkPull(task, this.presentItem(pull), now);
 		return next === task ? task : this.#replace(next);
 	}
 
 	/** `task unlink T <pr>`: taken off its record (`unlinkPull`). */
-	unlinkPull(id: TaskId, pull: string, now: number): Task {
-		return this.#replace(unlinkPull(this.requireTask(id), pull, now));
+	unlinkPull(id: TaskId, pull: GitHubItem, now: number): Task {
+		return this.#replace(
+			unlinkPull(this.requireTask(id), this.presentItem(pull), now),
+		);
 	}
 
 	/**
@@ -1380,10 +1404,9 @@ export class TaskStore {
 	 */
 	#onTask(bound: Task, ids: ReadonlySet<AgentId>, now: number): Task {
 		const tasks = withAgentsOn(this.#file.tasks, bound, ids, now);
-		const subject = taskSubject(bound.id);
 		// An agent on it: the start that failed is answered.
 		const rows = this.rows().filter(
-			(row) => row.kind !== "start_failed" || row.subject !== subject,
+			(row) => row.kind !== "start_failed" || !isTask(row.subject, bound.id),
 		);
 		this.#commit({
 			...this.#file,
@@ -1532,7 +1555,7 @@ export class TaskStore {
 	editDraft(
 		id: EscalationId,
 		by: AgentId | undefined,
-		changes: DraftChanges,
+		changes: WordsChanges,
 	): Escalation {
 		const { file, escalation } = editDraft(this.#file, id, by, changes);
 		this.#commit(file);
@@ -1601,9 +1624,9 @@ export class TaskStore {
 		id: EscalationId,
 		markdown: string,
 		now: number,
+		choice?: string,
 		/** Answered by DevHub's handler or router for the person: recorded on it. */
 		by?: EscalationAnsweredBy,
-		choice?: string,
 	): AnsweredEscalation {
 		this.requireEscalation(id);
 		const { file, escalation, outcome } = answerInFile(
@@ -1707,7 +1730,7 @@ export class TaskStore {
 	 */
 	release(
 		id: EscalationId,
-		by: string,
+		by: ReportActor,
 		reason: string,
 		now: number,
 	): Escalation {
@@ -1766,19 +1789,6 @@ export class TaskStore {
 		return { escalation };
 	}
 
-	/**
-	 * The text of what stands for DevHub's `condition` with `text`
-	 * appended: a transcript read after the raise.
-	 */
-	appendToDevhub(condition: Condition, text: string): void {
-		const one = standingFor(this.#file, condition);
-		if (one === undefined) return;
-		this.#replaceEscalation({
-			...one,
-			question: { ...one.question, markdown: one.question.markdown + text },
-		});
-	}
-
 	#replaceEscalation(next: Escalation): Escalation {
 		this.#commit(withEscalation(this.#file, next));
 		return next;
@@ -1814,6 +1824,8 @@ export class TaskStore {
 				readonly before: TasksFile;
 				/** How many records were due to the archive (`TaskArchive.waiting`). */
 				readonly archived: number;
+				/** What the precedence had said (`#precedenceSaid`). */
+				readonly said: readonly string[];
 				changed: boolean;
 		  }
 		| undefined;
@@ -1831,6 +1843,7 @@ export class TaskStore {
 		const open = {
 			before: this.#file,
 			archived: this.#archive.waiting,
+			said: [...this.#precedenceSaid],
 			changed: false,
 		};
 		this.#transaction = open;
@@ -1840,6 +1853,7 @@ export class TaskStore {
 		} catch (error: unknown) {
 			this.#file = open.before;
 			this.#archive.takeBack(open.archived);
+			this.#precedenceSaid = [...open.said];
 			this.#transaction = undefined;
 			throw error;
 		}
@@ -1919,8 +1933,8 @@ export class TaskStore {
 		};
 	}
 
-	/** The task closed last that tracked the Issue of key `item` (`TaskArchive.lastClosedOn`). */
-	lastClosedOn(item: string): Closed | undefined {
+	/** The task closed last that tracked the Issue `item` (`TaskArchive.lastClosedOn`). */
+	lastClosedOn(item: GitHubItemId): Closed | undefined {
 		return this.#archive.lastClosedOn(item);
 	}
 
@@ -1933,10 +1947,9 @@ export class TaskStore {
 		yield* this.#archive.agents();
 	}
 
-	/** Whether an Agent of a task, open or closed, ran in `folder` of `machine`. */
-	agentRanIn(machine: MachineId, folder: string): boolean {
-		for (const one of this.#agentsEver())
-			if (ranIn(one, machine, folder)) return true;
+	/** Whether an Agent of a task, open or closed, ran in `folder`. */
+	agentRanIn(folder: MachineFolder): boolean {
+		for (const one of this.#agentsEver()) if (ranIn(one, folder)) return true;
 		return false;
 	}
 

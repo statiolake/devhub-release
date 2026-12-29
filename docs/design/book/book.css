@@ -1,12 +1,48 @@
 /*
- * The book's own pages: the contents, the prose, the figures. Drawn from
- * the same tokens as the product it describes. The only colours written
- * here are content that is not the design language's: a terminal's ANSI
- * palette, the Editor's syntax and a stand-in web page (the theme's and
- * the site's), and the do/don't marks.
+ * The book's own pages: the contents, the prose, the figures and what a
+ * figure stands in. A part of DevHub is dressed by the app's own sheets, which
+ * are read here where they stand (docs/design-language.md, "The book"); this
+ * sheet only places it. The only colours written here are content that is not
+ * the design language's: a terminal's ANSI palette, the Editor's syntax and a
+ * stand-in web page (the theme's and the site's), and the do/don't marks.
  */
 
+@import "../../../apps/desktop/node_modules/monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css";
+@import "../../../apps/desktop/node_modules/monaco-editor/esm/vs/base/browser/ui/list/list.css";
+@import "../../../apps/desktop/node_modules/monaco-editor/esm/vs/base/browser/ui/iconLabel/iconlabel.css";
+@import "../../../apps/desktop/node_modules/monaco-editor/esm/vs/editor/contrib/suggest/browser/media/suggest.css";
+@import "../../../apps/desktop/src/shell/styles/tokens.css";
+@import "../../../apps/desktop/src/shell/styles/macos.css";
+@import "../../../apps/desktop/src/shell/styles/shell.css";
+@import "../../../apps/desktop/src/shell/styles/overControl.css";
+@import "../../../apps/desktop/src/shell/styles/toast.css";
+@import "../../../apps/desktop/src/shell/pane/panePage.css";
+@import "../../../apps/desktop/src/shell/components/tabStrip/tabStrip.css";
+@import "../../../apps/desktop/src/shell/statusBar/statusBar.css";
+@import "../../../apps/desktop/src/shell/pageHost/pageHost.css";
+@import "../../../apps/desktop/src/shell/tooltip/tooltipPage.css";
+@import "../../../apps/desktop/src/shell/sidebar/sidebarPage.css";
+@import "../../../apps/desktop/src/shell/agents/agentsPage.css";
+@import "../../../apps/desktop/src/shell/agents/orchestrator.css";
+@import "../../../apps/desktop/src/shell/agents/smartButtons.css";
+@import "../../../apps/desktop/src/shell/conversation/conversation.css";
+@import "../../../apps/desktop/src/shell/picker/picker.css";
+@import "../../../apps/desktop/src/editor/page/editor.css";
+@import "../../../apps/desktop/src/settings/settings.css";
+@import "../../../apps/desktop/src/shell/window/document.css";
+@import "../../../apps/desktop/src/shell/pageDrops/pageDrops.css";
+
+/* The appearance is the theme's; the book's toggle sets it the same way. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
 :root {
+  /* The Editor's font is the person's setting; here it is the code role's. */
+  --devhub-editor-font: var(--font-mono);
   --t-green: light-dark(#116329, #7ee787);
   --t-red: light-dark(#cf222e, #ff7b72);
   --t-yellow: light-dark(#9a6700, #e5ba7d);
@@ -90,12 +126,19 @@
 
 /* ------------------------------------------------------------ the page */
 
-* {
-  box-sizing: border-box;
-}
-
-html {
+/* The app's window does not scroll and its text is not selected; a page of
+   the book does, and its is. */
+html,
+body {
+  width: auto;
+  height: auto;
+  overflow: visible;
   background: var(--surface);
+}
+body > *,
+main,
+main :not(.shown, .shown *) {
+  user-select: text;
 }
 
 body {
@@ -185,15 +228,15 @@ body {
   color: var(--primary);
 }
 
-main {
+body > main {
   max-width: 1040px;
   padding: 48px 48px 0;
 }
-main.wide {
+body > main.wide {
   max-width: none;
 }
 
-h1 {
+main > h1 {
   margin: 0 0 8px;
   font-size: 28px;
   font-weight: 600;
@@ -226,7 +269,7 @@ main > ol {
   max-width: 720px;
   margin: 0 0 16px;
 }
-main li {
+main li:not(.stage *, .window-frame *, .book-window *) {
   margin-bottom: 6px;
 }
 main > p code,
@@ -243,7 +286,7 @@ figcaption code {
   font-size: 12px;
   white-space: nowrap;
 }
-main a {
+main a:not(.stage *, .window-frame *, .book-window *) {
   color: var(--accent);
 }
 
@@ -566,7 +609,7 @@ main a {
     position: static;
     width: auto;
   }
-  main {
+  body > main {
     padding: 24px 16px 0;
   }
   .grid[data-cols],
@@ -618,7 +661,7 @@ body[data-full] {
   width: 180px;
   margin: 0 0 0 auto;
 }
-body[data-full] main {
+body[data-full] > main {
   max-width: none;
   padding: 32px 40px 0;
 }
@@ -660,20 +703,8 @@ body[data-full] main {
   border-radius: 8px;
   background: var(--chrome);
 }
-.onstage .dh-row {
+.onstage > .mac-list-row {
   width: 132px;
-}
-.onstage .dh-tab {
-  min-width: 0;
-}
-
-/* A "don't": the lines the language removes, drawn back in. */
-.dont-lines .dh-strip {
-  box-shadow: inset 0 -1px 0 var(--line);
-}
-.dont-lines .dh-tab {
-  border-right: 1px solid var(--line);
-  border-radius: 0;
 }
 
 /* A figure that is a piece of the window is cut square, as the window is. */
@@ -682,10 +713,411 @@ body[data-full] main {
   box-shadow: 0 0 0 1px var(--line);
 }
 
-main kbd {
+main kbd:not(.mac-keycap) {
   padding: 0 4px;
   border: 1px solid var(--line);
   border-radius: 4px;
   font: inherit;
   font-size: 12px;
+}
+
+/* ------------------------------------------- what a figure stands in */
+
+/* What the app's parts read from the page they are on in the app. */
+.shown {
+  --ground: var(--surface);
+}
+.shown,
+.book-window {
+  color: var(--primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  line-height: var(--line-height-ui);
+  text-align: left;
+}
+/* A part the app puts over its window stands in the figure. */
+.stage,
+.shown {
+  transform: translate(0);
+}
+.stage .toast {
+  width: var(--notice-width);
+  max-width: 100%;
+  animation: none;
+}
+.stage .toast[data-quiet] {
+  width: fit-content;
+}
+:is(.stage, .book-over) .picker {
+  width: 100%;
+  max-width: var(--picker-width);
+}
+.stage .picker.notice-history {
+  width: var(--notice-width);
+}
+/* The lock's answer to a refused key, at the height of its motion. */
+.stage .devhub-tab-lock[data-refused],
+.stage .devhub-tab-lock[data-refused] svg {
+  animation-delay: calc(var(--motion-fast) * -1.5);
+  animation-play-state: paused;
+}
+/* One tab, out of its strip. */
+.devhub-tabs.book-one {
+  width: fit-content;
+  height: auto;
+  padding: 0;
+  overflow: visible;
+}
+.stage .tooltip-box {
+  position: static;
+}
+.book-missing {
+  color: var(--dont);
+}
+/* The page the slot of a browser's page leaves room for. */
+.pane-page > :has(+ .page-mock) {
+  flex: none;
+  height: auto;
+}
+.pane-page > :has(+ .page-mock) .browser-page-slot {
+  display: none;
+}
+.book-framed {
+  display: flex;
+  flex-direction: row;
+  flex: none;
+  width: auto;
+  height: 100%;
+}
+
+.book-framed:not(:has(> .sidebar)) {
+  width: 100%;
+  height: auto;
+}
+.book-framed > :not(.sidebar) {
+  flex: 1;
+}
+
+/* A window, and what no part of the app's is asked to draw: its columns. */
+.book-window {
+  position: relative;
+  /* What the app fixes to its window is in this one. */
+  contain: layout;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--chrome);
+}
+.book-lights {
+  position: absolute;
+  top: 0;
+  left: var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--titlebar-height);
+}
+.book-lights i {
+  width: var(--space-3);
+  height: var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--line-strong);
+}
+.book-columns {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.book-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.book-body {
+  isolation: isolate;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 var(--inset) var(--inset);
+}
+.shown .status-bar,
+.book-main > .status-bar {
+  position: relative;
+  flex: none;
+  width: 100%;
+  height: var(--statusline-height);
+}
+
+/* The panes the app places by their boxes (`treePlaces`). */
+.book-split {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+.book-split[data-axis="column"] {
+  flex-direction: column;
+}
+.book-pane {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+.book-pane > :is(.region, .pane-edge, .pane-dim, .pane-placeholder) {
+  inset: 0;
+  width: auto;
+  height: auto;
+}
+.book-seam.pane-border {
+  position: relative;
+  flex: none;
+  width: var(--inset);
+  height: auto;
+}
+.book-seam.pane-border[data-axis="column"] {
+  width: auto;
+  height: var(--inset);
+}
+.book-corner > .pane-handle {
+  top: var(--space-1);
+  right: var(--space-1);
+}
+/* A frame of the way between a handle at rest and one asked for. */
+.book-corner[data-at="mid"] > .pane-handle {
+  opacity: 0.6;
+}
+.book-pane > .drop-mark {
+  position: absolute;
+  inset: 0;
+}
+.book-pane > .drop-mark[data-at="left"] {
+  right: 50%;
+}
+.book-pane > .drop-mark[data-at="right"] {
+  left: 50%;
+}
+.book-pane > .drop-mark[data-at="top"] {
+  bottom: 50%;
+}
+.book-pane > .drop-mark[data-at="bottom"] {
+  top: 50%;
+}
+.book-ghost.drag-words {
+  position: absolute;
+  top: 50%;
+  left: var(--space-4);
+  z-index: 4;
+}
+
+/* Over a window: a picker where the app opens it. */
+.book-over {
+  position: absolute;
+  top: calc(var(--titlebar-height) + var(--space-2));
+  right: 0;
+  left: 0;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+}
+
+/* What a program and a buffer show: the terminal's and the Editor's text. */
+.book-term {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: var(--inset);
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--text-body);
+  line-height: 18px;
+  white-space: pre;
+}
+.book-caret {
+  display: inline-block;
+  width: 1ch;
+  height: 1.25em;
+  background: var(--primary);
+  vertical-align: text-bottom;
+}
+.book-pane:not([data-keys]) .book-caret[data-auto] {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--secondary);
+}
+.book-path {
+  display: flex;
+  flex: none !important;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--row-height);
+  padding: 0 var(--gutter);
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+.book-path b {
+  color: var(--primary);
+  font-weight: var(--weight-regular);
+}
+.book-code {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-1) 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--text-body);
+  line-height: var(--leading);
+  white-space: pre;
+}
+.book-code > div {
+  display: flex;
+}
+.book-code > div > i {
+  flex: none;
+  width: calc(var(--gutter) + 3ch + var(--space-4));
+  padding-right: var(--space-4);
+  color: var(--tertiary);
+  font-style: normal;
+  text-align: right;
+}
+.book-code > div[data-current] {
+  background: var(--wash);
+}
+.book-code > div[data-current] > i {
+  color: var(--primary);
+}
+:is(.book-path, .book-diagnostic) svg {
+  flex: none;
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+.book-diagnostic {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--leading-tight);
+  margin: 2px 0 0 var(--space-8);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-small);
+  background: var(--severity-error-wash);
+  color: var(--severity-error);
+  font-family: var(--font-ui);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+/* Monaco's completion menu and its details, side by side at the caret. */
+.book-completion .monaco-editor {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+.book-completion :is(.suggest-widget, .suggest-details) {
+  position: static;
+  width: 320px;
+}
+.book-completion .suggest-details {
+  width: 360px;
+}
+.book-completion .monaco-list-row {
+  position: relative;
+  height: var(--row-height);
+}
+/* Monaco paints the row in hand by a rule it writes when it runs. */
+.book-completion .monaco-list-row.focused {
+  background: var(--vscode-editorSuggestWidget-selectedBackground);
+}
+
+/* A dialog without its scrim's window: as wide as its place. */
+.book-dialog {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+.book-dialog > .mac-dialog {
+  margin-top: 0;
+}
+.book-dialog[data-narrow] > .mac-dialog {
+  width: 280px;
+}
+.book-settings {
+  position: relative;
+  width: 100%;
+  height: 640px;
+  overflow: hidden;
+}
+
+/* The completion menu at the command line's caret, over its list. */
+.book-completing {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  padding-bottom: calc(2 * var(--space-8));
+}
+.book-completing > .book-completion {
+  position: absolute;
+  z-index: 1;
+  top: var(--row-height-double);
+  left: calc(var(--gutter) + 10ch);
+}
+
+/* What the language removes, drawn back in on the app's own parts. */
+[data-wrong="ruled"] .devhub-tab {
+  border-right: 1px solid var(--line-strong);
+  border-radius: 0;
+}
+[data-wrong="ruled"] .devhub-tabs,
+[data-wrong="ruled-off"] {
+  border-bottom: 1px solid var(--line-strong);
+}
+[data-wrong="ruled"] .devhub-tab[data-active="true"] {
+  border-bottom: 2px solid var(--accent);
+  background: none;
+}
+[data-wrong="joined"] .devhub-tab {
+  border: 1px solid var(--line-strong);
+  border-bottom: 0;
+  border-radius: var(--radius-medium) var(--radius-medium) 0 0;
+}
+[data-wrong="boxes"] {
+  padding: 0;
+}
+[data-wrong="boxes"] :is(.region, .pane-edge) {
+  border-radius: 0;
+}
+[data-wrong="boxes"] .book-seam {
+  width: 1px;
+  background: var(--line-strong);
+}
+[data-wrong="ringed"] .book-pane:first-child .pane-edge {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+[data-wrong="ringed"] .book-pane:last-of-type {
+  opacity: 0.45;
+}
+[data-wrong="blank"] .book-pane:last-of-type .pane-page {
+  background: var(--sunken);
+}
+[data-wrong="line-in-pane"] {
+  border-top: 1px solid var(--line-soft);
+}
+[data-wrong="grounds"] .picker {
+  border: 1px solid var(--line-strong);
+  background: var(--chrome);
+}
+[data-wrong="loud"] .toast {
+  border: 1px solid var(--severity-error);
+  background: var(--severity-error-wash);
+}
+[data-wrong="connector"] .sidebar-section-heading h2 {
+  visibility: hidden;
+}
+[data-wrong="connector"] [role="group"] {
+  margin-left: 19px;
+  border-left: 1px solid var(--line-strong);
 }

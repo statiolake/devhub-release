@@ -7,6 +7,7 @@
  */
 
 import type { PageId } from "../../model/pageId.js";
+import type { GridSize } from "../../model/geometry.js";
 import { aPageId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -24,12 +25,7 @@ import type { ControlToPage } from "../../ipc/terminalControl.js";
 import { AttachmentManager } from "../terminal/attachments.js";
 import { CancellationToken, pageTarget } from "../terminal/ports.js";
 import type { PtyLaunch } from "../terminal/pty.js";
-import type {
-	PtyEvent,
-	PtyInput,
-	PtySize,
-	PtySnapshot,
-} from "../pty/ptyServer.js";
+import type { PtyEvent, PtyInput, PtySnapshot } from "../pty/ptyServer.js";
 import {
 	PtyHostClient,
 	type HostedPage,
@@ -39,6 +35,7 @@ import { PtyHost, type HostPort, type HostStream } from "./host.js";
 import type { FromPtyHost, PtyHostToPage, ToPtyHost } from "./protocol.js";
 import { LibGhosttyVt } from "./vt/libghosttyVt.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import { fakesOf } from "../../model/fake.testKit.js";
 
 const WASM = fileURLToPath(
 	new URL("../../../vendor/libghostty-vt/ghostty-vt.wasm", import.meta.url),
@@ -51,7 +48,7 @@ beforeAll(async () => {
 /** A machine's stream, in memory: its launch, its watches, and its end. */
 class FakeStream implements HostStream {
 	readonly typed: { id: string; input: PtyInput }[] = [];
-	readonly sized: { id: string; size: PtySize }[] = [];
+	readonly sized: { id: string; size: GridSize }[] = [];
 	readonly watched: string[] = [];
 	stopped = false;
 	readonly started = Promise.resolve();
@@ -93,7 +90,7 @@ class FakeStream implements HostStream {
 		this.typed.push({ id, input });
 		return Promise.resolve();
 	}
-	resize(id: string, size: PtySize): Promise<void> {
+	resize(id: string, size: GridSize): Promise<void> {
 		this.sized.push({ id, size });
 		return Promise.resolve();
 	}
@@ -108,7 +105,7 @@ class FakeStream implements HostStream {
 	/** A PTY's program ended. */
 	exited(id: PageId): void {
 		for (const on of this.#watches.get(id) ?? [])
-			on({ kind: "exited", id, exit: {} });
+			on({ kind: "exited", id, exit: { code: null, signal: null } });
 	}
 }
 
@@ -116,19 +113,23 @@ class FakeStream implements HostStream {
 class FakePort implements HostPort {
 	peer: FakePort | undefined;
 	closed = false;
-	readonly #message: ((event: { data: unknown }) => void)[] = [];
-	readonly #close: (() => void)[] = [];
+	private readonly hearing: ((event: { data: unknown }) => void)[] = [];
+	private readonly closing: (() => void)[] = [];
 	postMessage(message: unknown): void {
 		const peer = this.peer;
 		if (this.closed || peer === undefined || peer.closed) return;
 		setTimeout(() => {
 			if (peer.closed) return;
-			for (const listener of peer.#message) listener({ data: message });
+			for (const listener of peer.hearing) listener({ data: message });
 		}, 0);
 	}
-	on(event: "message" | "close", listener: never): void {
-		if (event === "message") this.#message.push(listener);
-		else this.#close.push(listener);
+	on(
+		...[event, listener]:
+			| ["message", (event: { data: unknown }) => void]
+			| ["close", () => void]
+	): void {
+		if (event === "message") this.hearing.push(listener);
+		else this.closing.push(listener);
 	}
 	start(): void {}
 	close(): void {
@@ -137,17 +138,19 @@ class FakePort implements HostPort {
 		const peer = this.peer;
 		if (peer !== undefined && !peer.closed) {
 			peer.closed = true;
-			for (const listener of peer.#close) listener();
+			for (const listener of peer.closing) listener();
 		}
 	}
 }
 
-function channel(): { port1: FakePort; port2: FakePort } {
+const PORTS = fakesOf<Electron.MessagePortMain, FakePort>("MessagePortMain");
+
+function channel() {
 	const port1 = new FakePort();
 	const port2 = new FakePort();
 	port1.peer = port2;
 	port2.peer = port1;
-	return { port1, port2 };
+	return { port1: PORTS.as(port1), port2: PORTS.as(port2) };
 }
 
 const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -164,12 +167,17 @@ class FakePage implements HostedPage {
 	isDestroyed() {
 		return this.destroyed;
 	}
-	postMessage(channelName: string, message: unknown, transfer: never[]) {
+	postMessage(
+		channelName: string,
+		message: unknown,
+		transfer: Electron.MessagePortMain[] = [],
+	) {
 		expect(channelName).toBe(TERMINAL_PORT_CHANNEL);
-		const port = transfer[0] as unknown as FakePort;
+		const port = PORTS.of(transfer[0]!);
 		const { generation } = message as { generation: number };
 		this.ports.push({ generation, port });
-		port.on("message", (({ data }: { data: PtyHostToPage }) => {
+		port.on("message", (event) => {
+			const data = event.data as PtyHostToPage;
 			if (data.type === "reply") {
 				this.#replies.get(data.rid)?.(data.result);
 				return;
@@ -177,7 +185,7 @@ class FakePage implements HostedPage {
 			const list = this.news.get(data.channelId) ?? [];
 			list.push(data.message);
 			this.news.set(data.channelId, list);
-		}) as never);
+		});
 	}
 	send(channelName: string, ...args: unknown[]) {
 		this.sent.push([channelName, args[0]]);
@@ -247,9 +255,12 @@ function world() {
 		};
 	};
 	const logs: string[] = [];
+	/** How many hosts there were each time a terminal was said to be drawn. */
+	const drawn: number[] = [];
 	const client = new PtyHostClient({
 		launch,
-		channel: channel as never,
+		channel,
+		drawn: () => drawn.push(hosts.length),
 		log: (line) => logs.push(line),
 	});
 	const endedByItself: string[] = [];
@@ -286,10 +297,12 @@ function world() {
 						plansEnded.push(file);
 					},
 				}),
-				file,
-				args: ["attach-session", "-t", "=devhub-pty"],
-				cwd: "/",
-				environment: {},
+				client: {
+					file,
+					args: ["attach-session", "-t", "=devhub-pty"],
+					cwd: "/",
+					env: {},
+				},
 				size: { cols: 80, rows: 24, pixelWidth: 0, pixelHeight: 0 },
 				route: { page, channelId },
 				pool: `local\u0000devhub-pty:${pty}`,
@@ -309,6 +322,7 @@ function world() {
 		logs,
 		endedByItself,
 		plansEnded,
+		drawn,
 	};
 }
 
@@ -533,6 +547,20 @@ describe("when the pty host ends", () => {
 	});
 });
 
+it("says once that a terminal is drawn, when a page acknowledges a frame", async () => {
+	const w = world();
+	const page = new FakePage(1);
+	const receipt = await w.attach(page);
+	await settle();
+	expect(w.drawn).toEqual([]);
+	const ack = (seq: number) =>
+		page.control({ ...identity(receipt), message: { kind: "ack", seq } });
+	await ack(1);
+	await ack(2);
+	await settle();
+	expect(w.drawn).toEqual([1]);
+});
+
 describe("the pool: one view per PTY, whatever is on screen", () => {
 	it("keeps a view when its page goes, and hands it to the next page with the whole picture", async () => {
 		const w = world();
@@ -552,6 +580,27 @@ describe("the pool: one view per PTY, whatever is on screen", () => {
 		expect(
 			await second.control({
 				...identity(receipt),
+				message: { kind: "ack", seq: 0 },
+			}),
+		).toEqual({ ok: true, value: undefined });
+	});
+
+	it("gives the view to the later of two attaches made while the engine loads", async () => {
+		const w = world();
+		const page = new FakePage(1);
+		const [first, second] = await Promise.allSettled([
+			w.attach(page, "c1"),
+			w.attach(page, "c2"),
+		]);
+		expect(first.status).toBe("rejected");
+		if (second.status !== "fulfilled") throw second.reason;
+		await settle();
+		// One view, and it is the second's: none is left with the first.
+		expect(w.streams[0]!.watched).toEqual(["r0000000a"]);
+		expect(w.hosts[0]!.host.clientCount).toBe(1);
+		expect(
+			await page.control({
+				...identity(second.value),
 				message: { kind: "ack", seq: 0 },
 			}),
 		).toEqual({ ok: true, value: undefined });

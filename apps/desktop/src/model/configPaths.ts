@@ -14,7 +14,7 @@ import { SETTINGS_FILE_NAME, USER_SETTINGS } from "./workspaceSettings.js";
  * `RETIRED_LAYER_FILES`.
  */
 export const RETIRED_CONFIG_FILES: Readonly<Record<string, string>> = {
-  "config.toml": "the one settings file of a DevHub from before settings.toml",
+  "config.toml": `the one settings file of a DevHub from before ${SETTINGS_FILE_NAME}`,
   "settings.local.toml":
     "the per-machine half the settings were once split into",
 };
@@ -56,7 +56,11 @@ export function defaultConfigPaths(
   home: string,
   environment: Readonly<Record<string, string | undefined>> = process.env,
 ): ConfigPaths {
-  const directory = currentProfile(home, environment).configDirectory;
+  return configPathsIn(currentProfile(home, environment).configDirectory);
+}
+
+/** The settings of the profile whose settings directory is `directory`. */
+export function configPathsIn(directory: string): Required<ConfigPaths> {
   return {
     file: join(directory, SETTINGS_FILE_NAME),
     editorSettings: join(directory, USER_SETTINGS),

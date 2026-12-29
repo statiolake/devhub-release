@@ -28,11 +28,14 @@ import type { DirectoryEntry } from "../../model/directoryEntry.js";
 const FILE_AS_IT_WAS = "ファイルは元のままです。";
 
 /**
- * What `ls` says, as a `case` pattern, when a path may well be there and
- * DevHub is not allowed to look. The end of the message: a name with
- * "permission" in it is only a name.
+ * What `ls` says of a path, as a `case` pattern, when nothing is there: no
+ * complaint (a link to nothing), or that there is no such file, which is
+ * `meansAbsent`'s two. Any other word is a machine that could not look (not
+ * allowed to, a disk that fails, a network drive that has gone), where there
+ * may well be something. The end of the message: a name with "no such file" in
+ * it is only a name.
  */
-export const NOT_ALLOWED = `*"ermission denied"|*"peration not permitted"`;
+export const NOTHING_THERE = `""|*"o such file or directory"|*"ot a directory"`;
 
 /**
  * The shell's `real <path>`: where a path that exists really is. A directory
@@ -79,10 +82,10 @@ look() {
 	at=$(stat -Lc %y -- "$1" 2>/dev/null) || at=$(stat -Lf %Fm -- "$1" 2>/dev/null) || at=
 	printf '%s\\n' "$at"
 }
-# Nothing is at $1: or DevHub is not allowed to look, which is a failure.
+# Nothing is at $1: or it could not be looked at, which is a failure.
 absent() {
-	why=$(ls -ld -- "$1" 2>&1 >/dev/null) || :
-	case $why in ${NOT_ALLOWED}) printf '%s\\n' "$why" >&2; exit 1;; esac
+	why=$(ls -ldL -- "$1" 2>&1 >/dev/null) || :
+	case $why in ${NOTHING_THERE}) ;; *) printf '%s\\n' "$why" >&2; exit 1;; esac
 }
 `;
 
@@ -299,7 +302,7 @@ const UNVERSIONED = {
 	kind: "refused",
 	unversioned: true,
 	reason:
-		"このマシンに sha256sum も shasum もないため、ファイルが変わったかどうかを調べられません。どちらかを入れてください",
+		"ファイルのあるマシンに sha256sum も shasum もないため、ファイルが変わったかどうかを調べられません。どちらかを入れてください",
 } as const;
 
 export function fileFound(stdout: Buffer): FileFound {
@@ -310,7 +313,7 @@ export function fileFound(stdout: Buffer): FileFound {
 		case "special":
 			return { kind: what };
 		case "large":
-			return { kind: "large", size: Number(rest) };
+			return { kind: "large", bytes: Number(rest) };
 		case "same":
 			return { kind: "same", version: rest };
 		case "unversioned":

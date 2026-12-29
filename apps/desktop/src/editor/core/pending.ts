@@ -16,13 +16,24 @@ import type { BufferId, Pos } from "./types";
  * words); `cancel` asks the server to stop (`$/cancelRequest`), after which
  * `settled` may still settle and is ignored.
  */
-export interface PendingAnswer<T> {
+export interface PendingAnswer<T> extends WaitedFor {
+  readonly settled: Promise<T>;
+  cancel(): void;
+}
+
+/** What a command waits for. */
+export interface WaitedFor {
   /** Who answers it, for the messages: `rust-analyzer`. */
   readonly server: string;
   /** What is asked, for the messages and the status bar: a feature's words (`定義`). */
   readonly what: string;
-  readonly settled: Promise<T>;
-  cancel(): void;
+  /** It is a pane command sent to the tree. */
+  readonly pane?: true;
+}
+
+/** What `one` is, without its answer. */
+export function waitedFor({ server, what, pane }: WaitedFor): WaitedFor {
+  return { server, what, ...(pane === true ? { pane } : {}) };
 }
 
 /** DevHub's own answer to `what`, asked for once somebody waits for it. */
@@ -63,8 +74,7 @@ export function allPending<T>(
     for (const p of pendings) p.cancel();
   };
   return {
-    server: pendings[0].server,
-    what: pendings[0].what,
+    ...waitedFor(pendings[0]),
     settled: Promise.all(pendings.map((p) => p.settled)).catch(
       (error: unknown) => {
         // The first error is the wait's: the others are not waited for.
@@ -79,7 +89,7 @@ export function allPending<T>(
 /**
  * Where a deferred motion goes (`MotionResult.defer`): `pos` in `file`, in
  * the buffer `buffer`, or, with neither, in the buffer the motion ran in.
- * the `Location` is mapped to it by the motion (its range's start).
+ * A language server's `Location` is mapped to it by the motion (its range's start).
  */
 export interface JumpLocation {
   readonly pos: Pos;

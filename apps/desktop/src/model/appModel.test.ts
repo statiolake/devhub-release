@@ -1,3 +1,4 @@
+import type { NodeText } from "./plan.js";
 import { codeOf } from "./domainError.testKit.js";
 import { taskId, type TaskId } from "./orchestrationIds.js";
 import type { PageId } from "./pageId.js";
@@ -49,6 +50,13 @@ function modelWith(...roots: [ReturnType<typeof workspaceId>, string][]) {
     );
   }
   return model;
+}
+
+function failureOf(model: AppModel) {
+  return model
+    .snapshot()
+    .workspaces.flatMap((workspace) => workspace.agents)
+    .find((agent) => agent.id === AG_A)?.failure;
 }
 
 describe("startup", () => {
@@ -570,6 +578,22 @@ describe("a Workspace opened that another row has already", () => {
     expect(moved.reading).toEqual(reading);
     expect(model.workspace(WS_B)).toBeUndefined();
   });
+
+  it("puts that row under management with a managed Agent it gets", () => {
+    const model = modelWith([WS_A, "/dev/a"]);
+    model.addWorkspace(
+      new Workspace(
+        WS_B,
+        workspaceLocation({ kind: "local", path: "/dev/link" }),
+        { stays: true },
+      ),
+    );
+    addRunningAgent(model, WS_B, AG_B, codex);
+    model.setAgentManaged(AG_B, true);
+    expect(model.workspace(WS_A)?.managed).toBe(false);
+    model.workspaceOpened(WS_B, model.workspace(WS_A)!.location);
+    expect(model.workspace(WS_A)?.managed).toBe(true);
+  });
 });
 
 describe("relocation", () => {
@@ -598,12 +622,7 @@ describe("duplicates", () => {
     const model = modelWith([WS_A, "/dev/a"]);
     expect(
       codeOf(() => {
-        model.addWorkspace(
-          new Workspace(
-            WS_B,
-            workspaceLocation({ kind: "local", path: "/dev/a" }),
-          ),
-        );
+        model.addWorkspace(localWorkspace("/dev/a", WS_B));
       }),
     ).toBe(DomainErrorCode.DuplicateWorkspaceRoot);
   });
@@ -862,13 +881,6 @@ describe("a refusal about one Agent", () => {
     return model;
   }
 
-  function failureOf(model: AppModel) {
-    return model
-      .snapshot()
-      .workspaces.flatMap((workspace) => workspace.agents)
-      .find((agent) => agent.id === AG_A)?.failure;
-  }
-
   it("is carried by the Agent it is about", () => {
     const model = withFailingAgent();
     model.markAgentFailed(AG_A, {
@@ -947,13 +959,6 @@ describe("a failure a reading carries", () => {
     return model;
   }
 
-  function failureOf(model: AppModel) {
-    return model
-      .snapshot()
-      .workspaces.flatMap((workspace) => workspace.agents)
-      .find((agent) => agent.id === AG_A)?.failure;
-  }
-
   it("is shown on the Agent while the rounds keep reading it, without being republished", () => {
     const shown = model();
     shown.reconcileAgents(reading(lost));
@@ -993,12 +998,7 @@ describe("a failure a reading carries", () => {
 describe("arranging the rows", () => {
   function withTwoAgents(): AppModel {
     const model = scratchModel();
-    model.addWorkspace(
-      new Workspace(
-        WS_A,
-        workspaceLocation({ kind: "local", path: "/srv/api" }),
-      ),
-    );
+    model.addWorkspace(localWorkspace("/srv/api", WS_A));
     addRunningAgent(model, WS_A, AG_A, codex);
     addRunningAgent(model, WS_A, AG_B, codex);
     return model;
@@ -1172,7 +1172,7 @@ describe("Back and Forward over the Orchestrator pane", () => {
    * closing one writes the entry on screen — never a visit, so Forward
    * stays.
    */
-  const pop = (ref: string) => ({ kind: "graph", popover: ref }) as const;
+  const pop = (ref: NodeText) => ({ kind: "graph", popover: ref }) as const;
 
   it("brings the popover back with its entry after a link out of it, and keeps Forward", () => {
     const model = orchestratorModel();

@@ -21,11 +21,12 @@
  * for now, not over, and following it again is what recovers.
  */
 
-import { isWhole } from "../../../model/jsonValue.js";
+import type { SpawnArgs } from "../../terminal/cleanSpawn.js";
+import { jsonRecord } from "./sessionReading.js";
+import { isWhole } from "../../../model/wholeNumber.js";
 import { failureWithoutLinks } from "../../../model/withoutLinks.js";
 import { endedWords } from "../../../model/endedWords.js";
 import { machineScript } from "../../runtime/machineScript.js";
-import { Turnstile } from "./turnstile.js";
 import type {
 	ExecLimits,
 	Runtime,
@@ -41,7 +42,11 @@ import {
 	type LinkCommandFailure,
 } from "./hostFailure.js";
 import { Buffer } from "node:buffer";
-import { programSaid, programWhy } from "../../../model/programSaid.js";
+import {
+	programSaid,
+	programWhy,
+	STDERR_KEPT,
+} from "../../../model/programSaid.js";
 import {
 	STREAM_NAME,
 	STREAM_POLL_TENTHS,
@@ -81,19 +86,22 @@ import { OperationDeadline } from "../../terminal/command.js";
 import { REAP_EXIT } from "../../terminal/processTree.js";
 import { type HostOver, overMark, type HostEnding } from "./hostOver.js";
 import { posix } from "node:path";
+import { oneAtATime } from "../../../model/inTurn.js";
 
 /**
  * How long a GUI Agent has sat, as its host's files say (`HostLink.lastActivity`).
  */
 export interface LastActivity {
 	/** Seconds since the journal or the input log last changed. */
-	readonly journalAge: number;
+	readonly journalAgeSeconds: number;
 	/**
 	 * DevHub's own record of when the conversation last became idle
 	 * (`HostLink.markIdle`): at which journal offset, and how many seconds
 	 * ago. Absent when no DevHub left one.
 	 */
-	readonly idle: { readonly offset: number; readonly age: number } | undefined;
+	readonly idle:
+		| { readonly offset: number; readonly ageSeconds: number }
+		| undefined;
 }
 
 /**
@@ -115,9 +123,6 @@ export interface RestartedCli extends AgentSessionCommand {
 	 */
 	readonly freshHost?: true;
 }
-
-/** A program and its arguments: what a host is told to start again. */
-export type HostArgv = Pick<AgentSessionCommand, "file" | "args">;
 
 /** One line of the journal, without its newline. */
 export interface JournalLine {
@@ -172,7 +177,7 @@ const HOST_FILE_BYTES = 256 * 1024 * 1024;
 function limits(what: string, path: string): ExecLimits {
 	return {
 		stdoutBytes: HOST_FILE_BYTES,
-		stderrBytes: 8 * 1024,
+		stderrBytes: STDERR_KEPT,
 		overflow: {
 			kind: "fail",
 			failure: () =>
@@ -254,10 +259,11 @@ export function writtenRecord(
 	return `${String(afterOffset)}@${String(at)} ${line}\n`;
 }
 
-/** What a line of `in.log` says, or undefined for one that says no place in the journal. */
+/** What a line of `in.log` says; undefined for one that is none: with no place in the journal, or cut short. */
 function writtenOf(record: string): SentRecord | undefined {
 	const match = /^(\d+)(?:@(\d+))? /u.exec(record);
-	if (match === null) return undefined;
+	if (match === null || jsonRecord(record.slice(match[0].length)) === undefined)
+		return undefined;
 	return {
 		afterOffset: Number(match[1]),
 		...(match[2] === undefined ? {} : { at: Number(match[2]) }),
@@ -279,7 +285,7 @@ export class HostLink {
 	readonly #writeTimeoutMs: number;
 	readonly #pollTenths: number;
 	/** The writes, one after another: the failure of one is its asker's. */
-	readonly #writes = new Turnstile();
+	readonly #writes = oneAtATime();
 
 	/** The host as a failure names it: its machine and its directory. */
 	get #host(): string {
@@ -344,6 +350,17 @@ export class HostLink {
 		/** Everything before this was delivered as whole lines. */
 		let delivered = fromOffset;
 		let pending: Buffer = Buffer.alloc(0);
+		/** Each line that has come whole, taken out of `pending`. */
+		function* whole(): Generator<JournalLine> {
+			for (;;) {
+				const newline = pending.indexOf(0x0a);
+				if (newline === -1) return;
+				delivered += newline + 1;
+				const line = pending.subarray(0, newline).toString("utf8");
+				pending = pending.subarray(newline + 1);
+				if (line !== "") yield { line, offset: delivered };
+			}
+		}
 		/** The newline before `fromOffset` is still to come (`STREAM_SCRIPT`). */
 		let lead = fromOffset > 0;
 		/** What came in its place was not one: no line ends where DevHub read to. */
@@ -363,14 +380,7 @@ export class HostLink {
 				}
 				pending =
 					pending.byteLength === 0 ? bytes : Buffer.concat([pending, bytes]);
-				for (;;) {
-					const newline = pending.indexOf(0x0a);
-					if (newline === -1) break;
-					delivered += newline + 1;
-					const line = pending.subarray(0, newline).toString("utf8");
-					pending = pending.subarray(newline + 1);
-					if (line !== "") yield { line, offset: delivered };
-				}
+				yield* whole();
 			}
 		} catch (failure: unknown) {
 			throw this.#streamLost(failure, delivered);
@@ -399,22 +409,11 @@ export class HostLink {
 			// The host is over, so the journal is final: whatever `tail` had not
 			// passed on yet is read once, to the end, and the stream is done.
 			const rest = await this.#readFrom(delivered + pending.byteLength);
-			const tail = Buffer.concat([pending, rest]);
-			let start = 0;
-			for (;;) {
-				const newline = tail.indexOf(0x0a, start);
-				if (newline === -1) break;
-				delivered += newline + 1 - start;
-				const line = tail.subarray(start, newline).toString("utf8");
-				if (line !== "") yield { line, offset: delivered };
-				start = newline + 1;
-			}
-			if (start < tail.byteLength) {
-				delivered += tail.byteLength - start;
-				yield {
-					line: tail.subarray(start).toString("utf8"),
-					offset: delivered,
-				};
+			pending = Buffer.concat([pending, rest]);
+			yield* whole();
+			if (pending.byteLength > 0) {
+				delivered += pending.byteLength;
+				yield { line: pending.toString("utf8"), offset: delivered };
 			}
 			return;
 		}
@@ -476,7 +475,7 @@ export class HostLink {
 			);
 		}
 		journalOffset(afterOffset);
-		return this.#writes.run(() => log(writtenRecord(line, afterOffset, at)));
+		return this.#writes(() => log(writtenRecord(line, afterOffset, at)));
 	}
 
 	/**
@@ -491,11 +490,11 @@ export class HostLink {
 	 * many lines long — and goes to the host as `argvWords` frames it. The mark's lines are journal lines, so none of them may
 	 * contain a newline, as a written line may not.
 	 */
-	restart(cli: HostArgv, mark: readonly string[]): Promise<void> {
+	restart(cli: SpawnArgs, mark: readonly string[]): Promise<void> {
 		const lines = markLines(mark);
 		const argv = [cli.file, ...cli.args];
 		const words = argvWords(argv);
-		return this.#writes.run(async () => {
+		return this.#writes(async () => {
 			await this.#input(
 				RESTART_SCRIPT,
 				LINK_COMMAND.restart,
@@ -519,7 +518,7 @@ export class HostLink {
 		mark: readonly string[],
 	): Promise<(typeof REPLACED)[keyof typeof REPLACED]> {
 		const lines = markLines(mark);
-		return this.#writes.run(async () => {
+		return this.#writes(async () => {
 			const said = (
 				await this.#input(
 					REPLACE_SCRIPT,
@@ -644,14 +643,14 @@ export class HostLink {
 		if (!Number.isSafeInteger(journalAge) || rest.length > 0)
 			throw unreadable();
 		if (idle === undefined)
-			return { journalAge: Math.max(0, journalAge), idle: undefined };
+			return { journalAgeSeconds: Math.max(0, journalAge), idle: undefined };
 		const match = /^(\d+) (-?\d+)$/u.exec(idle);
 		if (match === null) throw unreadable();
 		return {
-			journalAge: Math.max(0, journalAge),
+			journalAgeSeconds: Math.max(0, journalAge),
 			idle: {
 				offset: Number(match[1]),
-				age: Math.max(0, Number(match[2])),
+				ageSeconds: Math.max(0, Number(match[2])),
 			},
 		};
 	}
@@ -687,7 +686,12 @@ export class HostLink {
 		);
 	}
 
-	/** Every line DevHub has written to this host, in order, each with the offset it followed. */
+	/**
+	 * Every line DevHub has written to this host, in order, each with the offset
+	 * it followed. One that was cut short as it was written never reached the
+	 * CLI (its write failed, and was said to): read past and logged by its
+	 * number, never by what it holds.
+	 */
 	async sentLog(): Promise<readonly SentRecord[]> {
 		const result = await this.#readOf(
 			SENT_LOG_SCRIPT,
@@ -702,28 +706,20 @@ export class HostLink {
 			},
 		);
 		const text = result.stdout.toString("utf8");
-		if (text.length === 0) return [];
-		if (!text.endsWith("\n")) {
-			throw new HostLinkFailure(
-				"unreadable",
-				`${this.#host} の入力ログが行の途中で終わっています`,
-				undefined,
+		const records: SentRecord[] = [];
+		const broken: number[] = [];
+		text.split("\n").forEach((entry, index) => {
+			if (entry === "") return;
+			const written = writtenOf(entry);
+			if (written === undefined) broken.push(index + 1);
+			else records.push(written);
+		});
+		if (broken.length > 0) {
+			console.warn(
+				`[devhub] ${posix.join(this.#directory, HOST_FILE.sent)}${machineWhere(this.#runtime.names)}: line ${broken.join(", ")} is no line DevHub wrote whole (cut short as it was written); read past`,
 			);
 		}
-		return text
-			.slice(0, -1)
-			.split("\n")
-			.map((entry, index) => {
-				const written = writtenOf(entry);
-				if (written === undefined) {
-					throw new HostLinkFailure(
-						"unreadable",
-						`${this.#host} の入力ログの ${String(index + 1)} 行目にジャーナルの位置がありません`,
-						undefined,
-					);
-				}
-				return written;
-			});
+		return records;
 	}
 
 	/**

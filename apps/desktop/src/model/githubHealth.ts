@@ -1,5 +1,6 @@
 /** How GitHub's polling stands, in the words of the board and `orchestrator status`. */
 
+import type { ProjectSeen } from "./github.js";
 import {
   type GitHubPollOutcome,
   apiLimited,
@@ -12,6 +13,7 @@ import {
   GITHUB_API_NAMES,
   type GitHubFirstReading,
 } from "./githubBudget.js";
+import { grouped } from "./amounts.js";
 
 /** Two rows of the GitHub card that its other rows point at. */
 export const LAST_ERROR_ROW = "最後のエラー";
@@ -23,12 +25,6 @@ export interface FreshnessRound {
   readonly at: number;
   readonly outcome: GitHubPollOutcome;
   readonly problem?: string;
-}
-
-/** A registered Project (`OWNER/NUMBER`), with the title GitHub gave it. */
-export interface ProjectSeen {
-  readonly ref: string;
-  readonly title?: string;
 }
 
 /**
@@ -84,7 +80,7 @@ export interface GitHubStanding {
   /**
    * What went wrong at the last request of the polling (REST's rounds say
    * their own, `restPoll`), each complaint saying where it is
-   * from (`Project acme/7: …`, `pull request details: …`) in GitHub's
+   * from (`Project acme/7: …`, `プルリクエストの詳細: …`) in GitHub's
    * words.
    */
   readonly problem?: string;
@@ -112,7 +108,7 @@ type GitHubHealth = "active" | "idle" | "backing_off";
  */
 export function githubHealth(
   github: Pick<GitHubStanding, "state" | "problem" | "restPoll" | "apis">,
-  now = Date.now(),
+  now: number,
 ): { readonly health: GitHubHealth; readonly reason?: string } {
   if (github.state !== "active") return { health: github.state };
   if (github.problem !== undefined)
@@ -140,7 +136,7 @@ export function githubHealth(
     if (rateLow(rate, now))
       return {
         health: "backing_off",
-        reason: `レート制限の残りがわずか（残り ${String(rate.remaining)}）`,
+        reason: `レート制限の残りがわずか（残り ${grouped(rate.remaining)}）`,
       };
     if (slowdown(rate) > 1)
       return {
@@ -172,10 +168,7 @@ export function notGivenWords(
 export function pollTimes(
   github: Pick<GitHubStanding, "state" | "lastAt" | "lastOutcome" | "nextAt">,
 ): {
-  readonly last?: {
-    readonly at: number;
-    readonly outcome: GitHubPollOutcome;
-  };
+  readonly last?: Omit<FreshnessRound, "problem">;
   /** A time, or `"right after this one"`. */
   readonly next?: number | "right after this one";
 } {

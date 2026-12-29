@@ -4,36 +4,40 @@
  * question about a secret.
  */
 
+import { QUESTION_TAG } from "../../model/orchestratorEvents.js";
+import { HAND_BACK_LABEL } from "../../model/noticeWords.js";
+import { isQuestion } from "../secrets/credentials.js";
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { optionLine } from "../../model/optionLine.js";
 import { seeItsRequests } from "../../model/ruleCards.js";
 import { quoted } from "../../model/markdownQuote.js";
-import { denialWithWords } from "../../model/requestChoices.js";
+import {
+	denialWithWords,
+	PERMISSION_ASKED,
+} from "../../model/requestChoices.js";
 import { choiceAnswered } from "../../model/escalationRules.js";
 import { shortId } from "../../model/idNames.js";
-import { type TaskStates } from "./taskStates.js";
+import type { TaskStates } from "./taskStates.js";
 import { requestsDue } from "../../model/taskMoment.js";
 import {
 	taskMark,
 	type EscalationId,
 	type TitledTask,
+	taskTyped,
 } from "../../model/orchestrationIds.js";
 import type { AgentId } from "../../model/ids.js";
 import { troubleRef, escalationRef } from "../../model/raised.js";
-import type { CredentialQuestion } from "../secrets/credentials.js";
 import type { Agent } from "../../model/agent.js";
 import type { KindReadings } from "./conditions.js";
 import { agentsTaken } from "../../model/taskPresence.js";
 import {
-	browserHandoverMarks,
-	credentialQuestionMarks,
-	permissionMarks,
-	questionMarks,
-	readBrowserHandoverMarks,
 	type Condition,
 	agentCondition,
 	taskCondition,
-	questionCondition,
 	credentialQuestionOf,
+	marksText,
+	sameAsk,
+	type AskOf,
 } from "../../model/condition.js";
 import { failureText, reasonOf } from "../../model/failure.js";
 import type { RequestChoice, RequestId } from "../../model/conversation.js";
@@ -49,18 +53,18 @@ import {
 } from "../../model/escalationKinds.js";
 import { type Escalation, standsFor } from "../../model/escalations.js";
 import type { Task } from "../../model/tasks.js";
-import { conditionOf } from "../../model/row.js";
-import { parseSubject } from "../../model/subject.js";
+import { conditionOf, type Row } from "../../model/row.js";
 import { overridingTrouble } from "../../model/forMaster.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
 import {
 	fenced,
 	type QuestionAsk,
 	askHeading,
+	questionHeading,
 } from "../../model/conversationReadings.js";
 import type { TaskStore } from "./taskStore.js";
 import { EventDispatcher } from "./eventDispatcher.js";
-import { QUESTION_EVENT } from "./events.js";
+import { type EventAgent, QUESTION_EVENT } from "./events.js";
 import { injected } from "../../model/injectedTexts.js";
 import { bothRead } from "../../model/refusal.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
@@ -74,7 +78,7 @@ const OPEN_CARD_LABEL = "カードを開く";
 
 const OPEN_BROWSER_LABEL = "ブラウザを開く";
 
-export interface CliAsksPorts {
+export interface CliAsksPorts extends Pick<OrchestratorLoop, "observe"> {
 	readonly states: TaskStates;
 	/** What the service was handed. */
 	readonly host: Pick<
@@ -105,13 +109,16 @@ export interface CliAsksPorts {
 	readonly ledger: Ledger;
 	readonly telling: TaskTelling;
 	readonly events: EventDispatcher;
-	readonly observe: () => void;
+}
+
+/** A member, and the question it asks through its CLI. */
+interface AskOfMember {
+	readonly agent: Agent;
+	readonly ask: QuestionAsk;
 }
 
 /** The person's button on a permission prompt's escalation, as its CLI takes it (`CliAsks.pressedChoice`). */
-export interface PressedChoice {
-	readonly agentId: AgentId;
-	readonly request: RequestId;
+export interface PressedChoice extends AskOf {
 	readonly choice: RequestChoice;
 }
 
@@ -134,9 +141,7 @@ export class CliAsks {
 		permission: {
 			sessions: true,
 			reads: (condition, agents) =>
-				this.#memberAsks(condition, agents, promptMarks, (id) =>
-					permissionMarks(id, ""),
-				),
+				this.#memberAsks(condition, agents, (one) => one.permission),
 			raise: (agents) => {
 				this.#raisePrompts(agents);
 			},
@@ -146,22 +151,19 @@ export class CliAsks {
 		question: {
 			sessions: true,
 			reads: (condition, agents) =>
-				this.#memberAsks(condition, agents, askedMarks, (id) =>
-					questionMarks(id, ""),
-				),
+				this.#memberAsks(condition, agents, (one) => one.question),
 		},
 		question_untasked: {
 			sessions: true,
-			reads: ({ subject, marks }, agents) => {
-				const about = parseSubject(subject);
+			reads: ({ subject: about, marks }, agents) => {
 				const agent =
-					about?.kind === "agent"
+					about.kind === "agent"
 						? agents.find((one) => one.id === about.id)
 						: undefined;
 				return (
 					agent !== undefined &&
 					(agent.notRead || agent.question?.request === marks) &&
-					this.ports.store.taskOfAgent(agent.id, agents) === undefined
+					this.#nobodys(agent, agents)
 				);
 			},
 			raise: (agents) => {
@@ -173,7 +175,11 @@ export class CliAsks {
 		browser_handover: {
 			sessions: true,
 			reads: ({ marks }, agents) =>
-				agents.some((one) => this.#handoverMarks(one) === marks),
+				agents.some(
+					(one) =>
+						one.id === marks.agentId &&
+						this.ports.host.browserAsk(one.id)?.since === marks.since,
+				),
 			raise: (agents) => {
 				this.#raiseHandovers(agents);
 			},
@@ -184,7 +190,7 @@ export class CliAsks {
 				agents.some((one) =>
 					this.ports.host
 						.credentialQuestions(one.id)
-						.some((asked) => secretMarks(one, asked) === marks),
+						.some((asked) => isQuestion(asked, marks)),
 				),
 			raise: (agents) => {
 				this.#raiseSecrets(agents);
@@ -193,33 +199,26 @@ export class CliAsks {
 	};
 
 	/** The marks of the browser ask `agent` waits in; undefined: none. */
-	#handoverMarks(agent: Agent): string | undefined {
-		const ask = this.ports.host.browserAsk(agent.id);
-		return ask === undefined
-			? undefined
-			: browserHandoverMarks(agent.id, ask.since);
-	}
 
 	/**
 	 * Whether a member of `condition`'s task asks what its marks say
 	 * (`asked`): one whose conversation is not read asks on what it asked,
-	 * while it is open (`any`: the marks of whatever it asks begin so). An
-	 * agent gone is a request gone.
+	 * while it is open. An agent gone is a request gone.
 	 */
 	#memberAsks(
-		condition: Condition,
+		condition: Condition<"permission" | "question">,
 		agents: readonly Agent[],
-		asked: (agent: Agent) => string | undefined,
-		any: (agentId: AgentId) => string,
+		asked: (agent: Agent) => { readonly request: RequestId } | undefined,
 	): boolean {
 		const { store } = this.ports;
+		const { agentId, request } = condition.marks;
 		const task = store.openTaskOf(condition);
 		return (
 			task !== undefined &&
-			agentsTaken(task, store.tasks(), agents).some((one) =>
-				one.notRead
-					? condition.marks.startsWith(any(one.id))
-					: asked(one) === condition.marks,
+			agentsTaken(task, store.tasks(), agents).some(
+				(one) =>
+					one.id === agentId &&
+					(one.notRead || asked(one)?.request === request),
 			)
 		);
 	}
@@ -234,7 +233,13 @@ export class CliAsks {
 	 */
 	#raisePrompts(agents: readonly Agent[]): void {
 		const store = this.ports.store;
-		const asked = new Set(agents.map(promptMarks));
+		const asked = new Set(
+			agents.flatMap((one) =>
+				one.permission === undefined
+					? []
+					: [askKey({ agentId: one.id, request: one.permission.request })],
+			),
+		);
 		for (const key of [...this.#passed])
 			if (!asked.has(key)) this.#passed.delete(key);
 		for (const key of [...this.#unpassed.keys()])
@@ -245,9 +250,9 @@ export class CliAsks {
 				ask === undefined ? undefined : store.taskOfAgent(agent.id, agents);
 			if (ask === undefined || task === undefined) continue;
 			const condition = promptCondition(task, agent, ask);
-			const { marks } = condition;
-			if (this.#passed.has(marks)) continue;
-			const unpassed = this.#unpassed.get(marks);
+			const key = askKey(condition.marks);
+			if (this.#passed.has(key)) continue;
+			const unpassed = this.#unpassed.get(key);
 			const deny =
 				denialWithWords(ask.choices) ??
 				ask.choices.find((one) => one.tone === "deny");
@@ -256,7 +261,7 @@ export class CliAsks {
 					taskId: task.id,
 					condition,
 					agentId: agent.id,
-					title: cutTo(`権限の確認: ${agent.name}`, TITLE_LIMIT),
+					title: cutTo(`${PERMISSION_ASKED}: ${agent.name}`, TITLE_LIMIT),
 					markdown: [
 						`**${agent.name}** (${taskMark(task.id)}) が許可を待って止まっています。ボタンで答えてください (会話で直接答えてもよい)。`,
 						...(unpassed === undefined ? [] : [unpassed]),
@@ -318,7 +323,7 @@ export class CliAsks {
 		if (
 			agentId === undefined ||
 			ask === undefined ||
-			permissionMarks(agentId, ask.request) !== condition.marks
+			!sameAsk({ agentId, request: ask.request }, condition.marks)
 		)
 			return undefined;
 		const choice = choiceAnswered(answer, ask.choices);
@@ -335,7 +340,7 @@ export class CliAsks {
 	 */
 	passPrompt(id: EscalationId, pressed: PressedChoice, words: string): void {
 		const { agentId, request, choice } = pressed;
-		const key = permissionMarks(agentId, request);
+		const key = askKey({ agentId, request });
 		this.#unpassed.delete(key);
 		this.#passed.add(key);
 		void this.ports.host
@@ -377,7 +382,7 @@ export class CliAsks {
 		for (const agent of agents) {
 			const ask = agent.openQuestion;
 			if (ask === undefined) continue;
-			const key = questionMarks(agent.id, ask.request);
+			const key = askKey({ agentId: agent.id, request: ask.request });
 			if (
 				this.#undeclinable.has(key) ||
 				!this.ports.directTalk.orchestrated(agent.id) ||
@@ -392,7 +397,7 @@ export class CliAsks {
 					agent.id,
 					ask.request,
 					injected("managed_question", {
-						TASK: task === undefined ? "<タスク>" : String(task.id),
+						TASK: taskTyped(task?.id),
 					}),
 				)
 				.then((open) => {
@@ -427,15 +432,9 @@ export class CliAsks {
 	 * task, and raised as the question it is when no leader settles it.
 	 */
 	#raiseUntasked(agents: readonly Agent[]): void {
-		const store = this.ports.store;
 		for (const agent of agents) {
 			const ask = agent.openQuestion;
-			if (
-				ask === undefined ||
-				store.taskOfAgent(agent.id, agents) !== undefined ||
-				!this.ports.members.managed(agent.id)
-			)
-				continue;
+			if (ask === undefined || !this.#nobodys(agent, agents)) continue;
 			this.ports.telling.raiseDevhub(
 				{
 					condition: agentCondition("question_untasked", agent.id, ask.request),
@@ -457,26 +456,36 @@ export class CliAsks {
 		}
 	}
 
-	/** The question the notice of `marks` names; none, which it was read off this same pass, is said. */
-	#noticed(
-		task: Task,
-		marks: string,
-	): { readonly agent: Agent; readonly ask: QuestionAsk } | undefined {
-		const found = this.#questionOf(task, marks);
+	/** Whether nobody but the person answers `agent`: a managed one on no task. One the person took over is theirs already. */
+	#nobodys(agent: Agent, agents: readonly Agent[]): boolean {
+		return (
+			this.ports.store.taskOfAgent(agent.id, agents) === undefined &&
+			this.ports.members.managed(agent.id)
+		);
+	}
+
+	/** The question notice `due` is of; none, which it was read off this same pass, is said. */
+	#noticed(task: Task, due: Condition<"question">): AskOfMember | undefined {
+		const found = this.#questionOf(task, due.marks);
 		if (found === undefined)
 			this.ports.acts.actFailed(task.id, "question", {
-				message: `メンバーの質問の通知 (${marks}) が、待っている質問を指していない`,
+				message: `メンバーの質問の通知 (${marksText(due)}) が、待っている質問を指していない`,
 				shown: "取り次ぐはずの質問が、メンバーの会話に見つからない",
 			});
 		return found;
 	}
 
 	/**
-	 * Task `task`'s member's question that `marks` name goes to the person,
+	 * Task `task`'s member's question that notice `due` is of goes to the person,
 	 * by DevHub, for the leader does not take it: `why`, and as the log says it.
 	 */
-	toBoard(task: Task, marks: string, why: string, logged: string): void {
-		const found = this.#noticed(task, marks);
+	toBoard(
+		task: Task,
+		due: Condition<"question">,
+		why: string,
+		logged: string,
+	): void {
+		const found = this.#noticed(task, due);
 		if (found === undefined) return;
 		this.raiseQuestion(
 			found.agent,
@@ -485,20 +494,19 @@ export class CliAsks {
 			`${why}: DevHub がマスターに回した`,
 		);
 		this.ports.acts.actWorked(task.id, "question");
-		this.ports.host.log(`[devhub] ${marks}: ${logged}: forwarded to the board`);
+		this.ports.host.log(
+			`[devhub] ${marksText(due)}: ${logged}: forwarded to the board`,
+		);
 	}
 
 	/** The live question a `question` notice's marks name (its rule), on task `task`. */
-	#questionOf(
-		task: Task,
-		marks: string,
-	): { readonly agent: Agent; readonly ask: QuestionAsk } | undefined {
+	#questionOf(task: Task, marks: AskOf): AskOfMember | undefined {
 		const agents = this.ports.host.agents();
 		for (const agent of agents) {
 			const ask = agent.question;
 			if (
 				ask !== undefined &&
-				questionMarks(agent.id, ask.request) === marks &&
+				sameAsk({ agentId: agent.id, request: ask.request }, marks) &&
 				this.ports.members.taskOf(agent.id, agents)?.id === task.id
 			)
 				return { agent, ask };
@@ -513,10 +521,10 @@ export class CliAsks {
 	 */
 	askQuestion(task: Task): void {
 		const due = requestsDue(this.ports.states.momentOf(task)).find(
-			(one) => one.kind === "question",
+			(one): one is Row<"question"> => one.kind === "question",
 		);
 		if (due === undefined) return;
-		const found = this.#noticed(task, due.marks);
+		const found = this.#noticed(task, due);
 		if (found === undefined) return;
 		// No leader to take it — none assigned, or the one listed is gone:
 		// the member would wait on nobody.
@@ -525,7 +533,7 @@ export class CliAsks {
 		if (reach === "gone") {
 			this.toBoard(
 				task,
-				due.marks,
+				due,
 				this.ports.store.orchestratorAgentId === undefined
 					? "リーダーが割り当てられていない"
 					: "リーダーが動いていない (止まった)",
@@ -549,7 +557,7 @@ export class CliAsks {
 			return;
 		}
 		this.ports.acts.actWorked(task.id, "question");
-		this.ports.host.log(`[devhub] ${due.marks}: given to the leader`);
+		this.ports.host.log(`[devhub] ${marksText(due)}: given to the leader`);
 	}
 
 	/**
@@ -576,7 +584,10 @@ export class CliAsks {
 			.slice(0, OPTIONS_MAX);
 		const raised = this.ports.telling.raiseDevhub({
 			taskId: task.id,
-			condition: questionCondition(task.id, agent.id, ask.request),
+			condition: taskCondition("question", task.id, {
+				agentId: agent.id,
+				request: ask.request,
+			}),
 			agentId: agent.id,
 			...(leader ? { origin: "leader" as const } : {}),
 			title: cutTo(`${agent.name} の質問: ${askHeading(ask)}`, TITLE_LIMIT),
@@ -675,18 +686,17 @@ export class CliAsks {
 						: `${ask.title} — ${ask.url}`;
 			this.ports.telling.raiseDevhub({
 				taskId: task.id,
-				condition: taskCondition(
-					"browser_handover",
-					task.id,
-					browserHandoverMarks(agent.id, ask.since),
-				),
+				condition: taskCondition("browser_handover", task.id, {
+					agentId: agent.id,
+					since: ask.since,
+				}),
 				agentId: agent.id,
 				title: cutTo(
 					`ブラウザの操作依頼: ${taskMark(task.id)} のメンバー ${agent.name}`,
 					TITLE_LIMIT,
 				),
 				markdown: [
-					`**${agent.name}** (${taskMark(task.id)}) がブラウザの操作を頼んでいます。「${OPEN_BROWSER_LABEL}」で操作し、**Hand back** (\`Cmd+Q Cmd+T\`) で返してください。`,
+					`**${agent.name}** (${taskMark(task.id)}) がブラウザの操作を頼んでいます。「${OPEN_BROWSER_LABEL}」で操作し、終わったら「${HAND_BACK_LABEL}」を押してください。`,
 					`- ページ: ${page}`,
 					quoted(ask.text),
 				].join("\n"),
@@ -704,13 +714,9 @@ export class CliAsks {
 	 * (handed back meanwhile) is left as it is.
 	 */
 	declineHandover(escalation: Escalation): void {
-		if (escalation.kind !== "browser_handover") return;
-		const answer = escalation.answer;
-		const marks =
-			escalation.condition === undefined
-				? undefined
-				: readBrowserHandoverMarks(escalation.condition.marks);
-		if (answer === undefined || marks === undefined) return;
+		const { answer, condition } = escalation;
+		if (answer === undefined || condition?.kind !== "browser_handover") return;
+		const { marks } = condition;
 		const text = answer.markdown.trim();
 		const words = text === (answer.option ?? BROWSER_DECLINE) ? "" : text;
 		const declined = this.ports.host.declineBrowserAsk(
@@ -740,11 +746,11 @@ export class CliAsks {
 				const link = formatDevhubLink({ kind: "agent", agent: agent.id });
 				this.ports.telling.raiseDevhub({
 					taskId: task.id,
-					condition: taskCondition(
-						"credential_question",
-						task.id,
-						secretMarks(agent, asked),
-					),
+					condition: taskCondition("credential_question", task.id, {
+						agentId: agent.id,
+						question: asked.id,
+						since: asked.since,
+					}),
 					agentId: agent.id,
 					title: cutTo(
 						`シークレットの確認: ${taskMark(task.id)} のメンバー ${agent.name}`,
@@ -778,40 +784,18 @@ export class CliAsks {
 	}
 }
 
-/** The marks of what `agent`'s CLI asks a permission for; undefined: it asks for none. */
-function promptMarks(agent: Agent): string | undefined {
-	const ask = agent.permission;
-	return ask === undefined ? undefined : permissionMarks(agent.id, ask.request);
-}
+/** One key per request of an agent's CLI: two agents' may be numbered alike. */
+const askKey = ({ agentId, request }: AskOf): string => `${agentId} ${request}`;
 
 /** `agent`'s permission prompt `ask`, on task `task`. */
 function promptCondition(
 	task: Task,
 	agent: Agent,
 	ask: { readonly request: RequestId },
-): Condition {
-	return taskCondition(
-		"permission",
-		task.id,
-		permissionMarks(agent.id, ask.request),
-	);
-}
-
-/** The marks of the question `agent` asks through its CLI; undefined: none. */
-function askedMarks(agent: Agent): string | undefined {
-	const ask = agent.question;
-	return ask === undefined ? undefined : questionMarks(agent.id, ask.request);
-}
-
-/** The marks of `asked`, a question about a secret for `agent`. */
-function secretMarks(
-	agent: Agent,
-	asked: Pick<CredentialQuestion, "id" | "since">,
-): string {
-	return credentialQuestionMarks({
+): Condition<"permission"> {
+	return taskCondition("permission", task.id, {
 		agentId: agent.id,
-		question: asked.id,
-		since: asked.since,
+		request: ask.request,
 	});
 }
 
@@ -821,7 +805,7 @@ function questionWords(ask: QuestionAsk): string {
 	return ask.questions
 		.map((one) =>
 			[
-				`**${one.header}** ${one.text}${one.multiSelect ? " (複数選べる)" : ""}${one.allowsOther ? " (自由記述も可)" : ""}`,
+				`**${questionHeading(one)}** ${one.text}${one.multiSelect ? " (複数選べる)" : ""}${one.allowsOther ? " (自由記述も可)" : ""}`,
 				...one.options.map((option) => {
 					n += 1;
 					return optionLine(n, option);
@@ -833,12 +817,12 @@ function questionWords(ask: QuestionAsk): string {
 
 /** The line to the leader: the question, and how to answer or forward it. */
 export function memberQuestionMessage(
-	agent: { readonly id: AgentId; readonly name: string },
+	agent: EventAgent,
 	task: TitledTask,
 	ask: QuestionAsk,
 ): string {
 	return [
-		`[member.question] ${taskMark(task.id)} のメンバー ${agent.name} の質問に答えてください: devhub --tell agent answer ${agent.id} ${ask.request} --option <番号>…`,
+		`[${QUESTION_TAG}] ${taskMark(task.id)} のメンバー ${agent.name} の質問に答えてください: devhub --tell agent answer ${agent.id} ${ask.request} --option <番号>…`,
 		questionWords(ask),
 	].join("\n\n");
 }

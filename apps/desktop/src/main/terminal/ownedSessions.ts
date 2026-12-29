@@ -8,9 +8,13 @@
  * immediately before it runs, and reads the result back afterwards.
  */
 
-import type { PtyId } from "../../model/ptyId.js";
+import { isTerminal } from "../pty/ptyServer.js";
 import { isDeepStrictEqual } from "node:util";
-import { PTY_SESSION } from "../pty/tmux/names.js";
+import {
+	currentWindowTarget,
+	PTY_SESSION,
+	sessionTarget,
+} from "../pty/tmux/names.js";
 import { refuseEnding, toAdopt } from "./owner.js";
 import {
 	type SocketName,
@@ -19,13 +23,10 @@ import {
 	type MarkedSession,
 	portFailure,
 	type OwnedSessionRecord,
-	type TerminalOwnedSessions,
-	terminalOwnedSessions,
 	type SessionKeeping,
 } from "./ports.js";
 import type { SocketPreflight } from "../../model/socketPreflight.js";
-import type { PtyWindow } from "./ptyWindows.js";
-import { lookAtServer } from "./serverLook.js";
+import { lookAtServer, serverRuns } from "./serverLook.js";
 import type { TmuxClient } from "./tmuxClient.js";
 import type { TmuxServer, ServerCalls } from "./tmuxServer.js";
 import {
@@ -34,6 +35,7 @@ import {
 	OWNER_OPTION,
 	type SessionInfo,
 } from "./tmuxSessions.js";
+import type { TmuxTerminalRuntime } from "./tmux.js";
 
 export class OwnedSessions implements SessionKeeping {
 	constructor(
@@ -80,7 +82,7 @@ export class OwnedSessions implements SessionKeeping {
 				if (seen === "wrong") {
 					return terminalPreflight(requestedSocketName, "wrong_marker", 0, 0);
 				}
-				if (seen.serverPid === "") {
+				if (!serverRuns(seen)) {
 					return terminalPreflight(requestedSocketName, "target_absent", 0, 0);
 				}
 				const { sessions } = seen;
@@ -115,23 +117,16 @@ export class OwnedSessions implements SessionKeeping {
 				}),
 				// Each PTY is accounted for as a window: whose it is, and
 				// whether this DevHub's model names it, is the window's.
-				// A Workspace terminal's pane is its session's, which is
-				// accounted for above.
-				...windows.flatMap((window) =>
-					window.kind === "terminal"
-						? []
-						: [
-								{
-									record: {
-										kind: "pty" as const,
-										ptyId: window.id,
-										workspaceId: window.workspaceId,
-										sessionName: PTY_SESSION,
-									},
-									owner: window.owner,
-								},
-							],
-				),
+				...windows.map((window) => ({
+					record: {
+						kind: "pty" as const,
+						ptyId: window.id,
+						terminal: isTerminal(window),
+						workspaceId: window.workspaceId,
+						sessionName: PTY_SESSION,
+					},
+					owner: window.owner,
+				})),
 			];
 		});
 	}
@@ -191,7 +186,7 @@ export class OwnedSessions implements SessionKeeping {
 			await at.must([
 				"set-option",
 				"-t",
-				record.sessionName,
+				currentWindowTarget(record.sessionName),
 				OWNER_OPTION,
 				this.o.owner,
 			]);
@@ -203,51 +198,35 @@ export class OwnedSessions implements SessionKeeping {
 		return this.o.server.beginTransition(cancel);
 	}
 
-	// The two below run *inside* a held transition permit, so they must not
-	// take the gate again. They are the only way to touch a socket that is not
-	// DevHub's own, which is what a socket change is.
-
-	async transitionInspectOwnedSessions(
+	/**
+	 * End what is this DevHub's on `socket`, which a socket change leaves: its
+	 * PTYs, each with all it started, and its sessions from before them.
+	 * Another DevHub's there stays, in the session its PTYs share with these.
+	 * Run inside a held transition permit, so it does not take the gate again.
+	 */
+	async transitionEndOwn(
 		socket: SocketName,
-		cancel: CancellationToken,
-	): Promise<TerminalOwnedSessions> {
-		return this.inspectOwnedSessions(this.o.server.calls(socket, cancel));
-	}
-
-	async transitionCloseOwnedSession(
-		socket: SocketName,
-		session: OwnedSessionRecord,
 		cancel: CancellationToken,
 	): Promise<void> {
-		return this.closeOwnedSession(this.o.server.calls(socket, cancel), session);
-	}
-
-	/**
-	 * The exact marked sessions on a socket.
-	 *
-	 * This is the only operation that turns provider metadata into durable
-	 * cleanup records. Unmarked sessions stay an opaque count and never become
-	 * kill targets.
-	 */
-	private async inspectOwnedSessions(
-		at: ServerCalls,
-	): Promise<TerminalOwnedSessions> {
-		await this.o.server.ensureVersion(at);
-		const { sessions } = await this.o.server.look(at);
-		const owned = sessions.flatMap(
-			(session) => markedRecord(session, this.o.home) ?? [],
-		);
-		return terminalOwnedSessions(
-			owned,
-			Math.max(0, sessions.length - owned.length),
-		);
+		const { server, owner, home, ptys } = this.o;
+		const at = () => server.calls(socket, cancel);
+		await server.ensureVersion(at());
+		const { sessions, windows } = await server.look(at());
+		for (const window of windows)
+			if (window.owner === owner) await ptys.ptyEnd(at(), window.id);
+		for (const session of sessions) {
+			const record = markedRecord(session, home);
+			if (record === undefined || record.kind === "pty-session") continue;
+			if (session.owner === owner)
+				await this.closeOwnedSession(at(), record, owner);
+		}
 	}
 
 	private async closeOwnedSession(
 		at: ServerCalls,
 		expected: OwnedSessionRecord,
-		/** Kill it only when this DevHub made it (the sweep's rule). */
-		owner?: string,
+		/** Killed only when this DevHub made it. */
+		owner: string,
 	): Promise<void> {
 		await this.o.server.ensureVersion(at);
 		// Whose the server is and the session on it are one look, just before
@@ -256,14 +235,9 @@ export class OwnedSessions implements SessionKeeping {
 		// operation.
 		const current = await this.findOwned(at, expected);
 		if (!current) return;
-		if (owner !== undefined)
-			refuseEnding(
-				`tmux session ${expected.sessionName}`,
-				current.owner,
-				owner,
-			);
+		refuseEnding(`tmux session ${expected.sessionName}`, current.owner, owner);
 
-		await at.must(["kill-session", "-t", expected.sessionName]);
+		await at.must(["kill-session", "-t", sessionTarget(expected.sessionName)]);
 		// Confirm the destructive operation's result: completion stays
 		// idempotent across a crash, and a replacement is never mistaken for
 		// the session that was meant to be removed.
@@ -303,9 +277,8 @@ export class OwnedSessions implements SessionKeeping {
 	}
 }
 
-/** What of the PTYs a sweep asks for (`TmuxTerminalRuntime`). */
-interface OwnedPtys {
-	ptyWindowsAll(cancel: CancellationToken): Promise<readonly PtyWindow[]>;
-	ptyKill(id: PtyId, cancel: CancellationToken): Promise<void>;
-	ptyAdoptWindow(id: PtyId, cancel: CancellationToken): Promise<void>;
-}
+/** What of the PTYs a sweep asks for. */
+type OwnedPtys = Pick<
+	TmuxTerminalRuntime,
+	"ptyWindowsAll" | "ptyKill" | "ptyEnd" | "ptyAdoptWindow"
+>;

@@ -27,6 +27,7 @@ export function injectionFailures(
 			: [
 					{
 						key: `inject:${agent.id}`,
+						kind: "inject",
 						summary: `${model.agentLabel(agent.id)} へのメッセージを送信できませんでした。`,
 						detail:
 							"キューに残っています。エージェントの準備ができたら送信します。",

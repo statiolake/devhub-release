@@ -1,10 +1,10 @@
 /**
  * `y` (`:help y`): store the targets, one value per cursor, in `"0` (or the
  * named register), set `'[` `']` to its first and last character, and
- * leave the cursors at the start of what was yanked.
+ * leave the cursors at the start of what was yanked. The operator doubled
+ * (`yy`) leaves them where they are.
  */
 
-import { setChangeMarks } from "../actions/marks";
 import { defineOperator } from "../registry";
 import { targetsValue } from "../targets";
 
@@ -15,7 +15,11 @@ export const yankOperator = defineOperator({
   repeatable: false,
   run(ctx, targets) {
     ctx.registers.yank(ctx.register, targetsValue(ctx.buffer, targets));
-    setChangeMarks(ctx, targets);
-    for (const { cursor, start } of targets) ctx.placeCursor(cursor, start);
+    ctx.markChanged(targets);
+    for (const { cursor, start, doubled } of targets)
+      ctx.placeCursor(
+        cursor,
+        doubled === true ? ctx.cursors.cursors[cursor].head : start,
+      );
   },
 });

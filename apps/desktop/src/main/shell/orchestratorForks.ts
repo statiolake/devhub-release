@@ -11,16 +11,14 @@
 import { transcriptOf } from "./agentConversations.js";
 import { LEADER_WORKSPACE_CLOSED } from "../orchestrator/quickAnswerer.js";
 import { openAgent } from "./openNamed.js";
-import type { SessionContext } from "../orchestrator/sessionContext.js";
 import { type AgentId, type SessionId } from "../../model/ids.js";
 import { rootHere } from "../../model/machineId.js";
-import type { Agent } from "../../model/agent.js";
-import type { UserIntent } from "../../model/intents.js";
 import type { ProfileUsability } from "./profileUsability.js";
-import type { AskedAgent, AskForAgent } from "./askedAgent.js";
+import type { AskedAgents } from "./askedAgent.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { Config } from "../../model/config.js";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
+import type { AgentProfiles } from "./agentProfiles.js";
 import type { AgentWiring } from "./agentWiring.js";
 import type { OrchestratorService } from "../orchestrator/orchestratorService.js";
 import { startOwnSession } from "../orchestrator/ownSessions.js";
@@ -31,18 +29,18 @@ import {
 	type ForkStart,
 } from "../orchestrator/forks.js";
 import { forkActivity, forkTurnOf } from "../orchestrator/forkTurn.js";
-import { deliveryArgs, forksSession } from "../orchestrator/forkSession.js";
+import { deliveryArgs } from "../orchestrator/forkSession.js";
+import { forksClaudeSession } from "../agent/conversation/claude/sessionArgs.js";
 import { isGateCheck } from "../orchestrator/forkDelivery.js";
 import { localRuntime } from "../runtime/registry.js";
 import { claudeSessionPresent } from "../agent/conversation/claude/sessions.js";
-import {
-	PURPOSES,
-	type Purpose,
-	skippedWords,
-} from "../../model/orchestratorPurposes.js";
+import { skippedWords } from "../../model/orchestratorPurposes.js";
 import { withPermissionGrant } from "../../model/orchestratorPermissions.js";
 import { Refusal } from "../../model/refusal.js";
 import type { Transcript } from "../../model/conversation.js";
+import type { Operations } from "./operations.js";
+import type { OwnSessions } from "./ownSessions.js";
+import type { SessionMetaKeeper } from "./sessionMetaKeeper.js";
 
 export interface OrchestratorForksPorts {
 	/** The model as it is when asked. */
@@ -50,26 +48,19 @@ export interface OrchestratorForksPorts {
 	readonly config: () => Config;
 	/** The Agents' conversations and what is queued for them; refused in words while DevHub starts. */
 	readonly agents: () => Pick<AgentWiring, "conversations" | "adapter">;
-	readonly askForAgent: (
-		start: AskForAgent,
-		context: SessionContext | undefined,
-		/** Told its id before it is launched. */
-		asked: (id: AgentId) => void,
-	) => Promise<AskedAgent>;
-	readonly dispatch: (intent: UserIntent) => Promise<unknown>;
-	readonly configuredProfile: (
-		named: string,
-	) => ConfiguredAgentProfile | undefined;
+	readonly askForAgent: AskedAgents["ask"];
+	readonly dispatch: Operations["dispatch"];
+	readonly configuredProfile: AgentProfiles["configured"];
 	readonly profileUsability: Pick<
 		ProfileUsability,
 		"refreshProfileUsability" | "pickPurpose"
 	>;
 	/** The model an Agent's session runs on, when its launch says one. */
-	readonly modelOf: (agent: Agent) => string | undefined;
+	readonly modelOf: SessionMetaKeeper["modelOf"];
 	/** A call holds this session of DevHub's own: it is not reaped. */
-	readonly hold: (agentId: AgentId) => void;
+	readonly hold: OwnSessions["hold"];
 	/** Close a session of DevHub's own; its end is `OrchestratorForks.forget`. */
-	readonly close: (agentId: AgentId) => void;
+	readonly close: OwnSessions["close"];
 }
 
 export class OrchestratorForks {
@@ -185,14 +176,9 @@ export class OrchestratorForks {
 		// orchestrator's own launch, `[orchestrator] model` / `effort`.
 		// Picked now, at this start: a running handler is never moved.
 		let picked: ConfiguredAgentProfile | undefined;
-		if (
-			request.purpose !== undefined &&
-			PURPOSES.includes(request.purpose as Purpose)
-		) {
+		if (request.purpose !== undefined) {
 			await this.#ports.profileUsability.refreshProfileUsability();
-			const pick = this.#ports.profileUsability.pickPurpose(
-				request.purpose as Purpose,
-			);
+			const pick = this.#ports.profileUsability.pickPurpose(request.purpose);
 			if (pick.kind === "exhausted") {
 				throw new PurposesExhausted(
 					`no profile of ${request.purpose} (or its fallbacks) is usable: ${skippedWords(pick.skipped)}`,
@@ -215,10 +201,8 @@ export class OrchestratorForks {
 		const session = gate ? undefined : await this.#session(orchestrator.id);
 		if (
 			session !== undefined &&
-			orchestrator.profile.kind === "claude" &&
 			!(await claudeSessionPresent(
-				localRuntime(),
-				orchestrator.profile,
+				{ runtime: localRuntime(), profile: orchestrator.profile },
 				workspace.root,
 				session,
 			))
@@ -242,9 +226,8 @@ export class OrchestratorForks {
 						picked !== undefined
 							? undefined
 							: this.#ports.config().orchestrator.effort,
-						orchestrator.profile.kind === "codex" ? "codex" : "claude",
 					);
-		if (session !== undefined && !forksSession(args))
+		if (session !== undefined && !forksClaudeSession(args))
 			throw new Refusal(
 				"fork の引数がリーダー自身のセッションを再開してしまいます",
 			);

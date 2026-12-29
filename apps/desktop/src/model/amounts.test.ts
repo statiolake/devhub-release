@@ -7,7 +7,8 @@ describe("a size", () => {
   it.each([
     [0, "0 MB"],
     [12 * 1024 * 1024, "12 MB"],
-    [12.34 * 1024 * 1024, "12.3 MB"],
+    [12.3 * 1024 * 1024 - 1, "12.3 MB"],
+    [10 * 1024 * 1024 + 1, "10.1 MB"],
     [488_000_000, "465.4 MB"],
   ])("%d bytes is %s", (bytes, words) => {
     expect(megabytes(bytes)).toBe(words);

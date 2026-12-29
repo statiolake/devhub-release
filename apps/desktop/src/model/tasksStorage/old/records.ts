@@ -7,15 +7,15 @@
  * nothing else is lost by any of it.
  */
 
+import { entryId } from "../../conversation.js";
+import { conditionJson, conditionFrom } from "../current/condition.js";
+import { DEVHUB_SUBJECT, subjectKey } from "../../subject.js";
+import { isOneOf } from "../../oneOf.js";
+import { AGENT_PROFILE_KINDS } from "../../agentProfile.js";
 import { isRecord, listIn } from "../../record.js";
 import { agentIdWritten } from "../../ids.js";
 import { readRaised } from "../../raised.js";
-import {
-  type Condition,
-  isConditionKind,
-  memberCondition,
-  usageLimitMarks,
-} from "../../condition.js";
+import { memberCondition, marksText } from "../../condition.js";
 import { isNumbered, taskId as numberOfTask } from "../../orchestrationIds.js";
 import {
   type EscalationKind,
@@ -33,17 +33,17 @@ import { eachOf, type Stored } from "./values.js";
  */
 export function todaysForm(value: Stored, said: string[]): Stored {
   const escalations = listIn(value["escalations"]);
-  return withRowsOfTasks(
-    (
-      [
-        ["tasks", (task: Stored) => taskToday(task, escalations)],
-        ["escalations", (one: Stored) => escalationToday(one, said)],
-        [
-          "troubles",
-          (one: Stored) => troubleToday(one, memberIds(value), said),
-        ],
-      ] as const
-    ).reduce((file, [key, today]) => eachOf(file, key, today), value),
+  // The rows of a task's first: they give its usage limit's escalation the
+  // marks its condition is read by.
+  return (
+    [
+      ["tasks", (task: Stored) => taskToday(task, escalations)],
+      ["escalations", (one: Stored) => escalationToday(one, said)],
+      ["troubles", (one: Stored) => troubleToday(one, memberIds(value), said)],
+    ] as const
+  ).reduce(
+    (file, [key, today]) => eachOf(file, key, today),
+    withRowsOfTasks(value),
   );
 }
 
@@ -61,7 +61,7 @@ function withRowsOfTasks(file: Stored): Stored {
     ({ startFailure, usageWait, ...task }) => {
       const id = task["id"];
       if (!isNumbered(id)) return task;
-      const subject = taskSubject(numberOfTask(id));
+      const subject = subjectKey(taskSubject(numberOfTask(id)));
       if (isRecord(startFailure)) {
         const { reason } = withReason(startFailure);
         const { verb, at, count } = startFailure;
@@ -80,18 +80,18 @@ function withRowsOfTasks(file: Stored): Stored {
       if (isRecord(usageWait)) {
         const { cli, entry, since, resetsAt } = usageWait;
         const agentId = agentIdWritten(usageWait["agentId"]);
-        if (agentId === undefined) return task;
-        const marks = usageLimitMarks({
-          agentId,
-          cli: String(cli),
-          entry: String(entry),
+        if (agentId === undefined || !isOneOf(AGENT_PROFILE_KINDS, cli))
+          return task;
+        const marks = marksText({
+          kind: "usage_limit",
+          marks: { agentId, cli, entry: entryId(String(entry)) },
         });
         limits.set(subject, marks);
         rows.push({
           subject,
           kind: "usage_limit",
           marks,
-          text: usageLimitText(String(cli)),
+          text: usageLimitText(cli),
           at: since,
           ...(resetsAt === undefined ? {} : { until: resetsAt }),
         });
@@ -205,16 +205,16 @@ function raisedToday(
 }
 
 /**
- * `one` (`what`) without a condition of a kind DevHub reads no more, said:
+ * `one` (`what`) without a condition DevHub does not read (a kind or marks that are gone), said:
  * no pass would ever read it, so it is a record of what was said, and if it
  * stands, it does until somebody handles it.
  */
 function withReadCondition(one: Stored, what: string, said: string[]): Stored {
   const { condition, ...rest } = one;
-  if (!isRecord(condition) || isConditionKind(String(condition["kind"])))
+  if (condition === undefined || conditionFrom(condition) !== undefined)
     return one;
   said.push(
-    `${what}「${String(one["title"])}」 was kept without its condition, of a kind (${String(condition["kind"])}) this DevHub does not read: ${JSON.stringify(condition)}. DevHub does not see by it any more when what it was about is over.`,
+    `${what}「${String(one["title"])}」 was kept without its condition, which this DevHub does not read: ${JSON.stringify(condition)}. DevHub does not see by it any more when what it was about is over.`,
   );
   return rest;
 }
@@ -327,7 +327,7 @@ function retiredKind(kind: string, step: unknown): EscalationKind | undefined {
  * once: a member's stop, words that could not be checked, a report not
  * checked against the others.
  */
-function keyCondition(key: unknown, taskId: unknown): Condition | undefined {
+function keyCondition(key: unknown, taskId: unknown): Stored | undefined {
   const [, kind, marks] =
     /^(member_stopped|unseen_words|trouble_same) (.+)$/u.exec(
       typeof key === "string" ? key : "",
@@ -336,13 +336,9 @@ function keyCondition(key: unknown, taskId: unknown): Condition | undefined {
   const agentId = agentIdWritten(marks.replace(/^agent=/u, ""));
   return kind === "member_stopped"
     ? isNumbered(taskId) && agentId !== undefined
-      ? memberCondition(kind, numberOfTask(taskId), agentId)
+      ? conditionJson(memberCondition(kind, numberOfTask(taskId), agentId))
       : undefined
-    : {
-        subject: "devhub",
-        kind: kind as "unseen_words" | "trouble_same",
-        marks,
-      };
+    : { subject: subjectKey(DEVHUB_SUBJECT), kind, marks };
 }
 
 /**

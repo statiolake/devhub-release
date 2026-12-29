@@ -17,7 +17,7 @@
  * Pure, so the rules are tested without a window.
  */
 
-import { isWhole } from "./jsonValue.js";
+import { isWhole } from "./wholeNumber.js";
 import type { Notice, NoticeButton } from "./notice.js";
 
 /**

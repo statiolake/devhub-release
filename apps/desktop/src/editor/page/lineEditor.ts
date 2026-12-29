@@ -38,8 +38,8 @@
  *   (`:help 'wildmenu'`); any other key goes on from the line as it reads.
  */
 
-import { primaryOf, oneCaret } from "../core/types";
 import { hostPlatform } from "../../model/keyNotation";
+import { lineEnd } from "../core/buffer";
 import { createEngine } from "../core/createEngine";
 import type { BoundCommands, SharedServices } from "../core/services";
 import type { Engine } from "../core/engine";
@@ -50,7 +50,7 @@ import {
   omniComplete,
 } from "../core/insert/completion";
 import type { KeyedEntry } from "../core/keymapTables";
-import type { Key } from "../core/types";
+import { primaryOf, oneCaret, type Key } from "../core/types";
 import { listenInput } from "../monaco/input";
 import {
   monaco,
@@ -130,6 +130,12 @@ export interface LineList {
   clear(): void;
 }
 
+/** What was typed, from the column it starts at. */
+interface TypedPart {
+  readonly column: number;
+  readonly text: string;
+}
+
 export class LineEditor {
   readonly #editor: monaco.editor.IStandaloneCodeEditor;
   readonly #model: monaco.editor.ITextModel;
@@ -146,7 +152,9 @@ export class LineEditor {
   /** A key is being handled: the engine takes Monaco's cursors after it. */
   #inKey = false;
   /** What was typed where the selected item now is: `<C-e>` puts it back. */
-  #typed: { readonly column: number; readonly text: string } | undefined;
+  #typed: TypedPart | undefined;
+  /** What `#typed` was when the key being handled came: kept by a key that moves the selection, put back by one that cancels the menu. */
+  #typedBefore: TypedPart | undefined;
 
   constructor(private readonly options: LineEditorOptions) {
     if (!registered) {
@@ -201,11 +209,7 @@ export class LineEditor {
       (lineNumber) => this.#model.getLineContent(lineNumber),
       options.complete,
     );
-    const last = this.#model.getLineCount();
-    const end = {
-      lineNumber: last,
-      column: this.#model.getLineMaxColumn(last),
-    };
+    const end = lineEnd(this.#model, this.#model.getLineCount());
     const registry = lineRegistry(hostPlatform(), () => {
       const text = this.#pasted;
       this.#pasted = undefined;
@@ -229,6 +233,18 @@ export class LineEditor {
           open: (how) => {
             this.#menu.open({ ...how, preselect: this.#tabOpens });
           },
+          move: (by) => {
+            this.#typed ??= this.#typedBefore;
+            this.#menu.move(by);
+          },
+          // Closed by a key of insert mode; a menu that goes with the mode
+          // leaves the line as it reads.
+          cancel: () => {
+            const typed = this.#typedBefore;
+            if (typed !== undefined && engine.mode === "insert")
+              this.#putBack(typed);
+            this.#menu.cancel();
+          },
         },
       },
     });
@@ -246,11 +262,8 @@ export class LineEditor {
       listenInput({
         root: options.root,
         target: {
-          get mode() {
-            return engine.mode;
-          },
-          get awaitsChar() {
-            return engine.awaitsChar;
+          get typesText() {
+            return engine.typesText;
           },
           handleKey: (key) => {
             this.key(key);
@@ -396,20 +409,10 @@ export class LineEditor {
       this.options.submit(this.#cursorLine());
       return;
     }
+    // A key goes on from the line as it reads, unless what it does is move
+    // the selection in the menu or cancel it (the menu's `move`, `cancel`).
     const typed = this.#typed;
-    // A key that moves the selection in the menu keeps what was typed for
-    // `<C-e>`; any other key, or one with no menu, goes on from the line
-    // as it reads.
-    if (!this.#menu.visible() || !["<C-n>", "<C-p>"].includes(key))
-      this.#typed = undefined;
-    if (
-      key === "<C-e>" &&
-      typed !== undefined &&
-      engine.mode === "insert" &&
-      this.#menu.visible()
-    ) {
-      this.#putBack(typed);
-    }
+    this.#typed = undefined;
     // `<Tab>` completes in insert mode, as in Vim's command-line window.
     if (engine.mode === "insert" && key === "<Tab>") {
       if (this.#menu.visible()) {
@@ -442,9 +445,11 @@ export class LineEditor {
       this.options.cancel();
       return;
     }
+    this.#typedBefore = typed;
     try {
       engine.handleKey(key);
     } finally {
+      this.#typedBefore = undefined;
       // The paste's text is its `<Paste>`'s alone: taken by the paste
       // entry, or left by a key that ran something else.
       this.#pasted = undefined;
@@ -506,7 +511,7 @@ export class LineEditor {
   }
 
   /** What was typed back where the selected item is (`<C-e>`). */
-  #putBack(typed: { readonly column: number; readonly text: string }): void {
+  #putBack(typed: TypedPart): void {
     const at = this.#editor.getPosition();
     if (!at) return;
     this.#editor.executeEdits("devhub.putBack", [

@@ -15,7 +15,7 @@
  */
 
 import { homedir } from "node:os";
-import { isAbsolute, resolve } from "node:path";
+import { resolve } from "node:path";
 import { localRuntime } from "../runtime/registry.js";
 import type { Runtime } from "../runtime/runtime.js";
 import type { Config } from "../../model/config.js";
@@ -23,6 +23,7 @@ import { cloneDirectoryName, typedIn } from "../../model/projects.js";
 import { NETWORK_TIMEOUT_MS, runGit, type GitCommand } from "./git.js";
 import { workspaceFailure as projectFailure } from "../../model/failure.js";
 import { expandHome } from "../../model/homePath.js";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
 /**
  * Where a new project goes unless the person says otherwise.
@@ -67,7 +68,7 @@ function requireAbsolute(path: string): string {
 	if (expanded.length === 0) {
 		throw projectFailure("フォルダのパスを入力してください。");
 	}
-	if (!isAbsolute(expanded)) {
+	if (!isAbsolutePath(expanded)) {
 		throw projectFailure(
 			`フォルダは絶対パスで入力してください（「${expanded}」は絶対パスではありません）。`,
 		);

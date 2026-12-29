@@ -580,7 +580,7 @@ the Agents' other refusals do, and is final in itself. Examples:
 - Several match, no `--user`, and the person closed the dialog: 「マスターが選ばずに閉じたため入力していません。候補は `devhub --tell browser logins` で見られます。使う ID が分かっているなら `--user <id>` を付けてもう一度頼んでください。」
 - Touch ID refused: 「マスターが Touch ID で承認しなかったため入力していません。理由を聞かずに繰り返さないでください。必要ならエスカレーションで、何のためにどのサイトに入りたいかを伝えてください。」
 - Touched document: 「このページではエージェントがスクリプトを実行したため (Runtime.evaluate, 14:02)、ログイン情報を入力しません。`devhub --tell browser navigate <url>` で読み込み直してから、もう一度 fill-login してください。」
-- Locked page: 「このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。snapshot、click、type、take-screenshot は使えます。」
+- Locked page: 「このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。snapshot・click・type・press-key・take-screenshot は使えます (snapshot は欄の値を伏せ、take-screenshot は入力した値が画面に見えていないときだけ)。」
 - 1Password locked or not running: 「1Password が応答しなかったため (アプリがロックされているか起動していません) op://Private の項目を読めませんでした。マスターに 1Password を開いてもらってから、もう一度試してください。」
 
 **The phone gains nothing.** No secret listing, no login list, no fill, no
@@ -1989,8 +1989,9 @@ it is said per ssh:
   answered from what is remembered (one matching login) or refused, as
   before.
 - **A refusal holds**: a question the person declined is not asked again
-  by the openings behind it. A notice says so for the host, and its
-  「もう一度尋ねる」 lets the next opening ask.
+  by the openings behind it. The host's Workspaces say that it needs
+  an answer, and their 「接続する」 lets the next opening ask. No notice: a
+  person's own no is no news to them.
 - **A key opened by a typed passphrase** is used by running the
   opening's ssh once more (`SshRuntimeSecrets.opening`'s `again`).
 

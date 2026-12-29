@@ -3,7 +3,12 @@
  */
 
 import { grouped } from "../../../../model/amounts.js";
-import { saidIn, answerLine } from "../../../../model/conversation.js";
+import {
+	answerLine,
+	persistedNote,
+	saidIn,
+	callTitleText,
+} from "../../../../model/conversation.js";
 import type { AgentId } from "../../../../model/ids.js";
 import { cutTo } from "../../../../model/cutText.js";
 import type {
@@ -98,8 +103,10 @@ function toolOutputText(output: ToolOutput | undefined): string {
 					]
 						.filter((piece) => piece !== undefined)
 						.join("\n");
-				case "persisted":
-					return `${part.preview}\n[${part.note}]`;
+				case "persisted": {
+					const { note, path } = persistedNote(part);
+					return `${part.preview}\n[${path === undefined ? note : `${note} ${path}`}]`;
+				}
 			}
 		})
 		.join("\n")
@@ -121,7 +128,7 @@ function entryText(entry: TranscriptEntry, whole: boolean): string | undefined {
 			return text === "" ? undefined : cut(text);
 		}
 		case "tool": {
-			const line = `[${entry.tool}] ${cut(entry.title)} (${entry.status})`;
+			const line = `[${entry.tool}] ${cut(callTitleText(entry.title))} (${entry.status})`;
 			const output = toolOutputText(entry.output);
 			return whole && output.length > 0 ? `${line}\n${output}` : line;
 		}

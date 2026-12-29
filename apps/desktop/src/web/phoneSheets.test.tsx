@@ -23,7 +23,6 @@ import { PhoneModals } from "./phoneModals";
 import { PhoneSheets } from "./PhoneSheets";
 import { createRouter } from "./router";
 
-Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
 const W = aWorkspaceId("550e8400-e29b-41d4-a716-446655440000");

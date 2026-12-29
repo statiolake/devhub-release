@@ -17,7 +17,7 @@
 
 import { busyMarks } from "../busyMarks";
 import { BusyGlyph } from "../BusyGlyph";
-import { Answers } from "./Answers";
+import { AnswerRow } from "./Answers";
 import { useCopying } from "./copying";
 import {
   useEffect,
@@ -27,7 +27,7 @@ import {
   type ReactNode,
 } from "react";
 import { RETRY_LABEL } from "../../../model/noticeWords";
-import type { PageReading } from "../../useReading";
+import type { PageReading, Unread } from "../../useReading";
 import { onceQuiet } from "../../window/byItself";
 import { homeOfLanding, mayTakeFocus } from "../../window/keyboard";
 import "../../styles/wait.css";
@@ -143,7 +143,7 @@ function Frame({
       {message ? <p className="mac-empty-message">{message}</p> : null}
       {actions !== undefined &&
       (actions.primary !== undefined || actions.quiet !== undefined) ? (
-        <Answers
+        <AnswerRow
           className="mac-empty-actions"
           by={{
             // The primary goes on; the quiet one is beside it.
@@ -268,9 +268,7 @@ export function UnreadSurface({
 }: {
   /** What is read: 「会話」. */
   readonly what: string;
-  /** Without `again` it cannot be read a second time. */
-  readonly reading: Pick<PageReading, "failure"> &
-    Partial<Pick<PageReading, "again">>;
+  readonly reading: PageReading | Unread;
   /** Reading it again is what a sheet's keys do. */
   readonly primary?: boolean;
 }) {
@@ -308,6 +306,7 @@ export function Empty({
   title,
   message,
   actions,
+  keysElsewhere,
   children,
 }: {
   /** What it would show; null: words alone are enough where it stands. */
@@ -315,6 +314,8 @@ export function Empty({
   readonly title?: string;
   readonly message?: string;
   readonly actions?: SurfaceAnswers;
+  /** As `Failure`'s. */
+  readonly keysElsewhere?: boolean;
   /** As `Failure`'s. */
   readonly children?: ReactNode;
 }) {
@@ -324,6 +325,7 @@ export function Empty({
       title={title}
       message={message}
       actions={actions}
+      keysElsewhere={keysElsewhere}
       glyph={glyph}
     >
       {children}

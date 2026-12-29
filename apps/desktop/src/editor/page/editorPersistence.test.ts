@@ -14,6 +14,7 @@ import {
   keptBuffer,
   settled,
   TestEditor,
+  textFile,
   A,
   BACKUP_MS,
   editor,
@@ -243,6 +244,21 @@ describe("the backups (hot exit)", () => {
     e.reads.release();
     await settled();
     expect(e.modified()).toBe(true);
+  });
+
+  it("take a kept buffer its file has already for saved, and keep it no more", async () => {
+    const e = new TestEditor({
+      files: { [A]: textFile("ONE\n") },
+      start: { hotExit: [keptBuffer("ONE", { base: hashOf(ONE) })] },
+    });
+    await e.open(A);
+    expect(e.text).toBe("ONE");
+    expect(e.modified()).toBe(false);
+    expect(e.controller.files.conflictOf(1)).toBeUndefined();
+    e.keys("x");
+    e.line("w");
+    await settled();
+    expect(e.disk.get(`machine:${A}`)).toMatchObject({ text: "NE\n" });
   });
 
   it("put a kept buffer back as a conflict when its file changed meanwhile", async () => {

@@ -45,7 +45,7 @@ describe("session :qa", () => {
     const s = workspace();
     const shown = s.windows.get(3)!.buffer;
     const step = quitAll(setModified(s, shown, true));
-    expect(step.error).toMatch(/^E37: "c\.ts" /u);
+    expect(step.error?.words).toMatch(/^"c\.ts" /u);
     expect(step.effects).toEqual([]);
   });
 
@@ -68,10 +68,10 @@ describe("session :qa after a write", () => {
     expect(step.error).toBeUndefined();
     expect(step.session).toBe(s);
     expect(step.effects).toEqual([
-      { type: "quitAfterWrites", all: true, force: false },
+      { type: "afterWrites", then: { kind: "closeAll", force: false } },
     ]);
     expect(quitAll(s, { force: true }).effects).toEqual([
-      { type: "quitAfterWrites", all: true, force: true },
+      { type: "afterWrites", then: { kind: "closeAll", force: true } },
     ]);
   });
 });

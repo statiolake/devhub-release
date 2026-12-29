@@ -262,7 +262,7 @@ describe("the command line's entries", () => {
       [
         "extension_forget:me/rev",
         "拡張機能",
-        "Review Relay の承認を取り消す",
+        "me/rev の承認を取り消す",
         [],
         false,
       ],
@@ -551,23 +551,22 @@ describe("one table: DevHub's commands and the Editor's", () => {
     for (const line of ["vs notes.md", "2split", "split!", "tabnext 3"])
       expect(pane(line), line).toMatchObject({
         kind: "refused",
-        message: expect.stringContaining("ここにエディタはありません"),
+        reason: expect.stringContaining("ここにエディタはありません"),
       });
   });
 
   it("where there is no Editor, an Editor's line is refused with why", () => {
     expect(whoRuns(inSheet, "w", false)).toEqual({
       kind: "refused",
-      message: "write はエディタのコマンドです: ここにエディタはありません",
+      reason: "write はエディタのコマンドです: ここにエディタはありません",
     });
     expect(whoRuns(inSheet, "%s/a/b/", false)).toMatchObject({
       kind: "refused",
-      message:
-        "substitute はエディタのコマンドです: ここにエディタはありません",
+      reason: "substitute はエディタのコマンドです: ここにエディタはありません",
     });
     expect(whoRuns(inSheet, "frob", false)).toEqual({
       kind: "refused",
-      message: "frob というコマンドはありません",
+      reason: "frob というコマンドはありません",
     });
   });
 });

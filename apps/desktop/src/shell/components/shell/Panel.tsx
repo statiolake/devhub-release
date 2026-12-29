@@ -11,6 +11,7 @@
  * their mark: the float belongs to the control, not to the window.
  */
 
+import { keepsTabWithin } from "../../accessibility/tabStops";
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { LayoutRect } from "../../../model/geometry";
@@ -125,6 +126,7 @@ export function Panel({
             onClose();
             return;
           }
+          if (keepsTabWithin(event)) return;
           onKeyDown?.(event);
         }}
       >

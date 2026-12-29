@@ -15,7 +15,7 @@ import type { FindEngine, FindHears } from "../find/engine";
 import { SKIPPED_EVENT } from "./chunkElements";
 import { clearMatches, paintMatches } from "./findHighlights";
 import { revealMatch, scrollMatchIntoView } from "./findInTranscript";
-import { TranscriptSearch } from "./transcriptSearch";
+import { type Box, TranscriptSearch } from "./transcriptSearch";
 
 /** How many frames a match brought into view is centred again as what is around it is laid out. */
 const SETTLE_FRAMES = 4;
@@ -26,7 +26,7 @@ export class DocumentFind implements FindEngine {
   readonly #shown: FindHears["shown"];
   readonly #resized: ResizeObserver;
   /** What was painted: the band around the view, and where the document was then. */
-  #band: { top: number; bottom: number; at: number } | undefined;
+  #band: (Box & { at: number }) | undefined;
   /** How many moves of the current match were brought into view (`SearchStatus.moves`). */
   #shownMoves = 0;
 

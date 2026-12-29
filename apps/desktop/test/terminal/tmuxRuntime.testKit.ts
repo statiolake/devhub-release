@@ -98,7 +98,9 @@ export async function agentPid(
   runtime: TmuxTerminalRuntime,
   agent: { readonly agentId: AgentId; readonly [field: string]: unknown },
 ): Promise<number> {
-  return (await runtime.ptyWindow(agent.agentId)).pid;
+  const { pid } = await runtime.ptyWindow(agent.agentId);
+  if (pid === undefined) throw new Error("the Agent runs no program");
+  return pid;
 }
 
 export function closeAgent(
@@ -344,7 +346,7 @@ export function tmuxRead(socket: string, args: readonly string[]): string {
     {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
-      env: { ...process.env, TMUX: undefined, TMUX_PANE: undefined } as never,
+      env: { ...process.env, TMUX: undefined, TMUX_PANE: undefined },
     },
   );
 }

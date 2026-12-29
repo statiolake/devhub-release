@@ -231,7 +231,7 @@ describe("Settings ▸ Extensions", () => {
     );
     expect(
       screen.getByRole("button", { name: "v1.2.0 をインストール" }),
-    ).toBeDisabled();
+    ).toHaveAttribute("aria-busy", "true");
     tell({
       rows: [row({ state: "not-allowed", asks: ASKS })],
       pressed: {
@@ -544,7 +544,7 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
     ).toHaveTextContent("v3.0.0: 設定になし");
     // Nothing is installed or allowed before the press, and it can be pressed.
     expect(main.press).not.toHaveBeenCalled();
-    expect(all()).toBeEnabled();
+    expect(all()).not.toHaveAttribute("aria-busy");
     fireEvent.click(all());
     // One act: these, at the versions that are on screen.
     const match = (tag: string) => ({ kind: "match" as const, tag });
@@ -578,7 +578,7 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
       container.querySelector('[data-sync-item="me/waits.devhub"]'),
     ).toHaveTextContent("待機中: v2.0.0 を許可");
     // Not pressable while it runs, and it says so beside it.
-    expect(all()).toBeDisabled();
+    expect(all()).toHaveAttribute("aria-busy", "true");
     expect(all()).toHaveAccessibleDescription(/処理中/u);
     expect(block).toHaveTextContent("（1 / 3 件目）");
     // One done is said for as long as the others go on.
@@ -615,7 +615,9 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
         },
       },
     });
-    expect(all()).toBeEnabled();
+    await waitFor(() => {
+      expect(all()).not.toHaveAttribute("aria-busy");
+    });
     // Level-triggered: what matches now is gone from the block; what failed
     // stays, as it is now, with its sentence.
     await waitFor(() => {

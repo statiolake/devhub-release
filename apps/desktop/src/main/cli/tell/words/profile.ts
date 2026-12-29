@@ -5,7 +5,11 @@
 import { resetsWords } from "../../../../model/clockTime.js";
 import { noSuchProfileWords } from "../../../../model/configuredProfiles.js";
 import { clockAt } from "../../../orchestrator/eventWords.js";
-import { NO_PLAN_LIMITS } from "../../../../model/usage.js";
+import {
+	NO_PLAN_LIMITS,
+	percentLeft,
+	usageShareWords,
+} from "../../../../model/usage.js";
 import type { MemberProfileProblem } from "../../../../model/startRules.js";
 import { type TellProfile } from "../../../shell/agentProfiles.js";
 
@@ -84,15 +88,15 @@ function leftWords(left: TellProfile["left"], now: number): string {
 	switch (left?.kind) {
 		case undefined:
 			return "left: 不明";
-		case "none":
+		case "no_plan_limits":
 			return `left: ${NO_PLAN_LIMITS}`;
 		case "windows":
 			return left.windows.length === 0
 				? "left: 不明"
 				: `left: ${left.windows
 						.map(
-							(one) =>
-								`${one.window} ${one.percent === null ? "?" : `${String(Math.round(one.percent))}%`}${one.resetsAt === null ? "" : ` (${resetsWords(one.resetsAt, now)})`}`,
+							({ window, usedPercent, resetsAt }) =>
+								`${window} ${usedPercent === undefined ? "?" : usageShareWords(percentLeft(usedPercent))}${resetsAt === undefined ? "" : ` (${resetsWords(resetsAt, now)})`}`,
 						)
 						.join(", ")}`;
 	}

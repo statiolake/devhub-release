@@ -17,6 +17,9 @@
  * or not.
  */
 
+import { ON_A_QUESTION } from "../../model/paneCommands.js";
+import type { TrustRequest } from "../trust/folderTrust.js";
+import type { PageId } from "../../model/pageId.js";
 import { DENY } from "../../model/requestChoices.js";
 import { limitLength } from "../../model/amounts.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
@@ -28,8 +31,9 @@ import type {
 	QuickPickRequestWire,
 	QuickPickRowWire,
 } from "../../ipc/quickPick.js";
-import type { CheckedTrust, TrustAsker, TrustItem } from "../../model/trust.js";
+import type { CheckedTrust } from "../../model/trust.js";
 import type { PersonsAct } from "./personsAct.js";
+import type { CredentialAnswer } from "../../ipc/secretQuestions.js";
 
 /** One row: the word that answers with it, and what the person reads. */
 export interface QuestionRow<W extends string = string>
@@ -59,7 +63,7 @@ export const CANCEL_ROW = {
  * the asking Agent's conversation, or as a standing notice where there is
  * none, never in the quick pick. It waits until it is answered.
  */
-export interface QuestionCard {
+export interface SecretQuestionCard {
 	/** The asking Agent; undefined: DevHub's own ssh, or a terminal that is no Agent's. */
 	readonly agentId: AgentId | undefined;
 	/** Where it is for: the page's origin, the program's directory, the host. */
@@ -75,6 +79,14 @@ export interface QuestionCard {
  * whatever an Agent, an extension or a page is called, it is not the person.
  */
 export const THE_PERSON: unique symbol = Symbol("the person");
+
+/** The parts of DevHub a question is asked for, as `pane asks` says them. */
+export const ASKED_FOR = {
+	browser: "ブラウザ",
+	command: "コマンド",
+	ssh: "SSH",
+} as const;
+
 /** How `pane asks` names them. */
 const YOU = "you";
 
@@ -93,12 +105,12 @@ export interface PersonQuestion<W extends string = string>
 	readonly act: PersonsAct | undefined;
 	readonly workspaceId?: WorkspaceId;
 	/**
-	 * What it is about: panes' ids with a space between, or the part of
-	 * DevHub it is asked for. The person's own asked again about the same,
-	 * while the first stands, is that one (`put`); one about panes goes with
-	 * the last of them (`panesLeft`).
+	 * What it is about: panes, or the part of DevHub it is asked for. The
+	 * person's own asked again about the same, while the first stands, is
+	 * that one (`put`); one about panes goes with the last of them
+	 * (`panesLeft`).
 	 */
-	readonly about?: string;
+	readonly about?: readonly PageId[] | string;
 	/** What would be done, in a few words, for `pane asks`. */
 	readonly what: string;
 	/** Each word once. */
@@ -106,7 +118,7 @@ export interface PersonQuestion<W extends string = string>
 	/** Rows that arrive while it stands, after `rows`. */
 	readonly later?: Promise<readonly QuestionRow<W>[]>;
 	/** Set for one drawn as a card or a notice instead of in the quick pick. */
-	readonly card?: QuestionCard;
+	readonly card?: SecretQuestionCard;
 	/**
 	 * Set for one drawn in its Workspace's browser pane instead: what a page
 	 * asks, over the page, or an Agent's `browser ask` ("ask"), as the
@@ -118,10 +130,7 @@ export interface PersonQuestion<W extends string = string>
 	 * what `asker` needs trusted before it goes on. It waits for as long as the
 	 * question stands.
 	 */
-	readonly trust?: {
-		readonly asker: TrustAsker;
-		readonly items: readonly TrustItem[];
-	};
+	readonly trust?: Omit<TrustRequest, "gone">;
 	/**
 	 * Why `pane answer` does not answer it: what that command says, and
 	 * `pane asks` in place of the words. Undefined: its words answer it.
@@ -140,13 +149,10 @@ export const ASK_TIMEOUT_MS = 90_000;
 export const TYPED = "typed";
 
 export type GivenAnswer<W extends string = string> =
-	| {
+	/** `text`: what was typed, where the row takes a line; `remember`: it is to be kept (`QuestionCard.input`). */
+	| (Pick<CredentialAnswer, "text" | "remember"> & {
 			readonly kind: "answered";
 			readonly word: W;
-			/** What was typed, where the row takes a line. */
-			readonly text?: string;
-			/** What was typed is to be kept (`QuestionCard.input`). */
-			readonly remember?: boolean;
 			/**
 			 * What the trust sheet was answered with (`PersonQuestion.trust`): the keys
 			 * of the rows on it, and those checked.
@@ -155,7 +161,7 @@ export type GivenAnswer<W extends string = string> =
 				readonly shown: readonly string[];
 				readonly checked: readonly CheckedTrust[];
 			};
-	  }
+	  })
 	/** The person closed it and picked nothing: their no. */
 	| { readonly kind: "dismissed" }
 	| Unanswered;
@@ -206,6 +212,10 @@ export interface QuestionWindow {
 		request: { readonly kind: "quick-pick" } & QuickPickRequestWire,
 	): void;
 }
+
+/** What `pane answer` says of a question of `about`, and `how` the person answers it in the window. */
+export const answeredInWindow = (about: string, how: string): string =>
+	`${about}には pane answer では答えられません。答えるのはマスターで、${ON_A_QUESTION}${how}答えます。`;
 
 /** What `pane answer` says of a question only the window answers. */
 export const WINDOW_ONLY =
@@ -358,7 +368,7 @@ export class Questions {
 				again !== undefined &&
 				question.who === YOU &&
 				question.workspaceId === asked.workspaceId &&
-				question.about === asked.about &&
+				aboutText(question.about) === aboutText(asked.about) &&
 				question.what === asked.what,
 		);
 	}
@@ -439,15 +449,15 @@ export class Questions {
 	 */
 	panesLeft(
 		workspaceId: WorkspaceId,
-		before: readonly string[],
-		now: readonly string[],
+		before: readonly PageId[],
+		now: readonly PageId[],
 	): void {
 		for (const { id, about, workspaceId: where } of this.standing()) {
 			if (where !== workspaceId || about === undefined) continue;
-			const panes = about.split(" ");
 			if (
-				panes.some((pane) => before.includes(pane)) &&
-				!panes.some((pane) => now.includes(pane))
+				typeof about !== "string" &&
+				about.some((pane) => before.includes(pane)) &&
+				!about.some((pane) => now.includes(pane))
 			)
 				this.withdraw(id, "withdrawn");
 		}
@@ -460,6 +470,10 @@ export class Questions {
 				this.withdraw(id, "withdrawn");
 	}
 }
+
+/** What a question is about, as `pane asks` writes it. */
+export const aboutText = (about: PersonQuestion["about"]): string =>
+	typeof about === "string" ? about : (about ?? []).join(" ");
 
 /** The question as the quick pick draws it: no words, which are not the person's. */
 function asRequest(
@@ -496,6 +510,15 @@ export function wordOf<W extends string>(
 ): W | undefined {
 	return answer.kind === "answered" ? answer.word : undefined;
 }
+
+/** The word of a row known by its place alone (its item has no name of its own). */
+export const rowWord = (index: number): string => String(index);
+
+/** The one of `items` whose row (`rowWord`) was picked; undefined when none was. */
+export const pickedOf = <T>(
+	items: readonly T[],
+	word: string | undefined,
+): T | undefined => items.find((_, index) => rowWord(index) === word);
 
 /** What a line says where the person's words would be, with none given. */
 export const NO_WORDS = "(言葉なし)";
@@ -553,7 +576,10 @@ export async function askForPage(
 		what: request.question,
 		act: undefined,
 		...request,
-		rows: request.rows.map((row, index) => ({ ...row, word: String(index) })),
+		rows: request.rows.map((row, index) => ({ ...row, word: rowWord(index) })),
 	});
-	return typedAnswer(answer) ?? Number(wordOf(answer) ?? -1);
+	return (
+		typedAnswer(answer) ??
+		request.rows.findIndex((_, index) => rowWord(index) === wordOf(answer))
+	);
 }

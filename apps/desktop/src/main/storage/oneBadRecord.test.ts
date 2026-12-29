@@ -133,15 +133,17 @@ const FILES: Readonly<
 		holds: {
 			version: 1,
 			sessions: {
-				[sessionKey(THIS_MACHINE, "/work")]: "{}",
-				[sessionKey(THIS_MACHINE, "/other")]: 3,
+				[sessionKey({ machine: THIS_MACHINE, root: "/work" })]: "{}",
+				[sessionKey({ machine: THIS_MACHINE, root: "/other" })]: 3,
 			},
 		},
 		read: (_path, folder) => {
 			const sessions = new EditorSessions(folder);
 			return {
 				refused: sessions.refused,
-				good: sessions.get(sessionKey(THIS_MACHINE, "/work")),
+				good: sessions.get(
+					sessionKey({ machine: THIS_MACHINE, root: "/work" }),
+				),
 			};
 		},
 		good: "{}",

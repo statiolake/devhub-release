@@ -18,7 +18,8 @@ import {
 	releaseFolders,
 	releaseUnsent,
 } from "./personPictures.js";
-import { MAX_FILE, MAX_TOTAL } from "./attachments.js";
+import { MAX_FILE } from "./attachments.js";
+import { MESSAGE_PICTURES_BYTES } from "../../model/messagePictures.js";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 2]);
@@ -78,15 +79,25 @@ describe("the person's pictures, kept once", () => {
 				{ name: "big.png", bytes: png(MAX_FILE + 1) },
 			]),
 		).toThrow(/big\.png は .* です。画像は 1 枚 .* までです/u);
-		const third = png(Math.ceil(MAX_TOTAL / 3) + 1);
+		const third = png(Math.ceil(MESSAGE_PICTURES_BYTES / 3) + 1);
 		expect(() =>
 			keepPictures(folder, "i", [
 				{ name: "a.png", bytes: third },
 				{ name: "b.png", bytes: third },
 				{ name: "c.png", bytes: third },
 			]),
-		).toThrow(/1 通で送れるのは .* までです/u);
+		).toThrow(
+			/合わせて 25\.1 MB あり、c\.png が入りません（.*25 MB まで）。.*外すか、小さくして/u,
+		);
 		expect(() => readdirSync(folder)).toThrow();
+		// Words never sent go in no message: their pictures are all kept.
+		expect(
+			keepUnsent(root, taskId(1), [
+				{ name: "a.png", bytes: third },
+				{ name: "b.png", bytes: third },
+				{ name: "c.png", bytes: third },
+			]),
+		).toHaveLength(3);
 	});
 
 	it("is read when its words are sent: a copy gone fails loudly", () => {

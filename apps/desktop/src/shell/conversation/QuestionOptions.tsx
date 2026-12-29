@@ -10,6 +10,12 @@ import { Markdown } from "./Markdown";
 import { CheckIcon } from "./icons";
 import { type ReactNode, useState } from "react";
 
+/** Which of a request's questions one is, and how many it asks. */
+export interface QuestionPosition {
+  readonly index: number;
+  readonly count: number;
+}
+
 /**
  * A preview's Markdown with each line's leading spaces kept. Markdown drops
  * the indentation of a paragraph's lines, which would pull an ASCII mockup's
@@ -88,11 +94,9 @@ export function OptionRow({
   control,
   multiple,
   digit,
-}: {
+}: Pick<QuestionOption, "label" | "description"> & {
   readonly multiple: boolean;
   readonly digit?: number | undefined;
-  readonly label: string;
-  readonly description: string;
   readonly picked: boolean;
   readonly shown: boolean;
   readonly point: (on: boolean) => void;
@@ -148,7 +152,7 @@ export function QuestionLayout({
   ) => ReactNode;
   readonly after?: ReactNode;
   readonly Frame: "fieldset" | "div";
-  readonly position?: { readonly index: number; readonly count: number };
+  readonly position?: QuestionPosition;
 }) {
   const [pointed, setPointed] = useState<string | undefined>(undefined);
   const beside = previewed(question);

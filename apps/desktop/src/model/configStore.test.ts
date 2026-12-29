@@ -1,5 +1,13 @@
+import { settingsPath } from "./menuPath.js";
 import { anAgentProfileId } from "./ids.testKit.js";
-import { lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -611,6 +619,33 @@ describe("store", () => {
     );
     expect(failure).toBeInstanceOf(ConfigError);
     expect((failure as ConfigError).code).toBe("conflict");
+  });
+
+  it("says a file that cannot be read when it is written over: which, why, and what to do", async () => {
+    const store = new ConfigStore(paths);
+    const loaded = await store.load();
+    await rm(path);
+    await mkdir(path);
+    const failure = await save(store, loaded.revision, loaded.config).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(ConfigError);
+    expect((failure as ConfigError).code).toBe("io");
+    expect((failure as ConfigError).message).toContain(
+      `${path} を読み込めませんでした（フォルダです）。ファイルは元のままです。`,
+    );
+  });
+
+  it("saves a file an editor began with a byte order mark", async () => {
+    await writeFile(path, `\uFEFF${settings("")}`);
+    const store = new ConfigStore(paths);
+    const loaded = await store.load();
+    const saved = await save(store, loaded.revision, {
+      ...loaded.config,
+      appearance: { ...loaded.config.appearance, terminal_font_size: 16 },
+    });
+    expect(saved.config.appearance.terminal_font_size).toBe(16);
   });
 
   it("saves over the revision it was given and returns the new one", async () => {
@@ -1394,10 +1429,10 @@ describe("a write over a file with entries DevHub leaves out", () => {
       expect((refused as ConfigError).diagnostic).toEqual({
         code: "unread_content",
         path: ["keybindings"],
-        hint: "その項目には、DevHub が読み取れない内容が書かれています。上書きすると内容がなくなるため、ファイルは変更していません。残したい内容を移してから、設定ウインドウの「詳細」で keybindings を削除し、もう一度保存してください。",
+        hint: `その項目には、DevHub が読み取れない内容が書かれています。上書きすると内容がなくなるため、ファイルは変更していません。残したい内容を移してから、${settingsPath("Advanced")} で keybindings を削除し、もう一度保存してください。`,
       });
       expect((refused as ConfigError).shown).toBe(
-        "keybindings: その項目には、DevHub が読み取れない内容が書かれています。上書きすると内容がなくなるため、ファイルは変更していません。残したい内容を移してから、設定ウインドウの「詳細」で keybindings を削除し、もう一度保存してください。",
+        `keybindings: その項目には、DevHub が読み取れない内容が書かれています。上書きすると内容がなくなるため、ファイルは変更していません。残したい内容を移してから、${settingsPath("Advanced")} で keybindings を削除し、もう一度保存してください。`,
       );
       expect(await readFile(path, "utf8")).toBe(before);
       // As it says: deleted, and then saved.

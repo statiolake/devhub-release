@@ -10,19 +10,15 @@ import type { TrustRequest } from "../trust/folderTrust.js";
 import { Questions } from "../questions/questions.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { Modals } from "./modals.js";
-import { askTrust, TrustSheet, waitsForTrust } from "./trustSheet.js";
+import { askTrust, TrustSheet, trustAwaited } from "./trustSheet.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import { loneFolder } from "../../model/trust.testKit.js";
 
 function folder(path: string): TrustItem {
 	return {
 		kind: "unit",
 		key: `folder\0local\0${path}`,
-		unit: {
-			kind: "folder",
-			machine: THIS_MACHINE,
-			path,
-			reason: "not-a-repository",
-		},
+		unit: loneFolder(path),
 		folder: path,
 		realFolder: path,
 		ancestors: ["/srv"],
@@ -34,11 +30,12 @@ function server(name: string, required: boolean): TrustItem {
 		kind: "mcp-server",
 		key: `server\0local\0${name}`,
 		machine: THIS_MACHINE,
+		identityKey: name,
 		folder: "/a",
 		server: {
 			name,
 			file: "/a/.mcp.json",
-			identity: { transport: "http", url: "https://x" },
+			identity: { transport: "http", url: "https://x", headers: [] },
 		},
 		required,
 	};
@@ -142,7 +139,7 @@ describe("the question of trust", () => {
 			cliRefusal: expect.stringContaining("pane answer") as string,
 			trust: { items: [{ folder: "/a" }] },
 		});
-		expect(waitsForTrust(questions, anAgentId("the Editor"))).toBe(false);
+		expect(trustAwaited(questions, anAgentId("the Editor"))).toBeUndefined();
 		answer([{ key: "folder\0local\0/a" }]);
 		expect(await reply).toEqual({ kind: "answered", answers: [YES] });
 	});
@@ -185,12 +182,12 @@ describe("the question of trust", () => {
 			},
 			{ who: "Writer", about: "id-Writer" },
 		]);
-		expect(waitsForTrust(questions, anAgentId("id-Writer"))).toBe(true);
-		expect(waitsForTrust(questions, anAgentId("id-Another"))).toBe(false);
+		expect(trustAwaited(questions, anAgentId("id-Writer"))).toBeDefined();
+		expect(trustAwaited(questions, anAgentId("id-Another"))).toBeUndefined();
 		expect(changes()).toBe(2);
 		answer([]);
 		await Promise.all([first, second]);
-		expect(waitsForTrust(questions, anAgentId("id-Writer"))).toBe(false);
+		expect(trustAwaited(questions, anAgentId("id-Writer"))).toBeUndefined();
 		expect(questions.standing()).toEqual([]);
 		expect(changes()).toBe(3);
 	});
@@ -231,7 +228,7 @@ describe("the question of trust", () => {
 				kind: "answered",
 				answers: [first, undefined],
 			});
-			expect(waitsForTrust(questions, anAgentId("id-Writer"))).toBe(true);
+			expect(trustAwaited(questions, anAgentId("id-Writer"))).toBeDefined();
 			// A sheet of its own: nothing done on the other is on it.
 			expect(up()?.id).not.toBe(drawn.id);
 			expect(up()?.review.entries.map(({ item }) => item.folder)).toEqual([

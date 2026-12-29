@@ -75,6 +75,19 @@ describe("the grammar", () => {
     ).toEqual([]);
   });
 
+  it("ends a URL where any URL in a text ends: at Japanese that runs on from it", () => {
+    const url = "https://github.com/acme/tracker/issues/7";
+    expect(issueMentions(`${url}を見て`)).toEqual([
+      {
+        repository: { owner: "acme", repository: "tracker" },
+        number: 7,
+        start: 0,
+        end: url.length,
+        url: true,
+      },
+    ]);
+  });
+
   it("reads a github.com Issue or pull request URL as evidence, and no other URL", () => {
     const text =
       "See https://github.com/acme/tracker/pull/5#issuecomment-1. and https://example.com/a#12 https://github.com/acme/tracker";

@@ -6,7 +6,7 @@
 
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { hasKeys, markKeys, watchKeys } from "./paneKeys";
+import { hasKeys, KEYS_ATTRIBUTE, markKeys, watchKeys } from "./paneKeys";
 
 function pane(): { element: HTMLElement; input: HTMLTextAreaElement } {
   const element = document.createElement("div");
@@ -92,7 +92,7 @@ describe("a pane's keys", () => {
     const editor = readFileSync("src/editor/monaco/view.css", "utf8");
     // The terminal reads the mark, not the DOM's own focus.
     expect(terminal).toContain(
-      ".control-terminal:not([data-keys]) .control-cursor",
+      `.control-terminal:not([${KEYS_ATTRIBUTE}]) .control-cursor`,
     );
     expect(terminal).not.toContain(":focus-within");
     // The Editor's, of whatever view of it has none of the keys.

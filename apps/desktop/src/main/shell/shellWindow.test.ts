@@ -33,6 +33,10 @@ type WindowOpenHandler = (details: {
 type Listener = (...args: unknown[]) => void;
 
 class FakeWindow {
+	static readonly made: FakeWindow[] = [];
+	constructor() {
+		FakeWindow.made.push(this);
+	}
 	windowOpenHandler: WindowOpenHandler | undefined;
 	readonly contentsListeners = new Map<string, Listener[]>();
 	/** What main told the document, in order. */
@@ -229,7 +233,7 @@ function newShell(follows = true): ShellWindow {
 }
 
 const fake = (shell: ShellWindow): FakeWindow =>
-	shell.window as unknown as FakeWindow;
+	FakeWindow.made.find((one) => Object.is(one, shell.window))!;
 
 /** What the document was last told about where the keyboard goes. */
 function lastPlacement(shell: ShellWindow): KeyboardPlacedWire | undefined {
@@ -341,7 +345,7 @@ describe("the keyboard in the window's document", () => {
 			kind: "pane",
 			id: aPageId("p1"),
 			of: "editor",
-			page: "1",
+			page: 1,
 		} as const;
 		shell.syncTrees([
 			{
@@ -362,7 +366,7 @@ describe("the keyboard in the window's document", () => {
 			kind: "page",
 			workspaceId: W,
 			of: "editor",
-			page: "1",
+			page: 1,
 			pane: "p1",
 		};
 		expect(lastPlacement(shell)?.identity).toEqual(pane);
@@ -522,7 +526,7 @@ describe("the keyboard in the window's document", () => {
 		const chosen = shell.modals.choose({
 			kind: "recently-closed",
 			rows: [],
-		} as never);
+		});
 		const [first] = shell.modals.openModals();
 		shell.modals.closeModal(first!.id, 2);
 		expect(await chosen).toBe(2);
@@ -530,7 +534,7 @@ describe("the keyboard in the window's document", () => {
 		const dismissed = shell.modals.choose({
 			kind: "recently-closed",
 			rows: [],
-		} as never);
+		});
 		const [second] = shell.modals.openModals();
 		shell.modals.closeModal(second!.id);
 		expect(await dismissed).toBe(-1);
@@ -619,16 +623,16 @@ describe("what the document is told the window holds", () => {
 
 	it("says a browser tab is in view only while a pane shows it", () => {
 		const shell = newShell();
-		const leaf = (id: PageId, page: string) =>
-			({ kind: "pane", id, of: "browser", page }) as const;
+		const leaf = (id: PageId, page: number) =>
+			({ kind: "pane", id, of: "browser", page: aBrowserTabId(page) }) as const;
 		shell.syncTrees([
 			{
 				editorKey: "/a",
 				workspaceId: W,
 				layout: {
 					tabs: [
-						{ root: leaf(aPageId("p1"), "3"), focused: aPageId("p1") },
-						{ root: leaf(aPageId("p2"), "4"), focused: aPageId("p2") },
+						{ root: leaf(aPageId("p1"), 3), focused: aPageId("p1") },
+						{ root: leaf(aPageId("p2"), 4), focused: aPageId("p2") },
 					],
 					active: 0,
 				},

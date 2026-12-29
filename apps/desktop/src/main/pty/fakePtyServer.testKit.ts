@@ -4,13 +4,12 @@
  * Held to tmux's by `ptyServer.suite.ts`.
  */
 
+import type { GridSize } from "../../model/geometry.js";
 import type {
 	PtyInfo,
 	PtyInput,
 	PtyProcesses,
 	PtyServer,
-	PtySignal,
-	PtySize,
 	PtySnapshot,
 	PtySpec,
 	PtyText,
@@ -19,13 +18,13 @@ import { posix } from "node:path";
 import { portFailure, type CancellationToken } from "../terminal/ports.js";
 import type { TerminalJobs } from "../terminal/machineProcesses.js";
 import { programRunning } from "../terminal/paneActivity.js";
-import type { TextRange } from "../../model/paneCommands.js";
+import type { PaneSignal, TextRange } from "../../model/paneCommands.js";
 
 interface FakePty {
 	/** What it runs: its last respawn's. */
 	spec: PtySpec;
 	pid: number;
-	size: PtySize;
+	size: GridSize;
 	activity: string;
 	screen: PtyText;
 	/** What runs in front now, when it is not what it started as. */
@@ -42,7 +41,7 @@ function programOf({ command }: PtySpec): string {
 export class FakePtyServer implements PtyServer {
 	readonly ptys = new Map<string, FakePty>();
 	readonly typed: { readonly id: string; readonly input: PtyInput }[] = [];
-	readonly signalled: { readonly id: string; readonly signal: PtySignal }[] =
+	readonly signalled: { readonly id: string; readonly signal: PaneSignal }[] =
 		[];
 	readonly killed: string[] = [];
 	readonly respawned: string[] = [];
@@ -116,7 +115,7 @@ export class FakePtyServer implements PtyServer {
 		return { server: undefined, clients: [], ptys: await this.list() };
 	}
 
-	async resize(id: string, size: PtySize): Promise<void> {
+	async resize(id: string, size: GridSize): Promise<void> {
 		this.one(id).size = size;
 	}
 
@@ -125,7 +124,7 @@ export class FakePtyServer implements PtyServer {
 		this.typed.push({ id, input });
 	}
 
-	async signal(id: string, signal: PtySignal): Promise<void> {
+	async signal(id: string, signal: PaneSignal): Promise<void> {
 		this.one(id);
 		this.signalled.push({ id, signal });
 	}

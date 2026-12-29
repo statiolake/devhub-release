@@ -3,9 +3,9 @@
  * call the bridge can make for it, those that show at once going by its outbox.
  */
 
+import type { FilePlace } from "../../model/editorFileAt";
 import type { AgentId } from "../../model/ids";
 import type { RefObject } from "react";
-import type { FileRange } from "../../ipc/conversation";
 import { goalLine, type GoalRequest } from "../../model/goal";
 import { draftIn, type DraftLeft, type DraftPart } from "../../model/draft";
 import type { BrowserOpener } from "../../model/fileOpeners";
@@ -94,9 +94,9 @@ export function agentCalls({
         throw error;
       }
     },
-    openFile: (path: string, range: FileRange | undefined) =>
+    openFile: (path: string, range: FilePlace | undefined) =>
       bridge.conversation.openFile(agentId, path, range),
-    glanceFile: (path: string, range: FileRange | undefined) =>
+    glanceFile: (path: string, range: FilePlace | undefined) =>
       bridge.conversation.openFile(agentId, path, range, true),
     glanceLink: (url: string) =>
       bridge.openTerminalLink(

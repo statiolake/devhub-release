@@ -1,6 +1,7 @@
 /** What DevHub's own agent socket for a host shows, and whom it passes through to. */
 
-import { anAgentId } from "../../../model/ids.testKit.js";
+/** What DevHub's own agent socket for a host shows, and whom it passes through to. */
+
 import { describe, expect, it } from "vitest";
 import {
 	knownLine,
@@ -10,6 +11,7 @@ import {
 	session,
 	setup,
 	tidyAfterEach,
+	socketOf,
 } from "./sshSecrets.testKit.js";
 import { AGENT_FAILURE, SIGN_RESPONSE } from "./sshAgent.js";
 import { join } from "node:path";
@@ -276,9 +278,7 @@ describe("a host's IdentityAgent", () => {
 
 	it("never reaches an Agent's socket, with the grant or without: its ssh reads ssh_config itself", async () => {
 		const { fake, chosen } = withAgents();
-		const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
-			"SSH_AUTH_SOCK"
-		]!;
+		const path = socketOf(fake);
 		expect(await listing(path)).toEqual(["launch key"]);
 		fake.grants = [];
 		expect(await listing(path)).toHaveLength(1);
@@ -348,9 +348,7 @@ describe("a host's IdentityAgent", () => {
 	it("refuses one of DevHub's own sockets, which would ask itself", async () => {
 		const host = hostKey();
 		const fake = setup({ knownHosts: knownLine("build.example.com", host) });
-		const own = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
-			"SSH_AUTH_SOCK"
-		]!;
+		const own = socketOf(fake);
 		fake.agentSocket = own;
 		const path = fake.ssh.connection(
 			"build",

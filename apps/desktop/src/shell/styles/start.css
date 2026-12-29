@@ -32,8 +32,6 @@
   fill: var(--accent);
   transform-box: fill-box;
   transform-origin: center;
-  animation: starting-breathe calc(1.6s * var(--motion-travel))
-    var(--ease-standard) infinite;
 }
 
 #starting p {
@@ -42,11 +40,4 @@
   color: var(--secondary);
   animation: mac-fade-in var(--motion-fast) var(--ease-standard) both;
   animation-delay: calc(3 * var(--wait-after));
-}
-
-@keyframes starting-breathe {
-  50% {
-    opacity: 0.45;
-    transform: scale(0.8);
-  }
 }

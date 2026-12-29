@@ -9,9 +9,20 @@
 import { rangeInLine } from "../../../model/rangeInLine";
 import type { ChangeContext, OperatorTarget } from "../context";
 import { tildeop } from "../options/tildeop";
-import type { OperatorSpec } from "../registry";
-import { defineAction, defineAlias, defineOperator } from "../registry";
-import { nextGrapheme, rot13, toggleCase } from "../text";
+import {
+  type OperatorSpec,
+  defineAction,
+  defineAlias,
+  defineOperator,
+} from "../registry";
+import {
+  inCase,
+  lowerOf,
+  nextGrapheme,
+  rot13,
+  toggleCase,
+  upperOf,
+} from "../text";
 import { comparePos } from "../types";
 import { targetSpans } from "../targets";
 
@@ -22,13 +33,13 @@ function convertTarget(
   target: OperatorTarget,
   fn: (s: string) => string,
 ): void {
-  for (const { line, startColumn, endColumn } of targetSpans(ctx, target)) {
-    if (startColumn >= endColumn) continue;
+  for (const range of targetSpans(ctx, target)) {
+    if (range.startColumn >= range.endColumn) continue;
     const text = ctx.buffer
-      .getLineContent(line)
-      .slice(startColumn - 1, endColumn - 1);
+      .getLineContent(range.startLineNumber)
+      .slice(range.startColumn - 1, range.endColumn - 1);
     const out = fn(text);
-    if (out !== text) ctx.edit(rangeInLine(line, startColumn, endColumn), out);
+    if (out !== text) ctx.edit(range, out);
   }
   // Its column as it was: the edits replace the text it is in.
   ctx.placeCursor(target.cursor, () => target.start);
@@ -46,15 +57,17 @@ function caseOperator(
     ...extra,
     run(ctx, targets) {
       for (const target of targets) convertTarget(ctx, target, fn);
+      ctx.markChanged(targets);
     },
   });
 }
 
 export const lowercase = caseOperator("lowercase", ["gu"], (s) =>
-  s.toLowerCase(),
+  inCase(s, lowerOf),
 );
+/** `ß` alone grows: `SS` (`:help gU`). */
 export const uppercase = caseOperator("uppercase", ["gU"], (s) =>
-  s.toUpperCase(),
+  inCase(s, (ch) => (ch === "ß" ? "SS" : upperOf(ch))),
 );
 export const toggleCaseOperator = caseOperator(
   "toggleCase",

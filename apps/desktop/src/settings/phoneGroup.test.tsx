@@ -284,4 +284,40 @@ describe("Settings → Phone", () => {
     });
     expect(api.showCode).toHaveBeenCalledTimes(2);
   });
+
+  it("stays hidden when a new code asked for before comes after", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const code = {
+      url: "https://box.tail.ts.net/#signin=abc",
+      page: "https://box.tail.ts.net",
+      expiresAt: Date.now() + 1_000,
+      modules: ["1"],
+    };
+    let renew: (() => void) | undefined;
+    const showCode = vi
+      .fn<WebSignInApi["showCode"]>()
+      .mockResolvedValueOnce(code)
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            renew = () => resolve(code);
+          }),
+      );
+    render(<PhoneGroup client={client({ showCode })} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "QR コードを表示" }),
+    );
+    await screen.findByRole("img");
+    // Slow: it is asked for once, however long it takes.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9_100);
+    });
+    expect(showCode).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "隠す" }));
+    await act(async () => {
+      renew?.();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByRole("img")).toBeNull();
+  });
 });

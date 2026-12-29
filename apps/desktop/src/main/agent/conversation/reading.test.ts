@@ -26,6 +26,14 @@ import { errorFromWire, errorToWire } from "../../agentEngine/protocol.js";
 import { bothRead } from "../../../model/refusal.js";
 import { ownFailure } from "./conversation.testKit.js";
 
+/** What is read of a conversation neither lost nor crashed, unless `given` says so. */
+function observed(
+	given: Partial<Parameters<typeof observeConversation>[0]> &
+		Pick<Parameters<typeof observeConversation>[0], "transcript">,
+) {
+	return observeConversation({ lost: undefined, crashed: undefined, ...given });
+}
+
 const running: ConversationEvent[] = [
 	{ type: "state", state: { phase: "ready", turn: "running" } },
 	{
@@ -33,7 +41,7 @@ const running: ConversationEvent[] = [
 		entry: aToolEntry({
 			id: entryId("tool:1"),
 			tool: "Bash",
-			title: "Bash: npm test",
+			title: { verb: "Bash", target: "npm test" },
 			status: "running",
 		}),
 	},
@@ -42,29 +50,23 @@ const running: ConversationEvent[] = [
 describe("reading a conversation", () => {
 	it("is its status and activity, with nothing wrong", () => {
 		expect(
-			observeConversation({
-				transcript: applyEvents(EMPTY_TRANSCRIPT, running),
-				lost: undefined,
-				crashed: undefined,
-			}),
+			observed({ transcript: applyEvents(EMPTY_TRANSCRIPT, running) }),
 		).toEqual({
 			status: "working",
 			standing: { at: "turn" },
 			activity: "Bash: npm test",
-			contextKey: "-:0",
+			modelContext: { compactions: 0 },
 			failure: undefined,
 		});
 	});
 
 	it("is working while DevHub's own next words are on their way", () => {
 		const read = (saying: boolean) =>
-			observeConversation({
+			observed({
 				transcript: {
 					...EMPTY_TRANSCRIPT,
 					state: { phase: "ready", turn: "none" },
 				},
-				lost: undefined,
-				crashed: undefined,
 				saying,
 			}).status;
 		expect(read(false)).toBe("idle");
@@ -81,15 +83,11 @@ describe("reading a conversation", () => {
 			effort: { current: "high", choices: [] },
 		};
 		expect(
-			observeConversation({
-				transcript: { ...EMPTY_TRANSCRIPT, session },
-				lost: undefined,
-				crashed: undefined,
-			}).runs,
+			observed({ transcript: { ...EMPTY_TRANSCRIPT, session } }).runs,
 		).toEqual({ model: "Opus 4.5", effort: "high" });
 		// A model that takes no effort: the model alone.
 		expect(
-			observeConversation({
+			observed({
 				transcript: {
 					...EMPTY_TRANSCRIPT,
 					session: {
@@ -97,24 +95,16 @@ describe("reading a conversation", () => {
 						effort: { current: undefined, choices: [] },
 					},
 				},
-				lost: undefined,
-				crashed: undefined,
 			}).runs,
 		).toEqual({ model: "Opus 4.5" });
 	});
 
 	it("is unknown while connecting, as a screen nobody has read", () => {
-		expect(
-			observeConversation({
-				transcript: EMPTY_TRANSCRIPT,
-				lost: undefined,
-				crashed: undefined,
-			}),
-		).toEqual({
+		expect(observed({ transcript: EMPTY_TRANSCRIPT })).toEqual({
 			status: "unknown",
 			standing: { at: "unread" },
 			activity: undefined,
-			contextKey: "-:0",
+			modelContext: { compactions: 0 },
 			failure: undefined,
 		});
 	});
@@ -134,11 +124,7 @@ describe("reading a conversation", () => {
 	it("is unknown, and says the host is lost, while the journal cannot be followed", () => {
 		const lost = new HostLinkFailure("stream_lost", "the journal stopped", 120);
 		expect(
-			observeConversation({
-				transcript: applyEvents(EMPTY_TRANSCRIPT, running),
-				lost,
-				crashed: undefined,
-			}),
+			observed({ transcript: applyEvents(EMPTY_TRANSCRIPT, running), lost }),
 		).toEqual({
 			status: "unknown",
 			standing: { at: "unread" },
@@ -156,11 +142,7 @@ describe("reading a conversation", () => {
 		// Host files gone are not tried again, and it does not say they are.
 		const gone = new HostLinkFailure("state_missing", "gone for good", 0);
 		expect(
-			observeConversation({
-				transcript: EMPTY_TRANSCRIPT,
-				lost: gone,
-				crashed: undefined,
-			}).failure,
+			observed({ transcript: EMPTY_TRANSCRIPT, lost: gone }).failure,
 		).toEqual({
 			code: "conversation_host_lost",
 			reason: { message: "gone for good", shown: gone.shown },
@@ -170,9 +152,8 @@ describe("reading a conversation", () => {
 
 	it("is an error, saying what went wrong, when DevHub could not follow it at all", () => {
 		expect(
-			observeConversation({
+			observed({
 				transcript: applyEvents(EMPTY_TRANSCRIPT, running),
-				lost: undefined,
 				crashed: new Error("home() did not answer"),
 			}),
 		).toEqual({
@@ -204,9 +185,7 @@ describe("reading a conversation", () => {
 				},
 			},
 		]);
-		expect(
-			observeConversation({ transcript, lost: undefined, crashed: undefined }),
-		).toEqual({
+		expect(observed({ transcript })).toEqual({
 			status: "error",
 			standing: {
 				at: "broken",
@@ -216,7 +195,7 @@ describe("reading a conversation", () => {
 				},
 			},
 			activity: undefined,
-			contextKey: "-:0",
+			modelContext: { compactions: 0 },
 			failure: {
 				code: "conversation_protocol_mismatch",
 				reason: bothRead("assistant.message.content: expected an array"),
@@ -232,18 +211,17 @@ describe("reading a conversation", () => {
 			errorWireAt("settings_refused"),
 			"/Users/someone/.config/devhub/settings.toml: general.default_view は拒否されました: invalid_default_view. ファイルが直るまで、DevHub はデフォルトで動作します。",
 		);
-		const observed = observeConversation({
+		const seen = observed({
 			transcript: EMPTY_TRANSCRIPT,
-			lost: undefined,
 			crashed: new NamedFailure(wire),
 		});
-		expect(observed.failure).toEqual({
+		expect(seen.failure).toEqual({
 			code: "conversation_failed",
 			reason: bothRead(
 				`DevHub の設定ファイルを使用できませんでした。${wire.detail ?? ""}`,
 			),
 		});
-		expect(observed.failure?.reason?.shown).not.toContain("{");
+		expect(seen.failure?.reason?.shown).not.toContain("{");
 	});
 });
 
@@ -283,11 +261,7 @@ describe("a conversation stopped by a failure, waiting on someone (agentStop)", 
 			reason: bothRead("API Error: 500 Overloaded"),
 		});
 		expect(
-			observeConversation({
-				transcript: ended("failed", "API Error: 500 Overloaded"),
-				lost: undefined,
-				crashed: undefined,
-			}),
+			observed({ transcript: ended("failed", "API Error: 500 Overloaded") }),
 		).toMatchObject({
 			status: "error",
 			standing: {
@@ -334,9 +308,8 @@ describe("following again", () => {
 			expect(followsAgain(errorFromWire(errorToWire(failure)))).toBe(true);
 		}
 		expect(
-			observeConversation({
+			observed({
 				transcript: EMPTY_TRANSCRIPT,
-				lost: undefined,
 				crashed: portFailure("timed_out"),
 			}).failure,
 		).toEqual({

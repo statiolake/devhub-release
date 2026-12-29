@@ -169,7 +169,7 @@ export class AgentReconciler {
 export class AgentReconcilers {
 	readonly #loops = new Map<MachineId, AgentReconciler>();
 	readonly #reconcile: (host: ReconcileHost) => Promise<void>;
-	readonly #onFailure: (error: unknown) => void;
+	readonly #onFailure: AgentReconcilerOptions["onFailure"];
 	readonly #record: (() => void) | undefined;
 	readonly #pace: PollPace | undefined;
 	#stopped = false;

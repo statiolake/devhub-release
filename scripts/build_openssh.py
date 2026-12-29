@@ -182,7 +182,7 @@ def openssh_environment(target: str) -> dict[str, str]:
 	"""
 	return {
 		**environment(target, linux_compiler="cc"),
-		"SOURCE_DATE_EPOCH": "1762300800",  # 2026-11-05, OpenSSH 10.6p2's day
+		"SOURCE_DATE_EPOCH": "1793836800",  # 2026-11-05, OpenSSH 10.6p2's day
 	}
 
 

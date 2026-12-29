@@ -9,13 +9,13 @@
  */
 
 import { sendLine } from "./words/agent.js";
-import { shortId } from "../../../model/idNames.js";
+import { shortId, nameAndId } from "../../../model/idNames.js";
 import type { AgentId } from "../../../model/ids.js";
 import { noTaskAgent } from "../../orchestrator/taskPlan.js";
 import { SYSTEM_CLOCK } from "../../../model/clock.js";
 import { handedOut } from "../../secrets/handedOut.js";
 import { CardStateRefusal } from "../../../model/plan.js";
-import { onlyReads } from "../../../model/verbCards.js";
+import { nounOf, onlyReads } from "../../../model/verbCards.js";
 import type { TellVerb, TellCommand } from "./command.js";
 import { workspaceNameAsRead } from "../../../model/workspaceNames.js";
 import { type StartCommand, TellCall, type VerbTable } from "./call.js";
@@ -36,7 +36,10 @@ import { secretsVerbs } from "./verbs/secrets.js";
 import { settingsVerbs } from "./verbs/settings.js";
 import { usageVerbs } from "./verbs/usage.js";
 import { windowVerbs } from "./verbs/window.js";
-import { parseMarkedTaskId } from "../../../model/orchestrationIds.js";
+import {
+	parseMarkedTaskId,
+	type TaskId,
+} from "../../../model/orchestrationIds.js";
 import { Refusal } from "../../../model/refusal.js";
 import { sessionVerbs } from "./verbs/session.js";
 import { issueVerbs } from "./verbs/issue.js";
@@ -88,23 +91,31 @@ function nounVerbs(
 		...agentChildVerbs(ports, clock),
 		...agentResumeVerbs(ports),
 		...agentStartVerbs(ports, clock),
-		...agentTalkVerbs(ports, memory),
+		...agentTalkVerbs(ports, clock, memory),
 		...agentWaitVerbs(ports, clock, memory),
 		...workspaceVerbs(ports),
-		...taskVerbs(ports, clock, memory),
-		...escalationVerbs(ports, clock, memory),
+		...taskVerbs(ports, clock),
+		...escalationVerbs(ports, clock),
 		...troubleVerbs(ports, clock),
 		...memoryVerbs(ports),
-		...orchestratorVerbs(ports, agents),
+		...orchestratorVerbs(ports, clock, agents),
 		...boardVerbs(ports, clock),
 		...windowVerbs(ports),
 	};
 }
 
+/** The words the verbs of the board are typed under. */
+const BOARD_NOUNS: ReadonlySet<string> = new Set([
+	"board",
+	"task",
+	"escalation",
+	"trouble",
+]);
+
 /** Whether `command` is about what the board keeps, or names a task of it. */
 function ofBoard(command: TellCommand): boolean {
 	return (
-		/^(board$|(task|escalation|trouble)-)/u.test(command.verb) ||
+		BOARD_NOUNS.has(nounOf(command.verb) ?? "") ||
 		commandSubjects(command).tasks.length > 0 ||
 		(command.verb === "status" && parseMarkedTaskId(command.ref) !== undefined)
 	);
@@ -125,6 +136,11 @@ export class TellService {
 		caller: TellCaller | undefined,
 	): Promise<TellAnswer> {
 		return this.carryOut(command, new TellCall(this.ports, caller));
+	}
+
+	/** The task `caller`'s session is for, as DevHub has it now. */
+	taskOf(caller: TellCaller): TaskId | undefined {
+		return new TellCall(this.ports, caller).sessionContext()?.task;
 	}
 
 	/**
@@ -152,18 +168,14 @@ export class TellService {
 	 * is now. Refused where another Agent has its conversation, which was then
 	 * told nothing.
 	 */
-	async resumeMember({
-		agentId,
-		text,
-		pictures,
-	}: MemberResume): Promise<AgentId> {
+	async resumeMember({ agentId, ...words }: MemberResume): Promise<AgentId> {
 		// DevHub's own start, as any of its side: in the GUI alone.
 		const resumed = await this.#goOn(agentId, { guiOnly: true });
 		if (resumed.kind === "running")
 			throw new Refusal(
-				`${agentId} の会話は開いているエージェント ${resumed.agent.name} (${resumed.agent.id}) が続けているので、再開も伝達もしていません。伝えるには ${sendLine(shortId(resumed.agent.id))} を使ってください。`,
+				`${agentId} の会話は開いているエージェント ${nameAndId(resumed.agent.name, resumed.agent.id)} が続けているので、再開も伝達もしていません。伝えるには ${sendLine(shortId(resumed.agent.id))} を使ってください。`,
 			);
-		this.ports.queueText(resumed.agentId, text, pictures);
+		this.ports.queueText({ ...words, agentId: resumed.agentId });
 		return resumed.agentId;
 	}
 
@@ -288,11 +300,17 @@ export class TellService {
 		}
 	}
 
-	/** `command`, answered by its verb's entry of the table. */
+	/**
+	 * `command`, answered by its verb's entry of the table; judged as it runs, for
+	 * what was waited for since it was typed (the person's leave, GitHub) took a
+	 * while: DevHub may be quitting, or the person talking with the Agent.
+	 */
 	private async execute(
 		command: TellCommand,
 		call: TellCall,
 	): Promise<TellAnswer> {
+		const judgement = judged(this.ports, call, command);
+		if (judgement.kind === "refused") throw new Refusal(judgement.reason);
 		observe(this.ports, this.clock, this.memory);
 		const answer = this.#verbs[command.verb] as (
 			command: TellCommand,

@@ -1,5 +1,7 @@
 /** Codex's plan limits, asked of `codex app-server`. */
 
+import { signInCommand } from "../../../../model/providerWords.js";
+import type { AppServerAnswer } from "./askAppServer.js";
 import { usageRefused } from "../usageSource.js";
 import type { UsageReading } from "../../../../model/usage.js";
 import { Refusal } from "../../../../model/refusal.js";
@@ -27,10 +29,7 @@ import { Reader } from "./reader.js";
  * ask about, and leaving one unanswered could hold the server.
  */
 export class CodexUsageSource implements UsageSource {
-	readonly #pending: PendingRequests<
-		| { readonly ok: true; readonly result: unknown }
-		| { readonly ok: false; readonly error: string }
-	>;
+	readonly #pending: PendingRequests<AppServerAnswer>;
 	readonly #reader = new Reader(undefined);
 	#next = 0;
 
@@ -60,8 +59,8 @@ export class CodexUsageSource implements UsageSource {
 		);
 		if (account.account === null) {
 			throw new Refusal(
-				"codex is not signed in, so it has no limits to read. Run `codex login` in a terminal.",
-				"Codex にサインインしていないため、上限を読めません。ターミナルで `codex login` を実行してください。",
+				`codex is not signed in, so it has no limits to read. Run \`${signInCommand("codex")}\` in a terminal.`,
+				`Codex にサインインしていないため、上限を読めません。ターミナルで \`${signInCommand("codex")}\` を実行してください。`,
 			);
 		}
 		// Any other is refused by the read ("chatgpt authentication required").
@@ -84,7 +83,8 @@ export class CodexUsageSource implements UsageSource {
 		const answer = this.#pending.wait(String(id));
 		this.child.send({ id, method, params });
 		const outcome = await answer;
-		if (!outcome.ok) throw usageRefused("codex", method, outcome.error);
+		if ("refusal" in outcome)
+			throw usageRefused("codex", method, outcome.refusal.message);
 		return outcome.result;
 	}
 
@@ -100,15 +100,13 @@ export class CodexUsageSource implements UsageSource {
 					);
 				case "response":
 					return this.#pending.answer(String(message.id), {
-						ok: true,
 						result: message.result,
 					});
 				case "error":
 					return this.#pending.answer(
 						message.id === null ? "null" : String(message.id),
 						{
-							ok: false,
-							error: refusalWords(message),
+							refusal: new Error(refusalWords(message)),
 						},
 					);
 			}

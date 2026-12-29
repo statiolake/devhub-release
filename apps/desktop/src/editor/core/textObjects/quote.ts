@@ -13,7 +13,7 @@ import { rangeInLine } from "../../../model/rangeInLine";
 import type { TypedRange } from "../context";
 import { quoteescape } from "../options/quoteescape";
 import { defineTextObject } from "../registry";
-import { isBlank } from "../text";
+import { escapesBefore, isBlank } from "../text";
 import { order, type Cursor } from "../types";
 
 /** The next unescaped `quote` at or after `from`, or -1. An escape character skips the next one. */
@@ -39,8 +39,7 @@ function prevQuote(
   escape: string,
 ): number {
   for (let i = from - 1; i >= 0; i--) {
-    let n = 0;
-    while (i - n > 0 && escape.includes(line[i - n - 1])) n++;
+    const n = escapesBefore(line, i, escape);
     if (n % 2 === 1) i -= n;
     else if (line[i] === quote) return i;
   }

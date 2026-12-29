@@ -45,13 +45,16 @@ import {
 	type InspectedContainer,
 } from "./dockerJson.js";
 import { asRecord, isRecord } from "../../model/record.js";
-import type { MachineId } from "../../model/machineId.js";
+import type { MachineFolder, MachineId } from "../../model/machineId.js";
 import { MINUTE_MS } from "../../model/clock.js";
 import { posix } from "node:path";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { RollingTally } from "../diagnostics/rollingTally.js";
 import { runtimeUnavailable } from "../../model/runtimeMissing.js";
-import { type ContainerAttachment, shortId } from "../../model/container.js";
+import {
+	type ContainerAttachment,
+	shortContainerId,
+} from "../../model/container.js";
 import type { ContainerRef } from "../../../../../packages/extension-api/devhub.js";
 import { OperationDeadline } from "../terminal/command.js";
 import {
@@ -63,6 +66,7 @@ import {
 	machineCalled,
 	machineWhere,
 	type MachineNames,
+	containerCalled,
 } from "../../model/machineName.js";
 import type { StreamLaunch } from "./byteStream.js";
 import { pathMapFromMounts, type PathMap } from "./pathMap.js";
@@ -87,9 +91,11 @@ import {
 	type ToolchainReading,
 	type ToolchainRuntime,
 } from "./runtime.js";
+import type { ToolMachine } from "./deliveredTools.js";
 import type { HostTool, ToolDelivery } from "./toolDelivery.js";
 import { programSaid, programWhy } from "../../model/programSaid.js";
 import { failureText } from "../../model/failure.js";
+import { isAbsolutePath } from "../../model/pathNames.js";
 
 /** The label the dev container CLI writes the merged definition into. */
 export const DEVCONTAINER_METADATA_LABEL = "devcontainer.metadata";
@@ -152,6 +158,11 @@ export class DockerOnMachine {
 		return machineCalled(this.machine.names, after);
 	}
 
+	/** One of its containers by `name`, for a sentence of the person's. */
+	containerShown(name: string): string {
+		return `${this.machineShown("の")}${containerCalled(name)}`;
+	}
+
 	/** For a log and whoever asked: `this machine`, or the host. */
 	get machineLabel(): string {
 		return this.machine.names.host ?? "this machine";
@@ -212,7 +223,7 @@ export function describeContainerRef(ref: ContainerRef): string {
 export function containerRefShown(ref: ContainerRef): string {
 	switch (ref.by) {
 		case "name":
-			return `コンテナ ${ref.name}`;
+			return containerCalled(ref.name);
 		case "compose":
 			return `Compose サービス ${ref.project}/${ref.service}`;
 		case "devcontainer":
@@ -288,7 +299,8 @@ export function labelledRefs(
 	const service = labels[COMPOSE_SERVICE_LABEL];
 	return [
 		...(labels[DEVCONTAINER_FOLDER_LABEL] === folder &&
-		configFile?.startsWith("/") === true
+		configFile !== undefined &&
+		isAbsolutePath(configFile)
 			? [{ by: "devcontainer" as const, configFile }]
 			: []),
 		...(project === undefined || service === undefined
@@ -466,7 +478,7 @@ export async function findContainer(
 			reason: {
 				message:
 					`The ${describeContainerRef(ref)} names ${String(found.length)} containers on ${docker.machineLabel}: ` +
-					`${found.map((each) => `${each.name} (${shortId(each.id)})`).join(", ")}. ` +
+					`${found.map((each) => `${each.name} (${shortContainerId(each.id)})`).join(", ")}. ` +
 					"DevHub attaches to one container; attach to one of them by name.",
 				shown:
 					`${docker.machineShown("に")} ${containerRefShown(ref)} が ${String(found.length)} 個あります（${found.map((each) => each.name).join("、")}）。` +
@@ -525,7 +537,7 @@ export async function startIfStopped(
 		throw portFailure("unavailable", {
 			reason: {
 				message: `DevHub could not start the container ${container.name} on ${docker.machineLabel} (it was ${container.status}): ${said}`,
-				shown: `${docker.machineShown("の")}コンテナ ${container.name} を起動できませんでした（docker: ${said}）。`,
+				shown: `${docker.containerShown(container.name)} を起動できませんでした（docker: ${said}）。`,
 			},
 		});
 	}
@@ -543,7 +555,9 @@ function notRunning(
 	docker: DockerOnMachine,
 	name: string,
 	from:
-		| { readonly kind: "gone" | "stopped" | "paused"; readonly said: string }
+		| (DockerRefusal & {
+				readonly kind: Exclude<DockerRefusal["kind"], "daemon">;
+		  })
 		| Pick<InspectedContainer, "paused" | "status">,
 ): PortFailure {
 	const [kind, why] =
@@ -551,7 +565,7 @@ function notRunning(
 			? [from.kind, `docker: ${from.said}`]
 			: [from.paused ? "paused" : "stopped", from.status];
 	const container = `The container ${name} on ${docker.machineLabel}`;
-	const shown = `${docker.machineShown("の")}コンテナ ${name}`;
+	const shown = docker.containerShown(name);
 	const reason = {
 		gone: {
 			message: `${container} is gone (${why})`,
@@ -629,18 +643,15 @@ export async function canonicalMounts(
 	);
 }
 
-export interface ContainerToolchainOptions {
+export interface ContainerToolchainOptions
+	extends Pick<ContainerToolchainRequest, "folder" | "attachment"> {
 	readonly docker: DockerOnMachine;
-	readonly ref: ContainerRef;
-	/** The Workspace's folder on the machine. */
-	readonly folder: string;
-	readonly attachment: ContainerAttachment;
 	readonly container: InspectedContainer;
 	/** Whether finding it ran `docker start`. */
 	readonly started: boolean;
 	readonly paths: PathMap;
 	/** Where each delivered tool comes from: the profile's (`registry.ts`). */
-	readonly delivery: (tool: HostTool) => ToolDelivery;
+	readonly delivery: ToolMachine["delivery"];
 }
 
 /** How a container stands to its toolchain (`ContainerToolchain`). */
@@ -683,7 +694,7 @@ export class ContainerToolchain
 	readonly #ref: ContainerRef;
 	readonly #folder: string;
 	readonly #remoteEnv: Readonly<Record<string, string | null>> | undefined;
-	readonly #delivery: (tool: HostTool) => ToolDelivery;
+	readonly #delivery: ToolMachine["delivery"];
 	readonly #recentExecs = new RollingTally(MINUTE_MS);
 	/** Moved by `#moves` alone. */
 	#standing: ContainerStanding = { at: "up" };
@@ -692,7 +703,7 @@ export class ContainerToolchain
 	constructor(options: ContainerToolchainOptions) {
 		super();
 		this.#docker = options.docker;
-		this.#ref = options.ref;
+		this.#ref = options.attachment.ref;
 		this.#folder = options.folder;
 		this.#delivery = options.delivery;
 		this.containerId = options.container.id;
@@ -717,7 +728,7 @@ export class ContainerToolchain
 	}
 
 	override get machineShown(): string {
-		return `${this.#docker.machineShown("の")}コンテナ ${this.containerName}`;
+		return this.#docker.containerShown(this.containerName);
 	}
 
 	get cadence(): RuntimeCadence {
@@ -762,9 +773,10 @@ export class ContainerToolchain
 	/**
 	 * A reconnect, as opening the Workspace makes one: asked again when
 	 * something said to, and started when it is stopped. Rejects, as every
-	 * later call will, when the ref now names another container.
+	 * later call will, when the ref now names another container. Whether it
+	 * ran `docker start`.
 	 */
-	reconnect(): Promise<void> {
+	reconnect(): Promise<boolean> {
 		return this.#bound(true);
 	}
 
@@ -879,27 +891,29 @@ export class ContainerToolchain
 
 	/**
 	 * Every command's first step: refused when it was rebuilt, and asked which
-	 * it is when that is not known. `start`: a reconnect, which starts it.
+	 * it is when that is not known. `start`: a reconnect, which starts it;
+	 * whether it did is the answer.
 	 */
-	async #bound(start: boolean): Promise<void> {
+	async #bound(start: boolean): Promise<boolean> {
 		if (this.#standing.at === "rebuilt") throw this.#standing.failure;
-		if (this.#standing.at === "unsure") await this.#check(start);
+		return this.#standing.at === "unsure" && (await this.#check(start));
 	}
 
 	/**
 	 * Which container the ref names now. Another id supersedes this one, and
 	 * this call throws with it: the command that noticed must not run in a
 	 * filesystem that is not the one DevHub delivered into. The same id is
-	 * this one still, started when `start` says a reconnect is under way.
+	 * this one still, started when `start` says a reconnect is under way;
+	 * whether it was started is the answer.
 	 */
-	async #check(start: boolean): Promise<void> {
+	async #check(start: boolean): Promise<boolean> {
 		const found = await this.#look();
 		if (found.id !== this.containerId) {
 			const failure = portFailure("unavailable", {
 				reason: {
 					message:
 						`The ${describeContainerRef(this.#ref)} on ${this.#docker.machineLabel} is a new container now ` +
-						`(${shortId(found.id)}, was ${shortId(this.containerId)}): nothing more runs in the old one, ` +
+						`(${shortContainerId(found.id)}, was ${shortContainerId(this.containerId)}): nothing more runs in the old one, ` +
 						"and DevHub delivers into the new one afresh.",
 					shown: `${this.#docker.machineShown("の")} ${containerRefShown(this.#ref)} が作り直されたため、前のコンテナではもう何も実行しません。新しいコンテナを使います。`,
 				},
@@ -907,13 +921,14 @@ export class ContainerToolchain
 			this.#moves({ rebuilt: failure });
 			throw failure;
 		}
-		if (start) await startIfStopped(this.#docker, found);
-		else if (!found.running || found.paused) {
+		const started = start && (await startIfStopped(this.#docker, found));
+		if (!start && (!found.running || found.paused)) {
 			const failure = notRunning(this.#docker, this.containerName, found);
 			this.lastFailure = failureText(failure);
 			throw failure;
 		}
 		this.#moves("found");
+		return started;
 	}
 
 	/** The container the ref names now: one look at a time, whoever asks. */
@@ -930,9 +945,7 @@ export class ContainerToolchain
 }
 
 /** A container `ContainerToolchains` started while opening its toolchain. */
-export interface ContainerStarted {
-	readonly machine: MachineId;
-	readonly folder: string;
+export interface ContainerStarted extends MachineFolder {
 	readonly ref: ContainerRef;
 	readonly containerId: string;
 }
@@ -950,14 +963,18 @@ export interface ContainerToolchainRequest {
  * user, made on first use and again once its container was rebuilt.
  */
 export class ContainerToolchains {
-	readonly #entries = new Map<string, Promise<ContainerToolchain>>();
+	/** Per machine, by folder, ref and user (`#keyOf`). */
+	readonly #entries = new Map<
+		MachineId,
+		Map<string, Promise<ContainerToolchain>>
+	>();
 	readonly #dockers = new Map<MachineId, Promise<string>>();
-	readonly #delivery: (tool: HostTool) => ToolDelivery;
+	readonly #delivery: ToolMachine["delivery"];
 	readonly #dockerProgram: string;
 	#onStarted: ((started: ContainerStarted) => void) | undefined;
 
 	constructor(options: {
-		readonly delivery: (tool: HostTool) => ToolDelivery;
+		readonly delivery: ToolMachine["delivery"];
 		/** `docker`, or a path; resolved on each machine. */
 		readonly docker?: string;
 	}) {
@@ -967,11 +984,18 @@ export class ContainerToolchains {
 
 	static #keyOf(request: ContainerToolchainRequest): string {
 		return [
-			request.machine.id,
 			request.folder,
 			JSON.stringify(request.attachment.ref),
 			request.attachment.user ?? "",
 		].join("\0");
+	}
+
+	#entryOf(
+		request: ContainerToolchainRequest,
+	): Promise<ContainerToolchain> | undefined {
+		return this.#entries
+			.get(request.machine.id)
+			?.get(ContainerToolchains.#keyOf(request));
 	}
 
 	/**
@@ -982,15 +1006,15 @@ export class ContainerToolchains {
 	async held(
 		request: ContainerToolchainRequest,
 	): Promise<ContainerToolchain | undefined> {
-		const held = this.#entries.get(ContainerToolchains.#keyOf(request));
+		const held = this.#entryOf(request);
 		if (held === undefined) return undefined;
 		const current = await held.catch(() => undefined);
 		return current === undefined || current.superseded ? undefined : current;
 	}
 
 	/**
-	 * Told each time opening a toolchain ran `docker start` on its
-	 * container, so the attachment can remember the id DevHub started
+	 * Told each time opening a toolchain, or reconnecting one, ran `docker
+	 * start` on its container, so the attachment can remember the id DevHub started
 	 * (`startedId`, for `shutdownAction`). One listener: the app's.
 	 */
 	onStarted(listener: ((started: ContainerStarted) => void) | undefined): void {
@@ -1005,28 +1029,34 @@ export class ContainerToolchains {
 	async toolchainFor(
 		request: ContainerToolchainRequest,
 	): Promise<ContainerToolchain> {
-		const key = ContainerToolchains.#keyOf(request);
 		for (;;) {
-			const held = this.#entries.get(key);
+			const held = this.#entryOf(request);
 			if (held === undefined) break;
 			const current = await held.catch(() => undefined);
 			if (current === undefined || current.superseded) {
-				if (this.#entries.get(key) === held) this.#entries.delete(key);
+				this.#letGo(request, held);
 				continue;
 			}
 			try {
-				await current.reconnect();
+				if (await current.reconnect())
+					this.#started(request, current.containerId);
 			} catch (failure: unknown) {
 				if (!current.superseded) throw failure;
-				if (this.#entries.get(key) === held) this.#entries.delete(key);
+				this.#letGo(request, held);
 				continue;
 			}
 			return current;
 		}
 		const pending = this.#open(request);
-		this.#entries.set(key, pending);
+		const { id } = request.machine;
+		this.#entries.set(
+			id,
+			(
+				this.#entries.get(id) ?? new Map<string, Promise<ContainerToolchain>>()
+			).set(ContainerToolchains.#keyOf(request), pending),
+		);
 		pending.catch(() => {
-			if (this.#entries.get(key) === pending) this.#entries.delete(key);
+			this.#letGo(request, pending);
 		});
 		return pending;
 	}
@@ -1040,12 +1070,19 @@ export class ContainerToolchains {
 		return new DockerOnMachine(machine, await this.#docker(machine));
 	}
 
+	/** `request`'s toolchain is `gone`: let go of, unless another took its place. */
+	#letGo(
+		request: ContainerToolchainRequest,
+		gone: Promise<ContainerToolchain>,
+	): void {
+		const its = this.#entries.get(request.machine.id);
+		const key = ContainerToolchains.#keyOf(request);
+		if (its?.get(key) === gone) its.delete(key);
+	}
+
 	/** Let go of every toolchain on a machine that is going away. */
 	forgetMachine(id: MachineId): void {
-		const prefix = `${id}\0`;
-		for (const key of [...this.#entries.keys()]) {
-			if (key.startsWith(prefix)) this.#entries.delete(key);
-		}
+		this.#entries.delete(id);
 		this.#dockers.delete(id);
 	}
 
@@ -1062,24 +1099,25 @@ export class ContainerToolchains {
 			request.folder,
 		);
 		const started = await startIfStopped(docker, container);
-		if (started) {
-			this.#onStarted?.({
-				machine: request.machine.id,
-				folder: request.folder,
-				ref: request.attachment.ref,
-				containerId: container.id,
-			});
-		}
+		if (started) this.#started(request, container.id);
 		const mounts = await canonicalMounts(request.machine, container.mounts);
 		return new ContainerToolchain({
 			docker,
-			ref: request.attachment.ref,
 			folder: request.folder,
 			attachment: request.attachment,
 			container,
 			started,
 			paths: pathMapFromMounts(mounts),
 			delivery: this.#delivery,
+		});
+	}
+
+	#started(request: ContainerToolchainRequest, containerId: string): void {
+		this.#onStarted?.({
+			machine: request.machine.id,
+			root: request.folder,
+			ref: request.attachment.ref,
+			containerId,
 		});
 	}
 

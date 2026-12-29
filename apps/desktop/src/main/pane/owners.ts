@@ -5,8 +5,12 @@
  * record is the person's, and nobody else has used it.
  */
 
-import { pageIdWritten, type PageId } from "../../model/pageId.js";
-import type { WorkspaceId } from "../../model/ids.js";
+import {
+	pageIdWritten,
+	type PageId,
+	type PaneOfWorkspace,
+} from "../../model/pageId.js";
+import { agentIdWritten, type WorkspaceId } from "../../model/ids.js";
 import { isStringList } from "../../model/record.js";
 import {
 	eachRead,
@@ -15,15 +19,47 @@ import {
 	recordForm,
 } from "../storage/jsonFile.js";
 import { named } from "../../model/cutText.js";
+import type { PaneActor } from "./paneCall.js";
 import { type KeptValue, KeptFile } from "../storage/keptFile.js";
+
+/** Whose a pane is, when it is not the person's: an Agent's, or a program's outside DevHub. */
+export type Owner = Exclude<PaneActor, { readonly kind: "person" }>;
+
+/** Whose what `actor` opens is; undefined: the person's. */
+export const ownerOf = (actor: PaneActor): Owner | undefined =>
+	actor.kind === "person" ? undefined : actor;
+
+export function sameOwner(
+	one: Owner | undefined,
+	other: Owner | undefined,
+): boolean {
+	return one === undefined || other === undefined
+		? one === other
+		: ownerText(one) === ownerText(other);
+}
+
+/** `owner` as the file and `pane list --json` have it. */
+export const ownerText = (owner: Owner): string =>
+	owner.kind === "agent" ? `agent:${owner.agentId}` : `external:${owner.label}`;
+
+/** `ownerText` read again; a name that is no Agent's id is a program's label. */
+function ownerRead(text: string): Owner {
+	const at = text.indexOf(":");
+	const name = text.slice(at + 1);
+	const agentId =
+		text.slice(0, at) === "agent" ? agentIdWritten(name) : undefined;
+	return agentId === undefined
+		? { kind: "external", label: name }
+		: { kind: "agent", agentId };
+}
 
 /** Whose a pane is, as the record has it. */
 export interface PaneOwner {
 	readonly workspaceId: WorkspaceId;
-	/** `agent:<id>` or `external:<label>`; absent: the person's. */
-	readonly owner?: string;
+	/** Absent: the person's. */
+	readonly owner?: Owner;
 	/** Who else may act there, as the person said. */
-	readonly granted?: readonly string[];
+	readonly granted?: readonly Owner[];
 	/** Not the person alone has used it (`PaneOwners.usedByOthers`). */
 	readonly usedByOthers?: true;
 }
@@ -34,14 +70,24 @@ export type OwnedPanes = Map<PageId, PaneOwner>;
 export class PaneOwners {
 	constructor(private readonly panes: KeptValue<OwnedPanes>) {}
 
-	owner(pane: PageId): string | undefined {
+	/**
+	 * The record did not read, or not whole: the terminals of `held` are not
+	 * known to be the person's alone, so none of them is.
+	 */
+	unread(held: readonly PaneOfWorkspace[]): void {
+		for (const { workspaceId, pane } of held) this.markUsed(workspaceId, pane);
+	}
+
+	owner(pane: PageId): Owner | undefined {
 		return this.panes.value.get(pane)?.owner;
 	}
 
 	/** Whether `who` may act in `pane`: it opened it, or was let. */
-	allows(pane: PageId, who: string): boolean {
-		const entry = this.panes.value.get(pane);
-		return entry?.owner === who || (entry?.granted ?? []).includes(who);
+	allows(pane: PageId, who: Owner): boolean {
+		return (
+			sameOwner(this.panes.value.get(pane)?.owner, who) ||
+			this.granted(pane, who)
+		);
 	}
 
 	/**
@@ -49,11 +95,13 @@ export class PaneOwners {
 	 * to a question): what running something there needs, its own pane
 	 * included (`PaneRights.mayAct`).
 	 */
-	granted(pane: PageId, who: string): boolean {
-		return (this.panes.value.get(pane)?.granted ?? []).includes(who);
+	granted(pane: PageId, who: Owner): boolean {
+		return (this.panes.value.get(pane)?.granted ?? []).some((one) =>
+			sameOwner(one, who),
+		);
 	}
 
-	setOwner(workspaceId: WorkspaceId, pane: PageId, owner: string): void {
+	setOwner(workspaceId: WorkspaceId, pane: PageId, owner: Owner): void {
 		this.panes.value.set(pane, {
 			...this.panes.value.get(pane),
 			workspaceId,
@@ -81,9 +129,9 @@ export class PaneOwners {
 		this.panes.changedAtOnce();
 	}
 
-	grant(workspaceId: WorkspaceId, pane: PageId, who: string): void {
+	grant(workspaceId: WorkspaceId, pane: PageId, who: Owner): void {
+		if (this.granted(pane, who)) return;
 		const entry = this.panes.value.get(pane);
-		if ((entry?.granted ?? []).includes(who)) return;
 		this.panes.value.set(pane, {
 			...entry,
 			workspaceId,
@@ -114,19 +162,46 @@ export class PaneOwners {
 
 const FORM = recordForm(1, "panes");
 
+/** What `PaneOwners.unread` means to the person. */
+const NOT_ALONE =
+	"いま開いているターミナルは、エージェントも使ったかもしれないものとして扱うため、そこで実行した devhub をマスターのものとは確かめられません（新しいターミナルなら確かめられます）";
+
 /** `pane-owners.json`, at `path`. */
 export function paneOwnersFile(path: string): KeptFile<OwnedPanes> {
 	return new KeptFile(path, {
 		empty: new Map(),
 		decode,
-		text: (panes) => FORM.text(Object.fromEntries(panes)),
-		lost: "どのペーンもマスターのものとして扱います",
-		lostSome: "そのペーンはマスターのものとして扱います。",
+		text: (panes) =>
+			FORM.text(
+				Object.fromEntries([...panes].map(([id, one]) => [id, stored(one)])),
+			),
+		lost: `どのペーンもマスターのものとして扱います。ただし、${NOT_ALONE}`,
+		lostSome: `そのペーンはマスターのものとして扱います。ただし、${NOT_ALONE}。`,
 	});
 }
 
+/** A pane's record as the file has it, its owners as `ownerText`. */
+interface StoredOwner extends Omit<PaneOwner, "owner" | "granted"> {
+	readonly owner?: string;
+	readonly granted?: readonly string[];
+}
+
+function stored({
+	workspaceId,
+	owner,
+	granted,
+	usedByOthers,
+}: PaneOwner): StoredOwner {
+	return {
+		workspaceId,
+		...(owner === undefined ? {} : { owner: ownerText(owner) }),
+		...(granted === undefined ? {} : { granted: granted.map(ownerText) }),
+		...(usedByOthers === undefined ? {} : { usedByOthers }),
+	};
+}
+
 function decode(value: unknown, leaveOut: LeaveOut): OwnedPanes {
-	const panes = FORM.body(value) as Record<string, Partial<PaneOwner> | null>;
+	const panes = FORM.body(value) as Record<string, Partial<StoredOwner> | null>;
 	return new Map(
 		eachRead(
 			Object.entries(panes),
@@ -144,7 +219,17 @@ function decode(value: unknown, leaveOut: LeaveOut): OwnedPanes {
 					throw new JsonShapeRefused(
 						"it is not a workspace, an owner, who else may act there and whether another used it",
 					);
-				return [pane, entry as PaneOwner];
+				const { owner, granted, ...rest } = entry as StoredOwner;
+				return [
+					pane,
+					{
+						...rest,
+						...(owner === undefined ? {} : { owner: ownerRead(owner) }),
+						...(granted === undefined
+							? {}
+							: { granted: granted.map(ownerRead) }),
+					},
+				];
 			},
 		),
 	);

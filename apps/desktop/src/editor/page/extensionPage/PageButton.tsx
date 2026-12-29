@@ -2,6 +2,7 @@
 
 import type { ButtonHTMLAttributes, PointerEvent } from "react";
 import { displayKeys } from "../../../model/keyNotation";
+import type { PressButton } from "./formModel";
 
 /** The page keeps the keys where they are; the press is the model's. */
 export const KEEPS_KEYS = {
@@ -15,12 +16,8 @@ export function PageButton({
   action: { label, key, disabled },
   ...button
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
-  readonly action: {
-    readonly label: string;
-    readonly key?: string;
-    /** Why it cannot be pressed now. */
-    readonly disabled?: string | undefined;
-  };
+  /** `disabled`: why it cannot be pressed now. */
+  readonly action: Pick<PressButton, "label" | "key" | "disabled">;
 }) {
   return (
     <button

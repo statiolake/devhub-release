@@ -7,6 +7,7 @@
  * phone in dark mode is a black screen.
  */
 
+import { hushed } from "../model/console.testKit";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -21,6 +22,7 @@ import { openEventStream } from "./eventStream";
 import { ANOTHER_BUILD, PAGE_BUILD, PAGE_SECRET } from "../ipc/webWire";
 import { errorWire } from "../model/failure";
 import { Refusal } from "../model/refusal";
+import { fakeOf } from "../model/fake.testKit";
 
 const reloadPage = vi.hoisted(() => vi.fn());
 vi.mock("../shell/pageReload", () => ({ reloadPage }));
@@ -135,7 +137,14 @@ describe("a page of another build than DevHub", () => {
     vi
       .spyOn(performance, "getEntriesByType")
       .mockReturnValue(
-        type === undefined ? [] : [{ type } as unknown as PerformanceEntry],
+        type === undefined
+          ? []
+          : [
+              fakeOf<PerformanceNavigationTiming>(
+                "PerformanceNavigationTiming",
+                { type },
+              ),
+            ],
       );
   const refused: Fetch = () =>
     Promise.resolve(json(ANOTHER_BUILD, { error: refusal("版が違います。") }));
@@ -280,7 +289,7 @@ describe("pageStart", () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("no room", "QuotaExceededError");
     });
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    hushed("warn");
     const answer = () => Promise.resolve(json(200, { secret: "half" }));
     expect(await redeemSignInCode("x", { fetch: answer })).toMatchObject({
       kind: "signed-out",

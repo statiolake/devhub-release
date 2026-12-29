@@ -5,7 +5,7 @@
  *
  * One rule (`look`), judged after every event and at the loop's time: a loop
  * whose time has come is sent once nothing is in its way — a turn, a card, a
- * usage limit, the person's own messages — and never more than once for all
+ * usage limit until it has reset, the person's own messages — and never more than once for all
  * the times it missed meanwhile. A sleeping Agent is woken for it.
  *
  * What passed while DevHub was not running is not made up for: the loop goes
@@ -26,22 +26,22 @@ import {
 	nextSlot,
 	type AgentLoop,
 	type LoopCaps,
+	type LoopLimit,
 	type LoopRequest,
 	type LoopSetter,
 	type ShownLoop,
 	liveLoop,
 } from "../../../model/agentLoop.js";
+import { sameJson } from "../../../model/jsonValue.js";
 import type { ConversationEvent } from "../../../model/conversation.js";
 import { failureReason } from "../../failureReason.js";
 import type { WrittenWords } from "./heldQueue.js";
 import { DueTimer } from "./dueSend.js";
 import { ConversationRefused } from "./failures.js";
-import { RecordKeeper, type KeeperPorts } from "./keeper.js";
+import { RecordKeeper, type KeeperPorts, type KeptRecord } from "./keeper.js";
 import type { OwnLine } from "./ownLines.js";
 
-export interface LoopRecord {
-	/** Its place among the Agent's: a later one stands. */
-	readonly n: number;
+export interface LoopRecord extends KeptRecord {
 	/** None: it was stopped, or put away. */
 	readonly loop: AgentLoop | undefined;
 }
@@ -64,6 +64,8 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 	constructor(
 		ports: KeeperPorts,
 		private readonly caps: () => LoopCaps,
+		/** What it waits for at a usage limit (`LimitResumer.loopWaits`). */
+		private readonly limit: () => LoopLimit | undefined,
 	) {
 		super(ports);
 		this.#timer = new DueTimer(ports.clock, () => this.look());
@@ -72,7 +74,7 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 	/** When the loop comes next by itself, if nothing but its time holds it. */
 	override get comesAt(): number | undefined {
 		const loop = this.value;
-		return loopGoesOn(loop) && loopHeldBy(this.ports.transcript()) !== "limit"
+		return loopGoesOn(loop) && this.limit() === undefined
 			? loop.next
 			: undefined;
 	}
@@ -193,7 +195,7 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 	get isDue(): boolean {
 		return (
 			this.#come &&
-			loopHeldBy(this.ports.transcript()) === undefined &&
+			loopHeldBy(this.ports.transcript(), this.limit()) === undefined &&
 			this.ports.free()
 		);
 	}
@@ -295,23 +297,12 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 	protected draw(): void {
 		const loop = this.value;
 		const due = this.#come;
-		if (
-			this.#shown === undefined
-				? loop === undefined
-				: this.#shown.due === due && sameLoop(this.#shown, loop)
-		)
-			return;
-		this.#shown = loop === undefined ? undefined : { ...loop, due };
+		const shown =
+			loop === undefined
+				? undefined
+				: { ...loop, due, limit: due ? this.limit() : undefined };
+		if (sameJson(shown, this.#shown)) return;
+		this.#shown = shown;
 		this.ports.show({ type: "loop", loop: this.#shown });
 	}
-}
-
-/** Whether what is shown was made of `loop`. */
-function sameLoop(shown: ShownLoop, loop: AgentLoop | undefined): boolean {
-	return (
-		loop !== undefined &&
-		(Object.keys(loop) as (keyof AgentLoop)[]).every(
-			(key) => shown[key] === loop[key],
-		)
-	);
 }

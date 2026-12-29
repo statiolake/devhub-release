@@ -3,6 +3,7 @@
  * the test's to say, and so is when a message's write is answered.
  */
 
+import type { SentOrigin } from "../../../model/conversation.js";
 import {
 	claudeAnswer,
 	claudeEcho,
@@ -12,6 +13,21 @@ import {
 	type WrittenToClaude,
 } from "./claudeCli.testKit.js";
 import { FakeHost } from "./fakeHost.testKit.js";
+
+/** The user messages written to Claude, each after whom it was written for (`person: go`). */
+export const saidToClaude = (
+	host: Pick<FakeHost, "inLog">,
+): readonly string[] =>
+	host.inLog.flatMap(({ line }) => {
+		const message = JSON.parse(line) as {
+			type: string;
+			devhub_origin?: SentOrigin;
+			message?: { content: string };
+		};
+		return message.type === "user"
+			? [`${String(message.devhub_origin)}: ${message.message!.content}`]
+			: [];
+	});
 
 /** A host that answers a message's write when the test says so, and its CLI. */
 export class FakeClaudeHost extends FakeHost {

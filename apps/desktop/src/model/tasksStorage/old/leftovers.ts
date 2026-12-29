@@ -11,15 +11,15 @@ import { escalationState } from "../../escalations.js";
 import { unreleased } from "../../screening.js";
 import { termWords } from "../../gateTerms.js";
 import { withoutGate } from "../../gateRules.js";
-import { gateRef, isTaskRef, refId } from "../../plan.js";
+import { gateRef, isTaskRef } from "../../plan.js";
 import { withOneOffs } from "../../row.js";
 import {
   type TasksFile,
   escalationsTold,
   type ToldTasks,
 } from "../../tasksFile.js";
-import { conditionFrom, edgeFrom } from "../current/plan.js";
-import { eachOf, itemRef, type Stored } from "./values.js";
+import { gateTermFrom, edgeFrom } from "../current/plan.js";
+import { eachOf, itemRef, type Stored, type ToldStored } from "./values.js";
 import { withGuessedSatisfier } from "./versions1to5.js";
 
 /** A task's keys an older build kept that nothing reads now, and what each was. */
@@ -235,7 +235,7 @@ function withoutGoneGates(value: Stored, told: Told): Stored {
         return `cmd '${String(one["command"])}'`;
       if (isRecord(one) && GONE_TERMS.includes(one["kind"]))
         return `${String(one["kind"])} ${itemRef(String(one["item"])) ?? String(one["item"])}`;
-      const read = conditionFrom(one);
+      const read = gateTermFrom(one);
       return read === undefined ? JSON.stringify(one) : termWords(read);
     });
     const line = `${what} (${words.join("; ")}) を ${from} から外しました (${String(gone(conditions)?.["kind"])}: は廃止された種類のゲート)`;
@@ -260,7 +260,7 @@ function withoutGoneGates(value: Stored, told: Told): Stored {
       const held = listIn(value["edges"]).flatMap((edge) => {
         const { from, to } = edgeFrom(edge) ?? {};
         return from === gateRef(id) && to !== undefined && isTaskRef(to)
-          ? [`%${String(refId(to))}`]
+          ? [`%${String(to.id)}`]
           : [];
       });
       takenOff(
@@ -347,10 +347,7 @@ function closedOnMastersRung(one: Stored): boolean {
  * withdrawn while open, each said: the pass raises the stop as a trouble if
  * it still reads.
  */
-export function retireStopEscalations(
-  value: Stored,
-  now: number,
-): { readonly value: Stored; readonly said: readonly string[] } {
+export function retireStopEscalations(value: Stored, now: number): ToldStored {
   const said: string[] = [];
   return {
     value: eachOf(value, "escalations", (one) => {

@@ -281,7 +281,12 @@ describe("what is left alone or only said", () => {
 			);
 		}
 		expect(
-			planWorkspace({}, "/wt/a", "/wt/a", '/r"', '/r"/.git/worktrees/a'),
+			planWorkspace(
+				{},
+				"/wt/a",
+				{ toplevel: "/wt/a", gitDir: '/r"/.git/worktrees/a' },
+				'/r"',
+			),
 		).toEqual({
 			unsupported:
 				'/workspaces/r" has a " in it, which cannot be written in a mount.',
@@ -290,9 +295,8 @@ describe("what is left alone or only said", () => {
 			planWorkspace(
 				{ workspaceMount: "source=${localWorkspaceFolder},target=/w" },
 				"/wt/a",
-				"/wt/a",
+				{ toplevel: "/wt/a", gitDir: "/g" },
 				'/r",source=/etc,x="',
-				"/g",
 			),
 		).toHaveProperty("unsupported");
 	});
@@ -300,7 +304,7 @@ describe("what is left alone or only said", () => {
 
 describe("a worktree goes where its main checkout would", () => {
 	const plan = (raw: Record<string, unknown>, host = WORKTREE) =>
-		planWorkspace(raw, host, WORKTREE, MAIN, RECORD);
+		planWorkspace(raw, host, { toplevel: WORKTREE, gitDir: RECORD }, MAIN);
 	const written = (
 		result: ReturnType<typeof plan>,
 	): Record<string, unknown> => {

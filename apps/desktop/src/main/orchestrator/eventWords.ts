@@ -1,32 +1,37 @@
 /**
  * An event (`events.ts`) in words: the line the Orchestrator reads of it
  * (`eventLine`), what the person gave as the message it is sent as
- * (`personDeliveries`), and the prompt a delivery of lines is put in
+ * (`personMessages`), and the prompt a delivery of lines is put in
  * (`eventsMessage`).
  */
 
+import { isWord } from "../../model/ids.js";
+import type { OrchestratorConfig } from "../../model/configTables/orchestrator.js";
+import { subjectKey } from "../../model/subject.js";
+import { marksText } from "../../model/condition.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { pickedAnswer } from "../../model/leaderMemory.js";
-import { lineTo } from "../../model/cutText.js";
-import { shortId } from "../../model/idNames.js";
+import { lineTo, NAME_CHARS } from "../../model/cutText.js";
+import { shortId, agentMark } from "../../model/idNames.js";
 import {
 	taskMark,
 	gateMark,
 	type EscalationId,
+	type TitledTask,
 } from "../../model/orchestrationIds.js";
 import type { OtherEscalation, PersonWords } from "../../model/escalations.js";
 import { escalationRef } from "../../model/raised.js";
-import { injected } from "../../model/injectedTexts.js";
+import { injected, withTroubleLine } from "../../model/injectedTexts.js";
 import { withPermissionGrant } from "../../model/orchestratorPermissions.js";
 import {
 	EVENT_JSON_PLACEHOLDER,
 	EVENT_PLACEHOLDER,
 	renderEventPrompt,
+	ORDER_LINE,
 } from "../../model/orchestratorEvents.js";
 import {
 	type PriorityChange,
 	type EventAgent,
-	type EventTask,
 	type OrchestratorEvent,
 	type StateEvent,
 	type DevHubVersionChange,
@@ -38,6 +43,7 @@ import {
 	isInit,
 } from "./events.js";
 import { twoDigits, timeOfDay, saidByClock } from "../../model/clockTime.js";
+import { PERMISSION_ASKED } from "../../model/requestChoices.js";
 
 function priorityChangeWords(event: PriorityChange): string {
 	const changes = event.pairs
@@ -53,7 +59,7 @@ function priorityChangeWords(event: PriorityChange): string {
  * name has a space in it (then its id, which it takes too).
  */
 export function workspaceToken(label: string, id: WorkspaceId): string {
-	return /^\S+$/u.test(label) ? label : id;
+	return isWord(label) ? label : id;
 }
 
 /** One line, whitespace folded, at most `max` characters. */
@@ -62,19 +68,18 @@ export function excerpt(text: string | undefined, max = 120): string {
 }
 
 function agentToken(agent: EventAgent): string {
-	const name = agent.name === undefined ? "" : ` (${excerpt(agent.name, 40)})`;
-	return `agent=${shortId(agent.id)}${name}`;
+	return agentMark(agent.id, excerpt(agent.name, NAME_CHARS));
 }
 
 /** `%12「…」`: a task as a line names it. */
-function taskToken(task: EventTask): string {
+function taskToken(task: TitledTask): string {
 	return `${taskMark(task.id)}${title(task.title)}`;
 }
 
 function title(text: string | undefined): string {
 	return text === undefined || text.length === 0
 		? ""
-		: `「${excerpt(text, 40)}」`;
+		: `「${excerpt(text, NAME_CHARS)}」`;
 }
 
 /**
@@ -94,8 +99,8 @@ export function clockAt(ms: number, now: number, joiner = " "): string {
  * command takes and the facts as `key=value`, then `—` and a short summary
  * where there is one to say.
  */
-export function eventLine(event: OrchestratorEvent, now: number): string {
-	const parts = linePartsOf(event, now);
+export function eventLine(event: OrchestratorEvent): string {
+	const parts = linePartsOf(event);
 	return [
 		`[${event.type}]`,
 		...parts.head,
@@ -156,11 +161,7 @@ function scriptParts({ type, text }: ScriptLine): LineParts {
 	};
 }
 
-/** DevHub's notices to the leader end with the one line on 困りごと. */
-const withTroubleLine = (notice: string) =>
-	`${notice}\n${injected("trouble_line", { WHAT: "通知" })}`;
-
-function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
+function linePartsOf(event: OrchestratorEvent): LineParts {
 	switch (event.type) {
 		case "devhub.init":
 			return {
@@ -198,12 +199,12 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 		case "task.notice":
 			return {
 				head: [taskToken(event.task)],
-				summary: withTroubleLine(event.text),
+				summary: withTroubleLine(event.text, "通知"),
 			};
 		case "devhub.gate_overdue":
 			return {
 				head: [gateMark(event.gate)],
-				summary: withTroubleLine(event.text),
+				summary: withTroubleLine(event.text, "通知"),
 			};
 		case "person.changed_priority":
 			return { head: [], summary: priorityChangeWords(event) };
@@ -220,6 +221,7 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 		case "devhub.screening":
 		case "devhub.member_question":
 		case "devhub.untracked_issues":
+		case "devhub.shared_issue":
 		case "devhub.dependency_sync":
 		case "devhub.gate_removed":
 		case "devhub.workflow_reset":
@@ -243,9 +245,8 @@ export function relatedMessage(
 }
 
 /**
- * The other open escalations an answer's message lists, with the rule: act
- * on one it can decide (`escalation screen ID answer`), never an irreversible one, a review or a request for a secret. Absent
- * (not computed): the general instruction alone.
+ * The other open escalations an answer's message lists; none, or not worked
+ * out: nothing is said of them.
  */
 function othersWords(others: readonly OtherEscalation[] | undefined): string {
 	if (others === undefined || others.length === 0) return "";
@@ -258,7 +259,7 @@ function othersWords(others: readonly OtherEscalation[] | undefined): string {
  * escalation is closed: escalation show has it no more).
  */
 export function answerAbout(
-	task: EventTask,
+	task: TitledTask,
 	id: EscalationId,
 	question: string | undefined,
 ): string {
@@ -311,32 +312,27 @@ export function answeredNext(id: EscalationId): string {
 
 /** What the leader is told of the choice DevHub gave a CLI's permission prompt, the words beside it being the leader's. */
 export function passedWords(choice: string): string {
-	return `権限の確認には、DevHub がもう「${choice}」を CLI に渡しています (agent answer は要りません)。添えられた言葉と画像をどう生かすかを決めてください。`;
+	return `${PERMISSION_ASKED}には、DevHub がもう「${choice}」を CLI に渡しています (agent answer は要りません)。添えられた言葉と画像をどう生かすかを決めてください。`;
 }
 
 /**
- * The message the person's words go as. An answer is only the escalation
- * and their text, exactly as typed and uncut, in 「」: `!12 「すすめてよい」`
- * — no task, no titles, no prose around it (the orchestrator reads the rest
- * with `escalation show`). A quick reply picked is its own text; only an
- * answer whose text is not the option picked names it first
- * (`!12 選択肢「すすめてよい」 補足「…」`). A direct message is `directMessage`.
+ * The message one piece of the person's answer goes as: the quote
+ * (`answerQuote`) on a line of its own, then what it is an answer to
+ * (`answerAbout`), and what DevHub did or picked out for it.
  */
 export function personMessage(
 	event: Extract<OrchestratorEvent, { type: "person.answered" }>,
 	piece: PersonWords,
 ): string {
-	{
-		const words = answerQuote(event.escalationId, piece);
-		const pictures = picturesWords(piece.pictures);
-		const accepted =
-			event.accepted === undefined
-				? ""
-				: `\n推奨どおり: ${event.accepted.recommendation}`;
-		const others =
-			event.othersFollow === true ? OTHERS_FOLLOW : othersWords(event.others);
-		return `${words}${pictures}\n${answerAbout(event.task, event.escalationId, event.title)}${accepted}${event.passed === undefined ? "" : `\n${passedWords(event.passed)}`}${others === "" ? "" : `\n${others}`}`;
-	}
+	const words = answerQuote(event.escalationId, piece);
+	const pictures = picturesWords(piece.pictures);
+	const accepted =
+		event.accepted === undefined
+			? ""
+			: `\n推奨どおり: ${event.accepted.recommendation}`;
+	const others =
+		event.othersFollow === true ? OTHERS_FOLLOW : othersWords(event.others);
+	return `${words}${pictures}\n${answerAbout(event.task, event.escalationId, event.title)}${accepted}${event.passed === undefined ? "" : `\n${passedWords(event.passed)}`}${others === "" ? "" : `\n${others}`}`;
 }
 
 /**
@@ -347,7 +343,7 @@ export function personMessage(
 function handoverMessage(event: AgentHandover): string {
 	const agent = shortId(event.agent.id);
 	const where = [
-		...(event.agent.name === undefined ? [] : [excerpt(event.agent.name, 40)]),
+		excerpt(event.agent.name, NAME_CHARS),
 		`ws=${event.ws}`,
 		...(event.branch === undefined ? [] : [`branch=${event.branch}`]),
 	].join(", ");
@@ -358,47 +354,25 @@ function handoverMessage(event: AgentHandover): string {
 	const task =
 		event.task === undefined ? "" : `${taskToken(event.task)} に紐づき済み。`;
 	return [
-		`マスターが agent=${agent} (${where}) をあなたの管理下に移しました。agent read ${agent} で確かめ、${event.task === undefined ? "" : "合わなければ別の"}タスクに task bind してください。devhub:agent/${event.agent.id}`,
+		`マスターが ${agentMark(event.agent.id, where)} をあなたの管理下に移しました。agent read ${agent} で確かめ、${event.task === undefined ? "" : "合わなければ別の"}タスクに task bind してください。devhub:agent/${event.agent.id}`,
 		`状態: ${event.status}。${request}${task}`,
 	].join("\n");
 }
 
 /** The messages one person event goes as: one per piece of their words. */
 export function personMessages(event: PersonInputEvent): string[] {
-	return personDeliveries(event).map((one) => one.text);
-}
-
-/** One message to an agent: its words, and the person's pictures with them. */
-export interface WordsMessage {
-	readonly text: string;
-	/** The pictures' kept copies (`personPictures.ts`), sent as image blocks. */
-	readonly pictures: readonly string[];
-}
-
-/** `personMessages`, each with the pictures the person gave with it. */
-export function personDeliveries(event: PersonInputEvent): WordsMessage[] {
 	if (event.type === "person.changed_priority")
-		return [{ text: priorityChangeWords(event), pictures: [] }];
-	if (isHandover(event))
-		return [{ text: handoverMessage(event), pictures: [] }];
+		return [priorityChangeWords(event)];
+	if (isHandover(event)) return [handoverMessage(event)];
 	if (event.type === "person.new_request")
 		return [
-			{
-				text: `${taskMark(event.task.id)} マスターからの依頼 (タスクを作成済み):\n${event.text}`,
-				pictures: [],
-			},
+			`${taskMark(event.task.id)} マスターからの依頼 (タスクを作成済み):\n${event.text}`,
 		];
 	if (event.type === "person.instructed")
 		return [
-			{
-				text: `${injected("instruction_leader", { TASK: String(event.task.id), TITLE: event.task.title ?? "" })}${picturesWords(event.pictures)}\n${event.text}`,
-				pictures: event.pictures ?? [],
-			},
+			`${injected("instruction_leader", { TASK: String(event.task.id), TITLE: event.task.title })}${picturesWords(event.pictures)}\n${event.text}`,
 		];
-	return event.answers.map((piece) => ({
-		text: personMessage(event, piece),
-		pictures: piece.pictures ?? [],
-	}));
+	return event.answers.map((piece) => personMessage(event, piece));
 }
 
 /** What a message says of the pictures that go with it as image blocks. */
@@ -409,22 +383,29 @@ export function picturesWords(pictures: readonly string[] | undefined): string {
 		: ` (マスターの添付画像 ${String(count)} 枚: このメッセージに画像として添付)`;
 }
 
-/** An event as `{EVENT_JSON}` and `orchestrator events --json` carry it. */
+/** An event as `{EVENT_JSON}` and `orchestrator events --json` carry it: the subject and marks of its conditions as text. */
 export function eventJson(event: OrchestratorEvent): Record<string, unknown> {
-	return { ...event };
+	return {
+		...event,
+		...("conditions" in event && event.conditions !== undefined
+			? {
+					conditions: event.conditions.map((one) => ({
+						...one,
+						subject: subjectKey(one.subject),
+						marks: marksText(one),
+					})),
+				}
+			: {}),
+	};
 }
 
-/** The two templates a line is sent through. */
-export interface EventPrompts {
-	readonly event_prompt: string;
-	readonly init_prompt?: string;
-	/**
-	 * `[orchestrator] permissions`: a message carrying `devhub.init` — the
-	 * router's first message — says the person's grant after it
-	 * (`orchestratorPermissions.ts`).
-	 */
-	readonly permissions?: readonly string[];
-}
+/**
+ * What a line is sent through: the two templates, and `permissions`, which a
+ * message carrying `devhub.init` — the router's first — says after it as the
+ * person's grant (`orchestratorPermissions.ts`).
+ */
+export type EventPrompts = Pick<OrchestratorConfig, "event_prompt"> &
+	Partial<Pick<OrchestratorConfig, "init_prompt" | "permissions">>;
 
 /** The template a batch of `events` goes through: `init_prompt` when it carries `devhub.init` (and one is set). */
 function templateFor(
@@ -445,7 +426,6 @@ function templateFor(
 export function eventsMessage(
 	events: readonly OrchestratorEvent[],
 	prompts: EventPrompts,
-	now: number,
 ): string {
 	const init = events.find((event) => event.type === "devhub.init");
 	const upgrade = init?.upgraded;
@@ -457,7 +437,7 @@ export function eventsMessage(
 			prompts.permissions ?? [],
 		);
 	const template = templateFor(events, prompts);
-	const text = events.map((event) => eventLine(event, now)).join("\n");
+	const text = events.map((event) => eventLine(event)).join("\n");
 	const hasJson = template.includes(EVENT_JSON_PLACEHOLDER);
 	const json = hasJson ? JSON.stringify(events.map(eventJson)) : undefined;
 	let message = renderEventPrompt(template, text, json);
@@ -472,7 +452,7 @@ export function eventsMessage(
 /** The plan review's order line: the inversions to reorder or explain. */
 function reviewOrderWords(inversions: readonly string[]): string {
 	if (inversions.length === 0) return "";
-	return ` / 順番: ${inversions.join(" / ")}`;
+	return ` / ${ORDER_LINE} ${inversions.join(" / ")}`;
 }
 
 /**

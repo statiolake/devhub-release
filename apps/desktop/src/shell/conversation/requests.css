@@ -20,28 +20,10 @@
   gap: var(--space-2);
 }
 
-/* A dot that breathes while the card waits. */
+/* The dot of a card that waits. */
 .conversation-waiting-mark,
 .conversation-activity-waiting {
   background: var(--status-waiting);
-}
-
-.conversation-waiting-mark {
-  animation: conversation-breathe calc(1.6s * var(--motion-travel))
-    var(--ease-standard) infinite;
-}
-
-@keyframes conversation-breathe {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-
-  50% {
-    opacity: 0.35;
-    transform: scale(0.7);
-  }
 }
 
 .conversation-request-title {
@@ -223,25 +205,10 @@
 }
 
 /* DevHub's own question about a secret (`CredentialQuestionCard.tsx`): its
-   words keep their lines, and what the person types is the one field under
-   a small caption, with the checkbox that keeps it. */
+   words keep their lines. */
 .conversation-credential-words {
   white-space: pre-line;
   overflow-wrap: anywhere;
-}
-
-.conversation-credential-input {
-  display: grid;
-  margin-top: var(--space-2);
-  color: var(--secondary);
-  font-size: var(--text-small);
-  gap: var(--space-1);
-}
-
-.conversation-credential-remember {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 .conversation-request-text textarea {

@@ -3,6 +3,8 @@
  * what was wanted, and what of the person's comments it lost.
  */
 
+import type { TextSpan } from "./textParts.js";
+import { othersWords } from "./cutText.js";
 import type { AST } from "toml-eslint-parser";
 import { align } from "./listAlignment.js";
 import { Refusal } from "./refusal.js";
@@ -10,7 +12,6 @@ import {
   listEntries,
   parseTomlDocument,
   pathOf,
-  type Span,
   lineSpan,
   type TomlDocument,
   entriesIn,
@@ -81,7 +82,7 @@ function notWritten(
   );
   const named = changes.slice(0, 3).map(spelled).join("、");
   const more = changes.length - 3;
-  const keys = `${named}${more > 0 ? ` ほか ${String(more)} か所` : ""}`;
+  const keys = `${named}${more > 0 ? ` ${othersWords(more, "か所")}` : ""}`;
   const said = `変更を保存しませんでした。${file} は元のままです。DevHub が書こうとした内容を読み直すと、求めた変更と違っていました（DevHub の不具合です）。${file} を開いて、${keys} を直接書き換えてください。`;
   return new Refusal(`${said}（${detail}）`, said);
 }
@@ -144,7 +145,7 @@ function lostComments(
 function commentedAt({ source, ast }: TomlDocument, at: number): TomlPath {
   let found: TomlPath = [];
   const look = (
-    { start, end }: Span,
+    { start, end }: TextSpan,
     path: TomlPath,
     value?: AST.TOMLContentNode,
   ): void => {
@@ -164,7 +165,7 @@ function commentedAt({ source, ast }: TomlDocument, at: number): TomlPath {
     }
   };
   const [top] = ast.body;
-  let before: (Span & { readonly path: TomlPath }) | undefined;
+  let before: (TextSpan & { readonly path: TomlPath }) | undefined;
   for (const node of top.body) {
     if (node.type === "TOMLKeyValue") {
       look(lineSpan(source, node), pathOf([], node), node.value);

@@ -21,21 +21,14 @@ import { normalisePath } from "../../model/pathNames";
 import { machineFile } from "../../model/workspaceFile";
 import type { EditorOpenWire } from "../../ipc/editor";
 import { bufferOfFile } from "../session/buffers";
-import {
-  windowsShowing,
-  type Session,
-  type SessionStep,
-} from "../session/model";
+import { isLoaded, isShown, type Session } from "../session/model";
 import { openPath, placeOf } from "../session/open";
 import { openOutside, type OutsideOpener } from "./openOutside";
 
 /** What this needs of the controller. */
 export interface OpenTarget
   extends OutsideOpener,
-    Pick<EditorController, "subscribe" | "focus"> {
-  readonly store: { readonly state: Session };
-  apply(step: SessionStep): void;
-}
+    Pick<EditorController, "subscribe" | "focus" | "apply"> {}
 
 export interface OpenPorts {
   /** Every open, those held for the page first; answers the files still waited on. */
@@ -46,9 +39,11 @@ export interface OpenPorts {
 /** Whether `path` is still open here: its buffer loaded and shown in some window. */
 export function stillOpen(session: Session, path: string): boolean {
   const buffer = bufferOfFile(session, machineFile(path));
-  if (buffer === undefined) return false;
-  if (session.buffers.get(buffer)?.loaded !== true) return false;
-  return windowsShowing(session, buffer).length > 0;
+  return (
+    buffer !== undefined &&
+    isLoaded(session, buffer) &&
+    isShown(session, buffer)
+  );
 }
 
 export async function followOpens(
@@ -58,7 +53,7 @@ export async function followOpens(
   /** Each file waited on, and whether a window has shown it yet. */
   const waited = new Map<string, boolean>();
   const check = () => {
-    const s = target.store.state;
+    const s = target.session;
     for (const [path, shown] of [...waited]) {
       if (stillOpen(s, path)) {
         if (!shown) waited.set(path, true);
@@ -72,7 +67,7 @@ export async function followOpens(
   };
   target.subscribe(check);
   const still = await ports.onOpen((open) => {
-    const state = target.store.state;
+    const state = target.session;
     const focus = open.focus !== false;
     // A tab or a split asked for is a new window; anything else is the
     // Editor window last used's (`openOutside`).
@@ -94,7 +89,7 @@ export async function followOpens(
             }),
     );
     if (open.wait)
-      waited.set(normalisePath(target.store.state.root, open.path), false);
+      waited.set(normalisePath(target.session.root, open.path), false);
     if (focus) target.focus();
     check();
   });

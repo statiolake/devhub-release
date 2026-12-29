@@ -1,13 +1,9 @@
 /**
  * Every mark the Sidebar draws, in one place, on one grid.
  *
- * They used to be inline in whatever component happened to need them —
- * `Sidebar.tsx` carried eight, `StatusMark.tsx` five — and each one chose its
- * own box and its own fill/stroke convention where it stood. Nothing forced
- * two of them to look alike, so they did not: a 14-unit stroked folder, a
- * 16-unit filled codicon, a 16-unit filled Octicon, three stroke weights, all
- * inside two hundred pixels of each other. A column of marks that do not agree
- * on how thick a line is does not read as a column.
+ * A mark drawn where it is needed chooses its own box and its own fill/stroke
+ * convention, and nothing makes two of them look alike. A column of marks that
+ * do not agree on how thick a line is does not read as a column.
  *
  * So there is one grid and one convention here, and it is the whole of what a
  * Sidebar mark may be:
@@ -26,11 +22,10 @@
  *
  * The drawings are DevHub's own, with one deliberate set of borrowings. The
  * marks that say what *DevHub* is — a workspace, a worktree, a terminal, an
- * Agent's status — are drawn here, because codicons and Octicons taken
- * verbatim for those was the mistake underneath the rest: both families are
- * drawn for a 16-pixel box with interior detail sized for it, and the Sidebar
- * draws a status at twelve, so a stroked `loading` arc arrived as
- * a hairline crescent.
+ * Agent's status — are drawn here and not taken from codicons or
+ * Octicons: both families are drawn for a 16-pixel box with interior detail
+ * sized for it, and the Sidebar draws a status at twelve, where a stroked arc
+ * of theirs is a hairline crescent.
  *
  * The marks that say what *GitHub* says — the Issue and pull-request states —
  * are GitHub's, verbatim and filled. They survive the size because a filled
@@ -38,10 +33,16 @@
  * The block below carries the argument and the licence.
  *
  * To change how the Sidebar looks, change this file. Nothing else draws, but
- * the plus sign, which is DevHub's one (`plusSign.tsx`).
+ * the signs every surface shares (`../signs.tsx`).
  */
 
-import { CLOSE_SIGN, PLUS_SIGN } from "../signs";
+import {
+  CHECK_SIGN,
+  CLOSE_SIGN,
+  COPY_SIGN,
+  ORCHESTRATOR_SIGN,
+  PLUS_SIGN,
+} from "../signs";
 import type { ReactNode } from "react";
 
 export type GlyphName =
@@ -92,12 +93,9 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
    * they sit directly above one another — so they are three different
    * silhouettes rather than one silhouette with a detail added to it.
    *
-   * The repository used to be an open book, which is the word git itself uses
-   * and the mark GitHub draws. It is gone at the person's request, and the
-   * replacement had to satisfy the harder half of the old brief anyway: a book
-   * at this size is a rectangle with a seam down it, and a folder is a
-   * rectangle, so the two were carrying the whole distinction on one interior
-   * stroke.
+   * The repository is not an open book, the mark GitHub draws: a book at this
+   * size is a rectangle with a seam down it, and a folder is a rectangle, so
+   * one interior stroke would carry the whole distinction.
    */
 
   /* A repository: a box, seen as a solid. It has the mass a folder has — this
@@ -133,10 +131,8 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
     </>
   ),
 
-  /* A Workspace that is only a folder. The silhouette is the one the Sidebar
-     already had — it was never the problem — moved onto the shared box and
-     stripped of the accent tint that made it the one solid block in a column
-     of lines. */
+  /* A Workspace that is only a folder: an outline like the rest, for a solid
+     or tinted one would be the one block in a column of lines. */
   folder: (
     <path d="M1.71 4a1.14 1.14 0 0 1 1.15-1.14h3.43l1.6 1.83h5.26a1.14 1.14 0 0 1 1.14 1.14v6.17a1.14 1.14 0 0 1-1.14 1.14H2.86a1.14 1.14 0 0 1-1.15-1.14z" />
   ),
@@ -151,24 +147,13 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
     <path d="M2.29 3.43h11.42v3.43H2.29zM2.29 9.14h11.42v3.43H2.29zM4.57 5.14h.01M4.57 10.86h.01" />
   ),
 
-  /* Scratch: a shell prompt. Redrawn to the shared live area, because at 14
-     units it was the narrowest mark in the column and its row visibly started
-     further in than the rows under it. */
+  /* Scratch: a shell prompt. As wide as the shared live area: a narrower
+     one starts its row visibly further in than the rows under it. */
   terminal: <path d="M2.5 4.5 6.5 8l-4 3.5M8.75 11.5h4.75" />,
 
   plus: PLUS_SIGN,
 
-  /* The Orchestrator row: one node with three spokes to the agents it
-     coordinates. A hub, not a person: it is a role an agent has. */
-  orchestrator: (
-    <>
-      <circle cx="8" cy="8.4" r="1.9" />
-      <circle cx="8" cy="2.9" r="1.15" />
-      <circle cx="3.1" cy="11.6" r="1.15" />
-      <circle cx="12.9" cy="11.6" r="1.15" />
-      <path d="M8 4.05V6.5M4.1 11 6.4 9.5M11.9 11 9.6 9.5" />
-    </>
-  ),
+  orchestrator: ORCHESTRATOR_SIGN,
 
   /* What the orchestration says of an Agent, after its words: bound to a
      待機 task (an hourglass), and needing action (a warning: its task is
@@ -272,7 +257,7 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
      are drawn heavier (`.row-mark-badge` in `sidebarRow.css`), because a stroke at
      the badge's size in the glyph's own weight is about a pixel. The dot is
      filled either way: an outlined dot is a ring. */
-  checksPassing: <path d="M3.4 8.35 6.35 11.3 12.6 4.85" />,
+  checksPassing: CHECK_SIGN,
   checksFailing: <path d="M4.75 4.75l6.5 6.5M11.25 4.75l-6.5 6.5" />,
   checksPending: <circle className="glyph-fill" cx="8" cy="8" r="4" />,
 
@@ -305,14 +290,13 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
   ),
 
   /* A copy that landed, in the copy button's place. */
-  copied: <path d="M3.4 8.35 6.35 11.3 12.6 4.85" />,
+  copied: CHECK_SIGN,
 
   /* ----------------------------------------------- what a row is working on
    *
    * Drawn for the tooltip rather than for a row: the tooltip lists a row's
    * facts one per line, each one recognised by the mark in front of it, and
-   * the branch is the one fact in that list the Sidebar had never had a mark
-   * for. GitHub's own `git-branch`, on the shared grid at the shared weight.
+   * no row draws the branch. GitHub's own `git-branch`, on the shared grid at the shared weight.
    */
   branch: (
     <>
@@ -324,17 +308,11 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
     </>
   ),
 
+  /* The box's quiet button beside a path. */
+  copy: COPY_SIGN,
+
   /* A GitHub Project: a board, three lanes of cards in a frame. Drawn for the
      tooltip's Projects line, on the shared box and stroke like the rest. */
-  /* Copy: the box's quiet button beside a path. Two sheets, one over the
-     other — the mark every copy button in DevHub wears. */
-  copy: (
-    <>
-      <path d="M6.7 5.6h5.6c.6 0 1.1.5 1.1 1.1v5.6c0 .6-.5 1.1-1.1 1.1H6.7c-.6 0-1.1-.5-1.1-1.1V6.7c0-.6.5-1.1 1.1-1.1Z" />
-      <path d="M10.4 5.6V3.7c0-.6-.5-1.1-1.1-1.1H3.7c-.6 0-1.1.5-1.1 1.1v5.6c0 .6.5 1.1 1.1 1.1h1.9" />
-    </>
-  ),
-
   project: (
     <>
       <path d="M3.8 2.6h8.4c.66 0 1.2.54 1.2 1.2v8.4c0 .66-.54 1.2-1.2 1.2H3.8c-.66 0-1.2-.54-1.2-1.2V3.8c0-.66.54-1.2 1.2-1.2Z" />

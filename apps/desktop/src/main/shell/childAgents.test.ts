@@ -8,33 +8,14 @@ import {
 } from "../../model/conversation.js";
 import { agentProfileId, sessionId } from "../../model/ids.js";
 import { childAnswerSaid, childReplyOf } from "./childAgents.js";
+import {
+	agentSaid,
+	theySaid,
+	turnOver,
+	aRunningTask,
+} from "../../model/conversation.testKit.js";
 
 const LINE = "[子エージェント aaaa1111 への頼み]";
-const user = (text: string, send?: string): TranscriptEntry =>
-	({
-		kind: "user",
-		id: `u:${text}`,
-		parent: null,
-		text,
-		images: [],
-		...(send === undefined ? {} : { send }),
-	}) as never;
-const said = (markdown: string): TranscriptEntry =>
-	({
-		kind: "assistant",
-		id: `a:${markdown}`,
-		parent: null,
-		blocks: [{ kind: "text", markdown }],
-		streaming: false,
-	}) as never;
-const ended = (outcome = "completed"): TranscriptEntry =>
-	({
-		kind: "turn-end",
-		id: `e:${outcome}`,
-		parent: null,
-		outcome,
-		answers: [],
-	}) as never;
 const ready = (
 	entries: readonly TranscriptEntry[],
 	over: Partial<Transcript> = {},
@@ -44,28 +25,36 @@ const ready = (
 	entries,
 	...over,
 });
-const asked = user(`${LINE}\nlook at x`, "s1");
+const asked = theySaid(`${LINE}\nlook at x`, { send: "s1" });
 
 describe("a child's answer", () => {
 	it("is the last words of its turn, once it is over", () => {
-		expect(childReplyOf(ready([asked, said("half")]), LINE)).toBeUndefined();
 		expect(
-			childReplyOf(ready([asked, said("half"), said("done "), ended()]), LINE),
+			childReplyOf(ready([asked, agentSaid("half")]), LINE),
+		).toBeUndefined();
+		expect(
+			childReplyOf(
+				ready([asked, agentSaid("half"), agentSaid("done "), turnOver()]),
+				LINE,
+			),
 		).toEqual({ kind: "answered", text: "done" });
 	});
 
 	it("is not there while something it started works on in the background", () => {
-		const transcript = ready([asked, said("started a build"), ended()], {
-			backgroundTasks: [{ id: "t", title: "build" }] as never,
-		});
+		const transcript = ready(
+			[asked, agentSaid("started a build"), turnOver()],
+			{
+				backgroundTasks: [aRunningTask({ id: "t", title: "build" })],
+			},
+		);
 		expect(childReplyOf(transcript, LINE)).toBeUndefined();
 	});
 
 	it("is not an earlier request's of the session it goes on with", () => {
 		const before = [
-			user("[子エージェント bbbb2222 への頼み]\nearlier"),
-			said("the earlier answer"),
-			ended(),
+			theySaid("[子エージェント bbbb2222 への頼み]\nearlier"),
+			agentSaid("the earlier answer"),
+			turnOver(),
 		];
 		expect(childReplyOf(ready(before), LINE)).toBeUndefined();
 	});
@@ -73,11 +62,11 @@ describe("a child's answer", () => {
 	it("is the last turn's where the person talked to it after", () => {
 		const entries = [
 			asked,
-			said("one"),
-			ended(),
-			user("and y too"),
-			said("both"),
-			ended(),
+			agentSaid("one"),
+			turnOver(),
+			theySaid("and y too"),
+			agentSaid("both"),
+			turnOver(),
 		];
 		expect(childReplyOf(ready(entries), LINE)).toEqual({
 			kind: "answered",
@@ -87,7 +76,10 @@ describe("a child's answer", () => {
 
 	it("is none, saying why, when its turn was stopped or its CLI left the request", () => {
 		expect(
-			childReplyOf(ready([asked, said("half"), ended("interrupted")]), LINE),
+			childReplyOf(
+				ready([asked, agentSaid("half"), turnOver("interrupted")]),
+				LINE,
+			),
 		).toMatchObject({
 			kind: "failed",
 			why: expect.stringContaining("half") as string,

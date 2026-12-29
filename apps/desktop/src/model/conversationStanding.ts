@@ -6,6 +6,7 @@
  */
 
 import type { AgentLaunch } from "./agentLaunch.js";
+import type { AgentStanding } from "./agentReading.js";
 import { heldFirst, turnOf, type Transcript, isGoing } from "./conversation.js";
 
 const LADDER = [
@@ -89,7 +90,7 @@ export function whyNotStopped({
   standing,
 }: {
   readonly launch?: Pick<AgentLaunch, "kind"> | undefined;
-  readonly standing?: { readonly at: Standing } | undefined;
+  readonly standing?: Pick<AgentStanding, "at"> | undefined;
 }): string | undefined {
   if (launch !== undefined)
     return launch.kind === "failed" ? NOTHING_RUNS : NOT_STARTED_YET;

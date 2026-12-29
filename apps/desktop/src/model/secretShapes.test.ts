@@ -10,7 +10,13 @@ import {
 } from "./failure.js";
 import { programSaid, programWhy } from "./programSaid.js";
 import { Refusal } from "./refusal.js";
-import { REDACTED, scrubSecrets, shapedAsSecret } from "./secretShapes.js";
+import {
+  REDACTED,
+  fieldNamesSecret,
+  namesSecret,
+  scrubSecrets,
+  shapedAsSecret,
+} from "./secretShapes.js";
 
 /** A run of `length` characters no scan of this file takes for a real token. */
 const run = (length: number) => "a1".repeat(length).slice(0, length);
@@ -221,5 +227,46 @@ describe("a whole value", () => {
       expect(shapedAsSecret(value), value).toBe(true);
     for (const value of ["eu-west-1", "disk-1", "/usr/bin/node", run(31)])
       expect(shapedAsSecret(value), value).toBe(false);
+  });
+});
+
+describe("what is named as a secret is", () => {
+  it.each([
+    ["GITHUB_TOKEN", true, true],
+    ["passphrase", true, true],
+    ["Proxy-Authorization", true, true],
+    ["oauth", true, true],
+    ["secretAccessKey", true, true],
+    ["userCode", true, true],
+    ["set-cookie", true, true],
+    // a value given to it is one, a message's field mostly is not
+    ["key", true, false],
+    ["private", true, false],
+    ["signature", true, false],
+    ["session", true, false],
+    ["semanticTokens", true, false],
+    // begins alike: hidden where a value is given, to be safe
+    ["GIT_AUTHOR_NAME", true, false],
+    ["authority", true, false],
+    ["keyboard", true, false],
+    ["keywords", true, false],
+    ["TOKENIZERS_PARALLELISM", true, false],
+    ["AUTHOR_TOKEN", true, true],
+  ])("%s", (name, given, field) => {
+    expect(namesSecret(name)).toBe(given);
+    expect(fieldNamesSecret(name)).toBe(field);
+  });
+
+  it.each([
+    "author: alice",
+    "authority: example.com",
+    "keyboard: us",
+    "tokenizer: bpe",
+    "Error: authentication failed: no such user",
+    "Basic authentication failed",
+    "signature: fn(a: i32)",
+    "Permission denied (publickey,password).",
+  ])("%s is read whole", (text) => {
+    expect(scrubSecrets(text)).toBe(text);
   });
 });

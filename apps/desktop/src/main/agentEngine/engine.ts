@@ -50,7 +50,7 @@ import {
 	type HostRuntime,
 	type RestartedCli,
 } from "../agent/conversation/hostLink.js";
-import { FactsTold } from "./factsTold.js";
+import { FactsTold, type FactsToldPorts } from "./factsTold.js";
 import { SLEEP_OFF } from "../agent/conversation/sleepPlan.js";
 import { StreamBroker } from "./brokeredRuntime.js";
 import {
@@ -71,7 +71,7 @@ export interface ConversationEngineOptions {
 	readonly localRuntime: () => HostRuntime;
 	readonly clock?: Clock;
 	/** When a page's queued events are sent: after this turn of the loop; tests pass their own. */
-	readonly defer?: (send: () => void) => void;
+	readonly defer?: FactsToldPorts["defer"];
 	/** How long a page's attach waits for main to open the conversation it names. */
 	readonly attachWaitMs?: number;
 }
@@ -123,7 +123,7 @@ export class ConversationEngine {
 			case "settings":
 				this.#settings = message.settings;
 				for (const { conversation } of this.#opened.values())
-					conversation.reconsiderSleep();
+					conversation.settingsChanged();
 				return;
 			case "members":
 				this.#members = new Set(message.ids);

@@ -19,16 +19,13 @@ import { OPENCODE_FORK_ARG } from "./launch.js";
 import { AcpAdapter } from "../acp/adapter.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 import { answering, capture } from "./crossed.testKit.js";
+import { aSend } from "../commands.testKit.js";
+import { acpAdapter } from "../acp/adapter.testKit.js";
 
 const CWD = "/home/user/project";
 
 function adapter(resumeSessionId?: SessionId): AcpAdapter {
-	return new AcpAdapter({
-		clientVersion: "0.1.0",
-		cwd: CWD,
-		resumeSessionId,
-		kind: "opencode",
-	});
+	return acpAdapter("opencode", { cwd: CWD, resumeSessionId });
 }
 
 /** Feed a capture through, as a replay of the journal and `in.log` does. */
@@ -228,12 +225,11 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 			.map((each) => JSON.parse(each.line) as { method: string });
 		expect(written.map((each) => each.method)).toContain("session/resume");
 		queued.push(
-			...target.encode({
-				kind: "send",
-				text: "List every word you have replied with in this conversation, one line.",
-				images: [],
-				origin: "person",
-			}),
+			...target.encode(
+				aSend(
+					"List every word you have replied with in this conversation, one line.",
+				),
+			),
 		);
 		converse(target, fork.slice(asked), queued);
 		const { entries } = target.transcript;
@@ -312,7 +308,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		expect(entries.filter((entry) => entry.kind === "user")).toHaveLength(3);
 		const [command] = tools(entries);
 		expect(command?.status).toBe("denied");
-		expect(command?.title).toBe("ls");
+		expect(command?.title).toEqual({ target: "ls" });
 		const thinking = entries.find(
 			(entry) =>
 				entry.kind === "assistant" && entry.blocks[0]?.kind === "thinking",
@@ -427,12 +423,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 			each.line.includes('"method":"session/prompt"'),
 		);
 		expect(target.encode({ kind: "interrupt" })).toEqual([]);
-		const [prompt] = target.encode({
-			kind: "send",
-			text: "hello",
-			images: [],
-			origin: "person",
-		});
+		const [prompt] = target.encode(aSend("hello"));
 		expect(JSON.parse(prompt!)).toMatchObject({
 			method: "session/prompt",
 			params: {
@@ -542,16 +533,14 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 			// CLIs (the conversation's), what they are does not.
 			const shape = (target: AcpAdapter): unknown =>
 				Object.fromEntries(
-					Object.entries((target as unknown as { cli: object }).cli).map(
-						([key, value]) => [
-							key,
-							value instanceof OpenRequests
-								? heldOpen(value)
-								: value instanceof Map
-									? [...value.values()]
-									: value,
-						],
-					),
+					Object.entries(target["cli"]).map(([key, value]) => [
+						key,
+						value instanceof OpenRequests
+							? heldOpen(value)
+							: value instanceof Map
+								? [...value.values()]
+								: value,
+					]),
 				);
 			const fresh = adapter();
 			for (const line of fresh.opening()) fresh.sent(line);
@@ -742,12 +731,7 @@ describe("what only an account shows, read from the ACP specification", () => {
 			{ code: -32603, message: "Unauthorized: invalid API key" },
 		]) {
 			const target = ready();
-			const [prompt] = target.encode({
-				kind: "send",
-				text: "hi",
-				images: [],
-				origin: "person",
-			});
+			const [prompt] = target.encode(aSend("hi"));
 			target.sent(prompt!);
 			const id = (JSON.parse(prompt!) as { id: number }).id;
 			target.received(JSON.stringify({ jsonrpc: "2.0", id, error }));
@@ -770,12 +754,7 @@ describe("what only an account shows, read from the ACP specification", () => {
 
 	it("ends a turn the provider refused as failed, with its words", () => {
 		const target = ready();
-		const [prompt] = target.encode({
-			kind: "send",
-			text: "hi",
-			images: [],
-			origin: "person",
-		});
+		const [prompt] = target.encode(aSend("hi"));
 		target.sent(prompt!);
 		const id = (JSON.parse(prompt!) as { id: number }).id;
 		target.received(

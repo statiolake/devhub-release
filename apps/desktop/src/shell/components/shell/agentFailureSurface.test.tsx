@@ -19,12 +19,17 @@ import type {
   AgentFailureStateWire,
   AppSnapshotWire,
 } from "../../../ipc/appShell";
+import { agentFailureNotice } from "../../../model/agentFailureNotice";
 import { AgentPane } from "../../agents/AgentPane";
+import { AgentStopped } from "./AgentStopped";
 import { holdingAll } from "../../model/model.fixture";
 import { StatusPage } from "../../statusBar/registry";
 import { pageNotices, resetPageNotices } from "../../pageNotices/registry";
 import { noticeLevelOf } from "../../../model/notice";
 import { bothRead } from "../../../model/refusal";
+import { bareSnapshot } from "../../snapshot.fixture.js";
+import { anAgentProfileId } from "../../../model/ids.testKit.js";
+import { workspaceRow } from "../../../ipc/appShell.testKit.js";
 
 // The pane mounts a live terminal surface per running Agent, which wants a
 // channel to main. The failure is drawn beside that, not by it, so the surface
@@ -63,30 +68,27 @@ function snapshotWith(
   failure: AgentFailureStateWire | undefined,
   presentation: "gui" | "tui" = "gui",
 ): AppSnapshotWire {
-  return {
+  return bareSnapshot({
     smartButtons: {},
     workspaces: [
-      {
-        id: "workspace-1",
-        label: "example",
-        root: "/example",
-        location: { kind: "local" },
-        displayRoot: "/example",
-        state: { kind: "available" },
-        close: { kind: "idle" },
+      workspaceRow("workspace-1", "example", {
         agents: [
           agentRow("agent-1", aWorkspaceId("workspace-1"), {
             name: "Codex 1",
             ordinal: 1,
-            profile: { id: "codex", kind: "codex", chosenModel: undefined },
+            profile: {
+              id: anAgentProfileId("codex"),
+              kind: "codex",
+              chosenModel: undefined,
+            },
             presentation,
             drawn: { status: "error", unread: undefined },
             ...(failure === undefined ? {} : { failure }),
           }),
         ],
-      },
+      }),
     ],
-  } as unknown as AppSnapshotWire;
+  });
 }
 
 function renderPane(
@@ -129,6 +131,45 @@ describe("a stopped Agent's pane", () => {
   afterEach(() => {
     cleanup();
     resetPageNotices();
+  });
+
+  it("says the person's own no quietly, with what asks again, and raises no notice", () => {
+    const answer = vi.fn();
+    const failure = {
+      code: "declined",
+      reason: bothRead("/srv/api を信頼しなかったため、始めませんでした。"),
+    } as const;
+    for (const one of [failure, { code: "not_started" } as const]) {
+      renderPane(one);
+      expect(pageNotices(PAGE)).toEqual([]);
+      cleanup();
+    }
+    const stopped = (one: AgentFailureStateWire) => (
+      <AgentStopped
+        stopped={{
+          ...agentFailureNotice(
+            agentRow("agent-1", aWorkspaceId("workspace-1"), {
+              launch: { kind: "failed" },
+              failure: one,
+            }),
+            one,
+          ),
+          answer,
+        }}
+      />
+    );
+    const page = render(stopped(failure));
+    expect(page.getByRole("status")).toHaveTextContent(
+      "起動していない/srv/api を信頼しなかったため、始めませんでした。",
+    );
+    expect(page.queryByRole("alert")).toBeNull();
+    page.getByRole("button", { name: "再試行" }).click();
+    expect(answer).toHaveBeenCalledWith("start_again");
+    // Nor is one an earlier run left: this one has tried nothing.
+    page.rerender(stopped({ code: "not_started" }));
+    expect(page.getByRole("status")).toHaveTextContent("前回 DevHub を終了");
+    page.rerender(stopped({ code: "tmux_command_failed" }));
+    expect(page.getByRole("alert")).toHaveAttribute("data-tone", "failure");
   });
 
   it("says on its page why it stopped, with what can be done about it", () => {

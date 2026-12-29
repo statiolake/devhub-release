@@ -9,14 +9,8 @@
  * Here is which cells the ink holds, apart from the DOM.
  */
 
+import type { CellSpan } from "../../model/terminalSelection";
 import type { Grid } from "./state";
-
-/** Cells of a row: columns `col0` to `col1` (end excluded). */
-export interface CellSpan {
-  readonly row: number;
-  readonly col0: number;
-  readonly col1: number;
-}
 
 /** Whether the cell is the second of a wide character's two (`Grid.chars`). */
 export function isTail(

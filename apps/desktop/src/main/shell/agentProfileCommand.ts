@@ -2,6 +2,7 @@
  * The command an Agent profile starts, as the Agent's own machine names it.
  */
 
+import type { AgentProfile } from "../../model/agentProfile.js";
 import type {
 	MissingProgram,
 	ConfiguredProgram,
@@ -9,18 +10,7 @@ import type {
 import type { Runtime } from "../runtime/runtime.js";
 
 /**
- * A profile with its command looked up and a launch's extra arguments added.
- *
- * The combination rule, in one place: **the profile's own arguments first,
- * then the caller's, appended in the order they were given.** Nothing is
- * deduplicated and nothing is reordered, because the profile is the base
- * command and the extra arguments are what a person added to this one run —
- * and an agent command reads its last flag as the winning one.
- *
- * They go into the profile *snapshot* rather than being carried alongside it,
- * because that snapshot is what the Agent keeps for its whole life: an Agent's
- * record then says what it was actually started with, and a later edit to the
- * configured profile still cannot rewrite a running Agent.
+ * A profile with its command looked up.
  *
  * The command is looked up on `runtime`, which is the Workspace's machine and
  * so the Agent's: a Workspace in a container runs its Agent in that container,
@@ -29,14 +19,10 @@ import type { Runtime } from "../runtime/runtime.js";
  * runtime reads; a remote one searches under its own login environment.
  */
 export async function resolveAgentProfile<
-	Profile extends {
-		readonly command: string;
-		readonly args: readonly string[];
-	},
+	Profile extends Pick<AgentProfile, "command">,
 >(
 	runtime: Pick<Runtime, "resolveProgram">,
 	profile: Profile,
-	extraArgs: readonly string[],
 	searchPath: string,
 ): Promise<
 	{ readonly kind: "resolved"; readonly profile: Profile } | MissingProgram
@@ -51,7 +37,6 @@ export async function resolveAgentProfile<
 		profile: {
 			...profile,
 			command: resolved.value,
-			args: [...profile.args, ...extraArgs],
 		},
 	};
 }

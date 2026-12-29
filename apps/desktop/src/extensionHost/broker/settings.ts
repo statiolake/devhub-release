@@ -19,43 +19,34 @@ import {
   type PartSettingsWire,
   settingNotDeclared,
 } from "../../model/extensions/extensionSettings.js";
-import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
 import {
   type LayerValues,
   type SettingValue,
   settingRefusal,
   NO_VALUES,
 } from "../../model/settingLayers.js";
-import type { Caller } from "../../ipc/extensionAccess.js";
-import type { Service } from "./access.js";
-import type { Subscriptions } from "./subscriptions.js";
+import type { MemberServices } from "./subscriptions.js";
 import type { PlacedPart } from "../../ipc/extensionBroker.js";
 import { placedPartKey } from "./placedPart.js";
+import type { SettingsTree } from "../../model/workspaceSettings.js";
+import type { BrokerServices, ServicesBroker } from "./services.js";
+import type { BrokerEditor } from "./editor.js";
 
 /** `#trees`' key for the person's tree (no Workspace id is empty). */
 const PERSON_TREE = "";
 
 /** What the settings need of the broker. */
-export interface SettingsBroker extends Pick<Subscriptions, "publish"> {
-  serve(member: ApiMemberName, service: Service): void;
+export interface SettingsBroker
+  extends Pick<MemberServices, "serve" | "publish"> {
   main(): RpcPeer;
   extension(repository: string): BrokerExtension | undefined;
   /** The Workspace a caller serves; a `ui` part's is the page that last activated it. */
-  workspaceOf(caller: Caller): WorkspaceId | null;
+  readonly workspaceOf: ServicesBroker["workspaceOf"];
   /** The parts there are. */
   running(): Iterable<PlacedPart>;
-  setBufferSetting(
-    caller: Caller,
-    workspace: WorkspaceId,
-    file: string,
-    key: string,
-    value: boolean | number | string | null,
-  ): Promise<void>;
+  readonly setBufferSetting: BrokerEditor["setBufferSetting"];
   /** A Workspace's tree is another one than before. */
-  treeChanged(
-    workspace: WorkspaceId,
-    settings: { readonly [key: string]: JsonValue },
-  ): void;
+  readonly treeChanged: BrokerServices["settingsChanged"];
 }
 
 export class BrokerSettings {
@@ -65,7 +56,7 @@ export class BrokerSettings {
    * `broker/personSettings` at `PERSON_TREE`): what a part's settings are
    * read from.
    */
-  readonly #trees = new Map<string, { readonly [key: string]: JsonValue }>();
+  readonly #trees = new Map<string, SettingsTree>();
   /** The settings' run-time layer main told (`broker/runSettings`): over the trees. */
   #run: LayerValues = NO_VALUES;
   /** What each part was last given of its settings, as JSON (`keyOf`). */
@@ -85,9 +76,7 @@ export class BrokerSettings {
         throw refused(
           settingNotDeclared(name, manifest.name, manifest.settings),
         );
-      const at = isJsonObject(options)
-        ? (options as { readonly [key: string]: JsonValue })
-        : {};
+      const at = isJsonObject(options) ? (options as SettingsTree) : {};
       const { languageId, file } = at;
       if (languageId !== undefined && typeof languageId !== "string")
         throw refused("languageId is a language's id");
@@ -120,24 +109,19 @@ export class BrokerSettings {
         await ports.setBufferSetting(caller, workspace, file, key, value);
         return null;
       }
-      await ports.main().request(
-        "broker/setSetting",
-        {
-          key,
-          value,
-          language: languageId ?? null,
-        },
-        PART_CALL_TIMEOUT_MS,
-      );
+      await ports
+        .main()
+        .request(
+          "broker/setSetting",
+          { setting: [key, value, languageId ?? null] },
+          PART_CALL_TIMEOUT_MS,
+        );
       return null;
     });
   }
 
   /** Main told a Workspace's tree. */
-  workspaceTree(
-    workspace: WorkspaceId,
-    settings: { readonly [key: string]: JsonValue },
-  ): void {
+  workspaceTree(workspace: WorkspaceId, settings: SettingsTree): void {
     const before = this.#trees.get(workspace);
     this.#trees.set(workspace, settings);
     // Main tells a tree each time one is read (`#treeFor`); a part hears
@@ -148,7 +132,7 @@ export class BrokerSettings {
   }
 
   /** Main told the person's tree. */
-  personTree(settings: { readonly [key: string]: JsonValue }): void {
+  personTree(settings: SettingsTree): void {
     this.#trees.set(PERSON_TREE, settings);
     this.mayHaveChanged();
   }

@@ -90,6 +90,12 @@ function testFiles(): {
     }
   };
   for (const root of ["src", "test"]) walk(join(DESKTOP, root));
+  // Left out of the other groups by its name, it would be run by none.
+  const lost = WAITING.filter((file) => !node.includes(file));
+  if (lost.length > 0)
+    throw new Error(
+      `WAITING (vite.config.ts) names ${lost.join(", ")}: not a test file of the \`node\` group (gone, or it mocks), so no project would run it`,
+    );
   // `scripts/test-local.sh --changed`: only the files a change reaches
   // (`scripts/related-tests.mjs`), one per line.
   const only = process.env.DEVHUB_VITEST_ONLY;
@@ -170,15 +176,9 @@ const sharedPage = fileURLToPath(
 // build has to be relative: there is no server root to be absolute against.
 //
 // One entry per page, because a page *is* its own page: its own script, its
-// own subscriptions, its own preload, its own root failure handler. DevHub
-// used to serve three surfaces from `index.html` under a `?window=` role,
-// which meant every surface loaded every other surface's code and took every
-// other surface's subscriptions — and it is why the modal layer's `onModals`
-// was on the bridge for pages that could never receive it, and why one
-// provider had to grow props to say which role it was in.
-//
-// `index.html` is the window's own page and nothing else now. There is no
-// role left to switch on: which page this is, is which file was loaded.
+// own subscriptions, its own preload, its own root failure handler. Which page
+// this is, is which file was loaded: no page loads another's code or takes
+// another's subscriptions.
 const files = testFiles();
 
 /**

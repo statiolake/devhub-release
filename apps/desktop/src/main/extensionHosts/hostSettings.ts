@@ -5,12 +5,15 @@
  */
 
 import type { WorkspaceId } from "../../model/ids.js";
-import type { HostLog } from "../../ipc/extensionHost.js";
+import { UI_HOST_LABEL, type HostLog } from "../../ipc/extensionHost.js";
 import { settingsProblemText } from "../../model/settingsProblems.js";
 import type { SettingsTree } from "../../model/workspaceSettings.js";
 import { failureReason } from "../failureReason.js";
 import { keep, warner } from "./hostLog.js";
-import type { WorkspaceSettingsRead } from "./workspaceSettings.js";
+import type {
+	WorkspaceSettingsRead,
+	WorkspaceSettings,
+} from "./workspaceSettings.js";
 
 export interface HostSettingsPorts {
 	/**
@@ -18,7 +21,7 @@ export interface HostSettingsPorts {
 	 * host runs the `machine` parts' servers), with what of it could not be
 	 * read, which goes into each host's log; `{}` when not given.
 	 */
-	workspaceSettings?(workspace: WorkspaceId): Promise<WorkspaceSettingsRead>;
+	readonly workspaceSettings?: WorkspaceSettings["state"];
 	/**
 	 * The settings tree of what has no Workspace (`SETTINGS_LAYERS` up to the
 	 * person's), read when the UI host starts, for its servers, which serve
@@ -27,16 +30,24 @@ export interface HostSettingsPorts {
 	personSettings?(): Promise<WorkspaceSettingsRead>;
 	/**
 	 * The settings of a Workspace (or, `undefined`, of the UI host) could not
-	 * be read, said while it holds: `message`, or `undefined` once a read
+	 * be read, said while it holds: `unread`, or `undefined` once a read
 	 * succeeds again. One standing notice per Workspace, never folded into
 	 * another's.
 	 */
 	settingsUnread(
 		workspace: WorkspaceId | undefined,
-		message: string | undefined,
+		unread: UnreadSettings | undefined,
 	): void;
 	/** A line for main's log. */
 	log(line: string): void;
+}
+
+/** Settings that could not be read. */
+export interface UnreadSettings {
+	/** What happened and why, as the log has it. */
+	readonly line: string;
+	/** What was last read stands in for them; otherwise the servers start with none. */
+	readonly standsOnLast: boolean;
 }
 
 /** What the settings need of the hosts they are for. */
@@ -101,12 +112,15 @@ export class HostSettings {
 			return settings;
 		} catch (failure: unknown) {
 			const last = this.#lastTrees.get(lastKey);
-			const line = `${workspace ?? "UI ホスト"} の設定を読めなかったため、言語サーバーは${last === undefined ? "設定なしで" : "前回の設定で"}起動します: ${failureReason(failure, "the settings of the extensions' host were not read")}`;
+			const line = `${workspace ?? UI_HOST_LABEL} の設定を読めなかったため、言語サーバーは${last === undefined ? "設定なしで" : "前回の設定で"}起動します: ${failureReason(failure, "the settings of the extensions' host were not read")}`;
 			warner(host.log, this.#ports.log)(line);
 			// A Workspace closed meanwhile has nobody to tell.
 			if (workspace === undefined || this.#hosts.isOpen(workspace)) {
 				this.#unread.add(lastKey);
-				this.#ports.settingsUnread(workspace, line);
+				this.#ports.settingsUnread(workspace, {
+					line,
+					standsOnLast: last !== undefined,
+				});
 			}
 			return last ?? {};
 		}

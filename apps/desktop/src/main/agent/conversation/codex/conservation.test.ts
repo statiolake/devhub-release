@@ -20,10 +20,11 @@ import {
 	conservationProblems,
 	sendAccount,
 	PageFold,
-	ledgerProblems,
 } from "../conservation.testKit.js";
 import { CodexAdapter, type CodexAdapterOptions } from "./adapter.js";
 import { wireTurn } from "./adapter.testKit.js";
+import { aSend } from "../commands.testKit.js";
+import { ledgerProblems } from "../../../../model/sendLedger.testKit.js";
 
 const MAIN = "00000000-0000-7000-8000-00000000000a";
 const OPTIONS: CodexAdapterOptions = {
@@ -204,12 +205,11 @@ function step(walk: Walk, random: () => number): void {
 	const pick = random();
 	if (pick < 0.3) {
 		const injected = random() < 0.5;
-		walk.perform({
-			kind: "send",
-			text: random() < 0.5 ? "go on" : "look",
-			images: [],
-			origin: injected ? "injection" : "person",
-		});
+		walk.perform(
+			aSend(random() < 0.5 ? "go on" : "look", {
+				origin: injected ? "injection" : "person",
+			}),
+		);
 	} else if (pick < 0.55) {
 		walk.answer(random() < 0.25);
 	} else if (pick < 0.75) {
@@ -249,8 +249,7 @@ describe("the messages written to Codex", () => {
 
 	it("names a refused start, a refused steer and a restart", () => {
 		const walk = new Walk();
-		const send = (text: string) =>
-			walk.perform({ kind: "send", text, images: [], origin: "person" });
+		const send = (text: string) => walk.perform(aSend(text));
 		send("one");
 		walk.answer(true);
 		send("two");
@@ -275,15 +274,15 @@ describe("the messages written to Codex", () => {
 			walk.transcript.entries.flatMap((entry) =>
 				entry.kind === "turn-end" ? [entry.answers] : [],
 			);
-		walk.perform({ kind: "send", text: "one", images: [], origin: "person" });
+		walk.perform(aSend("one"));
 		walk.answer(false);
-		walk.perform({ kind: "send", text: "two", images: [], origin: "person" });
+		walk.perform(aSend("two"));
 		walk.answer(false);
 		walk.handBack();
 		walk.endTurn();
 		expect(ends()).toEqual([["devhub-person-0", "devhub-person-1"]]);
 		// The next turn ends before the answer to the write that started it.
-		walk.perform({ kind: "send", text: "three", images: [], origin: "person" });
+		walk.perform(aSend("three"));
 		const call = walk.calls.shift()!;
 		walk.received({
 			method: "turn/started",
@@ -309,7 +308,7 @@ describe("a message DevHub injects", () => {
 	it("is named by the adapter's one count, steered into the turn running, and a replay goes on with the count", () => {
 		const walk = new Walk();
 		const send = (text: string, origin: "person" | "injection") =>
-			walk.perform({ kind: "send", text, images: [], origin });
+			walk.perform(aSend(text, { origin }));
 		send("one", "person");
 		walk.answer(false);
 		// Steered into the turn "one" started.
@@ -349,12 +348,7 @@ describe("a message DevHub injects", () => {
 				transcript = applyEvent(transcript, event);
 		}
 		expect(sendAccount(transcript)).toEqual(sendAccount(walk.transcript));
-		const next = replayed.encode({
-			kind: "send",
-			text: "four",
-			images: [],
-			origin: "person",
-		});
+		const next = replayed.encode(aSend("four"));
 		expect((JSON.parse(next[0]!) as Call).params.clientUserMessageId).toBe(
 			"devhub-person-2",
 		);
@@ -364,7 +358,7 @@ describe("a message DevHub injects", () => {
 describe("whether Codex has a turn open", () => {
 	it("is from the server's turn/started, words only written are not, and not once it completed or the server was started again", () => {
 		const walk = new Walk();
-		walk.perform({ kind: "send", text: "go", images: [], origin: "person" });
+		walk.perform(aSend("go"));
 		expect(walk.transcript.turnOpen).toBe(false);
 		walk.answer(false);
 		expect(walk.transcript.turnOpen).toBe(true);
@@ -380,7 +374,7 @@ describe("whether Codex has a turn open", () => {
 		walk.restart();
 		expect(walk.transcript.turnOpen).toBe(false);
 		// In the middle of a turn that took words: they are dropped.
-		walk.perform({ kind: "send", text: "look", images: [], origin: "person" });
+		walk.perform(aSend("look"));
 		walk.answer(false);
 		walk.handBack();
 		expect(walk.transcript.turnOpen).toBe(true);
@@ -416,7 +410,7 @@ describe("a line that breaks the transcript's invariants", () => {
 		const logged: string[] = [];
 		console.warn = (line: string) => logged.push(line);
 		try {
-			walk.perform({ kind: "send", text: "go", images: [], origin: "person" });
+			walk.perform(aSend("go"));
 			walk.answer(false);
 		} finally {
 			console.warn = warn;

@@ -13,6 +13,7 @@
  */
 
 import { timeOfDay } from "./clockTime.js";
+import { cutTo } from "./cutText.js";
 import { Ring } from "./perfRecord.js";
 
 export interface KeyTraceEntry {
@@ -34,7 +35,7 @@ export class KeyTrace {
   }
 
   add(at: string, text: string): void {
-    this.#ring.add({ t: this.now(), at, text: text.slice(0, 300) });
+    this.#ring.add({ t: this.now(), at, text: cutTo(text, 300) });
   }
 
   /** Oldest first. */

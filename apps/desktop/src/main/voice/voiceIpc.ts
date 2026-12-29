@@ -28,10 +28,10 @@
  * `scripts/darwin_bundle.py`) and answers from the person's choice after
  * that; a refusal is theirs to undo in System Settings, so that is what the
  * answer says. Chromium must then let `getUserMedia` through as well, which
- * VS Code's session handlers would refuse: see `microphonePermission.ts`.
+ * a permission handler decides: see `microphonePermission.ts`.
  */
 
-import { onDocumentGone } from "../pageDocument.js";
+import { documentsHeld } from "../pageDocument.js";
 import { pcmSeconds } from "./whisper.js";
 import type { Pushed } from "../../ipc/calls.js";
 import { answerCalls, type PageAnswers } from "../pageIpc.js";
@@ -52,6 +52,7 @@ import {
 } from "./whisper.js";
 import { WhisperServer } from "./whisperServer.js";
 import { changed } from "../pageStates.js";
+import { privacyPaneUrl } from "../../model/privacyPanes.js";
 import { Refusal } from "../../model/refusal.js";
 
 export interface MicrophoneAccess {
@@ -59,8 +60,7 @@ export interface MicrophoneAccess {
 	ask(): Promise<boolean>;
 }
 
-export const MICROPHONE_SETTINGS_URL =
-	"x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+export const MICROPHONE_SETTINGS_URL = privacyPaneUrl("Microphone");
 
 type WarmTranscriber = Transcriber & { warm?(): Promise<void>; stop?(): void };
 
@@ -145,13 +145,15 @@ export function registerVoiceIpc(options: {
 		return new Refusal(status.available ? NO_RECOGNISER : status.reason);
 	};
 	const sessions = new Map<number, DictationStream>();
-	/** The pages whose document's end drops them: the window's alone begins one. */
-	const watched = new WeakSet<WebContents>();
 	let nextSession = 1;
 	const drop = (id: number): void => {
 		sessions.get(id)?.cancel();
 		sessions.delete(id);
 	};
+	/** The end of a page's document drops them all: the window's alone begins one. */
+	const heldBy = documentsHeld(() => () => {
+		for (const each of [...sessions.keys()]) drop(each);
+	});
 
 	// Told as it changes: the pages' microphones, and Settings' section.
 	setup.subscribe(() => {
@@ -191,12 +193,7 @@ export function registerVoiceIpc(options: {
 						tell(page, VOICE_CALLS.onUpdate, { session: id, update });
 				});
 				sessions.set(id, stream);
-				if (page !== undefined && !watched.has(page)) {
-					watched.add(page);
-					onDocumentGone(page, () => {
-						for (const each of [...sessions.keys()]) drop(each);
-					});
-				}
+				if (page !== undefined) heldBy(page);
 				return id;
 			},
 			audio: (id, pcm) => {

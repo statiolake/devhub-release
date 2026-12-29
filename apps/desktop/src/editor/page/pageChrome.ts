@@ -5,12 +5,13 @@
  * (`forget`).
  */
 
+import { NO_FILE } from "./files";
 import { primaryOf } from "../core/types";
 import { isSearchLine, type CmdlineKind } from "../core/cmdline";
 import type { SearchCount } from "../core/search";
 import { isLargeModel } from "../monaco/options";
 import { ownBuffer } from "../session/ownBuffers";
-import type { GitMarks } from "./gitMarks";
+import { isDrawnKind, isWrittenKind } from "../../model/editorSessionFile";
 import type { LayoutRect } from "../../model/geometry";
 import { encodingLabel } from "../../model/textEncoding";
 import {
@@ -20,26 +21,22 @@ import {
 import type { CommandQuestion } from "../core/context";
 import type { OptionStore } from "../core/optionStore";
 import { monaco } from "../monaco/load";
-import { bufferOf, type Session, type WindowId } from "../session/model";
-import type { BufferFiles } from "./bufferFiles";
-import type { DiskDiff } from "./diskDiff/diskDiff";
-import type { BufferTexts } from "./bufferTexts";
+import { bufferOf, type WindowId } from "../session/model";
 import type { LineNote } from "./CommandLine";
 import { statusCounts } from "./diagnostics";
 import type { DiagnosticsDrawn } from "./diagnosticsDrawn";
-import type { EditorWindows, Mounted } from "./editorWindows";
+import type { Mounted } from "./editorWindows";
 import {
-  isText,
+  type WindowState,
   statusLine,
-  type StatusBar,
+  type StatusBarFacts,
   type StatusLine,
   type TextFacts,
 } from "./frames";
 import type { HostDocuments } from "./hostDocuments";
-import type { PageHosts } from "./hosts";
-import type { LineOwner } from "./lineOwner";
 import { invisibleMode, unscanned } from "../monaco/invisibles";
-import type { FloatShown, PageFloat } from "./pageFloat";
+import type { FloatShown } from "./pageFloat";
+import type { EditorController } from "./controller";
 
 /**
  * What the page's chrome draws: each window's status line (in its frame),
@@ -76,11 +73,11 @@ export interface WindowChrome {
   readonly window: WindowId;
   readonly current: boolean;
   /** The current window's is the whole status bar; another's its own line. */
-  readonly status: StatusLine | StatusBar;
+  readonly status: StatusLine | StatusBarFacts;
 }
 
 /** The status bar's note on a large file, what is `off` for it as VS Code's notification says it; none when nothing is. */
-function largeFileNote(off: readonly string[]): StatusBar["largeFile"] {
+function largeFileNote(off: readonly string[]): StatusBarFacts["largeFile"] {
   if (off.length === 0) return undefined;
   return {
     label: "大きなファイル",
@@ -91,24 +88,39 @@ function largeFileNote(off: readonly string[]): StatusBar["largeFile"] {
 /** What the file tree says of itself: its rows are not its window's editor's. */
 export interface TreeStatus {
   /** Its cursor's row (1-based) and how many there are. */
-  readonly place: { readonly line: number; readonly rows: number };
+  readonly place: Required<Pick<WindowState, "line" | "rows">>;
   readonly search?: SearchCount;
 }
 
+/** Where `element` is in `page`, in its pixels; in the window's, of no page. */
+export function rectInPage(page: Element | null, element: Element): LayoutRect {
+  const at = element.getBoundingClientRect();
+  const origin = page?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  return {
+    x: at.left - origin.left,
+    y: at.top - origin.top,
+    width: at.width,
+    height: at.height,
+  };
+}
+
 /** What the chrome is read off (`EditorController.chromeTarget`). */
-export interface PageChromeTarget {
-  readonly session: Session;
+export interface PageChromeTarget
+  extends Pick<
+    EditorController,
+    | "session"
+    | "texts"
+    | "files"
+    | "windows"
+    | "hosts"
+    | "git"
+    | "diskDiff"
+    | "line"
+    | "float"
+  > {
   readonly options: OptionStore;
-  readonly texts: BufferTexts;
-  readonly files: BufferFiles;
-  readonly windows: EditorWindows;
-  readonly hosts: PageHosts;
   readonly documents: HostDocuments;
   readonly diagnostics: DiagnosticsDrawn;
-  readonly git: GitMarks;
-  readonly diskDiff: DiskDiff;
-  readonly line: LineOwner;
-  readonly float: PageFloat;
   /** What the Workspace goes without for want of its folder's trust, and why (`EditorSettingsWire.untrusted`). */
   readonly untrusted: string | undefined;
   /** The page's element, over the tree's area. */
@@ -144,7 +156,7 @@ export class PageChrome {
       if (!drawn.drawn(m.window)) continue;
       const set = m.engine.cursors;
       const primary = primaryOf(set).head;
-      const compared = this.editor.diskDiff.statusOf(m.window, m.buffer);
+      const compared = this.editor.diskDiff.statusOf(m);
       const line = statusLine(
         s,
         m.window,
@@ -198,7 +210,7 @@ export class PageChrome {
   }
 
   /** The status bar: the current window's state and, of a text, its language, indent, line ends. */
-  private statusBar(m: Mounted, status: StatusLine): StatusBar {
+  private statusBar(m: Mounted, status: StatusLine): StatusBarFacts {
     const { session, untrusted, windows } = this.editor;
     const recording = m.engine.recording;
     const waiting = windows.waiting()?.engine.waitingFor;
@@ -222,13 +234,13 @@ export class PageChrome {
         : waits === undefined
           ? {}
           : { untrusted: waits }),
-      ...(isText(bufferOf(session, m.buffer))
+      ...(isWrittenKind(bufferOf(session, m.buffer).kind)
         ? { ...this.textFacts(m), ...language }
         : {}),
     };
   }
 
-  private textFacts(m: Mounted): Partial<StatusBar> & TextFacts {
+  private textFacts(m: Mounted): Partial<StatusBarFacts> & TextFacts {
     const { options, diagnostics } = this.editor;
     const spaces = options.get("editor.insert_spaces", m.lines) === true;
     const width = options.get(
@@ -253,7 +265,7 @@ export class PageChrome {
           : (language?.aliases?.[0] ?? id),
       indent: `${spaces ? "スペース" : "タブ幅"}: ${String(width)}`,
       encoding: encodingLabel(
-        this.editor.texts.models.get(m.buffer)?.file?.encoding ?? "utf-8",
+        (this.editor.texts.models.get(m.buffer)?.file ?? NO_FILE).encoding,
       ),
       eol: m.model.getEOL() === "\r\n" ? "CRLF" : "LF",
       ...(largeFile === undefined ? {} : { largeFile }),
@@ -264,13 +276,15 @@ export class PageChrome {
   /**
    * What the status bar says of the search in `m` (`12/24`): the file
    * tree's in its window, the comparison's over the text it is drawn over,
-   * the last search's elsewhere; none while a search
-   * line is open (the line says it, at its end).
+   * the last search's elsewhere; none in a window that draws no text, nor
+   * while a search line is open (the line says it, at its end).
    */
   private searchCountOf(m: Mounted): SearchCount | undefined {
     if (m.buffer === ownBuffer(this.editor.session, "files"))
       return this.editor.tree().search;
-    const compared = this.editor.diskDiff.statusOf(m.window, m.buffer);
+    if (isDrawnKind(bufferOf(this.editor.session, m.buffer).kind))
+      return undefined;
+    const compared = this.editor.diskDiff.statusOf(m);
     if (compared !== undefined) return compared.search;
     const line = m.engine.awaitedLine;
     if (isSearchLine(line)) return undefined;

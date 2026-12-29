@@ -28,6 +28,7 @@ import {
 	grantLabel,
 	isBrowserGrant,
 	PHONE_BROWSER_GRANTS,
+	whereGranted,
 } from "../../model/grants.js";
 import type { BrowserHost } from "../browser/browserHost.js";
 import type { Questions } from "../questions/questions.js";
@@ -120,10 +121,10 @@ export function answerOrchestratorCalls(
 		setAgentAccess: (workspaceId, { agentId, grant, on }) => {
 			openWorkspace(parts.model(), workspaceId);
 			// A grant the phone does not set (sending or receiving files
-			// unconfirmed, fills, secrets for programs) is the Mac's only.
+			// unconfirmed, fills, secrets for programs) is this machine's only.
 			if (!(isBrowserGrant(grant) && PHONE_BROWSER_GRANTS.includes(grant)))
 				throw new Refusal(
-					`「${grantLabel(grant)}」は、DevHub のあるマシンの DevHub でだけ切り替えられます（電話やウェブの画面からは変えられません）。DevHub のあるマシンで、そのエージェントのページのステータスバーにある許可の項目から切り替えてください。`,
+					`「${grantLabel(grant)}」は、DevHub のあるマシンの DevHub でだけ切り替えられます（スマートフォンや Web の画面からは変えられません）。DevHub のあるマシンで、${whereGranted("そのエージェント")}から切り替えてください。`,
 				);
 			// One of the Workspace's own Agents: a page names no other.
 			if (parts.model().workspaceForAgent(agentId)?.id !== workspaceId)
@@ -204,8 +205,8 @@ export function answerOrchestratorCalls(
 			}
 			orchestrator.leaderTurns.dropFork(key, words);
 		},
-		moveOrchestratorTask: (task, anchor, before) => {
-			parts.services.orchestrator.tasks.moveTaskFromGraph(task, anchor, before);
+		moveOrchestratorTask: (task, place) => {
+			parts.services.orchestrator.tasks.moveTaskFromGraph(task, place);
 		},
 		orchestratorTaskWorktrees: (task) =>
 			parts.finishedWork.taskWorktreeRoots(task),

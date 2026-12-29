@@ -12,9 +12,10 @@
  * with no fill, and goes nowhere.
  */
 
-import { FILE_SIGN, FOLDER_SIGN, LineSign } from "./signs";
+import { FILE_SIGN, FOLDER_SIGN, LineSign, ORCHESTRATOR_SIGN } from "./signs";
 import type { DevhubLinkKind } from "../../model/devhubLink";
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import type { MenuHandlers } from "../conversation/linkMenu";
+import type { MouseEvent, ReactNode } from "react";
 import { agentStatusWord, type AgentStatus } from "../../model/agentStatus";
 import { StatusMark, agentStatus } from "./StatusMark";
 import { ORCHESTRATOR_NAME } from "../../model/windowTitles";
@@ -62,22 +63,14 @@ function PlaceGlyph({ kind }: { readonly kind: DevhubLinkKind }) {
             <path d="M4 3h7.5l-1.8 2.6L11.5 8.2H4" />
           </>
         );
-      // Three linked nodes.
       case "orchestrator":
-        return (
-          <>
-            <circle cx="8" cy="4" r="1.6" />
-            <circle cx="4" cy="12" r="1.6" />
-            <circle cx="12" cy="12" r="1.6" />
-            <path d="M7.2 5.4 4.8 10.6M8.8 5.4l2.4 5.2" />
-          </>
-        );
+        return ORCHESTRATOR_SIGN;
     }
   })();
   return <LineSign className="mac-place-chip-glyph">{path}</LineSign>;
 }
 
-export interface PlaceChipProps {
+export interface PlaceChipProps extends Partial<MenuHandlers> {
   readonly kind: DevhubLinkKind;
   /** The chip inside a card's line. */
   readonly size?: "small";
@@ -93,8 +86,6 @@ export interface PlaceChipProps {
   /** Its accessible name, when the words in it are not enough. */
   readonly label?: string;
   readonly keyshortcuts?: string | undefined;
-  readonly onContextMenu?: (event: MouseEvent<HTMLElement>) => void;
-  readonly onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
   /** Where it leads, for what reads the chip back (`data-href`). */
   readonly href?: string;
   /** The name, and what stands beside it (`.mac-place-chip-sub`). */
@@ -146,7 +137,7 @@ export function PlaceChip({
         <PlaceGlyph kind={kind} />
       ) : (
         <StatusMark
-          status={agentStatus(status)}
+          status={agentStatus({ status })}
           word={agentStatusWord(status)}
         />
       )}

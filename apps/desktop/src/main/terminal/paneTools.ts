@@ -5,6 +5,7 @@
  * terminal's PATH by a `ZDOTDIR` hook (`paneToolsZshenv`).
  */
 
+import type { TmuxTerminalRuntimeOptions } from "./tmux.js";
 import { GENERATED } from "../../model/shellQuote.js";
 import { writeText } from "../runtime/wholeText.js";
 import { join } from "node:path";
@@ -74,7 +75,7 @@ export class PaneTools {
 		private readonly o: {
 			readonly host: Runtime;
 			/** Where they go; undefined on a machine without a usable tmux. */
-			readonly tools: { readonly directory: string } | undefined;
+			readonly tools: TmuxTerminalRuntimeOptions["paneTools"];
 			/** `TmuxTerminalRuntimeOptions.paneBinDirectory`. */
 			readonly binDirectory: string | undefined;
 			/** `TmuxTerminalRuntimeOptions.controlSocketPath`. */

@@ -12,6 +12,7 @@ import {
 	FakeWindow,
 	windowIpc,
 } from "./pageWindow.testKit.js";
+import { aPalette } from "../../model/themes/catalog.testKit.js";
 
 const showMessageBox = vi.fn();
 const writeText = vi.fn((_text: string) => Promise.resolve());
@@ -73,7 +74,7 @@ describe("opening the Token Manager", () => {
 
 	it("wears a new theme on its ground", () => {
 		openTokenManagerWindow();
-		tokenManagerWindow.applyPalette({ chrome: "#123456" } as never);
+		tokenManagerWindow.applyPalette(aPalette({ chrome: "#123456" }));
 		const [window] = FakeWindow.made;
 		expect(window!.setBackgroundColor).toHaveBeenCalledWith("#123456");
 	});

@@ -4,7 +4,7 @@
  * its name or the clipboard calls it.
  *
  * Every road a picture comes in by goes by it: pasted, dropped or picked into
- * a message (`shell/conversation/attachedImages.ts`, the phone's too),
+ * a message (`shell/conversation/attachedImages.tsx`, the phone's too),
  * `--attach` (`main/orchestrator/attachments.ts`) and a path a body names
  * (`main/orchestrator/escalationFiles.ts`). What is not in it is refused with
  * the same words (`notAPicture`). What is, and is on its way to an Agent

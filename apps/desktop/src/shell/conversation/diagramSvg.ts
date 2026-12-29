@@ -13,10 +13,11 @@
  * what `currentColor` is.
  */
 
+import type { Size } from "../../model/geometry";
 import { kilobytes } from "../../model/amounts";
 import { cutTo, saidLines, firstSaid } from "../../model/cutText";
 import { failureText } from "../../model/failure";
-import { svgSays, type SvgSize } from "./svgSays";
+import { svgSays } from "./svgSays";
 import type { FigureKindId } from "../../model/figures";
 
 /** The kinds drawn as a picture by `Diagram.tsx`. */
@@ -33,12 +34,16 @@ export const SVG_NS = "http://www.w3.org/2000/svg";
 export interface PreparedSvg {
   readonly svg: string;
   /** The size it is drawn at, in CSS pixels. */
-  readonly size: SvgSize;
+  readonly size: Size;
 }
 
-export type SvgResult =
-  | ({ readonly ok: true } & PreparedSvg)
-  | { readonly ok: false; readonly error: string };
+/** A source that would not draw, and why. */
+export interface Undrawn {
+  readonly ok: false;
+  readonly error: string;
+}
+
+export type SvgResult = ({ readonly ok: true } & PreparedSvg) | Undrawn;
 
 export interface PrepareOptions {
   /**
@@ -56,14 +61,14 @@ export interface PrepareOptions {
 
 /** The longest side a picture is drawn at; past it, it is scaled down. */
 const MAX_SIDE = 4096;
-const DEFAULT_SIZE: SvgSize = { width: 300, height: 150 };
+const DEFAULT_SIZE: Size = { width: 300, height: 150 };
 
 /**
  * The size a picture says it is: its own `width` and `height` in pixels,
  * else its `viewBox` (Mermaid writes `width="100%"` and a `viewBox`), else
  * the size an image with neither is drawn at.
  */
-export function svgSizeOf(root: Element): SvgSize {
+export function svgSizeOf(root: Element): Size {
   const { box, ...says } = svgSays((name) => root.getAttribute(name));
   const { width = DEFAULT_SIZE.width, height = DEFAULT_SIZE.height } =
     says.width === undefined && says.height === undefined && box !== undefined
@@ -79,9 +84,9 @@ export function svgSizeOf(root: Element): SvgSize {
 const unparsed = (why: string) =>
   ({ ok: false, error: `SVG を解析できません: ${why}` }) as const;
 
-/** The refusal of a diagram whose source or drawing is `size`. */
-export const tooLargeToDraw = (size: string): string =>
-  `図が大きすぎて描画できません（${size}）。`;
+/** The refusal to draw `what` (図, グラフ, スライド), whose source or drawing is `size`. */
+export const tooLargeToDraw = (what: string, size: string): string =>
+  `${what}が大きすぎて描画できません（${size}）。`;
 
 function firstLine(text: string): string {
   return cutTo(firstSaid(text), 160);
@@ -110,7 +115,7 @@ export function prepareSvg(
   if (markup.length > max) {
     return {
       ok: false,
-      error: `SVG が大きすぎて描画できません（${kilobytes(markup.length)}）。`,
+      error: tooLargeToDraw("SVG ", kilobytes(markup.length)),
     };
   }
   let document: Document;
@@ -132,7 +137,7 @@ export function prepareSvg(
       ok: false,
       error:
         root.localName === "svg"
-          ? 'SVG に xmlns="http://www.w3.org/2000/svg" がありません。'
+          ? `SVG に xmlns="${SVG_NS}" がありません。`
           : "ブロックが単一の <svg> ではありません。",
     };
   }

@@ -11,6 +11,7 @@
  * under way.
  */
 
+import { CHOOSE_A_CONTAINER, NO_CONTAINER } from "../editorHost/editorHost.js";
 import { ordinaryWorkspace } from "../../model/rowOffers.js";
 import { commandTitle } from "../../model/commands.js";
 import { machineIdOf } from "../../model/machineId.js";
@@ -26,7 +27,6 @@ import {
 } from "../../model/container.js";
 import type { ContainerRef } from "../../../../../packages/extension-api/devhub.js";
 import type { Workspace } from "../../model/workspace.js";
-import type { UserIntent } from "../../model/intents.js";
 import {
 	containerRefShown,
 	type ContainerStarted,
@@ -53,6 +53,7 @@ import {
 	containerTerminalWindow,
 	listAttachable,
 	refFor,
+	type AskedAttachment,
 	verifiedAttachment,
 } from "./containers.js";
 import type { FolderTrust } from "../trust/folderTrust.js";
@@ -65,12 +66,13 @@ import { noticeOf, type Notices } from "./notices.js";
 import type { AppModel } from "../../model/appModel.js";
 import { bothRead, Refusal } from "../../model/refusal.js";
 import { fewOf } from "../../model/cutText.js";
+import type { Operations } from "./operations.js";
 
 export interface ContainersPorts {
 	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	/** An intent DevHub itself raises: one that fails is said there. */
-	readonly dispatchOwn: (intent: UserIntent) => void;
+	readonly dispatchOwn: Operations["dispatchOwn"];
 	readonly notices: Notices;
 	readonly questions: Pick<Questions, "act" | "pick">;
 	/** The person's trust in a folder, once it has been read. */
@@ -193,9 +195,8 @@ export class Containers {
 			const choice = choices.find((one) => one.id === chosen);
 			if (choice === undefined) return;
 			const ref = await refFor(docker, choice, location.path);
-			await this.#setContainer(workspace.id, {
-				docker,
-				location,
+			await this.#setContainer(workspace.id, docker, {
+				folder: location.path,
 				home,
 				ref,
 			});
@@ -228,7 +229,7 @@ export class Containers {
 			if (configs.length === 0) {
 				throw portFailure("unavailable", {
 					reason: bothRead(
-						`${folder} には devcontainer.json（${DEV_CONTAINER_PLACES}）がありません。代わりに「${commandTitle("attach_container")}」で実行中のコンテナを選んでください。`,
+						`${folder} には devcontainer.json（${DEV_CONTAINER_PLACES}）がありません。代わりに${CHOOSE_A_CONTAINER}`,
 					),
 				});
 			}
@@ -253,7 +254,7 @@ export class Containers {
 				configFile,
 				logPath: containerBuildLogPath(this.#ports.userDataPath, {
 					machine: machine.id,
-					folder: location.path,
+					root: location.path,
 					configFile,
 				}),
 				current: workspace.container,
@@ -316,9 +317,8 @@ export class Containers {
 				},
 			});
 			if (outcome.kind === "declined") return;
-			await this.#setContainer(workspace.id, {
-				docker,
-				location,
+			await this.#setContainer(workspace.id, docker, {
+				folder: location.path,
 				home,
 				ref: outcome.ref,
 				startedId: outcome.startedId,
@@ -344,7 +344,7 @@ export class Containers {
 		reach: UsedOfMachine,
 	): Promise<void> {
 		const trust = this.#ports.folderTrust();
-		const asked = await trust.trustOf(machine, machine.id, folder);
+		const asked = await trust.trustOf(machine, folder);
 		if (asked.trusted) return;
 		await trust.askFolder(
 			asked,
@@ -352,7 +352,7 @@ export class Containers {
 			{ name: commandTitle("reopen_in_container"), waits: "build" },
 			{ purpose: `${definition} から Dev Container をビルドする`, reach },
 		);
-		if ((await trust.trustOf(machine, machine.id, folder)).trusted) return;
+		if ((await trust.trustOf(machine, folder)).trusted) return;
 		throw portFailure("unavailable", {
 			reason: {
 				message: `${definition} is in ${folder}, which is not trusted, and a dev container is built in a trusted folder only, so nothing was built. Reopen in Container again and trust the folder, or trust it in Settings ▸ Trust.\n${reachLines(reach).join("\n")}`,
@@ -391,7 +391,7 @@ export class Containers {
 			if (
 				attached === undefined ||
 				workspace.machine !== started.machine ||
-				workspace.location.path !== started.folder ||
+				workspace.root !== started.root ||
 				!sameContainerRef(attached.ref, started.ref) ||
 				attached.startedId === started.containerId
 			)
@@ -456,9 +456,7 @@ export class Containers {
 	): Promise<ContainerTerminalWindow> {
 		const workspace = this.#containerWorkspace(workspaceId);
 		if (workspace?.container === undefined) {
-			throw new Refusal(
-				"このワークスペースにはコンテナがありません（DevHub: Attach Container…）",
-			);
+			throw new Refusal(NO_CONTAINER);
 		}
 		const { location } = workspace;
 		const docker = await dockerFor(location);
@@ -492,12 +490,13 @@ export class Containers {
 			const home = await runtimeFor(location).home();
 			return await this.#setContainer(
 				workspace.id,
-				{ docker, location, home, ref },
+				docker,
+				{ folder: location.path, home, ref },
 				async ({ name, image }) =>
 					(now !== undefined && sameContainerRef(now.ref, ref)) ||
 					(await agreed(
 						[
-							`${abbreviateHome(location.path, home)} に${docker.machineShown("の")}コンテナ ${name} を接続しますか？`,
+							`${abbreviateHome(location.path, home)} に${docker.containerShown(name)} を接続しますか？`,
 							"言語サーバーとツールチェーンのターミナルが、このコンテナの中で動くようになります。",
 							`イメージ ${image}`,
 							...(now === undefined
@@ -514,24 +513,13 @@ export class Containers {
 
 	async #setContainer(
 		workspaceId: WorkspaceId,
-		input: {
-			readonly docker: DockerOnMachine;
-			readonly location: WorkspaceLocation;
-			readonly home: string | undefined;
-			readonly ref: ContainerRef;
-			/** The id DevHub started, kept while it is the container found. */
-			readonly startedId?: string | undefined;
-		},
+		docker: DockerOnMachine,
+		asked: AskedAttachment,
 		/** The last word before it is attached, the container found. */
 		agreed: (container: InspectedContainer) => Promise<boolean> = async () =>
 			true,
 	): Promise<boolean> {
-		const { attachment, container } = await verifiedAttachment(input.docker, {
-			folder: input.location.path,
-			home: input.home,
-			ref: input.ref,
-			startedId: input.startedId,
-		});
+		const { attachment, container } = await verifiedAttachment(docker, asked);
 		if (!(await agreed(container))) return false;
 		this.#ports.dispatchOwn({
 			type: "set_workspace_container",

@@ -1,3 +1,5 @@
+import { edgeJson } from "../../plan.js";
+import { itemAt } from "../../github.testKit.js";
 import { anAgentId } from "../../ids.testKit.js";
 import { taskId, escalationId, type TaskId } from "../../orchestrationIds.js";
 import { describe, expect, it } from "vitest";
@@ -463,7 +465,7 @@ describe("a one-outcome gate of a version-5 file", () => {
   it("is converted to `changed`; this version refuses one", () => {
     const file = migrateTasksV5({ ...kept, version: 5 }, 0).file;
     expect(file.gates[0]!.conditions).toMatchObject([
-      { kind: "changed", item: PULL },
+      { kind: "changed", item: itemAt(PULL) },
     ]);
     expect(() => tasksFromJson(kept)).toThrow(
       /gate 1 of the tasks file does not read/u,
@@ -510,7 +512,7 @@ describe("a gate a version-5 file kept met", () => {
       0,
     );
     expect(file.gates.map((one) => one.id)).toEqual([6]);
-    expect(file.edges).toEqual([{ from: "g6", to: "t2" }]);
+    expect(file.edges.map(edgeJson)).toEqual([{ from: "g6", to: "t2" }]);
     expect(file.emptiedGates).toEqual([
       {
         gate: 5,

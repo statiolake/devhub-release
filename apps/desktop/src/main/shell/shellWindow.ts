@@ -14,7 +14,8 @@
  * (`placeKeyboardIn`).
  */
 
-import { isWindowSeen } from "../onWindowSeen.js";
+import { type RegionKind } from "../../ipc/calls.js";
+import { isWindowSeen, toFront } from "../onWindowSeen.js";
 import { sameJson } from "../../model/jsonValue.js";
 import type { BrowserTabId } from "../../model/browserTabId.js";
 import type { Size } from "../../model/geometry.js";
@@ -27,12 +28,13 @@ import { sendLinksToTheBrowser } from "./externalLinks.js";
 import {
 	keyboardChild,
 	regionKey,
-	browserTabNumber,
 	windowRegions,
 	trafficLightPosition,
 	type LayoutInput,
 	type LayoutState,
 	type WorkspaceTree,
+	showsBrowserTab,
+	browserTabNumber,
 } from "../../model/windowLayout.js";
 import type { TitleBarMode } from "../../model/configTables/appearance.js";
 import {
@@ -55,6 +57,7 @@ import { documentRegionOf, type DocumentRegion } from "./keySurface.js";
 import type { ShellPalette } from "../../model/palette.js";
 import type { WindowPlace } from "./windowPlace.js";
 import { changed, sayThrough } from "../pageStates.js";
+import { PAGE_CONFINES } from "../pageConfines.js";
 
 /**
  * The one window's construction options.
@@ -101,9 +104,7 @@ export function shellWindowOptions(
 		show: false,
 		webPreferences: {
 			preload: preloadPath,
-			sandbox: true,
-			contextIsolation: true,
-			nodeIntegration: false,
+			...PAGE_CONFINES,
 			// Throttled in the background as the platform does it: a stream
 			// or a terminal's output that came while hidden is drawn when the
 			// window is seen (`test/app/background-drawing.mjs`).
@@ -495,10 +496,7 @@ export class ShellWindow {
 		if (this.window.isDestroyed()) return false;
 		return windowRegions(this.layoutInput()).some(
 			(child) =>
-				child.visible &&
-				child.identity.kind === "page" &&
-				child.identity.workspaceId === workspaceId &&
-				browserTabNumber(child.identity) === tab,
+				child.visible && showsBrowserTab(child.identity, { workspaceId, tab }),
 		);
 	}
 
@@ -746,8 +744,7 @@ export class ShellWindow {
 		// them: the document puts them in its page (`focusBrowserPage`).
 		const identity = keyboardChild(this.layoutInput());
 		if (
-			identity.kind === "page" &&
-			identity.of === "browser" &&
+			browserTabNumber(identity) !== undefined &&
 			this.pages?.focused() !== undefined
 		)
 			return;
@@ -805,11 +802,7 @@ export class ShellWindow {
 	 */
 	raise(): void {
 		if (this.window.isDestroyed() || isQuitting()) return;
-		// A window in the Dock is not visible, and `focus` does nothing to one
-		// that is not.
-		if (this.window.isMinimized()) this.window.restore();
-		this.window.show();
-		this.window.focus();
+		toFront(this.window);
 		electron.app.focus({ steal: true });
 	}
 
@@ -896,15 +889,15 @@ export class ShellWindow {
 
 	/** What the document is told the window holds (`WindowArrangementWire`). */
 	arrangement(): WindowArrangementWire {
+		const mounted = (kind: RegionKind) =>
+			this.regions
+				.list(kind)
+				.map((one) => ({ workspaceId: one.workspaceId, instance: one.id }));
 		return {
 			state: this.state,
 			trees: this.trees,
-			sides: this.regions
-				.list("pageHost")
-				.map((one) => ({ workspaceId: one.workspaceId, instance: one.id })),
-			editors: this.regions
-				.list("editor")
-				.map((one) => ({ workspaceId: one.workspaceId, instance: one.id })),
+			sides: mounted("pageHost"),
+			editors: mounted("editor"),
 		};
 	}
 

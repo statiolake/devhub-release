@@ -19,6 +19,7 @@
  * `TellCall.sessionContext`), since a session may write its own environment.
  */
 
+import { type GitHubItem, gitHubItemUrl } from "../../model/github.js";
 import { deliveryPurpose } from "../../model/orchestratorPurposes.js";
 import type { Task } from "../../model/tasks.js";
 import {
@@ -40,7 +41,14 @@ import {
 /** The handler key of the router itself, where a fork's is its delivery (`fork-3`). */
 export const ROUTER_KEY = "router";
 
-export type SessionRole = "worker" | "handler" | "gate-check" | "router";
+/** The role of a task's member. */
+export const MEMBER_ROLE = "worker";
+
+export type SessionRole =
+	| typeof MEMBER_ROLE
+	| "handler"
+	| "gate-check"
+	| "router";
 
 export interface SessionContext {
 	readonly role: SessionRole;
@@ -54,8 +62,8 @@ export interface SessionContext {
 	readonly gate?: GateId;
 	/** A gate-check delivery's gates when it names several: each is its own. */
 	readonly gates?: readonly GateId[];
-	/** An Issue's or a pull request's URL. */
-	readonly item?: string;
+	/** Its task's Issue. */
+	readonly item?: GitHubItem;
 	/** The delivery a handler is handling (its fork key). */
 	readonly delivery?: string;
 	/**
@@ -86,7 +94,9 @@ export function formatContext(context: SessionContext): string {
 		...(context.screening === undefined || context.screening.length === 0
 			? []
 			: [`screen=${context.screening.join(",")}`]),
-		...(context.item === undefined ? [] : [`item=${context.item}`]),
+		...(context.item === undefined
+			? []
+			: [`item=${gitHubItemUrl(context.item)}`]),
 		...(context.delivery === undefined ? [] : [`delivery=${context.delivery}`]),
 		...(context.timer === true ? ["timer=1"] : []),
 	].join(" ");
@@ -118,15 +128,22 @@ export function ephemeralRefusal(
  * creates it says it (`cli/tell/starts.ts`, `starting`), and a relaunch reads it off
  * the task it is bound to.
  */
-export function memberContext(task: {
-	readonly id: TaskId;
-	readonly issue?: string | undefined;
-}): SessionContext {
+export function memberContext(
+	task: Pick<Task, "id" | "issue">,
+): SessionContext {
 	return {
-		role: "worker",
+		role: MEMBER_ROLE,
 		task: task.id,
 		...(task.issue === undefined ? {} : { item: task.issue }),
 	};
+}
+
+/** What an act of a session was about. */
+export interface ActedOn {
+	/** Another subject as well as its session's own. */
+	readonly also: boolean;
+	/** The tasks it names. */
+	readonly tasks: readonly TaskId[];
 }
 
 /**
@@ -135,10 +152,7 @@ export function memberContext(task: {
  * and `, also acted on %7` when the act was about another subject
  * as well (a leader turn's subject is a focus, not a limit).
  */
-export function contextWords(
-	context: SessionContext,
-	about?: { readonly also?: boolean; readonly tasks?: readonly TaskId[] },
-): string {
+export function contextWords(context: SessionContext, about?: ActedOn): string {
 	const subject = [
 		context.task === undefined ? undefined : taskMark(context.task),
 		context.escalation === undefined
@@ -146,14 +160,14 @@ export function contextWords(
 			: escalationRef(context.escalation),
 		context.gate === undefined ? undefined : gateMark(context.gate),
 		...gatesPart(context),
-		context.item,
+		context.item && gitHubItemUrl(context.item),
 	].filter((one) => one !== undefined);
 	const head = [context.role, ...subject].join(" ");
 	const delivery =
 		context.delivery === undefined ? "" : ` (${context.delivery})`;
 	const also =
-		about?.also === true && (about.tasks?.length ?? 0) > 0
-			? `, also acted on ${about.tasks!.map(taskMark).join(", ")}`
+		about?.also === true && about.tasks.length > 0
+			? `, also acted on ${about.tasks.map(taskMark).join(", ")}`
 			: about?.also === true
 				? ", also acted on another subject"
 				: "";
@@ -173,7 +187,7 @@ export function screeningContext(
 /**
  * A leader turn's context, from its delivery's events: `gate-check` when every
  * event is a gate.check, else `handler`; each subject (task, escalation,
- * gate, item) only when the delivery names exactly one — a delivery about
+ * gate) only when the delivery names exactly one — a delivery about
  * several tasks, or none, has no task.
  */
 export function deliveryContext(
@@ -183,7 +197,6 @@ export function deliveryContext(
 	const tasks = new Set<TaskId>();
 	const escalations = new Set<EscalationId>();
 	const gates = new Set<GateId>();
-	const items = new Set<string>();
 	for (const event of events) {
 		if (event.type === "person.answered") {
 			tasks.add(event.task.id);
@@ -203,7 +216,6 @@ export function deliveryContext(
 	const screened = screeningContext(events);
 	const escalation = screened?.length === 1 ? screened[0] : only(escalations);
 	const gate = only(gates);
-	const item = only(items);
 	const checking =
 		deliveryPurpose(events.map((one) => one.type)) === "gate_checker";
 	const screening = screened;
@@ -213,7 +225,6 @@ export function deliveryContext(
 		...(escalation === undefined ? {} : { escalation }),
 		...(gate === undefined ? {} : { gate }),
 		...(checking && gates.size > 1 ? { gates: [...gates] } : {}),
-		...(item === undefined ? {} : { item }),
 		...(screening === undefined ? {} : { screening }),
 		delivery,
 		...(events.length > 0 && events.every((one) => one.type === "timer.elapsed")

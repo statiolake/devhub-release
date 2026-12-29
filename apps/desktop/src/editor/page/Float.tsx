@@ -41,13 +41,14 @@ import { ConversationActionsProvider } from "../../shell/conversation/Conversati
 import {
   PathLinks,
   PathLinksProvider,
+  NAMES_NO_FILE,
 } from "../../shell/conversation/pathLinks";
 import { BaseKeys } from "../../shell/surfaces/baseKeys";
 import type { Key } from "../core/types";
 import { monaco } from "../monaco/load";
 import { readKey } from "../monaco/keys";
 import { resolveLanguage } from "../monaco/languageConfig";
-import { placedAt, type LayoutRect } from "../../model/geometry";
+import { placedAt, type LayoutRect, sameSize } from "../../model/geometry";
 import {
   FLOAT_KEYS_START,
   FLOAT_MAX_HEIGHT,
@@ -58,28 +59,29 @@ import {
   sections,
   type FloatKeyState,
   scrollBody,
+  type CodePart,
 } from "./floatParts";
+import type { Size } from "../../model/geometry";
 import { markdownActions } from "./markdownActions";
 import { barsOf } from "../../shell/scrollRoom";
+import type { PageClipboard } from "./pageClipboard";
 
 /** The class the focused float carries: the page's listeners let its events through. */
 export const FLOAT_INPUT = "devhub-editor-float-input";
 
-/** What a float asks of the page. */
+/** What a float, or what is drawn in one, asks of the page. */
 export interface FloatPorts {
-  readonly writeClipboard: (text: string) => Promise<void>;
+  readonly writeClipboard: PageClipboard["put"];
   /** A failure the person should see (the page's root handler). */
   readonly reportFailure: (error: unknown) => void;
 }
 
 /** Code, coloured by Monaco's tokenizers for `language` (a name or alias). */
 function Code({
-  language,
-  text,
+  part: { language, text },
   ports,
 }: {
-  readonly language: string;
-  readonly text: string;
+  readonly part: CodePart;
   readonly ports: FloatPorts;
 }): ReactNode {
   const [html, setHtml] = useState<string | undefined>(undefined);
@@ -128,12 +130,10 @@ export function Float({
   const el = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<
-    | {
-        readonly width: number;
-        readonly height: number;
+    | (Size & {
         /** What a scrollbar takes of the width. */
         readonly bar: number;
-      }
+      })
     | undefined
   >(undefined);
   const keys = useRef<FloatKeyState>(FLOAT_KEYS_START);
@@ -141,11 +141,7 @@ export function Float({
   const actions = useMemo(() => markdownActions(ports, "フロート"), [ports]);
   // A path in a float links nothing (see the top).
   const links = useMemo(
-    () =>
-      new PathLinks(
-        (_cwd, paths) => Promise.resolve(paths.map(() => null)),
-        ports.reportFailure,
-      ),
+    () => new PathLinks(NAMES_NO_FILE, ports.reportFailure),
     [ports],
   );
 
@@ -184,10 +180,11 @@ export function Float({
         FLOAT_MAX_HEIGHT,
         Math.ceil(Math.max(drawn.height, inner.scrollHeight)),
       );
+      const next = { width, height, bar };
       setSize((was) =>
-        was?.width === width && was.height === height && was.bar === bar
+        was !== undefined && sameSize(was, next) && was.bar === bar
           ? was
-          : { width, height, bar },
+          : next,
       );
     };
     measure();
@@ -266,12 +263,7 @@ export function Float({
                       until="wait"
                     />
                   ) : (
-                    <Code
-                      key={j}
-                      language={part.language}
-                      text={part.text}
-                      ports={ports}
-                    />
+                    <Code key={j} part={part} ports={ports} />
                   ),
                 )}
               </div>

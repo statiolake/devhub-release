@@ -58,10 +58,10 @@ it("is the window's where no phone asked, once the phone was answered, and where
 	expect(late.shown()).toHaveLength(1);
 
 	const trust = window().modals;
-	const review = {
+	const review: ModalRequest = {
 		kind: "trust-review",
-		review: { sheetId: "s" },
-	} as unknown as ModalRequest;
+		review: { sheetId: "s", entries: [] },
+	};
 	const asked = await withPhoneAsks(async () =>
 		trust.openModal(review, undefined),
 	);

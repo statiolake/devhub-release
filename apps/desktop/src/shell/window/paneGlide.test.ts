@@ -5,19 +5,12 @@ import type { PageId } from "../../model/pageId";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PANE_MS, POINT_TO_POINT, Transition } from "./paneMotion";
 import { runTogether } from "./paneGlide";
+import { anAnimation } from "../motion.testKit";
 
 let frames: HandFrames;
 const frame = (now: number) => {
   frames.run(now);
 };
-
-function animation() {
-  return { pause: vi.fn(), cancel: vi.fn(), currentTime: null } as unknown as {
-    pause: ReturnType<typeof vi.fn>;
-    cancel: ReturnType<typeof vi.fn>;
-    currentTime: number | null;
-  } & Animation;
-}
 
 beforeEach(() => {
   frames = new HandFrames();
@@ -29,7 +22,7 @@ afterEach(() => {
 describe("a transition's one clock", () => {
   const ms = PANE_MS.structural;
   const start = () => {
-    const [upper, lower] = [animation(), animation()];
+    const [upper, lower] = [anAnimation(), anAnimation()];
     const element = document.createElement("div");
     const over = vi.fn();
     const run = runTogether(

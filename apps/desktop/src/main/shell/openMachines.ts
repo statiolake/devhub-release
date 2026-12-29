@@ -12,7 +12,7 @@ import type { Runtime } from "../runtime/runtime.js";
 
 export function openMachines(
 	model: Pick<AppModel, "workspaces">,
-): readonly (readonly [MachineId, Runtime])[] {
+): readonly Runtime[] {
 	const machines = new Map<MachineId, Runtime>([
 		[THIS_MACHINE, runtimeFor(homeLocation())],
 	]);
@@ -25,5 +25,5 @@ export function openMachines(
 			// Its runtime is not up yet: left out until it is.
 		}
 	}
-	return [...machines];
+	return [...machines.values()];
 }

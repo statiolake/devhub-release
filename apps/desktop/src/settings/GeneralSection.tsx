@@ -21,7 +21,13 @@ import { SCRATCH } from "../model/configTables/scratch";
 import { SECRETS } from "../model/configTables/secrets";
 import { SSH } from "../model/configTables/ssh";
 import { TERMINAL } from "../model/configTables/terminal";
-import { type Grant, GRANT_LIST, withGrant } from "../model/grants";
+import {
+  AGENT_GRANTS_ITEM,
+  type Grant,
+  GRANT_LIST,
+  TERMINAL_GRANTS_ITEM,
+  withGrant,
+} from "../model/grants";
 import { RETRY_LABEL } from "../model/noticeWords";
 import { DEFAULT_API_KEY, REGISTER_SECRET } from "../model/secretRef";
 import { OrchestratorGroup } from "./OrchestratorGroup";
@@ -216,7 +222,7 @@ export function GeneralSection({
 
       <Group
         heading={SETTINGS_HEADINGS.grants}
-        note="どのエージェントにもこの値が効き、ここでの変更は動いているエージェントにもすぐ届く。そのエージェントのステータスバーの許可の項目で変えた許可だけは、そのエージェントでの値が優先する（DevHub を終了するまで）。（ターミナル）の付いた項目は、ターミナルがエージェントに許可すること: 同じように、そのターミナルのステータスバーのターミナルの項目で、ターミナルごとに変えられる。"
+        note={`どのエージェントにもこの値が効き、ここでの変更は動いているエージェントにもすぐ届く。そのエージェントのステータスバーの${AGENT_GRANTS_ITEM}で変えた許可だけは、そのエージェントでの値が優先する（DevHub を終了するまで）。（ターミナル）の付いた項目は、ターミナルがエージェントに許可すること: 同じように、そのターミナルのステータスバーの${TERMINAL_GRANTS_ITEM}で、ターミナルごとに変えられる。`}
       >
         {GRANT_LIST.map(({ grant, label, hint }) => {
           const [table, holder] = GRANTED.find(([one]) =>

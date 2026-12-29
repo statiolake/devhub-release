@@ -26,21 +26,22 @@ import type { JsonValue } from "../../model/jsonValue.js";
 import { type RpcPeer, refused } from "../../ipc/extensionHost.js";
 import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
 import type { Caller } from "../../ipc/extensionAccess.js";
-import { read, type Service } from "./access.js";
+import { read } from "./access.js";
 import type { PartFiles } from "./partFiles.js";
-import type { Subscriptions } from "./subscriptions.js";
+import type { MemberServices } from "./subscriptions.js";
 import type {
   BrokerNotifications,
   EditorMarksParams,
+  WorkspaceExtension,
 } from "../../ipc/extensionBroker.js";
+import type { SettingValue } from "../../model/settingLayers.js";
 
 /** How long the Editor page may take to answer. */
 const PAGE_TIMEOUT_MS = 30_000;
 
 /** What the Editor's members need of the broker. */
 export interface EditorBroker
-  extends Pick<Subscriptions, "publish" | "subscriptionsOf"> {
-  serve(member: ApiMemberName, service: Service): void;
+  extends Pick<MemberServices, "serve" | "publish" | "subscriptionsOf"> {
   /** The Workspace's Editor page, when one is attached. */
   page(workspace: WorkspaceId): RpcPeer | undefined;
   readonly files: PartFiles;
@@ -68,13 +69,10 @@ function notOpen(workspace: WorkspaceId, so: string): Error {
 
 export class BrokerEditor {
   readonly #broker: EditorBroker;
-  /** Decorations and diagnostics as last set, by `keyOf`. */
+  /** Decorations and diagnostics as last set, by whose they are and where (`#marks`). */
   readonly #kept = new Map<string, Kept>();
   /** List buffers: the broker's id to its extension and Workspace. */
-  readonly #lists = new Map<
-    string,
-    { readonly workspace: WorkspaceId; readonly extension: string }
-  >();
+  readonly #lists = new Map<string, WorkspaceExtension>();
   #nextList = 1;
 
   constructor(broker: EditorBroker) {
@@ -128,7 +126,7 @@ export class BrokerEditor {
     workspace: WorkspaceId,
     file: string,
     key: string,
-    value: boolean | number | string | null,
+    value: SettingValue | null,
   ): Promise<void> {
     const machine = await this.#broker.files.inward(caller, workspace, file);
     const page = this.#broker.page(workspace);
@@ -154,15 +152,15 @@ export class BrokerEditor {
   }
 
   /** An extension configured away: its decorations and diagnostics cleared, its lists forgotten. */
-  extensionGone(extension: string): void {
+  extensionGone(repository: string): void {
     for (const [key, kept] of this.#kept) {
-      if (kept.extension !== extension) continue;
+      if (kept.repository !== repository) continue;
       this.#kept.delete(key);
       const page = this.#broker.page(kept.workspace);
       if (page !== undefined) this.#send(page, { ...kept, items: [] });
     }
     for (const [id, one] of this.#lists) {
-      if (one.extension === extension) this.#lists.delete(id);
+      if (one.repository === repository) this.#lists.delete(id);
     }
   }
 
@@ -271,12 +269,12 @@ export class BrokerEditor {
         : { kind, items: read.items("diagnostics.set", kind, args) };
     const kept: Kept = {
       workspace,
-      extension: caller.extension.repository,
+      repository: caller.extension.repository,
       name,
       file,
       ...marks,
     };
-    const key = [workspace, kept.extension, kind, name, file].join("\u0000");
+    const key = [workspace, kept.repository, kind, name, file].join("\u0000");
     if (marks.items.length === 0) this.#kept.delete(key);
     else this.#kept.set(key, kept);
     const page = this.#broker.page(workspace);
@@ -286,7 +284,7 @@ export class BrokerEditor {
 
   #send(page: RpcPeer, kept: Kept): void {
     const params = {
-      extension: kept.extension,
+      repository: kept.repository,
       name: kept.name,
       file: kept.file,
     };
@@ -326,7 +324,7 @@ export class BrokerEditor {
     );
     this.#lists.set(id, {
       workspace,
-      extension: caller.extension.repository,
+      repository: caller.extension.repository,
     });
     return id;
   }
@@ -338,7 +336,7 @@ export class BrokerEditor {
   ): { readonly page: RpcPeer; readonly id: string } {
     const id = read.text(value, "the list buffer");
     const one = this.#lists.get(id);
-    if (one === undefined || one.extension !== caller.extension.repository) {
+    if (one === undefined || one.repository !== caller.extension.repository) {
       throw refused(`${id} is not a list buffer of this extension`);
     }
     const page = this.#broker.page(one.workspace);

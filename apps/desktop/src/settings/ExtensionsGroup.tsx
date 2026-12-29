@@ -34,9 +34,10 @@
  * asks for are being read, filled in place.
  */
 
-import { busyMarks } from "../shell/components/busyMarks";
+import { EXTENSIONS } from "../model/configTables/extensions";
+import { SETTINGS_FILE_NAME } from "../model/workspaceSettings";
+import { AskButton } from "../shell/components/AskButton";
 import type { ExtensionAsk } from "../model/extensions/status";
-import { BusyGlyph } from "../shell/components/BusyGlyph";
 import { Fold } from "../shell/components/Fold";
 import { Waiting } from "../shell/components/shell/SurfaceState";
 import { useCallback, useEffect, useState } from "react";
@@ -48,12 +49,14 @@ import {
   type ExtensionsSettingsApi,
   type ExtensionsWire,
   type PressOf,
+  type ExtensionInstalledWire,
 } from "../ipc/extensions";
 import {
   extensionMismatch,
   extensionNeeds,
   extensionStateWords,
   extensionInstallWords,
+  allowWords,
 } from "../model/extensionStanding";
 import {
   EmptyLine,
@@ -71,8 +74,7 @@ import type { Readout } from "../model/appError";
 import { failureWords } from "../shell/failure";
 
 /** How an extension comes to be here. */
-const DECLARED =
-  'settings.toml の [extensions."owner/repo"] version = "…" で宣言する。';
+const DECLARED = `${SETTINGS_FILE_NAME} の ${EXTENSIONS.header} version = "…" で宣言する。`;
 
 /** `owner/` muted, `repo` stressed: the name never cut at its start. */
 function RepositoryName({ repository }: { readonly repository: string }) {
@@ -88,10 +90,7 @@ function RepositoryName({ repository }: { readonly repository: string }) {
 }
 
 /** A tag installed, waiting on its Allow. */
-interface Confirm {
-  readonly tag: string;
-  readonly title: string;
-  readonly asks: readonly ExtensionAsk[];
+interface Confirm extends Omit<ExtensionInstalledWire, "repository"> {
   /** Newer than the settings name: once allowed, they name it. */
   readonly newer: boolean;
   /** Installed by a press now, so "Not now" can put it away. */
@@ -169,12 +168,12 @@ export function ExtensionsGroup({
     setListFailure(undefined);
   }, []);
   const said = useCallback((asked: Promise<void>) => {
-    asked.catch((error: unknown) => {
+    return asked.catch((error: unknown) => {
       setListFailure(failureWords(error));
     });
   }, []);
   const look = useCallback(() => {
-    said(api.look());
+    void said(api.look());
   }, [api, said]);
   useEffect(() => {
     const stop = api.onExtensions(hear);
@@ -184,12 +183,9 @@ export function ExtensionsGroup({
 
   const rows = heard?.rows;
   const pressedOn = (name: string) => heard?.pressed[name];
-  const press = (...presses: readonly PressOf[]) => {
-    said(api.press(presses));
-  };
-  const pressOne = (repository: string, one: ExtensionPress) => {
+  const press = (...presses: readonly PressOf[]) => said(api.press(presses));
+  const pressOne = (repository: string, one: ExtensionPress) =>
     press({ repository, press: one });
-  };
 
   const status = (name: string) => rows?.find((row) => row.repository === name);
   const mismatchOf = (name: string) => {
@@ -217,14 +213,13 @@ export function ExtensionsGroup({
   );
 
   /** Install / update all, of what is listed under it. */
-  const matchAll = () => {
+  const matchAll = () =>
     press(
       ...pending.map(({ repository, tag }) => ({
         repository,
         press: { kind: "match" as const, tag },
       })),
     );
-  };
   // While it runs, what it was pressed on (each with how far it is, a
   // finished one too); after it, only what still does not match, a failed
   // one with why.
@@ -253,20 +248,17 @@ export function ExtensionsGroup({
           <div className="sf-extension-sync-head">
             <p className="sf-extension-sync-title">
               {running
-                ? `settings.toml の指定に合わせています（${String(Math.min(doneCount + 1, matchItems.length))} / ${String(matchItems.length)} 件目）`
-                : `settings.toml の指定と異なる拡張機能が ${String(matchItems.length)} 件あります`}
+                ? `${SETTINGS_FILE_NAME} の指定に合わせています（${String(Math.min(doneCount + 1, matchItems.length))} / ${String(matchItems.length)} 件目）`
+                : `${SETTINGS_FILE_NAME} の指定と異なる拡張機能が ${String(matchItems.length)} 件あります`}
             </p>
-            <button
-              type="button"
-              className="mac-button"
+            <AskButton
+              busy={running}
               data-kind="primary"
-              {...busyMarks(running)}
-              disabled={running}
               aria-describedby="sf-extension-sync-why"
-              onClick={matchAll}
+              ask={matchAll}
             >
-              <BusyGlyph>すべてインストール／更新</BusyGlyph>
-            </button>
+              すべてインストール／更新
+            </AskButton>
           </div>
           <p id="sf-extension-sync-why" className="mac-caption">
             {running ? (
@@ -411,19 +403,17 @@ export function ExtensionsGroup({
             )}
             {installable ? (
               <div className="sf-extension-actions">
-                <button
-                  type="button"
-                  className="mac-button"
-                  disabled={busy}
-                  onClick={() => {
+                <AskButton
+                  busy={busy}
+                  ask={() =>
                     pressOne(name, {
                       kind: "install",
                       tag: extension.version,
-                    });
-                  }}
+                    })
+                  }
                 >
                   {extensionInstallWords(extension.version, row)}
-                </button>
+                </AskButton>
               </div>
             ) : null}
             {waiting !== undefined ? (
@@ -435,36 +425,30 @@ export function ExtensionsGroup({
                 <p>{`${waiting.title} ${waiting.tag} の要求:`}</p>
                 <Asks asks={waiting.asks} open />
                 <div className="sf-extension-actions">
-                  <button
-                    type="button"
-                    className="mac-button"
+                  <AskButton
+                    busy={busy}
                     data-kind="primary"
-                    disabled={busy}
-                    onClick={() => {
+                    ask={() =>
                       pressOne(name, {
                         kind: "allow",
                         tag: waiting.tag,
                         newer: waiting.newer,
-                      });
-                    }}
+                      })
+                    }
                   >
-                    {`${waiting.tag} を許可`}
-                  </button>
+                    {allowWords(waiting.tag)}
+                  </AskButton>
                   {waiting.fresh ? (
-                    <button
-                      type="button"
-                      className="mac-button"
+                    <AskButton
                       disabled={busy}
-                      onClick={() => {
-                        said(api.putAway(name));
-                      }}
+                      ask={() => said(api.putAway(name))}
                     >
                       {NOT_NOW_LABEL}
-                    </button>
+                    </AskButton>
                   ) : null}
                   <span className="mac-caption">
                     {waiting.newer
-                      ? `許可するとロックに記録し、settings.toml に version = "${waiting.tag}" を設定します。`
+                      ? `許可するとロックに記録し、${SETTINGS_FILE_NAME} に version = "${waiting.tag}" を設定します。`
                       : "許可するとこのバージョンをロックに記録します。"}
                   </span>
                 </div>
@@ -475,33 +459,29 @@ export function ExtensionsGroup({
             {row?.available !== undefined && waiting === undefined ? (
               <div className="sf-extension-actions">
                 <span>{row.available} が利用可能</span>
-                <button
-                  type="button"
-                  className="mac-button"
-                  disabled={busy}
-                  onClick={() => {
-                    const tag = row.available;
-                    if (tag !== undefined)
-                      pressOne(name, { kind: "install", tag, newer: true });
-                  }}
+                <AskButton
+                  busy={busy}
+                  ask={() =>
+                    pressOne(name, {
+                      kind: "install",
+                      tag: row.available!,
+                      newer: true,
+                    })
+                  }
                 >
                   更新
-                </button>
+                </AskButton>
               </div>
             ) : null}
             {row?.runtime?.state === "failed" ? (
               <div className="sf-extension-actions">
                 <span className="mac-caption">一部が失敗しました。</span>
-                <button
-                  type="button"
-                  className="mac-button"
-                  disabled={busy}
-                  onClick={() => {
-                    pressOne(name, { kind: "restart" });
-                  }}
+                <AskButton
+                  busy={busy}
+                  ask={() => pressOne(name, { kind: "restart" })}
                 >
                   {RETRY_LABEL}
-                </button>
+                </AskButton>
                 {row.runtime.message === undefined ? null : (
                   <p className="sf-extension-field-help mac-caption">
                     {row.runtime.message}
@@ -565,7 +545,7 @@ export function ExtensionsGroup({
             className="sf-extension-state mac-caption"
             data-not-in-settings={row.repository}
           >
-            {row.version}: 設定になし。settings.toml の [extensions]
+            {row.version}: 設定になし。{SETTINGS_FILE_NAME} の [extensions]
             に書くまで実行されません。
           </p>
         </section>

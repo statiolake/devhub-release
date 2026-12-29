@@ -53,9 +53,9 @@ import {
 	isTaskRef,
 	type NodeRef,
 	type PlanEdge,
-	refId,
 	refWords,
 	taskRef,
+	edgeWords,
 } from "../../../model/plan.js";
 import type { TellCall } from "./call.js";
 import type { TellCommand } from "./command.js";
@@ -115,7 +115,7 @@ export function beyondHost(
 		command: card.spelled,
 		about,
 		tasks: tasksPlanned(ports, call, card, command, plan),
-		gone: caller.gone,
+		gone: caller.asker?.gone,
 	};
 }
 
@@ -146,7 +146,7 @@ function planChanged(
 			? edgesChange(command, after)
 			: { add: [], remove: [] };
 	const stands = ({ from, to }: PlanEdge) =>
-		isTaskRef(to) && after(refId(to)).includes(from);
+		isTaskRef(to) && after(to.id).includes(from);
 	const taken = remove.filter((edge) => !isTaskRef(edge.to) || stands(edge));
 	const waits: readonly { readonly on: string; readonly to: NodeRef }[] = [
 		...add
@@ -164,8 +164,8 @@ function planChanged(
 			isTaskRef(from) && isTaskRef(to)
 				? [
 						{
-							words: `${refWords(from)} のあとに ${refWords(to)}`,
-							tasks: [refId(from), refId(to)],
+							words: edgeWords({ from, to }),
+							tasks: [from.id, to.id],
 						},
 					]
 				: [],
@@ -173,8 +173,8 @@ function planChanged(
 		// It is the one that waits that is changed. One that is not there is the
 		// verb's own to refuse.
 		...waits.flatMap(({ on: ahead, to }) =>
-			isTaskRef(to) && ports.taskStore.task(refId(to)) !== undefined
-				? [{ words: `${ahead}あとに ${refWords(to)}`, tasks: [refId(to)] }]
+			isTaskRef(to) && ports.taskStore.task(to.id) !== undefined
+				? [{ words: `${ahead}あとに ${refWords(to)}`, tasks: [to.id] }]
 				: [],
 		),
 	];
@@ -185,7 +185,7 @@ function planChanged(
 					...waits.map(({ to }) => to),
 				]
 					.filter((ref) => !isTaskRef(ref))
-					.map((ref) => refId(ref))
+					.map((ref) => ref.id)
 			: commandSubjects(command).gates;
 	if (orders.length === 0 && gates.length === 0) return undefined;
 	return [
@@ -196,7 +196,7 @@ function planChanged(
 				const ref = gateRef(gate.id);
 				const tasks = [...now.succs(ref), ...now.preds(ref)]
 					.filter(isTaskRef)
-					.map((one) => refId(one));
+					.map((one) => one.id);
 				return {
 					words: `${gateMark(gate.id)} (${tasks.map(taskMark).join("、")})`,
 					tasks,

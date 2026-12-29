@@ -15,9 +15,26 @@
  * as live a conversation still busy with its host does).
  */
 
+/**
+ * Closing a GUI Agent ends it once, and says nothing about it; and nothing but
+ * DevHub's own close ends one.
+ *
+ * Two parts of DevHub see an Agent being closed: its Stop, and the reconcile
+ * round that finds its session gone while the Stop is still on its way out.
+ * Both end it through the one ending, so the files are removed once and the
+ * round reads nothing of what is no longer there.
+ *
+ * An Agent whose session is gone without a close (the machine restarted, the
+ * tmux server was killed) stays, asleep (`conversation.ts`, "Asleep").
+ *
+ * The fakes hold each step where the race needs it: the session's kill, and
+ * the conversation's first read of its host (which keeps its stop waiting,
+ * as live a conversation still busy with its host does).
+ */
+
 import { settle } from "../agent/conversation/conversation.testKit.js";
 import { anAgentId } from "../../model/ids.testKit.js";
-import { anExecResult } from "../runtime/runtime.testKit.js";
+import { aMachine, anExecResult } from "../runtime/runtime.testKit.js";
 import { describe, expect, it } from "vitest";
 import { codex, addRunningAgent } from "../../model/agents.testKit.js";
 import { AppModel } from "../../model/appModel.js";
@@ -27,8 +44,6 @@ import {
 	sessionId,
 	type AgentId,
 } from "../../model/ids.js";
-import { Workspace } from "../../model/workspace.js";
-import { workspaceLocation } from "../../model/location.js";
 import {
 	ENDING_SCRIPT,
 	OVER_SCRIPT,
@@ -36,16 +51,10 @@ import {
 	STREAM_EXIT,
 	WRITE_EXIT,
 } from "../agent/conversation/hostScript.js";
-import { NO_GOAL_JUDGE } from "../agent/conversation/ports.testKit.js";
-import {
-	memoryRecords,
-	AGENTS_OFF,
-} from "../agent/conversation/limitResume.testKit.js";
 import type {
 	ByteStream,
 	ExecRequest,
 	ExecResult,
-	Runtime,
 } from "../runtime/runtime.js";
 import { portFailure } from "../terminal/ports.js";
 import { signInFailure } from "../runtime/sshFailures.js";
@@ -54,9 +63,9 @@ import type { PtyInfo } from "../pty/ptyServer.js";
 import { ENGINE_GIVEN_UP, type EngineClient } from "../agentEngine/client.js";
 import { engineOn } from "../agentEngine/inMain.testKit.js";
 import { wantedTerminal } from "../agent/conversation/hostOver.js";
-import { wireAgents } from "./agentWiring.js";
-import { fakeOf } from "../../model/fake.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import { wireAgentsWith } from "./agentWiring.testKit.js";
+import { localWorkspace } from "../../model/workspaces.testKit.js";
 
 const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000e1");
 const AGENT = agentId("00000000-0000-4000-8000-0000000000e2");
@@ -93,12 +102,7 @@ interface WiredOptions {
 }
 
 function wired(options: WiredOptions = {}) {
-	const model = new AppModel(
-		new Workspace(
-			WORKSPACE,
-			workspaceLocation({ kind: "local", path: "/srv/api" }),
-		),
-	);
+	const model = new AppModel(localWorkspace("/srv/api", WORKSPACE));
 	const profile = codex;
 	addRunningAgent(model, WORKSPACE, AGENT, profile);
 
@@ -147,7 +151,7 @@ function wired(options: WiredOptions = {}) {
 		await kill.promise;
 	};
 
-	const machine = fakeOf<Runtime>("Runtime", {
+	const machine = aMachine({
 		names: {},
 		home: () => Promise.resolve(HOME),
 		exec: async (request: ExecRequest): Promise<ExecResult> => {
@@ -244,36 +248,17 @@ function wired(options: WiredOptions = {}) {
 			removals.push(path);
 			return Promise.resolve();
 		},
-		ptyPlan: undefined,
-		deepestExisting: undefined,
-		linkAt: () => Promise.resolve(undefined),
 	});
 
-	const wiring = wireAgents({
+	const wiring = wireAgentsWith({
 		ptys: () => Promise.resolve(server),
 		model: () => model,
 		machineRuntime: () => machine,
 		report: (said) => {
 			reports.push(said.summary);
 		},
-		observed: () => undefined,
-		clientVersion: "0.0.0-test",
-		profileTag: "0123456789ab",
-		settings: AGENTS_OFF,
-		heldMessages: memoryRecords(),
-		goalJudge: NO_GOAL_JUDGE,
 		earlierRuns: () => (options.stuck === undefined ? [] : [options.stuck]),
 		engine: options.engine ?? engineOn(() => machine),
-		folderTrust: {
-			check: () =>
-				Promise.resolve({
-					servers: [],
-					leftOut: [],
-					programsOff: [],
-					keepOut: [],
-					projectRoot: "/",
-				}),
-		},
 	});
 	const { adapter } = wiring;
 	return {

@@ -18,9 +18,10 @@
  * so a mismatch names the CLI's version.
  */
 
+import { Place } from "../../../model/place.js";
 import { FieldReader, type UnreadFields } from "./fieldReader.js";
 import { CANCEL, DENY } from "../../../model/requestChoices.js";
-import { type JsonValue } from "../../../model/jsonValue.js";
+import { type JsonObject } from "../../../model/jsonValue.js";
 import type {
 	RequestAnswer,
 	RequestChoice,
@@ -34,8 +35,9 @@ import {
 	type FormOption,
 } from "../../../model/elicitationForm.js";
 
-/** How long an acceptance may be remembered, as MCP tool approvals name it. */
-export type Remember = "session" | "always";
+/** How long an acceptance may be remembered, as MCP tool approvals name it, in the order it is offered. */
+export const REMEMBERS = ["session", "always"] as const;
+export type Remember = (typeof REMEMBERS)[number];
 
 export interface Elicitation extends ElicitationAsked {
 	/**
@@ -70,7 +72,7 @@ export function elicited(
 export interface ElicitationReply {
 	readonly action: "accept" | "decline" | "cancel";
 	/** What was filled in, for an accepted form; undefined for a page to visit, a decline, a cancel. */
-	readonly content: { readonly [key: string]: JsonValue } | undefined;
+	readonly content: JsonObject | undefined;
 	/** How long the acceptance is to be remembered, when the person chose that. */
 	readonly remember: Remember | undefined;
 }
@@ -177,7 +179,7 @@ export function elicitationReply(
 
 /** What the schema is read through: the adapter's reader, whose failure names the CLI's version. */
 export interface SchemaReader {
-	fail(path: string, expected: string): never;
+	fail(path: Place, expected: string): never;
 }
 
 /**
@@ -187,7 +189,7 @@ export interface SchemaReader {
 export function formFields(
 	reader: SchemaReader,
 	value: unknown,
-	path: string,
+	path: Place,
 ): FormField[] {
 	const r = new Read(reader);
 	const schema = r.fields(value, path);
@@ -195,9 +197,9 @@ export function formFields(
 	const required = new Set(
 		r.nullableArray(schema, "required", path, r.stringItem) ?? [],
 	);
-	const properties = r.fields(schema.properties, `${path}.properties`);
+	const properties = r.fields(schema.properties, path.at("properties"));
 	return Object.entries(properties).map(([key, property]) => {
-		const at = `${path}.properties.${key}`;
+		const at = path.at("properties").at(key);
 		const p = r.fields(property, at);
 		return {
 			key,
@@ -210,7 +212,7 @@ export function formFields(
 }
 
 /** One property of a form as the control that fills it in. */
-function formInput(r: Read, p: UnreadFields, at: string): FormInput {
+function formInput(r: Read, p: UnreadFields, at: Place): FormInput {
 	const type = r.oneOf(p, "type", at, [
 		"string",
 		"number",
@@ -263,12 +265,12 @@ function formInput(r: Read, p: UnreadFields, at: string): FormInput {
 				default: r.nullableBoolean(p, "default", at) ?? undefined,
 			};
 		case "array": {
-			const items = r.fields(p.items, `${at}.items`);
+			const items = r.fields(p.items, at.at("items"));
 			const options =
 				items.anyOf !== undefined
-					? constOptions(r, items, "anyOf", `${at}.items`)
+					? constOptions(r, items, "anyOf", at.at("items"))
 					: r
-							.array(items, "enum", `${at}.items`, r.stringItem)
+							.array(items, "enum", at.at("items"), r.stringItem)
 							.map((value) => ({ value, label: value }));
 			return choice(
 				true,
@@ -303,13 +305,13 @@ function constOptions(
 	r: Read,
 	o: UnreadFields,
 	key: string,
-	path: string,
+	path: Place,
 ): FormOption[] {
 	return r.array(o, key, path, (option, at) => {
 		const c = r.fields(option, at);
 		return {
-			value: r.stringItem(c.const, `${at}.const`),
-			label: r.stringItem(c.title, `${at}.title`),
+			value: r.stringItem(c.const, at.at("const")),
+			label: r.stringItem(c.title, at.at("title")),
 		};
 	});
 }
@@ -320,7 +322,7 @@ class Read extends FieldReader {
 		super();
 	}
 
-	fail(path: string, expected: string): never {
+	fail(path: Place, expected: string): never {
 		return this.reader.fail(path, expected);
 	}
 }

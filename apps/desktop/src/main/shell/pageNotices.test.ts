@@ -4,6 +4,7 @@
  * are heard. What a declared notice becomes is `pageNoticeRelay.test.ts`'s.
  */
 
+import { hushed } from "../../model/console.testKit.js";
 import { aPageNoticeSaidWire } from "../../ipc/pageNotices.testKit.js";
 import { aPageId } from "../../model/ids.testKit.js";
 import { EventEmitter } from "node:events";
@@ -14,7 +15,8 @@ import {
 	type PageNoticeSaidWire,
 } from "../../ipc/pageNotices.js";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
-import { agentId } from "../../model/ids.js";
+import { agentId, type WorkspaceId } from "../../model/ids.js";
+import { pageKey } from "../../model/pageKinds.js";
 import type { WorkspaceLayout } from "../../model/layoutShape.js";
 import {
 	localWorkspace,
@@ -82,13 +84,18 @@ function world(notices = quietNotices()) {
 	return { pages, workspace, notices, focused, dispatched, heard, tell };
 }
 
-const said = (page: string): PageNoticeSaidWire =>
-	aPageNoticeSaidWire({ page, level: "info" });
+/** An Agent's notice, as its page in `workspaceId` says it. */
+const said = (workspaceId: WorkspaceId): PageNoticeSaidWire =>
+	aPageNoticeSaidWire({
+		page: pageKey(workspaceId, "agent", AGENT),
+		about: { kind: "page", workspaceId, of: "agent", page: AGENT },
+		level: "info",
+	});
 
 describe("a page's notice", () => {
 	it("names an Agent by its name and its Workspace, and shows it where it stands", async () => {
 		const { workspace, notices, focused, tell } = world();
-		tell([said(`page:${workspace.id}:agent:${AGENT}`)]);
+		tell([said(workspace.id)]);
 		const [toast] = notices.board.toasts();
 		expect(JSON.stringify(toast)).toContain("（app）");
 		notices.board.act(
@@ -102,15 +109,15 @@ describe("a page's notice", () => {
 
 	it("goes with its document", () => {
 		const { workspace, notices, tell } = world();
-		tell([said(`page:${workspace.id}:agent:${AGENT}`)]);
+		tell([said(workspace.id)]);
 		contents.emit("destroyed");
 		expect(notices.board.toasts()).toEqual([]);
 	});
 
 	it("is heard from the window's document alone", () => {
-		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		hushed("warn");
 		const { workspace, notices, tell } = world();
-		tell([said(`page:${workspace.id}:agent:${AGENT}`)], new Contents());
+		tell([said(workspace.id)], new Contents());
 		expect(notices.board.toasts()).toEqual([]);
 	});
 });
@@ -129,7 +136,7 @@ describe("the notices the document draws", () => {
 
 describe("a DevHub page reloaded because its renderer died or hung", () => {
 	it("is said once per page per run", () => {
-		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		hushed("error");
 		const published: BoardNotice[] = [];
 		const { pages } = world(noticesInto(published));
 		pages.reloaded("sidebar", "its renderer went (crashed, 11); reloaded");

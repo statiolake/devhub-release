@@ -18,27 +18,27 @@
  *   the current window, or goes to the window showing it; `name`'s alone.
  */
 
+import { LSP_TRACE_NAME } from "../../model/editorSession";
 import { byCodeUnit } from "../../model/nameOrder";
 import { rangeStart } from "../core/types";
-import type { QuickPickRequestWire } from "../../ipc/quickPick";
 import type { LspApplied } from "../../ipc/extensionHost";
 import { failureText } from "../../model/failure";
-import type { FileDiagnostics, LspHost, LspInfoView } from "../core/context";
+import type { LspHost, LspInfoView } from "../core/context";
 import { fileKey, machineFile, type FileRef } from "../../model/workspaceFile";
 import {
+  type FileDiagnostics,
   sortDiagnostics,
   type Diagnostic,
-  type WorkspaceEdit,
 } from "../../model/languageRequests";
 import { showLspTrace } from "../session/lspTrace";
-import { isFailed, type Session, type SessionStep } from "../session/model";
+import { isFailed } from "../session/model";
 import { openOutside, type OutsideOpener } from "./openOutside";
 import type { PageHosts, PageServerPorts } from "./hosts";
 import type { LspTraceStore } from "./lspTrace/store";
-import type { Notice } from "../../model/notice";
 import { Refusal } from "../../model/refusal";
+import type { EditorController, EditorPagePorts } from "./controller";
+import type { ExtensionDiagnostics } from "./diagnostics";
 
-/** What this needs of the controller. */
 /** The row of `rows` a quick pick's answer is; undefined: cancelled, or words typed. */
 export const rowChosen = (
   answer: number | string,
@@ -48,23 +48,15 @@ export const rowChosen = (
     ? answer
     : undefined;
 
-export interface ServersTarget extends OutsideOpener {
-  readonly session: Session;
-  apply(step: SessionStep): void;
-  /** A step carried out, or its error said. */
-  runStep(step: SessionStep): void;
-  /** A message in the status bar: never an error. */
-  say(text: string): void;
-  /** An error or a warning, to DevHub's notices (`notices.ts`). */
-  report(notice: Notice): void;
-  ask(request: QuickPickRequestWire): Promise<number | string>;
-  focus(): void;
+/** What this needs of the controller. */
+export interface ServersTarget
+  extends OutsideOpener,
+    Pick<EditorController, "apply" | "runStep" | "say" | "report" | "focus">,
+    Pick<EditorPagePorts, "ask" | "openLink"> {
   /** The edit applier on the page's own path: the failure in words, or `undefined`. */
-  applyEdit(edit: WorkspaceEdit): Promise<string | undefined>;
-  /** A link opened as one clicked in this Workspace (main's `openLink`). */
-  openLink(url: string): Promise<void>;
+  readonly applyEdit: EditorController["applyWorkspaceEdit"];
   /** The extensions' diagnostics (`editor.diagnostics`), by machine path. */
-  extensionDiagnostics(): ReadonlyMap<string, readonly Diagnostic[]>;
+  readonly extensionDiagnostics: ExtensionDiagnostics["files"];
   /** `:lsp info` for the current buffer (`HostStanding.view`). */
   lspInfo(): LspInfoView;
 }
@@ -191,7 +183,9 @@ export function lspHost(
       const step = showLspTrace(target.session);
       target.apply(step);
       if (isFailed(step))
-        throw new Refusal(step.error ?? "LSP トレースを表示できませんでした");
+        throw new Refusal(
+          step.error?.words ?? `${LSP_TRACE_NAME}を表示できませんでした`,
+        );
       return Promise.resolve();
     },
   };

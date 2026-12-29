@@ -12,19 +12,25 @@
  * (`styles/toast.css`).
  */
 
+import { IconButton } from "../components/IconButton";
 import { SeverityMark } from "../components/SeverityMark";
 import { LineSign, CLOSE_SIGN } from "../components/signs";
 import { entersBy } from "../components/shell/entersBy";
-import { Answers } from "../components/shell/Answers";
+import { AnswerRow } from "../components/shell/Answers";
+import { MaskedInput, useMasked } from "../components/MaskedInput";
 import { useCopying } from "../components/shell/copying";
-import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import {
   noticeLevelOf,
+  type Wording,
   type Notice,
   type NoticeButton,
 } from "../../model/notice";
 import type { NoticeTypedWire } from "../../ipc/notices";
+
+/** How a notice is read out: a failure interrupts, since the person may be waiting on what it is about; the rest does not. */
+export const noticeRole = (notice: Wording): "alert" | "status" =>
+  noticeLevelOf(notice) === "error" ? "alert" : "status";
 
 export function NoticeParts({
   notice,
@@ -43,13 +49,11 @@ export function NoticeParts({
   const copying = useCopying(done);
   // What is typed stays here until a button takes it: never in the
   // notice's words, and gone with the notice.
-  const [text, setText] = useState("");
-  const [remember, setRemember] = useState(false);
+  const masked = useMasked();
   const { input, actions = [] } = notice;
   const act = (index: number) => {
-    onAct(index, input?.action === index ? { text, remember } : undefined);
+    onAct(index, input?.action === index ? masked.typed : undefined);
   };
-  const fieldId = useId();
   const buttons = actions.map((action, index) => (
     <button
       // The labels are the notice's own, in its order.
@@ -61,7 +65,7 @@ export function NoticeParts({
         : {})}
       // The button that takes what was typed: with nothing typed there is
       // nothing to answer with.
-      disabled={input?.action === index && text === ""}
+      disabled={input?.action === index && masked.empty}
       onClick={() => {
         copying.pressed(action, index);
         act(index);
@@ -84,41 +88,19 @@ export function NoticeParts({
       {notice.detail ? <p className="toast-detail">{notice.detail}</p> : null}
       {more.length === 0 ? null : <div className="toast-more">{more}</div>}
       {input === undefined ? null : (
-        <div className="toast-input">
-          <label className="toast-input-label" htmlFor={fieldId}>
-            {input.label}
-          </label>
-          <input
-            id={fieldId}
-            className="mac-field"
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              // Return in the field is the button it is for.
-              if (entersBy(event) && text !== "") act(input.action);
-            }}
-          />
-          {input.remember === undefined ? null : (
-            <label className="toast-input-remember">
-              <input
-                type="checkbox"
-                className="mac-checkbox"
-                checked={remember}
-                onChange={(event) => setRemember(event.target.checked)}
-              />
-              {input.remember}
-            </label>
-          )}
-        </div>
+        <MaskedInput
+          field={input}
+          masked={masked}
+          onKeyDown={(event) => {
+            if (entersBy(event) && !masked.empty) act(input.action);
+          }}
+        />
       )}
-      {/* The answers, on a row of their own (`Answers`). None is a primary
+      {/* The answers, on a row of their own (`AnswerRow`). None is a primary
           (a notice never has the keys), so they keep the notice's order,
           its own answer last (`NoticeBoard`), in a row and in a column. */}
       {answers.length === 0 ? null : (
-        <Answers className="toast-actions" by={{ alternative: answers }} />
+        <AnswerRow className="toast-actions" by={{ alternative: answers }} />
       )}
     </>
   );
@@ -127,13 +109,8 @@ export function NoticeParts({
 /** The close at a notice's summary's end: the one small icon button. */
 export function NoticeClose({ onClose }: { readonly onClose: () => void }) {
   return (
-    <button
-      type="button"
-      className="mac-icon-button toast-close"
-      aria-label="閉じる"
-      onClick={onClose}
-    >
+    <IconButton className="toast-close" label="閉じる" onPress={onClose}>
       <LineSign>{CLOSE_SIGN}</LineSign>
-    </button>
+    </IconButton>
   );
 }

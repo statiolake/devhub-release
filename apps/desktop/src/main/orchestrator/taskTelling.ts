@@ -1,5 +1,8 @@
+import type { OrchestratorLoop } from "./orchestratorLoop.js";
+import { UNCOMMITTED } from "../../model/closeInspection.js";
+import { subjectKey } from "../../model/subject.js";
 import { agentOfTask } from "../../model/taskAgents.js";
-import { shortId } from "../../model/idNames.js";
+import { shortId, agentMark, nameOrId } from "../../model/idNames.js";
 import { eventOf, exhausted, isReached } from "../../model/taskMoment.js";
 import type { AgentId } from "../../model/ids.js";
 import { failureText } from "../../model/failure.js";
@@ -8,6 +11,8 @@ import {
 	isRowKind,
 	sameCondition,
 	conditionSaid,
+	conditionAlone,
+	marksText,
 } from "../../model/condition.js";
 import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import { linkName } from "../../model/github.js";
@@ -60,7 +65,8 @@ import type { ForkPool } from "./forks.js";
 import type { MemberWords } from "./memberWords.js";
 import type { Members } from "./members.js";
 
-export interface TaskTellingPorts {
+export interface TaskTellingPorts
+	extends Pick<OrchestratorLoop, "now" | "observe" | "publish"> {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
@@ -75,9 +81,6 @@ export interface TaskTellingPorts {
 		| "tasks"
 		| "troubles"
 	>;
-	readonly now: () => number;
-	readonly observe: () => void;
-	readonly publish: () => void;
 	readonly members: Members;
 	readonly memberWords: MemberWords;
 	readonly events: EventDispatcher;
@@ -152,14 +155,12 @@ export class TaskTelling {
 					member.agentId,
 					action.via,
 					"event",
-					text,
+					{ text },
 					() => {
-						this.ports.ledger().markTold([{ condition: row, text }], "member", {
+						this.ports.ledger().markTold([{ ...row, text }], "member", {
 							agentId: member.agentId,
 						});
 					},
-					[],
-					false,
 					() => {
 						const now = this.ports.store.task(task.id);
 						const flying =
@@ -233,7 +234,7 @@ export class TaskTelling {
 				: members
 						.map(
 							(one) =>
-								`${one.name ?? shortId(one.id)} (${one.status}${one.question === undefined ? "" : "、質問待ち"}${one.permission === undefined ? "" : "、許可待ち"})`,
+								`${nameOrId(one.name, one.id)} (${one.status}${one.question === undefined ? "" : "、質問待ち"}${one.permission === undefined ? "" : "、許可待ち"})`,
 						)
 						.join(", ");
 		const cut = members.some(
@@ -271,7 +272,7 @@ export class TaskTelling {
 		// The report is the person's to read: the kind, the ids and the exact
 		// times are the journal's.
 		this.ports.host.log(
-			`[trouble.unsettled] ${row.subject}: ${conditionSaid(row)}; told: ${(
+			`[trouble.unsettled] ${subjectKey(row.subject)}: ${conditionSaid(row)}; told: ${(
 				row.rungs ?? []
 			)
 				.map(
@@ -281,11 +282,7 @@ export class TaskTelling {
 				.join(", ")}`,
 		);
 		const names = this.ports.members.agentNames();
-		const condition = {
-			subject: row.subject,
-			kind: row.kind,
-			marks: row.marks,
-		};
+		const condition = conditionAlone(row);
 		// The person's handling of it is another there (`KindRule.reportAgain`):
 		// its 「再試行」 runs the cleanup again (`TaskEndings.retryHeld`).
 		const held = row.kind === "cleanup_leftovers" && task !== undefined;
@@ -490,7 +487,7 @@ export class TaskTelling {
 		if (raised.kind !== "stands") {
 			const tracking = store.task(raised.escalation.taskId)?.tracking === true;
 			this.ports.host.log(
-				`[escalation] DevHub raised ${escalationRef(raised.escalation.id)} (${raised.escalation.kind}, ${taskMark(raised.escalation.taskId)}${tracking ? ", its tracking task" : ""}): ${raise.condition.kind} ${raise.condition.subject} ${raise.condition.marks}`,
+				`[escalation] DevHub raised ${escalationRef(raised.escalation.id)} (${raised.escalation.kind}, ${taskMark(raised.escalation.taskId)}${tracking ? ", its tracking task" : ""}): ${raise.condition.kind} ${subjectKey(raise.condition.subject)} ${marksText(raise.condition)}`,
 			);
 			this.ports.publish();
 		}
@@ -502,12 +499,12 @@ export class TaskTelling {
 	 * exhausted; no leader turn about its task runs): its row onto the
 	 * board, by DevHub.
 	 */
-	#forwardExhausted(task: Task, notice: Row): void {
+	#forwardExhausted(task: Task, notice: Row<"question">): void {
 		this.ports
 			.cliAsks()
 			.toBoard(
 				task,
-				notice.marks,
+				notice,
 				"リーダーのターンで答えが出なかった",
 				"the leader's turn did not answer it",
 			);
@@ -544,7 +541,7 @@ export class TaskTelling {
 		add: (text: string) => void,
 	): void {
 		const read = this.ports.host.transcript;
-		const who = `agent=${shortId(agentId)}`;
+		const who = agentMark(agentId);
 		const append = (text: string): void => {
 			try {
 				add(text);
@@ -610,6 +607,6 @@ function heldReportCan(
 		`- 「${TROUBLE_BUTTONS.retry}」: 後片付けをいま試し直す（何も捨てない）。worktree に何も残っていなければ、決まっていたとおりタスクを閉じる（外す）。残っていればまた止まり、この報告がまた上がる。`,
 		`- 「${TROUBLE_BUTTONS.close}」: この報告を閉じるだけ。worktree に作業が残っている限り、すぐにまた上がる。`,
 		"- 残っている作業をコミットして push するか消せば（メンバーやリーダーに頼む、自分でする）、DevHub が worktree を読み直し、タスクを閉じてこの報告を取り下げる。",
-		`- 残っている作業を捨てて閉じるのは、そう言うコマンドだけ: \`devhub --tell task cleanup ${id} --discard\` (worktree のコミットしていない変更と未追跡のファイルを捨て、worktree を消す。ブランチとそのコミットは残る)。リーダーとの会話で頼んでもよい。`,
+		`- 残っている作業を捨てて閉じるのは、そう言うコマンドだけ: \`devhub --tell task cleanup ${id} --discard\` (worktree の${UNCOMMITTED}と未追跡のファイルを捨て、worktree を消す。ブランチとそのコミットは残る)。リーダーとの会話で頼んでもよい。`,
 	];
 }

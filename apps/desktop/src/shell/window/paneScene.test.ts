@@ -1,11 +1,13 @@
 import { aPageId } from "../../model/ids.testKit";
 import { describe, expect, it } from "vitest";
 import { PANE_MS } from "./paneMotion";
+import { RESIZE_STEP_CELLS } from "../../model/paneCommands";
 import { edgesOf, type LayoutRect } from "../../model/geometry";
 import {
   glanceLeft,
   glancesArrived,
   changeBetween,
+  goesOnStepping,
   restingPlace,
   sceneTransition,
   uncoveredBy,
@@ -21,6 +23,7 @@ const scene = (
   tab: 0,
   tabs: 1,
   zoomed: undefined,
+  cell: { width: 8, height: 16 },
   panes: new Map(Object.entries(panes).map(([id, box]) => [aPageId(id), box])),
   ...more,
 });
@@ -67,10 +70,57 @@ describe("how one picture of a tree turns into the next", () => {
       b: { ...right, x: 428, width: 372 },
     });
     expect(changeBetween(two, stepped)).toEqual({ kind: "step" });
+    // One press sizes by five cells either way, a cell's rounding over it.
+    const top = { ...whole, height: 292 };
+    const bottom = { ...whole, y: 336, height: 292 };
+    const stacked = scene({ a: top, b: bottom });
+    const by = (px: number) =>
+      scene({
+        a: { ...top, height: 292 + px },
+        b: { ...bottom, y: 336 + px, height: 292 - px },
+      });
+    expect(changeBetween(stacked, by(RESIZE_STEP_CELLS * 16))).toEqual({
+      kind: "step",
+    });
+    expect(changeBetween(stacked, by(2 * RESIZE_STEP_CELLS * 16))).toEqual({
+      kind: "structural",
+    });
     expect(changeBetween(two, scene({ a: right, b: left }))).toEqual({
       kind: "structural",
     });
     expect(changeBetween(two, scene({ a: left, b: right }))).toBe("same");
+  });
+});
+
+describe("a held key's steps", () => {
+  const two = scene({ a: left, b: right });
+  const goesOn = (after: PaneScene, sinceStep: number) =>
+    goesOnStepping(changeBetween(two, after), two, after, sinceStep);
+  const by = (px: number) =>
+    scene({
+      a: { ...left, width: left.width + px },
+      b: { ...right, x: right.x + px, width: right.width - px },
+    });
+
+  it("go on with one step, or several drawn as one", () => {
+    expect(goesOn(by(RESIZE_STEP_CELLS * 8), 30)).toBe(true);
+    expect(goesOn(by(3 * RESIZE_STEP_CELLS * 8), 30)).toBe(true);
+  });
+
+  it("end with a pause, and are not a split, a zoom or nothing", () => {
+    expect(goesOn(by(RESIZE_STEP_CELLS * 8), 250)).toBe(false);
+    expect(goesOn(scene({ a: left, c: right }), 30)).toBe(false);
+    expect(goesOn(scene({ a: whole }, { zoomed: aPageId("a") }), 30)).toBe(
+      false,
+    );
+    expect(goesOn(two, 30)).toBe(false);
+  });
+
+  it("end with a swap or a move, which is seen however soon it comes", () => {
+    expect(goesOn(scene({ a: right, b: left }), 30)).toBe(false);
+    const upper = { ...whole, height: 292 };
+    const lower = { ...whole, y: 336, height: 292 };
+    expect(goesOn(scene({ a: upper, b: lower }), 30)).toBe(false);
   });
 });
 

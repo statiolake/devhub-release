@@ -76,7 +76,7 @@ describe("the duplicate check of an agent's report", () => {
       0,
     );
     expect(made.condition).toEqual({
-      subject: "devhub",
+      subject: { kind: "devhub" },
       kind: "trouble_same",
       marks: "failed",
     });

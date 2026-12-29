@@ -16,16 +16,10 @@
  */
 
 import { LONGEST_TIMER_MS } from "../../model/clock.js";
-import { lineTo } from "../../model/cutText.js";
+import { lineTo, NAME_CHARS } from "../../model/cutText.js";
 import type { AppModel } from "../../model/appModel.js";
-import type { StartModel } from "../../model/agentModel.js";
 import type { Agent } from "../../model/agent.js";
-import type {
-	AgentId,
-	AgentProfileId,
-	SessionId,
-	WorkspaceId,
-} from "../../model/ids.js";
+import type { AgentId, AgentProfileId, SessionId } from "../../model/ids.js";
 import { isClosing } from "../../model/close.js";
 import { atRest } from "../../model/conversationStanding.js";
 import { declineQuestions } from "../../model/conversationReadings.js";
@@ -37,7 +31,6 @@ import {
 import { failureText } from "../../model/failure.js";
 import { shortId } from "../../model/idNames.js";
 import { injected } from "../../model/injectedTexts.js";
-import type { IntentOutcome, UserIntent } from "../../model/intents.js";
 import { isChildAgent, ownSessionMeta } from "../../model/ownSessions.js";
 import {
 	isTopMessage,
@@ -48,22 +41,19 @@ import {
 } from "../../model/turns.js";
 import type { AgentMovesPort } from "../agent/agentMoves.js";
 import { startOwnSession } from "../orchestrator/ownSessions.js";
-import type { AskedAgents } from "./askedAgent.js";
+import type { AskedAgents, AskForAgent } from "./askedAgent.js";
 import type { LateServices } from "./lateServices.js";
 import type { OwnSessions } from "./ownSessions.js";
+import type { Operations } from "./operations.js";
 
-/** What an Agent asks a child of its own for. */
-export interface ChildRequest {
+/** What an Agent asks a child of its own for; `resume`: an earlier child's session, gone on with; no `name`: the request's first line. */
+export interface ChildAgentRequest
+	extends Pick<
+		AskForAgent,
+		"workspaceId" | "profileId" | "model" | "resume" | "name"
+	> {
 	readonly parent: Agent;
-	readonly workspaceId: WorkspaceId;
-	readonly profileId: AgentProfileId;
-	/** Absent: the profile's. */
-	readonly model?: StartModel;
-	/** Absent: the request's first line. */
-	readonly name?: string;
 	readonly text: string;
-	/** An earlier child's session, gone on with. */
-	readonly resume?: SessionId;
 }
 
 /** What became of a child: its answer, or why there is none. */
@@ -93,13 +83,10 @@ export interface ChildAgentsPorts {
 		"adapter" | "conversations"
 	>;
 	readonly askForAgent: AskedAgents["ask"];
-	readonly dispatch: (intent: UserIntent) => Promise<IntentOutcome>;
+	readonly dispatch: Operations["dispatch"];
 	readonly moves: AgentMovesPort;
 	readonly ownSessions: Pick<OwnSessions, "hold" | "close">;
 }
-
-/** The longest name a child is given of what it is asked. */
-const NAME_CHARS = 40;
 
 /** A child is waited for until it moves, however long. */
 const UNTIL_IT_MOVES_MS = LONGEST_TIMER_MS;
@@ -164,7 +151,7 @@ export class ChildAgents {
 	 * Start a child and give it what it is asked: at work once this answers.
 	 * Refused, and closed if it was made, when it did not start.
 	 */
-	async start(request: ChildRequest): Promise<Child> {
+	async start(request: ChildAgentRequest): Promise<Child> {
 		const { parent, text } = request;
 		const name = request.name ?? nameOf(text);
 		const id = await startOwnSession(
@@ -238,7 +225,7 @@ export class ChildAgents {
 	async #ended(
 		id: AgentId,
 		name: string,
-		{ parent }: ChildRequest,
+		{ parent }: ChildAgentRequest,
 	): Promise<ChildAnswer> {
 		let last = this.#ports.model().agent(id);
 		const seen = () => (last = this.#ports.model().agent(id) ?? last);

@@ -344,11 +344,15 @@ export class PageWorlds {
 		this.sessions.delete(key);
 	}
 
+	/** Whether the world called `name` is DevHub's own or another's, not one the Agent made. */
+	private refusedWorld(name: string): boolean {
+		return this.refusedNames.has(name) && !this.agentWorlds.has(name);
+	}
+
 	/** Whether an Agent may reach a context, as Chromium described it. */
 	reachable(context: Context): boolean {
 		const name = typeof context.name === "string" ? context.name : "";
-		if (this.refusedNames.has(name) && !this.agentWorlds.has(name))
-			return false;
+		if (this.refusedWorld(name)) return false;
 		if (name === ELECTRON_WORLD) return false;
 		const aux = context.auxData;
 		// No frame: a worker's own context, where no preload ever runs.
@@ -462,9 +466,7 @@ export class PageWorlds {
 		const unread = unreadParameter(method, params);
 		if (unread !== undefined) return unread;
 		const world = (name: unknown): string | undefined =>
-			typeof name === "string" &&
-			this.refusedNames.has(name) &&
-			!this.agentWorlds.has(name)
+			typeof name === "string" && this.refusedWorld(name)
 				? `${method} はワールド "${name}" には使えない。ページのものでも、自分で作ったものでもない (docs/browser.md の "Worlds")。`
 				: undefined;
 		if (
@@ -501,10 +503,11 @@ export class PageWorlds {
 				return NO_CONDITION;
 		}
 		for (const { by, value } of namedWorlds(method, params)) {
-			if (by === "context" && worlds.contexts.get(value) !== true)
+			if (
+				(by === "context" && worlds.contexts.get(value) !== true) ||
+				(by === "unique" && worlds.unique.get(value) !== true)
+			)
 				return refusal(method, `実行コンテキスト ${String(value)}`);
-			if (by === "unique" && worlds.unique.get(value) !== true)
-				return refusal(method, `実行コンテキスト ${value}`);
 			if (by === "frame" && !this.remoteIdReachable(worlds, value))
 				return refusal(method, "ページのものでないワールドのコールフレーム");
 			if (by === "object" && !this.remoteIdReachable(worlds, value))

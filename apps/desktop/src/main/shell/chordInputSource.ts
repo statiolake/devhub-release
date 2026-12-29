@@ -3,7 +3,7 @@
  *
  * # Why this exists
  *
- * A chord is Cmd+Q and then a plain key — `s`, `1`, `]`, Shift+J. With an
+ * A chord is Cmd+Q and then a plain key — `g`, `1`, `[`, Shift+M. With an
  * input method on (Japanese, say), macOS hands every key to the input method
  * before the application: Chromium calls `interpretKeyEvents:` first, and a
  * key the input method takes comes back as a "process key" that Chromium

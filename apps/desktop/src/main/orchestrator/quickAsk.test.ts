@@ -38,32 +38,16 @@ import {
 	relatedPrompt,
 	type QuickSessionPorts,
 } from "./quickAsk.js";
+import {
+	agentSaid,
+	theySaid,
+	turnOver,
+} from "../../model/conversation.testKit.js";
 
 const candidates = [
 	{ id: escalationId(3), taskId: taskId(1), title: "本番DB" },
 	{ id: escalationId(7), taskId: taskId(2), title: "リリース日" },
 ];
-
-const user = (text: string): TranscriptEntry =>
-	({
-		kind: "user",
-		id: `u:${text}`,
-		parent: null,
-		text,
-		images: [],
-	}) as never;
-const said = (markdown: string): TranscriptEntry =>
-	({
-		kind: "assistant",
-		id: `a:${markdown}`,
-		parent: null,
-		blocks: [{ kind: "text", markdown }],
-		streaming: false,
-	}) as never;
-const ended = (
-	outcome: "completed" | "interrupted" | "failed",
-): TranscriptEntry =>
-	({ kind: "turn-end", id: `end:${outcome}`, outcome }) as never;
 
 const ready = (
 	entries: readonly TranscriptEntry[],
@@ -116,8 +100,12 @@ function sessions(
 			reads.set(agentId, read);
 			const now =
 				read <= readsBefore
-					? ready([user(prompt)])
-					: ready([user(prompt), said(answer(prompt)), ended("completed")]);
+					? ready([theySaid(prompt)])
+					: ready([
+							theySaid(prompt),
+							agentSaid(answer(prompt)),
+							turnOver("completed"),
+						]);
 			seen.get(agentId)!.push(now);
 			return now;
 		},
@@ -204,22 +192,30 @@ describe("a quick_text step is a GUI session of its own", () => {
 			},
 		});
 		expect(
-			quickReplyOf(ready([user("q"), said("half"), ended("interrupted")])),
+			quickReplyOf(
+				ready([theySaid("q"), agentSaid("half"), turnOver("interrupted")]),
+			),
 		).toMatchObject({
 			kind: "failed",
 			reason: { message: "its turn ended interrupted" },
 		});
-		expect(quickReplyOf(ready([user("q"), said("so far")]))).toEqual({
+		expect(quickReplyOf(ready([theySaid("q"), agentSaid("so far")]))).toEqual({
 			kind: "waiting",
 		});
-		expect(quickReplyOf(ready([user("q"), ended("completed")]))).toEqual({
-			kind: "answered",
-			text: "",
-		});
+		expect(quickReplyOf(ready([theySaid("q"), turnOver("completed")]))).toEqual(
+			{
+				kind: "answered",
+				text: "",
+			},
+		);
 	});
 
 	it("is not answered while what its turn started works in the background: the answer is the last turn's", async () => {
-		const first = [user("q"), said("started a search"), ended("completed")];
+		const first = [
+			theySaid("q"),
+			agentSaid("started a search"),
+			turnOver("completed"),
+		];
 		expect(quickReplyOf(ready(first, [search]))).toEqual({
 			kind: "waiting",
 			background: "Search the logs",
@@ -229,7 +225,9 @@ describe("a quick_text step is a GUI session of its own", () => {
 			kind: "waiting",
 		});
 		expect(
-			quickReplyOf(ready([...first, said("PROGRESS"), ended("completed")])),
+			quickReplyOf(
+				ready([...first, agentSaid("PROGRESS"), turnOver("completed")]),
+			),
 		).toEqual({ kind: "answered", text: "PROGRESS" });
 
 		const ports = sessions(() => "x");
@@ -253,6 +251,7 @@ describe("a quick_text step is a GUI session of its own", () => {
 		expect(prompt).toContain("!7: %2 「リリース日」");
 		expect(relatedIds("7, 99", candidates)).toEqual([7]);
 		expect(relatedIds("NONE", candidates)).toEqual([]);
+		expect(relatedIds("None.", candidates)).toEqual([]);
 		expect(relatedIds("I am not sure", candidates)).toBeUndefined();
 	});
 });
@@ -277,6 +276,9 @@ describe("whether a goal is met", () => {
 		});
 		expect(goalVerdict("IMPOSSIBLE: 権限がない")?.kind).toBe("impossible");
 		expect(goalVerdict("MET")).toEqual({ kind: "met", reason: "" });
+		expect(goalVerdict("Met: 全部通った")?.kind).toBe("met");
+		expect(goalVerdict("not_yet: 2 つ失敗")?.kind).toBe("not_yet");
+		expect(goalVerdict("Impossible: 権限がない")?.kind).toBe("impossible");
 	});
 
 	it("is no answer without one, or unmet without why", () => {

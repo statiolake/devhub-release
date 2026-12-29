@@ -13,6 +13,7 @@ import type {
 } from "../../../../ipc/orchestratorBoard.js";
 import { gateLine, planLines, planText } from "./plan.js";
 import { whenWords } from "./time.js";
+import { fakeOf } from "../../../../model/fake.testKit.js";
 
 const now = new Date(2026, 0, 5, 12, 0).getTime();
 const task: TaskWire = aTaskWire({
@@ -80,10 +81,10 @@ describe("a gate past its expected time in an answer", () => {
 					},
 				},
 			],
-			{
+			fakeOf<OrchestratorBoardWire>("OrchestratorBoardWire", {
 				plan: { gates: [one] },
 				needsAction: [],
-			} as unknown as OrchestratorBoardWire,
+			}),
 			undefined,
 			now,
 		);

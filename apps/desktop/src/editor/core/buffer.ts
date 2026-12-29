@@ -42,8 +42,8 @@
  */
 
 import { clamp } from "../../model/clamp";
-import { rangeInLine } from "../../model/rangeInLine";
 import type { Eol } from "../../model/eol";
+import { type Indentation, byStart } from "../../model/languageRequests";
 import { splitsPair } from "../../model/splitsPair";
 import {
   type BufferId,
@@ -53,7 +53,8 @@ import {
   type TextEdit,
   isIndexOf,
 } from "./types";
-import { comparePos, rangeEnd, rangeStart } from "./types";
+import { withoutFinalLineEnd } from "./text";
+import { comparePos, range as fromTo, rangeEnd, rangeStart } from "./types";
 
 /** What ends a line of a buffer, as Monaco's model reads it. */
 export const LINE_BREAK = /\r\n|\r|\n/gu;
@@ -63,11 +64,12 @@ export function linesOf(text: string): string[] {
   return text.split(LINE_BREAK);
 }
 
+/** Which way a buffer goes through its history. */
+export type HistoryWay = "undo" | "redo";
+
 /** The model's indent options (`:set editor.tab_width / editor.indent_width / editor.insert_spaces`). */
-export interface IndentOptions {
+export interface IndentOptions extends Indentation {
   readonly tabSize: number;
-  readonly indentSize: number;
-  readonly insertSpaces: boolean;
 }
 
 export interface Disposable {
@@ -75,12 +77,10 @@ export interface Disposable {
 }
 
 /** Monaco's `IModelContentChange`: one replaced range, in the coordinates before the batch. */
-export interface ContentRangeChange {
-  readonly range: Range;
+export interface ContentRangeChange extends TextEdit {
   /** The offset of `range`'s start, counting a line end as its length (1 or 2). */
   readonly rangeOffset: number;
   readonly rangeLength: number;
-  readonly text: string;
 }
 
 /**
@@ -155,37 +155,62 @@ export function lineWithin(lines: Lines, line: number): number {
 }
 
 /**
- * An edit a host made to a buffer as its file is — the lines each ended,
+ * Edits a host made to a buffer as its file is — the lines each ended,
  * the last one too (`page/hosts.ts` `asFileText`) — in the buffer's own
  * coordinates. The buffer holds the lines, not the final line end (`editor.end_of_line`),
  * so the position after it, the first column of the line past the last, is
  * the buffer's end, and a text put there ends with the line end the buffer
  * stands for: that one is dropped. An edit inserted after the final line
- * end starts with one instead (a line added after the last). Any other edit
- * is itself.
+ * end starts with one instead (a line added after the last). Lines taken
+ * out up to there go with the line end before them, which is then the
+ * buffer's last. Any other edit is itself. They are given back by where they
+ * start.
  */
-export function fromDocument(lines: DocumentLines, edit: TextEdit): TextEdit {
-  const last = lines.getLineCount();
-  const past = (line: number, column: number) =>
-    line === last + 1 && column === 1;
-  const { range, text } = edit;
-  if (!past(range.endLineNumber, range.endColumn)) return edit;
-  const eol = lines.getEOL();
-  const end = lines.getLineContent(last).length + 1;
-  const ended = text.endsWith(eol)
-    ? text.slice(0, -eol.length)
-    : text.endsWith("\n")
-      ? text.slice(0, -1)
-      : text;
-  if (past(range.startLineNumber, range.startColumn))
+export function fromDocument(
+  lines: DocumentLines,
+  edits: readonly TextEdit[],
+): readonly TextEdit[] {
+  const end = lineEnd(lines, lines.getLineCount());
+  const past = { lineNumber: end.lineNumber + 1, column: 1 };
+  const isPast = (p: Pos) => comparePos(p, past) === 0;
+  const inBuffer = ({ range, text }: TextEdit): TextEdit => {
+    if (!isPast(rangeEnd(range))) return { range, text };
+    const start = rangeStart(range);
+    if (isPast(start))
+      return {
+        range: fromTo(end, end),
+        text: text === "" ? "" : lines.getEOL() + withoutFinalLineEnd(text),
+      };
+    const takesLines =
+      text === "" && start.column === 1 && start.lineNumber > 1;
     return {
-      range: rangeInLine(last, end, end),
-      text: text === "" ? "" : eol + ended,
+      range: fromTo(
+        takesLines ? lineEnd(lines, start.lineNumber - 1) : start,
+        end,
+      ),
+      text: withoutFinalLineEnd(text),
     };
-  return {
-    range: { ...range, endLineNumber: last, endColumn: end },
-    text: ended,
   };
+  const sorted = [...edits].sort(byStart);
+  // What ends the text is said by the edit before, where the last one adds
+  // to it or only takes out what follows it: the two are one.
+  for (;;) {
+    const after = sorted.at(-1);
+    const before = sorted.at(-2);
+    if (after === undefined || before === undefined) break;
+    const start = rangeStart(after.range);
+    if (
+      !isPast(rangeEnd(after.range)) ||
+      (after.text !== "" && !isPast(start)) ||
+      comparePos(rangeEnd(before.range), start) !== 0
+    )
+      break;
+    sorted.splice(-2, 2, {
+      range: fromTo(rangeStart(before.range), past),
+      text: before.text + after.text,
+    });
+  }
+  return sorted.map(inBuffer);
 }
 
 /** Why `p` is not a position of `lines`, or `undefined` when it is one. */

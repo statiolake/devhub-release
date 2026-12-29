@@ -1,5 +1,12 @@
+import { shellQuote } from "../../model/shellQuote.js";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import {
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -10,7 +17,6 @@ import {
 	installLauncher,
 	launchCommandFor,
 	launcherScript,
-	shellQuote,
 } from "./install.js";
 
 describe("installing the devhub launcher", () => {
@@ -21,7 +27,7 @@ describe("installing the devhub launcher", () => {
 		scratch = makeScratchDir("cli-install");
 		request = {
 			cliBinary: join(scratch, "out", "cli", "darwin-arm64", "devhub"),
-			socketPath: join(scratch, "user-data", "devhub", "control.sock"),
+			controlSocket: join(scratch, "user-data", "devhub", "control.sock"),
 			commandName: "devhub",
 			profile: "default",
 			launchCommand: ["/usr/bin/open", "-a", "/Applications/DevHub.app"],
@@ -94,6 +100,19 @@ describe("installing the devhub launcher", () => {
 		expect(result.message).not.toMatch(/sudo [a-z]/u);
 	});
 
+	it("writes over a launcher of its own, and over nobody else's file", () => {
+		const bin = join(scratch, "bin");
+		mkdirSync(bin, { recursive: true });
+		const at = join(bin, "devhub");
+		const again = { ...request, candidates: [bin] };
+		writeFileSync(at, "#!/bin/sh\necho another program\n");
+		expect(() => installLauncher(again)).toThrow(/上書きしていません/u);
+		expect(readFileSync(at, "utf8")).toContain("another program");
+		rmSync(at);
+		installLauncher(again);
+		expect(installLauncher(again).launcherPath).toBe(at);
+	});
+
 	it("names what to add to PATH when the directory it used is not on it", () => {
 		const fallback = join(scratch, ".local", "bin");
 		const result = installLauncher({ ...request, candidates: [fallback] });
@@ -114,14 +133,14 @@ describe("installing the devhub launcher", () => {
 	it("refuses rather than reporting a success it did not achieve", () => {
 		expect(() =>
 			installLauncher({ ...request, candidates: ["/definitely-not-writable"] }),
-		).toThrow(/ランチャーを置けるディレクトリがありません/);
+		).toThrow(/ランチャーを置けるフォルダがありません/);
 	});
 
 	it("quotes every path it bakes in, so a space cannot split a word", () => {
 		const script = launcherScript({
 			...request,
 			cliBinary: "/Apps/My DevHub.app/devhub",
-			socketPath: "/a b/control.sock",
+			controlSocket: "/a b/control.sock",
 		});
 		expect(script).toContain("exec '/Apps/My DevHub.app/devhub'");
 		expect(script).toContain("DEVHUB_CONTROL_SOCKET='/a b/control.sock'");

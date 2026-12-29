@@ -43,7 +43,7 @@ import { programWhy, stderrEnd } from "../../model/programSaid.js";
 export const HUB_COMMAND = "__hub";
 
 /** The hub's hello, and the only protocol this side speaks. */
-export const HUB_PROTOCOL = "devhub-hub 1";
+export const HUB_PROTOCOL = "devhub-hub 2";
 
 /** A run through a host's hub: which hub, how to start it, and the script. */
 export interface HubRoute {
@@ -69,6 +69,7 @@ export const HUB_FRAME = {
 	stderr: 12,
 	exit: 13,
 	failed: 14,
+	taken: 15,
 } as const;
 
 const HEADER_BYTES = 9;
@@ -79,6 +80,14 @@ const HEADER_BYTES = 9;
  * frame is a stretch of the one session in which nothing else is sent.
  */
 const STDIN_FRAME_BYTES = 256 * 1024;
+
+/**
+ * The most of a child's stdin that is on its way to it: sent, and not said
+ * to be taken. The hub keeps what a child has not read yet, so without an end
+ * to it a child that reads slowly would have the whole of what is sent kept
+ * there. Enough that a far host's link is kept busy in between.
+ */
+const STDIN_WINDOW_BYTES = 4 * 1024 * 1024;
 
 /** One frame, as the hub reads it. */
 export function encodeHubFrame(
@@ -94,15 +103,18 @@ export function encodeHubFrame(
 	return frame;
 }
 
+/** One frame, read. */
+export interface HubFrame {
+	readonly type: number;
+	readonly id: number;
+	readonly payload: Buffer;
+}
+
 /** Frames out of a byte stream that arrives in pieces of any size. */
 export class FrameReader {
 	#pending: Buffer = Buffer.alloc(0);
 
-	push(chunk: Buffer): {
-		readonly type: number;
-		readonly id: number;
-		readonly payload: Buffer;
-	}[] {
+	push(chunk: Buffer): HubFrame[] {
 		this.#pending =
 			this.#pending.byteLength === 0
 				? chunk
@@ -149,6 +161,9 @@ export class HubChild extends EventEmitter {
 	readonly stderr = new PassThrough();
 	readonly stdin: Writable | null;
 	#over = false;
+	/** Its stdin sent and not taken yet, in bytes, and what waits for less of it. */
+	#untaken = 0;
+	#roomed: (() => void) | undefined;
 
 	constructor(
 		private readonly connection: HubConnection,
@@ -173,15 +188,18 @@ export class HubChild extends EventEmitter {
 									done();
 									return;
 								}
+								if (this.#untaken >= STDIN_WINDOW_BYTES) {
+									this.#roomed = () => {
+										from(at);
+									};
+									return;
+								}
 								const next = at + STDIN_FRAME_BYTES;
-								connection.send(
-									HUB_FRAME.stdin,
-									id,
-									chunk.subarray(at, next),
-									() => {
-										from(next);
-									},
-								);
+								const bytes = chunk.subarray(at, next);
+								this.#untaken += bytes.byteLength;
+								connection.send(HUB_FRAME.stdin, id, bytes, () => {
+									from(next);
+								});
 							};
 							from(0);
 						},
@@ -204,10 +222,23 @@ export class HubChild extends EventEmitter {
 		return true;
 	}
 
+	/** The hub said that it took `bytes` more of its stdin. */
+	taken(bytes: number): void {
+		this.#untaken -= bytes;
+		this.#goOn();
+	}
+
+	#goOn(): void {
+		const roomed = this.#roomed;
+		this.#roomed = undefined;
+		roomed?.();
+	}
+
 	/** The hub said how it ended: after every byte, so the pipes end first. */
 	exited({ code, signal }: ProgramEnded): void {
 		if (this.#over) return;
 		this.#over = true;
+		this.#goOn();
 		let open = 2;
 		const closed = (): void => {
 			open -= 1;
@@ -225,6 +256,7 @@ export class HubChild extends EventEmitter {
 	failed(error: HubError): void {
 		if (this.#over) return;
 		this.#over = true;
+		this.#goOn();
 		this.stdout.end();
 		this.stderr.end();
 		this.emit("error", error);
@@ -305,11 +337,7 @@ class HubConnection {
 		});
 	}
 
-	#frame(frame: {
-		readonly type: number;
-		readonly id: number;
-		readonly payload: Buffer;
-	}): void {
+	#frame(frame: HubFrame): void {
 		if (frame.type === HUB_FRAME.hello) {
 			if (frame.payload.toString("utf8") === HUB_PROTOCOL) {
 				this.#ready = true;
@@ -327,6 +355,9 @@ class HubConnection {
 				return;
 			case HUB_FRAME.stderr:
 				child.stderr.write(Buffer.from(frame.payload));
+				return;
+			case HUB_FRAME.taken:
+				child.taken(frame.payload.readUInt32BE(0));
 				return;
 			case HUB_FRAME.exit: {
 				this.#children.delete(frame.id);

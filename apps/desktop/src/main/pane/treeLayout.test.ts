@@ -1,12 +1,18 @@
+import type { PageName, PaneLabels } from "../../model/pageKinds.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { aPtySpec } from "../pty/ptyServer.testKit.js";
-import { aPageId, aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
+import {
+	aPageId,
+	aWorkspaceId,
+	anAgentId,
+	aBrowserTabId,
+} from "../../model/ids.testKit.js";
 import type { PageId } from "../../model/pageId.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	allPanes,
 	paneIdsOf,
@@ -50,6 +56,7 @@ function setup(
 	const notAnew: unknown[] = [];
 	const labels: ReadonlyMap<string, string>[] = [];
 	let looks: Readonly<Record<string, string>> = {};
+	let said: PaneLabels = { labels: new Map(), looks: new Map() };
 	/** What each pane was called as each tree was laid out. */
 	const drawn: (readonly (string | undefined)[])[] = [];
 	const tree = new TreeLayout(
@@ -64,9 +71,11 @@ function setup(
 				drawn.push(allPanes(next).map((one) => labels.at(-1)?.get(one.id)));
 			},
 			ended: () => ended,
-			setLabels: (_w, next, drawnAs) => {
-				labels.push(next);
-				looks = Object.fromEntries(drawnAs);
+			labels: () => said,
+			setLabels: (_w, next) => {
+				said = next;
+				labels.push(next.labels);
+				looks = Object.fromEntries(next.looks);
 			},
 			notAnew: (failure) => notAnew.push(failure),
 			tell: (message) => told.push(message),
@@ -81,7 +90,7 @@ function setup(
 				places,
 				containerShell: (_workspaceId, folder) =>
 					Promise.resolve({
-						argv: [
+						command: [
 							"docker",
 							"exec",
 							"-it",
@@ -91,7 +100,7 @@ function setup(
 							"sh",
 						],
 						env: {},
-						name: "container c1",
+						title: "container c1",
 						terminal: CONTAINER_TERMINAL,
 					}),
 			}),
@@ -226,6 +235,24 @@ describe("a Workspace's terminal laid out by DevHub", () => {
 		expect(await tree.ensure(W)).toBeUndefined();
 		expect(server.ptys.size).toBe(0);
 		expect(layout()).toBeUndefined();
+	});
+
+	it("ends a terminal whose Workspace closed while it was being made: none is left without a pane", async () => {
+		const { server, tree, layout, close } = setup();
+		const starts = Promise.withResolvers<void>();
+		const spawn = server.spawn.bind(server);
+		server.spawn = async (spec) => {
+			await starts.promise;
+			return spawn(spec);
+		};
+		const made = started(tree);
+		await vi.waitFor(() => {
+			expect(layout()).toBeDefined();
+		});
+		close();
+		starts.resolve();
+		await expect(made).rejects.toThrow(/開いている間にペーンが閉じたため/u);
+		expect(server.ptys.size).toBe(0);
 	});
 
 	it("starts no terminal in a Workspace that is not open, and asks for none of its pages", async () => {
@@ -639,7 +666,7 @@ describe("a locked tab, through the tree", () => {
 								kind: "pane",
 								id: aPageId("rlead0001"),
 								of: "agent",
-								page: "a-1",
+								page: anAgentId("a-1"),
 							},
 							weight: 1,
 						},
@@ -723,7 +750,7 @@ describe("a locked tab, through the tree", () => {
 		expect(layout()!.active).toBe(1);
 		// The next one, asked for without the keys: the same ordinary tab,
 		// and the screen stays where it is.
-		await tree.selectTab(W, 1);
+		await tree.selectTab(W, 0);
 		const second = await tree.split(W, aPageId("rboard001"), "down", {
 			focus: false,
 			what,
@@ -1037,8 +1064,8 @@ function kind(
 		readonly refuse?: string;
 	} = {},
 ) {
-	const pages = new Map<string, PageEntry>();
-	const ended: string[] = [];
+	const pages = new Map<PageName, PageEntry>();
+	const ended: PageName[] = [];
 	let made = 0;
 	const port: PageKindPort = {
 		of,
@@ -1067,50 +1094,53 @@ function kind(
 describe("every kind of page, through its port", () => {
 	it("a page not owned by its pane: shown again where asked, live there, the old pane dimmed; closing a pane leaves it alive and listed", async () => {
 		const browser = kind("browser");
-		browser.pages.set("tab1", { id: "tab1", label: "docs" });
+		browser.pages.set(aBrowserTabId(1), {
+			id: aBrowserTabId(1),
+			label: "docs",
+		});
 		const { tree, labels } = setup(undefined, undefined, [browser.port]);
 		const first = await started(tree);
 		const a = await tree.split(W, first, "right", {
 			focus: true,
-			what: { kind: "existing", of: "browser", page: "tab1" },
+			what: { kind: "existing", of: "browser", page: aBrowserTabId(1) },
 		});
 		const b = await tree.newTab(W, {
 			focus: true,
-			what: { kind: "existing", of: "browser", page: "tab1" },
+			what: { kind: "existing", of: "browser", page: aBrowserTabId(1) },
 		});
 		const panes = (await tree.list(W))!;
 		expect(
-			panes.map((pane) => [pane.id, pane.of, pane.page, pane.rendering]),
+			panes.map((pane) => [pane.id, pane.of, pane.page, pane.drawnAt]),
 		).toEqual([
-			[first, "terminal", first, { kind: "live" }],
-			[a, "browser", "tab1", { kind: "dimmed", at: b }],
-			[b, "browser", "tab1", { kind: "live" }],
+			[first, "terminal", first, undefined],
+			[a, "browser", aBrowserTabId(1), b],
+			[b, "browser", aBrowserTabId(1), undefined],
 		]);
 		expect(labels()[a]).toBe("docs");
 		// Focusing the dimmed pane takes the rendering back.
 		await tree.focus(W, a);
 		expect(
-			(await tree.list(W))!.find((pane) => pane.id === a)!.rendering,
-		).toEqual({ kind: "live" });
+			(await tree.list(W))!.find((pane) => pane.id === a)!.drawnAt,
+		).toBeUndefined();
 		// Closing both panes ends nothing: it stays the Workspace's, listed.
 		await tree.close(W, [a, b], false);
 		expect(browser.ended).toEqual([]);
 		expect(await tree.kinds.showable(W)).toEqual([
-			{ of: "browser", page: "tab1", label: "docs" },
+			{ of: "browser", page: aBrowserTabId(1), label: "docs" },
 		]);
 		// The thing closed: its panes go at the next reading.
 		const c = await tree.newTab(W, {
 			focus: true,
-			what: { kind: "existing", of: "browser", page: "tab1" },
+			what: { kind: "existing", of: "browser", page: aBrowserTabId(1) },
 		});
-		browser.pages.delete("tab1");
+		browser.pages.delete(aBrowserTabId(1));
 		expect((await tree.list(W))!.map((pane) => pane.id)).not.toContain(c);
 	});
 
 	it("a page owned by its pane: made for it, never shown twice, taken in as a tab when the tree does not hold it, ended when its pane closes", async () => {
 		const agents = kind("agent", { makes: true });
-		agents.pages.set("ag-cli", {
-			id: "ag-cli",
+		agents.pages.set(anAgentId("ag-cli"), {
+			id: anAgentId("ag-cli"),
 			label: "started from the CLI",
 		});
 		const { server, tree, layout } = setup(undefined, undefined, [agents.port]);
@@ -1118,7 +1148,7 @@ describe("every kind of page, through its port", () => {
 		// no shell is started beside it.
 		const first = (await tree.ensure(W))!;
 		expect((await tree.list(W))!).toMatchObject([
-			{ id: first, of: "agent", page: "ag-cli", tab: 1 },
+			{ id: first, of: "agent", page: anAgentId(anAgentId("ag-cli")), tab: 0 },
 		]);
 		expect(server.ptys.size).toBe(0);
 		expect(tree.kinds.makeable()).toEqual(["terminal", "agent"]);
@@ -1132,7 +1162,11 @@ describe("every kind of page, through its port", () => {
 		await expect(
 			tree.newTab(W, {
 				focus: true,
-				what: { kind: "existing", of: "agent", page: "ag-cli" },
+				what: {
+					kind: "existing",
+					of: "agent",
+					page: anAgentId(anAgentId("ag-cli")),
+				},
 			}),
 		).rejects.toThrow(/2 か所には表示しません/u);
 		await tree.close(W, [made], false);
@@ -1205,8 +1239,8 @@ describe("show: a page opened where the person is", () => {
 			what: { kind: "existing", of: "page", page: "me/pager" },
 		});
 		expect(
-			(await tree.list(W))!.find((pane) => pane.id === placed)!.rendering,
-		).toEqual({ kind: "dimmed", at: other });
+			(await tree.list(W))!.find((pane) => pane.id === placed)!.drawnAt,
+		).toBe(other);
 		expect(await tree.show(W, "page", "me/pager")).toBe(other);
 		await expect(tree.show(W, "page", "me/gone")).rejects.toThrow(
 			"このワークスペースにページ me/gone はありません。",
@@ -1237,7 +1271,7 @@ describe("show: a page opened where the person is", () => {
 		await expect(tree.retarget(W, view, "9")).rejects.toThrow();
 		// Its web tab closed: the view stays and shows another.
 		browser.pages.delete("1");
-		const [[still, now]] = (await browsers()) as [[string, string]];
+		const [[still, now]] = (await browsers()) as [[PageId, PageName]];
 		expect(still).toBe(view);
 		expect(["2", "3"]).toContain(now);
 		// The last web tab closed: the view goes.
@@ -1276,7 +1310,7 @@ describe("show: a page opened where the person is", () => {
 		expect(views()).toEqual([[view, "2"]]);
 		// Back on the tab with no view: a web tab no pane shows is split in
 		// (the rule's step 3), and only then is there a second view.
-		await tree.selectTab(W, 2);
+		await tree.selectTab(W, 1);
 		const second = await tree.show(W, "browser", "3");
 		expect(second).not.toBe(view);
 		expect(layout()!.active).toBe(1);
@@ -1322,12 +1356,12 @@ describe("show: a page opened where the person is", () => {
 		expect(
 			(await tree.list(W))!.map((pane) => [pane.id, pane.of, pane.tab]),
 		).toEqual([
-			[first, "terminal", 1],
-			[placed, "group", 2],
+			[first, "terminal", 0],
+			[placed, "group", 1],
 		]);
 		expect(layout()!.active).toBe(1);
 		// From another tab: its pane's tab comes on screen, nothing is made.
-		await tree.selectTab(W, 1);
+		await tree.selectTab(W, 0);
 		expect(await open()).toBe(placed);
 		expect(layout()!.active).toBe(1);
 		expect((await tree.list(W))!).toHaveLength(2);
@@ -1339,7 +1373,7 @@ describe("show: a page opened where the person is", () => {
 		const { tree, server } = setup(undefined, undefined, [pages.port]);
 		const placed = await tree.show(W, "page", "me/pager");
 		expect((await tree.list(W))!).toMatchObject([
-			{ id: placed, of: "page", page: "me/pager", tab: 1 },
+			{ id: placed, of: "page", page: "me/pager", tab: 0 },
 		]);
 		expect(server.ptys.size).toBe(0);
 	});
@@ -1350,8 +1384,11 @@ describe("a Workspace starts with nothing", () => {
 		const agents = kind("agent", { makes: true });
 		const { tree, server, layout } = setup(undefined, undefined, [agents.port]);
 		await tree.shown(W, { cols: 80, rows: 24 });
-		agents.pages.set("ag-cli", { id: "ag-cli", label: "Agent" });
-		const placed = await tree.show(W, "agent", "ag-cli");
+		agents.pages.set(anAgentId("ag-cli"), {
+			id: anAgentId("ag-cli"),
+			label: "Agent",
+		});
+		const placed = await tree.show(W, "agent", anAgentId("ag-cli"));
 		expect((await tree.list(W))!.map((one) => one.of)).toEqual(["agent"]);
 		expect(server.ptys.size).toBe(0);
 		await tree.close(W, [placed], true);
@@ -1464,6 +1501,25 @@ describe("a pane holds a stack: something opened over a pane", () => {
 		expect(tree.held(aWorkspaceId("no such workspace"))).toEqual([]);
 	});
 
+	it("whether the Workspace has a page is read while a request of its is under way", async () => {
+		const editors = kind("editor", { makes: true });
+		const made = Promise.withResolvers<string>();
+		const { tree } = setup(undefined, undefined, [
+			{ ...editors.port, make: () => made.promise },
+		]);
+		const first = await started(tree);
+		const window = tree.push(W, first, { kind: "new", of: "editor" });
+		expect(tree.busy(W)).toBe(true);
+		expect(await tree.has(W, "terminal", (page) => page.id === first)).toBe(
+			true,
+		);
+		expect(await tree.has(W, "terminal", () => false)).toBe(false);
+		expect(tree.busy(W)).toBe(true);
+		editors.pages.set("editor-1", { id: "editor-1", label: "editor 1" });
+		made.resolve("editor-1");
+		await window;
+	});
+
 	it("close --top ends only what the pane shows; a close of the pane ends everything it holds, all or none", async () => {
 		const editors = kind("editor", { makes: true });
 		const { server, tree } = setup(undefined, undefined, [editors.port]);
@@ -1490,6 +1546,22 @@ describe("a pane holds a stack: something opened over a pane", () => {
 		expect(editors.ended).toEqual(["editor-1", "editor-2"]);
 		expect(server.ptys.has(first)).toBe(false);
 		expect(await tree.list(W)).toBeUndefined();
+	});
+
+	it("a page that does not end is said, and keeps no other of the close from ending", async () => {
+		const editors = kind("editor", { makes: true });
+		const { server, tree } = setup(undefined, undefined, [
+			{
+				...editors.port,
+				end: () => Promise.reject(new Error("the editor did not end")),
+			},
+		]);
+		const first = await started(tree);
+		const window = await tree.push(W, first, { kind: "new", of: "editor" });
+		await expect(tree.close(W, [window], true)).rejects.toThrow(
+			"the editor did not end",
+		);
+		expect(server.ptys.has(first)).toBe(false);
 	});
 
 	it("a terminal that ends under a window leaves the window in its pane", async () => {

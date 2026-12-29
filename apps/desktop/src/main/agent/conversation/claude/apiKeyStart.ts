@@ -12,14 +12,12 @@
  * restart a rewind or Restart session is: same session, same journal.
  */
 
+import {
+	API_KEY_VARIABLE,
+	AUTH_TOKEN_VARIABLE,
+} from "../../../../model/apiKey.js";
 import type { AgentSessionCommand } from "../../../terminal/ports.js";
 import { withSecretReader } from "../../../secrets/secretLaunch.js";
-
-/** The variable Claude Code bills its requests to the key of. */
-export const API_KEY_VARIABLE = "ANTHROPIC_API_KEY";
-
-/** The variable of a bearer token (a gateway's, say), which Claude Code uses before the key. */
-export const AUTH_TOKEN_VARIABLE = "ANTHROPIC_AUTH_TOKEN";
 
 /**
  * The other credentials a Claude Code takes from its environment. A start on

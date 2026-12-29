@@ -12,13 +12,14 @@
  * field's own keys.
  */
 
+import type { Pressed } from "../accessibility/roleKeys";
 import { overflows } from "../scrollRoom";
 import { regionOf } from "../window/focusAt";
-import type { KeyInput } from "../../model/vimKeys";
 import { markScrollIntent } from "./followScroll";
 
-/** What is read over a field: a conversation's transcript, a task's page. */
-const READ = ".conversation-scroll, .orchestrator-thread";
+/** What is read over a field: a conversation's transcript, a task's page, a node's popover. */
+const READ =
+  ".conversation-scroll, .orchestrator-thread, .orchestrator-graph-popover";
 
 /** How much of the view a page is: the rest stays in sight, to read on from. */
 const PAGE = 0.875;
@@ -26,14 +27,9 @@ const PAGE = 0.875;
 /** How far an arrow key scrolls: as the browser's own. */
 const LINE = 40;
 
-type Key = Pick<
-  KeyInput,
-  "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey"
->;
-
 type Turn = { readonly up: boolean; readonly whole: boolean };
 
-function turnOf(event: Key): Turn | undefined {
+function turnOf(event: Pressed): Turn | undefined {
   if (event.altKey || event.shiftKey) return undefined;
   const chord = event.ctrlKey !== event.metaKey;
   const plain = !event.ctrlKey && !event.metaKey;
@@ -88,7 +84,7 @@ export function scrollLine(at: Element, up: boolean): void {
 }
 
 /** Turn the page `event` asks for, pressed in `field`: whether it was that. */
-export function turnPage(event: Key, field: HTMLElement): boolean {
+export function turnPage(event: Pressed, field: HTMLElement): boolean {
   const turn = turnOf(event);
   if (turn === undefined) return false;
   if (field instanceof HTMLTextAreaElement && caretKeeps(field, turn))

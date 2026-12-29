@@ -292,4 +292,11 @@ describe("formatLines", () => {
     expect(out).toHaveLength(5000);
     expect(performance.now() - started).toBeLessThan(5000);
   });
+
+  it("a full-width space is text, in a list item too", () => {
+    expect(fmt(["1.\u3000aa bb"], 8, { numberedLists: true })).toEqual([
+      "1.\u3000aa",
+      "  bb",
+    ]);
+  });
 });

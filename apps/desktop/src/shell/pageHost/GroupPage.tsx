@@ -27,7 +27,9 @@
  *   an Agent's composer has one (`useGroupField`).
  */
 
-import { isWhole } from "../../model/jsonValue";
+import { IconButton } from "../components/IconButton";
+import { numberTyped } from "../../model/numberTyped";
+import { isWhole } from "../../model/wholeNumber";
 import { useVoiceHere } from "../conversation/FieldDictation";
 import type { WorkspaceId } from "../../model/ids";
 import { HELD_WORD } from "../../model/taskState";
@@ -40,8 +42,8 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -49,28 +51,33 @@ import type { PageHostBridge } from "../../ipc/contract";
 import type { GroupAction, GroupWire } from "../../ipc/group";
 import { cameBack, draftOf, type CaretText } from "../../model/draft";
 import {
-  EVERYONE_HANDLE,
   mentionBeingTyped,
   mentionsIn,
   type GroupEntry,
   handleOf,
   GROUP_IS_EMPTY,
 } from "../../model/group";
+import { bestFirst, matching } from "../../model/picker";
+import { completed } from "../conversation/commandCompletion";
 import { draftPlaceOf, useKeptDraft } from "../draftReport";
 import { entersBy } from "../components/shell/entersBy";
 import { leavesBy } from "../components/shell/leavesBy";
 import { raise } from "../failure";
 import { shellBridge } from "../window/bridge";
 import { fieldDone, homeShown } from "../window/keyboard";
-import { OptionList, optionKey } from "../components/OptionList";
+import { OptionList, useOffers } from "../components/OptionList";
 import { walks } from "../components/ListRow";
 import { CloseIcon } from "../conversation/icons";
 import { ActivityMark } from "../conversation/ActivityLine";
+import {
+  FollowedTranscript,
+  type TranscriptEnd,
+} from "../conversation/FollowedTranscript";
 import { Notice } from "../conversation/Notice";
 import { MessageBox } from "../conversation/MessageBox";
 import { PersonBubble } from "../conversation/UserView";
 import { remarkUrls } from "../conversation/remarkUrls";
-import { Answers } from "../components/shell/Answers";
+import { AnswerRow } from "../components/shell/Answers";
 import { StatusMark, agentStatus } from "../components/StatusMark";
 import { agentStatusWord } from "../../model/agentStatus";
 import { Empty, Waiting } from "../components/shell/SurfaceState";
@@ -78,6 +85,7 @@ import { usePageDrop } from "../pageDrops/registry";
 import { groupDrop } from "../pageDrops/groupDrop";
 import { usePageHost } from "./pageHostBridge";
 import { keptClear } from "../toasts/clearPlaces";
+import { EVERYONE_HANDLE } from "../../model/injectedTexts";
 
 const ADD_MEMBER_LABEL = "メンバーを追加";
 
@@ -205,6 +213,7 @@ export function GroupPage({
   readonly group: GroupWire | undefined;
   readonly field: GroupField;
 }) {
+  const end = useRef<TranscriptEnd>(null);
   if (group === undefined) return <Waiting label="グループを読み込み中…" />;
   return (
     // The conversation's surface: its scroll, its rows, its dock and the one
@@ -212,10 +221,15 @@ export function GroupPage({
     <section className="conversation-surface group" aria-label="グループ">
       <Members group={group} act={act} />
       <div className="conversation-main">
-        <Log group={group} act={act} />
+        <Log group={group} act={act} end={end} />
         <div className="conversation-dock" ref={keptClear}>
           <Held group={group} act={act} />
-          <Input group={group} act={act} field={field} />
+          <Input
+            group={group}
+            act={act}
+            field={field}
+            onSend={() => end.current?.jump()}
+          />
         </div>
       </div>
     </section>
@@ -267,20 +281,18 @@ const Members = memo(function Members({ group, act }: GroupPartProps) {
             onDoubleClick={() => setRenaming(member.agentId)}
           >
             <StatusMark
-              status={agentStatus(member.status)}
+              status={agentStatus(member)}
               word={agentStatusWord(member.status)}
             />
             {member.handle}
-            <button
-              type="button"
-              className="mac-icon-button"
-              data-size="small"
-              aria-label={`${member.handle} をグループから外す`}
-              title="グループから外す"
-              onClick={() => act({ kind: "leave", agentId: member.agentId })}
+            <IconButton
+              small
+              label={`${member.handle} をグループから外す`}
+              tip="グループから外す"
+              onPress={() => act({ kind: "leave", agentId: member.agentId })}
             >
               <CloseIcon />
-            </button>
+            </IconButton>
           </span>
         ),
       )}
@@ -315,24 +327,31 @@ const Members = memo(function Members({ group, act }: GroupPartProps) {
 });
 
 /**
- * The log, in the conversation's scroll and with its rows: nothing said yet
+ * The log, in the conversation's scroll and with its rows: it follows its end
+ * while it is there, and stays where it is read otherwise. Nothing said yet
  * is the one empty state, saying what the group is for and how to begin.
  */
-const Log = memo(function Log({ group, act }: GroupPartProps) {
-  const end = useRef<HTMLDivElement>(null);
-  const last = group.log.length;
+const Log = memo(function Log({
+  group,
+  act,
+  end,
+}: GroupPartProps & { readonly end: Ref<TranscriptEnd> }) {
   const floored = group.floor !== undefined || group.queue.length > 0;
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [last, floored]);
   const nothing = group.log.length === 0 && !floored;
   return (
-    <div className="conversation-scroll" role="log" aria-label="グループの会話">
-      {nothing ? (
-        group.members.length > 0 ? (
+    <FollowedTranscript
+      end={end}
+      revision={group}
+      // Drawn only while it is on screen (`GroupChatPage`): its place is kept.
+      hidden={false}
+      kept={`group:${group.workspaceId}`}
+      log="グループの会話"
+      className="group-transcript"
+      empty={
+        !nothing ? null : group.members.length > 0 ? (
           <Empty
             title="まだ会話はありません"
-            message="下に書き込みます。答えるのは @ で呼んだメンバーだけです（@全員 で全員）。"
+            message={`下に書き込みます。答えるのは @ で呼んだメンバーだけです（@${EVERYONE_HANDLE} で全員）。`}
           />
         ) : (
           <Empty
@@ -344,16 +363,13 @@ const Log = memo(function Log({ group, act }: GroupPartProps) {
             }（入れるのは、このワークスペースの GUI エージェントだけです）。`}
           />
         )
-      ) : (
-        <div className="conversation-transcript conversation-selectable group-transcript">
-          {group.log.map((entry) => (
-            <Entry key={entry.n} entry={entry} act={act} />
-          ))}
-          <Floor group={group} act={act} />
-          <div ref={end} />
-        </div>
-      )}
-    </div>
+      }
+    >
+      {group.log.map((entry) => (
+        <Entry key={entry.n} entry={entry} act={act} />
+      ))}
+      <Floor group={group} act={act} />
+    </FollowedTranscript>
   );
 });
 
@@ -363,12 +379,16 @@ function Entry({
   act,
 }: {
   readonly entry: GroupEntry;
-  readonly act: (action: GroupAction) => void;
+  readonly act: GroupPartProps["act"];
 }) {
   switch (entry.kind) {
     case "person":
       return (
-        <div className="conversation-entry" data-kind="user">
+        <div
+          className="conversation-entry"
+          data-kind="user"
+          data-entry-id={`group:${String(entry.n)}`}
+        >
           <div className="conversation-user">
             <PersonBubble
               origin={{
@@ -386,7 +406,11 @@ function Entry({
       );
     case "said":
       return (
-        <div className="conversation-entry" data-kind="assistant">
+        <div
+          className="conversation-entry"
+          data-kind="assistant"
+          data-entry-id={`group:${String(entry.n)}`}
+        >
           <div className="conversation-assistant">
             <div className="group-said">
               <button
@@ -424,7 +448,11 @@ function Entry({
       );
     case "note":
       return (
-        <div className="conversation-entry" data-kind="notice">
+        <div
+          className="conversation-entry"
+          data-kind="notice"
+          data-entry-id={`group:${String(entry.n)}`}
+        >
           <Notice level="info" text={entry.text} />
         </div>
       );
@@ -519,7 +547,7 @@ const Held = memo(function Held({ group, act }: GroupPartProps) {
       <span className="group-held-words">
         保留中の指名: {group.held.join("、")}
       </span>
-      <Answers
+      <AnswerRow
         by={{
           cancel: (
             <button
@@ -558,9 +586,13 @@ function Input({
   group,
   act,
   field,
-}: GroupPartProps & { readonly field: GroupField }) {
+  onSend,
+}: GroupPartProps & {
+  readonly field: GroupField;
+  readonly onSend: () => void;
+}) {
   const { text, caret } = field.written;
-  const [pick, setPick] = useState(0);
+  const [composing, setComposing] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const listId = useId();
   const voice = useVoiceHere();
@@ -586,31 +618,31 @@ function Input({
     [group.members],
   );
   const typing = mentionBeingTyped(text, caret);
-  const offers =
-    typing === undefined
-      ? []
-      : [EVERYONE_HANDLE, ...group.members.map((one) => one.handle)].filter(
-          (handle) => handle.startsWith(typing.typed),
-        );
-  const highlighted = Math.min(pick, offers.length - 1);
   const { agentIds, everyone, unknown } = mentionsIn(text, members);
   const complete = (handle: string) => {
     if (typing === undefined) return;
-    const next = `${text.slice(0, typing.start)}@${handle} ${text.slice(caret)}`;
-    const at = typing.start + handle.length + 2;
-    field.write({ text: next, caret: at });
-    setPick(0);
+    field.write(completed(text, typing, `@${handle}`));
   };
+  const { offered, highlighted, onKey } = useOffers({
+    text,
+    offers:
+      typing === undefined
+        ? []
+        : bestFirst(
+            matching(
+              typing.typed,
+              [EVERYONE_HANDLE, ...group.members.map((one) => one.handle)],
+              { names: (handle) => [handle] },
+            ),
+          ).map((one) => one.item),
+    composing,
+    take: complete,
+  });
   const canSend = text.trim() !== "" && writable;
   const send = () => {
-    if (canSend) field.send();
-  };
-  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    const key = optionKey(event, highlighted, offers.length);
-    if (key === undefined) return;
-    event.preventDefault();
-    if (key.kind === "move") setPick(key.to);
-    else complete(offers[highlighted]!);
+    if (!canSend) return;
+    onSend();
+    field.send();
   };
   // The box sets its text whole (what was typed) or from what it holds
   // (dictated words, a drop): the caret is where the field has it.
@@ -627,7 +659,7 @@ function Input({
   };
   return (
     <div className="conversation-composer group-composer" onBlur={field.flush}>
-      {offers.length === 0 ? null : (
+      {offered.length === 0 ? null : (
         <div
           className="conversation-completions mac mac-float"
           data-over="control"
@@ -635,12 +667,12 @@ function Input({
           <OptionList
             id={listId}
             label="ハンドルの候補"
-            options={offers.map((handle) => ({
+            options={offered.map((handle) => ({
               id: handle,
               name: `@${handle}`,
             }))}
             highlighted={highlighted}
-            onChoose={(index) => complete(offers[index]!)}
+            onChoose={(index) => complete(offered[index]!)}
           />
         </div>
       )}
@@ -652,18 +684,19 @@ function Input({
         placeholder={
           writable
             ? "グループにメッセージ… @ で呼んだメンバーが答えます"
-            : "メンバーがいません"
+            : GROUP_IS_EMPTY
         }
         refused={!writable}
         sendLabel="送信"
         canSend={canSend}
         onSend={send}
         onKey={onKey}
+        onComposing={setComposing}
         voice={voice}
         reportFailure={raised}
         fieldProps={{
           ...(writable ? { "data-focus-home": "" } : {}),
-          ...walks(offers.length > 0 ? listId : undefined, highlighted),
+          ...walks(offered.length > 0 ? listId : undefined, highlighted),
           onChange: place,
           onSelect: (event) => place(event.currentTarget),
         }}
@@ -682,23 +715,48 @@ function Input({
             </span>
             <label className="group-budget">
               議論
-              <input
-                type="number"
-                className="mac-field"
-                min={0}
-                step={1}
-                value={group.budget}
-                aria-label="1 ラウンドに指名で始まるターン数"
-                onChange={(event) => {
-                  const budget = Number(event.currentTarget.value);
-                  if (isWhole(budget, 0)) act({ kind: "budget", budget });
-                }}
-              />
+              <Budget budget={group.budget} act={act} />
               ターン
             </label>
           </div>
         }
       />
     </div>
+  );
+}
+
+/**
+ * The turns by 指名 a round starts with. What is typed is it once the field is
+ * left or Return pressed, as a member's handle: 12 is typed by way of 1, and a
+ * field emptied to type in says nothing yet. What is no whole number, and
+ * Escape, put back the one there is.
+ */
+function Budget({
+  budget,
+  act,
+}: Pick<GroupPartProps, "act"> & { readonly budget: number }) {
+  const [typed, setTyped] = useState<string | undefined>(undefined);
+  const commit = () => {
+    if (typed === undefined) return;
+    setTyped(undefined);
+    const next = numberTyped(typed);
+    if (isWhole(next, 0) && next !== budget)
+      act({ kind: "budget", budget: next });
+  };
+  return (
+    <input
+      type="number"
+      className="mac-field"
+      min={0}
+      step={1}
+      value={typed ?? budget}
+      aria-label="1 ラウンドに指名で始まるターン数"
+      onChange={(event) => setTyped(event.currentTarget.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (entersBy(event)) commit();
+        else if (leavesBy(event)) setTyped(undefined);
+      }}
+    />
   );
 }

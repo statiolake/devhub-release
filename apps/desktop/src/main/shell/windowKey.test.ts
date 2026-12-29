@@ -2,6 +2,8 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WINDOW_KEY_CALLS } from "../../ipc/page.js";
+import { fakeOf } from "../../model/fake.testKit.js";
+import type { PageAnswers } from "../pageIpc.js";
 
 const CHANNEL = WINDOW_KEY_CALLS.onWindowKey.channel;
 
@@ -46,11 +48,13 @@ beforeEach(() => {
 	main = new FakeWindow();
 	settings = new FakeWindow();
 	windows.splice(0, windows.length, main, settings);
-	tellWindowKey({
-		handle: vi.fn(),
-		on: ((channel: string, listener: (event: unknown) => void) =>
-			asked.set(channel, listener)) as never,
-	});
+	tellWindowKey(
+		fakeOf<PageAnswers>("PageAnswers", {
+			handle: vi.fn(),
+			on: (channel: string, listener: (event: unknown) => void) =>
+				asked.set(channel, listener),
+		}),
+	);
 });
 
 describe("whether a window is the key one", () => {

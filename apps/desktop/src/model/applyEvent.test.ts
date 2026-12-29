@@ -49,6 +49,7 @@ import {
   rewindTargets,
 } from "./conversationReadings.js";
 import type { Usage } from "./usage.js";
+import { wrong } from "./fake.testKit.js";
 
 describe("entries", () => {
   it("are appended in the order they arrive", () => {
@@ -305,7 +306,7 @@ describe("a tool call", () => {
     const edited = fold(
       tool("t1", {
         tool: "Edit",
-        title: "Edit: src/x.ts",
+        title: { verb: "Edit", target: "src/x.ts" },
         status: "succeeded",
         change: [{ path: "src/x.ts", unifiedDiff: "@@ -1 +1 @@\n-a\n+b\n" }],
       }),
@@ -327,14 +328,18 @@ describe("subagents", () => {
 
   const nested = fold(
     user("u1", "look around"),
-    tool("task1", { tool: "Task", title: "Task: Explore", spawns }),
+    tool("task1", {
+      tool: "Task",
+      title: { verb: "Task", target: "Explore" },
+      spawns,
+    }),
     assistant("c1", [{ kind: "text", markdown: "Searching." }], false, "task1"),
-    tool("c1-tool", { title: "Bash: ls" }, "task1"),
+    tool("c1-tool", { title: { verb: "Bash", target: "ls" } }, "task1"),
     tool(
       "task2",
       {
         tool: "Task",
-        title: "Task: deeper",
+        title: { verb: "Task", target: "deeper" },
         spawns: { ...spawns, label: "deeper" },
       },
       "task1",
@@ -385,7 +390,7 @@ describe("subagents", () => {
       nested,
       tool("task1", {
         tool: "Task",
-        title: "Task: Explore",
+        title: { verb: "Task", target: "Explore" },
         status: "succeeded",
         spawns: { ...spawns, state: "succeeded" },
       }),
@@ -944,10 +949,10 @@ describe("the messages DevHub holds", () => {
 
 describe("an event the fold does not know", () => {
   it("is refused rather than ignored", () => {
-    const bogus = {
+    const bogus = wrong<ConversationEvent>({
       type: "entry-deleted",
       entry: "u1",
-    } as unknown as ConversationEvent;
+    });
     refused(fold(), bogus, /unknown conversation event "entry-deleted"/);
   });
 });

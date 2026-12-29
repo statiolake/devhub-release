@@ -7,8 +7,9 @@ import {
 	secretRef,
 	type DevhubRef,
 } from "../../model/secretRef.js";
-import { SecretMissing, SecretRefused, SecretResolver } from "./resolver.js";
-import { OpSource, type OpRunResult } from "./sources/op.js";
+import { SecretMissing, SecretRefused } from "./resolver.js";
+import { type OpRunResult } from "./sources/op.js";
+import { opAnswering, resolverWith } from "./resolver.testKit.js";
 
 const VALUE = "sk-test-DEVHUB-placed-secret";
 const KEY = secretRef("devhub://work/anthropic-api-key");
@@ -31,40 +32,19 @@ function memory(values: Record<string, string> = { [KEY.uri]: VALUE }) {
 	};
 }
 
-/** No `op` here: a test that is not about 1Password never runs one. */
-const NO_OP = new OpSource({
-	program: () =>
-		Promise.resolve({
-			kind: "unavailable",
-			configured: "op",
-			lookup: { kind: "path", directories: [] },
-		}),
-});
-
 /** `op`, faked: each run answers `answer`, and is counted. */
 function fakeOp(answer: () => OpRunResult) {
 	const calls: string[][] = [];
 	return {
 		calls,
-		op: new OpSource({
-			program: () =>
-				Promise.resolve({ kind: "absolute_path", value: "/opt/op/bin/op" }),
-			run: (_program, args) => {
-				calls.push([...args]);
-				return Promise.resolve(answer());
-			},
-		}),
+		op: opAnswering(answer, calls),
 	};
 }
 
 describe("the resolver", () => {
 	it("reads DevHub's store, and masks the value from then on", async () => {
 		const { store } = memory();
-		const resolver = new SecretResolver({
-			op: NO_OP,
-			store,
-			rememberUntilQuit: () => [],
-		});
+		const resolver = resolverWith({ store });
 		const value = await resolver.resolve(KEY, "Claude の API キー");
 		expect(value.reveal("program")).toBe(VALUE);
 		expect(`${value}`).toBe(maskOf(VALUE.length));
@@ -76,8 +56,7 @@ describe("the resolver", () => {
 	it("says why nothing is there as the store knows it, and never that it is to be registered", async () => {
 		const { store } = memory({});
 		const missing: string[] = [];
-		const resolver = new SecretResolver({
-			op: NO_OP,
+		const resolver = resolverWith({
 			missing: (ref) => missing.push(ref),
 			store: {
 				...store,
@@ -88,7 +67,6 @@ describe("the resolver", () => {
 							: undefined,
 					),
 			},
-			rememberUntilQuit: () => [],
 		});
 		const failure = await resolver
 			.resolve(
@@ -118,18 +96,13 @@ describe("the resolver", () => {
 
 	it("reads again at each use, unless its source is remembered until quit", async () => {
 		const plain = memory();
-		const each = new SecretResolver({
-			op: NO_OP,
-			store: plain.store,
-			rememberUntilQuit: () => [],
-		});
+		const each = resolverWith({ store: plain.store });
 		await each.resolve(KEY, "x");
 		await each.resolve(KEY, "x");
 		expect(plain.reads).toHaveLength(2);
 
 		const kept = memory();
-		const remembered = new SecretResolver({
-			op: NO_OP,
+		const remembered = resolverWith({
 			store: kept.store,
 			rememberUntilQuit: () => ["devhub://work"],
 		});
@@ -139,16 +112,22 @@ describe("the resolver", () => {
 		remembered.forget();
 		await remembered.resolve(KEY, "x");
 		expect(kept.reads).toHaveLength(2);
+
+		// One read under way as the store changed is of the store before.
+		remembered.forget();
+		const before = remembered.resolve(KEY, "x");
+		remembered.forget();
+		await before;
+		await remembered.resolve(KEY, "x");
+		expect(kept.reads).toHaveLength(4);
 	});
 
 	it("refuses a reference with no value, saying which, why and what to ask the person, who is told", async () => {
 		const { store } = memory({});
 		const missing: string[] = [];
-		const resolver = new SecretResolver({
+		const resolver = resolverWith({
 			store,
 			missing: (ref) => missing.push(ref),
-			rememberUntilQuit: () => [],
-			op: NO_OP,
 		});
 		const failure = await resolver
 			.resolve(KEY, "プロファイル Codex の secret_env.OPENAI_API_KEY")
@@ -170,8 +149,7 @@ describe("the resolver", () => {
 	it("says each use of a value, a kept one too, and none for asking whether it can be read", async () => {
 		const { store } = memory();
 		const used: string[] = [];
-		const resolver = new SecretResolver({
-			op: NO_OP,
+		const resolver = resolverWith({
 			store,
 			used: (ref) => used.push(ref.uri),
 			rememberUntilQuit: () => ["devhub://work"],
@@ -187,11 +165,7 @@ describe("the resolver", () => {
 		const { store, reads } = memory();
 		const secret = "op-value-for-this-test";
 		const { op, calls } = fakeOp(() => ({ kind: "output", stdout: secret }));
-		const resolver = new SecretResolver({
-			store,
-			rememberUntilQuit: () => [],
-			op,
-		});
+		const resolver = resolverWith({ store, op });
 		const value = await resolver.resolve(OP, "Claude の API キー");
 		expect(value.reveal("program")).toBe(secret);
 		expect(calls).toEqual([["read", "--no-newline", OP.uri]]);
@@ -205,7 +179,7 @@ describe("the resolver", () => {
 	it("keeps a 1Password value until quit when its vault is in remember_until_quit: one read per run", async () => {
 		const { store } = memory();
 		const { op, calls } = fakeOp(() => ({ kind: "output", stdout: VALUE }));
-		const resolver = new SecretResolver({
+		const resolver = resolverWith({
 			store,
 			rememberUntilQuit: () => ["op://Private"],
 			op,
@@ -226,11 +200,7 @@ describe("the resolver", () => {
 				'[ERROR] 2026/01/01 00:00:00 could not read secret: "Anthropic" isn\'t an item in the "Private" vault.\n',
 			code: 1,
 		}));
-		const resolver = new SecretResolver({
-			store,
-			rememberUntilQuit: () => [],
-			op,
-		});
+		const resolver = resolverWith({ store, op });
 		expect(await resolver.readable(OP)).toBe(true);
 		expect(calls).toEqual([]);
 		const failure = await resolver.resolve(OP, "Claude の API キー").then(
@@ -248,11 +218,7 @@ describe("the resolver", () => {
 
 	it("says whether one can be resolved without reading it", async () => {
 		const { store, reads } = memory();
-		const resolver = new SecretResolver({
-			store,
-			rememberUntilQuit: () => [],
-			op: NO_OP,
-		});
+		const resolver = resolverWith({ store });
 		expect(await resolver.readable(KEY)).toBe(true);
 		expect(
 			await resolver.readable(secretRef("devhub://work/nothing-here")),
@@ -262,15 +228,13 @@ describe("the resolver", () => {
 
 	it("says a store that fails, never a value", async () => {
 		const missing: string[] = [];
-		const resolver = new SecretResolver({
-			op: NO_OP,
+		const resolver = resolverWith({
 			store: {
 				label: "Keychain" as const,
 				get: () => Promise.reject(new Error("User canceled the operation.")),
 				whyAbsent: () => Promise.resolve(undefined),
 				has: () => Promise.reject(new Error("User canceled the operation.")),
 			},
-			rememberUntilQuit: () => [],
 			missing: (ref) => missing.push(ref),
 		});
 		// Never taken for one that is not registered: that invites a new value
@@ -284,8 +248,7 @@ describe("the resolver", () => {
 
 	it("takes none for not registered while the store cannot say why nothing is there", async () => {
 		const missing: string[] = [];
-		const resolver = new SecretResolver({
-			op: NO_OP,
+		const resolver = resolverWith({
 			store: {
 				label: "Keychain" as const,
 				get: () => Promise.resolve(undefined),
@@ -293,7 +256,6 @@ describe("the resolver", () => {
 				whyAbsent: () =>
 					Promise.reject(new Error("User canceled the operation.")),
 			},
-			rememberUntilQuit: () => [],
 			missing: (ref) => missing.push(ref),
 		});
 		const failure = await resolver

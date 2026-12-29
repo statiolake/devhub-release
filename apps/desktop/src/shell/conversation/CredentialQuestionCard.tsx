@@ -21,16 +21,17 @@
  */
 
 import type { CredentialAnswer } from "../../ipc/secretQuestions";
-import { createContext, useContext, useId, useRef, useState } from "react";
+import { createContext, useContext, useRef, useState } from "react";
 import type { CredentialQuestionWire } from "../../ipc/appShell";
 import {
   answerDigit,
   answerKind,
-  Answers,
+  AnswerRow,
   answerRole,
   answersByRole,
 } from "../components/shell/Answers";
 import { answerKey } from "../components/shell/answerKey";
+import { MaskedInput, useMasked } from "../components/MaskedInput";
 import { useRequestHandover } from "./ConversationContext";
 import { RequestEyebrow } from "./RequestEyebrow";
 import { useRequestKeys } from "./requestKeys";
@@ -73,10 +74,9 @@ export function CredentialQuestionList() {
   );
 }
 
-interface CredentialQuestionProps {
+interface CredentialQuestionProps
+  extends Pick<CredentialQuestionCards, "answer" | "reportFailure"> {
   readonly question: CredentialQuestionWire;
-  readonly answer: CredentialQuestionCards["answer"];
-  readonly reportFailure: (failure: unknown) => void;
 }
 
 export function CredentialQuestionCard({
@@ -125,23 +125,20 @@ export function CredentialQuestionForm({
   reportFailure,
 }: CredentialQuestionProps) {
   const [busy, setBusy] = useState(false);
-  // What is typed stays in the card until an answer takes it.
-  const [text, setText] = useState("");
-  const [remember, setRemember] = useState(false);
-  const fieldId = useId();
+  const masked = useMasked();
   const input = question.input;
   const send = (word: string) => {
     if (busy) return;
     setBusy(true);
     void answer(question.id, {
       word,
-      ...(input?.row === word ? { text, remember } : {}),
+      ...(input?.row === word ? masked.typed : {}),
     })
       .catch(reportFailure)
       .finally(() => setBusy(false));
   };
   /** The answer that takes what is typed cannot be given with nothing typed. */
-  const empty = (word: string) => input?.row === word && text === "";
+  const empty = (word: string) => input?.row === word && masked.empty;
   const drawn = (
     row: CredentialQuestionWire["rows"][number],
     role: ReturnType<typeof answerRole>,
@@ -167,41 +164,21 @@ export function CredentialQuestionForm({
         {question.question}
       </p>
       {input === undefined ? null : (
-        <div className="conversation-credential-input">
-          <label htmlFor={fieldId}>{input.label}</label>
-          <input
-            id={fieldId}
-            className="mac-field"
-            type="password"
-            data-card-home=""
-            autoComplete="off"
-            spellCheck={false}
-            value={text}
-            disabled={busy}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              // Return in the field is the answer it is for.
-              const answers = answerKey(event.nativeEvent, event.currentTarget);
-              if (answers === undefined) return;
-              event.preventDefault();
-              if (answers === "answer" && text !== "") send(input.row);
-            }}
-          />
-          {input.remember === undefined ? null : (
-            <label className="conversation-credential-remember">
-              <input
-                type="checkbox"
-                className="mac-checkbox"
-                checked={remember}
-                disabled={busy}
-                onChange={(event) => setRemember(event.target.checked)}
-              />
-              {input.remember}
-            </label>
-          )}
-        </div>
+        <MaskedInput
+          field={input}
+          masked={masked}
+          disabled={busy}
+          home
+          onKeyDown={(event) => {
+            // Return in the field is the answer it is for.
+            const answers = answerKey(event.nativeEvent, event.currentTarget);
+            if (answers === undefined) return;
+            event.preventDefault();
+            if (answers === "answer" && !masked.empty) send(input.row);
+          }}
+        />
       )}
-      <Answers
+      <AnswerRow
         className="conversation-request-choices"
         by={answersByRole(question.rows, (row) => row.refuses === true, drawn)}
       />

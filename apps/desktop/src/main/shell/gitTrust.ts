@@ -50,11 +50,7 @@ export class GitTrusts {
 	/** The folders whose git ran without its repository's programs, and which. */
 	readonly #without = new Map<
 		string,
-		{
-			readonly runtime: Runtime;
-			readonly folder: string;
-			readonly programs: readonly string[];
-		}
+		Pick<GitFolderWire, "root" | "programs"> & { readonly runtime: Runtime }
 	>();
 	readonly #listeners = new Listeners<() => void>();
 
@@ -68,8 +64,8 @@ export class GitTrusts {
 		ports.trust.onChanged(() => {
 			this.#asked.clear();
 			// Each listed is asked about again: one trusted now leaves (`#trusted`).
-			for (const { runtime, folder } of this.#without.values())
-				void this.#trusted(runtime, folder);
+			for (const { runtime, root } of this.#without.values())
+				void this.#trusted(runtime, root);
 		});
 	}
 
@@ -85,9 +81,9 @@ export class GitTrusts {
 
 	/** The folders whose repository's own programs are not used, for want of trust. */
 	list(): readonly GitFolderWire[] {
-		return [...this.#without.values()].map(({ runtime, folder, programs }) => ({
+		return [...this.#without.values()].map(({ runtime, root, programs }) => ({
 			machine: runtime.id,
-			folder,
+			root,
 			programs,
 		}));
 	}
@@ -103,7 +99,7 @@ export class GitTrusts {
 		if (held === undefined) return;
 		let asked: TrustOf;
 		try {
-			asked = await this.ports.trust.trustOf(held.runtime, machine, folder);
+			asked = await this.ports.trust.trustOf(held.runtime, folder);
 		} catch (failure: unknown) {
 			throw new Refusal(
 				`${folder} を信頼しているかどうかを判断できないため、確認できません: ${failureReason(failure, TRUST_NOT_TOLD)}`,
@@ -120,7 +116,7 @@ export class GitTrusts {
 		const key = keyOf(runtime.id, folder);
 		const kept = this.#asked.get(key);
 		if (kept !== undefined && kept.until > now) return kept.trusted;
-		const trusted = this.ports.trust.trustOf(runtime, runtime.id, folder).then(
+		const trusted = this.ports.trust.trustOf(runtime, folder).then(
 			({ trusted }) => {
 				if (trusted) this.#used(runtime.id, folder);
 				return trusted;
@@ -154,10 +150,11 @@ export class GitTrusts {
 		// said holds them all.
 		const programs = [...new Set([...before, ...names])];
 		if (programs.length === before.length) return;
-		this.#without.set(key, { runtime, folder, programs });
+		this.#without.set(key, { runtime, root: folder, programs });
 		this.#changed();
 		this.ports.notices.report({
 			key: noteKey(runtime.id, folder),
+			kind: "git-untrusted",
 			level: "info",
 			summary: `${folder} の Git の設定にあるプログラムを使っていません。`,
 			detail: `信頼していないフォルダなので、DevHub の Git は、${withoutPrograms(programs)}動きます。${GIT_WITHOUT_PROGRAMS.message}`,

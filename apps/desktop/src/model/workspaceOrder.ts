@@ -450,11 +450,10 @@ function stepTarget<Id extends string>(
 }
 
 /**
- * An Agent's siblings are the Agents of its own workspace, and that is all.
- *
- * The group question is already answered for an Agent — it belongs to exactly
- * one workspace and there is nowhere else for it to go — so these two are the
- * same rules with the grouping taken out.
+ * An Agent's siblings are the Agents of its own workspace drawn with it
+ * (`lane`, `agentLane`), and that is all; what comes back is the order of all
+ * of the workspace's (`agentIds`). The gap at the end of the lane is after its
+ * last row, whatever of the workspace's stands elsewhere.
  *
  * Unlike a workspace's, an Agent's order needs nothing written down beside it.
  * The list *is* the order — the model keeps its Agents in a list, the state
@@ -464,6 +463,7 @@ function stepTarget<Id extends string>(
  */
 export function placeAgent(
   agentIds: readonly AgentId[],
+  lane: readonly AgentId[],
   agentId: AgentId,
   before: RowId | undefined,
 ): readonly AgentId[] | undefined {
@@ -474,21 +474,22 @@ export function placeAgent(
     agentIds,
     at,
     before === undefined
-      ? agentIds.length
+      ? Math.max(...lane.map((one) => agentIds.indexOf(one))) + 1
       : agentIds.findIndex((one) => one === before),
   );
 }
 
 export function moveAgent(
   agentIds: readonly AgentId[],
+  lane: readonly AgentId[],
   agentId: AgentId,
   direction: MoveDirection,
 ): readonly AgentId[] | undefined {
-  const at = agentIds.indexOf(agentId);
+  const at = lane.indexOf(agentId);
   if (at < 0) return undefined;
-  const before = stepTarget(agentIds, at, direction);
+  const before = stepTarget(lane, at, direction);
   if (before === "none") return undefined;
-  return placeAgent(agentIds, agentId, before);
+  return placeAgent(agentIds, lane, agentId, before);
 }
 
 /** The group a workspace is in, its main worktree told by `mainWorktreeOf`. */

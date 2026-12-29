@@ -15,12 +15,17 @@
  *   spec (`@latest`, no version) is trusted as what it resolves to now, so a
  *   new release is asked about again. A package installed in the project's
  *   own `node_modules`, which `npx`, `npm exec` and `bunx` run in preference, is identified by
- *   that installed copy.
+ *   that installed copy. One that a flag or a variable of the server's own
+ *   says is taken from somewhere else is not asked about here: what it
+ *   resolves to is not told. A launcher the file names by a path, or finds
+ *   by a `PATH` of the server's own, is a program as any other command is:
+ *   it may be anything of that name.
  * - **A local path** (`/…`, `./…`, `~/…`): its real path and the sha256 of
  *   the file.
  * - **Any other command**: the command and its arguments, and the program it
  *   is found as on that machine's PATH, by real path and sha256; script files
- *   its arguments name (`node ./server.js`) are hashed the same way.
+ *   its arguments name (`node ./server.js`) are hashed the same way. With a
+ *   `PATH` of the server's own, where it is found is not told.
  * - **An HTTP server**: its URL and its headers' names.
  * - **Whatever else the file says of a server**, field by field as it stands
  *   (a CLI may start a command for a server's headers, say), with the script
@@ -50,10 +55,10 @@ import {
 	shownText,
 } from "../../model/secretShapes.js";
 import { createHmac } from "node:crypto";
-import { posix } from "node:path";
 import {
 	type McpFile,
 	type McpIdentity,
+	type McpProgramIdentity,
 	type McpResolution,
 	wordsLine,
 	type NamedShownOrHidden,
@@ -61,13 +66,24 @@ import {
 	type McpPackage,
 } from "../../model/mcpIdentity.js";
 import { failureText } from "../../model/failure.js";
-import { type PackageRunner, runnerOf } from "../../model/packageRunners.js";
+import {
+	type PackageRunner,
+	runnerOf,
+	takesValue,
+} from "../../model/packageRunners.js";
 import type { McpServerConfig } from "./mcpServers.js";
+import { isAbsolutePath, joinPath } from "../../model/pathNames.js";
 import {
 	expandHome,
 	isAbsoluteOrBelowHome,
 	isHomePath,
 } from "../../model/homePath.js";
+
+/** A registry's answer for a package: its exact version, and what its bytes are. */
+type RegistryAnswer = Pick<
+	Extract<McpResolution, { kind: "resolved" }>,
+	"version" | "digest"
+>;
 
 /**
  * What resolving an identity asks of the machine the server would run on.
@@ -85,12 +101,9 @@ export interface McpProbe {
 	/** A text file of the machine, undefined when there is none. */
 	readText(path: string): Promise<string | undefined>;
 	/** npm's answer for a spec: the exact version and its integrity. */
-	npm(spec: string, cwd: string): Promise<{ version: string; digest: string }>;
+	npm(spec: string, cwd: string): Promise<RegistryAnswer>;
 	/** PyPI's answer for a project at a version, or its latest. */
-	pypi(
-		name: string,
-		version: string | undefined,
-	): Promise<{ version: string; digest: string }>;
+	pypi(name: string, version: string | undefined): Promise<RegistryAnswer>;
 	/** The id of the image `docker run` would use, undefined when not on the machine. */
 	dockerImage(image: string): Promise<string | undefined>;
 }
@@ -194,6 +207,8 @@ function maskedField(
 export interface LauncherPackage {
 	readonly runner: PackageRunner;
 	readonly spec: string;
+	/** The flags the launcher itself was given, before what it runs. */
+	readonly flags: readonly string[];
 }
 
 /** The package a launcher command runs, if it is one. */
@@ -205,6 +220,7 @@ export function launcherPackage(
 	if (found === undefined || found.runs === "project") return undefined;
 	const { runs: runner, rest: words } = found;
 	const named: Record<string, string> = {};
+	const flags: string[] = [];
 	let positional: string | undefined;
 	for (let at = 0; at < words.length; at += 1) {
 		const word = words[at]!;
@@ -215,8 +231,9 @@ export function launcherPackage(
 		if (word.startsWith("-")) {
 			const equals = word.indexOf("=");
 			const flag = equals === -1 ? word : word.slice(0, equals);
+			flags.push(flag);
 			if (equals !== -1) named[flag] = word.slice(equals + 1);
-			else if (runner.valueFlags.has(flag)) {
+			else if (takesValue(runner, flag)) {
 				named[flag] = words[at + 1] ?? "";
 				at += 1;
 			}
@@ -230,7 +247,7 @@ export function launcherPackage(
 			.map((flag) => named[flag])
 			.find((each) => each !== undefined) ?? positional;
 	if (spec === undefined || spec === "") return undefined;
-	return { runner, spec };
+	return { runner, spec, flags };
 }
 
 /** An npm spec's name and the version range or tag written, if any. */
@@ -292,8 +309,20 @@ function installedVersion(manifest: string): string {
 	return typeof version === "string" ? version : "unknown";
 }
 
+/** What of the server's own says where the launcher takes the package from; none: the machine's settings do. */
+function sourceNamed(
+	{ runner, flags }: LauncherPackage,
+	variables: readonly string[],
+): string | undefined {
+	return (
+		flags.find((flag) => runner.sourceFlags.includes(flag)) ??
+		variables.find((name) => runner.sourceVariables.test(name))
+	);
+}
+
 async function resolvePackage(
 	pkg: LauncherPackage,
+	variables: readonly string[],
 	probe: McpProbe,
 	cwd: string,
 ): Promise<Pick<McpPackage, "name" | "pinned" | "resolved">> {
@@ -301,6 +330,15 @@ async function resolvePackage(
 		kind: "unresolved",
 		reason,
 	});
+	const source = sourceNamed(pkg, variables);
+	if (source !== undefined)
+		return {
+			name: pkg.spec,
+			pinned: false,
+			resolved: unresolved(
+				`the server's own ${source} says where it is taken from, so it may be anything of that name`,
+			),
+		};
 	if (pkg.runner.ecosystem === "npm") {
 		const { name, requested, registry } = npmSpec(pkg.spec);
 		const pinned = requested !== undefined && EXACT_SEMVER.test(requested);
@@ -311,7 +349,7 @@ async function resolvePackage(
 				resolved: unresolved("not a registry package, so no release to pin"),
 			};
 		if (pkg.runner.installedFirst === true) {
-			const manifest = posix.join(cwd, "node_modules", name, "package.json");
+			const manifest = joinPath(cwd, `node_modules/${name}/package.json`);
 			let installed: string | undefined;
 			try {
 				installed = await probe.readText(manifest);
@@ -395,16 +433,20 @@ async function resolvePackage(
 	}
 }
 
-/** A path as the server would see it: `~` is the home, relative is from its folder. */
+/**
+ * A path as the server would see it: `~` is the home, relative is from its
+ * folder. A `..` in it stays: after a link it leads elsewhere than its text
+ * does, and the machine is asked where (`realFile`).
+ */
 async function absolute(
 	path: string,
 	cwd: string,
 	probe: McpProbe,
 ): Promise<string> {
-	return posix.resolve(
-		cwd,
-		isHomePath(path) ? expandHome(path, await probe.home()) : path,
-	);
+	const whole = isHomePath(path) ? expandHome(path, await probe.home()) : path;
+	return isAbsolutePath(whole)
+		? whole
+		: joinPath(cwd, whole.replace(/^(?:\.\/+)+/u, ""));
 }
 
 async function hashed(path: string, probe: McpProbe): Promise<McpFile> {
@@ -422,8 +464,8 @@ async function hashed(path: string, probe: McpProbe): Promise<McpFile> {
 const isLocalPath = (word: string): boolean =>
 	isAbsoluteOrBelowHome(word) || /^\.\.?\//u.test(word);
 const SCRIPT = /\.(m?js|cjs|ts|mts|py|rb|sh|pl|php|jar|lua)$/u;
-/** At most this many script arguments are hashed. */
-const MAX_FILES = 8;
+/** At most this many script arguments are hashed: each is asked of the machine. */
+const MAX_FILES = 64;
 
 /** The script files among `words`, each as it is now. */
 async function scriptsOf(
@@ -432,15 +474,49 @@ async function scriptsOf(
 	probe: McpProbe,
 ): Promise<readonly McpFile[]> {
 	const files: McpFile[] = [];
-	for (const script of words
+	const named = words
 		.filter((word) => isLocalPath(word) || SCRIPT.test(word))
-		.filter((word) => !word.startsWith("-"))
-		.slice(0, MAX_FILES)) {
+		.filter((word) => !word.startsWith("-"));
+	for (const script of named.slice(0, MAX_FILES)) {
 		const file = await hashed(await absolute(script, cwd, probe), probe);
 		// A word that only looks like a path, and is none, is just a word.
 		if (file.kind === "hashed" || isLocalPath(script)) files.push(file);
 	}
+	for (const path of named.slice(MAX_FILES))
+		files.push({
+			kind: "unresolved",
+			path,
+			reason: `it names more than ${String(MAX_FILES)} files, and this one was not looked at`,
+		});
 	return files;
+}
+
+/** The program `command` is, run in `cwd` with `ownPath` for its `PATH` (none: the machine's own). */
+async function programOf(
+	command: string,
+	cwd: string,
+	ownPath: boolean,
+	probe: McpProbe,
+): Promise<McpFile> {
+	if (command.includes("/") || isLocalPath(command))
+		return hashed(await absolute(command, cwd, probe), probe);
+	const unresolved = (reason: string): McpFile => ({
+		kind: "unresolved",
+		path: command,
+		reason,
+	});
+	if (ownPath)
+		return unresolved(
+			"the server's own PATH says where it is found, so it may be anything of that name",
+		);
+	try {
+		const found = await probe.which(command);
+		return found === undefined
+			? unresolved("not found on this machine's PATH")
+			: await hashed(found, probe);
+	} catch (error: unknown) {
+		return unresolved(failureText(error));
+	}
 }
 
 /**
@@ -459,28 +535,34 @@ export async function mcpIdentity(
 	if (server.transport === "http") {
 		identity = {
 			transport: "http",
-			url: server.url ?? "",
+			url: server.url,
 			headers: server.headers.map(([name, value]) => ({
 				name,
 				value: { hidden: true, hash: digestOf(salt, value) },
 			})),
 		};
 	} else {
-		const command = server.command ?? "";
+		const { command } = server;
 		const cwd =
 			server.cwd === undefined
 				? folder
 				: await absolute(server.cwd, folder, probe);
-		const base: McpIdentity = {
+		const base: McpProgramIdentity = {
 			transport: "stdio",
 			command,
 			args: [...server.args],
 			...(server.cwd === undefined ? {} : { cwd: server.cwd }),
 			env: server.env.map(([name, value]) => ({ name, value })),
 		};
+		const ownPath = server.env.some(([name]) => name === "PATH");
 		const pkg = launcherPackage(command, server.args);
 		if (pkg !== undefined) {
-			const resolved = await resolvePackage(pkg, probe, cwd);
+			const resolved = await resolvePackage(
+				pkg,
+				server.env.map(([name]) => name),
+				probe,
+				cwd,
+			);
 			identity = {
 				...base,
 				package: {
@@ -489,25 +571,14 @@ export async function mcpIdentity(
 					spec: pkg.spec,
 					...resolved,
 				},
+				// The machine's own by its name alone: anything else is a
+				// program of its own, whatever it is called.
+				...(ownPath || command.includes("/")
+					? { binary: await programOf(command, cwd, ownPath, probe) }
+					: {}),
 			};
 		} else {
-			const binary = isLocalPath(command)
-				? await hashed(await absolute(command, cwd, probe), probe)
-				: await probe.which(command).then(
-						(found): Promise<McpFile> | McpFile =>
-							found === undefined
-								? {
-										kind: "unresolved",
-										path: command,
-										reason: "not found on this machine's PATH",
-									}
-								: hashed(found, probe),
-						(error: unknown): McpFile => ({
-							kind: "unresolved",
-							path: command,
-							reason: failureText(error),
-						}),
-					);
+			const binary = await programOf(command, cwd, ownPath, probe);
 			const files = await scriptsOf(server.args, cwd, probe);
 			identity = {
 				...base,
@@ -543,8 +614,7 @@ export async function mcpIdentity(
 
 /** `identity` as far as it may be shown and stored; one that is so already stays as it is. */
 export function masked(identity: McpIdentity, salt: string): McpIdentity {
-	const { command, args, cwd, env, url, package: pkg, also } = identity;
-	const { binary, files } = identity;
+	const { also, files } = identity;
 	const file = (each: McpFile): McpFile =>
 		each.kind === "hashed"
 			? { ...each, path: shownText(each.path) }
@@ -553,20 +623,29 @@ export function masked(identity: McpIdentity, salt: string): McpIdentity {
 					path: shownText(each.path),
 					reason: shownText(each.reason),
 				};
-	return {
-		...identity,
-		...(command === undefined ? {} : { command: maskedWords(salt, command) }),
-		...(args === undefined ? {} : { args: maskedArgs(salt, args) }),
-		...(cwd === undefined ? {} : { cwd: maskedWords(salt, cwd) }),
-		...(env === undefined
+	const further = {
+		...(files === undefined ? {} : { files: files.map(file) }),
+		...(also === undefined
 			? {}
 			: {
-					env: env.map(({ name, value }) => ({
+					also: also.map(({ name, value }) => ({
 						name,
-						value: maskedValue(salt, name, value),
+						value: maskedField(salt, name, value),
 					})),
 				}),
-		...(url === undefined ? {} : { url: maskedWords(salt, url) }),
+	};
+	if (identity.transport === "http")
+		return { ...identity, url: maskedWords(salt, identity.url), ...further };
+	const { command, args, cwd, env, package: pkg, binary } = identity;
+	return {
+		...identity,
+		command: maskedWords(salt, command),
+		args: maskedArgs(salt, args),
+		...(cwd === undefined ? {} : { cwd: maskedWords(salt, cwd) }),
+		env: env.map(({ name, value }) => ({
+			name,
+			value: maskedValue(salt, name, value),
+		})),
 		...(pkg === undefined
 			? {}
 			: {
@@ -581,15 +660,7 @@ export function masked(identity: McpIdentity, salt: string): McpIdentity {
 					},
 				}),
 		...(binary === undefined ? {} : { binary: file(binary) }),
-		...(files === undefined ? {} : { files: files.map(file) }),
-		...(also === undefined
-			? {}
-			: {
-					also: also.map(({ name, value }) => ({
-						name,
-						value: maskedField(salt, name, value),
-					})),
-				}),
+		...further,
 	};
 }
 
@@ -612,17 +683,20 @@ export function identityKey(
 		each.map((one) => [one.name, value(one.value)]);
 	const file = (each: McpFile) =>
 		each.kind === "hashed" ? [each.path, each.sha256] : [each.path];
-	const { package: pkg, binary } = identity;
+	const program = identity.transport === "stdio" ? identity : undefined;
+	const address = identity.transport === "http" ? identity : undefined;
+	const { package: pkg, binary } = program ?? {};
+	// Both kinds' fields, in this order: the keys kept so far are of it.
 	return sha256Hex(
 		JSON.stringify({
 			machine,
 			transport: identity.transport,
-			command: value(identity.command),
-			args: (identity.args ?? []).map(value),
-			cwd: value(identity.cwd),
-			env: named(identity.env),
-			url: value(identity.url),
-			headers: named(identity.headers),
+			command: value(program?.command),
+			args: (program?.args ?? []).map(value),
+			cwd: value(program?.cwd),
+			env: named(program?.env),
+			url: value(address?.url),
+			headers: named(address?.headers),
 			package:
 				pkg === undefined
 					? null

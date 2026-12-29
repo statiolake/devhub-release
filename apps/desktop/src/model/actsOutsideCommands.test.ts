@@ -53,7 +53,9 @@ const PAGES = [
   "web",
 ] as const;
 
-const PAGE_PRESS = /\bon(?:Click|Select)=\{/gu;
+/** A press handled, or handed to a button that waits for its answer (`AskButton`) or is one glyph (`IconButton`). */
+const PAGE_PRESS =
+  /\bon(?:Click|Select)=\{|(?<=<AskButton\b[^<]*)\bask=\{|(?<=<IconButton\b[^<]*)\bonPress=\{/gu;
 const MENU_PRESS = /\bclick:\s*\(/gu;
 
 /** How many presses of `file` run no command. */

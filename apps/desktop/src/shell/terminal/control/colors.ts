@@ -3,6 +3,7 @@
  * engine take it: 24-bit colours, the 256 of the palette among them.
  */
 
+import { ANSI_COLOURS } from "../../../model/themes/color";
 import { fadedInto, rgbOfCss, rgbNumber } from "../../grid/painter";
 import type { TerminalPaletteWire } from "../../../ipc/appShell";
 import { codeColors } from "../../../model/themes/codeRoles";
@@ -49,6 +50,6 @@ export function colorsOf(palette: TerminalPaletteWire | undefined) {
     // `cursor_text` (as Ghostty draws them).
     cursor: rgbOfCss(palette?.cursor ?? "") ?? foreground,
     cursorText: rgbOfCss(palette?.cursorText ?? "") ?? background,
-    palette: ansi.length === 16 ? palette256(ansi) : undefined,
+    palette: ansi.length === ANSI_COLOURS ? palette256(ansi) : undefined,
   };
 }

@@ -24,13 +24,12 @@ export const CUT_WORD = "途中で停止";
 
 /** Its CLI is stopped while it idles, and what starts it again. */
 export const ASLEEP_WORD = "スリープ中";
-export const ASLEEP_SENTENCE =
-  "スリープ中: 待機中の CLI を停止しています。次のメッセージで再び動きます。";
+export const ASLEEP_SENTENCE = `${ASLEEP_WORD}: 待機中の CLI を停止しています。次のメッセージで再び動きます。`;
 
 /** The same, with why and what goes on with it. */
-export const CUT_SENTENCE = `ターンの途中でプログラムが終了したため停止中。会話の${GOES_ON_WITH}`;
+export const CUT_SENTENCE = `ターンの途中でプログラムが終了したため${STOPPED_WORD}。会話の${GOES_ON_WITH}`;
 
-/** Whether its conversation can be gone on with (`TaskAgentWire`). */
+/** Whether an Agent's conversation can be gone on with, now that it is closed. */
 export interface GoingOn {
   readonly resumable: boolean;
   /** What is in the way of going on with it. */

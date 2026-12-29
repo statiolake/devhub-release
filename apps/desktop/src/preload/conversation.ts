@@ -27,7 +27,7 @@ import type {
 	EngineToPage,
 	PageToEngine,
 } from "../main/agentEngine/protocol.js";
-import { familyBridge } from "./bridge.js";
+import { familyBridge, type HostPort } from "./bridge.js";
 
 const stream = familyBridge(CONVERSATION_STREAM_CALLS);
 const listeners = new Map<AgentId, ConversationEventListener>();
@@ -40,7 +40,7 @@ const deliver = (batch: ConversationEventBatch) => {
 };
 
 /** The page's port to the engine of `generation`, once main has handed one out. */
-let engine: { port: MessagePort; generation: number } | undefined;
+let engine: HostPort | undefined;
 const portWaiters: (() => void)[] = [];
 const attaching = new Map<
 	number,
@@ -125,8 +125,11 @@ export const conversationApi: ConversationApi = {
 			const snapshot = await engineSnapshot(agentId, port);
 			return { ...snapshot, ...rest } satisfies ConversationAttachment;
 		} catch (failure: unknown) {
-			listeners.delete(agentId);
-			restarts.delete(agentId);
+			// Only its own: the pane may have attached anew meanwhile.
+			if (listeners.get(agentId) === onEvent) {
+				listeners.delete(agentId);
+				restarts.delete(agentId);
+			}
 			throw failure;
 		}
 	},

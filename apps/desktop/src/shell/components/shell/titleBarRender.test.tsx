@@ -20,7 +20,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { displayKeys } from "../../../model/keyNotation";
 import type { Bridge } from "../../../ipc/calls";
 import type { COMMAND_RUN_CALLS } from "../../../ipc/commandLine";
-import type { AppAppearanceWire } from "../../../ipc/appShell";
 import type { ChordKeysWire } from "../../../ipc/window";
 import type { ShellPageBridge } from "../../../ipc/contract";
 import { ShellPageProvider } from "../../ShellPageContext";
@@ -28,6 +27,7 @@ import { modelCommitted } from "../../model/model.fixture";
 import { bellAnchor, notificationsTitle, TitleBar } from "./TitleBar";
 import { standing } from "../../../ipc/standing";
 import { fakeOf } from "../../../model/fake.testKit";
+import { anAppearance } from "../../../ipc/appShell.testKit";
 
 /** The bindings in effect as main says them: one rebound from the default. */
 const KEYS = {
@@ -42,9 +42,7 @@ const SNAPSHOT = bareSnapshot({
   keysByLine: KEYS,
 });
 
-const APPEARANCE = {
-  titleBar: "shown",
-} as unknown as AppAppearanceWire;
+const APPEARANCE = anAppearance();
 
 function mount(
   collapsed: boolean,

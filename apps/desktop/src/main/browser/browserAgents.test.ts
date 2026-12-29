@@ -210,10 +210,14 @@ describe("each Agent's grants", () => {
 		fakeBrowser(host, aWorkspaceId("w1"));
 		expect(host.agents.grants(anAgentId("a1"))).toEqual([]);
 		await expect(
-			host.agents.run(anAgentId("a1"), { verb: "cdp-endpoint" } as never, {
-				local: true,
-				cwd: "/",
-			}),
+			host.agents.run(
+				anAgentId("a1"),
+				{ verb: "cdp-endpoint" },
+				{
+					local: true,
+					cwd: "/",
+				},
+			),
 		).rejects.toThrow(/許可されていません/u);
 		// The rest of the file is kept; `agentsOn` is not read back.
 		const file = new BrowserFile(userData);
@@ -234,15 +238,26 @@ describe("each Agent's grants", () => {
 		fakeBrowser(host, aWorkspaceId("w1"));
 		fakeBrowser(host, aWorkspaceId("w2"));
 		host.agents.setGrant(anAgentId("a1"), "private", true);
+		const clicks: Parameters<typeof host.agents.run>[1] = {
+			verb: "click",
+			ref: "e1",
+			button: "left",
+			double: false,
+			modifiers: [],
+		};
 		for (const other of ["a2", "a3"]) {
 			await expect(
-				host.agents.run(anAgentId(other), { verb: "cdp-endpoint" } as never, {
-					local: true,
-					cwd: "/",
-				}),
+				host.agents.run(
+					anAgentId(other),
+					{ verb: "cdp-endpoint" },
+					{
+						local: true,
+						cwd: "/",
+					},
+				),
 			).rejects.toThrow(/許可されていません/u);
 			await expect(
-				host.agents.run(anAgentId(other), { verb: "click" } as never, {
+				host.agents.run(anAgentId(other), clicks, {
 					local: true,
 					cwd: "/",
 				}),
@@ -250,7 +265,7 @@ describe("each Agent's grants", () => {
 		}
 		const url = await host.agents.run(
 			anAgentId("a1"),
-			{ verb: "cdp-endpoint" } as never,
+			{ verb: "cdp-endpoint" },
 			{
 				local: true,
 				cwd: "/",
@@ -265,16 +280,24 @@ describe("each Agent's grants", () => {
 			agents: { a9: "gone" },
 		});
 		await expect(
-			host.agents.run(anAgentId("nobody"), { verb: "status" } as never, {
-				local: true,
-				cwd: "/",
-			}),
+			host.agents.run(
+				anAgentId("nobody"),
+				{ verb: "status" },
+				{
+					local: true,
+					cwd: "/",
+				},
+			),
 		).rejects.toThrow(/どのワークスペースにもいない/u);
 		await expect(
-			host.agents.run(anAgentId("a9"), { verb: "status" } as never, {
-				local: true,
-				cwd: "/",
-			}),
+			host.agents.run(
+				anAgentId("a9"),
+				{ verb: "status" },
+				{
+					local: true,
+					cwd: "/",
+				},
+			),
 		).rejects.toThrow(/もう閉じている/u);
 	});
 

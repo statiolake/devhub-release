@@ -14,6 +14,7 @@
  * `absentKeys.test.ts`'s.
  */
 
+import { USER_COMMANDS_FILE } from "../../model/keybindings";
 import { displayKeys } from "../../model/keyNotation";
 import { parseKeys } from "./keys";
 import type { Key } from "./types";
@@ -90,7 +91,7 @@ const ABSENT: readonly (readonly [keys: string, say: string, takes?: Takes])[] =
     ["g+ g-", "時刻順の取り消しはありません。u と <C-r> を使います"],
     [
       "g@",
-      "g@ はありません。独自の操作は commands.ts か拡張で作ります",
+      `g@ はありません。独自の操作は ${USER_COMMANDS_FILE} か拡張で作ります`,
       "motion",
     ],
     ["gs", "gs はありません"],

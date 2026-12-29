@@ -1,6 +1,5 @@
 import { aWorkspaceId } from "../../model/ids.testKit.js";
-import { anUntrustedFolder } from "../../model/trust.testKit.js";
-import { THIS_MACHINE } from "../../model/machineId.js";
+import { loneFolder, anUntrustedFolder } from "../../model/trust.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import type { UntrustedFolder } from "../../model/trust.js";
 import { askFolderTrust } from "./workspaceSettingsWiring.js";
@@ -13,12 +12,7 @@ const waits = (folder: string, own: boolean): UntrustedFolder =>
 		files: [],
 		servers: ["gopls"],
 		trust: {
-			unit: {
-				kind: "folder",
-				machine: THIS_MACHINE,
-				path: folder,
-				reason: "not-a-repository",
-			},
+			unit: loneFolder(folder),
 			realFolder: folder,
 		},
 	});

@@ -27,6 +27,7 @@ import {
 	aPendingMessage,
 	aPendingRequest,
 	aCommandEntry,
+	aQuestion,
 } from "../../model/conversation.testKit.js";
 import { injectionOf } from "../agent/conversation/heldRecord.js";
 import {
@@ -105,14 +106,13 @@ const WAYS: Readonly<Record<string, Way>> = {
 					subject: {
 						kind: "question",
 						questions: [
-							{
-								question: "どちらにしますか",
+							aQuestion({
+								text: "どちらにしますか",
 								header: "方針",
-								options: [{ label: "A", description: "" }],
-								multiSelect: false,
-							},
+								options: [{ label: "A", description: "", preview: undefined }],
+							}),
 						],
-					} as never,
+					},
 				}),
 			],
 		},
@@ -123,7 +123,13 @@ const WAYS: Readonly<Record<string, Way>> = {
 			requests: [
 				aPendingRequest({
 					id: requestId("f"),
-					subject: { kind: "elicitation" } as never,
+					subject: {
+						kind: "elicitation",
+						server: "docs",
+						message: "Which space?",
+						url: undefined,
+						fields: [],
+					},
 				}),
 			],
 		},

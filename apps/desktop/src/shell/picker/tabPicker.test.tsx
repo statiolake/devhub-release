@@ -19,7 +19,6 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshotWire } from "../../ipc/appShell";
 import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
-import type { WindowArrangementWire } from "../../ipc/window";
 import { single } from "../../model/layoutTree";
 import { taskWire } from "../agents/task.fixture";
 import { PickerProvider } from "./PickerContext";
@@ -32,8 +31,8 @@ import {
   updated,
   WORKSPACE_ID,
 } from "./sheet.fixture";
+import { anArrangement } from "../../ipc/window.testKit";
 
-Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
 const agent = (n: number, given: Parameters<typeof agentWire>[0] = {}) =>
@@ -61,13 +60,7 @@ const snapshot: AppSnapshotWire = {
 };
 
 const tab = (id: PageId) => single({ id, of: "terminal", page: id }).tabs[0]!;
-const arrangement = {
-  state: {
-    titleBar: "shown",
-    sidebar: { width: 248, collapsed: false },
-    surface: { kind: "scratch" },
-    keyboard: "surface",
-  },
+const arrangement = anArrangement({
   trees: [
     {
       editorKey: "e",
@@ -75,9 +68,7 @@ const arrangement = {
       layout: { tabs: [tab(aPageId("p1")), tab(aPageId("p2"))], active: 0 },
     },
   ],
-  sides: [],
-  editors: [],
-} as unknown as WindowArrangementWire;
+});
 
 describe("Go to", () => {
   it("opens on what waits, then where the person was, then the Sidebar's order, and last where they are", async () => {

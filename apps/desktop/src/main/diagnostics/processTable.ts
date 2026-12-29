@@ -13,6 +13,7 @@
  * same.
  */
 
+import { commandName } from "../terminal/paneActivity.js";
 import { procBytes } from "./procKib.js";
 import {
 	endedAs,
@@ -163,8 +164,6 @@ export function parseRunning(stdout: string): Map<number, RunningProcess> {
 	return running;
 }
 
-/** What one `ps` came to. */
-
 /**
  * The process `pid` is, from what `ps` (`runningArguments`) came to; nothing
  * when it is none's, which `ps` says by printing nothing and exiting with 1.
@@ -271,8 +270,8 @@ function packageOf(path: string): string | undefined {
 
 /** The executable's name: `comm`'s baseName, or argv[0]'s where Linux cut it. */
 function executableName(row: Pick<ProcessRow, "comm" | "args">): string {
-	const name = baseName(row.comm).replace(/^-/u, "") || row.comm;
-	const first = baseName(row.args.split(" ")[0] ?? "").replace(/^-/u, "");
+	const name = commandName(row.comm) || row.comm;
+	const first = commandName(row.args.split(" ")[0] ?? "");
 	// An executable named for its version (the Claude CLI installs itself as
 	// `versions/2.1.0`) is better called what it calls itself.
 	if (/^v?\d+(\.\d+)+$/u.test(name) && first !== "") return first;

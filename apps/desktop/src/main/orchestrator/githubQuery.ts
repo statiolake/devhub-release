@@ -6,8 +6,10 @@
  * is read in `githubReading.ts`.
  */
 
+import { gitHubItemUrl, type GitHubItem } from "../../model/github.js";
 import { STATUS_FIELD } from "../../model/projectStatus.js";
 import { RATE_LIMIT, type GraphQlBody } from "../shell/githubGraphQl.js";
+import { GITHUB_PAGE } from "../shell/githubHttp.js";
 import { BOARDS, HEAD_COMMIT } from "../shell/githubItemParts.js";
 import type { ProjectReference } from "../../model/projectRef.js";
 
@@ -15,8 +17,6 @@ import type { ProjectReference } from "../../model/projectRef.js";
 export const MINE_OPEN = "is:open assignee:@me";
 /** The population, as GitHub's search says it. */
 export const SEARCH_QUERY = `${MINE_OPEN} archived:false`;
-/** One page of the search. */
-export const ITEMS_PER_PAGE = 100;
 
 /** How many connected items an item's links are read for. */
 export const MAX_ITEM_LINKS = 10;
@@ -67,7 +67,7 @@ const REVIEW_THREADS = `totalCount pageInfo{ hasNextPage endCursor } nodes{ isRe
  */
 const PULL_DETAILS = `id url state isDraft reviewDecision additions deletions
     baseRefName headRepository{ nameWithOwner } headRefName author{ login }
-    reviewThreads(first:${String(ITEMS_PER_PAGE)}){ ${REVIEW_THREADS} }
+    reviewThreads(first:${String(GITHUB_PAGE)}){ ${REVIEW_THREADS} }
     ${HEAD_COMMIT}`;
 
 /** The next page of pull request `id`'s review threads, after `after`. */
@@ -75,7 +75,7 @@ export function reviewThreadsQuery(id: string, after: string): GraphQlBody {
 	return {
 		query: `query($pulls:[ID!]!,$after:String){
   ${ALWAYS}
-  pulls: nodes(ids:$pulls){ ... on PullRequest{ id reviewThreads(first:${String(ITEMS_PER_PAGE)}, after:$after){ ${REVIEW_THREADS} } } }
+  pulls: nodes(ids:$pulls){ ... on PullRequest{ id reviewThreads(first:${String(GITHUB_PAGE)}, after:$after){ ${REVIEW_THREADS} } } }
 }`,
 		variables: { pulls: [id], after },
 	};
@@ -87,8 +87,8 @@ export interface GitHubAsk {
 	readonly search?: { readonly after: string | null };
 	/** The registered Projects to look at (title, or that there is none). */
 	readonly boards?: readonly ProjectReference[];
-	/** Linked items' URLs, read by URL. */
-	readonly linked?: readonly string[];
+	/** Linked items, read by URL. */
+	readonly linked?: readonly GitHubItem[];
 	/** Pull request node ids, for their details. */
 	readonly pulls?: readonly string[];
 	/** GitHub refused `blockedBy` once: the Issues are read without it. */
@@ -119,7 +119,7 @@ export function githubQuery(ask: GitHubAsk): GraphQlBody {
 		variables["q"] = SEARCH_QUERY;
 		variables["after"] = ask.search.after;
 		selections.push(
-			`search(type:ISSUE, query:$q, first:${String(ITEMS_PER_PAGE)}, after:$after){
+			`search(type:ISSUE, query:$q, first:${String(GITHUB_PAGE)}, after:$after){
     issueCount pageInfo{ hasNextPage endCursor } nodes{ ${ITEM} } }`,
 		);
 	}
@@ -129,13 +129,13 @@ export function githubQuery(ask: GitHubAsk): GraphQlBody {
 		variables[`o${at}`] = board.owner;
 		variables[`n${at}`] = board.number;
 		selections.push(
-			`${boardAlias(index)}: repositoryOwner(login:$o${at}){ ... on ProjectV2Owner{ projectV2(number:$n${at}){ title field(name:"${STATUS_FIELD}"){ ... on ProjectV2SingleSelectField{ options{ id name } } } } } }`,
+			`${boardAlias(index)}: repositoryOwner(login:$o${at}){ ... on ProjectV2Owner{ projectV2(number:$n${at}){ title url field(name:"${STATUS_FIELD}"){ ... on ProjectV2SingleSelectField{ options{ id name } } } } } }`,
 		);
 	}
-	for (const [index, url] of (ask.linked ?? []).entries()) {
+	for (const [index, item] of (ask.linked ?? []).entries()) {
 		const at = String(index);
 		declarations.push(`$u${at}:URI!`);
-		variables[`u${at}`] = url;
+		variables[`u${at}`] = gitHubItemUrl(item);
 		selections.push(`${linkedAlias(index)}: resource(url:$u${at}){ ${ITEM} }`);
 	}
 	if ((ask.pulls ?? []).length > 0) {

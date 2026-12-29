@@ -11,6 +11,9 @@ import { isOneOf } from "./oneOf.js";
 import { isRecord } from "./record.js";
 import { type Reason, saysMore } from "./refusal.js";
 
+/** The one label of the action that copies a notice's detail, on the board and in a transcript. */
+export const COPY_DETAIL_LABEL = "詳細をコピー";
+
 /**
  * The levels, said once. `error`: something failed. `info`: what DevHub has
  * to say that is not already on screen (an answer the person asked for, a
@@ -43,6 +46,16 @@ export function noticeLevelOf(said: Wording): NoticeLevel {
   return said.level ?? "error";
 }
 
+/** Whether `a` tells the person what `b` does: its words, how grave it is, and what the program said. */
+export function sameWording(a: Wording, b: Wording): boolean {
+  return (
+    a.summary === b.summary &&
+    a.detail === b.detail &&
+    a.technical === b.technical &&
+    noticeLevelOf(a) === noticeLevelOf(b)
+  );
+}
+
 /** A button on a notice: its words, and what pressing it does. */
 export interface NoticeAction {
   readonly label: string;
@@ -63,15 +76,20 @@ export function buttonOf({ label, copies }: NoticeAction): NoticeButton {
 }
 
 /**
- * What a notice asks the person to type for one of its buttons (`action`, its
- * index among them): the field's name, and the checkbox that keeps what was
- * typed, when offered. Masked as it is typed: it is for a password or the
- * like, and goes with that button and nowhere else.
+ * A field for a password or the like, masked as it is typed: its name
+ * (`label`), and the checkbox that keeps what was typed, when offered.
  */
-export interface NoticeInput {
-  readonly action: number;
+export interface MaskedField {
   readonly label: string;
   readonly remember?: string;
+}
+
+/**
+ * What a notice asks the person to type for one of its buttons (`action`, its
+ * index among them): it goes with that button and nowhere else.
+ */
+export interface NoticeInput extends MaskedField {
+  readonly action: number;
 }
 
 /**

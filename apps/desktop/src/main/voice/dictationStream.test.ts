@@ -339,6 +339,20 @@ describe("a dictation as it is spoken", () => {
 		await expect(s.finish()).rejects.toThrow("The recogniser stopped.");
 	});
 
+	it("has said the words of the last utterances when a later one fails", async () => {
+		const fake = new FakeTranscriber();
+		fake.hold = true;
+		const { s, updates } = stream(fake);
+		s.push(joinBytes([tone(1), silence(0.5), tone(1)]));
+		await settle();
+		const finishing = s.finish();
+		finishing.catch(() => undefined);
+		fake.failWith = new Error("The recogniser stopped.");
+		fake.release();
+		await expect(finishing).rejects.toThrow("The recogniser stopped.");
+		expect(updates.at(-1)).toEqual({ committed: "t13", tentative: "" });
+	});
+
 	it("reports nothing after it is cancelled", async () => {
 		const fake = new FakeTranscriber();
 		const { s, updates } = stream(fake);

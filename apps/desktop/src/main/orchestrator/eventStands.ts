@@ -4,9 +4,7 @@
  * needs nothing any more, nor does a row of the ledger that stands no more.
  */
 
-import { type AgentId } from "../../model/ids.js";
 import { type Condition } from "../../model/condition.js";
-import type { Agent } from "../../model/agent.js";
 import { isScreened } from "../../model/escalations.js";
 import { raisedFor } from "../../model/forMaster.js";
 import { judge } from "../../model/loop.js";
@@ -20,9 +18,10 @@ import {
 } from "./events.js";
 import type { TaskStates } from "./taskStates.js";
 import type { TaskStore } from "./taskStore.js";
+import type { OrchestratorServicePorts } from "./orchestratorService.js";
 
 export interface EventStandsPorts {
-	readonly agent: (id: AgentId) => Agent | undefined;
+	readonly agent: OrchestratorServicePorts["agent"];
 	readonly store: Pick<
 		TaskStore,
 		"rows" | "rowStands" | "task" | "escalation" | "escalations" | "troubles"
@@ -71,6 +70,7 @@ export function eventStands(
 		// every row it says still stands. A state: the same.
 		case "devhub.gate_overdue":
 		case "devhub.untracked_issues":
+		case "devhub.shared_issue":
 		case "devhub.dependency_sync":
 		case "gate.check":
 		case "agent.untasked":

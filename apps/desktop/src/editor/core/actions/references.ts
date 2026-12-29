@@ -5,11 +5,12 @@
  * drawn").
  *
  * The list always opens, even for one reference (`<CR>` on a line
- * opens it); the declaration is included. No answer is `E: <server>: 参照が見つかりません`; a server's error is the
+ * opens it); the declaration is included. No answer is `<server>: 参照が見つかりません`; a server's error is the
  * command's. Without a server for the feature each says so
- * (`E: rust の言語サーバーはどれも参照を提供していません`).
+ * (`rust の言語サーバーはどれも参照を提供していません`).
  */
 
+import { uncoded } from "../../../model/vimErrors";
 import { serves } from "../languageFeatures";
 import { DEADLINE_MS } from "../pending";
 import { defineAction } from "../registry";
@@ -35,7 +36,7 @@ export const documentSymbols = defineAction({
       pending,
       (after, symbols) => {
         if (symbols.length === 0) {
-          after.error(`E: ${pending.server}: シンボルが見つかりません`);
+          after.error(uncoded(`${pending.server}: シンボルが見つかりません`));
           return;
         }
         after.pickers.symbols(symbols);

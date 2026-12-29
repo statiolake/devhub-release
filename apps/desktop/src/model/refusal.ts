@@ -84,3 +84,15 @@ export class Refusal extends Error implements Reason {
       this.atRow = scrubCredentials(options.atRow);
   }
 }
+
+/**
+ * The person's own "no" to a question DevHub put to them, wherever it was
+ * asked. Whoever asked is told it whole, as any refusal. To the person it is
+ * no news and no error: they have just answered, so it is never a notice
+ * (`errorWire` marks it `reported`), and what came of it is said calmly where
+ * its subject is drawn (an Agent's `declined`), with what asks again. A
+ * question nobody answered is none of these: that is a plain `Refusal`.
+ */
+export class Declined extends Refusal {
+  override readonly name = "Declined";
+}

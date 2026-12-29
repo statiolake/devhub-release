@@ -41,16 +41,15 @@
 
 import { sameJson } from "../../model/jsonValue";
 import { oncePerFrame } from "../oncePerFrame";
-import { hasNoArea } from "../../model/geometry";
-import type { BrowserTabId } from "../../model/browserTabId";
-import type { WorkspaceId } from "../../model/ids";
 import { failureText } from "../../model/failure";
 import { Listeners } from "../../model/listeners";
 import {
+  hasNoArea,
   placedAt,
   sameRect,
   type LayoutRect,
   wholeRect,
+  sameSize,
 } from "../../model/geometry";
 import type { ShellBridge } from "../../ipc/contract";
 import type {
@@ -63,6 +62,7 @@ import type {
 import { tabHintSource } from "../statusBar/hintSource";
 import { setStatusHint } from "../statusBar/registry";
 import { floatLayer, floatsShown, watchFloats } from "../window/floats";
+import type { browserPageShown } from "../window/keyboard";
 
 export interface BrowserPlacesPorts {
   readonly bridge: Pick<
@@ -73,7 +73,7 @@ export interface BrowserPlacesPorts {
     | "onBrowserTargetUrl"
   >;
   /** A tab's page came on screen live: the keys placed on its pane are its (`keyboard.ts`). */
-  readonly shown?: (workspaceId: WorkspaceId, tab: BrowserTabId) => void;
+  readonly shown?: typeof browserPageShown;
   /** Whether anything floats now (`floats.ts`): the float layer shows something. */
   readonly floating?: () => boolean;
   /** Whether the Sidebar is lifted over the content now: a region, never in the layer. */
@@ -116,7 +116,7 @@ function setPagePlaces(next: readonly LayoutRect[]): void {
 /** How long a page's cover stays under it once it is live again: its view's first frame. */
 export const STILL_LINGER_MS = 150;
 
-function key(workspaceId: WorkspaceId, tab: BrowserTabId): string {
+function key({ workspaceId, tab }: BrowserTabRef): string {
   return `${workspaceId}\n${String(tab)}`;
 }
 
@@ -138,11 +138,7 @@ function radiusOf(card: Element): number {
 export class BrowserPlaces {
   private readonly slots = new Map<
     string,
-    {
-      readonly workspaceId: WorkspaceId;
-      readonly tab: BrowserTabId;
-      element: HTMLElement;
-    }
+    { readonly page: BrowserTabRef; readonly element: HTMLElement }
   >();
   private readonly covers = new Map<string, Cover>();
   /** Each page's last still, for its next cover of that size to begin with. */
@@ -177,7 +173,7 @@ export class BrowserPlaces {
       }),
       ports.bridge.onBrowserTargetUrl((target: BrowserTargetUrlWire) => {
         setStatusHint(
-          tabHintSource(target.workspaceId, target.tab),
+          tabHintSource(target),
           target.url === "" ? undefined : target.url,
         );
       }),
@@ -216,34 +212,29 @@ export class BrowserPlaces {
    * A tab's page slot, in the pane that shows it: where its page is seen.
    * `undefined` when the slot went (its pane closed, or shows it no more).
    */
-  slot(
-    workspaceId: WorkspaceId,
-    tab: BrowserTabId,
-    element: HTMLElement | undefined,
-  ): void {
-    const id = key(workspaceId, tab);
+  slot(page: BrowserTabRef, element: HTMLElement | undefined): void {
+    const id = key(page);
     const was = this.slots.get(id);
     if (was?.element === element) return;
     if (was !== undefined) this.resized.unobserve(was.element);
     this.slots.delete(id);
     if (element !== undefined) {
-      this.slots.set(id, { workspaceId, tab, element });
+      this.slots.set(id, { page, element });
       this.resized.observe(element);
     } else {
       this.lastStills.delete(id);
-      setStatusHint(tabHintSource(workspaceId, tab), undefined);
+      setStatusHint(tabHintSource(page), undefined);
     }
     this.place();
   }
 
   /** A tab's page, for the keyboard (`keyboard.ts`). */
-  page(workspaceId: WorkspaceId, tab: BrowserTabId): BrowserPageHandle {
-    const id = key(workspaceId, tab);
+  page(page: BrowserTabRef): BrowserPageHandle {
+    const id = key(page);
     return {
       key: id,
       shown: () => this.live.get(id) === true,
       focus: () => {
-        const page: BrowserTabRef = { workspaceId, tab };
         this.ports.bridge.focusBrowserPage(page);
       },
     };
@@ -282,12 +273,10 @@ export class BrowserPlaces {
       } else this.leave(id, rect);
       const live =
         show === "live" && !slot.element.hasAttribute("data-awaited");
-      if (live && this.live.get(id) !== true)
-        cameLive.push({ workspaceId: slot.workspaceId, tab: slot.tab });
+      if (live && this.live.get(id) !== true) cameLive.push(slot.page);
       this.live.set(id, live);
       pages.push({
-        workspaceId: slot.workspaceId,
-        tab: slot.tab,
+        ...slot.page,
         rect,
         radius: card === null ? 0 : radiusOf(card),
         show,
@@ -305,7 +294,7 @@ export class BrowserPlaces {
       this.said = said;
       this.ports.bridge.browserPlaces(wire);
     }
-    for (const one of cameLive) this.ports.shown?.(one.workspaceId, one.tab);
+    for (const one of cameLive) this.ports.shown?.(one);
   }
 
   /**
@@ -340,19 +329,14 @@ export class BrowserPlaces {
     const last = this.lastStills.get(id);
     cover.still?.remove();
     delete cover.still;
-    if (
-      last === undefined ||
-      last.rect.width !== cover.rect.width ||
-      last.rect.height !== cover.rect.height
-    )
-      return;
+    if (last === undefined || !sameSize(last.rect, cover.rect)) return;
     cover.still = last.image;
     cover.element.append(last.image);
   }
 
   /** A page's still came: drawn in its cover, if it is still covered at the place it was taken for. */
   private stillCame(wire: BrowserStillWire): void {
-    const id = key(wire.workspaceId, wire.tab);
+    const id = key(wire);
     const cover = this.covers.get(id);
     if (
       cover === undefined ||
@@ -412,7 +396,7 @@ export class BrowserPlaces {
     this.laying.stop();
     for (const id of [...this.covers.keys()]) this.drop(id);
     for (const slot of this.slots.values())
-      setStatusHint(tabHintSource(slot.workspaceId, slot.tab), undefined);
+      setStatusHint(tabHintSource(slot.page), undefined);
     this.slots.clear();
     setPagePlaces([]);
     this.ports.bridge.browserPlaces({ pages: [] });

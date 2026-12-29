@@ -1,4 +1,8 @@
-import { DEFAULT_VOICE_MODEL, VOICE_MODEL_IDS } from "../voiceInput.js";
+import {
+  ACCURATE_VOICE_MODEL,
+  DEFAULT_VOICE_MODEL,
+  VOICE_MODEL_IDS,
+} from "../voiceInput.js";
 import { setting, type ConfigTable } from "./declare.js";
 
 /**
@@ -25,7 +29,7 @@ export const VOICE = {
         default: DEFAULT_VOICE_MODEL,
         refused: "invalid_voice_model",
         means: "音声認識のモデル。",
-        example: "large-v3-turbo",
+        example: ACCURATE_VOICE_MODEL,
       },
     ),
   },

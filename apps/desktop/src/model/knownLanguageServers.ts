@@ -12,13 +12,10 @@
 
 import type { LanguageServerConfig } from "./configTables/editor.js";
 
-export interface KnownLanguageServer {
+export interface KnownLanguageServer
+  extends Pick<LanguageServerConfig, "command" | "languages" | "root_markers"> {
   /** The table's name, and the package's. */
   readonly name: string;
-  readonly command: readonly string[];
-  /** The Editor's language ids. */
-  readonly languages: readonly string[];
-  readonly root_markers: readonly string[];
   /** What the place must have for it besides the package. */
   readonly needs?: string;
 }

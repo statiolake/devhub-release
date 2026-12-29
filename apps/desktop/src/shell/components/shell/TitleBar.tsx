@@ -62,6 +62,8 @@
  * (`picker/PickerApp.tsx`, `bellAnchor`).
  */
 
+import { IconButton } from "../IconButton";
+import type { NavigationReach } from "../../../model/appModel";
 import { HISTORY_SIGN } from "../signs";
 import type { NavigationDirection } from "../../../model/navigationHistory";
 import { commandLabel } from "../../../model/commands";
@@ -73,15 +75,11 @@ import { hasNoArea, type LayoutRect, wholeRect } from "../../../model/geometry";
 import { Count, Lingers } from "../../motion";
 import { ChordKeys } from "../../ChordKeys";
 import { runCommandLine } from "../../window/runCommandLine";
-import { named } from "../named";
+import { countedWords } from "../../../model/amounts";
 
-export interface TitleBarProps {
+export interface TitleBarProps extends NavigationReach {
   /** Whether the Sidebar is a rail right now — what the button reports. */
   readonly sidebarCollapsed: boolean;
-  /** Whether Back would go anywhere. */
-  readonly canGoBack: boolean;
-  /** Whether Forward would go anywhere. */
-  readonly canGoForward: boolean;
   /** Whether the Keep awake switch is on — what its button reports. */
   readonly keepAwake: boolean;
   /** Notifications in the history not seen yet: the bell's count. */
@@ -171,7 +169,7 @@ export function notificationsTitle(
     keys,
   );
   if (unread === 0) return head;
-  return `${head}: 未読 ${String(unread)} 件`;
+  return `${head}: ${countedWords("未読", unread)}`;
 }
 
 /** Back and Forward: a chevron, on the same grid as the sidebar mark. */
@@ -225,54 +223,51 @@ export function TitleBar({
     // thing in this page that is.
     <header className="title-bar">
       <div className="title-bar-leading">
-        <button
-          type="button"
-          className="mac-hit mac-icon-button title-bar-button"
-          aria-label={commandLabel("toggle_sidebar")}
-          aria-pressed={!sidebarCollapsed}
-          title={nameWithKeys(
+        <IconButton
+          className="mac-hit title-bar-button"
+          label={commandLabel("toggle_sidebar")}
+          tip={nameWithKeys(
             commandLabel("toggle_sidebar"),
             ["toggle_sidebar"],
             keys,
           )}
-          onClick={() => {
+          pressed={!sidebarCollapsed}
+          onPress={() => {
             runCommandLine("toggle_sidebar");
           }}
         >
           <SidebarMark />
-        </button>
-        <button
-          type="button"
-          className="mac-hit mac-icon-button title-bar-button"
-          aria-label={commandLabel("navigate_back")}
-          title={nameWithKeys(
+        </IconButton>
+        <IconButton
+          className="mac-hit title-bar-button"
+          label={commandLabel("navigate_back")}
+          tip={nameWithKeys(
             commandLabel("navigate_back"),
             ["navigate_back"],
             keys,
           )}
           disabled={!canGoBack}
-          onClick={() => {
+          onPress={() => {
             runCommandLine("navigate_back");
           }}
         >
           <ChevronMark direction="back" />
-        </button>
-        <button
-          type="button"
-          className="mac-hit mac-icon-button title-bar-button"
-          aria-label={commandLabel("navigate_forward")}
-          title={nameWithKeys(
+        </IconButton>
+        <IconButton
+          className="mac-hit title-bar-button"
+          label={commandLabel("navigate_forward")}
+          tip={nameWithKeys(
             commandLabel("navigate_forward"),
             ["navigate_forward"],
             keys,
           )}
           disabled={!canGoForward}
-          onClick={() => {
+          onPress={() => {
             runCommandLine("navigate_forward");
           }}
         >
           <ChevronMark direction="forward" />
-        </button>
+        </IconButton>
         <ChordKeys />
       </div>
       {/*
@@ -283,14 +278,13 @@ export function TitleBar({
       */}
       <TitleName text={windowTitle} />
       <div className="title-bar-trailing">
-        <button
-          type="button"
-          className="mac-hit mac-icon-button title-bar-button title-bar-notifications"
-          {...named(notificationsTitle(unreadNotifications, keys))}
+        <IconButton
+          className="mac-hit title-bar-button title-bar-notifications"
+          label={notificationsTitle(unreadNotifications, keys)}
           {...(unreadNotifications > 0
             ? { "data-unread": "", "data-on": "" }
             : {})}
-          onClick={() => {
+          onPress={() => {
             runCommandLine("open_notification_history");
           }}
         >
@@ -305,20 +299,19 @@ export function TitleBar({
               />
             ) : null}
           </Lingers>
-        </button>
-        <button
-          type="button"
-          className="mac-hit mac-icon-button title-bar-button title-bar-keep-awake"
-          aria-label={commandLabel("toggle_keep_awake")}
-          aria-pressed={keepAwake}
-          data-on={keepAwake ? "" : undefined}
-          title={
+        </IconButton>
+        <IconButton
+          className="mac-hit title-bar-button title-bar-keep-awake"
+          label={commandLabel("toggle_keep_awake")}
+          tip={
             keepAwake
               ? "Awake on: このマシンはアイドル時にスリープしない"
               : "Awake off: このマシンはアイドル時にスリープすることがある"
           }
+          pressed={keepAwake}
+          data-on={keepAwake ? "" : undefined}
           // The command (`toggle_keep_awake`), as the command line runs it.
-          onClick={() => {
+          onPress={() => {
             runCommandLine("toggle_keep_awake");
           }}
         >
@@ -332,7 +325,7 @@ export function TitleBar({
             </span>
             <span aria-hidden={keepAwake ? true : undefined}>Awake on</span>
           </span>
-        </button>
+        </IconButton>
       </div>
     </header>
   );

@@ -58,6 +58,7 @@
  * made sure of here: it is read back before anyone has it (`readBack`).
  */
 
+import type { TextSpan } from "./textParts.js";
 import type { AST } from "toml-eslint-parser";
 import { type PlacedEntry, align } from "./listAlignment.js";
 import { readBack } from "./tomlReadBack.js";
@@ -65,7 +66,6 @@ import {
   listEntries,
   parseTomlDocument,
   pathOf,
-  type Span,
   lineSpan,
   lineEnd,
   type TomlDocument,
@@ -119,7 +119,7 @@ function renderBlock(
   ].join("\n\n");
 }
 
-interface Edit extends Span {
+interface Edit extends TextSpan {
   readonly text: string;
 }
 
@@ -263,7 +263,11 @@ function listed(
 }
 
 /** `source` from `start` to `end`, with `edits` made to it. */
-function edited(source: string, { start, end }: Span, edits: readonly Edit[]) {
+function edited(
+  source: string,
+  { start, end }: TextSpan,
+  edits: readonly Edit[],
+) {
   // Back to front, so an earlier edit cannot move a later one's range. At one
   // point, what is taken out or replaced there comes first, and insertions
   // come out in the order they were made — a new key of a block, then a new
@@ -374,7 +378,7 @@ function changedText(
    */
   const blocksUnder = (
     path: TomlPath,
-  ): readonly (Span & { readonly last: AST.TOMLTable })[] => {
+  ): readonly (TextSpan & { readonly last: AST.TOMLTable })[] => {
     const runs: AST.TOMLTable[][] = [];
     let open = false;
     for (const heading of headings) {

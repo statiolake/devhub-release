@@ -47,11 +47,10 @@ export type { CancellationToken };
 /** DevHub's error code: the server went away before it answered. */
 export const LSP_GONE = -32099;
 
-/** The two methods of LSP's base protocol, which the packages export no name of. */
+/** LSP's progress of work, which no package exports a name of. */
 export const PROGRESS = "$/progress";
-export const CANCEL_REQUEST = "$/cancelRequest";
 
-type RequestHandler = (params: unknown) => unknown | Promise<unknown>;
+type LspRequestHandler = (params: unknown) => unknown | Promise<unknown>;
 
 export interface LspConnectionOptions {
   /** The server's stdout. */
@@ -175,7 +174,7 @@ function paramsArgs(params: unknown): unknown[] {
 export class LspConnection {
   readonly #options: LspConnectionOptions;
   readonly #connection: MessageConnection;
-  readonly #requests = new Map<string, RequestHandler>();
+  readonly #requests = new Map<string, LspRequestHandler>();
   readonly #notifications = new Map<string, (params: unknown) => void>();
   #otherNotification: (method: string, params: unknown) => boolean = () =>
     false;
@@ -243,7 +242,7 @@ export class LspConnection {
   }
 
   /** Answer the server's request `method`. A handler that throws answers with its message. */
-  onRequest(method: string, handler: RequestHandler): void {
+  onRequest(method: string, handler: LspRequestHandler): void {
     this.#requests.set(method, handler);
   }
 
@@ -278,7 +277,7 @@ export class LspConnection {
       this.#pending.add(call);
       const failed = (failure: unknown): void => {
         // The library closed with the server's pipes, which can come before
-        // its exit: the call waits for `end`, and fails as the did.
+        // its exit: the call waits for `end`, and fails with its words.
         if (failure instanceof ConnectionError) return;
         if (this.#pending.delete(call)) reject(asError(failure));
       };

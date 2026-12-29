@@ -10,8 +10,8 @@ import { sidebarWorkspaces } from "../../model/sidebarOrder.js";
 import { agentId, workspaceId } from "../../model/ids.js";
 import { workspaceLocation, requestedAtPath } from "../../model/location.js";
 import { requestedLocation, type IntentOutcome } from "../../model/intents.js";
-import { snapshotWire } from "./snapshotWire.js";
 import {
+	wireOf,
 	coordinatorFor,
 	scratchModel,
 } from "../../model/workspaces.testKit.js";
@@ -54,14 +54,7 @@ function world() {
 				});
 		},
 	});
-	const snapshot = () =>
-		snapshotWire(
-			coordinator.model.snapshot(),
-			coordinator.readiness,
-			() => undefined,
-			() => undefined,
-			() => false,
-		);
+	const snapshot = () => wireOf(coordinator.model, coordinator.readiness);
 	const keyboard = { inSidebar: true };
 	const wentTo = vi.fn();
 	const agents: AskForAgent[] = [];
@@ -132,6 +125,12 @@ describe("a folder opened as the person", () => {
 			{ profileId: anAgentProfileId("claude") },
 		);
 		expect(agents).toEqual([{ workspaceId: WS, profileId: "claude" }]);
+	});
+
+	it("has its branches for the picker, or why git did not list them", async () => {
+		const { folders } = world();
+		await folders.open({ location: AT });
+		await expect(folders.selectionBranches()).rejects.toThrow("no git here");
 	});
 });
 

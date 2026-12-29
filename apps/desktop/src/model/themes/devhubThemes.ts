@@ -1,8 +1,6 @@
 /**
  * DevHub's own two themes, and the default pair: the terminal colours of VS
- * Code's "Dark 2026" and "Light 2026" (MIT), which DevHub wore by default
- * before its themes became its own — so a person who never chose a theme
- * sees the same colours as before.
+ * Code's "Dark 2026" and "Light 2026" (MIT).
  */
 
 import type { Theme } from "./theme.js";

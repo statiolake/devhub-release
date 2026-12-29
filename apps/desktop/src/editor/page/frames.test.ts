@@ -147,6 +147,13 @@ describe("what is not a text", () => {
     ]);
   });
 
+  it("the LSP trace says its name and nothing of the editor under it", () => {
+    const shown = showing(withOwnBuffer(start(), "lspTrace"));
+    expect(ids(statusLine(shown, 1, { ...at, rows: 1 }))).toEqual([
+      "editor.page LSP トレース",
+    ]);
+  });
+
   it("the file tree says what it is and its row, and has no mode; none while it is empty", () => {
     const shown = showing(withOwnBuffer(start(), "files"));
     expect(ids(statusLine(shown, 1, at))).toEqual([

@@ -1,11 +1,12 @@
+import { taskSubject, isTask, subjectKey } from "../../model/subject.js";
 import { drawn } from "../../model/random.testKit.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { requestId } from "../../model/conversation.js";
-import { aQuestion } from "../../model/conversation.testKit.js";
+import { aQuestion, aQuestionAsk } from "../../model/conversation.testKit.js";
 import { escalationsShown } from "./boardWire.testKit.js";
 import type { AgentId } from "../../model/ids.js";
 import { ranOut } from "../../model/row.js";
-import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
+import { anAgentId } from "../../model/ids.testKit.js";
 import {
 	type EscalationId,
 	taskId,
@@ -14,16 +15,15 @@ import {
 	escalationId,
 } from "../../model/orchestrationIds.js";
 import {
-	type RowKind,
-	questionMarks,
-	agentMarks,
+	sameCondition,
+	type Condition,
+	conditionSaid,
+	isRowKind,
 } from "../../model/condition.js";
 import { agentAs } from "../../model/agents.testKit.js";
-import type { AgentStop } from "../../model/agentReading.js";
 import { FAILED_HOLD_MS, FORK_TURN_WAIT_MS } from "./forks.js";
 import { describe, expect, it } from "vitest";
 import { bothRead } from "../../model/refusal.js";
-import type { QuestionAsk } from "../../model/conversationReadings.js";
 import { TaskStore } from "./taskStore.js";
 import {
 	tasksFromJson,
@@ -55,11 +55,15 @@ import {
 	OTHER,
 	closeInStore,
 	world,
-	REC,
 	BODY,
 	REVIEW_BODY,
 	troubles,
 	HERE,
+	agentIn,
+	toldTo,
+	aRaise,
+	aWorldAgent,
+	aMemberRaise,
 } from "./orchestratorWorld.testKit.js";
 
 /**
@@ -98,14 +102,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 							return Promise.reject(new Error("ssh stalled"));
 						const id = anAgentId(`f${String(started.length)}${"0".repeat(30)}`);
 						started.push(id);
-						run.agents.push({
-							id,
-							name: "fork",
-							workspaceId: aWorkspaceId("w"),
-							status: "idle",
-							close: "idle",
-							presentation: "gui",
-						});
+						run.agents.push(aWorldAgent(id));
 						return Promise.resolve(id);
 					},
 					finished: (id) =>
@@ -164,9 +161,9 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 							text: "メンバーを付けるか",
 							conditions: [
 								{
-									subject: `task ${String(id)}`,
+									subject: taskSubject(id),
 									kind: "start_member",
-									marks: "none",
+									marks: null,
 									text: "メンバーを付けるか",
 								},
 							],
@@ -266,14 +263,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						if (ready) check("fork", request.text);
 						const id = anAgentId(`f${String(started.length)}${"0".repeat(30)}`);
 						started.push(id);
-						run.agents.push({
-							id,
-							name: "fork",
-							workspaceId: aWorkspaceId("w"),
-							status: "idle",
-							close: "idle",
-							presentation: "gui",
-						});
+						run.agents.push(aWorldAgent(id));
 						return Promise.resolve(id);
 					},
 					finished: (id) =>
@@ -288,28 +278,22 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			ready = true;
 			const tasks = [run.service.tasks.newTask({ title: "A" }).id];
 			// A has a member from the start: it can raise reports.
-			run.agents.push({
-				id: anAgentId(`a0${"0".repeat(31)}`),
-				name: "member",
-				workspaceId: aWorkspaceId("w"),
-				status: "idle",
-				close: "idle",
-				presentation: "gui",
-			});
+			run.agents.push(
+				aWorldAgent(anAgentId(`a0${"0".repeat(31)}`), { name: "member" }),
+			);
 			run.service.tasks.bindTask(tasks[0]!, anAgentId(`a0${"0".repeat(31)}`));
 			// Whatever the seed, the paths it is for are taken once first: a
 			// member's report goes to screening, a task with no member to
 			// start_member, and their forks never finish (failed twice, held, then
 			// routed or dropped). The walk goes on from there.
 			tasks.push(run.service.tasks.newTask({ title: "B" }).id);
-			run.service.escalations.raise({
-				origin: "member",
-				kind: "question",
-				taskId: tasks[0]!,
-				title: "r",
-				markdown: REVIEW_BODY,
-				agentId: anAgentId(`a0${"0".repeat(31)}`),
-			});
+			run.service.escalations.raise(
+				aMemberRaise(tasks[0]!, {
+					title: "r",
+					markdown: REVIEW_BODY,
+					agentId: anAgentId(`a0${"0".repeat(31)}`),
+				}),
+			);
 			await loopTurn();
 			run.later(0);
 			await loopTurn();
@@ -356,14 +340,12 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						) {
 							agents += 1;
 							const id = `a${String(agents)}${"0".repeat(31)}`;
-							run.agents.push({
-								id: anAgentId(id),
-								name: "member",
-								workspaceId: aWorkspaceId("w"),
-								status: "working",
-								close: "idle",
-								presentation: "gui",
-							});
+							run.agents.push(
+								aWorldAgent(anAgentId(id), {
+									name: "member",
+									status: "working",
+								}),
+							);
 							run.service.tasks.bindTask(one.task, anAgentId(id));
 						}
 						one.end(outcome !== 2);
@@ -393,14 +375,13 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 										one.taskId === id && (isPending(one) || isDraft(one)),
 								)
 						)
-							run.service.escalations.raise({
-								origin: "member",
-								kind: "question",
-								taskId: id,
-								title: `r${String(step)}`,
-								markdown: REVIEW_BODY,
-								agentId: agent,
-							});
+							run.service.escalations.raise(
+								aMemberRaise(id, {
+									title: `r${String(step)}`,
+									markdown: REVIEW_BODY,
+									agentId: agent,
+								}),
+							);
 						break;
 					}
 					case 5: {
@@ -540,12 +521,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			const titles = new Map<number, string>();
 			const tasks = [run.service.tasks.newTask({ title: "A" }).id];
 			run.service.tasks.bindTask(tasks[0]!, WORKER);
-			const member = () =>
-				run.agents.find((one) => one.id === WORKER) as {
-					question?: QuestionAsk;
-					stop?: AgentStop;
-					sending?: boolean;
-				};
+			const member = () => agentIn(run, WORKER);
 			/** WORKER's CLI got going again (or was never stopped): no stop, nothing stuck queued. */
 			const unstop = () => {
 				delete member().stop;
@@ -561,7 +537,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			// The words the router has taken so far (this DevHub's run).
 			let routed = 0;
 			// Each notice gone up to the master, by its condition: its trouble's number.
-			const turned = new Map<string, number>();
+			const turned = new Map<
+				string,
+				{ readonly number: number; readonly notice: Row }
+			>();
 			// The turns logged so far (this DevHub's run), and each task's
 			// kind turned whose row has stood at every check since.
 			let logged = 0;
@@ -585,17 +564,12 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			 * read here off the walk's own facts (WORKER's CLI and the ledger),
 			 * not the service's reader.
 			 */
-			const reads = (condition: {
-				readonly subject: string;
-				readonly kind: string;
-				readonly marks: string;
-			}): boolean => {
+			const reads = (condition: Condition): boolean => {
 				const asked = member().question;
 				switch (condition.kind) {
 					case "question":
 						return (
-							asked !== undefined &&
-							questionMarks(WORKER, asked.request) === condition.marks
+							asked !== undefined && asked.request === condition.marks.request
 						);
 					case "question_untasked":
 						return asked?.request === condition.marks;
@@ -605,19 +579,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						return (
 							!run.agents.some(
 								(one) => one.id === WORKER && agentRuns(agentAs(one)),
-							) &&
-							run.store
-								.rows()
-								.some(
-									(row) =>
-										row.kind === condition.kind &&
-										row.marks === condition.marks,
-								)
+							) && run.store.rows().some((row) => sameCondition(row, condition))
 						);
 					case "screening": {
-						const one = run.service.escalations.byId(
-							escalationId(Number(condition.marks.replace("!", ""))),
-						);
+						const one = run.service.escalations.byId(condition.marks);
 						return (
 							one !== undefined &&
 							(escalationState(one) === "screening" || isHeld(one))
@@ -626,31 +591,22 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 					case "task_stalled": {
 						// DevHub's own count of its passes: from outside, an open
 						// task nobody is seen at work on.
-						const task = run.store.task(
-							taskId(Number(condition.subject.replace(/^task /u, ""))),
-						);
-						return task !== undefined;
+						return run.store.openTaskOf(condition) !== undefined;
 					}
 					case "shared_cause":
 						// The same, of any of the tasks on it.
 						return run.store.tasks().length > 0;
 					case "cleanup_leftovers": {
 						// Off the task's own record, as DevHub reads it again.
-						const id = Number(condition.subject.replace(/^task /u, ""));
-						return (
-							(run.store.task(taskId(id))?.cleanupHold?.leftovers.length ?? 0) >
-							0
-						);
+						const task = run.store.openTaskOf(condition);
+						return (task?.cleanupHold?.leftovers.length ?? 0) > 0;
 					}
 					default:
-						if (ROW_RULES[condition.kind as RowKind] === undefined)
+						if (!isRowKind(condition.kind))
 							throw new Error(`the walk reads no condition ${condition.kind}`);
 						return run.store
 							.rows()
-							.some(
-								(row) =>
-									row.kind === condition.kind && row.marks === condition.marks,
-							);
+							.some((row) => sameCondition(row, condition));
 				}
 			};
 			/** The number of the trouble DevHub raised for `notice`'s condition. */
@@ -675,8 +631,8 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				const subjects = new Set(
 					run.service.leaderTurns
 						.forkList()
-						.filter((one) => one.agentId === ORCH && one.state === "working")
-						.flatMap((one) => one.tasks.map((n) => `task ${String(n)}`)),
+						.filter((one) => one.state === "working" && one.agentId === ORCH)
+						.flatMap((one) => one.tasks.map((n) => subjectKey(taskSubject(n)))),
 				);
 				return new Map(
 					run.store
@@ -684,10 +640,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						.filter(
 							(one) =>
 								ROW_RULES[one.kind].first === "leader" &&
-								subjects.has(one.subject),
+								subjects.has(subjectKey(one.subject)),
 						)
 						.map((one) => [
-							`${one.subject} ${one.kind} ${one.marks}`,
+							`${subjectKey(one.subject)} ${conditionSaid(one)}`,
 							one.rungs?.length ?? 0,
 						]),
 				);
@@ -704,9 +660,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 					`seed ${String(start)} step ${String(step)} ${run.service.modes.mode} WORKER:${run.service.members.taskHeldBy(WORKER)?.as ?? "-"} %${String(id)}`;
 				// Whether WORKER stood stopped as the step began (`AgentRoundReading.stop`).
 				const stoppedAtStart = member().stop !== undefined;
-				const toWorkerAtStart = run.to.filter(
-					(one) => one.agent === WORKER,
-				).length;
+				const toWorkerAtStart = toldTo(run, WORKER).length;
 				// Now and then a task's worktree takes work left behind (the
 				// agents' notes), or someone commits and pushes or removes it.
 				if (aside(4) === 0) {
@@ -774,14 +728,9 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 								links: withdrawn.links,
 							});
 						} else if (free && id !== undefined)
-							run.service.escalations.raise({
-								origin: "leader",
-								kind: "question",
-								recommendation: REC,
-								taskId: id,
-								title: `q${String(step)}`,
-								markdown: BODY,
-							});
+							run.service.escalations.raise(
+								aRaise(id, { title: `q${String(step)}` }),
+							);
 						// One raised already: an agent finds DevHub wrong on the
 						// task instead, blocking it (a trouble over an
 						// escalation) — now and then a second report beside an
@@ -866,17 +815,49 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 					case 9:
 						// The member asks through its CLI, or its question goes.
 						if (member().question === undefined)
-							member().question = {
-								request: requestId(`q${String(step)}`),
-								questions: [
-									aQuestion({
-										id: "x",
-										header: "どちら",
-										text: "どちらにする?",
-										allowsOther: true,
-									}),
-								],
-							};
+							member().question = aQuestionAsk(
+								aQuestionAsk(
+									aQuestionAsk(
+										aQuestionAsk(
+											aQuestionAsk(
+												aQuestionAsk(
+													aQuestionAsk(
+														aQuestionAsk(
+															aQuestionAsk(
+																aQuestionAsk(
+																	aQuestionAsk(
+																		aQuestionAsk(
+																			aQuestionAsk(
+																				aQuestionAsk(
+																					aQuestionAsk(
+																						aQuestionAsk({
+																							request: requestId(
+																								`q${String(step)}`,
+																							),
+																							questions: [
+																								aQuestion({
+																									id: "x",
+																									header: "どちら",
+																									text: "どちらにする?",
+																									allowsOther: true,
+																								}),
+																							],
+																						}),
+																					),
+																				),
+																			),
+																		),
+																	),
+																),
+															),
+														),
+													),
+												),
+											),
+										),
+									),
+								),
+							);
 						else delete member().question;
 						unstop();
 						run.status(WORKER, "waiting");
@@ -963,7 +944,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				// The router's CLI: words written to it, it takes at its next
 				// reading (its conversation's turn), works on, and ends.
 				const toRouter =
-					run.to.filter((one) => one.agent === ORCH).length +
+					toldTo(run, ORCH).length +
 					run.sent.filter((one) => one.startsWith("[task.notice]")).length;
 				if (toRouter > routed) {
 					routed = toRouter;
@@ -987,7 +968,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				// this step (behind one that just ended), never earlier.
 				if (run === stepRun)
 					for (const row of run.service.leaderTurns.forkList())
-						if (row.agentId === ORCH && row.state === "working")
+						if (row.state === "working" && row.agentId === ORCH)
 							expect(
 								row.startedAt,
 								`step ${String(step)} ${row.label}`,
@@ -1032,7 +1013,8 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 								(one) =>
 									troubleOpen(one) &&
 									(one.taskId === id ||
-										one.condition?.subject === `task ${String(id)}`),
+										(one.condition !== undefined &&
+											isTask(one.condition.subject, id))),
 							) ||
 						run.service.escalations
 							.all()
@@ -1095,7 +1077,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						expect(
 							state.overdue,
 							`${at(id)} 放置, nothing acting on it, no report open`,
-						).toBeUndefined();
+						).toBe(false);
 					// Left alone (`judge`): in direct talk, or off and not
 					// pinned — whatever it shows (an escalation shown in off is
 					// 回答待ち, its leader's notices still unsaid) — or ended,
@@ -1150,7 +1132,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				const stop = member().stop;
 				if (stoppedAtStart && stop !== undefined && run === stepRun)
 					expect(
-						run.to.filter((one) => one.agent === WORKER).length,
+						toldTo(run, WORKER).length,
 						`step ${String(step)}: words reached WORKER while it stood stopped`,
 					).toBe(toWorkerAtStart);
 				if (stop !== undefined) {
@@ -1173,7 +1155,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 									(one) =>
 										one.taskId === live.id &&
 										one.condition?.kind === "member_stopped" &&
-										one.condition.marks === agentMarks(WORKER) &&
+										one.condition.marks === WORKER &&
 										troubleOpen(one),
 								)
 								.map((one) => one.blocking),
@@ -1189,7 +1171,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 							.filter(
 								(one) =>
 									one.condition?.kind === "member_stopped" &&
-									one.condition.marks === agentMarks(WORKER) &&
+									one.condition.marks === WORKER &&
 									troubleOpen(one),
 							)
 							.map((one) => one.id),
@@ -1230,7 +1212,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				for (const id of tasks)
 					for (const notice of noticesOf(run, id))
 						now.set(
-							`${notice.subject}\t${notice.kind}\t${notice.marks}`,
+							`${subjectKey(notice.subject)}\t${conditionSaid(notice)}`,
 							notice,
 						);
 				// A held one is never withdrawn by the report: it comes back by
@@ -1251,7 +1233,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						).toContain(one.withdrawn.note);
 					// Else it came back: shown again (and maybe answered since).
 				}
-				for (const [key, number] of [...turned]) {
+				for (const [key, { number, notice: was }] of [...turned]) {
 					const notice = now.get(key);
 					const answered =
 						run.service.troubles.trouble(troubleId(number))?.handled !==
@@ -1260,14 +1242,14 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						turned.delete(key);
 						// Handled: once nobody works on the task again, a row
 						// still standing is raised again — no clock holds it.
-						const [subject, kind] = key.split("\t");
-						stood.delete(`${subject!.replace(/^task /u, "")} ${kind!}`);
+						if (was.subject.kind === "task")
+							stood.delete(`${String(was.subject.id)} ${was.kind}`);
 					} else
 						expect(raisedFor(notice), `${at(tasks[0]!)} ${key}`).toBe(number);
 				}
 				for (const [key, notice] of now) {
 					const number = raisedFor(notice);
-					if (number !== undefined) turned.set(key, number);
+					if (number !== undefined) turned.set(key, { number, notice });
 				}
 				// Nor is one turned again while its row stood all along: a
 				// row that left the board and came back between two checks.
@@ -1299,7 +1281,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						...(titles.has(id) ? { title: titles.get(id) } : {}),
 					});
 					expect(["完了", "外す"]).toContain(
-						was?.kind === "task" ? was.how : "",
+						was?.kind === "task" ? was.what : "",
 					);
 				}
 				for (
@@ -1344,14 +1326,14 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 					if (!isPending(one) && !isDraft(one)) continue;
 					expect(
 						reads(one.condition),
-						`step ${String(step)}: !${String(one.id)} (${escalationState(one)}) stands for ${one.condition.kind} ${one.condition.marks}, read false`,
+						`step ${String(step)}: !${String(one.id)} (${escalationState(one)}) stands for ${conditionSaid(one.condition)}, read false`,
 					).toBe(true);
 				}
 				for (const one of run.service.troubles.all())
 					if (troubleOpen(one) && one.condition !== undefined)
 						expect(
 							reads(one.condition),
-							`step ${String(step)}: trouble ${String(one.id)} open for ${one.condition.kind} ${one.condition.marks}, read false`,
+							`step ${String(step)}: trouble ${String(one.id)} open for ${conditionSaid(one.condition)}, read false`,
 						).toBe(true);
 				// A held one comes back within a few passes once nothing keeps
 				// it: nothing outranks it on its task, its member and its raiser

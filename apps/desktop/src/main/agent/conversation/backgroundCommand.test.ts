@@ -13,8 +13,7 @@ import {
 	spawnHostGroup,
 	noHostInPlace,
 } from "./hostGroups.testKit.js";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -26,24 +25,16 @@ import {
 import { LocalRuntime } from "../../runtime/local.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import { hostOn } from "./conversationHost.js";
-import {
-	agentStateDirectory,
-	guiAgentCli,
-	hostSessionCommand,
-} from "./hostCommand.js";
+import { agentStateDirectory, guiAgentCli } from "./hostCommand.js";
 import { HostLink } from "./hostLink.js";
 import { idle, until } from "./conversation.testKit.js";
+import {
+	scratchHome,
+	removeScratch,
+	FAKE_CLAUDE,
+	hostedCli,
+} from "./hostedAgent.testKit.js";
 
-/** The gitignored scratch root; never the OS temp directory. */
-const SCRATCH_ROOT = fileURLToPath(
-	new URL("../../../../../../.spike/", import.meta.url),
-);
-const FAKE_AGENT = fileURLToPath(
-	new URL(
-		"../../../../test/fixtures/agent-conversation/fake-agent.sh",
-		import.meta.url,
-	),
-);
 const FIXTURE = fileURLToPath(
 	new URL(
 		"../../../../test/fixtures/agent-conversation/claude-background.ndjson",
@@ -51,13 +42,9 @@ const FIXTURE = fileURLToPath(
 	),
 );
 
-const scratch: string[] = [];
-
 afterEach(() => {
 	reapHostGroups();
-	for (const directory of scratch.splice(0)) {
-		rmSync(directory, { recursive: true, force: true });
-	}
+	removeScratch();
 });
 
 const BUILD = entryId("tool:toolu_b1");
@@ -70,25 +57,15 @@ function build(transcript: Transcript): ToolEntry {
 
 describe("Run in Background through a real host", () => {
 	it("asks the fake Claude to move the waiting command, and the turn goes on while it runs", async () => {
-		mkdirSync(SCRATCH_ROOT, { recursive: true });
-		const home = mkdtempSync(join(SCRATCH_ROOT, "devhub-background-"));
-		scratch.push(home);
+		const home = scratchHome("devhub-background-");
 		const directory = agentStateDirectory(
 			home,
 			"0123456789ab",
 			anAgentId("00000000-0000-4000-8000-0000000000b8"),
 		);
 		mkdirSync(directory, { recursive: true });
-		const profile = {
-			kind: "claude",
-			command: "/bin/sh",
-			args: [FAKE_AGENT],
-			env: new Map<string, string>(),
-		} as const;
-		const command = hostSessionCommand(
-			directory,
-			guiAgentCli(profile, { env: {} }),
-		);
+		const profile = FAKE_CLAUDE;
+		const command = hostedCli(directory, profile);
 		spawnHostGroup(command.file, command.args, {
 			env: { ...process.env, FAKE_AGENT_SCRIPT: FIXTURE },
 		});

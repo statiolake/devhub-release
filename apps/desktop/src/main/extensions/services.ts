@@ -9,6 +9,8 @@
  * Agents are added to it by their rows.
  */
 
+import { isOneOf } from "../../model/oneOf.js";
+import { cutTo } from "../../model/cutText.js";
 import { megabytes } from "../../model/amounts.js";
 import type { WorkspaceId, AgentId } from "../../model/ids.js";
 import type { MonospaceFont } from "../../model/fontFamily.js";
@@ -17,22 +19,23 @@ import { isWebAddress } from "../../model/outsideLinks.js";
 import type { OpenSplit } from "../../ipc/editor.js";
 import type {
 	PartRole,
-	PickedElement,
 	Agents,
 } from "../../../../../packages/extension-api/devhub.js";
-import type { JsonValue } from "../../model/jsonValue.js";
+import type { JsonObject, JsonValue } from "../../model/jsonValue.js";
 import type {
 	BrokerExtension,
 	MainServiceParams,
 	PartFile,
 	TerminalRunArgs,
 	FilesSide,
-	OpenWorkspace,
+	OpenWorkspaceInfo,
 } from "../../ipc/extensionBroker.js";
 import {
 	type GivenAnswer,
 	type Questions,
 	typedAnswer,
+	pickedOf,
+	rowWord,
 	wordOf,
 	CANCEL_ROW,
 } from "../questions/questions.js";
@@ -47,8 +50,12 @@ import {
 	isDevhubLink,
 	parseExternalDevhubUrl,
 	linkRead,
+	MAX_LINK_LENGTH,
 } from "../../model/devhubLink.js";
 import { argumentReaders } from "../../model/extensions/arguments.js";
+import type { WorkspaceLocation } from "../../model/location.js";
+import { machineIdOf, machinePlace } from "../../model/machineId.js";
+import type { TellAnswer } from "../cli/tell/ports.js";
 import type { ExtensionSecrets } from "./secrets.js";
 import { workspaceKey, type ExtensionStorage } from "./storage.js";
 import {
@@ -67,8 +74,13 @@ import {
 } from "../../ipc/extensionAccess.js";
 import { memberNamed } from "../../model/extensions/apiMembers.js";
 import type { PartPlace } from "../../model/extensions/capabilities.js";
-import type { SourceLocation } from "../../model/configError.js";
-import type { WorkspacePlaces } from "../extensionHosts/hosts.js";
+import type { Containers } from "../shell/workspaceContainers.js";
+import type { BrowserComments } from "../browser/browserComments.js";
+import type { LinkedFiles } from "../shell/linkedFiles.js";
+import type { PagesShown } from "../shell/pagesShown.js";
+import type { ExtensionWorkspaces } from "../shell/extensionWorkspaces.js";
+import type { BrowserHostPorts } from "../browser/browserHost.js";
+import type { WorkspaceSettings } from "../extensionHosts/workspaceSettings.js";
 
 /** The text of `file` as the Editor would open it, or a refusal that names it as the caller did. */
 async function textOnDisk(
@@ -99,12 +111,16 @@ async function textOnDisk(
 /** An Agent as an extension is told of it (`agents.list`). */
 export type AgentBeside = Awaited<ReturnType<Agents["list"]>>[number];
 
+/** What `ui.notify` takes for its kind. */
+const NOTIFICATION_KINDS = ["info", "warning", "error"] as const;
+type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
+
 export interface ExtensionServicesPorts {
 	readonly secrets: ExtensionSecrets;
-	readonly storage: Pick<ExtensionStorage, "get" | "set">;
+	readonly storage: Pick<ExtensionStorage, "get" | "move" | "set">;
 	/** Every open Workspace's facts (the folder the machine's). */
-	workspaces(): readonly OpenWorkspace[];
-	places(workspace: WorkspaceId): Promise<WorkspacePlaces>;
+	readonly workspaces: ExtensionWorkspaces["open"];
+	readonly places: ExtensionWorkspaces["places"];
 	theme(): PublishedTheme | undefined;
 	/** The Editor's font: DevHub's monospace family and size. */
 	font(): Pick<MonospaceFont, "family" | "size">;
@@ -114,7 +130,7 @@ export interface ExtensionServicesPorts {
 	notify(
 		repository: string,
 		name: string,
-		kind: "info" | "warning" | "error",
+		kind: NotificationKind,
 		text: string,
 	): void;
 	/** What it asks the person, drawn under its name. */
@@ -122,36 +138,26 @@ export interface ExtensionServicesPorts {
 	/** Whether what it asks is of a command of its the person ran. */
 	readonly commands: Pick<ExtensionCommands, "actOf">;
 	/** The Agent beside the Workspace's current view, if one is. */
-	agentBeside(workspace: WorkspaceId): AgentBeside | undefined;
+	readonly agentBeside: ExtensionWorkspaces["agentBeside"];
 	/** Every Agent of the Workspace, in the Sidebar's order (`agents.list`). */
-	agentsOf(workspace: WorkspaceId): readonly AgentBeside[];
+	readonly agentsOf: ExtensionWorkspaces["agentsOf"];
 	/** The Workspace an Agent belongs to; `undefined` for none (or the Orchestrator). */
-	workspaceOfAgent(agent: AgentId): WorkspaceId | undefined;
+	readonly workspaceOfAgent: BrowserHostPorts["workspaceOfAgent"];
 	/** Queue `text` for the Agent as the master's words, sent without a review sheet; refuses when it cannot. */
 	sendToAgent(agent: AgentId, text: string): void;
 	/**
 	 * Hand `path` (the machine's) to the Workspace's Editor, showing its tab
 	 * when `reveal`, in a new split or a tab of the tree when `split`.
 	 */
-	openInEditor(
-		workspace: WorkspaceId,
-		path: string,
-		at: SourceLocation | undefined,
-		reveal: boolean,
-		split?: OpenSplit,
-	): Promise<void>;
+	readonly openInEditor: LinkedFiles["openForExtension"];
 	/**
 	 * The extension's page shown in the Workspace, where its every page is
 	 * shown (beside its Agent, or in its own view), opened if need be
 	 * (`show_page:<owner/repo>`'s path); refuses an extension with no page.
 	 */
-	showPage(workspace: WorkspaceId, repository: string): Promise<void>;
+	readonly showPage: PagesShown["pageShown"];
 	/** The Workspace's container attachment (`attachContainer`); refuses what it cannot find or what mounts nothing of the folder. `agreed` asks the person where it changes anything; false: they did not agree. */
-	attachContainer(
-		workspace: WorkspaceId,
-		ref: ContainerRef,
-		agreed: (question: string) => Promise<boolean>,
-	): Promise<boolean>;
+	readonly attachContainer: Containers["attachContainerRef"];
 	/**
 	 * Follow a `devhub:` link as a chip's click does (`openDevhubUrl`): a link
 	 * that leads nowhere is said as that click's notice, not rejected.
@@ -163,19 +169,13 @@ export interface ExtensionServicesPorts {
 	 * `undefined` when they ended picking without one; refuses where there is
 	 * nothing to pick in.
 	 */
-	pickElement(
-		workspace: WorkspaceId,
-		title: string,
-	): Promise<PickedElement | undefined>;
+	readonly pickElement: BrowserComments["pickFor"];
 	writeClipboard(text: string): Promise<void>;
 	readClipboard(): Promise<string>;
 	openExternal(url: string): Promise<void>;
 	/** The Workspaces' settings: read, and written to the layer DevHub writes (`WRITTEN_LAYER`). */
 	readonly settings: {
-		get(
-			workspace: WorkspaceId,
-			section: string | undefined,
-		): Promise<JsonValue>;
+		readonly get: WorkspaceSettings["get"];
 		set(
 			workspace: WorkspaceId,
 			key: string,
@@ -183,11 +183,7 @@ export interface ExtensionServicesPorts {
 		): Promise<unknown>;
 	};
 	/** A window of the Workspace's terminal running `argv` in one of its places. */
-	runTerminal(
-		workspace: WorkspaceId,
-		argv: readonly string[],
-		options: TerminalRunArgs[2],
-	): Promise<void>;
+	readonly runTerminal: ExtensionWorkspaces["runTerminal"];
 	/**
 	 * A `pane` command (`devhub --tell pane …`'s words), as the person: what
 	 * it said, and its data. On `workspace` unless the words name one, else
@@ -196,11 +192,8 @@ export interface ExtensionServicesPorts {
 	runPane(
 		words: readonly string[],
 		workspace: WorkspaceId | undefined,
-	): Promise<{ readonly message: string; readonly data: unknown }>;
+	): Promise<TellAnswer>;
 }
-
-/** The longest link `links.open` follows: a file's path, percent-encoded, with room. */
-export const MAX_LINK_LENGTH = 8192;
 
 const {
 	text,
@@ -212,7 +205,7 @@ const {
 } = argumentReaders((why) => new Error(why));
 
 /** A `ContainerRef` from its wire form, each way with the fields it needs. */
-function containerRef(ref: Record<string, JsonValue>): ContainerRef {
+function containerRef(ref: JsonObject): ContainerRef {
 	switch (ref["by"]) {
 		case "name":
 			return { by: "name", name: text(ref["name"], "the container's name") };
@@ -239,6 +232,16 @@ export class ExtensionServices {
 		this.#ports = ports;
 	}
 
+	/** A Workspace's folder is `to` now: what extensions keep of it goes along. */
+	workspaceMoved(
+		from: WorkspaceLocation,
+		to: WorkspaceLocation,
+	): Promise<void> {
+		const key = (one: WorkspaceLocation) =>
+			workspaceKey(machinePlace(machineIdOf(one)), one.path);
+		return this.#ports.storage.move(key(from), key(to));
+	}
+
 	/** Ask the person for `repository`: of their act, or by itself. */
 	#ask(
 		repository: string,
@@ -260,7 +263,7 @@ export class ExtensionServices {
 		const { args } = params;
 		const ports = this.#ports;
 		const title =
-			ports.extension(params.repository)?.manifest.name ?? params.repository;
+			ports.extension(params.repository)?.manifest.title ?? params.repository;
 		switch (params.member) {
 			case "workspaces.list": {
 				const out: JsonValue[] = [];
@@ -283,7 +286,7 @@ export class ExtensionServices {
 			}
 			case "ui.notify": {
 				const kind = text(args[0], "the kind");
-				if (kind !== "info" && kind !== "warning" && kind !== "error") {
+				if (!isOneOf(NOTIFICATION_KINDS, kind)) {
 					throw new Error(`${kind} is not a kind of notification`);
 				}
 				ports.notify(params.repository, title, kind, text(args[1], "the text"));
@@ -300,14 +303,12 @@ export class ExtensionServices {
 						title,
 						question: text(args[0], "the question"),
 						rows: answers.map((one, index) => ({
-							word: String(index),
+							word: rowWord(index),
 							label: text(one["label"], "a label"),
 						})),
 					}),
 				);
-				return word === undefined
-					? null
-					: (answers[Number(word)]?.["id"] ?? null);
+				return pickedOf(answers, word)?.["id"] ?? null;
 			}
 			case "ui.input": {
 				const answer = await this.#ask(params.repository, {
@@ -329,7 +330,7 @@ export class ExtensionServices {
 						title,
 						question: "",
 						rows: rows.map((one, index) => ({
-							word: String(index),
+							word: rowWord(index),
 							label: text(one["label"], "a label"),
 							...(typeof one["description"] === "string"
 								? { detail: one["description"] }
@@ -337,9 +338,7 @@ export class ExtensionServices {
 						})),
 					}),
 				);
-				return word === undefined
-					? null
-					: (rows[Number(word)]?.["value"] ?? null);
+				return pickedOf(rows, word)?.["value"] ?? null;
 			}
 			case "ui.theme": {
 				const published = ports.theme();
@@ -440,7 +439,7 @@ export class ExtensionServices {
 					);
 				if (!isDevhubLink(url))
 					throw new Error(
-						`links.open takes devhub: links, not ${JSON.stringify(url.slice(0, 80))}`,
+						`links.open takes devhub: links, not ${JSON.stringify(cutTo(url, 80))}`,
 					);
 				linkRead(url, parseExternalDevhubUrl(url));
 				await ports.openDevhubLink(url);
@@ -496,7 +495,8 @@ export class ExtensionServices {
 				// Read where it really is: the file that was looked at.
 				const found = await reach(named, "machine");
 				if ("beyond" in found) throw new Error(found.beyond);
-				return { text: await textOnDisk(places.machine, found.real, named) };
+				const onDisk = await textOnDisk(places.machine, found.real, named);
+				return { text: onDisk, finalLineEnd: onDisk.endsWith("\n") };
 			}
 			case "secrets.get":
 				return (await ports.secrets.get(args[0])) ?? null;
@@ -675,7 +675,7 @@ export class ExtensionServices {
 	/** A Workspace's facts with its folder named in the caller's place; none when unmounted there. */
 	async #inPlace(
 		params: MainServiceParams,
-		info: OpenWorkspace,
+		info: OpenWorkspaceInfo,
 	): Promise<JsonValue | undefined> {
 		const folder = await this.#named(params.role, info, info.folder);
 		return folder === undefined ? undefined : { ...info, folder };
@@ -684,7 +684,7 @@ export class ExtensionServices {
 	/** `path` (the machine's) as `role`'s place names it; `undefined` when not there. */
 	async #named(
 		role: MainServiceParams["role"],
-		info: OpenWorkspace,
+		info: OpenWorkspaceInfo,
 		path: string,
 	): Promise<string | undefined> {
 		if (role !== "toolchain") return path;

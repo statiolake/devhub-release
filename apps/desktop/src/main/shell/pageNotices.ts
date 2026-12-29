@@ -9,22 +9,27 @@
 import { shellDocument } from "./shellWindow.js";
 import { allPanes } from "../../model/layoutShape.js";
 import {
-	holdsPage,
 	pageKindWords,
-	pageOfKey,
 	agentOnPage,
+	VIEWS,
+	holdsPage,
 } from "../../model/pageKinds.js";
-import { PageNoticeRelay, type PageNoticeDocument } from "./pageNoticeRelay.js";
+import { PageNoticeRelay } from "./pageNoticeRelay.js";
 import { Refusal } from "../../model/refusal.js";
 import type { Notices } from "./notices.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { AppSnapshotWire } from "../../ipc/appShell.js";
 import type { TreeLayout } from "../pane/treeLayout.js";
-import { workspaceIdWritten, type WorkspaceId } from "../../model/ids.js";
+import type { WorkspaceId } from "../../model/ids.js";
 import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import type { NoticeBoard } from "./noticeBoard.js";
 import { type NoticeSettingsWire, NOTICE_CALLS } from "../../ipc/notices.js";
-import { PAGE_NOTICE_CALLS } from "../../ipc/pageNotices.js";
+import {
+	PAGE_NOTICE_CALLS,
+	type PageAbout,
+	type PageNoticeSaidWire,
+} from "../../ipc/pageNotices.js";
+import type { PagesShown } from "./pagesShown.js";
 
 export interface PageNoticesPorts {
 	/** The model as it is when asked. */
@@ -39,7 +44,7 @@ export interface PageNoticesPorts {
 	/** Put DevHub in front of whatever the person was looking at. */
 	readonly bringToFront: () => void;
 	/** The Workspace in front, with the keys on what it shows. */
-	readonly keysTo: (workspaceId: WorkspaceId) => Promise<void>;
+	readonly keysTo: PagesShown["keysTo"];
 }
 
 /** What the window's pages say of themselves, as DevHub's notices. */
@@ -54,38 +59,34 @@ export class PageNotices {
 	readonly #pageNoticeDocuments = new Set<number>();
 
 	/** The pages' notices, said on the board (`pageNoticeRelay.ts`). */
-	readonly #pageNotices = new PageNoticeRelay<PageNoticeDocument>({
+	readonly #pageNotices = new PageNoticeRelay({
 		standing: (source, notices) => {
 			this.#ports.notices.standing(source, notices);
 		},
-		name: (_document, page) => this.#pageNoticeName(page),
+		name: (notice) => this.#pageNoticeName(notice),
 		inView: (page) => this.#ports.inView(page),
-		reveal: (_document, page) => this.#revealNoticePage(page),
+		reveal: (about) => this.#revealNoticePage(about),
 	});
 
 	/**
-	 * A page's name as a notice about it says it (`pageNoticeRelay.ts`),
-	 * from its key (`StatusPage`, `regionKey`): one DevHub has no page of is
-	 * a defect, and throws.
+	 * A page's name as a notice about it says it (`pageNoticeRelay.ts`).
+	 * One about no page is a defect, and throws.
 	 */
-	#pageNoticeName(page: string): string {
+	#pageNoticeName({ page, about }: PageNoticeSaidWire): string {
 		const workspaces = this.#ports.snapshot().workspaces;
 		const labelOf = (id: WorkspaceId): string =>
 			workspaces.find((one) => one.id === id)?.label ?? id;
-		const region = pageOfKey(page);
-		if (region !== undefined) {
-			const workspace = labelOf(region.workspaceId);
-			const agentId = agentOnPage(region);
+		if (about?.kind === "page") {
+			const workspace = labelOf(about.workspaceId);
+			const agentId = agentOnPage(about);
 			if (agentId !== undefined) {
 				const name = this.#ports.model().agentLabelIfOpen(agentId);
 				if (name !== undefined) return `${name}（${workspace}）`;
 			}
-			return `${workspace} の${pageKindWords(region.of)}`;
+			return `${workspace} の${pageKindWords(about.of)}`;
 		}
-		const status = /^status:([^:]+):(.+)$/u.exec(page);
-		const workspace = workspaceIdWritten(status?.[1]);
-		if (status !== null && workspace !== undefined)
-			return `${labelOf(workspace)} の ${status[2] ?? ""}`;
+		if (about !== undefined)
+			return `${labelOf(about.workspaceId)} の ${about.repository}`;
 		throw new Error(`a page notice is about ${page}, which is no page`);
 	}
 
@@ -94,17 +95,16 @@ export class PageNotices {
 	 * its Workspace's tree that holds it (a browser's region is its view's
 	 * pane, any other its page's), its tab and its Workspace in front.
 	 */
-	async #revealNoticePage(page: string): Promise<void> {
+	async #revealNoticePage(region: PageAbout | undefined): Promise<void> {
 		this.#ports.bringToFront();
-		const region = pageOfKey(page);
 		// An extension's status card is in front with the window: it is open
 		// while it declares anything.
-		if (region === undefined) return;
+		if (region?.kind !== "page") return;
 		const workspaceId = region.workspaceId;
 		const layout = this.#ports.layout().current(workspaceId);
 		const pane = allPanes(layout).find((one) =>
-			region.of === "browser"
-				? one.id === region.page
+			VIEWS[region.of]
+				? one.id === region.pane
 				: holdsPage(one, region.of, region.page),
 		);
 		if (pane === undefined)

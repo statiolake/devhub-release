@@ -12,6 +12,10 @@ import {
 	type WorkspaceId,
 } from "../../model/ids.js";
 import { bothRead } from "../../model/refusal.js";
+import {
+	anAgentSnapshot,
+	aWorkspaceSnapshot,
+} from "../../model/snapshots.testKit.js";
 
 const WORKSPACE = workspaceId("63752e9f-c93d-4d49-87f0-70f352eea8b0");
 const AGENT = agentId("5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d");
@@ -26,28 +30,25 @@ function facts(
 	} = {},
 ): ShellTitleFacts {
 	return {
-		selection: {
+		selection: overrides.selection ?? {
 			context: { kind: "workspace", workspaceId: WORKSPACE },
-			...(overrides.selection ?? {}),
 		},
 		workspaces: [
-			{ id: SCRATCH, label: "Scratch", agents: [] },
-			{
-				id: WORKSPACE,
+			aWorkspaceSnapshot(SCRATCH, "/daily", { label: "Scratch" }),
+			aWorkspaceSnapshot(WORKSPACE, "/widget", {
 				label: "widget",
 				agents: [
-					{
-						id: AGENT,
+					anAgentSnapshot(AGENT, WORKSPACE, {
 						name: overrides.name ?? "Claude 1",
 						named: overrides.named ?? false,
 						activity: overrides.activity,
-					},
+					}),
 				],
-			},
+			}),
 		],
 		editorElement: overrides.editorElement,
 		repositories: overrides.repositories,
-	} as unknown as ShellTitleFacts;
+	};
 }
 
 /** A Sidebar row for `workspace`: on `acme/widget`, with what it is working on. */
@@ -335,34 +336,40 @@ describe("the shell window's title on the Orchestrator screen", () => {
 		return {
 			selection: { context },
 			workspaces: [
-				{
-					id: ORCHESTRATOR,
+				aWorkspaceSnapshot(ORCHESTRATOR, "/orchestrator", {
 					label: "Orchestrator",
 					agents: [
-						{
-							id: CHILD,
+						anAgentSnapshot(CHILD, ORCHESTRATOR, {
 							name: "helper",
 							named: true,
 							activity: "Reading decisions.md",
-						},
+						}),
 					],
-				},
-				{
-					id: WORKSPACE,
+				}),
+				aWorkspaceSnapshot(WORKSPACE, "/work", {
 					label: "#123 ログイン修正",
-					agents: [{ id: WORKER, name: "Claude 1", named: false }],
-				},
-				{
-					id: PAYMENTS,
+					agents: [
+						anAgentSnapshot(WORKER, WORKSPACE, {
+							name: "Claude 1",
+							named: false,
+						}),
+					],
+				}),
+				aWorkspaceSnapshot(PAYMENTS, "/work", {
 					label: "payments",
-					agents: [{ id: PAYER, name: "Claude 2", named: false }],
-				},
+					agents: [
+						anAgentSnapshot(PAYER, PAYMENTS, {
+							name: "Claude 2",
+							named: false,
+						}),
+					],
+				}),
 			],
 			editorElement: "ignored.ts",
 			orchestratorWorkspaceId: ORCHESTRATOR,
 			orchestratorTasks: tasks,
 			repositories,
-		} as unknown as ShellTitleFacts;
+		};
 	}
 
 	it("is Orchestrator — DevHub with no task at work, whatever the workbench says", () => {

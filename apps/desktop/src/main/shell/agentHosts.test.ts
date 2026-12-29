@@ -6,7 +6,10 @@
  * is asked on the way are said here side by side, for each vendor.
  */
 
-import { anExecResult } from "../runtime/runtime.testKit.js";
+import { SCHEDULE_TOOLS } from "../agent/conversation/claude/tools.js";
+import { hushed } from "../../model/console.testKit.js";
+import { savesTexts } from "../runtime/textFile.testKit.js";
+import { aMachine, anExecResult } from "../runtime/runtime.testKit.js";
 import { aTrustOutcome } from "../trust/folderTrust.testKit.js";
 import { aPtySpec } from "../pty/ptyServer.testKit.js";
 import { COMMAND_ENVIRONMENT_SCRIPT } from "../agent/conversation/codex/commandEnvironment.js";
@@ -34,10 +37,7 @@ import { guiAgentInstructions } from "../agent/conversation/linkInstructions.js"
 import { CLAUDE_BARE_FLAGS } from "../agent/conversation/claude/bare.js";
 import { hostOn } from "../agent/conversation/conversationHost.js";
 import { onApiKey } from "../agent/conversation/claude/apiKeyStart.js";
-import {
-	CLAUDE_STRUCTURED_FLAGS,
-	SCHEDULE_TOOLS,
-} from "../agent/conversation/claude/argv.js";
+import { CLAUDE_STRUCTURED_FLAGS } from "../agent/conversation/claude/argv.js";
 import { HostLinkFailure } from "../agent/conversation/hostFailure.js";
 import { LINK_COMMAND } from "../agent/conversation/hostLink.js";
 import {
@@ -45,11 +45,6 @@ import {
 	REPLACED,
 	SECRET_READER,
 } from "../agent/conversation/hostScript.js";
-import {
-	AGENTS_OFF,
-	memoryRecords,
-} from "../agent/conversation/limitResume.testKit.js";
-import { NO_GOAL_JUDGE } from "../agent/conversation/ports.testKit.js";
 import type {
 	EngineClient,
 	EngineConversation,
@@ -57,11 +52,10 @@ import type {
 import type { ConversationServices } from "../agentEngine/engineAnswers.js";
 import { FakePtyServer } from "../pty/fakePtyServer.testKit.js";
 import type { PtySpec } from "../pty/ptyServer.js";
-import type { Runtime } from "../runtime/runtime.js";
 import { installSecretResolver } from "../secrets/secretLaunch.js";
 import { SecretValue } from "../secrets/secretValue.js";
 import type { TrustOutcome } from "../trust/folderTrust.js";
-import { wireAgents } from "./agentWiring.js";
+import { wireAgentsWith } from "./agentWiring.testKit.js";
 
 const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000d1");
 const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400d0");
@@ -209,15 +203,16 @@ function agent(on: With) {
 	server.spawn = (spec) => started("spawn", spec);
 	server.respawn = (spec) => started("respawn", spec);
 	const answer = (stdout: string) => anExecResult({ stdout });
-	const runtime = fakeOf<Runtime>("Runtime", {
+	const runtime = aMachine({
 		id: machine,
 		home: async () => HOME,
-		makeDirectory: async () => {
+		makePrivateDirectory: async () => {
 			did.push("directory");
 		},
 		stat: async () => "file",
 		environment: async () => ({ MACHINE: "1" }),
 		claudeShell: async () => ({ CLAUDE_CODE_SHELL: "/devhub/bash" }),
+		saveFile: savesTexts(() => undefined),
 		names: {},
 		exec: async (request: {
 			readonly argv: readonly string[];
@@ -282,9 +277,6 @@ function agent(on: With) {
 			did.push(`env ${vars(request.env)}`);
 			return answer("");
 		},
-		ptyPlan: undefined,
-		deepestExisting: undefined,
-		linkAt: () => Promise.resolve(undefined),
 	});
 	const outcome: TrustOutcome = aTrustOutcome({
 		leftOut: leftOut
@@ -292,7 +284,12 @@ function agent(on: With) {
 					{
 						name: "docs",
 						file: `${ROOT}/.mcp.json`,
-						identity: { transport: "stdio", command: "npx", args: ["docs"] },
+						identity: {
+							transport: "stdio",
+							command: "npx",
+							args: ["docs"],
+							env: [],
+						},
 					},
 				]
 			: [],
@@ -305,14 +302,11 @@ function agent(on: With) {
 			? undefined
 			: { CLAUDE_CONFIG_DIR: `/accounts/${account}` };
 	let services: ConversationServices | undefined;
-	const wiring = wireAgents({
+	const wiring = wireAgentsWith({
 		ptys: async () => server,
 		model: () => model,
 		machineRuntime: () => runtime,
 		report: () => undefined,
-		observed: () => undefined,
-		clientVersion: "0",
-		profileTag: "0123456789ab",
 		devhubSkill: async () => ({
 			root: "/skills",
 			skillFile: "/skills/SKILL.md",
@@ -326,8 +320,8 @@ function agent(on: With) {
 			return api === true;
 		},
 		claudeAccount: () => account,
-		claudeLaunchEnv: (_agent, id, session) => {
-			did.push(`account of ${id} for ${session ?? "a new session"}`);
+		claudeLaunchEnv: (agent, session) => {
+			did.push(`account of ${agent.profile} for ${session ?? "a new session"}`);
 			account = next ?? account;
 			return accountEnv();
 		},
@@ -346,9 +340,6 @@ function agent(on: With) {
 				},
 			};
 		},
-		settings: AGENTS_OFF,
-		heldMessages: memoryRecords(),
-		goalJudge: NO_GOAL_JUDGE,
 		engine: fakeOf<EngineClient>("EngineClient", {
 			onGaveUp: () => undefined,
 			codexChanged: () => undefined,
@@ -361,7 +352,7 @@ function agent(on: With) {
 				}),
 		}),
 		folderTrust: {
-			check: async (_runtime, _machine, _root, _asker, start) => {
+			check: async (_runtime, _root, _asker, start) => {
 				did.push("trust");
 				if (on.holdsOwn !== undefined && (await start.keepsOut()))
 					return { ...outcome, keepOut: [`${ROOT}/.devhub`] };
@@ -625,7 +616,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 			"secret <fresh>.OWN_KEY",
 			"beside what it is on",
 			"beside",
-			'argv /bin/other-claude --model m --add-dir=/skills --settings {"disabledMcpjsonServers":["docs"],"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"echo \'DevHub: 横の質問ではツールを使えません。会話から分かることだけで答えてください。\' >&2; exit 2"}]}]}} --no-session-persistence --max-turns 1 --resume 0199a213-81c0-7800-8aa1-bbab2a035a53 --fork-session <structured> <no schedules> --append-system-prompt <instructions>',
+			'argv /bin/other-claude --model m --settings {"disabledMcpjsonServers":["docs"],"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"echo \'DevHub: 横の質問ではツールを使えません。会話から分かることだけで答えてください。\' >&2; exit 2"}]}]}} --add-dir=/skills --no-session-persistence --max-turns 1 --resume 0199a213-81c0-7800-8aa1-bbab2a035a53 --fork-session <structured> <no schedules> --append-system-prompt <instructions>',
 			"env CLAUDE_CODE_DISABLE_CRON=1 CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1 CLAUDE_CODE_SHELL=/devhub/bash CLAUDE_CONFIG_DIR=/accounts/c MACHINE=1 OF=other",
 			"ended",
 		],
@@ -949,8 +940,8 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 
 describe("what a GUI Agent's CLI is started as", () => {
 	beforeEach(() => {
-		vi.spyOn(console, "warn").mockImplementation(() => undefined);
-		vi.spyOn(console, "info").mockImplementation(() => undefined);
+		hushed("warn");
+		hushed("info");
 		installSecretResolver({
 			resolve: async () => new SecretValue("never in a command"),
 		});
@@ -1033,7 +1024,7 @@ describe("what a GUI Agent's CLI is started as", () => {
 		expect(readOnly.did()).toContain("asks Codex its sandbox, trusted");
 		expect(await readOnly.codex()).toMatchObject({
 			profiles: false,
-			workspace: { roots: ["/data"], network: true },
+			workspace: { writableRoots: ["/data"], networkAccess: true },
 		});
 		await (await readOnly.host()).restart([], MARK);
 		expect(readOnly.did()).toContain("asks Codex its sandbox, trusted");

@@ -17,20 +17,18 @@
  */
 
 import { sha256Hex } from "../../model/sha256.js";
-import { type MachineId } from "../../model/machineId.js";
+import type { MachineFolder } from "../../model/machineId.js";
 import { Buffer } from "node:buffer";
 import { closeSync, mkdirSync, openSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 /** The dev container a folder's configuration makes on a machine. */
-export interface BuiltContainer {
-	readonly machine: MachineId;
-	readonly folder: string;
+export interface BuiltContainer extends MachineFolder {
 	readonly configFile: string;
 }
 
 export function builtContainerKey(container: BuiltContainer): string {
-	return [container.machine, container.folder, container.configFile].join("\0");
+	return [container.machine, container.root, container.configFile].join("\0");
 }
 
 /**

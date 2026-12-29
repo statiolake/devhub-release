@@ -11,6 +11,7 @@
  * the session is closed when the profile is written or fails.
  */
 
+import { PRIVATE_FILE } from "../../model/atomicFile.js";
 import { clamp } from "../../model/clamp.js";
 import { fileTime } from "../../model/clockTime.js";
 import { later } from "../../model/later.js";
@@ -77,7 +78,7 @@ export async function captureCpuProfile(
 		};
 		await mkdir(directory, { recursive: true });
 		const path = join(directory, cpuProfileName(new Date()));
-		await writeFile(path, JSON.stringify(profile));
+		await writeFile(path, JSON.stringify(profile), { mode: PRIVATE_FILE });
 		return { path, seconds: span, samples: profile.samples?.length ?? 0 };
 	} finally {
 		try {

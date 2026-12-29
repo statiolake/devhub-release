@@ -14,13 +14,7 @@ import {
 	spawnHostGroup,
 	noHostInPlace,
 } from "./hostGroups.testKit.js";
-import {
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -39,29 +33,24 @@ import { AgentProfile } from "../../../model/agentProfile.js";
 import { agentProfileId } from "../../../model/ids.js";
 import { NOTICE_WORDS } from "../../../model/noticeWords.js";
 import { idle, until } from "./conversation.testKit.js";
+import {
+	FAKE_AGENT,
+	scratchHome,
+	removeScratch,
+	FAKE_CLAUDE,
+	hostedCli,
+	hostedOn,
+	readsBackSame,
+} from "./hostedAgent.testKit.js";
 
-/** The gitignored scratch root; never the OS temp directory. */
-const SCRATCH_ROOT = fileURLToPath(
-	new URL("../../../../../../.spike/", import.meta.url),
-);
-const FAKE_AGENT = fileURLToPath(
-	new URL(
-		"../../../../test/fixtures/agent-conversation/fake-agent.sh",
-		import.meta.url,
-	),
-);
 const FIXTURES = fileURLToPath(
 	new URL("../../../../test/fixtures/agent-conversation/", import.meta.url),
 );
 const SESSION = "00000000-0000-4000-8000-0000000000e5";
 
-const scratch: string[] = [];
-
 afterEach(() => {
 	reapHostGroups();
-	for (const directory of scratch.splice(0)) {
-		rmSync(directory, { recursive: true, force: true });
-	}
+	removeScratch();
 });
 
 /** The conversation as a reader follows it: words, calls and DevHub's notices. */
@@ -86,31 +75,16 @@ function lines(transcript: Transcript): string[] {
 
 describe("Restart session through a real host", () => {
 	it("stops the fake Claude mid-turn, starts it again on the same session under a quiet divider, and a new DevHub replays to the same", async () => {
-		mkdirSync(SCRATCH_ROOT, { recursive: true });
-		const home = mkdtempSync(join(SCRATCH_ROOT, "devhub-restart-"));
-		scratch.push(home);
+		const home = scratchHome("devhub-restart-");
 		const directory = agentStateDirectory(
 			home,
 			"0123456789ab",
 			anAgentId("00000000-0000-4000-8000-0000000000e4"),
 		);
 		mkdirSync(directory, { recursive: true });
-		const profile = {
-			kind: "claude",
-			command: "/bin/sh",
-			args: [FAKE_AGENT],
-			env: new Map<string, string>(),
-		} as const;
-		const command = hostSessionCommand(
-			directory,
-			guiAgentCli(profile, { env: {} }),
-		);
-		const hosted = (link: HostLink) =>
-			hostOn(
-				link,
-				(session) => guiAgentCli(profile, { env: {} }, session),
-				noHostInPlace,
-			);
+		const profile = FAKE_CLAUDE;
+		const command = hostedCli(directory, profile);
+		const hosted = (link: HostLink) => hostedOn(link, profile);
 		spawnHostGroup(command.file, command.args, {
 			env: {
 				...process.env,
@@ -168,29 +142,11 @@ describe("Restart session through a real host", () => {
 		]);
 		await conversation.stop();
 
-		const link = new HostLink(new LocalRuntime(), directory);
-		const written = (await link.sentLog()).length;
-		const again = conversationWith({
-			host: hosted(link),
-			adapter: new ClaudeAdapter("boot-b"),
-		});
-		again.start();
-		await until(
-			again,
-			// The whole past read: what it shows is all of it (`restoring`).
-			(transcript) =>
-				transcript.entries.length === live.entries.length &&
-				!transcript.restoring,
-		);
-		expect(again.reading().transcript).toEqual(live);
-		expect(await link.sentLog()).toHaveLength(written);
-		await again.stop();
+		await readsBackSame(directory, profile, live);
 	}, 30_000);
 
 	it("starts nothing when the profile is refused at the restart, says why, and the CLI that runs goes on", async () => {
-		mkdirSync(SCRATCH_ROOT, { recursive: true });
-		const home = mkdtempSync(join(SCRATCH_ROOT, "devhub-restart-"));
-		scratch.push(home);
+		const home = scratchHome("devhub-restart-");
 		const directory = agentStateDirectory(
 			home,
 			"0123456789ab",
@@ -202,10 +158,7 @@ describe("Restart session through a real host", () => {
 			command: "/bin/sh",
 			args: [FAKE_AGENT],
 		} as const;
-		const command = hostSessionCommand(
-			directory,
-			guiAgentCli(profile, { env: {} }),
-		);
+		const command = hostedCli(directory, profile);
 		spawnHostGroup(command.file, command.args, {
 			env: {
 				...process.env,
@@ -237,9 +190,7 @@ describe("Restart session through a real host", () => {
 		await conversation.stop();
 	}, 30_000);
 	it("starts the CLI under the next account's CLAUDE_CONFIG_DIR when the account moves: in a host of its own, the in-place restart keeping the old one", async () => {
-		mkdirSync(SCRATCH_ROOT, { recursive: true });
-		const home = mkdtempSync(join(SCRATCH_ROOT, "devhub-restart-"));
-		scratch.push(home);
+		const home = scratchHome("devhub-restart-");
 		const directory = agentStateDirectory(
 			home,
 			"0123456789ab",

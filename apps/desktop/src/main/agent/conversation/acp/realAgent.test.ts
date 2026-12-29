@@ -9,7 +9,7 @@
 import { recordedLines, type RecordedLine } from "../recorded.testKit.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { AcpAdapter } from "./adapter.js";
+import { acpAdapter } from "./adapter.testKit.js";
 
 function capture(name: string): readonly RecordedLine[] {
 	return recordedLines(
@@ -19,12 +19,7 @@ function capture(name: string): readonly RecordedLine[] {
 
 describe("Gemini CLI over ACP, signed out", () => {
 	it("is greeted and asked for a session exactly as captured, and stops not signed in, naming its sign-in methods", () => {
-		const target = new AcpAdapter({
-			clientVersion: "0.1.0",
-			cwd: "/home/user/project",
-			resumeSessionId: undefined,
-			kind: "acp",
-		});
+		const target = acpAdapter("acp");
 		const queued = [...target.opening()];
 		for (const crossed of capture("gemini-cli-signed-out.capture.ndjson")) {
 			if (crossed.side === "sent") {

@@ -9,9 +9,13 @@
 import { sameJson } from "./jsonValue.js";
 import { refuse } from "./escalationChecks.js";
 import { taskMark } from "./orchestrationIds.js";
-import { shortId } from "./idNames.js";
+import { onlyNamed, shortId } from "./idNames.js";
 import { folderKey } from "./location.js";
-import { type MachineId, THIS_MACHINE } from "./machineId.js";
+import {
+  type MachineFolder,
+  type MachineId,
+  THIS_MACHINE,
+} from "./machineId.js";
 import type { AgentPresentation } from "./agentProfile.js";
 import type { Agent } from "./agent.js";
 import type { SessionId, AgentId, AgentProfileId } from "./ids.js";
@@ -150,6 +154,38 @@ export function agentOfTask<R extends { readonly agentId: AgentId }>(
   return task.agents.find((one) => one.agentId === agentId);
 }
 
+/**
+ * Each id an agent of `tasks` went by before (`ranAs`), and the one it goes by
+ * now. An id that an agent goes by now is that agent's alone.
+ */
+export function earlierIds(
+  tasks: readonly Pick<Task, "agents">[],
+): ReadonlyMap<AgentId, AgentId> {
+  const ids = new Map<AgentId, AgentId>();
+  const agents = tasks.flatMap((one) => one.agents);
+  for (const { agentId, ranAs = [] } of agents)
+    for (const id of ranAs) ids.set(id, agentId);
+  if (ids.size > 0) for (const { agentId } of agents) ids.delete(agentId);
+  return ids;
+}
+
+/**
+ * The id that the agent `typed` named before a resume gave it another goes by
+ * now, `typed` one of its earlier ids or the first characters of one
+ * (`onlyNamed`): asked where `typed` names nobody by an id of now.
+ */
+export function agentNow(
+  tasks: readonly Pick<Task, "agents">[],
+  typed: string,
+): AgentId | undefined {
+  return onlyNamed([...earlierIds(tasks)], typed, ([was]) => was)?.[1];
+}
+
+/** Whether the agent `agentId` is `task`'s member. */
+export function isMember(task: Task, agentId: AgentId): boolean {
+  return agentId === task.member;
+}
+
 /** The CLI session `agent resume` goes on with: the last its record names. */
 export function lastSession<S extends string>(record: {
   readonly sessions: readonly S[];
@@ -192,6 +228,13 @@ export function bindAgent(
   };
 }
 
+/** When a task's Agent asks a child agent, since the task holds no second one. */
+export const WANTS_MORE_HANDS =
+  "別の目や手 (レビュー、調査、並行の作業) が要るなら";
+
+/** The rule of a task's Agents, as each refusal and guide says it. */
+export const ONE_AGENT_PER_TASK = "1 つのタスクのエージェントは 1 体";
+
 /**
  * Why `agentId` (none: an agent not started yet) cannot be `task`'s member
  * now: it has one, and that one is open. A task has one Agent; what another
@@ -211,7 +254,7 @@ export function memberInTheWay(
   )
     return undefined;
   const id = shortId(member.agentId);
-  return `${taskMark(task.id)} にはもうエージェントがいます (${member.name}、${id})。1 つのタスクのエージェントは 1 体です。続きや追加の作業は agent send ${id} --text "…" で頼み、別の目や手 (レビュー、調査、並行の作業) が要るなら、子エージェント (agent child) に頼むようそのエージェントに伝えてください。別のエージェントに替えるときだけ、先に agent stop ${id} で止めます`;
+  return `${taskMark(task.id)} にはもうエージェントがいます (${member.name}、${id})。${ONE_AGENT_PER_TASK}です。続きや追加の作業は agent send ${id} --text "…" で頼み、${WANTS_MORE_HANDS}、子エージェント (agent child) に頼むようそのエージェントに伝えてください。別のエージェントに替えるときだけ、先に agent stop ${id} で止めます`;
 }
 
 /**
@@ -297,15 +340,14 @@ export function machineRanOn(agent: Pick<TaskAgent, "machine">): MachineId {
   return agent.machine ?? THIS_MACHINE;
 }
 
-/** Whether `agent` ran in the Workspace on `folder` of `machine`. */
+/** Whether `agent` ran in that folder. */
 export function ranIn(
   agent: TaskAgent,
-  machine: MachineId,
-  folder: string,
+  { machine, root }: MachineFolder,
 ): boolean {
   return (
     agent.folder !== undefined &&
-    folderKey(machineRanOn(agent), agent.folder) === folderKey(machine, folder)
+    folderKey(machineRanOn(agent), agent.folder) === folderKey(machine, root)
   );
 }
 
@@ -365,7 +407,7 @@ export function withDirectTalk(
 
 /** The entry of `agentId`, with a turn of its work started or ended at `now`. */
 export function markWorked(task: Task, agentId: AgentId, now: number): Task {
-  if (!task.agents.some((one) => one.agentId === agentId)) return task;
+  if (agentOfTask(task, agentId) === undefined) return task;
   return {
     ...task,
     agents: task.agents.map((one) =>
@@ -379,7 +421,7 @@ export function markWorked(task: Task, agentId: AgentId, now: number): Task {
  * another chosen for the leader: `start_member` asks it).
  */
 export function unbindAgent(task: Task, agentId: AgentId, now: number): Task {
-  if (!task.agents.some((one) => one.agentId === agentId))
+  if (agentOfTask(task, agentId) === undefined)
     refuse(
       `エージェント ${agentId} は ${taskMark(task.id)} に付いていません。`,
     );
@@ -458,7 +500,7 @@ export function withFolderGone(
   const agents = task.agents.map((entry) => {
     if (
       entry.agentId !== agentId ||
-      !ranIn(entry, machineRanOn(entry), folder) ||
+      !ranIn(entry, { machine: machineRanOn(entry), root: folder }) ||
       sameJson(entry.folderGone, gone)
     )
       return entry;

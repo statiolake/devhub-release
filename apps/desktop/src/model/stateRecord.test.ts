@@ -27,6 +27,7 @@ import {
   populatedModel,
   stateFromSnapshot,
 } from "./state.testKit.js";
+import { wrong } from "./fake.testKit.js";
 
 describe("validation", () => {
   it("rejects two workspaces on the same canonical path", () => {
@@ -337,7 +338,7 @@ describe("decoding the state file", () => {
       screen.mended?.mends
         .filter((one) => one.how === "out")
         .map((one) => one.what),
-    ).toEqual(["最近閉じたもの"]);
+    ).toEqual(["最近閉じた項目"]);
     expect(screen.setAside).toEqual([screen.mended?.file]);
   });
 
@@ -412,61 +413,59 @@ describe("what validation checks and hydration may then assume", () => {
       "an agent whose profile kind is not one",
       "workspaces[0].agents[0].profile_kind",
       (state) => {
-        state.workspaces[0].agents[0].profile_kind = "banana" as never;
+        state.workspaces[0].agents[0].profile_kind = wrong("banana");
       },
     ],
     [
       "an agent owed a look for a reason that is not one",
       "workspaces[0].agents[0].unread",
       (state) => {
-        state.workspaces[0].agents[0].unread = "banana" as never;
+        state.workspaces[0].agents[0].unread = wrong("banana");
       },
     ],
     [
       "a workspace with no lifecycle",
       "workspaces[0].lifecycle",
       (state) => {
-        delete (state.workspaces[0] as unknown as Record<string, unknown>)[
-          "lifecycle"
-        ];
+        Reflect.deleteProperty(state.workspaces[0], "lifecycle");
       },
     ],
     [
       "a workspace unavailable for a reason that is not one",
       "workspaces[0].lifecycle.reason",
       (state) => {
-        state.workspaces[0].lifecycle = {
+        state.workspaces[0].lifecycle = wrong({
           kind: "unavailable",
           reason: "banana",
-        } as never;
+        });
       },
     ],
     [
       "a workspace on a kind of place there is none of",
       "workspaces[0].location.kind",
       (state) => {
-        state.workspaces[0].location = { kind: "banana" } as never;
+        state.workspaces[0].location = wrong({ kind: "banana" });
       },
     ],
     [
       "a sidebar width written as a string",
       "sidebar.width",
       (state) => {
-        state.sidebar.width = "300" as never;
+        state.sidebar.width = wrong("300");
       },
     ],
     [
       "a sidebar collapse that is not a yes or a no",
       "sidebar.collapsed",
       (state) => {
-        state.sidebar.collapsed = "yes" as never;
+        state.sidebar.collapsed = wrong("yes");
       },
     ],
     [
       "a selection of a kind there is none of",
       "navigation.context.kind",
       (state) => {
-        state.navigation.context = { kind: "banana" } as never;
+        state.navigation.context = wrong({ kind: "banana" });
       },
     ],
   ];
@@ -505,7 +504,7 @@ describe("what validation checks and hydration may then assume", () => {
     for (const path of paths) {
       const state = JSON.parse(JSON.stringify(good)) as PersistedAppState;
       const steps = path.split(".");
-      let node = state as unknown as Record<string, unknown>;
+      let node: Record<string, unknown> = { ...state };
       for (const step of steps.slice(0, -1)) {
         node = node[step] as Record<string, unknown>;
       }
@@ -534,7 +533,7 @@ describe("what validation checks and hydration may then assume", () => {
     await store.saveState(emptied(good));
     await store.saveState(good);
     const document = JSON.parse(JSON.stringify(good)) as PersistedAppState;
-    document.sidebar.width = "wide" as never;
+    document.sidebar.width = wrong("wide");
     await writeFile(path, JSON.stringify(document), { mode: 0o600 });
 
     const next = new JsonStateStore(path);

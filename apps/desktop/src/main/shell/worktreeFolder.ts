@@ -1,22 +1,7 @@
 /**
- * What a folder says about itself, before git is asked anything.
+ * Whether a folder is a linked worktree, read off the folder itself.
  *
- * Two facts live here, and they are here together because they are the same
- * kind of fact: read off the filesystem, about one path, with no repository
- * poll behind them.
- *
- * **Is it there.** A probe failing is not one answer. `ENOENT` and `ENOTDIR`
- * mean the folder is not there, which for a close is the state it was trying
- * to reach. Every *other* errno — `EACCES` on a parent whose permissions
- * changed, `EIO` on a failing disk, a dead network mount — means DevHub could
- * not find out, and a close that reads "could not find out" as "already gone"
- * deletes git's record of a worktree whose folder is still sitting there with
- * work in it, and reports success. So not-there is one answer and could-not-
- * look is a failure, and the errno and the path travel with it. That split is
- * the runtime's now (`Runtime.stat` answers `"absent"` or throws), which is
- * what lets the same rule hold for a folder on another machine.
- *
- * **Is it a worktree.** git's own list is not the authority, because the case
+ * git's own list is not the authority, because the case
  * that matters is exactly the case where git's list is wrong: `git worktree
  * remove` can delete the administrative record and then fail to delete the
  * folder, after which git no longer lists a worktree and the folder is still
@@ -26,7 +11,6 @@
  * DevHub reads.
  */
 
-import type { RootUnreadable } from "../../model/close.js";
 import { readText } from "../runtime/wholeText.js";
 import { join, resolve } from "node:path";
 import {
@@ -35,60 +19,20 @@ import {
 	type ResourceInspection,
 } from "../../model/closeInspection.js";
 import { looseBeyondTold } from "../../model/looseCommits.js";
-import { readableShellWord } from "../../model/shellQuote.js";
-import { RuntimeFileError, type Runtime } from "../runtime/runtime.js";
-import { commitsOnNoBranch } from "./gitReadings.js";
+import type { Runtime } from "../runtime/runtime.js";
+import { folderIsDirectory, unreadable } from "./folderThere.js";
+import { branchCommand, commitsOnNoBranch } from "./gitReadings.js";
 import {
-	pruneWorktrees,
+	forgetWorktree,
+	lockWorktree,
 	unlockWorktree,
 	removeWorktree,
 } from "./gitCheckouts.js";
-import { workspaceFailure, plainReason } from "../../model/failure.js";
-import { type GitCommand } from "./git.js";
-import { failureReason } from "../failureReason.js";
+import { workspaceFailure } from "../../model/failure.js";
+import { type GitCommand, type GitIn, gitIn } from "./git.js";
 import { gitdirLink } from "../../model/gitdirLink.js";
+import { commonDirOf, mainCheckout } from "../../model/worktrees.js";
 import { MAX_MARKER_BYTES } from "../runtime/gitDirectory.js";
-
-/** The segment that makes a `gitdir:` an *administrative record for a linked worktree*. */
-const WORKTREES_SEGMENT = "/.git/worktrees/";
-
-/**
- * The errno in plain words, and as itself beside them, so a failure says what
- * the system did rather than invent.
- *
- * The runtime has already made the distinction this file is built on: not-there
- * is an answer (`"absent"`), and could-not-look is a `RuntimeFileError` with
- * the errno on it. Anything else that reaches here is not about the path.
- */
-export function unreadable(path: string, error: unknown): Error {
-	if (error instanceof RuntimeFileError) {
-		return workspaceFailure(
-			`${path} を読み込めませんでした（${plainReason(error.code)}）。`,
-			error.code,
-		);
-	}
-	return workspaceFailure(
-		`${path} を読み込めませんでした（${failureReason(error, `${path} was not looked at`)}）。`,
-	);
-}
-
-/**
- * Whether a workbench could be opened in `folder`: it exists, and is a folder.
- *
- * `false` means *not there*. Anything else throws, because the caller's next
- * move for "it is gone" is destructive or tells the person their folder has
- * vanished, and neither is the right answer to a permission bit.
- */
-export async function folderIsDirectory(
-	runtime: Runtime,
-	folder: string,
-): Promise<boolean> {
-	try {
-		return (await runtime.stat(folder)) === "directory";
-	} catch (error: unknown) {
-		throw unreadable(folder, error);
-	}
-}
 
 /** A folder that is a linked worktree, and the repository it belongs to. */
 export interface WorktreeFolder {
@@ -131,14 +75,11 @@ export async function readWorktreeFolder(
 	const named = gitdirLink(contents);
 	if (named === undefined) return undefined;
 	const gitdir = resolve(folder, named);
-	const cut = gitdir.indexOf(WORKTREES_SEGMENT);
-	if (cut <= 0) return undefined;
-	return { root: folder, mainWorktree: gitdir.slice(0, cut), gitdir };
-}
-
-/** The command that gives the commits no branch has in `root` one. */
-export function branchCommand(root: string): string {
-	return `git -C ${readableShellWord(root)} branch <ブランチ名>`;
+	const common = commonDirOf(gitdir);
+	const mainWorktree = common === undefined ? undefined : mainCheckout(common);
+	return mainWorktree === undefined
+		? undefined
+		: { root: folder, mainWorktree, gitdir };
 }
 
 /** Why worktree `root` is not removed, and what to do first. */
@@ -162,14 +103,9 @@ export async function isRecorded(
 }
 
 /** How many commits no branch has go with worktree `root`, read from git now. */
-export async function looseCommitsIn(
-	command: GitCommand,
-	root: string,
-): Promise<number> {
-	const folder = await readWorktreeFolder(command.runtime, root);
-	return (await isRecorded(command, folder))
-		? commitsOnNoBranch(command, root)
-		: 0;
+export async function looseCommitsIn(git: GitIn): Promise<number> {
+	const folder = await readWorktreeFolder(git.runtime, git.folder);
+	return (await isRecorded(git, folder)) ? commitsOnNoBranch(git) : 0;
 }
 
 /**
@@ -180,13 +116,13 @@ export async function looseCommitsIn(
  * read, they are not read again to refuse.
  */
 export async function refuseUntoldCommits(
-	command: GitCommand,
-	root: string,
+	git: GitIn,
 	told: ResourceInspection,
 ): Promise<void> {
 	if (told.kind === "unknown") return;
-	const commits = looseBeyondTold(await looseCommitsIn(command, root), told);
-	if (commits > 0) throw workspaceFailure(looseCommitsKeepIt(root, commits));
+	const commits = looseBeyondTold(await looseCommitsIn(git), told);
+	if (commits > 0)
+		throw workspaceFailure(looseCommitsKeepIt(git.folder, commits));
 }
 
 /**
@@ -206,32 +142,6 @@ export function isWorktreeOf(
 }
 
 /**
- * Why a workbench cannot be opened in `folder`, or `undefined` if it can.
- *
- * The same errno rule as `folderIsDirectory`, answering in the vocabulary the
- * workspace's `unavailable` state uses, because the caller's job is to put the
- * reason into the model rather than to fail. `root_missing` offers Locate…;
- * `root_inaccessible` does not, because the folder is exactly where it was.
- */
-export async function folderUnreadableReason(
-	runtime: Runtime,
-	folder: string,
-): Promise<RootUnreadable | undefined> {
-	try {
-		return (await runtime.stat(folder)) === "directory"
-			? undefined
-			: "root_missing";
-	} catch {
-		// Not a swallow: every failure the runtime raises for a path is
-		// "DevHub could not look", and that is one of the two answers this
-		// function exists to give. Which errno it was does not change the
-		// offer — `root_inaccessible` deliberately does not offer Locate…,
-		// because the folder is exactly where it was.
-		return "root_inaccessible";
-	}
-}
-
-/**
  * Get rid of a worktree folder and git's record of it, in that order of care.
  *
  * The whole disposal, in one place, because its three cases are one rule and
@@ -240,7 +150,7 @@ export async function folderUnreadableReason(
  *   - **The folder is gone.** The state this was trying to reach. There is
  *     nothing to remove and everything still to tidy, because git keeps a
  *     record per worktree and leaving it behind is what makes the *next*
- *     `worktree add` on that path refuse. So: prune.
+ *     `worktree add` on that path refuse. So: forget it.
  *   - **The folder is there.** `git worktree remove`, forcing only if the
  *     person was asked about what would be destroyed. git is the authority on
  *     whether there is work in it; DevHub's idea of "clean" is a poll up to a
@@ -248,7 +158,7 @@ export async function folderUnreadableReason(
  *   - **git removed its record and then failed.** Now nothing in `git worktree
  *     list` remembers this folder was a worktree, so no retry would ever touch
  *     it and it stays for ever. The folder still says what it is, so DevHub
- *     finishes what git started — prune the record, delete the folder — but
+ *     finishes what git started — delete the folder — but
  *     only for a folder whose `.git` file names *this* repository, and only
  *     because the answer was to delete: the forced one, where the record was
  *     gone before, since nothing can say then what is left in the folder.
@@ -257,12 +167,14 @@ export async function folderUnreadableReason(
  * `refuseUntoldCommits`): everybody else is told that branches and their
  * commits stay, and a name for them is one command.
  *
+ * One that stays is locked as it was: what the lock is for, and who it says the
+ * worktree was made for, hold as before.
+ *
  * A folder that cannot be *read* is none of these. It throws, with the errno,
  * so the close stops at this step and says so.
  */
 export async function disposeWorktreeFolder(
-	command: GitCommand,
-	mainWorktree: string,
+	git: GitIn,
 	root: string,
 	force: boolean,
 	told: ResourceInspection = CLEAN,
@@ -270,17 +182,18 @@ export async function disposeWorktreeFolder(
 	// Read first, and from the folder: this is the claim that survives a
 	// half-finished `git worktree remove`, and it is the only thing that
 	// authorises the fallback to delete anything.
-	const folder = await readWorktreeFolder(command.runtime, root);
-	const recorded = await isRecorded(command, folder);
-	await refuseUntoldCommits(command, root, told);
-	// DevHub locks the worktrees it creates; a lock stops both remove and prune.
-	await unlockWorktree(command, mainWorktree, root);
-	if (!(await folderIsDirectory(command.runtime, root))) {
-		await pruneWorktrees(command, mainWorktree);
+	const folder = await readWorktreeFolder(git.runtime, root);
+	const recorded = await isRecorded(git, folder);
+	await refuseUntoldCommits(gitIn(git, root), told);
+	const there = await folderIsDirectory(git.runtime, root);
+	// DevHub locks the worktrees it creates; a lock stops the removing.
+	const lock = await unlockWorktree(git, root);
+	if (!there) {
+		await forgetWorktree(git, root);
 		return;
 	}
 	try {
-		await removeWorktree(command, mainWorktree, root, force);
+		await removeWorktree(git, root, force);
 		return;
 	} catch (error: unknown) {
 		// Only one refusal is DevHub's to overrule, and it is the one that is
@@ -288,15 +201,16 @@ export async function disposeWorktreeFolder(
 		// refusal — "contains modified or untracked files" above all — is git
 		// standing between somebody and work they cannot get back, and taking
 		// the folder anyway would make `--force` mean nothing.
-		if (!isWorktreeOf(folder, mainWorktree)) throw error;
-		if (await folderIsDirectory(command.runtime, folder.gitdir)) throw error;
+		if (!isWorktreeOf(folder, git.folder) || (await isRecorded(git, folder))) {
+			if (lock !== undefined) await lockWorktree(git, root, lock);
+			throw error;
+		}
 		// The record this call began with: git had read the folder as clean
 		// before it took that. One gone before it says nothing of what is left.
 		if (!recorded && !force)
 			throw workspaceFailure(
 				`${root} は ${UNRECORDED}ため、削除しませんでした。中を確かめて、要らなければフォルダを手で削除してください。`,
 			);
-		await pruneWorktrees(command, mainWorktree);
-		await command.runtime.removeTree(root);
+		await git.runtime.removeTree(root);
 	}
 }

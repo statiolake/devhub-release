@@ -19,7 +19,7 @@
  *
  * The handshake is a chain: `initialize`, then (once it is answered)
  * `initialized` and `account/read`, then `thread/start` or `thread/resume`,
- * then `model/list`. `opening()` returns only the first link; each later one
+ * then `model/list` and `skills/list`. `opening()` returns only the first link; each later one
  * is a `reply` to the answer before it, and is returned only while nothing fed
  * to `sent` says it was already made. So a replay does not repeat a step, and
  * a DevHub that died between two steps finishes the handshake when it comes
@@ -77,11 +77,7 @@ import { AsideThreads } from "./asideThreads.js";
 import { Refusal } from "../../../../model/refusal.js";
 import { CodexSession, type TurnStart } from "./session.js";
 import { unservedError } from "../unserved.js";
-import {
-	CodexSentMessages,
-	USER_MESSAGE_ID,
-	inputText,
-} from "./sentMessages.js";
+import { CodexSentMessages, inputText, readMessageId } from "./sentMessages.js";
 import {
 	commandCard,
 	elicitationCard,
@@ -172,7 +168,6 @@ import {
 	type McpRequest,
 	type ProtocolAdapter,
 	type RewindPlan,
-	placeKind,
 } from "../protocolAdapter.js";
 import { OpenRequests } from "../openRequests.js";
 import { McpReport } from "../mcpReport.js";
@@ -183,20 +178,20 @@ import type { GoalRequest } from "../../../../model/goal.js";
 import {
 	entryId,
 	requestId,
-	type AnswerEntry,
 	type EntryId,
 	type SentImage,
 	type McpState,
 	type RequestAnswer,
 	type RequestId,
-	type SentOrigin,
+	type MessageWords,
 	type SessionAsk,
 	type SessionFacts,
 	type SettingName,
 	type Transcript,
 	isUp,
-	sentOrigin,
 	userOrigin,
+	MCP_LIST,
+	MCP_RECONNECT,
 } from "../../../../model/conversation.js";
 import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
 import type { SessionId } from "../../../../model/ids.js";
@@ -285,7 +280,7 @@ interface OpenRequest {
 	/** The thread whose turn asked: the request ends with that turn. */
 	readonly thread: string;
 	/** For questions: the person's answer, as the reply DevHub wrote says it. */
-	readonly answered: ((result: JsonValue) => AnswerEntry) | undefined;
+	readonly answered: CodexRequestCard["answered"];
 }
 
 /**
@@ -345,6 +340,13 @@ interface ServerScope {
 	/** The turn of the conversation's thread asked to stop, unless app-server refused. */
 	stopping: string | undefined;
 	runningTurn: string | undefined;
+	/**
+	 * The automatic approval reviews under way, by thread: started, not yet
+	 * completed. Codex sends a review's own `guardianWarning` between the two,
+	 * so a warning on a thread with a review under way is that review's, which
+	 * its completion draws.
+	 */
+	readonly reviewing: Map<string, Set<string>>;
 	/** Its account is a ChatGPT plan's (`AccountReading.onPlan`), or it has not said. */
 	onPlan: boolean;
 }
@@ -362,6 +364,7 @@ function newServerScope(writer: TranscriptWriter): ServerScope {
 		interrupts: new Map(),
 		stopping: undefined,
 		runningTurn: undefined,
+		reviewing: new Map(),
 		onPlan: true,
 	};
 }
@@ -404,7 +407,7 @@ export class CodexAdapter implements ProtocolAdapter {
 	 * the new server opens instead if it refuses the other.
 	 */
 	private resuming:
-		| { readonly to: string; readonly from: SessionId | undefined }
+		| { readonly to: SessionId; readonly from: SessionId | undefined }
 		| undefined;
 
 	// What DevHub said (from `sent`), and the counters `encode` draws ids from.
@@ -425,7 +428,6 @@ export class CodexAdapter implements ProtocolAdapter {
 	private historyMode: ThreadFacts["historyMode"] | undefined;
 	/** The main thread's turns, each by the first message the person sent in it. */
 	private readonly turnMessages = new Map<string, EntryId>();
-	/** The reset of the limit the main thread's last turn stopped at, which Codex may say only after the turn. */
 	/** The servers the last full `mcpServerStatus/list` named; the pages of one still listing are `mcpListing`. */
 	private readonly mcp = new McpReport(codexMcpServer);
 	private readonly session = new CodexSession(this.writer, () =>
@@ -445,13 +447,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		(key, text) => this.readPast(key, text, undefined),
 	);
 	private noticeCount = 0;
-	/**
-	 * The automatic approval reviews under way, by thread: started, not yet
-	 * completed. Codex sends a review's own `guardianWarning` between the two,
-	 * so a warning on a thread with a review under way is that review's, which
-	 * its completion draws.
-	 */
-	private readonly reviewing = new Map<string, Set<string>>();
 	/** What the thread had used when the turn running began. */
 	private usedAtTurnStart: Usage | undefined;
 
@@ -484,7 +479,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		return this.writer.lines(() => {
 			switch (command.kind) {
 				case "send":
-					return this.send(command.text, command.images, command.origin);
+					return this.send(command);
 				case "instruct":
 					return this.instruct(command.subagent, command.text);
 				case "interrupt":
@@ -752,7 +747,7 @@ export class CodexAdapter implements ProtocolAdapter {
 	private get reader(): Reader {
 		return new Reader(this.version, (path, detail) =>
 			this.writer.noticeOnce(
-				`drift/${placeKind(path)}`,
+				`drift/${path.kind()}`,
 				"info",
 				NOTICE_WORDS.unread(AGENT),
 				`${this.codexName} sent something DevHub does not know at \`${path}\` (expected ${detail}); DevHub read past it.`,
@@ -925,7 +920,7 @@ export class CodexAdapter implements ProtocolAdapter {
 						method,
 						message.id,
 						0,
-						`an answer DevHub cannot read (${error.message})`,
+						error.asRefusal,
 						null,
 					);
 				}
@@ -944,26 +939,19 @@ export class CodexAdapter implements ProtocolAdapter {
 				);
 			}
 			case "notification": {
-				if (this.asides.notified(message.method, message.params)) {
-					if (message.method === "thread/tokenUsage/updated")
-						this.requestUsed(tokenUsage(this.reader, message.params));
-					return;
-				}
 				const route = Object.hasOwn(this.notifications, message.method)
 					? this.notifications[message.method as NotificationMethod]
 					: undefined;
 				// A notification is Codex's word about the conversation, whose
 				// content arrives as items; one DevHub does not know is said quietly,
 				// once per method, so a new one Codex sends often is not a flood.
-				if (route === undefined) {
-					return this.writer.undrawn(
-						message.method,
-						JSON.parse(line) as JsonValue,
-					);
-				}
-				if (typeof route !== "function") return;
 				try {
-					route(message.params);
+					if (this.asides.notified(message.method, message.params)) {
+						if (message.method === "thread/tokenUsage/updated")
+							this.requestUsed(tokenUsage(this.reader, message.params));
+					} else if (route === undefined)
+						this.writer.undrawn(message.method, JSON.parse(line) as JsonValue);
+					else if (typeof route === "function") route(message.params);
 				} catch (error) {
 					if (!(error instanceof ProtocolMismatch)) throw error;
 					this.readPast(
@@ -1045,6 +1033,11 @@ export class CodexAdapter implements ProtocolAdapter {
 	/** A request of the server's, named apart from a request of an earlier server's with the same id. */
 	private serverKey(rpcId: RpcId): string {
 		return `${this.starts}/${rpcKey(rpcId)}`;
+	}
+
+	/** What the person is shown a request of the server's as. */
+	private requestOf(rpcId: RpcId): RequestId {
+		return requestId(`codex/${this.serverKey(rpcId)}`);
 	}
 
 	/**
@@ -1239,16 +1232,13 @@ export class CodexAdapter implements ProtocolAdapter {
 				);
 			// Said in the MCP panel, where the request was made.
 			case "mcpServerStatus/list":
-				this.mcp.refused(
-					"list",
-					`MCP サーバーの一覧に失敗しました: ${message}`,
-				);
+				this.mcp.refused("list", `${MCP_LIST}に失敗しました: ${message}`);
 				return this.endMcpListing();
 			case "config/mcpServer/reload":
 				this.server.reloads.delete(rpcKey(id!));
 				this.mcp.refused(
 					"change",
-					`MCP サーバーの再接続に失敗しました: ${message}`,
+					`MCP サーバーの${MCP_RECONNECT}に失敗しました: ${message}`,
 				);
 				return;
 			case "thread/revert":
@@ -1439,8 +1429,8 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	private sessionFacts(): SessionFacts {
 		return this.session.facts({
-			version: this.version,
-			id: this.mainThread,
+			agentVersion: this.version,
+			sessionId: this.mainThread,
 			canRewind: this.historyMode === "paginated",
 		});
 	}
@@ -1459,9 +1449,9 @@ export class CodexAdapter implements ProtocolAdapter {
 	 */
 	private onReviewCompleted(params: unknown): void {
 		const review = reviewCompleted(this.reader, params);
-		const under = this.reviewing.get(review.threadId);
+		const under = this.server.reviewing.get(review.threadId);
 		under?.delete(review.reviewId);
-		if (under?.size === 0) this.reviewing.delete(review.threadId);
+		if (under?.size === 0) this.server.reviewing.delete(review.threadId);
 		const said = review.rationale ?? "";
 		const [level, words] =
 			review.status === "approved"
@@ -1655,8 +1645,7 @@ export class CodexAdapter implements ProtocolAdapter {
 	): void {
 		const id = itemEntryId(threadId, item.id);
 		const parent = this.children.parentOf(threadId)!;
-		const match = USER_MESSAGE_ID.exec(item.clientId ?? "");
-		const name = match === null ? item.clientId : match[0];
+		const name = item.clientId;
 		// The message DevHub wrote that this is, while it is sending —
 		// or, drawn again (a thread read back), as it was drawn.
 		const fresh = this.sends.isSending(threadId, name);
@@ -1675,7 +1664,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				// DevHub's own id says whom it sent the message for. Without
 				// one, a subagent's message is its parent Agent's.
 				origin: userOrigin(
-					match === null ? undefined : sentOrigin(match[1]),
+					readMessageId(name)?.origin,
 					past && threadId === this.mainThread,
 				),
 				rewindable:
@@ -1758,7 +1747,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				: this.writer.tool(itemEntryId(threadId, itemId))?.id;
 		this.server.open.asked(
 			{
-				id: requestId(`codex/${this.serverKey(rpcId)}`),
+				id: this.requestOf(rpcId),
 				entry: about,
 				subject,
 				choices,
@@ -1792,7 +1781,7 @@ export class CodexAdapter implements ProtocolAdapter {
 	private onResolved(params: unknown): void {
 		const { requestId: rpcId } = requestResolved(this.reader, params);
 		// None is open for one DevHub declined with an error.
-		this.server.open.close(requestId(`codex/${this.serverKey(rpcId)}`));
+		this.server.open.close(this.requestOf(rpcId));
 	}
 
 	// -------------------------------------------------------------------------
@@ -1818,18 +1807,14 @@ export class CodexAdapter implements ProtocolAdapter {
 		];
 	}
 
-	private send(
-		text: string,
-		images: readonly SentImage[],
-		origin: SentOrigin,
-	): void {
+	private send(words: MessageWords): void {
 		const { state } = this.writer.current;
 		if (state.phase !== "ready" || this.mainThread === undefined) {
 			throw new Error(
 				`cannot send to a Codex conversation that is ${state.phase}`,
 			);
 		}
-		this.say(this.mainThread, this.server.runningTurn, text, images, origin);
+		this.say(this.mainThread, this.server.runningTurn, words);
 	}
 
 	/**
@@ -1840,9 +1825,7 @@ export class CodexAdapter implements ProtocolAdapter {
 	private say(
 		thread: string,
 		running: string | undefined,
-		text: string,
-		images: readonly SentImage[],
-		origin: SentOrigin,
+		{ text, images, origin }: MessageWords,
 	): void {
 		const message = {
 			threadId: thread,
@@ -1870,7 +1853,11 @@ export class CodexAdapter implements ProtocolAdapter {
 		const thread = this.children.startedBy(subagent);
 		if (thread === undefined)
 			throw new Error(`${subagent} started no subagent thread`);
-		this.say(thread, this.children.turnOf(thread), text, [], "person");
+		this.say(thread, this.children.turnOf(thread), {
+			text,
+			images: [],
+			origin: "person",
+		});
 	}
 
 	/**
@@ -2009,8 +1996,8 @@ export class CodexAdapter implements ProtocolAdapter {
 		"item/started": (params) => this.onItemNotification(params, "started"),
 		"item/autoApprovalReview/started": (params) => {
 			const review = reviewStarted(this.reader, params);
-			const under = this.reviewing.get(review.threadId) ?? new Set();
-			this.reviewing.set(review.threadId, under.add(review.reviewId));
+			const under = this.server.reviewing.get(review.threadId) ?? new Set();
+			this.server.reviewing.set(review.threadId, under.add(review.reviewId));
 		},
 		"item/autoApprovalReview/completed": (params) =>
 			this.onReviewCompleted(params),
@@ -2067,12 +2054,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			this.items.reasoning(reasoningSummaryDelta(this.reader, params), false),
 		"item/reasoning/summaryPartAdded": (params) => {
 			const part = summaryPartAdded(this.reader, params);
-			this.items.reasoningBlock(
-				part.threadId,
-				part.itemId,
-				part.summaryIndex,
-				false,
-			);
+			this.items.reasoningBlock(part, part.summaryIndex, false);
 		},
 		"item/reasoning/textDelta": (params) =>
 			this.items.reasoning(reasoningTextDelta(this.reader, params), true),
@@ -2117,7 +2099,8 @@ export class CodexAdapter implements ProtocolAdapter {
 		// turn after denying too many actions in it.
 		guardianWarning: (params) => {
 			const note = warning(this.reader, params);
-			if (note.threadId !== null && this.reviewing.has(note.threadId)) return;
+			if (note.threadId !== null && this.server.reviewing.has(note.threadId))
+				return;
 			this.writer.notice(
 				"warning",
 				NOTICE_WORDS.approvalTurnStopped(AGENT, note.message),
@@ -2195,7 +2178,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				id,
 				threadId,
 				itemId,
-				fileChangeCard(this.items.changesOf(threadId, itemId)),
+				fileChangeCard(this.items.changesOf({ threadId, itemId })),
 			);
 		},
 		"item/tool/requestUserInput": (id, params) => {

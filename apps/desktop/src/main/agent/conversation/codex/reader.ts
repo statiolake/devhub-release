@@ -2,6 +2,7 @@
  * The fields of one message of app-server's, read by the type each has to have.
  */
 
+import { Place } from "../../../../model/place.js";
 import { isOneOf } from "../../../../model/oneOf.js";
 import { type SessionId, isSessionId } from "../../../../model/ids.js";
 import type { JsonValue } from "../../../../model/jsonValue.js";
@@ -13,7 +14,7 @@ import type { RequestId as RpcId } from "./protocol/RequestId.js";
  * Where a reader reports what it read past: the path, and what it expected
  * there and got instead.
  */
-export type Drift = (path: string, detail: string) => void;
+export type Drift = (path: Place, detail: string) => void;
 
 /** Reads fields of one message, failing with that message's path and the CLI's version. */
 export class Reader extends FieldReader {
@@ -26,12 +27,12 @@ export class Reader extends FieldReader {
 		super();
 	}
 
-	fail(path: string, expected: string): never {
+	fail(path: Place, expected: string): never {
 		throw new ProtocolMismatch(path, expected, this.version);
 	}
 
 	/** Reports something read past, at `path`. */
-	drift(path: string, detail: string): void {
+	drift(path: Place, detail: string): void {
 		this.drifted(path, detail);
 	}
 
@@ -42,7 +43,7 @@ export class Reader extends FieldReader {
 	known<const T extends string, F>(
 		o: UnreadFields,
 		key: string,
-		path: string,
+		path: Place,
 		values: readonly T[],
 		fallback: F,
 	): T | F {
@@ -51,7 +52,7 @@ export class Reader extends FieldReader {
 			return value as T;
 		}
 		this.drift(
-			`${path}.${key}`,
+			path.at(key),
 			`one of ${values.join(" | ")}, got ${typeof value === "string" ? JSON.stringify(value) : describe(value)}`,
 		);
 		return fallback;
@@ -74,9 +75,9 @@ export class Reader extends FieldReader {
 		}
 	}
 
-	sessionId(o: UnreadFields, key: string, path: string): SessionId {
+	sessionId(o: UnreadFields, key: string, path: Place): SessionId {
 		const id = this.string(o, key, path);
-		return isSessionId(id) ? id : this.fail(`${path}.${key}`, "a thread's id");
+		return isSessionId(id) ? id : this.fail(path.at(key), "a thread's id");
 	}
 
 	/** Any JSON: what the adapter keeps only to show. */
@@ -85,9 +86,9 @@ export class Reader extends FieldReader {
 		return value === undefined ? null : (value as JsonValue);
 	}
 
-	rpcId(o: UnreadFields, key: string, path: string): RpcId {
+	rpcId(o: UnreadFields, key: string, path: Place): RpcId {
 		const value = o[key];
 		if (typeof value === "string" || typeof value === "number") return value;
-		return this.mismatch(`${path}.${key}`, "a string or number id", value);
+		return this.mismatch(path.at(key), "a string or number id", value);
 	}
 }

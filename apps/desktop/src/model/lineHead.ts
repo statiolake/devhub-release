@@ -11,7 +11,7 @@
  * does that). Pure.
  */
 
-import { vimError } from "./vimErrors.js";
+import { vimError, coded, type EditorError } from "./vimErrors.js";
 import { noSuchCommand } from "./noSuchCommand.js";
 
 /** Where an address counts from. */
@@ -36,19 +36,19 @@ export type AddressBase =
       readonly substitute: boolean;
     };
 
-export interface Address {
+export interface LineAddress {
   readonly base: AddressBase;
   /** The `+N` / `-N` after it, in order (`+` alone is 1, a bare number is `+N`). */
   readonly offsets: readonly number[];
   /** `;` before it: the addresses after count from the one before (`2;+3`). */
   readonly semicolon: boolean;
   /** The pattern right before it, whose line it is searched from (`/pat1//pat2/`). */
-  readonly from?: Address;
+  readonly from?: LineAddress;
 }
 
 /** The range as typed: its addresses, the last two of which are the range. */
 export interface ParsedRange {
-  readonly addresses: readonly Address[];
+  readonly addresses: readonly LineAddress[];
 }
 
 /** Whether a command's name is `:k` with its mark glued on (`:ka`). */
@@ -66,6 +66,36 @@ const MACHINE = /^machine(?=[\s:!.$%'/?\\*,;+\-0-9]|$)/u;
 export function mayDelimit(c: string | undefined): c is string {
   return c !== undefined && !/[A-Za-z0-9\s"|]/u.test(c);
 }
+
+/** What `LineReader` read up to a delimiter, and whether there was one. */
+interface Delimited {
+  readonly text: string;
+  readonly closed: boolean;
+}
+
+/** What `LineReader.pattern` read: what the pattern says, and how it was typed. */
+interface DelimitedPattern extends Delimited {
+  readonly typed: string;
+}
+
+/**
+ * What `\` and the pattern's delimiter say where Neovim reads an operator,
+ * as a pattern here (a JavaScript regular expression, `u`) writes it.
+ */
+const DELIMITER_OPERATORS: Readonly<Record<string, string>> = {
+  "+": "+",
+  "=": "?",
+  "(": "(",
+  ")": ")",
+  "{": "{",
+  "<": "\\b(?=\\w)",
+  ">": "\\b(?<=\\w)",
+};
+
+/** The delimiters a pattern reads as syntax: `\` makes each the character itself. */
+const PATTERN_SYNTAX = /[\^$.*?[\]}/]/u;
+/** The same inside `[…]`. */
+const CLASS_SYNTAX = /[\^$.*+?()[\]{}/-]/u;
 
 /** A line being read, and how far. */
 export class LineReader {
@@ -99,40 +129,71 @@ export class LineReader {
     return this.i > from ? Number(this.s.slice(from, this.i)) : undefined;
   }
 
-  /** What stands before the next `delimiter`, which is read too, and whether there is one before the line's end. */
-  delimited(delimiter: string): {
-    readonly text: string;
-    readonly closed: boolean;
-  } {
-    let out = "";
-    while (this.i < this.s.length && this.s[this.i] !== delimiter) {
-      if (this.s[this.i] === "\\" && this.i + 1 < this.s.length) {
-        // `\/` in `/…/` is the delimiter itself; any other escape stays one
-        if (this.s[this.i + 1] !== delimiter) out += "\\";
-        out += this.s[this.i + 1];
-        this.i += 2;
-        continue;
+  /**
+   * What stands before the next `delimiter`, which is read too, and whether
+   * there is one before the line's end. `\` and the delimiter are the
+   * delimiter itself; any other escape stays one.
+   */
+  delimited(delimiter: string): Delimited {
+    let text = "";
+    for (; this.c !== undefined && this.c !== delimiter; this.i++) {
+      if (this.c === "\\" && this.i + 1 < this.s.length) {
+        this.i++;
+        if (this.c !== delimiter) text += "\\";
       }
-      out += this.s[this.i];
-      this.i++;
+      text += this.c;
     }
-    const closed = this.i < this.s.length;
+    const closed = this.c !== undefined;
     if (closed) this.i++;
-    return { text: out, closed };
+    return { text, closed };
   }
 
-  /** A `/pat/` or `?pat?`'s pattern after its first delimiter (a missing last one is fine at the line's end). */
-  pattern(delimiter: string): string {
-    return this.delimited(delimiter).text;
+  /**
+   * A `/pat/` or `?pat?`'s pattern after its first delimiter (a missing last
+   * one is fine at the line's end). As in Neovim, the delimiter does not end
+   * it inside `[…]`, and `\` and the delimiter mean what they mean in any
+   * of Neovim's patterns: an operator (`+a\+b+`: one `a` or more), else the
+   * character itself (`.a\.b.`).
+   */
+  pattern(delimiter: string): DelimitedPattern {
+    const from = this.i;
+    let text = "";
+    let inClass = false;
+    // A `{` not closed yet: `\}` closes it.
+    let braced = false;
+    for (; this.c !== undefined; this.i++) {
+      if (this.c === delimiter && !inClass) break;
+      let said: string = this.c;
+      if (said === "\\" && this.i + 1 < this.s.length) {
+        this.i++;
+        said = `\\${this.c}`;
+        if (this.c === delimiter) {
+          if (inClass) said = CLASS_SYNTAX.test(delimiter) ? said : delimiter;
+          else if (delimiter === "}" && braced) said = delimiter;
+          else
+            said =
+              DELIMITER_OPERATORS[delimiter] ??
+              (PATTERN_SYNTAX.test(delimiter) ? said : delimiter);
+        }
+      } else if (inClass) inClass = said !== "]";
+      else if (said === "[") inClass = true;
+      if (said === "{") braced = true;
+      else if (said === "}") braced = false;
+      text += said;
+    }
+    const typed = this.s.slice(from, this.i);
+    const closed = this.c !== undefined;
+    if (closed) this.i++;
+    return { text, typed, closed };
   }
 }
 
-/** One address at the reader, or `undefined` when none is there; a string is an error. */
+/** One address at the reader, or `undefined` when none is there, or an error. */
 function readAddress(
   r: LineReader,
   semicolon: boolean,
-  from?: Address,
-): Address | string | undefined {
+  from?: LineAddress,
+): LineAddress | EditorError | undefined {
   let base: AddressBase | undefined;
   const c = r.c;
   if (c !== undefined && DIGIT.test(c)) {
@@ -150,11 +211,15 @@ function readAddress(
     base = { kind: "mark", name };
   } else if (c === "/" || c === "?") {
     r.i++;
-    base = { kind: "pattern", pattern: r.pattern(c), backwards: c === "?" };
+    base = {
+      kind: "pattern",
+      pattern: r.pattern(c).text,
+      backwards: c === "?",
+    };
   } else if (c === "\\") {
     const next = r.s[r.i + 1];
     if (next !== "/" && next !== "?" && next !== "&") {
-      return "E10: \\ の後には / か ? か & を書いてください";
+      return coded("E10", "\\ の後には / か ? か & を書いてください");
     }
     r.i += 2;
     base = {
@@ -185,7 +250,7 @@ function readAddress(
     offsets.push(n);
   }
   if (base === undefined && offsets.length === 0) return undefined;
-  const address: Address = {
+  const address: LineAddress = {
     base: base ?? { kind: "current" },
     offsets,
     semicolon,
@@ -201,14 +266,16 @@ function readAddress(
   return address;
 }
 
-const at = (base: AddressBase, semicolon = false): Address => ({
+const at = (base: AddressBase, semicolon = false): LineAddress => ({
   base,
   offsets: [],
   semicolon,
 });
 
 /** The range at the reader (after blanks and colons), or an error. */
-export function readRange(r: LineReader): ParsedRange | string | undefined {
+export function readRange(
+  r: LineReader,
+): ParsedRange | EditorError | undefined {
   if (r.c === "*") {
     r.i++;
     return {
@@ -218,7 +285,7 @@ export function readRange(r: LineReader): ParsedRange | string | undefined {
       ],
     };
   }
-  const addresses: Address[] = [];
+  const addresses: LineAddress[] = [];
   let semicolon = false;
   for (;;) {
     if (r.c === "%") {
@@ -229,15 +296,15 @@ export function readRange(r: LineReader): ParsedRange | string | undefined {
       );
     } else {
       const next = readAddress(r, semicolon);
-      if (typeof next === "string") return next;
+      if (next !== undefined && "words" in next) return next;
       if (next !== undefined) addresses.push(next);
       // `,5` counts from the current line; `5,` ends there too
-      else if (addresses.length > 0 || startsSeparated(r))
+      else if (addresses.length > 0 || atSeparator(r))
         addresses.push(at({ kind: "current" }, semicolon));
     }
     const end = r.i;
     r.skipBlanks();
-    if (r.c !== "," && r.c !== ";") {
+    if (!atSeparator(r)) {
       r.i = end;
       break;
     }
@@ -248,7 +315,7 @@ export function readRange(r: LineReader): ParsedRange | string | undefined {
   return addresses.length === 0 ? undefined : { addresses };
 }
 
-const startsSeparated = (r: LineReader) => r.c === "," || r.c === ";";
+const atSeparator = (r: LineReader) => r.c === "," || r.c === ";";
 
 /** What a command is named by. */
 export interface NamedCommand {
@@ -289,7 +356,7 @@ export interface LineHead<T> {
   /** The range as typed (`%`, `5,10`). */
   readonly rangeText: string;
   /** Why what stands where a range does is none. */
-  readonly error?: string;
+  readonly error?: EditorError;
   /** Where the name starts, the name as typed (`""` for none), and where it ends. */
   readonly nameStart: number;
   readonly typed: string;
@@ -320,7 +387,7 @@ export function readLineHead<T>(
   }
   const rangeStart = r.i;
   const range = readRange(r);
-  if (typeof range === "string")
+  if (range !== undefined && "words" in range)
     return {
       machine,
       range: undefined,

@@ -7,18 +7,18 @@
  * resolves a value tests neither.
  */
 
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readGitHubLogin, readGitHubToken } from "./ghCli.js";
+import { shellProgram } from "../../model/scratch.testKit.js";
 
 let directory: string;
 
 /** A `gh` on PATH that behaves however this test needs it to. */
-async function fakeGh(script: string): Promise<void> {
-	const path = join(directory, "gh");
-	await writeFile(path, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+function fakeGh(script: string): void {
+	shellProgram(join(directory, "gh"), script);
 }
 
 beforeEach(async () => {
@@ -37,7 +37,7 @@ afterEach(async () => {
  */
 describe("reading the GitHub token", () => {
 	it("is the token when `gh` is holding one", async () => {
-		await fakeGh('echo "gho_example"');
+		fakeGh('echo "gho_example"');
 		const result = await readGitHubToken({ PATH: directory });
 		expect(result).toEqual({ kind: "token", token: "gho_example" });
 	});
@@ -45,13 +45,13 @@ describe("reading the GitHub token", () => {
 	it("is `unauthenticated` when `gh` runs and declines", async () => {
 		// The logged-out case: `gh` is installed and exits non-zero. The fix is
 		// `gh auth login`, and this is the only outcome for which that is true.
-		await fakeGh("exit 1");
+		fakeGh("exit 1");
 		const result = await readGitHubToken({ PATH: directory });
 		expect(result).toEqual({ kind: "unauthenticated" });
 	});
 
 	it("is `unauthenticated` when `gh` succeeds but says nothing", async () => {
-		await fakeGh("exit 0");
+		fakeGh("exit 0");
 		const result = await readGitHubToken({ PATH: directory });
 		expect(result).toEqual({ kind: "unauthenticated" });
 	});
@@ -80,13 +80,23 @@ describe("reading the GitHub token", () => {
  */
 describe("reading who GitHub says this machine is", () => {
 	it("is the login when `gh` answers with one", async () => {
-		await fakeGh('echo "octocat"');
+		fakeGh('echo "octocat"');
 		const result = await readGitHubLogin({ PATH: directory });
 		expect(result).toEqual({ kind: "login", login: "octocat" });
 	});
 
-	it("says to log in when `gh` runs and declines", async () => {
-		await fakeGh("exit 1");
+	it("says what `gh` said of a question GitHub did not answer, which is no sign-in", async () => {
+		fakeGh('echo "error connecting to api.github.com" >&2; exit 1');
+		const result = await readGitHubLogin({ PATH: directory });
+		expect(result).toEqual({
+			kind: "unknown",
+			reason:
+				"gh が GitHub のユーザー名を答えませんでした（error connecting to api.github.com）。",
+		});
+	});
+
+	it("says to log in when `gh` is not signed in", async () => {
+		fakeGh("exit 4");
 		const result = await readGitHubLogin({ PATH: directory });
 		expect(result).toEqual({
 			kind: "unknown",

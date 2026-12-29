@@ -13,6 +13,8 @@
  * rather than being an ordinary change.
  */
 
+import type { PendingChange } from "../model/pendingChange.js";
+import type { ConfigDiagnostic } from "../model/configError.js";
 import type { KeyState } from "../model/apiKey.js";
 import type {
 	ResolvedPrograms,
@@ -23,7 +25,6 @@ import type { ChangedEntry } from "../model/configPermissions.js";
 import type { SocketPreflight } from "../model/socketPreflight.js";
 import type { SettingsChange, SettingsEdit } from "../model/settingsChange.js";
 import type { Config } from "../model/config.js";
-import type { ConfigDiagnostic } from "../model/configError.js";
 import type { AppError, Readout } from "../model/appError.js";
 import { type Bridge, call, family, nothing, push, state } from "./calls.js";
 import {
@@ -46,25 +47,10 @@ import type { WebSignInApi } from "./web.js";
 import type { VoiceSetupApi } from "./voice.js";
 import type { TomlPath } from "../model/tomlPath.js";
 
-export type SettingsRuntimeHealthValueWire =
-	| "starting"
-	| "healthy"
-	| "degraded"
-	| "unavailable"
-	| "failed";
-
-export interface SettingsRuntimeHealthWire {
-	readonly shell: SettingsRuntimeHealthValueWire;
-	readonly git: SettingsRuntimeHealthValueWire;
-	readonly tmux: SettingsRuntimeHealthValueWire;
-	readonly inspectionAvailable: boolean;
-}
-
 export interface SettingsRuntimeWire {
 	readonly resolved: ResolvedPrograms;
 	/** The command of each `[[agent_profiles]]`, looked up on this machine as `resolved` is; by the profile's id. */
 	readonly agentPrograms: Readonly<Record<string, ConfiguredProgram>>;
-	readonly health: SettingsRuntimeHealthWire;
 	/**
 	 * What became of the login-shell environment import, in a sentence.
 	 *
@@ -85,25 +71,21 @@ export type PreviousExit = "clean" | "unclean" | "unknown";
 export interface SettingsDiagnosticsWire {
 	/** This run of DevHub, not a conversation (`SessionId`). */
 	readonly runId: string;
-	readonly logDirectory: string;
 	readonly previousExit: PreviousExit;
 }
-
-/** What is wrong with the file, as the model says it, for the page. */
-export type SettingsDiagnosticWire = ConfigDiagnostic;
 
 export interface SettingsSnapshotWire {
 	readonly config: Config;
 	readonly runtime: SettingsRuntimeWire;
 	readonly diagnostics: SettingsDiagnosticsWire;
 	/** The last external read that did not parse, if the file is broken now. */
-	readonly diagnostic?: SettingsDiagnosticWire;
+	readonly diagnostic?: ConfigDiagnostic;
 	/**
 	 * The entries of the file DevHub runs without, each with its key and why;
 	 * every other entry is in `config`. A change leaves them in the file as they
 	 * are, unless it gives one a value or is a `deleteLeftOut` of it.
 	 */
-	readonly leftOut: readonly SettingsDiagnosticWire[];
+	readonly leftOut: readonly ConfigDiagnostic[];
 	/** The settings files by names DevHub no longer reads, by path (`RETIRED_CONFIG_FILES`). */
 	readonly unreadFiles: readonly string[];
 	/** The permissions that would allow more at their defaults: what each is and what it becomes. */
@@ -118,10 +100,7 @@ export interface SettingsSnapshotWire {
 	readonly pending?: SettingsPendingWire;
 }
 
-export interface SettingsPendingWire {
-	readonly revision: string;
-	readonly lines: readonly string[];
-}
+export type SettingsPendingWire = Omit<PendingChange, "file">;
 
 /** A place in the settings file, as the page was sent it. */
 const place: Take<TomlPath> = listOf(
@@ -150,14 +129,12 @@ const settingsChange = kindsOf<SettingsChange, "kind">("kind", {
 	writeInForce: { path: place },
 });
 
-export type SettingsSnapshot = SettingsSnapshotWire;
-
 /**
  * The settings as they were read. Of two readings, the one with the greater
  * `revision` is the later: an answer and what is told unasked may pass each
  * other.
  */
-export type SettingsRead = Readout<SettingsSnapshot> & {
+export type SettingsRead = Readout<SettingsSnapshotWire> & {
 	readonly revision: number;
 };
 

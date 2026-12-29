@@ -16,14 +16,14 @@ import type { ListingContext } from "../agent/conversation/resume.js";
 import type { RepositoryWorktrees } from "../agent/conversation/sessionReading.js";
 import { repositoryWorktrees } from "./sessionWorktree.js";
 import { removedWorktreesOf } from "../../model/removedWorktrees.js";
-import type { GitCommand } from "./git.js";
+import { gitIn, type GitCommandOn } from "./git.js";
 import type { SessionMetaKeeper } from "./sessionMetaKeeper.js";
 
 export interface SessionListingPorts {
 	/** Where the worktrees removed are kept. */
 	readonly saved: () => Pick<StateBesidesModel, "current">;
 	readonly sessionMeta: () => Pick<SessionMetaKeeper, "known">;
-	readonly gitCommand: (runtime: Runtime) => Promise<GitCommand>;
+	readonly gitCommand: GitCommandOn;
 }
 
 /** What a listing of the sessions of `kind`'s CLI in `root` knows. */
@@ -45,8 +45,7 @@ export function sessionListing(ports: SessionListingPorts): SessionListing {
 		let repository: RepositoryWorktrees | undefined;
 		try {
 			repository = await repositoryWorktrees(
-				await ports.gitCommand(runtime),
-				await runtime.realpath(root),
+				gitIn(await ports.gitCommand(runtime), await runtime.realpath(root)),
 				(clone) =>
 					removedWorktreesOf(
 						ports.saved().current.removed_worktrees,

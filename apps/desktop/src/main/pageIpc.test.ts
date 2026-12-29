@@ -1,3 +1,4 @@
+import { hushed } from "../model/console.testKit.js";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -16,6 +17,8 @@ import { ruleMessage } from "../model/diagnosticReason.js";
 import { RegionGone } from "./shell/regionInstances.js";
 import { APP_ERROR_SUMMARY } from "../model/failureCatalogue.js";
 import { shippedSources } from "../model/sourceImports.testKit.js";
+import { fakeOf } from "../model/fake.testKit.js";
+import type { InvokeListener, PageIpc } from "./pageIpc.js";
 
 vi.mock("./electron.js", () => ({
 	electron: { session: { defaultSession: "default-session" } },
@@ -38,13 +41,13 @@ function event(
 ) {
 	const frame = { url };
 	const other = { url: "devhub-app://shell/index.html" };
-	return {
+	return fakeOf<Electron.IpcMainInvokeEvent>("IpcMainInvokeEvent", {
 		sender: {
 			session: options.session ?? DEFAULT,
 			mainFrame: options.subframe === true ? other : frame,
 		},
 		senderFrame: options.gone === true ? null : frame,
-	} as never;
+	});
 }
 
 describe("who DevHub's IPC answers", () => {
@@ -83,16 +86,13 @@ describe("who DevHub's IPC answers", () => {
 
 describe("the guard every handler is registered through", () => {
 	function fakeIpc() {
-		const handlers = new Map<string, (...args: unknown[]) => unknown>();
+		const handlers = new Map<string, InvokeListener>();
 		const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
 		return {
 			handlers,
 			listeners,
-			ipc: {
-				handle: (
-					channel: string,
-					listener: (...args: unknown[]) => unknown,
-				) => {
+			ipc: fakeOf<PageIpc>("PageIpc", {
+				handle: (channel: string, listener: InvokeListener) => {
 					handlers.set(channel, listener);
 				},
 				on: (channel: string, listener: (...args: unknown[]) => void) => {
@@ -113,7 +113,7 @@ describe("the guard every handler is registered through", () => {
 						(listeners.get(channel) ?? []).filter((one) => one !== listener),
 					);
 				},
-			},
+			}),
 		};
 	}
 	const trusted = (one: { senderFrame: { url: string } | null }) =>
@@ -122,7 +122,7 @@ describe("the guard every handler is registered through", () => {
 	it("answers a page's invoke, and refuses anyone else's before the handler runs", async () => {
 		const fake = fakeIpc();
 		const refused: string[] = [];
-		const guard = guardIpc(fake.ipc as never, trusted as never, (channel) =>
+		const guard = guardIpc(fake.ipc, trusted, (channel) =>
 			refused.push(channel),
 		);
 		const ran: unknown[] = [];
@@ -146,8 +146,8 @@ describe("the guard every handler is registered through", () => {
 		const failed: [string, unknown][] = [];
 		const late: [string, string][] = [];
 		const guard = guardIpc(
-			fake.ipc as never,
-			trusted as never,
+			fake.ipc,
+			trusted,
 			() => undefined,
 			undefined,
 			() => false,
@@ -179,14 +179,12 @@ describe("the guard every handler is registered through", () => {
 	});
 
 	it("leaves a late region's request unanswered, and names any other failure", async () => {
-		const quiet = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
+		hushed("error");
 		const fake = fakeIpc();
 		const late: string[] = [];
 		const guard = guardIpc(
-			fake.ipc as never,
-			trusted as never,
+			fake.ipc,
+			trusted,
 			() => undefined,
 			undefined,
 			() => false,
@@ -209,19 +207,16 @@ describe("the guard every handler is registered through", () => {
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(answered).not.toHaveBeenCalled();
 		expect(late).toEqual(["devhub:pageHost:getPageHost"]);
-		quiet.mockRestore();
 	});
 
 	it("leaves a request that failed once the shutdown let go of the runtimes unanswered, said as the quit's", async () => {
-		const said = vi.spyOn(console, "log").mockImplementation(() => undefined);
-		const quiet = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
+		const said = hushed("log");
+		const quiet = hushed("error");
 		const fake = fakeIpc();
 		let lettingGo = false;
 		const guard = guardIpc(
-			fake.ipc as never,
-			trusted as never,
+			fake.ipc,
+			trusted,
 			() => undefined,
 			undefined,
 			() => false,
@@ -251,22 +246,14 @@ describe("the guard every handler is registered through", () => {
 		expect(said).toHaveBeenCalledWith(
 			"[devhub] quit: the devhub:pane:shown request in flight ended on: tmux could not be started: DevHub is quitting",
 		);
-		said.mockRestore();
 		quiet.mockRestore();
 	});
 
 	it("answers a cancelled request as that, neither rejected (Electron logs it), logged nor told; the phone's way in throws it", async () => {
-		const logged = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
+		const logged = hushed("error");
 		const fake = fakeIpc();
-		const handlers = new Map<string, (...args: never[]) => unknown>();
-		const guard = guardIpc(
-			fake.ipc as never,
-			trusted as never,
-			() => undefined,
-			handlers as never,
-		);
+		const handlers = new Map<string, InvokeListener>();
+		const guard = guardIpc(fake.ipc, trusted, () => undefined, handlers);
 		const told = vi.fn();
 		reportMessageFailures(told);
 		const stopped = cancelledFailure("検索はキャンセルされました。");
@@ -279,26 +266,18 @@ describe("the guard every handler is registered through", () => {
 		expect(wireIn(new Error(cancelledIn(answer)))).toEqual(stopped.wire);
 		fake.listeners.get("devhub:said")![0]!(page);
 		await expect(
-			Promise.resolve(handlers.get("devhub:lookup")!(page as never)),
+			Promise.resolve(handlers.get("devhub:lookup")!(page)),
 		).rejects.toBe(stopped);
 		expect(told).not.toHaveBeenCalled();
 		expect(logged).not.toHaveBeenCalled();
-		logged.mockRestore();
 	});
 
 	it("names every failure of a handler, carrying its cause", async () => {
 		// The catch-all logs its cause's stack; not this test's to show.
-		const quiet = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
+		hushed("error");
 		const fake = fakeIpc();
-		const handlers = new Map<string, (...args: never[]) => unknown>();
-		const guard = guardIpc(
-			fake.ipc as never,
-			trusted as never,
-			() => undefined,
-			handlers as never,
-		);
+		const handlers = new Map<string, InvokeListener>();
+		const guard = guardIpc(fake.ipc, trusted, () => undefined, handlers);
 		const cause = new Error("the disk is full");
 		guard.handle("devhub:browser:act", () => {
 			throw cause;
@@ -326,7 +305,7 @@ describe("the guard every handler is registered through", () => {
 
 		// The phone's way in (`pageIpcHandler`) gets the same words.
 		await expect(
-			Promise.resolve(handlers.get("devhub:browser:act")!(page as never)),
+			Promise.resolve(handlers.get("devhub:browser:act")!(page)),
 		).rejects.toBeInstanceOf(NamedFailure);
 
 		// A refused sender is not a failure of the request: its own sentence.
@@ -335,7 +314,6 @@ describe("the guard every handler is registered through", () => {
 				event("https://evil.test/", { session: "browser" }),
 			),
 		).toThrow(refusedSenderMessage("devhub:browser:act"));
-		quiet.mockRestore();
 	});
 
 	it("names a setting's refusal with where and why, and its code only to be copied", () => {
@@ -374,16 +352,12 @@ describe("the guard every handler is registered through", () => {
 
 	it("drops anyone else's send, answers their sendSync with null, and removes by the listener given", () => {
 		const fake = fakeIpc();
-		const guard = guardIpc(
-			fake.ipc as never,
-			trusted as never,
-			() => undefined,
-		);
+		const guard = guardIpc(fake.ipc, trusted, () => undefined);
 		const ran: unknown[] = [];
 		const listener = (_event: unknown, value: unknown) => {
 			ran.push(value);
 		};
-		guard.on("devhub:sync", listener as never);
+		guard.on("devhub:sync", listener);
 		const [wrapped] = fake.listeners.get("devhub:sync")!;
 		const page = {
 			...(event("devhub-app://shell/index.html") as object),
@@ -397,7 +371,7 @@ describe("the guard every handler is registered through", () => {
 		wrapped!(tab, 2);
 		expect(ran).toEqual([1]);
 		expect(tab.returnValue).toBeNull();
-		guard.removeListener("devhub:sync", listener as never);
+		guard.removeListener("devhub:sync", listener);
 		expect(fake.listeners.get("devhub:sync")).toEqual([]);
 	});
 
@@ -407,8 +381,8 @@ describe("the guard every handler is registered through", () => {
 			const fake = fakeIpc();
 			const waiting: (() => void)[] = [];
 			const guard = guardIpc(
-				fake.ipc as never,
-				trusted as never,
+				fake.ipc,
+				trusted,
 				undefined,
 				undefined,
 				undefined,
@@ -460,14 +434,19 @@ describe("the guard every handler is registered through", () => {
 	describe("what a phone alone may ask", () => {
 		it("is reached by the phone's server, with a failure named as a page's is", async () => {
 			const cause = new Error("the disk is full");
-			const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+			hushed("error");
 			phoneIpc().handle("devhub:phoneTest:keep", (_event, ...args) => args);
 			phoneIpc().handle("devhub:phoneTest:fail", () => {
 				throw cause;
 			});
 			const asked = (channel: string, ...args: unknown[]) =>
 				Promise.resolve().then(() =>
-					pageIpcHandler(channel)!({ sender: null } as never, ...args),
+					pageIpcHandler(channel)!(
+						fakeOf<Electron.IpcMainInvokeEvent>("IpcMainInvokeEvent", {
+							sender: null,
+						}),
+						...args,
+					),
 				);
 			await expect(asked("devhub:phoneTest:keep", "A", 1)).resolves.toEqual([
 				"A",
@@ -476,7 +455,6 @@ describe("the guard every handler is registered through", () => {
 			await expect(asked("devhub:phoneTest:fail")).rejects.toBeInstanceOf(
 				NamedFailure,
 			);
-			quiet.mockRestore();
 		});
 
 		it("is answered once, and is a call", () => {
@@ -499,8 +477,8 @@ describe("the guard every handler is registered through", () => {
 			let closed = false;
 			const said: string[] = [];
 			const guard = guardIpc(
-				fake.ipc as never,
-				trusted as never,
+				fake.ipc,
+				trusted,
 				() => undefined,
 				undefined,
 				() => closed,
@@ -639,7 +617,7 @@ describe("no handler outside the guard", () => {
 	it("takes Electron's whole module only in electron.ts, so ipcMain cannot come another way", () => {
 		const raw = files.filter(
 			({ path, text }) =>
-				path !== "electron.ts" &&
+				path !== "main/electron.ts" &&
 				(/(require\(\s*["']electron["']\s*\)|createRequire\([^)]*\)\(\s*["']electron["']\s*\))/u.test(
 					text,
 				) ||
@@ -668,13 +646,13 @@ describe("no handler outside the guard", () => {
 			.sort();
 		expect(registering).toEqual(
 			expect.arrayContaining([
-				"shell/appController.ts",
-				"shell/bootstrapShell.ts",
-				"shell/settingsWindow.ts",
-				"shell/taskManagerWindow.ts",
-				"shell/tokenManagerWindow.ts",
-				"shell/framesProtocol.ts",
-				"terminal/service.ts",
+				"main/shell/appController.ts",
+				"main/shell/bootstrapShell.ts",
+				"main/shell/settingsWindow.ts",
+				"main/shell/taskManagerWindow.ts",
+				"main/shell/tokenManagerWindow.ts",
+				"main/shell/framesProtocol.ts",
+				"main/terminal/service.ts",
 			]),
 		);
 	});

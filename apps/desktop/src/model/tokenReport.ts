@@ -24,10 +24,12 @@
  * Pure: no clock, no I/O.
  */
 
+import { type FigureLanguage } from "./amounts.js";
 import { clamp } from "./clamp.js";
 import { shortId } from "./idNames.js";
 import { byName } from "./nameOrder.js";
 import type {
+  TokenQuery,
   TokenTotals,
   TokenRow,
   TokenReport,
@@ -38,10 +40,10 @@ import type {
 import { DAY_MS, MINUTE_MS } from "./clock.js";
 import type { Sent } from "./sent.js";
 import type { Workspace } from "./workspace.js";
-import type { AgentId, SessionId, WorkspaceId } from "./ids.js";
-import { taskMark } from "./orchestrationIds.js";
+import type { AgentId, WorkspaceId } from "./ids.js";
+import { taskLabel } from "./orchestrationIds.js";
 import type { Task } from "./tasks.js";
-import type { UsageRecord, UsedTokens } from "./tokenRequest.js";
+import type { UsageRecord, UsedTokens, SessionKey } from "./tokenRequest.js";
 import {
   allTokens,
   canonicalModel,
@@ -59,7 +61,7 @@ import {
   weightedParts,
 } from "./tokenPrices.js";
 import { reportText } from "./tokenReportWords.js";
-import { FIVE_HOUR_MINUTES, WEEK_MINUTES } from "./usage.js";
+import { FIVE_HOUR_MINUTES, type PlanWindow, WEEK_MINUTES } from "./usage.js";
 import { nearestHolding } from "./pathWithin.js";
 import { baseName, stripSlashes } from "./pathNames.js";
 import { sshHostOf, type MachineId } from "./machineId.js";
@@ -95,14 +97,13 @@ export interface TokenWorkspace
   readonly label: string;
 }
 
+/** Who ran a session of `cli` on `machine`; undefined: nothing says. */
+export type OwnerOfSession = (key: SessionKey) => SessionOwner | undefined;
+
 export interface TokenReportInput
   extends Pick<TokenReport, "range" | "by" | "takenAt"> {
   readonly records: Iterable<UsageRecord>;
-  readonly ownerOf: (
-    machine: MachineId,
-    cli: string,
-    session: SessionId,
-  ) => SessionOwner | undefined;
+  readonly ownerOf: OwnerOfSession;
   /** The open tasks, with who was bound to each and when. */
   readonly tasks: readonly Pick<Task, "id" | "title" | "agents">[];
   readonly workspaces: readonly TokenWorkspace[];
@@ -113,13 +114,10 @@ export interface TokenReportInput
 // ---------------------------------------------------------------------------
 // Ranges.
 
-/** Claude's plan windows, as the usage readout last had them. */
-export interface PlanWindows {
-  /** The 5-hour window's reset, ms since the epoch. */
-  readonly fiveHourResetsAt?: number;
-  /** The 7-day window's reset. */
-  readonly weekResetsAt?: number;
-}
+/** When each of Claude's plan windows resets (epoch ms), as the usage readout last had them. */
+export type PlanResets = Readonly<
+  Partial<Record<PlanWindow, number | undefined>>
+>;
 
 /** The start of the local day `now` is in. */
 export function startOfDay(now: number): number {
@@ -134,7 +132,8 @@ function planWindow(
   resetsAt: number | undefined,
   now: number,
 ): ResolvedRange {
-  if (resetsAt === undefined)
+  // None read, or one so old that another may have come and gone since.
+  if (resetsAt === undefined || resetsAt + length <= now)
     return {
       kind,
       from: now - length,
@@ -162,24 +161,19 @@ function planWindow(
 export function resolveRange(
   kind: TokenRangeKind,
   now: number,
-  windows: PlanWindows,
-  custom?: { readonly from?: number; readonly to?: number },
+  resets: PlanResets,
+  custom?: Pick<TokenQuery, "from" | "to">,
 ): ResolvedRange {
   switch (kind) {
     case "window5h":
       return planWindow(
         kind,
         FIVE_HOUR_MINUTES * MINUTE_MS,
-        windows.fiveHourResetsAt,
+        resets["five-hour"],
         now,
       );
     case "week":
-      return planWindow(
-        kind,
-        WEEK_MINUTES * MINUTE_MS,
-        windows.weekResetsAt,
-        now,
-      );
+      return planWindow(kind, WEEK_MINUTES * MINUTE_MS, resets.weekly, now);
     case "today":
       return {
         kind,
@@ -245,12 +239,12 @@ const tally = (): Tally => ({
 });
 
 /** What one request adds: its counts, and what they weigh. */
-interface Weighed {
+interface Weighed
+  extends Pick<
+    TokenTotals,
+    "total" | "weightedParts" | "weightedOutput" | "cost"
+  > {
   readonly record: UsedTokens;
-  readonly total: number;
-  readonly weightedParts: InputParts;
-  readonly weightedOutput: number;
-  readonly cost: number;
   /** What it ran on that has no price; absent: priced. */
   readonly unpriced?: string;
 }
@@ -400,7 +394,7 @@ export function buildTokenReport(input: TokenReportInput): TokenReport {
     if (record.at < range.from || record.at > range.to) continue;
     const one = weigh(record);
     add(all, one);
-    const owner = input.ownerOf(record.machine, record.cli, record.session);
+    const owner = input.ownerOf(record);
     const { cwd } = record;
     const machine = sshHostOf(record.machine);
     const placed =
@@ -517,7 +511,7 @@ export function buildTokenReport(input: TokenReportInput): TokenReport {
           return matched.map((task) => ({
             id: `task:${String(task.id)}`,
             kind: "task" as const,
-            label: `${taskMark(task.id)} ${task.title}`,
+            label: taskLabel(task),
             taskId: task.id,
           }));
         }
@@ -597,13 +591,16 @@ export function buildTokenReport(input: TokenReportInput): TokenReport {
   };
 }
 
-/** Most tokens first; a tie by label, as the CLI says it. */
+/** Most tokens first; a tie by label, as it is read in `language`. */
+export const heavierFirst =
+  (language: FigureLanguage) =>
+  (a: TokenRow, b: TokenRow): number =>
+    b.totals.total - a.totals.total ||
+    byName(reportText(a.label, language), reportText(b.label, language));
+
+/** `rows` in that order, as the CLI says them. */
 export function heaviestFirst(rows: readonly TokenRow[]): TokenRow[] {
-  return [...rows].sort(
-    (a, b) =>
-      b.totals.total - a.totals.total ||
-      byName(reportText(a.label, "en"), reportText(b.label, "en")),
-  );
+  return [...rows].sort(heavierFirst("en"));
 }
 
 /** Requests added up. */

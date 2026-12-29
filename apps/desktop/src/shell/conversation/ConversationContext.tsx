@@ -16,11 +16,12 @@
  * did not happen is reported the way every other failure on the page is.
  */
 
+import type { FilePlace } from "../../model/editorFileAt";
 import { type Context, createContext, useContext } from "react";
 import type { ContextMenu } from "../../ipc/contextMenu";
 import type { CopyMaking, RichClipboard } from "../../ipc/clipboard";
 import type { SlideImages, SlidesPdf } from "../../ipc/slides";
-import type { FileRange } from "../../ipc/conversation";
+import type { PictureBytes } from "../../ipc/webPicture";
 import type { VoiceApi } from "../../ipc/voice";
 import type { DraftLeft, DraftPart } from "../../model/draft";
 import type { PicturePlace } from "../draftPictures";
@@ -30,10 +31,11 @@ import type { GoalRequest } from "../../model/goal";
 import type { AgentAsks } from "./agentAsks";
 import type { OpenFileIn } from "./linkMenu";
 import type { EntryId, SentImage, UserEntry } from "../../model/conversation";
+import type { CardHold } from "./cardHold";
 
 /** Of a surface nothing is written in. */
 export const NO_DRAFT: DraftPlace = {
-  key: "",
+  of: { kind: "field", name: "" },
   get: () => Promise.resolve(""),
   begin: () => Promise.resolve(""),
   save: () => Promise.resolve(),
@@ -69,6 +71,11 @@ export interface ConversationActions extends AgentAsks {
   readonly saveSlideImages: (
     request: SlideImages,
   ) => Promise<readonly string[]>;
+  /**
+   * The bytes of a picture from the web, for a copy or a file of it: the page
+   * draws one of another origin and may not read it.
+   */
+  readonly readWebPicture: (url: string) => Promise<PictureBytes>;
   /**
    * Put a native context menu up at `at` (this page's coordinates) and
    * resolve to the id chosen, or `undefined`: a right-click on a diagram.
@@ -140,7 +147,7 @@ export interface ConversationActions extends AgentAsks {
    */
   readonly openFile: (
     path: string,
-    range: FileRange | undefined,
+    range: FilePlace | undefined,
   ) => Promise<void>;
   /**
    * The same file opened over the conversation's own pane, to glance at
@@ -149,7 +156,7 @@ export interface ConversationActions extends AgentAsks {
    */
   readonly glanceFile?: (
     path: string,
-    range: FileRange | undefined,
+    range: FilePlace | undefined,
   ) => Promise<void>;
   /**
    * A web page opened over the conversation's own pane, in a browser view,
@@ -247,7 +254,7 @@ export interface RequestHandover {
   /** The composer's keys are its own again, wherever the focus is. */
   readonly release: () => void;
   /** Whether `card` has the keyboard (`cardHold.ts`). */
-  readonly has: (card: Element) => boolean;
+  readonly has: CardHold["has"];
   /** What was last done here was done with the pointer, not with a key. */
   readonly pointed: () => boolean;
   /** The person just arrived at this conversation and its card: no key of theirs is an answer yet (`requestKeys.ts`). */

@@ -1,9 +1,11 @@
 /** When a window of DevHub's appears by itself (`firstPaint.ts`). */
 
+import { hushed } from "../../model/console.testKit.js";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { appearWithFirstPaint } from "./firstPaint.js";
 import { resetLifecycleForTests, shutdown } from "./lifecycle.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 class FakeWindow extends EventEmitter {
 	readonly show = vi.fn(() => {
@@ -17,7 +19,7 @@ class FakeWindow extends EventEmitter {
 function made(withoutKeys?: () => void): FakeWindow {
 	const window = new FakeWindow();
 	appearWithFirstPaint(
-		window as unknown as Electron.BrowserWindow,
+		fakeOf<Electron.BrowserWindow>("BrowserWindow", window),
 		withoutKeys,
 	);
 	return window;
@@ -64,7 +66,7 @@ describe("a window's first appearance", () => {
 	});
 
 	it("does not come once DevHub is quitting", async () => {
-		vi.spyOn(console, "log").mockImplementation(() => undefined);
+		hushed("log");
 		const window = made();
 		await shutdown({ stopping: [], stopped: [] }, { deadlineMs: 1_000 });
 		window.emit("ready-to-show");

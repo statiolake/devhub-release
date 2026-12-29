@@ -3,8 +3,13 @@
  * fires.
  */
 
+import type { Corner } from "../../model/geometry";
 import { ownBox } from "../cssZoom";
 import type { AgentActionTrigger } from "../../model/agentActions";
+import {
+  isAutomaticTrigger,
+  type AutomaticTrigger,
+} from "../../model/automaticActions";
 import type { AgentWire } from "../../ipc/appShell";
 import type { AgentActionWire } from "../../ipc/agentActions";
 import { useId, useLayoutEffect, useRef, useState } from "react";
@@ -14,12 +19,17 @@ import { useOutsidePress } from "../window/outsidePress";
 import { CheckMenuIntro, CheckRows } from "../components/CheckMenu";
 
 /** When an automatic action fires, in a line, by its trigger. */
-export const FIRES_WHEN: Partial<Record<AgentActionTrigger, string>> = {
+const FIRES_WHEN: Readonly<Record<AutomaticTrigger, string>> = {
   commit: "未コミットの変更が残ったターンの後",
   push: "ブランチに未プッシュのコミットがあるとき",
   unresolved_review_comments: "新しいレビューコメントが届いたとき",
   ci_failing: "CI が失敗し始めたとき",
 };
+
+/** `FIRES_WHEN` of `trigger`; undefined: no action of it is automatic. */
+export function firesWhen(trigger: AgentActionTrigger): string | undefined {
+  return isAutomaticTrigger(trigger) ? FIRES_WHEN[trigger] : undefined;
+}
 
 /**
  * The header's bolt and its panel: every action that may be automatic for
@@ -48,7 +58,7 @@ export function AutomaticMenu({
   // Where the panel was when it opened, in the window, by its own pixels. Toggling an action
   // adds or removes buttons and so moves the box; the panel stays put until
   // it is closed.
-  const [frozen, setFrozen] = useState<{ left: number; top: number }>();
+  const [frozen, setFrozen] = useState<Corner>();
   useLayoutEffect(() => {
     if (!open) {
       setFrozen(undefined);
@@ -89,7 +99,7 @@ export function AutomaticMenu({
         aria-controls={open ? id : undefined}
         title={
           count > 0
-            ? `${String(count)} を ${agent.name} に自動で送信 — 選択する`
+            ? `${String(count)} 件を ${agent.name} に自動で送信 — 選択する`
             : `${agent.name} に自動で送るアクションを選択`
         }
         {...(count > 0 ? { "data-armed": "" } : {})}
@@ -129,7 +139,7 @@ export function AutomaticMenu({
             </CheckMenuIntro>
             <CheckRows
               options={choices.map((choice) => {
-                const when = FIRES_WHEN[choice.trigger];
+                const when = firesWhen(choice.trigger);
                 return {
                   id: choice.id,
                   label: choice.displayName,

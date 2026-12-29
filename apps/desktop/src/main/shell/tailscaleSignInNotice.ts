@@ -13,6 +13,7 @@
  */
 
 import { endTo } from "../../model/cutText.js";
+import { SIGN_IN_AGAIN_LABEL } from "../../model/noticeWords.js";
 import { signInUnfinished } from "../runtime/sshFailures.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { Runtime } from "../runtime/runtime.js";
@@ -21,7 +22,11 @@ import {
 	isTailscaleHost,
 	type TailscaleSignIn,
 } from "../runtime/tailscaleCheck.js";
-import { withoutLinks, failureWithoutLinks } from "../../model/withoutLinks.js";
+import {
+	withoutLinks,
+	failureWithoutLinks,
+	TAILSCALE_DOMAIN,
+} from "../../model/withoutLinks.js";
 
 /**
  * The notice's key: one per machine and state. Per state, because the
@@ -64,7 +69,7 @@ export function tailscaleSignInNotice(
 			const elsewhere =
 				signIn.url === undefined || isTailscaleHost(signIn.url)
 					? ""
-					: `サインインページは tailscale.com ではなく ${host ?? ""} にあります。` +
+					: `サインインページは ${TAILSCALE_DOMAIN} ではなく ${host ?? ""} にあります。` +
 						`自分のコントロールサーバーである場合だけ開いてください。`;
 			// Tailscale's own words are the program's: they are the detail only
 			// when no link could be read from them, and they are all there is
@@ -107,9 +112,10 @@ export function tailscaleSignInNotice(
 				bound: false,
 				notice: {
 					key,
+					kind: "tailscale-sign-in-failed",
 					summary: signInUnfinished(signIn.host),
 					technical: signIn.reason,
-					actions: [{ label: "再サインイン", run: buttons.retry }],
+					actions: [{ label: SIGN_IN_AGAIN_LABEL, run: buttons.retry }],
 				},
 			};
 	}

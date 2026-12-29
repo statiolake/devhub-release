@@ -4,14 +4,21 @@
  */
 
 import { listIn } from "../../../../model/record.js";
-import { isJsonObject, type JsonValue } from "../../../../model/jsonValue.js";
+import {
+	isJsonObject,
+	type JsonValue,
+	type JsonObject,
+} from "../../../../model/jsonValue.js";
 import type { CollabAgentStatus } from "./protocol/v2/CollabAgentStatus.js";
+import { USAGE_LIMIT_EXCEEDED } from "./decode.js";
 import type { CollabTool, Item } from "./items.js";
-import type {
-	StartedWorkState,
-	ToolOutput,
-	ToolOutputPart,
-	ToolStatus,
+import {
+	imageAtPath,
+	imageOfBytes,
+	type StartedWorkState,
+	type ToolOutput,
+	type ToolOutputPart,
+	type ToolStatus,
 } from "../../../../model/conversation.js";
 
 export const COLLAB_TITLES: Readonly<Record<CollabTool, string>> = {
@@ -110,35 +117,17 @@ export function imageGenerationOutput(
 			{
 				kind: "text",
 				text:
-					item.failure === "usageLimitExceeded"
+					item.failure === USAGE_LIMIT_EXCEEDED
 						? "画像生成が使用上限に達しました。"
 						: `画像生成に失敗しました (${item.failure})。`,
 			},
 		];
 	}
 	if (item.savedPath !== null) {
-		return [
-			{
-				kind: "image",
-				image: {
-					mediaType: "image/*",
-					source: { kind: "file", path: item.savedPath },
-					label: item.savedPath,
-				},
-			},
-		];
+		return [{ kind: "image", image: imageAtPath(item.savedPath) }];
 	}
 	if (item.result !== null && item.result !== "") {
-		return [
-			{
-				kind: "image",
-				image: {
-					mediaType: "image/png",
-					source: { kind: "data", base64: item.result },
-					label: "image",
-				},
-			},
-		];
+		return [{ kind: "image", image: imageOfBytes("image/png", item.result) }];
 	}
 	return item.fileId === null
 		? undefined
@@ -146,9 +135,7 @@ export function imageGenerationOutput(
 }
 
 /** A call's arguments, as a title reads them: an object, or nothing to read. */
-export function argumentsOf(value: JsonValue): {
-	readonly [key: string]: JsonValue;
-} {
+export function argumentsOf(value: JsonValue): JsonObject {
 	return isJsonObject(value) ? value : {};
 }
 
@@ -183,16 +170,7 @@ export function mcpParts(result: JsonValue): ToolOutput {
 			typeof data === "string" &&
 			typeof mimeType === "string"
 		) {
-			return [
-				{
-					kind: "image",
-					image: {
-						mediaType: mimeType,
-						source: { kind: "data", base64: data },
-						label: "image",
-					},
-				},
-			];
+			return [{ kind: "image", image: imageOfBytes(mimeType, data) }];
 		}
 		return [];
 	});

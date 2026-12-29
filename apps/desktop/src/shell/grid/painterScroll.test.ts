@@ -8,25 +8,14 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { GridPainter, type FontSpec } from "./painter";
 import { initialGridState, NO_CHANGES, type GridState } from "./state";
+import { mediaWhere } from "../media.testKit";
+import { drawsNothing, everyCanvas } from "./canvas.testKit";
 
 const FONT: FontSpec = { family: "monospace", size: 13, lineHeight: 1 };
 
 beforeAll(() => {
-  // A context that draws nothing, so the canvases exist.
-  const ctx = new Proxy(
-    {},
-    {
-      get: (_t, key) =>
-        key === "measureText"
-          ? () => ({ width: 8 })
-          : key === "getImageData"
-            ? () => ({ data: new Uint8ClampedArray(4) })
-            : () => undefined,
-      set: () => true,
-    },
-  );
-  HTMLCanvasElement.prototype.getContext = (() => ctx) as never;
-  window.matchMedia = (() => ({ matches: false })) as never;
+  everyCanvas(drawsNothing(8));
+  window.matchMedia = mediaWhere(() => false);
 });
 
 function grid(state: GridState, height: number, from: number) {
@@ -159,7 +148,7 @@ describe("the terminal's canvas", () => {
     const painter = new GridPainter(document.createElement("div"), view, FONT);
     grid(view.state, 4, 1);
     const real = HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext = (() => null) as never;
+    HTMLCanvasElement.prototype.getContext = () => null;
     try {
       expect(() => {
         painter.paint(NO_CHANGES);

@@ -45,25 +45,35 @@
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
 
+import { isTask } from "./subject.js";
 import type { WordsChanges } from "./escalationRules.js";
 import { quoted } from "./markdownQuote.js";
-import type { Task } from "./tasks.js";
 import { RETRY_LABEL } from "./noticeWords.js";
 import { saysMore } from "./refusal.js";
 import { troubleRef } from "./raised.js";
 import type { Condition } from "./condition.js";
-import { TITLE_LIMIT } from "./escalationChecks.js";
+import {
+  TITLE_LIMIT,
+  checkTitle,
+  checkMarkdown,
+  refuse,
+} from "./escalationChecks.js";
 import { cutTo } from "./cutText.js";
 import {
   taskTag,
   taskMark,
+  type TitledTask,
   type TaskId,
   type TroubleId,
   type TaskIdOrNone,
 } from "./orchestrationIds.js";
-import { taskSubject } from "./subject.js";
 import type { Reason } from "./refusal.js";
-import { type Reported, unreleased } from "./screening.js";
+import {
+  type ReportActor,
+  type Reported,
+  unreleased,
+  type ReportAct,
+} from "./screening.js";
 import { sameCondition } from "./condition.js";
 
 const MOVING_DOES_NOT_HELP = "別のタスクに移しても作業は進みません。";
@@ -105,13 +115,13 @@ export function inScreening(one: Trouble): boolean {
 }
 
 /** A report's text as it stood before a revision (`trouble edit`), and who revised it, when. */
-export interface TroubleRevision {
-  readonly at: number;
-  /** Who revised it (`actorOf`); `leader` or `person` in what was revised so. */
-  readonly by: string;
-  /** The title and body before this revision. */
-  readonly title: string;
-  readonly markdown: string;
+export interface TroubleRevision
+  extends ReportAct,
+    Pick<Trouble, "title" | "markdown"> {}
+
+/** A trouble taken off the task it blocked: by whom, why. */
+export interface TroubleMove extends ReportAct {
+  readonly reason?: string;
 }
 
 export interface Trouble extends Reported {
@@ -146,6 +156,11 @@ export interface Trouble extends Reported {
   /** Its body, the person's to read; an Agent reads `troubleText`. */
   readonly markdown: string;
   /**
+   * A quick reading of it, a guess (`troubleReadingSection`): the section
+   * its body ends with (`troubleBody`), apart from the report's own words.
+   */
+  readonly reading?: string;
+  /**
    * What it rests on — the facts read, who was told what, their words —
    * apart from what the person is told and can do (`markdown`): theirs under
    * 「詳細」, an Agent's in `troubleText`. Absent: `markdown` is all of it.
@@ -164,11 +179,7 @@ export interface Trouble extends Reported {
   readonly condition?: Condition;
   readonly at: number;
   /** Moved to a separate task (`trouble separate`, by anyone): by whom, why. */
-  readonly moved?: {
-    readonly at: number;
-    readonly by: string;
-    readonly reason?: string;
-  };
+  readonly moved?: TroubleMove;
   readonly handled?: {
     readonly at: number;
     readonly how: TroubleHandling;
@@ -196,7 +207,7 @@ export type TroubleFiling = Pick<
  */
 export function filedApart(
   given: TroubleFiling,
-  task: Pick<Task, "id" | "title">,
+  task: TitledTask,
 ): TroubleFiling {
   return {
     ...given,
@@ -206,14 +217,27 @@ export function filedApart(
   };
 }
 
+/** Report `one`'s whole body: its words, then the reading of it. */
+export const troubleBody = (
+  one: Pick<Trouble, "markdown" | "reading">,
+): string => `${one.markdown}${one.reading ?? ""}`;
+
+/** Report `one` as the file and a command's `--json` have it: its whole body in `markdown`. */
+export function troubleJson<T extends Trouble>(one: T): Omit<T, "reading"> {
+  const { reading: _reading, ...rest } = one;
+  void _reading;
+  return { ...rest, markdown: troubleBody(one) };
+}
+
 /**
  * Report `one`'s body as an Agent reads it: with its record, and the failure it reports in
  * full, where the person's words of it say less.
  */
 export function troubleText(
-  one: Pick<Trouble, "markdown" | "record" | "reason">,
+  one: Pick<Trouble, "markdown" | "reading" | "record" | "reason">,
 ): string {
-  const { markdown, record, reason } = one;
+  const { record, reason } = one;
+  const markdown = troubleBody(one);
   const whole = record === undefined ? markdown : `${markdown}\n\n${record}`;
   const more = reason === undefined ? undefined : saysMore(reason);
   return more === undefined
@@ -241,6 +265,14 @@ export function troubleOn(
     : one.tasks.includes(taskId);
 }
 
+/** Whether report `one` was raised on something of task `taskId` itself, whichever tasks it is on now. */
+export function troubleRaisedOn(
+  one: Pick<Trouble, "condition">,
+  taskId: TaskId,
+): boolean {
+  return one.condition !== undefined && isTask(one.condition.subject, taskId);
+}
+
 /** The task report `one` speaks of: the one it stops, or, moved to a task of its own, the one it came from. */
 export function troubleTask(one: Trouble): TaskIdOrNone {
   return one.blocking ? one.taskId : (one.about ?? one.taskId);
@@ -249,7 +281,7 @@ export function troubleTask(one: Trouble): TaskIdOrNone {
 /** The refusal of a press on a report that is not open any more. */
 export function handledAlready(id: TroubleId): Reason {
   return {
-    message: `${troubleRef(id)} is handled already.`,
+    message: `${troubleRef(id)} はもう扱い済みです。`,
     shown: "この困りごとはもう扱い済みです。",
   };
 }
@@ -321,13 +353,16 @@ export function holdsNothing(
   const { condition } = one;
   return (
     condition?.kind === "shared_cause" ||
-    (condition?.kind === "task_stalled" &&
-      condition.subject === taskSubject(taskId))
+    (condition?.kind === "task_stalled" && isTask(condition.subject, taskId))
   );
 }
 
 /** The most revisions a report keeps (`Trouble.revisions`), the oldest going first. */
 export const REVISIONS_KEPT = 20;
+
+/** `title` as a trouble's, checked as a task's and an escalation's are. */
+export const troubleTitle = (title: string): string =>
+  checkTitle(title, "困りごと");
 
 /** What of a report's words is written again; the rest stays. */
 export type TroubleChanges = Pick<WordsChanges, "title" | "markdown">;
@@ -341,30 +376,32 @@ export type TroubleChanges = Pick<WordsChanges, "title" | "markdown">;
 export function reviseTrouble(
   one: Trouble,
   change: TroubleChanges,
-  by: string,
+  by: ReportActor,
   now: number,
 ): Trouble {
-  const title = change.title?.trim();
-  const markdown = change.markdown?.replace(/\s+$/u, "");
-  if (title === undefined && markdown === undefined)
-    throw new Error("trouble edit needs --title or --body.");
-  if (title === "") throw new Error("a trouble's title is empty.");
-  if (markdown !== undefined && markdown.trim() === "")
-    throw new Error("a trouble's body is empty.");
-  if (
-    (title ?? one.title) === one.title &&
-    (markdown ?? one.markdown) === one.markdown
-  )
-    throw new Error(
-      `${troubleRef(one.id)} says that already: nothing to revise.`,
+  if (change.title === undefined && change.markdown === undefined)
+    refuse(
+      "trouble edit には --title か --body を付けてください。何も変えていません。",
     );
+  const title = troubleTitle(change.title ?? one.title);
+  const was = troubleBody(one);
+  const written =
+    change.markdown === undefined ? undefined : checkMarkdown(change.markdown);
+  if (title === one.title && (written === undefined || written === was))
+    refuse(`${troubleRef(one.id)} はもうその文面です。何も変えていません。`);
+  // A body written again is written whole, in place of the reading too.
+  const { reading, ...rest } = one;
   return {
-    ...one,
-    title: title ?? one.title,
-    markdown: markdown ?? one.markdown,
+    ...rest,
+    title,
+    ...(written !== undefined
+      ? { markdown: written }
+      : reading === undefined
+        ? {}
+        : { reading }),
     revisions: [
       ...(one.revisions ?? []),
-      { at: now, by, title: one.title, markdown: one.markdown },
+      { at: now, by, title: one.title, markdown: was },
     ].slice(-REVISIONS_KEPT),
   };
 }
@@ -388,18 +425,18 @@ export function keptTroubles(reports: readonly Trouble[]): readonly Trouble[] {
 /** Whose words raised a trouble no Agent did: a notice that ran out (`TroubleWire.ranOut`). */
 export const RAN_OUT = "メンバーとリーダーで片づかなかった通知";
 
-/**
- * The person's buttons on a report: what `retry` and `close` do is
- * `TroubleHandling`'s; `seen` is `Trouble.seen`.
- */
 /** Whom the words typed at the foot of a trouble's card go to. */
-export const BAR_REACHES =
-  "下のバーで言葉を送れば、メンバー（いなければリーダー）に届く。";
+export const BAR_GOES_TO = "メンバー（いなければリーダー）";
+export const BAR_REACHES = `下のバーで言葉を送れば、${BAR_GOES_TO}に届く。`;
 
 /** When a trouble DevHub raised closes with no one closing it. */
 export const CLOSES_BY_ITSELF =
   "原因がなくなれば、この報告はひとりでに閉じます。";
 
+/**
+ * The person's buttons on a report: what `retry` and `close` do is
+ * `TroubleHandling`'s; `seen` is `Trouble.seen`.
+ */
 export const TROUBLE_BUTTONS = {
   retry: RETRY_LABEL,
   close: "閉じる",
@@ -425,10 +462,13 @@ export function troubleButtons(
   return one.seen === undefined ? ["retry", "seen"] : ["retry"];
 }
 
+const closedBy = (button: keyof typeof TROUBLE_BUTTONS): string =>
+  `「${TROUBLE_BUTTONS[button]}」で閉じました`;
+
 /** How a handled report ended, as its task's history says it. */
 export const TROUBLE_ENDED: Readonly<Record<TroubleHandling, string>> = {
-  retry: `「${TROUBLE_BUTTONS.retry}」で閉じました`,
-  close: `「${TROUBLE_BUTTONS.close}」で閉じました`,
+  retry: closedBy("retry"),
+  close: closedBy("close"),
   over: "原因がなくなったので、ひとりでに閉じました",
   resolved: "リーダーが確かめて閉じました",
 };

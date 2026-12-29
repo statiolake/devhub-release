@@ -8,10 +8,9 @@
  * install of the command wins there, if they made one, and under another
  * DevHub profile it is named `devhub-<profile>` — so a text that only said
  * `devhub --tell …` would have the Agent run a command it may not have. The
- * on-demand skills (`devhubSkill.ts`; `/devhub` itself says it at more
- * length), the orchestrator's charter (`orchestratorCharter.ts`) and the
- * GUI Agent's instructions (`conversation/linkInstructions.ts`) start with
- * this sentence.
+ * skills (`devhubSkill.ts`), the orchestrator's charter
+ * (`orchestratorCharter.ts`) and the GUI Agent's instructions
+ * (`conversation/linkInstructions.ts`) start with this sentence.
  */
 export function devhubCommandIs(cli: string): string {
 	return `DevHub のコマンドは \`"${cli}"\` (以下 \`devhub\`。いつもこのフルパスを二重引用符で)。`;

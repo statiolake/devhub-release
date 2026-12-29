@@ -27,8 +27,7 @@
  * xterm.js (keyCode 220) and Terminal.app read it: a terminal has no `M-¥`.
  */
 
-import { letterOfCode } from "../../model/keyPress";
-import { isChord } from "../../model/keyPress";
+import { isChord, letterOfCode, typesCharacter } from "../../model/keyPress";
 import { isImeComposing } from "../../model/ime";
 import type { KeyInput } from "../../model/vimKeys";
 
@@ -78,7 +77,7 @@ export class BaseKeys {
   learn(event: KeyInput): void {
     if (isChord(event)) return;
     if (isImeComposing(event)) return;
-    if ([...event.key].length !== 1 || event.code === "") return;
+    if (!typesCharacter(event.key) || event.code === "") return;
     this.typed.set(slot(event.code, event.shiftKey), event.key);
   }
 

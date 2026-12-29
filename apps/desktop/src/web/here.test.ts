@@ -10,6 +10,8 @@ import {
 } from "../shell/model/documentModel";
 import { followAddress } from "./here";
 import { createRouter } from "./router";
+import { bareSnapshot } from "../shell/snapshot.fixture.js";
+import { workspaceRow, agentRow } from "../ipc/appShell.testKit.js";
 
 afterEach(() => {
   window.history.replaceState(null, "", "/");
@@ -39,10 +41,14 @@ function phone() {
     router,
     /** DevHub's snapshot, its one Workspace holding `agents`. */
     arrives: (...agents: readonly string[]) => {
-      snapshot = {
+      snapshot = bareSnapshot({
         ...WINDOW,
-        workspaces: [{ id: "V", agents: agents.map((id) => ({ id })) }],
-      } as unknown as AppSnapshotWire;
+        workspaces: [
+          workspaceRow("V", "v", {
+            agents: agents.map((id) => agentRow(id, aWorkspaceId("V"))),
+          }),
+        ],
+      });
       heard();
     },
     selected: () => contextOf(WINDOW, preview),

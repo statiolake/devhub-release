@@ -15,8 +15,10 @@
  * and the wire to them name too; here is the port the core asks by.
  */
 
+import { type EditorError, uncoded } from "../../model/vimErrors";
+import { graphemes } from "../../model/graphemes";
 import type { PickRow } from "../../model/pickRow";
-import { UNTRUSTED_WORD } from "../../model/trust";
+import { UNTRUSTED_WORD, STARTS_ONCE_TRUSTED } from "../../model/trust";
 import type {
   FeatureAnswer,
   Diagnostic,
@@ -27,9 +29,9 @@ import type {
   TriggeredFeature,
   WorkspaceEdit,
 } from "../../model/languageRequests";
-import type { TextLines } from "./context";
+import type { ChangeContext } from "./context";
 import type { PendingAnswer } from "./pending";
-import type { Pos, Range } from "./types";
+import type { Pos } from "./types";
 
 // ---- language facts ----------------------------------------------------------------
 
@@ -68,7 +70,7 @@ export interface WorkspaceEdits {
    * file operation on `here`'s file puts the whole edit on the page's own
    * path (`here` is then edited as any other buffer).
    *
-   * An error (`E: …`) refuses the whole edit, nothing changed: a version
+   * Its words refuse the whole edit, nothing changed: a version
    * that moved, a range not in its buffer, overlapping edits, a container
    * file, a buffer that cannot be changed. `undefined`: what could be
    * checked now was, and `here`'s edits are made; what waits for a file to
@@ -77,16 +79,13 @@ export interface WorkspaceEdits {
    */
   apply(
     edit: WorkspaceEdit,
-    here: {
-      readonly buffer: TextLines;
-      edit(range: Range, text: string): unknown;
-    },
+    here: Pick<ChangeContext, "buffer" | "edit">,
   ): string | undefined;
 }
 
 /** No applier (a test without a page): an edit is refused. */
 export const noWorkspaceEdits: WorkspaceEdits = {
-  apply: () => "E: ここには言語サーバーの編集を適用する仕組みがありません",
+  apply: () => "ここには言語サーバーの編集を適用する仕組みがありません",
 };
 
 // ---- the port ----------------------------------------------------------------------
@@ -107,7 +106,7 @@ interface AskingContext {
 /** What `serves` reads of a command's context, and where it says why not. */
 interface CommandAsking extends AskingContext {
   readonly features: Pick<LanguageFeatures, "servers" | "provides">;
-  error(text: string): void;
+  error(error: EditorError): void;
 }
 
 /** The servers of a buffer's language that do not run now, by name. */
@@ -119,6 +118,13 @@ export interface ServersAway {
   /** Not started, since the folder is not trusted: they start once the person trusts it. */
   readonly untrusted: readonly string[];
 }
+
+/** Nobody to wait for, and nobody to say. */
+export const NO_SERVERS_AWAY: ServersAway = {
+  coming: [],
+  down: [],
+  untrusted: [],
+};
 
 /** What the current buffer's language servers offer (`CommandContext.features`). */
 export interface LanguageFeatures {
@@ -138,6 +144,19 @@ export interface LanguageFeatures {
    * `triggerCharacters`: `.` for a member), every server's together.
    */
   triggerCharacters(feature: TriggeredFeature): readonly string[];
+}
+
+/** The trigger character of `feature` that `typed` ends with, if it does. */
+export function triggerTyped(
+  features: LanguageFeatures,
+  feature: TriggeredFeature,
+  typed: string,
+): string | undefined {
+  const last = graphemes(typed).at(-1)?.text;
+  return last !== undefined &&
+    features.triggerCharacters(feature).includes(last)
+    ? last
+    : undefined;
 }
 
 /** No language server: what an engine has when it is given none. */
@@ -184,24 +203,32 @@ export const SERVER_INFO = "lsp info";
 /**
  * Why `feature` cannot be asked: a server that may offer it is still coming
  * or does not run, no server of the language offers it
- * (`E: rust の言語サーバーはどれもホバーを提供していません`), or the language has
+ * (`rust の言語サーバーはどれもホバーを提供していません`), or the language has
  * no server at all, with the line that adds one. Servers that wait for the
  * folder's trust are said first: the person starts them with a press.
  */
 export function noLanguageServer(
   { features, language: { id: language } }: AskingContext,
   feature: Feature,
-): string {
+): EditorError {
   const away = features.servers();
   if (away === undefined)
-    return `E: ${language} の言語サーバーが設定されていません。:${ADD_SERVER} で追加できます`;
+    return uncoded(
+      `${language} の言語サーバーが設定されていません。:${ADD_SERVER} で追加できます`,
+    );
   const waiting = serversUntrusted(features);
-  if (waiting !== undefined) return `E: ${waiting}`;
+  if (waiting !== undefined) return uncoded(waiting);
   if (away.coming.length > 0)
-    return `E: ${named(away.coming)}を起動しています。起動してから、もう一度実行してください`;
+    return uncoded(
+      `${named(away.coming)}を起動しています。起動してから、もう一度実行してください`,
+    );
   if (away.down.length > 0)
-    return `E: ${named(away.down)}が動いていません。理由は :lsp info で確認できます`;
-  return `E: ${language} の言語サーバーはどれも${FEATURE_WORDS[feature]}を提供していません`;
+    return uncoded(
+      `${named(away.down)}が動いていません。理由は :${SERVER_INFO} で確認できます`,
+    );
+  return uncoded(
+    `${language} の言語サーバーはどれも${FEATURE_WORDS[feature]}を提供していません`,
+  );
 }
 
 /** Whether `feature` can be asked now; when it cannot, why is said on the message line. */
@@ -224,7 +251,7 @@ export function serversUntrusted(
   const waiting = features.servers()?.untrusted ?? [];
   return waiting.length === 0
     ? undefined
-    : `フォルダを信頼していないため、${named(waiting)}を起動していません。ステータスバーの「${UNTRUSTED_WORD}」を押して信頼すると、すぐに起動します`;
+    : `フォルダを信頼していないため、${named(waiting)}を起動していません。ステータスバーの「${UNTRUSTED_WORD}」を押して${STARTS_ONCE_TRUSTED}`;
 }
 
 // ---- floats ----------------------------------------------------------------------------
@@ -358,6 +385,22 @@ export interface InlineSuggestions {
   request(): void;
 }
 
+/** What opens a popup the servers fill: neither, a command. */
+export interface PopupOpening {
+  /** Opened by typing: no answer shows nothing, where an asked one says there is none. */
+  readonly auto?: boolean;
+  /** The trigger character typed, which the server is told. */
+  readonly trigger?: string;
+}
+
+/** How the completion menu opens. */
+export interface MenuOpening extends PopupOpening {
+  /** The selected item's documentation is shown beside the menu (`editor.completion.documentation`). */
+  readonly popup: boolean;
+  /** The first item is selected as it shows (`editor.completion.preselect`), else none is until `move`. */
+  readonly preselect: boolean;
+}
+
 /**
  * The completion menu (Monaco's suggest widget, `page/completion.ts`):
  * `<C-y>` accepts and `<C-e>` cancels when it is `visible()`
@@ -368,20 +411,9 @@ export interface CompletionMenu {
   /** Open, or asking the servers to open (an accept then finds no item). */
   visible(): boolean;
   /**
-   * Ask the buffer's servers and show their items. `popup`: the selected
-   * item's documentation is shown beside the menu
-   * (`editor.completion.documentation`); `preselect`: the first item is
-   * selected as it shows (`editor.completion.preselect`), else none is until
-   * `move`; `auto`: opened by typing (`editor.completion.auto`), so no answer
-   * shows nothing, where an asked one says there are no suggestions;
-   * `trigger`: the trigger character typed, which the server is told.
+   * Ask the buffer's servers and show their items.
    */
-  open(how: {
-    readonly popup: boolean;
-    readonly preselect: boolean;
-    readonly auto?: boolean;
-    readonly trigger?: string;
-  }): void;
+  open(how: MenuOpening): void;
   /** An item that can be taken is selected (`move` selects the first when none is). */
   hasSelection(): boolean;
   move(by: number): void;
@@ -411,11 +443,8 @@ export interface SignaturePopup {
   visible(): boolean;
   /**
    * Ask the buffer's servers at the primary cursor and show the answer.
-   * `auto`: asked by typing, so no answer closes it silently where an
-   * asked one says there is none; `trigger`: the character typed, which the
-   * server is told.
    */
-  open(how?: { readonly auto?: boolean; readonly trigger?: string }): void;
+  open(how?: PopupOpening): void;
   close(): void;
 }
 

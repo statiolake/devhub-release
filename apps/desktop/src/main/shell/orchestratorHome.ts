@@ -8,27 +8,25 @@
  * takes along `orchestrator/restart.ts`'s.
  */
 
+import type { FilePlace } from "../../model/editorFileAt.js";
 import { boardAlone } from "../../model/navigationContext.js";
 import { leaderRunningWords } from "../../model/orchestratorLaunch.js";
-import { THIS_MACHINE, type MachineId } from "../../model/machineId.js";
+import { THIS_MACHINE } from "../../model/machineId.js";
 import { homedir } from "node:os";
 import type { TellActs } from "./tell/acts.js";
 import { rootsOn } from "./openNamed.js";
 import type { SessionContext } from "../orchestrator/sessionContext.js";
 import { realpathSync } from "node:fs";
 import { type Notices } from "./notices.js";
-import type { ResolvedPath } from "../cli/canonical.js";
 import { WorkspaceNotOpen } from "../../model/notOpen.js";
 import { requireFile } from "./fileGone.js";
-import type { FileRange } from "../../ipc/conversation.js";
-import { fileSelection } from "../agent/conversation/pathLinks.js";
 import {
 	type AgentId,
 	type WorkspaceId,
 	type AgentProfileId,
 } from "../../model/ids.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "../../model/agentProfile.js";
-import { requestedLocation, type UserIntent } from "../../model/intents.js";
+import { requestedLocation } from "../../model/intents.js";
 import type { LateServices } from "./lateServices.js";
 import type { CliOpens } from "./cliOpens.js";
 import type { FolderOpens } from "./folderOpens.js";
@@ -40,6 +38,9 @@ import { ensureOrchestratorRoot } from "../orchestrator/root.js";
 import { runtimeById } from "../runtime/registry.js";
 import { Refusal } from "../../model/refusal.js";
 import { expandHome } from "../../model/homePath.js";
+import type { Operations } from "./operations.js";
+import type { LinkedFiles } from "./linkedFiles.js";
+import { RUNG_WORDS } from "../../model/row.js";
 
 export interface OrchestratorHomePorts {
 	readonly services: LateServices;
@@ -47,7 +48,7 @@ export interface OrchestratorHomePorts {
 	readonly model: () => AppModel;
 	readonly config: () => Config;
 	/** An intent of DevHub's own, applied to the model and carried out. */
-	readonly apply: (intent: UserIntent) => void;
+	readonly apply: Operations["apply"];
 	readonly questions: Pick<Questions, "act" | "pick">;
 	readonly notices: Notices;
 	/** The menu's Restart Session and the row's close, asking nothing. */
@@ -64,10 +65,7 @@ export interface OrchestratorHomePorts {
 	/** The service sees the Agents as they are now. */
 	readonly syncOrchestrator: () => void;
 	/** The file `path` names on `machine`; throws when it cannot be read. */
-	readonly checkLinked: (
-		machine: MachineId,
-		path: string,
-	) => Promise<ResolvedPath>;
+	readonly checkLinked: LinkedFiles["checkLinked"];
 	readonly showInEditor: CliOpens["showInEditor"];
 	readonly publishLayoutState: () => void;
 }
@@ -165,7 +163,7 @@ export class OrchestratorHome {
 		await this.start({
 			root: settings.root,
 			prompt: undefined,
-			// The window's Start makes the folder (the default ~/orchestrator
+			// The window's Start makes the folder (the default root
 			// included); a command line's --root has to exist already.
 			createRoot: true,
 		});
@@ -186,6 +184,10 @@ export class OrchestratorHome {
 		const running = service.orchestratorAgentId;
 		if (running !== undefined)
 			throw new Refusal(`${leaderRunningWords(running)}。`);
+		if (this.#startingRoot !== undefined)
+			throw new Refusal(
+				"リーダーはもう起動しているところです。もう 1 つは始めませんでした。起動が終わるのを待ってください。",
+			);
 		const root = ensureOrchestratorRoot(request.root, {
 			create: request.createRoot === true,
 		});
@@ -332,7 +334,7 @@ export class OrchestratorHome {
 	 * move (a place in Back and Forward at once). On this Mac only: an escalation's paths are
 	 * resolved here.
 	 */
-	async openFile(path: string, range: FileRange | undefined): Promise<void> {
+	async openFile(path: string, range: FilePlace | undefined): Promise<void> {
 		const machine = THIS_MACHINE;
 		const target = await this.#ports.checkLinked(machine, path);
 		await requireFile(target, runtimeById(machine), path, {
@@ -341,8 +343,8 @@ export class OrchestratorHome {
 		const workspaceId = await this.#openWorkspace();
 		const workspace = this.#ports.model().workspace(workspaceId);
 		if (workspace === undefined)
-			throw new WorkspaceNotOpen(workspaceId, { of: "リーダー" });
-		await this.#ports.showInEditor(workspace, target, fileSelection(range), {
+			throw new WorkspaceNotOpen(workspaceId, { of: RUNG_WORDS.leader });
+		await this.#ports.showInEditor(workspace, target, range, {
 			focus: true,
 			reason: "explicit",
 		});

@@ -55,10 +55,13 @@ describe("devhub --tell usage --by", () => {
 		expect(parseSince("7d")).toEqual({ range: "days7" });
 		expect(parseSince("3d")).toEqual({ agoMs: 3 * 86_400_000 });
 		expect(parseSince("90m")).toEqual({ agoMs: 90 * 60_000 });
+		for (const ago of ["1h30m", "1.5h"])
+			expect(parseSince(ago)).toEqual({ agoMs: 90 * 60_000 });
 		expect(parseSince("2026-11-12")).toEqual({
 			at: new Date(2026, 10, 12).getTime(),
 		});
-		expect(parseSince("soon")).toBe(undefined);
+		for (const bad of ["soon", "90", "1.5", "1.h", "1w"])
+			expect(parseSince(bad)).toBeUndefined();
 	});
 
 	it("says a table, subagents under their agent, the total last", () => {

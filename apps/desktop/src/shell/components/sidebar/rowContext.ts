@@ -3,13 +3,13 @@
  * given by the column (`Sidebar.tsx`), and what selecting a row means.
  */
 
-import type { AgentId, WorkspaceId } from "../../../model/ids";
+import { madeByPointer } from "../../window/pointerDrag";
+import type { AgentId } from "../../../model/ids";
 import type { Point } from "../../../model/geometry";
 import { createContext, useCallback, useContext } from "react";
 import type {
-  AgentProfilesWire,
+  PageIntent,
   AgentWire,
-  AppIntentWire,
   WorkspaceWire,
 } from "../../../ipc/appShell";
 import { useSidebar, type SidebarValue } from "../../sidebar/SidebarContext";
@@ -27,12 +27,13 @@ import type { Reorder } from "./useReorder";
  * Whether the keys are in the Sidebar is not here either: only the row that
  * holds the selection draws it, so it is that row's prop (`RowSelection`).
  */
-export interface RowContextValue {
+export interface RowContextValue
+  extends Pick<
+    SidebarValue,
+    "agentProfiles" | "board" | "closeWorkspace" | "openLink" | "reportFailure"
+  > {
   readonly selectRow: SelectRow;
-  readonly dispatch: (intent: AppIntentWire) => void;
-  readonly openLink: (url: string, workspaceId: WorkspaceId) => void;
-  /** Get rid of a Workspace, whatever kind it is (`closeWorkspace`). */
-  readonly closeWorkspace: (workspaceId: WorkspaceId) => void;
+  readonly dispatch: (intent: PageIntent) => void;
   /** A right-click on an Agent's row. */
   readonly openAgentMenu: (agent: AgentWire, at: Point) => void;
   /**
@@ -44,15 +45,10 @@ export interface RowContextValue {
     at: Point,
     menu: { readonly deletesWorktree: boolean },
   ) => void;
-  readonly reportFailure: (error: unknown) => void;
-  /** The Orchestrator board (a Sidebar with no board: the empty one). */
-  readonly board: SidebarValue["board"];
   /** The rail: the rows' words taken off. */
   readonly collapsed: boolean;
   /** The Orchestrator's own agent, drawn on its own row and no other. */
   readonly orchestratorAgentId: AgentId | undefined;
-  /** The profiles an Agent can be started with, and whether they are there. */
-  readonly agentProfiles: AgentProfilesWire;
   /** What the rows need while something is being dragged. */
   readonly reorder: Reorder;
 }
@@ -107,15 +103,15 @@ export function useRowContext(): RowContextValue {
  */
 type SelectRow = (
   event: { readonly detail: number },
-  intent: AppIntentWire,
+  intent: PageIntent,
 ) => void;
 
 export function useSelectRow(): SelectRow {
   const { dispatch } = useSidebar();
   return useCallback(
-    (event: { readonly detail: number }, intent: AppIntentWire) => {
-      const byPointer = event.detail > 0;
-      const chosen: AppIntentWire =
+    (event: { readonly detail: number }, intent: PageIntent) => {
+      const byPointer = madeByPointer(event);
+      const chosen: PageIntent =
         byPointer && intent.type === "select_context"
           ? { ...intent, reason: "explicit" }
           : intent;

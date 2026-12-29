@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { person } from "./person.testKit.js";
 import { handedOut } from "./handedOut.js";
-import type { DevhubRef } from "../../model/secretRef.js";
 import { AuditLog } from "../browser/audit.js";
 import type { ExecRequest, ExecResult } from "../runtime/runtime.js";
 import {
@@ -22,9 +21,8 @@ import {
 	type ExecAsk,
 } from "./exec.js";
 import { LoginBook } from "./logins.js";
-import { SecretResolver } from "./resolver.js";
-import { OpSource } from "./sources/op.js";
 import type { AgentGrant } from "../../model/grants.js";
+import { resolverWith, storeOf } from "./resolver.testKit.js";
 
 /** Test values: no secret. */
 const VALUE = "value-for-tests-only";
@@ -50,23 +48,9 @@ function setup(
 		"devhub://local/github-token": VALUE,
 		"devhub://local/api-header": HEADER,
 	};
-	const resolver = new SecretResolver({
-		store: {
-			label: "file",
-			get: (ref: DevhubRef) => Promise.resolve(values[ref.uri]),
-			whyAbsent: () => Promise.resolve(undefined),
-			has: (ref: DevhubRef) => Promise.resolve(ref.uri in values),
-		},
+	const resolver = resolverWith({
+		store: storeOf(values),
 		rememberUntilQuit: () => options.rememberUntilQuit ?? [],
-		// No `op` here: 1Password is refused as missing, never run.
-		op: new OpSource({
-			program: () =>
-				Promise.resolve({
-					kind: "unavailable",
-					configured: "op",
-					lookup: { kind: "path", directories: [] },
-				}),
-		}),
 	});
 	const questions: CredentialQuestion[] = [];
 	const audit = new AuditLog(undefined);

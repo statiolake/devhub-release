@@ -11,13 +11,16 @@
  *   nothing is filtered (`ordered`).
  */
 
+import type { SourceLocation } from "../../../model/configError";
+import type { PickerKind } from "../../core/languageFeatures";
+import type { BufferId } from "../../core/types";
 import type {
   EditorSearchEventWire,
   EditorGrepMatchWire,
 } from "../../../ipc/editorFiles";
-import type { BufferNumber } from "../../session/model";
 
-export type PickerSource = "files" | "buffers" | "grep" | "symbols";
+/** What a picker lists: `resume` opens one of these again, and only a command gives it symbols. */
+export type PickerSource = Exclude<PickerKind, "resume"> | "symbols";
 
 /** One of what a source lists. */
 export type FoundItem =
@@ -26,7 +29,7 @@ export type FoundItem =
   /** A buffer: `name` as `:ls` gives it, `path` its file's absolute path when it has one. */
   | {
       readonly kind: "buffer";
-      readonly number: BufferNumber;
+      readonly number: BufferId;
       readonly name: string;
       readonly path?: string;
       readonly modified: boolean;
@@ -36,22 +39,21 @@ export type FoundItem =
    * containers' names, the position of its name (UTF-16 column, 1-based) and
    * the buffer's absolute path.
    */
-  | {
+  | (SourceLocation & {
       readonly kind: "symbol";
       readonly name: string;
       readonly symbolKind: string;
       readonly detail?: string;
       readonly container?: string;
-      readonly line: number;
-      readonly column: number;
       readonly path: string;
-    }
+    })
   /**
    * A grep match: `path` relative to the folder, the 1-based line, and the
    * match as UTF-16 columns of `text` (1-based; `length` 0 when its end is
    * not known).
    */
-  | ({ readonly kind: "match"; readonly length: number } & EditorGrepMatchWire);
+  | ({ readonly kind: "match"; readonly length: number } & SourceLocation &
+      Omit<EditorGrepMatchWire, keyof SourceLocation>);
 
 /** How the search behind the list stands. */
 export interface PickerStatus {

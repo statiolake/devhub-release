@@ -5,8 +5,13 @@ import {
 	removeScratchDir,
 } from "../../model/scratch.testKit.js";
 import { WEB_HOST_CLOSED, webHostRefusal } from "../../model/webHost.js";
+import { LOOPBACK } from "../loopback.js";
 import { WebSessions } from "./webSessions.js";
 import { opensWords, pageAddress, webStatus } from "./webSignIn.js";
+
+it("listens on this machine alone at the address every such server has", () => {
+	expect(WEB_HOST_CLOSED).toBe(LOOPBACK);
+});
 
 describe("a refused `[web] host`, in Settings → Phone", () => {
 	const listening = {

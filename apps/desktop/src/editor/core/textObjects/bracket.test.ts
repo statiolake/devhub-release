@@ -33,7 +33,10 @@ describe("i( a( and b", () => {
     vim("(a (b) |c)").keys("di(").is("(|)");
   });
 
-  it("counts brackets in quotes, as Vim does, whatever the quotes", () => {
+  it("looks for the open bracket whatever the quotes, and for its close as % does", () => {
+    vim('f(a, |g, "d (e")').keys("di(").is("f(|)");
+    vim("f(|a, ')', b)").keys("di(").is("f(|)");
+    vim("|f(a, ')', b)").keys("f(d%").is("|f");
     expect(vim('f("a)", |b)').keys("di(").engine.lastFailed).toBe(true);
     vim('f(")|", b)').keys("di(").is('f(")|", b)');
     vim("f('(', |x)").keys("di(").is("f('(|)");

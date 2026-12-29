@@ -4,14 +4,18 @@
  * A press on the chosen one chooses nothing.
  */
 
+/** One of a few things chosen between, all of them shown. */
+export interface SegmentedOption<Id extends string = string> {
+  readonly id: Id;
+  readonly label: string;
+  /** What choosing it does. */
+  readonly tooltip?: string | undefined;
+}
+
 export interface SegmentedProps<Id extends string> {
   /** What is chosen between, as it is read aloud. */
   readonly label: string;
-  readonly options: readonly {
-    readonly id: Id;
-    readonly label: string;
-    readonly tooltip?: string | undefined;
-  }[];
+  readonly options: readonly SegmentedOption<Id>[];
   readonly chosen: Id | undefined;
   readonly onChoose: (id: Id) => void;
   /**

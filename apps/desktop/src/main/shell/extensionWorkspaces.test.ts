@@ -3,6 +3,7 @@
  * it is told of, and which Agent stands beside its pages.
  */
 
+import { THIS_MACHINE } from "../../model/machineId.js";
 import { aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
@@ -38,6 +39,7 @@ describe("the Workspaces an extension is told of", () => {
 	it("are every open one, Scratch and the Orchestrator's included: a page opened in Scratch can ask about its Workspace", () => {
 		const workspace = (id: string, closing = false) => ({
 			id,
+			machine: THIS_MACHINE,
 			location: { kind: "local", path: `/work/${id}` },
 			close: { kind: closing ? "running" : "idle" },
 		});
@@ -68,6 +70,7 @@ describe("the Workspaces an extension is told of", () => {
 				workspaces: [
 					{
 						id: "alpha",
+						machine: THIS_MACHINE,
 						location: { kind: "local", path: "/work/alpha" },
 						close: { kind: "idle" },
 						container: { ref, startedId: "0123" },
@@ -140,7 +143,7 @@ describe("a program an extension runs in the terminal", () => {
 					location: { kind: "local", path: "/work/alpha" },
 					container: undefined,
 				}),
-			} as unknown as Partial<AppModel>),
+			}),
 			{
 				pagesShown: {
 					openTerminalTab: (...args: unknown[]) => {

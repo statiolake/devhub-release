@@ -5,7 +5,6 @@
  * switching are the controller's.
  */
 
-import type { MissingProgram } from "../../model/configuredProgram.js";
 import type {
 	AgentProfileWire,
 	AgentProfilesWire,
@@ -14,15 +13,20 @@ import type { SessionId, AgentId, AgentProfileId } from "../../model/ids.js";
 import {
 	type AgentProfile,
 	ORCHESTRATOR_LAUNCH_ID,
+	cliNamed,
+	isAcpKind,
 	isFollowedKind,
+	type AgentProfileKind,
 } from "../../model/agentProfile.js";
 import {
 	workspaceLocation,
 	type WorkspaceLocation,
 	type RequestedLocation,
 } from "../../model/location.js";
-import type { ProfileLeft } from "../../model/profileChoices.js";
-import type { MachineId } from "../../model/machineId.js";
+import {
+	type ProfileLeft,
+	type AgentProfileChoice,
+} from "../../model/profileChoices.js";
 import { openAgent } from "./openNamed.js";
 import type { AgentProfileResolution } from "../../model/intents.js";
 import type { AppModel } from "../../model/appModel.js";
@@ -36,13 +40,12 @@ import {
 } from "../../model/failure.js";
 import { agentProfilesWire } from "./snapshotWire.js";
 import { offeredProfiles } from "../../model/purposeUsability.js";
-import { bothRead, type Reason, Refusal } from "../../model/refusal.js";
+import { bothRead, Refusal } from "../../model/refusal.js";
 import { runtimeFor } from "../runtime/registry.js";
 import { resolveAgentProfile } from "./agentProfileCommand.js";
 import { sessionPresent } from "../agent/conversation/resume.js";
 import { resumeArgs, withSession } from "../agent/conversation/sessionArgs.js";
 import { obstacleSaid, START_ANEW } from "../../model/resumeObstacle.js";
-import { type AgentProfileChoice } from "../../model/profileChoices.js";
 import {
 	flagWithoutValue,
 	isCliName,
@@ -51,10 +54,7 @@ import {
 import { withCommandAsks } from "../../model/commandAsk.js";
 import { agentCliMissing } from "../../model/runtimeMissing.js";
 import { resolveAgentPrograms } from "./runtimes.js";
-import {
-	type TailscaleSignIn,
-	untilSignInStands,
-} from "../runtime/tailscaleCheck.js";
+import { untilSignInStands } from "../runtime/tailscaleCheck.js";
 import { toDomainProfile } from "./domainProfile.js";
 import {
 	launchProfile,
@@ -75,8 +75,13 @@ import {
 	withModel,
 	claudeModel,
 } from "../../model/agentModel.js";
+import { type OverProfile, PLAIN_ASK } from "../../model/agentLaunch.js";
 import { AgentNotOpen } from "../../model/notOpen.js";
 import type { OfferedProfile } from "../pane/agentPages.js";
+import type { agentProgramMissing } from "./programs.js";
+import type { GuiConversations } from "./agentConversations.js";
+import type { AgentWiringOptions } from "./agentWiring.js";
+import type { ProfileUsability } from "./profileUsability.js";
 
 /**
  * A profile as a command reads it: the agent picker's own row, with what the
@@ -115,27 +120,25 @@ export interface AgentProfilesPorts {
 	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	/** The session an Agent's conversation is in; none yet: undefined. */
-	readonly session: (agentId: AgentId) => Promise<SessionId | undefined>;
+	readonly session: GuiConversations["session"];
 	/** The model a Claude session was given over its profile's. */
 	readonly sessionModel: (session: SessionId) => string | undefined;
 	/** What the profile's plan has left, as last read. */
-	readonly left: (profileId: AgentProfileId, kind: string) => ProfileLeft;
+	readonly left: ProfileUsability["profileLeft"];
 	/** The PATH this Mac looks a command up in. */
 	readonly searchPath: () => string;
 	/** Why a command was not found. */
-	readonly missing: (resolved: MissingProgram) => Reason;
+	readonly missing: typeof agentProgramMissing;
 	/** The Tailscale sign-in a machine is held for, while one stands. */
-	readonly signInOf: (machine: MachineId) => TailscaleSignIn | undefined;
+	readonly signInOf: NonNullable<AgentWiringOptions["signInOf"]>;
 }
 
 /** A profile no launch can run, with why. */
-export interface ProfileSaid {
-	readonly kind: "failed";
+type FailedProfile = Extract<AgentProfileResolution, { kind: "failed" }> & {
 	readonly code: "agent_profile_unavailable";
-	readonly reason: Reason;
-}
+};
 
-const noLaunch = (why: string): ProfileSaid => ({
+const noLaunch = (why: string): FailedProfile => ({
 	kind: "failed",
 	code: "agent_profile_unavailable",
 	reason: bothRead(why),
@@ -238,7 +241,7 @@ export class AgentProfiles {
 		location: WorkspaceLocation,
 		profileId: AgentProfileId,
 	): Promise<string | undefined> {
-		const resolved = await this.resolvedOn(location, profileId, [], undefined);
+		const resolved = await this.resolvedOn(location, profileId);
 		return resolved.kind === "failed" ? resolved.reason.message : undefined;
 	}
 
@@ -265,23 +268,21 @@ export class AgentProfiles {
 	 */
 	forLaunch(
 		profileId: AgentProfileId,
-		extraArgs: readonly string[],
-		resume: SessionId | undefined,
-		started: StartModel | undefined,
+		{ extraArgs, resume, model: started }: OverProfile,
 	):
 		| {
 				readonly kind: "configured";
 				readonly profile: ConfiguredAgentProfile;
 				readonly chosenModel: string | undefined;
 		  }
-		| ProfileSaid {
+		| FailedProfile {
 		const configured = this.configured(profileId);
 		if (!configured) {
 			return noLaunch(noSuchProfileWords(profileId));
 		}
 		if (resume !== undefined && !isFollowedKind(configured.kind)) {
 			return noLaunch(
-				`「${configured.display_name}」は ${configured.kind} プロファイルで、再開できるセッションがありません。`,
+				`「${configured.display_name}」: ${obstacleSaid({ kind: "cli_unresumable", cli: cliNamed(configured.kind) })}`,
 			);
 		}
 		let model = started?.name;
@@ -316,6 +317,8 @@ export class AgentProfiles {
 		// arguments pick (`withSession`), so its record says exactly one; a
 		// launch that chose a model, its model in place of the profile's
 		// (`withModel`).
+		// This launch's own arguments come after the profile's: a CLI goes by
+		// its last flag.
 		const given = [...configured.args, ...extraArgs];
 		const chosen = model === undefined ? given : withModel(given, model);
 		const args = this.#startArgs(
@@ -333,8 +336,7 @@ export class AgentProfiles {
 					resume === undefined
 						? args
 						: withSession(
-								configured.kind,
-								args,
+								{ kind: configured.kind, args },
 								resumeArgs(configured.kind, resume),
 							),
 			},
@@ -352,12 +354,7 @@ export class AgentProfiles {
 		const model = this.#ports.model();
 		for (const { id, profile, ask } of model.agents) {
 			if (ask === undefined) continue;
-			const asked = this.forLaunch(
-				profile.id,
-				ask.extraArgs,
-				ask.resume,
-				ask.model,
-			);
+			const asked = this.forLaunch(profile.id, ask);
 			// One whose profile is not to be had is told so when it is tried.
 			if (asked.kind === "configured" && asked.profile.kind === profile.kind)
 				model.switchAgentProfile(
@@ -374,13 +371,11 @@ export class AgentProfiles {
 	async resolvedOn(
 		location: WorkspaceLocation,
 		profileId: AgentProfileId,
-		extraArgs: readonly string[],
-		resume: SessionId | undefined,
-		started?: StartModel,
+		over: OverProfile = PLAIN_ASK,
 	): Promise<
-		Extract<AgentProfileResolution, { kind: "resolved" }> | ProfileSaid
+		Extract<AgentProfileResolution, { kind: "resolved" }> | FailedProfile
 	> {
-		const asked = this.forLaunch(profileId, extraArgs, resume, started);
+		const asked = this.forLaunch(profileId, over);
 		if (asked.kind === "failed") return asked;
 		const runtime = runtimeFor(location);
 		// The lookup is a command on the machine: one held for a Tailscale
@@ -389,7 +384,7 @@ export class AgentProfiles {
 		const race = await untilSignInStands(
 			runtime.id,
 			this.#ports.signInOf,
-			resolveAgentProfile(runtime, asked.profile, [], this.#ports.searchPath()),
+			resolveAgentProfile(runtime, asked.profile, this.#ports.searchPath()),
 		);
 		if (race.kind === "held") {
 			return {
@@ -419,12 +414,7 @@ export class AgentProfiles {
 	 */
 	async forSessions(place: RequestedLocation, profileId: AgentProfileId) {
 		const location = workspaceLocation(place);
-		const resolution = await this.resolvedOn(
-			location,
-			profileId,
-			[],
-			undefined,
-		);
+		const resolution = await this.resolvedOn(location, profileId);
 		if (resolution.kind === "failed") {
 			throw new NamedFailure(
 				withReason(errorWireAt("sessions_unreadable"), resolution.reason),
@@ -443,7 +433,7 @@ export class AgentProfiles {
 	 * which runs none.
 	 */
 	#startArgs(
-		kind: string,
+		kind: AgentProfileKind,
 		args: readonly string[],
 		resumes: boolean,
 		advisor: string | undefined,
@@ -560,13 +550,11 @@ export class AgentProfiles {
 			configured.args,
 			this.#ports.config().agents.claude.model,
 		);
-		const resolved = await this.resolvedOn(
-			workspace.location,
-			profileId,
-			[],
-			session,
-			model === undefined ? undefined : { name: model, chosen: false },
-		);
+		const resolved = await this.resolvedOn(workspace.location, profileId, {
+			extraArgs: [],
+			...(session === undefined ? {} : { resume: session }),
+			...(model === undefined ? {} : { model: { name: model, chosen: false } }),
+		});
 		if (resolved.kind === "failed")
 			throw new NamedFailure(
 				withReason(errorWireAt(resolved.code), resolved.reason),
@@ -580,8 +568,16 @@ export class AgentProfiles {
 			const runtime = runtimeFor(workspace.location);
 			const folder = workspace.root;
 			if (
-				!(await sessionPresent(runtime, resolved.profile, folder, session)) &&
-				(await sessionPresent(runtime, agent.profile, folder, session))
+				!(await sessionPresent(
+					{ runtime, profile: resolved.profile },
+					folder,
+					session,
+				)) &&
+				(await sessionPresent(
+					{ runtime, profile: agent.profile },
+					folder,
+					session,
+				))
 			)
 				throw namedFailureAt(
 					"agent_profile_unavailable",
@@ -594,9 +590,7 @@ export class AgentProfiles {
 			conversation:
 				// Opened again by the ACP handshake (`session/resume`), where
 				// the CLI offers it: the conversation says when it does not.
-				agent.presentation === "gui" &&
-				agent.profile.kind !== "claude" &&
-				agent.profile.kind !== "codex"
+				isAcpKind(agent.profile.kind)
 					? "acp"
 					: !isFollowedKind(agent.profile.kind)
 						? "unfollowed"

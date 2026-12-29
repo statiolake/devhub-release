@@ -53,6 +53,7 @@ import {
 import { bootstrapShell } from "./shell/bootstrapShell.js";
 import { answerQuits, runs } from "./shell/lifecycle.js";
 import { keepAppAwakeWith } from "./browser/agentHold.js";
+import { platformPowerBlocker } from "./shell/keepAwake.js";
 import { appController } from "./shell/appController.js";
 import { shellWindowIfCreated } from "./shell/shellWindow.js";
 import { FRAME_SCHEME_PRIVILEGES } from "./shell/framesProtocol.js";
@@ -79,11 +80,7 @@ installMainLog(mainLogPath(userDataPath));
 // macOS, App Nap would slow a hidden app's timers whatever Chromium does, so
 // the app is kept from being suspended while some page is held, and only
 // then. Everything else follows the platform's power saving.
-if (process.platform === "darwin")
-	keepAppAwakeWith({
-		start: () => electron.powerSaveBlocker.start("prevent-app-suspension"),
-		stop: (id) => electron.powerSaveBlocker.stop(id),
-	});
+if (process.platform === "darwin") keepAppAwakeWith(platformPowerBlocker());
 // A line in that log whenever main's event loop was held up, and by what.
 startEventLoopLagMonitor();
 

@@ -7,7 +7,6 @@
 import type { HostedPage } from "../ptyHost/client.js";
 import type { BrowserTabRef } from "../../ipc/browser.js";
 import { LIGHTBOX_CALLS } from "../../ipc/lightbox.js";
-import type { Pushed } from "../../ipc/calls.js";
 import {
 	type FindAct,
 	type FindHere,
@@ -32,6 +31,8 @@ import type { PagePublication } from "./pagePublication.js";
 import type { ChordEffects } from "./keyboard.js";
 import { pageIntent } from "../../ipc/appShell.js";
 import { shellWindow } from "./shellWindow.js";
+import type { Operations } from "./operations.js";
+import type { Pushes } from "./pushes.js";
 
 const PLACE_AGAIN_LABEL = "もう一度";
 
@@ -53,8 +54,8 @@ export interface KeyboardPlacePorts {
 	readonly browsers: () => BrowserHost;
 	readonly notices: Notices;
 	/** An intent of DevHub's own, nobody waiting for it. */
-	readonly dispatch: (intent: UserIntent) => void;
-	readonly tell: <T>(push: Pushed<T>, payload: NoInfer<T>) => void;
+	readonly dispatch: Operations["dispatchOwn"];
+	readonly tell: Pushes["tell"];
 }
 
 /** A page with a lightbox on it, as it is told to put it away. */
@@ -93,7 +94,7 @@ export class KeyboardPlace {
 	 * screen.
 	 *
 	 * The one fact about the keyboard that is not a function of the model.
-	 * Everything else — the workbench, the Agent beside it, which half of a
+	 * Everything else — the Editor, the Agent beside it, which half of a
 	 * split — is read off the selection, and this is not: selecting a
 	 * Workspace while standing in the Sidebar is a perfectly ordinary thing to
 	 * do and does not mean "and now leave". So it is a fact of its own, set by
@@ -335,6 +336,8 @@ export class KeyboardPlace {
 				continue;
 			}
 			contents.send(LIGHTBOX_CALLS.onCloseLightbox.channel);
+			// Not waited for: a page started again has none, and never says so.
+			this.#lightboxPages.delete(id);
 			closed = true;
 		}
 		return closed;

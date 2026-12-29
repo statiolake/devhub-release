@@ -12,8 +12,8 @@ import {
 	NoticeBoard,
 	type SaidStates,
 } from "./noticeBoard.js";
-import { COPY_DETAIL_LABEL } from "../../model/noticeWords.js";
 import { Refusal } from "../../model/refusal.js";
+import { COPY_DETAIL_LABEL } from "../../model/notice.js";
 
 function board(said?: SaidStates) {
 	const lines: string[] = [];
@@ -403,7 +403,11 @@ describe("the journal", () => {
 	it("writes each notice down once as it goes up and once as it comes down", () => {
 		const { board: b, lines } = board();
 		for (let round = 0; round < 10; round += 1)
-			b.report({ key: "machine:ssh:a", summary: "not answering" });
+			b.report({
+				key: "machine:ssh:a",
+				kind: "machine",
+				summary: "not answering",
+			});
 		b.resolve("machine:ssh:a");
 		const id = b.report({ summary: "event" });
 		// Put away, it is still in the history; it comes down when cleared.

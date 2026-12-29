@@ -7,11 +7,14 @@ import {
 import {
   DEFAULT_THEME_SELECTION,
   parseThemeSelection,
+  THEME_PAIR_FORM,
 } from "../themes/selection.js";
 import { setting, type ConfigTable, type TableValues } from "./declare.js";
 
-const THEME_MOVED =
-  'DevHub のテーマは VS Code のものではなく DevHub 自身のものになりました。`appearance.theme = "light:<name>,dark:<name>"` で、それぞれの外観に組み込みテーマか `[themes.<name>]` テーブルを指定します。';
+/** What the two kinds of theme are called. */
+export const LIGHT_DARK = { light: "ライト", dark: "ダーク" } as const;
+
+const THEME_MOVED = `DevHub のテーマは VS Code のものではなく DevHub 自身のものになりました。\`appearance.theme = "${THEME_PAIR_FORM}"\` で、それぞれの外観に組み込みテーマか \`[themes.<name>]\` テーブルを指定します。`;
 
 /** `[appearance]`. */
 export const APPEARANCE = {
@@ -35,7 +38,7 @@ export const APPEARANCE = {
         row: {
           label: "モード",
           name: "外観モード",
-          values: { auto: "自動", light: "ライト", dark: "ダーク" },
+          values: { auto: "自動", ...LIGHT_DARK },
         },
       },
     ),
@@ -61,10 +64,10 @@ export const APPEARANCE = {
         row: {
           label: "テーマ",
           name: "カラーテーマ",
-          help: "light:<name>,dark:<name> で外観ごとに指定できる。",
+          help: `${THEME_PAIR_FORM} で外観ごとに指定できる。`,
           refused: (typed) => {
             const parsed = parseThemeSelection(typed);
-            return `テーマ名または light:<name>,dark:<name> を指定してください: ${"problem" in parsed ? parsed.problem : ""}。`;
+            return `テーマ名または ${THEME_PAIR_FORM} を指定してください: ${"problem" in parsed ? parsed.problem : ""}。`;
           },
         },
       },

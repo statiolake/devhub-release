@@ -9,7 +9,7 @@ import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import { type AgentRoad, type AuditLog } from "./audit.js";
 import type { BrowserContainer } from "../../model/browserContainer.js";
 import type { BrowserTrail } from "../../model/browserTrail.js";
-import type { PageProblem } from "../../model/browserStates.js";
+import type { PageProblem, PageAddress } from "../../model/browserStates.js";
 import type { AgentControl } from "./control.js";
 import type { DebuggerMux } from "./debuggerMux.js";
 import type { PageFile } from "./pageFile.js";
@@ -24,9 +24,7 @@ import type { BrowserDownloadWire } from "../../ipc/pageHost.js";
 export const LOAD_ABORTED = -3;
 
 /** A page as it is kept: its address, title, and Back and Forward. */
-export interface KeptPage {
-	readonly url: string;
-	readonly title: string;
+export interface KeptPage extends PageAddress {
 	readonly trail?: BrowserTrail | undefined;
 }
 
@@ -74,10 +72,14 @@ export interface BrowserTab {
 	unloaded?: KeptPage;
 }
 
-/** A page, as a list says it. */
-export interface PageAddress {
-	readonly url: string;
-	readonly title: string;
+/** Whether its page is a view in DevHub's window, which a pane shows: any but a popup with a window of its own. */
+export function inAPane(tab: BrowserTab): boolean {
+	return tab.popupWindow === undefined;
+}
+
+/** The zoom the tab's page is drawn at: DevHub's units over the page's CSS pixels. */
+export function zoomOf(tab: BrowserTab): number {
+	return tab.zoom ?? 1;
 }
 
 /** Whether a tab has its page to show: loaded, and no problem to say in its place. */

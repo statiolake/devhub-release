@@ -4,10 +4,10 @@
  * of it (a task's binding, its Agent's metadata).
  */
 
+import type { SessionKey } from "../../model/tokenRequest.js";
 import type { Agent } from "../../model/agent.js";
 import type { AppModel } from "../../model/appModel.js";
-import type { AgentId, SessionId } from "../../model/ids.js";
-import type { MachineId } from "../../model/machineId.js";
+import type { AgentId } from "../../model/ids.js";
 import { machineRanOn } from "../../model/taskAgents.js";
 import { ownerRole, type SessionOwner } from "../../model/tokenReport.js";
 import { isTokenCli } from "../../model/tokenTranscripts.js";
@@ -42,10 +42,9 @@ export interface Recorded {
 /** Whose `session` was, by what is written down; undefined: nothing says. */
 export function recordedOwner(
 	{ tasks, recordOf, orchestrator }: Recorded,
-	machine: MachineId,
-	cli: string,
-	session: SessionId,
+	of: SessionKey,
 ): SessionOwner | undefined {
+	const { machine, cli, session } = of;
 	const bound = tasks
 		.flatMap(({ agents }) => agents)
 		.find(
@@ -61,7 +60,7 @@ export function recordedOwner(
 			role: ownerRole({ id: bound.agentId, managed: true }, orchestrator),
 		};
 	if (!isTokenCli(cli)) return undefined;
-	const record = recordOf(cli, session);
+	const record = recordOf(of);
 	if (record?.name === undefined) return undefined;
 	return {
 		name: record.name,

@@ -22,48 +22,29 @@ import type { CursorPlaces, TextEdit } from "./types";
 /** The most differences Myers looks for before replacing the middle whole. */
 export const MAX_DIFF = 2_000;
 
-/** Lines `[oldStart, oldEnd)` become new lines `[newStart, newEnd)`, 0-based. */
-export interface Hunk {
-  readonly oldStart: number;
-  readonly oldEnd: number;
-  readonly newStart: number;
-  readonly newEnd: number;
-}
-
-/** What changed from `a` to `b`, as hunks in order. */
-export function lineHunks(
-  a: readonly string[],
-  b: readonly string[],
-  max = MAX_DIFF,
-): Hunk[] {
-  let shift = 0;
-  return lineChanges(a, b, max).map(({ start, count, was }) => {
-    const newStart = count === 0 ? start : start - 1;
-    const oldStart = newStart + shift;
-    shift += was.length - count;
-    return {
-      oldStart,
-      oldEnd: oldStart + was.length,
-      newStart,
-      newEnd: newStart + count,
-    };
-  });
-}
-
 /**
- * The edits that make `lines` read `text`, one per hunk, in the
+ * The edits that make `lines` read `text`, one per change, in the
  * coordinates of `lines` (a batch for `pushEditOperations`): nothing outside
- * a hunk is in an edit's range (`linesEdit`).
+ * a change is in an edit's range (`linesEdit`).
  */
-export function reloadEdits(lines: Lines, text: string): TextEdit[] {
-  const count = lines.getLineCount();
-  const a = Array.from({ length: count }, (_, i) =>
+export function reloadEdits(
+  lines: Lines,
+  text: string,
+  max = MAX_DIFF,
+): TextEdit[] {
+  const a = Array.from({ length: lines.getLineCount() }, (_, i) =>
     lines.getLineContent(i + 1),
   );
   const b = linesOf(text);
-  return lineHunks(a, b).map((h) =>
-    linesEdit(lines, h.oldStart + 1, h.oldEnd, b.slice(h.newStart, h.newEnd)),
-  );
+  /** How many lines further down a place is in `lines` than in `text`. */
+  let shift = 0;
+  return lineChanges(a, b, max).map(({ start, count, was }) => {
+    // The first new line, 0-based; with none, the change is after line `start`.
+    const from = count === 0 ? start : start - 1;
+    const place = { start: from + shift + 1, count: was.length };
+    shift += was.length - count;
+    return linesEdit(lines, place, b.slice(from, from + count));
+  });
 }
 
 /**

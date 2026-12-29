@@ -21,6 +21,7 @@
  * says `domcontentloaded` or `commit` — as their own contract, as Playwright's do.
  */
 
+import type { DriverAnswer } from "./verbs.js";
 import { clamp } from "../../model/clamp.js";
 import { listIn } from "../../model/record.js";
 import { answerPart, resultPart } from "../cli/answerPart.js";
@@ -56,11 +57,7 @@ import {
 	wholeSteps,
 } from "./filledPage.js";
 import { NotAllowed } from "./policy.js";
-import {
-	type BrowserDriver,
-	type DriverAnswer,
-	type DriverCaller,
-} from "./driver.js";
+import { type BrowserDriver, type DriverCaller } from "./driver.js";
 import { MODIFIER_BITS } from "./keys.js";
 import { fillLogin } from "./loginFill.js";
 import { capture, evaluate, goTo, reload } from "./pageActs.js";

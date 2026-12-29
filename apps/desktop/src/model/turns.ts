@@ -6,7 +6,8 @@
  * message dropped, by name (`Transcript.dropped`): the transcript is the
  * account.
  */
-import type { AgentPresentation } from "./agentProfile.js";
+import { UNKNOWN_REASON } from "./failure.js";
+import { type AgentPresentation, TERMINAL_KINDS } from "./agentProfile.js";
 import {
   type Transcript,
   type TranscriptEntry,
@@ -15,6 +16,7 @@ import {
   isTold,
   ownWords,
   type UserEntry,
+  isMessage,
 } from "./conversation.js";
 import { accountAfter } from "./devhubEscalation.js";
 import { firstSaid } from "./cutText.js";
@@ -32,12 +34,19 @@ export function turnReadable(agent: {
   return agent.presentation === "gui";
 }
 
+/** Whether `agent`, if it is open at all, has a conversation (`turnReadable`). */
+export function hasConversation(
+  agent: Parameters<typeof turnReadable>[0] | undefined,
+): boolean {
+  return agent !== undefined && turnReadable(agent);
+}
+
 /**
  * Why a terminal agent is refused the orchestrator, for `what` (what was
  * refused, a noun phrase): said the same by the CLI and DevHub's own UI.
  */
 export function terminalAgentRefusal(what: string): string {
-  return `${what}: ターミナル (TUI) のエージェントは Orchestrator の管理下に置けません — DevHub はそのターンの内容を読めないため、いつ動いているかも、渡した言葉がどうなったかもわかりません。代わりに、GUI のあるプロファイル (custom 以外) で新しいエージェントを始めてください。新しい GUI エージェントにはターミナルの会話は引き継がれません。`;
+  return `${what}: ターミナル (TUI) のエージェントは Orchestrator の管理下に置けません — DevHub はそのターンの内容を読めないため、いつ動いているかも、渡した言葉がどうなったかもわかりません。代わりに、GUI のあるプロファイル (${TERMINAL_KINDS} 以外) で新しいエージェントを始めてください。新しい GUI エージェントにはターミナルの会話は引き継がれません。`;
 }
 
 /**
@@ -48,7 +57,7 @@ export function terminalAgentRefusal(what: string): string {
  * left undone is the caller's to add.
  */
 export function unfollowedRefusal(what: string): string {
-  return `${what}: 自分で指定したコマンドを動かすターミナルのエージェントで、いつ言葉を受け付けるか、いつ作業を終えたかが DevHub には分かりません。伝えることは、マスターがそのエージェントのターミナルに直接入力します。DevHub から伝えたり、終わるのを待ったりするには、GUI のあるプロファイル (custom 以外) で新しいエージェントを始めてください。`;
+  return `${what}: 自分で指定したコマンドを動かすターミナルのエージェントで、いつ言葉を受け付けるか、いつ作業を終えたかが DevHub には分かりません。伝えることは、マスターがそのエージェントのターミナルに直接入力します。DevHub から伝えたり、終わるのを待ったりするには、GUI のあるプロファイル (${TERMINAL_KINDS} 以外) で新しいエージェントを始めてください。`;
 }
 
 /**
@@ -77,9 +86,7 @@ export interface TurnWords {
 
 /** Whether it is a message of the conversation itself: words, or a command line; not a subagent's. */
 export function isTopMessage(entry: TranscriptEntry): boolean {
-  return (
-    (entry.kind === "user" || entry.kind === "command") && entry.parent === null
-  );
+  return isMessage(entry) && entry.parent === null;
 }
 
 export function turnWordsAfter(
@@ -178,7 +185,7 @@ export function noAnswer(
   return turn?.over === true
     ? {
         message: `its turn ended ${turn.outcome ?? "without an outcome"}`,
-        shown: `ターンが最後まで進みませんでした（${turn.outcome ?? "理由は不明"}）`,
+        shown: `ターンが最後まで進みませんでした（${turn.outcome ?? UNKNOWN_REASON}）`,
       }
     : undefined;
 }

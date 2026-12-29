@@ -31,7 +31,7 @@ import { pageBridge } from "./bridge";
 import { toPageCrashError } from "./failure";
 import { Failure } from "./components/shell/SurfaceState";
 import { reloadPage } from "./pageReload";
-import { drawnFailure } from "../model/failure";
+import { drawnFailure, technicalOf } from "../model/failure";
 
 interface PageBoundaryProps {
   readonly children: ReactNode;
@@ -58,9 +58,7 @@ export class PageBoundary extends Component<
     const failure = toPageCrashError(error);
     pageBridge<Bridge<typeof PAGE_CALLS>>("current").raiseFailure({
       ...failure,
-      technical: [failure.technical, info.componentStack]
-        .filter((part) => part !== undefined && part !== null && part !== "")
-        .join("\n"),
+      ...technicalOf([failure.technical, info.componentStack ?? undefined]),
     });
   }
 
@@ -77,12 +75,10 @@ export class PageBoundary extends Component<
         <Failure
           {...drawn}
           actions={{ primary: { label: "再読み込み", run: reloadPage } }}
-          technical={[
+          {...technicalOf([
             `${error.module} · ${error.code} · ${error.runtimeVersion}`,
             drawn.technical,
-          ]
-            .filter((part) => part !== undefined)
-            .join("\n")}
+          ])}
         />
       </section>
     );

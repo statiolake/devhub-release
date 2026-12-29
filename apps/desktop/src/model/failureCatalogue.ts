@@ -6,6 +6,10 @@
 import type { NoticeLevel } from "./notice.js";
 import type { AppErrorCode } from "./appError.js";
 
+/** Said after whose machine it is. */
+export const NO_DEVHUB_COMMAND =
+  "ターミナルでは devhub コマンドを使用できません。";
+
 export const AGENT_ENDED = "エージェントが終了しました";
 
 export const STATE_NOT_SAVED =
@@ -74,8 +78,7 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCode, string>> = {
   terminal_socket_path_too_long:
     "DevHub のデータフォルダのパスが長すぎるため、ターミナルを起動できません。",
   terminal_socket_unusable: "ターミナルを起動できません。",
-  terminal_launcher_unavailable:
-    "このマシンのターミナルでは devhub コマンドを使用できません。",
+  terminal_launcher_unavailable: `このマシンの${NO_DEVHUB_COMMAND}`,
   api_billing_switched: "Claude エージェントの課金方法が変わりました。",
   state_migrated:
     "このバージョン向けに保存済みのワークスペースを更新しました。",

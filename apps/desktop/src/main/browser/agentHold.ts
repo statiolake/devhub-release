@@ -37,14 +37,12 @@
  * and its renderer takes the visibility the browser last sent.
  */
 
+import type { PowerBlocker } from "../shell/keepAwake.js";
 import type { AgentId } from "../../model/ids.js";
 import type { BrowserTab } from "./types.js";
 
 /** What holds the app awake while some page is held: macOS's power-save blocker. */
-export interface AppAwake {
-	start(): number;
-	stop(id: number): void;
-}
+export type AppAwake = Pick<PowerBlocker, "start" | "stop">;
 
 let awake: AppAwake | undefined;
 let awakeId: number | undefined;

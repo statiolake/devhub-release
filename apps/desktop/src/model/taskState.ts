@@ -87,12 +87,8 @@ export type TaskState =
       readonly on: Cause;
       readonly known: true;
     }
-  /** `on`: what acts on it next, always; `overdue`: past its bound, so it is said to the person. */
-  | {
-      readonly kind: "neglected";
-      readonly on: Wait;
-      readonly overdue?: true;
-    };
+  /** What acts on it next, always; overdue, it is said to the person. */
+  | ({ readonly kind: "neglected" } & Due);
 
 export type TaskStateKind = TaskState["kind"];
 
@@ -133,11 +129,12 @@ export function taskStateOf(
   // what is due, still counts that watch's bound.
   if (backgroundWatched(moment) && supposing.trying !== true)
     return { kind: "processing" };
-  const { on, overdue } = nextOf(moment, supposing);
-  if (overdue) return { kind: "neglected", on, overdue };
-  return on.kind === "muted" || on.kind === "retry" || on.kind === "closing"
+  const next = nextOf(moment, supposing);
+  const { on, overdue } = next;
+  return !overdue &&
+    (on.kind === "muted" || on.kind === "retry" || on.kind === "closing")
     ? { kind: "waiting", on }
-    : { kind: "neglected", on };
+    : { kind: "neglected", ...next };
 }
 
 /** Its cards are being read again now. Not while the rate limit refuses them: that is a wait on the limit, each sweep's read only asking. */
@@ -256,9 +253,7 @@ export function stateWhy(task: {
 
 /** What DevHub does next on a 放置 task, in one clause. */
 function nextWords(state: Extract<TaskState, { kind: "neglected" }>): string {
-  return state.overdue === true
-    ? "進められないことを報告する"
-    : waitWords(state.on);
+  return state.overdue ? "進められないことを報告する" : waitWords(state.on);
 }
 
 /** Why a task is 待機, in words. */
@@ -308,18 +303,9 @@ export const TASK_STATE_DISPLAY_WORDS: Readonly<Record<TaskStateKind, string>> =
  */
 export const QUEUED_WORDS = "キュー待ち";
 
-/**
- * A task whose close or drop is held at work left in its worktrees
- * (`TaskWire.cleanupHold`), marked beside its state whatever it is (the
- * leader's turn on it is 確認中, its question to the person 回答待ち):
- * `CLEANUP_HELD_WORDS` on the screen, `CLEANUP_HELD_TITLE` its tooltip.
- */
-export const CLEANUP_HELD_WORDS = `後片付け${HELD_WORD}`;
-export const CLEANUP_HELD_TITLE =
-  "後片付け保留: クローズ（または破棄）は決まったが、ワークツリーに残った作業のため後片付けを止めた。何も捨てていない。リーダーが処理する（task cleanup）。";
 /** The setting that says how many tasks run at once. */
 export const MAX_RUNNING_LABEL = "実行中のタスク";
-export const QUEUED_TITLE = `キュー待ち: 進行中だが、同時に動かすタスクが設定の「${MAX_RUNNING_LABEL}」の上限に達しているため、空きを待っている。メンバーはまだ実行していない`;
+export const QUEUED_TITLE = `${QUEUED_WORDS}: ${TASK_STATE_DISPLAY_WORDS.processing}だが、同時に動かすタスクが設定の「${MAX_RUNNING_LABEL}」の上限に達しているため、空きを待っている。メンバーはまだ実行していない`;
 
 /**
  * A state in words for the screen: `進行中`, `待機`.

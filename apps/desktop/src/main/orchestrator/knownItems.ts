@@ -14,21 +14,25 @@
  * follow this source's own readings alone.
  */
 
-import { isWebUrl } from "../../model/outsideLinks.js";
+import type { ProjectSeen } from "../../model/github.js";
+import type { ItemNames } from "../../model/itemRenames.js";
 import { projectKey, sameProject } from "../../model/projectRef.js";
 import {
 	type GitHubItem,
-	gitHubItemKey,
-	isItemOpen,
+	type GitHubItemId,
 	type ItemBoard,
 	type KnownItem,
-	linkKey,
+	isItemOpen,
 	isOpenAndMine,
+	itemAlone,
+	itemId,
+	standsSame,
 } from "../../model/github.js";
 import type { ItemAsker, ItemLearned } from "../shell/githubItemKeeper.js";
 import { type GitHubReading, type PullReading } from "./githubReading.js";
-import type { RestSignals } from "./githubFreshness.js";
+import type { GitHubFreshness } from "./githubFreshness.js";
 import { itemAhead } from "./itemAhead.js";
+import type { GitHubSourcePorts } from "./githubItems.js";
 
 /**
  * What a search did not give, where GitHub counted more than it gave (a
@@ -47,12 +51,12 @@ export interface KnownItemsPorts {
 	readonly items: Pick<ItemAsker, "now" | "learn">;
 	/** The registered Projects now, the ones that name one. */
 	readonly boards: () => readonly string[];
-	/** The item URLs managed agents and tasks are linked to now. */
-	readonly linked: () => readonly string[];
+	/** The items managed agents and tasks are linked to now. */
+	readonly linked: GitHubSourcePorts["linked"];
 	/** Whether a complete pass has been read since `forget`. */
 	readonly passed: () => boolean;
 	/** What REST says of an item beyond its reading (`RestSignals`). */
-	readonly signals: (item: GitHubItem) => RestSignals;
+	readonly signals: GitHubFreshness["signals"];
 }
 
 export class KnownItems {
@@ -69,30 +73,37 @@ export class KnownItems {
 	#completeFor: string | undefined;
 	/** What that search did not give; undefined when it gave all it counted. */
 	#notGiven: NotGiven | undefined;
-	/** Linked items read by URL, by their URL key. */
-	#linkedItems = new Map<string, KnownItem>();
 	/**
-	 * Items read again because REST saw them move (`refresh`), by URL key:
+	 * What a link was read to name that GitHub answered under another name
+	 * (its repository renamed, the Issue transferred): the link's id → the
+	 * item, by whose own id everything here is kept. It stays so: never
+	 * forgotten.
+	 */
+	readonly #named = new Map<GitHubItemId, KnownItem>();
+	/** Linked items read by URL, by their id. */
+	#linkedItems = new Map<GitHubItemId, KnownItem>();
+	/**
+	 * Items read again because REST saw them move (`refresh`), by id:
 	 * the latest word on them until a pass reads them again.
 	 */
-	#refreshed = new Map<string, KnownItem>();
+	#refreshed = new Map<GitHubItemId, KnownItem>();
 	/**
-	 * Cards read on demand (`readNow`), by URL key: the latest word on them
+	 * Cards read on demand (`readNow`), by id: the latest word on them
 	 * until a pass reads them again (by URL, or found by the search).
 	 */
-	#onDemand = new Map<string, KnownItem>();
-	#titles = new Map<string, string>();
+	#onDemand = new Map<GitHubItemId, KnownItem>();
+	#projects = new Map<string, ProjectSeen>();
 	#pulls = new Map<string, PullReading>();
-	/** When each linked item (URL key) was last read, by URL. */
-	#linkedReadAt = new Map<string, number>();
+	/** When each linked item (by id) was last read, by URL. */
+	#linkedReadAt = new Map<GitHubItemId, number>();
 	/** When each pull request's details (node id) were last read. */
 	#pullReadAt = new Map<string, number>();
 	/**
-	 * When each item (URL key) was last read, by any path (a search page,
+	 * When each item (by id) was last read, by any path (a search page,
 	 * by URL, on demand, a refresh): what its pull request's details are
 	 * weighed against (`detailsOf`).
 	 */
-	#itemReadAt = new Map<string, number>();
+	#itemReadAt = new Map<GitHubItemId, number>();
 	/** When GitHub was asked for each reading held: what the others' is weighed against. */
 	readonly #askedAt = new WeakMap<KnownItem | PullReading, number>();
 
@@ -104,7 +115,7 @@ export class KnownItems {
 		this.#notGiven = undefined;
 		this.#completeFor = undefined;
 		this.#linkedItems = new Map();
-		this.#titles = new Map();
+		this.#projects = new Map();
 		this.#pulls = new Map();
 		this.#linkedReadAt = new Map();
 		this.#pullReadAt = new Map();
@@ -120,32 +131,45 @@ export class KnownItems {
 	 * them, and the ones not asked this time keep what was last read.
 	 */
 	tookExtras(
-		reading: Pick<GitHubReading, "titles" | "linked" | "pulls">,
+		reading: Pick<GitHubReading, "projects" | "linked" | "pulls">,
 		at: number,
 		askedAt: number,
 	): void {
-		for (const [ref, title] of reading.titles) this.#titles.set(ref, title);
-		for (const [url, item] of reading.linked) {
-			const key = linkKey(url);
+		for (const [ref, seen] of reading.projects) this.#projects.set(ref, seen);
+		for (const [asked, item] of reading.linked) {
+			const key = this.#readByUrl(asked, item, at);
 			this.#onDemand.delete(key);
 			this.#refreshed.delete(key);
 			this.#linkedItems.set(key, item);
-			this.#readByUrl(key, at);
 		}
 		this.#tell([...reading.linked.values()], reading.pulls, askedAt);
 		this.#tookDetails(reading.pulls, at);
 	}
 
-	/** The item of `key` was read by its URL at `at`. */
-	#readByUrl(key: string, at: number): void {
+	/** `item` was the answer to `asked` at `at`: its key. */
+	#readByUrl(asked: GitHubItemId, item: KnownItem, at: number): GitHubItemId {
+		const key = itemId(item);
+		if (asked !== key) this.#named.set(asked, item);
 		this.#linkedReadAt.set(key, at);
 		this.#itemReadAt.set(key, at);
+		return key;
+	}
+
+	/** The key of the item asked for as `asked`: the one GitHub answered it with, once it did. */
+	keyOf(asked: GitHubItemId): GitHubItemId {
+		const item = this.#named.get(asked);
+		return item === undefined ? asked : itemId(item);
+	}
+
+	/** The names GitHub answered with another, with the item by its name now (`TaskStore.itemsRenamed`). */
+	renamed(): ItemNames {
+		return new Map([...this.#named].map(([id, item]) => [id, itemAlone(item)]));
 	}
 
 	/** A page of the search, asked at `askedAt`, gave `items` at `at`. */
 	tookPage(items: readonly KnownItem[], at: number, askedAt: number): void {
 		for (const item of items) {
-			this.#itemReadAt.set(gitHubItemKey(item), at);
+			this.#itemReadAt.set(itemId(item), at);
 			this.#askedAt.set(item, askedAt);
 		}
 	}
@@ -164,8 +188,8 @@ export class KnownItems {
 		this.#completeFor = under;
 		// The search is the latest word on everything it gave again.
 		for (const item of items) {
-			this.#onDemand.delete(gitHubItemKey(item));
-			this.#refreshed.delete(gitHubItemKey(item));
+			this.#onDemand.delete(itemId(item));
+			this.#refreshed.delete(itemId(item));
 		}
 		// Told now and not page by page: a search is taken in whole.
 		this.ports.items.learn(items.flatMap((item) => this.#learned(item)));
@@ -177,11 +201,10 @@ export class KnownItems {
 		at: number,
 		askedAt: number,
 	): void {
-		for (const [url, item] of reading.linked) {
-			const key = linkKey(url);
+		for (const [asked, item] of reading.linked) {
+			const key = this.#readByUrl(asked, item, at);
 			this.#refreshed.set(key, item);
 			this.#onDemand.delete(key);
-			this.#readByUrl(key, at);
 			if (this.#linkedItems.has(key)) this.#linkedItems.set(key, item);
 		}
 		this.#tell([...reading.linked.values()], reading.pulls, askedAt);
@@ -189,11 +212,11 @@ export class KnownItems {
 	}
 
 	/**
-	 * One card (`key`) asked for on demand at `askedAt` and read at `at`, answered to `viewer`: the item
+	 * One card (`asked`) read on demand, asked for at `askedAt` and read at `at`, answered to `viewer`: the item
 	 * and its pull request's `details` are of the same moment.
 	 */
 	tookOnDemand(
-		key: string,
+		asked: GitHubItemId,
 		item: KnownItem,
 		details: PullReading | undefined,
 		viewer: string,
@@ -201,8 +224,8 @@ export class KnownItems {
 		askedAt: number,
 	): void {
 		this.#onDemandViewer = viewer;
+		const key = this.#readByUrl(asked, item, at);
 		this.#onDemand.set(key, item);
-		this.#readByUrl(key, at);
 		const pulls = new Map(
 			details === undefined ? [] : [[details.nodeId, details]],
 		);
@@ -292,8 +315,8 @@ export class KnownItems {
 		const held = new Set([
 			...this.linked().keys(),
 			...this.#searchedKeys(),
-			...(this.beyond()?.kept ?? []).map(gitHubItemKey),
-			...partial.map(gitHubItemKey),
+			...(this.beyond()?.kept ?? []).map(itemId),
+			...partial.map(itemId),
 			...this.#onDemand.keys(),
 			...this.#refreshed.keys(),
 		]);
@@ -304,12 +327,12 @@ export class KnownItems {
 	// --- what is known ------------------------------------------------------------
 
 	/** The title GitHub gave registered Project `ref`. */
-	title(ref: string): string | undefined {
-		return this.#titles.get(ref);
+	project(ref: string): ProjectSeen | undefined {
+		return this.#projects.get(ref);
 	}
 
-	/** When each linked item (URL key) was last read, by URL. */
-	get linkedReadAt(): ReadonlyMap<string, number> {
+	/** When each linked item (by id) was last read, by URL. */
+	get linkedReadAt(): ReadonlyMap<GitHubItemId, number> {
 		return this.#linkedReadAt;
 	}
 
@@ -322,17 +345,17 @@ export class KnownItems {
 	 * Whether a reading of linked item `key` by itself is held: by URL, or on
 	 * demand. One read once and held no more is not read (`due`).
 	 */
-	hasRead(key: string): boolean {
+	hasRead(key: GitHubItemId): boolean {
 		return this.#byItself(key) !== undefined;
 	}
 
 	/** The newest reading of `key` by itself, not of the search. */
-	#byItself(key: string): KnownItem | undefined {
+	#byItself(key: GitHubItemId): KnownItem | undefined {
 		return this.#reread(key) ?? this.#linkedItems.get(key);
 	}
 
 	/** What a read on demand, or a refresh, found of `key`: newer than the search's. */
-	#reread(key: string): KnownItem | undefined {
+	#reread(key: GitHubItemId): KnownItem | undefined {
 		return this.#onDemand.get(key) ?? this.#refreshed.get(key);
 	}
 
@@ -349,18 +372,19 @@ export class KnownItems {
 		const relevant = this.relevant();
 		if (relevant === undefined || viewer === undefined)
 			return relevant === undefined ? undefined : [];
-		return relevant.map(({ item, boards }) => this.#now(item, boards));
-	}
-
-	/** Whether `items` gives one of these, by the keeper's keys (`linkKey`). */
-	shows(keys: ReadonlySet<string>): boolean {
-		return (this.relevant() ?? []).some(({ item }) =>
-			keys.has(gitHubItemKey(item)),
+		const refs = this.ports.boards();
+		return relevant.map((item) =>
+			this.#now(item, registeredOf(item.boards, refs)),
 		);
 	}
 
+	/** Whether `items` gives one of these, by the keeper's keys (`linkId`). */
+	shows(keys: ReadonlySet<GitHubItemId>): boolean {
+		return (this.relevant() ?? []).some((item) => keys.has(itemId(item)));
+	}
+
 	/** When GitHub last gave item `key` (`#itemReadAt`); undefined: not since launch. */
-	readAt(key: string): number | undefined {
+	readAt(key: GitHubItemId): number | undefined {
 		return this.#itemReadAt.get(key);
 	}
 
@@ -384,10 +408,10 @@ export class KnownItems {
 		const askedAt = (one: KnownItem | PullReading) =>
 			this.#askedAt.get(one) ?? 0;
 		const ahead = itemAhead(
-			{ read: item, askedAt: askedAt(item) },
+			{ said: item, at: askedAt(item) },
 			details === undefined
 				? undefined
-				: { read: details, askedAt: askedAt(details) },
+				: { said: details, at: askedAt(details) },
 			this.ports.items.now(item),
 		);
 		const boards = registeredOf(ahead.boards, this.ports.boards());
@@ -401,35 +425,22 @@ export class KnownItems {
 	}
 
 	/**
-	 * The items `items` gives, as read, with their registered Projects: the
-	 * searched ones on a registered Project, and the linked ones (searched,
-	 * or read by URL). Undefined until the first pass is in (`found`).
+	 * The items `items` gives, as read: the searched ones on a registered
+	 * Project, and the linked ones (searched, or read by URL). Undefined until the first pass is in (`found`).
 	 */
-	relevant():
-		| readonly {
-				readonly item: KnownItem;
-				readonly boards: readonly ItemBoard[];
-		  }[]
-		| undefined {
+	relevant(): readonly KnownItem[] | undefined {
 		const refs = this.ports.boards();
 		const found = this.found();
 		if (this.viewer === undefined || found === undefined) return undefined;
 		const linked = this.linked();
-		const out = new Map<
-			string,
-			{
-				item: KnownItem;
-				boards: readonly ItemBoard[];
-			}
-		>();
+		const out = new Map<string, KnownItem>();
 		const add = (item: KnownItem, asked = false) => {
 			if (out.has(item.nodeId)) return;
 			const boards = registeredOf(item.boards, refs);
-			if (boards.length === 0 && !asked && !linked.has(gitHubItemKey(item)))
-				return;
-			out.set(item.nodeId, { item, boards });
+			if (boards.length === 0 && !asked && !linked.has(itemId(item))) return;
+			out.set(item.nodeId, item);
 		};
-		for (const item of found) add(this.#reread(gitHubItemKey(item)) ?? item);
+		for (const item of found) add(this.#reread(itemId(item)) ?? item);
 		const searched = this.#searchedKeys();
 		// One the search gave until it was closed is held by the reading that
 		// saw it close (`#refreshed`), not yet by a pass's.
@@ -438,7 +449,7 @@ export class KnownItems {
 			if (item !== undefined) add(item);
 		}
 		for (const item of this.beyond()?.kept ?? [])
-			add(this.#reread(gitHubItemKey(item)) ?? item);
+			add(this.#reread(itemId(item)) ?? item);
 		// A card an operation read on demand counts even before its link is
 		// written (`task link`, a gate's task): it was asked for.
 		for (const item of this.#onDemand.values()) add(item, true);
@@ -456,13 +467,9 @@ export class KnownItems {
 		const details = this.#pulls.get(pull.nodeId);
 		// Threads past the page read are not whole: a miss, paged through.
 		if (details?.threadsAfter !== undefined) return undefined;
-		if (
-			details === undefined ||
-			details.state === pull.state ||
-			(isItemOpen(details.state) && isItemOpen(pull.state))
-		)
+		if (details === undefined || standsSame(details.state, pull.state))
 			return details;
-		const itemAt = this.#itemReadAt.get(gitHubItemKey(pull));
+		const itemAt = this.#itemReadAt.get(itemId(pull));
 		const detailsAt = this.#pullReadAt.get(pull.nodeId);
 		return itemAt !== undefined &&
 			(detailsAt === undefined || itemAt > detailsAt)
@@ -475,16 +482,15 @@ export class KnownItems {
 		return JSON.stringify(this.ports.boards().map(projectKey).sort());
 	}
 
-	/** The items managed agents are linked to: URL key → URL. */
-	linked(): Map<string, string> {
-		const out = new Map<string, string>();
-		for (const url of this.ports.linked())
-			if (isWebUrl(url.trim())) out.set(linkKey(url), url.trim());
-		return out;
+	/** The items the open tasks and gates are about, by the key each is kept under. */
+	linked(): Map<GitHubItemId, GitHubItem> {
+		return new Map(
+			this.ports.linked().map((item) => [this.keyOf(itemId(item)), item]),
+		);
 	}
 
-	#searchedKeys(): Set<string> {
-		return new Set((this.found() ?? []).map(gitHubItemKey));
+	#searchedKeys(): Set<GitHubItemId> {
+		return new Set((this.found() ?? []).map(itemId));
 	}
 
 	/**
@@ -525,21 +531,21 @@ export class KnownItems {
 		return {
 			count: count - gave.size,
 			kept: [...(this.found() ?? []), ...(this.beyond()?.kept ?? [])]
-				.map((item) => this.#itemOf(gitHubItemKey(item)) ?? item)
+				.map((item) => this.#itemOf(itemId(item)) ?? item)
 				.filter((item) => !gave.has(item.nodeId) && isOpenAndMine(item)),
 		};
 	}
 
-	/** Linked items the last complete search did not give, by URL key: all of them. */
-	uncovered(): Map<string, string> {
+	/** Linked items the last complete search did not give, by id: all of them. */
+	uncovered(): Map<GitHubItemId, GitHubItem> {
 		const searched = this.#searchedKeys();
 		return new Map([...this.linked()].filter(([key]) => !searched.has(key)));
 	}
 
 	/** The open pull requests among them. */
 	openPulls(): readonly KnownItem[] {
-		return (this.relevant() ?? []).flatMap(({ item }) =>
-			item.kind === "pull" && isItemOpen(item.state) ? [item] : [],
+		return (this.relevant() ?? []).filter(
+			(item) => item.kind === "pull" && isItemOpen(item.state),
 		);
 	}
 
@@ -548,23 +554,23 @@ export class KnownItems {
 		return [...new Set(this.openPulls().map((item) => item.nodeId))];
 	}
 
-	/** An item as last read (`relevant`'s newest), by URL key, read by any path. */
-	#itemOf(key: string): KnownItem | undefined {
+	/** An item as last read (`relevant`'s newest), by id, read by any path. */
+	#itemOf(key: GitHubItemId): KnownItem | undefined {
 		return (
 			this.#byItself(key) ??
 			[...(this.found() ?? []), ...(this.beyond()?.kept ?? [])].find(
-				(one) => gitHubItemKey(one) === key,
+				(one) => itemId(one) === key,
 			)
 		);
 	}
 
 	/**
-	 * The pull requests the open tasks link, as read, by URL key: their
+	 * The pull requests the open tasks link, as read, by id: their
 	 * details are kept whatever their state (a merged one's included), and
 	 * one with none is a miss (`due`).
 	 */
-	taskPulls(): Map<string, KnownItem> {
-		const out = new Map<string, KnownItem>();
+	taskPulls(): Map<GitHubItemId, KnownItem> {
+		const out = new Map<GitHubItemId, KnownItem>();
 		for (const key of this.linked().keys()) {
 			const item = this.#itemOf(key);
 			if (item?.kind === "pull") out.set(key, item);
@@ -587,7 +593,7 @@ export class KnownItems {
 
 	/** The items REST watches: every one `items` gives. */
 	tracked(): readonly KnownItem[] {
-		return (this.relevant() ?? []).map(({ item }) => item);
+		return this.relevant() ?? [];
 	}
 }
 

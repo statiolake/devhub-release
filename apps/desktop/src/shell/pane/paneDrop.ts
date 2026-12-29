@@ -8,6 +8,7 @@
  * `tabDropAt`, which reads the strip.
  */
 
+import { tabNumber } from "../../model/tabNames";
 import { sameJson } from "../../model/jsonValue";
 import type { PageId } from "../../model/pageId";
 import { DIRECTION_WORDS } from "../../model/layoutPlaces";
@@ -17,6 +18,7 @@ import {
   paneIdsOf,
   tabIndexOf,
   type WorkspaceLayout,
+  onTabOnScreen,
 } from "../../model/layoutShape";
 import { within, type LayoutRect, type Point } from "../../model/geometry";
 import { STANDING_TAB } from "../components/tabStrip/standingTab";
@@ -25,23 +27,30 @@ import { PANE_SEAM } from "../../model/windowLayout";
 /** On a pane: beside it, in its place, or (`page`) the page there takes it. */
 export type PaneDropWhere = LayoutDirection | "swap" | "page";
 
+/** In the tab strip: a tab there, or a new one at its end. */
+export type StripDrop = { readonly tab: number } | "new-tab";
+
+/** What is dragged: a pane by its grip, or a whole tab out of the strip. */
+export type PaneDragSource =
+  | { readonly pane: PageId }
+  | { readonly tab: number };
+
 export type PaneDrop =
   | { readonly pane: PageId; readonly where: PaneDropWhere }
   /** A whole side of the tab on screen. */
   | { readonly edge: LayoutDirection }
-  | { readonly tab: number }
-  | "new-tab";
+  | StripDrop;
 
 /** The tab of the strip under the point, or the strip's end; none elsewhere. */
 export function tabDropAt(
   root: HTMLElement | null,
-  x: number,
-  y: number,
-): { readonly tab: number } | "new-tab" | undefined {
+  point: Point,
+): StripDrop | undefined {
   const strip = root?.querySelector(".devhub-tabs");
   if (strip == null) return undefined;
   const box = strip.getBoundingClientRect();
-  if (!within({ x, y }, box)) return undefined;
+  if (!within(point, box)) return undefined;
+  const { x } = point;
   const tabs = [...strip.querySelectorAll(STANDING_TAB)];
   const at = tabs.findIndex((one) => {
     const r = one.getBoundingClientRect();
@@ -61,9 +70,11 @@ export function paneDropAt(
   point: Point,
   boxes: ReadonlyMap<PageId, LayoutRect>,
   unit: ReadonlySet<PageId>,
-  onStrip: { readonly tab: number } | "new-tab" | undefined,
+  onStrip: StripDrop | undefined,
   /** Whose the middle of a pane is; undefined: nobody's, its nearest side's. */
-  middle: (pane: PageId) => "swap" | "page" | undefined = () => "swap",
+  middle: (
+    pane: PageId,
+  ) => Exclude<PaneDropWhere, LayoutDirection> | undefined = () => "swap",
 ): PaneDrop | undefined {
   if (onStrip !== undefined) return onStrip;
   // The tab's own edge first: it has something to go beside only where
@@ -171,11 +182,11 @@ export function paneDropWords(
   },
 ): readonly string[] | undefined {
   if (drop === "new-tab") return ["move", pane, "new-tab"];
-  if ("tab" in drop) return ["move", pane, "tab", String(drop.tab + 1)];
+  if ("tab" in drop) return ["move", pane, "tab", String(tabNumber(drop.tab))];
   if ("edge" in drop)
     return shown.own
       ? ["move", pane, drop.edge]
-      : ["move", pane, drop.edge, "--tab", String(shown.tab + 1)];
+      : ["move", pane, drop.edge, "--tab", String(tabNumber(shown.tab))];
   if (drop.where === "page") return undefined;
   return drop.where === "swap"
     ? ["swap", pane, "--with", drop.pane]
@@ -217,7 +228,7 @@ export function tabDropWords(
   drop: PaneDrop,
 ): readonly string[] | undefined {
   if (drop === "new-tab" || "tab" in drop) return undefined;
-  const join = ["tab", "join", String(tab + 1)];
+  const join = ["tab", "join", String(tabNumber(tab))];
   if ("edge" in drop) return [...join, drop.edge];
   return drop.where === "swap" || drop.where === "page"
     ? undefined
@@ -231,7 +242,7 @@ export function tabDropWords(
  */
 export function edgeDropRect(
   layout: WorkspaceLayout,
-  source: { readonly pane: PageId } | { readonly tab: number },
+  source: PaneDragSource,
   edge: LayoutDirection,
   body: LayoutRect,
 ): LayoutRect | undefined {
@@ -248,7 +259,7 @@ export function edgeDropRect(
         : move(
             layout,
             source.pane,
-            tabIndexOf(layout, source.pane) === active
+            onTabOnScreen(layout, source.pane)
               ? edge
               : { tab: active, side: edge },
           );

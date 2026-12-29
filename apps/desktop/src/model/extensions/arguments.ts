@@ -5,14 +5,13 @@
  * the broker has read, main takes as it is.
  */
 
-import { isWhole } from "../jsonValue.js";
+import { isWhole } from "../wholeNumber.js";
 import {
   agentIdWritten,
   workspaceIdWritten,
   type AgentId,
   type WorkspaceId,
 } from "../ids.js";
-import { isRecord } from "../record.js";
 import type {
   Decoration,
   Diagnostic,
@@ -21,7 +20,7 @@ import type {
   TextEdit,
 } from "../../../../../packages/extension-api/devhub.js";
 import { everyOf } from "../everyOf.js";
-import type { JsonValue } from "../jsonValue.js";
+import { isJsonObject, type JsonObject, type JsonValue } from "../jsonValue.js";
 import { SEVERITIES } from "../languageRequests.js";
 import {
   API_MEMBERS,
@@ -70,12 +69,9 @@ export function argumentReaders(refused: (why: string) => Error) {
     if (!Array.isArray(value)) throw refused(`${what} must be a list`);
     return value;
   };
-  const record = (
-    value: Given,
-    what: string,
-  ): Readonly<Record<string, JsonValue>> => {
-    if (!isRecord(value)) throw refused(`${what} must be an object`);
-    return value as Readonly<Record<string, JsonValue>>;
+  const record = (value: Given, what: string): JsonObject => {
+    if (!isJsonObject(value)) throw refused(`${what} must be an object`);
+    return value;
   };
   const optionalText = (value: Given, what: string): string | undefined =>
     value === undefined ? undefined : text(value, what);
@@ -105,10 +101,7 @@ export function argumentReaders(refused: (why: string) => Error) {
   };
   /** One item of each list: what the API declares of it, and nothing else. */
   const item: {
-    readonly [K in ListKind]: (
-      of: Readonly<Record<string, JsonValue>>,
-      what: string,
-    ) => Items[K];
+    readonly [K in ListKind]: (of: JsonObject, what: string) => Items[K];
   } = {
     edits: (of, what) => ({
       range: range(of["range"], `${what}.range`),

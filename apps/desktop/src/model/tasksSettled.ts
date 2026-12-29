@@ -7,7 +7,6 @@
 import type { TaskId } from "./orchestrationIds.js";
 import { escalationRef } from "./raised.js";
 import { rowsStanding } from "./row.js";
-import { parseSubject } from "./subject.js";
 import {
   closedAt,
   TASK_CLOSED_NOTE,
@@ -17,9 +16,10 @@ import {
   isUnsettled,
 } from "./escalations.js";
 import { latestMoment, type TasksFile, type ToldTasks } from "./tasksFile.js";
-import { isTaskRef, refId, type NodeRef } from "./plan.js";
+import { isTaskRef, type NodeRef } from "./plan.js";
 import { CLOSED_ESCALATIONS_KEPT } from "./escalationRules.js";
 import { applyPrecedence } from "./forMaster.js";
+import { withAgentsNow } from "./resumedAgents.js";
 import { withGatesFreed, withoutEmptyGates, withTask } from "./tasksPlan.js";
 import {
   keptTroubles,
@@ -71,7 +71,7 @@ export function withoutTasks(
   gone: ReadonlySet<TaskId>,
 ): TasksFile {
   if (gone.size === 0) return file;
-  const held = (ref: NodeRef) => !isTaskRef(ref) || !gone.has(refId(ref));
+  const held = (ref: NodeRef) => !isTaskRef(ref) || !gone.has(ref.id);
   return {
     ...file,
     tasks: file.tasks.filter((one) => !gone.has(one.id)),
@@ -132,10 +132,7 @@ function withTroubleLeft(
   now: number,
 ): TasksFile {
   const over = { ...one, handled: { at: now, how: "over" as const } };
-  const about =
-    one.condition === undefined
-      ? undefined
-      : parseSubject(one.condition.subject);
+  const about = one.condition?.subject;
   if (about?.kind === "task" && ids.has(about.id))
     return withTrouble(file, over);
   if (one.tasks !== undefined) {
@@ -205,7 +202,8 @@ function precedenceMoment(file: TasksFile): number {
 
 /**
  * `file`, a write over `before`, as the store holds it, with the lines the
- * precedence said: a gate that holds nothing goes the
+ * precedence said: an agent is named by the id it goes by now
+ * (`withAgentsNow`); a gate that holds nothing goes the
  * moment it does, whatever made it so (a task done, an edge removed, a
  * question releasing it; at `closedAt`, when it closed a task); closed questions leave at once, and the rows of
  * the ledger about a task no longer held — the store holds the questions
@@ -216,6 +214,7 @@ export function settled(
   before: TasksFile,
   closedAt = 0,
 ): ToldTasks {
+  file = withAgentsNow(file);
   // Every escalation is on a task: one on none is DevHub's bug, thrown.
   for (const one of file.escalations)
     requireEscalationTask(one.taskId, escalationRef(one.id));

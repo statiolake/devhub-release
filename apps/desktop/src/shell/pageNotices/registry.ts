@@ -31,6 +31,7 @@ import type { ShellBridge } from "../../ipc/contract";
 import type {
   PageNoticePressWire,
   PageNoticeSaidWire,
+  PageAbout,
 } from "../../ipc/pageNotices";
 import { buttonOf, type Notice } from "../../model/notice";
 import { reportUnhandled } from "../failure";
@@ -84,6 +85,7 @@ let outlet: Pick<ShellBridge, "tellPageNotices"> | "here" | undefined;
 let everything: readonly PageNotice[] = [];
 const pageOfNotice = new WeakMap<PageNotice, string>();
 let telling = false;
+let about: (page: string) => PageAbout | undefined = () => undefined;
 
 function told(): void {
   everything = [...declared.pages.values()].flat();
@@ -100,17 +102,20 @@ function told(): void {
 
 function tell(): void {
   const all: PageNoticeSaidWire[] = [];
-  for (const [page, notices] of declared.pages)
+  for (const [page, notices] of declared.pages) {
+    const which = about(page);
     for (const { actions = [], close, ...said } of notices)
       all.push({
         ...said,
         page,
+        ...(which === undefined ? {} : { about: which }),
         actions: actions.map(buttonOf),
         closable: close !== undefined,
         ...(returning.has(idOf(page, said.key))
           ? { again: true as const }
           : {}),
       });
+  }
   returning.clear();
   for (const left of withdrawn.values()) left.told = true;
   if (outlet === "here") return;
@@ -163,8 +168,11 @@ export function sayPageNoticesHere(): () => void {
  */
 export function connectPageNotices(
   bridge: Pick<ShellBridge, "tellPageNotices" | "onPageNoticePress">,
+  /** Which page a page's key is (`pageAbout.ts`). */
+  aboutOf: (page: string) => PageAbout | undefined,
 ): () => void {
   outlet = bridge;
+  about = aboutOf;
   tell();
   const stop = bridge.onPageNoticePress(pressed);
   return () => {

@@ -6,7 +6,14 @@
  * the 待機 task it makes on the board.
  */
 
-import { QUIET } from "./quietBridge.testKit";
+// @vitest-environment jsdom
+
+/**
+ * A request to the orchestrator: its composer (opened by the command, from
+ * the keys or the palette; sent with ⌘Return, closed with Esc), and
+ * the 待機 task it makes on the board.
+ */
+
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { taskId, type TaskId } from "../../model/orchestrationIds";
 import "@testing-library/jest-dom/vitest";
@@ -18,7 +25,6 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../ipc/appShell";
 import {
   EMPTY_BOARD,
   type OrchestratorBoardWire,
@@ -29,6 +35,9 @@ import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { taskWire } from "./task.fixture";
 import { agentsValue, mainHasSaid } from "./agents.fixture";
 import { Refusal } from "../../model/refusal";
+import { boardBridge } from "./quietBridge.testKit.js";
+import { bareSnapshot } from "../snapshot.fixture.js";
+import { openAt } from "../../ipc/appShell.testKit.js";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
 
@@ -37,12 +46,7 @@ const sendOrchestratorRequest = vi.fn(() => Promise.resolve());
 let openComposer: (() => void) | undefined;
 let openMemory: (() => void) | undefined;
 const saveOrchestratorMemory = vi.fn(() => Promise.resolve());
-window.devhub = {
-  ...QUIET,
-  saveDraft: () => Promise.resolve(true),
-  getDraftPictures: () => Promise.resolve([]),
-  addDraftPicture: () => Promise.resolve(null),
-  dropDraftPicture: () => Promise.resolve(),
+window.devhub = boardBridge({
   saveOrchestratorMemory,
   onOpenOrchestratorMemory: (listener: () => void) => {
     openMemory = listener;
@@ -59,8 +63,7 @@ window.devhub = {
       openComposer = undefined;
     };
   },
-  conversation: { resolvePaths: () => Promise.resolve([]) },
-} as unknown as typeof window.devhub;
+});
 
 forgetOrchestratorMemory();
 afterEach(() => {
@@ -72,39 +75,78 @@ afterEach(() => {
 
 function mount(board: Partial<OrchestratorBoardWire>, task?: TaskId) {
   mainHasSaid();
+  const reportFailure = vi.fn();
   render(
     <AgentsValueProvider
       value={agentsValue({
         board: { ...EMPTY_BOARD, orchestratorAgentId: "orch", ...board },
         dispatch: vi.fn().mockResolvedValue(undefined),
-        reportFailure: vi.fn(),
+        reportFailure,
       })}
     >
       <OrchestratorBoard
-        snapshot={
-          {
-            workspaces: [
-              {
-                id: "o",
-                label: "orchestrator",
-                root: "/o",
-                location: { kind: "local" },
-                agents: [{ id: "orch" }],
-              },
-            ],
-            // A task's own view, as 開く leaves it.
-            orchestratorView:
-              task === undefined
-                ? undefined
-                : { view: { kind: "task", id: task }, arrived: "open" },
-          } as unknown as AppSnapshotWire
-        }
+        snapshot={bareSnapshot({
+          workspaces: [openAt("o", "/o", "orch")],
+          // A task's own view, as 開く leaves it.
+          orchestratorView:
+            task === undefined
+              ? undefined
+              : { view: { kind: "task", id: task }, arrived: "open" },
+        })}
       />
     </AgentsValueProvider>,
   );
+  return { reportFailure };
 }
 
 describe("the request composer", () => {
+  it("takes no more words while they are on their way, and put away meanwhile it is the window that says they did not go", async () => {
+    let refuse: ((why: Error) => void) | undefined;
+    sendOrchestratorRequest.mockImplementationOnce(
+      () => new Promise((_, reject) => (refuse = reject)),
+    );
+    const { reportFailure } = mount({});
+    act(() => {
+      openComposer?.();
+    });
+    const field = screen.getByRole("textbox", { name: "リクエスト" });
+    fireEvent.change(field, { target: { value: "CSV を直して" } });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
+    expect(field).toHaveAttribute("readonly");
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const why = new Refusal("送れませんでした");
+    await act(async () => {
+      refuse?.(why);
+      await Promise.resolve();
+    });
+    expect(reportFailure).toHaveBeenCalledWith(why);
+    act(() => {
+      openComposer?.();
+    });
+    expect(screen.getByRole("textbox", { name: "リクエスト" })).toHaveValue(
+      "CSV を直して",
+    );
+  });
+
+  it("keeps the keyboard on the button pressed while it sends and when it is refused", async () => {
+    sendOrchestratorRequest.mockRejectedValueOnce(new Refusal("送れません"));
+    mount({});
+    act(() => {
+      openComposer?.();
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "リクエスト" }), {
+      target: { value: "CSV を直して" },
+    });
+    const send = screen.getByRole("button", { name: "送信" });
+    send.focus();
+    fireEvent.click(send);
+    expect(send).toHaveAttribute("aria-busy", "true");
+    expect(send).toBeEnabled();
+    await screen.findByText(/送れません/u);
+    expect(send).toHaveFocus();
+  });
+
   it("opens from the command, sends with ⌘Return, and gives the keyboard back to the board on Esc", async () => {
     mount({});
     const board = screen.getByRole("region", { name: "Orchestrator のボード" });

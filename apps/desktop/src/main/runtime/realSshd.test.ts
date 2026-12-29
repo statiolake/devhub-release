@@ -41,7 +41,7 @@ import { NamedFailure } from "../../model/failure.js";
 import { makeSocketDir } from "../../model/scratch.testKit.js";
 import { devhubProduct } from "../product.js";
 import { OperationDeadline } from "../terminal/command.js";
-import { CancellationToken } from "../terminal/ports.js";
+import { CancellationToken, socketName } from "../terminal/ports.js";
 import { bundledSshPath } from "./bundledSsh.js";
 import { SshRuntime } from "./ssh.js";
 import { sshOptionArgv } from "./sshOptions.js";
@@ -53,12 +53,12 @@ import {
 	type SshNotice,
 } from "./sshClient.js";
 import { readTailscaleCheck } from "./tailscaleCheck.js";
-import { socketName } from "../terminal/ports.js";
 import { controlArgv } from "../terminal/attachments.js";
 import { TmuxPtyServer } from "../pty/tmux/tmuxPtyServer.js";
 import { TmuxMachineStream } from "../pty/tmux/machineStream.js";
 
 import { bundledTmux } from "../terminal/bundledTmux.js";
+import { anExec } from "./runtime.testKit.js";
 
 const SSHD = "/usr/sbin/sshd";
 const SSH = bundledSshPath();
@@ -144,8 +144,7 @@ function runtimeOver(
 		runtime: new SshRuntime({
 			host,
 			controlDirectory,
-			sshPath: wrapper,
-			sshVersion: VERSION,
+			ssh: { path: wrapper, version: VERSION },
 			localEnvironment: FAKE_ENVIRONMENT,
 		}),
 		controlDirectory,
@@ -153,16 +152,7 @@ function runtimeOver(
 }
 
 function exec(runtime: SshRuntime, argv: readonly string[]) {
-	return runtime.exec({
-		argv,
-		deadline: OperationDeadline.in(20_000),
-		cancel: new CancellationToken(),
-		limits: {
-			stdoutBytes: 4096,
-			stderrBytes: 4096,
-			overflow: { kind: "truncate" },
-		},
-	});
+	return runtime.exec(anExec(argv, { deadline: OperationDeadline.in(20_000) }));
 }
 
 beforeAll(async () => {
